@@ -810,6 +810,11 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 native_proven_[n].clear();
             }
         }
+        if (reset == ~0u) RetryNativeCharacters(true);  // fix-carry-refused-custom-models-0144: a new session
+    }
+    if (const std::uint32_t loads = NativeSceneLoads(); loads != native_scene_loads_) {
+        native_scene_loads_ = loads;
+        RetryNativeCharacters(false);  // fix-carry-refused-custom-models-0144: our zone loaded
     }
     if (pending_ == Pending::dress && ++dress_not_made_ >= kDressNotMade && character_apply_state_ == 1) {
         character_apply_state_ = 2;
@@ -8549,7 +8554,6 @@ bool Planner::LiftNear(bool was, bool lifting, const Remote& r, const std::optio
 
 bool Planner::NativeKept(const Remote& r) {
     if (r.number < 1 || r.number >= 32 || (NativeAllowed() & (1u << r.number)) == 0) return false;
-    if (NativeStraying(r.number)) return false;  // fix-native-player-far-fallback-0144: theirs strayed (this player only)
     // (G4: a character pick is kept too; Planner::ActorFor gives its real Player CoopNative_<Age>_C<nnn> when the pack
     // has it and it did not fail here, else the character's puppet as before: Link's real Player never wears a mesh)
     if (NativeLookRefused(r.number, LookKey(r))) return false;  // this look did not fit the real Player
@@ -8811,7 +8815,8 @@ void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target
         } else {
             slot.native_far_excused = false;
             if (++slot.native_far >= kNativeFarPuts) {
-                NativeStrays(slot, "does not follow its player's input (put back " + std::to_string(kNativeFarPuts) +
+                slot.native_far = 0;  // (review-0144-j: one failure a run: each NativeFails is a strike of that player)
+                NativeFails(slot, "does not follow its player's input (put back " + std::to_string(kNativeFarPuts) +
                                        "x in a row with their input and place on time, each after " +
                                        std::to_string(static_cast<int>(CoopNativeKeep::kFarWaitMs)) + " ms past " +
                                        "1.5 m; the last " + what + ")");
@@ -8844,29 +8849,38 @@ std::optional<std::uint64_t> Director::NativeInputAge(std::uint8_t number, std::
     return now_ms > input_heard_ms_[number] ? now_ms - input_heard_ms_[number] : 0;
 }
 
-void Director::NativeStrays(const Slot& slot, const std::string& why) {
-    // fix-native-player-far-fallback-0144: before this the whole session's real Players ended here (NativeFailed), and
-    // with them the carry of our Link by anyone. Now only this player's copy is their puppet (the others' real Players
-    // and their lifts stay), tried again at our next scene load, up to kNativeStrayTries times a session.
-    const int times = NativeStrayed(slot.number);
-    Say("warning: P" + std::to_string(slot.number) + "'s real Player " + why + ": their copy is their puppet " +
-        (times >= kNativeStrayTries ? std::string("until they leave (") + std::to_string(times) + " times this session)"
-                                    : std::string("until our next scene load (") + std::to_string(times) + " of " +
-                                          std::to_string(kNativeStrayTries) + ")") +
-        "; every other player's real Player stays");
-}
-
 void Director::NativeFails(const Slot& slot, const std::string& why) {
+    // (its timeouts were that copy's: the next try counts its own from 0, kNativeTimeouts; before, Link's real Player
+    // kept the count at kNativeTimeouts, so a retried one never failed by '==' again)
+    if (slot.number < native_timeouts_.size()) native_timeouts_[slot.number] = 0;
     if (!CoopNativePlayer::IsNativeCharacter(slot.actor_name)) {
         NativeFailed(slot.number, why);
         return;
     }
-    // (its timeouts were that copy's: Link's real Player of this player counts its own from 0, kNativeTimeouts)
-    if (slot.number < native_timeouts_.size()) native_timeouts_[slot.number] = 0;
+    // fix-carry-refused-custom-models-0144: that character's puppet only until our next zone load (RetryNativeCharacters),
+    // so a custom character is carriable again there (the carrier needs its real Player here: CanHold).
+    const std::uint8_t strikes = NativeCharacterFailed(slot.number, slot.actor_name + " " + why);
     std::lock_guard lock(tunic_mutex_);
+    auto& fails = native_character_fails_[slot.actor_name];
+    fails = std::max<int>(fails, strikes);
     if (tunic_failed_.insert(slot.actor_name).second) {
         Say("P" + std::to_string(slot.number) + " " + slot.actor_name + " " + why +
-            "; that character shows as its puppet from now on (the other real Players stay)");
+            "; that character shows as its puppet " + NativeRetryText(slot.number) + " (the other real Players stay)");
+    }
+}
+
+void Director::RetryNativeCharacters(bool all) {
+    std::lock_guard lock(tunic_mutex_);
+    for (auto it = native_character_fails_.begin(); it != native_character_fails_.end();) {
+        if (!all && it->second >= kNativeStrikes) {
+            ++it;
+            continue;
+        }
+        if (tunic_failed_.erase(it->first) != 0) {
+            Say(it->first + " (a character's real Player) tried again" +
+                std::string(all ? " (a new session)" : " (our zone loaded)"));
+        }
+        it = native_character_fails_.erase(it);
     }
 }
 
@@ -9419,22 +9433,81 @@ bool NativeOwnSteps() {
 
 std::atomic<std::uint32_t> g_native_allowed{0};
 std::atomic<void (*)(std::uint8_t, const std::string&)> g_native_fail{nullptr};
+// fix-carry-refused-custom-models-0144: bit n: player n's real Player failed here (NativeFailed; NativeAllowed masks it).
+std::atomic<std::uint32_t> g_native_failed{0};
 
 void SetNativeAllowed(std::uint32_t mask) {
     g_native_allowed.store(mask, std::memory_order_relaxed);
 }
 
 std::uint32_t NativeAllowed() {
-    return g_native_allowed.load(std::memory_order_relaxed);
+    return g_native_allowed.load(std::memory_order_relaxed) & ~g_native_failed.load(std::memory_order_relaxed);
 }
 
 void SetNativeFail(void (*fail)(std::uint8_t, const std::string&)) {
     g_native_fail.store(fail);
 }
 
+// fix-carry-refused-custom-models-0144: a real Player that fails here ends only ITS player's (bit n), never every
+// player's for the session (velvet .1:3118: P1's two slow creates made every copy a puppet and every lift of the session
+// was refused). Tried again on our next scene load (NativeLookSceneLoaded) until kNativeStrikes failures this session.
+std::array<std::atomic<std::uint8_t>, 32> g_native_strikes{};
+std::mutex g_native_why_mutex;
+std::array<std::string, 32> g_native_why;  // guarded: the last failure's words, "" none (the lift refusal names it)
+std::atomic<std::uint32_t> g_native_scene_loads{0};
+
+std::uint8_t NativeStrike(std::uint8_t number, const std::string& why) {
+    if (number < 1 || number >= g_native_strikes.size()) return 0;
+    {
+        std::lock_guard lock(g_native_why_mutex);
+        g_native_why[number] = why;
+    }
+    const std::uint8_t was = g_native_strikes[number].load(std::memory_order_relaxed);
+    const std::uint8_t now = was < 0xff ? static_cast<std::uint8_t>(was + 1) : was;
+    g_native_strikes[number].store(now, std::memory_order_relaxed);
+    return now;
+}
+
 void NativeFailed(std::uint8_t number, const std::string& why) {
-    g_native_allowed.store(0, std::memory_order_relaxed);  // at once: the next plan is plain
+    if (number >= 1 && number < 32) {
+        g_native_failed.fetch_or(1u << number, std::memory_order_relaxed);  // at once: that player's next plan is plain
+        NativeStrike(number, why);
+    }
     if (auto* fail = g_native_fail.load()) fail(number, why);
+}
+
+std::uint8_t NativeCharacterFailed(std::uint8_t number, const std::string& why) {
+    return NativeStrike(number, why);
+}
+
+std::uint8_t NativeStrikes(std::uint8_t number) {
+    return number < g_native_strikes.size() ? g_native_strikes[number].load(std::memory_order_relaxed) : 0;
+}
+
+std::string NativeFailWhy(std::uint8_t number) {
+    if (number >= g_native_why.size()) return {};
+    std::lock_guard lock(g_native_why_mutex);
+    return g_native_why[number];
+}
+
+std::string NativeRetryText(std::uint8_t number) {
+    const std::uint8_t strikes = NativeStrikes(number);
+    if (strikes >= kNativeStrikes) {
+        return "for the rest of the session (" + std::to_string(strikes) + " failures)";
+    }
+    return "until our next zone load (failure " + std::to_string(strikes) + " of " + std::to_string(kNativeStrikes) +
+           " this session)";
+}
+
+std::uint32_t NativeSceneLoads() {
+    return g_native_scene_loads.load(std::memory_order_relaxed);
+}
+
+void ForgetNativeFailures() {
+    g_native_failed.store(0, std::memory_order_relaxed);
+    for (auto& s : g_native_strikes) s.store(0, std::memory_order_relaxed);
+    std::lock_guard lock(g_native_why_mutex);
+    for (auto& w : g_native_why) w.clear();
 }
 
 // Row 11 looks: per player, the look the real Player could not wear (0: none refused). Each its own atomic: the
@@ -9444,26 +9517,13 @@ std::array<std::atomic<std::uint64_t>, 32> g_look_refused{};
 std::array<std::atomic<std::uint64_t>, 32> g_look_waited{};
 
 void NativeLookFailed(std::uint8_t number, std::uint64_t look_key, bool transient) {
-    // (not SetNativeFail's routine: that one ends every player's real Player for the session)
+    // (not SetNativeFail's routine: that one ends that player's real Player until our next zone load)
     if (number < 1 || number >= g_look_refused.size()) return;
     (transient ? g_look_waited : g_look_refused)[number].store(look_key, std::memory_order_relaxed);
 }
 
-// fix-native-player-far-fallback-0144: per player, their real Player strayed (NativeStrayed: bit n), how many times this
-// session, and how many input frame batches of theirs came (NativeInputHeard).
-std::atomic<std::uint32_t> g_native_strayed{0};
-std::array<std::atomic<int>, 32> g_native_stray_times{};
+// fix-native-player-far-fallback-0144: how many input frame batches of player n came (NativeInputHeard).
 std::array<std::atomic<std::uint32_t>, 32> g_input_heard{};
-
-int NativeStrayed(std::uint8_t number) {
-    if (number < 1 || number >= g_native_stray_times.size()) return 0;
-    g_native_strayed.fetch_or(1u << number, std::memory_order_relaxed);
-    return g_native_stray_times[number].fetch_add(1, std::memory_order_relaxed) + 1;
-}
-
-bool NativeStraying(std::uint8_t number) {
-    return number >= 1 && number < 32 && (g_native_strayed.load(std::memory_order_relaxed) & (1u << number)) != 0;
-}
 
 void NativeInputHeard(std::uint8_t number) {
     if (number < g_input_heard.size()) g_input_heard[number].fetch_add(1, std::memory_order_relaxed);
@@ -9477,20 +9537,30 @@ void ForgetNative(std::uint8_t number) {
     if (number < 1 || number >= g_look_refused.size()) return;
     g_look_refused[number].store(0, std::memory_order_relaxed);
     g_look_waited[number].store(0, std::memory_order_relaxed);
-    g_native_strayed.fetch_and(~(1u << number), std::memory_order_relaxed);
-    g_native_stray_times[number].store(0, std::memory_order_relaxed);
     g_input_heard[number].store(0, std::memory_order_relaxed);
+    // (review-0144-j: and no failure of the one who left: whoever has the number next starts with none)
+    g_native_failed.fetch_and(~(1u << number), std::memory_order_relaxed);
+    g_native_strikes[number].store(0, std::memory_order_relaxed);
+    std::lock_guard lock(g_native_why_mutex);
+    g_native_why[number].clear();
 }
 
 void NativeLookSceneLoaded() {
     for (auto& waited : g_look_waited) waited.store(0, std::memory_order_relaxed);
-    // fix-native-player-far-fallback-0144: a stray's player tried again with their real Player (the kPlainRefusedAgain
-    // way: a new scene, a new start), unless it strayed kNativeStrayTries times this session.
-    for (std::uint8_t n = 1; n < 32; ++n) {
-        if (g_native_stray_times[n].load(std::memory_order_relaxed) < kNativeStrayTries) {
-            g_native_strayed.fetch_and(~(1u << n), std::memory_order_relaxed);
+    // fix-carry-refused-custom-models-0144: a failed real Player (Link's or a character's) is tried again here, until
+    // kNativeStrikes failures of that player this session (a slow load or a lost frame must not cost a whole session).
+    std::uint32_t keep = 0;
+    for (std::uint8_t n = 1; n < g_native_strikes.size(); ++n) {
+        if (g_native_strikes[n].load(std::memory_order_relaxed) >= kNativeStrikes) keep |= 1u << n;
+    }
+    g_native_failed.fetch_and(keep, std::memory_order_relaxed);
+    {
+        std::lock_guard lock(g_native_why_mutex);
+        for (std::uint8_t n = 1; n < g_native_why.size(); ++n) {
+            if ((keep & (1u << n)) == 0) g_native_why[n].clear();
         }
     }
+    g_native_scene_loads.fetch_add(1, std::memory_order_relaxed);  // (Director: its failed characters tried again)
 }
 
 bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key) {

@@ -3761,10 +3761,13 @@ struct NativeReset {
         CoopPuppet::SetGameHolds(0);
         CoopPuppet::WatchGamePlaces(false);
         for (std::uint8_t n = 1; n < 32; ++n) CoopPuppet::ForgetNative(n);
+        CoopPuppet::ForgetNativeFailures();
     }
 };
 std::vector<std::pair<int, std::string>> g_native_fails;
 void RecordNativeFail(std::uint8_t number, const std::string& why) { g_native_fails.emplace_back(number, why); }
+// Player n's real Player is off here (failed: CoopPuppet::NativeAllowed masks it).
+bool NativeOff(std::uint8_t n) { return (CoopPuppet::NativeAllowed() & (1u << n)) == 0; }
 
 // A spawned real Player's three components (Player, Life, Physics).
 void GiveComponents(Game& g) {
@@ -4080,6 +4083,58 @@ TEST_CASE("native player G4: a character's real Player not made twice drops only
     CHECK(d.NativeTimeouts(1) == 0);   // (Link's real Player of that player counts its own timeouts from 0)
 }
 
+// fix-carry-refused-custom-models-0144 (velvet .1:3118: P1's real Player "not made in 10 s, 2x" made every copy a puppet
+// and refused every lift for the session): a failure ends only that player's real Player, until our next zone load.
+TEST_CASE("native player: a failed real Player is that player's only, tried again at our next zone load") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    CoopPuppet::NativeFailed(1, "was not made in 10004 ms, 2x");
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));  // P3's and the others' stay
+    CHECK(CoopPuppet::NativeFailWhy(1).find("not made") != std::string::npos);
+    CHECK(CoopPuppet::NativeFailWhy(3).empty());
+    CHECK(CoopPuppet::NativeRetryText(1).find("next zone load") != std::string::npos);
+    REQUIRE(g_native_fails.size() == 1);
+    CoopPuppet::NativeLookSceneLoaded();                            // our zone loaded: tried again
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    CHECK(CoopPuppet::NativeFailWhy(1).empty());
+    for (int i = 0; i < CoopPuppet::kNativeStrikes - 1; ++i) CoopPuppet::NativeFailed(1, "was not made");
+    CHECK(CoopPuppet::NativeStrikes(1) == CoopPuppet::kNativeStrikes);
+    CHECK(CoopPuppet::NativeRetryText(1).find("rest of the session") != std::string::npos);
+    CoopPuppet::NativeLookSceneLoaded();                            // the third failure: kept for the session
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));
+    CHECK_FALSE(CoopPuppet::NativeFailWhy(1).empty());
+    CoopPuppet::ForgetNative(1);                                    // they left: whoever has P1 next starts clean
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    CHECK(CoopPuppet::NativeStrikes(1) == 0);
+    CHECK(CoopPuppet::NativeFailWhy(1).empty());
+    CoopPuppet::NativeFailed(1, "was not made");
+    CoopPuppet::ForgetNativeFailures();                             // a new session
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+}
+
+TEST_CASE("native player G4: a failed character's real Player is its puppet only until our next zone load") {
+    NativeReset reset;
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopNative_Child_C095")}));
+    Frame(d, g, 0);
+    Frame(d, g, Director::kCreateTimeoutMs + 1);
+    Frame(d, g, Director::kCreateTimeoutMs + 6000);
+    Frame(d, g, 2 * Director::kCreateTimeoutMs + 6001);   // not made twice: its puppet
+    auto failed = d.FailedTunics();
+    REQUIRE(std::find(failed.begin(), failed.end(), "CoopNative_Child_C095") != failed.end());
+    CHECK(CoopPuppet::NativeFailWhy(1).find("CoopNative_Child_C095") != std::string::npos);  // the lift says it
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);       // Link's real Players stay
+    CoopPuppet::NativeLookSceneLoaded();
+    Frame(d, g, 2 * Director::kCreateTimeoutMs + 6100);   // the director sees the load
+    failed = d.FailedTunics();
+    CHECK(std::find(failed.begin(), failed.end(), "CoopNative_Child_C095") == failed.end());
+    CHECK(CoopPuppet::NativeFailWhy(1).empty());
+}
+
 TEST_CASE("native player: a real Player without its components ends the session's real Players") {
     NativeReset reset;
     g_native_fails.clear();
@@ -4089,7 +4144,7 @@ TEST_CASE("native player: a real Player without its components ends the session'
     Director d;
     MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, false);
     for (std::uint64_t t = 240; t < 600; t += 33) Frame(d, g, t);
-    CHECK(CoopPuppet::NativeAllowed() == 0u);  // every copy plain at the next plan
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));  // every copy plain at the next plan
     REQUIRE_FALSE(g_native_fails.empty());
     CHECK(g_native_fails[0].first == 1);
     CHECK(g_native_fails[0].second.find("component") != std::string::npos);
@@ -4115,7 +4170,7 @@ TEST_CASE("native player: one create timeout (a slow load) keeps the real Player
     REQUIRE(again.size() == 1);
     CHECK(again[0].function == kBase + addr::kCreate);    // the real Player asked again
     Frame(d, g, 2 * Director::kCreateTimeoutMs + 6001);   // timeout 2: the fallback
-    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));
     REQUIRE(g_native_fails.size() == 1);
     CHECK(g_native_fails[0].first == 1);
     CHECK(g_native_fails[0].second.find("2x") != std::string::npos);
@@ -4167,7 +4222,7 @@ TEST_CASE("native player: create timeouts count in a row per player, reset by a 
     Frame(d, g, t += Director::kCreateTimeoutMs + 1);                // timeout 1 of the new session
     REQUIRE(made());
     Frame(d, g, t += Director::kCreateTimeoutMs + 1);                // timeout 2 in a row: the plain puppet
-    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));
     CHECK(g_native_fails.size() == 1);
 }
 
@@ -4246,7 +4301,7 @@ TEST_CASE("native player: a spawned character does not prove Link's real Player:
     CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
     REQUIRE(NextCreate(d, g, t));
     Frame(d, g, t += Director::kCreateTimeoutMs + 1);                 // timeout 2: the plain puppet
-    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));
     CHECK(g_native_fails.size() == 1);
 }
 
@@ -4305,7 +4360,7 @@ TEST_CASE("native player: a made actor the game has not run yet is kept, held ou
         CHECK(CoopPuppet::NativeAllowed() == 0xffffu);                // no fallback for slow phases
         CHECK(g_native_fails.empty());
     } else {
-        CHECK(CoopPuppet::NativeAllowed() == 0u);                     // never run twice: the plain puppet
+        CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));                     // never run twice: the plain puppet
         REQUIRE(g_native_fails.size() == 1);
         CHECK(g_native_fails[0].second.find("not run by the game") != std::string::npos);
     }
@@ -4408,7 +4463,7 @@ TEST_CASE("native player: an actor class without the known setter ends the sessi
     Director d;
     MakeNativeLive(d, g, At(2, 0, 0, 0, "Player_Child"), kVtable, true);
     for (std::uint64_t t = 240; t < 600; t += 33) Frame(d, g, t);
-    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 2)));
     REQUIRE_FALSE(g_native_fails.empty());
     CHECK(g_native_fails[0].first == 2);
     CHECK(g_native_fails[0].second.find("setter") != std::string::npos);
@@ -4461,22 +4516,18 @@ TEST_CASE("native player: put back on its player's place with the game's setter,
     std::uint64_t t = 532;
     const std::uint64_t from = t;
     int puts = 0;
-    for (std::uint32_t i = 0; i < 400 && !CoopPuppet::NativeStraying(1); ++i, t += 33) {
+    for (std::uint32_t i = 0; i < 400 && !NativeOff(1); ++i, t += 33) {
         CoopPuppet::NativeInputHeard(1);
         g.guest.Set(kActor + addr::kActorPosition, std::array<float, 3>{0, 0, 0});
         Frame(d, g, t);
         if (g.guest.Get<std::array<float, 3>>(kActor + addr::kActorPosition)[0] > 4.9f) ++puts;
     }
-    REQUIRE(CoopPuppet::NativeStraying(1));
+    REQUIRE(NativeOff(1));
     CHECK(puts == static_cast<int>(Director::kNativeFarPuts));
     CHECK(t - from >= Director::kNativeFarPuts * static_cast<std::uint64_t>(CoopNativeKeep::kFarWaitMs) - 200);
-    CHECK(g_native_fails.empty());
-    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
-    CoopPuppet::Remote one, two;
-    one.number = 1;
-    two.number = 2;
-    CHECK_FALSE(CoopPuppet::Planner::NativeShows(one, CoopPuppet::Show::show, nullptr));
-    CHECK(CoopPuppet::Planner::NativeShows(two, CoopPuppet::Show::show, nullptr));
+    CHECK(g_native_fails[0].first == 1);
+    CHECK(g_native_fails[0].second.find("does not follow") != std::string::npos);
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));
 }
 
 // fix-native-player-far-fallback-0144: put-backs from the network or a jump of their place never count.
@@ -4513,14 +4564,15 @@ TEST_CASE("native player: far fallback: a 3 s gap of their input puts it back, n
     const std::uint64_t gap = t;
     const int puts = HeldOff(d, g, t, 3500, off, [&](std::uint64_t) { return false; });  // connection lost 3.5 s
     CHECK(puts >= 4);                                     // put on their place all the same
-    CHECK_FALSE(CoopPuppet::NativeStraying(1));
+    CHECK_FALSE(NativeOff(1));
     CHECK(g_native_fails.empty());
     CHECK(t - gap >= 3000);
     // Their input on time again and it still never follows: that is counted, for that player only.
     HeldOff(d, g, t, 5000, off, [](std::uint64_t) { return true; });
-    CHECK(CoopPuppet::NativeStraying(1));
-    CHECK(g_native_fails.empty());
-    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    CHECK(NativeOff(1));
+    REQUIRE(g_native_fails.size() == 1);
+    CHECK(g_native_fails[0].second.find("does not follow") != std::string::npos);
+    CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));  // the others' real Players stay
 }
 
 TEST_CASE("native player: far fallback: late place samples or no input yet are never counted") {
@@ -4545,7 +4597,7 @@ TEST_CASE("native player: far fallback: late place samples or no input yet are n
                       },
                       [](std::uint64_t) { return true; }) >= 5);
     }
-    CHECK_FALSE(CoopPuppet::NativeStraying(1));
+    CHECK_FALSE(NativeOff(1));
     CHECK(g_native_fails.empty());
 }
 
@@ -4565,7 +4617,7 @@ TEST_CASE("native player: far fallback: their place jumping (a warp, a void-out)
                              },
                              [](std::uint64_t) { return true; });
     CHECK(puts >= 10);
-    CHECK_FALSE(CoopPuppet::NativeStraying(1));
+    CHECK_FALSE(NativeOff(1));
     CHECK(g_native_fails.empty());
 }
 
@@ -4575,15 +4627,16 @@ TEST_CASE("native player: far fallback: 5 players: one stray is that player's pu
     CoopPuppet::SetNativeAllowed(0xffffu);
     std::array<CoopPuppet::Remote, 6> r{};
     for (std::uint8_t n = 1; n <= 5; ++n) r[n].number = n;
-    CHECK(CoopPuppet::NativeStrayed(4) == 1);
+    const std::string why = "does not follow its player's input";
+    CoopPuppet::NativeFailed(4, why);
     for (std::uint8_t n = 1; n <= 5; ++n) CHECK(Planner::NativeShows(r[n], CoopPuppet::Show::show, nullptr) == (n != 4));
-    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);       // the session's real Players (and carries of our Link) stay
     CoopPuppet::NativeLookSceneLoaded();                   // our next scene: tried again
     CHECK(Planner::NativeShows(r[4], CoopPuppet::Show::show, nullptr));
-    CHECK(CoopPuppet::NativeStrayed(4) == 2);
+    CoopPuppet::NativeFailed(4, why);
     CoopPuppet::NativeLookSceneLoaded();
-    CHECK(CoopPuppet::NativeStrayed(4) == CoopPuppet::kNativeStrayTries);
-    CoopPuppet::NativeLookSceneLoaded();                   // the last try: their puppet until they leave
+    CoopPuppet::NativeFailed(4, why);
+    CHECK(CoopPuppet::NativeStrikes(4) == CoopPuppet::kNativeStrikes);
+    CoopPuppet::NativeLookSceneLoaded();                   // the last try: their puppet for the session
     CHECK_FALSE(Planner::NativeShows(r[4], CoopPuppet::Show::show, nullptr));
     CHECK(Planner::NativeShows(r[5], CoopPuppet::Show::show, nullptr));
     CoopPuppet::ForgetNative(4);                           // left: whoever has the number next starts again

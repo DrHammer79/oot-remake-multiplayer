@@ -1848,15 +1848,21 @@ enum class HoldBlock : std::uint8_t {
     no_carrier,         // no live real Player of the carrier here (only a look donor, or none yet)
     carrier_no_lifter,  // its real Player's Lifter does not read
     no_liftable,        // our Link has no Liftable (a mod's Player_Child pack without the LiftableRef)
+    carrier_failed,     // the carrier's real Player (Link's or its character's) failed here: its puppet stands in for now
 };
 
 // The rule. `seat`: the carry seat ride is on (needs neither the Lifter nor the Liftable). `liftable` unset: not read
 // yet (solo, tests): no check, as before.
+// fix-carry-refused-custom-models-0144: `carrier_failed` (CoopPuppet::NativeFailWhy has words for the carrier): with no
+// real Player of the carrier here, the refusal says that one failed (and the log why), not 'no real Player'.
 inline HoldBlock CanHold(bool native_on, CarrierHere carrier, bool bodies_held, std::optional<bool> liftable,
-                         bool seat) {
+                         bool seat, bool carrier_failed = false) {
     if (seat) return HoldBlock::none;
     if (!native_on) return HoldBlock::native_off;
-    if (carrier == CarrierHere::none) return bodies_held ? HoldBlock::bodies_held : HoldBlock::no_carrier;
+    if (carrier == CarrierHere::none) {
+        if (bodies_held) return HoldBlock::bodies_held;
+        return carrier_failed ? HoldBlock::carrier_failed : HoldBlock::no_carrier;
+    }
     if (carrier == CarrierHere::no_lifter) return HoldBlock::carrier_no_lifter;
     if (liftable.has_value() && !*liftable) return HoldBlock::no_liftable;
     return HoldBlock::none;
@@ -1871,6 +1877,8 @@ inline const char* HoldBlockText(HoldBlock b) {
     case HoldBlock::no_carrier: return "our game has no real Player of the carrier";
     case HoldBlock::carrier_no_lifter: return "the carrier's real Player here has no Lifter read";
     case HoldBlock::no_liftable: return "our Link has no Liftable (a mod's Player_Child pack)";
+    case HoldBlock::carrier_failed:
+        return "the carrier's real Player failed in our game, so its puppet stands in (tried again at our next zone load)";
     }
     return "?";
 }
