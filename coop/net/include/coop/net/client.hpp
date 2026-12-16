@@ -113,6 +113,7 @@
 #include "coop/net/traffic.hpp"
 #include <bitset>
 #include "coop/protocol/messages.hpp"
+#include "coop/protocol/traffic_crypto.hpp"
 
 struct _ENetHost;
 struct _ENetPeer;

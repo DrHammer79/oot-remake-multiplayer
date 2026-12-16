@@ -19,7 +19,7 @@
 
 #include "coop/net/client.hpp"
 #include "coop/net/enet_path.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/flags.hpp"
 #include "enet_server.hpp"
 
 namespace {

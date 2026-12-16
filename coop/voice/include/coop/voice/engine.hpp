@@ -24,7 +24,7 @@
 #include <span>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop/voice/echo.hpp"
 #include "coop/voice/gate.hpp"
 #include "coop/voice/jitter.hpp"

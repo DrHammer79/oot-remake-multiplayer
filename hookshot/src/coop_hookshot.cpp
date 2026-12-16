@@ -32,6 +32,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <span>
 #include <tuple>
 #include <string>
 #include <string_view>
@@ -176,7 +177,8 @@
 #include "coop_original.h"
 #include "coop_profile_mods.h"
 #include "coop_start_merge.h"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop_runtime.h"
 #include "coop_pause_files.h"
 #include "coop_pickups.h"
