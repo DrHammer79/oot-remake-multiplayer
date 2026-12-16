@@ -86,6 +86,13 @@ PARTS = (
     Part("hud", (("build", "_build_hud"), ("hud", "NupReader"), ("hud", "DirReader"))),
 )
 BY_NAME = {p.name: p for p in PARTS}
+# The parts whose key goes into a part's own (build.py passes these as reads): one made again makes these again too.
+READS = {"puppets": ("tunics", "look", "characters"), "native": ("characters",), "ui": ("characters", "actors-small")}
+# About how long each part takes to make when no kept record says (design-pack-parts-0144 1b, the rc-0143-3 make), and
+# the assemble that runs on every make: the plan's estimate only.
+SECONDS = {"tunics": 80, "look": 47, "characters": 5, "puppets": 146, "native": 93, "actors-small": 11, "ui": 151,
+           "maps": 11, "hud": 83}
+ASSEMBLE_SECONDS = 30
 
 
 # -- code key -----------------------------------------------------------------------------------------------------
@@ -568,3 +575,133 @@ def plan(store, keys):
     """{part: "reuse" | "make"} for {part: key}: what a make with this store would do (no file is written)."""
     return {part: "reuse" if _entry_ok(store._dir(part, key), key) is not None else "make"
             for part, key in keys.items()}
+
+
+# -- the pack's format and the kit's plan ---------------------------------------------------------------------------
+
+FORMAT_FILE = "format.json"
+
+
+def pack_format(folder=None):
+    """format.json beside the tool: (format, accepts). "format" goes into coop_puppet.json; it is bumped only when the
+    module needs pack content an older pack lacks or would break on. "accepts": older packs' tool_sha256 values the
+    release was hand-tested with (their packs are used as they are while the new one is made beside the game)."""
+    with open(os.path.join(folder or FOLDER, FORMAT_FILE), encoding="utf-8") as f:
+        d = json.load(f)
+    return int(d["format"]), [str(a) for a in d.get("accepts") or ()]
+
+
+def part_codes(folder=None):
+    """{part: code_key} for every part (kept in coop_puppet.json "part_code": the plan's which-parts-change)."""
+    return {p.name: code_key(p, folder) for p in PARTS}
+
+
+def plan_pack(mod_dir, game, store_root=None, tool=None, folder=None):
+    """What a make of the pack in mod_dir would be now (no file is written; the kit's start asks it, build.py --plan).
+    answer:
+      "wait"    - the start must wait for the make: why "none" (no pack), "format" (made in a format this tool's
+                  module cannot use, and its tool is not in format.json "accepts"), "damage" (coop_puppet.json not
+                  readable, or a file the pack's tables or kept parts name is gone), "game" (made from another game);
+      "refresh" - the pack in place can be played while a new one is made beside the game (switched in at the next
+                  start);
+      "none"    - made by this tool from this game, every part's code the same (the kit may still want a make for
+                  its own reasons, e.g. other Character Select characters: then that make is a refresh).
+    parts: {part: "make" | "reuse"} (by code and game: a flag the kit changes is not seen here), make: how many,
+    seconds: about how long (each part's kept make time when the store has it, else SECONDS)."""
+    fmt, accepts = pack_format(folder)
+    out = {"answer": "refresh", "why": "", "format": fmt, "pack_format": None, "parts": {}, "make": 0,
+           "of": len(PARTS), "seconds": 0}
+    try:
+        with open(os.path.join(mod_dir, "coop_puppet.json"), encoding="utf-8") as f:
+            man = json.load(f)
+        if not isinstance(man, dict):
+            raise ValueError("not an object")
+    except FileNotFoundError:
+        return {**out, "answer": "wait", "why": "none", "parts": {p.name: "make" for p in PARTS},
+                "make": len(PARTS), "seconds": sum(SECONDS.values()) + ASSEMBLE_SECONDS}
+    except (OSError, ValueError):
+        return {**out, "answer": "wait", "why": "damage", "parts": {p.name: "make" for p in PARTS},
+                "make": len(PARTS), "seconds": sum(SECONDS.values()) + ASSEMBLE_SECONDS}
+    pack_fmt = man.get("format", 0)
+    out["pack_format"] = pack_fmt
+    kept = man.get("parts") if isinstance(man.get("parts"), dict) else {}
+    # Damage: a table the pack lists, or a file of a part it was assembled from, is not in the pack any more.
+    missing = [r for r in man.get("tables") or () if isinstance(r, str)
+               and not os.path.isfile(os.path.join(mod_dir, "romfs", *r.split("/")))]
+    recs = {}
+    for part, key in kept.items():
+        if part not in BY_NAME or BY_NAME[part].copy is True or not isinstance(key, str) or not store_root:
+            continue    # (a copy part's files the kit may move aside or rewrite: Move-KitMenuFilesAside, the merge)
+        rec = _entry_ok(os.path.join(store_root, part, key[:NAME_LEN]), key)
+        if rec is not None:
+            recs[part] = rec
+            missing += [r for r in rec["files"] if not r.startswith(MERGED_IN_PLACE)
+                        and not os.path.isfile(os.path.join(mod_dir, *r.split("/")))]
+    codes = man.get("part_code") if isinstance(man.get("part_code"), dict) else {}
+    same_game = man.get("game_key") is None or game is None or man.get("game_key") == game
+    for p in PARTS:
+        make = (not same_game or codes.get(p.name) != code_key(p, folder)
+                or any(out["parts"].get(r) == "make" for r in READS.get(p.name, ())))
+        out["parts"][p.name] = "make" if make else "reuse"
+        if make:
+            out["make"] += 1
+            out["seconds"] += float(recs[p.name].get("seconds") or 0) if p.name in recs else SECONDS[p.name]
+    out["seconds"] = int(round(out["seconds"] + ASSEMBLE_SECONDS))
+    if pack_fmt != fmt and man.get("tool_sha256") not in accepts:
+        return {**out, "answer": "wait", "why": "format"}
+    if missing:
+        return {**out, "answer": "wait", "why": "damage", "missing": sorted(missing)[:5], "missing_count": len(missing)}
+    if not same_game:
+        return {**out, "answer": "wait", "why": "game"}
+    if out["make"] == 0 and tool and man.get("tool_sha256") == tool:
+        return {**out, "answer": "none"}
+    return out
+
+
+# -- the make's own lock (--lock) -----------------------------------------------------------------------------------
+
+class LockHeld(Exception):
+    pass
+
+
+class MakeLock:
+    """build.py --lock FILE: the make holds FILE (the kit's pack\\make.txt) locked for as long as it runs, so a make the
+    kit started beside the game outlives the start window and the next start sees it running (puppet-pack.ps1
+    Test-SquadalaPackMakeHeld locks the same byte). The file says "<pid>\\n<pack>\\n" while it runs, then "ready\\n<pack>\\n"
+    after a whole make (the kit's next start puts the pack in, Test-SquadalaPackReady) or "failed\\n<pack>\\n". The lock
+    is one byte past anything written (AT), so the file stays readable; the OS lets go of it when the process ends."""
+    AT = 1 << 20
+
+    def __init__(self, path, pack):
+        self.pack = pack
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
+        self.f = os.fdopen(fd, "r+b", buffering=0)
+        try:
+            self._lock()
+        except OSError:
+            self.f.close()
+            raise LockHeld(path)
+        self.write(f"{os.getpid()}\n{pack}\n")
+
+    def _lock(self, unlock=False):
+        if os.name == "nt":
+            import msvcrt
+            self.f.seek(self.AT)
+            msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK if unlock else msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.lockf(self.f.fileno(), fcntl.LOCK_UN if unlock else fcntl.LOCK_EX | fcntl.LOCK_NB, 1, self.AT, 0)
+
+    def write(self, text):
+        self.f.seek(0)
+        self.f.truncate(0)
+        self.f.write(text.encode("utf-8"))
+        os.fsync(self.f.fileno())
+
+    def close(self, ok):
+        try:
+            self.write(f"{'ready' if ok else 'failed'}\n{self.pack}\n")
+            self._lock(unlock=True)
+        except OSError:
+            pass
+        self.f.close()
