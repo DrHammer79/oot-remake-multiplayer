@@ -46,7 +46,11 @@ static_assert(block::kEffectEnd <= CoopPuppet::block::kSize);
 static_assert(block::kNaviRedText == block::kNaviEnd && block::kNaviRedRequest == block::kNaviRedText + 0x20);
 static_assert(kNaviRedCommand.size() + 1 <= 0x20);
 static_assert(block::kNaviRedEnd == block::kNaviRedRequest + 0x30 && block::kNaviRedEnd <= CoopPuppet::block::kSize);
-static_assert(block::kNaviRedEnd <= CoopPuppet::block::kThirdLink);  // the third-game hold's cells (lift-model-b) follow her Navi's
+static_assert(block::kNaviRedEnd <= CoopPuppet::block::kThirdLink);
+static_assert(block::kNaviVoiceAsset == CoopPuppetSound::block::kLongEnd);  // build-sync-net-lanes-0144: after the long voices
+static_assert(block::kNaviVoiceText == block::kNaviVoiceAsset + 8 && block::kNaviVoiceText + kNameMax + 1 <= block::kNaviVoiceHandle);
+static_assert(block::kNaviVoiceHandle + 8 * block::kHandleSlots == block::kNaviVoiceEnd);
+static_assert(block::kNaviVoiceEnd <= CoopPuppet::block::kSize);  // the third-game hold's cells (lift-model-b) follow her Navi's
 
 namespace {
 
@@ -54,6 +58,7 @@ std::atomic<std::uint64_t> g_our_user{0};
 std::atomic<std::uint64_t> g_our_effect_user{0};
 std::array<std::atomic<std::uint64_t>, kPieces> g_our_piece_users{};
 std::atomic<std::uint64_t> g_our_navi_user{0};
+std::atomic<std::uint64_t> g_our_navi_sound_user{0};  // build-sync-net-lanes-0144 P3: her voice
 std::atomic<bool> g_probe{false};
 
 std::mutex& CaughtMutex() {
@@ -61,6 +66,10 @@ std::mutex& CaughtMutex() {
     return m;
 }
 std::vector<std::string>& Caught() {  // under CaughtMutex
+    static std::vector<std::string> v;
+    return v;
+}
+std::vector<std::string>& CaughtNavi() {  // under CaughtMutex: our Navi's voice names (build-sync-net-lanes-0144 P3)
     static std::vector<std::string> v;
     return v;
 }
@@ -341,6 +350,14 @@ std::uint64_t OurNaviEffectUser() {
     return g_our_navi_user.load(std::memory_order_relaxed);
 }
 
+void SetOurNaviSoundUser(std::uint64_t user) {
+    g_our_navi_sound_user.store(user, std::memory_order_relaxed);
+}
+
+std::uint64_t OurNaviSoundUser() {
+    return g_our_navi_sound_user.load(std::memory_order_relaxed);
+}
+
 void EffectEnds::Started(std::string_view name, std::uint64_t now_ms) {
     if (const auto it = started_.find(name); it != started_.end()) {
         it->second = {now_ms, now_ms};  // started again (and sent): its end is counted from now
@@ -470,6 +487,7 @@ struct PendingEmit {
     std::uint64_t asset = 0;
     std::string name;
     std::vector<std::uint64_t> before;  // the events of the asset our user ran before the game's emit
+    bool navi = false;                  // our Navi's voice (CaughtNavi), not our Link's sound
 };
 thread_local std::vector<PendingEmit> t_pending;
 thread_local int t_depth = 0;
@@ -547,8 +565,9 @@ void OnEmitDone(const Read& read) {
         }
         return;
     }
-    if (Caught().size() < kCaughtMax) {
-        Caught().push_back(std::move(p.name));
+    auto& list = p.navi ? CaughtNavi() : Caught();
+    if (list.size() < kCaughtMax) {
+        list.push_back(std::move(p.name));
     }
 }
 
@@ -564,6 +583,7 @@ void ResetEmitCheck() {
     std::lock_guard lock(CaughtMutex());
     CheckCounts() = {};
     UnheardSaid().clear();
+    CaughtNavi().clear();
     g_check_on.store(false, std::memory_order_relaxed);
     g_check_aside.store(false, std::memory_order_relaxed);
     t_pending.clear();
@@ -599,7 +619,9 @@ bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read) {
         g_count.copies.fetch_add(1, std::memory_order_relaxed);  // a copy's own emit (its own action made it)
         if (StepName(NameAt(asset_cell, read))) g_count.copy_steps.fetch_add(1, std::memory_order_relaxed);
     }
-    if (user == 0 || (!probe && user != ours && user != our_effects && piece == 0)) {
+    // build-sync-net-lanes-0144 P3: our own Navi's sound user (her voice), not one of our Link's.
+    const bool navi_sound = user != 0 && user != ours && user != our_effects && piece == 0 && OurNaviSoundUser() == user;
+    if (user == 0 || (!probe && user != ours && user != our_effects && piece == 0 && !navi_sound)) {
         return false;  // nearly every call: not our Link
     }
     if (InSwapBlock(asset_cell)) {
@@ -618,10 +640,27 @@ bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read) {
             ProbeLines().push_back("coop: sound probe: user " + Hex(user) +
                                    (user == ours ? " (our Link)" : user == our_effects ? " (our Link's effects)"
                                     : piece == kNaviPiece ? std::string(" (our Navi)")
+                                    : navi_sound ? std::string(" (our Navi's voice)")
                                     : piece != 0 ? " (our Link's held piece " + std::to_string(piece - 1) + ")" : "") +
                                    (owner.empty() ? std::string() : " of '" + owner + "'") + " emits '" +
                                    (name.empty() ? std::string("?") : name) + "'");
         }
+    }
+    if (navi_sound) {
+        // build-sync-net-lanes-0144 P3: her voice only (NaviVoice); with the emit check on, sent once phase 1 saw
+        // the sound made on her user, as our Link's are.
+        if (!NaviVoice(name) || CaughtNavi().size() >= kCaughtMax) {
+            return false;
+        }
+        if (g_check_on.load(std::memory_order_relaxed) && !g_check_aside.load(std::memory_order_relaxed) &&
+            t_pending.size() < 8) {
+            std::uint64_t asset = 0;
+            read(asset_cell, &asset, sizeof asset);
+            t_pending.push_back(PendingEmit{t_depth, user, asset, std::move(name), EventsOf(user, asset, read), true});
+            return true;
+        }
+        CaughtNavi().push_back(std::move(name));
+        return true;
     }
     if ((user == our_effects || piece != 0) && user != ours) {
         // Our Link's effect (row 310), or one of a piece it holds (the sword trail): sent as LINK_EFFECT, and
@@ -661,6 +700,11 @@ bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read) {
 std::vector<std::string> TakeCaught() {
     std::lock_guard lock(CaughtMutex());
     return std::exchange(Caught(), {});
+}
+
+std::vector<std::string> TakeCaughtNaviVoices() {
+    std::lock_guard lock(CaughtMutex());
+    return std::exchange(CaughtNavi(), {});
 }
 
 void SetProbe(bool on) {
@@ -1500,6 +1544,15 @@ Player NaviEffectPlayer() {
     return p;
 }
 
+Player NaviVoicePlayer() {
+    Player p;  // a sound Player (kLongestMs), on her fairy's sound user
+    p.cells.asset = block::kNaviVoiceAsset;
+    p.cells.text = block::kNaviVoiceText;
+    p.cells.handle = block::kNaviVoiceHandle;
+    p.cells.what = "Navi voice";
+    return p;
+}
+
 Player PieceEffectPlayer() {
     Player p;
     p.cells = EffectCells();
@@ -1854,9 +1907,12 @@ void Frame(coop::host::Session* session, std::uint64_t now_ms) {
     }
     std::vector<std::string> names = TakeCaught();
     std::vector<EffectOut> effects = TakeCaughtEffects();
-    if ((names.empty() && effects.empty()) || session == nullptr) {
+    std::vector<std::string> navi_voices = TakeCaughtNaviVoices();
+    if ((names.empty() && effects.empty() && navi_voices.empty()) || session == nullptr) {
         return;
     }
+    static Limiter navi_limiter;  // the frame's thread only: her voice has its own (a call never takes the Link's)
+    static std::uint64_t navi_sent = 0;
     static Limiter effect_limiter;  // the frame's thread only; an end always goes (one per start)
     static std::uint64_t effects_sent = 0;
     session->with_client([&](coop::net::Client& c) {
@@ -1889,6 +1945,15 @@ void Frame(coop::host::Session* session, std::uint64_t now_ms) {
                          sent, dropped);
             }
             c.send(coop::protocol::LinkSound{coop::protocol::kPlayerSelf, std::move(name)});
+        }
+        for (auto& name : navi_voices) {
+            if (!navi_limiter.Allow(name, now_ms)) {
+                continue;
+            }
+            if (++navi_sent <= 10 || navi_sent % 200 == 0) {
+                LOG_INFO(Core, "coop: navi voice '{}' sent ({} sent)", name, navi_sent);
+            }
+            c.send(coop::protocol::LinkSound{coop::protocol::kPlayerSelf, std::move(name), kNaviPiece});
         }
     });
 }

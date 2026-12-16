@@ -88,6 +88,12 @@ inline constexpr std::uint64_t kNaviEnd = 0xa10;
 inline constexpr std::uint64_t kNaviRedText = 0xa10;     // 0x20 bytes ("Mat_Status_Red" and the 0)
 inline constexpr std::uint64_t kNaviRedRequest = 0xa30;  // 0x30 bytes (CoopPuppet::block::kPlayRequest's layout)
 inline constexpr std::uint64_t kNaviRedEnd = 0xa60;
+// build-sync-net-lanes-0144 P3: her Navi's voice (LINK_SOUND piece kNaviPiece) on her player's fairy's sound user, after
+// CoopPuppetSound::block::kLongEnd (the block grew by 0x80 to end with these).
+inline constexpr std::uint64_t kNaviVoiceAsset = 0xbe0;   // 8 bytes
+inline constexpr std::uint64_t kNaviVoiceText = 0xbe8;    // kNameMax + 1 bytes
+inline constexpr std::uint64_t kNaviVoiceHandle = 0xc20;  // kHandleSlots handles of 8 bytes
+inline constexpr std::uint64_t kNaviVoiceEnd = 0xc60;
 }  // namespace block
 
 // Limits (one place, so the tests and docs/puppet.md say the same).
@@ -153,6 +159,16 @@ std::uint64_t OurPieceEffectUser(std::size_t slot);
 inline constexpr std::uint8_t kNaviPiece = static_cast<std::uint8_t>(kPieces + 1);  // = coop::protocol::kLinkEffectNavi
 void SetOurNaviEffectUser(std::uint64_t user);
 std::uint64_t OurNaviEffectUser();
+// build-sync-net-lanes-0144 P3: our own Navi's sound (SLink) user ([[[navi + 0x270] + 0x68] + kXLinkSoundUser]; 0: she
+// is not out). Her voice (the game's call when the player calls her, "Hey!", "Listen!": names NaviVoice takes) goes out
+// as LINK_SOUND piece kNaviPiece, and each other game starts it on our fairy's own sound user (NaviVoicePlayer). Only
+// her voice: her other sounds (her wings) are her fairy's own on each screen, so they are not sent twice.
+void SetOurNaviSoundUser(std::uint64_t user);
+std::uint64_t OurNaviSoundUser();
+inline constexpr std::string_view kNaviVoicePrefix = "Voice_";
+inline bool NaviVoice(std::string_view name) {
+    return name.size() > kNaviVoicePrefix.size() && name.starts_with(kNaviVoicePrefix);
+}
 
 // Reads guest memory; false when it cannot.
 using Read = std::function<bool(std::uint64_t address, void* out, std::size_t size)>;
@@ -183,6 +199,8 @@ EmitCheck EmitCheckNow();
 void ResetEmitCheck();  // tests, and nothing else
 // The names kept since the last call, oldest first.
 std::vector<std::string> TakeCaught();
+// build-sync-net-lanes-0144 P3: our Navi's voice names kept since the last call (sent as LINK_SOUND piece kNaviPiece).
+std::vector<std::string> TakeCaughtNaviVoices();
 
 // design-fix-coop-sfx-dropout phase 1 (row 707): one count line every kSoundCountEveryMs while co-op is live and
 // another player's real Player copy was listed in that window. It counts what our Link's sound user emitted (the
@@ -332,7 +350,8 @@ struct Sound {
     std::uint64_t at_ms = 0;  // received (steady ms)
     bool effect = false;      // a LINK_EFFECT key (row 310), not a sound
     bool end = false;         // with effect: its end
-    std::uint8_t piece = 0;   // with effect: 0 the Link's user, slot + 1 a held piece's
+    std::uint8_t piece = 0;   // with effect: 0 the Link's user, slot + 1 a held piece's; kNaviPiece (also a sound:
+                              // her Navi's voice, build-sync-net-lanes-0144) her Navi's
 };
 
 // One player's sounds waiting to be played on their puppet.
@@ -532,6 +551,8 @@ Player::Cells EffectCells();
 Player EffectPlayer();
 // Row 316: her Navi's effect Player (one per puppet slot, its own cells block::kNavi*), played on her player's fairy.
 Player NaviEffectPlayer();
+// build-sync-net-lanes-0144 P3: her Navi's voice Player (one per puppet slot, block::kNaviVoice*), on her fairy's sound user.
+Player NaviVoicePlayer();
 // The held pieces' effect Player (one per puppet, on the piece in `slot`: a key for another slot moves it there).
 Player PieceEffectPlayer();
 // The piece Player's move to `want` (review-c123-22): while the old piece (still on the puppet) has a key started,

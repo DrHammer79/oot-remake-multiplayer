@@ -119,6 +119,7 @@ inline std::vector<Message> object_messages() {
   all.push_back(VoiceFrame{0, 7, voice::end, {}});
   all.push_back(LinkSound{2, "Pl_Voice_Attack_00"});
   all.push_back(LinkSound{0, "Ocarina_D"});
+  all.push_back(LinkSound{3, "Voice_LockOnEnemy_Hey", kLinkEffectNavi});  // her Navi's voice (build-sync-net-lanes-0144)
   all.push_back(LinkEffect{2, 0, "RotationCut_ChargeFull"});
   all.push_back(LinkEffect{3, 0, "Blur_Default", 1});  // a held piece's key: slot 0's sword
   all.push_back(LinkEffect{0, kLinkEffectEnd, "DinFire"});

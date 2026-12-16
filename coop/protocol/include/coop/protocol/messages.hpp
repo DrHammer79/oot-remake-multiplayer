@@ -1895,9 +1895,12 @@ struct PlayerLook {
   bool operator==(const PlayerLook&) const = default;
 };
 
+// build-sync-net-lanes-0144 (protocol 27): `piece` 0 the sender's Link's SLink user; kLinkEffectNavi her own Navi's
+// sound user (her voice, the game's call: "Voice_*" names), played on that player's fairy. Any other piece is refused.
 struct LinkSound {
   std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
   std::string name;                          // the asset's name
+  std::uint8_t piece = 0;                    // 0 the Link; kLinkEffectNavi (declared below) her Navi's voice
   bool operator==(const LinkSound&) const = default;
 };
 // LINK_EFFECT (501, row 310): an effect the game itself started on the
