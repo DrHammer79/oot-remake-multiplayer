@@ -9110,6 +9110,10 @@ private:
         for (const u64 a : CoopBossNative::TheTable().TakeOwnWants()) {
             sync_.NoteOwnBrainWant(a, now_us);
         }
+        // fix-gohma-start-0144: a boss copy's own AI left its owner's pre-battle ceiling wait (our Link looked up).
+        for (const u64 a : CoopBossNative::TheTable().TakeOwnFinds()) {
+            sync_.NoteOwnFind(a, now_us);
+        }
         // Issue 239: a followed copy was written where the Follower drew it, not where it was wished.
         const auto drawn = TheMover().Drawn();
         for (const PoseWrite& w : poses) {

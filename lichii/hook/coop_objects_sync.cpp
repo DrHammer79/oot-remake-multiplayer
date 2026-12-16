@@ -2657,6 +2657,24 @@ void Sync::NoteOwnBrainWant(std::uint64_t address, std::uint64_t now_us) {
     o.brain_want_at = now_us;
 }
 
+void Sync::NoteOwnFind(std::uint64_t address, std::uint64_t now_us) {
+    const auto it = objects_.find(address);
+    if (it == objects_.end() || !IsBoss(it->second.name)) {
+        return;
+    }
+    Object& o = it->second;
+    const bool waits = !o.received.empty() && o.received.back().animation &&
+                       WaitsOnCeilingForLink(o.name, o.received.back().animation->name);
+    if (!waits) {
+        return;  // a fight's own other move: the owner's verbs drive it, nothing to claim
+    }
+    if (o.own_find_at == 0 || now_us < o.own_find_at || now_us - o.own_find_at > kCeilingFindKeepUs) {
+        notes_.emplace_back("bosses: " + o.name + ": our game's own AI found our Link while its owner's waits on "
+                            "the ceiling: claimed for our game, its fight starts here (fix-gohma-start-0144)");
+    }
+    o.own_find_at = std::max<std::uint64_t>(now_us, 1);
+}
+
 std::optional<float> Sync::LureDistance(const proto::Vec3& at) const {
     std::optional<float> best;
     for (const proto::Vec3& lure : lures_) {
@@ -4603,7 +4621,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 owner->second.player != self && now_seen.contains(address) && !o.received.empty() &&
                 now_us >= o.received.back().time && now_us - o.received.back().time <= kPoseStaleUs &&
                 o.received.back().animation && WaitsOnCeilingForLink(o.name, o.received.back().animation->name) &&
-                UnderCeilingEnemy(o.position, *player_)) {
+                (UnderCeilingEnemy(o.position, *player_) ||
+                 // fix-gohma-start-0144: our Link looked up at her from anywhere (her own AI here found it)
+                 (o.own_find_at != 0 && now_us >= o.own_find_at && now_us - o.own_find_at <= kCeilingFindKeepUs))) {
                 ChaseStep(o, now_us);
             }
         }
