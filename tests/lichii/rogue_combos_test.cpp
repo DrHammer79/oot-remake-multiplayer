@@ -2,6 +2,7 @@
 // parts and rules, the Runner's ward gates and the Link side's combo rows.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
