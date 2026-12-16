@@ -103,6 +103,8 @@ inline std::vector<Message> object_messages() {
   all.push_back(OcarinaBend{0, 0, 0});
   all.push_back(Whisper{0, 2, "meet at the well"});
   all.push_back(Whisper{3, 16, "x"});
+  all.push_back(EventRing{0, {{0, 12}, {1, 0xffffffffu}}});
+  all.push_back(EventRing{4, {{7, 0}}});
   {
     FlagDigest d{3, 0x9e3779b9u, 1200, 0x8000000000000001ull, {}};
     for (std::size_t i = 0; i < d.buckets.size(); ++i) d.buckets[i] = static_cast<std::uint32_t>(i * 0x01010101u);
@@ -111,6 +113,8 @@ inline std::vector<Message> object_messages() {
   all.push_back(FlagDigest{});
   all.push_back(FlagDigestAsk{2, 0x12345678u, {0, 63, 7}});
   all.push_back(FlagDigestAsk{0, 0, {5}});
+  all.push_back(FlagLoad{0x9e3779b9u, 0xfffffffeu});
+  all.push_back(FlagLoad{});
   all.push_back(VoiceFrame{2, 65535, 0, {0xf8, 0xff, 0xfe}});
   all.push_back(VoiceFrame{0, 7, voice::end, {}});
   all.push_back(LinkSound{2, "Pl_Voice_Attack_00"});
@@ -227,9 +231,17 @@ inline std::vector<Message> every_message() {
     all.push_back(FormMoves{2, 1, 0, {}});
     all.push_back(KillCredit{0, 2, "Enemy_Stalchild"});
     all.push_back(KillCredit{3, 1, "Enemy_Moblin"});
+    all.push_back(GrabState{0, 2, 5, 1, kGrabOn});
+    all.push_back(GrabState{3, 1, 9, 4, static_cast<std::uint8_t>(static_cast<std::uint8_t>(GrabEnd::holder_gone) << 1)});
     all.push_back(SidePick{kHvSideOther});
     all.push_back(SideSet{3, 1});
     all.push_back(HvScore{{{1, 2, 0}, {3, 0, 4}}});
+    all.push_back(HvReady{3, 0});
+    all.push_back(HvReady{0, 3});
+    all.push_back(HvPreflight{0x05, {{1, 0}, {2, 0x11}}});
+    all.push_back(HvPreflight{});
+    all.push_back(HvSetup{HvStage::started, 7, 1, {}, {}});
+    all.push_back(HvSetup{HvStage::staged, 2, 0, "Spot04", "Entrance"});
     all.push_back(SideState{{SideEntry{1, HvSide::hero, SideReason::taken},
                              SideEntry{2, HvSide::villain, SideReason::taken}}});
     all.push_back(SideState{});

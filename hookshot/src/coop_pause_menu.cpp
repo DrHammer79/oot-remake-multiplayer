@@ -313,6 +313,8 @@ const std::vector<Command>& Commands() {
          "Host only, with Sides: Host assigns. /side #2 villain picks by number."},
         {"/round", "Says the Heroes vs Villains round: the time left, or who won."},
         {"/round start, /round stop", "The host only: starts a round for everyone, or ends it with no winner."},
+        {"/hv start, /hv start alone, /hv stop",
+         "The host only: starts Heroes vs Villains for everyone, or stops it."},
         {"/wait", "Says whether players are told to wait for the party in this game."},
         {"/wait on, /wait off", "The host only: tells players to wait for the party before a boss door, or stops it."},
         // Down but not out (docs/play-online.md "Down but not out"; lichii/hook/coop_dbno.cpp Parse).
@@ -432,8 +434,11 @@ const char* PageWord(Page page) {
     case Page::kSharedItems: return "shared-items";
     case Page::kDifficulty: return "difficulty";
     case Page::kGameModes: return "game-modes";
+    case Page::kHvSetup: return "hv-setup";
+    case Page::kHvRules: return "hv-rules";
     case Page::kAddress: return "address";
     case Page::kFindOptions: return "find-options";
+    case Page::kTrial: return "trial";
     case Page::kCustomDifficulty: return "custom-difficulty";
     }
     return "unknown";
@@ -540,9 +545,11 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     // (Race mode and Heroes vs Villains are never both on: the one that is on is turned off first)
     const bool hv_blocks_race = options_.hv.on && !options_.race;
     Row race_row = Toggle("Race mode", options_.race);
-    race_row.fixed = hv_blocks_race;
+    const bool trial_blocks_race = TrialOn() && !options_.race;   // (design-rogue-core 4.6: one game mode at a time)
+    race_row.fixed = hv_blocks_race || trial_blocks_race;
     out.push_back({race_row, Act::kRace,
-                   hv_blocks_race ? std::string("Heroes vs Villains is on: turn it off first. The two cannot both be "
+                   trial_blocks_race ? std::string("Not during a Trial of Courage run.")
+                   : hv_blocks_race ? std::string("Heroes vs Villains is on: turn it off first. The two cannot both be "
                                                 "on.")
                    : guest ? std::string(kYourNextHost) + " " + race_now
                    : live && options_.race != session_.race
@@ -667,59 +674,364 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                    false, dbno_read});
 }
 
-constexpr int kHvPages = 8;   // Game modes' pages while Heroes vs Villains is on (the last: Sides)
+constexpr int kHvPages = 7;   // More rules' pages (design-hv-setup-menu-0144: the mode, sides and preset are the setup page's)
 
 namespace {
-// The Preset row: Casual (the defaults), Hunt (free play, tougher Villains), Match (rounds). A preset sets every
-// value but the mode itself and who picks the sides. No wire key: the row reads which one the values are.
-constexpr const char* kHvPresets[] = {"Casual", "Hunt", "Match"};
+// The Preset row (coop/protocol/heroes_villains.hpp hv_preset: the setup line names it the same way).
+constexpr const auto& kHvPresets = coop::protocol::kHvPresetNames;
 coop::protocol::HvSettings HvPreset(int which, const coop::protocol::HvSettings& keep) {
-    coop::protocol::HvSettings s;
-    s.on = keep.on;
-    s.host_sides = keep.host_sides;
-    if (which == 1) {
-        s.bonus_pct = 150;
-        s.eject_s = 5;
-        s.hero_respawns = 5;
-        s.malice_start = 2;
-        s.malice_s = 60;
-    } else if (which == 2) {
-        s.rounds = true;
-        s.villain_lives = 5;
-    }
-    return s;
+    return coop::protocol::hv_preset(which, keep);
 }
-int HvPresetOf(const coop::protocol::HvSettings& s) {
-    for (int i = 0; i < 3; ++i) {
-        if (s == HvPreset(i, s)) return i;
-    }
-    return -1;
-}
+int HvPresetOf(const coop::protocol::HvSettings& s) { return coop::protocol::hv_preset_of(s); }
 }  // namespace
 
 bool Menu::RaceBlocksHv() const { return options_.race || (InSession() && session_.race); }
 
 namespace {
-constexpr int kHvPlayerRows = 5;   // player rows on a Sides page, under Page and Sides
+constexpr int kHvPlayerRows = 5;   // player rows on a setup page's Players page, under Page
+// A check as a row's short value (the title's rows are the game's buttons: kTitleRowBytes); the help says it whole.
+const char* HvCheckShort(std::uint16_t bit) {
+    namespace proto = coop::protocol;
+    switch (bit) {
+    case proto::kHvCheckNoReady: return "Checking...";
+    case proto::kHvCheckNoSpirit: case proto::kHvCheckKinds: return "Pack older";
+    case proto::kHvCheckModsPending: return "Reading mods";
+    case proto::kHvCheckModsDiffer: return "Mods differ";
+    case proto::kHvCheckSeed: return "Other seed";
+    case proto::kHvCheckRelease: return "Other release";
+    default: return "Not ready";
+    }
 }
 
-int Menu::HvPages() const {
-    const bool rows = InSession() && session_.hosting && options_.hv.host_sides;
-    const int players = rows ? static_cast<int>(session_.sides.size()) : 0;
-    return kHvPages + std::max(0, (players - 1) / kHvPlayerRows);
+// A player's name on a setup row, cut so name and value fit a title row (the game's button, kTitleRowBytes).
+std::string HvRowName(const std::string& name, const std::string& value) {
+    return TitleGameName(name, "", 2 + value.size());
 }
 
-void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
-    // Heroes vs Villains (docs/heroes-villains.md "Host options"): the host's own values count at once (the server
-    // takes them; a change in a round at the next round); a guest sees the host's, fixed.
+// The arena's words on the Trial of Courage page (design-rogue-core 3: P1 one value, read only).
+std::string TrialArenaWords(const std::string& scene) {
+    if (scene.empty() || scene == "BarinadeStage" || scene == "GanondorfStage" || scene == "StalfosWeakStage") {
+        return "Sealed room";
+    }
+    if (scene == "HyruleField") return "Hyrule Field";
+    return scene;
+}
+
+std::string TrialClock(std::uint32_t ms) {
+    const std::uint32_t s = ms / 1000;
+    const std::uint32_t sec = s % 60;
+    return std::to_string(s / 60) + (sec < 10 ? ":0" : ":") + std::to_string(sec);
+}
+}  // namespace
+
+Menu::Line Menu::TrialRow() const {
+    const Session::Trial& t = session_.trial;
+    if (!t.offered) {   // (an emulator kit: no save-folder switch at run time, design-rogue-core 3)
+        Line l{PageRow("Trial of Courage", "Not on this version."), Act::kNone,
+               "Trial of Courage needs the game's save folder switch, which this version does not have."};
+        l.read = true;
+        return l;
+    }
+    Row r = PageRow("Trial of Courage", t.state == 3   ? "Wave " + std::to_string(t.wave)
+                                        : t.state != 0 ? std::string("On")
+                                                       : std::string("Off"));
+    r.own_value = t.state == 3;   // ("Wave 3": a number, never looked up)
+    return {r, Act::kOpenTrial,
+            "Waves of enemies in a sealed arena, with a starter kit. Your story save is not changed."};
+}
+
+void Menu::TrialLines(std::vector<Line>& out) const {
+    const Session::Trial& t = session_.trial;
+    if (!t.offered) {
+        out.push_back({Note("Not on this version."), Act::kNone, {}});
+        return;
+    }
+    {   // design-rogue-field-arena F1: the host (or solo) picks it while no run is on; else the run's, read only
+        const bool pick = !TrialOn() && !Guest();
+        const std::string scene = !pick                         ? t.arena
+                                  : options_.trial_arena.empty() ? std::string("BarinadeStage")
+                                                                 : options_.trial_arena;
+        Row r = Choice("Arena", TrialArenaWords(scene));
+        r.fixed = !pick;
+        r.left = r.right = pick;
+        Line arena{r, Act::kTrialArena,
+                   "Where the run is fought: a sealed room the game itself uses for fights, or a circle in Hyrule "
+                   "Field at dusk (a story file that has reached the field)."};
+        arena.read = !pick;
+        out.push_back(arena);
+    }
+    if (TrialOn()) {
+        static constexpr const char* kStates[] = {"Off", "Travelling", "Get ready", "Wave", "Over", "Result", "Going back"};
+        const int s = std::clamp(session_.trial.state, 0, 6);
+        Row info = s == 3 ? Note("Wave " + std::to_string(t.wave) + "   " + TrialClock(t.elapsed_ms)) : Note(kStates[s]);
+        info.own_name = s == 3;
+        out.push_back({info, Act::kTrialInfo, {}});
+    }
+    if (session_.trial.state == 5 && !t.result.empty()) {   // (P1c: the result, design 4.5)
+        Row res = Note(t.result);
+        res.own_name = true;
+        out.push_back({res, Act::kTrialInfo, {}});
+        if (t.record) out.push_back({Note("A new record!"), Act::kTrialInfo, {}});
+    }
+    if (Guest()) {
+        out.push_back({Note("The host starts the run."), Act::kNone, {}});
+        return;
+    }
+    if (session_.trial.state == 5) {
+        out.push_back({Action("Again", ""), Act::kTrialAgain, "A fresh run from wave 1, with the starter kit again."});
+        out.push_back({Action("Back", ""), Act::kTrialBack, "Back to your story file as it was saved."});
+        return;
+    }
+    if (!TrialOn()) {
+        out.push_back({Action("Start run", "", !t.problem.empty()), Act::kTrialStart,
+                       t.problem.empty() ? std::string("Saves, goes to the title and loads a run file with a "
+                                                       "starter kit, then the arena. Your story save stays as it was.")
+                                         : t.problem});
+        return;
+    }
+    out.push_back({Action("End run", "", session_.trial.state == 6), Act::kTrialEnd,
+                   "Ends the run: back to your story file as it was saved."});
+}
+
+int Menu::HvPages() const { return kHvPages; }
+
+int Menu::HvSetupPages() const {
+    const int players = std::max<int>(1, static_cast<int>(session_.sides.size()));
+    return 1 + (players + kHvPlayerRows - 1) / kHvPlayerRows + 1;   // (the setup, the players, the checklist)
+}
+
+std::string Menu::HvNameOf(std::uint8_t number) const {
+    for (const auto& p : session_.sides) {
+        if (p.number == number) return p.name;
+    }
+    return "Player " + std::to_string(number);
+}
+
+std::string Menu::HvPlaceName(const std::string& scene) const {
+    const auto row = coop::protocol::hv_place_row(scene);
+    if (!row) return scene;
+    const std::string& game = session_.hv_place_names[*row];
+    return game.empty() ? std::string(coop::protocol::kHvPlaces[*row].name) : game;
+}
+
+// Phase 2: the host's Start waits while its kept place is a dungeon this save has not entered, or no save is in play to
+// tell (the server checks only that the place is one it knows: kHvSessionPlace).
+std::string Menu::HvPlaceHeld(const std::string& scene) const {
+    const auto row = coop::protocol::hv_place_row(scene);
+    if (!row) return {};
+    if (!session_.hv_entered) return "Load your save first: the Place is checked against it.";
+    if ((*session_.hv_entered & (1u << *row)) == 0) {
+        return HvPlaceName(scene) + " is not yet entered on this save: pick another Place.";
+    }
+    return {};
+}
+
+// The first failing line of the server's check, as Start's help says it (empty: none). The player's own lines first.
+std::string Menu::HvFirstFail(bool test_alone) const {
+    namespace proto = coop::protocol;
+    if (!session_.hv_preflight) return "Checking every player...";
+    const proto::HvPreflight& p = *session_.hv_preflight;
+    for (const auto& c : p.players) {
+        if (c.player == session_.self_number && c.bits != 0) {
+            return proto::hv_check_line(proto::hv_first_bit(c.bits), "", true);
+        }
+    }
+    std::uint8_t session = p.session;
+    if (test_alone) session &= static_cast<std::uint8_t>(~proto::kHvSessionAlone);
+    if (session != 0) return proto::hv_session_line(static_cast<std::uint8_t>(proto::hv_first_bit(session)));
+    for (const auto& c : p.players) {
+        if (c.bits != 0) return proto::hv_check_line(proto::hv_first_bit(c.bits), HvNameOf(c.player), false);
+    }
+    return {};
+}
+
+// design-hv-setup-menu-0144: the Heroes vs Villains setup page, from the title's Host a game and from Game modes. The
+// mode staged (on), the sides, the rules preset and Start; then the players and the server's checklist. Start is grey
+// with the first failing line as its help until every check passes.
+void Menu::HvSetupLines(std::vector<Line>& out, bool guest) const {
+    namespace proto = coop::protocol;
+    const proto::HvSettings& s = guest ? session_.hv : options_.hv;
+    const proto::HvStage stage = InSession() ? session_.hv_stage : proto::HvStage::off;
+    const bool running = stage == proto::HvStage::started;
+    const char* const kHostOnly = "Only the host changes this; it shows what the host chose.";
+    const auto help = [&](const char* mine) { return std::string(guest ? kHostOnly : mine); };
+    const bool race_blocks = !s.on && RaceBlocksHv();
+    const bool trial_blocks = !s.on && TrialOn();   // (design-rogue-core 4.6: one game mode at a time)
+    Row on = Choice("Heroes vs Villains", !s.on ? "Off" : running ? "Running" : "Ready to start");
+    on.fixed = guest || race_blocks || trial_blocks || running;
+    on.left = on.right = !on.fixed;
+    const Line mode{on, Act::kHv,
+                    help(trial_blocks  ? "Not during a Trial of Courage run."
+                         : race_blocks ? "Race mode is on: turn it off first (in a race you host, stop hosting too). The "
+                                       "two cannot both be on."
+                         : running   ? "Running: Stop it first to turn it off."
+                                     : "On: get it ready here, then Start puts it in force for everyone. A Villain is a "
+                                       "spirit no enemy sees, who takes over an enemy by touching it and fights the "
+                                       "Heroes.")};
+    if (!s.on) {
+        out.push_back(mode);
+        return;
+    }
+    const int pages = HvSetupPages();
+    const int page = std::clamp(hv_setup_page_, 0, pages - 1);
+    out.push_back({Choice("Page", std::to_string(page + 1) + "/" + std::to_string(pages)), Act::kHvSetupPage,
+                   "Left and Right (or A) turn the page: the setup, the players, the checklist."});
+    if (page == 0) {
+        out.push_back(mode);
+        // Phase 2: where Start sends everyone (Sides is the Players page's first row, so this page stays 7 rows).
+        Row place = Choice("Place", s.place.empty() ? std::string("Whole world") : HvPlaceName(s.place));
+        place.fixed = guest || running;
+        place.left = place.right = !place.fixed;
+        out.push_back({place, Act::kHvPlace,
+                       guest     ? std::string(kHostOnly)
+                       : running ? std::string("Running: a new place counts at the next Start.")
+                                 : std::string("Whole world: everyone plays where they are. A dungeon: on Start "
+                                               "everyone goes to its entrance, any age. Only dungeons this save has "
+                                               "entered.")});
+        if (!InSession()) {   // (the lobby's difficulty, picked as it is made: as the Host page's row)
+            std::vector<Line> difficulty;
+            DifficultyLines(difficulty);
+            if (!difficulty.empty()) out.push_back(difficulty.front());
+        }
+        const int preset = HvPresetOf(s);
+        Row rules = Choice("Rules", preset < 0 ? "Custom" : kHvPresets[preset]);
+        rules.fixed = guest;
+        rules.left = rules.right = !guest;
+        out.push_back({rules, Act::kHvPreset,
+                       help("Sets the values at once. Casual: the usual. Hunt: tougher Villains. Match: rounds.")});
+        out.push_back({PageRow("More rules", ""), Act::kOpenHvRules,
+                       "Every value: lives, respawns, rounds, ambush protection, Malice, names."});
+        if (guest) {
+            const std::string why = HvFirstFail(false);
+            out.push_back({Action(running ? "Running" : "Start", "", true), Act::kHvStart,
+                           running ? std::string("The host started it; only the host stops it.")
+                                   : "Only the host starts it." + (why.empty() ? std::string() : " " + why)});
+            return;
+        }
+        if (!InSession()) {
+            out.push_back({Action("Start", "", true), Act::kHvStart,
+                           "Start hosting first: then the players join and Start puts it in force."});
+            return;
+        }
+        if (running) {
+            out.push_back({Action("Stop", ""), Act::kHvStop,
+                           "Stops Heroes vs Villains for everyone: back to Ready to start, the sides kept."});
+            return;
+        }
+        std::string why = HvFirstFail(false);
+        if (why.empty()) why = HvPlaceHeld(s.place);
+        const bool starting = session_.hv_starting;
+        out.push_back({Action(starting ? "Starting..." : "Start", "", starting || !why.empty()), Act::kHvStart,
+                       !why.empty() ? why : std::string("Starts Heroes vs Villains for everyone.")});
+        const bool alone = session_.hv_preflight &&
+                           (session_.hv_preflight->session & proto::kHvSessionAlone) != 0 && HvFirstFail(true).empty() &&
+                           HvPlaceHeld(s.place).empty();
+        if (alone && !starting) {
+            out.push_back({Action("Test alone", ""), Act::kHvTestAlone,
+                           "Starts it with nobody else, to try it (the chat says \"hv setup: test alone\")."});
+        }
+        return;
+    }
+    if (page < pages - 1) {   // the players: who picks the sides, then each one's side
+        const std::size_t from = static_cast<std::size_t>(page - 1) * kHvPlayerRows;
+        Row sides = Choice("Sides", s.host_sides ? "Host assigns" : "Players pick");
+        sides.fixed = guest;
+        sides.left = sides.right = !guest;
+        out.push_back({sides, Act::kHvSides,
+                       help("Players pick: each player picks Hero or Villain. Host assigns: the host sets every side "
+                            "on the rows below, past the Villains number too.")});
+        if (session_.sides.empty()) {   // (the title, before hosting: only you)
+            out.push_back({Info(Choice("You", "Hero")), Act::kNone, "Players join once you host; each starts a Hero."});
+            return;
+        }
+        for (std::size_t i = 0; i < kHvPlayerRows && from + i < session_.sides.size(); ++i) {
+            const auto& p = session_.sides[from + i];
+            const char* side = p.side == proto::HvSide::villain ? "Villain" : "Hero";
+            if (!guest && s.host_sides && !running) {
+                const auto act = static_cast<Act>(static_cast<int>(Act::kHvAssign1) + static_cast<int>(i));
+                out.push_back({Choice(HvRowName(p.name, side), side), act, "This player's side: Left, Right or A switches it."});
+            } else if (p.number == session_.self_number && !s.host_sides) {
+                Row r = Choice(HvRowName(p.name, side), side);
+                r.left = r.right = true;
+                out.push_back({r, Act::kHvSide,
+                               "Your side. Hero: you play Link. Villain: a spirit no enemy sees, who takes over an "
+                               "enemy by running into it (as /side villain). The host sets how many may be Villains."});
+            } else {
+                out.push_back({Info(Choice(HvRowName(p.name, side), side)), Act::kNone,
+                               s.host_sides ? "Sides: Host assigns. The host picks the sides."
+                                            : "Each player picks their own side."});
+            }
+        }
+        return;
+    }
+    // The checklist: the server's check, the failing lines first (yours first, each the fix itself as the row: a title
+    // row's 40 bytes, hv_check_line), else every player ready; last, Copy setup (Phase 3).
+    if (!InSession()) {
+        out.push_back({Info(Choice("Checklist", "Not hosting")), Act::kNone,
+                       "Once you host, every player's pack, mods and co-op release are checked here."});
+        return;
+    }
+    const Line copy{Action("Copy setup", ""), Act::kHvCopy,
+                    running ? std::string("Copies the \"hv setup:\" line every log got on Start: paste it with a report.")
+                            : std::string("Copies the setup as one \"hv setup:\" line (ready to start): paste it with a "
+                                          "report.")};
+    if (!session_.hv_preflight) {
+        out.push_back({Info(Choice("Checklist", "Checking...")), Act::kNone, "The server checks every player."});
+        out.push_back(copy);
+        return;
+    }
+    const proto::HvPreflight& p = *session_.hv_preflight;
+    constexpr std::size_t kRows = 5;   // (under Page, over Copy setup: 7 rows)
+    std::vector<Line> rows;
+    for (std::uint8_t bit = 1; bit != 0 && bit <= proto::kHvSessionPlace; bit = static_cast<std::uint8_t>(bit << 1)) {
+        if ((p.session & bit) == 0) continue;
+        rows.push_back({Info(Choice("Game", bit == proto::kHvSessionAlone ? "Alone" : "Not ready")), Act::kNone,
+                        proto::hv_session_line(bit)});
+    }
+    const auto player_rows = [&](bool own) {
+        for (const auto& c : p.players) {
+            if ((c.player == session_.self_number) != own || c.bits == 0) continue;
+            for (std::uint16_t bit = 1; bit <= proto::kHvCheckAll; bit = static_cast<std::uint16_t>(bit << 1)) {
+                if ((c.bits & bit) == 0) continue;
+                const std::string line = proto::hv_check_line(bit, HvNameOf(c.player), own);
+                if (own) {   // (what to change, as the row: "Your mods differ: open the Mods tab"; once each)
+                    const bool told = std::any_of(rows.begin(), rows.end(), [&](const Line& l) { return l.row.name == line; });
+                    if (!told) rows.push_back({Info(Choice(line, "")), Act::kNone, line + "."});
+                    continue;
+                }
+                const char* value = HvCheckShort(bit);
+                rows.push_back({Info(Choice(HvRowName(HvNameOf(c.player), value), value)), Act::kNone, line});
+            }
+        }
+    };
+    player_rows(true);
+    player_rows(false);
+    if (rows.empty()) {
+        out.push_back({Info(Choice("All players ready", "")), Act::kNone, "Every check passed: Start is open."});
+        for (const auto& c : p.players) {
+            if (out.size() >= 2 + kRows) break;
+            out.push_back({Info(Choice(HvRowName(HvNameOf(c.player), "Ready"), "Ready")), Act::kNone, "Ready."});
+        }
+        out.push_back(copy);
+        return;
+    }
+    const std::size_t more = rows.size() > kRows ? rows.size() - (kRows - 1) : 0;
+    if (more != 0) rows.resize(kRows - 1);
+    out.insert(out.end(), rows.begin(), rows.end());
+    if (more != 0) {
+        out.push_back({Info(Choice("And more", std::to_string(more))), Act::kNone, "Fix the lines above first."});
+    }
+    out.push_back(copy);
+}
+
+void Menu::HvLines(std::vector<Line>& out, bool guest) const {
+    // Heroes vs Villains' More rules (docs/heroes-villains.md "Host options"): the host's own values count at once
+    // (the server takes them; a change in a round at the next round); a guest sees the host's, fixed.
     namespace proto = coop::protocol;
     const proto::HvSettings& s = guest ? session_.hv : options_.hv;
     const char* const kHostOnly = "Only the host changes this; it shows what the host chose.";
     const auto help = [&](const char* mine) { return std::string(guest ? kHostOnly : mine); };
     const auto count = [](int v) { return v == proto::kHvUnlimited ? std::string("Unlimited") : std::to_string(v); };
-    Row on = Toggle("Heroes vs Villains", s.on);
-    const bool race_blocks = !s.on && RaceBlocksHv();
-    on.fixed = guest || race_blocks;
     const auto choice = [&](const char* name, std::string value, Act act, const char* what) {
         Row r = Choice(name, std::move(value));
         r.fixed = guest;
@@ -731,36 +1043,11 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
         r.fixed = guest;
         out.push_back({r, act, help(what)});
     };
-    if (race != nullptr) out.push_back(*race);
-    out.push_back({on, Act::kHv,
-                   help(race_blocks
-                            ? "Race mode is on: turn it off first (in a race you host, stop hosting too). The two "
-                              "cannot both be on."
-                            : "On: a player may pick the Villains (/side villain): a spirit no enemy sees, who takes "
-                              "over an enemy by touching it and fights the Heroes. Counts at once in a game you "
-                              "host.")});
-    if (!s.on) return;   // (its values only while it is on, so a dimmed list never runs on)
     // Pages of at most 7 rows, the Page row first (Find a game's): the page turns with Left, Right or A.
-    std::vector<Line> first(out.end() - (race != nullptr ? 2 : 1), out.end());
-    out.erase(out.end() - static_cast<std::ptrdiff_t>(first.size()), out.end());
     const int page = std::clamp(hv_page_, 0, HvPages() - 1);
     out.push_back({Choice("Page", std::to_string(page + 1) + "/" + std::to_string(HvPages())), Act::kHvPage,
                    "Left and Right (or A) turn the page of Heroes vs Villains values."});
     if (page == 0) {
-        out.insert(out.end(), first.begin(), first.end());
-        const int preset = HvPresetOf(s);
-        choice("Preset", preset < 0 ? "Custom" : kHvPresets[preset], Act::kHvPreset,
-               "Sets the values at once. Casual: the usual. Hunt: tougher Villains. Match: rounds.");
-        if (InSession()) {   // (every player's own pick, the host's too: SIDE_PICK, /side)
-            Row side = Choice("Your side", session_.side == proto::HvSide::villain ? "Villain" : "Hero");
-            side.fixed = s.host_sides;
-            side.left = side.right = !s.host_sides;
-            out.push_back({side, Act::kHvSide,
-                           s.host_sides ? "Sides: Host assigns. The host picks the sides."
-                                        : "Hero: you play Link. Villain: a spirit no enemy sees, who takes over an "
-                                          "enemy by running into it (as /side villain). The host sets how many may "
-                                          "be Villains."});
-        }
         choice("Villains", s.villains == 0 ? std::string("Automatic") : std::to_string(s.villains), Act::kHvVillains,
                "How many may be Villains at once (1 to 15). Automatic: one for every two Heroes. Lowered: the newest "
                "Villains become Heroes.");
@@ -818,20 +1105,6 @@ void Menu::HvLines(std::vector<Line>& out, bool guest, const Line* race) const {
                "How much of a raise a Villain gets when their enemy is beaten.");
         choice("Malice for a hit", std::to_string(s.malice_hit_pct) + "%", Act::kHvMaliceHit,
                "How much of a raise a Villain gets for a hit on a Hero.");
-        return;
-    }
-    if (page >= kHvPages - 1) {   // who picks the sides, and the host's pick for each player
-        choice("Sides", s.host_sides ? "Host assigns" : "Players pick", Act::kHvSides,
-               "Players pick: each player picks Hero or Villain. Host assigns: the host sets every side, here or "
-               "with /side <name> villain, past the Villains number too.");
-        if (guest || !s.host_sides || !InSession()) return;
-        const std::size_t from = static_cast<std::size_t>(page - (kHvPages - 1)) * kHvPlayerRows;
-        for (std::size_t i = 0; i < kHvPlayerRows && from + i < session_.sides.size(); ++i) {
-            const auto& p = session_.sides[from + i];
-            const auto act = static_cast<Act>(static_cast<int>(Act::kHvAssign1) + static_cast<int>(i));
-            out.push_back({Choice(p.name, p.side == proto::HvSide::villain ? "Villain" : "Hero"), act,
-                           "This player's side: Left, Right or A switches it."});
-        }
         return;
     }
     if (page == 3) {   // more of how a round goes
@@ -949,6 +1222,9 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({PageRow("Customize Link", "Colours"), Act::kOpenCustomize, kCustomizeHelp});
         }
         out.push_back({PageRow("Settings", ""), Act::kOpenSettings, kSettingsHelp});   // (M17: a button, no value)
+        // design-rogue-core P1b: on the title (no file played, no Game rules page there) Trial of Courage starts from
+        // here too, with no Host or Join; the pause tab reaches it by Game rules > Game modes.
+        if (title_ && !InSession()) out.push_back(TrialRow());
         break;
     case Page::kHost: {
         const bool typing_port = typing_ && typing_act_ == Act::kHostPort;
@@ -979,6 +1255,10 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({Toggle("Approve joins", options_.approve_joins), Act::kApproveJoins,
                            "On: you let in each player who asks to join (Let in or Refuse on Your game)."});
             out.push_back({PageRow("Game rules", ""), Act::kOpenRules, kNextHostRules});
+            if (rando_shortcut_ && !title_) {   // (design-rando-settings-menu-0143 phase 5, Q4: the seed's home is the Mods tab)
+                out.push_back({PageRow("Randomizer settings", "Mods tab"), Act::kOpenRando,
+                               "The randomizer's seed and settings for your game: the Mods tab, OoT Remake Randomizer."});
+            }
         }
         break;
     }
@@ -1283,8 +1563,11 @@ std::vector<Menu::Line> Menu::Lines() const {
     case Page::kCustomDifficulty:
         CustomDifficultyLines(out);
         break;
+    case Page::kTrial:
+        TrialLines(out);
+        break;
     case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty:
-    case Page::kGameModes: {
+    case Page::kGameModes: case Page::kHvSetup: case Page::kHvRules: {
         // design-menu-ux 3.1 (DESIGN QUESTION 12-07): today's rule rows and Acts, regrouped: Game rules is 7 rows in
         // the design's order; Down but not out, Shared items and Difficulty are its child pages
         std::vector<Line> all;
@@ -1307,9 +1590,22 @@ std::vector<Menu::Line> Menu::Lines() const {
         // (Heroes vs Villains: the first host's values, set as it hosted; a migrated host sees them as a guest does)
         const bool hv_guest = guest || host_now;
         const bool hv_on = hv_guest ? session_.hv.on : options_.hv.on;
-        if (page_ == Page::kGameModes) {
-            const auto race = std::find_if(all.begin(), all.end(), [](const Line& l) { return l.act == Act::kRace; });
-            HvLines(out, hv_guest, race != all.end() ? &*race : nullptr);
+        if (page_ == Page::kGameModes) {   // Race mode, and the one way to Heroes vs Villains: its setup page
+            take({Act::kRace});
+            const coop::protocol::HvStage stage = InSession() ? session_.hv_stage : coop::protocol::HvStage::off;
+            out.push_back({PageRow("Heroes vs Villains", !hv_on                                      ? "Off"
+                                                         : stage == coop::protocol::HvStage::started ? "Running"
+                                                                                                     : "Ready"),
+                           Act::kOpenHvSetup, "Choose who is who, check every player, then Start it for everyone."});
+            out.push_back(TrialRow());   // design-rogue-core P1b: after Heroes vs Villains
+            break;
+        }
+        if (page_ == Page::kHvSetup) {
+            HvSetupLines(out, hv_guest);
+            break;
+        }
+        if (page_ == Page::kHvRules) {
+            HvLines(out, hv_guest);
             break;
         }
         std::vector<Line> difficulty;
@@ -1333,8 +1629,11 @@ std::vector<Menu::Line> Menu::Lines() const {
         {
             const auto race = std::find_if(all.begin(), all.end(), [](const Line& l) { return l.act == Act::kRace; });
             const bool race_on = race != all.end() && race->row.on;
-            out.push_back({PageRow("Game modes", race_on ? "Race" : hv_on ? "Heroes vs Villains" : "Off"),
-                           Act::kOpenGameModes, "Race mode, and Heroes vs Villains."});
+            out.push_back({PageRow("Game modes", race_on    ? "Race"
+                                                 : hv_on    ? "Heroes vs Villains"
+                                                 : TrialOn() ? "Trial of Courage"
+                                                             : "Off"),
+                           Act::kOpenGameModes, "Race mode, Heroes vs Villains and Trial of Courage."});
         }
         take({Act::kPartyWait, Act::kPauseWorld});
         out.push_back({PageRow("Shared items", ""), Act::kOpenSharedItems,
@@ -1585,6 +1884,9 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
                            Act::kRoom, "Your game's name in Join a game: 3 to 24 letters, digits, - or _."});
         }
         DifficultyLines(out);   // (the lobby's, picked as it is made: in force from the start, shown in the lists)
+        // design-hv-setup-menu-0144: the Heroes vs Villains setup, ready before hosting.
+        out.push_back({Action("Heroes vs Villains", options_.hv.on ? "Ready" : "Off"), Act::kOpenHvSetup,
+                       "Get Heroes vs Villains ready: sides, rules, then Start once everyone is in."});
         out.push_back({Action("Start hosting", "", guest), Act::kStartHost,
                        guest ? "You are in a friend's game: leave it first (Join a game)."
                              : "Starts your game on this PC. They play on your save."});
@@ -1615,6 +1917,11 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
         out.push_back({Action("Paste answer code", ""), Act::kPasteAnswer,
                        "Only when your friend's game shows an answer code: copy it, then press A here."});
     }
+    {   // design-hv-setup-menu-0144: the Heroes vs Villains setup, once hosting too (its Start is there)
+        const bool running = session_.hv_stage == coop::protocol::HvStage::started;
+        out.push_back({Action("Heroes vs Villains", !options_.hv.on ? "Off" : running ? "Running" : "Ready"),
+                       Act::kOpenHvSetup, "Sides, rules, every player's check, and Start for everyone."});
+    }
     out.push_back({Action("Stop hosting", ""), Act::kLeave,
                    "Ends your game for everyone in it. Back keeps it going."});
 }
@@ -1637,7 +1944,7 @@ bool Menu::BackLeaves() const {
     case Page::kMain: return true;
     case Page::kJoin: return !seed_offer_ && (!title_ || InSession());   // (the title's Join page: back to the list; a seed offer: No)
     case Page::kFind: return title_;
-    case Page::kAddress: case Page::kFindOptions: return true;
+    case Page::kAddress: case Page::kFindOptions: case Page::kTrial: return true;
     case Page::kCustomize: return false;
     case Page::kHost:
     case Page::kLocal:
@@ -1647,7 +1954,7 @@ bool Menu::BackLeaves() const {
     case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap: case Page::kSetHosting:
     case Page::kSetGame:
     case Page::kWhoCanJoin: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty:
-    case Page::kCustomDifficulty: case Page::kGameModes: return true;
+    case Page::kCustomDifficulty: case Page::kGameModes: case Page::kHvSetup: case Page::kHvRules: return true;
     }
     return true;
 }
@@ -1769,6 +2076,9 @@ void Menu::Open(Page page) {
     case Page::kSharedItems: Open(Page::kRules); Decide(Act::kOpenSharedItems); return;
     case Page::kDifficulty: Open(Page::kRules); Decide(Act::kOpenDifficulty); return;
     case Page::kGameModes: Open(Page::kRules); Decide(Act::kOpenGameModes); return;
+    case Page::kTrial: Open(Page::kGameModes); Decide(Act::kOpenTrial); return;
+    case Page::kHvSetup: Open(hv_setup_from_); Decide(Act::kOpenHvSetup); return;
+    case Page::kHvRules: Open(Page::kHvSetup); Decide(Act::kOpenHvRules); return;
     case Page::kCustomDifficulty: Open(Page::kDifficulty); Decide(Act::kOpenCustomDifficulty); return;
     case Page::kQuestion: break;   // (only a row asks a question: Ask)
     }
@@ -1851,6 +2161,15 @@ void Menu::SetNote(std::vector<std::string> lines) {
 // Seed gate (docs/seed-gate.md): the offer's rows. Its words are the module's own (names, seed words): shown as they are.
 void Menu::SeedOfferLines(std::vector<Line>& out) const {
     const SeedOffer& o = *seed_offer_;
+    if (seed_view_ && !title_ && o.state == SeedOffer::State::kAsk && !o.settings_lines.empty()) {
+        // (design-rando-settings-menu-0143 phase 3: View settings: what the host changed, OOTRR's words; B goes back)
+        for (const std::string& text : o.settings_lines) {
+            Row r = Note(text);
+            r.own_name = true;
+            out.push_back({r, Act::kNone, {}, true});
+        }
+        return;
+    }
     for (const std::string& text : o.lines) {
         Row r = Note(text);
         r.own_name = true;
@@ -1865,11 +2184,17 @@ void Menu::SeedOfferLines(std::vector<Line>& out) const {
     };
     if (o.state == SeedOffer::State::kAsk && !o.yes.empty()) action(o.yes, Act::kSeedYes);
     if (o.state == SeedOffer::State::kDone) action("Okay", Act::kSeedOk);
+    if (!title_ && o.state == SeedOffer::State::kAsk && !o.settings_lines.empty()) {   // (off the title only)
+        Row r = Action("View settings", o.settings);
+        r.own_value = true;
+        out.push_back({r, Act::kSeedView, "Every setting the host changed from OOTRR's default.", false});
+    }
 }
 
 void Menu::SetSeedOffer(std::optional<SeedOffer> offer) {
     const bool moved = offer && (!seed_offer_ || seed_offer_->state != offer->state);
     seed_offer_ = std::move(offer);
+    if (moved || !seed_offer_) seed_view_ = false;
     if (moved) {   // (a new offer or a new step: the page opens on its one row to press, if any)
         note_.clear();
         Go(Page::kJoin, seed_offer_->state == SeedOffer::State::kDone ? Act::kSeedOk : Act::kSeedYes);
@@ -2344,6 +2669,11 @@ bool Menu::Press(Input input) {
             Go(Page::kMain, Act::kOpenHost);
             break;
         case Page::kJoin:
+            if (seed_offer_ && seed_view_) {   // (View settings: back to the question)
+                seed_view_ = false;
+                Go(Page::kJoin, Act::kSeedView);
+                break;
+            }
             if (seed_offer_) {   // (seed gate: Back is No; nothing while the seed is built; on the done page, as Okay)
                 Decide(seed_offer_->state == SeedOffer::State::kDone ? Act::kSeedOk : Act::kSeedNo);
                 break;
@@ -2377,6 +2707,9 @@ bool Menu::Press(Input input) {
         case Page::kSharedItems: Go(Page::kRules, Act::kOpenSharedItems); break;
         case Page::kDifficulty: Go(Page::kRules, Act::kOpenDifficulty); break;
         case Page::kGameModes: Go(Page::kRules, Act::kOpenGameModes); break;
+        case Page::kTrial: Go(trial_from_, Act::kOpenTrial); break;
+        case Page::kHvSetup: Go(hv_setup_from_, Act::kOpenHvSetup); break;
+        case Page::kHvRules: Go(Page::kHvSetup, Act::kOpenHvRules); break;
         case Page::kCustomDifficulty: Go(custom_from_, Act::kOpenCustomDifficulty); break;
         case Page::kCustomize:   // (Press gave it to the page)
             break;
@@ -2432,6 +2765,12 @@ void Menu::Decide(Act act) {
             request_ = Request{Request::Kind::kSeedOk, {}};
         }
         break;
+    case Act::kSeedView:
+        if (seed_offer_ && !seed_offer_->settings_lines.empty()) {
+            seed_view_ = true;
+            Clamp();
+        }
+        break;
     case Act::kOpenHost:
         // (the title's Host page opens on Start hosting: one A hosts with the choices as they are (Private, the
         // players from Co-op Settings), the most a host needs; the choices are one Up away. It opened on Who can join,
@@ -2448,6 +2787,13 @@ void Menu::Decide(Act act) {
         request_ = Request{Request::Kind::kHost, {}};
         break;
     case Act::kOpenJoin:
+        // (fix-seed-builds-old-one-0144: a refused join's offer not answered yet: Join opens on it, never on the list.
+        // On the title the page had closed for the join, so the offer came while no page showed, and Join went on to
+        // the list: the player joined again, was refused again, and the old seed was built again at each start)
+        if (seed_offer_) {
+            Go(Page::kJoin, seed_offer_->state == SeedOffer::State::kDone ? Act::kSeedOk : Act::kSeedYes);
+            break;
+        }
         // (the title: Join opens on the list; from the list, Enter a code or address opens the Join page)
         if (title_ && page_ == Page::kMain && !InSession()) {
             Go(Page::kFind);
@@ -2534,14 +2880,35 @@ void Menu::Decide(Act act) {
     case Act::kOpenSetHosting: Go(Page::kSetHosting); break;
     case Act::kOpenSetGame: Go(Page::kSetGame); break;
     case Act::kOpenLobby: request_ = Request{Request::Kind::kOpenLobby, {}}; break;
+    case Act::kOpenRando: request_ = Request{Request::Kind::kOpenRando, {}}; break;
     case Act::kOpenLetIn: request_ = Request{Request::Kind::kOpenLobby, "let-in"}; break;   // (the Lobby's Let in page)
     case Act::kOpenWhoCanJoin: Go(Page::kWhoCanJoin); break;
     case Act::kOpenDownButNotOut: Go(Page::kDownButNotOut); break;
     case Act::kOpenSharedItems: Go(Page::kSharedItems); break;
     case Act::kOpenDifficulty: Go(Page::kDifficulty); break;
     case Act::kOpenGameModes:
-        hv_page_ = 0;
         Go(Page::kGameModes);
+        break;
+    case Act::kOpenHvSetup:   // (from Game modes, or the title's Host a game)
+        hv_setup_page_ = 0;
+        if (page_ != Page::kHvRules && page_ != Page::kHvSetup) hv_setup_from_ = page_;
+        Go(Page::kHvSetup);
+        break;
+    case Act::kOpenHvRules:
+        hv_page_ = 0;
+        Go(Page::kHvRules);
+        break;
+    case Act::kHvStart:   // (the module's /hv: one path with the chat box; the server checks it again)
+        request_ = Request{Request::Kind::kChat, "/hv start"};
+        break;
+    case Act::kHvTestAlone:
+        request_ = Request{Request::Kind::kChat, "/hv start alone"};
+        break;
+    case Act::kHvStop:
+        request_ = Request{Request::Kind::kChat, "/hv stop"};
+        break;
+    case Act::kHvCopy:
+        request_ = Request{Request::Kind::kCopyHvSetup, {}};
         break;
     case Act::kDifficultyNow: break;   // (read only: the values in force)
     case Act::kOpenCustomDifficulty:   // (from Game rules > Difficulty, or the Host page)
@@ -2550,6 +2917,26 @@ void Menu::Decide(Act act) {
         break;
     case Act::kResync: request_ = Request{Request::Kind::kResync, {}}; break;
     case Act::kUnstuck: request_ = Request{Request::Kind::kUnstuck, {}}; break;
+    case Act::kOpenTrial:
+        trial_from_ = page_ == Page::kMain ? Page::kMain : Page::kGameModes;
+        Go(Page::kTrial);
+        break;
+    case Act::kTrialStart:   // (design-rogue-core P1b: solo or host; the row is fixed with its reason otherwise)
+        if (!TrialOn() && !Guest() && session_.trial.offered && session_.trial.problem.empty()) {
+            request_ = Request{Request::Kind::kTrialStart, {}};
+        }
+        break;
+    case Act::kTrialEnd:
+        if (TrialOn() && !Guest()) request_ = Request{Request::Kind::kTrialEnd, {}};
+        break;
+    case Act::kTrialArena: Change(act, 1); break;   // (design-rogue-field-arena F1: A turns it as Right does)
+    case Act::kTrialInfo: break;   // (read only)
+    case Act::kTrialAgain:   // (design-rogue-core P1c: at the result, host/solo)
+        if (session_.trial.state == 5 && !Guest()) request_ = Request{Request::Kind::kTrialAgain, {}};
+        break;
+    case Act::kTrialBack:
+        if (session_.trial.state == 5 && !Guest()) request_ = Request{Request::Kind::kTrialEnd, {}};
+        break;
     case Act::kPasteJoin:   // (the clipboard; Paste joins at once when it held a code or an address)
         paste_join_ = true;
         request_ = Request{Request::Kind::kPaste, {}};
@@ -2630,6 +3017,7 @@ void Menu::Decide(Act act) {
     case Act::kFindSort:
     case Act::kFindPage:
     case Act::kHvPage:
+    case Act::kHvSetupPage:
     case Act::kHvSide:
     case Act::kHvRoundGo:
     case Act::kHvAssign1: case Act::kHvAssign2: case Act::kHvAssign3: case Act::kHvAssign4: case Act::kHvAssign5:
@@ -2807,6 +3195,7 @@ void Menu::Decide(Act act) {
     case Act::kHvNear:
     case Act::kHvShowNames:
     case Act::kHvSides:
+    case Act::kHvPlace:
     case Act::kHvLock:
     case Act::kHvEngaged:
     case Act::kHvGrace:
@@ -2901,6 +3290,11 @@ void Menu::Change(Act act, int step) {
         find_page_ = 0;
         Clamp();
         break;
+    case Act::kHvSetupPage:   // (round at both ends)
+        hv_setup_page_ = (std::clamp(hv_setup_page_, 0, HvSetupPages() - 1) + (step < 0 ? HvSetupPages() - 1 : 1)) %
+                         HvSetupPages();
+        Clamp();
+        break;
     case Act::kHvPage:   // (round at both ends, as Find a game's)
         hv_page_ = (std::clamp(hv_page_, 0, HvPages() - 1) + (step < 0 ? HvPages() - 1 : 1)) % HvPages();
         Clamp();
@@ -2909,7 +3303,7 @@ void Menu::Change(Act act, int step) {
         request_ = Request{Request::Kind::kChat, "/side switch"};
         break;
     case Act::kHvAssign1: case Act::kHvAssign2: case Act::kHvAssign3: case Act::kHvAssign4: case Act::kHvAssign5: {
-        const std::size_t i = static_cast<std::size_t>(std::clamp(hv_page_, 0, HvPages() - 1) - (kHvPages - 1)) * kHvPlayerRows +
+        const std::size_t i = static_cast<std::size_t>(std::max(0, std::clamp(hv_setup_page_, 0, HvSetupPages() - 1) - 1)) * kHvPlayerRows +
                               static_cast<std::size_t>(static_cast<int>(act) - static_cast<int>(Act::kHvAssign1));
         if (i >= session_.sides.size()) break;
         const auto& p = session_.sides[i];
@@ -3008,9 +3402,16 @@ void Menu::Change(Act act, int step) {
         options_.pickups_shared = !options_.pickups_shared;   // (two choices, as Gold Skulltulas)
         request_ = Request{Request::Kind::kSave, {}};
         break;
+    case Act::kTrialArena: {   // design-rogue-field-arena F1: Sealed room <-> Hyrule Field (trial_arena)
+        if (Guest() || TrialOn()) break;
+        options_.trial_arena = options_.trial_arena == "HyruleField" ? std::string() : std::string("HyruleField");
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    }
     case Act::kRace: {
         const bool want = step > 0 ? true : step < 0 ? false : !options_.race;
         if (want && !options_.race && options_.hv.on) break;   // (its row says why)
+        if (want && !options_.race && TrialOn()) break;        // (design-rogue-core 4.6: its row says why)
         options_.race = want;
         request_ = Request{Request::Kind::kSave, {}};
         break;
@@ -3027,12 +3428,14 @@ void Menu::Change(Act act, int step) {
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave:
     case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames:
-    case Act::kHvSides: case Act::kHvInfection: case Act::kHvAmbush: case Act::kHvLock: case Act::kHvEngaged:
+    case Act::kHvSides: case Act::kHvPlace: case Act::kHvInfection: case Act::kHvAmbush: case Act::kHvLock: case Act::kHvEngaged:
     case Act::kHvProtect: case Act::kHvGrace: case Act::kHvWarn: case Act::kHvWindup:
     case Act::kHvMalice: case Act::kHvMaliceStart: case Act::kHvMaliceTime: case Act::kHvMaliceLoss:
     case Act::kHvMaliceHit: {
         if (Guest() || RoleOf(session_) == Role::kHostNow) break;   // (a guest, and a migrated host, see the session's)
         if (act == Act::kHv && !options_.hv.on && step >= 0 && RaceBlocksHv()) break;   // (its row says why)
+        if (act == Act::kHv && !options_.hv.on && step >= 0 && TrialOn()) break;   // (design-rogue-core 4.6)
+        if (act == Act::kHv && InSession() && session_.hv_stage == coop::protocol::HvStage::started) break;   // (Stop first)
         coop::protocol::HvSettings& s = options_.hv;
         const auto flip = [&](bool& b) { b = step > 0 ? true : step < 0 ? false : !b; };
         // The next value in `list` from `at` (wrapping; a value not in the list starts from the first).
@@ -3084,6 +3487,20 @@ void Menu::Change(Act act, int step) {
         case Act::kHvLeave: s.leave_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.leave_s)); break;
         case Act::kHvHop: s.hop_s = std::uint8_t(next({0, 1, 2, 3, 5, 10, 15, 20, 30}, s.hop_s)); break;
         case Act::kHvSides: s.host_sides = !s.host_sides; break;
+        case Act::kHvPlace: {   // (the whole world, then each place this save entered; all of them while not known)
+            if (InSession() && session_.hv_stage == coop::protocol::HvStage::started) break;   // (Stop first)
+            std::vector<std::string> list{std::string()};
+            for (std::size_t i = 0; i < coop::protocol::kHvPlaces.size(); ++i) {
+                if (session_.hv_entered && (*session_.hv_entered & (1u << i)) == 0) continue;
+                list.emplace_back(coop::protocol::kHvPlaces[i].scene);
+            }
+            auto at = std::find(list.begin(), list.end(), s.place);
+            const std::size_t n = list.size();
+            std::size_t k = at == list.end() ? 0 : static_cast<std::size_t>(at - list.begin());
+            k = at == list.end() ? (step < 0 ? n - 1 : 0) : step < 0 ? (k + n - 1) % n : (k + 1) % n;
+            s.place = list[k];
+            break;
+        }
         case Act::kHvShowNames:
             s.show_names = coop::protocol::HvNames(next({0, 1, 2}, int(s.show_names)));
             break;
@@ -3580,6 +3997,8 @@ View Menu::view() const {
     case Page::kSharedItems: v.help_title = CoopI18n::Tr("Shared items"); break;
     case Page::kDifficulty: v.help_title = CoopI18n::Tr("Difficulty"); break;
     case Page::kGameModes: v.help_title = CoopI18n::Tr("Game modes"); break;
+    case Page::kHvSetup: v.help_title = CoopI18n::Tr("Heroes vs Villains"); break;
+    case Page::kHvRules: v.help_title = CoopI18n::Tr("More rules"); break;
     case Page::kCustomDifficulty: v.help_title = CoopI18n::Tr("Custom values"); break;
     case Page::kCustomize:   // (above)
         break;
@@ -3588,6 +4007,7 @@ View Menu::view() const {
         break;
     case Page::kAddress: v.help_title = CoopI18n::Tr("Type an address"); break;
     case Page::kFindOptions: v.help_title = CoopI18n::Tr("List options"); break;
+    case Page::kTrial: v.help_title = CoopI18n::Tr("Trial of Courage"); break;
     }
     if (page_ == Page::kJoin && seed_offer_) {   // (seed gate: its lines are the rows; the help line only says why)
         v.help = !title_ && !seed_offer_->menu_help.empty() ? seed_offer_->menu_help
@@ -4062,6 +4482,7 @@ std::optional<Page> Menu::Opens(Act act) {
     case Act::kOpenNear: case Act::kOpenPublic: return Page::kFind;
     case Act::kOpenAddress: return Page::kAddress;
     case Act::kOpenFindOptions: return Page::kFindOptions;
+    case Act::kOpenTrial: return Page::kTrial;
     case Act::kOpenYourGame: return Page::kYourGame;
     case Act::kOpenInvite: return Page::kInvite;
     case Act::kOpenConnection: return Page::kConnection;
@@ -4077,6 +4498,8 @@ std::optional<Page> Menu::Opens(Act act) {
     case Act::kOpenSharedItems: return Page::kSharedItems;
     case Act::kOpenDifficulty: return Page::kDifficulty;
     case Act::kOpenGameModes: return Page::kGameModes;
+    case Act::kOpenHvSetup: return Page::kHvSetup;
+    case Act::kOpenHvRules: return Page::kHvRules;
     case Act::kOpenCustomDifficulty: return Page::kCustomDifficulty;
     default: return std::nullopt;
     }

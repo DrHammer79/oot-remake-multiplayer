@@ -160,6 +160,37 @@ inline bool InAir(bool was, bool air_command, bool holding, float dy, float vy) 
 // frame of that carry, in the air or not (an object's holder keeps the ground keep above: it walks by its stick).
 inline bool WholePut(bool air, bool player_carry) { return air || player_carry; }
 
+// fix-native-player-far-fallback-0144 (4 v0.14.3 installs, P1..P5: "P<n>'s real Player does not follow its player's
+// input: every copy is the plain puppet until the next session", in sessions with a connection loss, an arrival
+// watch, a PLAYER_INPUT not sent): a put-back is proof that the real Player does not follow its player's input only
+// when that input and their place both came on time. With no input coming the Queue (coop_player_input.h) hands it
+// the last stick again every frame, so it runs on while their place stands still (or its stick stands still while
+// their place moves on): a put-back every kFarWaitMs, the 5 in a row of ~3 s, from the network alone. A put there at
+// once (the first frame, or past kFarNowM: their place jumped, a warp or a void-out) is no stray of the body either.
+// Each of those is put back on their place all the same; it does not count.
+inline constexpr std::uint64_t kFreshMs = 500;  // their newest sample / input frames older than this: late
+enum class Count { counts, jump, samples_late, input_late, no_input };
+// k: a snap of Step; sample_age_ms: how old their newest place sample is (unset: not known, a local or test
+// target: not held against it); input_age_ms: since their last input frames came (unset: none came yet).
+inline Count PutCounts(const Keep& k, std::optional<std::uint64_t> sample_age_ms,
+                       std::optional<std::uint64_t> input_age_ms) {
+    if (k.wait != Wait::put || k.gap > kFarNowM) return Count::jump;
+    if (!input_age_ms) return Count::no_input;
+    if (*input_age_ms > kFreshMs) return Count::input_late;
+    if (sample_age_ms && *sample_age_ms > kFreshMs) return Count::samples_late;
+    return Count::counts;
+}
+inline const char* CountText(Count c) {
+    switch (c) {
+    case Count::counts: return "counted";
+    case Count::jump: return "their place jumped (a warp, a first frame)";
+    case Count::samples_late: return "their place samples came late";
+    case Count::input_late: return "their input came late";
+    case Count::no_input: return "no input of theirs came yet";
+    }
+    return "";
+}
+
 // The proof line: every kReportMs while anything was done, how often and how far it was off.
 class Meter {
 public:

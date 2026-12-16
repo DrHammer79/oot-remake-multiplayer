@@ -1485,3 +1485,43 @@ TEST_CASE("fix-boss-entry-giveup-0143: a Link in the water, the air, on Epona or
     CHECK_FALSE(CoopBoss::MovableVerb(70));      // Climb
     CHECK(CoopBoss::BossName(*CoopBoss::RoomOfScene("WaterTemple")) == "Morpha");
 }
+
+TEST_CASE("bsc-scenes-fix-close-0144: a defeat heard while we fight ends our fight too, and we say so once") {
+    // Our copy dies after its owner's: the owner's defeat comes first. Our BOSS_ROOM defeated tells the server's
+    // ledger that the fight ended in our game too (reports 892/896: "missing beaten" from a game that ran the death).
+    Sync s;
+    ToFight(s);
+    s.Receive(From(1, Forest(), proto::BossState::defeated));
+    auto a = s.Tick(Alive(Forest().arrive, false, true), 30 * kS);
+    CHECK(Has(a, proto::BossState::defeated));
+    CHECK(s.phase() == Sync::Phase::done);
+    a = s.Tick(Alive(Forest().arrive, false, true), 40 * kS);
+    CHECK_FALSE(Has(a, proto::BossState::defeated));
+    CHECK_FALSE(a.beaten_here);  // no death of ours is claimed
+}
+
+TEST_CASE("boss: with boss pull-in off we are never pulled in, and it is said once (build-sync-net-lanes-0144 P2)") {
+    Sync s;
+    s.SetPullIn(false);
+    s.Tick(Held(), 1 * kS);
+    s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    auto a = s.Tick(Held(), 2 * kS);
+    CHECK_FALSE(a.pull);
+    const auto said = [](const auto& out) {
+        return std::count_if(out.log.begin(), out.log.end(), [](const std::string& l) {
+            return l.find("LICHII_COOP_SYNC_BOSS_PULL=0") != std::string::npos;
+        });
+    };
+    CHECK(said(a) == 1);
+    for (int t = 3; t < 40; ++t) {
+        const auto b = s.Tick(Held(), static_cast<std::uint64_t>(t) * kS);
+        CHECK_FALSE(b.pull);
+        CHECK(said(b) == 0);
+        s.Receive(From(1, Forest(), proto::BossState::intro_end));
+    }
+    // On again (the default): pulled as before.
+    Sync on;
+    on.Tick(Held(), 1 * kS);
+    on.Receive(From(1, Forest(), proto::BossState::intro_end));
+    CHECK(on.Tick(Held(), 2 * kS).pull);
+}

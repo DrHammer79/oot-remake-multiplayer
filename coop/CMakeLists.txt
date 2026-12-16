@@ -20,6 +20,8 @@ add_library(coop_net STATIC
   net/src/clock.cpp
   net/src/client.cpp
   net/src/traffic.cpp
+  net/src/lanes.cpp
+  net/src/sync_switches.cpp
 )
 target_include_directories(coop_net PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/net/include")
 target_link_libraries(coop_net PUBLIC coop_protocol PRIVATE enet coop_warnings)
@@ -98,10 +100,11 @@ target_link_libraries(coop_overlay PUBLIC coop_presence PRIVATE coop_warnings)
 # no codec of its own (the game hands Opus in): Hookshot's module and the
 # tests both use it.
 add_library(coop_voice STATIC
+  voice/src/echo.cpp
   voice/src/engine.cpp
   voice/src/gate.cpp
   voice/src/jitter.cpp
   voice/src/spatial.cpp
 )
 target_include_directories(coop_voice PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/voice/include")
-target_link_libraries(coop_voice PUBLIC coop_protocol PRIVATE coop_warnings)
+target_link_libraries(coop_voice PUBLIC coop_protocol PRIVATE speexdsp_aec coop_warnings)

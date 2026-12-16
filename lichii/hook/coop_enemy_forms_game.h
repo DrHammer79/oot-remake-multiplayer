@@ -74,6 +74,13 @@ constexpr bool WorldVerb(std::int32_t v) {
     return false;
 }
 static_assert(WorldVerb(CoopEnemyForms::verb::kInterruptSmallHit) && WorldVerb(CoopEnemyForms::verb::kInterruptDie));
+// fix-torch-slug-glide-stuck-0144 F1: a reaction (ef::Slot::reaction): every kInterruptVerbs verb; Land / Fall are world
+// verbs a jump move meets by design, never a reaction.
+constexpr bool ReactionVerb(std::int32_t v) {
+    return v != 32 && v != 33 && WorldVerb(v);
+}
+static_assert(ReactionVerb(CoopEnemyForms::verb::kInterruptRepelled) && !ReactionVerb(32) && !ReactionVerb(33) &&
+              !ReactionVerb(40));
 // The asks OnRequest leaves to the game for a form of `kind`: every WorldVerb, but InterruptDrown only when the kind's
 // action root has that move (Kind::drowns). Asked of a root without it, the Drown stayed in slot 0 with nothing to play
 // (AS command Wait, result 4/2) and every Walk asked under it was refused (the Moblin in a 1.6 m stream).
@@ -270,6 +277,15 @@ bool TakeHeldRefusal() noexcept;
 // the body's small-hit reaction is asked at the caller's next move (ef::Pad::hit), streamed to the others' copies
 // by FORM_MOVES once taken. Nothing while no form is live.
 void AskReaction() noexcept;
+// fix-torch-slug-glide-stuck-0144 F3 (any thread): the victim's game said it guarded our form's swing (PVP_HURT
+// guarded): the body's Repelled is asked at the caller's next move (ef::Pad::repel), once, unless the kind's root
+// refused it. Nothing while no form is live.
+void AskRepelled() noexcept;
+// fix-torch-slug-glide-stuck-0144 F3 (the game thread's Life step of a player copy): our form's contact on that copy was
+// set to 0 this frame (the victim judges). A Repelled the game asks of our form within kZeroedRepelFrames of it is
+// answered taken and not run (OnRequest): the victim's word asks it (AskRepelled) when it really guarded.
+void NoteZeroedContact() noexcept;
+inline constexpr std::uint64_t kZeroedRepelFrames = 2;
 // The action verb wrap (any game thread): true when the request is not ours (our caller's, `own`) and is answered
 // `*answer` (taken) without the game: only the pad asks the form's moves (row 342 P-AI), but for the world's verbs
 // (WorldVerb: landing, falling and its body's own reactions, every Interrupt* verb). The form's brain verb is never changed by us and never refused (no AI to hold).

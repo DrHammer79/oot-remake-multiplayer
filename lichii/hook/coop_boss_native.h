@@ -41,6 +41,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -98,6 +99,20 @@ inline constexpr std::uint64_t kBsaBrainVerb = 0x28;      // s32, the current br
 // for the whole fight.)
 inline constexpr std::uint64_t kBsaActionVerbs = 0x54;
 inline constexpr std::size_t kBsaActionSlots = 5;
+// fix-enemy-heal-hold-verb40-0144 (read in the image, main+0xc08f0 / main+0xcb9c0): each action slot's record is the
+// u64 at BSA +0x1c0 + 8 * slot; its byte +0x7c bit 1 is "took a request since the BSA's last update" (set with bit 3
+// by the request function's accept path, main+0xc1100; with it set every request is answered 3, busy, main+0xc0f18).
+// Only the BSA update main+0xcb9c0 clears it (main+0xcbd1c, all five records), at the start of an update that runs;
+// when its actor (BSA +0x18) has any of bits 0xC4 in its request mask (u32 +0x464, the OR of its requests' masks)
+// the update skips that part and only writes 2 to BSA +0x44 (1 after a full update, main+0xcc3e8). A request taken
+// before such a gate keeps the slot's verb at +0x54 unchanged until the actor updates again.
+inline constexpr std::uint64_t kBsaActor = 0x18;
+inline constexpr std::uint64_t kBsaUpdateKind = 0x44;          // u32: 1 a full update, 2 a gated one
+inline constexpr std::uint64_t kBsaActionRecords = 0x1c0;
+inline constexpr std::uint64_t kRecordFlags = 0x7c;            // u8
+inline constexpr std::uint8_t kRecordTookRequest = 1u << 1;
+inline constexpr std::uint64_t kActorRequestMask = 0x464;      // u32
+inline constexpr std::uint32_t kActorUpdateGate = 0xC4;
 inline constexpr std::uint64_t kBsaActionAttributes = 0x1a40;
 inline constexpr std::uint64_t kBsaAttributeStride = 0x10;
 inline constexpr std::uint64_t kBsaAttributeBits = 0x8;
@@ -436,11 +451,20 @@ enum class MadeOurs : std::uint8_t {
 // the corner after the one the leg was heading for) and can cross the lava pit, where no wall ends it. Its roll goes
 // on instead, to the place its old owner's roll was heading for (CoopBrainState: put into our Target slot in the
 // frame of the hand-over, before this table's caller); the next leg goes on from the carried corner.
+// fix-kd-down-stall-0144 (`in_stun`: its body in its old owner's stun, anim::IsStun, not one of our own game: the
+// callers' own-time check comes first): a boss's stun is its old owner's own AI's interrupt (King Dodongo's bomb:
+// DungeonBossDodongo.action.interruptweakpointhit.module, whose chance time counter ends his 'Down' after 180 frames,
+// 130 after the first hit; DungeonBossCommonParam ChanceTimeParameters). Our AI never ran it: no chance time here (no
+// hit takes life), nothing ends it, and the move it was in before (the old owner's, put in) is no move its body runs.
+// Neither go on nor start that move over: its AI chooses again (rows 1114 1116 1138 1139, 'Down' 25 s at one life).
 constexpr MadeOurs PlanMadeOurs(bool turns, std::optional<bool> attacking, bool put_action, bool own_ask_same,
                                 bool own_node, bool own_ask_other = false, bool in_ride = false,
-                                bool in_roll = false) {
+                                bool in_roll = false, bool in_stun = false) {
     if (put_action && in_roll) {
         return MadeOurs::roll_on;
+    }
+    if (in_stun) {
+        return MadeOurs::rechoose;
     }
     if (turns && attacking.has_value() && !*attacking && put_action) {
         return own_ask_same && !in_ride ? MadeOurs::resume : MadeOurs::rechoose;
@@ -491,6 +515,9 @@ struct Counts {
     std::uint64_t drift_fixes = 0;    // a copy's brain verb put back after it differed for long
     std::uint64_t minions_stopped = 0; // a copy boss's own minion not made (the owner's comes)
     std::uint64_t copy_own_run = 0;   // a copy's own change run (our event, its death, a rally sent back)
+    // fix-enemy-group-glitch-0144: entries an event in our game left running (its gate refused their pause): no own
+    // time for a copy, an owner's changes still sent. Once per entry and event.
+    std::uint64_t event_left_running = 0;
     // design-150-darklink-mirror-0141: a mirror copy's (Dark Link's) own brain and action changes run (it mirrors
     // our Link), the owner's states it dropped, our hits on it that took life (sent whole to the owner), and its
     // owner changes (the reasons are on the server's line).
@@ -569,6 +596,7 @@ struct Counts {
     std::uint64_t made_ours_own_other = 0;
     // Row 361: made ours mid-roll: its roll went on to its old owner's target place (PlanMadeOurs roll_on).
     std::uint64_t made_ours_mid_roll = 0;
+    std::uint64_t made_ours_mid_stun = 0;  // fix-kd-down-stall-0144: made ours in its old owner's stun: re-chosen
     // ... and of those, chosen again at the roll's end (its own AI's last ask was another move).
     std::uint64_t mid_roll_rechosen = 0;
     // B3 (design-b3-skulltula): our AI's asks of the move it is in (a repeat, IsRepeat): not recorded, not sent; an
@@ -587,6 +615,9 @@ struct Counts {
     // fix-enemy-move-same-verb-0143: holds where its slot runs the owner's very verb under a named variation (SlotRuns
     // cannot tell the variation: the run is its own or an earlier one, not the owner's put, which was answered busy).
     std::uint64_t heal_held_same_verb = 0;
+    // fix-enemy-heal-hold-verb40-0144: holds past kHealHoldSteps whose slot still took a request before the copy's
+    // last update (its game has not updated it since: the heal waits for the update, no give-up).
+    std::uint64_t heal_update_held = 0;
     std::uint64_t early_asks_learnt = 0;
     // enemy-sync phase 2 (held from the first frame): our bosses and enemies whose state now (the brain verb its
     // BSA is in) went out before any change of theirs was kept; copies first held from such a state.
@@ -706,9 +737,17 @@ public:
 
     // Our game runs an event now (the boss glue, every frame; the player
     // reader's event flag). Copies then run their own changes; the owner keeps
-    // none of its event's.
+    // none of its event's. Every entry is held by it (tests, the emulator's build).
     void SetEvent(bool running);
-    // design-pause-run-v2 phase 3: the boss and boss-part actors the table knows now (for BossEventHolds).
+    // fix-enemy-group-glitch-0144: the same, per actor. `keeps_running(actor)`: the event run's gate refused that
+    // actor's pause (CoopEventRefused: the host's World runs option), so the game runs it on through the event: a copy
+    // stays on its owner's changes (no own time, no ease back after), an owner goes on sending its own. Only the
+    // others are held. Before, one held actor held them all (BossEventHolds: every enemy of a big fight ran its own AI
+    // in any event, another player's door too, for the event and kAfterEventSteps after it, then was eased back; and
+    // every owner stopped sending, so the other screens' copies stood). A copy's own time starts kEventSettleSteps
+    // into the event (a refusal the walk makes a frame late keeps it on its owner's; its skipped asks are made late).
+    void SetEvent(bool running, const std::function<bool(std::uint64_t actor)>& keeps_running);
+    // design-pause-run-v2 phase 3: the boss and boss-part actors the table knows now.
     std::vector<std::uint64_t> Actors() const;
     // bsc-watch (design-boss-sync-complete phase 1): each copy's brain verb as its last step read it and its owner's
     // latest (only copies with both). Read only.
@@ -898,6 +937,14 @@ public:
 
     // Lines for the log since the last call (first sightings, first applies).
     std::vector<std::string> TakeNotes();
+    // tooling-crash-record-boss-brains-0144 (reports/rca-crash-null-node-800e9a54-0144.md, rows 1313/1281/1296/523): the
+    // table as the next crash record's note (patch-v4 0068 hos_crash_note, the record's coop_note lines): a head line
+    // "bosses n=<entries> step=<steps> zero_fixes=<all>", then one line an entry, the copies first: name, role (ours or
+    // copy=<owner>), bsa=, actor=, brain= (the verb its last step read; ? none), wanted= (the owner's verb we hold
+    // for it; - none), starts= / skipped= (its own starts run, own sets skipped), zero= (steps read at verb 0),
+    // drift_fixes=, and dying / plain / held / mirror when so. Lines are whole: one that would pass `cap` bytes is left
+    // out with the rest ("+<k> more"). No ':' or '/': the record's label() would redact the line. Empty: no entry.
+    std::string CrashNote(std::size_t cap) const;
     // B3 (3.4): the BSAs whose early asks are kept now (tests).
     std::size_t EarlyBsas() const;
     // Everything forgotten, the block too (tests; co-op off).
@@ -920,6 +967,9 @@ public:
     // A copy's own changes skipped up to this many steps before an event or
     // its own hit was seen are made then (about 0.2 s).
     static constexpr std::uint64_t kLookBackSteps = 12;
+    // fix-enemy-group-glitch-0144: steps into an event before a copy the game did not leave running takes its own
+    // time (SetEvent with keeps_running; below kLookBackSteps, so its asks skipped meanwhile are made late).
+    static constexpr std::uint64_t kEventSettleSteps = 2;
     // Steps a copy runs its own answer to a rally ball sent back to it (NoteOwnRally, about 2 s: the volley or the
     // knockdown's start; the knockdown's DAMAGE of 0 hands the boss to us meanwhile).
     static constexpr std::uint64_t kReactSteps = 120;
@@ -958,6 +1008,12 @@ public:
     // The server frees the fight lock of such a boss on its own (boss_stall_us), so it can be handed over.
     static constexpr std::uint64_t kStallSteps = 1500;
     static constexpr int kMaxStallRechoices = 3;  // per held move; then left (the server's hand-over is next)
+    // build-sync-enemies-0144 P1: a plain enemy (never judged by kStallSteps) is judged for this long after it was
+    // made ours: its body ran its old owner's moves as a copy, so a move it was handed in may be one its own AI never
+    // chose and never ends. Stuck for kPlainStallSteps there: its AI chooses again, at most once per held move.
+    static constexpr std::uint64_t kPlainWatchSteps = 1800;  // 30 s
+    static constexpr std::uint64_t kPlainStallSteps = 480;   // 8 s
+    static constexpr int kMaxPlainStallRechoices = 1;
     // Row 178's fall guard: our own boss (never a plain enemy, not dying, not in our event) whose place is this
     // far below its first seen place (its fight start: no boss room's floor is 40 m under its boss's start;
     // free fall covers it in under 3 s) fell out of its room: its AI chooses again once per fall (its brain
@@ -1068,6 +1124,10 @@ private:
         // Dodongo-roll-0131: until when its own time is our event's (kAfterEventSteps after it ended); a hit's
         // reaction or a start is not (CopyInOwnEvent).
         std::uint64_t event_until = 0;
+        // fix-enemy-group-glitch-0144: our event holds this actor now (SetEvent): the event's own changes are its,
+        // not the fight's. False for an actor the event leaves running (keeps_running) and with no event.
+        bool event_held = false;
+        bool left_running_counted = false;  // (Counts::event_left_running, once per event)
         std::uint64_t seen_since = 0;   // the step it was first seen in our walk
         bool held = false;
         bool held_noted = false;  // enemy-sync phase 2: 'held from the owner's first state' said (once per copy)
@@ -1092,6 +1152,7 @@ private:
         std::optional<std::int32_t> hold_action;
         std::optional<std::int32_t> hold_life;
         std::uint64_t hold_since = 0;
+        std::uint64_t made_ours_at = 0;  // build-sync-enemies-0144 P1: the step a copy became ours (0: not)
         std::uint64_t hold_asks = 0;
         int hold_rechoices = 0;
         bool rechoose = false;
@@ -1192,7 +1253,8 @@ private:
         bool no_node_noted = false;
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
-    void Hold(Entry& e, const Boss& b, bool member_waits);   // the owner's stall check (Publish)
+    void Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps = kStallSteps,
+              int max_rechoices = kMaxStallRechoices);   // the owner's stall check (Publish)
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)
     bool OwnTime(const Entry& e) const;   // the copy's own changes run now
     // fix-enemy-move-not-taken-0141: the front change is an owner's move for the slot answered busy (row 211): it goes
@@ -1241,6 +1303,7 @@ private:
     void Stream(Entry& e, std::string kind);
     std::uint64_t stream_notes_ = 0;
     std::uint64_t hold_notes_ = 0;  // the start holds' lines (at most kMaxStreamNotes)
+    std::vector<std::string> update_held_kinds_;  // fix-enemy-heal-hold-verb40-0144: kinds said once
 
     mutable std::mutex mutex_;
     std::map<std::uint64_t, Entry> by_bsa_;
@@ -1253,7 +1316,9 @@ private:
     // it, so a copy that lived through our entry's absence never holds a higher seq of us. Never cleared (not by
     // EndSession, a new game or Reset): a seq that only rises is harmless.
     std::uint32_t seq_high_ = 0;
-    bool event_ = false;           // our game runs an event (SetEvent)
+    bool event_ = false;           // our game runs an event (SetEvent); each entry's own: Entry::event_held
+    std::uint64_t event_since_ = 0;  // the step the event began (kEventSettleSteps)
+    bool event_all_ = true;          // the last SetEvent held every entry (no keeps_running)
     std::vector<std::string> dying_;  // the bodies whose death has begun (SetDying)
     bool Dying(std::string_view name) const;
     std::vector<std::string> not_begun_;  // the bodies whose fight has not begun here (SetNotBegun)

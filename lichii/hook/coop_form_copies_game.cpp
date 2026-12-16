@@ -37,6 +37,7 @@
 #include "coop_brain_state.h"
 #include "coop_navi_pos.h"
 #include "coop_pvp_native.h"
+#include "coop_dbno_game.h"  // design-form-grab phase 2: our Link's life over a hold (NG5)
 #include "coop_form_grab.h"
 #include "coop_hv_mode.h"
 #include "coop_hv_side.h"
@@ -50,6 +51,7 @@
 #include "coop_pvp_game.h"
 #include "coop_pvp_native_game.h"
 #include "coop_pvp_stun_game.h"
+#include "coop_show_delay.h"
 #include "coop_spawn.h"
 #include "coop_svc.h"
 
@@ -221,6 +223,30 @@ void Say(const std::string& text) {
     LOG_INFO(Core, "coop: enemy form copies: {}", text);
 }
 
+// design-form-grab phase 2 (any thread): our form's hold now (Frame sets it, the driver and the strike notes read it).
+struct GrabHolder {
+    std::atomic<bool> lock{false};
+    std::atomic<std::uint32_t> victims{0};  // bit n: player n is held by our form
+};
+GrabHolder& TheGrabHolder() {
+    static GrabHolder g;
+    return g;
+}
+
+// Our Link's life (the Life component the DBNO glue keeps, CoopDbno::kLifeValueEntry), none: not read.
+template <typename G>
+std::optional<std::int32_t> OurLinkLife(G& guest) {
+    const std::uint64_t comp = CoopDbno::OurLifeComponent();
+    std::uint64_t value = 0;
+    std::int32_t life = 0;
+    if (comp == 0 || !guest.Read(comp + CoopDbno::kLifeValueEntry, &value, sizeof value) || value == 0 ||
+        !guest.Read(value + 8, &life, sizeof life)) {
+        return std::nullopt;
+    }
+    return life;
+}
+
+
 std::string Hex(std::uint64_t v) {
     char text[24];
     std::snprintf(text, sizeof text, "%#llx", static_cast<unsigned long long>(v));
@@ -302,6 +328,15 @@ struct Shared {
     std::set<std::uint64_t> live;
     // A3m 1c, the caller to the present thread: our Link's Rider as this frame read it (C17).
     std::uint64_t ridden_key = 0;  // the copy our Rider rides (0: none of ours)
+    std::set<std::uint64_t> copy_ridden_keys;  // design-form-grab step 2b: Foe copies a Link copy's cell is bound to
+    // design-form-grab phase 2: the Foe copy holding our Link now and its form epoch (caller thread, from the Rider
+    // read), our Link's life (same read, NG5's line); the holds GRAB_STATE told us of (network thread in, present out);
+    // NG5's watch over one hold of ours (any thread: the Life-step hook's refusals).
+    std::optional<cg::Sender::Hold> grab_hold;
+    std::optional<std::int32_t> our_life;
+    cg::Pairs grab_pairs;
+    std::vector<std::string> grab_lines;
+    cg::OwnBiteWatch grab_bites;
     bool rider_any = false;        // it rides something
     bool rider_idle = true;        // its state is idle
 
@@ -406,6 +441,7 @@ public:
                 };
                 if (plan && fc::WriteSnap(write, st.actor, *plan, st.target, st.rows_want)) {
                     st.at = st.target;
+                    st.last_set = st.target;  // (fix-form-puppet-mirror-0144: NoteGap's own step starts here)
                     if (plan->rows) {
                         st.rows_at = st.rows_want;
                         if (st.sets_said < kTransformSetsSaid) {
@@ -454,6 +490,7 @@ private:
         std::optional<fc::Rows> rows_want;  // its player's sampled rotation as rows (none: place only)
         bool target_known = false;
         std::uint32_t done = 0;  // the seq of the newest move asked (fc::Copies::After)
+        fc::Copies::AskClock ask_clock;  // fix-form-puppet-mirror-0144: each move asked once the body shown has it
         std::vector<std::uint64_t> clear;  // bodies still to set to layer mask 0 this frame
         bool foe = false;        // A3m: the Foe copy (its sensors are not cleared)
         bool held = false;       // A3m 1c: its delete is held under our riding Link
@@ -486,7 +523,9 @@ private:
         std::uint8_t aim_place_cleared = 0;       // ... the slots (bit n) whose game clear was called this ask
         std::optional<float> anim_last_frame;     // its AS frame last read
         std::uint64_t gap_sets = 0;               // sets measured since the last gap line
-        float gap_sum_m = 0, gap_max_m = 0;
+        float gap_sum_m = 0, gap_max_m = 0;     // 'own step': the copy now vs the place of the last set
+        float travel_sum_m = 0, travel_max_m = 0;  // 'sample travel': the new sample vs the last set
+        std::optional<std::array<float, 3>> last_set;  // the place the last set wrote (none: no set yet)
         std::uint64_t proof_ms = 0;               // fix-hv-spirit-415-0141: a spirit fairy's last proof line
     };
 
@@ -568,6 +607,7 @@ private:
             }
         }
         std::uint64_t ridden_key = 0;
+        std::set<std::uint64_t> copy_ridden_keys;
         std::map<std::uint64_t, std::uint8_t> foes;
         const auto live = CoopSpawn::TheDirector().Live();
         std::map<std::uint64_t, State> next;
@@ -611,6 +651,8 @@ private:
                     SayGap(st);
                 }
                 st.done = 0;
+                st.ask_clock = {};  // (fix-form-puppet-mirror-0144: its newest move waits for its body once)
+                st.last_set.reset();
                 st.repeat.reset();
                 st.verb_now = 0;
                 st.anim_frames_said = st.anim_said = 0;
@@ -678,6 +720,9 @@ private:
                 live_keys.insert(t.key);
                 if (st.foe) {
                     foes.emplace(actor, t.player);
+                    if (CoopPuppet::GrabCopyRidesHost(actor)) {
+                        copy_ridden_keys.insert(t.key);  // (step 2b: its delete waits for the copy's unbind)
+                    }
                 }
                 if (ridden != 0 && ridden == actor) {
                     ridden_key = t.key;
@@ -747,8 +792,17 @@ private:
         }
         CoopLinkSound::SetFormCopies(sound);
         s.ridden_key = ridden_key;
+        s.copy_ridden_keys = std::move(copy_ridden_keys);
         s.rider_any = rider_any;
         s.rider_idle = rider_idle;
+        // design-form-grab phase 2 step 1: who holds our Link (the Foe copy's player and form epoch) for GRAB_STATE.
+        s.grab_hold.reset();
+        if (holder) {
+            if (const auto it = states_.find(ridden_key); it != states_.end()) {
+                s.grab_hold = cg::Sender::Hold{*holder, it->second.epoch};
+            }
+        }
+        s.our_life = OurLinkLife(guest);
         // design-form-grab phase 1 step 2: the holder's moves are kept, not asked, until the game's own release.
         if (grab_held_ && grab_held_ != holder) {
             s.copies.HoldBack(*grab_held_, false);  // (also when its copy is gone: never left held)
@@ -773,7 +827,12 @@ private:
             st.said_drive = true;
             Say("player " + std::to_string(st.player) + "'s copy: their moves drive it now (asked with no AI node)");
         }
+        const std::uint64_t now_ms = SteadyMs();
+        st.ask_clock.See(st.epoch, st.done, next.moves, now_ms);
         std::optional<fc::Copies::Ask> ask = fc::Copies::AskNow(st.actor != 0, next.moves, st.done);
+        if (ask && !st.ask_clock.Due(ask->move.seq, now_ms, fc::Copies::AskWaitMs(CoopShowDelay::Us(st.player)))) {
+            ask.reset();  // fix-form-puppet-mirror-0144: held for the body shown; the previous move repeats meanwhile
+        }
         const bool fresh = ask.has_value();
         if (fresh) {
             // design-form-move round 5 P2 (2): a locomotion verb is asked again every frame until the next verb.
@@ -826,7 +885,8 @@ private:
             guest.Read(bn::addr::ActionVerbAt(st.bsa, 0), &slot, sizeof slot);
             Say("form copy: player " + std::to_string(st.player) + " verb " + std::to_string(move.action.verb) +
                 (move.variant.empty() ? std::string() : ":" + move.variant) + " seq " + std::to_string(move.seq) +
-                " asked (slot was " + std::to_string(slot) + ")");
+                " asked (slot was " + std::to_string(slot) + ", after " +
+                std::to_string(st.ask_clock.WaitedMs(move.seq, now_ms)) + " ms)");
         }
         if (fresh) {
             ++st.asks_noted;  // (a per-frame repeat is not logged as an ask)
@@ -1086,20 +1146,28 @@ private:
         return c;
     }
 
-    // design-form-move round 5 P2 (2), gate G6: the copy's own step between two sets (its place before this frame's
-    // set vs its player's sample).
+    // design-form-move round 5 P2 (2), gate G6: the copy's own step between two sets. fix-form-puppet-mirror-0144: split
+    // in two. 'Own step': its place now vs the place the LAST set wrote (what its own module moved it); 'sample
+    // travel': the new sample vs that last set (its player's move in one frame: a slow frame of two games on one PC
+    // makes it long). Before, one number (the copy before the set vs the NEW sample) held both, so the sample's own
+    // travel read as the copy's step. The 0.50 m bound and its DESIGN QUESTION apply to the own step only.
     static void NoteGap(State& st) {
-        if (st.actor == 0) {
+        if (st.actor == 0 || !st.last_set) {
             return;
         }
-        const float dx = st.at[0] - st.target[0], dz = st.at[2] - st.target[2];
-        const float gap = std::sqrt(dx * dx + dz * dz);
-        if (!std::isfinite(gap) || gap > 1.0f) {
+        const auto flat = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+            const float dx = a[0] - b[0], dz = a[2] - b[2];
+            return std::sqrt(dx * dx + dz * dz);
+        };
+        const float gap = flat(st.at, *st.last_set), travel = flat(st.target, *st.last_set);
+        if (!std::isfinite(gap) || !std::isfinite(travel) || gap > 1.0f || travel > 1.0f) {
             return;  // (a placement: a jump over 1 m is a plain set, not a step)
         }
         ++st.gap_sets;
         st.gap_sum_m += gap;
         st.gap_max_m = std::max(st.gap_max_m, gap);
+        st.travel_sum_m += travel;
+        st.travel_max_m = std::max(st.travel_max_m, travel);
         if (st.gap_sets >= kCopyGapEvery) {
             SayGap(st);
         }
@@ -1108,17 +1176,21 @@ private:
         if (st.gap_sets == 0) {
             return;
         }
-        char text[96];
-        std::snprintf(text, sizeof text, "mean %.3f m, max %.3f m over %llu sets",
-                      static_cast<double>(st.gap_sum_m / static_cast<float>(st.gap_sets)),
-                      static_cast<double>(st.gap_max_m), static_cast<unsigned long long>(st.gap_sets));
+        const float n = static_cast<float>(st.gap_sets);
+        char text[160];
+        std::snprintf(text, sizeof text,
+                      "own step max %.3f m, mean %.3f m; sample travel max %.3f m, mean %.3f m; over %llu sets",
+                      static_cast<double>(st.gap_max_m), static_cast<double>(st.gap_sum_m / n),
+                      static_cast<double>(st.travel_max_m), static_cast<double>(st.travel_sum_m / n),
+                      static_cast<unsigned long long>(st.gap_sets));
         const float bound = fc::GapBoundM();
         char over[96];
-        std::snprintf(over, sizeof over, " (bound %.2f m%s)", static_cast<double>(bound),
+        std::snprintf(over, sizeof over, " (own step bound %.2f m%s)", static_cast<double>(bound),
                       st.gap_max_m > bound ? ": over it, DESIGN QUESTION, design-form-move G6" : "");
-        Say("form copy: player " + std::to_string(st.player) + " gap to the sample before each set " + text + over);
+        Say("form copy: player " + std::to_string(st.player) + " gap at each set: " + text + over);
         st.gap_sets = 0;
         st.gap_sum_m = st.gap_max_m = 0;
+        st.travel_sum_m = st.travel_max_m = 0;
     }
 
     // design-form-move round 5 P2 (3), N4 (i)/(iii): what the copy plays: its AS command, the controller's commanded speed (fact 17) and its move state (CoopMoveProbe: the ground check).
@@ -1253,11 +1325,132 @@ struct FrameSide {
     std::map<std::uint64_t, Shared::Target> shown_targets;
     std::map<std::uint64_t, fc::Hold> holds;
     std::map<std::uint8_t, bool> foe_said;
+    cg::Sender grab_sender;  // design-form-grab phase 2: GRAB_STATE of the holds on our Link
+    std::string grab_gear;   // phase 3 (NG4): our shield and tunic when the hold began ("" none)
     std::uint64_t session_since_ms = 0;  // swap effect: when this session began here (0: no session)
     bool HasFoe() const {
         return std::any_of(shown_targets.begin(), shown_targets.end(), [](const auto& e) { return e.second.foe; });
     }
 };
+
+// design-form-grab step 2b (present thread): each held player's ride host for the puppet director (CoopPuppet::
+// SetGrabRideHost): our own live form when we hold them, else the holder's Foe copy here (FoeCopyOf's table), 0 none.
+// Said once per change ("grab: copy ride host ...").
+void PublishRideHosts(Shared& s, const std::array<std::pair<cg::RideHost, std::uint8_t>, 32>& rides) {
+    static std::array<std::uint64_t, 32> said{};
+    for (std::uint8_t v = 1; v < 32; ++v) {
+        std::uint64_t actor = 0;
+        if (rides[v].first == cg::RideHost::our_form) {
+            actor = CoopEnemyFormsGame::OurFormActor();
+        } else if (rides[v].first == cg::RideHost::holder_copy && s.foe_count.load(std::memory_order_acquire) != 0) {
+            std::lock_guard lock(s.bsa_mutex);
+            for (const auto& [foe, player] : s.foes) {
+                if (player == rides[v].second) {
+                    actor = foe;
+                    break;
+                }
+            }
+        }
+        CoopPuppet::SetGrabRideHost(v, actor);
+        if (actor != said[v]) {
+            said[v] = actor;
+            Say(actor != 0 ? "grab: copy ride host for P" + std::to_string(v) + ": P" +
+                                 std::to_string(rides[v].second) + "'s " +
+                                 (rides[v].first == cg::RideHost::our_form ? "form (ours)" : "foe copy") + " " + Hex(actor)
+                           : "grab: copy ride host for P" + std::to_string(v) + ": none");
+        }
+    }
+}
+
+void ClearRideHosts() {
+    for (std::uint8_t v = 1; v < 32; ++v) {
+        CoopPuppet::SetGrabRideHost(v, 0);
+    }
+}
+
+// design-form-grab phase 2, present thread (Frame, in a session): step 1, the holds on our Link said as GRAB_STATE
+// (the victim's game owns each hold); the others' holds kept (OnEvent) and expired; steps 3 + 4, our form's lock and
+// no-strike victims while a pair names it, NG5's watch begun and ended with the pair.
+void GrabFrame(Shared& s, FrameSide& f, coop::host::Session* session, std::uint64_t now_ms) {
+    std::vector<proto::GrabState> out;
+    std::vector<std::string> lines;
+    cg::HolderStep h;
+    std::optional<cg::Sender::Hold> was;
+    std::array<std::pair<cg::RideHost, std::uint8_t>, 32> rides{};
+    {
+        std::lock_guard lock(s.mutex);
+        was = f.grab_sender.Current();
+        // (an off: the holder's form or copy went = holder_gone, else the game's own release)
+        const proto::GrabEnd why = was && !s.copies.FormKindOf(was->holder) ? proto::GrabEnd::holder_gone
+                                                                           : proto::GrabEnd::released;
+        out = f.grab_sender.Tick(s.grab_hold, why, now_ms);
+        lines.swap(s.grab_lines);
+        for (auto& l : s.grab_pairs.Expire(now_ms)) {
+            lines.push_back(std::move(l));
+        }
+        h = cg::HolderFor(s.grab_pairs, s.self, s.ours_on, s.ours_epoch);
+        GrabHolder& g = TheGrabHolder();
+        const bool locked = g.lock.load(std::memory_order_acquire);
+        if (h.lock && !locked) {
+            s.grab_bites.Begin(s.our_life);
+            lines.push_back("grab: our form holds P" + std::to_string(h.victims.front()) +
+                            " (their game's own hold): our form asks nothing new and strikes nobody held until off");
+        } else if (!h.lock && locked) {
+            if (const auto end = s.grab_bites.End(s.our_life)) {
+                lines.push_back(*end);
+            }
+            lines.push_back("grab: our form's hold is over: the pad drives it again");
+        }
+        std::uint32_t mask = 0;
+        for (const std::uint8_t v : h.victims) {
+            if (v < 32) {
+                mask |= 1u << v;
+            }
+        }
+        g.victims.store(mask, std::memory_order_release);
+        g.lock.store(h.lock, std::memory_order_release);
+        // Step 2b (off by default: CoopPuppet::GrabCopyRide): whose form each held player's Link copy rides here.
+        const bool ride_on = CoopPuppet::GrabCopyRide();
+        for (std::uint8_t v = 1; v < 32; ++v) {
+            const auto pair = s.grab_pairs.Of(v);
+            const cg::RideHost kind = cg::CopyRideHost(ride_on, pair, v, s.self, s.ours_on, s.ours_epoch);
+            rides[v] = {kind, pair ? pair->holder : std::uint8_t{0}};
+        }
+    }
+    PublishRideHosts(s, rides);
+    for (const proto::GrabState& m : out) {
+        const bool sent = session->with_client([&](coop::net::Client& c) { return c.send(m); });
+        if (!(was && m.On() && was->holder == m.holder && was->epoch == m.epoch)) {  // (the 500 ms repeats unsaid)
+            lines.push_back("grab: GRAB_STATE " + std::string(m.On() ? "on" : "off") + " (P" +
+                            std::to_string(m.holder) + "'s form, epoch " + std::to_string(m.epoch) + ", seq " +
+                            std::to_string(m.seq) +
+                            (m.On() ? std::string() : ", " + cg::Pairs::EndName(m.End())) + ")" +
+                            (sent ? "" : " (not sent)"));
+        }
+    }
+    // Phase 3 (NG4's line): our shield and tunic at a hold's start and end (the sampler's last PLAYER_EQUIP): a Like
+    // Like's swallow takes nothing (its Foe's attack entry 0 has no theft attributes); "CHANGED" = NG4 fails.
+    for (const proto::GrabState& m : out) {
+        std::string gear = "shield ? tunic ?";
+        if (const auto& e = session->sampler().last_equipment()) {
+            gear = "shield " + e->shield.value_or("-") + ", tunic " + e->armor.value_or("-");
+        }
+        if (m.On()) {
+            if (was && was->holder == m.holder && was->epoch == m.epoch) {
+                continue;  // (a 500 ms repeat)
+            }
+            f.grab_gear = gear;
+            lines.push_back("grab: our equipment before the hold: " + gear);
+        } else if (!f.grab_gear.empty()) {
+            lines.push_back("grab: our equipment after the hold: " + gear +
+                            (gear == f.grab_gear ? " (same)" : " (CHANGED from " + f.grab_gear + ")"));
+            f.grab_gear.clear();
+        }
+    }
+    for (const auto& l : lines) {
+        Say(l);
+    }
+}
 
 FrameSide& TheFrameSide() {
     static FrameSide f;
@@ -1274,8 +1467,16 @@ void Stop(Shared& s, FrameSide& f) {
     f.shown_targets.clear();
     f.holds.clear();
     f.foe_said.clear();
+    f.grab_sender.Reset();  // (the seq goes on: the others keep our last seq while the session lasts)
+    ClearRideHosts();       // step 2b: no pair, no ride (each ridden copy gets off by the game's get-off)
+    TheGrabHolder().lock.store(false, std::memory_order_release);
+    TheGrabHolder().victims.store(0, std::memory_order_release);
     std::lock_guard lock(s.mutex);
     s.copies.Clear();
+    s.grab_pairs.Clear();
+    if (const auto line = s.grab_bites.End(std::nullopt)) {
+        Say(*line + " (session over)");
+    }
     s.sender.Reset();
     s.resend = false;
     s.targets.clear();
@@ -1308,6 +1509,34 @@ void OurMoveTaken(const coop::protocol::BossAction& action, std::string_view var
     }
 }
 
+bool GrabLocked() noexcept {
+    return TheGrabHolder().lock.load(std::memory_order_acquire);
+}
+
+bool GrabHolds(std::uint8_t player) noexcept {
+    return player < 32 && (TheGrabHolder().victims.load(std::memory_order_acquire) & (1u << player)) != 0;
+}
+
+bool RefuseOwnFormBite(std::uint64_t attacker) noexcept {
+    if (attacker == 0 || attacker != CoopEnemyFormsGame::OurFormActor()) {
+        return false;
+    }
+    std::optional<std::string> line;
+    {
+        Shared& s = TheShared();
+        std::lock_guard lock(s.mutex);
+        line = s.grab_bites.Bite();
+        static bool said_outside = false;
+        if (!s.grab_bites.On() && !std::exchange(said_outside, true)) {
+            line = "grab: our own form's hit on our Link refused (no hold of ours)";
+        }
+    }
+    if (line) {
+        Say(*line);
+    }
+    return true;
+}
+
 void OnEvent(const coop::net::Event& event) {
     if (!SwitchOnNow()) {
         return;
@@ -1316,6 +1545,7 @@ void OnEvent(const coop::net::Event& event) {
     if (event.kind == coop::net::EventKind::player_left) {
         std::lock_guard lock(s.mutex);
         s.copies.Forget(event.player);
+        s.grab_pairs.Forget(event.player);  // design-form-grab phase 2: their holds end
         return;
     }
     if (event.kind == coop::net::EventKind::player_joined) {
@@ -1331,6 +1561,12 @@ void OnEvent(const coop::net::Event& event) {
         const bool villain = CoopHvMode::InForce().on && CoopHvSideGame::SideOf(m->player_number) == proto::HvSide::villain;
         std::lock_guard lock(s.mutex);
         s.copies.Form(*m, SteadyMs(), villain ? fc::Copies::kLostHoldMs : fc::Copies::kBridgeOffMs);
+    } else if (const auto* grab = std::get_if<proto::GrabState>(&event.message)) {
+        // design-form-grab phase 2 step 1: a hold another game owns (it names its held player: the relayed sender).
+        std::lock_guard lock(s.mutex);
+        if (const auto line = s.grab_pairs.Apply(grab->player_number, *grab, SteadyMs())) {
+            s.grab_lines.push_back(*line);
+        }
     } else if (const auto* moves = std::get_if<proto::FormMoves>(&event.message)) {
         std::lock_guard lock(s.mutex);
         s.copies.Moves(*moves);
@@ -1359,6 +1595,9 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
     FrameSide& f = TheFrameSide();
     if (session == nullptr) {
         f.session_since_ms = 0;  // (swap effect: the next session's first kQuietJoinMs are quiet)
+        TheGrabHolder().lock.store(false, std::memory_order_release);  // (design-form-grab P2: no session, no pair)
+        TheGrabHolder().victims.store(0, std::memory_order_release);
+        ClearRideHosts();  // (step 2b)
     }
     // A3m 1c: with no session a Foe copy our Link rides is still held (below); nothing else is shown.
     if (!SwitchOnNow() || main_base == 0 || (session == nullptr && f.holds.empty() && !f.HasFoe())) {
@@ -1416,6 +1655,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
             std::lock_guard lock(s.mutex);
             s.self = self;
         }
+        GrabFrame(s, f, session, now_ms);
 
         // Theirs. A3m step 1: PvP on for a player as for their _Pvp body (CoopPvpNativeGame::Wants: the session's
         // PvP, our glue + pack, their PVP_NATIVE, up) -> their Foe copy when the pack has it.
@@ -1484,9 +1724,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
     // it (fc::HoldDelete); meanwhile it stays, and its player's new copy waits for it.
     fc::RiderView rider_now;
     std::uint64_t ridden_key = 0;
+    std::set<std::uint64_t> copy_ridden_keys;
     {
         std::lock_guard lock(s.mutex);
         ridden_key = s.ridden_key;
+        copy_ridden_keys = s.copy_ridden_keys;
         rider_now.rides_any = s.rider_any;
         rider_now.idle = s.rider_idle;
     }
@@ -1503,6 +1745,10 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
         fc::Hold& h = f.holds[key];
         fc::RiderView rider = rider_now;
         rider.rides_this = ridden_key == key;
+        const bool copy_rides = copy_ridden_keys.contains(key);  // step 2b: a Link copy's cell is bound to it
+        if (copy_rides) {
+            rider = fc::RiderView{true, true, false};  // (held until that copy is off and unbound: GrabRideCall)
+        }
         const std::string who = "foe copy P" + std::to_string(old.player);
         switch (fc::HoldDelete(h, true, rider)) {
         case fc::HoldStep::none:
@@ -1523,7 +1769,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
                              ? "PvP off"
                              : "kind change, scene or remake";
             }
-            Say(who + ": our Link rides it, delete held (" + reason + ")");
+            Say(who + (copy_rides ? ": a Link copy rides it" : ": our Link rides it") + ", delete held (" + reason + ")");
             break;
         }
         case fc::HoldStep::hold_long:

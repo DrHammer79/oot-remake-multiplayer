@@ -1,9 +1,12 @@
 // Tests for the form camera's pure part (lichii/hook/coop_form_camera.cpp, row 458, design-forms-camera-458 phase 1).
 #include <doctest/doctest.h>
 
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <thread>
+#include <vector>
 
 #include "coop_enemy_forms_kinds.h"
 #include "coop_form_camera.h"
@@ -202,6 +205,47 @@ TEST_CASE("form camera: one log note per form, when its glide in ended, none for
     CHECK(g.Target().k == doctest::Approx(2.6f));
     g.Step(3.8f, true, 20000);
     CHECK_FALSE(g.TakeSettled(30000));
+}
+
+TEST_CASE("form camera: the glide's leaf lock (design-thread-audit U2): 4 threads step it, settled said once") {
+    Glide g;
+    std::atomic<int> settled{0};
+    std::atomic<int> bad{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&, t] {
+            for (std::uint64_t now = 0; now <= 3 * kGlideMs; ++now) {
+                Factors f;
+                if (t % 2 == 0) {  // the view hook's call
+                    const Glide::Frame fr = g.StepAll(3.8f, false, now);
+                    f = fr.factors;
+                    if (fr.settled) {
+                        settled.fetch_add(1);
+                        if (!(fr.target.k == doctest::Approx(1.9f)) || fr.radius != std::optional<float>(3.8f)) {
+                            bad.fetch_add(1);
+                        }
+                    }
+                } else {  // the per-method calls, each under the same lock
+                    f = g.Step(3.8f, false, now);
+                    if (g.TakeSettled(now)) {
+                        settled.fetch_add(1);
+                    }
+                    (void)g.Target();
+                    (void)g.Radius();
+                    (void)g.Now(now);
+                }
+                if (!(f.k >= 1.0f && f.k <= 1.9f + 1e-4f && f.h >= 0.0f && f.h <= 0.63f + 1e-4f)) {
+                    bad.fetch_add(1);
+                }
+            }
+        });
+    }
+    for (auto& th : threads) {
+        th.join();
+    }
+    CHECK(settled.load() == 1);
+    CHECK(bad.load() == 0);
+    CHECK(g.Target().k == doctest::Approx(1.9f));
 }
 
 // design-form-move P1 (6): the game's view moved onto the body by d = body - Link (E and T both), before the stretch.

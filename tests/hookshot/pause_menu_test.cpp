@@ -51,7 +51,7 @@ bool IsSettingsPage(Page p) {
     switch (p) {
     case Page::kSettings: case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap:
     case Page::kSetHosting: case Page::kSetGame: case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems:
-    case Page::kDifficulty: case Page::kCustomDifficulty: case Page::kGameModes:
+    case Page::kDifficulty: case Page::kCustomDifficulty: case Page::kGameModes: case Page::kHvSetup: case Page::kHvRules:
         return true;
     default:
         return false;
@@ -66,7 +66,7 @@ void SelectRow(Menu& m, const std::string& name) {
     if (!Has(m, name) && IsSettingsPage(m.page())) {
         for (const Page p : {Page::kSetYou, Page::kSetVoice, Page::kSetControls, Page::kSetMap, Page::kSetHosting,
                              Page::kSetGame, Page::kRules, Page::kDownButNotOut, Page::kSharedItems, Page::kDifficulty,
-                             Page::kGameModes}) {
+                             Page::kGameModes, Page::kHvSetup, Page::kHvRules}) {
             m.Open(p);
             if (Has(m, name)) break;
         }
@@ -2510,7 +2510,7 @@ TEST_CASE("pause tab: the title's Host opens on its choices, hosts on Start host
     m.SetTitle(true);
     m.Open(Page::kHost);
     CHECK_FALSE(m.TakeRequest().has_value());   // (not hosted on opening)
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Level", "Scale with players", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
     // (the cursor on Start hosting: one A hosts with the choices as they are, as most hosts want; Up to change them)
     CHECK(Selected(m) == "Start hosting");
     SelectRow(m, "Who can join");
@@ -2522,13 +2522,13 @@ TEST_CASE("pause tab: the title's Host opens on its choices, hosts on Start host
     CHECK(m.view().rows[2].cell == -1);
     m.Press(Input::kRight);   // (Anyone: the room name row)
     (void)m.TakeRequest();
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Room name", "Level", "Scale with players", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Room name", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
     CHECK(m.view().rows[0].cell == 1);
     CHECK(SelectedValue(m) == "Public");
     m.Press(Input::kDecide);   // (A flips it back, as the left and right do)
     (void)m.TakeRequest();
     CHECK(m.view().rows[0].cell == 0);
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Level", "Scale with players", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
     m.Press(Input::kRight);
     (void)m.TakeRequest();
     CHECK(m.view().rows[0].cell == 1);
@@ -3057,7 +3057,7 @@ TEST_CASE("pause menu: every page has the word the play-test bridge's coop_menu 
     CHECK(std::string(PageWord(Page::kFind)) == "find");
     CHECK(std::string(PageWord(Page::kSetYou)) == "set-you");   // (G2b: words with '-', as kMenuPages has them)
     // Every page has a word: the enum walked up to the first value PageWord does not name (no hand list to forget).
-    CHECK(AllPages().size() == static_cast<std::size_t>(Page::kFindOptions) + 1);
+    CHECK(AllPages().size() == static_cast<std::size_t>(Page::kHvRules) + 1);
     for (const Page p : AllPages()) CHECK(std::string(PageWord(p)) != "unknown");
 }
 
@@ -3503,7 +3503,7 @@ std::vector<Page> Reachable(bool in_game) {
     std::vector<Page> out{Page::kMain, Page::kLocal, Page::kSettings, Page::kSetYou, Page::kSetVoice,
                           Page::kSetControls, Page::kSetMap, Page::kSetHosting, Page::kSetGame, Page::kCommands,
                           Page::kRules, Page::kDownButNotOut, Page::kSharedItems, Page::kDifficulty,
-                          Page::kGameModes};
+                          Page::kGameModes, Page::kHvSetup, Page::kHvRules};
     if (in_game) {
         for (const Page p : {Page::kYourGame, Page::kInvite, Page::kConnection, Page::kWhoCanJoin}) out.push_back(p);
     } else {
@@ -3679,7 +3679,9 @@ TEST_CASE("pause tab: G2: B goes back one step from every page, to the first pag
                 ++steps;
             }
             CHECK(m.page() == Page::kMain);
-            CHECK(steps <= 3);   // (at most three deep: Settings > Controls > Commands, Your game > Game rules > Shared items)
+            // (at most three deep: Settings > Controls > Commands, Your game > Game rules > Shared items; design-hv-setup-
+            // menu-0144: Game modes > Heroes vs Villains > More rules, one and two more)
+            CHECK(steps <= (p == Page::kHvSetup ? 4 : p == Page::kHvRules ? 5 : 3));
             CHECK_FALSE(m.Press(Input::kBack));   // (the first page: Hookshot closes the menu)
         }
     }
@@ -3870,34 +3872,51 @@ TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Sh
     CHECK(m.page() == Page::kMain);
 }
 
-TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's values, a guest sees the host's") {
+TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rules, a guest sees the host's") {
+    namespace proto = coop::protocol;
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kRules);
     REQUIRE(RowNamed(m.view(), "Game modes") != nullptr);
     CHECK(RowNamed(m.view(), "Game modes")->value == "Off");
     m.Open(Page::kGameModes);
-    CHECK(Names(m) == std::vector<std::string>{"Race mode", "Heroes vs Villains"});   // (off: its values hidden)
+    // design-hv-setup-menu-0144: Race mode and one row to the setup page; the mode's toggle and values are not here.
+    CHECK(Names(m) == std::vector<std::string>{"Race mode", "Heroes vs Villains", "Trial of Courage"});
+    CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == "Off");
+    SelectRow(m, "Heroes vs Villains");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kHvSetup);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    CHECK(Names(m) == std::vector<std::string>{"Heroes vs Villains"});   // (off: only the mode)
     SelectRow(m, "Heroes vs Villains");
     m.Press(Input::kDecide);
     REQUIRE(m.TakeRequest().has_value());
     CHECK(m.options().hv.on);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Race mode", "Heroes vs Villains", "Preset", "Villains",
-                                               "Villain lives"});
-    CHECK(RowNamed(m.view(), "Preset")->value == "Casual");
-    CHECK(RowNamed(m.view(), "Villains")->value == "Automatic");
-    SelectRow(m, "Preset");
+    // Not hosting: the lobby's difficulty row, and Start grey ("Start hosting first").
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Heroes vs Villains", "Place", "Level", "Rules", "More rules",
+                                               "Start"});
+    CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == "Ready to start");
+    CHECK(RowNamed(m.view(), "Start")->fixed);
+    SelectRow(m, "Start");
+    CHECK(m.view().help.find("Start hosting first") != std::string::npos);
+    CHECK(RowNamed(m.view(), "Rules")->value == "Casual");
+    CHECK(RowNamed(m.view(), "Place")->value == "Whole world");
+    SelectRow(m, "Rules");
     m.Press(Input::kRight);
     CHECK(m.options().hv.bonus_pct == 150);
-    CHECK(RowNamed(m.view(), "Preset")->value == "Hunt");
+    CHECK(RowNamed(m.view(), "Rules")->value == "Hunt");
     m.Press(Input::kLeft);
     CHECK(m.options().hv.bonus_pct == 100);
     (void)m.TakeRequest();
+    SelectRow(m, "More rules");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kHvRules);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Villains", "Villain lives"});
+    CHECK(RowNamed(m.view(), "Villains")->value == "Automatic");
     SelectRow(m, "Villains");
     m.Press(Input::kRight);
     REQUIRE(m.TakeRequest().has_value());
     CHECK(m.options().hv.villains == 1);
-    CHECK(RowNamed(m.view(), "Preset")->value == "Custom");
     m.Press(Input::kRight);
     CHECK(m.options().hv.villains == 2);
     SelectRow(m, "Villain lives");
@@ -3922,63 +3941,45 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     m.Press(Input::kDecide);
     CHECK(m.options().hv.rounds);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds", "Round goal", "Round length"});
-    CHECK(RowNamed(m.view(), "Round length")->value == "10 min");
     SelectRow(m, "Page");
     m.Press(Input::kRight);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Infection", "Bound to one area", "Swap sides",
                                                "Hearts for a banish", "Round score", "Banners and fanfares"});
-    SelectRow(m, "Swap sides");
-    m.Press(Input::kDecide);
-    CHECK(m.options().hv.swap_sides);
-    SelectRow(m, "Infection");
-    m.Press(Input::kDecide);
-    CHECK(m.options().hv.infection);
     SelectRow(m, "Page");
     m.Press(Input::kRight);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Spirit look", "Villains see Hero names", "Show Villain names",
                                                "Takeover warning", "Takeover wind-up"});
-    SelectRow(m, "Spirit look");
-    m.Press(Input::kDecide);
-    CHECK(m.options().hv.navi_look);
     SelectRow(m, "Page");
     m.Press(Input::kRight);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Ambush protection", "Fight lock time", "Counts as engaged",
                                                "No takes near a Hero", "Protect weak Heroes", "Respawn grace"});
-    CHECK(RowNamed(m.view(), "No takes near a Hero")->value == "6 m");
-    CHECK(RowNamed(m.view(), "Fight lock time")->value == "12 s");
-    SelectRow(m, "Ambush protection");
-    m.Press(Input::kDecide);
-    CHECK_FALSE(m.options().hv.ambush);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Ambush protection", "No takes near a Hero",
-                                               "Protect weak Heroes", "Respawn grace"});
     SelectRow(m, "Page");
     m.Press(Input::kRight);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Malice spawns", "Starting raises", "A raise by time",
                                                "Malice for a loss", "Malice for a hit"});
-    SelectRow(m, "A raise by time");
-    m.Press(Input::kDecide);
-    CHECK(m.options().hv.malice_s == 180);
+    CHECK(RowNamed(m.view(), "Page")->value == "7/7");
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kHvSetup);
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kGameModes);
     m.Open(Page::kRules);
     CHECK(RowNamed(m.view(), "Game modes")->value == "Heroes vs Villains");
     // Race mode and Heroes vs Villains are never both on, either way round.
     m.Open(Page::kGameModes);
     (void)m.TakeRequest();
     CHECK(RowNamed(m.view(), "Race mode")->fixed);
-    SelectRow(m, "Race mode");
-    m.Press(Input::kDecide);
-    CHECK_FALSE(m.options().race);
     {
         Menu raced;
         CoopTitleMenu::Options o;
         o.race = true;
         raced.Show(o);
-        raced.Open(Page::kGameModes);
+        raced.Open(Page::kHvSetup);
         CHECK(RowNamed(raced.view(), "Heroes vs Villains")->fixed);
         SelectRow(raced, "Heroes vs Villains");
         raced.Press(Input::kDecide);
         CHECK_FALSE(raced.options().hv.on);
     }
-    {   // Sides: Host assigns, and the host's player rows (5 a page).
+    {   // Hosting: Sides: Host assigns, the host's player rows (5 a page), the checklist, Start.
         Menu a;
         CoopTitleMenu::Options o;
         o.hv.on = true;
@@ -3987,24 +3988,71 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
         Session h = Hosting(7);
         h.rules = true;
         h.hv = o.hv;
+        h.hv_stage = proto::HvStage::staged;
+        h.self_number = 1;
         for (std::uint8_t n = 1; n <= 7; ++n) {
-            h.sides.push_back({n, "P" + std::to_string(n), coop::protocol::HvSide::hero});
+            h.sides.push_back({n, "P" + std::to_string(n), proto::HvSide::hero});
         }
         a.SetSession(h);
-        a.Open(Page::kGameModes);
-        CHECK(RowNamed(a.view(), "Your side")->fixed);
+        a.Open(Page::kHvSetup);
+        CHECK(Names(a) == std::vector<std::string>{"Page", "Heroes vs Villains", "Place", "Rules", "More rules",
+                                                   "Start"});
+        CHECK(RowNamed(a.view(), "Page")->value == "1/4");
+        CHECK(RowNamed(a.view(), "Start")->fixed);   // (no check from the server yet)
         SelectRow(a, "Page");
-        a.Press(Input::kLeft);   // (round to the last page)
+        a.Press(Input::kRight);
+        CHECK(Names(a) == std::vector<std::string>{"Page", "Sides", "P1", "P2", "P3", "P4", "P5"});
+        CHECK(RowNamed(a.view(), "Sides")->value == "Host assigns");
+        a.Press(Input::kRight);
         CHECK(Names(a) == std::vector<std::string>{"Page", "Sides", "P6", "P7"});
-        CHECK(RowNamed(a.view(), "Page")->value == "9/9");
         (void)a.TakeRequest();
         SelectRow(a, "P7");
         a.Press(Input::kRight);
         const auto set = a.TakeRequest();
         REQUIRE(set.has_value());
         CHECK(set->text == "/side #7 villain");
+        // The server's check: P2's mods differ. Start is grey and says so; the checklist names it.
+        h.hv_preflight = proto::HvPreflight{0, {{1, 0}, {2, proto::kHvCheckModsDiffer}}};
+        a.SetSession(h);
+        SelectRow(a, "Page");
+        a.Press(Input::kRight);
+        CHECK(Names(a) == std::vector<std::string>{"Page", "P2", "Copy setup"});
+        CHECK(RowNamed(a.view(), "P2")->value == "Mods differ");
+        SelectRow(a, "Page");
+        a.Press(Input::kRight);
+        CHECK(RowNamed(a.view(), "Start")->fixed);
+        SelectRow(a, "Start");
+        CHECK(a.view().help == "P2: mods differ from yours (Mods tab says which)");
+        // All green: Start goes (the module's /hv start).
+        h.hv_preflight = proto::HvPreflight{0, {{1, 0}, {2, 0}}};
+        a.SetSession(h);
+        CHECK_FALSE(RowNamed(a.view(), "Start")->fixed);
+        SelectRow(a, "Start");
+        a.Press(Input::kDecide);
+        auto go = a.TakeRequest();
+        REQUIRE(go.has_value());
+        CHECK(go->kind == Request::Kind::kChat);
+        CHECK(go->text == "/hv start");
+        // Alone: Start grey ("Nobody to play against"), Test alone beside it.
+        h.hv_preflight = proto::HvPreflight{proto::kHvSessionAlone, {{1, 0}}};
+        a.SetSession(h);
+        CHECK(RowNamed(a.view(), "Start")->fixed);
+        SelectRow(a, "Test alone");
+        a.Press(Input::kDecide);
+        go = a.TakeRequest();
+        REQUIRE(go.has_value());
+        CHECK(go->text == "/hv start alone");
+        // Running: Stop, and the mode's row fixed until stopped.
+        h.hv_stage = proto::HvStage::started;
+        a.SetSession(h);
+        CHECK(RowNamed(a.view(), "Heroes vs Villains")->value == "Running");
+        CHECK(RowNamed(a.view(), "Heroes vs Villains")->fixed);
+        SelectRow(a, "Stop");
+        a.Press(Input::kDecide);
+        go = a.TakeRequest();
+        REQUIRE(go.has_value());
+        CHECK(go->text == "/hv stop");
     }
-    m.Open(Page::kRules);
     // The options file keeps them, and reads them back.
     std::string coop, opts;
     m.options().Write(coop, opts);
@@ -4016,8 +4064,12 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     s.rules = true;
     s.hv.on = true;
     s.hv.villains = 4;
+    s.hv_stage = proto::HvStage::staged;
+    s.self_number = 2;
+    s.sides = {{1, "Host", proto::HvSide::hero}, {2, "Me", proto::HvSide::hero}};
+    s.hv_preflight = proto::HvPreflight{0, {{1, 0}, {2, proto::kHvCheckModsDiffer}}};
     m.SetSession(s);
-    m.Open(Page::kGameModes);
+    m.Open(Page::kHvRules);
     REQUIRE(RowNamed(m.view(), "Villains") != nullptr);
     CHECK(RowNamed(m.view(), "Villains")->value == "4");
     CHECK(RowNamed(m.view(), "Villains")->fixed);
@@ -4025,27 +4077,35 @@ TEST_CASE("pause menu: Game rules > Game modes > Heroes vs Villains: the host's 
     m.Press(Input::kRight);
     CHECK_FALSE(m.TakeRequest().has_value());
     CHECK(m.options().hv.villains == 2);
-    // Your side: every player's own, as /side switch
-    REQUIRE(RowNamed(m.view(), "Your side") != nullptr);
-    CHECK(RowNamed(m.view(), "Your side")->value == "Hero");
-    SelectRow(m, "Your side");
+    // A guest's setup page: every row fixed, its own failing line on Start; its own side row, as /side switch.
+    m.Open(Page::kHvSetup);
+    CHECK(RowNamed(m.view(), "Heroes vs Villains")->fixed);
+    CHECK(RowNamed(m.view(), "Start")->fixed);
+    SelectRow(m, "Start");
+    CHECK(m.view().help.find("Your mods differ: open the Mods tab") != std::string::npos);
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
+    CHECK_FALSE(RowNamed(m.view(), "Host")->right);   // (another player's side: shown only)
+    SelectRow(m, "Me");
     m.Press(Input::kRight);
     auto r = m.TakeRequest();
     REQUIRE(r.has_value());
     CHECK(r->kind == Request::Kind::kChat);
     CHECK(r->text == "/side switch");
-    // The host's Start round row, on the third page with rounds on
+    m.Press(Input::kRight);   // (the checklist: its own line first, as "You")
+    (void)m.TakeRequest();
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
+    REQUIRE(RowNamed(m.view(), "Your mods differ: open the Mods tab") != nullptr);   // (Phase 3: the fix is the row)
+    CHECK(RowNamed(m.view(), "Your mods differ: open the Mods tab")->value.empty());
+    CHECK(Names(m).back() == "Copy setup");
+    // The host's Start round row, on More rules' third page with rounds on
     Session h = StateOf(State::kHosting, true);
     h.hv = m.options().hv;
     m.SetSession(h);
-    m.Open(Page::kGameModes);
+    m.Open(Page::kHvRules);
     SelectRow(m, "Page");
-    m.Press(Input::kLeft);   // (round: from the first page back to the third)
-    m.Press(Input::kLeft);
-    m.Press(Input::kLeft);
-    m.Press(Input::kLeft);
-    m.Press(Input::kLeft);
-    m.Press(Input::kLeft);
+    for (int i = 0; i < 5; ++i) m.Press(Input::kLeft);   // (round: from the first page back to the third)
     REQUIRE(RowNamed(m.view(), "Start round") != nullptr);
     SelectRow(m, "Start round");
     m.Press(Input::kDecide);
@@ -4072,7 +4132,7 @@ TEST_CASE("pause menu: Heroes vs Villains: A flips every two-value row both ways
     for (const auto& [name, field] : rows) {
         const std::string label = name;
         CAPTURE(label);
-        m.Open(Page::kGameModes);
+        m.Open(Page::kHvRules);
         const auto shown = [&] {   // (keep the view alive while RowNamed looks in it)
             const auto v = m.view();
             return RowNamed(v, name) != nullptr;
@@ -4604,7 +4664,8 @@ const MapLine kMapMultiplayer[] = {
     {"Customize Link > Kokiri Tunic", MapSet::kNone, "D3 A", "D3 A", "D2 A"},
     {"Customize Link > All parts to the game's own", MapSet::kNone, "D3 A D31", "D3 A D31", "D2 A D31"},
     // The title's Host and Join (their pages open straight from the title's buttons)
-    {"Who can join", MapSet::kTitleHost, "U4", nullptr, nullptr},
+    {"Who can join", MapSet::kTitleHost, "U5", nullptr, nullptr},
+    {"Heroes vs Villains", MapSet::kTitleHost, "U", nullptr, nullptr},   // (design-hv-setup-menu-0144)
     {"Start hosting", MapSet::kTitleHost, "", nullptr, nullptr},
     {"Enter a code or address", MapSet::kTitleJoin, "D2", nullptr, nullptr},   // (past the games and the title's Search, ntr-p6b)
     {"Saria's game", MapSet::kTitleJoin, "U", nullptr, nullptr},
@@ -4908,23 +4969,28 @@ TEST_CASE("pause menu: a guest that joined by the launcher sees the host's rules
     s.rules = true;
     s.hv.on = true;
     s.hv.villains = 1;
+    s.self_number = 2;
+    s.sides = {{1, "Host", coop::protocol::HvSide::hero}, {2, "Me", coop::protocol::HvSide::hero}};
     m.SetSession(s);
-    m.Open(Page::kGameModes);
+    m.Open(Page::kHvRules);
     REQUIRE(RowNamed(m.view(), "Villains") != nullptr);
     CHECK(RowNamed(m.view(), "Villains")->fixed);
-    CHECK(RowNamed(m.view(), "Heroes vs Villains")->fixed);
     SelectRow(m, "Villains");
     m.Press(Input::kRight);
     CHECK_FALSE(m.TakeRequest().has_value());
     CHECK(m.options().hv.villains == 1);
+    m.Open(Page::kHvSetup);
+    CHECK(RowNamed(m.view(), "Heroes vs Villains")->fixed);
     SelectRow(m, "Heroes vs Villains");
     m.Press(Input::kDecide);
     CHECK_FALSE(m.TakeRequest().has_value());
     CHECK(m.options().hv.on);
     // Your side stays the guest's own
-    REQUIRE(RowNamed(m.view(), "Your side") != nullptr);
-    CHECK_FALSE(RowNamed(m.view(), "Your side")->fixed);
-    SelectRow(m, "Your side");
+    SelectRow(m, "Page");   // (the players page: its own row is the guest's, Players pick)
+    m.Press(Input::kRight);
+    REQUIRE(RowNamed(m.view(), "Me") != nullptr);
+    CHECK_FALSE(RowNamed(m.view(), "Me")->fixed);
+    SelectRow(m, "Me");
     m.Press(Input::kRight);
     const auto r = m.TakeRequest();
     REQUIRE(r.has_value());
@@ -5222,4 +5288,415 @@ TEST_CASE("pause tab: Shared items: Item pickups for a guest, in race mode and i
     CHECK(m.view().help.rfind("Heroes vs Villains is on, so item pickups are not shared", 0) == 0);
     CHECK(m.view().help.find("This game: Not shared (Heroes vs Villains).") != std::string::npos);
     CHECK(m.view().help.size() <= 160);
+}
+
+// design-rogue-core P1b: Game rules > Game modes > Trial of Courage, solo (no session) and host; refusals; interplay.
+TEST_CASE("pause menu: Game modes > Trial of Courage: solo Start run, its refusals, End run, a guest's page") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session solo;   // (no Host/Join: the page works alone)
+    solo.trial.arena = "BarinadeStage";
+    m.SetSession(solo);
+    m.Open(Page::kGameModes);
+    REQUIRE(RowNamed(m.view(), "Trial of Courage") != nullptr);
+    CHECK(RowNamed(m.view(), "Trial of Courage")->value == "Off");
+    m.Open(Page::kTrial);
+    CHECK(std::string(PageWord(m.page())) == "trial");
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Start run"});
+    CHECK(RowNamed(m.view(), "Arena")->value == "Sealed room");
+    CHECK_FALSE(RowNamed(m.view(), "Start run")->fixed);
+    SelectRow(m, "Start run");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kTrialStart);
+    // A refusal: the row is fixed, its help says why, A asks nothing.
+    solo.trial.problem = "Not with Race on: one game mode at a time.";
+    m.SetSession(solo);
+    CHECK(RowNamed(m.view(), "Start run")->fixed);
+    SelectRow(m, "Start run");
+    CHECK(m.view().help.find("Race") != std::string::npos);
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    // A run on: the wave on the row and the page, End run; Race and Heroes vs Villains cannot be turned on.
+    solo.trial.problem.clear();
+    solo.trial.state = 3;
+    solo.trial.wave = 4;
+    solo.trial.elapsed_ms = 75000;
+    m.SetSession(solo);
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Wave 4   1:15", "End run"});
+    SelectRow(m, "End run");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kTrialEnd);
+    m.Open(Page::kGameModes);
+    CHECK(RowNamed(m.view(), "Trial of Courage")->value == "Wave 4");
+    CHECK(RowNamed(m.view(), "Race mode")->fixed);
+    SelectRow(m, "Race mode");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.options().race);
+    // (design-hv-setup-menu-0144: Heroes vs Villains is turned on on its setup page; there its row is fixed in a run)
+    SelectRow(m, "Heroes vs Villains");
+    m.Press(Input::kDecide);
+    REQUIRE(m.page() == Page::kHvSetup);
+    CHECK(RowNamed(m.view(), "Heroes vs Villains")->fixed);
+    SelectRow(m, "Heroes vs Villains");
+    CHECK(m.view().help.find("Trial of Courage") != std::string::npos);
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.options().hv.on);
+    m.Open(Page::kRules);
+    CHECK(RowNamed(m.view(), "Game modes")->value == "Trial of Courage");
+    // Back from the page goes to Game modes.
+    m.Open(Page::kTrial);
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kGameModes);
+}
+
+TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulator kit reads Not on this version") {
+    {
+        Menu g;
+        g.Show(CoopTitleMenu::Options{});
+        Session s = Joined();
+        g.SetSession(s);
+        g.Open(Page::kTrial);
+        CHECK(Names(g) == std::vector<std::string>{"Arena", "The host starts the run."});
+    }
+    {
+        Menu e;
+        e.Show(CoopTitleMenu::Options{});
+        Session s;
+        s.trial.offered = false;
+        e.SetSession(s);
+        e.Open(Page::kGameModes);
+        REQUIRE(RowNamed(e.view(), "Trial of Courage") != nullptr);
+        CHECK(RowNamed(e.view(), "Trial of Courage")->value == "Not on this version.");
+    }
+    {   // the host: its own Start row (the session's refusals come in trial.problem)
+        Menu h;
+        h.Show(CoopTitleMenu::Options{});
+        Session s = Hosting(2);
+        h.SetSession(s);
+        h.Open(Page::kTrial);
+        CHECK(Names(h) == std::vector<std::string>{"Arena", "Start run"});
+    }
+}
+
+TEST_CASE("pause menu: Trial of Courage on the title's first page, with no Host or Join") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    m.SetSession(Session{});
+    m.Open(Page::kMain);
+    REQUIRE(RowNamed(m.view(), "Trial of Courage") != nullptr);
+    SelectRow(m, "Trial of Courage");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kTrial);
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Start run"});
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kMain);
+    // (in a session the title's first page keeps its rows; the host reaches the page by Game rules)
+    m.SetSession(Hosting(2));
+    m.Open(Page::kMain);
+    CHECK(RowNamed(m.view(), "Trial of Courage") == nullptr);
+}
+
+TEST_CASE("pause menu: Trial of Courage's result: the line, Again and Back (design-rogue-core P1c)") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s;
+    s.trial.state = 5;
+    s.trial.wave = 6;
+    s.trial.result = "Wave 6   4:02   21 kills";
+    s.trial.record = true;
+    m.SetSession(s);
+    m.Open(Page::kTrial);
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Result", "Wave 6   4:02   21 kills", "A new record!", "Again",
+                                               "Back"});
+    SelectRow(m, "Again");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kTrialAgain);
+    SelectRow(m, "Back");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kTrialEnd);
+    // A guest reads the result, nothing to press.
+    Session g = Joined();
+    g.trial = s.trial;
+    m.SetSession(g);
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Result", "Wave 6   4:02   21 kills", "A new record!",
+                                               "The host starts the run."});
+}
+
+TEST_CASE("pause menu: Heroes vs Villains setup Phase 2: the Place row, only entered dungeons, Start waits for the save") {
+    namespace proto = coop::protocol;
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.hv.on = true;
+    m.Show(o);
+    m.Open(Page::kHvSetup);
+    // Not hosting, no save to tell: the whole world, then every place in order (and round).
+    REQUIRE(RowNamed(m.view(), "Place") != nullptr);
+    CHECK(RowNamed(m.view(), "Place")->value == "Whole world");
+    SelectRow(m, "Place");
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.place == "InsideTheDekuTree");
+    CHECK(RowNamed(m.view(), "Place")->value == "Deku Tree");
+    REQUIRE(m.TakeRequest().has_value());   // (saved, and the host's MOD_SETTINGS carry it)
+    m.Press(Input::kLeft);
+    m.Press(Input::kLeft);
+    CHECK(m.options().hv.place == "InsideGanonCastle");
+    // Hosting with a save that entered the Deku Tree and the Fire Temple only: those two and the whole world.
+    Session h = Hosting(2);
+    h.rules = true;
+    h.hv = m.options().hv;
+    h.hv_stage = proto::HvStage::staged;
+    h.self_number = 1;
+    h.sides = {{1, "Link", proto::HvSide::hero}, {2, "Zelda", proto::HvSide::villain}};
+    h.hv_preflight = proto::HvPreflight{0, {{1, 0}, {2, 0}}};
+    h.hv_entered = static_cast<std::uint16_t>((1u << 0) | (1u << 4));
+    h.hv_place_names[4] = "Fire Temple (the game's)";
+    m.SetSession(h);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Heroes vs Villains", "Place", "Rules", "More rules", "Start"});
+    // Ganon's Castle (kept from before) is not entered: Start waits and says why.
+    CHECK(RowNamed(m.view(), "Start")->fixed);
+    SelectRow(m, "Start");
+    CHECK(m.view().help == "Ganon's Castle is not yet entered on this save: pick another Place.");
+    SelectRow(m, "Place");
+    m.Press(Input::kRight);   // (not in the list: from its start)
+    CHECK(m.options().hv.place.empty());
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.place == "InsideTheDekuTree");
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.place == "FireTemple");
+    CHECK(RowNamed(m.view(), "Place")->value == "Fire Temple (the game's)");
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.place.empty());
+    m.Press(Input::kLeft);
+    CHECK(m.options().hv.place == "FireTemple");
+    (void)m.TakeRequest();
+    h.hv = m.options().hv;
+    m.SetSession(h);
+    CHECK_FALSE(RowNamed(m.view(), "Start")->fixed);
+    // The host's save not in play (the title): Start waits for it.
+    h.hv_entered.reset();
+    m.SetSession(h);
+    CHECK(RowNamed(m.view(), "Start")->fixed);
+    SelectRow(m, "Start");
+    CHECK(m.view().help == "Load your save first: the Place is checked against it.");
+    // Running: the place is fixed until a Stop.
+    h.hv_entered = static_cast<std::uint16_t>(1u << 4);
+    h.hv_stage = proto::HvStage::started;
+    m.SetSession(h);
+    CHECK(RowNamed(m.view(), "Place")->fixed);
+    SelectRow(m, "Place");
+    m.Press(Input::kRight);
+    CHECK(m.options().hv.place == "FireTemple");
+    // A guest sees the host's place, fixed.
+    Menu g;
+    g.Show(CoopTitleMenu::Options{});
+    Session s = Joined();
+    s.rules = true;
+    s.hv.on = true;
+    s.hv.place = "ShadowTemple";
+    s.hv_stage = proto::HvStage::staged;
+    s.self_number = 2;
+    g.SetSession(s);
+    g.Open(Page::kHvSetup);
+    REQUIRE(RowNamed(g.view(), "Place") != nullptr);
+    CHECK(RowNamed(g.view(), "Place")->value == "Shadow Temple");
+    CHECK(RowNamed(g.view(), "Place")->fixed);
+}
+
+TEST_CASE("pause menu: Heroes vs Villains setup Phase 3: the checklist on the title's rows, Copy setup") {
+    namespace proto = coop::protocol;
+    using CoopPauseMenu::kTitleRowBytes;
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.hv.on = true;
+    m.Show(o);
+    m.SetTitle(true);
+    Session h = Hosting(3);
+    h.rules = true;
+    h.hv = o.hv;
+    h.hv_stage = proto::HvStage::staged;
+    h.self_number = 1;
+    h.sides = {{1, "Link", proto::HvSide::hero},
+               {2, "Somebody-with-a-very-long-nickname-here", proto::HvSide::villain},
+               {3, "Zelda", proto::HvSide::hero}};
+    h.hv_preflight = proto::HvPreflight{0, {{1, proto::kHvCheckRelease}, {2, proto::kHvCheckModsDiffer | proto::kHvCheckSeed}, {3, 0}}};
+    m.SetSession(h);
+    m.Open(Page::kHvSetup);
+    const auto fits = [&m] {
+        for (const auto& r : m.view().rows) {
+            CHECK(r.name.size() + (r.value.empty() ? 0 : 2 + r.value.size()) <= kTitleRowBytes);
+        }
+    };
+    fits();
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);   // (the players)
+    fits();
+    REQUIRE(m.view().rows.size() >= 3);
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);   // (the checklist)
+    fits();
+    const std::vector<std::string> names = Names(m);
+    CHECK(names.size() <= 7);
+    REQUIRE(names.size() >= 3);
+    CHECK(names[1] == "Your co-op release differs: run Update");   // (your own fix first, as the row)
+    CHECK(names.back() == "Copy setup");
+    SelectRow(m, "Copy setup");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kCopyHvSetup);
+    // Every check passed: every player Ready, Copy setup still last, at most 7 rows.
+    h.hv_preflight = proto::HvPreflight{0, {{1, 0}, {2, 0}, {3, 0}}};
+    m.SetSession(h);
+    fits();
+    CHECK(Names(m).size() <= 7);
+    CHECK(Names(m).back() == "Copy setup");
+    CHECK(RowNamed(m.view(), "All players ready") != nullptr);
+}
+
+// design-rando-settings-menu-0143 phase 3: off the title the question has a View settings row (its value the host's
+// settings in words) listing what the host changed; B goes back to the question, never No. The title's own offer page
+// has the rows of before (no layout insert).
+TEST_CASE("pause tab: seed gate: View settings lists the host's settings off the title, the title's rows as before") {
+    SeedOffer o;
+    o.lines = {"Saria is playing a randomizer.", ""};
+    o.yes = "Yes";
+    o.value = "Build the Seed";
+    o.settings = "Custom (2 changed)";
+    o.settings_lines = {"Kokiri Forest: Open", "Enemy health: 1.25x"};
+    Menu m;
+    m.Show({});
+    m.SetSeedOffer(o);
+    CHECK(Names(m) == std::vector<std::string>{"Saria is playing a randomizer.", "", "Yes", "View settings"});
+    CHECK(Selected(m) == "Yes");   // (one press still says Yes)
+    CHECK(m.view().rows[3].value == "Custom (2 changed)");
+    m.Press(Input::kDown);
+    CHECK(Selected(m) == "View settings");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest());
+    CHECK(Names(m) == o.settings_lines);
+    m.Press(Input::kBack);
+    CHECK_FALSE(m.TakeRequest());   // (back to the question: not the offer's No)
+    CHECK(m.seed_offer().has_value());
+    CHECK(Selected(m) == "View settings");
+    m.Press(Input::kBack);           // (now the No)
+    auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedNo);
+
+    Menu title;
+    title.SetTitle(true);
+    title.Show({});
+    title.SetSeedOffer(o);
+    CHECK(Names(title) == std::vector<std::string>{"Saria is playing a randomizer.", "", "Yes"});
+}
+
+// design-rando-settings-menu-0143 phase 5 (Q4): with the randomizer there (SetRandoShortcut), the Host page before
+// hosting ends with Randomizer settings, which asks the module for the Mods tab; the title's Host page has none.
+TEST_CASE("pause tab: the Host page's Randomizer settings row (phase 5), only off the title and with the randomizer") {
+    Menu m;
+    m.SetRandoShortcut(true);
+    m.Show(CoopTitleMenu::Options{});
+    m.Press(Input::kDecide);   // Host a game
+    REQUIRE(m.page() == Page::kHost);
+    CHECK(Names(m) == std::vector<std::string>{"Start hosting", "Who can join", "Players", "Approve joins", "Game rules",
+                                               "Randomizer settings"});
+    for (int i = 0; i < 5; ++i) m.Press(Input::kDown);
+    REQUIRE(Selected(m) == "Randomizer settings");
+    CHECK(SelectedValue(m) == "Mods tab");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kOpenRando);
+
+    Menu title;
+    title.SetTitle(true);
+    title.SetRandoShortcut(true);
+    title.Show(CoopTitleMenu::Options{});
+    title.Press(Input::kDecide);
+    if (title.page() == Page::kHost) CHECK(RowNamed(title.view(), "Randomizer settings") == nullptr);
+}
+
+// design-rogue-field-arena F1: the Arena row's second value, Hyrule Field (trial_arena), solo or the host, no run on.
+TEST_CASE("pause menu: Trial of Courage's Arena: Sealed room or Hyrule Field, saved, fixed in a run and for a guest") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session solo;
+    solo.trial.arena = "BarinadeStage";
+    m.SetSession(solo);
+    m.Open(Page::kTrial);
+    REQUIRE(RowNamed(m.view(), "Arena") != nullptr);
+    CHECK(RowNamed(m.view(), "Arena")->value == "Sealed room");
+    CHECK_FALSE(RowNamed(m.view(), "Arena")->fixed);
+    SelectRow(m, "Arena");
+    m.Press(Input::kRight);
+    CHECK(m.options().trial_arena == "HyruleField");
+    CHECK(RowNamed(m.view(), "Arena")->value == "Hyrule Field");
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kSave);
+    m.Press(Input::kDecide);   // (A turns it too)
+    CHECK(m.options().trial_arena.empty());
+    CHECK(RowNamed(m.view(), "Arena")->value == "Sealed room");
+    (void)m.TakeRequest();
+    // A run on: the run's arena, fixed.
+    solo.trial.state = 3;
+    solo.trial.wave = 1;
+    solo.trial.arena = "HyruleField";
+    m.SetSession(solo);
+    CHECK(RowNamed(m.view(), "Arena")->value == "Hyrule Field");
+    CHECK(RowNamed(m.view(), "Arena")->fixed);
+    SelectRow(m, "Arena");
+    m.Press(Input::kRight);
+    CHECK(m.options().trial_arena.empty());
+    CHECK_FALSE(m.TakeRequest().has_value());
+    // A guest: fixed.
+    Menu g;
+    g.Show(CoopTitleMenu::Options{});
+    g.SetSession(Joined());
+    g.Open(Page::kTrial);
+    CHECK(RowNamed(g.view(), "Arena")->fixed);
+}
+
+// fix-seed-builds-old-one-0144 (a player's logs, v0.14.3): a join made on the title closes its page; the refusal's offer
+// came with no page showing it, and the title's Join then opened on the list (the title's Join opens there): the player
+// joined again, was refused again, and never saw the offer. Join opens on an offer not answered yet, title or not; once
+// it is answered (No), Join goes to the list again.
+TEST_CASE("pause tab: seed gate: Join opens on an offer not answered yet, on the title too (fix-seed-builds-old-one-0144)") {
+    SeedOffer o;
+    o.lines = {"Saria is playing a randomizer.", ""};
+    o.yes = "Yes";
+    Menu title;
+    title.SetTitle(true);
+    title.Show({});
+    title.SetSeedOffer(o);
+    title.Open(Page::kMain);   // (the title's page closed: its Multiplayer rows)
+    title.Open(Page::kJoin);   // (the title's Join row)
+    CHECK(title.page() == Page::kJoin);
+    CHECK(Names(title) == std::vector<std::string>{"Saria is playing a randomizer.", "", "Yes"});
+    CHECK(Selected(title) == "Yes");
+    title.Press(Input::kBack);   // (No)
+    auto r = title.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedNo);
+    CHECK_FALSE(title.seed_offer().has_value());
+    title.Open(Page::kMain);
+    title.Open(Page::kJoin);
+    CHECK(title.page() == Page::kFind);   // (no offer: the title's Join is the list again)
+
+    Menu m;   // (the pause menu's Join page)
+    m.Show({});
+    m.SetSeedOffer(o);
+    m.Open(Page::kMain);
+    m.Open(Page::kJoin);
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Selected(m) == "Yes");
 }

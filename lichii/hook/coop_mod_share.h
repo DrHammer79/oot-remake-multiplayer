@@ -129,6 +129,8 @@ struct View {
     bool host_list_known = false;
     std::vector<std::string> differences;  // this game's against the host's (guest), empty when the same
     std::vector<std::string> guests_differ;  // host: "Player 2 (Zelda): 1 mod differs"
+    std::size_t mods = 0;  // this game's shared mods (its MOD_LIST)
+    std::string seed;      // the randomizer seed word it plays, "" none
 };
 View Now();
 

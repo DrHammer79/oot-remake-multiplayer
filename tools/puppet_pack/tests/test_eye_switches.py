@@ -188,6 +188,20 @@ class PerformerPlaysTest(unittest.TestCase):
         self.assertFalse(eye_switches.lock_only(key, own, SHARED))
         self.assertFalse(eye_switches.lock_only(key, {"results": [lift], "delete": []}, SHARED))
 
+    def test_enemy_clear(self):
+        # owner option A (12-15): a room locked until all its enemies are dead runs its own clear in every game
+        dead = ("actor", "Enemy_Stalfos_Weak", 1, "Dead", False, 0, (0.0, 0.0, 0.0), ())
+        flag = ("flag", "Gimmick_DefeatEnemy_Open_ForestTemple_01", 0, "Bool", True, 2, (), ())
+        shutter = ("Obj_ForestTemple_SwitchShutter_A_03", (0.0, 0.0, 0.0), "LockMinusZ")
+        self.assertTrue(eye_switches.enemy_clear({"trigger": [dead, flag], "doors": [shutter]}))
+        plate = ("actor", "Obj_StepSwitch_A_01", 2, "FirstOn", False, 0, (0.0, 0.0, 0.0), ())
+        self.assertFalse(eye_switches.enemy_clear({"trigger": [plate], "doors": [shutter]}))
+        self.assertFalse(eye_switches.enemy_clear({"trigger": [dead, plate], "doors": [shutter]}))
+        # no actor on the trigger: an enemy counter on its doors (the Flare Dancers' rooms), else no
+        counter = ("Obj_EnemyCounter_A_01", (0.0, 0.0, 0.0), "Finish")
+        self.assertTrue(eye_switches.enemy_clear({"trigger": [flag], "doors": [counter, shutter]}))
+        self.assertFalse(eye_switches.enemy_clear({"trigger": [flag], "doors": [shutter]}))
+
 
 if __name__ == "__main__":
     unittest.main()

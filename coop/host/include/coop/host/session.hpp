@@ -150,6 +150,11 @@ class Session {
   void note_save_load_start() {
     if (watcher_) watcher_->note_save_load_start();
   }
+  // Emulator thread, before frame(): a Trial of Courage run (FlagWatcher::set_run: flags stay local). Passed on also
+  // while not connected.
+  void set_run(bool on) {
+    if (watcher_) watcher_->set_run(on);
+  }
   void note_save_loaded(bool retry = false, std::optional<bool> same_play = std::nullopt) {
     if (watcher_) watcher_->note_save_loaded(retry, same_play);
   }
@@ -300,6 +305,10 @@ class Session {
   bool take_one_way_hud_refresh() { return watcher_ && watcher_->take_hud_refresh(); }
   std::vector<FlagWatcher::KeepsFailing> take_keeps_failing() {
     return watcher_ ? watcher_->take_keeps_failing() : std::vector<FlagWatcher::KeepsFailing>{};
+  }
+  // Row 1180: FlagWatcher::take_unknown_keys (for the log; empty when flags are not shared).
+  std::vector<FlagKey> take_unknown_keys() {
+    return watcher_ ? watcher_->take_unknown_keys() : std::vector<FlagKey>{};
   }
   // How many times a one-way Bool was put back this session (for the log).
   std::uint64_t one_way_restores() const {

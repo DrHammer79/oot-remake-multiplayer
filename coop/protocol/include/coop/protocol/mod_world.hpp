@@ -24,6 +24,18 @@ inline constexpr std::uint8_t kHashWay = 2;
 void mark_hash_way(ModHash& hash);
 std::uint8_t hash_way(const ModHash& hash);
 
+// How two players' mod lists differ (the rule of the game's CoopModShare::Compare, which words these; design-hv-setup-
+// menu-0144): a host mod missing, another version, other files (both hashes known and made the same way), hashes made
+// another way (one kit is older; at most one entry), a mod more. A hash not known yet (zero) is not a difference.
+enum class ModDiffKind : std::uint8_t { missing, version, files, host_kit_older, own_kit_older, extra };
+struct ModDiff {
+  ModDiffKind kind = ModDiffKind::missing;
+  const ModEntry* host = nullptr;  // missing, version, files
+  const ModEntry* mine = nullptr;  // version, files, extra
+};
+std::vector<ModDiff> mod_diffs(const ModList& host, const ModList& mine);
+inline bool mods_same(const ModList& host, const ModList& mine) { return mod_diffs(host, mine).empty(); }
+
 // A randomizer seed's mod id (the folder OOTRR builds, randomizer-<seed word>; its id is the folder's name in lower
 // case), and its seed word in capitals as the chat says it ("randomizer-n2bteykm-keysanity" -> "N2BTEYKM-KEYSANITY").
 bool is_seed_id(std::string_view id);

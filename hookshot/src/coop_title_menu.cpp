@@ -274,6 +274,31 @@ bool PlayerKey(std::string_view key) {
     return key == "LICHII_COOP_PAD" || key == "LICHII_COOP_KEYBOARD" || key == "color" || key.rfind("look_", 0) == 0;
 }
 
+namespace {
+// The view keys and what no line (or an empty one) means: Options::Read's defaults.
+struct ViewDefault {
+    const char* key;
+    const char* value;
+};
+constexpr ViewDefault kViewKeys[] = {
+    {"LICHII_COOP_HUD", "1"},          {"LICHII_COOP_CHAT_KEY", "T"}, {"LICHII_COOP_SHOW_PLAYERS", "0"},
+    {"LICHII_COOP_MAP", "1"},          {"LICHII_COOP_MAP_NAMES", "1"},
+};
+
+// The value `text` gives a view key: its line's, else the default.
+std::string ViewValue(std::string_view text, const ViewDefault& v) {
+    const auto got = IniGet(text, v.key);
+    return got && !Trim(*got).empty() ? std::string(Trim(*got)) : std::string(v.value);
+}
+}  // namespace
+
+bool ViewKey(std::string_view key) {
+    for (const auto& v : kViewKeys) {
+        if (key == v.key) return true;
+    }
+    return false;
+}
+
 std::string WithPlayerOptions(std::string_view kit, std::string_view player) {
     std::vector<std::string> keys;
     PlayerKeysIn(kit, keys);
@@ -283,6 +308,11 @@ std::string WithPlayerOptions(std::string_view kit, std::string_view player) {
         const auto mine = IniGet(player, k);
         out = mine ? IniSet(out, k, *mine, Spaced(k)) : IniUnset(out, k);
     }
+    for (const auto& v : kViewKeys) {   // (own, else the kit's: no line of the player's leaves the kit's as it is)
+        if (const auto mine = IniGet(player, v.key)) {
+            out = IniSet(out, v.key, *mine, Spaced(v.key));
+        }
+    }
     return out;
 }
 
@@ -291,9 +321,10 @@ void SplitPlayerOptions(std::string_view merged, std::string& kit, std::string& 
     PlayerKeysIn(merged, keys);
     PlayerKeysIn(kit, keys);
     const std::string kit_before = kit;
+    const std::string player_before = player;
     std::string out(merged);
     std::string own =
-        "# This player's own co-op settings (controller, keyboard, look) on a PC where several games share one kit.\r\n"
+        "# This player's own co-op settings (controller, keyboard, look, view) on a PC where several games share one kit.\r\n"
         "# Everything else is in the kit's coop-options.ini. Written by the game.\r\n";
     for (const auto& k : keys) {
         if (const auto mine = IniGet(merged, k)) {
@@ -303,6 +334,16 @@ void SplitPlayerOptions(std::string_view merged, std::string& kit, std::string& 
         const auto theirs = IniGet(kit_before, k);
         const bool kit_had = DropKey(kit_before, k) != kit_before;
         out = theirs ? IniSet(out, k, *theirs, Spaced(k)) : kit_had ? IniUnset(out, k) : DropKey(out, k);
+    }
+    for (const auto& v : kViewKeys) {
+        // this game's own once it has a line or now differs from the kit; the kit keeps its own line for the other games
+        const std::string now = ViewValue(merged, v);
+        if (IniGet(player_before, v.key) || now != ViewValue(kit_before, v)) {
+            own += Line(v.key, now, Spaced(v.key)) + "\r\n";
+        }
+        const auto theirs = IniGet(kit_before, v.key);
+        const bool kit_had = DropKey(kit_before, v.key) != kit_before;
+        out = theirs ? IniSet(out, v.key, *theirs, Spaced(v.key)) : kit_had ? IniUnset(out, v.key) : DropKey(out, v.key);
     }
     kit = out;
     player = own;
@@ -419,6 +460,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     o.floor_switches = IniGet(options_ini, "floor_switches").value_or("") != "off";
     o.pickups_shared = IniGet(options_ini, "pickups").value_or("") == "shared";
     o.pause_world = !Off(IniGet(options_ini, "pause_world"));   // (on unless turned off: owner 2026-11-29)
+    o.trial_arena = IniGet(options_ini, "trial_arena").value_or("");   // (design-rogue-core 3; "": BarinadeStage)
     {   // Heroes vs Villains: the same keys and values as the host's MOD_SETTINGS (coop/protocol/heroes_villains.hpp)
         std::vector<coop::protocol::ModSetting> hv;
         for (const auto& e : coop::protocol::hv_setting_entries(coop::protocol::HvSettings{.hero_respawns = 0})) {
@@ -541,6 +583,8 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     }
     o = gold_own ? IniSet(o, "gold_skulltulas", "own", true) : IniUnset(o, "gold_skulltulas");
     o = race ? IniSet(o, "race", "on", true) : IniUnset(o, "race");
+    // (design-rogue-field-arena F1: the menu's Arena row; the first arena, BarinadeStage: no line)
+    o = trial_arena.empty() ? IniUnset(o, "trial_arena") : IniSet(o, "trial_arena", trial_arena, true);
     o = floor_switches ? IniUnset(o, "floor_switches") : IniSet(o, "floor_switches", "off", true);
     o = pickups_shared ? IniSet(o, "pickups", "shared", true) : IniUnset(o, "pickups");   // (not shared: no line)
     o = pause_world ? IniUnset(o, "pause_world") : IniSet(o, "pause_world", "off", true);   // (on, the default: no line)

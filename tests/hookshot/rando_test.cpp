@@ -67,6 +67,7 @@ struct World {
     bool probe = false;                 // Hooks::probe_presets (off: the tests count every run)
     bool spoiler = true;                // generate writes the --spoiler file (false: an OOTRR that writes none)
     bool silver = false;                // generate places Silver Rupees (a Settings string with shuffle_silver_rupees)
+    bool seed_file = true;              // build writes kSeedFile (false: an OOTRR whose exit 0 made no seed)
     std::vector<std::string> staged;  // the size tables the last build saw beside it (their text, sorted)
     World() {
         std::error_code ec;
@@ -135,7 +136,7 @@ struct World {
                 const auto dash = folder.find('-');
                 std::string word = folder.substr(dash + 1);
                 if (const auto p = word.find('-'); p != std::string::npos) word = word.substr(0, p);
-                Put(load / folder / kSeedFile, word + "\n");
+                if (seed_file) Put(load / folder / kSeedFile, word + "\n");
             }
             return 0;
         };
@@ -1414,7 +1415,7 @@ TEST_CASE("rando: only the presets this OOTRR can make are offered, a bad one go
 }
 
 TEST_CASE("rando: the kit's own open presets are OOTRR1- strings given to generate (rows 250/255)") {
-    for (const char* p : {"open", "open_fast", "full_open"}) {
+    for (const char* p : {"open", "open_fast", "full_open", "dungeons_hard"}) {
         const std::string s = OwnPresetString(p);
         CHECK(IsSettingsString(s));
         const auto args = GenerateArgs(p, "abc", "seed.ootrr", "");
@@ -1438,6 +1439,9 @@ TEST_CASE("rando: the kit's own open presets are OOTRR1- strings given to genera
     // full_open (owner 11-29): offered as "Full shuffle (all open)", with no zh name of its own (we add none).
     CHECK(FolderFor("abc", "full_open") != FolderFor("abc", "open"));
     CHECK(ManifestText().find("{\"value\": \"full_open\", \"name\": \"Full shuffle (all open)\"}") != std::string::npos);
+    // dungeons_hard (row 498, owner 12-04): offered as "Shuffled dungeons (hard)", no zh name of its own either.
+    CHECK(FolderFor("abc", "dungeons_hard") != FolderFor("abc", "full_open"));
+    CHECK(ManifestText().find("{\"value\": \"dungeons_hard\", \"name\": \"Shuffled dungeons (hard)\"}") != std::string::npos);
 }
 
 TEST_CASE("rando: a kit preset's seed built before 0.12.0 is made again under its string's folder (row 53)") {
@@ -3726,3 +3730,152 @@ TEST_CASE("rando: solo - no randomizer, or a randomizer seed with no session: no
         for (const std::string& l : rando.TakeLines()) CHECK(l.find("RESTART") == std::string::npos);
     }
 }
+
+// design-rando-settings-menu-0143 r2 F5: a preset picked over a settings string is set FIRST (the string still wins in
+// Wanted, so that Set plans nothing), THEN the string is cleared: the one change, one build of the preset. The reverse
+// order would build the old preset in between.
+TEST_CASE("rando: a preset picked over a settings string plans no build between its two Sets (F5)") {
+    World w;
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    auto hooks = w.Hooks();
+    hooks.probe_presets = false;
+    Rando rando(loader, hooks);
+    rando.Start();
+    w.Settings(loader);
+    REQUIRE(loader.Set(kFolder, "seed", "OWN1"));
+    REQUIRE(loader.Set(kFolder, "settings", "OOTRR1-EYAQCTABAHIHE"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 2);   // generate + build of the string
+    REQUIRE(loader.Set(kFolder, "preset", "keysanity"));
+    rando.Wait();
+    CHECK(w.runs.size() == 2);     // the string still wins: nothing planned, nothing built
+    CHECK(On(loader, FolderFor("OWN1", "OOTRR1-EYAQCTABAHIHE")));
+    REQUIRE(loader.Set(kFolder, "settings", ""));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 4);   // the preset, once
+    CHECK(w.runs[2].find(L"keysanity") != std::wstring::npos);
+    CHECK(On(loader, FolderFor("OWN1", "keysanity")));
+}
+
+// Player row 1296 (fix-seed-build-exit0-0144): "OOTRR could not build the seed (exit 0)": the build's exit 0 with the
+// seed's move into the mods folder unchecked, or no seed in OOTRR's folder at all.
+namespace {
+struct SeedRun {
+    std::string status;
+    std::vector<std::string> chat;
+    std::vector<std::string> log;
+    bool seed = false;
+    bool stage = false;
+};
+SeedRun RunSeedBuild(World& w, Rando::Hooks hooks, const std::string& seed) {
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    SeedRun b;
+    std::mutex m;
+    hooks.log = [&](const std::string& l) {
+        const std::lock_guard lock(m);
+        b.log.push_back(l);
+    };
+    Rando rando(loader, hooks);
+    rando.Start();
+    w.Settings(loader);
+    REQUIRE(loader.Set(kFolder, "seed", seed));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    b.status = rando.Status();
+    b.chat = rando.TakeLines();
+    b.seed = fs::is_regular_file(w.mods / FolderFor(seed, "default") / kSeedFile);
+    b.stage = fs::exists(w.mods / kFolder / "_seed-build");
+    return b;
+}
+bool HasPart(const std::vector<std::string>& lines, const std::string& part) {
+    return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(part) != std::string::npos; });
+}
+}  // namespace
+
+TEST_CASE("rando: exit 0 with no seed in OOTRR's folder is said as that, not 'could not build (exit 0)'") {
+    World w;
+    w.seed_file = false;
+    w.fail_output = "Built.\n";
+    const SeedRun b = RunSeedBuild(w, w.Hooks(), "NOSEED1");
+    CHECK_FALSE(b.seed);
+    CHECK_FALSE(b.stage);
+    CHECK_FALSE(fs::exists(w.mods / FolderFor("NOSEED1", "default")));
+    CHECK(b.status.find("OOTRR said it built the seed (exit 0) but wrote no coop-seed.txt") != std::string::npos);
+    CHECK(b.status.find("could not build the seed (exit 0)") == std::string::npos);
+    CHECK(HasPart(b.log, CoopMods::ToUtf8(w.mods / kFolder / kLogFile)));  // OOTRR's output named (its full path)
+    CHECK(HasPart(b.chat, "OOTRR said it built the seed (exit 0) but wrote no coop-seed.txt"));
+}
+
+TEST_CASE("rando: a seed move held for a moment is tried again and the seed is served") {
+    World w;
+    int tries = 0;
+    auto hooks = w.Hooks();
+    hooks.rename = [&](const fs::path& from, const fs::path& to, std::error_code& ec) {
+        if (++tries < 3) {
+            ec = std::make_error_code(std::errc::permission_denied);
+            return;
+        }
+        fs::rename(from, to, ec);
+    };
+    const SeedRun b = RunSeedBuild(w, hooks, "RETRY1");
+    CHECK(tries == 3);
+    CHECK(b.seed);
+    CHECK_FALSE(b.stage);
+    CHECK(b.status.find("could not") == std::string::npos);
+}
+
+TEST_CASE("rando: a seed move that cannot be done (another volume) is a copy, and the seed is served") {
+    World w;
+    int tries = 0;
+    auto hooks = w.Hooks();
+    hooks.rename = [&](const fs::path&, const fs::path&, std::error_code& ec) {
+        ++tries;
+        ec = std::make_error_code(std::errc::cross_device_link);
+    };
+    const SeedRun b = RunSeedBuild(w, hooks, "COPY1");
+    CHECK(tries == 3);
+    CHECK(b.seed);
+    CHECK(Get(w.mods / FolderFor("COPY1", "default") / "romfs" / "System" / "a.bin") == "seeded");
+    CHECK_FALSE(b.stage);
+    CHECK(HasPart(b.log, "copied in (its move failed"));
+}
+
+TEST_CASE("rando: a seed that can be neither moved nor copied names why, not 'exit 0'") {
+    World w;
+    auto hooks = w.Hooks();
+    hooks.rename = [](const fs::path&, const fs::path&, std::error_code& ec) {
+        ec = std::make_error_code(std::errc::permission_denied);
+    };
+    hooks.copy = [](const fs::path&, const fs::path& to, std::error_code& ec) {
+        fs::create_directories(to, ec);  // (half copied)
+        ec = std::make_error_code(std::errc::no_space_on_device);
+    };
+    const SeedRun b = RunSeedBuild(w, hooks, "NOMOVE1");
+    CHECK_FALSE(b.seed);
+    CHECK_FALSE(fs::exists(w.mods / FolderFor("NOMOVE1", "default")));  // (the half copy went)
+    CHECK_FALSE(b.stage);
+    CHECK(b.status.find("the built seed could not be moved into") != std::string::npos);
+    CHECK(b.status.find("so did a copy") != std::string::npos);
+    CHECK(b.status.find("exit 0") == std::string::npos);
+    CHECK(HasPart(b.chat, "the built seed could not be moved into"));
+}
+
+#ifdef _WIN32
+TEST_CASE("rando: a seed folder held open by another program names the held file") {
+    World w;
+    const fs::path held = w.mods / FolderFor("HELD1", "default") / "romfs" / "System" / "held.bin";
+    Put(held, "old");
+    SeedRun b;
+    {
+        std::ifstream open(held, std::ios::binary);  // (no delete share: it cannot be removed while open)
+        REQUIRE(open.good());
+        b = RunSeedBuild(w, w.Hooks(), "HELD1");
+    }
+    CHECK_FALSE(b.stage);
+    CHECK(b.status.find("held.bin is held open by another program") != std::string::npos);
+    CHECK(b.status.find("exit 0") == std::string::npos);
+}
+#endif

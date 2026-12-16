@@ -60,9 +60,9 @@ Ctrl for the left, C for the right).
 | Phase | What | Owner sees | Shipped |
 |---|---|---|---|
 | 1 | The Stalchild playable alone, behind a switch | as child in Hyrule Field at night: become a Stalchild, walk, swing, sink and rise, kill a Stalchild, lose hearts when hit, a loading zone makes you Link again | 0.13.2 |
-| 2 | The strip (game's item-choice look, pictures from the enemies' models), unlocks = kinds you killed (per save, the game's own kill record), 2-3 more ground enemies | the strip with Link and the enemies you killed, each with its picture and name | 0.13.2; every form open by default since 0.14.0 |
+| 2 | The strip (game's item-choice look, pictures from the enemies' models), unlocks = kinds you killed (per save, the game's own kill record), 2-3 more ground enemies | the strip with Link and the enemies you killed, each with its picture and name | 0.13.2 (names only); every form open by default since 0.14.0; each enemy's picture in the swap screen's slots 0.14.4 |
 | 3 | Co-op: the others see the real enemy (the owner's moves asked again on their copy, as boss copies), its shots and effects, kill credit to the killer; older games see Link | two games: one player is a Moblin, the other sees the Moblin swing with the same animation | 0.13.2 |
-| 4 | More families: flying, water, turrets, wall walkers; then mini-bosses | each new one in the strip | in part: 0.13.2 has 20 kinds, two of them mini-bosses (Lizalfos, Big Octo); no flying, water, turret or wall kind |
+| 4 | More families: flying, water, turrets, wall walkers; then mini-bosses | each new one in the strip | in part: 0.13.2 has 20 kinds, two of them mini-bosses (Lizalfos, Big Octo); 0.14.4 adds the flyers (Keese x3, Guay), the floaters (Bubble x3, Poe, Biri) and Floormaster, Gohma Larva, Armos; no water, turret or wall kind yet |
 
 ## The game's numbers the form uses (read from the game's main and romfs, P1 step 2)
 
@@ -86,6 +86,9 @@ Ctrl for the left, C for the right).
   never opens the menu. On the keyboard: the key bound to that stick press (Longshot's defaults Ctrl / C; with
   Longshot's Sprint row on, the pad's left stick press is Sprint: only the key opens it, or pick Right stick). While
   the chat box has text in it the forms button is not watched (its key types); an open empty box changes nothing. Without the swap strip (P1, no native banner) the same hold turns into the form and back.
+  The strip is the swap screen (the game's item choice look: the slot row with each enemy's picture, Link's slot a frame
+  for now, and the name under the cursor at the bottom). Its old one-line stand-in on the game's banner at the top of
+  the screen shows only with a pack that has no swap screen, or while the screen failed to open (0.14.4).
   The strip shows while the stick stays held in, as the game's own R item choice (row 467, owner 12-04: "like how it
   works with equipment swap"): the right stick (the free thumb), the left stick or D-pad Left/Right move the cursor
   (held: repeats after 400 ms, then every 150 ms); letting go takes the slot under the cursor. As plain Link the menu
@@ -129,6 +132,7 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   ends it (48 to 108), four times that while its clip is still playing. A press made in the last 20 frames plays right
   after it. A hit reaction from a player's hit takes 30 frames. Nothing else is asked meanwhile.
 - **Aim**: an attack or a jump goes at the lock-on target, else where the stick points, else where the form faces.
+  While ZL is held in a form with nothing locked, a player in reach (PvP on) goes before the stick (newer than 0.14.3).
 
 ### Link
 
@@ -145,6 +149,18 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   he has stood out there 2 frames (at most 150 ms after it), so the game's own lock-on sees a filled target list on the
   press; letting go of ZL reaches it at once (newer than 0.14.2). The hold's `anchor lock: zl` line says when the game
   got ZL, Link's target list then, what the game locked (cursor, Navi, whose body) and the nearest enemy.
+  An enemy closer than that distance in front of the form would be behind him, so on the press (until the game gets
+  ZL) the nearest enemy ahead inside it is offered as a player is: he stands half-way to it (newer than 0.14.2; the
+  line says `enemy <name> ... Link half-way to it`). Doors, loading zones and areas see Link by his Player-layer sensor,
+  which takes no hit the whole time he is hidden, also while he stands out; the line's `area sensors no-hit <set>/<all>`
+  checks it on the frames he stood out.
+- **Navi** follows the form (her wait place is taken from the form's root, not the hidden Link's). Her wait place's
+  mode and facing still come from the hidden Link, so newer than 0.14.3 a form that runs over 2 m/s records 90 frames
+  in a row (at most 2 a form, 6 a session; `navi chop:` lines, ten frames a line) and ends with one verdict line
+  naming what moved unevenly: her mode, her facing, her target, or her own step. A fix is turned on for that form kind
+  only for a cause its burst showed: her mode held at the one she has by the form standing still, the form's own
+  facing, or the form's own root at her call; each override is the game's own Navi manager word and is put back when
+  the form ends, swaps or Link is shown again. Without a form nothing is read or written.
 
 ### Hearts
 
@@ -181,7 +197,7 @@ Link is shown again where the form was. Each end is one `coop: enemy form: back 
 
 ## The kinds (P2, `lichii/hook/coop_enemy_forms_kinds.h`, `tools/puppet_pack/enemy_forms.py` KINDS)
 
-20 kinds, one row each, the same in both files (a test checks them against each other). Each button asks one command of
+32 kinds, one row each, the same in both files (a test checks them against each other). Each button asks one command of
 the enemy's own action root (most are ones its own AI asks; a few are only in the action root). Moves are asked with a
 place ahead of the form, or at the lock-on target, where the enemy's AI puts its foe (each ask node's `TargetPos`); the
 Stalchild's take none.
@@ -212,6 +228,42 @@ player in PvP besides taking hearts.
 | Blue Tektite (`Tektite_Blue`) | both | one hop at a time | Walk (the hop that hits) | - | Jump | - | - | Discover | - |
 | Red Tektite (`Tektite_Red`) | both | one hop at a time | Walk (the hop that hits) | - | Jump | - | - | Discover | - |
 | Big Octo (`MiddleBoss_BigOcto`) | both | Walk | SpinAttack | - | Jump | - | Warp (ZL target) | TurnAround | - |
+| Keese (`Keese`) | both | Walk (flies) | BasicAttack (the swoop) | - | - | - | - | - | - |
+| Fire Keese (`Keese_Fire`) | both | Walk (flies) | BasicAttack (the swoop) | - | - | - | - | - | burns |
+| Ice Keese (`Keese_Ice`) | both | Walk (flies) | BasicAttack (the swoop) | - | - | - | - | - | freezes |
+| Guay (`Guay`) | both | Walk (flies) | BasicAttack (the swoop) | - | - | - | - | - | - |
+| Blue Bubble (`Bubble_Blue`) | both | Walk (floats) | BasicAttack | - | - | - | Dash:Patrol | - | as its AttackParam |
+| White Bubble (`Bubble_White`) | both | Walk (floats) | BasicAttack | - | - | - | Dash:Patrol | - | as its AttackParam |
+| Red Bubble (`Bubble_Red`) | both | Walk (floats) | JumpAttack | - | JumpAttack | - | Dash:Patrol | - | as its AttackParam |
+| Poe (`Poe`) | both | Walk (floats) | BasicAttack | - | Transform (fades out and back) | - | - | - | - |
+| Biri (`Biri`) | both | Walk (floats) | BasicAttack | - | Jump | - | - | - | as its AttackParam |
+| Floormaster (`Floormaster`) | both | Walk, Run | RushAttack (root only) | - | - | - | - | - | - |
+| Gohma Larva (`Gohma_Larva`) | both | Walk | BasicAttack (its leap; root only) | - | - | - | - | - | - |
+| Armos (`Amos`) | both | BattleRun (its hop; root only) | BasicAttack (root only) | - | - | - | - | Rest (the statue), left by GetUp | - |
+
+The flyers (design-form-kinds-families-0143 phase 1): the enemy's own Walk module flies it and its Wait hovers; the
+stick asks Walk toward a place ahead at the body's own height, so nothing of ours sets a height and there is no up /
+down button. Link rides at the body's place in the game's Free move state; swapping back in mid-air drops him and the
+game's own fall applies. While a flyer is the form the log has a `form air:` line once a second (its first 30, then
+every 10 s): the body's height over where it was made, the slot verb and the commanded speed. Not asked: Land, Fly,
+the Fire Keese's Metamorphose (left to the game), and Guay's Disappear: its module deletes the actor. The pack refuses
+any row whose mapped command reaches a node that ends the actor (`enemy_forms.py` FORM_FATAL_NODES: DeleteThisActor,
+ActorSleepThis, DeathRequestDeath, followed through every link and module); the Stalchild's Disappear and the Baby
+Dodongo's Dive reach one too and are kept as they shipped (FATAL_KEPT).
+
+The floaters (design-form-kinds-families-0143 phase 2): the enemy's own Walk module keeps the body at its own floating
+height (the Bubbles' and the Poe's floating movement, the Biri's own move); nothing of ours sets a height. The Red
+Bubble's attack is its JumpAttack (the only attack its AI asks), also on A (every jump attack is on the jump button). The Poe's A is its Transform (its fade, invincible
+while faded); its Vanish is never asked (it reaches DeathRequestDeath). Its lantern is the Poe's own held actor, kept
+by the form. None of the Biri's AI asks Wait, the move asked when the stick is let go; its action root has it, so the
+pack takes it as root-only for the kinds in `enemy_forms.py` REST_ROOT_ONLY (the Biri; the hook still asks Wait).
+
+The ground kinds the old rules left out (design-form-kinds-families-0143 phase 3): Floormaster, Gohma Larva and Armos,
+each attacking with a command of its action root that none of its AI asks (root only). The Floormaster has no hide
+pair: its Hide (the divide into small hands) reaches DeathRequestDeath, so the pack refuses it. The Armos's stick asks
+its BattleRun (its hop) and L its Rest (it turns to stone), left by its GetUp. The Leever and the Big Leever are not
+kinds: their spin hurts through no EnemyAttack body sensor (the pack's attack rule refuses them), and their Disappear
+ends the actor.
 
 ### The jump button and the status effects (owner 12-09, fix-owner8-form-attacks)
 
@@ -228,8 +280,10 @@ target; without one A asks the kind's own jump that needs none:
 | Tektite blue, red | Jump (its first big jump) | Jump | B / Y (the hop that hits) |
 | Big Octo | Jump | Jump | - |
 | Torch Slug | BasicAttack (its leap, also B / Y) | BasicAttack | - |
+| Red Bubble | JumpAttack (also B / Y) | JumpAttack | - |
+| Biri | Jump | Jump | - |
 
-Stalchild, Baby Dodongo and Freezard keep A as their sink / rise; the other kinds have no jump.
+Stalchild, Baby Dodongo and Freezard keep A as their sink / rise; the Poe's A is its Transform (its fade); the other kinds have no jump.
 
 A formed player's attacks put the enemy's own status on the player they hit (PvP on, the victim's Foe copy), as the
 enemy's AttackParam element says: the White Wolfos' claws and the Freezard's breath FREEZE (the Player's own
@@ -329,12 +383,26 @@ run with the forms on, whether the gate is on or not.
   closer than that in front of the form would be behind him, so when a player our lock-on can take (PvP on, their
   copy up, in our scene) stands ahead of the form inside that distance, he stands half-way to the nearest one
   instead, as he does on a live lock (newer than 0.14.2). The hold's `anchor lock: zl` line says which player was offered.
+  Since Navi's own pick stays empty in a form, the hold names the player itself: their body in our Link's lock-on list
+  turns the Navi override on for them, and ZL reaches the game only after that (at most 150 ms after the press), so the
+  game's lock meets them as a target. While ZL is held our hidden Link faces the target (else the way the form faced at
+  the press), so the lock camera stays steady instead of following the form's turns. The hold line adds `hold player`,
+  `override ... frames before pass`, `aim` and `view max` (newer than 0.14.3).
 - **Their form, shown.** Every other game makes the pack's `CoopFormCopy_<X>` (made beside each form by
   `build.py --enemy-forms`: the form's own files without `SensorHitRef`, so it neither gives nor takes a hit: the
   form's game already landed each hit, and hits on the form are its own game's) at that player's sampled place,
   through the copy director (`SetFormCopies`, key bit 58), while their latest `PLAYER_FORM` is on, heard in the last
   12 s, in our own scene, and our pack has that copy. The copy has no AI: each of their moves after its newest is asked
-  once, in order, through the game's request action verb with no AI node (as our own form). A copy that starts or
+  once, in order, through the game's request action verb with no AI node (as our own form). Each is asked once the
+  copy's body shows it (fix-form-puppet-mirror-0144, `Copies::AskClock`): the body (its pose track) and place (its
+  sample) are shown the player's show delay late (`CoopShowDelay`, at least 60 ms), so a move asked the frame it came
+  played its sound, effect and Foe hit 2-4 frames before the swing seen. A move waits that delay (at most 250 ms) from
+  the frame it was first seen, one a frame and in order (two that came together go on two frames running); the last
+  move's each-frame repeat runs on until then; reactions wait the same; the grab path and HoldDelete do not wait.
+  The ask line says `... asked (slot was <n>, after <ms> ms)`.
+  Every 600 sets the gap line says `form copy: player <n> gap at each set: own step max .., mean ..; sample travel
+  max .., mean ..; over <k> sets (own step bound 0.50 m)`: the own step is the copy's place now vs the place the last
+  set wrote (its own module's move), the sample travel the new sample vs that set; the bound applies to the own step. A copy that starts or
   missed more than 8 starts from the newest move. Its own other asks are answered as taken; the world's (fall, land,
   its hit reactions, death) stay the game's. It pushes nobody: every rigid body of it gets layer mask 0 through the
   game's own layer-mask setter (main+0x15b3a0, as the game's ExecutePhysicsChangeRigidBodyEnableLayerMask... node),
