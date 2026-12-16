@@ -61,6 +61,9 @@ struct CallCompleted {
 constexpr int kCallCompleted = 703;    // SteamAPICallCompleted_t
 constexpr int kLobbyEnter = 504;       // LobbyEnter_t
 constexpr int kLobbyCreated = 513;     // LobbyCreated_t
+constexpr int kLobbyDataUpdate = 505;  // LobbyDataUpdate_t: lobby id at 0, member at 8, success at 16 (both packings)
+constexpr int kFriendFlagImmediate = 4;   // k_EFriendFlagImmediate: real friends
+constexpr std::uint32_t kSpacewar = 480;  // the low 24 bits of a CGameID are its app id
 constexpr int kSessionRequest = 1251;  // SteamNetworkingMessagesSessionRequest_t
 constexpr int kSessionFailed = 1252;   // SteamNetworkingMessagesSessionFailed_t
 constexpr int kResultOk = 1;
@@ -99,6 +102,11 @@ using MmCountFn = int (*)(void*, std::uint64_t);
 using MmMemberFn = std::uint64_t (*)(void*, std::uint64_t, int);
 using FrSetRpFn = bool (*)(void*, const char*, const char*);
 using FrClearRpFn = void (*)(void*);
+using FrCountFn = int (*)(void*, int);
+using FrByIndexFn = std::uint64_t (*)(void*, int, int);
+using FrGameFn = bool (*)(void*, std::uint64_t, void*);   // FriendGameInfo_t (24 bytes; lobby id at 16)
+using FrNameFn = const char* (*)(void*, std::uint64_t);
+using MmRequestDataFn = bool (*)(void*, std::uint64_t);
 
 }  // namespace
 
@@ -142,6 +150,12 @@ struct FlatSteam::Api {
   MmMemberFn mm_member = nullptr;
   FrSetRpFn fr_set_rp = nullptr;
   FrClearRpFn fr_clear_rp = nullptr;
+  // Phase 2 (Steam friends), not needed for a Steam code: a library without them lists no friends.
+  FrCountFn fr_count = nullptr;
+  FrByIndexFn fr_by_index = nullptr;
+  FrGameFn fr_game = nullptr;
+  FrNameFn fr_name = nullptr;
+  MmRequestDataFn mm_request_data = nullptr;
 
   std::uint64_t create_call = 0, join_call = 0;
 
@@ -242,6 +256,11 @@ std::unique_ptr<FlatSteam> FlatSteam::open(const std::string& dll, std::string& 
     why = "that steam_api library lacks a function this program needs (an SDK older than 1.50?)";
     return nullptr;
   }
+  a.get(a.fr_count, "SteamAPI_ISteamFriends_GetFriendCount");
+  a.get(a.fr_by_index, "SteamAPI_ISteamFriends_GetFriendByIndex");
+  a.get(a.fr_game, "SteamAPI_ISteamFriends_GetFriendGamePlayed");
+  a.get(a.fr_name, "SteamAPI_ISteamFriends_GetFriendPersonaName");
+  a.get(a.mm_request_data, "SteamAPI_ISteamMatchmaking_RequestLobbyData");
   a.user = a.interface_of({"SteamAPI_SteamUser_v023", "SteamAPI_SteamUser_v022", "SteamAPI_SteamUser_v021",
                            "SteamAPI_SteamUser_v020"});
   a.friends = a.interface_of({"SteamAPI_SteamFriends_v018", "SteamAPI_SteamFriends_v017"});
@@ -313,6 +332,18 @@ void FlatSteam::poll(std::vector<SteamEvent>& out) {
         std::memcpy(&e.id, result.data(), 8);
         std::memcpy(&response, result.data() + 16, 4);
         e.ok = got && !failed && response == kEnterSuccess;
+        out.push_back(e);
+      }
+    } else if (msg.callback == kLobbyDataUpdate && p != nullptr && size >= 17) {
+      // (only the lobby's own data: a member's data update names that member at 8)
+      std::uint64_t lobby = 0, member = 0;
+      std::memcpy(&lobby, p, 8);
+      std::memcpy(&member, p + 8, 8);
+      if (lobby != 0 && member == lobby) {
+        SteamEvent e;
+        e.kind = SteamEvent::Kind::kLobbyData;
+        e.ok = p[16] != 0;
+        e.id = lobby;
         out.push_back(e);
       }
     } else if ((msg.callback == kSessionRequest || msg.callback == kSessionFailed) && p != nullptr &&
@@ -398,5 +429,29 @@ bool FlatSteam::lobby_member(SteamId lobby, SteamId who) {
 void FlatSteam::set_status(const std::string& text) { api_->fr_set_rp(api_->friends, "status", text.c_str()); }
 
 void FlatSteam::clear_status() { api_->fr_clear_rp(api_->friends); }
+
+std::vector<FriendInLobby> FlatSteam::friends_in_lobbies() {
+  std::vector<FriendInLobby> out;
+  Api& a = *api_;
+  if (!a.fr_count || !a.fr_by_index || !a.fr_game || !a.fr_name) return out;
+  const int n = a.fr_count(a.friends, kFriendFlagImmediate);
+  for (int i = 0; i < n && i < 2000; ++i) {
+    const std::uint64_t id = a.fr_by_index(a.friends, i, kFriendFlagImmediate);
+    // FriendGameInfo_t: CGameID at 0, IP at 8, ports at 12 and 14, the lobby's id at 16 (both packings)
+    alignas(8) std::uint8_t info[32] = {};
+    if (id == 0 || !a.fr_game(a.friends, id, info)) continue;
+    std::uint64_t game = 0, lobby = 0;
+    std::memcpy(&game, info, 8);
+    std::memcpy(&lobby, info + 16, 8);
+    if ((game & 0xFFFFFFu) != kSpacewar || lobby == 0) continue;
+    const char* name = a.fr_name(a.friends, id);
+    out.push_back({id, name != nullptr ? std::string(name) : std::string(), lobby});
+  }
+  return out;
+}
+
+bool FlatSteam::request_lobby_data(SteamId lobby) {
+  return api_->mm_request_data != nullptr && api_->mm_request_data(api_->matchmaking, lobby);
+}
 
 }  // namespace sqsl
