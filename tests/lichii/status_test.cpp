@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <chrono>
 #include <thread>
@@ -521,4 +523,131 @@ TEST_CASE("status P3: a self start waits a frame, is asked once, skipped when al
     CHECK(lines[0].find("no game type yet") != std::string::npos);
     CHECK(lines[1].find("no Condition component") != std::string::npos);
     CHECK(Word32(m, kCond + CoopStatus::kStartRequest) == 0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// design-enemy-status-looks P4: bosses' parts (the refused rule, the per-boss table's guess lines) and Epona (U6).
+
+TEST_CASE("status P4: a start the copy's game never takes is let go after kRefuseTries asks: not worn, no heal") {
+    RwMemory m;
+    RwBody(m);
+    SL looks;
+    std::vector<std::string> all;
+    int starts = 0;
+    for (int i = 0; i < 3 * (SL::kTakeFrames + 1) + 4; ++i) {
+        for (auto& l : looks.Show(m, {Owner(sk::frozen, 2000)}, kAlive, 1000 + 33 * i)) all.push_back(l);
+        if (Word32(m, kCond + CoopStatus::kStartRequest) != 0) ++starts;
+        Clear(m, CoopStatus::kStartRequest);
+    }
+    CHECK(starts == SL::kRefuseTries - 1);  // the first ask and one more: the third window never taken refuses
+    REQUIRE(all.size() == 3);
+    CHECK(all[0] == "look: freeze actor=Enemy_Wolfos side=copy on left=2000 why=sync");
+    CHECK(all[1].starts_with("look: freeze actor=Enemy_Wolfos side=copy req type=1 act1=0 act5=0"));
+    CHECK(all[2] == "look: freeze actor=Enemy_Wolfos side=copy off left=2000 why=refused");
+    CHECK_FALSE(looks.Wears(kActor));
+    CHECK(looks.Worn().empty());  // a boss copy is not held as frozen for a freeze its game never showed
+    // A refresh asks nothing either; the owner's end heals nothing and says nothing (said at the refusal).
+    CHECK(looks.Show(m, {Owner(sk::frozen, 4000)}, kAlive, 2000).empty());
+    CHECK(Word32(m, kCond + CoopStatus::kStartRequest) == 0);
+    CHECK(looks.Show(m, {Owner(std::nullopt)}, kAlive, 2100).empty());
+    CHECK(Word32(m, kCond + CoopStatus::kHealRequest) == 0);
+    // The next look asks again (a new hit; the refusal was for that look only).
+    const auto lines = looks.Show(m, {Owner(sk::frozen, 2000)}, kAlive, 2200);
+    CHECK(Word32(m, kCond + CoopStatus::kStartRequest) == 0x2);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].ends_with("why=sync"));
+    CHECK(looks.Wears(kActor));
+    // EndAll heals a refused look nothing either.
+    for (int i = 0; i < 3 * (SL::kTakeFrames + 1); ++i) looks.Show(m, {Owner(sk::frozen, 2000)}, kAlive, 2300 + i);
+    CHECK_FALSE(looks.Wears(kActor));
+    looks.EndAll(m, kAlive);
+    CHECK(Word32(m, kCond + CoopStatus::kHealRequest) == 0);
+}
+
+TEST_CASE("status P4: a look the game took and then ended by its own timer is asked again, never refused") {
+    RwMemory m;
+    RwBody(m);
+    SL looks;
+    looks.Show(m, {Owner(sk::frozen, 9000)}, kAlive, 1000);
+    Set(m, 0x2);  // taken
+    looks.Show(m, {Owner(sk::frozen, 9000)}, kAlive, 1033);
+    Set(m, 0);  // its own timer ended it (U7)
+    int starts = 0;
+    std::vector<std::string> all;
+    for (int i = 0; i < 6 * (SL::kTakeFrames + 1); ++i) {
+        Clear(m, CoopStatus::kStartRequest);
+        for (auto& l : looks.Show(m, {Owner(sk::frozen, 9000)}, kAlive, 1066 + i)) all.push_back(l);
+        if (Word32(m, kCond + CoopStatus::kStartRequest) != 0) ++starts;
+    }
+    CHECK(starts >= 5);
+    CHECK(looks.Wears(kActor));
+    for (const auto& l : all) CHECK_FALSE(l.ends_with("why=refused"));
+}
+
+TEST_CASE("status P4: the per-boss table: one row per (part, kind), parent rows name a parent, kinds are real") {
+    std::set<std::pair<std::string_view, CoopStatus::Kind>> rows;
+    for (const CoopStatus::BossLook& b : CoopStatus::kBossLooks) {
+        CHECK(rows.emplace(b.actor, b.kind).second);
+        CHECK(b.actor.starts_with("Enemy_"));
+        CHECK_FALSE(b.source.empty());
+        if (b.expect == CoopStatus::Expect::parent) {
+            CHECK(b.kind == CoopStatus::Kind::none);
+            CHECK(b.actor.starts_with(b.parent));
+            CHECK(b.actor.size() > b.parent.size());
+        } else {
+            CHECK(b.kind != CoopStatus::Kind::none);
+            CHECK(b.parent.empty());
+        }
+    }
+    // The design's C4b rows: each Twinrova sister off for her own element, Burn off on Volvagia and King Dodongo.
+    const auto expect = [](std::string_view actor, CoopStatus::Kind kind) {
+        for (const CoopStatus::BossLook& b : CoopStatus::kBossLooks) {
+            if (b.actor == actor && b.kind == kind) return std::optional<CoopStatus::Expect>(b.expect);
+        }
+        return std::optional<CoopStatus::Expect>();
+    };
+    CHECK(expect("Enemy_DungeonBoss_Koume", CoopStatus::Kind::burning) == CoopStatus::Expect::off);
+    CHECK(expect("Enemy_DungeonBoss_Koume", CoopStatus::Kind::frozen) == CoopStatus::Expect::synced);
+    CHECK(expect("Enemy_DungeonBoss_Kotake", CoopStatus::Kind::frozen) == CoopStatus::Expect::off);
+    CHECK(expect("Enemy_DungeonBoss_Kotake", CoopStatus::Kind::burning) == CoopStatus::Expect::synced);
+    CHECK(expect("Enemy_DungeonBoss_Volvagia", CoopStatus::Kind::burning) == CoopStatus::Expect::off);
+    CHECK(expect("Enemy_DungeonBoss_Dodongo", CoopStatus::Kind::burning) == CoopStatus::Expect::off);
+    CHECK(expect("Enemy_DungeonBoss_BongoBongo_LeftHand", CoopStatus::Kind::frozen) == CoopStatus::Expect::synced);
+    CHECK(expect("Enemy_DungeonBoss_BongoBongo_RightHand", CoopStatus::Kind::frozen) == CoopStatus::Expect::synced);
+}
+
+TEST_CASE("status P4: each boss part's guess lines once a session, naming the P0 line that confirms them") {
+    CoopStatus::BossGuesses g;
+    const auto v = g.Seen("Enemy_DungeonBoss_Volvagia");
+    REQUIRE(v.size() == 2);
+    CHECK(v[0] == "look guess: Enemy_DungeonBoss_Volvagia burn expected off: she breathes fire and lives in lava "
+                  "(confirmed by no 'look: burn|type N actor=Enemy_DungeonBoss_Volvagia side=owner on' line in its "
+                  "fight; overturned by one: its copies then show it as any body)");
+    CHECK(v[1].starts_with("look guess: Enemy_DungeonBoss_Volvagia freeze synced: an ice arrow (confirmed by the "
+                           "owner's 'look: freeze actor=Enemy_DungeonBoss_Volvagia side=owner on ... enable=' line"));
+    CHECK(g.Seen("Enemy_DungeonBoss_Volvagia").empty());
+    CHECK(g.Seen("Enemy_Wolfos").empty());
+    CHECK(g.Seen("").empty());
+    const auto arm = g.Seen("Enemy_DungeonBoss_Barinade_Arm");
+    REQUIRE(arm.size() == 1);
+    CHECK(arm[0].starts_with("look guess: Enemy_DungeonBoss_Barinade_Arm any shown on Enemy_DungeonBoss_Barinade: "));
+    std::size_t total = v.size() + arm.size();
+    for (const CoopStatus::BossLook& b : CoopStatus::kBossLooks) total += g.Seen(b.actor).size();
+    CHECK(total == CoopStatus::kBossLooks.size());  // every row said exactly once
+}
+
+TEST_CASE("status P4: Epona (U6): whether a horse copy has a Condition component, once per answer, read only") {
+    Memory m;
+    CoopStatus::HorseCheck h;
+    constexpr std::uint64_t kHorse = 0x80009000;
+    CHECK(h.Note(m, 0) == std::nullopt);
+    CHECK(h.Note(m, kHorse) == std::optional<std::string>("look: bodies: horse cond=no"));
+    CHECK(h.Note(m, kHorse) == std::nullopt);  // same horse: not read again
+    const int reads = m.reads;
+    CHECK(h.Note(m, kHorse) == std::nullopt);
+    CHECK(m.reads == reads);
+    Body(m);
+    CHECK(h.Note(m, kActor) == std::optional<std::string>("look: bodies: horse cond=yes enable=0x7"));
+    CHECK(h.Note(m, kHorse) == std::nullopt);  // cond=no said already
+    CHECK(m.writes == 0);
 }
