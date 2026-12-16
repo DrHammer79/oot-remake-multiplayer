@@ -642,6 +642,16 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             e.mirror_said = true;
             Note(b.name + ": a copy mirrors its own Link (mirror per game)");
         }
+        // design-150-darklink-mirror-0141 phase 2: our unfit Link's own Dark Link (the body only: its parts follow it).
+        if (mirror && b.role == Role::copy && b.name == CoopBossMirror::kBoss) {
+            for (std::string& line : e.unfit.Step(our_unfit_, b.attacking, unfit_gate_)) {
+                Note(std::move(line));
+            }
+        } else if (e.unfit.Gated()) {
+            for (std::string& line : e.unfit.Step("", std::nullopt, unfit_gate_)) {
+                Note(std::move(line));  // (made ours, or the mirror off: never left held)
+            }
+        }
         if (b.plain) {
             // A plain enemy's death is its own game's from its first frame: no boss glue names it.
             if (b.own_death && !e.dying && b.role == Role::copy) {
@@ -1862,6 +1872,27 @@ bool Table::HeldFromFirstOn() const {
 void Table::SetMirror(bool on) {
     std::lock_guard lock(mutex_);
     mirror_ = on;
+}
+
+void Table::SetOurUnfit(std::string why) {
+    std::lock_guard lock(mutex_);
+    our_unfit_ = std::move(why);
+}
+
+void Table::SetUnfitGate(bool on) {
+    std::lock_guard lock(mutex_);
+    unfit_gate_ = on;
+}
+
+std::vector<std::uint64_t> Table::CopiesGatedIdle() const {
+    std::lock_guard lock(mutex_);
+    std::vector<std::uint64_t> out;
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.role == Role::copy && e.mirror && e.unfit.Gated()) {
+            out.push_back(e.actor);
+        }
+    }
+    return out;
 }
 
 bool Table::MirrorOn() const {

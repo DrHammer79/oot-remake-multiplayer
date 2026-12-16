@@ -4167,6 +4167,68 @@ TEST_CASE("objects: the AI hold's host table (Hookshot, no guest table)") {
     CHECK(t.Apply(0x10001, 0) == 0u);
 }
 
+namespace {
+// Bongo Bongo's hand wraps as a runtime reports them (SetBongoHandWraps), put back as they were.
+struct HandWraps {
+    explicit HandWraps(bool both) : was(CoopObjects::BongoHandWraps()) { CoopObjects::SetBongoHandWraps(both); }
+    ~HandWraps() { CoopObjects::SetBongoHandWraps(was); }
+    HandWraps(const HandWraps&) = delete;
+    HandWraps& operator=(const HandWraps&) = delete;
+    bool was;
+};
+}  // namespace
+
+TEST_CASE("objects: Bongo Bongo's hands are own_owner only with wraps 60 and 61 (patch 0099 / patches-v4 0076)") {
+    using CoopObjects::PartOf;
+    const auto id = [](std::uint64_t v) { return proto::ObjectId{proto::ObjectKind::placed, 0, v}; };
+    constexpr std::uint8_t kBoss = proto::object_group::boss;
+    const std::vector<CoopObjects::GroupInput> walk{
+        {id(1), "Enemy_DungeonBoss_BongoBongo", {0, 0, 0}},
+        {id(2), "Enemy_DungeonBoss_BongoBongo_LeftHand", {5, 0, 0}},
+        {id(3), "Enemy_DungeonBoss_BongoBongo_RightHand", {-5, 0, 0}},
+    };
+    for (const char* hand : {"Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_RightHand"}) {
+        INFO(hand);
+        {
+            // A runtime without the wraps (the emulator, an older kit, a v4 kit before 0076): the old rule, the body's
+            // owner holds both hands, so the body owner's game never waits on a copy hand's answers.
+            const HandWraps none(false);
+            REQUIRE(PartOf(hand) != nullptr);
+            CHECK_FALSE(PartOf(hand)->own_owner);
+            CHECK(PartOf(hand)->boss);
+            CHECK(std::string(PartOf(hand)->roots.front()) == "Enemy_DungeonBoss_BongoBongo");
+            CHECK(CoopObjects::OrdersPartIndex("Enemy_DungeonBoss_BongoBongo", hand).has_value());
+        }
+        {
+            const HandWraps both(true);
+            REQUIRE(PartOf(hand) != nullptr);
+            CHECK(PartOf(hand)->own_owner);
+            CHECK(PartOf(hand)->boss);
+            CHECK(std::string(PartOf(hand)->roots.front()) == "Enemy_DungeonBoss_BongoBongo");
+        }
+    }
+    {
+        const HandWraps none(false);
+        const auto groups = CoopObjects::GroupsOf(walk);
+        REQUIRE(groups.size() == 3);
+        CHECK(groups[1] == proto::ObjectGroupEntry{id(2), id(1), kBoss});
+        CHECK(groups[2] == proto::ObjectGroupEntry{id(3), id(1), kBoss});
+    }
+    {
+        const HandWraps both(true);
+        const auto groups = CoopObjects::GroupsOf(walk);
+        REQUIRE(groups.size() == 3);
+        CHECK(groups[1] == proto::ObjectGroupEntry{id(2), id(1), kBoss | proto::object_group::own_owner});
+        CHECK(groups[2] == proto::ObjectGroupEntry{id(3), id(1), kBoss | proto::object_group::own_owner});
+    }
+    // Every other own_owner part keeps its rule either way (Morpha's tentacle, the sisters).
+    for (bool both : {false, true}) {
+        const HandWraps w(both);
+        CHECK(PartOf("Enemy_DungeonBoss_Morpha_Tentacle")->own_owner);
+        CHECK(PartOf("Enemy_DungeonBoss_Kotake")->own_owner);
+    }
+}
+
 TEST_CASE("objects: group rules for parts and bosses") {
     using CoopObjects::IsBoss;
     using CoopObjects::PartOf;
@@ -4174,6 +4236,15 @@ TEST_CASE("objects: group rules for parts and bosses") {
     CHECK(std::string(PartOf("Enemy_DungeonBoss_BongoBongo_LeftHand")->roots.front()) ==
           "Enemy_DungeonBoss_BongoBongo");
     CHECK(PartOf("Enemy_DungeonBoss_BongoBongo_LeftHand")->boss);
+    // design-boss-part-targets P6b: with both hand wraps each hand has a player of its own (own_owner), its orders
+    // root is still the body (the test case "Bongo Bongo's hands are own_owner only with wraps 60 and 61" below).
+    {
+        const HandWraps both(true);
+        CHECK(PartOf("Enemy_DungeonBoss_BongoBongo_LeftHand")->own_owner);
+        CHECK(PartOf("Enemy_DungeonBoss_BongoBongo_RightHand")->own_owner);
+    }
+    CHECK(CoopObjects::OrdersPartIndex("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_LeftHand").has_value());
+    CHECK(CoopObjects::OrdersPartIndex("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_RightHand").has_value());
     // Phantom Ganon's painting show follows him (row 114).
     for (const char* show : {"Enemy_GhostPicturePerformer_PhantomGanon", "Enemy_GhostPicturePerformer_PhantomGanonHorse",
                              "Enemy_GhostPicturePerformer_PhantomGanonImitation",
@@ -4331,10 +4402,12 @@ TEST_CASE("objects: GroupsOf picks the root by name, then the nearest in reach")
         {id(6), "Enemy_Dodongo_Attention", {200, 0, 0}},  // none within 10 m, never linked: no entry
         {id(7), "Enemy_Stalchild", {0, 0, 0}},            // no group, no entry
     };
+    const HandWraps both(true);  // (the hands' own_owner needs both hand wraps)
     auto groups = CoopObjects::GroupsOf(walk);
     REQUIRE(groups.size() == 3);
     CHECK(groups[0] == proto::ObjectGroupEntry{id(1), id(1), kBoss});
-    CHECK(groups[1] == proto::ObjectGroupEntry{id(2), id(1), kBoss});
+    // (design-boss-part-targets P6b: Bongo Bongo's hands are own_owner parts, a player each)
+    CHECK(groups[1] == proto::ObjectGroupEntry{id(2), id(1), kBoss | proto::object_group::own_owner});
     CHECK(groups[2] == proto::ObjectGroupEntry{id(5), id(4), 0});
     // A part linked before keeps its root out to 1.25 x the reach (12.5 m)...
     std::map<proto::ObjectId, proto::ObjectId> linked{{id(5), id(4)}, {id(6), id(3)}};

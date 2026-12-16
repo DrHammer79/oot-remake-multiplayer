@@ -51,8 +51,10 @@ inline TurnRule turn_rule(std::string_view actor, std::uint64_t boss_turn_us, bo
   // need time behind him at the tail; a turn at every swing turned him round before anyone got there.
   // design-boss-target-steer-0142 phase 3: steered (no turns); the player he goes at is the bait. Old row {2, 6 s}.
   if (actor == "Enemy_DungeonBoss_Ganon") return {2, 6'000'000, false, true};
-  // Bongo Bongo: today's count and time, and his hands' attack ends turn the whole group (S3) until the hands have
-  // players of their own (design phase 6b turns this off).
+  // Bongo Bongo: today's count and time, and his hands' attack ends turn the whole group (S3). Since design phase 6b
+  // his hands are own_owner parts (a player each, S1) when the game wraps both hand sites (v3 0099 / v4 0076), which S3
+  // never counts (session.cpp: plain parts only), so the row is left on: it acts only for a game whose hands are still
+  // plain (an older client, or an exe without both wraps).
   if (actor == "Enemy_DungeonBoss_BongoBongo") return {1, boss_turn_us, true};
   return fallback;
 }
