@@ -4217,6 +4217,11 @@ TEST_CASE("objects: group rules for parts and bosses") {
     CHECK(std::string(PartOf("Enemy_DungeonBoss_BongoBongo_LeftHand")->roots.front()) ==
           "Enemy_DungeonBoss_BongoBongo");
     CHECK(PartOf("Enemy_DungeonBoss_BongoBongo_LeftHand")->boss);
+    // design-boss-part-targets P6b: each hand has a player of its own (own_owner), its orders root is still the body.
+    CHECK(PartOf("Enemy_DungeonBoss_BongoBongo_LeftHand")->own_owner);
+    CHECK(PartOf("Enemy_DungeonBoss_BongoBongo_RightHand")->own_owner);
+    CHECK(CoopObjects::OrdersPartIndex("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_LeftHand").has_value());
+    CHECK(CoopObjects::OrdersPartIndex("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_RightHand").has_value());
     // Phantom Ganon's painting show follows him (row 114).
     for (const char* show : {"Enemy_GhostPicturePerformer_PhantomGanon", "Enemy_GhostPicturePerformer_PhantomGanonHorse",
                              "Enemy_GhostPicturePerformer_PhantomGanonImitation",
@@ -4377,7 +4382,8 @@ TEST_CASE("objects: GroupsOf picks the root by name, then the nearest in reach")
     auto groups = CoopObjects::GroupsOf(walk);
     REQUIRE(groups.size() == 3);
     CHECK(groups[0] == proto::ObjectGroupEntry{id(1), id(1), kBoss});
-    CHECK(groups[1] == proto::ObjectGroupEntry{id(2), id(1), kBoss});
+    // (design-boss-part-targets P6b: Bongo Bongo's hands are own_owner parts, a player each)
+    CHECK(groups[1] == proto::ObjectGroupEntry{id(2), id(1), kBoss | proto::object_group::own_owner});
     CHECK(groups[2] == proto::ObjectGroupEntry{id(5), id(4), 0});
     // A part linked before keeps its root out to 1.25 x the reach (12.5 m)...
     std::map<proto::ObjectId, proto::ObjectId> linked{{id(5), id(4)}, {id(6), id(3)}};

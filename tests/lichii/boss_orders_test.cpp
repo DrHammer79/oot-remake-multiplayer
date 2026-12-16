@@ -917,3 +917,220 @@ TEST_CASE("S4: Ganondorf's tiles entry never goes into the root's part orders") 
     CHECK_FALSE(t.OnReceive(0x5000000, 0x2000000, addr::kTypeState, PayloadOf(1), false));
     CHECK_FALSE(t.RootOrders(kManager));
 }
+
+// design-boss-part-targets P6b: Bongo Bongo's hands (own_owner parts). The body's owner decides each hand's orders
+// (wrap 60, S4: the root's samples); each hand's owner sends its hand's answers (wrap 61, the hand's samples).
+namespace {
+constexpr std::uint64_t kBongo = 0x2000000;
+constexpr std::uint64_t kRight = 0x2100000;
+constexpr std::uint64_t kNodeRight = 0x4200000;
+constexpr std::uint64_t kNodeBody = 0x4300000;
+constexpr std::uint32_t kBongoId = 0x77;
+constexpr std::uint32_t kRightId = 0x55;
+constexpr const char* kRightName = "Enemy_DungeonBoss_BongoBongo_RightHand";
+
+Member Hand(Role body, Role hand, std::uint8_t decider) {
+    return Member{kRight, body, decider, kRightName, hand, kBongo, std::uint8_t{1}};
+}
+std::array<std::uint8_t, addr::kHandOrderPayload> HandPayload(std::uint8_t state, std::uint8_t matrix_byte) {
+    std::array<std::uint8_t, addr::kHandOrderPayload> p{};
+    p[0] = state;
+    for (std::size_t i = addr::kHandStateBytes; i < p.size(); ++i) p[i] = matrix_byte;
+    return p;
+}
+void Bongo(FakeGuest& g) {
+    g.Node(kNodeRight, kRight);
+    g.Node(kNodeBody, kBongo);
+    g.Put<std::uint32_t>(kBongo + addr::kActorId, kBongoId);
+    g.Put<std::uint32_t>(kRight + addr::kActorId, kRightId);
+}
+}  // namespace
+
+TEST_CASE("P6b: the hand's and body's message types, and only Bongo's hands are hand entries") {
+    CHECK(IsHandOrder(addr::kTypeHandOrder));
+    CHECK(IsHandOrder(addr::kTypeHandCounter));
+    CHECK(IsHandOrder(addr::kTypeHandForceEnd));
+    CHECK_FALSE(IsHandOrder(addr::kTypeHandEnd));
+    CHECK(IsHandAnswer(addr::kTypeHandEnd));
+    CHECK(IsHandAnswer(addr::kTypeHandReady));
+    CHECK(IsHandAnswer(addr::kTypeHandClapReady));
+    CHECK_FALSE(IsHandAnswer(addr::kTypeHandOrder));
+    CHECK(IsBongoHand("Enemy_DungeonBoss_BongoBongo_LeftHand"));
+    CHECK(IsBongoHand(kRightName));
+    CHECK_FALSE(IsBongoHand("Enemy_DungeonBoss_BongoBongo"));
+    CHECK_FALSE(IsBongoHand("Enemy_Kotake"));
+    CHECK(addr::kBlockPayload + addr::kHandOrderPayload <= addr::kBlockSize);
+    // The sisters' handler never takes a hand's order (wrap 10 is theirs).
+    Table t;
+    t.SetOn(true);
+    const std::vector<Member> m{Hand(Role::owner, Role::copy, 1)};
+    t.Publish(m);
+    CHECK_FALSE(t.OnReceive(kNodeRight, kRight, addr::kTypeState, PayloadOf(1), false));
+    CHECK_FALSE(t.RootOrders(kBongo));
+}
+
+TEST_CASE("P6b: Plan at a start takes a hand's newest state order, never an old interrupt") {
+    BossOrders owner;
+    owner.seq = 3;
+    owner.recent = {BossOrder{1, addr::kTypeHandOrder, Payload{}}, BossOrder{2, addr::kTypeHandCounter, Payload{}},
+                    BossOrder{3, addr::kTypeHandOrder, Payload{}}};
+    const auto plan = Plan(owner, 0);
+    REQUIRE(plan.size() == 1);
+    CHECK(plan[0].seq == 3);
+    CHECK(Plan(owner, 1).size() == 2);  // reaching back: every one after it, interrupts too
+}
+
+TEST_CASE("P6b: body ours: our body's orders to a hand run, the StateId kept per part and sent in the body's samples") {
+    for (const Role hand : {Role::owner, Role::copy}) {
+        INFO(static_cast<int>(hand));
+        Table t;
+        t.SetOn(true);
+        const std::vector<Member> m{Hand(Role::owner, hand, 1)};
+        t.Publish(m);
+        CHECK_FALSE(t.OnHandReceive(kNodeRight, kRight, addr::kTypeHandOrder, HandPayload(3, 0xAB), false));  // clap
+        CHECK_FALSE(t.OnHandReceive(kNodeRight, kRight, addr::kTypeHandCounter, HandPayload(0, 0), false));
+        CHECK_FALSE(t.OnHandReceive(kNodeRight, kRight, addr::kTypeHandEnd, HandPayload(0, 0), false));  // not an order
+        const auto root = t.RootOrders(kBongo);
+        REQUIRE(root);
+        REQUIRE(root->parts.size() == 1);
+        CHECK(root->parts[0].to == 1);
+        CHECK(root->parts[0].orders.seq == 2);
+        const BossOrder& first = root->parts[0].orders.recent.front();
+        CHECK(first.type == addr::kTypeHandOrder);
+        CHECK(first.payload[0] == 3);
+        CHECK(std::all_of(first.payload.begin() + 4, first.payload.end(), [](std::uint8_t b) { return b == 0; }));
+        CHECK_FALSE(t.OwnerOrders(kRight));  // a hand's component 23 carries its answers, never its orders
+    }
+}
+
+TEST_CASE("P6b: hand ours, body a copy: the body owner's StateId goes in with OUR body's matrix, from our body's id") {
+    Table t;
+    FakeGuest g;
+    Bongo(g);
+    t.SetOn(true);
+    const std::vector<Member> m{Hand(Role::copy, Role::owner, 2)};
+    t.Publish(m);
+    // Before the owner's come: our own body's orders run (and give the node and our matrix).
+    CHECK_FALSE(t.OnHandReceive(kNodeRight, kRight, addr::kTypeHandOrder, HandPayload(1, 0x3C), false));
+    BossOrders owner;
+    owner.seq = 4;
+    BossOrder o{4, addr::kTypeHandOrder, Payload{}};
+    o.payload[0] = 9;  // NigiNigi
+    owner.recent.push_back(o);
+    coop::protocol::BossPartOrders root;
+    root.parts.push_back({1, owner});
+    t.ReceiveRoot(kBongo, root);
+    // Now our body's own orders are skipped.
+    CHECK(t.OnHandReceive(kNodeRight, kRight, addr::kTypeHandOrder, HandPayload(1, 0x3C), false));
+    const auto calls = Frame(t, g);
+    REQUIRE(calls.size() == 2);  // the block, then the hand's handler
+    CHECK(calls[1].function == kMain + addr::kHandReceive);
+    CHECK(calls[1].x[0] == kNodeRight);
+    CHECK(g.Get<std::uint32_t>(kBlock + addr::kMessageSender) == kBongoId);
+    CHECK(g.Get<std::uint32_t>(kBlock + addr::kMessageType) == addr::kTypeHandOrder);
+    CHECK(g.Get<std::uint64_t>(kBlock + addr::kMessagePayload) == kBlock + addr::kBlockPayload);
+    CHECK(g.Get<std::uint8_t>(kBlock + addr::kBlockPayload) == 9);
+    CHECK(g.Get<std::uint8_t>(kBlock + addr::kBlockPayload + 4) == 0x3C);
+    CHECK(g.Get<std::uint8_t>(kBlock + addr::kBlockPayload + addr::kHandOrderPayload - 1) == 0x3C);
+    CHECK(t.GetCounts().delivered == 1);
+    CHECK(t.OnHandReceive(kNodeRight, kRight, addr::kTypeHandCounter, HandPayload(0, 0), true) == false);  // our own call
+}
+
+TEST_CASE("P6b: a copy hand whose body gave no order yet waits for its matrix") {
+    Table t;
+    FakeGuest g;
+    Bongo(g);
+    t.SetOn(true);
+    const std::vector<Member> m{Hand(Role::copy, Role::copy, 2)};
+    t.Publish(m);
+    CHECK_FALSE(t.OnHandReceive(kNodeRight, kRight, addr::kTypeHandCounter, HandPayload(0, 0), false));  // node seen
+    BossOrders owner;
+    owner.seq = 1;
+    owner.recent.push_back(BossOrder{1, addr::kTypeHandOrder, Payload{}});
+    t.Receive(kRight, owner);  // (component 23 of a hand is answers: no order taken from it)
+    coop::protocol::BossPartOrders root;
+    root.parts.push_back({1, owner});
+    t.ReceiveRoot(kBongo, root);
+    for (const CoopPuppet::Call& c : Frame(t, g)) {
+        CHECK(c.function != kMain + addr::kHandReceive);  // no matrix of our body yet (only the block is made)
+    }
+    CHECK(t.OnHandReceive(kNodeRight, kRight, addr::kTypeHandOrder, HandPayload(2, 0x11), false));  // skipped, matrix kept
+    const auto calls = Frame(t, g);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kMain + addr::kHandReceive);
+    CHECK(g.Get<std::uint8_t>(kBlock + addr::kBlockPayload + 4) == 0x11);
+}
+
+TEST_CASE("P6b: our hand's answers run and go out in its samples, the body's owner puts them into its body") {
+    // The hand's owner's game (player 2): its hand answers its (copy) body: runs, kept, sent.
+    Table hand_game;
+    FakeGuest g2;
+    Bongo(g2);
+    hand_game.SetOn(true);
+    const std::vector<Member> h{Hand(Role::copy, Role::owner, 1)};
+    hand_game.Publish(h);
+    (void)Frame(hand_game, g2);  // reads our hand's id
+    CHECK_FALSE(hand_game.OnBodyReceive(kNodeBody, kBongo, kRightId, addr::kTypeHandClapReady, false));
+    CHECK_FALSE(hand_game.OnBodyReceive(kNodeBody, kBongo, kRightId, addr::kTypeHandEnd, false));
+    const auto answers = hand_game.OwnerOrders(kRight);
+    REQUIRE(answers);
+    CHECK(answers->seq == 2);
+    CHECK(answers->recent[0].type == addr::kTypeHandClapReady);
+    CHECK(hand_game.GetCounts().answers_kept == 2);
+
+    // The body's owner's game (player 1): its copy of the hand.
+    Table body_game;
+    FakeGuest g1;
+    Bongo(g1);
+    g1.Put<std::uint32_t>(kRight + addr::kActorId, 0x99);  // our own game's id of that hand
+    body_game.SetOn(true);
+    const std::vector<Member> b{Hand(Role::owner, Role::copy, 1)};
+    body_game.Publish(b);
+    (void)Frame(body_game, g1);
+    // Before the hand owner's answers came: our copy hand's own answer runs (and names our body's node).
+    CHECK_FALSE(body_game.OnBodyReceive(kNodeBody, kBongo, 0x99, addr::kTypeHandReady, false));
+    body_game.Receive(kRight, *answers);
+    const auto calls = Frame(body_game, g1);
+    REQUIRE(calls.size() == 3);  // the block, then both answers in order
+    CHECK(calls[1].function == kMain + addr::kBodyReceive);
+    CHECK(calls[1].x[0] == kNodeBody);
+    CHECK(calls[2].function == kMain + addr::kBodyReceive);
+    CHECK(g1.Get<std::uint32_t>(kBlock + addr::kMessageSender) == 0x99);  // our hand's id, not the sender game's
+    CHECK(g1.Get<std::uint32_t>(kBlock + addr::kMessageType) == addr::kTypeHandEnd);  // (the last written)
+    CHECK(Frame(body_game, g1).empty());
+    CHECK(body_game.GetCounts().answers_delivered == 2);
+    // From now on our copy hand's own answers are skipped; the same answers again are not put in twice.
+    CHECK(body_game.OnBodyReceive(kNodeBody, kBongo, 0x99, addr::kTypeHandEnd, false));
+    CHECK(body_game.GetCounts().answers_skipped == 1);
+    body_game.Receive(kRight, *answers);
+    CHECK(Frame(body_game, g1).empty());
+    // A sender that is no hand of ours runs; our own delivery runs.
+    CHECK_FALSE(body_game.OnBodyReceive(kNodeBody, kBongo, 0x1234, addr::kTypeHandEnd, false));
+    CHECK_FALSE(body_game.OnBodyReceive(kNodeBody, kBongo, 0x99, addr::kTypeHandEnd, true));
+}
+
+TEST_CASE("P6b: neither the body nor the hand ours: answers run and nothing is put in, a hand-over starts again") {
+    Table t;
+    FakeGuest g;
+    Bongo(g);
+    t.SetOn(true);
+    std::vector<Member> m{Hand(Role::copy, Role::copy, 1)};
+    t.Publish(m);
+    (void)Frame(t, g);
+    BossOrders answers;
+    answers.seq = 1;
+    answers.recent.push_back(BossOrder{1, addr::kTypeHandEnd, Payload{}});
+    t.Receive(kRight, answers);
+    CHECK(Frame(t, g).empty());
+    CHECK_FALSE(t.OnBodyReceive(kNodeBody, kBongo, kRightId, addr::kTypeHandEnd, false));
+    // The body is ours now: the hand owner's answers are taken from the next ones on.
+    m = {Hand(Role::owner, Role::copy, 2)};
+    t.Publish(m);
+    CHECK_FALSE(t.OnBodyReceive(kNodeBody, kBongo, kRightId, addr::kTypeHandEnd, false));  // (none came yet)
+    answers.seq = 2;
+    answers.recent.push_back(BossOrder{2, addr::kTypeHandReady, Payload{}});
+    t.Receive(kRight, answers);
+    const auto calls = Frame(t, g);
+    REQUIRE(calls.size() == 3);  // the block, then both
+    CHECK(t.GetCounts().answers_delivered == 2);  // both (an answer is an event: none dropped)
+}
