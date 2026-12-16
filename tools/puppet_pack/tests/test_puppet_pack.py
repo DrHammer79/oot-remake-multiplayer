@@ -32,6 +32,7 @@ from test_room_graph import *  # noqa: E402,F401,F403
 from test_shared_anchors import *  # noqa: E402,F401,F403
 from test_look_metal import *  # noqa: E402,F401,F403
 from test_look_cap import *  # noqa: E402,F401,F403
+from test_coop_models import *  # noqa: E402,F401,F403
 
 try:
     import zstandard
@@ -4219,7 +4220,8 @@ class FullBuildTest(unittest.TestCase):
                            skin_effects=True)["skins"]
         self.assertIn(rel, on["files"])
         self.assertEqual(d.decompress(build.read(os.path.join(fx_mod, "romfs", *rel.split("/")))), data)
-        self.assertNotEqual(on["sha256"], off["sha256"])
+        # (design-custom-models-0145 r2.5: the hash is the mod folder's own, the same whatever the build takes of it)
+        self.assertEqual(on["sha256"], off["sha256"])
         t = rstb.Rstb.loads(d.decompress(build.read(os.path.join(
             fx_mod, "romfs", "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"))))
         self.assertGreaterEqual(t.get(rel[:-3]) or 0, len(data))
@@ -4412,6 +4414,46 @@ class FullBuildTest(unittest.TestCase):
                          skins=[("Mod", mod_src)], look_copies=0)
         self.assertEqual(m2["skins"][0]["sha256"], entry["sha256"])
         self.assertEqual(skin.actor_name("Adult", "Mod"), "CoopPuppet_Adult_Skin_Mod")
+
+    def test_build_model_only_skin(self):
+        """design-custom-models-0145 P1: a model-only folder (romfs/Model/Player_Adult.Player_Adult.bfres.zs + Tex) is a
+        skin puppet whose model is the folder's under CoopSkin_<id>_Adult; its row names that project and the game's
+        FmdbName; the plain puppet keeps the game's model."""
+        import test_coop_models as tcm
+        plain = zstandard.ZstdCompressor(write_content_size=True)
+        mats = [("Mt_Body", ["Angin_Tile_A_Alb", "Mt_Vest_Player_Adult_Alb"]), ("Mt_Hair", ["Mt_Angin_Acs_Player_Adult_Alb"])]
+        self.write("Model/Player_Adult.Player_Adult.bfres.zs", plain.compress(tcm.fake_model(materials=mats)))
+        tpath = os.path.join(self.romfs, "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs")
+        d = zs.Dicts.from_romfs(self.romfs)
+        game = rstb.Rstb.loads(d.decompress(build.read(tpath)))
+        game.set("Model/Player_Adult.Player_Adult.bfres", 300000)
+        self.write("System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs", plain.compress(game.dumps()))
+        src = os.path.join(self.dir, "ss_model")
+        mine = [("Mt_Body", ["Mt_Body_SSOld_Alb", "Mt_Vest_Player_Adult_Alb"]), ("Mt_Hair", ["Mt_Angin_Acs_Player_Adult_Alb"])]
+        tcm.CoopModelsTest.put(src, "romfs/Model/Player_Adult.Player_Adult.bfres.zs",
+                               plain.compress(tcm.fake_model(materials=mine, pad=5000)))
+        tcm.CoopModelsTest.put(src, "romfs/Tex/Mt_Body_SSOld_Alb.bntx.zs", plain.compress(tcm.fake_tex()))
+        said = []
+        mod = os.path.join(self.dir, "mod_model_only")
+        m = build.build(self.romfs, mod, log=said.append, skins=[("SS", src)], look_copies=0)
+        [entry] = m["skins"]
+        self.assertEqual((entry["form"], entry["variants"], entry["actors"]),
+                         ("model", ["Adult"], {"Adult": "CoopPuppet_Adult_Skin_SS"}), said)
+        out = os.path.join(mod, "romfs")
+        rows = {r["__RowId"]: r for r in byml.loads(d.decompress(build.read(
+            os.path.join(out, "RSDB/ActorInfo.Product.999.rstbl.byml.zs"))))}
+        row = rows["CoopPuppet_Adult_Skin_SS"]
+        self.assertEqual((row["ModelProjectName"], row["FmdbName"]), ("CoopSkin_SS_Adult", "Player_Adult"))
+        self.assertNotEqual(rows["CoopPuppet_Adult"].get("ModelProjectName"), "CoopSkin_SS_Adult")
+        files = sarc.read(d.decompress(build.read(os.path.join(out, "Pack/Actor/CoopPuppet_Adult_Skin_SS.pack.zs"))))
+        comps = byml.loads(files["Actor/CoopPuppet_Adult_Skin_SS.engine__actor__ActorParam.bgyml"])["Components"]
+        info = files[comps["ModelInfoRef"][1:]]
+        self.assertEqual(byml.loads(info), {"FmdbName": "Player_Adult", "ModelProjectName": "CoopSkin_SS_Adult"})
+        self.assertEqual(comps["ASRef"], "?AS/Player_Adult.root.asb")   # (Link's own AS: the same skeleton)
+        self.assertTrue(os.path.exists(os.path.join(out, "Model", "CoopSkin_SS_Adult.Player_Adult.bfres.zs")))
+        self.assertTrue(os.path.exists(os.path.join(out, "Tex", "Mt_Body_SSOld_Alb.bntx.zs")))
+        self.assertEqual(entry["sha256"], tcm.coop_models.folder_hash(
+            os.path.join(src, "romfs"), tcm.coop_models.romfs_files(os.path.join(src, "romfs")), build.read))
 
     def test_build_skin_quiet_copy(self):
         # With puppets the game's perception sees, each skin puppet has its quiet copy too.

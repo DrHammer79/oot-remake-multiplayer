@@ -42,7 +42,7 @@ if __package__ in (None, ""):
 
 from . import merge_tables  # noqa: E402
 from . import parts  # noqa: E402  (the make's parts and their store, design-pack-parts-0144)
-from . import ainb, asb_carry, bfres, byml, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rogue_ui, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
+from . import ainb, asb_carry, bfres, byml, coop_models, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rogue_ui, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
 DEFAULT_MOD_NAME = "coop-puppet"
@@ -2833,7 +2833,8 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
     def one(skin_id, mod_dir, w, t, ai, gai, mine):
         """One skin, into w (writes), t (size table), ai/gai (rows) and mine (its files): kept only when
         it is whole, so a broken mod costs only its own skin."""
-        sk = skin.load(skin_id, mod_dir, dicts, read, game_table)
+        # (design-custom-models-0145: a model-only folder is checked against, and built from, the game's own player)
+        sk = skin.load(skin_id, mod_dir, dicts, read, game_table, game=(game_members, game_read, game_has, t, written))
         variants = skin.check_changes_model(sk, game_members, flatten_actor_param)
         items = []  # (path, bytes) for the skin's hash
         files = []
@@ -2852,7 +2853,7 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
         for f in taken:
             proj = skin.project_of(f)
             if proj and proj not in renames and f in written and \
-                    written[f][1] != hashlib.sha256(read(os.path.join(sk.romfs, f))).hexdigest():
+                    written[f][1] != hashlib.sha256(read(sk.path(f))).hexdigest():
                 if proj in own:
                     renames[proj] = skin.unique_project(proj, skin_id)
                 else:
@@ -2869,7 +2870,7 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
         sk.renames = renames
         for src in taken:
             f = skin.renamed_path(src, renames)
-            raw = read(os.path.join(sk.romfs, src))
+            raw = read(sk.path(src))
             digest = hashlib.sha256(raw).hexdigest()
             if f in written:
                 other, other_digest = written[f]
@@ -2883,7 +2884,8 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
                 continue  # the same file: shared
             mine[f] = (skin_id, digest)
             w(os.path.join(out_romfs, f), raw)
-            size = sk.table.get(strip_zs(src)) if sk.table is not None else None
+            # (the model-only form: the entries its checks measured, coop_models K10; never raw + a margin for a model)
+            size = sk.sizes.get(src) or (sk.table.get(strip_zs(src)) if sk.table is not None else None)
             if size is None:
                 data = dicts.decompress(raw) if f.endswith(".zs") else raw
                 size = len(data) + PACK_SIZE_MARGIN
@@ -2899,7 +2901,7 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
         for f in fx_skipped:
             log(f"skin {skin_id}: {f} left out: the game has no such effect file (another version?)")
         for f in fx:
-            raw = read(os.path.join(sk.romfs, f))
+            raw = read(sk.path(f))
             digest = hashlib.sha256(raw).hexdigest()
             items.append((f, raw))   # (the skin's own copy in its hash, whatever another skin brings)
             files.append(f)
@@ -2944,6 +2946,12 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
                     t.set(ap, grown_entry(t, ap, before, own[ap]))
                 except (BuildError, byml.BymlError) as e:
                     log(f"skin {skin_id}: your own Link in it is not liftable (no co-op carry): {e}")
+            if sk.model_only:
+                # Its ActorParam names the skin's own ModelInfo (a longer ref) and that ModelInfo is a new member.
+                ap = actor_param_path(f"Player_{v}")
+                t.set(ap, max(t.get(ap) or 0, grown_entry(t, ap, game_members[v], sk.members[v][ap])))
+                info = coop_models.model_info_path(skin_id, v)
+                t.add_new(info, max(t.get(info) or 0, len(sk.members[v][info]) + PACK_SIZE_MARGIN))
             pack = skin.self_pack(own, v, as_refs[v])
             rel_ = f"Pack/Actor/Player_{v}.pack.zs"
             fname = f"{skin_id}/Player_{v}.pack.zs"
@@ -2989,8 +2997,9 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
         entry = {"id": skin_id, "variants": variants, "models": models,
                  "actors": {v: skin.actor_name(v, skin_id) for v in variants},
                  "as": as_refs, "gear": gear, "self_files": self_files, "files": files,
-                 "sha256": skin.content_hash(items), "renamed": renames,
-                 "table": sk.table is not None}
+                 # design-custom-models-0145 r2.5: the folder's hash (the same on every PC), sent in MOD_DATA coop/skin
+                 "sha256": sk.hash or skin.content_hash(items), "renamed": renames,
+                 "table": sk.table is not None, "form": "model" if sk.model_only else "pack"}
         skipped = [v for v in sk.variants if v not in variants]
         log(f"skin {skin_id}: {', '.join(variants)} ({', '.join(models[v] for v in variants)}), "
             f"{len(files)} files" + (f", gear {', '.join(gear)}" if gear else "")
@@ -3702,7 +3711,8 @@ def make_puppets(out, log, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_
         actor = pvp_name(actor) if pvp_copy else actor
         shade = None if wears or char is not None else color or test_tunic
         project = (character_project(v, char) if char is not None else tunic.project_name(v, shade) if shade
-                   else None if wears else link_projects.get(v))   # (a skin names its own model: skin_row)
+                   else wears[0].projects.get(v) if wears else link_projects.get(v))
+        # (a pack-form skin names its own model: skin_row; a model-only one its CoopSkin_ project, as a colour's)
         if wears:
             members = wears[0].members[v]
         else:
@@ -4286,7 +4296,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
           tunics=(), test_tunic=None, stand_in_effects=True, basic_xlink=False, title_rows=False, pause_tab=False,
           look_copies=look_items.COPIES, perception=True, blade_copies=look_items.BLADE_COPIES,
           skins=(), test_skin=None, game_has=None, game_read=None, game_reader=None, skin_effects=False, body=False, liftable=False,
-          pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
+          models_key=None, pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
           enemy_forms_on=False, voice_cache_dir=None, parts_store=None, game_key=None, stages=None, carry_seat=False,
           only=None, side=None):
     """`game_reader`: the game as a hud reader (hud.NupReader for a .nup build, whose extracted `romfs` holds no sound
@@ -4543,6 +4553,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "hv": hv_manifest(forms),  # design-hv-setup-menu-0144: read by the game's setup check (PACK CHANGE)
         "tunics": tunic_files,
         "skins": made_puppets["skins"],
+        # design-custom-models-0145: the kit's key of the installed models (profile\coop-models) this pack was made
+        # with (--models-key; kit-paths.ps1 Get-KitCoopModelsKey): another key makes the pack again. None: not given.
+        "models_key": models_key,
         "test_skin": made_puppets["test_skin"],
         "self_tiles": self_tiles,
         "self_dark_tiles": self_dark_tiles,
@@ -4739,6 +4752,9 @@ def main(argv=None):
                     help="the --skin mods' own copies of the game's effect files (Effect/, ELink2/: a recoloured "
                          "sword glow) go into the pack as they are. This changes every Master Sword in your game "
                          "(and every sword with that effect), worn or not, solo too")
+    ap.add_argument("--models-key", metavar="KEY",
+                    help="the kit's key of the installed models given as --skin (written into coop_puppet.json "
+                         "\"models_key\": a pack made with another key is made again)")
     ap.add_argument("--test-skin", metavar="ID",
                     help="test switch: every puppet wears the --skin of this id (a hook that knows no skins)")
     ap.add_argument("--look-copies", type=int, default=look_items.COPIES, metavar="N",
@@ -5040,7 +5056,7 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
                       look_copies=max(0, min(a.look_copies, look_items.MAX_COPIES)),
                       perception=not a.no_perception,
                       blade_copies=max(0, min(a.blade_copies, look_items.BLADE_COPIES)), skins=skins,
-                      test_skin=a.test_skin, skin_effects=a.skin_effects,
+                      test_skin=a.test_skin, skin_effects=a.skin_effects, models_key=a.models_key,
                       body=a.puppet_body, cloth=not a.no_cloth, liftable=a.puppet_liftable, pvp=a.puppet_pvp,
                       carry=a.puppet_carry, carry_seat=a.puppet_carry_seat,
                       enemy_forms_on=a.enemy_forms, voice_cache_dir=a.voice_cache,
