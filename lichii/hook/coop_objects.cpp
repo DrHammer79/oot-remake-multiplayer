@@ -6264,6 +6264,12 @@ private:
                     const u64 navi_user =
                         navi_xlink ? r.Get<u64>(navi_xlink + CoopPuppetSound::addr::kXLinkEffectUser).value_or(0) : 0;
                     CoopLinkSound::SetOurNaviEffectUser(navi_user != effects ? navi_user : 0);
+                    // build-sync-net-lanes-0144 P3: and her sound user (her voice: the game's call), sent as LINK_SOUND
+                    // piece kNaviPiece and started on our fairy's own sound user there.
+                    const u64 navi_sounds =
+                        navi_xlink ? r.Get<u64>(navi_xlink + CoopPuppetSound::addr::kXLinkSoundUser).value_or(0) : 0;
+                    CoopLinkSound::SetOurNaviSoundUser(
+                        navi_sounds != CoopLinkSound::OurUser() && navi_sounds != effects ? navi_sounds : 0);
                     static u64 tracked_ms = 0;  // the walk's thread only
                     const u64 now = SteadyNowMs();
                     if (effects != 0 && now >= tracked_ms + CoopLinkSound::kTrackEveryMs) {

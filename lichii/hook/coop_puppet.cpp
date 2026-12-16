@@ -139,7 +139,8 @@ std::atomic<bool> g_our_throw{false};  // lift-throw-0131: main verb Throw on th
 // The head show call's cell (#91) between the gear pointers and the Ocarina notes' cells.
 static_assert(block::kHeadOwnerEu >= block::kGearPtr + 8 * kGearCount);
 static_assert(block::kHeadOwnerEu + 8 <= CoopPuppetSound::block::kHandle);
-static_assert(CoopPuppetSound::block::kLongEnd == block::kSize);  // design-ocarina-songs-heard: the long voices' cells end it
+static_assert(CoopPuppetSound::block::kLongEnd == CoopLinkSound::block::kNaviVoiceAsset);  // design-ocarina-songs-heard
+static_assert(CoopLinkSound::block::kNaviVoiceEnd == block::kSize);  // build-sync-net-lanes-0144: her Navi's voice ends it
 namespace {
 // The head show call (#91, addr::kShowHeadArmor). LICHII_COOP_MASK_SHOW=0
 // leaves it out (a mask is then worn and not drawn, as before 0.11.6).
@@ -845,6 +846,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             CoopLinkSound::Dropped(slot.link_piece);
         } else if (pending_ == Pending::link_navi) {
             CoopLinkSound::Dropped(slot.link_navi);
+        } else if (pending_ == Pending::link_navi_voice) {
+            CoopLinkSound::Dropped(slot.link_navi_voice);
         } else if (pending_ == Pending::navi_red) {
             CoopLinkSound::NaviRedDropped(slot.navi_red);
         } else if (pending_ == Pending::flame) {
@@ -886,7 +889,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             // their own slot (NaviKeysCall: a donor never plays them, so dropped here they were never heard).
             t.sounds.erase(std::remove_if(t.sounds.begin(), t.sounds.end(),
                                           [](const CoopLinkSound::Sound& s) {
-                                              return !(s.effect && s.piece == CoopLinkSound::kNaviPiece);
+                                              return s.piece != CoopLinkSound::kNaviPiece;  // (her keys, her voice)
                                           }),
                            t.sounds.end());
         } else {
@@ -918,6 +921,14 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             // (design-no-pack-visible-players-0143: a stand-in plays none of its player's sounds or effects)
             if (slot.number == t.number && !t.sounds.empty() && !CoopStandIn::IsStandIn(slot.actor_name)) {
                 for (auto& s : t.sounds) {
+                    if (!s.effect && s.piece == CoopLinkSound::kNaviPiece) {
+                        // build-sync-net-lanes-0144 P3: their Navi's voice (her call): on their fairy's own sound
+                        // user, their own slot only (as her keys below).
+                        if (slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
+                            slot.link_navi_voice.heard.Push(std::move(s.name), s.at_ms);
+                        }
+                        continue;
+                    }
                     if (s.effect && s.piece == CoopLinkSound::kNaviPiece) {
                         // Row 316: their Navi's key (lock-on, talk): on their fairy's own ELink user. Only the
                         // player's own slot plays it (a look donor standing in gets a copy of the same keys).
@@ -2491,6 +2502,10 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         CoopLinkSound::Finish(slot.link_navi, result, guest, slot.block, who,
                               [this](const std::string& line) { Say(line); }, anim_);
         break;
+    case Pending::link_navi_voice:
+        CoopLinkSound::Finish(slot.link_navi_voice, result, guest, slot.block, who,
+                              [this](const std::string& line) { Say(line); }, anim_);
+        break;
     case Pending::nayru:
         CoopLinkSound::NayruTimerFinish(slot.nayru_timer);
         break;
@@ -3452,6 +3467,17 @@ std::optional<Call> Director::NaviKeysCall(Slot& slot, Guest& guest, std::uint64
                     slot.link_navi, effect_budget_, guest, input_.main_base, fairy, user, slot.block, now_ms,
                     [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
                 pending_ = Pending::link_navi;
+                return c;
+            }
+        }
+        // build-sync-net-lanes-0144 P3: their Navi's voice (her call) on the fairy's own sound user, in the sounds'
+        // budget; with no fairy live it waits in the queue (Heard drops stale ones).
+        const std::uint64_t voice = fairy != 0 ? CoopPuppetSound::SoundUser(guest, fairy) : 0;
+        if (fairy != 0 && voice != 0) {
+            if (auto c = CoopLinkSound::Next(
+                    slot.link_navi_voice, sound_budget_, guest, input_.main_base, fairy, voice, slot.block, now_ms,
+                    [&guest, voice] { return CoopPuppetSound::Playing(guest, voice); }, who, say, anim_)) {
+                pending_ = Pending::link_navi_voice;
                 return c;
             }
         }
@@ -9056,7 +9082,7 @@ void OnEvent(const coop::net::Event& event) {
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch())
                 .count());
-        QueueSound(sound->player_number, CoopLinkSound::Sound{sound->name, now_ms, false, false});
+        QueueSound(sound->player_number, CoopLinkSound::Sound{sound->name, now_ms, false, false, sound->piece});
     } else if (const auto* effect = std::get_if<coop::protocol::LinkEffect>(&event.message);
                event.kind == EventKind::message && effect != nullptr) {
         // LINK_EFFECT (row 310): the same queue as the sounds, marked, played on the puppet's effect user.

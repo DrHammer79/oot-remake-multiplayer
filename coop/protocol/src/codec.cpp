@@ -2750,10 +2750,19 @@ Error decode_body(Reader& r, PlayerLook& m) {
   return check_player_look(m);
 }
 
+Error check_link_sound(const LinkSound& m) {
+  if (!valid_player_or_self(m.player_number) || !valid_link_sound_name(m.name) ||
+      (m.piece != 0 && m.piece != kLinkEffectNavi)) {
+    return Error::bad_value;
+  }
+  return Error::none;
+}
+
 Error encode_body(const LinkSound& m, Writer& w) {
-  if (!valid_player_or_self(m.player_number) || !valid_link_sound_name(m.name)) return Error::bad_value;
+  COOP_TRY(check_link_sound(m));
   w.u8(m.player_number);
   w.str(m.name);
+  w.u8(m.piece);  // build-sync-net-lanes-0144 (protocol 27): 0 the Link, kLinkEffectNavi her Navi's voice
   return Error::none;
 }
 
@@ -2761,8 +2770,8 @@ Error decode_body(Reader& r, LinkSound& m) {
   m = LinkSound{};
   COOP_READ(r.u8(m.player_number));
   COOP_TRY(r.str(m.name, kMaxLinkSoundChars));
-  if (!valid_player_or_self(m.player_number) || !valid_link_sound_name(m.name)) return Error::bad_value;
-  return Error::none;
+  COOP_READ(r.u8(m.piece));
+  return check_link_sound(m);
 }
 
 Error check_link_effect(const LinkEffect& m) {
