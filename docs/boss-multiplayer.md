@@ -488,6 +488,14 @@ name):
 
 A boss with an open N4 keeps its turn row and is not steered (design section 2).
 
+Built (build-boss-aim-0144, phases 1-3): the steered bosses are `CoopBossAim::kSteeredBosses` (Gohma, King Dodongo,
+Barinade, Volvagia, Ganon and his second half), each with a no-turn row (`TurnRule::steered`). In the owner's game
+the policy picks, per boss and frame: while stunned the nearest; else whoever hit it within 4 s; else the nearest
+in 40 m, kept until another is 2 m nearer. The pick goes into slot 0 by the game's ActorLink::Set (main+0x2bc440),
+only while the slot already holds an actor (kind 2), at most 4 sets a second. Hits on a real-Player copy go to that
+player in the boss's samples (object component 35, `aim`), taken there by HurtOurLink; copies face the same pick.
+`LICHII_COOP_BOSS_AIM=0` turns steering off. The guesses are logged once as `coop: boss aim guess:` lines.
+
 ## Who asks which scene (design-boss-event-flag-0142 phase 0, 2026-12-12)
 
 Every boss below starts its scenes through the shared AI module `BossCommon.StartEvent` (one instance per scene, its
@@ -545,3 +553,15 @@ until taken|still up|fell after T ms; rises R, other requests K (first '<name>')
 scenes in 10 s". One line per rise, at the take or 10 s after the rise. The flag is read each frame by the brain-state
 table (`CoopBrainState::kAskKeys`), the requests are the wrap's (`CoopLiveEvents::GameRequests`), the pairing is
 `CoopBossWatch::Asks` (tests/lichii/boss_watch_test.cpp).
+
+Built (build-boss-aim-0144, phases 1-3; `lichii/hook/coop_boss_ask.*`, tests/lichii/boss_ask_test.cpp): the owner's
+rise goes out in the boss's samples for 10 s (object component 36, `ask`: the owner's rise count). In a copy's game
+our event request wrap holds the copy's own request of one of that boss's scenes (this table) until its owner asked
+within 10 s, at most 90 s (`boss ask: request '<setting>' of a boss copy: held / let through ...`); a scene our glue
+asks itself because another game started it passes for 30 s; every other request passes untouched. When the owner
+asked and the copy's flag has not risen within 1.5 s, the copy's IsRequestEvent is set through the game's own setter
+(`CoopBrainState::Table::ForceAsk`, note `boss ask: IsRequestEvent set by us`). Phase changes ride the same rule (the
+sisters' merge, Ganon's bind); Bongo Bongo and Ganondorf have no phase-change `StartEvent`, so none. Phase 3: the
+boss-asked settings left the scene name lists (`coop_boss_scenes.cpp` reads them from `kAskScenes` by
+`kBossActors`); the 3 s intro branch is unchanged, as no boss that asks its own appear uses it (Gohma's room has the
+shut-in flag). `LICHII_COOP_BOSS_ASK=0` turns gate, mark and forcing off.

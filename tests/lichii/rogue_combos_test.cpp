@@ -2,8 +2,12 @@
 // parts and rules, the Runner's ward gates and the Link side's combo rows.
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -42,8 +46,9 @@ TEST_CASE("rogue combos: appendix A4 rows, partners at level 5, no pair twice, l
             CHECK(rc::Count(r) == r.count[0]);
         }
     }
-    CHECK(combos == 9);  // appendix A4's ten, shatter waiting (its partner is no row of the table)
-    CHECK(ra::Find("shatter") == nullptr);
+    CHECK(combos == 10);  // appendix A4's ten (shatter's partner: the granted ice arrow, a row of the table since a4)
+    REQUIRE(ra::Find("shatter") != nullptr);
+    CHECK(ra::Find("shatter")->trial);   // (megaton_tremor is still a trial row, N1)
     for (const char* id : {"fairy_fountain", "embrace", "iron_hide"}) {
         CHECK(ra::Find(id)->live);
     }
@@ -52,7 +57,78 @@ TEST_CASE("rogue combos: appendix A4 rows, partners at level 5, no pair twice, l
     }
 }
 
+TEST_CASE("rogue combos: shatter and its partner ice_arrow (build-rogue-arsenal-a4-0144)") {
+    const ra::Row& ice = *ra::Find("ice_arrow");
+    CHECK(ice.kind == ra::Kind::upgrade);
+    CHECK(ice.block == ra::Block::scale);
+    CHECK(ice.max_level == 5);
+    CHECK(ice.ages == ra::Ages::adult);
+    CHECK(ice.live);
+    const ra::Row& sh = *ra::Find("shatter");
+    CHECK(sh.partner_a == "megaton_tremor");
+    CHECK(sh.partner_b == "ice_arrow");
+    CHECK(sh.block == ra::Block::make);
+    CHECK(sh.thing == "PlayerShockWave");
+    CHECK(sh.frozen_pct == 400);   // appendix A4
+    const ra::Row& tremor = *ra::Find("megaton_tremor");
+    CHECK(sh.cooldown_ms[0] == tremor.cooldown_ms[4]);   // megaton_tremor L5's own tremor
+    CHECK(sh.count[0] == tremor.count[4]);
+    CHECK(sh.pct[0] == tremor.pct[4]);
+    // the two rows were appended: every id before them is where it was (the levelup ids are the index + 1)
+    CHECK(ra::kRows[ra::kRows.size() - 2].id == "ice_arrow");
+    CHECK(ra::kRows[ra::kRows.size() - 1].id == "shatter");
+    for (const auto& r : ra::kRows) {
+        CAPTURE(r.id);
+        CHECK((r.frozen_pct == 0 || r.id == "shatter"));
+    }
+    // the Link side: ice_arrow's level is our own hits' percent on a frozen enemy
+    rl::Loadout l;
+    CHECK(l.mods().frost_pct == 100);
+    REQUIRE(l.Arm("ice_arrow", 1) == rl::Loadout::Armed::ok);
+    CHECK(l.mods().frost_pct == 110);
+    REQUIRE(l.Arm("ice_arrow", 5) == rl::Loadout::Armed::ok);
+    CHECK(l.mods().frost_pct == 175);
+    CHECK(l.mods().might_pct == 100);
+    CHECK(l.Arm("shatter", 1) == rl::Loadout::Armed::make);   // (its tremor is the Runner's)
+}
+
+TEST_CASE("rogue combos: the frozen read (InterruptFrozen in any action slot)") {
+    CHECK(rc::kInterruptFrozen == 148);
+    const std::array<std::int32_t, 5> calm{40, 0, 0, 0, 0};
+    const std::array<std::int32_t, 5> frozen{40, 0, 148, 0, 0};
+    const std::array<std::int32_t, 5> hit{134, 0, 0, 0, 0};
+    CHECK(rc::FrozenSlot(calm) == -1);
+    CHECK(rc::FrozenSlot(frozen) == 2);
+    CHECK(rc::FrozenSlot(hit) == -1);
+    CHECK(rc::FrozenSlot(std::span<const std::int32_t>{}) == -1);
+}
+
+TEST_CASE("rogue combos: a shatter tremor's hit on a frozen enemy takes 400 %, else its own") {
+    re::Attribution a;
+    constexpr std::uint64_t tremor = 0x1000, plain = 0x2000, enemy = 0x30, link = 0x40;
+    a.Made(tremor, 1, 200, 400);
+    a.Made(plain, 2, 200);
+    auto j = a.Judge(enemy, tremor, 10, link, false, true);
+    CHECK(j.why == re::Judged::Why::enemy_hit);
+    CHECK(j.shattered);
+    CHECK(j.sum == 40);
+    j = a.Judge(enemy, tremor, 10, link, false, false);
+    CHECK_FALSE(j.shattered);
+    CHECK(j.sum == 20);
+    j = a.Judge(enemy, plain, 10, link, false, true);   // (a row without the rule: frozen or not, its pct)
+    CHECK_FALSE(j.shattered);
+    CHECK(j.sum == 20);
+    j = a.Judge(link, tremor, 10, link, false, true);   // (our own Link: dropped as ever)
+    CHECK(j.why == re::Judged::Why::self_dropped);
+    CHECK(j.sum == 0);
+}
+
 TEST_CASE("rogue combos: Ready at both partners' max level only") {
+    CHECK(rc::Ready(5, 5, 3, 3));
+    CHECK_FALSE(rc::Ready(5, 5, 2, 3));
+    CHECK_FALSE(rc::Ready(0, 0, 0, 0));
+    CHECK(rc::Ready(*ra::Find("shatter"), 5, 5));
+    CHECK_FALSE(rc::Ready(*ra::Find("shatter"), 5, 4));
     const ra::Row& roar = *ra::Find("mountain_roar");
     CHECK(rc::Ready(roar, 5, 5));
     CHECK_FALSE(rc::Ready(roar, 5, 4));
