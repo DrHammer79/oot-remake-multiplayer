@@ -2,7 +2,6 @@
 
 Needs pytest, pytest-xdist, pytest-timeout, Pillow and scikit-image (the tools venv and CI's python-tools job have them).
 """
-import glob
 import hashlib
 import json
 import os
@@ -10,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,111 +57,8 @@ def results(s):
     return {r["test"].split("::")[-1]: r["result"] for r in s["tests"]}
 
 
-ALONE_FILES = sorted(os.path.basename(p) for p in glob.glob(os.path.join(INGAME, "test_*.py")))
-_WHOLE = {}                       # (this process's copy of the shared whole-suite result)
-
-
-def _whole_suite():
-    """bs-3 (design-build-seconds-0144 3.3): the ONE whole fake suite run of this test run, shared by every per-file
-    FakeIsolation test. Under xdist each worker is its own process: the first to take the lock (an atomic mkdir) runs it,
-    the others read its done.json. Key: xdist's run id (PYTEST_XDIST_TESTRUNUID), else this process (plain unittest)."""
-    if "r" in _WHOLE:
-        return _WHOLE["r"]
-    key = os.environ.get("PYTEST_XDIST_TESTRUNUID") or "pid%d" % os.getpid()
-    base = os.path.join(tempfile.gettempdir(), "bt-fakeiso")
-    os.makedirs(base, exist_ok=True)
-    for old in os.listdir(base):                       # (runs older than a day: their workers are long gone)
-        p = os.path.join(base, old)
-        try:
-            if time.time() - os.path.getmtime(p) > 86400:
-                shutil.rmtree(p, True)
-        except OSError:
-            pass
-    run = os.path.join(base, key)
-    os.makedirs(run, exist_ok=True)
-    done = os.path.join(run, "done.json")
-    try:
-        os.mkdir(os.path.join(run, "lock"))
-        mine = True
-    except FileExistsError:
-        mine = False
-    if mine:
-        r = {"guards": [], "in_suite": {}, "tail": ""}
-        try:
-            refs = os.path.join(run, "refs")
-            os.makedirs(refs, exist_ok=True)
-            whole = os.path.join(run, "whole")
-            p = pytest_run([".", "--fake", "--out", whole, "-q", "-p", "no:cacheprovider"], env={"BT_FAKE_REFS": refs})
-            r["tail"] = p.stdout[-2000:]
-            for root, _, files in os.walk(whole):
-                if "fake-guard.txt" in files:
-                    with open(os.path.join(root, "fake-guard.txt"), encoding="utf-8") as f:
-                        r["guards"] += f.read().splitlines()
-            if os.path.exists(os.path.join(whole, "summary.json")):
-                r["in_suite"] = {t["test"]: t["result"] for t in summary(whole)["tests"]}
-            shutil.rmtree(whole, True)
-        except Exception as e:                         # (the waiting workers get the reason, never a hang)
-            r["tail"] += "\nwhole run raised: %r" % (e,)
-        with open(done + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(r, f)
-        os.replace(done + ".tmp", done)
-    else:
-        limit = time.time() + 900                      # (pytest_run's own 600 s + margin)
-        while not os.path.exists(done):
-            if time.time() > limit:
-                raise AssertionError("the whole fake suite run (another worker) wrote no %s in 900 s" % done)
-            time.sleep(0.5)
-        with open(done, encoding="utf-8") as f:
-            r = json.load(f)
-    _WHOLE["r"] = r
-    return r
-
-
-class FakeIsolation(unittest.TestCase):
-    """B #149 (banner-steady-0121 b5abb38eb, chartab-0121): fake modules (ingame/fakes) act only while their own row
-    runs. Two fakes broke other rows only in a whole-suite run (dbno_banner's st['banner'] overwrote chat_typing's;
-    its `text` answer hid regress_ui's SystemWindow_00 text; f1_event's st['menu'] wiped chartab's). Here: (1) no
-    'fake-guard:' line (fakegame.py: a state key replaced by a second module) in a whole fake suite, (2) every test
-    file's results alone == its results in that whole suite (any other way one fake steps on another row).
-    bs-3 (design-build-seconds-0144 3.3): (2) was one serial case (315 s); it is now one test per ingame file
-    (test_alone_as_in_the_suite_<file>, made below), so xdist runs them side by side; the whole run happens once."""
-
-    def test_no_fake_guard_in_the_whole_suite(self):
-        r = _whole_suite()
-        self.assertEqual(r["guards"], [], "fake modules step on each other's state (fakegame.py guard 1)")
-
-    def test_whole_suite_ran_and_every_file_has_its_alone_test(self):
-        r = _whole_suite()
-        self.assertTrue(r["in_suite"], r["tail"])
-        files = {t.split("::")[0] for t in r["in_suite"]}
-        self.assertLessEqual(files, set(ALONE_FILES), "a suite file with no per-file alone test")
-
-    def _alone_as_in_the_suite(self, name):
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmp, True)
-        refs = os.path.join(tmp, "refs")                # (empty, as the whole run's: never written by a run)
-        os.makedirs(refs)
-        out = os.path.join(tmp, "alone-" + name[:-3])
-        q = pytest_run([name, "--fake", "--out", out, "-q", "-p", "no:cacheprovider"], env={"BT_FAKE_REFS": refs})
-        alone = {r["test"]: r["result"] for r in summary(out)["tests"]} if os.path.exists(
-            os.path.join(out, "summary.json")) else {"(no summary)": q.stdout[-500:]}
-        r = _whole_suite()                              # (after the alone run: both overlap with the whole run)
-        self.assertTrue(r["in_suite"], r["tail"])
-        in_suite = {t: res for t, res in r["in_suite"].items() if t.split("::")[0] == name}
-        if not in_suite:
-            return                                      # (as before: a file with no test in the whole run is not compared)
-        self.assertEqual(alone, in_suite, "a test's result depends on the other rows' fakes: %s" % name)
-
-
-def _add_alone_tests():
-    for name in ALONE_FILES:
-        def t(self, name=name):
-            self._alone_as_in_the_suite(name)
-        t.__name__ = "test_alone_as_in_the_suite_" + name[5:-3]
-        setattr(FakeIsolation, t.__name__, t)
-
-
-_add_alone_tests()
+# FakeIsolation (B #149: each file alone == its results in the whole fake suite) is in test_ingame_zz_fake_isolation.py:
+# one test per ingame file, collected last, its whole-suite run started in the background at collection (bs-3).
 
 
 class Suite(unittest.TestCase):
