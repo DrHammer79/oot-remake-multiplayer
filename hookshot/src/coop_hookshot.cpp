@@ -240,6 +240,7 @@
 #include "hos_coop_seat_bodies.h"
 #include "hos_coop_pads.h"
 #include "coop_host_sym.h"
+#include "coop_crash_note.h"   // row 1313: the boss table in the next crash record (patch-v4 0068)
 #include "hos_coop_save_load.h"
 #include "hos_coop_sound.h"
 #include "hos_coop_pane_body.h"
@@ -3661,6 +3662,9 @@ void Frame(void* ctx, int site) {
                 UiHeapLog(false);   // row 500 Part B: the UI screens' heap, on this same off-frame thread
             });
         }
+    }
+    if (site == HOS_COOP_SITE_FRAME) {
+        CoopCrashNote::Frame(g_on);   // row 1313: the boss brains in the next crash record (emptied once co-op is off)
     }
     if (!g_on) {
         return;

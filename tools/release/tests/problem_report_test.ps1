@@ -650,6 +650,19 @@ $seen = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
 $againTails = New-Object 'System.Collections.Generic.List[string]'
 Check ($null -eq (New-ProblemReport @($again) $seen (Join-Path $tmp 'seen') '' 'Testuser' 'TESTPC-01' $null $null $againTails) -and $againTails.Count -eq 32) 'a crash seen before: no report, the lines kept for the record'
 
+# tooling-crash-record-boss-brains-0144 (row 1313): every boss brain line before the crash (the newest 60) goes with the
+# last 30 coop: lines, each once, in the log's order; other boss lines do not
+$brLines = @(100..169 | ForEach-Object { "[hos host] coop: bosses: Enemy_Peahat: a copy's brain verb is $_, the owner's 3 (own sets skipped 0, started 0)" }) + @(
+    '[hos host] coop: bosses: Enemy_Guay: a copy''s brain verb is 0, the owner''s 18 (own sets skipped 0, started 1)',
+    '[hos host] coop: bosses: Enemy_Guay: brain verb 18 put back 3 times, refused: left until the owner''s next state',
+    '[hos host] coop: bosses: Enemy_Guay: action stream: copy 2 verb 4') + @(1..40 | ForEach-Object { "[hos host] coop: menu: step $_ end" }) + @(
+    '[hos host] coop: bosses: Enemy_Guay: a copy''s brain verb is 12, the owner''s 18 (own sets skipped 2, started 1)',
+    '[hos host] CRASH: exception 0xc0000005 (read 0x1f) at longshot.exe+0x1a2b3c',
+    '[hos host] coop: bosses: Enemy_Guay: a copy''s brain verb is 44, the owner''s 18 (after)')
+$brTail = @((Read-ProblemRun (New-Log 'crash_brain.txt' 'acac0000acac0000acac0000acac0000' $brLines) (New-MaskState) 'Testuser' 'TESTPC-01').CrashTail)
+Check ($brTail.Count -eq 89 -and $brTail[-32] -like "*brain verb is 0, the owner's 18*" -and $brTail[-31] -like '*put back 3 times, refused*' -and $brTail[-30] -like '*step 12 end' -and $brTail[-1] -like '*brain verb is 12,*') 'the boss brain lines before the crash, then the last 30, each once in order'
+Check ($brTail[0] -like '*brain verb is 113,*' -and -not ($brTail -match 'brain verb is 112,|action stream|\(after\)')) 'the newest 60 brain lines; no other boss line, none after the crash'
+
 $bare = New-Log 'crash_bare.txt' 'ffff0000ffff0000ffff0000ffff0000' @('[hos host] CRASH: exception 0xc0000005')
 $short = New-Log 'crash_short.txt' 'abab0000abab0000abab0000abab0000' @(
     '[hos host] coop: multiplayer tab: join_lan: joining Saria''s game on this network (5 ms after the start)',
