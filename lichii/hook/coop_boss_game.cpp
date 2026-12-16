@@ -1034,8 +1034,27 @@ void SayGuesses() {
     LOG_INFO(Core, "coop: boss aim guess: a hit of Barinade's beam (each game's own lasting beam) names the beam actor, "
              "not her, as its attacker, so it is not sent on (the hit player's own beam hits them); confirmed by no "
              "'our boss hit Pn' line for her beam, overturned by one (then the player loses hearts twice)");
+    LOG_INFO(Core, "coop: boss aim guess: phase 1b's bosses (Phantom Ganon, Ganondorf, Bongo Bongo's body, the mid-bosses "
+             "of kSteeredAllBosses) take slot 0 as the first six do; confirmed by their 'goes at Pn' + 'slot 0 set' "
+             "lines and their swings at that player's copy, overturned by 'put back' every second or no attack at a copy");
     LOG_INFO(Core, "coop: boss aim guess: the boss's area is {} m around it, hysteresis {} m; overturned by a "
              "'goes at' line naming a player outside the room", CoopBossAim::kAreaM, CoopBossAim::kHysteresisM);
+}
+
+// design-boss-owner-model-0144 phase 1b: a boss of ours that is not steered says why, once per boss actor.
+void SayNotSteered(std::uint64_t key, std::string_view actor) {
+    static std::vector<std::uint64_t> said;
+    if (std::find(said.begin(), said.end(), key) != said.end()) return;
+    if (said.size() >= 64) said.clear();
+    said.push_back(key);
+    if (const auto why = CoopBossAim::NotSteeredWhy(actor)) {
+        LOG_INFO(Core, "coop: boss aim: {} not steered (N4 failed: {}): one owner, it goes at the owner's Link", actor,
+                 *why);
+    } else if (CoopBossAim::Steered(actor, true)) {
+        LOG_INFO(Core, "coop: boss aim: {} not steered (boss_steer_all off: LICHII_COOP_BOSS_STEER_ALL=0)", actor);
+    } else {
+        LOG_INFO(Core, "coop: boss aim: {} not steered (in no steer list)", actor);
+    }
 }
 
 struct SetCount {
@@ -1095,7 +1114,10 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     };
     // The owner's side: who each steered boss of ours goes at.
     for (const auto& r : reads) {
-        if (!CoopBossAim::Steered(r.actor)) continue;
+        if (!CoopBossAim::Steered(r.actor)) {
+            SayNotSteered(r.key, r.actor);
+            continue;
+        }
         steered.push_back(r.key);
         const auto boss_at = PlaceOf(guest, r.key);
         if (!boss_at) continue;
