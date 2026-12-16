@@ -272,6 +272,29 @@ try {
     Check (-not (@(Get-KitPackArgs '' '' '' 'X:\vc') -contains '--parts-store')) 'the pack command without a parts store: no --parts-store'
     # Row 526: the pack tool's lines reach the window at once (-u: a piped stdout is block-buffered without it), and
     # the texts say the first make with Character Select takes about 20 minutes.
+    # design-custom-models-0145 P1: models in <profile>\coop-models become --skin ID=FOLDER (+ --models-key) of the pack
+    # command; another set of models makes the pack again; coop-model.txt picks the one you wear (LICHII_COOP_SKIN).
+    $cmoProfile = Join-Path $ph 'cm\profile'
+    $cmoPack = Join-Path $cmoProfile 'mods\coop-puppet'
+    Write-File (Join-Path $cmoProfile 'coop-models\SS Link (v2)\romfs\Model\Player_Adult.Player_Adult.bfres.zs') 'a'
+    Write-File (Join-Path $cmoProfile 'coop-models\A kid\coop-model.json') '{"id": "Kid2"}'
+    Write-File (Join-Path $cmoProfile 'coop-models\B kid\coop-model.json') '{"id": "kid2"}'   # (the same id: left out)
+    $cmoList = @(Get-KitCoopModels $cmoProfile)
+    Check ((($cmoList | ForEach-Object Id) -join ',') -ceq 'Kid2,SSLinkv2') "coop-models: ids from coop-model.json or the folder name, one per id, by id [$(($cmoList | ForEach-Object Id) -join ',')]"
+    $cmoArgs = @(Get-KitPackArgs 'T' 'G' $cmoPack)
+    $cmoAt = [array]::IndexOf($cmoArgs, '--skin')
+    Check ($cmoAt -ge 0 -and $cmoArgs[$cmoAt + 1] -eq "Kid2=$(Join-Path $cmoProfile 'coop-models\A kid')" -and $cmoArgs -contains '--models-key') "coop-models: --skin ID=FOLDER and --models-key in the pack command [$cmoArgs]"
+    Check (-not (@(Get-KitPackArgs 'T' 'G' (Join-Path $ph 'no-profile\x')) -contains '--skin')) 'no coop-models: no --skin'
+    Write-File (Join-Path $cmoPack 'romfs\x') 'tunic'
+    $cmoKey = Get-KitCoopModelsKey $cmoProfile
+    Write-File (Join-Path $cmoPack 'coop_puppet.json') "{`"actors`": [], `"sound`": true, `"tunics`": {`"Red`": [`"x`"]}, `"tool_sha256`": `"$hash`", `"models_key`": `"$cmoKey`"}"
+    Check ($null -eq (Get-PuppetPackHint (Join-Path $cmoPack 'coop_puppet.json') $tool)) 'coop-models: the same models: nothing said'
+    Write-File (Join-Path $cmoProfile 'coop-models\SS Link (v2)\romfs\Model\Player_Adult.Player_Adult.bfres.zs') 'bb'
+    Check ((Get-PuppetPackHint (Join-Path $cmoPack 'coop_puppet.json') $tool) -match 'other custom models') 'coop-models: a model changed since the pack: made again'
+    Write-File (Join-Path $cmoProfile 'coop-model.txt') 'sslinkv2'
+    Check ((Set-KitCoopModelEnv $cmoProfile) -eq 'SSLinkv2' -and $env:LICHII_COOP_SKIN -eq 'SSLinkv2') 'coop-model.txt: the worn model goes to the game as LICHII_COOP_SKIN'
+    Write-File (Join-Path $cmoProfile 'coop-model.txt') 'gone'
+    Check (-not (Set-KitCoopModelEnv $cmoProfile) -and -not $env:LICHII_COOP_SKIN) 'coop-model.txt naming no installed model: Link, no LICHII_COOP_SKIN'
     $pa526 = @(Get-KitPackArgs 'T' '' '')
     Check ($pa526.Count -ge 4 -and $pa526[0] -eq '-I' -and $pa526[1] -eq '-B' -and $pa526[2] -eq '-u' -and $pa526[3] -eq 'T') "row 526: the kit's pack command runs python -I -B -u <tool> [$pa526]"
     Check ((Get-KitHookshotNeedText 'module') -match '20 minutes the first time with the Character Select mod') 'row 526: the module step''s text says about 20 minutes the first time with Character Select'

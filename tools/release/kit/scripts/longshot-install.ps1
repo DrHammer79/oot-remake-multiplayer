@@ -1448,6 +1448,8 @@ function Set-SquadalaSelfTunic([string]$ProfileDir, [switch]$Quiet) {
         $env:LICHII_COOP_SELF_TUNIC = $self
         if (-not $Quiet) { Write-Host "  Your Link: the $self tunic files in the co-op pack (your coop-options.ini color is painted on in the game)." }
     } elseif ($env:LICHII_COOP_SELF_TUNIC) { Remove-Item env:LICHII_COOP_SELF_TUNIC }
+    # design-custom-models-0145: the model you wear (<profile>\coop-model.txt) goes to the game as LICHII_COOP_SKIN.
+    if (Get-Command Set-KitCoopModelEnv -ErrorAction SilentlyContinue) { [void](Set-KitCoopModelEnv $ProfileDir) }
     return $self
 }
 

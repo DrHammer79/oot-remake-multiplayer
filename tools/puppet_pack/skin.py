@@ -23,7 +23,7 @@ import hashlib
 import os
 import re
 
-from . import byml, rstb, sarc
+from . import byml, coop_models, rstb, sarc
 
 VARIANTS = ("Child", "Adult")
 ID_RE = re.compile(r"^[A-Za-z0-9]{1,20}$")
@@ -57,19 +57,34 @@ def find_romfs(mod_dir):
     for cand in (os.path.join(mod_dir, "romfs"), mod_dir):
         if os.path.isdir(os.path.join(cand, "Pack", "Actor")):
             return cand
-    raise SkinError(f"{mod_dir}: no romfs folder with Pack/Actor in it")
+    raise SkinError(f"{mod_dir}: no romfs folder with Pack/Actor or Model/Player_<Age>.Player_<Age>.bfres.zs in it")
 
 
 class Skin:
     """One model mod, read: `members[variant]` the members of its player pack, `table` its own size
-    table (or None), `files` its romfs files by path (with .zs)."""
+    table (or None), `files` its romfs files by path (with .zs). design-custom-models-0145: `sources` maps a
+    pack path to the mod's own file when they differ (the model-only form's renamed player model), `sizes` the
+    size-table entries the checks measured (coop_models K10), `projects[variant]` the model-only form's own model
+    project (CoopSkin_<id>_<Age>; None for the pack form), `hash` the folder's identity (coop_models.folder_hash)."""
 
-    def __init__(self, skin_id, romfs, members, table, files):
+    def __init__(self, skin_id, romfs, members, table, files, sources=None, sizes=None, projects=None, hash=None):
         self.id = skin_id
         self.romfs = romfs
         self.members = members
         self.table = table
         self.files = files
+        self.sources = sources or {}
+        self.sizes = sizes or {}
+        self.projects = projects or {}
+        self.hash = hash
+
+    @property
+    def model_only(self):
+        return bool(self.projects)
+
+    def path(self, f):
+        """The mod's file behind pack path `f`."""
+        return self.sources.get(f) or os.path.join(self.romfs, f)
 
     @property
     def variants(self):
@@ -103,14 +118,22 @@ def pick_table(tables, game_table=None):
     return max(tables, key=lambda t: (version(t), t)) if tables else None
 
 
-def load(skin_id, mod_dir, dicts, read, game_table=None):
+def load(skin_id, mod_dir, dicts, read, game_table=None, game=None):
     """Reads a model mod. `read(path) -> bytes`; `game_table`: the romfs path of the game's own size
-    table (pick_table). Raises SkinError for anything that is not one."""
+    table (pick_table). `game`: for the model-only form (coop_models), (game_members {variant: members},
+    game_read, game_has, the game's size table). Raises SkinError for anything that is not one."""
     if not ID_RE.match(skin_id or ""):
         raise SkinError(f"skin id {skin_id!r}: 1 to 20 letters or digits")
     for d in CODE_DIRS:
         if os.path.isdir(os.path.join(mod_dir, d)):
             raise SkinError(f"{mod_dir} has a {d} folder: code and cheat mods can't be skins")
+    try:
+        scanned = coop_models.scan(mod_dir)   # K1/K2: links, code, counts, before anything is read
+    except coop_models.ModelError as e:
+        raise SkinError(str(e))
+    only = coop_models.model_only_romfs(mod_dir)
+    if only is not None:
+        return _load_model_only(skin_id, mod_dir, only, scanned, dicts, read, game)
     romfs = find_romfs(mod_dir)
     members = {}
     for v in VARIANTS:
@@ -130,7 +153,41 @@ def load(skin_id, mod_dir, dicts, read, game_table=None):
             table = rstb.Rstb.loads(dicts.decompress(read(os.path.join(romfs, name))))
         except Exception as e:  # noqa: BLE001 - any broken file is the mod's, say which
             raise SkinError(f"{name}: not a size table the game reads ({e})")
-    return Skin(skin_id, romfs, members, table, files)
+    return Skin(skin_id, romfs, members, table, files, hash=coop_models.folder_hash(romfs, files, read))
+
+
+def _load_model_only(skin_id, mod_dir, romfs, scanned, dicts, read, game):
+    """The model-only form (coop_models): checks K1, K3-K8, K10, then the game's player pack per age the mod has a
+    model for (coop_models.synth_members) and its files under the skin's own names: the player model as
+    Model/CoopSkin_<id>_<Age>.Player_<Age>.bfres.zs (`sources` -> the mod's file), its textures as they are."""
+    if game is None:
+        raise SkinError("a model without a player pack needs the game's (no game given)")
+    game_members, game_read, game_has, game_table, ours = (tuple(game) + ((),))[:5]
+    files = coop_models.romfs_files(romfs, scanned, mod_dir)
+    try:
+        coop_models.check_layout(mod_dir, romfs, scanned)
+        models, tex_sizes, model_sizes = coop_models.check_model_only(
+            romfs, files, dicts, read, game_read, game_has, game_table, ours)
+        members = {}
+        for v in models:
+            if v not in game_members:
+                raise coop_models.ModelError(f"the game has no Player_{v} pack")
+            members[v] = coop_models.synth_members(game_members[v], v, skin_id)
+    except coop_models.ModelError as e:
+        raise SkinError(str(e))
+    sources, sizes, out = {}, dict(tex_sizes), []
+    for f in files:
+        v = next((v for v, rel in models.items() if rel == f), None)
+        if v is None:
+            out.append(f)
+            continue
+        dst = coop_models.skin_model(skin_id, v)
+        sources[dst] = os.path.join(romfs, *f.split("/"))
+        sizes[dst] = model_sizes[v]
+        out.append(dst)
+    return Skin(skin_id, romfs, members, None, out, sources=sources, sizes=sizes,
+                projects={v: coop_models.project(skin_id, v) for v in models},
+                hash=coop_models.folder_hash(romfs, files, read))
 
 
 def model_info(members, components):
@@ -321,6 +378,8 @@ def gear_items(skin, dicts, read, game_has=None, game_read=None, log=None):
     out = []
     folder = os.path.join(skin.romfs, "Pack", "Actor")
     have = set(skin.files)
+    if skin.model_only or not os.path.isdir(folder):
+        return out   # (the model-only form: no gear of its own until phase 3)
     for name in sorted(os.listdir(folder)):
         if not name.endswith(".pack.zs") or not name.startswith(GEAR_PREFIXES):
             continue
