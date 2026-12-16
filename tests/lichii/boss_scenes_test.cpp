@@ -733,8 +733,9 @@ TEST_CASE("boss scenes: fix-boss-intro-unmade-0143: no intro where our game has 
     proto::BossScene start = first.send[0];
     start.player_number = 1;
 
-    SUBCASE("boss not made (unread or read gone): no intro, one chat line naming the starter") {
+    SUBCASE("boss not made, door entry off (unread or read gone): no intro, one chat line naming the starter") {
         Director c;
+        c.SetDoorEntry(false);  // build-boss-rooms-0144: every event-appear room takes the door entry when on
         c.Receive(start);
         Actions out = c.Tick(at(2), {}, 1'100'000);
         CHECK_FALSE(out.play);
@@ -744,12 +745,23 @@ TEST_CASE("boss scenes: fix-boss-intro-unmade-0143: no intro where our game has 
         CHECK(c.phase(kVolvagia) == Phase::intro);
         CHECK(c.Tick(at(2), {}, 1'200'000).chat.empty());  // once per fight
         Director d;
+        d.SetDoorEntry(false);
         d.Receive(start);
         Local gone = at(3);
         gone.boss_made = false;
         Actions out3 = d.Tick(gone, {}, 1'100'000);
         CHECK_FALSE(out3.play);
         CHECK(out3.chat.size() == 1);
+    }
+    SUBCASE("boss not made, door entry on (phase 2, build-boss-rooms-0144): no intro, no chat, the door entry instead") {
+        Director c;
+        c.Receive(start);
+        Actions out = c.Tick(at(2), {}, 1'100'000);
+        CHECK_FALSE(out.play);
+        CHECK(out.chat.empty());
+        bool door = false;
+        for (const auto& line : out.log) door = door || line.find("door entry instead") != std::string::npos;
+        CHECK(door);
     }
     SUBCASE("boss made: the intro plays here as today") {
         Director c;
