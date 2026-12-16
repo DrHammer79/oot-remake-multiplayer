@@ -163,6 +163,12 @@ KINDS = (
     ("Enemy_Bubble_Green", "CoopForm_Bubble_Green",
      (("Walk", 1, False), ("BasicAttack", 112, False), ("Dash:Patrol", 169, False))),
     ("Enemy_Dekubaba", "CoopForm_Dekubaba", (("Turn", 22, False), ("BasicAttack", 112, False), ("Dive", 93, False))),
+    # design-form-kinds-families-0143 phase 5 (appendix E): the water kinds, each asked only what its own AI asks. Stinger:
+    # Walk, BasicAttack, its hide pair Dive / JumpOut. Shell Blade: Swim (its only travel move), BasicAttack. Made on land
+    # by the guess rule (N6 not read; the hook logs its guess once per form).
+    ("Enemy_Stinger", "CoopForm_Stinger",
+     (("Walk", 1, False), ("BasicAttack", 112, False), ("Dive", 93, False), ("JumpOut", 91, False))),
+    ("Enemy_ShellBlade", "CoopForm_ShellBlade", (("Swim", 84, False), ("BasicAttack", 112, False))),
 )
 # (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h kForms) makes these same ones.
 FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)

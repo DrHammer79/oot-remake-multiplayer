@@ -385,7 +385,7 @@ TEST_CASE("forms gate: all unlocked offers every finished kind with no kill, and
             save.ints[c->hash] = 0;
         }
     }
-    REQUIRE(kinds.size() == 36);
+    REQUIRE(kinds.size() == 38);
     int reads = 0;
     const ReadInt read = [&](std::uint32_t h) {
         ++reads;
