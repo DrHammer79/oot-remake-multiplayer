@@ -4101,6 +4101,11 @@ TEST_CASE("native player: a failed real Player is that player's only, tried agai
     CoopPuppet::NativeLookSceneLoaded();                            // the third failure: kept for the session
     CHECK(CoopPuppet::NativeAllowed() == (0xffffu & ~(1u << 1)));
     CHECK_FALSE(CoopPuppet::NativeFailWhy(1).empty());
+    CoopPuppet::ForgetNative(1);                                    // they left: whoever has P1 next starts clean
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    CHECK(CoopPuppet::NativeStrikes(1) == 0);
+    CHECK(CoopPuppet::NativeFailWhy(1).empty());
+    CoopPuppet::NativeFailed(1, "was not made");
     CoopPuppet::ForgetNativeFailures();                             // a new session
     CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
 }

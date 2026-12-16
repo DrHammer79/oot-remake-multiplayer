@@ -9487,6 +9487,11 @@ void ForgetNative(std::uint8_t number) {
     if (number < 1 || number >= g_look_refused.size()) return;
     g_look_refused[number].store(0, std::memory_order_relaxed);
     g_look_waited[number].store(0, std::memory_order_relaxed);
+    // (review-0144-j: and no failure of the one who left: whoever has the number next starts with none)
+    g_native_failed.fetch_and(~(1u << number), std::memory_order_relaxed);
+    g_native_strikes[number].store(0, std::memory_order_relaxed);
+    std::lock_guard lock(g_native_why_mutex);
+    g_native_why[number].clear();
 }
 
 void NativeLookSceneLoaded() {
