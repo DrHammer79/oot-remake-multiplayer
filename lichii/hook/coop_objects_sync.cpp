@@ -404,7 +404,11 @@ namespace {
 struct PartRule {
     std::string_view member;
     GroupPart part;
+    // The rule PartOf gives while the runtime lacks the hand wraps (BongoHandWraps false): Bongo Bongo's hands only.
+    std::optional<GroupPart> unwrapped{};
 };
+
+std::atomic<bool> g_bongo_hand_wraps{false};
 
 const std::vector<PartRule>& PartRules() {
     constexpr float kAny = 0.0f;
@@ -453,8 +457,11 @@ const std::vector<PartRule>& PartRules() {
         // the body's owner's game only that player was ever attacked. The body's owner still decides each hand's orders
         // (S4, coop_boss_orders.h: wraps 60/61, patch 0099) and takes their answers; the clap joins both hands in its
         // game (object_state::parts_join, 6a). An older server ignores the bit: the hands follow the body as before.
-        r.push_back({"Enemy_DungeonBoss_BongoBongo_LeftHand", GroupPart{{"Enemy_DungeonBoss_BongoBongo"}, kAny, true, true}});
-        r.push_back({"Enemy_DungeonBoss_BongoBongo_RightHand", GroupPart{{"Enemy_DungeonBoss_BongoBongo"}, kAny, true, true}});
+        // Only with both wraps (SetBongoHandWraps): without them the hands keep the body's owner (`unwrapped`).
+        for (std::string_view hand : {"Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DungeonBoss_BongoBongo_RightHand"}) {
+            r.push_back({hand, GroupPart{{"Enemy_DungeonBoss_BongoBongo"}, kAny, true, true},
+                         GroupPart{{"Enemy_DungeonBoss_BongoBongo"}, kAny, true, false}});
+        }
         boss("Enemy_DungeonBoss_Ganon",
              {"Enemy_DungeonBoss_Ganon_Attention", "Enemy_DungeonBoss_Ganon_Crystal",
               "Enemy_DungeonBoss_Ganon_LegAttention", "Enemy_DungeonBoss_Ganon_SecondHalfBattle"},
@@ -510,9 +517,19 @@ const std::vector<PartRule>& PartRules() {
 
 const GroupPart* PartOf(std::string_view name) {
     for (const PartRule& rule : PartRules()) {
-        if (rule.member == name) return &rule.part;
+        if (rule.member != name) continue;
+        if (rule.unwrapped && !BongoHandWraps()) return &*rule.unwrapped;
+        return &rule.part;
     }
     return nullptr;
+}
+
+void SetBongoHandWraps(bool both_wrapped) {
+    g_bongo_hand_wraps.store(both_wrapped, std::memory_order_relaxed);
+}
+
+bool BongoHandWraps() {
+    return g_bongo_hand_wraps.load(std::memory_order_relaxed);
 }
 
 std::optional<std::int32_t> RaisedMaxLife(std::int32_t link_max, std::int32_t flag) {

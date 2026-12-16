@@ -95,10 +95,10 @@ inline constexpr std::uint64_t kPlacementHash = 0x88;
 // the body orders each hand (0x34260000 order {s32 StateId, the body's matrix}, 0x34260003 counter interrupt,
 // 0x34260004 force interrupt end) and each hand answers the body (0x34260001 action end, 0x34260002 ready,
 // 0x34260005 clap ready; no payload, the body tells the hands apart by the sender's actor id).
-// The hand's handler (ExecuteBongoBongoHnadUtility, vtable main+0x4983c30 slot 39; wrap 60, patch 0099): x0 its node,
+// The hand's handler (ExecuteBongoBongoHnadUtility, vtable main+0x4983c30 slot 39; wrap 60, patch 0099 / patches-v4 0076): x0 its node,
 // x1 the message. Returns whether its order receiver took it (1).
 inline constexpr std::uint64_t kHandReceive = 0x264ecb0;  // main+
-// The body's handler (ExecuteBongoBongoUtility, vtable main+0x4984048 slot 39; wrap 61, patch 0099).
+// The body's handler (ExecuteBongoBongoUtility, vtable main+0x4984048 slot 39; wrap 61, patch 0099 / patches-v4 0076).
 inline constexpr std::uint64_t kBodyReceive = 0x2650550;  // main+
 inline constexpr std::uint32_t kTypeHandOrder = 0x34260000;
 inline constexpr std::uint32_t kTypeHandEnd = 0x34260001;
@@ -123,8 +123,9 @@ constexpr bool IsHandOrder(std::uint32_t type) {
 constexpr bool IsHandAnswer(std::uint32_t type) {
     return type == addr::kTypeHandEnd || type == addr::kTypeHandReady || type == addr::kTypeHandClapReady;
 }
-// Bongo Bongo's hands: own_owner parts of the body (a player each), whose orders the body's owner decides (S4) and
-// whose answers their own owner's game sends to the body's owner (component 23 of the hand).
+// Bongo Bongo's hands: own_owner parts of the body (a player each; only with wraps 60-61, CoopObjects::BongoHandWraps),
+// whose orders the body's owner decides (S4) and whose answers their own owner's game sends to the body's owner
+// (component 23 of the hand).
 constexpr bool IsBongoHand(std::string_view name) {
     return name == "Enemy_DungeonBoss_BongoBongo_LeftHand" || name == "Enemy_DungeonBoss_BongoBongo_RightHand";
 }

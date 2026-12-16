@@ -772,6 +772,13 @@ struct GroupPart {
 };
 // The rule for a part, or null when `name` is no part.
 const GroupPart* PartOf(std::string_view name);
+// design-boss-part-targets P6b: Bongo Bongo's hands are own_owner parts (a player each) only in a runtime that wraps
+// both the hand's and the body's message handlers (wraps 60 and 61: v3 patch 0099, patches-v4 0076): only there do
+// the body's owner's orders reach a hand's owner's game and each hand's answers the body's owner's. Without them (the
+// emulator, an older kit) the hands keep the old rule, the body's owner (own_owner off), so no game waits on answers
+// only a copy hand would give. Off until the module's hello says both are wrapped (SetBossOrders, coop_hookshot.cpp).
+void SetBongoHandWraps(bool both_wrapped);
+bool BongoHandWraps();
 // A real boss or mini-boss: its root actor (Enemy_DungeonBoss_*, Enemy_MiddleBoss_*, and the roots of boss
 // groups); never a picture book _Dictionary actor, and never one of a boss's parts (IsBossPart) unless it is
 // itself a group's root (Twinrova: Kotake's and Koume's root when no battle manager is loaded). Row 149: the
