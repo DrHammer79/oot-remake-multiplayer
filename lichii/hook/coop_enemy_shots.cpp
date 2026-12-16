@@ -17,6 +17,11 @@ namespace {
 // DungeonBossVolvagia_FireBreath, Bubble_Green_Bullet_Aura) are not shots:
 // they last and follow their maker, so they are left to each game
 // (IsLastingBeam: not shared by the objects sync either).
+// design-boss-target-steer-0142 phase 4: Barinade's beam is still each
+// game's own actor, but it aims at the actor in her verb's Target slot 0,
+// which steering sets on the owner and on every copy to the same player
+// (CoopBossAim, coop_boss_game.cpp Steer): every screen's beam follows the
+// owner's pick.
 // Enemy_Scrub_Business_Seed is not a shot: it is the business scrub that
 // sells seeds (it has its own talk, Event/EventFlow), each game's own shop
 // (CoopObjects::IsOwnPuzzle, GitHub 253).

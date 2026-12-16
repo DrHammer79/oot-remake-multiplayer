@@ -681,6 +681,10 @@ public:
     std::vector<std::string> TakeFightLines();
     // design-boss-event-flag-0142 phase 0: the ask flags' changes since the last take (oldest first, 64 at most).
     std::vector<AskChange> TakeAskRises();
+    // design-boss-event-flag-0142 P1: set this boss's own ask flag (IsRequestEvent) true through the game's own
+    // setter at the next Step, so its own StartEvent asks its scene (coop_boss_ask.h Due). False: not listed, or it has
+    // no ask key.
+    bool ForceAsk(std::uint64_t actor);
     // The steady clock the fight lines are timed by (tests: their own).
     void SetClock(std::uint64_t (*now_us)()) { clock_ = now_us; }
     // Bosses of ours whose hand-over put in at least one value that differed from ours (since the last call): their AI
@@ -706,6 +710,7 @@ private:
         std::vector<Slot> reads;         // 6a: its read keys (ReadKeysOf), found in `blackboard` as `slots` are
         std::vector<Slot> asks;          // design-boss-event-flag-0142 P0: its ask key (AskKeysOf), found as `slots` are
         std::int32_t ask_last = -1;      // its ask flag as last read (-1: not read yet)
+        bool force_ask = false;          // design-boss-event-flag-0142 P1: ForceAsk, set at the next Step
         std::optional<BrainState> read_mine;  // 6a: ours: their values as last read
         std::uint32_t put = 0;           // this hand-over's counts, for its note
         std::uint32_t same = 0;
@@ -783,7 +788,7 @@ private:
     std::uint64_t block_ = 0;
     bool allocating_ = false;
     bool malloc_failed_ = false;
-    enum class Pending : std::uint8_t { none, malloc, set } pending_ = Pending::none;
+    enum class Pending : std::uint8_t { none, malloc, set, ask } pending_ = Pending::none;  // ask: ForceAsk's
     std::uint64_t pending_actor_ = 0;
     std::uint64_t frame_ = 0;  // Step's frames (a call of Step with after_call false), for CopyPlan
     // boss-copy-sync: the game's setter call for one s32 or bool value (the block written first). Nothing: no slot of

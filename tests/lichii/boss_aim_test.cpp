@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// design-boss-target-steer-0142 phase 1: the boss aim rules (coop_boss_aim.h).
+#include <doctest/doctest.h>
+
+#include <vector>
+
+#include "coop_boss_aim.h"
+
+using CoopBossAim::Board;
+using CoopBossAim::Candidate;
+using CoopBossAim::Policy;
+namespace proto = coop::protocol;
+
+namespace {
+constexpr std::uint64_t kBoss = 0x1000;
+Candidate At(std::uint8_t player, float x, bool ok = true) { return Candidate{player, {x, 0.0f, 0.0f}, ok}; }
+}  // namespace
+
+TEST_CASE("boss aim: the bosses with a clean N4 row are steered, the others not") {
+    CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Gohma"));
+    CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Dodongo"));  // phase 3: the clean N4 rows
+    CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Barinade"));
+    CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Volvagia"));
+    CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Ganon"));
+    CHECK(CoopBossAim::Steered("Enemy_DungeonBoss_Ganon_SecondHalfBattle"));
+    // Open N4 rows: they keep turns.
+    for (const char* open : {"Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_BongoBongo",
+                             "Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_Ganondorf", "Enemy_MiddleBoss_DeadHand"}) {
+        CHECK_FALSE(CoopBossAim::Steered(open));
+    }
+}
+
+TEST_CASE("boss aim: the nearest, kept until another is 2 m nearer") {
+    Policy p;
+    const proto::Vec3 boss{0, 0, 0};
+    std::vector<Candidate> c{At(0, 10.0f), At(2, 5.0f)};
+    auto pick = p.Choose(kBoss, boss, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 2);
+    CHECK(pick->changed);
+    // Our Link walks to 4 m: 1 m nearer than P2 only: she stays on P2.
+    c[0].at[0] = 4.0f;
+    pick = p.Choose(kBoss, boss, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 2);
+    CHECK_FALSE(pick->changed);
+    // 2.5 m nearer: she turns.
+    c[0].at[0] = 2.5f;
+    pick = p.Choose(kBoss, boss, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    CHECK(pick->changed);
+}
+
+TEST_CASE("boss aim: a player not ok or outside the area is never chosen") {
+    Policy p;
+    const proto::Vec3 boss{0, 0, 0};
+    std::vector<Candidate> c{At(0, 30.0f), At(2, 1.0f, false), At(3, CoopBossAim::kAreaM + 1.0f)};
+    auto pick = p.Choose(kBoss, boss, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    // The chosen one leaves (downed, parked, left): the next nearest the same frame.
+    c = {At(0, 30.0f, false), At(3, 10.0f)};
+    pick = p.Choose(kBoss, boss, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 3);
+    CHECK(pick->changed);
+    // Nobody: no pick, the game's own target stays.
+    c = {At(3, 100.0f)};
+    CHECK_FALSE(p.Choose(kBoss, boss, c));
+}
+
+TEST_CASE("boss aim: the board carries the pick and each hit once, to its player only") {
+    Board owner;
+    owner.SetSelf(1);
+    bool fresh = false;
+    CHECK_FALSE(owner.Out(kBoss, 0, &fresh));  // not steered: no component
+    owner.Own(kBoss, std::uint8_t{0});         // our own Link: sent as our number
+    auto out = owner.Out(kBoss, 0, &fresh);
+    REQUIRE(out);
+    CHECK(out->player == 1);
+    CHECK(fresh);
+    out = owner.Out(kBoss, 10, &fresh);
+    CHECK_FALSE(fresh);  // nothing new
+    owner.Own(kBoss, std::uint8_t{2});
+    CHECK(owner.Hit(kBoss, 2, 4, {1.0f, 2.0f, 3.0f}, 100) == 1);
+    out = owner.Out(kBoss, 200, &fresh);
+    REQUIRE(out);
+    CHECK(fresh);
+    CHECK(out->player == 2);
+    REQUIRE(out->hits.size() == 1);
+    CHECK(out->hits[0].quarters == 4);
+
+    Board two, three;
+    two.In(0x2000, *out, 2, {9.0f, 0.0f, 0.0f});
+    two.In(0x2000, *out, 2, {9.0f, 0.0f, 0.0f});  // the same sample again: taken once
+    three.In(0x3000, *out, 3, {9.0f, 0.0f, 0.0f});
+    const auto given = two.TakeOurs();
+    REQUIRE(given.size() == 1);
+    CHECK(given[0].quarters == 4);
+    CHECK(given[0].from[0] == 9.0f);
+    CHECK(three.TakeOurs().empty());
+    CHECK(two.AimedAt(0x2000) == std::optional<std::uint8_t>(2));
+    // The hit rides the samples for kHitShowUs, then is dropped.
+    out = owner.Out(kBoss, 100 + CoopBossAim::kHitShowUs, &fresh);
+    REQUIRE(out);
+    CHECK(out->hits.empty());
+    // A boss we no longer own: forgotten.
+    owner.KeepOwned({});
+    CHECK_FALSE(owner.Out(kBoss, 0, &fresh));
+}
+
+TEST_CASE("boss aim P4: a copy keeps the owner's pick for Barinade's slot 0 (her beam's aim)") {
+    // The owner's game picks P3 for Barinade; P2's copy of her goes at P3's copy, P3's own copy at P3's Link.
+    REQUIRE(CoopBossAim::Steered("Enemy_DungeonBoss_Barinade"));
+    Board owner;
+    owner.SetSelf(1);
+    owner.Own(kBoss, std::uint8_t{3});
+    bool fresh = false;
+    const auto out = owner.Out(kBoss, 10, &fresh);
+    REQUIRE(out);
+    CHECK(fresh);
+    CHECK(out->player == 3);
+    Board two, three;
+    two.In(0x2000, *out, 2, {0, 0, 0});
+    three.In(0x3000, *out, 3, {0, 0, 0});
+    CHECK(two.AimedAt(0x2000) == std::optional<std::uint8_t>(3));
+    CHECK(three.AimedAt(0x3000) == std::optional<std::uint8_t>(3));
+    // The owner's own Link (player 0 in its policy) goes out as its own number.
+    owner.Own(kBoss, std::uint8_t{0});
+    CHECK(owner.Out(kBoss, 11, &fresh)->player == 1);
+    CHECK(fresh);
+}
+
+TEST_CASE("boss aim: quarters are capped at the wire's most") {
+    Board b;
+    b.SetSelf(1);
+    b.Hit(kBoss, 2, 1000, {0, 0, 0}, 0);
+    const auto out = b.Out(kBoss, 1, nullptr);
+    REQUIRE(out);
+    CHECK(out->hits[0].quarters == proto::kMaxBossAimQuarters);
+}
+
+TEST_CASE("boss aim P2: the last hitter for 4 s, a stunned boss the nearest") {
+    Policy p;
+    const proto::Vec3 boss{0, 0, 0};
+    std::vector<Candidate> c{At(0, 3.0f), At(2, 12.0f), At(3, 50.0f)};
+    // Nearest: our Link.
+    auto pick = p.Choose(kBoss, boss, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    CHECK(pick->why == CoopBossAim::Why::nearest);
+    // P2 hit her: she turns to P2, far as P2 is.
+    CoopBossAim::Mood mood;
+    mood.hitter = 2;
+    pick = p.Choose(kBoss, boss, c, mood);
+    REQUIRE(pick);
+    CHECK(pick->player == 2);
+    CHECK(pick->changed);
+    CHECK(pick->why == CoopBossAim::Why::hitter);
+    // Stunned: the nearest again, hitter or not.
+    mood.stunned = true;
+    pick = p.Choose(kBoss, boss, c, mood);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    CHECK(pick->changed);
+    CHECK(pick->why == CoopBossAim::Why::stunned);
+    // A hitter outside her area (P3, 50 m) or not ok is never chosen.
+    mood = {};
+    mood.hitter = 3;
+    pick = p.Choose(kBoss, boss, c, mood);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    c[1].ok = false;
+    mood.hitter = 2;
+    pick = p.Choose(kBoss, boss, c, mood);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+}
+
+TEST_CASE("boss aim P2: the board keeps the hitter for kHitterUs and the stun as last said") {
+    Board b;
+    CHECK_FALSE(b.MoodOf(kBoss, 10).hitter);
+    b.Stunned(kBoss, false);  // nothing kept for a boss never marked
+    b.HitBy(kBoss, 2, 1000);
+    CHECK(b.MoodOf(kBoss, 1000).hitter == std::optional<std::uint8_t>(2));
+    CHECK(b.MoodOf(kBoss, 1000 + CoopBossAim::kHitterUs - 1).hitter == std::optional<std::uint8_t>(2));
+    CHECK_FALSE(b.MoodOf(kBoss, 1000 + CoopBossAim::kHitterUs).hitter);
+    b.HitBy(kBoss, 0, 2000);  // our Link
+    CHECK(b.MoodOf(kBoss, 2000).hitter == std::optional<std::uint8_t>(0));
+    b.Stunned(kBoss, true);
+    CHECK(b.MoodOf(kBoss, 2000).stunned);
+    b.Stunned(kBoss, false);
+    CHECK_FALSE(b.MoodOf(kBoss, 2000).stunned);
+    // A boss no longer steered here: forgotten.
+    b.KeepOwned({});
+    CHECK_FALSE(b.MoodOf(kBoss, 2000).hitter);
+}
+
+TEST_CASE("boss aim: a hit after the boss left the reads, or from a new owner, is still taken") {
+    // review-0144-ay: an Owned entry is dropped whenever its boss is missing from a frame's reads (KeepOwned); its
+    // next hit must not restart at seq 1, or the copy (seq_in already past it) drops every hit until the count
+    // catches up. A hand-over to another game (owner down, away, left) starts that game's own count: taken too.
+    Board a;
+    a.SetSelf(1);
+    a.Own(kBoss, std::uint8_t{2});
+    a.Hit(kBoss, 2, 4, {0, 0, 0}, 0);
+    a.Hit(kBoss, 2, 4, {0, 0, 0}, 0);
+    bool fresh = false;
+    auto out = a.Out(kBoss, 10, &fresh);
+    REQUIRE(out);
+    Board two;
+    two.In(0x2000, *out, 2, {0, 0, 0}, 1);
+    CHECK(two.TakeOurs().size() == 2);
+    a.KeepOwned({});  // one frame with no read of it
+    a.Own(kBoss, std::uint8_t{2});
+    a.Hit(kBoss, 2, 8, {0, 0, 0}, 20);
+    out = a.Out(kBoss, 30, &fresh);
+    REQUIRE(out);
+    two.In(0x2000, *out, 2, {0, 0, 0}, 1);
+    auto given = two.TakeOurs();
+    REQUIRE(given.size() == 1);
+    CHECK(given[0].quarters == 8);
+
+    Board c;  // player 3's game takes the boss over: its own count from 1
+    c.SetSelf(3);
+    c.Own(kBoss, std::uint8_t{2});
+    CHECK(c.Hit(kBoss, 2, 12, {0, 0, 0}, 0) == 1);
+    out = c.Out(kBoss, 10, &fresh);
+    REQUIRE(out);
+    two.In(0x2000, *out, 2, {0, 0, 0}, 3);
+    given = two.TakeOurs();
+    REQUIRE(given.size() == 1);
+    CHECK(given[0].quarters == 12);
+}

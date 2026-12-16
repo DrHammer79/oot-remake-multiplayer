@@ -65,6 +65,11 @@ enum class ObjectComponent : std::uint16_t {
   part_orders = 32,
   // 33 is kept for ocarina-songs-p1. design-enemy-status-looks P1 (protocol 27): its bad condition (StatusLook below).
   status = 34,
+  // design-boss-target-steer-0142 phase 1: who a steered boss goes at, and its hits on other players' real-Player
+  // copies in its owner's game (BossAim below). An older reader skips it by its length: no version change.
+  aim = 35,
+  // design-boss-event-flag-0142 P1: the owner's boss asked for a scene of its own (its rise count, BossAskMark).
+  ask = 36,
 };
 
 struct ObjectLife {
@@ -361,6 +366,33 @@ struct BossShots {
   std::vector<BossShot> recent;
   bool operator==(const BossShots&) const = default;
 };
+
+// Component 35 (design-boss-target-steer-0142 phase 1): the player a steered boss goes at (its owner's pick, 0 none)
+// and the hits its attack landed on another player's real-Player copy in the owner's game, newest kMaxBossAimHits
+// for a short while (samples may be lost); seq is the owner's own count for this boss, from 1, so each hit is taken
+// once, by the game of the player it names (CoopObjects::HurtOurLink: its own shield, i-frames and fairy).
+inline constexpr std::size_t kMaxBossAimHits = 4;
+inline constexpr std::int32_t kMaxBossAimQuarters = 80;  // 20 hearts
+struct BossAimHit {
+  std::uint32_t seq = 0;
+  std::uint8_t player = 0;     // 1 to kMaxPlayers
+  std::int32_t quarters = 0;   // 0 to kMaxBossAimQuarters
+  Vec3 at{};                   // the copy's place when it was hit (finite)
+  bool operator==(const BossAimHit&) const = default;
+};
+struct BossAim {
+  std::uint8_t player = 0;  // 0 to kMaxPlayers
+  std::vector<BossAimHit> hits;  // oldest first, seqs rising
+  bool operator==(const BossAim&) const = default;
+};
+
+// Component 36 (design-boss-event-flag-0142 P1): the boss's own "I ask for a scene" flag rose in its owner's game
+// (BossCommon.StartEvent's IsRequestEvent); seq counts the owner's rises of this boss, from 1. Sent for 10 s after a
+// rise; a copy's game lets its copy's request of that boss's scenes through (lichii/hook/coop_boss_ask.h).
+struct BossAskMark {
+  std::uint32_t seq = 0;  // 1 or more
+  bool operator==(const BossAskMark&) const = default;
+};
 // Whether a bullet name may go on the wire (1 to kMaxBossShotChars printable ASCII characters).
 bool ValidShotName(std::string_view name);
 
@@ -390,6 +422,8 @@ struct ObjectState {
   std::optional<ObjectLook> look;                   // row 344: its model's stun look (component 31)
   std::optional<BossPartOrders> part_orders;        // design-boss-part-targets S4: a root's orders per part (32)
   std::optional<StatusLook> status;                 // design-enemy-status-looks P1: its bad condition (34)
+  std::optional<BossAim> aim;                       // design-boss-target-steer-0142 P1: the boss's pick + hits (35)
+  std::optional<BossAskMark> ask;                   // design-boss-event-flag-0142 P1: its owner's scene ask (36)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s
