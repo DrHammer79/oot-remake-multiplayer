@@ -1135,6 +1135,38 @@ TEST_CASE("objects: a copy is placed where the owner's enemy was 100 ms ago") {
     CHECK(poses.empty());
 }
 
+TEST_CASE("build-sync-enemies-0144 P3: a copy whose owner stopped sending counts as starved only while it is run on") {
+    CoopCopyDelay::Instance().Reset();
+    Sync sync;
+    Tick(sync, 0, {Enemy(0x100, 0x11, 2, 50.0f)});
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 2);
+    const auto sample = [&](std::uint64_t t, float x, float vx) {
+        proto::ObjectSample s;
+        s.player_number = 2;
+        s.id = id;
+        s.state.time = {t, 0};
+        s.state.position = proto::Vec3{x, 0.0f, 0.0f};
+        s.state.velocity = proto::Vec3{vx, 0.0f, 0.0f};
+        s.state.rotation = proto::Quat{0, 0, 0, 1};
+        sync.Receive(s);
+    };
+    sample(1000 * kMs, 0.0f, 20.0f);
+    sample(1050 * kMs, 1.0f, 20.0f);  // then nothing more: asleep in its owner's game
+    Tick(sync, 1100 * kMs, {Enemy(0x100, 0x11, 2, 50.0f)});
+    std::vector<CoopObjects::PoseWrite> poses;
+    for (const std::uint64_t at : {1120, 1200, 1290, 1500, 2000, 3000}) {
+        sync.Poses(at * kMs, poses);  // shows at - 100 ms: 1020 (fed), 1100, 1190 (run on), then 1400.. (stands)
+    }
+    CHECK(poses.size() == 6);
+    const auto stats = CoopCopyDelay::Instance().TakeStats();
+    REQUIRE(stats.size() == 1);
+    CHECK(stats[0].owner == 2);
+    CHECK(stats[0].shows == 3);
+    CHECK(stats[0].starved == 2);
+    CoopCopyDelay::Instance().Reset();
+}
+
 TEST_CASE("objects: a copy that changes hands stays where it stands until the new owner's samples move it (row 392)") {
     Sync sync;
     const auto walk = [&](std::uint64_t t, float x) { Tick(sync, t, {Enemy(0x100, 0x11, 2, x)}); };

@@ -3082,6 +3082,7 @@ public:
                     }
                 }
                 sync_.Reset();
+                CoopCopyDelay::Instance().Reset();  // build-sync-enemies-0144 P3: the next session learns its own
                 digest_.Reset();
                 world_.Reset();
                 ForgetGold();  // issue 89: the next save's keys are read afresh
@@ -9213,6 +9214,13 @@ private:
                                "(issue 239: a step against the one before)",
                          uneven_avg, uneven_max, uneven_n);
             }
+            for (const auto& d : CoopCopyDelay::Instance().TakeStats()) {
+                // build-sync-enemies-0144 P3: each owner's enemy copies' delay and why.
+                LOG_INFO(Core, "coop: objects: copy delay player {}: extra {} ms, {} samples late avg {} max {} ms, "
+                               "spacing avg {} max {} ms, starved {} of {} draws, raised {} lowered {}",
+                         d.owner, d.extra_us / 1000, d.samples, d.late_avg_us / 1000, d.late_max_us / 1000,
+                         d.spacing_avg_us / 1000, d.spacing_max_us / 1000, d.starved, d.shows, d.raises, d.lowers);
+            }
             if (const auto [started, skipped] = TheMover().TakeNodeStarts(); started + skipped > 0) {
                 LOG_INFO(Core, "coop: world: push node starts run {}, skipped {} (block gone, another "
                                "node, or busy by then)",
@@ -9791,6 +9799,7 @@ Objects& Instance() {
         objects.hearts_to_link_ = EnvOnUnlessZero("LICHII_COOP_HEARTS_TO_LINK");
         objects.wake_ = EnvOnUnlessZero("LICHII_COOP_OBJECTS_WAKE");
         objects.release_ = EnvOnUnlessZero("LICHII_COOP_OBJECTS_RELEASE");
+        CoopCopyDelay::Table::SetOn(EnvOnUnlessZero("LICHII_COOP_COPY_DELAY"));  // build-sync-enemies-0144 P3
         objects.pvp_replay_ = EnvOnUnlessZero("LICHII_COOP_PVP_REPLAY");
         objects.wake_far_ = EnvOnUnlessZero("LICHII_COOP_OBJECTS_ASLEEP");
         return true;

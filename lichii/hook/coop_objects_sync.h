@@ -48,6 +48,7 @@
 #include "coop_digest.h"
 #include "coop_npc_anim.h"
 #include "coop_guard.h"
+#include "coop_copy_delay.h"
 #include "coop_show_delay.h"
 
 namespace CoopObjects {
@@ -1048,7 +1049,11 @@ public:
     static constexpr std::uint64_t kFightUs = 12'000'000;
     static constexpr std::uint64_t kBehindUs = 100'000;       // copies show the owner at least this late
     // Report 37: as late as that owner's puppet (coop_show_delay.h: from its samples' ages), never under kBehindUs.
-    static std::uint64_t BehindUs(std::uint8_t owner) { return std::max(kBehindUs, CoopShowDelay::Us(owner)); }
+    // build-sync-enemies-0144 P3: plus that owner's copies' own extra (coop_copy_delay.h: raised while its moving
+    // copies are drawn past their newest sample too often).
+    static std::uint64_t BehindUs(std::uint8_t owner) {
+        return std::max(kBehindUs, CoopShowDelay::Us(owner)) + CoopCopyDelay::Table::ExtraUs(owner);
+    }
     // Row 342 P3: KILL_CREDIT sent for another player's kill (CreditKill). Only while enemy forms are in the build
     // (forms-off-0131: CoopEnemyForms::kBuilt, false for 0.13.0: no form needs it); the unit tests set it.
     bool credit_kills = CoopEnemyForms::kBuilt;
@@ -1065,6 +1070,7 @@ public:
         return lan_us + 2 * (BehindUs(owner) - kBehindUs);
     }
     static constexpr std::uint64_t kExtrapolateUs = 150'000;
+    static constexpr float kCopyMovingSq = 0.2f * 0.2f;  // P3: a copy moving over 0.2 m/s counts for its owner's delay
     static constexpr std::uint64_t kPoseStaleUs = 2'500'000;  // no sample this long: let it be
     // Row 178 (the Forest playtest): Phantom Ganon fell ~3 km in his owner's game, and our copy followed him
     // there, so the next owner (the hand-over after a down, then 'left') had no boss in the room either. A boss
