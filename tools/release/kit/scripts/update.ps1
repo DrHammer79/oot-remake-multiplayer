@@ -795,10 +795,13 @@ function Start-KitSignature([string]$KitDir, [string]$Zip) {
     $out = "$Zip.verify.txt"
     $run = "$Zip.verify.ps1"
     $q = { param($s) "'" + $s.Replace("'", "''") + "'" }
+    # (with a BOM: Windows PowerShell 5.1 reads a .ps1 without one as ANSI, so a kit or temp path with letters outside it
+    # named no verifier, and the empty exit code of that ended as a good check. The verifier runs in its own powershell as
+    # before: its exit code alone is the answer.)
     [System.IO.File]::WriteAllText($run, (
-        "& $(& $q $verifier) -Zip $(& $q $Zip) -Repo $(& $q $Repo)`r`n`$c = `$LASTEXITCODE`r`n" +
+        "& $(& $q $ps) -NoProfile -ExecutionPolicy Bypass -File $(& $q $verifier) -Zip $(& $q $Zip) -Repo $(& $q $Repo)`r`n`$c = `$LASTEXITCODE`r`nif (`$null -eq `$c) { `$c = 2 }`r`n" +
         $(if ($auth) { "if (`$c -ne 0) { & $(& $q $gh.Source) auth status *> `$null; if (`$LASTEXITCODE -ne 0) { exit 3 } }`r`n" } else { '' }) +
-        "exit `$c`r`n"))
+        "exit `$c`r`n"), (New-Object System.Text.UTF8Encoding $true))
     $p = Start-Process -FilePath $ps -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $run + '"')) -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err"
     [void]$p.Handle   # (Windows PowerShell 5.1: without the handle taken now, ExitCode stays empty after the wait)
     return @{ Proc = $p; Out = $out }

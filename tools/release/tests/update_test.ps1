@@ -386,6 +386,11 @@ try {
     $skit = Join-Path $tmp 'kit-sig-none'; New-OldKit $skit; Set-Verifier $skit 2 'Could not check the signature: no gh (test)'
     $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $skit -Yes -Api $good 2>&1
     Check ($LASTEXITCODE -eq 0 -and (Read-File "$skit\Host.bat") -eq 'new host' -and ($out -join ' ') -match 'Signature not checked: Could not check') 'cannot check the signature: updated on the SHA-256, and said'
+    # A kit folder with letters outside ANSI (a player's name): the verifier still runs, a failed check is still refused
+    # (the signature process's own script was read as ANSI and named no verifier; that ended 'good')
+    $skit = Join-Path $tmp ('kit-sig-' + [char]0x00E9 + [char]0x6F22); New-OldKit $skit; Set-Verifier $skit 1 'FAIL: no valid attestation (test)'
+    $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $skit -Yes -Api $good 2>&1
+    Check ($LASTEXITCODE -ne 0 -and ($out -join ' ') -match 'signature does not check' -and (Read-File "$skit\Host.bat") -eq 'old host') 'a kit in a non-ANSI folder: a failed signature is still refused'
     Remove-Item Env:\OOT_COOP_VERIFY_NO_AUTH_CHECK
     # gh's login is asked only after a failed check (row speed-updates-0144: 'gh auth status' is a request of its own, ~10 s):
     # a good check never asks; a failed one with gh logged out is "not checked"; logged in, it is refused.
