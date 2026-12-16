@@ -57,10 +57,6 @@ bool Finite(const Vec3& v) {
     return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
 }
 
-std::uint64_t Apart(std::uint64_t a, std::uint64_t b) {
-    return a > b ? a - b : b - a;
-}
-
 std::string Hex(std::uint64_t v) {
     char buf[24];
     std::snprintf(buf, sizeof(buf), "%#llx", static_cast<unsigned long long>(v));
