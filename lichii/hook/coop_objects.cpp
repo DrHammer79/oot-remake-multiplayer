@@ -3732,8 +3732,8 @@ public:
                 for (const std::string& line : board.TakeFightLines()) {  // design-boss-sync-adult2 P0
                     // design-boss-owner-model-0144 P2: the owner's copy delay and its starved share, beside it.
                     std::string copies;
-                    if (const auto at = line.find(" owner p"); at != std::string::npos) {
-                        const int owner = std::atoi(line.c_str() + at + 8);
+                    {  // (a copy's line names its owner: "copy pN"; our own boss's line names us)
+                        const int owner = CoopBrainState::FightLineOwner(line);
                         if (owner > 0 && owner <= coop::protocol::kMaxPlayers && owner != sync_.Self()) {
                             const auto [extra, starved] =
                                 CoopCopyDelay::Instance().Brief(static_cast<std::uint8_t>(owner));
