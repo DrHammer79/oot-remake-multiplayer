@@ -3839,14 +3839,17 @@ void DropVerdict(const char* name, std::uint64_t arg, const float (&place)[3]) {
                  "{} ({}) (confirm: the 'coop: dropprobe: drop create' lines name the dying thing at that arg slot on "
                  "both games; overturn: another slot or none; switch LICHII_COOP_DROPS_OWNER_ROLL=0)",
                  name, found->address, found->offset, CoopDrops::VerdictName(v),
-                 CoopDrops::Stops(v) ? "stopped" : "rolled here");
+                 CoopDrops::Stops(v) ? (CoopDrops::IsSupply(name) ? "kept as its player's own" : "stopped")
+                                     : "rolled here");
     }
-    if (CoopDrops::Stops(v)) {
+    const bool supply = CoopDrops::IsSupply(name);
+    if (CoopDrops::Stops(v) && !supply) {
         t_create_stop = true;
         return;
     }
     if (found) {
-        CoopDrops::TheMakers().NoteRoll({name, {place[0], place[1], place[2]}, found->row.id, CoopDrops::SteadyMs()});
+        CoopDrops::TheMakers().NoteRoll({name, {place[0], place[1], place[2]}, found->row.id, CoopDrops::SteadyMs(),
+                                         !CoopDrops::Stops(v), v == CoopDrops::Verdict::owned});
     }
 }
 
@@ -4055,8 +4058,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                          CoopBossNative::TheTable().CopyMakes(CoopObjects::MinionMaker(name)));
         // design-drop-owner-roll-0142 phase 1: a common drop (rupees, fairies) is rolled only by its thing's roller;
         // a copy's own roll is stopped here, before the actor exists. Our roller's roll notes its source for DROP_SPAWN.
+        // Phase 2: a supply roll (hearts, magic, ammo: the player's own stock) is never stopped; its verdict says
+        // whether our game is its roller (announced with its source) or keeps it only if the roller's is that kind.
         if (!t_create_stop && name[0] != 0 && !CoopActorEvents::Ours(t_own_call, t_copy_game) &&
-            CoopDrops::IsDrop(name) && !CoopDrops::IsSupply(name) && CoopDrops::OwnerRollOn()) {
+            CoopDrops::IsDrop(name) && CoopDrops::OwnerRollOn()) {
             DropVerdict(name, arg, place);
         }
         // Twinrova hand-over: her bullets are made here once and woken later; their handles are kept

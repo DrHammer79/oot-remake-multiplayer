@@ -1794,7 +1794,7 @@ std::vector<Sync::DropMaker> Sync::DropMakers() const {
     std::vector<DropMaker> out;
     for (const auto& [address, o] : objects_) {
         const std::uint8_t owner = OwnerOf(o.id);
-        if (owner == 0) {
+        if (owner == 0 && !word_dead_.contains(address)) {
             continue;  // no owner known: no shared thing yet (verdict rule 1, the game's own roll passes)
         }
         out.push_back({address, o.id, owner == self_, !o.life && o.reacts && !IsBossOrPart(o.name),
@@ -3864,9 +3864,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             own.dead_at = now_us;
             if (own.life && *own.life > 0) {
                 Lower(own, 0, now_us, writes, 0);
-                if (quiet_kills_.size() < 64) {
-                    quiet_kills_.push_back({s->address, own.position});  // NEXT2-72: its drop was rolled at the copy's death
-                }
+                // NEXT2-72, design-drop-owner-roll-0142 P2: its drop was rolled at the copy's death long ago: our
+                // game's roll at this kill is stopped at the create (verdict rule 2).
+                word_dead_.insert(s->address);
             } else {
                 own.dead_now = true;
             }
@@ -5285,8 +5285,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                         if (IsBossPart(o->name)) {
                             o->death_due_at = std::max<std::uint64_t>(now_us, 1);  // (fix-jabu-jellyfish-unstick-crash-0143)
                         }
-                        if (had == owners_.end() && quiet_kills_.size() < 64) {
-                            quiet_kills_.push_back({o->address, o->position});  // NEXT2-72: no second drop
+                        if (had == owners_.end()) {
+                            word_dead_.insert(o->address);  // NEXT2-72: no second drop (verdict rule 2)
                         }
                     } else if (had == owners_.end() && !o->life) {
                         o->dead_now = true;
