@@ -1755,3 +1755,23 @@ TEST_CASE("title menu: hv_place (Heroes vs Villains setup Phase 2) is read and w
     o.Write(coop, options);
     CHECK_FALSE(IniGet(options, "hv_place").has_value());
 }
+
+TEST_CASE("title menu: Come back where I left is on unless coop-options.ini says 0, and a hand-set start is kept") {
+    CHECK(Options::Read("", "").come_back);
+    CHECK_FALSE(Options::Read("", "LICHII_COOP_COME_BACK=0\r\n").come_back);
+    Options o = Options::Read("", "LICHII_COOP_COME_BACK=start\r\n");
+    CHECK(o.come_back);
+    CHECK(o.come_back_start);
+    std::string coop, opt = "LICHII_COOP_COME_BACK=start\r\n";
+    o.Write(coop, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_COME_BACK") == "start");
+    o.come_back = false;
+    o.Write(coop, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_COME_BACK") == "0");
+    bool seen = false;
+    for (const auto& [k, v] : o.Environment()) seen |= k == "LICHII_COOP_COME_BACK" && v == "0";
+    CHECK(seen);
+    o = Options::Read("", "");
+    o.Write(coop, opt);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_COME_BACK").has_value());
+}

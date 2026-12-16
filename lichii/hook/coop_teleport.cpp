@@ -1106,4 +1106,78 @@ FallRescue::Step FallRescue::Tick(bool due, bool held, const std::optional<FallO
     return s;
 }
 
+std::optional<std::string> DungeonEntranceStart(std::string_view scene) {
+    for (const auto& p : kStartPoints) {
+        if (p.scene == scene && !p.name.ends_with("_Backdoor")) {
+            return std::string(p.name);
+        }
+    }
+    return std::nullopt;
+}
+
+std::variant<ComeBackPlan, ComeBackNo> PlanComeBack(const ComeBackIn& in) {
+    if (!in.on) {
+        return ComeBackNo::off;
+    }
+    if (in.written_ms <= 0 || in.written_ms > in.now_ms + kComeBackClockSlackMs ||
+        in.now_ms - in.written_ms > kComeBackMaxAgeMs) {
+        return ComeBackNo::old;
+    }
+    const auto scene_age = AgeOfScene(in.scene);
+    if (in.local.age && ((in.age && *in.age != *in.local.age) || (scene_age && *scene_age != *in.local.age))) {
+        return ComeBackNo::other_age;
+    }
+    if (!IsKnownScene(in.scene)) {
+        return ComeBackNo::no_start;
+    }
+    ComeBackPlan p;
+    p.scene = in.scene;
+    p.dungeon = CoopDungeon::IsDungeonScene(in.scene);
+    std::optional<std::string> start;
+    if (p.dungeon) {
+        start = DungeonEntranceStart(in.scene);  // the dungeon's entrance (guess: its first start, never a back door)
+    } else if (StartPlace(in.scene, in.start)) {
+        start = in.start;
+    } else {
+        start = NearestStart(in.scene, in.at);
+    }
+    if (!start) {
+        return ComeBackNo::no_start;
+    }
+    if (!ArrivalHasStarter(in.scene, *start)) {
+        return ComeBackNo::boss_stage;
+    }
+    p.start = *start;
+    if (!p.dungeon && in.place_move) {
+        p.place = in.at;
+    }
+    if (in.local.scene && *in.local.scene == in.scene) {
+        if (!p.place) {
+            return ComeBackNo::here;
+        }
+        if (in.local.position) {
+            const float dx = in.local.position->x - p.place->x, dy = in.local.position->y - p.place->y,
+                        dz = in.local.position->z - p.place->z;
+            if (std::sqrt(dx * dx + dy * dy + dz * dz) < kComeBackNear) {
+                return ComeBackNo::here;
+            }
+        }
+        return p;
+    }
+    p.map_change = true;
+    return p;
+}
+
+std::string_view ComeBackReason(ComeBackNo no) {
+    switch (no) {
+    case ComeBackNo::off: return "Come back where I left is off";
+    case ComeBackNo::old: return "the place kept is over a day old";
+    case ComeBackNo::other_age: return "the place kept is for the other age";
+    case ComeBackNo::no_start: return "no start point known in that scene";
+    case ComeBackNo::boss_stage: return "a boss stage";
+    case ComeBackNo::here: return "already there";
+    }
+    return "?";
+}
+
 } // namespace CoopTeleport

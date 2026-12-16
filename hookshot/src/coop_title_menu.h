@@ -138,6 +138,10 @@ struct Options {
     bool same_network_open = true;    // the host's: on, the default, players from a private address join without
                                       // the join password; off (same_network_password = on), they need it too
     bool auto_rejoin = false;      // auto_rejoin (join the last friend's game again by itself: coop_auto_rejoin.h)
+    // LICHII_COOP_COME_BACK (design-join-load-place-0142 phase 3, "Come back where I left"): on unless 0; "start" (a
+    // hand-set line, the design's fallback: the start point only, no place move) is kept as it is while on.
+    bool come_back = true;
+    bool come_back_start = false;
     int damage_taken = 100;        // damage_taken (our own "Damage taken", percent: coop_difficulty.h)
     bool reconnect = true;         // reconnect = off (a dropped friend's game tried again even with auto_rejoin off:
                                    // on by default, defaults-0130; no menu row, the ini line only; never written)

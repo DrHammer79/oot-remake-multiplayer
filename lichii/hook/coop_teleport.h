@@ -585,4 +585,48 @@ private:
     FallOther asked_;
 };
 
+// design-join-load-place-0142 phase 3 (own place): a guest who rejoins comes back where he left. The place record
+// (coop::host::save::PlaceRecord, own-values/<id>.place.txt) is written by the live game while it plays the host's
+// co-op slot; after the first load of that slot after a title (CoopOwnRecord::TakeComeBack) the module makes the
+// teleport's own trip there: the game's map change event to the record's start point, then the place move to the
+// record's place once Link stands there (the same scene: the place move alone). Never a load of anything but a start
+// point of our table; a dungeon (rooms behind locked doors, its boss room) comes back to its entrance start only, a
+// boss stage never. "Come back where I left" (Multiplayer > Settings > Game, LICHII_COOP_COME_BACK=0: off) is on by
+// default. LICHII_COOP_COME_BACK=start is the design's fallback: the start point only, no place move.
+enum class ComeBackNo : std::uint8_t {
+    off,         // the setting is off
+    old,         // the record is over a day old, or from a clock ahead of ours
+    other_age,   // kept as the other age (child / adult) than Link is now
+    no_start,    // a scene with no start point in our table
+    boss_stage,  // a boss stage (no entrance actor): never
+    here,        // already there (the same scene, within kComeBackNear; a dungeon: the load put Link in it)
+};
+inline constexpr std::int64_t kComeBackMaxAgeMs = 24LL * 60 * 60 * 1000;
+inline constexpr std::int64_t kComeBackClockSlackMs = 5LL * 60 * 1000;  // a record this far ahead of our clock: used
+inline constexpr float kComeBackNear = 3.0f;
+struct ComeBackIn {
+    std::string scene;   // the record's
+    std::string start;
+    Vec at{};
+    std::optional<coop::protocol::Age> age;
+    std::int64_t written_ms = 0;
+    std::int64_t now_ms = 0;  // the system clock now
+    bool on = true;
+    bool place_move = true;   // false: LICHII_COOP_COME_BACK=start (the start point only)
+    Local local;              // after the load: scene, place, age
+};
+struct ComeBackPlan {
+    std::string scene;
+    std::string start;          // the start point the map change asks for (also kept for a same-scene move's line)
+    bool map_change = false;    // another scene than ours: the game's map change event to scene / start first
+    std::optional<Vec> place;   // then the place move here (nothing: the start point only)
+    bool dungeon = false;       // the dungeon's entrance start, no place move
+};
+std::variant<ComeBackPlan, ComeBackNo> PlanComeBack(const ComeBackIn& in);
+// A dungeon's entrance start: its first start point in our table whose name does not end in "_Backdoor" (Ice Cavern
+// lists its back door first). Nothing for a scene we have no such start of.
+std::optional<std::string> DungeonEntranceStart(std::string_view scene);
+// The log reason of a refusal.
+std::string_view ComeBackReason(ComeBackNo no);
+
 } // namespace CoopTeleport
