@@ -208,6 +208,22 @@ bool Gone(std::uint32_t state) {
     return state >= 7 && state <= 11;  // as 0x37cca0
 }
 
+// fix-crash-evidence-0144 (rca-crash-create-80692278-0144-2): a copy's delete lines name the actor and the parts the
+// game's delete tears down: its components table [actor+0x270], the Ridable [table+0x3a0] and the AS component
+// [table+0x40]. A crash on BaseProcCreateAndDeleteThread (x19 the component being destroyed) is then matched to the
+// copy by address, not by the order of the log's lines. Reads only.
+std::string DeleteParts(Guest& guest, std::uint64_t actor) {
+    std::uint64_t table = 0, ridable = 0, as = 0;
+    if (actor == 0 || !ReadValue(guest, actor + addr::kActorParts, table) || table == 0) {
+        return "actor " + Hex(actor) + " (no components table read)";
+    }
+    const bool ridable_read = ReadValue(guest, table + CoopLiftPlayer::seat::kComponentRidable, ridable);
+    const bool as_read = ReadValue(guest, table + addr::kControllerPath[1], as);
+    return "actor " + Hex(actor) + ", components " + Hex(table) + ", Ridable " +
+           (!ridable_read ? std::string("not read") : ridable != 0 ? Hex(ridable) : std::string("none")) + ", AS " +
+           (!as_read ? std::string("not read") : Hex(as));
+}
+
 // Row 511 G4 (design-fix-511 E4): what the game's try step reads when a Lifter took nothing after its lift calls
 // (lift_gave_up): the Lifter's state +0x2b0, the target's Liftable (present; flags +0x276 bit 2 'offered'; its own
 // state +0x2c, valid: +0x28 bit 0), the link gate, and both actors' action verbs (main/sub). Before this the
@@ -1796,7 +1812,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         case Phase::deleting:
             if (!have_state || Gone(state) || now_ms - slot.since_ms > 5000) {
                 Say("P" + std::to_string(slot.number) + " deleted (" +
-                    (have_state ? "state " + std::to_string(state) : std::string("no actor")) +
+                    (have_state ? "state " + std::to_string(state) + "; " + DeleteParts(guest, slot.actor)
+                                : std::string("no actor")) +
                     ")");
                 if (have_state && !Gone(state)) {
                     Abandon(slot, guest, now_ms, "its delete did not finish");  // asked again until gone
@@ -2325,7 +2342,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         break;
     }
     case Pending::remove:
-        Say(who + ": delete requested (returned " + Hex(result & 0xff) + ")");
+        Say(who + ": delete requested (returned " + Hex(result & 0xff) + "; " + DeleteParts(guest, slot.actor) + ")");
         break;
     case Pending::late_take:
     case Pending::late_drop:

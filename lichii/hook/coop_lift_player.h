@@ -1662,6 +1662,7 @@ inline const char* ReleaseLeftText(ReleaseLeft::End e) {
 //   The Player's own ReactionEaten action (main+0x27f7358) calls the same function the same way.
 // - It returns 0 unless the link resolves to an actor with a Ridable at [[actor+0x270]+0x3a0] (slot 116): the
 //   puppet pack's RidableRef (tools/puppet_pack/build.py add_carry_seat), bone Weapon_R, the Lifter's own bind bone.
+//   fix-crash-evidence-0144: only a pack made with --puppet-carry-seat has it (the probe's); the kit's pack has none.
 // - Its 2nd int is a mode: the Rider's message handler main+0x2e9fa60 maps three message kinds to modes 1, 2, 3;
 //   mode 3 only acts while riding ([rider+0x190] != -1): the get-off.
 // - While riding, the rider's own link cell is at rider+0x180: [rider+0x188] the record (+0x40 the ridden actor),
