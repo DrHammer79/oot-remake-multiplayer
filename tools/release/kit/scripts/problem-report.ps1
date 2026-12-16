@@ -76,7 +76,13 @@ $script:ProblemCrashTailRuns = 3
 # own AI started again (brain 0)", "put back ... refused", "held from the owner's first state", "ours held ... (brain N")
 $script:ProblemCrashBrainLines = 60
 $script:ProblemCrashBrainRx = [regex]'coop: bosses: .*(?:brain verb|\(brain \d|started again|put back|owner''s first state)'
-$script:ProblemCrashTailHeading = "Before the crash (the last $($script:ProblemCrashTailLines) coop: lines of each crashed run, with every boss brain line before them (the newest $($script:ProblemCrashBrainLines)), not counted):"
+# fix-crash-record-fatal-text-0144 (rca-crash-hos-fatal-ai-0144): Longshot's own start lines of the mods' switched ExeFS
+# patches ('mods: <mod>: its ExeFS patches are on/off at this start (built in behind a switch)', then 'mods: ExeFS patches:
+# N of M switched mods on; ...') go with them too: which code mods were on in the run that crashed. The run's first
+# $ProblemCrashExefsLines, in the log's order.
+$script:ProblemCrashExefsLines = 40
+$script:ProblemCrashExefsRx = [regex]'mods: .+: its ExeFS patches are (?:on|off) at this start|mods: ExeFS patches: \d+ of \d+ switched mods on'
+$script:ProblemCrashTailHeading = "Before the crash (the last $($script:ProblemCrashTailLines) coop: lines of each crashed run, with every boss brain line before them (the newest $($script:ProblemCrashBrainLines)) and the start's switched ExeFS patch lines, not counted):"
 # Where the module writes a player's name: player 2 joined: Mido, player 2 left: Mido (...) (the server), player 2 'Mido'
 # joined (a game), Mods: player 2 (Mido), name 'Mido' (our own)
 $script:ProblemNameAt = 'player \d+ (?:joined|left): (?<n>[^(]+?)(?= \(|$)|player \d+ ''(?<n>[^'']+)''|' +
@@ -258,6 +264,7 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
         $seenKinds = @{}   # (report-seen-tally: 'coop: seen:' lines, the first of each kind with its count, 40 kinds; context)
         $coopTail = New-Object 'System.Collections.Generic.Queue[System.Tuple[long,string]]'
         $brainTail = New-Object 'System.Collections.Generic.Queue[System.Tuple[long,string]]'   # (row 1313)
+        $exefsTail = New-Object 'System.Collections.Generic.List[System.Tuple[long,string]]'   # (fix-crash-record-fatal-text-0144)
         $lineNo = [long]0
         $crashTail = $null   # set at the run's first CRASH line: the coop: lines before it
         try {
@@ -267,8 +274,11 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
                     if ($line.Contains('CRASH:')) {
                         # (the last coop: lines and the boss brain lines, each once, in the log's order)
                         $before = New-Object 'System.Collections.Generic.SortedDictionary[long,string]'
-                        foreach ($q in @($coopTail) + @($brainTail)) { $before[$q.Item1] = $q.Item2 }
+                        foreach ($q in @($coopTail) + @($brainTail) + @($exefsTail)) { $before[$q.Item1] = $q.Item2 }
                         $crashTail = @($before.Values)
+                    }
+                    elseif ($line.Contains('ExeFS patches') -and $exefsTail.Count -lt $script:ProblemCrashExefsLines -and $script:ProblemCrashExefsRx.IsMatch($line)) {
+                        $exefsTail.Add([System.Tuple]::Create($lineNo, $line))
                     }
                     elseif ($line.Contains('coop:')) {
                         $coopTail.Enqueue([System.Tuple]::Create($lineNo, $line))
