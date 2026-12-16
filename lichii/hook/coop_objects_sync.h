@@ -300,6 +300,14 @@ struct PoseWrite {
 };
 
 // A life to write into an actor (its +0x1c10 life value).
+// design-copy-most-life-0142 P1: a boss copy's most life set to its owner's (the Life component's most, +0x1c18, the
+// same kind of write as our Link's most from MaxLife). Never its current life: that is levelled by the raise through
+// its own Life step. Produced once per difference, read back by the walk (Sync::NoteMost).
+struct MostWrite {
+    std::uint64_t address = 0;   // the copy (actor)
+    std::int32_t most = 0;       // its owner's most
+};
+
 struct LifeWrite {
     std::uint64_t address = 0;
     std::int32_t life = 0;  // the life it should have
@@ -1116,6 +1124,10 @@ public:
 
     // Hurt through the game's damage field (LifeWrite::hurt); off: write life.
     void SetHurt(bool on) { hurt_ = on; }
+    // design-copy-most-life-0142 P1 (LICHII_COOP_MOST_FOLLOW, on unless =0): off = P0's count only.
+    void SetMostFollow(bool on) { most_follow_ = on; }
+    // P1's most writes for the walk to make (each once); taken.
+    std::vector<MostWrite> TakeMostWrites() { return std::exchange(most_writes_, {}); }
     // Test only (coop_testinput's "stun NAME"): our copy of the boss of that name nearest `near` (another
     // player owns it) tells its owner at the next Tick it is stunned here, as our game's own stun does (a
     // DAMAGE of 0, issue 150's hand-over). False: no such copy (none, or ours).
@@ -1834,6 +1846,10 @@ public:
     // difference), and those of them that read level again; both since the start (the 30 s count line says each window).
     std::size_t MostDiffers() const { return most_differs_; }
     std::size_t MostLevelAgain() const { return most_level_again_; }
+    // P1: most writes asked, read back kept, read back put back by the game (since the start).
+    std::size_t MostWritten() const { return most_written_; }
+    std::size_t MostKept() const { return most_kept_; }
+    std::size_t MostPutBack() const { return most_put_back_; }
     std::size_t HurtsLate() const { return hurt_late_; }
 
 private:
@@ -2059,6 +2075,12 @@ private:
         std::optional<std::int32_t> owner_max;
         std::uint64_t most_differs_since = 0;
         bool most_noted = false;
+        // P1: the most asked (0: none on its way) and when, the tries (a write the game put back), stopped after
+        // kMostTries put back (P0's count goes on).
+        std::int32_t most_asked = 0;
+        std::uint64_t most_asked_at = 0;
+        std::uint8_t most_tries = 0;
+        bool most_given_up = false;
         bool death_given = false;      // a dying copy boss's remaining life went to its own Life step (once)
         // fix-jabu-jellyfish-unstick-crash-0143: a boss part's death decided here (its life given to its own Life step, or
         // its owner's dead remove written) while it still reads alive: its boss is held from then (BossesWithPartsDying).
@@ -2505,7 +2527,15 @@ private:
     std::size_t most_differs_said_ = 0;
     std::size_t most_level_said_ = 0;
     std::uint64_t most_count_at_ = 0;
-    void NoteMost(Object& o, std::int32_t owner_max, std::uint64_t now_us);
+    // P1: the read-back window (~60 frames) and the tries per copy.
+    static constexpr std::uint64_t kMostCheckUs = 1'000'000;
+    static constexpr std::uint8_t kMostTries = 3;
+    bool most_follow_ = true;
+    std::vector<MostWrite> most_writes_;
+    std::size_t most_written_ = 0;
+    std::size_t most_kept_ = 0;
+    std::size_t most_put_back_ = 0;
+    void NoteMost(Object& o, std::int32_t owner_max, bool holding, std::uint64_t now_us);
     void CountMost(std::uint64_t now_us);
     BlastNear blast_near_;
     BlastNear shot_hit_near_;
