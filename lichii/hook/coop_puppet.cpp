@@ -2964,7 +2964,18 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         }
         // Row 307: a character's puppet takes no pose copy, so its AS reads the player's walk/run variables
         // (coop_as_vars.h Writer). A Link puppet's pose copy shows the sender's blend already.
-        if (IsCharacterActor(slot.actor_name)) {
+        // fix-carry-npc-horizontal-0144-2: not while carried (CoopLiftPlayer::held_probe::CopyTakesAsVars), one line
+        // each way per carry.
+        {
+        const bool carried_now = CoopPose::AsShown(PlayerOf(slot.number));
+        if (IsCharacterActor(slot.actor_name) && carried_now != slot.as_vars_carried) {
+            slot.as_vars_carried = carried_now;
+            Say("P" + std::to_string(slot.number) + " " + slot.actor_name +
+                (carried_now ? ": carried: its player's AS variables (row 307) are not written while carried, as its "
+                               "bones are not (its AS shows its player's command alone, as a Link copy's)"
+                             : ": carry over: its player's AS variables (row 307) are written again"));
+        }
+        if (CoopLiftPlayer::held_probe::CopyTakesAsVars(IsCharacterActor(slot.actor_name), carried_now)) {
             const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
             const auto write = [&guest](std::uint64_t a, const void* in, std::size_t n) {
                 return guest.Write(a, in, n);
@@ -2979,6 +2990,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 pending_ = Pending::as_var;
                 return c;
             }
+        }
         }
         return std::nullopt;
     default:
@@ -7467,7 +7479,7 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                         ": body tilt " + deg + ", " + hp::TiltWord(tilt) + "; its AS slot 0 '" + slot0 +
                         "', its player's command '" + (target.anim ? target.anim->name : std::string()) +
                         "'; its player's AS variables" + vars +
-                        (character ? " (written on this copy: row 307)" : " (not written on a Link copy)"));
+                        (character ? " (not written on this copy while carried: round 2)" : " (not written on a Link copy)"));
                 }
             }
         }

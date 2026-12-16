@@ -1648,6 +1648,7 @@ private:
         coop::protocol::LiftRefusal lift_known_no_said = coop::protocol::LiftRefusal::none;
         CoopLiftPlayer::HeldBy lift_held_said = CoopLiftPlayer::HeldBy::nothing;  // round 7: last logged
         CoopLiftPlayer::held_probe::Watch held_probe;  // fix-carry-npc-horizontal-0144: the held body's tilt lines
+        bool as_vars_carried = false;  // fix-carry-npc-horizontal-0144-2: carried as last said (row 307 writes off)
         // carry-smooth-0121 (a): our Link threw this copy: left to the game's own throw until it lands and is handed
         // back to its samples (CoopLiftPlayer::ReleaseLeft), not put back into the hands by the late samples.
         CoopLiftPlayer::ReleaseLeft release_left;

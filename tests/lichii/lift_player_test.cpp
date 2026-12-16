@@ -4769,3 +4769,12 @@ TEST_CASE("lift player: held probe says the hold's start, its changes (at most o
     CHECK(w.Frame(false, std::nullopt, "", 1316) == S::nothing);
     CHECK(w.Frame(true, 1.0f, "Wait", 1400) == S::start);    // the next hold starts anew
 }
+
+// fix-carry-npc-horizontal-0144-2: a carried character copy takes no AS variables (as no bones); a Link copy never does.
+TEST_CASE("lift player: a character copy's AS variables are not written while it is carried") {
+    namespace hp = CoopLiftPlayer::held_probe;
+    CHECK(hp::CopyTakesAsVars(true, false));        // a character copy on its feet: its player's walk/run variables
+    CHECK_FALSE(hp::CopyTakesAsVars(true, true));   // carried: its player's InAir 1 would pick the air variants
+    CHECK_FALSE(hp::CopyTakesAsVars(false, false)); // a Link copy: never (its pose copy)
+    CHECK_FALSE(hp::CopyTakesAsVars(false, true));
+}
