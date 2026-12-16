@@ -217,6 +217,9 @@ std::string_view BossName(const Room& room);
 
 class Sync {
 public:
+    // build-sync-net-lanes-0144 P2: LICHII_COOP_SYNC_BOSS_PULL=0: never pulled into another player's boss fight
+    // (walk in through the boss door). On by default.
+    void SetPullIn(bool on) { pull_in_ = on; }
     static constexpr std::uint64_t kSendEveryUs = 2'000'000;
     static constexpr std::uint64_t kFightQuietUs = 6'000'000;   // no in_room for this long: over
     static constexpr std::uint64_t kPullEveryUs = 3'000'000;
@@ -340,6 +343,8 @@ private:
     std::vector<Leaving> leaving_;        // leave notices waiting (#50)
     std::vector<std::uint32_t> told_;     // notices given in this scene: player | room << 8 | warp << 16
     // Pulling.
+    bool pull_in_ = true;  // SetPullIn
+    bool pull_off_said_ = false;
     unsigned pulls_ = 0;
     std::uint64_t pulled_at_ = 0;
     bool gave_up_ = false;

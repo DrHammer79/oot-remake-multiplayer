@@ -176,6 +176,7 @@ std::vector<std::string> lane_lines(const std::vector<LaneTraffic>& lanes, std::
                   static_cast<double>(l.counts.in_bytes) / 1000.0 / seconds,
                   static_cast<unsigned long long>(l.counts.skipped), lost.c_str());
     out.emplace_back(line);
+    if (l.counts.off != 0) out.back() += ", off " + std::to_string(l.counts.off);
   }
   return out;
 }
