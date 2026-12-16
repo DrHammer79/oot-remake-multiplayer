@@ -126,6 +126,25 @@ std::optional<Record> Parse(std::string_view text) {
     return r;
 }
 
+bool WriteRecord(const fs::path& file, const Record& r) {
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    fs::path tmp = file;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << Text(r);
+        out.close();
+        if (!out) {
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    fs::rename(tmp, file, ec);   // (replaces the old record in one step)
+    if (ec) fs::remove(tmp, ec);
+    return !ec;
+}
+
 void Remember(Record& r, std::string_view host, const std::vector<CoopProfileMods::Switch>& before) {
     r.host = std::string(host);
     for (const auto& s : before) {
@@ -163,8 +182,9 @@ std::vector<std::string> BootRestore(const fs::path& profile, const fs::path& ho
     if (r->keep_next_start) {
         Record kept = *r;
         kept.keep_next_start = false;
-        std::ofstream out(file, std::ios::binary | std::ios::trunc);
-        out << Text(kept);
+        if (!WriteRecord(file, kept)) {
+            log.push_back("coop: mods: match host: " + std::string(kFile) + " not written: the next start keeps the match too");
+        }
         log.push_back("coop: mods: match host: the start after the match: the mods stay as matched to " +
                       (r->host.empty() ? std::string("the host") : r->host));
         return log;

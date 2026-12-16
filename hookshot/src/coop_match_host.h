@@ -40,6 +40,8 @@ struct Record {
 // Parse: nullopt when not one.
 std::string Text(const Record& r);
 std::optional<Record> Parse(std::string_view text);
+// The record written whole or not at all (a temp file renamed over it): a crash mid-write never loses own values.
+bool WriteRecord(const std::filesystem::path& file, const Record& r);
 // `before` added to the record: an id already in it keeps its first (the player's own) value.
 void Remember(Record& r, std::string_view host, const std::vector<CoopProfileMods::Switch>& before);
 

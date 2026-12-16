@@ -13233,3 +13233,28 @@ TEST_CASE("mods gate: a player who matches within the grace stays, and off (a pr
   p.collect();
   CHECK_FALSE(refused_of(p.to(2)));
 }
+
+TEST_CASE("mods gate: a new host list gives a player who already differed its whole grace again") {
+  SessionConfig config;
+  config.mods_gate = true;
+  config.mods_grace_us = 20'000'000;
+  config.silence_timeout_us = 600'000'000;
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"grief", "1", {}}}}, kChannelSession);   // differs from t0
+  h.now += 15'000'000;
+  h.session.tick(h.now);
+  h.receive(1, ModList{0, {ModEntry{"hud", "1", {}}}}, kChannelSession);     // the host changes its mods at t0+15
+  h.clear();
+  h.now += 10'000'000;   // t0+25: past the first grace, inside the new one
+  h.session.tick(h.now);
+  h.collect();
+  CHECK_FALSE(refused_of(h.to(2)));
+  h.now += 10'000'000;   // t0+35: the new grace is over
+  h.session.tick(h.now);
+  h.collect();
+  REQUIRE(refused_of(h.to(2)));
+  CHECK(refused_of(h.to(2))->reason == RefuseReason::mods_differ);
+}
