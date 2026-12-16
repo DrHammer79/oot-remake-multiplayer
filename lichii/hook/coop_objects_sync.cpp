@@ -759,7 +759,12 @@ std::string_view PackFamily(std::string_view name) {
 }
 
 bool SeatedTakesNoHit(std::string_view name, std::string_view animation) {
-    if (PackFamily(name) != "ironknuckle") return false;
+    // Only the Reference-linked throne pair (Black, White): it stands up from its partner's life, never from a hit.
+    // A lone Silver (Spirit Temple) or another knuckle keeps the plain N4 rule: the hand-over to its hitter as before.
+    if (PackFamily(name) != "ironknuckle" || !(name.starts_with("Enemy_IronKnuckle_Black") ||
+                                               name.starts_with("Enemy_IronKnuckle_White"))) {
+        return false;
+    }
     const std::string_view base = AnimationBase(animation);
     return base == "Sit" || base == "StandUp";
 }
