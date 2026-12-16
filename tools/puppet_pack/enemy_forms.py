@@ -895,7 +895,12 @@ def build_form(members, source, name, player_members, player_components, flatten
     if shooter:
         files[shooter[0]] = shooter[1]
         comps["ShooterRef"] = "?" + shooter[0]
+    holder = form_holder_files(members, source, name, flatten, ref_to_member)  # (actions-all P4: FORM_HOLDER_SHOTS)
+    if holder:
+        files[holder[0]] = holder[1]
+        comps["ActorHolderRef"] = "?" + holder[0]
     files[actor_param_path(name)] = byml.dumps({"Components": comps})
+    check_form_holder(files, name, actor_param_path, ref_to_member)
     check_form_attack(files, name, actor_param_path, ref_to_member, shared)
     check_defeat(files, name, actor_param_path, ref_to_member)
     check_form_life(files, name, actor_param_path, ref_to_member,
@@ -1288,6 +1293,13 @@ def make_copy_variant(files, form_name, actor_param_path):
         # (R3: the copy shoots the shot's copy, which hits nothing)
         out[shooter_path(name)] = _repoint_shooter(byml.loads(files[own_shooter]), shot_copy_name(form_name))
         comps["ShooterRef"] = "?" + shooter_path(name)
+    holder = comps.get("ActorHolderRef")
+    if form_name in FORM_HOLDER_SHOTS and holder and holder[1:] in files:
+        # (actions-all P4: the copy's holder makes the bubble's copy, which hits nothing)
+        doc, _ = _repoint_actor(byml.loads(files[holder[1:]]), shot_name(form_name), shot_copy_name(form_name),
+                                lambda r: r)
+        out[_own_like(holder[1:], name)] = byml.dumps(doc)
+        comps["ActorHolderRef"] = "?" + _own_like(holder[1:], name)
     out[actor_param_path(name)] = byml.dumps({"Components": comps})
     return name, out
 
@@ -1305,6 +1317,21 @@ FORM_SHOTS = {
     "CoopForm_Moblin_Club": "Enemy_MoblinClub_ShockWave",
     "CoopForm_Bubble_Green": "Bubble_Green_Bullet_Aura",
 }
+# design-form-actions-all P4 (appendix A2): the two shot kinds of the first 20.
+# - Dodongo (F9): its fire's damage is its own Atk sensor body `Bullet` (A1 re-authors it with the body); its Shooter's
+#   actor Dodongo_Bullet_Fire is a side-less fire element (ChemicalElement only): kept, no authoring. FORM_SHOTS_KEPT names
+#   the one shot such a kind's kept Shooter may make; any other leaves the kind out (form_shooter_files).
+# - Big Octo (F10): its bubbles are not a Shooter's but its ActorHolder's (ActorHolderRef, setting Shabom ->
+#   Enemy_Shabom_BigOctoChild, a whole enemy: $parent Enemy_Shabom, its own brain). The form's holder names the form's
+#   own bubble CoopFormShot_<X> (build_shots with the player's AffiliationRef, FORM_DROP_COMPONENTS dropped: the bubble's
+#   own brain flies it at the form's targets, N6); the copy's holder its copy (no SensorHitRef); the Foe and the Villain
+#   keep the enemy's holder (FOE_KEEP_COMPONENTS, VILLAIN_KEEP_COMPONENTS). Could fail (accepted, A2): the Big Octo's
+#   ShabomBreak body (HitOnlyEnemy) no longer pops a player-side bubble on touch: they live their AliveTime (480 frames).
+FORM_SHOTS_KEPT = {"CoopForm_Dodongo": "Dodongo_Bullet_Fire"}
+FORM_HOLDER_SHOTS = {"CoopForm_MiddleBoss_BigOcto": "Enemy_Shabom_BigOctoChild"}
+# A holder shot whose ActorParam's $parent is in another pack (F10: the bubble's Enemy_Shabom): that pack is read too,
+# its members under the shot's own (the shot's win).
+FORM_SHOT_PARENTS = {"Enemy_Shabom_BigOctoChild": "Enemy_Shabom"}
 SHOOTER_DIR, SHOOTER_SUFFIX = "Component/ShooterParam/", ".game__component__ShooterParam.bgyml"
 SHOT_ACTOR_REF = "Work/Actor/{}.engine__actor__ActorParam.gyml"
 
@@ -1320,6 +1347,86 @@ def shot_name(form_name):
 def shot_copy_name(form_name):
     """CoopForm_<X> -> CoopFormShotCopy_<X> (the copy's shot: no hits)."""
     return "CoopFormShotCopy_" + shot_name(form_name)[len("CoopFormShot_"):]
+
+
+def form_shot_source(form_name):
+    """The game actor form form_name's own shot is made from (a Shooter's, FORM_SHOTS, or a holder's,
+    FORM_HOLDER_SHOTS); None for a kind with no shot of its own."""
+    return FORM_SHOTS.get(form_name) or FORM_HOLDER_SHOTS.get(form_name)
+
+
+def form_shot_packs():
+    """The game actors whose packs the shots are made from (each shot, then each FORM_SHOT_PARENTS parent)."""
+    shots = list(FORM_SHOTS.values()) + list(FORM_HOLDER_SHOTS.values())
+    return shots + [FORM_SHOT_PARENTS[s] for s in shots if s in FORM_SHOT_PARENTS]
+
+
+def _own_like(src, actor):
+    """src's member path with its file stem replaced by actor (same dir, same suffix)."""
+    d, f = src.rsplit("/", 1)
+    dot = f.find(".")
+    return f"{d}/{actor}{f[dot:] if dot >= 0 else ''}"
+
+
+def _repoint_actor(node, old, new, ref_to_member):
+    """(node with every ref to actor old's ActorParam, or the bare name old, made actor new's; count changed)."""
+    if isinstance(node, dict):
+        out, n = {}, 0
+        for k, v in node.items():
+            out[k], c = _repoint_actor(v, old, new, ref_to_member)
+            n += c
+        return out, n
+    if isinstance(node, list):
+        out, n = [], 0
+        for v in node:
+            v2, c = _repoint_actor(v, old, new, ref_to_member)
+            out.append(v2)
+            n += c
+        return out, n
+    if isinstance(node, str):
+        if node == old:
+            return new, 1
+        if node.endswith("ActorParam.gyml") or node.endswith("ActorParam.bgyml"):
+            if ref_to_member(node) == ref_to_member(SHOT_ACTOR_REF.format(old)):
+                return SHOT_ACTOR_REF.format(new), 1
+    return node, 0
+
+
+def form_holder_files(members, source, name, flatten, ref_to_member):
+    """(member, bytes) of form name's own ActorHolderParam naming its bubble shot_name(name) where the enemy's names
+    FORM_HOLDER_SHOTS[name] (the rest, MaxActors and IsAutoRecreate, as the enemy's); None for another kind.
+    FormError when the enemy has no holder or its holder never names that actor."""
+    want = FORM_HOLDER_SHOTS.get(name)
+    if not want:
+        return None
+    src = ref_to_member(dict(flatten(members, source)).get("ActorHolderRef"))
+    if not src or src not in members:
+        raise FormError(f"{source} has no ActorHolderParam in its pack (FORM_HOLDER_SHOTS)")
+    doc, n = _repoint_actor(_merged(src, ref_to_member, members), want, shot_name(name), ref_to_member)
+    if not n:
+        raise FormError(f"{source}'s ActorHolder never makes {want} (FORM_HOLDER_SHOTS)")
+    return _own_like(src, name), byml.dumps(doc)
+
+
+def holder_source(members, source, flatten, ref_to_member):
+    """The enemy's own ActorHolderParam member (the size table's source), or None."""
+    return ref_to_member(dict(flatten(members, source)).get("ActorHolderRef"))
+
+
+def check_form_holder(files, name, actor_param_path, ref_to_member):
+    """A FORM_HOLDER_SHOTS form's holder must name its own bubble and never the enemy's (whose attack sensor is on
+    EnemyAttack: it would hurt players, not enemies). FormError else."""
+    want = FORM_HOLDER_SHOTS.get(name)
+    if not want:
+        return
+    comps = (byml.loads(files[actor_param_path(name)]) or {}).get("Components") or {}
+    own = ref_to_member(comps.get("ActorHolderRef"))
+    if not own or own not in files:
+        raise FormError(f"{name}'s ActorHolder is not its own")
+    _, enemy_refs = _repoint_actor(byml.loads(files[own]), want, want, ref_to_member)
+    _, own_refs = _repoint_actor(byml.loads(files[own]), shot_name(name), shot_name(name), ref_to_member)
+    if enemy_refs or not own_refs:
+        raise FormError(f"{name}'s ActorHolder still makes {want}, not {shot_name(name)}")
 
 
 def shooter_path(actor):
@@ -1355,6 +1462,11 @@ def form_shooter_files(members, source, name, flatten, ref_to_member):
     FormError when the enemy's Shooter does not make exactly the shot FORM_SHOTS names."""
     want = FORM_SHOTS.get(name)
     if not want:
+        kept = FORM_SHOTS_KEPT.get(name)
+        if kept:
+            shots = shooter_actors(members, source, flatten, ref_to_member)
+            if shots != [kept]:
+                raise FormError(f"{source}'s Shooter makes {shots}, not {kept} (FORM_SHOTS_KEPT)")
         return None
     shots = shooter_actors(members, source, flatten, ref_to_member)
     if shots != [want]:
@@ -1363,18 +1475,27 @@ def form_shooter_files(members, source, name, flatten, ref_to_member):
     return shooter_path(name), _repoint_shooter(_merged(src, ref_to_member, members), shot_name(name))
 
 
-def build_shots(shot_members, shot_source, form_name, flatten, ref_to_member, actor_param_path, shared=None):
+def build_shots(shot_members, shot_source, form_name, flatten, ref_to_member, actor_param_path, shared=None,
+                affiliation=None, extra_files=None):
     """{shot actor: {member path: bytes}} of form form_name's shot (shot_name) and its copy's (shot_copy_name), from the
     game's shot shot_source (its pack shot_members): the shot's files less its own ActorParam, a flat ActorParam of its
     own; the form's shot has its EnemyAttack sensors re-authored as the form's body (attack_plan, form_attack_files;
     shared as build_form's), the copy's has no COPY_DROP_COMPONENTS. A shot with no EnemyAttack sensor (AttackAll: it
-    hits enemies already) keeps its sensors."""
+    hits enemies already) keeps its sensors. A holder's shot (FORM_HOLDER_SHOTS, a whole enemy: the Big Octo's bubble)
+    is on the player's side as the form is: `affiliation` (the player's AffiliationRef) replaces its own, its
+    FORM_DROP_COMPONENTS are dropped and `extra_files` (the affiliation's members) are added."""
     shared = shared or {}
     comps = dict(flatten(shot_members, shot_source))
+    if affiliation:
+        comps["AffiliationRef"] = affiliation
+        for k in FORM_DROP_COMPONENTS:
+            comps.pop(k, None)
     if not comps.get("PhysicsRef"):
         raise FormError(f"{shot_source} has no PhysicsParam (not a shot this rule knows)")
     name = shot_name(form_name)
     files = {k: v for k, v in shot_members.items() if k != actor_param_path(shot_source)}
+    for k, v in (extra_files or {}).items():
+        files.setdefault(k, v)
     try:
         plan = attack_plan(shot_members, shot_source, name, flatten, ref_to_member, shared)
     except FormError:
@@ -1456,7 +1577,8 @@ ATTACK_PARAM_DIR, ATTACK_PARAM_SUFFIX = "GameBalance/AttackParam/", ".game__game
 LIFE_PARAMETERS_DIR, LIFE_PARAMETERS_SUFFIX = "Life/LifeParameters/", ".game__life__LifeParameters.bgyml"
 # design-form-kinds-families-0143 R3: and its Shooter (a FORM_SHOTS kind's Foe shoots the enemy's own shot: the victim's
 # game owns a PvP hit, design 4.1); no change for a kind whose form keeps the enemy's Shooter.
-FOE_KEEP_COMPONENTS = ("SensorHitRef", "AffiliationRef", "AttentionSenderRef", "ShooterRef")  # the enemy's own
+FOE_KEEP_COMPONENTS = ("SensorHitRef", "AffiliationRef", "AttentionSenderRef", "ShooterRef",
+                       "ActorHolderRef")  # the enemy's own (actions-all P4: the Big Octo's own bubbles)
 # K2b (fable-gate-0140c-2): a Foe is never liftable either (as COPY_DROP_COMPONENTS' LiftableRef: no kind has one today).
 FOE_DROP_COMPONENTS = ("LiftableRef",)
 
@@ -1473,7 +1595,8 @@ def foe_name(form_name):
 # is the form itself (its driver, verbs, anchor-facing ActorParam, own SensorHitRef with IsThroughSameAffiliation false, so
 # a Hero's PvP strike still lands) with the enemy's own AffiliationRef and AttentionSenderRef kept back as the Foe keeps
 # them: the real enemies treat it as one of their own and the player's lock-on and Navi pick the body.
-VILLAIN_KEEP_COMPONENTS = ("AffiliationRef", "AttentionSenderRef", "ShooterRef")  # the enemy's own (R3: its shot too)
+VILLAIN_KEEP_COMPONENTS = ("AffiliationRef", "AttentionSenderRef", "ShooterRef",
+                           "ActorHolderRef")  # the enemy's own (R3: its shot too; actions-all P4: its bubbles)
 FOE_REFUSED = ()  # kinds with no Foe, so no Villain; none today (Like Like has a Foe that swings no attack, FOE_ATTACK_OFF)
 
 
