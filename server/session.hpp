@@ -745,6 +745,7 @@ struct Stats {
   std::uint64_t spawn_refused_actor = 0;
   std::uint64_t spawn_refused_many = 0;
   std::uint64_t spawn_refused_fast = 0;
+  std::uint64_t spawn_refused_far = 0;  // review-0144-bj: its place over kSpawnReachM from the sender's Link
   // Item 3 (audit-join-access-0144): DROP_SPAWN of no shared pickup, for another scene, or over kDropBurst/refill;
   // room events over kRoomEventBurst/refill; a boss death (BOSS_SCENE outro_start) from a game not in that scene,
   // relayed but not kept for joiners.
@@ -754,6 +755,9 @@ struct Stats {
   // WORLD_BREAK/PLACE/HIT/MOVE, SIGN_CUT, GRASS_CUT refused: for a scene that is not the sender's (nor the one it just
   // left), far from its Link (kWorldReachM), or over its rate (kWorldBurst / kWorldMoveBurst).
   std::uint64_t world_change_refused = 0;
+  // A placed OBJECT_SPAWN (announce) refused: it renamed an object already named, or its owner's first announces were
+  // over kPlacedAnnounceLive / the rate (review-0144-bj).
+  std::uint64_t placed_announce_refused = 0;
   std::uint64_t dead_reset = 0;           // a respawn found the killed object still kept (a slower game's dying copy)
   std::uint64_t stale_scenes = 0;
   // fix-scene-relay-order-0143: a DUNGEON_EVENT, SWITCH_STATE, PLATFORM_CLOCK or PLATFORM_COUNTER naming a scene its
@@ -996,6 +1000,7 @@ class Session {
     protocol::spawn_guard::Rate room_event_rate;
     protocol::spawn_guard::Rate world_rate;
     protocol::spawn_guard::Rate world_move_rate;
+    protocol::spawn_guard::Rate placed_announce_rate;
     std::uint64_t guard_refused = 0;
     std::deque<std::pair<std::string, std::string>> mod_data_held;
     // The scene the player is in, from its latest OBJECT_PRESENT or
@@ -1639,6 +1644,11 @@ class Session {
   // it just left), near its Link (at: the place it names, none: not judged), at a game's rate. False = refused.
   bool world_allowed(Connection& c, const std::string& scene, const protocol::Vec3* at, bool move, const char* what,
                      std::uint64_t now_us);
+  // review-0144-bj: a placed announce from its owner: never a rename; a first one within its owner's cap and rate.
+  bool placed_announce_allowed(ConnectionId id, Connection& c, const Object& o, const protocol::ObjectSpawn& spawn,
+                               std::uint64_t now_us);
+  // review-0144-bj: whether a spawn's place is too far from the sender's fresh Link place (kSpawnReachM) or not finite.
+  bool spawn_far(const Connection& c, const protocol::ObjectSpawn& spawn, std::uint64_t now_us) const;
  public:
   // The client a joiner runs, for the server's log (docs/crossplay.md): its HELLO's build_id, printable ASCII only, at
   // most 48 characters; "unnamed" when none.

@@ -69,6 +69,16 @@ inline constexpr std::uint32_t kWorldMoveBurst = 120;
 inline constexpr std::uint64_t kWorldMoveRefillUs = 10'000;
 inline constexpr float kWorldReachM = 80.0f;
 inline constexpr std::uint64_t kWorldPlaceFreshUs = 3'000'000;  // a Link place older than this is not judged
+// A made OBJECT_SPAWN or a placed announce (review-0144-bj): at most this far from the sender's Link when its place is
+// known (an enemy's shot from across a boss arena, a run wave's ring, a minion by its boss).
+inline constexpr float kSpawnReachM = 100.0f;
+
+// A placed object's first announce (OBJECT_SPAWN kind placed: a Gold Skulltula, a late encounter, a room, a boss) per
+// owner: at most kPlacedAnnounceLive announced and owned in its scene, 24 first announces at once then 2 a second. An
+// announce never renames an object already named (review-0144-bj: a lying game's made-up placements).
+inline constexpr std::size_t kPlacedAnnounceLive = 48;
+inline constexpr std::uint32_t kPlacedAnnounceBurst = 24;
+inline constexpr std::uint64_t kPlacedAnnounceRefillUs = 500'000;
 
 // One maker's spawn budget. Not thread safe.
 class Budget {
