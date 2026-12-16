@@ -6059,6 +6059,29 @@ class CarrySeat(unittest.TestCase):
         self.assertEqual(files[path], data)
         self.assertTrue(path.startswith("Component/RidableParam/CoopPuppet_Child."))
 
+    # fix-crash-evidence-0144: the seat only when the seat ride can run (--puppet-carry-seat, the probe's pack).
+    def test_add_carry_seat_default_build_has_no_ridable(self):
+        lift = build.liftable_param(fake_ruto_pack())
+        _, ap, names, _ = build.build_pack(fake_player_pack("Child"), "Child", liftable=lift)
+        self.assertIn("LiftableRef", byml.loads(ap)["Components"])   # still liftable
+        self.assertNotIn("RidableRef", byml.loads(ap)["Components"])
+        self.assertFalse([n for n in names if n.startswith("Component/RidableParam/")])
+
+    def test_add_carry_seat_only_with_the_seat_option(self):
+        lift = build.liftable_param(fake_ruto_pack())
+        pack, ap, names, _ = build.build_pack(fake_player_pack("Child"), "Child", liftable=lift, carry_seat=True)
+        own = "Component/RidableParam/CoopPuppet_Child.game__component__RidableParam.bgyml"
+        self.assertEqual(byml.loads(ap)["Components"]["RidableRef"], "?" + own)
+        self.assertEqual(byml.loads(sarc.read(pack)[own]), byml.loads(byml.dumps(build.carry_seat_param())))
+        # (no lifting, no seat: the option alone gives none; an adult copy has one only where adults lift:
+        # LIFTABLE_VARIANTS, ("Child", "Adult") once build-carry-any-age-0144 is in)
+        _, plain, _, _ = build.build_pack(fake_player_pack("Child"), "Child", carry_seat=True)
+        self.assertNotIn("RidableRef", byml.loads(plain)["Components"])
+        _, adult, _, _ = build.build_pack(fake_player_pack("Adult"), "Adult", liftable=lift, carry_seat=True)
+        self.assertEqual("RidableRef" in byml.loads(adult)["Components"], "Adult" in build.LIFTABLE_VARIANTS)
+        _, adult, _, _ = build.build_pack(fake_player_pack("Adult"), "Adult", liftable=lift)
+        self.assertNotIn("RidableRef", byml.loads(adult)["Components"])   # the default build: no seat at any age
+
 
 class NupFilesCoverTest(unittest.TestCase):
     """0.13.0 release gate (testkit-0130 test_native_player): a .nup build extracts only dumpcheck's REQUIRED +
