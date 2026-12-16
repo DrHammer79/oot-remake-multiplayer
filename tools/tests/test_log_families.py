@@ -49,6 +49,8 @@ HOST_FAMILIES = {
     "oe": (False, "output_res values"),
     "restart": (False, "the kit's start file path (Longshot's redaction masks the user's folder)"),
     "skip title": (False, "which title button was chosen"),
+    "CRASH": (False, "Longshot's crash lines: thread name, module+offset (patches-v4 0067: the abort/terminate line)"),
+    "crash test": (False, "HOS_CRASH_TEST's own words (patches-v4 0067: abort() now)"),
 }
 
 LEVELS = ("debug: ", "warning: ", "error: ", "critical: ")

@@ -1494,6 +1494,10 @@ def carry_seat_param():
     }
 
 
+# fix-crash-evidence-0144 (rca-crash-create-80692278-0144-2): the seat is made only when the seat ride can run
+# (`--puppet-carry-seat`, off by default; the carry-seat probe's pack passes it with LICHII_COOP_CARRY_SEAT). The ride
+# is off (coop_lift_player.h KILL SWITCH), and an unused Ridable on every young copy was the component whose delete
+# crashed the owner's game (BaseProcCreateAndDeleteThread, a delegate at Ridable+0x180 overwritten).
 def add_carry_seat(doc, actor, files):
     """Gives the puppet's ActorParam `doc` a RidableRef of its own (carry_seat_param). Returns (member path, bytes)."""
     path = f"Component/RidableParam/{actor}.game__component__RidableParam.bgyml"
@@ -1899,7 +1903,7 @@ def tunic_model_info(actor, variant, project):
 
 def build_pack(members, variant, sound=True, player_footsteps=False, sound_user=None, actor=None,
                project=None, basic_xlink=False, perception=None, as_ref=None, body=False, liftable=None,
-               carry=False, pvp=None, lift_prompt=None, cloth=True, cloth_path=None, effects=True):
+               carry=False, pvp=None, lift_prompt=None, cloth=True, cloth_path=None, effects=True, carry_seat=False):
     """Returns (pack bytes, actor param bytes, member list, equipment keys) for one variant.
     `actor`: the pack's actor (default CoopPuppet_<variant>); `project`: a model project of its own
     (a tunic colour), else the player's. `perception`: perception_members() to make the puppet a
@@ -1927,7 +1931,8 @@ def build_pack(members, variant, sound=True, player_footsteps=False, sound_user=
         add_pvp(doc, player_components, members, actor, files, pvp, variant)
     if liftable and variant in LIFTABLE_VARIANTS:
         add_liftable(doc, actor, files, liftable)
-        add_carry_seat(doc, actor, files)  # carry-fable S2: the seat our real Link rides while this player carries it
+        if carry_seat:
+            add_carry_seat(doc, actor, files)  # carry-fable S2: the seat our real Link rides (probe packs only)
         if lift_prompt is not None:
             add_lift_prompt(doc, actor, files, lift_prompt)
         if carry and variant in asb_carry.CARRY_VARIANTS and not as_ref:
@@ -3535,7 +3540,7 @@ def make_characters(out, log, rec, romfs, dicts):
 
 def make_puppets(out, log, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_footsteps, sound_user, basic_xlink,
                  tunics, test_tunic, skins, test_skin, game_has, game_read, skin_effects, body, pvp, characters, cloth,
-                 effects, link_projects, voiced):
+                 effects, link_projects, voiced, carry_seat=False):
     """The "puppets" part (parts.py): the carry files, the skins and every puppet copy (build_pack jobs and twins), with
     their rows and size-table entries. sp: _setup_pieces. Its pieces of coop_puppet.json and what the next parts read."""
     out_romfs = os.path.join(out, "romfs")
@@ -3685,7 +3690,8 @@ def make_puppets(out, log, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_
                          as_ref=wears[1][v] if wears else None, body=has_body,
                          liftable=puppet_lift, carry=carry_twin and puppet_lift is not None,
                          lift_prompt=lift_grab if puppet_lift is not None else None,   # (row 312: the _Pvp copy too)
-                         pvp=clients if pvp_copy else None, cloth=cloth, cloth_path=cloth_path, effects=effects)
+                         pvp=clients if pvp_copy else None, cloth=cloth, cloth_path=cloth_path, effects=effects,
+                         carry_seat=carry_seat)
         has_cloth = cloth
         try:
             pack, ap, names, keys = build_pack(members, v, sound, player_footsteps, sound_user, actor, project,
@@ -4014,7 +4020,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
           look_copies=look_items.COPIES, perception=True, blade_copies=look_items.BLADE_COPIES,
           skins=(), test_skin=None, game_has=None, game_read=None, game_reader=None, skin_effects=False, body=False, liftable=False,
           pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
-          enemy_forms_on=False, voice_cache_dir=None, parts_store=None, game_key=None, stages=None):
+          enemy_forms_on=False, voice_cache_dir=None, parts_store=None, game_key=None, stages=None, carry_seat=False):
     """`game_reader`: the game as a hud reader (hud.NupReader for a .nup build, whose extracted `romfs` holds no sound
     file): the Character Select voices' game files are read through it (character_voices).
     `voice_cache_dir`: the kit's voice cache folder (`--voice-cache`, voice_cache.py, row 490; None: no cache, the
@@ -4119,12 +4125,13 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     made_puppets = part("puppets", lambda out, say, rec: make_puppets(
         out, say, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_footsteps, sound_user, basic_xlink, tunics,
         test_tunic, skins, test_skin, game_has, game_read, skin_effects, body, pvp, characters, cloth, effects,
-        link_projects, voiced),
+        link_projects, voiced, carry_seat=carry_seat),
         {"tunics": tunics, "test_tunic": test_tunic, "heaps": heaps, "sound": sound, "player_footsteps": player_footsteps,
          "sound_user": sound_user, "basic_xlink": basic_xlink, "skins": skin_keys, "test_skin": test_skin,
          "skin_effects": skin_effects, "body": body, "liftable": liftable, "carry": carry, "pvp": pvp,
          "perception": perception, "cloth": cloth, "effects": effects, "characters": characters, "mod": mod_key,
-         "link_projects": link_projects, "voices": sorted(voiced["lists"]) if voiced else None},
+         "link_projects": link_projects, "voices": sorted(voiced["lists"]) if voiced else None,
+         "carry_seat": carry_seat},
         reads=("tunics", "look", "characters"))
     made, sound_lists = made_puppets["actors"], made_puppets["sound_lists"]
     any_body, pvp_failed = made_puppets["body"], made_puppets["pvp_failed"]
@@ -4506,6 +4513,10 @@ def main(argv=None):
                          "LiftableRef, so Link can lift and carry it as Ruto; adult puppets never. "
                          "'--puppet-liftable auto' (the kit's pack, row 317): the same, or no lifting (a note) when "
                          "the romfs lacks Ruto's pieces; the kit's pack passes it")
+    ap.add_argument("--puppet-carry-seat", action="store_true",
+                    help="with --puppet-liftable: the young puppets get the carry seat's RidableRef (add_carry_seat), "
+                         "for the carry-seat probe (LICHII_COOP_CARRY_SEAT) only; off: no Ridable on any puppet "
+                         "(the seat ride is off, fix-crash-evidence-0144)")
     ap.add_argument("--voice-cache", metavar="DIR",
                     help="row 490: keep the Character Select voices in DIR and put them back while the voice code, the "
                          "characters and the game's sound files are the same (the kit passes <kit>/hookshot/voice-cache; "
@@ -4660,6 +4671,7 @@ def _main_build_run(a, romfs, hud_reader, mod_dir, heaps, skins):
               game_has=(lambda path: _reader_has(hud_reader, path)) if hud_reader is not None else None,
               game_read=hud_reader.read if hud_reader is not None else None, game_reader=hud_reader,
               body=a.puppet_body, cloth=not a.no_cloth, liftable=a.puppet_liftable, pvp=a.puppet_pvp, carry=a.puppet_carry,
+              carry_seat=a.puppet_carry_seat,
               enemy_forms_on=a.enemy_forms, voice_cache_dir=a.voice_cache,
               characters=None if a.no_characters else find_characters(mod_dir),
               charsel_native=charsel_native_wanted(mod_dir), parts_store=store, game_key=a.game_key)
