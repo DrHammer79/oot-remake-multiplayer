@@ -934,6 +934,8 @@ struct FakeSteamLink {
     std::vector<std::string> heard;
     std::string answer_host = "READY S-01G00000ABCDE";
     std::string answer_join = "OPEN 27999";
+    std::vector<std::string> answer_friends;   // (FRIENDS: these lines, then "FRIENDS <n>")
+    std::atomic<int> friends_asked{0};
     std::atomic<bool> stop{false};
     std::thread thread;
     ~FakeSteamLink() {
@@ -989,6 +991,10 @@ struct FakeSteamLink {
                 say(answer_host);
             } else if (line.rfind("JOIN ", 0) == 0) {
                 say(answer_join);
+            } else if (line == "FRIENDS") {
+                ++friends_asked;
+                for (const std::string& f : answer_friends) say(f);
+                say("FRIENDS " + std::to_string(answer_friends.size()));
             } else if (line == "QUIT") {
                 break;
             }
@@ -1154,4 +1160,54 @@ TEST_CASE("host menu: a Steam join the link refuses says why") {
     CHECK(std::string(status_of(menu).message).find("not a Squadala co-op game") != std::string::npos);
     CHECK_FALSE(game.target().has_value());
     menu.Leave();
+}
+
+TEST_CASE("host menu: a Steam friend's line reads back as its code, protocol and Steam name") {
+    CoopSteamLink::FriendGame g;
+    REQUIRE(CoopSteamLink::ParseFriendLine("FRIEND S-01G00000ABCDE 27 Saria of the Woods", g));
+    CHECK(g.code == "S-01G00000ABCDE");
+    CHECK(g.protocol == 27);
+    CHECK(g.name == "Saria of the Woods");
+    CHECK_FALSE(CoopSteamLink::ParseFriendLine("FRIEND notacode 27 Saria", g));
+    CHECK_FALSE(CoopSteamLink::ParseFriendLine("FRIEND S-01G00000ABCDE x Saria", g));
+    CHECK_FALSE(CoopSteamLink::ParseFriendLine("FRIENDS 2", g));
+    CHECK_FALSE(CoopSteamLink::ParseFriendLine("FRIEND S-01G00000ABCDE 27", g));
+}
+
+TEST_CASE("host menu: Steam friends: the link runs only while the list is looked at, and lists what it says") {
+    EnetLife enet;   // (the fake's socket outlives the list's own ENet start)
+    FakeSteamLink fake;
+    fake.answer_friends = {"FRIEND S-01G00000ABCDE 27 Saria", "FRIEND S-01G00000ABCDF 26 Mido", "PING host 5"};
+    CoopSteamLink::FriendsList list(fake.add({}).steam_spawn);
+    CHECK(list.Now().games.empty());
+    list.Look("squadala-steam-link", true);
+    REQUIRE(wait_for([&] { return list.Now().heard; }, 5000));
+    const auto now = list.Now();
+    REQUIRE(now.games.size() == 2);
+    CHECK(now.games[0].name == "Saria");
+    CHECK(now.games[1].protocol == 26);
+    CHECK(now.state.empty());
+    list.AskNow();
+    REQUIRE(wait_for([&] { return fake.friends_asked.load() >= 2; }, 5000));
+    list.Look("squadala-steam-link", false);   // (the page left: QUIT)
+    REQUIRE(wait_for([&] { return !fake.line("QUIT").empty(); }, 5000));
+}
+
+TEST_CASE("host menu: Steam friends: Steam not running says why, and an empty list says so") {
+    EnetLife enet;
+    {
+        FakeSteamLink fake;
+        CoopSteamLink::FriendsList list(fake.add({}).steam_spawn);
+        list.Look("squadala-steam-link", true);
+        REQUIRE(wait_for([&] { return list.Now().heard; }, 5000));
+        CHECK(list.Now().state == "No Steam friend hosts a co-op game now");
+        list.Look("", false);
+    }
+    CoopSteamLink::FriendsList none([](const std::vector<std::string>&, std::string& why) {
+        why = "the Steam link program did not start";
+        return false;
+    });
+    none.Look("squadala-steam-link", true);
+    REQUIRE(wait_for([&] { return none.Now().state.rfind("Steam: ", 0) == 0; }, 5000));
+    CHECK(none.Now().games.empty());
 }

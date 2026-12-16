@@ -81,6 +81,7 @@
 #include <filesystem>
 #include "coop_title.h"
 #include "coop_title_menu.h"
+#include "coop_steam_link.h"   // (design-steam-relay-0144 phase 2: Join a game's Steam friends)
 #include "coop_voice.h"
 #include "hos_coop_host.h"
 #include "nat_codes.hpp"
@@ -410,7 +411,12 @@ void Joined() {
 }
 
 // What co-op is doing, for the tab.
-std::string ShareCode(const HosCoopStatus& st, bool copied);   // (below: the code a host gives its friends)
+std::string ShareCode(const HosCoopStatus& st, bool copied, bool steam = true);   // (below: the code a host gives its friends)
+// Join a game > Steam friends (design-steam-relay-0144 phase 2): the Steam link runs only while that list shows.
+CoopSteamLink::FriendsList& SteamFriends() {
+    static CoopSteamLink::FriendsList list;
+    return list;
+}
 
 CoopPauseMenu::Session SessionNow() {
     const HosCoopStatus st = Status();
@@ -430,6 +436,10 @@ CoopPauseMenu::Session SessionNow() {
     s.hosting = g_doing == "hosting";
     s.public_game = s.hosting && g_hosted_public;
     s.by_launcher = launcher;
+    // (design-steam-relay-0144 phase 2: Join a game's Steam friends row; the program and the switch do not change
+    // while the game runs)
+    static const bool steam_link = !CoopSteamLink::HelperFile().empty();
+    s.steam_link = steam_link;
     if (s.state == State::kJoined) s.resync_held = CoopSave::ResyncHeld();   // (row 620: the save's own answer)
     {   // design-rogue-core P1b: Game modes > Trial of Courage (also with no session: solo)
         CoopRogueModule::SetArena(g_menu.options().trial_arena);
@@ -447,7 +457,11 @@ CoopPauseMenu::Session SessionNow() {
     s.host_now = !s.hosting && s.state == State::kJoined && seen.connected && seen.host != 0 && seen.host == seen.self;
     if (s.hosting) {
         s.players = st.players;
-        s.code = ShareCode(st, false);   // (shown: never with the join password)
+        // (shown: never with the join password. design-steam-relay-0144 phase 2: the Code row keeps the code for
+        // friends without Steam; the Steam code has its own row, first)
+        s.code = ShareCode(st, false, false);
+        s.steam_code.assign(st.steam_code, strnlen(st.steam_code, sizeof st.steam_code));
+        s.steam_state = st.steam_state;
         // (owner8: local co-op's host, 127.0.0.1 only, runs no invite round: its Copy invite code row said
         // "Starting..." for ever. No round: done, with no code)
         s.no_code = st.no_invite != 0;
@@ -653,14 +667,15 @@ bool g_name_retry = false;   // (the Join now is that one: its suffix kept)
 // clipboard): the join password after a relay line, so a friend's paste joins (a line without it never did); shown on
 // the Host page: bare (the password only when the player asks for it).
 constexpr std::uint64_t kRelayWaitMs = 6000;
-std::string ShareCode(const HosCoopStatus& st, bool copied) {
+std::string ShareCode(const HosCoopStatus& st, bool copied, bool steam) {
     return CoopTitleMenu::HostShareText(std::string_view(st.relay_room, strnlen(st.relay_room, sizeof st.relay_room)),
                                         std::string_view(st.relay_code, strnlen(st.relay_code, sizeof st.relay_code)),
                                         std::string_view(st.invite, strnlen(st.invite, sizeof st.invite)),
                                         copied ? std::string_view(st.password, strnlen(st.password, sizeof st.password))
                                                : std::string_view(),
                                         copied,
-                                        std::string_view(st.steam_code, strnlen(st.steam_code, sizeof st.steam_code)));
+                                        steam ? std::string_view(st.steam_code, strnlen(st.steam_code, sizeof st.steam_code))
+                                              : std::string_view());
 }
 
 // What follows from co-op's state, whether the tab is shown or not: the code to give friends on the clipboard once
@@ -1461,10 +1476,11 @@ void Copy(const std::string& text, const char* what, const std::string& shown = 
 }
 
 // The words for ShareCode's line ("room name", "join code", "invite code").
-const char* ShareWords(const HosCoopStatus& st) {
+const char* ShareWords(const HosCoopStatus& st, bool steam = true) {
     return CoopTitleMenu::HostShareWords(std::string_view(st.relay_room, strnlen(st.relay_room, sizeof st.relay_room)),
                                          std::string_view(st.relay_code, strnlen(st.relay_code, sizeof st.relay_code)),
-                                         std::string_view(st.steam_code, strnlen(st.steam_code, sizeof st.steam_code)));
+                                         steam ? std::string_view(st.steam_code, strnlen(st.steam_code, sizeof st.steam_code))
+                                               : std::string_view());
 }
 
 // The scan the Character by age rows were last filled from (g_mutex).
@@ -1713,7 +1729,18 @@ void Act(const Request& r) {
         // code on the row, another code than the one shown went to the clipboard, every time.
         g_lan_lines.clear();
         const HosCoopStatus st = Status();
-        Copy(ShareCode(st, true), ShareWords(st), ShareCode(st, false));
+        // (design-steam-relay-0144 phase 2: the Code row's own code, not the Steam code, which has its row)
+        Copy(ShareCode(st, true, false), ShareWords(st, false), ShareCode(st, false, false));
+        break;
+    }
+    case Request::Kind::kCopySteam: {   // (the Steam code row: the code, with the join password after it)
+        g_lan_lines.clear();
+        const HosCoopStatus st = Status();
+        const std::string steam(st.steam_code, strnlen(st.steam_code, sizeof st.steam_code));
+        if (steam.empty()) break;
+        Copy(CoopTitleMenu::HostShareText({}, {}, {}, std::string_view(st.password, strnlen(st.password, sizeof st.password)),
+                                          true, steam),
+             "Steam code", steam);
         break;
     }
     case Request::Kind::kCopyAnswer: Copy(Status().answer, "answer code"); break;
@@ -1761,7 +1788,9 @@ void Act(const Request& r) {
         break;
     }
     case Request::Kind::kRefreshFound:   // (the Find page's list asked again: the relay's rooms, or this network's games)
-        if (g_native && g_menu.title()) {   // (the title's list: both kinds)
+        if (g_menu.find_steam()) {   // (the Steam friends: asked again; design-steam-relay-0144 phase 2)
+            SteamFriends().AskNow();
+        } else if (g_native && g_menu.title()) {   // (the title's list: both kinds)
             CoopRoomList::AskNow();
             CoopLanNet::Forget();
         } else if (g_menu.find_online()) {
@@ -2371,6 +2400,36 @@ bool g_finding = false;
 void RefreshFound(std::uint64_t now) {
     const bool want = (g_shown || g_native) && (g_menu.page() == CoopPauseMenu::Page::kFind ||
                                                 g_menu.page() == CoopPauseMenu::Page::kFindOptions);   // (P2: its options page keeps the list fresh)
+    const bool steam = want && g_menu.find_steam();
+    {
+        static bool steam_looking = false;
+        if (steam || steam_looking) {   // (no Steam friends list ever shown: nothing of it is touched)
+            static const std::string program = CoopSteamLink::HelperFile();
+            SteamFriends().Look(program, steam);
+            steam_looking = steam;
+        }
+    }
+    if (steam) {
+        if (g_finding) CoopLanNet::Look(false, now), CoopRoomList::Look(CoopRoomList::Viewer::kMenu, false, now, {});
+        g_finding = false;
+        const CoopSteamLink::FriendsList::Snapshot heard = SteamFriends().Now();
+        const int mine = coop::protocol::kProtocolVersion;
+        std::vector<CoopPauseMenu::Menu::Found> games;
+        for (const CoopSteamLink::FriendGame& f : heard.games) {
+            CoopPauseMenu::Menu::Found g;
+            g.name = f.name + "'s game";
+            g.players = f.protocol == mine ? std::string("Steam") : CoopI18n::Tr(CoopPauseTab::ListValue(0, 0, f.protocol, mine));
+            g.join = f.code;
+            g.joinable = f.protocol == mine;
+            g.host = f.name;
+            g.same_version = f.protocol == mine;
+            g.why = g.joinable ? std::string() : CoopPauseTab::ListWhy(0, 0, f.protocol, mine);
+            g.steam = true;
+            games.push_back(std::move(g));
+        }
+        g_menu.SetFound(std::move(games), heard.state);
+        return;
+    }
     if (!want) {
         if (g_finding) CoopLanNet::Look(false, now), CoopRoomList::Look(CoopRoomList::Viewer::kMenu, false, now, {});
         g_finding = false;
