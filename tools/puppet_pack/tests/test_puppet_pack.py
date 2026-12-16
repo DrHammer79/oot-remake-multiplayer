@@ -2268,6 +2268,17 @@ class TunicTest(unittest.TestCase):
         self.assertEqual(tunic.rename_names(out, "Angin_Tile_R_Alb", "Angin_Tile_A_Alb"), model)
         with self.assertRaises(tunic.TunicError):   # (two copies, neither an entry)
             tunic.model_for(b"FRES\x00Angin_Tile_A_Alb\x00Angin_Tile_A_Alb\x00", "red")
+        # review-0144-al: the second entry is the name of a texture the model carries (an embedded BNTX): kept
+        tail = entry("Angin_Tile_A_Alb") + bytes(8)
+        bntx = b"BNTX\x00\x00\x00\x00" + bytes(20) + struct.pack("<I", 32 + len(tail)) + tail
+        with self.assertRaises(tunic.TunicError):
+            tunic.model_for(b"FRES" + entry("Angin_Tile_A_Alb") + bytes(4) + bntx, "red")
+        after = b"FRES" + bntx + entry("Angin_Tile_A_Alb") + bytes(2) + entry("Angin_Tile_A_Alb")
+        with self.assertRaises(tunic.TunicError):   # (one of three inside it)
+            tunic.model_for(after, "red", dark=False)
+        outside = b"FRES" + b"BNTX\x00\x00\x00\x00" + bytes(20) + struct.pack("<I", 32) + entry("Angin_Tile_A_Alb") + \
+            bytes(2) + entry("Angin_Tile_A_Alb")   # (a BNTX before both copies, ending before them: renamed)
+        self.assertEqual(tunic.model_for(outside, "red", dark=False).count(b"Angin_Tile_R_Alb\x00"), 2)
 
     def test_names_fit(self):
         from puppet_pack import tunic
