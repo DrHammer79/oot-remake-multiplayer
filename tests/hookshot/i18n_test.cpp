@@ -711,8 +711,8 @@ const char* const kEnOnlyP2[] = {
     "A room name, or the host's IP address or PC name, with its port and the join password.",
     // design-join-load-place-0142 phase 3 (no new zh lines)
     "Come back where I left",
-    "When you join a friend's game again, you go back to where you were in it (within a day), not where the host's "
-    "save starts. Off: where the host's save starts.",
+    ("When you join a friend's game again, you go back to where you were in it (within a day), not where the host's "
+     "save starts. Off: where the host's save starts."),
 };
 bool EnOnlyP2(const std::string& s) {
     return std::find(std::begin(kEnOnlyP2), std::end(kEnOnlyP2), s) != std::end(kEnOnlyP2);
