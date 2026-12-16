@@ -82,9 +82,9 @@ bool IsGoldTwin(std::string_view name) {
 }
 
 bool IsBreakable(std::string_view name) {
-    // Row 484: a gold twin is each game's own (IsGoldTwin), so every user of
-    // this test (WorldSync's walk, IsWorldObject, the objects sync's IsShared)
-    // leaves it alone; else the server's break memory deleted it on re-entry.
+    // Row 484: a gold twin is not IsBreakable, so the objects sync (IsShared) and
+    // every delete path for breakables leave it alone (a delete hides its item).
+    // WorldSync takes it by IsGoldTwin itself (o.twin: life 0 only).
     return !IsGoldTwin(name) && IsBreakableName(name);
 }
 
@@ -251,8 +251,9 @@ bool IsFallTaken(std::string_view name) {
 }
 
 bool IsWorldObject(std::string_view name) {
+    // A gold twin is a world object (WorldSync carries and breaks it, natively only), not an IsBreakable one.
     return IsBreakable(name) || IsMovable(name) || IsFaller(name) || IsLyingKey(name) ||
-           IsGoldToken(name) || IsShifter(name);
+           IsGoldToken(name) || IsShifter(name) || IsGoldTwin(name);
 }
 
 // A shifter whose AI would put it back up (hammer drop floors, pillars and
@@ -420,7 +421,7 @@ std::string GiveBack(coop::host::FlagStore& game, std::string_view count) {
 
 bool IsGrassActor(std::string_view name) {
     if (IsGoldTwin(name)) {
-        return false;  // Obj_Plant_Grass_A_01_Gold: each game's own (row 484)
+        return false;  // Obj_Plant_Grass_A_01_Gold: never the grass delete (a delete hides its item, row 484)
     }
     if (name.starts_with("Obj_Plant_Grass_")) {
         return true;
@@ -1196,6 +1197,10 @@ bool WorldSync::NearTakenPlace(const proto::Vec3& at) const {
 }
 
 void WorldSync::MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out) {
+    if (o.twin) {
+        TwinBreak(o, b, now_us, out);
+        return;
+    }
     if (o.remove || b.local) {
         return;  // our own break: the game is doing it
     }
@@ -1304,6 +1309,51 @@ void WorldSync::MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out) {
         out.notes.push_back(
             Line("world: %016llx %s still stands after the break: deleted%s", o.hash, o.name, ""));
     }
+}
+
+// fix-gold-twin-look-sync-0144: a randomizer gold twin broken in any game is broken in every game while anyone is
+// in the scene (the server's list, as a pot's), but only ever by the game itself: OOTRR's scene logic makes the
+// twin's item from the twin's own Dead, which a delete never raises (row 484). So: life 0, again each second while
+// it stands, at most kFallerTries; never deleted. A twin has no saved row and always respawns when its room loads,
+// so a copy seen after the break (a late joiner, a rejoin, its room loaded again, after our own break too) is
+// broken again and its item (if nobody took it: then RandoBrk swaps the twin for the game's own actor) shows.
+void WorldSync::TwinBreak(Object& o, const Break& b, std::uint64_t now_us, Out& out) {
+    if (b.local && o.first_us <= b.got_us) {
+        return;  // the copy that broke here: the game is doing it
+    }
+    if (!o.life) {
+        if (o.faller_tries == 0) {
+            ++o.faller_tries;
+            out.notes.push_back(Line("world: %016llx %s broken elsewhere: a gold twin with no life here: left "
+                                     "standing%s", o.hash, o.name, " (never deleted: its item shows when broken)"));
+        }
+        return;
+    }
+    if (*o.life <= 0 || o.faller_tries > kFallerTries ||
+        (o.life_written_us != 0 && now_us - o.life_written_us < kFallerRetryUs)) {
+        return;
+    }
+    if (o.faller_tries == kFallerTries) {
+        ++o.faller_tries;
+        out.notes.push_back(Line("world: %016llx %s did not break on life 0 (%s): left standing (a gold twin: "
+                                 "never deleted)", o.hash, o.name, std::to_string(kFallerTries) + " tries"));
+        return;
+    }
+    ++o.faller_tries;
+    out.lives.push_back({o.address, 0, 0, {}});
+    if (o.life_written_us != 0) {
+        out.notes.push_back(Line("world: %016llx %s still standing: life 0 again%s", o.hash, o.name, ""));
+    } else {
+        const char* how = b.local                              ? "here before (it came back)"
+                          : b.got_us <= o.first_us + kStaleUs ? "before we saw it"
+                                                                : "by another player";
+        out.notes.push_back(Line("world: %016llx %s broken %s: life 0 (a gold twin: the game breaks it, its item "
+                                 "shows; never deleted)", o.hash, o.name, how));
+        if (b.player != 0 && o.name.starts_with("Obj_Pot_")) {
+            out.notes.push_back(CoopSeen::Pot(o.name, "broken", b.player));  // proof line (#84)
+        }
+    }
+    o.life_written_us = now_us;
 }
 
 // Row 392 (review): moves come at most every kMoveEveryUs and are shown up to ShowDelay::kMaxUs late; the kept
@@ -1842,7 +1892,8 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
         if (twins > 0) {
             twins_said_ = true;
             out.notes.push_back("world: " + std::to_string(twins) +
-                                " gold twins here: each game's own (their checks go by the seed's flag)");
+                                " gold twins here: carry and break shared, a break made by life 0 only (their "
+                                "checks go by the seed's flag)");
         }
     }
     std::set<std::uint64_t> now_seen;
@@ -1857,7 +1908,8 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
         }
         const bool key = IsLyingKey(s.name) || token;
         const bool shifter = IsShifter(s.name);
-        const bool breakable = IsBreakable(s.name) || faller || key;
+        const bool twin = IsGoldTwin(s.name);
+        const bool breakable = IsBreakable(s.name) || faller || key || twin;
         if (!breakable && !shifter && !IsMovable(s.name)) {
             continue;
         }
@@ -1901,6 +1953,7 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
             o.grass = IsGrassActor(s.name);
             o.sign = IsSign(s.name);
             o.faller = faller;
+            o.twin = twin;
             o.key = key;
             if (token) {
                 o.count = kTokenCount;
@@ -1943,7 +1996,7 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
             // taken a second time. Its break is what removes it, so it is never
             // called back. Pots and grass keep coming back as before.
             if (const auto b = broken_.find(s.hash);
-                !o.kept && !o.key && b != broken_.end() &&
+                !o.kept && !o.key && !o.twin && b != broken_.end() &&
                 b->second.seen_go && now_us - b->second.gone_us >= kRespawnUs &&
                 (!life || *life > 0)) {
                 // We saw it go and here it is again: the game put it back.
