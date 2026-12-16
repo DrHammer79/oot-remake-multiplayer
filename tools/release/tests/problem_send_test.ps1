@@ -606,6 +606,24 @@ $seen2 = New-Log 'longshot_log.5.txt' '55555555555555555555555555555555' @('[hos
 $f9 = Read-ZipText (Add-ProblemSendReport $kit9 'kit: x' @($seen2) @($game) 'Testuser' 'TESTPC-01')
 Check ($f9['crash-record-1.txt'] -and $f9['problem-report.txt'] -match 'seen 1x \[hos host\] coop: seen: p3 shown') 'seen lines go with a new crash record'
 
+# tooling-problem-filter-28-0144 (row 1385): a failed OOTRR seed goes with the last 40 lines of OOTRR's own output, masked
+$ob = Join-Path $game 'mods\oot-remake-randomizer'
+New-Item -ItemType Directory -Path $ob -Force | Out-Null
+$obLines = @(1..50 | ForEach-Object { "ootrr line $_" }) + @('error: C:\Users\Testuser\ootrr\settings.json is damaged', 'fetching from 203.0.113.9:443 failed', '')
+[System.IO.File]::WriteAllText((Join-Path $ob 'last-build.txt'), ($obLines -join "`r`n"), (New-Object System.Text.UnicodeEncoding $false, $true))   # (UTF-16 with a BOM, as PowerShell's *> writes it)
+$seedLog = New-Log 'longshot_log.28.txt' '28282828282828282828282828282828' @("[hos host] coop: mods: randomizer: OOTRR could not make the seed (exit 1): OOTRR's output is in $ob\last-build.txt")
+$seedZip = Add-ProblemSendReport $kit 'kit: x' @($seedLog) @($game) 'Testuser' 'TESTPC-01'
+$sp = if ($seedZip) { "$((Read-ZipText $seedZip)['problem-report.txt'])" } else { '' }
+Check ($sp -match "OOTRR's output \(last-build\.txt\): its last 40 of 52 line\(s\):") 'filter-28: a failed seed goes with the last 40 lines of OOTRR''s output'
+Check ($sp -match 'ootrr line 50' -and $sp -match 'ootrr line 13\r?\n' -and $sp -notmatch 'ootrr line 12\r?\n') 'filter-28: only its last lines'
+Check ($sp -match 'C:\\Users\\<user>\\ootrr' -and $sp -notmatch 'Testuser' -and $sp -notmatch '203\.0\.113' -and $sp -match 'fetching from <public-1>:443') 'filter-28: masked as the rest'Check ($seedZip -and (Test-ProblemSendZip $seedZip 'Testuser' 'TESTPC-01') -eq '') 'filter-28: the zip passes the gate'
+$seedLog2 = New-Log 'longshot_log.29.txt' '29292929292929292929292929292929' @("[hos host] coop: mods: randomizer: OOTRR could not make the seed (exit 2): see last-build.txt in the game's mods folder, oot-remake-randomizer (the chat has its full path)")
+$seedZip2 = Add-ProblemSendReport $kit 'kit: x' @($seedLog2) @($game) 'Testuser' 'TESTPC-01'
+Check ($seedZip2 -and "$((Read-ZipText $seedZip2)['problem-report.txt'])" -match "OOTRR's output \(last-build\.txt\)") 'filter-28: the short line (no path) finds it in the game''s mods folder'
+$plainLog = New-Log 'longshot_log.30.txt' '30303030303030303030303030303030' @('[hos host] coop: mods: randomizer: the game reads it, failed: 30')
+$plainZip = Add-ProblemSendReport $kit 'kit: x' @($plainLog) @($game) 'Testuser' 'TESTPC-01'
+Check ($plainZip -and "$((Read-ZipText $plainZip)['problem-report.txt'])" -notmatch 'OOTRR''s output') 'filter-28: no seed line, no OOTRR output'
+
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }

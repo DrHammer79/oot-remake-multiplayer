@@ -291,8 +291,8 @@ class Masking(unittest.TestCase):
         for tail, routine in [
                 ("reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 0", True),
                 ("reliable 0, unreliable 3; players dropped to rejoin 0", True),
-                ("reliable 1, unreliable 0 (FLAGS 1); players dropped to rejoin 0", False),
-                ("reliable 10, unreliable 1 (FLAGS 10, OBJECT_SAMPLE 1); players dropped to rejoin 0", False),
+                ("reliable 1, unreliable 0 (FLAGS 1); players dropped to rejoin 0", True),   # (filter-28: no one dropped: sends to a player already going, counted only; context)
+                ("reliable 10, unreliable 1 (FLAGS 10, OBJECT_SAMPLE 1); players dropped to rejoin 0", True),
                 ("reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 1", False),]:
             self.assertEqual(pr.is_problem(head + tail), not routine, tail)
 
@@ -699,6 +699,32 @@ class Kit(unittest.TestCase):
         self.assertEqual(pr.check_zip(z, USER, PC), "")
         self.assertIsNone(self.add([log]))
 
+    def test_failed_seed_sent_with_ootrr_output(self):
+        # tooling-problem-filter-28-0144 (row 1385): a failed OOTRR seed goes with the last 40 lines of OOTRR's own
+        # output (last-build.txt), masked as the rest, in problem-report.txt.
+        pr.set_choice(self.kit, True)
+        ob = self.game / "mods" / "oot-remake-randomizer"
+        ob.mkdir(parents=True)
+        (ob / "last-build.txt").write_text("\n".join([f"ootrr line {i}" for i in range(1, 51)] + [
+            "error: /home/testuser/ootrr/settings.json is damaged", "fetching from 203.0.113.9:443 failed", ""]), encoding="utf-8")
+        log = self.log("longshot_log.28.txt", "28" * 16, [
+            f"[hos host] coop: mods: randomizer: OOTRR could not make the seed (exit 1): OOTRR's output is in {ob / 'last-build.txt'}"])
+        z = self.add([log])
+        text = zip_text(z)["problem-report.txt"]
+        self.assertIn("OOTRR's output (last-build.txt): its last 40 of 52 line(s):", text)
+        self.assertIn("ootrr line 50", text)
+        self.assertIn("ootrr line 13\r\n", text)
+        self.assertNotIn("ootrr line 12\r\n", text)
+        self.assertIn("/home/<user>/ootrr", text)
+        self.assertNotIn("203.0.113", text)
+        self.assertIn("fetching from <public-1>:443", text)
+        self.assertEqual(pr.check_zip(z, USER, PC), "")
+        short = self.log("longshot_log.29.txt", "29" * 16, [
+            "[hos host] coop: mods: randomizer: OOTRR could not make the seed (exit 2): see last-build.txt in the game's mods folder, oot-remake-randomizer (the chat has its full path)"])
+        self.assertIn("OOTRR's output (last-build.txt)", zip_text(self.add([short]))["problem-report.txt"])
+        plain = self.log("longshot_log.30.txt", "30" * 16, ["[hos host] coop: mods: randomizer: the game reads it, failed: 30"])
+        self.assertNotIn("OOTRR's output", zip_text(self.add([plain]))["problem-report.txt"])
+
     def test_stuck_lines_boot_title(self):
         # tooling-stuck-load-record-0143 (row 952): a first load from the boot title. The boot's load ran on with no
         # new 'began' line, so its probes are not that load's: the load starts where the title's menu went away.
@@ -936,7 +962,6 @@ class Kit(unittest.TestCase):
             "[hos ModuleSystemWorker2] coop: scene flow: the map change event Dm_SY_BancChangeGo is refused: the way back to the title has pressed Title Screen (said 8 times at most)",
             "[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (a part of a gift scene (its setting gives the gift): joined alone it spends the gift here without it)",
             "[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (the game has no event setting of that name)",
-            "[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (it changes the player's own things)",
             "[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (it turns a room of each game's own (the held flags bring it))",
         ]
         for line in lines:
@@ -1021,6 +1046,32 @@ class Kit(unittest.TestCase):
         text = pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None)[2]
         for part in ("the host banned you", "its AI chooses again", "autosave cooldown for longer", "reason 3", "could not send our save"):
             self.assertIn(part, text)
+
+    def test_filter28_designed_notes(self):
+        for line in [
+            "[hos host] coop: horse hit: horse copy hit (P2's Epona, counted 4): not sent: not ours (an enemy's or another player's) (3 so far)",
+            "[hos Presentation Thread] coop: native player: P2's copy's own PreDie (the game's death reaction, it would ask Delayed_GameOver) not taken: its player's game judges its death (600 times)",
+            "[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (it changes the player's own things)",
+            "[hos Presentation Thread] coop: bosses: Boss_Goma: its move started over as ours was not taken by the game (3: its slot had taken a request this frame)",
+        ]:
+            self.assertEqual(pr.line_kind(line), "", line)
+        lines = [
+            "[hos ModuleSystemWorker2] warning: coop: title: save list: not read again after 10 s (state 1, the game reading; a save yes, a Master Quest save no, latest slot -1): still watched",
+            "[hos host] coop: host: messages the server could not send: reliable 2, unreliable 1 (PLAYER_LEFT 1, PLAYER_POSE 1, DIFFICULTY 1); players dropped to rejoin 0",
+        ]
+        for line in lines:
+            self.assertEqual(pr.line_kind(line), "context", line)
+        for line in [
+            "[hos host] coop: horse hit: horse copy hit (P2's Epona, counted 4): not sent: the server is gone (3 so far)",
+            "[hos ModuleSystemWorker2] warning: coop: title: save list: the game's re-read never ran after 10 s (state 1; a save yes): the new list shows when the title opens again",
+            "[hos Presentation Thread] coop: bosses: Boss_Goma: its move started over as ours was not taken by the game (2)",
+            "[hos Presentation Thread] coop: bosses: Boss_Goma: its own move made late was not taken by the game (3: its slot had taken a request this frame)",
+            "[hos host] coop: host: messages the server could not send: reliable 1, unreliable 0 (PLAYER_LEFT 1); players dropped to rejoin 1",
+        ]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        state = pr.read_report_state(self.kit.report_state)
+        path = self.log("longshot_log.w.txt", "7" * 32, lines)
+        self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None))
 
     def test_session_module_version_0142(self):
         a = self.log("longshot_log.a.txt", "a" * 32, ["[hos host] coop: build v0.14.0, protocol 21", "[hos host] coop: flags: could not apply a flag of mod A"])
