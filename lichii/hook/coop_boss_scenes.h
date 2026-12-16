@@ -191,6 +191,12 @@ public:
     // share (two frames) and its Life step goes past its own stops (patch 0007 LIFE_STOPS), so it reads dead in a
     // few frames; only a game without that hook (a stop holds it) or a copy off the walk gets here.
     static constexpr std::uint64_t kCopyWaitUs = 1'500'000;
+    // fix-ganondorf-end-black-0144: Ganondorf's and Ganon's death setting is the flow that makes the next stage (the
+    // tower's collapse, the end); their death flow alone (a timeline) ends in a black screen with no stage. Their
+    // wait for our copy is longer, and at its end the setting is asked anyway (never the flow alone).
+    static constexpr std::uint64_t kStageDeathWaitUs = 6'000'000;
+    // A refused ask of a stage death is asked again for this long (another event of ours may hold the manager).
+    static constexpr std::uint64_t kStageAskForUs = 10'000'000;
     static constexpr float kNearStart = 6.0f;  // during the intro a joiner this near its spot is not moved
 
     // Network thread: BOSS_SCENE, BOSS_HEART, PLAYER_LEFT. Taken on the next Tick.
@@ -254,6 +260,8 @@ private:
         std::uint64_t wait_copy_since = 0;  // the setting waits for our copy to read dead (0: not)
         bool death_played = false;          // our game took its death (flow or setting): never a second one here
         bool refused_said = false;          // a late ask of it was logged (once per fight)
+        std::uint64_t stage_refused_since = 0;  // fix-ganondorf-end-black-0144: our ask of a stage death first refused
+        std::uint32_t stage_asks = 0;           // ... and asked again since
         bool unmade_said = false;           // row 361: the no-move line was logged (once per fight)
         bool intro_ran = false, outro_ran = false;  // bsc-scenes-ledger: our game ran its intro / death event
         // bsc-scenes-fix-close-0144: the fight was unknown here (phase none) when its death or heart came: our game
