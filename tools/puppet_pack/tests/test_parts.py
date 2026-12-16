@@ -87,6 +87,10 @@ class CodeKeyTest(unittest.TestCase):
         self.assertEqual(self._changed("build.py", "_setup_pieces"), {"puppets", "native", "actors-small"})
         # The HUD's code reaches no actor part.
         self.assertEqual(self._changed("hud.py", "compose_hearts"), {"hud"})
+        # Phase 3: the menus and screens are the ui part's alone.
+        self.assertEqual(self._changed("coop_talk.py", "build"), {"ui"})
+        self.assertEqual(self._changed("build.py", "write_form_icons"), {"ui"})
+        self.assertEqual(self._changed("form_icons.py", "make_icons"), {"ui"})
 
     def test_hud_edit_changes_hud_only(self):
         before = self.keys()
@@ -117,6 +121,18 @@ class CodeKeyTest(unittest.TestCase):
         after = self.keys()
         self.assertNotEqual(after["hud"], before["hud"])     # both read through zs
         self.assertNotEqual(after["maps"], before["maps"])
+
+    def test_import_of_an_outside_module_by_its_name_is_not_by_a_string(self):
+        # __import__("numpy") reaches no package code: the part keeps its own key (form_icons does this).
+        _insert_in(self.path("build.py"), "write_maps", '_np = __import__("json")')
+        before = self.keys()
+        _insert_in(self.path("build.py"), "write_tunics", "_edited = 1")
+        self.assertEqual(self.keys()["maps"], before["maps"])
+        # A package module's name by a string is: every file it reached counts.
+        _insert_in(self.path("build.py"), "write_maps", '_m = __import__("hud")')
+        before = self.keys()
+        _insert_in(self.path("build.py"), "write_blade_items", "_edited = 1")
+        self.assertNotEqual(self.keys()["maps"], before["maps"])
 
     def test_name_by_string_counts_every_reached_file(self):
         _insert_in(self.path("build.py"), "write_maps", "_g = globals()")
@@ -151,6 +167,33 @@ class CodeKeyTest(unittest.TestCase):
         self.assertNotEqual(k, parts.part_key("hud", "g2", {"lang": "USen"}))
         self.assertNotEqual(k, parts.part_key("hud", "g1", {"lang": "EUfr"}))
         self.assertNotEqual(k, parts.part_key("hud", "g1", {"lang": "USen"}, reads=("x",)))
+
+
+class UiDataKeyTest(unittest.TestCase):
+    """The ui part's data files (strings, charsel and coopmenu data) are in its key: parts.code_key hashes Python only."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        for sub in build.UI_DATA:
+            os.makedirs(os.path.join(self.dir, *sub))
+        with open(os.path.join(self.dir, "strings", "en.txt"), "w", encoding="utf-8") as f:
+            f.write("[a]\nx = 1\n")
+
+    def test_same_files_same_key_and_an_edit_changes_it(self):
+        a = build.ui_data_key(self.dir)
+        self.assertEqual(build.ui_data_key(self.dir), a)
+        with open(os.path.join(self.dir, "strings", "en.txt"), "a", encoding="utf-8") as f:
+            f.write("y = 2\n")
+        b = build.ui_data_key(self.dir)
+        self.assertNotEqual(b, a)
+        with open(os.path.join(self.dir, "coopmenu", "data", "new.bin"), "wb") as f:
+            f.write(b"\0")
+        self.assertNotEqual(build.ui_data_key(self.dir), b)
+
+    def test_the_real_folders_are_there(self):
+        for sub in build.UI_DATA:
+            self.assertTrue(os.listdir(os.path.join(os.path.dirname(build.__file__), *sub)), sub)
 
 
 class GameKeyTest(unittest.TestCase):
@@ -343,7 +386,7 @@ class PartsBuildTest(unittest.TestCase):
         self.assertNotIn("part hud: reused", said3)
 
 
-ACTOR_PARTS = ("tunics", "look", "characters", "puppets", "native", "actors-small")
+ACTOR_PARTS = ("tunics", "look", "characters", "puppets", "native", "actors-small", "ui")
 
 
 class ActorPartsTest(unittest.TestCase):
@@ -351,7 +394,7 @@ class ActorPartsTest(unittest.TestCase):
     guard packs) and a Character Select mod beside the pack: a pack made from kept parts is the pack made from scratch."""
 
     ARGS = ("--puppet-pvp=auto", "--puppet-liftable", "auto", "--puppet-carry", "--puppet-body=auto", "--enemy-forms",
-            "--tunics", "green,red,blue", "--look-copies", "2", "--blade-copies", "1")
+            "--tunics", "green,red,blue", "--look-copies", "2", "--blade-copies", "1", "--title-rows", "--pause-tab")
 
     def setUp(self):
         import test_puppet_pack as tpp
@@ -442,7 +485,7 @@ class ActorPartsTest(unittest.TestCase):
         self.make()
         cases = [
             (("--look-copies", "1"), {"look", "puppets"}),     # (puppets reads the look part's key)
-            (("--no-seed-trail",), {"actors-small"}),
+            (("--no-seed-trail",), {"actors-small", "ui"}),   # (ui reads the actors-small key: the forms)
             (("--no-cloth",), {"puppets", "native"}),
         ]
         for more, want in cases:
