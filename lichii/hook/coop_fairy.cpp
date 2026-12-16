@@ -802,10 +802,17 @@ struct Glue {
                                                                       : "hide";
             const bool drawn = flags_ok && (flags & kVisibleBits) == kVisibleBits;
             const bool far = at_ok && body && Distance(at, *body) > kProofFarM;
-            LOG_INFO(Core, "fairy coop: P{} fairy at {}, body at {}, drawn {} (visible bits {:#x} of {:#x}, show {}{}){}",
+            // fix-navi-puppet-frozen-0144: her actor's state when the game does not run her (not drawn by the director
+            // then, Director's live step; before, she hung where she was with 'show' here).
+            std::uint32_t state = 0;
+            const bool state_ok = ReadValue(guest, slot.actor + CoopPuppet::addr::kActorState, state);
+            const std::string run = !state_ok                                 ? std::string(", state not read")
+                                    : state != CoopPuppet::addr::kStatePresent ? fmt::format(", not run by the game: state {}", state)
+                                                                               : std::string();
+            LOG_INFO(Core, "fairy coop: P{} fairy at {}, body at {}, drawn {} (visible bits {:#x} of {:#x}, show {}{}{}){}",
                      player, at_ok ? xyz(at) : std::string("(unread)"), body ? xyz(*body) : std::string("(none shown)"),
                      flags_ok ? (drawn ? "yes" : "no") : "unread", flags & kVisibleBits, kVisibleBits, show,
-                     slot.number != player ? fmt::format(", slot {}", slot.number) : std::string(),
+                     slot.number != player ? fmt::format(", slot {}", slot.number) : std::string(), run,
                      far ? fmt::format(": {:.1f} m from the body", Distance(at, *body)) : std::string());
         }
     }
