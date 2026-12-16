@@ -6307,7 +6307,10 @@ void Session::log(const std::string& line) const {
 // ports count: a relay-room guest, a direct guest and the host's own game are never Steam guests, so never offered,
 // and no message, log line or stat here holds an address or a member id.
 void Session::set_steam_member(std::uint16_t port, std::uint64_t member) {
-  if (port == 0) return;
+  if (port == 0) {   // the host's Steam helper is gone: none of its ports is a Steam guest's any more
+    steam_members_.clear();
+    return;
+  }
   if (member == 0) {
     steam_members_.erase(port);
   } else {

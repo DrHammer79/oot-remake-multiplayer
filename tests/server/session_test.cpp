@@ -13453,6 +13453,27 @@ TEST_CASE("steam guest links: up from both stops relaying the pair's three strea
   CHECK(messages_to<PeerEnd>(r.h, 2).size() == 1);
 }
 
+TEST_CASE("steam guest links (review-0144-by): the host's Steam helper gone forgets every port, links end") {
+  SteamRoom r(false);
+  r.up(2, 3);
+  r.up(3, 2);
+  r.h.clear();
+  r.h.session.set_steam_member(0, 0);   // (coop_host_menu: the helper ended while the server goes on)
+  r.h.run(250'000);
+  CHECK(messages_to<PeerEnd>(r.h, 2).size() == 1);
+  CHECK(messages_to<PeerEnd>(r.h, 3).size() == 1);
+  // A later 127.0.0.1 guest on a port the old helper had (a relay room's) is never taken for a Steam guest.
+  const std::uint32_t loopback = enet_address(127, 0, 0, 1);
+  r.h.session.disconnected(3, r.h.now);
+  r.h.collect();
+  r.h.join(5, "Rel", loopback, 52002);
+  r.h.receive(5, sample_at("Field", 0.0f), kChannelPlayerSamples);
+  r.h.run(250'000);
+  CHECK(messages_to<PeerOffer>(r.h, 2).empty());
+  CHECK(messages_to<PeerOffer>(r.h, 5).empty());
+  CHECK(r.h.session.stats().peer_offers == 1);
+}
+
 // ---- fix-spawn-grief-0144: a player's made OBJECT_SPAWN is checked (coop/protocol/spawn_guard.hpp) ----
 
 namespace {
