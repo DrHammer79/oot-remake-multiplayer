@@ -573,7 +573,9 @@ TEST_CASE("check_received checks direction, channel and player field") {
   CHECK(check_received(Chat{2, "hi"}, Sender::server, kChannelSession) == Error::none);
   // A client may not claim to be someone; the server always says who.
   CHECK(check_received(Chat{2, "hi"}, Sender::client, kChannelSession) == Error::wrong_sender);
-  CHECK(check_received(Chat{0, "hi"}, Sender::server, kChannelSession) == Error::wrong_sender);
+  // (a CHAT with 0 from the server is its own line: fix-public-automod-0144; any other type with 0 is not)
+  CHECK(check_received(Chat{0, "hi"}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Whisper{0, 2, "hi"}, Sender::server, kChannelSession) == Error::wrong_sender);
   CHECK(check_received(PlayerStatus{3, 0}, Sender::client, kChannelSession) ==
         Error::wrong_sender);
   CHECK(check_received(test::full_sample(), Sender::client, kChannelPlayerSamples) ==

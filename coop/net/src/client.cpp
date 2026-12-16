@@ -837,8 +837,9 @@ bool Client::apply_room(const proto::Message& message, std::uint8_t channel,
       if (names_asked_.empty()) config_.hello.nickname = name->nickname;  // the next join asks for this one
     }
   } else if (const auto* chat = std::get_if<proto::Chat>(&message)) {
+    // (player 0: the server's own line, a vote or a kick: fix-public-automod-0144)
     const Player* known = find_player(chat->player_number);
-    if (known == nullptr || known->self) return false;
+    if (chat->player_number != proto::kPlayerSelf && (known == nullptr || known->self)) return false;
     event.kind = EventKind::chat;
     event.player = chat->player_number;
     event.text = chat->text;

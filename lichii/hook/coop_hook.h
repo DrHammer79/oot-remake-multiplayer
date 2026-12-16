@@ -160,6 +160,9 @@ void LocalNotice(std::string line);
 bool SendWhisper(std::uint8_t number, const std::string& text);
 // Who may get a private line now, by number: every other player of the room but this game's seats. Any thread.
 std::vector<std::uint8_t> WhisperTargets();
+// fix-public-automod-0144: this game is in a public game (its join password is a public room's): the Lobby tab's
+// "Vote to kick" row. Any thread.
+bool InPublicGame();
 // The last player whose private line reached us (/r), 0 when none this session.
 std::uint8_t LastWhisperer();
 // The last chat lines and room notices (coop_chat.h), oldest first; text and

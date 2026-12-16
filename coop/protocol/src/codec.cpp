@@ -5779,7 +5779,11 @@ Error check_received(const Message& message, Sender from, std::uint8_t channel) 
   if (!may_send(from, type)) return Error::wrong_sender;
   if (!allowed_on_channel(type, channel)) return Error::wrong_channel;
   if (const std::uint8_t* player = player_field(message)) {
-    const bool ok = from == Sender::client ? *player == kPlayerSelf : valid_player(*player);
+    // (fix-public-automod-0144: a CHAT from the server with player 0 is the server's own line: a vote, a kick; a game
+    // before 0.14.4 drops it here)
+    const bool ok = from == Sender::client ? *player == kPlayerSelf
+                                           : valid_player(*player) ||
+                                                 (*player == kPlayerSelf && std::holds_alternative<Chat>(message));
     if (!ok) return Error::wrong_sender;
   }
   return Error::none;

@@ -1076,6 +1076,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   if (std::holds_alternative<BossAlive>(message)) {
     if (id != host_) {
       ++stats_.boss_alive_refused;
+      note_refused(c, "host-only messages", now_us);
       return;
     }
     set_sender(message, c.number);
@@ -1093,6 +1094,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     const bool from_host = host_ && *host_ == id;
     if (digest != from_host) {
       ++stats_.flag_digests_refused;
+      if (digest) note_refused(c, "host-only messages", now_us);   // (an ask from the host: a host change in flight)
       return;
     }
     std::uint64_t& last = digest ? c.flag_digest_us : c.flag_digest_ask_us;
@@ -1246,6 +1248,15 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   if (std::holds_alternative<Whisper>(message)) {
     on_whisper(id, c, message);
     return;
+  }
+  // fix-public-automod-0144: "/votekick N" is the server's, never relayed (a server before 0.14.4 relays it as a line).
+  if (const auto* chat = std::get_if<Chat>(&message)) {
+    std::string head = chat->text.substr(0, 10);
+    std::transform(head.begin(), head.end(), head.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (head == "/votekick" || head == "/votekick ") {
+      on_vote_kick(id, c, chat->text, now_us);
+      return;
+    }
   }
   if (auto* voice = std::get_if<VoiceFrame>(&message)) {
     if ((lobby_mutes_of(c) & lobby_mute::voice) != 0) {
@@ -1551,10 +1562,29 @@ void Session::tell_difficulty_change(ConnectionId except) {
 void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uint64_t now_us) {
   if (std::holds_alternative<ModSettings>(message) && (!host_ || *host_ != id)) {
     ++stats_.mod_settings_refused;
+    note_refused(c, "host-only messages", now_us);
     return;
   }
   set_sender(message, c.number);
   if (const auto* list = std::get_if<ModList>(&message)) {
+    // fix-public-automod-0144: a public or dedicated game takes no mod change mid-game (a game that brings in a
+    // griefing mod after it joined): another set of mods, another version, or a known hash that changes is kicked by
+    // the server; hashes found later (zero before) are no change. Not relayed.
+    if (c.mods && self_moderated() && config_.auto_kick_refusals != 0) {
+      const auto changed = [](const ModList& was, const ModList& now) {
+        if (was.mods.size() != now.mods.size()) return true;
+        for (const ModEntry& e : now.mods) {
+          const auto it = std::find_if(was.mods.begin(), was.mods.end(), [&](const ModEntry& w) { return w.id == e.id; });
+          if (it == was.mods.end() || it->version != e.version) return true;
+          if (it->hash != ModHash{} && e.hash != ModHash{} && it->hash != e.hash) return true;
+        }
+        return false;
+      };
+      if (changed(*c.mods, *list)) {
+        if (c.auto_kick_why.empty()) c.auto_kick_why = "changed its mods mid-game";
+        return;
+      }
+    }
     c.mods = *list;
     log("player " + std::to_string(c.number) + " runs " + std::to_string(list->mods.size()) + " shared mods");
   } else {
@@ -5019,8 +5049,11 @@ std::optional<LobbyResultCode> Session::apply_lobby(const LobbyAction& a, std::o
       send(*target, kChannelSession, Refused{ban ? RefuseReason::banned : RefuseReason::kicked});
       actions_.push_back(DisconnectAction{*target});
     }
+    const std::string name = t.nickname;
     remove_player(*target, LeaveReason::kicked, now_us,
                   std::string(ban ? "banned by " : "kicked by ") + by);
+    // fix-public-automod-0144: every game sees who took whom out, and why (a game before 0.14.4: only "left").
+    say_to_all(name + (ban ? " was banned by " : " was kicked by ") + by);
     ++stats_.lobby_done;
     return answer(LobbyResultCode::done);
   }
@@ -5048,6 +5081,162 @@ std::optional<LobbyResultCode> Session::apply_lobby(const LobbyAction& a, std::o
   ++stats_.lobby_done;
   log(who + (on ? " muted" : " unmuted") + (bit == lobby_mute::voice ? " (voice)" : " (chat)") + " by " + by);
   return answer(LobbyResultCode::done);
+}
+
+// fix-public-automod-0144: the server moderates a public or dedicated game by itself (nobody may be there to kick).
+ConnectionId Session::game_of(ConnectionId id) const {
+  const auto it = connections_.find(id);
+  return it != connections_.end() && it->second.parent ? *it->second.parent : id;
+}
+
+void Session::say_to(ConnectionId id, const std::string& text) {
+  std::string line = text;
+  if (line.size() > 190) {  // (kMaxChatChars characters: cut at a whole UTF-8 character)
+    std::size_t n = 190;
+    while (n > 0 && (static_cast<unsigned char>(line[n]) & 0xC0) == 0x80) --n;
+    line.resize(n);
+  }
+  send(id, kChannelSession, Chat{kPlayerSelf, std::move(line)});
+}
+
+void Session::say_to_all(const std::string& text) {
+  log("said to all: " + text);
+  for (const auto& [id, c] : connections_) {
+    if (c.state == State::joined && !c.parent) say_to(id, text);
+  }
+}
+
+void Session::note_refused(Connection& c, const char* what, std::uint64_t now_us) {
+  if (!self_moderated() || config_.auto_kick_refusals == 0 || c.state != State::joined) return;
+  if (c.refusals == 0 || now_us - c.refusals_since >= config_.auto_kick_window_us) {
+    c.refusals = 0;
+    c.refusals_since = now_us;
+  }
+  if (++c.refusals >= config_.auto_kick_refusals && c.auto_kick_why.empty()) {
+    c.auto_kick_why = std::string("too many refused ") + what;
+  }
+}
+
+void Session::run_auto_kicks(std::uint64_t now_us) {
+  std::vector<std::pair<ConnectionId, std::string>> due;
+  for (auto& [id, c] : connections_) {
+    if (c.auto_kick_why.empty()) continue;
+    if (c.state == State::joined) due.emplace_back(game_of(id), c.auto_kick_why);
+    c.auto_kick_why.clear();
+  }
+  for (const auto& [game, why] : due) {
+    const auto it = connections_.find(game);
+    if (it == connections_.end() || it->second.state != State::joined) continue;  // (out already: two seats' kicks)
+    if (!config_.dedicated && host_ && same_game(game, *host_)) {
+      log("the server would kick the host's own game (" + why + "): it is the host's, so it stays");
+      continue;
+    }
+    ++stats_.auto_kicks;
+    const std::string by = "the server (" + why + ")";
+    apply_lobby(LobbyAction{LobbyActionKind::kick, it->second.number}, std::nullopt, now_us, by.c_str());
+  }
+}
+
+void Session::run_votes(std::uint64_t now_us) {
+  for (auto it = votes_.begin(); it != votes_.end();) {
+    const auto target = connections_.find(it->first);
+    if (target == connections_.end() || target->second.state != State::joined ||
+        target->second.number != it->second.number) {
+      it = votes_.erase(it);  // (the player left: nothing to say)
+      continue;
+    }
+    if (now_us >= it->second.until) {
+      say_to_all("the vote to kick " + target->second.nickname + " ran out");
+      it = votes_.erase(it);
+      continue;
+    }
+    ++it;
+  }
+}
+
+void Session::on_vote_kick(ConnectionId id, Connection& c, const std::string& text, std::uint64_t now_us) {
+  const ConnectionId voter = game_of(id);
+  const auto refuse_vote = [&](const std::string& why) {
+    ++stats_.votes_refused;
+    say_to(voter, why);
+  };
+  if (!self_moderated()) {
+    refuse_vote("/votekick is for public games: here the host kicks (ask them)");
+    return;
+  }
+  // The player: its number, or its name (as the list shows it).
+  std::string want = text.size() > 9 ? text.substr(9) : std::string();
+  while (!want.empty() && (want.front() == ' ' || want.front() == '\t')) want.erase(want.begin());
+  while (!want.empty() && (want.back() == ' ' || want.back() == '\t' || want.back() == '\r')) want.pop_back();
+  std::optional<ConnectionId> target;
+  if (!want.empty() && want.size() <= 3 && want.find_first_not_of("0123456789") == std::string::npos) {
+    const int n = std::stoi(want);
+    if (n >= 1 && n <= 255) target = connection_of(static_cast<std::uint8_t>(n));
+  } else if (!want.empty()) {
+    for (const auto& [other, oc] : connections_) {
+      if (oc.state == State::joined && name_key(oc.nickname) == name_key(want)) target = other;
+    }
+  }
+  if (!target) {
+    refuse_vote(want.empty() ? "type /votekick and the player's name or number"
+                             : "/votekick: nobody here is called " + want);
+    return;
+  }
+  const ConnectionId game = game_of(*target);
+  if (game == voter) {
+    refuse_vote("/votekick: that is your own game");
+    return;
+  }
+  if (!config_.dedicated && host_ && same_game(game, *host_)) {
+    refuse_vote("/votekick: the host's game cannot be voted out");
+    return;
+  }
+  const Connection& t = connections_.at(game);
+  // Who may vote: every other game in (a game's split-screen seats are one vote), never the target's.
+  std::set<ConnectionId> games;
+  for (const auto& [other, oc] : connections_) {
+    if (oc.state == State::joined && !oc.parent && other != game) games.insert(other);
+  }
+  if (games.size() < 2) {
+    refuse_vote("/votekick: a vote needs at least 2 other players in the game");
+    return;
+  }
+  const std::size_t needed = std::max<std::size_t>(2, games.size() / 2 + 1);
+  auto vote = votes_.find(game);
+  if (vote == votes_.end()) {
+    Connection& v = connections_.at(voter);
+    if (v.vote_started_us != 0 && now_us - v.vote_started_us < kVoteStartEveryUs) {
+      refuse_vote("/votekick: you started a vote a short while ago: wait " +
+                  std::to_string((kVoteStartEveryUs - (now_us - v.vote_started_us)) / 1'000'000 + 1) + " s");
+      return;
+    }
+    v.vote_started_us = now_us;
+    ++stats_.votes_started;
+    vote = votes_.emplace(game, KickVote{t.number, {}, now_us + kVoteWindowUs}).first;
+  } else if (vote->second.voters.contains(voter)) {
+    refuse_vote("/votekick: your vote is in already");
+    return;
+  }
+  vote->second.voters.insert(voter);
+  std::size_t votes = 0;
+  for (const ConnectionId g : vote->second.voters) votes += games.contains(g) ? 1 : 0;
+  const std::string count = std::to_string(votes) + " of " + std::to_string(needed);
+  const std::string name = t.nickname;
+  const std::uint8_t number = t.number;
+  if (votes >= needed) {
+    votes_.erase(vote);
+    ++stats_.votes_passed;
+    say_to_all(name + " was voted out (" + count + " votes)");
+    apply_lobby(LobbyAction{LobbyActionKind::kick, number}, std::nullopt, now_us, "a vote");
+    return;
+  }
+  if (votes == 1) {
+    say_to_all(connections_.at(voter).nickname + " started a vote to kick " + name + ": " + count +
+               " votes. To agree, type /votekick " + std::to_string(number) + " within 60 s");
+  } else {
+    say_to_all("vote to kick " + name + ": " + count + " votes");
+  }
+  (void)c;
 }
 
 std::string Session::admin(std::string_view line, std::uint64_t now_us) {
@@ -5379,6 +5568,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     }
     banned_addresses_.clear();
     banned_sources_.clear();
+    votes_.clear();
     allowed_ids_.clear();
     remembered_ids_.clear();
     flags_.clear();
@@ -5483,6 +5673,9 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
     ++it;
     forget_dropped_scene(scene);
   }
+  // fix-public-automod-0144: the server's own kicks, and the votes that ran out.
+  run_auto_kicks(now_us);
+  run_votes(now_us);
   // A public game's kick holds that ran out.
   std::erase_if(kick_holds_, [&](const auto& h) { return now_us >= h.second; });
   // Wrong-password counts whose window and block are both over.

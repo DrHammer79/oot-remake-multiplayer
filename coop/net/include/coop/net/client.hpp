@@ -399,6 +399,7 @@ class Client {
   // The join password from the next connection on (the host changed it while
   // this game is in: a reconnect proves the new one). Same thread as service().
   void set_join_password(std::string password) { config_.join_password = std::move(password); }
+  const std::string& join_password() const { return config_.join_password; }
   // A new nickname: every HELLO from now on carries it, and a running session is told (PLAYER_NAME). players()
   // changes when the server's answer is in. False, with nothing changed, for a name no message can carry. A
   // server that does not know PLAYER_NAME says nothing: the others see the new name from the next join.

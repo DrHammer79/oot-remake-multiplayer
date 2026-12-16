@@ -54,6 +54,8 @@ struct Lobby {
     // ANSWER CODE line when there is one.
     std::string waiting_next;
     bool hosting = false;               // we are the session's host
+    // fix-public-automod-0144: a public game (CoopHook::InPublicGame): a player's page has "Vote to kick".
+    bool public_game = false;
     int max_players = 0;                // 0: not known
     std::vector<Player> players;        // by number
     // Row 415: the session is in race mode (CoopRaceMode::InForce): each player plays their own world (a ghost mode).
@@ -140,7 +142,7 @@ public:
 private:
     enum class Act : std::uint8_t {
         kNone, kOpenPlayers, kOpenChat, kOpenLetIn, kPlayer, kPlayersPage, kTeleport, kOwnVoice, kOwnChat, kHostVoice,
-        kHostChat, kKick, kBan, kNo, kYes, kSay, kQuick, kAllow, kDeny, kToMultiplayer, kTo
+        kHostChat, kKick, kBan, kNo, kYes, kSay, kQuick, kAllow, kDeny, kToMultiplayer, kTo, kVoteKick
     };
     struct Line;
     std::vector<Line> Lines() const;
