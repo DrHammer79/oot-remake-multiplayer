@@ -779,6 +779,70 @@ bool IsBossPart(std::string_view name);
 // A boss or one of its parts named as one (what IsBoss was before row 149): the rules every boss actor shares
 // (its life, its hits, its slots and animations, its own native boss sync entry).
 bool IsBossOrPart(std::string_view name);
+
+// design-enemy-health-display P2 (hookshot/src/coop_enemy_hp.h): the boss copies' owner life by Life component, for
+// the game's thread. A boss copy here is held at life 1+ and never follows its owner (docs/boss-multiplayer.md), so
+// the enemy hearts take Sync's owner_life for it, never the held copy's life. One writer (the object walk, as
+// CoopDifficulty::Kinds is written: Publish at each whole walk, the whole table), any number of readers (Of); no lock:
+// a sequence count, a read torn by a Publish is read again. A copy that turns ours (hand-over: Sync::Ours) is not
+// published by the next walk, so the reader falls back to its own read the frame Ours says so. A table no walk
+// published for kStaleMs (the walk stopped: session gone, scene load) answers nothing (the design's fallback:
+// owner_life stale -> the last shown kept that long, then the local read).
+class OwnerLives {
+public:
+    static constexpr std::size_t kSlots = 64;
+    static constexpr std::uint64_t kStaleMs = 2000;
+    struct Entry {
+        std::uint64_t component = 0;
+        std::int32_t life = 0;
+    };
+    void Publish(std::span<const Entry> entries, std::uint64_t now_ms) noexcept {
+        const std::uint32_t s = seq_.load(std::memory_order_relaxed);
+        seq_.store(s + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        std::size_t n = 0;
+        for (const Entry& e : entries) {
+            if (n == kSlots) break;
+            if (e.component == 0) continue;
+            slots_[n].component.store(e.component, std::memory_order_relaxed);
+            slots_[n].life.store(e.life, std::memory_order_relaxed);
+            ++n;
+        }
+        for (std::size_t i = n; i < kSlots; ++i) slots_[i].component.store(0, std::memory_order_relaxed);
+        stamp_ms_.store(now_ms, std::memory_order_relaxed);
+        seq_.store(s + 2, std::memory_order_release);
+    }
+    std::optional<std::int32_t> Of(std::uint64_t component, std::uint64_t now_ms) const noexcept {
+        if (component == 0) return std::nullopt;
+        for (int tries = 0; tries < 4; ++tries) {
+            const std::uint32_t s1 = seq_.load(std::memory_order_acquire);
+            if ((s1 & 1u) != 0) continue;
+            std::optional<std::int32_t> found;
+            const std::uint64_t stamp = stamp_ms_.load(std::memory_order_relaxed);
+            for (const Slot& slot : slots_) {
+                if (slot.component.load(std::memory_order_relaxed) == component) {
+                    found = slot.life.load(std::memory_order_relaxed);
+                    break;
+                }
+            }
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (seq_.load(std::memory_order_relaxed) != s1) continue;
+            if (stamp == 0 || now_ms > stamp + kStaleMs) return std::nullopt;
+            return found;
+        }
+        return std::nullopt;
+    }
+
+private:
+    struct Slot {
+        std::atomic<std::uint64_t> component{0};
+        std::atomic<std::int32_t> life{0};
+    };
+    std::array<Slot, kSlots> slots_{};
+    std::atomic<std::uint32_t> seq_{0};
+    std::atomic<std::uint64_t> stamp_ms_{0};
+};
+OwnerLives& TheOwnerLives();
 // ai-turns: a plain enemy kind that takes turns between players like a boss (Session::next_turn, listed in its
 // presence with object_presence::takes_turns): the big one-on-one melee fighters whose attacks come one at a time
 // (Moblin, Lizalfos, Dinolfos, Stalfos, Like Like, Iron Knuckle). Exact actor names; never a boss, a part, a pack
@@ -1769,6 +1833,9 @@ public:
     // design-enemy-status-looks P0: whether the object at `address` is ours (true), another player's (false), or has
     // no owner / is not known (nullopt). Two map finds.
     std::optional<bool> Ours(std::uint64_t address) const;
+    // design-enemy-health-display P2: each boss or boss part copy we hold (IsBossOrPart, owned by another player) with
+    // its owner's last life (owner_life, from the owner's samples), by actor address. For OwnerLives (the walk).
+    std::map<std::uint64_t, std::int32_t> BossCopyLives() const;
     // Sync digest (coop_digest.h): every shared object we hold (owner known), once per id, by id: name, owner,
     // epoch, life, max, dead; for a copy also local.owner_life, its owner's last life as its samples said.
     std::vector<CoopDigest::Entry> DigestEntries() const;

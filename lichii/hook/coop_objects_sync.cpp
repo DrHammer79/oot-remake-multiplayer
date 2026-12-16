@@ -2013,6 +2013,22 @@ std::optional<bool> Sync::Ours(std::uint64_t address) const {
     return owner->second.player == self_;
 }
 
+std::map<std::uint64_t, std::int32_t> Sync::BossCopyLives() const {
+    std::map<std::uint64_t, std::int32_t> out;
+    for (const auto& [address, o] : objects_) {
+        if (!o.owner_life || !IsBossOrPart(o.name)) continue;
+        const auto owner = owners_.find(o.id);
+        if (owner == owners_.end() || owner->second.player == 0 || owner->second.player == self_) continue;
+        out.emplace(address, *o.owner_life);
+    }
+    return out;
+}
+
+OwnerLives& TheOwnerLives() {
+    static OwnerLives lives;
+    return lives;
+}
+
 std::vector<CoopDigest::Entry> Sync::DigestEntries() const {
     std::map<proto::ObjectId, CoopDigest::Entry> by_id;
     for (const auto& [address, o] : objects_) {
