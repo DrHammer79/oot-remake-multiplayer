@@ -102,7 +102,8 @@ std::uint32_t Board::Hit(std::uint64_t boss, std::uint8_t player, std::int32_t q
     std::lock_guard lock(mutex_);
     Owned& o = owned_[boss];
     proto::BossAimHit h;
-    h.seq = ++o.seq;
+    h.seq = ++next_seq_;
+    o.seq = h.seq;
     h.player = player;
     h.quarters = std::clamp<std::int32_t>(quarters, 0, proto::kMaxBossAimQuarters);
     h.at = at;
@@ -164,10 +165,15 @@ Mood Board::MoodOf(std::uint64_t boss, std::uint64_t now_us) const {
     return mood;
 }
 
-void Board::In(std::uint64_t copy, const proto::BossAim& aim, std::uint8_t self, const proto::Vec3& from) {
+void Board::In(std::uint64_t copy, const proto::BossAim& aim, std::uint8_t self, const proto::Vec3& from,
+              std::uint8_t owner) {
     std::lock_guard lock(mutex_);
     self_ = self;
     Copy& c = copies_[copy];
+    if (c.owner != owner) {  // a hand-over: the new owner's seqs are its own count
+        c.owner = owner;
+        c.seq_in = 0;
+    }
     c.player = aim.player;
     for (const proto::BossAimHit& h : aim.hits) {
         if (h.seq <= c.seq_in) continue;

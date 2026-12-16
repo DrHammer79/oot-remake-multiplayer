@@ -10474,9 +10474,12 @@ void TakeSounds(std::vector<Remote>& remotes) {
 
 namespace {
 std::atomic<std::uint32_t> g_downed_players{0};  // SetDownedPlayers
+std::atomic<std::uint32_t> g_unfightable{0};     // UnfightablePlayers
 }  // namespace
 
 void SetDownedPlayers(std::uint32_t bits) { g_downed_players.store(bits, std::memory_order_relaxed); }
+
+std::uint32_t UnfightablePlayers() { return g_unfightable.load(std::memory_order_relaxed); }
 
 void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
              const std::optional<Vec3>& position, bool local_event,
@@ -10487,7 +10490,12 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
     std::vector<Remote> remotes = Collect(session, server_now_us);
     {
         const std::uint32_t downed = g_downed_players.load(std::memory_order_relaxed);
-        for (auto& r : remotes) r.downed = r.number < 32 && (downed & (1u << r.number)) != 0;
+        std::uint32_t unfightable = 0;
+        for (auto& r : remotes) {
+            r.downed = r.number < 32 && (downed & (1u << r.number)) != 0;
+            if (r.number < 32 && (r.downed || (r.status & coop::protocol::status::away) != 0)) unfightable |= 1u << r.number;
+        }
+        g_unfightable.store(unfightable, std::memory_order_relaxed);
     }
     TakeSounds(remotes);  // the one hand-out of the received sounds: every other Collect caller leaves them
     {

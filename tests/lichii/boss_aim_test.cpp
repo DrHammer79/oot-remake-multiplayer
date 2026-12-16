@@ -196,3 +196,40 @@ TEST_CASE("boss aim P2: the board keeps the hitter for kHitterUs and the stun as
     b.KeepOwned({});
     CHECK_FALSE(b.MoodOf(kBoss, 2000).hitter);
 }
+
+TEST_CASE("boss aim: a hit after the boss left the reads, or from a new owner, is still taken") {
+    // review-0144-ay: an Owned entry is dropped whenever its boss is missing from a frame's reads (KeepOwned); its
+    // next hit must not restart at seq 1, or the copy (seq_in already past it) drops every hit until the count
+    // catches up. A hand-over to another game (owner down, away, left) starts that game's own count: taken too.
+    Board a;
+    a.SetSelf(1);
+    a.Own(kBoss, std::uint8_t{2});
+    a.Hit(kBoss, 2, 4, {0, 0, 0}, 0);
+    a.Hit(kBoss, 2, 4, {0, 0, 0}, 0);
+    bool fresh = false;
+    auto out = a.Out(kBoss, 10, &fresh);
+    REQUIRE(out);
+    Board two;
+    two.In(0x2000, *out, 2, {0, 0, 0}, 1);
+    CHECK(two.TakeOurs().size() == 2);
+    a.KeepOwned({});  // one frame with no read of it
+    a.Own(kBoss, std::uint8_t{2});
+    a.Hit(kBoss, 2, 8, {0, 0, 0}, 20);
+    out = a.Out(kBoss, 30, &fresh);
+    REQUIRE(out);
+    two.In(0x2000, *out, 2, {0, 0, 0}, 1);
+    auto given = two.TakeOurs();
+    REQUIRE(given.size() == 1);
+    CHECK(given[0].quarters == 8);
+
+    Board c;  // player 3's game takes the boss over: its own count from 1
+    c.SetSelf(3);
+    c.Own(kBoss, std::uint8_t{2});
+    CHECK(c.Hit(kBoss, 2, 12, {0, 0, 0}, 0) == 1);
+    out = c.Out(kBoss, 10, &fresh);
+    REQUIRE(out);
+    two.In(0x2000, *out, 2, {0, 0, 0}, 3);
+    given = two.TakeOurs();
+    REQUIRE(given.size() == 1);
+    CHECK(given[0].quarters == 12);
+}
