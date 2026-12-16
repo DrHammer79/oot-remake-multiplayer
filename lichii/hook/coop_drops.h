@@ -132,6 +132,8 @@ struct RollSource {
     Vec3 at{};
     coop::protocol::ObjectId source;
     std::uint64_t steady_ms = 0;
+    bool roller = true;  // phase 2: false for a supply roll the verdict would stop (another game is the roller)
+    bool owned = false;  // the verdict was 'ours' (DROP_SPAWN flag owned)
 };
 // The present thread publishes the rows each walk (address -> row); the create wrap (another thread) reads them.
 class Makers {
@@ -241,12 +243,8 @@ struct Remove {
 
 class Sync {
 public:
-    // Two rolls this near in place and time are for the same thing.
+    // An actor this near a drop's place is that drop (a copy the director made, one unloaded and listed again).
     static constexpr float kMatchM = 3.0f;
-    static constexpr std::uint64_t kMatchUs = 3'000'000;
-    // Something we own this near, seen this recently, dropped it.
-    static constexpr float kSourceM = 3.0f;
-    static constexpr std::uint64_t kSourceUs = 5'000'000;
     // Gone from the list with our Link this near: picked up; this near: it
     // blinked out; further: unloaded here only.
     static constexpr float kTakeM = 2.5f;
@@ -254,8 +252,8 @@ public:
     static constexpr unsigned kGoneWalks = 2;
     // This many of our drops gone in one walk: the area was unloaded.
     static constexpr std::size_t kUnloadCount = 3;
-    // A winner we have no actor for is created after this wait, so that our
-    // own game's roll for the same thing can be kept as it instead.
+    // design-drop-owner-roll-0142 phase 2: our supply roll for a thing another game rolls waits this long for the
+    // roller's drop of the same kind for that source (then it is that drop), else it stays our player's own.
     static constexpr std::uint64_t kAdoptWaitUs = 500'000;
     // How long a called-off create's ghost is kept (its late actor is the director's, deleted). design-copy-giveup-
     // retry-0141 phase 2: a create is no longer given up on a clock of ours; only when the director gave it up
@@ -269,53 +267,25 @@ public:
     static constexpr std::uint64_t kTakeHoldUs = 500'000;
     static constexpr unsigned kSendsPerSecond = 20;
     static constexpr std::size_t kMaxDrops = 256;
-    // NEXT2-72: a roll our game makes at a quiet kill's (Quiet) own end is deleted, never told. Its source is the
-    // enemy's actor: the game rolls an enemy's drop in the walk that actor leaves the list (owner logs: 'share gone
-    // ... Enemy_Stalfos ... left' then 'drops: sent Obj_Rupee_Blue' at once; Enemy_BabyDodongo the same). A roll
-    // is that enemy's only when it lies within kQuietM of the actor's last place, no other actor that ended
-    // lately (a pot, a crate, another enemy) lies nearer to it, and it comes while the actor ends: seen up to
-    // kQuietAfterUs after it left the list, or held (not decided, at most kQuietHoldUs) while it is still listed.
-    // An enemy that rolled nothing ends its quiet kill kQuietAfterUs after its actor left: a pot or grass beside
-    // it after that keeps its drop. kQuietUs bounds a kill whose actor never ends (the objects delete it anyway).
-    // A quiet kill takes the rolls of one walk only (that kill's one drop), so another enemy killed beside it keeps its own.
-    static constexpr float kQuietM = 3.0f;
-    static constexpr std::uint64_t kQuietUs = 6'000'000;
-    static constexpr std::uint64_t kQuietAfterUs = 500'000;
-    static constexpr std::uint64_t kQuietHoldUs = 1'000'000;
-
     // Network thread: DROP_SPAWN, DROP_TAKE, DROP_ASK. Applied on the next Tick.
     void Receive(const coop::protocol::Message& message);
 
     // Present thread, once per walk. `player` is our Link's place when the
-    // walk saw it, `owned` the places of the shared things we own, `made` the
-    // copies the director holds (key to actor).
+    // walk saw it, `made` the copies the director holds (key to actor).
     void Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_us,
               const std::vector<Seen>& seen, const std::optional<Vec3>& player,
-              const std::vector<Vec3>& owned, const std::map<std::uint64_t, std::uint64_t>& made,
+              const std::map<std::uint64_t, std::uint64_t>& made,
               std::vector<coop::protocol::Message>& send, std::vector<Create>& creates,
               std::vector<Remove>& removes);
 
     void Reset();
-
-    // NEXT2-72: our game is killing its own fresh copy of an enemy killed before we came (a late entrant, or a
-    // returner after the scene was left: CoopObjects::TakeQuietKills). That kill's drop was rolled in the
-    // killer's game long ago; the roll our game makes for it now (kQuietM, kQuietUs) is deleted and not told,
-    // so no second drop appears in any game. Kept across a scene change (the kill comes right after it).
-    // It takes the new rolls of the first walk that sees one near it (one drop's actors come together), then ends.
-    // `actor`: our game's actor of that enemy (its drop is the roll of that actor's own end).
-    void Quiet(std::uint64_t actor, const Vec3& at, std::uint64_t now_us);
-    // While a quiet kill waits (Watching), the hook gives each walk the other actors on the list (not drops, not
-    // Links) and where they are, before Tick: what ended, and where, is each roll's source.
-    bool Watching() const { return !quiet_.empty(); }
-    void Actors(std::map<std::uint64_t, Vec3> listed) { actors_in_ = std::move(listed); }
-    std::size_t Quieted() const { return quieted_; }  // own rolls deleted at a quiet kill
 
     // design-drop-owner-roll-0142 P1: our game's own rolls that passed the create wrap's verdict (Makers::TakeRolls),
     // before Tick: a fresh own drop of that name at that place (kRollAtM) is announced sourced.
     void AddRolls(std::vector<RollSource> rolls);
     static constexpr float kRollAtM = 1.0f;
     static constexpr std::uint64_t kRollKeepUs = 2'000'000;
-    std::size_t Sourced() const { return sourced_; }  // own common rolls announced with their source
+    std::size_t Sourced() const { return sourced_; }  // own rolls announced with their source (we are the roller)
 
     // How near our Link must be for a drop that left the list to count as
     // blinked out (kNearM; 0: never, only pickups are told).
@@ -327,9 +297,9 @@ public:
     // For tests and logs.
     std::size_t Live() const;       // drops this game shows or is making
     std::size_t Known() const { return drops_.size(); }
-    std::size_t Refused() const { return refused_; }  // own rolls deleted
-    std::size_t KeptOwn() const { return kept_own_; }  // own supply rolls kept as ours (row 168)
-    std::size_t Adopted() const { return adopted_; }  // own rolls kept as another's
+    std::size_t Refused() const { return refused_; }  // own rolls deleted (the roller's came first)
+    std::size_t KeptOwn() const { return kept_own_; }  // own rolls kept here only (no shared maker, own supply)
+    std::size_t Adopted() const { return adopted_; }  // own supply rolls kept as the roller's
     std::optional<coop::protocol::ObjectId> IdOf(std::uint64_t address) const;
     std::vector<std::string> TakeNotes() { return std::exchange(notes_, {}); }
     // design-shared-pickups-0143 P2: the drops our own Link picked up, by the name of the drop actor and the last time
@@ -354,14 +324,14 @@ private:
     struct Drop {
         coop::protocol::ObjectId id;
         std::string name;
-        Vec3 origin{};    // where it was announced: what rolls are matched by
+        Vec3 origin{};    // where it was announced
         Vec3 position{};  // where it is now
         std::uint64_t time_us = 0;  // its maker's first sight
         bool owned = false;         // its maker owns what dropped it
-        // design-drop-owner-roll-0142 P1: a common drop its roller announced with the thing that rolled it.
+        // design-drop-owner-roll-0142: the shared thing that rolled it, as its roller announced it.
         std::optional<coop::protocol::ObjectId> source;
-        // Row 168: a supply roll (IsSupply) that clashed with another kind for the same thing: its own
-        // player's, out of the contest; ours is left in our game alone, another game's is never made here.
+        // Phase 2: another game's supply roll (IsSupply): its player's own, never made here; our own supply roll of
+        // that kind for the same source is kept as it (then it is no longer personal).
         bool personal = false;
         State state = State::live;
         std::uint64_t address = 0;  // our actor of it
@@ -377,9 +347,6 @@ private:
     void Apply(std::uint8_t self, std::uint64_t now_us, std::vector<Remove>& removes);
     void Learn(const coop::protocol::DropSpawn& spawn, std::uint64_t now_us,
                std::vector<Remove>& removes);
-    static bool Matches(const Drop& a, const Drop& b);
-    static bool Beats(const Drop& a, const Drop& b);
-    bool Beaten(const Drop& d) const;
     // `d` lost to `winner` (or was taken, with no winner): its actor goes to
     // the winner when that fits, else it is deleted.
     void Lose(Drop& d, Drop* winner, State state, std::uint64_t now_us,
@@ -427,14 +394,17 @@ private:
     std::uint64_t last_now_ = 0;  // `now` never goes back inside Tick
     bool first_walk_ = true;
     std::set<std::uint64_t> old_;  // on the list at the first walk of a scene
-    // Row 168: our own supply rolls that lost to another kind (IsSupply): our
-    // player's own, left alone while listed, never told or matched again.
+    // Our own rolls left alone while listed, never told: no shared maker (rule 1), or our player's own supply roll.
     std::set<std::uint64_t> own_;
-    // Row 168: two rolls for the same thing (Matches) of another kind, one or both a supply kind.
-    static bool Clash(const Drop& a, const Drop& b);
-    // Marks every supply roll that clashes with `x` (x itself or the other) personal.
-    void Sort(Drop& x, std::uint64_t now_us, std::vector<Remove>& removes);
-    void Personal(Drop& d, std::uint64_t now_us, std::vector<Remove>& removes);
+    // design-drop-owner-roll-0142 phase 2: our supply rolls for a thing another game rolls, waiting (kAdoptWaitUs)
+    // for the roller's drop of the same kind for that source.
+    struct Waiting {
+        std::uint64_t address = 0;
+        std::string name;
+        coop::protocol::ObjectId source;
+        std::uint64_t since_us = 0;
+    };
+    std::vector<Waiting> waiting_;
     std::map<coop::protocol::ObjectId, Drop> drops_;
     std::map<std::uint64_t, coop::protocol::ObjectId> bound_;  // actor to drop
     std::map<std::uint64_t, std::pair<std::string, std::uint64_t>> deleting_;  // actor: name, since
@@ -450,27 +420,6 @@ private:
     };
     std::map<std::uint64_t, Unloaded> unloaded_;
     static constexpr std::size_t kMaxUnloaded = 1024;
-    std::vector<std::pair<Vec3, std::uint64_t>> sources_;  // owned things: place, last seen
-    struct QuietKill {
-        std::uint64_t actor = 0;  // the enemy's actor
-        Vec3 at{};                // its last place on the list
-        std::uint64_t until_us = 0;
-        std::uint64_t gone_us = 0;  // when its actor left the list; 0: still listed
-        std::uint64_t walk = 0;  // the walk whose rolls it took; 0: none yet
-    };
-    struct Ended {
-        std::uint64_t actor = 0;
-        Vec3 at{};
-        std::uint64_t when_us = 0;
-    };
-    void WatchQuiet(std::uint64_t now_us);
-    std::vector<QuietKill> quiet_;
-    std::map<std::uint64_t, Vec3> actors_in_;    // Actors, for the next Tick
-    std::map<std::uint64_t, Vec3> actors_last_;  // the last walk's, while watching
-    std::vector<Ended> ended_;                   // actors that left the list lately, while watching
-    std::map<std::uint64_t, std::uint64_t> holding_;  // own rolls near a quiet kill still listed: first seen
-    std::uint64_t walks_ = 0;  // Tick count, never reset
-    std::size_t quieted_ = 0;
     std::uint64_t counter_ = 0;
     std::uint64_t next_key_ = 1;
     std::uint64_t tell_at_ = 0;  // answer a DROP_ASK then
@@ -486,7 +435,7 @@ private:
     std::vector<std::pair<RollSource, std::uint64_t>> rolls_;
     std::size_t sourced_ = 0;
     // The sourced roll our game made for a fresh own drop `name` at `at` (taken off the list), or none.
-    std::optional<coop::protocol::ObjectId> TakeSource(const std::string& name, const Vec3& at);
+    std::optional<RollSource> TakeSource(const std::string& name, const Vec3& at);
 
     mutable std::mutex inbox_mutex_;
     std::vector<coop::protocol::Message> inbox_;
