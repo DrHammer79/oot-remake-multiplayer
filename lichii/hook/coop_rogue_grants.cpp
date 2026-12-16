@@ -95,6 +95,7 @@ void Gift(coop::host::FlagStore& store, std::string_view name, Result& out) {
 }
 
 std::string NameOf(std::uint8_t id) {
+    if (id == lv::kGrantIceArrow) return "Ice Arrows";   // (a gift id, no row of the roll's table)
     const lv::Row* r = lv::Find(id);
     return r != nullptr ? std::string(r->name) : "row " + std::to_string(id);
 }
@@ -150,6 +151,8 @@ std::vector<std::string_view> FlagsOf(std::uint8_t id, int level) {
         return {"PouchData.Weapon_Shield_Hylian.StockNum"};
     case lv::kGrantMirrorShield:
         return {"PouchData.Weapon_Shield_Mirror.StockNum"};
+    case lv::kGrantIceArrow:   // (P2c: the arsenal row ice_arrow's pick; the item the bow fires them with)
+        return {"PouchData.Item_Arrow_Ice.StockNum"};
     default:
         return {};
     }

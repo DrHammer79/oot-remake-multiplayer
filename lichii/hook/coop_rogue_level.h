@@ -99,6 +99,9 @@ inline constexpr std::uint8_t kFillerHeart = 0xF1, kFillerMagic = 0xF2, kFillerA
 inline constexpr std::uint8_t kGrantHeart = 0xE1, kGrantMagic = 0xE2, kGrantDefence = 0xE3, kGrantBow = 0xE4,
                               kGrantSlingshot = 0xE5, kGrantBombs = 0xE6, kGrantDekuShield = 0xE7,
                               kGrantHylianShield = 0xE8, kGrantMirrorShield = 0xE9;
+// P2c shatter: the Ice Arrow item the arsenal row ice_arrow's pick gives (coop_rogue_grants FlagsOf). A gift id only,
+// no row of the roll's table (the row offered is the arsenal's ice_arrow).
+inline constexpr std::uint8_t kGrantIceArrow = 0xEA;
 std::span<const Row> Table();
 const Row* Find(std::uint8_t id);              // in Table(); nullptr: unknown (an id of another version)
 std::string_view ArsenalId(std::uint8_t id);   // the arsenal row's id ("bomb_bloom"); "" for a filler or unknown
