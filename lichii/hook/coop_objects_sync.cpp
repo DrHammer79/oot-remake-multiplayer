@@ -622,10 +622,6 @@ bool OnBrainPath(std::string_view name) {
            !IsOwnPuzzle(name) && !CoopEnemyShots::IsEnemyShot(name);
 }
 
-bool EnemyBrainSwitch(std::string_view value) {
-    return CoopCoreSwitches::OnUnlessOff(value);   // on by default since defaults-sweep-0121 (OWNER 2026-11-29)
-}
-
 // Row 344: a look to send at once: one begun or ended, or a value 0.05 or more from the one sent (a stun's fade
 // goes out in steps; the samples sent anyway carry the rest).
 static bool LookChanged(const std::optional<proto::ObjectLook>& now, const std::optional<proto::ObjectLook>& sent) {
@@ -6301,21 +6297,6 @@ void Sync::Looks(std::uint64_t now_us, std::vector<LookWant>& out) const {
         }
         out.push_back(w);
     }
-}
-
-std::vector<std::uint64_t> Sync::Holds(std::uint64_t now_us) const {
-    std::vector<PoseWrite> placed;
-    Poses(now_us, placed);
-    std::vector<std::uint64_t> out;
-    for (const PoseWrite& w : placed) {
-        const auto o = objects_.find(w.address);
-        // Native boss sync: a boss copy that takes its owner's verbs must
-        // run its own AI, so it is never held (also between owners).
-        if (o != objects_.end() && o->second.reacts && !o->second.boss_native) {
-            out.push_back(w.address);
-        }
-    }
-    return out;
 }
 
 float FrameAfter(float frame, float rate, std::int64_t age_us) {

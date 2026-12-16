@@ -809,14 +809,6 @@ TEST_CASE("objects: animals and townspeople are shared too (hits on a cucco)") {
     CHECK_FALSE(CoopObjects::IsShared("Npc_Invisible_Hylia_Dampe_001"));
 }
 
-TEST_CASE("objects: the enemies' brain path is on unless 0 or off (defaults-sweep-0121)") {
-    CHECK(CoopObjects::EnemyBrainSwitch(""));   // unset: on (OWNER 2026-11-29)
-    CHECK_FALSE(CoopObjects::EnemyBrainSwitch("off"));
-    CHECK_FALSE(CoopObjects::EnemyBrainSwitch("Off"));
-    CHECK_FALSE(CoopObjects::EnemyBrainSwitch("0"));
-    CHECK(CoopObjects::EnemyBrainSwitch("1"));
-}
-
 TEST_CASE("objects: the enemies' brain path takes plain enemies only (fable-g4-enemies)") {
     CHECK(CoopObjects::OnBrainPath("Enemy_Dekubaba"));
     CHECK(CoopObjects::OnBrainPath("Enemy_Skulltula"));
@@ -4108,50 +4100,6 @@ TEST_CASE("objects: an enemy that stops being ours follows the new owner at once
     CHECK(sync.OwnerOf(id) == 2);
 }
 
-TEST_CASE("objects: the AI hold covers enemy copies only, and ends when one becomes ours") {
-    Sync sync;
-    const std::vector<Seen> seen{Enemy(0x100, 0x11, 4, 50.0f),
-                                 Enemy(0x200, 0x22, 4, 60.0f, "Animal_Cucco"),
-                                 Enemy(0x300, 0x33, 4, 70.0f)};
-    Tick(sync, 0, seen);
-    CHECK(sync.Holds(10 * kMs).empty());  // no owner yet: its own AI runs
-    const auto sample = [&](std::uint64_t address, std::uint64_t t) {
-        proto::ObjectSample s;
-        s.player_number = 2;
-        s.id = *sync.IdOf(address);
-        s.state.time = {t, 0};
-        s.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
-        sync.Receive(s);
-    };
-    Own(sync, *sync.IdOf(0x100), 2);
-    Own(sync, *sync.IdOf(0x200), 2);
-    Own(sync, *sync.IdOf(0x300), 1);
-    Tick(sync, 900 * kMs, seen);
-    CHECK(sync.Holds(950 * kMs).empty());  // player 2's, but no sample to follow yet
-    sample(0x100, 1000 * kMs);
-    sample(0x200, 1000 * kMs);
-    Tick(sync, 1050 * kMs, seen);
-    // The enemy copy is held; the animal copy and our own enemy are not.
-    CHECK(sync.Holds(1100 * kMs) == std::vector<std::uint64_t>{0x100});
-    // The owner falls silent: the copy is let go with its pose.
-    CHECK(sync.Holds(1000 * kMs + Sync::kPoseStaleUs + kMs).empty());
-    // It becomes ours: not held from the next list on.
-    Own(sync, *sync.IdOf(0x100), 1, 1);
-    Tick(sync, 1150 * kMs, seen);
-    CHECK(sync.Holds(1160 * kMs).empty());
-    // And held again once it is player 2's and placed again.
-    Own(sync, *sync.IdOf(0x100), 2, 2);
-    proto::ObjectSample s;
-    s.player_number = 2;
-    s.id = *sync.IdOf(0x100);
-    s.epoch = 2;
-    s.state.time = {1200 * kMs, 0};
-    s.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
-    sync.Receive(s);
-    Tick(sync, 1250 * kMs, seen);
-    CHECK(sync.Holds(1260 * kMs) == std::vector<std::uint64_t>{0x100});
-}
-
 TEST_CASE("objects: the AI hold's table and hook") {
     // bl from main+0x369df8 to the hold cave, which sits after the co-op cave.
     const std::uint32_t word = CoopHold::HookWord();
@@ -6418,7 +6366,6 @@ TEST_CASE("objects: a boss's brain and action verbs go with its samples, a new o
     REQUIRE(in.size() == 1);
     CHECK(in[0].first == 0x200);
     CHECK(in[0].second.brain_verb == 3);
-    CHECK(copy.Holds(1020 * kMs).empty());
 
     // A new owner (player 3): the old owner's state is not handed on as the
     // new owner's; the AI still runs; the new owner's first sample is taken,
@@ -6426,7 +6373,6 @@ TEST_CASE("objects: a boss's brain and action verbs go with its samples, a new o
     Own(copy, id, 3, 5);
     Tick(copy, 1100 * kMs, {c}, 2);
     CHECK(copy.BossVerbsIn().empty());
-    CHECK(copy.Holds(1110 * kMs).empty());
     s.player_number = 3;
     s.epoch = 5;
     s.state.bsa = proto::BossBsa{1, 7, std::nullopt, {}};

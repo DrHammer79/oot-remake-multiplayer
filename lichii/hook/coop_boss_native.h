@@ -416,9 +416,6 @@ struct Boss {
 
 // Boss turns (Session::next_turn): LICHII_COOP_BOSS_TURNS's text; on unless "0".
 constexpr bool TurnsSwitch(std::string_view value) { return value != "0"; }
-// enemy-sync (reports/design-enemy-sync.md, "a copy is a body"): LICHII_COOP_COPY_BODY's text; on unless "0" (the
-// kill switch until phase 7). Phase 2 here: Table::SetHeldFromFirst.
-constexpr bool CopyBodySwitch(std::string_view value) { return value != "0"; }
 // design-150-darklink-mirror-0141: LICHII_COOP_DARKLINK_MIRROR's text; on unless "0" (Table::SetMirror).
 constexpr bool MirrorSwitch(std::string_view value) { return CoopBossMirror::MirrorSwitch(value); }
 
@@ -667,7 +664,7 @@ public:
     // FightsPlayerOnly's two (Phantom Ganon, Ganondorf), as before.
     void SetTurns(bool on);
     bool TurnsOn() const;
-    // enemy-sync phase 2, held from the first frame (on by default; LICHII_COOP_COPY_BODY=0 turns it off): our boss
+    // enemy-sync phase 2, held from the first frame (always on; tests turn it off to pin the old order): our boss
     // or brain-path enemy sends its state now (the brain verb its own BSA is in, read each Step) from the first
     // Step our game runs it, not only after its AI's first change. Before, an owner whose enemy changed nothing
     // yet (a Deku Baba waiting, a Stalchild walking its own loop) sent no state at all, and every copy's own AI

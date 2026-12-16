@@ -1076,7 +1076,7 @@ TEST_CASE("native boss: a death list for another boss, or none, leaves a copy a 
     CHECK(t.OnBrainVerb(kBsa, 9, false, false));
 }
 
-// The enemies' brain path (fable-g4-enemies, LICHII_COOP_ENEMY_BRAIN): a plain enemy as Boss::plain.
+// The enemies' brain path (fable-g4-enemies; always on since enemy-sync phase 7): a plain enemy as Boss::plain.
 namespace {
 
 Boss Baba(Role role) {
@@ -5463,16 +5463,13 @@ TEST_CASE("native boss: enemy-sync phase 2, no state now in our event or with th
     {
         Table t;
         t.SetOn(true, true);
-        t.SetHeldFromFirst(false);  // LICHII_COOP_COPY_BODY=0: as before
+        t.SetHeldFromFirst(false);  // the old order (no kill switch since enemy-sync phase 7; the table keeps the flag)
         CHECK_FALSE(t.HeldFromFirstOn());
         t.Publish({Gohma(Role::owner)});
         CHECK_FALSE(t.Step(g, false, 0, kMain));
         CHECK_FALSE(t.OwnerState(kActor));
         CHECK(t.Totals().owner_state_now == 0);
     }
-    CHECK(CopyBodySwitch(""));
-    CHECK(CopyBodySwitch("1"));
-    CHECK_FALSE(CopyBodySwitch("0"));
 }
 
 TEST_CASE("native boss: enemy-sync phase 2, a copy is held at the owner's state now, then makes its changes in order") {
