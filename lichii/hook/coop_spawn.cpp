@@ -25,6 +25,7 @@
 #include <variant>
 
 #include "coop/presence/show_delay.hpp"
+#include "coop/protocol/spawn_guard.hpp"  // fix-spawn-grief-0144
 
 namespace {
 // Row 392: a copy's velocity is the slope of the path it is shown on, over this much of it.
@@ -313,6 +314,17 @@ void Sync::Apply(std::uint64_t now_us) {
             if (s->id.kind != proto::ObjectKind::made || !IsShared(s->actor) ||
                 copies_.count(s->id) != 0 || !s->state.position || !Finite(*s->state.position)) {
                 continue;
+            }
+            // fix-spawn-grief-0144 (coop/protocol/spawn_guard.hpp): at most a maker's live count of shots (an old or
+            // modified server lets a flood through); its live ones here are its copies not removed.
+            {
+                namespace guard = coop::protocol::spawn_guard;
+                const std::size_t live = static_cast<std::size_t>(std::count_if(
+                    copies_.begin(), copies_.end(),
+                    [&](const auto& e) { return !e.second.removed && e.first.maker == s->id.maker; }));
+                if (live >= guard::LimitsFor(guard::Kind::shot, false).live + 8) {
+                    continue;
+                }
             }
             Remote r;
             r.key = next_key_++;
