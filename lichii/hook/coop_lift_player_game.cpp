@@ -31,6 +31,7 @@
 #include "coop/host/event_owner.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
+#include "coop/net/sync_switches.hpp"
 #include "coop/presence/presence.hpp"
 #include "coop_dbno_game.h"
 #include "coop_enemy_forms_game.h"
@@ -668,7 +669,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             const auto block = CoopLiftPlayer::CanHold(native_on, CoopPuppet::CarrierHere(a.player_number),
                                                        CoopPuppet::CreatesHeld(), CoopObjects::OurLinkHasLiftable(),
                                                        seat_on, !carrier_why.empty());
-            local.can_hold = block == CoopLiftPlayer::HoldBlock::none;
+            // build-sync-net-lanes-0144 P2: carry's sync switch off here: our Link refuses every lift (the carrier's game
+            // is told no, as for any refusal, and puts its copy back).
+            static const bool carry_on = coop::net::switch_on(std::getenv("LICHII_COOP_SYNC_CARRY"));
+            local.can_hold = carry_on && block == CoopLiftPlayer::HoldBlock::none;
+            if (!carry_on) {
+                LOG_INFO(Core, "coop: lift: P{} cannot carry our Link: carry is off here (LICHII_COOP_SYNC_CARRY=0)",
+                         a.player_number);
+            }
             const auto answer = g.victim.Ask(a, local, lifter_at, now_us);
             LOG_INFO(Core, "coop: lift: P{} lifts our Link (lift {}): {}", a.player_number, a.lift,
                      RefusalText(answer.refusal));

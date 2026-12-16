@@ -57,6 +57,7 @@
 #include "coop/host/scene.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
+#include "coop/net/sync_switches.hpp"
 #include "coop/overlay/overlay.hpp"
 #include "coop/presence/presence.hpp"
 #include "coop/version.hpp"
@@ -682,6 +683,10 @@ public:
         config.send_cap_bytes_per_second = coop::net::send_cap_from_kbs(std::getenv("LICHII_COOP_NET_SEND_KBS"));
         LOG_INFO(Core, "coop: net send cap {} KB/s (LICHII_COOP_NET_SEND_KBS; 0: none)",
                  config.send_cap_bytes_per_second / 1000);
+        // build-sync-net-lanes-0144 P2: the sync switches (coop/net/sync_switches.hpp, coop-options.ini).
+        const auto sync = coop::net::SyncSwitches::from([](const char* name) { return std::getenv(name); });
+        config.off_types = sync.off_types();
+        LOG_INFO(Core, "coop: sync switches: {}", sync.line());
         CoopGoldMode::OnConnection();  // row 63: an earlier session's mode ends here; Shared until told
         client_ = std::make_unique<coop::net::Client>(std::move(config));
         if (!client_->start()) {

@@ -50,6 +50,7 @@
 #include "core/core.h"
 #include "core/memory.h"
 #include "coop/host/flags.hpp"
+#include "coop/net/sync_switches.hpp"
 #include "coop/host/game_flags.hpp"
 #include "coop/host/player_reader.hpp"
 #include "coop/host/session.hpp"
@@ -330,6 +331,8 @@ struct Glue {
         on = Env("LICHII_COOP_BOSS") != "0";
         scenes_on = Env("LICHII_COOP_BOSS_SCENES") != "0";
         by_scene = Env("LICHII_COOP_BOSS_MOVE") != "matrix";
+        // build-sync-net-lanes-0144 P2: boss pull-in's sync switch (coop/net/sync_switches.hpp).
+        sync.SetPullIn(coop::net::switch_on(std::getenv("LICHII_COOP_SYNC_BOSS_PULL")));
         const auto d = Env("LICHII_COOP_DEBUG_BOSS");
         debug = !d.empty() && d != "0";
         // design-boss-door-entry-0142: on by default (phase 1: Jabu-Jabu); LICHII_COOP_BOSS_DOOR=0 gives today's
