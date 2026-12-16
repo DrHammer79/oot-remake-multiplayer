@@ -685,6 +685,7 @@ struct Stats {
   std::uint64_t boss_to_finder = 0;      // row 303: a boss in its pre-battle wait asked to the player whose copy claims it
   std::uint64_t boss_kept_after_event = 0;  // issue 150 (NEXT2-54): ticks a boss just out of its owner's event was kept (boss_after_event_hold_us)
   std::uint64_t boss_kept_in_event = 0;  // issue 150: ticks a boss playing its owner's event (its intro) was not asked away by a near player or a chase
+  std::uint64_t boss_stun_kept = 0;   // fix-dodongo-roll-0144: a stun by a copy kept with the owner (stun_stays)
   std::uint64_t boss_stalled = 0;       // row 149: a boss held one move boss_stall_us: its fight lock freed
   std::uint64_t parts_to_root = 0;      // row 149: a fresh group member given its root's owner at the link
   std::uint64_t damage_dropped = 0;     // DAMAGE with no owner, or from it
@@ -1229,6 +1230,10 @@ class Session {
                     refused_finish = 0;
       // fix-boss-sync-0144: refused stuns asked again (boss_stun_retry_us): given, met by the owner's own stun, lapsed.
       std::uint32_t again_given = 0, again_met = 0, again_lapsed = 0;
+      // fix-dodongo-roll-0144: stuns by a copy kept with the owner by its row (TurnRule::stun_stays): the owner's game
+      // replays them. one_owner_said: its log line said this fight.
+      std::uint32_t kept_one_owner = 0;
+      bool one_owner_said = false;
       std::uint64_t said_at = 0;
       bool changed = false;  // since its last line
       bool ended = false;    // its end line said (until it is alive again)
