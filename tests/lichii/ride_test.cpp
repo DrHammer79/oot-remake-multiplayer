@@ -198,12 +198,15 @@ TEST_CASE("ride: the others draw the horse under the riding puppet, turned with 
     CHECK(rides.Plan(scene, false, {child}, kP2Live, 5'192'000).empty());
     CHECK(rides.Plan(scene, false, {child}, kP2Live, 5'194'000).empty());
     CHECK(rides.Changes().size() == 1);  // "P2 off the horse" once, not per frame
-    // Stale (riding off lost): gone after kStaleUs.
+    // Stale (riding off lost): gone after kStaleUs once their command no longer names a horse.
     auto back_on = rides.Plan(scene, false, {Rider(puppet, turn)}, kP2Live, 5'200'000);
     CHECK(back_on.size() == 1);
-    CHECK(rides.Plan(scene, false, {Rider(puppet, turn)}, kP2Live,
+    CHECK(rides.Plan(scene, false, {Rider(puppet, turn, "Wait")}, kP2Live,
                      5'140'000 + CoopRide::Rides::kStaleUs + 1)
               .empty());
+    // fix-epona-ride-sync-0144: still riding on their screen with their rides lost: a horse at the seat under them.
+    CHECK(rides.Plan(scene, false, {Rider(puppet, turn)}, kP2Live, 5'140'000 + CoopRide::Rides::kStaleUs + 2)
+              .size() == 1);
 
     // Riding off, then on again: a new key, so a new copy is made.
     proto::PlayerRide off;
@@ -216,12 +219,87 @@ TEST_CASE("ride: the others draw the horse under the riding puppet, turned with 
 
     // The player left: nothing kept.
     rides.Forget(2);
-    CHECK(rides.Plan(scene, false, {Rider(puppet, turn)}, kP2Live, 6'120'000).empty());
+    CHECK(rides.Plan(scene, false, {Rider(puppet, turn, "Wait")}, kP2Live, 6'120'000).empty());
 }
 
-TEST_CASE("ride: a player who never sent a ride gets no horse (an old build): the puppet still shows") {
+TEST_CASE("ride: a player who never sent a ride is still seated on a horse (fix-epona-ride-sync-0144)") {
     CoopRide::Rides rides;
-    CHECK(rides.Plan(std::string("HyruleField"), false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, 1'000'000).empty());
+    const std::optional<std::string> scene = std::string("HyruleField");
+    // Owner 12-14: P1's puppet rode (HorseWait ... DismountHorse) and no PLAYER_RIDE of theirs was heard: they
+    // floated. Their command names a horse: one copy under them at the seat, turned with them, no animation of its own.
+    const Vec3 at{10.0f, 151.8f, 20.0f};
+    const Quat turn = Yaw(30.0f);
+    auto copies = rides.Plan(scene, false, {Rider(at, turn, "HorseWait")}, kP2Live, 1'000'000);
+    REQUIRE(copies.size() == 1);
+    CHECK(copies[0].actor == "Animal_Epona_Adult");
+    CHECK((copies[0].key >> 61) == 1);
+    CHECK(Near(copies[0].position,
+               Add(at, CoopRide::FromFrame(CoopPuppet::QuatToMatrix(turn), CoopRide::Rides::kSeat))));
+    REQUIRE(copies[0].rotation);
+    CHECK(Near(*copies[0].rotation, CoopPuppet::QuatToMatrix(turn)));
+    CHECK_FALSE(copies[0].animation);
+    const std::uint64_t key = copies[0].key;
+    auto changes = rides.Changes();
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0] == "P2 rides on their screen with no PLAYER_RIDE from their game: Animal_Epona_Adult under them "
+                        "at the seat (horse copy CoopRide_Epona)");
+    // On foot on their screen: no horse (nothing tells where she is).
+    CHECK(rides.Plan(scene, false, {Rider(at, turn, "Wait")}, kP2Live, 1'010'000).empty());
+    changes = rides.Changes();
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0] == "P2 off the horse (copy deleted)");
+    // Not while their puppet is not live, elsewhere, in our cutscene, or for a child.
+    CHECK(rides.Plan(scene, false, {Rider(at, turn)}, 0, 1'020'000).empty());
+    CHECK(rides.Plan(std::string("LonLonRanch"), false, {Rider(at, turn)}, kP2Live, 1'030'000).empty());
+    CHECK(rides.Plan(scene, true, {Rider(at, turn)}, kP2Live, 1'040'000).empty());
+    CoopPuppet::Remote child = Rider(at, turn);
+    child.adult = false;
+    CHECK(rides.Plan(scene, false, {child}, kP2Live, 1'050'000).empty());
+
+    // Their game's ride comes after all: the same copy (the key of their next mount), now at their offset.
+    CHECK(rides.Plan(scene, false, {Rider(at, turn)}, kP2Live, 1'060'000).front().key == key);
+    (void)rides.Changes();
+    proto::PlayerRide on;
+    on.flags = proto::kRideRiding;
+    on.horse = "Animal_Epona_Adult";
+    on.offset = {0.0f, -1.2f, 0.2f};
+    rides.Receive(Relayed(on), 1'070'000);
+    copies = rides.Plan(scene, false, {Rider(at, turn)}, kP2Live, 1'080'000);
+    REQUIRE(copies.size() == 1);
+    CHECK(copies[0].key == key);
+    CHECK(Near(copies[0].position, Add(at, CoopRide::FromFrame(CoopPuppet::QuatToMatrix(turn), on.offset))));
+    changes = rides.Changes();
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0] == "P2 rides Animal_Epona_Adult (horse copy CoopRide_Epona, the same copy)");
+    // Heard: their first ride; the seat is now theirs for any rider whose game sends none.
+    const auto heard = rides.Heard();
+    REQUIRE(heard.size() == 1);
+    CHECK(heard[0] == "heard P2: riding Animal_Epona_Adult");
+    CHECK(rides.Heard().empty());
+    CHECK(Near(rides.Seat(), on.offset));
+
+    // Their game says off (a fresh ride with no flags): believed, though the sampled command still names a horse.
+    rides.Receive(Relayed(proto::PlayerRide{}), 1'100'000);
+    CHECK(rides.Plan(scene, false, {Rider(at, turn)}, kP2Live, 1'110'000).empty());
+    REQUIRE(rides.Heard().size() == 1);
+    // Riding off sent three times: heard once.
+    rides.Receive(Relayed(proto::PlayerRide{}), 1'130'000);
+    CHECK(rides.Heard().empty());
+}
+
+TEST_CASE("ride: the seat is our own when we ride, and a bad one is not taken (fix-epona-ride-sync-0144)") {
+    CoopRide::Rides rides;
+    CHECK(Near(rides.Seat(), CoopRide::Rides::kSeat));
+    rides.SetSeat({0.0f, -1.5f, 0.1f});
+    CHECK(Near(rides.Seat(), Vec3{0.0f, -1.5f, 0.1f}));
+    rides.SetSeat({0.0f, std::nanf(""), 0.0f});
+    CHECK(Near(rides.Seat(), Vec3{0.0f, -1.5f, 0.1f}));
+    auto copies = rides.Plan(std::string("HyruleField"), false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, 1'000'000);
+    REQUIRE(copies.size() == 1);
+    CHECK(Near(copies[0].position, Vec3{0.0f, -1.5f, 0.1f}));
+}
+
+TEST_CASE("ride: a rider's puppet shows in its riding command, never parked or hidden") {
     CoopPuppet::Planner planner;
     auto in = planner.Plan(0x1000, std::string("HyruleField"), std::nullopt, false,
                            {Rider({0, 0, 0}, Yaw(0))}, 0);
@@ -394,8 +472,16 @@ TEST_CASE("epona-sync: the others draw a free Epona where her owner's game has h
     REQUIRE(changes.size() == 1);
     CHECK(changes[0] == "P2's Animal_Epona_Adult waits, nobody on her (the same copy)");
 
-    // The owner's puppet is not live here (hidden, or its pack is missing): no horse either.
-    CHECK(rides.Plan(scene, false, {Rider({48.0f, 1.0f, 60.0f}, Yaw(90.0f), "Wait")}, 0, 1'230'000).empty());
+    // fix-epona-ride-sync-0144: the owner's puppet is not live here (still being made, or its pack is missing): their
+    // free Epona still stands where their game has her (she is not under that puppet), the same copy.
+    copies = rides.Plan(scene, false, {Rider({48.0f, 1.0f, 60.0f}, Yaw(90.0f), "Wait")}, 0, 1'230'000);
+    REQUIRE(copies.size() == 1);
+    CHECK(copies[0].key == key);
+    CHECK(rides.Changes().empty());
+    // In another place (or our cutscene): gone.
+    CHECK(rides.Plan(std::string("LonLonRanch"), false, {Rider({48.0f, 1.0f, 60.0f}, Yaw(90.0f), "Wait")}, 0,
+                     1'240'000)
+              .empty());
     changes = rides.Changes();
     REQUIRE(changes.size() == 1);
     CHECK(changes[0] == "P2's horse gone (copy deleted)");

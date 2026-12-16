@@ -144,7 +144,9 @@ public:
     // `live_puppets`: CoopPuppet::LivePuppets (bit n: puppet n is live and
     // not parked). One copy per remote who rides here and whose puppet is
     // live, at the puppet's place; or, for a free horse (kRideFree), at the
-    // place its owner's game gave. One key for a player's horse from the
+    // place its owner's game gave (their puppet need not be live). A remote
+    // whose command names a horse and whose game sent no ride under kStaleUs
+    // gets one at the seat (Seat) under their puppet. One key for a player's horse from the
     // first message until she is gone, across getting on and off.
     std::vector<CoopSpawn::Copy> Plan(const std::optional<std::string>& scene, bool local_event,
                                       const std::vector<CoopPuppet::Remote>& remotes,
@@ -153,6 +155,17 @@ public:
     // For the log: a line for each rider that started or stopped showing on a
     // horse since the last call ("P2 rides Animal_Epona_Adult", "P2 off the horse").
     std::vector<std::string> Changes();
+    // fix-epona-ride-sync-0144: for the log, what was heard since the last call (any thread): each player's first
+    // PLAYER_RIDE and each change of riding / free / off ("heard P2: riding Animal_Epona_Adult").
+    std::vector<std::string> Heard();
+
+    // fix-epona-ride-sync-0144: the seat, a rider's horse in their Link's frame (PLAYER_RIDE's offset), for a
+    // rider whose game sends no ride (Plan: their command names a horse, no PLAYER_RIDE under kStaleUs): our own
+    // when we ride (Glue), else the last one heard from any rider, else kSeat (owner log 12-14: a rider's puppet at
+    // y 151.8 over the horses standing at y 150.1 there). Any thread.
+    static constexpr Vec3 kSeat{0.0f, -1.7f, 0.0f};
+    void SetSeat(const Vec3& offset);
+    Vec3 Seat();
 
 private:
     struct Ride {
@@ -162,8 +175,12 @@ private:
     };
     std::mutex mutex_;
     std::map<std::uint8_t, Ride> rides_;  // guarded
-    std::map<std::uint8_t, std::uint8_t> shown_;  // present thread: kRideRiding or kRideFree
+    // present thread: kRideRiding, kRideFree or kShownSeat (a horse at the seat, their game sending none)
+    std::map<std::uint8_t, std::uint8_t> shown_;
+    static constexpr std::uint8_t kShownSeat = 0x80;
     std::vector<std::string> changes_;    // present thread
+    std::vector<std::string> heard_;      // guarded
+    Vec3 seat_ = kSeat;                   // guarded
 };
 
 // anim-sync-all P1 (coord reports/design-anim-sync-all.md): the horse copies the spawn director has live
