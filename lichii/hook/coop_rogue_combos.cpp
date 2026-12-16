@@ -64,7 +64,7 @@ bool Ready(const Row& combo, int level_a, int level_b) {
     }
     const Row* a = CoopRogueArsenal::Find(combo.partner_a);
     const Row* b = CoopRogueArsenal::Find(combo.partner_b);
-    return a != nullptr && b != nullptr && level_a >= a->max_level && level_b >= b->max_level;
+    return a != nullptr && b != nullptr && Ready(level_a, a->max_level, level_b, b->max_level);
 }
 
 Saved Embrace(std::int32_t life, std::int32_t took) {
