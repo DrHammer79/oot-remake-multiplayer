@@ -5147,3 +5147,24 @@ TEST_CASE("an event ring has its number, channel, layout and refusals (build-syn
   CHECK_FALSE(ring_lane_of(MessageType::player_pose));
   CHECK_FALSE(ring_lane_of(MessageType::event_ring));
 }
+
+TEST_CASE("object samples carry the owner's boss guard, component 38 (design-boss-owner-model-0144 P2)") {
+  CHECK(static_cast<int>(ObjectComponent::guard) == 38);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  s.state.guard = object_guard::takes_no_hit;
+  Message back;
+  const Bytes wire = must_encode(s);
+  REQUIRE(decode(wire, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  s.state.guard = std::uint8_t{0};  // (open: sent too, so a copy opens with its owner)
+  REQUIRE(decode(must_encode(s), back) == Error::none);
+  REQUIRE(std::get<ObjectSample>(back).state.guard);
+  CHECK(*std::get<ObjectSample>(back).state.guard == 0);
+  // 2 + 2 header + 1 byte over the plain sample; none: absent.
+  ObjectSample plain = s;
+  plain.state.guard.reset();
+  CHECK(wire.size() == must_encode(plain).size() + 5);
+  REQUIRE(decode(must_encode(plain), back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.guard);
+}
