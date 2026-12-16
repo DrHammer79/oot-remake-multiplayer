@@ -793,7 +793,8 @@ TEST_CASE("native-seat P1: the copy's brain is held with the switch, and the dir
     };
     const std::string objects = read("/../lichii/hook/coop_objects.cpp");
     CHECK(objects.find("for (const u64 horse : CoopRide::CopyHorseActors())") != std::string::npos);
-    CHECK(objects.find("ai_hold_ != 0 || CoopRide::HorseSeatOn()") != std::string::npos);
+    // enemy-sync P7 removed the enemies' AI hold: only the horse copies are held, with the seat switch.
+    CHECK(objects.find("TheMover().Hold(std::move(held), CoopHold::MasksFor(1))") != std::string::npos);
     CHECK(read("/../lichii/hook/coop_svc.cpp").find("EnvOn(\"LICHII_COOP_HORSE_SEAT\")") != std::string::npos);
     CHECK(read("/../hookshot/src/coop_hookshot.cpp").find("EnvOn(\"LICHII_COOP_HORSE_SEAT\")") != std::string::npos);
     CHECK(read("/../lichii/hook/coop_spawn.cpp").find("StandInOnly(copy.actor) && !copy.real") != std::string::npos);

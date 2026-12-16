@@ -87,6 +87,14 @@ void Own(Sync& sync, const proto::ObjectId& id, std::uint8_t owner, std::uint16_
 
 } // namespace
 
+// design-drop-owner-roll-0142: the drop verdict's row for our actor at `address` says its roller's word killed it.
+static bool DiedByWord(const Sync& sync, std::uint64_t address) {
+    for (const auto& m : sync.DropMakers()) {
+        if (m.address == address) return m.died_by_word;
+    }
+    return false;
+}
+
 TEST_CASE("objects: only enemies are shared") {
     CHECK(CoopObjects::IsShared("Enemy_Stalchild"));
     CHECK_FALSE(CoopObjects::IsShared("Item_Bomb"));
@@ -800,14 +808,6 @@ TEST_CASE("objects: animals and townspeople are shared too (hits on a cucco)") {
     CHECK_FALSE(CoopObjects::IsShared("Npc_Navi"));
     CHECK_FALSE(CoopObjects::IsShared("Npc_Equipment_002"));
     CHECK_FALSE(CoopObjects::IsShared("Npc_Invisible_Hylia_Dampe_001"));
-}
-
-TEST_CASE("objects: the enemies' brain path is on unless 0 or off (defaults-sweep-0121)") {
-    CHECK(CoopObjects::EnemyBrainSwitch(""));   // unset: on (OWNER 2026-11-29)
-    CHECK_FALSE(CoopObjects::EnemyBrainSwitch("off"));
-    CHECK_FALSE(CoopObjects::EnemyBrainSwitch("Off"));
-    CHECK_FALSE(CoopObjects::EnemyBrainSwitch("0"));
-    CHECK(CoopObjects::EnemyBrainSwitch("1"));
 }
 
 TEST_CASE("objects: the enemies' brain path takes plain enemies only (fable-g4-enemies)") {
@@ -3755,7 +3755,7 @@ TEST_CASE("objects: report 99 review, our own one of a copy killed here is dead,
         lowered = lowered || (w.address == 0x950 && w.life == 0);
     }
     CHECK(lowered);
-    CHECK(b.TakeQuietKills().size() == 1);  // NEXT2-72: no second drop (the copy's death rolled it)
+    CHECK(DiedByWord(b, 0x950));  // NEXT2-72: no second drop (the copy's death rolled it; verdict rule 2)
     // ... is never listed (the server keeps the kill: no respawn) and never
     // announced.
     for (const auto& p : All<proto::ObjectPresent>(step)) {
@@ -4099,50 +4099,6 @@ TEST_CASE("objects: an enemy that stops being ours follows the new owner at once
     Own(sync, id, 1, 2);
     Tick(sync, 1450 * kMs, {Enemy(0x100, 0x11, 4, 51.0f)});
     CHECK(sync.OwnerOf(id) == 2);
-}
-
-TEST_CASE("objects: the AI hold covers enemy copies only, and ends when one becomes ours") {
-    Sync sync;
-    const std::vector<Seen> seen{Enemy(0x100, 0x11, 4, 50.0f),
-                                 Enemy(0x200, 0x22, 4, 60.0f, "Animal_Cucco"),
-                                 Enemy(0x300, 0x33, 4, 70.0f)};
-    Tick(sync, 0, seen);
-    CHECK(sync.Holds(10 * kMs).empty());  // no owner yet: its own AI runs
-    const auto sample = [&](std::uint64_t address, std::uint64_t t) {
-        proto::ObjectSample s;
-        s.player_number = 2;
-        s.id = *sync.IdOf(address);
-        s.state.time = {t, 0};
-        s.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
-        sync.Receive(s);
-    };
-    Own(sync, *sync.IdOf(0x100), 2);
-    Own(sync, *sync.IdOf(0x200), 2);
-    Own(sync, *sync.IdOf(0x300), 1);
-    Tick(sync, 900 * kMs, seen);
-    CHECK(sync.Holds(950 * kMs).empty());  // player 2's, but no sample to follow yet
-    sample(0x100, 1000 * kMs);
-    sample(0x200, 1000 * kMs);
-    Tick(sync, 1050 * kMs, seen);
-    // The enemy copy is held; the animal copy and our own enemy are not.
-    CHECK(sync.Holds(1100 * kMs) == std::vector<std::uint64_t>{0x100});
-    // The owner falls silent: the copy is let go with its pose.
-    CHECK(sync.Holds(1000 * kMs + Sync::kPoseStaleUs + kMs).empty());
-    // It becomes ours: not held from the next list on.
-    Own(sync, *sync.IdOf(0x100), 1, 1);
-    Tick(sync, 1150 * kMs, seen);
-    CHECK(sync.Holds(1160 * kMs).empty());
-    // And held again once it is player 2's and placed again.
-    Own(sync, *sync.IdOf(0x100), 2, 2);
-    proto::ObjectSample s;
-    s.player_number = 2;
-    s.id = *sync.IdOf(0x100);
-    s.epoch = 2;
-    s.state.time = {1200 * kMs, 0};
-    s.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
-    sync.Receive(s);
-    Tick(sync, 1250 * kMs, seen);
-    CHECK(sync.Holds(1260 * kMs) == std::vector<std::uint64_t>{0x100});
 }
 
 TEST_CASE("objects: the AI hold's table and hook") {
@@ -5815,12 +5771,9 @@ TEST_CASE("objects: a kill from before we came dies through our game, deleted on
     CHECK(step.writes[0].life == 0);
     CHECK(sync.Removes().empty());
     CHECK(All<proto::Damage>(step).empty());
-    // NEXT2-72: its drop was rolled in the killer's game long ago; the drop share drops the one ours rolls here.
-    const auto quiet = sync.TakeQuietKills();
-    REQUIRE(quiet.size() == 1);
-    CHECK(quiet[0].address == 0x100);  // the enemy's own actor: only its end's roll is taken
-    CHECK(quiet[0].at[0] == doctest::Approx(0.0f));
-    CHECK(sync.TakeQuietKills().empty());
+    // NEXT2-72: its drop was rolled in the killer's game long ago; our game's roll here is stopped at the create
+    // (design-drop-owner-roll-0142 verdict rule 2), though no owner was named to us.
+    CHECK(DiedByWord(sync, 0x100));
     // Still standing after the grace: deleted.
     Tick(sync, 3100 * kMs, {Enemy(0x100, 0x11, 0)}, 2);
     CHECK(sync.Removes() == std::vector<std::uint64_t>{0x100});
@@ -5846,7 +5799,7 @@ TEST_CASE("objects: who said an enemy died outlives its owner's dead remove, and
     CHECK(sync.OwnerOf(0x100) == std::optional<std::uint8_t>{1});
     sync.Receive(Dead(id, 1));
     Tick(sync, 50 * kMs, {Enemy(0x100, 0x11, 2)}, 2);
-    CHECK(sync.TakeQuietKills().empty());  // its owner's kill: the drops of both games are matched as usual
+    CHECK(DiedByWord(sync, 0x100));  // its owner's kill: our copy's own roll is stopped (verdict rule 2)
     CHECK_FALSE(sync.OwnerOf(0x100).has_value());
     CHECK(sync.OwnerOrDeathOwnerOf(0x100) == std::optional<std::uint8_t>{1});
     CHECK(sync.Self() == 2);
@@ -6414,7 +6367,6 @@ TEST_CASE("objects: a boss's brain and action verbs go with its samples, a new o
     REQUIRE(in.size() == 1);
     CHECK(in[0].first == 0x200);
     CHECK(in[0].second.brain_verb == 3);
-    CHECK(copy.Holds(1020 * kMs).empty());
 
     // A new owner (player 3): the old owner's state is not handed on as the
     // new owner's; the AI still runs; the new owner's first sample is taken,
@@ -6422,7 +6374,6 @@ TEST_CASE("objects: a boss's brain and action verbs go with its samples, a new o
     Own(copy, id, 3, 5);
     Tick(copy, 1100 * kMs, {c}, 2);
     CHECK(copy.BossVerbsIn().empty());
-    CHECK(copy.Holds(1110 * kMs).empty());
     s.player_number = 3;
     s.epoch = 5;
     s.state.bsa = proto::BossBsa{1, 7, std::nullopt, {}};
@@ -12283,6 +12234,139 @@ TEST_CASE("objects: fix-lost-kill-split-0143, a DAMAGE for our enemy not on our 
         Own(owner, id, 1, 3);
         CHECK(Tick(owner, 2700 * kMs, {Enemy(0x100, 0x11, 4)}).writes.empty());
     }
+}
+
+
+// design-child-ids-0142 phase 1: a made child is named by its maker slot (maker id, holder hash, item).
+namespace {
+constexpr std::uint32_t kLeeverHolder = 0xf6c1cd40u;  // Murmur3("Leever"), coop_holders.inc
+const proto::ObjectId kBigLeever{proto::ObjectKind::placed, 0, 0x11};
+Seen BigLeever() { return Enemy(0x100, 0x11, 4, 0.0f, "Enemy_Leever_Big"); }
+Seen LeeverIn(std::uint64_t address, float x, std::uint8_t item) {
+    Seen s = Enemy(address, 0, 2, x, "Enemy_Leever");
+    s.child_slot = CoopObjects::ChildSlotSeen{0x100, kLeeverHolder, item};
+    return s;
+}
+proto::ObjectSpawn OwnersLeever(std::uint64_t n, float x, std::uint8_t item) {
+    proto::ObjectSpawn s;
+    s.player_number = 2;
+    s.id = {proto::ObjectKind::made, 2, n};
+    s.actor = "Enemy_Leever";
+    s.state.position = proto::Vec3{x, 0.0f, 0.0f};
+    s.state.slot = proto::ObjectSlot{kBigLeever, kLeeverHolder, item};
+    return s;
+}
+}  // namespace
+
+TEST_CASE("objects: our maker's child is shared with its maker slot (design-child-ids-0142 P1)") {
+    const auto leevers = [](const Step& step) {
+        std::vector<proto::ObjectSpawn> out;
+        for (const auto& s : All<proto::ObjectSpawn>(step)) {
+            if (s.actor == "Enemy_Leever") out.push_back(s);
+        }
+        return out;
+    };
+    Sync sync;
+    Tick(sync, 10 * kMs, {BigLeever()});
+    Own(sync, kBigLeever, 1);
+    Tick(sync, 15 * kMs, {BigLeever()});
+    const auto spawns = leevers(Tick(sync, 20 * kMs, {BigLeever(), LeeverIn(0x200, 3.0f, 2)}));
+    REQUIRE(spawns.size() == 1);
+    CHECK(spawns[0].actor == "Enemy_Leever");
+    CHECK(spawns[0].id.kind == proto::ObjectKind::made);
+    REQUIRE(spawns[0].state.slot);
+    CHECK(*spawns[0].state.slot == proto::ObjectSlot{kBigLeever, kLeeverHolder, 2});
+    // The kill switch (LICHII_COOP_CHILD_SLOTS=0): today's rule, no slot on any spawn.
+    Sync off;
+    off.SetChildSlots(false);
+    Tick(off, 10 * kMs, {BigLeever()});
+    Own(off, kBigLeever, 1);
+    Tick(off, 15 * kMs, {BigLeever()});
+    for (const auto& s : leevers(Tick(off, 20 * kMs, {BigLeever(), LeeverIn(0x200, 3.0f, 2)}))) {
+        CHECK_FALSE(s.state.slot);
+    }
+}
+
+TEST_CASE("objects: two siblings 1 m apart bind by their slot, not by place (design-child-ids-0142 P1)") {
+    Sync sync;
+    Tick(sync, 10 * kMs, {BigLeever()});
+    Own(sync, kBigLeever, 2);
+    // The owner's item 0 stands at 3 m and item 1 at 2 m; ours the other way round (place would swap them).
+    const proto::ObjectSpawn first = OwnersLeever(1, 3.0f, 0);
+    const proto::ObjectSpawn second = OwnersLeever(2, 2.0f, 1);
+    sync.Receive(first);
+    sync.Receive(second);
+    Tick(sync, 20 * kMs, {BigLeever()});
+    CHECK(sync.Creates().empty());  // our own maker may fill the slots: the director waits
+    // design-child-ids-0142 P2: the create wrap's row says two of the maker's children are awaited (its fill passes).
+    bool listed = false;
+    for (const auto& m : sync.DropMakers()) {
+        if (m.address != 0x100) continue;
+        listed = true;
+        CHECK(m.awaited == 2);
+    }
+    CHECK(listed);
+    const std::vector<Seen> walk{BigLeever(), LeeverIn(0x200, 2.0f, 0), LeeverIn(0x300, 3.0f, 1)};
+    const Step step = Tick(sync, 30 * kMs, walk);
+    CHECK(All<proto::ObjectSpawn>(step).empty());
+    REQUIRE(sync.IdOf(0x200));
+    REQUIRE(sync.IdOf(0x300));
+    CHECK(*sync.IdOf(0x200) == first.id);
+    CHECK(*sync.IdOf(0x300) == second.id);
+    CHECK(sync.Removes().empty());
+    // P2: while the owner's words were open the create wrap let our maker's fill through; bound, none is open.
+    for (const auto& m : sync.DropMakers()) {
+        if (m.address == 0x100) CHECK(m.awaited == 0);
+    }
+    Tick(sync, 30 * kMs + Sync::kSlotWaitUs + kMs, walk);
+    CHECK(sync.Creates().empty());  // bound: never made by name as well
+    // The owner's item 0 child goes: that one goes here, not its sibling.
+    sync.Receive(proto::ObjectRemove{2, first.id, 0, proto::RemoveReason::gone, {}});
+    Tick(sync, 40 * kMs + Sync::kSlotWaitUs, walk);
+    const auto removes = sync.Removes();
+    CHECK(std::find(removes.begin(), removes.end(), 0x200) != removes.end());
+    CHECK(std::find(removes.begin(), removes.end(), 0x300) == removes.end());
+}
+
+TEST_CASE("objects: a copy maker's own fill waits for the owner's word, then goes (design-child-ids-0142 P1)") {
+    Sync sync;
+    Tick(sync, 10 * kMs, {BigLeever()});
+    Own(sync, kBigLeever, 2);
+    const std::vector<Seen> walk{BigLeever(), LeeverIn(0x200, 2.0f, 4)};
+    CHECK(All<proto::ObjectSpawn>(Tick(sync, 20 * kMs, walk)).empty());
+    CHECK_FALSE(sync.IdOf(0x200));
+    CHECK(sync.Removes().empty());  // held, not deleted yet
+    Tick(sync, 20 * kMs + Sync::kSlotWaitUs, walk);
+    const auto removes = sync.Removes();
+    CHECK(std::find(removes.begin(), removes.end(), 0x200) != removes.end());
+}
+
+TEST_CASE("objects: an announced slot our maker never fills is made by name (design-child-ids-0142 P1)") {
+    Sync sync;
+    Tick(sync, 10 * kMs, {BigLeever()});
+    Own(sync, kBigLeever, 2);
+    sync.Receive(OwnersLeever(1, 3.0f, 0));
+    Tick(sync, 20 * kMs, {BigLeever()});
+    CHECK(sync.Creates().empty());
+    Tick(sync, 20 * kMs + Sync::kSlotWaitUs, {BigLeever()});
+    const auto creates = sync.Creates();
+    REQUIRE(creates.size() == 1);
+    CHECK(creates[0].name == "Enemy_Leever");
+}
+
+TEST_CASE("objects: a child named by its slot follows the maker that holds it, not the nearest (design-child-ids-0142 P1)") {
+    using CoopObjects::GroupInput;
+    using CoopObjects::GroupsOf;
+    const proto::ObjectId near{proto::ObjectKind::placed, 0, 0x22};
+    const proto::ObjectId little{proto::ObjectKind::made, 2, 5};
+    const proto::ObjectId maker{proto::ObjectKind::placed, 0, 0x11};
+    const std::vector<GroupInput> walk{{maker, "Enemy_Floormaster", {20.0f, 0.0f, 0.0f}},
+                                       {near, "Enemy_Floormaster", {1.0f, 0.0f, 0.0f}},
+                                       {little, "Enemy_Floormaster_Little", {0.0f, 0.0f, 0.0f}, maker}};
+    const auto groups = GroupsOf(walk);
+    const auto it = std::find_if(groups.begin(), groups.end(), [&](const auto& e) { return e.member == little; });
+    REQUIRE(it != groups.end());
+    CHECK(it->root == maker);
 }
 
 TEST_CASE("objects: boss copies publish their owner's life by Life component, ours never (enemy hearts P2)") {

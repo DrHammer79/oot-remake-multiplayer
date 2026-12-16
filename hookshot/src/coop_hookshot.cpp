@@ -91,6 +91,7 @@
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1: the copy's ask gate
 #include "coop_shooter_probe.h"
 #include "coop_drop_probe.h"
+#include "coop_child_probe.h"  // design-child-ids-0142 P2: the holder table (a copy maker's own fill)
 #include "coop_drops.h"
 #include "coop_stance.h"
 #include "coop_discord_rpc.h"
@@ -663,13 +664,8 @@ void SetBossNative() {
         t.SetTurns(turns);
         LOG_INFO(Core, "coop: bosses: turns {} (LICHII_COOP_BOSS_TURNS)", turns ? "on" : "off");
     }
-    // enemy-sync phase 2: copies held from their owner's first state (the kill switch until phase 7).
-    const bool held = CoopBossNative::CopyBodySwitch(Env("LICHII_COOP_COPY_BODY"));
-    if (t.HeldFromFirstOn() != held) {
-        t.SetHeldFromFirst(held);
-        LOG_INFO(Core, "coop: bosses: copies held from the owner's first state {} (LICHII_COOP_COPY_BODY)",
-                 held ? "on" : "off");
-    }
+    // enemy-sync phase 2: copies are held from their owner's first state (Table::held_from_first_, always on since
+    // phase 7 removed the LICHII_COOP_COPY_BODY kill switch).
     // design-150-darklink-mirror-0141: each game's Dark Link mirrors its own Link (kill switch).
     const bool mirror = CoopBossNative::MirrorSwitch(Env("LICHII_COOP_DARKLINK_MIRROR"));
     if (t.MirrorOn() != mirror) {
@@ -3883,6 +3879,60 @@ thread_local std::uint64_t t_life_pass = 0;
 // (LIFE_STOPS passed for this component: that step's death keeps no revive, LIFE_REVIVE)
 thread_local std::uint64_t t_life_dead = 0;
 
+// design-drop-owner-roll-0142 phase 1: the verdict for one common drop create (CoopDrops::VerdictOf). The maker is
+// read from the create's caller frame (CoopDrops::Makers::InFrame, a guess until the phase 0 'dropprobe' lines are
+// read). A stop sets t_create_stop; a pass by a shared maker notes our roll's source.
+void DropVerdict(const char* name, std::uint64_t arg, const float (&place)[3]) {
+    const auto found = CoopDrops::TheMakers().InFrame(
+        [](std::uint64_t at, void* out, std::size_t n) { return CoopRuntime::Read(at, out, n); }, arg);
+    const CoopDrops::Verdict v = CoopDrops::VerdictOf(found ? &found->row : nullptr);
+    static std::atomic<int> said{0};
+    if (found && said.fetch_add(1) < 40) {
+        LOG_INFO(Core,
+                 "coop: drops: owner-roll guess: {} created with shared thing {:#x} at arg{:+#x} in its caller's frame: "
+                 "{} ({}) (confirm: the 'coop: dropprobe: drop create' lines name the dying thing at that arg slot on "
+                 "both games; overturn: another slot or none; switch LICHII_COOP_DROPS_OWNER_ROLL=0)",
+                 name, found->address, found->offset, CoopDrops::VerdictName(v),
+                 CoopDrops::Stops(v) ? (CoopDrops::IsSupply(name) ? "kept as its player's own" : "stopped")
+                                     : "rolled here");
+    }
+    const bool supply = CoopDrops::IsSupply(name);
+    if (CoopDrops::Stops(v) && !supply) {
+        t_create_stop = true;
+        return;
+    }
+    if (found) {
+        CoopDrops::TheMakers().NoteRoll({name, {place[0], place[1], place[2]}, found->row.id, CoopDrops::SteadyMs(),
+                                         !CoopDrops::Stops(v), v == CoopDrops::Verdict::owned});
+    }
+}
+
+// design-child-ids-0142 phase 2: the maker of a holder child's create, read from the create's caller frame as the drop
+// verdict reads a drop's (a guess until the phase 0 'child-probe' lines are read). A copy maker's own fill is stopped.
+void ChildVerdict(const char* name, std::uint64_t arg) {
+    const auto found = CoopDrops::TheMakers().InFrame(
+        [](std::uint64_t at, void* out, std::size_t n) { return CoopRuntime::Read(at, out, n); }, arg);
+    if (!found) {
+        return;  // no shared maker in the frame: the objects layer's slot rules (hold, refuse) decide after the create
+    }
+    const bool stop = CoopChildProbe::StopsChildCreate(name, found->row.name, found->row.owned, found->row.awaited != 0);
+    static std::atomic<int> said{0};
+    if (said.fetch_add(1) < 40) {
+        LOG_INFO(Core,
+                 "coop: child-slot guess: {} created by shared {} {:#x} at arg{:+#x} in its caller's frame: {} (confirm: "
+                 "the 'coop: child-probe: child' line names that maker for it; overturn: another maker or none; switch "
+                 "LICHII_COOP_CHILD_SLOTS=0)",
+                 name, found->row.name, found->address, found->offset,
+                 stop ? "a copy's own fill, stopped"
+                      : (found->row.owned ? "ours, made"
+                                          : (found->row.awaited != 0 ? "the owner's announced child, made to bind"
+                                                                     : "not its holder's maker, made")));
+    }
+    if (stop) {
+        t_create_stop = true;
+    }
+}
+
 // The world hooks (patch 0005): the game's C hands its world events here instead of into caves and guest rings.
 int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
     if (!g_on) {
@@ -4091,6 +4141,20 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                         (CoopEnemyShots::StopAtCreate(name, {place[0], place[1], place[2]}, shot ? shooter : 0) ||
                          // Native boss sync: a copy boss's own minion (the owner's comes as a copy).
                          CoopBossNative::TheTable().CopyMakes(CoopObjects::MinionMaker(name)));
+        // design-drop-owner-roll-0142 phase 1: a common drop (rupees, fairies) is rolled only by its thing's roller;
+        // a copy's own roll is stopped here, before the actor exists. Our roller's roll notes its source for DROP_SPAWN.
+        // Phase 2: a supply roll (hearts, magic, ammo: the player's own stock) is never stopped; its verdict says
+        // whether our game is its roller (announced with its source) or keeps it only if the roller's is that kind.
+        if (!t_create_stop && name[0] != 0 && !CoopActorEvents::Ours(t_own_call, t_copy_game) &&
+            CoopDrops::IsDrop(name) && CoopDrops::OwnerRollOn()) {
+            DropVerdict(name, arg, place);
+        }
+        // design-child-ids-0142 phase 2: a copy maker's own fill of a holder (Littles, Leevers, Gohma's eggs, Meg's
+        // decoys ...) is stopped before it exists; the owner's child comes by its slot and is made here by name.
+        if (!t_create_stop && name[0] != 0 && !CoopActorEvents::Ours(t_own_call, t_copy_game) &&
+            CoopChildProbe::ChildSlotsOn() && CoopChildProbe::IsHolderChild(name)) {
+            ChildVerdict(name, arg);
+        }
         // Twinrova hand-over: her bullets are made here once and woken later; their handles are kept
         // (coop_boss_shots.h). b: where the game keeps the request.
         if (!t_create_stop && CoopBossShots::IsBullet(name) && CoopBossShots::TheTable().On()) {

@@ -70,6 +70,9 @@ enum class ObjectComponent : std::uint16_t {
   aim = 35,
   // design-boss-event-flag-0142 P1: the owner's boss asked for a scene of its own (its rise count, BossAskMark).
   ask = 36,
+  // design-child-ids-0142 phase 1: a made child's place in its maker's ActorHolder (ObjectSlot below), on its
+  // OBJECT_SPAWN only. Older builds skip it by its length.
+  slot = 37,
 };
 
 struct ObjectLife {
@@ -398,6 +401,18 @@ bool ValidShotName(std::string_view name);
 
 // The components of OBJECT_SAMPLE, OBJECT_SPAWN and HANDOVER_STATE. time is
 // always sent; the others when the sender has them. Floats must be finite.
+// Component 37 (design-child-ids-0142 phase 1): a made child named by its slot in its maker: the maker's object
+// id, the Murmur3 x86 32 hash of the holder's name in the maker's pack (ActorHolderParam, coop_holders.inc) and
+// the item (the child's word in the maker's holder block, the same in every game for the same child place). Sent
+// by the maker's owner on the child's OBJECT_SPAWN, once per child life; 15 bytes.
+struct ObjectSlot {
+  ObjectId maker;
+  std::uint32_t holder = 0;
+  std::uint8_t item = 0;
+  bool operator==(const ObjectSlot&) const = default;
+  auto operator<=>(const ObjectSlot&) const = default;
+};
+
 struct ObjectState {
   SampleTime time;
   std::optional<Vec3> position;
@@ -424,6 +439,7 @@ struct ObjectState {
   std::optional<StatusLook> status;                 // design-enemy-status-looks P1: its bad condition (34)
   std::optional<BossAim> aim;                       // design-boss-target-steer-0142 P1: the boss's pick + hits (35)
   std::optional<BossAskMark> ask;                   // design-boss-event-flag-0142 P1: its owner's scene ask (36)
+  std::optional<ObjectSlot> slot{};                 // design-child-ids-0142 P1: a made child's maker slot (37)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s
@@ -669,6 +685,9 @@ struct ObjectGroup {
 namespace drop_spawn {
 inline constexpr std::uint8_t owned = 1u << 0;  // the sender owns what dropped it
 inline constexpr std::uint8_t again = 1u << 1;  // told again for a player who came later
+// design-drop-owner-roll-0142 phase 1 (protocol 27): the thing that left it follows (DropSpawn::source). The server
+// relays the first sourced common drop per source per scene only.
+inline constexpr std::uint8_t sourced = 1u << 2;
 }  // namespace drop_spawn
 
 struct DropSpawn {
@@ -679,6 +698,7 @@ struct DropSpawn {
   Vec3 position{};
   std::uint64_t time_us = 0;  // server time when its maker first saw it
   std::uint8_t flags = 0;     // drop_spawn bits
+  ObjectId source{};          // with drop_spawn::sourced: the shared thing whose death rolled it (its roller's word)
   bool operator==(const DropSpawn&) const = default;
 };
 
