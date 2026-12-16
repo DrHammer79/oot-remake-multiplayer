@@ -1020,6 +1020,18 @@ Error check_object_state(const ObjectState& s) {
   }
   if (s.orders) COOP_TRY(check_orders(*s.orders));
   if (s.part_orders) COOP_TRY(check_part_orders(*s.part_orders));
+  if (s.aim) {  // design-boss-target-steer-0142 P1
+    if (s.aim->player > kMaxPlayers || s.aim->hits.size() > kMaxBossAimHits) return Error::bad_value;
+    std::uint32_t before = 0;
+    for (const BossAimHit& h : s.aim->hits) {
+      if (h.seq <= before || h.player < 1 || h.player > kMaxPlayers || h.quarters < 0 ||
+          h.quarters > kMaxBossAimQuarters || !all_finite(h.at)) {
+        return Error::bad_value;
+      }
+      before = h.seq;
+    }
+  }
+  if (s.ask && s.ask->seq == 0) return Error::bad_value;  // design-boss-event-flag-0142 P1
   if (s.status) COOP_TRY(check_status(*s.status));
   if (s.look) {
     const ObjectLook& l = *s.look;
@@ -1160,6 +1172,21 @@ void write_object_state(const ObjectState& s, Writer& w) {
   }
   if (s.orders) {
     component(ObjectComponent::orders, [&] { write_orders(*s.orders, w); });
+  }
+  if (s.aim) {
+    component(ObjectComponent::aim, [&] {  // design-boss-target-steer-0142 P1
+      w.u8(s.aim->player);
+      w.u8(static_cast<std::uint8_t>(s.aim->hits.size()));
+      for (const BossAimHit& h : s.aim->hits) {
+        w.u32(h.seq);
+        w.u8(h.player);
+        w.u32(static_cast<std::uint32_t>(h.quarters));
+        for (const float f : h.at) w.f32(f);
+      }
+    });
+  }
+  if (s.ask) {
+    component(ObjectComponent::ask, [&] { w.u32(s.ask->seq); });  // design-boss-event-flag-0142 P1
   }
   if (s.part_orders) {
     component(ObjectComponent::part_orders, [&] {  // design-boss-part-targets S4
@@ -2274,6 +2301,34 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
     }
     case ObjectComponent::orders:
       return read_orders(c, s.orders.emplace());
+    case ObjectComponent::aim: {  // design-boss-target-steer-0142 P1
+      BossAim& a = s.aim.emplace();
+      std::uint8_t count = 0;
+      COOP_READ(c.u8(a.player));
+      COOP_READ(c.u8(count));
+      if (a.player > kMaxPlayers || count > kMaxBossAimHits) return Error::bad_value;
+      std::uint32_t before = 0;
+      for (std::uint8_t i = 0; i < count; ++i) {
+        BossAimHit& h = a.hits.emplace_back();
+        std::uint32_t quarters = 0;
+        COOP_READ(c.u32(h.seq));
+        COOP_READ(c.u8(h.player));
+        COOP_READ(c.u32(quarters));
+        h.quarters = static_cast<std::int32_t>(quarters);
+        COOP_TRY(read_floats(c, h.at));
+        if (h.seq <= before || h.player < 1 || h.player > kMaxPlayers || h.quarters < 0 ||
+            h.quarters > kMaxBossAimQuarters) {
+          return Error::bad_value;
+        }
+        before = h.seq;
+      }
+      return Error::none;
+    }
+    case ObjectComponent::ask: {  // design-boss-event-flag-0142 P1
+      BossAskMark& a = s.ask.emplace();
+      COOP_READ(c.u32(a.seq));
+      return a.seq == 0 ? Error::bad_value : Error::none;
+    }
     case ObjectComponent::part_orders: {  // design-boss-part-targets S4
       BossPartOrders& p = s.part_orders.emplace();
       std::uint8_t count = 0;
