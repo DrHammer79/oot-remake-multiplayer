@@ -972,6 +972,12 @@ void SayGuesses() {
     LOG_INFO(Core, "coop: boss aim guess: Ganon's second half (a plain part) has its own Target slot 0 and is in the "
              "walk's owned reads; confirmed by a 'boss aim: Enemy_DungeonBoss_Ganon_SecondHalfBattle slot 0 set' line, "
              "overturned by none in his second half while two players fight him");
+    LOG_INFO(Core, "coop: boss aim guess: Barinade's beam aims at her own Target slot 0 (verb TargetSlot 0, "
+             "fix-boss-sync-sh2-aim), so it follows the pick on every screen; confirmed by her 'slot 0 set to Pn's copy' "
+             "lines while the beam sweeps to that player on both screens, overturned by a beam still at our Link");
+    LOG_INFO(Core, "coop: boss aim guess: a hit of Barinade's beam (each game's own lasting beam) names the beam actor, "
+             "not her, as its attacker, so it is not sent on (the hit player's own beam hits them); confirmed by no "
+             "'our boss hit Pn' line for her beam, overturned by one (then the player loses hearts twice)");
     LOG_INFO(Core, "coop: boss aim guess: the boss's area is {} m around it, hysteresis {} m; overturned by a "
              "'goes at' line naming a player outside the room", CoopBossAim::kAreaM, CoopBossAim::kHysteresisM);
 }
