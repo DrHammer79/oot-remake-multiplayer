@@ -12298,6 +12298,14 @@ TEST_CASE("objects: two siblings 1 m apart bind by their slot, not by place (des
     sync.Receive(second);
     Tick(sync, 20 * kMs, {BigLeever()});
     CHECK(sync.Creates().empty());  // our own maker may fill the slots: the director waits
+    // design-child-ids-0142 P2: the create wrap's row says two of the maker's children are awaited (its fill passes).
+    bool listed = false;
+    for (const auto& m : sync.DropMakers()) {
+        if (m.address != 0x100) continue;
+        listed = true;
+        CHECK(m.awaited == 2);
+    }
+    CHECK(listed);
     const std::vector<Seen> walk{BigLeever(), LeeverIn(0x200, 2.0f, 0), LeeverIn(0x300, 3.0f, 1)};
     const Step step = Tick(sync, 30 * kMs, walk);
     CHECK(All<proto::ObjectSpawn>(step).empty());
@@ -12306,6 +12314,10 @@ TEST_CASE("objects: two siblings 1 m apart bind by their slot, not by place (des
     CHECK(*sync.IdOf(0x200) == first.id);
     CHECK(*sync.IdOf(0x300) == second.id);
     CHECK(sync.Removes().empty());
+    // P2: while the owner's words were open the create wrap let our maker's fill through; bound, none is open.
+    for (const auto& m : sync.DropMakers()) {
+        if (m.address == 0x100) CHECK(m.awaited == 0);
+    }
     Tick(sync, 30 * kMs + Sync::kSlotWaitUs + kMs, walk);
     CHECK(sync.Creates().empty());  // bound: never made by name as well
     // The owner's item 0 child goes: that one goes here, not its sibling.

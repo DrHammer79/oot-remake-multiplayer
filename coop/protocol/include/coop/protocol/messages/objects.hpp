@@ -67,7 +67,8 @@ enum class ObjectComponent : std::uint16_t {
   status = 34,
   // design-child-ids-0142 phase 1: a made child's place in its maker's ActorHolder (ObjectSlot below), on its
   // OBJECT_SPAWN only. Older builds skip it by its length.
-  slot = 35,
+  // (35 aim and 36 ask are claimed by build-boss-aim-0144-3.)
+  slot = 37,
 };
 
 struct ObjectLife {
@@ -369,7 +370,7 @@ bool ValidShotName(std::string_view name);
 
 // The components of OBJECT_SAMPLE, OBJECT_SPAWN and HANDOVER_STATE. time is
 // always sent; the others when the sender has them. Floats must be finite.
-// Component 35 (design-child-ids-0142 phase 1): a made child named by its slot in its maker: the maker's object
+// Component 37 (design-child-ids-0142 phase 1): a made child named by its slot in its maker: the maker's object
 // id, the Murmur3 x86 32 hash of the holder's name in the maker's pack (ActorHolderParam, coop_holders.inc) and
 // the item (the child's word in the maker's holder block, the same in every game for the same child place). Sent
 // by the maker's owner on the child's OBJECT_SPAWN, once per child life; 15 bytes.
@@ -405,7 +406,7 @@ struct ObjectState {
   std::optional<ObjectLook> look;                   // row 344: its model's stun look (component 31)
   std::optional<BossPartOrders> part_orders;        // design-boss-part-targets S4: a root's orders per part (32)
   std::optional<StatusLook> status;                 // design-enemy-status-looks P1: its bad condition (34)
-  std::optional<ObjectSlot> slot;                   // design-child-ids-0142 P1: a made child's maker slot (35)
+  std::optional<ObjectSlot> slot;                   // design-child-ids-0142 P1: a made child's maker slot (37)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s

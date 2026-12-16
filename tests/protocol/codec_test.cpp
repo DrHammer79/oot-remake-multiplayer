@@ -4989,8 +4989,8 @@ TEST_CASE("horse hits: type 575, round-trip and refuse bad values") {
   CHECK(std::get<HorseHit>(relayed).player_number == 1);
 }
 
-TEST_CASE("a made child's spawn names its maker slot, component 35 (design-child-ids-0142 P1)") {
-  CHECK(static_cast<int>(ObjectComponent::slot) == 35);
+TEST_CASE("a made child's spawn names its maker slot, component 37 (design-child-ids-0142 P1)") {
+  CHECK(static_cast<int>(ObjectComponent::slot) == 37);
   ObjectSpawn s;
   s.player_number = 0;
   s.id = ObjectId{ObjectKind::made, 2, 7};

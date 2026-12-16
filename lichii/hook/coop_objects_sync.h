@@ -1411,6 +1411,9 @@ public:
         bool lifeless = false;
         bool died_by_word = false;
         std::string name;  // design-child-ids-0142 P2: the maker kind for the create wrap's child stop
+        // design-child-ids-0142 P2: the owner's slot words for this maker's children not yet bound or made here: our
+        // copy maker's own fill then passes the create wrap (it is that child: bound by its slot, SlotCallOf).
+        std::uint8_t awaited = 0;
     };
     std::vector<DropMaker> DropMakers() const;
     // design-child-ids-0142 phase 1: a made child is named by its maker slot (on by default; the kill switch
@@ -2323,7 +2326,7 @@ private:
         // where its maker made it (position moves with the copy).
         std::uint64_t twin = 0;  // kTwinRetired once that actor left our walk (the game may reuse the address)
         coop::protocol::Vec3 spawned_at{};
-        // design-child-ids-0142 phase 1: its maker slot (component 35), and whether our own actor in that slot was
+        // design-child-ids-0142 phase 1: its maker slot (component 37), and whether our own actor in that slot was
         // bound to it (then the director never makes it: Creates).
         std::optional<coop::protocol::ObjectSlot> slot;
         bool slot_bound = false;

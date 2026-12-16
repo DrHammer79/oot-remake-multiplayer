@@ -3914,7 +3914,7 @@ void ChildVerdict(const char* name, std::uint64_t arg) {
     if (!found) {
         return;  // no shared maker in the frame: the objects layer's slot rules (hold, refuse) decide after the create
     }
-    const bool stop = CoopChildProbe::StopsChildCreate(name, found->row.name, found->row.owned);
+    const bool stop = CoopChildProbe::StopsChildCreate(name, found->row.name, found->row.owned, found->row.awaited != 0);
     static std::atomic<int> said{0};
     if (said.fetch_add(1) < 40) {
         LOG_INFO(Core,
@@ -3922,7 +3922,10 @@ void ChildVerdict(const char* name, std::uint64_t arg) {
                  "the 'coop: child-probe: child' line names that maker for it; overturn: another maker or none; switch "
                  "LICHII_COOP_CHILD_SLOTS=0)",
                  name, found->row.name, found->address, found->offset,
-                 stop ? "a copy's own fill, stopped" : (found->row.owned ? "ours, made" : "not its holder's maker, made"));
+                 stop ? "a copy's own fill, stopped"
+                      : (found->row.owned ? "ours, made"
+                                          : (found->row.awaited != 0 ? "the owner's announced child, made to bind"
+                                                                     : "not its holder's maker, made")));
     }
     if (stop) {
         t_create_stop = true;
