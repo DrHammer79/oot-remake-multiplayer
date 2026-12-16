@@ -1068,4 +1068,52 @@ TEST_CASE("design-boss-event-flag-0142 P3: the boss-asked settings come from the
     CHECK(OfEvent("InsideGanonCastle_Dungeon_BossBind0") == std::optional(std::pair<std::uint8_t, Kind>{12, Kind::intro}));
     // Mini-bosses have no row.
     CHECK_FALSE(OfEvent("SageOfSpirit_MiddleBossEnd"));
+
+TEST_CASE("fix-ganon-p2-black-0144: a mid-fight stage change is never skipped (Ganon's Master Sword moment)") {
+    constexpr std::uint8_t kSword = 11;
+    REQUIRE(CoopBossScenes::Bosses()[kSword].intro == "InsideGanonCastle_Dungeon_Boss_GetMasterSword");
+    const std::string field = "FinalBattleField";
+    const Vec at{27.2f, 100.0f, -0.3f};
+    SUBCASE("a follower's is not skipped when the starter's ends (the host's 240 s black screen)") {
+        Director b;
+        b.Receive(Scene(2, kSword, proto::BossSceneKind::intro_start, at, field));
+        Actions out = b.Tick(At(at, 1, false, field), {}, 1'000'000);
+        REQUIRE(out.play == std::optional<std::string>("InsideGanonCastle_Dungeon_Boss_GetMasterSword"));
+        b.Tick(At(at, 1, true, field), Took("InsideGanonCastle_Dungeon_Boss_GetMasterSword"), 1'200'000);
+        b.Receive(Scene(2, kSword, proto::BossSceneKind::intro_end, at, field));
+        out = b.Tick(At(at, 1, true, field), {}, 50'000'000);
+        CHECK_FALSE(out.skip);
+        CHECK(b.phase(kSword) == Phase::fight);
+        CHECK_FALSE(b.Tick(At(at, 1, true, field), {}, 50'600'000).skip);
+        CHECK_FALSE(b.Tick(At(at, 1, true, field), {}, 51'200'000).skip);
+    }
+    SUBCASE("a game whose own Ganon reaches it after the first one's ended plays it too (player 3)") {
+        Director c;
+        c.Receive(Scene(2, kSword, proto::BossSceneKind::intro_start, at, field));
+        c.Tick(At(Vec{200.0f, 100.0f, 0.0f}, 3, false, field), {}, 1'000'000);  // too far: not played
+        c.Receive(Scene(2, kSword, proto::BossSceneKind::intro_end, at, field));
+        c.Tick(At(Vec{200.0f, 100.0f, 0.0f}, 3, false, field), {}, 50'000'000);
+        REQUIRE(c.phase(kSword) == Phase::fight);
+        CHECK_FALSE(c.Tick(At(at, 3, true, field), Took("InsideGanonCastle_Dungeon_Boss_GetMasterSword"), 90'000'000).skip);
+        CHECK_FALSE(c.Tick(At(at, 3, true, field), {}, 90'600'000).skip);
+    }
+    SUBCASE("Twinrova's merge and Zelda's bind: the same") {
+        for (const std::uint8_t stage : {std::uint8_t{10}, std::uint8_t{12}}) {
+            const std::string name(CoopBossScenes::Bosses()[stage].intro);
+            Director d;
+            d.Receive(Scene(2, stage, proto::BossSceneKind::intro_start, at, field));
+            d.Tick(At(at, 1, false, field), {}, 1'000'000);
+            d.Tick(At(at, 1, true, field), Took(name.c_str()), 1'200'000);
+            d.Receive(Scene(2, stage, proto::BossSceneKind::intro_end, at, field));
+            CHECK_FALSE(d.Tick(At(at, 1, true, field), {}, 20'000'000).skip);
+        }
+    }
+    SUBCASE("a boss's intro flow is still skipped as before") {
+        Director b;
+        b.Receive(Scene(2, kGohma, proto::BossSceneKind::intro_start, kInRoom));
+        b.Tick(At(kInRoom, 1), {}, 1'000'000);
+        b.Tick(At(kInRoom, 1, true), Took("Dm_Deku_BossIn"), 1'200'000);
+        b.Receive(Scene(2, kGohma, proto::BossSceneKind::intro_end, kInRoom));
+        CHECK(b.Tick(At(kInRoom, 1, true), {}, 20'000'000).skip);
+    }
 }

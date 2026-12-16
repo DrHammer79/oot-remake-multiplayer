@@ -12,7 +12,7 @@ files nothing with Longshot and never says it is a Longshot release (design-long
 - crash names.rs ISSUES = co-op's page (docs/setup.md#reporting-a-problem); Longshot's prefilled form link
   (ISSUE_FORM, issue_url, IssueFields) removed; Report manually opens ISSUES (flow.rs); the window's words, the
   box after Report and the saved report's first lines say how to send it to co-op (facts.rs, names.rs, report.rs).
-- crash report.rs: the release label is forced false (facts::release could call our packaged build a release).
+- crash report.rs: the release label is forced false (facts::release could call our packaged build a release); the crash crate's after_run test expects "release": false.
 - crash coop.rs: v3's host/hos_coop_crash.h rule in Rust (every leading tag and level word, a family holding
   the word "coop"); store.rs's two log readers (report lines, crash lines),
   diag.rs's zip and build-driver bug_report.rs's copied logs skip co-op's lines; longshot_log.txt keeps them.
@@ -775,6 +775,22 @@ index f55d33417..89594ff07 100644
 +        let _ = fs::remove_dir_all(&dir);
 +    }
 +}
+diff --git a/builder/crates/crash/tests/after_run.rs b/builder/crates/crash/tests/after_run.rs
+index dcef3b7f3..c0395badc 100644
+--- a/builder/crates/crash/tests/after_run.rs
++++ b/builder/crates/crash/tests/after_run.rs
+@@ -133,9 +133,10 @@ fn a_crash_is_shown_reported_and_sent_once() {
+     assert!(text.contains("module_offset: longshot-game+0x10") && text.contains("stack_source: read by the builder"));
+     assert!(s.send_offered());
+     let (json, shown) = s.build_report().unwrap();
++    // co-op's patch-v4 0025 forces the release label off: a co-op build is never a Longshot release.
+     assert!(
+         json.contains("\"client\": \"Longshot\"")
+-            && json.contains("\"release\": true")
++            && json.contains("\"release\": false")
+             && json.contains("at longshot-game+0x10")
+     );
+     assert!(!json.contains("x0 0000") && !json.contains("someone"), "no memory rows, no home: {json}");
 diff --git a/builder/crates/longshot-builder/src/after.rs b/builder/crates/longshot-builder/src/after.rs
 index 41b472ff2..23dae4485 100644
 --- a/builder/crates/longshot-builder/src/after.rs

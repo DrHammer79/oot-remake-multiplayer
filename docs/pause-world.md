@@ -307,6 +307,40 @@ section 2's first offsets are the starts of the records; the value is the record
   wrong meanwhile: the game's close sequence closes the backdrop screen (`MenuBG_00` / `ShortCutBG_00`), so the hidden
   panes are not drawn.
 
+### What a player sees behind a menu (design-pause-live-world phase 1, 0.14.x)
+
+In a session with "World never pauses" on, every menu and dialog below sits over the sharp, moving game. This replaces
+section 4's `kBackdropPanes`: the blur belongs to a screen, not to the menu that opens it, so the table is by screen
+(`coop_pause_world.h` `kPictureScreens` and `kPicturePanes`, decided by `PicturePlan`, tested in
+`tests/hookshot/pause_world_test.cpp`).
+
+| Screen | When it shows | Hidden while the world runs |
+|---|---|---|
+| `MenuBG_00` | the + and - menus | `P_Capture_00`, `P_Noise_00`, `P_Equipment3DFade_00` |
+| `ShortCutBG_00` | the R item choice, the ocarina's notes | `P_CaptureBG_00`, `P_CaptureClearBG_00`, `P_Grad_00` |
+| `SystemBG_00` | System page dialogs (back to title, reset options) | `P_Capture_00`, `P_Noise_00` |
+| `MessageLog_01` | the message log | `P_Capture_00`, `P_Noise_00` |
+| `EnemyInfo_00` | enemy info | `P_Capture_00` |
+| `PlusMenu_00` | the + menu's pages | `P_Equipment3DFade_00`, `P_3DFade_01`, `P_3DFade_02` (sections 5 and 6) |
+
+- **Kept:** the panels' own art, the dialog backing (`SystemBG_00` `P_Bg_00`) and the capture source panes (`C_*`).
+  `GameOver_00` is not in the table: the death screen stays as the game draws it.
+- **Screens with no menu kind** (`SystemBG_00`, `MessageLog_01`, `EnemyInfo_00`) are touched only when no hold is held
+  and the menu layer reads visible; otherwise they keep the game's picture. While one of them is made live, our Link's
+  input is held off.
+- **Restored** in the same update when the world stops running (row off, session end, another hold, a fallback).
+- **Missing pane:** a menu backdrop's own picture not found falls back to 0.12.0's pause for the session; any other
+  row is skipped and logged once, and the rest work.
+- **Unchanged:** solo, co-op idle and the row off keep the game's pause and blur (solo live menus, the design's
+  phase 3, are not built). No game patch, pack file or wire message.
+- **Log**, one line per open, 200 a session at most: `coop: pause world: <menu | quick | ocarina> up: holds <keys>,
+  released <n>, world_runs <0|1>, layer <a>-><b>, ...` for a menu, and `coop: pause world: <screen> open: kind <k>,
+  world_runs <0|1>, holds <keys>, layer read <0|1|?>, hid <panes>, input_off <0|1>` for a screen with no menu kind
+  (`hid none | kept (<why>)` when it kept the game's picture).
+- **Not proven without a game:** that music and enemy sounds go on behind every menu, and that the 3D model's own
+  scene leaves the world visible on the Equipment page. The steps are in [playtest.md](playtest.md), "Check by hand
+  (live picture behind menus)".
+
 ### 5. The Equipment page (design-pause-live-world phase 2, 0.14.x)
 
 - Phase 1 keyed the live picture on screens (`coop_pause_world.h` `kPictureScreens` / `kPicturePanes`, `PicturePlan`).
