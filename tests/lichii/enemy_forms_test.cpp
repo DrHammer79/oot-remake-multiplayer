@@ -939,7 +939,8 @@ TEST_CASE("enemy forms kinds: one row per kind, row 0 is P1's Stalchild, kForms 
     CHECK_FALSE(s.places);
     CHECK(Driver().kind().actor == "CoopForm_Stalchild");
     // Verbs (the game's enum, coop_enemy_forms_kinds.h top): each is one the enemy's own AI asks.
-    CHECK(KindOf("CoopForm_Moblin_Club") == nullptr);  // none of its AI asks Walk or Run
+    // The Moblin with club: none of its AI asks Walk or Run; a turret since design-form-kinds-families-0143 phase 4.
+    CHECK(Row("CoopForm_Moblin_Club").walk == 22);
     CHECK(s.run == 0);  // design-form-move P1 (3) R1: no Run clip in its AS (enemy_forms.py P1_KEPT now empty)
     CHECK(Row("CoopForm_Moblin").attack.verb == 116);  // RushAttack (its only attack, T1)
     CHECK(Row("CoopForm_Moblin").special.verb == 118);  // DodgeAttack (ZR on both kinds that have it, T1)
@@ -1154,9 +1155,8 @@ TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_
     // Left out: their AI starts an event or writes GameData (enemy_forms.py FORM_REFUSED_NODES), or the reasons at
     // the top of coop_enemy_forms_kinds.h.
     for (const char* out : {"CoopForm_MiddleBoss_IronKnuckle_Nabooru", "CoopForm_MiddleBoss_GerudoThief",
-                            "CoopForm_Leever_Big", "CoopForm_MiddleBoss_DarkLink", "CoopForm_MiddleBoss_FlareDancer",
-                            "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Stinger"}) {  // (Poe: phase 2's row)
-        // (Keese: a row since design-form-kinds-families-0143 phase 1)
+                            "CoopForm_Leever_Big", "CoopForm_MiddleBoss_FlareDancer"}) {  // (Poe: phase 2's row)
+        // (Keese: a row since design-form-kinds-families-0143 phase 1; Stinger phase 5; Dark Link and Meg phase 7)
         CAPTURE(out);
         CHECK(KindOf(out) == nullptr);
     }
