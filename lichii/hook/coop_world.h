@@ -36,9 +36,12 @@ bool IsBreakable(std::string_view name);
 
 // A randomizer gold twin (OOTRR `<breakable>_Gold`, pot_slice/twin.rs KINDS +
 // SUFFIX): the shuffled pot, crate, beehive, lift rock or grass tuft that
-// always respawns and makes its check's pickup when broken (row 484). Each
-// game's own: never shared, remembered, broken or deleted by co-op; whether
-// its check is taken goes by the seed's flag + pick key (row 471).
+// always respawns and makes its check's pickup when broken (row 484). Not
+// IsBreakable (the objects sync and its deletes keep away), but a world
+// object: WorldSync shares its carry and break and keeps the break while
+// anyone is in the scene, breaking it only natively (life 0), never deleting
+// it, so its pickup shows (fix-gold-twin-look-sync-0144). Whether its check is
+// taken goes by the seed's flag + pick key (row 471).
 // Obj_Token_Gold and Enemy_Skulltula_Gold are not twins.
 bool IsGoldTwin(std::string_view name);
 
@@ -858,6 +861,7 @@ private:
         bool grass = false;
         bool sign = false;
         bool faller = false;  // IsFaller: falls and stays, never moved or deleted
+        bool twin = false;    // IsGoldTwin: broken here only by life 0, never deleted, never "back"
         bool key = false;     // IsLyingKey or IsGoldToken: its taking is a break
         std::string count;    // the count it adds to (KeyCountOf, kTokenCount)
         bool shifter = false; // IsShifter
@@ -876,7 +880,7 @@ private:
         std::uint64_t held_us = 0;  // since when our Link stands at it, opened elsewhere (0: not)
         // A break from elsewhere being made here.
         std::uint64_t life_written_us = 0;
-        int faller_tries = 0;  // life 0 writes to a faller (kFallerTries)
+        int faller_tries = 0;  // life 0 writes to a faller or a gold twin (kFallerTries)
         bool remove = false;
         // Moves.
         coop::protocol::Vec3 rest{};       // where it last rested for everyone
@@ -945,6 +949,7 @@ private:
     void HeldBreaks(std::uint64_t now_us, Out& out);
     std::map<std::uint64_t, Held> held_breaks_;  // by placement hash, this scene
     void MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out);
+    void TwinBreak(Object& o, const Break& b, std::uint64_t now_us, Out& out);  // a gold twin: life 0 only
     // One small key back to our game for a lock opened twice (marks `b`),
     // only against a drop of our own key count in the last kOwnDropUs (that
     // drop is then used up).
@@ -975,7 +980,7 @@ private:
     std::vector<std::string> refund_notes_;
     std::vector<std::pair<std::uint32_t, std::uint64_t>> own_drops_;  // (key flag, when)
     bool no_key_logged_ = false;
-    bool twins_said_ = false;  // row 484: the scene's gold twins logged once
+    bool twins_said_ = false;  // the scene's gold twins logged once
     std::uint64_t lent_hash_ = 0;         // the lock a lent key is out for (0: none)
     std::uint32_t lent_key_ = 0;            // its count's flag, to take it back
     std::vector<std::uint32_t> lend_back_;  // lent keys to take back, for this Tick's Out::lend_returns

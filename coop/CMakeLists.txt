@@ -6,6 +6,7 @@ add_library(coop_protocol STATIC
   protocol/src/mod_world.cpp
   protocol/src/official_mark.cpp
   protocol/src/race.cpp
+  protocol/src/spawn_guard.cpp
   protocol/src/heroes_villains.cpp
   protocol/src/traffic_crypto.cpp
 )
