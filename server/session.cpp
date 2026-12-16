@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <random>
 #include <set>
 #include <utility>
 
@@ -97,6 +98,10 @@ std::uint64_t Stats::dropped() const {
 Session::Session(SessionConfig config)
     : config_(std::move(config)), pvp_(config_.pvp), party_wait_(config_.party_wait), dbno_(config_.dbno) {
   dbno_.set_by = 0;
+  // design-reset-fence-seq-0144: FLAG_LOAD's room, so a game's ack from another session (a server started again)
+  // is never taken for this one's.
+  std::random_device random;
+  while (room_id_ == 0) room_id_ = static_cast<std::uint32_t>(random());
   difficulty_ = lobby_difficulty();
   for (const std::string& id : config_.kept_bans) {
     if (id.rfind("k:", 0) == 0) banned_ids_.insert(id);   // (SessionConfig::kept_bans: keys only)
@@ -551,6 +556,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   c.cosmetic_budget = 2.0 * config_.cosmetic_per_second;
   c.byte_budget = 2.0 * config_.bytes_per_second;
   c.budget_time = now_us;
+  c.release = coop_release(hello.build_id);
   if (player_count() == 1) {
     session_game_build_ = hello.game_build_id;
     session_release_ = coop_release(hello.build_id);
@@ -578,6 +584,18 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   send(id, kChannelSession, dbno_);
   // Heroes vs Villains: a Hero; the sides and the round, with the mode on.
   hv_send(hv_.join(c.number, now_us));
+  // The setup (design-hv-setup-menu-0144): a started one's stage, and the check with this player in.
+  if (hv_.stage() == HvStage::started) {
+    send(id, kChannelSession, hv_setup_message());
+  }
+  if (hv_.staged()) {
+    hv_told_ = hv_check();
+    hv_told_us_ = now_us;
+    hv_pending_ = false;
+    for (const auto& [other, oc] : connections_) {
+      if (oc.state == State::joined) send(other, kChannelSession, *hv_told_);
+    }
+  }
   // The difficulty in force, always: with this player in, and the others
   // are told when one more player moved the automatic scaler.
   send(id, kChannelSession, difficulty());
@@ -618,6 +636,14 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     if (other == id || oc.state != State::joined || oc.status == 0) continue;
     send(id, kChannelSession, PlayerStatus{oc.number, oc.status});
   }
+  // design-reset-fence-seq-0144 phase 2: this game starts acked at 0, told the room and the last load number on the
+  // same channel before the snapshot below (which has every host save load up to now). Its watcher first claims the
+  // number its game had in this room (a rejoin: sent before it resends the changes the host never answered), then
+  // acks the join number once the snapshot is applied. So a resent change on a key a load set while it was away is
+  // refused and answered, and a fresh joiner's first changes wait for its snapshot (count changes never wait).
+  c.load_acked = 0;
+  c.joined_us = now_us;
+  if (!c.parent) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
   send_snapshot(id);
   // A host's load this rejoiner missed first (fix-rejoin-stale-save-0143 round 2): its FLAG_RESET comes before the
   // deaths below, so its game keeps them through that reset's clear (CoopBossBeaten::Record::MarkReset).
@@ -882,6 +908,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_flag_state(id, c, message, now_us);
     return;
   }
+  if (const auto* load = std::get_if<FlagLoad>(&message)) {
+    on_flag_load(c, *load);
+    return;
+  }
   if (std::holds_alternative<SaveAsk>(message) || std::holds_alternative<SavePart>(message)) {
     on_save(id, c, message, now_us);
     return;
@@ -939,10 +969,21 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   // Heroes vs Villains: none of these is relayed as sent; the server answers.
   if (const auto* pick = std::get_if<SidePick>(&message)) {
     hv_send(hv_.pick(c.number, pick->side, now_us));
+    hv_recheck(now_us);
     return;
   }
   if (const auto* set = std::get_if<SideSet>(&message)) {
     if (host_ && *host_ == id) hv_send(hv_.assign(set->player, set->side, now_us));
+    hv_recheck(now_us);
+    return;
+  }
+  if (const auto* ready = std::get_if<HvReady>(&message)) {
+    c.hv_ready = *ready;
+    hv_recheck(now_us);
+    return;
+  }
+  if (const auto* setup = std::get_if<HvSetup>(&message)) {
+    on_hv_setup(id, *setup, now_us);
     return;
   }
   if (const auto* ask = std::get_if<PossessAsk>(&message)) {
@@ -1068,13 +1109,28 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_pvp_result(id, c, message, now_us);
     return;
   }
+  if (auto* ring = std::get_if<EventRing>(&message)) {
+    // build-sync-net-lanes-0144 P1: the sender's ring counts, less what this server dropped on purpose (those were
+    // never meant to arrive), to the others in its scene, never kept.
+    ring->player_number = c.number;
+    for (RingCount& count : ring->lanes) {
+      if (count.lane < c.ring_withheld.size()) count.sent -= c.ring_withheld[count.lane];
+    }
+    if (c.scene.empty()) return;
+    send_to_scene(c.scene, id, channel, message);
+    ++stats_.relayed;
+    return;
+  }
   if (auto* cut = std::get_if<GrassCut>(&message)) {
     on_grass_cut(id, c, *cut, now_us);
     return;
   }
   if (auto* door = std::get_if<DoorPlay>(&message)) {
     // design-door-open-seen-0142: relayed to the others in the scene the server has for the sender, never kept.
-    if (c.scene.empty()) return;
+    if (c.scene.empty()) {
+      withhold(c, MessageType::door_play);
+      return;
+    }
     door->player_number = c.number;
     send_to_scene(c.scene, id, channel, message);
     ++stats_.relayed;
@@ -1087,6 +1143,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
                                                                              : std::get<SwitchState>(message).scene;
     if (!scene_ok) {  // late, from the scene it left (fix-scene-relay-order-0143: as it came, not as it left the queue)
       ++stats_.scene_relay_late;
+      withhold(c, type_of(message));
       return;
     }
     relay_to_scene(scene, id, channel, message, now_us);
@@ -1199,8 +1256,12 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     }
   }
   ledger_take(c, message, now_us);  // bsc-scenes-ledger
+  // build-sync-net-lanes-0144 P1: a player's Navi as it was last told, for a player who comes into its place later.
+  if (const auto* navi = std::get_if<NaviState>(&message)) c.navi_state = *navi;
   if (std::holds_alternative<PlayerSample>(message) || std::holds_alternative<PlayerPose>(message)) {
     send_streamed(id, c, channel, message, now_us);
+  } else if (place_only(message)) {
+    send_to_place(id, c, channel, message);
   } else {
     send_to_others(id, channel, message);
   }
@@ -1443,7 +1504,9 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
     HvSettings hv = hv_settings_of(settings->settings);
     if (race_) hv.on = false;  // a race keeps no objects, so nothing could be taken
     hv_send(hv_.set_settings(hv, now_us));
+    hv_tell_stage();
   }
+  hv_recheck(now_us);
   // Seed gate: the host's list (or settings) came: the joiners who wait for its seed check are let in or refused now.
   if (host_ && *host_ == id) recheck_world_waits(now_us);
 }
@@ -1671,9 +1734,9 @@ void Session::on_lift(ConnectionId id, Connection& c, Message& message,
     ++stats_.lifts_unplaced;
     return;
   }
-  // Owner rule: only a young (child) Link is lifted, whatever the lifter's age. A lifted player whose last
-  // sample says adult, or no age yet, is never asked (not_young), and gets no place: its game freed itself.
-  if (it->second.age != Age::child && !std::holds_alternative<LiftAnswer>(message)) {
+  // Owner rule (2026-12-14, build-carry-any-age-0144; young-only before): every age lifts every age. Only a lifted
+  // player whose samples carried no age yet is never asked (not_young: 'age not read'), and gets no place.
+  if (!it->second.age.has_value() && !std::holds_alternative<LiftAnswer>(message)) {
     if (std::holds_alternative<LiftAsk>(message)) {
       LiftAnswer no;
       no.player_number = to_number;
@@ -1906,13 +1969,21 @@ void Session::on_join_partner(ConnectionId id, Connection& c, JoinPartner& j) {
 // To the host only, the host itself included: a host's own FLAG_SET comes
 // back to it, so its build answers every FLAG_SET the same way.
 void Session::on_flag_set(ConnectionId id, Connection& c, Message& message, std::uint64_t received_us) {
-  // Report 138 (4): just after the host's save load, a guest's change to a flag the reset set was most likely sent
-  // before that guest had the reset: its old value. Refused, so the save's value stands. Judged by when it reached
-  // us (received_us), not when it is handled: one that waited over its sender's rate (run_deferred) still came
-  // before. Never the host's own game (its seats included): its changes come after its own load, so they are the
-  // save's game going on.
+  // Report 138 (4), design-reset-fence-seq-0144: a guest's change to a flag a host save load set, made before that
+  // guest's game had the load (its old value), is refused, so the save's value stands. "Made before" is exact: the
+  // guest's game sends the load number back (FLAG_LOAD) in the frame that applied the FLAG_RESET, before that frame's
+  // FLAG_SET, on the same ordered channel (one that waited over its sender's rate waits in order too), so every entry
+  // that comes while the key's load number is above the game's ack was made from the game before the load. One made
+  // after it is the guest's own, kept at once. reset_fence_us only bounds the wait for an ack that never comes
+  // (counted: reset_fence_timed_out). Never the host's own game (its seats included): its changes come after its own
+  // load, so they are the save's game going on.
   const bool from_host_game = host_ && same_game(id, *host_);
-  if (!from_host_game && received_us < reset_fence_until_ && !reset_fence_.empty()) {
+  const auto parent = c.parent ? connections_.find(*c.parent) : connections_.end();
+  const Connection& game = parent != connections_.end() ? parent->second : c;
+  const std::uint32_t acked = game.load_acked;
+  // Phase 2: a load made before this game joined is only acked after its snapshot: the bound starts at the join.
+  const std::uint64_t fence_from_us = game.joined_us;
+  if (!from_host_game && acked < load_seq_ && !reset_fence_.empty()) {
     auto& entries = std::get<FlagSet>(message).flags;
     const std::size_t before = entries.size();
     // Each refused entry is answered with the group's value (the table's, which a host FLAG_STATE after the reset
@@ -1921,14 +1992,28 @@ void Session::on_flag_set(ConnectionId id, Connection& c, Message& message, std:
     // apart until the host next changed that flag. A change the sender's game still holds (a one-way flag it keeps,
     // a room setting it again) comes back and goes through once the fence is over.
     std::vector<FlagEntry> answer;
+    std::size_t timed_out = 0;
     std::erase_if(entries, [&](const FlagEntry& e) {
       if (e.kind == FlagKind::count_delta) return false;
       const auto it = reset_fence_.find(e.key);
-      if (it == reset_fence_.end() || it->second == e.value) return false;
+      if (it == reset_fence_.end() || it->second.value == e.value || it->second.load <= acked) return false;
+      if (received_us >= std::max(it->second.at_us, fence_from_us) + config_.reset_fence_us) {
+        ++timed_out;  // no ack within the bound: a lost one (an order break somewhere); the change goes on
+        return false;
+      }
       const auto kept = flags_.find(e.key);
-      answer.push_back(kept != flags_.end() ? kept->second : FlagEntry{e.key, e.kind, it->second});
+      answer.push_back(kept != flags_.end() ? kept->second : FlagEntry{e.key, e.kind, it->second.value});
       return true;
     });
+    if (timed_out != 0) {
+      stats_.reset_fence_timed_out += timed_out;
+      if (reset_fence_timeout_logged_.insert(c.number).second) {
+        log("player " + std::to_string(c.number) + ": no FLAG_LOAD for the host's save load (load " +
+            std::to_string(load_seq_) + ", acked " + std::to_string(acked) + ") within " +
+            std::to_string(config_.reset_fence_us / 1000) + " ms: " + std::to_string(timed_out) +
+            " flag change(s) let through unfenced (reset_fence_timed_out)");
+      }
+    }
     if (!answer.empty()) {
       stats_.reset_fenced += answer.size();
       stats_.reset_fence_answered += answer.size();
@@ -1936,8 +2021,8 @@ void Session::on_flag_set(ConnectionId id, Connection& c, Message& message, std:
       // Once per player and reset: a change its game holds comes back every round trip until the fence is over.
       if (reset_fence_logged_.insert(c.number).second) {
         log("player " + std::to_string(c.number) + ": " + std::to_string(before - entries.size()) +
-            " flag change(s) refused just after the host's save load (sent before its game had the reset; report "
-            "138), answered with the group's value");
+            " flag change(s) refused just after the host's save load (made before its game had the reset: no "
+            "FLAG_LOAD yet; report 138), answered with the group's value");
       }
     }
     if (entries.empty()) return;
@@ -1965,10 +2050,19 @@ void Session::on_flag_state(ConnectionId id, Connection& c, Message& message, st
   }
   // FLAG_RESET (the host's save load) is kept the same way: each value
   // replaces the table's, 0s included.
-  const auto& flags = std::holds_alternative<FlagReset>(message) ? std::get<FlagReset>(message).flags
-                                                                  : std::get<FlagState>(message).flags;
+  auto* reset = std::get_if<FlagReset>(&message);
+  if (reset && reset->load != 0) {  // design-reset-fence-seq-0144: the server gives the load number, never a game
+    ++stats_.flag_refused;
+    return;
+  }
+  const auto& flags = reset ? reset->flags : std::get<FlagState>(message).flags;
   for (const FlagEntry& e : flags) keep_flag(e);
-  if (std::holds_alternative<FlagReset>(message)) on_host_reset(flags, now_us);
+  if (reset) {
+    // One load number a message: each part of a long reset its own, so a guest's ack names the parts it applied.
+    reset->load = ++load_seq_;
+    c.load_acked = load_seq_;  // the host's game made it (a host that becomes a guest later is not fenced by it)
+    on_host_reset(flags, reset->load, now_us);
+  }
   set_sender(message, c.number);
   send_to_others(id, kChannelProgress, message);
   ++stats_.flag_relayed;
@@ -2015,15 +2109,31 @@ void Session::on_save(ConnectionId id, Connection& c, Message& message, std::uin
   ++stats_.relayed;
 }
 
-void Session::on_host_reset(const std::vector<FlagEntry>& flags, std::uint64_t now_us) {
+// design-reset-fence-seq-0144: a guest game's FLAG_LOAD, the highest load number its game has applied. Another room's
+// (a game still on a session this server had before) or a number not given yet is refused and counted.
+void Session::on_flag_load(Connection& c, const FlagLoad& load) {
+  Connection* game = &c;
+  if (c.parent) {
+    const auto it = connections_.find(*c.parent);
+    if (it == connections_.end()) return;
+    game = &it->second;
+  }
+  if (load.room != room_id_ || load.load > load_seq_) {
+    ++stats_.load_ack_refused;
+    return;
+  }
+  game->load_acked = std::max(game->load_acked, load.load);
+  ++stats_.load_acks;
+}
+
+void Session::on_host_reset(const std::vector<FlagEntry>& flags, std::uint32_t load, std::uint64_t now_us) {
   ++stats_.host_resets;
   last_host_load_us_ = now_us;   // (a rejoiner away since then is given it: resync_rejoiner)
   last_boss_alive_.reset();      // (the BOSS_ALIVE of this load comes after it)
-  reset_fence_.clear();
   reset_fence_logged_.clear();
+  reset_fence_timeout_logged_.clear();
   if (config_.reset_fence_us != 0) {
-    for (const FlagEntry& e : flags) reset_fence_[e.key] = e.value;
-    reset_fence_until_ = now_us + config_.reset_fence_us;
+    for (const FlagEntry& e : flags) reset_fence_[e.key] = ResetFence{load, e.value, now_us};
   }
   // Owners of session-wide kept state add their clear here (docs/flags.md, "Saves").
   world_.forget_kept();  // locked doors' kept breaks (docs/dungeon.md, "Locked doors")
@@ -2069,7 +2179,8 @@ void Session::resync_rejoiner(ConnectionId id, const Connection& c, std::uint64_
   for (const auto& entry : flags_) table.push_back(entry.second);
   for (std::size_t at = 0; at < table.size(); at += kMaxFlagEntries) {
     const auto end = table.begin() + static_cast<std::ptrdiff_t>(std::min(table.size(), at + kMaxFlagEntries));
-    send(id, kChannelProgress, FlagReset{host, {table.begin() + static_cast<std::ptrdiff_t>(at), end}});
+    // The same number, no new one (no other game is fenced by it); its game acks it as it acks the join's.
+    send(id, kChannelProgress, FlagReset{host, {table.begin() + static_cast<std::ptrdiff_t>(at), end}, load_seq_});
   }
   if (last_boss_alive_) {
     BossAlive alive = *last_boss_alive_;
@@ -2252,6 +2363,13 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   }
   // The switches and gimmicks the others set off here while this game was still loading the scene.
   replay_scene_relays(id, scene, now_us);
+  // build-sync-net-lanes-0144 P1: their Navi went only to their place (place_only); here, the newest of each one
+  // already in this place, so this game shows her look at once, not after the next change or half second.
+  for (const auto& [oid, o] : connections_) {
+    if (same_game(oid, id) || o.state != State::joined || !o.navi_state || !same_place(o.scene, scene)) continue;
+    send(id, kChannelPlayerSamples, *o.navi_state);
+    ++stats_.navi_replayed;
+  }
   return true;
 }
 
@@ -2744,10 +2862,18 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
       Object::FightLog& f = root->fight_log;
       ++f.stuns_asked;
       f.changed = true;
+      // fix-boss-sync-0144: a term that passes (a non-turn ask pending, the cooldown) keeps the stun to be asked
+      // again (retry_boss_stun); a stun given, an unfit stunner's (its game busy, not loaded or not begun: no fight
+      // of its own to hand over) or her finish ends any older one.
+      auto keep = [&](const char* why) {
+        if (config_.boss_stun_retry_us != 0) root->stun_retry = Object::StunRetry{id, stamp(now_us), why};
+      };
       if (busy(c) || !has_loaded(id, *root) || root->unready.contains(id)) {
         ++f.refused_unfit;
+        root->stun_retry.reset();
       } else if (keeps_finish(*root, id)) {  // (its row 215 count and line, as ask_handover's)
         root->candidate.reset();
+        root->stun_retry.reset();
         ++f.refused_finish;
       } else if (root->ask) {
         if (root->ask->turn && !root->ask->bomb) {
@@ -2760,14 +2886,18 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
           root->ask->why = "a stun by a copy over a turn";
           ++f.stuns_given;
           ++stats_.boss_to_hitter;
+          root->stun_retry.reset();
         } else {
           ++f.refused_pending;  // another stun, an unready owner, a finder: kept as it is
+          keep("another hand-over was pending");
         }
       } else if (root->changed_at != 0 && now_us - root->changed_at < config_.stun_handover_cooldown_us) {
         ++f.refused_cooldown;
+        keep("its owner had just changed");
       } else if (ask_handover(root_id, *root, id, now_us, "a stun by a copy (issue 150)")) {
         ++f.stuns_given;
         ++stats_.boss_to_hitter;
+        root->stun_retry.reset();
       }
       return;  // a boss is not moved by the distance rule below
     }
@@ -2828,6 +2958,7 @@ void Session::on_grass_cut(ConnectionId id, Connection& c, GrassCut& cut,
   // on. One for a scene nobody is in is dropped: that grass has grown back.
   if (!scene_has_player(cut.scene)) {
     ++stats_.world_unkept;
+    withhold(c, MessageType::grass_cut);
     return;
   }
   cut.player_number = c.number;
@@ -2838,6 +2969,7 @@ void Session::on_grass_cut(ConnectionId id, Connection& c, GrassCut& cut,
   };
   if (std::any_of(cuts.begin(), cuts.end(), same)) {
     ++stats_.grass_repeated;
+    withhold(c, MessageType::grass_cut);
     return;
   }
   if (cuts.size() >= kMaxGrassCuts) cuts.pop_front();
@@ -2858,18 +2990,23 @@ void Session::on_world(ConnectionId id, Connection& c, std::uint8_t channel, Mes
   if (auto* b = std::get_if<WorldBreak>(&message)) {
     if (!scene_has_player(b->scene)) {
       ++stats_.world_unkept;
+      withhold(c, MessageType::world_break);
       return;
     }
     if (!world_.on_break(*b)) {
       ++stats_.world_repeated;
       // A lock a second player opened too: the others must hear of it, so
       // the one who spent the second key gives it back (docs/dungeon.md).
-      if ((b->flags & world_break::kept) == 0) return;
+      if ((b->flags & world_break::kept) == 0) {
+        withhold(c, MessageType::world_break);
+        return;
+      }
     }
     send_to_scene(b->scene, id, channel, message);
   } else if (auto* p = std::get_if<WorldPlace>(&message)) {
     if (!scene_has_player(p->scene)) {
       ++stats_.world_unkept;
+      withhold(c, MessageType::world_place);
       return;
     }
     world_.on_place(*p);
@@ -2877,6 +3014,7 @@ void Session::on_world(ConnectionId id, Connection& c, std::uint8_t channel, Mes
   } else if (auto* h = std::get_if<WorldHit>(&message)) {
     if (!scene_has_player(h->scene)) {
       ++stats_.world_unkept;
+      withhold(c, MessageType::world_hit);
       return;
     }
     world_.on_hit(*h);
@@ -2884,6 +3022,7 @@ void Session::on_world(ConnectionId id, Connection& c, std::uint8_t channel, Mes
   } else if (auto* k = std::get_if<SignCut>(&message)) {
     if (!scene_has_player(k->scene)) {
       ++stats_.world_unkept;
+      withhold(c, MessageType::sign_cut);
       return;
     }
     world_.on_sign_cut(*k);
@@ -3333,6 +3472,22 @@ bool Session::keeps_roll(Object& o, const Connection& owner, bool owner_cut, std
   return true;
 }
 
+bool Session::keeps_stun(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us) {
+  if (!o.boss || o.root || config_.boss_stun_hold_max_us == 0 || o.stun_since == 0 ||
+      now_us - o.stun_since >= config_.boss_stun_hold_max_us) {
+    return false;
+  }
+  // As keeps_roll: only a game that still runs the stun's own chance time.
+  if ((owner.status & status::loading) != 0 || owner.paused_since != 0 || owner_cut) return false;
+  if (!o.stun_hold_said) {
+    o.stun_hold_said = true;
+    log("boss stun: " + (o.actor.empty() ? std::string("a boss") : o.actor) + " of player " +
+        std::to_string(owner.number) + " lies in its stun in its owner's game (" + unfit_why(owner, now_us) +
+        "): no hand-over until its own chance time ends (fix-kd-down-stall-0144)");
+  }
+  return true;
+}
+
 bool Session::unfit_owner(const Connection& c, std::uint64_t now_us) const {
   if (c.status & status::loading) return true;
   // Downed (or out): its enemies go to a player still up, whose game's AI
@@ -3580,6 +3735,15 @@ void Session::note_hold(Object& o, const ObjectState& sample, std::uint64_t now_
   } else {
     o.roll_since = 0;
   }
+  // fix-kd-down-stall-0144: its stun, the same (boss_stun_hold_max_us).
+  if (animation && coop::protocol::anim::IsStun(animation->name)) {
+    if (o.stun_since == 0) {
+      o.stun_since = stamp(now_us);
+      o.stun_hold_said = false;
+    }
+  } else {
+    o.stun_since = 0;
+  }
   std::string key = animation ? animation->name : std::string{};
   key += '|';
   if (bsa && bsa->action) key += std::to_string(bsa->action->verb);
@@ -3659,6 +3823,59 @@ bool Session::plays_event(const Object& o) {
 // keeps every boss's finish (Ganon, Ganondorf, Twinrova and her sisters, Bongo Bongo, Volvagia, Morpha, Barinade,
 // King Dodongo, Gohma, Phantom Ganon, a mid-boss with the boss flag) in the game that runs it. A part follows its
 // boss, never the other way: a part's own death (a Bongo Bongo hand, a Barinade arm) does not hold its boss.
+// fix-boss-sync-0144 (issues 150, 437): a boss stun by a copy refused by a term that passes is asked again here once
+// it ends, while boss_stun_retry_us lasts. The stun is in the stunner's game only (a seed in Gohma's eye, a bomb King
+// Dodongo ate there): until the boss is that game's, the stunner's boss lies stunned while every other game's moves
+// on, and a hit there is judged by an owner whose boss is not in its chance time. Dropped when the owner's own boss
+// shows a stun too (both games agree: no change of owner cuts it), when it is the stunner's already, in its finish, or
+// when the stunner is gone.
+bool Session::retry_boss_stun(const ObjectId& oid, Object& o, std::uint64_t now_us) {
+  Object::StunRetry& r = *o.stun_retry;
+  Object::FightLog& f = o.fight_log;
+  auto stunner = connections_.find(r.stunner);
+  if (!o.boss || o.root || !o.owner || *o.owner == r.stunner || stunner == connections_.end() ||
+      config_.boss_stun_retry_us == 0) {
+    o.stun_retry.reset();
+    return false;
+  }
+  if (o.stun_since != 0) {  // the owner's boss is in a stun too (its replay of the stun, or a stun of its own)
+    ++f.again_met;
+    f.changed = true;
+    o.stun_retry.reset();
+    return false;
+  }
+  if (now_us - r.at >= config_.boss_stun_retry_us) {
+    ++f.again_lapsed;
+    f.changed = true;
+    log("boss stun: " + (o.actor.empty() ? std::string("a boss") : o.actor) + " in " + o.scene + ": player " +
+        std::to_string(stunner->second.number) + "'s stun was not handed over within " +
+        std::to_string(config_.boss_stun_retry_us / 1000) + " ms (" + r.why + ")");
+    o.stun_retry.reset();
+    return false;
+  }
+  if (busy(stunner->second) || !has_loaded(r.stunner, o) || o.unready.contains(r.stunner)) {
+    o.stun_retry.reset();  // (unfit since: as a stun refused unfit, not asked)
+    return false;
+  }
+  if (o.changed_at != 0 && now_us - o.changed_at < config_.stun_handover_cooldown_us) {
+    r.why = "its owner had just changed";
+    return false;
+  }
+  if (orders_root(o)) {
+    o.stun_retry.reset();
+    return false;
+  }
+  const ConnectionId to = r.stunner;
+  o.stun_retry.reset();
+  if (!ask_handover(oid, o, to, now_us, "a stun by a copy, asked again once its hold ended (fix-boss-sync-0144)")) {
+    return false;  // (its finish, a Villain's or a logic owner's hold: not asked again)
+  }
+  ++f.stuns_given;
+  ++f.again_given;
+  ++stats_.boss_to_hitter;
+  return true;
+}
+
 bool Session::keeps_finish(Object& o, ConnectionId to) {
   Object* root = &o;
   if (o.root) {
@@ -3707,7 +3924,8 @@ void Session::log_boss_fight(Object& o, std::uint64_t now_us, bool end) {
       std::to_string(f.stuns_given) + ", refused: cooldown " + std::to_string(f.refused_cooldown) + ", owner hit " +
       std::to_string(f.refused_owner_hit) + ", ask pending " + std::to_string(f.refused_pending) +
       ", stunner unfit " + std::to_string(f.refused_unfit) + ", finish " + std::to_string(f.refused_finish) +
-      (end ? " (its end)" : ""));
+      "; refused stuns asked again: given " + std::to_string(f.again_given) + ", owner stunned too " +
+      std::to_string(f.again_met) + ", lapsed " + std::to_string(f.again_lapsed) + (end ? " (its end)" : ""));
   if (end) {
     f = Object::FightLog{};
     f.ended = true;  // no more lines in this finish
@@ -3743,6 +3961,9 @@ void Session::ledger_take(const Connection& c, const Message& message, std::uint
   if (room != nullptr) {
     if (!l.room) l.scene = room->scene;  // the dungeon's name, over a BOSS_SCENE's
     l.room = true;
+    mark.room = true;
+    // In the room or out of it, as of before the death (after it, the warp and the walk out change nothing).
+    if (l.close_at == 0) mark.away = room->state == BossState::left;
     if (room->state == BossState::intro_start || room->state == BossState::intro_end) mark.intro = true;
     if (room->state == BossState::defeated) mark.beaten = true;
     return;
@@ -3771,18 +3992,26 @@ void Session::ledger_close(std::uint64_t now_us) {
       ++it;
       continue;
     }
-    if (l.players.size() >= 2) {
+    // bsc-scenes-fix-close-0144: with a room, only the players in the fight at its death are judged (Mark::away).
+    const auto in_fight = [&l](const BossLedger::Mark& m) { return !l.room || m.outro || (m.room && !m.away); };
+    std::size_t players = 0;
+    for (const auto& [number, m] : l.players) players += in_fight(m) ? 1 : 0;
+    if (players >= 2) {
       std::size_t intro = 0, outro = 0, beaten = 0;
       for (const auto& [number, m] : l.players) {
+        if (!in_fight(m)) continue;
         intro += m.intro ? 1 : 0;
         outro += m.outro ? 1 : 0;
         beaten += m.beaten ? 1 : 0;
       }
+      const std::size_t away = l.players.size() - players;
       const std::string head =
           "boss end: " + (l.scene.empty() ? std::string("a boss") : l.scene) + " (boss " + std::to_string(it->first) + ")";
-      log(head + ": players " + std::to_string(l.players.size()) + " intro " + std::to_string(intro) + " outro " +
-          std::to_string(outro) + " beaten " + std::to_string(beaten) + (l.room ? "" : " (no boss room: outro only)"));
+      log(head + ": players " + std::to_string(players) + " intro " + std::to_string(intro) + " outro " +
+          std::to_string(outro) + " beaten " + std::to_string(beaten) +
+          (away != 0 ? " away " + std::to_string(away) : std::string()) + (l.room ? "" : " (no boss room: outro only)"));
       for (const auto& [number, m] : l.players) {
+        if (!in_fight(m)) continue;
         std::string missing;
         const auto add = [&missing](const char* what) { missing += (missing.empty() ? "" : ", ") + std::string(what); };
         if (l.room && !m.intro) add("intro");
@@ -4157,6 +4386,7 @@ void Session::run_ownership(std::uint64_t now_us) {
       }
       continue;
     }
+    if (o.stun_retry.has_value() && retry_boss_stun(oid, o, now_us)) continue;
     if (o.projectile) continue;
 
     // Row 212: owned by a game whose logic did not make it (handed on before that game said so, or by an older
@@ -4245,6 +4475,11 @@ void Session::run_ownership(std::uint64_t now_us) {
     if (unfit_owner(oc, now_us) || ((o.boss || in_fight(o, now_us)) && unfit_fight_owner(oc, now_us)) || owner_cut) {
       if (keeps_roll(o, oc, owner_cut, now_us)) {
         ++stats_.boss_kept_mid_roll;
+        o.candidate.reset();
+        continue;
+      }
+      if (keeps_stun(o, oc, owner_cut, now_us)) {
+        ++stats_.boss_kept_mid_stun;
         o.candidate.reset();
         continue;
       }
@@ -5005,6 +5240,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   send_to_others(game, kChannelSession, PlayerLeft{c.number, reason});
   // Heroes vs Villains: its possession released (the owner lock goes before its objects are handed on).
   hv_send(hv_.leave(c.number, now_us));
+  hv_recheck(now_us);
   // After PLAYER_LEFT, so the others learn the owner left before the new
   // owner is announced; the leaver is out of connections_ by now.
   drop_all_objects(id, c.number, c.present, now_us);
@@ -5044,6 +5280,9 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     mod_settings_.reset();
     race_ = false;
     hv_.reset();
+    hv_told_.reset();
+    hv_pending_ = false;
+    hv_stage_told_ = HvStage::off;
     lobby_mutes_.clear();
     banned_ids_.clear();
     for (const std::string& id : config_.kept_bans) {   // (the host's kept bans stay: SessionConfig::kept_bans)
@@ -5141,6 +5380,7 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
   hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
+  if (hv_pending_ && now_us - hv_told_us_ >= kHvPreflightGapUs) hv_recheck(now_us);   // a held preflight (<= 1/s)
   ledger_close(now_us);       // bsc-scenes-ledger: fights whose death's wait is over
   // Scenes kept for a dropped player's rejoin whose window is over.
   for (auto it = drop_kept_.begin(); it != drop_kept_.end();) {
@@ -5502,6 +5742,31 @@ void Session::send(ConnectionId to, std::uint8_t channel, const Message& m) {
   actions_.push_back(std::move(action));
 }
 
+// build-sync-net-lanes-0144 P1: what only a player in the sender's place shows (a sound or effect on its Link, its
+// Navi): never to a player in another place (same_place: either era of it). A scene not known yet: everyone, as before.
+bool Session::place_only(const Message& m) {
+  return std::holds_alternative<LinkSound>(m) || std::holds_alternative<LinkEffect>(m) ||
+         std::holds_alternative<NaviSample>(m) || std::holds_alternative<NaviState>(m);
+}
+
+void Session::send_to_place(ConnectionId from, const Connection& sender, std::uint8_t channel, const Message& m) {
+  if (race_held(m)) return;
+  std::vector<std::uint8_t> bytes;
+  if (encode(m, bytes) != Error::none) return;
+  for (const auto& [id, r] : connections_) {
+    if (same_game(id, from) || r.state != State::joined) continue;
+    if (!sender.scene.empty() && !r.scene.empty() && !same_place(sender.scene, r.scene)) {
+      ++stats_.interest_skipped;
+      continue;
+    }
+    actions_.push_back(SendAction{id, channel, bytes});
+  }
+}
+
+void Session::withhold(Connection& c, MessageType type) {
+  if (const auto lane = ring_lane_of(type)) ++c.ring_withheld[static_cast<std::size_t>(*lane)];
+}
+
 void Session::send_to_others(ConnectionId except, std::uint8_t channel, const Message& m) {
   if (race_held(m)) return;
   std::vector<std::uint8_t> bytes;
@@ -5515,6 +5780,132 @@ void Session::send_to_others(ConnectionId except, std::uint8_t channel, const Me
 
 // Heroes vs Villains (docs/heroes-villains.md): what hv_ answers goes on channel 0, to one player or to all; an
 // ended possession frees its enemy for the owner rules.
+HvPreflight Session::hv_check() const {
+  std::vector<protocol::HvPlayerFacts> facts;
+  std::size_t heroes = 0;
+  std::size_t villains = 0;
+  for (const auto& [cid, c] : connections_) {
+    if (c.state != State::joined) continue;
+    // A seat is its game's: the game's pack, mods and release.
+    const Connection* game = &c;
+    if (c.parent) {
+      if (auto it = connections_.find(*c.parent); it != connections_.end()) game = &it->second;
+    }
+    protocol::HvPlayerFacts f;
+    f.number = c.number;
+    f.host = host_ && *host_ == cid;
+    f.ready = game->hv_ready;
+    f.mods = c.mods ? &*c.mods : game->mods ? &*game->mods : nullptr;
+    f.release = game->release;
+    facts.push_back(std::move(f));
+    (hv_.staged_side(c.number) == protocol::HvSide::villain ? villains : heroes) += 1;
+  }
+  std::sort(facts.begin(), facts.end(), [](const auto& a, const auto& b) { return a.number < b.number; });
+  return protocol::hv_preflight(facts, race_, heroes, villains, hv_.kept_place());
+}
+
+void Session::hv_recheck(std::uint64_t now_us) {
+  if (!hv_.staged()) {
+    hv_told_.reset();
+    hv_pending_ = false;
+    return;
+  }
+  HvPreflight now = hv_check();
+  if (hv_told_ && *hv_told_ == now) {
+    hv_pending_ = false;
+    return;
+  }
+  if (hv_told_ && now_us - hv_told_us_ < kHvPreflightGapUs) {
+    hv_pending_ = true;
+    return;
+  }
+  hv_told_ = std::move(now);
+  hv_told_us_ = now_us;
+  hv_pending_ = false;
+  for (const auto& [id, c] : connections_) {
+    if (c.state == State::joined) send(id, kChannelSession, *hv_told_);
+  }
+}
+
+// HV_SETUP as the server tells it: the stage, and with a started setup its place's scene and entrance start point
+// (Phase 2: each game goes there once per setup number; empty: the whole world).
+HvSetup Session::hv_setup_message() const {
+  HvSetup m{hv_.stage(), hv_.setup_number(), hv_.setup_flags(), {}, {}};
+  if (m.stage == HvStage::started) {
+    if (const auto row = protocol::hv_place_row(hv_.place())) {
+      m.scene = std::string(protocol::kHvPlaces[*row].scene);
+      m.start = std::string(protocol::kHvPlaces[*row].start);
+    }
+  }
+  return m;
+}
+
+void Session::hv_tell_stage() {
+  const HvStage stage = hv_.stage();
+  if (stage == hv_stage_told_) return;
+  hv_stage_told_ = stage;
+  const HvSetup m = hv_setup_message();
+  for (const auto& [id, c] : connections_) {
+    if (c.state == State::joined) send(id, kChannelSession, m);
+  }
+}
+
+// HV_SETUP from a game: the host's Start or Stop; anyone else's is dropped. A Start is checked here, by what the
+// server holds (design-hv-setup-menu-0144): refused, the host gets the check again and nothing starts.
+void Session::on_hv_setup(ConnectionId id, const HvSetup& m, std::uint64_t now_us) {
+  if (!host_ || *host_ != id) {
+    ++stats_.hv_dropped;
+    return;
+  }
+  if (m.stage == HvStage::started) {
+    if (hv_.stage() != HvStage::staged) {
+      ++stats_.hv_dropped;
+      return;
+    }
+    const HvPreflight check = hv_check();
+    if (!protocol::hv_start_ok(check, m.flags)) {
+      ++stats_.hv_start_refused;
+      std::string why;
+      if (const std::uint8_t s = check.session & static_cast<std::uint8_t>((m.flags & protocol::kHvSetupTestAlone) != 0
+                                                                              ? ~protocol::kHvSessionAlone
+                                                                              : 0xff);
+          s != 0) {
+        why = "session " + std::string(protocol::hv_session_word(static_cast<std::uint8_t>(protocol::hv_first_bit(s))));
+      } else {
+        for (const auto& p : check.players) {
+          if (p.bits == 0) continue;
+          why = "player " + std::to_string(p.player) + " " +
+                std::string(protocol::hv_check_word(protocol::hv_first_bit(p.bits)));
+          break;
+        }
+      }
+      log("hv start refused: " + why);
+      hv_told_ = check;
+      hv_told_us_ = now_us;
+      hv_pending_ = false;
+      send(id, kChannelSession, check);
+      return;
+    }
+    hv_send(hv_.start(m.flags, now_us));
+    log("hv setup: #" + std::to_string(hv_.setup_number()) + " started by player " +
+        std::to_string(connections_.at(id).number) + " (" + std::to_string(player_count()) + " players, place " +
+        (hv_.place().empty() ? std::string("world") : hv_.place()) +
+        ((m.flags & protocol::kHvSetupTestAlone) != 0 ? ", test alone" : "") + ")");
+  } else if (m.stage == HvStage::staged) {
+    if (hv_.stage() != HvStage::started) {
+      ++stats_.hv_dropped;
+      return;
+    }
+    hv_send(hv_.stop(now_us));
+    log("hv setup: #" + std::to_string(hv_.setup_number()) + " stopped");
+  } else {
+    ++stats_.hv_dropped;
+    return;
+  }
+  hv_tell_stage();
+  hv_recheck(now_us);
+}
+
 void Session::hv_send(const HvResult& r) {
   for (const ObjectId& oid : r.unlock) {
     if (auto it = objects_.find(oid); it != objects_.end()) it->second.possessed_by.reset();

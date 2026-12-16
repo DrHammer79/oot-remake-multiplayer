@@ -2571,6 +2571,33 @@ TEST_CASE("flag reset: type 135, progress channel, both ways, the same entries a
   CHECK(encode(FlagReset{0, {}}, out) == Error::bad_value);  // at least one entry
   const FlagEntry delta{FlagKey(0x1234u, std::uint16_t{0}), FlagKind::count_delta, 1};
   CHECK(encode(FlagReset{0, {delta}}, out) == Error::bad_value);  // totals only
+  // design-reset-fence-seq-0144 (protocol 27): the server's load number goes with it, after the player field.
+  m = FlagReset{1, {zero}, 0x01020304u};
+  out.clear();
+  REQUIRE(encode(m, out) == Error::none);
+  REQUIRE(decode(out, back) == Error::none);
+  CHECK(std::get<FlagReset>(back).load == 0x01020304u);
+  CHECK(back == m);
+}
+
+TEST_CASE("flag load: type 136, progress channel, both ways, room and load number") {
+  CHECK(static_cast<int>(MessageType::flag_load) == 136);
+  CHECK(kProtocolVersion == 27);
+  CHECK(channel_of(MessageType::flag_load) == kChannelProgress);
+  CHECK(allowed_on_channel(MessageType::flag_load, kChannelProgress));
+  CHECK_FALSE(allowed_on_channel(MessageType::flag_load, kChannelSession));
+  CHECK(may_send(Sender::client, MessageType::flag_load));
+  CHECK(may_send(Sender::server, MessageType::flag_load));
+  CHECK(type_name(static_cast<std::uint16_t>(MessageType::flag_load)) == "FLAG_LOAD");
+  const Message m = FlagLoad{0xdeadbeefu, 42};
+  std::vector<std::uint8_t> out;
+  REQUIRE(encode(m, out) == Error::none);
+  Message back;
+  REQUIRE(decode(out, back) == Error::none);
+  CHECK(back == m);
+  CHECK(type_of(back) == MessageType::flag_load);
+  out.pop_back();  // 8 bytes of body, no fewer
+  CHECK(decode(out, back) != Error::none);
 }
 
 TEST_CASE("save ask and save part: types 206 and 207, session channel, both ways, parts checked") {
@@ -4568,6 +4595,24 @@ TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, e
   CHECK(check_received(Message{SideSet{2, 1}}, Sender::server, kChannelSession) != Error::none);
   CHECK(encode(Message{SideSet{0, 1}}, out) == Error::bad_value);
   CHECK(encode(Message{SideSet{2, 3}}, out) == Error::bad_value);
+  // design-hv-setup-menu-0144 (protocol 27): HV_READY from a game, HV_PREFLIGHT from the server, HV_SETUP both ways.
+  CHECK(static_cast<int>(MessageType::hv_ready) == 586);
+  CHECK(static_cast<int>(MessageType::hv_preflight) == 587);
+  CHECK(static_cast<int>(MessageType::hv_setup) == 589);
+  CHECK(check_received(Message{HvReady{3, 0}}, Sender::client, kChannelSession) == Error::none);
+  CHECK(check_received(Message{HvReady{3, 0}}, Sender::server, kChannelSession) != Error::none);
+  CHECK(check_received(Message{HvPreflight{}}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Message{HvPreflight{}}, Sender::client, kChannelSession) != Error::none);
+  CHECK(check_received(Message{HvSetup{}}, Sender::client, kChannelSession) == Error::none);
+  CHECK(check_received(Message{HvSetup{}}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Message{HvSetup{}}, Sender::server, kChannelProgress) != Error::none);
+  CHECK(encode(Message{HvReady{4, 0}}, out) == Error::bad_value);
+  CHECK(encode(Message{HvPreflight{0x10, {}}}, out) == Error::bad_value);
+  CHECK(encode(Message{HvPreflight{0, {{1, 0x80}}}}, out) == Error::bad_value);
+  CHECK(encode(Message{HvPreflight{0, {{1, 0}, {1, 1}}}}, out) == Error::bad_value);  // a player twice
+  CHECK(encode(Message{HvSetup{static_cast<HvStage>(3), 0, 0, {}, {}}}, out) == Error::bad_value);
+  CHECK(encode(Message{HvSetup{HvStage::started, 0, 2, {}, {}}}, out) == Error::bad_value);
+  CHECK(type_name(589) == "HV_SETUP");
   const HvScore score{{{1, 2, 0}, {16, 0, 255}}};
   CHECK(check_received(Message{score}, Sender::server, kChannelSession) == Error::none);
   CHECK(check_received(Message{score}, Sender::client, kChannelSession) != Error::none);
@@ -4661,6 +4706,56 @@ TEST_CASE("kill credit: type 572, session channel, both ways, the killer never t
   Bytes short_k = b;
   short_k.pop_back();
   CHECK(decode(short_k, back) != Error::none);
+}
+
+TEST_CASE("grab state: type 573, session channel, both ways, 9 bytes, the holder never the held (design-form-grab P2)") {
+  CHECK(static_cast<std::uint16_t>(MessageType::grab_state) == 573);
+  CHECK(type_name(573) == "GRAB_STATE");
+  CHECK(channel_of(MessageType::grab_state) == kChannelSession);
+  CHECK(allowed_on_channel(MessageType::grab_state, kChannelSession));
+  CHECK_FALSE(allowed_on_channel(MessageType::grab_state, kChannelPlayerSamples));
+  CHECK(may_send(Sender::client, MessageType::grab_state));
+  CHECK(may_send(Sender::server, MessageType::grab_state));
+
+  Message back;
+  const GrabState on{0, 2, 7, 1, kGrabOn};
+  const Bytes b = must_encode(Message{on});
+  CHECK(b.size() == 4 + 1 + 1 + 4 + 2 + 1);
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{on});
+  CHECK(std::get<GrabState>(back).On());
+  CHECK(check_received(Message{on}, Sender::client, kChannelSession) == Error::none);
+  GrabState relayed = on;
+  relayed.player_number = 3;
+  CHECK(check_received(Message{relayed}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Message{relayed}, Sender::client, kChannelSession) == Error::wrong_sender);
+
+  GrabState off = relayed;
+  off.seq = 2;
+  off.flags = static_cast<std::uint8_t>(static_cast<std::uint8_t>(GrabEnd::released) << 1);
+  REQUIRE(decode(must_encode(Message{off}), back) == Error::none);
+  CHECK_FALSE(std::get<GrabState>(back).On());
+  CHECK(std::get<GrabState>(back).End() == GrabEnd::released);
+
+  Bytes out;
+  GrabState bad = on;
+  bad.holder = 0;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = relayed;
+  bad.holder = 3;  // itself
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = on;
+  bad.epoch = 0;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = on;
+  bad.flags = kGrabOn | (1 << 1);  // on with an end
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = on;
+  bad.flags = 0x10;  // a bit no build knows
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = on;
+  bad.flags = static_cast<std::uint8_t>(4 << 1);  // no such end
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
 }
 
 // Seed gate (docs/seed-gate.md): HELLO's seeds and REFUSED wrong_world's world.
@@ -4821,4 +4916,42 @@ TEST_CASE("object samples carry a root's orders to each of its parts, component 
   REQUIRE(raw[differ[0]] == 7);
   raw[differ[0]] = 0;
   CHECK(decode_bytes(raw) == Error::bad_value);
+}
+
+TEST_CASE("an event ring has its number, channel, layout and refusals (build-sync-net-lanes-0144 P1)") {
+  CHECK(static_cast<int>(MessageType::event_ring) == 660);
+  CHECK(type_name(660) == "EVENT_RING");
+  CHECK(channel_of(MessageType::event_ring) == kChannelSession);
+  CHECK(allowed_on_channel(MessageType::event_ring, kChannelSession));
+  CHECK_FALSE(allowed_on_channel(MessageType::event_ring, kChannelPlayerSamples));
+  CHECK(may_send(Sender::client, MessageType::event_ring));
+  CHECK(may_send(Sender::server, MessageType::event_ring));
+  Message n = EventRing{0, {{0, 5}, {1, 0x01020304u}}};
+  Bytes bytes;
+  REQUIRE(encode(n, bytes) == Error::none);
+  // u16 type, u16 length, u8 player, u8 count, then (u8 lane, u32 sent) each.
+  CHECK(bytes == Bytes{0x94, 0x02, 12, 0, 0, 2, 0, 5, 0, 0, 0, 1, 0x04, 0x03, 0x02, 0x01});
+  Message back;
+  REQUIRE(decode(bytes, back) == Error::none);
+  CHECK(back == n);
+  CHECK(check_received(n, Sender::client, kChannelSession) == Error::none);
+  CHECK(check_received(EventRing{2, {{0, 1}}}, Sender::client, kChannelSession) == Error::wrong_sender);
+  CHECK(sender_of(EventRing{3, {{0, 1}}}) == std::uint8_t{3});
+  // Refused: no lane, a lane twice, a lane past kMaxRingEntries, more than kMaxRingEntries entries.
+  for (const EventRing& bad : {EventRing{0, {}}, EventRing{0, {{1, 1}, {1, 2}}}, EventRing{0, {{8, 1}}}}) {
+    Bytes out;
+    CHECK(encode(Message{bad}, out) == Error::bad_value);
+  }
+  EventRing many;
+  for (std::uint8_t i = 0; i < 9; ++i) many.lanes.push_back({static_cast<std::uint8_t>(i % 8), 0});
+  Bytes out;
+  CHECK(encode(Message{many}, out) == Error::bad_value);
+  // The ring lanes: what everyone in the sender's scene gets; a stream or a one-owner hit has none.
+  CHECK(ring_lane_of(MessageType::link_sound) == RingLane::sounds);
+  CHECK(ring_lane_of(MessageType::emote) == RingLane::sounds);
+  CHECK(ring_lane_of(MessageType::world_break) == RingLane::world);
+  CHECK(ring_lane_of(MessageType::door_play) == RingLane::world);
+  CHECK_FALSE(ring_lane_of(MessageType::damage));
+  CHECK_FALSE(ring_lane_of(MessageType::player_pose));
+  CHECK_FALSE(ring_lane_of(MessageType::event_ring));
 }

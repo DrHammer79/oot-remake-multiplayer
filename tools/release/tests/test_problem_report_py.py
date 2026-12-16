@@ -73,6 +73,16 @@ class Masking(unittest.TestCase):
                  "row 502 guard; coop: draw slots: H1: the table ran out (taken 9 of 8 a frame set, total 40, most 9, frame set 1 of 2, slot index 0)")
         self.assertTrue(pr.is_problem(guard))
         self.assertIn("draw slots: H1: the table ran out", guard[:300])
+        # (row 1149, patches-v4 0059) the row 1149 guard and the native NVN layer's trouble lines; not its statistics
+        for line in (
+                "[hos ModuleSystemWorker5] nvn: nvnCommandBufferEndRecording on another job's command buffer 0x1006c6ad88 (lr 0x8008678c, 0 more since the last line): run on its own 0x1006c6b010, row 1149 guard; coop: draw slots: H2: the frame set moved (taken 3 of 8 a frame set, total 40, most 5, frame set 1 of 2, slot index 11)",
+                "[hos ModuleSystemWorker5] nvn: nvnCommandBufferFinalize with a finalized command buffer 0x1006c6ad88 (lr 0x80001234, 0 more since the last line): answered 0, row 1149 guard",
+                "[hos ModuleSystemWorker5] nvn: pool class 16 link 0x800000002 is not a block: a block written after its free (row 1149); that list dropped, its blocks from the heap",
+                "[hos ModuleSystemWorker5] nvn: BeginRecording while recording",
+                "[hos ModuleSystemWorker5] nvn: command buffer 0x1006c6ad88 names slot 12, which is not its own: a new one",
+        ):
+            self.assertTrue(pr.is_problem(line), line)
+        self.assertFalse(pr.is_problem("[hos host] nvn: native NVN layer: 512 procs"))
         self.assertTrue(pr.is_problem("[hos host] CRASH: access violation at 0x1234"))
         self.assertTrue(pr.is_problem("[hos host] Warning: coop: x"))
 
@@ -239,6 +249,12 @@ class Masking(unittest.TestCase):
                 ("[hos host] warning: coop: save: our game did not save within 6 s: sending our last save on disk at once", False),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
 
+    def test_life_step_refused_0144(self):
+        # fix-life-step-give-refused-0144: the Life step table's refusal (counted, with why) and its scene total
+        for line in ["[hos Presentation Thread] warning: coop: objects: the game's Life step table refused a change for 0x1053035c70 'Enemy_DungeonBoss_Gohma_Egg' (its table is full; 256 of 256 slots live, refusal 1 in this scene): an enemy's is lost, anything else's life written",
+                     "[hos Presentation Thread] warning: coop: objects: the game's Life step table refused 40 changes in all (the scene ended)"]:
+            self.assertTrue(pr.is_problem(line), line)
+
     def test_filter19_other_seed_refusal(self):
         for line, routine in [
                 ("[gst guest] warning: coop: server refused: the host plays another randomizer seed than this game (or none, or this game plays one the host does not): only games on the host's seed join", True),
@@ -269,6 +285,16 @@ class Masking(unittest.TestCase):
                 ("[hos host] coop: bosses: Gohma: the owner's move was not taken by the game (2)", False),
                 ("[hos host] coop: bosses: Gohma: its own move made late was not taken by the game (3: its slot had taken a request this frame)", False),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
+
+    def test_refused_sends_lines_0144(self):
+        head = "[hos host] coop: host: messages the server could not send: "
+        for tail, routine in [
+                ("reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 0", True),
+                ("reliable 0, unreliable 3; players dropped to rejoin 0", True),
+                ("reliable 1, unreliable 0 (FLAGS 1); players dropped to rejoin 0", True),   # (filter-28: no one dropped: sends to a player already going, counted only; context)
+                ("reliable 10, unreliable 1 (FLAGS 10, OBJECT_SAMPLE 1); players dropped to rejoin 0", True),
+                ("reliable 0, unreliable 1 (OBJECT_SAMPLE 1); players dropped to rejoin 1", False),]:
+            self.assertEqual(pr.is_problem(head + tail), not routine, tail)
 
     def test_lock_line_one_largest_0141(self):
         mask = pr.Mask()
@@ -308,6 +334,34 @@ class Masking(unittest.TestCase):
             again = []   # a crash seen before: no report, the lines kept for the record
             self.assertIsNone(pr.new_report(logs[1:], state, Path(d), "", USER, PC, None, None, again))
             self.assertEqual(len(again), 32)
+
+    def test_crash_context_keeps_every_boss_brain_line(self):
+        # tooling-crash-record-boss-brains-0144 (row 1313): the boss brain lines before the crash go with the last 30
+        # coop: lines (each once, the log's order; the newest CRASH_BRAIN_LINES), other boss lines do not
+        brain = ["[hos host] coop: bosses: Enemy_Guay: a copy's brain verb is 0, the owner's 18 (own sets skipped 0, "
+                 "started 1)",
+                 "[hos host] coop: bosses: Enemy_Guay: brain verb 18 put back 3 times, refused: left until the owner's next "
+                 "state",
+                 "[hos host] coop: bosses: Enemy_Guay: action stream: copy 2 verb 4"]
+        early = ["[hos host] coop: bosses: Enemy_Peahat: a copy's brain verb is %d, the owner's 3 (own sets skipped 0, "
+                 "started 0)" % i for i in range(100, 170)]
+        lines = early + brain + ["[hos host] coop: menu: step %d end" % i for i in range(1, 41)] + [
+            "[hos host] coop: bosses: Enemy_Guay: a copy's brain verb is 12, the owner's 18 (own sets skipped 2, started 1)",
+            "[hos host] CRASH: exception 0xc0000005 (read 0x1f) at longshot.exe+0x1a2b3c",
+            "[hos host] coop: bosses: Enemy_Guay: a copy's brain verb is 44, the owner's 18 (after)"]
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "longshot_log.txt"
+            log.write_text("\n".join(["[hos host] run_id: %032d" % 7] + lines) + "\n", encoding="utf-8")
+            tail = []
+            pr.read_run(str(log), pr.Mask(), USER, PC, [], None, tail)
+            self.assertEqual(len(tail), 30 + pr.CRASH_BRAIN_LINES - 1, tail[:3])   # (the last one in both: once)
+            self.assertIn("a copy's brain verb is 0, the owner's 18", tail[-32])
+            self.assertIn("put back 3 times, refused", tail[-31])
+            self.assertIn("brain verb is 12, the owner's 18", tail[-1])
+            self.assertEqual(tail[-30], "[hos host] coop: menu: step 12 end")
+            self.assertFalse(any("action stream" in t or "(after)" in t for t in tail))
+            self.assertIn("brain verb is 113,", tail[0])   # (the newest 60 brain lines: 113..169 and the three Guay ones)
+            self.assertFalse(any("brain verb is 112," in t for t in tail))
 
     def test_crash_context_short_and_no_log(self):
         with tempfile.TemporaryDirectory() as d:
@@ -350,6 +404,25 @@ class Masking(unittest.TestCase):
             events = pr.read_run(str(log), pr.Mask(), USER, PC, [])[1]
         self.assertEqual([len(e["line"]) for e in events.values()], [700, 700])
         self.assertFalse(pr.has_address('guest_memory: x3 0x100002d000 "Talk.buil" 0000'))
+
+    def test_relay_vram_and_long_why_filter25(self):
+        relay = "[hos host] coop: host: relay: a guest asked for the direct way: not taken, they come through the relay"
+        head = ("[hos host] coop: multiplayer tab: local co-op: launcher: 0 started, 0 ran already, 1 did not start; "
+                "restart asked [], restarted [], lost [], not refit []: ")
+        why = ("Local co-op: 2 games need about 4 GB of video memory each; this PC's NVIDIA GeForce RTX 2060 has 6 GB. "
+               "Play with fewer players on this PC, or online with a second PC.")
+        self.assertEqual(pr.line_kind(relay), "context")
+        self.assertEqual(pr.line_kind(head + why), "")
+        for l in (head + "Player 2's game did not start: access denied", head + why + " Game 2 closed at its start.",
+                  head.replace("lost []", "lost [2]") + why):
+            self.assertEqual(pr.line_kind(l), "problem", l)
+        cuts = ["coop: mods: randomizer: the game reads it, failed: ", "coop: hearts: save check: refused: ",
+                "coop: lift: Pot has no Liftable, refused: "]
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "longshot_log.txt"
+            log.write_text("".join("[hos host] warning: " + c + "z" * 900 + "\n" for c in cuts), encoding="utf-8")
+            events = pr.read_run(str(log), pr.Mask(), USER, PC, [])[1]
+        self.assertEqual([len(e["line"]) for e in events.values()], [700, 700, 700])
 
     def test_crash_record_age_0141(self):
         with tempfile.TemporaryDirectory() as d:
@@ -654,6 +727,32 @@ class Kit(unittest.TestCase):
         self.assertEqual(pr.check_zip(z, USER, PC), "")
         self.assertIsNone(self.add([log]))
 
+    def test_failed_seed_sent_with_ootrr_output(self):
+        # tooling-problem-filter-28-0144 (row 1385): a failed OOTRR seed goes with the last 40 lines of OOTRR's own
+        # output (last-build.txt), masked as the rest, in problem-report.txt.
+        pr.set_choice(self.kit, True)
+        ob = self.game / "mods" / "oot-remake-randomizer"
+        ob.mkdir(parents=True)
+        (ob / "last-build.txt").write_text("\n".join([f"ootrr line {i}" for i in range(1, 51)] + [
+            "error: /home/testuser/ootrr/settings.json is damaged", "fetching from 203.0.113.9:443 failed", ""]), encoding="utf-8")
+        log = self.log("longshot_log.28.txt", "28" * 16, [
+            f"[hos host] coop: mods: randomizer: OOTRR could not make the seed (exit 1): OOTRR's output is in {ob / 'last-build.txt'}"])
+        z = self.add([log])
+        text = zip_text(z)["problem-report.txt"]
+        self.assertIn("OOTRR's output (last-build.txt): its last 40 of 52 line(s):", text)
+        self.assertIn("ootrr line 50", text)
+        self.assertIn("ootrr line 13\r\n", text)
+        self.assertNotIn("ootrr line 12\r\n", text)
+        self.assertIn("/home/<user>/ootrr", text)
+        self.assertNotIn("203.0.113", text)
+        self.assertIn("fetching from <public-1>:443", text)
+        self.assertEqual(pr.check_zip(z, USER, PC), "")
+        short = self.log("longshot_log.29.txt", "29" * 16, [
+            "[hos host] coop: mods: randomizer: OOTRR could not make the seed (exit 2): see last-build.txt in the game's mods folder, oot-remake-randomizer (the chat has its full path)"])
+        self.assertIn("OOTRR's output (last-build.txt)", zip_text(self.add([short]))["problem-report.txt"])
+        plain = self.log("longshot_log.30.txt", "30" * 16, ["[hos host] coop: mods: randomizer: the game reads it, failed: 30"])
+        self.assertNotIn("OOTRR's output", zip_text(self.add([plain]))["problem-report.txt"])
+
     def test_stuck_lines_boot_title(self):
         # tooling-stuck-load-record-0143 (row 952): a first load from the boot title. The boot's load ran on with no
         # new 'began' line, so its probes are not that load's: the load starts where the title's menu went away.
@@ -677,12 +776,31 @@ class Kit(unittest.TestCase):
         self.assertEqual(fs, [])
         self.assertEqual(note, "no load start found after the title")
 
+    def test_stuck_lines_title_page_and_periodic_lines(self):
+        # fix-stuck-load-title-subscreen-0144: an Options page logs the menu's going; the load starts where the title
+        # screen went, and the periodic coop: lines are not among the last STUCK_COOP_MAX.
+        log = self.log("longshot_log.8.txt", "8" * 32, [
+            "[hos sead::MainThread] coop: native ui: the title's menu is gone: screens handed out once the game's HUD screen has run",
+            "[hos ARes Loading 1] fs: OpenFile(content:/Tex/Options_Page_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos sead::MainThread] coop: title: the title screen is gone (a file's load starts, or the game ends; the focus was last on button 0)",
+            "[hos coop] coop: mem: commit_free=5000 ours=1 actors=2 notes=3",
+            "[hos coop] coop: memory: screen heap 12 MB",
+            "[hos coop] coop: world wraps: the game's flag applier ran 9 times so far",
+            "[hos ARes Loading 1] fs: OpenFile(content:/Tex/Picked_Alb.bntx): not found: neither the game nor any mod has it",
+            "[hos Presentation Thread] warning: coop: stuck load: a scene load (the game's Sequence_IsLoadingBanc) has run 120 s"])
+        fs, coop, note = pr.stuck_lines([log])
+        self.assertEqual(len(fs), 1)
+        self.assertIn("Picked_Alb", fs[0])
+        self.assertEqual(note, "")
+        self.assertEqual(len(coop), 2)
+        self.assertIn("title screen is gone", coop[1])
+
     def test_devlost_record_sent_with_log_lines_and_gpu(self):
-        # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 40 lines of its run's log before it
-        # and the GPU / driver line, masked; another reason gets none.
+        # tooling-devlost-context-0141: a 'device lost' crash record goes with the last 60 lines of its run's log before it
+        # (fix-devlost-writeback-gap-0144: 60, as the Windows kit) and the GPU / driver line, masked; another reason gets none.
         pr.set_choice(self.kit, True)
         lines = (["[hos Presentation Thread] vulkan: GPU: NVIDIA Test 9000, driver 999.1, VRAM 2.6 of 30.7 GB"]
-                 + [f"[hos host] frame line {i} of /home/testuser/game" for i in range(1, 46)]
+                 + [f"[hos host] frame line {i} of /home/testuser/game" for i in range(1, 66)]
                  + ["[hos host] net: peer 192.168.7.8 gone", "[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)"])
         log = self.log("longshot_log.6.txt", "6" * 32, lines)
         pend = self.game / "bug-reports" / "pending"
@@ -692,7 +810,7 @@ class Kit(unittest.TestCase):
         z = self.add([log])
         files = zip_text(z)
         dl, other = files["crash-record-1.txt"], files["crash-record-2.txt"]
-        self.assertIn("frame line 45 ", dl)
+        self.assertIn("frame line 65 ", dl)
         self.assertIn("frame line 7 ", dl)
         self.assertNotIn("frame line 6 ", dl)
         self.assertIn("DEVICE_LOST", dl)
@@ -704,6 +822,39 @@ class Kit(unittest.TestCase):
         self.assertNotIn("frame line", other)
         self.assertNotIn("GPU / driver", other)
         self.assertEqual(pr.check_zip(z, USER, PC), "")
+
+    def test_devlost_gpu_lines_first_and_last(self):
+        # fix-devlost-writeback-gap-0144 (rows 957, 1152), as problem-send.ps1: the GPU path's start lines (first of each) and the
+        # memory side's last lines before the loss (sparse mirrors, imports, write-backs left out, drawn parts, the device-lost
+        # report's memory line), then the other GPU lines; at most 16
+        log = self.log("longshot_log.8.txt", "8" * 32, [
+            "[hos Presentation Thread] vulkan: GPU: NVIDIA Test 3070, driver 999.2, VRAM 2.0 of 8.0 GB",
+            "[hos Presentation Thread] vk: GPU hang watch: work that finishes nothing for 30 s ends the game (gpu_hang_seconds)",
+            "[hos Presentation Thread] vk: sparse mirrors: unbound 600+ submissions 1 (10 MB)", "[hos Presentation Thread] vk: imports: 3 (old)",
+            "[hos Presentation Thread] vk: drawn parts: 1 (old)"]
+            + [f"[hos host] gap line {i}" for i in range(1, 71)]
+            + ["[hos Presentation Thread] vk: sparse mirrors: unbound 600+ submissions 45 (1040 MB)",
+               "[hos Presentation Thread] vk: imports: 52, 19 retired given back (524 MB)",
+               "[hos Presentation Thread] vk: write-backs left out (600 submits): 12", "[hos Presentation Thread] vk: drawn parts: 4 (8 MB)",
+               "[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)",
+               "[hos Presentation Thread] vk: device lost: memory: sparse binds signalled 548, done 547; recording 70123, GPU done 70121; "
+               "dead blocks 45, frees waiting 3; blocks grown at the last submission 12 (recording 70123); last write-back: pool "
+               "0x2c0000000, 8101 KB, diff, drawn parts yes",
+               "[hos Presentation Thread] vk: device lost: 2 checkpoints (9000 markers set)"])
+        pend = self.game / "bug-reports" / "pending"
+        pend.mkdir(parents=True, exist_ok=True)
+        rec = pend / "crash-20261212T100100Z.txt"
+        rec.write_text(f"when: 2026-12-12T10:00:00Z\nreason: device lost\nrun_id: {'8' * 32}\n")
+        tail, gpu = pr.devlost_lines(rec, [log])
+        g = "\n".join(gpu)
+        self.assertEqual(len(tail), 61)
+        self.assertIn("checkpoints (9000", tail[-1])
+        for want in ("submissions 45 ", "imports: 52", "write-backs left out (600", "drawn parts: 4 ", "device lost: memory: sparse binds signalled 548",
+                     "GPU hang watch", "NVIDIA Test 3070"):
+            self.assertIn(want, g)
+        for old in ("submissions 1 (", "imports: 3 ", "drawn parts: 1 "):
+            self.assertNotIn(old, g)
+        self.assertLessEqual(len(gpu), pr.DEVLOST_GPU_MAX)
 
     def test_unclean_device_lost_sent_like_a_crash(self):
         # tooling-devlost-send-0141: an unclean-*.txt with 'log_tail_device_lost: yes' is sent (once) with the log lines; 'no' is not.
@@ -858,7 +1009,6 @@ class Kit(unittest.TestCase):
             "[hos ModuleSystemWorker2] coop: scene flow: the map change event Dm_SY_BancChangeGo is refused: the way back to the title has pressed Title Screen (said 8 times at most)",
             "[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (a part of a gift scene (its setting gives the gift): joined alone it spends the gift here without it)",
             "[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (the game has no event setting of that name)",
-            "[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (it changes the player's own things)",
             "[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (it turns a room of each game's own (the held flags bring it))",
         ]
         for line in lines:
@@ -867,6 +1017,108 @@ class Kit(unittest.TestCase):
         path = self.log("longshot_log.q.txt", "9" * 32, lines)
         state = pr.read_report_state(self.kit.report_state)
         self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.1", USER, PC, None, None))
+
+    def test_filter25_form_gauge_heal_and_replaced_knock(self):
+        heal = "[hos host] coop: enemy form: form gauge: the containers are stuck (gauge 12 of 48, shown 12 of 48, a form on): the game's refresh asked"
+        knock = "[hos host] coop: host: refused a connection, reason 9: Mido's knock was replaced by a new one from the same address"
+        self.assertEqual(pr.line_kind(heal), "")
+        self.assertEqual(pr.line_kind(knock), "context")
+        for line in [
+            "[hos host] warning: coop: enemy form: form gauge: STILL FOUGHT: 3 refreshes (another intake takes the pair)",
+            "[hos host] coop: host: refused a connection, reason 9: the host did not like it",
+        ]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        path = self.log("longshot_log.p.txt", "f" * 32, [heal, knock])
+        state = pr.read_report_state(self.kit.report_state)
+        self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.1", USER, PC, None, None))
+
+    def test_filter26_designed_notes(self):
+        lines = [
+            "[hos Presentation Thread] coop: enemy form: not taken again: no load followed the end (Enemy_Stalchild, after the form's actor went)",
+            "[hos Presentation Thread] coop: enemy form: not taken again: no load followed the end (Enemy_Freezard, after an event)",
+            "[hos Presentation Thread] coop: enemy form: not taken again: the re-take was refused (Enemy_Stalchild, after a loading zone)",
+            "[hos Presentation Thread] coop: enemy form: not taken again: forms are off",
+            "[hos sead::MainThread] coop: pvp stun: P1's copy never showed the stun pose in 2000 ms (last no shown body): no boomerang stun look (refused, or the shown body never played it)",
+            "[hos Presentation Thread] coop: objects: share a hit for our enemy that was not here was lost (1 from player 2)",
+        ]
+        for line in lines:
+            self.assertEqual(pr.line_kind(line), "context", line)
+        for line in [
+            "[hos host] coop: enemy form: the start was refused",
+            "[hos host] coop: pvp native: the client refused the hit",
+            "[hos host] coop: objects: share damage to our enemy was lost",
+        ]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        state = pr.read_report_state(self.kit.report_state)
+        path = self.log("longshot_log.s.txt", "6" * 32, lines)
+        self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None))
+        path = self.log("longshot_log.t.txt", "7" * 32, lines + ["[hos host] coop: enemy form: the start was refused"])
+        text = pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None)[2]
+        for part in ("not taken again: no load followed", "never showed the stun pose", "enemy that was not here was lost"):
+            self.assertIn(part, text)
+
+    def test_filter27_designed_notes(self):
+        lines = [
+            "[hos sead::MainThread] warning: coop: server refused: the host banned you from this game: you cannot join it again until the host stops hosting",
+            "[hos Presentation Thread] coop: bosses: Boss_Goma: ours held 'Wait' (brain 3, action 12, life 6) 20 s with no hit: stuck, its AI chooses again (1 of 3)",
+            "[hos Presentation Thread] coop: bosses: Boss_Dodongo: ours held 'Roll' (brain 2, action none, life 12) 20 s with no hit: stuck, its AI chooses again (3 of 3)",
+            "[hos host] warning: coop: save: our game is in its autosave cooldown for longer than the wait and its last save is more than 30 s old: sending our last save on disk at once, not the game as it is now",
+            "[hos host] coop: host: refused a connection, reason 3",
+            "[hos host] coop: host: refused a connection, reason 3: 4 players wait for the host's answer already",
+            "[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device is not connected; silence until it is back",
+            "[hos host] coop: save: our game's gate refused the autosave ask (step 4, a player state it does not save in (a talk or a cutscene), +0x158 = 0x0, Bool 0x1a2b clear, no cooldown): asked again every 500 ms for 25 s",
+            "[hos host] warning: coop: save: our game did not save within 25 s of the ask (it took the ask or was in a talk or a cutscene the whole wait): sending our last save on disk, not the game as it is now",
+            "[hos host] warning: coop: save: our game did not save within 60 s of the ask (it refused: a boss room, just saved at a door, or its own off bits): sending our last save on disk, not the game as it is now",
+            "[hos host] warning: coop: save: our game's autosave is off (its own setting): sending our last save on disk at once, not the game as it is now",
+            "[hos host] warning: coop: save: our game's own gate refused the autosave the whole window: the guests get our last save on disk",
+            "[hos host] coop: save: our game's gate refused the autosave ask (step 2, the game's autosave-off Bool 0x1a2b is set, +0x158 = 0x0) after 1 refusals: the guests get our last save on disk at once",
+            "[hos host] coop: multiplayer tab: local co-op: launcher: 1 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [], not refit [1]: Not enough free memory for 1 game (about 6 GB needed, 3 GB free: RAM + page file). The game may close: close other programs, or free space on drive C: (too full for the page file to grow).",
+        ]
+        for line in lines:
+            self.assertEqual(pr.line_kind(line), "context", line)
+        for line in [
+            "[hos host] warning: coop: server refused: wrong game build",
+            "[hos Presentation Thread] coop: bosses: Boss_Goma: ours held 'Wait' 60 s with no hit: stuck, its AI gave up",
+            "[hos host] warning: coop: save: could not send our save to player 2",
+            "[hos host] coop: host: refused a connection, reason 13",
+            "[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device could not be opened",
+            "[hos host] warning: coop: save: our game's own gate refused the autosave the whole window: the test's autosave is not asked",
+            "[hos host] coop: multiplayer tab: local co-op: launcher: 1 started, 0 ran already, 0 did not start; restart asked [], restarted [], lost [2], not refit [1]: Not enough free memory for 1 game (about 6 GB needed, 3 GB free: RAM + page file). The game may close: close other programs.",
+        ]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        state = pr.read_report_state(self.kit.report_state)
+        path = self.log("longshot_log.u.txt", "8" * 32, lines)
+        self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None))
+        path = self.log("longshot_log.v.txt", "9" * 32, lines + ["[hos host] warning: coop: save: could not send our save to player 2"])
+        text = pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None)[2]
+        for part in ("the host banned you", "its AI chooses again", "autosave cooldown for longer", "reason 3", "could not send our save"):
+            self.assertIn(part, text)
+
+    def test_filter28_designed_notes(self):
+        for line in [
+            "[hos host] coop: horse hit: horse copy hit (P2's Epona, counted 4): not sent: not ours (an enemy's or another player's) (3 so far)",
+            "[hos Presentation Thread] coop: native player: P2's copy's own PreDie (the game's death reaction, it would ask Delayed_GameOver) not taken: its player's game judges its death (600 times)",
+            "[hos BaseProcExecutor3] coop: cutscene: our game started Dm_InsideGanonCastle_0190: not sent (it changes the player's own things)",
+            "[hos Presentation Thread] coop: bosses: Boss_Goma: its move started over as ours was not taken by the game (3: its slot had taken a request this frame)",
+        ]:
+            self.assertEqual(pr.line_kind(line), "", line)
+        lines = [
+            "[hos ModuleSystemWorker2] warning: coop: title: save list: not read again after 10 s (state 1, the game reading; a save yes, a Master Quest save no, latest slot -1): still watched",
+            "[hos host] coop: host: messages the server could not send: reliable 2, unreliable 1 (PLAYER_LEFT 1, PLAYER_POSE 1, DIFFICULTY 1); players dropped to rejoin 0",
+        ]
+        for line in lines:
+            self.assertEqual(pr.line_kind(line), "context", line)
+        for line in [
+            "[hos host] coop: horse hit: horse copy hit (P2's Epona, counted 4): not sent: the server is gone (3 so far)",
+            "[hos ModuleSystemWorker2] warning: coop: title: save list: the game's re-read never ran after 10 s (state 1; a save yes): the new list shows when the title opens again",
+            "[hos Presentation Thread] coop: bosses: Boss_Goma: its move started over as ours was not taken by the game (2)",
+            "[hos Presentation Thread] coop: bosses: Boss_Goma: its own move made late was not taken by the game (3: its slot had taken a request this frame)",
+            "[hos host] coop: host: messages the server could not send: reliable 1, unreliable 0 (PLAYER_LEFT 1); players dropped to rejoin 1",
+        ]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        state = pr.read_report_state(self.kit.report_state)
+        path = self.log("longshot_log.w.txt", "7" * 32, lines)
+        self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None))
 
     def test_session_module_version_0142(self):
         a = self.log("longshot_log.a.txt", "a" * 32, ["[hos host] coop: build v0.14.0, protocol 21", "[hos host] coop: flags: could not apply a flag of mod A"])
@@ -1248,6 +1500,34 @@ class Note(unittest.TestCase):
             pr.upload = old
             os.environ.pop("OOT_COOP_PROBLEM_SEND_URL", None)
         self.assertEqual((calls, len(sent)), ([], 1))
+
+
+class PackTail(unittest.TestCase):
+    """fix-pack-make-crash-0144: the failed pack make's kept lines (longshot-install.sh squadala_pack_fail_tail) go into a
+    report that has the game's 'no puppet pack' line, masked, under their heading; never into one without it."""
+
+    def test_pack_tail(self):
+        with tempfile.TemporaryDirectory() as d:
+            tail = Path(d) / "pack-make-failed.txt"
+            tail.write_text("why: the make crashed (signal 6, SIGABRT: its Python or a native part stopped itself)\n"
+                            "pack-make.log (last lines):\n"
+                            '  File "/home/testuser/Squadala/data/tools/puppet_pack/bfres.py", line 120 in read\n', encoding="utf-8")
+            log = Path(d) / "longshot_log.txt"
+            log.write_text("[hos host] run_id: abcf3030abcf3030abcf3030abcf3030\n[hos host] coop: look: no puppet pack at <profile>/mods/"
+                           "coop-puppet (Longshot 4): no such folder; the kit's start said: the make failed: it crashed (signal 6)\n", encoding="utf-8")
+            state = {"choice": "on", "runs": [], "sent": {}}
+            rep = pr.new_report([str(log)], state, Path(d), "", USER, PC, pack_tail_file=tail)
+            self.assertIsNotNone(rep)
+            self.assertEqual(rep[1], 1)
+            self.assertIn(pr.PACK_TAIL_HEADING, rep[2])
+            self.assertIn('bfres.py", line 120 in read', rep[2])
+            self.assertNotIn("testuser", rep[2])
+            log2 = Path(d) / "longshot_log.1.txt"
+            log2.write_text("[hos host] run_id: abd03030abd03030abd03030abd03030\n[hos host] coop: boss: could not move into the boss "
+                            "room after 5 tries; giving up\n", encoding="utf-8")
+            rep2 = pr.new_report([str(log2)], {"choice": "on", "runs": [], "sent": {}}, Path(d), "", USER, PC, pack_tail_file=tail)
+            self.assertIsNotNone(rep2)
+            self.assertNotIn(pr.PACK_TAIL_HEADING, rep2[2])
 
 
 if __name__ == "__main__":

@@ -790,10 +790,10 @@ class BuildPackTest(unittest.TestCase):
                          [build.cloth_paths("CoopPuppet_Child")[1]])
 
     def test_pack_liftable(self):
-        # Native puppets phase 3 (--puppet-liftable), owner rule: only a young Link is liftable, carried as Ruto.
-        # Ruto's LiftableRef, $parent merged, as the child puppet's own; the adult puppet gets none.
+        # Native puppets phase 3 (--puppet-liftable), owner rule (2026-12-14): every age is liftable, carried as Ruto.
+        # Ruto's LiftableRef, $parent merged, as the child puppet's own and the adult puppet's own.
         self.assertEqual(build.LIFTABLE_SOURCE, "Npc_Zora_Ruto_Child_001")
-        self.assertEqual(build.LIFTABLE_VARIANTS, ("Child",))
+        self.assertEqual(build.LIFTABLE_VARIANTS, ("Child", "Adult"))
         lift = build.liftable_param(fake_ruto_pack())
         self.assertEqual(lift[0], "Component/LiftableParam/NpcZoraRutoChild.game__component__LiftableParam.bgyml")
         self.assertEqual(lift[1], {"LiftGrade": byml.UInt(3069107721), "LiftableType": byml.UInt(3056776872),
@@ -808,10 +808,15 @@ class BuildPackTest(unittest.TestCase):
         # Off (the default): the pack as before.
         self.assertEqual(build.build_pack(members, "Child"), build.build_pack(members, "Child", liftable=None))
         self.assertNotIn("LiftableRef", byml.loads(build.build_pack(members, "Child")[1])["Components"])
-        # An adult puppet is never liftable: on or off, its pack is the same, with no LiftableRef.
+        # build-carry-any-age-0144: an adult puppet is liftable too, with the same param (the game's Lifter puts it at
+        # Ruto's offset from the carrier's own hand bone, whatever either size); off: its pack as before.
         adult = fake_player_pack("Adult")
-        self.assertEqual(build.build_pack(adult, "Adult", liftable=lift), build.build_pack(adult, "Adult"))
-        self.assertNotIn("LiftableRef", byml.loads(build.build_pack(adult, "Adult", liftable=lift)[1])["Components"])
+        a_pack, a_ap, a_names, _ = build.build_pack(adult, "Adult", liftable=lift)
+        a_own = "Component/LiftableParam/CoopPuppet_Adult.game__component__LiftableParam.bgyml"
+        self.assertEqual(byml.loads(a_ap)["Components"]["LiftableRef"], "?" + a_own)
+        self.assertEqual(byml.loads(sarc.read(a_pack)[a_own]), lift[1])
+        self.assertNotIn(lift[0], a_names)
+        self.assertNotIn("LiftableRef", byml.loads(build.build_pack(adult, "Adult")[1])["Components"])
         # A source pack without the param: none.
         self.assertIsNone(build.liftable_param(
             {build.actor_param_path("Npc_Zora_Ruto_Child_001"): byml.dumps({"Components": {}})}))
@@ -844,6 +849,15 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual(comps["ASRef"], "?AS/Player_Child_Skin_x.as")
         self.assertEqual(byml.loads(worn[path]), lift[1])
         self.assertIn("lift_param=lift_param) if skins else []", inspect.getsource(build))
+        # build-carry-any-age-0144: the real Player_Adult the same way, its own param file.
+        self.assertEqual(build.PLAYER_LIFT_ACTORS, ("Player_Child", "Player_Adult"))
+        adult = fake_player_pack("Adult")
+        a_files, a_path = build.add_player_liftable(adult, lift, "Player_Adult")
+        self.assertEqual(a_path, "Component/LiftableParam/Player_Adult.game__component__LiftableParam.bgyml")
+        a_ap = byml.loads(a_files[build.actor_param_path("Player_Adult")])
+        self.assertEqual(a_ap["Components"]["LiftableRef"], "?" + a_path)
+        self.assertEqual(byml.loads(a_files[a_path]), lift[1])
+        self.assertEqual({k for k in a_files if k not in adult}, {a_path})
 
     def test_player_liftable_entry_grows(self):
         # rc12 (crash-20261202T1410*): Player_Child's ActorParam grew by the LiftableRef on the game's entry, kept at
@@ -946,9 +960,11 @@ class BuildPackTest(unittest.TestCase):
         self.assertNotIn(build.LIFT_CLIENT_SRC, names)          # never Ruto's own file
         # Without liftable: nothing (the prompt rides on the LiftableRef only).
         self.assertEqual(build.build_pack(members, "Child", lift_prompt=client), build.build_pack(members, "Child"))
-        # Adult: never.
+        # Adult (build-carry-any-age-0144): offers Lift as the young copy does.
         adult = fake_player_pack("Adult")
-        self.assertEqual(build.build_pack(adult, "Adult", liftable=lift, lift_prompt=client), build.build_pack(adult, "Adult"))
+        _, a_ap, _, _ = build.build_pack(adult, "Adult", liftable=lift, lift_prompt=client)
+        self.assertEqual(byml.loads(a_ap)["Components"]["AttentionSenderRef"],
+                         "?" + build.lift_prompt_paths("CoopPuppet_Adult")[0])
         # A sender that is not the copy's own (one of the game's) is left as it is.
         doc = {"Components": {"AttentionSenderRef": "?mine"}}
         self.assertIsNone(build.add_lift_prompt(doc, "CoopPuppet_Child_Pvp", {}, client))
@@ -1179,9 +1195,10 @@ class BuildPackTest(unittest.TestCase):
         # A skin's own AS wins (its clips are retargeted on its own skeleton): no carry there.
         _, skin_ap, _, _ = build.build_pack(members, "Child", liftable=lift, carry=True, as_ref="AS/CoopSkin_X_Child.root.asb")
         self.assertEqual(byml.loads(skin_ap)["Components"]["ASRef"], "?AS/CoopSkin_X_Child.root.asb")
-        # Adult: never.
+        # Adult: lifted (build-carry-any-age-0144), never the carried pose (asb_carry.CARRY_VARIANTS).
         adult = fake_player_pack("Adult")
-        self.assertEqual(build.build_pack(adult, "Adult", liftable=lift, carry=True), build.build_pack(adult, "Adult"))
+        self.assertEqual(build.build_pack(adult, "Adult", liftable=lift, carry=True),
+                         build.build_pack(adult, "Adult", liftable=lift))
         # Carry without liftable does nothing.
         self.assertEqual(build.build_pack(members, "Child", carry=True), build.build_pack(members, "Child"))
 
@@ -1238,14 +1255,18 @@ class BuildPackTest(unittest.TestCase):
             self.assertEqual(comps[k], pvp_only[k], k)
         for k in ("LiftableRef", "ASRef", "AnimationRef"):
             self.assertEqual(comps[k], lift_only[k], k)
-        # Adult: the PvP pieces, no lift or carry (byte for byte the PvP-only copy).
+        # Adult (build-carry-any-age-0144): the PvP pieces and the lift (every age is lifted), never the carried pose
+        # (asb_carry.CARRY_VARIANTS: Ruto's clip is retargeted on the young skeleton only).
         adult = with_pvp(fake_player_pack("Adult"), "Adult")
         a_actor = build.pvp_name("CoopPuppet_Adult")
         both = build.build_pack(adult, "Adult", actor=a_actor, liftable=lift, carry=True, pvp=clients)
-        self.assertEqual(both, build.build_pack(adult, "Adult", actor=a_actor, pvp=clients))
+        self.assertEqual(both, build.build_pack(adult, "Adult", actor=a_actor, liftable=lift, pvp=clients))
         a_comps = byml.loads(both[1])["Components"]
-        self.assertNotIn("LiftableRef", a_comps)
+        self.assertEqual(a_comps["LiftableRef"],
+                         "?" + build.liftable_path(a_actor, lift[0]))
         self.assertNotEqual(a_comps.get("ASRef"), "?" + asb_carry.CARRY_AS)
+        a_pvp_only = byml.loads(build.build_pack(adult, "Adult", actor=a_actor, pvp=clients)[1])["Components"]
+        self.assertEqual(a_comps.get("ASRef"), a_pvp_only.get("ASRef"))
         for k in PVP_REFS:
             self.assertEqual(a_comps[k], pvp_ref(k, a_actor))
 
@@ -3162,6 +3183,21 @@ class FullBuildTest(unittest.TestCase):
             out, "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"))))
         self.assertGreater(t.get("Component/SLink/CoopPuppet_Child.engine__component__SLinkParam.bgyml"), 0)
 
+    def test_main_ships_neither_ootrr_file(self):
+        # design-ootrr-buttons R1: the game's packs hold OOTRR's boots change member; a whole build ships neither the
+        # hold counter graph nor a changed copy of that member (test_ootrr_files).
+        from test_ootrr_files import BOOTS_MEMBER, ootrr_clashes
+        zsdic = sarc.read(zstandard.ZstdDecompressor().decompress(self.dicts_raw))
+        pack_dict = zstandard.ZstdCompressionDict(bytes(zsdic["pack.zsdic"]))
+        for v in ("Child", "Adult"):
+            members = fake_player_pack(v)
+            members[BOOTS_MEMBER] = b"the game's boots change"
+            self.write(f"Pack/Actor/Player_{v}.pack.zs",
+                       zstandard.ZstdCompressor(dict_data=pack_dict).compress(sarc.write(members)))
+        mod = os.path.join(self.dir, "mod_ootrr")
+        self.assertEqual(build.main(["--romfs", self.romfs, "--mod-dir", mod, "--any-version"]), 0)
+        self.assertEqual(ootrr_clashes(os.path.join(mod, "romfs"), self.romfs), [])
+
     def test_main_no_sound(self):
         from puppet_pack import zs
         mod = os.path.join(self.dir, "mod4")
@@ -3491,8 +3527,10 @@ class FullBuildTest(unittest.TestCase):
                 if a in twins:
                     self.assertEqual(len(byml.loads(pack[sender])["ClientList"]), 3, a["actor"])
                     self.assertEqual(a["pvp"][sender], a["liftable"]["prompt"]["sizes"][0], a["actor"])
-            elif a["from"] == "Player_Adult":
-                self.assertNotIn("liftable", a, a["actor"])
+            elif a["from"] == "Player_Adult" and "no_lift_of" not in a:
+                # build-carry-any-age-0144: the adult copy is lifted and offers Lift too, without the carried pose.
+                self.assertIn("liftable", a, a["actor"])
+                self.assertNotIn("carry", a["liftable"], a["actor"])
             if a in twins:
                 sender, clients = build.attention_paths(a["actor"])
                 self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"]), pvp_calc_file(a["actor"]), *pvp_navi_files(a["actor"]), pvp_ref("ReactionRef", a["actor"])[1:]]), a["actor"])
@@ -3535,7 +3573,9 @@ class FullBuildTest(unittest.TestCase):
             self.assertEqual(build.read(os.path.join(out, "romfs", a["pack"])),
                              build.read(os.path.join(self.dir, "mod_carry_off", "romfs", a["pack"])), a["actor"])
         lifting = [a for a in off["actors"] if "liftable" in a]
-        self.assertEqual(len(carry), len(lifting))
+        # Carry twins only beside the young lifting copies (asb_carry.CARRY_VARIANTS); the adult ones lift without.
+        self.assertEqual(len(carry), len([a for a in lifting if a["from"] == "Player_Child"]))
+        self.assertTrue([a for a in lifting if a["from"] == "Player_Adult"])
         dicts = build.zs.Dicts.from_romfs(self.romfs)
         skel = dicts.decompress(build.read(os.path.join(out, "romfs", asb_carry.RUTO_SKELETON + ".zs")))
         self.assertEqual(skel, asb_carry.retarget_skeleton(fake_fres()))
@@ -3545,6 +3585,8 @@ class FullBuildTest(unittest.TestCase):
         rows = {r["__RowId"] for r in byml.loads(dicts.decompress(build.read(
             os.path.join(out, "romfs", "RSDB/ActorInfo.Product.999.rstbl.byml.zs"))))}
         for a in lifting:
+            if a["from"] != "Player_Child":
+                continue   # (no carry twin beside an adult copy)
             name = a["actor"]
             pvp = name.endswith(build.PVP_SUFFIX)
             twin = build.pvp_name(build.carry_name(name[:-len(build.PVP_SUFFIX)])) if pvp else build.carry_name(name)
@@ -3593,7 +3635,7 @@ class FullBuildTest(unittest.TestCase):
             self.assertIn(twin, by_name, name)
             t = by_name[twin]
             self.assertEqual(t["no_lift_of"], name)
-            self.assertEqual(t["from"], "Player_Child")
+            self.assertEqual(t["from"], a["from"])   # (both ages: build-carry-any-age-0144)
             self.assertIn(twin, rows)
             self.assertNotIn("liftable", t, twin)
             pack = sarc.read(dicts.decompress(build.read(os.path.join(out, "romfs", t["pack"]))))
@@ -3605,7 +3647,8 @@ class FullBuildTest(unittest.TestCase):
                 self.assertTrue(t["pvp"], twin)
             else:     # the config of the runs that made young puppets: no body
                 self.assertIsNone(t["body"], twin)
-        self.assertFalse([a for a in twins if a["from"] != "Player_Child"])
+        # build-carry-any-age-0144: twins beside both ages' lifting copies.
+        self.assertEqual({a["from"] for a in twins}, {"Player_Child", "Player_Adult"})
         # No lifting: no twins (the pack as before).
         off = build.build(self.romfs, os.path.join(self.dir, "mod_lift_twins_off"), log=lambda *_: None,
                           look_copies=0, body=True, pvp=True)
@@ -6043,6 +6086,29 @@ class CarrySeat(unittest.TestCase):
         self.assertEqual(doc["Components"]["RidableRef"], "?" + path)
         self.assertEqual(files[path], data)
         self.assertTrue(path.startswith("Component/RidableParam/CoopPuppet_Child."))
+
+    # fix-crash-evidence-0144: the seat only when the seat ride can run (--puppet-carry-seat, the probe's pack).
+    def test_add_carry_seat_default_build_has_no_ridable(self):
+        lift = build.liftable_param(fake_ruto_pack())
+        _, ap, names, _ = build.build_pack(fake_player_pack("Child"), "Child", liftable=lift)
+        self.assertIn("LiftableRef", byml.loads(ap)["Components"])   # still liftable
+        self.assertNotIn("RidableRef", byml.loads(ap)["Components"])
+        self.assertFalse([n for n in names if n.startswith("Component/RidableParam/")])
+
+    def test_add_carry_seat_only_with_the_seat_option(self):
+        lift = build.liftable_param(fake_ruto_pack())
+        pack, ap, names, _ = build.build_pack(fake_player_pack("Child"), "Child", liftable=lift, carry_seat=True)
+        own = "Component/RidableParam/CoopPuppet_Child.game__component__RidableParam.bgyml"
+        self.assertEqual(byml.loads(ap)["Components"]["RidableRef"], "?" + own)
+        self.assertEqual(byml.loads(sarc.read(pack)[own]), byml.loads(byml.dumps(build.carry_seat_param())))
+        # (no lifting, no seat: the option alone gives none; an adult copy has one only where adults lift:
+        # LIFTABLE_VARIANTS, ("Child", "Adult") once build-carry-any-age-0144 is in)
+        _, plain, _, _ = build.build_pack(fake_player_pack("Child"), "Child", carry_seat=True)
+        self.assertNotIn("RidableRef", byml.loads(plain)["Components"])
+        _, adult, _, _ = build.build_pack(fake_player_pack("Adult"), "Adult", liftable=lift, carry_seat=True)
+        self.assertEqual("RidableRef" in byml.loads(adult)["Components"], "Adult" in build.LIFTABLE_VARIANTS)
+        _, adult, _, _ = build.build_pack(fake_player_pack("Adult"), "Adult", liftable=lift)
+        self.assertNotIn("RidableRef", byml.loads(adult)["Components"])   # the default build: no seat at any age
 
 
 class NupFilesCoverTest(unittest.TestCase):

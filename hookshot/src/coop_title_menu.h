@@ -56,12 +56,23 @@ std::string IniUnset(std::string_view text, std::string_view key);
 std::filesystem::path PlayerOptionsDir(const std::filesystem::path& game_dir, const std::filesystem::path& profile);
 // Whether `key` is one of them: the controller, the keyboard, the look.
 bool PlayerKey(std::string_view key);
+// Whether `key` is one of this game's own view options, "own, else the kit's"
+// (design-local-coop-remember-0143 phase 3): the HUD look, the chat key, the
+// players list, the map's players and names. Each is read only by this game's
+// own picture and input (the module's env at start, coop_hud, coop_hookshot).
+// LICHII_COOP_TUNICS is not one: the kit's scripts read it too (kit-paths.ps1
+// Your own Link's colour), so it stays the kit's, shared.
+bool ViewKey(std::string_view key);
 // The kit's text with the player's lines over it: each player key as
-// coop-player.ini has it, or unset (the kit's value is another player's).
+// coop-player.ini has it, or unset (the kit's value is another player's);
+// each view key as coop-player.ini has it, else the kit's line as it is.
 std::string WithPlayerOptions(std::string_view kit, std::string_view player);
 // `merged` (WithPlayerOptions' text after an edit) back into the two files:
-// `kit` (in: the kit's text before) gets every other line, its own player keys
-// kept as they were; `player` the player keys `merged` sets.
+// `kit` (in: the kit's text before) gets every other line, its own player and
+// view keys kept as they were; `player` (in: coop-player.ini's text before, may
+// be empty) the player keys `merged` sets, and each view key it had already or
+// that `merged` now gives another value than the kit's (none: the kit's, so a
+// game that never changed one keeps following the kit).
 void SplitPlayerOptions(std::string_view merged, std::string& kit, std::string& player);
 
 // ---------------------------------------------------------------------------
@@ -119,6 +130,9 @@ struct Options {
     bool floor_switches = true;    // floor_switches = off (the host's: coop_switch_stand_mode.h; no line: on)
     bool pickups_shared = false;   // pickups = shared (the host's item pickup rule: coop_pickup_share.h; no line: not)
     bool pause_world = true;       // pause_world = off (the host's: coop_pause_world_mode.h; no line: on)
+    // trial_arena = <scene> (design-rogue-core 3: Trial of Courage's arena; no line: BarinadeStage). From
+    // design-rogue-field-arena F1 the Arena row writes it: HyruleField, or no line.
+    std::string trial_arena;
     coop::protocol::HvSettings hv;   // heroes_villains, hv_* (the host's Heroes vs Villains: coop_hv_mode.h; no line:
                                      // the default)
     bool same_network_open = true;    // the host's: on, the default, players from a private address join without

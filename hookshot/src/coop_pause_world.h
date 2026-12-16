@@ -128,15 +128,24 @@ enum class MenuKind : std::uint8_t {
     kNone,    // no game menu in front
     kMenu,    // the + or the - menu (any page): backdrop MenuBG_00
     kQuick,   // the R item choice (UIShortCutScreen): backdrop ShortCutBG_00
-    kForms,   // the forms swap menu (design-dpad-menu, not built): opens no capture and makes no layer call in a session
+    kForms,   // the forms swap strip (row 342 P-MENU, CoopFormSwap_00; design-pause-run phase 2): takes no hold, opens no
+              // capture and makes no layer call, so it lets nothing go (MenuLetsGo) and only holds our Link's input off
+              // while the world is free in a session (FormsInputOff)
     kOcarina, // the ocarina's notes, Ocarina_00 (UIOcarinaScreen; design-pause-run-v2 phase 1a): backdrop ShortCutBG_00
               // (Sequence OcarinaPauseOn takes the item choice's capture, design-pause-run section 2)
 };
 const char* MenuName(MenuKind k);
-// The gate at one screen update: any menu kind in front (the ocarina's notes included) lets the menu holds go; with
-// none, only PostGamePause in its tail.
+// design-pause-run phase 2: the menu kinds whose own sequences take the menu holds (+/-, the R item choice, the ocarina's
+// notes). The forms swap strip is a screen of ours that reads no pad and takes no hold (coop_form_swap_screen.h; D3's
+// HoldMenu is never asked in a session with the option in force, design-dpad-menu.md:95-97), so a menu hold held while
+// it is up is someone else's (the load check's, an event's): it is never let go, and the strip keeps no tail.
+constexpr bool MenuLetsGo(MenuKind k) {
+    return k != MenuKind::kNone && k != MenuKind::kForms;
+}
+// The gate at one screen update: any menu kind that lets go in front (the ocarina's notes included) lets the menu holds
+// go; with none (or only the forms strip), only PostGamePause in its tail.
 constexpr MenuGate GateFor(MenuKind k, bool tail) {
-    return MenuGate{k != MenuKind::kNone, k == MenuKind::kNone && tail};
+    return MenuGate{MenuLetsGo(k), !MenuLetsGo(k) && tail};
 }
 // fix-emerald-menu-stuck-0141 (Discord, 0.14.0 co-op: after the Kokiri Emerald get a pause menu came up that neither
 // player could shut): a menu an EVENT opened keeps the game's own pause, as in the original game. The Emerald's event
@@ -181,6 +190,27 @@ inline bool RefuseMapChangeUnderMenu(std::string_view event_name, bool world_run
 // never walks under a dialog we made sharp; one source (OurInputOff).
 constexpr bool InputOff(bool world_runs, MenuKind k, bool picture_live = false) {
     return (world_runs || picture_live) && k != MenuKind::kOcarina;
+}
+// design-pause-run phase 2: the forms swap strip in a session with the option in force. Nothing is let go for it
+// (MenuLetsGo), so WorldRuns stays false under it (no map change refused, the scene flow as before); our Link's input is
+// held off while the world is free (`world_free`: in force, not failed, no hold held), as under the game's menus. Solo /
+// co-op idle: never (OnScreen's kIdle leaves `world_free` false).
+constexpr bool FormsInputOff(MenuKind k, bool world_free) {
+    return k == MenuKind::kForms && world_free;
+}
+// fix-quickswitch-camera-0144 (dauro 12-16: "turn off camera controls when navigating the quick switch menu for gear"):
+// the R item choice (UIShortCutScreen, also what the D-pad's quick gear switching opens) moves its cursor with the right
+// stick, which the screen reads from the controller itself. It takes none of the menu's holds, so the world and the
+// player camera's update (f_80644c80) run under it, solo and in a session alike: nothing is let go for it, WorldRuns
+// stays false and InputOff never covers it. The camera takes that same stick from our Link's pad read (main+0x574f68:
+// controller +0x128 into s12/s11, stored to the Player's blackboard; the camera reads it at blackboard +0x538/+0x53c
+// and scales it by its turn speeds f_80643f10 / f_80643b60), so it turned with the cursor. While the item choice is in
+// front the camera stick is zeroed at that read (the screen still reads the controller) and the module's camera turn
+// keeps the mouse camera's angles (hos_coop_turn); the move stick and the buttons keep their own rules. Only the item
+// choice: the + / - menus take holds (solo: the world stops; a session: InputOff zeroes the whole pad), the forms strip
+// zeroes both sticks before the game gets them, and the ocarina's notes keep our Link's pad for the songs.
+constexpr bool CameraOff(MenuKind k) {
+    return k == MenuKind::kQuick;
 }
 // The ocarina's notes screen is open (design-pause-run-v2 phase 1a), read as QuickSwitchOpen reads the R item choice
 // (coop_map_page.h): one of the screens patch 0018 says ran in the last 100 ms has the class UIOcarinaScreen's vtable
@@ -491,6 +521,10 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept;
 bool WorldRuns() noexcept;
 // InputOff(WorldRuns(), the menu kind the world runs under): what both input-off wraps read. Any thread.
 bool OurInputOff() noexcept;
+// fix-quickswitch-camera-0144: CameraOff(the menu kind the last screen update saw in front), while that update is
+// Fresh: the pad site zeroes our Link's camera stick and hos_coop_turn keeps the camera's angles. Solo, co-op idle and
+// a session alike (no setting: the item choice never stops the world). Any thread.
+bool CameraInputOff() noexcept;
 // fix-tp-event: RefuseMapChangeUnderMenu(event_name, WorldRuns()), for the request wrap. Any thread.
 bool RefuseMapChangeNow(std::string_view event_name) noexcept;
 // The menu kind in front as the screen update last saw it (OurInputOff's), for log lines (coop_scene_flow.h). Any thread.

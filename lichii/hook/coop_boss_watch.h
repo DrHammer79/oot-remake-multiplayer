@@ -8,7 +8,8 @@
 //   parts - the boss's parts alive here and alive by their owners' word.
 // A difference counts as a drift only after kDriftUs of it unbroken (lag never prints), not within kGraceUs of the
 // object becoming a copy or changing owner, and not in an event (ours, the boss's or its owner's) and kEventAfterUs
-// after. Each kind prints at most once per kSayEveryUs per boss; at the fight's end (its death, or it left our walk)
+// after. Each kind prints at most once per kSayEveryUs per boss (only a Watch made with drift_lines: the hook's
+// prints none since bsc-scenes-fix-close-0144); at the fight's end (its death, or it left our walk)
 // one summary line says how many drifts of each kind it had and the worst. A boss we own (solo, the host of the
 // fight) never gets a tally: no copy, no work, no line. Nothing here reads or writes game memory; the hook gives it
 // what Sync and the native table already keep.
@@ -35,6 +36,10 @@ inline constexpr std::uint64_t kSayEveryUs = 10'000'000;   // one drift line per
 inline constexpr std::size_t kMaxWatched = 32;             // tallies held at once (a boss room has a few)
 // bsc-scenes-ledger (phase 2): a death's end line waits this long at most for our game's death event and fight end.
 inline constexpr std::uint64_t kSceneWaitUs = 60'000'000;
+// bsc-scenes-fix-close-0144: a fight's boss gone from our walk alive waits this long for its death to begin here
+// (our copy is let go as its owner's death starts, often before our walk reads it dead: reports 892, 1b38be80,
+// fa5fc253 said "end left" of a boss whose death then ran here); begun: its end line is a death's, else "left".
+inline constexpr std::uint64_t kGoneWaitUs = 10'000'000;
 
 enum class Kind : std::uint8_t { anim, verb, life, parts };
 inline constexpr std::size_t kKinds = 4;
@@ -61,10 +66,22 @@ struct Scenes {
     bool intro = false;   // our game ran its intro event
     bool outro = false;   // our game ran its death event
     bool beaten = false;  // its fight ended here (our BOSS_ROOM defeated)
+    // bsc-scenes-fix-close-0144:
+    bool death_begun = false;  // its death is under way or over (any game's, as our game heard it)
+    bool late = false;         // our game heard of this fight only at its death or after (joined or rejoined
+                               // mid-fight): its intro could not run here; the line says intro=late, not no
 };
+
+// bsc-scenes-fix-close-0144: whether a boss watch read is a dungeon boss or a part of one (Enemy_DungeonBoss_*), the
+// only actors that get the fight's scene fields: a mini-boss in a boss's dungeon has no intro, death event or
+// BOSS_ROOM of its own (reports e9ab5203, fa5fc253: Big Octo and Flare Dancer printed the dungeon boss's fields).
+bool IsFightBoss(std::string_view actor);
 
 class Watch {
 public:
+    // bsc-scenes-fix-close-0144 (design phase 8, the close): the per-drift lines are trimmed to the end line, which
+    // names the worst drift's two values; drift_lines (tests, a debugging build) keeps them.
+    explicit Watch(bool drift_lines = false) : drift_lines_(drift_lines) {}
     // One walk at `now_us` (steady; an earlier time than the last step's counts as that one): `reads` holds every boss of the walk (a boss missing from it has left
     // our walk), `our_event`: our Link is in an event. Returns the lines to log ("boss watch: ...").
     // bsc-scenes-ledger: `scenes` by boss index (empty: none known). A tally whose Read names a fight in it ends with
@@ -92,14 +109,18 @@ private:
         std::array<std::uint64_t, kKinds> said_at{};  // last drift line (0: none)
         std::optional<Kind> worst;
         std::uint64_t worst_us = 0;
+        std::string worst_values;  // " (ours=<a> owner=<b>)" of the worst drift (bsc-scenes-fix-close-0144)
         std::optional<std::uint8_t> fight;  // bsc-scenes-ledger
         Scenes scenes{};                   // as seen so far (each stays true)
         std::uint64_t died_at = 0;         // its death seen; its end line waits (0: alive)
+        std::uint64_t gone_at = 0;         // bsc-scenes-fix-close-0144: gone from our walk alive (0: in it)
+        bool death_before = false;         // its fight's death_begun was already set when the tally began
     };
     static std::string EndLine(const Tally& t, const char* why);
     static std::string ScenesText(const Tally& t);
     std::map<std::uint64_t, Tally> tallies_;
     std::uint64_t last_us_ = 0;  // the latest step's time: no length is measured backwards
+    bool drift_lines_ = false;
 };
 
 // ---- design-boss-target-steer-0142 phase 0 (proof N1-N3): the boss aim watch -----------------------------------

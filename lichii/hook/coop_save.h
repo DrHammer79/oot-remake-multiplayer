@@ -117,6 +117,18 @@ bool PlaysRaceSave();
 void NoteTitle(bool title_up);
 // What NoteTitle last said (false on the emulator, which has no title module).
 bool TitleUp();
+// fix-stuck-load-title-subscreen-0144: Hookshot's title module, from the title screen's own calls (CoopTitle OnTitle):
+// the game's UITitleScreen lives, from its set-up to its deleting destructor (HOS_COOP_TITLE_GONE). A page of the title
+// (Options) only hides it (NormalTitle.module: SeqOneShotSetScreenVisible Title_00 false) and stops its step, so
+// TitleUp is false there while this stays true; a file pick (Continue, New Game, a host's save) unloads it
+// (CloseTitle.module: SeqExecuteCloseAndUnloadScreen Title_00) as its load starts. False on the emulator.
+void NoteTitleScreen(bool lives);
+bool TitleScreen();
+// On the title: its menu up or a page of it open over it (TitleUp || TitleScreen). Not on the title: play or a load.
+bool OnTitle();
+// The title's focused button as its step last saw it (-1: none yet this run), for the stuck-load record.
+void NoteTitleFocus(int button);
+int TitleFocus();
 // Player report 124: true once after each switch of the save folder (every switch: a join's host's save, Resync from
 // host, back to the player's own folder for a new session). Hookshot's title step then has the game re-read its save
 // list (its caption manager: Continue and Load), as the game itself does at boot.

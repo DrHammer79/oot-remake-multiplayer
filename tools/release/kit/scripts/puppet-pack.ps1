@@ -155,7 +155,18 @@ function Test-SquadalaGameRunning($Paths = $null, [string]$SqHome = '') {
 # Switch-KitPuppetPack: a held file fails the swap whole, the pack in place never half-deleted; the one before kept in
 # variants\ for its Character Select set). Only with no Squadala game running: the callers ask Test-SquadalaGameRunning
 # first. $true when it is in place.
-function Install-SquadalaPackNew([string]$Kit, $Paths) { return (Switch-KitPuppetPack $Kit $Paths.Mod $Paths.New $Paths.Variants) }
+# design-pack-parts-0144 phase 0: one "(time <what> <s> s, ended <hh:mm:ss> UTC)" line in the start log (its UTC end to
+# line up with file times, e.g. the game's start merge); times only, nothing else changes.
+function Write-SquadalaTimeLine([string]$What, [DateTime]$Since) {
+    $now = [DateTime]::UtcNow
+    Write-Host ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '  (time {0} {1:0.0} s, ended {2:HH:mm:ss} UTC)', $What, ($now - $Since).TotalSeconds, $now))
+}
+function Install-SquadalaPackNew([string]$Kit, $Paths) {
+    $t0 = [DateTime]::UtcNow
+    $ok = Switch-KitPuppetPack $Kit $Paths.Mod $Paths.New $Paths.Variants
+    Write-SquadalaTimeLine 'pack switch-in' $t0
+    return $ok
+}
 
 # A whole pack made earlier waits in _coop-puppet.new for a start with no game running (make.txt "ready").
 function Test-SquadalaPackReady($Paths) {
@@ -304,7 +315,9 @@ function Start-SquadalaPackMake([string]$Kit, [string]$SqHome, [string]$ProfileD
     if ($why) { Write-Host "  $((($why -split '\. ')[0]).TrimEnd('.'))." }
     $words = if ($estimate -gt 4) { 'about 20 minutes this first time: the Character Select characters'' voices are made from your game, then kept' } else { '1 to 4 minutes' }
     Write-Host "  Making the puppet pack beside the game build (how you see the other players; $words). Its lines count up below. Closing the window is safe: the next start carries on."
-    $packArgs = @('-X', 'utf8') + @(Get-KitPackArgs $tool $Game $p.New $p.VoiceCache) + @(Get-KitFormsPackArgs (Join-Path $Kit 'hookshot'))
+    # (fix-pack-make-crash-0144: -X faulthandler: a Python that stops itself (a fatal error, an abort, an access violation
+    # in a native part) writes its Python stack to make.err first, so the why line and the problem report name the step)
+    $packArgs = @('-X', 'utf8', '-X', 'faulthandler') + @(Get-KitPackArgs $tool $Game $p.New $p.VoiceCache) + @(Get-KitFormsPackArgs (Join-Path $Kit 'hookshot'))
     foreach ($f in $p.Out, $p.Err) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
     # (-NoNewWindow: the make belongs to this window, so closing it stops the make too; the next start carries on)
     $proc = Start-Process -FilePath $python -ArgumentList (Join-SquadalaArgs $packArgs) -WorkingDirectory $p.State -NoNewWindow -PassThru -RedirectStandardOutput $p.Out -RedirectStandardError $p.Err
@@ -359,7 +372,7 @@ function Complete-SquadalaPackMake($M) {
         $script:SquadalaPackWhy = 'made while a Squadala game was running: it goes in at the next start'
     } elseif ($code -eq 0 -and (Test-Path -LiteralPath (Join-Path $p.New 'coop_puppet.json'))) {
         $M.Ok = Install-SquadalaPackNew $M.Kit $p
-        if ($M.Ok) { Write-Host '  Puppet pack: made.' -ForegroundColor Green }
+        if ($M.Ok) { Write-Host '  Puppet pack: made.' -ForegroundColor Green; Remove-Item -LiteralPath (Get-SquadalaPackFailFile $M.Kit) -Force -ErrorAction SilentlyContinue }
         else {
             # (kept whole, never discarded: the next start puts it in, Stop-SquadalaPackLeftover)
             [System.IO.File]::WriteAllText($p.Note, ('ready{1}{0}{1}' -f $p.New, [char]10))
@@ -378,8 +391,11 @@ function Complete-SquadalaPackMake($M) {
         [void](Remove-KitFolderRetry $p.New 10)
         $had = Test-Path -LiteralPath (Join-Path $p.Mod 'coop_puppet.json')
         $how = if ($had) { 'the one from before stays, so the game starts with it' } else { 'the game starts, and the other players show as names only until it is made' }
-        Write-Host "  The puppet pack could not be made (code $code; the lines above say why): $how. Every start tries again." -ForegroundColor Yellow
-        $script:SquadalaPackWhy = "the make failed (code $code)$(Get-SquadalaPackLastError $p.Err)"
+        $crash = Get-SquadalaPackCrashWords $code
+        $what = if ($crash) { "the make failed: it crashed ($crash)" } else { "the make failed (code $code)" }
+        Write-Host "  The puppet pack could not be made ($(if ($crash) { "it crashed: $crash" } else { "code $code" }); the lines above say why): $how. Every start tries again." -ForegroundColor Yellow
+        $script:SquadalaPackWhy = "$what$(Get-SquadalaPackLastError $p.Err $p.Out)"
+        Save-SquadalaPackFailTail $M.Kit $p $script:SquadalaPackWhy
     }
     if (-not $ready) { Remove-Item -LiteralPath $p.Note -Force -ErrorAction SilentlyContinue }
     Exit-SquadalaPackLock $M.Lock
@@ -390,15 +406,77 @@ function Complete-SquadalaPackMake($M) {
 # so a problem report names the cause (the kit's window lines are in no report).
 $script:SquadalaPackWhy = ''
 
-# The last line the pack tool wrote to make.err, as '; it said: <line>' (at most 160 characters), or ''.
-function Get-SquadalaPackLastError([string]$Err) {
+# The last line the pack tool wrote to make.err, as '; it said: <line>' (at most 160 characters), or ''. A Python that
+# stopped itself (-X faulthandler, fix-pack-make-crash-0144) says its fatal line and then its stack, newest call first:
+# that line and its newest frame ('Fatal Python error: Aborted @ bfres.py:120 in read'). An empty make.err (a crash with no
+# words): the last line of make.out, the step it was on, as '; its last line: <line>'.
+function Get-SquadalaPackLastError([string]$Err, [string]$Out = '') {
     try {
-        $last = @(Get-Content -LiteralPath $Err -Tail 20 -ErrorAction Stop | Where-Object { "$_".Trim() }) | Select-Object -Last 1
+        $lines = @(Get-Content -LiteralPath $Err -Tail 200 -ErrorAction SilentlyContinue | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+        $said = 'it said'
+        $last = ''
+        $fatal = @($lines | Where-Object { $_ -match '^(Fatal Python error:|Windows fatal exception:)' }) | Select-Object -Last 1
+        if ($fatal) {
+            $i = [Array]::LastIndexOf($lines, $fatal)
+            $frame = @($lines | Select-Object -Skip ($i + 1) | Where-Object { $_ -match '^File "(?<f>[^"]+)", line (?<n>\d+) in (?<w>\S+)' }) | Select-Object -First 1
+            $last = $fatal
+            if ($frame -and $frame -match '^File "(?<f>[^"]+)", line (?<n>\d+) in (?<w>\S+)') {
+                $last += " @ $(Split-Path -Leaf $Matches.f):$($Matches.n) in $($Matches.w)"
+            }
+        } elseif ($lines.Count) {
+            $last = $lines[-1]
+        } elseif ($Out) {
+            $last = @(Get-Content -LiteralPath $Out -Tail 20 -ErrorAction SilentlyContinue | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) | Select-Object -Last 1
+            $said = 'its last line'
+        }
         if (-not $last) { return '' }
         $last = "$last".Trim()
         if ($last.Length -gt 160) { $last = $last.Substring(0, 160) + '...' }
-        return "; it said: $last"
+        return "; $($said): $last"
     } catch { return '' }
+}
+
+# fix-pack-make-crash-0144: a make that ended by a crash (Windows' own stop code, not the tool's exit): '0xC0000409,
+# fail-fast: ...', or '' for a tool's own exit code (1, 2, ...). -1073740791 = 0xC0000409 (row 1289: no words in make.err).
+function Get-SquadalaPackCrashWords($Code) {
+    $n = 0L
+    if ($null -eq $Code -or -not [long]::TryParse("$Code", [ref]$n)) { return '' }
+    if ($n -lt 0) { $n += 4294967296L }   # (Process.ExitCode is an Int32: 0xC0000409 comes as -1073740791)
+    if ($n -lt 3221225472L -or $n -gt 4294967295L) { return '' }   # (below 0xC0000000: the tool's own exit code)
+    $hex = '{0:X8}' -f $n
+    $what = switch ($hex) {
+        'C0000409' { 'fail-fast: its Python or a native part stopped itself' }
+        'C0000005' { 'access violation in its Python or a native part' }
+        'C00000FD' { 'stack overflow' }
+        'C0000017' { 'out of memory' }
+        'C000012D' { 'out of memory (the page file is full)' }
+        'C0000374' { 'heap corruption in its Python or a native part' }
+        'C000001D' { 'illegal instruction: a native part needs a CPU feature this PC lacks' }
+        'C0000135' { 'a DLL its Python needs is missing' }
+        'C0000142' { 'a DLL its Python needs could not start' }
+        'C000013A' { 'stopped with Ctrl+C or its window closed' }
+        default { 'Windows stopped it' }
+    }
+    return "0x$hex, $what"
+}
+
+# fix-pack-make-crash-0144: the failed make's own last lines, kept in <kit>\logs\pack-make-failed.txt for the problem report
+# (problem-report.ps1 New-ProblemReport -PackTailFile) and collect-logs (make.out / make.err are emptied at the next make,
+# and the game's log only has the why line, 240 characters): the why, then make.err's last 25 lines and make.out's last 10.
+# A whole pack made removes it (Complete-SquadalaPackMake). Never throws.
+function Get-SquadalaPackFailFile([string]$Kit) { return (Join-Path $Kit 'logs\pack-make-failed.txt') }
+function Save-SquadalaPackFailTail([string]$Kit, $P, [string]$Why) {
+    try {
+        $t = @("why: $Why", "when: $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss')) UTC")
+        foreach ($s in @(@('make.err', $P.Err, 25), @('make.out', $P.Out, 10))) {
+            $l = @(Get-Content -LiteralPath $s[1] -Tail ($s[2] * 4) -ErrorAction SilentlyContinue | Where-Object { "$_".Trim() } | Select-Object -Last $s[2])
+            $t += "$($s[0]) (last $($l.Count) lines):"
+            $t += @($l | ForEach-Object { $x = "$_"; if ($x.Length -gt 300) { $x = $x.Substring(0, 300) + '...' }; "  $x" })
+        }
+        $f = Get-SquadalaPackFailFile $Kit
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $f) | Out-Null
+        [System.IO.File]::WriteAllText($f, ($t -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding $false))
+    } catch { }
 }
 
 # SQUADALA_PACK_WHY for the game this start runs (local co-op's games too: they inherit it): set only when the profile

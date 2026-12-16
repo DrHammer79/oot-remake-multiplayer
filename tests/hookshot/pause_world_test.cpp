@@ -201,7 +201,7 @@ TEST_CASE("pause world: the ocarina's notes, released in a session, kept solo") 
         {K::kNone, 0xb584333eu, P::Plan::kWait},       {K::kNone, 0xba597383u, P::Plan::kWait},
         {K::kNone, 0x90ddf88bu, P::Plan::kWait},       {K::kNone, 0x100u, P::Plan::kWait},
         {K::kMenu, 0xba597383u, P::Plan::kRelease},    {K::kQuick, 0xba597383u, P::Plan::kRelease},
-        {K::kForms, 0xba597383u, P::Plan::kRelease},
+        {K::kForms, 0xba597383u, P::Plan::kWait},   // (design-pause-run phase 2: the strip takes no hold of its own)
     };
     for (const KindRow& r : rows) {
         Memory m;
@@ -212,7 +212,7 @@ TEST_CASE("pause world: the ocarina's notes, released in a session, kept solo") 
         CAPTURE(static_cast<int>(r.kind));
         CAPTURE(r.key);
         const P::MenuGate gate = P::GateFor(r.kind, false);
-        CHECK(gate.menu_up == (r.kind != K::kNone));
+        CHECK(gate.menu_up == (r.kind != K::kNone && r.kind != K::kForms));
         CHECK_FALSE(gate.tail);
         CHECK(P::PlanFor(true, true, false, s, gate) == r.plan);              // (a session)
         CHECK(P::PlanFor(false, true, false, s, gate) == P::Plan::kIdle);     // (solo: the game's pause, kept)
@@ -255,6 +255,45 @@ TEST_CASE("pause world: our Link's input stays on under the ocarina's notes") {
         CHECK(P::InputOff(r.world_runs, r.kind) == r.off);
     }
     static_assert(!P::InputOff(true, K::kOcarina), "the songs are played with our Link's pad");
+}
+
+// design-pause-run phase 2: the forms swap strip (row 342 P-MENU) takes no hold, opens no capture and makes no layer
+// call. In a session it lets nothing go (a menu hold under it is the load check's or an event's), keeps no
+// PostGamePause tail, and holds our Link's input off only while the world is free; solo (world_free false) never.
+TEST_CASE("pause world: the forms swap strip lets nothing go and holds our Link's input off in a session") {
+    using K = P::MenuKind;
+    CHECK_FALSE(P::MenuLetsGo(K::kForms));
+    CHECK_FALSE(P::MenuLetsGo(K::kNone));
+    for (const K k : {K::kMenu, K::kQuick, K::kOcarina}) CHECK(P::MenuLetsGo(k));
+    // the gate: as with no menu kind in front (only PostGamePause in a real menu's tail)
+    for (const bool tail : {false, true}) {
+        CAPTURE(tail);
+        CHECK(P::GateFor(K::kForms, tail).menu_up == P::GateFor(K::kNone, tail).menu_up);
+        CHECK(P::GateFor(K::kForms, tail).tail == P::GateFor(K::kNone, tail).tail);
+        for (const std::uint32_t key : {0xb584333eu, 0xba597383u, 0x90ddf88bu, 0x100u}) {
+            CAPTURE(key);
+            CHECK(P::MayGo(key, P::GateFor(K::kForms, tail)) == (tail && key == P::kPostGamePause));
+            Memory m;
+            m.Manager({1});
+            m.Put32(kArray + P::kHoldKey, key);
+            const P::Snapshot s = P::Take(m.Reader(), kBase);
+            REQUIRE(s.ok);
+            if (!tail) CHECK(P::PlanFor(true, true, false, s, P::GateFor(K::kForms, tail)) == P::Plan::kWait);
+            CHECK(P::PlanFor(false, true, false, s, P::GateFor(K::kForms, tail)) == P::Plan::kIdle);   // (solo)
+        }
+    }
+    CHECK_FALSE(P::EventMenuNow(false, K::kForms, false, true));   // (never an event's menu)
+    // input: only the strip, only with the world free
+    CHECK(P::FormsInputOff(K::kForms, true));
+    CHECK_FALSE(P::FormsInputOff(K::kForms, false));   // (solo / co-op idle, a held world, a failed session)
+    for (const K k : {K::kNone, K::kMenu, K::kQuick, K::kOcarina}) {
+        CHECK_FALSE(P::FormsInputOff(k, true));
+        CHECK_FALSE(P::FormsInputOff(k, false));
+    }
+    // no backdrop, no layer write, the picture as with no menu kind
+    CHECK(P::BackdropScreens(K::kForms) == 0);
+    CHECK(P::WithScreens(K::kForms) == 0);
+    CHECK(std::string(P::MenuName(K::kForms)) == "forms");
 }
 
 TEST_CASE("pause world: the world runs only while screen updates keep coming") {
@@ -630,4 +669,18 @@ TEST_CASE("pause world: a menu an event opened keeps the game's pause (#emerald)
     // The 2-argument gate is unchanged (the player's menus).
     CHECK(P::GateFor(K::kMenu, false, false).menu_up == P::GateFor(K::kMenu, false).menu_up);
     CHECK(P::GateFor(K::kNone, true, false).tail == P::GateFor(K::kNone, true).tail);
+}
+
+// fix-quickswitch-camera-0144 (dauro 12-16): only the R item choice keeps the camera stick from the camera (its cursor
+// reads that stick; it takes no hold, so the world and the camera run under it, solo too). The + / - menus, the
+// ocarina's notes and the forms strip are covered elsewhere (their holds and InputOff, the songs, the strip's own pad).
+TEST_CASE("pause world: the camera's input is off under the R item choice only") {
+    using K = P::MenuKind;
+    CHECK(P::CameraOff(K::kQuick));
+    CHECK_FALSE(P::CameraOff(K::kNone));
+    CHECK_FALSE(P::CameraOff(K::kMenu));
+    CHECK_FALSE(P::CameraOff(K::kOcarina));
+    CHECK_FALSE(P::CameraOff(K::kForms));
+    // (and nothing about it changes InputOff: the move stick and the buttons keep their own rules)
+    CHECK_FALSE(P::InputOff(false, K::kQuick));
 }

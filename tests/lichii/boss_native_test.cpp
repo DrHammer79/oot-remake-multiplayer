@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <map>
 #include <string>
@@ -3099,6 +3100,81 @@ TEST_CASE("native boss: row 361: King Dodongo made ours mid-roll rolls on: nothi
         (void)t.Step(g, true, 0, kMain);
         CHECK(t.Totals().mid_roll_rechosen == (own_roll ? 0u : 1u));  // (once)
       }
+    }
+}
+
+TEST_CASE("native boss: fix-kd-down-stall-0144: made ours in its old owner's stun, its AI chooses again") {
+    // Rows 1114 1116 1138 1139: King Dodongo 'Down' (brain 12, action 117) 25 s at one life, until the stall check's
+    // re-choice. His 'Down' is his owner's own interrupt (the bomb: interruptweakpointhit, its chance time counter);
+    // a game made his owner there never ran it. Before: the old owner's attack (put in, its node known) started over
+    // under the stun (row 178's plan), or went on: nothing ended the 'Down'. Now its AI chooses again at once.
+    using CoopBossNative::MadeOurs;
+    for (const bool turns : {false, true}) {
+        for (const bool own_same : {false, true}) {
+            CHECK(PlanMadeOurs(turns, true, true, own_same, true, false, false, false, true) == MadeOurs::rechoose);
+            CHECK(PlanMadeOurs(turns, false, true, own_same, true, false, false, false, true) == MadeOurs::rechoose);
+            CHECK(PlanMadeOurs(turns, false, true, own_same, true, true, false, false, true) == MadeOurs::rechoose);
+        }
+    }
+    CHECK(PlanMadeOurs(true, true, true, false, true, false, false, true, true) == MadeOurs::roll_on);  // (a roll)
+    CHECK(PlanMadeOurs(true, true, true, false, true) == MadeOurs::restart_move);  // no stun: row 178 as before
+
+    FakeGuest g;
+    const std::int32_t brain = 12;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    auto move = ActionFromRequest(GameRequest(117, 0));
+    REQUIRE(move);
+    move->flags = 1;  // (Attack)
+    for (const char* stun : {"Down", "Stun_L_Ed"}) {
+        CAPTURE(std::string(stun));
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        Boss copy{kActor, kBsa, Role::copy, "Enemy_DungeonBoss_Dodongo", 2};
+        copy.animation = stun;
+        copy.life = 19;
+        t.Publish({copy});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(117, kNode), true, false));
+        t.Receive(kActor, BossBsa{3, 12, move, {}});
+        REQUIRE(t.Step(g, false, 0, kMain));
+        REQUIRE(t.Step(g, true, kBlock, kMain));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        (void)t.TakeNotes();
+        Boss ours = copy;
+        ours.role = Role::owner;
+        ours.attacking = true;
+        t.Publish({ours});
+        g.bytes.erase(kBlock + addr::kReqVerb);
+        const auto call = t.Step(g, false, kBlock, kMain);
+        REQUIRE(call);
+        CHECK(call->function == kMain + addr::kSetBrainVerb);  // chosen again, not the old attack started over
+        CHECK(call->x[0] == kBsa);
+        CHECK_FALSE(g.bytes.contains(kBlock + addr::kReqVerb));
+        CHECK(t.Totals().made_ours_mid_stun == 1);
+        const auto notes = t.TakeNotes();
+        CHECK(std::any_of(notes.begin(), notes.end(), [&](const std::string& n) {
+            return n.find(std::string("made ours in its old owner's stun ('") + stun) != std::string::npos;
+        }));
+    }
+    // Not a stun: the old owner's attack starts over as before (row 178).
+    {
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        Boss copy{kActor, kBsa, Role::copy, "Enemy_DungeonBoss_Dodongo", 2};
+        copy.animation = "Attack";
+        copy.life = 19;
+        t.Publish({copy});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(117, kNode), true, false));
+        t.Receive(kActor, BossBsa{3, 12, move, {}});
+        REQUIRE(t.Step(g, false, 0, kMain));
+        REQUIRE(t.Step(g, true, kBlock, kMain));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        Boss ours = copy;
+        ours.role = Role::owner;
+        ours.attacking = true;
+        t.Publish({ours});
+        CHECK(t.Totals().made_ours_mid_stun == 0);
     }
 }
 
@@ -6441,6 +6517,78 @@ TEST_CASE("native boss: fix-enemy-move-same-verb: its AI asks the owner's variat
     CHECK(NotTakenNotes(t) == 0);
 }
 
+// fix-enemy-heal-hold-verb40-0144 (row 1218, v0.14.3): row 822's shape, but its game does not update the copy: slot 0's
+// record keeps kRecordTookRequest past kHealHoldSteps. The heal waits (no try, no give-up), says it once per kind, and
+// asks the owner's 233 the moment the copy updates (the bit cleared).
+namespace {
+constexpr std::uint64_t kRecord = 0x5000000;
+void RecordTook(FakeGuest& g, bool took) {
+    const std::uint64_t record = kRecord;
+    g.Write(kBsa + addr::kBsaActionRecords, &record, sizeof record);
+    const std::uint8_t flags = took ? 0x0b : 0x09;  // (bit 0 a move, bit 3 as the accept path sets it)
+    g.Write(kRecord + addr::kRecordFlags, &flags, sizeof flags);
+}
+}  // namespace
+
+TEST_CASE("native boss: fix-enemy-heal-hold-verb40: no update holds verb 40 past kHealHoldSteps: waits, asks once it updates") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    Row822(t, g);
+    RecordTook(g, true);
+    const std::uint64_t actor = kActor;
+    g.Write(kBsa + addr::kBsaActor, &actor, sizeof actor);
+    const std::uint32_t mask = 0x80;  // (a gate request on the copy's actor)
+    g.Write(kActor + addr::kActorRequestMask, &mask, sizeof mask);
+    CHECK(FramesToAsk(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps) == 0);  // no try, no give-up
+    CHECK(t.Totals().heal_given_up == 0);
+    CHECK(t.Totals().heal_update_held == 1);
+    int said = 0;
+    for (const std::string& n : t.TakeNotes()) {
+        CHECK(n.find("asked again 3 times") == std::string::npos);
+        if (n.find("verb 233) waits for its game to update it: its slot (verb 40)") != std::string::npos) {
+            ++said;
+            CHECK(n.find("(its update: gated (requests ") != std::string::npos);
+        }
+    }
+    CHECK(said == 1);
+    CHECK(FramesToAsk(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps) == 0);
+    CHECK(t.TakeNotes().empty());  // (said once per kind)
+    RecordTook(g, false);  // the copy updated
+    REQUIRE(FramesToAsk(t, g, 2) > 0);  // asked at once
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 233);
+    CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+    CHECK(t.Totals().heal_hold_ended == 1);
+    CHECK(FramesToAsk(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps) == 0);  // taken: never asked again
+    CHECK(t.Totals().heal_given_up == 0);
+}
+
+TEST_CASE("native boss: fix-enemy-heal-hold-verb40: a free slot record (updated, took nothing) is asked, not waited for") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    Row822(t, g);
+    RecordTook(g, false);
+    REQUIRE(FramesToAsk(t, g, Table::kHealSteps + 5) > 0);  // the next try is made
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 233);
+    CHECK(t.Totals().heal_held == 0);
+    CHECK(t.Totals().heal_update_held == 0);
+}
+
+TEST_CASE("native boss: fix-enemy-heal-hold-verb40: a new session (Reset) says the update wait again") {
+    Table t;
+    t.SetOn(true, true);
+    for (int session = 0; session < 2; ++session) {
+        FakeGuest g;
+        Row822(t, g);
+        RecordTook(g, true);
+        CHECK(FramesToAsk(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps) == 0);
+        CHECK(t.Totals().heal_update_held == 1);  // (counts_ start over with the session)
+        t.Reset();
+        t.SetOn(true, true);
+    }
+}
+
 TEST_CASE("native boss: fix-enemy-move-same-verb: a same-verb hold past kHealHoldSteps is said with the variation") {
     Table t;
     t.SetOn(true, true);
@@ -6604,4 +6752,253 @@ TEST_CASE("native boss: design-150: other mid-bosses unchanged, the switch off =
     CHECK_FALSE(Has(off.CopiesRunningOwn(), kActor));
     CHECK_FALSE(Has(off.CopiesLeavingPlace(), kActor));
     CHECK(off.Totals().mirror_own_steps == 0);
+}
+
+// fix-enemy-group-glitch-0144 (owner play 2026-12-14, 5 players: "fighting enemies in a large group makes the enemies
+// glitch out"): an event in our game held every entry once one of them was held (BossEventHolds): any event, another
+// player's door replayed here too, gave every copy of a big fight its own AI for the event and kAfterEventSteps after
+// it, then eased it back to its owner's place, and every owner stopped sending. Per actor now.
+
+namespace {
+
+constexpr std::size_t kGroup = 12;
+
+std::vector<Boss> BigFight(Role role) {
+    std::vector<Boss> out;
+    for (std::size_t i = 0; i < kGroup; ++i) {
+        Boss b{kActor + 0x1000 * i, kBsa + 0x1000 * i, role, i % 2 == 0 ? "Enemy_Dekubaba" : "Enemy_Skulltula",
+               static_cast<std::uint8_t>(2 + i % 4)};
+        b.plain = true;
+        out.push_back(b);
+    }
+    return out;
+}
+
+void Frames(Table& t, FakeGuest& g, int n, bool event, const std::function<bool(std::uint64_t)>& keeps) {
+    for (int i = 0; i < n; ++i) {
+        t.SetEvent(event, keeps);
+        if (t.Step(g, false, 0, kMain)) t.Step(g, true, 0, kMain);
+    }
+}
+
+} // namespace
+
+TEST_CASE("native boss: fix-enemy-group-glitch-0144: 12 copies of a big fight stay on their owners' changes in an event that leaves them running") {
+    Table t;
+    t.SetOn(true, true);
+    t.Publish(BigFight(Role::copy));
+    for (std::size_t i = 0; i < kGroup; ++i) {
+        t.Receive(kActor + 0x1000 * i, BossBsa{3, 4, std::nullopt, {}});
+    }
+    FakeGuest g;
+    Frames(t, g, 3, false, {});
+    // Another player's door opens here: the game runs every enemy on (its gate refused their pause) but the one the
+    // event's camera looks at (its cast).
+    const std::uint64_t cast = kActor + 0x1000 * 5;
+    const auto keeps = [cast](std::uint64_t a) { return a != cast; };
+    Frames(t, g, 30, true, keeps);
+    const auto own = t.CopiesRunningOwn();
+    REQUIRE(own.size() == 1);
+    CHECK(own[0] == cast);
+    CHECK(t.CopiesLeavingPlace().size() == 1);
+    CHECK(t.Totals().event_left_running == kGroup - 1);
+    // The others' own AI is still skipped (their owners' changes run), the cast's runs.
+    for (std::size_t i = 0; i < kGroup; ++i) {
+        const bool skipped = t.OnBrainVerb(kBsa + 0x1000 * i, 9, true, false);
+        CHECK(skipped == (kActor + 0x1000 * i != cast));
+    }
+    // Its end: only the cast runs its own a moment longer; none of the others is eased back.
+    Frames(t, g, 1, false, keeps);
+    const auto after = t.CopiesRunningOwn();
+    REQUIRE(after.size() == 1);
+    CHECK(after[0] == cast);
+    Frames(t, g, static_cast<int>(Table::kAfterEventSteps) + 1, false, keeps);
+    CHECK(t.CopiesRunningOwn().empty());
+    CHECK(t.Totals().event_left_running == kGroup - 1);  // (once per entry and event)
+}
+
+TEST_CASE("native boss: fix-enemy-group-glitch-0144: an event that holds every enemy still gives each its own time, after the settle") {
+    Table t;
+    t.SetOn(true, true);
+    t.Publish(BigFight(Role::copy));
+    for (std::size_t i = 0; i < kGroup; ++i) {
+        t.Receive(kActor + 0x1000 * i, BossBsa{3, 4, std::nullopt, {}});
+    }
+    FakeGuest g;
+    Frames(t, g, 3, false, {});
+    const auto none = [](std::uint64_t) { return false; };  // the option off: the game pauses them all
+    Frames(t, g, 1, true, none);
+    CHECK(t.CopiesRunningOwn().empty());  // (kEventSettleSteps: a refusal named a frame late keeps it on its owner's)
+    Frames(t, g, static_cast<int>(Table::kEventSettleSteps), true, none);
+    CHECK(t.CopiesRunningOwn().size() == kGroup);
+    CHECK(t.Totals().event_left_running == 0);
+    // A refusal that came late: that one goes back to its owner's changes while the event runs.
+    const auto late = [](std::uint64_t a) { return a == kActor; };
+    Frames(t, g, 1, true, late);
+    CHECK(t.CopiesRunningOwn().size() == kGroup - 1);
+    CHECK(t.Totals().event_left_running == 1);
+    Frames(t, g, 1, false, late);
+    CHECK(t.CopiesRunningOwn().size() == kGroup - 1);  // (the held ones' moment after the event)
+}
+
+TEST_CASE("native boss: fix-enemy-group-glitch-0144: owners of a big fight go on sending in an event that leaves their enemies running") {
+    Table t;
+    t.SetOn(true, true);
+    t.Publish(BigFight(Role::owner));
+    FakeGuest g;
+    const std::uint64_t cast = kActor + 0x1000 * 3;
+    const auto keeps = [cast](std::uint64_t a) { return a != cast; };
+    Frames(t, g, 3, true, keeps);
+    for (std::size_t i = 0; i < kGroup; ++i) {
+        CHECK_FALSE(t.OnBrainVerb(kBsa + 0x1000 * i, 7, true, false));
+    }
+    for (std::size_t i = 0; i < kGroup; ++i) {
+        const auto s = t.OwnerState(kActor + 0x1000 * i);
+        if (kActor + 0x1000 * i == cast) {
+            CHECK_FALSE(s);  // its event's verb, not the fight's (sent when the event is over)
+        } else {
+            REQUIRE(s);
+            CHECK(s->brain_verb == 7);
+        }
+    }
+}
+
+TEST_CASE("native boss: fix-enemy-group-glitch-0144: SetEvent without a test holds every entry at once, as before") {
+    Table t;
+    t.SetOn(true, true);
+    t.Publish(BigFight(Role::copy));
+    t.SetEvent(true);
+    CHECK(t.CopiesRunningOwn().size() == kGroup);
+    // A copy first seen during the event is held as well.
+    Boss late{kActor + 0x100000, kBsa + 0x100000, Role::copy, "Enemy_Dekubaba", 2};
+    late.plain = true;
+    auto group = BigFight(Role::copy);
+    group.push_back(late);
+    t.Publish(group);
+    CHECK(t.CopiesRunningOwn().size() == kGroup + 1);
+}
+
+// build-sync-enemies-0144 P1: a plain enemy made ours gets the same start as a boss's (its AI ran none of its body as a
+// copy), and a short stall watch after the hand-over.
+namespace {
+
+Boss PlainOwnerIn(std::string animation, std::int32_t life) {
+    Boss b = Baba(Role::owner);
+    b.animation = std::move(animation);
+    b.life = life;
+    return b;
+}
+
+std::optional<CoopPuppet::Call> HoldPlain(Table& t, FakeGuest& g, std::uint64_t steps, std::string animation = "Attack") {
+    for (std::uint64_t i = 0; i < steps; ++i) {
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(5, kNode), false, false));
+        t.Publish({PlainOwnerIn(animation, 4)});
+        if (auto c = t.Step(g, false, 0, kMain)) {
+            return c;
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+TEST_CASE("build-sync-enemies-0144 P1: a plain enemy copy made ours chooses again, as a boss does") {
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Baba(Role::copy)});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    while (t.Step(g, false, 0, kMain)) {
+        CHECK_FALSE(t.Step(g, true, 0, kMain));  // (the owner's first state put in)
+    }
+    t.Publish({PlainOwnerIn("Attack", 4)});
+    const auto c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSetBrainVerb);
+    CHECK(c->x[0] == kBsa);
+    CHECK(c->x[1] == 4);
+    CHECK(c->x[2] == 1);
+    CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+    CHECK(t.Totals().owner_rechosen == 1);
+}
+
+TEST_CASE("build-sync-enemies-0144 P1: a plain enemy stuck in one move soon after it was made ours chooses again, once") {
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Baba(Role::copy)});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    while (t.Step(g, false, 0, kMain)) {
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+    }
+    t.Publish({PlainOwnerIn("Attack", 4)});
+    REQUIRE(t.Step(g, false, 0, kMain));  // (the hand-over's own re-choice)
+    CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+    CHECK_FALSE(HoldPlain(t, g, Table::kPlainStallSteps - 2));
+    const auto c = HoldPlain(t, g, 4);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSetBrainVerb);
+    CHECK(t.Totals().owner_stalls == 1);
+    CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+    // Once per held move: still stuck, it is left (the server's rules hand it on).
+    CHECK_FALSE(HoldPlain(t, g, Table::kPlainStallSteps * 2));
+    CHECK(t.Totals().owner_stalls == 1);
+}
+
+TEST_CASE("build-sync-enemies-0144 P1: a plain enemy ours from the start, or long after its hand-over, is never judged") {
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({PlainOwnerIn("Attack", 4)});
+    CHECK_FALSE(HoldPlain(t, g, Table::kStallSteps + 10));
+    CHECK(t.Totals().owner_stalls == 0);
+    // Made ours, then kept moving past the watch: a move held after it is its own AI's, not judged.
+    Table u;
+    u.SetOn(true, true);
+    u.Publish({Baba(Role::copy)});
+    u.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    while (u.Step(g, false, 0, kMain)) {
+        CHECK_FALSE(u.Step(g, true, 0, kMain));
+    }
+    u.Publish({PlainOwnerIn("Attack", 4)});
+    REQUIRE(u.Step(g, false, 0, kMain));
+    CHECK_FALSE(u.OnBrainVerb(kBsa, brain, true, true));
+    CHECK_FALSE(u.Step(g, true, 0, kMain));
+    for (std::uint64_t i = 0; i < Table::kPlainWatchSteps; i += 60) {
+        CHECK_FALSE(HoldPlain(u, g, 60, i % 120 == 0 ? "Walk" : "Attack"));
+    }
+    CHECK_FALSE(HoldPlain(u, g, Table::kPlainStallSteps * 2));
+    CHECK(u.Totals().owner_stalls == 0);
+}
+
+TEST_CASE("native boss: the crash note names each entry, the copies first, its lines whole within the cap") {
+    // tooling-crash-record-boss-brains-0144 (row 1313): the record's coop_note lines
+    Table t;
+    CHECK(t.CrashNote(1536).empty());  // no entry: no note
+    t.SetOn(true, true);
+    Boss guay{kActor + 0x100, kBsa + 0x100, Role::owner, "Enemy_Guay", 1};
+    t.Publish({guay, Gohma(Role::copy)});
+    t.Receive(kActor, BossBsa{5, 18, std::nullopt, {}});
+    CHECK(t.OnBrainVerb(kBsa, 2, false, false));  // its own set: skipped
+    const std::string note = t.CrashNote(1536);
+    const std::string copy_line = "Enemy_DungeonBoss_Gohma copy=2 bsa=0x2000000 actor=0x1000000 brain=? wanted=18 "
+                                  "starts=0 skipped=1 zero=0 drift_fixes=0\n";
+    const std::string owner_line = "Enemy_Guay ours bsa=0x2000100 actor=0x1000100 brain=? wanted=- starts=0 skipped=0 "
+                                   "zero=0 drift_fixes=0\n";
+    CHECK(note == "bosses n=2 step=0 zero_fixes=0\n" + copy_line + owner_line);
+    CHECK(note.find(':') == std::string::npos);
+    CHECK(note.find('/') == std::string::npos);
+    // A cap with room for the head and one line: the copy's line, then how many were left out.
+    const std::string cut = t.CrashNote(std::string("bosses n=2 step=0 zero_fixes=0\n").size() + copy_line.size() + 16);
+    CHECK(cut == "bosses n=2 step=0 zero_fixes=0\n" + copy_line + "+1 more\n");
+    CHECK(t.CrashNote(10).empty());  // not even the head: none
 }

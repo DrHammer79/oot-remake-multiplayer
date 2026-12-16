@@ -66,7 +66,11 @@ namespace coop::protocol {
 // 26 (0.14.3, on top of 25; the release's one bump): DBNO_MODE boss grow + DBNO_STATE hold tenths (dbno-boss-revive-grow);
 // WHISPER (650), private chat (docs/protocol.md, "Private chat"); TIME_OF_DAY flag bit 2, test_gate (PR #385, the
 // play-test settime). Mixed versions are refused at HELLO.
-inline constexpr std::uint16_t kProtocolVersion = 26;
+// 27 (0.14.4, on top of 26): design-reset-fence-seq-0144 phase 1, FLAG_RESET's load number and FLAG_LOAD (136), the
+// guest's ack of a host save load on channel 1 (docs/protocol.md, "Saves"). A 26 game or server refuses type 136 and
+// would read the load number as flags, so mixed versions are refused at HELLO. Rides 27 too: Heroes vs Villains setup
+// (design-hv-setup-menu-0144 P1), HV_READY 586, HV_PREFLIGHT 587, HV_SETUP 589; and EVENT_RING 660 (build-sync-net-lanes-0144 P1).
+inline constexpr std::uint16_t kProtocolVersion = 27;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -192,6 +196,7 @@ enum class MessageType : std::uint16_t {
   boss_room = 50,  // 50 to 54: boss rooms (docs/dungeons-boss.md)
   sign_cut = 80,   // 80 to 84: signs (docs/world.md, "Signs")
   flag_reset = 135,  // 135 to 139: the host's save load (docs/protocol.md, "Saves")
+  flag_load = 136,
   ocarina_note = 140,  // 140 to 144: the other players' Ocarina (docs/protocol.md, "Ocarina")
   ocarina_sound = 141,
   ocarina_bend = 142,
@@ -255,22 +260,27 @@ enum class MessageType : std::uint16_t {
   navi_state = 546,
   player_input = 550,  // 550 to 554: a real second Player's input (docs/protocol.md, "Native player input")
   party_wait_mode = 560,  // 560 to 564: wait for the party (docs/party-wait.md, protocol 19)
-  player_form = 570,  // 570 to 574: enemy forms in co-op (docs/enemy-forms.md, row 342 P3; 573 and 574 kept)
+  player_form = 570,  // 570 to 574: enemy forms in co-op (docs/enemy-forms.md, row 342 P3; 574 kept)
   form_moves = 571,
   kill_credit = 572,
+  grab_state = 573,  // design-form-grab phase 2 (574 kept)
   horse_hit = 575,  // 575 to 579: hits on another player's Epona (docs/protocol.md, "Horse hits")
-  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 24; 586, 587, 589 kept)
+  side_pick = 580,  // 580 to 589: Heroes vs Villains (docs/heroes-villains.md, protocol 24; 586, 587, 589 protocol 27)
   side_state = 581,
   possess_ask = 582,
   possess_state = 583,
   round_state = 584,
   side_set = 585,
+  hv_ready = 586,  // 586, 587, 589: the setup page (design-hv-setup-menu-0144, protocol 27)
+  hv_preflight = 587,
   hv_score = 588,
+  hv_setup = 589,
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
   player_name = 630,  // 630 to 634: names (docs/protocol.md, "Changing the name")
   flag_digest = 640,  // 640 to 644: flag heal (docs/protocol.md, "Flag heal"; design-flag-heal-0142)
   flag_digest_ask = 641,
   whisper = 650,  // 650 to 654: private chat (docs/protocol.md, "Private chat", protocol 26; 651 to 654 kept)
+  event_ring = 660,  // 660 to 664: lane rings (docs/protocol.md, "Lanes", protocol 27; 661 to 664 kept)
 };
 
 // PLAYER_SAMPLE component ids.
@@ -595,6 +605,24 @@ struct Whisper {
   std::uint8_t target = 1;                   // 1 to 16, never the sender
   std::string text;                          // 1 to 200 characters
   bool operator==(const Whisper&) const = default;
+};
+
+// EVENT_RING (660, protocol 27, build-sync-net-lanes-0144 P1): how many messages of each ring lane (ring_lane_of) a
+// game has sent since it joined, so the others see the ones that never reached them. Sent on channel 0 about once a
+// second while a count moved. The server takes its own deliberate drops off each count (a repeated world break, a
+// late dungeon event: never meant to arrive), writes the sender's number and relays it to the others in the sender's
+// scene, never kept. A receiver compares a count's growth with what came of that lane from that player while both
+// were in one scene: the rest is LOST (the 30 s lane lines). Counts wrap at 2^32. Same player field rules as CHAT.
+inline constexpr std::size_t kMaxRingEntries = 8;  // lanes 0 to 7, each at most once
+struct RingCount {
+  std::uint8_t lane = 0;   // RingLane, 0 to kMaxRingEntries - 1
+  std::uint32_t sent = 0;  // since the sender joined, minus the server's deliberate drops once relayed
+  bool operator==(const RingCount&) const = default;
+};
+struct EventRing {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::vector<RingCount> lanes;              // 1 to kMaxRingEntries, each lane once
+  bool operator==(const EventRing&) const = default;
 };
 
 // The time of a sample is on the server clock, not the sender's: the server
@@ -971,7 +999,21 @@ struct FlagOrigin {
 struct FlagReset {
   std::uint8_t player_number = kPlayerSelf;  // 0 from the host, 1 to 4 relayed
   std::vector<FlagEntry> flags;
+  // design-reset-fence-seq-0144: the server's load number for this message (each part its own, rising); 0 from the
+  // host (the server refuses a host's non-zero one and stamps it). A guest's game sends it back as FLAG_LOAD.
+  std::uint32_t load = 0;
   bool operator==(const FlagReset&) const = default;
+};
+
+// FLAG_LOAD (136, design-reset-fence-seq-0144), channel 1, both ways. From a guest's game: the highest load number of
+// the FLAG_RESETs its game has applied, sent in the frame that applied them, before that frame's FLAG_SET; the same
+// ordered channel makes every FLAG_SET before it "made before the reset". From the server, once to a joiner before
+// its snapshot: the room and the load number it starts at. room: the server session's random id (0 never sent by a
+// server).
+struct FlagLoad {
+  std::uint32_t room = 0;
+  std::uint32_t load = 0;
+  bool operator==(const FlagLoad&) const = default;
 };
 
 // SAVE_ASK: a guest asks the host for its save (docs/protocol.md, "Save
@@ -2739,8 +2781,9 @@ enum class LiftRefusal : std::uint8_t {
   not_sharing = 4,  // (the server) the lifted game did not say LIFT_SHARE
   freed = 5,        // (after a yes) the lifted game took its place back
   too_far = 6,      // the lifter's Link is not near ours
-  // Owner rule: only a young (child) Link can be lifted. Our Link is adult (or its age not known); after a yes,
-  // our Link grew up while lifted (freed the same way). The server says it too, from the last PLAYER_SAMPLE age.
+  // Our Link's age is not read (0.14.4, owner 2026-12-14: every age is lifted; the name is kept for the wire);
+  // after a yes, our age stopped being read while lifted (freed the same way). Builds before 0.14.4 sent it for an
+  // adult Link (only a young Link was lifted then).
   not_young = 7,
 };
 inline constexpr std::uint8_t kLiftRefusalMax = 7;
@@ -2949,6 +2992,32 @@ struct KillCredit {
   bool operator==(const KillCredit&) const = default;
 };
 
+// GRAB_STATE (573, design-form-grab phase 2): the sender's Link is held by `holder`'s enemy form (their game's ReDead /
+// Gibdo / Like Like, our game's Foe copy of it: the game's own grab, the sender's game owns the hold) or that hold ended.
+// `epoch` is the holder's PLAYER_FORM epoch the hold belongs to (not 0); `seq` counts the sender's holds' changes (a
+// later seq wins; the same seq again is a repeat). `flags` bit 0: on; bits 1 to 3: why it ended (GrabEnd, 0 while on);
+// bits 4 to 7: 0. Sent at each change, every kGrabRepeatMs while on and once at off (channel 0); relayed to everyone
+// else. A receiver that hears no repeat for kGrabLostMs takes the hold as over. An older reader skips the type.
+inline constexpr std::uint64_t kGrabRepeatMs = 500;
+inline constexpr std::uint64_t kGrabLostMs = 1500;
+inline constexpr std::uint8_t kGrabOn = 0x01;
+enum class GrabEnd : std::uint8_t {
+  none = 0,         // (on)
+  released = 1,     // the game's own end: the mash, its time, the throw
+  holder_gone = 2,  // the holder's form or Foe copy went (swap, death, left, PvP off)
+  ended_here = 3,   // our side ended it (event, downed, scene, no session)
+};
+struct GrabState {
+  std::uint8_t player_number = kPlayerSelf;  // the held player (the sender)
+  std::uint8_t holder = 0;                   // 1 to kMaxPlayers, not the held player
+  std::uint32_t epoch = 0;
+  std::uint16_t seq = 0;
+  std::uint8_t flags = 0;
+  bool On() const { return (flags & kGrabOn) != 0; }
+  GrabEnd End() const { return static_cast<GrabEnd>((flags >> 1) & 0x7); }
+  bool operator==(const GrabState&) const = default;
+};
+
 // Heroes vs Villains (docs/heroes-villains.md). Sides: 0 Hero, 1 Villain.
 enum class HvSide : std::uint8_t { hero = 0, villain = 1 };
 inline constexpr std::uint8_t kHvSideOther = 2;  // SIDE_PICK only: the side the player is not on
@@ -2991,6 +3060,44 @@ struct SideSet {
   std::uint8_t player = 1;  // whom: 1 to kMaxPlayers
   std::uint8_t side = 0;    // 0 Hero, 1 Villain, kHvSideOther
   bool operator==(const SideSet&) const = default;
+};
+
+// Heroes vs Villains setup (design-hv-setup-menu-0144, protocol 27): the host stages the mode (heroes_villains on),
+// the server checks every player (HV_PREFLIGHT) and the host's Start (HV_SETUP) puts it in force.
+enum class HvStage : std::uint8_t { off = 0, staged = 1, started = 2 };
+
+// HV_READY (586): what this game's puppet pack holds for the mode (coop_puppet.json "hv"). Client only, channel 0, never
+// relayed; after WELCOME and on change. bits: kHvReadySpirit, kHvReadyKinds (coop/protocol/heroes_villains.hpp).
+struct HvReady {
+  std::uint8_t bits = 0;
+  std::uint8_t kinds_missing = 0;  // kHvKinds the pack has not made
+  bool operator==(const HvReady&) const = default;
+};
+
+struct HvPlayerCheck {
+  std::uint8_t player = 1;  // 1 to kMaxPlayers
+  std::uint16_t bits = 0;   // kHvCheck* (heroes_villains.hpp): what fails for this player; 0 ready
+  bool operator==(const HvPlayerCheck&) const = default;
+};
+
+// HV_PREFLIGHT (587): the server's check of a staged or started setup. Server only, channel 0, to all on a change and
+// to a joiner. session: kHvSession* bits; at most kMaxPlayers players, each once.
+struct HvPreflight {
+  std::uint8_t session = 0;
+  std::vector<HvPlayerCheck> players;
+  bool operator==(const HvPreflight&) const = default;
+};
+
+// HV_SETUP (589), channel 0. From the host: stage started = Start, staged = Stop (the rest not read; from anyone else
+// dropped). From the server to all on an accepted start or stop and to a joiner: the stage, the setup number, the flags
+// of the start and its place (empty: the whole world; design Phase 2).
+struct HvSetup {
+  HvStage stage = HvStage::off;
+  std::uint32_t number = 0;
+  std::uint8_t flags = 0;  // kHvSetupTestAlone
+  std::string scene;       // 0 to kMaxActorNameChars
+  std::string start;       // 0 to kMaxActorNameChars
+  bool operator==(const HvSetup&) const = default;
 };
 
 struct SideEntry {
@@ -3146,12 +3253,20 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
                              PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName,
                              OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore,
-                             OcarinaBend, StoryEnd, Whisper, FlagDigest, FlagDigestAsk, PickupShare>;
+                             OcarinaBend, StoryEnd, Whisper, FlagDigest, FlagDigestAsk, PickupShare, FlagLoad,
+                             HvReady, HvPreflight, HvSetup, GrabState, EventRing>;
 
 MessageType type_of(const Message& message);
 // A message type's name as docs/protocol.md writes it (PLAYER_POSE); "type N" for a number this build does not name.
 // The one table of names: the game's 30 s net line (coop/net/traffic.hpp) and the server's rate-limit line use it.
 std::string type_name(std::uint16_t type);
+
+// The ring lanes (EVENT_RING): events every game in the sender's scene gets, so a gap is a loss. sounds: LINK_SOUND,
+// LINK_EFFECT, EMOTE; world: WORLD_BREAK, WORLD_PLACE, WORLD_HIT, SIGN_CUT, GRASS_CUT, DOOR_PLAY, DUNGEON_EVENT,
+// SWITCH_STATE. Nothing else has a ring (a DAMAGE goes to one owner only; a stream's next sample replaces it).
+enum class RingLane : std::uint8_t { sounds = 0, world = 1 };
+inline constexpr std::size_t kRingLanes = 2;
+std::optional<RingLane> ring_lane_of(MessageType type);
 
 // What an envelope may carry (LOCAL_SAMPLE, LOCAL_MESSAGE).
 bool local_sample_carries(MessageType type);

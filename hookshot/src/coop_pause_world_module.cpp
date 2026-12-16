@@ -36,7 +36,9 @@ const HosCoopApi* g_api = nullptr;
 std::atomic<bool> g_listed{false};
 std::atomic<std::int64_t> g_release{-1};   // the hold index a test asked to release, -1 none
 std::atomic<bool> g_world_runs{false};     // WorldRuns
+std::atomic<MenuKind> g_front_kind{MenuKind::kNone};  // the menu kind the last OnScreen saw in front (CameraInputOff)
 std::atomic<MenuKind> g_runs_kind{MenuKind::kNone};   // the menu kind Follow last saw (OurInputOff)
+std::atomic<bool> g_forms_live{false};     // design-pause-run phase 2: FormsInputOff at the last Follow (OurInputOff)
 std::atomic<bool> g_menu_up{false};        // OnScreen's menu_up last time (state `menu_up`, for the test)
 std::atomic<std::uint64_t> g_last_us{0};   // the last OnScreen (steady clock): WorldRuns only while it is Fresh
 // Row 462 (design-fix-462b): OnScreen's turn. Patch 0030 calls hos_coop_game_screen for every menu screen's update, on
@@ -586,7 +588,7 @@ bool Picture(void* ctx, bool world_runs, MenuKind kind, std::string& why) {
             const std::string head = std::string("coop: pause world: ") + kPictureScreens[s].name + " open: kind ";
             if (open) {
                 lo.kind = kind, lo.world_runs = world_runs, lo.held = !g_free, lo.layer = layer_reads;
-                lo.input_off = InputOff(world_runs, kind, g_hidden != 0);
+                lo.input_off = InputOff(world_runs, kind, g_hidden != 0) || FormsInputOff(kind, g_free);
                 lo.holds = HeldKeys();
                 if (!lo.said && (g_hidden & rows) != 0) {
                     lo.said = true;
@@ -620,6 +622,20 @@ std::string HiddenOn(ScreenSet screens) {
     return out.empty() ? std::string("none") : out;
 }
 
+// design-pause-run phase 2, the guess's log line: the forms swap strip is read as taking no hold (its screen is a
+// UISimpleInfoScreen, opened by vtable slot 5 with no pause call: coop_form_swap_screen.h). The menu holds held at this
+// update are named, so a hold that comes with the strip shows here (and the world stays held: nothing is let go).
+std::string FormsHolds() {
+    std::string keys;
+    for (std::size_t i = 0; i < g_held_n; ++i) {
+        if (!IsMenuHold(g_held_keys[i])) continue;
+        char key[16];
+        std::snprintf(key, sizeof key, "0x%x", g_held_keys[i]);
+        keys += std::string(keys.empty() ? "" : " ") + key;
+    }
+    return ", menu holds held " + (keys.empty() ? std::string("none") : keys) + " (the strip takes none)";
+}
+
 void SayEpisode(void* ctx, MenuKind kind, bool world_runs) {
     if (kind == MenuKind::kNone) return;
     if (g_episode.said) {
@@ -644,7 +660,8 @@ void SayEpisode(void* ctx, MenuKind kind, bool world_runs) {
             std::to_string(g_episode.released) + ", world_runs " + (world_runs ? "1" : "0") + ", layer " +
             std::to_string(g_episode.layer_before) + "->" + std::to_string(g_episode.layer_after) + ", hid " +
             (g_episode.hid.empty() ? std::string("none") : g_episode.hid) +
-            (kind == MenuKind::kMenu ? PlusLook(ctx) : std::string()));
+            (kind == MenuKind::kMenu ? PlusLook(ctx) : std::string()) +
+            (kind == MenuKind::kForms ? FormsHolds() : std::string()));
 }
 
 // The session's picture state goes (kIdle: the session ended or the host turned it off), after the restore.
@@ -708,6 +725,9 @@ void Follow(void* ctx, bool runs, MenuKind kind) {
         Picture(ctx, false, kind, ignored);
     }
     if (runs && g_world_runs.load()) SayEpisode(ctx, kind, true);
+    // design-pause-run phase 2: the forms swap strip, on every path (the drops come with g_free false)
+    g_forms_live.store(FormsInputOff(kind, g_free));
+    if (g_forms_live.load()) SayEpisode(ctx, kind, true);
 }
 
 }  // namespace
@@ -764,7 +784,9 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
     } catch (...) {
         menu = MenuKind::kNone;
     }
-    const bool menu_up = menu != MenuKind::kNone;
+    // (design-pause-run phase 2: the forms swap strip lets nothing go and keeps no tail: MenuLetsGo)
+    const bool menu_up = MenuLetsGo(menu);
+    g_front_kind.store(menu, std::memory_order_relaxed);   // (fix-quickswitch-camera-0144: whatever the setting)
     g_free = g_watch = false;   // (set for the picture only at the normal end below, after the release)
     try {
         if (g_release.load(std::memory_order_relaxed) >= 0) {
@@ -875,7 +897,14 @@ bool OurInputOff() noexcept {
     // (design-pause-live-world C2 / review B2: a row we hold hidden over the live world, from the atomic, while fresh)
     const bool picture_live = g_hidden_state.load(std::memory_order_relaxed) != 0 &&
                               Fresh(g_last_us.load(std::memory_order_relaxed), NowUs());
-    return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed), picture_live);
+    // (design-pause-run phase 2: under the forms swap strip, while the world is free)
+    const bool forms_live = g_forms_live.load(std::memory_order_relaxed) &&
+                            Fresh(g_last_us.load(std::memory_order_relaxed), NowUs());
+    return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed), picture_live) || forms_live;
+}
+
+bool CameraInputOff() noexcept {
+    return CameraOff(g_front_kind.load(std::memory_order_relaxed)) && Fresh(g_last_us.load(std::memory_order_relaxed), NowUs());
 }
 
 bool RefuseMapChangeNow(std::string_view event_name) noexcept {

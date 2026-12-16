@@ -1,10 +1,28 @@
 # Heroes vs Villains (in Squadala!, unfinished)
 
-Status (2026-12-13): a host option since 0.14.1. It is covered by unit tests only and has not been proven in a game.
-It is off unless the host turns it on. Points marked **[game]** below can only be proven by a game run.
+Status (2026-12-13): a host option since 0.14.1; from 0.14.4 it starts from one setup page with a checklist. It is
+covered by unit tests only and has not been proven in a game. It is off unless the host turns it on. Points marked
+**[game]** below can only be proven by a game run.
 
-**Turning it on:** Host a game (or Your game in a session) > Game rules > Game modes > Heroes vs Villains. It cannot be
-on together with Race mode.
+**Turning it on (0.14.4):** the title's Host a game > Heroes vs Villains, or Game rules > Game modes > Heroes vs Villains
+in a session. One page, three parts turned by its Page row:
+
+- **The setup:** the mode (Off / Ready to start / Running), Place (the whole world, or a dungeon this save has entered:
+  on Start everyone goes to its entrance), the level, Rules (Casual, Hunt, Match or Custom; More rules holds every value)
+  and **Start**. Turning the mode on only gets it ready: nothing changes in the game until the host presses Start. Start
+  stays grey, with the first reason as its help, until every check passes; then it puts the mode in force for everyone at
+  once and every log and chat gets one `hv setup:` line with every value. Running, the row is Stop. Alone, Test alone
+  starts it anyway.
+- **The players:** Sides (Players pick or Host assigns) and each player's Hero or Villain.
+- **The checklist:** what the server checks for each player: the puppet pack (the spirit and every kind it can take),
+  the mods (the same as the host's), the randomizer seed and the co-op release, and for the game Race mode off and at
+  least one Hero and one Villain. Your own lines come first and say what to change ("Your mods differ: open the Mods
+  tab", "Your puppet pack is older: run Update"); the chat says each once too. A red line never removes anyone.
+  **Copy setup** (last row) puts the `hv setup:` line on the clipboard: paste it with a report, so the setup can be
+  played again the same way.
+
+It cannot be on together with Race mode. A guest sees the same page with the host's values, fixed. Solo play never
+needs the page. The host can also type `/hv start`, `/hv start alone` or `/hv stop`.
 
 **What a player can do** (the spirit's climbing and text boxes, the hidden Link and the longer kind list are in from
 0.14.3):
