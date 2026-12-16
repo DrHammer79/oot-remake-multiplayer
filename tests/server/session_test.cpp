@@ -3157,6 +3157,40 @@ TEST_CASE("the breaks and places of a scene end when its last player leaves") {
   CHECK(messages_to<WorldPlace>(h, 3).empty());
 }
 
+TEST_CASE("fix-gold-twin-look-sync-0144: a gold twin's break is kept while anyone is in, for a return, a joiner and a rejoin") {
+  // The server knows no actor names: a randomizer gold twin's break is a pot's (flags 0, not kept), so it lasts
+  // exactly until the scene's last player leaves ("the area resets"); each game then breaks its twin by life 0.
+  constexpr std::uint64_t kTwin = 0x5eed0001;
+  ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, broke("Kakariko", kTwin), kChannelSession);
+  CHECK(messages_to<WorldBreak>(h, 2).size() == 1);  // live, once
+  // The breaker goes and comes back while player 2 stays: its respawned twin is broken again.
+  h.receive(1, sample_in("Market"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);
+  REQUIRE(messages_to<WorldBreak>(h, 1).size() == 1);
+  CHECK(messages_to<WorldBreak>(h, 1)[0].hash == kTwin);
+  // A late joiner, and player 2 rejoining (player 1 still there): both get it.
+  h.clear();
+  h.receive(3, sample_in("Kakariko"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 3).size() == 1);
+  h.session.disconnected(2, h.now);
+  h.join(2, "Zelda");
+  h.clear();
+  h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 2).size() == 1);
+  // Everyone leaves: the area resets, the twin is whole for the next one in.
+  for (std::uint8_t p : {1, 2, 3}) {
+    h.receive(p, sample_in("Market"), kChannelPlayerSamples);
+  }
+  h.clear();
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
+}
+
 TEST_CASE("sword hits on a sign are passed on and the last four kept for those who come later") {
   ObjectHarness h;
   h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);  // fix-spawn-grief-0144: from the sender's own scene
@@ -4192,7 +4226,7 @@ TEST_CASE("fix-528: a stun while another stun's ask is pending, or in her finish
   REQUIRE(fight != lines.end());
   CHECK(fight->find("owner changes 1 (turn 0, stun 1, finder 0, unready 0, other 0)") != std::string::npos);
   CHECK(fight->find("stuns asked 3 given 1, refused: cooldown 0, owner hit 0, ask pending 1, stunner unfit 0, "
-                    "finish 1; refused stuns asked again: given 0, owner stunned too 1, lapsed 0 (its end)") !=
+                    "finish 1; refused stuns asked again: given 0, owner stunned too 1, lapsed 0; kept with the owner 0 (its end)") !=
         std::string::npos);
 }
 
@@ -12079,6 +12113,81 @@ TEST_CASE("bpt S2: the turn table off gives Gohma today's rule (every attack end
   CHECK(said(lines, "boss turns: Enemy_DungeonBoss_Gohma of player 1: its attack ended: to player 2 (turn 1)"));
 }
 
+// fix-dodongo-roll-0144 (issue 437; design-boss-owner-model rules 1 and 4): King Dodongo ate a bomb in a copy's game
+// only; its stun (DAMAGE 0) handed him to that player mid-roll or mid-move, and the new owner's body (where its copy ate
+// the bomb) took the old owner's roll corner and target: his next roll aimed across the lava pit, where no wall ends
+// it. His row keeps a stun by a copy with his owner (TurnRule::stun_stays): the DAMAGE goes to the owner's game, which
+// replays it, and no hand-over is asked, also not again later (boss_stun_retry_us).
+TEST_CASE("fix-dodongo-roll-0144: a stun by a copy keeps King Dodongo with his owner, mid-roll too, the owner gets it") {
+  std::vector<std::string> lines;
+  TableHarness h("Enemy_DungeonBoss_Dodongo", quiet_config(), &lines);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
+  h.run(5 * kSecond);
+  h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Rolling_Loop")}, kChannelObjectSamples);  // his owner's roll
+  h.clear();
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);  // a bomb he ate in player 2's game only
+  CHECK(h.root_asks(1).empty());
+  CHECK(messages_to<Damage>(h, 1).size() == 1);  // to the owner's game, which replays it
+  CHECK(h.session.stats().boss_stun_kept == 1);
+  CHECK(h.session.stats().boss_to_hitter == 0);
+  h.run(3 * kSecond);  // (past boss_stun_retry_us: nothing asked again)
+  CHECK(h.root_asks(1).empty());
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);  // his next stun there: the same
+  h.run(kSecond);
+  CHECK(h.root_asks(1).empty());
+  CHECK(h.session.stats().boss_stun_kept == 2);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+  const auto kept = std::count_if(lines.begin(), lines.end(), [](const std::string& l) {
+    return l.rfind("boss stun: Enemy_DungeonBoss_Dodongo in ", 0) == 0 &&
+           l.find("player 2's stun stays with its owner player 1 (one owner for the fight)") != std::string::npos;
+  });
+  CHECK(kept == 1);  // once a fight
+}
+
+TEST_CASE("fix-dodongo-roll-0144: 3 players: stuns by both copies keep King Dodongo with his owner") {
+  OwnerHarness h(quiet_config());
+  h.join(3, "Saria");
+  h.receive(3, present_in("Field", {placed(7)}), kChannelOwnership);
+  const std::vector<ObjectId> ids{placed(7)};
+  for (ConnectionId id : {1, 2, 3}) {
+    h.receive(id, turns_present("Field", ids), kChannelOwnership);
+    h.stand(id, static_cast<float>(id * 5));
+  }
+  h.receive(1, ObjectSpawn{0, placed(7), "Enemy_DungeonBoss_Dodongo", 0, attack_state(11, false)}, kChannelOwnership);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.run(5 * kSecond);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
+  h.clear();
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+  h.run(2 * kSecond);
+  h.receive(3, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+  h.run(2 * kSecond);
+  CHECK(messages_to<HandoverAsk>(h, 1).empty());
+  CHECK(h.session.stats().boss_stun_kept == 2);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+}
+
+TEST_CASE("fix-dodongo-roll-0144: the turn table off (the way back) hands King Dodongo to his stunner, Gohma as before") {
+  {
+    SessionConfig config = quiet_config();
+    config.boss_turn_table = false;
+    TableHarness h("Enemy_DungeonBoss_Dodongo", config);
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().boss_stun_kept == 0);
+  }
+  {
+    TableHarness h("Enemy_DungeonBoss_Gohma", quiet_config());  // (her row has no stun_stays)
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().boss_stun_kept == 0);
+  }
+}
+
 TEST_CASE("bpt S2: the fused Twinrova (her own root) turns after 4 attack ends and 12 s, a boss not listed at 1") {
   {
     TableHarness h("Enemy_DungeonBoss_Twinrova", quiet_config());
@@ -13374,6 +13483,21 @@ TEST_CASE("automod: a public game's player whose mods change mid-game is kicked,
   CHECK(said(h, 1, "Zelda was kicked by the server (changed its mods mid-game)"));
 }
 
+TEST_CASE("automod: a mid-game mod change that makes the list the host's (the mods gate's ask) is not kicked") {
+  Harness h(public_config());
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
+  h.receive(1, ModList{0, {ModEntry{"skins", "3", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"skins", "2", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"skins", "3", {}}}}, kChannelSession);  // now the host's
+  h.run(250'000);
+  CHECK(h.session.player_count() == 2);
+  CHECK(h.session.stats().auto_kicks == 0);
+  h.receive(2, ModList{0, {ModEntry{"skins", "3", {}}, ModEntry{"spawner", "1", {}}}}, kChannelSession);
+  h.run(250'000);
+  CHECK(h.session.player_count() == 1);  // away from the host's again: kicked
+}
+
 TEST_CASE("votekick: a majority of the other games kicks the player, held out, the line goes to everyone") {
   Harness h(public_config());
   fake_relay(h);
@@ -13494,6 +13618,101 @@ TEST_CASE("lobby: the host's kick and ban are told to every game as a server lin
   h.receive(1, LobbyAction{LobbyActionKind::ban, 3}, kChannelSession);
   CHECK(said(h, 1, "Grief was banned by the host"));
   CHECK(said(h, 2, "Grief was banned by the host"));
+}
+
+TEST_CASE("mods gate (public games, design-mods-match-host-0144): a player whose mods still differ after the grace is closed") {
+  SessionConfig config;
+  config.mods_gate = true;
+  config.mods_grace_us = 20'000'000;
+  config.silence_timeout_us = 600'000'000;  // (the test's games send no PONGs while the clock jumps)
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Mika");
+  h.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"chests", "1", {}}, ModEntry{"grief", "1", {}}}}, kChannelSession);  // a mod more
+  h.receive(3, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);                            // the same
+  h.clear();
+  h.now += 19'000'000;
+  h.session.tick(h.now);
+  h.collect();
+  CHECK_FALSE(refused_of(h.to(2)));
+  h.now += 1'000'000;
+  h.session.tick(h.now);
+  h.collect();
+  const auto r = refused_of(h.to(2));
+  REQUIRE(r);
+  CHECK(r->reason == RefuseReason::mods_differ);
+  CHECK(std::find(h.dropped.begin(), h.dropped.end(), ConnectionId{2}) != h.dropped.end());
+  CHECK_FALSE(refused_of(h.to(3)));   // the same mods stay
+  CHECK_FALSE(refused_of(h.to(1)));   // the host is never checked
+  CHECK(h.session.stats().mods_differ == 1);
+  CHECK(h.session.player_count() == 2);
+}
+
+TEST_CASE("mods gate: a player who matches within the grace stays, and off (a private game) nobody is closed") {
+  SessionConfig config;
+  config.mods_gate = true;
+  config.silence_timeout_us = 600'000'000;
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"chests", "2", {}}}}, kChannelSession);   // another version
+  h.now += 10'000'000;
+  h.session.tick(h.now);
+  h.receive(2, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);   // matched (its restart, rejoined)
+  h.clear();
+  h.now += 30'000'000;
+  h.session.tick(h.now);
+  h.collect();
+  CHECK_FALSE(refused_of(h.to(2)));
+  CHECK(h.session.player_count() == 2);
+  // The host changes its mods: the grace starts again for everyone else.
+  h.receive(1, ModList{0, {}}, kChannelSession);
+  h.clear();
+  h.now += config.mods_grace_us;
+  h.session.tick(h.now);
+  h.collect();
+  REQUIRE(refused_of(h.to(2)));
+
+  SessionConfig open;
+  open.silence_timeout_us = 600'000'000;
+  Harness p(open);
+  p.join(1, "Link");
+  p.join(2, "Zelda");
+  p.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  p.receive(2, ModList{0, {}}, kChannelSession);
+  p.clear();
+  p.now += 60'000'000;
+  p.session.tick(p.now);
+  p.collect();
+  CHECK_FALSE(refused_of(p.to(2)));
+}
+
+TEST_CASE("mods gate: a new host list gives a player who already differed its whole grace again") {
+  SessionConfig config;
+  config.mods_gate = true;
+  config.mods_grace_us = 20'000'000;
+  config.silence_timeout_us = 600'000'000;
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, ModList{0, {ModEntry{"chests", "1", {}}}}, kChannelSession);
+  h.receive(2, ModList{0, {ModEntry{"grief", "1", {}}}}, kChannelSession);   // differs from t0
+  h.now += 15'000'000;
+  h.session.tick(h.now);
+  h.receive(1, ModList{0, {ModEntry{"hud", "1", {}}}}, kChannelSession);     // the host changes its mods at t0+15
+  h.clear();
+  h.now += 10'000'000;   // t0+25: past the first grace, inside the new one
+  h.session.tick(h.now);
+  h.collect();
+  CHECK_FALSE(refused_of(h.to(2)));
+  h.now += 10'000'000;   // t0+35: the new grace is over
+  h.session.tick(h.now);
+  h.collect();
+  REQUIRE(refused_of(h.to(2)));
+  CHECK(refused_of(h.to(2))->reason == RefuseReason::mods_differ);
 }
 
 // ---- fix-spawn-grief-0144: a player's made OBJECT_SPAWN is checked (coop/protocol/spawn_guard.hpp) ----

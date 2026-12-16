@@ -188,6 +188,8 @@ bool HostService::start(std::string& error) {
     config_.invite = false;
     config_.session.same_network_open = false;
     config_.session.public_game = true;  // (keyless joins refused, kicks held: fix-public-kick-ban-0144)
+    // design-mods-match-host-0144: a public game lets in only players whose mods match the host's after their grace.
+    config_.session.mods_gate = true;
     config_.bind = 0x7F000001u;
   } else if (protocol::is_public_join_password(config_.session.join_password)) {
     return fail("that join password is kept for public games; choose another one", HostProblem::kNoPassword);

@@ -154,6 +154,7 @@ bool g_last_game = false;           // a last game is kept (coop.ini last_invite
 // Row 281: a restart to play the host's seed is due (RejoinAfterRestart, any thread; coop.ini rejoin_once follows it at
 // the next update); this start follows one (read once at the first update, then cleared).
 std::atomic<bool> g_rejoin_due{false};
+std::atomic<bool> g_rejoin_due_mods{false};   // (RejoinForMods, design-mods-match-host-0144)
 CoopAutoRejoin::RestartMark g_rejoin_mark;
 bool g_rejoin_once_read = false, g_rejoin_once = false;
 // The setting as the files have it (ReadOptions, with last_invite): g_menu's own settings are read only when co-op's
@@ -892,7 +893,7 @@ void Follow(const HosCoopStatus& st) {
             if (!g_native || !CoopTitle::Up()) SayOnPage(why.c_str());
         }
     }
-    if (const std::optional<bool> mark = g_rejoin_mark.Tick(g_rejoin_due.load(), f)) {
+    if (const std::optional<bool> mark = g_rejoin_mark.Tick(g_rejoin_due.load() || g_rejoin_due_mods.load(), f)) {
         WriteText(CoopIni(), CoopTitleMenu::IniSet(ReadText(CoopIni()), "rejoin_once", *mark ? "1" : "0", true));
         LOG_INFO(Core, "coop: multiplayer tab: auto-rejoin: {}",
                  *mark ? "the randomizer asked for a restart for the host's seed: the next start joins this game again "
@@ -3277,6 +3278,10 @@ void SetListRoom(bool on) {
 
 void RejoinAfterRestart(bool due) {
     g_rejoin_due = due;
+}
+
+void RejoinForMods(bool due) {
+    g_rejoin_due_mods = due;
 }
 
 bool AutoRejoining() {
