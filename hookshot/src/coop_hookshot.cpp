@@ -3473,6 +3473,8 @@ bool Start(const HosCoopApi* api) {
         CoopPuppetConfig::Configure(PerceivedSafe());  // as the emulator's cave (coop_puppet_config.h)
     }
     CoopPackNotice::Enable(CoopPuppetConfig::HasPack());  // no pack: the chat says so once (coop_pack_notice.h)
+    // design-no-pack-visible-players-0143 phase 2: a pack made while this game runs: "your puppet pack is ready" once.
+    CoopPackNotice::SetPackWaiting([] { return CoopProfileMods::PackWaiting(CoopRuntime::GameDir()); });
     // The kit's start file sets OOT_COOP_KIT_START (play.ps1, start.sh, the autotest). Without it (and not Nucleus
     // Co-op, which starts each game its own way) the chat says to use Start Squadala (player report 225).
     const bool direct = !EnvOn("OOT_COOP_KIT_START") && !CoopLook::NucleusWrote(CoopFiles::ReadText(ini));

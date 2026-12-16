@@ -1164,10 +1164,15 @@ public:
         bool made = false;
         bool names_only = false;
         bool off = false;
+        bool shown = false;  // phase 2: a stand-in is shown now (the "pack is ready" line is looked for only then)
     };
-    StandInNoticeState StandInNotice() const {
+    static constexpr std::uint64_t kStandInShownMs = 2000;  // shown this lately = shown now
+    // 'steady_ms': the steady clock now (SteadyMs, the same clock StandInFrame notes the shown frame by).
+    StandInNoticeState StandInNotice(std::uint64_t steady_ms) const {
         StandInNoticeState s;
         s.made = standin_made_.load(std::memory_order_relaxed);
+        const std::uint64_t shown_ms = standin_shown_ms_.load(std::memory_order_relaxed);
+        s.shown = shown_ms != 0 && steady_ms >= shown_ms && steady_ms - shown_ms <= kStandInShownMs;
         s.names_only = standin_names_only_.load(std::memory_order_relaxed);
         std::lock_guard lock(tunic_mutex_);
         s.off = standin_switch_ == CoopStandIn::Switch::off;
@@ -2184,6 +2189,7 @@ private:
     std::string standin_missing_why_;
     std::atomic<bool> standin_made_{false};        // StandInNotice
     std::atomic<bool> standin_names_only_{false};
+    std::atomic<std::uint64_t> standin_shown_ms_{0};  // SteadyMs() of the last frame a stand-in was shown (phase 2)
     std::array<CoopStandIn::Meter, 32> standin_meter_{};
     std::array<std::uint8_t, 32> body_said_ = [] {
         std::array<std::uint8_t, 32> a{};
