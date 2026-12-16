@@ -5912,29 +5912,61 @@ TEST_CASE("native looks (design-look-mismatch): a piece the game took off a real
         for (const auto& line : log) n += line.find("its slot is empty (taken off by the game") != std::string::npos ? 1 : 0;
         return n;
     };
+    const std::uint64_t held = kEu + addr::kEquipSlots + addr::kEquipSlotStride * 3;
+    const auto made = [&](bool on) {   // (the game made the piece in the held slot, or it is gone)
+        g.guest.Set(held + addr::kEquipSlotId, on ? std::uint32_t{0x30} : std::uint32_t{0xFFFFFFFF});
+        g.guest.Set(held + addr::kEquipSlotHolder, on ? kEu + 0x2800 : std::uint64_t{0});
+        g.guest.Set(kEu + 0x2800 + addr::kHolderActor, on ? kEu + 0x2900 : std::uint64_t{0});
+    };
     run(now + 3000);
     REQUIRE(equips == 1);   // worn once; the slot stays empty in this fake, and nothing asks again by itself
     CHECK(said() == 0);
-    // The look compare tells handle 3 (the held slot) differs: worn again, kRewearMs apart, kRewearTries at most.
+    // design-carry-slot P2: asked for, not made yet (a fresh real Player, Biggoron slow to make), and the look
+    // compare's bit set for 5 s: waiting, no line and no wear (the old cover re-wore it 3 times and restarted it).
     d.SetNativeUndressed(1, 1u << 3);
-    run(now + 500);
-    CHECK(equips == 2);
-    run(now + 10000);
+    run(now + 5000);
+    CHECK(equips == 1);
+    CHECK(said() == 0);
+    // Made, then emptied by the game: worn again, kRewearMs apart, kRewearTries at most (each try needs the piece
+    // seen made again since its wear).
+    for (int k = 0; k < Director::kRewearTries + 1; ++k) {
+        made(true);
+        run(now + 100);
+        made(false);
+        run(now + 1100);
+    }
     CHECK(equips == 1 + Director::kRewearTries);
     CHECK(said() == Director::kRewearTries);
     // It matched again (bit 0), then our next item switch empties it again: tried anew (not a cap for the session).
     d.SetNativeUndressed(1, 0);
+    made(true);
     run(now + 200);
+    made(false);
     d.SetNativeUndressed(1, 1u << 3);
     run(now + 500);
     CHECK(equips == 2 + Director::kRewearTries);
+    // The selected-item step wrapped (patch 0066): one wear and one "unexpected" line, then left as it is.
+    d.SetItemStepWrapped(true);
+    d.SetNativeUndressed(1, 0);
+    made(true);
+    run(now + 200);
+    made(false);
+    d.SetNativeUndressed(1, 1u << 3);
+    run(now + 500);
+    CHECK(equips == 3 + Director::kRewearTries);
+    made(true);
+    run(now + 100);
+    made(false);
+    run(now + 5000);
+    CHECK(equips == 3 + Director::kRewearTries);
+    int unexpected = 0;
+    for (const auto& line : log) unexpected += line.find("with the item step skipped (unexpected)") != std::string::npos ? 1 : 0;
+    CHECK(unexpected == 1);
+    d.SetItemStepWrapped(false);
     // A slot that holds a piece is not ours to wear again (the other side's difference).
     d.SetNativeUndressed(1, 0);
     run(now + 200);
-    const std::uint64_t link = kEu + addr::kEquipSlots + addr::kEquipSlotStride * 3;
-    g.guest.Set(link + addr::kEquipSlotId, std::uint32_t{0x30});
-    g.guest.Set(link + addr::kEquipSlotHolder, kEu + 0x2800);
-    g.guest.Set(kEu + 0x2800 + addr::kHolderActor, kEu + 0x2900);
+    made(true);
     d.SetNativeUndressed(1, 1u << 3);
     const int before = equips;
     run(now + 3000);
