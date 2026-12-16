@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "coop_horse_call.h"
 
@@ -424,4 +425,50 @@ TEST_CASE("sync-epona P3: the hook watches our Epona for the rescue each area (s
     CHECK(s.find("asker.NewArea()") != std::string::npos);
     CHECK(s.find("asker.Watch(true, epona_out, link)") != std::string::npos);
     CHECK(s.find("CoopRide::OurEponaOut()") != std::string::npos);
+}
+
+// design-epona-native-seat-0144 P1, read guard (c): with another player's horse copy live, the manager is read every
+// kGuardEvery frames; a copy linked as owned (+0x70) or last ridden (+0xa0) is refused (deleted) with one note.
+TEST_CASE("native-seat P1: the read guard finds a copy the horse manager links, and reads nothing with no copy") {
+    Asker a;
+    FakeGuest g = Game();
+    constexpr std::uint64_t kCopy = 0x7700, kOurs = 0x8800;
+    // No copy: never a call.
+    for (int i = 0; i < kGuardEvery * 2; ++i) {
+        CHECK_FALSE(a.Step(g, false, 0, kMain).has_value());
+    }
+    a.SetCopies({kCopy});
+    g.Put<std::uint64_t>(kMgr + kMgrHorse, kOurs);
+    g.Put<std::uint64_t>(kMgr + kMgrLastRidden, kOurs);
+    int calls = 0;
+    for (int i = 0; i < kGuardEvery; ++i) {
+        if (auto c = a.Step(g, false, 0, kMain)) {
+            ++calls;
+            CHECK(c->function == kMain + kOwnedHorseMgr);
+            CHECK_FALSE(a.Step(g, true, kMgr, kMain).has_value());
+        }
+    }
+    CHECK(calls == 1);
+    CHECK(a.TakeRefused().empty());  // our own Epona linked: fine
+    g.Put<std::uint64_t>(kMgr + kMgrLastRidden, kCopy);
+    for (int i = 0; i < kGuardEvery; ++i) {
+        if (a.Step(g, false, 0, kMain)) {
+            a.Step(g, true, kMgr, kMain);
+        }
+    }
+    CHECK(a.TakeRefused() == std::vector<std::uint64_t>{kCopy});
+    CHECK(NoteHas(a, "links another player's horse copy 0x7700 as last ridden (+0xa0)"));
+    g.Put<std::uint64_t>(kMgr + kMgrLastRidden, 0);
+    g.Put<std::uint64_t>(kMgr + kMgrHorse, kCopy);
+    for (int i = 0; i < kGuardEvery; ++i) {
+        if (a.Step(g, false, 0, kMain)) {
+            a.Step(g, true, kMgr, kMain);
+        }
+    }
+    CHECK(a.TakeRefused() == std::vector<std::uint64_t>{kCopy});
+    CHECK(NoteHas(a, "as owned (+0x70, Epona's Song)"));
+    a.SetCopies({});
+    for (int i = 0; i < kGuardEvery * 2; ++i) {
+        CHECK_FALSE(a.Step(g, false, 0, kMain).has_value());
+    }
 }

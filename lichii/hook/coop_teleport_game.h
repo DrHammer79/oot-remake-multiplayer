@@ -62,6 +62,9 @@ bool ToEntrance();
 // no start point. The event is asked at the next frames for 5 s (the respawn's window); the caller waits for the
 // scene. Any thread.
 bool MapChange(std::string scene, std::string start);
+// design-join-load-place-0142 phase 3: "Come back where I left" (Multiplayer > Settings > Game): a guest who rejoins is
+// taken back to the place kept for that game. On by default (LICHII_COOP_COME_BACK=0 at the start: off). Any thread.
+void SetComeBack(bool on);
 // map-icons-255-4 (the --solo probe's warp SETUP-FAIL 2026-11-28 00:08): with no co-op session, Frame is not called by
 // the session's frame; the solo frame (coop_hook.cpp LocalFrameOff) calls it, with `session` null, while this is true:
 // a MapChange waits, its event window or a trip is open, the arrival's starter is still kept, or an arrival is watched. Present thread.

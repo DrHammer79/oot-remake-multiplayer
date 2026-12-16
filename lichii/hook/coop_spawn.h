@@ -224,6 +224,15 @@ public:
     // fix-owner5c-u6, present thread, before Tick: the pack has a usable held bombchu stand-in
     // (Director::HeldStandInReady): another player's held bombchu is made as it, else not made (HiddenWhileHeld).
     void SetHeldChuStandIn(bool has) { held_chu_stand_in_ = has; }
+    // Trial of Courage P1b (design-rogue-arsenal 3 "spawn sync of runner bombs"): the addresses of the Effect Runner's
+    // own made actors this walk (Director::RogueAddresses of the director's Live). One of ours that is one of them
+    // is sent with the object_spawn::effect bit and is never taken for a copy of another player's; a bomb or bombchu
+    // of them is removed as exploded however young (it is set off on its first live frame, and GoneReason's
+    // kExplodeMinUs would say gone: every copy deleted with no blast). Empty (the default, no run): as before.
+    void SetRunnerMade(std::set<std::uint64_t> addresses) { runner_made_ = std::move(addresses); }
+    // P1b (design N4): the actors here that are live copies of another player's effect actor (its spawn had the
+    // effect bit). Their hits on our own Link are dropped (CoopRogueMake, PvP off).
+    std::set<std::uint64_t> EffectCopyAddresses() const;
     // Our taken bombs whose fuse ran out this Tick: the director sets their
     // life to 0 (the game's own explosion) if the actor still has `vtable`.
     const std::vector<Doomed>& BlowOwn() const { return blow_own_; }
@@ -414,6 +423,7 @@ private:
         std::uint64_t vtable = 0;
         bool flower = false;  // row 332: a lifted bomb flower fruit (placed: never handed on, never deleted)
         bool touched = false;  // fix-owner5b-u4: our bombchu touched a puppet and was blown (`blown` too)
+        bool rogue_effect = false;  // Trial of Courage P1b: made by our Effect Runner (SetRunnerMade)
     };
     struct Remote {
         std::uint64_t key = 0;
@@ -443,6 +453,7 @@ private:
         std::string effect;           // ... and, in copy mode, the key its copy plays from then on
         std::string sound;            // ... and its landing sound's key (HitSound)
         bool live = false;            // the director had it on the list
+        bool rogue_effect = false;    // Trial of Courage P1b: its spawn had object_spawn::effect
         // Issue 169: in the owner's hands (shown as the held stand-in, along
         // `held_path` kHeldBehindUs late), and the owner's animation.
         bool held = false;
@@ -567,6 +578,7 @@ private:
     CoopBombShare::PouchWatch pouch_;
     CoopBombShare::PouchWatch chu_pouch_;  // fix-owner5b-u4: SetChuPouch
     std::vector<std::pair<std::uint8_t, Vec3>> puppet_places_;  // fix-owner5b-u4: SetPuppetPlaces
+    std::set<std::uint64_t> runner_made_;  // Trial of Courage P1b: SetRunnerMade
     std::set<std::uint64_t> lifted_by_us_;  // SetLiftedByUs
     std::optional<CoopLiftPlayer::GameHeld> our_held_;  // SetOurHeld (row 390)
     std::set<std::uint64_t> held_stand_ins_;  // SetHeldStandIns (row 501 F3a)
@@ -706,6 +718,8 @@ public:
     // Any thread (Trial of Courage P0a, coop_rogue_effects_game.h): the Effect Runner's own made actors (the game's
     // own Item_Bomb, Copy::real; act explode once made), solo too. Keys have bit 57 set (kRogueKeyBit).
     static constexpr std::uint64_t kRogueKeyBit = 1ull << 57;
+    // P1b: the actors of `live` (Live()) whose key has kRogueKeyBit: the Runner's own made ones (Sync::SetRunnerMade).
+    static std::set<std::uint64_t> RogueAddresses(const std::map<std::uint64_t, std::uint64_t>& live);
     void SetRogue(std::uint64_t main_base, std::vector<Copy> copies);
     // Present thread (row 342 P3, coop_form_copies_game.h): the copies of the other players' forms, the pack's
     // CoopFormCopy_* (Copy::real). Keys have bit 58 set (kFormCopyKeyBit).

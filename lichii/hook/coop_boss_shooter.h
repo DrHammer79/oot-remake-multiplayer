@@ -27,7 +27,7 @@
 #include <optional>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/objects.hpp"
 
 namespace CoopBossShooter {
 

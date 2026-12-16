@@ -297,6 +297,7 @@ Plan Decide(const Want& want, const std::vector<Built>& built, const std::vector
         }
         if (want.guest || want.turned_off) {
             switch_off_all_but(want.guest ? want.keep : "");
+            if (want.guest) plan.merge_seed = want.keep;
             if (want.guest && !want.keep.empty()) {
                 // The host's hand-put seed, the same files here: it plays in the host's world (switched on when the
                 // player had it off; first row, so its size table wins as on the host's).
@@ -354,6 +355,17 @@ Plan Decide(const Want& want, const std::vector<Built>& built, const std::vector
     }
     const std::string preset = want.preset.empty() ? "default" : want.preset;
     plan.folder = FolderFor(want.seed, preset);
+    plan.merge_seed = plan.folder;
+    // fix-rando-old-seed-merge-0144 (row 1260: a preset changed, same seed word): every other seed folder goes off
+    // before the build / refresh too, not only once the new seed is built and current. Left on, the old preset's folder
+    // was in the merge beside the new one (both add the seed's saved values: "room twice", Character Select's and the
+    // seed's values missing), and the new folder, not in the list yet, is on at the next start.
+    switch_off_all_but(plan.folder);
+    if (want.guest) {
+        plan.remember = plan.off;  // the host's seed in its world; ours come back on alone
+    } else {
+        plan.forget = !want.restore.empty() || !want.host_on.empty();  // our switch picks the one seed now
+    }
     const auto have = std::find_if(built.begin(), built.end(), [&](const Built& b) {
         return CoopMods::NameSame(b.name, plan.folder) && b.seed == SeedWord(want.seed) &&
                (b.preset.empty() ? "default" : b.preset) == preset;
@@ -378,7 +390,6 @@ Plan Decide(const Want& want, const std::vector<Built>& built, const std::vector
             "seed " + SeedWord(want.seed) + " (" + SettingsName(preset) + ") gets its spoiler.txt and settings.txt";
         return plan;
     }
-    switch_off_all_but(plan.folder);
     // On, and the first row: its size table (which keeps the larger entry of every other mod) must win.
     // fix-rando-players-0142: the first of the rows that are on (a queued switch-on shows on), and the order only where
     // a move takes effect in this run (Want::can_move; Longshot 4 leaves it: the module and the kit's merge do not need
@@ -388,11 +399,6 @@ Plan Decide(const Want& want, const std::vector<Built>& built, const std::vector
     if (row == nullptr || !row->on ||
         (want.can_move && (first_on == rows.end() || !CoopMods::NameSame(first_on->name, plan.folder)))) {
         plan.on.push_back(plan.folder);
-    }
-    if (want.guest) {
-        plan.remember = plan.off;  // the host's seed in its world; ours come back on alone
-    } else {
-        plan.forget = !want.restore.empty() || !want.host_on.empty();  // our switch picks the one seed now
     }
     plan.what = plan.on.empty() && plan.off.empty() ? Plan::Do::nothing : Plan::Do::use;
     if (plan.what == Plan::Do::nothing && plan.forget) plan.what = Plan::Do::use;
@@ -2349,7 +2355,7 @@ std::optional<std::string> Rando::TablesFor(const Want& want) const {
     return CurrentTables();
 }
 
-void Rando::Switch(const Plan& plan) {
+void Rando::Remember(const Plan& plan) {
     const fs::path host_off = loader_.Root() / kFolder / kHostOffFile;
     if (!plan.remember.empty()) {
         std::string text = ReadFileText(host_off);
@@ -2372,6 +2378,41 @@ void Rando::Switch(const Plan& plan) {
         std::error_code ec;
         fs::remove(host_on, ec);
     }
+}
+
+// fix-rando-old-seed-merge-0144: a build / refresh plan's other seeds (Decide: every seed folder on but its own) go off
+// before the build, so neither OOTRR's staging nor the next start's merge reads two seeds. AskOn: the rows show it at
+// once (Longshot 4: made at the next start, before the start merge), so the Decide after the build plans no more off.
+void Rando::SwitchOthersOff(const Plan& plan) {
+    if (plan.off.empty()) return;
+    Remember(plan);
+    std::string failed;
+    for (const std::string& name : plan.off) {
+        std::string problem;
+        if (!loader_.AskOn(name, false, &problem)) failed += (failed.empty() ? "" : "; ") + name + ": " + problem;
+    }
+    if (hooks_.log) {
+        std::string names;
+        for (const std::string& n : plan.off) names += (names.empty() ? "" : ", ") + n;
+        hooks_.log("randomizer: " + plan.folder + " is made: the other seeds are switched off first (" + names + ")" +
+                   (failed.empty() ? std::string() : "; not switched: " + failed + " (the start merge leaves them out)"));
+    }
+}
+
+void Rando::NoteMergeSeed(const Plan& plan) {
+    const fs::path path = loader_.Root() / kFolder / kMergeSeedFile;
+    std::error_code ec;
+    if (plan.merge_seed.empty()) {
+        fs::remove(path, ec);
+        return;
+    }
+    if (!fs::is_directory(loader_.Root() / kFolder, ec)) return;  // (no control folder: nothing of ours to keep)
+    const std::string text = plan.merge_seed + "\n";
+    if (ReadFileText(path) != text) WriteText(path, text);
+}
+
+void Rando::Switch(const Plan& plan) {
+    Remember(plan);
     // AskOn, not the page's SetOn: on Longshot 4 a game the kit starts has no Squadala window to make the switch, so it
     // is made at the next start (Loader::AskOn); the rows show it at once, so the next Check plans nothing more.
     std::string failed, not_moved;
@@ -2530,6 +2571,7 @@ void Rando::Check() {
         return;
     }
     const Plan plan = Decide(want, Scan(loader_.Root()), loader_.Rows(), TablesFor(want), CurrentInputs());
+    NoteMergeSeed(plan);   // (the next start's merge reads this seed only)
     if (plan.what != Plan::Do::build && plan.what != Plan::Do::refresh) {
         Switch(plan);
         SayHand(want, !plan.on.empty());  // (a seed switched on: Switch said the restart line)
@@ -2569,6 +2611,7 @@ void Rando::Work(Plan plan, Want want) {
                 const std::lock_guard lock(mutex_);
                 generating_ = true;
             }
+            SwitchOthersOff(plan);   // fix-rando-old-seed-merge-0144: before the build, not once it is current
             Build(plan, want);
             {
                 const std::lock_guard lock(mutex_);
@@ -2583,6 +2626,7 @@ void Rando::Work(Plan plan, Want want) {
         for (;;) {
             want = Wanted(nullptr);
             plan = Decide(want, Scan(loader_.Root()), loader_.Rows(), TablesFor(want), CurrentInputs());
+            NoteMergeSeed(plan);
             const std::lock_guard lock(mutex_);
             if (stopped_) {
                 building_ = false;  // the game closes: the seed is made at the next start

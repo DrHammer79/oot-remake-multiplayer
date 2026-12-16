@@ -4753,3 +4753,76 @@ TEST_CASE("design-carry-free-actions P3: thrown mid-action (aiming): the game's 
         CHECK(now - out >= kThrownNoFallUs);
     }
 }
+
+
+// fix-carry-npc-horizontal-0144: the held body's tilt probe (CoopLiftPlayer::held_probe).
+TEST_CASE("lift player: held probe reads a body's tilt from its rows and its quaternion") {
+    namespace hp = CoopLiftPlayer::held_probe;
+    const std::array<float, 9> upright{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    // Pitched 90 degrees about x: its up axis (column 1) lies along z.
+    const std::array<float, 9> lying{1, 0, 0, 0, 0, -1, 0, 1, 0};
+    REQUIRE(hp::TiltOfRows(upright).has_value());
+    CHECK(*hp::TiltOfRows(upright) < 0.5f);
+    CHECK(*hp::TiltOfRows(lying) == doctest::Approx(90.0f).epsilon(0.01));
+    CHECK(std::string(hp::TiltWord(hp::TiltOfRows(upright))) == "upright");
+    CHECK(std::string(hp::TiltWord(hp::TiltOfRows(lying))) == "lying (its matrix is tipped)");
+    CHECK(std::string(hp::TiltWord(std::nullopt)) == "tilt not read");
+    CHECK_FALSE(hp::TiltOfRows(std::array<float, 9>{}).has_value());
+    // Quaternions: none, a yaw only (still upright), and 90 degrees about x (lying).
+    CHECK(*hp::TiltOfQuat({0, 0, 0, 1}) < 0.5f);
+    const float s = std::sqrt(0.5f);
+    CHECK(*hp::TiltOfQuat({0, s, 0, s}) < 0.5f);
+    CHECK(*hp::TiltOfQuat({s, 0, 0, s}) == doctest::Approx(90.0f).epsilon(0.01));
+    CHECK(*hp::TiltOfQuat({0, 0, s, s}) == doctest::Approx(90.0f).epsilon(0.01));
+}
+
+TEST_CASE("lift player: held probe says the hold's start, its changes (at most one a quarter second) and its end") {
+    namespace hp = CoopLiftPlayer::held_probe;
+    hp::Watch w;
+    using S = hp::Watch::Say;
+    CHECK(w.Frame(false, std::nullopt, "", 0) == S::nothing);
+    CHECK(w.Frame(true, 2.0f, "Wait", 100) == S::start);
+    CHECK(w.Frame(true, 3.0f, "Wait", 116) == S::nothing);   // same word, same command
+    CHECK(w.Frame(true, 88.0f, "Wait", 200) == S::nothing);  // changed, but within kGapMs of the last line
+    CHECK(w.Frame(true, 88.0f, "Wait", 400) == S::change);
+    CHECK(w.Frame(true, 88.0f, "Wait", 900) == S::nothing);
+    CHECK(w.Frame(true, 88.0f, "Fall", 1200) == S::change);
+    CHECK(w.Frame(false, std::nullopt, "", 1300) == S::end);
+    CHECK(w.Frame(false, std::nullopt, "", 1316) == S::nothing);
+    CHECK(w.Frame(true, 1.0f, "Wait", 1400) == S::start);    // the next hold starts anew
+}
+
+// fix-carry-npc-horizontal-0144-2: a carried character copy takes no AS variables (as no bones); a Link copy never does.
+TEST_CASE("lift player: a character copy's AS variables are not written while it is carried") {
+    namespace hp = CoopLiftPlayer::held_probe;
+    CHECK(hp::CopyTakesAsVars(true, false));        // a character copy on its feet: its player's walk/run variables
+    CHECK_FALSE(hp::CopyTakesAsVars(true, true));   // carried: its player's InAir 1 would pick the air variants
+    CHECK_FALSE(hp::CopyTakesAsVars(false, false)); // a Link copy: never (its pose copy)
+    CHECK_FALSE(hp::CopyTakesAsVars(false, true));
+}
+
+TEST_CASE("lift player: a character carrier's arms first, then the bind (fix-carry-npc-horizontal-0144-3)") {
+    namespace th = CoopLiftPlayer::third_hold;
+    namespace oh = CoopLiftPlayer::object_hold;
+    CHECK(th::CarrierArmsFirst(true));         // a Character Select carrier: no bones come, the AS is its only arms
+    CHECK_FALSE(th::CarrierArmsFirst(false));  // a Link carrier: as before (its player's poses come)
+    // wanted, not held, ready, a character, arms not ready, nothing bound: the bind waits
+    CHECK(th::ArmsWait(true, false, false, true, false, false));
+    CHECK_FALSE(th::ArmsWait(true, false, false, true, true, false));   // arms show + variables kept (or timed out)
+    CHECK_FALSE(th::ArmsWait(true, true, false, true, false, false));   // already held
+    CHECK_FALSE(th::ArmsWait(true, false, true, true, false, false));   // busy waits on its own (parked, settling)
+    CHECK_FALSE(th::ArmsWait(true, false, false, false, false, false)); // a Link carrier never waits
+    CHECK_FALSE(th::ArmsWait(false, false, false, true, false, false)); // no carry
+    CHECK_FALSE(th::ArmsWait(true, false, false, true, false, true));   // a bound cell goes on to its lift
+    // the wait ends: arms + variables, or kArmsFirstFrames (lifted anyway, said once)
+    CHECK(oh::ArmsReady(false, false, oh::kArmsFirstFrames));
+    // A wait keeps the ThirdHold from binding (no try spent), and it binds the frame the wait ends.
+    ThirdHold h;
+    CHECK(h.Frame(true, false, false, true) == ThirdHold::Do::nothing);
+    CHECK(h.Frame(true, false, false, false) == ThirdHold::Do::bind);
+    // The wiring (coop_puppet.cpp): the player hold waits on it, and CarrierPoseCall asks the arms while arming.
+    const std::string src = SourceOf("coop_puppet.cpp");
+    CHECK(src.find("slot.third_hold.Frame(want, held, other, busy || arms_wait)") != std::string::npos);
+    CHECK(src.find("(slot.third_carried != 0 && slot.third_arming)") != std::string::npos);
+    CHECK(src.find("th::CarrierArmsFirst(IsCharacterActor(slot.actor_name) ||") != std::string::npos);
+}

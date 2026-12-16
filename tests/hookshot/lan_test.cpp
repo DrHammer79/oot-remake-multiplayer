@@ -7,7 +7,7 @@
 
 #include <string>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
 
 using namespace CoopLan;
 

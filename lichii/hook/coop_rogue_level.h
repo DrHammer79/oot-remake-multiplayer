@@ -15,7 +15,8 @@
 // of phase 3) is turned into it by the phase that wires real level-ups (P1). P0 decisions inside the design's mechanism:
 //  - filler rows are never drawn by weight, only used to fill (they are "always eligible", so drawing them would crowd
 //    out real offers);
-//  - a combo row is eligible only while I own both partners (a combo of rows I do not have gives nothing).
+//  - a combo row is eligible only while I own both partners at their max level (design-rogue-arsenal appendix A4);
+//    once I own it, it has replaced both: they are offered no more and hold no slot.
 #pragma once
 
 #include <array>
