@@ -1967,6 +1967,12 @@ TEST_CASE("rejoin after a host load and a boss beaten since: BOSS_ALIVE has it b
   zelda_drops(h);
   h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);   // the host loads a save: Gohma (0) and 1 alive
   h.receive(1, BossAlive{0, 0x0003, 0x0003}, kChannelProgress);
+  {
+    PlayerSample there;  // fix-spawn-grief-0144: a boss death is kept only from a game in that scene
+    there.time.server_time_us = 1;
+    there.scene = "InsideTheDekuTree";
+    h.receive(1, there, kChannelPlayerSamples);
+  }
   h.receive(1, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {}}, kChannelSession);  // beaten again
   h.clear();
   auto msgs = rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
@@ -2637,7 +2643,7 @@ TEST_CASE("a made object belongs to its maker, it goes on every screen when the 
   h.clear();
 
   const ObjectId bomb{ObjectKind::made, 1, 1};
-  ObjectSpawn spawn{0, bomb, "Bomb", object_spawn::projectile, state_at(3, 1)};
+  ObjectSpawn spawn{0, bomb, "Item_Bomb", object_spawn::projectile, state_at(3, 1)};
   h.receive(1, spawn, kChannelOwnership);
   REQUIRE(h.sent.size() == 1);
   CHECK(h.sent[0].to == 2);
@@ -2647,8 +2653,8 @@ TEST_CASE("a made object belongs to its maker, it goes on every screen when the 
 
   // Not twice, and not with another maker's number.
   h.clear();
-  h.receive(1, ObjectSpawn{0, bomb, "Bomb", 0, state_at(3, 1)}, kChannelOwnership);
-  h.receive(2, ObjectSpawn{0, ObjectId{ObjectKind::made, 1, 2}, "Bomb", 0, state_at(3, 1)},
+  h.receive(1, ObjectSpawn{0, bomb, "Item_Bomb", 0, state_at(3, 1)}, kChannelOwnership);
+  h.receive(2, ObjectSpawn{0, ObjectId{ObjectKind::made, 1, 2}, "Item_Bomb", 0, state_at(3, 1)},
             kChannelOwnership);
   CHECK(h.sent.empty());
   CHECK(h.session.stats().object_refused == 2);
@@ -2698,7 +2704,7 @@ TEST_CASE("the maker's remove of a made object is relayed and forgets it") {
   h.receive(1, present_in("Graveyard", {}), kChannelOwnership);
   h.receive(2, present_in("Graveyard", {}), kChannelOwnership);
   const ObjectId arrow{ObjectKind::made, 1, 5};
-  h.receive(1, ObjectSpawn{0, arrow, "Arrow", object_spawn::projectile, state_at(0, 1)},
+  h.receive(1, ObjectSpawn{0, arrow, "NormalArrow", object_spawn::projectile, state_at(0, 1)},
             kChannelOwnership);
   h.clear();
   h.receive(1, ObjectRemove{0, arrow, 0, RemoveReason::hit, {}}, kChannelOwnership);
@@ -2941,6 +2947,7 @@ T by(std::uint8_t player, T m) {
 
 TEST_CASE("a break goes to the players in its scene once and to those who come later") {
   ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);  // fix-spawn-grief-0144: from the sender's own scene
   h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
   h.receive(3, sample_in("Market"), kChannelPlayerSamples);
   h.clear();
@@ -3031,6 +3038,7 @@ TEST_CASE("a late cut or break for a scene nobody is in is not kept") {
 
 TEST_CASE("a break that the game put back is forgotten") {
   ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);  // fix-spawn-grief-0144: from the sender's own scene
   h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
   h.receive(1, broke("Kakariko", 0x11), kChannelSession);
   h.clear();
@@ -3149,8 +3157,43 @@ TEST_CASE("the breaks and places of a scene end when its last player leaves") {
   CHECK(messages_to<WorldPlace>(h, 3).empty());
 }
 
+TEST_CASE("fix-gold-twin-look-sync-0144: a gold twin's break is kept while anyone is in, for a return, a joiner and a rejoin") {
+  // The server knows no actor names: a randomizer gold twin's break is a pot's (flags 0, not kept), so it lasts
+  // exactly until the scene's last player leaves ("the area resets"); each game then breaks its twin by life 0.
+  constexpr std::uint64_t kTwin = 0x5eed0001;
+  ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, broke("Kakariko", kTwin), kChannelSession);
+  CHECK(messages_to<WorldBreak>(h, 2).size() == 1);  // live, once
+  // The breaker goes and comes back while player 2 stays: its respawned twin is broken again.
+  h.receive(1, sample_in("Market"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);
+  REQUIRE(messages_to<WorldBreak>(h, 1).size() == 1);
+  CHECK(messages_to<WorldBreak>(h, 1)[0].hash == kTwin);
+  // A late joiner, and player 2 rejoining (player 1 still there): both get it.
+  h.clear();
+  h.receive(3, sample_in("Kakariko"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 3).size() == 1);
+  h.session.disconnected(2, h.now);
+  h.join(2, "Zelda");
+  h.clear();
+  h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 2).size() == 1);
+  // Everyone leaves: the area resets, the twin is whole for the next one in.
+  for (std::uint8_t p : {1, 2, 3}) {
+    h.receive(p, sample_in("Market"), kChannelPlayerSamples);
+  }
+  h.clear();
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
+}
+
 TEST_CASE("sword hits on a sign are passed on and the last four kept for those who come later") {
   ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);  // fix-spawn-grief-0144: from the sender's own scene
   h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
   h.clear();
   WorldHit hit;
@@ -3172,6 +3215,7 @@ TEST_CASE("sword hits on a sign are passed on and the last four kept for those w
 
 TEST_CASE("a sign's cut words are passed on and the latest kept for those who come later") {
   ObjectHarness h;
+  h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);  // fix-spawn-grief-0144: from the sender's own scene
   h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
   h.clear();
   SignCut cut;
@@ -4185,7 +4229,7 @@ TEST_CASE("fix-528: a stun while another stun's ask is pending, or in her finish
   REQUIRE(fight != lines.end());
   CHECK(fight->find("owner changes 1 (turn 0, stun 1, finder 0, unready 0, other 0)") != std::string::npos);
   CHECK(fight->find("stuns asked 3 given 1, refused: cooldown 0, owner hit 0, ask pending 1, stunner unfit 0, "
-                    "finish 1; refused stuns asked again: given 0, owner stunned too 1, lapsed 0 (its end)") !=
+                    "finish 1; refused stuns asked again: given 0, owner stunned too 1, lapsed 0; kept with the owner 0 (its end)") !=
         std::string::npos);
 }
 
@@ -9486,6 +9530,8 @@ TEST_CASE("boss beaten: a game's own death of a boss is told to a player who joi
   h.join(1, "Link");
   h.join(2, "Zelda");
   h.clear();
+  h.receive(2, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);  // fix-spawn-grief-0144: kept from that scene
+  h.clear();
   h.receive(2, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {1.0f, 2.0f, 3.0f}}, kChannelSession);
   CHECK(only_message_to<BossScene>(h, 1).has_value());  // relayed as before
   h.receive(2, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {1.0f, 2.0f, 3.0f}}, kChannelSession);
@@ -12070,6 +12116,81 @@ TEST_CASE("bpt S2: the turn table off gives Gohma today's rule (every attack end
   CHECK(said(lines, "boss turns: Enemy_DungeonBoss_Gohma of player 1: its attack ended: to player 2 (turn 1)"));
 }
 
+// fix-dodongo-roll-0144 (issue 437; design-boss-owner-model rules 1 and 4): King Dodongo ate a bomb in a copy's game
+// only; its stun (DAMAGE 0) handed him to that player mid-roll or mid-move, and the new owner's body (where its copy ate
+// the bomb) took the old owner's roll corner and target: his next roll aimed across the lava pit, where no wall ends
+// it. His row keeps a stun by a copy with his owner (TurnRule::stun_stays): the DAMAGE goes to the owner's game, which
+// replays it, and no hand-over is asked, also not again later (boss_stun_retry_us).
+TEST_CASE("fix-dodongo-roll-0144: a stun by a copy keeps King Dodongo with his owner, mid-roll too, the owner gets it") {
+  std::vector<std::string> lines;
+  TableHarness h("Enemy_DungeonBoss_Dodongo", quiet_config(), &lines);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
+  h.run(5 * kSecond);
+  h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Rolling_Loop")}, kChannelObjectSamples);  // his owner's roll
+  h.clear();
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);  // a bomb he ate in player 2's game only
+  CHECK(h.root_asks(1).empty());
+  CHECK(messages_to<Damage>(h, 1).size() == 1);  // to the owner's game, which replays it
+  CHECK(h.session.stats().boss_stun_kept == 1);
+  CHECK(h.session.stats().boss_to_hitter == 0);
+  h.run(3 * kSecond);  // (past boss_stun_retry_us: nothing asked again)
+  CHECK(h.root_asks(1).empty());
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);  // his next stun there: the same
+  h.run(kSecond);
+  CHECK(h.root_asks(1).empty());
+  CHECK(h.session.stats().boss_stun_kept == 2);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+  const auto kept = std::count_if(lines.begin(), lines.end(), [](const std::string& l) {
+    return l.rfind("boss stun: Enemy_DungeonBoss_Dodongo in ", 0) == 0 &&
+           l.find("player 2's stun stays with its owner player 1 (one owner for the fight)") != std::string::npos;
+  });
+  CHECK(kept == 1);  // once a fight
+}
+
+TEST_CASE("fix-dodongo-roll-0144: 3 players: stuns by both copies keep King Dodongo with his owner") {
+  OwnerHarness h(quiet_config());
+  h.join(3, "Saria");
+  h.receive(3, present_in("Field", {placed(7)}), kChannelOwnership);
+  const std::vector<ObjectId> ids{placed(7)};
+  for (ConnectionId id : {1, 2, 3}) {
+    h.receive(id, turns_present("Field", ids), kChannelOwnership);
+    h.stand(id, static_cast<float>(id * 5));
+  }
+  h.receive(1, ObjectSpawn{0, placed(7), "Enemy_DungeonBoss_Dodongo", 0, attack_state(11, false)}, kChannelOwnership);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.run(5 * kSecond);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
+  h.clear();
+  h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+  h.run(2 * kSecond);
+  h.receive(3, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+  h.run(2 * kSecond);
+  CHECK(messages_to<HandoverAsk>(h, 1).empty());
+  CHECK(h.session.stats().boss_stun_kept == 2);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+}
+
+TEST_CASE("fix-dodongo-roll-0144: the turn table off (the way back) hands King Dodongo to his stunner, Gohma as before") {
+  {
+    SessionConfig config = quiet_config();
+    config.boss_turn_table = false;
+    TableHarness h("Enemy_DungeonBoss_Dodongo", config);
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().boss_stun_kept == 0);
+  }
+  {
+    TableHarness h("Enemy_DungeonBoss_Gohma", quiet_config());  // (her row has no stun_stays)
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().boss_stun_kept == 0);
+  }
+}
+
 TEST_CASE("bpt S2: the fused Twinrova (her own root) turns after 4 attack ends and 12 s, a boss not listed at 1") {
   {
     TableHarness h("Enemy_DungeonBoss_Twinrova", quiet_config());
@@ -13278,4 +13399,243 @@ TEST_CASE("design-boss-owner-model-0144 P1a: the first-pick rules end when the f
     h.run(2 * kSecond);
     CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
   }
+}
+
+// ---- fix-spawn-grief-0144: a player's made OBJECT_SPAWN is checked (coop/protocol/spawn_guard.hpp) ----
+
+namespace {
+struct GuardHarness : Harness {
+  std::vector<std::string> lines;
+  GuardHarness() : Harness(guard_config(lines)) {
+    join(1, "Link");
+    join(2, "Zelda");
+    join(3, "Grief");
+    receive(1, present_in("Graveyard", {}), kChannelOwnership);
+    receive(2, present_in("Graveyard", {}), kChannelOwnership);
+    receive(3, present_in("Graveyard", {}), kChannelOwnership);
+    clear();
+  }
+  static SessionConfig guard_config(std::vector<std::string>& lines) {
+    SessionConfig config;
+    config.log = [&lines](const std::string& line) { lines.push_back(line); };
+    return config;
+  }
+  std::size_t said(const std::string& part) const {
+    return static_cast<std::size_t>(std::count_if(lines.begin(), lines.end(), [&](const std::string& l) {
+      return l.starts_with("spawn guard: ") && l.find(part) != std::string::npos;
+    }));
+  }
+};
+}  // namespace
+
+TEST_CASE("fix-spawn-grief-0144: a boss, an NPC or any other actor made by a player is refused, never relayed") {
+  GuardHarness h;
+  std::uint64_t n = 0;
+  for (const char* actor : {"Enemy_DungeonBoss_Ganon", "Enemy_MiddleBoss_Poe_Meg", "Npc_Malon", "Obj_Chest",
+                            "Enemy_Stalchild_Dictionary", "Enemy_KotakeKoumeBattleManager"}) {
+    h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, actor, 0, state_at(1, 1)}, kChannelOwnership);
+  }
+  CHECK(h.sent.empty());
+  CHECK(h.session.object_count() == 0);
+  CHECK(h.session.stats().spawn_refused_actor == n);
+  // One line a minute per player, naming the player and the actor.
+  CHECK(h.said("refused player 3 (Grief) in Graveyard: Enemy_DungeonBoss_Ganon: actor not allowed") == 1);
+  CHECK(h.said("") == 1);
+  h.now += 61'000'000;
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Npc_Malon", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.said("in Graveyard: Npc_Malon: actor not allowed") == 1);
+  CHECK(h.said("6 refused since the last line, 7 since it joined") == 1);
+  CHECK(h.session.guard_refusals(3) == 7);
+  CHECK(h.session.guard_refusals(1) == 0);
+}
+
+TEST_CASE("fix-spawn-grief-0144: legit made spawns pass (a shot, a bomb, a rolled enemy, a minion, a slot child)") {
+  GuardHarness h;
+  const auto made = [](std::uint64_t v) { return ObjectId{ObjectKind::made, 1, v}; };
+  h.receive(1, ObjectSpawn{0, made(1), "Item_Bomb", object_spawn::projectile, state_at(1, 1)}, kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(2), "NormalArrow", object_spawn::projectile, state_at(1, 1)}, kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(3), "Octorok_Bullet", object_spawn::projectile, state_at(1, 1)},
+            kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(4), "Enemy_Stalchild", 0, state_at(1, 1)}, kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(5), "Enemy_DungeonBoss_Gohma_Egg", 0, state_at(1, 1)}, kChannelOwnership);
+  ObjectState slot = state_at(1, 1);
+  slot.slot = ObjectSlot{};
+  h.receive(1, ObjectSpawn{0, made(6), "Weapon_PoeCantera", 0, slot}, kChannelOwnership);
+  CHECK(h.session.object_count() == 6);
+  CHECK(messages_to<ObjectSpawn>(h, 2).size() == 6);
+  CHECK(h.session.stats().spawn_refused_actor + h.session.stats().spawn_refused_many +
+            h.session.stats().spawn_refused_fast ==
+        0);
+  // A slot child's name without its slot is no made spawn (a boss part, an object).
+  h.receive(1, ObjectSpawn{0, made(7), "Weapon_PoeCantera", 0, state_at(1, 1)}, kChannelOwnership);
+  h.receive(1, ObjectSpawn{0, made(8), "Enemy_DungeonBoss_Morpha_Tentacle", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.stats().spawn_refused_actor == 2);
+}
+
+TEST_CASE("fix-spawn-grief-0144: a flood of made enemies is capped by rate and by live count") {
+  GuardHarness h;
+  std::uint64_t n = 0;
+  // A burst of 16 at once, then one each 500 ms.
+  for (int i = 0; i < 20; ++i) {
+    h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_IronKnuckle_White", 0, state_at(1, 1)},
+              kChannelOwnership);
+  }
+  CHECK(h.session.object_count() == 16);
+  CHECK(h.session.stats().spawn_refused_fast == 4);
+  CHECK(h.said("in Graveyard: Enemy_IronKnuckle_White: too fast") == 1);
+  // Spread out over time: at most 24 alive.
+  for (int i = 0; i < 20; ++i) {
+    h.now += 1'000'000;
+    h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_IronKnuckle_White", 0, state_at(1, 1)},
+              kChannelOwnership);
+  }
+  CHECK(h.session.object_count() == 24);
+  CHECK(h.session.stats().spawn_refused_many == 12);
+  // One removed: one more may come.
+  h.receive(3, ObjectRemove{0, ObjectId{ObjectKind::made, 3, 1}, 0, RemoveReason::dead, {}}, kChannelOwnership);
+  h.now += 1'000'000;
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_IronKnuckle_White", 0, state_at(1, 1)},
+            kChannelOwnership);
+  CHECK(h.session.stats().spawn_refused_many == 12);
+  // Another player's own budget is untouched.
+  h.receive(2, ObjectSpawn{0, ObjectId{ObjectKind::made, 2, 1}, "Enemy_Stalchild", 0, state_at(1, 1)},
+            kChannelOwnership);
+  CHECK(messages_to<ObjectSpawn>(h, 1).back().id == ObjectId{ObjectKind::made, 2, 1});
+}
+
+TEST_CASE("fix-spawn-grief-0144: the host's Trial run raises the enemy caps, a guest's own trial_run does not") {
+  GuardHarness h;
+  h.receive(3, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // a guest's: not the host's
+  std::uint64_t n = 0;
+  for (int i = 0; i < 20; ++i) {
+    h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_Moblin", 0, state_at(1, 1)},
+              kChannelOwnership);
+  }
+  CHECK(h.session.stats().spawn_refused_fast == 4);
+  h.receive(1, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // the host's run is on
+  h.now += 10'000'000;
+  for (int i = 0; i < 32; ++i) {
+    h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_Moblin", 0, state_at(1, 1)},
+              kChannelOwnership);
+  }
+  CHECK(h.session.stats().spawn_refused_fast == 4);
+  CHECK(h.session.object_count() == 48);
+}
+
+TEST_CASE("fix-spawn-grief-0144: DROP_SPAWN only of a shared pickup, in the sender's scene, at a game's rate") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(3, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.clear();
+  std::uint64_t n = 0;
+  const auto drop = [&](const char* scene, const char* actor) {
+    return DropSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, scene, actor, {1.0f, 0.0f, 0.0f}, 5, 0};
+  };
+  h.receive(3, drop("Graveyard", "Enemy_Moblin"), kChannelOwnership);
+  h.receive(3, drop("Graveyard", "Obj_HeartContainer"), kChannelOwnership);
+  h.receive(3, drop("Kakariko", "Obj_Rupee_Gold"), kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 1).empty());
+  CHECK(h.session.stats().drop_refused == 3);
+  for (int i = 0; i < 40; ++i) h.receive(3, drop("Graveyard", "Obj_Rupee_Gold"), kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 1).size() == 32);
+  CHECK(h.session.stats().drop_refused == 11);
+  h.now += 1'000'000;
+  h.receive(3, drop("Graveyard", "Obj_Heart"), kChannelOwnership);
+  CHECK(messages_to<DropSpawn>(h, 1).size() == 33);
+  CHECK(h.session.guard_refusals(3) == 11);
+}
+
+TEST_CASE("fix-spawn-grief-0144: a flood of DUNGEON_EVENT / SWITCH_STATE / STORY_END is capped per player") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(3, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.clear();
+  for (int i = 0; i < 50; ++i) h.receive(3, StoryEnd{0, 7, 0}, kChannelSession);
+  CHECK(messages_to<StoryEnd>(h, 1).size() == 40);
+  CHECK(h.session.stats().room_event_flood == 10);
+  h.now += 1'000'000;
+  h.receive(3, StoryEnd{0, 7, 0}, kChannelSession);
+  CHECK(messages_to<StoryEnd>(h, 1).size() == 41);
+}
+
+TEST_CASE("fix-spawn-grief-0144: a boss death from a game not in that scene is relayed but never kept for joiners") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Grief");
+  h.receive(2, sample_in("HyruleField"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(2, BossScene{0, "InsideTheDekuTree", 0, BossSceneKind::outro_start, {}}, kChannelSession);
+  CHECK(h.session.stats().boss_death_unkept == 1);
+  h.clear();
+  h.join(3, "Saria");
+  CHECK(messages_to<BossScene>(h, 3).empty());
+}
+
+TEST_CASE("fix-spawn-grief-0144: world changes only in the sender's scene, near its Link, at a game's rate") {
+  ObjectHarness h;
+  PlayerSample at_home = sample_in("Kakariko");
+  at_home.position = Vec3{0.0f, 0.0f, 0.0f};
+  h.receive(1, at_home, kChannelPlayerSamples);
+  h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(3, at_home, kChannelPlayerSamples);
+  h.clear();
+  // Another player's scene: refused (the Graveyard has a player, but not the sender).
+  h.receive(3, WorldBreak{0, "Graveyard", 0x99, {1.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  CHECK(messages_to<WorldBreak>(h, 2).empty());
+  // Far from its Link: refused; near: relayed.
+  h.receive(3, WorldBreak{0, "Kakariko", 0x98, {500.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
+  h.receive(3, WorldBreak{0, "Kakariko", 0x97, {10.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  CHECK(messages_to<WorldBreak>(h, 1).size() == 1);
+  CHECK(h.session.stats().world_change_refused == 2);
+  // A flood: 64 at once, then 20 a second.
+  for (std::uint64_t i = 0; i < 80; ++i) {
+    h.receive(3, WorldBreak{0, "Kakariko", 0x1000 + i, {10.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  }
+  CHECK(messages_to<WorldBreak>(h, 1).size() == 64);
+  CHECK(h.session.stats().world_change_refused == 19);
+  CHECK(h.session.guard_refusals(3) == 19);
+}
+
+TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a placed announce never renames, and first announces are capped") {
+  GuardHarness h;
+  h.receive(3, present_in("Graveyard", {placed(1)}), kChannelOwnership);
+  h.receive(3, ObjectSpawn{0, placed(1), "Enemy_Skulltula_Gold", 0, state_at(3, 1)}, kChannelOwnership);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 1);
+  // Renamed to a mini-boss: refused; the same name again (a room's keyed values, a hand-over): relayed.
+  h.receive(3, ObjectSpawn{0, placed(1), "Enemy_MiddleBoss_BigOcto", 0, state_at(3, 1)}, kChannelOwnership);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 1);
+  CHECK(h.session.stats().placed_announce_refused == 1);
+  h.receive(3, ObjectSpawn{0, placed(1), "Enemy_Skulltula_Gold", 0, state_at(3, 1)}, kChannelOwnership);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 2);
+  // Made-up placements: 24 first announces at once, then 2 a second.
+  std::vector<ObjectId> fake;
+  for (std::uint64_t i = 100; i < 140; ++i) fake.push_back(placed(i));
+  h.receive(3, present_in("Graveyard", fake), kChannelOwnership);
+  h.clear();
+  for (const ObjectId& oid : fake) {
+    h.receive(3, ObjectSpawn{0, oid, "Enemy_Moblin", 0, state_at(3, 1)}, kChannelOwnership);
+  }
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 23);  // (one of the 24 was the Gold Skulltula's)
+  CHECK(h.session.stats().placed_announce_refused == 1 + 17);
+  CHECK(h.session.guard_refusals(3) == 18);
+}
+
+TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a made spawn or an announce far from the sender's Link is refused") {
+  GuardHarness h;
+  PlayerSample here = sample_in("Graveyard");
+  here.position = Vec3{0.0f, 0.0f, 0.0f};
+  h.receive(3, here, kChannelPlayerSamples);
+  h.clear();
+  ObjectState far = state_at(500.0f, 1);
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, 1}, "Enemy_Moblin", 0, far}, kChannelOwnership);
+  CHECK(h.session.stats().spawn_refused_far == 1);
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, 2}, "Enemy_Moblin", 0, state_at(20.0f, 1)},
+            kChannelOwnership);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 1);
+  h.receive(3, present_in("Graveyard", {placed(5)}), kChannelOwnership);
+  h.receive(3, ObjectSpawn{0, placed(5), "Enemy_Skulltula_Gold", 0, far}, kChannelOwnership);
+  CHECK(h.session.stats().placed_announce_refused == 1);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 1);
 }

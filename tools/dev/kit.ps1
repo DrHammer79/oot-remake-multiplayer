@@ -391,7 +391,9 @@ try {
     Step 'windows_kit'
 
     # ---------- the Linux kit: make_kit_linux.sh of the candidate (git archive) in WSL ----------
-    if (-not $rcWin -and -not $NoLinux) {
+    # (the Linux kit is Longshot 4 only, design-longshot4-install I3: make_kit_linux.sh needs the builder list; none -> no Linux kit, said)
+    if (-not $rcWin -and -not $NoLinux -and -not $Builders) { Say '  linux:   no Linux kit (no squadala-builders.json: the Linux kit is Longshot 4 only)' }
+    if (-not $rcWin -and -not $NoLinux -and $Builders) {
         $tar = Join-Path $OutRoot 'src.tar'
         & git -C $Worktree archive --format=tar -o $tar $full
         if ($LASTEXITCODE) { Stop-Kit 4 "git archive $sha8 failed" }
