@@ -3,6 +3,8 @@
 // The Link-side rows' pure rules (coop_rogue_effects_link.h).
 #include "coop_rogue_effects_link.h"
 
+#include "coop_rogue_combos.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -48,17 +50,20 @@ Loadout::Armed Loadout::Arm(std::string_view id, int level) {
     if (row == nullptr) {
         return Armed::unknown;
     }
-    if (row->block == ra::Block::make) {
-        return Armed::make;
+    if (row->block == ra::Block::make && row->ward_every_ms[0] == 0) {
+        return Armed::make;  // (P2: a make combo with its own ward owns that ward here, its fires are the Runner's)
     }
-    if (!row->live) {
-        return Armed::not_live;
+    if (!(row->live || row->trial)) {
+        return Armed::not_live;  // (a trial row: the dev command's, never offered by the pick)
     }
     if (Owned* o = Find(id)) {
         o->level = ra::ClampLevel(*row, level);  // (its timer runs on)
         return Armed::ok;
     }
     owned_.push_back(Owned{row, ra::ClampLevel(*row, level), std::nullopt});
+    if (id == "embrace") {
+        embrace_new_ = true;
+    }
     return Armed::ok;
 }
 
@@ -68,6 +73,10 @@ void Loadout::Disarm() {
     if (ward_on_) {
         ward_until_ = 0;  // ends at the next Step
     }
+}
+
+void Loadout::Disarm(std::string_view id) {
+    std::erase_if(owned_, [id](const Owned& o) { return o.row->id == id; });
 }
 
 int Loadout::Level(std::string_view id) const {
@@ -93,6 +102,17 @@ Mods Loadout::mods() const {
         } else if (r.id == "magic_font") {
             m.font_pct = ra::At(r, r.amount, o.level);
             m.font_every_ms = ra::At(r, r.cooldown_ms, o.level);
+        } else if (r.id == "iron_hide") {
+            m.might_pct = ra::At(r, r.pct, o.level);
+            m.fortitude_pct = ra::At(r, r.amount, o.level);
+            m.iron_every = r.every_nth;
+        } else if (r.id == "embrace") {
+            m.embrace = true;
+            m.vessel_quarters = static_cast<std::int32_t>(ra::At(r, r.amount, o.level)) * 4;  // (the vessel's stay)
+        } else if (r.id == "magnet") {
+            m.magnet_dm = ra::At(r, r.amount, o.level);
+        } else if (r.id == "swiftness") {
+            m.stride_pct = ra::At(r, r.amount, o.level);
         }
     }
     return m;
@@ -179,7 +199,20 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
                 out.lines.push_back("nayrus_ward: up " + std::to_string(ra::At(r, r.amount, o.level)) + " ms (level " +
                                     std::to_string(o.level) + ")");
             }
-        } else if (r.id == "fairys_favor") {
+        } else if (r.ward_every_ms[0] != 0) {
+            // P2: a make combo's own ward (ward_breaker, goddess_wrath), with its looks.
+            if (Due(o, now_ms, m.Cooldown(ra::At(r, r.ward_every_ms, o.level)))) {
+                o.last = now_ms;
+                StartWard(out, now_ms, ra::At(r, r.ward_ms, o.level));
+                for (const std::string_view k : r.ward_looks) {
+                    if (!k.empty()) {
+                        out.keys.push_back(k);
+                    }
+                }
+                out.lines.push_back(std::string(r.id) + ": ward up " + std::to_string(ra::At(r, r.ward_ms, o.level)) +
+                                    " ms");
+            }
+        } else if (r.id == "fairys_favor" || r.id == "fairy_fountain") {
             if (!v || v->life <= 0 || v->life >= v->max || !Due(o, now_ms, m.Cooldown(ra::At(r, r.cooldown_ms, o.level)))) {
                 continue;  // (full: it waits, the timer kept ready)
             }
@@ -189,9 +222,32 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
             v->life += heal;
             out.life = v->life;
             out.keys.push_back(v->life >= v->max ? kHealFullKey : kHealKey);
-            out.lines.push_back("fairys_favor: +" + std::to_string(heal) + " quarter(s), life " +
+            out.lines.push_back(std::string(r.id) + ": +" + std::to_string(heal) + " quarter(s), life " +
                                 std::to_string(v->life) + " of " + std::to_string(v->max));
+            if (const std::uint32_t ward = ra::At(r, r.ward_ms, o.level); ward != 0) {
+                StartWard(out, now_ms, ward);  // (P2b fairy_fountain: the ward comes with every heal)
+            }
         }
+    }
+    if (const Owned* e = Find("embrace")) {
+        if (wave_) {
+            embrace_new_ = true;  // (P2b: once per wave)
+        }
+        if (std::exchange(embraced_, false)) {
+            const Row& r = *e->row;
+            StartWard(out, now_ms, ra::At(r, r.ward_ms, e->level));
+            out.keys.push_back(kHealFullKey);
+            std::string what = "embrace: a killing blow turned, ward " + std::to_string(ra::At(r, r.ward_ms, e->level)) + " ms";
+            if (v && v->life < CoopRogueCombos::kEmbraceQuarters) {
+                v->life = std::min(v->max, CoopRogueCombos::kEmbraceQuarters);
+                out.life = v->life;
+                what += ", life " + std::to_string(v->life);
+            }
+            out.lines.push_back(what);
+        }
+    } else {
+        embraced_ = false;
+        embrace_new_ = false;
     }
     if (std::exchange(wave_, false)) {
         if (const Owned* o = Find("great_fairys_gift")) {

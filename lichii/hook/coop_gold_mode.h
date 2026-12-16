@@ -33,7 +33,7 @@
 #include <vector>
 
 #include "coop/host/flags.hpp"
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/session.hpp"
 
 namespace CoopGoldMode {
 

@@ -32,7 +32,8 @@ $script:ProblemRoutine = 'coop: enemy form: form gauge: the containers are stuck
 # CONTEXT lines (filter-13): a notice the player already reads in the game; never a report by itself, not counted, kept in
 # the text of a report sent for other lines. PAIR lines: a problem only when the same report has $ProblemPairNeeds (the
 # create's abandon line); alone they are routine. (as problem_report.py)
-$script:ProblemContext = 'warning: coop: the game was not started with Start Squadala|warning: coop: memory: low: |warning: coop: this game''s network thread ran \d+ ms late|' +
+$script:ProblemContext = 'coop: look: the \S+ wardrobe''s step failed \(bad allocation\): tried again at the next step|coop: look: the look worker''s pass failed \(bad allocation\): tried again at the next one|' +
+    'warning: coop: the game was not started with Start Squadala|warning: coop: memory: low: |warning: coop: this game''s network thread ran \d+ ms late|' +
     'warning: coop: no packets from the server for \d+ ms|warning: coop: connection lost; reconnecting|coop: host: player \d+ left: .*\(timed out|' +
     '(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()(?:wrong join password|this host asks for its join password on its own network too)|' +
     'coop: host: refused a connection, reason 6\b|too many wrong join passwords from one address: it is turned away for \d+ s\s*$|' +
@@ -48,7 +49,8 @@ $script:ProblemContext = 'warning: coop: the game was not started with Start Squ
     '(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()the host banned you from this game|coop: bosses: .*: ours held ''.*'' \(brain -?\d+, action (?:-?\d+|none), life -?\d+\) \d+ s with no hit: stuck, its AI chooses again \(\d+ of \d+\)\s*$|' +
     'coop: save: our game(?: is in its autosave cooldown for longer than the wait and its last save is more than \d+ s old| did not save within \d+ s of the ask \([^)]*\)|''s autosave is off \(its own setting\)): sending our last save on disk|coop: save: our game''s own gate refused the autosave the whole window: the guests get our last save on disk\s*$|coop: save: our game''s gate refused the autosave ask \((?:step 4, a player state it does not save in \(a talk or a cutscene\), [^)]*\): asked again every|step 2, [^)]*\) after \d+ refusals: the guests get our last save on disk at once)|' +
     'coop: host: refused a connection, reason 3\b|coop: voice: microphone .* is not connected; silence until it is back\s*$|local co-op: launcher: \d+ started, \d+ ran already, 0 did not start; [^:]*\blost \[\], [^:]*: Not enough free memory for \d+ games? \(about [\d.]+ GB needed, \d+ GB free: RAM \+ page file\)\. The game may close: close other programs(?:, or [^.]*)?\.\s*$|' +
-    'warning: coop: title: save list: not read again after \d+ s \(.*\): still watched\s*$|coop: host: messages the server could not send: reliable \d+, unreliable \d+(?: \([^)]*\))?; players dropped to rejoin 0\s*$'
+    'warning: coop: title: save list: not read again after \d+ s \(.*\): still watched\s*$|coop: host: messages the server could not send: reliable \d+, unreliable \d+(?: \([^)]*\))?; players dropped to rejoin 0\s*$|' +
+    'coop: server refused: the host did not let you in|coop: host: refused a connection, reason \d+: the game speaks protocol \d+, older than this server''s \d+|coop: look: no puppet pack at [^\n]*(?:a whole new pack waits in _coop-puppet\.new|the kit''s start said: made while a Squadala game was running)|coop: voice: microphone .*\(only silence\): the others hear nothing\s*$'
 $script:ProblemPair = 'coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor'
 $script:ProblemPairNeeds = 'its create timed out'
 # CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem

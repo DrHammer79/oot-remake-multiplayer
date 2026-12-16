@@ -204,6 +204,18 @@ void Director::Skip(const char* why, std::uint64_t now_us, Actions& out) {
     if (!playing_ || playing_->skip) {
         return;
     }
+    if (kBosses[playing_->boss].outro.empty()) {
+        // fix-ganon-p2-black-0144: a mid-fight stage change (Twinrova's merge, the Master Sword moment that starts
+        // Ganon's second half, Zelda's bind) is the flow that makes the next stage in our game: the game's force skip
+        // left our Link held in a half-done event with the screen black (pisces 12-15: the host's GetMasterSword
+        // skipped when the starter's ended, "still in its event after 240 s"). It plays out in every game, like the
+        // boss's own start of the fight below.
+        if (!std::exchange(playing_->kept_said, true)) {
+            out.log.push_back(std::string(kBosses[playing_->boss].intro) + ": " + why +
+                              ", but it is a mid-fight stage change (its flow makes the next stage here): not skipped");
+        }
+        return;
+    }
     if (playing_->own_setting) {
         // The boss's own logic asked it: skipping it (the game's force skip) left its fight's start half done and
         // the player held in it (player report #30). It plays out; the boss is synced by its owner meanwhile.

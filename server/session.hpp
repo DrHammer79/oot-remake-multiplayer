@@ -24,6 +24,8 @@
 #include "coop/protocol/codec.hpp"
 #include "boss_parts.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop/protocol/difficulty.hpp"
+#include "coop/protocol/traffic_crypto.hpp"
 #include "heroes_villains.hpp"
 #include "world.hpp"
 

@@ -5,6 +5,9 @@
 #include "coop/protocol/race.hpp"
 #include "coop/protocol/heroes_villains.hpp"
 #include "coop/protocol/scene_place.hpp"
+#include "coop/protocol/difficulty.hpp"
+#include "coop/protocol/join_password.hpp"
+#include "coop/protocol/traffic_crypto.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +15,7 @@
 #include <limits>
 #include <random>
 #include <set>
+#include <span>
 #include <utility>
 
 namespace coop::server {
@@ -798,7 +802,7 @@ void Session::on_player_message(ConnectionId id, Connection& c, std::uint8_t cha
   // fix-scene-relay-order-0143: a Link's sounds, effects and emotes have a budget of their own (cosmetic_per_second)
   // and never wait: a flood of them never holds back a flag, a kill or a hand-over answer behind it.
   const bool cosmetic = std::holds_alternative<LinkSound>(message) || std::holds_alternative<LinkEffect>(message) ||
-                        std::holds_alternative<Emote>(message);
+                        std::holds_alternative<EnemySound>(message) || std::holds_alternative<Emote>(message);
   // A scene relay is judged by its sender's scenes as it came, not as it leaves the queue (it may wait past a scene
   // change).
   const bool scene_ok = arrival_scene_ok(c, message);
@@ -2712,7 +2716,7 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
     // lacks stays), so the last state holds all of them; the sample is relayed as it came.
     ObjectState next = sample->state;
     stats_.keyed_dropped += KeepKeyed(o.last_state ? &*o.last_state : nullptr, next);
-    // design-child-ids-0142 P1: a made child's maker slot (component 34) comes once, on its spawn: kept for the
+    // design-child-ids-0142 P1: a made child's maker slot (component 35) comes once, on its spawn: kept for the
     // replay to a later player.
     if (!next.slot && o.last_state) next.slot = o.last_state->slot;
     o.last_state = std::move(next);
@@ -5766,7 +5770,8 @@ void Session::send(ConnectionId to, std::uint8_t channel, const Message& m) {
 // Navi): never to a player in another place (same_place: either era of it). A scene not known yet: everyone, as before.
 bool Session::place_only(const Message& m) {
   return std::holds_alternative<LinkSound>(m) || std::holds_alternative<LinkEffect>(m) ||
-         std::holds_alternative<NaviSample>(m) || std::holds_alternative<NaviState>(m);
+         std::holds_alternative<EnemySound>(m) || std::holds_alternative<NaviSample>(m) ||
+         std::holds_alternative<NaviState>(m);
 }
 
 void Session::send_to_place(ConnectionId from, const Connection& sender, std::uint8_t channel, const Message& m) {

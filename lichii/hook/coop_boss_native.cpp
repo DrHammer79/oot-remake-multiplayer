@@ -599,7 +599,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.queued_seq = 0;
                 e.drift = 0;
                 e.drift_fixes = 0;
-                e.mine_asked = false;  // B3 (3.2): mine is the old owner's state: our first ask is a change
+                e.mine_slot_asks.clear();  // B3 (3.2): mine is the old owner's state: our first ask is a change
                 e.heal_tries = 0;      // B3 (3.3)
             }
         } else {
@@ -1005,17 +1005,17 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
             // B3 (design-b3-skulltula 3.2): its AI asks the move it is in again every frame (changed 0): not a
             // change, nothing recorded or sent (the copies run that move already; the state now carries it). Only
             // after our own game asked once as the owner: before that mine.action is the old owner's.
-            const bool repeat =
-                e->mine_asked && e->mine.action &&
-                IsRepeat(*e->mine.action,
-                         e->mine_action_variant ? std::optional<std::string>(e->mine_action_variant->name) : std::nullopt,
-                         *a, variant);
-            e->mine_asked = true;
+            // fix-boss-change-window-0144: against our last ask in the same slot (Entry::mine_slot_asks), so a boss
+            // asking its main and sub moves every frame records each once, not every frame.
+            const auto last = e->mine_slot_asks.find(a->slot);
+            const bool repeat = last != e->mine_slot_asks.end() &&
+                                IsRepeat(last->second.action, last->second.variant, *a, variant);
             if (repeat) {
                 ++counts_.owner_repeats;
                 ++e->hold_asks;  // (its AI is acting: the stall check, Hold)
                 return false;
             }
+            e->mine_slot_asks[a->slot] = Entry::SlotAsk{*a, variant};
             e->mine.action = *a;
             Record(*e, std::move(*a));
             std::erase_if(e->mine_variants, [&](const BossVariant& v) {

@@ -38,7 +38,13 @@ using Armed = CoopRogueEffectsLink::Loadout::Armed;
 // The chat's thread.
 Armed Arm(std::string_view id, int level);
 void Disarm();
+void Disarm(std::string_view id);  // P2: one row (a combo replaces its partners)
 void Wave();
+// Any thread (P2 combos): our ward is up now; the hits a ward took so far (the Runner's on_ward / on_ward_hit rows).
+bool WardUp();
+std::uint64_t WardedHits();
+// P1b: a one-shot look on our Link's effect user (a make row's Row::look at its fire); started with the next Step.
+void Look(std::string_view key);
 std::string Show();   // the rows owned (empty: none)
 // Any thread.
 bool Busy();

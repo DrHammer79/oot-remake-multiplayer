@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
+#include "coop/protocol/difficulty.hpp"
 #include "samples.hpp"
 
 using namespace coop::protocol;
@@ -1118,6 +1119,22 @@ TEST_CASE("player equip: unknown components are skipped, bad ones refused") {
   CHECK(must_encode(lit) == Bytes{17, 0, 11, 0, 0, 9, 0, 1, 0, 1, 17, 0, 1, 0, 1});
   REQUIRE(decode(must_encode(lit), back) == Error::none);
   CHECK(std::get<PlayerEquip>(back) == lit);
+  // Item (18, design-carry-slot P3a): an s32, -1 none.
+  CHECK(decode(Bytes{17, 0, 9, 0, 0, 18, 0, 4, 0, 0xFF, 0xFF, 0xFF, 0xFF}, back) == Error::none);
+  CHECK(std::get<PlayerEquip>(back).equipment.item == -1);
+  CHECK_FALSE(std::get<PlayerEquip>(back).equipment.lit);
+  CHECK(decode_bytes(Bytes{17, 0, 8, 0, 0, 18, 0, 3, 0, 1, 2, 3}) == Error::bad_length);
+  CHECK(decode_bytes(Bytes{17, 0, 17, 0, 0, 18, 0, 4, 0, 1, 0, 0, 0, 18, 0, 4, 0, 1, 0, 0, 0}) ==
+        Error::duplicate_component);
+  PlayerEquip item;
+  item.equipment.held = "Weapon_Range_Bow";
+  item.equipment.item = 0x2e;
+  REQUIRE(decode(must_encode(item), back) == Error::none);
+  CHECK(std::get<PlayerEquip>(back) == item);
+  // A reader that does not know a component skips it by its length (as an older build skips 18).
+  CHECK(decode(Bytes{17, 0, 14, 0, 0, 30, 0, 4, 0, 1, 2, 3, 4, 17, 0, 1, 0, 0x01}, back) == Error::none);
+  CHECK(std::get<PlayerEquip>(back).equipment.lit == 1);
+  CHECK_FALSE(std::get<PlayerEquip>(back).equipment.item);
   // The same component twice.
   CHECK(decode_bytes(Bytes{17, 0, 11, 0, 0, 9, 0, 1, 0, 1, 9, 0, 1, 0, 1}) ==
         Error::duplicate_component);
@@ -1174,6 +1191,11 @@ TEST_CASE("merge_equipment keeps what a message leaves out") {
   CHECK(merge_equipment(before, now).lit == 1);
   now.lit = 0;
   CHECK(merge_equipment(before, now).lit == 0);
+  // Item too (design-carry-slot P3a).
+  before.item = 5;
+  CHECK(merge_equipment(before, now).item == 5);
+  now.item = -1;
+  CHECK(merge_equipment(before, now).item == -1);
 }
 
 TEST_CASE("slot_color gives each player number its own colour") {
@@ -1587,6 +1609,73 @@ TEST_CASE("row 344: object samples carry the owner's model stun look, component 
   Bytes out;
   s.state.look->stun = std::numeric_limits<float>::infinity();
   CHECK(encode(s, out) == Error::bad_value);
+}
+
+TEST_CASE("design-enemy-status-looks P1/P2: object component 34 and player component 13 carry a body's bad condition") {
+  CHECK(static_cast<int>(ObjectComponent::status) == 34);
+  CHECK(static_cast<int>(SampleComponent::status) == 13);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  s.state.status = StatusLook{status_kind::frozen, 1500};
+  const Bytes b = must_encode(s);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  ObjectSample plain{0, test::kPlacedId, 3, {}};
+  plain.state.time = {100, 1};
+  const Bytes none = must_encode(plain);
+  CHECK(b.size() == none.size() + 4 + 4);  // id, length; kind, flags, left_ms
+  // A kind this build does not know is no status (not a refusal); flags are ignored.
+  Bytes later = none;
+  put_u16(later, 34);
+  put_u16(later, 4);
+  later.push_back(9);
+  later.push_back(0x55);
+  put_u16(later, 100);
+  fix_length(later);
+  REQUIRE(decode(later, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.status.has_value());
+  // Wrong length refused; a second 34 refused.
+  Bytes shortish = none;
+  put_u16(shortish, 34);
+  put_u16(shortish, 3);
+  shortish.push_back(1);
+  shortish.push_back(0);
+  shortish.push_back(0);
+  fix_length(shortish);
+  CHECK(decode(shortish, back) == Error::bad_length);
+  Bytes twice = b;
+  put_u16(twice, 34);
+  put_u16(twice, 4);
+  twice.push_back(1);
+  twice.push_back(0);
+  put_u16(twice, 10);
+  fix_length(twice);
+  CHECK(decode(twice, back) == Error::duplicate_component);
+  // A sender never puts none, an unknown kind or a time over 60 s (but 0xFFFF, no timer, goes).
+  Bytes out;
+  s.state.status = StatusLook{status_kind::none, 0};
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.status = StatusLook{6, 0};
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.status = StatusLook{status_kind::burning, 60'001};
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.status = StatusLook{status_kind::burning, kStatusNoTimer};
+  CHECK(encode(s, out) == Error::none);
+  // The player's: round trip, and a second 13 refused.
+  PlayerSample p = test::full_sample();
+  p.status = StatusLook{status_kind::shocked, 900};
+  const Bytes pb = must_encode(p);
+  REQUIRE(decode(pb, back) == Error::none);
+  CHECK(std::get<PlayerSample>(back).status == p.status);
+  Bytes ptwice = pb;
+  put_u16(ptwice, 13);
+  put_u16(ptwice, 4);
+  ptwice.push_back(1);
+  ptwice.push_back(0);
+  put_u16(ptwice, 10);
+  fix_length(ptwice);
+  CHECK(decode(ptwice, back) == Error::duplicate_component);
 }
 
 TEST_CASE("row 349: the look component carries the owner's hit flash and damage look, each group when not 0") {
@@ -2064,10 +2153,27 @@ TEST_CASE("a Link sound has its number, channel and layout, and only the game's 
   CHECK(sender_of(n) == 16);
   const std::string longest(kMaxLinkSoundChars, 'a');
   const Bytes b = must_encode(LinkSound{0, longest});
-  REQUIRE(b.size() == kHeaderSize + 1 + 2 + kMaxLinkSoundChars);
+  REQUIRE(b.size() == kHeaderSize + 1 + 2 + kMaxLinkSoundChars + 1);  // player, the name, piece (protocol 27)
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<LinkSound>(back).name == longest);
+  CHECK(std::get<LinkSound>(back).piece == 0);
+  // build-sync-net-lanes-0144 P3: her Navi's voice rides piece kLinkEffectNavi; any other piece is refused.
+  const Bytes navi = must_encode(LinkSound{0, "Voice_LockOnEnemy_Hey", kLinkEffectNavi});
+  REQUIRE(decode(navi, back) == Error::none);
+  CHECK(std::get<LinkSound>(back) == LinkSound{0, "Voice_LockOnEnemy_Hey", kLinkEffectNavi});
+  {
+    Bytes o;
+    CHECK(encode(LinkSound{0, "Ocarina_D", 1}, o) == Error::bad_value);
+    CHECK(encode(LinkSound{0, "Ocarina_D", kLinkEffectNavi + 1}, o) == Error::bad_value);
+    Bytes held = navi;
+    held.back() = 1;  // a held piece has no sound user of its own
+    Message m1;
+    CHECK(decode(held, m1) == Error::bad_value);
+    Bytes cut = navi;
+    cut.pop_back();  // a build before protocol 27: no piece byte
+    CHECK(decode(cut, m1) != Error::none);
+  }
   Bytes out;
   CHECK(encode(LinkSound{0, ""}, out) == Error::bad_value);
   CHECK(encode(LinkSound{0, longest + "a"}, out) == Error::bad_value);
@@ -4883,8 +4989,8 @@ TEST_CASE("horse hits: type 575, round-trip and refuse bad values") {
   CHECK(std::get<HorseHit>(relayed).player_number == 1);
 }
 
-TEST_CASE("a made child's spawn names its maker slot, component 34 (design-child-ids-0142 P1)") {
-  CHECK(static_cast<int>(ObjectComponent::slot) == 34);
+TEST_CASE("a made child's spawn names its maker slot, component 35 (design-child-ids-0142 P1)") {
+  CHECK(static_cast<int>(ObjectComponent::slot) == 35);
   ObjectSpawn s;
   s.player_number = 0;
   s.id = ObjectId{ObjectKind::made, 2, 7};

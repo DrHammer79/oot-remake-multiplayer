@@ -26,7 +26,9 @@
 #include "coop/protocol/difficulty.hpp"
 #include "coop/protocol/join_password.hpp"
 #include "coop_host_menu.h"
+#include "coop/protocol/messages.hpp"
 #include "coop_off_frame.h"
+#include "coop_steam_link.h"
 #include "coop_title_menu.h"
 #include "host_service.hpp"
 #include "nat_codes.hpp"
@@ -921,4 +923,190 @@ TEST_CASE("host menu: the server's problem as the menu's number: a port the rout
     CHECK(ProblemOf(HostProblem::kRelay) == HOS_COOP_PROBLEM_RELAY_FAILED);
     CHECK(ProblemOf(HostProblem::kNoInvite) == HOS_COOP_PROBLEM_NO_INVITE_CODE);
     CHECK(ProblemOf(HostProblem::kSymmetric) == HOS_COOP_PROBLEM_SYMMETRIC_NAT);
+}
+
+namespace {
+
+// A fake squadala-steam-link (design-steam-relay-0144): answers the module's control lines over 127.0.0.1 as the
+// program does (steam_link/README.md), so Host and Join are tested without Steam.
+struct FakeSteamLink {
+    std::mutex mutex;
+    std::vector<std::string> heard;
+    std::string answer_host = "READY S-01G00000ABCDE";
+    std::string answer_join = "OPEN 27999";
+    std::atomic<bool> stop{false};
+    std::thread thread;
+    ~FakeSteamLink() {
+        stop = true;
+        if (thread.joinable()) thread.join();
+    }
+    CoopHostMenu::Hooks add(CoopHostMenu::Hooks h) {
+        h.steam_helper = [] { return std::string("squadala-steam-link"); };
+        h.steam_spawn = [this](const std::vector<std::string>& args, std::string& why) {
+            if (args.size() != 3 || args[1] != "--control" || thread.joinable()) {
+                why = "bad start";
+                return false;
+            }
+            const auto port = static_cast<std::uint16_t>(std::stoi(args[2]));
+            thread = std::thread([this, port] { run(port); });
+            return true;
+        };
+        return h;
+    }
+    void run(std::uint16_t control) {
+        const ENetSocket s = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
+        ENetAddress local = nat::to_enet(nat::Addr{0x7F000001u, 0});
+        enet_socket_bind(s, &local);
+        enet_socket_set_option(s, ENET_SOCKOPT_NONBLOCK, 1);
+        const ENetAddress to = nat::to_enet(nat::Addr{0x7F000001u, control});
+        const auto say = [&](const std::string& line) {
+            std::string text = "SQSL 1 " + line;
+            ENetBuffer b;
+            b.data = text.data();
+            b.dataLength = text.size();
+            enet_socket_send(s, &to, &b, 1);
+        };
+        say("STEAM on");
+        while (!stop) {
+            char data[512];
+            ENetAddress from{};
+            ENetBuffer b;
+            b.data = data;
+            b.dataLength = sizeof data;
+            const int n = enet_socket_receive(s, &from, &b, 1);
+            if (n <= 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                continue;
+            }
+            std::string line(data, static_cast<std::size_t>(n));
+            if (line.rfind("SQSL 1 ", 0) != 0) continue;
+            line.erase(0, 7);
+            {
+                std::lock_guard lock(mutex);
+                heard.push_back(line);
+            }
+            if (line.rfind("HOST ", 0) == 0) {
+                say(answer_host);
+            } else if (line.rfind("JOIN ", 0) == 0) {
+                say(answer_join);
+            } else if (line == "QUIT") {
+                break;
+            }
+        }
+        enet_socket_destroy(s);
+    }
+    std::string line(const std::string& head) {
+        std::lock_guard lock(mutex);
+        for (const std::string& l : heard) {
+            if (l.rfind(head, 0) == 0) return l;
+        }
+        return {};
+    }
+};
+
+}  // namespace
+
+TEST_CASE("host menu: a Steam code is S- and 13 letters or digits, typed loosely, and never a name to look up") {
+    CHECK(CoopSteamLink::IsSteamCode("S-01G00000ABCDE"));
+    CHECK(CoopSteamLink::IsSteamCode(" s-01g00-000abcde "));
+    CHECK(CoopSteamLink::IsSteamCode("S-0IG0O000ABCDE"));   // (I/L read as 1, O as 0)
+    CHECK_FALSE(CoopSteamLink::IsSteamCode("S-01G00000ABCD"));   // 12
+    CHECK_FALSE(CoopSteamLink::IsSteamCode("S-Z1G00000ABCDE"));  // more than 64 bits
+    CHECK_FALSE(CoopSteamLink::IsSteamCode("S-01G00000ABCDU"));  // U is no symbol
+    CHECK_FALSE(CoopSteamLink::IsSteamCode("01G00000ABCDE"));
+    CHECK_FALSE(CoopTitleMenu::NeedsNameLookup("S-01G00000ABCDE"));
+    CHECK(CoopTitleMenu::NeedsNameLookup("s-host.example"));
+    // The host's line: the Steam code first when there is one, the join password after it when copied.
+    CHECK(CoopTitleMenu::HostShareText("room@r", "CODE@r", "INV", "pw", true, "S-01G00000ABCDE") == "S-01G00000ABCDE pw");
+    CHECK(CoopTitleMenu::HostShareText("room@r", "CODE@r", "INV", "pw", false, "S-01G00000ABCDE") == "S-01G00000ABCDE");
+    CHECK(CoopTitleMenu::HostShareText("room@r", "", "", "pw", false) == "room@r");
+    CHECK(std::string(CoopTitleMenu::HostShareWords("room@r", "", "S-01G00000ABCDE")) == "Steam code");
+    const auto read = CoopTitleMenu::ReadJoin("S-01G00000ABCDE pw-steam", {});
+    REQUIRE(std::holds_alternative<CoopTitleMenu::JoinAddress>(read));
+    CHECK(std::get<CoopTitleMenu::JoinAddress>(read).server == "S-01G00000ABCDE");
+    CHECK(std::get<CoopTitleMenu::JoinAddress>(read).password == "pw-steam");
+}
+
+TEST_CASE("host menu: Host asks the Steam link for a lobby on its server's port and shows the Steam code, and Leave quits it") {
+    EnetLife enet;
+    Game game;
+    FakeSteamLink fake;
+    CoopHostMenu::Menu menu(fake.add(game.hooks()));
+    HosCoopHostOptions o = host_options();
+    REQUIRE(menu.HostStart(&o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).steam_state == HOS_COOP_STEAM_READY; }, 5000));
+    const HosCoopStatus st = status_of(menu);
+    CHECK(st.state == HOS_COOP_HOSTING);
+    CHECK(std::string(st.steam_code) == "S-01G00000ABCDE");
+    CHECK(fake.line("HOST ") == "HOST " + std::to_string(st.port) + " friends " +
+                                    std::to_string(coop::protocol::kProtocolVersion) + " Saria");
+    CHECK(fake.line("HOST ").find(st.password) == std::string::npos);   // (the password never goes to Steam)
+    menu.Leave();
+    CHECK(wait_for([&] { return !fake.line("QUIT").empty(); }, 3000));
+}
+
+TEST_CASE("host menu: Steam not running: the host still hosts, the Steam code stays empty") {
+    EnetLife enet;
+    Game game;
+    FakeSteamLink fake;
+    fake.answer_host = "FAIL Steam did not start (is Steam running and signed in?)";
+    CoopHostMenu::Menu menu(fake.add(game.hooks()));
+    HosCoopHostOptions o = host_options();
+    REQUIRE(menu.HostStart(&o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).steam_state == HOS_COOP_STEAM_FAILED; }, 5000));
+    CHECK(status_of(menu).state == HOS_COOP_HOSTING);
+    CHECK(std::string(status_of(menu).steam_code).empty());
+    menu.Leave();
+}
+
+TEST_CASE("host menu: Join with a Steam code: the link enters the lobby and the game connects to its 127.0.0.1 port") {
+    EnetLife enet;
+    Game game;
+    {
+        CoopHostMenu::Menu none(game.hooks());   // (no Steam link program next to the module)
+        HosCoopJoinOptions o{};
+        o.size = sizeof o;
+        o.target = "S-01G00000ABCDE";
+        o.password = "pw-steam";
+        CHECK(none.Join(&o) == 0);
+        CHECK(status_of(none).problem == HOS_COOP_PROBLEM_STEAM);
+    }
+    FakeSteamLink fake;
+    CoopHostMenu::Menu menu(fake.add(game.hooks()));
+    HosCoopJoinOptions o{};
+    o.size = sizeof o;
+    o.target = "S-01G00000ABCDE";
+    CHECK(menu.Join(&o) == 0);
+    CHECK(status_of(menu).problem == HOS_COOP_PROBLEM_NO_PASSWORD);
+    o.password = "pw-steam";
+    o.name = "Link";
+    REQUIRE(menu.Join(&o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_CONNECTED; }, 5000));
+    const Target t = *game.target();
+    CHECK(t.server == "127.0.0.1");
+    CHECK(t.port == 27999);
+    CHECK(t.name == "Link");
+    CHECK(t.password == "pw-steam");
+    CHECK(fake.line("JOIN ") == "JOIN S-01G00000ABCDE " + std::to_string(coop::protocol::kProtocolVersion));
+    menu.Leave();
+    CHECK(game.disconnects == 1);
+    CHECK(wait_for([&] { return !fake.line("QUIT").empty(); }, 3000));
+}
+
+TEST_CASE("host menu: a Steam join the link refuses says why") {
+    EnetLife enet;
+    Game game;
+    FakeSteamLink fake;
+    fake.answer_join = "FAIL that Steam code is not a Squadala co-op game";
+    CoopHostMenu::Menu menu(fake.add(game.hooks()));
+    HosCoopJoinOptions o{};
+    o.size = sizeof o;
+    o.target = "S-01G00000ABCDE";
+    o.password = "pw-steam";
+    REQUIRE(menu.Join(&o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_FAILED; }, 5000));
+    CHECK(status_of(menu).problem == HOS_COOP_PROBLEM_STEAM);
+    CHECK(std::string(status_of(menu).message).find("not a Squadala co-op game") != std::string::npos);
+    CHECK_FALSE(game.target().has_value());
+    menu.Leave();
 }

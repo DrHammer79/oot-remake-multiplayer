@@ -46,7 +46,7 @@
 #include <string_view>
 #include <vector>
 
-#include "coop/protocol/messages.hpp"
+#include "coop/protocol/messages/player.hpp"
 #include "coop_pose.h"
 #include "coop_puppet.h"
 #include "coop_spawn.h"
@@ -68,6 +68,27 @@ using Quat = CoopPuppet::Quat;
 inline constexpr std::string_view kHorse = "Animal_Epona_Adult";
 inline constexpr std::string_view kHorseStandIn = "CoopRide_Epona";
 bool IsHorse(std::string_view actor_name);
+
+// design-epona-native-seat-0144 (coord reports/design-epona-native-seat-0144.md), behind LICHII_COOP_HORSE_SEAT
+// (default off until dauro's OK: then the stand-in above). On: the copy of another player's horse is the game's own
+// Animal_Epona_Adult (CoopSpawn::Copy::real), its brain held from its first frame (coop_hold.h: no horse AI node runs
+// on it), placed from the rider's PLAYER_RIDE; it is never ours: our scans leave it out (Glue's walk, so the Rider and
+// OurEponaOut / CoopHorseCall's rescue never take it for our Epona), and a horse manager link to it (read guard,
+// coop_horse_call.h) deletes it. Read once (env), any thread.
+bool HorseSeatOn();
+struct HorseSeen;
+// The horse copies among the spawn director's live copies (Director::Live: key to actor): ride keys with an actor.
+std::vector<std::uint64_t> CopyHorses(const std::map<std::uint64_t, std::uint64_t>& live);
+// Our walk's horses with the copies left out (a copy within Rider::kNear is never our horse).
+void DropCopies(std::vector<HorseSeen>& horses, const std::vector<std::uint64_t>& copies);
+// Any thread: the horse copies' actors as the last Frame saw them (empty: none, or the switch off), and whether
+// `actor` is one. Set by Frame (SetCopyHorseActors: tests too).
+void SetCopyHorseActors(std::vector<std::uint64_t> actors);
+std::vector<std::uint64_t> CopyHorseActors();
+bool IsCopyHorse(std::uint64_t actor);
+// Any thread: a copy the horse manager links (read guard (c)): the next Frame deletes it (Rides::Refuse).
+void RefuseCopyHorse(std::uint64_t actor);
+std::vector<std::uint64_t> TakeRefusedCopyHorses();
 
 // The turn and place of `what` in the frame of `frame` (rows, as the actor
 // holds its matrix), and back. Exact inverses for a proper rotation `frame`.
@@ -167,6 +188,24 @@ public:
     void SetSeat(const Vec3& offset);
     Vec3 Seat();
 
+    // design-epona-native-seat-0144 P1 (HorseSeatOn): each copy is the game's own horse (Copy::real, setter: her
+    // physics takes the place written), not the pack's stand-in. Present thread.
+    void SetNative(bool on) { native_ = on; }
+    bool Native() const { return native_; }
+    // Read guard: player `number`'s copy was linked by the horse manager: deleted, and not made again for this
+    // mount (their next ride, a new key, may be). Present thread.
+    void Refuse(std::uint8_t number);
+    // The name the log gives a copy: the stand-in's, or the game's own horse.
+    std::string CopyName() const;
+    // design-epona-native-seat-0144 P3: bit n while player n's Link copy is seated on their horse copy
+    // (CoopPuppet::HorseSeated: mounting, riding or getting off). Plan keeps that copy where it was last drawn, same
+    // key, after their ride is over (off, stale, left, elsewhere, our cutscene) until the seat lets it go: never a
+    // delete under a pending or riding Rider. Present thread, before Plan.
+    void SetSeated(std::uint32_t seated) { seated_ = seated; }
+    // After Plan: the key of each player's copy that is ridden now (riding, or at the seat with no PLAYER_RIDE):
+    // the horse their Link copy is seated on (CoopPuppet::SetHorseRideHost). Not a free, got-off or kept one.
+    const std::map<std::uint8_t, std::uint64_t>& RiddenKeys() const { return ridden_keys_; }
+
     // build-sync-epona-0144 P1: a free horse copy (nobody on her) is not put at each heard place in 30-a-second steps.
     // It glides: taken forward by her heard speed (at most kAheadMaxUs), closing the rest with a short ease (kGlideTauUs),
     // and starting from where the copy was last drawn, so a rider getting off leaves her where she stood under them
@@ -191,6 +230,8 @@ private:
         Vec3 position{};
         Mat3 rotation{1, 0, 0, 0, 1, 0, 0, 0, 1};
         std::uint64_t at_us = 0;
+        std::uint64_t key = 0;     // P3: the copy's key (a kept copy keeps it)
+        std::string actor;         // P3: the copy's actor
     };
     std::map<std::uint8_t, Drawn> drawn_;
     std::map<std::uint8_t, std::uint64_t> afoot_since_;  // riding heard, their command on foot since (present thread)
@@ -203,6 +244,11 @@ private:
     std::vector<std::string> changes_;    // present thread
     std::vector<std::string> heard_;      // guarded
     Vec3 seat_ = kSeat;                   // guarded
+    bool native_ = false;                 // P1: copies are the game's own horse
+    std::uint32_t seated_ = 0;            // P3: SetSeated (present thread)
+    std::map<std::uint8_t, std::uint64_t> ridden_keys_;  // P3: RiddenKeys (present thread)
+    static constexpr std::uint8_t kShownKept = 0x20;     // P3: kept for a seat that has not let go yet
+    std::map<std::uint8_t, std::uint32_t> refused_;  // present thread: number -> mount not made again
 };
 
 // anim-sync-all P1 (coord reports/design-anim-sync-all.md): the horse copies the spawn director has live

@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// design-battle-stance-per-player-0142 P0: a log-only probe of the game's "in battle" state, the one our Link's ready
-// (battle) stance reads. It writes nothing, skips nothing and answers nothing. It runs only while the objects walk
-// publishes (a session): in Solo nothing is read and nothing is said.
+// design-battle-stance-per-player-0142 P1: our Link takes the ready (battle) stance only for a fight that is his.
+// The game's "in battle" state is one game-wide word; an enemy copy we do not own runs its own AI here and can hold it
+// for another player's fight. While a session's walk publishes, the frame hook looks at the state and the actors that
+// hold it every kLookMs: when every one of them is another player's copy, not targeting us (the chase / wake rule's
+// flag) and no boss, Words() names our Link's actor, and Hookshot's guard of the stance test's one read
+// (patch 0097, nx2/coop_stance.py, hos_coop_stance.h) gives "not in battle" to that read for our Link alone. Every
+// other read of the state, every other actor and every other case get the game's own word: nothing is written to the
+// game. In Solo (no walk) the word stays 0. LICHII_COOP_STANCE=0: the word stays 0 (the game's answer always).
 //
 // Read from main (build e0f3ccfa), 2026-12-12:
 // - The state is game-wide: a u32 at [[main+0x4e371e8] + 0x3c90], the +8 of a battle object at +0x3c88 of that
@@ -29,7 +34,7 @@
 #include <string>
 #include <vector>
 
-namespace CoopStanceProbe {
+namespace CoopStance {
 
 namespace addr {
 inline constexpr std::uint64_t kBattleHolder = 0x4e371e8;  // main+: a pointer to the holder of the battle object
@@ -86,10 +91,14 @@ bool OthersOnly(const std::vector<Listed>& listed);
 // "ready=1 nearest fighting <name> owner N targeting_us=0/1 ..." for one look.
 std::string LookText(const Look& look);
 
+// The answer the stance test's read gets (P1): the game's word, or 0 ("not in battle") when the state is set only by
+// others' copies and the answer is on. Pure, for the table test; Frame gives the same decision to Hookshot as Words().
+std::uint32_t StanceAnswer(std::uint32_t game_word, bool others_only, bool on);
+
 // Reads the state and the list. link: our Link's actor (0: none known; distances then stay -1).
 Look ReadLook(const Reader& read, std::uint64_t main_base, std::uint64_t link, const std::vector<Fight>& fights);
 
-class Probe {
+class Stance {
 public:
     static constexpr std::uint64_t kLookMs = 100;
     static constexpr std::uint64_t kLineMs = 30'000;
@@ -104,10 +113,20 @@ public:
 
     std::vector<std::string> TakeLines();
 
+    // On (the default) or off (LICHII_COOP_STANCE=0): off keeps the word 0; the looks and lines go on.
+    void SetOn(bool on);
+    bool On() const;
+
+    // The one word for Hookshot (hos_coop_stance_words, HOS_COOP_STANCE_WORDS): our Link's actor while the battle
+    // state is held only by others' copies, else 0. Written with relaxed atomic stores; valid for the module's life.
+    const std::uint64_t* Words() const { return &word_; }
+    std::uint64_t Word() const;
+
     struct Counts {
         std::uint64_t looks = 0;
         std::uint64_t ready = 0;
         std::uint64_t others_only = 0;
+        std::uint64_t answered = 0;  // looks after which the word named our Link
         bool operator==(const Counts&) const = default;
     };
     Counts GetCounts() const;  // since the last line
@@ -124,8 +143,11 @@ private:
     std::string last_ready_;             // the last look with the state set
     std::string last_others_;            // the last look held only by others' copies
     std::vector<std::string> lines_;
+    bool on_ = true;
+    alignas(8) std::uint64_t word_ = 0;  // read by Hookshot's guard (std::atomic_ref stores)
+    void SetWord(std::uint64_t actor);
 };
 
-Probe& TheProbe();
+Stance& TheStance();
 
-}  // namespace CoopStanceProbe
+}  // namespace CoopStance

@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Trial of Courage (code prefix rogue), P2 build-rogue-elites-0144: elites and champion waves (coord
+// reports/design-rogue-hordes.md phase 2, appendix B "P2 elites" / "P2 champion wave"). Pure: no game, no emulator,
+// no clock of its own (every call is given its time), tested in tests/lichii/rogue_elite_test.cpp.
+// - Elite: from wave kEliteFirstWave on, make-list entry i of wave w is an elite when
+//   EliteRoll(seed, w, i) % 100 < min(5 + w, 25) and the budget left covers cost x 3 (an elite spends cost x 3 of it).
+//   An elite's life percent is its wave's x 3, its damage percent its wave's x 1.5, each capped as the wave's
+//   (protocol kMaxHpPct 500 / kMaxDamagePct 400); its kill gives cost x 5 (CoopRogueWaves::XpOf).
+// - Champion wave: w % 5 == 0: the wave's first entry is one champion (a Tier::champion kind whose first wave is
+//   reached; its cost from the budget), the rest as usual. The wave clock holds until it is dead, at most
+//   kChampionHoldMostMs after the wave began (ChampionClock); a champion wave is never shorter than a wave.
+// - The tell (design N4): a lasting effect key of the enemy's own (pack-time ELink scan). Not scanned yet (no romfs
+//   here): TellKey says none for every kind, and the bind line says "tell none".
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+namespace CoopRogueElite {
+
+inline constexpr unsigned kEliteFirstWave = 6;
+inline constexpr unsigned kEliteBaseChancePct = 5;   // min(5 + w, 25)
+inline constexpr unsigned kEliteMostChancePct = 25;
+inline constexpr unsigned kEliteCostTimes = 3;       // the budget an elite takes: cost x 3
+inline constexpr unsigned kEliteLifeTimes = 3;       // life x 3
+inline constexpr unsigned kEliteDamageTenths = 15;   // damage x 1.5
+inline constexpr unsigned kChampionEvery = 5;        // w % 5 == 0
+inline constexpr std::uint32_t kChampionHoldMostMs = 90'000;
+
+// The chance in percent that an entry of wave w is an elite (0 before kEliteFirstWave).
+unsigned EliteChancePct(unsigned wave);
+// The roll of entry i of wave w (its own splitmix64 draw, apart from Plan's kind stream).
+std::uint64_t EliteRoll(std::uint64_t seed, unsigned wave, std::uint32_t index);
+// Whether entry i (cost 'cost', 'left' of the budget before it) is an elite.
+bool IsElite(std::uint64_t seed, unsigned wave, std::uint32_t index, unsigned cost, unsigned left);
+// The budget an entry takes.
+inline unsigned Spend(unsigned cost, bool elite) { return elite ? cost * kEliteCostTimes : cost; }
+
+// Whether wave w opens with a champion.
+bool ChampionWave(unsigned wave);
+
+// An enemy's percents in the Life step: its wave's (CoopRogueWaves::LifePct / DamagePct), an elite's multiplied.
+struct Percents {
+    std::uint16_t life = 100;
+    std::uint16_t damage = 100;
+    bool operator==(const Percents&) const = default;
+};
+Percents PercentsOf(unsigned wave, bool elite);
+
+// N4: the effect key an elite of 'actor' plays as its tell (none until the pack-time scan fills the table).
+std::optional<std::string_view> TellKey(std::string_view actor);
+
+// The run's wave clock with the champion hold (the run's owner only; a mirror takes the wave from the run state).
+// Tick(elapsed) gives the wave: a wave lasts wave_ms; a champion wave until its champion is dead (but at least
+// wave_ms) or kChampionHoldMostMs, whichever comes first.
+class ChampionClock {
+public:
+    // A run's clock from its start (wave 1 at elapsed 0).
+    void Reset();
+    // A new owner (host change) or a clock out of step: 'wave' began at 'elapsed_ms' (no champion seen dead).
+    void Resume(std::uint16_t wave, std::uint32_t elapsed_ms);
+    std::uint16_t Tick(std::uint32_t elapsed_ms);
+    // The champion of 'wave' died (or was given up) at 'elapsed_ms': a hold of that wave ends. Other waves: nothing.
+    void ChampionDone(std::uint16_t wave, std::uint32_t elapsed_ms);
+    std::uint16_t Wave() const { return wave_; }
+    std::uint32_t WaveStartMs() const { return start_ms_; }
+    // Whether the current wave is held past its length by a live champion at 'elapsed_ms'.
+    bool Holding(std::uint32_t elapsed_ms) const;
+
+private:
+    std::uint32_t EndMs() const;
+    std::uint16_t wave_ = 1;
+    std::uint32_t start_ms_ = 0;
+    std::optional<std::uint32_t> done_ms_;
+};
+
+}  // namespace CoopRogueElite

@@ -119,7 +119,7 @@ Opener OpenerNow() noexcept;
 namespace verb {
 inline constexpr std::int32_t kWalk = 1;
 inline constexpr std::int32_t kRun = 4;
-inline constexpr std::int32_t kTurn = 22;
+inline constexpr std::int32_t kTurn = 22;  // never asked by the Driver (design-form-move-p1b-0144): the owner8 heading turns the body
 inline constexpr std::int32_t kWait = 40;
 inline constexpr std::int32_t kAppear = 95;
 inline constexpr std::int32_t kDisappear = 96;

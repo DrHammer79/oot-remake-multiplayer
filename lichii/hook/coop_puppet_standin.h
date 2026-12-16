@@ -5,7 +5,8 @@
 // (Director::StandInFrame); every other per-copy feature skips it by IsStandIn.
 //
 // Header only, standard C++ (tests/lichii/puppet_standin_test.cpp). Phase 1 (on by default): the players' Director hands
-// Decide the pack facts (rule (a)) and the chain's last-name refusals and timeouts (rule (b)). The test switch
+// Decide the pack facts (rule (a)) and the chain's last-name refusals and timeouts (rule (b)). Phase 2: a reason (b)
+// decision is asked again at every scene change (Age::SceneChanged, kPlainRefusedAgain). The test switch
 // LICHII_COOP_STANDIN: 1 = a stand-in for everyone, pack or not; 0 = never (names only, as before); unset = the rules.
 #pragma once
 
@@ -112,6 +113,10 @@ struct In {
     int last_timeouts = 0;       // that last name's create timeouts in a row
     int standin_refused = 0;     // this age's stand-in refusals in a row
     int standin_timeouts = 0;    // this age's stand-in timeouts in a row
+    // Phase 2 (decided again): a reason (b) decision re-asked at a scene change (Age::again), and the last name's
+    // refusals since that re-ask (kPlainRefusedAgain of them put the stand-in back).
+    bool again = false;
+    int again_refused = 0;
 };
 
 struct Out {
@@ -130,7 +135,11 @@ inline Out Decide(const In& in) {
     } else if (in.plain_taken) {
         return {Body::puppet, PlainFor(in.adult) + " made: the pack works"};
     } else if (in.pack_missing) {
-        why = "no puppet pack (" + in.missing_why + ")";
+        why = "no puppet pack (" + in.missing_why + ")";  // (reason (a) is never asked again in this run: phase 2)
+    } else if (in.again) {
+        return {Body::puppet, PlainFor(in.adult) + " asked again after a scene change"};  // phase 2: reason (b) re-asked
+    } else if (in.last_name && in.refused_streak >= kPlainRefused && in.again_refused >= kPlainRefusedAgain) {
+        why = PlainFor(in.adult) + " refused " + std::to_string(kPlainRefusedAgain) + "x again after a scene change";
     } else if (in.last_name && in.refused_streak >= kPlainRefused) {
         why = PlainFor(in.adult) + " refused " + std::to_string(kPlainRefused) + "x, never made";
     } else if (in.last_name && in.last_timeouts >= kPlainTimeouts) {
@@ -156,14 +165,45 @@ struct Age {
     // that last name's create timeouts in a row. Kept once they open rung 3 (Opened): the decision stands this run.
     int last_streak = 0;
     int last_timeouts = 0;
+    // Phase 2 (section 4.4 "Decided again"): a reason (b) decision re-asks the plain puppet at the first create after
+    // every scene change ('again'); kPlainRefusedAgain refusals of the last name since then put the stand-in back, a
+    // timeout of it at once (a guess of the builder: the create already waited kCreateTimeoutMs). Reason (a) (no pack
+    // at start) never re-asks: Decide answers it before 'again' (the table is fixed for the run).
+    bool again = false;
+    int again_refused = 0;
     bool Ended() const { return refused >= kStandInRefused || timeouts >= kStandInTimeouts; }
     bool Opened() const { return last_streak >= kPlainRefused || last_timeouts >= kPlainTimeouts; }
     // A refusal of the last name with the player's streak (not zeroed by today's fallbacks) after it.
     void LastRefused(int streak) {
-        if (!Opened()) last_streak = streak;
+        if (!Opened()) {
+            last_streak = streak;
+        } else if (again && ++again_refused >= kPlainRefusedAgain) {
+            again = false;
+        }
     }
     void LastTimedOut() {
-        if (!Opened()) ++last_timeouts;
+        if (!Opened()) {
+            ++last_timeouts;
+        } else {
+            again = false;
+        }
+    }
+    // A new scene: a standing reason (b) decision is asked again (true: it was). Nothing while rung 3 is closed.
+    bool SceneChanged() {
+        if (plain_taken || !Opened()) return false;
+        again = true;
+        again_refused = 0;
+        return true;
+    }
+    // A pack body of this age was taken: rung 3 closed for the run and the age's stand-in state cleared. True when a
+    // stand-in decision (reason (b)) stood until now: the "made: the pack works" line.
+    bool Taken() {
+        const bool cleared = !plain_taken && Opened();
+        plain_taken = true;
+        last_streak = last_timeouts = 0;
+        again = false;
+        again_refused = 0;
+        return cleared;
     }
 };
 
