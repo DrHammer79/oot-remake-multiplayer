@@ -969,6 +969,9 @@ void SayGuesses() {
              "'boss aim: ... hit Pn's real-Player copy', overturned by none in a fight whose lines name 'copy Pn'");
     LOG_INFO(Core, "coop: boss aim guess: a hit's Life-step sum is quarter hearts; confirmed when the hit player's "
              "'we take N quarters' matches the hearts lost, overturned by a mismatch");
+    LOG_INFO(Core, "coop: boss aim guess: Ganon's second half (a plain part) has its own Target slot 0 and is in the "
+             "walk's owned reads; confirmed by a 'boss aim: Enemy_DungeonBoss_Ganon_SecondHalfBattle slot 0 set' line, "
+             "overturned by none in his second half while two players fight him");
     LOG_INFO(Core, "coop: boss aim guess: the boss's area is {} m around it, hysteresis {} m; overturned by a "
              "'goes at' line naming a player outside the room", CoopBossAim::kAreaM, CoopBossAim::kHysteresisM);
 }

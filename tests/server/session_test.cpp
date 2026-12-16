@@ -12045,7 +12045,7 @@ TEST_CASE("bpt S2: the fused Twinrova (her own root) turns after 4 attack ends a
     CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
   }
   {
-    TableHarness h("Enemy_DungeonBoss_Volvagia", quiet_config());
+    TableHarness h("Enemy_DungeonBoss_Morpha", quiet_config());  // (Volvagia is steered since steer P3)
     h.run(2 * kSecond);
     attack_ends(h, 1, 0, 11);
     h.run(5 * kSecond);
