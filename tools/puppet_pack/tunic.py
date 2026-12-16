@@ -242,11 +242,25 @@ def rename_names(data, old, new, at_least=1):
             entries.append(at)
     if not entries:
         raise TunicError(f"'{old}' is named {n} times, {len(entries)} of them as string-table entries")
+    # (review-0144-al: an entry inside a BNTX the model carries is that texture's own name, a key of the BNTX's
+    # dictionary (_DIC, see _dict_bit): renamed, its lookup can miss. Such a model ships its own tunic texture: kept)
+    if any(_in_bntx(data, at) for at in entries):
+        raise TunicError(f"the model carries its own '{old}' texture")
     out = bytearray(data)
     b = new.encode()
     for at in entries:
         out[at:at + len(b)] = b
     return bytes(out)
+
+
+def _in_bntx(data, at):
+    """True when offset `at` lies inside a BNTX file embedded in `data` (its NX header: "BNTX", the file size at +0x1c)."""
+    start = data.rfind(b"BNTX\0\0\0\0", 0, at)
+    while start >= 0:
+        if start + 0x20 <= len(data) and at < start + struct.unpack_from("<I", data, start + 0x1c)[0]:
+            return True
+        start = data.rfind(b"BNTX\0\0\0\0", 0, start)
+    return False
 
 
 def _dict_bit(name):
