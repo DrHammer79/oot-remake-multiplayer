@@ -47,9 +47,10 @@ constexpr std::array<std::string_view, 6> kBossMinions{{
 
 // design-rogue-bosses B0: the candidates (coord reports/design-rogue-bosses.md section 2 "Kinds"). The module's boss
 // wave table (CoopRogueWaves::kBossKinds) makes only these (tests/lichii/spawn_guard_tables_test.cpp).
-constexpr std::array<std::string_view, 4> kTrialBosses{{
+// B3 (optional, the host's LICHII_COOP_TRIAL_ARENA_BOSS, off by default): the two arenas' own dungeon bosses.
+constexpr std::array<std::string_view, 6> kTrialBosses{{
     "Enemy_MiddleBoss_Lizalfos", "Enemy_MiddleBoss_FlareDancer", "Enemy_MiddleBoss_Poe_Meg",
-    "Enemy_MiddleBoss_BigOcto",
+    "Enemy_MiddleBoss_BigOcto", "Enemy_DungeonBoss_Barinade", "Enemy_DungeonBoss_Ganondorf",
 }};
 
 bool In(std::span<const std::string_view> list, std::string_view name) {
@@ -137,6 +138,30 @@ std::string_view Text(Verdict v) {
       return "too fast";
   }
   return "?";
+}
+
+bool MoveBudget::Take(std::uint64_t hash, std::uint64_t now_us) {
+  Mover* mover = nullptr;
+  Mover* idle = nullptr;
+  for (Mover& m : movers_) {
+    if (m.hash == hash) {
+      mover = &m;
+      break;
+    }
+    if (now_us - m.last_us >= kWorldMoverIdleUs) idle = &m;
+  }
+  if (mover == nullptr) {
+    if (idle != nullptr) {
+      *idle = Mover{hash, now_us, {}};
+      mover = idle;
+    } else if (movers_.size() < kWorldMovers) {
+      mover = &movers_.emplace_back(Mover{hash, now_us, {}});
+    } else {
+      return false;  // more objects moving at once than one Link can move
+    }
+  }
+  mover->last_us = now_us;
+  return mover->rate.Take(now_us, kWorldMoveBurst, kWorldMoveRefillUs);
 }
 
 Verdict Budget::Take(Kind kind, bool trial, std::size_t live, std::uint64_t now_us) {

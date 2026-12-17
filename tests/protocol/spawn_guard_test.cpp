@@ -51,6 +51,28 @@ TEST_CASE("spawn guard: a maker's budget (burst, refill, live, trial)") {
   CHECK(Text(Verdict::many) == "too many alive");
 }
 
+TEST_CASE("fix-regress-hookshot-0144: WORLD_MOVE is judged per moving object") {
+  MoveBudget b;
+  std::uint64_t now = 1'000'000;
+  // kWorldMovers objects moving at once, each at its game's 20 a second, for 5 s: all taken.
+  std::size_t refused = 0;
+  for (int tick = 0; tick < 100; ++tick, now += 50'000) {
+    for (std::uint64_t o = 1; o <= kWorldMovers; ++o) refused += b.Take(o, now) ? 0 : 1;
+  }
+  CHECK(refused == 0);
+  // One more object while they all move: refused; once one has been still for kWorldMoverIdleUs, taken.
+  CHECK_FALSE(b.Take(1000, now));
+  for (int tick = 0; tick < 41; ++tick, now += 50'000) {
+    for (std::uint64_t o = 2; o <= kWorldMovers; ++o) CHECK(b.Take(o, now));
+  }
+  CHECK(b.Take(1000, now));
+  // A flood of one object: kWorldMoveBurst at once, then one each kWorldMoveRefillUs.
+  MoveBudget f;
+  for (std::uint32_t i = 0; i < kWorldMoveBurst; ++i) CHECK(f.Take(7, now));
+  CHECK_FALSE(f.Take(7, now));
+  CHECK(f.Take(7, now + kWorldMoveRefillUs));
+}
+
 TEST_CASE("design-rogue-bosses B0: a Trial boss only with the host's run on, two alive, then one each 30 s") {
   Budget b;
   std::uint64_t now = 1'000'000;
@@ -63,5 +85,7 @@ TEST_CASE("design-rogue-bosses B0: a Trial boss only with the host's run on, two
   // Its own rate: the enemies' budget is untouched.
   for (int i = 0; i < 32; ++i) CHECK(b.Take(Kind::enemy, true, 0, now) == Verdict::ok);
   CHECK(IsTrialBoss("Enemy_MiddleBoss_Lizalfos"));
-  CHECK_FALSE(IsTrialBoss("Enemy_DungeonBoss_Barinade"));
+  CHECK(IsTrialBoss("Enemy_DungeonBoss_Barinade"));  // B3
+  CHECK_FALSE(IsTrialBoss("Enemy_DungeonBoss_Ganon"));
+  CHECK_FALSE(IsTrialBoss("Enemy_DungeonBoss_Barinade_Arm"));
 }
