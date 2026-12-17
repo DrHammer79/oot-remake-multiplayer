@@ -453,6 +453,8 @@ const Room* FightRoomIn(std::string_view scene);
 // is set to the player it goes at, on the owner and on each copy (the owner's pick): the one game call of this frame
 // (ActorLink::Set) is returned for the cave; the hits it landed on another player's copy go to that player's game.
 std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t main_base);
+// design-boss-twinrova-ganondorf-0144 G1: the call AimFrame returned came back with x0 = result (the refill's steps).
+void AimCallDone(std::uint64_t result);
 // - the game's scene change, as the pull into a boss room asks it (taken
 //   only while an event runs); an empty `start` is the scene's own start, an
 //   empty `scene` clears an earlier request;
