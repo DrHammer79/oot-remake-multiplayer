@@ -11,7 +11,7 @@ failed=0
 check() {  # check "what" command...
     local what=$1
     shift
-    if "$@"; then echo "ok   $what"; else echo "FAIL $what"; failed=$((failed + 1)); fi
+    if "$@"; then echo "ok   $what"; else echo "FAIL $what"; failed=$((failed + 1)); return 1; fi   # (1: a check's || cat shows why)
 }
 [[ $(uname -s) == Linux ]] || { echo 'skip: Linux only'; exit 0; }
 command -v python3 >/dev/null 2>&1 || { echo 'no python3'; exit 1; }
@@ -49,9 +49,24 @@ done >"$out.env"
 pwd >"$out.cwd"
 date +%s.%N >>"$FAKE_DIR/order"; echo "${prof##*/}" >>"$FAKE_DIR/order"
 echo "the game of ${prof##*/}"
+# The fake game runs until the kit has looked at it, then FAKE_SECONDS (a fixed 3 s lost that race on a busy CI runner:
+# the kit's /proc looks and 1 s steps ran past it, red checks by chance). Game 1 (the host, profile): until game 2's
+# program has started (local_coop_start starts it only after local_coop_wait_host saw game 1's game still running
+# KIT_LOCAL_SETTLE s later). A seat started by --add with FAKE_RES (its --result file): until the answer's started= line
+# is written (the add has looked for every game it started). At most 30 s either way.
+if [[ ${prof##*/} == profile ]]; then
+    rm -f "$FAKE_DIR/seat-up"; hold=up
+else
+    : >"$FAKE_DIR/seat-up"; hold=${FAKE_RES:+res}
+fi
 [[ ${FAKE_DIE-} == "${prof##*/}" ]] && exit 3
 export LONGSHOT_PROFILE=$prof   # (as the builder gives its game: local_coop_seat_pid, the module's RunningPlayers)
-"$FAKE_GAME" -c 'sleep "$1"; exit 0' longshot-game "${FAKE_SECONDS:-3}" &  # exit 0: bash stays the game, no exec
+"$FAKE_GAME" -c 'i=0
+    while [ $i -lt 300 ]; do
+        case $2 in up) [ -e "$3/seat-up" ] && break ;; res) grep -q "^started=" "$4" 2>/dev/null && break ;; *) break ;; esac
+        sleep 0.1; i=$((i + 1))
+    done
+    sleep "$1"; exit 0' longshot-game "${FAKE_SECONDS:-3}" "$hold" "$FAKE_DIR" "${FAKE_RES-}" &  # exit 0: bash stays the game, no exec
 wait $!
 [[ ${FAKE_EXIT-} == "${prof##*/}:"* ]] && exit "${FAKE_EXIT#*:}"
 exit 0
@@ -433,7 +448,7 @@ add() {  # add [VAR=VALUE ...] -- ARGS...: bash local-coop.sh --add ARGS (as gam
     local -a vars=()
     while (($#)) && [[ $1 != -- ]]; do vars+=("$1"); shift; done
     shift
-    env ${vars[@]+"${vars[@]}"} bash "$src/scripts/local-coop.sh" --add --exe "$tmp/game/longshot-game" --port 27570 --password 'pw"x'"'"'y' \
+    env FAKE_RES="$tmp/res" ${vars[@]+"${vars[@]}"} bash "$src/scripts/local-coop.sh" --add --exe "$tmp/game/longshot-game" --port 27570 --password 'pw"x'"'"'y' \
         --host-pid $$ --result "$tmp/res" "$@" </dev/null >"$tmp/addout" 2>&1
     echo $? >"$tmp/addcode"
 }
@@ -499,7 +514,7 @@ mkdir -p "$KIT/scripts"
 printf '{"url": "x", "platforms": {"linux-x64": {"program": "squadala-longshot"}}}\n' >"$KIT/scripts/squadala-builders.json"
 add -- --players 2
 settle; rm -f "$tmp/res"; rm -f "$FAKE_DIR"/*
-env -u SQUADALA_PROGRAM -u SQUADALA_PROFILE -u SQUADALA_CACHE LONGSHOT_PROFILE="$SQUADALA_HOME/profile" bash "$src/scripts/local-coop.sh" --add \
+env -u SQUADALA_PROGRAM -u SQUADALA_PROFILE -u SQUADALA_CACHE FAKE_RES="$tmp/res" LONGSHOT_PROFILE="$SQUADALA_HOME/profile" bash "$src/scripts/local-coop.sh" --add \
     --players 2 --port 27571 --password pw --result "$tmp/res" </dev/null >/dev/null 2>&1
 check 'add: from the game alone (no kit variables): the program from install.json + squadala-builders.json, the cache, player 1 profile' bash -c '
     grep -qx "started=2" "$1/res" && grep -qx "LONGSHOT_CACHE=$1/cache2" "$2/profileB.env" && grep -qx -- "$3/profileB" "$2/profileB.args"' _ "$tmp" "$FAKE_DIR" "$SQUADALA_HOME"
