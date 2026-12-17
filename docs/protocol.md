@@ -175,7 +175,8 @@ nothing changes for them.
 - **Known players (Phase 2)** (`coop-known.txt` beside the list, server/known_players.hpp): one line a player by its
   `p:` id: first and last day, minutes played with this host (all, and on the last day), the name last seen, and
   `allowed` after `/allow always`. A minute counts for a joined player with a proven id that was in at both ends of it
-  (never a seat or a game on the host's own PC). Known = 10 minutes played, or allowed; a kick or a ban takes the line
+  and did something in it: changed scene, got a metre away from where it stood, chatted or spoke (design-bot-flood-0144;
+  a game standing still never gets known; never a seat or a game on the host's own PC). Known = 10 minutes played, or allowed; a kick or a ban takes the line
   out; `/deny always` from the host's game on the server's own PC is a kept ban. **Once the list holds a ban, every
   player the host does not know is asked about** (`JOIN_KNOCK` flag bit 2, to the host and the joiner;
   `SessionConfig::ask_new_players`, the host's "Ask about new players" row, `coop_server

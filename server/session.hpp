@@ -1216,6 +1216,10 @@ class Session {
     std::uint64_t joined_order = 0;
     // When this player came in (design-bot-flood-0144: votes, /kicknew); a rejoin that proved its old place keeps it.
     std::uint64_t in_since = 0;
+    // design-bot-flood-0144: when this player last did something (came in, changed scene, got a metre away from
+    // active_place, chatted or spoke), for the known players' minutes and the idle seats. Jitter in place is nothing.
+    std::uint64_t active_at = 0;
+    std::optional<protocol::Vec3> active_place;
     std::string nickname;
     // Its last MOD_LIST, with its number (docs/protocol.md, "Mods").
     std::optional<protocol::ModList> mods;
@@ -1660,6 +1664,11 @@ class Session {
   bool known_game(const Connection& c) const;
   bool slow_mode(std::uint64_t now_us) const { return now_us < slow_until_; }
   void end_slow_mode(const char* why);
+  // When a game's player, or one of its split-screen players, last did something (Connection::active_at); a sample's
+  // place, taken as a move when it is far enough from the last one.
+  std::uint64_t game_active_at(ConnectionId game) const;
+  static void note_place(Connection& c, const protocol::Vec3& at, std::uint64_t now_us);
+  static constexpr double kActiveMoveM = 1.0;
   std::string kick_new(const std::vector<std::string>& w, std::optional<ConnectionId> actor, std::uint64_t now_us,
                        const char* by);
   // The game a connection belongs to (its parent for a split-screen seat).
