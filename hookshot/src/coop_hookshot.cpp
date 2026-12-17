@@ -14,6 +14,8 @@
 //   as in the emulator (the kit's launcher sets them from coop-options.ini).
 #include "coop_hookshot.h"
 #include "coop_steam_link.h"
+#include "coop_steam_way.h"
+#include "coop/protocol/messages/session.hpp"
 #include "coop_game_clock.h"
 #include "coop_log_quiet.h"
 
@@ -32,6 +34,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <tuple>
@@ -1755,6 +1758,37 @@ std::string Refusal() {
 namespace CoopHookshot {
 
 // Host and Join from the game's menu (hos_coop_host.h, coop_host_menu.h).
+// Steam ways (design-direct-connection-0144 phase 1): the Steam helper beside a join that is not a Steam code join
+// (never our own server's first player, a Steam code guest, solo or local co-op; none with LICHII_COOP_STEAM off).
+std::mutex g_steam_way_mutex;
+std::unique_ptr<CoopSteamLink::Way> g_steam_way;
+
+void StartSteamWay() {
+    std::string program = CoopSteamLink::HelperFile();
+    if (program.empty()) {
+        LOG_INFO(Core, "coop: net: Steam way: off (no Steam link, or steam = off)");
+        return;
+    }
+    CoopSteamLink::WayHooks hooks;
+    hooks.here = [](std::uint64_t member) { CoopHook::SetSteamHere(member); };
+    hooks.host = [] { return CoopHook::TakeSteamHost(); };
+    hooks.way = [](std::uint16_t game_port, std::uint16_t link_port) { CoopHook::SetSteamWay(game_port, link_port); };
+    hooks.log = [](const std::string& line) { LOG_INFO(Core, "{}", line); };
+    auto way = std::make_unique<CoopSteamLink::Way>(std::move(program), coop::protocol::kProtocolVersion, std::move(hooks));
+    way->Start();
+    std::lock_guard lock(g_steam_way_mutex);
+    g_steam_way = std::move(way);
+}
+
+void StopSteamWay() {
+    std::unique_ptr<CoopSteamLink::Way> way;
+    {
+        std::lock_guard lock(g_steam_way_mutex);
+        way = std::move(g_steam_way);
+    }
+    way.reset();   // (QUIT, its thread joined: before the client ends, never under CoopHook's lock)
+}
+
 CoopHostMenu::Menu& HostMenu() {
     static CoopHostMenu::Menu menu([] {
         CoopHostMenu::Hooks h;
@@ -1768,9 +1802,14 @@ CoopHostMenu::Menu& HostMenu() {
             s.password = t.password;
             s.hosting = t.own;   // (seed gate: our own server's first player waits for no hash)
             s.steam_link_port = t.steam_link_port;   // (Steam guest links, design-steam-relay-0144 phase 5)
-            return CoopHook::Begin(std::move(s));
+            s.first_way = t.first_way;
+            StopSteamWay();
+            const bool ok = CoopHook::Begin(std::move(s));
+            if (ok && !t.own && !t.by_steam) StartSteamWay();   // (Steam ways)
+            return ok;
         };
         h.disconnect = [] {
+            StopSteamWay();
             CoopHook::End();
             CoopLobby::Forget();  // the Lobby tab shows nobody once co-op is left (lobby-state-b)
         };
@@ -7175,6 +7214,9 @@ COOP_HOOKSHOT_EXPORT int hos_coop_char(uint32_t ch) {
 COOP_HOOKSHOT_EXPORT int hos_coop_keys_taken(void) {
     static CoopBoundary::Site site{"hos_coop_keys_taken"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
+    #ifndef _WIN32
+        CoopClipboard::MainThreadTurn();   // (the window loop's own call each turn: a kept copy's SDL turn, no key needed)
+    #endif
         return CoopHookshot::KeysTaken() ? 1 : 0;
     });
 }
