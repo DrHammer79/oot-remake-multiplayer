@@ -2,6 +2,7 @@
 #include "coop_pause.h"
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -36,6 +37,7 @@
 #include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
 #include "coop_pickup_share.h"
+#include "coop_file_write.h"   // design-custom-models-0145: coop-model.txt
 #include "coop_hook.h"
 #include "coop_hookshot.h"
 #include "coop_host_menu.h"
@@ -1507,6 +1509,45 @@ void OpenRows(const Opening& o) {
     g_menu.SetMicrophones(o.options.voice ? o.microphones : std::nullopt);
     g_menu.SetSkipTitle(o.skip_title);
     g_menu.SetLocalSeat(ThisLocalSeat());   // (game 1 has voice: the Voice page reads it, review note 1b)
+    // design-custom-models-0145 phase 2: the custom models in the pack (the kit's LICHII_COOP_MODELS, "A,B") and the one
+    // worn since this start (LICHII_COOP_SKIN), once: a choice made since stays while the game runs.
+    static bool models_fed = false;
+    if (!models_fed) {
+        models_fed = true;
+        std::vector<std::string> ids;
+        const char* list = std::getenv("LICHII_COOP_MODELS");
+        const std::string text = list != nullptr ? list : "";
+        for (std::size_t at = 0; at <= text.size();) {
+            const std::size_t end = std::min(text.find(',', at), text.size());
+            std::string id = text.substr(at, end - at);
+            const bool ok = !id.empty() && id.size() <= 20 &&
+                            std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isalnum(c) != 0; });
+            if (ok) ids.push_back(std::move(id));
+            at = end + 1;
+        }
+        const char* worn = std::getenv("LICHII_COOP_SKIN");
+        g_menu.SetModels(std::move(ids), worn != nullptr ? worn : "");
+    }
+}
+
+// design-custom-models-0145 phase 2: the Model row's choice into the kit's coop-model.txt (LICHII_COOP_MODEL_FILE),
+// worn from the next start. A game started without the kit has no file to write: the note says so.
+std::vector<std::string> ChooseModel(const std::string& id) {
+    const char* file = std::getenv("LICHII_COOP_MODEL_FILE");
+    if (file == nullptr || *file == '\0') {
+        LOG_WARNING(Core, "coop: custom models: no LICHII_COOP_MODEL_FILE (a start without the kit): the model choice "
+                          "is not saved");
+        return {"Start the game from the kit to choose a model."};
+    }
+    const std::string p(file);
+    CoopFileWrite::Failure why;
+    if (!CoopFileWrite::WriteWhole(std::filesystem::path(std::u8string(p.begin(), p.end())), id.empty() ? "" : id + "\n",
+                                   &why)) {
+        LOG_WARNING(Core, "coop: custom models: the model choice could not be saved: {}", why.Text());
+        return {"The model choice could not be saved (" + why.file + ")."};
+    }
+    LOG_INFO(Core, "coop: custom models: from the next start you wear {}", id.empty() ? std::string("Link") : id);
+    return {"Applies at the next start."};
 }
 
 // Seed gate (docs/seed-gate.md): a join the host refused for the randomizer seed, its offer on the Join page, and what
@@ -1692,6 +1733,8 @@ void Act(const Request& r) {
         break;
     }
     case Request::Kind::kLookParts: g_menu.SetNote(ChooseLookParts(g_menu.look())); break;
+    case Request::Kind::kModel: g_menu.SetNote(ChooseModel(r.text)); break;   // (design-custom-models-0145 phase 2)
+    case Request::Kind::kRestart: WantRestart(); break;
     case Request::Kind::kPaste:
         // Into the field that asked only: the text comes a moment later (PasteThen, on Tick), and a field the
         // player moved to meanwhile (another row or page) does not get it.
