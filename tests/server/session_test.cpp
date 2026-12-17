@@ -14315,6 +14315,11 @@ SessionConfig dedicated_public_config() {
   c.dedicated = true;
   return c;
 }
+// design-bot-flood-0144: a vote counts after 5 minutes in the game; the vote tests join and vote at once.
+SessionConfig votes_at_once(SessionConfig c) {
+  c.vote_min_in_us = 0;
+  return c;
+}
 }  // namespace
 
 TEST_CASE("automod: a flood of refused host-only messages gets the game kicked by the server, and held out") {
@@ -14395,7 +14400,7 @@ TEST_CASE("automod: a mid-game mod change that makes the list the host's (the mo
 }
 
 TEST_CASE("votekick: a majority of the other games kicks the player, held out, the line goes to everyone") {
-  Harness h(public_config());
+  Harness h(votes_at_once(public_config()));
   fake_relay(h);
   REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
   REQUIRE_FALSE(join_relayed(h, 2, "Saria", 2, 40001));
@@ -14424,7 +14429,7 @@ TEST_CASE("votekick: a majority of the other games kicks the player, held out, t
 }
 
 TEST_CASE("votekick: games from one source are one vote, so a griefer and its second game cannot vote a player out") {
-  Harness h(public_config());
+  Harness h(votes_at_once(public_config()));
   fake_relay(h);
   REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
   REQUIRE_FALSE(join_relayed(h, 2, "Darunia", 2, 40101));
@@ -14442,7 +14447,7 @@ TEST_CASE("votekick: games from one source are one vote, so a griefer and its se
 
 TEST_CASE("votekick: the host's game, your own game, too few players, a private game and a second start are refused") {
   {
-    Harness h(public_config());
+    Harness h(votes_at_once(public_config()));
     REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
     REQUIRE_FALSE(join_keyed(h, 2, "Saria", 2));
     h.clear();
@@ -14457,7 +14462,7 @@ TEST_CASE("votekick: the host's game, your own game, too few players, a private 
     CHECK(said(h, 1, "Saria started a vote to kick Darunia: 1 of 2 votes"));   // Link and Saria may vote
   }
   {
-    Harness h(dedicated_public_config());
+    Harness h(votes_at_once(dedicated_public_config()));
     REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
     REQUIRE_FALSE(join_keyed(h, 2, "Saria", 2));
     h.clear();
@@ -14465,7 +14470,7 @@ TEST_CASE("votekick: the host's game, your own game, too few players, a private 
     CHECK(said(h, 2, "at least 2 other players"));
   }
   {
-    Harness h(public_config());
+    Harness h(votes_at_once(public_config()));
     for (ConnectionId id = 1; id <= 5; ++id) {
       REQUIRE_FALSE(join_keyed(h, id, "P" + std::to_string(id), static_cast<std::uint8_t>(id)));
     }
@@ -14494,7 +14499,7 @@ TEST_CASE("votekick: the host's game, your own game, too few players, a private 
 }
 
 TEST_CASE("votekick: in the dedicated official game the progress host can be voted out too") {
-  Harness h(dedicated_public_config());
+  Harness h(votes_at_once(dedicated_public_config()));
   for (ConnectionId id = 1; id <= 3; ++id) {
     REQUIRE_FALSE(join_keyed(h, id, "P" + std::to_string(id), static_cast<std::uint8_t>(id)));
   }
@@ -14503,6 +14508,263 @@ TEST_CASE("votekick: in the dedicated official game the progress host can be vot
   h.receive(3, Chat{0, "/votekick 1"}, kChannelSession);
   CHECK(h.session.player_count() == 2);
   CHECK(said(h, 2, "P1 was voted out (2 of 2 votes)"));
+}
+
+// design-bot-flood-0144: the join guard, slow mode, /kicknew and the votes' 5 minutes.
+namespace {
+// Port 40000 + 100 * source + n: game n of that relayed source (fake_relay).
+std::uint16_t port_of(int source, int n = 0) { return static_cast<std::uint16_t>(40000 + 100 * source + n); }
+std::optional<Refused> new_player(Harness& h, ConnectionId id, int source, int n = 0) {
+  h.clear();
+  return join_relayed(h, id, "N" + std::to_string(id), static_cast<std::uint8_t>(id), port_of(source, n));
+}
+const Refused kFull{RefuseReason::server_full};
+// The clock alone (no ticks: silent test games would time out).
+void later(Harness& h, std::uint64_t seconds) { h.now += seconds * 1'000'000; }
+constexpr std::uint32_t kStreet = 0x017100CB;   // 203.0.113.1 in ENet's memory order
+}  // namespace
+
+TEST_CASE("join guard: a 4th game from one source is turned away, another source gets in, a private game has no rule") {
+  for (const bool dedicated : {false, true}) {
+    Harness h(dedicated ? dedicated_public_config() : public_config());
+    fake_relay(h);
+    REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+    for (int n = 0; n < 3; ++n) CHECK_FALSE(new_player(h, 2 + static_cast<ConnectionId>(n), 1, n));
+    later(h, 61);
+    CHECK(new_player(h, 5, 1, 3) == kFull);
+    CHECK(h.session.stats().joins_source_full == 1);
+    CHECK_FALSE(new_player(h, 6, 2));
+    h.session.disconnected(2, h.now);   // one of the three leaves: its place is free
+    h.collect();
+    CHECK_FALSE(new_player(h, 7, 1, 4));
+    CHECK(h.session.player_count() == 5);
+  }
+  Harness h;
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  for (int n = 0; n < 12; ++n) CHECK_FALSE(new_player(h, 2 + static_cast<ConnectionId>(n), 1, n));
+  CHECK(h.session.stats().joins_source_full + h.session.stats().joins_paced == 0);
+}
+
+TEST_CASE("join guard: one source that leaves and comes back does not use up the pace for everyone") {
+  Harness h(public_config());
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  for (int n = 0; n < 3; ++n) {
+    const ConnectionId id = 2 + static_cast<ConnectionId>(n);
+    CHECK_FALSE(new_player(h, id, 1, n));
+    h.session.disconnected(id, h.now);
+    h.collect();
+  }
+  CHECK(new_player(h, 5, 1, 3) == kFull);
+  CHECK_FALSE(new_player(h, 6, 2));
+  later(h, 61);
+  CHECK_FALSE(new_player(h, 7, 1, 4));
+}
+
+TEST_CASE("join guard: direct games count by address, the host's network and a guest without a tag have no source rule") {
+  Harness h(public_config());
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  for (ConnectionId id = 2; id <= 4; ++id) CHECK_FALSE(join_keyed(h, id, "S" + std::to_string(id), static_cast<std::uint8_t>(id), kStreet));
+  h.clear();
+  CHECK(join_keyed(h, 5, "S5", 5, kStreet) == kFull);
+  constexpr std::uint32_t kLan = 0x3201A8C0;   // 192.168.1.50
+  for (ConnectionId id = 6; id <= 14; ++id) CHECK_FALSE(join_keyed(h, id, "L" + std::to_string(id), static_cast<std::uint8_t>(id), kLan));
+  Harness old(public_config());   // (an old relay: no tags)
+  REQUIRE_FALSE(join_keyed(old, 1, "Link", 1));
+  for (ConnectionId id = 2; id <= 7; ++id) CHECK_FALSE(join_relayed(old, id, "R" + std::to_string(id), static_cast<std::uint8_t>(id), 40001));
+  old.clear();
+  CHECK(join_relayed(old, 8, "R8", 8, 40001) == kFull);   // (the pace holds for them)
+  CHECK(old.session.stats().joins_paced == 1);
+}
+
+TEST_CASE("join guard: 8 friends right after a host opens: 6 in at once, the last two within the minute, no slow mode") {
+  Harness h(public_config());
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  for (ConnectionId id = 2; id <= 7; ++id) CHECK_FALSE(new_player(h, id, static_cast<int>(id)));
+  CHECK(new_player(h, 8, 8) == kFull);
+  CHECK(new_player(h, 9, 9) == kFull);
+  CHECK(h.session.stats().joins_paced == 2);
+  later(h, 59);
+  CHECK(new_player(h, 10, 8) == kFull);
+  later(h, 1);
+  CHECK_FALSE(new_player(h, 11, 8));
+  CHECK_FALSE(new_player(h, 12, 9));
+  CHECK(h.session.stats().slow_modes == 0);
+  CHECK(h.session.player_count() == 9);
+}
+
+TEST_CASE("join guard: slow mode starts at 10 sources, not at 10 tries from one, lets one in a minute, and ends") {
+  Harness h(dedicated_public_config());
+  fake_relay(h);
+  ConnectionId id = 1;
+  for (; id <= 6; ++id) REQUIRE_FALSE(new_player(h, id, static_cast<int>(id)));
+  for (int n = 0; n < 12; ++n) CHECK(new_player(h, ++id, 20, n) == kFull);
+  CHECK(h.session.stats().slow_modes == 0);
+  CHECK(h.session.admin("/newcomers", h.now).find("slow mode: off") != std::string::npos);
+  for (int source = 21; source <= 28; ++source) CHECK(new_player(h, ++id, source) == kFull);
+  CHECK(h.session.stats().slow_modes == 0);
+  CHECK(new_player(h, ++id, 29) == kFull);   // the 10th
+  CHECK(h.session.stats().slow_modes == 1);
+  CHECK(said(h, 1, "Many new players are joining at once. New players are let in slowly for a while."));
+  CHECK(h.session.admin("/newcomers", h.now).find("slow mode: on for 10 more minutes") != std::string::npos);
+  later(h, 61);
+  CHECK_FALSE(new_player(h, ++id, 30));      // one a minute
+  CHECK(new_player(h, ++id, 31) == kFull);
+  later(h, 61);
+  CHECK_FALSE(new_player(h, ++id, 31));      // 8 new players: half of 16
+  later(h, 61);
+  CHECK(new_player(h, ++id, 32) == kFull);
+  h.session.disconnected(1, h.now);
+  h.collect();
+  CHECK_FALSE(new_player(h, ++id, 33));
+  later(h, 600);
+  for (int source = 34; source <= 39; ++source) CHECK_FALSE(new_player(h, ++id, source));   // over: the usual pace
+  CHECK(h.session.stats().slow_modes == 1);
+}
+
+TEST_CASE("join guard: /newcomers auto ends slow mode") {
+  Harness h(dedicated_public_config());
+  fake_relay(h);
+  for (ConnectionId id = 1; id <= 16; ++id) CHECK(new_player(h, id, static_cast<int>(id)).has_value() == (id > 6));
+  CHECK(h.session.stats().slow_modes == 1);
+  CHECK(h.session.admin("/newcomers auto", h.now).find("slow mode: off") != std::string::npos);
+  later(h, 61);
+  for (ConnectionId id = 17; id <= 22; ++id) CHECK_FALSE(new_player(h, id, static_cast<int>(id)));
+}
+
+TEST_CASE("join guard: a known player, the host's own PC, a rejoin and a join the host let in skip every rule") {
+  IdHost host;
+  auto known = std::make_shared<KnownPlayers>(KnownPlayers::fresh(*day_of("2026-12-01")));
+  for (std::uint32_t i = 0; i < kKnownMinutes; ++i) known->add_minute(p_of(host, 50), "Friend", *day_of("2026-12-10"));
+  SessionConfig config = id_config(host);
+  config.public_game = true;
+  config.known_players = known;
+  Harness h(config);
+  fake_relay(h);
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  for (std::uint8_t n = 2; n <= 7; ++n) {
+    REQUIRE_FALSE(join_id(h, n, "N" + std::to_string(n), n, static_cast<std::uint8_t>(n + 100), kLoopback, std::nullopt, port_of(n)));
+  }
+  h.clear();
+  CHECK(join_id(h, 20, "Late", 20, 120, kLoopback, std::nullopt, port_of(20)) == kFull);
+  CHECK_FALSE(join_id(h, 21, "Friend", 50, 121, kLoopback, std::nullopt, port_of(21)));
+  CHECK(welcomed(h, 21));
+  // (a second game with the friend's id is no known player)
+  CHECK(join_id(h, 22, "Friend2", 50, 121, kLoopback, std::nullopt, port_of(22)) == kFull);
+  CHECK_FALSE(join_id(h, 23, "Link2", 23, 9, kOwnLoop));   // another game on the host's PC
+  CHECK(welcomed(h, 23));
+  // A lost connection back with its token.
+  const RejoinTokenBytes token = h.tokens.at(7);
+  h.now += config.silence_timeout_us;
+  h.session.disconnected(7, h.now);
+  h.collect();
+  h.clear();
+  Harness::GameId g;
+  g.secret.fill(7);
+  h.game_ids[24] = g;
+  h.connect(24, kLoopback, port_of(7, 1));
+  h.receive(24, RejoinClaim{token}, kChannelSession);
+  h.receive(24, hello_from("N7"), kChannelSession);
+  CHECK(welcomed(h, 24));
+}
+
+TEST_CASE("join guard: with Approve joins the host is asked as before, and its yes is never turned away by the pace") {
+  SessionConfig config = public_config();
+  config.approve_joins = true;
+  Harness h(config);
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  for (ConnectionId id = 2; id <= 9; ++id) {
+    h.player_keys[id] = key_of(static_cast<std::uint8_t>(id));
+    h.connect(id, kLoopback, port_of(1, static_cast<int>(id)));   // all 8 from one source
+    h.receive(id, hello_from("A" + std::to_string(id)), kChannelSession);
+    REQUIRE(held_for_host(h, id));
+    h.receive(1, JoinAllow{all_to<JoinKnock>(h, 1).back().knock, true, false}, kChannelSession);
+    CHECK(welcomed(h, id));
+    h.run(250'000);
+  }
+  CHECK(h.session.stats().joins_source_full + h.session.stats().joins_paced == 0);
+  CHECK(h.session.player_count() == 9);
+}
+
+TEST_CASE("/kicknew: takes out the new players of the last N minutes, never the host, an admin or a known player") {
+  IdHost host;
+  auto known = std::make_shared<KnownPlayers>(KnownPlayers::fresh(*day_of("2026-12-01")));
+  for (std::uint32_t i = 0; i < kKnownMinutes; ++i) known->add_minute(p_of(host, 50), "Friend", *day_of("2026-12-10"));
+  for (const bool dedicated : {false, true}) {
+    SessionConfig config = id_config(host, dedicated ? 0 : 9);
+    config.public_game = true;
+    config.dedicated = dedicated;
+    config.known_players = known;
+    Harness h(config);
+    fake_relay(h);
+    const auto join = [&](std::uint8_t n, std::uint8_t player) {
+      return join_id(h, n, "N" + std::to_string(n), player, static_cast<std::uint8_t>(n + 100), kLoopback, std::nullopt, port_of(n));
+    };
+    const std::optional<Refused> first = dedicated ? join(1, 1) : join_id(h, 1, "Link", 1, 9, kOwnLoop);
+    REQUIRE_FALSE(first);
+    REQUIRE_FALSE(join(2, 2));
+    later(h, 10 * 60);
+    REQUIRE_FALSE(join(3, 50));
+    REQUIRE_FALSE(join(4, 4));
+    REQUIRE_FALSE(join(5, 5));
+    const auto number = std::to_string(all_to<Welcome>(h, 1).front().player_number);
+    if (dedicated) h.session.admin("/admin " + number, h.now);
+    h.clear();
+    h.receive(2, Chat{0, "/kicknew 5"}, kChannelSession);
+    CHECK(said(h, 2, "/kicknew is for the host or an admin"));
+    CHECK(h.session.player_count() == 5);
+    h.receive(1, Chat{0, "/kicknew 99"}, kChannelSession);
+    CHECK(said(h, 1, "(1 to 60)"));
+    h.receive(1, Chat{0, "/kicknew 5"}, kChannelSession);
+    CHECK(said(h, 1, "kicked 2 new players"));
+    CHECK(h.session.player_count() == 3);
+    CHECK(h.session.stats().kicked_new == 2);
+    for (ConnectionId id : {4u, 5u}) CHECK(all_to<Refused>(h, id).front() == Refused{RefuseReason::kicked});
+    h.clear();
+    CHECK(join_id(h, 6, "Back", 6, 106, kLoopback, std::nullopt, port_of(4, 9)) == Refused{RefuseReason::kicked});
+    // The console: the rest of the new ones, the host or the admin stays.
+    CHECK(h.session.admin("/kicknew", h.now).find("1 to 60") != std::string::npos);
+    CHECK(h.session.admin("/kicknew 60", h.now) == "kicked 1 new player");
+    CHECK(h.session.player_count() == 2);
+  }
+  Harness h;
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_keyed(h, 2, "Saria", 2));
+  CHECK(h.session.admin("/kicknew 5", h.now).find("for public games") != std::string::npos);
+  CHECK(h.session.player_count() == 2);
+}
+
+TEST_CASE("votekick: a player in for less than 5 minutes has no vote and is not counted, a known one votes at once") {
+  Harness h(public_config());
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(new_player(h, 2, 2));
+  REQUIRE_FALSE(new_player(h, 3, 3));
+  later(h, 300);
+  for (ConnectionId id = 4; id <= 7; ++id) REQUIRE_FALSE(new_player(h, id, static_cast<int>(id)));   // 4 fresh bots
+  h.clear();
+  for (ConnectionId id = 4; id <= 7; ++id) h.receive(id, Chat{0, "/votekick 2"}, kChannelSession);
+  CHECK(said(h, 4, "you can vote once you have been in this game for 5 minutes"));
+  CHECK(h.session.stats().votes_started == 0);
+  h.receive(1, Chat{0, "/votekick 7"}, kChannelSession);
+  CHECK(said(h, 2, "1 of 2 votes"));   // (Link, N2 and N3 count)
+  h.receive(2, Chat{0, "/votekick 7"}, kChannelSession);
+  CHECK(h.session.player_count() == 6);
+  // A lost connection that comes back with its token keeps its time in the game.
+  const RejoinTokenBytes token = h.tokens.at(3);
+  later(h, 15);
+  h.session.disconnected(3, h.now);
+  h.collect();
+  h.player_keys[30] = key_of(3);
+  h.connect(30, kLoopback, port_of(3, 1));
+  h.receive(30, RejoinClaim{token}, kChannelSession);
+  h.receive(30, hello_from("N3"), kChannelSession);
+  h.clear();
+  h.receive(30, Chat{0, "/votekick 4"}, kChannelSession);
+  CHECK(said(h, 1, "N3 started a vote"));
 }
 
 TEST_CASE("lobby: the host's kick and ban are told to every game as a server line") {

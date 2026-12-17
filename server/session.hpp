@@ -172,6 +172,18 @@ struct SessionConfig {
   // mid-game, is kicked by the server (held out as any public kick). 0: off.
   std::uint32_t auto_kick_refusals = 20;
   std::uint64_t auto_kick_window_us = 60'000'000;
+  // design-bot-flood-0144, public and dedicated games only (Session::join_guard): the join guard for new players (not
+  // known_players->known). Most games from one network source (relay tag, else address) in at once, and let in within
+  // a minute; most new players let in within new_join_window_us; new players of flood_sources different sources
+  // turned away by that pace within the window start slow mode for slow_mode_us (one new player a window, half the
+  // seats at most). 0: that rule is off.
+  std::uint32_t seats_per_source = 3;
+  std::uint32_t new_joins_per_minute = 6;
+  std::uint64_t new_join_window_us = 60'000'000;
+  std::uint32_t flood_sources = 10;
+  std::uint64_t slow_mode_us = 600'000'000;
+  // A /votekick voice counts once its game is known here or has been in this long (fresh bots cannot vote players out).
+  std::uint64_t vote_min_in_us = 300'000'000;
   // design-perma-ban-0144: the host's id (coop-host-key.txt): HOST_ID goes to every joining game, which then proves
   // its player id (PLAYER_ID); the ban list's network and Steam ids are hashed with it. None: no HOST_ID (games join
   // with their raw key, as with an older host) and the list's hashes use a key for this run only.
@@ -692,6 +704,11 @@ struct Stats {
   std::uint64_t votes_passed = 0;    // ... that kicked their target
   std::uint64_t votes_refused = 0;   // /votekick not taken (a private game, no such player, the host, too soon ...)
   std::uint64_t keyless_refused = 0;  // HELLOs refused in a public game: no player key (no_player_key)
+  // design-bot-flood-0144: the join guard (server_full to the joiner) and /kicknew.
+  std::uint64_t joins_source_full = 0;  // refused: its network source has seats_per_source games in, or just let in
+  std::uint64_t joins_paced = 0;        // refused: new players come in too fast (the pace, or slow mode)
+  std::uint64_t slow_modes = 0;         // times slow mode started
+  std::uint64_t kicked_new = 0;         // players /kicknew took out
   // Host approval (SessionConfig::approve_joins).
   std::uint64_t joins_held = 0;        // joiners held and the host asked (JOIN_KNOCK)
   std::uint64_t joins_allowed = 0;     // ... the host let in
@@ -1197,6 +1214,8 @@ class Session {
     // When it joined, in order (Session::joins_): the host passes to the
     // earliest joiner still in (a number can be a newer player's, freed).
     std::uint64_t joined_order = 0;
+    // When this player came in (design-bot-flood-0144: votes, /kicknew); a rejoin that proved its old place keeps it.
+    std::uint64_t in_since = 0;
     std::string nickname;
     // Its last MOD_LIST, with its number (docs/protocol.md, "Mods").
     std::optional<protocol::ModList> mods;
@@ -1631,6 +1650,18 @@ class Session {
   void say_to(ConnectionId id, const std::string& text);
   // /votekick N (or a name), a CHAT line the server takes (fix-public-automod-0144); never relayed.
   void on_vote_kick(ConnectionId id, Connection& c, const std::string& text, std::uint64_t now_us);
+  // design-bot-flood-0144: the join guard (SessionConfig::seats_per_source ...): true: `c` may come in (and, when the
+  // rules are for it, is counted); false: refused. And what it goes by: a game's network source ("": not known: this
+  // PC's own address without a tag), whether a game in is a known player's (never a copied id: known by name only),
+  // whether slow mode is on, its end, and "/kicknew N" (the console: no actor).
+  bool join_guard(ConnectionId id, Connection& c, const std::string& nickname,
+                  const std::optional<protocol::PlayerKey>& key, std::uint64_t now_us);
+  std::string seat_source(const Connection& c) const;
+  bool known_game(const Connection& c) const;
+  bool slow_mode(std::uint64_t now_us) const { return now_us < slow_until_; }
+  void end_slow_mode(const char* why);
+  std::string kick_new(const std::vector<std::string>& w, std::optional<ConnectionId> actor, std::uint64_t now_us,
+                       const char* by);
   // The game a connection belongs to (its parent for a split-screen seat).
   ConnectionId game_of(ConnectionId id) const;
   // A ban of a player known by name (no key, or a key another player had)
@@ -2070,6 +2101,16 @@ class Session {
   static constexpr std::uint64_t kVoteWindowUs = 60'000'000;
   static constexpr std::uint64_t kVoteStartEveryUs = 120'000'000;
   static constexpr std::size_t kMaxKickHolds = 1024;
+  // design-bot-flood-0144: the new players let in within new_join_window_us (when, and their source), the sources
+  // turned away by the pace (when last), and until when slow mode is on (0: off). Kept when the session empties.
+  struct NewJoin {
+    std::uint64_t at = 0;
+    std::string source;
+  };
+  std::vector<NewJoin> new_joins_;
+  std::map<std::string, std::uint64_t> paced_sources_;
+  std::uint64_t slow_until_ = 0;
+  static constexpr std::size_t kMaxPacedSources = 256;
   RelaySource relay_source_;
   // Host approval, by lobby_id of a player key (never a name: a name is easy
   // to take): the keys the host let in (JOIN_KNOCK's known), and those it
@@ -2243,6 +2284,7 @@ class Session {
   struct Departed {
     protocol::RejoinTokenBytes token{};
     std::uint64_t last_heard = 0;
+    std::uint64_t in_since = 0;
   };
   std::vector<Departed> departed_;
   static constexpr std::size_t kMaxDeparted = 64;

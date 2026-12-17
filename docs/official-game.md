@@ -36,7 +36,10 @@ relay, room and version and is at most 5 minutes old by the kit's clock. So:
   session keeps the server's settings. (The save's mod settings stay that player's.) Since 0.14.4 the server
   moderates by itself too (fix-public-automod-0144, docs/protocol.md "Lobby"): a game that floods messages the
   server refuses, or changes its mods mid-game, is kicked; and the players can vote one out (`/votekick N` in
-  the chat, or "Vote to kick" on the Lobby tab): a majority of the other games, at least 2, within 60 s.
+  the chat, or "Vote to kick" on the Lobby tab): a majority of the other games, at least 2, within 60 s
+  (only players the server knows, or in for 5 minutes, have a vote).
+  A flood of new players is slowed down at the door (design-bot-flood-0144): at most 3 games from one network, at
+  most 6 new players a minute, and slow mode (one a minute) by itself when many networks try at once.
   Every kick shows in everyone's chat.
 - When everyone leaves, the session empties and resets (flags, objects, world); the next first
   player's save decides. Kept bans stay.
@@ -92,7 +95,8 @@ the log:
 | `/admins` | The admins: number, date and name. |
 | `/unadmin N` | Takes admin N back (a number `/admins` shows). |
 | `/mute N voice` / `/mute N chat` | Mutes player N's voice or chat for everyone; `/unmute` undoes it. |
-| `/newcomers on\|off\|auto` | The newcomers door (design-perma-ban-0144 Phase 2; no word: how it stands). **auto** (the default) closes it for an hour after 2 players new to the server were banned from this console or by an admin within an hour (vote-kicks and the server's own kicks never count), twice as long each time that day, at most 8 hours; `/newcomers auto` opens it again at once. **off**: only players with 60 minutes here on an earlier day (`coop-known.txt` beside the list) get in. **on**: everyone. A restart starts at auto. |
+| `/kicknew N` | Kicks every new player (less than 10 minutes played here) who came in within the last N minutes (1 to 60); their networks stay out for 10 minutes. Never an admin or a known player. |
+| `/newcomers on\|off\|auto` | The newcomers door (design-perma-ban-0144 Phase 2; no word: how it stands). **auto** (the default) closes it for an hour after 2 players new to the server were banned from this console or by an admin within an hour (vote-kicks and the server's own kicks never count), twice as long each time that day, at most 8 hours; `/newcomers auto` opens it again at once. **off**: only players with 60 minutes here on an earlier day (`coop-known.txt` beside the list) get in. **on**: everyone. A restart starts at auto. The answer also says whether slow mode is on (a flood of new players: one gets in a minute, for 10 minutes or while it goes on); `/newcomers auto` ends that too. |
 
 With a ban kept, a game older than 0.14.4 is refused here as another co-op version: it cannot prove who it is, so a
 banned player could come back on an old kit.
