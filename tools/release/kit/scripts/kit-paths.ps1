@@ -280,7 +280,7 @@ function Read-KitOptions([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $values }
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
         $t = $line.Trim()
-        if (-not $t -or $t.StartsWith('#') -or $t.StartsWith(';') -or $t -match '^(auto_update|verify_signature|server_allow|server_bind|server_port|server_password|max_players|public_address_lookup|upnp|invite|stun_servers|relay|relay_key|relay_room|approve_joins|public_approve_joins|pvp|character_select|options_migrated|options_migrated_native|options_native_on|reconnect)\s*=') { continue }
+        if (-not $t -or $t.StartsWith('#') -or $t.StartsWith(';') -or $t -match '^(auto_update|verify_signature|server_allow|server_bind|server_port|server_password|kept_password|kept_password_room|max_players|public_address_lookup|upnp|invite|stun_servers|relay|relay_key|relay_room|approve_joins|public_approve_joins|pvp|character_select|options_migrated|options_migrated_native|options_native_on|reconnect)\s*=') { continue }
         if ($t -match '^color\s*=\s*(.*?)\s*$') {
             $c = $Matches[1] -replace '\s+[#;].*$', ''  # a comment after it: 'color = blue  # mine'
             if (-not $c) { continue }  # none chosen: the player number's colour
@@ -369,12 +369,14 @@ function Get-KitPublicRoom($Access, [string]$Override = '') {
     return '{0}-{1}' -f ($words | Get-Random), (Get-Random -Minimum 1000 -Maximum 10000)
 }
 function Read-KitServerAccess([string]$Path) {
-    $access = [ordered]@{ Allow = ''; Bind = ''; Password = $null; Upnp = $true; Invite = $true; Stun = ''; Relay = $script:KitDefaultRelay; RelayKey = ''; RelayRoom = ''; ApproveJoins = $false; PublicApproveJoins = $true; Pvp = $true; PartyWait = $true; BossOneOwner = $true; BossPartsFollowRoot = $true; SameNetworkOpen = $true; PublicGame = $false; FriendsOnly = $false }
+    $access = [ordered]@{ Allow = ''; Bind = ''; Password = $null; Upnp = $true; Invite = $true; Stun = ''; Relay = $script:KitDefaultRelay; RelayKey = ''; RelayRoom = ''; ApproveJoins = $false; PublicApproveJoins = $true; Pvp = $true; PartyWait = $true; BossOneOwner = $true; BossPartsFollowRoot = $true; SameNetworkOpen = $true; PublicGame = $false; FriendsOnly = $false; KeptPassword = ''; KeptPasswordRoom = '' }
     if (-not (Test-Path -LiteralPath $Path)) { return $access }
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
         if ($line -match '^\s*server_allow\s*=\s*(.*?)\s*$') { $access.Allow = $Matches[1] }
         elseif ($line -match '^\s*server_bind\s*=\s*(.*?)\s*$') { $access.Bind = $Matches[1] }
         elseif ($line -match '^\s*server_password\s*=\s*(.*?)\s*$') { if ($Matches[1]) { $access.Password = $Matches[1] } }
+        elseif ($line -match '^\s*kept_password\s*=\s*(.*?)\s*$') { $access.KeptPassword = $Matches[1] }
+        elseif ($line -match '^\s*kept_password_room\s*=\s*(.*?)\s*$') { $access.KeptPasswordRoom = $Matches[1] }
         elseif ($line -match '^\s*upnp\s*=\s*(.*?)\s*$') { $access.Upnp = $Matches[1] -notmatch '^(no|off|false|0)$' }
         elseif ($line -match '^\s*invite\s*=\s*(.*?)\s*$') { $access.Invite = $Matches[1] -notmatch '^(no|off|false|0)$' }
         elseif ($line -match '^\s*stun_servers\s*=\s*(.*?)\s*$') { $access.Stun = $Matches[1] }
@@ -393,6 +395,40 @@ function Read-KitServerAccess([string]$Path) {
         elseif ($line -match '^\s*friends_only\s*=\s*(.*?)\s*$') { $access.FriendsOnly = $Matches[1] -match '^(on|yes|1|true)$' }
     }
     return $access
+}
+
+# The join password Host.bat makes is kept with the room name it was made for (kept_password, kept_password_room in
+# coop-options.ini), as the game's own Host keeps it (CoopTitleMenu::PasswordRoom, KeptPassword): a friend who joins
+# again after the host starts again still has the right one.
+# The room name it is kept with, in lower case; '': none is kept (server_password set, a public game, Steam friends
+# only, no room name).
+function Get-KitPasswordRoom($Access) {
+    if ($Access.Password -or $Access.PublicGame -or $Access.FriendsOnly -or -not $Access.Relay) { return '' }
+    if ("$($Access.RelayRoom)" -notmatch '^[A-Za-z0-9_-]{3,24}$') { return '' }
+    return "$($Access.RelayRoom)".ToLowerInvariant()
+}
+# The password kept for that room name; '' when there is none (or a line edited into one no host may use).
+function Get-KitKeptPassword($Access) {
+    $room = Get-KitPasswordRoom $Access
+    $kept = "$($Access.KeptPassword)"
+    if (-not $room -or "$($Access.KeptPasswordRoom)".ToLowerInvariant() -ne $room) { return '' }
+    if ($kept -notmatch '^[^\s\x00-\x1f\x7f]{6,128}$' -or $kept.StartsWith('squadala-public-game:')) { return '' }
+    return $kept
+}
+# Keeps $Password for $Access's room name in coop-options.ini (nothing without one). A file that cannot be written: the
+# password counts for this session only, as before.
+function Save-KitKeptPassword([string]$Path, $Access, [string]$Password) {
+    $room = Get-KitPasswordRoom $Access
+    if (-not $room) { return }
+    try {
+        $lines = @()
+        if (Test-Path -LiteralPath $Path) { $lines = @([System.IO.File]::ReadAllLines($Path)) }
+        $lines = @($lines | Where-Object { $_ -notmatch '^\s*kept_password(_room)?\s*=' })
+        $lines += "kept_password = $Password", "kept_password_room = $room"
+        [System.IO.File]::WriteAllText($Path, (($lines -join "`r`n") + "`r`n"), [System.Text.UTF8Encoding]::new($false))
+    } catch {
+        Write-Host 'coop-options.ini could not be written: the join password is for this session only.'
+    }
 }
 
 # Saves the join password in coop-options.ini as 'server_password = ...' ('' to go back to a

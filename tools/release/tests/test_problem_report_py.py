@@ -52,6 +52,8 @@ class Masking(unittest.TestCase):
     def test_secrets_and_names(self):
         t = pr.protect("password = hunter2", pr.Mask(), USER, PC)
         self.assertEqual(t, "password = (removed)")
+        t = pr.protect("kept_password = ABCDEFGHJKLMNPQRSTUV\nkept_password_room = forest-gang", pr.Mask(), USER, PC)
+        self.assertEqual(t, "kept_password = (removed)\nkept_password_room = (removed)")
         self.assertIn("(removed)", pr.protect("invite code: ABCDE-FGHJK-LMNPQ", pr.Mask(), USER, PC))
         self.assertEqual(pr.protect("/home/testuser/x on testpc-01", pr.Mask(), USER, PC), "/home/<user>/x on <pc>")
         self.assertEqual(pr.protect("C:\\Users\\Bob\\x", pr.Mask(), "", ""), "C:\\Users\\<user>\\x")
@@ -1251,6 +1253,20 @@ class Kit(unittest.TestCase):
                      "silent 10 s, now through the relay"):
             self.assertIn(part, tail)
         self.assertNotIn("could not answer", tail)
+
+    def test_filter32_held_link_void_out_and_made_not_run(self):
+        for line in [
+                "[hos host] coop: lift: our held Link's own PreAbyss (the game's void-out reaction) not taken 4 times in this hold",
+                "[hos host] coop: lift: our held Link's own PreAbyss (the game's void-out reaction) not taken: it is in P2's hands at 1.00 -2.00 3.00",
+                "[hos host] coop: lift: our held Link's own PreAbyss (the game's void-out reaction) not taken: it is in P2's hands (place not read)",
+                "[hos host] coop: puppet: P2 Carry_Pvp made (actor 0x2ade188, state 3) but not run by the game after 10000 ms: kept and waited for (not a failed create)",
+                "[hos host] coop: puppet: P1 Dm_Npc_Navi_Look1 made (actor 0x2ade190, state 5) but not run by the game after 10000 ms: kept and waited for (not a failed create)"]:
+            self.assertFalse(pr.is_problem(line), line)
+        for line in [
+                "[hos host] coop: puppet: P1: actor 0x12 is a stray (its create timed out): deleted",
+                "[hos host] warning: coop: native player: P2's real Player was made but not run by the game in 10000 ms, 3x: P2's copy is the plain puppet until our next zone load (failure 1 of 3 this session) (the other players keep theirs)",
+                "[hos host] coop: lift: our held Link's own PreAbyss (the game's void-out reaction) not taken: something else failed"]:
+            self.assertTrue(pr.is_problem(line), line)
 
     def test_older_sessions_not_read_filter10(self):
         old = self.log("longshot_log.8.txt", "8" * 32, ["[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae"])

@@ -418,6 +418,23 @@ for (var hc = 0; hc < hostChoices.length; hc++) {
     check(readFile(sessionTxt) === hPw + "\r\n127.0.0.1\r\n27515\r\n", hWhat + "session.txt: " + readFile(sessionTxt));
 }
 
+// A room name in coop-options.ini: the password made for it is kept there and used again; another name, a new one.
+writeFile(kitOptions, kitOptionsText + "relay_room = Forest-Gang\r\n");
+newSession();
+playAs(0);
+var kept1 = coopSession.password, keptText = readFile(kitOptions);
+check(/^[0-9a-f]{32}$/.test(kept1) && keptText.indexOf("kept_password=" + kept1 + "\r\nkept_password_room=forest-gang") >= 0 &&
+      keptText.indexOf("relay_room = Forest-Gang") >= 0, "the made password kept with the room name");
+newSession();
+playAs(0);
+check(coopSession.password === kept1 && startedWindows[0].password === kept1 && readFile(kitOptions) === keptText,
+      "the same room name: the same password again");
+writeFile(kitOptions, keptText.replace("relay_room = Forest-Gang", "relay_room = lake-house"));
+newSession();
+playAs(0);
+check(coopSession.password !== kept1 && readFile(kitOptions).indexOf("kept_password_room=lake-house") >= 0,
+      "another room name: a new password, kept with it");
+
 // The kit's server_password, server_bind and server_allow (coop-options.ini), as Host.bat passes them: this PC's
 // players go to the bound address, and 127.0.0.1 is added to the allowed ones.
 writeFile(kitOptions, kitOptionsText + "server_password = hunter2x\r\nserver_bind = 25.1.2.3\r\n" +

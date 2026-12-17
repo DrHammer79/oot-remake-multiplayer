@@ -1519,6 +1519,11 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "dungeon maps (not the world map). Off: neither shows them."});
         out.push_back({Toggle("Names on map", options_.map_names), Act::kMapNames,
                        "Each player's name beside their arrow on the maps. Off: the arrows only."});
+        // player-markers-toggle-0144: this screen only, never sent; a Heroes vs Villains rule that hides a tag stays
+        // (the switch only takes markers away: CoopHook::KeepShownTags).
+        out.push_back({Toggle("Name tags", options_.name_tags), Act::kNameTags,
+                       "The other players' names over their heads. Off: you see no name tags; nothing changes for "
+                       "the others."});
         if (!models_.empty()) {   // (design-custom-models-0145 phase 2)
             out.push_back({Toggle("Show others' custom models", options_.others_models), Act::kOthersModels,
                            "Other players in a custom model you have installed too show as that model. Off: they "
@@ -1580,7 +1585,8 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "Proximity voice chat, the microphone and the voice mode."});
         out.push_back({PageRow("Controls", ""), Act::kOpenSetControls,
                        "The controller, keyboard and mouse, and the chat's commands."});
-        out.push_back({PageRow("Map", options_.map_players ? "On" : "Off"), Act::kOpenSetMap, "Players and their names on the map."});
+        out.push_back({PageRow("Map", options_.map_players || options_.name_tags ? "On" : "Off"), Act::kOpenSetMap,
+                       "Name tags, and players and their names on the map."});
         out.push_back({PageRow("Hosting", std::to_string(options_.max_players) + " players"), Act::kOpenSetHosting,
                        "What your next hosted game uses: players, room name, port, relay, password."});
         out.push_back({PageRow("Game", ""), Act::kOpenSetGame, "Saves, New Game+, the original game, Auto-rejoin and Damage taken."});
@@ -2510,12 +2516,11 @@ void Menu::EndTyping(bool keep) {
         if (!keep) {
             return;
         }
-        if (typed.empty() || !CoopTitleMenu::PasswordOk(typed)) {
-            note_ = {typed.empty() ? "Join password: type the new one first. It was not changed."
-                                   : "Join password: no spaces, at most 128 characters. It was not changed."};
+        if (!typed.empty() && !CoopTitleMenu::PasswordOk(typed)) {
+            note_ = {"Join password: no spaces, at most 128 characters. It was not changed."};
             return;
         }
-        request_ = Request{Request::Kind::kSetPassword, typed};
+        request_ = Request{Request::Kind::kSetPassword, typed};   // ("": a new random one, as the row says)
         show_password_ = true;   // (the new one shown, once the host takes it; the selection stays on this row)
         const auto lines = Lines();
         const auto same = std::find_if(lines.begin(), lines.end(), [](const Line& l) { return l.act == Act::kNewPassword; });
@@ -3330,6 +3335,7 @@ void Menu::Decide(Act act) {
     case Act::kVoice:
     case Act::kMapPlayers:
     case Act::kMapNames:
+    case Act::kNameTags:
     case Act::kOthersModels:
     case Act::kModel:
     case Act::kEnemyHearts:
@@ -3574,6 +3580,10 @@ void Menu::Change(Act act, int step) {
         break;
     case Act::kMapNames:
         options_.map_names = step > 0 ? true : step < 0 ? false : !options_.map_names;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    case Act::kNameTags:
+        options_.name_tags = step > 0 ? true : step < 0 ? false : !options_.name_tags;
         request_ = Request{Request::Kind::kSave, {}};
         break;
     case Act::kOthersModels:
@@ -4588,8 +4598,10 @@ void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
                 }
                 out.push_back({Action("Change join password", typing_password ? Masked(new_password_) + "_" : Ph("Type")),
                                Act::kNewPassword,
-                               "A new join password; Enter gives it to your game. Players who "
-                               "join from now on need it; players already in stay. No spaces, at most 128 characters."});
+                               typing_password && new_password_.empty()
+                                   ? "Type a new join password, or leave it empty and press Enter: your game makes a new random one."
+                                   : "A new join password; Enter gives it to your game. Players who "
+                                     "join from now on need it; players already in stay. No spaces, at most 128 characters."});
             }
         }
 }
@@ -4708,7 +4720,7 @@ Page Menu::SettingsGroup(Act act) {
         return Page::kSetYou;
     case Act::kController: case Act::kKeyboard: case Act::kOpenCommands:
         return Page::kSetControls;
-    case Act::kMapPlayers: case Act::kMapNames:
+    case Act::kMapPlayers: case Act::kMapNames: case Act::kNameTags:
         return Page::kSetMap;
     case Act::kOthersModels:
         return Page::kSetYou;

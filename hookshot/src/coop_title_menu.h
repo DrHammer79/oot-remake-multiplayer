@@ -159,7 +159,7 @@ struct Options {
     // Wins over public_game.
     bool friends_only = false;
     bool upnp = true;              // upnp (the host's router forward)
-    std::string password;          // server_password ("": a new one each session)
+    std::string password;          // server_password ("": a made one, kept with the room name: PasswordRoom)
     bool debug_panel = false;      // LICHII_COOP_DEBUG_PANEL
     bool cheats = false;           // LICHII_COOP_CHEATS
     int max_players = 4;           // max_players (the host's: 2 to kMaxPlayers)
@@ -170,6 +170,7 @@ struct Options {
     std::string voice_mic;         // LICHII_COOP_VOICE_MIC: the voice's microphone by its name ("": the game's)
     bool map_players = true;       // LICHII_COOP_MAP (0: no other players on the minimap and the pause map)
     bool map_names = true;         // LICHII_COOP_MAP_NAMES (0: their icons without names)
+    bool name_tags = true;         // LICHII_COOP_NAME_TAGS (0: no other player's name tag or edge arrow on this screen)
     // LICHII_COOP_OTHERS_MODELS (design-custom-models-0145 phase 2, "Show others' custom models"; 0: every other player as
     // without a model, ours still worn and sent; from the next start). On by default: it shows only files this PC has.
     bool others_models = true;
@@ -205,6 +206,18 @@ struct Options {
     // LICHII_COOP_VOICE's value while voice is on: "ptt" for push to talk, else "open" (open mic).
     std::string VoiceMode() const;
 };
+
+// The join password Host makes when the host gives none (no server_password) is kept with the room name it was made for,
+// so a friend's Join again still works after the host starts again: coop-options.ini kept_password and
+// kept_password_room (Host.bat keeps the same two lines, kit-paths.ps1).
+// The room name a private game's made password is kept with, in lower case as the relay has it; "": none is kept (a
+// password of the host's own, a public game, Steam friends only, no relay or room name): a new one each time.
+std::string PasswordRoom(const Options& o, bool friends_only);
+// The password kept for `room` (PasswordRoom's), or "": none, another room's, or not one a host may use.
+std::string KeptPassword(std::string_view options_ini, std::string_view room);
+// coop-options.ini's text with `password` kept for `room` (one room's at a time); as it was for no room or a password
+// no host may use.
+std::string KeepPassword(std::string_view options_ini, std::string_view room, std::string_view password);
 
 // coop.ini with what joining a server needs: server ("host:port"), name and
 // the join password (an empty one: the line commented out).

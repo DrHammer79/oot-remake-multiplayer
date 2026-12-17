@@ -49,9 +49,10 @@ struct EnetLife {
     ~EnetLife() { enet_deinitialize(); }
 };
 
-// Answers every STUN Binding request with the sender's own address.
+// Answers every STUN Binding request with the sender's own address (or answer_as: a router's in front of it).
 struct FakeStun {
     ENetSocket socket = ENET_SOCKET_NULL;
+    std::optional<nat::Addr> answer_as;
     FakeStun() {
         socket = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
         ENetAddress local = nat::to_enet(nat::Addr{0x7F000001u, 0});
@@ -75,7 +76,7 @@ struct FakeStun {
             if (n < 20) {
                 return;
             }
-            const nat::Addr who = nat::from_enet(from);
+            const nat::Addr who = answer_as.value_or(nat::from_enet(from));
             const auto port = static_cast<std::uint16_t>(who.port ^ 0x2112);
             const std::uint32_t ip = who.ip ^ nat::kStunCookie;
             std::vector<std::uint8_t> out = {0x01, 0x01, 0x00, 0x0C, 0x21, 0x12, 0xA4, 0x42};
@@ -119,8 +120,8 @@ struct Game {
         std::lock_guard lock(mutex);
         return asked;
     }
-    // Starts the real client where the hook was pointed.
-    void start_client() {
+    // Starts the real client where the hook was pointed. timeout_ms: both its link limits (0: the client's own).
+    void start_client(std::uint32_t timeout_ms = 0) {
         const auto t = target();
         REQUIRE(t.has_value());
         coop::net::ClientConfig config;
@@ -131,6 +132,10 @@ struct Game {
         config.hello.game_version = "1.1.1";
         config.hello.nickname = t->name;
         config.join_password = t->password;
+        if (timeout_ms != 0) {
+            config.timeout_ms = timeout_ms;
+            config.host_silence_timeout_ms = timeout_ms;
+        }
         client = std::make_unique<coop::net::Client>(std::move(config));
         REQUIRE(client->start());
     }
@@ -589,6 +594,186 @@ TEST_CASE("host menu: Host with an invite code, and a second game joins with onl
         CHECK(line.find(hs.invite) == std::string::npos);
         CHECK(line.find(hs.password) == std::string::npos);
     }
+}
+
+// A host's router as a UDP proxy on 127.0.0.1 in front of its server: what reaches it goes to the server, the server's
+// answers go back to whoever sent last. cut: everything is dropped (a direct way that died).
+struct CutProxy {
+    ENetSocket socket = ENET_SOCKET_NULL;
+    nat::Addr server;
+    std::optional<nat::Addr> client;
+    std::atomic<bool> cut{false};
+    std::atomic<int> forwarded{0};
+    explicit CutProxy(nat::Addr to) : server(to) {
+        socket = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
+        ENetAddress local = nat::to_enet(nat::Addr{0x7F000001u, 0});
+        REQUIRE(enet_socket_bind(socket, &local) == 0);
+        enet_socket_set_option(socket, ENET_SOCKOPT_NONBLOCK, 1);
+    }
+    ~CutProxy() { enet_socket_destroy(socket); }
+    nat::Addr address() const {
+        ENetAddress a{};
+        enet_socket_get_address(socket, &a);
+        return nat::Addr{0x7F000001u, a.port};
+    }
+    void pump() {
+        std::uint8_t data[4096];
+        for (;;) {
+            ENetAddress from{};
+            ENetBuffer in;
+            in.data = data;
+            in.dataLength = sizeof data;
+            const int n = enet_socket_receive(socket, &from, &in, 1);
+            if (n <= 0) {
+                return;
+            }
+            if (cut) {
+                continue;
+            }
+            const nat::Addr who = nat::from_enet(from);
+            std::optional<nat::Addr> to;
+            if (who == server) {
+                to = client;
+            } else {
+                client = who;
+                to = server;
+            }
+            if (!to) {
+                continue;
+            }
+            ENetAddress out = nat::to_enet(*to);
+            ENetBuffer buffer;
+            buffer.data = data;
+            buffer.dataLength = static_cast<std::size_t>(n);
+            enet_socket_send(socket, &out, &buffer, 1);
+            ++forwarded;
+        }
+    }
+};
+
+// design-room-direct-way-0144 fault C (test 6): Menu A hosts a private room with an invite, Menu B joins by the
+// room's name and password and gets the direct way (through A's "router", the proxy). The proxy is cut: B's helper
+// goes to the relay after the client's own silence time, and B's client is in again through the relay on the same
+// 127.0.0.1 port, with one "silent" line and no new connect.
+TEST_CASE("host menu: a room's direct way that dies goes back to the relay, same 127.0.0.1 port") {
+    namespace relay = coop::server::relay;
+    EnetLife enet;
+    relay::RelayServer relay_server(0, 0x7F000001u, relay::RelayConfig{});  // (127.0.0.1 only)
+    REQUIRE(relay_server.start());
+    const std::uint16_t relay_port = relay_server.port();
+    HosCoopHostOptions o = host_options();
+    CutProxy proxy(nat::Addr{0x7F000001u, o.port});
+    FakeStun host_stun;
+    host_stun.answer_as = proxy.address();   // (the host's internet address: its router, the proxy)
+    FakeStun guest_stun;
+    guest_stun.answer_as = nat::Addr{0x7F000001u, free_port()};   // (nobody there: the host's punches go nowhere)
+    std::atomic<bool> done{false};
+    std::thread serve([&] {
+        while (!done) {
+            relay_server.service(1);
+            host_stun.pump();
+            guest_stun.pump();
+            proxy.pump();
+        }
+    });
+    struct Stop {
+        std::atomic<bool>& done;
+        std::thread& serve;
+        ~Stop() {
+            done = true;
+            if (serve.joinable()) serve.join();
+        }
+    } stop_serving{done, serve};
+
+    std::mutex log_mutex;
+    std::vector<std::string> log;
+    const auto lines_with = [&](const std::string& part) {
+        std::lock_guard lock(log_mutex);
+        int n = 0;
+        for (const auto& line : log) n += line.find(part) != std::string::npos ? 1 : 0;
+        return n;
+    };
+    Game host_game;
+    CoopHostMenu::Hooks hh = host_game.hooks();
+    hh.log = [&](const std::string& line) {
+        std::lock_guard lock(log_mutex);
+        log.push_back(line);
+    };
+    hh.stun_servers = std::vector<nat::Addr>{host_stun.address()};
+    hh.allow_private = true;  // 127.0.0.1 is not an internet address
+    CoopHostMenu::Menu host(hh);
+    const std::string relay_via = "127.0.0.1:" + std::to_string(relay_port);
+    o.invite = 1;
+    o.relay_via = relay_via.c_str();
+    o.relay_room = "Forest-Gang";
+    REQUIRE(host.HostStart(&o) == 1);
+    REQUIRE(wait_for([&] { return status_of(host).invite_done != 0 && status_of(host).relay_room[0] != '\0'; }, 8000));
+    const HosCoopStatus hs = status_of(host);
+    REQUIRE(hs.invite[0] != '\0');
+    host_game.start_client();
+
+    Game guest_game;
+    CoopHostMenu::Hooks gh = guest_game.hooks();
+    gh.log = hh.log;
+    gh.stun_servers = std::vector<nat::Addr>{guest_stun.address()};
+    gh.helper_port = 0;  // any free one
+    gh.allow_private = true;
+    gh.direct_silence_ms = 1500;
+    CoopHostMenu::Menu guest(gh);
+    const std::string target = "Forest-Gang@" + relay_via;
+    HosCoopJoinOptions j{};
+    j.size = sizeof j;
+    j.target = target.c_str();
+    j.password = hs.password;
+    j.name = "Navi";
+    REQUIRE(guest.Join(&j) == 1);
+    REQUIRE(wait_for([&] { return status_of(guest).state == HOS_COOP_CONNECTED; }, 15000,
+                     [&] { host_game.client->service(0); }));
+    const Target t = *guest_game.target();
+    CHECK(t.server == "127.0.0.1");
+    CHECK(t.port != relay_port);
+    CHECK(t.first_way == "straight");
+    CHECK(lines_with("coop: join: direct way: result straight, ") == 1);
+    guest_game.start_client(1500);
+    REQUIRE(wait_joined(host, 2, {host_game.client.get(), guest_game.client.get()}, 10000, [&] {
+        host_game.client->service(0);
+        guest_game.client->service(0);
+    }));
+    CHECK(proxy.forwarded > 0);
+    CHECK(relay_server.relay().stats().to_host == 0);   // (read racily, but a count: no game datagram on the relay yet)
+
+    // The direct way dies.
+    proxy.cut = true;
+    bool dropped = false;
+    REQUIRE(wait_for(
+        [&] {
+            return dropped && guest_game.client->state() == coop::net::State::connected &&
+                   lines_with("now through the relay") == 1;
+        },
+        30000,
+        [&] {
+            host_game.client->service(0);
+            guest_game.client->service(0);
+            if (guest_game.client->state() != coop::net::State::connected) dropped = true;
+        }));
+    CHECK(lines_with("coop: join: direct way: silent ") == 1);
+    CHECK(guest_game.connects == 1);   // (the same 127.0.0.1 port: no new connect)
+    {
+        std::lock_guard lock(log_mutex);
+        for (const auto& line : log) {
+            if (line.rfind("coop: join: direct way", 0) != 0) continue;
+            CAPTURE(line);
+            CHECK(line.find("127.0.0.1") == std::string::npos);   // (no address in a room's lines)
+        }
+    }
+
+    guest_game.client->stop();
+    guest.Leave();
+    host_game.client->stop();
+    host.Leave();
+    done = true;
+    serve.join();
+    CHECK(relay_server.relay().stats().to_host > 0);   // (B's game went through the relay at the end)
 }
 
 TEST_CASE("host menu: CopyText cuts to fit and always ends the string") {
@@ -1421,6 +1606,24 @@ TEST_CASE("host menu: Steam ways: the helper says ME, dials only the host the se
         CHECK(line.find("200") == std::string::npos);   // (no Steam id in the log)
         CHECK(line.rfind("coop: net: Steam way: ", 0) == 0);
     }
+}
+
+TEST_CASE("host menu: Steam ways: never in a public game, nor at the start toward this PC's own server") {
+    using CoopSteamLink::WayForGame;
+    using CoopSteamLink::WayForStart;
+    const std::string room = coop::protocol::public_join_password("forest-4821");
+    CHECK(WayForGame("deku-tree"));
+    CHECK(WayForGame(""));
+    CHECK_FALSE(WayForGame(room));
+    // coop.ini's session at the game's start: a friend's address, a relay's, an invite code's join helper on this PC
+    CHECK(WayForStart("192.168.1.20", "deku-tree", false));
+    CHECK(WayForStart("relay.example.net", "deku-tree", false));
+    CHECK(WayForStart("127.0.0.1", "deku-tree", true));
+    CHECK_FALSE(WayForStart("127.0.0.1", "deku-tree", false));   // (Host.bat's own server, player 1's local game)
+    CHECK_FALSE(WayForStart("LocalHost", "deku-tree", false));
+    CHECK_FALSE(WayForStart("", "deku-tree", false));            // (solo)
+    CHECK_FALSE(WayForStart("relay.example.net", room, false));
+    CHECK_FALSE(WayForStart("127.0.0.1", room, true));
 }
 
 TEST_CASE("host menu: Steam ways: Steam not running is one log line, and the client is never told anything") {
