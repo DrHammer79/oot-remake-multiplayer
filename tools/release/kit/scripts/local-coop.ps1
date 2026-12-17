@@ -36,7 +36,7 @@ $script:KitLocalKeys = @('LICHII_COOP_PAD', 'LICHII_COOP_KEYBOARD', 'LICHII_COOP
 # Every variable a game of the session starts with (Set-KitLocalEnvironment), put back after the starts.
 $script:KitLocalRunKeys = $script:KitLocalKeys + @('OOT_COOP_LOCAL_HOST', 'HOS_WINDOW_NOACTIVATE', 'HOS_FULLSCREEN', 'HOS_FPS_MAX',
     'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'LONGSHOT_SET', 'HOS_COOP_WINDOW_RECT',
-    'HOS_COOP_WINDOW_STATE', 'LICHII_COOP_VOICE', 'LICHII_COOP_MUSIC', 'RX_VK_TEST_VRAM_MB')
+    'HOS_COOP_WINDOW_STATE', 'LICHII_COOP_VOICE', 'LICHII_COOP_MUSIC', 'RX_VK_TEST_VRAM_MB', 'OOT_COOP_VRAM_SHARE')
 # LICHII_COOP_VOICE as this script found it (design-voice-linux P2): game 1 (and a split-screen game) keeps it, games
 # 2..N start with off (voice only in game 1: this PC's one microphone, a remote voice heard once).
 $script:KitLocalVoiceAtLoad = $env:LICHII_COOP_VOICE
@@ -1752,6 +1752,9 @@ function Get-KitLocalGpuText {
 # The player's own RX_VK_TEST_VRAM_MB (the environment this script was started with, or the longshot_env.txt the game
 # reads) is kept as it is. One game (Solo, online, split screen): nothing set.
 $script:KitLocalVramAtLoad = $env:RX_VK_TEST_VRAM_MB
+# (fix-local-games-vram-over-allowance-0144: game 1's Start the games runs this script in game 1's environment, which holds
+# the share its own start set: OOT_COOP_VRAM_SHARE names it, so it is not taken for the player's own value)
+if ($script:KitLocalVramAtLoad -and $script:KitLocalVramAtLoad -eq $env:OOT_COOP_VRAM_SHARE) { $script:KitLocalVramAtLoad = $null }
 $script:KitLocalVramFloorMB = 4096   # (Longshot's own floor: 4 GB of video memory, its docs/user/requirements.md:26)
 # REFUSE vs WARN under the floor (an open owner point of the RCA): $true = no game is started; $false = a yellow line and
 # the games start with their share. Test-KitLocalVramRefused is the one place that reads it.
@@ -1848,8 +1851,15 @@ function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [i
     }
     # (fix-local-games-memory-share-0143: $VramMB, the game's share of the card (Get-KitLocalVramShare); the player's own
     # value, in the environment or the game's longshot_env.txt, is kept as it is)
+    # (fix-local-games-vram-over-allowance-0144: on Longshot 4 the same share goes in the game's vram-share.txt, which it reads
+    # again in play (kit-paths.ps1 Start-KitV4Play); OOT_COOP_VRAM_SHARE says the value is the kit's, for a launcher the game starts)
+    $script:KitV4VramShareMB = 0
     if ($script:KitLocalVramAtLoad) { $env:RX_VK_TEST_VRAM_MB = $script:KitLocalVramAtLoad }
-    elseif ($VramMB -gt 0 -and -not (Test-KitLocalVramOwn (Get-KitLocalEnvFiles $ProfileDir $GameDir))) { $env:RX_VK_TEST_VRAM_MB = "$VramMB" }
+    elseif ($VramMB -gt 0 -and -not (Test-KitLocalVramOwn (Get-KitLocalEnvFiles $ProfileDir $GameDir))) {
+        $env:RX_VK_TEST_VRAM_MB = "$VramMB"
+        $env:OOT_COOP_VRAM_SHARE = "$VramMB"
+        $script:KitV4VramShareMB = $VramMB
+    }
     # (v4 local co-op only, patch-v4 0049: the game writes its window's own state there; window memory, Update-KitLocalPlaces)
     if ($ProfileDir) {
         $now = Get-KitLocalPlaceFile $ProfileDir $script:KitLocalPlaceNowFile
@@ -2886,6 +2896,23 @@ function Restart-KitLocalHostV4($Layout, [int]$HostPid, [int]$Port, [string]$Pas
 # -PlaceOnly (game 1's module after a seat came back from Longshot's own restart): the running games are moved to their
 # parts and nothing else: no start, no restart, no result file. $Launch, $Close: Restart-KitLocalSeatV4's (tests).
 # Result: started= running= (<= $Players) failed= problem= restart= restarted= lost= notrefit=.
+# fix-local-games-vram-over-allowance-0144: writes $ShareMB to the vram-share.txt of each running seat of $Seats (1 = game 1)
+# whose game reads the kit's file (kit-paths.ps1 Test-KitV4VramFileOurs) and whose player set no RX_VK_TEST_VRAM_MB of their
+# own. Returns the seats written. Nothing for no share (no card read, or one game).
+function Set-KitV4RunningVramShare($Install, [int[]]$Seats, [int]$ShareMB) {
+    if ($ShareMB -le 0 -or $script:KitLocalVramAtLoad) { return @() }
+    $out = @()
+    foreach ($p in @($Seats)) {
+        $prof = Get-KitV4ProfileDir $Install $p
+        $gameDir = ''
+        try { $gameDir = (Get-KitV4Layout $Install $prof).GameDir } catch { }
+        if (-not (Test-KitV4VramFileOurs $prof $gameDir)) { continue }
+        if (Test-KitLocalVramOwn (Get-KitLocalEnvFiles $prof $gameDir)) { continue }
+        if (Set-KitV4VramShare $prof $ShareMB) { $out += $p }
+    }
+    return $out
+}
+
 function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [string]$Password, [int]$HostPid, [string]$Result, [switch]$Restart,
         [int]$PlaceSeconds = 120, [int]$Settle = 10, [string]$Reshape = '', [switch]$KeepHost, [switch]$PlaceOnly,
         [scriptblock]$Launch = $null, [scriptblock]$Close = $null) {
@@ -2918,6 +2945,10 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
             return @()
         }
     }
+    # (fix-local-games-vram-over-allowance-0144, row 1542: the games that run already, game 1 started alone included, take
+    # the session's share in play, from their vram-share.txt; a game the player holds to a value of their own is left alone)
+    $held = @(Set-KitV4RunningVramShare $Install (@(@(1) + $running) | Sort-Object -Unique) $vram.Share)
+    if ($held.Count) { Write-Host "Local co-op: the running game(s) $($held -join ', ') now keep to $($vram.Share) MB of video memory each too." }
     $fps = Get-KitLocalFps $Kit
     $script:KitLocalMusic = Get-KitLocalMusic $Kit   # (local_music: which games play the music, Set-KitLocalEnvironment)
     $l1 = Get-KitV4Layout $Install (Get-KitV4ProfileDir $Install 1)

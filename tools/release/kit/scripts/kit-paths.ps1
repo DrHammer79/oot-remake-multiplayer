@@ -5141,6 +5141,55 @@ function Get-KitV4KeepBase([string[]]$Entries, [string]$SettingsPath) {
 # in the profile's run log; the run before's is kept as squadala-run.1.log. Returns the builder's process.
 # $script:KitV4PlayRun (tests): a scriptblock (program, arguments, run log) -> a process-like object.
 $script:KitV4PlayRun = $null
+# fix-local-games-vram-over-allowance-0144 (row 1542: two games on an 8 GB card, each over the driver's allowance, both
+# 'device lost'): the share a local game starts with (local-coop.ps1 Set-KitLocalEnvironment) is read once, at its start, so a game that runs already when the session grows
+# (game 1 started alone, then Start the games / Start missing games) kept the whole card. Every game the kit starts on
+# Longshot 4 therefore reads its share of the card from its profile's squadala\vram-share.txt too: Longshot's own
+# RX_VK_TEST_ALLOWED_FILE (gpu/vk/vk_vma.cpp vram_usage: the file's MB bound the driver's allowance, read again once a
+# second; 0 or no file = the driver's), which every rule that gives memory back reads (texture budget, compaction, shadows,
+# mirrors). One game: 0. A local session writes its share there for every game it starts and every game that runs
+# (local-coop.ps1 Add-KitLocalCoopV4), so a running game shrinks in play. The player's own RX_VK_TEST_ALLOWED_FILE (the
+# environment, unless it is a kit file inherited from a game, or the first longshot_env.txt the game reads) is kept.
+$script:KitV4VramFileName = 'vram-share.txt'
+$script:KitV4VramFileAtLoad = $env:RX_VK_TEST_ALLOWED_FILE
+if ($script:KitV4VramFileAtLoad -and ([System.IO.Path]::GetFileName($script:KitV4VramFileAtLoad) -eq $script:KitV4VramFileName)) { $script:KitV4VramFileAtLoad = $null }
+# (the share in MB of the next Start-KitV4Play, set by local-coop.ps1 Set-KitLocalEnvironment; taken and put back to 0)
+$script:KitV4VramShareMB = 0
+function Get-KitV4VramFile([string]$ProfileDir) { return (Join-Path (Join-Path $ProfileDir 'squadala') $script:KitV4VramFileName) }
+# True when the first of $Files that is there sets $Name (a line <name>=<value>, not a note).
+function Test-KitEnvFileSets([string[]]$Files, [string]$Name) {
+    foreach ($f in @($Files | Where-Object { $_ })) {
+        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
+        $t = ''
+        try { $t = [System.IO.File]::ReadAllText($f) } catch { }
+        return ($t -match ('(?m)^[\uFEFF\s]*' + [regex]::Escape($Name) + '[ \t]*=[ \t]*[^\s#]'))
+    }
+    return $false
+}
+# The switch files a Longshot 4 game of $ProfileDir reads, the first there is taken (build-core game_env.rs file_of).
+function Get-KitV4EnvFiles([string]$ProfileDir, [string]$GameDir) {
+    if ($env:HOS_ENV_FILE) { return @($env:HOS_ENV_FILE) }
+    $f = @()
+    if ($ProfileDir) { $f += (Join-Path $ProfileDir 'longshot_env.txt') }
+    if ($GameDir) { $f += @((Join-Path $GameDir 'config\longshot_env.txt'), (Join-Path $GameDir 'longshot_env.txt')) }
+    return $f
+}
+# Whether the games of $ProfileDir read the kit's share file (false: the player's own RX_VK_TEST_ALLOWED_FILE).
+function Test-KitV4VramFileOurs([string]$ProfileDir, [string]$GameDir) {
+    if ($script:KitV4VramFileAtLoad) { return $false }
+    return (-not (Test-KitEnvFileSets (Get-KitV4EnvFiles $ProfileDir $GameDir) 'RX_VK_TEST_ALLOWED_FILE'))
+}
+# Writes $MB (0: the driver's allowance) to the profile's share file; true when written.
+function Set-KitV4VramShare([string]$ProfileDir, [int]$MB) {
+    if (-not $ProfileDir) { return $false }
+    $f = Get-KitV4VramFile $ProfileDir
+    try {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $f) | Out-Null
+        [System.IO.File]::WriteAllText($f, "$([math]::Max(0, $MB))`r`n")
+        return $true
+    } catch { return $false }
+}
+
 # Run values outlive Longshot's own restart (fix-v4-restart-runset, patch-v4 0032): the builder starts the game again
 # without LONGSHOT_SET (build-driver play.rs ONE_OFF_VARS), so the whole run list (LONGSHOT_SET's and $Set's, $Set winning)
 # also goes in LONGSHOT_KEEP, with LONGSHOT_KEEP_BASE from the profile's settings.toml (Get-KitV4KeepBase), for this start's
@@ -5172,7 +5221,14 @@ function Start-KitV4Play($Layout, [string[]]$Set = @()) {
     $a = @('play', '--profile', $Layout.Profile)
     foreach ($s in $Set) { $a += @('--set', $s) }
     $a += @('--output', 'user')
-    $had = @{ LONGSHOT_CACHE = $env:LONGSHOT_CACHE; LONGSHOT_KEEP = $env:LONGSHOT_KEEP; LONGSHOT_KEEP_BASE = $env:LONGSHOT_KEEP_BASE }
+    $had = @{ LONGSHOT_CACHE = $env:LONGSHOT_CACHE; LONGSHOT_KEEP = $env:LONGSHOT_KEEP; LONGSHOT_KEEP_BASE = $env:LONGSHOT_KEEP_BASE
+        RX_VK_TEST_ALLOWED_FILE = $env:RX_VK_TEST_ALLOWED_FILE }
+    # (fix-local-games-vram-over-allowance-0144: the game's share of the card, read again in play; one game: 0)
+    $share = $script:KitV4VramShareMB
+    $script:KitV4VramShareMB = 0
+    if ($Layout -and $Layout.Profile -and (Test-KitV4VramFileOurs $Layout.Profile $Layout.GameDir) -and (Set-KitV4VramShare $Layout.Profile $share)) {
+        $env:RX_VK_TEST_ALLOWED_FILE = Get-KitV4VramFile $Layout.Profile
+    }
     try {
         if ($keepList.Count) {
             $env:LONGSHOT_KEEP = $keepList -join ','
@@ -5273,15 +5329,29 @@ function Get-KitNucleusErrorFiles([string[]]$Dirs, [int]$Max = 3) {
 # HardwareInformation.qwMemorySize (Win32_VideoController.AdapterRAM stops at 4 GB). @() when unreadable; never
 # throws. $script:KitGpuMemoryOf: tests (a scriptblock returning @{ Name; GB } items).
 $script:KitGpuMemoryOf = $null
+# Whether a display class entry (its MatchingDeviceId, e.g. pci\ven_1002&dev_7312) is an adapter of $Present (the PNP
+# device ids Windows lists now). Nothing listed, or an entry with no id: true (as before: never a card less).
+function Test-KitGpuPresent([string]$MatchingId, [string[]]$Present) {
+    $Present = @($Present | Where-Object { $_ })
+    if (-not $MatchingId -or -not $Present.Count) { return $true }
+    foreach ($d in $Present) { if ($d.StartsWith($MatchingId, [System.StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    return $false
+}
 function Get-KitGpuMemory {
     if ($script:KitGpuMemoryOf) { return @(& $script:KitGpuMemoryOf) }
     $out = @()
+    # (fix-local-games-vram-over-allowance-0144: the class key keeps the entries of cards no longer in the PC; one of them, larger
+    # than the card there is, would give each local game a share over its half. Only the adapters Windows has now, when it
+    # says which: Test-KitGpuPresent)
+    $present = @()
+    try { $present = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { "$($_.PNPDeviceID)" } | Where-Object { $_ }) } catch { }
     try {
         $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
         # (SilentlyContinue: the class's Properties key refuses a plain user; Stop would end the whole list there)
         foreach ($key in @(Get-ChildItem -LiteralPath $class -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) {
             $p = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
             if (-not $p -or -not $p.DriverDesc) { continue }
+            if (-not (Test-KitGpuPresent "$($p.MatchingDeviceId)" $present)) { continue }
             $m = $p.'HardwareInformation.qwMemorySize'
             if ($null -eq $m) { $m = $p.'HardwareInformation.MemorySize' }
             if ($m -is [byte[]]) { $m = if ($m.Length -ge 8) { [BitConverter]::ToUInt64($m, 0) } elseif ($m.Length -ge 4) { [BitConverter]::ToUInt32($m, 0) } else { 0 } }
