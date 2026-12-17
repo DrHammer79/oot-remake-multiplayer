@@ -2436,7 +2436,7 @@ TEST_CASE("hookshot: a guest that joins with a file loaded asks for the host's s
     CHECK(in_game.find("g_own_race = !client.is_host() && client.race();") != std::string::npos);
     CHECK(frame.find("g_own_race = choice == save::FolderChoice::coop && client.race();") != std::string::npos);
     CHECK(ask.find("g_own_race = false;") != std::string::npos);
-    CHECK(frame.find("save::rejoined_in_game(g_decided, g_ended, connected, g_in_game)") != std::string::npos);
+    CHECK(frame.find("save::rejoined_in_game(g_decided, g_ended, connected, FolderBusyLocked())") != std::string::npos);
     // Row 273: a role change in the same client (host migration, a reconnect to a restarted server) ends the choice,
     // every choice records its role, and on the title a game that is no live guest goes home through RemountLocked.
     CHECK(frame.find("save::role_changed(g_decided, connected, g_decided_host,") != std::string::npos);
@@ -2447,7 +2447,7 @@ TEST_CASE("hookshot: a guest that joins with a file loaded asks for the host's s
     // no session), and only a game no live session holds goes home.
     CHECK(frame.find("g_group_save = g_decided_host && save::keeps_group_save(") != std::string::npos);
     CHECK(frame.find("if (own != g_dir && !g_group_save) {") != std::string::npos);
-    CHECK(in_game.find("save::keeps_group_save(save::is_coop_dir(g_dir), OthersIn(client))") != std::string::npos);
+    CHECK(in_game.find("save::keeps_group_save(save::is_coop_dir(StoryDirLocked()), OthersIn(client))") != std::string::npos);
     CHECK(frame.find("HomeFrame();\n    PendingFrame();") != std::string::npos);
     CHECK(frame.find("save::home_due(") == std::string::npos);
     const std::string home = body("void HomeFrame() {");
@@ -2456,7 +2456,7 @@ TEST_CASE("hookshot: a guest that joins with a file loaded asks for the host's s
     CHECK(frame.find("if (over) OverLocked();") != std::string::npos);
     CHECK(frame.find("save::decide_again(") == std::string::npos);
     const std::string over = body("void OverLocked() {");
-    CHECK(over.find("save::decide_again(g_decided, true, g_in_game)") != std::string::npos);
+    CHECK(over.find("save::decide_again(g_decided, true, FolderBusyLocked())") != std::string::npos);
     CHECK(over.find("Remount") == std::string::npos);   // (never under a game played: HomeFrame decides)
     const std::string solo = body("void SoloFrame() {");
     const auto solo_over = solo.find("OverLocked();");
@@ -2552,7 +2552,7 @@ TEST_CASE("hookshot: a guest's ask makes the host's game save first, with the ca
           save.find("std::lock_guard lock(g_mutex);", take));
     CHECK(save.find("if (fresh && !open) g_save_request_due.store(true, std::memory_order_release);") !=
           std::string::npos);
-    CHECK(save.find(": send.fresh ? save::newest_slot(g_dir)") != std::string::npos);
+    CHECK(save.find(": send.fresh ? save::newest_slot(story)") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the title's and the Map page's main addresses are offsets, made guest ones only by MainBase()") {
@@ -2971,9 +2971,9 @@ TEST_CASE("hookshot: every switch of the save folder marks the game's save list 
     CHECK(p0008.find("+    if (coop_restage && live && s && coop_same_dir(s->committed, committed)) {") != std::string::npos);
     CHECK(p0008.find("+        if (!s->handles && !s->writers && !s->notes && !s->deleted && !s->lost) {") !=
           std::string::npos);
-    const auto later = save.find("if (g_root && g_remount && save::is_coop_dir(g_dir)) {");
+    const auto later = save.find("if (g_root && g_remount && save::is_coop_dir(StoryDirLocked())) {");
     REQUIRE(later != std::string::npos);
-    CHECK(save.find("g_pending = g_dir;", later) < save.find("WriteSlot(*slot);", later));
+    CHECK(save.find("g_pending = StoryDirLocked();", later) < save.find("WriteSlot(*slot);", later));
     const std::string title = ReadFile(kRepo / "hookshot" / "src" / "coop_title.cpp");
     CHECK(title.find("constexpr std::uint64_t kCaptionReload = 0xf6da40;") != std::string::npos);
     CHECK(title.find("constexpr std::uint64_t kCaptionBusy = 0x33ad380;") != std::string::npos);
