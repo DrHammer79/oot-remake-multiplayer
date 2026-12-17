@@ -956,6 +956,12 @@ void RunFrame(State& s, std::uint64_t now) {
         // P2: the clock with the champion hold. A new run starts it at wave 1; a host change (or a clock out of step
         // with the run's wave) goes on from the run's wave as beginning now (that wave may run up to one wave long).
         const std::uint16_t run_wave = std::max<std::uint16_t>(clock.wave, 1);
+        // rca-trial-no-enemies-0144: the waves count here whether or not the spawn step runs: said when it does not.
+        static CoopRogueDirector::DriveWatch drive;
+        if (const auto line = drive.Step(clock.run_id, run_wave, now, CoopRogueDirector::DrivenAt(clock.run_id))) {
+            Log(*line);
+            CoopHook::LocalNotice("The trial could not bring its enemies.");
+        }
         g_champion_clock.SetBosses((clock.flags & CoopRogue::kFlagBosses) != 0);  // design-rogue-bosses B1
         if (clock.run_id != g_champion_clock_run || g_champion_clock.Wave() != run_wave) {
             if (run_wave == 1) {

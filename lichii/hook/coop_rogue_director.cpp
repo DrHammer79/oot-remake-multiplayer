@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <mutex>
 #include <utility>
 
@@ -19,6 +20,8 @@ struct Shared {
     RunView view;
     std::atomic<bool> on{false};
     std::vector<Kill> kills;
+    std::uint32_t driven_run = 0;   // NoteDriven
+    std::uint64_t driven_ms = 0;
 };
 Shared& TheShared() {
     static Shared shared;
@@ -70,6 +73,39 @@ void DropKills() {
     Shared& s = TheShared();
     std::lock_guard lock(s.mutex);
     s.kills.clear();
+}
+
+void NoteDriven(std::uint32_t run_id, std::uint64_t now_ms) {
+    Shared& s = TheShared();
+    std::lock_guard lock(s.mutex);
+    s.driven_run = run_id;
+    s.driven_ms = now_ms;
+}
+
+std::optional<std::uint64_t> DrivenAt(std::uint32_t run_id) {
+    Shared& s = TheShared();
+    std::lock_guard lock(s.mutex);
+    if (s.driven_ms == 0 || s.driven_run != run_id) {
+        return std::nullopt;
+    }
+    return s.driven_ms;
+}
+
+std::optional<std::string> DriveWatch::Step(std::uint32_t run_id, std::uint16_t wave, std::uint64_t now_ms,
+                                            std::optional<std::uint64_t> driven_ms) {
+    if (run_id != run_id_ || since_ms_ == 0) {
+        run_id_ = run_id;
+        since_ms_ = now_ms;
+        said_wave_ = 0;
+    }
+    if (driven_ms) {
+        since_ms_ = std::max(since_ms_, *driven_ms);
+    }
+    if (now_ms < since_ms_ + kStaleMs || said_wave_ == wave) {
+        return std::nullopt;
+    }
+    said_wave_ = wave;
+    return "wave " + std::to_string(wave) + ": no enemies: the spawn step does not run (co-op off / no walk)";
 }
 
 std::uint16_t WaveAt(std::uint32_t elapsed_ms) {
@@ -179,6 +215,10 @@ std::vector<Ask> Director::Tick(std::uint64_t now_ms, std::uint16_t wave, unsign
     if (!running_ || wave == 0) {
         return asks;
     }
+    if (wave > wave_ || wave_ms_ == 0) {
+        wave_ms_ = now_ms;
+        wave_binds_ = 0;
+    }
     if (wave > wave_) {
         const std::uint16_t was = wave_;
         if (was != 0) {
@@ -236,6 +276,7 @@ void Director::Bound(std::uint64_t tag) {
         return;
     }
     it->second.bound = true;
+    ++wave_binds_;
     if (it->second.wave == wave_) {
         ++made_index_;
     }
@@ -352,6 +393,36 @@ void Director::End() {
     std::vector<std::string> lines = std::move(lines_);
     *this = Director{};
     lines_ = std::move(lines);
+}
+
+std::optional<BarrenWave> Director::Barren(std::uint64_t now_ms, const WaveFacts& facts) {
+    const auto wave = waves_.find(wave_);
+    if (!running_ || wave_ == 0 || barren_said_ == wave_ || wave_binds_ != 0 || wave == waves_.end() ||
+        wave->second.planned == 0 || wave->second.made != 0 || now_ms < wave_ms_ + kBarrenMs) {
+        return std::nullopt;
+    }
+    barren_said_ = wave_;
+    BarrenWave out;
+    std::string why;
+    out.notice = "The trial could not bring its enemies.";
+    if (!facts.link) {
+        why = "Link not read";
+    } else if (facts.waiting != 0) {
+        char at[64];
+        std::snprintf(at, sizeof(at), "%.1f %.1f %.1f", static_cast<double>((*facts.link)[0]),
+                      static_cast<double>((*facts.link)[1]), static_cast<double>((*facts.link)[2]));
+        why = "no spot (" + std::to_string(facts.candidates) + " candidates, our Link at " + at + ")";
+        out.notice = "No room for enemies here: move around.";
+    } else if (!queue_.empty() && !MayMake(facts.counts, facts.caps)) {
+        const auto of = [](std::size_t n, std::size_t most) { return std::to_string(n) + "/" + std::to_string(most); };
+        why = "cap awake " + of(facts.counts.awake, facts.caps.awake) + " own " + of(facts.counts.own, facts.caps.own) +
+              " total " + of(facts.counts.total, facts.caps.total);
+        out.notice.clear();
+    } else {
+        why = "asked, not made";
+    }
+    out.line = "rogue: wave " + std::to_string(wave_) + ": 0 of " + std::to_string(wave->second.planned) + " made: " + why;
+    return out;
 }
 
 std::vector<std::string> Director::TakeLines() { return std::exchange(lines_, {}); }

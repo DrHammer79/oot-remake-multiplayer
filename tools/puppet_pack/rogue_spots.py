@@ -5,7 +5,7 @@
 design-rogue-hordes P1 (coord reports/design-rogue-hordes.md 2 "Floor the game itself proves", N5, appendix C): the
 module has no ground or navmesh query, so a wave's enemy may only rise where the game's own data puts a body on the
 floor: the floor markers of extra_spots.py (DestinationAnchor with its facing, WarpSafePosAnchor, StartPos, grass).
-For each arena scene (coop_rogue_run.h kArenas) every such marker of the scene is kept (not only those near a placed
+For each arena scene (coop_rogue_run.h kArenas) every such marker of the fight room (the start's side of its doors) is kept (not only those near a placed
 enemy: an arena's enemies are ours), in a stable order, one of any two closer than APART_M dropped. An arena needs
 MOST_LEAST markers (N5); below that it is still written and the run uses its learned points too (design 6 P1
 fallback), and the tool exits 1 so the shortfall is seen. No pack rebuild: the table is compiled into the module.
@@ -16,6 +16,7 @@ N5 "16 markers" count is for sealed rooms), and every exit actor of the scene (i
 point (x, z) in kRogueFieldExits, which tests/lichii/rogue_arena_test.cpp holds at R + 30 m or more from the middle.
 """
 import argparse
+import math
 import os
 import sys
 
@@ -27,6 +28,7 @@ from .extra_spots import at, f, facing, is_ground  # noqa: E402
 
 ARENAS = ("BarinadeStage", "GanondorfStage", "StalfosWeakStage")  # coop_rogue_run.h kArenas, by id
 APART_M = 4.0
+DOOR_M = 5.0  # the two landings of one door (4 m apart in the game's rooms)
 MOST_LEAST = 16
 FIELD_SCENES = ("HyruleField_Child", "HyruleField_Adult")  # coop_rogue_arena.h kRows "HyruleField", by age
 FIELD_CENTRE = (100.0, 100.0)  # (x, z): coop_rogue_arena.h kRows' centre_x, centre_z
@@ -44,10 +46,40 @@ def arena_points(actors):
     return kept
 
 
+def room_points(actors):
+    """A sealed arena's floor markers on its start's side of every door: a run never leaves the fight room.
+
+    A door is a pair of DestinationAnchors that face away from each other within DOOR_M, one landing on each side."""
+    starts = sorted(at(a) for a in actors if str(a.get("Gyaml", "")) == "StartPos")
+    anchors = [(at(a), facing(a)) for a in actors if str(a.get("Gyaml", "")) == "DestinationAnchor"]
+    if not starts:
+        return arena_points(actors)
+    doors = []  # (middle x, middle z, the start's side x, z)
+    for p, fp in anchors:
+        for q, fq in anchors:
+            gap = (p[0] - q[0], p[2] - q[2])
+            away = fp[0] * fq[0] + fp[1] * fq[1] < -0.9 and gap[0] * fp[0] + gap[1] * fp[1] > 0.0
+            if not away or math.hypot(*gap) > DOOR_M:
+                continue
+            middle = ((p[0] + q[0]) / 2, (p[2] + q[2]) / 2)
+            if (starts[0][0] - middle[0]) * fp[0] + (starts[0][2] - middle[1]) * fp[1] > 0.0:
+                doors.append((*middle, *fp))
+
+    def in_room(a):
+        x, _, z = at(a)
+        return all((x - mx) * fx + (z - mz) * fz > 0.0 for mx, mz, fx, fz in doors)
+
+    return arena_points([a for a in actors if in_room(a)])
+
+
 def arenas(scenes):
-    """[(arena, [(at, facing)])] in kArenas order, then the field scenes' circle points (missing: no points)."""
-    sealed = [(name, arena_points(scenes.get(name, []))) for name in ARENAS]
-    return sealed + [(name, field_points(scenes.get(name, []))) for name in FIELD_SCENES]
+    """[(arena, [(at, facing)])] in kArenas order, then the field scenes' circle points (missing: no points).
+
+    One Banc holds both ages' field (coop_rogue_arena.h kRows): an age with no marker of its own takes the other's."""
+    sealed = [(name, room_points(scenes.get(name, []))) for name in ARENAS]
+    field = {name: field_points(scenes.get(name, [])) for name in FIELD_SCENES}
+    either = next((points for points in field.values() if points), [])
+    return sealed + [(name, field[name] or either) for name in FIELD_SCENES]
 
 
 def inside(p, centre=FIELD_CENTRE, r=FIELD_R):
