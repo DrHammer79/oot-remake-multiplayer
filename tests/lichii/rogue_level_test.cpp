@@ -478,11 +478,22 @@ TEST_CASE("rogue level W1b: the swords are one family: x2 across them, one eleme
     CHECK(lv::Weight(ByArsenal("great_edge"), me, table) == 20);
     // One element a family (fake rows: none of the sword's element rows is live yet).
     const auto sword = static_cast<std::uint8_t>(I::sword), master = static_cast<std::uint8_t>(I::master_sword);
-    const std::array<lv::Row, 3> swords{{
-        {1, Kind::item, 3, lv::kAgesBoth, 0, 0, 0, false, "Frost Blade", sword, 1},
-        {2, Kind::item, 3, lv::kAgesBoth, 0, 0, 0, false, "Flame Master", master, 2},
-        {3, Kind::item, 3, lv::kAgesBoth, 0, 0, 0, false, "Plain Master", master, lv::kNoElement},
-    }};
+    const auto fake_row = [](std::uint8_t id, std::uint8_t item, std::uint8_t element) {
+        lv::Row r;
+        r.id = id;
+        r.kind = Kind::item;
+        r.max_level = 3;
+        r.item = item;
+        r.element = element;
+        return r;
+    };
+    const std::vector<lv::Row> swords = [&] {   // (frost sword, flame Master Sword, plain Master Sword)
+        std::vector<lv::Row> v;
+        v.push_back(fake_row(1, sword, 1));
+        v.push_back(fake_row(2, master, 2));
+        v.push_back(fake_row(3, master, lv::kNoElement));
+        return v;
+    }();
     lv::Me fake;
     fake.items = Bit(I::sword) | Bit(I::master_sword);
     CHECK(lv::Weight(swords[1], fake, swords) == 10);
