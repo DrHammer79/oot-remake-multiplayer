@@ -2489,8 +2489,9 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 e.rechoose = true;
             }
             if (e.stand_due && !e.dying) {
-                // design-boss-softlocks-0144 P3 (ThroneWatch): its Sit's end, as its own brain sets it.
-                e.stand_due = false;
+                // design-boss-softlocks-0144 P3 (ThroneWatch): its Sit's end, as its own brain sets it. Still due
+                // until the call is made (Pending::rechoose's answer): a call the frame could not make is asked again.
+                pending_stand_ = true;
                 CoopPuppet::Call c;
                 c.function = main_base + addr::kSetBrainVerb;
                 c.x[0] = bsa;
@@ -2830,6 +2831,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             allocating_ = false;
         } else if (pending_ == Pending::rechoose || pending_ == Pending::restart) {
             pending_bsa_ = 0;  // (still asked: the next frame calls it again)
+            pending_stand_ = false;  // (a stand-up too: stand_due stays)
         } else {
             Made(false);
         }
@@ -2961,10 +2963,13 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             break;
         }
         case Pending::rechoose:
-            if (Entry* e = Find(std::exchange(pending_bsa_, 0)); e != nullptr && e->role == Role::owner) {
+            if (Entry* e = Find(std::exchange(pending_bsa_, 0)); e != nullptr && std::exchange(pending_stand_, false)) {
+                e->stand_due = false;  // design-boss-softlocks-0144 P3: the stand-up made (counted as throne_stood)
+            } else if (e != nullptr && e->role == Role::owner) {
                 e->rechoose = false;
                 ++counts_.owner_rechosen;
             }
+            pending_stand_ = false;
             break;
         case Pending::restart:
             NoteAnswer("its move started over as ours", result, true);
