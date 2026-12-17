@@ -646,7 +646,8 @@ void SetCopyCtx() {
     // design-copy-feel-guards-0142 phase 1 (patch 0092): no "feel" line after a play with this one = nothing counted.
     LOG_INFO(Core, "coop: copy ctx: feel requests (rumble, camera shake, HUD notice) {}",
              WrapIn(HOS_COOP_WRAP_FEEL_RUMBLE) && WrapIn(HOS_COOP_WRAP_FEEL_SHAKE) && WrapIn(HOS_COOP_WRAP_FEEL_NOTICE)
-                 ? "wrapped: counted inside another player's update (count only)"
+                 ? (refuse ? "wrapped: refused inside another player's copy's update (counted)"
+                           : "wrapped: counted inside another player's update (count only)")
                  : "not all wrapped in this hookshot.exe (patch 0092, v4 0078)");
     if (CoopRide::HorseSeatOn()) {
         // design-epona-native-seat-0144 P2 (patch 0095): without the wraps the read guard (coop_horse_call.h) stays.
