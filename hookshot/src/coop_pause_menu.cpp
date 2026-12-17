@@ -2510,12 +2510,11 @@ void Menu::EndTyping(bool keep) {
         if (!keep) {
             return;
         }
-        if (typed.empty() || !CoopTitleMenu::PasswordOk(typed)) {
-            note_ = {typed.empty() ? "Join password: type the new one first. It was not changed."
-                                   : "Join password: no spaces, at most 128 characters. It was not changed."};
+        if (!typed.empty() && !CoopTitleMenu::PasswordOk(typed)) {
+            note_ = {"Join password: no spaces, at most 128 characters. It was not changed."};
             return;
         }
-        request_ = Request{Request::Kind::kSetPassword, typed};
+        request_ = Request{Request::Kind::kSetPassword, typed};   // ("": a new random one, as the row says)
         show_password_ = true;   // (the new one shown, once the host takes it; the selection stays on this row)
         const auto lines = Lines();
         const auto same = std::find_if(lines.begin(), lines.end(), [](const Line& l) { return l.act == Act::kNewPassword; });
@@ -4588,8 +4587,10 @@ void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
                 }
                 out.push_back({Action("Change join password", typing_password ? Masked(new_password_) + "_" : Ph("Type")),
                                Act::kNewPassword,
-                               "A new join password; Enter gives it to your game. Players who "
-                               "join from now on need it; players already in stay. No spaces, at most 128 characters."});
+                               typing_password && new_password_.empty()
+                                   ? "Type a new join password, or leave it empty and press Enter: your game makes a new random one."
+                                   : "A new join password; Enter gives it to your game. Players who "
+                                     "join from now on need it; players already in stay. No spaces, at most 128 characters."});
             }
         }
 }
