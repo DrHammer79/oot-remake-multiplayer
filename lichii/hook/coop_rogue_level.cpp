@@ -97,6 +97,18 @@ bool PairsWithMine(const Row& row, const Me& me, std::span<const Row> table) {
     return false;
 }
 
+// Item upgrades: I own another row of `row`'s item (`element_only`: another ELEMENT row of it).
+bool OwnsOtherOfItem(const Row& row, const Me& me, std::span<const Row> table, bool element_only) {
+    for (const auto& [id, level] : me.owned) {
+        if (id == row.id || level <= 0) continue;
+        const Row* r = RowOf(table, id);
+        if (r != nullptr && r->kind == Kind::item && r->item == row.item && (!element_only || r->element != kNoElement)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 std::uint32_t Weight(const Row& row, const Me& me, std::span<const Row> table) {
@@ -111,8 +123,13 @@ std::uint32_t Weight(const Row& row, const Me& me, std::span<const Row> table) {
     if (have == 0 && row.kind == Kind::ability && Used(me, table, Kind::ability) >= me.ability_slots) return 0;
     if (row.kind == Kind::combo && (!AtMax(row.partner_a, me, table) || !AtMax(row.partner_b, me, table))) return 0;
     if (row.kind != Kind::combo && ReplacedByMine(row.id, me, table)) return 0;
+    if (row.kind == Kind::item) {
+        if (!me.HasItem(row.item)) return 0;   // (an item I do not have: never offered)
+        if (row.element != kNoElement && OwnsOtherOfItem(row, me, table, true)) return 0;   // (one element per item)
+    }
     std::uint32_t w = 10;
     if (have > 0) w *= 2;
+    if (row.kind == Kind::item && OwnsOtherOfItem(row, me, table, false)) w *= 2;   // (build into one item)
     if (PairsWithMine(row, me, table)) w *= 3;
     if (row.kind == Kind::grant && me.hearts_low) w *= 2;
     return w;
@@ -162,6 +179,7 @@ Kind KindOf(ar::Kind k) {
     case ar::Kind::ability: return Kind::ability;
     case ar::Kind::upgrade: return Kind::upgrade;
     case ar::Kind::combo: return Kind::combo;
+    case ar::Kind::item: return Kind::item;
     }
     return Kind::weapon;
 }
@@ -192,6 +210,11 @@ struct Built {
             r.partner_a = IdOf(a.partner_a);
             r.partner_b = IdOf(a.partner_b);
             r.name = a.name;
+            if (a.kind == ar::Kind::item) {   // (item upgrades P1b: the item it acts on, its element)
+                static_assert(static_cast<int>(ar::Item::nayrus_love) < kMostItems, "coop_rogue_level: Me::items");
+                r.item = static_cast<std::uint8_t>(a.item);
+                r.element = a.element == ar::Element::none ? kNoElement : static_cast<std::uint8_t>(1 + static_cast<int>(a.element));
+            }
             rows.push_back(r);
         }
         // Phase 3's grant rows (design 4.5): {id, kind, max level, ages, cap = max level, -, -, filler, name}.
@@ -283,9 +306,11 @@ std::vector<std::pair<std::uint8_t, std::uint8_t>> Gained(const Picks& was, cons
     return out;
 }
 
-Me MeOf(const Picks& p, std::uint8_t age, bool hearts_low, std::span<const std::pair<std::uint8_t, int>> held) {
+Me MeOf(const Picks& p, std::uint8_t age, bool hearts_low, std::span<const std::pair<std::uint8_t, int>> held,
+        std::uint32_t items) {
     Me me;
     me.age = age;
+    me.items = items;
     me.hearts_low = hearts_low;
     for (const auto& [id, l] : p.rows) me.owned.emplace_back(id, static_cast<int>(l));
     for (const auto& [id, l] : held) {

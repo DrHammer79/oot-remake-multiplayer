@@ -64,8 +64,10 @@ std::vector<std::string_view> Words(std::string_view text) {
 
 std::string_view Short(const CoopRogueWaves::KindRow& row) {
     constexpr std::string_view kBossPrefix = "Enemy_MiddleBoss_";
+    constexpr std::string_view kDungeonBossPrefix = "Enemy_DungeonBoss_";
     constexpr std::string_view kPrefix = "Enemy_";
     if (row.actor.starts_with(kBossPrefix)) return row.actor.substr(kBossPrefix.size());
+    if (row.actor.starts_with(kDungeonBossPrefix)) return row.actor.substr(kDungeonBossPrefix.size());
     return row.actor.starts_with(kPrefix) ? row.actor.substr(kPrefix.size()) : row.actor;
 }
 

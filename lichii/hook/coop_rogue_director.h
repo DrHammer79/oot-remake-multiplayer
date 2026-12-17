@@ -46,6 +46,7 @@ struct RunView {
     std::uint8_t arena = 0;
     std::uint8_t players = 1;  // the party when the countdown began (at least 1)
     bool bosses = false;       // design-rogue-bosses B1: the host's run has boss waves (trial_run flags kFlagBosses)
+    bool arena_boss = false;   // B3: ... and the arena's own dungeon boss (kFlagArenaBoss)
     // F2: our share now (the roster: players in the arena by trial_me, by player number); solo / sealed: {0, 1}.
     CoopRogueArena::Share share{};
     bool operator==(const RunView&) const = default;
