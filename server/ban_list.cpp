@@ -65,7 +65,7 @@ std::string day_text(std::int32_t day) {
   const std::uint32_t d = doy - (153 * mp + 2) / 5 + 1;
   const std::uint32_t m = mp < 10 ? mp + 3 : mp - 9;
   if (m <= 2) ++y;
-  char buf[16];
+  char buf[40];   // (room for any int: gcc 13 reads 16 as too small, -Wformat-truncation)
   std::snprintf(buf, sizeof buf, "%04d-%02u-%02u", static_cast<int>(y), m, d);
   return buf;
 }

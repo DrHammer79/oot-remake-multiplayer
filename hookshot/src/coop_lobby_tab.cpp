@@ -100,7 +100,7 @@ std::string DayText(std::int32_t day) {
     const std::int64_t d = doy - (153 * mp + 2) / 5 + 1;
     const std::int64_t m = mp < 10 ? mp + 3 : mp - 9;
     const std::int64_t y = yoe + era * 400 + (m <= 2 ? 1 : 0);
-    char out[24];
+    char out[72];   // (room for any long long: gcc 13 reads 24 as too small, -Wformat-truncation)
     std::snprintf(out, sizeof out, "%04lld-%02lld-%02lld", static_cast<long long>(y), static_cast<long long>(m),
                   static_cast<long long>(d));
     return out;
