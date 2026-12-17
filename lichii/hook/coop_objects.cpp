@@ -3879,7 +3879,10 @@ public:
                 }
                 board.Publish(members);
                 for (const std::uint64_t sister : bosses.TakeLockClears()) {
-                    board.ClearLock(sister);  // build-twinrova-sisters-idle-0144 P1
+                    if (!board.ClearLock(sister)) {  // build-twinrova-sisters-idle-0144 P1
+                        LOG_INFO(Core, "coop: boss: sister {:#x} not on our boss brain list (gone or loading): lock flag not cleared",
+                                 sister);
+                    }
                 }
                 for (const auto& [address, state] : sync_.BrainStateIn()) {
                     board.Receive(address, CoopBrainState::FromKeyed(state));
