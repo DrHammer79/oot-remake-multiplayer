@@ -8586,17 +8586,18 @@ TEST_CASE("puppet: a body the game drops twice in a scene is listed until the ne
     CHECK(d.DroppedHere().empty());
 }
 
-TEST_CASE("puppet: the create gate's back-off: 5 s, 10, 20, 40 s at most, a new scene starts again (fix-create-oom-crash-0144)") {
+TEST_CASE("puppet: the create gate's back-off: 5 s, 10 s at most, a new scene starts again (fix-create-oom-crash-0144, fix-regress-lichii-0144)") {
     CoopCreateGate::Gate gate;
     CHECK(gate.WaitLeft("CastleTownMarket", 0) == 0);
     CHECK(gate.Dropped("CastleTownMarket", 0).wait_ms == 5000);
     CHECK(gate.WaitLeft("CastleTownMarket", 1000) == 4000);
     CHECK(gate.WaitLeft("", 1000) == 4000);  // a load's empty name is no new scene
     CHECK(gate.Dropped("CastleTownMarket", 6000).wait_ms == 10000);
-    CHECK(gate.Dropped("CastleTownMarket", 17000).wait_ms == 20000);
-    CHECK(gate.Dropped("CastleTownMarket", 40000).wait_ms == 40000);
+    // fix-regress-lichii-0144: before, 20 s then 40 s: other players' bodies and Navi out for up to 40 s.
+    CHECK(gate.Dropped("CastleTownMarket", 17000).wait_ms == 10000);
+    CHECK(gate.Dropped("CastleTownMarket", 40000).wait_ms == 10000);
     const auto fifth = gate.Dropped("CastleTownMarket", 90000);
-    CHECK(fifth.wait_ms == 40000);
+    CHECK(fifth.wait_ms == 10000);
     CHECK(fifth.drops == 5);
     CHECK(gate.WaitLeft("HyruleField_Child", 90001) == 0);  // the load freed the memory
     CHECK(gate.DropsHere() == 0);
@@ -8612,6 +8613,26 @@ TEST_CASE("puppet: the create gate's back-off: 5 s, 10, 20, 40 s at most, a new 
     CHECK(gate.Holds(&b, 1));
     gate.Release(&b, 1);
     CHECK(gate.Claim(&a, 2, 10 + CoopCreateGate::kClaimMaxMs + 1));
+}
+
+TEST_CASE("puppet: the create gate starts again when the game had room, players' bodies before Navi looks (fix-regress-lichii-0144)") {
+    CoopCreateGate::Gate gate;
+    CHECK(gate.Dropped("CastleTownMarket", 0).wait_ms == 5000);
+    CHECK(gate.Dropped("CastleTownMarket", 6000).wait_ms == 10000);
+    CHECK(gate.WaitLeft("CastleTownMarket", 7000) == 9000);
+    // A create the game made (or a body of ours deleted): no wait left, the next drop waits 5 s again.
+    gate.Room("CastleTownMarket");
+    CHECK(gate.WaitLeft("CastleTownMarket", 7000) == 0);
+    CHECK(gate.Dropped("CastleTownMarket", 8000).wait_ms == 5000);
+    CHECK(gate.DropsHere() == 3);  // (counted for the log)
+    // A player's body wants the claim: a Navi look copy does not take it meanwhile; the body does.
+    int puppets = 0, fairies = 0;
+    gate.WantPlayerBody(20000);
+    CHECK_FALSE(gate.Claim(&fairies, 1, 20100, true));
+    CHECK(gate.Claim(&puppets, 2, 20100));
+    gate.Release(&puppets, 2);
+    // No body wants it any more: Navi goes.
+    CHECK(gate.Claim(&fairies, 1, 20100 + CoopCreateGate::kPlayerFirstMs));
 }
 
 TEST_CASE("puppet: a state-4 drop makes every slot's create in the scene wait, not only the dropped one's (fix-create-oom-crash-0144)") {

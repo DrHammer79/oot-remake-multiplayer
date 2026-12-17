@@ -510,8 +510,9 @@ harness where a C compiler is found).
 
 This is the last line of defence. The module keeps the game from being asked again and again in such a scene: the
 Directors' shared create gate (`lichii/hook/coop_create_gate.h`): after a state-4 drop every create in the scene waits
-(5 s, then 10, 20, 40 s at most; a new scene starts again), never two heavy creates (puppet or real Player copies, Navi
-look copies) wait for the game's answer at once, and a player's look donor is asked after that player's own body.
+(5 s, then 10 s at most; a new scene, a create the game made or a body of ours deleted starts again), never two heavy
+creates (puppet or real Player copies, Navi look copies) wait for the game's answer at once, players' bodies before
+Navi look copies, and a player's look donor is asked after that player's own body.
 
 ## Loading screen kept
 
