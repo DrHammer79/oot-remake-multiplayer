@@ -40,6 +40,8 @@ function Read-SquadalaPackKeys([string]$Path) {
 # home (python\), else the 0.13 kit's (hookshot\tools\python: Longshot v3.2.0's, the pack's Python until 0.13), else
 # that same Python downloaded once into Squadala home: the 'python' windows-x64 line of the tools.lock that
 # hookshot\TOOLS.txt pins (SHA-256 checked; Longshot's servers, then the co-op mirror). '' when none (the line said).
+# Longshot's repo is TOOLS.txt's repo= (fix-kit-pin-missing-no-pack-0144: the kit has no hookshot\PIN since the 0.13 build
+# left it, I6; a kit whose TOOLS.txt has no repo= still has PIN). A kit with neither says so: never a silent ''.
 # $script:SquadalaPackPython (tests): used as it is.
 $script:SquadalaPackPython = ''
 function Get-SquadalaPackPython([string]$Kit, [string]$SqHome) {
@@ -48,9 +50,18 @@ function Get-SquadalaPackPython([string]$Kit, [string]$SqHome) {
         if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
     }
     $tp = Read-SquadalaPackKeys (Join-Path $Kit 'hookshot\TOOLS.txt')
-    $pin = Read-SquadalaPackKeys (Join-Path $Kit 'hookshot\PIN')
-    if (-not $tp.release -or -not $tp.lock_sha256 -or "$($pin.repo)" -notmatch '^https://') { return '' }
-    $repo = $pin.repo.TrimEnd('/')
+    $repo = "$($tp.repo)"
+    if ($repo -notmatch '^https://') { $repo = "$((Read-SquadalaPackKeys (Join-Path $Kit 'hookshot\PIN')).repo)" }
+    if (-not $tp.release -or -not $tp.lock_sha256 -or $repo -notmatch '^https://') {
+        $miss = @()
+        if (-not $tp.release) { $miss += 'release=' }
+        if (-not $tp.lock_sha256) { $miss += 'lock_sha256=' }
+        if ($repo -notmatch '^https://') { $miss += 'repo=' }
+        $miss = $miss -join ', '
+        Write-Host "  The puppet pack's Python cannot be downloaded: $(Join-Path $Kit 'hookshot\TOOLS.txt') has no $miss. Unzip the whole kit again." -ForegroundColor Yellow
+        return ''
+    }
+    $repo = $repo.TrimEnd('/')
     $mirror = if ("$($tp.mirror)" -match '^https://') { $tp.mirror.TrimEnd('/') } else { '' }
     $dl = Join-Path $SqHome 'downloads'
     New-Item -ItemType Directory -Force -Path $dl | Out-Null
