@@ -532,8 +532,13 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
                 std::string why;
                 const bool started = steam->Start(why);
                 if (started) {
+                    // (design-lobby-sections-0144: a public game's room in its lobby, so a Steam friend joins it from
+                    // Friends with the room's public password, never typed; "-" for any other game)
+                    const bool room = job.public_game && !job.relay_room.empty() &&
+                                      job.relay_room.find(' ') == std::string::npos;
                     steam->Send("HOST " + std::to_string(port) + (job.public_game ? " public " : " friends ") +
-                                std::to_string(coop::protocol::kProtocolVersion) + " " + job.name);
+                                std::to_string(coop::protocol::kProtocolVersion) + " " +
+                                (room ? job.relay_room : std::string("-")) + " " + job.name);
                 } else {
                     Say("coop: host: Steam: off (" + why + ")");
                     steam.reset();

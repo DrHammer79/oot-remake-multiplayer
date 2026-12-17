@@ -5736,43 +5736,189 @@ TEST_CASE("pause tab: seed gate: Join opens on an offer not answered yet, on the
     CHECK(Selected(m) == "Yes");
 }
 
-TEST_CASE("pause tab: Join a game > Steam friends: only with the Steam link, a friend's game fills the Join page with its Steam code") {
+TEST_CASE("pause tab: Join a game > Friends: only with the Steam link, a friend's game fills the Join page with its Steam code") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kJoin);
-    CHECK(Index(m, "Steam friends") < 0);   // (no Steam link program: no row, nothing of Steam starts)
+    CHECK(Index(m, "Friends") < 0);   // (no Steam link program: no row, nothing of Steam starts)
     Session s;
     s.steam_link = true;
     m.SetSession(s);
-    CHECK(Names(m) == std::vector<std::string>{"Paste code and join", "Games near you", "Public games", "Steam friends",
-                                               "Type an address"});
-    SelectRow(m, "Steam friends");
+    CHECK(Names(m) == std::vector<std::string>{"Paste code and join", "Friends", "Games near you", "Public games",
+                                               "Type an address"});   // (design-lobby-sections-0144: Friends first)
+    SelectRow(m, "Friends");
     m.Press(Input::kDecide);
     REQUIRE(m.page() == Page::kFind);
     CHECK(m.find_steam());
-    CHECK(Names(m) == std::vector<std::string>{"List options", "Asking Steam..."});
+    CHECK(Names(m) == std::vector<std::string>{"Section", "List options", "Asking Steam..."});
     Menu::Found saria{"Saria's game", "Steam", "S-01G00000ABCDE", 0, true, "Saria", 0, 0, true, false, false, {}};
     saria.steam = true;
     Menu::Found mido{"Mido's game", "Older version", "S-01G00000ABCDF", 0, false, "Mido", 0, 0, false, false, false,
                      "Runs another version"};
     mido.steam = true;
     m.SetFound({saria, mido}, "");
-    CHECK(Names(m) == std::vector<std::string>{"List options", "Mido's game", "Saria's game"});   // (the list's sort)
+    CHECK(Names(m) == std::vector<std::string>{"Section", "List options", "Mido's game", "Saria's game"});   // (the list's sort)
     SelectRow(m, "Saria's game");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kAddress);
     CHECK(Selected(m) == "Password");
     CHECK(m.join_text() == "S-01G00000ABCDE");   // (the code as it is: never a room on the relay)
     CHECK_FALSE(m.TakeRequest().has_value());
-    // B: the Join page again, on the Steam friends row; Public games lists the relay again
+    // B: the Join page again, on the Friends row; Public games lists the relay again
     m.Open(Page::kFind);
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kJoin);
-    CHECK(Selected(m) == "Steam friends");
+    CHECK(Selected(m) == "Friends");
     SelectRow(m, "Public games");
     m.Press(Input::kDecide);
     CHECK_FALSE(m.find_steam());
     CHECK(m.find_online());
+}
+
+// The value of the row named name ("" none).
+std::string RowValue(const Menu& m, const std::string& name) {
+    for (const auto& r : m.view().rows) {
+        if (r.name == name) return r.value;
+    }
+    return {};
+}
+
+TEST_CASE("pause tab: Join a game's sections: the Section row flips Friends, Games near you, Public games round both ways, B goes to the one shown") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s;
+    s.steam_link = true;
+    m.SetSession(s);
+    m.Open(Page::kJoin);
+    SelectRow(m, "Friends");
+    m.Press(Input::kDecide);
+    REQUIRE(m.page() == Page::kFind);
+    CHECK(Selected(m) == "Section");   // (the top row)
+    CHECK(RowValue(m, "Section") == "Friends");
+    CHECK(m.section() == Section::kFriends);
+    m.Press(Input::kRight);
+    CHECK(RowValue(m, "Section") == "Games near you");
+    CHECK(m.section() == Section::kNear);
+    CHECK(m.page() == Page::kFind);
+    CHECK(Selected(m) == "Section");   // (the cursor stays)
+    m.Press(Input::kDecide);           // (A: one step right)
+    CHECK(RowValue(m, "Section") == "Public games");
+    CHECK(m.find_online());
+    m.Press(Input::kRight);            // (round)
+    CHECK(m.find_steam());
+    m.Press(Input::kLeft);
+    CHECK(RowValue(m, "Section") == "Public games");
+    m.Press(Input::kLeft);
+    CHECK(RowValue(m, "Section") == "Games near you");
+    m.Press(Input::kBack);             // (the Join page's row of the section shown)
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Selected(m) == "Games near you");
+    // 7 rows at most: under the Section row, 4 games a page
+    SelectRow(m, "Public games");
+    m.Press(Input::kDecide);
+    std::vector<Menu::Found> rooms;
+    for (int i = 0; i < 9; ++i) {
+        const std::string room = "room-" + std::to_string(i);
+        rooms.push_back({room, "1/4", room, 0, true, "Host", 1, 4, true, false, true, {}});
+    }
+    m.SetFound(rooms, "");
+    CHECK(Names(m).size() == 7u);   // Section, List options, Page and 4 games
+    CHECK(RowValue(m, "Page") == "1/3");
+    // no Steam link: today's pages, no Section row, 5 games a page
+    Menu n;
+    n.Show(CoopTitleMenu::Options{});
+    n.Open(Page::kJoin);
+    CHECK(Names(n) == std::vector<std::string>{"Paste code and join", "Games near you", "Public games", "Type an address"});
+    SelectRow(n, "Public games");
+    n.Press(Input::kDecide);
+    REQUIRE(n.page() == Page::kFind);
+    CHECK(Index(n, "Section") < 0);
+    n.SetFound(rooms, "");
+    CHECK(Names(n).size() == 7u);   // List options, Page and 5 games
+    CHECK(RowValue(n, "Page") == "1/2");
+}
+
+TEST_CASE("pause tab: the title's Browse games with the Steam link: Section All first, the cursor below it, friends' games marked") {
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.relay = "relay.example.net:27530";
+    m.Show(o);
+    m.SetTitle(true);
+    Session s;
+    s.steam_link = true;
+    m.SetSession(s);
+    m.Open(Page::kJoin);
+    REQUIRE(m.page() == Page::kFind);
+    CHECK(m.section() == Section::kAll);
+    CHECK(Names(m) == std::vector<std::string>{"Section", "Looking for games...", "Enter a code or address"});
+    CHECK(RowValue(m, "Section") == "All");
+    CHECK(Selected(m) == "Enter a code or address");   // (where it opened before the Section row)
+    Menu::Found saria{"Saria's game", "Steam", "S-01G00000ABCDE", 0, true, "Saria", 0, 0, true, false, false, {}};
+    saria.steam = true;
+    Menu::Found lan{"Mido's game", "1/4", "192.168.1.5", 0, true, "Mido", 1, 4, true, false, false};
+    m.SetFound({saria, lan}, "");
+    CHECK(m.view().rows[1].value == "Steam  Steam friend");
+    CHECK(m.view().rows[2].value == "1/4  This network");
+    SelectRow(m, "Section");
+    m.Press(Input::kRight);
+    CHECK(m.section() == Section::kFriends);
+    CHECK(Selected(m) == "Section");
+    CHECK(Names(m) == std::vector<std::string>{"Section", "Asking Steam...", "Enter a code or address"});
+    m.SetFound({}, "Steam: Steam is not running");   // (Steam's why: said in Friends)
+    CHECK(Names(m).at(1) == "Steam: Steam is not running");
+    m.Press(Input::kLeft);
+    CHECK(m.section() == Section::kAll);
+    m.Press(Input::kLeft);
+    CHECK(m.section() == Section::kPublic);
+    CHECK(m.BackLeaves());
+    // the title's code page has no Steam friends row any more (the Section row is its way in)
+    m.SetSession(s);
+    SelectRow(m, "Enter a code or address");
+    m.Press(Input::kDecide);
+    CHECK(Index(m, "Friends") < 0);
+    CHECK(Index(m, "Steam friends") < 0);
+    // without the link: no Section row, All
+    Menu n;
+    n.Show(o);
+    n.SetTitle(true);
+    n.Open(Page::kJoin);
+    CHECK(Index(n, "Section") < 0);
+    CHECK(n.section() == Section::kAll);
+}
+
+TEST_CASE("pause tab: Friends: a friend's public game joins at once with its room's public password, a private one asks it") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s;
+    s.steam_link = true;
+    m.SetSession(s);
+    m.Open(Page::kJoin);
+    SelectRow(m, "Friends");
+    m.Press(Input::kDecide);
+    REQUIRE(m.find_steam());
+    Menu::Found saria{"Saria's game", "Steam", "S-01G00000ABCDE", 0, true, "Saria", 0, 0, true, true, false, {}};
+    saria.steam = true;
+    saria.steam_room = "forest-4821";
+    Menu::Found odd = saria;   // (a room that is no room name: the password asked)
+    odd.name = "Mido's game";
+    odd.join = "S-01G00000ABCDF";
+    odd.steam_room = "x";
+    m.SetFound({saria, odd}, "");
+    SelectRow(m, "Saria's game");
+    m.Press(Input::kDecide);
+    const auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kJoin);
+    CHECK(r->text == "S-01G00000ABCDE " + coop::protocol::public_join_password("forest-4821"));
+    m.Open(Page::kJoin);
+    SelectRow(m, "Friends");
+    m.Press(Input::kDecide);
+    m.SetFound({saria, odd}, "");
+    SelectRow(m, "Mido's game");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kAddress);
+    CHECK(Selected(m) == "Password");
+    CHECK_FALSE(m.TakeRequest().has_value());
 }
 
 TEST_CASE("pause tab: hosting with the Steam link: the Steam code row comes first and copies the Steam code") {
