@@ -8,6 +8,12 @@
 #   tools/release/make_kit_linux.sh --module build/hookshot/hookshot_coop.so --server build/server/coop_server \
 #       --licenses build --builders squadala-builders.json [--release v0.1.0-beta1] [--out dist] [--no-zip]
 #       [--delta-from Squadala-<prev>-linux.zip]   (the changed-files update beside the zip: see the step at the end)
+#       [--steam-link build/steam_link/squadala-steam-link] [--steam-api libsteam_api.so]
+#
+# --steam-link: the Steam link program (design-steam-relay-0144 phase 3; steam_link/, MIT): data/longshot/ with
+# steam_appid.txt, put beside the module by longshot-install.sh. None: the kit has no Steam link (the game offers no
+# Steam rows). --steam-api: libsteam_api.so from the Steamworks SDK's redistributable_bin; none: the Steam link loads an
+# installed Spacewar's (steam://install/480).
 #
 # --builders (needed): the squadala-builders.json of this release (CI's squadala-builder workflow) with a linux-x64
 # program: the kit installs Squadala onto the player's Longshot 4 (scripts/longshot-install.sh), and carries a static
@@ -37,6 +43,7 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 module='' server='' licenses='' release='' builders='' out=$repo/dist zip=1 layout='' commit='' cache='' delta_from=''
+steam_link='' steam_api=''
 while (($#)); do
     case $1 in
         --module) module=$2; shift ;;
@@ -50,6 +57,8 @@ while (($#)); do
         --layout) layout=$2; shift ;;
         --commit) commit=$2; shift ;;
         --cache) cache=$2; shift ;;
+        --steam-link) steam_link=$2; shift ;;
+        --steam-api) steam_api=$2; shift ;;
         *) echo "make_kit_linux: unknown option $1" >&2; exit 2 ;;
     esac
     shift
@@ -63,6 +72,13 @@ grep -q '"linux-x64"' "$builders" 2>/dev/null || die "--builders: no list with a
 kind=$(file -b "$module" 2>/dev/null)   # ("ELF 64-bit LSB shared object, x86-64, ...")
 [[ $kind == *'ELF 64-bit'* && $kind == *'shared object'* && $kind == *x86-64* ]] || die "$module is not an x86-64 Linux shared object"
 file -b "$server" 2>/dev/null | grep -q 'ELF 64-bit.*x86-64' || die "$server is not an x86-64 Linux program"
+if [[ -n $steam_link ]]; then
+    file -b "$steam_link" 2>/dev/null | grep -q 'ELF 64-bit.*x86-64' || die "--steam-link: '$steam_link' is not an x86-64 Linux program"
+fi
+if [[ -n $steam_api ]]; then
+    [[ -n $steam_link ]] || die '--steam-api without --steam-link: nothing would use it'
+    [[ ${steam_api##*/} == libsteam_api.so && -f $steam_api ]] || die "--steam-api: no libsteam_api.so at '$steam_api'"
+fi
 # (the licences where the build's CMakeCache says the sources are: _deps/<name>-src, or a source given from outside)
 . "$repo/tools/release/kit_deps.sh"
 enet_licence=$(kit_dep_license enet "$licenses")
@@ -155,6 +171,13 @@ chmod 755 "$top/start-squadala.sh" "$top/start-squadala-local-coop.sh" "$tools"/
 [[ $layout == old ]] || chmod 755 "$top/collect-logs.sh"
 install -m 755 "$server" "$kit/data/server/coop_server"
 install -m 644 "$module" "$kit/data/longshot/hookshot_coop.so"
+if [[ -n $steam_link ]]; then   # (the Steam link: design-steam-relay-0144 phase 3)
+    install -m 755 "$steam_link" "$kit/data/longshot/squadala-steam-link"
+    text "$repo/steam_link/steam_appid.txt" "$kit/data/longshot/steam_appid.txt"
+    if [[ -n $steam_api ]]; then install -m 644 "$steam_api" "$kit/data/longshot/libsteam_api.so"; fi
+else
+    echo "make_kit_linux: no --steam-link: this kit has no Steam link" >&2
+fi
 text "$pin" "$kit/data/longshot/PIN-v4"
 text "$linux_pin" "$kit/data/longshot/LINUX.txt"
 text "$repo/tools/release/kit/hookshot/OOTRR.txt" "$kit/data/longshot/OOTRR.txt"   # (the randomizer longshot-install.sh fetches)
@@ -231,6 +254,7 @@ text "$repo/THIRD_PARTY_NOTICES.md" "$kit/data/licenses/THIRD_PARTY_NOTICES.md"
 cp -- "$enet_licence" "$kit/data/licenses/ENet-MIT.txt"
 cp -- "$fmt_licence" "$kit/data/licenses/fmt-MIT.txt"
 cp -- "$speex_licence" "$kit/data/licenses/speexdsp-BSD.txt"
+if [[ -n $steam_link ]]; then text "$repo/steam_link/LICENSE" "$kit/data/licenses/squadala-steam-link-MIT.txt"; fi
 
 [[ -z $commit || $commit =~ ^[0-9a-f]{40}$ ]] || die "--commit: a full commit sha, not '$commit'"
 branch=export dirty=''

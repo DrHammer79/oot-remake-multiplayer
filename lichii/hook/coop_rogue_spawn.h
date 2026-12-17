@@ -104,14 +104,15 @@ private:
 
 // The dev command (P0 step 4).
 struct Command {
-    enum class Kind : std::uint8_t { make, clear, bad };
+    enum class Kind : std::uint8_t { make, clear, bad, boss };  // boss: design-rogue-bosses B0
     Kind kind = Kind::bad;
     unsigned count = 0;
     const CoopRogueWaves::KindRow* row = nullptr;
     std::string error;  // bad: the answer
 };
 inline constexpr unsigned kMostPerCommand = 32;
-// "/rogue make <N 1-32> <kind>" or "/rogue clear"; any other text (other /rogue lines too): nothing, it goes on.
+// "/rogue make <N 1-32> <kind>", "/rogue boss <kind>" (design-rogue-bosses B0: one of kBossKinds, count 1) or
+// "/rogue clear"; any other text (other /rogue lines too): nothing, it goes on.
 std::optional<Command> Parse(std::string_view text);
 std::string Usage();
 

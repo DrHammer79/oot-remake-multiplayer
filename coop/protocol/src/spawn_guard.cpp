@@ -45,6 +45,13 @@ constexpr std::array<std::string_view, 6> kBossMinions{{
     "Enemy_BabyDodongo", "Enemy_MiddleBoss_Poe_Meg_Dummy", "Enemy_Gohma_Larva",
 }};
 
+// design-rogue-bosses B0: the candidates (coord reports/design-rogue-bosses.md section 2 "Kinds"). The module's boss
+// wave table (CoopRogueWaves::kBossKinds) makes only these (tests/lichii/spawn_guard_tables_test.cpp).
+constexpr std::array<std::string_view, 4> kTrialBosses{{
+    "Enemy_MiddleBoss_Lizalfos", "Enemy_MiddleBoss_FlareDancer", "Enemy_MiddleBoss_Poe_Meg",
+    "Enemy_MiddleBoss_BigOcto",
+}};
+
 bool In(std::span<const std::string_view> list, std::string_view name) {
   return std::find(list.begin(), list.end(), name) != list.end();
 }
@@ -55,6 +62,8 @@ std::span<const std::string_view> PlayerShots() { return kPlayerShots; }
 std::span<const std::string_view> EnemyShotPrefixes() { return kEnemyShotPrefixes; }
 std::span<const std::string_view> SlotChildren() { return kSlotChildren; }
 std::span<const std::string_view> BossMinions() { return kBossMinions; }
+std::span<const std::string_view> TrialBosses() { return kTrialBosses; }
+bool IsTrialBoss(std::string_view actor) { return In(kTrialBosses, actor); }
 
 Kind KindOf(std::string_view actor, bool by_slot) {
   if (actor.empty() || actor.size() > kMaxActorChars) return Kind::refused;
@@ -70,7 +79,9 @@ Kind KindOf(std::string_view actor, bool by_slot) {
   if (In(kBossMinions, actor)) return Kind::enemy;
   if (!actor.starts_with("Enemy_")) return Kind::refused;  // an NPC, an object, a horse: never made for the others
   if (actor.find("_Dictionary") != std::string_view::npos) return Kind::refused;  // the picture book's
-  // A boss or mini-boss body, its battle manager: the boss sync's own, never a made spawn.
+  // design-rogue-bosses: a Trial run's boss wave mini-boss (Budget::Take: only with the host's run on).
+  if (In(kTrialBosses, actor)) return Kind::trial_boss;
+  // Any other boss or mini-boss body, its battle manager: the boss sync's own, never a made spawn.
   if (actor.starts_with("Enemy_DungeonBoss_") || actor.starts_with("Enemy_MiddleBoss_") ||
       actor == "Enemy_KotakeKoumeBattleManager") {
     return Kind::refused;
@@ -86,6 +97,9 @@ Limits LimitsFor(Kind kind, bool trial) {
       // Normal play: a roller's night horde (CoopDifficulty::Horde::kMostAlive 18) and a scene's run-time spawns.
       // A Trial run: its waves (field arena caps, two /rogue make lines of 24).
       return trial ? Limits{64, 32, 125'000} : Limits{24, 16, 500'000};
+    case Kind::trial_boss:
+      // design-rogue-bosses B0: only in a Trial run, two alive at once per maker (a pair), then one each 30 s.
+      return trial ? Limits{2, 2, 30'000'000} : Limits{};
     case Kind::refused:
       break;
   }
@@ -151,9 +165,10 @@ bool MoveBudget::Take(std::uint64_t hash, std::uint64_t now_us) {
 
 Verdict Budget::Take(Kind kind, bool trial, std::size_t live, std::uint64_t now_us) {
   if (kind == Kind::refused) return Verdict::actor;
+  if (kind == Kind::trial_boss && !trial) return Verdict::actor;  // story play: a made boss is never legit
   const Limits l = LimitsFor(kind, trial);
   if (live >= l.live) return Verdict::many;
-  Rate& rate = kind == Kind::shot ? shots_ : enemies_;
+  Rate& rate = kind == Kind::shot ? shots_ : kind == Kind::trial_boss ? bosses_ : enemies_;
   return rate.Take(now_us, l.burst, l.refill_us) ? Verdict::ok : Verdict::fast;
 }
 

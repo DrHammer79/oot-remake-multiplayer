@@ -46,6 +46,7 @@
 #include "coop_puppet_sound.h"
 #include "coop_puppet_standin.h"
 #include "coop_seen.h"
+#include "coop_skins.h"  // design-custom-models-0145: installed custom models (MOD_DATA coop/skin)
 
 namespace coop::protocol {
 struct Equipment;
@@ -2343,6 +2344,8 @@ struct Remote {
     std::uint16_t character = 0;
     // ... and their Customize options there (CoopLookShare::CustomOf): 0 is none set.
     std::uint32_t custom = 0;
+    // design-custom-models-0145: the custom model they wear (MOD_DATA coop/skin, CoopSkins::Decode); none: Link.
+    std::optional<CoopSkins::Value> skin;
     // Issue 86: their DBNO state is not up (SetDownedPlayers; Publish fills it). Their crawl is then DBNO's, shown;
     // otherwise a crawl is a crawlspace and their copy is hidden (coop::host::visibility).
     bool downed = false;
@@ -2369,6 +2372,10 @@ struct PlannerSettings {
     // default stays false for the planner tests, the kit's From() sets it): the other
     // player is the game's own Player_<Age>, made and then left alone.
     bool native_player = false;
+    // design-native-copies-default-0144 P1: LICHII_COOP_NATIVE_BODY (on unless 0/off; coop_puppet_config.cpp reads it):
+    // a player in plain move (Planner::PlainMove) is shown by their real Player also while their poses come. Off: the
+    // row-431 rule (their look donor whenever their poses come). A kill switch for one release (P5 removes it).
+    bool native_body = true;
     bool debug = false;           // LICHII_COOP_TEST_PUPPET: one more, beside you,
                                   // wearing your own gear
     std::uint64_t debug_delay_ms = 3000;  // after the scene is known
@@ -2434,6 +2441,10 @@ struct PlannerSettings {
     std::vector<std::string> no_lift_actors;
     // The pack's carry twins (PackCarryActors, sorted): the Planner's carried pose, Director::SetCarryActors.
     std::vector<std::string> carry_actors;
+    // design-custom-models-0145: the custom models this pack has (CoopSkins::PackSkins of each coop_puppet.json); a
+    // player who wears one with the same hash is shown in it, before a character or a colour. Empty: none installed,
+    // or LICHII_COOP_SKINS=0 (off).
+    std::vector<CoopSkins::PackSkin> skins;
 };
 
 // Character Select (github.com/snaildev99/OoT-Character-Select): a player there
@@ -2559,9 +2570,11 @@ public:
     // `tunic`: the tunic copy given to the player (Remote::tunic_copy); none: the one nearest `color`.
     // `native` false: never the real Player (the test puppet; a player the real Player cannot show).
     // `pvp`: PvP on for that player: a character's real Player only when its _Pvp twin is listed and works (G4 + rc17).
+    // `skin`: the custom model they wear (Remote::skin): this pack's skin of the same hash first (design-custom-models-
+    // 0145: skin > character > colour > Link; never the real Player, which has Link's model).
     std::string ActorFor(bool adult, std::optional<std::uint32_t> color = {}, std::uint16_t character = 0,
                          const std::optional<std::string>& tunic = std::nullopt, bool native = true,
-                         bool pvp = false) const;
+                         bool pvp = false, const std::optional<CoopSkins::Value>& skin = std::nullopt) const;
     // Row 11: whether player `r`'s copy may be the real Player_<Age> (with the switch on): NativeAllowed() says
     // so for that number, and the real Player shows them as they are: Link (no character of their own: another
     // mesh), standing in the world (shown, not riding), not in PvP on real bodies, not held by our Link, and their
@@ -2597,6 +2610,13 @@ public:
     // handed to it at once and back once they have been moving for kNativeBackMs (Plan; no flicker, Director's
     // swap keeps the copy drawn). No animation known yet: moves.
     static bool NativeMoves(const Remote& r);
+    // design-native-copies-default-0144 P1: PLAIN MOVE, the one test that picks the body shown for a player whose poses
+    // come: their real Player (driven by their move stick at our frame rate) while they only stand and move
+    // (NativeMoves) with nothing in hand (PLAYER_EQUIP drawn bits 0; unset = an older sender: nothing drawn), not
+    // downed (DBNO), and their newest sample is fresh (sample_age_ms <= CoopNativeKeep::kFreshMs; unset = not known:
+    // fresh). Anything else is an action: their look donor shows their pose. Holders, the lift ring and our carrier
+    // keep their own rules (Plan).
+    static bool PlainMove(const Remote& r);
     // Whether AS command `name` is one of the Player's own stand-and-move commands (kNativeMoveCommands; "" = none
     // playing counts as one). NativeMoves for the sender's command; Director::NativeSettle for the real Player's own.
     static bool IsNativeMoveCommand(std::string_view name);
@@ -2654,6 +2674,15 @@ private:
         bool seen = false;
         std::uint64_t moving_since_ms = 0;
         bool lift_near = false;  // row 312: LiftNear's last answer (its hysteresis)
+        // design-native-copies-default-0144 P1: the 5 s 'native body' line (Plan): frames planned under the plain-move
+        // test, frames shown live, swaps between the two bodies, plain moves dropped only for a late sample.
+        std::uint64_t body_since_ms = 0;
+        std::uint32_t body_frames = 0;
+        std::uint32_t body_live = 0;
+        std::uint32_t body_swaps = 0;
+        std::uint32_t body_drops = 0;
+        bool body_was_live = false;
+        bool body_known = false;
     };
     std::map<std::uint8_t, MovesHold> moves_hold_;
     // fix-native-adopt-freeze-cause-0144 (CapNatives): SetNativeHeld, the players given a real Player by the last

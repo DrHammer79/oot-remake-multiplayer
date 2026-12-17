@@ -225,6 +225,17 @@ check 'new version: the name, key and race records are carried, a file already t
     "$(cat "$ver41/squadala/coop.ini" "$ver41/squadala/player-key.txt" "$ver41/squadala/gold-race/playthroughs.txt" "$ver41/squadala/coop-options.ini" 2>&1)" \
     $'name = Tester\nmine\nmine\nalready there'
 rm -rf "$ver41"
+# (the Steam link, design-steam-relay-0144: beside the module in its home, runnable; a kit without it puts none)
+printf '#!/bin/sh\n' >"$kit/data/longshot/squadala-steam-link"; printf '480\n' >"$kit/data/longshot/steam_appid.txt"
+mkdir -p "$ver41/squadala"
+squadala_install_module "$kit" "$ver41" "$ver"
+check 'the Steam link and steam_appid.txt go beside the module, runnable' bash -c \
+    '[[ -x $1/squadala-steam-link && $(cat "$1/steam_appid.txt") == 480 ]]' _ "$ver41/squadala"
+rm -rf "$ver41" "$kit/data/longshot/squadala-steam-link" "$kit/data/longshot/steam_appid.txt"
+mkdir -p "$ver41/squadala"
+squadala_install_module "$kit" "$ver41" "$ver"
+check 'a kit without the Steam link puts none' bash -c '[[ ! -e $1/squadala-steam-link ]]' _ "$ver41/squadala"
+rm -rf "$ver41"
 
 # --- Saves: a 0.13 game in the kit comes first (a second PC user: a fresh Squadala home) ----------------------------
 mkdir -p "$kit/data/game/user/save/acct" "$kit/data/game/user/save/acct-coop"

@@ -18,7 +18,11 @@ TEST_CASE("spawn guard: the kinds of a made actor") {
   CHECK(KindOf("Enemy_MiddleBoss_Poe_Meg_Dummy", false) == Kind::enemy);
   CHECK(KindOf("Enemy_DungeonBoss_Ganon", false) == Kind::refused);
   CHECK(KindOf("Enemy_DungeonBoss_Ganon", true) == Kind::refused);
-  CHECK(KindOf("Enemy_MiddleBoss_BigOcto", false) == Kind::refused);
+  CHECK(KindOf("Enemy_MiddleBoss_BigOcto", false) == Kind::trial_boss);  // design-rogue-bosses
+  CHECK(KindOf("Enemy_MiddleBoss_FlareDancer", true) == Kind::trial_boss);
+  CHECK(KindOf("Enemy_MiddleBoss_DarkLink", false) == Kind::refused);
+  CHECK(KindOf("Enemy_MiddleBoss_GerudoThief", false) == Kind::refused);
+  CHECK(KindOf("Enemy_MiddleBoss_FlareDancer_FireBody", false) == Kind::refused);
   CHECK(KindOf("Enemy_DungeonBoss_Morpha_Tentacle", false) == Kind::refused);
   CHECK(KindOf("Enemy_DungeonBoss_Morpha_Tentacle", true) == Kind::enemy);
   CHECK(KindOf("WorldMgrThunderMgr", true) == Kind::enemy);
@@ -67,4 +71,19 @@ TEST_CASE("fix-regress-hookshot-0144: WORLD_MOVE is judged per moving object") {
   for (std::uint32_t i = 0; i < kWorldMoveBurst; ++i) CHECK(f.Take(7, now));
   CHECK_FALSE(f.Take(7, now));
   CHECK(f.Take(7, now + kWorldMoveRefillUs));
+}
+
+TEST_CASE("design-rogue-bosses B0: a Trial boss only with the host's run on, two alive, then one each 30 s") {
+  Budget b;
+  std::uint64_t now = 1'000'000;
+  CHECK(b.Take(Kind::trial_boss, false, 0, now) == Verdict::actor);  // story play: never
+  CHECK(b.Take(Kind::trial_boss, true, 0, now) == Verdict::ok);
+  CHECK(b.Take(Kind::trial_boss, true, 1, now) == Verdict::ok);  // a pair
+  CHECK(b.Take(Kind::trial_boss, true, 2, now) == Verdict::many);
+  CHECK(b.Take(Kind::trial_boss, true, 1, now + 1'000'000) == Verdict::fast);
+  CHECK(b.Take(Kind::trial_boss, true, 1, now + 30'000'000) == Verdict::ok);
+  // Its own rate: the enemies' budget is untouched.
+  for (int i = 0; i < 32; ++i) CHECK(b.Take(Kind::enemy, true, 0, now) == Verdict::ok);
+  CHECK(IsTrialBoss("Enemy_MiddleBoss_Lizalfos"));
+  CHECK_FALSE(IsTrialBoss("Enemy_DungeonBoss_Barinade"));
 }
