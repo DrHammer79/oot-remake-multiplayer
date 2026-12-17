@@ -5011,7 +5011,7 @@ TEST_CASE("objects: fix-gohma-start-0144: a copy Gohma whose own AI found our Li
     static constexpr const char* kGohma = "Enemy_DungeonBoss_Gohma";
     // Our Link 20 m across from her (not under her: row 303's rule alone says nothing), looking up.
     auto run = [&](bool found, const std::string& owners, std::uint8_t owner = 2,
-                  const char* name = kGohma) {
+                  const char* name = "Enemy_DungeonBoss_Gohma") {  // (gcc: no local variable in a default argument)
         Sync sync;
         sync.SetPlayer(proto::Vec3{20.0f, 0.0f, 0.0f});
         auto seen = [&] {
