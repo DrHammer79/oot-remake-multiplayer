@@ -51,7 +51,9 @@ bool Active();
 // `attacker()` reads the hit record's attacker actor (CoopHitReplay::ResolveLifeAttacker); only called while armed.
 // `strength()` reads the record's strength word (u32 at Life + 0x2d0); called only when an owned item row asks it
 // (design-rogue-weapon-upgrades-0144: spin_only / finisher_only rows gate SCALE).
+// `kind()` (rca-frost-real-hit-0144) reads the record's two kind words (Life + 0x250, kind0 low): the boomerang's hit,
+// which names our Link; read only for our Link's armed hit whose strength byte names no shot.
 std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<std::uint64_t()>& attacker,
-                      const std::function<std::uint32_t()>& strength);
+                      const std::function<std::uint32_t()>& strength, const std::function<std::uint64_t()>& kind = {});
 
 }  // namespace CoopRogueEffectsGame

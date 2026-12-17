@@ -524,6 +524,18 @@ std::optional<OwnShots::Shot> OwnShots::NewestOf(std::uint8_t cause, std::uint64
     return best != nullptr ? std::optional<Shot>(best->what) : std::nullopt;
 }
 
+std::uint64_t OwnShots::NewestAddress(std::uint32_t cause_mask, std::uint64_t now_us) const {
+    std::lock_guard lock(mutex_);
+    const Seen* best = nullptr;
+    for (const Seen& e : seen_) {
+        if (e.what.cause != 0 && e.what.cause < 32 && (cause_mask >> e.what.cause & 1u) != 0 && !e.what.cast &&
+            now_us >= e.last_us && now_us - e.last_us <= kKeepUs && (best == nullptr || e.last_us >= best->last_us)) {
+            best = &e;
+        }
+    }
+    return best != nullptr ? best->address : 0;
+}
+
 bool OwnShots::Was(std::uint64_t address, std::uint64_t now_us) const {
     if (address == 0) {
         return false;
