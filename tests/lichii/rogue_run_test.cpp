@@ -260,8 +260,8 @@ TEST_CASE("rogue run: trial_run round trip and bad bytes") {
     CHECK_FALSE(UnpackRun(bad));
 }
 
-// build-hide-trial-0144: 0.14.4 hides the mode; a host's trial_run (a tester's build) takes no guest in without it.
-TEST_CASE("rogue run: a host's trial_run takes a guest in only with LICHII_COOP_TRIAL=1") {
+// A game with LICHII_COOP_TRIAL=0 is never taken into a host's trial_run; by default (the switch on) it is.
+TEST_CASE("rogue run: a host's trial_run takes no guest in with LICHII_COOP_TRIAL=0") {
     CoopRogue::RunInfo r;
     r.state = CoopRogue::RunState::gather;
     r.run_id = 7;

@@ -1509,3 +1509,17 @@ TEST_CASE("difficulty: PctFor is the percent the Life step takes each life Kind 
     CHECK(kinds->PctFor(kBoss, v) == pct);
   }
 }
+
+// build-unhide-trial-0144: one list of the attackers whose hit on Link is an enemy's. The pick screen's Shield
+// (coop_rogue_levels.cpp) had its own list without rogue_enemy, so a solo run's enemies still hurt Link under it.
+TEST_CASE("difficulty: HitsAsEnemy names every enemy kind, a run's enemies too, and no player or life kind") {
+    using K = CoopDifficulty::Kind;
+    CHECK(CoopDifficulty::HitsAsEnemy(K::enemy));
+    CHECK(CoopDifficulty::HitsAsEnemy(K::folded_enemy));
+    CHECK(CoopDifficulty::HitsAsEnemy(K::boss));
+    CHECK(CoopDifficulty::HitsAsEnemy(K::rogue_enemy));   // (the Shield's miss)
+    for (const K k : {K::none, K::our_link_life, K::enemy_life, K::folded_enemy_life, K::boss_life,
+                      K::rogue_enemy_life}) {
+        CHECK_FALSE(CoopDifficulty::HitsAsEnemy(k));
+    }
+}

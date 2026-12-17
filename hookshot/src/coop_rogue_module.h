@@ -48,8 +48,8 @@ bool OnChat(const std::string& text);
 void Frame();
 
 // The menu (P1b: Game rules > Game modes > Trial of Courage, at the title and in the pause tab, with no Host/Join).
-// Not behind the dev switch: the row is the mode's entry; behind LICHII_COOP_TRIAL=1 (build-hide-trial-0144, 0.14.4
-// hides the mode). Any thread.
+// Not behind the dev switch: the row is the mode's entry; LICHII_COOP_TRIAL=0 hides it (build-unhide-trial-0144).
+// Any thread.
 struct MenuTrial {
     bool offered = true;          // false: no save-folder switch (an emulator kit): "Not on this version."
     int state = 0;                // CoopRogue::RunState
@@ -59,7 +59,7 @@ struct MenuTrial {
     std::string problem;          // StartProblem now ("" Start can be pressed)
     std::string result;           // at the result: "Wave 5   3:07   14 kills" (design 4.5)
     bool record = false;          // and it is a new record
-    bool shown = false;           // build-hide-trial-0144: LICHII_COOP_TRIAL=1 (0.14.4: off, no row anywhere)
+    bool shown = true;            // false: LICHII_COOP_TRIAL=0, no row anywhere (build-unhide-trial-0144)
 };
 MenuTrial MenuState();
 // coop-options.ini's trial_arena (the menu's Options, read each time the tab shows): the arena the next Start uses.

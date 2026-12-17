@@ -4110,8 +4110,8 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
     CHECK(RowNamed(m.view(), "Game modes")->value == "Off");
     m.Open(Page::kGameModes);
     // design-hv-setup-menu-0144: Race mode and one row to the setup page; the mode's toggle and values are not here.
-    // (build-hide-trial-0144: no Trial of Courage row without LICHII_COOP_TRIAL=1, the default Session)
-    CHECK(Names(m) == std::vector<std::string>{"Race mode", "Heroes vs Villains"});
+    // (build-unhide-trial-0144: Trial of Courage is on by default, the default Session)
+    CHECK(Names(m) == std::vector<std::string>{"Race mode", "Heroes vs Villains", "Trial of Courage"});
     CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == "Off");
     SelectRow(m, "Heroes vs Villains");
     m.Press(Input::kDecide);
@@ -5528,16 +5528,40 @@ TEST_CASE("pause tab: Shared items: Item pickups for a guest, in race mode and i
     CHECK(m.view().help.size() <= 160);
 }
 
-// build-hide-trial-0144: 0.14.4 hides Trial of Courage; its tests below run with the switch on (LICHII_COOP_TRIAL=1).
+// Trial of Courage tests below say the switch on (shown) where it matters; LICHII_COOP_TRIAL=0 hides the mode.
 Session TrialShown(Session s) {
     s.trial.shown = true;
     return s;
 }
 
-TEST_CASE("pause menu: Trial of Courage hidden without LICHII_COOP_TRIAL=1: no row, no page, no Start") {
+Session TrialHidden(Session s) {
+    s.trial.shown = false;
+    return s;
+}
+
+TEST_CASE("pause menu: Trial of Courage shown by default: Game modes row, the title's row, the help names it") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
-    m.SetSession(Session{});   // (trial.shown false: the game's default)
+    m.SetSession(Session{});   // (trial.shown true: the game's default, no LICHII_COOP_TRIAL set)
+    m.Open(Page::kGameModes);
+    CHECK(RowNamed(m.view(), "Trial of Courage") != nullptr);
+    m.Open(Page::kTrial);
+    CHECK(m.page() == Page::kTrial);
+    m.Open(Page::kRules);
+    SelectRow(m, "Game modes");
+    CHECK(m.view().help.find("Trial of Courage") != std::string::npos);
+    Menu t;   // the title's first page, solo
+    t.Show(CoopTitleMenu::Options{});
+    t.SetTitle(true);
+    t.SetSession(Session{});
+    t.Open(Page::kMain);
+    CHECK(RowNamed(t.view(), "Trial of Courage") != nullptr);
+}
+
+TEST_CASE("pause menu: Trial of Courage hidden with LICHII_COOP_TRIAL=0: no row, no page, no Start") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetSession(TrialHidden(Session{}));   // (trial.shown false: the off switch)
     m.Open(Page::kGameModes);
     CHECK(Names(m) == std::vector<std::string>{"Race mode", "Heroes vs Villains"});
     SelectRow(m, "Heroes vs Villains");   // (the cursor walks the two rows only)
@@ -5552,12 +5576,12 @@ TEST_CASE("pause menu: Trial of Courage hidden without LICHII_COOP_TRIAL=1: no r
     Menu t;   // the title's first page, solo
     t.Show(CoopTitleMenu::Options{});
     t.SetTitle(true);
-    t.SetSession(Session{});
+    t.SetSession(TrialHidden(Session{}));
     t.Open(Page::kMain);
     CHECK(RowNamed(t.view(), "Trial of Courage") == nullptr);
     Menu h;   // a host's Game modes
     h.Show(CoopTitleMenu::Options{});
-    h.SetSession(Hosting(2));
+    h.SetSession(TrialHidden(Hosting(2)));
     h.Open(Page::kGameModes);
     CHECK(Names(h) == std::vector<std::string>{"Race mode", "Heroes vs Villains"});
 }

@@ -44,14 +44,11 @@ inline bool TrialArenaBoss() {
 // design-boss-owner-model-0144 phase 1b (key boss_steer_all): every boss whose N4 check passed is steered
 // (CoopBossAim::kSteeredAllBosses), not only the first six. "0"/"off": only the first six, as before.
 inline bool BossSteerAll() { return EnvOnUnlessOff("LICHII_COOP_BOSS_STEER_ALL"); }
-// build-hide-trial-0144: Trial of Courage, OFF unless "1" (unlike the switches above). 0.14.4 hides the mode (it comes
-// with 0.14.5): off, Game modes has no Trial of Courage row, Start is refused and a guest never follows a host's run
-// (coop_rogue_module.cpp). Testers set LICHII_COOP_TRIAL=1. Read once.
+// Trial of Courage (build-unhide-trial-0144: on in 0.14.4, like the switches above). "0"/"off" hides the mode: Game
+// modes has no Trial of Courage row, Start is refused and a guest never follows a host's run (coop_rogue_module.cpp).
+// Read once.
 inline bool TrialSwitch() {
-    static const bool on = [] {
-        const char* v = std::getenv("LICHII_COOP_TRIAL");  // NOLINT(concurrency-mt-unsafe): read once at start
-        return v != nullptr && std::string_view(v) == "1";
-    }();
+    static const bool on = EnvOnUnlessOff("LICHII_COOP_TRIAL");
     return on;
 }
 
