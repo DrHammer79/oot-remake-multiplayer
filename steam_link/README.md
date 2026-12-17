@@ -2,7 +2,8 @@
 
 A small separate program (MIT, see LICENSE) that carries a co-op session through Valve's Steam Datagram Relay
 (App ID 480, "Spacewar"), so no player learns another player's internet address. The design is
-reports/design-steam-relay-0144 (coordination folder); this folder is phases 0, 1 and 5 (guest links).
+reports/design-steam-relay-0144 (coordination folder); this folder is phases 0, 1, 2 (Steam friends), 3 (Linux) and
+5 (guest links).
 
 - It is not linked with the GPL co-op code. The game's module starts it as its own process and talks to it only over
   127.0.0.1 UDP: opaque game datagrams plus a few text control lines ("SQSL 1 ..."). It shares no code with the GPL tree.
@@ -12,10 +13,11 @@ reports/design-steam-relay-0144 (coordination folder); this folder is phases 0, 
 
 ## Control lines (127.0.0.1 UDP; every line starts "SQSL 1 ")
 - game to helper: `HOST <server port> <friends|public|invisible|private> <protocol> [host name]`, `JOIN <steam code>`,
-  `ALIVE` (every 2 s; 15 s without one and the helper quits), `QUIT`.
+  `FRIENDS` (the Steam friends hosting a co-op game), `ALIVE` (every 2 s; 15 s without one and the helper quits), `QUIT`.
 - helper to game: `STEAM on`, `RELAY <state>`, `READY <steam code>`, `OPEN <local port> [<link port>]`,
   `PING <who> <ms>`, `PEER <n> in <port> <member>` / `PEER <n> out <port>` (the host's 127.0.0.1 port for that Steam
-  player toward the server, and its Steam member id: the server tells Steam guests apart by it), `FAIL <why>`, `BYE`.
+  player toward the server, and its Steam member id: the server tells Steam guests apart by it), `FRIEND <steam code> <protocol> <Steam name>` (one per friend's co-op lobby, after FRIENDS),
+  `FRIENDS <count>` (the list is complete), `FAIL <why>`, `BYE`.
 
 ## Between helpers (ISteamNetworkingMessages)
 - channel 0: the game's datagrams, unreliable, no Nagle (ENet keeps its own resends).

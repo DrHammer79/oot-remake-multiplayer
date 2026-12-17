@@ -30,6 +30,43 @@ const KindRow* FindKind(std::string_view name) {
     return nullptr;
 }
 
+const BossRow* FindBoss(std::string_view name) {
+    constexpr std::string_view kPrefix = "Enemy_";
+    constexpr std::string_view kBossPrefix = "Enemy_MiddleBoss_";
+    for (const BossRow& b : kBossKinds) {
+        const std::string_view actor = b.kind.actor;
+        if (SameNoCase(name, actor) || SameNoCase(name, actor.substr(kPrefix.size())) ||
+            SameNoCase(name, actor.substr(kBossPrefix.size()))) {
+            return &b;
+        }
+    }
+    return nullptr;
+}
+
+const KindRow* RowAt(std::uint8_t kind) {
+    if (kind < kKinds.size()) return &kKinds[kind];
+    if (IsBossIndex(kind)) return &kBossKinds[kind - kBossIndex0].kind;
+    return nullptr;
+}
+
+const BossRow* BossAt(std::uint8_t kind) { return IsBossIndex(kind) ? &kBossKinds[kind - kBossIndex0] : nullptr; }
+
+std::optional<std::uint8_t> IndexOf(std::string_view actor) {
+    for (std::size_t i = 0; i < kKinds.size(); ++i) {
+        if (kKinds[i].actor == actor) return static_cast<std::uint8_t>(i);
+    }
+    for (std::size_t i = 0; i < kBossKinds.size(); ++i) {
+        if (kBossKinds[i].kind.actor == actor) return static_cast<std::uint8_t>(kBossIndex0 + i);
+    }
+    return std::nullopt;
+}
+
+std::size_t BossEntries(const std::vector<Make>& plan) {
+    std::size_t n = 0;
+    while (n < plan.size() && IsBossIndex(plan[n].kind)) ++n;
+    return n;
+}
+
 unsigned Budget(unsigned wave, unsigned players) {
     const unsigned w = std::max(1u, wave);
     const unsigned p = std::max(1u, players);
@@ -44,7 +81,7 @@ std::uint64_t SplitMix64(std::uint64_t& state) {
     return z ^ (z >> 31);
 }
 
-std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players) {
+std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players, PlanOptions options) {
     const unsigned w = std::max(1u, wave);
     std::uint64_t rng = seed ^ (static_cast<std::uint64_t>(w) * 0x9E3779B97F4A7C15ull);
     unsigned left = Budget(w, players);
@@ -63,8 +100,29 @@ std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players) {
         }
         return fits[SplitMix64(rng) % fits.size()];
     };
+    // design-rogue-bosses B1: a boss wave opens with its boss (a pair: two entries, one cost), in place of the champion.
+    // Its own draw (another stream than the kinds'), so the rest of the wave is drawn as a champion wave's would be.
+    bool boss = false;
+    if (options.bosses && BossWave(w)) {
+        std::uint64_t boss_rng = seed ^ (static_cast<std::uint64_t>(w) * 0xD1B54A32D192ED03ull);
+        std::vector<std::uint8_t> bosses;
+        for (std::size_t i = 0; i < kBossKinds.size(); ++i) {
+            const BossRow& b = kBossKinds[i];
+            if (b.kind.first_wave <= w && b.kind.cost <= left && options.arena < 32 &&
+                (b.arenas & (1u << options.arena)) != 0) {
+                bosses.push_back(static_cast<std::uint8_t>(kBossIndex0 + i));
+            }
+        }
+        if (!bosses.empty()) {
+            const std::uint8_t pick = bosses[SplitMix64(boss_rng) % bosses.size()];
+            out.push_back({pick, false});
+            if (BossAt(pick)->pair) out.push_back({pick, false});
+            left -= RowAt(pick)->cost;
+            boss = true;
+        }
+    }
     // P2: a champion wave opens with one champion (its cost from the budget; never an elite).
-    if (CoopRogueElite::ChampionWave(w)) {
+    if (CoopRogueElite::ChampionWave(w) && !boss) {
         if (const auto champion = pick_from(true)) {
             out.push_back({*champion, false});
             left -= kKinds[*champion].cost;
@@ -94,6 +152,9 @@ unsigned DamagePct(unsigned wave) {
 }
 
 unsigned XpOf(const KindRow& kind, bool elite) {
+    if (kind.tier == Tier::boss) {
+        return kind.cost * kWaveRules.boss_xp;
+    }
     if (kind.tier == Tier::champion) {
         return kind.cost * kWaveRules.champion_xp;
     }

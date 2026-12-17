@@ -48,6 +48,7 @@ std::optional<std::uint8_t> ArenaId(std::string_view scene);
 std::string_view ArenaName(std::uint8_t id);   // (an unknown id: the first arena)
 
 inline constexpr std::uint8_t kFlagSoloPause = 1;   // trial_run flags bit0: the game's own pause stops the run (solo)
+inline constexpr std::uint8_t kFlagBosses = 2;      // bit1 (design-rogue-bosses B1): the host's run has boss waves
 
 struct RunInfo {
     RunState state = RunState::idle;

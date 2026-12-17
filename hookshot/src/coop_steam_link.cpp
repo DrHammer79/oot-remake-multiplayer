@@ -118,6 +118,24 @@ bool ParseOpenLine(const std::string& line, std::uint16_t& game_port, std::uint1
     return true;
 }
 
+bool ParseFriendLine(const std::string& line, FriendGame& out) {
+    const std::vector<std::string> w = Words(line);
+    std::uint64_t proto = 0;
+    if (w.size() < 4 || w[0] != "FRIEND" || !IsSteamCode(w[1]) || !Number(w[2], 1000000, proto)) return false;
+    // (the name is the rest of the line as the helper wrote it: its own spaces kept)
+    std::size_t at = 0;
+    for (int word = 0; word < 3; ++word) {
+        at = line.find_first_not_of(' ', at);
+        at = line.find(' ', at);
+    }
+    at = line.find_first_not_of(' ', at);
+    out.code = w[1];
+    out.protocol = static_cast<int>(proto);
+    out.name = at == std::string::npos ? std::string() : line.substr(at);
+    if (out.name.size() > 64) out.name.resize(64);
+    return true;
+}
+
 bool IsSteamCode(std::string_view text) {
     while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
     while (!text.empty() && text.back() == ' ') text.remove_suffix(1);
@@ -281,6 +299,101 @@ std::vector<std::string> Helper::Service(std::uint32_t wait_ms) {
         SendNow("ALIVE");
     }
     return lines;
+}
+
+FriendsList::FriendsList(Spawn spawn) : spawn_(std::move(spawn)) {}
+
+FriendsList::~FriendsList() {
+    stop_ = true;
+    if (thread_.joinable()) thread_.join();
+}
+
+void FriendsList::Look(const std::string& program, bool on) {
+    if (!on || program.empty()) {
+        stop_ = true;
+        failed_ = false;   // (the page left: opened again, it tries again)
+        return;
+    }
+    if (running_) {
+        stop_ = false;   // (looked at again before the thread saw the stop: it goes on)
+        return;
+    }
+    // (the link ended by itself, Steam closed or the program missing: its why stays shown; it is started again only
+    // by Refresh or by opening the list again, never once a frame)
+    if (failed_) return;
+    if (thread_.joinable()) thread_.join();   // (ended: quick)
+    stop_ = false;
+    ask_ = false;
+    running_ = true;
+    {
+        std::lock_guard lock(mutex_);
+        now_ = Snapshot{{}, "Asking Steam...", false};
+    }
+    thread_ = std::thread([this, program] { Run(program); });
+}
+
+void FriendsList::AskNow() {
+    ask_ = true;
+    failed_ = false;   // (after a failed link: the next Look starts it again)
+}
+
+FriendsList::Snapshot FriendsList::Now() const {
+    std::lock_guard lock(mutex_);
+    return now_;
+}
+
+void FriendsList::Run(std::string program) {
+    const auto set_state = [this](const std::string& state) {
+        std::lock_guard lock(mutex_);
+        now_.state = state;
+    };
+    if (enet_initialize() != 0) {
+        set_state("The network did not start");
+        running_ = false;
+        return;
+    }
+    {
+        Helper helper(program, spawn_);
+        std::string why;
+        if (!helper.Start(why)) {
+            set_state("Steam: " + why);
+        } else {
+            helper.Send("FRIENDS");
+            std::vector<FriendGame> pending;
+            std::uint64_t next_ask = 0;
+            bool asking = true;
+            while (!stop_) {
+                if (!asking && (ask_.exchange(false) || (next_ask != 0 && NowMs() >= next_ask))) {
+                    helper.Send("FRIENDS");
+                    pending.clear();
+                    asking = true;
+                }
+                bool ended = false;
+                for (const std::string& line : helper.Service(100)) {
+                    FriendGame g;
+                    if (ParseFriendLine(line, g)) {
+                        if (pending.size() < 64) pending.push_back(std::move(g));
+                    } else if (line.rfind("FRIENDS ", 0) == 0) {
+                        std::lock_guard lock(mutex_);
+                        now_.games = std::move(pending);
+                        now_.state = now_.games.empty() ? "No Steam friend hosts a co-op game now" : "";
+                        now_.heard = true;
+                        pending.clear();
+                        asking = false;
+                        next_ask = NowMs() + kAskEveryMs;
+                    } else if (line.rfind("FAIL ", 0) == 0 || line == "BYE") {
+                        set_state("Steam: " + (line == "BYE" ? std::string("the Steam link ended") : line.substr(5)));
+                        ended = true;
+                    }
+                }
+                if (ended) break;
+            }
+            helper.Stop();
+        }
+    }
+    enet_deinitialize();
+    failed_ = !stop_;   // (ended without the page being left: Steam's why; Look waits for Refresh)
+    running_ = false;
 }
 
 void Helper::Stop() {

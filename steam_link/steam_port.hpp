@@ -21,10 +21,18 @@ struct SteamMessage {
 };
 
 struct SteamEvent {
-  enum class Kind { kLobbyCreated, kLobbyEntered, kSessionRequest, kSessionFailed };
+  // kLobbyData: a lobby's data asked with request_lobby_data arrived (ok) or Steam could not get it.
+  enum class Kind { kLobbyCreated, kLobbyEntered, kSessionRequest, kSessionFailed, kLobbyData };
   Kind kind = Kind::kLobbyCreated;
   bool ok = false;
-  SteamId id = 0;   // the lobby (created, entered) or the peer (session request, failed)
+  SteamId id = 0;   // the lobby (created, entered, data) or the peer (session request, failed)
+};
+
+// A Steam friend playing App 480 inside a lobby (design-steam-relay-0144 phase 2: Join a game's Steam friends).
+struct FriendInLobby {
+  SteamId id = 0;
+  std::string name;   // the friend's Steam name
+  SteamId lobby = 0;
 };
 
 class SteamPort {
@@ -48,6 +56,10 @@ class SteamPort {
   // The "status" rich presence key friends see beside "Spacewar"; clear_status removes it.
   virtual void set_status(const std::string& text) = 0;
   virtual void clear_status() = 0;
+  // Phase 2 (Steam friends): the friends playing App 480 in a lobby now, and a lobby's data asked for without
+  // entering it (a kLobbyData event answers). A Steam library without these lists nobody: the Steam code still works.
+  virtual std::vector<FriendInLobby> friends_in_lobbies() { return {}; }
+  virtual bool request_lobby_data(SteamId) { return false; }
 };
 
 }  // namespace sqsl

@@ -327,7 +327,8 @@ function Get-ProblemStuckLines([string[]]$Logs) {
 # (DevLostGpuFirst) and the run's last video-memory allowance line and last memory line before the loss (DevLostGpuLast);
 # the log's other GPU / driver / VRAM lines fill the rest, in the log's order. fix-devlost-writeback-gap-0144 (rows 957,
 # 1152): DevLostGpuLast also holds the last sparse mirrors', imports', write-backs left out and drawn parts lines and the
-# device-lost report's memory line (patches-v4 0060), so at most 16 GPU lines. Events (Windows): the System log's display
+# device-lost report's memory line (patches-v4 0060), so at most 16 GPU lines. fix-local-games-vram-over-allowance-0144 (row
+# 1542): the start's switches line (a local game's share of the card) and the last share read in play (vram-share.txt). Events (Windows): the System log's display
 # events of the 10 minutes before the record's 'when:' (else the UTC stamp in its name): id 4101 (the display driver
 # stopped responding and was reset) and any of the source nvlddmkm, each as its UTC time (20261212T095830Z), id and source only (no message
 # text, which may hold the PC's or user's name), at most 20 (Get-ProblemDisplayEvents).
@@ -335,9 +336,10 @@ function Get-ProblemStuckLines([string[]]$Logs) {
 # read (player text is data). Empty for another reason or no such log.
 $script:DevLostTail = 60
 $script:DevLostGpuMax = 16
-$script:DevLostGpuFirst = @('vk: native matrix multiplies', 'vk: GPU hang watch', 'vk: RX_VK_CHECKPOINTS', 'vk: integrated GPU or AMD RDNA 3:')
+$script:DevLostGpuFirst = @('vk: native matrix multiplies', 'vk: GPU hang watch', 'vk: RX_VK_CHECKPOINTS', 'vk: integrated GPU or AMD RDNA 3:',
+    'vk: switches set (')
 $script:DevLostGpuLast = @("vk: over the driver's video-memory allowance", 'mem: commit_free=', 'vk: sparse mirrors:', 'vk: imports:',
-    'vk: write-backs left out', 'vk: drawn parts', 'vk: device lost: memory:')
+    'vk: write-backs left out', 'vk: drawn parts', 'vk: device lost: memory:', 'vk: test allowance (RX_VK_TEST_ALLOWED_FILE)')
 $script:DevLostEventMinutes = 10
 $script:DevLostEventMax = 20
 # (how the System log is read; a test puts a stand-in here: param($Filter) gives events with TimeCreated, Id, ProviderName)
