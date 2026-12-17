@@ -149,7 +149,9 @@ Lobby Read(int max_players) {
         }
         return l;
     }
-    l.hosting = seen.host != 0 && seen.host == seen.self;
+    // (design-official-game-host-rows-0145: a server with no hosting game: nobody hosts, the guest's page; an admin
+    // keeps its rows by the Banned players page's rules + admin)
+    l.hosting = seen.host != 0 && seen.host == seen.self && !seen.no_host;
     l.public_game = CoopHook::InPublicGame();   // (fix-public-automod-0144: the Vote to kick row)
     l.race = CoopRaceMode::InForce();   // row 415: the session's mode, as the welcome or our Host set it
     l.max_players = l.hosting ? max_players : 0;
