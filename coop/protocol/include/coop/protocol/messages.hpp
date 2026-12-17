@@ -104,6 +104,8 @@ enum class MessageType : std::uint16_t {
   lobby_action = 510,  // 510 to 519: the Lobby's host moderation (docs/protocol.md, "Lobby")
   lobby_mutes = 511,
   lobby_result = 512,
+  lobby_bans = 513,      // design-perma-ban-0144 Phase 3: the kept ban list as the Lobby tab's page shows it
+  lobby_ban_edit = 514,  // ... and the host's (or an admin's) Unban / Let in anyway
   local_join = 460,  // 460 to 469: split screen's extra players (docs/protocol.md, "Local players")
   local_joined = 461,
   local_leave = 462,
@@ -185,7 +187,8 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore,
                              OcarinaBend, StoryEnd, Whisper, FlagDigest, FlagDigestAsk, PickupShare, FlagLoad,
                              HvReady, HvPreflight, HvSetup, GrabState, EventRing, EnemySound,
-                             PeerOffer, PeerLink, PeerEnd, SteamHere, SteamPath, MirrorBody>;
+                             PeerOffer, PeerLink, PeerEnd, SteamHere, SteamPath, MirrorBody,
+                             LobbyBans, LobbyBanEdit>;
 
 MessageType type_of(const Message& message);
 // A message type's name as docs/protocol.md writes it (PLAYER_POSE); "type N" for a number this build does not name.

@@ -266,6 +266,16 @@ inline std::vector<Message> every_message() {
   all.push_back(LobbyMutes{1, 0});
   all.push_back(LobbyResult{LobbyActionKind::ban, 4, LobbyResultCode::done});
   all.push_back(LobbyResult{LobbyActionKind::mute_voice, 1, LobbyResultCode::not_host});
+  // Banned players (design-perma-ban-0144 Phase 3).
+  all.push_back(LobbyBans{});
+  all.push_back(LobbyBans{lobby_bans::rules | lobby_bans::admin, 61, 14,
+                          {LobbyBanRow{BanRowKind::ban, 15, 20804, BanWhy::none, 4, 0, "Riley", ""},
+                           LobbyBanRow{BanRowKind::let_in, 16, 20805, BanWhy::none, 1, 0, "Max", ""},
+                           LobbyBanRow{BanRowKind::turned_away, 3, 20805, BanWhy::same_pc, 0, ban_row::can_let_in,
+                                       "A name of thirty-two characters!", "Riley"}}});
+  all.push_back(LobbyBanEdit{LobbyBanOp::show, 7, ""});
+  all.push_back(LobbyBanEdit{LobbyBanOp::unban, 15, "Riley"});
+  all.push_back(LobbyBanEdit{LobbyBanOp::let_in, 3, "Max"});
   // Host approval (protocol 13).
   all.push_back(Refused{RefuseReason::not_let_in});
   all.push_back(JoinKnock{7, 60, join_knock::known, "Riley"});

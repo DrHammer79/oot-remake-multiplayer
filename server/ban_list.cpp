@@ -419,6 +419,58 @@ std::size_t BanList::entries() const {
   return static_cast<std::size_t>(std::count_if(lines_.begin(), lines_.end(), [](const Line& l) { return l.entry; }));
 }
 
+namespace {
+
+// An "admin | date | name | p:<hex>" line (kept raw: it is no entry).
+std::optional<BanAdmin> admin_of(std::string_view raw) {
+  const std::vector<std::string> f = split_fields(raw);
+  if (f.size() < 4 || f[0] != "admin" || !day_of(f[1])) return std::nullopt;
+  for (const std::string& w : words(f[3])) {
+    if (w.rfind("p:", 0) == 0 && is_hex(std::string_view(w).substr(2))) return BanAdmin{f[1], clean_ban_name(f[2]), w.substr(2)};
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+std::vector<BanAdmin> BanList::admins() const {
+  std::vector<BanAdmin> out;
+  for (const Line& line : lines_) {
+    if (line.entry) continue;
+    if (auto a = admin_of(line.raw)) out.push_back(std::move(*a));
+  }
+  return out;
+}
+
+bool BanList::is_admin(std::string_view p) const {
+  if (p.empty()) return false;
+  for (const Line& line : lines_) {
+    if (line.entry || line.raw.rfind("admin", 0) != 0) continue;
+    if (const auto a = admin_of(line.raw); a && a->p == p) return true;
+  }
+  return false;
+}
+
+std::size_t BanList::add_admin(std::string_view p, std::string_view name, std::int32_t today) {
+  if (lines_.size() >= kMaxBanLines || p.empty() || !is_hex(p) || is_admin(p)) return 0;
+  std::string shown = clean_ban_name(name);
+  if (shown.empty()) shown = "?";
+  lines_.push_back(Line{std::nullopt, "admin | " + day_text(today) + " | " + shown + " | p:" + std::string(p)});
+  ++version_;
+  return admins().size();
+}
+
+bool BanList::remove_admin(std::size_t number) {
+  std::size_t n = 0;
+  for (auto it = lines_.begin(); it != lines_.end(); ++it) {
+    if (it->entry || !admin_of(it->raw) || ++n != number) continue;
+    lines_.erase(it);
+    ++version_;
+    return true;
+  }
+  return false;
+}
+
 const BanEntry* BanList::entry(std::size_t number) const {
   const Line* line = entry_line(number);
   return line ? &*line->entry : nullptr;

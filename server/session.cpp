@@ -1357,6 +1357,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_lobby(id, *lobby, now_us);
     return;
   }
+  if (const auto* edit = std::get_if<LobbyBanEdit>(&message)) {
+    on_lobby_ban_edit(id, c, *edit);   // design-perma-ban-0144 Phase 3: the Banned players page
+    return;
+  }
   if (const auto* answer = std::get_if<JoinAllow>(&message)) {
     on_join_allow(id, *answer, now_us);
     return;
@@ -1391,8 +1395,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
       on_vote_kick(id, c, chat->text, now_us);
       return;
     }
-    // design-perma-ban-0144: the host's "/bans" and "/unban N" in its chat (until the Lobby tab's page), never relayed.
-    if (hosts_rules(id) && (head == "/bans" || head.rfind("/bans ", 0) == 0 || head.rfind("/unban ", 0) == 0)) {
+    // design-perma-ban-0144: the host's "/bans" and "/unban N" in its chat (also the Lobby tab's Banned players page),
+    // never relayed. Phase 3: only a game that may keep that list (bans_flags: the host's game on the server's own PC,
+    // or an admin id); a hand-over host's chat is not theirs to change.
+    if (bans_flags(id) != 0 && (head == "/bans" || head.rfind("/bans ", 0) == 0 || head.rfind("/unban ", 0) == 0)) {
       std::vector<std::string> w;
       std::istringstream in(chat->text);
       for (std::string word; in >> word;) w.push_back(word);
@@ -5376,12 +5382,16 @@ bool Session::object_in_fight(const ObjectId& id, std::uint64_t now_us) const {
 }
 
 void Session::on_lobby(ConnectionId id, const LobbyAction& a, std::uint64_t now_us) {
-  if (!hosts_rules(id)) {
+  // design-perma-ban-0144 Phase 3: on a server with no hosting game (the official game) an admin id's game has the
+  // host's Lobby powers; its bans are kept, as the console's.
+  const bool admin = !hosts_rules(id) && is_admin_game(id);
+  if (!hosts_rules(id) && !admin) {
     ++stats_.lobby_refused;
     send(id, kChannelSession, LobbyResult{a.action, a.target, LobbyResultCode::not_host});
     return;
   }
-  if (const auto result = apply_lobby(a, id, now_us, "the host")) {
+  if (admin) ++stats_.lobby_admin_actions;
+  if (const auto result = apply_lobby(a, id, now_us, admin ? "an admin" : "the host")) {
     send(id, kChannelSession, LobbyResult{a.action, a.target, *result});
   }
 }
@@ -5407,7 +5417,7 @@ std::optional<LobbyResultCode> Session::apply_lobby(const LobbyAction& a, std::o
     // design-perma-ban-0144 Phase 2: a kick or a ban ends "known" (asked about again after a ban); a newcomer banned
     // from a dedicated server's console counts toward closing its newcomers door (before it is forgotten).
     if (!t.parent) {
-      if (ban && !actor) note_newcomer_ban(t, now_us);
+      if (ban && (!actor || is_admin_game(*actor))) note_newcomer_ban(t, now_us);
       known_->forget(t.id_p);
     }
     // fix-public-kick-ban-0144: what the player cannot change goes with its key: a relayed guest's source tag, and
@@ -5686,7 +5696,7 @@ std::string Session::admin(std::string_view line, std::uint64_t now_us) {
   }
   const std::string help =
       "commands: /players, /kick N, /ban N, /bans, /unban N, /mute N voice|chat, /unmute N voice|chat, "
-      "/newcomers on|off|auto";
+      "/newcomers on|off|auto, /admin N, /admins, /unadmin N";
   if (w.empty()) return help;
   const auto number = [&](std::size_t at) -> std::optional<std::uint8_t> {
     if (w.size() <= at || w[at].empty() || w[at].size() > 3 ||
@@ -5730,6 +5740,9 @@ std::string Session::admin(std::string_view line, std::uint64_t now_us) {
            said(apply_lobby(LobbyAction{kind, *number(1)}, std::nullopt, now_us, "the server"));
   }
   if (w[0] == "/newcomers" && w.size() <= 2) return newcomers_admin(w, now_us);
+  if ((w[0] == "/admins" && w.size() == 1) || ((w[0] == "/admin" || w[0] == "/unadmin") && w.size() == 2 && number(1))) {
+    return admins_admin(w);
+  }
   if (w[0] == "/bans" || (w[0] == "/unban" && w.size() == 2 && !w[1].empty() && w[1].size() <= 4 &&
                           w[1].find_first_not_of("0123456789") == std::string::npos)) {
     return ban_admin(w);
@@ -5857,6 +5870,7 @@ bool Session::ban_gate(ConnectionId id, Connection& c, const Hello& hello, const
   const BanMatch m = bans_->check(ban_candidate(c, key), today(), config_.public_game || config_.dedicated);
   if (m.verdict == BanVerdict::banned) {
     ++stats_.lobby_banned;
+    note_turned_away(c, hello.nickname, m);   // (Phase 3: the Banned players page's row, Let in anyway)
     tell_turned_away(hello.nickname, m);
     refuse(id, c, RefuseReason::banned, now_us, "ban " + std::to_string(m.number) + " (" + m.why + ")");
     return false;
@@ -5879,6 +5893,7 @@ bool Session::ban_gate(ConnectionId id, Connection& c, const Hello& hello, const
 
 bool Session::ban_kept_by(std::optional<ConnectionId> actor) const {
   if (!actor) return true;   // the server console (the official game's, a coop_server window's)
+  if (is_admin_game(*actor)) return true;   // Phase 3: an admin id on a server with no hosting game
   const auto it = connections_.find(game_of(*actor));
   if (it == connections_.end()) return false;
   if (it->second.own_pc) return true;
@@ -5909,6 +5924,214 @@ std::string Session::ban_admin(const std::vector<std::string>& w) {
   if (!bans_->remove(n)) return "unban: no ban with that number (/bans shows them)";
   log("ban " + w[1] + " was lifted");
   return "unban: done";
+}
+
+// ------------------------------------------------------------------ design-perma-ban-0144 Phase 3: Banned players
+
+namespace {
+
+BanWhy why_code(const std::string& why) {
+  if (why == "same player") return BanWhy::same_player;
+  if (why == "same PC") return BanWhy::same_pc;
+  if (why == "same Steam account") return BanWhy::same_steam;
+  if (why == "same key") return BanWhy::same_key;
+  if (why == "same network") return BanWhy::same_network;
+  if (why == "PC seen with") return BanWhy::pc_seen_with;
+  if (why == "same old key") return BanWhy::same_old_key;
+  return BanWhy::none;
+}
+
+// A name as the page's row carries it: whole UTF-8 of at most kMaxBanRowNameChars letters, no control characters
+// (a hand-edited list line may hold anything); else "?" (or "" where none may be: 'other').
+std::string row_name(const std::string& name, bool may_be_empty) {
+  std::size_t letters = 0;
+  bool good = !name.empty() || may_be_empty;
+  for (std::size_t i = 0; good && i < name.size();) {
+    const auto b = static_cast<unsigned char>(name[i]);
+    const std::size_t n = b < 0x80 ? 1 : (b >> 5) == 0x6 ? 2 : (b >> 4) == 0xE ? 3 : (b >> 3) == 0x1E ? 4 : 0;
+    good = n != 0 && i + n <= name.size() && b >= 0x20 && b != 0x7F;
+    for (std::size_t k = 1; good && k < n; ++k) good = (static_cast<unsigned char>(name[i + k]) & 0xC0) == 0x80;
+    i += n == 0 ? 1 : n;
+    good = good && ++letters <= kMaxBanRowNameChars;
+  }
+  return good ? name : (may_be_empty ? std::string() : std::string("?"));
+}
+
+}  // namespace
+
+bool Session::is_admin_game(ConnectionId id) const {
+  if (!config_.dedicated) return false;   // (a hosted game: the host rules it)
+  const auto it = connections_.find(game_of(id));
+  return it != connections_.end() && it->second.state == State::joined && !it->second.id_p.empty() &&
+         bans_->is_admin(it->second.id_p);
+}
+
+std::uint8_t Session::bans_flags(ConnectionId id) const {
+  const auto it = connections_.find(id);
+  if (it == connections_.end() || it->second.parent || it->second.state != State::joined) return 0;
+  if (is_admin_game(id)) return lobby_bans::rules | lobby_bans::admin;
+  // The host's game on the server's own PC (4.2: a hand-over host's bans are not kept: the list is not theirs).
+  return hosts_rules(id) && ban_kept_by(id) ? lobby_bans::rules : 0;
+}
+
+LobbyBans Session::bans_page(const Connection& c, std::uint8_t flags) const {
+  LobbyBans out;
+  out.flags = flags;
+  if (flags == 0) return out;   // (no page: nothing of the list goes out)
+  const std::size_t total = std::min<std::size_t>(bans_->entries(), 0xFFFF);
+  const std::size_t first = std::min<std::size_t>(c.ban_page_first, total);
+  out.total = static_cast<std::uint16_t>(total);
+  out.first = static_cast<std::uint16_t>(first);
+  for (std::size_t n = first + 1; n <= total && out.rows.size() < kMaxBanPageRows; ++n) {
+    const BanEntry* e = bans_->entry(n);
+    if (!e) break;
+    LobbyBanRow row;
+    row.kind = e->ok ? BanRowKind::let_in : BanRowKind::ban;
+    row.number = static_cast<std::uint16_t>(n);
+    row.day = day_of(e->date).value_or(0);
+    row.ids = static_cast<std::uint8_t>(std::min<std::size_t>(e->ids.size() + e->nets.size(), 255));
+    row.name = row_name(e->name, false);
+    out.rows.push_back(std::move(row));
+  }
+  for (const TurnedAway& t : turned_away_) {
+    if (out.rows.size() >= kMaxBanPageRows + kMaxTurnedAwayRows) break;
+    LobbyBanRow row;
+    row.kind = BanRowKind::turned_away;
+    row.number = t.number;
+    row.day = t.day;
+    row.why = t.why;
+    row.flags = t.p.empty() ? 0 : ban_row::can_let_in;
+    row.name = row_name(t.name, false);
+    row.other = row_name(t.other, true);
+    out.rows.push_back(std::move(row));
+  }
+  return out;
+}
+
+void Session::send_bans(ConnectionId id, Connection& c, std::uint8_t flags) {
+  c.bans_sent_list = bans_->version();
+  c.bans_sent_turned = turned_version_;
+  c.bans_sent_flags = flags;
+  send(id, kChannelSession, bans_page(c, flags));
+  ++stats_.ban_pages_sent;
+}
+
+void Session::push_bans() {
+  if (!turned_away_.empty()) {   // (only today's: a new day starts with none)
+    const std::int32_t day = today();
+    if (std::erase_if(turned_away_, [&](const TurnedAway& t) { return t.day != day; }) != 0) ++turned_version_;
+  }
+  for (auto& [id, c] : connections_) {
+    if (c.state != State::joined || c.parent) continue;
+    const std::uint8_t flags = bans_flags(id);
+    if (flags == 0 && c.bans_sent_flags == 0) continue;   // (a guest: never sent one)
+    if (flags == c.bans_sent_flags && c.bans_sent_list == bans_->version() && c.bans_sent_turned == turned_version_) {
+      continue;
+    }
+    send_bans(id, c, flags);   // (flags 0: once, the page goes: no longer the host or an admin)
+  }
+}
+
+void Session::on_lobby_ban_edit(ConnectionId id, Connection& c, const LobbyBanEdit& e) {
+  const std::uint8_t flags = bans_flags(id);
+  if (flags == 0) {
+    ++stats_.ban_edits_refused;   // (a guest or a hand-over host: no page, and nothing of the list goes out)
+    send_bans(id, c, 0);
+    return;
+  }
+  switch (e.op) {
+    case LobbyBanOp::show: c.ban_page_first = e.number; break;
+    case LobbyBanOp::unban: {
+      // By number and name: a list changed meanwhile (the console, another admin) is never edited by a stale number.
+      const BanEntry* entry = bans_->entry(e.number);
+      if (entry == nullptr || row_name(entry->name, false) != e.name) {
+        ++stats_.ban_edits_refused;
+        say_to(id, "bans: the list changed meanwhile: look again");
+        break;
+      }
+      const bool ok = entry->ok;
+      const std::string name = row_name(entry->name, false);
+      bans_->remove(e.number);   // (takes effect at once: the next join is checked against the list as it is now)
+      ++stats_.ban_edits;
+      log(std::string(ok ? "let-in " : "ban ") + std::to_string(e.number) + (ok ? " was taken back" : " was lifted") +
+          " (Lobby tab)");
+      say_to(id, ok ? name + " is no longer let in past the list" : name + " can join again: the ban is lifted");
+      break;
+    }
+    case LobbyBanOp::let_in: {
+      const auto it = std::find_if(turned_away_.begin(), turned_away_.end(),
+                                   [&](const TurnedAway& t) { return t.number == e.number; });
+      if (it == turned_away_.end() || row_name(it->name, false) != e.name) {
+        ++stats_.ban_edits_refused;
+        say_to(id, "bans: the list changed meanwhile: look again");
+        break;
+      }
+      if (it->p.empty()) {   // (an old game: its raw key can be copied, so nothing lets it past a ban)
+        ++stats_.ban_edits_refused;
+        say_to(id, it->name + " plays an older version that cannot prove who it is: it cannot be let in past a ban");
+        break;
+      }
+      if (bans_->add_ok(it->p, it->name, today()) == 0) {
+        ++stats_.ban_edits_refused;
+        say_to(id, "bans: the list is full");
+        break;
+      }
+      ++stats_.ban_edits;
+      log("a turned-away player was let in anyway (Lobby tab)");   // (never an id)
+      say_to(id, it->name + " is let in anyway: they can join now");
+      turned_away_.erase(it);
+      ++turned_version_;
+      break;
+    }
+    default: ++stats_.ban_edits_refused; break;   // (a newer game's op)
+  }
+  send_bans(id, c, flags);
+}
+
+void Session::note_turned_away(const Connection& c, const std::string& nickname, const BanMatch& m) {
+  const std::int32_t day = today();
+  // One row a player (its player id; an old game: its name), the newest; at most kMaxTurnedAwayRows.
+  std::erase_if(turned_away_, [&](const TurnedAway& t) {
+    return t.day != day || (!c.id_p.empty() ? t.p == c.id_p : (t.p.empty() && t.name == nickname));
+  });
+  if (turned_away_.size() >= kMaxTurnedAwayRows) turned_away_.erase(turned_away_.begin());
+  if (++turned_serial_ == 0) turned_serial_ = 1;
+  TurnedAway t;
+  t.number = turned_serial_;
+  t.day = day;
+  t.name = nickname;
+  t.p = c.id_p;
+  t.why = why_code(m.why);
+  t.other = m.name;
+  turned_away_.push_back(std::move(t));
+  ++turned_version_;
+}
+
+std::string Session::admins_admin(const std::vector<std::string>& w) {
+  if (!config_.dedicated) return "admins: only a server with no hosting game has them (a hosted game: the host rules it)";
+  if (w[0] == "/admins") {
+    const std::vector<BanAdmin> all = bans_->admins();
+    if (all.empty()) return "admins: none (/admin N gives player N the host's Lobby powers on this server)";
+    std::string out = "admins: " + std::to_string(all.size()) + " (/unadmin N takes one back)";
+    for (std::size_t i = 0; i < all.size(); ++i) out += "\n  " + std::to_string(i + 1) + " admin " + all[i].date + " " + all[i].name;
+    return out;
+  }
+  const auto n = static_cast<std::size_t>(std::stoul(w[1]));
+  if (w[0] == "/unadmin") {
+    if (!bans_->remove_admin(n)) return "unadmin: no admin with that number (/admins shows them)";
+    log("admin " + w[1] + " was taken back");
+    return "unadmin: done";
+  }
+  const std::optional<ConnectionId> target = connection_of(static_cast<std::uint8_t>(n));
+  if (!target) return "admin: no player with that number";
+  const Connection& t = connections_.at(*target);
+  if (t.parent) return "admin: a split-screen seat has no id of its own (give its game's first player)";
+  if (t.id_p.empty()) return "admin: that game cannot prove who it is (an older version)";
+  if (bans_->is_admin(t.id_p)) return "admin: it was so already";
+  if (bans_->add_admin(t.id_p, t.nickname, today()) == 0) return "admin: the list is full";
+  log("admin added: player " + w[1] + " (" + t.nickname + ")");   // (never an id)
+  say_to(*target, "you are an admin of this server now: the Lobby tab has Kick, Ban and Banned players");
+  return "admin: done";
 }
 
 // ------------------------------------------------------------------ design-perma-ban-0144 Phase 2: known players
@@ -6371,6 +6594,7 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
   count_known_minutes(now_us);     // design-perma-ban-0144 Phase 2: minutes played with this host
+  push_bans();                     // Phase 3: the Banned players page of the host's game (or an admin's), when it changed
   remind_held_new_players(now_us);
   hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
   mods_gate_check(now_us);     // public games: a player whose mods still differ after its grace (cheap: no list, no work)
