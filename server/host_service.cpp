@@ -169,17 +169,28 @@ KeptBans open_kept_bans(const std::string& old_bans_file, std::int32_t today) {
 }
 
 void save_kept_bans(KeptBans& bans) {
-  if (bans.list_path.empty() || !bans.list || bans.list->version() == bans.written) return;
+  if (bans.list_path.empty() || !bans.list || bans.list->version() == bans.written ||
+      bans.list->version() == bans.failed) {
+    return;   // (no change, or this version could not be written: not again every tick)
+  }
   const std::filesystem::path path(std::u8string(bans.list_path.begin(), bans.list_path.end()));
   const std::filesystem::path temp = path.string() + ".new";
   {
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     out << bans.list->text();
-    if (!out.good()) return;
+    if (!out.good()) {
+      bans.failed = bans.list->version();
+      return;
+    }
   }
   std::error_code ec;
   std::filesystem::rename(temp, path, ec);
-  if (!ec) bans.written = bans.list->version();
+  if (!ec) {
+    bans.written = bans.list->version();
+  } else {
+    bans.failed = bans.list->version();
+    std::filesystem::remove(temp, ec);
+  }
 }
 
 void HostService::set_ngplus(std::uint8_t level) {

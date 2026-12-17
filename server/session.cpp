@@ -1358,14 +1358,19 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
       return;
     }
     // design-perma-ban-0144: the host's "/bans" and "/unban N" in its chat (until the Lobby tab's page), never relayed.
-    if (hosts_rules(id) && (head.rfind("/bans", 0) == 0 || head.rfind("/unban ", 0) == 0)) {
+    if (hosts_rules(id) && (head == "/bans" || head.rfind("/bans ", 0) == 0 || head.rfind("/unban ", 0) == 0)) {
       std::vector<std::string> w;
       std::istringstream in(chat->text);
       for (std::string word; in >> word;) w.push_back(word);
-      if (!w.empty()) w[0] = w[0] == "/bans" || w[0] == "/BANS" ? "/bans" : "/unban";
-      const std::string answer = w.size() == 2 && w[0] == "/unban" ? ban_admin(w)
-                                 : w[0] == "/bans"                      ? ban_admin(w)
-                                                                        : std::string("unban: /unban N (a number /bans shows)");
+      if (!w.empty()) {
+        std::transform(w[0].begin(), w[0].end(), w[0].begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+      }
+      // (only a number of at most 4 digits reaches ban_admin: "/unban Riley" is told how, never thrown on)
+      const bool number = w.size() == 2 && !w[1].empty() && w[1].size() <= 4 &&
+                          w[1].find_first_not_of("0123456789") == std::string::npos;
+      const std::string answer = (w.size() == 1 && w[0] == "/bans") || (!w.empty() && w[0] == "/unban" && number)
+                                     ? ban_admin(w)
+                                     : std::string("bans: /bans lists them, /unban N lifts one");
       // One chat line each (a CHAT line holds no line break).
       std::istringstream lines(answer);
       for (std::string line; std::getline(lines, line);) {
@@ -5822,8 +5827,9 @@ bool Session::ban_kept_by(std::optional<ConnectionId> actor) const {
   if (it == connections_.end()) return false;
   if (it->second.own_pc) return true;
   // This PC's id is not known (none readable): the host's own game is its 127.0.0.1 game with no relay or Steam tag.
+  // (a Steam guest is 127.0.0.1 with no source tag too: its helper port names it, so it never counts as the host's)
   return config_.own_pc.empty() && it->second.address && ipv4_of(*it->second.address) == 0x7F000001u &&
-         it->second.source.empty();
+         it->second.source.empty() && !(it->second.port && steam_members_.contains(*it->second.port));
 }
 
 void Session::tell_turned_away(const std::string& nickname, const BanMatch& m) {

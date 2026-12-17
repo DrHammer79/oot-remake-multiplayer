@@ -8962,6 +8962,11 @@ TEST_CASE("perma ban: /bans and /unban N in the console and the host's chat, no 
   h.receive(1, Chat{0, "/unban 1"}, kChannelSession);
   CHECK(all_to<Chat>(h, 1).back().text == "unban: done");
   CHECK(h.session.admin("/bans", h.now) == "bans: none kept");
+  h.run(5'000'000);
+  h.clear();
+  h.receive(1, Chat{0, "/unban Zelda"}, kChannelSession);   // (a name, not a number: told how, never thrown on)
+  REQUIRE_FALSE(all_to<Chat>(h, 1).empty());
+  CHECK(all_to<Chat>(h, 1).back().text == "bans: /bans lists them, /unban N lifts one");
   h.clear();
   CHECK_FALSE(join_id(h, 4, "Zelda", 2, 3));
   // No player id, PC part, key, hk, Steam or network hash, or address in any log line.
