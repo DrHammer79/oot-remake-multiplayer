@@ -457,3 +457,75 @@ TEST_CASE("rogue balance: the model's own parts") {
         CHECK(HordeAt(w).live <= kLiveCap);
     }
 }
+
+// design-rogue-weapon-upgrades-0144 section 5: the held weapons' own rows. The swords' base hits (W1, pk.py
+// WeaponParam BaseAttack): Kokiri 1, Master 2, Biggoron 4. One swing a second, one enemy, every 4th swing a finisher;
+// the edge and Final Cut in arming order, then Might (each rounded in whole life, CoopRogueEffects::Scaled).
+namespace {
+struct SwordCase {
+    std::string_view edge;
+    std::int32_t base;
+};
+constexpr SwordCase kSwords[]{{"kokiri_edge", 1}, {"master_edge", 2}, {"great_edge", 4}};
+
+double SwordBuildDps(const SwordCase& s, int edge, int finish, int might) {
+    const ra::Row& e = *ra::Find(s.edge);
+    const ra::Row& f = *ra::Find("finisher_edge");
+    const std::int32_t plain = edge > 0 ? CoopRogueEffects::Scaled(s.base, ra::At(e, e.on_hit.pct, edge)) : s.base;
+    const std::int32_t last = finish > 0 ? CoopRogueEffects::Scaled(plain, ra::At(f, f.on_hit.pct, finish)) : plain;
+    return (3.0 * CoopRogueEffects::Scaled(plain, MightPct(might)) + CoopRogueEffects::Scaled(last, MightPct(might))) /
+           4.0 * kSwingsPerS;
+}
+}  // namespace
+
+TEST_CASE("rogue balance (weapons): edge L3 + Final Cut L3 is at most 45 % of the build") {
+    double others = 0;
+    for (const SheetRow& r : kSheet) {
+        others += RowDps(r, ra::kMaxLevel, kLiveCap, ra::kMaxLevel, ra::kMaxLevel, 0);
+    }
+    CHECK(SwordBuildDps(kSwords[0], 3, 3, ra::kMaxLevel) == doctest::Approx(14.0));   // section 5's model
+    CHECK(SwordBuildDps(kSwords[1], 3, 3, ra::kMaxLevel) == doctest::Approx(17.5));
+    CHECK(SwordBuildDps(kSwords[2], 3, 3, ra::kMaxLevel) == doctest::Approx(24.5));
+    for (const SwordCase& s : kSwords) {
+        const double sword = SwordBuildDps(s, 3, 3, ra::kMaxLevel);
+        const double share = sword / (others + sword);
+        INFO(s.edge << " share " << share);
+        CHECK(share <= 0.45);
+    }
+}
+
+TEST_CASE("rogue balance (weapons): every second upgrade pick a sword row, the horde still falls in at most 20 s") {
+    SayPlaceholders();
+    for (const SwordCase& s : kSwords) {
+        for (int w = 1; w <= kWaves; ++w) {
+            // BuildAt's picks, but every second upgrade pick goes to the sword: the edge to L3, then Final Cut to L3.
+            Build b;
+            int edge = 0, finish = 0, upgrades = 0;
+            const int picks = 1 + (kWaveS * (w - 1)) / kLevelEveryS;
+            for (int i = 0; i < picks; ++i) {
+                if (i % 2 == 0) {
+                    int& level = b.weapon[static_cast<std::size_t>((i / 2) % 4)];
+                    level = std::min(level + 1, ra::kMaxLevel);
+                } else if ((i / 2) % 2 == 1) {
+                    if (edge < 3) {
+                        ++edge;
+                    } else if (finish < 3) {
+                        ++finish;
+                    }
+                } else {
+                    int& level = b.upgrade[static_cast<std::size_t>(upgrades++ % 4)];
+                    level = std::min(level + 1, ra::kMaxLevel);
+                }
+            }
+            const Horde h = HordeAt(w);
+            const double dps = BuildDps(b, h.live) - SwordDps(b.Level("might")) +
+                               SwordBuildDps(s, edge, finish, b.Level("might"));
+            const double clear_s = h.life / dps;
+            INFO(s.edge << " wave " << w << ": edge " << edge << ", finish " << finish << ", clear " << clear_s << " s");
+            CHECK(clear_s <= 20.0);
+            if (s.base == 1) {
+                CHECK(clear_s >= 4.0);   // (the floor only for the Kokiri Sword: wave 1 is the weapon's own base)
+            }
+        }
+    }
+}
