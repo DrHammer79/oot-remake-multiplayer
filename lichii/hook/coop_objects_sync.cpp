@@ -279,6 +279,8 @@ std::optional<bool> BossHurt(const std::vector<Seen>& seen, std::span<const std:
     return false;
 }
 
+bool IsScrubBrother(std::string_view name) { return name.starts_with("Enemy_Scrub_Deku_Brothers"); }
+
 bool IsShared(std::string_view name) {
     if (IsOwnPuzzle(name)) return false;  // before the Npc_ rule: the pond owner is one
     // Gold Skulltulas Not shared (race mode, coop_gold_mode.h): each game keeps its own.
@@ -302,17 +304,12 @@ bool IsShared(std::string_view name) {
 }
 
 bool IsOwnPuzzle(std::string_view name) {
-    // Issue 149. The Deku Tree's (and Kokiri Forest's) Scrub Brothers are an
-    // order puzzle (hit 2, 3, 1): Scrub_Deku_Brothers_Manager counts the hits
-    // in its own code, from the hits made in its own game; a stun changes no
-    // life, so no DAMAGE ever carries another player's hit. Shared as enemy
-    // copies, the owner's animation was played over a non-owner's own hit
-    // reaction, which could spoil that player's solo try. So each game runs
-    // its own brothers; the solve (InsideTheDekuTree_RoomK_Cleared,
-    // ..._EnemyScrubDekuDestroy_003, set by the last scrub's talk) is a shared
-    // dungeon flag and opens the room for everyone. The Lost Woods stage scrubs
-    // (Enemy_Scrub_ForestStage, ScrubForestStage_ProcessOrderIndex) are an
-    // ordered show of the same kind.
+    // The Lost Woods stage scrubs (Enemy_Scrub_ForestStage, ScrubForestStage_ProcessOrderIndex) are an ordered
+    // show: their manager reads our player's mask and stage, so each game runs its own.
+    // Not the Scrub Brothers (hit 2, 3, 1) any more (design-deku-scrubs-231-0144): run by each game (issue 149),
+    // each game's manager picked its own pop-ups, battle and ducks from its own Link, so the screens disagreed.
+    // They are one shared group now (IsScrubBrother): one game's manager runs them, the others show its copies,
+    // and every hit still reaches every manager (WORLD_HIT, coop_scrubs.h).
     // Issue 151. The fishing pond's owner (Npc_Hylia_Fishman_001_Child,
     // _Adult, Lake Hylia, in the Hyrule Field Banc) takes each player's fee,
     // hands over the rod and judges the catch in that game's own events, so
@@ -331,8 +328,8 @@ bool IsOwnPuzzle(std::string_view name) {
     // Shared as an enemy copy, the owner's animations and place were played
     // over a scrub our Link had beaten and was talking to (the fishman's and
     // Ruto's case). Each game runs its own; the items it sells stay shared.
-    return name.starts_with("Enemy_Scrub_Deku_Brothers") || name.starts_with("Enemy_Scrub_Business") ||
-           name.starts_with("Enemy_Scrub_ForestStage") || name.starts_with("Npc_Hylia_Fishman");
+    return name.starts_with("Enemy_Scrub_Business") || name.starts_with("Enemy_Scrub_ForestStage") ||
+           name.starts_with("Npc_Hylia_Fishman");
 }
 
 bool IsOwnFollower(std::string_view name) {
@@ -756,6 +753,8 @@ std::string_view PackFamily(std::string_view name) {
     // owner's Sit (verb 189). One family: one owner for the pair, the partner's death and the stand-up in one game.
     // (Spirit Temple's Silver knuckles sit alone, no Reference: a lone one sends nothing. Nabooru's is a mid-boss.)
     if (name.starts_with("Enemy_IronKnuckle_")) return "ironknuckle";
+    // design-deku-scrubs-231-0144: the three Scrub Brothers (about 5 m apart, one manager): one owner for all three.
+    if (IsScrubBrother(name)) return "scrub_brothers";
     return {};
 }
 
@@ -1996,6 +1995,12 @@ bool Sync::TargetingUs(std::uint64_t address, std::uint64_t now_us) const {
     return it != objects_.end() && it->second.chase_until > now_us && !it->second.fish;  // (the walk's flag rule)
 }
 
+bool Sync::OwnHitWithin(std::uint64_t address, std::uint64_t now_us, std::uint64_t window_us) const {
+    const auto it = objects_.find(address);
+    return it != objects_.end() && it->second.own_hit_at != 0 && now_us >= it->second.own_hit_at &&
+           now_us - it->second.own_hit_at <= window_us;
+}
+
 std::optional<std::uint8_t> Sync::OwnerOf(std::uint64_t address) const {
     const auto it = objects_.find(address);
     if (it == objects_.end()) {
@@ -2292,6 +2297,9 @@ bool Sync::LeavesForGood(std::uint8_t self, const proto::ObjectId& id, std::stri
         if (kind == name) {
             return false;  // deleted when our Link leaves its area: only in our game
         }
+    }
+    if (IsScrubBrother(name)) {
+        return false;  // design-deku-scrubs-231-0144: each game's room graph deletes its own (the solve, a reload)
     }
     if (!player_ || Distance(position, *player_) > kLeftNearM) {
         return false;  // our Link far off (or not known): maybe its AI's own despawn for our Link
@@ -3216,6 +3224,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         if (s.hit_ours && *s.hit_ours) {
             o.ours_hit_at = now_us;  // issue 133: its newest hit was ours (its game's own hit record)
+        }
+        if (s.own_hit) {
+            o.own_hit_at = now_us;  // design-deku-scrubs-231-0144 (OwnHitWithin)
         }
         o.slots = s.slots;
         o.bsa = s.bsa;
@@ -4757,6 +4768,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (PresenceFlagsBattleManager(IsBattleManager(o.name), shares_orders_)) {
             flags |= proto::object_presence::battle_manager;  // row 222 C: its group moves only from an unfit owner
         }
+        if (IsScrubBrother(o.name)) {  // design-deku-scrubs-231-0144: the server's puzzle_root
+            flags |= proto::object_presence::battle_manager;
+            if (!scrubs_ready_) flags |= proto::object_presence::unready;
+        }
         if (grabbing.contains(o.name)) {
             flags |= proto::object_presence::grabbed_here;  // row 232: his piece holds our Link: he is wanted here
         }
@@ -5921,6 +5936,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // (ReplayStuns). design-enemy-sync phase 6: a boss's too (its copy's own stun is bounded at 500 ms,
                 // then ours makes it). An older game, or a weak-point hit that moved no hit id, sends no record:
                 // nothing to replay.
+                if (scrub_hits_shared_ && IsScrubBrother(o->name)) {
+                    continue;  // design-deku-scrubs-231-0144: its hit reached our manager as a WORLD_HIT already
+                }
                 if (damage->player_number != self && damage->hit_record && o->reacts && o->life) {
                     o->stun_in_at = std::max<std::uint64_t>(now_us, 1);
                     o->stun_in_record = damage->hit_record;

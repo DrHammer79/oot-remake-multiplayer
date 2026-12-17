@@ -3137,6 +3137,7 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
   }
 
   if (o.ask || o.root || o.projectile || o.fish || busy(c) || !has_loaded(id, o)) return;
+  if (puzzle_root(o)) return;  // design-deku-scrubs-231-0144: a stun never moves an order puzzle (its owner's manager)
   const std::uint64_t cooldown_us = d.amount == 0 ? config_.stun_handover_cooldown_us : config_.handover_cooldown_us;
   if (o.changed_at != 0 && now_us - o.changed_at < cooldown_us) return;
   auto owner = connections_.find(*o.owner);
@@ -3556,6 +3557,10 @@ std::optional<double> Session::distance_to(const Connection& c, const Object& o,
 
 bool Session::orders_root(const Object& o) const {
   return o.boss && !o.root && o.battle_manager;
+}
+
+bool Session::puzzle_root(const Object& o) const {
+  return !o.boss && !o.root && o.battle_manager;
 }
 
 std::optional<ConnectionId> Session::carry_owner(const Object& o, ConnectionId owner) const {
@@ -4815,6 +4820,20 @@ void Session::run_ownership(std::uint64_t now_us) {
     // A fish goes by the lures only (issue 151).
     if (o.fish) {
       fish_owner(oid, o, owner, false, now_us);
+      continue;
+    }
+
+    // design-deku-scrubs-231-0144: an order puzzle's group (a non-boss root a game flags battle_manager: the Scrub
+    // Brothers, whose one manager deals the pop-ups and attacks from its own Link). One game runs it; it moves only
+    // from an owner whose Link is not in the fight (unready) to one whose is, or from an unfit owner (above). Never by
+    // distance, a chase, a turn or a stun: each would put the brothers under another game's manager mid-try.
+    if (puzzle_root(o)) {
+      o.candidate.reset();
+      if (o.unready.contains(owner)) {
+        if (auto next = best_other(o, owner, true, now_us); next && !o.unready.contains(*next)) {
+          ask_handover(oid, o, *next, now_us, "an order puzzle: its owner's Link left the fight (unready)");
+        }
+      }
       continue;
     }
 

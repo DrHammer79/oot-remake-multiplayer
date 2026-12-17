@@ -4028,6 +4028,43 @@ public:
                 }
             }
         }
+        // design-deku-scrubs-231-0144: the brothers are one shared group (CoopObjects::IsScrubBrother) that one
+        // game runs. Each walk with them here: who owns them (a copy's stun is its owner's, coop_scrubs.h), our
+        // own new hits on them, and whether our Link is in their fight (the game's DekuScrubBrothers_IsBattle, its
+        // room graph's own Bool): the group goes only to a game whose Link is (Sync::SetScrubsReady, the server's
+        // puzzle_root). One line when the Bool or the group's owner changes.
+        if (std::any_of(scrubs_seen_.begin(), scrubs_seen_.end(),
+                        [](const CoopScrubs::Seen& s) { return CoopScrubs::FindBrother(s.hash) != nullptr; })) {
+            const u8 me = sync_.Self();
+            std::optional<u8> runs;
+            for (CoopScrubs::Seen& s : scrubs_seen_) {
+                if (CoopScrubs::FindBrother(s.hash) == nullptr) continue;
+                const auto owner = sync_.OwnerOf(s.address);
+                s.owner = owner.value_or(0);
+                s.copy = me != 0 && owner && *owner != 0 && *owner != me;
+                s.own_hit = sync_.OwnHitWithin(s.address, server_now_us, CoopScrubs::Puzzle::kOwnHitUs);
+                if (!runs && owner && *owner != 0) runs = owner;
+            }
+            CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_);
+            const std::optional<bool> battle = coop::host::GameFlags(memory).get_bool(CoopScrubs::Ready::kBattleHash);
+            if (!scrubs_battle_logged_ || scrubs_battle_said_ != battle) {
+                scrubs_battle_logged_ = true;
+                scrubs_battle_said_ = battle;
+                LOG_INFO(Core, "coop: scrubs: DekuScrubBrothers_IsBattle {} (our Link {} their fight)",
+                         battle ? (*battle ? "true" : "false") : "unreadable",
+                         battle.value_or(true) ? "in" : "not in");
+            }
+            sync_.SetScrubsReady(scrubs_ready_.Update(battle, server_now_us));
+            sync_.SetScrubHitsShared(scrubs_on_);  // (LICHII_COOP_SCRUBS=0: another game's stun is replayed here)
+            if (runs && runs != scrubs_runs_) {
+                scrubs_runs_ = runs;
+                if (*runs == me) {
+                    LOG_INFO(Core, "coop: scrubs: our brothers now");
+                } else {
+                    LOG_INFO(Core, "coop: scrubs: player {} runs them", *runs);
+                }
+            }
+        }
         if (scrubs_on_) {  // issue 149: our hits on the Scrub Brothers go out
             CoopScrubs::Puzzle::Out out;
             {
@@ -4659,7 +4696,11 @@ public:
     std::array<std::size_t, 3> stand_note_{};         // ai-switches: the footprint last said (switches, others, stood)
     bool switch_stand_on_ = true;                     // LICHII_COOP_SWITCH_STAND=0 turns it off
     bool scrubs_on_ = true;  // LICHII_COOP_SCRUBS=0 turns it off (issue 149)
-    std::vector<CoopScrubs::Seen> scrubs_seen_;
+    std::vector<CoopScrubs::Seen> scrubs_seen_;  // (every walk: the brothers' group and its owner, below)
+    CoopScrubs::Ready scrubs_ready_;              // design-deku-scrubs-231-0144: our Link in their fight
+    bool scrubs_battle_logged_ = false;                      // the Bool logged once ...
+    std::optional<bool> scrubs_battle_said_;                 // ... and its value then (none: unreadable)
+    std::optional<u8> scrubs_runs_;                          // the group's owner last logged
     // This walk's own-game mobs (CoopStrike::OwnGameMob): not shared, so not in `seen`, but a test kill may kill them.
     struct OwnMob {
         u64 address = 0;
@@ -6605,8 +6646,7 @@ private:
                 t.in_event = member_of(a, known.first);  // bound into our running event (row 97)
                 talk_scrubs.push_back(t);
             }
-            if (scrubs_on_ && (CoopScrubs::FindBrother(known.second) != nullptr ||
-                               CoopScrubs::IsManager(known.second))) {
+            if (CoopScrubs::FindBrother(known.second) != nullptr || CoopScrubs::IsManager(known.second)) {
                 CoopScrubs::Seen sc;  // issue 149: the Scrub Brothers and their manager
                 sc.address = a;
                 sc.hash = known.second;

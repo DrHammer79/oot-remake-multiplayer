@@ -14471,3 +14471,52 @@ TEST_CASE("automod: a flood of spawns the spawn guard refuses gets the game kick
   CHECK(h.session.stats().auto_kicks == 1);
   CHECK(said(h, 1, "Grief was kicked by the server (too many refused spawns or world changes)"));
 }
+
+
+// design-deku-scrubs-231-0144: the Scrub Brothers' group root (object_presence::battle_manager on a non-boss): one
+// game's manager runs the brothers; they move only to a game whose Link is in the fight (unready otherwise).
+TEST_CASE("deku-scrubs-231: a puzzle root keeps its owner against a nearer player and a stun") {
+  for (const bool bit : {false, true}) {
+    CAPTURE(bit);
+    OwnerHarness h;
+    const std::uint8_t flags = bit ? object_presence::battle_manager : std::uint8_t{0};
+    h.receive(1, flagged_present("Field", {placed(7)}, flags), kChannelOwnership);
+    h.receive(2, flagged_present("Field", {placed(7)}, flags), kChannelOwnership);
+    h.stand(1, 50);
+    h.stand(2, 5);
+    h.clear();
+    h.run(5 * kSecond);
+    CHECK((h.asks() == 0) == bit);  // a plain enemy goes to the near player after 3 s
+    if (!bit) continue;
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);  // a stun from player 2
+    h.run(250'000);
+    CHECK(messages_to<Damage>(h, 1).size() == 1);  // still said to its owner
+    CHECK(h.asks() == 0);
+    CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+  }
+}
+
+TEST_CASE("deku-scrubs-231: a puzzle root goes from an unready owner to a ready game, stays when all are unready") {
+  const std::uint8_t bm = object_presence::battle_manager;
+  const std::uint8_t un = object_presence::unready;
+  {
+    OwnerHarness h;
+    h.receive(1, flagged_present("Field", {placed(7)}, static_cast<std::uint8_t>(bm | un)), kChannelOwnership);
+    h.receive(2, flagged_present("Field", {placed(7)}, bm), kChannelOwnership);
+    h.stand(1, 5);
+    h.stand(2, 20);  // farther, but its Link is in the fight
+    h.clear();
+    h.run(250'000);
+    CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+  {
+    OwnerHarness h;
+    h.receive(1, flagged_present("Field", {placed(7)}, static_cast<std::uint8_t>(bm | un)), kChannelOwnership);
+    h.receive(2, flagged_present("Field", {placed(7)}, static_cast<std::uint8_t>(bm | un)), kChannelOwnership);
+    h.stand(1, 50);
+    h.stand(2, 5);
+    h.clear();
+    h.run(5 * kSecond);
+    CHECK(h.asks() == 0);  // nobody in the fight: the owner's waiting pop-ups show everywhere
+  }
+}
