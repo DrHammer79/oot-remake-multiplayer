@@ -576,6 +576,40 @@ Error decode_body(Reader& r, PeerEnd& m) {
   return Error::none;
 }
 
+// STEAM_HERE: u64 member (0 = gone). STEAM_PATH: u64 host member, u32 path, 32 bytes key; member 0 = withdrawn (path
+// 0 then), else path not 0.
+Error encode_body(const SteamHere& m, Writer& w) {
+  w.u64(m.member);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, SteamHere& m) {
+  COOP_READ(r.u64(m.member));
+  return Error::none;
+}
+
+Error check_steam_path(const SteamPath& m) {
+  if ((m.member == 0) != (m.path == 0)) return Error::bad_value;
+  return Error::none;
+}
+
+Error encode_body(const SteamPath& m, Writer& w) {
+  COOP_TRY(check_steam_path(m));
+  w.u64(m.member);
+  w.u32(m.path);
+  w.bytes(m.key.data(), m.key.size());
+  return Error::none;
+}
+
+Error decode_body(Reader& r, SteamPath& m) {
+  COOP_READ(r.u64(m.member));
+  COOP_READ(r.u32(m.path));
+  std::span<const std::uint8_t> key;
+  COOP_READ(r.take(m.key.size(), key));
+  std::copy(key.begin(), key.end(), m.key.begin());
+  return check_steam_path(m);
+}
+
 Error decode_body(Reader& r, EventRing& m) {
   COOP_READ(r.u8(m.player_number));
   std::uint8_t count = 0;
@@ -5297,6 +5331,7 @@ MessageType type_of(const Message& message) {
       MessageType::grab_state, MessageType::event_ring,
       MessageType::enemy_sound,
       MessageType::peer_offer, MessageType::peer_link, MessageType::peer_end,
+      MessageType::steam_here, MessageType::steam_path,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -5433,6 +5468,8 @@ std::string type_name(std::uint16_t type) {
     case MessageType::peer_offer: return "PEER_OFFER";
     case MessageType::peer_link: return "PEER_LINK";
     case MessageType::peer_end: return "PEER_END";
+    case MessageType::steam_here: return "STEAM_HERE";
+    case MessageType::steam_path: return "STEAM_PATH";
     case MessageType::pickup_share: return "PICKUP_SHARE";
   }
   return "type " + std::to_string(type);
@@ -5543,6 +5580,8 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::peer_offer:
     case MessageType::peer_link:
     case MessageType::peer_end:
+    case MessageType::steam_here:
+    case MessageType::steam_path:
     case MessageType::pickup_share:
     case MessageType::join_partner:
     case MessageType::player_equip:
@@ -5666,6 +5705,7 @@ bool may_send(Sender from, MessageType type) {
   switch (type) {
     case MessageType::hello:
     case MessageType::peer_link:
+    case MessageType::steam_here:
     case MessageType::join_proof:
     case MessageType::rejoin_claim:
     case MessageType::object_group:
@@ -5704,6 +5744,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::hv_preflight:
     case MessageType::peer_offer:
     case MessageType::peer_end:
+    case MessageType::steam_path:
       return from == Sender::server;
     case MessageType::ping:
     case MessageType::pong:
@@ -5956,6 +5997,8 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::peer_offer: return decode_as<PeerOffer>(body, out);
     case MessageType::peer_link: return decode_as<PeerLink>(body, out);
     case MessageType::peer_end: return decode_as<PeerEnd>(body, out);
+    case MessageType::steam_here: return decode_as<SteamHere>(body, out);
+    case MessageType::steam_path: return decode_as<SteamPath>(body, out);
     case MessageType::pickup_share: return decode_as<PickupShare>(body, out);
     case MessageType::player_sample: return decode_as<PlayerSample>(body, out);
     case MessageType::test_payload: return decode_as<TestPayload>(body, out);
