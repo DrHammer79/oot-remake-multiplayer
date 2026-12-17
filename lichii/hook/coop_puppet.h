@@ -2762,10 +2762,11 @@ private:
         std::uint64_t use_given_ms = 0;
         bool use_matched = false;
         bool use_fallback = false;
-        std::uint8_t uses_off = 0;
+        std::uint16_t uses_off = 0;  // (bit per CoopNativeInput::Use: U3 uses bits 7-9)
         std::string use_scene;
-        std::array<std::vector<std::uint64_t>, 4> use_misses{};
-        std::array<std::uint32_t, 4> use_given{};
+        // (10 = CoopNativeInput::kUseCount: static_assert in coop_puppet.cpp)
+        std::array<std::vector<std::uint64_t>, 10> use_misses{};
+        std::array<std::uint32_t, 10> use_given{};
         std::uint32_t use_dropped = 0;
         std::uint32_t use_matches = 0;
         std::uint32_t use_fallbacks = 0;
@@ -3009,6 +3010,8 @@ bool NativeGearTwin(std::string_view item);
 std::uint8_t LiveUseOf(std::uint8_t player);
 void SetLiveOwnUse(std::uint8_t player, std::uint8_t use);
 void SetLiveSwordOk(std::uint8_t player, bool ok);
+// U3: bit `player`: their real Player wears the boomerang's harmless _CopyGear twin (Director::LiveOwn; tests).
+void SetLiveBoomerangOk(std::uint8_t player, bool ok);
 // fix-discord-u12: the game's player id M+0x480 names our Link (1), another or none (0), not read yet / no Link (-1):
 // the main Director's last KeepOurPlayerId frame. Any thread (the quick-switch menu's status line says it).
 int PlayerIdOurs();

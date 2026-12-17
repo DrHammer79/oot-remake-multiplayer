@@ -139,6 +139,9 @@ constexpr std::uint64_t kOurLiftStaleMs = 250;  // the glue says it each frame: 
 std::array<std::atomic<std::uint8_t>, 32> g_live_use{};
 std::array<std::atomic<std::uint8_t>, 32> g_live_own{};
 std::atomic<std::uint32_t> g_live_sword_ok{0};
+// U3: bit n: player n's real Player wears the boomerang's harmless _CopyGear twin (and not the game's boomerang).
+std::atomic<std::uint32_t> g_live_boomerang_ok{0};
+static_assert(CoopNativeInput::kUseCount == 10, "Planner::MovesHold's use_misses / use_given (coop_puppet.h) hold 10");
 // U1/U2: the pack's gear twins (SetNativeGear), sorted.
 std::mutex g_native_gear_mutex;
 std::vector<std::string> g_native_gear;
@@ -4199,6 +4202,17 @@ std::optional<std::string> Director::LiveOwn(Slot& slot, const std::optional<std
         g_live_sword_ok.fetch_or(bit, std::memory_order_relaxed);
     } else {
         g_live_sword_ok.fetch_and(~bit, std::memory_order_relaxed);
+    }
+    // U3: the thrown boomerang is the worn piece itself: its twin worn somewhere, the game's own one nowhere.
+    bool boomerang_twin = false, boomerang_game = false;
+    for (const std::string& w : slot.worn) {
+        boomerang_twin = boomerang_twin || w == "Weapon_Boomerang_CopyGear";
+        boomerang_game = boomerang_game || w == "Weapon_Boomerang";
+    }
+    if (boomerang_twin && !boomerang_game) {
+        g_live_boomerang_ok.fetch_or(bit, std::memory_order_relaxed);
+    } else {
+        g_live_boomerang_ok.fetch_and(~bit, std::memory_order_relaxed);
     }
     const std::uint8_t live = g_live_use[player].load(std::memory_order_relaxed);
     if (own_use != 0 && (own_use == live || own_use == slot.live_use)) {
@@ -8881,6 +8895,8 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             if ((remote_bits_ & ~bits) & (1u << n)) CoopLinkSound::ForgetPlayer(n);
         }
         remote_bits_ = bits;
+        // U3 (N-U4's count): a player who left aims no more.
+        CoopNativeInput::AimingCopies().fetch_and(bits, std::memory_order_relaxed);
     }
     if (in.scene.empty()) {
         return in;
@@ -9859,6 +9875,12 @@ bool Planner::LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_sta
         if (use == ni::Use::sword && (g_live_sword_ok.load(std::memory_order_relaxed) & (1u << n)) == 0) {
             use = ni::Use::none;
         }
+        // U3: a bow, slingshot or hookshot use only while this game refuses a copy's shoot node and their aim is
+        // allowed (N-U4: LICHII_COOP_LIVE_AIM); the boomerang only with its harmless twin worn. Else their donor.
+        if (ni::Shoots(use) && !ni::ShotsLive()) use = ni::Use::none;
+        if (use == ni::Use::boomerang && (g_live_boomerang_ok.load(std::memory_order_relaxed) & (1u << n)) == 0) {
+            use = ni::Use::none;
+        }
         if (use != ni::Use::none && (h.uses_off & (1u << static_cast<unsigned>(use))) != 0) use = ni::Use::none;
     }
     const ni::Gates::State state = gates.Of(n);
@@ -9912,7 +9934,7 @@ bool Planner::LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_sta
                                         [now_ms](std::uint64_t at) { return now_ms - at > kLiveUseMissWindowMs; }),
                          misses.end());
             if (misses.size() >= kLiveUseMisses) {
-                h.uses_off |= static_cast<std::uint8_t>(1u << u);
+                h.uses_off |= static_cast<std::uint16_t>(1u << u);
                 misses.clear();
                 notes_.push_back("live use: P" + std::to_string(n) + " family " + ni::UseName(use) + " off until the "
                                  "scene changes (" + std::to_string(kLiveUseMisses) + " mismatches in " +
@@ -9922,13 +9944,22 @@ bool Planner::LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_sta
             live = true;  // matched, or still within kLiveUseMatchMs of the press
         }
     }
+    // U3 (N-U4's count, AimWatch): this player's real Player aims live now.
+    if (n < 32) {
+        if (live && ni::Shoots(use)) {
+            ni::AimingCopies().fetch_or(1u << n, std::memory_order_relaxed);
+        } else {
+            ni::AimingCopies().fetch_and(~(1u << n), std::memory_order_relaxed);
+        }
+    }
     // The 5 s line per player, only when something happened.
     const ni::ConfirmGate::Counts c = gates.TakeCounts(n);
     for (std::size_t i = 0; i < h.use_given.size(); ++i) h.use_given[i] += c.given[i];
     h.use_dropped += c.dropped;
     if (h.use_line_ms == 0) h.use_line_ms = now_ms;
     if (now_ms - h.use_line_ms >= 5000) {
-        const std::uint32_t given = h.use_given[1] + h.use_given[2] + h.use_given[3];
+        std::uint32_t given = 0;
+        for (const std::uint32_t g : h.use_given) given += g;
         if (given != 0 || h.use_dropped != 0 || h.use_fallbacks != 0) {
             std::string off;
             for (unsigned i = 1; i < ni::kUseCount; ++i) {
@@ -9936,7 +9967,9 @@ bool Planner::LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_sta
             }
             notes_.push_back("live use: P" + std::to_string(n) + " given " + std::to_string(given) + " edges (roll " +
                              std::to_string(h.use_given[1]) + ", guard " + std::to_string(h.use_given[2]) + ", sword " +
-                             std::to_string(h.use_given[3]) + "), dropped " + std::to_string(h.use_dropped) +
+                             std::to_string(h.use_given[3]) + ", bow " + std::to_string(h.use_given[7]) +
+                             ", boomerang " + std::to_string(h.use_given[8]) + ", hookshot " +
+                             std::to_string(h.use_given[9]) + "), dropped " + std::to_string(h.use_dropped) +
                              " unconfirmed, matched " + std::to_string(h.use_matches) + ", donor fallbacks " +
                              std::to_string(h.use_fallbacks) + " (family off: " + (off.empty() ? "none" : off) + ")");
         }
@@ -10925,6 +10958,15 @@ std::uint8_t LiveUseOf(std::uint8_t player) {
 
 void SetLiveOwnUse(std::uint8_t player, std::uint8_t use) {
     if (player < 32) g_live_own[player].store(use, std::memory_order_relaxed);
+}
+
+void SetLiveBoomerangOk(std::uint8_t player, bool ok) {
+    if (player >= 32) return;
+    if (ok) {
+        g_live_boomerang_ok.fetch_or(1u << player, std::memory_order_relaxed);
+    } else {
+        g_live_boomerang_ok.fetch_and(~(1u << player), std::memory_order_relaxed);
+    }
 }
 
 void SetLiveSwordOk(std::uint8_t player, bool ok) {

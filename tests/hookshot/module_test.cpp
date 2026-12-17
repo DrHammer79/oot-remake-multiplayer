@@ -3905,3 +3905,27 @@ TEST_CASE("hookshot: native-puppets phase 4: the U5/U6 probe lines and the attac
     CHECK(game.find("CoopObjects::OurLinkGuardWords()") != std::string::npos);
     CHECK(game.find("CoopPvpNative::SettleWithheld(g.withheld, r, self)") != std::string::npos);
 }
+
+TEST_CASE("hookshot: patches-v4 0082 (live uses U3): the shoot node goes to the copy ctx filter, its refusal taken, the header is the module's") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches-v4" / "0082-coop-v4-copy-shot.patch");
+    CHECK(NewFile(patch, "host/hos_coop_copy_shot.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_copy_shot.h"));
+    CHECK(patch.find("+COOP_WRAPPER(62)") != std::string::npos);
+    CHECK(patch.find("(1ull << 59) | (1ull << 62);") != std::string::npos);
+    CHECK(patch.find("+    if (id == HOS_COOP_WRAP_COPY_SHOOT) return hos_coop_copy_ctx_wrap(id, phase, c);") !=
+          std::string::npos);
+    CHECK(patch.find("+        if (id == HOS_COOP_WRAP_COPY_SHOOT) return r == 1;") != std::string::npos);
+    CHECK(patch.find("+builds.e0f3ccfa = { fn = \"f_829608a0\" }") != std::string::npos);
+    CHECK(patch.find("+coop.copyCtx.shoot\tcore") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    // The guard is on only with both wraps, the context and its refusal on and the shot row refusing.
+    CHECK(module.find("const bool shot_wraps = WrapIn(HOS_COOP_WRAP_COPY_SHOOT) && WrapIn(HOS_COOP_WRAP_COPY_UPDATE);") !=
+          std::string::npos);
+    CHECK(module.find("const bool guard = on && refuse && shot_wraps && shot_row && CoopCopyFeel::kRows[*shot_row].refuse;") !=
+          std::string::npos);
+    CHECK(module.find("CoopNativeInput::ShotGuardOn().store(guard, std::memory_order_relaxed);") != std::string::npos);
+    // A refused shot sets the node done (the function's own end) before the filter skips it.
+    CHECK(module.find("if (skip && id == HOS_COOP_WRAP_COPY_SHOOT) CopyShotDone(node);") != std::string::npos);
+    CHECK(module.find("w = (w & HOS_COOP_COPY_SHOOT_KEEP) | HOS_COOP_COPY_SHOOT_DONE;") != std::string::npos);
+    // N-U4's watch rides the PlayerCamera switcher's wrap, only while a copy can aim.
+    CHECK(module.find("if (CoopNativeInput::AimWatch::Watching()) AimWatchCamera(x[0]);") != std::string::npos);
+}
