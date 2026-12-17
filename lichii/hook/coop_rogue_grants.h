@@ -48,12 +48,18 @@ Result Apply(coop::host::FlagStore& store, std::uint8_t id, int level);
 int HeldLevel(coop::host::FlagStore& game, std::uint8_t id);
 // My hearts at or below half (PlayerStatus.Life * 2 <= PlayerStatus.MaxLife; the flags mirror the Life component).
 bool HeartsLow(coop::host::FlagStore& game);
+// Item upgrades (design-rogue-item-upgrades P1b): the item flags that say my inventory has an arsenal Item (its number),
+// any one of them enough; empty for an unknown number. Every name is an item flag of coop/host game_items.
+std::vector<std::string_view> ItemFlagsOf(std::uint8_t item);
+// The items my inventory has as the roll's set (bit = item number, CoopRogueLevel::Me::items).
+std::uint32_t ItemsHeld(coop::host::FlagStore& game);
 
 // What the roll reads of my inventory (the present frame refreshes it while a run is on).
 struct Held {
     bool known = false;
     bool hearts_low = false;
     std::vector<std::pair<std::uint8_t, int>> levels;   // (grant row id, level held), only rows held
+    std::uint32_t items = 0;   // item upgrades: ItemsHeld
 };
 
 // ---- the queue (any thread) ----

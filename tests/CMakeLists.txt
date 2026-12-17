@@ -227,6 +227,7 @@ add_executable(coop_tests
     ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_combos_a.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_combos_b.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_combos_c.cpp
+  lichii/rogue_items_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_items.cpp
   lichii/ngplus_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_ngplus_rules.cpp
   lichii/live_events_test.cpp
   lichii/event_keep_test.cpp

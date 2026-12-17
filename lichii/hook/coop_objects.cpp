@@ -8219,7 +8219,7 @@ private:
             counts.total = sc.total + unbound;
         }
         const bool swap = CoopRogueArena::SwapNightKind(circle, CoopTime::ClockSeconds(), share.n);
-        rogue_run_.SetPlanOptions({run.bosses, run.arena}, run.owner);  // design-rogue-bosses B1
+        rogue_run_.SetPlanOptions({run.bosses, run.arena, run.arena_boss}, run.owner);  // design-rogue-bosses B1, B3
         const std::vector<CoopRogueDirector::Ask> asks =
             rogue_run_.Tick(now, run.wave, run.players, counts, caps, share, swap);
         for (const CoopRogueDirector::Ask& a : asks) {
@@ -10308,6 +10308,10 @@ std::optional<std::uint64_t> OurLinkActor() {
         return std::nullopt;
     }
     return actor;
+}
+
+std::uint64_t HeldPiece(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot) {
+    return SlotPiece(guest, actor, slot);
 }
 
 std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t main) {

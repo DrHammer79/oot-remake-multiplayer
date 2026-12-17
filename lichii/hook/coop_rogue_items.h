@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Trial of Courage (code prefix rogue): item upgrades (design-rogue-item-upgrades-0144, phase P1a), the pure rules.
+// An item row of the ONE arsenal table (coop_rogue_arsenal.h, Kind::item) acts on the hits of its item with the game's
+// own pieces, in a fixed order: SCALE (the hit's sum, the hitter's Life step) -> MAKE (Item_Bomb set off at the hit
+// place through the Runner's make path) -> COND (the game's own bad condition on the struck enemy, its owner's game).
+// No emulator code: tests/lichii/rogue_items_test.cpp. The game's side is coop_rogue_items_game.h.
+//
+// - Attribute: which of OUR items made a hit. A hit whose attacker is one of our shots takes the item of its
+//   DamageCause (bomb and bombchu: bombs; every arrow: bow); a hit of our Link (or a piece he holds) takes the held
+//   weapon (Hammer, Stick, else a sword); a spin is the strength word 0x03020302. A Runner-made actor's hit is never an
+//   item hit (no blast chains), and only an enemy is a target (never a player, a _Pvp copy or a form).
+// - Gate: chance(level) by a seeded roll (run seed, player, enemy life, hit frame); COND at most once per enemy per
+//   kCondCooldownMs and never while that condition is active; MAKE at most once a shot (a spin: one enemy each up to
+//   the row's count) and after the row's own cooldown.
+// - Effects: the owned rows of an item in block order (scale, make, cond); one element per item (the roll's rule, P1b).
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "coop_rogue_arsenal.h"
+
+namespace CoopRogueItems {
+
+using Row = CoopRogueArsenal::Row;
+using Item = CoopRogueArsenal::Item;
+using HitBlock = CoopRogueArsenal::HitBlock;
+using Vec3 = std::array<float, 3>;
+
+inline constexpr std::uint32_t kSpinStrength = 0x03020302;  // the record's +0x2d0 word of a spin (design fact 7)
+inline constexpr std::uint64_t kCondCooldownMs = 3000;      // design 4.1 CHOICE
+// CHOICE (P1a builder): the hits of one spin land within this of each other; a sword hit later is a new spin.
+inline constexpr std::uint64_t kSpinGapMs = 700;
+// CHOICE (P1a builder): a shot's MAKE count is kept this long after its last hit (a shot lives 1.5 s in OwnShots).
+inline constexpr std::uint64_t kShotKeepMs = 5000;
+
+// The weapon ids of CoopPvpNative::WeaponOf (coop_pvp_native.h WeaponId; asserted equal in coop_rogue_items_game.cpp).
+inline constexpr std::uint32_t kWeaponNone = 0, kWeaponKokiri = 1, kWeaponBroken = 5, kWeaponHammer = 6,
+                               kWeaponStick = 7;
+
+// The item of one of our shots' DamageCause (coop/protocol objects.hpp: sword 1, arrow 2, fire 3, ice 4, light 5,
+// seed 6, bomb 7 (bomb and bombchu), nut 8, boomerang 9, hookshot 10, hammer 11, magic 12 (Din's dome)).
+Item ItemOfCause(std::uint8_t cause);
+// The item of the weapon our Link holds (WeaponOf): Hammer, Stick, any sword; none: not known.
+Item ItemOfWeapon(std::uint32_t weapon);
+const char* NameOf(Item item);
+
+// One hit as the Life step sees it.
+struct Hit {
+    bool runner_made = false;   // the attacker is an actor the Runner made (its Judge: not an item hit)
+    bool target_enemy = false;  // the struck body is an enemy (Difficulty's kinds, or the enemy walk)
+    std::optional<std::uint8_t> shot_cause;  // the attacker is one of our shots, of this DamageCause
+    bool by_our_link = false;   // the attacker is our Link or a piece he holds
+    std::uint32_t weapon = kWeaponNone;  // ... the weapon he holds (WeaponOf)
+};
+Item Attribute(const Hit& h);
+
+// A seeded roll: the same seed gives the same answer for the same hit.
+std::uint64_t Seed(std::uint64_t run_seed, std::uint32_t player, std::uint64_t life, std::uint64_t frame);
+// Percent 'chance' of 'seed' mixed with 'salt' (a row's place: each row rolls on its own). 100: always.
+bool Roll(std::uint64_t seed, std::uint64_t salt, std::uint32_t chance);
+
+// What a player owns of the item rows (levels 1..3), in arming order.
+struct Owned {
+    const Row* row = nullptr;
+    int level = 1;
+};
+class Loadout {
+public:
+    enum class Armed : std::uint8_t { ok, unknown, not_item, not_live };
+    // A live row (a pick), or any item row with 'dev' (the dev command: trial rows too). Armed already: the new level.
+    Armed Arm(std::string_view id, int level, bool dev);
+    void Disarm() { owned_.clear(); }
+    bool Any() const { return !owned_.empty(); }
+    int Level(std::string_view id) const;  // 0: not owned
+    std::span<const Owned> All() const { return owned_; }
+    std::string Show() const;  // "razor_boomerang 2, bomb_arrows 1"
+private:
+    std::vector<Owned> owned_;
+};
+
+// The owned rows of 'item', in block order (scale, make, cond), arming order within a block.
+std::vector<Owned> Effects(std::span<const Owned> owned, Item item);
+
+// SCALE: the sum after every owned scale row of 'item' (each in turn, CoopRogueEffects::Scaled's rounding: a positive
+// sum stays at least 1; a sum of 0 stays 0, design U5). 'said': the rows that changed it.
+std::int32_t Scale(std::span<const Owned> owned, Item item, std::int32_t sum, std::vector<const Row*>* said = nullptr);
+
+// What a strike asks after SCALE: the make and cond rows whose roll came up (spin_only rows only on a spin).
+struct Strike {
+    struct Make {
+        const Row* row = nullptr;
+        int level = 1;
+        std::uint32_t count = 1;
+    };
+    struct Cond {
+        const Row* row = nullptr;
+        int level = 1;
+        int type = 0;
+    };
+    std::vector<Make> makes;
+    std::vector<Cond> conds;
+    bool Empty() const { return makes.empty() && conds.empty(); }
+};
+Strike Plan(std::span<const Owned> owned, Item item, bool spin, std::uint64_t seed);
+// Whether 'item' has any owned make or cond row (a strike worth handing to the calc thread).
+bool Strikes(std::span<const Owned> owned, Item item);
+
+// Where a make row's actors go: on the hit place, or (ring_dm) evenly round it, the first along +x.
+std::vector<Vec3> Places(const Vec3& at, std::uint32_t count, std::uint32_t ring_dm);
+
+// The spins of our sword: the key of the spin a sword hit at 'now_ms' belongs to (a new one after kSpinGapMs).
+class Spins {
+public:
+    std::uint64_t Key(std::uint64_t now_ms);
+    void Clear() { last_ms_ = 0; }
+private:
+    std::uint64_t seq_ = 0;
+    std::uint64_t last_ms_ = 0;
+};
+
+class Gate {
+public:
+    // COND on 'life': false while that condition is 'active' or within kCondCooldownMs of the last start there.
+    bool Cond(std::uint64_t life, bool active, std::uint64_t now_ms);
+    // MAKE of 'row' for 'shot' (a shot's address, or a spin's key): 'limit' makes a shot (a spin_only row: its count,
+    // one enemy each; else 1), and 'cooldown_ms' since the row's last make (0: none).
+    bool Make(std::string_view row, std::uint64_t shot, std::uint32_t limit, std::uint32_t cooldown_ms,
+              std::uint64_t now_ms);
+    void Clear();
+private:
+    std::map<std::uint64_t, std::uint64_t> cond_ms_;
+    struct Uses {
+        std::uint32_t n = 0;
+        std::uint64_t last_ms = 0;
+    };
+    std::map<std::pair<std::string_view, std::uint64_t>, Uses> shots_;
+    std::map<std::string_view, std::uint64_t> made_ms_;
+};
+
+// /rogue item <id> [1-3] | /rogue item off | /rogue cond <0-16> (dev switch only). Nothing for any other text (the
+// effects' own /rogue command reads it then).
+struct Command {
+    enum class Kind : std::uint8_t { item, off, cond, bad };
+    Kind kind = Kind::bad;
+    std::string id;
+    int level = 1;
+    int type = 0;
+};
+std::optional<Command> ParseCommand(std::string_view text);
+std::string Usage();
+
+}  // namespace CoopRogueItems
