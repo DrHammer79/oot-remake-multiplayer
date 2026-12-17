@@ -1075,6 +1075,27 @@ owner's, N shoots waited for our own AI's`. Same for every boss part that shoots
 fused Twinrova, Phantom Ganon, Volvagia or Ganondorf where on the native boss list), and every player count. Not
 covered: a copy's own AI prepare that ran before the owner's first list came (an older owner, or the first frames
 of a late joiner) stays its own. Tests: boss_shooter_test and boss_shooter_table_test (twinrova-286 cases).
+### Shots built from the owner's values (0.14.4, design-ganon-copy-shots-0144)
+
+**Cause.** A copy repeated the owner's prepare or shoot only with a params block its OWN AI had built for that key (the
+template). Ganon's ground shots, shockwaves and thunder are shot from nodes a copy's AI often never reaches, so the
+owner's prepare was dropped after 1.5 s (`no prepare block of key ...`) and its shoot had no record: nothing was shown.
+And a template's shot went our own AI's last way: the shoot block's vector is at +0x1964, the game copies it over +0x1948
+as the shoot starts (main+0x263eb10), and only +0x1938 to +0x1957 were the owner's.
+
+**Fix.** Nearly all of a block is constant. The owner also sends what differs (object component 39 `shooter_body`, for
+0.4 s a shot): a prepare's bone name and value list; a shoot's class, value list and plain words from +0x1920 on. A copy
+that has it builds the whole block (`BuildPrepare`, `BuildShoot` in `coop_boss_shooter.cpp`) and runs the game's own
+prepare or shoot with it. No template is needed, and it is used even when there is one. A shoot our own AI carries gets
+the owner's plain words when its node's class is the same. The two shoot classes known are main+0x4981588 (0x1980 bytes)
+and main+0x49df468 (0x1998); any other class, or a list that is not laid out as we know it, has no body and takes the
+template path as before, as do shots of an older owner. A prepare's name lies in our own block (16 names, never changed:
+the game's record keeps the pointer). `LICHII_COOP_BOSS_SHOT_BODY=0` turns it off (nothing sent or used).
+
+Log: `<boss>: shots: the owner's prepare of key ... made from the owner's body` (the first), `...: our shoot of key ... is
+sent with no body (why)` on the owner, and in the 10 s counts line `N made from the owner's body, N carried with it`.
+Tests: boss_shooter_table_test (ganon-copy-shots cases), codec_test (component 39).
+
 ### Shots on the owner's word (0.11.13)
 
 Item 3's hold did not bring the copy's bullets back in step: the copy's AI still fires on its own time. Twinrova's

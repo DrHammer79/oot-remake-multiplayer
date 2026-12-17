@@ -2079,6 +2079,11 @@ std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> Sync::BossShooter
     return out;
 }
 
+const proto::BossShooterBodies* Sync::BossShooterBodiesIn(std::uint64_t address) const {
+    const auto o = objects_.find(address);
+    return o != objects_.end() && o->second.shooter_body_in ? &*o->second.shooter_body_in : nullptr;
+}
+
 std::uint16_t Sync::EpochOf(std::uint64_t address) const {
     const auto it = objects_.find(address);
     const auto owner = it == objects_.end() ? owners_.end() : owners_.find(it->second.id);
@@ -2599,6 +2604,7 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     }
     if (o.shooter) {
         state.shooter = o.shooter;  // rows 222, 286: its Shooter's calls
+        state.shooter_body = o.shooter_body;  // (component 39)
     }
     if (o.look) {
         state.look = o.look;  // row 344: its model's stun look (an older build skips it)
@@ -3384,6 +3390,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.orders = s.orders;
         o.part_orders = s.part_orders;  // S4
         o.shooter = s.shooter;
+        o.shooter_body = s.shooter_body;
         o.look = s.look;  // row 344
         o.status = s.status;  // design-enemy-status-looks P1
         o.no_hit = s.guard;  // design-boss-owner-model-0144 P2
@@ -3922,6 +3929,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.orders = s->orders;
         o.part_orders = s->part_orders;  // S4
         o.shooter = s->shooter;
+        o.shooter_body = s->shooter_body;
         o.look = s->look;  // row 344
         o.status = s->status;  // design-enemy-status-looks P1
         o.no_hit = s->guard;  // design-boss-owner-model-0144 P2
@@ -5803,6 +5811,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->orders_in.reset();
             o->part_orders_in.reset();  // S4
             o->shooter_in.reset();
+            o->shooter_body_in.reset();
             o->shots_in.reset();
             o->newest_sample = {};  // (the new owner, and a forgotten object, start anew)
             // design-copy-most-life-0142 P0: a difference was with the old owner's most; the new owner's (or ours)
@@ -5879,6 +5888,23 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
             if (sample->state.shooter) {
                 o->shooter_in = sample->state.shooter;  // rows 222, 286: the owner's Shooter calls
+                if (o->shooter_body_in && !o->shooter_body_in->recent.empty() &&
+                    o->shooter_body_in->recent.back().seq > sample->state.shooter->seq) {
+                    o->shooter_body_in.reset();  // (the owner counts from its start again)
+                }
+            }
+            if (sample->state.shooter_body) {
+                // Component 39: each sample holds only its newest, and several may come between two walks.
+                std::vector<proto::BossShooterBody>& have =
+                    o->shooter_body_in ? o->shooter_body_in->recent : o->shooter_body_in.emplace().recent;
+                for (const proto::BossShooterBody& b : sample->state.shooter_body->recent) {
+                    if (have.empty() || b.seq > have.back().seq) {
+                        have.push_back(b);
+                    }
+                }
+                if (have.size() > 2 * proto::kMaxBossShooterCalls) {
+                    have.erase(have.begin(), have.end() - 2 * static_cast<std::ptrdiff_t>(proto::kMaxBossShooterCalls));
+                }
             }
             if (sample->state.brain) {
                 // Row 149: the owner's blackboard move state (a full list replaces ours, a delta changes it).
