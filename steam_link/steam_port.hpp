@@ -60,6 +60,10 @@ class SteamPort {
   // entering it (a kLobbyData event answers). A Steam library without these lists nobody: the Steam code still works.
   virtual std::vector<FriendInLobby> friends_in_lobbies() { return {}; }
   virtual bool request_lobby_data(SteamId) { return false; }
+  // design-lobby-sections-0144 phase 2 (Steam friends only): whether the friends-list calls are there, and whether who
+  // is one of this player's immediate friends (the same two calls friends_in_lobbies uses; no other Steam call).
+  virtual bool can_check_friends() { return false; }
+  virtual bool is_friend(SteamId) { return false; }
 };
 
 }  // namespace sqsl

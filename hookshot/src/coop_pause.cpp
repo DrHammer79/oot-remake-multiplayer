@@ -142,6 +142,7 @@ std::atomic<bool> g_shown_any{false};   // g_shown, for the present's and window
 bool g_native = false;       // the title's own rows show its pages instead (OpenNative): no overlay
 std::string g_doing;         // what the tab started: "hosting", "joined", "" none
 bool g_hosted_public = false;  // the game hosting now was started as a public game (the Host page's Game row)
+bool g_hosted_friends_only = false;  // ... as Steam friends only (design-lobby-sections-0144 phase 2)
 // Auto-rejoin (coop_auto_rejoin.h): the planner, and what the player did since its last update (its own Host or Join,
 // a Leave), which stop what it planned; g_auto_join: the Join() being called now is the planner's, not the player's.
 // Row 385: a join is in only updates later, so what it is stays with it: g_join_planned (g_auto_join's word) and
@@ -436,6 +437,7 @@ CoopPauseMenu::Session SessionNow() {
     }
     s.hosting = g_doing == "hosting";
     s.public_game = s.hosting && g_hosted_public;
+    s.friends_only = s.hosting && g_hosted_friends_only;
     s.by_launcher = launcher;
     // (design-steam-relay-0144 phase 2: Join a game's Steam friends row; the program and the switch do not change
     // while the game runs)
@@ -796,9 +798,10 @@ void Follow(const HosCoopStatus& st) {
         const CoopLobby::Seen seen = Lobby();
         if (local_port != 0 && seen.connected && seen.self != 0 && seen.self == seen.host) launcher_port = local_port;
     }
-    // (a public game, in the game or Host.bat's (coop-options.ini public_game): the relay only, no LAN line)
-    if ((host && st.state == HOS_COOP_HOSTING && !g_hosted_public) ||
-        (launcher_port != 0 && !g_menu.options().public_game)) {
+    // (a public game, in the game or Host.bat's (coop-options.ini public_game): the relay only, no LAN line; Steam
+    // friends only: Steam is the one door, so no LAN line either)
+    if ((host && st.state == HOS_COOP_HOSTING && !g_hosted_public && !g_hosted_friends_only) ||
+        (launcher_port != 0 && !g_menu.options().public_game && !g_menu.options().friends_only)) {
         const CoopTitleMenu::Options& o = g_menu.options();
         CoopLan::Game g;
         g.name = o.name;
@@ -1008,7 +1011,12 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     const std::string bans_file = CoopFiles::Utf8Path(CoopFiles::PlayerDir() / "coop-bans.txt");
     h.bans_file = bans_file.c_str();
     if (o.public_game) h.relay_list = shown.c_str();
-    g_hosted_public = o.public_game;
+    // Steam friends only (design-lobby-sections-0144 phase 2; only with the Steam link): the host menu shuts the other
+    // doors itself (127.0.0.1, no invite, relay or UPnP) and wins over public_game.
+    const bool friends_only = o.friends_only && !CoopSteamLink::HelperFile().empty();
+    h.friends_only = friends_only ? 1u : 0u;
+    g_hosted_public = o.public_game && !friends_only;
+    g_hosted_friends_only = friends_only;
     g_doing = "hosting";
     ++g_session;
     g_copied = false;
@@ -1970,6 +1978,7 @@ void LocalHostStep() {
     o.host_port = port;
     o.password = password;
     o.public_game = false;
+    o.friends_only = false;
     o.approve_joins = false;
     o.relay.clear();
     o.relay_key.clear();
@@ -3605,6 +3614,7 @@ bool TestHost() {
     o.host_port = test->first;
     o.password = test->second;
     o.public_game = false;
+    o.friends_only = false;
     o.approve_joins = false;
     o.relay.clear();
     o.relay_key.clear();

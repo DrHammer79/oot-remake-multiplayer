@@ -108,6 +108,7 @@ Session::Session(SessionConfig config)
   // is never taken for this one's.
   std::random_device random;
   while (room_id_ == 0) room_id_ = static_cast<std::uint32_t>(random());
+  while (steam_salt_ == 0) steam_salt_ = (static_cast<std::uint64_t>(random()) << 32) ^ random();
   difficulty_ = lobby_difficulty();
   for (const std::string& id : config_.kept_bans) {
     if (id.rfind("k:", 0) == 0) banned_ids_.insert(id);   // (SessionConfig::kept_bans: keys only)
@@ -160,10 +161,24 @@ bool Session::connected(ConnectionId id, std::uint64_t now_us,
 }
 
 std::string Session::source_of(std::optional<std::uint32_t> address, std::optional<std::uint16_t> port) const {
-  if (!relay_source_ || !address || !port || ipv4_of(*address) != 0x7F000001u) return {};
+  if (!address || !port || ipv4_of(*address) != 0x7F000001u) return {};
+  static constexpr char kHex[] = "0123456789abcdef";
+  // design-lobby-sections-0144 phase 2: a Steam guest (the host's Steam link named this 127.0.0.1 port with its member
+  // id) is told apart by "m:" + a hash of that id with this session's salt, before the relay's tag: a ban or a public
+  // kick hold survives a new name or key, and one guesser's wrong passwords block only that Steam player. An unnamed
+  // 127.0.0.1 port (this PC's own games, split screen) has no tag.
+  if (const auto it = steam_members_.find(*port); it != steam_members_.end() && it->second != 0) {
+    std::uint64_t x = it->second ^ steam_salt_;   // (splitmix64's finalizer: the salted id, mixed)
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+    x ^= x >> 31;
+    std::string out = "m:";
+    for (int shift = 60; shift >= 0; shift -= 4) out += kHex[(x >> shift) & 15];
+    return out;
+  }
+  if (!relay_source_) return {};
   const auto tag = relay_source_(*port);
   if (!tag) return {};
-  static constexpr char kHex[] = "0123456789abcdef";
   std::string out = "s:";
   for (const std::uint8_t b : *tag) {
     out += kHex[b >> 4];
@@ -408,8 +423,9 @@ void Session::note_wrong_password(const Connection& c, std::uint64_t now_us) {
     g.blocked_until = now_us + config_.wrong_password_block_us;
     g.count = 0;
     // No address in the log: the log may be sent to others (collect-logs).
-    log(std::string(c.source.empty() ? "too many wrong join passwords from one address"
-                                      : "too many wrong join passwords from one relayed player") +
+    log(std::string(c.source.empty()                ? "too many wrong join passwords from one address"
+                    : c.source.rfind("m:", 0) == 0 ? "too many wrong join passwords from one Steam player"
+                                                   : "too many wrong join passwords from one relayed player") +
         ": it is turned away for " + std::to_string(config_.wrong_password_block_us / 1'000'000) + " s" +
         // Through a relay without source tags (an old relay) every guest is this PC (relay_link.hpp): name it,
         // since the block then turns away all new relayed players.

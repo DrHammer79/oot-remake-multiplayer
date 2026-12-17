@@ -62,6 +62,10 @@ typedef struct HosCoopHostOptions {
     uint8_t open_joins;     /* with public_game: 1, new players join at once (the host turned Approve joins off for
                                public games); 0, every older caller: each one waits for the host's answer (a public
                                game's password is public, so it is held by default) */
+    uint8_t friends_only;   /* 1: Steam friends only (design-lobby-sections-0144 phase 2): the server listens on 127.0.0.1
+                               and the Steam link's lobby is the only way in, for the host's own Steam friends; no invite,
+                               relay, UPnP or same-network line (wins over public_game). Hosting fails without the Steam
+                               link. 0, every older caller: off */
 } HosCoopHostOptions;
 
 typedef struct HosCoopJoinOptions {

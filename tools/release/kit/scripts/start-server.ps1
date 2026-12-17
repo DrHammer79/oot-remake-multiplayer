@@ -37,6 +37,11 @@ if ($Bind.Trim()) {
 . (Join-Path $PSScriptRoot 'kit-paths.ps1')
 . (Join-Path $PSScriptRoot 'invite.ps1')
 $kitAccess = Read-KitServerAccess (Join-Path $kit 'coop-options.ini')
+if ($kitAccess.FriendsOnly) {
+    # Steam friends only (friends_only = on): this server has no Steam link; never an open game instead.
+    Write-Host "Steam friends only: host from the game's Multiplayer menu (Host a game). This server does not host it."
+    exit 1
+}
 $password = $kitAccess.Password
 if ($kitAccess.PublicGame) {
     # A public game (public_game = on): the room Host.bat chose (or a ready one), its password made from it.
