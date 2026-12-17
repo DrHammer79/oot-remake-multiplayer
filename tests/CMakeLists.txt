@@ -134,6 +134,7 @@ add_executable(coop_tests
   lichii/shop_sale_test.cpp
   lichii/chests_test.cpp
   lichii/bean_spots_test.cpp
+  lichii/item_once_test.cpp
   lichii/colors_test.cpp
   lichii/status_test.cpp
   lichii/dungeon_test.cpp
