@@ -618,6 +618,7 @@ Output Machine::Frame(const Input& in) {
                 } else if (in.moved == Moved::failed || late) {
                     if (move_ == Move::beside) {
                         move_ = Move::entrance;
+                        move_to_ = 0;  // (beside nobody now: the respawned line names no one)
                         move_since_us_ = in.now_us;
                         out.move_entrance = true;
                     } else if (!in.enemy_near_us) {
@@ -1052,6 +1053,18 @@ std::optional<std::string> OwnLine(Event event, std::string_view by_name) {
         break;
     }
     return std::nullopt;
+}
+
+BannerUse BannerUseOf(std::string_view own_line) {
+    if (own_line.starts_with("You are down.")) {
+        return BannerUse::while_down;
+    }
+    for (const std::string_view held : {"Nobody reached you in time:", "You gave up", "The boss fight goes on:"}) {
+        if (own_line.starts_with(held)) {
+            return BannerUse::none;
+        }
+    }
+    return BannerUse::page;
 }
 
 std::optional<std::string> TheirLine(const std::optional<proto::DbnoStatus>& before,

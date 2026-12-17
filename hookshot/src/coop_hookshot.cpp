@@ -2769,6 +2769,9 @@ void NativeStep(void* ctx) {
         fed = true;
     }
     for (const auto& l : lines) {
+        // (our own down but not out lines the held line says: no page, the chat's history has them)
+        const auto use = l.notice ? CoopDbno::BannerUseOf(l.text) : CoopDbno::BannerUse::page;
+        if (use == CoopDbno::BannerUse::none) continue;
         // (a notice is the module's own words: in the player's language; chat is as typed)
         const bool whisper = !l.notice && l.channel == CoopChat::Channel::whisper;
         const bool mine = whisper && l.sender != 0 && l.sender == self_number;
@@ -2789,12 +2792,21 @@ void NativeStep(void* ctx) {
                 }
             }
         }
+        c.while_down = use == CoopDbno::BannerUse::while_down;
         in.push_back(std::move(c));
     }
     // (P3: CoopChatLog::RouteOf; log_mode false = 0.14.2's routing exactly)
     g_native.feed.Update(in, now, [talk_mode, log_mode](const CoopNativeUi::ChatIn& c) {
         return CoopChatLog::RouteOf(c, talk_mode, log_mode).banner;
     });
+    if (g_native.feed.waiting() > 0) {   // (the view is set with the lines, under one lock: never behind them)
+        const auto down = CoopDbno::Shown();
+        if (!down || down->kind == CoopDbno::View::Kind::reviving) {
+            if (const std::size_t n = g_native.feed.DropWhileDown(); n > 0) {
+                LOG_INFO(Core, "coop: dbno: our Link is up: {} waiting banner page(s) dropped", n);
+            }
+        }
+    }
     g_native.talk_feed.Update(in, now, [talk_mode, log_mode](const CoopNativeUi::ChatIn& c) {
         return CoopChatLog::RouteOf(c, talk_mode, log_mode).talk;
     });
