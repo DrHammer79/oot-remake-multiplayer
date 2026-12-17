@@ -1812,6 +1812,13 @@ public:
                 live_requester_.Want(std::move(name), view.scene.value_or(std::string()), CoopEvery::NowUs(),
                                      CoopBossScenes::Director::kJoinUs);
             }
+            // fix-ganon-p2-starter-0144 P1: Ganon's settings through our own body's performer (their flows wait on
+            // the starter's anchor: by name alone the follower stayed black).
+            for (auto& [name, body] : CoopBoss::TakeBodyAsks()) {
+                std::lock_guard lock(live_mutex_);
+                live_requester_.WantByBody(std::move(name), view.scene.value_or(std::string()), CoopEvery::NowUs(),
+                                           CoopBossScenes::Director::kJoinUs, std::move(body));
+            }
             // design-boss-door-entry-0142: the boss door's own event, ours alone, with its starter linked.
             for (auto& [name, starter] : CoopBoss::TakeDoorAsks()) {
                 std::lock_guard lock(live_mutex_);

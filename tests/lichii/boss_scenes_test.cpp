@@ -1690,3 +1690,13 @@ TEST_CASE("fix-boss-end-hold-0144: an intro another game started lets our boss's
     out = d.Tick(l, Took("InsideTheDekuTree_BossAppear"), 1'200'000);
     CHECK(out.let_ask.empty());
 }
+
+TEST_CASE("fix-ganon-p2-starter-0144 P1: Ganon's settings name the body whose performer asks them, others none") {
+    CHECK(CoopBossScenes::StarterBody("InsideGanonCastle_Dungeon_Boss_GetMasterSword") == "Enemy_DungeonBoss_Ganon");
+    CHECK(CoopBossScenes::StarterBody("InsideGanonCastle_Dungeon_BossDie_2") == "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
+    CHECK(CoopBossScenes::StarterBody("InsideGanonCastle_Dungeon_BossBind0") == "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
+    for (const char* s : {"SageOfSpirit_BossChange", "SageOfSpirit_BossEnd", "InsideGanonCastle_Dungeon_BossDie_1",
+                          "Dm_FinalBattle_BossOut", "Dm_FinalBattle_BossIn", "InsideTheDekuTree_BossDie", ""}) {
+        CHECK(CoopBossScenes::StarterBody(s).empty());
+    }
+}

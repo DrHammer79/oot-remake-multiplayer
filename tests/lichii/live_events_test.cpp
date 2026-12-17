@@ -1019,6 +1019,102 @@ TEST_CASE("deku-sync-fix: our room's asker asks the event itself (its performer'
     CHECK(order == std::vector<std::uint64_t>{addr::kPerformerRequest});
 }
 
+TEST_CASE("fix-ganon-p2-starter-0144 P1: Ganon's settings are asked by our own body's performer, once, never by name") {
+    Mem m;
+    m.Put64(kMain + addr::kManagerPtr, kHolder);
+    m.Put64(kHolder, kManager);
+    ActorList list(m);
+    constexpr std::uint64_t kGanon = 0x9800000000, kParts = 0x9840000000, kPerformer = 0x9850000000;
+    constexpr std::uint64_t kSecond = 0x9880000000, kParts2 = 0x98c0000000, kPerformer2 = 0x98d0000000;
+    list.Add(kGanon, "Enemy_DungeonBoss_Ganon", {0, 0, 0});
+    m.Put64(kGanon + CoopPuppet::addr::kActorParts, kParts);
+    m.Put64(kParts + addr::kPerformerSlot, kPerformer);
+    m.Put64(kPerformer + addr::kPerformerActor, kGanon);
+    m.Put32(kPerformer + addr::kPerformerState, 0);
+
+    std::vector<std::uint64_t> order;
+    std::string name;
+    std::uint64_t performer = 0;
+    const auto run = [&](CoopLiveEvents::Requester& r) {
+        order.clear();
+        auto call = r.Step(m, false, 0, kMain);
+        while (call) {
+            order.push_back(call->function - kMain);
+            if (call->function == kMain + addr::kPerformerRequest) {
+                performer = call->x[0];
+                name = m.Str(m.Get64(call->x[1]));
+            }
+            call = r.Step(m, true, Run(m, *call), kMain);
+        }
+    };
+    const auto said = [](CoopLiveEvents::Requester& r, const std::string& what) {
+        int n = 0;
+        for (const auto& line : r.TakeNotes()) n += line.find(what) != std::string::npos ? 1 : 0;
+        return n;
+    };
+
+    // (1) GetMasterSword with our Ganon here: his performer asks it; no build, no link, no request by name.
+    CoopLiveEvents::Requester r;
+    r.WantByBody("InsideGanonCastle_Dungeon_Boss_GetMasterSword", "GanonStage", 0, 0, "Enemy_DungeonBoss_Ganon");
+    run(r);
+    CHECK(order == std::vector<std::uint64_t>{addr::kMalloc, addr::kPerformerRequest});
+    CHECK(performer == kPerformer);
+    CHECK(name == "InsideGanonCastle_Dungeon_Boss_GetMasterSword");
+    CHECK(said(r, "asked by its starter Enemy_DungeonBoss_Ganon itself (result 1)") == 1);
+    CHECK(r.Waiting() == 0);
+
+    // (2) The second half's settings take the second half's body (the first half is not it: exact name).
+    list.Add(kSecond, "Enemy_DungeonBoss_Ganon_SecondHalfBattle", {0, 0, 0});
+    m.Put64(kSecond + CoopPuppet::addr::kActorParts, kParts2);
+    m.Put64(kParts2 + addr::kPerformerSlot, kPerformer2);
+    m.Put64(kPerformer2 + addr::kPerformerActor, kSecond);
+    m.Put32(kPerformer2 + addr::kPerformerState, 0);
+    for (const char* s : {"InsideGanonCastle_Dungeon_BossDie_2", "InsideGanonCastle_Dungeon_BossBind0"}) {
+        r.WantByBody(s, "GanonStage", 0, 0, "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
+        run(r);
+        CHECK(order == std::vector<std::uint64_t>{addr::kPerformerRequest});
+        CHECK(performer == kPerformer2);
+        CHECK(name == s);
+    }
+
+    // (3) The body gone (not present: deleted, dying away) or never made: no call at all, one note, dropped.
+    m.Put32(kSecond + CoopFairy::addr::kActorState, 2);
+    r.TakeNotes();
+    r.WantByBody("InsideGanonCastle_Dungeon_BossDie_2", "GanonStage", 0, 0, "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
+    run(r);
+    CHECK(order.empty());
+    CHECK(r.Waiting() == 0);
+    CHECK(said(r, "its starter Enemy_DungeonBoss_Ganon_SecondHalfBattle is not here") == 1);
+    // ... and a body with no performer we trust (a stale slot): no call either.
+    m.Put64(kPerformer + addr::kPerformerActor, 0x9860000000);
+    r.WantByBody("InsideGanonCastle_Dungeon_Boss_GetMasterSword", "GanonStage", 0, 0, "Enemy_DungeonBoss_Ganon");
+    run(r);
+    CHECK(order.empty());
+    CHECK(said(r, "has no event performer we know: not asked") == 1);
+    m.Put64(kPerformer + addr::kPerformerActor, kGanon);
+
+    // (4) Its performer busy (state 3): nothing asked, kept, one note; once free: asked exactly once.
+    m.Put32(kPerformer + addr::kPerformerState, 3);
+    r.WantByBody("InsideGanonCastle_Dungeon_Boss_GetMasterSword", "GanonStage", 0, 0, "Enemy_DungeonBoss_Ganon");
+    for (int i = 0; i < 5; ++i) {
+        run(r);
+        CHECK(order.empty());
+        CHECK(r.Waiting() == 1);
+    }
+    CHECK(said(r, "is busy (state 3): asked once it is free") == 1);
+    m.Put32(kPerformer + addr::kPerformerState, 0);
+    run(r);
+    CHECK(order == std::vector<std::uint64_t>{addr::kPerformerRequest});
+    run(r);
+    CHECK(order.empty());
+    CHECK(r.Waiting() == 0);
+
+    // (5) Every other event keeps its ask: the sisters' merge by name, as today.
+    r.Want("SageOfSpirit_BossChange");
+    run(r);
+    CHECK(order == std::vector<std::uint64_t>{addr::kArgBuild, addr::kRequest, addr::kStringFree, addr::kStringFree});
+}
+
 TEST_CASE("live events: an asker deleted between the pick and the link is not handed to the game, nor asked by name") {
     Mem m;
     m.Put64(kMain + addr::kManagerPtr, kHolder);
