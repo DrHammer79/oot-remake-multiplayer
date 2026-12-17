@@ -1136,6 +1136,12 @@ bool Menu::TryRelayDirect(const RelayJoinJob& job, std::uint32_t relay_host, std
     }
     // Each wait short, so a host with no direct way costs a few seconds at most before the relay way.
     const auto started = std::chrono::steady_clock::now();
+    // design-room-direct-way-0144: one outcome line for every room join that got this far (problem reports keep it in
+    // "Ways to the host"); never an address.
+    const auto result = [&](const std::string& what) {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+        Say("coop: join: direct way: result " + what + ", " + std::to_string(ms.count()) + " ms");
+    };
     std::optional<std::chrono::steady_clock::time_point> asked;
     while (!stop) {
         helper.service(kRoundMs);
@@ -1146,7 +1152,8 @@ bool Menu::TryRelayDirect(const RelayJoinJob& job, std::uint32_t relay_host, std
         if (!asked) {
             if (helper.state() == nat::JoinState::kWaitingForHost) {
                 if (helper.answer_code().empty()) {
-                    return false;   // (no STUN answer: the helper said why)
+                    result("none: no STUN server answered, so this PC's internet address is not known");
+                    return false;
                 }
                 const relay::DirectResult r =
                     relay::direct_on_relay(at, join, helper.answer_code(), [&stop] { return stop.load(); }, 6000,
@@ -1159,26 +1166,28 @@ bool Menu::TryRelayDirect(const RelayJoinJob& job, std::uint32_t relay_host, std
                     return true;
                 }
                 if (!r.host) {
-                    Say(std::string("coop: join: direct way: ") +
-                        (!r.found ? "the relay or the host does not know the direct way (an older version)"
-                         : *r.found != relay::LookupResult::kOk ? relay::lookup_text(r.found, join)
-                                                                 : "the host did not take it (no invite code there, or another join password)") +
-                        "; through the relay");
+                    result(std::string("none: ") +
+                           (!r.found ? "the relay or the host is an older version without the direct way"
+                            : *r.found != relay::LookupResult::kOk
+                                ? relay::lookup_text(r.found, join)
+                                : "the host gave no address (no invite code there, or another join password)"));
                     return false;
                 }
                 helper.set_host(nat::Addr{r.host->ip, r.host->port});
                 asked = std::chrono::steady_clock::now();
             } else if (now - started > std::chrono::seconds(5)) {
+                result("none: this PC's internet address was not found in 5 s");
                 return false;
             }
         } else if (now - *asked > std::chrono::seconds(8)) {
-            Say("coop: join: direct way: no way through both routers in 8 s; through the relay");
+            result("none: no way through both routers in 8 s");
             return false;
         }
     }
     if (stop) {
         return true;
     }
+    result(helper.direct() ? "straight" : "punched");
     Target target{"127.0.0.1", helper.game_port(), job.name, job.password};
     target.first_way = "straight";   // (a room's direct way; Steam ways' line)
     const bool ok = hooks_.connect && hooks_.connect(target);
@@ -1191,14 +1200,46 @@ bool Menu::TryRelayDirect(const RelayJoinJob& job, std::uint32_t relay_host, std
                  ok ? std::string("the host answered directly (the relay found them): connecting")
                     : std::string("this game's co-op did not start (see the log)"));
     }
-    Say(std::string("coop: join: direct way open (") + (helper.direct() ? "the host answered" : "through both routers") +
-        "): the game's traffic goes to the host, not through the relay");
     if (!ok) {
         return true;
     }
-    // Joined: the helper carries the game's traffic until Leave.
+    // Joined: the helper carries the game's traffic until Leave. design-room-direct-way-0144 fault C: a direct way
+    // that goes silent for as long as the game's client waits before it calls the link lost (ClientConfig timeout_ms
+    // while connecting, link_timeout_ms once the host's traffic has come back) moves to the relay: the relay lets this
+    // PC in (LOOKUP, as the relay way's join), and the helper sends to the relay from then on. The game keeps its
+    // 127.0.0.1 port, so its client reconnects by itself as after any drop, and Steam ways (path_pair) see no change.
+    const coop::net::ClientConfig client_limits;
+    const std::uint64_t connect_silence =
+        hooks_.direct_silence_ms != 0 ? hooks_.direct_silence_ms : client_limits.timeout_ms;
+    const std::uint64_t link_silence =
+        hooks_.direct_silence_ms != 0 ? hooks_.direct_silence_ms : coop::net::link_timeout_ms(client_limits);
+    std::chrono::steady_clock::time_point next_ask{};
     while (!stop) {
         helper.service(kRoundMs);
+        if (helper.on_relay()) {
+            continue;
+        }
+        const std::uint64_t silent = helper.unanswered_ms();
+        if (silent < (helper.heard_game() ? link_silence : connect_silence) ||
+            std::chrono::steady_clock::now() < next_ask) {
+            continue;
+        }
+        const auto found = relay::lookup_on_relay(at, join, [&stop] { return stop.load(); }, coop::net::test_bind());
+        if (stop) {
+            break;
+        }
+        const std::string seconds = std::to_string((silent + 500) / 1000);
+        if (found != relay::LookupResult::kOk) {
+            // (the host left the relay, or it does not answer: the client's own drop says the rest; ask again after
+            // one more silence time)
+            Say("coop: join: direct way: silent " + seconds + " s, the relay way: " + relay::lookup_text(found, join));
+            next_ask = std::chrono::steady_clock::now() + std::chrono::milliseconds(link_silence);
+            continue;
+        }
+        helper.use_relay(nat::from_enet(at));
+        Say("coop: join: direct way: silent " + seconds + " s, now through the relay");
+        std::lock_guard lock(mutex_);
+        status_.port = at.port;
     }
     if (hooks_.disconnect) {
         hooks_.disconnect();
