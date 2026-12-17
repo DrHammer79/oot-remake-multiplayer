@@ -140,6 +140,7 @@ struct World {
   Game game;
   std::string answer;
   std::vector<std::string> host_log;
+  std::vector<std::string> helper_log;
 
   // invite_host: the address the invite code names (nullopt: the server's
   // own 127.0.0.1 one); nearby: JoinConfig::nearby (nullopt: only the host).
@@ -176,6 +177,7 @@ struct World {
     jc.direct_ms = probe ? 3000 : 0;
     jc.probe = probe;
     jc.on_answer = [this](const std::string& code) { answer = code; };
+    jc.log = [this](const std::string& s) { helper_log.push_back(s); };
     helper = std::make_unique<JoinHelper>(jc);
     std::string why;
     REQUIRE(helper->start(why));
@@ -275,6 +277,30 @@ TEST_CASE("nat loopback: a host on this PC is reached on 127.0.0.1 when its inte
   REQUIRE(w.pump_until([&] { return w.game.connected; }, 8000));
   w.say_hello();
   REQUIRE(w.pump_until([&] { return w.game.find<JoinChallenge>() != nullptr; }));
+}
+
+// Fault B (design-room-direct-way-0144): a room's direct way starts with no host address; the host's reply names an
+// internet address nobody answers on (a router that does not loop back), the server listens on this PC. set_host
+// fills the nearby list by the constructor's own rule, so the helper opens on 127.0.0.1, and says no address.
+TEST_CASE("nat loopback: same house: the room's reply address does not answer, the nearby list opens the way") {
+  World w("pw-house", "pw-house", true, Addr{}, std::nullopt);   // (a short password: 127.0.0.1 only, no LAN probe)
+  CHECK_FALSE(w.helper->host_known());
+  const Addr unreachable{0xC0000201u, w.server->port()};  // 192.0.2.1 (TEST-NET-1) at the server's port
+  w.helper->set_host(unreachable);
+  REQUIRE(w.pump_until([&] { return w.helper->state() == JoinState::kOpen; }));
+  CHECK(w.helper->direct());
+  CHECK(w.helper->nearby_peer());
+  CHECK(w.helper->peer() == Addr{0x7F000001u, w.server->port()});
+  w.game.connect(w.helper->game_port());
+  REQUIRE(w.pump_until([&] { return w.game.connected; }, 8000));
+  w.say_hello();
+  REQUIRE(w.pump_until([&] { return w.game.find<JoinChallenge>() != nullptr; }));
+  CHECK_FALSE(w.helper_log.empty());
+  for (const std::string& line : w.helper_log) {
+    CAPTURE(line);
+    CHECK(line.find("127.0.0.1") == std::string::npos);
+    CHECK(line.find("192.0.2.1") == std::string::npos);
+  }
 }
 
 TEST_CASE("nat loopback: a nearby server with another password does not open the way") {
