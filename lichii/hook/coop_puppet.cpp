@@ -11,6 +11,7 @@
 #include "coop_emote.h"
 #include "coop_local_game.h"
 #include "coop_native_guard.h"  // row 11 G1: remote copies off the contact queries
+#include "coop_native_input.h"  // design-native-copies-uses-0144 U1: the live uses and their ConfirmGates
 #include "coop_ocarina_sound.h"  // design-ocarina-songs-heard: OwnOcarinaUser (the receiver's one-user line)
 #include "coop_move_probe.h"    // row 11 animations: the character controller chain (NativeGravity)
 #include "coop_look_share.h"
@@ -133,6 +134,14 @@ std::array<ShownAt, 32> g_aim_shown{};
 // Row 312 round 4 (SetOurLinkLifts): the steady ms our Link was last said to play its own lift; 0 never.
 std::atomic<std::uint64_t> g_our_lifts_ms{0};
 constexpr std::uint64_t kOurLiftStaleMs = 250;  // the glue says it each frame: older is no lift
+// design-native-copies-uses-0144 U1: per player, the use their real Player plays live now (Planner::LiveUse), the
+// family of that real Player's own command (Director::LiveOwn) and bit n: it wears its sword's _CopyGear twin.
+std::array<std::atomic<std::uint8_t>, 32> g_live_use{};
+std::array<std::atomic<std::uint8_t>, 32> g_live_own{};
+std::atomic<std::uint32_t> g_live_sword_ok{0};
+// U1/U2: the pack's gear twins (SetNativeGear), sorted.
+std::mutex g_native_gear_mutex;
+std::vector<std::string> g_native_gear;
 std::uint64_t SteadyMs() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                           std::chrono::steady_clock::now().time_since_epoch())
@@ -1654,7 +1663,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         slot.native_far = 0;
                         slot.native_keep_ms = 0;  // row 405: no nudge from the frame before the swap
                         slot.native_far_ms = 0.0;
-                        NativeSettle(slot.native_settling, slot.native_settle_frames, OwnCommand(guest, slot.actor));
+                        NativeSettle(slot.native_settling, slot.native_settle_frames,
+                                     LiveOwn(slot, OwnCommand(guest, slot.actor)));  // (U1: a live use is shown)
                     } else if (t != nullptr) {
                         // Its input is its player's, its place is put back when it strays (a lost frame, a
                         // different floor): with the game's own setter, as a copy with a body.
@@ -1683,7 +1693,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         if (slot.third_carried != 0 || slot.object_actor != 0) {  // (rows 435/436: or a thing)
                             slot.native_settling = false;
                             slot.native_settle_frames = 0;
-                        } else if (NativeSettle(slot.native_settling, slot.native_settle_frames, own) && !was_settling &&
+                        } else if (NativeSettle(slot.native_settling, slot.native_settle_frames, LiveOwn(slot, own)) &&
+                                   !was_settling &&
                             own && std::find(slot.native_own_said.begin(), slot.native_own_said.end(), *own) ==
                                        slot.native_own_said.end()) {
                             slot.native_own_said.push_back(*own);  // (once a command: a staircase has many steps)
@@ -3841,6 +3852,7 @@ std::optional<Call> Director::HeardCall(Slot& slot, const Target& t, Guest& gues
         // Row 707 phase 2: a shown real Player with the pack's own footstep param steps by itself; its player's
         // relayed steps are not started on it too (one source per step). A puppet or look donor: relayed, as before.
         if (slot.native && NativeOwnSteps()) CoopLinkSound::DropOwnSteps(slot.link_sound.heard);
+        if (RemoteNative(slot)) LiveSounds(slot, guest, user, now_ms);  // U1: one source per sound of a live use
         if (auto c = CoopLinkSound::Next(
                 slot.link_sound, sound_budget_, guest, input_.main_base, slot.actor, user,
                 slot.block, now_ms,
@@ -4024,7 +4036,7 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         }
     }
     for (std::size_t i = 0; i < target.gear.size(); ++i) {
-        const std::optional<std::string> want = Wearable(target.gear[i]);
+        const std::optional<std::string> want = WornWant(slot, target.gear[i]);  // (U1: a real Player's twin)
         if (want && !want->empty() && LeftOff(*want)) {
             // Issue 232: the game crashed with this piece on a puppet (the
             // Hookshot, in the held slot) where null reads cannot give 0. It stays
@@ -4157,6 +4169,60 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         return c;
     }
     return std::nullopt;
+}
+
+std::optional<std::string> Director::WornWant(const Slot& slot, const std::optional<std::string>& want) const {
+    std::optional<std::string> w = Wearable(want);
+    if (w && !w->empty() && RemoteNative(slot) && !slot.actor_name.ends_with("_Pvp") && NativeGearTwin(*w)) {
+        // (PvP: their _Pvp copy keeps the game's piece; its sword family then stays on their donor, LiveOwn)
+        w = *w + "_CopyGear";
+    }
+    return w;
+}
+
+std::optional<std::string> Director::LiveOwn(Slot& slot, const std::optional<std::string>& own) {
+    const std::uint8_t player = PlayerOf(slot.number);
+    if (player == 0 || player >= 32) return own;
+    const auto own_use = static_cast<std::uint8_t>(own ? CoopNativeInput::UseOf(*own) : CoopNativeInput::Use::none);
+    g_live_own[player].store(own_use, std::memory_order_relaxed);
+    const std::uint32_t bit = 1u << player;
+    if (slot.worn[0].ends_with("_CopyGear")) {
+        g_live_sword_ok.fetch_or(bit, std::memory_order_relaxed);
+    } else {
+        g_live_sword_ok.fetch_and(~bit, std::memory_order_relaxed);
+    }
+    const std::uint8_t live = g_live_use[player].load(std::memory_order_relaxed);
+    if (own_use != 0 && (own_use == live || own_use == slot.live_use)) {
+        slot.live_use = own_use;  // (its tail: it may end a little after their player's)
+        return std::string();     // shown: its own use of their confirmed press
+    }
+    slot.live_use = 0;
+    return own;
+}
+
+void Director::LiveSounds(Slot& slot, Guest& guest, std::uint64_t user, std::uint64_t now_ms) {
+    const std::uint8_t player = PlayerOf(slot.number);
+    const bool live = slot.live_use != 0 || (player != 0 && player < 32 &&
+                                             g_live_use[player].load(std::memory_order_relaxed) != 0);
+    if (live) {
+        slot.live_sound_ms = std::max<std::uint64_t>(now_ms, 1);
+        if (user != 0) {
+            const std::string playing = CoopPuppetSound::Playing(guest, user);
+            for (std::size_t at = 0; at < playing.size();) {
+                std::size_t end = playing.find(", ", at);
+                if (end == std::string::npos) end = playing.size();
+                const std::string name = playing.substr(at, end - at);
+                if (!name.empty() && name != "none" && slot.live_sounds.size() < 64 &&
+                    std::find(slot.live_sounds.begin(), slot.live_sounds.end(), name) == slot.live_sounds.end()) {
+                    slot.live_sounds.push_back(name);
+                }
+                at = end + 2;
+            }
+        }
+    }
+    if (slot.live_sound_ms != 0 && now_ms - slot.live_sound_ms <= kLiveSoundTailMs) {
+        for (const std::string& name : slot.live_sounds) slot.link_sound.heard.Remove(name);
+    }
 }
 
 std::optional<std::string> Director::Wearable(const std::optional<std::string>& want) const {
@@ -4317,7 +4383,7 @@ void Director::Undressed(Slot& slot, const Target& target, Guest& guest, std::ui
         if (!differs) {
             slot.undressed_tries[i] = 0;   // it matches (again): a later take-off is tried anew
         }
-        const std::optional<std::string> want = Wearable(target.gear[i]);
+        const std::optional<std::string> want = WornWant(slot, target.gear[i]);
         if (!want || want->empty() || LeftOff(*want) || slot.worn[i] != *want) {
             continue;   // (not worn yet: Equip asks)
         }
@@ -8924,13 +8990,20 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             // LICHII_COOP_NATIVE_BODY=0 (settings_.native_body): the row-431 rule.
             const bool lifter_bit = (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
             bool body_test = false;
-            if (r.character == 0 && !object_holder && !our_carrier && !lifter_bit &&
-                CoopPose::Comes(r.number, now_ms)) {
+            const bool body_case = r.character == 0 && !object_holder && !our_carrier && !lifter_bit &&
+                                   CoopPose::Comes(r.number, now_ms);
+            // design-native-copies-uses-0144 U1: LIVE = PLAIN MOVE or a use their own game confirmed that their real
+            // Player plays too (LiveUse: a roll, the shield, a sword swing with its harmless twin). A use starts only
+            // on the body shown live (never on their donor), and falls back to the donor as before when unconfirmed or
+            // when their real Player does not match it.
+            const bool live_use =
+                LiveUse(r, h, body_case && settings_.native_body, native && h.native && h.seen, now_ms);
+            if (body_case) {
                 body_test = settings_.native_body;
                 if (!settings_.native_body) {
                     native = false;
                     park_why = "their look donor shows their pose";
-                } else if (!PlainMove(r)) {
+                } else if (!PlainMove(r) && !live_use) {
                     native = false;
                     const bool late = NativeMoves(r) && NativeGear::DrawnPlain(r.drawn, NativeInHand(r.number)) &&
                                       !r.downed;  // only the age failed
@@ -8952,7 +9025,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             if (third_lifter && native) {
                 h.native = true;
                 h.moving_since_ms = 0;
-            } else if (!native || !NativeMoves(r)) {  // (a hold counts as not moving: back after kNativeBackMs)
+            } else if (!native || !(NativeMoves(r) || live_use)) {  // (a hold counts as not moving: back after kNativeBackMs)
                 h.native = false;
                 h.moving_since_ms = 0;
             } else if (!h.native && !h.seen) {
@@ -8964,6 +9037,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             h.seen = true;
             if (native && !h.native) park_why = "not moving, their look donor stands in";
             native = native && h.native;
+            g_live_use[r.number].store(live_use && native ? h.use : 0, std::memory_order_relaxed);  // (Director)
             if (body_test) {
                 // design-native-copies-default-0144 P1 (N2/N3): one line per player every 5 s while anything swapped.
                 if (h.body_since_ms == 0) h.body_since_ms = now_ms;
@@ -9754,6 +9828,114 @@ bool Planner::PlainMove(const Remote& r) {
     if (!NativeGear::DrawnPlain(r.drawn, NativeInHand(r.number))) return false;
     if (r.downed) return false;                   // DBNO (issue 86): their crawl is the pose
     return !r.sample_age_ms || *r.sample_age_ms <= CoopNativeKeep::kFreshMs;
+}
+
+bool Planner::LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_start, std::uint64_t now_ms) {
+    namespace ni = CoopNativeInput;
+    const std::uint8_t n = r.number;
+    ni::Gates& gates = ni::TheGates();
+    // A family turned off for mismatches comes back with the next scene.
+    const std::string scene = r.scene.value_or(std::string());
+    if (scene != h.use_scene) {
+        h.use_scene = scene;
+        h.uses_off = 0;
+        for (auto& m : h.use_misses) m.clear();
+    }
+    const std::string cmd = r.anim ? r.anim->name : std::string();
+    const bool fresh = !r.sample_age_ms || *r.sample_age_ms <= CoopNativeKeep::kFreshMs;
+    ni::Use use = ni::Use::none;
+    if (eligible && settings_.live_uses && ni::LiveUsesSwitch() && !r.downed && fresh) {
+        use = ni::UseOf(cmd);
+        // A copy must never deal damage of its own: the sword only with its harmless twin worn (U2), else their donor.
+        if (use == ni::Use::sword && (g_live_sword_ok.load(std::memory_order_relaxed) & (1u << n)) == 0) {
+            use = ni::Use::none;
+        }
+        if (use != ni::Use::none && (h.uses_off & (1u << static_cast<unsigned>(use))) != 0) use = ni::Use::none;
+    }
+    const ni::Gates::State state = gates.Of(n);
+    if (!state.words_seen) use = ni::Use::none;  // an older sender (no words): every use their donor's, as before
+    // N-U1's check: a press waited and their command is in no family (and no move): which one, once per command.
+    if (eligible && use == ni::Use::none && state.waiting && !cmd.empty() && !IsNativeMoveCommand(cmd) &&
+        ni::UseOf(cmd) == ni::Use::none && h.took_said.size() < 32 &&
+        std::find(h.took_said.begin(), h.took_said.end(), cmd) == h.took_said.end()) {
+        h.took_said.push_back(cmd);
+        notes_.push_back("live use: P" + std::to_string(n) + " took " + cmd + " family none (a press waited: their donor)");
+    }
+    bool live = false;
+    if (use == ni::Use::none) {
+        if (h.use != 0) gates.Leave(n);
+        h.use = 0;
+        h.use_cmd.clear();
+        if (PlainMove(r)) h.use_fallback = false;  // moving plainly again: the next use may be live
+    } else {
+        const auto u = static_cast<std::uint8_t>(use);
+        if (u != h.use) {
+            if (h.use != 0) gates.Leave(n);
+            h.use = u;
+            h.use_cmd.clear();
+            h.use_since_ms = now_ms;
+            h.use_given_ms = 0;
+            h.use_matched = false;
+            h.use_fallback = h.use_fallback || !can_start;  // (starts on their donor: stays there)
+        }
+        if (!h.use_fallback && cmd != h.use_cmd) {
+            h.use_cmd = cmd;  // a command of the family entered (a combo's next swing too): its press is confirmed
+            if (gates.Enter(n, use, now_ms) != 0 && h.use_given_ms == 0) h.use_given_ms = now_ms;
+        }
+        if (h.use_fallback) {
+            h.use_cmd = cmd;
+        } else if (h.use_given_ms == 0) {
+            h.use_fallback = true;  // no press of theirs waited for it: their donor, as before
+            ++h.use_fallbacks;
+            gates.Leave(n);
+        } else if (!h.use_matched && g_live_own[n].load(std::memory_order_relaxed) == u) {
+            h.use_matched = true;
+            ++h.use_matches;
+            live = true;
+        } else if (!h.use_matched && now_ms - h.use_given_ms > kLiveUseMatchMs) {
+            // Their real Player did not do it here (a wall, no room, another state): their donor for this use.
+            h.use_fallback = true;
+            ++h.use_fallbacks;
+            gates.Leave(n);
+            auto& misses = h.use_misses[u];
+            misses.push_back(now_ms);
+            misses.erase(std::remove_if(misses.begin(), misses.end(),
+                                        [now_ms](std::uint64_t at) { return now_ms - at > kLiveUseMissWindowMs; }),
+                         misses.end());
+            if (misses.size() >= kLiveUseMisses) {
+                h.uses_off |= static_cast<std::uint8_t>(1u << u);
+                misses.clear();
+                notes_.push_back("live use: P" + std::to_string(n) + " family " + ni::UseName(use) + " off until the "
+                                 "scene changes (" + std::to_string(kLiveUseMisses) + " mismatches in " +
+                                 std::to_string(kLiveUseMissWindowMs / 1000) + " s): their donor shows it");
+            }
+        } else {
+            live = true;  // matched, or still within kLiveUseMatchMs of the press
+        }
+    }
+    // The 5 s line per player, only when something happened.
+    const ni::ConfirmGate::Counts c = gates.TakeCounts(n);
+    for (std::size_t i = 0; i < h.use_given.size(); ++i) h.use_given[i] += c.given[i];
+    h.use_dropped += c.dropped;
+    if (h.use_line_ms == 0) h.use_line_ms = now_ms;
+    if (now_ms - h.use_line_ms >= 5000) {
+        const std::uint32_t given = h.use_given[1] + h.use_given[2] + h.use_given[3];
+        if (given != 0 || h.use_dropped != 0 || h.use_fallbacks != 0) {
+            std::string off;
+            for (unsigned i = 1; i < ni::kUseCount; ++i) {
+                if ((h.uses_off & (1u << i)) != 0) off += (off.empty() ? "" : ", ") + std::string(ni::UseName(static_cast<ni::Use>(i)));
+            }
+            notes_.push_back("live use: P" + std::to_string(n) + " given " + std::to_string(given) + " edges (roll " +
+                             std::to_string(h.use_given[1]) + ", guard " + std::to_string(h.use_given[2]) + ", sword " +
+                             std::to_string(h.use_given[3]) + "), dropped " + std::to_string(h.use_dropped) +
+                             " unconfirmed, matched " + std::to_string(h.use_matches) + ", donor fallbacks " +
+                             std::to_string(h.use_fallbacks) + " (family off: " + (off.empty() ? "none" : off) + ")");
+        }
+        h.use_line_ms = now_ms;
+        h.use_given = {};
+        h.use_dropped = h.use_matches = h.use_fallbacks = 0;
+    }
+    return live;
 }
 
 bool Planner::IsNativeMoveCommand(std::string_view name) {
@@ -10714,6 +10896,36 @@ bool NativePvpCopies() {
 }
 
 std::atomic<bool> g_native_own_steps{false};
+
+void SetNativeGear(std::vector<std::string> twins) {
+    std::sort(twins.begin(), twins.end());
+    twins.erase(std::unique(twins.begin(), twins.end()), twins.end());
+    std::lock_guard lock(g_native_gear_mutex);
+    g_native_gear = std::move(twins);
+}
+
+bool NativeGearTwin(std::string_view item) {
+    const std::string twin = std::string(item) + "_CopyGear";
+    std::lock_guard lock(g_native_gear_mutex);
+    return std::binary_search(g_native_gear.begin(), g_native_gear.end(), twin);
+}
+
+std::uint8_t LiveUseOf(std::uint8_t player) {
+    return player < 32 ? g_live_use[player].load(std::memory_order_relaxed) : 0;
+}
+
+void SetLiveOwnUse(std::uint8_t player, std::uint8_t use) {
+    if (player < 32) g_live_own[player].store(use, std::memory_order_relaxed);
+}
+
+void SetLiveSwordOk(std::uint8_t player, bool ok) {
+    if (player >= 32) return;
+    if (ok) {
+        g_live_sword_ok.fetch_or(1u << player, std::memory_order_relaxed);
+    } else {
+        g_live_sword_ok.fetch_and(~(1u << player), std::memory_order_relaxed);
+    }
+}
 
 void SetNativeOwnSteps(bool on) {
     g_native_own_steps.store(on, std::memory_order_relaxed);
