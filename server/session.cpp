@@ -977,6 +977,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_peer_link(id, c, *link);
     return;
   }
+  if (const auto* here = std::get_if<SteamHere>(&message)) {   // (Steam ways: never relayed)
+    on_steam_here(id, c, *here);
+    return;
+  }
   if (std::holds_alternative<FlagSet>(message)) {
     on_flag_set(id, c, message, received_us);
     return;
@@ -5731,6 +5735,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   const ConnectionId game = it->second.parent.value_or(id);
   Connection c = std::move(it->second);
   connections_.erase(it);
+  if (c.steam_expected) steam_orders_.push_back(SteamOrder{false, c.steam_claim});   // (Steam ways: the host's helper forgets it)
   for (std::size_t i = peer_pairs_.size(); i-- > 0;) {   // its Steam guest links end with it
     if (peer_pairs_[i].a == id || peer_pairs_[i].b == id) end_peer_link(i, "one of them left");
   }
@@ -6747,10 +6752,105 @@ void Session::set_steam_member(std::uint16_t port, std::uint64_t member) {
   }
 }
 
+// A Steam guest's member: the host helper's port names it (Steam itself said who is calling); else the member its
+// own STEAM_HERE named (design-direct-connection-0144: any way in; a false one gives a link that never comes up,
+// as the pair key seals its frames, so the server keeps relaying).
 std::uint64_t Session::steam_member_of(const Connection& c) const {
-  if (!c.address || ipv4_of(*c.address) != 0x7f000001u || !c.port || *c.port == 0) return 0;
-  const auto it = steam_members_.find(*c.port);
-  return it == steam_members_.end() ? 0 : it->second;
+  if (c.address && ipv4_of(*c.address) == 0x7f000001u && c.port && *c.port != 0) {
+    if (const auto it = steam_members_.find(*c.port); it != steam_members_.end()) return it->second;
+  }
+  return steam_ways_allowed() ? c.steam_claim : 0;
+}
+
+// Steam ways (design-direct-connection-0144). No message, log line or stat holds an address or a member id.
+bool Session::steam_ways_allowed() const {
+  if (config_.steam_ways_public) return true;
+  return !config_.dedicated && !protocol::is_public_join_password(config_.join_password);
+}
+
+void Session::set_steam_host(std::uint64_t member) {
+  if (member == steam_host_) return;
+  steam_host_ = member;
+  for (auto& [id, c] : connections_) {
+    if (c.state != State::joined || c.steam_claim == 0) continue;
+    if (member == 0) {
+      c.steam_expected = false;   // (the helper that was told is gone)
+      if (c.path != 0) {
+        c.path = 0;
+        send(id, kChannelSession, SteamPath{});
+      }
+    } else if (c.path == 0) {
+      offer_steam_path(id, c);
+    }
+  }
+  log(member == 0 ? "Steam ways: the host's Steam link is gone; every Steam way is withdrawn"
+                  : "Steam ways: the host's Steam link is ready");
+}
+
+void Session::on_steam_here(ConnectionId id, Connection& c, const SteamHere& m) {
+  if (c.parent || !steam_ways_allowed()) {
+    ++stats_.steam_here_ignored;
+    return;
+  }
+  if (m.member == c.steam_claim) return;
+  if (c.steam_claim != 0) {   // (its Steam link went, or it came back as another account: the old one is over)
+    if (c.steam_expected) steam_orders_.push_back(SteamOrder{false, c.steam_claim});
+    c.steam_expected = false;
+    c.path = 0;
+    c.steam_claim = 0;
+  }
+  if (m.member == 0) {
+    log("player " + std::to_string(c.number) + ": Steam closed");
+    return;
+  }
+  // Two games on one Steam account (or the host's own): the second claim is ignored, so no link between them.
+  bool taken = m.member == steam_host_;
+  for (const auto& [other_id, other] : connections_) {
+    if (other_id != id && (other.steam_claim == m.member || steam_member_of(other) == m.member)) taken = true;
+  }
+  if (taken) {
+    ++stats_.steam_here_ignored;
+    log("player " + std::to_string(c.number) + ": Steam open, but that Steam account is in this game already");
+    return;
+  }
+  c.steam_claim = m.member;
+  // A guest who came in through the host's Steam link has its Steam way already.
+  const bool by_steam = c.address && ipv4_of(*c.address) == 0x7f000001u && c.port && steam_members_.count(*c.port) != 0;
+  log("player " + std::to_string(c.number) + ": Steam open" + (by_steam ? " (joined through Steam)" : ""));
+  if (!by_steam && steam_host_ != 0) offer_steam_path(id, c);
+}
+
+void Session::offer_steam_path(ConnectionId id, Connection& c) {
+  if (++next_path_ == 0) ++next_path_;
+  c.path = next_path_;
+  std::random_device random;
+  for (std::size_t i = 0; i < c.path_key.size(); i += 4) {
+    const std::uint32_t v = random();
+    for (std::size_t k = 0; k < 4; ++k) c.path_key[i + k] = static_cast<std::uint8_t>(v >> (8 * k));
+  }
+  c.path_serials = protocol::ProbeWindow{};
+  send(id, kChannelSession, SteamPath{steam_host_, c.path, c.path_key});
+  if (!c.steam_expected) steam_orders_.push_back(SteamOrder{true, c.steam_claim});
+  c.steam_expected = true;
+  ++stats_.steam_paths;
+  log("player " + std::to_string(c.number) + ": a Steam way offered (path " + std::to_string(c.path) + ")");
+}
+
+std::optional<std::array<std::uint8_t, protocol::kPathProbeBytes>> Session::answer_probe(
+    std::span<const std::uint8_t> datagram) {
+  const auto path = protocol::probe_path(datagram);
+  if (!path || *path == 0) return std::nullopt;
+  for (auto& [id, c] : connections_) {
+    if (c.path != *path || c.state != State::joined) continue;
+    const auto probe = protocol::read_probe(datagram, c.path_key);
+    if (!probe || probe->kind != protocol::ProbeKind::ask || !c.path_serials.take(probe->serial)) break;
+    ++stats_.path_probes;
+    protocol::PathProbe answer = *probe;
+    answer.kind = protocol::ProbeKind::answer;
+    return protocol::encode_probe(answer, c.path_key);
+  }
+  ++stats_.path_probes_refused;
+  return std::nullopt;
 }
 
 bool Session::may_peer_link(ConnectionId a, const Connection& ca, ConnectionId b, const Connection& cb) const {
@@ -6789,7 +6889,7 @@ void Session::review_peer_links() {
       end_peer_link(i, "not both Steam guests in one place any more");
     }
   }
-  if (!config_.steam_links || steam_members_.empty()) return;
+  if (!config_.steam_links) return;
   for (auto a = connections_.begin(); a != connections_.end(); ++a) {
     for (auto b = std::next(a); b != connections_.end(); ++b) {
       if (!may_peer_link(a->first, a->second, b->first, b->second)) continue;

@@ -15,6 +15,7 @@
 #include "coop/net/enet_throttle.hpp"
 #include "coop/net/enet_waiting.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop/protocol/path_probe.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
 
 namespace coop::server {
@@ -35,16 +36,22 @@ constexpr std::size_t kMaxWaitingBytes = 1 << 20;
 
 // The server whose service() is running: ENet's intercept callback has no
 // pointer of its own, and only runs inside enet_host_service.
-thread_local const EnetServer* t_serving = nullptr;
+thread_local EnetServer* t_serving = nullptr;
 
 int ENET_CALLBACK intercept(ENetHost* host, ENetEvent*) {
   if (t_serving == nullptr || host->receivedData == nullptr) return 0;
   const std::span<const std::uint8_t> data(host->receivedData, host->receivedDataLength);
+  // Steam ways (design-direct-connection-0144): a way probe is answered to wherever it came from (the relay, the
+  // join helper, the host's Steam helper's port or the guest itself); never ENet's.
+  if (protocol::looks_like_probe(data)) {
+    if (const auto answer = t_serving->session().answer_probe(data)) t_serving->send_raw(host->receivedAddress, *answer);
+    return 1;
+  }
   return t_serving->handle_raw(host->receivedAddress, data) ? 1 : 0;
 }
 
 struct Serving {
-  explicit Serving(const EnetServer* s) { t_serving = s; }
+  explicit Serving(EnetServer* s) { t_serving = s; }
   ~Serving() { t_serving = nullptr; }
   Serving(const Serving&) = delete;
   Serving& operator=(const Serving&) = delete;

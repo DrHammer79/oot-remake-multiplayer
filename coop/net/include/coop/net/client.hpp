@@ -109,6 +109,7 @@
 #include <vector>
 
 #include "coop/net/clock.hpp"
+#include "coop/net/path_pair.hpp"
 #include "coop/net/peer_links.hpp"
 #include "coop/net/path_mark.hpp"
 #include "coop/net/traffic.hpp"
@@ -201,6 +202,9 @@ struct ClientConfig {
   // Steam guest links (design-steam-relay-0144 phase 5): joined through the Steam link, the guest helper's link port
   // on 127.0.0.1 (its "OPEN <game port> <link port>"); 0: none, and PEER_OFFERs are ignored.
   std::uint16_t steam_link_port = 0;
+  // Steam ways (design-direct-connection-0144): how the way this game joined by is called in the "ways" line
+  // ("straight", "room", "LAN"; path_pair.hpp).
+  std::string first_way = "server";
   // The game's log for the links' lines ("coop: net: Steam link with P3 up"); empty: none.
   std::function<void(const std::string&)> log;
 };
@@ -412,6 +416,20 @@ class Client {
   // Same thread as service().
   bool set_nickname(const std::string& nickname);
   const std::string& nickname() const { return config_.hello.nickname; }
+  // Steam ways (design-direct-connection-0144 phase 1). This game's Steam member id (its Steam helper's "ME"; 0: its
+  // Steam link is gone): told to the server now and after every WELCOME (STEAM_HERE, sealed). Same thread as service().
+  void set_steam_here(std::uint64_t member);
+  // The host's Steam member id of the newest STEAM_PATH since the last call (0: withdrawn); nullopt: none came.
+  // Same thread as service().
+  std::optional<std::uint64_t> take_steam_host();
+  // The guest helper's "OPEN <game port> <link port>" after its DIAL; 0, 0: that way ended ("NO WAY"). Way probes go
+  // to the game port, Steam guest links to the link port. Same thread as service().
+  void set_steam_way(std::uint16_t game_port, std::uint16_t link_port);
+  // The two ways as the "ways" line says them now; nullopt without a STEAM_PATH.
+  std::optional<std::string> ways_text() const;
+  // ENet's intercept: a datagram on this client's socket from that address (network order); true when it was a way
+  // probe (taken or not), which ENet must never see.
+  bool on_raw(std::uint32_t from_host, std::uint16_t from_port, std::span<const std::uint8_t> data);
   // Says goodbye to the server if connected and stops for good.
   void stop();
 
@@ -632,6 +650,14 @@ class Client {
   std::intptr_t link_socket_ = -1;
   void open_peer_links();
   void service_peer_links();
+  // Steam ways: the member to tell the server, the host member news for the module, the helper's game port (0 none)
+  // and the two ways measured (none without a STEAM_PATH of this connection).
+  std::uint64_t steam_here_ = 0;
+  std::optional<std::uint64_t> steam_host_news_;
+  std::uint16_t steam_way_port_ = 0;
+  std::unique_ptr<PathPair> path_pair_;
+  void on_steam_path(const protocol::SteamPath& path);
+  void service_path_pair(std::uint64_t now);
   std::unique_ptr<LateRound> late_round_;  // service(): a late round reads before ENet judges (enet_late_round.hpp)
   std::uint32_t name_taken_retries_ = 0;
   bool small_datagrams_ = false;
