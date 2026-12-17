@@ -1088,7 +1088,8 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     CHECK(Selected(m) == "You");
     m.Open(Page::kSetHosting);
     CHECK(Names(m) == std::vector<std::string>{"Players when you host", "Port when you host", "Relay", "Room name",
-                                               "List my room", "Password on this network"});
+                                               "List my room", "Password on this network",
+                                               "Ask about new players after a ban"});
     View v = m.view();
     CHECK(v.rows[1].value == "27510");
     CHECK(v.rows[2].value == "Squadala relay");   // (the relay: the built-in one)
@@ -2071,11 +2072,12 @@ TEST_CASE("pause tab: Host: the join password is hidden until A, shown in groups
     Session s = Hosting(1);
     m.SetSession(s);   // (no password: no row)
     m.Open(Page::kWhoCanJoin);   // (design-menu-ux 3.1: Your game > Who can join)
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Ask about new players after a ban"});
     s.password = "abcdefghijklmnopqrst";
     m.SetSession(s);
     // design-menu-ux 3.1: Join password (A shows or hides it; shown: Change join password under it)
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Join password"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Ask about new players after a ban",
+                                               "Join password"});
     SelectRow(m, "Join password");
     CHECK(SelectedValue(m) == "Hidden");
     CHECK(m.view().confirm == "Choose");
@@ -3177,6 +3179,29 @@ TEST_CASE("pause tab: kMenuPages names every page a step can open, PageWord's wo
     CHECK(have == want);
 }
 
+// design-perma-ban-0144 Phase 2: Settings > Hosting's "Ask about new players after a ban", on unless turned off.
+TEST_CASE("pause tab: Settings: Ask about new players after a ban, on unless turned off, kept in coop-options.ini") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    CHECK(m.options().ask_new_players);
+    m.Open(Page::kSetHosting);
+    SelectRow(m, "Ask about new players after a ban");
+    CHECK(RowNamed(m.view(), "Ask about new players after a ban")->on);
+    m.Press(Input::kLeft);
+    CHECK_FALSE(m.options().ask_new_players);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    std::string coop, options;
+    m.options().Write(coop, options);
+    CHECK(options.find("ask_new_players = off") != std::string::npos);
+    CHECK_FALSE(CoopTitleMenu::Options::Read(coop, options).ask_new_players);
+    m.Press(Input::kRight);
+    CHECK(m.options().ask_new_players);
+    coop.clear();
+    options.clear();
+    m.options().Write(coop, options);
+    CHECK(options.find("ask_new_players") == std::string::npos);  // on: no line
+}
+
 TEST_CASE("pause tab: Settings: Shared floor switches, on unless turned off, kept in coop-options.ini") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
@@ -3965,7 +3990,8 @@ TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Sh
     SelectRow(m, "Who can join");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kWhoCanJoin);
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Join password"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Ask about new players after a ban",
+                                               "Join password"});
     m.Press(Input::kBack);
     CHECK(Selected(m) == "Who can join");
     // the game ended under it: the first page

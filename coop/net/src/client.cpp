@@ -187,8 +187,8 @@ std::string_view refuse_reason_text(proto::RefuseReason reason) {
       return "the host banned you from this game: you cannot join it again until the host "
              "stops hosting";
     case proto::RefuseReason::not_let_in:
-      return "the host did not let you in (they said no, did not answer in time, or left): "
-             "ask them, then join again";
+      return "the host did not let you in (they said no, did not answer in time, or left; the official game may let in "
+             "only players who played there before, for a while): ask them, or try again later";
     case proto::RefuseReason::wrong_world:
       return "the host plays another randomizer seed than this game (or none, or this game plays one the host "
              "does not): only games on the host's seed join";

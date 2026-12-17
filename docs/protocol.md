@@ -131,7 +131,7 @@ Issue 261: a room name is easy to guess, so the host can see who asks to join an
 
 | Type | Name | From | Channel | Body |
 |---|---|---|---|---|
-| 525 | `JOIN_KNOCK` | server | session | `u32` knock (not 0), `u16` wait in seconds (0 to 600; 0, to the host only: this knock is over), `u8` flags (bit 0: the host let this player key in before in this session, and no player in has it now; bit 1, protocol 19, to the joiner only: it waits for the host's seed check, not for the host's answer, "Seed gate"; unknown bits kept), nickname (1 to 16, as `HELLO`'s) |
+| 525 | `JOIN_KNOCK` | server | session | `u32` knock (not 0), `u16` wait in seconds (0 to 600; 0, to the host only: this knock is over), `u8` flags (bit 0: the host let this player key in before in this session, and no player in has it now; bit 1, protocol 19, to the joiner only: it waits for the host's seed check, not for the host's answer, "Seed gate"; bit 2, 0.14.4, to both: the host has a ban and does not know this player, "Known players"; unknown bits kept), nickname (1 to 16, as `HELLO`'s) |
 | 526 | `JOIN_ALLOW` | client | session | `u32` knock (not 0), `u8` allow (0 no, 1 yes; others refused), `u8` remember (0 or 1; others refused) |
 
 Types 525 to 529 are kept for it (525 and 526 used; 527 and 528: "Player ids" below).
@@ -172,6 +172,24 @@ nothing changes for them.
   server's own) is never matched or written down; with a list, an empty server window lets only a game on the host's
   PC in first ("the host is not in yet"). `coop-bans.txt` (raw keys) is read once into `k:` lines, then left alone.
 - Logs say "ban N (same PC)", never an id.
+- **Known players (Phase 2)** (`coop-known.txt` beside the list, server/known_players.hpp): one line a player by its
+  `p:` id: first and last day, minutes played with this host (all, and on the last day), the name last seen, and
+  `allowed` after `/allow always`. A minute counts for a joined player with a proven id that was in at both ends of it
+  (never a seat or a game on the host's own PC). Known = 10 minutes played, or allowed; a kick or a ban takes the line
+  out; `/deny always` from the host's game on the server's own PC is a kept ban. **Once the list holds a ban, every
+  player the host does not know is asked about** (`JOIN_KNOCK` flag bit 2, to the host and the joiner;
+  `SessionConfig::ask_new_players`, the host's "Ask about new players after a ban" row, `coop_server
+  --no-ask-new-players`), approval on or off; an older game (no `PLAYER_ID`) is never known (its key can be copied).
+  The host's chat line says why ("new to you ...", or "their game cannot prove who they are (an older version)"); the
+  first 7 days after the file was made (`# since` line) it adds that friends from before are asked once, as no older
+  file tells who a host played with (`coop-bans.txt` holds banned keys only, logs hold names only). At half the wait
+  the host is reminded once; no answer in 600 s: `REFUSED` 9 as any knock. Stats `new_players_asked`,
+  `old_games_asked`, `joins_known`.
+- **A dedicated server** (nobody to ask): with a ban kept, an older game is refused as `REFUSED` 10 (another co-op
+  version: stat `old_games_refused`); and its **newcomers door** (`/newcomers on|off|auto`, default auto): off lets in
+  only players with 60 minutes there on an earlier day; auto closes it for an hour after 2 newcomers were banned from
+  the console within an hour (vote-kicks and the server's own kicks never count), twice as long each time that day, at
+  most 8 hours. A refused newcomer gets `REFUSED` 9. Stats `newcomers_refused`, `newcomers_closed`.
 
 ### Seed gate (protocol 19, no new types)
 

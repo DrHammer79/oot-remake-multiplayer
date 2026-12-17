@@ -540,6 +540,11 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                          : std::string("On: each player who asks to join waits until you let them in or refuse them "
                                        "(Let in on Your game, or /allow and /deny in the chat). Applies at your next "
                                        "Host.")});
+    // design-perma-ban-0144 Phase 2: under Approve joins (coop-options.ini ask_new_players; on unless turned off).
+    out.push_back({Toggle("Ask about new players after a ban", options_.ask_new_players), Act::kAskNewPlayers,
+                   guest ? std::string(kYourNextHost)
+                         : std::string("On: once you have banned someone, a player you have not played with for 10 minutes waits until you let "
+                       "them in (Let in on Your game, or /allow and /deny in the chat). Applies at your next Host.")});
     // Rows race mode overrides (coop/protocol/race.hpp: a race keeps every Gold Skulltula and floor switch in each
     // game whatever those rows say). One rule for both: their help follows the race mode of the next Host (the one
     // chosen here, or the session's while it is a race: a restart there would not share them either, so no "stop
@@ -1468,6 +1473,10 @@ std::vector<Menu::Line> Menu::Lines() const {
                        Act::kSameNetwork,
                        "Not needed: when you host, players from a private address join without the join password. "
                        "Only on a network you trust: a tunnel, a VPN or a port forward can bring others in that way."});
+        // design-perma-ban-0144 Phase 2 (Settings > Hosting; also under Approve joins on Your game > Who can join).
+        out.push_back({Toggle("Ask about new players after a ban", options_.ask_new_players), Act::kAskNewPlayers,
+                       "On: once you have banned someone, a player you have not played with for 10 minutes waits until you let "
+                       "them in (Let in on Your game, or /allow and /deny in the chat). Applies at your next Host."});
         {
             const char* voice_help = "Talk with players near your Link through your microphone; they sound quieter the "
                                      "farther away they are. Off: you neither send nor hear voices.";
@@ -3347,6 +3356,7 @@ void Menu::Decide(Act act) {
     case Act::kOriginal:
     case Act::kGameKind:
     case Act::kApproveJoins:
+    case Act::kAskNewPlayers:
     case Act::kGoldSkulltulas:
     case Act::kRace:
     case Act::kFloorSwitches:
@@ -3632,6 +3642,10 @@ void Menu::Change(Act act, int step) {
         bool& approve = options_.public_game ? options_.public_approve_joins : options_.approve_joins;
         approve = step > 0 ? true : step < 0 ? false : !approve;
     }
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    case Act::kAskNewPlayers:   // (design-perma-ban-0144 Phase 2)
+        options_.ask_new_players = step > 0 ? true : step < 0 ? false : !options_.ask_new_players;
         request_ = Request{Request::Kind::kSave, {}};
         break;
     case Act::kGoldSkulltulas:
@@ -4584,7 +4598,7 @@ void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
     std::vector<Line> rules;
     HostRuleLines(rules, false);
     for (const Line& l : rules) {
-        if (l.act == Act::kApproveJoins) out.push_back(l);
+        if (l.act == Act::kApproveJoins || l.act == Act::kAskNewPlayers) out.push_back(l);
     }
         if (!session_.public_game && session_.state == State::kHosting && !session_.password.empty()) {
             const bool typing_password = typing_ && typing_act_ == Act::kNewPassword;
@@ -4725,6 +4739,7 @@ Page Menu::SettingsGroup(Act act) {
     case Act::kOthersModels:
         return Page::kSetYou;
     case Act::kPlayers: case Act::kRoom: case Act::kListRoom: case Act::kSameNetwork: case Act::kHostPort: case Act::kRelay:
+    case Act::kAskNewPlayers:
         return Page::kSetHosting;
     case Act::kSaveSet: case Act::kNgPlus: case Act::kOriginal: case Act::kAutoRejoin: case Act::kComeBack:
     case Act::kDamageTaken: case Act::kEnemyHearts:

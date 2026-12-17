@@ -128,6 +128,9 @@ struct Options {
     // public_approve_joins = off (the host's, for a public game: Approve joins there; no line: on, as its password is
     // public and the room is on the open list, so a stranger waits for the host's answer: HostServiceConfig)
     bool public_approve_joins = true;
+    // ask_new_players = off (design-perma-ban-0144 Phase 2; the host's: after a ban, players it has not played with
+    // join without asking; no line: on, they wait for the host's answer)
+    bool ask_new_players = true;
     bool gold_own = false;         // gold_skulltulas = own (the host's: Gold Skulltulas not shared; no line: shared)
     bool race = false;             // race = on (the host's race mode, coop_race_mode.h; no line: off)
     bool floor_switches = true;    // floor_switches = off (the host's: coop_switch_stand_mode.h; no line: on)

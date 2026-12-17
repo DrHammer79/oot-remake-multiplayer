@@ -8720,6 +8720,7 @@ TEST_CASE("lobby: a host's kept bans are in force from the start and stay when t
     SessionConfig config;
     config.host_identity = ids;
     config.ban_list = list;
+    config.ask_new_players = false;   // (old games are asked about after a ban: Phase 2's own cases; here the key alone)
     Harness h(config);
     REQUIRE_FALSE(join_keyed(h, 1, "Link", 1, 0x0100007F));   // (the host's own game: 127.0.0.1, no tag; no PC id known)
     REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
@@ -8732,6 +8733,7 @@ TEST_CASE("lobby: a host's kept bans are in force from the start and stay when t
   SessionConfig config;
   config.host_identity = ids;
   config.ban_list = list;
+  config.ask_new_players = false;
   Harness h(config);
   REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
   h.clear();
@@ -8809,7 +8811,9 @@ TEST_CASE("perma ban: a kept ban holds over a new name, key and kit on the same 
   h.clear();
   CHECK(join_id(h, 3, "Sheik", 5, 3) == Refused{RefuseReason::banned});   // a fresh kit, a new name, the same PC
   CHECK(join_id(h, 4, "Impa", 5, 4) == Refused{RefuseReason::banned});    // that kit's id on another PC: still out
-  CHECK_FALSE(join_id(h, 5, "Saria", 6, 7));                               // someone else: in
+  CHECK_FALSE(join_id(h, 5, "Saria", 6, 7));   // someone else: in once the host lets them in (Phase 2: new to the host)
+  REQUIRE(held_for_host(h, 5));
+  h.receive(1, JoinAllow{all_to<JoinKnock>(h, 1).back().knock, true, false}, kChannelSession);
   CHECK(welcomed(h, 5));
   // The host was told once (per ban and day), with names only.
   const auto told = all_to<Chat>(h, 1);
@@ -8984,6 +8988,188 @@ TEST_CASE("perma ban: /bans and /unban N in the console and the host's chat, no 
       CHECK_MESSAGE(line.find(s) == std::string::npos, line);
     }
   }
+}
+
+namespace {
+
+// The player id a game with secret `player` proves to this host (the list's and coop-known.txt's "p:").
+std::string p_of(const IdHost& host, std::uint8_t player) {
+  IdSeed s{};
+  s.fill(player);
+  return id_hex(player_tag(id_public_key(player_seed_for_host(s, host.ids->public_key()))));
+}
+
+// An old game (no PLAYER_ID) with raw key `key`: held, refused or in (the test looks).
+std::optional<Refused> join_old(Harness& h, ConnectionId id, const std::string& name, std::uint8_t key) {
+  h.connect(id);
+  h.player_keys[id] = key_of(key);
+  h.receive(id, hello_from(name), kChannelSession);
+  const auto refused = all_to<Refused>(h, id);
+  if (!refused.empty()) return refused.front();
+  return std::nullopt;
+}
+
+}  // namespace
+
+TEST_CASE("perma ban P2: after a ban a player the host knows joins at once, a stranger waits and the host is told why") {
+  IdHost host;
+  // coop-known.txt kept since 12-01: Friend (player 4) played 10 minutes with this host on 12-10.
+  auto known = std::make_shared<KnownPlayers>(KnownPlayers::fresh(*day_of("2026-12-01")));
+  for (std::uint32_t i = 0; i < kKnownMinutes; ++i) known->add_minute(p_of(host, 4), "Friend", *day_of("2026-12-10"));
+  SessionConfig config = id_config(host);
+  config.known_players = known;
+  config.silence_timeout_us = 60'000'000;
+  Harness h(config);
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3));   // (no ban yet: nobody is asked about)
+  CHECK(welcomed(h, 2));
+  CHECK(h.session.stats().new_players_asked == 0);
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  REQUIRE(host.list->bans() == 1);
+  h.clear();
+  CHECK_FALSE(join_id(h, 3, "Friend", 4, 5));   // known: in at once, on a new PC too
+  CHECK(welcomed(h, 3));
+  CHECK(h.session.stats().joins_known == 1);
+  h.run(5'000'000);   // (past the join's message rate: the host's line is not held back)
+  h.clear();
+  CHECK_FALSE(join_id(h, 4, "Stranger", 6, 7));
+  REQUIRE(held_for_host(h, 4));
+  CHECK(h.session.stats().new_players_asked == 1);
+  CHECK((all_to<JoinKnock>(h, 4).back().flags & join_knock::new_player) != 0);   // (its line says why it waits)
+  const auto knocks = all_to<JoinKnock>(h, 1);
+  REQUIRE_FALSE(knocks.empty());
+  CHECK((knocks.back().flags & join_knock::new_player) != 0);
+  const auto chats = all_to<Chat>(h, 1);
+  REQUIRE_FALSE(chats.empty());
+  CHECK(chats.back().text.rfind("Stranger asks to join: new to you (you have banned a player", 0) == 0);
+  CHECK(chats.back().text.find("since") == std::string::npos);   // (the list is older than a week)
+  // Let in always: known from now on (kept in coop-known.txt), past this hosting.
+  h.receive(1, JoinAllow{knocks.back().knock, true, true}, kChannelSession);
+  CHECK(welcomed(h, 4));
+  CHECK(known->known(p_of(host, 6)));
+  // Turned away always: a kept ban, as /ban.
+  h.run(5'000'000);
+  h.clear();
+  CHECK_FALSE(join_id(h, 5, "Pest", 7, 8));
+  REQUIRE(held_for_host(h, 5));
+  h.receive(1, JoinAllow{all_to<JoinKnock>(h, 1).back().knock, false, true}, kChannelSession);
+  CHECK(host.list->bans() == 2);
+  h.clear();
+  CHECK(join_id(h, 6, "Pest2", 9, 8) == Refused{RefuseReason::banned});   // (its PC)
+}
+
+TEST_CASE("perma ban P2: the first days after the update the question says why friends are asked, an old game is held") {
+  IdHost host;
+  SessionConfig config = id_config(host);   // (no coop-known.txt yet: a fresh one, since today)
+  Harness h(config);
+  REQUIRE(h.session.known_players().since() == *day_of("2026-12-17"));
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3));
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  h.clear();
+  CHECK_FALSE(join_id(h, 3, "OldFriend", 4, 5));
+  REQUIRE(held_for_host(h, 3));
+  CHECK(all_to<Chat>(h, 1).back().text.find("the game keeps who you play with since 12-17, so friends from before "
+                                             "are asked once") != std::string::npos);
+  h.run(5'000'000);   // (past the join's message rate)
+  h.clear();
+  CHECK_FALSE(join_old(h, 4, "Old", 8));   // an older game: never known (its key can be copied)
+  REQUIRE(held_for_host(h, 4));
+  CHECK(h.session.stats().old_games_asked == 1);
+  CHECK(all_to<Chat>(h, 1).back().text.find("their game cannot prove who they are (an older version)") !=
+        std::string::npos);
+  CHECK((all_to<JoinKnock>(h, 4).back().flags & join_knock::new_player) != 0);
+  // A second game on the host's own PC is never asked about.
+  h.clear();
+  CHECK_FALSE(join_id(h, 5, "Navi", 5, 9, kOwnLoop));
+  CHECK(welcomed(h, 5));
+}
+
+TEST_CASE("perma ban P2: minutes played make a player known, a kick ends it, the row off asks nobody") {
+  IdHost host;
+  SessionConfig config = id_config(host);
+  config.known_minute_us = 500'000;   // (a "minute" of half a second)
+  Harness h(config);
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3));
+  REQUIRE_FALSE(join_id(h, 3, "Navi", 5, 9, kOwnLoop));   // (the host's own PC: never counted)
+  h.run(7'000'000);
+  CHECK(h.session.known_players().known(p_of(host, 2)));
+  CHECK_FALSE(h.session.known_players().known(p_of(host, 1)));
+  CHECK_FALSE(h.session.known_players().known(p_of(host, 5)));
+  CHECK(h.session.known_players().text().find("| Zelda | p:" + p_of(host, 2)) != std::string::npos);
+  h.receive(1, LobbyAction{LobbyActionKind::kick, all_to<Welcome>(h, 2).front().player_number}, kChannelSession);
+  CHECK_FALSE(h.session.known_players().known(p_of(host, 2)));
+  // The host's "Ask about new players after a ban" off: a stranger joins at once after a ban.
+  IdHost other;
+  SessionConfig off = id_config(other);
+  off.ask_new_players = false;
+  Harness h2(off);
+  REQUIRE_FALSE(join_id(h2, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_id(h2, 2, "Zelda", 2, 3));
+  h2.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  h2.clear();
+  CHECK_FALSE(join_id(h2, 3, "Stranger", 6, 7));
+  CHECK(welcomed(h2, 3));
+}
+
+TEST_CASE("perma ban P2: a busy host is reminded once, no answer turns the player away with a clear reason") {
+  IdHost host;
+  SessionConfig config = id_config(host);
+  config.approve_wait_us = 20'000'000;
+  config.silence_timeout_us = 60'000'000;
+  Harness h(config);
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3));
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  h.clear();
+  CHECK_FALSE(join_id(h, 3, "Stranger", 6, 7));
+  REQUIRE(held_for_host(h, 3));
+  h.clear();
+  h.run(11'000'000);
+  const auto chats = all_to<Chat>(h, 1);
+  CHECK(std::count_if(chats.begin(), chats.end(), [](const Chat& c) {
+          return c.text.rfind("Stranger still waits to join (", 0) == 0;
+        }) == 1);
+  h.run(10'000'000);
+  CHECK(all_to<Refused>(h, 3) == std::vector<Refused>{Refused{RefuseReason::not_let_in}});
+  CHECK(h.session.stats().joins_unanswered == 1);
+}
+
+TEST_CASE("perma ban P2: the official game's newcomers door: off lets in regulars only, auto closes after 2 bans") {
+  IdHost host;
+  auto known = std::make_shared<KnownPlayers>(KnownPlayers::fresh(*day_of("2026-12-01")));
+  for (std::uint32_t i = 0; i < kRegularMinutes; ++i) known->add_minute(p_of(host, 1), "Regular", *day_of("2026-12-16"));
+  for (std::uint32_t i = 0; i < kRegularMinutes; ++i) known->add_minute(p_of(host, 2), "Today", *day_of("2026-12-17"));
+  SessionConfig config = id_config(host, 0);
+  config.dedicated = true;
+  config.known_players = known;
+  Harness h(config);
+  CHECK(h.session.admin("/newcomers", h.now).rfind("newcomers: auto (open;", 0) == 0);
+  CHECK(h.session.admin("/newcomers off", h.now).rfind("newcomers: off (only players with 60 minutes", 0) == 0);
+  CHECK(join_id(h, 1, "Today", 2, 2) == Refused{RefuseReason::not_let_in});   // (60 minutes, but all of them today)
+  h.clear();
+  CHECK_FALSE(join_id(h, 2, "Regular", 1, 1));
+  CHECK(welcomed(h, 2));
+  CHECK(h.session.stats().newcomers_refused == 1);
+  CHECK(h.session.admin("/newcomers auto", h.now).rfind("newcomers: auto (open;", 0) == 0);
+  h.clear();
+  CHECK_FALSE(join_id(h, 3, "Pest1", 3, 3));
+  CHECK_FALSE(join_id(h, 4, "Pest2", 4, 4));
+  REQUIRE(welcomed(h, 3));
+  REQUIRE(welcomed(h, 4));
+  const auto number = [&](ConnectionId id) { return std::to_string(all_to<Welcome>(h, id).front().player_number); };
+  h.session.admin("/ban " + number(3), h.now);
+  CHECK(h.session.stats().newcomers_closed == 0);
+  h.session.admin("/ban " + number(4), h.now);
+  CHECK(h.session.stats().newcomers_closed == 1);
+  CHECK(h.session.admin("/newcomers", h.now).rfind("newcomers: auto, closed for 60 more minutes", 0) == 0);
+  h.clear();
+  CHECK(join_id(h, 5, "Newbie", 5, 5) == Refused{RefuseReason::not_let_in});
+  h.clear();
+  // With a ban kept, an older game cannot join the official game (it cannot prove who it is).
+  CHECK(join_old(h, 6, "Old", 8) == Refused{RefuseReason::wrong_coop_version});
+  CHECK(h.session.stats().old_games_refused == 1);
 }
 
 TEST_CASE("lobby: over the relay (this PC's address) a ban follows the key too") {

@@ -107,6 +107,9 @@ struct CommandLine {
   // --open-joins: with --public (not --dedicated, which has no host to answer), new players join at once. Without it a
   // public game holds each new player for the host's answer (HostServiceConfig::public_open_joins).
   bool open_joins = false;
+  // --no-ask-new-players (design-perma-ban-0144 Phase 2): after a ban, players the host does not know join without
+  // asking (SessionConfig::ask_new_players off).
+  bool no_ask_new_players = false;
   // --same-network-open: players from a private address join without the
   // join password (docs/protocol.md "Same network").
   bool same_network_open = false;

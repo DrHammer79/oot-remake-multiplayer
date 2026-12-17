@@ -89,6 +89,10 @@ the log:
 | `/bans` | The kept bans: number, date and name (never an id). |
 | `/unban N` | Lifts ban N (a number `/bans` shows). A ban made only for this session still goes by `/unban KEYID`. |
 | `/mute N voice` / `/mute N chat` | Mutes player N's voice or chat for everyone; `/unmute` undoes it. |
+| `/newcomers on\|off\|auto` | The newcomers door (design-perma-ban-0144 Phase 2; no word: how it stands). **auto** (the default) closes it for an hour after 2 players new to the server were banned from this console within an hour (vote-kicks and the server's own kicks never count), twice as long each time that day, at most 8 hours; `/newcomers auto` opens it again at once. **off**: only players with 60 minutes here on an earlier day (`coop-known.txt` beside the list) get in. **on**: everyone. A restart starts at auto. |
+
+With a ban kept, a game older than 0.14.4 is refused here as another co-op version: it cannot prove who it is, so a
+banned player could come back on an old kit.
 
 The relay keeps the guests' source tags over its restarts with `--relay --source-key-file /var/lib/squadala-relay/source.key`
 (design-perma-ban-0144): without it a restarted relay gives every guest a new tag, and the 30-day network part of a ban

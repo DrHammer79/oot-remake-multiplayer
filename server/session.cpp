@@ -125,6 +125,8 @@ Session::Session(SessionConfig config)
   bans_ = config_.ban_list ? config_.ban_list : std::make_shared<BanList>();
   ids_ = config_.host_identity ? config_.host_identity : HostIdentity::fresh();
   bans_->expire(today());
+  known_ = config_.known_players ? config_.known_players : std::make_shared<KnownPlayers>(KnownPlayers::fresh(today()));
+  newcomers_ = config_.newcomers;
 }
 
 bool Session::connected(ConnectionId id, std::uint64_t now_us,
@@ -622,17 +624,35 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   // in already), or a player key the host let in before in this hosting
   // (allowed_ids_; remembered_ids_ is the same that also survives a kick)
   // while no player in has that key too (a copied kit).
-  if (config_.approve_joins && !approved && preferred == 0 && host_) {
+  // design-perma-ban-0144 Phase 2 (4.3 step 5): once the host has a ban, a player the host does not know (played
+  // kKnownMinutes with it, or let in always: coop-known.txt) is asked about too, approval on or off; an old game (no
+  // PLAYER_ID) is never known (its key can be copied). A player the host knows joins without asking either way.
+  if (!approved && preferred == 0 && host_) {
     const std::string who = player_key ? lobby_id(hello.nickname, player_key, std::nullopt, 0) : std::string();
     const bool remembered = player_key && remembered_ids_.contains(who);
-    if (!player_key || key_in_use(player_key) || (!remembered && !allowed_ids_.contains(who))) {
+    const bool let_in_before =
+        player_key && !key_in_use(player_key) && (remembered || allowed_ids_.contains(who));
+    const bool known = !c.id_p.empty() && known_->known(c.id_p) && !key_in_use(player_key);
+    const bool stranger = asks_new_players() && !c.own_pc && !known && !let_in_before;
+    if (stranger || (config_.approve_joins && !known && !let_in_before)) {
+      if (stranger) {
+        c.asked_as_new = true;
+        ++stats_.new_players_asked;
+        if (c.id_p.empty()) ++stats_.old_games_asked;
+        const std::string reason = new_player_reason(c);
+        log(hello.nickname + " is held for the host: " + reason);
+        say_to(*host_, hello.nickname + " asks to join: " + reason + ". Let them in on Your game (or /allow); /deny keeps them out.");
+      }
       hold(id, c, hello, player_key, now_us);
       return;
     }
-    if (remembered) {
+    if (known && !let_in_before) {
+      ++stats_.joins_known;
+      log(hello.nickname + " joins without asking the host: a player the host knows");
+    } else if (config_.approve_joins && remembered) {
       ++stats_.joins_remembered;
       log(hello.nickname + " joins without asking the host: the host said to remember this player");
-    } else {
+    } else if (config_.approve_joins) {
       ++stats_.joins_let_in_before;
       log(hello.nickname + " joins without asking the host: the host let this player in before");
     }
@@ -835,10 +855,13 @@ void Session::hold(ConnectionId id, Connection& c, const Hello& hello,
   c.held_at = now_us;
   const bool known = player_key && !key_in_use(player_key) &&
                      allowed_ids_.contains(lobby_id(hello.nickname, player_key, std::nullopt, 0));
+  // (Phase 2: a player the host does not know, asked about after a ban: both knocks say so, the joiner's line says why)
+  const std::uint8_t new_player = c.asked_as_new ? join_knock::new_player : std::uint8_t{0};
   send(*host_, kChannelSession,
-       JoinKnock{c.knock, knock_wait_s(), known ? join_knock::known : std::uint8_t{0}, hello.nickname});
+       JoinKnock{c.knock, knock_wait_s(), static_cast<std::uint8_t>((known ? join_knock::known : 0) | new_player),
+                 hello.nickname});
   // The joiner learns it waits, and for how long (its game waits that long for WELCOME).
-  send(id, kChannelSession, JoinKnock{c.knock, knock_wait_s(), 0, hello.nickname});
+  send(id, kChannelSession, JoinKnock{c.knock, knock_wait_s(), new_player, hello.nickname});
   ++stats_.joins_held;
   log(hello.nickname + " asks to join: waiting for the host's answer (knock " + std::to_string(c.knock) +
       (known ? ", let in before" : "") + ")");
@@ -865,8 +888,17 @@ void Session::on_join_allow(ConnectionId id, const JoinAllow& a, std::uint64_t n
   const std::string who = lobby_id(hello.nickname, key, std::nullopt, 0);
   if (!a.allow) {
     ++stats_.joins_denied;
-    // Turned away without asking until the session ends, as a ban (by name without a key).
-    if (a.remember) banned_ids_.insert(who);
+    // Turned away without asking until the session ends, as a ban (by name without a key). design-perma-ban-0144
+    // 4.2: "/deny always" by the host's game on the server's own PC is a kept ban, as /ban (and it is not known now).
+    if (a.remember) {
+      banned_ids_.insert(who);
+      if (!c.parent && ban_kept_by(id)) {
+        if (const std::size_t kept = bans_->add_ban(ban_candidate(c, key), hello.nickname, today()); kept != 0) {
+          log("ban " + std::to_string(kept) + " kept: " + hello.nickname + " (denied always)");
+        }
+      }
+      known_->forget(c.id_p);
+    }
     refuse(joiner, c, RefuseReason::not_let_in, now_us,
            "the host did not let " + hello.nickname + " in" + (a.remember ? " (and keeps them out)" : ""));
     return;
@@ -876,6 +908,8 @@ void Session::on_join_allow(ConnectionId id, const JoinAllow& a, std::uint64_t n
     allowed_ids_.insert(who);
     if (a.remember) remembered_ids_.insert(who);
   }
+  // design-perma-ban-0144 4.2: "/allow always" = known from now on (coop-known.txt), past this hosting too.
+  if (a.remember && !c.id_p.empty() && !c.parent) known_->allow(c.id_p, hello.nickname, today());
   log("the host lets " + hello.nickname + " in" +
       (a.remember && key ? " (and they join without asking from now on)" : ""));
   // Its wait was not silence: a held joiner is told to wait, nobody pings it, and it says nothing until WELCOME. Heard
@@ -5370,6 +5404,12 @@ std::optional<LobbyResultCode> Session::apply_lobby(const LobbyAction& a, std::o
     const bool ban = a.action == LobbyActionKind::ban;
     // A kicked player is asked about again (a let-in holds for the hosting, not past a kick); "always" stays.
     allowed_ids_.erase(key);
+    // design-perma-ban-0144 Phase 2: a kick or a ban ends "known" (asked about again after a ban); a newcomer banned
+    // from a dedicated server's console counts toward closing its newcomers door (before it is forgotten).
+    if (!t.parent) {
+      if (ban && !actor) note_newcomer_ban(t, now_us);
+      known_->forget(t.id_p);
+    }
     // fix-public-kick-ban-0144: what the player cannot change goes with its key: a relayed guest's source tag, and
     // a direct guest's address (never this PC's own, 127.x: an old relay's guests or the host's own game). In a
     // private game a keyed player's address is not kept (a housemate with their own key still gets in, as before);
@@ -5645,7 +5685,8 @@ std::string Session::admin(std::string_view line, std::uint64_t now_us) {
     i = j;
   }
   const std::string help =
-      "commands: /players, /kick N, /ban N, /bans, /unban N, /mute N voice|chat, /unmute N voice|chat";
+      "commands: /players, /kick N, /ban N, /bans, /unban N, /mute N voice|chat, /unmute N voice|chat, "
+      "/newcomers on|off|auto";
   if (w.empty()) return help;
   const auto number = [&](std::size_t at) -> std::optional<std::uint8_t> {
     if (w.size() <= at || w[at].empty() || w[at].size() > 3 ||
@@ -5688,6 +5729,7 @@ std::string Session::admin(std::string_view line, std::uint64_t now_us) {
     return w[0].substr(1) + " " + w[1] + " " + w[2] + ": " +
            said(apply_lobby(LobbyAction{kind, *number(1)}, std::nullopt, now_us, "the server"));
   }
+  if (w[0] == "/newcomers" && w.size() <= 2) return newcomers_admin(w, now_us);
   if (w[0] == "/bans" || (w[0] == "/unban" && w.size() == 2 && !w[1].empty() && w[1].size() <= 4 &&
                           w[1].find_first_not_of("0123456789") == std::string::npos)) {
     return ban_admin(w);
@@ -5790,6 +5832,20 @@ BanCandidate Session::ban_candidate(const Connection& c, const std::optional<Pla
 bool Session::ban_gate(ConnectionId id, Connection& c, const Hello& hello, const std::optional<PlayerKey>& key,
                        bool approved, std::uint64_t now_us) {
   if (c.parent) return true;   // (a seat: its game passed)
+  // design-perma-ban-0144 Phase 2, a dedicated server (nobody to ask): with a ban kept, an old game (it cannot prove
+  // who it is) is refused as another version (4.5); and while the newcomers door is closed, only regulars come in.
+  if (config_.dedicated) {
+    if (config_.host_identity && c.id_p.empty() && bans_->bans() != 0) {
+      ++stats_.old_games_refused;
+      refuse(id, c, RefuseReason::wrong_coop_version, now_us, "an older game cannot prove who it is (this server keeps bans)");
+      return false;
+    }
+    if (!newcomers_open(now_us) && !known_->regular(c.id_p, today())) {
+      ++stats_.newcomers_refused;
+      refuse(id, c, RefuseReason::not_let_in, now_us, "newcomers wait: the door is closed for now");
+      return false;
+    }
+  }
   if (bans_->entries() == 0) return true;
   // 1. The host's own PC is never matched or written down (its parts never reach the candidate); a game on it is
   // known by its player id alone. An empty server window with a kept list: only a game on the host's PC comes first.
@@ -5853,6 +5909,116 @@ std::string Session::ban_admin(const std::vector<std::string>& w) {
   if (!bans_->remove(n)) return "unban: no ban with that number (/bans shows them)";
   log("ban " + w[1] + " was lifted");
   return "unban: done";
+}
+
+// ------------------------------------------------------------------ design-perma-ban-0144 Phase 2: known players
+
+bool Session::asks_new_players() const {
+  return config_.ask_new_players && config_.host_identity && !config_.dedicated && bans_->bans() != 0;
+}
+
+std::string Session::new_player_reason(const Connection& c) const {
+  if (c.id_p.empty()) return "their game cannot prove who they are (an older version), and you have banned a player";
+  std::string out = "new to you (you have banned a player, so the game asks you about anyone you have not played with for " +
+                    std::to_string(kKnownMinutes) + " minutes)";
+  // The first days: no older file tells who the host played with, so friends from before are asked once (4.5).
+  if (const auto since = known_->since(); since && today() - *since < kKnownSinceNoteDays) {
+    const std::string day = day_text(*since);
+    out += "; the game keeps who you play with since " + day.substr(5) + ", so friends from before are asked once";
+  }
+  return out;
+}
+
+void Session::count_known_minutes(std::uint64_t now_us) {
+  if (known_minute_at_ == 0 || now_us < known_minute_at_) {
+    known_minute_at_ = now_us;
+    return;
+  }
+  if (now_us - known_minute_at_ < config_.known_minute_us) return;
+  known_minute_at_ = now_us;
+  // A minute counts for a player in at both ends of it (a proven id; never a seat or a game on the host's own PC).
+  std::set<ConnectionId> seen;
+  for (const auto& [id, c] : connections_) {
+    if (c.state != State::joined || c.parent || c.id_p.empty() || c.own_pc) continue;
+    seen.insert(id);
+    if (minute_seen_.contains(id)) known_->add_minute(c.id_p, c.nickname, today());
+  }
+  minute_seen_ = std::move(seen);
+}
+
+void Session::remind_held_new_players(std::uint64_t now_us) {
+  // A host busy in a fight may miss the banner: once, at half the wait, the host's chat says it again with the time
+  // left; the player waits on (its game shows how long), and is told plainly when no answer came (not_let_in).
+  if (!host_) return;
+  for (auto& [id, c] : connections_) {
+    if (c.state != State::held || !c.asked_as_new || c.reminded || !c.pending_hello ||
+        now_us - c.held_at < config_.approve_wait_us / 2) {
+      continue;
+    }
+    c.reminded = true;
+    const std::uint64_t left_s = (config_.approve_wait_us - (now_us - c.held_at)) / 1'000'000;
+    say_to(*host_, c.pending_hello->nickname + " still waits to join (" +
+                       (left_s >= 120 ? std::to_string(left_s / 60) + " minutes" : std::to_string(left_s) + " s") +
+                       " left): Let in on Your game, /allow or /deny");
+  }
+}
+
+bool Session::newcomers_open(std::uint64_t now_us) const {
+  switch (newcomers_) {
+    case NewcomersDoor::open: return true;
+    case NewcomersDoor::closed: return false;
+    case NewcomersDoor::auto_close: return now_us >= newcomers_closed_until_;
+  }
+  return true;
+}
+
+void Session::note_newcomer_ban(const Connection& t, std::uint64_t now_us) {
+  if (!config_.dedicated || known_->regular(t.id_p, today())) return;
+  std::erase_if(newcomer_bans_, [&](std::uint64_t at) { return now_us - at >= config_.newcomers_window_us; });
+  newcomer_bans_.push_back(now_us);
+  if (newcomer_bans_.size() < config_.newcomers_bans || newcomers_ != NewcomersDoor::auto_close) return;
+  newcomer_bans_.clear();
+  if (newcomers_closings_day_ != today()) {
+    newcomers_closings_day_ = today();
+    newcomers_closings_ = 0;
+  }
+  std::uint64_t close = config_.newcomers_close_us;
+  for (std::uint32_t i = 0; i < newcomers_closings_ && close < config_.newcomers_close_max_us; ++i) close *= 2;
+  close = std::min(close, config_.newcomers_close_max_us);
+  ++newcomers_closings_;
+  ++stats_.newcomers_closed;
+  newcomers_closed_until_ = std::max(newcomers_closed_until_, now_us + close);
+  log("newcomers door closed for " + std::to_string(close / 60'000'000) + " minutes: " +
+      std::to_string(config_.newcomers_bans) + " new players banned within " +
+      std::to_string(config_.newcomers_window_us / 60'000'000) + " minutes (/newcomers on opens it)");
+}
+
+std::string Session::newcomers_admin(const std::vector<std::string>& w, std::uint64_t now_us) {
+  if (w.size() == 2) {
+    if (w[1] == "on") {
+      newcomers_ = NewcomersDoor::open;
+    } else if (w[1] == "off") {
+      newcomers_ = NewcomersDoor::closed;
+    } else if (w[1] == "auto") {
+      newcomers_ = NewcomersDoor::auto_close;
+      newcomers_closed_until_ = 0;   // (open now; it closes again after the next newcomer bans)
+      newcomer_bans_.clear();
+    } else {
+      return "newcomers: on, off or auto";
+    }
+  }
+  const std::string regulars = "only players with " + std::to_string(kRegularMinutes) + " minutes here on an earlier day";
+  switch (newcomers_) {
+    case NewcomersDoor::open: return "newcomers: on (everyone may join)";
+    case NewcomersDoor::closed: return "newcomers: off (" + regulars + ")";
+    case NewcomersDoor::auto_close: break;
+  }
+  if (now_us < newcomers_closed_until_) {
+    return "newcomers: auto, closed for " + std::to_string((newcomers_closed_until_ - now_us + 59'999'999) / 60'000'000) +
+           " more minutes (" + regulars + "; /newcomers auto opens it)";
+  }
+  return "newcomers: auto (open; closes for an hour after " + std::to_string(config_.newcomers_bans) +
+         " new players are banned from the console within an hour)";
 }
 
 bool Session::lobby_banned(const std::string& id, const std::string& nickname,
@@ -6091,6 +6257,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     lobby_mutes_.clear();
     banned_ids_.clear();   // (the host's kept list stays: bans_)
     told_turned_away_.clear();
+    minute_seen_.clear();
     banned_addresses_.clear();
     banned_sources_.clear();
     votes_.clear();
@@ -6203,6 +6370,8 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
   }
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
+  count_known_minutes(now_us);     // design-perma-ban-0144 Phase 2: minutes played with this host
+  remind_held_new_players(now_us);
   hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
   mods_gate_check(now_us);     // public games: a player whose mods still differ after its grace (cheap: no list, no work)
   if (hv_pending_ && now_us - hv_told_us_ >= kHvPreflightGapUs) hv_recheck(now_us);   // a held preflight (<= 1/s)

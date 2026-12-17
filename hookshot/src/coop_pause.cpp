@@ -1033,7 +1033,8 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     // (a public game: its own Approve joins, on unless turned off, as its password is public; open_joins says off)
     h.approve_joins = (o.public_game ? o.public_approve_joins : o.approve_joins) ? 1 : 0;
     h.open_joins = o.public_game && !o.public_approve_joins ? 1 : 0;
-    h.same_network_open = o.same_network_open ? 1 : 0;   // (on, the default: this network's players need no password)
+    h.same_network_open = o.same_network_open ? 1 : 0;
+    h.new_players_open = o.ask_new_players ? 0 : 1;   // (design-perma-ban-0144 Phase 2: on unless turned off)   // (on, the default: this network's players need no password)
     h.max_players = static_cast<std::uint8_t>(o.max_players);
     // coop-options.ini's relay lines, as Host.bat uses them (issue 261: a room name friends type in Join a game).
     h.relay_via = o.relay.empty() ? nullptr : o.relay.c_str();

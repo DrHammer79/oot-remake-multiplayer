@@ -457,6 +457,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     o.party_wait = !Off(IniGet(options_ini, "party_wait"));   // (on unless turned off: owner 2026-11-29)
     o.approve_joins = On(IniGet(options_ini, "approve_joins"));
     o.public_approve_joins = !Off(IniGet(options_ini, "public_approve_joins"));
+    o.ask_new_players = !Off(IniGet(options_ini, "ask_new_players"));
     o.local_layout = LocalLayoutWord(IniGet(options_ini, "local_layout"));
     o.local_fit = LocalFitWord(IniGet(options_ini, "local_fit"));
     o.local_split = !longshot4 && LowerWord(IniGet(options_ini, "local_split").value_or(std::string())) == "on";
@@ -628,6 +629,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
         o = approve_joins ? IniSet(o, "approve_joins", "on", true) : IniUnset(o, "approve_joins");
     }
     o = public_approve_joins ? IniUnset(o, "public_approve_joins") : IniSet(o, "public_approve_joins", "off", true);
+    o = ask_new_players ? IniUnset(o, "ask_new_players") : IniSet(o, "ask_new_players", "off", true);
     o = gold_own ? IniSet(o, "gold_skulltulas", "own", true) : IniUnset(o, "gold_skulltulas");
     o = race ? IniSet(o, "race", "on", true) : IniUnset(o, "race");
     // (design-rogue-field-arena F1: the menu's Arena row; the first arena, BarinadeStage: no line)
