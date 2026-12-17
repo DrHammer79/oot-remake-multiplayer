@@ -31,12 +31,14 @@ bool ParseOpenLine(const std::string& line, std::uint16_t& game_port, std::uint1
 // (coop-options.ini steam = off, as the kit's launcher sets the switches).
 std::string HelperFile();
 
-// The helper's "FRIEND <steam code> <protocol> <Steam name>" (design-steam-relay-0144 phase 2): a Steam friend hosting
-// a co-op game. False for any other line or a code that is not a Steam code.
+// The helper's "FRIEND <steam code> <protocol> <kind> <room or -> <Steam name>" (design-lobby-sections-0144 phase 1):
+// a co-op game a Steam friend hosts. False for any other line or a code that is not a Steam code.
 struct FriendGame {
     std::string code;
     int protocol = 0;
-    std::string name;   // the friend's Steam name
+    std::string name;   // the host's Steam name (the friend's)
+    char kind = 'f';    // f a friends' game, p a public one (joined with its room's public password), o Friends only
+    std::string room;   // a public game's room ("" none)
     bool operator==(const FriendGame&) const = default;
 };
 bool ParseFriendLine(const std::string& line, FriendGame& out);
@@ -84,6 +86,7 @@ private:
 class FriendsList {
 public:
     static constexpr std::uint64_t kAskEveryMs = 10000;
+    static constexpr std::uint64_t kRetryEmptyMs = 2000;
     struct Snapshot {
         std::vector<FriendGame> games;
         std::string state;   // "" a list was heard; else what it is doing or why there is none

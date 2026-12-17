@@ -21,22 +21,7 @@ Co-op now also runs on [Hookshot](https://git.notrexed.dev/Hookshot/Hookshot) (N
 
 ### Hookshot step by step
 
-1. **Download and unzip.** Download `oot-coop-<version>.zip` from the newest release on the [releases page](https://github.com/daurosk/oot-remake-multiplayer/releases) (the same zip as for the emulator) and unzip it to a short folder you can write to, for example `C:\oot-coop`.
-2. **Optional: check your game files first.** Open a command prompt in the kit folder and run `Build-Hookshot-Coop.bat -CheckOnly -Game <your .nup>`. It downloads the build tools, checks them and your game, and builds nothing. It ends with "Your game files are right for Hookshot" when all is well.
-3. **Build the game.** Double-click `Build-Hookshot-Coop.bat`. It finds your `.nup` in the emulator's game list folders if you set the emulator up before; otherwise it asks you to drag the `.nup` (or its `romfs` folder, then its `exefs` folder) into the window and press Enter. Then it:
-   - downloads Hookshot's build tools and its source for the version this kit was made for, each checked against the SHA-256 this kit expects (a file that does not match stops it);
-   - adds co-op's patch and builds the game from your files: **10 to 45 minutes the first time**, with the window showing each stage;
-   - puts co-op in it: `hookshot_coop.dll`, the co-op settings (`coop.ini` beside `hookshot.exe`) and the puppet pack (the other players' Link and the tunic colours), made from your own game files as `make-puppet-pack.cmd` makes them for the emulator.
-   It ends with "Done." and the game's path, in the kit's `hookshot\game` folder (`-Out <folder>` puts it elsewhere).
-**The easy way:** double-click `Play-OoT-Coop.bat` (after the first build, also the **Play OoT Co-op** shortcut on your desktop). It starts the game with no session: **Host** and **Join** are on the game's title screen (under the game's own rows; **Minus** opens them if they are not there), and for friends in the same house or on a VPN the Host screen has **Same network or VPN**. (`Host-Hookshot.bat` and `Join-Hookshot.bat` host or join from their window instead; a game started by them is in that session already, so its title screen's Host and Join say co-op is on.) On its first run it offers to build the Hookshot game itself ("Hookshot isn't set up yet. Set it up now?"; **Y**, or no answer for a minute, builds it): it asks for your game's `.nup` once and remembers it. After that it keeps itself up to date: when a new co-op version is out it asks once (or updates by itself with `auto_update = yes` in `coop-options.ini`). Then it puts the new co-op into the game, in seconds. It builds the game again only when the update moves to a new Hookshot (it says so, about 15 minutes). `Host-Hookshot.bat` and `Join-Hookshot.bat` do the same, without the update question (they do ask before a first build).
-
-4. **First start, as the host.** Double-click `Host-Hookshot.bat`. It works like `Host.bat`: it asks for your player name, starts the co-op server, makes a new random join password, asks your router to open the port and copies an **invite code** for your friends (see [Playing over the internet](play-online.md#on-an-emulator-kit-hostbat-and-an-invite-code)). Then it starts the Hookshot game instead of the emulator.
-5. **Joining.** Each friend picks the file for the game **they** play on, whatever the host plays on: `Join-Hookshot.bat` if they built Hookshot, `Join.bat` if they play on the emulator. Then they paste the invite code. Invite codes have not been tested on Hookshot yet; joining by address on the same network or a VPN works the same as on the emulator ([play-lan.md](play-lan.md)).
-6. **Check it works.** `Join-Hookshot.bat` does not watch for the connection the way `Join.bat` does. Open `hookshot_log.txt` beside `hookshot.exe`: it says `coop: module loaded`, then `coop: connected`. In the game the other players show as Link with their name tags, and **T** opens the chat box (see [Co-op on Hookshot](#co-op-on-hookshot)).
-
-**After `Update.bat`:** run `Build-Hookshot-Coop.bat` again. It copies the new co-op files and puppet pack into the game in a few minutes, and builds the whole game again only when the update moved to a newer Hookshot.
-
-**Where it keeps things:** the kit's `hookshot\` folder holds `tools\` (Hookshot's build tools and source with our patch), `downloads\`, `work\` (the unpacked game, kept so the next build is quick; delete it to get the space back, and the next build takes the full time again) and `game\`. None of these are part of the kit, so `Update.bat` keeps them. Like the puppet pack, the built game is made from your game files: never share it or upload it.
+The kit no longer builds Hookshot itself: `Build-Hookshot-Coop.bat`, `Host-Hookshot.bat`, `Join-Hookshot.bat` and their build (`scripts/hookshot-build.ps1`) are gone from the kit since 0.14.4. Today's kit plays on your own Longshot 4 and has one entry point, `Start Squadala.bat`, with **Host** and **Join** in the game's menu: follow [setup.md](setup.md#step-by-step). An emulator kit gets there with `Update.bat` ([setup.md](setup.md#updating)). Like the puppet pack, the built game is made from your game files: never share it or upload it.
 
 ### Co-op on Hookshot
 
@@ -52,22 +37,15 @@ The same co-op code runs on Hookshot as in the emulator, drawn over the game's p
 | Item cheats | **F8** (with `LICHII_COOP_CHEATS=1`): type to find an item, Up/Down or the mouse to choose, Enter or a click to give it |
 | Your tunic colour | Your own Link in your colour too, as on the emulator; `LICHII_COOP_TUNICS=0` works |
 | Your ocarina | Your notes are sent, so the others hear your songs |
-| Puppet pack hints | `Host-Hookshot.bat` and `Join-Hookshot.bat` say when the pack is missing or old: then run `Build-Hookshot-Coop.bat` again |
+| Puppet pack hints | `Start Squadala.bat` says when the pack is missing or old, and makes it again |
 
 While the chat box or the cheats panel is open, the game reads no keys. Hookshot on Linux takes the same keys, but that is not tested yet.
 
-**Not on Hookshot yet:** `collect-logs.cmd` does not pick up `hookshot_log.txt` (send it by hand); `Join-Hookshot.bat` does not watch for the connection.
+**Problem reports:** [setup.md](setup.md#reporting-a-problem) says what to send.
 
 ### Hookshot troubleshooting
 
-- **"Hookshot isn't set up yet"** from `Host-Hookshot.bat`, `Join-Hookshot.bat` or `Play-OoT-Coop.bat` (older kits said "No co-op Hookshot game in ..."): nothing is broken, the co-op Hookshot game is not built on this PC yet. **Playing on the emulator?** Close the window and use `Join.bat` (or `Host.bat`): it joins a Hookshot host too. Answer **Y** (or wait a minute) and the window builds it, once, about 20 to 40 minutes, then hosts or joins; or answer **n** and run `Build-Hookshot-Coop.bat` later. The same question comes when the game was built for another Hookshot version than the kit's ("built for another Hookshot version", about 15 minutes).
-- **"... is not in <folder> any more (moved or deleted)":** the kit remembers where it built the game. If you moved the game folder, answer **n** and run `Build-Hookshot-Coop.bat -Out "<its new folder>"`: it finds the game there and only puts co-op in (seconds). Otherwise answer **Y** to build it again.
-- **Antivirus took hookshot_coop.dll** ("The co-op module hookshot_coop.dll is missing"): antivirus programs sometimes take a new co-op file away as a false alarm. Building again does not help. In Windows Security: **Virus & threat protection > Protection history**, open the `hookshot_coop.dll` entry, **Actions > Restore** (or **Allow on device**). Then keep it from happening again: **Virus & threat protection settings > Exclusions > Add or remove exclusions > Add an exclusion > Folder**, and pick the kit folder (and the Hookshot game folder if it is somewhere else). With another antivirus, restore the file from its quarantine and allow the kit folder the same way, or unzip the kit again. Then start `Host-Hookshot.bat` or `Join-Hookshot.bat` again.
-- **The build stops on a download or a SHA-256 that does not match:** run it again (a download may have broken off). If it keeps failing, report it with the window's text.
-- **Not enough space:** it warns below about 60 GB free. Free some space, or move the kit to a bigger drive.
-- **The game closes at the start or the screen goes black:** check that your card has mesh shaders (above) and that its driver is up to date. Hookshot's own open problems (crashes outside Kokiri Forest on some PCs, crashes on some AMD cards, a device loss soon after the start) are listed on [Hookshot's page](https://git.notrexed.dev/Hookshot/Hookshot); play on the emulator meanwhile.
-- **To try the game without co-op:** set `HOS_COOP=0` before starting `hookshot.exe`; if it crashes without co-op too, it is Hookshot's problem, not co-op's.
-- **Reporting a problem:** `collect-logs.cmd` does not pick up the Hookshot log yet: attach `hookshot_log.txt` from beside `hookshot.exe` to your report, and say in it that you played on Hookshot ([Reporting a problem](#reporting-a-problem)).
+[setup.md](setup.md#if-something-goes-wrong) has the kit's own checks and what to do (the game not found, an antivirus that took a co-op file, not enough space).
 
 ## Emulator setup for new players
 
@@ -96,7 +74,7 @@ You get:
 | `collect-logs.cmd` | Zips your logs to send with a bug report (addresses, passwords and names masked) |
 | `Update.bat` | Updates the kit to the newest release ([Updating](#updating)) |
 | `check-hosting.cmd` | Says why friends cannot reach your server, and what to change ([play-online.md](play-online.md)) |
-| `Play-OoT-Coop.bat`, `Build-Hookshot-Coop.bat`, `Host-Hookshot.bat`, `Join-Hookshot.bat`, `hookshot\` | Hookshot, experimental ([above](#play-on-hookshot-experimental)) |
+| `Play-OoT-Coop.bat`, `hookshot\` | Hookshot, experimental ([above](#play-on-hookshot-experimental)); from 0.14.4 the kit starts with `Start Squadala.bat` ([setup.md](setup.md)) |
 | `start-server.cmd`, `play.cmd` | The server alone, and the emulator alone (for advanced setups) |
 | `emulator\` | The patched emulator; `emulator\user\` holds all its data |
 | `SOURCE.txt`, `licenses\`, `THIRD_PARTY_NOTICES.md` | Where the source is, and the licences |
@@ -168,7 +146,7 @@ Every player needs the same version: a game of one version cannot join a server 
 2. Double-click `Update.bat` (or answer **Y** when `Host.bat` or `Join.bat` asks).
 3. Double-click `make-puppet-pack.cmd` once more: `Update.bat` does not rebuild the pack, and the new one has the tunic colours (with an old pack the other players stay green).
 4. The emulator changed, so the first start shows **"Preparing shaders"** again: let it finish ([Low frame rate](#low-frame-rate)).
-5. On Hookshot: run `Build-Hookshot-Coop.bat` again ([Hookshot](#play-on-hookshot-experimental)).
+5. On Hookshot: start the updated kit with `Start Squadala.bat` ([setup.md](setup.md#updating)); it brings the game up to date.
 
 The details:
 
@@ -224,7 +202,7 @@ When another player's progress reaches your game, a line in the chat says so (on
 
 The host's save decides. Everyone's progress is shared while you play, but when the host loads a save, every game in the session goes back to that save's progress: items, keys, chests, doors and switches. A guest who loads a save gets the host's progress, and nothing changes for the others. To undo something (a door that locked you out, a key used in the wrong place), the host loads an older save. Rupees, ammo, hearts and where you stand stay your own. Be careful: if the host restarts the game and loads its save, **everything the guests did since the host last saved is undone** for everyone: chests, keys, doors, items. The host should save often, especially after the guests make progress.
 
-**Guests play from the host's save file** (on the emulator and on Hookshot, with the title menu's Join too). When you join (`Join.bat`, `Join-Hookshot.bat`, an invite code or the title menu's Join), your game uses a separate co-op save folder, so your own saves are never touched: the host's newest save is copied into it. The chat says "Host save loading, don't load a save." while it comes, then "Success, load any save.": on the title screen choose **Continue** (or **Load Game**, any save) to play from it; you start where the host's save starts, with its items, hearts and rupees. When the host loads another save, you get that one too after the host's next door or save point ("Success, load any save for changes to occur."): load it to stand where it starts (your progress already follows the host at once). Without joining (playing alone, or hosting with `Host.bat`) the game shows your own saves as before. The host's own saves (`Host.bat`) are its normal ones.
+**Guests play from the host's save file** (on the emulator and on Hookshot, with the title menu's Join too). When you join (`Join.bat`, an invite code or the game menu's Join), your game uses a separate co-op save folder, so your own saves are never touched: the host's newest save is copied into it. The chat says "Host save loading, don't load a save." while it comes, then "Success, load any save.": on the title screen choose **Continue** (or **Load Game**, any save) to play from it; you start where the host's save starts, with its items, hearts and rupees. When the host loads another save, you get that one too after the host's next door or save point ("Success, load any save for changes to occur."): load it to stand where it starts (your progress already follows the host at once). Without joining (playing alone, or hosting with `Host.bat`) the game shows your own saves as before. The host's own saves (`Host.bat`) are its normal ones.
 
 ## Linux and Steam Deck
 

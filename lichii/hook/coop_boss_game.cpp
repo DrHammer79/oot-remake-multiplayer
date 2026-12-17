@@ -26,6 +26,7 @@
 #include "coop_boss_scenes.h"
 #include "coop_boss_watch.h"
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 phase 1
+#include "coop_dbno_game.h"  // design-boss-twinrova-ganondorf-0144 G1: OurState
 #include "coop_core_switches.h"  // design-boss-owner-model-0144 phase 1b: BossSteerAll
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 phase 1
 #include <map>
@@ -86,6 +87,9 @@ constexpr int kCallerOrder = CoopCallerOrders::kBossRooms;  // after the puppets
 // 106: with the emulator's speed-up, frames come faster).
 constexpr std::uint64_t kTickEveryUs = 100'000;
 constexpr std::uint64_t kDebugEveryUs = 1'000'000;
+// design-boss-darklink-morpha-0144 C1: the other players whose own game says they are in the water (bit n: player n;
+// their sample's InWater, CoopBossAim::InWaterBits), as of the last tick in a boss room; read by Steer (calc thread).
+std::atomic<std::uint32_t> g_in_water{0};
 
 std::string Env(const char* name) {
 #ifdef _WIN32
@@ -452,6 +456,15 @@ struct Glue {
         local.shut_in = shut_in;
         // fix-boss-entry-giveup-0143: a given-up pull round starts again once our Link can be moved (Sync::kMovableUs).
         local.movable = !in_menu && MovableVerb(CoopPuppet::OurLinkMainVerb());
+        std::uint32_t in_water = 0;
+        if (scene && RoomOfScene(*scene) != nullptr) {
+            for (const CoopPuppet::Remote& r : CoopPuppet::Collect(session, now_us)) {
+                if (r.number < 32 && r.as_vars && r.as_vars->move && CoopBossAim::InWaterBits(r.as_vars->move->bits)) {
+                    in_water |= 1u << r.number;
+                }
+            }
+        }
+        g_in_water.store(in_water, std::memory_order_relaxed);
         if (scene) {
             if (const Room* room = RoomOfScene(*scene)) {
                 local.boss_alive = CoopObjects::LastBossAlive(Bodies(*room));
@@ -519,6 +532,7 @@ struct Glue {
             }
         }
         local.self = session->with_client([](coop::net::Client& c) { return c.player_number(); });
+        local.stage_scene = scenes.StageChangePlaying();  // T1: the sisters' merge is no death
         Actions act = sync.Tick(local, now_us);
         // With the area's rules on (Scenes below returns true then) the older dungeon-wide pull is dropped, so its
         // "moving in (try N)" / "could not move into" lines would tell of a move that never happens (big-run-0115
@@ -687,14 +701,18 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     here.self = local.self;
     here.max_life = max_life;
     here.max_life_from_others = max_life && *max_life == max_life_from_others.load();
-    if (local.scene) {
-        for (const auto& room : CoopBoss::Rooms()) {  // the scene's boss (a dungeon has one boss room)
-            if (room.scene == *local.scene) {
-                here.boss_ours = CoopObjects::LastBossOurs(CoopBoss::Bodies(room));
-                here.boss_alive = CoopObjects::LastBossAlive(CoopBoss::Bodies(room));
-                here.boss_made = CoopObjects::LastBossAlive(CoopBoss::AppearBodies(room));  // row 361
-                break;
-            }
+    // build-boss-ganondorf-end-0144: the scene's boss (a dungeon's boss room, or Ganondorf's / Ganon's death scene:
+    // without them boss_ours was never known there and Join played the death flow alone: black for every follower).
+    if (const auto sb = local.scene ? CoopBoss::BossOfScene(*local.scene) : std::nullopt) {
+        std::span<const std::string_view> bodies = sb->bodies;
+        if (!sb->later.empty() && (CoopObjects::LastBossOurs(sb->later).has_value() ||
+                                   CoopObjects::LastBossAlive(sb->later).has_value())) {
+            bodies = sb->later;  // Ganon's second half is loaded: it is the boss now
+        }
+        here.boss_ours = CoopObjects::LastBossOurs(bodies);
+        here.boss_alive = CoopObjects::LastBossAlive(bodies);
+        if (sb->room != nullptr) {
+            here.boss_made = CoopObjects::LastBossAlive(sb->appear);  // row 361
         }
     }
     if (local.scene && scenes.DoorEntry()) {
@@ -739,6 +757,14 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             if (scenes.phase(room.index) >= CoopBossScenes::Director::Phase::outro &&
                 (room.scene == *local.scene || scenes.DeathBegunHere(room.index, here))) {
                 for (const auto body : CoopBoss::Bodies(room)) dying.emplace_back(body);
+            }
+        }
+        // build-boss-ganondorf-end-0144: Ganondorf and Ganon (no room): the same, from their death scenes.
+        for (const std::string_view death_scene : {std::string_view("InsideGanonCastle"), std::string_view("FinalBattleField")}) {
+            const auto sb = CoopBoss::BossOfScene(death_scene);
+            if (sb && scenes.phase(sb->row) >= CoopBossScenes::Director::Phase::outro &&
+                (death_scene == *local.scene || scenes.DeathBegunHere(sb->row, here))) {
+                for (const auto body : CoopBoss::AllBodies(*sb)) dying.emplace_back(body);
             }
         }
     }
@@ -841,6 +867,7 @@ std::vector<std::pair<std::uint64_t, std::string>> aim_bosses;  // (actor, name)
 std::vector<std::pair<std::uint64_t, std::string>> aim_copies;  // phase 1: (actor, name) of the copies of others' bosses
 // design-boss-owner-model-0144 phase 1b: each boss of ours, its animation + brain verb + life as one sign (Keeper::Seen).
 std::map<std::uint64_t, std::uint64_t> aim_signs;
+bool aim_event = false;  // design-boss-twinrova-ganondorf-0144 G1: an event runs (no refill in it)
 CoopBossWatch::AimWatch& TheAimWatch() {
     static CoopBossWatch::AimWatch watch;
     return watch;
@@ -854,6 +881,17 @@ CoopBossAim::Policy& TheAimPolicy() {
 CoopBossAim::Keeper& TheAimKeeper() {
     static CoopBossAim::Keeper keeper;
     return keeper;
+}
+// design-boss-twinrova-ganondorf-0144 G1: an empty slot 0 gets a player back (calc thread only).
+CoopBossAim::Refiller& TheRefiller() {
+    static CoopBossAim::Refiller refiller;
+    return refiller;
+}
+
+// design-boss-darklink-morpha-0144 C1: Morpha's pick changes only between attacks (calc thread only).
+CoopBossAim::AttackHold& TheAimHold() {
+    static CoopBossAim::AttackHold hold;
+    return hold;
 }
 
 // bsc-scenes-ledger: the fight of our scene, as BOSS_SCENE's boss index: its dungeon boss room's, else Ganondorf's or
@@ -919,6 +957,7 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
         aim_bosses = std::move(ours);
         aim_copies = std::move(theirs);
         aim_signs = std::move(signs);
+        aim_event = event_running;  // G1
     }
     if (CoopBossAsk::On()) {
         // design-boss-event-flag-0142 P1: every walked boss, dead ones too (a dead boss asks its death), for the gate.
@@ -1099,6 +1138,11 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     const auto& director = CoopPuppet::TheDirector();
     std::optional<CoopPuppet::Call> call;
     std::vector<std::uint64_t> steered;
+    bool event = false;
+    {
+        std::lock_guard lock(aim_mutex);
+        event = aim_event;
+    }
     const auto want_set = [&](const CoopBossWatch::AimRead& r, std::uint64_t want, std::string_view whom,
                               bool force = false) {
         // Only while the AI already goes at an actor (kind 2: its fight, not an intro or a place), and never two
@@ -1135,13 +1179,44 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                      r.target, said);
         }
     };
-    // The owner's side: who each steered boss of ours goes at.
+    // The owner's side: who each steered boss of ours goes at. Roots first: a part that follows its root
+    // (design-boss-darklink-morpha-0144 C1, Morpha's tentacles) takes the root's pick of this frame.
+    std::vector<const CoopBossWatch::AimRead*> order;
     for (const auto& r : reads) {
+        if (!CoopBossAim::FollowsRoot(r.actor)) order.push_back(&r);
+    }
+    for (const auto& r : reads) {
+        if (CoopBossAim::FollowsRoot(r.actor)) order.push_back(&r);
+    }
+    struct RootPick {
+        std::optional<std::uint8_t> player;
+        bool attack_read = false;  // its attack keys were read (KeepsOurLink can be judged)
+        bool our_link = false;     // KeepsOurLink: the grab
+    };
+    std::map<std::string_view, RootPick> root_picks;
+    const std::uint32_t in_water = g_in_water.load(std::memory_order_relaxed);
+    const auto who = [](std::uint8_t p) { return p == 0 ? std::string("our Link") : "P" + std::to_string(p); };
+    for (const CoopBossWatch::AimRead* rp : order) {
+        const auto& r = *rp;
         if (!CoopBossAim::Steered(r.actor)) {
             SayNotSteered(r.key, r.actor);
             continue;
         }
         steered.push_back(r.key);
+        if (const auto root = CoopBossAim::FollowsRoot(r.actor)) {
+            // C1: its root's pick; our Link in the grab. The root not ours or not read this frame, or its attack keys
+            // not read: left to its own search (nothing set, no pick sent).
+            const auto rpick = root_picks.find(*root);
+            if (rpick == root_picks.end() || !rpick->second.attack_read || !rpick->second.player) {
+                CoopBossAim::TheBoard().Own(r.key, std::nullopt);
+                continue;
+            }
+            const std::uint8_t p = rpick->second.our_link ? 0 : *rpick->second.player;
+            CoopBossAim::TheBoard().Own(r.key, p);
+            const std::uint64_t want = p == 0 ? link : director.NativeDressedActor(p);
+            want_set(r, want, p == 0 ? std::string("our Link") : who(p) + "'s copy");
+            continue;
+        }
         const auto boss_at = PlaceOf(guest, r.key);
         if (!boss_at) continue;
         std::vector<CoopBossAim::Candidate> candidates;
@@ -1153,8 +1228,56 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             if (!b.real || (b.player < 32 && (unfightable >> b.player & 1u) != 0)) continue;
             if (const auto at = PlaceOf(guest, b.actor)) candidates.push_back({b.player, *at, true});
         }
+        // design-boss-darklink-morpha-0144 C1: a land-only boss (Morpha): swimmers are no candidates; her attack keys
+        // hold her pick through an attack and keep our Link in the Spin (grab).
+        RootPick& root = root_picks[r.actor];
+        std::optional<std::uint64_t> attack_sign;
+        if (CoopBossAim::LandOnly(r.actor)) {
+            CoopBossAim::FilterLand(candidates, in_water);
+            static std::map<std::uint64_t, std::uint32_t> water_said;
+            static std::uint32_t water_lines = 0;
+            if (auto& said = water_said[r.key]; said != in_water) {
+                said = in_water;
+                if (++water_lines <= 32 || water_lines % 100 == 0) LOG_INFO(Core, "coop: boss aim: {}: players in the water (bits {:#x}) are no candidates (land only: "
+                         "QueryTargetIsSwim reads our Link alone)", r.actor, in_water);
+            }
+            std::optional<std::int32_t> now_attack, next_attack;
+            if (const auto board = CoopBrainState::TheTable().OwnerBoard(r.key)) {
+                constexpr std::uint32_t kNow = CoopBrainState::KeyId("Enemy_DungeonBoss_Morpha_NowTentacleAttack");
+                constexpr std::uint32_t kNext = CoopBrainState::KeyId("Enemy_DungeonBoss_Morpha_NextTentacleAttack");
+                for (const auto& v : board->values) {
+                    if (v.key == kNow) now_attack = v.value;
+                    if (v.key == kNext) next_attack = v.value;
+                }
+            }
+            root.attack_read = now_attack.has_value();
+            if (now_attack) {
+                attack_sign = (std::uint64_t{static_cast<std::uint32_t>(*now_attack)} << 32) |
+                              static_cast<std::uint32_t>(next_attack.value_or(-1));
+            }
+            root.our_link = CoopBossAim::KeepsOurLink(r.actor, now_attack);
+            if (root.our_link) CoopBossAim::FilterOurLink(candidates);
+            static std::map<std::uint64_t, std::optional<std::uint64_t>> sign_said;
+            static std::uint32_t sign_lines = 0;
+            if (auto& said = sign_said[r.key]; said != attack_sign) {
+                said = attack_sign;
+                if (++sign_lines <= 32 || sign_lines % 100 == 0) {
+                    if (now_attack) {
+                        LOG_INFO(Core, "coop: boss aim: {} attack now {} next {}: her pick may change ({}; tentacles "
+                                 "follow it)", r.actor, *now_attack, next_attack.value_or(-1),
+                                 root.our_link ? "Spin, the grab: she and her tentacles keep our Link"
+                                               : "between attacks");
+                    } else {
+                        LOG_INFO(Core, "coop: boss aim: {} attack keys not read: her pick is not held, her tentacles "
+                                 "keep their own search", r.actor);
+                    }
+                }
+            }
+        }
+        const bool hold = TheAimHold().Held(r.key, now_us, attack_sign);
         const auto mood = CoopBossAim::TheBoard().MoodOf(r.key, now_us);
         bool force = false;
+        bool refill = false;  // G1
         static const bool keep = CoopCoreSwitches::BossSteerAll();  // phase 1b: the keeper rides boss_steer_all
         if (keep) {
             CoopBossAim::Keeper::Seen seen;
@@ -1168,6 +1291,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             if (r.who == CoopBossWatch::AimWho::copy) seen.aimed = r.player;
             seen.kind = r.kind;
             seen.at = *boss_at;
+            seen.quiet = event || mood.stunned;  // G1: no refill in an event or its stun
             const auto said = TheAimKeeper().See(r.key, now_us, seen);
             const auto name = [](std::optional<std::uint8_t> p) {
                 return !p ? std::string("nobody") : *p == 0 ? std::string("our Link") : "P" + std::to_string(*p);
@@ -1182,11 +1306,36 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                          "AI picks again (a slot is set from outside only while it holds an actor)", r.actor,
                          said.lost_us / 1000, r.kind);
             }
+            if (said.avoid_long) {
+                LOG_INFO(Core, "coop: boss aim: {} idle at {} twice with no act at it: that copy is out for {} s (the "
+                         "game's attack permission may not be its, N2)", r.actor, name(said.avoided),
+                         CoopBossAim::kIdleAvoidLongUs / 1'000'000);
+            }
+            refill = said.refill;
             TheAimKeeper().Filter(r.key, now_us, candidates);
             force = TheAimKeeper().TakeForce(r.key);
         }
-        const auto pick = TheAimPolicy().Choose(r.key, *boss_at, candidates, mood);
+        const auto pick = TheAimPolicy().Choose(r.key, *boss_at, candidates, mood, hold);
         CoopBossAim::TheBoard().Own(r.key, pick ? std::optional(pick->player) : std::nullopt);
+        if (pick) root.player = pick->player;
+        if (refill) {
+            // G1: our Link first when it is up and here (its attack permission is sure), else the policy's pick.
+            const bool link_up = link != 0 && CoopDbno::OurState() == CoopDbno::State::up &&
+                                 std::any_of(candidates.begin(), candidates.end(),
+                                             [](const CoopBossAim::Candidate& c) { return c.player == 0; });
+            const auto who = CoopBossAim::RefillWho(link_up, pick);
+            const auto l = slot_links.find(r.key);
+            const std::uint64_t actor = !who ? 0 : *who == 0 ? link : director.NativeDressedActor(*who);
+            if (who && actor != 0 && l != slot_links.end()) {
+                TheRefiller().Ask(r.key, l->second - CoopBossAim::kSlotLink, actor, now_us);
+                static std::uint32_t asked = 0;
+                if (++asked <= 16 || asked % 100 == 0) {
+                    LOG_INFO(Core, "coop: boss aim: {} refill: slot 0 holds no actor (kind {}): {} put back with the "
+                             "game's SetTargetInfo ({} so far)", r.actor, r.kind,
+                             *who == 0 ? std::string("our Link") : "P" + std::to_string(*who) + "'s copy", asked);
+                }
+            }
+        }
         if (!pick) continue;
         if (pick->changed) {
             LOG_INFO(Core, "coop: boss aim: {} goes at {} ({}, {:.1f} m)", r.actor,
@@ -1208,8 +1357,24 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         LOG_INFO(Core, "coop: boss aim: our boss hit P{}'s real-Player copy: sent as hit {} ({} quarters) to their game",
                  c.player, seq, c.sum);
     }
+    // G1: the refill's step of this frame (a malloc once, then ActorLink::Set, then SetTargetInfo), when no Set is.
+    if (!call) {
+        std::string said;
+        const auto read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
+        const auto write = [&guest](std::uint64_t a, const void* i, std::size_t n) { return guest.Write(a, i, n); };
+        if (const auto step = TheRefiller().Next(main_base, now_us, read, write, &said)) {
+            CoopPuppet::Call c;
+            c.function = step->function;
+            c.x[0] = step->x[0];
+            c.x[1] = step->x[1];
+            c.x[2] = step->x[2];
+            call = c;
+        }
+        if (!said.empty()) LOG_INFO(Core, "coop: boss aim: refill: {}", said);
+    }
     TheAimPolicy().Keep(steered);
     TheAimKeeper().Keep(steered);
+    TheAimHold().Keep(steered);
     CoopBossAim::TheBoard().KeepOwned(steered);
     // A copy's side: our copy of another's steered boss goes at the player its owner picked (us: our Link).
     const std::uint8_t self = CoopBossAim::TheBoard().Self();
@@ -1230,6 +1395,11 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
 // design-boss-target-steer-0142 phase 0 (proof N1-N3; coop_boss_watch.h AimWatch): read, once a calc frame. Phase 1
 // (CoopBossAim): a steered boss's slot 0 is set to the player it goes at (Steer below), returned as the one game call
 // of this frame (ActorLink::Set), and its hits on other players' real-Player copies go to their games.
+// G1: the game call AimFrame returned came back (x0): the refill's malloc gives its block, each step its next.
+void AimCallDone(std::uint64_t result) {
+    TheRefiller().Done(result);
+}
+
 std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t main_base) {
     namespace A = CoopBossWatch::aim_addr;
     std::vector<std::pair<std::uint64_t, std::string>> bosses, copies;
@@ -1303,11 +1473,15 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
     };
     // No boss of ours or nobody else's body here (solo never has a walk): nothing read, nothing published, but a
     // fight that was watched still gets its end line.
-    if (!bosses.empty() && !bodies.empty()) {
+    // G1 (design-boss-twinrova-ganondorf-0144): with nobody else here, slot 0 is still read for the keeper's refill
+    // (boss_steer_all), but those reads go to Steer only: no watch line, no contact, as before.
+    const bool lone = bodies.empty();
+    static const bool keep_lone = CoopCoreSwitches::BossSteerAll();
+    if (!bosses.empty() && (!lone || keep_lone)) {
         for (const auto& [key, name] : bosses) {
             if (auto r = read_slot(key, name)) {
                 reads.push_back(std::move(*r));
-                keys.push_back(key);
+                if (!lone) keys.push_back(key);
             }
         }
     }
@@ -1321,6 +1495,7 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
     const auto contacts = CoopBossWatch::TheAimContacts().Take();
     std::optional<CoopPuppet::Call> call;
     if (AimOn()) call = Steer(guest, main_base, link, reads, copy_reads, bodies, contacts, slot_links, signs);
+    if (lone) reads.clear();  // G1: the keeper's only
     std::vector<std::string> lines;
     {
         std::lock_guard lock(aim_mutex);
@@ -1427,6 +1602,7 @@ void ForgetFights(bool guest) {
         TheAimWatch().Forget();  // design-boss-target-steer-0142 phase 0: no end lines for a forgotten fight
         TheAimPolicy().Forget();  // phase 1
         TheAimKeeper().Forget();  // design-boss-owner-model-0144 phase 1b
+        TheAimHold().Forget();    // design-boss-darklink-morpha-0144 C1
         CoopBossAim::TheBoard().Forget();
         CoopBossAsk::TheBook().Forget();  // design-boss-event-flag-0142 P1
     }

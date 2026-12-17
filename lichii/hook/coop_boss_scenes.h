@@ -239,6 +239,9 @@ public:
     // whether our game heard of this fight only at its death or after (Fight::late). Present thread.
     bool DeathBegun(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].phase >= Phase::outro; }
     bool Late(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].late; }
+    // T1 (design-boss-twinrova-ganondorf-0144): whether our game plays a mid-fight stage change now (a kBosses row with
+    // no death event: Twinrova's merge, Ganon's sword and bind). CoopBoss::Local::stage_scene. Present thread.
+    bool StageChangePlaying() const;
 
 private:
     struct Fight {

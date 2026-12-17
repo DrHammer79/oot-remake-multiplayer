@@ -4,6 +4,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cctype>
 #include <deque>
 #include <map>
@@ -211,7 +212,7 @@ TEST_CASE("steam_link: a guest plays through the host's lobby, and the server se
   Link guest(guest_steam, gs.config());
   Udp server;
   REQUIRE(server.open(0, why));
-  host.command("HOST " + std::to_string(server.port()) + " friends 27 dauro");
+  host.command("HOST " + std::to_string(server.port()) + " friends 27 - dauro");
   run({&host}, 2);
   const std::string ready = hs.last("READY ");
   REQUIRE_FALSE(ready.empty());
@@ -317,7 +318,7 @@ TEST_CASE("steam_link: guest links carry a game's frames to the member its OPEN 
   Link b(b_steam, bs.config());
   Udp server;
   REQUIRE(server.open(0, why));
-  host.command("HOST " + std::to_string(server.port()) + " friends 27");
+  host.command("HOST " + std::to_string(server.port()) + " friends 27 -");
   run({&host}, 2);
   a.command("JOIN " + word(hs.last("READY "), 1) + " 27");
   b.command("JOIN " + word(hs.last("READY "), 1) + " 27");
@@ -380,7 +381,7 @@ TEST_CASE("steam_link: nobody outside the lobby gets a way in") {
   FakeSteam host_steam(hub, 100), stranger(hub, 300);
   Side hs;
   Link host(host_steam, hs.config());
-  host.command("HOST 27015 public 27");
+  host.command("HOST 27015 public 27 -");
   run({&host}, 2);
   REQUIRE(host.hosting());
   const std::string hello = kHello;
@@ -413,7 +414,7 @@ TEST_CASE("steam_link: a lobby that is not ours, or another protocol, is refused
   }
   Side hs, gs;
   Link host(host_steam, hs.config());
-  host.command("HOST 27015 friends 26");
+  host.command("HOST 27015 friends 26 -");
   run({&host}, 2);
   Link guest(guest_steam, gs.config());
   guest.command("JOIN " + word(hs.last("READY "), 1) + " 27");
@@ -432,7 +433,7 @@ TEST_CASE("steam_link: a host that never answers, or goes quiet, ends the guest'
   FakeSteam host_steam(hub, 100), guest_steam(hub, 200);
   Side hs, gs;
   Link host(host_steam, hs.config());
-  host.command("HOST 27015 friends 27");
+  host.command("HOST 27015 friends 27 -");
   run({&host}, 2);
   const std::string code = word(hs.last("READY "), 1);
   {
@@ -463,7 +464,7 @@ TEST_CASE("steam_link: the host's QUIT tells its guests") {
   Side hs, gs;
   Link host(host_steam, hs.config());
   Link guest(guest_steam, gs.config());
-  host.command("HOST 27015 friends 27");
+  host.command("HOST 27015 friends 27 -");
   run({&host}, 2);
   guest.command("JOIN " + word(hs.last("READY "), 1));
   run({&guest, &host}, 10);
@@ -480,8 +481,8 @@ TEST_CASE("steam_link: FRIENDS lists the friends hosting a co-op lobby, never an
   FakeSteam host_a(hub, 11), host_b(hub, 12), other(hub, 13), me(hub, 20);
   Side sa, sb, so, si;
   Link a(host_a, sa.config()), b(host_b, sb.config()), o(other, so.config()), mine(me, si.config());
-  a.command("HOST 27001 friends 27 Saria");
-  b.command("HOST 27002 friends 26 Mido");
+  a.command("HOST 27001 friends 27 - Saria");
+  b.command("HOST 27002 friends 26 - Mido");
   a.step();
   b.step();
   REQUIRE(a.hosting());
@@ -502,8 +503,8 @@ TEST_CASE("steam_link: FRIENDS lists the friends hosting a co-op lobby, never an
   for (const std::string& s : si.said) {
     if (s.rfind("FRIEND ", 0) != 0) continue;
     ++friends;
-    saw_a = saw_a || s == "FRIEND " + steam_code(lobby_a) + " 27 Saria Steam";
-    saw_b = saw_b || s == "FRIEND " + steam_code(lobby_b) + " 26 Mido X";   // (a control character: one line)
+    saw_a = saw_a || s == "FRIEND " + steam_code(lobby_a) + " 27 f - Saria Steam";   // (the friend's Steam name)
+    saw_b = saw_b || s == "FRIEND " + steam_code(lobby_b) + " 26 f - Mido X";   // (a control character: one line)
     CHECK(s.find("Stranger") == std::string::npos);
   }
   CHECK(friends == 2);
@@ -536,4 +537,61 @@ TEST_CASE("steam_link: FRIENDS lists the friends hosting a co-op lobby, never an
   mine.command("JOIN " + steam_code(lobby_a) + " 27");
   mine.step();
   CHECK(hub.lobbies[lobby_a].members.count(20) == 1);
+}
+
+TEST_CASE("steam_link: FRIEND says only games a friend HOSTS, with its kind, a public game's room and the friend's Steam name") {
+  Hub hub;
+  FakeSteam pub(hub, 11), plain(hub, 12), me(hub, 20), guest(hub, 40);
+  Side sp, sl, si, sg;
+  Link p(pub, sp.config()), l(plain, sl.config()), mine(me, si.config()), g(guest, sg.config());
+  p.command("HOST 27001 public 27 forest-4821 Saria");
+  l.command("HOST 27002 friends 27 ignored-room Mido");   // (a friends' game: no room in its lobby)
+  p.step();
+  l.step();
+  REQUIRE(p.hosting());
+  REQUIRE(l.hosting());
+  CHECK(hub.lobbies[p.lobby()].data["owner"] == "11");
+  CHECK(hub.lobbies[p.lobby()].data["kind"] == "p");
+  CHECK(hub.lobbies[p.lobby()].data["room"] == "forest-4821");
+  CHECK(hub.lobbies[l.lobby()].data["kind"] == "f");
+  CHECK(hub.lobbies[l.lobby()].data.count("room") == 0);
+  // by hand: a Steam-friends-only game my friend 13 hosts; a stranger's (30) game my friend 14 is a guest in; one my
+  // friends 15 (host) and 16 (guest) are both in, of a kind this helper does not know
+  const SteamId only = hub.next_lobby++, strangers = hub.next_lobby++, two = hub.next_lobby++;
+  for (const SteamId id : {only, strangers, two}) {
+    hub.lobbies[id].data = {{kLobbyTag, "1"}, {"proto", "27"}, {"kind", "o"}, {"name", "Link"}};
+  }
+  hub.lobbies[only].data["owner"] = "13";
+  hub.lobbies[strangers].data["owner"] = "30";
+  hub.lobbies[two].data["owner"] = "15";
+  hub.lobbies[two].data["kind"] = "x";
+  me.friends = {{11, "Saria Steam", p.lobby()}, {12, "Mido Steam", l.lobby()}, {13, "Ruto", only},
+                {14, "Guest of 30", strangers}, {15, "Darunia", two}, {16, "Nabooru", two}};
+  mine.command("FRIENDS");
+  mine.step();
+  std::vector<std::string> lines;
+  for (const std::string& s : si.said) {
+    if (s.rfind("FRIEND ", 0) == 0) lines.push_back(s);
+  }
+  std::sort(lines.begin(), lines.end());
+  std::vector<std::string> want{"FRIEND " + steam_code(p.lobby()) + " 27 p forest-4821 Saria Steam",
+                                "FRIEND " + steam_code(l.lobby()) + " 27 f - Mido Steam",
+                                "FRIEND " + steam_code(only) + " 27 o - Ruto",
+                                "FRIEND " + steam_code(two) + " 27 f - Darunia"};   // (once, by its host)
+  std::sort(want.begin(), want.end());
+  CHECK(lines == want);
+  CHECK(si.last("FRIENDS ") == "FRIENDS 4");
+  // a room that is not a room name: never said (the game then asks the password)
+  hub.lobbies[p.lobby()].data["room"] = "two words";
+  si.said.clear();
+  mine.command("FRIENDS");
+  mine.step();
+  bool saw = false;
+  for (const std::string& s : si.said) saw = saw || s == "FRIEND " + steam_code(p.lobby()) + " 27 p - Saria Steam";
+  CHECK(saw);
+  // Steam handed the lobby to someone else (its host left): JOIN says so, never a game with no host
+  hub.lobbies[l.lobby()].owner = 16;
+  g.command("JOIN " + steam_code(l.lobby()) + " 27");
+  g.step();
+  CHECK(sg.last("FAIL ").find("the host left that game") != std::string::npos);
 }
