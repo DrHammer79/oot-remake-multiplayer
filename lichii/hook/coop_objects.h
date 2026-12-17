@@ -82,7 +82,7 @@ std::optional<std::int32_t> OurLinkLife();
 std::optional<std::uint64_t> OurLinkActor();
 // The actor in 'actor''s equipment slot 'slot' (0: the sword hand; 0..7 the hand slots) while present, else 0. Any
 // thread with a guest (design-rogue-item-upgrades-0144: the pieces our Link holds name his hits).
-std::uint64_t SlotPiece(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot);
+std::uint64_t HeldPiece(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot);
 // design-rogue-field-arena F0 (F7, "/trial here"): one place move of our Link (CoopBoss::MoveLink, the pull-back's
 // move) onto a floor point he stood on, at the next rogue walk; logged 'rogue: edge pull-back <player> ok|failed'.
 // False, nothing asked, without LICHII_COOP_ROGUE_DEV=1 (the learned points are the rogue walk's). Any thread.
