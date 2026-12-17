@@ -73,6 +73,9 @@ std::atomic<std::uint8_t> g_game_holds{0};
 std::atomic<std::uint32_t> g_third_lifters{0};  // lift-model-b: SetThirdCarries
 std::array<std::atomic<std::uint8_t>, 32> g_third_held_by{};  // lift-model-b step 2: SetThirdHolders
 std::array<std::atomic<std::uint64_t>, 32> g_object_held{};    // row 414: SetObjectHolders (by player)
+// design-native-copies-default-0144 P1: the largest gap (mm) between a player's real Player and their look donor at a
+// swap to the donor since the Planner's last 'native body' line (Director park, read and cleared by Plan).
+std::array<std::atomic<std::uint32_t>, 32> g_native_swap_gap_mm{};
 std::array<std::atomic<std::uint64_t>, 32> g_object_native{};  // row 414: NativelyHeldObjects (by player)
 std::array<std::atomic<std::uint64_t>, 32> g_bomb_held{};      // row 414 step 2: SetBombHolders (by player)
 std::array<std::atomic<std::uint64_t>, 32> g_bomb_in_hands{};  // row 501 F3a: SetBombHolders' in_hands (by player)
@@ -1593,6 +1596,18 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             const bool drifted = slot.native_parked && slot.native_park_at &&
                                                  CoopNativePlayer::Distance(at, *slot.native_park_at) > kNativeFarM;
                             if (!slot.native_parked) {
+                                // design-native-copies-default-0144 P1 (N3): how far the live body was from where
+                                // their donor now stands in (the swap pop), for the Planner's 'native body' line.
+                                Vec3 was{};
+                                if (slot.number >= 1 && slot.number < 32 && slot.native_live_frames > 0 &&
+                                    ReadValue(guest, slot.actor + addr::kActorPosition, was)) {
+                                    const auto mm = static_cast<std::uint32_t>(
+                                        std::min(CoopNativePlayer::Distance(was, t->position), 1.0e6f) * 1000.0f);
+                                    auto& gap = g_native_swap_gap_mm[slot.number];
+                                    std::uint32_t seen = gap.load(std::memory_order_relaxed);
+                                    while (mm > seen && !gap.compare_exchange_weak(seen, mm, std::memory_order_relaxed)) {
+                                    }
+                                }
                                 Say("P" + std::to_string(slot.number) + " real Player parked (" +
                                     ParkReasonText(slot.throw_clear, t->why, t->park_why) + ")");
                                 slot.native_drift_said = false;
@@ -8822,11 +8837,26 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             // distance, as it already was for every action; the real Player stays kept, parked (NativeKept), and
             // is the body shown only where it must be: while it holds (an object, a bomb, a player: below) and for
             // a player whose poses do not come. Not a Character Select character: its puppet takes no pose either.
+            // design-native-copies-default-0144 P1 (owner 12-16: "Do them for 0.14.4"): that blanket rule is replaced by
+            // what the player does. In PLAIN MOVE (PlainMove: standing and moving, nothing in hand, a fresh sample) the
+            // body shown is their real Player, the game's own Link run from their move stick at our frame rate; any
+            // action is their look donor's pose, as before. Back to the real Player after kNativeBackMs (below).
+            // LICHII_COOP_NATIVE_BODY=0 (settings_.native_body): the row-431 rule.
             const bool lifter_bit = (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
+            bool body_test = false;
             if (r.character == 0 && !object_holder && !our_carrier && !lifter_bit &&
                 CoopPose::Comes(r.number, now_ms)) {
-                native = false;
-                park_why = "their look donor shows their pose";
+                body_test = settings_.native_body;
+                if (!settings_.native_body) {
+                    native = false;
+                    park_why = "their look donor shows their pose";
+                } else if (!PlainMove(r)) {
+                    native = false;
+                    const bool late = NativeMoves(r) && (!r.drawn || *r.drawn == 0) && !r.downed;  // only the age failed
+                    if (late) ++h.body_drops;
+                    park_why = late ? "their sample is late: their look donor shows their pose"
+                                    : "an action: their look donor shows their pose";
+                }
             }
             // lift-anim-0131: the player carrying our Link is shown by their look donor for the whole carry: it takes
             // their bones (the game's own Ruto carry on their screen); their real Player copy takes none and walked
@@ -8853,6 +8883,28 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             h.seen = true;
             if (native && !h.native) park_why = "not moving, their look donor stands in";
             native = native && h.native;
+            if (body_test) {
+                // design-native-copies-default-0144 P1 (N2/N3): one line per player every 5 s while anything swapped.
+                if (h.body_since_ms == 0) h.body_since_ms = now_ms;
+                ++h.body_frames;
+                if (native) ++h.body_live;
+                if (h.body_known && native != h.body_was_live) ++h.body_swaps;
+                h.body_was_live = native;
+                h.body_known = true;
+            }
+            if (h.body_since_ms != 0 && now_ms - h.body_since_ms >= 5000) {
+                const std::uint32_t gap_mm = g_native_swap_gap_mm[r.number].exchange(0, std::memory_order_relaxed);
+                if (h.body_swaps != 0 || h.body_drops != 0) {
+                    char gap[32];
+                    std::snprintf(gap, sizeof gap, "%.2f", static_cast<double>(gap_mm) / 1000.0);
+                    notes_.push_back("native body: P" + std::to_string(r.number) + " shown live " +
+                                     std::to_string(h.body_live) + " of " + std::to_string(h.body_frames) +
+                                     " frames, " + std::to_string(h.body_swaps) + " swaps (gap max " + gap +
+                                     " m between the two bodies), fresh-test drops " + std::to_string(h.body_drops));
+                }
+                h.body_since_ms = body_test ? now_ms : 0;
+                h.body_frames = h.body_live = h.body_swaps = h.body_drops = 0;
+            }
         }
         // (g4-charsel-step2-r: a PvP player's character is its real Player only when the pack has that copy's _Pvp twin)
         const bool pvp = r.number >= 1 && r.number < 32 && (PvpCopies() & (1u << r.number)) != 0;
@@ -9595,6 +9647,13 @@ bool Planner::NativeKept(const Remote& r) {
 bool Planner::NativeMoves(const Remote& r) {
     if (!r.anim) return true;
     return IsNativeMoveCommand(r.anim->name);
+}
+
+bool Planner::PlainMove(const Remote& r) {
+    if (!NativeMoves(r)) return false;
+    if (r.drawn && *r.drawn != 0) return false;  // something in hand: their pose (design 3b's equipment phase widens it)
+    if (r.downed) return false;                   // DBNO (issue 86): their crawl is the pose
+    return !r.sample_age_ms || *r.sample_age_ms <= CoopNativeKeep::kFreshMs;
 }
 
 bool Planner::IsNativeMoveCommand(std::string_view name) {
