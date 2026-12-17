@@ -602,7 +602,7 @@ void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
         // stiff (seen 2026-11-18: Sheik stiff with the copy, moving with the animation commands), so it plays
         // the player's animation commands on its own model, as a puppet without a pose does.
         // (design-no-pack-visible-players-0143: a stand-in takes no pose: another skeleton, the game's own)
-        if (slot.phase == Phase::live && slot.actor != 0 && !slot.native && !IsCharacterActor(slot.actor_name) &&
+        if (slot.phase == Phase::live && slot.actor != 0 && !slot.native && !OwnSkeleton(slot.actor_name) &&
             !CoopStandIn::IsStandIn(slot.actor_name)) {
             // Row 376: a drawn look donor takes its player's poses (PoseNumberOf), a parked one none.
             if (const std::uint8_t number = PoseNumberOf(slot.number, slot.shown != Show::hide); number != 0) {
@@ -2398,7 +2398,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         }
         // G4: a character's real Player the game keeps refusing (its row not in the ActorInfo it reads, a heap it will
         // not give): that character shows as its puppet. Link's real Player keeps today's retries.
-        if (CoopNativePlayer::IsNativeCharacter(slot.actor_name) && slot.refused == kRefusedTunicFallback) {
+        if (CoopNativePlayer::IsNativeOwnModel(slot.actor_name) && slot.refused == kRefusedTunicFallback) {
             NativeFails(slot, "refused " + std::to_string(kRefusedTunicFallback) + " times");
             slot.refused = 0;
             slot.retry_ms = now_ms;  // its puppet at once
@@ -3155,7 +3155,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 return c;
             }
         }
-        if (pose_copy_ && !IsCharacterActor(slot.actor_name) &&
+        if (pose_copy_ && !OwnSkeleton(slot.actor_name) &&
             PoseNumberOf(slot.number, slot.shown != Show::hide) != 0 &&  // row 376: a drawn donor: its player's
             CoopPose::Drives(PoseNumberOf(slot.number, slot.shown != Show::hide), now_ms) &&
             CoopPose::Writes(PoseNumberOf(slot.number, slot.shown != Show::hide), now_ms)) {
@@ -3203,14 +3203,14 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // each way per carry.
         {
         const bool carried_now = CoopPose::AsShown(PlayerOf(slot.number));
-        if (IsCharacterActor(slot.actor_name) && carried_now != slot.as_vars_carried) {
+        if (OwnSkeleton(slot.actor_name) && carried_now != slot.as_vars_carried) {
             slot.as_vars_carried = carried_now;
             Say("P" + std::to_string(slot.number) + " " + slot.actor_name +
                 (carried_now ? ": carried: its player's AS variables (row 307) are not written while carried, as its "
                                "bones are not (its AS shows its player's command alone, as a Link copy's)"
                              : ": carry over: its player's AS variables (row 307) are written again"));
         }
-        if (CoopLiftPlayer::held_probe::CopyTakesAsVars(IsCharacterActor(slot.actor_name), carried_now)) {
+        if (CoopLiftPlayer::held_probe::CopyTakesAsVars(OwnSkeleton(slot.actor_name), carried_now)) {
             const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
             const auto write = [&guest](std::uint64_t a, const void* in, std::size_t n) {
                 return guest.Write(a, in, n);
@@ -6723,7 +6723,7 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     // fix-carry-npc-horizontal-0144-3 (third_hold::CarrierArmsFirst): a character carrier's arms first, then the bind
     // (row 501 F1's gate, as ObjectHoldCall's): while ARMING, CarrierPoseCall writes the carry variables and asks
     // 'CommonUpper' (third_arming counts as held there), and no lift try is spent until they show or time out.
-    const bool arms_first = th::CarrierArmsFirst(IsCharacterActor(slot.actor_name) ||
+    const bool arms_first = th::CarrierArmsFirst(OwnSkeleton(slot.actor_name) ||
                                                  CoopNativePlayer::IsNativeCharacter(slot.actor_name));
     slot.third_arming = want && !held && !busy && arms_first;
     slot.third_arming_frames = slot.third_arming ? slot.third_arming_frames + 1 : 0;
@@ -8726,6 +8726,16 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
     if (in.scene.empty()) {
         return in;
     }
+    // design-custom-models-0145 phase 3 (N2): the models shown at once (each its own model and textures in the heap):
+    // the players in view by number, lowest first, up to the cap; a later player's model is shown as without one.
+    std::vector<CoopSkins::Hash> skins_shown;
+    if (!settings_.skins.empty()) {
+        std::vector<std::pair<std::uint8_t, CoopSkins::Value>> wearers;
+        for (const auto& r : remotes) {
+            if (r.number != 0 && r.fade > 0.0f && r.skin) wearers.emplace_back(r.number, *r.skin);
+        }
+        skins_shown = CoopSkins::Shown(settings_.skins, std::move(wearers), settings_.skins_cap);
+    }
     for (const auto& r : remotes) {
         if (r.number == 0 || !(r.fade > 0.0f)) {
             continue;
@@ -8856,10 +8866,15 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         }
         // (g4-charsel-step2-r: a PvP player's character is its real Player only when the pack has that copy's _Pvp twin)
         const bool pvp = r.number >= 1 && r.number < 32 && (PvpCopies() & (1u << r.number)) != 0;
-        t.actor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, native_ok, pvp, r.skin);
+        // (design-custom-models-0145 phase 3: their model only while it is one of the models shown, N2)
+        const std::optional<CoopSkins::Value> skin =
+            r.skin && std::find(skins_shown.begin(), skins_shown.end(), r.skin->hash) != skins_shown.end()
+                ? r.skin
+                : std::nullopt;
+        t.actor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, native_ok, pvp, skin);
         if (CoopNativePlayer::IsPlayerActor(t.actor)) {
             t.native_parked = !native;  // the real Player kept, parked; their donor shows it
-            t.donor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, false, pvp, r.skin);  // row 11 looks (row 469: its _Pvp twin's fails)
+            t.donor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, false, pvp, skin);  // row 11 looks (row 469: its _Pvp twin's fails)
             t.look_key = LookKey(r);
         }
         // The copy's twins, in this order: its PvP copy, then a dropped lift's no-lift twin or the carry twin.
@@ -8911,6 +8926,15 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         t.anim_serial = r.anim_serial;
         t.as_vars = r.as_vars;
         t.gear = r.gear;
+        // design-custom-models-0145 phase 3: shown in their model, they wear its own gear copies (its tunic) first; the
+        // colour copies below then leave those pieces (a model's tunic is not Link's to recolour).
+        if (skin) {
+            if (const CoopSkins::PackSkin* s = CoopSkins::Find(settings_.skins, *skin, r.adult);
+                s != nullptr && !s->gear.empty() &&
+                (CoopSkins::IsActorOf(t.actor, s->id) || CoopSkins::IsActorOf(t.donor, s->id))) {
+                CoopSkins::DressInGear(t.gear, *s);
+            }
+        }
         const bool own_copy = r.look_copy && *r.look_copy >= 1 && *r.look_copy <= settings_.look_copies;
         if (own_copy) {
             DressInLook(t.gear, *r.look_copy, settings_.look_items);
@@ -9408,6 +9432,10 @@ std::map<std::uint16_t, std::uint16_t> PackCharacterNumbers(std::string_view man
     return out;
 }
 
+bool Director::OwnSkeleton(std::string_view actor) const {
+    return IsCharacterActor(actor) || CoopSkins::OwnSkeleton(own_skeleton_actors_, actor);
+}
+
 bool IsCharacterActor(std::string_view actor) {
     for (const std::string_view head : {std::string_view("CoopPuppet_Child"), std::string_view("CoopPuppet_Adult")}) {
         if (actor.substr(0, head.size()) != head) {
@@ -9551,7 +9579,7 @@ bool Director::RemoteNative(const Slot& slot) {
 std::string Director::NativeProofKey(const std::string& actor) {
     // Link's real Player (CoopNative_<Age>, its _Pvp twin): one key for both ages (row 724 held both at an age
     // change); a Character Select character's real Player (IsNativeCharacter): its own, it is its own model project.
-    return CoopNativePlayer::IsNativeCharacter(actor) ? actor : std::string{};
+    return CoopNativePlayer::IsNativeOwnModel(actor) ? actor : std::string{};
 }
 
 bool Director::NativeProven(const Slot& slot) const {
@@ -9652,11 +9680,22 @@ std::string Planner::ActorFor(bool adult, std::optional<std::uint32_t> color, st
         };
         return !failed(name) && !(pvp && failed(CoopPvpNative::PvpActor(name)));
     };
-    // design-custom-models-0145: the custom model they wear, when THIS pack has the same files (the same hash): its skin
-    // puppet (its quiet copy where guards are), never the real Player (Link's model). A refused create puts it on the
-    // failed list (FailedTunics, as a colour's): then the puppet it would be without the model.
+    // design-custom-models-0145: the custom model they wear, when THIS pack has the same files (the same hash): its real
+    // Player copy CoopNative_<Age>_Skin_<id> where a real Player may be (phase 3: the pack made one, a model-only model
+    // with Link's skeleton; with PvP on its _Pvp twin must be listed and work, as a character's), else its skin puppet
+    // (its quiet copy where guards are). A refused create puts it on the failed list (FailedTunics, as a colour's):
+    // then the next one down, at last the puppet it would be without the model.
     if (skin && !settings_.skins.empty()) {
-        if (std::string name = CoopSkins::ActorFor(settings_.skins, *skin, adult); !name.empty()) {
+        if (const CoopSkins::PackSkin* s = CoopSkins::Find(settings_.skins, *skin, adult)) {
+            if (settings_.native_player && native && !quiet) {
+                const std::string name = CoopNativePlayer::NativeSkinFor(adult, s->id);
+                const std::string shown = pvp ? CoopPvpNative::PvpActor(name) : name;
+                if (std::binary_search(settings_.native_skins.begin(), settings_.native_skins.end(), shown) &&
+                    works(shown)) {
+                    return name;
+                }
+            }
+            std::string name = adult ? s->adult : s->child;
             if (quiet) name = QuietActor(name);
             if (works(name)) {
                 return name;
@@ -9904,7 +9943,7 @@ void Director::NativeFails(const Slot& slot, const std::string& why) {
     // (its timeouts were that copy's: the next try counts its own from 0, kNativeTimeouts; before, Link's real Player
     // kept the count at kNativeTimeouts, so a retried one never failed by '==' again)
     if (slot.number < native_timeouts_.size()) native_timeouts_[slot.number] = 0;
-    if (!CoopNativePlayer::IsNativeCharacter(slot.actor_name)) {
+    if (!CoopNativePlayer::IsNativeOwnModel(slot.actor_name)) {
         NativeFailed(slot.number, why);
         return;
     }
@@ -10212,6 +10251,7 @@ void Configure(PlannerSettings settings, bool verbose, Director::Log log) {
         g_director->SetBodyActors(settings.body_actors);
         g_director->SetNoLiftActors(settings.no_lift_actors);
         g_director->SetCarryActors(settings.carry_actors);
+        g_director->SetOwnSkeletonActors(CoopSkins::OwnSkeletonActors(settings.skins));  // custom models P3 (N4)
         // docs/puppet.md, "Colour". LICHII_COOP_PUPPET_TINT: 0 to 1, or off.
         // The model tint darkens the whole Link (reports puppet-colors-2): off
         // unless asked for; the colour is the tunic (PlannerSettings::tunics).
