@@ -1729,6 +1729,36 @@ TEST_CASE("relay: the direct way's wrong rooms count with the lookups', and its 
   CHECK(f.relay.stats().directs_limited >= 10);
 }
 
+// design-room-direct-way-0144 (relay.cpp direct): a guest resends its ask while the host waits for its own address.
+// The resends keep the guest's one ticket, so three guests x three sends are 3 tickets, and nobody is told "full".
+TEST_CASE("relay: a guest's resends keep its one ticket, so guests waiting for a host are not told full") {
+  Fixture f;
+  REQUIRE(f.register_room(1, "forest", host_at(1)).kind == Kind::kRegisteredName);
+  std::vector<std::uint32_t> tickets[3];
+  for (int send = 0; send < 3; ++send) {
+    for (int g = 0; g < 3; ++g) {
+      const Endpoint guest{0x0900000Au, static_cast<std::uint16_t>(200 + g)};
+      auto out = f.relay.received(guest, encode(direct_message("forest")),
+                                  static_cast<std::uint64_t>(10 + send * 1000 + g));
+      REQUIRE(out.size() == 1);
+      CHECK(out[0].to == host_at(1));
+      const Message pass = decoded(out[0]);
+      REQUIRE(pass.kind == Kind::kDirectAnswer);  // (passed on again: never "full")
+      tickets[g].push_back(pass.ticket);
+    }
+  }
+  for (const auto& t : tickets) CHECK((t.size() == 3 && t[0] == t[1] && t[1] == t[2]));
+  CHECK(tickets[0][0] != tickets[1][0]);
+  CHECK(tickets[1][0] != tickets[2][0]);
+  CHECK(f.relay.directs_waiting() == 3);
+  CHECK(f.relay.stats().directs_limited == 0);
+  // The host's one reply for a ticket goes to that guest only.
+  auto out = f.relay.received(host_at(1), encode(reply_message(1, tickets[1][0], 0xCB007105u, 27510)), 2100);
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].to == Endpoint{0x0900000Au, 201});
+  CHECK(f.relay.directs_waiting() == 2);
+}
+
 TEST_CASE("relay: a host that stops takes its waiting answer codes with it") {
   Fixture f;
   REQUIRE(f.register_room(1, "forest", host_at(1)).kind == Kind::kRegisteredName);

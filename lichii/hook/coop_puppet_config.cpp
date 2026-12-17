@@ -37,6 +37,10 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
     // design-native-copies-default-0144 P1 (Planner::PlainMove): on unless 0/off; =0 brings back the row-431 rule.
     const auto body = env("LICHII_COOP_NATIVE_BODY");
     settings.native_body = !(body == "0" || body == "off" || body == "OFF" || body == "Off");
+    // design-native-copies-uses-0144 U1 (Planner::LiveUse): on unless 0/off (CoopNativeInput::LiveUsesSwitch reads it
+    // the same way for the words sent and given); =0: every use their look donor's, as before.
+    const auto uses = env("LICHII_COOP_LIVE_USES");
+    settings.live_uses = !(uses == "0" || uses == "off" || uses == "OFF" || uses == "Off");
     bool pack_plain = false;
     if (const auto tunics = env("LICHII_COOP_TUNICS"); tunics == "0" || tunics == "off") {
         settings.tunics = false;
@@ -617,6 +621,23 @@ void Configure(bool perceived_safe) {
     // Row 707 phase 2: copies with their own footstep param get no relayed step names (one source per step).
     const bool own_steps = settings.native_player && PackNativeOwnSteps();
     CoopPuppet::SetNativeOwnSteps(own_steps);
+    // design-native-copies-uses-0144 U1/U2: the harmless gear twins (<item>_CopyGear, every sensor NoHit) a remote
+    // player's real Player wears (Director::WornWant); its sword family plays live only with its twin worn.
+    {
+        std::vector<std::string> gear;
+        if (settings.native_player) {
+            for (const auto& text : PackManifests()) {
+                for (auto& name : CoopNativePlayer::PackNativeGear(text)) gear.push_back(std::move(name));
+            }
+        }
+        if (settings.native_player) {
+            lines.push_back("coop: native player: " + std::to_string(gear.size()) + " harmless gear twins in the pack "
+                            "(native_gear): " + (gear.empty() ? std::string("their copies' sword swings stay on their donor")
+                                                              : std::string("their real Player copies wear them")) +
+                            "; live uses " + (settings.live_uses ? "on" : "off (LICHII_COOP_LIVE_USES=0)"));
+        }
+        CoopPuppet::SetNativeGear(std::move(gear));
+    }
     if (settings.native_player) {
         lines.push_back(own_steps ? "coop: native player: the copies step by themselves (the pack's own footstep "
                                     "param): their player's relayed steps are not started on them"

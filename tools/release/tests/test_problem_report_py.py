@@ -1228,6 +1228,30 @@ class Kit(unittest.TestCase):
         self.assertIn("0x1a2b3c4d", tail)
         self.assertIn("0x5e6f7a8b", tail)
 
+    def test_ways_to_the_host_0144(self):
+        # design-room-direct-way-0144 E: the direct way's outcome lines are never a problem, never counted; beside a
+        # problem they are their own section, "Ways to the host" (as problem-report.ps1).
+        ways = ["[hos host] coop: host: direct way: guest let through, after 1480 ms",
+                "[hos host] coop: host: direct way: no, another join password",
+                "[gst join] coop: join: direct way: result punched, 2210 ms",
+                "[gst join] coop: join: direct way: silent 10 s, now through the relay"]
+        near = "[hos host] warning: coop: save: player 2 asked for our save again: could not answer"
+        for w in ways:
+            self.assertEqual(pr.line_kind(w), "way")
+            self.assertFalse(pr.is_problem(w))
+        def report(n, lines):
+            log = self.log("longshot_log.w%s.txt" % n, chr(ord("k") + n) * 32, lines)
+            return pr.new_report([log], pr.read_report_state(self.root / ("ways%s.json" % n)), self.kit.logs, "", USER, PC)
+        self.assertIsNone(report(1, ways))                            # the way lines alone: no report
+        rep = report(2, ways + [near])
+        self.assertEqual(rep[1], 1)
+        self.assertIn("Ways to the host (how room guests reached the host; not problems):", rep[2])
+        tail = rep[2].split("Ways to the host", 1)[1]
+        for part in ("guest let through, after", "no, another join password", "result punched",
+                     "silent 10 s, now through the relay"):
+            self.assertIn(part, tail)
+        self.assertNotIn("could not answer", tail)
+
     def test_older_sessions_not_read_filter10(self):
         old = self.log("longshot_log.8.txt", "8" * 32, ["[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae"])
         new = self.log("longshot_log.9.txt", "9" * 32, ["[hos host] coop: flags: could not apply a flag of this kit"])

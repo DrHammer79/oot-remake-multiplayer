@@ -25,6 +25,8 @@
 #include "coop_fairy.h"
 #include "coop_lift_player.h"
 #include "coop_native_guard.h"
+#include "coop_native_input.h"
+#include "coop_native_player.h"
 #include "coop_move_probe.h"
 #include "coop_pose.h"
 #include "coop_callers.h"
@@ -9231,4 +9233,518 @@ TEST_CASE("native player: at most kMaxNativeBodies real Players, holders first, 
             if (t.number > 4) CHECK(t.actor.rfind("CoopPuppet_", 0) == 0);
         }
     }
+}
+
+
+// ---- design-native-copies-uses-0144 U1: live uses (Planner::LiveUse), fed as the glue feeds them ------------------
+namespace {
+struct LiveUseReset {
+    LiveUseReset() { Clear(); }
+    ~LiveUseReset() { Clear(); }
+    static void Clear() {
+        CoopNativeInput::TheGates().ResetAll();
+        for (std::uint8_t n = 0; n < 32; ++n) {
+            CoopPuppet::SetLiveOwnUse(n, 0);
+            CoopPuppet::SetLiveSwordOk(n, false);
+            CoopPuppet::SetLiveHammerWorn(n, false);
+        }
+        CoopNativeInput::FeelGuardOn().store(false);
+        CoopNativeInput::FeelRefused().store(0);
+    }
+};
+CoopPlayerInput::Frame Press(std::uint16_t bits) {
+    CoopPlayerInput::Frame f;
+    f.pressed = bits;
+    f.held = bits;
+    return f;
+}
+constexpr auto kRoll = static_cast<std::uint8_t>(CoopNativeInput::Use::roll);
+constexpr auto kGuard = static_cast<std::uint8_t>(CoopNativeInput::Use::guard);
+constexpr auto kSword = static_cast<std::uint8_t>(CoopNativeInput::Use::sword);
+constexpr auto kSpin = static_cast<std::uint8_t>(CoopNativeInput::Use::spin);
+constexpr auto kJump = static_cast<std::uint8_t>(CoopNativeInput::Use::jump);
+constexpr auto kHammer = static_cast<std::uint8_t>(CoopNativeInput::Use::hammer);
+}  // namespace
+
+TEST_CASE("live uses U1: a confirmed roll plays on their real Player, unconfirmed, unmatched or switched off: their donor") {
+    NativeReset reset;
+    LiveUseReset live;
+    using CoopPuppet::Planner;
+    auto& gates = CoopNativeInput::TheGates();
+    for (const bool adult : {false, true}) {
+        INFO("adult " << adult);
+        CoopPuppet::PlannerSettings s;
+        s.native_player = true;
+        REQUIRE(s.live_uses);  // on by default
+        Planner p(s);
+        std::vector<CoopPuppet::Remote> remotes(1);
+        remotes[0].number = 2;
+        remotes[0].adult = adult;
+        remotes[0].young = !adult;
+        remotes[0].scene = "Kokiri";
+        remotes[0].anim = CoopPuppet::Anim{"Move"};
+        remotes[0].position = {10.0f, 0.0f, 10.0f};
+        CoopPuppet::SetNativeAllowed(1u << 2);
+        const auto plan = [&](std::uint64_t now) {
+            coop::protocol::PlayerPose m;
+            m.player_number = 2;
+            m.skeleton = CoopPose::SkeletonId(120, adult ? "Player_Adult" : "Player_Child");
+            CoopPose::Receive(m, now - 10);  // their poses come
+            auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{60.0f, 0, 10}, false, remotes, now);
+            REQUIRE(in.targets.size() == 1);
+            CHECK(in.targets[0].actor == CoopNativePlayer::RemoteActorFor(adult));
+            return in.targets[0];
+        };
+        std::uint64_t now = adult ? 500'000 : 300'000;  // (time only goes on: CoopPose keeps the newest)
+        CHECK_FALSE(plan(now).native_parked);  // walking: live
+        // An older sender (no words): a roll is their donor's, as today.
+        remotes[0].anim = CoopPuppet::Anim{"Rolling"};
+        CHECK(plan(now += 20).native_parked);
+        remotes[0].anim = CoopPuppet::Anim{"Move"};
+        plan(now += 20);
+        CHECK_FALSE(plan(now += Planner::kNativeBackMs).native_parked);
+        // Their press, then their sampled command enters Rolling: their real Player is given the press and rolls.
+        gates.Heard(2, {Press(0x1)}, now + 5);
+        remotes[0].anim = CoopPuppet::Anim{"Rolling"};
+        auto t = plan(now += 60);
+        CHECK_FALSE(t.native_parked);
+        CHECK(CoopPuppet::LiveUseOf(2) == kRoll);
+        CHECK(gates.Give(2, CoopPlayerInput::Frame{}, now).pressed == 0x1);
+        CHECK(gates.Give(2, CoopPlayerInput::Frame{}, now).pressed == 0);   // once
+        CoopPuppet::SetLiveOwnUse(2, kRoll);  // its own command: Rolling (Director::LiveOwn)
+        CHECK_FALSE(plan(now += 100).native_parked);
+        CHECK_FALSE(plan(now += 400).native_parked);  // matched: live for the whole roll
+        remotes[0].anim = CoopPuppet::Anim{"Move"};
+        CHECK_FALSE(plan(now += 20).native_parked);   // and on walking, no swap
+        CHECK(CoopPuppet::LiveUseOf(2) == 0);
+        CoopPuppet::SetLiveOwnUse(2, 0);
+        // No press waited for it: their donor at once (today's swap), back after kNativeBackMs of plain move.
+        remotes[0].anim = CoopPuppet::Anim{"Rolling"};
+        t = plan(now += 20);
+        CHECK(t.native_parked);
+        CHECK(t.park_why == std::string("an action: their look donor shows their pose"));
+        remotes[0].anim = CoopPuppet::Anim{"Move"};
+        plan(now += 20);
+        CHECK_FALSE(plan(now += Planner::kNativeBackMs).native_parked);
+        // Confirmed but their real Player never rolls here (a wall): live up to kLiveUseMatchMs, then their donor.
+        gates.Heard(2, {Press(0x1)}, now + 5);
+        remotes[0].anim = CoopPuppet::Anim{"Rolling"};
+        CHECK_FALSE(plan(now += 30).native_parked);
+        CHECK_FALSE(plan(now += Planner::kLiveUseMatchMs).native_parked);
+        CHECK(plan(now += 1).native_parked);
+        CHECK(plan(now += 200).native_parked);   // the rest of this use stays their donor's
+        CHECK(gates.Give(2, CoopPlayerInput::Frame{}, now).held == 0);   // (its held level ended)
+        remotes[0].anim = CoopPuppet::Anim{"Move"};
+        plan(now += 20);
+        CHECK_FALSE(plan(now += Planner::kNativeBackMs).native_parked);
+        // A downed player: never live.
+        gates.Heard(2, {Press(0x1)}, now + 5);
+        remotes[0].anim = CoopPuppet::Anim{"Rolling"};
+        remotes[0].downed = true;
+        CHECK(plan(now += 30).native_parked);
+        remotes[0].downed = false;
+        remotes[0].anim = CoopPuppet::Anim{"Move"};
+        plan(now += 20);
+        CHECK_FALSE(plan(now += Planner::kNativeBackMs).native_parked);
+        gates.ResetAll();
+    }
+    // LICHII_COOP_LIVE_USES=0 (settings.live_uses false): today, a confirmed press or not.
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    s.live_uses = false;
+    Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].young = true;
+    remotes[0].scene = "Kokiri";
+    remotes[0].anim = CoopPuppet::Anim{"Move"};
+    CoopPuppet::SetNativeAllowed(1u << 2);
+    const auto plan = [&](std::uint64_t now) {
+        coop::protocol::PlayerPose m;
+        m.player_number = 2;
+        m.skeleton = CoopPose::SkeletonId(120, "Player_Child");
+        CoopPose::Receive(m, now - 10);
+        return p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{60.0f, 0, 10}, false, remotes, now).targets.at(0);
+    };
+    std::uint64_t now = 900'000;
+    CHECK_FALSE(plan(now).native_parked);
+    gates.Heard(2, {Press(0x1)}, now + 5);
+    remotes[0].anim = CoopPuppet::Anim{"Rolling"};
+    CHECK(plan(now += 30).native_parked);
+    CHECK(gates.Give(2, CoopPlayerInput::Frame{}, now).pressed == 0);
+}
+
+TEST_CASE("live uses U1: the sword only with its harmless twin worn, guard held, 3 misses turn a family off") {
+    NativeReset reset;
+    LiveUseReset live;
+    using CoopPuppet::Planner;
+    auto& gates = CoopNativeInput::TheGates();
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 3;
+    remotes[0].adult = true;
+    remotes[0].scene = "Field";
+    remotes[0].anim = CoopPuppet::Anim{"Move"};
+    CoopPuppet::SetNativeAllowed(1u << 3);
+    const auto plan = [&](std::uint64_t now) {
+        coop::protocol::PlayerPose m;
+        m.player_number = 3;
+        m.skeleton = CoopPose::SkeletonId(120, "Player_Adult");
+        CoopPose::Receive(m, now - 10);
+        return p.Plan(kBase, std::string("Field"), CoopPuppet::Vec3{60.0f, 0, 10}, false, remotes, now).targets.at(0);
+    };
+    const auto walk = [&](std::uint64_t& now) {
+        remotes[0].anim = CoopPuppet::Anim{"Move"};
+        plan(now += 20);
+        CHECK_FALSE(plan(now += Planner::kNativeBackMs).native_parked);
+    };
+    std::uint64_t now = 400'000;
+    CHECK_FALSE(plan(now).native_parked);
+    // A swing with no twin on their real Player: their donor (a copy never deals damage of its own).
+    gates.Heard(3, {Press(0x2)}, now + 5);
+    remotes[0].anim = CoopPuppet::Anim{"CutS1"};
+    CHECK(plan(now += 30).native_parked);
+    CHECK(gates.Give(3, CoopPlayerInput::Frame{}, now).pressed == 0);
+    walk(now);
+    // The twin worn (Director::LiveOwn saw <sword>_CopyGear): live, and the combo's next swing gets its press.
+    CoopPuppet::SetLiveSwordOk(3, true);
+    gates.Heard(3, {Press(0x2)}, now + 5);
+    CHECK_FALSE(plan(now += 30).native_parked);  // (still Move)
+    remotes[0].anim = CoopPuppet::Anim{"CutS1"};
+    CHECK_FALSE(plan(now += 20).native_parked);
+    CHECK(gates.Give(3, CoopPlayerInput::Frame{}, now).pressed == 0x2);
+    CoopPuppet::SetLiveOwnUse(3, kSword);
+    CHECK_FALSE(plan(now += 50).native_parked);
+    gates.Heard(3, {CoopPlayerInput::Frame{}}, now);
+    gates.Heard(3, {Press(0x2)}, now + 40);
+    remotes[0].anim = CoopPuppet::Anim{"CutS2"};
+    CHECK_FALSE(plan(now += 60).native_parked);
+    CHECK(gates.Give(3, CoopPlayerInput::Frame{}, now).pressed == 0x2);
+    CoopPuppet::SetLiveOwnUse(3, 0);
+    walk(now);
+    // The shield: held while their command stays in the guard, released when it leaves.
+    gates.Heard(3, {Press(0x8)}, now + 5);
+    remotes[0].anim = CoopPuppet::Anim{"CrouchGuard"};
+    CHECK_FALSE(plan(now += 30).native_parked);
+    CHECK(CoopPuppet::LiveUseOf(3) == kGuard);
+    CHECK(gates.Give(3, Press(0x8), now).held == 0x8);
+    CoopPuppet::SetLiveOwnUse(3, kGuard);
+    CHECK_FALSE(plan(now += 1000).native_parked);
+    CHECK(gates.Give(3, Press(0x8), now).held == 0x8);
+    remotes[0].anim = CoopPuppet::Anim{"Move"};
+    plan(now += 20);
+    const auto out = gates.Give(3, CoopPlayerInput::Frame{}, now);
+    CHECK(out.held == 0);
+    CHECK(out.released == 0x1);
+    CoopPuppet::SetLiveOwnUse(3, 0);
+    walk(now);
+    // Three rolls their real Player does not match within 10 s: roll off until the scene changes (said once).
+    p.TakeNotes();
+    for (int i = 0; i < 3; ++i) {
+        gates.Heard(3, {CoopPlayerInput::Frame{}}, now);
+        gates.Heard(3, {Press(0x1)}, now + 5);
+        remotes[0].anim = CoopPuppet::Anim{"Rolling"};
+        CHECK_FALSE(plan(now += 30).native_parked);
+        CHECK(plan(now += Planner::kLiveUseMatchMs + 1).native_parked);
+        walk(now);
+    }
+    bool off = false;
+    for (const auto& line : p.TakeNotes()) off = off || line.find("family roll off until the scene changes") != std::string::npos;
+    CHECK(off);
+    gates.Heard(3, {Press(0x1)}, now + 5);
+    remotes[0].anim = CoopPuppet::Anim{"Rolling"};
+    CHECK(plan(now += 30).native_parked);   // off: their donor at once
+    walk(now);
+    remotes[0].scene = "Kakariko";          // a new scene: on again
+    const auto plan2 = [&](std::uint64_t at) {
+        coop::protocol::PlayerPose m;
+        m.player_number = 3;
+        m.skeleton = CoopPose::SkeletonId(120, "Player_Adult");
+        CoopPose::Receive(m, at - 10);
+        return p.Plan(kBase, std::string("Kakariko"), CoopPuppet::Vec3{60.0f, 0, 10}, false, remotes, at).targets.at(0);
+    };
+    plan2(now += 20);
+    CHECK_FALSE(plan2(now += Planner::kNativeBackMs).native_parked);
+    gates.Heard(3, {Press(0x1)}, now + 5);
+    remotes[0].anim = CoopPuppet::Anim{"Rolling"};
+    CHECK_FALSE(plan2(now += 30).native_parked);
+    // The 5 s line.
+    p.TakeNotes();
+    plan2(now += 5000);
+    bool said = false;
+    for (const auto& line : p.TakeNotes()) {
+        if (line.rfind("live use: P3 given ", 0) == 0) {
+            said = true;
+            CHECK(line.find("donor fallbacks") != std::string::npos);
+        }
+    }
+    CHECK(said);
+}
+
+TEST_CASE("live uses U1: two to five players, each on their own gate") {
+    NativeReset reset;
+    LiveUseReset live;
+    using CoopPuppet::Planner;
+    auto& gates = CoopNativeInput::TheGates();
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(4);
+    for (std::uint8_t i = 0; i < 4; ++i) {
+        remotes[i].number = static_cast<std::uint8_t>(2 + i);
+        remotes[i].adult = (i % 2) == 1;
+        remotes[i].young = !remotes[i].adult;
+        remotes[i].scene = "Kokiri";
+        remotes[i].anim = CoopPuppet::Anim{"Move"};
+        remotes[i].position = {10.0f + i, 0.0f, 10.0f};
+    }
+    CoopPuppet::SetNativeAllowed(0x3cu);
+    const auto plan = [&](std::uint64_t now) {
+        for (const auto& r : remotes) {
+            coop::protocol::PlayerPose m;
+            m.player_number = r.number;
+            m.skeleton = CoopPose::SkeletonId(120, r.adult ? "Player_Adult" : "Player_Child");
+            CoopPose::Receive(m, now - 10);
+        }
+        auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{60.0f, 0, 10}, false, remotes, now);
+        std::map<std::uint8_t, bool> parked;
+        for (const auto& t : in.targets) {
+            if (t.number >= 2 && t.number <= 5) parked[t.number] = t.native_parked;
+        }
+        return parked;
+    };
+    std::uint64_t now = 600'000;
+    auto parked = plan(now);
+    for (std::uint8_t n = 2; n <= 5; ++n) CHECK_FALSE(parked[n]);
+    // Players 2 and 3 press and roll; 4 rolls with no press of theirs; 5 walks on (their words were seen too).
+    gates.Heard(2, {Press(0x1)}, now + 5);
+    gates.Heard(3, {Press(0x1)}, now + 5);
+    gates.Heard(5, {Press(0x10)}, now + 5);   // a press that no family confirms (a talk)
+    gates.Heard(4, {CoopPlayerInput::Frame{0, 0x4, 0, {}}}, now + 5);
+    for (std::uint8_t i = 0; i < 3; ++i) remotes[i].anim = CoopPuppet::Anim{"Rolling"};
+    parked = plan(now += 40);
+    CHECK_FALSE(parked[2]);
+    CHECK_FALSE(parked[3]);
+    CHECK(parked[4]);
+    CHECK_FALSE(parked[5]);
+    CHECK(gates.Give(2, CoopPlayerInput::Frame{}, now).pressed == 0x1);
+    CHECK(gates.Give(3, CoopPlayerInput::Frame{}, now).pressed == 0x1);
+    CHECK(gates.Give(4, CoopPlayerInput::Frame{}, now).pressed == 0);
+    CHECK(gates.Give(5, CoopPlayerInput::Frame{}, now + 200).pressed == 0);   // dropped: never given
+}
+
+TEST_CASE("live uses U4: hammer, stick, spin and jump attack live only with harmless twins and the feel guard") {
+    NativeReset reset;
+    LiveUseReset live;
+    using CoopPuppet::Planner;
+    auto& gates = CoopNativeInput::TheGates();
+    for (const bool adult : {false, true}) {
+        INFO("adult " << adult);  // (stick = child, hammer = adult)
+        LiveUseReset::Clear();
+        CoopPuppet::PlannerSettings s;
+        s.native_player = true;
+        Planner p(s);
+        std::vector<CoopPuppet::Remote> remotes(1);
+        remotes[0].number = 4;
+        remotes[0].adult = adult;
+        remotes[0].young = !adult;
+        remotes[0].scene = "Field";
+        remotes[0].anim = CoopPuppet::Anim{"Move"};
+        CoopPuppet::SetNativeAllowed(1u << 4);
+        const auto plan = [&](std::uint64_t now) {
+            coop::protocol::PlayerPose m;
+            m.player_number = 4;
+            m.skeleton = CoopPose::SkeletonId(120, adult ? "Player_Adult" : "Player_Child");
+            CoopPose::Receive(m, now - 10);
+            return p.Plan(kBase, std::string("Field"), CoopPuppet::Vec3{60.0f, 0, 10}, false, remotes, now).targets.at(0);
+        };
+        const auto walk = [&](std::uint64_t& now) {
+            CoopPuppet::SetLiveOwnUse(4, 0);
+            remotes[0].anim = CoopPuppet::Anim{"Move"};
+            plan(now += 20);
+            CHECK_FALSE(plan(now += Planner::kNativeBackMs).native_parked);
+        };
+        // The worn pieces as Director::LiveOwn reads them (ArmedHarmless / HammerWorn).
+        std::array<std::string, CoopPuppet::kGearCount> worn{};
+        const std::string piece = adult ? "Weapon_Hammer" : "Weapon_DekuStick";
+        const std::size_t at = adult ? CoopPuppet::kGearTool : CoopPuppet::kGearSubWeapon;
+        worn[0] = adult ? "Weapon_Sword_Master_CopyGear" : "Weapon_Sword_Kokiri_CopyGear";
+        worn[at] = piece;  // the game's own piece beside the sword twin: NOT harmless
+        CHECK_FALSE(CoopPuppet::ArmedHarmless(worn));
+        CoopPuppet::SetLiveSwordOk(4, CoopPuppet::ArmedHarmless(worn));
+        CoopPuppet::SetLiveHammerWorn(4, CoopPuppet::HammerWorn(worn));
+        std::uint64_t now = adult ? 900'000 : 800'000;
+        CHECK_FALSE(plan(now).native_parked);
+        // A swing with the game's own hammer / stick worn: their donor, never given.
+        gates.Heard(4, {Press(0x2)}, now + 5);
+        remotes[0].anim = CoopPuppet::Anim{"CutS1"};
+        CHECK(plan(now += 30).native_parked);
+        CHECK(gates.Give(4, CoopPlayerInput::Frame{}, now).pressed == 0);
+        walk(now);
+        // Its twin worn too: harmless.
+        worn[at] = piece + "_CopyGear";
+        CHECK(CoopPuppet::ArmedHarmless(worn));
+        CHECK(CoopPuppet::HammerWorn(worn) == adult);
+        CoopPuppet::SetLiveSwordOk(4, true);
+        CoopPuppet::SetLiveHammerWorn(4, CoopPuppet::HammerWorn(worn));
+        // Feel guard off: the stick's swing is live (no feel of its own), the hammer's swing is not (its pound shakes).
+        gates.Heard(4, {Press(0x2)}, now + 5);
+        remotes[0].anim = CoopPuppet::Anim{"CutS1"};
+        if (adult) {
+            CHECK(plan(now += 30).native_parked);
+            CHECK(gates.Give(4, CoopPlayerInput::Frame{}, now).pressed == 0);
+        } else {
+            CHECK_FALSE(plan(now += 30).native_parked);
+            CHECK(gates.Give(4, CoopPlayerInput::Frame{}, now).pressed == 0x2);
+            CoopPuppet::SetLiveOwnUse(4, kSword);
+            CHECK_FALSE(plan(now += 50).native_parked);
+        }
+        walk(now);
+        // A spin with the guard off: their donor.
+        gates.Heard(4, {Press(0x2)}, now + 5);
+        remotes[0].anim = CoopPuppet::Anim{"ChargeAttack"};
+        CHECK(plan(now += 30).native_parked);
+        CHECK(gates.Give(4, CoopPlayerInput::Frame{}, now).pressed == 0);
+        walk(now);
+        CHECK_FALSE(CoopPuppet::LiveFamilyAllowed(4, kSpin));
+        CHECK_FALSE(CoopPuppet::LiveFamilyAllowed(4, kJump));
+        CHECK_FALSE(CoopPuppet::LiveFamilyAllowed(4, kHammer));
+        // The guard on (hookshot: copy ctx + refuse + the feel wraps).
+        CoopNativeInput::FeelGuardOn().store(true);
+        CHECK(CoopPuppet::LiveFamilyAllowed(4, kSpin));
+        CHECK(CoopPuppet::LiveFamilyAllowed(4, kSword));
+        // Swing, held into the charge: one press, kept held across the chain; the copy follows: live throughout.
+        gates.Heard(4, {Press(0x2)}, now + 5);
+        remotes[0].anim = CoopPuppet::Anim{"CutS1"};
+        CHECK_FALSE(plan(now += 30).native_parked);
+        CHECK(gates.Give(4, CoopPlayerInput::Frame{}, now).pressed == 0x2);
+        CoopPuppet::SetLiveOwnUse(4, kSword);
+        CHECK_FALSE(plan(now += 100).native_parked);
+        remotes[0].anim = CoopPuppet::Anim{"ChargeWait"};
+        CHECK_FALSE(plan(now += 100).native_parked);
+        CHECK(CoopPuppet::LiveUseOf(4) == kSpin);
+        auto out = gates.Give(4, CoopPlayerInput::Frame{}, now);
+        CHECK(out.pressed == 0);
+        CHECK(out.held == 0x2);  // the charge is held
+        CoopPuppet::SetLiveOwnUse(4, kSpin);
+        CoopNativeInput::FeelRefused().fetch_add(2);  // the guard refused the copy's shake / rumble
+        CHECK_FALSE(plan(now += 100).native_parked);
+        remotes[0].anim = CoopPuppet::Anim{"ChargeAttack"};
+        CHECK_FALSE(plan(now += 300).native_parked);
+        // A copy that does not follow into the new family within kLiveUseMatchMs: their donor.
+        gates.Heard(4, {CoopPlayerInput::Frame{}}, now);
+        walk(now);
+        gates.Heard(4, {Press(0x1)}, now + 5);
+        remotes[0].anim = CoopPuppet::Anim{"CutJumpSt"};
+        CHECK_FALSE(plan(now += 30).native_parked);
+        CHECK(gates.Give(4, CoopPlayerInput::Frame{}, now).pressed == 0x1);
+        CHECK(CoopPuppet::LiveUseOf(4) == kJump);
+        CoopPuppet::SetLiveOwnUse(4, kJump);
+        CHECK_FALSE(plan(now += 50).native_parked);
+        remotes[0].anim = CoopPuppet::Anim{"CutAfterLand"};  // (still jump)
+        CHECK_FALSE(plan(now += 50).native_parked);
+        remotes[0].anim = CoopPuppet::Anim{"CutS1"};         // the landing swing: chain
+        CHECK_FALSE(plan(now += 50).native_parked);
+        CHECK(plan(now += Planner::kLiveUseMatchMs + 1).native_parked);  // copy still in jump: donor
+        walk(now);
+        if (adult) {
+            // The pound: CutS1 into CutHammerAfter on the same press.
+            gates.Heard(4, {Press(0x20)}, now + 5);
+            remotes[0].anim = CoopPuppet::Anim{"CutS1"};
+            CHECK_FALSE(plan(now += 30).native_parked);
+            CHECK(gates.Give(4, CoopPlayerInput::Frame{}, now).pressed == 0x20);
+            CoopPuppet::SetLiveOwnUse(4, kSword);
+            CHECK_FALSE(plan(now += 60).native_parked);
+            remotes[0].anim = CoopPuppet::Anim{"CutHammerAfter"};
+            CoopPuppet::SetLiveOwnUse(4, kHammer);
+            CHECK_FALSE(plan(now += 60).native_parked);
+            CHECK(CoopPuppet::LiveUseOf(4) == kHammer);
+            walk(now);
+        }
+        // The 5 s line names the U4 families and the refused feel.
+        p.TakeNotes();
+        plan(now += 5000);
+        bool said = false;
+        for (const auto& line : p.TakeNotes()) {
+            if (line.rfind("live use: P4 given ", 0) != 0) continue;
+            said = true;
+            CHECK(line.find("spin ") != std::string::npos);
+            CHECK(line.find("jump ") != std::string::npos);
+            CHECK(line.find("hammer ") != std::string::npos);
+            CHECK(line.find("copy feel refused 2") != std::string::npos);
+        }
+        CHECK(said);
+        CoopNativeInput::FeelGuardOn().store(false);
+    }
+}
+
+TEST_CASE("live uses U4: switch off = today, and two to five players each on their own armed check") {
+    NativeReset reset;
+    LiveUseReset live;
+    using CoopPuppet::Planner;
+    auto& gates = CoopNativeInput::TheGates();
+    CoopNativeInput::FeelGuardOn().store(true);
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    s.live_uses = false;  // LICHII_COOP_LIVE_USES=0
+    for (const bool on : {false, true}) {
+        INFO("live uses " << on);
+        s.live_uses = on;
+        Planner p(s);
+        std::vector<CoopPuppet::Remote> remotes(4);
+        for (std::uint8_t i = 0; i < 4; ++i) {
+            remotes[i].number = static_cast<std::uint8_t>(2 + i);
+            remotes[i].adult = (i % 2) == 1;
+            remotes[i].young = !remotes[i].adult;
+            remotes[i].scene = "Kokiri";
+            remotes[i].anim = CoopPuppet::Anim{"Move"};
+            remotes[i].position = {10.0f + i, 0.0f, 10.0f};
+            CoopPuppet::SetLiveSwordOk(static_cast<std::uint8_t>(2 + i), i != 2);  // player 4: the game's own sword
+        }
+        CoopPuppet::SetNativeAllowed(0x3cu);
+        const auto plan = [&](std::uint64_t now) {
+            for (const auto& r : remotes) {
+                coop::protocol::PlayerPose m;
+                m.player_number = r.number;
+                m.skeleton = CoopPose::SkeletonId(120, r.adult ? "Player_Adult" : "Player_Child");
+                CoopPose::Receive(m, now - 10);
+            }
+            auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{60.0f, 0, 10}, false, remotes, now);
+            std::map<std::uint8_t, bool> parked;
+            for (const auto& t : in.targets) {
+                if (t.number >= 2 && t.number <= 5) parked[t.number] = t.native_parked;
+            }
+            return parked;
+        };
+        std::uint64_t now = on ? 1'300'000 : 1'200'000;
+        auto parked = plan(now);
+        for (std::uint8_t n = 2; n <= 5; ++n) CHECK_FALSE(parked[n]);
+        for (std::uint8_t n = 2; n <= 5; ++n) gates.Heard(n, {Press(0x2)}, now + 5);
+        for (auto& r : remotes) r.anim = CoopPuppet::Anim{"ChargeAttack"};
+        parked = plan(now += 40);
+        for (std::uint8_t n = 2; n <= 5; ++n) {
+            INFO("player " << int(n));
+            const bool live_spin = on && n != 4;
+            CHECK(parked[n] == !live_spin);
+            CHECK(gates.Give(n, CoopPlayerInput::Frame{}, now).pressed == (live_spin ? 0x2 : 0));
+        }
+        gates.ResetAll();
+    }
+}
+
+TEST_CASE("live uses U1/U2: the pack's gear twins are read from the manifest and named per item") {
+    using CoopNativePlayer::PackNativeGear;
+    const auto gear = PackNativeGear(R"({"native_copies": ["CoopNative_Child"], "native_gear": ["Weapon_Sword_Kokiri_CopyGear", "Weapon_Shield_Deku_CopyGear", "Weapon_Sword_Kokiri_CopyGear", "Bad"]})");
+    REQUIRE(gear.size() == 2);
+    CHECK(gear[0] == "Weapon_Sword_Kokiri_CopyGear");
+    CHECK(PackNativeGear(R"({"native_copies": []})").empty());
+    CoopPuppet::SetNativeGear(gear);
+    CHECK(CoopPuppet::NativeGearTwin("Weapon_Sword_Kokiri"));
+    CHECK(CoopPuppet::NativeGearTwin("Weapon_Shield_Deku"));
+    CHECK_FALSE(CoopPuppet::NativeGearTwin("Weapon_Sword_Master"));
+    CHECK_FALSE(CoopPuppet::NativeGearTwin("Weapon_Sword_Kokiri_CopyGear"));
+    CoopPuppet::SetNativeGear({});
+    CHECK_FALSE(CoopPuppet::NativeGearTwin("Weapon_Sword_Kokiri"));
 }

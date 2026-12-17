@@ -198,6 +198,19 @@ Check ($null -ne $rc2 -and $rc2.Count -eq 1 -and $rc2.Text -match '(?s)Flags no 
 $census14b = $census14.Replace('0x1a2b3c4d', '0x5e6f7a8b').Replace('0x0badf00d', '0x0c0ffee0')
 $rc3 = Get-Report13 'c3' @($census14, $census14b, $near13)
 Check ($null -ne $rc3 -and $rc3.Text -match '0x1a2b3c4d' -and $rc3.Text -match '0x5e6f7a8b') 'two census lines naming other flags are both in the report'
+# design-room-direct-way-0144 E: the direct way's outcome lines are never a problem, never counted; beside a problem they
+# are their own section, "Ways to the host" (as problem_report.py)
+$ways44 = @('[hos host] coop: host: direct way: guest let through, after 1480 ms',
+    '[hos host] coop: host: direct way: no, another join password',
+    '[gst join] coop: join: direct way: result punched, 2210 ms',
+    '[gst join] coop: join: direct way: silent 10 s, now through the relay')
+Check (@($ways44 | Where-Object { (Get-ProblemKind $_) -eq 'way' -and -not (Test-ProblemLine $_) }).Count -eq 4) 'the four direct way lines are way lines, not problems'
+Check ($null -eq (Get-Report13 'w1' $ways44)) 'the direct way lines alone make no report'
+$rw2 = Get-Report13 'w2' ($ways44 + @($near13))
+Check ($null -ne $rw2 -and $rw2.Count -eq 1) 'beside a problem the direct way lines count no problem of their own'
+Check ($null -ne $rw2 -and $rw2.Text.Contains('Ways to the host (how room guests reached the host; not problems):')) 'beside a problem the direct way lines are their own section'
+$rwTail = if ($null -ne $rw2) { ($rw2.Text -split 'Ways to the host', 2)[1] } else { '' }
+Check (@('guest let through, after', 'no, another join password', 'result punched', 'silent 10 s, now through the relay' | Where-Object { $rwTail.Contains($_) }).Count -eq 4 -and -not $rwTail.Contains('could not answer')) 'all four direct way lines are in "Ways to the host", the problem is not'
 Check ($null -ne $r4 -and $r4.Count -eq 2 -and $r4.Text -match 'timed out before it gave an actor') 'a pair line beside its abandon line is a problem'
 $r5 = Get-Report13 '5' @($pair13, $near13)
 Check ($null -ne $r5 -and $r5.Count -eq 1 -and $r5.Text -notmatch 'timed out before it gave an actor') 'a pair line beside another problem is dropped'

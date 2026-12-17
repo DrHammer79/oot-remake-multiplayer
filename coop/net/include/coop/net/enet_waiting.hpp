@@ -22,6 +22,7 @@
 #include <enet/enet.h>
 
 #include <cstddef>
+#include <span>
 
 #include "coop/protocol/messages/flags.hpp"
 
@@ -87,6 +88,30 @@ inline std::size_t mend_waiting_data(ENetPeer& peer) {
   const std::size_t extra = peer.totalWaitingData > real ? peer.totalWaitingData - real : 0;
   peer.totalWaitingData = real;
   return extra;
+}
+
+// Steam ways (design-direct-connection-0144 phase 2): a datagram whose ENet header names this peer (its incoming
+// peer id); never a CONNECT (it names no peer yet). Only such a datagram from a player's other way is handed to it.
+inline bool addressed_to(const ENetPeer& peer, std::span<const std::uint8_t> datagram) {
+  if (datagram.size() < 2) return false;
+  const auto id = static_cast<enet_uint16>((datagram[0] << 8) | datagram[1]) &
+                  static_cast<enet_uint16>(~(ENET_PROTOCOL_HEADER_FLAG_MASK | ENET_PROTOCOL_HEADER_SESSION_MASK));
+  return id == peer.incomingPeerID;
+}
+
+// Steam ways (design-direct-connection-0144 phase 2): the peer was moved to another way; the reliable commands still
+// unacknowledged went on the old one, perhaps a dead one, with a resend time doubled by every loss there. They go
+// again at the next service, with the peer's own resend time (its round trip + 4 variances) as if sent once: ENet then
+// takes up its usual doubling from there. sendAttempts and the peer's time-out counting are not touched.
+inline void resend_in_flight(ENetPeer& peer, enet_uint32 service_time) {
+  const enet_uint32 fresh = peer.roundTripTime + 4 * peer.roundTripTimeVariance;
+  for (ENetListIterator it = enet_list_begin(&peer.sentReliableCommands); it != enet_list_end(&peer.sentReliableCommands);
+       it = enet_list_next(it)) {
+    auto* command = reinterpret_cast<ENetOutgoingCommand*>(it);
+    command->roundTripTimeout = fresh;
+    command->sentTime = service_time - fresh;   // (due now)
+  }
+  if (!enet_list_empty(&peer.sentReliableCommands)) peer.nextTimeout = service_time;
 }
 
 }  // namespace coop::net

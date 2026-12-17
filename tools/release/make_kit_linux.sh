@@ -8,12 +8,16 @@
 #   tools/release/make_kit_linux.sh --module build/hookshot/hookshot_coop.so --server build/server/coop_server \
 #       --licenses build --builders squadala-builders.json [--release v0.1.0-beta1] [--out dist] [--no-zip]
 #       [--delta-from Squadala-<prev>-linux.zip]   (the changed-files update beside the zip: see the step at the end)
-#       [--steam-link build/steam_link/squadala-steam-link] [--steam-api libsteam_api.so]
+#       [--steam-link build/steam_link/squadala-steam-link] [--steam-api libsteam_api.so | --steam-sdk DIR] [--test-kit]
 #
 # --steam-link: the Steam link program (design-steam-relay-0144 phase 3; steam_link/, MIT): data/longshot/ with
 # steam_appid.txt, put beside the module by longshot-install.sh. None: the kit has no Steam link (the game offers no
 # Steam rows). --steam-api: libsteam_api.so from the Steamworks SDK's redistributable_bin; none: the Steam link loads an
 # installed Spacewar's (steam://install/480).
+# --steam-sdk DIR (default: the environment variable SQUADALA_STEAM_SDK): the folder outside the repo with the
+# maintainer's copy of the SDK's redistributable_bin; linux64/libsteam_api.so is taken from it unchanged (owner 12-17,
+# design-direct-connection-0144 section 7 Q1; the repo holds no Valve file). A release/rc kit (--release v1.2.3...) needs
+# the Steam link and that library, or it stops; any other kit, or --test-kit (a kit no player gets), only warns.
 #
 # --builders (needed): the squadala-builders.json of this release (CI's squadala-builder workflow) with a linux-x64
 # program: the kit installs Squadala onto the player's Longshot 4 (scripts/longshot-install.sh), and carries a static
@@ -43,7 +47,7 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 module='' server='' licenses='' release='' builders='' out=$repo/dist zip=1 layout='' commit='' cache='' delta_from=''
-steam_link='' steam_api=''
+steam_link='' steam_api='' steam_sdk='' test_kit=0
 while (($#)); do
     case $1 in
         --module) module=$2; shift ;;
@@ -59,6 +63,8 @@ while (($#)); do
         --cache) cache=$2; shift ;;
         --steam-link) steam_link=$2; shift ;;
         --steam-api) steam_api=$2; shift ;;
+        --steam-sdk) steam_sdk=$2; shift ;;
+        --test-kit) test_kit=1 ;;
         *) echo "make_kit_linux: unknown option $1" >&2; exit 2 ;;
     esac
     shift
@@ -75,9 +81,32 @@ file -b "$server" 2>/dev/null | grep -q 'ELF 64-bit.*x86-64' || die "$server is 
 if [[ -n $steam_link ]]; then
     file -b "$steam_link" 2>/dev/null | grep -q 'ELF 64-bit.*x86-64' || die "--steam-link: '$steam_link' is not an x86-64 Linux program"
 fi
+# Steam's library (design-direct-connection-0144 section 7 Q1): from --steam-api, else the SDK folder; a release kit must have it
+[[ -n $steam_sdk ]] || steam_sdk=${SQUADALA_STEAM_SDK:-}
+steam_release=0
+[[ $test_kit == 0 && $release =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]] && steam_release=1
+if [[ $steam_release == 1 && -z $steam_link ]]; then
+    die "release kit $release: no --steam-link: a release kit carries the Steam link and Steam's library (--test-kit for a kit no player gets)"
+fi
+if [[ -n $steam_link && -z $steam_api && -n $steam_sdk ]]; then
+    for c in "$steam_sdk/linux64/libsteam_api.so" "$steam_sdk/redistributable_bin/linux64/libsteam_api.so" \
+             "$steam_sdk/sdk/redistributable_bin/linux64/libsteam_api.so" "$steam_sdk/libsteam_api.so"; do
+        if [[ -f $c ]]; then steam_api=$c; break; fi
+    done
+    [[ -n $steam_api ]] || echo "make_kit_linux: no linux64/libsteam_api.so in the Steam SDK folder '$steam_sdk'" >&2
+fi
 if [[ -n $steam_api ]]; then
     [[ -n $steam_link ]] || die '--steam-api without --steam-link: nothing would use it'
     [[ ${steam_api##*/} == libsteam_api.so && -f $steam_api ]] || die "--steam-api: no libsteam_api.so at '$steam_api'"
+    steam_kind=$(file -b "$steam_api" 2>/dev/null)
+    if [[ $steam_kind != *'ELF 64-bit'* || $steam_kind != *'shared object'* || $steam_kind != *x86-64* ]]; then
+        [[ $steam_release == 0 ]] || die "release kit $release: '$steam_api' is not an x86-64 Linux library: only the Steamworks SDK's own file ships"
+        echo "make_kit_linux: WARNING (test kit): '$steam_api' is not an x86-64 Linux library" >&2
+    fi
+elif [[ $steam_release == 1 ]]; then
+    die "release kit $release: no libsteam_api.so. Give the folder with the Steamworks SDK's redistributable_bin copy (linux64/libsteam_api.so): --steam-sdk DIR or the environment variable SQUADALA_STEAM_SDK (never a file in the repo); --test-kit for a kit no player gets"
+elif [[ -n $steam_link ]]; then
+    echo "make_kit_linux: WARNING (test kit): no libsteam_api.so (--steam-sdk / SQUADALA_STEAM_SDK): this kit's Steam link loads an installed Spacewar's" >&2
 fi
 # (the licences where the build's CMakeCache says the sources are: _deps/<name>-src, or a source given from outside)
 . "$repo/tools/release/kit_deps.sh"
@@ -255,6 +284,28 @@ cp -- "$enet_licence" "$kit/data/licenses/ENet-MIT.txt"
 cp -- "$fmt_licence" "$kit/data/licenses/fmt-MIT.txt"
 cp -- "$speex_licence" "$kit/data/licenses/speexdsp-BSD.txt"
 if [[ -n $steam_link ]]; then text "$repo/steam_link/LICENSE" "$kit/data/licenses/squadala-steam-link-MIT.txt"; fi
+steam_sha=''
+if [[ -n $steam_api ]]; then   # (the notice for Steam's library: tools/release/steam_sdk.ps1 Get-SteamNoticeLines, the same words)
+    steam_sha=$(sha256sum "$steam_api" | cut -d' ' -f1)
+    steam_win=''
+    for c in "$steam_sdk/win64/steam_api64.dll" "$steam_sdk/redistributable_bin/win64/steam_api64.dll" "$steam_sdk/sdk/redistributable_bin/win64/steam_api64.dll"; do
+        if [[ -n $steam_sdk && -f $c ]]; then steam_win=$(sha256sum "$c" | cut -d' ' -f1); break; fi
+    done
+    {
+        echo 'Steamworks API library (libsteam_api.so)'
+        echo
+        echo "data/longshot/libsteam_api.so is Valve Corporation's Steamworks API library, from the Steamworks SDK's redistributable files,"
+        echo 'unchanged. Copyright Valve Corporation. It is shipped under the Steamworks SDK Access Agreement'
+        echo '(https://partner.steamgames.com/documentation/sdk_access_agreement), not under the GPL-3.0 of the co-op code.'
+        echo 'Only the separate program squadala-steam-link (MIT, squadala-steam-link-MIT.txt) loads it; the GPL co-op code'
+        echo 'never does and talks to the Steam link only over 127.0.0.1. Steam is a trademark of Valve Corporation.'
+        echo 'Without this file (a virus checker removed it, say) the Steam link uses the copy of an installed Spacewar'
+        echo "(Steam's free App 480), as kits without it always did."
+        echo
+        echo "data/longshot/libsteam_api.so  sha256 $steam_sha"
+        if [[ -n $steam_win ]]; then echo "win64/steam_api64.dll (the same SDK's other platform file)  sha256 $steam_win"; fi
+    } >"$kit/data/licenses/Steamworks-SDK-NOTICE.txt"
+fi
 
 [[ -z $commit || $commit =~ ^[0-9a-f]{40}$ ]] || die "--commit: a full commit sha, not '$commit'"
 branch=export dirty=''
@@ -290,6 +341,7 @@ longshot pin: $ls_commit ($ls_tag)
 hookshot_coop.so: $(sha16 "$module") (sha256, first 16)
 coop_server: $(sha16 "$server") (sha256, first 16)
 EOF
+if [[ -n $steam_sha ]]; then echo "libsteam_api.so: $steam_sha (sha256; Valve's Steamworks SDK file, unchanged)" >>"$kit/VERSION.txt"; fi
 
 # Nothing of the game, of an emulator or of anyone's data, and no compiled Python.
 find "$top" -name __pycache__ -prune -exec rm -rf {} +
