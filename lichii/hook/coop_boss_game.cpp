@@ -29,6 +29,8 @@
 #include "coop_dbno_game.h"  // design-boss-twinrova-ganondorf-0144 G1: OurState
 #include "coop_core_switches.h"  // design-boss-owner-model-0144 phase 1b: BossSteerAll
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 phase 1
+#include "coop_boss_shield.h"  // build-twinrova-sisters-idle-0144: Held
+#include "coop_boss_sisters.h"  // build-twinrova-sisters-idle-0144 P2
 #include <map>
 #include "coop_brain_state.h"  // design-boss-event-flag-0142 P0: TakeAskRises
 #include "coop_enemy_forms_game.h"  // fix-form-place-move-0143: a move while formed (PlaceMove)
@@ -1143,6 +1145,12 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     Watch(event_running, scene);
     Asks(session != nullptr);
     RushEndStep(session != nullptr, scene);
+    if (const auto line = CoopBossSisters::Step(
+            CoopBossOrders::TheTable(), CoopBossNative::TheTable(), CoopBrainState::TheTable(),
+            session == nullptr || event_running || in_menu || CoopDbno::OurState() != CoopDbno::State::up ||
+                CoopBossShield::TheFight().Held() != 0)) {
+        LOG_INFO(Core, "coop: {}", *line);
+    }
 }
 
 namespace {

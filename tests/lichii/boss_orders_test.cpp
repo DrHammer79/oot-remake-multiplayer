@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "coop_boss_orders.h"
+#include "coop_boss_sisters.h"
 
 using namespace CoopBossOrders;
 
@@ -1133,4 +1134,136 @@ TEST_CASE("P6b: neither the body nor the hand ours: answers run and nothing is p
     const auto calls = Frame(t, g);
     REQUIRE(calls.size() == 3);  // the block, then both
     CHECK(t.GetCounts().answers_delivered == 2);  // both (an answer is an event: none dropped)
+}
+
+namespace {
+
+// build-twinrova-sisters-idle-0144: the three tables of one game with both sisters in them, stepped together.
+struct SistersGame {
+    static constexpr std::uint64_t kBsaK = 0x5000000, kBsaM = 0x5100000;
+    Table orders;
+    CoopBossNative::Table bosses;
+    CoopBrainState::Table board;
+    FakeGuest g;
+    Role role = Role::owner;
+    bool dead = false;
+    bool blocked = false;
+    int said = 0;
+    int chose = 0;  // brain verbs set again
+
+    SistersGame() {
+        orders.SetOn(true);
+        bosses.SetOn(true, true);
+        Walk();
+    }
+    void Walk() {
+        const bool ours = role == Role::owner;
+        const std::uint8_t owner = ours ? 1 : 2;
+        const char* kotake = "Enemy_DungeonBoss_Kotake";
+        const char* koume = "Enemy_DungeonBoss_Koume";
+        orders.Publish(std::vector<Member>{Member{kKotake, role, owner, kotake}, Member{kKoume, role, owner, koume}});
+        const auto boss = [&](std::uint64_t actor, std::uint64_t bsa, const char* name) {
+            CoopBossNative::Boss b{actor, bsa, ours ? CoopBossNative::Role::owner : CoopBossNative::Role::copy, name,
+                                   owner};
+            b.animation = "Wait";
+            b.life = 20;
+            return b;
+        };
+        auto first = boss(kKotake, kBsaK, kotake);
+        if (dead) {
+            first.life = 0;
+            first.own_death = true;
+        }
+        bosses.Publish({first, boss(kKoume, kBsaM, koume)});
+        const auto state = ours ? CoopBrainState::Role::owner : CoopBrainState::Role::copy;
+        board.Publish(std::vector<CoopBrainState::Member>{{kKotake, state, owner, kotake, false},
+                                                          {kKoume, state, owner, koume, false}});
+    }
+    void Run(std::uint64_t frames) {
+        for (std::uint64_t i = 0; i < frames; ++i) {
+            Frame(orders, g);
+            auto c = bosses.Step(g, false, 0, kMain);
+            for (int n = 0; c && n < 16; ++n) {
+                chose += c->function == kMain + CoopBossNative::addr::kSetBrainVerb ? 1 : 0;
+                c = bosses.Step(g, true, 1, kMain);
+            }
+            if (const auto line = CoopBossSisters::Step(orders, bosses, board, blocked)) {
+                ++said;
+                CHECK(line->find("gave no order for 25 s: lock Kotake=? Koume=?, both choose again (" +
+                                 std::to_string(said) + " of 3)") != std::string::npos);
+            }
+        }
+    }
+    void Order() { CHECK_FALSE(orders.OnReceive(kNodeKotake, kKotake, addr::kTypeState, PayloadOf(1), false)); }
+};
+
+}  // namespace
+
+TEST_CASE("build-twinrova-sisters-idle-0144: our manager silent for 1500 frames: both choose again, 3 times until an order") {
+    SistersGame s;
+    s.Run(10);
+    s.Order();
+    s.Run(1100);  // the longest gap of a fight that goes on
+    CHECK(s.said == 0);
+    s.Run(410);
+    CHECK(s.said == 1);
+    CHECK(s.chose == 2);
+    s.Run(6000);
+    CHECK(s.said == 3);  // no more than three
+    CHECK(s.chose == 6);
+    s.Order();
+    s.said = 0;
+    s.Run(1490);
+    CHECK(s.said == 0);
+    s.Run(20);
+    CHECK(s.said == 1);  // an order came since: counted afresh
+}
+
+TEST_CASE("build-twinrova-sisters-idle-0144: the silent manager's net does nothing for a copy, a dying sister or while blocked") {
+    SUBCASE("a copy") {
+        SistersGame s;
+        s.role = Role::copy;
+        s.Walk();
+        s.Run(5000);
+        CHECK(s.said == 0);
+        CHECK(s.chose == 0);
+        s.role = Role::owner;  // made ours: counted from then
+        s.Walk();
+        s.Run(1490);
+        CHECK(s.said == 0);
+        s.Run(20);
+        CHECK(s.said == 1);
+    }
+    SUBCASE("a sister dying") {
+        SistersGame s;
+        s.dead = true;
+        s.Walk();
+        s.Run(5000);
+        CHECK(s.said == 0);
+    }
+    SUBCASE("an event on them") {
+        SistersGame s;
+        s.bosses.SetEvent(true);
+        s.Run(5000);
+        CHECK(s.said == 0);
+    }
+    SUBCASE("blocked (our Link down, a shield cycle, a menu): counted from its end") {
+        SistersGame s;
+        s.blocked = true;
+        s.Run(5000);
+        CHECK(s.said == 0);
+        s.blocked = false;
+        s.Run(1490);
+        CHECK(s.said == 0);
+        s.Run(20);
+        CHECK(s.said == 1);
+    }
+    SUBCASE("only one sister listed, or none (Solo)") {
+        SistersGame s;
+        s.orders.Publish(std::vector<Member>{Member{kKotake, Role::owner, 1, "Enemy_DungeonBoss_Kotake"}});
+        s.Run(3000);
+        s.orders.Publish({});
+        s.Run(3000);
+        CHECK(s.said == 0);
+    }
 }

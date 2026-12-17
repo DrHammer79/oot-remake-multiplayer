@@ -205,6 +205,10 @@ bool Table::TakeOrder(Entry& e, std::uint64_t node, std::uint32_t type, const Pa
             e.mine.recent.erase(e.mine.recent.begin());
         }
         ++counts_.owner_kept;
+        if (e.kind == Kind::orders) {
+            silent_from_ = frame_;  // (ManagerSilent: the sisters' manager goes on)
+            silent_tries_ = 0;
+        }
         NoteVerb(e, kKept);
         if (o.seq == 1) {
             Note(e.member.name + ": battle orders: our manager's first order (" + Hex(type) + ") is sent");
@@ -955,6 +959,39 @@ Counts Table::GetCounts() const {
 std::vector<std::string> Table::TakeNotes() {
     std::lock_guard lock(mutex_);
     return std::exchange(notes_, {});
+}
+
+std::optional<Table::Silence> Table::SistersLocked() const {
+    Silence s;
+    for (const auto& [actor, e] : entries_) {
+        if (e.kind != Kind::orders || e.member.role != Role::owner) continue;
+        if (e.member.name == "Enemy_DungeonBoss_Kotake") s.kotake = actor;
+        if (e.member.name == "Enemy_DungeonBoss_Koume") s.koume = actor;
+    }
+    return s.kotake != 0 && s.koume != 0 ? std::optional(s) : std::nullopt;
+}
+
+std::optional<Table::Silence> Table::OurSisters() const {
+    std::lock_guard lock(mutex_);
+    return SistersLocked();
+}
+
+std::optional<Table::Silence> Table::ManagerSilent(bool blocked) {
+    std::lock_guard lock(mutex_);
+    std::optional<Silence> s = SistersLocked();
+    if (!s) {
+        silent_tries_ = 0;
+    }
+    if (!s || blocked) {
+        silent_from_ = frame_;
+        return std::nullopt;
+    }
+    if (silent_tries_ >= kMaxSilentTries || frame_ - silent_from_ < kSilentFrames) {
+        return std::nullopt;
+    }
+    silent_from_ = frame_;
+    s->tries = ++silent_tries_;
+    return s;
 }
 
 Table& TheTable() {
