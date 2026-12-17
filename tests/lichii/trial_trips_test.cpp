@@ -711,6 +711,29 @@ TEST_CASE("trial trips: the title cannot be reached at the end: tried again, nev
     CHECK(g.mounted == g.own);
 }
 
+TEST_CASE("trial trips: the title is not reached at Start: the trip stops and the save folder is free again") {
+    World w("coop_trial_trips_notitle");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.mark = 160;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Now() == Step::kit_to_title; }));
+    for (int i = 0; i < 1000 && World::Now() != Step::idle; ++i) {   // the game never gets there
+        g.to_title = 0;
+        w.Frame();
+    }
+    REQUIRE(World::Now() == Step::idle);
+    CHECK(World::Run() == RS::idle);
+    CHECK(g.mounts.empty());
+    CHECK_FALSE(g.title);
+    // (no hold left on the folder: a save set, a Host or a Join on the next title switch it as ever)
+    CHECK(CoopSave::ChooseSaveSet(true) != CoopRogue::kNotInRunLine);
+    CoopRogueModule::MenuStart();   // and a new Start goes all the way
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(g.loaded_mark == 160);
+}
+
 TEST_CASE("trial trips: the multiplayer saves are not switched to under a run") {
     World w("coop_trial_trips_set");
     Here here(w);
