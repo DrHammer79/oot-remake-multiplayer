@@ -5735,3 +5735,68 @@ TEST_CASE("pause tab: seed gate: Join opens on an offer not answered yet, on the
     CHECK(m.page() == Page::kJoin);
     CHECK(Selected(m) == "Yes");
 }
+
+TEST_CASE("pause tab: Join a game > Steam friends: only with the Steam link, a friend's game fills the Join page with its Steam code") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kJoin);
+    CHECK(Index(m, "Steam friends") < 0);   // (no Steam link program: no row, nothing of Steam starts)
+    Session s;
+    s.steam_link = true;
+    m.SetSession(s);
+    CHECK(Names(m) == std::vector<std::string>{"Paste code and join", "Games near you", "Public games", "Steam friends",
+                                               "Type an address"});
+    SelectRow(m, "Steam friends");
+    m.Press(Input::kDecide);
+    REQUIRE(m.page() == Page::kFind);
+    CHECK(m.find_steam());
+    CHECK(Names(m) == std::vector<std::string>{"List options", "Asking Steam..."});
+    Menu::Found saria{"Saria's game", "Steam", "S-01G00000ABCDE", 0, true, "Saria", 0, 0, true, false, false, {}};
+    saria.steam = true;
+    Menu::Found mido{"Mido's game", "Older version", "S-01G00000ABCDF", 0, false, "Mido", 0, 0, false, false, false,
+                     "Runs another version"};
+    mido.steam = true;
+    m.SetFound({saria, mido}, "");
+    CHECK(Names(m) == std::vector<std::string>{"List options", "Mido's game", "Saria's game"});   // (the list's sort)
+    SelectRow(m, "Saria's game");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kAddress);
+    CHECK(Selected(m) == "Password");
+    CHECK(m.join_text() == "S-01G00000ABCDE");   // (the code as it is: never a room on the relay)
+    CHECK_FALSE(m.TakeRequest().has_value());
+    // B: the Join page again, on the Steam friends row; Public games lists the relay again
+    m.Open(Page::kFind);
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Selected(m) == "Steam friends");
+    SelectRow(m, "Public games");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.find_steam());
+    CHECK(m.find_online());
+}
+
+TEST_CASE("pause tab: hosting with the Steam link: the Steam code row comes first and copies the Steam code") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kHost);
+    Session s = Hosting(1);
+    s.steam_state = 1;
+    m.SetSession(s);
+    REQUIRE(Index(m, "Steam code") >= 0);
+    CHECK(m.view().rows[static_cast<std::size_t>(Index(m, "Steam code"))].value == "Starting...");
+    CHECK(Index(m, "Steam code") < Index(m, "Copy invite code"));
+    s.steam_state = 2;
+    s.steam_code = "S-01G00000ABCDE";
+    m.SetSession(s);
+    SelectRow(m, "Steam code");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kCopySteam);
+    // the Code row keeps the other code (friends without Steam)
+    CHECK(m.view().rows[static_cast<std::size_t>(Index(m, "Copy invite code"))].value == "ABCDE-FGHJK");
+    s.steam_state = 0;   // (no Steam link: no row)
+    s.steam_code.clear();
+    m.SetSession(s);
+    CHECK(Index(m, "Steam code") < 0);
+}

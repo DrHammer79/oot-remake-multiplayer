@@ -105,6 +105,8 @@ void Link::command(const std::string& line) {
     host(words);
   } else if (words[0] == "JOIN") {
     join(words);
+  } else if (words[0] == "FRIENDS") {
+    friends();
   }
 }
 
@@ -138,8 +140,53 @@ void Link::join(const std::vector<std::string>& words) {
   log("entering the lobby of " + words[1]);
 }
 
+// Steam friends (design-steam-relay-0144 phase 2): the friends playing App 480 in a lobby; each lobby's data is
+// asked (never entered) and only a Squadala co-op lobby is said: "FRIEND <steam code> <protocol> <friend's Steam
+// name>", then "FRIENDS <count>". Nothing is joined: the game picks one and joins it with JOIN as a typed code.
+void Link::friends() {
+  if (mode_ != Mode::kIdle) return;
+  list_wait_.clear();
+  listed_ = 0;
+  mode_ = Mode::kListing;
+  list_until_ = now() + config_.list_wait_ms;
+  std::vector<SteamId> cached;
+  for (const FriendInLobby& f : steam_.friends_in_lobbies()) {
+    if (f.lobby == 0 || list_wait_.count(f.lobby) != 0) continue;
+    std::string name;
+    for (const char c : f.name) name += static_cast<unsigned char>(c) < 0x20 ? ' ' : c;   // (one line)
+    list_wait_[f.lobby] = name.empty() ? std::string("?") : name;
+    // (Steam answers with a kLobbyData event; data it already holds is read at once)
+    if (!steam_.request_lobby_data(f.lobby)) cached.push_back(f.lobby);
+  }
+  log("Steam friends: " + std::to_string(list_wait_.size()) + " in a Spacewar lobby");
+  for (const SteamId lobby : cached) list_answer(lobby, true);
+  if (mode_ == Mode::kListing && list_wait_.empty()) list_end();
+}
+
+void Link::list_answer(SteamId lobby, bool ok) {
+  const auto it = list_wait_.find(lobby);
+  if (it == list_wait_.end()) return;
+  if (ok && steam_.lobby_data(lobby, kLobbyTag) == "1") {
+    std::string proto = steam_.lobby_data(lobby, "proto");
+    if (proto.empty() || proto.find_first_not_of("0123456789") != std::string::npos) proto = "0";
+    say("FRIEND " + steam_code(lobby) + " " + proto + " " + it->second);
+    ++listed_;
+  }
+  list_wait_.erase(it);
+  if (list_wait_.empty()) list_end();
+}
+
+void Link::list_end() {
+  list_wait_.clear();
+  mode_ = Mode::kIdle;
+  say("FRIENDS " + std::to_string(listed_));
+}
+
 void Link::on_event(const SteamEvent& e) {
   switch (e.kind) {
+    case SteamEvent::Kind::kLobbyData:
+      if (mode_ == Mode::kListing) list_answer(e.id, e.ok);
+      return;
     case SteamEvent::Kind::kLobbyCreated:
       if (mode_ != Mode::kCreating) return;
       if (!e.ok || e.id == 0) {
@@ -386,7 +433,9 @@ void Link::step() {
     if (done_) return;
   }
   const std::uint64_t t = now();
-  if (mode_ == Mode::kHosting) {
+  if (mode_ == Mode::kListing && t >= list_until_) {
+    list_end();   // (the lobbies that did not answer are not said)
+  } else if (mode_ == Mode::kHosting) {
     host_step(t);
   } else if (mode_ == Mode::kHello || mode_ == Mode::kOpen) {
     guest_step(t);

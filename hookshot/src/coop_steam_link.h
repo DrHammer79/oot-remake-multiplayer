@@ -4,10 +4,13 @@
 // "SQSL 1 ..." text lines (steam_link/README.md). Nothing of Steam is linked or included here: the game's datagrams
 // pass through the helper as they pass through the join helper (127.0.0.1 both ways).
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace CoopSteamLink {
@@ -27,6 +30,16 @@ bool ParseOpenLine(const std::string& line, std::uint16_t& game_port, std::uint1
 // squadala-steam-link(.exe) next to this module; "" when it is not there or LICHII_COOP_STEAM is 0/no/off/false
 // (coop-options.ini steam = off, as the kit's launcher sets the switches).
 std::string HelperFile();
+
+// The helper's "FRIEND <steam code> <protocol> <Steam name>" (design-steam-relay-0144 phase 2): a Steam friend hosting
+// a co-op game. False for any other line or a code that is not a Steam code.
+struct FriendGame {
+    std::string code;
+    int protocol = 0;
+    std::string name;   // the friend's Steam name
+    bool operator==(const FriendGame&) const = default;
+};
+bool ParseFriendLine(const std::string& line, FriendGame& out);
 
 // Starts args[0] with the rest as its arguments, without a window, its working folder its own; false and why when
 // it did not start. The program ends on its own (QUIT, or 15 s without an ALIVE).
@@ -63,6 +76,35 @@ private:
     std::vector<std::string> held_;
     std::uint64_t started_ms_ = 0, alive_ms_ = 0;
     bool said_no_start_ = false;
+};
+
+// Join a game > Steam friends (design-steam-relay-0144 phase 2): while the list shows (Look on), a Steam link runs on
+// a thread of its own and is asked FRIENDS at once and every kAskEveryMs; Look off (the page left) quits it, so
+// Steam runs only while the player looks at this list. Look and Now from any thread.
+class FriendsList {
+public:
+    static constexpr std::uint64_t kAskEveryMs = 10000;
+    struct Snapshot {
+        std::vector<FriendGame> games;
+        std::string state;   // "" a list was heard; else what it is doing or why there is none
+        bool heard = false;  // a FRIENDS answer came
+    };
+    explicit FriendsList(Spawn spawn = {});
+    ~FriendsList();
+    FriendsList(const FriendsList&) = delete;
+    FriendsList& operator=(const FriendsList&) = delete;
+    // on with the program (HelperFile()): started when not running; off, or "": stopped (the thread ends on its own).
+    void Look(const std::string& program, bool on);
+    void AskNow();
+    Snapshot Now() const;
+
+private:
+    void Run(std::string program);
+    Spawn spawn_;
+    mutable std::mutex mutex_;
+    Snapshot now_;
+    std::thread thread_;
+    std::atomic<bool> stop_{false}, ask_{false}, running_{false}, failed_{false};
 };
 
 }  // namespace CoopSteamLink
