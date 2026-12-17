@@ -1,6 +1,7 @@
 // The host's save for the guests (coop_save.h; issue 167).
 
 #include "coop_save.h"
+#include "coop_title_screen.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1087,7 +1088,20 @@ std::string ResyncHeld() {
     return ResyncHeldLocked();
 }
 
+namespace {
+// NoteTitleScreen (the title's calc thread) and NoteGameSaveLoad (the game thread); no lock: any thread reads it.
+CoopTitleScreen::Flag g_title_screen;
+}  // namespace
+
 void NoteGameSaveLoad(bool start) {
+    // fix-regress-lichii-0144: a save load from the title that ends is play: the title screen is gone, also when its
+    // destructor's event (HOS_COOP_TITLE_GONE) never came (OnTitle would take all of play for the title).
+    if (start) {
+        g_title_screen.LoadStart();
+    } else if (g_title_screen.LoadEnd()) {
+        LOG_WARNING(Core, "coop: title: a save loaded from the title and the title screen's destructor was not seen: "
+                          "the title is over (its load's end)");
+    }
     NoteLoadWindowMark(start);   // player report 120: the slot the game loads (save::PlayedSlot)
     // Row 269: the game cleared its flag table for this load a moment ago: no map or compass dropped in play.
     coop::host::map_drop_log().game_reset(start ? "the game starts loading a save" : "the game loaded a save");
@@ -1171,16 +1185,15 @@ bool TitleUp() {
 }
 
 namespace {
-std::atomic<bool> g_title_screen{false};   // NoteTitleScreen (the title's calc thread; no lock: any thread reads it)
 std::atomic<int> g_title_focus{-1};        // NoteTitleFocus
 }  // namespace
 
 void NoteTitleScreen(bool lives) {
-    g_title_screen.store(lives);
+    g_title_screen.Screen(lives);
 }
 
 bool TitleScreen() {
-    return g_title_screen.load();
+    return g_title_screen.Lives();
 }
 
 bool OnTitle() {

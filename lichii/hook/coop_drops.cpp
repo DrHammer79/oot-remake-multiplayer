@@ -57,6 +57,10 @@ bool Finite(const Vec3& v) {
     return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
 }
 
+std::uint64_t Apart(std::uint64_t a, std::uint64_t b) {
+    return a > b ? a - b : b - a;
+}
+
 std::string Hex(std::uint64_t v) {
     char buf[24];
     std::snprintf(buf, sizeof(buf), "%#llx", static_cast<unsigned long long>(v));
@@ -221,6 +225,149 @@ void Sync::Lose(Drop& d, Drop* winner, State state, std::uint64_t now_us,
     d.made = false;
 }
 
+// fix-regress-lichii-0144: v0.14.3's pairing, for rolls with no source (Sync::Matches in coop_drops.h).
+bool Sync::Matches(const Drop& a, const Drop& b) {
+    return a.id.maker != b.id.maker && (!a.source || !b.source) && Apart(a.time_us, b.time_us) < kMatchUs &&
+           Distance(a.origin, b.origin) < kMatchM;
+}
+
+bool Sync::Beats(const Drop& a, const Drop& b) {
+    if (a.source.has_value() != b.source.has_value()) {
+        return a.source.has_value();  // the roller's sourced roll is certain: it stays
+    }
+    if (a.owned != b.owned) {
+        return a.owned;
+    }
+    return a.id.maker < b.id.maker;
+}
+
+bool Sync::Beaten(const Drop& d) const {
+    for (const auto& [id, other] : drops_) {
+        if (id != d.id && other.state != State::lost && !other.personal && Matches(other, d) && Beats(other, d)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Sync::Clash(const Drop& a, const Drop& b) {
+    return Matches(a, b) && a.name != b.name && (IsSupply(a.name) || IsSupply(b.name));
+}
+
+void Sync::Personal(Drop& d, std::uint64_t now_us, std::vector<Remove>& removes) {
+    if (d.personal) {
+        return;
+    }
+    if (self_ != 0 && d.id.maker == self_ && d.address != 0 && d.key == 0) {
+        // Ours: the game rolled it from our player's own stock. Left lying in our game alone.
+        own_.insert(d.address);
+        bound_.erase(d.address);
+        d.address = 0;
+        d.state = State::lost;
+        d.done_us = now_us;
+        ++kept_own_;
+        Note(Tag(d.id) + " " + d.name + ": our player's own supply roll (another game rolled another kind), kept here only");
+    } else {
+        // Another game's (or ours already gone): never shown here; a copy on its way or made goes.
+        if (d.state == State::live) {
+            Lose(d, nullptr, State::lost, now_us, removes);
+        }
+        Note(Tag(d.id) + " " + d.name + ": its player's own supply roll (another kind rolled here or elsewhere), not made here");
+    }
+    d.personal = true;
+}
+
+void Sync::Sort(Drop& x, std::uint64_t now_us, std::vector<Remove>& removes) {
+    for (auto& [id, other] : drops_) {
+        if (id == x.id || other.personal || !Clash(x, other)) {
+            continue;
+        }
+        if (IsSupply(other.name)) {
+            Personal(other, now_us, removes);
+        }
+        if (IsSupply(x.name)) {
+            Personal(x, now_us, removes);
+        }
+    }
+}
+
+void Sync::Unsourced(const Seen& s, std::uint64_t now_us, std::vector<Remove>& removes) {
+    Drop mine;
+    mine.id = {proto::ObjectKind::made, self_, 0};
+    mine.name = s.name;
+    mine.origin = mine.position = s.position;
+    mine.time_us = now_us;
+    mine.got_us = now_us;
+    // Another game's drop for the same thing that beats ours, not shown here yet: our actor is it.
+    Drop* fits = nullptr;
+    float best = kMatchM;
+    for (auto& [id, d] : drops_) {
+        if (d.state != State::live || d.address != 0 || d.key != 0 || d.name != s.name || !Matches(d, mine) ||
+            Beats(mine, d)) {
+            continue;
+        }
+        if (const float apart = Distance(d.position, s.position); apart < best) {
+            fits = &d;
+            best = apart;
+        }
+    }
+    if (fits != nullptr) {
+        fits->personal = false;  // (a roller's supply drop of our kind: our actor is that drop, its pickup shared)
+        Bind(*fits, s.address);
+        fits->position = s.position;
+        ++adopted_;
+        Note("own " + s.name + " (no maker found at its create) kept as " + Tag(fits->id));
+        return;
+    }
+    // Row 168: a roll of another kind for the same thing is known (both directions, one a supply kind).
+    bool keep_own = false;
+    for (auto& [id, other] : drops_) {
+        if (other.personal || !Clash(mine, other)) {
+            continue;
+        }
+        if (IsSupply(other.name)) {
+            Personal(other, now_us, removes);  // their supply roll: never made here, ours is not beaten by it
+        }
+        keep_own = keep_own || IsSupply(mine.name);
+    }
+    if (keep_own) {
+        own_.insert(s.address);
+        ++kept_own_;
+        Note("own " + s.name + " kept: our player's own supply roll (another game rolled another kind)");
+        return;
+    }
+    if (Beaten(mine)) {
+        Delete(s.address, s.name, now_us, removes);
+        ++refused_;
+        Note("own " + s.name + " (no maker found at its create) deleted: another game's roll for it stays");
+        return;
+    }
+    if (drops_.size() >= kMaxDrops) {
+        return;
+    }
+    if (counter_ == 0) {
+        counter_ = now_us;  // ids stay unique across reconnects
+    }
+    mine.id.value = ++counter_;
+    Drop& d = drops_.emplace(mine.id, mine).first->second;
+    Bind(d, s.address);
+    proto::DropSpawn out;
+    out.id = d.id;
+    out.scene = scene_;
+    out.actor = d.name;
+    out.position = d.position;
+    out.time_us = d.time_us;
+    out.flags = 0;
+    Queue(std::move(out));
+    ++paired_;
+    Note("own " + s.name + ": no maker found at its create: told with no source, paired by place and time (v0.14.3)");
+    for (auto& [id, other] : drops_) {
+        if (other.state == State::live && id != d.id && !other.personal && Matches(d, other) && Beats(d, other)) {
+            Lose(other, &d, State::lost, now_us, removes);
+        }
+    }
+}
+
 void Sync::AddRolls(std::vector<RollSource> rolls) {
     for (RollSource& r : rolls) {
         if (rolls_.size() >= Makers::kMaxRolls) rolls_.erase(rolls_.begin());
@@ -263,8 +410,42 @@ void Sync::Learn(const proto::DropSpawn& spawn, std::uint64_t now_us,
     }
     Drop& x = drops_.emplace(spawn.id, std::move(d)).first->second;
     if (!x.source) {
-        return;  // a drop told with no source (none since phase 2): made as told
+        // fix-regress-lichii-0144: a roll its game's create wrap found no maker for (or the drops switch is off there):
+        // v0.14.3's pairing. It waits kAdoptWaitUs for our own roll of the same thing to be kept as it.
+        x.wait_us = (spawn.flags & proto::drop_spawn::again) != 0 ? 0 : kAdoptWaitUs;
+        Sort(x, now_us, removes);
+        if (x.personal) {
+            return;  // another game's supply roll of another kind than a roll here or elsewhere: never made here
+        }
+        if (Beaten(x)) {
+            x.state = State::lost;  // a better roll for the same thing is known: this one never shows
+            x.done_us = now_us;
+            return;
+        }
+        for (auto& [id, other] : drops_) {
+            if (other.state == State::live && !other.personal && id != x.id && Matches(x, other) && Beats(x, other)) {
+                if (other.id.maker == self_) {
+                    x.wait_us = 0;  // our own roll was there: nothing to wait for
+                }
+                Lose(other, &x, State::lost, now_us, removes);
+            }
+        }
+        return;
     }
+    // fix-regress-lichii-0144: an unsourced roll of the same thing (a game whose create wrap missed the maker) loses to
+    // the roller's sourced drop: our actor of it becomes the roller's drop when the kind is the same, else it goes.
+    const auto lose_unsourced = [&] {
+        if (x.state != State::live) {
+            return;  // (row 168 made it its player's own: it beats nothing here)
+        }
+        for (auto& [id, other] : drops_) {
+            if (other.state == State::live && !other.personal && id != x.id && Matches(x, other) && Beats(x, other) &&
+                !Clash(x, other)) {
+                Lose(other, &x, State::lost, now_us, removes);
+            }
+        }
+    };
+    Sort(x, now_us, removes);  // (row 168: an unsourced roll of another kind, one of the two a supply kind)
     if (!IsSupply(x.name)) {
         // Our own sourced roll for the same source (two kills inside one round trip) goes: the server relayed theirs
         // first.
@@ -274,6 +455,7 @@ void Sync::Learn(const proto::DropSpawn& spawn, std::uint64_t now_us,
                 Note(Tag(other.id) + " " + other.name + ": the roller's drop for its source came first: ours goes");
             }
         }
+        lose_unsourced();
         return;
     }
     // A supply roll is its player's own (its stock): never made here. Our own roll for the same source of the same
@@ -288,6 +470,12 @@ void Sync::Learn(const proto::DropSpawn& spawn, std::uint64_t now_us,
         ++adopted_;
         Note("own " + x.name + " kept as " + Tag(x.id) + ": the roller's supply drop for " + Tag(*x.source));
         waiting_.erase(w);
+    }
+    // fix-regress-lichii-0144: an unsourced roll of the same thing (a create wrap that missed the maker) goes; one of
+    // this kind lying here is kept as this drop (then it is shown here, no longer personal).
+    lose_unsourced();
+    if (x.address != 0) {
+        x.personal = false;
     }
 }
 
@@ -623,11 +811,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // design-drop-owner-roll-0142: our game's own roll. The create wrap named its maker and verdict (RollSource).
         const std::optional<RollSource> roll = TakeSource(s.name, s.position);
         if (!roll) {
-            // Rule 1: no shared thing made it (an unshared actor, or the maker was not found in the create's frame):
-            // the game's own drop, left alone here, never told (as in solo play).
-            own_.insert(s.address);
-            ++kept_own_;
-            Note("own " + s.name + ": no shared maker: kept here only");
+            // fix-regress-lichii-0144: no source from the create wrap: an unshared maker, a maker the frame read did
+            // not find (a guess until the dropprobe lines are read), or the drops switch off. The copy's roll was not
+            // stopped in the other games either, so this roll is paired by place and time as in v0.14.3: one drop
+            // shown everywhere, never one per game.
+            Unsourced(s, now_us, removes);
             continue;
         }
         if (!roll->roller) {

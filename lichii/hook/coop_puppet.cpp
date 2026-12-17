@@ -2467,6 +2467,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         } else {
             TookActor(slot, result, vtable);
             Say(who + ": took actor " + Hex(result) + " from request " + Hex(slot.request));
+            create_gate_->Room(input_.scene);  // fix-regress-lichii-0144: the game had room: the back-off starts again
             if (slot.native) {
                 CoopFreezeWatch::The().Note(slot.number, slot.actor_name, result, CoopFreezeWatch::Step::taken, now_ms,
                                             frames_);
@@ -2484,7 +2485,8 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             return dropped_here_.count(slot.actor_name) != 0;
         }();
         // fix-create-oom-crash-0144: the game is out of actor memory here; every create in this scene waits (one
-        // back-off for all slots and both Directors: 5 s, 10, 20, 40 s at most, none again after a load), so the game's
+        // back-off for all slots and both Directors: 5 s, then 10 s at most, none again after a load,
+        // a create made or a body deleted; fix-regress-lichii-0144), so the game's
         // unchecked effect-user path (main+0x871a3c -> 0x32b6d0, a write at guest 0) is not tried again and again.
         const auto gate = create_gate_->Dropped(input_.scene, now_ms);
         Say(who + ": request " + Hex(slot.request) + " dropped (state 4); " +
@@ -2509,6 +2511,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
     }
     case Pending::remove:
         Say(who + ": delete requested (returned " + Hex(result & 0xff) + "; " + DeleteParts(guest, slot.actor) + ")");
+        create_gate_->Room(input_.scene);  // fix-regress-lichii-0144: its memory frees: the back-off starts again
         break;
     case Pending::late_take:
     case Pending::late_drop:
@@ -3287,6 +3290,12 @@ int Director::LivePlayerEffectBodies() const {
 // player's own heavy body is live (or kDonorAfterOwnMs after that one was wanted), so a remote player in a full scene
 // costs one heavy actor, not two at once.
 bool Director::CreateGateWait(Slot& slot, const Target& target, std::uint64_t now_ms) {
+    // fix-regress-lichii-0144: players' bodies before Navi looks: a player's body that waits here keeps a look copy from
+    // taking the claim (CoopCreateGate::kPlayerFirstMs).
+    const bool player_body = CoopELinkHeap::IsPlayerEffectActor(target.actor);
+    // (not while its ELinkUserCreate heap wait runs: that body asks nothing then, so a look copy may go meanwhile and a
+    // player whose body cannot fit is still shown by Navi)
+    if (player_body && now_ms >= slot.elink_wait_until) create_gate_->WantPlayerBody(now_ms);
     if (create_gate_->WaitLeft(input_.scene, now_ms) != 0) return true;  // (said with the drop that began it)
     const auto heavy = [](std::string_view name) {
         return CoopELinkHeap::IsPlayerEffectActor(name) || IsLookCopy(name);
@@ -3308,7 +3317,7 @@ bool Director::CreateGateWait(Slot& slot, const Target& target, std::uint64_t no
         }
     }
     slot.donor_wait_said = false;
-    return !create_gate_->Claim(this, slot.number, now_ms);
+    return !create_gate_->Claim(this, slot.number, now_ms, !player_body);
 }
 
 bool Director::ELinkRoomWait(Slot& slot, const Target& target, Guest& guest, std::uint64_t now_ms) {
