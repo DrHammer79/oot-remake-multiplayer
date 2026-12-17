@@ -11,6 +11,7 @@
 
 #include "coop_boss.h"
 #include "coop_dungeon.h"
+#include "coop_kill_gate.h"
 #include "coop_rooms.h"
 
 namespace CoopTeleport {
@@ -321,6 +322,10 @@ bool ArrivalStarter::Tick(const std::optional<std::string>& reserved_banc,
     return false;
 }
 
+bool LentGearScene(std::string_view scene) {
+    return CoopKillGate::IsHall(scene) && scene != "EnemyMuseum";
+}
+
 bool IsKnownScene(std::string_view scene) {
     if (scene.empty()) {
         return false;
@@ -550,6 +555,16 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     if (same_only_ && !same) {
         // design-unstuck-row-0143 phase 2: the fall loop's Beside never loads; the asker falls back to its own target
         a.lines.push_back("teleport: " + name_ + " is in " + target.scene + " now: not moved there");
+        return a;
+    }
+    // design-darklink-black-after-win-0144: never between a rematch stage and another scene (the gear swap is the
+    // statue's; same stage to same stage stays a place move, no load). Covers /teleport and the respawn beside a partner.
+    if (!same && LentGearScene(*local.scene)) {
+        a.lines.push_back("teleport: not out of a boss rematch: win or leave it first");
+        return a;
+    }
+    if (!same && LentGearScene(target.scene)) {
+        a.lines.push_back("teleport: " + name_ + " is in a boss rematch: start it yourself from the Dream World");
         return a;
     }
     const auto theirs = AgeOfScene(target.scene);
@@ -1126,6 +1141,9 @@ std::variant<ComeBackPlan, ComeBackNo> PlanComeBack(const ComeBackIn& in) {
     const auto scene_age = AgeOfScene(in.scene);
     if (in.local.age && ((in.age && *in.age != *in.local.age) || (scene_age && *scene_age != *in.local.age))) {
         return ComeBackNo::other_age;
+    }
+    if (LentGearScene(in.scene)) {
+        return ComeBackNo::boss_stage;  // design-darklink-black-after-win-0144: only the statue enters a rematch stage
     }
     if (!IsKnownScene(in.scene)) {
         return ComeBackNo::no_start;

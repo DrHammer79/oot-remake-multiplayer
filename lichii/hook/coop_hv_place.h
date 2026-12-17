@@ -78,8 +78,9 @@ public:
         std::string chat;              // a line for our chat ("" none)
     };
     Step Frame(const Facts& f);
-    // The ask was not taken (MapChange false: teleport or its map change event off, no start point): no more tries.
-    Step Refused();
+    // The ask was not taken (MapChange false: teleport or its map change event off, no start point; or our Link stands
+    // in a boss rematch stage, CoopTeleport::LentGearScene): no more tries. `why` ends the log line.
+    Step Refused(std::string_view why = "the map change is off here");
     bool Waiting() const { return target_.has_value(); }
 
 private:
