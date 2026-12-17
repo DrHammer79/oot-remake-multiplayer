@@ -9041,8 +9041,8 @@ TEST_CASE("perma ban P2: after a ban a player the host knows joins at once, a st
   CHECK((knocks.back().flags & join_knock::new_player) != 0);
   const auto chats = all_to<Chat>(h, 1);
   REQUIRE_FALSE(chats.empty());
-  CHECK(chats.back().text.rfind("Stranger asks to join: new to you (you have banned a player", 0) == 0);
-  CHECK(chats.back().text.find("since") == std::string::npos);   // (the list is older than a week)
+  CHECK(chats.back().text == "Stranger asks to join: new to you (after a ban, players you have not played 10 min with wait). /allow or /deny");
+  // (the list is older than a week: no "friends from before" words)
   // Let in always: known from now on (kept in coop-known.txt), past this hosting.
   h.receive(1, JoinAllow{knocks.back().knock, true, true}, kChannelSession);
   CHECK(welcomed(h, 4));
@@ -9069,8 +9069,8 @@ TEST_CASE("perma ban P2: the first days after the update the question says why f
   h.clear();
   CHECK_FALSE(join_id(h, 3, "OldFriend", 4, 5));
   REQUIRE(held_for_host(h, 3));
-  CHECK(all_to<Chat>(h, 1).back().text.find("the game keeps who you play with since 12-17, so friends from before "
-                                             "are asked once") != std::string::npos);
+  CHECK(all_to<Chat>(h, 1).back().text.find("; friends from before 12-17 are asked once. /allow or /deny") !=
+        std::string::npos);
   h.run(5'000'000);   // (past the join's message rate)
   h.clear();
   CHECK_FALSE(join_old(h, 4, "Old", 8));   // an older game: never known (its key can be copied)
