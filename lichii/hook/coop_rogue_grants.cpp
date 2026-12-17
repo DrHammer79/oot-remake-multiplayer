@@ -8,6 +8,7 @@
 
 #include "coop/host/game_items.hpp"
 #include "coop_cheat_give.h"
+#include "coop_rogue_arsenal.h"
 #include "coop_rogue_level.h"
 
 namespace CoopRogueGrants {
@@ -227,6 +228,45 @@ int HeldLevel(coop::host::FlagStore& game, std::uint8_t id) {
     }
 }
 
+std::vector<std::string_view> ItemFlagsOf(std::uint8_t item) {
+    using I = CoopRogueArsenal::Item;
+    switch (static_cast<I>(item)) {
+    case I::sword:
+        return {"PouchData.Weapon_Sword_Kokiri.StockNum", "PouchData.Weapon_Sword_Master.StockNum",
+                "PouchData.Weapon_Sword_Biggoron.StockNum", "PouchData.Weapon_Sword_Giant.StockNum"};
+    case I::hammer: return {"PouchData.Item_Hammer.StockNum"};
+    case I::stick: return {"PouchData.Item_DekuStick.StockNum"};
+    case I::boomerang: return {"PouchData.Item_Boomerang.StockNum"};
+    case I::hookshot: return {"PouchData.Item_Hookshot.StockNum", "PouchData.Item_Longshot.StockNum"};
+    case I::bow: return {"PouchData.Weapon_Range_Bow.StockNum"};
+    case I::slingshot: return {"PouchData.Weapon_Range_SlingShot.StockNum"};
+    case I::bombs:   // (a bag holds the bombs; bombchus are their own)
+        return {"PouchData.Item_BombBag_Small.StockNum", "PouchData.Item_BombBag_Medium.StockNum",
+                "PouchData.Item_BombBag_Large.StockNum", "PouchData.Item_Bombchu.StockNum"};
+    case I::nuts: return {"PouchData.Item_DekuNut.StockNum"};
+    case I::shield:
+        return {"PouchData.Weapon_Shield_Deku.StockNum", "PouchData.Weapon_Shield_Hylian.StockNum",
+                "PouchData.Weapon_Shield_Mirror.StockNum"};
+    case I::dins_fire: return {"PouchData.Item_DinFire.StockNum"};
+    case I::nayrus_love: return {"PouchData.Item_NayruLove.StockNum"};
+    case I::none: break;
+    }
+    return {};
+}
+
+std::uint32_t ItemsHeld(coop::host::FlagStore& game) {
+    std::uint32_t items = 0;
+    for (int item = 0; item < lv::kMostItems; ++item) {
+        for (const auto name : ItemFlagsOf(static_cast<std::uint8_t>(item))) {
+            if (Has(game, name)) {
+                items |= 1u << item;
+                break;
+            }
+        }
+    }
+    return items;
+}
+
 bool HeartsLow(coop::host::FlagStore& game) {
     const auto life = ReadInt(game, kLife), most = ReadInt(game, kMaxLife);
     return life && most && *most > 0 && *life * 2 <= *most;
@@ -288,6 +328,7 @@ std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkL
     if (refresh) {
         held.known = true;
         held.hearts_low = HeartsLow(game);
+        held.items = ItemsHeld(game);
         for (const lv::Row& row : lv::Table()) {
             if (row.kind != lv::Kind::grant || row.filler) continue;
             if (const int l = HeldLevel(game, row.id); l > 0) held.levels.emplace_back(row.id, l);
