@@ -1058,13 +1058,13 @@ TEST_CASE("dbno texts: the clock, the rules, our own notices and the others'") {
     CHECK(CoopDbno::OwnLine(Event::got_up, ""));
     CHECK_FALSE(CoopDbno::OwnLine(Event::died, ""));
     CHECK_FALSE(CoopDbno::OwnLine(Event::back, ""));
-    // The banner: no page for what the held line says, "You are down" only while down, the rest ordinary pages.
+    // The banner: the lines of being down or watching only while so (bled_out, gave_up, boss_watch, went_down),
+    // the rest ordinary pages.
     using CoopDbno::BannerUse;
     for (const std::string_view by : {"", "Saria"}) {
-        for (const Event e : {Event::bled_out, Event::gave_up, Event::boss_watch}) {
-            CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::none);
+        for (const Event e : {Event::went_down, Event::bled_out, Event::gave_up, Event::boss_watch}) {
+            CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::while_down);
         }
-        CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(Event::went_down, by)) == BannerUse::while_down);
         for (const Event e : {Event::revived, Event::respawned, Event::wiped, Event::got_up}) {
             CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::page);
         }

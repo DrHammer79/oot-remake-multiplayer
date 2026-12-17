@@ -2769,9 +2769,8 @@ void NativeStep(void* ctx) {
         fed = true;
     }
     for (const auto& l : lines) {
-        // (our own down but not out lines the held line says: no page, the chat's history has them)
+        // (our own down but not out lines: pages only while we are down or watching, DropWhileDown below)
         const auto use = l.notice ? CoopDbno::BannerUseOf(l.text) : CoopDbno::BannerUse::page;
-        if (use == CoopDbno::BannerUse::none) continue;
         // (a notice is the module's own words: in the player's language; chat is as typed)
         const bool whisper = !l.notice && l.channel == CoopChat::Channel::whisper;
         const bool mine = whisper && l.sender != 0 && l.sender == self_number;
