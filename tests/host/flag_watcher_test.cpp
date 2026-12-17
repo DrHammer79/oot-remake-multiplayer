@@ -13,6 +13,7 @@
 
 #include "coop/host/flag_watcher.hpp"
 #include "coop/host/game_items.hpp"
+#include "coop/host/lent_pouch.hpp"
 #include "coop/protocol/codec.hpp"
 
 using namespace coop::host;
@@ -5366,4 +5367,191 @@ TEST_CASE("flag watcher, host: the run file's load and the story save's load sen
   for (int i = 0; i < 3; ++i) CHECK(w.frame(store).empty());
   CHECK(w.stats().host_resets == 0);
   CHECK_FALSE(w.take_reset());
+}
+
+// design-rush-no-end-0144 P2: the Boss Rush hall's lent pouch (lent_pouch.hpp), through the item store as in the hook.
+namespace {
+
+constexpr FlagKey kRpHoverGet{0x1109c920u, 0};     // IsGet.Armor_Adult_HoverBoot, any
+constexpr FlagKey kRpSilverGlove{0x0012b8c0u, 0};  // PouchData.Armor_Adult_Gauntlet_Silver.StockNum, max
+constexpr FlagKey kRpQuiverMid{0x3bb370e1u, 0};    // PouchData.Item_Quiver_Medium.StockNum, max
+constexpr FlagKey kRpSmallQuiverGet{0x0a550531u, 0};  // IsGet.Item_Quiver_Small, any
+constexpr FlagKey kRpMaxLife{0xfbe01da1u, 0};      // PlayerStatus.MaxLife, max
+constexpr FlagKey kRpTokens{0x04735978u, 0};       // PouchData.Item_Token_Gold.StockNum, count
+
+struct RushHall {
+  FakeStore game;
+  ItemFlagStore items{game};
+  LentPouch pouch;
+  RushHall() {
+    for (FlagKey k : {kRpSilverGlove, kRpQuiverMid, kRpTokens}) game.values[k] = entry(k, 0, proto::FlagKind::int32);
+    for (FlagKey k : {kRpHoverGet, kRpSmallQuiverGet}) game.values[k] = entry(k, 0);
+    game.values[kRpMaxLife] = entry(kRpMaxLife, 12, proto::FlagKind::int32);
+    game.set(kDoor, 0);
+  }
+  RushHall(const RushHall&) = delete;
+  // One frame as the hook runs it: the pouch first, then the watcher through the view.
+  std::vector<Outgoing> frame(FlagWatcher& w, std::optional<bool> hall) {
+    (void)pouch.frame(items, hall);
+    LentPouchStore view(items, pouch);
+    return w.frame(view);
+  }
+  // The rush's swap: its lent pouch in (Hover Boots, Silver Gauntlets, a Medium Quiver, 32 life) or our own back.
+  void lend() {
+    game.set(kRpHoverGet, 1);
+    game.values[kRpSilverGlove] = entry(kRpSilverGlove, 2, proto::FlagKind::int32);
+    game.values[kRpQuiverMid] = entry(kRpQuiverMid, 1, proto::FlagKind::int32);
+    game.values[kRpMaxLife] = entry(kRpMaxLife, 32, proto::FlagKind::int32);
+  }
+  void give_back(std::uint32_t own_glove = 0) {
+    game.set(kRpHoverGet, 0);
+    game.values[kRpSilverGlove] = entry(kRpSilverGlove, own_glove, proto::FlagKind::int32);
+    game.values[kRpQuiverMid] = entry(kRpQuiverMid, 0, proto::FlagKind::int32);
+    game.values[kRpMaxLife] = entry(kRpMaxLife, 12, proto::FlagKind::int32);
+  }
+};
+
+SharedFlags rush_shared() { return SharedFlags({kRpHoverGet, kRpSilverGlove, kRpQuiverMid, kRpSmallQuiverGet, kRpMaxLife, kRpTokens, kDoor}); }
+
+}  // namespace
+
+TEST_CASE("rush pouch (i, k): the lent items are never sent, and our own pouch comes back with none of them") {
+  RushHall h;
+  FlagWatcher w(rush_shared(), FlagRole::player);
+  CHECK(h.frame(w, false).empty());  // outside: the baseline
+  CHECK(h.frame(w, true).empty());   // EnemyMuseum: our own values taken
+  CHECK(h.pouch.known());
+  h.lend();
+  for (int i = 0; i < 5; ++i) CHECK(h.frame(w, true).empty());
+  CHECK(h.frame(w, std::nullopt).empty());  // a load: still in
+  h.game.set(kDoor, 1);                     // not an item: shared as today
+  CHECK(only<proto::FlagSet>(h.frame(w, true)) == std::vector{entry(kDoor, 1)});
+  h.give_back();  // the game's own pouch back, just before the map load out
+  CHECK(h.frame(w, true).empty());
+  CHECK(h.frame(w, false).empty());
+  CHECK_FALSE(h.pouch.on());
+  for (int i = 0; i < 3; ++i) CHECK(h.frame(w, false).empty());
+  CHECK(h.game.get(kRpHoverGet) == 0);
+  CHECK(h.game.get(kRpSilverGlove) == 0);
+  CHECK(h.game.get(kRpQuiverMid) == 0);
+  CHECK(h.game.get(kRpMaxLife) == 12);
+  CHECK(w.stats().changes_sent == 1);  // the door only
+}
+
+TEST_CASE("rush pouch (i): without the view the lent items go out (the bug it closes)") {
+  RushHall h;
+  FlagWatcher w(rush_shared(), FlagRole::player);
+  CHECK(w.frame(h.items).empty());
+  h.lend();
+  CHECK_FALSE(w.frame(h.items).empty());
+}
+
+TEST_CASE("rush pouch (j): a friend's real find while we are in the hall is ours once we are out") {
+  RushHall h;
+  FlagWatcher w(rush_shared(), FlagRole::player);
+  h.game.values[kRpTokens] = entry(kRpTokens, 3, proto::FlagKind::int32);
+  CHECK(h.frame(w, false).empty());
+  CHECK(h.frame(w, true).empty());
+  h.lend();
+  CHECK(h.frame(w, true).empty());
+  CHECK(w.receive(state({entry(kRpSmallQuiverGet, 1), entry(kRpSilverGlove, 1, proto::FlagKind::int32),
+                         entry(kRpTokens, 4, proto::FlagKind::int32)})));
+  CHECK(h.frame(w, true).empty());
+  CHECK(h.game.get(kRpSmallQuiverGet) == 0);  // not into the lent pouch
+  CHECK(h.game.get(kRpSilverGlove) == 2);
+  CHECK(h.game.get(kRpTokens) == 3);
+  for (int i = 0; i < 3; ++i) CHECK(h.frame(w, true).empty());
+  h.give_back();
+  CHECK(h.frame(w, true).empty());
+  CHECK(h.frame(w, false).empty());  // out: written now, not sent back
+  CHECK(h.frame(w, false).empty());
+  CHECK(h.game.get(kRpSmallQuiverGet) == 1);
+  CHECK(h.game.get(kRpSilverGlove) == 1);
+  CHECK(h.game.get(kRpTokens) == 4);
+  CHECK(h.game.get(kRpHoverGet) == 0);
+  CHECK(w.stats().changes_sent == 0);
+}
+
+TEST_CASE("rush pouch (l): a host in the museum still passes a guest's get on, and takes it once out") {
+  RushHall h;
+  FlagWatcher w(rush_shared(), FlagRole::host);
+  CHECK(h.frame(w, false).empty());
+  CHECK(h.frame(w, true).empty());
+  h.lend();
+  CHECK(h.frame(w, true).empty());  // the host's lent items: no FLAG_STATE
+  CHECK(w.receive(proto::FlagSet{2, {entry(kRpSmallQuiverGet, 1)}}));
+  CHECK(only<proto::FlagState>(h.frame(w, true)) == std::vector{entry(kRpSmallQuiverGet, 1)});
+  CHECK(h.game.get(kRpSmallQuiverGet) == 0);
+  CHECK(h.frame(w, true).empty());
+  h.give_back();
+  CHECK(h.frame(w, false).empty());
+  CHECK(h.frame(w, false).empty());
+  CHECK(h.game.get(kRpSmallQuiverGet) == 1);
+  CHECK(h.game.get(kRpHoverGet) == 0);
+}
+
+TEST_CASE("rush pouch: inside the hall with no own values known (join, relaunch, save load), nothing is sent or taken") {
+  RushHall h;
+  FlagWatcher w(rush_shared(), FlagRole::player);
+  h.lend();                          // the first scene we ever read is a rush stage, lent pouch in
+  CHECK(h.frame(w, true).empty());
+  CHECK(h.pouch.on());
+  CHECK_FALSE(h.pouch.known());
+  CHECK(w.receive(state({entry(kRpSmallQuiverGet, 1)})));
+  CHECK(h.frame(w, true).empty());
+  CHECK(h.game.get(kRpSmallQuiverGet) == 0);
+  h.game.values[kRpSilverGlove] = entry(kRpSilverGlove, 3, proto::FlagKind::int32);  // anything: never read
+  CHECK(h.frame(w, true).empty());
+  h.give_back(1);  // our own: Silver Gauntlets 1
+  CHECK(h.frame(w, false).empty());
+  CHECK(h.frame(w, false).empty());
+  CHECK(h.game.get(kRpSmallQuiverGet) == 1);
+  CHECK(h.game.get(kRpSilverGlove) == 1);  // our own, not lowered
+  CHECK(h.game.get(kRpHoverGet) == 0);
+  CHECK(w.stats().changes_sent == 0);
+}
+
+TEST_CASE("rush pouch: a save load inside the hall forgets our own values, outside they are known again") {
+  RushHall h;
+  FlagWatcher w(rush_shared(), FlagRole::player);
+  CHECK(h.frame(w, false).empty());
+  CHECK(h.frame(w, true).empty());
+  REQUIRE(h.pouch.known());
+  h.lend();
+  h.pouch.forget();  // Try Again, or quit and load inside
+  CHECK(h.frame(w, std::nullopt).empty());
+  CHECK(h.pouch.on());
+  CHECK_FALSE(h.pouch.known());
+  CHECK(h.frame(w, true).empty());
+  h.give_back();
+  CHECK(h.frame(w, false).empty());
+  CHECK_FALSE(h.pouch.on());
+  h.pouch.forget();  // a save load outside: the next outside scene knows them again
+  CHECK(h.frame(w, false).empty());
+  CHECK(h.frame(w, true).empty());
+  CHECK(h.pouch.known());
+  h.lend();
+  CHECK(h.frame(w, true).empty());
+  CHECK(w.stats().changes_sent == 0);
+}
+
+TEST_CASE("rush pouch: the host's save load inside the hall lands exactly once we are out") {
+  RushHall h;
+  h.game.values[kRpSilverGlove] = entry(kRpSilverGlove, 1, proto::FlagKind::int32);
+  FlagWatcher w(rush_shared(), FlagRole::player);
+  CHECK(h.frame(w, false).empty());
+  CHECK(h.frame(w, true).empty());
+  h.lend();
+  CHECK(h.frame(w, true).empty());
+  CHECK(w.receive(proto::Message{proto::FlagReset{1, {entry(kRpSmallQuiverGet, 1), entry(kRpSilverGlove, 1, proto::FlagKind::int32)}}}));
+  (void)h.frame(w, true);  // the load's ack only
+  CHECK(h.game.get(kRpSmallQuiverGet) == 0);
+  CHECK(h.game.get(kRpSilverGlove) == 2);  // the lent pouch is not touched
+  h.give_back(1);
+  CHECK(h.frame(w, false).empty());
+  CHECK(h.frame(w, false).empty());
+  CHECK(h.game.get(kRpSmallQuiverGet) == 1);
+  CHECK(h.game.get(kRpSilverGlove) == 1);
+  CHECK(h.game.get(kRpHoverGet) == 0);
+  CHECK(w.stats().changes_sent == 0);
 }

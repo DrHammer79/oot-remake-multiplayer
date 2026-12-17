@@ -55,7 +55,7 @@ std::optional<Binding> Writer::TakeComeBack() {
 }
 
 std::optional<Binding> Writer::Due(const Input& in) const {
-    if (loading_ || !in.in_game || in.formed || in.race_mode) return std::nullopt;
+    if (loading_ || !in.in_game || in.formed || in.hall || in.race_mode) return std::nullopt;
     std::optional<Binding> b;
     if (in.host_own) {
         if (!in.host_id.empty()) b = Binding{std::string(), in.host_id, in.records};

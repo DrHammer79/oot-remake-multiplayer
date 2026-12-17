@@ -53,6 +53,7 @@
 #include "coop/host/game_memory.hpp"
 #include "coop/host/notify.hpp"
 #include "coop/host/lent_keys.hpp"
+#include "coop/host/lent_pouch.hpp"
 #include "coop/host/map_drop_log.hpp"
 #include "coop/host/one_way_keeper.hpp"
 #include "coop/host/player_reader.hpp"
@@ -1323,6 +1324,9 @@ public:
         if (session_ && gold_local_ && !race_loaded_.empty() && race_loaded_ == CoopGoldMode::RaceId() && game_store && reading && CoopSave::PlaysRaceSave()) {
             RaceFrame(*game_store);
         }
+        // design-rush-no-end-0144 P2: in the Boss Rush hall the game holds the rush's lent pouch (an unread scene, a
+        // load, keeps the last answer), so our own record waits until we are out.
+        if (reading && reading->scene) own_record_hall_ = CoopKillGate::IsHall(*reading->scene);
         if (memory && reading) OwnRecordFrame(*memory);
         if (pickups_) {
             // Row 1180: only a key our game's own 64-bit key list holds (CoopPickups::SplitByList).
@@ -1359,6 +1363,9 @@ public:
         // dungeon-sync-b (#75): small keys lent at a lock another player opened
         // stay in our game; the watcher sees the counts without them.
         std::optional<coop::host::LentKeyStore> lent_view;
+        // design-rush-no-end-0144 P2 (lent_pouch.hpp): in the Boss Rush hall the item flags show our own pouch from
+        // before it; the rush's lent items are never sent, a friend's real find waits until we are out.
+        std::optional<coop::host::LentPouchStore> pouch_view;
         if (store) {
             for (const auto& [count, back] : CoopObjects::TakeKeyLends()) {
                 if (back) {
@@ -1371,8 +1378,13 @@ public:
                 LOG_INFO(Core, "coop: {}", line);
             }
             lent_view.emplace(*store, lent_keys_);
+            for (const std::string& line : lent_pouch_.frame(
+                     *lent_view, view.scene ? std::optional<bool>(CoopKillGate::IsHall(*view.scene)) : std::nullopt)) {
+                LOG_INFO(Core, "coop: {}", line);
+            }
+            pouch_view.emplace(*lent_view, lent_pouch_);
             quests.emplace(
-                *lent_view,
+                *pouch_view,
                 [&memory](std::uint32_t hash) { return coop::host::GameFlags(*memory).get_enum(hash); },
                 [&memory](std::uint32_t hash, std::uint32_t value) {
                     return coop::host::GameFlags::set_enum(*memory, hash, value);
@@ -1579,6 +1591,7 @@ public:
         if (const auto loads = CoopSave::TakeGameSaveLoads(); loads.starts != 0 || loads.loads != 0) {
             if (loads.starts != 0) {
                 session_->note_save_load_start();
+                lent_pouch_.forget();  // design-rush-no-end-0144 P2 (as at the load's end below)
                 load_mend_.save_load_started();  // the save decides which items are new (before its reverts below)
                 if (const auto why = quest_latch_.Reset()) {
                     LOG_INFO(Core, "coop: quests: {}", CoopQuests::LatchText(*why));
@@ -1696,6 +1709,7 @@ public:
             // design-join-host-items-0143: the co-op slot written with the game id is the one played from now on.
             CoopOwnRecord::OnLoadEnd(CoopSave::FolderNow());
             lent_keys_.forget();  // dungeon-sync-b: the save has its own key counts
+            lent_pouch_.forget();  // design-rush-no-end-0144 P2: a save loaded inside the hall may hold its lent pouch
             start_source_.Reset();  // deku-sync-fix: what the game asked before the load is not ours now
             story_source_.Reset();
             dungeon_kept_.Clear();  // fix-event-start-lost-0143: a start kept from before the load is not ours now
@@ -4346,6 +4360,7 @@ private:
         if (const auto dir = CoopGoldMode::RaceDir(); !dir.empty()) in.records = dir / "own-values";
         in.in_game = !CoopSave::OnTitle();   // (a page of the title, Options, is no game played)
         in.formed = CoopEnemyFormsGame::OurFormOn();
+        in.hall = own_record_hall_;
         in.race_mode = CoopRaceMode::InForce();
         in.now_ms = static_cast<std::int64_t>(SteadyMs());
         std::optional<coop::host::GameFlagStore> game;   // (made only when a write is due: at most once a second)
@@ -4472,6 +4487,8 @@ private:
     CoopScrubTalk::Hold scrub_talk_;  // issue 144: scrub destroy flags wait for our event
     std::uint8_t scrub_near_ = 0;     // issue 144: the scrub groups near our Link (for the log)
     coop::host::LentKeys lent_keys_;  // dungeon-sync-b (#75): keys lent at another player's lock
+    coop::host::LentPouch lent_pouch_;  // design-rush-no-end-0144 P2: the Boss Rush hall's lent pouch, not shared
+    bool own_record_hall_ = false;      // design-rush-no-end-0144 P2: our scene is a hall scene (own record waits)
     bool scrub_talk_on_ = EnvString("LICHII_COOP_SCRUB_TALK_HOLD") != "0";  // =0: off (the old softlock)
     // =near: only the near guard (CoopScrubTalk::Near), no event hold: a test proves it alone.
     bool scrub_near_only_ = EnvString("LICHII_COOP_SCRUB_TALK_HOLD") == "near";
