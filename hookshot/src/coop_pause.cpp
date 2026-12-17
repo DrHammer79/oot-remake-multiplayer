@@ -83,6 +83,7 @@
 #include <filesystem>
 #include "coop_title.h"
 #include "coop_title_menu.h"
+#include "coop_ui_restart.h"
 #include "coop_steam_link.h"   // (design-steam-relay-0144 phase 2: Join a game's Steam friends)
 #include "coop_voice.h"
 #include "hos_coop_host.h"
@@ -2915,13 +2916,15 @@ void Tick() {
     SeedGateWork();   // (seed gate: a Yes carried out, without g_mutex)
     if (g_seed_close.exchange(false)) {
         // Seed gate: the host's seed is this game's for the next start (or the randomizer off); the game closes as its
-        // own Quit does, out of every co-op lock (the exit stops co-op).
+        // own Quit does, out of every co-op lock (the exit stops co-op): the host's clean close, which waits for this
+        // call to return, stops co-op, waits for the saves and writes the mods' stores (patch-v4 0083: row 1563).
         LOG_INFO(Core, "coop: seed gate: closing the game: start it again with Start Squadala, then Join again");
-        // Co-op stopped as the game's own exit stops it (its threads joined: the mods' hasher, the network, our server),
-        // then the process ends without static destructors, which would run while the game's threads still run.
+        if (CoopUiRestart::Close()) return;
+        // A game that gave no close (v3's Hookshot, an older bridge): co-op stopped as the game's own exit stops it (its
+        // threads joined: the mods' hasher, the network, our server), then the process ends without static destructors,
+        // which would run while the game's threads still run.
         CoopHookshot::Stop();
-        std::fflush(nullptr);
-        std::_Exit(0);
+        CoopUiRestart::EndNow();
     }
 }
 
