@@ -2539,11 +2539,11 @@ TEST_CASE("hookshot: a guest's ask makes the host's game save first, with the ca
     // The host side asks only while it plays a file (not on the title, not in a new game never saved)
     const std::string save = ReadFile(kRepo / "lichii" / "hook" / "coop_save.cpp");
     CHECK(save.find("const bool fresh = g_save_requests && g_in_game && "
-                    "!g_played.new_game(g_in_game, g_title_seen);") != std::string::npos);
-    CHECK(save.find("if (!g_in_game) return SaveRequest::none;") <
+                    "!g_trial && !g_played.new_game(g_in_game, g_title_seen);") != std::string::npos);
+    CHECK(save.find("if (!g_in_game) return own ? SaveRequest::test : SaveRequest::none;") <
           save.find("if (g_planner.take_save_request()) return SaveRequest::guests;"));
-    // (the test commands' autosave asks only while a file is played, and only where the call exists)
-    CHECK(save.find("if (!g_save_requests || !g_in_game) return false;") != std::string::npos);
+    // (the test commands' autosave and a Trial Start ask only off the title, and only where the call exists)
+    CHECK(save.find("if (!g_save_requests || OnTitleLocked()) return false;") != std::string::npos);
     // (the calc thread's every-frame look takes no lock: an atomic set when an ask opens a round)
     const auto take = save.find("SaveRequest TakeSaveRequest() {");
     REQUIRE(take != std::string::npos);
