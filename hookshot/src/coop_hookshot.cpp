@@ -3578,6 +3578,7 @@ bool Start(const HosCoopApi* api) {
     // variables: read at the module's load they missed the kit's options without the kit's launcher, 2026-11-20)
     g_map_players.store(!EnvOff("LICHII_COOP_MAP"));   // (the same for the map's players and names)
     g_map_names.store(!EnvOff("LICHII_COOP_MAP_NAMES"));
+    CoopHook::SetNameTags(!EnvOff("LICHII_COOP_NAME_TAGS"));   // (player-markers-toggle-0144: the same)
     SetEnemyHearts(EnvOn("LICHII_COOP_ENEMY_HEARTS"));   // (design-enemy-health-display P3: off unless the line says 1)
     CoopFiles::CheckName();  // never the PC's user or PC name as the co-op name (coop_name_privacy.h), before coop.ini is read
     const auto ini = CoopFiles::CoopIni();

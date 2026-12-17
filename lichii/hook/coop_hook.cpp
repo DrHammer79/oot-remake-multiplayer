@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -6378,12 +6379,31 @@ std::vector<OverlayLine> OverlayLines() {
     return {};
 }
 
+namespace {
+// player-markers-toggle-0144: the Name tags switch (on unless LICHII_COOP_NAME_TAGS says 0, no, off or false).
+bool NameTagsFromEnv() {
+    std::string v = EnvString("LICHII_COOP_NAME_TAGS");
+    std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return !(v == "0" || v == "no" || v == "off" || v == "false");
+}
+std::atomic<bool> g_name_tags{NameTagsFromEnv()};
+std::optional<Markers> AsTagsSet(std::optional<Markers> markers) {
+    if (markers) {
+        KeepShownTags(*markers, g_name_tags.load(std::memory_order_relaxed));
+    }
+    return markers;
+}
+}  // namespace
+
+void SetNameTags(bool on) { g_name_tags.store(on, std::memory_order_relaxed); }
+bool NameTagsOn() { return g_name_tags.load(std::memory_order_relaxed); }
+
 std::optional<Markers> CurrentMarkers() {
     if (g_mod_refused) {
         return std::nullopt;
     }
     if (auto* coop = Get()) {
-        return coop->CurrentMarkers();
+        return AsTagsSet(coop->CurrentMarkers());
     }
     return std::nullopt;
 }
@@ -6393,7 +6413,7 @@ std::optional<Markers> MarkersNow() {
         return std::nullopt;
     }
     if (auto* coop = Get()) {
-        return coop->MarkersNow();
+        return AsTagsSet(coop->MarkersNow());
     }
     return std::nullopt;
 }
