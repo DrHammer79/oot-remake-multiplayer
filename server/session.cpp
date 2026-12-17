@@ -1352,6 +1352,9 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
       c.position = *sample->position;
       c.position_at = now_us;
     }
+    // fix-regress-hookshot-0144 (review): its own world changes made here before its samples said so, judged once
+    // this sample's Link place is known, so the "far from its Link" rule holds for them too.
+    if (here && sample->scene) release_world_held(id, c, now_us);
     if (sample->age) c.age = *sample->age;
   } else if (const auto* st = std::get_if<PlayerStatus>(&message)) {
     on_status(c, st->flags, now_us);
@@ -2550,6 +2553,10 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   }
   // The switches and gimmicks the others set off here while this game was still loading the scene.
   replay_scene_relays(id, scene, now_us);
+  // fix-regress-hookshot-0144: world changes held for another scene than this one will never be judged.
+  if (!c.world_held.empty() && c.world_held_scene != scene) {
+    drop_world_held(c, "its samples reached another scene", now_us);
+  }
   // build-sync-net-lanes-0144 P1: their Navi went only to their place (place_only); here, the newest of each one
   // already in this place, so this game shows her look at once, not after the next change or half second.
   for (const auto& [oid, o] : connections_) {
@@ -3175,7 +3182,7 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
 // bit for bit) is not passed on, so a cut can never go round between games.
 void Session::on_grass_cut(ConnectionId id, Connection& c, GrassCut& cut,
                            std::uint64_t now_us) {
-  if (!world_allowed(c, cut.scene, &cut.position, false, "GRASS_CUT", now_us)) return;  // fix-spawn-grief-0144
+  if (!world_allowed(c, cut.scene, &cut.position, false, "GRASS_CUT", now_us, Message{cut}, kChannelSession)) return;  // fix-spawn-grief-0144
   // A cut never moves the player: only its samples and OBJECT_PRESENT do. A
   // late one from the scene it has left is still a cut there, kept and passed
   // on. One for a scene nobody is in is dropped: that grass has grown back.
@@ -3211,11 +3218,11 @@ void Session::on_world(ConnectionId id, Connection& c, std::uint8_t channel, Mes
   {
     // fix-spawn-grief-0144: a lying game's world changes (pots, crates, signs, blocks) stay near its own Link.
     bool ok = true;
-    if (const auto* b = std::get_if<WorldBreak>(&message)) ok = world_allowed(c, b->scene, &b->position, false, "WORLD_BREAK", now_us);
-    else if (const auto* p = std::get_if<WorldPlace>(&message)) ok = world_allowed(c, p->scene, &p->position, false, "WORLD_PLACE", now_us);
-    else if (const auto* h = std::get_if<WorldHit>(&message)) ok = world_allowed(c, h->scene, &h->from, false, "WORLD_HIT", now_us);
-    else if (const auto* k = std::get_if<SignCut>(&message)) ok = world_allowed(c, k->scene, nullptr, false, "SIGN_CUT", now_us);
-    else if (const auto* v = std::get_if<WorldMove>(&message)) ok = world_allowed(c, v->scene, &v->position, true, "WORLD_MOVE", now_us);
+    if (const auto* b = std::get_if<WorldBreak>(&message)) ok = world_allowed(c, b->scene, &b->position, false, "WORLD_BREAK", now_us, message, channel);
+    else if (const auto* p = std::get_if<WorldPlace>(&message)) ok = world_allowed(c, p->scene, &p->position, false, "WORLD_PLACE", now_us, message, channel);
+    else if (const auto* h = std::get_if<WorldHit>(&message)) ok = world_allowed(c, h->scene, &h->from, false, "WORLD_HIT", now_us, message, channel);
+    else if (const auto* k = std::get_if<SignCut>(&message)) ok = world_allowed(c, k->scene, nullptr, false, "SIGN_CUT", now_us, message, channel);
+    else if (const auto* v = std::get_if<WorldMove>(&message)) ok = world_allowed(c, v->scene, &v->position, true, "WORLD_MOVE", now_us, message, channel);
     if (!ok) return;
   }
   // As for grass cuts: these never move the player, and one for a scene
@@ -6668,19 +6675,41 @@ bool Session::placed_announce_allowed(ConnectionId id, Connection& c, const Obje
 }
 
 bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3* at, bool move, const char* what,
-                            std::uint64_t now_us) {
+                            std::uint64_t now_us, const Message& message, std::uint8_t channel) {
   namespace guard = protocol::spawn_guard;
   const char* why = nullptr;
   if (scene != c.scene && scene != c.named_before) {
-    why = "another scene";
+    // fix-regress-hookshot-0144: the samples (another, unreliable channel) may not have reached the scene this reliable
+    // change was made in yet: just after a scene load, or a joiner before its first sample (v0.14.3 took them all).
+    // Held until its samples reach it (release_world_held, after that sample's Link place); a lying game's change for a scene it is not in never is.
+    if (scene.empty()) {
+      why = "another scene";
+    } else {
+      if (!c.world_held.empty() &&
+          (c.world_held_scene != scene || now_us - c.world_held_since > guard::kWorldHeldUs)) {
+        drop_world_held(c, "its samples never reached that scene", now_us);
+      }
+      if (c.world_held.empty()) {
+        c.world_held_scene = scene;
+        c.world_held_since = now_us;
+      }
+      if (c.world_held.size() < guard::kWorldHeldMax) {
+        c.world_held.emplace_back(channel, message);
+        ++stats_.world_held;
+      } else {
+        ++stats_.world_change_refused;  // (a flood for a scene it is not in: not judged, never relayed)
+      }
+      return false;
+    }
   } else if (at != nullptr && scene == c.scene && c.position && now_us - c.position_at <= guard::kWorldPlaceFreshUs) {
     const float dx = (*at)[0] - (*c.position)[0], dy = (*at)[1] - (*c.position)[1], dz = (*at)[2] - (*c.position)[2];
     const float d2 = dx * dx + dy * dy + dz * dz;
     if (!(d2 <= guard::kWorldReachM * guard::kWorldReachM)) why = "far from its Link";
   }
   if (why == nullptr) {
-    const bool ok = move ? c.world_move_rate.Take(now_us, guard::kWorldMoveBurst, guard::kWorldMoveRefillUs)
-                         : c.world_rate.Take(now_us, guard::kWorldBurst, guard::kWorldRefillUs);
+    const auto* moved = move ? std::get_if<WorldMove>(&message) : nullptr;
+    const bool ok = moved != nullptr ? c.world_moves.Take(moved->hash, now_us)
+                                     : c.world_rate.Take(now_us, guard::kWorldBurst, guard::kWorldRefillUs);
     if (ok) return true;
     why = "too fast";
   }
@@ -6689,7 +6718,32 @@ bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3*
   return false;
 }
 
-void Session::guard_refused(Connection& c, const std::string& what, std::uint64_t now_us) {
+void Session::release_world_held(ConnectionId id, Connection& c, std::uint64_t now_us) {
+  if (c.world_held.empty() || c.world_held_scene != c.scene) return;
+  if (now_us - c.world_held_since > protocol::spawn_guard::kWorldHeldUs) {
+    drop_world_held(c, "its samples reached that scene too late", now_us);
+    return;
+  }
+  auto held = std::exchange(c.world_held, {});
+  c.world_held_scene.clear();
+  for (auto& [channel, m] : held) {
+    if (auto* cut = std::get_if<GrassCut>(&m)) {
+      on_grass_cut(id, c, *cut, now_us);
+    } else {
+      on_world(id, c, channel, m, now_us);
+    }
+  }
+}
+
+void Session::drop_world_held(Connection& c, const char* why, std::uint64_t now_us) {
+  const std::size_t n = std::exchange(c.world_held, {}).size();
+  stats_.world_change_refused += n;
+  guard_refused(c, std::to_string(n) + " world changes held for " + c.world_held_scene + ": " + why, now_us,
+                /*toward_kick=*/false);
+  c.world_held_scene.clear();
+}
+
+void Session::guard_refused(Connection& c, const std::string& what, std::uint64_t now_us, bool toward_kick) {
   ++c.guard_refused;
   ++c.spawn_refused_unlogged;
   constexpr std::uint64_t kLogEveryUs = 60'000'000;
@@ -6702,7 +6756,7 @@ void Session::guard_refused(Connection& c, const std::string& what, std::uint64_
     c.spawn_refused_unlogged = 0;
   }
   // fix-public-automod-0144: a flood of them gets the game kicked by the server (public and dedicated games).
-  note_refused(c, "spawns or world changes", now_us);
+  if (toward_kick) note_refused(c, "spawns or world changes", now_us);
 }
 
 std::uint64_t Session::guard_refusals(std::uint8_t number) const {

@@ -29,7 +29,7 @@
 #   Uninstall Squadala.bat  Squadala's Longshot 4 install off this PC (scripts\uninstall.ps1; asks to keep the saves)
 #   Choose Game File.bat    another game file (.nup) for the game: Start Squadala.bat -ChooseGame (a list of the .nup files found, or one dragged in)
 #   server\                 coop_server.exe and the Visual C++ runtime
-#   hookshot\               hookshot_coop.dll (the co-op module), the runtime, TOOLS.txt (the pack tool's Python), OOTRR.txt, CHARACTER-SELECT.txt
+#   hookshot\               hookshot_coop.dll (the co-op module), the runtime, TOOLS.txt (the pack tool's Python), OOTRR.txt, CHARACTER-SELECT.txt;
 #                           squadala-steam-link.exe + steam_appid.txt (the Steam link, MIT; steam_api64.dll with -SteamApi)
 #   scripts\                everything else the launcher runs; collect-logs.cmd for bug reports
 #   tools\puppet_pack\      builds the other players' Link from the player's own game

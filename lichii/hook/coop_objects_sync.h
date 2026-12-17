@@ -424,6 +424,8 @@ std::optional<bool> BossAlive(const std::vector<Seen>& seen, std::span<const std
 // - last read with life left, then deleted (the game's delete request, patch 0007; or our own remove of a copy):
 //   removed alive. Never a death; it no longer keeps a boss of several bodies alive (Twinrova's sisters), but a
 //   boss whose bodies are all removed alive is not dead either.
+// T1: a boss of several bodies (bodies[0] its last, CoopBoss::Bodies) is alive while its earlier bodies read at 0 or
+// gone and bodies[0] is off the walk, never read at life 0 (the fused Twinrova before the sisters' merge makes her).
 // A body never read this scene (a save that beat it): none there, dead as before. Without delete requests (the
 // emulator) a body off the walk with life left is away. `last` keeps the last reading per body name; it is
 // forgotten with the scene and on a new session (CoopObjects' NoteBosses and ForgetBosses).
@@ -443,7 +445,7 @@ void NoteBossRemoved(std::uint64_t address, BossLives& last);
 std::optional<bool> BossAliveKept(const std::vector<Seen>& walk, std::span<const std::string_view> bodies,
                                   const BossLives& last);
 // Whether that "dead" (BossAliveKept false) is a reading of its death: a body read at life 0, on this walk or as its
-// last reading this scene. False for a boss none of whose bodies was read here (a save that beat it, or the walk
+// last reading this scene (T1: of several bodies, only bodies[0]'s). False for a boss none of whose bodies was read here (a save that beat it, or the walk
 // never saw it): dead for the pull, never proof of a death (G2 review: a beaten set must never come from it).
 bool BossReadDead(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last);
 

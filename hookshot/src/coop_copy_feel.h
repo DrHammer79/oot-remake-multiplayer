@@ -5,7 +5,7 @@
 // calls the module only while a copy context note is open (coop_copy_ctx.h), and the table counts a request made inside
 // a note by its kind (copy, seat, named) and names each caller once. Phase 2 refuses a request only once a play has
 // counted it (the design's "no guard without a count"); nothing here changes what the game does.
-// Phase 2 (patch 0096; LICHII_COOP_COPY_CTX_REFUSE=1 until the owner check): a request made inside a COPY's update (a
+// Phase 2 (patch 0096, v4 0078; LICHII_COOP_COPY_CTX_REFUSE on unless 0): a request made inside a COPY's update (a
 // seat's Link and a named-only actor keep theirs) is refused: the module puts the function's own "nothing" answer in
 // x0 (x1) at phase 0 and 0089's filter skips the call (return 1); the row's refuse switch puts it back to count.
 //

@@ -2,6 +2,9 @@
 // design-boss-target-steer-0142 phase 1: the boss aim rules (coop_boss_aim.h).
 #include <doctest/doctest.h>
 
+#include <map>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include "coop_boss_aim.h"
@@ -43,7 +46,7 @@ TEST_CASE("boss aim: the bosses with a clean N4 row are steered, the others not"
         REQUIRE(CoopBossAim::NotSteeredWhy(n.actor).has_value());
         CHECK_FALSE(CoopBossAim::NotSteeredWhy(n.actor)->empty());
     }
-    for (const char* open : {"Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Twinrova", "Enemy_DeadHand",
+    for (const char* open : {"Enemy_DungeonBoss_Twinrova", "Enemy_DeadHand",
                              "Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_MiddleBoss_GerudoThief"}) {
         CHECK_FALSE(CoopBossAim::Steered(open, true));
         CHECK(CoopBossAim::NotSteeredWhy(open).has_value());
@@ -340,4 +343,346 @@ TEST_CASE("boss aim keeper: a boss that moves kMovedM in one looping animation i
     seen.at = coop::protocol::Vec3{CoopBossAim::kMovedM, 0.0f, 0.0f};
     CHECK_FALSE(k.See(kBoss, CoopBossAim::kIdleUs, seen).idle);  // it walked: acting
     CHECK(k.See(kBoss, 2 * CoopBossAim::kIdleUs, seen).idle);    // stood there since
+}
+
+// design-boss-twinrova-ganondorf-0144 phase G1: a steered boss in its fight never stays without an actor in slot 0.
+TEST_CASE("boss aim refill: lost kLostUs refills once, then every kRefillUs, an actor back stops it") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen none;
+    none.sign = 1;
+    Keeper::Seen held = none;
+    held.actor_target = true;
+    k.See(kBoss, 0, held);
+    const std::uint64_t t = CoopBossAim::kLostUs;
+    CHECK_FALSE(k.See(kBoss, t, none).refill);
+    CHECK_FALSE(k.See(kBoss, t + CoopBossAim::kLostUs - 1, none).refill);
+    const auto first = k.See(kBoss, t + CoopBossAim::kLostUs, none);
+    CHECK(first.refill);
+    CHECK(first.lost);
+    CHECK_FALSE(k.See(kBoss, t + CoopBossAim::kLostUs + 1, none).refill);  // once
+    CHECK_FALSE(k.See(kBoss, t + CoopBossAim::kLostUs + CoopBossAim::kRefillUs - 1, none).refill);
+    const auto again = k.See(kBoss, t + CoopBossAim::kLostUs + CoopBossAim::kRefillUs, none);
+    CHECK(again.refill);
+    CHECK_FALSE(again.lost);  // the loss is said once
+    CHECK(k.See(kBoss, t + CoopBossAim::kLostUs + 2 * CoopBossAim::kRefillUs, none).refill);
+    // An actor back: no refill until a new loss lasts kLostUs.
+    const std::uint64_t u = t + 10 * CoopBossAim::kLostUs;
+    CHECK_FALSE(k.See(kBoss, u, held).refill);
+    CHECK_FALSE(k.See(kBoss, u + 1, none).refill);
+    CHECK_FALSE(k.See(kBoss, u + CoopBossAim::kLostUs, none).refill);
+    CHECK(k.See(kBoss, u + 1 + CoopBossAim::kLostUs, none).refill);
+}
+
+TEST_CASE("boss aim refill: never before the slot first held an actor (an intro, a place)") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen none;
+    none.sign = 1;
+    for (std::uint64_t s = 0; s < 20; ++s) {
+        CHECK_FALSE(k.See(kBoss, s * CoopBossAim::kLostUs, none).refill);
+    }
+}
+
+TEST_CASE("boss aim refill: judged by the slot, not stillness: a boss drifting 1 m a second still refills") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen seen;
+    seen.sign = 1;
+    seen.actor_target = true;
+    seen.at = proto::Vec3{0.0f, 0.0f, 0.0f};
+    k.See(kBoss, 0, seen);
+    seen.actor_target = false;
+    int refills = 0;
+    for (std::uint64_t s = 1; s <= 10; ++s) {
+        seen.at = proto::Vec3{static_cast<float>(s) * CoopBossAim::kMovedM, 0.0f, 0.0f};
+        seen.sign = s;  // its animation changes too
+        if (k.See(kBoss, s * 1'000'000, seen).refill) ++refills;
+    }
+    CHECK(refills == 3);  // at 4 s, 7 s and 10 s (lost from 1 s)
+}
+
+TEST_CASE("boss aim refill: not in an event or its stun, the loss clock starts again after it") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen none;
+    none.sign = 1;
+    Keeper::Seen held = none;
+    held.actor_target = true;
+    Keeper::Seen quiet = none;
+    quiet.quiet = true;
+    k.See(kBoss, 0, held);
+    k.See(kBoss, 1, none);
+    CHECK_FALSE(k.See(kBoss, 1 + CoopBossAim::kLostUs, quiet).refill);
+    CHECK_FALSE(k.See(kBoss, 1 + 5 * CoopBossAim::kLostUs, quiet).refill);
+    const std::uint64_t after = 1 + 5 * CoopBossAim::kLostUs;
+    CHECK_FALSE(k.See(kBoss, after + 1, none).refill);
+    CHECK(k.See(kBoss, after + CoopBossAim::kLostUs, none).refill);
+}
+
+TEST_CASE("boss aim refill: our own Link first when it is up, else the policy's pick") {
+    CoopBossAim::Pick pick;
+    pick.player = 3;
+    CHECK(CoopBossAim::RefillWho(true, pick) == std::optional<std::uint8_t>(0));
+    CHECK(CoopBossAim::RefillWho(true, std::nullopt) == std::optional<std::uint8_t>(0));
+    CHECK(CoopBossAim::RefillWho(false, pick) == std::optional<std::uint8_t>(3));
+    CHECK_FALSE(CoopBossAim::RefillWho(false, std::nullopt).has_value());
+}
+
+TEST_CASE("boss aim keeper: two idles at a copy with no act at it keep it out kIdleAvoidLongUs, said once") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen at2;
+    at2.sign = 1;
+    at2.actor_target = true;
+    at2.aimed = 2;
+    Candidate two[] = {At(0, 5.0f), At(2, 1.0f)};
+    k.See(kBoss, 0, at2);
+    const auto first = k.See(kBoss, CoopBossAim::kIdleUs, at2);
+    CHECK(first.idle);
+    CHECK_FALSE(first.avoid_long);
+    // Back at P2 after the short avoid, it does nothing at them: the second idle keeps P2 out 60 s.
+    const std::uint64_t t2 = 2 * CoopBossAim::kIdleUs;
+    const auto second = k.See(kBoss, t2, at2);
+    CHECK(second.idle);
+    CHECK(second.avoid_long);
+    k.Filter(kBoss, t2 + CoopBossAim::kIdleAvoidLongUs - 1, two);
+    CHECK_FALSE(two[1].ok);
+    Candidate later[] = {At(0, 5.0f), At(2, 1.0f)};
+    k.Filter(kBoss, t2 + CoopBossAim::kIdleAvoidLongUs, later);
+    CHECK(later[1].ok);
+    // A third idle at P2: still long, said no more.
+    const auto third = k.See(kBoss, t2 + CoopBossAim::kIdleUs, at2);
+    CHECK(third.idle);
+    CHECK_FALSE(third.avoid_long);
+    Candidate third_two[] = {At(0, 5.0f), At(2, 1.0f)};
+    k.Filter(kBoss, t2 + CoopBossAim::kIdleUs + CoopBossAim::kIdleAvoidUs, third_two);
+    CHECK_FALSE(third_two[1].ok);  // past 10 s: still out
+}
+
+TEST_CASE("boss aim keeper: an act at the copy between its idles keeps the short avoid, our Link is never long") {
+    using CoopBossAim::Keeper;
+    Keeper k;
+    Keeper::Seen at2;
+    at2.sign = 1;
+    at2.actor_target = true;
+    at2.aimed = 2;
+    k.See(kBoss, 0, at2);
+    CHECK(k.See(kBoss, CoopBossAim::kIdleUs, at2).idle);
+    at2.sign = 2;  // it attacks P2 once slot 0 has named them a while
+    k.See(kBoss, CoopBossAim::kIdleUs + CoopBossAim::kAimSettledUs, at2);
+    const auto second = k.See(kBoss, 2 * CoopBossAim::kIdleUs + CoopBossAim::kAimSettledUs, at2);
+    CHECK(second.idle);
+    CHECK_FALSE(second.avoid_long);
+    Keeper ours;
+    Keeper::Seen at0 = at2;
+    at0.aimed = 0;
+    ours.See(kBoss, 0, at0);
+    CHECK(ours.See(kBoss, CoopBossAim::kIdleUs, at0).idle);
+    CHECK_FALSE(ours.See(kBoss, 2 * CoopBossAim::kIdleUs, at0).avoid_long);
+}
+
+namespace {
+// A fake guest: a flat byte map for the refill's reads and writes, and the calls it gives in order.
+struct FakeGuest {
+    std::map<std::uint64_t, std::uint8_t> bytes;
+    bool Read(std::uint64_t a, void* o, std::size_t n) {
+        auto* p = static_cast<std::uint8_t*>(o);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto it = bytes.find(a + i);
+            p[i] = it == bytes.end() ? 0 : it->second;
+        }
+        return true;
+    }
+    bool Write(std::uint64_t a, const void* in, std::size_t n) {
+        const auto* p = static_cast<const std::uint8_t*>(in);
+        for (std::size_t i = 0; i < n; ++i) bytes[a + i] = p[i];
+        return true;
+    }
+    void Put32(std::uint64_t a, std::uint32_t v) { Write(a, &v, 4); }
+    std::uint32_t Get32(std::uint64_t a) {
+        std::uint32_t v = 0;
+        Read(a, &v, 4);
+        return v;
+    }
+};
+}  // namespace
+
+TEST_CASE("boss aim refill: a fake guest sees malloc once, then ActorLink::Set, then SetTargetInfo, one a frame") {
+    using CoopBossAim::Refiller;
+    constexpr std::uint64_t kMain = 0x8000000;
+    constexpr std::uint64_t kSlot = 0x50000;
+    constexpr std::uint64_t kActor = 0x60000;
+    constexpr std::uint64_t kBlock = 0x70000;
+    FakeGuest g;
+    g.Put32(kActor + CoopBossAim::kActorId, 0x1234);
+    g.Put32(kActor + CoopBossAim::kActorGeneration, 77);
+    const Refiller::Read read = [&g](std::uint64_t a, void* o, std::size_t n) { return g.Read(a, o, n); };
+    const Refiller::Write write = [&g](std::uint64_t a, const void* i, std::size_t n) { return g.Write(a, i, n); };
+    Refiller r;
+    CHECK_FALSE(r.Next(kMain, 0, read, write).has_value());  // no ask
+    r.Ask(kBoss, kSlot, kActor, 0);
+    const auto m = r.Next(kMain, 1, read, write);
+    REQUIRE(m);
+    CHECK(m->function == kMain + CoopBossAim::kMalloc);
+    CHECK(m->x[0] == CoopBossAim::kScratchSize);
+    CHECK_FALSE(r.Next(kMain, 2, read, write).has_value());  // its call in flight
+    r.Done(kBlock);
+    CHECK(r.Block() == kBlock);
+    const auto set = r.Next(kMain, 3, read, write);
+    REQUIRE(set);
+    CHECK(set->function == kMain + CoopBossAim::kActorLinkSet);
+    CHECK(set->x[0] == kBlock + CoopBossAim::kSlotLink);
+    CHECK(set->x[1] == kActor);
+    CHECK(set->x[2] == 0);
+    // The scratch is the game's cleared slot: kind 2, affiliation 3 (Player), the actor's id, an unbound link.
+    CHECK(g.Get32(kBlock) == 0x1234);
+    CHECK(g.Get32(kBlock + 0x18) == 0xffffffffu);
+    CHECK(g.bytes[kBlock + 0x12a] == 2);
+    CHECK(g.bytes[kBlock + 0xdf] == 3);
+    CHECK(g.bytes[kBlock + 0xdd] == 2);
+    CHECK(g.bytes[kBlock + 0xde] == 1);
+    g.Put32(kBlock + 0x18, 77);  // the game's Set bound it
+    r.Done(1);
+    const auto put = r.Next(kMain, 4, read, write);
+    REQUIRE(put);
+    CHECK(put->function == kMain + CoopBossAim::kSetFromTargetInfo);
+    CHECK(put->x[0] == kSlot);
+    CHECK(put->x[1] == kBlock);
+    r.Done(0);
+    CHECK(r.Refilled() == 1);
+    CHECK_FALSE(r.Next(kMain, 5, read, write).has_value());  // done
+    // The next ask needs no malloc: the block stays.
+    r.Ask(kBoss, kSlot, kActor, 6);
+    const auto set2 = r.Next(kMain, 7, read, write);
+    REQUIRE(set2);
+    CHECK(set2->function == kMain + CoopBossAim::kActorLinkSet);
+}
+
+TEST_CASE("boss aim refill: an unbound link (the actor went) is dropped, a call that never came back is asked again") {
+    using CoopBossAim::Refiller;
+    constexpr std::uint64_t kMain = 0x8000000;
+    FakeGuest g;
+    g.Put32(0x60000 + CoopBossAim::kActorGeneration, 5);
+    const Refiller::Read read = [&g](std::uint64_t a, void* o, std::size_t n) { return g.Read(a, o, n); };
+    const Refiller::Write write = [&g](std::uint64_t a, const void* i, std::size_t n) { return g.Write(a, i, n); };
+    Refiller r;
+    r.Ask(kBoss, 0x50000, 0x60000, 0);
+    REQUIRE(r.Next(kMain, 0, read, write));  // malloc
+    CHECK_FALSE(r.Next(kMain, CoopBossAim::kStepUs - 1, read, write).has_value());
+    const auto again = r.Next(kMain, CoopBossAim::kStepUs, read, write);  // never came back: asked again
+    REQUIRE(again);
+    CHECK(again->function == kMain + CoopBossAim::kMalloc);
+    r.Done(0x70000);
+    REQUIRE(r.Next(kMain, CoopBossAim::kStepUs + 1, read, write));  // Set
+    r.Done(1);                                                       // but the link stays unbound (-1)
+    std::string said;
+    CHECK_FALSE(r.Next(kMain, CoopBossAim::kStepUs + 2, read, write, &said).has_value());
+    CHECK_FALSE(said.empty());
+    CHECK(r.Refilled() == 0);
+}
+
+// design-boss-darklink-morpha-0144 phase C1: Morpha and her tentacles go at every player on land; the grab keeps ours.
+TEST_CASE("boss aim C1: Morpha and her tentacles are steered with boss_steer_all, with a land filter") {
+    CHECK(CoopBossAim::Steered(CoopBossAim::kMorpha, true));
+    CHECK(CoopBossAim::Steered(CoopBossAim::kMorphaTentacle, true));
+    CHECK_FALSE(CoopBossAim::Steered(CoopBossAim::kMorpha, false));
+    CHECK_FALSE(CoopBossAim::NotSteeredWhy(CoopBossAim::kMorpha).has_value());
+    CHECK(CoopBossAim::LandOnly(CoopBossAim::kMorpha));
+    CHECK_FALSE(CoopBossAim::LandOnly("Enemy_DungeonBoss_Gohma"));
+    CHECK_FALSE(CoopBossAim::LandOnly(CoopBossAim::kMorphaTentacle));  // it follows her pick
+    REQUIRE(CoopBossAim::FollowsRoot(CoopBossAim::kMorphaTentacle));
+    CHECK(*CoopBossAim::FollowsRoot(CoopBossAim::kMorphaTentacle) == CoopBossAim::kMorpha);
+    CHECK_FALSE(CoopBossAim::FollowsRoot(CoopBossAim::kMorpha));
+    CHECK_FALSE(CoopBossAim::FollowsRoot("Enemy_DungeonBoss_BongoBongo_LeftHand"));
+}
+
+TEST_CASE("boss aim C1: a swimmer is filtered out, nobody on land -> our own Link") {
+    Policy p;
+    const proto::Vec3 boss{0, 0, 0};
+    // P2 swims nearest, P3 on land farther: P3.
+    std::vector<Candidate> c{At(0, 20.0f), At(2, 2.0f), At(3, 10.0f)};
+    CoopBossAim::FilterLand(c, 1u << 2);
+    auto pick = p.Choose(kBoss, boss, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 3);
+    // Both others swim: our own Link (always a candidate, even in the water: the game reads it itself).
+    c = {At(0, 20.0f), At(2, 2.0f), At(3, 10.0f)};
+    CoopBossAim::FilterLand(c, (1u << 2) | (1u << 3) | 1u);
+    pick = p.Choose(kBoss, boss, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    // The sample's InWater bit (kAsVarMoveBools[1]) is what says swimming; the others do not.
+    CHECK(CoopBossAim::InWaterBits(1u << 1));
+    CHECK_FALSE(CoopBossAim::InWaterBits(1u << 0));  // InAir
+    CHECK_FALSE(CoopBossAim::InWaterBits(0));
+}
+
+TEST_CASE("boss aim C1: in the Spin (grab) Morpha and her tentacles keep our Link") {
+    CHECK(CoopBossAim::KeepsOurLink(CoopBossAim::kMorpha, CoopBossAim::kMorphaSpin));
+    CHECK(CoopBossAim::KeepsOurLink(CoopBossAim::kMorphaTentacle, CoopBossAim::kMorphaSpin));
+    CHECK_FALSE(CoopBossAim::KeepsOurLink(CoopBossAim::kMorpha, 0));  // Slam
+    CHECK_FALSE(CoopBossAim::KeepsOurLink(CoopBossAim::kMorpha, 4));  // Swarm
+    CHECK_FALSE(CoopBossAim::KeepsOurLink(CoopBossAim::kMorpha, std::nullopt));  // not read: steered
+    CHECK_FALSE(CoopBossAim::KeepsOurLink("Enemy_DungeonBoss_Gohma", CoopBossAim::kMorphaSpin));
+    Policy p;
+    const proto::Vec3 boss{0, 0, 0};
+    std::vector<Candidate> c{At(0, 30.0f), At(2, 1.0f)};
+    CoopBossAim::FilterOurLink(c);
+    const auto pick = p.Choose(kBoss, boss, c, {}, true);  // even held, the grab takes our Link
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+}
+
+TEST_CASE("boss aim C1: the pick is kept through an attack, chosen anew between attacks") {
+    Policy p;
+    CoopBossAim::AttackHold hold;
+    const proto::Vec3 boss{0, 0, 0};
+    constexpr std::uint64_t kSlam = 0, kSwarm = std::uint64_t{4} << 32;
+    std::uint64_t t = 1'000'000;
+    std::vector<Candidate> c{At(0, 10.0f), At(2, 5.0f)};
+    CHECK_FALSE(hold.Held(kBoss, t, kSlam));  // her first attack keys: a boundary
+    auto pick = p.Choose(kBoss, boss, c, {}, hold.Held(kBoss, t, kSlam));
+    REQUIRE(pick);
+    CHECK(pick->player == 2);
+    // In the attack: our Link walks right up to her, and hits her: she stays on P2.
+    t += CoopBossAim::kAttackWindowUs;
+    c[0].at[0] = 1.0f;
+    CoopBossAim::Mood hit;
+    hit.hitter = 0;
+    REQUIRE(hold.Held(kBoss, t, kSlam));
+    pick = p.Choose(kBoss, boss, c, hit, hold.Held(kBoss, t, kSlam));
+    REQUIRE(pick);
+    CHECK(pick->player == 2);
+    CHECK_FALSE(pick->changed);
+    // P2 goes into the water in the attack: no longer a candidate, so the hold lets go (never a swimmer).
+    {
+        auto w = c;
+        CoopBossAim::FilterLand(w, 1u << 2);
+        pick = p.Choose(kBoss, boss, w, {}, true);
+        REQUIRE(pick);
+        CHECK(pick->player == 0);
+        pick = p.Choose(kBoss, boss, c, {}, false);  // back on land, nearer rule again: our Link (1 m)
+        REQUIRE(pick);
+        CHECK(pick->player == 0);
+        c[0].at[0] = 10.0f;
+        c[1].at[0] = 5.0f;
+        pick = p.Choose(kBoss, boss, c, {}, false);
+        REQUIRE(pick);
+        CHECK(pick->player == 2);
+    }
+    // The next attack (her keys change): the pick is chosen anew.
+    t += 1'000'000;
+    c[0].at[0] = 1.0f;
+    CHECK_FALSE(hold.Held(kBoss, t, kSwarm));
+    pick = p.Choose(kBoss, boss, c, {}, false);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    CHECK(pick->changed);
+    // Keys that never move: held at most kAttackHoldMaxUs, then the plain rule.
+    CHECK(hold.Held(kBoss, t + CoopBossAim::kAttackWindowUs, kSwarm));
+    CHECK_FALSE(hold.Held(kBoss, t + CoopBossAim::kAttackHoldMaxUs, kSwarm));
+    // Keys not read: never held, and the state is dropped.
+    CHECK_FALSE(hold.Held(kBoss, t + 1, std::nullopt));
+    CHECK_FALSE(hold.Held(kBoss, t + 2, kSwarm));  // fresh again: a boundary
 }
