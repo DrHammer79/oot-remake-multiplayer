@@ -1687,6 +1687,10 @@ class Session {
   // Twinrova's KotakeKoumeBattleManager), with no root of its own. It changes owner only when its owner is
   // unfit (paused, dead, loading, gone) or unready, never by distance, a nearer player, a chase or a stun hit.
   bool orders_root(const Object& o) const;
+  // design-deku-scrubs-231-0144: a NON-boss root a game flags battle_manager (the Scrub Brothers' group; no client
+  // sends the bit on a non-boss otherwise). It moves only from an unfit owner, or from an unready owner (its Link
+  // not in the fight) to a ready game; never by distance, a chase, a turn or a stun (DAMAGE 0).
+  bool puzzle_root(const Object& o) const;
   // Row 232: a game whose own Link a summoned piece of this boss holds (object_presence::grabbed_here) while its
   // owner's game is not held: the boss's AI answers that grab only there. None while its owner is held too.
   std::optional<ConnectionId> grab_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const;

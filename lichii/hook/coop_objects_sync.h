@@ -364,12 +364,17 @@ struct LifeWrite {
 // objects (coop_world.h). Not the order-puzzle actors (IsOwnPuzzle) or the followers (IsOwnFollower).
 bool IsShared(std::string_view name);
 
-// A puzzle or minigame each game runs on its own (issues 149, 151): the Scrub Brothers
-// (hit 2, 3, 1), the Lost Woods stage scrubs, and the fishing pond's owner.
+// A puzzle or minigame each game runs on its own (issues 149, 151): the Lost Woods stage scrubs, the Business
+// Scrubs (shops) and the fishing pond's owner. (The Scrub Brothers, hit 2, 3, 1, are shared since
+// design-deku-scrubs-231-0144: IsScrubBrother.)
 // Their state is kept in the game's own code from its own player; only the
 // solve or the prize is shared (docs/dungeon.md, docs/items.md). The pond's
 // fish are shared (IsFish).
 bool IsOwnPuzzle(std::string_view name);
+// design-deku-scrubs-231-0144: a Scrub Brother of the 2-3-1 puzzle (Deku Tree, Kokiri Forest grotto). Shared as
+// one group (PackFamily "scrub_brothers") that one game runs: flagged battle_manager (the server's puzzle_root) and
+// unready while our Link is not in their fight (Sync::SetScrubsReady).
+bool IsScrubBrother(std::string_view name);
 
 // Row 214: an actor whose own AI goes with the local Link (waits for it, runs ahead of it, comes to it, is
 // carried by it): the Ganon's Castle escape's Zelda (Npc_Hylia_Zelda_Adult*), child Ruto, the dogs, Epona
@@ -1602,6 +1607,17 @@ public:
     // here): listed with object_presence::unready, so the server keeps them
     // with a game whose boss is fighting.
     void SetUnready(std::vector<std::string> names) { unready_ = std::move(names); }
+    // design-deku-scrubs-231-0144: whether our Link is in the Scrub Brothers' fight (CoopScrubs::Ready, from the
+    // game's DekuScrubBrothers_IsBattle). Every brother (IsScrubBrother) is flagged battle_manager, and unready while
+    // this is false, so the group's owner is a game whose Link fights them. Not SetUnready: the boss code sets that.
+    void SetScrubsReady(bool ready) { scrubs_ready_ = ready; }
+    // Their hits reach every game's manager as a WORLD_HIT (coop_scrubs; off with LICHII_COOP_SCRUBS=0). Then another
+    // game's stun (DAMAGE 0) on our brother is not replayed here: that hit was given to our manager already, and a
+    // replay would count it twice (a wrong order for the manager).
+    void SetScrubHitsShared(bool on) { scrub_hits_shared_ = on; }
+    // design-deku-scrubs-231-0144: our game's own new hit (Seen::own_hit) on the object at `address` within
+    // `window_us` before `now_us`. Read only.
+    bool OwnHitWithin(std::uint64_t address, std::uint64_t now_us, std::uint64_t window_us) const;
     // Boss turns: our game reads its bosses' attacks and takes turns (LICHII_COOP_BOSS_TURNS on): every boss
     // or part is listed with object_presence::takes_turns.
     void SetTakesTurns(bool on) { takes_turns_ = on; }
@@ -2091,6 +2107,7 @@ private:
         std::optional<coop::protocol::HitRecord> record_seen;  // protocol 14: a new own hit's record, waiting for its drop
         std::uint64_t record_seen_at = 0;
         std::uint64_t ours_hit_at = 0;   // issue 133: our Link's or projectile's newest hit on it (Seen::hit_ours)
+        std::uint64_t own_hit_at = 0;    // design-deku-scrubs-231-0144: our game's last new own hit (Seen::own_hit)
         std::uint64_t own_death_at = 0;  // issue 133: its own death animation last read here (LifelessKillHere)
         std::uint64_t picture_die_at = 0;  // row 175: our copy's own death here went to its owner (PictureDeathHere)
         bool picture_kill_due = false;     // row 175: that kill is still to send
@@ -2671,6 +2688,8 @@ private:
     std::set<std::uint64_t> dead_;    // copies whose owner said dead kDeadGraceUs ago
     bool wake_ = true;
     std::vector<std::string> unready_;
+    bool scrubs_ready_ = true;       // SetScrubsReady (design-deku-scrubs-231-0144)
+    bool scrub_hits_shared_ = true;  // SetScrubHitsShared
     bool takes_turns_ = false;  // SetTakesTurns
     bool takeover_place_ = true;  // SetTakeoverPlace (design-boss-owner-model-0144 P1c)
     bool mirror_boss_ = true;   // SetMirrorBoss
