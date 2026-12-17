@@ -623,7 +623,7 @@ private:
         int restarts = 0;
         bool restarts_said = false;
         bool taken = false;    // P4: its game showed the bit at least once this look
-        int tries = 1;         // P4: start requests not taken (the first start is one)
+        int tries = 0;         // P4: start requests not taken this look (kRefuseTries of them refuse it)
         bool refused = false;  // P4: kRefuseTries asks never taken: left alone until the look ends
     };
     static bool Request(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t word, int type) {

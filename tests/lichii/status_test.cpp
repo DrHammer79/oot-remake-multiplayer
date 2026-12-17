@@ -539,7 +539,7 @@ TEST_CASE("status P4: a start the copy's game never takes is let go after kRefus
         if (Word32(m, kCond + CoopStatus::kStartRequest) != 0) ++starts;
         Clear(m, CoopStatus::kStartRequest);
     }
-    CHECK(starts == SL::kRefuseTries - 1);  // the first ask and one more: the third window never taken refuses
+    CHECK(starts == SL::kRefuseTries);  // three asks, none taken: the third window never taken refuses
     REQUIRE(all.size() == 3);
     CHECK(all[0] == "look: freeze actor=Enemy_Wolfos side=copy on left=2000 why=sync");
     CHECK(all[1].starts_with("look: freeze actor=Enemy_Wolfos side=copy req type=1 act1=0 act5=0"));
