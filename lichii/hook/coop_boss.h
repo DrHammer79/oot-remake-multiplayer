@@ -136,6 +136,17 @@ const Room* RoomByIndex(std::uint8_t index);
 const Room* RoomOfScene(std::string_view scene);
 // Whether a point of that room's scene is in the room.
 bool Inside(const Room& room, const Vec& p);
+// The room before the door, around the room's circle (CoopBossScenes' area), and its height band's growth.
+inline constexpr float kAnteGrow = 14.0f;
+inline constexpr float kAnteHigh = 6.0f;
+inline constexpr float kDoorSlack = 1.0f;  // StillInside: this far out past the boss door's plane still counts
+// build-boss-morpha-room-0144 (design-boss-darklink-morpha-0144 A1): whether a Link who was in the room is still in
+// it. The circle is only a guess at the walls: Morpha's room is a square (walls at +-20.4 from the centre), its
+// corners ~28 m out of a 20 m circle, so a Link on its walkway "left" and was pulled to an island. Still inside:
+// within the circle grown by kAnteGrow and the room's height band grown by kAnteHigh, AND on the room's side of its
+// boss door's plane (CoopLiveEvents::BossDoorOf; the forward turned to the side the centre is on, kDoorSlack of
+// slack). Leaving is only through the boss door. A room with no door row: Inside, as before. Entering stays Inside.
+bool StillInside(const Room& room, const Vec& p);
 // The room `p` is in, in scene `scene`, or null.
 const Room* RoomAt(std::string_view scene, const Vec& p);
 // Where player `number` (1 to 16) is put in a room: the room's arrival point,
@@ -354,6 +365,7 @@ private:
     std::optional<std::uint64_t> movable_since_;  // our Link movable since (Local::movable), nothing: not now
     bool giveup_said_ = false;                    // the give-up chat line, once per fight
     bool unmade_said_ = false;  // row 361: the no-pull line, once per fight
+    bool outside_said_ = false;  // A1: "outside the circle, still past the door" logged for this stretch
     void ForgetPulls();         // a new fight's pulls: round 1, nothing given up or said
 
     std::map<std::uint8_t, Remote> remotes_;  // by player number
