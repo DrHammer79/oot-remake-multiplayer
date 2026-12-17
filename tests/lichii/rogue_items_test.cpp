@@ -142,22 +142,22 @@ TEST_CASE("rogue items: Plan rolls each make / cond row, spin rows only on a spi
     l.Arm("spin_burst", 2, false);
     l.Arm("twin_blast", 3, false);
     l.Arm("heavy_hammer", 1, false);
-    auto p = ri::Plan(l.All(), Item::sword, false, 123);
+    auto p = ri::Plan(l.All(), Item::sword, ri::Blow{}, 123);
     CHECK(p.Empty());                          // a plain slash: no spin burst
-    p = ri::Plan(l.All(), Item::sword, true, 123);
+    p = ri::Plan(l.All(), Item::sword, ri::Blow{1, ri::kSpinStrength}, 123);
     REQUIRE(p.makes.size() == 1);
     CHECK(p.makes[0].row->id == "spin_burst");
     CHECK(p.makes[0].count == 2);              // L2: two enemies a spin
-    p = ri::Plan(l.All(), Item::bombs, false, 9);
+    p = ri::Plan(l.All(), Item::bombs, ri::Blow{}, 9);
     REQUIRE(p.makes.size() == 1);
     CHECK(p.makes[0].count == 3);              // twin blast L3: three more blasts
-    CHECK(ri::Plan(l.All(), Item::hammer, false, 9).Empty());   // a scale row asks nothing after SCALE
+    CHECK(ri::Plan(l.All(), Item::hammer, ri::Blow{6, 0}, 9).Empty());   // a scale row asks nothing after SCALE
     // A 20 % cond row comes up on about a fifth of the seeds.
     ri::Loadout f;
     f.Arm("frost_seeds", 1, true);
     int conds = 0;
     for (std::uint64_t s = 1; s <= 1000; ++s) {
-        const auto q = ri::Plan(f.All(), Item::slingshot, false, ri::Seed(5, 1, s, s));
+        const auto q = ri::Plan(f.All(), Item::slingshot, ri::Blow{}, ri::Seed(5, 1, s, s));
         if (!q.conds.empty()) {
             ++conds;
             CHECK(q.conds[0].type == 1);
@@ -212,6 +212,140 @@ TEST_CASE("rogue items: Spins: hits within the gap are one spin") {
     CHECK(s.Key(1000 + ri::kSpinGapMs) == a);
     CHECK(s.Key(1000 + 2 * ri::kSpinGapMs) == a);   // (the gap runs from the last hit)
     CHECK(s.Key(1000 + 4 * ri::kSpinGapMs) != a);
+}
+
+// design-rogue-weapon-upgrades-0144 W1a.
+namespace {
+constexpr std::uint32_t kPlain = 0x03010102;     // Weak + Normal (a plain slash; a jump attack too, W4)
+constexpr std::uint32_t kFinisher = 0x03010302;  // Strong + Normal
+}  // namespace
+
+TEST_CASE("rogue weapons: the strength word's masks (the weapon's kind byte never counts)") {
+    CHECK(ri::IsSpin(ri::kSpinStrength));
+    CHECK(ri::IsSpin(0x03020307));       // another +0x2d0 kind byte, same strike
+    CHECK(ri::IsSpin(0xff020300));
+    CHECK(ri::IsFinisher(kFinisher));
+    CHECK(ri::IsFinisher(0x00010305));
+    CHECK_FALSE(ri::IsSpin(kFinisher));
+    CHECK_FALSE(ri::IsFinisher(ri::kSpinStrength));
+    CHECK_FALSE(ri::IsSpin(kPlain));
+    CHECK_FALSE(ri::IsFinisher(kPlain));
+    CHECK_FALSE(ri::IsFinisher(0));
+}
+
+TEST_CASE("rogue weapons: SCALE by the sword in hand, finisher and spin rows by the word, in arming order") {
+    ri::Loadout l;
+    REQUIRE(l.Arm("kokiri_edge", 1, false) == ri::Loadout::Armed::ok);
+    REQUIRE(l.Arm("master_edge", 1, false) == ri::Loadout::Armed::ok);
+    REQUIRE(l.Arm("finisher_edge", 1, false) == ri::Loadout::Armed::ok);
+    REQUIRE(l.Arm("spin_edge", 1, false) == ri::Loadout::Armed::ok);
+    const auto scale = [&](std::uint32_t weapon, std::uint32_t word, std::int32_t sum) {
+        return ri::Scale(l.All(), Item::sword, sum, nullptr, ri::Blow{weapon, word});
+    };
+    CHECK(scale(1, kPlain, 1) == 2);                // Forest Edge L1 200 %: the Kokiri Sword's 1 -> 2
+    CHECK(scale(1, kFinisher, 1) == 4);             // then Final Cut 200 %
+    CHECK(scale(1, ri::kSpinStrength, 1) == 4);     // then Whirling Blade 200 %
+    CHECK(scale(2, kPlain, 2) == 3);                // Sage's Edge L1 150 %: the Master Sword's 2 -> 3
+    CHECK(scale(2, kFinisher, 2) == 6);
+    CHECK(scale(3, kPlain, 4) == 4);                // Biggoron's Sword: no Goron Temper owned
+    CHECK(scale(5, kFinisher, 1) == 2);             // a broken knife: only the family rows
+    CHECK(scale(0, kFinisher, 1) == 2);             // weapon not known: no named sword, the family rows only (the
+                                                    // game never asks: ItemOfWeapon(0) is no sword hit)
+    CHECK(ri::Scale(l.All(), Item::sword, 1) == 1); // no word read: neither finisher nor spin
+    CHECK(ri::Scale(l.All(), Item::hammer, 3, nullptr, ri::Blow{6, kFinisher}) == 3);
+    l.Arm("great_edge", 3, false);
+    CHECK(scale(3, kPlain, 4) == 7);                // Goron Temper L3 175 %: 4 -> 7
+    CHECK(scale(4, kPlain, 4) == 7);                // the Giant's Knife too
+    CHECK(ri::NeedsWord(l.All(), Item::sword, 1));
+    CHECK_FALSE(ri::NeedsWord(l.All(), Item::hammer, 6));
+    ri::Loadout k;
+    k.Arm("kokiri_edge", 1, false);
+    CHECK_FALSE(ri::NeedsWord(k.All(), Item::sword, 1));   // no finisher / spin row: the word is never read
+    CHECK(ri::Effects(k.All(), Item::sword, 1).size() == 1);
+    CHECK(ri::Effects(k.All(), Item::sword, 2).empty());
+}
+
+TEST_CASE("rogue weapons: every SCALE level adds at least +1 life on its weapon's plain hit (W1, W2)") {
+    struct Case {
+        std::string_view id;
+        Item item;
+        std::uint32_t weapon;
+        std::uint32_t word;
+        std::int32_t base;
+    };
+    for (const Case& c : {Case{"kokiri_edge", Item::sword, 1, kPlain, 1}, Case{"master_edge", Item::sword, 2, kPlain, 2},
+                          Case{"great_edge", Item::sword, 3, kPlain, 4}, Case{"great_edge", Item::sword, 4, kPlain, 4},
+                          Case{"finisher_edge", Item::sword, 1, kFinisher, 1},
+                          Case{"spin_edge", Item::sword, 1, ri::kSpinStrength, 1},
+                          Case{"stick_edge", Item::stick, 7, kPlain, 2}, Case{"hard_seeds", Item::slingshot, 0, 0, 1},
+                          Case{"heavy_bombs", Item::bombs, 0, 0, 2}, Case{"keen_arrows", Item::bow, 0, 0, 2}}) {
+        INFO(c.id << " weapon " << c.weapon);
+        std::int32_t was = c.base;
+        for (int level = 1; level <= 3; ++level) {
+            ri::Loadout l;
+            REQUIRE(l.Arm(c.id, level, false) == ri::Loadout::Armed::ok);
+            const std::int32_t now = ri::Scale(l.All(), c.item, c.base, nullptr, ri::Blow{c.weapon, c.word});
+            CHECK(now >= was + 1);
+            was = now;
+        }
+    }
+}
+
+TEST_CASE("rogue weapons: Plan: Blast Finish only on a finisher, Volcano Hammer / Powder Stick on any blow") {
+    ri::Loadout l;
+    l.Arm("finish_blast", 3, false);
+    l.Arm("blast_hammer", 3, false);
+    l.Arm("blast_stick", 3, false);
+    CHECK(ri::Plan(l.All(), Item::sword, ri::Blow{1, kPlain}, 7).Empty());
+    CHECK(ri::Plan(l.All(), Item::sword, ri::Blow{1, ri::kSpinStrength}, 7).Empty());
+    auto p = ri::Plan(l.All(), Item::sword, ri::Blow{2, kFinisher}, 7);
+    REQUIRE(p.makes.size() == 1);
+    CHECK(p.makes[0].row->id == "finish_blast");
+    CHECK(p.makes[0].count == 1);
+    p = ri::Plan(l.All(), Item::hammer, ri::Blow{6, kPlain}, 7);
+    REQUIRE(p.makes.size() == 1);
+    CHECK(p.makes[0].row->id == "blast_hammer");
+    CHECK(ri::Strikes(l.All(), Item::hammer, 6));
+    CHECK(ri::Strikes(l.All(), Item::sword, 1));
+    CHECK(ri::NeedsWord(l.All(), Item::sword, 1));
+    CHECK_FALSE(ri::NeedsWord(l.All(), Item::stick, 7));
+    // Powder Stick L3: 67 % of the blows.
+    int makes = 0;
+    for (std::uint64_t s = 1; s <= 1000; ++s) {
+        makes += ri::Plan(l.All(), Item::stick, ri::Blow{7, kPlain}, ri::Seed(3, 1, s, s)).makes.empty() ? 0 : 1;
+    }
+    CHECK(makes > 600);
+    CHECK(makes < 740);
+}
+
+TEST_CASE("rogue weapons: swing keys (W8): one swing on 3 enemies = one make, two blows 600 ms apart = two") {
+    ri::Spins swings{ri::kSwingGapMs};
+    ri::Gate g;
+    const auto blow = [&](std::uint64_t at) { return g.Make("blast_hammer", swings.Key(at), 1, 0, at); };
+    CHECK(blow(1000));
+    CHECK_FALSE(blow(1001));   // the same swing's second enemy
+    CHECK_FALSE(blow(1016));   // and third
+    CHECK(blow(1600));         // the next blow
+    CHECK_FALSE(blow(1610));
+    CHECK(blow(2200));
+    // The keep that used to swallow every later blow (one address, renewed each try) is gone: ten blows, ten makes.
+    int made = 0;
+    for (std::uint64_t t = 10000; t < 16000; t += 600) made += blow(t) ? 1 : 0;
+    CHECK(made == 10);
+}
+
+TEST_CASE("rogue weapons: a spin inside a running combo is a new spin (Key only on spin hits)") {
+    ri::Spins spins;
+    ri::Spins finishers;
+    ri::Spins swings{ri::kSwingGapMs};
+    const auto a = spins.Key(1000);
+    CHECK(spins.Key(1100) == a);           // the same spin's next enemy
+    // A combo's plain slashes and its finisher go to their own keys; the spin's key is not renewed by them.
+    for (std::uint64_t t = 1400; t <= 2400; t += 250) swings.Key(t);
+    const auto f = finishers.Key(2600);
+    CHECK(finishers.Key(2610) == f);
+    CHECK(spins.Key(2700) != a);           // the next spin, though sword hits ran on all along
+    CHECK(finishers.Key(4000) != f);       // the next combo's finisher
 }
 
 TEST_CASE("rogue items: the dev command") {

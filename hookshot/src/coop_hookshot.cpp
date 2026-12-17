@@ -4592,7 +4592,12 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                     a, *sum, CoopDifficulty::Now(), CoopDifficulty::SteadyMs(),
                     [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); },
                     CoopDifficulty::DamageTakenNow()),
-                [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); }),
+                [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); },
+                [a] {
+                    std::uint32_t word = 0;
+                    CoopRuntimeRead(a + CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecStrength, &word, sizeof word);
+                    return word;
+                }),
             [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); });
         t_life_pass = 0;
         t_life_dead = 0;
