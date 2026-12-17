@@ -457,7 +457,7 @@ TEST_CASE("status P1: another kind from the owner ends ours and starts the new o
     REQUIRE(looks.Worn().size() == 1);
     CHECK(looks.Worn()[0].second == CoopStatus::Kind::sleep_paralysis);
     Clear(m, CoopStatus::kHealRequest);
-    looks.Show(m, {Owner(sk::burning)}, kAlive, 1200);  // no type for burn yet: as none, ours ends
+    looks.Show(m, {Owner(sk::light_shock)}, kAlive, 1200);  // no game type for it: as none, ours ends
     CHECK(Word32(m, kCond + CoopStatus::kHealRequest) == 0x8);
     CHECK_FALSE(looks.Wears(kActor));
 }
@@ -643,9 +643,12 @@ TEST_CASE("status P4: each boss part's guess lines once a session, naming the P0
     CoopStatus::BossGuesses g;
     const auto v = g.Seen("Enemy_DungeonBoss_Volvagia");
     REQUIRE(v.size() == 2);
-    CHECK(v[0] == "look guess: Enemy_DungeonBoss_Volvagia burn expected off: she breathes fire and lives in lava "
-                  "(confirmed by no 'look: burn|type N actor=Enemy_DungeonBoss_Volvagia side=owner on' line in its "
-                  "fight; overturned by one: its copies then show it as any body)");
+    // (design-rogue-item-upgrades-0144 P3: the burn word names its type once PROOF COND0 maps it)
+    CHECK(v[0] == std::string("look guess: Enemy_DungeonBoss_Volvagia burn expected off: she breathes fire and lives in "
+                              "lava (confirmed by no 'look: ") +
+                      (CoopCondProofs::kBurningLive ? "burn" : "burn|type N") +
+                      " actor=Enemy_DungeonBoss_Volvagia side=owner on' line in its fight; overturned by one: its "
+                      "copies then show it as any body)");
     CHECK(v[1].starts_with("look guess: Enemy_DungeonBoss_Volvagia freeze synced: an ice arrow (confirmed by the "
                            "owner's 'look: freeze actor=Enemy_DungeonBoss_Volvagia side=owner on ... enable=' line"));
     CHECK(g.Seen("Enemy_DungeonBoss_Volvagia").empty());
