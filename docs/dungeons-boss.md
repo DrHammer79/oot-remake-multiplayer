@@ -1457,10 +1457,11 @@ for her AI, which still perceives nobody.
 - Hook (`CoopObjects::WaitsOnCeilingForLink`): a boss copy whose owner's last sample plays `Pre_Battle_Ceiling_*`
   (not her `Sleep`), with our Link under it (`UnderCeilingEnemy`: 4 m across, up to 30 m below), is claimed
   (targeting), as a ceiling Skulltula is.
-- Server (`Session::pre_battle`, before the turns and near rules): a boss whose owner's last state is a pre-battle wait
-  (`anim::IsPreBattle`, life above 0) goes to the player whose copy claims it, held `handover_chased_us`, never to a
-  game whose own intro has not played (`chased_by`, boss-copy-b). Log `hand-over: ... its pre-battle wait: another
-  player found it (row 303)`, stat `boss_to_finder`. Her owner under her finds her itself (no claim: it owns her).
+- Server (`Session::pre_battle`, before the unready, turns and near rules): a boss whose owner's last state is a
+  pre-battle wait (`anim::IsPreBattle`, life above 0) goes to the player whose copy claims it, held
+  `handover_chased_us`, also to a game whose own intro has not played (`chased_by` with_unready; see "Gohma never
+  starts" below). Log `hand-over: ... its pre-battle wait: another player found it (row 303)`, stat
+  `boss_to_finder`. Her owner under her finds her itself (no claim: it owns her).
 - Solo or co-op idle: no copies, no claim, nothing changes.
 
 **Every boss swept.** The other bosses start their fight from their room's arrival event in each game (King Dodongo,
@@ -1473,6 +1474,30 @@ rule.
 to an unready finder), `objects_test` (row 303: the names; under her, 6 m across, ours already). In game:
 `tools/autotest/ingame/test_boss_stuck.py` (B, not her owner, looks up under her: she must leave the ceiling within the
 solo trigger's wait; then the fight, both world lists every second, the kill and her death in both).
+
+## Gohma never starts: every finder refused as unready (design-boss-softlocks-0144 4a)
+
+**What was seen.** Players look up at her and nothing happens; only her owner's look-up starts her (0.14.3 testers,
+2 to 5+ players).
+
+**Why.** A game is `unready` until it has played `Dm_Deku_BossIn` (`Readiness::Step`), and that intro is the very
+scene her look-up starts. Before the first look-up every game is unready, so row 303's `chased_by` (which skipped every
+unready game, boss-copy-b) refused every finder. Log: 'not ready to own the boss: its intro is not played here
+(Dm_Deku_BossIn)' on entering, 'ready' only after the intro; the host's fight line says 'finder 0'.
+
+**Now (server, `Session::run_ownership`).**
+- Row 303 only (she is in her pre-battle wait, her fight not begun) takes an unready finder (`chased_by(..., true)`).
+  She waits in her owner's game too, so nothing is lost; boss-copy-b's reason (a fight already running) does not hold.
+  Every other use of `chased_by` (the out-of-fight chase) keeps the check.
+- Row 303 now runs above the unready rule ("its owner's game has not begun the fight"), and remembers its finder
+  (`Object::finder`). While she is the finder's and its game is unready (its intro playing), that rule, and every rule
+  below it (near, chase), leaves her there, at most `boss_finder_intro_us` (30 s; stat `boss_kept_for_finder`). Without
+  this a ready game got her back on the next tick. An unfit finder (loading, dead, paused) still gives her on.
+- Tested: `session_test` "design-boss-softlocks-0144 4a" (all unready / owner ready: handed to the finder once, kept
+  through C01 with a nearer ready player; nobody claims: stays; an intro past 30 s: to the ready game) and row 303's
+  refusal case (an unready claimer while her fight runs: refused as before).
+- Not proven in game: that a copy's find fires in a real game. Lines: 'our game's own AI found our Link while its
+  owner's waits on the ceiling', then on the host 'hand-over: ... its pre-battle wait: another player found it (row 303)'.
 
 ## Gohma's intro taken mid-way: nobody's fight began (issue 150, lane-2 NEXT2-47)
 

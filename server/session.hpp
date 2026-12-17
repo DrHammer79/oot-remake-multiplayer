@@ -333,6 +333,9 @@ struct SessionConfig {
   // near-player rule or a hit) until this long after the change. A frozen owner, a group's root,
   // a fish and a boss follow their own rules. 0: off.
   std::uint64_t handover_back_us = 15'000'000;
+  // design-boss-softlocks-0144 4a: how long a boss row 303 gave to an unready finder stays there, its intro running
+  // in that game, against the unready rule (which would hand her back to a ready game on the next tick). 0: off.
+  std::uint64_t boss_finder_intro_us = 30'000'000;
   // Issue 151 (fishing-3): a fish (an object some game listed in FISH_LURE)
   // goes to the game whose lure is nearest it, not by the distance rule and
   // never held by a fight lock. Its owner keeps it while the fish is hooked,
@@ -745,6 +748,7 @@ struct Stats {
   std::uint64_t back_to_logic = 0;      // row 212: asked back to a game whose logic made it
   std::uint64_t boss_to_ready = 0;       // a boss asked from a game that has not played its intro to one that has
   std::uint64_t boss_to_finder = 0;      // row 303: a boss in its pre-battle wait asked to the player whose copy claims it
+  std::uint64_t boss_kept_for_finder = 0;  // design-boss-softlocks-0144 4a: ticks a row 303 finder kept her through its intro
   std::uint64_t boss_kept_after_event = 0;  // issue 150 (NEXT2-54): ticks a boss just out of its owner's event was kept (boss_after_event_hold_us)
   std::uint64_t boss_kept_in_event = 0;  // issue 150: ticks a boss playing its owner's event (its intro) was not asked away by a near player or a chase
   std::uint64_t boss_stun_kept = 0;   // fix-dodongo-roll-0144: a stun by a copy kept with the owner (stun_stays)
@@ -1243,6 +1247,11 @@ class Session {
     std::map<ConnectionId, std::uint64_t> chased_by;
     // Games whose boss is not ready to be owned (object_presence::unready).
     std::set<ConnectionId> unready;
+    // design-boss-softlocks-0144 4a: the player row 303 last gave it to out of its pre-battle wait, and when. While it
+    // owns it and its own intro (the scene its find starts) has not ended, the unready rule does not take it back,
+    // at most boss_finder_intro_us.
+    std::optional<ConnectionId> finder;
+    std::uint64_t finder_at = 0;
     // Games that take boss turns (object_presence::takes_turns): an older build is never given a turn.
     std::set<ConnectionId> takes_turns;
     // Row 212: games whose own level logic made it (object_presence::own_logic). Not empty: it is owned only by
@@ -1723,8 +1732,9 @@ class Session {
   bool hands_back_soon(const Object& o, ConnectionId to, std::uint64_t now_us);
   // The game that has said longest (at least handover_chased_us) that its
   // copy of `o`, or of one of its members, chases its Link; not the owner.
+  // with_unready: a game whose intro has not played counts too (row 303's pre-battle wait only).
   std::optional<ConnectionId> chased_by(const Object& o, ConnectionId owner,
-                                        std::uint64_t now_us) const;
+                                        std::uint64_t now_us, bool with_unready = false) const;
   std::uint32_t group_of(const Object& o) const;
   protocol::ObjectOwner owner_message(const protocol::ObjectId& oid, const Object& o) const;
   // Takes it out of its group (its own members go free) and forgets it.

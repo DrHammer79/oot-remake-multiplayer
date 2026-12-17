@@ -3440,6 +3440,7 @@ void Session::drop_presence(ConnectionId id, std::uint8_t number, const ObjectId
   o.present.erase(id);
   o.chased_by.erase(id);
   o.unready.erase(id);  // its next presence says again whether it is ready
+  if (o.finder == id) o.finder.reset();
   o.takes_turns.erase(id);
   // Row 212: was it one that only a game whose logic made it may own?
   const bool kept = o.own_logic.erase(id) != 0 || !o.own_logic.empty();
@@ -4818,32 +4819,53 @@ void Session::run_ownership(std::uint64_t now_us) {
       continue;
     }
 
+    // Row 303 (owner 0.12.0: "gohma getting stuck"): a boss still in its pre-battle wait in its owner's game
+    // (Gohma on the ceiling, 'Pre_Battle_*') starts its fight only for a Link that game's AI perceives: its owner's.
+    // Another player under it looked up at a copy that never dropped, for good (lane1 hs-gohma-downed
+    // 20261120-085401: 'ours held Pre_Battle_Ceiling_Wait' 3 x 25 s), and no rule below moved it: that game's claim
+    // (targeting, the hook's WaitsOnCeilingForLink) marks a fight, and a chase is heard only out of one. The player
+    // whose copy claims it in that wait (held handover_chased_us) gets it, its game's AI finds its own Link and the
+    // fight begins there, as for a solo player.
+    // design-boss-softlocks-0144 4a: the finder may be unready (chased_by with_unready). A game is unready until it
+    // played her intro (Dm_Deku_BossIn), and her find IS that intro: before the first look-up every game is unready,
+    // so every finder was refused and she started only for her owner's Link. She waits in her owner's game too, so
+    // nothing is lost (boss-copy-b's reason, a fight already running, does not hold before it). Above the unready rule,
+    // which would give her to a ready game first; the finder is remembered so that rule does not take her back.
+    if (o.boss && !fought && pre_battle(o)) {
+      if (auto finder = chased_by(o, owner, now_us, true); finder && !hands_back_soon(o, *finder, now_us)) {
+        if (ask_handover(oid, o, *finder, now_us, "its pre-battle wait: another player found it (row 303)")) {
+          ++stats_.boss_to_finder;
+          o.finder = *finder;
+          o.finder_at = now_us;
+        }
+        continue;
+      }
+    }
+
     // A boss whose owner's game has not played its intro (unready: its boss
     // still in the pre-battle phase, Gohma on the ceiling) goes to a game
     // that has. Else that game's copy, which began the fight in its own
     // intro, is put back into the owner's pre-battle phase when the intro
     // ends, and its own AI asks the intro again: the copy stays at the intro
     // spot (boss-copy-b).
+    // design-boss-softlocks-0144 4a: not while row 303 gave it to this owner, whose find is playing its intro there
+    // (unready until that ends), at most boss_finder_intro_us: else a ready game took it back on the next tick and
+    // the finder's fight never began. Nor does any rule below move it then (a nearer ready player, a chase).
+    const bool to_finder = o.finder && o.ask && o.ask->to == *o.finder;  // its answer still on the way
+    if (o.finder && ((o.finder != owner && !to_finder) || (o.finder == owner && !o.unready.contains(owner)) ||
+                     config_.boss_finder_intro_us == 0 ||
+                     now_us - o.finder_at >= config_.boss_finder_intro_us)) {
+      o.finder.reset();
+    }
     if (o.boss && !fought && o.unready.contains(owner)) {
+      if (o.finder == owner) {
+        ++stats_.boss_kept_for_finder;
+        o.candidate.reset();
+        continue;
+      }
       if (auto next = best_other(o, owner, true, now_us); next && !o.unready.contains(*next)) {
         if (ask_handover(oid, o, *next, now_us, "its owner's game has not begun the fight (unready: intro or event)")) {
           ++stats_.boss_to_ready;
-        }
-        continue;
-      }
-    }
-
-    // Row 303 (owner 0.12.0: "gohma getting stuck"): a boss still in its pre-battle wait in its owner's game
-    // (Gohma on the ceiling, 'Pre_Battle_*') starts its fight only for a Link that game's AI perceives: its owner's.
-    // Another player under it looked up at a copy that never dropped, for good (lane1 hs-gohma-downed
-    // 20261120-085401: 'ours held Pre_Battle_Ceiling_Wait' 3 x 25 s), and no rule below moved it: that game's claim
-    // (targeting, the hook's WaitsOnCeilingForLink) marks a fight, and a chase is heard only out of one. The player
-    // whose copy claims it in that wait (held handover_chased_us, chased_by: never a game whose own intro has not
-    // played) gets it, its game's AI finds its own Link and the fight begins there, as for a solo player.
-    if (o.boss && !fought && pre_battle(o)) {
-      if (auto finder = chased_by(o, owner, now_us); finder && !hands_back_soon(o, *finder, now_us)) {
-        if (ask_handover(oid, o, *finder, now_us, "its pre-battle wait: another player found it (row 303)")) {
-          ++stats_.boss_to_finder;
         }
         continue;
       }
@@ -5022,7 +5044,7 @@ void Session::run_ownership(std::uint64_t now_us) {
 }
 
 std::optional<ConnectionId> Session::chased_by(const Object& o, ConnectionId owner,
-                                               std::uint64_t now_us) const {
+                                               std::uint64_t now_us, bool with_unready) const {
   std::optional<ConnectionId> best;
   std::uint64_t best_since = 0;
   std::uint8_t best_number = 0;
@@ -5031,8 +5053,9 @@ std::optional<ConnectionId> Session::chased_by(const Object& o, ConnectionId own
       if (other == owner || !has_loaded(other, o)) continue;
       // A boss whose intro has not played there (unready): its copy on the
       // ceiling looks at that Link, but as owner it would hold every game's
-      // boss in its pre-battle phase (boss-copy-b).
-      if (o.unready.contains(other)) continue;
+      // boss in its pre-battle phase (boss-copy-b). Row 303's pre-battle wait asks with_unready: her find there IS
+      // the intro, so before it every game is unready (design-boss-softlocks-0144 4a).
+      if (!with_unready && o.unready.contains(other)) continue;
       if (now_us < since || now_us - since < config_.handover_chased_us) continue;
       const Connection& pc = connections_.at(other);
       if (busy(pc)) continue;
