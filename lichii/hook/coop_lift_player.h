@@ -56,6 +56,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -718,6 +719,79 @@ inline bool LinkGateOk(std::uint64_t actor, std::uint64_t record_actor, std::uin
     return actor != 0 && record_actor == actor && record_generation == actor_generation &&
            actor_generation != 0xffffffffu;
 }
+// What the link gate read of one actor, and why it fails when it does (fix-carry-gate-line-0145: the line said only
+// "the link gate failed", also for a vtable not read). `vtables`: both link vtables came from the GOT; `read`: the
+// actor's record and both generations were read.
+struct LinkGate {
+    bool vtables = false;
+    bool read = false;
+    std::uint64_t actor = 0, record_actor = 0;
+    std::uint32_t record_generation = 0, actor_generation = 0;
+
+    bool Ok() const {
+        return vtables && read && LinkGateOk(actor, record_actor, record_generation, actor_generation);
+    }
+    // "" when it passes. Always with the word 'failed': a lasting one is a problem line of the report.
+    std::string Why() const {
+        if (Ok()) return {};
+        const std::string failed = "the link gate failed: ";
+        if (!vtables) return failed + "the link vtables not read";
+        if (actor == 0) return failed + "no actor";
+        if (!read) return failed + "its record not read";
+        if (record_actor != actor) {
+            char at[24];
+            std::snprintf(at, sizeof(at), "%#llx", static_cast<unsigned long long>(record_actor));
+            return failed + "its record names " + (record_actor == 0 ? "no actor" : std::string("another actor ") + at);
+        }
+        if (actor_generation == 0xffffffffu) return failed + "the actor has no generation (gone)";
+        return failed + "its record has generation " + std::to_string(record_generation) + ", the actor " +
+               std::to_string(actor_generation);
+    }
+};
+// When a hold or ride that cannot be made is said (fix-carry-gate-line-0145). It was said on its first bad frame, so one
+// frame of a donor just made or replaced said a fallback that was over the next frame; and a player carry's 'said' mark
+// was cleared by the same frame's end (nothing bound), so a lasting one was said every frame. Now: once a carry (`key`:
+// who or what is carried, 0 none), when it has failed for `lasts` director frames in a row; once more when it can be
+// made after that. `waiting`: neither (the donor is going, the old one is let go first): the count starts again.
+enum class HoldState : std::uint8_t { waiting, ok, failing };
+inline constexpr int kFallbackFrames = 60;     // about 1 s
+inline constexpr int kOurFallbackFrames = 30;  // our own Link: said before the Victim frees it (kNoHoldUs), at 30 fps too
+class FallbackWatch {
+public:
+    enum class Say : std::uint8_t { nothing, failed, recovered };
+    // `frame`: the director's frame number (asked several times in one frame, it counts once).
+    Say Frame(std::uint64_t frame, std::uint64_t key, HoldState state, int lasts = kFallbackFrames) {
+        if (key != key_) {
+            *this = FallbackWatch{};
+            key_ = key;
+        }
+        if (key == 0) return Say::nothing;
+        if (state != HoldState::failing) {
+            if (!said_) frames_ = 0;
+            if (state == HoldState::waiting || !said_ || recovered_) return Say::nothing;
+            recovered_ = true;
+            return Say::recovered;
+        }
+        if (recovered_ || (frames_ > 0 && frame == last_)) return Say::nothing;
+        last_ = frame;
+        ++frames_;
+        if (said_ || frames_ < lasts) return Say::nothing;
+        said_ = true;
+        return Say::failed;
+    }
+    int Frames() const { return frames_; }  // failing frames in a row (kept once said: the recovered line's number)
+
+private:
+    std::uint64_t key_ = 0, last_ = 0;
+    int frames_ = 0;
+    bool said_ = false, recovered_ = false;
+};
+// A player carry's frame (Director::ThirdHoldCall): a donor going (to be deleted or parked, let go first on purpose) is
+// no failure, nor is the old one let go before a new one is taken (`same` false).
+inline HoldState ThirdHoldState(bool same, bool going, bool lifter_read, bool gate) {
+    if (!same || going) return HoldState::waiting;
+    return lifter_read && gate ? HoldState::ok : HoldState::failing;
+}
 class ThirdHold {
 public:
     enum class Do : std::uint8_t {
@@ -791,10 +865,11 @@ private:
 // clean: one place, Director::Frame's slot loop, for every slot not live (never per caller). The link cell is ours
 // (the slot block) and the unbind only writes generation -1 (a weak link, no count kept), so a bound cell forgotten
 // owes the game nothing; the next bind writes it whole.
-inline void ForgetThirdCarry(ThirdHold& hold, std::uint8_t& carried, bool& gate_said, bool& last_held, bool& going) {
+inline void ForgetThirdCarry(ThirdHold& hold, std::uint8_t& carried, FallbackWatch& gate_watch, bool& last_held,
+                             bool& going) {
     hold = ThirdHold{};
     carried = 0;
-    gate_said = false;
+    gate_watch = FallbackWatch{};
     last_held = false;
     going = false;
 }
