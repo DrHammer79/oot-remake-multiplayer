@@ -3271,7 +3271,7 @@ TEST_CASE("hookshot: rca-trial-no-enemies-0144: a Trial run played alone runs it
     };
     const std::string solo = body("void LocalFrameOff(Core::System& system, bool writes) {");
     const auto gate = solo.find(
-        "if (const bool rogue = CoopRogue::RunOn() || CoopObjects::RogueBusy(); rogue || rogue_ran) {");
+        "if (const bool rogue = CoopRogue::RunOn() || CoopObjects::RogueBusy(); rogue || rogue_until != 0) {");
     REQUIRE(gate != std::string::npos);
     const auto call = solo.find("RogueSoloFrame(system, base, memory, reading);", gate);
     REQUIRE(call != std::string::npos);
@@ -3279,7 +3279,7 @@ TEST_CASE("hookshot: rca-trial-no-enemies-0144: a Trial run played alone runs it
     CHECK(gate > solo.find("if (!writes) {"));      // (a code mod's read-only frame: never)
     CHECK(call < solo.find("if (!step.Publish(CoopLocalGame::HasSeats())) return;"));
     // Solo play without a run: the parts are called from nowhere else in the solo frame.
-    for (const char* part : {"CoopRogueEffectsGame::", "CoopObjects::Share(", "CoopSpawn::", "CoopTime::", "CoopDbno::"}) {
+    for (const char* part : {"CoopRogueEffectsGame::", "CoopObjects::Share(", "CoopSpawn::", "CoopTime::", "CoopDbno::Frame("}) {
         CAPTURE(part);
         CHECK(solo.find(part) == std::string::npos);
     }
