@@ -366,6 +366,36 @@ constexpr std::uint32_t GearKind(std::size_t i, std::string_view name) {
                ? kBraceletKind
                : kGearKinds[i];
 }
+// design-native-copies-uses-0144 U4: the live use families (CoopNativeInput::kUseCount, checked in coop_puppet.cpp).
+inline constexpr std::size_t kLiveUseFamilies = 7;
+// A worn piece that carries a hit of its own when swung (read-native-copies-uses N-U3: every sword's, the hammer's and
+// the Deku stick's WeaponAtk + AttackAllReceipt; the stick's WeaponChemical too), by its game name or its copies
+// (_Blade<n>, _CopyGear). The boomerang hits only in flight (no family throws it) and shields are targets: not here.
+constexpr bool GearHitsWhenSwung(std::string_view name) {
+    return name.starts_with("Weapon_Sword_") || name.starts_with("Weapon_Hammer") ||
+           name.starts_with("Weapon_DekuStick") || name.starts_with("Item_DekuStick");
+}
+// U4: a copy may swing live only when it holds something to swing and every such piece it wears is its harmless
+// _CopyGear twin (U2): a sword twin with the game's own hammer or stick worn beside it is not harmless (their swings
+// are the same CutS* commands, so the family cannot tell which piece is in hand).
+template <typename Worn>
+constexpr bool ArmedHarmless(const Worn& worn) {
+    bool any = false;
+    for (const auto& w : worn) {
+        const std::string_view name(w);
+        if (!GearHitsWhenSwung(name)) continue;
+        if (!name.ends_with("_CopyGear")) return false;
+        any = true;
+    }
+    return any;
+}
+template <typename Worn>
+constexpr bool HammerWorn(const Worn& worn) {
+    for (const auto& w : worn) {
+        if (std::string_view(w).starts_with("Weapon_Hammer")) return true;
+    }
+    return false;
+}
 // Armor (mask, tunic, boots, gauntlets): taken off with addr::kUnequipArmor.
 // The bracelet is no armor: it is taken off as the belt pieces are.
 constexpr bool GearIsArmor(std::size_t i, std::string_view name) {
@@ -2764,8 +2794,9 @@ private:
         bool use_fallback = false;
         std::uint8_t uses_off = 0;
         std::string use_scene;
-        std::array<std::vector<std::uint64_t>, 4> use_misses{};
-        std::array<std::uint32_t, 4> use_given{};
+        std::array<std::vector<std::uint64_t>, kLiveUseFamilies> use_misses{};
+        std::array<std::uint32_t, kLiveUseFamilies> use_given{};
+        std::uint32_t use_feel = 0;  // U4: copy feel requests refused while an armed use of theirs was live
         std::uint32_t use_dropped = 0;
         std::uint32_t use_matches = 0;
         std::uint32_t use_fallbacks = 0;
@@ -3006,9 +3037,14 @@ bool NativeGearTwin(std::string_view item);
 // U1: player n's use (CoopNativeInput::Use as a byte; 0 none) their real Player plays live now (Planner), and the
 // family of that real Player's own command (Director::LiveOwn; the Planner's match) and whether it wears its
 // sword's _CopyGear twin (the sword family needs it). The setters are for the tests too. Any thread.
+// U4: SetLiveSwordOk = ArmedHarmless of its worn pieces (every Armed family needs it); SetLiveHammerWorn: a hammer is
+// worn (its swings are CutS*, so the sword family then needs the feel guard too). LiveFamilyAllowed: whether player
+// n's real Player may play family `use` live by its gear and this game's feel guard (CoopNativeInput::FeelGuardOn).
 std::uint8_t LiveUseOf(std::uint8_t player);
 void SetLiveOwnUse(std::uint8_t player, std::uint8_t use);
 void SetLiveSwordOk(std::uint8_t player, bool ok);
+void SetLiveHammerWorn(std::uint8_t player, bool worn);
+bool LiveFamilyAllowed(std::uint8_t player, std::uint8_t use);
 // fix-discord-u12: the game's player id M+0x480 names our Link (1), another or none (0), not read yet / no Link (-1):
 // the main Director's last KeepOurPlayerId frame. Any thread (the quick-switch menu's status line says it).
 int PlayerIdOurs();
