@@ -1211,3 +1211,28 @@ TEST_CASE("host menu: Steam friends: Steam not running says why, and an empty li
     REQUIRE(wait_for([&] { return none.Now().state.rfind("Steam: ", 0) == 0; }, 5000));
     CHECK(none.Now().games.empty());
 }
+
+TEST_CASE("host menu: Steam friends: a link that ended is started again only by Refresh or reopening, never per frame") {
+    EnetLife enet;
+    std::atomic<int> spawns{0};
+    CoopSteamLink::FriendsList list([&](const std::vector<std::string>&, std::string& why) {
+        ++spawns;
+        why = "Steam is not running";
+        return false;
+    });
+    list.Look("squadala-steam-link", true);
+    REQUIRE(wait_for([&] { return list.Now().state == "Steam: Steam is not running"; }, 5000));
+    for (int frame = 0; frame < 30; ++frame) {   // (the module looks every frame while the list shows)
+        list.Look("squadala-steam-link", true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(spawns.load() == 1);
+    CHECK(list.Now().state == "Steam: Steam is not running");   // (the why stays, no "Asking Steam..." flicker)
+    list.AskNow();   // (Refresh)
+    list.Look("squadala-steam-link", true);
+    REQUIRE(wait_for([&] { return spawns.load() == 2; }, 5000));
+    REQUIRE(wait_for([&] { list.Look("squadala-steam-link", true); return list.Now().state.rfind("Steam: ", 0) == 0; }, 5000));
+    list.Look("squadala-steam-link", false);   // (the page left, then opened again)
+    list.Look("squadala-steam-link", true);
+    REQUIRE(wait_for([&] { return spawns.load() == 3; }, 5000));
+}

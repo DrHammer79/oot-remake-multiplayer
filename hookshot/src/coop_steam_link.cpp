@@ -311,12 +311,16 @@ FriendsList::~FriendsList() {
 void FriendsList::Look(const std::string& program, bool on) {
     if (!on || program.empty()) {
         stop_ = true;
+        failed_ = false;   // (the page left: opened again, it tries again)
         return;
     }
     if (running_) {
         stop_ = false;   // (looked at again before the thread saw the stop: it goes on)
         return;
     }
+    // (the link ended by itself, Steam closed or the program missing: its why stays shown; it is started again only
+    // by Refresh or by opening the list again, never once a frame)
+    if (failed_) return;
     if (thread_.joinable()) thread_.join();   // (ended: quick)
     stop_ = false;
     ask_ = false;
@@ -328,7 +332,10 @@ void FriendsList::Look(const std::string& program, bool on) {
     thread_ = std::thread([this, program] { Run(program); });
 }
 
-void FriendsList::AskNow() { ask_ = true; }
+void FriendsList::AskNow() {
+    ask_ = true;
+    failed_ = false;   // (after a failed link: the next Look starts it again)
+}
 
 FriendsList::Snapshot FriendsList::Now() const {
     std::lock_guard lock(mutex_);
@@ -385,6 +392,7 @@ void FriendsList::Run(std::string program) {
         }
     }
     enet_deinitialize();
+    failed_ = !stop_;   // (ended without the page being left: Steam's why; Look waits for Refresh)
     running_ = false;
 }
 
