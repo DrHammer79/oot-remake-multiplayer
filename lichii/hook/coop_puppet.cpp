@@ -14,6 +14,7 @@
 #include "coop_ocarina_sound.h"  // design-ocarina-songs-heard: OwnOcarinaUser (the receiver's one-user line)
 #include "coop_move_probe.h"    // row 11 animations: the character controller chain (NativeGravity)
 #include "coop_look_share.h"
+#include "coop_mod_data.h"  // design-custom-models-0145: MOD_DATA coop/skin
 #include "coop_enemy_sound.h"  // build-sync-net-lanes-0144 P3
 #include "coop_form_copies_game.h"  // anim-sync P4: PoseTargets (their form copies take their form's pose)
 #include "coop_pose.h"
@@ -8855,10 +8856,10 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         }
         // (g4-charsel-step2-r: a PvP player's character is its real Player only when the pack has that copy's _Pvp twin)
         const bool pvp = r.number >= 1 && r.number < 32 && (PvpCopies() & (1u << r.number)) != 0;
-        t.actor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, native_ok, pvp);
+        t.actor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, native_ok, pvp, r.skin);
         if (CoopNativePlayer::IsPlayerActor(t.actor)) {
             t.native_parked = !native;  // the real Player kept, parked; their donor shows it
-            t.donor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, false, pvp);  // row 11 looks (row 469: its _Pvp twin's fails)
+            t.donor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, false, pvp, r.skin);  // row 11 looks (row 469: its _Pvp twin's fails)
             t.look_key = LookKey(r);
         }
         // The copy's twins, in this order: its PvP copy, then a dropped lift's no-lift twin or the carry twin.
@@ -9627,7 +9628,8 @@ std::uint64_t Planner::LookKey(const Remote& r) {
 }
 
 std::string Planner::ActorFor(bool adult, std::optional<std::uint32_t> color, std::uint16_t character,
-                              const std::optional<std::string>& tunic_copy, bool native, bool pvp) const {
+                              const std::optional<std::string>& tunic_copy, bool native, bool pvp,
+                              const std::optional<CoopSkins::Value>& skin) const {
     if (!settings_.actor.empty()) {
         return settings_.actor;
     }
@@ -9650,6 +9652,17 @@ std::string Planner::ActorFor(bool adult, std::optional<std::uint32_t> color, st
         };
         return !failed(name) && !(pvp && failed(CoopPvpNative::PvpActor(name)));
     };
+    // design-custom-models-0145: the custom model they wear, when THIS pack has the same files (the same hash): its skin
+    // puppet (its quiet copy where guards are), never the real Player (Link's model). A refused create puts it on the
+    // failed list (FailedTunics, as a colour's): then the puppet it would be without the model.
+    if (skin && !settings_.skins.empty()) {
+        if (std::string name = CoopSkins::ActorFor(settings_.skins, *skin, adult); !name.empty()) {
+            if (quiet) name = QuietActor(name);
+            if (works(name)) {
+                return name;
+            }
+        }
+    }
     if (settings_.native_player && native && !quiet) {
         if (character == 0) {
             return CoopNativePlayer::RemoteActorFor(adult);  // G2: the pack's CoopNative_<Age>
@@ -10785,6 +10798,14 @@ std::vector<Remote> CollectShown(coop::presence::Presence& p, std::uint64_t serv
 
 // Collect's other half: each player's animation, emote, gear and look. It reads only; the received sounds are not
 // handed out here (TakeSounds, Publish's alone), so any number of Collect callers a frame leave them to the puppets.
+// design-custom-models-0145: the custom model player `number` wears (MOD_DATA coop/skin, CoopSkins::Decode); a bad
+// value counts as none. (What this game shows for it: the planner's ActorFor and the director's create lines.)
+std::optional<CoopSkins::Value> SkinOf(std::uint8_t number) {
+    const auto bytes = CoopModData::Get(number, CoopModData::kCoopModId, CoopModData::kSkinKey);
+    if (!bytes || bytes->empty()) return std::nullopt;
+    return CoopSkins::Decode(*bytes);
+}
+
 void CollectDressed(std::vector<Remote>& remotes, const ShowTimes& show_us) {
     std::lock_guard lock(g_anim_mutex);
     for (auto& r : remotes) {
@@ -10818,6 +10839,7 @@ void CollectDressed(std::vector<Remote>& remotes, const ShowTimes& show_us) {
         r.look_copy = CoopLookShare::CopyOf(r.number);
         r.character = CoopLookShare::CharacterOf(r.number);
         r.custom = CoopLookShare::CustomOf(r.number);
+        r.skin = SkinOf(r.number);
     }
 }
 

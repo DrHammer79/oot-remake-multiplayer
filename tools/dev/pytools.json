@@ -200,6 +200,7 @@
   {"name": "Presence gate tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_presence_gates.py", "-v"], "cost": 0.6},
   {"name": "Room graph tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_room_graph.py", "-v"], "cost": 4.4},
   {"name": "Self tunic tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_self_tunic.py", "-v"], "cost": 3.0},
+  {"name": "Custom model tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_coop_models.py", "-v"], "cost": 3.0},
   {"name": "Shared anchor tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_shared_anchors.py", "-v"], "cost": 2.9},
   {"name": "Windows kit puppet pack stage tests", "area": "release", "run": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/release/tests/kit_pack_test.ps1"], "os": "windows", "cost": 27.6},
   {"name": "Windows kit puppet pack without numpy (regression C2-1)", "area": "release", "run": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/release/tests/puppet_pack_numpy_test.ps1"], "os": "windows", "cost": 11.0},

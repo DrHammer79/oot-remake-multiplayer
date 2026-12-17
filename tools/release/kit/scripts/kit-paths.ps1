@@ -666,6 +666,7 @@ function Use-KitPuppetPack([string]$Manifest, [string]$ToolDir, [string[]]$Missi
             }
         }
         elseif ($env:LICHII_COOP_SELF_TUNIC) { Remove-Item env:LICHII_COOP_SELF_TUNIC }
+        [void](Set-KitCoopModelEnv (Get-KitPackProfileDir (Split-Path -Parent $Manifest)))   # (design-custom-models-0145)
         if ($want -and -not $self -and (Get-KitTunic $want) -ne 'green') {
             Write-Host "Your Link stays green: the puppet pack has no tunic of your colour. $script:KitPackRemake"
         }
@@ -674,6 +675,7 @@ function Use-KitPuppetPack([string]$Manifest, [string]$ToolDir, [string[]]$Missi
     foreach ($line in $Missing) { Write-Host $line }
     if ($env:LICHII_COOP_PUPPET) { Remove-Item env:LICHII_COOP_PUPPET; Write-Host 'Option: LICHII_COOP_PUPPET off (no pack)' }
     if ($env:LICHII_COOP_SELF_TUNIC) { Remove-Item env:LICHII_COOP_SELF_TUNIC }
+    if ($env:LICHII_COOP_SKIN) { Remove-Item env:LICHII_COOP_SKIN }
     return $false
 }
 
@@ -3432,6 +3434,11 @@ function Get-PuppetPackHint([string]$Manifest, [string]$ToolDir) {
         if ($json.liftable -eq $true -and -not (@(Get-KitPackArgs '' '' '') -like '--puppet-liftable*')) {
             return "Puppet pack: made with lifting on, so other players' young Link did not show. $script:KitPackRemake"
         }
+        # design-custom-models-0145: a model put into, changed in or taken out of <profile>\coop-models since.
+        $models = Get-KitCoopModelsKey (Get-KitPackProfileDir (Split-Path -Parent $Manifest))
+        if ("$($json.models_key)" -ne $models) {
+            return "Puppet pack: made with other custom models than the ones in coop-models now. $script:KitPackRemake"
+        }
         $tool = Get-PuppetToolHash $ToolDir
         if ($tool -and $json.tool_sha256 -and $json.tool_sha256 -ne $tool) {
             return "Puppet pack: made by another version of the pack tool. $script:KitPackRemake (for the latest puppet fixes)"
@@ -3638,6 +3645,102 @@ function Get-KitDownload([string[]]$Urls, [string]$To, [string]$Sha256, [string[
     return ($failed -join '; ')
 }
 
+# design-custom-models-0145 phase 1: installed custom models. One folder = one model in <profile>\coop-models (never in
+# mods: there it would replace Link for everyone). Each becomes a skin of the pack, made on this PC (build.py --skin
+# ID=FOLDER; the checks K1-K10 are the pack tool's, tools\puppet_pack\coop_models.py, and a refused model is left out
+# alone with its line). The id: coop-model.json's "id" when it is 1-20 letters/digits, else the folder's name cut to
+# them. At most $script:KitCoopModelsMax, by id; a second folder with an id already taken is left out. Nothing is ever
+# downloaded: another player's model shows only when this PC has the same files (the same hash).
+$script:KitCoopModelsMax = 8
+function Get-KitCoopModelsDir([string]$ProfileDir) {
+    if (-not $ProfileDir) { return '' }
+    return (Join-Path $ProfileDir 'coop-models')
+}
+
+function Get-KitCoopModelId([string]$Folder) {
+    $meta = Join-Path $Folder 'coop-model.json'
+    if (Test-Path -LiteralPath $meta -PathType Leaf) {
+        try {
+            $id = "$(([System.IO.File]::ReadAllText($meta) | ConvertFrom-Json -ErrorAction Stop).id)"
+            if ($id -cmatch '^[A-Za-z0-9]{1,20}$') { return $id }
+        } catch { }
+    }
+    $id = ((Split-Path -Leaf $Folder) -replace '[^A-Za-z0-9]', '')
+    if ($id.Length -gt 20) { $id = $id.Substring(0, 20) }
+    return $id
+}
+
+# [{ Id; Folder }] of the installed models, sorted by id (case-blind), at most $script:KitCoopModelsMax.
+function Get-KitCoopModels([string]$ProfileDir) {
+    $dir = Get-KitCoopModelsDir $ProfileDir
+    if (-not $dir -or -not (Test-Path -LiteralPath $dir -PathType Container)) { return @() }
+    $seen = @{}
+    $out = @()
+    $folders = @(Get-ChildItem -LiteralPath $dir -Directory -ErrorAction SilentlyContinue |
+        Where-Object { -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and $_.Name -notlike '_*' })
+    $rows = @(foreach ($f in $folders) { [pscustomobject]@{ Id = (Get-KitCoopModelId $f.FullName); Folder = $f.FullName } })
+    foreach ($r in @($rows | Where-Object { $_.Id } | Sort-Object { $_.Id.ToLowerInvariant() }, Folder)) {
+        $k = $r.Id.ToLowerInvariant()
+        if ($seen.ContainsKey($k)) { continue }
+        $seen[$k] = $true
+        $out += $r
+        if ($out.Count -ge $script:KitCoopModelsMax) { break }
+    }
+    return $out
+}
+
+# The installed models' key (each id, file path, size and write time): another key makes the pack again
+# (Get-PuppetPackHint, coop_puppet.json "models_key"). '' with none.
+function Get-KitCoopModelsKey([string]$ProfileDir) {
+    $models = @(Get-KitCoopModels $ProfileDir)
+    if (-not $models) { return '' }
+    $lines = foreach ($m in $models) {
+        "model|$($m.Id)"
+        foreach ($f in @(Get-ChildItem -LiteralPath $m.Folder -Recurse -File -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+            "$($f.FullName.Substring($m.Folder.Length).ToLowerInvariant())|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)"
+        }
+    }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes(($lines -join "`n")))
+        return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+    } finally { $sha.Dispose() }
+}
+
+# The profile folder of a pack folder (<profile>\mods\coop-puppet or _coop-puppet.new): '' when that is no folder.
+function Get-KitPackProfileDir([string]$PackDir) {
+    if (-not $PackDir) { return '' }
+    $mods = Split-Path -Parent $PackDir
+    if (-not $mods -or (Split-Path -Leaf $mods) -ne 'mods') { return '' }
+    return (Split-Path -Parent $mods)
+}
+
+# The pack command's model arguments: --skin ID=FOLDER per installed model and --models-key; none without models.
+function Get-KitCoopModelArgs([string]$ProfileDir) {
+    $models = @(Get-KitCoopModels $ProfileDir)
+    if (-not $models) { return @() }
+    $a = @()
+    foreach ($m in $models) { $a += @('--skin', "$($m.Id)=$($m.Folder)") }
+    return ($a + @('--models-key', (Get-KitCoopModelsKey $ProfileDir)))
+}
+
+# The model you wear: <profile>\coop-model.txt (its first line, an installed model's id; empty or no file: Link). The
+# game gets it as LICHII_COOP_SKIN (CoopPuppetConfig: it sends that model's hash as MOD_DATA coop/skin). Returns the id
+# or ''. LICHII_COOP_SKINS=0: off (nothing worn, nothing sent, nobody shown in a model).
+function Set-KitCoopModelEnv([string]$ProfileDir) {
+    $id = ''
+    $file = if ($ProfileDir) { Join-Path $ProfileDir 'coop-model.txt' } else { '' }
+    if ($env:LICHII_COOP_SKINS -notmatch '^(0|off)$' -and $file -and (Test-Path -LiteralPath $file -PathType Leaf)) {
+        $first = "$(@(Get-Content -LiteralPath $file -TotalCount 1 -ErrorAction SilentlyContinue))".Trim()
+        $known = @(Get-KitCoopModels $ProfileDir | Where-Object { $_.Id -ieq $first })
+        if ($first -and $known) { $id = $known[0].Id }
+        elseif ($first) { Write-Host "Your Link: coop-model.txt names '$first', which is no model in coop-models: you stay Link." }
+    }
+    if ($id) { $env:LICHII_COOP_SKIN = $id; Write-Host "Your model: $id (the others see it when they have the same model installed)." }
+    elseif ($env:LICHII_COOP_SKIN) { Remove-Item env:LICHII_COOP_SKIN }
+    return $id
+}
+
 # The kit's puppet pack command, one place for every caller (puppet-pack.ps1, make-puppet-pack.cmd, the
 # test kits' jobs): python's arguments for tools\puppet_pack\build.py from the game file $From into the pack folder $Mod.
 # --title-rows / --pause-tab: the title's Host, Join and Co-op Settings rows and the pause menu's Multiplayer tab. They
@@ -3676,6 +3779,8 @@ function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod, [string]$Vo
     $a = @('-I', '-B', '-u', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--puppet-pvp=auto', '--enemy-forms', '--puppet-carry')
     if ($VoiceCache) { $a += @('--voice-cache', $VoiceCache) }
     if ($PartsStore) { $a += @('--parts-store', $PartsStore) }
+    # design-custom-models-0145: the models installed in <profile>\coop-models (the pack folder's profile)
+    $a += @(Get-KitCoopModelArgs (Get-KitPackProfileDir $Mod))
     return $a
 }
 

@@ -120,6 +120,7 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
 #include "coop_manifest_cache.h"
 #include "coop_pvp_native.h"
 #include "coop_pvp_native_game.h"
+#include "coop_mod_data.h"  // design-custom-models-0145: MOD_DATA coop/skin (our own model)
 
 namespace CoopPuppetConfig {
 namespace {
@@ -545,6 +546,37 @@ void Configure(bool perceived_safe) {
                             " real Players for those characters (G4; " + std::to_string(twins) +
                             " PvP twins): with the real Player on, a player who picked one is a real Player with "
                             "that character's model");
+        }
+    }
+    // design-custom-models-0145: the custom models this pack has (each coop_puppet.json "skins") and the one we wear
+    // (LICHII_COOP_SKIN, the kit's coop-model.txt), sent as MOD_DATA coop/skin so a player with the same files sees
+    // it. LICHII_COOP_SKINS=0: off (none shown, none sent).
+    {
+        const auto off = Env("LICHII_COOP_SKINS");
+        std::optional<CoopSkins::Value> own;
+        if (off != "0" && off != "off") {
+            for (const auto& text : PackManifests()) {
+                for (auto& s : CoopSkins::PackSkins(text)) settings.skins.push_back(std::move(s));
+            }
+            if (!settings.skins.empty()) {
+                std::string ids;
+                for (const auto& s : settings.skins) ids += (ids.empty() ? "" : ", ") + s.id;
+                lines.push_back("coop: custom models: the puppet pack has " + std::to_string(settings.skins.size()) +
+                                " installed (" + ids + "): a player wearing one of them is shown in it");
+            }
+            if (const auto id = Env("LICHII_COOP_SKIN"); !id.empty()) {
+                own = CoopSkins::Own(settings.skins, id);
+                lines.push_back(own ? "coop: custom models: you wear " + own->id + " (files " +
+                                          CoopSkins::HashHead(own->hash) +
+                                          "): players with the same model installed see it"
+                                    : "coop: custom models: you chose " + id + ", which the puppet pack has not "
+                                      "made (its line in the pack's make says why): the others see you as Link");
+            }
+        }
+        const auto bytes = own ? CoopSkins::Encode(*own) : std::vector<std::uint8_t>{};
+        if (const auto r = CoopModData::Set(CoopModData::kCoopModId, CoopModData::kSkinKey, bytes);
+            r != CoopModData::SetResult::done) {
+            lines.push_back(std::string("coop: custom models: not sent (") + CoopModData::Words(r) + ")");
         }
     }
     // Row 11 G2: a remote copy is only ever the pack's CoopNative_<Age> (off this game's world), never the plain
