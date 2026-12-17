@@ -106,14 +106,22 @@ function Install-SquadalaProgram([string]$From, [string]$VersionDir, $Known = $n
     Copy-Item -LiteralPath $From -Destination $new -Force
     if ((Get-SquadalaSha256 $new) -ne $want) { Remove-Item -LiteralPath $new -Force; throw "The copy of Squadala's Longshot.exe is damaged ($new)." }
     $prev = "$to.previous"
+    $movedOld = $false
     if ($had -and -not (Test-Path -LiteralPath $prev)) {
         # (the last program a game was built with is kept beside until the new game is built. A .previous that is
         # already there is that program, from an update whose build never finished: it is kept, and the program over
         # which the new one is written now was never built with)
-        Move-Item -LiteralPath $to -Destination $prev -Force
+        Invoke-SquadalaFileStep { Move-Item -LiteralPath $to -Destination $prev -Force -ErrorAction Stop }
+        $movedOld = $true
+    }
+    try { Invoke-SquadalaFileStep { Move-Item -LiteralPath $new -Destination $to -Force -ErrorAction Stop } }
+    catch {
+        # (never a half update: the program before goes back in place and the copy goes; the next start tries again)
+        if ($movedOld) { try { Move-Item -LiteralPath $prev -Destination $to -Force -ErrorAction Stop } catch { } }
+        Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
+        throw "Squadala's new Longshot.exe could not be put in place: $to is still in use (a game still ending, or a virus scanner reading it). Nothing was changed: close the game and start again."
     }
     $script:SquadalaProgramChanged = $true
-    Move-Item -LiteralPath $new -Destination $to -Force
     return $want
 }
 
@@ -126,11 +134,28 @@ function Get-SquadalaProgramRecord([string]$From, [string]$To) {
     }
 }
 
+# A file step ($Step: a move or a delete with -ErrorAction Stop) tried again while another program still holds the file:
+# a game closed a moment ago is still ending (its program is the old Longshot.exe), or a virus scanner reads a new
+# program. Up to $Seconds, then the step's own error (kit-test-intermittent-0144: one try left the old program behind).
+function Invoke-SquadalaFileStep([scriptblock]$Step, [int]$Seconds = 10) {
+    $until = [DateTime]::UtcNow.AddSeconds($Seconds)
+    while ($true) {
+        try { & $Step; return }
+        catch { if ([DateTime]::UtcNow -ge $until) { throw }; Start-Sleep -Milliseconds 250 }
+    }
+}
+
 # After a good build: the program before an update (Longshot.exe.previous) is not needed any more. True when one went.
-function Complete-SquadalaProgram([string]$VersionDir) {
+# Still held after $WaitSeconds (a game of the old program still running): kept, said, and removed after the next good
+# build (this runs after every one).
+function Complete-SquadalaProgram([string]$VersionDir, [int]$WaitSeconds = 10) {
     $prev = Join-Path $VersionDir 'Longshot.exe.previous'
     if (-not (Test-Path -LiteralPath $prev)) { return $false }
-    try { Remove-Item -LiteralPath $prev -Force -ErrorAction Stop; return $true } catch { return $false }
+    try { Invoke-SquadalaFileStep { Remove-Item -LiteralPath $prev -Force -ErrorAction Stop } $WaitSeconds; return $true }
+    catch {
+        Write-Host "  Squadala's program from before this update is still in use ($prev): it is removed at the next start." -ForegroundColor Yellow
+        return $false
+    }
 }
 
 # A folder removed with what is in it, never through a folder link (local co-op links parts of the 0.13 game into
