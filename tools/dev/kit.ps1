@@ -29,6 +29,8 @@
 # Other worktree/build: -Worktree ..\wt-x -BuildDir ..\build-x. -Builders <squadala-builders.json> (default with -Tag:
 # coord offline\builders-<Tag>\squadala-builders.json when it exists, else the local store's set of the candidate's patch
 # train, tools\dev\store.py, row bs-8; OOT_STORE=off skips the store). -LinuxRun <run id>: that run's artifact.
+# -SteamSdk <folder> (default: env SQUADALA_STEAM_SDK): the maintainer's copy of the Steamworks SDK's redistributable_bin,
+# outside the repo (tools/release/steam_sdk.ps1): both kits take Steam's library from it; a -Tag kit (rc) stops without it.
 # The plan says for players "co-op files only" or "this release changes the game program: ..." (row bs-17).
 # Prints one line at the end: KIT <sha8> tree=<hash12> release=<name> windows=<zip> linux=<zip|-> total=<s>s out=<dir>
 # Exit: 0 ok (or the plan), 1 usage, 2 build-dev does not hold the candidate's outputs, 3 no Linux artifact, 4 a kit
@@ -51,11 +53,13 @@ param(
     [string]$Gh = '',
     [string]$Ninja = '',
     [string]$Python = '',
-    [string]$Distro = ''
+    [string]$Distro = '',
+    [string]$SteamSdk = ''
 )
 $ErrorActionPreference = 'Continue'   # native tools write to stderr; every step checks its exit code
 . (Join-Path $PSScriptRoot '..\release\kit_pack.ps1')   # Write-KitShellText
 . (Join-Path $PSScriptRoot '..\release\program_change.ps1')   # Get-ProgramChangeLine
+. (Join-Path $PSScriptRoot '..\release\steam_sdk.ps1')   # Get-SteamSdkDir, Find-SteamSdkFile, Get-SteamFileSha
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $repoTop = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Root = Split-Path -Parent $repoTop
@@ -71,6 +75,8 @@ $wtName = Split-Path -Leaf $Worktree
 if (-not $BuildDir) { $BuildDir = Join-Path $Root ('build-' + ($wtName -replace '^wt-', '')) }
 $BuildDir = [IO.Path]::GetFullPath($BuildDir)
 if (-not $Python) { $Python = Join-Path $Root 'tools-venv\Scripts\python.exe'; if (-not (Test-Path $Python)) { $Python = 'python' } }
+$steamSdkDir = Get-SteamSdkDir $SteamSdk
+if ($steamSdkDir) { $steamSdkDir = [IO.Path]::GetFullPath($steamSdkDir) }
 if (-not $Gh) { $Gh = Join-Path $env:ProgramFiles 'GitHub CLI\gh.exe'; if (-not (Test-Path $Gh)) { $Gh = 'gh' } }
 $ctPy = Join-Path $PSScriptRoot 'code_tree.py'
 $slotPy = Join-Path $PSScriptRoot 'version_slot.py'
@@ -380,6 +386,8 @@ try {
     $mkArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $mk, '-Release', $release, '-BuildDir', $BuildDir,
                 '-HookshotDll', $sDll, '-ServerExe', $sSrv, '-OutRoot', $OutRoot)
     if ($Builders) { $mkArgs += @('-Builders', $Builders) }
+    # Steam's library from the SDK folder (the candidate's script takes -SteamSdk from build-kit-steam-libs-0144 on)
+    if ($steamSdkDir -and (Test-Path -LiteralPath $mk) -and (Select-String -LiteralPath $mk -Pattern '[string]$SteamSdk' -SimpleMatch -Quiet)) { $mkArgs += @('-SteamSdk', $steamSdkDir) }
     # the candidate's script takes -CacheDir from row bs-9 on (an older one downloads its zstd zip again)
     if (-not $NoCache -and (Test-Path -LiteralPath $mk) -and (Select-String -LiteralPath $mk -Pattern '[string]$CacheDir' -SimpleMatch -Quiet)) { $mkArgs += @('-CacheDir', (Join-Path $cacheRoot 'downloads')) }
     $winLog = Join-Path $OutRoot 'make_kit_hookshot.log'
@@ -411,7 +419,7 @@ try {
         $sh = Join-Path $OutRoot 'linux-kit.sh'
         [IO.File]::WriteAllText($sh, ((@(
             'set -euo pipefail',
-            'tarf=$1 bin=$2 lic=$3 rel=$4 commit=$5 dest=$6 cache=$7 builders=${8:-}',
+            'tarf=$1 bin=$2 lic=$3 rel=$4 commit=$5 dest=$6 cache=$7 builders=${8:-} sdk=${9:-}',
             't=$(mktemp -d)',
             'trap ''rm -rf "$t"'' EXIT',
             'mkdir "$t/src" "$t/bin"',
@@ -421,6 +429,8 @@ try {
             '# (the Steam link, design-steam-relay-0144 phase 3: in the module artifact from then on)',
             'if [[ -f $bin/squadala-steam-link ]] && grep -q -- "--steam-link)" "$t/src/tools/release/make_kit_linux.sh"; then install -m 755 "$bin/squadala-steam-link" "$t/bin/"; args+=(--steam-link "$t/bin/squadala-steam-link"); fi',
             'if [[ -n $builders ]]; then args+=(--builders "$builders"); fi',
+            '# (Steam''s library from the SDK folder: the candidate''s make_kit_linux.sh takes --steam-sdk from build-kit-steam-libs-0144 on)',
+            'if [[ -n $sdk ]] && grep -q -- "--steam-sdk)" "$t/src/tools/release/make_kit_linux.sh"; then args+=(--steam-sdk "$sdk"); fi',
             '# (the candidate''s make_kit_linux.sh takes --cache from row bs-9 on)',
             'if [[ $cache != - ]] && grep -q -- "--cache)" "$t/src/tools/release/make_kit_linux.sh"; then args+=(--cache "$cache"); fi',
             'bash "$t/src/tools/release/make_kit_linux.sh" "${args[@]}"',
@@ -432,6 +442,7 @@ try {
         $wa += @('-e', 'bash', (ConvertTo-Wsl $sh), (ConvertTo-Wsl $tar), (ConvertTo-Wsl $linBin), (ConvertTo-Wsl $lic), $release, $full, (ConvertTo-Wsl $OutRoot),
                  $(if ($NoCache) { '-' } else { ConvertTo-Wsl $zc }))
         if ($Builders) { $wa += (ConvertTo-Wsl $Builders) }
+        if ($steamSdkDir) { $wa += (ConvertTo-Wsl $steamSdkDir) }
         $linLog = Join-Path $OutRoot 'make_kit_linux.log'
         & wsl.exe @wa *> $linLog
         $rcLin = $LASTEXITCODE
@@ -459,6 +470,10 @@ $j = [ordered]@{
     builders = $Builders; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1); made = (Get-Date).ToUniversalTime().ToString('o')
     steps = ''; windows_kit_steps = $winSteps; cache = $(if ($NoCache) { 'off' } else { $cacheRoot })
 }
+# Steam's library the kits took from the SDK folder (their SHA-256; each kit's VERSION.txt and Steamworks-SDK-NOTICE.txt say it too)
+$j.steam_sdk = [ordered]@{ given = [bool]$steamSdkDir
+    steam_api64_dll = $(if ($f = Find-SteamSdkFile $steamSdkDir 'win64') { Get-SteamFileSha $f } else { '' })
+    libsteam_api_so = $(if ($f = Find-SteamSdkFile $steamSdkDir 'linux64') { Get-SteamFileSha $f } else { '' }) }
 if (-not $NoLinux) {
     $j.linux = [ordered]@{ source = $linSrc; from = $linNote; run = $(if ($art) { $art.run } else { $null }); artifact = $artName; zip = $li[0]; zip_sha256 = $li[1]
         hookshot_coop_so = (Get-Sha (Join-Path $linBin 'hookshot_coop.so')); coop_server = (Get-Sha (Join-Path $linBin 'coop_server')); exit = $rcLin }
