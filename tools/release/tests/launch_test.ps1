@@ -314,6 +314,20 @@ try {
     Write-File (Join-Path $cmoProfile 'coop-model.txt') ''
     [void](Set-KitCoopModelEnv $cmoProfile)
     Check ((Get-Content -Raw (Join-Path $cmoActor 'Player_Adult.pack.zs')) -eq 'pack own adult' -and -not (Test-Path (Join-Path $cmoActor 'Player_Child.pack.zs')) -and -not $env:LICHII_COOP_SKIN) 'coop-models: back to Link: the pack own Player packs again, none left over'
+    # design-custom-models-0145 P3: the model's tunic is your own Link's too (put in, and gone again with Link); a
+    # self file naming another file than its own name, or a path outside coop_skin_self, is never put in.
+    Write-File (Join-Path $cmoPack 'coop_skin_self\SSLinkv2\Armor_Adult_Zora.pack.zs') 'model zora'
+    Write-File (Join-Path $cmoPack 'coop_puppet.json') ('{"actors": [], "skins": [{"id": "SSLinkv2", "self_files": {' +
+        '"Pack/Actor/Player_Adult.pack.zs": "coop_skin_self/SSLinkv2/Player_Adult.pack.zs", ' +
+        '"Pack/Actor/Armor_Adult_Zora.pack.zs": "coop_skin_self/SSLinkv2/Armor_Adult_Zora.pack.zs", ' +
+        '"Pack/Actor/Armor_Adult_Goron.pack.zs": "coop_skin_self/SSLinkv2/Armor_Adult_Zora.pack.zs", ' +
+        '"Pack/Actor/Weapon_Sword_Master.pack.zs": "coop_skin_self/SSLinkv2/Weapon_Sword_Master.pack.zs"}}]}')
+    Write-File (Join-Path $cmoProfile 'coop-model.txt') 'SSLinkv2'
+    [void](Set-KitCoopModelEnv $cmoProfile)
+    Check ((Get-Content -Raw (Join-Path $cmoActor 'Armor_Adult_Zora.pack.zs')) -eq 'model zora' -and -not (Test-Path (Join-Path $cmoActor 'Armor_Adult_Goron.pack.zs')) -and -not (Test-Path (Join-Path $cmoActor 'Weapon_Sword_Master.pack.zs'))) 'coop-models P3: your own Link wears the model''s tunic (only its own named tunic files)'
+    Write-File (Join-Path $cmoProfile 'coop-model.txt') ''
+    [void](Set-KitCoopModelEnv $cmoProfile)
+    Check (-not (Test-Path (Join-Path $cmoActor 'Armor_Adult_Zora.pack.zs')) -and (Get-Content -Raw (Join-Path $cmoActor 'Player_Adult.pack.zs')) -eq 'pack own adult') 'coop-models P3: back to Link: the game''s own tunic again (the model''s file gone)'
     foreach ($v in 'LICHII_COOP_SKIN', 'LICHII_COOP_MODELS', 'LICHII_COOP_MODEL_FILE') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
     $pa526 = @(Get-KitPackArgs 'T' '' '')
     Check ($pa526.Count -ge 4 -and $pa526[0] -eq '-I' -and $pa526[1] -eq '-B' -and $pa526[2] -eq '-u' -and $pa526[3] -eq 'T') "row 526: the kit's pack command runs python -I -B -u <tool> [$pa526]"
