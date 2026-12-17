@@ -99,9 +99,15 @@ either side of it (your own controls' buttons or keys), and on the title's Join 
   a password of that shape, so a public game's password never opens a private one.
 - **Older kits are never sent the public password.** A public game is marked on the list (its version has the public
   bit); a listing without the mark is treated as private, so an older host's wrong-password count is never touched.
-- **You stay in charge.** Kick, ban and mute (voice and chat) are in the Lobby tab. A ban follows the player's key,
-  not their name, and is **kept**: `coop-bans.txt` beside `coop.ini` lists the banned keys, and they stay out of every
-  game you host (delete a line to let one back in). The most players (Players) work as in a private game. The server
+- **You stay in charge.** Kick, ban and mute (voice and chat) are in the Lobby tab. **A ban is kept and follows the
+  player, their PC and, where Steam proves it, their Steam account, so a new name, a new key or a fresh copy of the kit
+  does not get them back in.** `coop-banlist.txt` beside `coop.ini` holds your bans; `/bans` in your chat lists them
+  and `/unban N` lifts one (or delete its line). Someone on the same network as a banned player is asked about in a
+  private game and kept out of a public one for 30 days. **Someone who changes the program itself can look like a new
+  player.** To recognise PCs, the game makes a scrambled PC id from two of Windows' and the board's own ids, different
+  for every host you join, banned or not; a host sees only that value, never your PC's id, address or Steam account.
+  Keep `coop-host-key.txt` with the list: without it (a new PC) your bans stop knowing the players (their names stay);
+  the kit carries both to a new version. The most players (Players) work as in a private game. The server
   limits each player's message rate.
 - **Each new player waits for your answer.** A public game asks you about every new player (**Approve joins**, on by
   default for public games: Host a game, the title's Host page, or `public_approve_joins = off` in `coop-options.ini` to

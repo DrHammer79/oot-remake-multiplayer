@@ -610,6 +610,8 @@ jobs:
         run: python tools/tests/test_log_families.py -v
       - name: No absolute path in a compile definition (shared sccache) tests
         run: python tools/tests/test_no_baked_paths.py -v
+      - name: Ban files carried and never in a log bundle (design-perma-ban-0144) tests
+        run: python tools/tests/test_ban_files.py -v
       - name: Squadala window mod copy (squadala_ui_mod.py) tests
         run: python tools/tests/test_squadala_ui_mod.py -v
       - name: Proof-line log checker (seen_check.py) tests

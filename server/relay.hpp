@@ -29,6 +29,7 @@
 // Relay is the rules without a network (tests drive it); RelayServer is the
 // socket loop around it.
 
+#include <array>
 #include <compare>
 #include <cstdint>
 #include <functional>
@@ -43,6 +44,10 @@
 #include "relay_wire.hpp"
 
 namespace coop::server::relay {
+
+// design-perma-ban-0144: the relay's source-tag secret in `path` (coop_server --relay --source-key-file), or a new one
+// written there. `note`: what happened, never the key. None: it could not be written (a new one each start, as before).
+std::optional<std::array<std::uint8_t, 32>> load_or_make_source_key(const std::string& path, std::string& note);
 
 struct Endpoint {
   std::uint32_t host = 0;  // as ENet keeps it (network byte order)
@@ -82,6 +87,9 @@ struct RelayConfig {
   std::uint64_t direct_wait_ms = 10'000;      // a passed answer code waits this long for its host's reply
   std::size_t max_directs_per_session = 8;    // answer codes waiting for one host
   std::function<void(const std::string&)> log;
+  // design-perma-ban-0144: the secret the guests' source tags are made with (coop_server --source-key-file), so a tag
+  // stays the same over relay restarts and a host's 30-day network ban keeps working. Unset: a new one each start.
+  std::optional<std::array<std::uint8_t, 32>> source_secret;
   // Random numbers for join codes; std::random_device when empty.
   std::function<std::uint64_t()> random;
 };

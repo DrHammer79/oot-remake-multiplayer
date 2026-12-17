@@ -18,6 +18,8 @@
 
 #include <enet/enet.h>
 
+#include "../test_temp.h"
+
 #include "bind_host.hpp"
 #include "coop/protocol/codec.hpp"
 #include "coop/protocol/join_password.hpp"
@@ -2096,3 +2098,17 @@ TEST_CASE("relay wire: kGuestSource round trip, a short one is not a message") {
 }
 
 }  // namespace guest_source_tests
+
+TEST_CASE("relay: --source-key-file keeps the source-tag secret over restarts (design-perma-ban-0144)") {
+  const auto dir = ModTestDir("relay-source-key");
+  const std::string path = (dir / "source.key").string();
+  std::string note;
+  const auto first = coop::server::relay::load_or_make_source_key(path, note);
+  REQUIRE(first);
+  CHECK(note == "a new source key was made");
+  note.clear();
+  const auto again = coop::server::relay::load_or_make_source_key(path, note);
+  REQUIRE(again);
+  CHECK(*again == *first);
+  CHECK(note.empty());
+}
