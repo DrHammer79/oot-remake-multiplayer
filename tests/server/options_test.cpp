@@ -56,7 +56,7 @@ TEST_CASE("command line: --relay-max-per-address needs --relay and a number from
   REQUIRE(keyed);
   CHECK(keyed->source_key_file == "/var/lib/relay/source.key");
   CHECK_FALSE(parse_command_line({"--relay", "--source-key-file"}, why));
-  CHECK_FALSE(parse_command_line({"--password", "x", "--source-key-file", "a.key"}, why));
+  CHECK_FALSE(parse_command_line({"--password", "hunter2", "--source-key-file", "a.key"}, why));
   CHECK(why.find("needs --relay") != std::string::npos);
   for (std::vector<std::string> bad : std::vector<std::vector<std::string>>{
            {"--relay", "--relay-max-per-address"}, {"--relay", "--relay-max-per-address", "0"},

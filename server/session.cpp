@@ -1363,8 +1363,15 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
       std::istringstream in(chat->text);
       for (std::string word; in >> word;) w.push_back(word);
       if (!w.empty()) w[0] = w[0] == "/bans" || w[0] == "/BANS" ? "/bans" : "/unban";
-      say_to(id, w.size() == 2 && w[0] == "/unban" ? ban_admin(w) : w[0] == "/bans" ? ban_admin(w)
-                                                                                  : std::string("unban: /unban N (a number /bans shows)"));
+      const std::string answer = w.size() == 2 && w[0] == "/unban" ? ban_admin(w)
+                                 : w[0] == "/bans"                      ? ban_admin(w)
+                                                                        : std::string("unban: /unban N (a number /bans shows)");
+      // One chat line each (a CHAT line holds no line break).
+      std::istringstream lines(answer);
+      for (std::string line; std::getline(lines, line);) {
+        const std::size_t text = line.find_first_not_of(' ');
+        if (text != std::string::npos) say_to(id, line.substr(text));
+      }
       return;
     }
   }
