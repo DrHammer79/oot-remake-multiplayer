@@ -45,6 +45,10 @@ struct Target {
     // Joined through the Steam link: the guest helper's link port for Steam guest links (design-steam-relay-0144
     // phase 5); 0 none.
     std::uint16_t steam_link_port = 0;
+    // Steam ways (design-direct-connection-0144): joined with a Steam code (the Steam way is its only way: no second
+    // helper beside it), and how the way it joined by is called in the "ways" line ("straight", "room", "LAN").
+    bool by_steam = false;
+    std::string first_way = "server";
 };
 
 struct Hooks {

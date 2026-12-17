@@ -374,6 +374,36 @@ TEST_CASE("live uses: their command may come first, a press within kConfirmMs af
     CHECK(g.GivenMs() == 1350);
 }
 
+TEST_CASE("live uses: one press per entry: another button pressed before or just after the use is never given") {
+    ConfirmGate g;
+    g.Heard(Words(0x40, 0x40), 1000);  // a C item press: their game did something else with it
+    g.Heard(Words(0, 0), 1016);
+    g.Heard(Words(0x1, 0x1), 1060);    // the roll's press
+    CHECK(g.Enter(Use::roll, 1100) == 1);
+    g.Heard(Words(0x2, 0x3), 1120);    // the sword pressed during the roll, inside kConfirmMs of the entry
+    Frame out = g.Give(Words(0, 0x3), 1130);
+    CHECK(out.pressed == 0x1);         // only the roll's press
+    CHECK(out.held == 0x1);
+    out = g.Give(Words(0, 0x3), 1146);
+    CHECK(out.pressed == 0);
+    CHECK((out.held & 0x2) == 0);      // the sword's level never follows
+    const auto c = g.TakeCounts();
+    CHECK(c.dropped == 1);             // the C press
+    CHECK(c.given[static_cast<std::size_t>(Use::roll)] == 1);
+    // The waiting sword press is given only when their command enters its own family (a new entry).
+    CHECK(g.Enter(Use::sword, 1200) == 1);
+    CHECK(g.Give(Words(0, 0x2), 1210).pressed == 0x2);
+    // Their command came first: one press is confirmed after it, the next waits.
+    ConfirmGate h;
+    h.Heard(Words(0, 0), 900);
+    CHECK(h.Enter(Use::guard, 1000) == 0);
+    h.Heard(Words(0x8, 0x8), 1050);
+    h.Heard(Words(0x40, 0x48), 1070);
+    out = h.Give(Words(0, 0x48), 1080);
+    CHECK(out.pressed == 0x8);
+    CHECK(out.held == 0x8);
+}
+
 TEST_CASE("live uses: the held level ends when their command leaves the family, with its released bit") {
     ConfirmGate g;
     // held bit 3 is controller bit 4, released bit 0 (the read's layout).

@@ -1162,7 +1162,11 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             if (slot.number < kDonorBase && PlayerOf(slot.number) < 32) {
                 g_hold_ready.fetch_and(~(std::uint32_t{1} << PlayerOf(slot.number)), std::memory_order_relaxed);
                 if (slot.native) g_carrier_here[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);  // row 511
+                // design-native-copies-uses-0144 U1: its twin and own use go with it (a next copy proves its own).
+                g_live_sword_ok.fetch_and(~(std::uint32_t{1} << PlayerOf(slot.number)), std::memory_order_relaxed);
+                g_live_own[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
             }
+            slot.live_use = 0;
             slot.object_hold = CoopLiftPlayer::ThirdHold{};
             slot.object_actor = 0;
             slot.object_gate_said = false;
