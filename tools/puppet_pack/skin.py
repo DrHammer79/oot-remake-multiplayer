@@ -32,7 +32,6 @@ ID_RE = re.compile(r"^[A-Za-z0-9]{1,20}$")
 SKIP_TOP = {"Pack", "System", "RSDB", "Mals", "Sound", "SLink2", "ELink2", "Event", "Banc", "UI", "Font",
             "Layout", "Shader", "exefs"}
 CODE_DIRS = ("exefs", "cheats")
-MARGIN = 0x1000
 
 
 class SkinError(ValueError):
@@ -172,13 +171,13 @@ def _load_model_only(skin_id, mod_dir, romfs, scanned, dicts, read, game):
     Model/CoopSkin_<id>_<Age>.Player_<Age>.bfres.zs (`sources` -> the mod's file), its textures as they are."""
     if game is None:
         raise SkinError("a model without a player pack needs the game's (no game given)")
-    game_members, game_read, game_has, game_table, ours = (tuple(game) + ((),))[:5]
+    game_members, game_read, game_has, game_table, ours, name_taken = (tuple(game) + ((), None)[len(game) - 4:])[:6]
     files = coop_models.romfs_files(romfs, scanned, mod_dir)
     try:
         coop_models.check_layout(mod_dir, romfs, scanned)
         models, tex_sizes, model_sizes = coop_models.check_model_only(
-            romfs, files, dicts, read, game_read, game_has, game_table, ours)
-        armors = coop_models.check_armors(romfs, files, dicts, read, game_read, game_has, game_table)
+            romfs, files, dicts, read, game_read, game_has, game_table, ours, name_taken)
+        armors = coop_models.check_armors(romfs, files, dicts, read, game_read, game_has, game_table, name_taken)
         members = {}
         for v in models:
             if v not in game_members:
@@ -246,16 +245,18 @@ def check_changes_model(skin, game_members, flatten):
 
 
 def new_files(skin, game_table, ours=(), game_has=None):
-    """The mod's files a skin takes: every file the game neither lists in its size table nor has in
-    its romfs (`game_has(path)`; the mod's own new files), outside SKIP_TOP. Files the game has are
+    """The mod's files a skin takes: every file the game does not have (`game_has(path)`; without it, by the size
+    table, whose rows are crc32s: a new file can have the crc32 of another), outside SKIP_TOP. Files the game has are
     the mod's in-place replacements: left out, so they reach no one else's Link. `ours`: paths an
     earlier skin of this pack wrote (in the table now, but not the game's)."""
+    if game_has is None:
+        game_has = lambda f: game_table.get(strip_zs(f)) is not None  # noqa: E731
     out = []
     for f in skin.files:
         top = f.split("/", 1)[0]
         if top in SKIP_TOP or "/" not in f:
             continue
-        if f not in ours and (game_table.get(strip_zs(f)) is not None or (game_has is not None and game_has(f))):
+        if f not in ours and game_has(f):
             continue
         out.append(f)
     return out
@@ -278,17 +279,6 @@ def effect_files(skin, game_has):
         elif top == "ELink2":
             skipped.append(f)
     return taken, skipped
-
-
-def entry_size(skin, path, data_len, game_table=None):
-    """Size-table entry for a file of the skin: the mod's own entry, else the game's for the same
-    path, else the file's (unpacked) length plus a margin."""
-    for t in (skin.table, game_table):
-        if t is not None:
-            s = t.get(strip_zs(path))
-            if s is not None:
-                return s
-    return data_len + MARGIN
 
 
 def content_hash(items):
