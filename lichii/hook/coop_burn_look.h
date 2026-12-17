@@ -18,7 +18,8 @@
 //
 // Rule: a body listed here (B1: one WE set burning, StartCond type 0; B2: a copy StatusLooks started burning) whose
 // Condition bit 0 is on wears the flame; it goes off when the bit goes off (why=ended), the actor goes (why=gone) or
-// sharing ends (EndAll, why=all). At most kMaxBodies bodies; nothing listed = no read and no call (idle, solo too).
+// sharing ends (EndAll, why=all), or the enemy really catches fire while ours plays (RealFire, why=real: only the
+// game's own flame stays, never two). At most kMaxBodies bodies; nothing listed = no read and no call (idle, solo too).
 // No emulator code here: the game side (coop_burn_look_game.cpp) gives the facts and runs the calls.
 #pragma once
 
@@ -45,12 +46,16 @@ inline constexpr std::uint64_t kStart = 0x43fd50;          // (xlink, &keyPointe
 inline constexpr std::uint64_t kStop = 0x605690;           // (&handles, -1): its own stop
 inline constexpr std::uint64_t kFindPlaying = 0x37416c0;   // (user, &handle, key) -> bool (coop_puppet_flame.h)
 inline constexpr std::uint64_t kSearchAsset = 0x43db00;    // (accessor, &asset, key) -> bool
+// The chemistry's own flame (its update, 0x2ddc3b4-0x2ddc434): component [[actor + 0x270] + 0x198] (its actor at
+// +0x18), handle at +0x88; event = [[kPoolBases] + 8 * pool] + [[kPoolStrides] + 8 * pool] * index, serial at +0x20.
+inline constexpr std::uint64_t kPartsChemistry = 0x198, kChemActor = 0x18, kChemHandle = 0x88;
+inline constexpr std::uint64_t kPoolBases = 0x4c7e260, kPoolStrides = 0x4c7e268, kEventSerial = 0x20;
 }  // namespace addr
 
 inline constexpr char kKey[] = "Chemical_Fire";
 
 enum class Side : std::uint8_t { owner, copy };
-enum class Why : std::uint8_t { ended, gone, all };
+enum class Why : std::uint8_t { ended, gone, all, real };
 std::string_view SideName(Side s);
 std::string_view WhyName(Why w);
 
@@ -58,7 +63,10 @@ std::string_view WhyName(Why w);
 struct Facts {
     std::function<bool(std::uint64_t)> present;                    // the actor is still there (not being deleted)
     std::function<std::optional<bool>(std::uint64_t)> burning;    // its Condition bit 0 (none: unreadable)
+    std::function<bool(std::uint64_t)> real_fire;                 // the chemistry's own flame plays on it (RealFire)
 };
+// Whether the actor's chemistry has its own Chemical_Fire playing (its handle names a live event). Reads only.
+bool RealFire(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t main_base);
 using Say = std::function<void(const std::string&)>;
 
 class Look {
