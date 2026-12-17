@@ -610,6 +610,13 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
             if (@($CrashTails).Count) { $lines += ''; $lines += $CrashTails }   # (a crash seen before: no report, the run's lines still go)
             [System.IO.File]::WriteAllText($report, ($lines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding $false))
         }
+        try {
+            $boot = @(Get-ProblemBootContext $Crashes $Logs $mask $UserName $PcName $Names)
+            $bt = ($boot -join "`r`n") + "`r`n"   # (only while problem-report.txt stays under the gate's entry cap, 120 KB)
+            if ($boot.Count -and ((Get-Item -LiteralPath $report).Length + [System.Text.Encoding]::UTF8.GetByteCount($bt)) -le 100KB) {
+                [System.IO.File]::AppendAllText($report, $bt, (New-Object System.Text.UTF8Encoding $false))
+            }
+        } catch { }
         $n = 0
         foreach ($c in @($Crashes)) {
             $n++
@@ -652,6 +659,101 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
     } finally {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+# tooling-boot-crash-mods-context-0144 (rows 1589 1590, rca-crash-gfx-scene-null-0144): a crash at boot is most often a
+# mod file that failed its load, and its upload held only the record. A boot crash (crash-*.txt whose uptime_s is under
+# $BootCrashSeconds, or a sead::MainThread hos_fatal with a guest frame in the boot's model scene, 0x831dd000-0x831dd4ff)
+# adds to problem-report.txt the Mods tab's list (on / off, which serve GameGraphics or the Player models) and the
+# crashed run's 'Size tables:' lines. (as problem_report.py)
+$script:BootCrashSeconds = 60
+$script:BootModsMax = 60
+$script:BootSizeMax = 30
+function Test-ProblemBootCrash([string]$Record) {
+    if ((Split-Path -Leaf $Record) -notlike 'crash-*') { return $false }
+    try { $l = @(Get-Content -LiteralPath $Record -TotalCount 200 -ErrorAction Stop) } catch { return $false }
+    foreach ($x in $l) { if ($x -match '^\s*uptime_s:\s*(\d{1,9})\s*$') { if ([int]$Matches[1] -lt $script:BootCrashSeconds) { return $true }; break } }
+    [bool](($l -match '^\s*reason:\s*hos_fatal\s*$') -and ($l -match '^\s*thread:\s*sead::MainThread\s*$') -and
+        ($l -match '^\s*guest_backtrace:\s*0x831dd[0-4][0-9a-f]{2}\s*$'))
+}
+# The game folder of a record (<game>\[diagnostics\]bug-reports\pending\<record>).
+function Get-ProblemRecordGameDir([string]$Record) {
+    $dir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Record))
+    if ((Split-Path -Leaf $dir) -eq 'diagnostics') { $dir = Split-Path -Parent $dir }
+    $dir
+}
+# The mods folders of a record's game: its mods\, and the mods\ of each Longshot 4 profile that plays it.
+function Get-ProblemModsDirs([string]$Record) {
+    $game = Get-ProblemRecordGameDir $Record
+    $dirs = @(Join-Path $game 'mods')
+    try {
+        $v4 = Get-KitV4Install
+        if ($v4) { $dirs += @(Get-KitV4Layouts $v4 | Where-Object { $_.GameDir -and $_.GameDir.TrimEnd('\') -eq $game.TrimEnd('\') } | ForEach-Object { Join-Path $_.Profile 'mods' }) }
+    } catch { }
+    @($dirs | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -Unique)
+}
+# @{ Name (under mods, '/'); Off; Serves } for each mod folder of one mods folder (contents\<title id>\ too).
+function Get-ProblemModRows([string]$ModsDir) {
+    $names = @()
+    foreach ($d in @(Get-ChildItem -LiteralPath $ModsDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        if ($d.Name -ieq 'contents') {
+            foreach ($t in @(Get-ChildItem -LiteralPath $d.FullName -Directory -ErrorAction SilentlyContinue)) {
+                $names += @(Get-ChildItem -LiteralPath $t.FullName -Directory -ErrorAction SilentlyContinue | ForEach-Object { "contents/$($t.Name)/$($_.Name)" })
+            }
+        } elseif ($d.Name -notlike '_*') { $names += $d.Name }
+    }
+    foreach ($n in $names) {
+        $romfs = Join-Path (Join-Path $ModsDir $n) 'romfs'
+        $serves = @()
+        $gg = Join-Path $romfs 'System\GameGraphics'
+        if ((Test-Path -LiteralPath $gg) -and @(Get-ChildItem -LiteralPath $gg -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).Count) { $serves += 'System/GameGraphics' }
+        if (@(Get-ChildItem -LiteralPath (Join-Path $romfs 'Model') -Filter 'Player_*' -ErrorAction SilentlyContinue | Select-Object -First 1).Count) { $serves += 'Model/Player_*' }
+        $off = $false
+        try { $off = [bool](Test-KitModListOff $ModsDir $n) } catch { }
+        @{ Name = $n; Off = $off; Serves = $serves }
+    }
+}
+function Get-ProblemBootContext([System.IO.FileInfo[]]$Crashes, [string[]]$Logs, [hashtable]$Mask, [string]$UserName,
+                                [string]$PcName, [System.Collections.Generic.HashSet[string]]$Names) {
+    $boot = @($Crashes | Where-Object { Test-ProblemBootCrash $_.FullName })
+    if (-not $boot.Count) { return @() }
+    $rec = $boot[-1].FullName
+    $rows = @()
+    foreach ($dir in @(Get-ProblemModsDirs $rec)) {
+        $of = Split-Path -Leaf (Split-Path -Parent $dir)
+        foreach ($m in @(Get-ProblemModRows $dir)) {
+            $row = "  [$of] $($m.Name): $(if ($m.Off) { 'off' } else { 'on' })"
+            if ($m.Serves.Count) { $row += ", serves $($m.Serves -join ' and ')" }
+            $rows += $row
+        }
+    }
+    $out = @('', "Mods at the start (boot crash; the mods folders as they are at this send, not counted): $($rows.Count)")
+    $out += @($rows | Select-Object -First $script:BootModsMax)
+    # the crashed run's log: the record's run_id, else the log it names
+    $runId = ''; $logName = ''
+    try {
+        foreach ($l in @(Get-Content -LiteralPath $rec -TotalCount 200 -ErrorAction Stop)) {
+            if ($l -match '^\s*run_id:\s*([0-9a-f]{16,})') { $runId = $Matches[1] }
+            elseif ($l -match '^\s*log:\s*(.+?)\s*$') { $logName = ($Matches[1] -split '[\\/]')[-1] }
+        }
+    } catch { }
+    $pick = $null
+    foreach ($log in @($Logs)) {
+        try { $head = (Get-Content -LiteralPath $log -TotalCount 400 -ErrorAction Stop) -join "`n" } catch { continue }
+        if ($runId -and $head -match "run_id:\s*$runId") { $pick = $log; break }
+        if ($logName -and -not $pick -and (Split-Path -Leaf $log) -eq $logName -and -not ($runId -and $head -match 'run_id:')) { $pick = $log }
+    }
+    if (-not $pick) { $out += "Size tables lines: the crashed run's log was not found" }
+    else {
+        $size = @(Get-Content -LiteralPath $pick -ErrorAction SilentlyContinue | Where-Object { $_.Contains('Size tables:') })
+        $out += "Size tables lines of the crashed run: $($size.Count)"
+        $out += @($size | Select-Object -Last $script:BootSizeMax | ForEach-Object { "  $($_.Trim())" })
+    }
+    @($out | ForEach-Object {
+        $m = Protect-ProblemNames (Protect-LogText "$_" $Mask $UserName $PcName) $Names
+        if (Test-ProblemHasAddress $m) { '(a line with an address was left out)' }
+        elseif ($m.Length -gt 300) { $m.Substring(0, 300) + '...' } else { $m }
+    })
 }
 
 # The gate before an upload: '' when the zip may go, else why not. Only the kit's own names, small, UTF-8 text, and every
