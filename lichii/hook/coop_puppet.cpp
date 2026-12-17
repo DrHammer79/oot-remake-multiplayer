@@ -3277,7 +3277,9 @@ bool Director::CreateGateWait(Slot& slot, const Target& target, std::uint64_t no
     // fix-regress-lichii-0144: players' bodies before Navi looks: a player's body that waits here keeps a look copy from
     // taking the claim (CoopCreateGate::kPlayerFirstMs).
     const bool player_body = CoopELinkHeap::IsPlayerEffectActor(target.actor);
-    if (player_body) create_gate_->WantPlayerBody(now_ms);
+    // (not while its ELinkUserCreate heap wait runs: that body asks nothing then, so a look copy may go meanwhile and a
+    // player whose body cannot fit is still shown by Navi)
+    if (player_body && now_ms >= slot.elink_wait_until) create_gate_->WantPlayerBody(now_ms);
     if (create_gate_->WaitLeft(input_.scene, now_ms) != 0) return true;  // (said with the drop that began it)
     const auto heavy = [](std::string_view name) {
         return CoopELinkHeap::IsPlayerEffectActor(name) || IsLookCopy(name);
