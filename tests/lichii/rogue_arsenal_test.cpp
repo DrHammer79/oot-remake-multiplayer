@@ -147,11 +147,20 @@ TEST_CASE("rogue arsenal: item rows (design-rogue-item-upgrades-0144 appendix A2
         CHECK(ra::Find(id)->live);
         CHECK(ra::Find(id)->on_hit.block != ra::HitBlock::cond);
     }
+    // P2 / P3: a cond row is live exactly when its type's proof passed (coop_cond_proofs.h); one that also waits on
+    // U2 (P4: hook, nut, shield, Nayru's Love) stays trial whatever the type.
     for (const ra::Row& r : ra::kRows) {
         if (r.on_hit.block == ra::HitBlock::cond) {
             INFO(r.id);
-            CHECK(r.trial);
+            const bool u2 = r.proof.find("U2") != std::string_view::npos;
+            CHECK(r.live == (!u2 && ra::CondLive(r.on_hit.cond_type) && (r.of.empty() || ra::Find(r.of)->live)));
+            CHECK(r.trial == !r.live);
         }
+    }
+    for (const std::string_view id : {"frost_boomerang", "frost_arrows", "frost_seeds", "frost_bombs", "frost_blade",
+                                      "frost_hammer"}) {
+        INFO(id);
+        CHECK(ra::Find(id)->live == CoopCondProofs::Live(CoopCondProofs::kFrozen));
     }
     const ra::Row& razor = *ra::Find("razor_boomerang");
     CHECK(razor.item == ra::Item::boomerang);
