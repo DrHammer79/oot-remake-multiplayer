@@ -10,6 +10,8 @@ reports/design-steam-relay-0144 (coordination folder); this folder is phases 0, 
 - It loads Steam's own library (steam_api64.dll / libsteam_api.so) at run time through Steam's flat C API. No Steamworks
   SDK headers are in this repository and the build does not need the SDK: steam_flat.hpp declares the few functions used.
 - It looks for that library next to itself, then in an installed Spacewar (steam://install/480), or where --dll says.
+  The release kits carry it beside the helper (Valve's file, unchanged, from the maintainer's Steamworks SDK copy outside
+  this repository: tools/release/steam_sdk.ps1); the repository itself never holds a Valve file (tools/check_content.py).
 
 ## Control lines (127.0.0.1 UDP; every line starts "SQSL 1 ")
 - game to helper: `HOST <server port> <friends|public|invisible|private> <protocol> <room or -> [host name]` (the room: a
