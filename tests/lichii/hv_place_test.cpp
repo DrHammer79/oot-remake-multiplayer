@@ -29,6 +29,7 @@ proto::HvSetup started(std::uint32_t number, std::string scene, std::string star
 Mover::Facts at(std::string scene, std::uint64_t now_ms, bool busy = false) {
     Mover::Facts f;
     f.in_play = !scene.empty();
+    f.link = f.in_play;
     f.scene = std::move(scene);
     f.busy = busy;
     f.now_ms = now_ms;
@@ -148,4 +149,21 @@ TEST_CASE("hv place: a round outside the setup's place is not started silently (
     CHECK(RoundOutsideLine("FireTemple", "", "Fire Temple").empty());           // no scene read: the server decides
     CHECK(RoundOutsideLine("FireTemple", "DeathMountainCrater", "Fire Temple") ==
           "round: this setup's rounds are played in Fire Temple: go there first");
+}
+
+TEST_CASE("hv place: in play with no Link's actor yet (the first frames after a load): no ask, settled after he stands") {
+    // rca-trial-start-warp-0144: the scene outlives Link (issue #341); a map change asked then is lost.
+    Mover m;
+    m.Setup(started(2, "ForestTemple", "ForestTemple"));
+    REQUIRE(m.Waiting());
+    Mover::Facts f = at("Kakariko", 0);
+    f.link = false;
+    for (std::uint64_t ms = 0; ms <= 3 * CoopHvPlace::kSettleMs; ms += 100) {
+        f.now_ms = ms;
+        CHECK_FALSE(m.Frame(f).ask);
+    }
+    const std::uint64_t t = 3 * CoopHvPlace::kSettleMs + 100;
+    CHECK_FALSE(m.Frame(at("Kakariko", t)).ask);   // Link stands: settling from here
+    CHECK_FALSE(m.Frame(at("Kakariko", t + CoopHvPlace::kSettleMs - 1)).ask);
+    CHECK(m.Frame(at("Kakariko", t + CoopHvPlace::kSettleMs)).ask);
 }

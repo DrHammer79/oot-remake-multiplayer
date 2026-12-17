@@ -49,6 +49,7 @@
 #include "coop_live_events.h"
 #include "coop_svc.h"
 #include "coop_rogue_run.h"
+#include "coop_save.h"  // OnTitle
 
 namespace CoopTeleport {
 namespace {
@@ -227,9 +228,9 @@ struct Glue {
     bool want_beside = false;
     bool want_entrance = false;
     // MapChange (the play-test bridge's warp): the scene and start point to ask the map change event for.
-    std::optional<std::pair<std::string, std::string>> want_map;
-    int map_frames_left = 0;   // frames a map change that could not start (an event or a load) is kept for
-    bool map_retry = false;    // want_map is ArrivalWatch's retry (its starter emptied), not the play-test warp
+    // rca-trial-start-warp-0144: held while it cannot be asked (no Link, a load, an event), asked again while the game
+    // does not take it (MapAsk). retry(): ArrivalWatch's retry (its starter emptied), not a MapChange.
+    MapAsk map_ask;
     MoveResult respawn_moved;
     // design-unstuck-row-0143: the row's or "/unstuck"'s press (any thread -> present thread), and the line the row is
     // held off with now (present thread -> any thread).
@@ -449,8 +450,10 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
         LOG_INFO(Core, "coop: come back: armed (the first load of the host's game after the title)");
     }
     const bool down = CoopDbno::Shown().has_value();
-    const bool free = main_base != 0 && local.scene && local.position && !local.loading_banc && !local.event &&
-                      !local.menu && !LoadReserved(local) && !down && g.trip.phase() == Trip::Phase::idle;
+    // (rca-trial-start-warp-0144: and our Link's actor: the place outlives him after the load, Local::link)
+    const bool free = main_base != 0 && local.scene && local.position && local.link && !local.loading_banc &&
+                      !local.event && !local.menu && !LoadReserved(local) && !down &&
+                      g.trip.phase() == Trip::Phase::idle;
     const auto wall_ms = [] {
         return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                              std::chrono::system_clock::now().time_since_epoch())
@@ -846,10 +849,24 @@ bool MapChange(std::string scene, std::string start) {
         }
         start = *first;
     }
-    g.want_map = std::make_pair(std::move(scene), std::move(start));
-    g.map_frames_left = 300;   // about 5 s: an event or a load at this frame lets the next free frame start it
-    g.map_retry = false;       // the warp replaces an arrival watch retry still waiting
+    // (replaces an arrival watch retry still waiting)
+    LOG_INFO(Core, "coop: teleport: map change to {} at {}: held until our Link stands free", scene, start);
+    g.map_ask.Want(std::move(scene), std::move(start), false, SteadyUs());
     return true;
+}
+
+MapAsk::Phase MapChangePhase(std::string_view scene) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return g.map_ask.scene() == scene ? g.map_ask.phase() : MapAsk::Phase::none;
+}
+
+void DropMapChange(std::string_view why) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    if (!g.map_ask.active()) return;
+    LOG_INFO(Core, "coop: teleport: map change to {} at {}: dropped ({})", g.map_ask.scene(), g.map_ask.start(), why);
+    g.map_ask.Drop();
 }
 
 bool WantsSoloFrame() {
@@ -859,7 +876,7 @@ bool WantsSoloFrame() {
     }
     {
         std::lock_guard lock(g.mutex);
-        if (g.want_map) return true;
+        if (g.map_ask.active()) return true;
     }
     std::lock_guard lock(g.event_mutex);
     // Frame clears both on the call that ends the window: the svc cave's caller never Steps a left-open event.
@@ -943,6 +960,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         local.loading_banc = flags.get_bool(RequestFlags().loading).value_or(false);
         local.load_pending = flags.get_enum(kControlInEvent) == std::optional<std::uint32_t>(kChangeBancOnEvent);
         local.menu = GameMenuUp();
+        local.link = reading->link_actor;   // rca-trial-start-warp-0144: the place outlives Link (issue #341)
     }
     g.grounded.Add(local, now);
     if (g.starter.active() && main_base != 0) {
@@ -987,9 +1005,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                         g.watch.scene(), g.watch.start(), ArrivalWatch::kStuckUs / 1'000'000, g.watch.retries(),
                         ArrivalWatch::kMaxRetries);
             std::lock_guard lock(g.mutex);
-            g.want_map = std::make_pair(g.watch.scene(), g.watch.start());
-            g.map_frames_left = 300;   // about 5 s for a free frame, as the warp
-            g.map_retry = true;
+            g.map_ask.Want(g.watch.scene(), g.watch.start(), true, now);
         }
             break;
         case ArrivalWatch::Act::gave_up:
@@ -997,8 +1013,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             LOG_WARNING(Core, "coop: teleport: arrival watch: no arrival at {} of {} after {} retry(s): given up",
                         g.watch.start(), g.watch.scene(), g.watch.retries());
             std::lock_guard lock(g.mutex);
-            if (std::exchange(g.map_retry, false)) {
-                g.want_map.reset();  // a retry still held (no free frame, no Link) is not asked after this
+            if (g.map_ask.retry()) {
+                g.map_ask.Drop();  // a retry still held (no free frame, no Link) is not asked after this
             }
             g.Line(kNoArrivalLine);
         }
@@ -1011,12 +1027,39 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     bool want_beside = false;
     bool beside_same = false;
     bool want_entrance = false;
+    // (the title: what was asked in the last game is never asked in the next file loaded)
+    if (CoopSave::OnTitle()) DropMapChange("the title is up");
     std::optional<std::pair<std::string, std::string>> want_map;
     bool map_retry = false;
+    int map_try = 0;
     {
         std::lock_guard lock(g.mutex);
-        want_map = g.want_map;   // kept until it starts or its frames run out (below)
-        map_retry = g.map_retry;
+        // rca-trial-start-warp-0144: held while no Link stands (a run file's load: the place is read ~90 frames
+        // before his actor), asked on a free frame, asked again while the game does not take it (MapAsk).
+        const auto phase = g.map_ask.phase();
+        switch (g.map_ask.Tick(local, main_base != 0, now)) {
+        case MapAsk::Act::ask:
+            want_map = std::make_pair(g.map_ask.scene(), g.map_ask.start());
+            map_retry = g.map_ask.retry();
+            g.map_ask.Asked(now);
+            map_try = g.map_ask.asks();
+            break;
+        case MapAsk::Act::again:
+            LOG_WARNING(Core, "coop: teleport: map change to {} at {}: not taken {} s after its ask: asked again on "
+                        "the next free frame ({} of {})", g.map_ask.scene(), g.map_ask.start(),
+                        MapAsk::kAgainUs / 1'000'000, g.map_ask.asks() + 1, MapAsk::kMaxAsks);
+            break;
+        case MapAsk::Act::failed:
+            LOG_WARNING(Core, "coop: teleport: map change to {} at {}: given up, {}", g.map_ask.scene(),
+                        g.map_ask.start(), g.map_ask.why());
+            break;
+        case MapAsk::Act::none:
+            if (phase == MapAsk::Phase::asked && g.map_ask.phase() == MapAsk::Phase::taken) {
+                LOG_INFO(Core, "coop: teleport: map change to {} at {}: taken by the game", g.map_ask.scene(),
+                         g.map_ask.start());
+            }
+            break;
+        }
         g.answer = AnswerFor(local, g.grounded);
         want = std::exchange(g.want, std::nullopt);
         answers = std::exchange(g.answers, {});
@@ -1046,7 +1089,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         const char* const boss = local.fighting ? " in our boss fight" : "";
         const auto start = plan ? std::optional<std::string>(plan->start) : std::nullopt;
         bool placed = false;
-        if (plan && plan->place && main_base != 0 && !local.loading_banc && !local.event && !LoadReserved(local)) {
+        if (plan && plan->place && main_base != 0 && local.link && !local.loading_banc && !local.event &&
+            !LoadReserved(local)) {
             placed = CoopBoss::MoveLink(system, main_base,
                                         CoopBoss::Vec{plan->place->x, plan->place->y, plan->place->z});
             LOG_INFO(Core, "coop: teleport: respawn at the entrance {} of {}{}: place move to {:.1f} {:.1f} {:.1f}: {}",
@@ -1056,8 +1100,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         // (row 329: nor in the gap between the game's own map change event and its load: LoadReserved)
         if (placed) {
             respawn_moved = true;
-        } else if (!start || !g.by_event || main_base == 0 || local.loading_banc || local.event || local.menu ||
-                   LoadReserved(local)) {
+        } else if (!start || !g.by_event || main_base == 0 || !local.link || local.loading_banc || local.event ||
+                   local.menu || LoadReserved(local)) {
             // (review-pr-412: under a game menu the map change event is refused while the world runs under it, and
             // in solo it waits for the menu: not asked, so the respawn says failed and falls back, never a false done)
             respawn_moved = false;
@@ -1065,6 +1109,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                      !start                ? "no start point known here"
                      : !g.by_event         ? "no place move, and the map change event is off"
                      : main_base == 0      ? "no game"
+                     : !local.link         ? "our Link's actor is missing"
                      : local.loading_banc  ? "a load runs"
                      : local.event         ? "an event runs"
                      : local.menu          ? "a game menu is in front"
@@ -1081,34 +1126,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         }
     }
     if (want_map) {
-        // The bridge's warp: the same map change event as the respawn's entrance, with the scene and start asked for.
-        // The arrival watch's retry is also held while our Link's actor is missing (row 329b: a scene with no Link):
-        // asked once he exists. Not asked in time, the watch gives it up (kRetryWaitUs) with its line.
-        bool no_link = false;
-        if (map_retry && main_base != 0) {
-            CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
-            no_link = coop::host::PlayerReader(memory).find_player_actor().value_or(0) == 0;
-        }
-        if (main_base == 0 || local.loading_banc || local.event || local.menu || LoadReserved(local) || no_link) {
-            std::lock_guard lock(g.mutex);
-            if (--g.map_frames_left <= 0) {
-                g.want_map.reset();
-                g.map_retry = false;
-                LOG_INFO(Core, "coop: teleport: map change to {} at {}: dropped, no free frame for 5 s ({})",
-                         want_map->first, want_map->second,
-                         main_base == 0         ? "no game"
-                         : local.loading_banc   ? "a load runs"
-                         : local.event          ? "an event runs"
-                         : local.menu           ? "a game menu is in front"
-                         : no_link              ? "our Link's actor is missing"
-                                                : "a scene load is reserved");
-            }
-        } else {
-            {
-                std::lock_guard lock(g.mutex);
-                g.want_map.reset();
-                g.map_retry = false;
-            }
+        // The bridge's warp, the arena, the HV place, the arrival watch's retry: the same map change event as the
+        // respawn's entrance, with the scene and start asked for, on a free frame with our Link standing (MapAsk).
+        {
             Trip::Actions map;
             map.scene = want_map->first;
             map.start = want_map->second;
@@ -1116,8 +1136,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             map.no_starter = map_retry;
             all.push_back(std::move(map));
             g.entrance_until_us = now + Glue::kEntranceOpenUs;
-            LOG_INFO(Core, "coop: teleport: map change to {} at {} ({})", want_map->first, want_map->second,
-                     map_retry ? "arrival watch retry" : "play-test warp");
+            LOG_INFO(Core, "coop: teleport: map change to {} at {} ({}, ask {} of {})", want_map->first,
+                     want_map->second, map_retry ? "arrival watch retry" : "map change", map_try, MapAsk::kMaxAsks);
         }
     }
     for (const auto& a : answers) {
