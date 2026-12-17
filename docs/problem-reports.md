@@ -50,6 +50,10 @@ is the update's own (`update.ps1` Copy-KitFile stamps it now; before 0.14.2 it k
 before the install, so games of the old kit played in between were read as the new kit's). The report also takes the time of
 the newest `previous\<version>\` folder when that is later: every updater stamps it at the update.
 
+A crash at boot (the crash record's `uptime_s` under 60, or a `sead::MainThread` `hos_fatal` in the boot's model scene)
+also puts in `problem-report.txt` what a mod that failed its load needs: the Mods tab's folders (name, on or off, which
+serve `romfs/System/GameGraphics` or `Model/Player_*`) and the crashed run's `Size tables:` lines, masked as every line.
+
 The problems are the module's own warnings and errors, lines saying something failed, could not be done, was refused,
 gave up, timed out or was lost, faults the guard caught, and crashes. The words are matched as whole words and as the
 module writes them (lower case), so a scene's name (`Lost Woods`) or a note that only mentions a crash is not a problem.
