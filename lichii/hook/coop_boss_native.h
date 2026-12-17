@@ -717,7 +717,16 @@ public:
     void SetUnfitGate(bool on);
     // The mirror copies held in their own slot 0 now (our Link unfit, CoopBossMirror::UnfitWatch), by actor: the
     // objects layer hands them to the copy gate with nothing passing.
+    // build-rush-end-p1-0144: a copy whose death is on is never in it (its own death plays: the boss rush's end
+    // reads his Dead).
     std::vector<std::uint64_t> CopiesGatedIdle() const;
+    // build-rush-end-p1-0144: the mirror boss's body (CoopBossMirror::kBoss) in our walk now, and whether its death
+    // is on (Entry::death_on or dying), for the rush end (coop_rush_end.h). Any role, mirror on or off.
+    struct MirrorBossNow {
+        bool here = false;
+        bool dead = false;
+    };
+    MirrorBossNow MirrorBoss() const;
     bool BrainOn() const;
     bool ActionsOn() const;
 
@@ -1205,6 +1214,10 @@ private:
         bool mirror = false;               // design-150-darklink-mirror-0141: Dark Link with the mirror on (SetMirror)
         bool mirror_said = false;          // ... "a copy mirrors its own Link" said (once per entry)
         CoopBossMirror::UnfitWatch unfit;  // ... phase 2: our Link unfit (gated idle, the "copy attacks?" log)
+        // build-rush-end-p1-0144: its death is on now (its owner's died, its life 0 here, its own death or its outro
+        // begun): never held idle by the unfit gate (CopiesGatedIdle), so its own death plays and gives Dead.
+        bool death_on = false;
+        bool death_free_said = false;  // ... "its death is on: not held" said (once per entry)
         std::uint64_t part_hold_since = 0;  // fix-discord-u16-b1: the step its hold began (0: none)
         bool part_hold_spent = false;       // ... held kPartHoldSteps: not again until no part of it is dying
         std::optional<std::int32_t> part_hold_verb;  // fix-discord-u16-b1-3: its brain verb when the hold began

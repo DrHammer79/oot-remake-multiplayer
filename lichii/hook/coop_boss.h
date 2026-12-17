@@ -524,6 +524,9 @@ std::vector<std::string> TakeWantedEvents();
 // design-boss-door-entry-0142: a boss door's own event for our game, with its starter actor (our Link or the door),
 // for the live-event requester's WantOwn (per player: never the shared played-event path). Present thread.
 std::vector<std::pair<std::string, std::uint64_t>> TakeDoorAsks();
+// build-rush-end-p1-0144: a boss rush stage's end for our game alone (coop_rush_end.h), for the requester's WantOwn
+// (no starter, CoopRushEnd::kMaxAgeUs). Present thread.
+std::vector<std::string> TakeRushEndAsks();
 // - test only (the autotest's `event NAME`, coop_testinput.cpp): one more event for that requester.
 void WantEvent(std::string name);
 // - lines for the chat box ("<name> entered the boss room of ...").

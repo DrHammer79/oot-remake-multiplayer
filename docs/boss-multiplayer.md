@@ -304,6 +304,23 @@ plain arrival is right; the rematch's boot event there would make a beaten boss 
 teleports in after the target's arrival but before its fight starts would get a stage without Barinade or Ganondorf.
 That needs a game check before any change.
 
+### The boss rush's end in co-op (build-rush-end-p1-0144)
+
+**Each game ends its own rematch.** A boss rush stage asks its own end (its `EventRequestActor`) from what its boss
+does in that game. In `DarkLinkStage` the end (`DreamBossStage_TimeCountStop_DarkLink`) needs two things in the same
+game: Dark Link **Dead**, and the latch of his **IsBattle** (he was fought there; the same latch starts the rematch's
+timer). The other boss rush stages with an end asker wait only for their enemies' Dead, which every copy gives by its
+own death. Dark Link runs his own AI in each game (the mirror), so two co-op cases never ended there:
+- **A partner downed when he died:** the unfit hold (`CopiesGatedIdle`, design-150 phase 2) kept his copy idle, so his
+  death never played and gave no Dead. A copy whose death is on (its owner's death, its life 0, its death begun) is
+  never held now: `coop: boss: Enemy_MiddleBoss_DarkLink: its death is on: not held (...)`.
+- **A partner who never fought him:** no IsBattle in that game. `CoopRushEnd` (`coop_rush_end.h`, one row:
+  DarkLinkStage) asks the end of our game alone (`Requester::WantOwn`) when our game had him, he died and his actor
+  has been gone 2 s, and our game did not ask it itself: `coop: rush end: Dark Link is dead and our game did not ask
+  for the end: asked`, then `... asked by us (taken)`. Once per stage load, again only if not taken, at most 3 times.
+  Session only (solo and co-op idle never), with the boss cutscenes off too, never in a Trial run.
+- The way out of a rematch stays the game's own: the museum's Navi talk, which gives the own pouch back.
+
 ## Whole-game survey (2026-11-21): every enemy, room event and push puzzle
 
 Three surveys of the romfs (every map, actor pack and event flow) for places tonight's fixes apply. Applied without
