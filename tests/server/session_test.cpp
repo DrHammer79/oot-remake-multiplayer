@@ -14866,6 +14866,50 @@ TEST_CASE("idle seats: the pace turns a joiner away before any idle player loses
   CHECK(h.session.player_count() == 4);
 }
 
+TEST_CASE("idle seats (review-0144-fp): a downed or watching new player never loses the seat") {
+  SessionConfig config = public_config();
+  config.max_players = 3;
+  Harness h(config);
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(new_player(h, 2, 2));
+  REQUIRE_FALSE(new_player(h, 3, 3));
+  for (ConnectionId id = 1; id <= 3; ++id) stand(h, id, 0.0f);
+  later(h, 60);
+  stand(h, 3, 5.0f);                                               // (2 is the longest idle)
+  h.receive(2, DbnoStatus{0, DbnoState::downed, 400, 0, 0, 50}, kChannelSession);
+  later(h, 660);
+  CHECK_FALSE(new_player(h, 4, 4));                                // 3 goes, not the downed 2
+  CHECK(all_to<Refused>(h, 3).front() == Refused{RefuseReason::kicked});
+  CHECK(h.session.stats().idle_taken_out == 1);
+  h.receive(4, DbnoStatus{0, DbnoState::spectating, 0, 0, 0}, kChannelSession);
+  later(h, 660);
+  CHECK(new_player(h, 5, 5) == kFull);                             // 2 and 4 are idle, but down or watching
+  CHECK(h.session.player_count() == 3);
+}
+
+TEST_CASE("votekick (review-0144-fp): an admin's game votes at once, a fresh player's not") {
+  IdHost host;
+  SessionConfig config = id_config(host, 0);
+  config.public_game = true;
+  config.dedicated = true;
+  Harness h(config);
+  fake_relay(h);
+  std::vector<std::string> numbers;
+  for (std::uint8_t n = 1; n <= 4; ++n) {
+    REQUIRE_FALSE(join_id(h, n, "N" + std::to_string(n), n, static_cast<std::uint8_t>(n + 100), kLoopback, std::nullopt,
+                          port_of(n)));
+    numbers.push_back(std::to_string(all_to<Welcome>(h, n).front().player_number));
+  }
+  REQUIRE(h.session.admin("/admin " + numbers[0], h.now) == "admin: done");
+  REQUIRE(h.session.admin("/admin " + numbers[1], h.now) == "admin: done");
+  h.clear();
+  h.receive(3, Chat{0, "/votekick " + numbers[3]}, kChannelSession);
+  CHECK(said(h, 3, "you can vote once you have been in this game for 5 minutes"));
+  h.receive(1, Chat{0, "/votekick " + numbers[3]}, kChannelSession);
+  CHECK(h.session.stats().votes_started == 1);                     // (the two admins count)
+}
+
 TEST_CASE("votekick: a player in for less than 5 minutes has no vote and is not counted, a known one votes at once") {
   Harness h(public_config());
   fake_relay(h);
