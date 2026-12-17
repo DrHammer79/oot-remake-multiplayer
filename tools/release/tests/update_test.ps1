@@ -1262,7 +1262,8 @@ try {
         $out = @(Update-KitStartLinks $k)
         Check (-not (Test-KitLauncherOk $k) -and $out.Count -eq 0 -and (Get-P2Link "$desk\Play.lnk") -like "$bat||*") 'launcher P2: launcher-ok.txt of another PC (a copied kit folder) -> nothing moves'
         New-P2Link "$desk\Gone.lnk" "$k\Play-OoT-Coop.bat"
-        Write-P2File "$h\launcher-ok.txt" "ran`r`npc: $([Environment]::MachineName)`r`n"
+        Write-P2File "$h\launcher-ok.txt" "ran`r`npc: $(Get-KitPcId)`r`n"
+        Check ((Get-KitPcId) -match '^[0-9a-f]{16}$' -and (Get-KitPcId) -ne [Environment]::MachineName) 'launcher P2: Get-KitPcId is a 16-hex hash, not the PC name'
         Check (Test-KitLauncherOk $k) 'launcher P2: launcher-ok.txt naming this PC + the exe -> Test-KitLauncherOk'
         $out = @(Update-KitStartLinks $k)
         $text = $out -join ' '

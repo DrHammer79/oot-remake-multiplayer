@@ -888,18 +888,24 @@ function Get-KitSteamLists {
 }
 
 # The kit's launcher (design-launcher-exe-0144) and its "Windows let it run on this PC" file (Squadala.exe writes it at
-# every start but --print, with a "pc: <name>" line).
+# every start but --print, with a "pc: <id>" line: Get-KitPcId, never the PC's name itself).
 $KitLauncherName = 'Squadala.exe'
 $KitLauncherOkName = 'launcher-ok.txt'
 
 # True when this kit's shortcuts and Steam entries start Squadala.exe (P2): the exe is at the top and has run on this PC
-# (launcher-ok.txt names it). Not yet (never started, SmartScreen / Smart App Control / an antivirus stopped it, a kit
+# (launcher-ok.txt names its id). Not yet (never started, SmartScreen / Smart App Control / an antivirus stopped it, a kit
 # folder copied from another PC) -> they stay on "Start Squadala.bat", which works.
+# This PC as launcher-ok.txt names it: SHA-256 of the upper-case PC name, 16 hex digits (Squadala.cs Kit.PcId).
+function Get-KitPcId {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $h = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes([Environment]::MachineName.ToUpperInvariant())) } finally { $sha.Dispose() }
+    return (($h[0..7] | ForEach-Object { $_.ToString('x2') }) -join '')
+}
 function Test-KitLauncherOk([string]$Top) {
     if (-not (Test-Path -LiteralPath (Join-Path $Top $KitLauncherName) -PathType Leaf)) { return $false }
     $ok = Join-Path (Get-KitHomeDir $Top) $KitLauncherOkName
     if (-not (Test-Path -LiteralPath $ok -PathType Leaf)) { return $false }
-    try { return [bool](@([System.IO.File]::ReadAllLines($ok)) | Where-Object { $_.Trim() -ieq "pc: $([Environment]::MachineName)" }) } catch { return $false }
+    try { return [bool](@([System.IO.File]::ReadAllLines($ok)) | Where-Object { $_.Trim() -ieq "pc: $(Get-KitPcId)" }) } catch { return $false }
 }
 
 # A Steam shortcuts.vdf entry's string fields after its Exe field (Steam writes Exe, StartDir, icon, ShortcutPath,

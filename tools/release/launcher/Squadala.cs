@@ -14,7 +14,7 @@
 //                                       (tests: OOT_COOP_DESKTOP names the desktop folder)
 //
 // Every start but --print (Windows, SmartScreen and the antivirus let it run) writes "Squadala files\launcher-ok.txt"
-// with this PC's name: from then on update.ps1 Update-KitStartLinks points this kit's shortcuts and Steam entries at
+// with this PC's id (a hash of its name): from then on update.ps1 Update-KitStartLinks points this kit's shortcuts and Steam entries at
 // "Squadala.exe --play" instead of "Start Squadala.bat" (design-launcher-exe-0144 P2). Never written, they stay on the .bat.
 // Any other arguments go on to Play ("Squadala.exe -Repair" opens the window; Play runs "Start Squadala.bat -Repair").
 //
@@ -122,19 +122,30 @@ namespace Squadala
             return button == "play" || button == "local" || button == "update";
         }
 
-        // "Windows let this exe run on this PC": Squadala files\launcher-ok.txt with a "pc: <name>" line (update.ps1
+        // "Windows let this exe run on this PC": Squadala files\launcher-ok.txt with a "pc: <id>" line (update.ps1
         // Test-KitLauncherOk reads it). Written once per PC; a kit folder copied to another PC gets its own line then.
         public static void MarkStarted(string top)
         {
             try
             {
                 string f = Path.Combine(top, HomeName + "\\" + OkFile);
-                string pc = "pc: " + Environment.MachineName;
+                string pc = "pc: " + PcId();
                 if (File.Exists(f) && Array.IndexOf(File.ReadAllLines(f), pc) >= 0) return;
                 File.WriteAllText(f, "Squadala.exe started on this PC, so this kit's shortcuts and Steam entries start it" +
                     " (update.ps1 Update-KitStartLinks). Delete this file to send them back to \"Start Squadala.bat\".\r\n" + pc + "\r\n");
             }
             catch (Exception) { }
+        }
+
+        // This PC as launcher-ok.txt names it: SHA-256 of the upper-case PC name, 16 hex digits (update.ps1 Get-KitPcId),
+        // never the name itself (a PC name often holds its owner's name, and a kit folder may be zipped and shared).
+        public static string PcId()
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(Environment.MachineName.ToUpperInvariant()));
+                return BitConverter.ToString(h, 0, 8).Replace("-", "").ToLowerInvariant();
+            }
         }
 
         // The desktop: OOT_COOP_DESKTOP (tests: never the player's own), else the player's.
