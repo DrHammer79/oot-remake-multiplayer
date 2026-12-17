@@ -54,6 +54,7 @@ struct Glue {
         seen.connected = on;
         seen.self = on ? client.player_number() : 0;
         seen.host = on ? client.host_number() : 0;
+        seen.no_host = on && client.no_host();
         seen.players.clear();
         if (!on) {
             return;
@@ -121,7 +122,7 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
                 out.push_back(command->word + ": not connected");
                 return;
             }
-            if (!client.is_host()) {
+            if (!client.hosts_rules()) {
                 out.push_back(command->word + ": only the host can do that");
                 return;
             }
@@ -165,7 +166,7 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
                 return;
             }
             const bool mute = command->kind == Command::Kind::mute || command->kind == Command::Kind::unmute;
-            if (!client.is_host()) {
+            if (!client.hosts_rules()) {
                 if (!mute) {
                     out.push_back(command->word + ": only the host can do that");
                     return;
@@ -240,7 +241,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         return;
     case EventKind::host_changed:
         g.Copy(client);
-        if (event.player == client.player_number()) {
+        if (event.player == client.player_number() && client.hosts_rules()) {   // (a server with no hosting game: not)
             g.Line("you host now: the Lobby's host controls are yours");
         }
         return;
@@ -288,6 +289,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.bans.first = b->first;
         g.bans.rows = b->rows;
         ++g.bans.serial;
+        g.Copy(client);   // (design-official-game-host-rows-0145: its no_host bit, seen.no_host)
         LOG_INFO(Core, "coop: lobby: banned players: {} on the list, {} rows{}", b->total, b->rows.size(),
                  (b->flags & proto::lobby_bans::rules) == 0 ? " (not ours to change)" : "");
     } else if (const auto* d = std::get_if<proto::DbnoStatus>(&event.message)) {

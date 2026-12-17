@@ -252,6 +252,8 @@ Row Info(Row r) {
 
 // design-native-tabs-redesign appendix D: the host's rules as a guest sees them, and Game rules outside a game.
 const char* const kHostSetsThis = "The host sets this";
+// design-official-game-host-rows-0145: the same, in a game whose server has no hosting game (Session::no_host).
+const char* const kServerSetsThis = "The server sets this";
 // A local seat's Voice page (SetLocalSeat), built like kHostSetsThis's lock: voice is off in this game for the run.
 const char* const kGame1HasVoice = "Game 1 has voice";
 const char* const kNextHostRules = "Sets the rules for the next game you host";
@@ -646,14 +648,14 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     // (a guest: the host's rules as values to read, never dim rows that do nothing: design 4.4)
     const Row pvp = Toggle("PvP", live ? session_.pvp : options_.pvp);
     out.push_back({guest ? Info(pvp) : pvp, Act::kPvp,
-                   guest ? std::string(kHostSetsThis)
+                   guest ? std::string(session_.no_host ? kServerSetsThis : kHostSetsThis)
                          : std::string("On: sword hits, arrows and other attacks hurt the other players too, both "
                                        "ways. In a game you host it changes at once for everyone (as /pvp on and "
                                        "/pvp off); else it is used at your next Host."),
                    false, guest});
     const Row party_wait = Toggle("Wait for the party", live ? session_.party_wait : options_.party_wait);
     out.push_back({guest ? Info(party_wait) : party_wait, Act::kPartyWait,
-                   guest ? std::string(kHostSetsThis)
+                   guest ? std::string(session_.no_host ? kServerSetsThis : kHostSetsThis)
                          : std::string("On: before a boss door, a player whose party is "
                                        "not all there is told on the banner to wait for the others (never stopped). "
                                        "In a game you host it changes at once (as /wait on and /wait off); else it "
@@ -666,7 +668,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     Row dbno = Toggle("Down but not out", live ? session_.dbno : true);
     const std::string dbno_help =
         !live   ? std::string("Not in a game: nothing to switch. Every game you host starts with it on; change it there (as /dbno on and /dbno off).")
-        : guest ? std::string(kHostSetsThis)
+        : guest ? std::string(session_.no_host ? kServerSetsThis : kHostSetsThis)
                 : std::string("On: a player who loses their last heart goes down and crawls instead of a Game Over, "
                               "and another player holds A beside them to revive them (as /dbno on and /dbno off).");
     if (dbno_read) dbno = Info(dbno);
@@ -804,7 +806,8 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         if (t.record) out.push_back({Note("A new record!"), Act::kTrialInfo, {}});
     }
     if (Guest()) {
-        out.push_back({Note("The host starts the run."), Act::kNone, {}});
+        // (design-official-game-host-rows-0145: a server with no hosting game counts no run: nobody starts one there)
+        out.push_back({Note(session_.no_host ? "Not in a game without a host." : "The host starts the run."), Act::kNone, {}});
         return;
     }
     if (session_.trial.state == 5) {
@@ -4433,8 +4436,10 @@ void Menu::DifficultyLines(std::vector<Line>& out) const {
         r.fixed = true;
         scale.left = scale.right = false;
         scale.fixed = true;
-        scale_help = "Only the host can change it.";
-        out.push_back({r, Act::kDifficulty, help("Only the host can change it.")});
+        // (design-official-game-host-rows-0145: a server with no hosting game sets it itself)
+        const char* const why = session_.no_host ? "The server sets this." : "Only the host can change it.";
+        scale_help = why;
+        out.push_back({r, Act::kDifficulty, help(why)});
     } else {
         out.push_back({r, Act::kDifficulty,
                        help("For everyone in your game: enemies' life, the damage they deal and how many there are. "
@@ -4686,7 +4691,9 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
     } else if (session_.state != State::kJoined) {
         out.push_back({Note("Connecting..."), Act::kNone, {}});
     } else {
-        if (rejoin_host_.empty()) {
+        if (session_.no_host) {   // (design-official-game-host-rows-0145: the official game: nobody hosts it)
+            out.push_back({Note("This public game has no host."), Act::kNone, {}});
+        } else if (rejoin_host_.empty()) {
             out.push_back({Note("In your friend's game"), Act::kNone, {}});
         } else {
             out.push_back({NamedNote("Host  ", rejoin_host_, ""), Act::kNone, {}});
@@ -4701,7 +4708,8 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
                        "On: when the connection drops, this game joins the same game again by itself."});
         // (the host's rules to read: Difficulty with its In force rows, PvP, Down but not out; the Rules page shows a
         // guest the host's values, read only. Without this row a guest had no way to them, kit2 lanes 2026-12-11)
-        out.push_back({PageRow("Game rules", ""), Act::kOpenRules, "The host's rules for this game, to read."});
+        out.push_back({PageRow("Game rules", ""), Act::kOpenRules,
+                       session_.no_host ? "This game's rules, set by its server." : "The host's rules for this game, to read."});
     }
     out.push_back({PageRow("Leave the game", ""), Act::kLeave, "Leaves your friend's game (asks first)."});
 }
