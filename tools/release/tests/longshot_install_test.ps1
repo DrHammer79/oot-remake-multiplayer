@@ -278,6 +278,7 @@ public static class FakeLongshot {
     Write-File (Join-Path $kit 'longshot4\squadala-program.json') "{`"made_for`":`"v4.0.0`",`"bases`":[`"$($baseSha.ToUpperInvariant())`"]}"
     Write-File (Join-Path $kit 'hookshot\hookshot_coop.dll') 'module'
     Write-File (Join-Path $kit 'hookshot\msvcp140.dll') 'runtime'
+    Write-File (Join-Path $kit 'hookshot\steam_api64.dll') 'valve'   # (Steam's library, release kits: beside the Steam link in the module home)
     Copy-Item -LiteralPath (Join-Path $release 'kit\coop.ini.template') -Destination (Join-Path $kit 'scripts\coop.ini.template')
     Write-File (Join-Path $kit 'coop-options.ini') '# options'
     $source = Get-SquadalaProgramSource $kit
@@ -306,6 +307,7 @@ public static class FakeLongshot {
     Check ((Get-SquadalaSha256 (Join-Path $vdir 'Longshot.exe')) -eq (Get-SquadalaSha256 $fakeExe)) 'start: our program in <home>\longshot-4.0.0\'
     $sqd = Join-Path $vdir 'squadala'
     Check ((Test-Path (Join-Path $sqd 'hookshot_coop.dll')) -and (Test-Path (Join-Path $sqd 'msvcp140.dll')) -and (Test-Path (Join-Path $sqd 'coop.ini')) -and (Test-Path (Join-Path $sqd 'coop-options.ini'))) 'start: module, its DLLs, coop.ini, coop-options.ini in <version>\squadala\'
+    Check ((Read-Text (Join-Path $sqd 'steam_api64.dll')) -eq 'valve') 'start: the kit''s steam_api64.dll in <version>\squadala\ (the Steam link''s find_dll looks there first)'
     Check ((Read-Text (Join-Path $sqd 'coop-kit.txt')).Trim() -eq $kit) 'start: coop-kit.txt names the kit'
     $b = (Read-Text (Join-Path $vdir 'build.txt')) -split "`n"
     $prof = Join-Path $env:SQUADALA_HOME 'profile'

@@ -30,7 +30,7 @@
 #   Choose Game File.bat    another game file (.nup) for the game: Start Squadala.bat -ChooseGame (a list of the .nup files found, or one dragged in)
 #   server\                 coop_server.exe and the Visual C++ runtime
 #   hookshot\               hookshot_coop.dll (the co-op module), the runtime, TOOLS.txt (the pack tool's Python), OOTRR.txt, CHARACTER-SELECT.txt;
-#                           squadala-steam-link.exe + steam_appid.txt (the Steam link, MIT; steam_api64.dll with -SteamApi)
+#                           squadala-steam-link.exe + steam_appid.txt (the Steam link, MIT); steam_api64.dll (Valve's, release kits: -SteamSdk)
 #   scripts\                everything else the launcher runs; collect-logs.cmd for bug reports
 #   tools\puppet_pack\      builds the other players' Link from the player's own game
 #   nucleus\                OoTCoop.js, the Nucleus Co-op split-screen handler (tools\nucleus), and README.txt: how
@@ -47,6 +47,10 @@
 #               kit has no Steam link and the game offers no Steam rows (it says so here)
 # -SteamApi     steam_api64.dll from the Steamworks SDK's redistributable_bin (its agreement allows shipping it with the
 #               program that uses it). None: the Steam link loads an installed Spacewar's (steam://install/480)
+# -SteamSdk     the folder outside the repo with the maintainer's copy of the SDK's redistributable_bin (win64\steam_api64.dll;
+#               default: the environment variable SQUADALA_STEAM_SDK). A release/rc kit (-Release v1.2.3...) needs it (or
+#               -SteamApi) and the Steam link, and checks Valve's Authenticode signature: without them it stops.
+# -TestKit      a kit no player gets: a missing or unsigned Steam library only warns, whatever -Release says
 # -OutRoot      where the kit folder goes (default ..\coop-kit beside the main checkout)
 # -Port         the default server port written into the kit (27510)
 # -Release      the release tag: the kit is named Squadala-<Release>
@@ -66,6 +70,8 @@ param(
     [string]$ServerExe = '',
     [string]$SteamLink = '',
     [string]$SteamApi = '',
+    [string]$SteamSdk = '',
+    [switch]$TestKit,
     [string]$OutRoot = '',
     [ValidateRange(1, 65535)][int]$Port = 27510,
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Release = '',
@@ -89,6 +95,7 @@ function Mark-KitStep([string]$Name) {
 . (Join-Path $here 'check_paths.ps1')
 . (Join-Path $here 'kit_text.ps1')
 . (Join-Path $here 'kit_pack.ps1')   # (the puppet pack tool's part: Copy-KitPack, Test-KitPackData)
+. (Join-Path $here 'steam_sdk.ps1')   # (Steam's library: the SDK folder, Valve's signature, the notice)
 . (Join-Path $here 'kit_deps.ps1')   # (the licences of fmt and ENet: where the build's CMakeCache says their sources are)
 function Copy-Text([string]$From, [string]$To) { Copy-KitText $From $To $Port }
 # The Squadala window mod's stamp, as tools/squadala_ui_mod.py stamp() makes it: SHA-256 of the lines
@@ -294,10 +301,39 @@ if ($SteamLink) {
 } else {
     Write-Host "  No squadala-steam-link.exe under $BuildDir (build the squadala-steam-link target): this kit has no Steam link." -ForegroundColor Yellow
 }
+# Steam's library (owner 12-17, design-direct-connection-0144 section 7 Q1; steam_sdk.ps1): steam_api64.dll unchanged from
+# the maintainer's Steamworks SDK copy outside the repo (-SteamSdk, else SQUADALA_STEAM_SDK; -SteamApi names the file
+# itself), Valve's Authenticode signature checked. A release/rc kit (-Release v1.2.3...) without the Steam link or the
+# library, or with a library Valve did not sign, stops here; a test kit (any other -Release, or -TestKit) only warns.
+$steamRelease = Test-SteamReleaseKit $Release $TestKit.IsPresent
+$steamSdkDir = Get-SteamSdkDir $SteamSdk
+$steamLib = $null
+if ($steamRelease -and -not $SteamLink) {
+    throw "Release kit ${Release}: no squadala-steam-link.exe under $BuildDir (build the squadala-steam-link target, or -SteamLink): a release kit carries the Steam link and Steam's library. -TestKit for a kit no player gets."
+}
+if ($SteamLink -and -not $SteamApi -and $steamSdkDir) {
+    $SteamApi = Find-SteamSdkFile $steamSdkDir 'win64'
+    if (-not $SteamApi) { Write-Host "  No win64\steam_api64.dll in the Steam SDK folder $steamSdkDir." -ForegroundColor Yellow }
+}
 if ($SteamApi) {
     if (-not $SteamLink) { throw '-SteamApi without the Steam link program: nothing would use it.' }
     if (-not (Test-Path -LiteralPath $SteamApi) -or (Split-Path -Leaf $SteamApi) -ne 'steam_api64.dll') { throw "-SteamApi: no steam_api64.dll at $SteamApi" }
+    $sig = Get-SteamApiSignature $SteamApi
+    if (-not $sig.Valve) {
+        $why = "$SteamApi is not signed by Valve (Authenticode: $($sig.Status)$(if ($sig.Signer) { ", $($sig.Signer)" })): only the Steamworks SDK's own file ships."
+        if ($steamRelease) { throw "Release kit ${Release}: $why" }
+        Write-Host "  WARNING (test kit): $why" -ForegroundColor Yellow
+    }
+    $steamLinux = Find-SteamSdkFile $steamSdkDir 'linux64'
+    $steamLib = [pscustomobject]@{ Sha = (Get-SteamFileSha $SteamApi); Signer = $(if ($sig.Valve) { $sig.Signer } else { '' })
+        LinuxSha = $(if ($steamLinux) { Get-SteamFileSha $steamLinux } else { '' }) }
     Copy-Item -LiteralPath $SteamApi -Destination (Join-Path $hsKit 'steam_api64.dll')
+    Write-Host "  hookshot\steam_api64.dll: Steam's library (Valve, Steamworks SDK), sha256 $($steamLib.Sha)"
+} elseif ($steamRelease) {
+    throw ("Release kit ${Release}: no steam_api64.dll. Give the folder with the Steamworks SDK's redistributable_bin copy " +
+        "(win64\steam_api64.dll): -SteamSdk <folder> or the environment variable $SteamSdkEnvName (never a file in the repo). -TestKit for a kit no player gets.")
+} elseif ($SteamLink) {
+    Write-Host "  WARNING (test kit): no steam_api64.dll (-SteamSdk / $SteamSdkEnvName): this kit's Steam link loads an installed Spacewar's." -ForegroundColor Yellow
 }
 # Row 342 redo (forms-342-next, P0): a module built with enemy forms in (CMake COOP_ENEMY_FORMS_BUILT=ON, read from the
 # CMakeCache of the build that made the DLL, else -BuildDir's: kit.ps1 passes a staged copy of it) gets hookshot\ENEMY-FORMS.txt, which kit-paths.ps1 Get-KitFormsPackArgs
@@ -329,6 +365,9 @@ Copy-Item $enetLicense (Join-Path $lic 'ENet-MIT.txt')
 Copy-Item -LiteralPath $fmtLicense (Join-Path $lic 'fmt-MIT.txt')
 Copy-Item -LiteralPath $speexLicense (Join-Path $lic 'speexdsp-BSD.txt')
 if ($SteamLink) { Copy-Text (Join-Path $repo 'steam_link\LICENSE') (Join-Path $lic 'squadala-steam-link-MIT.txt') }
+if ($steamLib) {
+    [System.IO.File]::WriteAllLines((Join-Path $lic 'Steamworks-SDK-NOTICE.txt'), (Get-SteamNoticeLines 'hookshot\steam_api64.dll' $steamLib.Sha $steamLib.Signer 'linux64/libsteam_api.so' $steamLib.LinuxSha))
+}
 
 $commit = Invoke-Git $repo rev-parse HEAD
 [System.IO.File]::WriteAllLines((Join-Path $lic 'SOURCE.txt'), [string[]]@(
@@ -354,7 +393,7 @@ $commit = Invoke-Git $repo rev-parse HEAD
     "coop_server.exe: $((Get-Sha $server).Substring(0, 16)) (sha256, first 16)",
     "$($KitLauncher): $((Get-Sha (Join-Path $top $KitLauncher)).Substring(0, 16)) (sha256, first 16)",
     "visual c++ runtime: $($crt.Name)",
-    "default port: $Port"))
+    "default port: $Port") + @(if ($steamLib) { "steam_api64.dll: $($steamLib.Sha) (sha256; Valve's Steamworks SDK file, unchanged$(if ($steamLib.Signer) { ", signed $($steamLib.Signer)" }))" }))
 Mark-KitStep 'docs_version'
 
 # Nothing of the game, of an emulator or of anyone's data, and no compiled Python.
