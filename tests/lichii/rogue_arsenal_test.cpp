@@ -135,10 +135,10 @@ TEST_CASE("rogue arsenal: item rows (design-rogue-item-upgrades-0144 appendix A2
         }
         INFO(r.id);
         ++items;
-        CHECK(r.max_level == 3);
+        CHECK((r.max_level == 3 || (r.item == ra::Item::effect && r.max_level == 2)));   // (W2: Big Bloom & co: 2)
         CHECK(r.live != r.trial);
     }
-    CHECK(items == 38);   // design-rogue-weapon-upgrades-0144 W1a: + 11 weapon rows
+    CHECK(items == 43);   // design-rogue-weapon-upgrades-0144 W1a: + 11 weapon rows; W2: + 5 effect rows
     // P1a's live rows: the scale and make blocks (no open proof); every cond row is a trial row (U10 / U1 / U2).
     for (const std::string_view id :
          {"razor_boomerang", "keen_arrows", "bomb_arrows", "blast_seeds", "twin_blast", "spin_burst", "heavy_hammer"}) {
@@ -348,5 +348,40 @@ TEST_CASE("rogue arsenal: RowOk refuses finisher_only / spin_only off the sword 
     CHECK_FALSE(ra::RowOk(r));
     r = *ra::Find("kokiri_edge");
     r.item = ra::Item::effect;      // effect rows come with W2's .of
+    CHECK_FALSE(ra::RowOk(r));
+}
+
+TEST_CASE("rogue arsenal W2: an effect row names a weapon row (.of), is live only with it, and nothing chains") {
+    int effects = 0;
+    for (const ra::Row& r : ra::kRows) {
+        INFO(r.id);
+        CHECK((r.item == ra::Item::effect) != r.of.empty());
+        if (r.of.empty()) continue;
+        ++effects;
+        const ra::Row* of = ra::Find(r.of);
+        REQUIRE(of != nullptr);
+        CHECK(of->kind == ra::Kind::weapon);   // (never an item row: an item row's blast is never an effect row's hit)
+        if (r.live) CHECK(of->live);
+    }
+    CHECK(effects == 5);
+    CHECK(ra::Find("bloom_powder")->live);
+    CHECK(ra::Find("bloom_echo")->live);
+    for (const std::string_view id : {"ember_heart", "chu_powder", "aftershock"}) {
+        INFO(id);
+        CHECK(ra::Find(id)->trial);   // (their weapons' proofs are open: arsenal N1 / N2)
+    }
+    ra::Row r = *ra::Find("bloom_powder");
+    r.of = "might";                    // an upgrade row makes no actors
+    CHECK_FALSE(ra::RowOk(r));
+    r.of = "dins_ember";               // a trial weapon: the effect row cannot be live
+    CHECK_FALSE(ra::RowOk(r));
+    r.live = false;
+    r.trial = true;
+    CHECK(ra::RowOk(r));
+    r = *ra::Find("bloom_powder");
+    r.of = "nothing_here";
+    CHECK_FALSE(ra::RowOk(r));
+    r = *ra::Find("heavy_bombs");
+    r.of = "bomb_bloom";               // .of only on an effect row
     CHECK_FALSE(ra::RowOk(r));
 }

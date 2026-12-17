@@ -41,6 +41,14 @@ std::string Show();  // "razor_boomerang 2, bomb_arrows 1" (none: empty)
 std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
                    const std::function<std::uint32_t()>& word);
 
+// design-rogue-weapon-upgrades-0144 W2: the Life step's hit of an actor the Runner made, which its Judge counted as
+// an enemy hit of the weapon row 'of' (the fire's row id; an item row's own blast is never one: no chains). The sum
+// after the owned effect rows of 'of' (SCALE, after the row's own pct, before Might); their MAKE goes to the calc
+// thread keyed by 'attacker' (the made actor: once per bomb), rolled once per bomb (seeded by 'attacker' and its
+// 'fire', so every enemy the bomb hits rolls the same).
+std::int32_t OnMadeHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker, std::string_view of,
+                       std::uint64_t fire);
+
 // /rogue item ... and /rogue cond ... (the effects' OnChat asks first; the dev switch is its check). Nothing: not ours.
 std::optional<std::string> OnChat(std::string_view text);
 

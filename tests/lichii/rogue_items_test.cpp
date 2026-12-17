@@ -371,3 +371,44 @@ TEST_CASE("rogue items: the dev command") {
     CHECK_FALSE(ri::ParseCommand("/rogueitem x"));
     CHECK(ri::Usage().find("frost_boomerang (trial)") != std::string::npos);
 }
+
+TEST_CASE("rogue weapons W2: effect rows act only on their .of row's made actors, an echo's blast never echoes") {
+    ri::Loadout l;
+    REQUIRE(l.Arm("bloom_powder", 2, false) == ri::Loadout::Armed::ok);
+    REQUIRE(l.Arm("bloom_echo", 3, false) == ri::Loadout::Armed::ok);
+    REQUIRE(l.Arm("ember_heart", 2, true) == ri::Loadout::Armed::ok);   // (trial: the dev command)
+    CHECK(l.Arm("ember_heart", 2, false) == ri::Loadout::Armed::not_live);   // (never by a pick)
+    const ri::Blow bloom{ri::kWeaponNone, 0, "bomb_bloom"};
+    CHECK(ri::Scale(l.All(), Item::effect, 3, nullptr, bloom) == CoopRogueEffects::Scaled(3, 150));
+    CHECK(ri::Scale(l.All(), Item::effect, 3, nullptr, ri::Blow{ri::kWeaponNone, 0, "dins_ember"}) ==
+          CoopRogueEffects::Scaled(3, 150));
+    CHECK(ri::Scale(l.All(), Item::effect, 3, nullptr, ri::Blow{ri::kWeaponNone, 0, "chu_pack"}) == 3);
+    CHECK(ri::Scale(l.All(), Item::effect, 3, nullptr, ri::Blow{ri::kWeaponNone, 0, "bloom_echo"}) == 3);  // no chain
+    CHECK(ri::Scale(l.All(), Item::effect, 3, nullptr, ri::Blow{}) == 3);
+    CHECK(ri::Scale(l.All(), Item::bombs, 3, nullptr, bloom) == 3);   // (our own bombs: not Bomb Bloom's)
+    CHECK(ri::Effects(l.All(), Item::bombs).empty());
+    const auto plan = ri::Plan(l.All(), Item::effect, bloom, 11);
+    REQUIRE(plan.makes.size() == 1);
+    CHECK(plan.makes[0].row->id == "bloom_echo");
+    CHECK(plan.makes[0].row->on_hit.delay_ms == 400);
+    CHECK(ri::Plan(l.All(), Item::effect, ri::Blow{ri::kWeaponNone, 0, "bloom_echo"}, 11).Empty());
+    CHECK(ri::Plan(l.All(), Item::effect, ri::Blow{ri::kWeaponNone, 0, "twin_blast"}, 11).Empty());
+    CHECK(ri::Strikes(l.All(), Item::effect, ri::kWeaponNone, "bomb_bloom"));
+    CHECK_FALSE(ri::Strikes(l.All(), Item::effect, ri::kWeaponNone, "dins_ember"));
+    CHECK_FALSE(ri::Strikes(l.All(), Item::bombs));
+    CHECK_FALSE(ri::NeedsWord(l.All(), Item::effect, ri::kWeaponNone));
+    // Once per bomb: the gate keyed by the made actor's address (one blast whatever it hits).
+    ri::Gate g;
+    CHECK(g.Make("bloom_echo", 0x1000, 1, 0, 100));
+    CHECK_FALSE(g.Make("bloom_echo", 0x1000, 1, 0, 120));
+    CHECK(g.Make("bloom_echo", 0x2000, 1, 0, 130));
+    // Second Bloom L1: about 34 % of the hits.
+    ri::Loadout one;
+    one.Arm("bloom_echo", 1, false);
+    int makes = 0;
+    for (std::uint64_t s = 1; s <= 1000; ++s) {
+        makes += ri::Plan(one.All(), Item::effect, bloom, ri::Seed(5, 1, s, s)).makes.empty() ? 0 : 1;
+    }
+    CHECK(makes > 270);
+    CHECK(makes < 410);
+}

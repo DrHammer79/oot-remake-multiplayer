@@ -82,6 +82,8 @@ struct Struck {
     bool held = false;
     std::uint32_t weapon = ri::kWeaponNone;
     std::optional<std::uint32_t> word;
+    // W2: an effect strike's made row id (the table's own text; empty: an item hit).
+    std::string_view of{};
 };
 
 // The MAKE keys of a held weapon's strikes (W8), apart from each other and from a shot's address (below 2^48).
@@ -358,7 +360,39 @@ std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
     }
     if (ri::Strikes(s.loadout.All(), item, blow.weapon) && s.strikes.size() < kMaxStrikes) {
         const std::uint64_t now = SteadyMs();
-        s.strikes.push_back(Struck{life, attacker, item, now, ri::Seed(s.seed, 0, life, now), held, blow.weapon, read});
+        s.strikes.push_back(Struck{life, attacker, item, now, ri::Seed(s.seed, 0, life, now), held, blow.weapon, read, {}});
+    }
+    return out;
+}
+
+std::int32_t OnMadeHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker, std::string_view of,
+                       std::uint64_t fire) {
+    if (!g_armed.load(std::memory_order_acquire) || life == 0 || attacker == 0 || sum <= 0 || of.empty()) {
+        return sum;
+    }
+    State& s = TheState();
+    std::lock_guard lock(s.mutex);
+    const ri::Blow blow{ri::kWeaponNone, 0, of};
+    std::vector<const ra::Row*> said;
+    const std::int32_t out = ri::Scale(s.loadout.All(), ri::Item::effect, sum, &said, blow);
+    for (const ra::Row* r : said) {
+        if (Said(++s.scale_lines)) {
+            Line(s, "rogue: item " + std::string(r->id) + " (" + std::string(of) + ") sum " + std::to_string(sum) +
+                        " -> " + std::to_string(out));
+        }
+    }
+    if (ri::Strikes(s.loadout.All(), ri::Item::effect, ri::kWeaponNone, of) && s.strikes.size() < kMaxStrikes) {
+        const std::uint64_t now = SteadyMs();
+        Struck k;
+        k.life = life;
+        k.attacker = attacker;
+        k.item = ri::Item::effect;
+        k.at_ms = now;
+        // One roll per bomb (section 4: the chance is per bomb), not per enemy it hits: every hit of this made actor
+        // (its address within its fire) rolls the same, and the gate keeps the one blast.
+        k.seed = ri::Seed(s.seed, 0, attacker, fire);
+        k.of = ra::Find(of) != nullptr ? ra::Find(of)->id : std::string_view{};   // (the table's own text)
+        s.strikes.push_back(k);
     }
     return out;
 }
@@ -447,9 +481,9 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
         const bool sword = ra::FamilyOf(k.item) == ri::Item::sword;
         const bool spin = sword && ri::IsSpin(strength);
         const bool finisher = sword && ri::IsFinisher(strength);
-        const ri::Strike plan = ri::Plan(s.loadout.All(), k.item, ri::Blow{k.weapon, strength}, k.seed);
+        const ri::Strike plan = ri::Plan(s.loadout.All(), k.item, ri::Blow{k.weapon, strength, k.of}, k.seed);
         // W8: a held weapon's MAKE key is its strike's (each kind its own Spins, renewed only by that kind of hit);
-        // a shot keeps its address.
+        // a shot keeps its address; a made actor's hit (W2 effect rows) its actor's: one blast per bomb.
         const std::uint64_t shot = !k.held ? k.attacker
                                    : spin     ? kSpinKey | s.spins.Key(k.at_ms)
                                    : finisher ? kFinisherKey | s.finishers.Key(k.at_ms)
