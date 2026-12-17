@@ -72,6 +72,7 @@ add_library(coop_host STATIC
   host/src/game_items.cpp
   host/src/key_item_tally.cpp
   host/src/lent_keys.cpp
+  host/src/lent_pouch.cpp
   host/src/map_drop_log.cpp
   host/src/notify.cpp
   host/src/one_way_keeper.cpp
