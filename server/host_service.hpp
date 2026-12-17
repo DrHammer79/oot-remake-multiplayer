@@ -160,6 +160,11 @@ class HostService {
   // The host's Steam helper's "PEER <n> in <port> <member>" / "out" (Session::set_steam_member; member 0 forgets).
   // Between service() calls, on the same thread.
   void set_steam_member(std::uint16_t port, std::uint64_t member);
+  // Steam ways (design-direct-connection-0144): the host helper's "ME" (Session::set_steam_host; 0: the helper is
+  // gone), and the EXPECT / FORGET lines its helper must be told (Session::take_steam_orders). Between service()
+  // calls, on the same thread.
+  void set_steam_host(std::uint64_t member);
+  std::vector<Session::SteamOrder> take_steam_orders();
   // The host changes the join password while hosting: new joins need the new
   // one (players already in stay in), answer codes and punches are signed with
   // it, and the invite code is made again with it. False (and `error` says why)
