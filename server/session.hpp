@@ -1788,7 +1788,7 @@ class Session {
                      std::uint64_t now_us, const protocol::Message& message, std::uint8_t channel);
   // fix-regress-hookshot-0144: set_scene reached `scene`: the world changes held for it are judged now, as its own;
   // held ones for any other scene (or older than kWorldHeldUs) are dropped.
-  void release_world_held(ConnectionId id, Connection& c, const std::string& scene, std::uint64_t now_us);
+  void release_world_held(ConnectionId id, Connection& c, std::uint64_t now_us);
   void drop_world_held(Connection& c, const char* why, std::uint64_t now_us);
   // review-0144-bj: a placed announce from its owner: never a rename; a first one within its owner's cap and rate.
   bool placed_announce_allowed(ConnectionId id, Connection& c, const Object& o, const protocol::ObjectSpawn& spawn,

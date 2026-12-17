@@ -14345,9 +14345,29 @@ TEST_CASE("fix-regress-hookshot-0144: a joiner's world changes before its first 
   h.receive(3, WorldMove{0, "Graveyard", 0x42, 1, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, 0}, kChannelObjectSamples);
   CHECK(messages_to<WorldBreak>(h, 1).empty());
   h.receive(3, present_in("Graveyard", {}), kChannelOwnership);
+  // review-0144-cs: judged at its first sample there, once its Link's place is known, not at OBJECT_PRESENT.
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
+  h.receive(3, sample_in("Graveyard"), kChannelPlayerSamples);
   CHECK(messages_to<WorldBreak>(h, 1).size() == 1);
   CHECK(messages_to<WorldMove>(h, 1).size() == 1);
   CHECK(h.session.stats().world_change_refused == 0);
+}
+
+TEST_CASE("fix-regress-hookshot-0144 (review-0144-cs): held world changes are judged against the Link place of the first sample") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(2, WorldBreak{0, "Graveyard", 0x51, {900.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  h.receive(2, WorldBreak{0, "Graveyard", 0x52, {10.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  CHECK(h.session.stats().world_held == 2);
+  PlayerSample there = sample_in("Graveyard");
+  there.position = Vec3{0.0f, 0.0f, 0.0f};
+  h.receive(2, there, kChannelPlayerSamples);
+  const auto relayed = messages_to<WorldBreak>(h, 1);
+  REQUIRE(relayed.size() == 1);
+  CHECK(relayed[0].hash == 0x52);
+  CHECK(h.session.stats().world_change_refused == 1);
 }
 
 TEST_CASE("fix-regress-hookshot-0144: a public game's changes for a scene the sender is not in are never relayed nor kicked for") {
