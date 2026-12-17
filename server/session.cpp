@@ -639,9 +639,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
         c.asked_as_new = true;
         ++stats_.new_players_asked;
         if (c.id_p.empty()) ++stats_.old_games_asked;
-        const std::string reason = new_player_reason(c);
-        log(hello.nickname + " is held for the host: " + reason);
-        say_to(*host_, hello.nickname + " asks to join: " + reason + ". /allow or /deny");   // (fits a chat line)
+        log(hello.nickname + " is held for the host: " + new_player_reason(c));
       }
       hold(id, c, hello, player_key, now_us);
       return;
@@ -862,6 +860,8 @@ void Session::hold(ConnectionId id, Connection& c, const Hello& hello,
                  hello.nickname});
   // The joiner learns it waits, and for how long (its game waits that long for WELCOME).
   send(id, kChannelSession, JoinKnock{c.knock, knock_wait_s(), new_player, hello.nickname});
+  // (the host's chat says why only for a knock that really waits: a flood past max_held_joins is refused silently)
+  if (c.asked_as_new) say_to(*host_, hello.nickname + " asks to join: " + new_player_reason(c) + ". /allow or /deny");
   ++stats_.joins_held;
   log(hello.nickname + " asks to join: waiting for the host's answer (knock " + std::to_string(c.knock) +
       (known ? ", let in before" : "") + ")");
