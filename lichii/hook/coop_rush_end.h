@@ -26,9 +26,9 @@ struct Row {
 };
 
 // Only DarkLinkStage has the battle latch in its end (design-rush-no-end-0144 "(2) The stages").
-inline constexpr std::array<Row, 1> kRows{{
-    {"DarkLinkStage", "Enemy_MiddleBoss_DarkLink", "DreamBossStage_TimeCountStop_DarkLink"},
-}};
+inline constexpr std::array<Row, 1> kRows = {
+    Row{"DarkLinkStage", "Enemy_MiddleBoss_DarkLink", "DreamBossStage_TimeCountStop_DarkLink"},
+};
 
 inline const Row* RowOf(std::string_view scene) {
     for (const Row& r : kRows) {
