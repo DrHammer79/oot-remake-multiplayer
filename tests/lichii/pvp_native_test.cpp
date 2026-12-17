@@ -10,6 +10,7 @@
 #include "coop/protocol/codec.hpp"
 #include "coop_actor_events.h"
 #include "coop_pvp_native.h"
+#include "coop_rogue_items.h"
 
 namespace proto = coop::protocol;
 using namespace CoopPvpNative;
@@ -2005,6 +2006,100 @@ TEST_CASE("pvp nut stun phase 4: a boomerang keeps its damage and also stuns, th
     r.kind[1] = kBoomerangKind1;
     CHECK(CopyStunOf(r, 3) == CopyStunLook::start_on_pose);
     CHECK(CopyStunOf(r, 1) == CopyStunLook::start_on_pose);
+}
+
+// fix-pvp-shot-taken-for-sword-0144: the game names our Link (not the shot) for his arrow's, seed's and boomerang's hit,
+// so they were sent as sword strikes (owner-rc4 game B: seed records 0301010e, then "strike .. (source 1 ..)").
+TEST_CASE("pvp native: our arrow and seed hit naming our Link goes as a shot, a slash stays a sword strike") {
+    namespace ri = CoopRogueItems;
+    const proto::ObjectId ours{proto::ObjectKind::made, 1, 60};
+    const proto::ObjectId theirs{proto::ObjectKind::made, 3, 60};
+    const auto hit_of = [](std::uint32_t word, std::int32_t amount) {
+        CopyHit h;
+        h.victim = 2;
+        h.from.our_link = true;
+        h.kind = StrikeKind(proto::PvpKind{0, 0, 0x14, 0, 0x00220000}, word);
+        h.amount = amount;
+        h.attack = 0x404;
+        return h;
+    };
+    for (const std::uint32_t word : {0x03010106u, 0x0301010eu}) {
+        const auto cause = ri::ShotCauseOfWord(word);
+        REQUIRE(cause);
+        CopyHit hit = hit_of(word, 1);
+        CHECK(MakeStrike(hit, 1, 1, 5'000'000, Vec3{0, 0, 0})->source == proto::PvpSource::sword);  // as it was
+        REQUIRE(NameOurShot(hit, ours, *cause));
+        const auto s = MakeStrike(hit, 1, 1, 5'000'000, Vec3{0, 0, 0});
+        REQUIRE(s);
+        CHECK(s->source == proto::PvpSource::shot);
+        CHECK(s->object == ours);
+        CHECK(s->amount == 1);       // the game's count, unchanged
+        CHECK(s->kind == hit.kind);  // the replay's words, unchanged
+        CHECK(KeyOfStrike(s->source, hit.cause) == (word == 0x03010106u ? LegacyKey::arrow : LegacyKey::seed));
+        std::vector<std::uint8_t> bytes;
+        CHECK(proto::encode(proto::Message{*s}, bytes) == proto::Error::none);
+    }
+    // A slash, a finisher and a spin are no shot.
+    for (const std::uint32_t word : {0x03010102u, 0x03010302u, 0x03020302u}) CHECK_FALSE(ri::ShotCauseOfWord(word));
+    // Left a sword strike: no shot of ours known, one that is not ours, a 0 count (a shot's 0 would take nothing).
+    CopyHit none = hit_of(0x03010106, 2);
+    CHECK_FALSE(NameOurShot(none, std::nullopt, 2));
+    CHECK(StrikeSource(none.from, 1) == proto::PvpSource::sword);
+    CopyHit foreign = hit_of(0x03010106, 2);
+    foreign.from.made = theirs;
+    CHECK(StrikeSource(foreign.from, 1) == proto::PvpSource::sword);
+    CopyHit zero = hit_of(0x03010106, 0);
+    CHECK_FALSE(NameOurShot(zero, ours, 2));
+    CHECK(StrikeSource(zero.from, 1) == proto::PvpSource::sword);
+    // Never over the nut's or the hook's stun, nor a hit that is not our Link's.
+    CopyHit stun = hit_of(0x03000001, 1);
+    stun.from.stun = true;
+    CHECK_FALSE(NameOurShot(stun, ours, 8));
+    CopyHit enemy = hit_of(0x03010106, 1);
+    enemy.from.our_link = false;
+    CHECK_FALSE(NameOurShot(enemy, ours, 2));
+    // One strike a shot: the same arrow touching again with nothing counted is not a second one.
+    SwingOnce once;
+    CopyHit arrow = hit_of(0x03010106, 2);
+    REQUIRE(NameOurShot(arrow, ours, 2));
+    CHECK_FALSE(once.Again(arrow));
+    CHECK(once.Again(hit_of(0x03010106, 0)));
+}
+
+TEST_CASE("pvp native: an arrow taken as a shot: the same life, the shield by its element, never a sword's credit") {
+    const Tables t = FirstTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    auto s = Strike(1);
+    s.kind = StrikeKind(proto::PvpKind{}, 0x03010106);
+    s.amount = 2;
+    PathBInput in;
+    in.weapon = kWeaponKokiri;
+    s.source = proto::PvpSource::sword;
+    const auto as_sword = DecidePathB(s, true, sc.view, in, t, seq, mercy, kNow);
+    s.seq = 2;
+    s.source = proto::PvpSource::shot;
+    const auto as_shot = DecidePathB(s, true, sc.view, in, t, seq, mercy, kNow);
+    REQUIRE(as_sword);
+    REQUIRE(as_shot);
+    CHECK(as_shot->take == 2);
+    CHECK(as_shot->take == as_sword->take);
+    CHECK(as_shot->result.outcome == as_sword->result.outcome);
+    CHECK_FALSE(as_shot->stun);
+    // A copy's sword touch waiting for its strike is not paid by an arrow.
+    NativeLedger ledger;
+    ledger.Note(1, 1, kNow);
+    s.seq = 3;
+    const auto beside = DecidePathB(s, true, sc.view, in, t, seq, mercy, kNow, &ledger);
+    REQUIRE(beside);
+    CHECK(beside->from != CountFrom::native);
+    CHECK(ledger.Settle(1, kNow));  // still there for its sword strike
+    // A guarded fire arrow now carries its condition; a plain arrow and a seed do not.
+    using C = proto::DamageCause;
+    CHECK(StrikeCondition(s.source, static_cast<std::uint8_t>(C::fire_arrow)) == BadCondition::burning);
+    CHECK_FALSE(StrikeCondition(s.source, static_cast<std::uint8_t>(C::arrow)));
+    CHECK_FALSE(StrikeCondition(s.source, static_cast<std::uint8_t>(C::seed)));
 }
 
 TEST_CASE("pvp nut stun F2: the thrower starts the look on its copy for its own hook stun taken with 0") {
