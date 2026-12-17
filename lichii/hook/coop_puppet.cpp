@@ -207,6 +207,21 @@ bool ReadValue(Guest& guest, std::uint64_t address, T& out) {
     return guest.Read(address, &out, sizeof(T));
 }
 
+// The link gate of one actor (CoopLiftPlayer::LinkGate): its record and both generations, as the game's resolver takes
+// a link. `vtables`: the caller read both link vtables from the GOT.
+CoopLiftPlayer::LinkGate ReadLinkGate(Guest& guest, std::uint64_t actor, bool vtables) {
+    namespace th = CoopLiftPlayer::third_hold;
+    CoopLiftPlayer::LinkGate g;
+    g.vtables = vtables;
+    g.actor = actor;
+    std::uint64_t record = 0;
+    g.read = vtables && actor != 0 && ReadValue(guest, actor + th::kActorRecord, record) && record != 0 &&
+             ReadValue(guest, record + th::kRecordActor, g.record_actor) &&
+             ReadValue(guest, record + th::kRecordGeneration, g.record_generation) &&
+             ReadValue(guest, actor + th::kActorGeneration, g.actor_generation);
+    return g;
+}
+
 template <typename T>
 bool WriteValue(Guest& guest, std::uint64_t address, const T& value) {
     return guest.Write(address, &value, sizeof(T));
@@ -1136,25 +1151,25 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         // review-c123-35 nit: every end of a slot's actor (deleted, gone, freed, re-made) passes here: a slot not
         // live keeps no third-carry state (CoopLiftPlayer::ForgetThirdCarry), so its next carry starts clean.
         if (slot.phase != Phase::live) {
-            CoopLiftPlayer::ForgetThirdCarry(slot.third_hold, slot.third_carried, slot.third_gate_said,
+            CoopLiftPlayer::ForgetThirdCarry(slot.third_hold, slot.third_carried, slot.third_gate_watch,
                                              slot.third_last_held, slot.third_going);
             slot.self_throw.Reset();
             slot.self_velocity_owed = false;
             slot.seat_ride.Reset();  // carry-fable S2 (the cell is ours; the game's Rider sees its seat gone itself)
-            slot.seat_said = false;
+            slot.seat_watch = CoopLiftPlayer::FallbackWatch{};
             if (slot.grab_ride.Bound() && PlayerOf(slot.number) < g_grab_bound_host.size()) {
                 g_grab_bound_host[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
             }
             slot.grab_ride.Reset();  // design-form-grab step 2b (the same cell, the same rule)
             slot.grab_gate = CoopFormGrab::CopyRideGate{};
             slot.grab_host = 0;
-            slot.grab_said = false;
+            slot.grab_watch = CoopLiftPlayer::FallbackWatch{};
             if (slot.horse_ride.Bound() && PlayerOf(slot.number) < 32) {  // design-epona-native-seat-0144 P3 (the same)
                 g_horse_seated.fetch_and(~(1u << PlayerOf(slot.number)), std::memory_order_relaxed);
             }
             slot.horse_ride.Reset();
             slot.horse_host = 0;
-            slot.horse_said = false;
+            slot.horse_watch = CoopLiftPlayer::FallbackWatch{};
             // Row 414: the same for its object hold (the link cell is ours; the game's let-go was asked on the way).
             if (slot.object_actor != 0 && slot.number < kDonorBase && PlayerOf(slot.number) < g_object_native.size()) {
                 g_object_native[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
@@ -1170,7 +1185,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             slot.live_use = 0;
             slot.object_hold = CoopLiftPlayer::ThirdHold{};
             slot.object_actor = 0;
-            slot.object_gate_said = false;
+            slot.object_gate_watch = CoopLiftPlayer::FallbackWatch{};
             slot.object_last_held = false;
             slot.object_arming = false;  // row 501 F1
             slot.object_arming_frames = 0;
@@ -6537,6 +6552,7 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     const auto our_carry = seat_on ? OurCarry::none : static_cast<OurCarry>(g_our_carry.load(std::memory_order_relaxed));
     const bool our_carrier = !seat_on && !ending && a != 0 && g_our_carrier.load(std::memory_order_relaxed) == a;
     if (now == 0 && our_carrier && our_carry == OurCarry::held) now = th::kSelf;
+    if (now == 0) slot.third_gate_watch = CoopLiftPlayer::FallbackWatch{};  // (the carry is over: its next one is said again)
     if (now == 0 && slot.third_carried == 0 && !slot.third_hold.Bound()) return std::nullopt;
     if (slot.actor == 0 || slot.block == 0) return std::nullopt;
     // Row 448 (third games, review-fix-owner-0140-third-event): while our own event runs (a loading zone, door, warp),
@@ -6590,25 +6606,28 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     std::uint64_t vt = 0, base_vt = 0;
     const bool vt_read = ReadValue(guest, input_.main_base + th::kLinkVtableGot, vt) && vt != 0 &&
                          ReadValue(guest, input_.main_base + th::kLinkBaseVtableGot, base_vt) && base_vt != 0;
-    bool gate = false;
-    if (donor_actor != 0 && vt_read) {
-        std::uint64_t record = 0, record_actor = 0;
-        std::uint32_t record_gen = 0, actor_gen = 0;
-        gate = ReadValue(guest, donor_actor + th::kActorRecord, record) && record != 0 &&
-               ReadValue(guest, record + th::kRecordActor, record_actor) &&
-               ReadValue(guest, record + th::kRecordGeneration, record_gen) &&
-               ReadValue(guest, donor_actor + th::kActorGeneration, actor_gen) &&
-               CoopLiftPlayer::LinkGateOk(donor_actor, record_actor, record_gen, actor_gen);
-    }
+    const CoopLiftPlayer::LinkGate link = ReadLinkGate(guest, donor_actor, vt_read);
+    const bool gate = link.Ok();
     // A donor going (deleted or parked: ThirdLetGoFirst) is let go first, as any end of the carry.
     const bool going = donor != nullptr && donor->third_going;
     const bool want = now != 0 && now == carried && lifter_read && gate && !going;
     if (going && lifter_read && !held) donor->third_going = false;  // let go: its delete or park goes on
-    if (now != 0 && now == carried && !want && !slot.third_gate_said) {
-        slot.third_gate_said = true;
-        Say(who + " carries " + whom + ": not held by its Lifter (" +
-            (!lifter_read ? "its Lifter not read" : donor_actor == 0 ? "no live liftable donor" : "the link gate failed") +
+    // Said only when it lasts, with its reason (FallbackWatch): never for a donor going, nor for one bad frame.
+    switch (slot.third_gate_watch.Frame(frames_, now,
+                                        CoopLiftPlayer::ThirdHoldState(now == carried, going, lifter_read, gate),
+                                        self ? CoopLiftPlayer::kOurFallbackFrames : CoopLiftPlayer::kFallbackFrames)) {
+    case CoopLiftPlayer::FallbackWatch::Say::nothing:
+        break;
+    case CoopLiftPlayer::FallbackWatch::Say::failed:
+        Say(who + " carries " + whom + ": not held by its Lifter for " +
+            std::to_string(slot.third_gate_watch.Frames()) + " frames (" +
+            (!lifter_read ? "its Lifter not read" : donor_actor == 0 ? "no live liftable donor" : link.Why()) +
             (self ? "): our Link is not lifted (no fallback)" : "): the donor follows " + whom + "'s own places"));
+        break;
+    case CoopLiftPlayer::FallbackWatch::Say::recovered:
+        Say(who + " carries " + whom + ": its Lifter can hold them again after " +
+            std::to_string(slot.third_gate_watch.Frames()) + " frames");
+        break;
     }
     // carry-held-grav (Coordinator #233 (a)): our Link taken by this Lifter: kTakeLogFrames lines, one a director
     // frame this slot is stepped, so any owner run tells why a hold ends (rc14 B 6495 -> 6512: dropped ~3 frames
@@ -6916,7 +6935,6 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
         slot.self_throw.Reset();
         slot.self_velocity_owed = false;
         slot.third_carried = 0;
-        slot.third_gate_said = false;
         slot.third_last_held = false;
         slot.third_arming = false;
         slot.third_arming_frames = 0;
@@ -7000,8 +7018,8 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
     const auto our_carry = static_cast<OurCarry>(g_our_carry.load(std::memory_order_relaxed));
     const bool our_carrier = a != 0 && g_our_carrier.load(std::memory_order_relaxed) == a;
     const bool carry_held = seat_on && !ending && our_carrier && our_carry == OurCarry::held;
+    if (!carry_held) slot.seat_watch = CoopLiftPlayer::FallbackWatch{};
     if (!carry_held && !slot.seat_ride.Bound()) {
-        slot.seat_said = false;
         return std::nullopt;
     }
     const std::string who = "P" + std::to_string(a);
@@ -7027,23 +7045,22 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
     std::uint64_t vt = 0, base_vt = 0;
     const bool vt_read = ReadValue(guest, input_.main_base + th::kLinkVtableGot, vt) && vt != 0 &&
                          ReadValue(guest, input_.main_base + th::kLinkBaseVtableGot, base_vt) && base_vt != 0;
-    bool gate = false;
-    if (vt_read) {
-        std::uint64_t record = 0, record_actor = 0;
-        std::uint32_t record_gen = 0, actor_gen = 0;
-        gate = ReadValue(guest, slot.actor + th::kActorRecord, record) && record != 0 &&
-               ReadValue(guest, record + th::kRecordActor, record_actor) &&
-               ReadValue(guest, record + th::kRecordGeneration, record_gen) &&
-               ReadValue(guest, slot.actor + th::kActorGeneration, actor_gen) &&
-               CoopLiftPlayer::LinkGateOk(slot.actor, record_actor, record_gen, actor_gen);
-    }
+    const CoopLiftPlayer::LinkGate link = ReadLinkGate(guest, slot.actor, vt_read);
+    const bool gate = link.Ok();
     const bool want = carry_held && rider_read && ridable_read && gate;
-    if (carry_held && !want && !slot.seat_said) {
-        slot.seat_said = true;
+    const auto seat_say =
+        slot.seat_watch.Frame(frames_, carry_held ? 1 : 0,
+                              want ? CoopLiftPlayer::HoldState::ok : CoopLiftPlayer::HoldState::failing,
+                              CoopLiftPlayer::kOurFallbackFrames);
+    if (seat_say == CoopLiftPlayer::FallbackWatch::Say::recovered) {
+        Say(who + " carries our Link: the seat ride on " + slot.actor_name + " can be made again after " +
+            std::to_string(slot.seat_watch.Frames()) + " frames");
+    }
+    if (seat_say == CoopLiftPlayer::FallbackWatch::Say::failed) {
         Say(who + " carries our Link: no seat ride on " + slot.actor_name + " (" +
             (!rider_read ? "our Link's Rider not read"
              : !ridable_read ? "the copy has no Ridable: a pack without the carry seat"
-                             : "the link gate failed") +
+                             : link.Why()) +
             "): our Link is not lifted (freed after " + std::to_string(CoopLiftPlayer::kNoHoldUs / 1000) + " ms)");
     }
     // What the Victim reads (OurLinkLifterHeld): our Link is on the carrier copy's seat now.
@@ -7148,7 +7165,7 @@ std::optional<Call> Director::GrabRideCall(Slot& slot, Guest& guest, bool ending
     const std::uint64_t asked = ending || !GrabCopyRide() ? 0 : GrabRideHost(victim);
     if (asked == 0 && !slot.grab_ride.Bound()) {
         slot.grab_gate.Want(0, false, 0, true, false);
-        slot.grab_said = false;
+        slot.grab_watch = CoopLiftPlayer::FallbackWatch{};
         return std::nullopt;
     }
     const std::string who = "P" + std::to_string(victim);
@@ -7176,25 +7193,24 @@ std::optional<Call> Director::GrabRideCall(Slot& slot, Guest& guest, bool ending
     std::uint64_t vt = 0, base_vt = 0;
     const bool vt_read = ReadValue(guest, input_.main_base + th::kLinkVtableGot, vt) && vt != 0 &&
                          ReadValue(guest, input_.main_base + th::kLinkBaseVtableGot, base_vt) && base_vt != 0;
-    bool gate = false;
-    if (vt_read && host != 0) {
-        std::uint64_t record = 0, record_actor = 0;
-        std::uint32_t record_gen = 0, actor_gen = 0;
-        gate = ReadValue(guest, host + th::kActorRecord, record) && record != 0 &&
-               ReadValue(guest, record + th::kRecordActor, record_actor) &&
-               ReadValue(guest, record + th::kRecordGeneration, record_gen) &&
-               ReadValue(guest, host + th::kActorGeneration, actor_gen) &&
-               CoopLiftPlayer::LinkGateOk(host, record_actor, record_gen, actor_gen);
-    }
+    const CoopLiftPlayer::LinkGate link = ReadLinkGate(guest, host, vt_read);
+    const bool gate = link.Ok();
     // Bound: the cell names the host already (only the same host keeps the ride; another or none: off first).
     const bool ready = asked != 0 && rider_read &&
                        (slot.grab_ride.Bound() ? asked == slot.grab_host : ridable_read && gate);
-    if (asked != 0 && !ready && !slot.grab_ride.Bound() && !slot.grab_said) {
-        slot.grab_said = true;
+    const auto grab_say = slot.grab_watch.Frame(frames_, asked,
+                                                ready                     ? CoopLiftPlayer::HoldState::ok
+                                                : slot.grab_ride.Bound() ? CoopLiftPlayer::HoldState::waiting
+                                                                         : CoopLiftPlayer::HoldState::failing);
+    if (grab_say == CoopLiftPlayer::FallbackWatch::Say::recovered) {
+        Say("grab: copy ride: " + who + "'s copy can ride the form at " + Hex(asked) + " again after " +
+            std::to_string(slot.grab_watch.Frames()) + " frames");
+    }
+    if (grab_say == CoopLiftPlayer::FallbackWatch::Say::failed) {
         Say("grab: copy ride: " + who + "'s copy " + slot.actor_name + " does not ride the form at " + Hex(asked) + " (" +
             (!rider_read ? "the copy's Rider not read: NG3, a copy with no Rider"
              : !ridable_read ? "the form has no Ridable read"
-                             : "the link gate failed") +
+                             : link.Why()) +
             "): the copy stands at its sampled place");
     }
     // Unbound and not ready (a read missed this frame): no ride and the gate left as it is (a 0 there would re-arm a
@@ -7303,7 +7319,7 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
     }
     const std::uint64_t asked = ending ? 0 : HorseRideHost(player);
     if (asked == 0 && !slot.horse_ride.Bound()) {
-        slot.horse_said = false;
+        slot.horse_watch = CoopLiftPlayer::FallbackWatch{};
         return std::nullopt;
     }
     if (!slot.horse_ride.Bound() && (slot.seat_ride.Bound() || slot.grab_ride.Bound() || ThirdHeld(slot))) {
@@ -7333,26 +7349,25 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
     std::uint64_t vt = 0, base_vt = 0;
     const bool vt_read = ReadValue(guest, input_.main_base + th::kLinkVtableGot, vt) && vt != 0 &&
                          ReadValue(guest, input_.main_base + th::kLinkBaseVtableGot, base_vt) && base_vt != 0;
-    bool gate = false;
-    if (vt_read && host != 0) {
-        std::uint64_t record = 0, record_actor = 0;
-        std::uint32_t record_gen = 0, actor_gen = 0;
-        gate = ReadValue(guest, host + th::kActorRecord, record) && record != 0 &&
-               ReadValue(guest, record + th::kRecordActor, record_actor) &&
-               ReadValue(guest, record + th::kRecordGeneration, record_gen) &&
-               ReadValue(guest, host + th::kActorGeneration, actor_gen) &&
-               CoopLiftPlayer::LinkGateOk(host, record_actor, record_gen, actor_gen);
-    }
+    const CoopLiftPlayer::LinkGate link = ReadLinkGate(guest, host, vt_read);
+    const bool gate = link.Ok();
     // Bound: only the same horse keeps the ride (another or none: off first, then the new one).
     const bool ready =
         asked != 0 && rider_read && (slot.horse_ride.Bound() ? asked == slot.horse_host : ridable_read && gate);
-    if (asked != 0 && !ready && !slot.horse_ride.Bound() && !slot.horse_said) {
-        slot.horse_said = true;
+    const auto horse_say = slot.horse_watch.Frame(frames_, asked,
+                                                  ready                      ? CoopLiftPlayer::HoldState::ok
+                                                  : slot.horse_ride.Bound() ? CoopLiftPlayer::HoldState::waiting
+                                                                            : CoopLiftPlayer::HoldState::failing);
+    if (horse_say == CoopLiftPlayer::FallbackWatch::Say::recovered) {
+        Say("horse seat: " + who + "'s copy can be seated on their horse copy " + Hex(asked) + " again after " +
+            std::to_string(slot.horse_watch.Frames()) + " frames");
+    }
+    if (horse_say == CoopLiftPlayer::FallbackWatch::Say::failed) {
         Say("horse seat: " + who + "'s copy " + slot.actor_name + " is not seated on their horse copy " + Hex(asked) +
             " (" +
             (!rider_read ? "the copy's Rider not read: NP2, a copy with no Rider"
              : !ridable_read ? "the horse has no Ridable read"
-                             : "the link gate failed") +
+                             : link.Why()) +
             "): it shows in its riding pose at its sampled place");
     }
     // Our event, menu or load (busy): no first call; a seated rider stays.
@@ -7441,6 +7456,7 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
     const std::uint64_t candidate = ending || !g_watch_places.load(std::memory_order_relaxed) ? 0
                                     : object != 0 ? object
                                                   : g_bomb_held[a].load(std::memory_order_relaxed);
+    if (candidate == 0) slot.object_gate_watch = CoopLiftPlayer::FallbackWatch{};  // (over: its next one is said again)
     if (candidate == 0 && slot.object_actor == 0 && !slot.object_hold.Bound()) return std::nullopt;
     if (slot.actor == 0 || slot.block == 0) return std::nullopt;
     const bool third_busy = slot.third_carried != 0 || slot.third_hold.Bound();
@@ -7468,16 +7484,8 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
     std::uint64_t vt = 0, base_vt = 0;
     const bool vt_read = ReadValue(guest, input_.main_base + th::kLinkVtableGot, vt) && vt != 0 &&
                          ReadValue(guest, input_.main_base + th::kLinkBaseVtableGot, base_vt) && base_vt != 0;
-    bool gate = false;
-    if (vt_read && actor == candidate) {
-        std::uint64_t record = 0, record_actor = 0;
-        std::uint32_t record_gen = 0, actor_gen = 0;
-        gate = ReadValue(guest, actor + th::kActorRecord, record) && record != 0 &&
-               ReadValue(guest, record + th::kRecordActor, record_actor) &&
-               ReadValue(guest, record + th::kRecordGeneration, record_gen) &&
-               ReadValue(guest, actor + th::kActorGeneration, actor_gen) &&
-               CoopLiftPlayer::LinkGateOk(actor, record_actor, record_gen, actor_gen);
-    }
+    const CoopLiftPlayer::LinkGate link = ReadLinkGate(guest, actor == candidate ? actor : 0, vt_read);
+    const bool gate = link.Ok();
     const std::string command = target != nullptr && target->anim ? target->anim->name : std::string();
     // A parked real Player (its donor stands in, out of sight) holds nothing for its player, and one just put back on
     // its place lifts only once it stands there (th::CarrierReady, as a player carry: a lift taken during the unpark's
@@ -7485,14 +7493,24 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
     const bool carrier_ready = th::CarrierReady(slot.native, slot.native_parked, slot.native_live_frames);
     const bool want =
         actor == candidate && lifter_read && carrier_ready && oh::Wanted(candidate, command, third_busy, gate);
-    if (candidate != 0 && actor == candidate && oh::HoldCommand(command) && !want && !slot.object_gate_said) {
-        slot.object_gate_said = true;
-        Say(who + " holds " + what + ": not held by its Lifter (" +
+    // (Any command but a throw: the sample is Lift* only for the pick-up, so a lasting failure is mostly a carry's.)
+    const bool object_failing = !want && actor == candidate && command.find("Throw") == std::string::npos;
+    const auto object_say = slot.object_gate_watch.Frame(frames_, candidate,
+                                                         want             ? CoopLiftPlayer::HoldState::ok
+                                                         : object_failing ? CoopLiftPlayer::HoldState::failing
+                                                                          : CoopLiftPlayer::HoldState::waiting);
+    if (object_say == CoopLiftPlayer::FallbackWatch::Say::recovered) {
+        Say(who + " holds " + what + ": its Lifter can hold it again after " +
+            std::to_string(slot.object_gate_watch.Frames()) + " frames");
+    }
+    if (object_say == CoopLiftPlayer::FallbackWatch::Say::failed) {
+        Say(who + " holds " + what + ": not held by its Lifter for " +
+            std::to_string(slot.object_gate_watch.Frames()) + " frames (" +
             (!lifter_read           ? "its Lifter not read"
              : slot.native_parked ? "its real Player is parked"
              : !carrier_ready     ? "its real Player was just put back on its place"
              : third_busy         ? "it carries a player"
-                                  : "the link gate failed") +
+                                  : link.Why()) +
             "): it follows its owner's places");
     }
     // Row 501 F1 (oh::ArmsReady): arms first, then the hold. While wanted and not yet held the slot is ARMING:
@@ -7520,7 +7538,6 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
     if (!want && !held && !slot.object_hold.Bound()) {
         if (slot.object_actor != 0) Say(who + "'s Lifter: " + what + " no longer held");
         slot.object_actor = 0;
-        if (candidate == 0) slot.object_gate_said = false;  // (once a hold, not every frame it is not taken)
         slot.object_last_held = false;
         slot.object_arms_said = false;  // row 501 F1: said again next carry
     } else {
