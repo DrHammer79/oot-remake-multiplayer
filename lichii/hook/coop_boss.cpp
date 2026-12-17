@@ -5,11 +5,13 @@
 
 #include "coop_boss.h"
 #include "coop_dungeon.h"
+#include "coop_live_events.h"  // BossDoorOf (StillInside)
 
 #include <algorithm>
 #include <array>
 #include <iterator>
 #include <cmath>
+#include <cstdio>
 #include <utility>
 #include <variant>
 
@@ -147,6 +149,35 @@ bool Inside(const Room& room, const Vec& p) {
     const float dx = p.x - room.centre_x;
     const float dz = p.z - room.centre_z;
     return dx * dx + dz * dz <= room.radius * room.radius && p.y >= room.y_low && p.y <= room.y_high;
+}
+
+bool StillInside(const Room& room, const Vec& p) {
+    if (Inside(room, p)) {
+        return true;
+    }
+    const CoopLiveEvents::BossDoor* door = CoopLiveEvents::BossDoorOf(room.index);
+    if (door == nullptr || !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+        return false;
+    }
+    float fx = door->forward_x, fz = door->forward_z;
+    const float len = std::sqrt(fx * fx + fz * fz);
+    if (!std::isfinite(len) || len < 0.1f) {
+        return false;  // no plane to judge by: the circle, as before
+    }
+    fx /= len;
+    fz /= len;
+    // Into the room: a forward pointing away from the centre is turned round (King Dodongo's, as CoopBossDoor::StandFor).
+    if ((room.centre_x - door->x) * fx + (room.centre_z - door->z) * fz < 0.0f) {
+        fx = -fx;
+        fz = -fz;
+    }
+    const float dx = p.x - room.centre_x;
+    const float dz = p.z - room.centre_z;
+    const float r = room.radius + kAnteGrow;
+    if (dx * dx + dz * dz > r * r || p.y < room.y_low - kAnteHigh || p.y > room.y_high + kAnteHigh) {
+        return false;
+    }
+    return (p.x - door->x) * fx + (p.z - door->z) * fz >= -kDoorSlack;
 }
 
 const Room* RoomAt(std::string_view scene, const Vec& p) {
@@ -365,6 +396,7 @@ void Sync::Reset() {
     intro_told_ = false;
     skip_asked_ = false;
     event_ = false;
+    outside_said_ = false;
     last_now_ = 0;
     scene_.reset();
     defeated_.clear();
@@ -570,6 +602,20 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
 
     // In or out of a boss room.
     const Room* room = RoomAt(*local.scene, *local.position);
+    // build-boss-morpha-room-0144: a Link who was in leaves only through the boss door (StillInside), not by a
+    // corner of the room outside its circle (Morpha's square walkway: the false 'left' and pull to an island).
+    if (room == nullptr && here_ != nullptr && *local.scene == here_->scene && StillInside(*here_, *local.position)) {
+        room = here_;
+        if (!std::exchange(outside_said_, true)) {
+            char where[64];
+            std::snprintf(where, sizeof where, "%.1f %.1f %.1f", local.position->x - here_->centre_x,
+                          local.position->y, local.position->z - here_->centre_z);
+            out.log.push_back("boss: " + std::string(here_->scene) + ": our Link outside the circle (" + where +
+                              "), still past the door: in the room");
+        }
+    } else if (room != nullptr) {
+        outside_said_ = false;
+    }
     const bool shut_in = local.shut_in.value_or(false);
     if (room != here_) {
         // Put there by our own pull a moment ago: inside, not on the way.
@@ -579,6 +625,7 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
             out.log.push_back("left the boss room of " + std::string(here_->scene));
         }
         here_ = room;
+        outside_said_ = false;
         provisional_ = false;
         gone_unread_ = false;
         gone_settle_at_ = 0;
