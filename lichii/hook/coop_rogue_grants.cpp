@@ -274,11 +274,12 @@ std::vector<std::string_view> ItemFlagsOf(std::uint8_t item) {
                 "PouchData.Weapon_Shield_Mirror.StockNum"};
     case I::dins_fire: return {"PouchData.Item_DinFire.StockNum"};
     case I::nayrus_love: return {"PouchData.Item_NayruLove.StockNum"};
+    // design-rogue-weapon-upgrades-0144 section 3: the named swords, by their own StockNum.
     case I::kokiri_sword: return {"PouchData.Weapon_Sword_Kokiri.StockNum"};
     case I::master_sword: return {"PouchData.Weapon_Sword_Master.StockNum"};
     case I::great_sword: return {"PouchData.Weapon_Sword_Biggoron.StockNum", "PouchData.Weapon_Sword_Giant.StockNum"};
-    case I::effect: break;   // (no item: the hits of another row's actors)
-    case I::none: break;
+    case I::none:
+    case I::effect: break;
     }
     return {};
 }
