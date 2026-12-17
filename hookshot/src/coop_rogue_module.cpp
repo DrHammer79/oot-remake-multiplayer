@@ -54,6 +54,7 @@ constexpr std::uint64_t kTitleWaitMs = CoopPauseTab::kToTitleMs + 10000;
 constexpr std::uint64_t kPressLineMs = 20000;    // on the title this long with the run file mounted: "Press Continue"
 constexpr std::uint64_t kArenaWaitMs = 30000;
 constexpr int kHeartsAfterFrames = 60;           // design Not proven 4: the hearts read 60 frames after the load
+constexpr std::uint64_t kKitInMaxMs = 60000;     // rca-trial-start-warp-0144: the run file in, Link free by then
 constexpr const char* kDefaultArena = "BarinadeStage";   // design-rogue-core 2 (fallback order: GanondorfStage)
 constexpr const char* kSaveRefusedLine =
     "Your game could not save just now: the story continues from your last save.";
@@ -75,6 +76,10 @@ struct State {
     bool said_press = false;
     std::string scene;
     bool run = false;   // (P1a) a step of the run's trip, not a dev command's
+    // arena (rca-trial-start-warp-0144): the arena's kArenaWaitMs counts from the first real ask, with our Link there
+    // (a load stands it still); the step's own cap is kGatherMaxMs from t0.
+    std::uint64_t waited = 0;
+    std::uint64_t last = 0;
 };
 
 std::mutex g_mutex;
@@ -158,7 +163,9 @@ std::optional<fs::file_time_type> WriteTime(const std::string& slot_dir) {
     return t;
 }
 
-bool InGame(CoopHook::MapView& v) { return !CoopSave::OnTitle() && CoopHook::CurrentMapView(v); }   // (Options: title)
+// (Options: title.) rca-trial-start-warp-0144: and our Link's actor (MapView::link): the place and scene are read ~90
+// frames before he stands after a load, and a map change asked then was lost.
+bool InGame(CoopHook::MapView& v) { return !CoopSave::OnTitle() && CoopHook::CurrentMapView(v) && v.link; }
 
 void Back(State& s);
 void RunHome();
@@ -168,6 +175,7 @@ void StartRun(State& s);
 // ends and the trip home starts (design 6 P1a fallback: "ToTitle gives up -> run cancelled with a line, state idle").
 void Abort(State& s, const std::string& why) {
     Say(why);
+    CoopTeleport::DropMapChange("the trial's trip stopped");   // (a held arena ask never fires in the story save)
     const bool run = s.run;
     const std::string own = s.own_dir;
     s = State{};
@@ -233,11 +241,13 @@ void Arena(State& s, std::string scene) {
     s.scene = scene;
     s.t0 = NowMs();
     s.until = s.t0 + kArenaWaitMs;
+    s.last = s.t0;
     Log("arena " + scene + " asked");
 }
 
 void Back(State& s) {
     if (!CoopSave::TrialOn()) return Say("no run file in: nothing to go back from");
+    CoopTeleport::DropMapChange("the trial goes back to the story file");
     s = State{};
     s.step = Step::back_to_title;
     s.t0 = NowMs();
@@ -325,6 +335,7 @@ void KitLoading(State& s, std::uint64_t now) {
     if (InGame(v)) {
         s.step = Step::kit_in;
         s.frames = 0;
+        s.until = now + kKitInMaxMs;
         return;
     }
     if (!s.said_press && now - s.t0 > kPressLineMs && CoopSave::TitleUp()) {
@@ -333,7 +344,15 @@ void KitLoading(State& s, std::uint64_t now) {
     }
 }
 
-void KitIn(State& s) {
+void KitIn(State& s, std::uint64_t now) {
+    // rca-trial-start-warp-0144: kHeartsAfterFrames in a row with our Link and no event: the run file's arrival event
+    // starts a few frames after Link appears, and a map change asked into it is refused. Capped, with its line.
+    CoopHook::MapView v;
+    if (!InGame(v) || v.event) {
+        s.frames = 0;
+        if (now > s.until) Abort(s, "the run file is in but our Link never stood free: no arena");
+        return;
+    }
     if (++s.frames < kHeartsAfterFrames) return;
     const auto life = CoopObjects::OurLinkLife();   // (quarter hearts; nothing when no object walk saw our Link)
     std::string hearts = "unread";
@@ -368,17 +387,31 @@ void KitIn(State& s) {
     s.scene = scene;
     s.t0 = NowMs();
     s.until = s.t0 + kArenaWaitMs;
+    s.last = s.t0;
     Log("run: arena " + scene + " asked");
 }
 
 void ArenaStep(State& s, std::uint64_t now) {
     CoopHook::MapView v;
-    if (InGame(v) && v.scene == s.scene) {
+    const bool in = InGame(v);
+    if (in && v.scene == s.scene) {
         Log("arena " + s.scene + " age " + (v.adult ? "adult" : "child") + " in");
         if (s.run) g_in_arena = true;   // (trial_me phase in_arena: the gather's count)
         s = State{};
-    } else if (now > s.until) {
-        Abort(s, "the arena " + s.scene + " was not reached in " + std::to_string(kArenaWaitMs / 1000) + " s");
+        return;
+    }
+    // rca-trial-start-warp-0144: the ask is held until our Link stands free (MapAsk), so the kArenaWaitMs count from
+    // its first real ask and stand still while no Link stands (the load); given up by the teleport glue: at once.
+    using Phase = CoopTeleport::MapAsk::Phase;
+    const Phase phase = CoopTeleport::MapChangePhase(s.scene);
+    if (phase == Phase::failed) {
+        return Abort(s, "the map change to the arena " + s.scene + " was not taken by the game");
+    }
+    if ((phase == Phase::asked || phase == Phase::taken || s.waited > 0) && in) s.waited += now - s.last;
+    s.last = now;
+    if (s.waited > kArenaWaitMs || now - s.t0 > CoopRogue::kGatherMaxMs) {
+        Abort(s, "the arena " + s.scene + " was not reached in " +
+                     std::to_string((s.waited > kArenaWaitMs ? kArenaWaitMs : CoopRogue::kGatherMaxMs) / 1000) + " s");
     }
 }
 
@@ -446,6 +479,7 @@ void TitleLoad(State& s, std::uint64_t now) {
 // ---- the run (P1a: solo; design 4.1) ----
 
 void RunHome() {
+    CoopTeleport::DropMapChange("the trial's run is over");
     g_done_run_id = g_run.Now(NowMs()).run_id;   // (a guest: the host's value for this run is not taken again)
     g_run.Home();
     g_in_arena = false;
@@ -683,6 +717,7 @@ void GuestAgain(State& s, std::uint64_t now) {
     g_in_arena = false;
     g_said_wave = 0;
     g_said_count = 0;
+    CoopTeleport::DropMapChange("the trial's run starts again");
     s = State{};
     s.run = true;
     s.step = Step::again_to_title;
@@ -856,6 +891,7 @@ void AgainRun(State& s) {
     g_in_arena = false;
     g_said_wave = 0;
     g_said_count = 0;
+    CoopTeleport::DropMapChange("the trial's run starts again");
     s = State{};
     s.run = true;
     s.step = Step::again_to_title;
@@ -1159,7 +1195,7 @@ void Frame() {
     case Step::kit_saving: KitSaving(g_state, now); break;
     case Step::kit_to_title: KitToTitle(g_state, now); break;
     case Step::kit_loading: KitLoading(g_state, now); break;
-    case Step::kit_in: KitIn(g_state); break;
+    case Step::kit_in: KitIn(g_state, now); break;
     case Step::arena: ArenaStep(g_state, now); break;
     case Step::back_to_title: BackToTitle(g_state, now); break;
     case Step::title_load: TitleLoad(g_state, now); break;

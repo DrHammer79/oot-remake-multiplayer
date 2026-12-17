@@ -1941,3 +1941,124 @@ TEST_CASE("teleport: no trip between a boss rematch stage and another scene (des
         CHECK(trip.phase() == Trip::Phase::travelling);
     }
 }
+
+// rca-trial-start-warp-0144: a MapChange (the Trial of Courage's arena, the warp, HV's place) is held while our Link's
+// actor is missing (a run file's load: the place is read ~90 frames before he stands), asked after the arrival event,
+// asked again while the game does not take it, and dropped for good.
+TEST_CASE("map ask: held with no Link, asked once after the arrival event, taken by the load") {
+    using CoopTeleport::MapAsk;
+    MapAsk a;
+    std::uint64_t t = 10 * kS;
+    a.Want("BarinadeStage", "BarinadeStage", false, t);
+    Local l = At("Kakariko", 1, 2, 3);   // the place, from the GameUI copy
+    l.link = false;
+    int asks = 0;
+    for (int i = 0; i < 100; ++i) {   // 100 frames with no Link: none used up, never asked
+        t += 16'667;
+        if (a.Tick(l, true, t) == MapAsk::Act::ask) ++asks;
+    }
+    CHECK(asks == 0);
+    CHECK(a.phase() == MapAsk::Phase::held);
+    l.link = true;
+    l.event = true;                     // the arrival event begins a few frames after Link appears
+    for (int i = 0; i < 120; ++i) {
+        t += 16'667;
+        if (a.Tick(l, true, t) == MapAsk::Act::ask) ++asks;
+    }
+    CHECK(asks == 0);
+    l.event = false;                    // free play
+    t += 16'667;
+    REQUIRE(a.Tick(l, true, t) == MapAsk::Act::ask);
+    a.Asked(t);
+    CHECK(a.asks() == 1);
+    l.event = true;                     // our map change event runs
+    for (int i = 0; i < 300; ++i) {
+        t += 16'667;
+        CHECK(a.Tick(l, true, t) == MapAsk::Act::none);
+    }
+    l.event = false;
+    l.reserved_banc = std::string("BarinadeStage");   // its end reserves our scene
+    t += 16'667;
+    CHECK(a.Tick(l, true, t) == MapAsk::Act::none);
+    CHECK(a.phase() == MapAsk::Phase::taken);
+    CHECK_FALSE(a.active());
+}
+
+TEST_CASE("map ask: not taken, asked again three times in all, then failed with its reason") {
+    using CoopTeleport::MapAsk;
+    MapAsk a;
+    std::uint64_t t = 10 * kS;
+    a.Want("BarinadeStage", "BarinadeStage", false, t);
+    Local l = At("Kakariko", 1, 2, 3);
+    l.link = true;
+    int asks = 0;
+    MapAsk::Act last = MapAsk::Act::none;
+    for (int i = 0; i < 2000 && last != MapAsk::Act::failed; ++i) {   // the game refuses it (Link in the air)
+        t += 16'667;
+        last = a.Tick(l, true, t);
+        if (last == MapAsk::Act::ask) {
+            ++asks;
+            a.Asked(t);
+        }
+    }
+    CHECK(asks == MapAsk::kMaxAsks);
+    CHECK(last == MapAsk::Act::failed);
+    CHECK(a.phase() == MapAsk::Phase::failed);
+    CHECK(a.why() == "not taken after 3 asks");
+}
+
+TEST_CASE("map ask: dropped (the run ended or went home) is never asked, every hold has its cap") {
+    using CoopTeleport::MapAsk;
+    MapAsk a;
+    std::uint64_t t = 10 * kS;
+    a.Want("BarinadeStage", "BarinadeStage", false, t);
+    Local l = At("Kakariko", 1, 2, 3);
+    l.link = false;
+    t += kS;
+    CHECK(a.Tick(l, true, t) == MapAsk::Act::none);
+    a.Drop();
+    CHECK_FALSE(a.active());
+    l.link = true;
+    for (int i = 0; i < 600; ++i) {
+        t += 16'667;
+        CHECK(a.Tick(l, true, t) == MapAsk::Act::none);
+    }
+    // No Link for ever: failed after kHoldUs, with the reason.
+    a.Want("BarinadeStage", "BarinadeStage", false, t);
+    l.link = false;
+    MapAsk::Act last = MapAsk::Act::none;
+    const std::uint64_t t0 = t;
+    while (last == MapAsk::Act::none && t - t0 < 2 * MapAsk::kHoldUs) {
+        t += 16'667;
+        last = a.Tick(l, true, t);
+    }
+    CHECK(last == MapAsk::Act::failed);
+    CHECK(t - t0 >= MapAsk::kHoldUs);
+    CHECK(a.why() == "no free frame in 60 s (our Link's actor is missing)");
+    // An event for ever: kBusyFrames frames.
+    a.Want("BarinadeStage", "BarinadeStage", false, t);
+    l.link = true;
+    l.event = true;
+    int frames = 0;
+    last = MapAsk::Act::none;
+    while (last == MapAsk::Act::none && frames < 1000) {
+        t += 16'667;
+        ++frames;
+        last = a.Tick(l, true, t);
+    }
+    CHECK(last == MapAsk::Act::failed);
+    CHECK(frames == MapAsk::kBusyFrames);
+    CHECK(a.why() == "no free frame for 5 s (an event runs)");
+    // A load: held, nothing used up; its end with Link: asked.
+    a.Want("BarinadeStage", "BarinadeStage", true, t);
+    CHECK(a.retry());
+    l.event = false;
+    l.loading_banc = true;
+    for (int i = 0; i < 1000; ++i) {
+        t += 16'667;
+        CHECK(a.Tick(l, true, t) == MapAsk::Act::none);
+    }
+    l.loading_banc = false;
+    t += 16'667;
+    CHECK(a.Tick(l, true, t) == MapAsk::Act::ask);
+}

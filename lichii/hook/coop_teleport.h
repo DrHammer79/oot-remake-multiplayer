@@ -267,6 +267,10 @@ struct Local {
     // reserved scene and waits for it (Event.module runs ChangeBancOnEvent.module). Emptying the reservation then
     // strands that event: black picture, event on, no load, forever (owner's game 2026-12-03).
     bool load_pending = false;
+    // rca-trial-start-warp-0144: our Link's actor exists (PlayerReading::link_actor). The scene and place are read
+    // from the GameUI copy, which outlives Link (issue #341): after a load they come 80-100 frames before he stands,
+    // and a map change event asked then has no Link to bind and is lost.
+    bool link = false;
 };
 
 // Row 329: the game has reserved a scene load that has not begun yet
@@ -412,6 +416,49 @@ private:
     bool loaded_ = false;         // this trip: a load ran (then the old start name is stale)
     bool requested_ = false;      // our request may still be in the game (asked, not yet emptied)
     std::uint64_t taken_us_ = 0;
+};
+
+// rca-trial-start-warp-0144: one map change asked through MapChange (the play-test warp, the Trial of Courage's arena,
+// Heroes vs Villains' place, the arrival watch's retry), as Trip's map_event does for /teleport.
+// - held: not asked while it cannot be: no game, no Link actor or a load runs (these frames use nothing up, kHoldUs in
+//   all), or an event, a game menu or a reserved load (kBusyFrames of those). Past either cap: failed.
+// - asked: taken once a load runs or the game has reserved our scene. Not taken kAgainUs after the ask or the last
+//   frame of an event: held again, kMaxAsks asks in all, then failed.
+// Drop: nothing more is asked (a run ended or left while its arena ask waits: never fired in the story save).
+class MapAsk {
+public:
+    static constexpr int kBusyFrames = 300;                     // about 5 s of event, menu or reserved-load frames
+    static constexpr std::uint64_t kHoldUs = 60'000'000;        // no Link or a load: at most this long held
+    static constexpr std::uint64_t kAgainUs = Trip::kEventAgainUs;
+    static constexpr int kMaxAsks = Trip::kMaxEventAsks;
+    enum class Phase : std::uint8_t { none, held, asked, taken, failed };
+    enum class Act : std::uint8_t { none, ask, again, failed };
+
+    // A new ask (replaces any other).
+    void Want(std::string scene, std::string start, bool retry, std::uint64_t now_us);
+    void Drop();
+    // One frame (game: the game's main is known). ask: ask the map change event now, then Asked. again: the last
+    // ask was not taken, held again (log only). failed: given up (why()).
+    Act Tick(const Local& local, bool game, std::uint64_t now_us);
+    void Asked(std::uint64_t now_us);
+
+    Phase phase() const { return phase_; }
+    bool active() const { return phase_ == Phase::held || phase_ == Phase::asked; }
+    const std::string& scene() const { return scene_; }
+    const std::string& start() const { return start_; }
+    bool retry() const { return retry_; }
+    int asks() const { return asks_; }
+    const std::string& why() const { return why_; }
+
+private:
+    Phase phase_ = Phase::none;
+    std::string scene_, start_, why_;
+    bool retry_ = false;
+    int asks_ = 0;
+    int busy_left_ = 0;
+    std::uint64_t since_us_ = 0;   // held since
+    std::uint64_t last_us_ = 0;    // asked, or the last frame of an event after it
+    void Fail(std::string why);
 };
 
 // Who asked a Beside / ToEntrance move (fix-hv-barrier): down but not out's respawn or a Heroes vs Villains spirit's hop.
