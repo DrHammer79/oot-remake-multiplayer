@@ -180,7 +180,7 @@ struct SessionConfig {
   std::uint32_t seats_per_source = 3;
   std::uint32_t new_joins_per_minute = 6;
   std::uint64_t new_join_window_us = 60'000'000;
-  std::uint32_t flood_sources = 10;
+  std::uint32_t flood_sources = 20;   // (a full server's 16 players coming back at once are no flood)
   std::uint64_t slow_mode_us = 600'000'000;
   // A /votekick voice counts once its game is known here or has been in this long (fresh bots cannot vote players out).
   std::uint64_t vote_min_in_us = 300'000'000;

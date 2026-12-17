@@ -14595,43 +14595,56 @@ TEST_CASE("join guard: 8 friends right after a host opens: 6 in at once, the las
   CHECK(h.session.player_count() == 9);
 }
 
-TEST_CASE("join guard: slow mode starts at 10 sources, not at 10 tries from one, lets one in a minute, and ends") {
+TEST_CASE("join guard: slow mode starts at 20 sources, not at 20 tries from one, lets one in a minute, and ends") {
   Harness h(dedicated_public_config());
   fake_relay(h);
   ConnectionId id = 1;
   for (; id <= 6; ++id) REQUIRE_FALSE(new_player(h, id, static_cast<int>(id)));
-  for (int n = 0; n < 12; ++n) CHECK(new_player(h, ++id, 20, n) == kFull);
+  for (int n = 0; n < 22; ++n) CHECK(new_player(h, ++id, 20, n) == kFull);
   CHECK(h.session.stats().slow_modes == 0);
   CHECK(h.session.admin("/newcomers", h.now).find("slow mode: off") != std::string::npos);
-  for (int source = 21; source <= 28; ++source) CHECK(new_player(h, ++id, source) == kFull);
+  for (int source = 21; source <= 38; ++source) CHECK(new_player(h, ++id, source) == kFull);
   CHECK(h.session.stats().slow_modes == 0);
-  CHECK(new_player(h, ++id, 29) == kFull);   // the 10th
+  CHECK(new_player(h, ++id, 39) == kFull);   // the 20th
   CHECK(h.session.stats().slow_modes == 1);
   CHECK(said(h, 1, "Many new players are joining at once. New players are let in slowly for a while."));
   CHECK(h.session.admin("/newcomers", h.now).find("slow mode: on for 10 more minutes") != std::string::npos);
   later(h, 61);
-  CHECK_FALSE(new_player(h, ++id, 30));      // one a minute
-  CHECK(new_player(h, ++id, 31) == kFull);
+  CHECK_FALSE(new_player(h, ++id, 40));      // one a minute
+  CHECK(new_player(h, ++id, 41) == kFull);
   later(h, 61);
-  CHECK_FALSE(new_player(h, ++id, 31));      // 8 new players: half of 16
+  CHECK_FALSE(new_player(h, ++id, 41));      // 8 new players: half of 16
   later(h, 61);
-  CHECK(new_player(h, ++id, 32) == kFull);
+  CHECK(new_player(h, ++id, 42) == kFull);
   h.session.disconnected(1, h.now);
   h.collect();
-  CHECK_FALSE(new_player(h, ++id, 33));
+  CHECK_FALSE(new_player(h, ++id, 43));
   later(h, 600);
-  for (int source = 34; source <= 39; ++source) CHECK_FALSE(new_player(h, ++id, source));   // over: the usual pace
+  for (int source = 44; source <= 49; ++source) CHECK_FALSE(new_player(h, ++id, source));   // over: the usual pace
   CHECK(h.session.stats().slow_modes == 1);
 }
 
 TEST_CASE("join guard: /newcomers auto ends slow mode") {
   Harness h(dedicated_public_config());
   fake_relay(h);
-  for (ConnectionId id = 1; id <= 16; ++id) CHECK(new_player(h, id, static_cast<int>(id)).has_value() == (id > 6));
+  for (ConnectionId id = 1; id <= 26; ++id) CHECK(new_player(h, id, static_cast<int>(id)).has_value() == (id > 6));
   CHECK(h.session.stats().slow_modes == 1);
   CHECK(h.session.admin("/newcomers auto", h.now).find("slow mode: off") != std::string::npos);
   later(h, 61);
-  for (ConnectionId id = 17; id <= 22; ++id) CHECK_FALSE(new_player(h, id, static_cast<int>(id)));
+  for (ConnectionId id = 27; id <= 32; ++id) CHECK_FALSE(new_player(h, id, static_cast<int>(id)));
+}
+
+TEST_CASE("join guard: 16 new players at once on an empty official server: all in after 2 minutes, no slow mode") {
+  Harness h(dedicated_public_config());
+  fake_relay(h);
+  ConnectionId id = 0;
+  for (int source = 1; source <= 16; ++source) CHECK(new_player(h, ++id, source).has_value() == (source > 6));
+  later(h, 60);
+  for (int source = 7; source <= 16; ++source) CHECK(new_player(h, ++id, source).has_value() == (source > 12));
+  later(h, 60);
+  for (int source = 13; source <= 16; ++source) CHECK_FALSE(new_player(h, ++id, source));
+  CHECK(h.session.player_count() == 16);
+  CHECK(h.session.stats().slow_modes == 0);
 }
 
 TEST_CASE("join guard: a known player, the host's own PC, a rejoin and a join the host let in skip every rule") {
