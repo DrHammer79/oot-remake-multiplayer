@@ -612,7 +612,10 @@ function New-ProblemSendZip([string]$ReportZip, [System.IO.FileInfo[]]$Crashes, 
         }
         try {
             $boot = @(Get-ProblemBootContext $Crashes $Logs $mask $UserName $PcName $Names)
-            if ($boot.Count) { [System.IO.File]::AppendAllText($report, ($boot -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding $false)) }
+            $bt = ($boot -join "`r`n") + "`r`n"   # (only while problem-report.txt stays under the gate's entry cap, 120 KB)
+            if ($boot.Count -and ((Get-Item -LiteralPath $report).Length + [System.Text.Encoding]::UTF8.GetByteCount($bt)) -le 100KB) {
+                [System.IO.File]::AppendAllText($report, $bt, (New-Object System.Text.UTF8Encoding $false))
+            }
         } catch { }
         $n = 0
         foreach ($c in @($Crashes)) {
