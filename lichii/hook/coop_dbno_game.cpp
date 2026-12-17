@@ -189,7 +189,7 @@ bool Change(const proto::DbnoMode& want) {
     proto::DbnoMode ask = want;
     ask.set_by = 0;
     return session->with_client([&](coop::net::Client& client) {
-        return client.state() == coop::net::State::connected && client.is_host() && client.send(ask);
+        return client.state() == coop::net::State::connected && client.hosts_rules() && client.send(ask);
     });
 }
 
@@ -214,13 +214,13 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
         switch (command->kind) {
         case Command::Kind::show:
             line = RulesLine(now, client.player_number(), NameOf(client, now.set_by)) +
-                   (client.is_host() ? ". /dbno on, off, time 60, hold 3, hearts 3 change it" : "");
+                   (client.hosts_rules() ? ". /dbno on, off, time 60, hold 3, hearts 3 change it" : "");
             return;
         case Command::Kind::bad:
             line = "dbno: /dbno on, /dbno off, /dbno time 60, /dbno hold 3, /dbno hearts 3, or /dbno alone";
             return;
         case Command::Kind::change:
-            if (!client.is_host()) {
+            if (!client.hosts_rules()) {
                 line = "dbno: only the host can change it";
                 return;
             }
