@@ -226,6 +226,7 @@ struct KeptBans {
   std::shared_ptr<BanList> list;
   std::string list_path;
   std::uint64_t written = 0;   // the list's version() last written
+  std::uint64_t failed = 0;    // the version a write failed for (read-only file, full disk): tried again once it changes
   std::string note;
 };
 KeptBans open_kept_bans(const std::string& old_bans_file, std::int32_t today);
