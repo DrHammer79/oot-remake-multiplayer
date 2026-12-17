@@ -1737,11 +1737,10 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
         return;
     }
     if (!forms_on && f.forms_were_on) {
-        // (forms switched off while a Dark Link body shows: the forms' own state goes, as Stop's would)
-        std::lock_guard lock(s.mutex);
-        s.copies.Clear();
-        s.sender.Reset();
-        s.resend = false;
+        // (forms switched off in a session: everything of the forms goes as before B2 (the grab lock and its pairs,
+        // ride hosts, held Foes too, else a hold running at the switch kept our Link's pad locked); the Dark Link
+        // bodies are made again below)
+        Stop(s, f);
     }
     f.forms_were_on = forms_on;
     if (!f.pack) {
