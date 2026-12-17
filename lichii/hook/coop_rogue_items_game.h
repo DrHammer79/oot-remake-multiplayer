@@ -38,8 +38,11 @@ std::string Show();  // "razor_boomerang 2, bomb_arrows 1" (none: empty)
 // record's attacker (0: none); 'word()' reads the record's strength word (Life + 0x2d0), called only when an owned row
 // covering the hit is spin_only / finisher_only (design-rogue-weapon-upgrades-0144). The sum after the item's SCALE
 // rows (unchanged when the hit is none of our items).
+// rca-frost-real-hit-0144: our Link's hit on an enemy (no shot of ours named) reads 'word()' once to tell his arrow,
+// seed or nut from his blade, and 'kind()' (the record's kind words at Life + 0x250, kind0 low; may be empty) for the
+// boomerang; only while armed.
 std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
-                   const std::function<std::uint32_t()>& word);
+                   const std::function<std::uint32_t()>& word, const std::function<std::uint64_t()>& kind = {});
 
 // design-rogue-weapon-upgrades-0144 W2: the Life step's hit of an actor the Runner made, which its Judge counted as
 // an enemy hit of the weapon row 'of' (the fire's row id; an item row's own blast is never one: no chains). The sum
