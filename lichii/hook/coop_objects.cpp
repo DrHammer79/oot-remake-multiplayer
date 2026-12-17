@@ -10161,6 +10161,10 @@ std::optional<std::uint64_t> OurLinkActor() {
     return actor;
 }
 
+std::uint64_t HeldPiece(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot) {
+    return SlotPiece(guest, actor, slot);
+}
+
 std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t main) {
     if (main == 0) {
         return std::nullopt;

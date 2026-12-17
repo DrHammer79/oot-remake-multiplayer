@@ -358,7 +358,7 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
     Vec3 link_at{};
     if (link != 0) {
         for (std::uint32_t slot = 0; slot < kHeldSlots; ++slot) {
-            if (const std::uint64_t piece = CoopObjects::SlotPiece(guest, link, slot); piece != 0) {
+            if (const std::uint64_t piece = CoopObjects::HeldPiece(guest, link, slot); piece != 0) {
                 const std::uint32_t w = CoopPvpNative::WeaponOf(NameOf(guest, piece));
                 pieces[piece] = w;
                 if (slot == 0) held = w;
