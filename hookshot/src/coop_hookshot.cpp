@@ -173,6 +173,7 @@
 #include "coop_png.h"
 #include "coop_window_brand.h"
 #include "coop_local_pace.h"
+#include "coop_local_start.h"   // (LocalSeat: a local co-op game takes no Steam way)
 #include "coop_pose.h"
 #include "coop_ride.h"
 #include "hos_coop_horse_guard.h"   // design-epona-native-seat-0144 P2 (patch 0095)
@@ -1717,8 +1718,9 @@ std::string Refusal() {
 namespace CoopHookshot {
 
 // Host and Join from the game's menu (hos_coop_host.h, coop_host_menu.h).
-// Steam ways (design-direct-connection-0144 phase 1): the Steam helper beside a join that is not a Steam code join
-// (never our own server's first player, a Steam code guest, solo or local co-op; none with LICHII_COOP_STEAM off).
+// Steam ways (design-direct-connection-0144): the Steam helper beside a join that is not a Steam code join, from the
+// menu or at the game's start (never our own server's first player, a Steam code guest, a public or official game, solo
+// or local co-op; none with LICHII_COOP_STEAM off).
 std::mutex g_steam_way_mutex;
 std::unique_ptr<CoopSteamLink::Way> g_steam_way;
 
@@ -1737,6 +1739,10 @@ void StartSteamWay() {
     way->Start();
     std::lock_guard lock(g_steam_way_mutex);
     g_steam_way = std::move(way);
+}
+
+bool LocalCoopSeat() {
+    return CoopLocalStart::LocalSeat(std::getenv(CoopLocalStart::kProfileEnv));   // (player 2-9 of this PC's session)
 }
 
 void StopSteamWay() {
@@ -1764,7 +1770,13 @@ CoopHostMenu::Menu& HostMenu() {
             s.first_way = t.first_way;
             StopSteamWay();
             const bool ok = CoopHook::Begin(std::move(s));
-            if (ok && !t.own && !t.by_steam) StartSteamWay();   // (Steam ways)
+            if (ok && !t.own && !t.by_steam && !LocalCoopSeat()) {   // (Steam ways)
+                if (CoopSteamLink::WayForGame(t.password)) {
+                    StartSteamWay();
+                } else {
+                    LOG_INFO(Core, "coop: net: Steam way: off (a public game: nobody in it is told this game's Steam id)");
+                }
+            }
             return ok;
         };
         h.disconnect = [] {
@@ -3575,7 +3587,8 @@ bool Start(const HosCoopApi* api) {
     // The Multiplayer tab (patch 0004's Hookshot and later, or HOS_COOP_MENU=1): the module stays loaded with co-op idle
     // until the player hosts or joins from the tab (coop_pause.h, hos_coop_host.h).
     const bool menu = EnvOn("HOS_COOP_MENU") || TitleMenuPossible(api, Env("LICHII_COOP_TITLE_MENU"));
-    const bool server = CoopHook::LoadSettings(ini, errors).enabled();
+    const CoopHook::Settings at_start = CoopHook::LoadSettings(ini, errors);
+    const bool server = at_start.enabled();
     for (const auto& e : errors) {
         LOG_WARNING(Core, "coop: {}", e);
     }
@@ -3631,6 +3644,12 @@ bool Start(const HosCoopApi* api) {
     CoopModShare::ExpectProvider();
     CoopHook::Start();
     g_on = true;
+    // A session that came with the start (coop.ini's server: Join.bat) gets the Steam way as the menu's joins do. The
+    // kit's Join.bat with an invite code goes through its join helper on 127.0.0.1 and leaves this variable set.
+    if (server && !LocalCoopSeat() &&
+        CoopSteamLink::WayForStart(at_start.server, at_start.password, !Env("OOT_COOP_JOIN_PASSWORD").empty())) {
+        StartSteamWay();
+    }
     // (mod API v2: the menu screens' calls) A code mod's button choice waits while co-op is busy at the title, unless
     // the player pressed A on the title's first button just before: then it is theirs (Save Profiles' file select
     // takes that A and presses Continue for the file picked; refused, the player was left at the title).
@@ -6101,6 +6120,7 @@ void Stop() {
     CoopPlaytest::Stop();   // (a held game let go first)
     CoopModsRuntime::Stop();
     HostMenu().Leave();  // our own server goes after our own client
+    StopSteamWay();      // (a session that came with the start has no menu disconnect)
     CoopHold::TheHostTable().Clear();  // (no copy stays held once co-op is off)
     if (g_on) {
         g_on = false;

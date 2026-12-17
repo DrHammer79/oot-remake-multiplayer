@@ -13,7 +13,7 @@ reports/design-steam-relay-0144 (coordination folder); this folder is phases 0, 
 
 ## Control lines (127.0.0.1 UDP; every line starts "SQSL 1 ")
 - game to helper: `HOST <server port> <friends|public|invisible|private|friendsonly> <protocol> <room or -> [host name]`
-  (the room: a public game's, put in its lobby data; friendsonly: a friends lobby whose HELLO lets in only the host's own
+  (the room: a public game's, put in its lobby data; public makes a friends lobby as well, so Steam's lobby search never lists its host; friendsonly: a friends lobby whose HELLO lets in only the host's own
   Steam friends, the others get NOTFRIEND; FAIL when Steam's friends-list calls are missing), `JOIN <steam code>`, `FRIENDS` (the Steam friends hosting a co-op game), Steam ways (below): `MEET <protocol>`, `DIAL <member>`, `EXPECT <member>` (ignored by a friendsonly host), `FORGET <member>`, `ALIVE` (every 2 s; 15 s without one and the helper quits), `QUIT`.
 - helper to game: `STEAM on`, `RELAY <state>`, `READY <steam code>`, `OPEN <local port> [<link port>]`,
   `PING <who> <ms>`, `PEER <n> in <port> <member>` / `PEER <n> out <port>` (the host's 127.0.0.1 port for that Steam
