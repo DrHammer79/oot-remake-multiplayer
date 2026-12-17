@@ -119,6 +119,29 @@ inline constexpr std::uint64_t kLockFallbackMs = 10000;
 // kClearFallbackMs, started again while our Link is in an event (a kill near it waits then: issue 144).
 bool IsEnemyClear(std::string_view event);
 inline constexpr std::uint64_t kClearFallbackMs = 30000;
+// Own clears (design-boss-darklink-morpha-0144 B1; eye_switches.py OWN_CLEARS, generated into kClears): a clear whose
+// trigger reads ONE enemy's IsDeathEventPlay and whose clear flag deletes that enemy, not lock-only (it also sets a
+// quest step): WaterTempleRoom22Clear (Dark Link). Before, another game's result raised WaterTemple_Room22_Cleared,
+// which deleted our living Dark Link (its kill kept): nobody saw him die here. Now it is an enemy clear like the
+// others: his kill lands (each game's copy dies by itself), our asker plays the room's clear (doors, flag, quest step);
+// its kClearFallbackMs fallback (Setter::GivenUp) lets a player in the temple who has no Dark Link have its flags.
+//
+// Dark Link's room lock (B1 item 2): WaterTemple_DarkLinkRoom_Locked is shared; the first player to step to the room's
+// middle (WaterTempleRoom22Close) sets it in every game, both doors lock, and a player still outside could not walk
+// in (and at the kill got the clear without a fight). So another game's value waits (HoldFor, `fight`) while our Link
+// is in WaterTemple but not well inside room 22 (InFightRoom): inside, it lands, the doors shut behind him and his
+// own Dark Link is made. Our game's own 1 never waits, so a 0 (a clear) always lands; our clear played or given up
+// drops the wait.
+inline constexpr std::string_view kFightLock = "WaterTemple_DarkLinkRoom_Locked";
+inline constexpr std::string_view kFightClear = "WaterTempleRoom22Clear";
+// Well inside room 22: between its two doors (WaterTemple_DarkLink_DoorMovement, coop_live_places.cpp: x -77.9,
+// z -87.2 and -36.2), at least 2.5 m past either, within 20 m of the line between them, and at its floor (y 120 to
+// 145.5: room 21 lies under it, y 102 to 114; placements read from the game's Banc files).
+bool InFightRoom(const std::array<float, 3>& link);
+struct FightHere {
+    std::array<float, 3> link{};  // our Link's place
+    bool our_lock = false;        // our game's WaterTemple_DarkLinkRoom_Locked now
+};
 // The names in `outputs` ("EventBool+EventFinish"), in order.
 std::vector<std::string_view> SplitOutputs(std::string_view outputs);
 
@@ -166,11 +189,12 @@ struct Hold {
     bool Waits(std::uint32_t hash) const;
     bool WaitsKey(std::uint64_t key) const;
 };
-// `given_up` (row 336, Setter::GivenUp): lock-only events whose set was given up this visit: released like `applied`.
+// `given_up` (row 336, Setter::GivenUp): lock-only events and enemy clears whose set was given up this visit: released
+// like `applied`. `fight`: our Link's place and lock, for Dark Link's room lock (kFightLock; none: it never waits).
 Hold HoldFor(std::string_view scene, const std::set<std::string>& applied,
              const std::function<bool(const std::string&)>& played,
              const std::function<bool(std::uint64_t)>& have_key = nullptr,
-             const std::set<std::string>& given_up = {});
+             const std::set<std::string>& given_up = {}, const std::optional<FightHere>& fight = std::nullopt);
 
 // The kill triggers' keepers in `scene` (pure): for each event our game has not played, the largest placement hash
 // of its kill actors that `alive` says is alive in our walk and that our game does not own (`ours`). The object sync
