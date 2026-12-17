@@ -372,7 +372,10 @@ TEST_CASE("rogue level P1b: the real table's item rows: live ones by index + 1 w
         ++items;
         const lv::Row* r = lv::Find(static_cast<std::uint8_t>(i + 1));
         // Every item row's item is one my inventory can be read for (coop_rogue_grants ItemFlagsOf).
-        CHECK_MESSAGE(!CoopRogueGrants::ItemFlagsOf(static_cast<std::uint8_t>(a.item)).empty(), std::string(a.id));
+        // (W2 effect rows: no item; they go by their .of row, tested below)
+        if (a.item != ar::Item::effect) {
+            CHECK_MESSAGE(!CoopRogueGrants::ItemFlagsOf(static_cast<std::uint8_t>(a.item)).empty(), std::string(a.id));
+        }
         if (!a.live || a.trial) {
             CHECK_MESSAGE(r == nullptr, std::string(a.id));
             continue;
@@ -525,4 +528,49 @@ TEST_CASE("rogue level W1b: an arsenal row's caption is the table row's") {
         CHECK(r.caption == (a != nullptr ? a->caption : std::string_view{}));
         if (r.kind == lv::Kind::item) CHECK_FALSE(r.caption.empty());
     }
+}
+
+TEST_CASE("rogue level W2: an effect row is offered only while I own its .of row and no combo of mine replaced it") {
+    namespace ar = CoopRogueArsenal;
+    const auto table = lv::Table();
+    const lv::Row& powder = ByArsenal("bloom_powder");
+    const lv::Row& echo = ByArsenal("bloom_echo");
+    const lv::Row& bomb = ByArsenal("bomb_bloom");
+    CHECK(powder.of == bomb.id);
+    CHECK(echo.of == bomb.id);
+    CHECK(powder.max_level == 2);
+    for (const auto& r : table) {   // (the trial weapons' effect rows are never in the table)
+        CHECK(lv::ArsenalId(r.id) != "ember_heart");
+        CHECK(lv::ArsenalId(r.id) != "chu_powder");
+        CHECK(lv::ArsenalId(r.id) != "aftershock");
+        if (r.kind != lv::Kind::item || r.item != static_cast<std::uint8_t>(ar::Item::effect)) CHECK(r.of == 0);
+    }
+    lv::Me me;
+    me.age = lv::kAgeChild;
+    me.items = 0xFFFFFFFFu;            // (every item: an effect row never goes by them)
+    CHECK(lv::Weight(powder, me, table) == 0);
+    me.owned.emplace_back(bomb.id, 1);
+    CHECK(lv::Weight(powder, me, table) == 10);
+    me.owned.emplace_back(echo.id, 1);
+    CHECK(lv::Weight(powder, me, table) == 20);   // (x2: another row of Bomb Bloom's)
+    me.owned.emplace_back(powder.id, 2);
+    CHECK(lv::Weight(powder, me, table) == 0);    // (at its max level 2)
+    // A combo of mine replaced Bomb Bloom: its effect rows are offered no more.
+    std::vector<lv::Row> with_combo(table.begin(), table.end());
+    lv::Row combo;
+    combo.id = 0xE0;
+    combo.kind = lv::Kind::combo;
+    combo.partner_a = bomb.id;
+    combo.partner_b = ByArsenal("might").id;
+    combo.name = "test combo";
+    with_combo.push_back(combo);
+    lv::Me replaced = me;
+    replaced.owned = {{bomb.id, 5}, {combo.id, 1}};
+    CHECK(lv::Weight(echo, me, with_combo) > 0);
+    CHECK(lv::Weight(echo, replaced, with_combo) == 0);
+    // Without items at all (a run that gave none) Bomb Bloom's rows still come, by Bomb Bloom alone.
+    lv::Me bare;
+    bare.age = lv::kAgeAdult;
+    bare.owned = {{bomb.id, 3}};
+    CHECK(lv::Weight(echo, bare, table) == 10);
 }

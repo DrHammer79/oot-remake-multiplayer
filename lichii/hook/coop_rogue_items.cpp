@@ -122,17 +122,24 @@ std::string Loadout::Show() const {
     return s;
 }
 
+bool Covered(const Row& row, Item item, std::uint32_t weapon, std::string_view of) {
+    if (row.item == Item::effect || item == Item::effect) {
+        return row.item == item && !of.empty() && row.of == of;
+    }
+    return ra::Covers(row.item, item, weapon);
+}
+
 bool Acts(const Row& row, Item item, Blow blow) {
     const auto& h = row.on_hit;
-    return ra::Covers(row.item, item, blow.weapon) && (!h.spin_only || IsSpin(blow.word)) &&
+    return Covered(row, item, blow.weapon, blow.of) && (!h.spin_only || IsSpin(blow.word)) &&
            (!h.finisher_only || IsFinisher(blow.word));
 }
 
-std::vector<Owned> Effects(std::span<const Owned> owned, Item item, std::uint32_t weapon) {
+std::vector<Owned> Effects(std::span<const Owned> owned, Item item, std::uint32_t weapon, std::string_view of) {
     std::vector<Owned> out;
     for (const HitBlock b : {HitBlock::scale, HitBlock::make, HitBlock::cond}) {
         for (const Owned& o : owned) {
-            if (o.row != nullptr && item != Item::none && ra::Covers(o.row->item, item, weapon) &&
+            if (o.row != nullptr && item != Item::none && Covered(*o.row, item, weapon, of) &&
                 o.row->on_hit.block == b) {
                 out.push_back(o);
             }
@@ -144,7 +151,7 @@ std::vector<Owned> Effects(std::span<const Owned> owned, Item item, std::uint32_
 std::int32_t Scale(std::span<const Owned> owned, Item item, std::int32_t sum, std::vector<const Row*>* said,
                    Blow blow) {
     if (sum <= 0) return sum;
-    for (const Owned& o : Effects(owned, item, blow.weapon)) {
+    for (const Owned& o : Effects(owned, item, blow.weapon, blow.of)) {
         if (o.row->on_hit.block != HitBlock::scale || !Acts(*o.row, item, blow)) continue;
         const std::int32_t was = sum;
         sum = CoopRogueEffects::Scaled(sum, ra::At(*o.row, o.row->on_hit.pct, o.level));
@@ -155,7 +162,7 @@ std::int32_t Scale(std::span<const Owned> owned, Item item, std::int32_t sum, st
 
 bool NeedsWord(std::span<const Owned> owned, Item item, std::uint32_t weapon) {
     for (const Owned& o : owned) {
-        if (o.row != nullptr && item != Item::none && ra::Covers(o.row->item, item, weapon) &&
+        if (o.row != nullptr && item != Item::none && Covered(*o.row, item, weapon) &&
             (o.row->on_hit.spin_only || o.row->on_hit.finisher_only)) {
             return true;
         }
@@ -163,9 +170,9 @@ bool NeedsWord(std::span<const Owned> owned, Item item, std::uint32_t weapon) {
     return false;
 }
 
-bool Strikes(std::span<const Owned> owned, Item item, std::uint32_t weapon) {
+bool Strikes(std::span<const Owned> owned, Item item, std::uint32_t weapon, std::string_view of) {
     for (const Owned& o : owned) {
-        if (o.row != nullptr && item != Item::none && ra::Covers(o.row->item, item, weapon) &&
+        if (o.row != nullptr && item != Item::none && Covered(*o.row, item, weapon, of) &&
             (o.row->on_hit.block == HitBlock::make || o.row->on_hit.block == HitBlock::cond)) {
             return true;
         }
@@ -176,7 +183,7 @@ bool Strikes(std::span<const Owned> owned, Item item, std::uint32_t weapon) {
 Strike Plan(std::span<const Owned> owned, Item item, Blow blow, std::uint64_t seed) {
     Strike s;
     std::uint64_t salt = 0;
-    for (const Owned& o : Effects(owned, item, blow.weapon)) {
+    for (const Owned& o : Effects(owned, item, blow.weapon, blow.of)) {
         const auto& h = o.row->on_hit;
         ++salt;
         if (h.block == HitBlock::scale || !Acts(*o.row, item, blow)) continue;

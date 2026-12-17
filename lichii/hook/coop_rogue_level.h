@@ -73,6 +73,9 @@ struct Row {
     std::uint8_t element = kNoElement;   // item rows: 0 none, else the arsenal Element's number + 1
     std::uint32_t base_weight = 10;      // the roll's weight before its factors
     std::string_view caption{};          // what the row does, the card's line ("" none)
+    // design-rogue-weapon-upgrades-0144 W2: an effect row's .of (the weapon row's id; 0 none). Offered only while I own
+    // that row and no combo of mine replaced it; its element rule and "x2 same family" go by it.
+    std::uint8_t of = 0;
 };
 
 // What my game knows of me (P1 fills it from the run's state).

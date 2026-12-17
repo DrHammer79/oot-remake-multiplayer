@@ -529,3 +529,41 @@ TEST_CASE("rogue balance (weapons): every second upgrade pick a sword row, the h
         }
     }
 }
+
+// design-rogue-weapon-upgrades-0144 section 5 (W2): Bomb Bloom's own rows. Big Bloom scales the bomb's hit after the
+// row's percent, before Might; Second Bloom's echo is one plain Item_Bomb (pct 100) per bomb, then Might.
+TEST_CASE("rogue balance (W2): Big Bloom alone at most 45 %, Bomb Bloom with both its rows at most 55 %") {
+    const SheetRow& bomb = *Sheet("bomb_bloom");
+    const ra::Row& powder = *ra::Find("bloom_powder");
+    const ra::Row& echo = *ra::Find("bloom_echo");
+    // Every Big Bloom level raises Bomb Bloom's hit at every Bomb Bloom level (no empty level).
+    for (int l = 1; l <= ra::kMaxLevel; ++l) {
+        const std::int32_t h0 = CoopRogueEffects::Scaled(BaseHit("bomb_bloom"), bomb.pct[static_cast<std::size_t>(l - 1)]);
+        const std::int32_t h1 = CoopRogueEffects::Scaled(h0, ra::At(powder, powder.on_hit.pct, 1));
+        const std::int32_t h2 = CoopRogueEffects::Scaled(h0, ra::At(powder, powder.on_hit.pct, 2));
+        INFO("bomb_bloom L" << l << ": " << h0 << " " << h1 << " " << h2);
+        CHECK(h1 > h0);
+        CHECK(h2 > h1);
+    }
+    const int top = ra::kMaxLevel;
+    const auto i = static_cast<std::size_t>(top - 1);
+    double others = SwordDps(top);
+    for (const SheetRow& r : kSheet) {
+        if (r.id != "bomb_bloom") others += RowDps(r, top, kLiveCap, top, top, 0);
+    }
+    const double timer_s = bomb.cooldown_ms[i] / 1000.0 * Haste(top);
+    const double targets = std::min(static_cast<double>(kLiveCap), static_cast<double>(bomb.targets));
+    const std::int32_t row_hit = CoopRogueEffects::Scaled(BaseHit("bomb_bloom"), bomb.pct[i]);
+    const std::int32_t big =
+        CoopRogueEffects::Scaled(CoopRogueEffects::Scaled(row_hit, ra::At(powder, powder.on_hit.pct, 2)), MightPct(top));
+    const double bloom = big * static_cast<double>(bomb.count[i]) * targets / timer_s;
+    CHECK(RowDps(bomb, top, kLiveCap, top, top, 0) < bloom);
+    const double echo_dps = CoopRogueEffects::Scaled(BaseHit("bomb_bloom"), MightPct(top)) *
+                            static_cast<double>(bomb.count[i]) * targets / timer_s *
+                            ra::At(echo, echo.on_hit.chance, 3) / 100.0;
+    CHECK(echo_dps == doctest::Approx(10.5).epsilon(0.01));   // (section 5's model)
+    INFO("Big Bloom share " << bloom / (others + bloom) << ", with Second Bloom "
+                            << (bloom + echo_dps) / (others + bloom + echo_dps));
+    CHECK(bloom / (others + bloom) <= 0.45);
+    CHECK((bloom + echo_dps) / (others + bloom + echo_dps) <= 0.55);
+}
