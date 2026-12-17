@@ -412,7 +412,8 @@ constexpr bool GearIsUnsafe(std::string_view name) {
 // per piece so a refused copy is seen in the log.
 constexpr bool CopyRefused(std::string_view worn, std::string_view made) {
     const bool copy = worn.find("_Look") != std::string_view::npos ||
-                      worn.find("_Blade") != std::string_view::npos;
+                      worn.find("_Blade") != std::string_view::npos ||
+                      worn.find("_Skin_") != std::string_view::npos;  // (an installed model's gear copy, phase 3)
     return copy && !made.empty() && made != worn;
 }
 // The equipment slot each of them lands in (seen in the game: the sword in
@@ -1323,6 +1324,11 @@ public:
     // Planner shows the plain copies again (a carried Link plays Link's own Eaten, as 0.13.0 rc2). One log line.
     void SetCarryActors(std::vector<std::string> actors) { carry_actors_ = std::move(actors); }
     bool CarryOff() const { return carry_off_.load(); }
+    // design-custom-models-0145 phase 3 (N4): the installed models with a skeleton of their own (CoopSkins::
+    // OwnSkeletonActors: a pack-form model's puppets). With a Character Select character's (IsCharacterActor) they take
+    // no pose copy and get their player's AS variables (row 307) instead (OwnSkeleton).
+    void SetOwnSkeletonActors(std::vector<std::string> actors) { own_skeleton_actors_ = std::move(actors); }
+    bool OwnSkeleton(std::string_view actor) const;
     // fix-fairy-no-pack-0142: the pack's look copies (`<actor>_Look<k>`, LookItemName: the fairies' Dm_Npc_Navi copies)
     // the game keeps refusing (kRefusedTunicFallback in a row) while none was ever made: the copies are not in the
     // actor table it reads (no pack where it reads it, an older pack). LookCopiesOff() then stays true for the session
@@ -2201,6 +2207,7 @@ private:
     // fix-players-invisible-until-load-0144: counts a state-4 drop in this scene; true when it put `actor` on DroppedHere.
     bool DroppedInScene(const std::string& actor, const std::string& who);
     std::vector<std::string> carry_actors_;        // SetCarryActors (sorted)
+    std::vector<std::string> own_skeleton_actors_;  // SetOwnSkeletonActors (sorted)
     std::atomic<bool> carry_off_{false};
     bool carry_made_ = false;                      // a carry twin was taken once: the game makes them
     std::map<std::string, int> carry_timeouts_;    // by actor name: create timeouts before one was made
@@ -2474,6 +2481,10 @@ struct PlannerSettings {
     // player who wears one with the same hash is shown in it, before a character or a colour. Empty: none installed,
     // or LICHII_COOP_SKINS=0 (off).
     std::vector<CoopSkins::PackSkin> skins;
+    // Phase 3: their real Player copies the pack lists (CoopNativePlayer::PackNativeSkins, sorted), and how many distinct
+    // models are shown at once (N2, LICHII_COOP_SKINS_MAX).
+    std::vector<std::string> native_skins;
+    std::size_t skins_cap = CoopSkins::kShownCap;
 };
 
 // Character Select (github.com/snaildev99/OoT-Character-Select): a player there
