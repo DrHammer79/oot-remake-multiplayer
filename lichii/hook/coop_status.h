@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"  // StatusLook (P1)
+#include "coop_cond_proofs.h"           // design-rogue-item-upgrades-0144 P3: Burning / ElectricShock by their proofs
 #include "coop_colors.h"  // ModelOf
 #include "coop_puppet.h"  // CoopPuppet::Guest
 
@@ -56,7 +57,15 @@ struct TypeKind {
 // have no line yet (no 65 / 60-frame look but type 1's): one line each here when the owner's log shows them (U5).
 // Types 6, 7, 9, 10, 11, 15, 16 seen in those logs are stuns and short world states (Floormaster Stun_Start 240,
 // Torch Slug HammerStun_St 300, Stalfos 240; a 1-frame Player word): the stun look is StunLooks' (row 344), not ours.
-inline constexpr std::array<TypeKind, 2> kTable{TypeKind{1, Kind::frozen}, TypeKind{3, Kind::sleep_paralysis}};
+// design-rogue-item-upgrades-0144 P3: Burning 0 and ElectricShock 2 (design fact 4's expectation) are mapped once their
+// in-game proof passed (coop_cond_proofs.h PROOF COND0 / COND2, the same switch that turns their item rows on); until
+// then their entry maps to none (not sent, as before). Their copies' looks then run as frozen's: the owner's left
+// (its 65 / 60-frame timer) + kGuardMs, ended with the owner's off or kSilentMs after it went silent (StatusLooks).
+inline constexpr std::array<TypeKind, 4> kTable{
+    TypeKind{CoopCondProofs::kBurning, CoopCondProofs::kBurningLive ? Kind::burning : Kind::none},
+    TypeKind{1, Kind::frozen},
+    TypeKind{CoopCondProofs::kElectricShock, CoopCondProofs::kElectricShockLive ? Kind::shocked : Kind::none},
+    TypeKind{3, Kind::sleep_paralysis}};
 
 constexpr Kind KindOf(int type) {
     for (const TypeKind& t : kTable) {
@@ -66,7 +75,7 @@ constexpr Kind KindOf(int type) {
 }
 constexpr std::optional<int> TypeOf(Kind kind) {
     for (const TypeKind& t : kTable) {
-        if (t.kind == kind) return t.type;
+        if (t.kind == kind && kind != Kind::none) return t.type;   // (an unproven entry maps to none: no type)
     }
     return std::nullopt;
 }
