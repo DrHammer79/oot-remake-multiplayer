@@ -51,6 +51,10 @@ const char* NameOf(Item item) {
     case Item::shield: return "shield";
     case Item::dins_fire: return "dins_fire";
     case Item::nayrus_love: return "nayrus_love";
+    case Item::kokiri_sword: return "kokiri_sword";
+    case Item::master_sword: return "master_sword";
+    case Item::great_sword: return "great_sword";
+    case Item::effect: return "effect";
     }
     return "?";
 }
@@ -118,11 +122,18 @@ std::string Loadout::Show() const {
     return s;
 }
 
-std::vector<Owned> Effects(std::span<const Owned> owned, Item item) {
+bool Acts(const Row& row, Item item, Blow blow) {
+    const auto& h = row.on_hit;
+    return ra::Covers(row.item, item, blow.weapon) && (!h.spin_only || IsSpin(blow.word)) &&
+           (!h.finisher_only || IsFinisher(blow.word));
+}
+
+std::vector<Owned> Effects(std::span<const Owned> owned, Item item, std::uint32_t weapon) {
     std::vector<Owned> out;
     for (const HitBlock b : {HitBlock::scale, HitBlock::make, HitBlock::cond}) {
         for (const Owned& o : owned) {
-            if (o.row != nullptr && o.row->item == item && item != Item::none && o.row->on_hit.block == b) {
+            if (o.row != nullptr && item != Item::none && ra::Covers(o.row->item, item, weapon) &&
+                o.row->on_hit.block == b) {
                 out.push_back(o);
             }
         }
@@ -130,10 +141,11 @@ std::vector<Owned> Effects(std::span<const Owned> owned, Item item) {
     return out;
 }
 
-std::int32_t Scale(std::span<const Owned> owned, Item item, std::int32_t sum, std::vector<const Row*>* said) {
+std::int32_t Scale(std::span<const Owned> owned, Item item, std::int32_t sum, std::vector<const Row*>* said,
+                   Blow blow) {
     if (sum <= 0) return sum;
-    for (const Owned& o : Effects(owned, item)) {
-        if (o.row->on_hit.block != HitBlock::scale) continue;
+    for (const Owned& o : Effects(owned, item, blow.weapon)) {
+        if (o.row->on_hit.block != HitBlock::scale || !Acts(*o.row, item, blow)) continue;
         const std::int32_t was = sum;
         sum = CoopRogueEffects::Scaled(sum, ra::At(*o.row, o.row->on_hit.pct, o.level));
         if (said != nullptr && sum != was) said->push_back(o.row);
@@ -141,9 +153,19 @@ std::int32_t Scale(std::span<const Owned> owned, Item item, std::int32_t sum, st
     return sum;
 }
 
-bool Strikes(std::span<const Owned> owned, Item item) {
+bool NeedsWord(std::span<const Owned> owned, Item item, std::uint32_t weapon) {
     for (const Owned& o : owned) {
-        if (o.row != nullptr && item != Item::none && o.row->item == item &&
+        if (o.row != nullptr && item != Item::none && ra::Covers(o.row->item, item, weapon) &&
+            (o.row->on_hit.spin_only || o.row->on_hit.finisher_only)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Strikes(std::span<const Owned> owned, Item item, std::uint32_t weapon) {
+    for (const Owned& o : owned) {
+        if (o.row != nullptr && item != Item::none && ra::Covers(o.row->item, item, weapon) &&
             (o.row->on_hit.block == HitBlock::make || o.row->on_hit.block == HitBlock::cond)) {
             return true;
         }
@@ -151,13 +173,13 @@ bool Strikes(std::span<const Owned> owned, Item item) {
     return false;
 }
 
-Strike Plan(std::span<const Owned> owned, Item item, bool spin, std::uint64_t seed) {
+Strike Plan(std::span<const Owned> owned, Item item, Blow blow, std::uint64_t seed) {
     Strike s;
     std::uint64_t salt = 0;
-    for (const Owned& o : Effects(owned, item)) {
+    for (const Owned& o : Effects(owned, item, blow.weapon)) {
         const auto& h = o.row->on_hit;
         ++salt;
-        if (h.block == HitBlock::scale || (h.spin_only && !spin)) continue;
+        if (h.block == HitBlock::scale || !Acts(*o.row, item, blow)) continue;
         if (!Roll(seed, salt, ra::At(*o.row, h.chance, o.level))) continue;
         if (h.block == HitBlock::make) {
             s.makes.push_back(Strike::Make{o.row, o.level, ra::At(*o.row, h.count, o.level)});
@@ -184,7 +206,7 @@ std::vector<Vec3> Places(const Vec3& at, std::uint32_t count, std::uint32_t ring
 }
 
 std::uint64_t Spins::Key(std::uint64_t now_ms) {
-    if (last_ms_ == 0 || now_ms < last_ms_ || now_ms - last_ms_ > kSpinGapMs) {
+    if (last_ms_ == 0 || now_ms < last_ms_ || now_ms - last_ms_ > gap_ms_) {
         ++seq_;
     }
     last_ms_ = now_ms == 0 ? 1 : now_ms;
