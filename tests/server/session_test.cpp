@@ -14312,6 +14312,31 @@ TEST_CASE("fix-regress-hookshot-0144: world changes made just after a scene load
   CHECK(messages_to<WorldBreak>(h, 3).size() == 1);
 }
 
+TEST_CASE("fix-regress-hookshot-0144: one player moving many objects at once is never refused, a flood still is") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.clear();
+  // Ten objects moving for 3 s, each at its game's 20 a second (v0.14.4's first cap refused this after 120).
+  for (int tick = 0; tick < 60; ++tick) {
+    for (std::uint64_t o = 1; o <= 10; ++o) {
+      h.receive(2, WorldMove{0, "Graveyard", 0x700 + o, h.now, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, 0},
+                kChannelObjectSamples);
+    }
+    h.now += 50'000;
+  }
+  CHECK(messages_to<WorldMove>(h, 1).size() == 600);
+  CHECK(h.session.guard_refusals(2) == 0);
+  // One object flooded: refused past its burst.
+  h.clear();
+  for (int i = 0; i < 100; ++i) {
+    h.receive(2, WorldMove{0, "Graveyard", 0x800, h.now, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, 0},
+              kChannelObjectSamples);
+  }
+  CHECK(messages_to<WorldMove>(h, 1).size() == coop::protocol::spawn_guard::kWorldMoveBurst);
+  CHECK(h.session.guard_refusals(2) == 100 - coop::protocol::spawn_guard::kWorldMoveBurst);
+}
+
 TEST_CASE("fix-regress-hookshot-0144: a joiner's world changes before its first sample are held, then relayed") {
   ObjectHarness h;
   h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);

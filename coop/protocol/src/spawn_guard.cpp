@@ -125,6 +125,30 @@ std::string_view Text(Verdict v) {
   return "?";
 }
 
+bool MoveBudget::Take(std::uint64_t hash, std::uint64_t now_us) {
+  Mover* mover = nullptr;
+  Mover* idle = nullptr;
+  for (Mover& m : movers_) {
+    if (m.hash == hash) {
+      mover = &m;
+      break;
+    }
+    if (now_us - m.last_us >= kWorldMoverIdleUs) idle = &m;
+  }
+  if (mover == nullptr) {
+    if (idle != nullptr) {
+      *idle = Mover{hash, now_us, {}};
+      mover = idle;
+    } else if (movers_.size() < kWorldMovers) {
+      mover = &movers_.emplace_back(Mover{hash, now_us, {}});
+    } else {
+      return false;  // more objects moving at once than one Link can move
+    }
+  }
+  mover->last_us = now_us;
+  return mover->rate.Take(now_us, kWorldMoveBurst, kWorldMoveRefillUs);
+}
+
 Verdict Budget::Take(Kind kind, bool trial, std::size_t live, std::uint64_t now_us) {
   if (kind == Kind::refused) return Verdict::actor;
   const Limits l = LimitsFor(kind, trial);
