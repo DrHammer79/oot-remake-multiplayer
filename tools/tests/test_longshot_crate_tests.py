@@ -1,4 +1,6 @@
 """tools/ci/longshot_crate_tests.py: which crates it tests (made-up tree and patches; no Rust, no network)."""
+import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -80,6 +82,72 @@ class CrateList(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             names, missing = t.crates(d, d)
             self.assertEqual((names, missing), ([], ["builder/crates/crash"]))
+
+
+MENU = "testing_game::tests::the_menu_passes_its_tests"
+OTHER = "testing_game::tests::the_mods_tab_passes_its_tests"
+
+
+def output(*failed, passed=288):
+    """What cargo test --no-fail-fast prints for these failed tests in one target"""
+    text = "".join("test %s ... FAILED\n" % f for f in failed)
+    text += "test result: %s. %d passed; %d failed; 0 ignored; 0 measured\n" % (
+        "FAILED" if failed else "ok", passed, len(failed))
+    if failed:
+        text += "error: test failed, to rerun pass `-p modtool --lib`\nerror: 1 target failed:\n    `-p modtool --lib`\n"
+    return (101 if failed else 0), text
+
+
+COMPILE = (101, "error[E0308]: mismatched types\nerror: could not compile `modtool` (lib test)\n")
+FLAKE = output(MENU)
+GREEN = output(passed=1)
+
+
+class Rerun(unittest.TestCase):
+    def go(self, *results, name="modtool"):
+        calls, left = [], list(results)
+
+        def run(cmd):
+            calls.append(cmd)
+            return left.pop(0)
+
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            code = t.run_crate(name, "cargo", "x", 4, run)
+        self.assertEqual(left, [], "every expected run happened")
+        return code, calls, log.getvalue()
+
+    def test_sole_flake_passes_on_rerun_alone(self):
+        code, calls, log = self.go(FLAKE, GREEN)
+        self.assertEqual(code, 0)
+        self.assertIn("--no-fail-fast", calls[0])
+        self.assertEqual(calls[1][-3:], ["--", "--exact", MENU])
+        self.assertIn("RERUN 1 of 2", log)
+
+    def test_flake_and_another_failure_is_red_at_once(self):
+        self.assertEqual(self.go(output(MENU, OTHER))[0], 101)
+
+    def test_other_failure_alone_is_red_at_once(self):
+        self.assertEqual(self.go(output(OTHER))[0], 101)
+
+    def test_compile_error_is_red_at_once(self):
+        self.assertEqual(self.go(COMPILE)[0], 101)
+        self.assertEqual(self.go((101, FLAKE[1] + COMPILE[1]))[0], 101)
+
+    def test_crashed_target_beside_the_flake_is_red_at_once(self):
+        crash = FLAKE[1].replace("1 target failed", "2 targets failed")
+        self.assertEqual(self.go((101, crash))[0], 101)
+        self.assertEqual(self.go((101, FLAKE[1] + "  process didn't exit successfully: x (signal: 11)\n"))[0], 101)
+
+    def test_three_reds(self):
+        code, calls, log = self.go(FLAKE, FLAKE, FLAKE)
+        self.assertEqual((code, len(calls)), (101, 3))
+        self.assertIn("RERUN 2 of 2", log)
+
+    def test_rerun_that_ran_no_test_is_red(self):
+        self.assertEqual(self.go(FLAKE, output(passed=0))[0], 1)
+
+    def test_no_rerun_for_another_crate(self):
+        self.assertEqual(self.go(FLAKE, name="crash")[0], 101)
 
 
 if __name__ == "__main__":

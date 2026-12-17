@@ -8,7 +8,8 @@ Runs `cargo test -p <crate>` for crash and for every Longshot crate a patch of -
 diff headers: builder/crates/<dir>/ or game/crates/<dir>/), one crate per invocation (modtool turns on features the game's
 crates must not see, so crates are never unified), with the pinned Rust and the crates Cargo.lock pins, offline, as
 Longshot's own scripts/longshot_builder.py packages (same toolchain, linker, sysroot, shaderc). Every crate is run even
-when an earlier one fails; exits 1 if any failed, naming each one. --list prints the crates and runs nothing.
+when an earlier one fails; exits 1 if any failed, naming each one. A FLAKY test that is a crate's only failure runs again
+alone (at most twice), and the log says so. --list prints the crates and runs nothing.
 Python's standard library only (plus Longshot's scripts/, put on the path here)."""
 import argparse
 import glob
@@ -35,6 +36,18 @@ SKIP = {
          "49825125528); our patches touch only build-driver's bug_report.rs"),
     ],
 }
+# Tests that fail by chance on a busy runner but also hold real checks, so they are not left out: when one is the ONLY
+# failure of its crate it runs again, alone, at most RERUNS times; still red = the job is red. Re-check at a new PIN-v4.
+FLAKY = {
+    "modtool": [
+        ("testing_game::tests::the_menu_passes_its_tests",
+         "upstream timing: a worst-frame cost limit beside the menu's layout checks (4.49 > 4.11 ms, 3.54 ms in Build "
+         "full 50005080819)"),
+    ],
+}
+RERUNS = 2
+FAILED_RE = re.compile(r"^test (.+?) \.\.\. FAILED\s*$", re.M)
+RESULT_RE = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed;", re.M)
 DIR_RE = re.compile(r"^(?:---|\+\+\+) [ab]/((?:builder|game)/crates/[^/\s]+)/")
 NAME_RE = re.compile(r"^name\s*=\s*\"([^\"]+)\"", re.M)
 
@@ -139,7 +152,47 @@ def cargo_cmd(cargo, name, triple, jobs=0):
     cmd = [cargo, "test", "--locked", "--offline", "-p", name, "--target", triple] + (
         ["--jobs", str(jobs)] if jobs else [])
     skips = sum((["--skip", test] for test, _ in SKIP.get(name, [])), [])
+    if name in FLAKY:
+        cmd.append("--no-fail-fast")  # so a flaky failure in one target does not leave the later targets unrun
     return cmd + (["--", "--exact"] + skips if skips else [])
+
+
+def sole_flake(name, output):
+    """The FLAKY test that is the one and only thing wrong in output (cargo test --no-fail-fast of crate name), or None:
+    exactly one test failed, it is in FLAKY, its one target failed as tests do, and nothing crashed or failed to build"""
+    failed = FAILED_RE.findall(output)
+    if len(failed) != 1 or failed[0] not in [test for test, _ in FLAKY.get(name, [])]:
+        return None
+    if sum(int(n) for _, n in RESULT_RE.findall(output)) != 1 or "error: 1 target failed" not in output:
+        return None
+    if "could not compile" in output or "process didn't exit successfully" in output:
+        return None
+    return failed[0]
+
+
+def run_crate(name, cargo, triple, jobs, run):
+    """The exit code of crate name's tests; run(cmd) -> (exit code, output). A sole FLAKY failure runs again alone"""
+    code, output = run(cargo_cmd(cargo, name, triple, jobs))
+    test = sole_flake(name, output) if code else None
+    if test is None:
+        return code
+    why = dict(FLAKY[name])[test]
+    alone = [cargo, "test", "--locked", "--offline", "-p", name, "--target", triple] + (
+        ["--jobs", str(jobs)] if jobs else []) + ["--", "--exact", test]
+    for attempt in range(1, RERUNS + 1):
+        print("::warning::RERUN %d of %d: %s: %s was the only failure (%s); running it again alone" % (
+            attempt, RERUNS, name, test, why), flush=True)
+        code, output = run(alone)
+        passed = sum(int(n) for n, _ in RESULT_RE.findall(output))
+        if code == 0 and passed == 1:
+            print("longshot_crate_tests: %s: %s passed on rerun %d" % (name, test, attempt), flush=True)
+            return 0
+        if code == 0:
+            print("::error::%s: the rerun of %s ran %d tests, not 1" % (name, test, passed))
+            return 1
+        if RESULT_RE.search(output) is None or "could not compile" in output:
+            return code  # the rerun itself broke: not the flake
+    return code
 
 
 def main(argv=None):
@@ -171,13 +224,22 @@ def main(argv=None):
     cache = os.path.abspath(a.cache)
     work = os.path.abspath(a.work or cache + "-work")
     cargo, triple, env = cargo_env(lb, rt, cache, work)
+    def run(cmd):
+        """cmd's output printed as it comes and returned with its exit code"""
+        lines = []
+        with subprocess.Popen(cmd, cwd=source, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              encoding="utf-8", errors="replace") as proc:
+            for line in proc.stdout:
+                print(line, end="", flush=True)
+                lines.append(line)
+        return proc.returncode, "".join(lines)
+
     failed = []
     for name in names:
         for test, why in SKIP.get(name, []):
             print("longshot_crate_tests: %s: %s left out: %s" % (name, test, why))
-        cmd = cargo_cmd(cargo, name, triple, a.jobs)
         print("::group::cargo test -p %s" % name, flush=True)
-        code = subprocess.run(cmd, cwd=source, env=env).returncode
+        code = run_crate(name, cargo, triple, a.jobs, run)
         print("::endgroup::", flush=True)
         if code:
             failed.append(name)
