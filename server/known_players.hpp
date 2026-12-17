@@ -24,6 +24,7 @@ namespace coop::server {
 inline constexpr std::uint32_t kKnownMinutes = 10;     // (chosen) played this long with the host: known
 inline constexpr std::uint32_t kRegularMinutes = 60;   // (chosen) the official game's regulars: on an earlier day
 inline constexpr std::size_t kMaxKnownLines = 4096;
+inline constexpr std::size_t kMaxKnownFileBytes = 4u << 20;   // coop-known.txt is read up to this (4096 lines of ~150 letters)
 inline constexpr std::int32_t kKnownSinceNoteDays = 7;   // the question names the "since" day this long
 
 class KnownPlayers {

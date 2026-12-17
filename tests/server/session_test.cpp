@@ -9058,6 +9058,30 @@ TEST_CASE("perma ban P2: after a ban a player the host knows joins at once, a st
   CHECK(join_id(h, 6, "Pest2", 9, 8) == Refused{RefuseReason::banned});   // (its PC)
 }
 
+TEST_CASE("perma ban P2: a flood of strangers after a ban tells the host only about the knocks that wait") {
+  IdHost host;
+  SessionConfig config = id_config(host);
+  config.max_held_joins = 2;
+  config.silence_timeout_us = 60'000'000;
+  Harness h(config);
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3));
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  REQUIRE(host.list->bans() == 1);
+  std::size_t full = 0;
+  for (std::uint8_t i = 0; i < 20; ++i) {
+    h.run(5'000'000);   // (past the message rate: every line the host is sent arrives)
+    const auto r = join_id(h, 10 + i, "Knock" + std::to_string(i), static_cast<std::uint8_t>(20 + i),
+                           static_cast<std::uint8_t>(60 + i), 0x0A000001u + i);
+    if (r) ++full;   // (full while two wait; turned away once those knocks are over)
+  }
+  CHECK(full == 18);
+  CHECK(h.session.stats().joins_held == 2);
+  std::size_t told = 0;
+  for (const Chat& chat : all_to<Chat>(h, 1)) told += chat.text.find(" asks to join: ") != std::string::npos ? 1 : 0;
+  CHECK(told == 2);
+}
+
 TEST_CASE("perma ban P2: the first days after the update the question says why friends are asked, an old game is held") {
   IdHost host;
   SessionConfig config = id_config(host);   // (no coop-known.txt yet: a fresh one, since today)
