@@ -207,10 +207,26 @@ function Install-SquadalaBuilder {
         [System.IO.File]::WriteAllBytes($new, $bytes)
         # (the program before is kept as <program>.previous until a game is built with the new one, longshot-install.ps1
         # Complete-SquadalaProgram; a .previous already there is the last program a game was built with: kept)
-        if ((Test-Path -LiteralPath $program) -and -not (Test-Path -LiteralPath "$program.previous")) {
-            Move-Item -LiteralPath $program -Destination "$program.previous" -Force
+        # (kit-test-intermittent-0144: each move tried again for up to 10 s while the file is held, a game of the old
+        # program still ending or a virus scanner reading the new one; never a half update: the old one goes back)
+        $step = { param([string]$From, [string]$To)
+            $until = [DateTime]::UtcNow.AddSeconds(10)
+            while ($true) {
+                try { Move-Item -LiteralPath $From -Destination $To -Force -ErrorAction Stop; return }
+                catch { if ([DateTime]::UtcNow -ge $until) { throw }; Start-Sleep -Milliseconds 250 }
+            }
         }
-        Move-Item -LiteralPath $new -Destination $program -Force
+        $movedOld = $false
+        if ((Test-Path -LiteralPath $program) -and -not (Test-Path -LiteralPath "$program.previous")) {
+            & $step $program "$program.previous"
+            $movedOld = $true
+        }
+        try { & $step $new $program }
+        catch {
+            if ($movedOld) { try { Move-Item -LiteralPath "$program.previous" -Destination $program -Force -ErrorAction Stop } catch { } }
+            Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
+            throw "The new Squadala builder could not be put in place: $program is still in use (a game still ending, or a virus scanner reading it). Nothing was changed: close the game and start again."
+        }
         return $result
     } finally {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
