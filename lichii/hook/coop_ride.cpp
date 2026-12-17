@@ -48,7 +48,7 @@ void DropCopies(std::vector<HorseSeen>& horses, const std::vector<std::uint64_t>
 namespace {
 std::mutex g_copies_mutex;
 std::vector<std::uint64_t> g_copy_horses;  // guarded
-std::vector<std::uint64_t> g_refused;      // guarded
+std::vector<RefusedHorse> g_refused;       // guarded
 } // namespace
 
 void SetCopyHorseActors(std::vector<std::uint64_t> actors) {
@@ -66,14 +66,15 @@ bool IsCopyHorse(std::uint64_t actor) {
     return actor != 0 && std::find(g_copy_horses.begin(), g_copy_horses.end(), actor) != g_copy_horses.end();
 }
 
-void RefuseCopyHorse(std::uint64_t actor) {
+void RefuseCopyHorse(std::uint64_t actor, bool unlockable) {
     std::lock_guard lock(g_copies_mutex);
-    if (actor != 0 && g_refused.size() < 16 && std::find(g_refused.begin(), g_refused.end(), actor) == g_refused.end()) {
-        g_refused.push_back(actor);
+    if (actor != 0 && g_refused.size() < 16 &&
+        std::none_of(g_refused.begin(), g_refused.end(), [actor](const RefusedHorse& r) { return r.actor == actor; })) {
+        g_refused.push_back(RefusedHorse{actor, unlockable});
     }
 }
 
-std::vector<std::uint64_t> TakeRefusedCopyHorses() {
+std::vector<RefusedHorse> TakeRefusedCopyHorses() {
     std::lock_guard lock(g_copies_mutex);
     return std::exchange(g_refused, {});
 }
@@ -290,6 +291,61 @@ std::optional<proto::PlayerRide> Rider::Tick(bool riding, const std::optional<Ve
     return std::nullopt;
 }
 
+// ---------------------------------------------------------------- NoRidePrompt
+
+NoRidePrompt::Step NoRidePrompt::Frame(const std::vector<Copy>& copies) {
+    Step out;
+    const auto live = [&copies](std::uint64_t actor) {
+        return std::any_of(copies.begin(), copies.end(), [actor](const Copy& c) { return c.actor == actor; });
+    };
+    for (auto it = tries_.begin(); it != tries_.end();) {
+        it = live(it->first) ? std::next(it) : tries_.erase(it);
+    }
+    for (auto it = done_.begin(); it != done_.end();) {
+        it = live(it->first) ? std::next(it) : done_.erase(it);
+    }
+    for (const Copy& c : copies) {
+        if (c.actor == 0 || c.sender == 0) {
+            continue;
+        }
+        const auto said = done_.find(c.actor);
+        if (said != done_.end() && !said->second) {
+            continue;  // given up (refused: deleted by the next ride Frame)
+        }
+        char line[200];
+        if (((c.reasons >> kReason) & 1u) != 0) {
+            tries_.erase(c.actor);
+            if (said == done_.end()) {
+                done_[c.actor] = true;
+                std::snprintf(line, sizeof line,
+                              "P%u's horse copy %#llx: no ride prompt (the game's attention switch)",
+                              unsigned(c.number), static_cast<unsigned long long>(c.actor));
+                out.lines.push_back(line);
+            }
+            continue;
+        }
+        // Our bit clear (never set, or the copy was re-made at this address): switch it off.
+        if (said != done_.end()) {
+            done_.erase(said);
+        }
+        const auto t = tries_.find(c.actor);
+        if (t != tries_.end() && t->second >= kTries) {
+            done_[c.actor] = false;
+            tries_.erase(t);
+            std::snprintf(line, sizeof line,
+                          "P%u's horse copy %#llx: her ride prompt would not switch off after %u calls: given up",
+                          unsigned(c.number), static_cast<unsigned long long>(c.actor), kTries);
+            out.warnings.push_back(line);
+            out.refuse.push_back(c.actor);
+            continue;
+        }
+        if (!out.call) {
+            out.call = c;
+        }
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------- Rides
 
 void Rides::Receive(const proto::PlayerRide& ride, std::uint64_t now_us) {
@@ -350,7 +406,7 @@ std::uint8_t Rides::FlagsOf(std::uint8_t number, std::uint64_t now_us) {
 }
 
 std::vector<CoopPose::CopyTarget> PoseTargets(const std::map<std::uint64_t, std::uint64_t>& live) {
-    // Ride keys: kKeyBit | number << 32 | mount (Plan); the other copy kinds have other bits of 58-63 set.
+    // Ride keys: kKeyBit | number << 32 | serial (Plan: the newest copy is the highest); the other copy kinds have other bits of 58-63 set.
     constexpr unsigned kKindShift = 58;
     std::vector<CoopPose::CopyTarget> out;
     for (const auto& [key, actor] : live) {
@@ -433,7 +489,16 @@ std::vector<CoopSpawn::Copy> Rides::Plan(const std::optional<std::string>& scene
         if (const auto no = refused_.find(r.number); no != refused_.end() && no->second == mount) {
             continue;  // design-epona-native-seat-0144 read guard: this mount's copy was linked by the horse manager
         }
-        c.key = kKeyBit | (std::uint64_t(r.number) << 32) | mount;
+        // design-epona-p4-fail-0144 P1 (fault 2): the key's low bits are a serial per player, not the mount. The
+        // Director makes one actor per key and never twice, and the mount goes up only when the RIDER's side starts
+        // again: a watcher who left and came back (or had a cutscene) got the spent key and no horse. A new serial
+        // when they were not shown last frame or the mount changed; else the same (riding <-> free, a seat: no blink).
+        Serial& s = serials_[r.number];
+        if (s.serial == 0 || shown_.count(r.number) == 0 || s.mount != mount) {
+            ++s.serial;
+            s.mount = mount;
+        }
+        c.key = kKeyBit | (std::uint64_t(r.number) << 32) | s.serial;
         c.actor = seat_only ? std::string(kHorse) : ride->message.horse;
         // design-epona-native-seat-0144 P1: the game's own horse (her brain held by the Director's hold entry,
         // CopyHorseActors), placed with her setter so her physics takes the place written.
@@ -734,12 +799,18 @@ public:
         rides_.SetNative(HorseSeatOn());
         if (rides_.Native()) {
             const auto live = CoopSpawn::TheDirector().Live();
-            for (const u64 refused : TakeRefusedCopyHorses()) {
+            for (const RefusedHorse& refused : TakeRefusedCopyHorses()) {
                 for (const auto& t : PoseTargets(live)) {
-                    if (t.actor == refused) {
-                        LOG_WARNING(Core, "coop: ride: P{}'s horse copy (actor {:#x}) is linked by our horse manager: "
-                                          "deleted (read guard, never expected)",
-                                    t.number, refused);
+                    if (t.actor == refused.actor) {
+                        if (refused.unlockable) {
+                            LOG_WARNING(Core, "coop: ride: P{}'s horse copy (actor {:#x}): her ride prompt would not "
+                                              "switch off: deleted (a copy we cannot lock is not kept)",
+                                        t.number, refused.actor);
+                        } else {
+                            LOG_WARNING(Core, "coop: ride: P{}'s horse copy (actor {:#x}) is linked by our horse "
+                                              "manager: deleted (read guard, never expected)",
+                                        t.number, refused.actor);
+                        }
                         rides_.Refuse(t.number);
                     }
                 }
