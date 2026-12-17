@@ -3198,6 +3198,9 @@ public:
             } else if (session == nullptr) {
                 RogueBossIdle();  // design-rogue-bosses B0: no run: nothing listed
             }
+            if (session == nullptr || server_now_us == 0) {
+                DropTestKills();
+            }
             return;
         }
         solo_names_.clear();  // (a session walks with its own cache)
@@ -8607,6 +8610,19 @@ private:
             poses.push_back(w);
             LOG_INFO(Core, "coop: test drop {} {:#x} from {:.2f} {:.2f} {:.2f} by {:.0f} m ({:.1f} m from Link)", name,
                      best, at[0], at[1], at[2], metres, best_m);
+        }
+    }
+
+    // The test script's kill / hit / stun asked with no co-op session: nothing can do them, so say it and drop them
+    // (kept, they would land in a later session).
+    static void DropTestKills() {
+        std::vector<TestStrike> strikes;
+        {
+            std::lock_guard lock(KeyRefundMutex());
+            strikes.swap(TestKillQueue());
+        }
+        if (!strikes.empty()) {
+            LOG_INFO(Core, "coop: test hit/kill: no co-op session");
         }
     }
 
