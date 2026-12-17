@@ -226,7 +226,7 @@ std::string_view WhyName(Why why) {
 }
 
 std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_at, std::span<const Candidate> candidates,
-                                   const Mood& mood) {
+                                   const Mood& mood, bool hold) {
     const Candidate* nearest = nullptr;
     float nearest_m = 0.0f;
     const Candidate* kept = nullptr;
@@ -256,6 +256,7 @@ std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_a
         return std::nullopt;
     }
     const Why why = mood.stunned ? Why::stunned : Why::nearest;
+    if (hold && kept != nullptr) return Pick{kept->player, kept_m, false, why};  // C1: within an attack
     if (!mood.stunned && hitter != nullptr) {
         const bool changed = now == current_.end() || now->second != hitter->player;
         current_[boss] = hitter->player;
@@ -273,6 +274,60 @@ void Policy::Keep(std::span<const std::uint64_t> bosses) {
     std::erase_if(current_, [bosses](const auto& e) {
         return std::find(bosses.begin(), bosses.end(), e.first) == bosses.end();
     });
+}
+
+bool LandOnly(std::string_view actor) { return actor == kMorpha; }
+
+std::optional<std::string_view> FollowsRoot(std::string_view actor) {
+    if (actor == kMorphaTentacle) return kMorpha;
+    return std::nullopt;
+}
+
+bool KeepsOurLink(std::string_view actor, std::optional<std::int32_t> now_attack) {
+    return (actor == kMorpha || actor == kMorphaTentacle) && now_attack == kMorphaSpin;
+}
+
+void FilterLand(std::span<Candidate> candidates, std::uint32_t in_water) {
+    for (Candidate& c : candidates) {
+        if (c.player != 0 && c.player < 32 && (in_water >> c.player & 1u) != 0) c.ok = false;
+    }
+}
+
+void FilterOurLink(std::span<Candidate> candidates) {
+    for (Candidate& c : candidates) {
+        if (c.player != 0) c.ok = false;
+    }
+}
+
+bool InWaterBits(std::uint32_t as_move_bits) {
+    constexpr auto at = [] {
+        for (std::size_t i = 0; i < proto::kAsVarMoveBools.size(); ++i) {
+            if (proto::kAsVarMoveBools[i] == "InWater") return i;
+        }
+        return proto::kAsVarMoveBools.size();
+    }();
+    static_assert(at < proto::kAsVarMoveBools.size());
+    return (as_move_bits >> at & 1u) != 0;
+}
+
+bool AttackHold::Held(std::uint64_t boss, std::uint64_t now_us, std::optional<std::uint64_t> sign) {
+    if (!sign) {
+        state_.erase(boss);
+        return false;
+    }
+    auto [it, fresh] = state_.try_emplace(boss);
+    State& s = it->second;
+    if (fresh || s.sign != *sign) {
+        s.sign = *sign;
+        s.since = now_us;
+        return false;
+    }
+    const std::uint64_t age = now_us - s.since;
+    return age >= kAttackWindowUs && age < kAttackHoldMaxUs;
+}
+
+void AttackHold::Keep(std::span<const std::uint64_t> bosses) {
+    std::erase_if(state_, [&](const auto& e) { return std::find(bosses.begin(), bosses.end(), e.first) == bosses.end(); });
 }
 
 void Board::SetSelf(std::uint8_t self) {
