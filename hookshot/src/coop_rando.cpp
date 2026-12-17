@@ -2399,6 +2399,27 @@ void Rando::SwitchOthersOff(const Plan& plan) {
     }
 }
 
+// fix-regress-hookshot-0144: a build that made no seed (OOTRR failed, a held file, no seed file, the game's close)
+// switches the seeds it switched off on again, so the seed played before plays on at the next start (as v0.14.3, which
+// switched them off only once the new seed was made). The merge still reads one seed: with the new folder missing,
+// merge_tables.py one_seed keeps the one that is on. A refresh keeps its seed whatever happens: the others stay off.
+void Rando::SwitchOthersBack(const Plan& plan) {
+    if (plan.what != Plan::Do::build || plan.off.empty()) return;
+    std::error_code ec;
+    if (fs::is_regular_file(loader_.Root() / CoopMods::FromUtf8(plan.folder) / kSeedFile, ec)) return;
+    std::string failed;
+    for (const std::string& name : plan.off) {
+        std::string problem;
+        if (!loader_.AskOn(name, true, &problem)) failed += (failed.empty() ? "" : "; ") + name + ": " + problem;
+    }
+    if (hooks_.log) {
+        std::string names;
+        for (const std::string& n : plan.off) names += (names.empty() ? "" : ", ") + n;
+        hooks_.log("randomizer: " + plan.folder + " was not made: the seeds switched off for it are on again (" + names +
+                   ")" + (failed.empty() ? std::string() : "; not switched: " + failed));
+    }
+}
+
 void Rando::NoteMergeSeed(const Plan& plan) {
     const fs::path path = loader_.Root() / kFolder / kMergeSeedFile;
     std::error_code ec;
@@ -2613,6 +2634,7 @@ void Rando::Work(Plan plan, Want want) {
             }
             SwitchOthersOff(plan);   // fix-rando-old-seed-merge-0144: before the build, not once it is current
             Build(plan, want);
+            SwitchOthersBack(plan);  // fix-regress-hookshot-0144: no seed made: the one played before plays on
             {
                 const std::lock_guard lock(mutex_);
                 generating_ = false;
