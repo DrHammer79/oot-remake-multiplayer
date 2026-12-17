@@ -109,17 +109,18 @@ TEST_CASE("rush end (f): alive, another scene, no session or a Trial run: nothin
 TEST_CASE("rush end (g): not taken: asked again, at most 3 times") {
     RushEnd r;
     Dies(r);
-    std::uint64_t now = 5 * kS;
     int asks = 0;
-    for (int i = 0; i < 6; ++i) {
-        if (r.Step(At(now, false, false)).ask) {
-            ++asks;
+    std::uint64_t last_ask = 0;
+    for (std::uint64_t now = 5 * kS; now < 60 * kS; now += kS) {
+        if (!r.Step(At(now, false, false)).ask) {
+            continue;
         }
-        now += kS;
-        In refused = At(now, false, false);
+        ++asks;
+        CHECK((last_ask == 0 || now - last_ask >= 2 * kS));  // never into the refusal's own frame
+        last_ask = now;
+        In refused = At(now + kS / 2, false, false);
         refused.game_asks.push_back({kEnd, false});
         CHECK_FALSE(r.Step(refused).ask);
-        now += kS;
     }
     CHECK(asks == 3);
     // No answer at all: asked again after kMaxAgeUs, still at most 3.
