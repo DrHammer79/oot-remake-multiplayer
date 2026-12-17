@@ -770,6 +770,68 @@ bool SeatedTakesNoHit(std::string_view name, std::string_view animation) {
     return base == "Sit" || base == "StandUp";
 }
 
+std::string_view ThroneColour(std::string_view name) {
+    if (PackFamily(name) != "ironknuckle") {
+        return "";
+    }
+    if (name.starts_with("Enemy_IronKnuckle_Black")) return "Black";
+    if (name.starts_with("Enemy_IronKnuckle_White")) return "White";
+    return "";  // (a lone Silver: no partner)
+}
+
+std::string_view ThronePartnerColour(std::string_view name) {
+    const std::string_view c = ThroneColour(name);
+    return c == "Black" ? "White" : c == "White" ? "Black" : "";
+}
+
+void Sync::NoteThrones() {
+    // design-boss-softlocks-0144 P3: the seated knuckle's own Sit stands it up from its partner's actor, found and
+    // remembered at its start (Enemy_IronKnuckle.action.Sit: OneShotSetMemoryActor); a Sit started again after the
+    // partner's body is gone (an owner change, a pause, a join) has none and waits for good. The death is kept here
+    // by colour for the scene visit, from every death signal this Sync has; a knuckle that left alive (an unload, an
+    // away) is none.
+    for (const auto& [address, o] : objects_) {
+        const std::string_view c = ThroneColour(o.name);
+        if (c.empty() || throne_dead_.contains(c)) {
+            continue;
+        }
+        if (o.dead_at != 0 || o.dead_said || o.dead_now || o.owner_life_zero || o.walk_zero_at != 0 ||
+            (o.animation && IsDeathAnimation(o.animation->name))) {
+            throne_dead_.emplace(c);
+            notes_.emplace_back(o.name + ": throne knuckle dead in this visit (its partner stands up from it)");
+        }
+    }
+}
+
+std::optional<Sync::ThronePartner> Sync::ThronePartnerDead(std::uint64_t address) const {
+    const auto it = objects_.find(address);
+    if (it == objects_.end() || !player_) {
+        return std::nullopt;
+    }
+    const Object& o = it->second;
+    const std::string_view partner = ThronePartnerColour(o.name);
+    if (partner.empty() || !throne_dead_.contains(partner) || throne_dead_.contains(ThroneColour(o.name))) {
+        return std::nullopt;
+    }
+    float d2 = 0.0f;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const float d = o.position[i] - (*player_)[i];
+        d2 += d * d;
+    }
+    if (!(d2 <= kThroneLinkM * kThroneLinkM)) {
+        return std::nullopt;  // (our Link elsewhere: its own Sit sees no Link either)
+    }
+    ThronePartner p;
+    for (const auto& [other_address, other] : objects_) {
+        if (ThroneColour(other.name) == partner) {
+            p.found = true;
+            p.life = other.life;
+            break;
+        }
+    }
+    return p;
+}
+
 bool KeepsTarget(std::string_view name) {
     // Enemy survey: Anubis mirrors its target's moves; passed between players every attack, nobody can line it up.
     // No attack read is sent, so the server never turns it: it stays with whoever moves it (the near rule).
@@ -1615,6 +1677,7 @@ Sync::Object* Sync::OwnHatchling(const proto::Vec3& at, std::uint64_t now_us) {
 void Sync::Reset() {
     scene_.clear();
     objects_.clear();
+    throne_dead_.clear();  // design-boss-softlocks-0144 P3
     share_made_.clear();  // Trial of Courage P0: (actors of the scene before)
     rogue_ids_.clear();
     rogue_deaths_.clear();
@@ -3512,6 +3575,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     // Gone only when two walks in a row miss it: an actor drops out of the
     // list for a moment when it is lifted or changes hands.
     NoteBroodDeaths(now_seen);  // row 172: before any leave of a split enemy is judged
+    NoteThrones();  // design-boss-softlocks-0144 P3: before a dead knuckle leaves objects_
     std::vector<Object> gone;
     for (auto it = objects_.begin(); it != objects_.end();) {
         if (now_seen.contains(it->first)) {
@@ -4023,6 +4087,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     self_ = self;
     HoldEncounters(now_us);
     Apply(self, now_us, send, writes);
+    NoteThrones();  // design-boss-softlocks-0144 P3: an owner's dead remove applied just now
     // Copies their owner saw die that are still here after the grace.
     dead_.clear();
     for (auto& [address, o] : objects_) {

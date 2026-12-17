@@ -7392,3 +7392,108 @@ TEST_CASE("design-boss-owner-model-0144 P1c: the idle watch never re-chooses a w
         CHECK(t.Totals().idle_stuck == 1);
     }
 }
+
+
+namespace {
+
+// design-boss-softlocks-0144 P3: the throne room's White knuckle as Publish gets it from CoopObjects (plain, on the
+// brain path; throne_partner_dead from Sync::ThronePartnerDead: its Black dead, our Link near).
+Boss ThroneWhite(Role role, const char* animation, bool partner_dead) {
+    Boss b{kActor, kBsa, role, "Enemy_IronKnuckle_White", static_cast<std::uint8_t>(role == Role::owner ? 1 : 2)};
+    b.plain = true;
+    b.animation = animation;
+    b.life = 30;
+    b.position = coop::protocol::Vec3{-4.756f, 149.647f, -28.654f};
+    b.throne_partner_dead = partner_dead;
+    return b;
+}
+
+// Frames of it in one state: how many brain verb 12 sets (the stand-up) Step gave; every call is made.
+int ThroneStands(Table& t, FakeGuest& g, std::uint64_t frames, const Boss& b) {
+    int n = 0;
+    for (std::uint64_t i = 0; i < frames; ++i) {
+        t.Publish({b});
+        if (const auto c = t.Step(g, false, 0, kMain)) {
+            if (c->function == kMain + addr::kSetBrainVerb && c->x[0] == kBsa && c->x[1] == 12 && c->x[2] == 1) {
+                ++n;
+                CHECK_FALSE(t.OnBrainVerb(kBsa, 12, true, true));  // (our caller's call: kept, sent to the copies)
+            }
+            t.Step(g, true, 0, kMain);
+        }
+    }
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("design-boss-softlocks-0144 P3: our seated knuckle with its partner dead stands up (brain verb 12), logged") {
+    FakeGuest g;
+    const std::int32_t sit_verb = 3;
+    g.Write(kBsa + addr::kBsaBrainVerb, &sit_verb, 4);
+    Table t;
+    t.SetOn(true, true);
+    const Boss sits = ThroneWhite(Role::owner, "Sit", true);
+    CHECK(ThroneStands(t, g, Table::kThroneSitSteps - 1, sits) == 0);  // (2 s of Sit first)
+    auto notes = t.TakeNotes();
+    CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+        return n.find("Enemy_IronKnuckle_White: sits after its partner's death: partner actor found 0, its life ?") !=
+               std::string::npos;
+    }));
+    CHECK(ThroneStands(t, g, 5, sits) == 1);
+    CHECK(t.Totals().throne_stood == 1);
+    notes = t.TakeNotes();
+    CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+        return n.find("Enemy_IronKnuckle_White: its partner is dead and it still sits: stood up") != std::string::npos;
+    }));
+    // Still in Sit: again once per 5 s, at most 5 times.
+    CHECK(ThroneStands(t, g, Table::kThroneStandEverySteps - 10, sits) == 0);
+    CHECK(ThroneStands(t, g, 10, sits) == 1);
+    CHECK(ThroneStands(t, g, Table::kThroneStandEverySteps * 10, sits) == 3);
+    CHECK(t.Totals().throne_stood == Table::kMaxThroneStands);
+}
+
+TEST_CASE("design-boss-softlocks-0144 P3: partner alive, standing up, standing, a copy or event held: nothing") {
+    FakeGuest g;
+    const std::int32_t sit_verb = 3;
+    g.Write(kBsa + addr::kBsaBrainVerb, &sit_verb, 4);
+    {
+        Table t;  // its partner alive (or unloaded, or our Link elsewhere: the Sync sets nothing)
+        t.SetOn(true, true);
+        CHECK(ThroneStands(t, g, Table::kThroneSitSteps * 5, ThroneWhite(Role::owner, "Sit", false)) == 0);
+        CHECK(t.Totals().throne_stood == 0);
+    }
+    {
+        Table t;  // its own StandUp runs, then it fights: nothing asked
+        t.SetOn(true, true);
+        CHECK(ThroneStands(t, g, Table::kThroneSitSteps * 2, ThroneWhite(Role::owner, "StandUp", true)) == 0);
+        CHECK(ThroneStands(t, g, Table::kThroneSitSteps * 2, ThroneWhite(Role::owner, "Walk", true)) == 0);
+        CHECK(t.Totals().throne_stood == 0);
+    }
+    {
+        Table t;  // stood up once, then leaves Sit: never again
+        t.SetOn(true, true);
+        CHECK(ThroneStands(t, g, Table::kThroneSitSteps + 5, ThroneWhite(Role::owner, "Sit", true)) == 1);
+        CHECK(ThroneStands(t, g, 30, ThroneWhite(Role::owner, "StandUp", true)) == 0);
+        CHECK(ThroneStands(t, g, Table::kThroneStandEverySteps * 3, ThroneWhite(Role::owner, "Walk", true)) == 0);
+        CHECK(t.Totals().throne_stood == 1);
+    }
+    {
+        Table t;  // a copy: the owner's game stands it up (its verb comes to us); ours never asks
+        t.SetOn(true, true);
+        CHECK(ThroneStands(t, g, Table::kThroneSitSteps * 3, ThroneWhite(Role::copy, "Sit", true)) == 0);
+        CHECK(t.Totals().throne_stood == 0);
+    }
+}
+
+TEST_CASE("design-boss-softlocks-0144 P3: an owner change after the death: the NEW owner stands it up") {
+    // bubba000 12-15 / pisces 138347: the Black dead, the White handed over; its Sit starts again in the new owner's
+    // game with no partner to remember and waits for good.
+    FakeGuest g;
+    const std::int32_t sit_verb = 3;
+    g.Write(kBsa + addr::kBsaBrainVerb, &sit_verb, 4);
+    Table t;
+    t.SetOn(true, true);
+    CHECK(ThroneStands(t, g, Table::kThroneSitSteps * 3, ThroneWhite(Role::copy, "Sit", true)) == 0);
+    CHECK(ThroneStands(t, g, Table::kThroneSitSteps + 5, ThroneWhite(Role::owner, "Sit", true)) == 1);
+    CHECK(t.Totals().throne_stood == 1);
+}

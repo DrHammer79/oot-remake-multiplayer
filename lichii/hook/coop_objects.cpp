@@ -3712,6 +3712,11 @@ public:
                                            CoopBossNative::PlainDeath(life, owner_dead),  // (every body)
                                            s.animation ? s.animation->name : std::string{}, life,
                                            s.position, s.attacking, s.own_attack};
+                    if (const auto throne = sync_.ThronePartnerDead(s.address)) {  // design-boss-softlocks-0144 P3
+                        b.throne_partner_dead = true;
+                        b.throne_partner_found = throne->found;
+                        b.throne_partner_life = throne->life;
+                    }
                     list.push_back(std::move(b));
                 }
             }
