@@ -7175,6 +7175,50 @@ TEST_CASE("native boss: design-150 phase 2: no attack while unfit says 'no', the
     CHECK(liz.CopiesGatedIdle().empty());  // other mid-bosses unchanged
 }
 
+// build-rush-end-p1-0144 (design-rush-no-end-0144 P1): a downed partner's Dark Link whose death is on plays it.
+TEST_CASE("native boss: rush end P1: our Link downed: a copy whose death is on is never held idle") {
+    // (a) its owner died: let out of the hold, said once
+    Table a;
+    a.SetOn(true, true);
+    a.SetOurUnfit("downed");
+    Boss b = DarkLink(Role::copy);
+    a.Publish({b});
+    REQUIRE(Has(a.CopiesGatedIdle(), kActor));
+    (void)a.TakeNotes();
+    b.owner_dead = true;
+    a.Publish({b});
+    CHECK(a.CopiesGatedIdle().empty());
+    CHECK(Said(a, "Enemy_MiddleBoss_DarkLink: its death is on: not held"));
+    a.Publish({b});
+    CHECK(a.CopiesGatedIdle().empty());
+    CHECK(a.MirrorBoss().here);
+    CHECK(a.MirrorBoss().dead);
+    // (b) its life read 0 here (the owner's own body, or a copy's released life)
+    Table z;
+    z.SetOn(true, true);
+    z.SetOurUnfit("form");
+    Boss c = DarkLink(Role::copy);
+    c.life = 3;
+    z.Publish({c});
+    REQUIRE(Has(z.CopiesGatedIdle(), kActor));
+    c.life = 0;
+    z.Publish({c});
+    CHECK(z.CopiesGatedIdle().empty());
+    // (c) alive: still held, and not dead for the rush end
+    Table l;
+    l.SetOn(true, true);
+    l.SetOurUnfit("downed");
+    Boss d = DarkLink(Role::copy);
+    d.life = 1;
+    l.Publish({d});
+    l.Publish({d});
+    CHECK(Has(l.CopiesGatedIdle(), kActor));
+    CHECK(l.MirrorBoss().here);
+    CHECK_FALSE(l.MirrorBoss().dead);
+    l.Publish({});
+    CHECK_FALSE(l.MirrorBoss().here);
+}
+
 namespace {
 
 Boss KdOwnerAt(std::string animation, float x, std::int32_t life = 19) {

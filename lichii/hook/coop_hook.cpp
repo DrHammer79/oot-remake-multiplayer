@@ -71,6 +71,7 @@
 #include "coop_frame_clock.h"
 #include "coop_show_delay.h"  // interactions-smooth P6: the show delay's floor
 #include "coop_boss_scenes.h"
+#include "coop_rush_end.h"  // build-rush-end-p1-0144: CoopRushEnd::kMaxAgeUs
 #include "coop_rogue_run.h"
 #include "coop_teleport_game.h"
 #include "coop_emote_game.h"
@@ -1789,6 +1790,12 @@ public:
                 std::lock_guard lock(live_mutex_);
                 live_requester_.WantOwn(std::move(name), view.scene.value_or(std::string()), CoopEvery::NowUs(),
                                         CoopBossDoor::kAnswerUs, starter);
+            }
+            // build-rush-end-p1-0144: a boss rush stage's end our game did not ask itself (coop_rush_end.h).
+            for (auto& name : CoopBoss::TakeRushEndAsks()) {
+                std::lock_guard lock(live_mutex_);
+                live_requester_.WantOwn(std::move(name), view.scene.value_or(std::string()), CoopEvery::NowUs(),
+                                        CoopRushEnd::kMaxAgeUs, 0);
             }
         }
         // review-p11-interactions: a gimmick or story event still waiting in
