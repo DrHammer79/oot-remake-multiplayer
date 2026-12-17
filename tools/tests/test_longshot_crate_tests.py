@@ -196,6 +196,10 @@ class WorstFrameOnly(unittest.TestCase):
         over = output(MENU, cases=REAL % ("2.35", "2.500/3.878", "0.012/1.934"))
         self.assertEqual(self.go(over, RUNS[1], RUNS[2])[0], 101)
 
+    def test_a_big_single_frame_is_red(self):
+        hitch = output(MENU, passed=0, cases=REAL % ("2.37", "0.126/40.000", "0.012/2.029"))
+        self.assertEqual(self.go(RUNS[0], RUNS[1], hitch)[0], 101)
+
     def test_another_assertion_or_failure_is_still_red(self):
         self.assertEqual(self.go(RUNS[0], output(MENU, passed=0, cases=LAYOUT))[0], 101)
         self.assertEqual(self.go(output(MENU, OTHER, cases=RUNS[0][1].split("test result")[0]))[0], 101)
