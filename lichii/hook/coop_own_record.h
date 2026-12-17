@@ -8,7 +8,7 @@
 //    after that write in that folder (OnLoadEnd); a new id's slot takes over only once IT is loaded;
 //  - a host of its own session: its own playthrough's id (follows the save it plays).
 // Never between a load's start and end, at the title, at Life 0, while formed (an enemy form's life is not Link's:
-// paused until proven), or in Race mode (own saves). The binding is dropped at the title only, so a player who keeps
+// paused until proven), in the Boss Rush hall (the rush's lent pouch, not ours), or in Race mode (own saves). The binding is dropped at the title only, so a player who keeps
 // playing after a disconnect keeps his record current. Solo / co-op idle: nothing is bound, nothing read or written.
 // write_coop_save reads the record at the next join: none = a first join (the host's values), else his own.
 #pragma once
@@ -38,6 +38,7 @@ struct Input {
     std::filesystem::path records;  // gold-race/own-values
     bool in_game = false;           // a file is played (not the title)
     bool formed = false;            // our Link is an enemy form now
+    bool hall = false;              // in the Boss Rush hall: the game holds the rush's lent pouch (design-rush-no-end-0144)
     bool race_mode = false;         // Race mode: own saves, no co-op save
     std::int64_t now_ms = 0;
 };
