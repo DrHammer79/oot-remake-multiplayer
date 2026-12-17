@@ -1449,6 +1449,15 @@ TEST_CASE("shots: design-pvp-nut-stun fact 16, the newest of our nuts names the 
     CHECK(own.NewestOf(nut_cause, 1'500'000 + shots::OwnShots::kKeepUs));
     CHECK_FALSE(own.NewestOf(nut_cause, 1'500'001 + shots::OwnShots::kKeepUs));
     CHECK_FALSE(own.NewestOf(0, 1'500'000));
+    // An arrow's hit word is one for every element: the newest of any of them, with its own cause.
+    const proto::ObjectId fire{proto::ObjectKind::made, 1, 51};
+    const auto fire_cause = static_cast<std::uint8_t>(proto::DamageCause::fire_arrow);
+    const std::uint32_t arrows = 1u << arrow_cause | 1u << fire_cause;
+    CHECK(own.NewestIn(arrows, 1'500'000)->cause == arrow_cause);
+    own.Note(0x7400, 1'450'000, shots::OwnShots::Shot{fire, false, false, fire_cause});
+    CHECK(own.NewestIn(arrows, 1'500'000)->made == fire);
+    CHECK(own.NewestIn(arrows, 1'500'000)->cause == fire_cause);
+    CHECK_FALSE(own.NewestIn(0, 1'500'000));
 }
 
 TEST_CASE("objects: issue 133, a lifeless enemy's death here is a kill only when it is ours") {
