@@ -297,12 +297,19 @@ Two have none, so a warp leaves them empty:
 The full boss rush (`BossRush_01..03`, `BossRushBossStageExitSuccess*`) boots every stage with
 `DreamBossStage_Rematch_TimeAppear` instead. So the routes `hs-barinade-native` and `hs-ganondorf-native` ask the
 rematch's boot event after the warp with the test step `event NAME` (docs/testing.md). Not a co-op bug: a player
-reaches these stages only through the game's own rematch, which plays the boot event. Open, not changed:
-`/teleport` into a boss rush stage arrives with the plain `Dm_SY_BancChangeArrive` (`CoopTeleport::ArrivalEvent`).
-The target refuses while it fights (`cannot_warp`) or plays an event (`busy`), and after the boss is beaten the
-plain arrival is right; the rematch's boot event there would make a beaten boss appear again. Only a player who
-teleports in after the target's arrival but before its fight starts would get a stage without Barinade or Ganondorf.
-That needs a game check before any change.
+reaches these stages only through the game's own rematch, which plays the boot event.
+
+**No co-op trip into or out of a rematch stage (design-darklink-black-after-win-0144, 0.14.4).** The statue's flow
+stores the player's pouch, lends the rematch's gear and gives the pouch back at the win or the way out. A co-op map
+change skips that swap: into a stage, the win gives back a pouch never stored (no gear, 0 of 0 life and magic, a black
+load); out of one, the player keeps the lent gear. So `CoopTeleport::LentGearScene` (the generated hall list,
+`CoopKillGate::IsHall`, minus `EnemyMuseum`, which keeps the player's own gear) refuses, in `Trip::Accepted`, any
+trip between such a stage and another scene, with a chat line; the same stage to the same stage stays a place move.
+That one place covers `/teleport` and the Down but not out respawn beside a partner (refused: the respawn goes to the
+entrance). The guest come-back (`PlanComeBack`) never plans a map change into one (`boss_stage`), and the Heroes vs
+Villains place mover asks no map change while our Link stands in one. The play-test bridge's warp stays a test tool.
+**A test warp never stores the pouch: the win there ends black.** Never judge a stage's end after a bare `warp`; enter
+by the statue.
 
 ## Whole-game survey (2026-11-21): every enemy, room event and push puzzle
 
