@@ -92,6 +92,8 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_rogue_combos_a.cpp"
     "${_coop_hook}/coop_rogue_combos_b.cpp"
     "${_coop_hook}/coop_rogue_combos_c.cpp"
+    "${_coop_hook}/coop_rogue_items.cpp"
+    "${_coop_hook}/coop_rogue_items_game.cpp"
     "${_coop_hook}/coop_rogue_spawn.cpp"
     "${_coop_hook}/coop_rogue_director.cpp"
     "${_coop_hook}/coop_rogue_arena.cpp"
