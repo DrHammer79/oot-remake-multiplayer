@@ -250,6 +250,7 @@ bool ThisLocalSeat() {
 void EndLauncher(const char* why) {
     if (!g_coop_on) return;
     g_coop_on = false;
+    CoopHookshot::StopSteamWay();   // (Steam ways: it began beside the start's session)
     CoopHook::End();
     CoopLobby::Forget();   // (the Lobby tab shows nobody once co-op is left, as the menu's own Leave)
     const std::string before = ReadText(CoopIni());

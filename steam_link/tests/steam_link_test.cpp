@@ -24,6 +24,7 @@ namespace {
 struct Hub {
   struct Lobby {
     SteamId owner = 0;
+    LobbyType type = LobbyType::kPrivate;   // (as asked of CreateLobby)
     std::set<SteamId> members;
     std::map<std::string, std::string> data;
   };
@@ -81,8 +82,9 @@ class FakeSteam : public SteamPort {
     talked_.erase(peer);
     asked_.erase(peer);
   }
-  void create_lobby(LobbyType, int) override {
+  void create_lobby(LobbyType type, int) override {
     const SteamId id = hub_.next_lobby++;
+    hub_.lobbies[id].type = type;
     hub_.lobbies[id].owner = id_;
     hub_.lobbies[id].members.insert(id_);
     hub_.events[id_].push_back({SteamEvent::Kind::kLobbyCreated, true, id});
@@ -672,6 +674,7 @@ TEST_CASE("steam_link: FRIEND says only games a friend HOSTS, with its kind, a p
   REQUIRE(l.hosting());
   CHECK(hub.lobbies[p.lobby()].data["owner"] == "11");
   CHECK(hub.lobbies[p.lobby()].data["kind"] == "p");
+  CHECK(hub.lobbies[p.lobby()].type == LobbyType::kFriends);   // (never in Steam's lobby search: its host's id stays unseen)
   CHECK(hub.lobbies[p.lobby()].data["room"] == "forest-4821");
   CHECK(hub.lobbies[l.lobby()].data["kind"] == "f");
   CHECK(hub.lobbies[l.lobby()].data.count("room") == 0);

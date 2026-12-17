@@ -108,12 +108,8 @@ struct SessionConfig {
   // Steam guest links (design-steam-relay-0144 phase 5, design-direct-links-0142 r4): two guests who both joined
   // through the host's Steam link (set_steam_member named their 127.0.0.1 ports) and are in one place are offered a
   // link of their own for PLAYER_SAMPLE, PLAYER_POSE and NAVI_SAMPLE (PEER_OFFER: a Steam member id, never an
-  // address). Nobody else is ever offered one. Off: no offer.
+  // address). Nobody else is ever offered one, and nobody in a public or official game (steam_ways_allowed). Off: no offer.
   bool steam_links = true;
-  // Steam ways (design-direct-connection-0144, owner question 2): in a public game (a public join password) or an
-  // official one (dedicated) a STEAM_HERE would let strangers' games learn each other's Steam id (a guest link's
-  // PEER_OFFER names it), so there it is ignored unless this is on. Private games: always taken.
-  bool steam_ways_public = false;
   // Steam ways phase 2 (design-direct-connection-0144 4.4 "Reconnect"): a player with a Steam way whose connection was
   // LOST (timed out, not left, kicked or banned) stays EXPECTed by the host's helper this long, so its game can join
   // again over the Steam way (an ordinary join from the helper's port: password, bans). 0: FORGET at once.
