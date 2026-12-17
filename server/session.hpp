@@ -827,8 +827,11 @@ struct Stats {
   std::uint64_t room_event_flood = 0;
   std::uint64_t boss_death_unkept = 0;
   // WORLD_BREAK/PLACE/HIT/MOVE, SIGN_CUT, GRASS_CUT refused: for a scene that is not the sender's (nor the one it just
-  // left), far from its Link (kWorldReachM), or over its rate (kWorldBurst / kWorldMoveBurst).
+  // left), far from its Link (kWorldReachM), or over its rate (kWorldBurst; WORLD_MOVE per object, MoveBudget).
   std::uint64_t world_change_refused = 0;
+  // fix-regress-hookshot-0144: world changes held for a scene the sender's samples had not reached yet (sent just after
+  // a scene load, or by a joiner before its first sample); judged once they reach it, else dropped (world_change_refused).
+  std::uint64_t world_held = 0;
   // A placed OBJECT_SPAWN (announce) refused: it renamed an object already named, or its owner's first announces were
   // over kPlacedAnnounceLive / the rate (review-0144-bj).
   std::uint64_t placed_announce_refused = 0;
@@ -1122,7 +1125,7 @@ class Session {
     protocol::spawn_guard::Rate drop_rate;
     protocol::spawn_guard::Rate room_event_rate;
     protocol::spawn_guard::Rate world_rate;
-    protocol::spawn_guard::Rate world_move_rate;
+    protocol::spawn_guard::MoveBudget world_moves;  // fix-regress-hookshot-0144: per moving object
     protocol::spawn_guard::Rate placed_announce_rate;
     std::uint64_t guard_refused = 0;
     std::deque<std::pair<std::string, std::string>> mod_data_held;
@@ -1137,6 +1140,13 @@ class Session {
     // sample there; one naming the one before is late (see arrival_scene_ok).
     std::string named_scene;
     std::string named_before;
+    // fix-regress-hookshot-0144: its world changes (WORLD_BREAK/PLACE/HIT/MOVE, SIGN_CUT, GRASS_CUT, with their channel)
+    // for a scene its own stream has not reached (world_held_scene, first held at world_held_since): sent just after a
+    // scene load or by a joiner before its first sample. Judged as its own once set_scene reaches that scene; dropped,
+    // never relayed and never counted toward the auto-kick, once it reaches another or kWorldHeldUs has passed.
+    std::string world_held_scene;
+    std::uint64_t world_held_since = 0;
+    std::vector<std::pair<std::uint8_t, protocol::Message>> world_held;
     // The objects it has loaded in that scene: placed ones, and made enemies
     // it listed. Projectiles are not listed here: they are found by owner.
     std::set<protocol::ObjectId> present;
@@ -1804,11 +1814,17 @@ class Session {
   bool spawn_allowed(Connection& c, const protocol::ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
                      std::uint64_t now_us);
   // One refusal of the guard: counted on the player (guard_refusals) and logged once a minute per player.
-  void guard_refused(Connection& c, const std::string& what, std::uint64_t now_us);
+  // toward_kick false: logged and counted, never toward the auto-kick (note_refused).
+  void guard_refused(Connection& c, const std::string& what, std::uint64_t now_us, bool toward_kick = true);
   // fix-spawn-grief-0144 (coordinator 19:40): a change to the world of the sender's scene, from that scene (or the one
-  // it just left), near its Link (at: the place it names, none: not judged), at a game's rate. False = refused.
+  // it just left), near its Link (at: the place it names, none: not judged), at a game's rate. False = refused, or
+  // (fix-regress-hookshot-0144) held: one for a scene its stream has not reached yet is kept in c.world_held.
   bool world_allowed(Connection& c, const std::string& scene, const protocol::Vec3* at, bool move, const char* what,
-                     std::uint64_t now_us);
+                     std::uint64_t now_us, const protocol::Message& message, std::uint8_t channel);
+  // fix-regress-hookshot-0144: set_scene reached `scene`: the world changes held for it are judged now, as its own;
+  // held ones for any other scene (or older than kWorldHeldUs) are dropped.
+  void release_world_held(ConnectionId id, Connection& c, std::uint64_t now_us);
+  void drop_world_held(Connection& c, const char* why, std::uint64_t now_us);
   // review-0144-bj: a placed announce from its owner: never a rename; a first one within its owner's cap and rate.
   bool placed_announce_allowed(ConnectionId id, Connection& c, const Object& o, const protocol::ObjectSpawn& spawn,
                                std::uint64_t now_us);

@@ -107,6 +107,30 @@ std::string_view ShutInFlag(const Room& room) {
     return room.index == 0 ? std::string_view("InsideTheDekuTree_BossArea_ShutIn") : std::string_view();
 }
 
+std::optional<SceneBoss> BossOfScene(std::string_view scene) {
+    static constexpr std::array<std::string_view, 1> kGanondorf{"Enemy_DungeonBoss_Ganondorf"};
+    static constexpr std::array<std::string_view, 1> kGanonFirst{"Enemy_DungeonBoss_Ganon"};
+    static constexpr std::array<std::string_view, 1> kGanonSecond{"Enemy_DungeonBoss_Ganon_SecondHalfBattle"};
+    for (const Room& r : kRooms) {
+        if (r.scene == scene) {
+            return SceneBoss{r.index, Bodies(r), {}, AppearBodies(r), &r};
+        }
+    }
+    if (scene == "InsideGanonCastle") {
+        return SceneBoss{8, kGanondorf, {}, {}, nullptr};
+    }
+    if (scene == "FinalBattleField") {
+        return SceneBoss{9, kGanonFirst, kGanonSecond, {}, nullptr};
+    }
+    return std::nullopt;
+}
+
+std::vector<std::string_view> AllBodies(const SceneBoss& boss) {
+    std::vector<std::string_view> out(boss.bodies.begin(), boss.bodies.end());
+    out.insert(out.end(), boss.later.begin(), boss.later.end());
+    return out;
+}
+
 const Room* RoomOfScene(std::string_view scene) {
     for (const Room& r : kRooms) {
         if (r.scene == scene) {
@@ -663,6 +687,8 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
                 // The boss read gone with no reading at life 0 is the Game Over taking the scene down, not its
                 // death (run 20261120-072018); one read at life 0 at the same time is its death all the same: below.
                 out.log.push_back("an event while our Link is dead: the Game Over, not the boss's death");
+            } else if (rose && local.stage_scene) {
+                out.log.push_back("an event in the fight is a stage change of the boss: the fight goes on");
             } else if (rose && !committed_ && local.boss_alive.value_or(true)) {
                 // The fight began here with no intro and nobody past the door
                 // (no event yet, or one that was not the intro): this event
@@ -694,6 +720,15 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
             }
             break;
         case Phase::outro:
+            if (provisional_ && local.stage_scene) {
+                // T1: the event that rose is the boss's stage change (seen a tick later than the rise): not its death.
+                provisional_ = false;
+                gone_unread_ = false;
+                gone_settle_at_ = 0;
+                phase_ = Phase::fight;
+                out.log.push_back("a stage change of the boss: the fight goes on");
+                break;
+            }
             if (provisional_ && gone_unread_) {
                 const bool gone = local.boss_alive.has_value() && !*local.boss_alive;
                 if (gone && local.boss_read_dead) {

@@ -30,6 +30,7 @@
 #include "coop_callers.h"
 #include "coop_puppet.h"
 #include "coop_puppet_own.h"
+#include "coop_puppet_sound.h"
 #include "coop_pvp_native.h"
 #include "coop_sites.h"
 #include "coop_svc.h"
@@ -3875,6 +3876,7 @@ struct NativeReset {
         CoopPuppet::SetGameHolds(0);
         CoopPuppet::WatchGamePlaces(false);
         for (std::uint8_t n = 1; n < 32; ++n) CoopPuppet::ForgetNative(n);
+        for (std::uint8_t n = 0; n < 32; ++n) CoopPuppet::SetNativeInHand(n, 0);   // (design-native-copies-default P3)
         CoopPuppet::ForgetNativeFailures();
     }
 };
@@ -4875,6 +4877,134 @@ TEST_CASE("native look G3: another player's real Player wears their gear, with t
               }) == 1);
     }
     CHECK(g_native_fails.empty());
+}
+
+// design-native-copies-default-0144 P3: equipment in hand on another player's real Player (Hold + the lit flame, as on a
+// puppet), counted for the Planner only once the game's slot took it, and not while its own Player code fights it.
+TEST_CASE("native copies P3: their drawn pieces go into their real Player's hand, counted once taken, not while fought") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    CoopPuppet::SetNativeInHand(1, 0xff);   // (whatever was left: a new actor holds nothing)
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    Target t = At(1, 0, 0, 0, "Player_Child");
+    MakeNativeLive(d, g, t, kBase + addr::kActorVtable, true);
+    CHECK(CoopPuppet::NativeInHand(1) == 0);
+    namespace sa = CoopPuppetSound::addr;
+    constexpr std::uint64_t kParts = 0x500000000;   // (GiveComponents' table)
+    constexpr std::uint64_t kEu = 0x510000000;
+    constexpr std::uint64_t kHolder = 0x520000000, kStick = 0x521000000, kStickParts = 0x522000000;
+    constexpr std::uint64_t kXLink = 0x523000000, kUser = 0x524000000, kResource = 0x525000000;
+    g.guest.Map(kEu, 0x3000);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    for (std::uint32_t s = 0; s < 8; ++s) {
+        g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotStride * s + addr::kEquipSlotId,
+                    std::uint32_t{s == 0 ? 3u : 0xFFFFFFFFu});
+    }
+    // Their Deku stick in slot 0, its ELink user readable (the flame's own reads, coop_puppet_flame.h PieceIn).
+    for (const std::uint64_t page : {kHolder, kStick, kStickParts, kXLink, kUser, kResource}) g.guest.Map(page, 0x1000);
+    g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotHolder, kHolder);
+    g.guest.Set(kHolder + addr::kHolderId, std::uint32_t{3});
+    g.guest.Set(kHolder + addr::kHolderActor, kStick);
+    g.guest.Set(kStick + addr::kActorState, std::uint32_t{4});
+    g.guest.Set(kStick + sa::kActorParts, kStickParts);
+    g.guest.Set(kStickParts + sa::kPartsXLink, kXLink);
+    g.guest.Set(kXLink + sa::kXLinkEffectUser, kUser);
+    g.guest.Set(kUser + sa::kUserResource, kResource);
+    g.guest.Set(kResource + sa::kResourceAccessor, std::uint64_t{0x526000000});
+    g.equip_result = 1;
+    t.gear[0] = "Weapon_Stick";
+    t.drawn = std::uint8_t{0x01};
+    d.SetInput(Wants({t}));
+    std::uint64_t now = 300;
+    int asks = 0, flames = 0;
+    const auto run = [&](std::uint64_t until) {
+        for (; now < until; now += 33) {
+            for (const Call& c : Frame(d, g, now)) {
+                asks += c.function == kBase + addr::kEquipChangeState && c.x[0] == kEu && c.x[1] == 0 &&
+                                c.x[2] == addr::kEquipStateInHand
+                            ? 1 : 0;
+                flames += c.function == kBase + sa::kSearchAsset ? 1 : 0;
+            }
+        }
+    };
+    const auto said = [&](const char* what) {
+        return std::count_if(log.begin(), log.end(), [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    run(1000);
+    CHECK(asks >= 2);                              // their real Player's own EquipmentUser, asked again until taken
+    CHECK(CoopPuppet::NativeInHand(1) == 0);       // not taken yet: not counted
+    g.guest.Set(kEu + addr::kEquipSlotBits + 0, addr::kEquipBitInHand);
+    g.slot_state[0] = addr::kEquipStateInHand;
+    run(2000);
+    CHECK(CoopPuppet::NativeInHand(1) == 0x01);    // taken: counted for the Planner
+    CHECK(flames == 0);                             // (not lit)
+    SUBCASE("their stick lit: the game's own flame on the real Player's stick") {
+        t.lit = std::uint8_t{0x01};
+        d.SetInput(Wants({t}));
+        run(2500);
+        CHECK(flames >= 1);
+    }
+    SUBCASE("its own Player code keeps putting it away: one fight line, not counted, counted again after kFightingMs") {
+        g.slot_state[0] = addr::kEquipStateAway;
+        const int before = asks;
+        run(4500);
+        CHECK(asks > before);                       // asked again, as on a puppet
+        CHECK(said("N-E1 fight") == 1);
+        CHECK(CoopPuppet::NativeInHand(1) == 0);
+        g.slot_state[0] = addr::kEquipStateInHand;
+        run(4500 + CoopPuppet::NativeGear::kFightingMs + 1000);
+        CHECK(CoopPuppet::NativeInHand(1) == 0x01);
+        CHECK(said("native gear: P1 in hand weapon 'Weapon_Stick'") >= 1);   // the 5 s line
+        CHECK(said("(slots 0x1 not counted)") >= 1);   // the fights in the 5 s line
+    }
+    SUBCASE("every hand piece worn: the fought slot is read again next, so the fight is still counted") {
+        // (review-0144-cv: 7 worn pieces checked in turn come back every 3.5 s, past kFightMs)
+        for (const int s : {1, 2, 3, 4, 5, 6}) {
+            g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotStride * s + addr::kEquipSlotId,
+                        static_cast<std::uint32_t>(10 + s));
+            g.slot_state[s] = addr::kEquipStateAway;
+        }
+        t.gear[1] = "Weapon_Shield_Deku";
+        t.gear[5] = "Item_Slingshot";
+        for (const std::size_t i : {7u, 8u, 9u, 10u}) t.gear[i] = "Item_Boomerang";
+        d.SetInput(Wants({t}));
+        run(6000);
+        CHECK(CoopPuppet::NativeInHand(1) == 0x01);
+        g.slot_state[0] = addr::kEquipStateAway;
+        run(12000);   // (the turn reaches slot 0 within 3.5 s; the fight needs its next read within kFightMs)
+        CHECK(said("N-E1 fight") == 1);
+        CHECK(CoopPuppet::NativeInHand(1) == 0);
+    }
+    SUBCASE("put away: not counted, and the Planner shows them on the donor while drawn") {
+        t.drawn = std::uint8_t{0x00};
+        d.SetInput(Wants({t}));
+        g.guest.Set(kEu + addr::kEquipSlotBits + 0, addr::kEquipBitAway);   // (the game takes the put-away)
+        g.slot_state[0] = addr::kEquipStateAway;
+        run(2600);
+        CHECK(CoopPuppet::NativeInHand(1) == 0);
+    }
+    CHECK(d.Slots()[0].actor == kActor);
+    CHECK(g_native_fails.empty());
+    CoopPuppet::SetNativeInHand(1, 0);
+}
+
+TEST_CASE("native copies P3: a drawn bit is plain for the real Player only once that piece is in hand on it") {
+    using CoopPuppet::NativeGear::DrawnPlain;
+    using CoopPuppet::NativeGear::InHand;
+    CHECK(DrawnPlain(std::nullopt, 0));             // an older sender: nothing known drawn
+    CHECK(DrawnPlain(std::uint8_t{0}, 0));
+    CHECK_FALSE(DrawnPlain(std::uint8_t{0x01}, 0));   // sword out, not in hand on the real Player
+    CHECK(DrawnPlain(std::uint8_t{0x01}, 0x01));
+    CHECK(DrawnPlain(std::uint8_t{0x11}, 0x11));    // sword and shield
+    CHECK_FALSE(DrawnPlain(std::uint8_t{0x11}, 0x01));
+    CHECK(DrawnPlain(std::uint8_t{0x00}, 0x01));    // put away: plain either way
+    CHECK(InHand(0x11, 0x11, 0x00) == 0x11);
+    CHECK(InHand(0x11, 0x01, 0x00) == 0x01);        // asked, not yet taken
+    CHECK(InHand(0x11, 0x11, 0x10) == 0x01);        // the shield fought
 }
 
 TEST_CASE("row 510: a shown real Player plays its player's relayed sounds, as a puppet does, parked none") {
@@ -6312,6 +6442,49 @@ TEST_CASE("native body: plain move shows the real Player while poses come, an ac
     CHECK(said);
 }
 
+TEST_CASE("native copies P3: walking with a piece out is their real Player once it holds that piece too") {
+    NativeReset reset;
+    using CoopPuppet::Planner;
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].young = true;
+    remotes[0].scene = "Kokiri";
+    remotes[0].anim = CoopPuppet::Anim{"Move"};
+    remotes[0].position = {10.0f, 0.0f, 10.0f};
+    remotes[0].drawn = std::uint8_t{0x01};   // sword out
+    CoopPuppet::SetNativeAllowed(1u << 2);
+    const auto plan = [&](std::uint64_t now) {
+        coop::protocol::PlayerPose m;
+        m.player_number = 2;
+        m.skeleton = CoopPose::SkeletonId(120, "Player_Child");
+        CoopPose::Receive(m, now - 10);  // their poses come
+        auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{60.0f, 0, 10}, false, remotes, now);
+        REQUIRE(in.targets.size() == 1);
+        return in.targets[0];
+    };
+    std::uint64_t now = 200'000;
+    CHECK(plan(now).native_parked);                        // not in hand on the real Player yet: their pose
+    CoopPuppet::SetNativeInHand(2, 0x01);                  // Hold took it (Director)
+    CHECK(plan(now += 20).native_parked);                  // back after kNativeBackMs, as any swap
+    CHECK_FALSE(plan(now += Planner::kNativeBackMs).native_parked);   // walking with the sword out: live
+    remotes[0].drawn = std::uint8_t{0x11};                 // and the shield on the arm, not held yet
+    CHECK(plan(now += 20).native_parked);
+    CoopPuppet::SetNativeInHand(2, 0x11);
+    plan(now += 20);
+    CHECK_FALSE(plan(now += Planner::kNativeBackMs).native_parked);
+    CoopPuppet::SetNativeInHand(2, 0x01);                  // the shield fought (N-E1): not counted
+    auto t = plan(now += 20);
+    CHECK(t.native_parked);
+    CHECK(t.park_why == std::string("an action: their look donor shows their pose"));
+    remotes[0].anim = CoopPuppet::Anim{"AttackA"};          // a swing with both held: still their pose
+    CoopPuppet::SetNativeInHand(2, 0x11);
+    CHECK(plan(now += 2000).native_parked);
+    CoopPuppet::SetNativeInHand(2, 0);
+}
+
 TEST_CASE("native body: PlainMove") {
     using CoopPuppet::Planner;
     CoopPuppet::Remote r;
@@ -6331,6 +6504,17 @@ TEST_CASE("native body: PlainMove") {
     r.sample_age_ms = 16;
     r.anim = CoopPuppet::Anim{"Roll"};
     CHECK_FALSE(Planner::PlainMove(r));
+    // P3: a piece out is plain once their real Player holds it too (NativeInHand, by player).
+    r.anim = CoopPuppet::Anim{"Move"};
+    r.number = 3;
+    r.drawn = std::uint8_t{0x01};
+    CHECK_FALSE(Planner::PlainMove(r));
+    CoopPuppet::SetNativeInHand(3, 0x01);
+    CHECK(Planner::PlainMove(r));
+    CoopPuppet::SetNativeInHand(2, 0x01);   // another player's: not theirs
+    CoopPuppet::SetNativeInHand(3, 0);
+    CHECK_FALSE(Planner::PlainMove(r));
+    CoopPuppet::SetNativeInHand(2, 0);
 }
 
 // rc4 tour (the Kakariko gate): a hold, our cutscene or a ride only parks the real Player (their donor stands in);
@@ -8679,17 +8863,18 @@ TEST_CASE("puppet: a body the game drops twice in a scene is listed until the ne
     CHECK(d.DroppedHere().empty());
 }
 
-TEST_CASE("puppet: the create gate's back-off: 5 s, 10, 20, 40 s at most, a new scene starts again (fix-create-oom-crash-0144)") {
+TEST_CASE("puppet: the create gate's back-off: 5 s, 10 s at most, a new scene starts again (fix-create-oom-crash-0144, fix-regress-lichii-0144)") {
     CoopCreateGate::Gate gate;
     CHECK(gate.WaitLeft("CastleTownMarket", 0) == 0);
     CHECK(gate.Dropped("CastleTownMarket", 0).wait_ms == 5000);
     CHECK(gate.WaitLeft("CastleTownMarket", 1000) == 4000);
     CHECK(gate.WaitLeft("", 1000) == 4000);  // a load's empty name is no new scene
     CHECK(gate.Dropped("CastleTownMarket", 6000).wait_ms == 10000);
-    CHECK(gate.Dropped("CastleTownMarket", 17000).wait_ms == 20000);
-    CHECK(gate.Dropped("CastleTownMarket", 40000).wait_ms == 40000);
+    // fix-regress-lichii-0144: before, 20 s then 40 s: other players' bodies and Navi out for up to 40 s.
+    CHECK(gate.Dropped("CastleTownMarket", 17000).wait_ms == 10000);
+    CHECK(gate.Dropped("CastleTownMarket", 40000).wait_ms == 10000);
     const auto fifth = gate.Dropped("CastleTownMarket", 90000);
-    CHECK(fifth.wait_ms == 40000);
+    CHECK(fifth.wait_ms == 10000);
     CHECK(fifth.drops == 5);
     CHECK(gate.WaitLeft("HyruleField_Child", 90001) == 0);  // the load freed the memory
     CHECK(gate.DropsHere() == 0);
@@ -8705,6 +8890,26 @@ TEST_CASE("puppet: the create gate's back-off: 5 s, 10, 20, 40 s at most, a new 
     CHECK(gate.Holds(&b, 1));
     gate.Release(&b, 1);
     CHECK(gate.Claim(&a, 2, 10 + CoopCreateGate::kClaimMaxMs + 1));
+}
+
+TEST_CASE("puppet: the create gate starts again when the game had room, players' bodies before Navi looks (fix-regress-lichii-0144)") {
+    CoopCreateGate::Gate gate;
+    CHECK(gate.Dropped("CastleTownMarket", 0).wait_ms == 5000);
+    CHECK(gate.Dropped("CastleTownMarket", 6000).wait_ms == 10000);
+    CHECK(gate.WaitLeft("CastleTownMarket", 7000) == 9000);
+    // A create the game made (or a body of ours deleted): no wait left, the next drop waits 5 s again.
+    gate.Room("CastleTownMarket");
+    CHECK(gate.WaitLeft("CastleTownMarket", 7000) == 0);
+    CHECK(gate.Dropped("CastleTownMarket", 8000).wait_ms == 5000);
+    CHECK(gate.DropsHere() == 3);  // (counted for the log)
+    // A player's body wants the claim: a Navi look copy does not take it meanwhile; the body does.
+    int puppets = 0, fairies = 0;
+    gate.WantPlayerBody(20000);
+    CHECK_FALSE(gate.Claim(&fairies, 1, 20100, true));
+    CHECK(gate.Claim(&puppets, 2, 20100));
+    gate.Release(&puppets, 2);
+    // No body wants it any more: Navi goes.
+    CHECK(gate.Claim(&fairies, 1, 20100 + CoopCreateGate::kPlayerFirstMs));
 }
 
 TEST_CASE("puppet: a state-4 drop makes every slot's create in the scene wait, not only the dropped one's (fix-create-oom-crash-0144)") {

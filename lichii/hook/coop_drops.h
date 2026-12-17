@@ -82,7 +82,9 @@ bool IsSupply(std::string_view name);
 // design-drop-owner-roll-0142 phase 1: the owner's roll is the drop. A thing's common drop (IsDrop, not IsSupply:
 // rupees, fairies) is rolled in ONE game, its roller: the game where it really dies. In every other game the copy's
 // own drop create is stopped at the game's create request (hookshot's create wrap), keyed on WHO MADE it, never on how
-// it died. Kill switch LICHII_COOP_DROPS_OWNER_ROLL=0.
+// it died. Kill switch LICHII_COOP_DROPS_OWNER_ROLL=0: nothing stopped or sourced, every roll told with no source and
+// paired by place and time as in v0.14.3 (Sync::Matches; fix-regress-lichii-0144). A roll whose maker the create wrap
+// does not find is paired the same way with the switch on.
 bool OwnerRollOn();
 // One shared thing, as the present thread's last walk saw it (the verdict's inputs).
 struct MakerRow {
@@ -247,6 +249,9 @@ class Sync {
 public:
     // An actor this near a drop's place is that drop (a copy the director made, one unloaded and listed again).
     static constexpr float kMatchM = 3.0f;
+    // fix-regress-lichii-0144 (v0.14.3's pairing, kept for a roll with no source): two games' rolls this near in place
+    // and time (kMatchM) are the same thing's; the better one (Beats) is shown in every game, the other goes.
+    static constexpr std::uint64_t kMatchUs = 3'000'000;
     // Gone from the list with our Link this near: picked up; this near: it
     // blinked out; further: unloaded here only.
     static constexpr float kTakeM = 2.5f;
@@ -288,6 +293,9 @@ public:
     static constexpr float kRollAtM = 1.0f;
     static constexpr std::uint64_t kRollKeepUs = 2'000'000;
     std::size_t Sourced() const { return sourced_; }  // own rolls announced with their source (we are the roller)
+    // fix-regress-lichii-0144: own rolls whose maker the create wrap did not find (or the drops switch is off), told
+    // with no source and paired by place and time as in v0.14.3 (Matches, Beats).
+    std::size_t Paired() const { return paired_; }
 
     // How near our Link must be for a drop that left the list to count as
     // blinked out (kNearM; 0: never, only pickups are told).
@@ -300,8 +308,8 @@ public:
     std::size_t Live() const;       // drops this game shows or is making
     std::size_t Known() const { return drops_.size(); }
     std::size_t Refused() const { return refused_; }  // own rolls deleted (the roller's came first)
-    std::size_t KeptOwn() const { return kept_own_; }  // own rolls kept here only (no shared maker, own supply)
-    std::size_t Adopted() const { return adopted_; }  // own supply rolls kept as the roller's
+    std::size_t KeptOwn() const { return kept_own_; }  // own supply rolls kept here only (another kind won)
+    std::size_t Adopted() const { return adopted_; }  // own rolls kept as another game's drop for the same thing
     std::optional<coop::protocol::ObjectId> IdOf(std::uint64_t address) const;
     std::vector<std::string> TakeNotes() { return std::exchange(notes_, {}); }
     // design-shared-pickups-0143 P2: the drops our own Link picked up, by the name of the drop actor and the last time
@@ -347,6 +355,21 @@ private:
     };
 
     void Apply(std::uint8_t self, std::uint64_t now_us, std::vector<Remove>& removes);
+    // fix-regress-lichii-0144: v0.14.3's pairing for rolls with no source (a maker the create wrap did not find, or the
+    // drops switch off). Two rolls of two games are the same thing's when near in place and time, and at least one of
+    // them has no source (two sourced ones are decided by their source, never by place). The better one: a sourced
+    // roll, then the owner's, then the lower player number; every game decides the same from the same two messages.
+    static bool Matches(const Drop& a, const Drop& b);
+    static bool Beats(const Drop& a, const Drop& b);
+    bool Beaten(const Drop& d) const;
+    // Row 168: two rolls for the same thing (Matches) of another kind, one or both a supply kind: the supply roll is
+    // its own player's (Personal), never made elsewhere.
+    static bool Clash(const Drop& a, const Drop& b);
+    void Sort(Drop& x, std::uint64_t now_us, std::vector<Remove>& removes);
+    void Personal(Drop& d, std::uint64_t now_us, std::vector<Remove>& removes);
+    // Our own roll with no source (TakeSource none): adopted as another game's drop for the same thing, kept as our
+    // player's own supply, deleted (beaten), or told unsourced.
+    void Unsourced(const Seen& s, std::uint64_t now_us, std::vector<Remove>& removes);
     void Learn(const coop::protocol::DropSpawn& spawn, std::uint64_t now_us,
                std::vector<Remove>& removes);
     // `d` lost to `winner` (or was taken, with no winner): its actor goes to
@@ -396,7 +419,7 @@ private:
     std::uint64_t last_now_ = 0;  // `now` never goes back inside Tick
     bool first_walk_ = true;
     std::set<std::uint64_t> old_;  // on the list at the first walk of a scene
-    // Our own rolls left alone while listed, never told: no shared maker (rule 1), or our player's own supply roll.
+    // Our own rolls left alone while listed, never told: our player's own supply roll (row 168, phase 2).
     std::set<std::uint64_t> own_;
     // design-drop-owner-roll-0142 phase 2: our supply rolls for a thing another game rolls, waiting (kAdoptWaitUs)
     // for the roller's drop of the same kind for that source.
@@ -436,6 +459,7 @@ private:
     // design-drop-owner-roll-0142 P1: AddRolls, stamped with the Tick that took them (0: not yet).
     std::vector<std::pair<RollSource, std::uint64_t>> rolls_;
     std::size_t sourced_ = 0;
+    std::size_t paired_ = 0;
     // The sourced roll our game made for a fresh own drop `name` at `at` (taken off the list), or none.
     std::optional<RollSource> TakeSource(const std::string& name, const Vec3& at);
 

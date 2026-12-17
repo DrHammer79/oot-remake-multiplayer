@@ -1655,6 +1655,50 @@ TEST_CASE("objects: skulltula-0118, a copy handed to us that our game deletes wi
     CHECK(All<proto::ObjectRemove>(Tick(c, t + Sync::kLeftWaitUs, {}, 2)).empty());
 }
 
+// fix-onframe-map-key-0144 (row 1558, 'CoopHook::OnFrame threw (invalid map<K, T> key)'): the owner's OBJECT_REMOVE
+// came for a copy the director made this frame, before any walk saw it (its record's address still 0). The record
+// went in Tick's clean-up while Bind's bound_ still named it, and the walk's decided_.at(bound) threw. Now the record
+// stays while its bound copy is in the walk (skipped as being deleted) and goes, with its binding, once the copy left.
+TEST_CASE("objects: a removed copy's record outlives no binding: its copy still in the walk keeps it") {
+    constexpr const char* kWolfos = "Enemy_Wolfos";
+    const proto::ObjectId id{proto::ObjectKind::placed, 0, 0x5a17c0de0b1e0002ULL};
+    proto::ObjectSpawn relayed;
+    relayed.player_number = 1;
+    relayed.id = id;
+    relayed.actor = kWolfos;
+    relayed.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
+
+    Sync b;
+    b.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+    Tick(b, 0, {}, 2);
+    b.Receive(relayed);
+    Tick(b, 100 * kMs, {}, 2);
+    Tick(b, 100 * kMs + kEncounterWaitUs, {}, 2);
+    Tick(b, 100 * kMs + 2 * kEncounterWaitUs, {}, 2);  // (near since the walk before)
+    const auto creates = b.Creates();
+    REQUIRE(creates.size() == 1);
+    proto::ObjectRemove gone;
+    gone.player_number = 1;
+    gone.id = id;
+    gone.reason = proto::RemoveReason::dead;
+    b.Receive(gone);  // its maker killed it before our walk ever saw the copy
+    std::uint64_t t = 200 * kMs + 2 * kEncounterWaitUs;
+    b.Bind({{creates[0].key, 0x900}});
+    CHECK_NOTHROW(Tick(b, t, {Enemy(0x900, ~0ULL, 4, 1.0f, kWolfos)}, 2));
+    b.Bind({{creates[0].key, 0x900}});
+    CHECK_NOTHROW(Tick(b, t += 10 * kMs, {Enemy(0x900, ~0ULL, 4, 1.0f, kWolfos)}, 2));
+    // Kept, listed removed: the director deletes its copy (never makes it again).
+    const auto deleting = b.Creates();
+    REQUIRE(deleting.size() == 1);
+    CHECK(deleting[0].removed);
+    // The copy left our walk: the record ends, and Bind binds nothing to it any more.
+    b.Bind({{creates[0].key, 0x900}});
+    CHECK_NOTHROW(Tick(b, t += 10 * kMs, {}, 2));
+    b.Bind({{creates[0].key, 0x901}});  // (a stale director entry at a new address)
+    CHECK_NOTHROW(Tick(b, t += 10 * kMs, {Enemy(0x901, ~0ULL, 4, 1.0f, kWolfos)}, 2));
+    CHECK(b.Creates().empty());
+}
+
 TEST_CASE("objects: delete events: only the game's own delete of our own enemy, not the scene going, is told") {
     // Our own remove (by_coop), a copy of another player's, a death read, a boss,
     // a kind the game deletes when our Link leaves its area (coop_area_deleted.inc:
@@ -12703,4 +12747,54 @@ TEST_CASE("objects: design-boss-owner-model-0144 P2: the owner's boss guard goes
     std::vector<Sync::GuardWant> w;
     plain.Guards(0, w);
     CHECK(w.empty());
+}
+
+TEST_CASE("objects: T1: Twinrova's sisters at life 0 before the merge are no death, only the fused one's is") {
+    constexpr std::array<std::string_view, 3> kTwinrova{"Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_Koume",
+                                                        "Enemy_DungeonBoss_Kotake"};
+    constexpr std::array<std::string_view, 2> kSisters{"Enemy_DungeonBoss_Koume", "Enemy_DungeonBoss_Kotake"};
+    using CoopObjects::BossAliveKept;
+    using CoopObjects::BossReadDead;
+    Seen koume = Chest(0x960, 0);
+    koume.name = "Enemy_DungeonBoss_Koume";
+    koume.life = coop::protocol::ObjectLife{12, 12};
+    Seen kotake = Chest(0x970, 0);
+    kotake.name = "Enemy_DungeonBoss_Kotake";
+    kotake.life = coop::protocol::ObjectLife{12, 12};
+    CoopObjects::BossLives last;
+    CoopObjects::NoteBossLives({koume, kotake}, last);
+    CHECK(BossAliveKept({koume, kotake}, kTwinrova, last) == std::optional<bool>(true));
+    // The last stage 1 hit: both sisters at 0 together, the fused Twinrova never read: between stages, alive.
+    koume.life = coop::protocol::ObjectLife{0, 12};
+    kotake.life = coop::protocol::ObjectLife{0, 12};
+    CoopObjects::NoteBossLives({koume, kotake}, last);
+    CHECK(BossAliveKept({koume, kotake}, kTwinrova, last) == std::optional<bool>(true));
+    CHECK_FALSE(BossReadDead({koume, kotake}, kTwinrova, last));
+    // The sisters' answer for row 361 (made) stays as it was: both at 0, no sister alive.
+    CHECK(BossAliveKept({koume, kotake}, kSisters, last) == std::optional<bool>(false));
+    // The sisters removed by the merge's flow: still alive, still no reading of a death.
+    CoopObjects::NoteBossRemoved(0x960, last);
+    CoopObjects::NoteBossRemoved(0x970, last);
+    CHECK(BossAliveKept({}, kTwinrova, last) == std::optional<bool>(true));
+    CHECK_FALSE(BossReadDead({}, kTwinrova, last));
+    // The fused Twinrova made, with life: alive (on the walk and away).
+    Seen twin = Chest(0x980, 0);
+    twin.name = "Enemy_DungeonBoss_Twinrova";
+    twin.life = coop::protocol::ObjectLife{24, 24};
+    CoopObjects::NoteBossLives({twin}, last);
+    CHECK(BossAliveKept({twin}, kTwinrova, last) == std::optional<bool>(true));
+    CHECK(BossAliveKept({}, kTwinrova, last) == std::optional<bool>(true));
+    CHECK_FALSE(BossReadDead({}, kTwinrova, last));
+    // The fused Twinrova at 0: her death, on the walk and once she is gone.
+    twin.life = coop::protocol::ObjectLife{0, 24};
+    CoopObjects::NoteBossLives({twin}, last);
+    CHECK(BossAliveKept({twin}, kTwinrova, last) == std::optional<bool>(false));
+    CHECK(BossReadDead({twin}, kTwinrova, last));
+    CoopObjects::NoteBossRemoved(0x980, last);
+    CHECK(BossAliveKept({}, kTwinrova, last) == std::optional<bool>(false));
+    CHECK(BossReadDead({}, kTwinrova, last));
+    // A save that beat her (nothing read this scene): dead for the pull, no reading of a death.
+    const CoopObjects::BossLives none;
+    CHECK(BossAliveKept({}, kTwinrova, none) == std::optional<bool>(false));
+    CHECK_FALSE(BossReadDead({}, kTwinrova, none));
 }

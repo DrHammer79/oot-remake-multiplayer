@@ -631,10 +631,11 @@ bool WrapIn(std::uint32_t id) {  // (as CoopHookshot::HasWrap)
 void SetCopyCtx() {
     const bool on = CoopCopyCtx::Switch(Env("LICHII_COOP_COPY_CTX").c_str());
     CoopCopyCtx::TheTable().SetOn(on);
-    // Phase 2 (refuse): off until the owner check passed (design-copy-context-0142 section 3), then default on.
-    const bool refuse = Env("LICHII_COOP_COPY_CTX_REFUSE") == "1";
+    // Phase 2 (refuse): default on since design-native-copies-default-0144 P2 (the shown copy is the default body, on
+    // both runtimes: v3 0089/0096/0098, patches-v4 0077-0079); LICHII_COOP_COPY_CTX_REFUSE=0 turns it off.
+    const bool refuse = CoopCopyCtx::Switch(Env("LICHII_COOP_COPY_CTX_REFUSE").c_str());
     CoopCopyCtx::TheTable().SetRefuse(refuse);
-    LOG_INFO(Core, "coop: copy ctx: refuse {} (LICHII_COOP_COPY_CTX_REFUSE=1 turns it on): a copy's save writes, a seat's "
+    LOG_INFO(Core, "coop: copy ctx: refuse {} (LICHII_COOP_COPY_CTX_REFUSE=0 turns it off): a copy's save writes, a seat's "
              "PlayerStatus members", refuse ? "on" : "off");
     // The owner's guess rule (12-08): the write list (N5) is not read yet, so the refusal is the probable version.
     LOG_INFO(Core, "coop: copy ctx guess: a copy needs none of its save writes (allow list empty, N5); confirmed by "
@@ -643,15 +644,16 @@ void SetCopyCtx() {
     LOG_INFO(Core, "coop: copy ctx guess: another player's copy asks our pad, camera and HUD for nothing we should feel "
              "(rumble, camera shake, HUD notice refused in a copy's update; no play counted them yet): confirmed by "
              "\"feel: copy ... (refused: ...)\" lines while your own landing still rumbles; overturned by a feel of your "
-             "own lost (that row's refuse goes off in coop_copy_feel.h); needs patch 0096 in hookshot.exe");
+             "own lost (that row's refuse goes off in coop_copy_feel.h); needs patch 0096 (v4: 0078) in hookshot.exe");
     LOG_INFO(Core, "coop: copy ctx: {} (LICHII_COOP_COPY_CTX); the actor update {}, the save setters {}", on ? "on" : "off",
-             WrapIn(HOS_COOP_WRAP_COPY_UPDATE) ? "wrapped" : "not wrapped in this hookshot.exe (patch 0089)",
+             WrapIn(HOS_COOP_WRAP_COPY_UPDATE) ? "wrapped" : "not wrapped in this hookshot.exe (patch 0089, v4 0077)",
              WrapIn(HOS_COOP_WRAP_SAVE_SET_W3) ? "wrapped" : "not wrapped");
     // design-copy-feel-guards-0142 phase 1 (patch 0092): no "feel" line after a play with this one = nothing counted.
     LOG_INFO(Core, "coop: copy ctx: feel requests (rumble, camera shake, HUD notice) {}",
              WrapIn(HOS_COOP_WRAP_FEEL_RUMBLE) && WrapIn(HOS_COOP_WRAP_FEEL_SHAKE) && WrapIn(HOS_COOP_WRAP_FEEL_NOTICE)
-                 ? "wrapped: counted inside another player's update (count only)"
-                 : "not all wrapped in this hookshot.exe (patch 0092)");
+                 ? (refuse ? "wrapped: refused inside another player's copy's update (counted)"
+                           : "wrapped: counted inside another player's update (count only)")
+                 : "not all wrapped in this hookshot.exe (patch 0092, v4 0078)");
     if (CoopRide::HorseSeatOn()) {
         // design-epona-native-seat-0144 P2 (patch 0095): without the wraps the read guard (coop_horse_call.h) stays.
         LOG_INFO(Core, "coop: ride: horse guard (LICHII_COOP_HORSE_SEAT): {}",

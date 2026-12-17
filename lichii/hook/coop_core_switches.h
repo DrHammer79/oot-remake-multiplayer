@@ -32,11 +32,17 @@ inline bool Puppets() { return EnvOnUnlessOff("LICHII_COOP_PUPPET"); }
 inline bool Objects() { return EnvOnUnlessOff("LICHII_COOP_OBJECTS"); }
 // Objects a player makes (seeds, nuts, bombs, arrows) shown in the other games (coop_spawn.cpp).
 inline bool Spawn() { return EnvOnUnlessOff("LICHII_COOP_SPAWN"); }
-// design-boss-owner-model-0144 phase 1b (key boss_steer_all): every boss whose N4 check passed is steered
-// (CoopBossAim::kSteeredAllBosses), not only the first six. "0"/"off": only the first six, as before.
-inline bool BossSteerAll() { return EnvOnUnlessOff("LICHII_COOP_BOSS_STEER_ALL"); }
 // design-rogue-bosses B1: Trial of Courage boss waves (every 10th wave a real mini-boss) in the runs this game hosts;
 // off ("0"): those waves stay champion waves. The host's value rides its trial_run (flags kFlagBosses).
 inline bool TrialBosses() { return EnvOnUnlessOff("LICHII_COOP_TRIAL_BOSSES"); }
+// design-rogue-bosses B3 (an optional proof, OFF unless "1"): BarinadeStage's and GanondorfStage's own dungeon boss on
+// their boss waves from wave 30, in place of the mini-boss. Rides trial_run's flags (kFlagArenaBoss).
+inline bool TrialArenaBoss() {
+    const char* v = std::getenv("LICHII_COOP_TRIAL_ARENA_BOSS");  // NOLINT(concurrency-mt-unsafe): read at a run's start
+    return v != nullptr && std::string_view(v) == "1";
+}
+// design-boss-owner-model-0144 phase 1b (key boss_steer_all): every boss whose N4 check passed is steered
+// (CoopBossAim::kSteeredAllBosses), not only the first six. "0"/"off": only the first six, as before.
+inline bool BossSteerAll() { return EnvOnUnlessOff("LICHII_COOP_BOSS_STEER_ALL"); }
 
 }  // namespace CoopCoreSwitches

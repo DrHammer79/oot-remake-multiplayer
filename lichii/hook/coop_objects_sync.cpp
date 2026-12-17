@@ -181,10 +181,38 @@ void NoteBossRemoved(std::uint64_t address, BossLives& last) {
     }
 }
 
+namespace {
+
+// T1 (design-boss-twinrova-ganondorf-0144): a boss of several bodies dies only with its last body, bodies[0]
+// (CoopBoss::Bodies: the fused Twinrova, made by the sisters' merge). Called once BossAlive said false: whether its
+// earlier bodies were read here (on this walk, at life 0, or before) while that last body is not on the walk and was
+// never read at life 0 (not made yet, or last read with life left): the boss is between two stages, alive.
+bool BetweenStages(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last) {
+    if (bodies.size() < 2) return false;
+    const std::string_view final_body = bodies.front();
+    for (const Seen& s : walk) {
+        if (s.name == final_body) return false;  // there, at life 0: its death
+    }
+    if (const auto it = last.find(final_body); it != last.end() && !it->second.empty()) {
+        return std::none_of(it->second.begin(), it->second.end(), [](const BossLifeSeen& b) { return b.life <= 0; });
+    }
+    const auto earlier = bodies.subspan(1);
+    for (const Seen& s : walk) {
+        if (std::find(earlier.begin(), earlier.end(), s.name) != earlier.end()) return true;
+    }
+    return std::any_of(earlier.begin(), earlier.end(), [&](std::string_view body) {
+        const auto it = last.find(body);
+        return it != last.end() && !it->second.empty();
+    });
+}
+
+}  // namespace
+
 std::optional<bool> BossAliveKept(const std::vector<Seen>& walk, std::span<const std::string_view> bodies,
                                   const BossLives& last) {
     const auto alive = BossAlive(walk, bodies);
     if (alive != false) return alive;
+    if (BetweenStages(walk, bodies, last)) return true;  // T1: the sisters at 0, the fused Twinrova still to come
     for (const Seen& s : walk) {
         if (std::find(bodies.begin(), bodies.end(), s.name) != bodies.end()) return alive;  // there, at life 0
     }
@@ -212,6 +240,9 @@ bool BossReadDead(const std::vector<Seen>& walk, std::span<const std::string_vie
     if (BossAliveKept(walk, bodies, last) != false) {
         return false;
     }
+    // T1: only the last body's life 0 is the death of a boss of several bodies (bodies[0]); its earlier bodies at 0
+    // are a stage change (Twinrova's sisters merge).
+    if (bodies.size() > 1) bodies = bodies.first(1);
     for (const Seen& s : walk) {
         if (std::find(bodies.begin(), bodies.end(), s.name) != bodies.end() && s.life && s.life->life <= 0) {
             return true;
@@ -3678,10 +3709,29 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     }
     std::erase_if(slot_first_seen_, [&now_seen](const auto& e) { return !now_seen.contains(e.first); });
     std::erase_if(word_dead_, [&now_seen](const std::uint64_t a) { return !now_seen.contains(a); });
+    // fix-onframe-map-key-0144 (row 1558, 'CoopHook::OnFrame threw (invalid map<K, T> key)'): a removed record is
+    // done only when no actor standing for it is in this walk: its own address, or a copy the director bound to it
+    // (Bind, this frame). d.address is set by the walk below, and never once removed, so a copy made this frame (or
+    // re-made at a new address after a give-up) whose maker's OBJECT_REMOVE or token take came first had d.address 0
+    // or its old one: the record went here while bound_ still named it, and decided_.at(bound) below threw, ending
+    // the frame's co-op work. Kept, the copy is skipped below as being deleted; it goes with the walk that lost it.
+    std::set<std::uint64_t> bound_here;  // decided keys with a bound copy in this walk
+    for (const auto& [address, key] : bound_) {
+        if (now_seen.contains(address)) bound_here.insert(key);
+    }
     for (auto it = decided_.begin(); it != decided_.end();) {
         // A copy removed by its maker and no longer on our list is done.
-        const bool left = it->second.address == 0 || !now_seen.contains(it->second.address);
-        it = it->second.removed && left ? decided_.erase(it) : std::next(it);
+        const bool left = (it->second.address == 0 || !now_seen.contains(it->second.address)) &&
+                          !bound_here.contains(it->first);
+        if (!it->second.removed || !left) {
+            ++it;
+            continue;
+        }
+        // bound_ and slot_bound_ never name a key decided_ lost (Bind only binds kept ones; this keeps them in step).
+        const std::uint64_t key = it->first;
+        std::erase_if(bound_, [key](const auto& e) { return e.second == key; });
+        std::erase_if(slot_bound_, [key](const auto& e) { return e.second == key; });
+        it = decided_.erase(it);
     }
     decider_ = DeciderOf(self, now_us);
     std::erase_if(eggs_, [now_us](const Egg& e) { return now_us - e.at > kHatchWindowUs; });

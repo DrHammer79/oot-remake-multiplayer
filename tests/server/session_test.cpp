@@ -14416,22 +14416,136 @@ TEST_CASE("fix-spawn-grief-0144: world changes only in the sender's scene, near 
   h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
   h.receive(3, at_home, kChannelPlayerSamples);
   h.clear();
-  // Another player's scene: refused (the Graveyard has a player, but not the sender).
+  // Another player's scene: never relayed (the Graveyard has a player, but not the sender): held until the sender's
+  // samples reach the Graveyard (fix-regress-hookshot-0144), which they never do here.
   h.receive(3, WorldBreak{0, "Graveyard", 0x99, {1.0f, 0.0f, 0.0f}, 0}, kChannelSession);
   CHECK(messages_to<WorldBreak>(h, 2).empty());
+  CHECK(h.session.stats().world_held == 1);
   // Far from its Link: refused; near: relayed.
   h.receive(3, WorldBreak{0, "Kakariko", 0x98, {500.0f, 0.0f, 0.0f}, 0}, kChannelSession);
   CHECK(messages_to<WorldBreak>(h, 1).empty());
   h.receive(3, WorldBreak{0, "Kakariko", 0x97, {10.0f, 0.0f, 0.0f}, 0}, kChannelSession);
   CHECK(messages_to<WorldBreak>(h, 1).size() == 1);
-  CHECK(h.session.stats().world_change_refused == 2);
+  CHECK(h.session.stats().world_change_refused == 1);
   // A flood: 64 at once, then 20 a second.
   for (std::uint64_t i = 0; i < 80; ++i) {
     h.receive(3, WorldBreak{0, "Kakariko", 0x1000 + i, {10.0f, 0.0f, 0.0f}, 0}, kChannelSession);
   }
   CHECK(messages_to<WorldBreak>(h, 1).size() == 64);
+  CHECK(h.session.stats().world_change_refused == 18);
+  CHECK(h.session.guard_refusals(3) == 18);
+  // Its samples go on in Kakariko and reach the Market: the Graveyard break it held is dropped, never relayed.
+  h.receive(3, at_home, kChannelPlayerSamples);
+  h.receive(3, sample_in("Market"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 2).empty());
   CHECK(h.session.stats().world_change_refused == 19);
-  CHECK(h.session.guard_refusals(3) == 19);
+}
+
+TEST_CASE("fix-regress-hookshot-0144: world changes made just after a scene load are held until the first sample there") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  PlayerSample at_home = sample_in("Kakariko");
+  at_home.position = Vec3{0.0f, 0.0f, 0.0f};
+  h.receive(2, at_home, kChannelPlayerSamples);
+  h.clear();
+  // Player 2's game has loaded the Graveyard; its reliable changes there come before its first (unreliable) sample.
+  h.receive(2, WorldBreak{0, "Graveyard", 0x31, {900.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  h.receive(2, cut_at("Graveyard", 900.0f), kChannelSession);
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
+  CHECK(messages_to<GrassCut>(h, 1).empty());
+  CHECK(h.session.stats().world_held == 2);
+  h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 1).size() == 1);
+  CHECK(messages_to<GrassCut>(h, 1).size() == 1);
+  CHECK(h.session.stats().world_change_refused == 0);
+  CHECK(h.session.guard_refusals(2) == 0);
+  // The break is kept for a player who comes later, as one sent after the sample would be.
+  h.clear();
+  h.receive(3, sample_in("Graveyard"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 3).size() == 1);
+}
+
+TEST_CASE("fix-regress-hookshot-0144: one player moving many objects at once is never refused, a flood still is") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.clear();
+  // Ten objects moving for 3 s, each at its game's 20 a second (v0.14.4's first cap refused this after 120).
+  for (int tick = 0; tick < 60; ++tick) {
+    for (std::uint64_t o = 1; o <= 10; ++o) {
+      h.receive(2, WorldMove{0, "Graveyard", 0x700 + o, h.now, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, 0},
+                kChannelObjectSamples);
+    }
+    h.now += 50'000;
+  }
+  CHECK(messages_to<WorldMove>(h, 1).size() == 600);
+  CHECK(h.session.guard_refusals(2) == 0);
+  // One object flooded: refused past its burst.
+  h.clear();
+  for (int i = 0; i < 100; ++i) {
+    h.receive(2, WorldMove{0, "Graveyard", 0x800, h.now, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, 0},
+              kChannelObjectSamples);
+  }
+  CHECK(messages_to<WorldMove>(h, 1).size() == coop::protocol::spawn_guard::kWorldMoveBurst);
+  CHECK(h.session.guard_refusals(2) == 100 - coop::protocol::spawn_guard::kWorldMoveBurst);
+}
+
+TEST_CASE("fix-regress-hookshot-0144: a joiner's world changes before its first sample are held, then relayed") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(3, WorldBreak{0, "Graveyard", 0x41, {1.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  h.receive(3, WorldMove{0, "Graveyard", 0x42, 1, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, 0}, kChannelObjectSamples);
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
+  h.receive(3, present_in("Graveyard", {}), kChannelOwnership);
+  // review-0144-cs: judged at its first sample there, once its Link's place is known, not at OBJECT_PRESENT.
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
+  h.receive(3, sample_in("Graveyard"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 1).size() == 1);
+  CHECK(messages_to<WorldMove>(h, 1).size() == 1);
+  CHECK(h.session.stats().world_change_refused == 0);
+}
+
+TEST_CASE("fix-regress-hookshot-0144 (review-0144-cs): held world changes are judged against the Link place of the first sample") {
+  ObjectHarness h;
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.clear();
+  h.receive(2, WorldBreak{0, "Graveyard", 0x51, {900.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  h.receive(2, WorldBreak{0, "Graveyard", 0x52, {10.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  CHECK(h.session.stats().world_held == 2);
+  PlayerSample there = sample_in("Graveyard");
+  there.position = Vec3{0.0f, 0.0f, 0.0f};
+  h.receive(2, there, kChannelPlayerSamples);
+  const auto relayed = messages_to<WorldBreak>(h, 1);
+  REQUIRE(relayed.size() == 1);
+  CHECK(relayed[0].hash == 0x52);
+  CHECK(h.session.stats().world_change_refused == 1);
+}
+
+TEST_CASE("fix-regress-hookshot-0144: a public game's changes for a scene the sender is not in are never relayed nor kicked for") {
+  Harness h(public_config());
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
+  REQUIRE_FALSE(join_keyed(h, 3, "Saria", 3));
+  h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
+  h.receive(3, sample_in("Kakariko"), kChannelPlayerSamples);
+  h.clear();
+  for (std::uint64_t n = 0; n < 40; ++n) {
+    h.receive(3, WorldBreak{0, "Graveyard", 0x500 + n, {1.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  }
+  h.run(6'000'000);
+  h.receive(3, sample_in("Kakariko"), kChannelPlayerSamples);
+  // Too old by now: the next one drops them (and is held itself).
+  h.receive(3, WorldBreak{0, "Graveyard", 0x600, {1.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  h.receive(3, sample_in("Market"), kChannelPlayerSamples);
+  h.run(250'000);
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
+  CHECK(messages_to<WorldBreak>(h, 2).empty());
+  CHECK(h.session.stats().world_change_refused == 41);
+  CHECK(h.session.player_count() == 3);
+  CHECK(h.session.stats().auto_kicks == 0);
 }
 
 TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a placed announce never renames, and first announces are capped") {

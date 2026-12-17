@@ -2967,6 +2967,7 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
                 if mod_size and mod_size > (t.get(path) or 0):
                     t.set(path, mod_size)
         gear = {}
+        made_gear = {}   # item: (the members its copy is made from, FmdbName): the model-only form's self files below
         for item, g_members, fmdb, project, info_src in skin.gear_items(sk, dicts, read, game_has, game_read, log):
             if item not in ai_rows:
                 log(f"skin {skin_id}: {item} is no actor of this game, left out")
@@ -2992,14 +2993,33 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
             items.append((dst, pack))
             files.append(dst)
             gear[item] = actor
+            made_gear[item] = (g_members, fmdb)
+        for item, (g_members, fmdb) in sorted(made_gear.items()) if self_dir and sk.model_only else ():
+            # Phase 3 (r2.3): your own Link's tunic in the model: the game's item pack naming the tunic under the
+            # skin's project, put over Pack/Actor/<item> for the wearer only (the kit, as the body's self pack). The
+            # puppets wear their own copies (<item>_Look<k>, <item>_Skin_<id>), never this one.
+            pack, ap, info = coop_models.gear_self_pack(g_members, item, skin_id, fmdb)
+            rel_ = f"Pack/Actor/{item}.pack.zs"
+            fname = f"{skin_id}/{item}.pack.zs"
+            w(os.path.join(self_dir, fname), dicts.compress(pack, PACK_DICT))
+            self_files[rel_] = f"{skin.SELF_DIR}/{fname}"
+            ap_path = actor_param_path(item)
+            t.set(ap_path, max(t.get(ap_path) or 0, grown_entry(t, ap_path, g_members, ap)))
+            info_path = coop_models.gear_info_path(skin_id, item)
+            t.add_new(info_path, max(t.get(info_path) or 0, len(info) + PACK_SIZE_MARGIN))
+            t.set(strip_zs(rel_), max(t.get(strip_zs(rel_)) or 0, ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN))
         models = {v: skin.model_info(sk.members[v], flatten_actor_param(sk.members[v], f"Player_{v}"))[1]
                   for v in variants}
+        # Phase 3 (N3): a model with more bones than Link's gets a bigger instance heap (skin_heaps); the model-only
+        # form has Link's skeleton (K5), so its puppets keep the player's heaps.
+        sk.bones = {} if sk.model_only else skin_bones(sk, variants, dicts, read, game_read, log)
         entry = {"id": skin_id, "variants": variants, "models": models,
                  "actors": {v: skin.actor_name(v, skin_id) for v in variants},
                  "as": as_refs, "gear": gear, "self_files": self_files, "files": files,
                  # design-custom-models-0145 r2.5: the folder's hash (the same on every PC), sent in MOD_DATA coop/skin
                  "sha256": sk.hash or skin.content_hash(items), "renamed": renames,
-                 "table": sk.table is not None, "form": "model" if sk.model_only else "pack"}
+                 "table": sk.table is not None, "form": "model" if sk.model_only else "pack",
+                 "bones": {v: n for v, (n, _) in sk.bones.items()}}
         skipped = [v for v in sk.variants if v not in variants]
         log(f"skin {skin_id}: {', '.join(variants)} ({', '.join(models[v] for v in variants)}), "
             f"{len(files)} files" + (f", gear {', '.join(gear)}" if gear else "")
@@ -3027,6 +3047,46 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
         new_gai.extend(gai)
         written.update(mine)
         out.append((sk, as_refs, entry))
+    return out
+
+
+def skin_bones(sk, variants, dicts, read, game_read=None, log=print):
+    """Phase 3 (N3): {variant: (the skin model's bone count, the game player's)} for each age whose model both read; an
+    age not read is left out (its puppet keeps the player's heaps, with a line)."""
+    out = {}
+    for v in variants:
+        try:
+            fmdb, project = skin.model_info(sk.members[v], flatten_actor_param(sk.members[v], f"Player_{v}"))
+            want = f"Model/{project}.{fmdb}.bfres.zs"
+            src = next((f for f in sk.files if skin.renamed_path(f, getattr(sk, "renames", {}) or {}) == want), None)
+            if src is None:
+                raise BuildError(f"no {want} in the mod")
+            game_rel = f"Model/Player_{v}.Player_{v}.bfres.zs"
+            game_raw = game_read(game_rel) if game_read is not None else None
+            if game_raw is None:
+                raise BuildError(f"no {game_rel} in the game")
+            mine = bfres.Bfres(dicts.decompress(read(sk.path(src)))).skeleton()
+            game = bfres.Bfres(dicts.decompress(game_raw)).skeleton()
+            out[v] = (len(mine), len(game))
+        except Exception as e:  # noqa: BLE001 - any model not read: that age keeps the player's heaps
+            log(f"skin {sk.id}: {v} bones not counted ({e}): its puppet keeps the player's heaps")
+    return out
+
+
+def skin_heaps(row, bones, game_bones):
+    """Phase 3 (N3): a skin puppet's ActorInfo row with InstanceHeapSize and PreActorRenderInfoHeapSize grown by the
+    model's bones over Link's (each rounded up to 0x1000), as a Character Select character's take its list's (the game
+    sizes both for Link's skeleton). A model with no more bones than Link's leaves the row. Returns the sizes set."""
+    if not bones or not game_bones or bones <= game_bones:
+        return {}
+    out = {}
+    for key in CHARACTER_HEAPS:
+        old = row.get(key)
+        if old is None:
+            continue
+        size = (-(-int(_num(old)) * bones // game_bones) + 0xFFF) & ~0xFFF
+        row[key] = type(old)(size) if isinstance(old, byml._Num) else size
+        out[key] = size
     return out
 
 
@@ -3766,8 +3826,9 @@ def make_puppets(out, log, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_
                 continue
             twins += 1
         if carry_twin:
-            # (only a lifting copy is carried; a skin's own AS wins over the carry AS: no pose to add there)
-            if lifting not in lifted or wears:
+            # (only a lifting copy is carried; a skin's own AS wins over the carry AS: no pose to add there. Phase 3: a
+            # model-only skin keeps the game's AS, so its copy is carried in Ruto's pose as Link's is)
+            if lifting not in lifted or (wears and wears[1].get(v)):
                 continue
             carry_twins += 1
         puppet_lift = lift_param if (has_body or body != "auto") and not nolift else None
@@ -3804,6 +3865,11 @@ def make_puppets(out, log, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_
             new_ai[-1]["ModelProjectName"] = project
         if wears:
             skin_row(new_ai[-1], wears[0], v)
+            if v in (getattr(wears[0], "bones", None) or {}):
+                grown = skin_heaps(new_ai[-1], *wears[0].bones[v])
+                if grown and actor == skin.actor_name(v, wears[0].id):
+                    log(f"skin {wears[0].id}: {v} has {wears[0].bones[v][0]} bones (Link {wears[0].bones[v][1]}): "
+                        + ", ".join(f"{k} {n}" for k, n in grown.items()))
         if char is not None:
             for key, size in characters["heaps"][v].items():
                 old = new_ai[-1].get(key)
@@ -3948,9 +4014,11 @@ def make_puppets(out, log, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_
 
 
 def make_native(out, log, rec, romfs, dicts, ai_rows, sp, characters, cloth, link_projects, pvp_on, sound,
-                player_footsteps):
+                player_footsteps, skins=(), gai=None):
     """The "native" part (parts.py): the remote players' real Player copies (native_copy.add_native_copies), with their
-    rows and size-table entries. pvp_on: the pack says "pvp" (no _Pvp copy left out by the puppets part)."""
+    rows and size-table entries. pvp_on: the pack says "pvp" (no _Pvp copy left out by the puppets part). skins
+    (design-custom-models-0145 phase 3): [[id, hash, {age: project}]] of the model-only skins the puppets part made: each
+    gets its real Player copy CoopNative_<Age>_Skin_<id> (the module shows a wearer as it when the pack lists it)."""
     out_romfs = os.path.join(out, "romfs")
     mod_dir = out   # (the part's folder: the pack's, or its store's temp folder)
     table, new_ai, new_gai = rec.table, rec.ai, rec.gai
@@ -3980,8 +4048,16 @@ def make_native(out, log, rec, romfs, dicts, ai_rows, sp, characters, cloth, lin
                                                   pvp_clients=sp.clients if pvp_on else None,
                                                   client_chains=sp.client_chains, characters=native_characters,
                                                   attention_members=sp.attention_members or None,
-                                                  own_steps=sound and not player_footsteps)
-    return {"native_copies": [c["actor"] for c in native_copies]}
+                                                  own_steps=sound and not player_footsteps,
+                                                  skins={v: [{"skin": sid, "project": projects[v]}
+                                                             for sid, _, projects in skins or () if v in projects]
+                                                         for v in VARIANTS})
+    # design-native-copies-uses-0144 U2: the copies' harmless gear twins <item>_CopyGear (native_copy.add_gear_twins),
+    # only beside copies; nothing wears one until the module's Director::Equip names it for a native copy.
+    native_gear = native_copy.add_gear_twins(romfs, out_romfs, dicts, table, ai_rows,
+                                             {r["__RowId"]: r for r in gai or ()}, new_ai, new_gai, log) \
+        if native_copies else []
+    return {"native_copies": [c["actor"] for c in native_copies], "native_gear": [g["actor"] for g in native_gear]}
 
 
 def make_actors_small(out, log, rec, romfs, dicts, ai_rows, sp, stand_in_effects, enemy_forms_on):
@@ -4428,12 +4504,18 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     made, sound_lists = made_puppets["actors"], made_puppets["sound_lists"]
     any_body, pvp_failed = made_puppets["body"], made_puppets["pvp_failed"]
     pvp_on = bool(clients and not pvp_failed)
+    # design-custom-models-0145 phase 3: each model-only skin the puppets part made whole (its model is in the pack)
+    # gets its real Player copy too (native_skins: [id, hash, {age: project}]; the same list makes the same part).
+    native_skins = [[e["id"], e.get("sha256"), dict(sorted(e["models"].items()))]
+                    for e in made_puppets["skins"] or () if e.get("form") == "model"]
     stages.start("native")
     made_native = part("native", lambda out, say, rec: make_native(
-        out, say, rec, romfs, dicts, ai_rows, sp, characters, cloth, link_projects, pvp_on, sound, player_footsteps),
+        out, say, rec, romfs, dicts, ai_rows, sp, characters, cloth, link_projects, pvp_on, sound, player_footsteps,
+        native_skins, gai),
         {"characters": characters, "mod": mod_key, "cloth": cloth, "link_projects": link_projects, "pvp": pvp_on,
-         "sound": sound, "player_footsteps": player_footsteps}, reads=parts.READS["native"])
+         "sound": sound, "player_footsteps": player_footsteps, "skins": native_skins}, reads=parts.READS["native"])
     native_copies = made_native["native_copies"]
+    native_gear = made_native.get("native_gear", [])
     stages.start("actors-small")
     if side_wait:   # (the side process fetches the same forms' files into the same romfs folder: none written by both)
         side_wait.pop()()
@@ -4549,6 +4631,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "shots": shots,
         "impacts": impacts,
         "native_copies": native_copies,
+        "native_gear": native_gear,   # design-native-copies-uses-0144 U2: the copies' <item>_CopyGear twins
         **({"forms": forms} if enemy_forms_on else {}),
         "hv": hv_manifest(forms),  # design-hv-setup-menu-0144: read by the game's setup check (PACK CHANGE)
         "tunics": tunic_files,

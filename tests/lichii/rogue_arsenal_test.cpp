@@ -113,6 +113,102 @@ TEST_CASE("rogue arsenal: P0b's make rows are trial rows (armable for their proo
     CHECK_FALSE(ra::RowOk(both));  // never live and trial at once
 }
 
+TEST_CASE("rogue arsenal: item rows (design-rogue-item-upgrades-0144 appendix A2) appended last, live as their proof") {
+    // The levelup ids are the index + 1: the last row before them keeps its place.
+    REQUIRE(ra::Find("shatter") != nullptr);
+    const auto at = [](std::string_view id) {
+        for (std::size_t i = 0; i < ra::kRows.size(); ++i) {
+            if (ra::kRows[i].id == id) return i;
+        }
+        return ra::kRows.size();
+    };
+    CHECK(at("shatter") == 26);
+    CHECK(at("razor_boomerang") == 27);
+    std::size_t items = 0;
+    for (std::size_t i = 0; i < ra::kRows.size(); ++i) {
+        const ra::Row& r = ra::kRows[i];
+        if (r.kind != ra::Kind::item) {
+            CHECK(r.item == ra::Item::none);
+            CHECK(r.on_hit.block == ra::HitBlock::none);
+            CHECK(items == 0);  // (no item row before a row of another kind)
+            continue;
+        }
+        INFO(r.id);
+        ++items;
+        CHECK(r.max_level == 3);
+        CHECK(r.live != r.trial);
+    }
+    CHECK(items == 27);
+    // P1a's live rows: the scale and make blocks (no open proof); every cond row is a trial row (U10 / U1 / U2).
+    for (const std::string_view id :
+         {"razor_boomerang", "keen_arrows", "bomb_arrows", "blast_seeds", "twin_blast", "spin_burst", "heavy_hammer"}) {
+        INFO(id);
+        REQUIRE(ra::Find(id) != nullptr);
+        CHECK(ra::Find(id)->live);
+        CHECK(ra::Find(id)->on_hit.block != ra::HitBlock::cond);
+    }
+    for (const ra::Row& r : ra::kRows) {
+        if (r.on_hit.block == ra::HitBlock::cond) {
+            INFO(r.id);
+            CHECK(r.trial);
+        }
+    }
+    const ra::Row& razor = *ra::Find("razor_boomerang");
+    CHECK(razor.item == ra::Item::boomerang);
+    CHECK(razor.ages == ra::Ages::child);
+    CHECK(ra::At(razor, razor.on_hit.pct, 1) == 250);
+    CHECK(ra::At(razor, razor.on_hit.pct, 3) == 600);
+    CHECK(ra::At(razor, razor.on_hit.pct, 5) == 600);  // (clamped to its 3 levels)
+    const ra::Row& arrows = *ra::Find("bomb_arrows");
+    CHECK(arrows.on_hit.thing == "Item_Bomb");
+    CHECK(arrows.on_hit.set_off);
+    CHECK(ra::At(arrows, arrows.on_hit.chance, 2) == 67);
+    const ra::Row& twin = *ra::Find("twin_blast");
+    CHECK(ra::At(twin, twin.on_hit.count, 3) == 3);
+    CHECK(twin.on_hit.ring_dm == 20);
+    CHECK(twin.on_hit.delay_ms == 500);
+    CHECK(ra::Find("spin_burst")->on_hit.spin_only);
+    CHECK(ra::Find("frost_boomerang")->on_hit.cond_type == 1);
+    CHECK(ra::Find("flame_blade")->on_hit.cond_type == 0);
+    CHECK(ra::Find("storm_hook")->on_hit.cond_type == 2);
+    CHECK(ra::Find("frost_guard")->on_hit.on_attacker);
+    CHECK(ra::Find("storm_blade")->element == ra::Element::storm);
+    CHECK(ra::Find("blast_hook")->on_hit.cooldown_ms[2] == 2000);
+}
+
+TEST_CASE("rogue arsenal: RowOk refuses broken item rows") {
+    ra::Row r = *ra::Find("razor_boomerang");
+    CHECK(ra::RowOk(r));
+    ra::Row bad = r;
+    bad.item = ra::Item::none;
+    CHECK_FALSE(ra::RowOk(bad));                 // an item row names its item
+    bad = r;
+    bad.kind = ra::Kind::upgrade;
+    CHECK_FALSE(ra::RowOk(bad));                 // ... and only an item row does
+    bad = r;
+    bad.on_hit.pct = ra::Levels{250, 100, 600};
+    CHECK_FALSE(ra::RowOk(bad));                 // a scale row raises the hit at every level
+    bad = r;
+    bad.on_hit.chance = ra::Levels{100, 50, 100};
+    CHECK_FALSE(ra::RowOk(bad));                 // the chance never falls
+    bad = r;
+    bad.cooldown_ms = ra::Levels{1000, 1000, 1000};
+    CHECK_FALSE(ra::RowOk(bad));                 // none of the Runner's columns
+    bad = r;
+    bad.element = ra::Element::frost;
+    CHECK_FALSE(ra::RowOk(bad));                 // an element only on a cond row
+    ra::Row cond = *ra::Find("frost_blade");
+    CHECK(ra::RowOk(cond));
+    cond.on_hit.cond_type = 17;
+    CHECK_FALSE(ra::RowOk(cond));                // the game's 17 types
+    ra::Row make = *ra::Find("bomb_arrows");
+    make.on_hit.thing = {};
+    CHECK_FALSE(ra::RowOk(make));                // a make row names its actor
+    make = *ra::Find("bomb_arrows");
+    make.on_hit.spin_only = true;
+    CHECK_FALSE(ra::RowOk(make));                // spin_only: the sword's
+}
+
 TEST_CASE("rogue arsenal: rows of every phase read back by field name (P0a, P0b, P1a, P1c sheet)") {
     // A field added to Row must never shift another field's numbers (rows are filled by designated initializers).
     const ra::Row& bomb = *ra::Find("bomb_bloom");  // P0a, P1c sheet levels

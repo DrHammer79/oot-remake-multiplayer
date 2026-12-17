@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Trial of Courage item upgrades (design-rogue-item-upgrades-0144 P1a): Attribute, Gate, the block order, no blast
+// chains, the target rule and the dev command, with fake hits (coop_rogue_items.h).
+#include <doctest/doctest.h>
+
+#include <cmath>
+
+#include "coop_rogue_effects.h"
+#include "coop_rogue_items.h"
+
+namespace ri = CoopRogueItems;
+namespace ra = CoopRogueArsenal;
+using ri::Item;
+
+namespace {
+ri::Hit Shot(std::uint8_t cause) {
+    ri::Hit h;
+    h.target_enemy = true;
+    h.shot_cause = cause;
+    return h;
+}
+ri::Hit Held(std::uint32_t weapon) {
+    ri::Hit h;
+    h.target_enemy = true;
+    h.by_our_link = true;
+    h.weapon = weapon;
+    return h;
+}
+}  // namespace
+
+TEST_CASE("rogue items: Attribute names the item of our shot's cause or our Link's held weapon") {
+    CHECK(ri::Attribute(Shot(9)) == Item::boomerang);
+    CHECK(ri::Attribute(Shot(2)) == Item::bow);
+    CHECK(ri::Attribute(Shot(3)) == Item::bow);   // fire, ice and light arrows: the bow too
+    CHECK(ri::Attribute(Shot(4)) == Item::bow);
+    CHECK(ri::Attribute(Shot(5)) == Item::bow);
+    CHECK(ri::Attribute(Shot(6)) == Item::slingshot);
+    CHECK(ri::Attribute(Shot(7)) == Item::bombs);   // a bomb and a bombchu (CauseOf: bomb)
+    CHECK(ri::Attribute(Shot(8)) == Item::nuts);
+    CHECK(ri::Attribute(Shot(10)) == Item::hookshot);
+    CHECK(ri::Attribute(Shot(12)) == Item::dins_fire);
+    CHECK(ri::Attribute(Shot(0)) == Item::none);
+    CHECK(ri::Attribute(Shot(13)) == Item::none);
+    CHECK(ri::Attribute(Held(1)) == Item::sword);   // Kokiri
+    CHECK(ri::Attribute(Held(2)) == Item::sword);   // Master
+    CHECK(ri::Attribute(Held(4)) == Item::sword);   // Giant's
+    CHECK(ri::Attribute(Held(5)) == Item::sword);   // broken
+    CHECK(ri::Attribute(Held(6)) == Item::hammer);
+    CHECK(ri::Attribute(Held(7)) == Item::stick);
+    CHECK(ri::Attribute(Held(0)) == Item::none);    // not known: the sword rows do nothing (design P1a fallback)
+    // A shot wins over the Link (a shot names itself; our Link is never its attacker).
+    ri::Hit both = Shot(9);
+    both.by_our_link = true;
+    both.weapon = 6;
+    CHECK(ri::Attribute(both) == Item::boomerang);
+}
+
+TEST_CASE("rogue items: no chains, enemies only") {
+    ri::Hit h = Shot(7);
+    h.runner_made = true;    // a Runner-made bomb's blast (Judge: enemy_hit): never an item hit
+    CHECK(ri::Attribute(h) == Item::none);
+    h = Shot(9);
+    h.target_enemy = false;  // a player, a _Pvp copy, our form: no item row acts
+    CHECK(ri::Attribute(h) == Item::none);
+    h = Held(1);
+    h.target_enemy = false;
+    CHECK(ri::Attribute(h) == Item::none);
+    CHECK(ri::Attribute(ri::Hit{}) == Item::none);   // nobody we know
+}
+
+TEST_CASE("rogue items: the seeded roll") {
+    const std::uint64_t a = ri::Seed(7, 1, 0x1000, 55);
+    CHECK(a == ri::Seed(7, 1, 0x1000, 55));
+    CHECK(a != ri::Seed(7, 2, 0x1000, 55));
+    CHECK(a != ri::Seed(7, 1, 0x1008, 55));
+    CHECK(a != ri::Seed(7, 1, 0x1000, 56));
+    int hits = 0;
+    for (std::uint64_t i = 0; i < 2000; ++i) {
+        const std::uint64_t s = ri::Seed(1, 1, i, i * 3);
+        CHECK(ri::Roll(s, 1, 100));
+        CHECK_FALSE(ri::Roll(s, 1, 0));
+        hits += ri::Roll(s, 1, 34) ? 1 : 0;
+    }
+    CHECK(hits > 2000 * 28 / 100);   // about a third
+    CHECK(hits < 2000 * 40 / 100);
+}
+
+TEST_CASE("rogue items: Loadout arms live rows, trial rows only by the dev command") {
+    ri::Loadout l;
+    CHECK(l.Arm("razor_boomerang", 2, false) == ri::Loadout::Armed::ok);
+    CHECK(l.Level("razor_boomerang") == 2);
+    CHECK(l.Arm("razor_boomerang", 9, false) == ri::Loadout::Armed::ok);
+    CHECK(l.Level("razor_boomerang") == 3);   // (its own 3 levels)
+    CHECK(l.Arm("frost_boomerang", 1, false) == ri::Loadout::Armed::not_live);   // U10: trial
+    CHECK(l.Arm("frost_boomerang", 1, true) == ri::Loadout::Armed::ok);
+    CHECK(l.Arm("might", 1, true) == ri::Loadout::Armed::not_item);
+    CHECK(l.Arm("nothing", 1, true) == ri::Loadout::Armed::unknown);
+    CHECK(l.Show() == "razor_boomerang 3, frost_boomerang 1");
+    l.Disarm();
+    CHECK_FALSE(l.Any());
+}
+
+TEST_CASE("rogue items: Effects in block order scale, make, cond, only the item's own") {
+    ri::Loadout l;
+    l.Arm("frost_blade", 1, true);
+    l.Arm("spin_burst", 1, false);
+    l.Arm("bomb_arrows", 1, false);
+    l.Arm("keen_arrows", 1, false);
+    const auto bow = ri::Effects(l.All(), Item::bow);
+    REQUIRE(bow.size() == 2);
+    CHECK(bow[0].row->id == "keen_arrows");   // scale first though armed last
+    CHECK(bow[1].row->id == "bomb_arrows");
+    const auto sword = ri::Effects(l.All(), Item::sword);
+    REQUIRE(sword.size() == 2);
+    CHECK(sword[0].row->id == "spin_burst");  // make before cond
+    CHECK(sword[1].row->id == "frost_blade");
+    CHECK(ri::Effects(l.All(), Item::hammer).empty());
+    CHECK(ri::Effects(l.All(), Item::none).empty());
+    CHECK(ri::Strikes(l.All(), Item::bow));
+    CHECK_FALSE(ri::Strikes(l.All(), Item::hammer));
+}
+
+TEST_CASE("rogue items: SCALE on the item's hit only, a sum of 0 stays 0 (U5)") {
+    ri::Loadout l;
+    l.Arm("razor_boomerang", 1, false);
+    l.Arm("heavy_hammer", 3, false);
+    std::vector<const ra::Row*> said;
+    CHECK(ri::Scale(l.All(), Item::boomerang, 1, &said) == CoopRogueEffects::Scaled(1, 250));
+    REQUIRE(said.size() == 1);
+    CHECK(said[0]->id == "razor_boomerang");
+    CHECK(ri::Scale(l.All(), Item::boomerang, 0) == 0);    // the boomerang's 0 on an enemy that takes none (U5)
+    CHECK(ri::Scale(l.All(), Item::hammer, 4) == 12);       // Titan's Hammer L3: 300 %
+    CHECK(ri::Scale(l.All(), Item::sword, 4) == 4);         // no sword row
+    CHECK(ri::Scale(l.All(), Item::bow, 4) == 4);
+    l.Arm("razor_boomerang", 3, false);
+    CHECK(ri::Scale(l.All(), Item::boomerang, 2) == 12);    // 600 %
+}
+
+TEST_CASE("rogue items: Plan rolls each make / cond row, spin rows only on a spin") {
+    ri::Loadout l;
+    l.Arm("spin_burst", 2, false);
+    l.Arm("twin_blast", 3, false);
+    l.Arm("heavy_hammer", 1, false);
+    auto p = ri::Plan(l.All(), Item::sword, false, 123);
+    CHECK(p.Empty());                          // a plain slash: no spin burst
+    p = ri::Plan(l.All(), Item::sword, true, 123);
+    REQUIRE(p.makes.size() == 1);
+    CHECK(p.makes[0].row->id == "spin_burst");
+    CHECK(p.makes[0].count == 2);              // L2: two enemies a spin
+    p = ri::Plan(l.All(), Item::bombs, false, 9);
+    REQUIRE(p.makes.size() == 1);
+    CHECK(p.makes[0].count == 3);              // twin blast L3: three more blasts
+    CHECK(ri::Plan(l.All(), Item::hammer, false, 9).Empty());   // a scale row asks nothing after SCALE
+    // A 20 % cond row comes up on about a fifth of the seeds.
+    ri::Loadout f;
+    f.Arm("frost_seeds", 1, true);
+    int conds = 0;
+    for (std::uint64_t s = 1; s <= 1000; ++s) {
+        const auto q = ri::Plan(f.All(), Item::slingshot, false, ri::Seed(5, 1, s, s));
+        if (!q.conds.empty()) {
+            ++conds;
+            CHECK(q.conds[0].type == 1);
+        }
+    }
+    CHECK(conds > 140);
+    CHECK(conds < 260);
+}
+
+TEST_CASE("rogue items: Places on the hit, or evenly round it") {
+    const ri::Vec3 at{10.0f, 2.0f, -4.0f};
+    auto p = ri::Places(at, 1, 0);
+    REQUIRE(p.size() == 1);
+    CHECK(p[0] == at);
+    p = ri::Places(at, 3, 20);
+    REQUIRE(p.size() == 3);
+    for (const auto& v : p) {
+        CHECK(std::hypot(v[0] - at[0], v[2] - at[2]) == doctest::Approx(2.0f));
+        CHECK(v[1] == at[1]);
+    }
+    CHECK(p[0][0] == doctest::Approx(12.0f));
+}
+
+TEST_CASE("rogue items: Gate: a cond once per enemy per 3 s and never while active, a make once a shot") {
+    ri::Gate g;
+    CHECK_FALSE(g.Cond(0x10, true, 1000));     // already frozen: skipped
+    CHECK(g.Cond(0x10, false, 1000));
+    CHECK_FALSE(g.Cond(0x10, false, 1000 + ri::kCondCooldownMs - 1));
+    CHECK(g.Cond(0x20, false, 1001));          // another enemy
+    CHECK(g.Cond(0x10, false, 1000 + ri::kCondCooldownMs));
+    // bomb_arrows: one blast an arrow, however many enemies it touches
+    CHECK(g.Make("bomb_arrows", 0xa0, 1, 0, 5000));
+    CHECK_FALSE(g.Make("bomb_arrows", 0xa0, 1, 0, 5010));
+    CHECK(g.Make("bomb_arrows", 0xa8, 1, 0, 5020));   // the next arrow
+    // spin_burst L2: two enemies a spin
+    CHECK(g.Make("spin_burst", 1, 2, 0, 6000));
+    CHECK(g.Make("spin_burst", 1, 2, 0, 6001));
+    CHECK_FALSE(g.Make("spin_burst", 1, 2, 0, 6002));
+    // blast_hook: its own cooldown
+    CHECK(g.Make("blast_hook", 0xb0, 1, 3000, 7000));
+    CHECK_FALSE(g.Make("blast_hook", 0xb8, 1, 3000, 9000));
+    CHECK(g.Make("blast_hook", 0xc0, 1, 3000, 10000));
+    // a shot's count is forgotten kShotKeepMs after its last hit (its address may be reused)
+    CHECK(g.Make("bomb_arrows", 0xa0, 1, 0, 5010 + ri::kShotKeepMs + 1));
+    g.Clear();
+    CHECK(g.Cond(0x10, false, 10001));
+}
+
+TEST_CASE("rogue items: Spins: hits within the gap are one spin") {
+    ri::Spins s;
+    const auto a = s.Key(1000);
+    CHECK(s.Key(1000 + ri::kSpinGapMs) == a);
+    CHECK(s.Key(1000 + 2 * ri::kSpinGapMs) == a);   // (the gap runs from the last hit)
+    CHECK(s.Key(1000 + 4 * ri::kSpinGapMs) != a);
+}
+
+TEST_CASE("rogue items: the dev command") {
+    auto c = ri::ParseCommand("/rogue item bomb_arrows 3");
+    REQUIRE(c);
+    CHECK(c->kind == ri::Command::Kind::item);
+    CHECK(c->id == "bomb_arrows");
+    CHECK(c->level == 3);
+    c = ri::ParseCommand("/rogue item razor_boomerang");
+    REQUIRE(c);
+    CHECK(c->level == 1);
+    CHECK(ri::ParseCommand("/rogue item razor_boomerang 4")->kind == ri::Command::Kind::bad);
+    CHECK(ri::ParseCommand("/rogue item")->kind == ri::Command::Kind::bad);
+    CHECK(ri::ParseCommand("/rogue item off")->kind == ri::Command::Kind::off);
+    c = ri::ParseCommand("/rogue cond 2");
+    REQUIRE(c);
+    CHECK(c->kind == ri::Command::Kind::cond);
+    CHECK(c->type == 2);
+    CHECK(ri::ParseCommand("/rogue cond 17")->kind == ri::Command::Kind::bad);
+    CHECK(ri::ParseCommand("/rogue cond")->kind == ri::Command::Kind::bad);
+    CHECK_FALSE(ri::ParseCommand("/rogue effect bomb_bloom"));   // the effects' own
+    CHECK_FALSE(ri::ParseCommand("/rogue"));
+    CHECK_FALSE(ri::ParseCommand("/rogueitem x"));
+    CHECK(ri::Usage().find("frost_boomerang (trial)") != std::string::npos);
+}

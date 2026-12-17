@@ -314,6 +314,20 @@ try {
     Write-File (Join-Path $cmoProfile 'coop-model.txt') ''
     [void](Set-KitCoopModelEnv $cmoProfile)
     Check ((Get-Content -Raw (Join-Path $cmoActor 'Player_Adult.pack.zs')) -eq 'pack own adult' -and -not (Test-Path (Join-Path $cmoActor 'Player_Child.pack.zs')) -and -not $env:LICHII_COOP_SKIN) 'coop-models: back to Link: the pack own Player packs again, none left over'
+    # design-custom-models-0145 P3: the model's tunic is your own Link's too (put in, and gone again with Link); a
+    # self file naming another file than its own name, or a path outside coop_skin_self, is never put in.
+    Write-File (Join-Path $cmoPack 'coop_skin_self\SSLinkv2\Armor_Adult_Zora.pack.zs') 'model zora'
+    Write-File (Join-Path $cmoPack 'coop_puppet.json') ('{"actors": [], "skins": [{"id": "SSLinkv2", "self_files": {' +
+        '"Pack/Actor/Player_Adult.pack.zs": "coop_skin_self/SSLinkv2/Player_Adult.pack.zs", ' +
+        '"Pack/Actor/Armor_Adult_Zora.pack.zs": "coop_skin_self/SSLinkv2/Armor_Adult_Zora.pack.zs", ' +
+        '"Pack/Actor/Armor_Adult_Goron.pack.zs": "coop_skin_self/SSLinkv2/Armor_Adult_Zora.pack.zs", ' +
+        '"Pack/Actor/Weapon_Sword_Master.pack.zs": "coop_skin_self/SSLinkv2/Weapon_Sword_Master.pack.zs"}}]}')
+    Write-File (Join-Path $cmoProfile 'coop-model.txt') 'SSLinkv2'
+    [void](Set-KitCoopModelEnv $cmoProfile)
+    Check ((Get-Content -Raw (Join-Path $cmoActor 'Armor_Adult_Zora.pack.zs')) -eq 'model zora' -and -not (Test-Path (Join-Path $cmoActor 'Armor_Adult_Goron.pack.zs')) -and -not (Test-Path (Join-Path $cmoActor 'Weapon_Sword_Master.pack.zs'))) 'coop-models P3: your own Link wears the model''s tunic (only its own named tunic files)'
+    Write-File (Join-Path $cmoProfile 'coop-model.txt') ''
+    [void](Set-KitCoopModelEnv $cmoProfile)
+    Check (-not (Test-Path (Join-Path $cmoActor 'Armor_Adult_Zora.pack.zs')) -and (Get-Content -Raw (Join-Path $cmoActor 'Player_Adult.pack.zs')) -eq 'pack own adult') 'coop-models P3: back to Link: the game''s own tunic again (the model''s file gone)'
     foreach ($v in 'LICHII_COOP_SKIN', 'LICHII_COOP_MODELS', 'LICHII_COOP_MODEL_FILE') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
     $pa526 = @(Get-KitPackArgs 'T' '' '')
     Check ($pa526.Count -ge 4 -and $pa526[0] -eq '-I' -and $pa526[1] -eq '-B' -and $pa526[2] -eq '-u' -and $pa526[3] -eq 'T') "row 526: the kit's pack command runs python -I -B -u <tool> [$pa526]"
@@ -2047,6 +2061,13 @@ try {
     Check ($miss.Count -eq 1 -and $miss[0] -eq 'hookshot\hookshot_coop.dll') "missing: the module is found missing [$miss]"
     Check (((Get-KitMissingFilesText $miss) -join ' ') -match 'antivirus') 'missing: a .dll -> the antivirus text'
     Check (((Get-KitMissingFilesText @('docs\SETUP.md')) -join ' ') -match 'unzip') 'missing: another file -> unzip again'
+    # design-launcher-exe-0144: a clean kit whose Squadala.exe an antivirus took starts anyway (one line, no stop).
+    $lk = Join-Path $sk 'launcher-gone\Squadala files'
+    Write-File "$lk\MANIFEST.txt" "# Files`r`nSquadala files\MANIFEST.txt`r`nSquadala.exe`r`nStart Squadala.bat`r`n"
+    Write-File "$(Split-Path -Parent $lk)\Start Squadala.bat" 'x'
+    Check (@(Get-KitMissingFiles $lk).Count -eq 0 -and (Get-KitLauncherGone $lk) -match 'Squadala\.exe is gone') 'missing: Squadala.exe gone -> no stop, one line'
+    Write-File "$(Split-Path -Parent $lk)\Squadala.exe" 'x'
+    Check ((Get-KitLauncherGone $lk) -eq '' -and (Get-KitLauncherGone $mk) -eq '') 'missing: Squadala.exe there, or not in MANIFEST.txt -> nothing said'
     # The Visual C++ runtime: in the kit's hookshot\ or in Windows.
     $rk = Join-Path $sk 'runtime'
     New-Item -ItemType Directory -Force -Path "$rk\sys", "$rk\kit\hookshot" | Out-Null
@@ -2128,6 +2149,95 @@ try {
     New-StartKit $k
     $r = Start-Kit $k
     Check ($r[0] -eq 0 -and (Read-File "$k\played.txt") -eq "choose True True $k") "start: a good kit hands over to play.ps1 choose -Hookshot with the kit named [$($r[1])] [$(Read-File "$k\played.txt")]"
+    # design-launcher-exe-0144 P1: Squadala.exe at the top, built as make_kit_hookshot.ps1 builds it (launcher\build-launcher.ps1,
+    # the in-box csc.exe). Each button runs the kit's start file with cmd.exe (--print: the command, nothing started); --play
+    # starts "Start Squadala.bat" in its own console and the start reaches play.ps1; a copy outside its kit (a zip's temp
+    # copy) starts nothing and says to unzip. The .bat starts above and below stay the same without it.
+    $lt = TopOf $k
+    $lexe = Join-Path $lt 'Squadala.exe'
+    & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $release 'launcher\build-launcher.ps1') -Out $lexe -Release 'v0.14.4' | Out-Null
+    Check ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $lexe) -and ([Diagnostics.FileVersionInfo]::GetVersionInfo($lexe).FileVersion -eq '0.14.4.0')) 'launcher: build-launcher.ps1 builds Squadala.exe (version from the tag)'
+    function Invoke-Launcher([string]$Exe, [string]$Arguments) {
+        $si = New-Object System.Diagnostics.ProcessStartInfo $Exe, $Arguments
+        $si.UseShellExecute = $false; $si.RedirectStandardOutput = $true; $si.CreateNoWindow = $true
+        $p = [System.Diagnostics.Process]::Start($si)
+        $o = $p.StandardOutput.ReadToEnd(); $p.WaitForExit()
+        return @($p.ExitCode, $o.Trim())
+    }
+    $lcmd = if ($env:ComSpec -and (Test-Path -LiteralPath $env:ComSpec)) { $env:ComSpec } else { Join-Path ([Environment]::SystemDirectory) 'cmd.exe' }
+    foreach ($b in @(@('play', 'Start Squadala.bat'), @('local', 'Start Squadala Local Co-op.bat'), @('update', 'Tools\Update.bat'), @('report', 'collect-logs.cmd'))) {
+        $lr = Invoke-Launcher $lexe "--print $($b[0])"
+        Check ($lr[0] -eq 0 -and $lr[1] -eq "$lcmd /d /c """"$lt\$($b[1])""""") "launcher: $($b[0]) runs ""$($b[1])"" with cmd.exe in the kit [$($lr[1])]"
+    }
+    $lr = Invoke-Launcher $lexe '--print play -Repair "a b"'
+    Check ($lr[0] -eq 0 -and $lr[1] -eq "$lcmd /d /c """"$lt\Start Squadala.bat"" -Repair ""a b""""") "launcher: arguments go on to Start Squadala.bat [$($lr[1])]"
+    $lr = Invoke-Launcher $lexe '--print tools'
+    Check ($lr[0] -eq 0 -and $lr[1] -eq "$(Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe') ""$lt\Tools""") "launcher: Tools folder opens Explorer on Tools\ [$($lr[1])]"
+    $lz = Join-Path $sk 'zip-temp'
+    New-Item -ItemType Directory -Force -Path $lz | Out-Null
+    Copy-Item -LiteralPath $lexe -Destination "$lz\Squadala.exe"
+    $lr = Invoke-Launcher "$lz\Squadala.exe" '--print play'
+    Check ($lr[0] -eq 1 -and $lr[1] -match 'still inside its zip file') "launcher: a copy outside its kit (zip temp) starts nothing and says to unzip [$($lr[1])]"
+    # Play runs hidden (owner 12-17): the start's console starts hidden (OOT_COOP_CONSOLE_HIDDEN=1), the launcher window
+    # stays until the start ends. A question shows the console: Read-Host of a script with console-mode.ps1 at once, any
+    # other one (here [Console]::ReadKey) by the launcher once the start sits still for 8 s; so nothing waits hidden.
+    Copy-KitFile (Join-Path $kitSrc 'scripts\console-mode.ps1') (Join-Path $k 'scripts\console-mode.ps1')
+    . (Join-Path $kitSrc 'scripts\console-mode.ps1')
+    $lnative = Get-KitConsoleNative
+    Check (-not (Show-KitConsole) -and (Get-Command Read-Host).CommandType -eq 'Function') 'hidden console: Show-KitConsole does nothing without OOT_COOP_CONSOLE_HIDDEN; Read-Host goes through it'
+    $playStub = [System.IO.File]::ReadAllText("$k\scripts\play.ps1")
+    function Stop-LauncherStart {
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'cmd.exe', 'powershell.exe' -and $_.CommandLine -and $_.CommandLine.Contains($lt) } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    }
+    function Invoke-LauncherPlay([string]$Ask) {
+        Remove-Item -LiteralPath "$k\played.txt", "$k\console.txt" -Force -ErrorAction SilentlyContinue
+        if ($Ask) {
+            Write-File "$k\scripts\play.ps1" ("param([string]`$Mode, [switch]`$Hookshot, [switch]`$NoUpdate)`r`n. (Join-Path `$PSScriptRoot 'console-mode.ps1')`r`n" +
+                "[System.IO.File]::WriteAllText((Join-Path (Split-Path -Parent `$PSScriptRoot) 'console.txt'), `"`$((Get-KitConsoleWindow).ToInt64())`")`r`n$Ask`r`nexit 0`r`n")
+        } else { Write-File "$k\scripts\play.ps1" $playStub }
+        Set-StartEnv $true
+        try { $p = Start-Process -FilePath $lexe -ArgumentList '--play', '-NoUpdate' -PassThru } finally { Set-StartEnv $false }
+        return $p
+    }
+    function Wait-LauncherFile([string]$Path, [int]$Seconds) {
+        $until = (Get-Date).AddSeconds($Seconds)
+        while (-not (Test-Path -LiteralPath $Path) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+        return (Test-Path -LiteralPath $Path)
+    }
+    function Wait-LauncherVisible([IntPtr]$H, [int]$Seconds) {
+        $until = (Get-Date).AddSeconds($Seconds)
+        while (-not $lnative::IsWindowVisible($H) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+        return [bool]$lnative::IsWindowVisible($H)
+    }
+    try {
+        $lp = Invoke-LauncherPlay ''
+        $ok = Wait-LauncherFile "$k\played.txt" 90
+        $ended = $lp.WaitForExit(30000)
+        Check ($ok -and $ended -and $lp.ExitCode -eq 0 -and (Read-File "$k\played.txt") -eq "choose True True $k") "launcher: Squadala.exe --play -NoUpdate runs Start Squadala.bat to play.ps1, then closes [$(Read-File "$k\played.txt")]"
+        # A question the scripts do not show themselves: hidden at first, shown by the launcher, never waiting hidden.
+        $lp = Invoke-LauncherPlay '[void][Console]::ReadKey($true)'
+        $h = if (Wait-LauncherFile "$k\console.txt" 90) { [IntPtr][long](Read-File "$k\console.txt") } else { [IntPtr]::Zero }
+        $hidden0 = $h -ne [IntPtr]::Zero -and -not $lnative::IsWindowVisible($h)
+        $up = $h -ne [IntPtr]::Zero -and (Wait-LauncherVisible $h 40)
+        Check ($hidden0 -and $up) "hidden console: the start runs hidden; a question waiting unseen is shown by the launcher (hidden at first: $hidden0, shown: $up)"
+        Stop-LauncherStart
+        Check ($lp.WaitForExit(20000)) 'hidden console: the launcher closes when the start ends'
+        # Read-Host (console-mode.ps1 loaded, as start.ps1, play.ps1 and hookshot-build.ps1 do): shown at once.
+        $lp = Invoke-LauncherPlay '[void](Read-Host ''A question'')'
+        $h = if (Wait-LauncherFile "$k\console.txt" 90) { [IntPtr][long](Read-File "$k\console.txt") } else { [IntPtr]::Zero }
+        $up = $h -ne [IntPtr]::Zero -and (Wait-LauncherVisible $h 5)
+        Check $up 'hidden console: Read-Host shows the console at once (before the launcher''s 8 s)'
+        Stop-LauncherStart
+        [void]$lp.WaitForExit(20000)
+    } finally {
+        Stop-LauncherStart
+        if ($lp -and -not $lp.HasExited) { Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue }
+        Write-File "$k\scripts\play.ps1" $playStub
+        Remove-Item -LiteralPath "$k\console.txt", "$k\scripts\console-mode.ps1" -Force -ErrorAction SilentlyContinue
+        Remove-Item function:Read-Host -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $lexe, "$lz\Squadala.exe" -Force -ErrorAction SilentlyContinue
     # (kit-friction review) a ' in the kit's path: the Windows checks get the folder from a variable, never in their code
     $ka = Join-Path $sk "kits\O'Brien's kit\Squadala files"
     New-StartKit $ka
