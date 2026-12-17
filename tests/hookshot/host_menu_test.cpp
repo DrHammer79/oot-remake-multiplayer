@@ -1189,6 +1189,9 @@ TEST_CASE("host menu: a Steam friend's line reads back as its code, protocol, ki
     CHECK_FALSE(CoopSteamLink::ParseFriendLine("FRIEND S-01G00000ABCDE x f - Saria", g));
     CHECK_FALSE(CoopSteamLink::ParseFriendLine("FRIENDS 2", g));
     CHECK_FALSE(CoopSteamLink::ParseFriendLine("FRIEND S-01G00000ABCDE 27", g));
+    // (a long Steam name is cut at 64 bytes on a whole UTF-8 letter: 63 letters, then a 2-byte one, are 63 bytes)
+    REQUIRE(CoopSteamLink::ParseFriendLine("FRIEND S-01G00000ABCDE 27 f - " + std::string(63, 'a') + "\xC3\xA9zz", g));
+    CHECK(g.name == std::string(63, 'a'));
 }
 
 TEST_CASE("host menu: Steam friends: the link runs only while the list is looked at, and lists what it says") {

@@ -138,7 +138,11 @@ bool ParseFriendLine(const std::string& line, FriendGame& out) {
     out.code = w[1];
     out.protocol = static_cast<int>(proto);
     out.name = at == std::string::npos ? std::string() : line.substr(at);
-    if (out.name.size() > 64) out.name.resize(64);
+    if (out.name.size() > 64) {   // (cut on a whole UTF-8 letter: a Steam name's last letter never half drawn)
+        std::size_t cut = 64;
+        while (cut > 0 && (static_cast<unsigned char>(out.name[cut]) & 0xC0) == 0x80) --cut;
+        out.name.resize(cut);
+    }
     return true;
 }
 

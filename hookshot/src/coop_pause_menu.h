@@ -578,10 +578,10 @@ private:
     // The Host page's Code row's value, on the title and the - page alike: the code (ShownCode), "Starting..." until
     // there is one, "None" when none could be made (the page's help says why).
     std::string CodeValue() const;
-    void SteamCodeLine(std::vector<Line>& out) const;
+    void SteamCodeLine(std::vector<Line>& out) const;   // the host's Steam code row (none when the link is off)
     std::string SectionName() const;   // the Find page's Section row: the list it shows (design-lobby-sections-0144)
     bool SectionRow() const;           // the Find page has it (only with the Steam link)
-    int FindPerPage() const;           // games a page: kFindPerPage, one less under the Section row (7 rows at most)   // the host's Steam code row (none when the link is off)
+    int FindPerPage() const;           // games a page: kFindPerPage, one less under the Section row (7 rows at most)
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
     // The Approve joins rows' value: a public game's own (public_approve_joins, on unless turned off), else approve_joins.
     bool ApproveJoinsChoice() const { return options_.public_game ? options_.public_approve_joins : options_.approve_joins; }
