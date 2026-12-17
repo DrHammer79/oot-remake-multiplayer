@@ -116,6 +116,10 @@ struct Probe {
     std::string_view row;  // empty: the dev command's /rogue cond
     int frames = 0;
     bool act1 = false;
+    // design-rogue-conditions-0144 change 2: " dist=<m> takes=<0|1> req=<+0x158 bit> why=<+0x420> busy=<+0x28> no=<+0x160
+    // bit>": dist and takes at the ask, the rest read at frame 1 (req=1: its update did not run; req=0 why=1 act1=0: a
+    // check refused it; why=4: a delay runs).
+    std::string facts;
 };
 
 // Everything, under one lock (the Life step takes it only while an item row is owned; never across a walk).
@@ -210,8 +214,13 @@ void Refresh() {
 // (s.mutex held) The walk's reads: the living enemies (as the Runner's LivingFoes: an Enemy_* actor Difficulty counts,
 // life above 0, never our own form), and in solo our shots (an item actor of CoopProjectiles' table that is not one
 // the Runner made; in a session OwnShots names ours, copies of others' shots are no item hit of ours).
+// The dev command's pick: the nearest living enemy, and the nearest that takes 'type' by its own setting.
+struct Nearest {
+    int type = 0;
+    std::optional<std::pair<std::uint64_t, float>> any, taking;
+};
 void Walk(State& s, CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t now_ms, Vec3 link_at,
-          std::optional<std::pair<std::uint64_t, float>>* nearest) {
+          Nearest* nearest) {
     s.enemies.clear();
     for (auto it = s.shots.begin(); it != s.shots.end();) {
         it = now_ms - it->second.second > kShotKeepMs ? s.shots.erase(it) : std::next(it);
@@ -231,7 +240,11 @@ void Walk(State& s, CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t 
             if (nearest != nullptr && guest.Read(a + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) {
                 const float dx = at[0] - link_at[0], dy = at[1] - link_at[1], dz = at[2] - link_at[2];
                 const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
-                if (!*nearest || d < (*nearest)->second) *nearest = std::pair{a, d};
+                if (!nearest->any || d < nearest->any->second) nearest->any = std::pair{a, d};
+                if ((!nearest->taking || d < nearest->taking->second) &&
+                    CoopStatus::Takes(guest, a, nearest->type) == std::optional<bool>(true)) {
+                    nearest->taking = std::pair{a, d};
+                }
             }
             return false;
         }
@@ -246,9 +259,36 @@ void Walk(State& s, CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t 
 
 // (s.mutex held) A condition start on 'actor' through CoopStatus' one start request, its proof read after.
 bool StartCond(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, int type, std::string_view row) {
+    const auto takes = CoopStatus::Takes(guest, actor, type);
     if (!CoopStatus::RequestBit(guest, actor, CoopStatus::kStartRequest, type)) return false;
-    if (s.probes.size() < 16) s.probes.push_back(Probe{actor, NameOf(guest, actor), type, row});
+    if (s.probes.size() < 16) {
+        Vec3 me{}, at{};
+        char dist[24] = "?";
+        if (s.link != 0 && guest.Read(s.link + CoopPuppet::addr::kActorPosition, me.data(), sizeof me) &&
+            guest.Read(actor + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) {
+            const float dx = at[0] - me[0], dy = at[1] - me[1], dz = at[2] - me[2];
+            std::snprintf(dist, sizeof dist, "%.1f", std::sqrt(dx * dx + dy * dy + dz * dz));
+        }
+        Probe p{actor, NameOf(guest, actor), type, row};
+        p.facts = std::string(" dist=") + dist + " takes=" + (takes ? (*takes ? "1" : "0") : "?");
+        s.probes.push_back(std::move(p));
+    }
     return true;
+}
+
+// (s.mutex held) design-rogue-conditions-0144 change 2: the start's own words at frame 1 (read only).
+std::string FrameFacts(CoopPuppet::Guest& guest, std::uint64_t component, int type) {
+    std::uint32_t req = 0, why = 0, busy = 0, no = 0;
+    const auto word = [&](std::uint64_t at, std::uint32_t& v) { return guest.Read(component + at, &v, sizeof v); };
+    const auto bit = [&](bool ok, std::uint32_t v) { return std::string(ok ? ((v >> type & 1u) != 0 ? "1" : "0") : "?"); };
+    const auto hex = [](bool ok, std::uint32_t v) {
+        char b[16] = "?";
+        if (ok) std::snprintf(b, sizeof b, "%#x", v);
+        return std::string(b);
+    };
+    const bool r = word(CoopStatus::kStartRequest, req), w = word(CoopStatus::kWhyWord, why),
+               b = word(CoopStatus::kBusyWord, busy), n = word(CoopStatus::kSwitchedOff, no);
+    return " req=" + bit(r, req) + " why=" + hex(w, why) + " busy=" + hex(b, busy) + " no=" + bit(n, no);
 }
 
 // (s.mutex held) The probes' lines: active after 1 and after kProbeFrames frames, the timer's total.
@@ -258,7 +298,10 @@ void Probes(State& s, CoopPuppet::Guest& guest) {
         ++p.frames;
         const auto c = CoopStatus::Read(guest, p.actor);
         const bool on = c && (c->active & (1u << p.type)) != 0;
-        if (p.frames == 1) p.act1 = on;
+        if (p.frames == 1) {
+            p.act1 = on;
+            p.facts += c ? FrameFacts(guest, c->component, p.type) : std::string(" req=? why=? busy=? no=?");
+        }
         if (p.frames < kProbeFrames && c) {
             ++it;
             continue;
@@ -267,13 +310,25 @@ void Probes(State& s, CoopPuppet::Guest& guest) {
         if (p.row.empty()) {
             char total[32];
             std::snprintf(total, sizeof total, "%.1f", timer ? timer->total : -1.0f);
-            LOG_INFO(Core, "coop: rogue: cond type={} on {} act1={} act5={} total={}{}", p.type, p.name, p.act1 ? 1 : 0,
-                     on ? 1 : 0, total, c ? "" : " (its Condition component went)");
+            LOG_INFO(Core, "coop: rogue: cond type={} on {} act1={} act5={} total={}{}{}", p.type, p.name,
+                     p.act1 ? 1 : 0, on ? 1 : 0, total, p.facts, c ? "" : " (its Condition component went)");
         } else if (Said(++s.cond_lines)) {
-            LOG_INFO(Core, "coop: rogue: item {} cond {} on {} act5={}", p.row, p.type, p.name, on ? 1 : 0);
+            LOG_INFO(Core, "coop: rogue: item {} cond {} on {} act1={} act5={}{}", p.row, p.type, p.name, p.act1 ? 1 : 0,
+                     on ? 1 : 0, p.facts);
         }
         it = s.probes.erase(it);
     }
+}
+
+// (s.mutex held) design-rogue-conditions-0144 CondFor: the type a cond row asks of 'actor' by its own setting; a
+// refusal (it takes neither) is logged (counted) and asks nothing.
+std::optional<int> Asked(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, const ri::Strike::Cond& c) {
+    const auto type = ri::CondFor(c.type, [&](int t) { return CoopStatus::Takes(guest, actor, t); });
+    if (!type && Said(++s.cond_lines)) {
+        LOG_INFO(Core, "coop: rogue: item {} cond {}: {} takes {}: nothing asked", c.row->id, c.type,
+                 NameOf(guest, actor), c.type == CoopCondProofs::kFrozen ? "neither it nor the stun" : "not it");
+    }
+    return type;
 }
 
 // (s.mutex held) P2: one hit on an enemy we own by a player's item: that player's cond rows (ours: our loadout; another
@@ -304,11 +359,14 @@ void OwnerCond(State& s, CoopPuppet::Guest& guest, const ro::Due& d, std::uint64
         owned = theirs;
     }
     for (const ri::Strike::Cond& c : ro::Conds(owned, d.cause, ri::Seed(s.seed, d.player, life, d.at_ms), d.of)) {
+        // design-rogue-conditions-0144: what this enemy's own setting takes, before the Gate (a refusal costs no cooldown)
+        const auto type = Asked(s, guest, d.actor, c);
+        if (!type) continue;
         const auto cond = CoopStatus::Read(guest, d.actor);
-        const bool active = cond && (cond->active & (1u << c.type)) != 0;
+        const bool active = cond && (cond->active & (1u << *type)) != 0;
         if (!cond || !s.gate.Cond(life, active, now_ms)) continue;
-        if (StartCond(s, guest, d.actor, c.type, c.row->id) && Said(++s.owner_lines)) {
-            LOG_INFO(Core, "coop: rogue: item {} cond {} by P{} on our {} (owner path)", c.row->id, c.type, d.player,
+        if (StartCond(s, guest, d.actor, *type, c.row->id) && Said(++s.owner_lines)) {
+            LOG_INFO(Core, "coop: rogue: item {} cond {} by P{} on our {} (owner path)", c.row->id, *type, d.player,
                      NameOf(guest, d.actor));
         }
     }
@@ -520,16 +578,18 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
     s.pieces = std::move(pieces);
     s.held = held;
     s.solo = players <= 1;
-    std::optional<std::pair<std::uint64_t, float>> nearest;
+    Nearest nearest{s.cond_ask.value_or(0), {}, {}};
     Walk(s, guest, main, now_ms, link_at, s.cond_ask ? &nearest : nullptr);
 
-    if (s.cond_ask) {   // the dev command: /rogue cond <type> on the nearest living enemy
+    if (s.cond_ask) {   // the dev command: /rogue cond <type> on the nearest living enemy that takes it by its own setting
         const int type = *std::exchange(s.cond_ask, std::nullopt);
-        if (!nearest) {
+        if (!nearest.any) {
             LOG_INFO(Core, "coop: rogue: cond type={}: no living enemy here", type);
-        } else if (!StartCond(s, guest, nearest->first, type, {})) {
+        } else if (!nearest.taking) {
+            LOG_INFO(Core, "coop: rogue: no enemy here takes type {} (nearest {})", type, NameOf(guest, nearest.any->first));
+        } else if (!StartCond(s, guest, nearest.taking->first, type, {})) {
             LOG_INFO(Core, "coop: rogue: cond type={} on {}: no Condition component (or the request failed)", type,
-                     NameOf(guest, nearest->first));
+                     NameOf(guest, nearest.taking->first));
         }
     }
 
@@ -599,10 +659,12 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
             }
             const auto e = s.enemies.find(k.life);
             if (e == s.enemies.end()) continue;   // (gone, or no enemy the walk counts)
+            const auto type = Asked(s, guest, e->second, c);   // (before the Gate: a refusal costs no cooldown)
+            if (!type) continue;
             const auto cond = CoopStatus::Read(guest, e->second);
-            const bool active = cond && (cond->active & (1u << c.type)) != 0;
+            const bool active = cond && (cond->active & (1u << *type)) != 0;
             if (!cond || !s.gate.Cond(k.life, active, now_ms)) continue;
-            StartCond(s, guest, e->second, c.type, c.row->id);
+            StartCond(s, guest, e->second, *type, c.row->id);
         }
     }
     Probes(s, guest);
