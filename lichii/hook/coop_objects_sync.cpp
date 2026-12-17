@@ -316,7 +316,7 @@ bool IsScrubBrother(std::string_view name) { return name.starts_with("Enemy_Scru
 bool IsShared(std::string_view name) {
     if (IsOwnPuzzle(name)) return false;  // before the Npc_ rule: the pond owner is one
     // Gold Skulltulas Not shared (race mode, coop_gold_mode.h): each game keeps its own.
-    if (CoopGoldMode::NotShared() && name == "Enemy_Skulltula_Gold") return false;
+    if (CoopGoldMode::OwnSkulltulas() && name == "Enemy_Skulltula_Gold") return false;
     if (IsOwnFollower(name)) return false;  // before the Npc_ and Animal_ rules (row 214)
     // Enemy shots (Enemy_MoblinClub_ShockWave is named like an enemy)
     // stay with the spawn sync: the game whose enemy fired one sends it.
@@ -5674,7 +5674,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 (had == owners_.end() || remove->epoch >= had->second.epoch)) {
                 Object* o = find(remove->id);
                 if (o != nullptr && o->dead_at == 0 && o->name == "Enemy_Skulltula_Gold" &&
-                    !CoopGoldMode::NotShared() && !gold_taken_.contains(remove->id.value)) {
+                    !CoopGoldMode::OwnSkulltulas() && !gold_taken_.contains(remove->id.value)) {
                     // Row 63: its token is owed here whatever our copy's death does (far, asleep, or deleted
                     // after kDeadGraceUs with no death): CoopWorld::WorldSync::OweToken makes it when our game
                     // made none.
