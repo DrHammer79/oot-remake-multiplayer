@@ -15,6 +15,7 @@
 #include "code.hpp"
 #include "find_dll.hpp"
 #include "link.hpp"
+#include "udp_steam.hpp"
 
 using namespace sqsl;
 
@@ -331,9 +332,9 @@ TEST_CASE("steam_link: guest links carry a game's frames to the member its OPEN 
   ga.helper = static_cast<std::uint16_t>(std::stoi(word(as.last("OPEN "), 2)));
   gb.helper = static_cast<std::uint16_t>(std::stoi(word(bs.last("OPEN "), 2)));
 
-  // Not opened: an OPEN naming the host, someone outside the lobby, or no one.
+  // Not opened: an OPEN naming the host or no one. (Someone outside the lobby is opened: the server named it, and
+  // guests that joined by invite code or room share no lobby; design-direct-connection-0144.)
   ga.open(5, 100);
-  ga.open(6, 400);
   ga.open(7, 0);
   ga.got({&a}, 3);
   CHECK(a.links() == 0);
@@ -372,6 +373,120 @@ TEST_CASE("steam_link: guest links carry a game's frames to the member its OPEN 
   gb.frame(kFrameData, 9, {'z'});
   gb.got({&a, &b}, 3);
   CHECK(ga.got({&a, &b}, 5).empty());
+}
+
+TEST_CASE("steam_link: Steam ways: MEET says the guest's id, DIAL reaches only a host that EXPECTs it, FORGET ends it") {
+  std::string why;
+  REQUIRE(net_start(why));
+  Hub hub;
+  FakeSteam host_steam(hub, 100), guest_steam(hub, 200), stranger_steam(hub, 300);
+  Side hs, gs, ss;
+  Link host(host_steam, hs.config());
+  Link guest(guest_steam, gs.config());
+  Link stranger(stranger_steam, ss.config());
+  Udp server;
+  REQUIRE(server.open(0, why));
+  host.command("HOST " + std::to_string(server.port()) + " friends 27 -");
+  run({&host}, 2);
+  CHECK(hs.last("ME ") == "ME 100");   // (the host's server hands it to guests, sealed)
+
+  guest.command("MEET 27");
+  CHECK(guest.met());
+  CHECK(gs.last("ME ") == "ME 200");
+  CHECK(hub.lobbies[host.lobby()].members.count(200) == 0);   // no lobby entered
+  guest.command("DIAL 200");   // its own id: nothing
+  CHECK(guest.met());
+
+  // Not expected yet: HELLO gets nothing; after the give-up time the way is lost, the guest waits again.
+  guest.command("DIAL 100");
+  run({&guest, &host}, 10, {&gs, &hs});
+  CHECK(host.peers() == 0);
+  CHECK(gs.last("OPEN ").empty());
+  gs.clock += 21000;
+  run({&guest, &host}, 2);
+  CHECK(guest.met());
+  CHECK(gs.last("NO WAY ") == "NO WAY the host's game did not answer through Steam");
+  CHECK_FALSE(guest.done());
+
+  // EXPECT: the same guest dials again and gets in, as a lobby guest does.
+  host.command("EXPECT 200");
+  CHECK(host.expected() == 1);
+  guest.command("DIAL 100");
+  run({&guest, &host}, 10);
+  REQUIRE(guest.open());
+  const std::string open = gs.last("OPEN ");
+  REQUIRE_FALSE(open.empty());
+  CHECK(word(open, 2) == std::to_string(guest.link_port()));
+  const std::string peer_in = hs.last("PEER ");
+  CHECK(word(peer_in, 2) == "in");
+  CHECK(word(peer_in, 4) == "200");
+  Udp client;
+  REQUIRE(client.open(0, why));
+  const std::string probe = "probe";
+  REQUIRE(client.send_to(static_cast<std::uint16_t>(std::stoi(word(open, 1))), probe.data(), probe.size()));
+  char buf[64];
+  std::uint16_t from = 0;
+  int got = -1;
+  for (int i = 0; i < 200 && got < 0; ++i) {
+    run({&guest, &host}, 1);
+    wait_readable({&server}, 2);
+    got = server.receive(buf, sizeof buf, from);
+  }
+  CHECK(got == static_cast<int>(probe.size()));
+  CHECK(word(peer_in, 3) == std::to_string(from));
+
+  // A member nobody expects gets no way in, even by dialling.
+  stranger.command("MEET 27");
+  stranger.command("DIAL 100");
+  run({&stranger, &host}, 10);
+  CHECK(host.peers() == 1);
+  CHECK_FALSE(stranger.open());
+
+  // FORGET (the player left the server): its tunnel ends, its helper is told and waits for a new DIAL.
+  host.command("FORGET 200");
+  CHECK(host.expected() == 0);
+  CHECK(hs.last("PEER ") == "PEER 1 out " + word(peer_in, 3));
+  CHECK(host.peers() == 0);
+  run({&guest, &host}, 3);
+  CHECK(guest.met());
+  CHECK(gs.last("NO WAY ") == "NO WAY the host ended the Steam way");
+  CHECK(guest.guest_port() == 0);
+}
+
+TEST_CASE("steam_link: two guests that joined without a lobby link up by the members their OPENs name") {
+  std::string why;
+  REQUIRE(net_start(why));
+  Hub hub;
+  FakeSteam host_steam(hub, 100), a_steam(hub, 200), b_steam(hub, 300);
+  Side hs, as, bs;
+  Link host(host_steam, hs.config());
+  Link a(a_steam, as.config());
+  Link b(b_steam, bs.config());
+  Udp server;
+  REQUIRE(server.open(0, why));
+  host.command("HOST " + std::to_string(server.port()) + " friends 27 -");
+  run({&host}, 2);
+  host.command("EXPECT 200");
+  host.command("EXPECT 300");
+  a.command("MEET 27");
+  b.command("MEET 27");
+  a.command("DIAL 100");
+  b.command("DIAL 100");
+  run({&a, &b, &host}, 10);
+  REQUIRE(a.open());
+  REQUIRE(b.open());
+  LinkGame ga, gb;
+  REQUIRE(ga.sock.open(0, why));
+  REQUIRE(gb.sock.open(0, why));
+  ga.helper = static_cast<std::uint16_t>(std::stoi(word(as.last("OPEN "), 2)));
+  gb.helper = static_cast<std::uint16_t>(std::stoi(word(bs.last("OPEN "), 2)));
+  ga.open(4, 300);
+  gb.open(4, 200);
+  ga.got({&a, &b}, 3);
+  ga.frame(kFrameData, 4, {'h', 'i'});
+  auto at_b = gb.got({&a, &b}, 10);
+  REQUIRE(at_b.size() == 1);
+  CHECK(at_b[0] == std::vector<std::uint8_t>{kFrameData, 4, 0, 'h', 'i'});
 }
 
 TEST_CASE("steam_link: nobody outside the lobby gets a way in") {
@@ -594,4 +709,95 @@ TEST_CASE("steam_link: FRIEND says only games a friend HOSTS, with its kind, a p
   g.command("JOIN " + steam_code(l.lobby()) + " 27");
   g.step();
   CHECK(sg.last("FAIL ").find("the host left that game") != std::string::npos);
+}
+
+TEST_CASE("steam_link: the fake Steam over UDP is only for OOT_COOP_TEST=1 with a member id") {
+  std::map<std::string, std::string> env;
+  const auto get = [&env](const char* name) -> const char* {
+    const auto it = env.find(name);
+    return it == env.end() ? nullptr : it->second.c_str();
+  };
+  FakeSteamConfig c;
+  env["OOT_COOP_FAKE_STEAM_ID"] = "41";
+  CHECK_FALSE(fake_steam_wanted(get, c));   // (no OOT_COOP_TEST: the real Steam)
+  env["OOT_COOP_TEST"] = "0";
+  CHECK_FALSE(fake_steam_wanted(get, c));
+  env["OOT_COOP_TEST"] = "1";
+  REQUIRE(fake_steam_wanted(get, c));
+  CHECK(c.id == 41);
+  CHECK(c.base_port == 47000);
+  CHECK(c.delay_ms == 0);
+  env["OOT_COOP_FAKE_STEAM_BASE"] = "46100";
+  env["OOT_COOP_FAKE_STEAM_DELAY_MS"] = "40";
+  REQUIRE(fake_steam_wanted(get, c));
+  CHECK(c.base_port == 46100);
+  CHECK(c.delay_ms == 40);
+  env["OOT_COOP_FAKE_STEAM_ID"] = "0";
+  CHECK_FALSE(fake_steam_wanted(get, c));
+  env["OOT_COOP_FAKE_STEAM_ID"] = "x";
+  CHECK_FALSE(fake_steam_wanted(get, c));
+}
+
+TEST_CASE("steam_link: the fake Steam holds a stranger's first message until accepted, after its delay") {
+  std::string why;
+  REQUIRE(net_start(why));
+  std::uint64_t clock = 1000;
+  FakeSteamConfig ca{31, 46150, 40, [&clock] { return clock; }};
+  FakeSteamConfig cb{32, 46150, 40, [&clock] { return clock; }};
+  UdpSteam a(ca), b(cb);
+  REQUIRE(a.open(why));
+  REQUIRE(b.open(why));
+  REQUIRE(a.send(32, kControlChannel, "hi", 2, true));
+  wait_readable({&b.socket()}, 50);
+  std::vector<SteamEvent> events;
+  b.poll(events);
+  CHECK(events.empty());   // (not yet: 40 ms to go)
+  clock += 40;
+  b.poll(events);
+  REQUIRE(events.size() == 1);
+  CHECK(events[0].kind == SteamEvent::Kind::kSessionRequest);
+  CHECK(events[0].id == 31);
+  std::vector<SteamMessage> got;
+  b.receive(kControlChannel, got, 8);
+  CHECK(got.empty());   // held until accepted
+  b.accept(31);
+  b.receive(kControlChannel, got, 8);
+  REQUIRE(got.size() == 1);
+  CHECK(std::string(got[0].data.begin(), got[0].data.end()) == "hi");
+  REQUIRE(b.send(31, kControlChannel, "yo", 2, true));
+  wait_readable({&a.socket()}, 50);
+  got.clear();
+  a.receive(kControlChannel, got, 8);   // (read in: it waits its 40 ms)
+  CHECK(got.empty());
+  clock += 40;
+  a.receive(kControlChannel, got, 8);
+  REQUIRE(got.size() == 1);   // a spoke first: no ask
+  CHECK(got[0].peer == 32);
+}
+
+TEST_CASE("steam_link: two helpers on the fake Steam meet by MEET, EXPECT and DIAL, no lobby") {
+  std::string why;
+  REQUIRE(net_start(why));
+  UdpSteam host_steam(FakeSteamConfig{41, 46200, 0, {}}), guest_steam(FakeSteamConfig{42, 46200, 0, {}});
+  REQUIRE(host_steam.open(why));
+  REQUIRE(guest_steam.open(why));
+  Side hs, gs;
+  Link host(host_steam, hs.config());
+  Link guest(guest_steam, gs.config());
+  Udp server;
+  REQUIRE(server.open(0, why));
+  host.command("HOST " + std::to_string(server.port()) + " friends 27 -");
+  for (int i = 0; i < 20 && hs.last("ME ").empty(); ++i) run({&host}, 1);
+  CHECK(hs.last("ME ") == "ME 41");
+  host.command("EXPECT 42");
+  guest.command("MEET 27");
+  CHECK(gs.last("ME ") == "ME 42");
+  guest.command("DIAL 41");
+  for (int i = 0; i < 500 && !guest.open(); ++i) {
+    wait_readable({&host_steam.socket(), &guest_steam.socket()}, 2);
+    run({&guest, &host}, 1);
+  }
+  REQUIRE(guest.open());
+  CHECK(host.peers() == 1);
+  CHECK(word(hs.last("PEER "), 4) == "42");
 }

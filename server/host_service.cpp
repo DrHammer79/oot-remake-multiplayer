@@ -132,6 +132,15 @@ void HostService::set_steam_member(std::uint16_t port, std::uint64_t member) {
   if (server_) server_->session().set_steam_member(port, member);
 }
 
+void HostService::set_steam_host(std::uint64_t member) {
+  if (server_) server_->session().set_steam_host(member);
+}
+
+std::vector<Session::SteamOrder> HostService::take_steam_orders() {
+  if (!server_) return {};
+  return server_->session().take_steam_orders();
+}
+
 bool HostService::set_join_password(const std::string& password, std::string& error) {
   if (!server_ || stopped_) {
     error = "not hosting";

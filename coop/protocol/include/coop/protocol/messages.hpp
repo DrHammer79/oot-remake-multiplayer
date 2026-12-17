@@ -153,9 +153,11 @@ enum class MessageType : std::uint16_t {
   flag_digest_ask = 641,
   whisper = 650,  // 650 to 654: private chat (docs/protocol.md, "Private chat", protocol 26; 651 to 654 kept)
   event_ring = 660,  // 660 to 664: lane rings (docs/protocol.md, "Lanes", protocol 27; 661 to 664 kept)
-  peer_offer = 665,  // 665 to 669: Steam guest links (docs/protocol.md, "Steam guest links", protocol 27; 668, 669 kept)
+  peer_offer = 665,  // 665 to 669: Steam guest links and Steam ways (docs/protocol.md, "Steam guest links", "Steam ways", protocol 27)
   peer_link = 666,
   peer_end = 667,
+  steam_here = 668,
+  steam_path = 669,
 };
 
 using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
@@ -180,7 +182,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore,
                              OcarinaBend, StoryEnd, Whisper, FlagDigest, FlagDigestAsk, PickupShare, FlagLoad,
                              HvReady, HvPreflight, HvSetup, GrabState, EventRing, EnemySound,
-                             PeerOffer, PeerLink, PeerEnd>;
+                             PeerOffer, PeerLink, PeerEnd, SteamHere, SteamPath>;
 
 MessageType type_of(const Message& message);
 // A message type's name as docs/protocol.md writes it (PLAYER_POSE); "type N" for a number this build does not name.

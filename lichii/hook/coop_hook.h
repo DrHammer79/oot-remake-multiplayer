@@ -57,6 +57,13 @@ void SetColor(std::optional<std::uint32_t> color);
 // off.
 void SetJoinPassword(const std::string& password);
 
+// Steam ways (design-direct-connection-0144): the running client's Steam member id (its helper's "ME"; 0: gone), the
+// host's member of the newest STEAM_PATH (nullopt: none came since the last call; 0: withdrawn), and the guest
+// helper's "OPEN" ports (0, 0: that way ended). Any thread; nothing (nullopt) with co-op off.
+void SetSteamHere(std::uint64_t member);
+std::optional<std::uint64_t> TakeSteamHost();
+void SetSteamWay(std::uint16_t game_port, std::uint16_t link_port);
+
 // The player saved a new nickname: the running client tells the session (PLAYER_NAME) and joins with it from now
 // on, however co-op was started. Any thread; nothing with co-op off (the next start reads coop.ini).
 void SetName(const std::string& name);

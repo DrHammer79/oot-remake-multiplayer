@@ -7,6 +7,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <vector>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -20,6 +23,7 @@
 #include "selftest.hpp"
 #include "steam_flat.hpp"
 #include "udp.hpp"
+#include "udp_steam.hpp"
 
 namespace {
 
@@ -33,6 +37,53 @@ void err(const std::string& s) { std::fprintf(stderr, "squadala-steam-link: %s\n
 
 constexpr const char* kPrefix = "SQSL 1 ";
 constexpr std::uint64_t kAliveMs = 15000;
+
+// The link's loop: control lines in, Link::step, the relay state each second, quit when the game goes quiet.
+int run_link(sqsl::SteamPort& steam, sqsl::Udp& control, std::uint16_t control_port, std::uint16_t guest_port,
+             const std::function<void(const std::string&)>& say, const std::function<std::string()>& relay_state,
+             std::vector<const sqsl::Udp*> more) {
+  sqsl::LinkConfig config;
+  config.say = say;
+  config.log = err;
+  config.now_ms = now_ms;
+  config.guest_port = guest_port;
+  sqsl::Link link(steam, config);
+  std::uint64_t alive = now_ms(), relay_said = 0;
+  std::string relay;
+  char buf[2048];
+  while (!link.done()) {
+    std::vector<const sqsl::Udp*> wait = link.sockets();
+    wait.push_back(&control);
+    wait.insert(wait.end(), more.begin(), more.end());
+    sqsl::wait_readable(wait, 1);
+    std::uint16_t from = 0;
+    for (int n = 0; n < 16; ++n) {
+      const int size = control.receive(buf, sizeof buf, from);
+      if (size == -1) break;
+      if (size < 0 || from != control_port) continue;   // only the game that started this program
+      std::string line(buf, static_cast<std::size_t>(size));
+      if (line.rfind(kPrefix, 0) != 0) continue;
+      line.erase(0, std::char_traits<char>::length(kPrefix));
+      alive = now_ms();
+      if (line != "ALIVE") link.command(line);
+    }
+    link.step();
+    const std::uint64_t t = now_ms();
+    if (t - relay_said >= 1000) {
+      relay_said = t;
+      const std::string state = relay_state();
+      if (state != relay) {
+        relay = state;
+        say("RELAY " + relay);
+      }
+    }
+    if (t - alive > kAliveMs) {
+      err("the game went quiet: quitting");
+      link.command("QUIT");
+    }
+  }
+  return 0;
+}
 
 int usage() {
   std::fprintf(stderr,
@@ -78,6 +129,20 @@ int main(int argc, char** argv) {
     err(why);
     return 1;
   }
+  // A fake Steam over 127.0.0.1 UDP (udp_steam.hpp): only with OOT_COOP_TEST=1 and a fake member id (a two-game run on
+  // one PC); never for the self test.
+  sqsl::FakeSteamConfig fake;
+  if (!selftest && sqsl::fake_steam_wanted([](const char* name) { return std::getenv(name); }, fake)) {
+    sqsl::UdpSteam udp_steam(fake);
+    if (!udp_steam.open(why)) {
+      say("FAIL fake Steam: " + why);
+      return 1;
+    }
+    say("STEAM on");
+    err("fake Steam (OOT_COOP_TEST): member " + std::to_string(fake.id) + ", delay " + std::to_string(fake.delay_ms) + " ms");
+    return run_link(udp_steam, control, static_cast<std::uint16_t>(control_port), static_cast<std::uint16_t>(guest_port),
+                    say, [] { return std::string("fake"); }, {&udp_steam.socket()});
+  }
   if (dll.empty()) dll = sqsl::find_steam_library();
   if (dll.empty()) {
     const std::string w = std::string("no ") + sqsl::steam_library_name() +
@@ -102,44 +167,6 @@ int main(int argc, char** argv) {
     return sqsl::run_selftest(*steam, c);
   }
   say("STEAM on");
-  sqsl::LinkConfig config;
-  config.say = say;
-  config.log = err;
-  config.now_ms = now_ms;
-  config.guest_port = static_cast<std::uint16_t>(guest_port);
-  sqsl::Link link(*steam, config);
-  std::uint64_t alive = now_ms(), relay_said = 0;
-  std::string relay;
-  char buf[2048];
-  while (!link.done()) {
-    std::vector<const sqsl::Udp*> wait = link.sockets();
-    wait.push_back(&control);
-    sqsl::wait_readable(wait, 1);
-    std::uint16_t from = 0;
-    for (int n = 0; n < 16; ++n) {
-      const int size = control.receive(buf, sizeof buf, from);
-      if (size == -1) break;
-      if (size < 0 || from != control_port) continue;   // only the game that started this program
-      std::string line(buf, static_cast<std::size_t>(size));
-      if (line.rfind(kPrefix, 0) != 0) continue;
-      line.erase(0, std::char_traits<char>::length(kPrefix));
-      alive = now_ms();
-      if (line != "ALIVE") link.command(line);
-    }
-    link.step();
-    const std::uint64_t t = now_ms();
-    if (t - relay_said >= 1000) {
-      relay_said = t;
-      const std::string state = steam->relay_state();
-      if (state != relay) {
-        relay = state;
-        say("RELAY " + relay);
-      }
-    }
-    if (t - alive > kAliveMs) {
-      err("the game went quiet: quitting");
-      link.command("QUIT");
-    }
-  }
-  return 0;
+  return run_link(*steam, control, static_cast<std::uint16_t>(control_port), static_cast<std::uint16_t>(guest_port), say,
+                  [&steam] { return steam->relay_state(); }, {});
 }
