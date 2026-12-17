@@ -687,6 +687,8 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
                 // The boss read gone with no reading at life 0 is the Game Over taking the scene down, not its
                 // death (run 20261120-072018); one read at life 0 at the same time is its death all the same: below.
                 out.log.push_back("an event while our Link is dead: the Game Over, not the boss's death");
+            } else if (rose && local.stage_scene) {
+                out.log.push_back("an event in the fight is a stage change of the boss: the fight goes on");
             } else if (rose && !committed_ && local.boss_alive.value_or(true)) {
                 // The fight began here with no intro and nobody past the door
                 // (no event yet, or one that was not the intro): this event
@@ -718,6 +720,15 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
             }
             break;
         case Phase::outro:
+            if (provisional_ && local.stage_scene) {
+                // T1: the event that rose is the boss's stage change (seen a tick later than the rise): not its death.
+                provisional_ = false;
+                gone_unread_ = false;
+                gone_settle_at_ = 0;
+                phase_ = Phase::fight;
+                out.log.push_back("a stage change of the boss: the fight goes on");
+                break;
+            }
             if (provisional_ && gone_unread_) {
                 const bool gone = local.boss_alive.has_value() && !*local.boss_alive;
                 if (gone && local.boss_read_dead) {

@@ -12748,3 +12748,53 @@ TEST_CASE("objects: design-boss-owner-model-0144 P2: the owner's boss guard goes
     plain.Guards(0, w);
     CHECK(w.empty());
 }
+
+TEST_CASE("objects: T1: Twinrova's sisters at life 0 before the merge are no death, only the fused one's is") {
+    constexpr std::array<std::string_view, 3> kTwinrova{"Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_Koume",
+                                                        "Enemy_DungeonBoss_Kotake"};
+    constexpr std::array<std::string_view, 2> kSisters{"Enemy_DungeonBoss_Koume", "Enemy_DungeonBoss_Kotake"};
+    using CoopObjects::BossAliveKept;
+    using CoopObjects::BossReadDead;
+    Seen koume = Chest(0x960, 0);
+    koume.name = "Enemy_DungeonBoss_Koume";
+    koume.life = coop::protocol::ObjectLife{12, 12};
+    Seen kotake = Chest(0x970, 0);
+    kotake.name = "Enemy_DungeonBoss_Kotake";
+    kotake.life = coop::protocol::ObjectLife{12, 12};
+    CoopObjects::BossLives last;
+    CoopObjects::NoteBossLives({koume, kotake}, last);
+    CHECK(BossAliveKept({koume, kotake}, kTwinrova, last) == std::optional<bool>(true));
+    // The last stage 1 hit: both sisters at 0 together, the fused Twinrova never read: between stages, alive.
+    koume.life = coop::protocol::ObjectLife{0, 12};
+    kotake.life = coop::protocol::ObjectLife{0, 12};
+    CoopObjects::NoteBossLives({koume, kotake}, last);
+    CHECK(BossAliveKept({koume, kotake}, kTwinrova, last) == std::optional<bool>(true));
+    CHECK_FALSE(BossReadDead({koume, kotake}, kTwinrova, last));
+    // The sisters' answer for row 361 (made) stays as it was: both at 0, no sister alive.
+    CHECK(BossAliveKept({koume, kotake}, kSisters, last) == std::optional<bool>(false));
+    // The sisters removed by the merge's flow: still alive, still no reading of a death.
+    CoopObjects::NoteBossRemoved(0x960, last);
+    CoopObjects::NoteBossRemoved(0x970, last);
+    CHECK(BossAliveKept({}, kTwinrova, last) == std::optional<bool>(true));
+    CHECK_FALSE(BossReadDead({}, kTwinrova, last));
+    // The fused Twinrova made, with life: alive (on the walk and away).
+    Seen twin = Chest(0x980, 0);
+    twin.name = "Enemy_DungeonBoss_Twinrova";
+    twin.life = coop::protocol::ObjectLife{24, 24};
+    CoopObjects::NoteBossLives({twin}, last);
+    CHECK(BossAliveKept({twin}, kTwinrova, last) == std::optional<bool>(true));
+    CHECK(BossAliveKept({}, kTwinrova, last) == std::optional<bool>(true));
+    CHECK_FALSE(BossReadDead({}, kTwinrova, last));
+    // The fused Twinrova at 0: her death, on the walk and once she is gone.
+    twin.life = coop::protocol::ObjectLife{0, 24};
+    CoopObjects::NoteBossLives({twin}, last);
+    CHECK(BossAliveKept({twin}, kTwinrova, last) == std::optional<bool>(false));
+    CHECK(BossReadDead({twin}, kTwinrova, last));
+    CoopObjects::NoteBossRemoved(0x980, last);
+    CHECK(BossAliveKept({}, kTwinrova, last) == std::optional<bool>(false));
+    CHECK(BossReadDead({}, kTwinrova, last));
+    // A save that beat her (nothing read this scene): dead for the pull, no reading of a death.
+    const CoopObjects::BossLives none;
+    CHECK(BossAliveKept({}, kTwinrova, none) == std::optional<bool>(false));
+    CHECK_FALSE(BossReadDead({}, kTwinrova, none));
+}

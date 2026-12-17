@@ -1346,3 +1346,32 @@ TEST_CASE("build-boss-ganondorf-end-0144: a stage death with the owner unknown a
         CHECK(d.Tick(At(kInRoom, 2), {}, 1'000'000).play == std::optional<std::string>("Dm_Deku_BossOut"));
     }
 }
+
+TEST_CASE("boss scenes: T1: two games each owning a sister: the merge starts no death, her real death one") {
+    constexpr std::uint8_t kTwinrova = 7;
+    const std::string spirit = "SpiritTemple";
+    const Vec in_room{0.0f, 140.0f, -157.8f};
+    const auto outro_starts = [](const Actions& out) {
+        return std::count_if(out.send.begin(), out.send.end(), [](const proto::BossScene& m) {
+            return m.kind == proto::BossSceneKind::outro_start;
+        });
+    };
+    Director a, b;
+    CHECK_FALSE(a.StageChangePlaying());
+    // Both games' sisters die: each game's own logic asks the merge.
+    Actions out = a.Tick(At(in_room, 1, true, spirit), Took("SageOfSpirit_BossChange"), 1'000'000);
+    CHECK(outro_starts(out) == 0);
+    out = b.Tick(At(in_room, 2, true, spirit), Took("SageOfSpirit_BossChange"), 1'000'000);
+    CHECK(outro_starts(out) == 0);
+    out = a.Tick(At(in_room, 1, true, spirit), {}, 2'000'000);
+    CHECK(outro_starts(out) == 0);
+    CHECK(a.StageChangePlaying());
+    CHECK(b.StageChangePlaying());
+    CHECK(a.phase(kTwinrova) == Phase::none);
+    // The merge over: no stage change plays; the fused Twinrova dies in A's game: one death.
+    a.Tick(At(in_room, 1, false, spirit), {}, 30'000'000);
+    CHECK_FALSE(a.StageChangePlaying());
+    out = a.Tick(At(in_room, 1, true, spirit), Took("Dm_SpiritTemple_BossOut"), 90'000'000);
+    CHECK(outro_starts(out) == 1);
+    CHECK_FALSE(a.StageChangePlaying());
+}

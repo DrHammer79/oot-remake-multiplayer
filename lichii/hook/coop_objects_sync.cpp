@@ -181,10 +181,38 @@ void NoteBossRemoved(std::uint64_t address, BossLives& last) {
     }
 }
 
+namespace {
+
+// T1 (design-boss-twinrova-ganondorf-0144): a boss of several bodies dies only with its last body, bodies[0]
+// (CoopBoss::Bodies: the fused Twinrova, made by the sisters' merge). Called once BossAlive said false: whether its
+// earlier bodies were read here (on this walk, at life 0, or before) while that last body is not on the walk and was
+// never read at life 0 (not made yet, or last read with life left): the boss is between two stages, alive.
+bool BetweenStages(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last) {
+    if (bodies.size() < 2) return false;
+    const std::string_view final_body = bodies.front();
+    for (const Seen& s : walk) {
+        if (s.name == final_body) return false;  // there, at life 0: its death
+    }
+    if (const auto it = last.find(final_body); it != last.end() && !it->second.empty()) {
+        return std::none_of(it->second.begin(), it->second.end(), [](const BossLifeSeen& b) { return b.life <= 0; });
+    }
+    const auto earlier = bodies.subspan(1);
+    for (const Seen& s : walk) {
+        if (std::find(earlier.begin(), earlier.end(), s.name) != earlier.end()) return true;
+    }
+    return std::any_of(earlier.begin(), earlier.end(), [&](std::string_view body) {
+        const auto it = last.find(body);
+        return it != last.end() && !it->second.empty();
+    });
+}
+
+}  // namespace
+
 std::optional<bool> BossAliveKept(const std::vector<Seen>& walk, std::span<const std::string_view> bodies,
                                   const BossLives& last) {
     const auto alive = BossAlive(walk, bodies);
     if (alive != false) return alive;
+    if (BetweenStages(walk, bodies, last)) return true;  // T1: the sisters at 0, the fused Twinrova still to come
     for (const Seen& s : walk) {
         if (std::find(bodies.begin(), bodies.end(), s.name) != bodies.end()) return alive;  // there, at life 0
     }
@@ -212,6 +240,9 @@ bool BossReadDead(const std::vector<Seen>& walk, std::span<const std::string_vie
     if (BossAliveKept(walk, bodies, last) != false) {
         return false;
     }
+    // T1: only the last body's life 0 is the death of a boss of several bodies (bodies[0]); its earlier bodies at 0
+    // are a stage change (Twinrova's sisters merge).
+    if (bodies.size() > 1) bodies = bodies.first(1);
     for (const Seen& s : walk) {
         if (std::find(bodies.begin(), bodies.end(), s.name) != bodies.end() && s.life && s.life->life <= 0) {
             return true;
