@@ -717,13 +717,21 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         // stands in the area outside the room.
         const CoopBoss::Room* room = RoomOf(kBosses[b]);
         DoorStep(b, local, ours, now_us, out);
+        // A1: in the room, then out of its circle but not out of its door (a corner of Morpha's square): still in.
+        const bool in_room = room != nullptr && local.scene == room->scene && local.position &&
+                             InRoom(kBosses[b], f.scene, f.starter_at, *local.scene, *local.position);
+        if (in_room) {
+            f.was_in = true;
+        } else if (f.was_in && (room == nullptr || local.scene != room->scene || !local.position ||
+                                !CoopBoss::StillInside(*room, *local.position))) {
+            f.was_in = false;
+        }
         if (room != nullptr && local.scene == room->scene && Here(b, local)) {
             const Vec to = CoopBoss::ArrivalFor(*room, local.self);
             const float dx = local.position->x - to.x, dy = local.position->y - to.y, dz = local.position->z - to.z;
             const bool move = f.phase == Phase::intro
                                   ? f.starter != local.self && dx * dx + dy * dy + dz * dz > kNearStart * kNearStart
-                                  : f.phase == Phase::fight &&
-                                        !InRoom(kBosses[b], f.scene, f.starter_at, *local.scene, *local.position);
+                                  : f.phase == Phase::fight && !in_room && !f.was_in;
             const bool may_try = f.moves < kMoveTries && (f.moves == 0 || now_us - f.moved_at >= kMoveEveryUs) &&
                                  !out.move_to;
             if (!move && f.moves > 0 && f.move_rounds < kMoveRounds &&

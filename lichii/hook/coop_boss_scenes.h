@@ -88,8 +88,8 @@ std::span<const Boss> Bosses();
 // The boss and kind of an event name (its flow or one of the settings its logic asks), or nothing.
 std::optional<std::pair<std::uint8_t, Kind>> OfEvent(std::string_view name);
 
-inline constexpr float kAnteGrow = 14.0f;      // the room before the door, around the room's circle
-inline constexpr float kAnteHigh = 6.0f;
+using CoopBoss::kAnteGrow;  // the room before the door, around the room's circle (coop_boss.h: StillInside too)
+using CoopBoss::kAnteHigh;
 inline constexpr float kNoRoomRange = 30.0f;   // Ganondorf, Ganon: from the starter
 
 // Whether `p` in `scene` is in the area of boss `b`, whose cutscene started in
@@ -269,6 +269,9 @@ private:
         bool late = false;
         CoopBossDoor::Entry door;  // design-boss-door-entry-0142: our door entry in this fight (one at most)
         bool door_said = false;    // its fallback chat line was said (once per fight)
+        // build-boss-morpha-room-0144 (A1): our Link was in the room (InRoom) in this scene and has not left it
+        // through its door since (CoopBoss::StillInside): a corner outside the circle is no reason to move him.
+        bool was_in = false;
     };
     struct Playing {
         std::uint8_t boss = 0;

@@ -1245,3 +1245,46 @@ TEST_CASE("fix-ganondorf-end-black-0144: every game asks Ganondorf's and Ganon's
         CHECK_FALSE(d.Tick(copy(At(near, 2, false, "Kakariko"), false), {}, 1'000'000).play);
     }
 }
+
+// build-boss-morpha-room-0144 (A1): a Link who was in Morpha's room and stands in a corner of its square walkway
+// (outside the 20 m circle) is not moved to the room's start (an island); one past the boss door is.
+namespace {
+
+constexpr std::uint8_t kMorphaBoss = 5;
+const std::string kWater = "WaterTemple";
+
+Local AtWater(const Vec& p) {
+    Local l = At(p, 2, false, kWater);
+    l.boss_made = true;
+    return l;
+}
+
+} // namespace
+
+TEST_CASE("build-boss-morpha-room-0144: a corner of Morpha's room is no reason to move, the door is") {
+    const auto* room = CoopBoss::RoomByIndex(kMorphaBoss);
+    REQUIRE(room != nullptr);
+    const Vec centre{room->centre_x, 131.4f, room->centre_z};
+    const Vec corner{room->centre_x + 19.0f, 131.4f, room->centre_z + 19.0f};
+    const Vec walkway{room->centre_x + 16.3f, 131.7f, room->centre_z + 12.4f};
+    const Vec out_door{-4.5f, 131.4f, -70.0f};
+    Director b;
+    b.Receive(Scene(1, kMorphaBoss, proto::BossSceneKind::intro_start, centre, kWater));
+    b.Receive(Scene(1, kMorphaBoss, proto::BossSceneKind::intro_end, centre, kWater));
+    std::uint64_t t = 1'000'000;
+    b.Tick(AtWater(centre), {}, t);
+    REQUIRE(b.phase(kMorphaBoss) == Phase::fight);
+    for (const Vec& p : {corner, walkway}) {
+        for (int i = 0; i < 10; ++i) {
+            t += 3'100'000;
+            CHECK_FALSE(b.Tick(AtWater(p), {}, t).move_to);
+        }
+    }
+    t += 3'100'000;
+    CHECK(b.Tick(AtWater(out_door), {}, t).move_to);  // out of the door: brought back
+    // Once out of the door, a corner is reached only through it again: until back in, it moves as before.
+    Director c;
+    c.Receive(Scene(1, kMorphaBoss, proto::BossSceneKind::intro_start, centre, kWater));
+    c.Receive(Scene(1, kMorphaBoss, proto::BossSceneKind::intro_end, centre, kWater));
+    CHECK(c.Tick(AtWater(Vec{-4.5f, 131.4f, -66.0f}), {}, 1'000'000).move_to);  // never in, before the door
+}
