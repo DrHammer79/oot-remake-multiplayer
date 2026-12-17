@@ -346,7 +346,7 @@ const std::vector<Command>& Commands() {
         // The Lobby (docs/play-online.md "Lobby"): the same as the Lobby tab's buttons.
         {"/kick <player>", "The host only: takes that player out of the game. They can join again."},
         {"/ban <player>",
-         "The host only: takes that player out; they cannot join again until you stop hosting."},
+         "The host only: takes that player out for good; Banned players (Lobby) lifts it."},
         {"/mute <player>",
          "The host: nobody hears or reads them. Others: only you, and nobody is told. Add voice or chat."},
         {"/unmute <player>", "Undoes /mute (add voice or chat for only that)."},

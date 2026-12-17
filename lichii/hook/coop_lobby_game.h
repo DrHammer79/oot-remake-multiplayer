@@ -108,6 +108,21 @@ inline bool StopsRejoin(coop::protocol::RefuseReason r) {
 }
 // Who asks to join this host now (the JOIN_KNOCKs not answered yet), oldest first, by nickname. Any thread.
 std::vector<std::string> Asking();
+// design-perma-ban-0144 Phase 3: the Banned players page as the server sent it last (LOBBY_BANS: only to the host's
+// game on the server's PC, or an admin id's on the official game; names, days and why, never an id). Any thread.
+struct BansSeen {
+    bool received = false;               // a LOBBY_BANS came on this connection
+    std::uint8_t flags = 0;              // proto::lobby_bans bits (rules: the page is ours; admin: by an admin id)
+    std::uint16_t total = 0;             // entries in the list
+    std::uint16_t first = 0;             // the first entry row's index
+    std::vector<coop::protocol::LobbyBanRow> rows;   // entries from first, then today's turned-away players
+    std::uint32_t serial = 0;            // bumped on each LOBBY_BANS (the tab sees a fresh answer)
+};
+BansSeen Bans();
+// Any thread, from the Lobby tab: the page's ask (a window, Unban, Let in anyway), sent at the next Frame (the server
+// takes it only from the host's game on its PC or an admin, and answers with the list).
+void AskBans(const coop::protocol::LobbyBanEdit& edit);
+
 // Co-op was left (CoopHook::End sends no last event): nothing is seen any more.
 void Forget();
 

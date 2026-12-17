@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -9170,6 +9171,204 @@ TEST_CASE("perma ban P2: the official game's newcomers door: off lets in regular
   // With a ban kept, an older game cannot join the official game (it cannot prove who it is).
   CHECK(join_old(h, 6, "Old", 8) == Refused{RefuseReason::wrong_coop_version});
   CHECK(h.session.stats().old_games_refused == 1);
+}
+
+TEST_CASE("perma ban P3: the host's Banned players page: names and days only, Unban counts at once, never to a guest") {
+  IdHost host;
+  SessionConfig config = id_config(host);
+  config.ask_new_players = false;   // (Phase 2's question is its own case)
+  Harness h(config);
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3));
+  h.run(500'000);
+  REQUIRE_FALSE(all_to<LobbyBans>(h, 1).empty());   // (the host's game on the hosting PC: its page, empty)
+  CHECK(all_to<LobbyBans>(h, 1).back() == LobbyBans{lobby_bans::rules, 0, 0, {}});
+  CHECK(all_to<LobbyBans>(h, 2).empty());           // (a guest: never)
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  REQUIRE(host.list->bans() == 1);
+  h.clear();
+  h.run(500'000);
+  auto pages = all_to<LobbyBans>(h, 1);
+  REQUIRE(pages.size() == 1);   // (once a change)
+  CHECK(pages[0].total == 1);
+  REQUIRE(pages[0].rows.size() == 1);
+  const LobbyBanRow& row = pages[0].rows[0];
+  CHECK(row.kind == BanRowKind::ban);
+  CHECK(row.number == 1);
+  CHECK(row.day == *day_of("2026-12-17"));
+  CHECK(row.ids >= 2);   // (her player id and PC: a count, never the ids)
+  CHECK(row.name == "Zelda");
+  CHECK(row.other.empty());
+  h.run(2'000'000);
+  CHECK(all_to<LobbyBans>(h, 1).size() == 1);   // (nothing changed: nothing more)
+  // Turned away under a new name: the page's row says why, by names only.
+  CHECK(join_id(h, 3, "Sheik", 2, 3) == Refused{RefuseReason::banned});
+  h.clear();
+  h.run(500'000);
+  pages = all_to<LobbyBans>(h, 1);
+  REQUIRE(pages.size() == 1);
+  REQUIRE(pages[0].rows.size() == 2);
+  const LobbyBanRow turned = pages[0].rows[1];
+  CHECK(turned.kind == BanRowKind::turned_away);
+  CHECK(turned.name == "Sheik");
+  CHECK(turned.other == "Zelda");
+  CHECK(turned.why != BanWhy::none);
+  CHECK((turned.flags & ban_row::can_let_in) != 0);
+  // A guest's edit is refused and told there is no page; a stale name changes nothing.
+  REQUIRE_FALSE(join_id(h, 4, "Saria", 4, 4));
+  REQUIRE(welcomed(h, 4));
+  h.clear();
+  h.receive(4, LobbyBanEdit{LobbyBanOp::unban, 1, "Zelda"}, kChannelSession);
+  CHECK(host.list->bans() == 1);
+  REQUIRE(all_to<LobbyBans>(h, 4).size() == 1);
+  CHECK(all_to<LobbyBans>(h, 4)[0] == LobbyBans{});
+  h.receive(1, LobbyBanEdit{LobbyBanOp::unban, 1, "Ganon"}, kChannelSession);
+  CHECK(host.list->bans() == 1);
+  CHECK(h.session.stats().ban_edits_refused == 2);
+  // Unban: at once, no restart.
+  h.clear();
+  h.receive(1, LobbyBanEdit{LobbyBanOp::unban, 1, "Zelda"}, kChannelSession);
+  CHECK(host.list->bans() == 0);
+  REQUIRE_FALSE(all_to<LobbyBans>(h, 1).empty());
+  CHECK(all_to<LobbyBans>(h, 1).back().total == 0);
+  CHECK(h.session.stats().ban_edits == 1);
+  h.run(5'000'000);
+  h.clear();
+  CHECK_FALSE(join_id(h, 5, "Zelda", 2, 3));
+  CHECK(welcomed(h, 5));
+  // No id in any log line (the page's edits log numbers and names only).
+  for (const std::string& line : host.logs) {
+    CHECK_MESSAGE(line.find(p_of(host, 2).substr(0, 12)) == std::string::npos, line);
+  }
+}
+
+TEST_CASE("perma ban P3: Let in anyway on a turned-away player lets them in, the ban itself stays") {
+  IdHost host;
+  SessionConfig config = id_config(host);
+  config.ask_new_players = false;
+  Harness h(config);
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3));
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  CHECK(join_id(h, 3, "Mido", 5, 3) == Refused{RefuseReason::banned});   // her brother, on her PC
+  h.clear();
+  h.run(500'000);
+  const auto pages = all_to<LobbyBans>(h, 1);
+  REQUIRE_FALSE(pages.empty());
+  std::optional<LobbyBanRow> mido;
+  for (const LobbyBanRow& r : pages.back().rows) {
+    if (r.kind == BanRowKind::turned_away && r.name == "Mido") mido = r;
+  }
+  REQUIRE(mido);
+  CHECK(mido->why == BanWhy::same_pc);
+  CHECK(mido->other == "Zelda");
+  h.receive(1, LobbyBanEdit{LobbyBanOp::let_in, mido->number, "Mido"}, kChannelSession);
+  CHECK(host.list->text().find("ok | 2026-12-17 | Mido | p:") != std::string::npos);
+  CHECK(host.list->bans() == 1);
+  CHECK(h.session.stats().ban_edits == 1);
+  h.clear();
+  CHECK_FALSE(join_id(h, 5, "Mido", 5, 3));
+  CHECK(welcomed(h, 5));
+  CHECK(join_id(h, 6, "Zelda", 2, 3) == Refused{RefuseReason::banned});   // (the ban stays)
+}
+
+TEST_CASE("perma ban P3: the page's window over a long list (60 and more)") {
+  IdHost host;
+  for (int i = 1; i <= 65; ++i) {
+    BanCandidate c;
+    char p[40];
+    std::snprintf(p, sizeof p, "%032x", i);
+    c.p = p;
+    REQUIRE(host.list->add_ban(c, "Pest" + std::to_string(i), *day_of("2026-12-17")) == static_cast<std::size_t>(i));
+  }
+  SessionConfig config = id_config(host);
+  config.ask_new_players = false;
+  Harness h(config);
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  h.run(500'000);
+  REQUIRE_FALSE(all_to<LobbyBans>(h, 1).empty());
+  LobbyBans page = all_to<LobbyBans>(h, 1).back();
+  CHECK(page.total == 65);
+  CHECK(page.first == 0);
+  REQUIRE(page.rows.size() == kMaxBanPageRows);
+  CHECK(page.rows.front().name == "Pest1");
+  CHECK(page.rows.back().number == 16);
+  h.clear();
+  h.receive(1, LobbyBanEdit{LobbyBanOp::show, 63, ""}, kChannelSession);
+  page = all_to<LobbyBans>(h, 1).back();
+  CHECK(page.first == 63);
+  REQUIRE(page.rows.size() == 2);
+  CHECK(page.rows[1].name == "Pest65");
+  CHECK(page.rows[1].number == 65);
+  h.receive(1, LobbyBanEdit{LobbyBanOp::show, 900, ""}, kChannelSession);
+  page = all_to<LobbyBans>(h, 1).back();
+  CHECK(page.first == 65);
+  CHECK(page.rows.empty());
+  // The window holds after a change (a new turned-away player): the same rows come again.
+  h.receive(1, LobbyBanEdit{LobbyBanOp::show, 7, ""}, kChannelSession);
+  h.clear();
+  REQUIRE(host.list->remove(65));
+  h.run(500'000);
+  page = all_to<LobbyBans>(h, 1).back();
+  CHECK(page.first == 7);
+  CHECK(page.total == 64);
+  CHECK(page.rows.front().name == "Pest8");
+}
+
+TEST_CASE("perma ban P3: the official game's admin id has the host's Lobby powers and the page, nobody else") {
+  IdHost host;
+  SessionConfig config = id_config(host, 0);
+  config.dedicated = true;
+  Harness h(config);
+  REQUIRE_FALSE(join_id(h, 1, "Owner", 1, 1));
+  REQUIRE_FALSE(join_id(h, 2, "Pest", 2, 2));
+  REQUIRE(welcomed(h, 1));
+  REQUIRE(welcomed(h, 2));
+  const auto number = [&](ConnectionId id) { return all_to<Welcome>(h, id).front().player_number; };
+  const std::uint8_t owner = number(1), pest = number(2);
+  h.run(500'000);
+  CHECK(all_to<LobbyBans>(h, 1).empty());   // (no admin yet: nobody has the page)
+  // Not an admin: refused, and no page.
+  h.receive(1, LobbyAction{LobbyActionKind::ban, pest}, kChannelSession);
+  CHECK(h.session.player_count() == 2);
+  REQUIRE_FALSE(all_to<LobbyResult>(h, 1).empty());
+  CHECK(all_to<LobbyResult>(h, 1).back().result == LobbyResultCode::not_host);
+  h.receive(1, LobbyBanEdit{LobbyBanOp::show, 0, ""}, kChannelSession);
+  CHECK(all_to<LobbyBans>(h, 1).back().flags == 0);
+  // The console makes the owner an admin: an admin line, never an entry.
+  CHECK(h.session.admin("/admin " + std::to_string(owner), h.now) == "admin: done");
+  CHECK(h.session.admin("/admin " + std::to_string(owner), h.now) == "admin: it was so already");
+  CHECK(h.session.admin("/admins", h.now).rfind("admins: 1 (", 0) == 0);
+  CHECK(host.list->entries() == 0);
+  h.clear();
+  h.run(500'000);
+  REQUIRE_FALSE(all_to<LobbyBans>(h, 1).empty());
+  CHECK(all_to<LobbyBans>(h, 1).back().flags == (lobby_bans::rules | lobby_bans::admin));
+  CHECK(all_to<LobbyBans>(h, 2).empty());
+  // Its ban is kept, as the console's; its page lifts it.
+  h.receive(1, LobbyAction{LobbyActionKind::ban, pest}, kChannelSession);
+  CHECK(host.list->bans() == 1);
+  CHECK(h.session.stats().lobby_admin_actions == 1);
+  h.clear();
+  CHECK(join_id(h, 3, "Pest2", 2, 2) == Refused{RefuseReason::banned});
+  h.receive(1, LobbyBanEdit{LobbyBanOp::unban, 1, "Pest"}, kChannelSession);
+  CHECK(host.list->bans() == 0);
+  // Taken back: the page goes.
+  CHECK(h.session.admin("/unadmin 1", h.now) == "unadmin: done");
+  h.clear();
+  h.run(500'000);
+  REQUIRE_FALSE(all_to<LobbyBans>(h, 1).empty());
+  CHECK(all_to<LobbyBans>(h, 1).back().flags == 0);
+  h.receive(1, LobbyAction{LobbyActionKind::kick, pest}, kChannelSession);
+  CHECK(all_to<LobbyResult>(h, 1).back().result == LobbyResultCode::not_host);
+}
+
+TEST_CASE("perma ban P3: a hosted game has no admin ids") {
+  IdHost host;
+  Harness h(id_config(host));
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  CHECK(h.session.admin("/admin 1", h.now).rfind("admins: only a server with no hosting game", 0) == 0);
+  CHECK(host.list->admins().empty());
 }
 
 TEST_CASE("lobby: over the relay (this PC's address) a ban follows the key too") {

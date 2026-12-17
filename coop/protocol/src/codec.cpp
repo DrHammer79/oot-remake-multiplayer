@@ -4092,6 +4092,80 @@ Error decode_body(Reader& r, LobbyResult& m) {
   return Error::none;
 }
 
+// LOBBY_BANS: u8 flags, u16 total, u16 first, u8 row count, then each row: u8 kind, u16 number, i32 day, u8 why,
+// u8 ids, u8 flags, name (1 to kMaxBanRowNameChars), other (0 to kMaxBanRowNameChars). Raw kinds and whys kept.
+Error encode_body(const LobbyBans& m, Writer& w) {
+  if (m.rows.size() > kMaxBanPageRows + kMaxTurnedAwayRows) return Error::bad_value;
+  for (const LobbyBanRow& row : m.rows) {
+    if (row.name.empty()) return Error::bad_value;
+    COOP_TRY(check_string(row.name, kMaxBanRowNameChars));
+    COOP_TRY(check_string(row.other, kMaxBanRowNameChars));
+  }
+  w.u8(m.flags);
+  w.u16(m.total);
+  w.u16(m.first);
+  w.u8(static_cast<std::uint8_t>(m.rows.size()));
+  for (const LobbyBanRow& row : m.rows) {
+    w.u8(static_cast<std::uint8_t>(row.kind));
+    w.u16(row.number);
+    w.u32(static_cast<std::uint32_t>(row.day));
+    w.u8(static_cast<std::uint8_t>(row.why));
+    w.u8(row.ids);
+    w.u8(row.flags);
+    w.str(row.name);
+    w.str(row.other);
+  }
+  return Error::none;
+}
+
+Error decode_body(Reader& r, LobbyBans& m) {
+  m = LobbyBans{};
+  std::uint8_t count = 0;
+  COOP_READ(r.u8(m.flags));
+  COOP_READ(r.u16(m.total));
+  COOP_READ(r.u16(m.first));
+  COOP_READ(r.u8(count));
+  if (count > kMaxBanPageRows + kMaxTurnedAwayRows) return Error::bad_value;
+  m.rows.resize(count);
+  for (LobbyBanRow& row : m.rows) {
+    std::uint8_t kind = 0;
+    std::uint8_t why = 0;
+    std::uint32_t day = 0;
+    COOP_READ(r.u8(kind));
+    COOP_READ(r.u16(row.number));
+    COOP_READ(r.u32(day));
+    COOP_READ(r.u8(why));
+    COOP_READ(r.u8(row.ids));
+    COOP_READ(r.u8(row.flags));
+    COOP_TRY(r.str(row.name, kMaxBanRowNameChars));
+    COOP_TRY(r.str(row.other, kMaxBanRowNameChars));
+    if (row.name.empty()) return Error::bad_value;
+    row.kind = static_cast<BanRowKind>(kind);
+    row.why = static_cast<BanWhy>(why);
+    row.day = static_cast<std::int32_t>(day);
+  }
+  return Error::none;
+}
+
+// LOBBY_BAN_EDIT: u8 op (raw kept), u16 number, name (0 to kMaxBanRowNameChars).
+Error encode_body(const LobbyBanEdit& m, Writer& w) {
+  COOP_TRY(check_string(m.name, kMaxBanRowNameChars));
+  w.u8(static_cast<std::uint8_t>(m.op));
+  w.u16(m.number);
+  w.str(m.name);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, LobbyBanEdit& m) {
+  m = LobbyBanEdit{};
+  std::uint8_t op = 0;
+  COOP_READ(r.u8(op));
+  COOP_READ(r.u16(m.number));
+  COOP_TRY(r.str(m.name, kMaxBanRowNameChars));
+  m.op = static_cast<LobbyBanOp>(op);
+  return Error::none;
+}
+
 // JOIN_KNOCK: u32 knock (not 0), u16 wait (0 to kMaxKnockWaitSeconds), u8 flags
 // (unknown bits kept), nickname (1 to kMaxNicknameChars).
 Error encode_body(const JoinKnock& m, Writer& w) {
@@ -5413,6 +5487,7 @@ MessageType type_of(const Message& message) {
       MessageType::enemy_sound,
       MessageType::peer_offer, MessageType::peer_link, MessageType::peer_end,
       MessageType::steam_here, MessageType::steam_path, MessageType::mirror_body,
+      MessageType::lobby_bans, MessageType::lobby_ban_edit,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -5496,6 +5571,8 @@ std::string type_name(std::uint16_t type) {
     case MessageType::lobby_action: return "LOBBY_ACTION";
     case MessageType::lobby_mutes: return "LOBBY_MUTES";
     case MessageType::lobby_result: return "LOBBY_RESULT";
+    case MessageType::lobby_bans: return "LOBBY_BANS";
+    case MessageType::lobby_ban_edit: return "LOBBY_BAN_EDIT";
     case MessageType::local_join: return "LOCAL_JOIN";
     case MessageType::local_joined: return "LOCAL_JOINED";
     case MessageType::local_leave: return "LOCAL_LEAVE";
@@ -5695,6 +5772,8 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::lobby_action:
     case MessageType::lobby_mutes:
     case MessageType::lobby_result:
+    case MessageType::lobby_bans:
+    case MessageType::lobby_ban_edit:
     case MessageType::ocarina_note:
     case MessageType::ocarina_sound:
     case MessageType::ocarina_bend:
@@ -5800,6 +5879,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::object_group:
     case MessageType::fish_lure:
     case MessageType::lobby_action:
+    case MessageType::lobby_ban_edit:
     case MessageType::local_join:
     case MessageType::local_leave:
     case MessageType::local_sample:
@@ -5826,6 +5906,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::flag_origin:
     case MessageType::lobby_mutes:
     case MessageType::lobby_result:
+    case MessageType::lobby_bans:
     case MessageType::local_joined:
     case MessageType::join_knock:
     case MessageType::bomb_answer:
@@ -6158,6 +6239,8 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::lobby_action: return decode_as<LobbyAction>(body, out);
     case MessageType::lobby_mutes: return decode_as<LobbyMutes>(body, out);
     case MessageType::lobby_result: return decode_as<LobbyResult>(body, out);
+    case MessageType::lobby_bans: return decode_as<LobbyBans>(body, out);
+    case MessageType::lobby_ban_edit: return decode_as<LobbyBanEdit>(body, out);
     case MessageType::join_knock: return decode_as<JoinKnock>(body, out);
     case MessageType::join_allow: return decode_as<JoinAllow>(body, out);
     case MessageType::host_id: return decode_as<HostId>(body, out);

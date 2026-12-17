@@ -3181,6 +3181,51 @@ TEST_CASE("bad lobby messages are refused") {
   CHECK(decode(b, m) == Error::bad_value);
 }
 
+TEST_CASE("banned players messages have their numbers, senders and layout (design-perma-ban-0144 Phase 3)") {
+  CHECK(static_cast<std::uint16_t>(MessageType::lobby_bans) == 513);
+  CHECK(static_cast<std::uint16_t>(MessageType::lobby_ban_edit) == 514);
+  for (const auto t : {MessageType::lobby_bans, MessageType::lobby_ban_edit}) {
+    CHECK(channel_of(t) == kChannelSession);
+    CHECK_FALSE(allowed_on_channel(t, kChannelOwnership));
+  }
+  CHECK(may_send(Sender::server, MessageType::lobby_bans));
+  CHECK_FALSE(may_send(Sender::client, MessageType::lobby_bans));
+  CHECK(may_send(Sender::client, MessageType::lobby_ban_edit));
+  CHECK_FALSE(may_send(Sender::server, MessageType::lobby_ban_edit));
+
+  // LOBBY_BANS: u8 flags, u16 total, u16 first, u8 rows; a row: u8 kind, u16 number, i32 day, u8 why, u8 ids,
+  // u8 flags, name, other.
+  const Message bans = LobbyBans{lobby_bans::rules, 1, 0, {LobbyBanRow{BanRowKind::ban, 1, 20804, BanWhy::none, 3, 0, "Riley", ""}}};
+  CHECK(check_received(bans, Sender::server, kChannelSession) == Error::none);
+  Bytes b = must_encode(bans);
+  REQUIRE(b.size() == kHeaderSize + 1 + 2 + 2 + 1 + (1 + 2 + 4 + 1 + 1 + 1 + 2 + 5 + 2));
+  CHECK(b[kHeaderSize] == lobby_bans::rules);
+  b[kHeaderSize + 6] = 9;   // a kind a newer server sends: kept (the page shows only the kinds it knows)
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(static_cast<std::uint8_t>(std::get<LobbyBans>(back).rows.at(0).kind) == 9);
+
+  // Too many rows, an empty name, a name over 32 letters.
+  Bytes out;
+  LobbyBans many;
+  many.rows.assign(kMaxBanPageRows + kMaxTurnedAwayRows + 1, LobbyBanRow{BanRowKind::ban, 1, 0, BanWhy::none, 1, 0, "A", ""});
+  CHECK(encode(many, out) == Error::bad_value);
+  CHECK(encode(LobbyBans{0, 1, 0, {LobbyBanRow{}}}, out) == Error::bad_value);
+  CHECK(encode(LobbyBans{0, 1, 0, {LobbyBanRow{BanRowKind::ban, 1, 0, BanWhy::none, 1, 0,
+                                               std::string(33, 'a'), ""}}}, out) == Error::string_too_long);
+  CHECK(out.empty());
+
+  // LOBBY_BAN_EDIT: u8 op (raw kept), u16 number, name.
+  const Message edit = LobbyBanEdit{LobbyBanOp::unban, 2, "Riley"};
+  CHECK_FALSE(sender_of(edit));
+  CHECK(check_received(edit, Sender::client, kChannelSession) == Error::none);
+  b = must_encode(edit);
+  REQUIRE(b.size() == kHeaderSize + 1 + 2 + 2 + 5);
+  b[kHeaderSize] = 77;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(static_cast<std::uint8_t>(std::get<LobbyBanEdit>(back).op) == 77);
+}
+
 TEST_CASE("host approval messages have their numbers, channel, senders and layout (protocol 13)") {
   CHECK(kProtocolVersion >= 13);
   CHECK(static_cast<std::uint16_t>(MessageType::join_knock) == 525);

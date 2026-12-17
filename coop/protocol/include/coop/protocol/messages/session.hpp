@@ -551,6 +551,79 @@ struct LobbyResult {
   bool operator==(const LobbyResult&) const = default;
 };
 
+// Banned players (design-perma-ban-0144 Phase 3, docs/protocol.md "Banned players"): the host's kept ban list as the
+// Lobby tab's page shows it, names, days and why, never an id or an address. Sent only to the game that hosts and, on a
+// server with no hosting game (the official game), to a game with an admin id. Older games and servers drop both
+// messages (unknown types): no protocol bump.
+inline constexpr std::size_t kMaxBanPageRows = 16;     // list entries one LOBBY_BANS carries
+inline constexpr std::size_t kMaxTurnedAwayRows = 8;   // turned-away players one LOBBY_BANS carries
+inline constexpr std::size_t kMaxBanRowNameChars = 32;  // (= server/ban_list.hpp kMaxBanName, in bytes there)
+
+// A LOBBY_BANS row. Raw values kept on decode; a game shows only the kinds it knows.
+enum class BanRowKind : std::uint8_t {
+  ban = 1,          // a kept ban
+  let_in = 2,       // an "ok" line: let in although a PC or network matches (Let in anyway)
+  turned_away = 3,  // a player the list turned away today (the host may let them in anyway)
+};
+// What matched a turned-away player (never which id: 4.5).
+enum class BanWhy : std::uint8_t {
+  none = 0,
+  same_player = 1,
+  same_pc = 2,
+  same_steam = 3,
+  same_key = 4,
+  same_network = 5,
+  pc_seen_with = 6,
+  same_old_key = 7,
+};
+// LOBBY_BANS row flag bits. Unknown bits are kept.
+namespace ban_row {
+// turned_away: it proved a player id, so Let in anyway can take it (an older game cannot be let in past a ban).
+inline constexpr std::uint8_t can_let_in = 1u << 0;
+}  // namespace ban_row
+struct LobbyBanRow {
+  BanRowKind kind = BanRowKind::ban;
+  std::uint16_t number = 1;   // ban, let_in: the entry's number (1-based, as /bans); turned_away: its own (not 0)
+  std::int32_t day = 0;       // days since 1970-01-01 it was banned, let in or turned away; 0: not known
+  BanWhy why = BanWhy::none;  // turned_away: what matched
+  std::uint8_t ids = 0;       // ban: how many ids and networks it holds
+  std::uint8_t flags = 0;     // ban_row bits
+  std::string name;           // 1 to kMaxBanRowNameChars
+  std::string other;          // turned_away: the banned player it matched ("" none); 0 to kMaxBanRowNameChars
+  bool operator==(const LobbyBanRow&) const = default;
+};
+// LOBBY_BANS flag bits. Unknown bits are kept.
+namespace lobby_bans {
+// The receiver may change the list (LOBBY_BAN_EDIT); without it the page is gone (no longer the host or an admin).
+inline constexpr std::uint8_t rules = 1u << 0;
+// ... as an admin id on a server with no hosting game, not as the host.
+inline constexpr std::uint8_t admin = 1u << 1;
+}  // namespace lobby_bans
+// LOBBY_BANS (513), the server to the host (or an admin): the list now. Sent after WELCOME, when the list or the
+// turned-away players change, and as the answer to a LOBBY_BAN_EDIT. rows: the entries from 'first' on (at most
+// kMaxBanPageRows, the window the game asked for last), then today's turned-away players (at most kMaxTurnedAwayRows).
+struct LobbyBans {
+  std::uint8_t flags = 0;    // lobby_bans bits
+  std::uint16_t total = 0;   // entries in the list (bans and let-ins)
+  std::uint16_t first = 0;   // the first entry row's index (0-based)
+  std::vector<LobbyBanRow> rows;
+  bool operator==(const LobbyBans&) const = default;
+};
+// What a LOBBY_BAN_EDIT asks. Raw value kept on decode; the server ignores one it does not know.
+enum class LobbyBanOp : std::uint8_t {
+  show = 1,     // the entries from 'number' (0-based) on
+  unban = 2,    // entry 'number' (1-based) goes: a ban is lifted, a let-in taken back
+  let_in = 3,   // turned-away row 'number': an "ok" line for that player (Let in anyway)
+};
+// LOBBY_BAN_EDIT (514), the host (or an admin) to the server. 'name': the row's name for unban and let_in, so a list
+// changed meanwhile is never edited by a stale number (the server then sends the list again).
+struct LobbyBanEdit {
+  LobbyBanOp op = LobbyBanOp::show;
+  std::uint16_t number = 0;
+  std::string name;           // 0 to kMaxBanRowNameChars
+  bool operator==(const LobbyBanEdit&) const = default;
+};
+
 // Host approval (protocol 13, docs/protocol.md "Host approval"): with the
 // host's setting on, the server holds a joiner who gave the right join
 // password until the host lets it in or says no, or its time runs out (60 s
