@@ -101,10 +101,14 @@ std::string_view PictureOf(std::uint8_t id, int level) {
     case lv::kGrantDekuShield: return "Weapon_Shield_Deku";
     case lv::kGrantHylianShield: return "Weapon_Shield_Hylian";
     case lv::kGrantMirrorShield: return "Weapon_Shield_Mirror";
+    case lv::kGrantBiggoron: return "Weapon_Sword_Biggoron";
+    case lv::kGrantHammer: return "Item_Hammer";
+    case lv::kGrantSticks: return "Item_DekuStick";
+    case lv::kGrantBoomerang: return "Item_Boomerang";
     default: break;
     }
     // (P2 combos: a partner's picture; fairy_fountain and embrace have none, as their partners)
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 45> kArsenal{{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 56> kArsenal{{
         {"bomb_bloom", "Item_Bomb"},
         {"megaton_tremor", "Item_Hammer"},
         {"dins_ember", "Item_DinFire"},
@@ -151,6 +155,18 @@ std::string_view PictureOf(std::uint8_t id, int level) {
         {"dins_inferno", "Item_DinFire"},
         {"dins_echo", "Item_DinFire"},
         {"nayrus_rebuke", "Item_NayruLove"},
+        // weapon upgrades (design-rogue-weapon-upgrades section 4): the row's own sword; a row of every sword: Kokiri
+        {"kokiri_edge", "Weapon_Sword_Kokiri"},
+        {"master_edge", "Weapon_Sword_Master"},
+        {"great_edge", "Weapon_Sword_Biggoron"},
+        {"finisher_edge", "Weapon_Sword_Kokiri"},
+        {"spin_edge", "Weapon_Sword_Kokiri"},
+        {"finish_blast", "Weapon_Sword_Kokiri"},
+        {"blast_hammer", "Item_Hammer"},
+        {"stick_edge", "Item_DekuStick"},
+        {"blast_stick", "Item_DekuStick"},
+        {"hard_seeds", "Weapon_Range_SlingShot"},
+        {"heavy_bombs", "Item_Bomb"},
     }};
     const std::string_view a = lv::ArsenalId(id);
     for (const auto& [row, icon] : kArsenal) {
@@ -158,6 +174,18 @@ std::string_view PictureOf(std::uint8_t id, int level) {
     }
     return {};
 }
+
+namespace {
+
+// `text` within `width`, cut at a space with "..." when it is wider.
+std::string Fitted(const std::string& text, std::size_t width) {
+    if (nui::Width(text) <= width) return text;
+    const std::size_t dots = nui::Width("...");
+    const auto pages = nui::Wrap(text, width > dots ? width - dots : 1, 1);
+    return pages.empty() ? std::string() : pages.front() + "...";
+}
+
+}  // namespace
 
 Shown ShownFor(const pk::View& v) {
     Shown s;
@@ -168,8 +196,12 @@ Shown ShownFor(const pk::View& v) {
     }
     s.arrows = v.arrows;
     s.name = v.caption;
-    s.lines[0] = CoopI18n::Tr("Choose one");   // ("Level" is not Tr'd: its table line is the difficulty's)
-    s.lines[1] = "Level " + std::to_string(v.level) + "   " + std::to_string(v.seconds_left) + " s";
+    const std::string time = "   " + std::to_string(v.seconds_left) + " s";
+    s.lines[0] = v.about.empty() ? CoopI18n::Tr("Choose one") : Fitted(v.about, kLineWidth);
+    // ("Level" is not Tr'd: its table line is the difficulty's. Rerolls left: the X guide hides the heading, so what the
+    // offer does stands here.)
+    s.lines[1] = (v.rerolls_left > 0 && !v.about.empty() ? Fitted(v.about, kLineWidth - nui::Width(time))
+                                                         : "Level " + std::to_string(v.level)) + time;
     if (v.rerolls_left > 0) s.reroll = CoopI18n::Tr("Reroll") + " (" + std::to_string(v.rerolls_left) + ")";
     s.skip = CoopI18n::Tr("Skip");
     return s;

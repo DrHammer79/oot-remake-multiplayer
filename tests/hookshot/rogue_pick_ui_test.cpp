@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "coop_form_swap_screen.h"
+#include "coop_rogue_arsenal.h"
+#include "coop_rogue_level.h"
 #include "coop_rogue_pick_ui.h"
 #include "coop_rogue_screens.h"
 
@@ -446,4 +448,53 @@ TEST_CASE("rogue pick ui P1b: an item upgrade shows its item's own icon") {
     CHECK(ru::PictureOf(id_of("razor_boomerang"), 2) == "Item_Boomerang");
     CHECK(ru::PictureOf(id_of("heavy_hammer"), 1) == "Item_Hammer");
     CHECK(ru::PictureOf(id_of("spin_burst"), 1) == "Weapon_Sword_Kokiri");
+}
+
+TEST_CASE("rogue pick ui W1b: the card says what the offer does, with and without rerolls left") {
+    pk::View v;
+    v.slots = {pk::kNone, 0, 1};
+    v.caption = "Titan's Hammer  Lv 1";
+    v.about = "Hammer blows take far more";
+    v.level = 3;
+    v.seconds_left = 12;
+    ru::Shown s = ru::ShownFor(v);
+    CHECK(s.lines[0] == "Hammer blows take far more");
+    CHECK(s.lines[1] == "Level 3   12 s");
+    v.rerolls_left = 2;   // (the X guide is in the heading's place: the line under the name says it)
+    s = ru::ShownFor(v);
+    CHECK(s.lines[1] == "Hammer blows take far more   12 s");
+    v.about.clear();
+    s = ru::ShownFor(v);
+    CHECK(s.lines[0] == "Choose one");
+    CHECK(s.lines[1] == "Level 3   12 s");
+    // Every caption of the table fits whole; a longer one is cut at a space.
+    for (const auto& a : CoopRogueArsenal::kRows) {
+        CAPTURE(std::string(a.id));
+        v.about = std::string(a.caption);
+        if (v.about.empty()) continue;
+        s = ru::ShownFor(v);
+        CHECK(s.lines[0] == v.about);
+        CHECK(s.lines[1] == v.about + "   12 s");
+        CHECK(s.lines[1].size() < ru::Screen::kTextBytes);
+    }
+    v.about.clear();
+    for (int i = 0; i < 60; ++i) v.about += "word ";
+    s = ru::ShownFor(v);
+    for (const auto& line : s.lines) {
+        CHECK(nui::Width(line) <= ru::kLineWidth);
+        CHECK(line.find("word...") != std::string::npos);
+    }
+}
+
+TEST_CASE("rogue pick ui W1b: the arms' and the weapon rows' pictures") {
+    namespace lv = CoopRogueLevel;
+    CHECK(ru::PictureOf(lv::kGrantBiggoron, 1) == "Weapon_Sword_Biggoron");
+    CHECK(ru::PictureOf(lv::kGrantHammer, 1) == "Item_Hammer");
+    CHECK(ru::PictureOf(lv::kGrantSticks, 1) == "Item_DekuStick");
+    CHECK(ru::PictureOf(lv::kGrantBoomerang, 1) == "Item_Boomerang");
+    for (const auto& r : lv::Table()) {   // (every item row shows its item)
+        if (r.kind == lv::Kind::item) CHECK_MESSAGE(!ru::PictureOf(r.id, 1).empty(), std::string(r.name));
+        if (lv::ArsenalId(r.id) == "master_edge") CHECK(ru::PictureOf(r.id, 1) == "Weapon_Sword_Master");
+        if (lv::ArsenalId(r.id) == "great_edge") CHECK(ru::PictureOf(r.id, 1) == "Weapon_Sword_Biggoron");
+    }
 }

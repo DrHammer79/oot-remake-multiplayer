@@ -172,7 +172,7 @@ TEST_CASE("rogue level P1: the one table is the arsenal's live rows by index + 1
     const auto table = lv::Table();
     std::size_t live = 0;
     for (const auto& a : CoopRogueArsenal::kRows) live += a.live && !a.trial ? 1 : 0;   // (P1b: item rows too)
-    REQUIRE(table.size() == live + 9 + 3);   // (P3: nine grant rows)
+    REQUIRE(table.size() == live + 13 + 3);   // (P3's nine grant rows, the weapon upgrades' four arms)
     std::set<std::uint8_t> ids;
     for (const auto& r : table) {
         CHECK(ids.insert(r.id).second);   // (unique)
@@ -406,4 +406,112 @@ TEST_CASE("rogue level P1b: every item's inventory flag is an item flag of game_
     }
     CHECK(known >= 12);
     CHECK(CoopRogueGrants::ItemFlagsOf(lv::kNoItem).empty());
+}
+
+// ---- design-rogue-weapon-upgrades W1b: the arms, the sword family, full picks, captions ----
+
+namespace {
+
+const lv::Row& ByArsenal(std::string_view id) {
+    for (const auto& r : lv::Table()) {
+        if (lv::ArsenalId(r.id) == id) return r;
+    }
+    FAIL("not in the table: ", std::string(id));
+    return lv::Table().front();
+}
+
+std::uint32_t Bit(CoopRogueArsenal::Item i) { return 1u << static_cast<int>(i); }
+
+}  // namespace
+
+TEST_CASE("rogue level W1b: the arms are offered at weight 20 until held, to their age, and open their upgrades") {
+    using I = CoopRogueArsenal::Item;
+    const auto table = lv::Table();
+    struct Arm {
+        std::uint8_t id, age;
+    };
+    for (const Arm a : {Arm{lv::kGrantBiggoron, lv::kAgeAdult}, Arm{lv::kGrantHammer, lv::kAgeAdult},
+                        Arm{lv::kGrantSticks, lv::kAgeChild}, Arm{lv::kGrantBoomerang, lv::kAgeChild}}) {
+        const lv::Row* r = lv::Find(a.id);
+        REQUIRE(r != nullptr);
+        CHECK(r->kind == lv::Kind::grant);
+        CHECK(r->max_level == 1);
+        lv::Me me;
+        me.age = a.age;
+        CHECK(lv::Weight(*r, me, table) == lv::kArmWeight);
+        me.owned = {{a.id, 1}};
+        CHECK(lv::Weight(*r, me, table) == 0);
+        lv::Me other;
+        other.age = a.age == lv::kAgeChild ? lv::kAgeAdult : lv::kAgeChild;
+        CHECK(lv::Weight(*r, other, table) == 0);
+    }
+    lv::Me adult;
+    adult.age = lv::kAgeAdult;
+    for (const char* id : {"heavy_hammer", "blast_hammer"}) {
+        adult.items = 0;
+        CHECK(lv::Weight(ByArsenal(id), adult, table) == 0);
+        adult.items = Bit(I::hammer);
+        CHECK(lv::Weight(ByArsenal(id), adult, table) == 10);
+    }
+    lv::Me child;
+    for (const char* id : {"stick_edge", "blast_stick"}) {
+        child.items = 0;
+        CHECK(lv::Weight(ByArsenal(id), child, table) == 0);
+        child.items = Bit(I::stick);
+        CHECK(lv::Weight(ByArsenal(id), child, table) == 10);
+    }
+}
+
+TEST_CASE("rogue level W1b: the swords are one family: x2 across them, one element") {
+    using I = CoopRogueArsenal::Item;
+    const auto table = lv::Table();
+    lv::Me me;
+    me.age = lv::kAgeAdult;
+    me.items = Bit(I::sword) | Bit(I::master_sword);
+    CHECK(lv::Weight(ByArsenal("master_edge"), me, table) == 10);
+    CHECK(lv::Weight(ByArsenal("great_edge"), me, table) == 0);   // (no two-handed sword)
+    CHECK(lv::Weight(ByArsenal("kokiri_edge"), me, table) == 0);
+    me.owned = {{ByArsenal("master_edge").id, 1}};
+    CHECK(lv::Weight(ByArsenal("finisher_edge"), me, table) == 20);   // (a named sword's row builds the sword's)
+    CHECK(lv::Weight(ByArsenal("spin_burst"), me, table) == 20);
+    me.items |= Bit(I::great_sword);
+    CHECK(lv::Weight(ByArsenal("great_edge"), me, table) == 20);
+    // One element a family (fake rows: none of the sword's element rows is live yet).
+    const auto sword = static_cast<std::uint8_t>(I::sword), master = static_cast<std::uint8_t>(I::master_sword);
+    const std::array<lv::Row, 3> swords{{
+        {1, Kind::item, 3, lv::kAgesBoth, 0, 0, 0, false, "Frost Blade", sword, 1},
+        {2, Kind::item, 3, lv::kAgesBoth, 0, 0, 0, false, "Flame Master", master, 2},
+        {3, Kind::item, 3, lv::kAgesBoth, 0, 0, 0, false, "Plain Master", master, lv::kNoElement},
+    }};
+    lv::Me fake;
+    fake.items = Bit(I::sword) | Bit(I::master_sword);
+    CHECK(lv::Weight(swords[1], fake, swords) == 10);
+    fake.owned = {{1, 1}};
+    CHECK(lv::Weight(swords[1], fake, swords) == 0);
+    CHECK(lv::Weight(swords[2], fake, swords) == 20);
+}
+
+TEST_CASE("rogue level W1b: with 30 rows picked no new row is offered, my own still are") {
+    const auto table = lv::Table();
+    lv::Picks p;
+    for (const auto& r : table) {   // (30 rows of mine, bomb_bloom the first)
+        if (!r.filler && p.rows.size() < lv::kMaxPickRows) p.rows.emplace_back(r.id, 1);
+    }
+    REQUIRE(p.rows.size() == lv::kMaxPickRows);
+    const lv::Me full = lv::MeOf(p, lv::kAgeAdult, false, {}, 0xFFFFFFFFu);
+    CHECK(full.rows_full);
+    CHECK(lv::Weight(*lv::Find(1), full, table) > 0);
+    for (const auto& r : table) {
+        if (full.Owned(r.id) == 0) CHECK(lv::Weight(r, full, table) == 0);
+    }
+    p.rows.pop_back();
+    CHECK_FALSE(lv::MeOf(p, lv::kAgeAdult, false).rows_full);
+}
+
+TEST_CASE("rogue level W1b: an arsenal row's caption is the table row's") {
+    for (const auto& r : lv::Table()) {
+        const auto* a = CoopRogueArsenal::Find(lv::ArsenalId(r.id));
+        CHECK(r.caption == (a != nullptr ? a->caption : std::string_view{}));
+        if (r.kind == lv::Kind::item) CHECK_FALSE(r.caption.empty());
+    }
 }

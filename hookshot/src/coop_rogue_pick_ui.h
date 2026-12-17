@@ -28,6 +28,9 @@
 //  - Guides: B "Skip" (the Back guide's words, Pa_Guide_02), X "Reroll (n)" in the Sort guide (A_Guide_00 >
 //    Pa_Guide_01, the pack stores it hidden; its letter set to X) shown while rerolls are left, in the place of the
 //    heading line Pa_RogueLine_0 (hidden meanwhile). The level and the time are on line 1.
+// design-rogue-weapon-upgrades-0144 (W1b): what the offer under the cursor does (View::about) is the heading, else
+// "Choose one"; while the X guide has the heading's place it is on line 1 with the time, in the level's place, so it is
+// always on the card. The game's line draws past its 1000-wide box (coop_party_hud.h kLabelLeft's note).
 #pragma once
 
 #include <array>
@@ -72,6 +75,9 @@ inline constexpr std::array<std::pair<std::uint64_t, std::uint32_t>, 4> kIconWor
 // The game's icon name an offer shows (row id, the level it would become); "" none.
 std::string_view PictureOf(std::uint8_t id, int level);
 inline constexpr int kLines = 2;
+// The widest card line (CoopNativeUi::Width, hundredths of an em): 3000 of the 3840-wide layout, 60 an em at the line's
+// full size (coop_party_hud.h kLabelEm 45 at scale 0.75).
+inline constexpr std::size_t kLineWidth = 5000;
 std::string SlotPath(int slot);                     // "Pa_RogueSlot_01"
 std::string LineText(int line, int box);            // "Pa_RogueLine_1/T_Text_00" (box 0) or ".../T_Text_01"
 
@@ -80,7 +86,7 @@ struct Shown {
     std::array<bool, CoopRoguePick::kSlots> slots{};
     bool arrows = false;
     std::string name;                               // under the cursor
-    std::array<std::string, kLines> lines;          // heading, level + timer
+    std::array<std::string, kLines> lines;          // heading or caption, level (or caption) + timer
     std::array<std::string, CoopRoguePick::kSlots> pictures;   // the game's icon names ("" none)
     std::string reroll;                             // the X guide's words ("" : no rerolls left, guide hidden)
     std::string skip;                               // the B guide's words

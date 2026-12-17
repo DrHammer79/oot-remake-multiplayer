@@ -28,12 +28,13 @@ constexpr int kHeldEveryFrames = 30;   // the held view is read this often while
 struct Ammo {
     std::string_view count, got, member;
 };
+constexpr Ammo kSticks{"PouchData.Item_DekuStick.StockNum", "IsGet.Item_DekuStick", "DekuStick"};
 constexpr Ammo kAmmo[] = {
     {"PouchData.Item_Arrow_Normal.StockNum", "IsGet.Item_Arrow_Normal", "Arrow"},
     {"PouchData.Item_DekuSeed.StockNum", "IsGet.Item_DekuSeed", "DekuSeed"},
     {"PouchData.Item_Bomb.StockNum", "IsGet.Item_Bomb", "Bomb"},
     {"PouchData.Item_DekuNut.StockNum", "IsGet.Item_DekuNut", "DekuNut"},
-    {"PouchData.Item_DekuStick.StockNum", "IsGet.Item_DekuStick", "DekuStick"},
+    kSticks,
 };
 
 std::string Add(const std::string& so_far, const std::string& what) {
@@ -86,6 +87,15 @@ bool Fill(coop::host::FlagStore& store, std::string_view to, std::string_view fr
         return false;
     }
     return Set(store, to, *most, out);
+}
+
+// An ammo to its capacity; one never got has no room (nothing to do, true).
+bool FillAmmo(coop::host::FlagStore& store, const Ammo& a, Result& out) {
+    if (!Has(store, a.got)) return true;
+    const auto cap = CapacityOf(a.member);
+    const auto most = cap ? ReadInt(store, cap->hash) : std::nullopt;
+    if (!most || *most <= 0) return true;
+    return Set(store, a.count, *most, out);
 }
 
 void Gift(coop::host::FlagStore& store, std::string_view name, Result& out) {
@@ -154,6 +164,15 @@ std::vector<std::string_view> FlagsOf(std::uint8_t id, int level) {
         return {"PouchData.Weapon_Shield_Mirror.StockNum"};
     case lv::kGrantIceArrow:   // (P2c: the arsenal row ice_arrow's pick; the item the bow fires them with)
         return {"PouchData.Item_Arrow_Ice.StockNum"};
+    case lv::kGrantBiggoron:
+        return {"PouchData.Weapon_Sword_Biggoron.StockNum"};
+    case lv::kGrantHammer:
+        return {"PouchData.Item_Hammer.StockNum"};
+    case lv::kGrantSticks:   // (held = got once: sticks used up do not bring the row back)
+        if (level == 1) return {kSticks.got, kSticks.count};
+        return {};
+    case lv::kGrantBoomerang:
+        return {"PouchData.Item_Boomerang.StockNum"};
     default:
         return {};
     }
@@ -176,14 +195,16 @@ Result Apply(coop::host::FlagStore& store, std::uint8_t id, int level) {
         if (ReadInt(store, kMPMax).value_or(0) > 0) out.ok = Fill(store, kMP, kMPMax, out);
         return out;
     case lv::kFillerAmmo:
-        for (const Ammo& a : kAmmo) {
-            if (!Has(store, a.got)) continue;   // (an ammo never got has no room)
-            const auto cap = CapacityOf(a.member);
-            const auto most = cap ? ReadInt(store, cap->hash) : std::nullopt;
-            if (!most || *most <= 0) continue;
-            out.ok = Set(store, a.count, *most, out) && out.ok;
-        }
+        for (const Ammo& a : kAmmo) out.ok = FillAmmo(store, a, out) && out.ok;
         return out;
+    case lv::kGrantSticks:
+        // The first stick's flag brings the capacity (item_grants: 10); then the sticks to it.
+        if (level == 1) {
+            Gift(store, kSticks.got, out);
+            if (out.ok) out.ok = FillAmmo(store, kSticks, out);
+            return out;
+        }
+        break;
     default:
         break;
     }
@@ -222,6 +243,10 @@ int HeldLevel(coop::host::FlagStore& game, std::uint8_t id) {
     case lv::kGrantDekuShield:
     case lv::kGrantHylianShield:
     case lv::kGrantMirrorShield:
+    case lv::kGrantBiggoron:
+    case lv::kGrantHammer:
+    case lv::kGrantSticks:
+    case lv::kGrantBoomerang:
         return Has(game, FlagsOf(id, 1).front()) ? 1 : 0;
     default:
         return 0;
@@ -249,6 +274,10 @@ std::vector<std::string_view> ItemFlagsOf(std::uint8_t item) {
                 "PouchData.Weapon_Shield_Mirror.StockNum"};
     case I::dins_fire: return {"PouchData.Item_DinFire.StockNum"};
     case I::nayrus_love: return {"PouchData.Item_NayruLove.StockNum"};
+    case I::kokiri_sword: return {"PouchData.Weapon_Sword_Kokiri.StockNum"};
+    case I::master_sword: return {"PouchData.Weapon_Sword_Master.StockNum"};
+    case I::great_sword: return {"PouchData.Weapon_Sword_Biggoron.StockNum", "PouchData.Weapon_Sword_Giant.StockNum"};
+    case I::effect: break;   // (no item: the hits of another row's actors)
     case I::none: break;
     }
     return {};
