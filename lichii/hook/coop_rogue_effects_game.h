@@ -49,6 +49,9 @@ bool Active();
 
 // The game's Life step (any thread), after Difficulty's: what the game takes of `sum` on Life component `life`.
 // `attacker()` reads the hit record's attacker actor (CoopHitReplay::ResolveLifeAttacker); only called while armed.
-std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<std::uint64_t()>& attacker);
+// `strength()` reads the record's strength word (u32 at Life + 0x2d0); called only when an owned item row asks it
+// (design-rogue-weapon-upgrades-0144: spin_only / finisher_only rows gate SCALE).
+std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<std::uint64_t()>& attacker,
+                      const std::function<std::uint32_t()>& strength);
 
 }  // namespace CoopRogueEffectsGame

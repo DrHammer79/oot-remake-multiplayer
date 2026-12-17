@@ -37,15 +37,28 @@ using HitBlock = CoopRogueArsenal::HitBlock;
 using Vec3 = std::array<float, 3>;
 
 inline constexpr std::uint32_t kSpinStrength = 0x03020302;  // the record's +0x2d0 word of a spin (design fact 7)
+// design-rogue-weapon-upgrades-0144 W3: the strength word's +0x2d1 intensity and +0x2d2 knock-back tell the strikes
+// apart; +0x2d0 (the weapon's kind) is masked off. Finisher = Strong + Normal, spin = Strong + Strong.
+inline constexpr std::uint32_t kStrikeMask = 0x00ffff00;
+inline constexpr std::uint32_t kFinisherWord = 0x00010300;
+inline constexpr std::uint32_t kSpinWord = 0x00020300;
+constexpr bool IsSpin(std::uint32_t word) { return (word & kStrikeMask) == kSpinWord; }
+constexpr bool IsFinisher(std::uint32_t word) { return (word & kStrikeMask) == kFinisherWord; }
+static_assert(IsSpin(kSpinStrength) && IsFinisher(0x03010302) && !IsSpin(0x03010302) && !IsFinisher(0x03010102));
 inline constexpr std::uint64_t kCondCooldownMs = 3000;      // design 4.1 CHOICE
 // CHOICE (P1a builder): the hits of one spin land within this of each other; a sword hit later is a new spin.
 inline constexpr std::uint64_t kSpinGapMs = 700;
 // CHOICE (P1a builder): a shot's MAKE count is kept this long after its last hit (a shot lives 1.5 s in OwnShots).
 inline constexpr std::uint64_t kShotKeepMs = 5000;
+// CHOICE (design-rogue-weapon-upgrades-0144 W8): a hammer / stick / plain sword swing's enemies share one MAKE key; a
+// hit later than this after the swing's last hit is a new swing (two blows 600 ms apart: two keys).
+inline constexpr std::uint64_t kSwingGapMs = 300;
 
 // The weapon ids of CoopPvpNative::WeaponOf (coop_pvp_native.h WeaponId; asserted equal in coop_rogue_items_game.cpp).
 inline constexpr std::uint32_t kWeaponNone = 0, kWeaponKokiri = 1, kWeaponBroken = 5, kWeaponHammer = 6,
                                kWeaponStick = 7;
+static_assert(kWeaponKokiri == CoopRogueArsenal::kHeldKokiri && kWeaponBroken == CoopRogueArsenal::kHeldBroken,
+              "coop_rogue_arsenal.h's held-weapon ids are these");
 
 // The item of one of our shots' DamageCause (coop/protocol objects.hpp: sword 1, arrow 2, fire 3, ice 4, light 5,
 // seed 6, bomb 7 (bomb and bombchu), nut 8, boomerang 9, hookshot 10, hammer 11, magic 12 (Din's dome)).
@@ -88,14 +101,28 @@ private:
     std::vector<Owned> owned_;
 };
 
-// The owned rows of 'item', in block order (scale, make, cond), arming order within a block.
-std::vector<Owned> Effects(std::span<const Owned> owned, Item item);
+// design-rogue-weapon-upgrades-0144: what a hit was struck with beyond its item: the held weapon (WeaponOf; a named
+// sword row covers only its own ids, CoopRogueArsenal::Covers) and the record's strength word (0: not read).
+struct Blow {
+    std::uint32_t weapon = kWeaponNone;
+    std::uint32_t word = 0;
+};
+// Does owned 'row' act on a hit of 'item' struck as 'blow'? Covers, and spin_only / finisher_only by the word.
+bool Acts(const Row& row, Item item, Blow blow);
 
-// SCALE: the sum after every owned scale row of 'item' (each in turn, CoopRogueEffects::Scaled's rounding: a positive
-// sum stays at least 1; a sum of 0 stays 0, design U5). 'said': the rows that changed it.
-std::int32_t Scale(std::span<const Owned> owned, Item item, std::int32_t sum, std::vector<const Row*>* said = nullptr);
+// The owned rows covering 'item' held as 'weapon', in block order (scale, make, cond), arming order within a block.
+std::vector<Owned> Effects(std::span<const Owned> owned, Item item, std::uint32_t weapon = kWeaponNone);
 
-// What a strike asks after SCALE: the make and cond rows whose roll came up (spin_only rows only on a spin).
+// SCALE: the sum after every owned scale row that acts on the blow (each in turn, CoopRogueEffects::Scaled's rounding:
+// a positive sum stays at least 1; a sum of 0 stays 0, design U5). 'said': the rows that changed it.
+std::int32_t Scale(std::span<const Owned> owned, Item item, std::int32_t sum, std::vector<const Row*>* said = nullptr,
+                   Blow blow = {});
+// Whether a row covering 'item' held as 'weapon' asks the strength word (spin_only / finisher_only): the Life step
+// reads it only then.
+bool NeedsWord(std::span<const Owned> owned, Item item, std::uint32_t weapon);
+
+// What a strike asks after SCALE: the make and cond rows whose roll came up (spin_only rows only on a spin,
+// finisher_only rows only on a finisher).
 struct Strike {
     struct Make {
         const Row* row = nullptr;
@@ -111,19 +138,23 @@ struct Strike {
     std::vector<Cond> conds;
     bool Empty() const { return makes.empty() && conds.empty(); }
 };
-Strike Plan(std::span<const Owned> owned, Item item, bool spin, std::uint64_t seed);
-// Whether 'item' has any owned make or cond row (a strike worth handing to the calc thread).
-bool Strikes(std::span<const Owned> owned, Item item);
+Strike Plan(std::span<const Owned> owned, Item item, Blow blow, std::uint64_t seed);
+// Whether 'item' held as 'weapon' has any covering owned make or cond row (a strike worth handing to the calc thread).
+bool Strikes(std::span<const Owned> owned, Item item, std::uint32_t weapon = kWeaponNone);
 
 // Where a make row's actors go: on the hit place, or (ring_dm) evenly round it, the first along +x.
 std::vector<Vec3> Places(const Vec3& at, std::uint32_t count, std::uint32_t ring_dm);
 
-// The spins of our sword: the key of the spin a sword hit at 'now_ms' belongs to (a new one after kSpinGapMs).
+// The spins of our sword: the key of the spin a sword hit at 'now_ms' belongs to (a new one after the gap).
+// design-rogue-weapon-upgrades-0144 W8: one Spins per kind of strike (spins, finishers: kSpinGapMs; swings of the
+// hammer, stick and a plain sword: kSwingGapMs), and Key is called only for hits of that kind.
 class Spins {
 public:
+    explicit Spins(std::uint64_t gap_ms = kSpinGapMs) : gap_ms_(gap_ms) {}
     std::uint64_t Key(std::uint64_t now_ms);
     void Clear() { last_ms_ = 0; }
 private:
+    std::uint64_t gap_ms_ = kSpinGapMs;
     std::uint64_t seq_ = 0;
     std::uint64_t last_ms_ = 0;
 };
