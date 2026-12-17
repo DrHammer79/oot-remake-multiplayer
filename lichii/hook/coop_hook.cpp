@@ -1319,6 +1319,9 @@ public:
         if (session_ && gold_local_ && !race_loaded_.empty() && race_loaded_ == CoopGoldMode::RaceId() && game_store && reading && CoopSave::PlaysRaceSave()) {
             RaceFrame(*game_store);
         }
+        // design-rush-no-end-0144 P2: in the Boss Rush hall the game holds the rush's lent pouch (an unread scene, a
+        // load, keeps the last answer), so our own record waits until we are out.
+        if (reading && reading->scene) own_record_hall_ = CoopKillGate::IsHall(*reading->scene);
         if (memory && reading) OwnRecordFrame(*memory);
         if (pickups_) {
             // Row 1180: only a key our game's own 64-bit key list holds (CoopPickups::SplitByList).
@@ -4352,6 +4355,7 @@ private:
         if (const auto dir = CoopGoldMode::RaceDir(); !dir.empty()) in.records = dir / "own-values";
         in.in_game = !CoopSave::OnTitle();   // (a page of the title, Options, is no game played)
         in.formed = CoopEnemyFormsGame::OurFormOn();
+        in.hall = own_record_hall_;
         in.race_mode = CoopRaceMode::InForce();
         in.now_ms = static_cast<std::int64_t>(SteadyMs());
         std::optional<coop::host::GameFlagStore> game;   // (made only when a write is due: at most once a second)
@@ -4479,6 +4483,7 @@ private:
     std::uint8_t scrub_near_ = 0;     // issue 144: the scrub groups near our Link (for the log)
     coop::host::LentKeys lent_keys_;  // dungeon-sync-b (#75): keys lent at another player's lock
     coop::host::LentPouch lent_pouch_;  // design-rush-no-end-0144 P2: the Boss Rush hall's lent pouch, not shared
+    bool own_record_hall_ = false;      // design-rush-no-end-0144 P2: our scene is a hall scene (own record waits)
     bool scrub_talk_on_ = EnvString("LICHII_COOP_SCRUB_TALK_HOLD") != "0";  // =0: off (the old softlock)
     // =near: only the near guard (CoopScrubTalk::Near), no event hold: a test proves it alone.
     bool scrub_near_only_ = EnvString("LICHII_COOP_SCRUB_TALK_HOLD") == "near";

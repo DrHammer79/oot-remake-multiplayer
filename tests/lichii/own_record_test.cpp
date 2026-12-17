@@ -146,6 +146,9 @@ TEST_CASE("own record: at most once a second, only when a value changed, and nev
     Input formed = Playing(records, 16'000);
     formed.formed = true;
     CHECK_FALSE(w.Due(formed));
+    Input hall = Playing(records, 16'000);
+    hall.hall = true;  // design-rush-no-end-0144 P2: the rush's lent pouch is not ours
+    CHECK_FALSE(w.Due(hall));
     Input race = Playing(records, 16'000);
     race.race_mode = true;
     CHECK_FALSE(w.Due(race));
