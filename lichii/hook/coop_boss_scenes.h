@@ -272,6 +272,11 @@ private:
         bool late = false;
         CoopBossDoor::Entry door;  // design-boss-door-entry-0142: our door entry in this fight (one at most)
         bool door_said = false;    // its fallback chat line was said (once per fight)
+        // fix-twinrova-join-stage2-0144 (a mid-fight stage change row only): our game took this stage's event itself
+        // (it is past it here), and our own asks of it as a game that was not there when the others went past it.
+        bool stage_here = false;
+        std::uint32_t catch_asks = 0;
+        std::uint64_t catch_at = 0;
     };
     struct Playing {
         std::uint8_t boss = 0;
@@ -292,6 +297,10 @@ private:
     std::int32_t Base(const Local& local) const;
     void Say(Actions& out, std::uint8_t b, coop::protocol::BossSceneKind kind, const Local& local) const;
     void Skip(const char* why, std::uint64_t now_us, Actions& out);
+    // fix-twinrova-join-stage2-0144: a stage change the others went past while our game was not there (it joined,
+    // came back or walked in late) and that our game, still in the stage before, never ran: its own event asked here.
+    void CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t now_us, Actions& out);
+    void ForgetStages(std::uint8_t boss, bool ours_again);
     // design-boss-door-entry-0142: the door entry of fight `b` this tick (when started and not over).
     void DoorStep(std::uint8_t b, const Local& local, const std::vector<Request>& ours, std::uint64_t now_us,
                   Actions& out);

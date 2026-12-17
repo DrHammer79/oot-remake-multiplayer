@@ -2,6 +2,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <ostream>
 #include <optional>
 #include <set>
@@ -1273,4 +1274,174 @@ TEST_CASE("boss scenes: T1: two games each owning a sister: the merge starts no 
     out = a.Tick(At(in_room, 1, true, spirit), Took("Dm_SpiritTemple_BossOut"), 90'000'000);
     CHECK(outro_starts(out) == 1);
     CHECK_FALSE(a.StageChangePlaying());
+}
+
+TEST_CASE("fix-twinrova-join-stage2-0144: a game that comes in during Twinrova's stage 2 asks the sisters' merge itself") {
+    constexpr std::uint8_t kTwinrova = 7;
+    constexpr std::uint8_t kMerge = 10;
+    const std::string spirit = "SpiritTemple";
+    const Vec in_room{0.0f, 140.0f, -157.8f};
+    const std::optional<std::string> merge("SageOfSpirit_BossChange");
+    // made: CoopObjects::LastBossAlive of Koume and Kotake as the glue reads it (true: the sisters live here).
+    const auto at = [&](std::uint8_t self, bool event, std::optional<bool> made, std::string scene = "SpiritTemple") {
+        Local l = At(in_room, self, event, std::move(scene));
+        l.boss_made = made;
+        return l;
+    };
+    const auto from = [](proto::BossScene m, std::uint8_t player) {
+        m.player_number = player;
+        return m;
+    };
+    // A game in the fight from its start: its intro (the door event made the sisters), then, with merge, the
+    // sisters' merge its own logic asked (stage 2: the sisters are gone). What it sent, as the others hear it.
+    const auto fought = [&](Director& d, std::uint8_t self, bool with_merge) {
+        std::vector<proto::BossScene> sent;
+        const auto keep = [&](const Actions& o) {
+            for (const auto& m : o.send) sent.push_back(from(m, self));
+        };
+        keep(d.Tick(at(self, true, true), Took("Dm_SpiritTemple_BossIn"), 1'000'000));
+        keep(d.Tick(at(self, true, true), {}, 2'000'000));
+        keep(d.Tick(at(self, false, true), {}, 20'000'000));
+        if (with_merge) {
+            keep(d.Tick(at(self, true, false), Took("SageOfSpirit_BossChange"), 30'000'000));
+            keep(d.Tick(at(self, true, false), {}, 31'000'000));
+            keep(d.Tick(at(self, false, false), {}, 45'000'000));
+        }
+        return sent;
+    };
+    // A game that never heard the fight: its own door event makes the sisters and starts the intro; what it sends.
+    const auto late_start = [&](Director& l, std::uint8_t self, std::uint64_t t) {
+        const Actions o = l.Tick(at(self, true, true), Took("Dm_SpiritTemple_BossIn"), t);
+        REQUIRE(o.send.size() == 1);
+        return from(o.send[0], self);
+    };
+    const auto answer = [&](Director& d, std::uint8_t self, const proto::BossScene& start, std::uint64_t t,
+                            bool event = false, std::optional<bool> made = false) {
+        d.Receive(start);
+        std::vector<proto::BossScene> out;
+        for (const auto& m : d.Tick(at(self, event, made), {}, t).send) out.push_back(from(m, self));
+        return out;
+    };
+    const auto merges_asked = [&](Director& l, std::uint8_t self, std::uint64_t from_t, std::uint64_t to_t) {
+        int n = 0;
+        for (std::uint64_t t = from_t; t <= to_t; t += 500'000) n += l.Tick(at(self, false, true), {}, t).play == merge;
+        return n;
+    };
+
+    SUBCASE("joins in stage 2: told of the merge, asks it once its intro is over, then never again") {
+        Director a, late;
+        fought(a, 1, true);
+        const auto told = answer(a, 1, late_start(late, 2, 60'000'000), 60'100'000);
+        REQUIRE(told.size() == 2);
+        CHECK(told[0].boss == kTwinrova);
+        CHECK(told[1].boss == kMerge);
+        CHECK(told[1].kind == proto::BossSceneKind::intro_end);
+        for (const auto& m : told) late.Receive(m);
+        Actions out = late.Tick(at(2, true, true), {}, 60'200'000);
+        CHECK(out.skip);              // its intro: the fight is on
+        CHECK_FALSE(out.play);        // not while its event runs
+        CHECK(late.phase(kMerge) == Phase::fight);
+        out = late.Tick(at(2, false, true), {}, 61'000'000);
+        CHECK(out.play == merge);     // the game's own merge event: its flow makes the fused Twinrova here
+        CHECK(out.send.empty());      // nothing told: the others are past it
+        out = late.Tick(at(2, true, true), Took("SageOfSpirit_BossChange"), 61'100'000);
+        CHECK_FALSE(out.skip);        // a stage change plays out
+        CHECK(out.send.empty());
+        CHECK(late.StageChangePlaying());
+        late.Tick(at(2, false, false), {}, 80'000'000);
+        CHECK(merges_asked(late, 2, 81'000'000, 120'000'000) == 0);
+        CHECK(late.phase(kTwinrova) == Phase::fight);
+    }
+    SUBCASE("comes back (a rejoin resets what it knew): the same") {
+        Director a, late;
+        fought(a, 1, true);
+        fought(late, 2, true);
+        late.Reset();
+        for (const auto& m : answer(a, 1, late_start(late, 2, 60'000'000), 60'100'000)) late.Receive(m);
+        late.Tick(at(2, true, true), {}, 60'200'000);
+        CHECK(merges_asked(late, 2, 61'000'000, 61'000'000) == 1);
+    }
+    SUBCASE("joins at the merge (it plays in the others' games): told, asks it when free") {
+        Director a, late;
+        fought(a, 1, false);
+        a.Tick(at(1, true, false), Took("SageOfSpirit_BossChange"), 30'000'000);
+        a.Tick(at(1, true, false), {}, 31'000'000);
+        const auto told = answer(a, 1, late_start(late, 2, 32'000'000), 32'100'000, true, false);
+        REQUIRE(told.size() == 2);
+        for (const auto& m : told) late.Receive(m);
+        late.Tick(at(2, true, true), {}, 32'200'000);
+        CHECK(merges_asked(late, 2, 33'000'000, 33'000'000) == 1);
+    }
+    SUBCASE("joins in stage 1: nothing told of the merge, nothing asked") {
+        Director a, late;
+        fought(a, 1, false);
+        const auto told = answer(a, 1, late_start(late, 2, 25'000'000), 25'100'000, false, true);
+        REQUIRE(told.size() == 1);
+        CHECK(told[0].boss == kTwinrova);
+        for (const auto& m : told) late.Receive(m);
+        late.Tick(at(2, true, true), {}, 25'200'000);
+        CHECK(merges_asked(late, 2, 26'000'000, 40'000'000) == 0);
+        CHECK(late.phase(kMerge) == Phase::none);
+    }
+    SUBCASE("after her death: nothing told of the merge, nothing asked") {
+        Director a, late;
+        fought(a, 1, true);
+        a.Tick(at(1, true, false), Took("Dm_SpiritTemple_BossOut"), 50'000'000);
+        const auto told = answer(a, 1, late_start(late, 2, 52'000'000), 52'100'000, true, false);
+        CHECK(std::none_of(told.begin(), told.end(), [](const proto::BossScene& m) { return m.boss == kMerge; }));
+        for (const auto& m : told) late.Receive(m);
+        late.Tick(at(2, true, true), {}, 52'200'000);
+        CHECK(merges_asked(late, 2, 53'000'000, 70'000'000) == 0);
+    }
+    SUBCASE("in the session but away during the merge, walks in later: asks it then") {
+        Director a, late;
+        for (const auto& m : fought(a, 1, true)) late.Receive(m);
+        late.Tick(at(2, false, std::nullopt, "Kakariko"), {}, 46'000'000);  // away: nothing played
+        CHECK(late.phase(kMerge) == Phase::fight);
+        const Actions out = late.Tick(at(2, true, true), Took("Dm_SpiritTemple_BossIn"), 60'000'000);
+        CHECK(out.skip);
+        CHECK(merges_asked(late, 2, 61'000'000, 61'000'000) == 1);
+    }
+    SUBCASE("2 to 5 players: every game past it answers, the late one asks once a round, at most 5 tries") {
+        std::array<Director, 4> others;
+        Director late;
+        const proto::BossScene start = late_start(late, 5, 60'000'000);
+        for (std::size_t i = 0; i < others.size(); ++i) {
+            fought(others[i], static_cast<std::uint8_t>(i + 1), true);
+            for (const auto& m : answer(others[i], static_cast<std::uint8_t>(i + 1), start, 60'100'000)) {
+                late.Receive(m);
+            }
+        }
+        late.Tick(at(5, true, true), {}, 60'200'000);
+        CHECK(late.Tick(at(5, false, true), {}, 61'000'000).play == merge);
+        CHECK_FALSE(late.Tick(at(5, false, true), {}, 61'500'000).play);  // one ask a round
+        // Not taken (another event of ours held the manager): asked again, 5 tries in all.
+        late.Tick(at(5, false, true), {Request{"SageOfSpirit_BossChange", false}}, 61'600'000);
+        CHECK(merges_asked(late, 5, 63'000'000, 80'000'000) == 4);
+    }
+    SUBCASE("a game whose sisters are dead or gone asks nothing (its own logic asks the merge)") {
+        Director a, late;
+        fought(a, 1, true);
+        for (const auto& m : answer(a, 1, late_start(late, 2, 60'000'000), 60'100'000)) late.Receive(m);
+        late.Tick(at(2, true, true), {}, 60'200'000);
+        CHECK_FALSE(late.Tick(at(2, false, false), {}, 61'000'000).play);
+        CHECK_FALSE(late.Tick(at(2, false, std::nullopt), {}, 62'000'000).play);
+    }
+    SUBCASE("a wipe: our game made the sisters again after its own merge: asks nothing, tells nothing") {
+        Director a, late;
+        fought(a, 1, true);
+        CHECK(a.Tick(at(1, true, true), Took("Dm_SpiritTemple_BossIn"), 100'000'000).skip);
+        CHECK(merges_asked(a, 1, 120'000'000, 140'000'000) == 0);
+        CHECK(a.phase(kMerge) == Phase::none);
+        const auto told = answer(a, 1, late_start(late, 2, 150'000'000), 150'100'000, false, true);
+        CHECK(std::none_of(told.begin(), told.end(), [](const proto::BossScene& m) { return m.boss == kMerge; }));
+    }
+    SUBCASE("solo: its own merge, nothing asked again") {
+        Director a;
+        fought(a, 1, true);
+        CHECK(merges_asked(a, 1, 50'000'000, 80'000'000) == 0);
+        Director b;
+        fought(b, 1, false);
+        CHECK(merges_asked(b, 1, 21'000'000, 80'000'000) == 0);
+    }
 }
