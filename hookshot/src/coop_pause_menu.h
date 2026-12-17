@@ -157,7 +157,12 @@ struct Request {
                       kTrialAgain,   // design-rogue-core P1c: the result's Again (its Back is kTrialEnd)
                       // design-rando-settings-menu-0143 phase 5 (Q4): the Host page's Randomizer settings: the module
                       // puts the Mods tab on the randomizer's page and says where it is
-                      kOpenRando };
+                      kOpenRando,
+                      kCopySteam,     // design-steam-relay-0144 phase 2: the host's Steam code (and password) copied
+                      // design-custom-models-0145 phase 2: kModel: `text` the custom model to wear from the next start
+                      // ("" Link): the module writes it to the kit's coop-model.txt. kRestart: Longshot's own Restart
+                      // (CoopPause::WantRestart), as the Mods tab's.
+                      kModel, kRestart };
     Kind kind = Kind::kHost;
     std::string text;
 };
@@ -191,6 +196,12 @@ struct Session {
     std::string code;          // the invite code (hosting), or the answer code (kWaitHost)
     bool code_done = false;    // hosting: the code's making ended (an empty `code` then: none could be made)
     bool no_code = false;      // hosting: this session makes no invite code at all (local co-op: this PC's games only)
+    // design-steam-relay-0144 phase 2: the Steam link program sits next to the module and steam = on (Join a game's
+    // Steam friends row); hosting: its Steam code ("" none yet) and HosCoopStatus::steam_state (0 off, 1 starting,
+    // 2 ready, 3 failed). The Code row keeps the other code (room, join code or invite code) for friends without Steam.
+    bool steam_link = false;
+    std::string steam_code;
+    int steam_state = 0;
     std::vector<std::string> lines;   // what it is doing or what went wrong, in plain words
     std::string password;      // the host's join password while it hosts ("" none): shown on A, never logged
     std::vector<std::string> asking;  // who asks to join this host now, oldest first (CoopLobby::Asking)
@@ -444,6 +455,12 @@ public:
     // rows (coop_snail_custom.h), is the one home of Link's look (the owner, 0.11.9: "one home per thing"). The Customize
     // page keeps Your name and says where the colours are; the main page's Customize Link row says it too.
     void SetSnailHome(bool on) { snail_home_ = on; }
+    // design-custom-models-0145 phase 2: the custom models the puppet pack has (the kit's LICHII_COOP_MODELS) and the one
+    // worn since this start (LICHII_COOP_SKIN; "" Link). With one or more: the main page's Model row (Left and Right:
+    // Link, then each; saved at once, worn from the next start) with a Restart row while the choice is not the one
+    // worn, and Settings > You's "Show others' custom models". None: neither (the game as without them).
+    void SetModels(std::vector<std::string> ids, std::string worn);
+    const std::string& ModelChosen() const { return model_; }
     bool SnailHome() const { return snail_home_; }
     static constexpr const char* kSnailHomeNote = "Link's colours are on the Characters tab: press L, pick Link, then Customize.";
     // (fix-menu-help-fit-0141-2: two note lines on the page, each within a list line; after every row's help they ran
@@ -465,6 +482,7 @@ public:
         bool is_public = false;    // a public game (CoopRoomList::Room::is_public): joined at once, no password
         bool online = false;       // the title's list (both kinds): a relay room (else a game on this network)
         std::string why{};         // one that cannot be joined: why, and what to do (CoopPauseTab::ListWhy)
+        bool steam = false;        // a Steam friend's game: `join` is its Steam code (design-steam-relay-0144 phase 2)
         bool operator==(const Found&) const = default;
     };
     void SetFound(std::vector<Found> games, std::string state);
@@ -472,6 +490,9 @@ public:
     // Password row chosen, saying the game needs the host's password. Nothing is tried.
     void PrefillJoin(const std::string& room);
     bool find_online() const { return find_online_; }
+    // The Find page lists the Steam friends hosting a co-op game (Join a game > Steam friends; the module asks the
+    // Steam link only while this list shows: nothing of Steam starts otherwise).
+    bool find_steam() const { return find_steam_; }
     // The title's own pages (CoopPause::OpenNative; docs/hookshot.md "The title menu"): Join opens straight on the
     // list of games, this network's and the relay's public ones in one (the module hands both, Found::online), with
     // "Enter a code or address" after the games and no filter rows; that row's page (the Join page) has Paste a code,
@@ -519,6 +540,7 @@ private:
         kStartHost, kHostPort, kCopyInvite, kPasteAnswer, kCopyAnswer, kCopyLan, kCopyVpn, kLeave,
         kRejoin, kCode, kClearCode, kJoinIp, kJoinPort, kJoinPassword, kJoinNow, kRelay, kRoom,
         kName, kLook, kPlayers, kVoice, kMic, kVoiceMode, kChatKey, kController, kKeyboard, kMapPlayers, kMapNames,
+        kModel, kModelRestart, kOthersModels,   // (design-custom-models-0145 phase 2)
         kSameNetwork, kGameKind,
         kOpenCustomize, kNgPlus, kSaveSet,
         kOpenFind, kFindList, kFindSearch, kFindGame, kFindFilter, kFindSort, kFindRefresh, kFindPage,
@@ -539,7 +561,7 @@ private:
         kHvMalice, kHvMaliceStart, kHvMaliceTime, kHvMaliceLoss, kHvMaliceHit,
         kHvSides, kHvAssign1, kHvAssign2, kHvAssign3, kHvAssign4, kHvAssign5,  // (the host's player rows, in order)
         // design-native-tabs-redesign P2: Join's rows to its lists and its address page; a list's List options
-        kOpenNear, kOpenPublic, kOpenAddress, kOpenFindOptions,
+        kOpenNear, kOpenPublic, kOpenSteam, kCopySteam, kOpenAddress, kOpenFindOptions,
         // design-hv-setup-menu-0144: the setup page, its pages, Start / Test alone / Stop (the module's /hv), More rules
         kOpenHvSetup, kHvSetupPage, kHvStart, kHvTestAlone, kHvStop, kOpenHvRules,
         kHvPlace,  // (Phase 2: the setup's Place row)
@@ -561,6 +583,7 @@ private:
     // The Host page's Code row's value, on the title and the - page alike: the code (ShownCode), "Starting..." until
     // there is one, "None" when none could be made (the page's help says why).
     std::string CodeValue() const;
+    void SteamCodeLine(std::vector<Line>& out) const;   // the host's Steam code row (none when the link is off)
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
     // The Approve joins rows' value: a public game's own (public_approve_joins, on unless turned off), else approve_joins.
     bool ApproveJoinsChoice() const { return options_.public_game ? options_.public_approve_joins : options_.approve_joins; }
@@ -669,10 +692,14 @@ private:
     bool DifficultyEditable() const;
     bool character_ = false;  // SetCharacter
     bool snail_home_ = false;  // SetSnailHome
+    std::vector<std::string> models_;   // SetModels
+    std::string model_, model_worn_;    // the choice, and the one worn since this start ("" Link)
+    bool model_restart_armed_ = false;  // the Restart row pressed once (a second press restarts)
     bool title_ = false;      // SetTitle
     std::string picked_;      // the title: the game picked on the list that asks for a password ("": none)
     std::string picked_host_; // (its host, so a long name gives way on the page's note: TitleGameName)
     bool find_online_ = true;                 // the Find a game page lists the relay's rooms (else this network's)
+    bool find_steam_ = false;                 // ... or the Steam friends' games (kOpenSteam; over find_online_)
     std::string find_search_, search_before_; // its search, as typed
     int find_filter_ = 0, find_sort_ = 0;      // its filter and order (CoopBrowse)
     int hv_page_ = 0;                          // More rules' page of rows (from 0)

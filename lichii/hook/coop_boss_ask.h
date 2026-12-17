@@ -40,7 +40,8 @@ enum class Verdict : std::uint8_t {
     owner_asked,  // a copy's request, its owner asked within kOwnerAskUs: let through
     hold,         // a copy's request before its owner's ask: "not taken"
     held_too_long, // held kHoldMaxUs: let through (the line says so)
-    glue_asked     // our scene glue asks it (another game started that scene: its owner asked): let through
+    glue_asked,    // our scene glue asks it (another game started that scene: its owner asked): let through
+    trial_refused  // design-rogue-bosses: a scene of a Trial run's mini-boss kind while one is live: "not taken"
 };
 inline constexpr std::uint64_t kGlueAskUs = 30'000'000;  // a scene our glue asks passes the gate this long
 std::string_view VerdictName(Verdict v);

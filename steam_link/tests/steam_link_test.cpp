@@ -114,7 +114,15 @@ class FakeSteam : public SteamPort {
   }
   void set_status(const std::string& t) override { status = t; }
   void clear_status() override { status.clear(); }
+  std::vector<FriendInLobby> friends_in_lobbies() override { return friends; }
+  bool request_lobby_data(SteamId lobby) override {
+    if (!answer_data) return true;   // (asked; Steam never answers)
+    hub_.events[id_].push_back({SteamEvent::Kind::kLobbyData, hub_.lobbies.count(lobby) > 0, lobby});
+    return true;
+  }
   std::string status;
+  std::vector<FriendInLobby> friends;
+  bool answer_data = true;
 
  private:
   Hub& hub_;
@@ -465,4 +473,67 @@ TEST_CASE("steam_link: the host's QUIT tells its guests") {
   CHECK(hub.lobbies[host.lobby()].members.count(100) == 0);
   run({&guest}, 2);
   CHECK(gs.last("FAIL ").find("ended the game") != std::string::npos);
+}
+
+TEST_CASE("steam_link: FRIENDS lists the friends hosting a co-op lobby, never another game's, and ends with a count") {
+  Hub hub;
+  FakeSteam host_a(hub, 11), host_b(hub, 12), other(hub, 13), me(hub, 20);
+  Side sa, sb, so, si;
+  Link a(host_a, sa.config()), b(host_b, sb.config()), o(other, so.config()), mine(me, si.config());
+  a.command("HOST 27001 friends 27 Saria");
+  b.command("HOST 27002 friends 26 Mido");
+  a.step();
+  b.step();
+  REQUIRE(a.hosting());
+  REQUIRE(b.hosting());
+  const SteamId lobby_a = a.lobby(), lobby_b = b.lobby();
+  const SteamId lobby_other = hub.next_lobby++;   // another 480 game's lobby: no squadala tag
+  hub.lobbies[lobby_other].owner = 13;
+  hub.lobbies[lobby_other].data["game"] = "spacewar";
+  me.friends = {{11, "Saria Steam", lobby_a}, {12, "Mido\nX", lobby_b}, {13, "Stranger", lobby_other},
+                {14, "Gone", 0x0186000000009999ull}};
+  mine.command("FRIENDS");
+  CHECK(mine.listing());
+  mine.step();
+  CHECK_FALSE(mine.listing());
+  CHECK(si.last("FRIEND ") != "");
+  int friends = 0;
+  bool saw_a = false, saw_b = false;
+  for (const std::string& s : si.said) {
+    if (s.rfind("FRIEND ", 0) != 0) continue;
+    ++friends;
+    saw_a = saw_a || s == "FRIEND " + steam_code(lobby_a) + " 27 Saria Steam";
+    saw_b = saw_b || s == "FRIEND " + steam_code(lobby_b) + " 26 Mido X";   // (a control character: one line)
+    CHECK(s.find("Stranger") == std::string::npos);
+  }
+  CHECK(friends == 2);
+  CHECK(saw_a);
+  CHECK(saw_b);
+  CHECK(si.last("FRIENDS ") == "FRIENDS 2");
+  // nothing was entered: the friends' lobbies have no new member
+  CHECK_FALSE(hub.lobbies[lobby_a].members.count(20));
+  // asked again: the same list
+  si.said.clear();
+  mine.command("FRIENDS");
+  mine.step();
+  CHECK(si.last("FRIENDS ") == "FRIENDS 2");
+  // Steam never answers: the list ends after list_wait_ms with what it has
+  me.answer_data = false;
+  si.said.clear();
+  mine.command("FRIENDS");
+  mine.step();
+  CHECK(mine.listing());
+  si.clock += 6000;
+  mine.step();
+  CHECK_FALSE(mine.listing());
+  CHECK(si.last("FRIENDS ") == "FRIENDS 0");
+  // no friends at all: at once
+  me.friends.clear();
+  si.said.clear();
+  mine.command("FRIENDS");
+  CHECK(si.last("FRIENDS ") == "FRIENDS 0");
+  // and then the same helper still joins by code
+  mine.command("JOIN " + steam_code(lobby_a) + " 27");
+  mine.step();
+  CHECK(hub.lobbies[lobby_a].members.count(20) == 1);
 }

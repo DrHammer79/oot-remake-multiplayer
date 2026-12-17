@@ -785,6 +785,97 @@ TEST_CASE("spawn: row 479: a form list emptied deletes its live body, with base 
     }
 }
 
+TEST_CASE("spawn: enemy copies never take the shot lane: a shot is made with 16 of them live (fix-longshot-water-unmade-0144)") {
+    // A v0.14.3 Water Temple session: every Longshot of another player was "drawn 0 ms" (never made) while the
+    // shared enemies' and drops' copies held every slot ("16 busy: 0 being made, 16 live" in other v0.14.3 logs).
+    namespace addr = CoopPuppet::addr;
+    using D = CoopSpawn::Director;
+    constexpr std::uint64_t base = 0x8000000;
+    constexpr std::uint64_t block = 0x30000000;
+    constexpr std::uint64_t request = 0x50000000;
+    FakeGuest guest;
+    guest.Map(base + addr::kActorManagerPtr, 8);
+    guest.Map(base + addr::kGotCreateDefault, 8);
+    guest.Set(base + addr::kActorManagerPtr, std::uint64_t{0x20000000});
+    guest.Map(block, D::kSlots * D::kSlotSize);
+    guest.Map(request, 0x10);
+
+    std::vector<std::string> said;
+    D d([&](const std::string& s) { said.push_back(s); });
+    std::vector<Copy> enemies;
+    for (std::uint64_t i = 1; i <= D::kSlots; ++i) {  // more than their share
+        Copy e;
+        e.key = (1ULL << 63) | i;
+        e.actor = "Enemy_Tektite_Blue";
+        e.place = false;
+        enemies.push_back(e);
+    }
+    d.SetEnemies(base, enemies);
+
+    std::uint64_t now_ms = 0;
+    std::uint64_t actor = 0x40000000;
+    std::uint64_t next_request = request;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> asked;  // (handle, request) the game fills next frame
+    std::vector<std::string> created;
+    // One game frame: the requests asked last frame are ready; every call the director makes is answered.
+    const auto frame = [&] {
+        now_ms += 33;
+        for (const auto& [handle, req] : asked) {
+            guest.Set(handle, req);
+            guest.Set(req, std::uint32_t{addr::kRequestReady});
+        }
+        asked.clear();
+        auto c = d.Step(guest, false, 0, now_ms);
+        for (int n = 0; c && n < 16; ++n) {
+            std::uint64_t result = 0;
+            if (c->function == base + addr::kMalloc) {
+                result = block;
+            } else if (c->function == base + addr::kCreate) {
+                char name[0x40]{};
+                REQUIRE(guest.Read(guest.Get<std::uint64_t>(c->x[1]), name, sizeof name - 1));
+                created.push_back(name);
+                next_request += 0x100;
+                guest.Map(next_request, 0x10);
+                asked.emplace_back(c->x[3], next_request);
+            } else if (c->function == base + addr::kTakeCreated) {
+                actor += 0x1000;
+                guest.Map(actor, 0x600);
+                guest.Set(actor, std::uint64_t{0xabc});
+                guest.Set(actor + addr::kActorState, std::uint32_t{addr::kStatePresent});
+                result = actor;
+            }
+            c = d.Step(guest, true, result, now_ms);
+        }
+    };
+    const auto count = [&](const std::string& name) { return std::count(created.begin(), created.end(), name); };
+
+    for (int i = 0; i < 150; ++i) frame();  // 5 s: the long wait is said once
+    CHECK(count("Enemy_Tektite_Blue") == int(D::kSlots - D::kShotSlots));  // the long-lived kinds keep their 16
+    CHECK(d.Live().size() == D::kSlots - D::kShotSlots);
+    CHECK(std::any_of(said.begin(), said.end(), [](const std::string& s) {
+        return s.find("copies wait for a free slot") != std::string::npos &&
+               s.find(std::to_string(D::kShotSlots) + " kept for shots") != std::string::npos;
+    }));
+
+    // Another player's Longshot now: made at once in a kept slot (before the fix it waited for ever: drawn 0 ms).
+    Copy shot;
+    shot.key = 7;
+    shot.actor = "Shootable_HookLong";
+    shot.position = {1.0f, 2.0f, 3.0f};
+    d.SetInput(base, {shot});
+    for (int i = 0; i < 3; ++i) frame();
+    CHECK(count("Shootable_HookLong") == 1);
+    CHECK(d.Live().count(7) == 1);
+    // ... and the enemies still never take the rest of the lane.
+    for (int i = 0; i < 30; ++i) frame();
+    CHECK(count("Enemy_Tektite_Blue") == int(D::kSlots - D::kShotSlots));
+    CHECK(D::ShotLane(7));
+    CHECK_FALSE(D::ShotLane((1ULL << 63) | 1));
+    CHECK_FALSE(D::ShotLane((1ULL << 62) | 1));  // drops
+    CHECK_FALSE(D::ShotLane(D::kRogueKeyBit | 1));
+    CHECK_FALSE(D::ShotLane((1ULL << 63) | (1ULL << 56) | 1));  // rogue enemies
+}
+
 TEST_CASE("spawn: a rolled enemy copy that went by itself is made again, at most remakes times") {
     // Issue 124: a Stalchild copy sank into the ground by its own AI 2 s after
     // it was made, while the decider's one still fought, and was never made again.

@@ -28,6 +28,8 @@ inline constexpr unsigned kEliteLifeTimes = 3;       // life x 3
 inline constexpr unsigned kEliteDamageTenths = 15;   // damage x 1.5
 inline constexpr unsigned kChampionEvery = 5;        // w % 5 == 0
 inline constexpr std::uint32_t kChampionHoldMostMs = 90'000;
+// design-rogue-bosses B1: a boss wave (CoopRogueWaves::BossWave, boss waves on) holds for its boss this long at most.
+inline constexpr std::uint32_t kBossHoldMostMs = 180'000;
 
 // The chance in percent that an entry of wave w is an elite (0 before kEliteFirstWave).
 unsigned EliteChancePct(unsigned wave);
@@ -63,7 +65,12 @@ public:
     void Resume(std::uint16_t wave, std::uint32_t elapsed_ms);
     std::uint16_t Tick(std::uint32_t elapsed_ms);
     // The champion of 'wave' died (or was given up) at 'elapsed_ms': a hold of that wave ends. Other waves: nothing.
-    void ChampionDone(std::uint16_t wave, std::uint32_t elapsed_ms);
+    // design-rogue-bosses B1: 'of' deaths end it (a pair boss: 2), counted per wave.
+    void ChampionDone(std::uint16_t wave, std::uint32_t elapsed_ms, unsigned of = 1);
+    // design-rogue-bosses B1: the run's boss waves on (trial_run flags): a boss wave holds up to kBossHoldMostMs.
+    void SetBosses(bool on) { bosses_ = on; }
+    // The longest hold of the current wave.
+    std::uint32_t HoldMostMs() const;
     std::uint16_t Wave() const { return wave_; }
     std::uint32_t WaveStartMs() const { return start_ms_; }
     // Whether the current wave is held past its length by a live champion at 'elapsed_ms'.
@@ -74,6 +81,8 @@ private:
     std::uint16_t wave_ = 1;
     std::uint32_t start_ms_ = 0;
     std::optional<std::uint32_t> done_ms_;
+    unsigned downs_ = 0;   // ChampionDone calls this wave
+    bool bosses_ = false;  // SetBosses
 };
 
 }  // namespace CoopRogueElite

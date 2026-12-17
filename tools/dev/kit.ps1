@@ -176,21 +176,21 @@ Say ("kit: candidate {0} code tree {1}; {2} at {3} (tree {4}){5}; build {6}" -f 
     $headTree.Substring(0, 12), $(if ($dirty) { ' WITH UNCOMMITTED CHANGES' } else { '' }), $BuildDir)
 $refuse = ''
 if ($headTree -ne $tree) {
-    $refuse = "build-dev holds another code tree ($($headTree.Substring(0, 12)), $wtName at $($head.Substring(0, 9))) than the candidate ($tree12). Get its outputs first: tools\dev\dev-build.ps1 -Ref $sha8 -Targets hookshot_coop,coop_server (or tools\dev\gate.ps1 -Ref $sha8 -Tier release), then run this again"
+    $refuse = "build-dev holds another code tree ($($headTree.Substring(0, 12)), $wtName at $($head.Substring(0, 9))) than the candidate ($tree12). Get its outputs first: tools\dev\dev-build.ps1 -Ref $sha8 -Targets hookshot_coop,coop_server,squadala-steam-link (or tools\dev\gate.ps1 -Ref $sha8 -Tier release), then run this again"
 } elseif ($dirty) {
     $refuse = "$wtName has uncommitted changes: its outputs are not the candidate's. Commit or reset it, rebuild (tools\dev\dev-build.ps1), then run this again"
 }
 $dll = Join-Path $BuildDir 'hookshot\hookshot_coop.dll'
 $srv = Join-Path $BuildDir 'server\coop_server.exe'
 if (-not $refuse -and -not ((Test-Path -LiteralPath $dll) -and (Test-Path -LiteralPath $srv))) {
-    $refuse = "$BuildDir has no hookshot\hookshot_coop.dll + server\coop_server.exe: tools\dev\dev-build.ps1 -Ref $sha8 -Targets hookshot_coop,coop_server"
+    $refuse = "$BuildDir has no hookshot\hookshot_coop.dll + server\coop_server.exe: tools\dev\dev-build.ps1 -Ref $sha8 -Targets hookshot_coop,coop_server,squadala-steam-link"
 }
 if (-not $refuse) {   # another build folder's binaries, or a panels build, must not go into a kit
     $cc = @(Get-Content -LiteralPath (Join-Path $BuildDir 'CMakeCache.txt') -ErrorAction SilentlyContinue)
     $of = ($cc -match '^CMAKE_HOME_DIRECTORY:' | Select-Object -First 1) -replace '^[^=]*=', ''
     if ($of -and [IO.Path]::GetFullPath($of).TrimEnd('\') -ne $Worktree.TrimEnd('\')) { $refuse = "$BuildDir was configured from $of, not $Worktree (give the matching -Worktree / -BuildDir)" }
     elseif ($cc -match '^COOP_DEBUG_PANELS:BOOL=(ON|1|TRUE|YES)$') { $refuse = "$BuildDir has COOP_DEBUG_PANELS on (the cheat panels are never in a kit): reconfigure it with -DCOOP_DEBUG_PANELS=OFF and rebuild" }
-    elseif ($cc -match '^CMAKE_LINKER:[^=]*=.*lld-link') { $refuse = "$BuildDir links with lld-link (dev-build's fast local link; a kit takes link.exe output only): tools\dev\dev-build.ps1 -Worktree $Worktree -BuildDir $BuildDir -Linker link -Targets hookshot_coop,coop_server, then run this again" }
+    elseif ($cc -match '^CMAKE_LINKER:[^=]*=.*lld-link') { $refuse = "$BuildDir links with lld-link (dev-build's fast local link; a kit takes link.exe output only): tools\dev\dev-build.ps1 -Worktree $Worktree -BuildDir $BuildDir -Linker link -Targets hookshot_coop,coop_server,squadala-steam-link, then run this again" }
 }
 
 # ---------- up to date: ninja has nothing to compile or link for them (a dry run; the version step alone may run) ----------
@@ -218,13 +218,13 @@ if (-not $refuse) {
     # would read as stale (compile + links). So in the copy it writes no version.cpp: the file on disk is a source.
     [IO.File]::WriteAllText($chk, [regex]::Replace($bn, '(?m)^build [^\r\n]*: CUSTOM_COMMAND', {
         param($m) $m.Value -replace ' (\$\{cmake_ninja_workdir\})?coop[\\/]coop_version[\\/]version\.cpp(?=[ :])', '' }))
-    $dry = @(& $Ninja -C $BuildDir -f '.kit-check.ninja' -n build.ninja hookshot_coop coop_server 2>&1 | ForEach-Object { "$_" })
+    $dry = @(& $Ninja -C $BuildDir -f '.kit-check.ninja' -n build.ninja hookshot_coop coop_server squadala-steam-link 2>&1 | ForEach-Object { "$_" })
     $dryRc = $LASTEXITCODE
     Remove-Item -LiteralPath $chk -Force -ErrorAction SilentlyContinue
     $work = @($dry | Where-Object { $_ -match '^\[\d+/\d+\] ' -and $_ -notmatch 'co-op version' })
     if ($dryRc) { $refuse = "ninja -n in $BuildDir failed: $(($dry | Select-Object -Last 3) -join ' | ')" }
     elseif ($work.Count) {
-        $refuse = "build-dev's outputs are older than $wtName's sources ($($work.Count) steps to run, first: $($work[0])): tools\dev\dev-build.ps1 -Targets hookshot_coop,coop_server, then run this again"
+        $refuse = "build-dev's outputs are older than $wtName's sources ($($work.Count) steps to run, first: $($work[0])): tools\dev\dev-build.ps1 -Targets hookshot_coop,coop_server,squadala-steam-link, then run this again"
     }
     Say ("kit: ninja -n: {0} steps besides the version step (outputs current: {1})" -f $work.Count, $(if ($work.Count -or $dryRc) { 'NO' } else { 'yes' }))
     Step 'ninja_check'
@@ -418,6 +418,8 @@ try {
             'tar -xf "$tarf" -C "$t/src"',
             'install -m 755 "$bin/hookshot_coop.so" "$bin/coop_server" "$t/bin/"',
             'args=(--module "$t/bin/hookshot_coop.so" --server "$t/bin/coop_server" --licenses "$lic" --release "$rel" --out "$t/out" --commit "$commit")',
+            '# (the Steam link, design-steam-relay-0144 phase 3: in the module artifact from then on)',
+            'if [[ -f $bin/squadala-steam-link ]] && grep -q -- "--steam-link)" "$t/src/tools/release/make_kit_linux.sh"; then install -m 755 "$bin/squadala-steam-link" "$t/bin/"; args+=(--steam-link "$t/bin/squadala-steam-link"); fi',
             'if [[ -n $builders ]]; then args+=(--builders "$builders"); fi',
             '# (the candidate''s make_kit_linux.sh takes --cache from row bs-9 on)',
             'if [[ $cache != - ]] && grep -q -- "--cache)" "$t/src/tools/release/make_kit_linux.sh"; then args+=(--cache "$cache"); fi',
