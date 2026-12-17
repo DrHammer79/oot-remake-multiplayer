@@ -19,6 +19,7 @@
 #include "coop_kill_gate.h"
 #include "coop_pickups.h"
 #include "coop_rogue_arena.h"
+#include "coop_rogue_items_owner.h"  // design-rogue-item-upgrades-0144 P2: COND by the enemy's owner
 #include "coop_rogue_waves.h"   // field arena F2: another game's share spawn (FindKind)
 #include "coop_world.h"
 
@@ -3364,6 +3365,17 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 o.record_seen_at = now_us;
             }
         }
+        if (s.own_hit && s.hit_cause != 0) {
+            // design-rogue-item-upgrades-0144 P2: our item's hit with a cond row of ours on it: on our own enemy our
+            // owner path rolls it; on a copy its cause goes with our DAMAGE and the owner's game rolls it.
+            const auto own = owners_.find(o.id);
+            if (own != owners_.end() && own->second.player != 0 && own->second.player == self) {
+                CoopRogueItemsOwner::Note(self, s.hit_cause, o.address, true);
+            } else {
+                o.cause_seen = s.hit_cause;
+                o.cause_seen_at = now_us;
+            }
+        }
         // A breakable's life can no longer be read once it has died (a crate
         // at 0 for one frame, then its life object is gone): read that as 0.
         std::optional<proto::ObjectLife> life = s.life;
@@ -3538,6 +3550,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                         o.hit_since = now_us;
                         o.hit_place.reset();
                         o.hit_record.reset();
+                        o.hit_cause = 0;
                     }
                     o.hit_sum += drop;
                     if (o.place_seen && now_us - o.place_seen_at <= kHitPlaceKeepUs) {
@@ -3548,6 +3561,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                         o.hit_record = o.record_seen;  // protocol 14: the newest of our hits summed now
                     }
                     o.record_seen.reset();
+                    if (o.cause_seen != 0 && now_us - o.cause_seen_at <= kHitPlaceKeepUs) {
+                        o.hit_cause = o.cause_seen;  // design-rogue-item-upgrades-0144 P2: in our DAMAGE's cause
+                    }
+                    o.cause_seen = 0;
                     if (life->life <= 0 && o.killed_at == 0) {
                         o.killed_at = now_us;  // our hit took it: a resend may follow
                         o.resent = 0;
@@ -4348,7 +4365,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 d.id = o.id;
                 d.epoch = owner->second.epoch;
                 d.amount = o.hit_sum;
-                d.cause = static_cast<std::uint8_t>(proto::DamageCause::unknown);
+                // design-rogue-item-upgrades-0144 P2: our item's cause when a cond row of ours covers it (the owner's
+                // game rolls our cond rows by it); else unknown, as before. Only killed / reflected mean more to a game.
+                d.cause = o.hit_cause != 0 ? o.hit_cause : static_cast<std::uint8_t>(proto::DamageCause::unknown);
                 d.position = o.position;
                 d.hit_at = std::exchange(o.hit_place, std::nullopt);
                 d.hit_record = std::exchange(o.hit_record, std::nullopt);
@@ -4358,6 +4377,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             o.hit_sum = 0;
             o.hit_place.reset();
             o.hit_record.reset();
+            o.hit_cause = 0;
         }
         // Row 175: our copy of a Poe sister's painting died here (our arrow): the kill goes to its owner now (it
         // never leaves our walk, so issue 133's kill on leaving would never come).
@@ -5166,7 +5186,9 @@ void Sync::Flush(std::uint8_t self, std::uint64_t now_us, std::vector<Object>& g
             d.id = o.id;
             d.epoch = owner->second.epoch;
             d.amount = broken_here ? std::max(o.life.value_or(1), o.hit_sum) : std::max(o.hit_sum, died_here ? 1 : 0);
-            d.cause = static_cast<std::uint8_t>(died_here ? proto::DamageCause::killed : proto::DamageCause::unknown);
+            d.cause = died_here      ? static_cast<std::uint8_t>(proto::DamageCause::killed)
+                      : o.hit_cause != 0 ? o.hit_cause   // (design-rogue-item-upgrades-0144 P2)
+                                         : static_cast<std::uint8_t>(proto::DamageCause::unknown);
             if (died_here) {
                 notes_.emplace_back("its copy died here (no life to read): the kill goes to its owner: " + o.name);
             }
@@ -6111,6 +6133,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                                     "): taken off the life its old owner gave: " + o->name);
                 continue;
             }
+            // design-rogue-item-upgrades-0144 P2: another player's item hit with a cond row of theirs on it (its
+            // cause, filled only then): our owner path rolls their cond rows on our real enemy.
+            CoopRogueItemsOwner::Note(damage->player_number, damage->cause, o->address, false);
             std::int32_t amount = damage->amount;
             if (o->blast_credit > 0 && now_us < o->blast_until) {
                 // A copy bomb here took this hit already.
