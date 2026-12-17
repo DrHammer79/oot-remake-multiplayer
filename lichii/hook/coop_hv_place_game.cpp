@@ -112,7 +112,12 @@ void Frame(const std::optional<coop::host::PlayerReading>& reading, const ReadUI
         step = g.mover.Frame(f);
     }
     Log(step.log);
-    if (step.ask && !CoopTeleport::MapChange(step.scene, step.start)) {
+    if (step.ask && CoopTeleport::LentGearScene(f.scene)) {
+        // design-darklink-black-after-win-0144: no map change out of a rematch stage (its lent gear would be kept)
+        std::lock_guard lock(g.mutex);
+        step = g.mover.Refused("we are in a boss rematch stage");
+        Log(step.log);
+    } else if (step.ask && !CoopTeleport::MapChange(step.scene, step.start)) {
         std::lock_guard lock(g.mutex);
         step = g.mover.Refused();
         Log(step.log);

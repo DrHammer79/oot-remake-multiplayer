@@ -8,6 +8,7 @@
 
 #include "coop/protocol/codec.hpp"
 #include "coop_boss.h"
+#include "coop_kill_gate.h"
 #include "coop_teleport.h"
 
 namespace proto = coop::protocol;
@@ -1874,4 +1875,69 @@ TEST_CASE("come back (design-join-load-place-0142 phase 3): the kept place, its 
     CHECK(Plan(in).place);
     in.local.position = Vec{-49.0f, 121.0f, -18.0f};
     CHECK(No(in) == ComeBackNo::here);
+    // design-darklink-black-after-win-0144: never back into a boss rematch stage (only the statue's flow enters one)
+    in = ok;
+    in.scene = "DarkLinkStage";
+    in.start = "DarkLinkStage";
+    in.age.reset();
+    CHECK(No(in) == ComeBackNo::boss_stage);
+}
+
+TEST_CASE("teleport: no trip between a boss rematch stage and another scene (design-darklink-black-after-win-0144)") {
+    // (e) the 25 stages + the interval room lend the rematch's gear; the museum and the world do not
+    std::size_t lent = 0;
+    for (const std::string_view s : CoopKillGate::HallScenes()) {
+        if (CoopTeleport::LentGearScene(s)) ++lent;
+    }
+    CHECK(lent == 26);
+    CHECK(CoopTeleport::LentGearScene("DarkLinkStage"));
+    CHECK(CoopTeleport::LentGearScene("BossRushIntervalRoom"));
+    CHECK_FALSE(CoopTeleport::LentGearScene("EnemyMuseum"));
+    for (const char* s : {"HyruleField_Adult", "HyruleField_Child", "DekuTree", "WaterTemple", "SpiritTemple",
+                          "GerudoTrainingGround", "IceCavern", ""}) {
+        CHECK_FALSE(CoopTeleport::LentGearScene(s));
+    }
+    // (a) into one from the world: no scene, idle, the line
+    {
+        Trip trip;
+        const Local here = At("HyruleField_Child", 0, 0, 0);
+        trip.Start(2, "Saria", here, 0);
+        const auto a = trip.Accepted(2, Target("DarkLinkStage", -77.9f, 125.5f, -75.8f), here, kS);
+        CHECK_FALSE(a.scene);
+        CHECK_FALSE(a.move);
+        CHECK(trip.phase() == Trip::Phase::idle);
+        CHECK(Has(a.lines, "teleport: Saria is in a boss rematch: start it yourself from the Dream World"));
+    }
+    // (b) out of one to the world: the same refusal, our line
+    {
+        Trip trip;
+        const Local here = At("GohmaStage", 0, 0, 0);
+        trip.Start(2, "Saria", here, 0);
+        const auto a = trip.Accepted(2, Target("HyruleField_Child", 10, 0, 10), here, kS);
+        CHECK_FALSE(a.scene);
+        CHECK_FALSE(a.move);
+        CHECK(trip.phase() == Trip::Phase::idle);
+        CHECK(Has(a.lines, "teleport: not out of a boss rematch: win or leave it first"));
+    }
+    // (c) the same stage: a place move, no load
+    {
+        Trip trip;
+        const Local here = At("DarkLinkStage", 0, 0, 0);
+        trip.Start(2, "Saria", here, 0);
+        const auto a = trip.Accepted(2, Target("DarkLinkStage", 5, 1, 6), here, kS);
+        REQUIRE(a.move);
+        CHECK(a.move->x == 5.0f);
+        CHECK_FALSE(a.scene);
+        CHECK(Has(a.lines, "next to Saria"));
+    }
+    // (d) the museum keeps the player's own gear: still a trip
+    {
+        Trip trip;
+        const Local here = At("HyruleField_Child", 0, 0, 0);
+        trip.Start(2, "Saria", here, 0);
+        const auto a = trip.Accepted(2, Target("EnemyMuseum", 0, 0, 0), here, kS);
+        REQUIRE(a.scene);
+        CHECK(*a.scene == "EnemyMuseum");
+        CHECK(trip.phase() == Trip::Phase::travelling);
+    }
 }

@@ -94,6 +94,11 @@ std::optional<Vec> StartPlace(std::string_view scene, std::string_view start);
 // it writes a scene into the game (a name the game does not have, such as "Market" for Market_Child, crashed a game
 // worker right after the load began, 2026-11-23). A scene the list lacks is a scene to add there, not to let through.
 bool IsKnownScene(std::string_view scene);
+// design-darklink-black-after-win-0144: a boss rematch stage (the 25 stages + BossRushIntervalRoom of the generated hall
+// list, CoopKillGate::IsHall), where the game's statue flow lends the rematch's gear and gives the player's own back at
+// its end. A co-op trip into or out of one skips that swap (win there = no gear, 0 of 0 life, a black load; out of one =
+// the lent gear kept). EnemyMuseum (the statues' hall) keeps the player's own gear: not one.
+bool LentGearScene(std::string_view scene);
 // The first start point the list has for `scene` (a boss stage has just one, named like the scene): what a warp with no
 // entrance uses. Nothing for a scene the list lacks.
 std::optional<std::string> DefaultStart(std::string_view scene);
