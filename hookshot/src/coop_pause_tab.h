@@ -1215,11 +1215,15 @@ struct CharactersHop {
     int off_taps = 0;             // of those, sent with our page already gone (the game's own tabs)
     int prev_lit = -1;            // the strip's lit category when the last of those was sent
     std::uint64_t started_ms = 0, next_ms = 0;
+    std::uint64_t tap_until_ms = 0;   // the last L held until then (kHopTapMs)
 };
 enum class HopStep { kWait, kTapL, kDone, kGiveUp };
 inline constexpr int kHopMaxTaps = 7;
 inline bool GameMinusCategory(int category) { return category == 6 || category == 1 || category == 2; }
 inline constexpr std::uint64_t kHopMaxMs = 8000, kHopGapMs = 500;
+// Each L is held this long (as F6's taps, CoopPlayersOpen::kTapMs): the game may read its pad later than our page did,
+// and an L at one read only could be lost and read as "the left edge" while still on the Map.
+inline constexpr std::uint64_t kHopTapMs = 100;
 // `ours`: our page still shows (Page::MinusTab() >= 0); `minus_open`: the - menu is the open screen (its strip up, in
 // its - mode) and nothing is typed into (a field of ours, the chat box): anything else (closed, the Plus menu, another
 // screen, a load, typing) ends the hop at once with no more taps (kGiveUp); `lit`: the - menu's current category
