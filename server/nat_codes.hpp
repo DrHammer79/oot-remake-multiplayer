@@ -68,7 +68,7 @@ std::string grouped(std::string_view letters);
 inline constexpr std::size_t kPasswordLetters = 20;  // 100 random bits
 // 20 letters from 20 random values (each used mod 32).
 std::string make_password(const std::function<std::uint32_t()>& random);
-// The system's random source (random_device: the OS's generator).
+// The OS's random source (os_random.hpp).
 std::string make_password();
 bool is_made_password(std::string_view password);
 

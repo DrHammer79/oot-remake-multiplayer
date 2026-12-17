@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <iterator>
 #include <limits>
 #include <span>
@@ -1072,6 +1073,19 @@ Error check_part_orders(const BossPartOrders& p) {
   return Error::none;
 }
 
+// Component 39 (design-ganon-copy-shots-0144): rising seqs, each body valid, all of them within the sample's room.
+Error check_shooter_bodies(const BossShooterBodies& b) {
+  if (b.recent.size() > kMaxBossShooterCalls) return Error::bad_value;
+  std::uint32_t before = 0;
+  std::size_t bytes = 1;
+  for (const BossShooterBody& o : b.recent) {
+    if (o.seq <= before || !ValidShooterBody(o)) return Error::bad_value;
+    before = o.seq;
+    bytes += ShooterBodyBytes(o);
+  }
+  return bytes <= kMaxShooterBodyBytes ? Error::none : Error::bad_value;
+}
+
 Error check_object_state(const ObjectState& s) {
   if (s.position && !all_finite(*s.position)) return Error::bad_value;
   if (s.velocity && !all_finite(*s.velocity)) return Error::bad_value;
@@ -1143,6 +1157,7 @@ Error check_object_state(const ObjectState& s) {
       if (!std::isfinite(v)) return Error::bad_value;
     }
   }
+  if (s.shooter_body) COOP_TRY(check_shooter_bodies(*s.shooter_body));  // design-ganon-copy-shots-0144
   if (s.shooter) {
     if (s.shooter->recent.size() > kMaxBossShooterCalls) return Error::bad_value;
     std::uint32_t before = 0;
@@ -1360,6 +1375,24 @@ void write_object_state(const ObjectState& s, Writer& w) {
       }
     });
   }
+  if (s.shooter_body) {
+    component(ObjectComponent::shooter_body, [&] {  // design-ganon-copy-shots-0144
+      w.u8(static_cast<std::uint8_t>(s.shooter_body->recent.size()));
+      for (const BossShooterBody& o : s.shooter_body->recent) {
+        w.u32(o.seq);
+        w.u8(static_cast<std::uint8_t>(o.kind));
+        w.u8(o.cls);
+        w.str(o.name);
+        w.bytes(o.plain.data(), o.plain.size());  // (its size: the class's)
+        w.u8(static_cast<std::uint8_t>(o.list.size()));
+        for (const ShooterValue& v : o.list) {
+          w.u8(static_cast<std::uint8_t>(v.type));
+          w.str(v.name);
+          w.bytes(v.value.data(), ShooterValueBytes(v.type));
+        }
+      }
+    });
+  }
   if (s.status) component(ObjectComponent::status, [&] { write_status(w, *s.status); });  // design-enemy-status-looks P1
   if (s.look) {
     component(ObjectComponent::look, [&] {  // row 344: the stun pair; row 349: the hurt and damage looks when not 0
@@ -1386,6 +1419,41 @@ void write_object_state(const ObjectState& s, Writer& w) {
 bool ValidShotName(std::string_view name) {
   return !name.empty() && name.size() <= kMaxBossShotChars &&
          std::all_of(name.begin(), name.end(), [](char ch) { return ch >= 0x21 && ch <= 0x7e; });
+}
+
+bool ValidShooterBody(const BossShooterBody& b) {
+  const auto printable = [](std::string_view s) {
+    return std::all_of(s.begin(), s.end(), [](char ch) { return ch >= 0x20 && ch <= 0x7e; });
+  };
+  const std::optional<std::size_t> plain = ShooterPlainBytes(b.kind, b.cls);
+  if (b.seq == 0 || !plain || b.plain.size() != *plain || b.name.size() > kMaxShooterBodyName || !printable(b.name) ||
+      (b.kind != BossShooterKind::prepare && !b.name.empty()) || b.list.size() > kMaxShooterBodyValues) {
+    return false;
+  }
+  for (const ShooterValue& v : b.list) {
+    const auto type = static_cast<std::uint8_t>(v.type);
+    if (type < 2 || type > 5 || v.name.empty() || v.name.size() > kMaxShooterBodyValueName || !printable(v.name)) {
+      return false;
+    }
+    for (std::size_t i = ShooterValueBytes(v.type); i < v.value.size(); ++i) {
+      if (v.value[i] != 0) return false;
+    }
+    if (v.type == ShooterValueType::boolean && v.value[0] > 1) return false;
+    if (v.type == ShooterValueType::f32 || v.type == ShooterValueType::vec3) {
+      for (std::size_t i = 0; i < ShooterValueBytes(v.type); i += 4) {
+        float x = 0;
+        std::memcpy(&x, v.value.data() + i, 4);
+        if (!std::isfinite(x)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+std::size_t ShooterBodyBytes(const BossShooterBody& b) {
+  std::size_t n = 4 + 1 + 1 + 2 + b.name.size() + b.plain.size() + 1;
+  for (const ShooterValue& v : b.list) n += 1 + 2 + v.name.size() + ShooterValueBytes(v.type);
+  return n;
 }
 
 bool ValidVariantName(std::string_view name) {
@@ -2561,6 +2629,38 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
         for (std::size_t k = 0; k < BossShooterTailOnWire(o.kind); ++k) COOP_READ(c.u8(o.tail[k]));
       }
       return Error::none;
+    }
+    case ObjectComponent::shooter_body: {  // design-ganon-copy-shots-0144
+      BossShooterBodies& b = s.shooter_body.emplace();
+      std::uint8_t count = 0;
+      COOP_READ(c.u8(count));
+      if (count > kMaxBossShooterCalls) return Error::bad_value;
+      for (std::uint8_t i = 0; i < count; ++i) {
+        BossShooterBody& o = b.recent.emplace_back();
+        std::uint8_t kind = 0;
+        std::uint8_t values = 0;
+        COOP_READ(c.u32(o.seq));
+        COOP_READ(c.u8(kind));
+        COOP_READ(c.u8(o.cls));
+        o.kind = static_cast<BossShooterKind>(kind);
+        const std::optional<std::size_t> plain = ShooterPlainBytes(o.kind, o.cls);
+        if (!plain) return Error::bad_value;
+        COOP_TRY(c.str(o.name, kMaxShooterBodyName));
+        o.plain.resize(*plain);
+        for (std::uint8_t& v : o.plain) COOP_READ(c.u8(v));
+        COOP_READ(c.u8(values));
+        if (values > kMaxShooterBodyValues) return Error::bad_value;
+        for (std::uint8_t k = 0; k < values; ++k) {
+          ShooterValue& v = o.list.emplace_back();
+          std::uint8_t type = 0;
+          COOP_READ(c.u8(type));
+          if (type < 2 || type > 5) return Error::bad_value;
+          v.type = static_cast<ShooterValueType>(type);
+          COOP_TRY(c.str(v.name, kMaxShooterBodyValueName));
+          for (std::size_t n = 0; n < ShooterValueBytes(v.type); ++n) COOP_READ(c.u8(v.value[n]));
+        }
+      }
+      return check_shooter_bodies(b);
     }
     case ObjectComponent::shots: {
       BossShots& b = s.shots.emplace();
