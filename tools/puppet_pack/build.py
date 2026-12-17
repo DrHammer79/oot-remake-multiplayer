@@ -2823,10 +2823,21 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
     out = []
     seen = set()
     written = {}  # path -> (skin id, sha256): files the skins wrote, shared when the same
+    dumped = game_has is None   # (the game is the folder `romfs`, not a .nup's reader)
     if game_has is None:
         game_has = lambda path: os.path.isfile(os.path.join(romfs, path))  # noqa: E731
     if game_read is None:
         game_read = lambda path: read(os.path.join(romfs, path))  # noqa: E731
+    # (a file the game or this build has already: never by its size-table row alone, which another path with the same
+    # crc32 may own; nor by the file alone, which an earlier build may have left there). The row decides only for a
+    # folder the game's dump lacks whole (one cut short): its files cannot be looked up there.
+    def name_taken(path):
+        if game_has(path):
+            return True
+        return table.get(strip_zs(path)) is not None and (
+            os.path.isfile(os.path.join(out_romfs, path))
+            or (dumped and not os.path.isdir(os.path.join(romfs, os.path.dirname(path)))))
+
     game_tables = glob.glob(os.path.join(romfs, "System", "Resource", "ResourceSizeTable.Product.*.rsizetable.zs"))
     game_table = ("System/Resource/" + os.path.basename(game_tables[0])) if len(game_tables) == 1 else None
 
@@ -2834,11 +2845,11 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
         """One skin, into w (writes), t (size table), ai/gai (rows) and mine (its files): kept only when
         it is whole, so a broken mod costs only its own skin."""
         # (design-custom-models-0145: a model-only folder is checked against, and built from, the game's own player)
-        sk = skin.load(skin_id, mod_dir, dicts, read, game_table, game=(game_members, game_read, game_has, t, written))
+        sk = skin.load(skin_id, mod_dir, dicts, read, game_table, game=(game_members, game_read, game_has, t, written, name_taken))
         variants = skin.check_changes_model(sk, game_members, flatten_actor_param)
         items = []  # (path, bytes) for the skin's hash
         files = []
-        taken = skin.new_files(sk, t, written, game_has)
+        taken = skin.new_files(sk, t, written, name_taken)
         # A model project another skin has with other contents (an outfit variant of the same mod) is
         # moved to a name of its own, <project>_<id>, with every ModelProjectName naming it (skin.py).
         # Only the skin's own model projects (its player models and its gear's) are renamed: a project
@@ -2885,10 +2896,12 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
             mine[f] = (skin_id, digest)
             w(os.path.join(out_romfs, f), raw)
             # (the model-only form: the entries its checks measured, coop_models K10; never raw + a margin for a model)
-            size = sk.sizes.get(src) or (sk.table.get(strip_zs(src)) if sk.table is not None else None)
+            # (the mod's own table: its entry only where the file fits in it, rstb.file_entry)
+            size = sk.sizes.get(src)
             if size is None:
                 data = dicts.decompress(raw) if f.endswith(".zs") else raw
-                size = len(data) + PACK_SIZE_MARGIN
+                size = rstb.file_entry(strip_zs(src), len(data),
+                                       sk.table.get(strip_zs(src)) if sk.table is not None else None)
             t.add_new(strip_zs(f), size)
             items.append((f, raw))
             files.append(f)

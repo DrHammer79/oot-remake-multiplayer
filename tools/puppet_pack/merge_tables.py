@@ -2535,7 +2535,7 @@ def has_keep(win_path, fname):
 # each scanned pack's and each table's length and time: a start with the same mods reads only that file. With no
 # other mod's actor pack nothing is read or written (no new stamp line: nothing is merged again).
 OTHER_ACTORS_FILE = "coop-other-actors.txt"
-OTHER_ACTORS_HEAD = "coop-other-actors 1"
+OTHER_ACTORS_HEAD = "coop-other-actors 2"   # (2: the mods' loose files too)
 OTHER_ACTORS_SAY = 200   # (packs to read at a start above which a line says it is reading them)
 
 
@@ -2544,18 +2544,118 @@ def _stat_line(root, path):
     return f"{os.path.relpath(path, root).replace(os.sep, '/')} {st.st_size} {st.st_mtime_ns}"
 
 
+# fix-models-size-table-clash-0144 (a model maker, v0.14.3: a drop-in Zora tunic never shown): a loose file a mod ships
+# without an entry loads, but one whose path has the crc32 of any entry in the table the game reads gets that file's
+# size. The table holds some 49,000 entries of the puppet pack beside the game's, so his roughness texture (401,520
+# bytes) got a 16,040 byte entry the merge had put there. The same goes for a drop-in that grew a game's file. So every
+# enabled mod's loose .zs files (but ours, and what other steps size: LOOSE_SKIP) that find an entry are measured by
+# their own unpacked size (the frame's header) and a short entry is raised as the actor packs' are.
+LOOSE_SKIP = ("System/", "RSDB/", "GameData/", "Mals/", "UI/Layout2Archive/", BARSLIST_DIR + "/")
+
+
+def _loose_files(path):
+    """[(romfs path, length, time)] of a mod's .zs files outside LOOSE_SKIP, sorted."""
+    out, stack = [], [(os.path.join(path, "romfs"), "")]
+    while stack:
+        d, prefix = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    rel = prefix + e.name
+                    if e.is_dir():
+                        if not (rel + "/").startswith(LOOSE_SKIP) and not e.is_symlink():
+                            stack.append((e.path, rel + "/"))
+                    elif rel.endswith(".zs") and rel != CATEGORY_FILE:
+                        st = e.stat()
+                        out.append((rel, st.st_size, st.st_mtime_ns))
+        except OSError:
+            continue
+    return sorted(out)
+
+
+class GameLengths:
+    """Whether the game has a file and its unpacked length: from its RomFS folder, or from its .nup where the folder
+    holds only the files the merge takes out of it (game_romfs)."""
+
+    def __init__(self, romfs, game=""):
+        self.romfs, self.game, self._nup = romfs, game, None
+
+    def close(self):
+        if self._nup:
+            self._nup.close()
+
+    def of(self, rel):
+        """The unpacked length of the game's file; None when it has none of that path; -1 when that cannot be said."""
+        p = os.path.join(self.romfs, *rel.split("/"))
+        if os.path.isfile(p):
+            return _unpacked_length(p)
+        if os.path.isdir(os.path.dirname(p)) and not self.game:
+            return None
+        if not self.game:
+            return -1
+        try:
+            if self._nup is None:
+                self._nup = nup.Nup(self.game)
+            d, _, name = rel.rpartition("/")
+            if self._nup.listdir(d).get(name, ("",))[0] != "f":
+                return None
+            n = zs.frame_content_size(self._nup.read(rel))
+            return -1 if n is None else n
+        except Exception:   # (a .nup that cannot be read: measured without the game's file)
+            return -1
+
+
+def _unpacked_length(path):
+    """A .zs file's unpacked length by its frame header; -1 when it does not say."""
+    try:
+        with open(path, "rb") as f:
+            n = zs.frame_content_size(f.read(18))
+    except (OSError, ValueError):
+        return -1
+    return -1 if n is None else n
+
+
+def loose_shorts(root, files, path, game_table, entry_of, lengths):
+    """[size_guard.Short] of a mod's loose files (_loose_files) whose entry in the table the game reads is too small."""
+    out = []
+    for rel, _size, _time in files:
+        key = rel[:-len(".zs")]
+        entry = entry_of(key)
+        if not entry:   # (none: the game measures the file itself)
+            continue
+        length = _unpacked_length(original_of(root, path, rel))   # (a merged pack's growth is merge_members' fit)
+        if length < 0:
+            continue
+        least = rstb.least_entry(key, length)
+        need = rstb.entry_for(key, length)
+        theirs = game_table.get(key)
+        if theirs and key.endswith(".bfres"):
+            # (a model's room over its length grows with its parts: by the game's own model, or all of it when the row
+            # is another file's)
+            game = lengths.of(rel)
+            if game is None:
+                least = need
+            elif game >= 0:
+                least = need = theirs + max(0, length - game)
+        if entry < least:
+            out.append(size_guard.Short("", key, entry, need, "a loose file"))
+    return out
+
+
 def _actor_packs(path):
     return [f for f in files_in(os.path.join(path, "romfs", "Pack", "Actor")) if f.endswith(".pack.zs")]
 
 
-def other_actor_fit(root, romfs, order, codec, say=print):
-    """{table name: {path: entry}}: the entries other mods' actor packs need in the table the game reads (row 506);
-    {} when no other enabled mod has an actor pack (nothing read, nothing written) or the game's romfs is not given."""
+def other_actor_fit(root, romfs, order, codec, say=print, game=""):
+    """{table name: {path: entry}}: the entries other mods' actor packs (row 506) and loose files (loose_shorts) need in
+    the table the game reads; {} when no other enabled mod has any (nothing read, nothing written) or the game's romfs
+    is not given. `game`: the .nup `romfs` was taken out of."""
     cache = os.path.join(root, OTHER_ACTORS_FILE)
-    scanned = [(n, p, _actor_packs(p)) for n, p in order if not is_pack(n) and not is_ours(n, p)]
-    scanned = [(n, p, fs_) for n, p, fs_ in scanned if fs_]
+    others = [(n, p) for n, p in order if not is_pack(n) and not is_ours(n, p)] if romfs else []
+    loose = [(n, p, fs_) for n, p in others for fs_ in [_loose_files(p)] if fs_]
+    scanned = [(n, p, fs_) for n, p in others for fs_ in [_actor_packs(p)] if fs_]
     game_tables = glob.glob(os.path.join(romfs, *size_guard.TABLE_GLOB)) if romfs else []
-    if not scanned or len(game_tables) != 1:
+    if not (scanned or loose) or len(game_tables) != 1:
         if os.path.isfile(cache):
             os.remove(cache)
         return {}
@@ -2574,18 +2674,23 @@ def other_actor_fit(root, romfs, order, codec, say=print):
     key = [OTHER_ACTORS_HEAD, "game " + _stat_line(romfs, game_tables[0])]
     key += [f"table {os.path.relpath(t, root).replace(os.sep, '/')} {hashlib.sha1(raw).hexdigest()}" for t, raw in tables]
     key += ["pack " + _stat_line(root, os.path.join(p, "romfs", "Pack", "Actor", f)) for _, p, fs_ in scanned for f in fs_]
+    key += [f"file {n} {rel} {size} {time_ns}" for n, _, fs_ in loose for rel, size, time_ns in fs_]
     key_line = "key " + hashlib.sha1("\n".join(key).encode("utf-8")).hexdigest()
     old = (read_text(cache) or "").split("\n")
     if old[:2] == [OTHER_ACTORS_HEAD, key_line]:
-        fit, mods = {}, []
+        fit, mods, of_files = {}, [], []
         for line in old[2:]:
             w = line.split(" ")
             if w[0] == "fit" and len(w) == 3:
                 fit[w[1]] = int(w[2])
             elif w[0] == "mod" and len(w) >= 6:
                 mods.append(" ".join(w[1:-4]))
+            elif w[0] == "loose" and len(w) >= 6:
+                of_files.append(" ".join(w[1:-4]))
         for m in mods:
             say(f"Size tables: {m}: its actors have the room they need (given at an earlier start).")
+        for m in of_files:
+            say(f"Size tables: {m}: its files have the room they need (given at an earlier start).")
         return {fname: fit} if fit else {}
     count = sum(len(fs_) for _, _, fs_ in scanned)
     if count > OTHER_ACTORS_SAY:
@@ -2609,11 +2714,11 @@ def other_actor_fit(root, romfs, order, codec, say=print):
             yield f[:-len(".pack.zs")], members
 
     game_dir = os.path.join(romfs, "Pack", "Actor")
-    game_packs = read_packs(game_dir, sorted(f for f in os.listdir(game_dir) if f.endswith(".pack.zs")))
+    game_packs = read_packs(game_dir, sorted(f for f in os.listdir(game_dir) if f.endswith(".pack.zs"))) if scanned else ()
     # (fix-size-tables-memory-0144: lazy, one pack in memory at a time; other_shorts keeps a small record per member
     # with an entry, never the bytes. Every member of every pack at once ran out of memory with large mods.)
     mod_packs = ((n, read_packs(os.path.join(p, "romfs", "Pack", "Actor"), fs_)) for n, p, fs_ in scanned)
-    shorts = size_guard.other_shorts(game_packs, game_table, mod_packs, entry_of)
+    shorts = size_guard.other_shorts(game_packs, game_table, mod_packs, entry_of) if scanned else []
     fit, per_mod = {}, {}
     for s in shorts:
         fit[s.path] = max(fit.get(s.path, 0), s.need)
@@ -2624,12 +2729,26 @@ def other_actor_fit(root, romfs, order, codec, say=print):
         n = len({x.path for x in ss})
         say(f"Size tables: {m}: {n} files of its actors given more room ({first.path} {first.entry} -> {first.need}).")
         lines.append(f"mod {m} {n} {first.path} {first.entry} {first.need}")
+    lengths = GameLengths(romfs, game)
+    try:
+        for m, p, fs_ in loose:
+            ss = loose_shorts(root, fs_, p, game_table, entry_of, lengths)
+            if not ss:
+                continue
+            for s in ss:
+                fit[s.path] = max(fit.get(s.path, 0), s.need)
+            first = ss[0]
+            say(f"Size tables: {m}: {len(ss)} of its files given more room: the entry they found is too small (another "
+                f"file's, or the game's smaller one): {first.path} {first.entry} -> {first.need}.")
+            lines.append(f"loose {m} {len(ss)} {first.path} {first.entry} {first.need}")
+    finally:
+        lengths.close()
     lines += [f"fit {k} {v}" for k, v in sorted(fit.items())]
     write_atomic(cache, ("\n".join(lines) + "\n").encode("utf-8"))
     return {fname: fit} if fit else {}
 
 
-def merge_mods(root, romfs, say=print, fit=None):
+def merge_mods(root, romfs, say=print, fit=None, game=""):
     """Merges the winning table of each table name. Returns the number of tables it could not merge.
     `fit` (merge_rows): RSDB entries the table the game reads must hold at least. Other mods' actor packs add theirs
     (other_actor_fit, row 506); when one of our seeds wins, those go into the puppet pack's own table instead (kit-owned:
@@ -2637,7 +2756,7 @@ def merge_mods(root, romfs, say=print, fit=None):
     base_fit = fit or {}
     codec = Codec(romfs)
     try:
-        actor_fit = other_actor_fit(root, romfs, load_order(root), codec, say)
+        actor_fit = other_actor_fit(root, romfs, load_order(root), codec, say, game)
     except Exception as e:   # (never stops a start: the tables are merged as before)
         say(f"Size tables: other mods' actors could not be checked ({type(e).__name__}: {e}).")
         actor_fit = {}
@@ -4486,7 +4605,9 @@ def _main(a):
         print(f"Screens: the co-op puppet pack's own screens table could not be put back ({type(e).__name__}: {e}).")
     # (fix-native-tabs-cs: a .nup, given or the profile's game, read as the game's RomFS; a folder given stays as it is)
     game = a.romfs or (profile_game(_profile["dir"]) if _profile["dir"] is not None else "")
+    packed = ""   # (the .nup a.romfs was taken out of: loose_shorts measures the game's models in it)
     if game and (not a.romfs or os.path.isfile(game)):
+        packed = game if os.path.isfile(game) else ""
         home = os.path.dirname(os.path.abspath(_profile["dir"] if _profile["dir"] is not None else a.mods))
         a.romfs = game_romfs(game, home)
     won = []
@@ -4538,7 +4659,8 @@ def _main(a):
                     merge_self_models(a.mods, a.romfs)
                 except Exception as e:   # (its own line; nothing the other steps write depends on it)
                     print(f"Self models: not merged ({type(e).__name__}: {e}).")
-            failed += members_failed + step("Size tables: not merged", lambda: merge_mods(a.mods, a.romfs, fit=fit), 1)
+            failed += members_failed + step("Size tables: not merged", lambda: merge_mods(a.mods, a.romfs, fit=fit,
+                                                                                      game=packed), 1)
         if broke:   # (a step that could not finish cannot say whether the table holds the menu files' sizes)
             park_menus(a.mods)
             check_screen_rows(a.mods, a.romfs)

@@ -8891,6 +8891,8 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             if ((remote_bits_ & ~bits) & (1u << n)) CoopLinkSound::ForgetPlayer(n);
         }
         remote_bits_ = bits;
+        // U3 (N-U4's count): a player who left aims no more.
+        CoopNativeInput::AimingCopies().fetch_and(bits, std::memory_order_relaxed);
     }
     if (in.scene.empty()) {
         return in;
@@ -9868,6 +9870,9 @@ bool Planner::LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_sta
         // A copy must never deal damage of its own: an armed family only with every swung piece its harmless twin
         // (U2), and the pound / spin / jump only while this game refuses a copy's feel (U4); else their donor.
         if (use != ni::Use::none && !LiveFamilyAllowed(n, static_cast<std::uint8_t>(use))) use = ni::Use::none;
+        // U3: a bow, slingshot or hookshot use only while this game refuses a copy's shoot node and their aim is
+        // allowed (N-U4: LICHII_COOP_LIVE_AIM). Else their donor.
+        if (ni::Shoots(use) && !ni::ShotsLive()) use = ni::Use::none;
         if (use != ni::Use::none && (h.uses_off & (1u << static_cast<unsigned>(use))) != 0) use = ni::Use::none;
     }
     const ni::Gates::State state = gates.Of(n);
@@ -9925,7 +9930,7 @@ bool Planner::LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_sta
                                         [now_ms](std::uint64_t at) { return now_ms - at > kLiveUseMissWindowMs; }),
                          misses.end());
             if (misses.size() >= kLiveUseMisses) {
-                h.uses_off |= static_cast<std::uint8_t>(1u << u);
+                h.uses_off |= static_cast<std::uint16_t>(1u << u);
                 misses.clear();
                 notes_.push_back("live use: P" + std::to_string(n) + " family " + ni::UseName(use) + " off until the "
                                  "scene changes (" + std::to_string(kLiveUseMisses) + " mismatches in " +
@@ -9933,6 +9938,14 @@ bool Planner::LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_sta
             }
         } else {
             live = true;  // matched, or still within kLiveUseMatchMs of the press
+        }
+    }
+    // U3 (N-U4's count, AimWatch): this player's real Player aims live now.
+    if (n < 32) {
+        if (live && ni::Shoots(use)) {
+            ni::AimingCopies().fetch_or(1u << n, std::memory_order_relaxed);
+        } else {
+            ni::AimingCopies().fetch_and(~(1u << n), std::memory_order_relaxed);
         }
     }
     // The 5 s line per player, only when something happened.
