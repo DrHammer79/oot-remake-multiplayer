@@ -217,9 +217,13 @@ TEST_CASE("steam_link: a guest plays through the host's lobby, and the server se
   run({&guest, &host}, 10);
   const std::string open = gs.last("OPEN ");
   REQUIRE_FALSE(open.empty());
-  CHECK(hs.last("PEER ") == "PEER 1 in");
+  // "PEER 1 in <host's port for it> <member>" (the server tells Steam guests apart by the port).
+  const std::string peer_in = hs.last("PEER ");
+  CHECK(word(peer_in, 2) == "in");
+  CHECK(word(peer_in, 4) == "200");
   const auto port = static_cast<std::uint16_t>(std::stoi(word(open, 1)));
   CHECK(port == guest.guest_port());
+  CHECK(word(open, 2) == std::to_string(guest.link_port()));   // (guest links' port)
 
   // The game's client sends to the helper's port; the server answers whoever sent it.
   Udp client;
@@ -237,6 +241,7 @@ TEST_CASE("steam_link: a guest plays through the host's lobby, and the server se
   REQUIRE(got == static_cast<int>(hello.size()));
   CHECK(std::string(buf, static_cast<std::size_t>(got)) == hello);
   CHECK(from != port);   // the host's own socket for this guest, not the guest's
+  CHECK(word(peer_in, 3) == std::to_string(from));   // the port PEER named is the one the server sees
   const std::string answer = "enet-verify";
   REQUIRE(server.send_to(from, answer.data(), answer.size()));
   got = -1;
@@ -257,8 +262,107 @@ TEST_CASE("steam_link: a guest plays through the host's lobby, and the server se
   guest.command("QUIT");
   CHECK(guest.done());
   run({&host}, 2);
-  CHECK(hs.last("PEER ") == "PEER 1 out");
+  CHECK(hs.last("PEER ") == "PEER 1 out " + word(peer_in, 3));
   CHECK(host.peers() == 0);
+}
+
+namespace {
+// A game's link socket: sends frames to the helper's link port, reads what the helper hands it.
+struct LinkGame {
+  Udp sock;
+  std::uint16_t helper = 0;
+  void frame(std::uint8_t kind, std::uint16_t link, const std::vector<std::uint8_t>& rest = {}) {
+    std::vector<std::uint8_t> f{kind, static_cast<std::uint8_t>(link & 0xff), static_cast<std::uint8_t>(link >> 8)};
+    f.insert(f.end(), rest.begin(), rest.end());
+    sock.send_to(helper, f.data(), f.size());
+  }
+  void open(std::uint16_t link, SteamId member) {
+    std::vector<std::uint8_t> m;
+    for (int i = 0; i < 8; ++i) m.push_back(static_cast<std::uint8_t>(member >> (8 * i)));
+    frame(kFrameOpen, link, m);
+  }
+  std::vector<std::vector<std::uint8_t>> got(std::vector<Link*> links, int rounds) {
+    std::vector<std::vector<std::uint8_t>> out;
+    std::uint8_t buf[512];
+    std::uint16_t from = 0;
+    for (int i = 0; i < rounds; ++i) {
+      run(links, 1);
+      for (;;) {
+        const int n = sock.receive(buf, sizeof buf, from);
+        if (n == -1) break;
+        if (n >= 0 && from == helper) out.emplace_back(buf, buf + n);
+      }
+    }
+    return out;
+  }
+};
+}  // namespace
+
+TEST_CASE("steam_link: guest links carry a game's frames to the member its OPEN names, and nobody else's") {
+  std::string why;
+  REQUIRE(net_start(why));
+  Hub hub;
+  FakeSteam host_steam(hub, 100), a_steam(hub, 200), b_steam(hub, 300), stranger_steam(hub, 400);
+  Side hs, as, bs;
+  Link host(host_steam, hs.config());
+  Link a(a_steam, as.config());
+  Link b(b_steam, bs.config());
+  Udp server;
+  REQUIRE(server.open(0, why));
+  host.command("HOST " + std::to_string(server.port()) + " friends 27");
+  run({&host}, 2);
+  a.command("JOIN " + word(hs.last("READY "), 1) + " 27");
+  b.command("JOIN " + word(hs.last("READY "), 1) + " 27");
+  run({&a, &b, &host}, 10);
+  REQUIRE(a.open());
+  REQUIRE(b.open());
+  LinkGame ga, gb;
+  REQUIRE(ga.sock.open(0, why));
+  REQUIRE(gb.sock.open(0, why));
+  ga.helper = static_cast<std::uint16_t>(std::stoi(word(as.last("OPEN "), 2)));
+  gb.helper = static_cast<std::uint16_t>(std::stoi(word(bs.last("OPEN "), 2)));
+
+  // Not opened: an OPEN naming the host, someone outside the lobby, or no one.
+  ga.open(5, 100);
+  ga.open(6, 400);
+  ga.open(7, 0);
+  ga.got({&a}, 3);
+  CHECK(a.links() == 0);
+
+  // The server offered link 9 to both; each game opens it to the other's member.
+  ga.open(9, 300);
+  gb.open(9, 200);
+  ga.got({&a, &b}, 3);
+  CHECK(a.links() == 1);
+  CHECK(b.links() == 1);
+  ga.frame(kFrameData, 9, {'h', 'i'});
+  auto at_b = gb.got({&a, &b}, 10);
+  REQUIRE(at_b.size() == 1);
+  CHECK(at_b[0] == std::vector<std::uint8_t>{kFrameData, 9, 0, 'h', 'i'});
+  gb.frame(kFrameData, 9, {'y', 'o'});
+  auto at_a = ga.got({&a, &b}, 10);
+  REQUIRE(at_a.size() == 1);
+  CHECK(at_a[0] == std::vector<std::uint8_t>{kFrameData, 9, 0, 'y', 'o'});
+  // Nothing of it reached the host's server: guest links never go by the host.
+  char buf[64];
+  std::uint16_t from = 0;
+  CHECK(server.receive(buf, sizeof buf, from) == -1);
+
+  // A stranger (not in the lobby), or a member under a link that is not its own, gets nothing to the game.
+  const std::vector<std::uint8_t> fake{9, 0, 'x'};
+  stranger_steam.send(200, kLinkChannel, fake.data(), fake.size(), false);
+  host_steam.send(200, kLinkChannel, fake.data(), fake.size(), false);
+  const std::vector<std::uint8_t> other_link{8, 0, 'x'};
+  b_steam.send(200, kLinkChannel, other_link.data(), other_link.size(), false);
+  CHECK(ga.got({&a}, 5).empty());
+
+  // CLOSE: the link is gone; B's frames under it no longer reach A's game.
+  ga.frame(kFrameClose, 9);
+  ga.got({&a}, 2);
+  CHECK(a.links() == 0);
+  gb.frame(kFrameData, 9, {'z'});
+  gb.got({&a, &b}, 3);
+  CHECK(ga.got({&a, &b}, 5).empty());
 }
 
 TEST_CASE("steam_link: nobody outside the lobby gets a way in") {

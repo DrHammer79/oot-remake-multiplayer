@@ -52,6 +52,7 @@ if ($null -eq $password) {
     $madePassword = $true
 }
 if (-not (Test-CoopPassword $password)) { Write-Host 'server_password: no spaces, at most 128 characters. The server was not started.'; exit 1 }
+if (-not $madePassword -and -not (Test-CoopHostPassword $password)) { Write-Host 'server_password: at least 6 characters. The server was not started.'; exit 1 }
 $env:OOT_COOP_SERVER_PASSWORD = $password
 $access += @('--password-env', 'OOT_COOP_SERVER_PASSWORD')
 # The router forward (upnp = yes) and the relay (relay = address): docs/play-online.md.
@@ -65,6 +66,10 @@ if ($kitAccess.RelayKey) { $env:OOT_COOP_RELAY_KEY = $kitAccess.RelayKey }
 $access += @('--pvp', $(if ($kitAccess.Pvp) { 'on' } else { 'off' }))
 # Wait for the party (coop-options.ini party_wait = off turns it off; on by default, as the game's own Host).
 $access += @('--party-wait', $(if ($kitAccess.PartyWait) { 'on' } else { 'off' }))
+# One owner per boss for the whole fight (coop-options.ini boss_one_owner = off: the turns as before).
+$access += @('--boss-one-owner', $(if ($kitAccess.BossOneOwner) { 'on' } else { 'off' }))
+# A boss's own parts go with its owner (coop-options.ini boss_parts_follow_root = off: a player of their own, as before).
+$access += @('--boss-parts-follow-root', $(if ($kitAccess.BossPartsFollowRoot) { 'on' } else { 'off' }))
 
 $logs = Join-Path $kit 'logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null

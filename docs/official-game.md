@@ -33,7 +33,11 @@ relay, room and version and is at most 5 minutes old by the kit's clock. So:
   run). When they leave, the player who has been in the longest takes over (join order).
 - The player who hosts the progress gets no host powers there: no kick, ban or mute, no letting
   players in, no PvP, down-but-not-out or difficulty change. Moderation is the console's alone, and the
-  session keeps the server's settings. (The save's mod settings stay that player's.)
+  session keeps the server's settings. (The save's mod settings stay that player's.) Since 0.14.4 the server
+  moderates by itself too (fix-public-automod-0144, docs/protocol.md "Lobby"): a game that floods messages the
+  server refuses, or changes its mods mid-game, is kicked; and the players can vote one out (`/votekick N` in
+  the chat, or "Vote to kick" on the Lobby tab): a majority of the other games, at least 2, within 60 s.
+  Every kick shows in everyone's chat.
 - When everyone leaves, the session empties and resets (flags, objects, world); the next first
   player's save decides. Kept bans stay.
 - Public game rules (docs/play-online.md, "Public games"): no password, still encrypted, relay

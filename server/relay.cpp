@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "bind_host.hpp"
+#include "coop/protocol/join_password.hpp"
 
 namespace coop::server::relay {
 
@@ -36,6 +37,20 @@ Relay::Relay(RelayConfig config) : config_(std::move(config)) {
       return (static_cast<std::uint64_t>((*device)()) << 32) ^ static_cast<std::uint64_t>((*device)());
     };
   }
+  // (its own random_device: config_.random's numbers stay the join codes' alone)
+  std::random_device device;
+  for (std::uint8_t& b : source_secret_) b = static_cast<std::uint8_t>(device());
+}
+
+GuestSource Relay::source_of(std::uint32_t address) const {
+  // The address part only (not the port): a guest that comes back from a new port is the same guest.
+  const std::uint32_t v = first_bytes_value(address);
+  const std::uint8_t bytes[4] = {static_cast<std::uint8_t>(v >> 24), static_cast<std::uint8_t>(v >> 16),
+                                 static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)};
+  const auto mac = protocol::hmac_sha256(source_secret_, std::span<const std::uint8_t>(bytes, 4));
+  GuestSource out{};
+  std::copy_n(mac.begin(), out.size(), out.begin());
+  return out;
 }
 
 void Relay::say(const std::string& text) const {
@@ -459,6 +474,16 @@ void Relay::from_guest(Endpoint from, std::span<const std::uint8_t> bytes, std::
   m.payload.assign(bytes.begin(), bytes.end());
   ++stats_.to_host;
   out.push_back({s->link, encode(m)});
+  // fix-public-kick-ban-0144: the guest's source tag with the flow's first datagrams (after the data, so the link has
+  // the flow open; repeated, since a datagram can be lost). A link before 0.14.4 drops it.
+  if (Flow& f = s->flows[flow]; f.sources_sent < kGuestSourceRepeats) {
+    ++f.sources_sent;
+    Message tag;
+    tag.kind = Kind::kGuestSource;
+    tag.flow = flow;
+    tag.source = source_of(from.host);
+    out.push_back({s->link, encode(tag)});
+  }
 }
 
 std::size_t Relay::listed() const {

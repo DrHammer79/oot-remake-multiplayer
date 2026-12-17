@@ -22,7 +22,9 @@ function Slot([string]$text) {   # a fake binary with a co-op version slot (coop
     return , $b
 }
 function Write-Cmd([string]$path, [string[]]$lines) { [IO.File]::WriteAllText($path, ((@('@echo off') + $lines) -join $CRLF) + $CRLF) }
-function Run-Kit([string[]]$kitArgs) {
+# (the kits are Longshot 4 only, design-longshot4-install I6: every run gets a stand-in builder list unless -NoBuilders)
+function Run-Kit([string[]]$kitArgs, [switch]$NoBuilders) {
+    if (-not $NoBuilders -and $kitArgs -notcontains '-Builders') { $kitArgs += @('-Builders', $fakeBuilders) }
     $o = & powershell -NoProfile -ExecutionPolicy Bypass -File $kit -Worktree $repo -BuildDir $build -OutRoot $out -Python $py @kitArgs 2>&1 | Out-String
     return @{ code = $LASTEXITCODE; out = $o }
 }
@@ -42,6 +44,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $build 'CMakeCache.txt'), '')
     $nOk = Join-Path $t 'ninja-ok.cmd'; Write-Cmd $nOk @('echo ninja: Entering directory', 'echo [0/1] co-op version (git describe)')
     $nOld = Join-Path $t 'ninja-old.cmd'; Write-Cmd $nOld @('echo [1/2] Building CXX object a.obj', 'echo [2/2] Linking CXX shared module hookshot_coop.dll')
+    $fakeBuilders = Join-Path $t 'squadala-builders.json'; [IO.File]::WriteAllText($fakeBuilders, '{"v": 1}')
     $ghNone = Join-Path $t 'gh-none.ps1'; [IO.File]::WriteAllText($ghNone, 'Write-Output ''{"total_count":0,"artifacts":[]}''; exit 0')
 
     $r = Run-Kit @('-Candidate', $b, '-Ninja', $nOk, '-Gh', $ghNone)
@@ -80,6 +83,10 @@ try {
 
     $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone, '-WhatIf', '-LinuxFrom', 'artifact')
     Check '-WhatIf prints the plan, exit as the run would (3)' ($r.code -eq 3 -and $r.out -match 'program: ' -and $r.out -match 'PLAN kit dev-' -and $r.out -match 'KIT PLAN' -and $r.out -match 'compiles: none' -and -not (Test-Path $out)) $r.out
+    $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone, '-NoLinux', '-WhatIf') -NoBuilders
+    Check 'no builder list: the plan says no kit (Longshot 4 only), exit 3' ($r.code -eq 3 -and $r.out -match 'builders: NONE: no kit') $r.out
+    $r = Run-Kit @('-Candidate', $a, '-Ninja', $nOk, '-Gh', $ghNone, '-NoLinux') -NoBuilders
+    Check 'no builder list: no kit made (exit 3, says why)' ($r.code -eq 3 -and $r.out -match 'the kits are Longshot 4 only') $r.out
 
     $r = Run-Kit @('-Candidate', $b, '-Ninja', $nOk, '-Gh', $ghNone, '-WhatIf')
     Check '-WhatIf on a refused candidate still prints the plan (exit 2)' ($r.code -eq 2 -and $r.out -match 'REFUSED' -and $r.out -match 'KIT PLAN') $r.out

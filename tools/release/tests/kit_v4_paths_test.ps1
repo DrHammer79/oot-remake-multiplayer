@@ -17,10 +17,10 @@ function Write-Text([string]$Path, [string]$Text) {
     [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
 }
 
-# --- The guard: the v3/v4 game places are named only in kit-paths.ps1 (allowed: hookshot-build.ps1 and
-# game-core-files.txt until phase I6, discord_status.py until I5).
+# --- The guard: the v3/v4 game places are named only in kit-paths.ps1 (allowed: game-core-files.txt until the Linux
+# build.sh goes in phase I6's second part, discord_status.py until I5).
 $guard = 'bin.longshot|longshot_log|longshot_options\.ini|bug-reports|builds.default|language\.txt|longshot_vk|hs-cache|longshot_version\.txt'
-$allow = @('kit-paths.ps1', 'hookshot-build.ps1', 'game-core-files.txt', 'discord_status.py')
+$allow = @('kit-paths.ps1', 'game-core-files.txt', 'discord_status.py')
 $hits = @(Get-ChildItem -LiteralPath $scripts -File | Where-Object { $allow -notcontains $_.Name } |
     Select-String -Pattern $guard | ForEach-Object { "$($_.Filename):$($_.LineNumber)" })
 Check ($hits.Count -eq 0) "guard: no game place outside kit-paths.ps1 ($($hits -join ', '))"

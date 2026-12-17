@@ -2,7 +2,7 @@
 
 A small separate program (MIT, see LICENSE) that carries a co-op session through Valve's Steam Datagram Relay
 (App ID 480, "Spacewar"), so no player learns another player's internet address. The design is
-reports/design-steam-relay-0144 (coordination folder); this folder is phases 0 and 1.
+reports/design-steam-relay-0144 (coordination folder); this folder is phases 0, 1 and 5 (guest links).
 
 - It is not linked with the GPL co-op code. The game's module starts it as its own process and talks to it only over
   127.0.0.1 UDP: opaque game datagrams plus a few text control lines ("SQSL 1 ..."). It shares no code with the GPL tree.
@@ -13,14 +13,23 @@ reports/design-steam-relay-0144 (coordination folder); this folder is phases 0 a
 ## Control lines (127.0.0.1 UDP; every line starts "SQSL 1 ")
 - game to helper: `HOST <server port> <friends|public|invisible|private> <protocol> [host name]`, `JOIN <steam code>`,
   `ALIVE` (every 2 s; 15 s without one and the helper quits), `QUIT`.
-- helper to game: `STEAM on`, `RELAY <state>`, `READY <steam code>`, `OPEN <local port>`, `PING <who> <ms>`,
-  `PEER <n> in|out`, `FAIL <why>`, `BYE`.
+- helper to game: `STEAM on`, `RELAY <state>`, `READY <steam code>`, `OPEN <local port> [<link port>]`,
+  `PING <who> <ms>`, `PEER <n> in <port> <member>` / `PEER <n> out <port>` (the host's 127.0.0.1 port for that Steam
+  player toward the server, and its Steam member id: the server tells Steam guests apart by it), `FAIL <why>`, `BYE`.
 
 ## Between helpers (ISteamNetworkingMessages)
 - channel 0: the game's datagrams, unreliable, no Nagle (ENet keeps its own resends).
 - channel 1: `HELLO squadala 1` / `WELCOME squadala 1` / `FULL` / `PING t` / `PONG t` / `BYE`. A peer that is not
   in the host's lobby, or never says HELLO, gets nothing through.
+- channel 2 (guest links, phase 5): `[u16 link][sealed message]` between two guests of one lobby, unreliable.
 - ICE (direct UDP between the PCs) is turned off: only Valve's relays carry the traffic.
+
+## Guest links (phase 5; reports/design-direct-links-0142 "r4")
+The host's server offers two guests who both joined through Steam a link of their own for their player streams
+(PEER_OFFER: the other's Steam member id, never an address). On the link port (127.0.0.1) the game sends frames
+`[u8 kind][u16 link, little-endian]`: 1 OPEN + u64 member (a member of this lobby, not the host), 2 DATA + the sealed
+message, 3 CLOSE. The helper sends DATA to that member on channel 2 and hands the game channel 2 data only from the
+member a link names; a Steam session from another guest is taken only once an OPEN names it.
 
 ## Self test (phase 0 owner check)
 On PC 1 with Steam open: `squadala-steam-link --selftest` prints a code. On PC 2: `squadala-steam-link --selftest <code>`.

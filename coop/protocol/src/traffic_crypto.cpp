@@ -142,6 +142,24 @@ std::optional<TrafficKeys> derive_traffic_keys(const KeyPair& own, const KeyShar
   return keys;
 }
 
+TrafficKeys derive_peer_keys(const std::array<std::uint8_t, 32>& pair_key, bool lower) {
+  static constexpr char kPeerContext[] = "oot-coop peer link v1";
+  static constexpr char kLowerToHigher[] = "lower to higher";
+  static constexpr char kHigherToLower[] = "higher to lower";
+  std::array<std::uint8_t, 32> prk{};
+  crypto_blake2b_ctx ctx;
+  crypto_blake2b_keyed_init(&ctx, prk.size(), pair_key.data(), pair_key.size());
+  update(ctx, bytes_of(kPeerContext));
+  crypto_blake2b_final(&ctx, prk.data());
+  TrafficKeys keys;
+  const auto up = expand(prk, kLowerToHigher);
+  const auto down = expand(prk, kHigherToLower);
+  crypto_wipe(prk.data(), prk.size());
+  keys.send = lower ? up : down;
+  keys.receive = lower ? down : up;
+  return keys;
+}
+
 // ---------------------------------------------------------------- cipher
 
 TrafficCipher::TrafficCipher(const TrafficKeys& keys) : keys_(keys) {}

@@ -146,6 +146,7 @@ class Relay {
   struct Flow {
     Endpoint guest;
     std::uint64_t last_ms = 0;
+    std::uint8_t sources_sent = 0;  // kGuestSource sent with this many of its datagrams (kGuestSourceRepeats)
   };
   struct Session {
     std::uint64_t token = 0;
@@ -220,6 +221,10 @@ class Relay {
   std::map<std::uint32_t, Direct> directs_;  // by ticket
   std::uint32_t next_ticket_ = 0;
   std::uint64_t list_order_ = 0;  // a number that goes up with each new listing (newest first)
+  // kGuestSource (fix-public-kick-ban-0144): this relay's own secret, random at start, so a guest's tag is the same
+  // for every host on this relay while it runs, and nobody can work an address out of a tag.
+  std::array<std::uint8_t, 32> source_secret_{};
+  GuestSource source_of(std::uint32_t address) const;
 };
 
 // The relay on a UDP port.

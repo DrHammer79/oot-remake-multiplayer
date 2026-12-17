@@ -369,6 +369,14 @@ bool RelayLink::start(std::string& error) {
   return true;
 }
 
+std::optional<GuestSource> RelayLink::source_of_port(std::uint16_t port) const {
+  if (port == 0) return std::nullopt;
+  for (const auto& [id, flow] : flows_) {
+    if (flow.port == port) return flow.source;
+  }
+  return std::nullopt;
+}
+
 void RelayLink::send_relay(const Message& m) {
   const std::vector<std::uint8_t> bytes = encode(m);
   ENetBuffer buffer;
@@ -464,6 +472,7 @@ void RelayLink::handle(const Message& m, std::uint64_t now) {
           return;
         }
         enet_socket_set_option(flow.socket, ENET_SOCKOPT_NONBLOCK, 1);
+        if (ENetAddress local{}; enet_socket_get_address(flow.socket, &local) == 0) flow.port = local.port;
         it = flows_.emplace(m.flow, flow).first;
         say("a guest came in through the relay (" + std::to_string(flows_.size()) + " now)");
       }
@@ -477,6 +486,10 @@ void RelayLink::handle(const Message& m, std::uint64_t now) {
     case Kind::kRelayClose:
       last_heard_ms_ = now;
       close_flow(m.flow, false);
+      return;
+    case Kind::kGuestSource:
+      // (the relay sends it after the flow's data, so the flow is open; a full link has none to keep it for)
+      if (auto it = flows_.find(m.flow); it != flows_.end()) it->second.source = m.source;
       return;
     case Kind::kDirectAnswer: {
       // A guest's answer code (the direct way): the host's server checks it; only a code made with the join

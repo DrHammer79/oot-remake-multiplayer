@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
+#include <sstream>
 #include <thread>
 
 #include <enet/enet.h>
@@ -67,7 +68,55 @@ std::string Utf8(const std::filesystem::path& p) {
     return std::string(s.begin(), s.end());
 }
 
+bool Number(const std::string& word, std::uint64_t max, std::uint64_t& out) {
+    if (word.empty() || word.size() > 20) return false;
+    std::uint64_t v = 0;
+    for (const char c : word) {
+        if (c < '0' || c > '9') return false;
+        const std::uint64_t digit = static_cast<std::uint64_t>(c - '0');
+        if (v > (max - digit) / 10) return false;
+        v = v * 10 + digit;
+    }
+    out = v;
+    return true;
+}
+
+std::vector<std::string> Words(const std::string& line) {
+    std::vector<std::string> out;
+    std::istringstream in(line);
+    std::string w;
+    while (in >> w) out.push_back(w);
+    return out;
+}
+
 }  // namespace
+
+bool ParsePeerLine(const std::string& line, std::uint16_t& port, std::uint64_t& member) {
+    const std::vector<std::string> w = Words(line);
+    std::uint64_t p = 0, m = 0;
+    if (w.size() < 4 || w[0] != "PEER" || !Number(w[3], 65535, p) || p == 0) return false;
+    if (w[2] == "in" && w.size() >= 5 && Number(w[4], ~std::uint64_t{0}, m) && m != 0) {
+        port = static_cast<std::uint16_t>(p);
+        member = m;
+        return true;
+    }
+    if (w[2] == "out") {
+        port = static_cast<std::uint16_t>(p);
+        member = 0;
+        return true;
+    }
+    return false;
+}
+
+bool ParseOpenLine(const std::string& line, std::uint16_t& game_port, std::uint16_t& link_port) {
+    const std::vector<std::string> w = Words(line);
+    std::uint64_t g = 0, l = 0;
+    if (w.size() < 2 || w[0] != "OPEN" || !Number(w[1], 65535, g) || g == 0) return false;
+    if (w.size() >= 3 && (!Number(w[2], 65535, l))) l = 0;
+    game_port = static_cast<std::uint16_t>(g);
+    link_port = static_cast<std::uint16_t>(l);
+    return true;
+}
 
 bool IsSteamCode(std::string_view text) {
     while (!text.empty() && text.front() == ' ') text.remove_prefix(1);

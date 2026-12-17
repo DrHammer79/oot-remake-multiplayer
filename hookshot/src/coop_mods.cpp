@@ -668,6 +668,23 @@ bool Loader::SetOn(std::string_view name, bool on, std::string* problem) {
     return SaveLocked(problem);
 }
 
+std::optional<CoopProfileMods::Switch> Loader::SwitchOf(std::string_view name) const {
+    if (!v4_) return std::nullopt;
+    const std::lock_guard lock(mutex_);
+    const Mod* m = Find(name);
+    if (m == nullptr || !m->listable || m->folder_off || ModuleOnlyLocked(*m)) return std::nullopt;
+    const std::string id = IdOf(m->name);
+    // (as saved: the profile's entry; a folder with no entry is on unless the list records folders off)
+    bool on = !list_.recorded;
+    for (const CoopProfileMods::Entry& e : list_.entries) {
+        if (e.id == id) {
+            on = e.on;   // (an id twice: its first entry counts, list.rs)
+            break;
+        }
+    }
+    return CoopProfileMods::Switch{id, "mods/" + ToUtf8(m->folder.filename()), on};
+}
+
 bool Loader::AskOn(std::string_view name, bool on, std::string* problem) {
     if (!v4_) {
         return SetOn(name, on, problem);

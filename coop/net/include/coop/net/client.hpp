@@ -109,6 +109,7 @@
 #include <vector>
 
 #include "coop/net/clock.hpp"
+#include "coop/net/peer_links.hpp"
 #include "coop/net/path_mark.hpp"
 #include "coop/net/traffic.hpp"
 #include <bitset>
@@ -197,6 +198,11 @@ struct ClientConfig {
   std::uint32_t ring_interval_ms = 1000;
   // build-sync-net-lanes-0144 P2 (sync_switches.hpp): the types a switched-off sync feature neither sends nor takes.
   std::vector<std::uint16_t> off_types;
+  // Steam guest links (design-steam-relay-0144 phase 5): joined through the Steam link, the guest helper's link port
+  // on 127.0.0.1 (its "OPEN <game port> <link port>"); 0: none, and PEER_OFFERs are ignored.
+  std::uint16_t steam_link_port = 0;
+  // The game's log for the links' lines ("coop: net: Steam link with P3 up"); empty: none.
+  std::function<void(const std::string&)> log;
 };
 
 // ENet flags for a packet on `channel`: 0 to 2 reliable and ordered, 3 and 4
@@ -399,6 +405,7 @@ class Client {
   // The join password from the next connection on (the host changed it while
   // this game is in: a reconnect proves the new one). Same thread as service().
   void set_join_password(std::string password) { config_.join_password = std::move(password); }
+  const std::string& join_password() const { return config_.join_password; }
   // A new nickname: every HELLO from now on carries it, and a running session is told (PLAYER_NAME). players()
   // changes when the server's answer is in. False, with nothing changed, for a name no message can carry. A
   // server that does not know PLAYER_NAME says nothing: the others see the new name from the next join.
@@ -620,6 +627,11 @@ class Client {
   std::uint64_t name_taken_since_us_ = 0;  // the first "name taken" in a row, 0: none
   std::uint64_t last_receive_us_ = 0;  // last packet from the server, 0: none this attempt
   LinkInfo link_;  // ENet's values, read after each service() with a peer
+  // Steam guest links: the links and our loopback socket to the guest helper (an ENetSocket; -1 none).
+  std::unique_ptr<PeerLinks> peer_links_;
+  std::intptr_t link_socket_ = -1;
+  void open_peer_links();
+  void service_peer_links();
   std::unique_ptr<LateRound> late_round_;  // service(): a late round reads before ENet judges (enet_late_round.hpp)
   std::uint32_t name_taken_retries_ = 0;
   bool small_datagrams_ = false;
