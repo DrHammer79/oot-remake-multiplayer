@@ -69,9 +69,9 @@ JoinProofBytes join_proof(std::string_view password, const JoinNonce& nonce,
 // Compares two proofs in a time that does not depend on where they differ.
 bool same_proof(const JoinProofBytes& a, const JoinProofBytes& b);
 
-// 32 fresh bytes from the OS's cryptographic random source, called directly
-// (BCryptGenRandom, getrandom, arc4random_buf): nonces, rejoin tokens and the
-// X25519 secrets (traffic_crypto.hpp). Stops the program if there is none.
+// 32 fresh bytes from the OS's cryptographic random source (os_random.hpp):
+// nonces, rejoin tokens and the X25519 secrets (traffic_crypto.hpp). Stops the
+// program if there is none.
 JoinNonce random_nonce();
 
 }  // namespace coop::protocol

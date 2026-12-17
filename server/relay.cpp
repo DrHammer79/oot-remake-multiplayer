@@ -5,12 +5,11 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <memory>
-#include <random>
 #include <utility>
 
 #include "bind_host.hpp"
 #include "coop/protocol/join_password.hpp"
+#include "coop/protocol/os_random.hpp"
 #include "coop/protocol/player_id.hpp"
 
 namespace coop::server::relay {
@@ -34,15 +33,8 @@ std::string address_text(std::uint32_t enet_host) {
 }
 
 Relay::Relay(RelayConfig config) : config_(std::move(config)) {
-  if (!config_.random) {
-    auto device = std::make_shared<std::random_device>();
-    config_.random = [device] {
-      return (static_cast<std::uint64_t>((*device)()) << 32) ^ static_cast<std::uint64_t>((*device)());
-    };
-  }
-  // (its own random_device: config_.random's numbers stay the join codes' alone)
-  std::random_device device;
-  for (std::uint8_t& b : source_secret_) b = static_cast<std::uint8_t>(device());
+  if (!config_.random) config_.random = protocol::os_random_u64;
+  protocol::os_random(source_secret_);  // (not config_.random: its numbers stay the join codes' alone)
   if (config_.source_secret) source_secret_ = *config_.source_secret;
 }
 
