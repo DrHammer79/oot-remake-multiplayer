@@ -170,10 +170,12 @@ KeptBans open_kept_bans(const std::string& old_bans_file, std::int32_t today) {
   // Phase 2: the players this host knows. None yet (the first hosting after the update): a fresh one "since" today.
   out.known_path = utf8(dir / "coop-known.txt");
   if (std::filesystem::is_regular_file(dir / "coop-known.txt", ec)) {
+    // (at most kMaxKnownFileBytes is read: a huge or damaged file cannot fill the memory; kMaxKnownLines fit well in it)
     std::ifstream in(dir / "coop-known.txt", std::ios::binary);
-    std::ostringstream text;
-    text << in.rdbuf();
-    out.known = std::make_shared<KnownPlayers>(KnownPlayers::parse(text.str()));
+    std::string text(kMaxKnownFileBytes, '\0');
+    in.read(text.data(), static_cast<std::streamsize>(text.size()));
+    text.resize(static_cast<std::size_t>(std::max<std::streamsize>(in.gcount(), 0)));
+    out.known = std::make_shared<KnownPlayers>(KnownPlayers::parse(text));
     out.known_written = out.known->version();
   } else {
     out.known = std::make_shared<KnownPlayers>(KnownPlayers::fresh(today));   // (written at the first save)
