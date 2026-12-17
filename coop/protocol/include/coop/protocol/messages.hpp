@@ -118,6 +118,8 @@ enum class MessageType : std::uint16_t {
   boss_alive = 522,
   join_knock = 525,  // 525 to 529: the host lets joiners in (docs/protocol.md, "Host approval")
   join_allow = 526,
+  host_id = 527,     // design-perma-ban-0144: the host's signed id, right before JOIN_CHALLENGE
+  player_id = 528,   // design-perma-ban-0144: the game's sealed player id, right before JOIN_PROOF
   bomb_take = 530,  // 530 to 534: a bomb changes hands (docs/protocol.md, "Bomb hand-over")
   bomb_answer = 531,
   bomb_share = 532,
@@ -176,7 +178,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              DbnoMode, DbnoStatus, DbnoRevive, DbnoThreat, Difficulty, BossDifficulty, VoiceFrame,
                              ModList, ModSettings, ModData, LobbyAction, LobbyMutes, LobbyResult,
                              LocalJoin, LocalJoined, LocalLeave, LocalSample, LocalMessage, LinkSound, LinkEffect,
-                             BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
+                             BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow, HostId, PlayerId,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
                              PlayerInput, PlayerForm, FormMoves, KillCredit, HorseHit, PlayerName,

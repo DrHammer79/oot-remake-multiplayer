@@ -327,6 +327,12 @@ std::optional<CommandLine> parse_command_line(const std::vector<std::string>& ar
         }
         line.relay_list = args[++i];
       }
+    } else if (arg == "--source-key-file") {
+      if (!has_value || args[i + 1].empty()) {
+        error = "--source-key-file needs the path of the file that keeps the relay's source-tag secret";
+        return std::nullopt;
+      }
+      line.source_key_file = args[++i];
     } else if (arg == "--relay-max-per-address") {
       std::uint32_t n = 0;
       if (!has_value || !parse_number(args[++i], n) || n < 1 || n > 64) {
@@ -396,6 +402,10 @@ std::optional<CommandLine> parse_command_line(const std::vector<std::string>& ar
   }
   if (!line.join.empty() && (line.relay || line.upnp || line.invite || !line.relay_via.empty())) {
     error = "--join runs Join.bat's helper; it cannot also host (--upnp, --invite, --relay, --relay-via)";
+    return std::nullopt;
+  }
+  if (!line.source_key_file.empty() && !line.relay) {
+    error = "--source-key-file is the relay's: it needs --relay";
     return std::nullopt;
   }
   if (line.relay_max_per_address != 0 && !line.relay) {
@@ -470,6 +480,7 @@ const char* usage() {
          "                   relay, hosts must give it; with --relay-via, the one\n"
          "                   to give\n"
          "  --relay-max-per-address N  with --relay, N sessions from one address\n"
+         "  --source-key-file PATH  with --relay, keep the guests' source-tag secret there over restarts\n"
          "                   (1 to 64, default 2; for a test relay that one PC hosts\n"
          "                   many rooms on, public relays keep 2)\n"
          "  --invite         learn this PC's internet address (STUN), print an invite\n"

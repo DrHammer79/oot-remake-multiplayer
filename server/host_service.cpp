@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <span>
+#include <sstream>
 #include <utility>
 
 #include "coop/protocol/join_password.hpp"
@@ -101,27 +102,95 @@ std::string HostService::memory_line() const {
   return host_memory_line(server_->session().sizes(), server_->queues());
 }
 
-std::vector<std::string> read_ban_file(const std::string& path) {
-  std::vector<std::string> out;
+std::vector<protocol::PlayerKey> read_old_ban_keys(const std::string& path) {
+  std::vector<protocol::PlayerKey> out;
   if (path.empty()) return out;
   std::ifstream in(std::filesystem::path(std::u8string(path.begin(), path.end())));
   std::string line;
-  while (std::getline(in, line) && out.size() < 4096) {
+  while (std::getline(in, line) && out.size() < kMaxBanLines) {
     while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-    const bool ok = line.size() > 2 && line.size() <= 2 + 64 && line.rfind("k:", 0) == 0 &&
-                    line.find_first_not_of("0123456789abcdef", 2) == std::string::npos;
-    if (ok) out.push_back(line);
+    if (line.size() != 2 + 32 || line.rfind("k:", 0) != 0 ||
+        line.find_first_not_of("0123456789abcdef", 2) != std::string::npos) {
+      continue;
+    }
+    protocol::PlayerKey key{};
+    for (std::size_t i = 0; i < key.size(); ++i) {
+      key[i] = static_cast<std::uint8_t>(std::stoi(line.substr(2 + 2 * i, 2), nullptr, 16));
+    }
+    if (std::find(out.begin(), out.end(), key) == out.end()) out.push_back(key);
   }
-  std::sort(out.begin(), out.end());
-  out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
 }
 
-void write_ban_file(const std::string& path, const std::vector<std::string>& bans) {
-  std::ofstream out(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary | std::ios::trunc);
-  out << "# Players this host banned (their player key). They stay banned in every game you host.\n"
-         "# Delete a line (or this file) to let that player in again.\n";
-  for (const std::string& id : bans) out << id << "\n";
+std::int32_t today_utc() {
+  using namespace std::chrono;
+  return static_cast<std::int32_t>(duration_cast<hours>(system_clock::now().time_since_epoch()).count() / 24);
+}
+
+KeptBans open_kept_bans(const std::string& old_bans_file, std::int32_t today) {
+  KeptBans out;
+  if (old_bans_file.empty()) {
+    out.identity = HostIdentity::fresh();
+    out.list = std::make_shared<BanList>();
+    return out;
+  }
+  const std::filesystem::path old_file(std::u8string(old_bans_file.begin(), old_bans_file.end()));
+  const std::filesystem::path dir = old_file.parent_path();
+  const auto utf8 = [](const std::filesystem::path& p) {
+    const std::u8string s = p.u8string();
+    return std::string(s.begin(), s.end());
+  };
+  std::string key_note;
+  out.identity = HostIdentity::load_or_make(utf8(dir / "coop-host-key.txt"), key_note);
+  out.list_path = utf8(dir / "coop-banlist.txt");
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(dir / "coop-banlist.txt", ec)) {
+    std::ifstream in(dir / "coop-banlist.txt", std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    out.list = std::make_shared<BanList>(BanList::parse(text.str()));
+    out.written = out.list->version();
+  } else {
+    out.list = std::make_shared<BanList>(BanList::parse(
+        "# The players this host banned (design-perma-ban-0144). Each ban keeps every id seen of that player, hashed\n"
+        "# for this host only, so a new name, key or copy of the kit does not get them back in. Delete a line to undo\n"
+        "# it; /bans and /unban N do the same.\n"));
+    std::size_t taken = 0;
+    for (const protocol::PlayerKey& key : read_old_ban_keys(old_bans_file)) {   // (read once; the old file stays)
+      if (out.list->add_old_ban(protocol::id_hex(protocol::old_key_hk(out.identity->public_key(), key)), today) != 0) {
+        ++taken;
+      }
+    }
+    if (taken != 0) out.note = std::to_string(taken) + " earlier ban(s) taken into the ban list";
+  }
+  if (!key_note.empty()) out.note += (out.note.empty() ? "" : "; ") + key_note;
+  if (out.list->expire(today)) out.written = 0;
+  return out;
+}
+
+void save_kept_bans(KeptBans& bans) {
+  if (bans.list_path.empty() || !bans.list || bans.list->version() == bans.written ||
+      bans.list->version() == bans.failed) {
+    return;   // (no change, or this version could not be written: not again every tick)
+  }
+  const std::filesystem::path path(std::u8string(bans.list_path.begin(), bans.list_path.end()));
+  const std::filesystem::path temp = path.string() + ".new";
+  {
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    out << bans.list->text();
+    if (!out.good()) {
+      bans.failed = bans.list->version();
+      return;
+    }
+  }
+  std::error_code ec;
+  std::filesystem::rename(temp, path, ec);
+  if (!ec) {
+    bans.written = bans.list->version();
+  } else {
+    bans.failed = bans.list->version();
+    std::filesystem::remove(temp, ec);
+  }
 }
 
 void HostService::set_ngplus(std::uint8_t level) {

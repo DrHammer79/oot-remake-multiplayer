@@ -423,7 +423,9 @@ function Copy-SquadalaV3Saves([string]$V3Game, [string]$ToSaveDir) {
 # own output are not the player's.
 $script:SquadalaPlayerFiles = @('coop.ini', 'coop-options.ini', 'player-key.txt', 'coop-player.ini',
     'coop-name-checked.txt', 'coop-bans.txt', 'coop-saves.ini', 'coop-difficulty.ini', 'coop-ngplus.ini',
-    'coop-character-ages.txt', 'gold-race')
+    'coop-character-ages.txt', 'gold-race',
+    # design-perma-ban-0144: the player's id secret, the host's key and ban list, the players the host knows.
+    'player-id.txt', 'coop-host-key.txt', 'coop-banlist.txt', 'coop-known.txt')
 
 # The co-op module's one home, <version>\squadala\ (patch-v4 0027: two folders above the game program, whichever
 # builds\<name>\ the builder plays): hookshot_coop.dll and the runtime DLLs the kit carries beside it, the window icon,

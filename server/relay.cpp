@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <random>
 #include <utility>
 
 #include "bind_host.hpp"
 #include "coop/protocol/join_password.hpp"
+#include "coop/protocol/player_id.hpp"
 
 namespace coop::server::relay {
 
@@ -40,6 +43,38 @@ Relay::Relay(RelayConfig config) : config_(std::move(config)) {
   // (its own random_device: config_.random's numbers stay the join codes' alone)
   std::random_device device;
   for (std::uint8_t& b : source_secret_) b = static_cast<std::uint8_t>(device());
+  if (config_.source_secret) source_secret_ = *config_.source_secret;
+}
+
+std::optional<std::array<std::uint8_t, 32>> load_or_make_source_key(const std::string& path, std::string& note) {
+  const std::filesystem::path file(std::u8string(path.begin(), path.end()));
+  std::array<std::uint8_t, 32> key{};
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(file, ec)) {
+    std::ifstream in(file, std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+      if (line.empty() || line[0] == '#') continue;
+      if (line.size() != 64 || line.find_first_not_of("0123456789abcdef") != std::string::npos) break;
+      for (std::size_t i = 0; i < key.size(); ++i) {
+        key[i] = static_cast<std::uint8_t>(std::stoi(line.substr(2 * i, 2), nullptr, 16));
+      }
+      return key;
+    }
+    note = "the source key file does not read: a new one is made (guests' source tags change once)";
+  }
+  key = protocol::random_nonce();
+  std::filesystem::create_directories(file.parent_path(), ec);
+  std::ofstream out(file, std::ios::binary | std::ios::trunc);
+  out << "# The relay's source-tag secret (design-perma-ban-0144): keeps guests' tags over restarts. Never share it.\n"
+      << protocol::id_hex(key) << "\n";
+  if (!out.good()) {
+    note = "the source key could not be written: guests' source tags change at the next start";
+    return std::nullopt;
+  }
+  if (note.empty()) note = "a new source key was made";
+  return key;
 }
 
 GuestSource Relay::source_of(std::uint32_t address) const {

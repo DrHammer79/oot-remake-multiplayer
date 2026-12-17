@@ -8,11 +8,14 @@
 #include "coop/protocol/difficulty.hpp"
 #include "coop/protocol/join_password.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
+#include "coop/protocol/player_id.hpp"
 #include "coop/net/path_pair.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <sstream>
 #include <limits>
 #include <random>
 #include <set>
@@ -24,6 +27,13 @@ namespace coop::server {
 using namespace coop::protocol;
 
 namespace {
+
+// design-perma-ban-0144: a Steam account as the ban list keeps it (hashed with the host's key: the list gives none away).
+std::string steam_hash(const HostIdentity& ids, std::uint64_t member) {
+  std::uint8_t b[8];
+  for (int i = 0; i < 8; ++i) b[i] = static_cast<std::uint8_t>(member >> (8 * i));
+  return ids.keyed_hex("m", b);
+}
 
 char ascii_lower(char ch) {
   return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch;
@@ -111,17 +121,10 @@ Session::Session(SessionConfig config)
   while (room_id_ == 0) room_id_ = static_cast<std::uint32_t>(random());
   while (steam_salt_ == 0) steam_salt_ = (static_cast<std::uint64_t>(random()) << 32) ^ random();
   difficulty_ = lobby_difficulty();
-  for (const std::string& id : config_.kept_bans) {
-    if (id.rfind("k:", 0) == 0) banned_ids_.insert(id);   // (SessionConfig::kept_bans: keys only)
-  }
-}
-
-std::vector<std::string> Session::key_bans() const {
-  std::vector<std::string> out;
-  for (const std::string& id : banned_ids_) {
-    if (id.rfind("k:", 0) == 0 && id.find('/') == std::string::npos) out.push_back(id);
-  }
-  return out;   // (a std::set: sorted)
+  // design-perma-ban-0144: the kept list (the host's file, or one for this run) and the id its hashes use.
+  bans_ = config_.ban_list ? config_.ban_list : std::make_shared<BanList>();
+  ids_ = config_.host_identity ? config_.host_identity : HostIdentity::fresh();
+  bans_->expire(today());
 }
 
 bool Session::connected(ConnectionId id, std::uint64_t now_us,
@@ -263,6 +266,14 @@ void Session::received(ConnectionId id, std::uint8_t channel,
   if (c.state == State::awaiting_proof) {
     if (const auto* proof = std::get_if<JoinProof>(&message)) {
       on_join_proof(id, c, *proof, now_us);
+    } else if (const auto* pid = std::get_if<PlayerId>(&message)) {
+      // design-perma-ban-0144: the first one only (a second, or one with no HOST_ID sent, is dropped); kept sealed
+      // until the proof gives the keys, and opened only after the password proves (on_join_proof).
+      if (c.sealed_player_id || !config_.host_identity) {
+        ++stats_.player_id_stray;
+      } else {
+        c.sealed_player_id = pid->sealed;
+      }
     } else if (std::holds_alternative<Hello>(message)) {
       ++stats_.repeated_hello;  // one HELLO, one nonce: no fresh nonce on asking again
     } else {
@@ -276,6 +287,10 @@ void Session::received(ConnectionId id, std::uint8_t channel,
   }
   if (std::holds_alternative<JoinProof>(message)) {
     ++stats_.stray_proof;  // a joined player's: never relayed
+    return;
+  }
+  if (std::holds_alternative<PlayerId>(message)) {
+    ++stats_.player_id_stray;  // after the proof: never relayed
     return;
   }
   if (std::holds_alternative<RejoinClaim>(message)) {
@@ -313,6 +328,14 @@ void Session::on_hello(ConnectionId id, Connection& c, const Hello& hello,
   c.pending_hello = hello;
   c.nonce = random_nonce();
   c.key_pair = std::make_shared<const KeyPair>(KeyPair::generate());
+  c.sealed_player_id.reset();
+  // design-perma-ban-0144: the host's id, signed for this join, right before the challenge (older games drop it).
+  if (config_.host_identity) {
+    std::vector<std::uint8_t> packet;
+    const HostId host_id{config_.host_identity->public_key(),
+                         config_.host_identity->sign_join(c.nonce, *hello.key_share, c.key_pair->share())};
+    if (encode(host_id, packet) == Error::none) actions_.push_back(SendAction{id, kChannelSession, std::move(packet)});
+  }
   const JoinChallenge challenge{c.nonce, c.key_pair->share()};
   c.challenge_packet.clear();
   if (encode(challenge, c.challenge_packet) != Error::none) return;
@@ -324,6 +347,9 @@ void Session::on_join_proof(ConnectionId id, Connection& c, const JoinProof& pro
   const Hello hello = *c.pending_hello;
   c.pending_hello.reset();
   std::shared_ptr<const KeyPair> key_pair = std::move(c.key_pair);
+  const JoinNonce join_nonce = c.nonce;   // (PLAYER_ID is checked over it, after the password)
+  std::optional<std::vector<std::uint8_t>> sealed_id = std::move(c.sealed_player_id);
+  c.sealed_player_id.reset();
   // Bound to both key shares: a proof relayed by someone who swapped them
   // (to sit in the middle) does not match.
   const auto proves = [&](const std::string& password) {
@@ -385,6 +411,35 @@ void Session::on_join_proof(ConnectionId id, Connection& c, const JoinProof& pro
   if (proof.player_key) {
     player_key = open_player_key(keys->receive, *proof.player_key);
     if (!player_key) ++stats_.lobby_bad_key;
+  }
+  // design-perma-ban-0144: PLAYER_ID, opened only now (the password proved): a player id signed for this join and this
+  // host. It replaces the raw key: the Lobby knows a proven player by its tag (player_tag), which differs per host.
+  c.id_p.clear();
+  c.id_pcs.clear();
+  c.old_key_proof.reset();
+  c.own_pc = false;
+  if (sealed_id && config_.host_identity) {
+    const auto plain = open_player_id(keys->receive, *sealed_id);
+    const auto body = plain ? read_player_id(*plain) : std::nullopt;
+    if (body && player_id_signed(*body, config_.host_identity->public_key(), join_nonce, *hello.key_share,
+                                 key_pair->share())) {
+      ++stats_.players_proved;
+      player_key = player_tag(body->key);
+      c.id_p = id_hex(*player_key);
+      for (const PcPart& part : body->pcs) {
+        const bool own = std::find(config_.own_pc.begin(), config_.own_pc.end(), part) != config_.own_pc.end();
+        if (own) c.own_pc = true;
+        else c.id_pcs.push_back(id_hex(part));
+      }
+      if (body->old_key_tag != OldKeyTag{}) {
+        c.old_key_proof = body->old_key_tag;
+        c.id_nonce = join_nonce;
+        c.id_client_share = *hello.key_share;
+        c.id_server_share = key_pair->share();
+      }
+    } else {
+      ++stats_.player_id_bad;
+    }
   }
   actions_.push_back(EncryptAction{id, *keys});
   keys->wipe();
@@ -466,6 +521,9 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     refuse(id, c, RefuseReason::banned, now_us, "banned by the host");
     return;
   }
+  // design-perma-ban-0144: the host's kept ban list, at the one gate every join passes (a rejoin and a held knock let
+  // in come through here too).
+  if (!ban_gate(id, c, hello, player_key, approved, now_us)) return;
   // A public game (fix-public-kick-ban-0144): a kicked player waits out its hold, under any name or key from the
   // same source; and nobody joins without a key (nothing to keep it out by). The first player in hosts.
   if (config_.public_game && (config_.dedicated || player_count() != 0)) {
@@ -1297,6 +1355,28 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     std::transform(head.begin(), head.end(), head.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     if (head == "/votekick" || head == "/votekick ") {
       on_vote_kick(id, c, chat->text, now_us);
+      return;
+    }
+    // design-perma-ban-0144: the host's "/bans" and "/unban N" in its chat (until the Lobby tab's page), never relayed.
+    if (hosts_rules(id) && (head == "/bans" || head.rfind("/bans ", 0) == 0 || head.rfind("/unban ", 0) == 0)) {
+      std::vector<std::string> w;
+      std::istringstream in(chat->text);
+      for (std::string word; in >> word;) w.push_back(word);
+      if (!w.empty()) {
+        std::transform(w[0].begin(), w[0].end(), w[0].begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+      }
+      // (only a number of at most 4 digits reaches ban_admin: "/unban Riley" is told how, never thrown on)
+      const bool number = w.size() == 2 && !w[1].empty() && w[1].size() <= 4 &&
+                          w[1].find_first_not_of("0123456789") == std::string::npos;
+      const std::string answer = (w.size() == 1 && w[0] == "/bans") || (!w.empty() && w[0] == "/unban" && number)
+                                     ? ban_admin(w)
+                                     : std::string("bans: /bans lists them, /unban N lifts one");
+      // One chat line each (a CHAT line holds no line break).
+      std::istringstream lines(answer);
+      for (std::string line; std::getline(lines, line);) {
+        const std::size_t text = line.find_first_not_of(' ');
+        if (text != std::string::npos) say_to(id, line.substr(text));
+      }
       return;
     }
   }
@@ -5296,10 +5376,20 @@ std::optional<LobbyResultCode> Session::apply_lobby(const LobbyAction& a, std::o
     // in a public game, and for a player without a key, it is. A seat goes by its game's key and seat alone.
     const bool own_address = t.address && (ipv4_of(*t.address) >> 24) == 127;
     if (ban) {
-      banned_ids_.insert(key);
-      if (!t.parent && !t.source.empty()) banned_sources_.insert(t.source);
-      if (!t.parent && t.address && !own_address && (config_.public_game || !t.player_key)) {
-        banned_addresses_.insert(*t.address);
+      // design-perma-ban-0144: kept in the host's list (every id seen of that player: player id, PC, proven Steam
+      // account, old key, network) when the console or a game on the server's own PC bans. A seat, a hand-over host's
+      // ban (not their list), or nothing to keep it by: this session only, as before.
+      std::size_t kept = 0;
+      if (!t.parent && ban_kept_by(actor)) {
+        kept = bans_->add_ban(ban_candidate(t, t.player_key), t.nickname, today());
+        if (kept != 0) log("ban " + std::to_string(kept) + " kept: " + who);
+      }
+      if (kept == 0) {
+        banned_ids_.insert(key);
+        if (!t.parent && !t.source.empty()) banned_sources_.insert(t.source);
+        if (!t.parent && t.address && !own_address && (config_.public_game || !t.player_key)) {
+          banned_addresses_.insert(*t.address);
+        }
       }
     } else if (config_.public_game) {
       // A public game's kick holds the player out for kick_hold_us (it was straight back with a new key or name).
@@ -5390,6 +5480,23 @@ void Session::note_refused(Connection& c, const char* what, std::uint64_t now_us
 }
 
 void Session::run_auto_kicks(std::uint64_t now_us) {
+  // design-perma-ban-0144: a player in whose proven Steam way matched a kept ban (take_probe) goes as banned.
+  std::vector<ConnectionId> banned_out;
+  for (auto& [id, c] : connections_) {
+    if (!c.ban_out) continue;
+    c.ban_out = false;
+    if (c.state == State::joined && !c.parent && !(!config_.dedicated && host_ && same_game(id, *host_))) {
+      banned_out.push_back(id);
+    }
+  }
+  for (const ConnectionId id : banned_out) {
+    ++stats_.lobby_banned;
+    send(id, kChannelSession, Refused{RefuseReason::banned});
+    actions_.push_back(DisconnectAction{id});
+    const std::string name = connections_.at(id).nickname;
+    remove_player(id, LeaveReason::kicked, now_us, "banned: its Steam account is on the host's ban list");
+    say_to_all(name + " was banned by the host");
+  }
   std::vector<std::pair<ConnectionId, std::string>> due;
   for (auto& [id, c] : connections_) {
     if (c.auto_kick_why.empty()) continue;
@@ -5538,7 +5645,7 @@ std::string Session::admin(std::string_view line, std::uint64_t now_us) {
     i = j;
   }
   const std::string help =
-      "commands: /players, /kick N, /ban N, /unban KEYID, /mute N voice|chat, /unmute N voice|chat";
+      "commands: /players, /kick N, /ban N, /bans, /unban N, /mute N voice|chat, /unmute N voice|chat";
   if (w.empty()) return help;
   const auto number = [&](std::size_t at) -> std::optional<std::uint8_t> {
     if (w.size() <= at || w[at].empty() || w[at].size() > 3 ||
@@ -5581,6 +5688,10 @@ std::string Session::admin(std::string_view line, std::uint64_t now_us) {
     return w[0].substr(1) + " " + w[1] + " " + w[2] + ": " +
            said(apply_lobby(LobbyAction{kind, *number(1)}, std::nullopt, now_us, "the server"));
   }
+  if (w[0] == "/bans" || (w[0] == "/unban" && w.size() == 2 && !w[1].empty() && w[1].size() <= 4 &&
+                          w[1].find_first_not_of("0123456789") == std::string::npos)) {
+    return ban_admin(w);
+  }
   if (w[0] == "/unban" && w.size() == 2) {
     std::string want = w[1];
     if (want.rfind("k:", 0) != 0) want = "k:" + want;
@@ -5593,7 +5704,6 @@ std::string Session::admin(std::string_view line, std::uint64_t now_us) {
     }
     if (gone.size() != 1) return gone.empty() ? "unban: no ban with that key id" : "unban: more than one ban starts so";
     banned_ids_.erase(gone[0]);
-    std::erase(config_.kept_bans, gone[0]);
     log("a ban was lifted by the server (" + gone[0].substr(0, 14) + ")");
     return "unban: done";
   }
@@ -5626,6 +5736,123 @@ std::string Session::lobby_id(const std::string& nickname, const std::optional<P
 
 std::string Session::lobby_id(const Connection& c) const {
   return lobby_id(c.nickname, c.player_key, c.parent, c.seat);
+}
+
+std::int32_t Session::today() const {
+  if (config_.today) return config_.today();
+  using namespace std::chrono;
+  return static_cast<std::int32_t>(duration_cast<hours>(system_clock::now().time_since_epoch()).count() / 24);
+}
+
+BanCandidate Session::ban_candidate(const Connection& c, const std::optional<PlayerKey>& key) const {
+  BanCandidate who;
+  if (c.parent) return who;   // (a seat has no id of its own: its game's ban, or this seat for this session)
+  if (!c.id_p.empty()) {
+    who.p = c.id_p;
+    who.pcs = c.id_pcs;   // (the server's own PC's parts were never taken in: rule 1)
+    if (c.old_key_proof) {
+      const IdPublicKey host = ids_->public_key();
+      const OldKeyTag proof = *c.old_key_proof;
+      const JoinNonce nonce = c.id_nonce;
+      const KeyShare client = c.id_client_share, server = c.id_server_share;
+      who.old_proof = [=](const std::string& hk_hex) {
+        OldKeyTag hk{};
+        if (hk_hex.size() != hk.size() * 2) return false;
+        for (std::size_t i = 0; i < hk.size(); ++i) {
+          const auto v = [](char ch) { return ch <= '9' ? ch - '0' : ch - 'a' + 10; };
+          hk[i] = static_cast<std::uint8_t>((v(hk_hex[2 * i]) << 4) | v(hk_hex[2 * i + 1]));
+        }
+        return old_key_proof(hk, host, nonce, client, server) == proof;
+      };
+    }
+  } else if (key) {
+    who.k = id_hex(old_key_hk(ids_->public_key(), *key));   // an old game's raw key, as the list keeps it (hk)
+  }
+  // A Steam account the host's own helper named (Steam proved it), never one a game claims.
+  if (c.address && ipv4_of(*c.address) == 0x7f000001u && c.port) {
+    if (const auto it = steam_members_.find(*c.port); it != steam_members_.end() && it->second != 0) {
+      who.m = steam_hash(*ids_, it->second);
+    }
+  }
+  // The network: a relayed guest's source tag, or a direct guest's address (never this PC's own, 127.x), hashed.
+  if (c.source.rfind("s:", 0) == 0) {
+    who.net = ids_->keyed_hex("net", std::span<const std::uint8_t>(
+                                         reinterpret_cast<const std::uint8_t*>(c.source.data()), c.source.size()));
+  } else if (c.source.empty() && c.address && (ipv4_of(*c.address) >> 24) != 127) {
+    const std::uint32_t a = ipv4_of(*c.address);
+    const std::uint8_t b[4] = {static_cast<std::uint8_t>(a >> 24), static_cast<std::uint8_t>(a >> 16),
+                               static_cast<std::uint8_t>(a >> 8), static_cast<std::uint8_t>(a)};
+    who.net = ids_->keyed_hex("net", b);
+  }
+  return who;
+}
+
+bool Session::ban_gate(ConnectionId id, Connection& c, const Hello& hello, const std::optional<PlayerKey>& key,
+                       bool approved, std::uint64_t now_us) {
+  if (c.parent) return true;   // (a seat: its game passed)
+  if (bans_->entries() == 0) return true;
+  // 1. The host's own PC is never matched or written down (its parts never reach the candidate); a game on it is
+  // known by its player id alone. An empty server window with a kept list: only a game on the host's PC comes first.
+  if (!c.own_pc && !config_.dedicated && player_count() == 0 && bans_->bans() != 0 && !config_.own_pc.empty()) {
+    ++stats_.host_not_in;
+    refuse(id, c, RefuseReason::not_let_in, now_us, "the host is not in yet (this server keeps a ban list)");
+    return false;
+  }
+  const BanMatch m = bans_->check(ban_candidate(c, key), today(), config_.public_game || config_.dedicated);
+  if (m.verdict == BanVerdict::banned) {
+    ++stats_.lobby_banned;
+    tell_turned_away(hello.nickname, m);
+    refuse(id, c, RefuseReason::banned, now_us, "ban " + std::to_string(m.number) + " (" + m.why + ")");
+    return false;
+  }
+  if (m.verdict != BanVerdict::ask || approved) return true;
+  ++stats_.bans_asked;
+  const std::string banned = m.name + ", banned " + (m.date.size() == 10 ? m.date.substr(5) : m.date);
+  const std::string reason = m.why == "same network"   ? "on the same network as " + banned
+                             : m.why == "PC seen with" ? "on a PC seen with " + banned
+                                                       : "has the same old key as " + banned;
+  if (config_.dedicated || !host_) {
+    refuse(id, c, RefuseReason::not_let_in, now_us, "nobody to ask about a player " + reason);
+    return false;
+  }
+  log(hello.nickname + " is held for the host: " + reason);
+  say_to(*host_, hello.nickname + " asks to join, " + reason + ". Change your join password too if they know it.");
+  hold(id, c, hello, key, now_us);
+  return false;
+}
+
+bool Session::ban_kept_by(std::optional<ConnectionId> actor) const {
+  if (!actor) return true;   // the server console (the official game's, a coop_server window's)
+  const auto it = connections_.find(game_of(*actor));
+  if (it == connections_.end()) return false;
+  if (it->second.own_pc) return true;
+  // This PC's id is not known (none readable): the host's own game is its 127.0.0.1 game with no relay or Steam tag.
+  // (a Steam guest is 127.0.0.1 with no source tag too: its helper port names it, so it never counts as the host's)
+  return config_.own_pc.empty() && it->second.address && ipv4_of(*it->second.address) == 0x7F000001u &&
+         it->second.source.empty() && !(it->second.port && steam_members_.contains(*it->second.port));
+}
+
+void Session::tell_turned_away(const std::string& nickname, const BanMatch& m) {
+  log("ban " + std::to_string(m.number) + " (" + m.why + ")");   // (never an id)
+  if (config_.dedicated || !host_) return;
+  if (told_turned_away_.size() >= 1024) told_turned_away_.clear();
+  if (!told_turned_away_.insert({m.number, today()}).second) return;   // once per ban and day
+  say_to(*host_, nickname + " was turned away: " + m.why + " as " + m.name + ", banned " +
+                     (m.date.size() == 10 ? m.date.substr(5) : m.date));
+}
+
+std::string Session::ban_admin(const std::vector<std::string>& w) {
+  if (w[0] == "/bans") {
+    const std::vector<std::string> lines = bans_->summary();
+    if (lines.empty()) return "bans: none kept";
+    std::string out = "bans: " + std::to_string(bans_->bans()) + " kept (/unban N lifts one)";
+    for (const std::string& line : lines) out += "\n  " + line;
+    return out;
+  }
+  const std::size_t n = static_cast<std::size_t>(std::stoul(w[1]));
+  if (!bans_->remove(n)) return "unban: no ban with that number (/bans shows them)";
+  log("ban " + w[1] + " was lifted");
+  return "unban: done";
 }
 
 bool Session::lobby_banned(const std::string& id, const std::string& nickname,
@@ -5862,10 +6089,8 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     hv_pending_ = false;
     hv_stage_told_ = HvStage::off;
     lobby_mutes_.clear();
-    banned_ids_.clear();
-    for (const std::string& id : config_.kept_bans) {   // (the host's kept bans stay: SessionConfig::kept_bans)
-      if (id.rfind("k:", 0) == 0) banned_ids_.insert(id);
-    }
+    banned_ids_.clear();   // (the host's kept list stays: bans_)
+    told_turned_away_.clear();
     banned_addresses_.clear();
     banned_sources_.clear();
     votes_.clear();
@@ -6989,6 +7214,15 @@ Session::ProbeTake Session::take_probe(std::span<const std::uint8_t> datagram, s
         if (c.path_on_steam != steam) {
           c.path_on_steam = steam;
           log("player " + std::to_string(c.number) + (steam ? ": moved to its Steam way" : ": moved back to its first way"));
+          // design-perma-ban-0144 (4.4): its Steam account is proven now (the host's helper named that port): checked
+          // against the kept list; a match is taken out as banned at the next tick.
+          if (steam && !c.own_pc && bans_->bans() != 0) {
+            if (const auto it = steam_members_.find(*steam_port); it != steam_members_.end() && it->second != 0) {
+              BanCandidate who;
+              who.m = steam_hash(*ids_, it->second);
+              if (bans_->check(who, today(), true).verdict == BanVerdict::banned) c.ban_out = true;
+            }
+          }
         }
         reply.kind = protocol::ProbeKind::moved;
         out.moved = id;
