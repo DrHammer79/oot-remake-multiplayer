@@ -2,16 +2,57 @@
 // The Trial of Courage arenas' floor markers (x, y, z, door facing x, z), at least 4 m apart, and each
 // arena's range (coop_rogue_spawn.cpp ArenaSpots; design-rogue-hordes appendix C).
 constexpr CoopDifficulty::Marker kRogueSpots[] = {
+    // BarinadeStage
+    {41.928f, 102.210f, -94.742f, 0.000f, -1.000f},
+    {42.268f, 102.017f, -112.102f, -0.000f, 1.000f},
+    {42.397f, 102.011f, -104.222f, -0.000f, -1.000f},
+    // GanondorfStage
+    {-0.014f, 157.651f, -40.702f, 0.000f, 1.000f},
+    {0.014f, 171.048f, -11.306f, 0.000f, 0.000f},
+    {0.066f, 156.618f, -9.424f, -0.000f, -1.000f},
+    {0.081f, 171.047f, -24.628f, 0.000f, 1.000f},
+    // StalfosWeakStage
+    {-0.006f, 105.500f, -51.540f, 0.000f, 0.000f},
+    // HyruleField_Child
+    {63.238f, 155.888f, 138.997f, -0.000f, -1.000f},
+    {90.307f, 148.413f, 82.154f, -0.000f, -1.000f},
+    {93.304f, 148.669f, 85.942f, -0.000f, -1.000f},
+    {130.717f, 153.256f, 138.720f, -0.000f, -1.000f},
+    {135.492f, 153.966f, 133.756f, -0.999f, 0.041f},
+    // HyruleField_Adult
+    {63.238f, 155.888f, 138.997f, -0.000f, -1.000f},
+    {90.307f, 148.413f, 82.154f, -0.000f, -1.000f},
+    {93.304f, 148.669f, 85.942f, -0.000f, -1.000f},
+    {130.717f, 153.256f, 138.720f, -0.000f, -1.000f},
+    {135.492f, 153.966f, 133.756f, -0.999f, 0.041f},
     {0.0f, 0.0f, 0.0f, 0.0f, 0.0f},  // (never empty; no arena's point)
 };
 constexpr RogueArenaSpots kRogueArenaSpots[] = {
-    {"BarinadeStage", 0, 0},
-    {"GanondorfStage", 0, 0},
-    {"StalfosWeakStage", 0, 0},
-    {"HyruleField_Child", 0, 0},
-    {"HyruleField_Adult", 0, 0},
+    {"BarinadeStage", 0, 3},
+    {"GanondorfStage", 3, 7},
+    {"StalfosWeakStage", 7, 8},
+    {"HyruleField_Child", 8, 13},
+    {"HyruleField_Adult", 13, 18},
 };
 // The field scenes' exit actors (x, z): the circle keeps R + 30 m from each (coop_rogue_arena.h).
 constexpr RogueFieldExit kRogueFieldExits[] = {
+    {"HyruleField_Child", -314.702f, 160.832f},
+    {"HyruleField_Child", -255.625f, 396.246f},
+    {"HyruleField_Child", -180.448f, 493.633f},
+    {"HyruleField_Child", -137.421f, 445.236f},
+    {"HyruleField_Child", 0.007f, 53.628f},
+    {"HyruleField_Child", 197.512f, 131.376f},
+    {"HyruleField_Child", 200.096f, 309.061f},
+    {"HyruleField_Child", 210.848f, 9.984f},
+    {"HyruleField_Child", 219.999f, 140.739f},
+    {"HyruleField_Adult", -314.702f, 160.832f},
+    {"HyruleField_Adult", -255.625f, 396.246f},
+    {"HyruleField_Adult", -180.448f, 493.633f},
+    {"HyruleField_Adult", -137.421f, 445.236f},
+    {"HyruleField_Adult", 0.007f, 53.628f},
+    {"HyruleField_Adult", 197.512f, 131.376f},
+    {"HyruleField_Adult", 200.096f, 309.061f},
+    {"HyruleField_Adult", 210.848f, 9.984f},
+    {"HyruleField_Adult", 219.999f, 140.739f},
     {"", 0.0f, 0.0f},  // (never empty; no exit)
 };
