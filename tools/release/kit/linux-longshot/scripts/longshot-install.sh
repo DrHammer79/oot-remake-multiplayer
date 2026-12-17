@@ -742,6 +742,9 @@ if not isinstance(m, dict):
     print("coop_puppet.json"); sys.exit()
 want = list((m.get("look_files") or {}).values())
 want += ["romfs/" + f for fs in (m.get("tunics") or {}).values() for f in (fs or [])]
+# (fix-pack-stale-why-0144: the own green tunic copy the module needs; a pack before npc-colour has none)
+if m.get("tunics_off") is not True:
+    want.append("coop_self/green.Angin_Tile_S_Alb.bntx.zs")
 gone = [f for f in want if f and not os.path.isfile(os.path.join(d, f))]
 if gone:
     print(gone[0])
@@ -818,7 +821,7 @@ squadala_pack_fail_tail() {
 }
 squadala_pack_make() {
     SQUADALA_PACK_MADE=0 SQUADALA_PACK_WHY=
-    local kit=$1 profile=$2 cache=$3 game=$4 tool=$1/data/tools/puppet_pack py stamp mod new old rc had=0 gap
+    local kit=$1 profile=$2 cache=$3 game=$4 tool=$1/data/tools/puppet_pack py stamp mod new old rc had=0 gap failed_bg=
     mod=$profile/mods/coop-puppet new=$profile/mods/_coop-puppet.new old=$profile/mods/_coop-puppet.old
     # (a kill between the two renames below left the pack as _coop-puppet.old: put it back before anything is removed)
     [[ ! -e $mod && -f $old/coop_puppet.json ]] && mv "$old" "$mod"
@@ -832,6 +835,7 @@ squadala_pack_make() {
     local note=$kit/data/pack-make.txt
     if squadala_pack_held "$note"; then
         say '  Puppet pack: a new one is still being made beside the game (started at an earlier start); this start plays with the pack in place, and the new one goes in at the next start.'
+        SQUADALA_PACK_WHY='a new pack was still being made beside the game (started at an earlier start): it goes in at the next start'
         return 0
     fi
     case $(head -n 1 "$note" 2>/dev/null) in
@@ -847,6 +851,7 @@ squadala_pack_make() {
                 fi
             fi ;;
         failed)
+            failed_bg=1
             say '  The puppet pack made beside the game last time could not be made (data/pack-make.log says why): the pack in place stays, and it is made again.'
             squadala_pack_fail_tail "$kit" "the make beside the game failed" ;;
     esac
@@ -860,7 +865,7 @@ squadala_pack_make() {
         [[ -n $py ]] && gap=$(squadala_pack_gap "$py" "$mod")
         if [[ -z $gap ]]; then
             say '  puppet pack: up to date (made again only when the pack tool or the Character Select characters change)'
-            SQUADALA_PACK_MADE=1
+            SQUADALA_PACK_MADE=1 SQUADALA_PACK_WHY='judged up to date (not made again)'
             return 0
         fi
         say "  puppet pack: $gap is missing from it, so it is made again."
@@ -890,6 +895,7 @@ squadala_pack_make() {
             disown 2>/dev/null || true
             if ((p_make > 0)); then p_ans="$p_make of $p_of parts are"; else p_ans='it is'; fi
             say "  Puppet pack: $p_ans being made again beside the game (about $p_min min); the game starts now with the pack in place, and the new pack goes in at your next start."
+            SQUADALA_PACK_WHY="being made again beside the game: it goes in at the next start${failed_bg:+; the make beside the game failed last time (data/pack-make.log says why)}"
             return 0
         fi
     fi

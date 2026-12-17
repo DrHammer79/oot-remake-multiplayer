@@ -78,6 +78,14 @@ bool PackPresent(const std::filesystem::path& game_dir);
 // <title id>/coop-puppet on 3: no user's folder names in a problem report), whether the folder is there without its
 // coop_puppet.json, a whole pack waiting beside it (_coop-puppet.new), and what the kit's start said (kPackWhyEnv).
 std::string PackMissingLine(const std::filesystem::path& game_dir);
+
+// fix-pack-stale-why-0144: what the kit's start said of a pack it kept in place without putting a new one in (a failed
+// make, one left for the next start, judged up to date): SQUADALA_PACK_KEPT_WHY, set by puppet-pack.ps1
+// Set-SquadalaPackWhyEnv and the Linux start.sh. Read by the old-pack lines (coop_look_live.cpp AgreeStartTunic).
+inline constexpr const char* kPackKeptWhyEnv = "SQUADALA_PACK_KEPT_WHY";
+
+// "the kit's start said: <why>" (one line, at most 240 characters of it), or that it said nothing of the pack.
+std::string PackKeptWhy();
 // A whole pack made while a game ran waits beside the pack's folder in _coop-puppet.new (its coop_puppet.json, written
 // last by every make); the next kit start puts it in (puppet-pack.ps1). design-no-pack-visible-players-0143 phase 2.
 bool PackWaiting(const std::filesystem::path& game_dir);

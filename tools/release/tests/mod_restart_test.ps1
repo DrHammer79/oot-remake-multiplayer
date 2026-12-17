@@ -39,6 +39,7 @@ try {
         Write-File $manifest ('{"sound": true, "tunics": {"red": ["x"]}, "look_files": {"gear": "coop_look/gear.bin"}, "tool_sha256": "' + $toolHash + '"' + $Characters + '}')
         Write-File (Join-Path $mod 'coop_look\gear.bin') "gear $Tag"
         Write-File (Join-Path $mod 'romfs\x') "tunic $Tag"
+        Write-File (Join-Path $mod 'coop_self\green.Angin_Tile_S_Alb.bntx.zs') "green $Tag"
         Write-File (Join-Path $mod 'romfs\System\Resource\ResourceSizeTable.Product.rsizetable.zs') "table $Tag"
     }
     Remove-Item -LiteralPath (Join-Path $g 'mods\OoT Character Select') -Recurse -Force

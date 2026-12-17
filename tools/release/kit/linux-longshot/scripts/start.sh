@@ -338,10 +338,13 @@ kit_run_game() {
     # Set-SquadalaSelfTunic): without the own tile the game's start merge leaves a mod's Link models on the game's
     # shared tunic and your colour never shows on your own Link (owner5c symptom 2).
     v4_pack=$SQUADALA_PROFILE/mods/coop-puppet
-    # (fix-v4-pack-missing-0141: no whole pack -> why, for the game's log: its "no puppet pack at ..." line says it)
+    # (fix-v4-pack-missing-0141: no whole pack -> why, for the game's log: its "no puppet pack at ..." line says it;
+    # fix-pack-stale-why-0144: a pack in place this start did not put in -> SQUADALA_PACK_KEPT_WHY, said by its old-pack lines)
     if [[ -f $v4_pack/coop_puppet.json ]]; then
+        if [[ -n ${SQUADALA_PACK_WHY-} ]]; then export SQUADALA_PACK_KEPT_WHY=$SQUADALA_PACK_WHY; else unset SQUADALA_PACK_KEPT_WHY; fi
         unset SQUADALA_PACK_WHY
     else
+        unset SQUADALA_PACK_KEPT_WHY
         export SQUADALA_PACK_WHY=${SQUADALA_PACK_WHY:-no pack in place after the pack step (none made this start)}
     fi
     v4_py=$(command -v python3 || true)
