@@ -295,6 +295,11 @@ struct Teammate {
     // possessed enemy revives nobody, keeps nobody waiting, is never watched, never come up beside, and does not
     // stop the wipe (docs/heroes-villains.md "Down but not out with Villains"). Off: every teammate is a Hero.
     bool villain = false;
+    // audit-trial-run-0144 F8: a Trial of Courage run is on and they are not in its arena (their trial_me phase is not
+    // in_arena: still on the way, refused at the start, an older game). Like a Villain they never count as up: they
+    // neither keep a fallen player in the arena waiting (nobody in the arena standing is the run's all down) nor are
+    // watched or come up beside (a spectator is never moved out of the arena). Set only while a run is on.
+    bool out_of_run = false;
 };
 
 // Whether t counts as a teammate up for down but not out: a valid player, up, and not a Villain (issue 423). Every
