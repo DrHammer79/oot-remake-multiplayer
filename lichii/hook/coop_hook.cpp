@@ -5633,7 +5633,7 @@ void WatchMapDrops(EmulatorMemory& memory, bool in_play, const std::optional<std
 
 namespace {
 // Trial of Courage with no session (rca-trial-no-enemies-0144): the parts of a run that Coop::Frame calls, in its order,
-// for a run played alone. Only while a run is on, and until its end is cleared (LocalFrameOff's gate).
+// for a run played alone. Only while a run is on, and until its end has settled (LocalFrameOff's gate).
 void RogueSoloFrame(Core::System& system, u64 base, EmulatorMemory& memory,
                     const std::optional<coop::host::PlayerReading>& reading) {
     const std::optional<std::string> scene = reading ? reading->scene : std::nullopt;
@@ -5771,9 +5771,13 @@ void LocalFrameOff(Core::System& system, bool writes) {
         CoopTeleport::Frame(system, base, full ? full : reader.read(), nullptr);
     }
     // rca-trial-no-enemies-0144: a Trial of Courage run played alone. No run: these loads only.
-    static bool rogue_ran = false;
-    if (const bool rogue = CoopRogue::RunOn() || CoopObjects::RogueBusy(); rogue || rogue_ran) {
-        rogue_ran = rogue;  // (one frame more after the end: the one-life rule lets our Link go)
+    static u64 rogue_until = 0;  // 0: no run lately
+    if (const bool rogue = CoopRogue::RunOn() || CoopObjects::RogueBusy(); rogue || rogue_until != 0) {
+        // On for a while after the end: the one-life rule lets our Link go (its longest wait: CoopDbno::kGoneUs).
+        constexpr u64 kAfterMs = CoopDbno::kGoneUs / 1000 + 5000;
+        const u64 now = SteadyMs();
+        if (rogue) rogue_until = now + kAfterMs;
+        else if (now >= rogue_until) rogue_until = 0;
         auto reading = full ? full : reader.read();
         if (reading) reading->event_whose = solo_whose;
         RogueSoloFrame(system, base, memory, reading);
