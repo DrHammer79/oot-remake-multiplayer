@@ -402,6 +402,14 @@ AnswerRead read_answer(std::string_view typed, std::string_view password, std::u
   return look_inside<AnswerRead>(typed, [&](std::string_view t) { return answer_as_is(t, password, unix_now); });
 }
 
+std::string explain_direct(CodeError error) {
+  switch (error) {
+    case CodeError::kBadSignature: return "another join password";
+    case CodeError::kStale: return "code too old or a PC clock is off";
+    default: return "unreadable code";
+  }
+}
+
 std::string explain_answer(CodeError error) {
   switch (error) {
     case CodeError::kOk: return "Answer code taken: connecting your friend...";
