@@ -63,6 +63,20 @@ constexpr std::array<std::string_view, kBossCount> kBossActors{
     "",
 };
 
+// fix-twinrova-join-stage2-0144: the boss row whose fight a mid-fight stage change row belongs to (-1: none, or not
+// caught up). A game that was not there when the others went past the stage (it joined the session, came back, or
+// walked into the room late) makes the stage before with its own door event (Koume and Kotake, never the fused
+// Twinrova): it asks the stage's own event, whose flow makes the next stage, as a game that was there did. Ganon's
+// two rows are not caught up: the sword moment is reached in one arena (no room, no pull-in), and Zelda's bind is
+// the last blow, never a stage to start in a game that came late.
+constexpr std::array<int, kBossCount> kStageOf{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 7, -1, -1};
+constexpr std::uint32_t kCatchUpAsks = 5;              // tries of our ask (another event of ours may hold it)
+constexpr std::uint64_t kCatchUpEveryUs = 2'000'000;  // between them
+
+int StageParent(std::size_t row) {
+    return row < kStageOf.size() ? kStageOf[row] : -1;
+}
+
 bool AnyRowIntro(std::string_view setting) {
     return std::any_of(kBosses.begin(), kBosses.end(), [setting](const Boss& b) { return b.intro == setting; });
 }
@@ -252,6 +266,40 @@ void Director::Say(Actions& out, std::uint8_t b, proto::BossSceneKind kind, cons
     if (!m.scene.empty()) {
         out.send.push_back(std::move(m));
     }
+}
+
+void Director::ForgetStages(std::uint8_t boss, bool ours_again) {
+    for (std::size_t st = 0; st < fights_.size(); ++st) {
+        if (StageParent(st) != boss) continue;
+        Fight& sf = fights_[st];
+        // ours_again: our game made the boss again (its door event, the fight on): a stage it ran before is gone here
+        // (a wipe, a reload), and whether the others are still past it is not known: forgotten until told anew. A
+        // stage only heard of (we were away) is kept: ours still has to catch up on it.
+        if (!ours_again || sf.stage_here) {
+            sf = Fight{};
+        }
+    }
+}
+
+void Director::CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t now_us, Actions& out) {
+    const int parent = StageParent(s);
+    if (parent < 0) return;
+    Fight& f = fights_[s];
+    const auto p = static_cast<std::uint8_t>(parent);
+    if ((f.phase != Phase::intro && f.phase != Phase::fight) || f.stage_here || fights_[p].phase != Phase::fight ||
+        out.play || playing_ || local.event || local.boss_made != true || !Here(p, local)) {
+        return;  // (boss_made: the stage before lives in our game: Koume and Kotake, made by our own door event)
+    }
+    if (f.catch_asks >= kCatchUpAsks || (f.catch_at != 0 && now_us - f.catch_at < kCatchUpEveryUs)) {
+        return;
+    }
+    ++f.catch_asks;
+    f.catch_at = now_us;
+    f.asked_at = now_us;
+    out.play = std::string(kBosses[s].intro);
+    out.log.push_back(*out.play + ": the others are past it (player " + std::to_string(f.starter) +
+                      "), our game still has the stage before: asking it here, its own flow makes the next stage (" +
+                      std::to_string(f.catch_asks) + " of " + std::to_string(kCatchUpAsks) + ")");
 }
 
 bool Director::StageChangePlaying() const {
@@ -470,6 +518,18 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             Say(out, s->boss, proto::BossSceneKind::intro_end, local);
             out.log.push_back(std::string(kBosses[s->boss].intro) + ": player " +
                               std::to_string(s->player_number) + " started it, but the fight is on: told them");
+            // fix-twinrova-join-stage2-0144: and of each stage change of this fight our game is past (it ran it, and
+            // the stage before is not alive here: a game whose boss was made again after a wipe tells nothing).
+            for (std::size_t st = 0; st < fights_.size() && f.phase == Phase::fight; ++st) {
+                const Fight& sf = fights_[st];
+                if (StageParent(st) != s->boss || !sf.stage_here || local.boss_made == true ||
+                    (sf.phase != Phase::intro && sf.phase != Phase::fight)) {
+                    continue;
+                }
+                Say(out, static_cast<std::uint8_t>(st), proto::BossSceneKind::intro_end, local);
+                out.log.push_back(std::string(kBosses[st].intro) + ": we are past it here: told player " +
+                                  std::to_string(s->player_number) + " too");
+            }
         }
         break;
     case proto::BossSceneKind::intro_end:
@@ -480,6 +540,19 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             if (playing_ && playing_->boss == s->boss && playing_->kind == Kind::intro) {
                 Skip("the starter's intro is over", now_us, out);
             }
+        } else if (const int parent = StageParent(s->boss);
+                   f.phase == Phase::none && parent >= 0 &&
+                   (fights_[parent].phase == Phase::intro || fights_[parent].phase == Phase::fight)) {
+            // fix-twinrova-join-stage2-0144: a game of this fight is past this stage change (its answer to our late
+            // start): ours asks it once our game has made the stage before (CatchUpStage).
+            f.phase = Phase::fight;
+            f.late = true;
+            f.starter = s->player_number;
+            f.scene = s->scene;
+            f.starter_at = at;
+            f.at = now_us;
+            out.log.push_back(std::string(kBosses[s->boss].intro) + ": player " + std::to_string(s->player_number) +
+                              " is past it: ours comes when our game has the stage before");
         }
         break;
     case proto::BossSceneKind::outro_start:
@@ -596,12 +669,15 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
             f.at = now_us;
             Say(out, b, proto::BossSceneKind::intro_start, local);
             out.log.push_back(label + ": our game started it: the others in the area play it too");
+            ForgetStages(b, false);  // a new fight: none of its stages is past
         } else if (f.phase == Phase::intro) {
             out.log.push_back(label + (asked ? ": playing with player " : ": ours started with player ") +
                               std::to_string(f.starter) + "'s");
         } else {
             Skip("the fight is on already (we came in late)", now_us, out);
+            ForgetStages(b, true);
         }
+        fights_[b].stage_here = true;  // (a stage change row: our game runs it)
         return;
     }
     if (f.phase == Phase::none) f.late = true;  // bsc-scenes-fix-close-0144: its start was never heard here
@@ -714,6 +790,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         Fight& f = fights_[i];
         const auto b = static_cast<std::uint8_t>(i);
         WaitForCopy(b, local, now_us, out);
+        CatchUpStage(b, local, now_us, out);
         // Nobody waits for an end that never came (a lost message, a stuck game).
         if (f.phase == Phase::intro && f.starter != local.self && now_us - f.at >= kIntroMaxUs) {
             f.phase = Phase::fight;
