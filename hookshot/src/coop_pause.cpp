@@ -960,6 +960,31 @@ bool Busy() {
 
 void Save();
 
+// The room name the hosted game's made join password is kept with (CoopTitleMenu::PasswordRoom); "" none.
+std::string g_password_room;
+
+// `password` kept with that room name in coop-options.ini, so the next Host on it uses it again. Never logged.
+void KeepJoinPassword(std::string_view password) {
+    if (g_password_room.empty()) return;
+    const std::string before = CoopTitle::ReadKitOptions();
+    const std::string after = CoopTitleMenu::KeepPassword(before, g_password_room, password);
+    if (after == before) return;
+    std::string failed;
+    const bool ok = CoopTitle::WriteKitOptions(after, &failed);
+    LOG_INFO(Core, "coop: multiplayer tab: host: the join password {} the room name{}",
+             ok ? "is kept with" : "is for this session only, not kept with",
+             ok ? std::string() : " (the file could not be written: " + failed + ")");
+}
+
+// The host's new join password ("": a random one), handed to the host and kept as the made one was. g_mutex.
+bool TakeJoinPassword(std::string_view typed) {
+    std::string password(CoopTitleMenu::Trim(typed));
+    if (password.empty()) password = coop::server::nat::make_password();
+    if (CoopHookshot::HostMenu().SetPassword(password.c_str()) == 0) return false;
+    KeepJoinPassword(password);
+    return true;
+}
+
 // False when it did not start: refused (co-op is on already; the menu's note says so) or the host could not start
 // (the session's lines say why). `o`: the menu's options (the Host row), or the autotest's (TestHost: no router port,
 // no invite).
@@ -987,7 +1012,6 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     HosCoopHostOptions h{};
     h.size = sizeof h;
     h.name = o.name.c_str();
-    h.password = o.password.empty() ? nullptr : o.password.c_str();
     h.port = o.host_port;
     h.upnp = o.HostAsksRouter(test) ? 1 : 0;   // the router forward (nothing to set up; upnp = no: not asked)
     h.invite = test ? 0 : 1;
@@ -1027,6 +1051,12 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     // doors itself (127.0.0.1, no invite, relay or UPnP) and wins over public_game.
     const bool friends_only = o.friends_only && !CoopSteamLink::HelperFile().empty();
     h.friends_only = friends_only ? 1u : 0u;
+    // The join password: the host's own, else the one made before for this room name (a friend's Join again still works),
+    // else a new one, kept below.
+    g_password_room = CoopTitleMenu::PasswordRoom(o, friends_only);
+    const std::string password =
+        !o.password.empty() ? o.password : CoopTitleMenu::KeptPassword(CoopTitle::ReadKitOptions(), g_password_room);
+    h.password = password.empty() ? nullptr : password.c_str();
     g_hosted_public = o.public_game && !friends_only;
     g_hosted_friends_only = friends_only;
     g_doing = "hosting";
@@ -1040,6 +1070,10 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
         return false;
     }
     LOG_INFO(Core, "coop: multiplayer tab: host: started (up to {} players, port {})", o.max_players, o.host_port);
+    if (password.empty()) {   // (HostStart made one: in the status at once)
+        const HosCoopStatus st = Status();
+        KeepJoinPassword(std::string_view(st.password, strnlen(st.password, sizeof st.password)));
+    }
     RefreshSession(true);
     return true;
 }
@@ -1823,7 +1857,7 @@ void Act(const Request& r) {
         g_menu.SetSaveSet(CoopSave::MultiplayerSaves());
         break;
     case Request::Kind::kSetPassword: {   // (the host's new join password, typed on the Host page: never logged)
-        const bool taken = CoopHookshot::HostMenu().SetPassword(r.text.c_str()) != 0;
+        const bool taken = TakeJoinPassword(r.text);
         LOG_INFO(Core, "coop: multiplayer tab: host: a new join password typed: {}", taken ? "handed to the host" : "not taken");
         if (taken) {
             g_menu.SetNote({"New join password: players who join from now on need it."});
@@ -3480,6 +3514,11 @@ bool SetRoomName(const std::string& name) {
     LOG_INFO(Core, "coop: multiplayer tab: the room name {} (from the pause menu's Multiplayer page; from the next "
                    "Host on)", name.empty() ? "cleared" : "set");
     return true;
+}
+
+bool SetJoinPassword(const std::string& typed) {
+    MenuLock lock(__func__);
+    return TakeJoinPassword(typed);
 }
 
 bool SetRelay(const std::string& relay) {

@@ -4287,7 +4287,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             g_live_poke = true;
         }
         if (!new_password.empty()) {   // (the host's new join password, typed on the keyboard: never in the log)
-            const bool taken = CoopHookshot::HostMenu().SetPassword(new_password.c_str()) != 0;
+            const bool taken = CoopPause::SetJoinPassword(new_password);
             LOG_INFO(Core, "coop: pause tab: a new join password typed: {}", taken ? "handed to the host" : "not taken (see why)");
             if (taken) g_show_password = true;
             g_live_poke = true;

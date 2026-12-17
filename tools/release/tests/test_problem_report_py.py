@@ -52,6 +52,8 @@ class Masking(unittest.TestCase):
     def test_secrets_and_names(self):
         t = pr.protect("password = hunter2", pr.Mask(), USER, PC)
         self.assertEqual(t, "password = (removed)")
+        t = pr.protect("kept_password = ABCDEFGHJKLMNPQRSTUV\nkept_password_room = forest-gang", pr.Mask(), USER, PC)
+        self.assertEqual(t, "kept_password = (removed)\nkept_password_room = (removed)")
         self.assertIn("(removed)", pr.protect("invite code: ABCDE-FGHJK-LMNPQ", pr.Mask(), USER, PC))
         self.assertEqual(pr.protect("/home/testuser/x on testpc-01", pr.Mask(), USER, PC), "/home/<user>/x on <pc>")
         self.assertEqual(pr.protect("C:\\Users\\Bob\\x", pr.Mask(), "", ""), "C:\\Users\\<user>\\x")

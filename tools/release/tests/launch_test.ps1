@@ -174,6 +174,27 @@ try {
     Check ($null -eq $a.Password) 'no server_password line: Password is $null (Host.bat makes one)'
     [System.IO.File]::WriteAllText($opt, "# --- Who may join ---`r`n# server_password = `r`nLICHII_COOP_PUPPET=1`r`n")
     Check ($null -eq (Read-KitServerAccess $opt).Password) 'server_password behind # is not set'
+    # The made password is kept with its room name (kept_password), and used until either changes.
+    [System.IO.File]::WriteAllText($opt, "relay_room = Forest-Gang`r`n")
+    $a = Read-KitServerAccess $opt
+    Check ((Get-KitKeptPassword $a) -eq '' -and (Get-KitPasswordRoom $a) -eq 'forest-gang') 'a file without the kept lines: none kept yet'
+    Save-KitKeptPassword $opt $a 'ABCDEFGHJKLMNPQRSTUV'
+    $a = Read-KitServerAccess $opt
+    Check ((Get-KitKeptPassword $a) -ceq 'ABCDEFGHJKLMNPQRSTUV' -and $null -eq $a.Password -and $a.RelayRoom -ceq 'Forest-Gang') 'the same room name: the same password again'
+    $said = Read-KitOptions $opt 6>&1 | Where-Object { $_ -is [System.Management.Automation.InformationRecord] }
+    Check (-not $said) 'the kept lines are never printed as skipped'
+    $a.RelayRoom = 'lake-house'
+    Check ((Get-KitKeptPassword $a) -eq '') 'another room name: a new one'
+    Save-KitKeptPassword $opt $a 'WXYZ23456789ABCDEFGH'
+    Check ((Read-File $opt) -notmatch 'ABCDEFGHJKLMNPQRSTUV' -and ([regex]::Matches((Read-File $opt), '(?m)^kept_password')).Count -eq 2) 'one room name is kept at a time'
+    foreach ($set in @{ Password = 'hunter2' }, @{ PublicGame = $true }, @{ FriendsOnly = $true }, @{ RelayRoom = '' }) {
+        $a = Read-KitServerAccess $opt; $a.RelayRoom = 'lake-house'
+        foreach ($k in $set.Keys) { $a[$k] = $set[$k] }
+        $before = Read-File $opt
+        Save-KitKeptPassword $opt $a 'NOTKEPTNOTKEPT'
+        Check ((Get-KitKeptPassword $a) -eq '' -and (Read-File $opt) -ceq $before) "nothing kept or used: $($set.Keys)"
+    }
+    [System.IO.File]::WriteAllText($opt, "# --- Who may join ---`r`n# server_password = `r`nLICHII_COOP_PUPPET=1`r`n")
     Set-KitServerPassword $opt 'hunter2'
     $text = [System.IO.File]::ReadAllText($opt)
     Check ($text -match '(?m)^server_password = hunter2\r?$' -and $text -notmatch '# server_password' -and $text -match 'LICHII_COOP_PUPPET=1') "Set-KitServerPassword takes the place of the # line [$text]"

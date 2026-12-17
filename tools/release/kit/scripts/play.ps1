@@ -348,7 +348,7 @@ if ($Port -notmatch '^\d{1,5}$' -or [int]$Port -lt 1 -or [int]$Port -gt 65535) {
 
 # The join password (protocol 9; every session has one, and it encrypts the traffic).
 # Host.bat: server_password in coop-options.ini, or with none (no line or an empty one) a new
-# random one for this session; this game uses the same one. Join.bat and play.cmd change:
+# random one for this session (with a room name: made once and kept for it, kit-paths.ps1); this game uses the same one. Join.bat and play.cmd change:
 # asked each time (the invite code holds it), Enter keeps the saved one.
 $optionsFile = Join-Path $kit 'coop-options.ini'
 $Password = $current.password
@@ -403,11 +403,18 @@ elseif ($Mode -eq 'host') {
         Write-Host "Your server is still running: joining that session again as the host (same join password and invite code, UDP port $Port). Your friends stay connected."
     }
     elseif ($null -eq $Password) {
-        # No server_password line: a new random password for this session only, put in the
-        # invite code by the server (start-server.ps1 gets it in OOT_COOP_SESSION_PASSWORD).
-        $Password = New-JoinPassword
+        # No server_password line: the one made before for this room name (relay_room), else a new random one, put in
+        # the invite code by the server (start-server.ps1 gets it in OOT_COOP_SESSION_PASSWORD).
+        $Password = Get-KitKeptPassword $hostAccess
+        if ($Password) {
+            Write-Host 'Join password: the one kept for your room name (delete the kept_password line in coop-options.ini for a new one).'
+        } else {
+            $Password = New-JoinPassword
+            Save-KitKeptPassword $optionsFile $hostAccess $Password
+            Write-Host 'Join password: a new random one for this session (it is inside the invite code; nobody types it).'
+            if (Get-KitPasswordRoom $hostAccess) { Write-Host 'It is kept for your room name: the next start uses it again.' }
+        }
         $env:OOT_COOP_SESSION_PASSWORD = $Password
-        Write-Host 'Join password: a new random one for this session (it is inside the invite code; nobody types it).'
     }
     elseif (-not (Test-CoopPassword $Password)) {
         Write-Host 'coop-options.ini: server_password has a space or is longer than 128 characters; the server was not started.'

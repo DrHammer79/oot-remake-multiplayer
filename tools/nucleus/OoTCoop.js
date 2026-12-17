@@ -147,6 +147,13 @@ function coopJoinLan(options) {
     return host === "" ? "first" : host;
 }
 
+// The room name a made join password is kept with, in lower case; "" none is kept (kit-paths.ps1 Get-KitPasswordRoom).
+function coopPasswordRoom(options) {
+    var on = /^(on|yes|1|true)$/i, room = coopGetKey(options, "relay_room");
+    return on.test(coopGetKey(options, "public_game")) || on.test(coopGetKey(options, "friends_only")) ||
+        !/^[A-Za-z0-9_-]{3,24}$/.test(room) ? "" : room.toLowerCase();
+}
+
 // Player 1's server: the kit's start-server.cmd in a window of its own, as Host.bat starts it (scripts\start-server.ps1:
 // coop_server on every address of this PC, the router forward, the invite code shown and copied, a log in the kit's
 // logs folder). Returns the session { password, server, port } the players on this PC use.
@@ -161,7 +168,17 @@ function coopStartOnline(kit) {
     var password = coopGetKey(options, "server_password");
     var made = password === "";
     if (made) {
-        password = coopNewKey();
+        // (with a room name: the one kept for it, else a new one kept, as Host.bat does: kit-paths.ps1)
+        var room = coopPasswordRoom(options);
+        password = room !== "" && coopGetKey(options, "kept_password_room").toLowerCase() === room ?
+            coopGetKey(options, "kept_password") : "";
+        if (!/^\S{6,128}$/.test(password) || password.indexOf("squadala-public-game:") === 0) {
+            password = coopNewKey();
+            if (room !== "") {
+                coopWrite(coopPath(kit, "coop-options.ini"), coopSetKey(coopSetKey(options, "kept_password", password),
+                                                                        "kept_password_room", room) + "\r\n");
+            }
+        }
     }
     // server_bind: the server listens on that address only, so the players on this PC go there too (and come from
     // it). server_allow: this PC's address the players come from (127.0.0.1, or the bound one) is added, else its own
