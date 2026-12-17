@@ -104,7 +104,7 @@ std::string_view PictureOf(std::uint8_t id, int level) {
     default: break;
     }
     // (P2 combos: a partner's picture; fairy_fountain and embrace have none, as their partners)
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 18> kArsenal{{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 45> kArsenal{{
         {"bomb_bloom", "Item_Bomb"},
         {"megaton_tremor", "Item_Hammer"},
         {"dins_ember", "Item_DinFire"},
@@ -123,6 +123,34 @@ std::string_view PictureOf(std::uint8_t id, int level) {
         {"iron_hide", "Armor_Child_Gauntlet_Goron"},
         {"ice_arrow", "Item_Arrow_Ice"},
         {"shatter", "Item_Hammer"},
+        // item upgrades (design-rogue-item-upgrades appendix A2): the item's own picture
+        {"razor_boomerang", "Item_Boomerang"},
+        {"frost_boomerang", "Item_Boomerang"},
+        {"flame_boomerang", "Item_Boomerang"},
+        {"storm_boomerang", "Item_Boomerang"},
+        {"keen_arrows", "Item_Arrow_Normal"},
+        {"bomb_arrows", "Item_Arrow_Normal"},
+        {"frost_arrows", "Item_Arrow_Normal"},
+        {"blast_seeds", "Weapon_Range_SlingShot"},
+        {"frost_seeds", "Weapon_Range_SlingShot"},
+        {"twin_blast", "Item_Bomb"},
+        {"frost_bombs", "Item_Bomb"},
+        {"spin_burst", "Weapon_Sword_Kokiri"},
+        {"frost_blade", "Weapon_Sword_Kokiri"},
+        {"flame_blade", "Weapon_Sword_Kokiri"},
+        {"storm_blade", "Weapon_Sword_Kokiri"},
+        {"heavy_hammer", "Item_Hammer"},
+        {"frost_hammer", "Item_Hammer"},
+        {"quake_hammer", "Item_Hammer"},
+        {"ember_stick", "Item_DekuStick"},
+        {"blast_hook", "Item_Hookshot"},
+        {"storm_hook", "Item_Hookshot"},
+        {"frost_hook", "Item_Hookshot"},
+        {"thunder_nut", "Item_DekuNut"},
+        {"frost_guard", "Weapon_Shield_Hylian"},
+        {"dins_inferno", "Item_DinFire"},
+        {"dins_echo", "Item_DinFire"},
+        {"nayrus_rebuke", "Item_NayruLove"},
     }};
     const std::string_view a = lv::ArsenalId(id);
     for (const auto& [row, icon] : kArsenal) {
