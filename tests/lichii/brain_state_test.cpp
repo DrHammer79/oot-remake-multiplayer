@@ -2021,3 +2021,13 @@ TEST_CASE("design-boss-part-targets 6a: Bongo Bongo's two-hand order is out whil
     CHECK(reads[0].id == end);
     CHECK(ReadKeysOf("Enemy_DungeonBoss_Morpha").empty());
 }
+
+TEST_CASE("brain state: a fight line names its boss's owner, from an owner's line and a copy's alike") {
+    using CoopBrainState::FightLineOwner;
+    CHECK(FightLineOwner("Enemy_DungeonBoss_PhantomGanon copy p3: rows X=1; watch -; back -") == 3);
+    CHECK(FightLineOwner("Enemy_DungeonBoss_Ganondorf owner p1: rows -") == 1);
+    CHECK(FightLineOwner("Enemy_DungeonBoss_Ganondorf copy p12: rows -") == 12);
+    CHECK(FightLineOwner("Enemy_DungeonBoss_Ganondorf copy p: rows -") == 0);
+    CHECK(FightLineOwner("Enemy_DungeonBoss_Ganondorf copy p3 rows") == 0);
+    CHECK(FightLineOwner("owner changes 9") == 0);
+}

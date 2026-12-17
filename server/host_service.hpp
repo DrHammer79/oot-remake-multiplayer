@@ -76,6 +76,13 @@ struct HostServiceConfig {
   // same-network door, and the game port listens on 127.0.0.1 only, so nobody reaches it but through the relay
   // and no player learns the host's address. A private game (false) may not use a password of the public shape.
   bool public_game = false;
+  // A public game holds each new player for the host's answer (SessionConfig::approve_joins is set on by start()):
+  // the room is on the relay's open list and its password is public, so without it a stranger is in with no host step.
+  // true: the host chose to let them in at once (coop_server --open-joins, HosCoopHostOptions::open_joins). A
+  // dedicated session (no host to answer, docs/official-game.md) is never held.
+  bool public_open_joins = false;
+  // A public game's SessionConfig::max_guest_seats: one split-screen player besides each guest's own.
+  static constexpr std::uint8_t kPublicGuestSeats = 1;
   // The official game's key (coop_server --official-key-file, docs/official-game.md): with a public game, each
   // listing goes with a fresh signed proof (protocol::official_sign: room, listing version, time), so kits show the
   // room as the official public game. Never logged.

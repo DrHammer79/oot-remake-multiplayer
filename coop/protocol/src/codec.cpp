@@ -1261,6 +1261,9 @@ void write_object_state(const ObjectState& s, Writer& w) {
       }
     });
   }
+  if (s.guard) {
+    component(ObjectComponent::guard, [&] { w.u8(*s.guard); });  // design-boss-owner-model-0144 P2 (1 byte)
+  }
   if (s.slot) {
     component(ObjectComponent::slot, [&] {  // design-child-ids-0142 P1: maker id, holder hash, item (15 bytes)
       write_object_id(s.slot->maker, w);
@@ -2414,6 +2417,9 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       }
       return Error::none;
     }
+    case ObjectComponent::guard:  // design-boss-owner-model-0144 P2
+      COOP_READ(c.u8(s.guard.emplace()));
+      return Error::none;
     case ObjectComponent::slot: {  // design-child-ids-0142 P1
       ObjectSlot& slot = s.slot.emplace();
       COOP_TRY(read_object_id(c, slot.maker));
@@ -5852,7 +5858,11 @@ Error check_received(const Message& message, Sender from, std::uint8_t channel) 
   if (!may_send(from, type)) return Error::wrong_sender;
   if (!allowed_on_channel(type, channel)) return Error::wrong_channel;
   if (const std::uint8_t* player = player_field(message)) {
-    const bool ok = from == Sender::client ? *player == kPlayerSelf : valid_player(*player);
+    // (fix-public-automod-0144: a CHAT from the server with player 0 is the server's own line: a vote, a kick; a game
+    // before 0.14.4 drops it here)
+    const bool ok = from == Sender::client ? *player == kPlayerSelf
+                                           : valid_player(*player) ||
+                                                 (*player == kPlayerSelf && std::holds_alternative<Chat>(message));
     if (!ok) return Error::wrong_sender;
   }
   return Error::none;

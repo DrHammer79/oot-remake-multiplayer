@@ -52,6 +52,7 @@ if ($null -eq $password) {
     $madePassword = $true
 }
 if (-not (Test-CoopPassword $password)) { Write-Host 'server_password: no spaces, at most 128 characters. The server was not started.'; exit 1 }
+if (-not $madePassword -and -not (Test-CoopHostPassword $password)) { Write-Host 'server_password: at least 6 characters. The server was not started.'; exit 1 }
 $env:OOT_COOP_SERVER_PASSWORD = $password
 $access += @('--password-env', 'OOT_COOP_SERVER_PASSWORD')
 # The router forward (upnp = yes) and the relay (relay = address): docs/play-online.md.

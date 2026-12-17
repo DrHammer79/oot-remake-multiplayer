@@ -583,6 +583,8 @@ private:
     bool SectionRow() const;           // the Find page has it (only with the Steam link)
     int FindPerPage() const;           // games a page: kFindPerPage, one less under the Section row (7 rows at most)   // the host's Steam code row (none when the link is off)
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
+    // The Approve joins rows' value: a public game's own (public_approve_joins, on unless turned off), else approve_joins.
+    bool ApproveJoinsChoice() const { return options_.public_game ? options_.public_approve_joins : options_.approve_joins; }
     int HvPages() const;         // More rules' pages
     int HvSetupPages() const;    // the setup page's pages: the setup, the players (5 a page), the checklist
     std::string HvNameOf(std::uint8_t number) const;
