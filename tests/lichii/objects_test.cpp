@@ -817,7 +817,8 @@ TEST_CASE("objects: the enemies' brain path takes plain enemies only (fable-g4-e
     // Bosses have their own entry; own puzzles, the picture book and everything that is no Enemy_ stay out.
     CHECK_FALSE(CoopObjects::OnBrainPath("Enemy_DungeonBoss_Gohma"));
     CHECK_FALSE(CoopObjects::OnBrainPath("Enemy_MiddleBoss_GerudoThief"));
-    CHECK_FALSE(CoopObjects::OnBrainPath("Enemy_Scrub_Deku_Brothers"));
+    CHECK(CoopObjects::OnBrainPath("Enemy_Scrub_Deku_Brothers"));  // design-deku-scrubs-231-0144: shared copies
+    CHECK_FALSE(CoopObjects::OnBrainPath("Enemy_Scrub_Business"));
     CHECK_FALSE(CoopObjects::OnBrainPath("Enemy_Dekubaba_Dictionary"));
     CHECK_FALSE(CoopObjects::OnBrainPath("Enemy_MoblinClub_ShockWave"));  // an enemy's shot
     CHECK_FALSE(CoopObjects::OnBrainPath("Npc_Zora_Ruto_Child_001"));
@@ -844,9 +845,19 @@ TEST_CASE("objects: animal copies are followed each game frame too (row 392)") {
     CHECK_FALSE(CoopObjects::FollowedEachFrame("Obj_Plant_Grass_A_01"));
 }
 
-TEST_CASE("objects: order-puzzle scrubs are each game's own (issue 149)") {
-    CHECK_FALSE(CoopObjects::IsShared("Enemy_Scrub_Deku_Brothers"));
-    CHECK(CoopObjects::IsOwnPuzzle("Enemy_Scrub_Deku_Brothers"));
+TEST_CASE("objects: the Lost Woods stage scrubs are each game's own, the Scrub Brothers are shared (231)") {
+    // design-deku-scrubs-231-0144: the 2-3-1 brothers are one shared group one game runs (no longer issue 149's own).
+    CHECK(CoopObjects::IsShared("Enemy_Scrub_Deku_Brothers"));
+    CHECK_FALSE(CoopObjects::IsOwnPuzzle("Enemy_Scrub_Deku_Brothers"));
+    CHECK(CoopObjects::IsScrubBrother("Enemy_Scrub_Deku_Brothers"));
+    CHECK(CoopObjects::PackFamily("Enemy_Scrub_Deku_Brothers") == "scrub_brothers");
+    CHECK_FALSE(CoopObjects::MiddleBossPair(CoopObjects::PackFamily("Enemy_Scrub_Deku_Brothers")));
+    for (const char* other : {"Enemy_Scrub_Deku", "Enemy_Scrub_Business", "Enemy_Scrub_ForestStage", "Enemy_Scrub_Mad"}) {
+        CAPTURE(other);
+        CHECK_FALSE(CoopObjects::IsScrubBrother(other));
+        CHECK(CoopObjects::PackFamily(other).empty());
+    }
+    CHECK(CoopObjects::IsOwnPuzzle("Enemy_Scrub_ForestStage"));
     CHECK_FALSE(CoopObjects::IsShared("Enemy_Scrub_ForestStage"));
     // The lone scrubs stay shared enemies.
     CHECK(CoopObjects::IsShared("Enemy_Scrub_Deku"));
@@ -12797,4 +12808,68 @@ TEST_CASE("objects: T1: Twinrova's sisters at life 0 before the merge are no dea
     const CoopObjects::BossLives none;
     CHECK(BossAliveKept({}, kTwinrova, none) == std::optional<bool>(false));
     CHECK_FALSE(BossReadDead({}, kTwinrova, none));
+}
+
+// design-deku-scrubs-231-0144: the Deku Tree's three brothers (Banc places, about 5 m apart) are one group under the
+// lowest id (Three), no boss bit; every brother is flagged battle_manager (the server's puzzle_root), and unready
+// while our Link is not in their fight (SetScrubsReady).
+TEST_CASE("objects: deku-scrubs-231: the brothers are one group, flagged battle_manager, unready out of their fight") {
+    using CoopObjects::GroupInput;
+    const auto id = [](std::uint64_t v) { return proto::ObjectId{proto::ObjectKind::placed, 0, v}; };
+    const proto::ObjectId two = id(0x927ab536d2e86500ull);
+    const proto::ObjectId three = id(0x079a5f22c7ad91c1ull);
+    const proto::ObjectId one = id(0x9b04ae25f50c7fcaull);
+    const std::vector<GroupInput> walk{{two, "Enemy_Scrub_Deku_Brothers", {-29.002f, 53.0f, 41.155f}},
+                                       {three, "Enemy_Scrub_Deku_Brothers", {-33.994f, 53.0f, 39.575f}},
+                                       {one, "Enemy_Scrub_Deku_Brothers", {-23.719f, 52.967f, 39.959f}}};
+    const auto g = CoopObjects::GroupsOf(walk);
+    REQUIRE(g.size() == 2);
+    CHECK(g[0] == proto::ObjectGroupEntry{two, three, 0});
+    CHECK(g[1] == proto::ObjectGroupEntry{one, three, 0});
+
+    for (const bool ready : {true, false}) {
+        CAPTURE(ready);
+        Sync sync;
+        sync.SetScrubsReady(ready);
+        const Step step = Tick(sync, 0, {Enemy(0x100, 0x11, 2, 0.0f, "Enemy_Scrub_Deku_Brothers"),
+                                         Enemy(0x200, 0x22, 2, 5.0f, "Enemy_Keese")});
+        const auto presents = All<proto::ObjectPresent>(step);
+        REQUIRE_FALSE(presents.empty());
+        bool brother = false;
+        bool keese = false;
+        for (const auto& p : presents) {
+            for (const auto& o : p.objects) {
+                const bool bm = (o.flags & proto::object_presence::battle_manager) != 0;
+                const bool un = (o.flags & proto::object_presence::unready) != 0;
+                if (o.id == *sync.IdOf(0x100)) {
+                    brother = true;
+                    CHECK(bm);
+                    CHECK(un == !ready);
+                } else if (o.id == *sync.IdOf(0x200)) {
+                    keese = true;
+                    CHECK_FALSE(bm);  // a plain enemy: never
+                    CHECK_FALSE(un);
+                }
+            }
+        }
+        CHECK(brother);
+        CHECK(keese);
+    }
+}
+
+// design-deku-scrubs-231-0144: each game's room graph deletes its own brothers (the solve, a reload): a brother of
+// ours our game deleted beside our Link is not gone for the others (no OBJECT_REMOVE), as the kAreaDeleted kinds.
+TEST_CASE("objects: deku-scrubs-231: a brother our game deleted sends no OBJECT_REMOVE") {
+    Sync sync;
+    sync.SetDeleteEvents(true);
+    sync.SetPlayer(proto::Vec3{3.0f, 0.0f, 0.0f});
+    Tick(sync, 0, {Enemy(0x100, 0x11, 2, 0.0f, "Enemy_Scrub_Deku_Brothers")});
+    const proto::ObjectId bid = *sync.IdOf(0x100);
+    Own(sync, bid, 1, 3);
+    Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 2, 0.0f, "Enemy_Scrub_Deku_Brothers")});
+    sync.GameDeleted(0x100, 20 * kMs);
+    Tick(sync, 40 * kMs, {});
+    CHECK(sync.LeftCount() == 0);
+    const Step step = Tick(sync, 40 * kMs + Sync::kLeftWaitUs, {});
+    CHECK(All<proto::ObjectRemove>(step).empty());
 }

@@ -7150,6 +7150,9 @@ COOP_HOOKSHOT_EXPORT int hos_coop_char(uint32_t ch) {
 COOP_HOOKSHOT_EXPORT int hos_coop_keys_taken(void) {
     static CoopBoundary::Site site{"hos_coop_keys_taken"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
+    #ifndef _WIN32
+        CoopClipboard::MainThreadTurn();   // (the window loop's own call each turn: a kept copy's SDL turn, no key needed)
+    #endif
         return CoopHookshot::KeysTaken() ? 1 : 0;
     });
 }
