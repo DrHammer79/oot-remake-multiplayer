@@ -7210,7 +7210,11 @@ private:
             return std::nullopt;  // our replay of the owner's hit, not one of our game's
         }
         s.own_hit = true;
-        s.hit_cause = CoopRogueItemsGame::TakeHitCause(*life);   // (0: none, or no cond row of ours covers the item)
+        {   // design-rogue-item-upgrades-0144 P2 / W3: our item's cause (none: no cond row of ours covers it)
+            const CoopRogueItemsGame::HitCause hc = CoopRogueItemsGame::TakeHitCause(*life);
+            s.hit_cause = hc.cause;
+            s.hit_of = hc.of;
+        }
         const u64 attacker = HitAttacker(r, *life);
         ReaderGuest guest(r);
         s.hit_ours = CoopProjectiles::HitIsOurs(attacker, our_link_, CoopProjectiles::TheOwnShots(), CoopEvery::NowUs(),

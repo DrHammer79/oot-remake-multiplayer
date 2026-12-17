@@ -32,12 +32,14 @@ Queue& TheQueue() {
 
 }  // namespace
 
-void Note(std::uint8_t player, std::uint8_t cause, std::uint64_t actor, bool ours) {
-    if (actor == 0 || cause == 0 || cause > kCauseMagic || ri::ItemOfCause(cause) == ri::Item::none) return;
+void Note(std::uint8_t player, std::uint8_t cause, std::uint64_t actor, bool ours, std::string_view of) {
+    const ra::Row* made = of.empty() ? nullptr : ra::Find(of);
+    const bool item = cause != 0 && cause <= kCauseMagic && ri::ItemOfCause(cause) != ri::Item::none;
+    if (actor == 0 || (made != nullptr ? !ours || cause != 0 : !item)) return;
     Queue& q = TheQueue();
     std::lock_guard lock(q.mutex);
     if (q.due.size() >= kMaxDue) q.due.pop_front();
-    q.due.push_back(Due{player, cause, actor, SteadyMs(), ours});
+    q.due.push_back(Due{player, cause, actor, SteadyMs(), ours, made != nullptr ? made->id : std::string_view{}});
 }
 
 bool Pending() {
@@ -72,8 +74,8 @@ std::uint8_t WireCause(const ri::Hit& h, ri::Item item) {
     return 0;   // (the stick: no DamageCause of its own)
 }
 
-bool HasCond(std::span<const ri::Owned> owned, ri::Item item, std::uint32_t weapon) {
-    for (const ri::Owned& o : ri::Effects(owned, item, weapon)) {
+bool HasCond(std::span<const ri::Owned> owned, ri::Item item, std::uint32_t weapon, std::string_view of) {
+    for (const ri::Owned& o : ri::Effects(owned, item, weapon, of)) {
         if (o.row->on_hit.block == ra::HitBlock::cond && !o.row->on_hit.on_attacker) return true;
     }
     return false;
@@ -90,12 +92,13 @@ std::vector<ri::Owned> OwnedOf(const CoopRogueLevel::Picks& picks) {
     return out;
 }
 
-std::vector<ri::Strike::Cond> Conds(std::span<const ri::Owned> owned, std::uint8_t cause, std::uint64_t seed) {
-    const ri::Item item = ri::ItemOfCause(cause);
+std::vector<ri::Strike::Cond> Conds(std::span<const ri::Owned> owned, std::uint8_t cause, std::uint64_t seed,
+                                    std::string_view of) {
+    const ri::Item item = !of.empty() ? ri::Item::effect : ri::ItemOfCause(cause);
     std::vector<ri::Strike::Cond> out;
     if (item == ri::Item::none) return out;
     const std::uint32_t weapon = item == ri::Item::hammer ? ri::kWeaponHammer : ri::kWeaponNone;
-    for (const ri::Strike::Cond& c : ri::Plan(owned, item, ri::Blow{weapon, 0, {}}, seed).conds) {
+    for (const ri::Strike::Cond& c : ri::Plan(owned, item, ri::Blow{weapon, 0, of}, seed).conds) {
         if (!c.row->on_hit.on_attacker) out.push_back(c);
     }
     return out;
