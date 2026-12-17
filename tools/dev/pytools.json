@@ -111,6 +111,7 @@
   {"name": "Start mode memory on v4 (patches-v4 0066) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_start_mode_memory_v4.py", "-v"], "cost": 1.0},
   {"name": "Draw jobs end their own command buffer on v4 (patches-v4 0059, row 1149) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_drawjob_own_cmdbuf_v4.py", "-v"], "cost": 1.5},
   {"name": "Device-lost report names the work after the last write-back (patches-v4 0060) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_devlost_gap_markers_v4.py", "-v"], "cost": 1.0},
+  {"name": "Device-lost report written whole, present copy markers (patches-v4 0080) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_devlost_present_markers_v4.py", "-v"], "cost": 1.0},
   {"name": "Renderer version line from its own sources on v4 (patches-v4 0061, bs-16) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_renderer_version_v4.py", "-v"], "cost": 1.0},
   {"name": "Crash note: the boss brain table in the crash record on v4 (patches-v4 0068, row 1313) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_crash_note_v4.py", "-v"], "cost": 0.5},
   {"name": "Hook API PR 7a on v4 (patches-v4 0062) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_hook_api_7a_v4.py", "-v"], "cost": 1.0},
