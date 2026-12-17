@@ -3,12 +3,12 @@
 #include <algorithm>
 #include <chrono>
 #include <initializer_list>
-#include <random>
 #include <span>
 #include <utility>
 
 #include "bind_host.hpp"
 #include "coop/protocol/messages/base.hpp"
+#include "coop/protocol/os_random.hpp"
 #include "local_net.hpp"
 #include "nat_net.hpp"
 
@@ -60,13 +60,12 @@ JoinHelper::JoinHelper(JoinConfig config) : config_(std::move(config)) {
   room_ = config_.host.ip == 0;
   fill_nearby();
   key_ = punch_key(config_.password);
-  std::random_device device;
-  for (auto& b : nonce_) b = static_cast<std::uint8_t>(device());
+  protocol::os_random(nonce_);
   if (config_.nonce) nonce_ = *config_.nonce;
   for (const Addr& server : config_.stun_servers) {
     StunAsk ask;
     ask.server = server;
-    for (auto& b : ask.id) b = static_cast<std::uint8_t>(device());
+    protocol::os_random(ask.id);
     stun_.push_back(ask);
   }
 }

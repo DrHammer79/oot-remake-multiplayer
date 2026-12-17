@@ -1,9 +1,10 @@
 #include "punch.hpp"
 
+#include "coop/protocol/os_random.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cstring>
-#include <random>
 #include <utility>
 
 namespace coop::server::nat {
@@ -108,9 +109,8 @@ HostRendezvous::HostRendezvous(HostConfig config) : config_(std::move(config)) {
   key_ = punch_key(config_.password);
   if (!config_.random_id) {
     config_.random_id = [] {
-      std::random_device device;
       StunId id{};
-      for (auto& b : id) b = static_cast<std::uint8_t>(device());
+      protocol::os_random(id);
       return id;
     };
   }

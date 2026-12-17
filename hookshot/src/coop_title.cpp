@@ -11,7 +11,6 @@
 #include <filesystem>
 #include <mutex>
 #include <optional>
-#include <random>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -20,6 +19,7 @@
 #include <fmt/format.h>
 
 #include "common/logging.h"
+#include "coop/protocol/os_random.hpp"
 #include "coop_auto_press.h"
 #include "coop_game_clock.h"
 #include "coop_nav_lock.h"
@@ -2370,9 +2370,8 @@ std::string ClientId() {
         id = *have;
         return id;
     }
-    std::random_device rd;
     for (int i = 0; i < 4; ++i) {
-        id += fmt::format("{:08x}", rd());
+        id += fmt::format("{:08x}", coop::protocol::os_random_u32());
     }
     coop = CoopTitleMenu::IniSet(coop, "client_id", id, true);
     WriteText(CoopIni(), coop);

@@ -90,7 +90,7 @@ struct RelayConfig {
   // design-perma-ban-0144: the secret the guests' source tags are made with (coop_server --source-key-file), so a tag
   // stays the same over relay restarts and a host's 30-day network ban keeps working. Unset: a new one each start.
   std::optional<std::array<std::uint8_t, 32>> source_secret;
-  // Random numbers for join codes; std::random_device when empty.
+  // Random numbers for join codes; the OS's source (os_random.hpp) when empty.
   std::function<std::uint64_t()> random;
 };
 
