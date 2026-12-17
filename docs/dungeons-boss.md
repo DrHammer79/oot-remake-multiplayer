@@ -424,6 +424,13 @@ game could never finish: a black screen, no fade back, no warp.
   answers 0. Every other death (a real hit outside chance time, anything our game judges) keeps its revive. Log: `the game's
   Life step asks the module before its revive`, and the 10 s line's `past its revive N`. Needs a game build with the
   new patch 0007; not proven in game yet.
+- **Which bosses the revive holds (read in the boss files, 0.14.4).** The flags on the boss's BSA are the keys listed in
+  `HealParameters`, `EnableGutsBlackboardKeys`: one key, `DungeonBossCommon_IsEnableGuts`, true from the start; besides
+  a few moves of Gohma, Morpha, Volvagia and Ganon only the chance-time modules write it. Any key on answers 1. Listed
+  for Gohma, King Dodongo, Phantom Ganon, Volvagia, Morpha, Bongo Bongo, Twinrova, Ganondorf and Ganon (both halves); not
+  for Barinade, Kotake, Koume or the mini-bosses, which die from any killing hit. So a non-owner's killing hit that
+  reaches the owner's game outside the chance time leaves such a boss at 1, as a one-player hit does; the fight goes on
+  and any player's hit in the next chance time ends it.
 - **The revive is asked on every step at 0 (boss-die-0116).** The skip above held for one frame only. LANE2
   2026-11-19 (module 861e61fe, hs-boss-away-reset and two more): the test kill went past the stops and the revive
   (`past a copy's own life stops 1, past its revive 1`), yet Gohma read `21 -> 1` and stayed in `Die` at life 1, no
