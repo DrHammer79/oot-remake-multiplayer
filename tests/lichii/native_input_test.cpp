@@ -497,25 +497,22 @@ TEST_CASE("live uses: with the switch on the words are sent and kept, never the 
 }
 
 
-// ---- design-native-copies-uses-0144 U3: shots and throws ----------------------------------------------------------
-TEST_CASE("live uses U3: bow (and slingshot), boomerang and hookshot families are N-U1's commands, upper twins are not") {
+// ---- design-native-copies-uses-0144 U3: shots ---------------------------------------------------------------------
+TEST_CASE("live uses U3: bow (and slingshot) and hookshot families are N-U1's commands, upper twins and the boomerang are not") {
     for (const char* c : {"BowCharge", "BowReLoad", "BowShoot"}) CHECK(UseOf(c) == Use::bow);
-    for (const char* c : {"BoomerangThrow", "BoomerangCatch"}) CHECK(UseOf(c) == Use::boomerang);
     for (const char* c : {"HookshotShoot", "HookshotAimEd", "HookshotCancel", "HookshotHit", "HookshotMove",
                           "HookshotMoveEd", "HookshotReturn", "HookshotStings", "HookshotCatch"}) {
         CHECK(UseOf(c) == Use::hookshot);
     }
-    for (const char* c : {"BowAim", "HookAim", "BowShootUpper", "BoomerangThrowUpper", "HookshotReturnUpper",
-                          "DekuNutThrow", "ItemEmpty", "WeaponEmpty"}) {
+    for (const char* c : {"BowAim", "HookAim", "BowShootUpper", "BoomerangThrow", "BoomerangCatch",
+                          "BoomerangThrowUpper", "HookshotReturnUpper", "DekuNutThrow", "ItemEmpty", "WeaponEmpty"}) {
         INFO(c);
         CHECK(UseOf(c) == Use::none);
     }
     CHECK(Shoots(Use::bow));
     CHECK(Shoots(Use::hookshot));
-    CHECK_FALSE(Shoots(Use::boomerang));
     CHECK_FALSE(Shoots(Use::sword));
     CHECK(std::string(UseName(Use::bow)) == "bow");
-    CHECK(std::string(UseName(Use::boomerang)) == "boomerang");
     CHECK(std::string(UseName(Use::hookshot)) == "hookshot");
     CHECK(static_cast<std::size_t>(Use::hookshot) < kUseCount);
 }

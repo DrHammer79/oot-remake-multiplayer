@@ -104,12 +104,12 @@ inline bool LiveUsesSwitch() {
 // The families of the Player's AS commands (AS/Player_Child and Player_Adult.root.asb: one 471-command table for both
 // ages; read-native-copies-uses-0144 N-U1). Only slot 0 is sampled: a use done while walking plays its *Upper twin on
 // the upper slot with slot 0 "Move", so no family is seen and it stays on the plain-move path (no button given).
-// U4 adds spin (charge), jump (jump attack) and hammer (the pound's own commands); U3 bow (bow and slingshot),
-// boomerang and hookshot.
+// U4 adds spin (charge), jump (jump attack) and hammer (the pound's own commands); U3 bow (bow and slingshot)
+// and hookshot.
 enum class Use : std::uint8_t {
-    none = 0, roll = 1, guard = 2, sword = 3, spin = 4, jump = 5, hammer = 6, bow = 7, boomerang = 8, hookshot = 9
+    none = 0, roll = 1, guard = 2, sword = 3, spin = 4, jump = 5, hammer = 6, bow = 7, hookshot = 8
 };
-inline constexpr std::size_t kUseCount = 10;
+inline constexpr std::size_t kUseCount = 9;
 struct LiveUse {
     std::string_view command;
     Use use;
@@ -151,14 +151,13 @@ inline constexpr LiveUse kLiveUses[] = {
     // Never a family: DekuStickIgnition (no press starts it: the stick touches a fire, and the copy's stick twin is
     // chemical NoHit, so it cannot light here; their donor shows it); DekuNutThrow (N-U2: the nut's create was not
     // traced, so it cannot be refused without a game patch: the nut throw stays their donor's and their nut the
-    // owner's stand-in); the Stick swings are CutS* with the stick twin in hand.
+    // owner's stand-in); BoomerangThrow / BoomerangCatch (the thrown thing is the worn Weapon_Boomerang itself: a copy's
+    // throw would fly its own beside the stand-in CoopShot_Boomerang that flies their real path, two boomerangs for one
+    // throw: their donor's); the Stick swings are CutS* with the stick twin in hand.
     // U3 (N-U1 names). Bow and slingshot: one Bow* family (first-person aim has no slot-0 command: BowAim is a node).
     {"BowCharge", Use::bow},
     {"BowReLoad", Use::bow},
     {"BowShoot", Use::bow},
-    // Boomerang: the throw and its catch (a copy's boomerang may not come back here: the catch then misses, donor).
-    {"BoomerangThrow", Use::boomerang},
-    {"BoomerangCatch", Use::boomerang},
     // Hookshot / Longshot (pull-to-tip: the copy has no tip of its own here, its HookshotMove misses: donor).
     {"HookshotShoot", Use::hookshot},
     {"HookshotAimEd", Use::hookshot},
@@ -185,7 +184,6 @@ inline const char* UseName(Use u) {
         case Use::jump: return "jump";
         case Use::hammer: return "hammer";
         case Use::bow: return "bow";
-        case Use::boomerang: return "boomerang";
         case Use::hookshot: return "hookshot";
         default: return "none";
     }
@@ -214,13 +212,12 @@ inline std::atomic<std::uint32_t>& FeelRefused() {
     return n;
 }
 
-// ---- U3: shots and throws (design-native-copies-uses-0144 U3; read-native-copies-uses-0144 N-U2, N-U4) ------------
+// ---- U3: shots (design-native-copies-uses-0144 U3; read-native-copies-uses-0144 N-U2, N-U4) ------------
 // Bow and slingshot share one Bow* family (told apart only by their item, PLAYER_EQUIP 18) and the hookshot has its
 // own: what they fire is woken by the shoot node in the copy's own update (N-U2), so each is live only while this game
 // refuses a copy's shoot node (hookshot patches-v4 0082, wrap 62: ShotGuardOn, set by the runtime that has it) AND
 // their aim is allowed: whether a copy's aim moves OUR camera (N-U4) is not proven, so LiveAimOn is off until a play
-// proves it (LICHII_COOP_LIVE_AIM=1 turns it on to take the count; kAimProven the default). The boomerang is the worn
-// Weapon_Boomerang itself (no shot): live only with its harmless _CopyGear twin worn (Director::LiveOwn).
+// proves it (LICHII_COOP_LIVE_AIM=1 turns it on to take the count; kAimProven the default).
 constexpr bool Shoots(Use u) { return u == Use::bow || u == Use::hookshot; }
 inline constexpr bool kAimProven = false;  // N-U4: true once a play proved it (then the switch's default is on)
 // LICHII_COOP_LIVE_AIM's text: 1/on on, 0/off off, anything else (unset) kAimProven.
