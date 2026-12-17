@@ -74,6 +74,12 @@ inline constexpr std::string_view kSteeredAllBosses[] = {
     // His body reads only QueryTargetIsValid (QueryGetPlayerStatusIsActiveGlassTruth is our own Player's lens). His
     // hands fail (below) and are parts of their own: not steered here (phase 4 steers parts).
     "Enemy_DungeonBoss_BongoBongo",
+    // design-boss-darklink-morpha-0144 C1: her N4 fail (QueryTargetIsSwim picks her attack from the target's swimming)
+    // is met by her land filter (LandOnly: a swimming player is no candidate, so the node reads false for every pick
+    // but our own Link, which the game reads itself). Her tentacles follow her pick (FollowsRoot), and keep our Link in
+    // the Spin attack, the grab (KeepsOurLink).
+    "Enemy_DungeonBoss_Morpha",
+    "Enemy_DungeonBoss_Morpha_Tentacle",
     // Mid-bosses: only the common enemy nodes (TargetIsValid / IsDefeated / IsInaccessible) and their events.
     "Enemy_MiddleBoss_BigOcto",
     "Enemy_MiddleBoss_Poe_Meg",
@@ -92,7 +98,6 @@ struct NotSteered {
     std::string_view why;
 };
 inline constexpr NotSteered kNotSteered[] = {
-    {"Enemy_DungeonBoss_Morpha", "QueryTargetIsSwim picks her attack from the target's swimming"},
     {"Enemy_DungeonBoss_Twinrova", "QueryTargetGetTargetEquipedMirrorShieldAbsorbElement picks her element"},
     {"Enemy_DungeonBoss_Kotake", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
     {"Enemy_DungeonBoss_Koume", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
@@ -135,8 +140,10 @@ public:
     // Phase 2: stunned -> the nearest; else a hitter who may be chosen (ok, in the area) -> the hitter; else the
     // nearest with hysteresis. Phantom Ganon and Ganondorf (kSteeredAllBosses, phase 1b) use this rule too; a
     // ball-returner rule of their own is not built.
+    // hold (design-boss-darklink-morpha-0144 C1, AttackHold): the pick of the frame before stays while it may still
+    // be chosen (ok, in the area), whoever is nearer or hit last; it is chosen anew only between attacks.
     std::optional<Pick> Choose(std::uint64_t boss, const coop::protocol::Vec3& boss_at,
-                               std::span<const Candidate> candidates, const Mood& mood = {});
+                               std::span<const Candidate> candidates, const Mood& mood = {}, bool hold = false);
     void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
     void Forget() { current_.clear(); }
 
@@ -193,6 +200,53 @@ private:
         std::uint64_t lost_at = 0;
         bool lost_said = false;
         std::optional<coop::protocol::Vec3> moved_from;  // its place when it last acted or moved
+    };
+    std::map<std::uint64_t, State> state_;
+};
+
+// design-boss-darklink-morpha-0144 phase C1: Morpha and her tentacles go at every player on land.
+// - LandOnly: her QueryTargetIsSwim (LandBattle actionseq.root [4]) picks her attack from her target's swimming, which a
+//   friend's real-Player copy may not show. So another player is a candidate only while their own game says they are
+//   not in the water: the InWater bit of their sample's as_move (kAsVarMoveBools; not sent by an older build: on land).
+//   Our own Link is always a candidate (the game reads it itself); nobody else on land: our Link, as before.
+// - FollowsRoot: each tentacle (its own search, Tentacle.root [4] TargetSearchAndSet) is set to its body's pick of the
+//   same frame; with no pick of the body this frame (not ours, not read) it is left to its own search.
+// - KeepsOurLink: the Spin attack is the grab (Tentacle.root [40] case 2 -> MorphaTentacleSpin, whose
+//   OneShotEnemyRequestPredationEatDamageToPlayer and Ridable act on the real Link). While her NowTentacleAttack
+//   (carried, CoopBrainState kKeys) is kMorphaSpin, body and tentacles go at our Link. Not read: the body is steered,
+//   the tentacles are left to their own search (the design's fallback).
+// - AttackHold: her pick changes only between attacks: at a change of her attack keys (NowTentacleAttack,
+//   NextTentacleAttack) and kAttackWindowUs after it; unchanged for kAttackHoldMaxUs (keys that do not move): not held.
+inline constexpr std::string_view kMorpha = "Enemy_DungeonBoss_Morpha";
+inline constexpr std::string_view kMorphaTentacle = "Enemy_DungeonBoss_Morpha_Tentacle";
+// The tentacle attack enum (Enemy_DungeonBoss_Morpha_Tentacle.root.ainb [40]'s cases): 0 Slam, 2 Spin, 3 Slap
+// (SlapSubFastBack), 4 Swarm, 5 SpinSub, 8 SwarmRandom.
+inline constexpr std::int32_t kMorphaSpin = 2;
+inline constexpr std::uint64_t kAttackWindowUs = 500'000;
+inline constexpr std::uint64_t kAttackHoldMaxUs = 10'000'000;
+// The bosses whose other candidates must be on land (Morpha).
+bool LandOnly(std::string_view actor);
+// The root whose pick a part takes (Morpha's tentacle: Morpha), none for every other actor.
+std::optional<std::string_view> FollowsRoot(std::string_view actor);
+// Morpha or her tentacle while her NowTentacleAttack is the Spin (grab): our Link only. Not read: false.
+bool KeepsOurLink(std::string_view actor, std::optional<std::int32_t> now_attack);
+// LandOnly: every other player whose bit is set in `in_water` (bit n: player n) is not ok. Our Link (0) stays.
+void FilterLand(std::span<Candidate> candidates, std::uint32_t in_water);
+// KeepsOurLink: only our Link stays ok.
+void FilterOurLink(std::span<Candidate> candidates);
+// A player sample's as_move bits say InWater (kAsVarMoveBools). No as_move: false.
+bool InWaterBits(std::uint32_t as_move_bits);
+class AttackHold {
+public:
+    // True: keep the pick. sign: her attack keys as one value (nothing: not read -> never held).
+    bool Held(std::uint64_t boss, std::uint64_t now_us, std::optional<std::uint64_t> sign);
+    void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
+    void Forget() { state_.clear(); }
+
+private:
+    struct State {
+        std::uint64_t sign = 0;
+        std::uint64_t since = 0;  // when the sign last changed (an attack boundary)
     };
     std::map<std::uint64_t, State> state_;
 };
