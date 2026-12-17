@@ -154,6 +154,10 @@ struct Options {
     // through the relay only, listed in Public games; HosCoopHostOptions::public_game); off, the default, a
     // private game (friends with the password).
     bool public_game = false;
+    // friends_only (design-lobby-sections-0144 phase 2; the third Who can join value, only with the Steam link): on, Steam
+    // friends only (only the host's Steam friends see and join it; HosCoopHostOptions::friends_only); off, the default.
+    // Wins over public_game.
+    bool friends_only = false;
     bool upnp = true;              // upnp (the host's router forward)
     std::string password;          // server_password ("": a new one each session)
     bool debug_panel = false;      // LICHII_COOP_DEBUG_PANEL

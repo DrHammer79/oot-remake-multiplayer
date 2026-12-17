@@ -454,4 +454,16 @@ bool FlatSteam::request_lobby_data(SteamId lobby) {
   return api_->mm_request_data != nullptr && api_->mm_request_data(api_->matchmaking, lobby);
 }
 
+bool FlatSteam::can_check_friends() { return api_->fr_count != nullptr && api_->fr_by_index != nullptr; }
+
+bool FlatSteam::is_friend(SteamId who) {
+  Api& a = *api_;
+  if (who == 0 || !can_check_friends()) return false;
+  const int n = a.fr_count(a.friends, kFriendFlagImmediate);
+  for (int i = 0; i < n && i < 2000; ++i) {
+    if (a.fr_by_index(a.friends, i, kFriendFlagImmediate) == who) return true;
+  }
+  return false;
+}
+
 }  // namespace sqsl

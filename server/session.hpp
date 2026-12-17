@@ -1488,6 +1488,7 @@ class Session {
   // holds for that name whatever key comes with it.
   bool lobby_banned(const std::string& id, const std::string& nickname,
                     std::optional<std::uint32_t> address, const std::string& source = {}) const;
+  // design-lobby-sections-0144 phase 2: a Steam guest's ("m:" + 16 hex, its member id hashed with steam_salt_) first.
   // fix-public-kick-ban-0144: a relayed guest's source tag ("s:" + hex), or empty (not this PC's address, no port,
   // no relay link, or an old relay that sends none).
   std::string source_of(std::optional<std::uint32_t> address, std::optional<std::uint16_t> port) const;
@@ -1798,6 +1799,9 @@ class Session {
     bool up_a = false, up_b = false;
   };
   std::map<std::uint16_t, std::uint64_t> steam_members_;
+  // design-lobby-sections-0144 phase 2: this session's random salt for a Steam guest's source tag ("m:" + a salted hash
+  // of its member id, source_of): its bans and wrong-password count follow the Steam player, no id is ever kept or logged.
+  std::uint64_t steam_salt_ = 0;
   std::vector<PeerPair> peer_pairs_;
   std::uint16_t next_peer_link_ = 0;
   std::uint64_t steam_member_of(const Connection& c) const;

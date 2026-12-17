@@ -12,8 +12,9 @@ reports/design-steam-relay-0144 (coordination folder); this folder is phases 0, 
 - It looks for that library next to itself, then in an installed Spacewar (steam://install/480), or where --dll says.
 
 ## Control lines (127.0.0.1 UDP; every line starts "SQSL 1 ")
-- game to helper: `HOST <server port> <friends|public|invisible|private> <protocol> <room or -> [host name]` (the room: a
-  public game's, put in its lobby data), `JOIN <steam code>`, `FRIENDS` (the Steam friends hosting a co-op game), `ALIVE` (every 2 s; 15 s without one and the helper quits), `QUIT`.
+- game to helper: `HOST <server port> <friends|public|invisible|private|friendsonly> <protocol> <room or -> [host name]`
+  (the room: a public game's, put in its lobby data; friendsonly: a friends lobby whose HELLO lets in only the host's own
+  Steam friends, the others get NOTFRIEND; FAIL when Steam's friends-list calls are missing), `JOIN <steam code>`, `FRIENDS` (the Steam friends hosting a co-op game), `ALIVE` (every 2 s; 15 s without one and the helper quits), `QUIT`.
 - helper to game: `STEAM on`, `RELAY <state>`, `READY <steam code>`, `OPEN <local port> [<link port>]`,
   `PING <who> <ms>`, `PEER <n> in <port> <member>` / `PEER <n> out <port>` (the host's 127.0.0.1 port for that Steam
   player toward the server, and its Steam member id: the server tells Steam guests apart by it), `FRIEND <steam code> <protocol> <f|p|o> <room or -> <Steam name>` (one per co-op lobby a friend HOSTS, after FRIENDS: f a
@@ -22,8 +23,9 @@ reports/design-steam-relay-0144 (coordination folder); this folder is phases 0, 
 
 ## Between helpers (ISteamNetworkingMessages)
 - channel 0: the game's datagrams, unreliable, no Nagle (ENet keeps its own resends).
-- channel 1: `HELLO squadala 1` / `WELCOME squadala 1` / `FULL` / `PING t` / `PONG t` / `BYE`. A peer that is not
-  in the host's lobby, or never says HELLO, gets nothing through.
+- channel 1: `HELLO squadala 1` / `WELCOME squadala 1` / `FULL` / `NOTFRIEND` / `PING t` / `PONG t` / `BYE`. A peer that
+  is not in the host's lobby, or never says HELLO, gets nothing through; with friendsonly, a member who is not the host's
+  immediate Steam friend gets NOTFRIEND (no socket, no PEER), and its session is closed 2 s later.
 - channel 2 (guest links, phase 5): `[u16 link][sealed message]` between two guests of one lobby, unreliable.
 - ICE (direct UDP between the PCs) is turned off: only Valve's relays carry the traffic.
 

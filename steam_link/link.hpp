@@ -40,6 +40,7 @@ struct LinkConfig {
   std::uint64_t ping_every_ms = 2000;
   std::uint64_t ping_say_ms = 30000;
   std::uint64_t list_wait_ms = 5000;   // FRIENDS: how long the friends' lobbies may take to answer
+  std::uint64_t refused_close_ms = 2000;   // Steam friends only: a refused player's session is closed this long after NOTFRIEND
 };
 
 class Link {
@@ -109,6 +110,10 @@ class Link {
   LobbyType lobby_type_ = LobbyType::kFriends;
   std::string proto_, host_name_;
   std::string host_room_;   // HOST's room (design-lobby-sections-0144): a public game's, said in its lobby data
+  // design-lobby-sections-0144 phase 2: HOST friendsonly: a HELLO is let in only from this host's own Steam friends;
+  // the others are told NOTFRIEND and their session is closed at the time kept here.
+  bool friends_only_ = false;
+  std::map<SteamId, std::uint64_t> refused_;
   std::map<SteamId, Peer> peers_;
   std::map<SteamId, std::uint64_t> pending_;   // session asked, not (yet) a lobby member: until when to recheck
   int next_number_ = 1;

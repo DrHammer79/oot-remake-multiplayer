@@ -360,6 +360,11 @@ elseif ($relayJoin -and $relayJoin.Password) {
 elseif ($Mode -eq 'host') {
     $hostAccess = Read-KitServerAccess $optionsFile
     $Password = $hostAccess.Password
+    if ($hostAccess.FriendsOnly) {
+        # Steam friends only (friends_only = on): only the game's own Host has the Steam link; never an open game instead.
+        Write-Host "Steam friends only: host from the game's Multiplayer menu (Host a game). Host.bat does not host it."
+        exit 1
+    }
     if ($hostAccess.PublicGame) {
         # A public game: the password is the room's (nobody types it); start-server.ps1 takes the same room.
         $publicRoom = Get-KitPublicRoom $hostAccess $env:OOT_COOP_PUBLIC_ROOM

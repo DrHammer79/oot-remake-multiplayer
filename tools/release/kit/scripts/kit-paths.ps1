@@ -369,7 +369,7 @@ function Get-KitPublicRoom($Access, [string]$Override = '') {
     return '{0}-{1}' -f ($words | Get-Random), (Get-Random -Minimum 1000 -Maximum 10000)
 }
 function Read-KitServerAccess([string]$Path) {
-    $access = [ordered]@{ Allow = ''; Bind = ''; Password = $null; Upnp = $true; Invite = $true; Stun = ''; Relay = $script:KitDefaultRelay; RelayKey = ''; RelayRoom = ''; ApproveJoins = $false; PublicApproveJoins = $true; Pvp = $true; PartyWait = $true; BossOneOwner = $true; BossPartsFollowRoot = $true; SameNetworkOpen = $true; PublicGame = $false }
+    $access = [ordered]@{ Allow = ''; Bind = ''; Password = $null; Upnp = $true; Invite = $true; Stun = ''; Relay = $script:KitDefaultRelay; RelayKey = ''; RelayRoom = ''; ApproveJoins = $false; PublicApproveJoins = $true; Pvp = $true; PartyWait = $true; BossOneOwner = $true; BossPartsFollowRoot = $true; SameNetworkOpen = $true; PublicGame = $false; FriendsOnly = $false }
     if (-not (Test-Path -LiteralPath $Path)) { return $access }
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
         if ($line -match '^\s*server_allow\s*=\s*(.*?)\s*$') { $access.Allow = $Matches[1] }
@@ -389,6 +389,8 @@ function Read-KitServerAccess([string]$Path) {
         elseif ($line -match '^\s*boss_one_owner\s*=\s*(.*?)\s*$') { $access.BossOneOwner = $Matches[1] -notmatch '^(off|no|false|0)$' }
         elseif ($line -match '^\s*boss_parts_follow_root\s*=\s*(.*?)\s*$') { $access.BossPartsFollowRoot = $Matches[1] -notmatch '^(off|no|false|0)$' }
         elseif ($line -match '^\s*public_game\s*=\s*(.*?)\s*$') { $access.PublicGame = $Matches[1] -match '^(on|yes|1|true)$' }
+        # Steam friends only (the game's Who can join, design-lobby-sections-0144): the kit's host has no Steam link
+        elseif ($line -match '^\s*friends_only\s*=\s*(.*?)\s*$') { $access.FriendsOnly = $Matches[1] -match '^(on|yes|1|true)$' }
     }
     return $access
 }

@@ -180,6 +180,9 @@ struct Session {
     State state = State::kOff;
     bool hosting = false;      // what was tried last: Host (else Join); tells a failed Host from a failed Join
     bool public_game = false;  // hosting: the game was started as a public game (HosCoopHostOptions::public_game)
+    // hosting: the game was started as Steam friends only (HosCoopHostOptions::friends_only, design-lobby-sections-0144
+    // phase 2): the Steam code and the password are the way in; no invite code, network address or answer code rows
+    bool friends_only = false;
     bool by_launcher = false;  // co-op came with the game's start (Host.bat, Join.bat, coop.ini): not stopped here
     // kJoined: why Resync from host is held off now ("" it can be pressed: CoopSave::ResyncHeld). The page's state is
     // the join's; this is the save's own answer (row 620: a host migration, a reconnect, a fixed save folder, race mode).
@@ -602,6 +605,12 @@ private:
     void JoinFormLines(std::vector<Line>& out, bool off) const;   // Type an address's rows
     void YourGameLines(std::vector<Line>& out, bool host) const;
     void WhoCanJoinLines(std::vector<Line>& out) const;   // (hosting: Your game > Who can join)
+    // Who can join (design-lobby-sections-0144 phase 2): kKindPrivate (friends with the code), kKindSteam (Steam friends
+    // only: only with session_.steam_link), kKindPublic. NextKind: the next host's choice; HostedKind: the session's.
+    enum GameKind { kKindPrivate = 0, kKindSteam = 1, kKindPublic = 2 };
+    GameKind NextKind() const;
+    GameKind HostedKind() const;
+    const char* KindHelp(GameKind kind) const;
     const char* QuestionTitle() const;
     void Ask(Act act);   // a question page (No, stay / Yes) before `act` (kLeave, kLocalStart)
     // Local co-op's Start / Place now asks first (P2: a question page, no "Press again"): this game restarts (row 446)

@@ -13430,6 +13430,90 @@ TEST_CASE("join password: wrong guesses from one relayed guest block that guest 
   CHECK(h.session.connected(next++, h.now, kLoopback, 40101));        // another relayed player
 }
 
+
+// design-lobby-sections-0144 phase 2: Steam guests are all 127.0.0.1 too; the host's Steam link names each one's port with
+// its Steam member id (set_steam_member), and the session tags it "m:" + a salted hash of that id.
+TEST_CASE("lobby: a ban holds a Steam guest by its Steam member, whatever key, name or port it comes back with") {
+  Harness h;
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  h.session.set_steam_member(50001, 777);
+  h.session.set_steam_member(50002, 888);
+  REQUIRE_FALSE(join_relayed(h, 2, "Grief", 2, 50001));
+  REQUIRE_FALSE(join_relayed(h, 3, "Friend", 3, 50002));
+  h.clear();
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  CHECK(h.session.player_count() == 2);
+  h.clear();
+  h.session.set_steam_member(50003, 777);   // (the same Steam player through a new link port)
+  CHECK(join_relayed(h, 4, "Grief2", 4, 50003) == Refused{RefuseReason::banned});
+  h.clear();
+  h.session.set_steam_member(50004, 999);   // another Steam player: in
+  CHECK_FALSE(join_relayed(h, 5, "Saria", 5, 50004));
+  h.clear();
+  CHECK_FALSE(join_relayed(h, 6, "Split", 6, 30000));   // an unnamed 127.0.0.1 port (this PC's split screen): in
+  CHECK(h.session.player_count() == 4);
+}
+
+TEST_CASE("public game: a kick holds a Steam guest out under a new key and name") {
+  Harness h(public_config());
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  h.session.set_steam_member(50001, 777);
+  REQUIRE_FALSE(join_relayed(h, 2, "Grief", 2, 50001));
+  h.clear();
+  h.receive(1, LobbyAction{LobbyActionKind::kick, 2}, kChannelSession);
+  h.clear();
+  h.session.set_steam_member(50002, 777);
+  CHECK(join_relayed(h, 3, "Grief2", 3, 50002) == Refused{RefuseReason::kicked});
+  h.clear();
+  h.session.set_steam_member(50003, 888);
+  CHECK_FALSE(join_relayed(h, 4, "Saria", 4, 50003));
+}
+
+TEST_CASE("join password: wrong guesses from one Steam guest block that Steam player only, not every Steam guest or this PC") {
+  Harness h(with_password("hunter2"));
+  ConnectionId next = 1;
+  for (int i = 0; i < 5; ++i) {
+    const ConnectionId id = next++;
+    const auto port = static_cast<std::uint16_t>(50001 + i);
+    h.session.set_steam_member(port, 777);   // (one guesser, a new link port each try)
+    REQUIRE(h.session.connected(id, h.now, kLoopback, port));
+    h.collect();
+    h.clear();
+    h.receive(id, hello_from("Ganon"), kChannelSession);
+    auto challenge = only_message_to<JoinChallenge>(h, id);
+    REQUIRE(challenge);
+    h.receive(id, JoinProof{h.proof("guess" + std::to_string(i), challenge->nonce)}, kChannelSession);
+  }
+  CHECK(h.session.stats().bad_password == 5);
+  CHECK(h.session.wrong_guess_addresses() == 1);
+  h.session.set_steam_member(50009, 777);
+  CHECK_FALSE(h.session.connected(next++, h.now, kLoopback, 50009));   // the guesser, from a new port
+  CHECK(h.session.stats().password_blocked == 1);
+  h.session.set_steam_member(50010, 888);
+  CHECK(h.session.connected(next++, h.now, kLoopback, 50010));         // another Steam guest
+  CHECK(h.session.connected(next++, h.now, kLoopback, 30000));         // this PC's own game (no tag)
+}
+
+TEST_CASE("Steam guest: a port named only after the first datagram is tagged at the password proof") {
+  Harness h(with_password("hunter2"));
+  ConnectionId next = 10;
+  for (int i = 0; i < 5; ++i) {   // (the PEER line comes late: each try is tagged at its proof, not at connect)
+    const ConnectionId id = next++;
+    const auto port = static_cast<std::uint16_t>(50101 + i);
+    REQUIRE(h.session.connected(id, h.now, kLoopback, port));
+    h.session.set_steam_member(port, 777);
+    h.collect();
+    h.clear();
+    h.receive(id, hello_from("Ganon"), kChannelSession);
+    auto challenge = only_message_to<JoinChallenge>(h, id);
+    REQUIRE(challenge);
+    h.receive(id, JoinProof{h.proof("guess" + std::to_string(i), challenge->nonce)}, kChannelSession);
+  }
+  h.session.set_steam_member(50120, 777);
+  CHECK_FALSE(h.session.connected(next++, h.now, kLoopback, 50120));   // the m: block holds it
+  CHECK(h.session.connected(next++, h.now, kLoopback, 30000));         // this PC's games are never blocked by it
+}
+
 // fix-public-automod-0144: the server moderates a public or dedicated game by itself.
 namespace {
 std::vector<std::string> server_lines(const Harness& h, ConnectionId id) {

@@ -113,6 +113,8 @@ void Link::quit(const std::string& why) {
     steam_.close(id);
   }
   peers_.clear();
+  for (const auto& [id, until] : refused_) steam_.close(id);
+  refused_.clear();
   for (const auto& [number, member] : links_) steam_.close(member);
   links_.clear();
   link_sock_.close();
@@ -144,9 +146,17 @@ void Link::command(const std::string& line) {
 
 void Link::host(const std::vector<std::string>& words) {
   if (mode_ != Mode::kIdle) return;
-  // HOST <port> <kind> <protocol> <room or -> [name] (design-lobby-sections-0144: the room, a public game's only)
-  if (words.size() < 5 || !parse_port(words[1], server_port_) || !parse_lobby_type(words[2], lobby_type_)) {
+  // HOST <port> <kind> <protocol> <room or -> [name] (design-lobby-sections-0144: the room, a public game's only;
+  // kind friendsonly, phase 2: a friends lobby whose door lets in only this host's own Steam friends)
+  friends_only_ = words.size() >= 3 && words[2] == "friendsonly";
+  if (friends_only_) lobby_type_ = LobbyType::kFriends;
+  if (words.size() < 5 || !parse_port(words[1], server_port_) ||
+      (!friends_only_ && !parse_lobby_type(words[2], lobby_type_))) {
     fail("bad HOST line");
+    return;
+  }
+  if (friends_only_ && !steam_.can_check_friends()) {   // (never an open lobby in its place)
+    fail("Steam friends only needs a newer Steam");
     return;
   }
   proto_ = words[3];
@@ -246,7 +256,7 @@ void Link::on_event(const SteamEvent& e) {
       // guest knows the host still holds the lobby; the kind; a public game's room, already public, so a friend joins
       // it with the room's public password)
       steam_.set_lobby_data(lobby_, "owner", std::to_string(steam_.self()));
-      steam_.set_lobby_data(lobby_, "kind", lobby_type_ == LobbyType::kPublic ? "p" : "f");
+      steam_.set_lobby_data(lobby_, "kind", friends_only_ ? "o" : lobby_type_ == LobbyType::kPublic ? "p" : "f");
       if (lobby_type_ == LobbyType::kPublic && !host_room_.empty()) steam_.set_lobby_data(lobby_, "room", host_room_);
       steam_.set_status("Squadala co-op: hosting");
       mode_ = Mode::kHosting;
@@ -320,6 +330,15 @@ void Link::on_control(SteamId peer, const std::string& text) {
     if (text == kHello) {
       if (it == peers_.end()) {
         if (!steam_.lobby_member(lobby_, peer)) return;   // only this lobby's members
+        // Steam friends only (design-lobby-sections-0144 phase 2): the one check place. Not this host's immediate
+        // friend: told so, no socket, no PEER; its session closes a moment later (host_step), once NOTFRIEND is out.
+        if (friends_only_ && !steam_.is_friend(peer)) {
+          send_text(peer, "NOTFRIEND", true);
+          if (refused_.emplace(peer, t + config_.refused_close_ms).second) {
+            log("a Steam player who is not this host's Steam friend was turned away");
+          }
+          return;
+        }
         if (peers_.size() >= config_.max_peers) {
           send_text(peer, "FULL", true);
           return;
@@ -369,6 +388,8 @@ void Link::on_control(SteamId peer, const std::string& text) {
     log("the host let this game in");
   } else if (text == "FULL") {
     fail("the host's game is full");
+  } else if (text == "NOTFRIEND") {
+    fail("this game lets in only its host's Steam friends");
   } else if (text == "BYE") {
     fail("the host ended the game");
   } else if (text.rfind("PONG ", 0) == 0) {
@@ -398,6 +419,15 @@ void Link::ping_step(SteamId peer, Ping& ping, const std::string& who, std::uint
 }
 
 void Link::host_step(std::uint64_t t) {
+  // Players refused by Steam friends only: their session ends once NOTFRIEND had its time to arrive.
+  for (auto it = refused_.begin(); it != refused_.end();) {
+    if (t >= it->second) {
+      steam_.close(it->first);
+      it = refused_.erase(it);
+    } else {
+      ++it;
+    }
+  }
   // Sessions asked before the asker showed in the lobby.
   for (auto it = pending_.begin(); it != pending_.end();) {
     if (steam_.lobby_member(lobby_, it->first)) {

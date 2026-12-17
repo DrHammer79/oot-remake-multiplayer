@@ -403,6 +403,22 @@ int Menu::HostStart(const HosCoopHostOptions* o) {
     job.public_game = COOP_HAS(o, HosCoopHostOptions, public_game) && o->public_game != 0;
     job.open_joins = job.public_game && COOP_HAS(o, HosCoopHostOptions, open_joins) && o->open_joins != 0;
     job.bans_file = COOP_HAS(o, HosCoopHostOptions, bans_file) ? Text(o->bans_file) : std::string();
+    // Steam friends only (design-lobby-sections-0144 phase 2): the Steam link's lobby is the one door, so this PC's
+    // other doors stay shut (RunHost binds 127.0.0.1). Local co-op's game 1 stays this-PC-only whatever it says.
+    job.friends_only = !loopback && COOP_HAS(o, HosCoopHostOptions, friends_only) && o->friends_only != 0;
+    if (job.friends_only) {
+        if (!hooks_.steam_helper || hooks_.steam_helper().empty()) {
+            Fail("Steam friends only needs the Steam link (squadala-steam-link next to the co-op module, steam = on)",
+                 HOS_COOP_PROBLEM_STEAM);
+            return 0;
+        }
+        job.public_game = false;   // (it wins over a public game: never listed, never the room's password)
+        job.upnp = job.invite = job.same_network_open = false;
+        job.relay_via.clear();
+        job.relay_key.clear();
+        job.relay_room.clear();
+        job.relay_list.clear();
+    }
     if (job.public_game) {
         // (HostServiceConfig::public_game: the relay only, the password the room's)
         if (job.relay_via.empty() || job.relay_room.empty()) {
@@ -490,6 +506,13 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
         config.log_invite = false;  // it holds the join password; the menu shows it
         config.log = [this](const std::string& text) { Say("coop: host: " + text); };
         bool local_only = false;   // (no Steam link: only this PC's games join)
+        if (job.friends_only) {
+            // Steam friends only: 127.0.0.1, so only this PC's programs reach the server: its own games (split screen)
+            // and the Steam link, whose door lets in the host's Steam friends alone. The link still starts (not local_only).
+            config.bind = 0x7F000001u;
+            config.helper_bind = 0x7F000001u;
+            Say("coop: host: Steam friends only: listening on 127.0.0.1; friends come in through Steam");
+        }
         if (const char* test = std::getenv(kTestHostEnv); test != nullptr && ParseTestHost(test)) {
             // The autotest's in-game host (ParseTestHost): its listener on 127.0.0.1 only, as every test listener.
             local_only = true;
@@ -526,6 +549,8 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
         // The Steam link (design-steam-relay-0144): a Steam code for friends with Steam, beside the other ways in.
         // Each Steam player reaches this server from its own 127.0.0.1 port of the link, as relay guests do.
         std::unique_ptr<CoopSteamLink::Helper> steam;
+        const bool friends_only = job.friends_only && !local_only;   // (a test host stays this PC's)
+        std::string stop_why;   // (Steam friends only whose link failed before READY: hosting ends with this)
         if (!local_only && hooks_.steam_helper) {
             if (std::string program = hooks_.steam_helper(); !program.empty()) {
                 steam = std::make_unique<CoopSteamLink::Helper>(std::move(program), hooks_.steam_spawn);
@@ -536,12 +561,14 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
                     // Friends with the room's public password, never typed; "-" for any other game)
                     const bool room = job.public_game && !job.relay_room.empty() &&
                                       job.relay_room.find(' ') == std::string::npos;
-                    steam->Send("HOST " + std::to_string(port) + (job.public_game ? " public " : " friends ") +
+                    steam->Send("HOST " + std::to_string(port) +
+                                (friends_only ? " friendsonly " : job.public_game ? " public " : " friends ") +
                                 std::to_string(coop::protocol::kProtocolVersion) + " " +
                                 (room ? job.relay_room : std::string("-")) + " " + job.name);
                 } else {
                     Say("coop: host: Steam: off (" + why + ")");
                     steam.reset();
+                    if (friends_only) stop_why = "Steam: " + why;
                 }
                 std::lock_guard lock(mutex_);
                 status_.steam_state = static_cast<std::uint8_t>(started ? HOS_COOP_STEAM_STARTING : HOS_COOP_STEAM_FAILED);
@@ -552,10 +579,12 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
         if (coop::net::raise_network_thread_priority()) {
             Say("coop: host: the server's thread is at the game's highest thread priority");
         }
+        if (friends_only && !steam && stop_why.empty()) stop_why = "Steam friends only needs the Steam link";
+        bool steam_ready = false;
         auto round_at = std::chrono::steady_clock::now();
         auto memory_said = std::chrono::steady_clock::now();
         CoopOffFrame::Slot memory_read;   // row 292: the process's memory read off the service loop (counters only)
-        while (!stop) {
+        while (!stop && stop_why.empty()) {
             {
                 const auto now = std::chrono::steady_clock::now();
                 const auto late =
@@ -627,9 +656,20 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
                     std::uint16_t peer_port = 0;
                     std::uint64_t member = 0;
                     if (CoopSteamLink::ParsePeerLine(line, peer_port, member)) host.set_steam_member(peer_port, member);
+                    if (line.rfind("READY ", 0) == 0) steam_ready = true;
                     if (!SteamHostLine(line)) {
                         host.set_steam_member(0, 0);   // (its ports are nobody's now; Steam guest links end)
                         steam.reset();
+                        if (friends_only && !steam_ready) {
+                            // (before READY: no door was ever open; hosting stops with the link's reason)
+                            stop_why = "Steam: " + (line.rfind("FAIL ", 0) == 0 ? line.substr(5)
+                                                                                 : std::string("the Steam link ended"));
+                        } else if (friends_only) {
+                            // (after READY: the game goes on for those in it; the one door is shut)
+                            std::lock_guard lock(mutex_);
+                            CopyText(status_.message, sizeof status_.message,
+                                     "Steam stopped: host again to let friends in");
+                        }
                         break;
                     }
                 }
@@ -658,6 +698,7 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
         }
         steam.reset();   // (QUIT: its lobby closes, its Steam guests are told)
         host.stop();
+        if (!stop_why.empty()) Fail(stop_why, HOS_COOP_PROBLEM_STEAM);
     } catch (const std::exception& e) {
         Fail(std::string("the co-op host stopped: ") + e.what(), HOS_COOP_PROBLEM_INTERNAL);
     }
