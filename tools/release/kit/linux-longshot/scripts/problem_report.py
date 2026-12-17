@@ -983,6 +983,99 @@ def devlost_record(path):
     return None
 
 
+# (fix-devlost-steamdeck-0144, reports/rca-devlost-steamdeck-0144.md) A Steam Deck's 'device lost' records could not say
+# whether the GPU hung on a draw (a ring timeout), read a page it had no mapping for (a VM page fault) or was reset by
+# another process: the kernel's amdgpu/drm lines say which. For a device-lost record, its kernel lines from 10 min before
+# its 'when:' to 1 min after (journalctl -k, else dmesg), only the GPU drivers' (KERNEL_GPU_RE), at most KERNEL_GPU_MAX,
+# the nearest the record's time, each "<seconds from the record> <text>" with its hex and PCI addresses as <addr>
+# (kernel_mask: else has_address would leave the line out). Never fails the send: unreadable is said, not raised.
+KERNEL_GPU_RE = re.compile(r"amdgpu|drm|ring .*timeout|page fault|VM_L2|GCVM|gpu reset|i915|\bxe\b|nouveau|NVRM|Xid", re.I)
+KERNEL_GPU_MAX = 20
+KERNEL_BEFORE_S, KERNEL_AFTER_S = 600, 60
+
+
+def record_when(path):
+    """A crash record's time (epoch seconds): its 'when:' line, else the UTC stamp in its name; None when it has neither."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for _, line in zip(range(60), f):
+                m = re.match(r"\s*when:\s*(.+?)\s*$", line)
+                if m:
+                    for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S", "%Y%m%dT%H%M%SZ"):
+                        try:
+                            return calendar.timegm(time.strptime(m.group(1).strip(), fmt))
+                        except ValueError:
+                            pass
+                    break
+    except OSError:
+        pass
+    m = re.match(r"^(?:crash|stuck|unclean)-(\d{8}T\d{6}Z)", Path(path).name)
+    return calendar.timegm(time.strptime(m.group(1), "%Y%m%dT%H%M%SZ")) if m else None
+
+
+def _command_out(cmd):
+    """(exit code, stdout, stderr) of a short command, or None when it cannot run."""
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=15)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return r.returncode, r.stdout, r.stderr
+
+
+def kernel_lines_read(t0, t1):
+    """The kernel log's lines between epoch seconds t0 and t1 as [(epoch seconds, text)], or None when neither journalctl -k
+    nor dmesg could be read (a user outside the systemd-journal group, dmesg_restrict)."""
+    r = _command_out(["journalctl", "-k", "--no-pager", "-o", "short-unix", "--since", f"@{int(t0)}", "--until", f"@{int(t1)}"])
+    if r is not None and r[0] == 0 and not re.search(r"not seeing messages|no journal files|permission", r[2], re.I):
+        out = []
+        for line in r[1].splitlines():
+            m = re.match(r"^(\d+(?:\.\d+)?)\s+\S+\s+kernel:\s?(.*)$", line)
+            if m:
+                out.append((float(m.group(1)), m.group(2)))
+        return out
+    r = _command_out(["dmesg"])
+    if r is None or r[0] != 0:
+        return None
+    try:
+        boot = time.time() - float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    out = []
+    for line in r[1].splitlines():
+        m = re.match(r"^\[\s*(\d+\.\d+)\]\s?(.*)$", line)
+        if m and t0 <= boot + float(m.group(1)) <= t1:
+            out.append((boot + float(m.group(1)), m.group(2)))
+    return out
+
+
+def kernel_mask(text):
+    """A kernel line's addresses as <addr>: PCI slots (0000:04:00.0), 0x hex, bare hex of 8+ digits; 'ring:24' as 'ring=24' (a
+    host with a port to has_address). The caller masks the rest as every line."""
+    t = re.sub(r"\b[0-9A-Fa-f]{4}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}\.[0-7]\b", "<addr>", text)
+    t = re.sub(r"\b0x[0-9A-Fa-f]+\b", "<addr>", t)
+    t = re.sub(r"(?<![\w<])[0-9A-Fa-f]{8,}\b", "<addr>", t)
+    return re.sub(r"\b([A-Za-z_]\w*):(\d+)\b", r"\1=\2", t)
+
+
+def kernel_gpu_lines(path, reader=None):
+    """For a crash record: its kernel GPU lines (see KERNEL_GPU_RE), raw but kernel_mask'ed, or None when the kernel log
+    could not be read or the record has no time. reader(t0, t1) is kernel_lines_read unless given (the tests')."""
+    when = record_when(path)
+    if when is None:
+        return None
+    try:
+        got = (reader or kernel_lines_read)(when - KERNEL_BEFORE_S, when + KERNEL_AFTER_S)
+    except Exception:   # (never fails the send)
+        return None
+    if got is None:
+        return None
+    keep = [(t, s) for t, s in got if when - KERNEL_BEFORE_S <= t <= when + KERNEL_AFTER_S and KERNEL_GPU_RE.search(s)]
+    if len(keep) > KERNEL_GPU_MAX:   # (the nearest the record's time, kept in the log's order)
+        near = set(sorted(range(len(keep)), key=lambda i: abs(keep[i][0] - when))[:KERNEL_GPU_MAX])
+        keep = [k for i, k in enumerate(keep) if i in near]
+    return [f"{t - when:+.1f}s {kernel_mask(s)}" for t, s in keep]
+
+
 def devlost_lines(path, logs):
     """For a 'device lost' crash record: (the 60 lines of that run's log before its last 'device lost' line, that line
     included; at most 16 GPU lines: the first of each DEVLOST_GPU_FIRST line and the last before the loss of each
@@ -1262,6 +1355,15 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
                     for l in group:
                         m = protect_names(protect(l, mask, user, pc), names)
                         text += ("(a line with an address was left out)" if has_address(m) else m) + "\r\n"
+            if devlost_record(c) is not None:   # (fix-devlost-steamdeck-0144: ring timeout, page fault or reset)
+                kernel = kernel_gpu_lines(c)
+                if kernel is None:
+                    text += "kernel log: not readable (journalctl/dmesg)\r\n"
+                else:
+                    text += f"The kernel's GPU lines: {len(kernel)}\r\n"
+                    for l in kernel:
+                        m = protect_names(protect(l, mask, user, pc), names)
+                        text += ("(a line with an address was left out)" if has_address(m) else m[:line_cut(m)]) + "\r\n"
             if not c.name.startswith("stuck-"):   # (fix-crash-record-fatal-text-0144)
                 text += exefs_switch_text(c, mask, user, pc, names)
             files[f"crash-record-{n}.txt"] = text

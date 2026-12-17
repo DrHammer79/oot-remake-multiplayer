@@ -508,6 +508,10 @@ class Kit(unittest.TestCase):
         (self.root / "kit" / "scripts").mkdir()
         self.game = self.root / "game"
         (self.game / "bug-reports" / "pending").mkdir(parents=True)
+        # (fix-devlost-steamdeck-0144: a device-lost record reads the kernel log; never this PC's in a test)
+        self.real_kernel_lines_read = pr.kernel_lines_read
+        self.addCleanup(setattr, pr, "kernel_lines_read", pr.kernel_lines_read)
+        pr.kernel_lines_read = lambda t0, t1: None
 
     def tearDown(self):
         self._td.cleanup()
@@ -1352,6 +1356,98 @@ class Kit(unittest.TestCase):
         self.assertEqual(got["headers"]["X-Squadala-Report"], "2" * 32)
         self.assertTrue(got["body"].startswith(b"PK\x03\x04"))
         self.assertEqual(pr.upload(z, url, "1" * 32, "2" * 32, 2)[0], "retry")   # nobody listening now
+
+    # --- fix-devlost-steamdeck-0144: the kernel's GPU lines of a device-lost record ---------------------------------------
+    KWHEN = 1797069600   # (2026-12-12T10:00:00Z)
+    KLINES = [
+        (KWHEN - 700.0, "amdgpu: too early, outside the window"),
+        (KWHEN - 30.0, "usb 1-1: new device"),
+        (KWHEN - 12.0, "[drm:amdgpu_job_timedout [amdgpu]] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1234, emitted seq=1236"),
+        (KWHEN - 11.5, "amdgpu 0000:04:00.0: amdgpu: [gfxhub] page fault (src_id:0 ring:24 vmid:3 pasid:32771, for process "
+                            "longshot pid 4242) at address 0x0000800102030000 from client 0x1b (UTCL2)"),
+        (KWHEN - 11.4, "amdgpu 0000:04:00.0: amdgpu: GCVM_L2_PROTECTION_FAULT_STATUS:0x00341051"),
+        (KWHEN + 2.0, "amdgpu 0000:04:00.0: amdgpu: GPU reset begin!"),
+        (KWHEN + 90.0, "amdgpu: too late, outside the window"),
+    ]
+
+    def krec(self, name="crash-20261212T100000Z.txt", when=True):
+        p = self.game / "bug-reports" / "pending" / name
+        p.write_text(("when: 2026-12-12T10:00:00Z\n" if when else "") + f"reason: device lost\nrun_id: {'9' * 32}\n")
+        return p
+
+    def test_kernel_gpu_lines_window_filter_mask(self):
+        asked = []
+        got = pr.kernel_gpu_lines(self.krec(), lambda t0, t1: asked.append((t0, t1)) or self.KLINES)
+        self.assertEqual(asked, [(self.KWHEN - 600, self.KWHEN + 60)])
+        self.assertEqual(len(got), 4, got)
+        self.assertTrue(got[0].startswith("-12.0s [drm:amdgpu_job_timedout"), got[0])
+        self.assertIn("ring gfx_0.0.0 timeout", got[0])
+        self.assertIn("amdgpu <addr>: amdgpu: [gfxhub] page fault (src_id=0 ring=24 vmid=3 pasid=32771, for process longshot pid 4242)", got[1])
+        self.assertIn("at address <addr> from client <addr>", got[1])
+        self.assertIn("FAULT_STATUS:<addr>", got[2])
+        self.assertTrue(got[3].startswith("+2.0s ") and "GPU reset begin!" in got[3])
+        for l in got:   # (kept, not left out: the hex and PCI addresses masked, nothing left an address)
+            self.assertFalse(pr.has_address(pr.protect(l, pr.Mask(), USER, PC)), l)
+        self.assertFalse(any("usb" in l or "outside" in l for l in got))
+
+    def test_kernel_gpu_lines_nearest_twenty(self):
+        lines = [(self.KWHEN - 300 + i * 10, f"amdgpu: line {i}") for i in range(40)]
+        got = pr.kernel_gpu_lines(self.krec(), lambda t0, t1: lines)
+        self.assertEqual(len(got), pr.KERNEL_GPU_MAX)
+        nums = [int(l.rsplit(" ", 1)[1]) for l in got]
+        self.assertEqual(nums, sorted(nums))   # (the log's order)
+        self.assertIn(30, nums)   # (the record's time)
+        self.assertNotIn(0, nums)
+
+    def test_kernel_gpu_lines_unreadable_never_raises(self):
+        self.assertIsNone(pr.kernel_gpu_lines(self.krec(), lambda t0, t1: None))
+        def boom(t0, t1):
+            raise RuntimeError("no")
+        self.assertIsNone(pr.kernel_gpu_lines(self.krec(), boom))
+        self.assertIsNone(pr.kernel_gpu_lines(self.krec("crash-x.txt", when=False), lambda t0, t1: self.KLINES))
+        self.assertEqual(pr.record_when(self.krec("crash-20261212T100000Z-1.txt", when=False)), self.KWHEN)
+
+    def test_kernel_lines_read_journal_then_dmesg(self):
+        calls = []
+        def fake(cmd):
+            calls.append(cmd[0])
+            if cmd[0] == "journalctl":
+                return 0, ("1797069588.123456 steamdeck kernel: amdgpu: ring gfx timeout\n"
+                           "-- Boot 1 --\n1797069590.5 steamdeck kernel: drm: x\n"), ""
+            return None
+        self.addCleanup(setattr, pr, "_command_out", pr._command_out)
+        pr._command_out = fake
+        self.assertEqual(self.real_kernel_lines_read(1, 2), [(1797069588.123456, "amdgpu: ring gfx timeout"), (1797069590.5, "drm: x")])
+        self.assertEqual(calls, ["journalctl"])
+        pr._command_out = lambda cmd: (0, "", "Hint: You are currently not seeing messages from other users and the system.") \
+            if cmd[0] == "journalctl" else (1, "", "dmesg: read kernel buffer failed: Operation not permitted")
+        self.assertIsNone(self.real_kernel_lines_read(1, 2))
+
+    def test_devlost_record_sends_kernel_lines(self):
+        pr.set_choice(self.kit, True)
+        log = self.log("longshot_log.9.txt", "9" * 32, ["[hos host] frame", "[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST"])
+        self.krec()
+        (self.game / "bug-reports" / "pending" / "crash-20261212T110000Z.txt").write_text(
+            f"when: 2026-12-12T11:00:00Z\nreason: exception\nrun_id: {'9' * 32}\n")
+        pr.kernel_lines_read = lambda t0, t1: self.KLINES
+        z = self.add([log])
+        files = zip_text(z)
+        dl, other = files["crash-record-1.txt"], files["crash-record-2.txt"]
+        self.assertIn("The kernel's GPU lines: 4", dl)
+        self.assertIn("ring gfx_0.0.0 timeout", dl)
+        self.assertIn("GPU reset begin!", dl)
+        self.assertNotIn("0000:04:00.0", dl)
+        self.assertNotIn("address was left out", dl.split("The kernel's GPU lines")[1])   # (the record's 'when:' line is, as before)
+        self.assertNotIn("kernel", other)
+        self.assertEqual(pr.check_zip(z, USER, PC), "")
+
+    def test_devlost_record_kernel_not_readable(self):
+        pr.set_choice(self.kit, True)
+        log = self.log("longshot_log.9.txt", "9" * 32, ["[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST"])
+        self.krec()
+        z = self.add([log])
+        self.assertIn("kernel log: not readable (journalctl/dmesg)", zip_text(z)["crash-record-1.txt"])
+        self.assertEqual(pr.check_zip(z, USER, PC), "")
 
 
 class Note(unittest.TestCase):
