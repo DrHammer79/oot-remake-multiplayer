@@ -4597,6 +4597,11 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                     std::uint32_t word = 0;
                     CoopRuntimeRead(a + CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecStrength, &word, sizeof word);
                     return word;
+                },
+                [a] {   // rca-frost-real-hit-0144: the record's kind words (kind0 low), the boomerang's hit
+                    std::uint64_t kind = 0;
+                    CoopRuntimeRead(a + CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecKind, &kind, sizeof kind);
+                    return kind;
                 }),
             [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); });
         t_life_pass = 0;

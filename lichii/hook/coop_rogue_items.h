@@ -54,6 +54,28 @@ inline constexpr std::uint64_t kShotKeepMs = 5000;
 // hit later than this after the swing's last hit is a new swing (two blows 600 ms apart: two keys).
 inline constexpr std::uint64_t kSwingGapMs = 300;
 
+// rca-frost-real-hit-0144 cause 1: the game names our LINK (not the shot) as the attacker of his arrow's, seed's and
+// nut's hits, so OwnShots finds nothing for them. The record's strength word's low byte (+0x2d0, the attack's kind)
+// says what struck: a blade 02, an arrow 06 (DamageCause 2), a seed 0e (6), a nut 01 (8). Any other byte: nothing (the
+// hit stays the held weapon's).
+inline constexpr std::uint8_t kStrikeBlade = 0x02, kStrikeArrow = 0x06, kStrikeSeed = 0x0e, kStrikeNut = 0x01;
+std::optional<std::uint8_t> ShotCauseOfWord(std::uint32_t strength);
+// The boomerang's byte is in no log: its kind words (record +0x250, CoopPvpNative::StunKindOf's) name it (cause 9).
+inline constexpr std::uint32_t kBoomerangKind0 = 0x00000001, kBoomerangKind1 = 0x00000100;
+inline constexpr std::uint8_t kCauseBoomerang = 9;
+constexpr bool IsBoomerangKind(std::uint32_t kind0, std::uint32_t kind1) {
+    return kind0 == kBoomerangKind0 && kind1 == kBoomerangKind1;
+}
+// The MAKE key of a shot told by its word (its attacker is our Link, the same for every shot): the address of our
+// newest shot of that item ('newest', 0: none known), else the hit's time, apart from a shot's address (below 2^48)
+// and a held weapon's keys (1..3 << 60). Two arrows are two keys; one arrow's hits on several enemies share one.
+inline constexpr std::uint64_t kHitTimeKey = 4ull << 60;
+constexpr std::uint64_t ShotKey(std::uint64_t newest, std::uint64_t at_ms) {
+    return newest != 0 ? newest : kHitTimeKey | (at_ms & ((1ull << 60) - 1));
+}
+// The DamageCauses of the item 'cause' names (an arrow: 2..5), as a bit mask (bit c: cause c).
+std::uint32_t CauseMaskOf(std::uint8_t cause);
+
 // The weapon ids of CoopPvpNative::WeaponOf (coop_pvp_native.h WeaponId; asserted equal in coop_rogue_items_game.cpp).
 inline constexpr std::uint32_t kWeaponNone = 0, kWeaponKokiri = 1, kWeaponBroken = 5, kWeaponHammer = 6,
                                kWeaponStick = 7;

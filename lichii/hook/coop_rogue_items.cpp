@@ -29,6 +29,25 @@ Item ItemOfCause(std::uint8_t cause) {
     }
 }
 
+std::optional<std::uint8_t> ShotCauseOfWord(std::uint32_t strength) {
+    switch (static_cast<std::uint8_t>(strength & 0xffu)) {
+    case kStrikeArrow: return std::uint8_t{2};
+    case kStrikeSeed: return std::uint8_t{6};
+    case kStrikeNut: return std::uint8_t{8};
+    default: return std::nullopt;
+    }
+}
+
+std::uint32_t CauseMaskOf(std::uint8_t cause) {
+    const Item item = ItemOfCause(cause);
+    std::uint32_t mask = 0;
+    if (item == Item::none) return mask;
+    for (std::uint8_t c = 1; c <= 12; ++c) {
+        if (ItemOfCause(c) == item) mask |= 1u << c;
+    }
+    return mask;
+}
+
 Item ItemOfWeapon(std::uint32_t weapon) {
     if (weapon == kWeaponHammer) return Item::hammer;
     if (weapon == kWeaponStick) return Item::stick;

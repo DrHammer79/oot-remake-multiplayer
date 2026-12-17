@@ -488,3 +488,34 @@ TEST_CASE("design-rogue-conditions-0144: CondFor asks only what the enemy's own 
     CHECK_FALSE(ri::CondFor(6, by(true, false, true)));
     CHECK_FALSE(ri::CondFor(2, by(true, true, true)));             // ElectricShock: refused (the fake says no)
 }
+
+TEST_CASE("rca-frost-real-hit-0144: our Link's arrow, seed and nut hits are told by the strength byte, not the held sword") {
+    constexpr std::uint32_t kMaster = 2;   // (CoopPvpNative::kWeaponMaster)
+    const auto link_hit = [&](std::uint32_t word) {
+        ri::Hit h;
+        h.target_enemy = true;
+        h.by_our_link = true;
+        h.weapon = kMaster;
+        h.shot_cause = ri::ShotCauseOfWord(word);
+        return ri::Attribute(h);
+    };
+    CHECK(link_hit(0x03010106) == ri::Item::bow);
+    CHECK(link_hit(0x0301010e) == ri::Item::slingshot);
+    CHECK(link_hit(0x03000001) == ri::Item::nuts);
+    CHECK(link_hit(0x03010102) == ri::Item::sword);   // a plain slash
+    CHECK(link_hit(0x03010302) == ri::Item::sword);   // a finisher
+    CHECK(link_hit(0x03020302) == ri::Item::sword);   // a spin
+    CHECK(link_hit(0x03010103) == ri::Item::sword);   // an unknown byte: the held weapon, as before
+    CHECK_FALSE(ri::ShotCauseOfWord(0).has_value());
+    CHECK(ri::IsBoomerangKind(0x00000001, 0x00000100));
+    CHECK_FALSE(ri::IsBoomerangKind(0x00060001, 0x40040000));
+    CHECK(ri::CauseMaskOf(2) == (1u << 2 | 1u << 3 | 1u << 4 | 1u << 5));   // every arrow
+    CHECK(ri::CauseMaskOf(6) == 1u << 6);
+    CHECK(ri::CauseMaskOf(0) == 0);
+    // MAKE keys: an arrow's own address; none known: the hit's time (two arrows 600 ms apart: two keys), never a
+    // held weapon's key or a shot's address
+    CHECK(ri::ShotKey(0x1234, 1000) == 0x1234);
+    CHECK(ri::ShotKey(0, 1000) != ri::ShotKey(0, 1600));
+    const std::uint64_t top = ri::ShotKey(0, 1000) >> 60;
+    CHECK(top == 4);
+}
