@@ -451,7 +451,7 @@ CoopPauseMenu::Session SessionNow() {
     {   // design-rogue-core P1b: Game modes > Trial of Courage (also with no session: solo)
         CoopRogueModule::SetArena(g_menu.options().trial_arena);
         const CoopRogueModule::MenuTrial t = CoopRogueModule::MenuState();
-        s.trial = {t.offered, t.state, t.wave, t.elapsed_ms, t.arena, t.problem, t.result, t.record};
+        s.trial = {t.offered, t.state, t.wave, t.elapsed_ms, t.arena, t.problem, t.result, t.record, t.shown};
         // (design 4.6: Resync from host is refused in a run)
         if (s.state == State::kJoined && t.state != 0 && s.resync_held.empty()) {
             s.resync_held = CoopRogue::kNotInRunLine;
