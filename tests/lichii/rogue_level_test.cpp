@@ -7,7 +7,9 @@
 #include <set>
 #include <vector>
 
+#include "coop_cheat_give.h"
 #include "coop_rogue_arsenal.h"
+#include "coop_rogue_grants.h"
 #include "coop_rogue_level.h"
 
 namespace {
@@ -169,9 +171,7 @@ TEST_CASE("rogue level: fillers fill a short roll in table order, auto-pick take
 TEST_CASE("rogue level P1: the one table is the arsenal's live rows by index + 1, P3's grant rows, the three fillers") {
     const auto table = lv::Table();
     std::size_t live = 0;
-    for (const auto& a : CoopRogueArsenal::kRows) {
-        live += a.live && !a.trial && a.kind != CoopRogueArsenal::Kind::item ? 1 : 0;   // (item rows: P1b)
-    }
+    for (const auto& a : CoopRogueArsenal::kRows) live += a.live && !a.trial ? 1 : 0;   // (P1b: item rows too)
     REQUIRE(table.size() == live + 9 + 3);   // (P3: nine grant rows)
     std::set<std::uint8_t> ids;
     for (const auto& r : table) {
@@ -286,4 +286,124 @@ TEST_CASE("rogue level P1: the shield takes an enemy's hit on my Link while my p
     CHECK(lv::ShieldTakes(8, true, false, true) == 8);    // not my Link
     CHECK(lv::ShieldTakes(8, true, true, false) == 8);    // a player's hit (PvP)
     CHECK(lv::ShieldTakes(-4, true, true, true) == -4);   // a heal
+}
+
+// ---- design-rogue-item-upgrades P1b: item rows in the roll ----
+
+namespace {
+
+// Fake item rows (numbers here are the test's own: boomerang 3, bow 5) and one weapon row.
+constexpr std::uint8_t kBoomerang = 3, kBow = 5;
+constexpr std::array<lv::Row, 6> kItemTable{{
+    {1, Kind::weapon, 5, lv::kAgesBoth, 0, 0, 0, false, "Bomb Bloom"},
+    {10, Kind::item, 3, lv::kAgeChild, 0, 0, 0, false, "Razor Boomerang", kBoomerang, lv::kNoElement},
+    {11, Kind::item, 3, lv::kAgesBoth, 0, 0, 0, false, "Frost Boomerang", kBoomerang, 1},
+    {12, Kind::item, 3, lv::kAgesBoth, 0, 0, 0, false, "Flame Boomerang", kBoomerang, 2},
+    {13, Kind::item, 3, lv::kAgesBoth, 0, 0, 0, false, "Bomb Arrows", kBow, lv::kNoElement},
+    {14, Kind::item, 3, lv::kAgeAdult, 0, 0, 0, false, "Hawkeye Arrows", kBow, lv::kNoElement},
+}};
+
+}  // namespace
+
+TEST_CASE("rogue level P1b: an item row is offered only while my inventory has its item") {
+    lv::Me me;   // (child, no items)
+    for (std::size_t i = 1; i < kItemTable.size(); ++i) CHECK(lv::Weight(kItemTable[i], me, kItemTable) == 0);
+    me.items = 1u << kBoomerang;
+    CHECK(lv::Weight(kItemTable[1], me, kItemTable) == 10);
+    CHECK(lv::Weight(kItemTable[2], me, kItemTable) == 10);
+    CHECK(lv::Weight(kItemTable[4], me, kItemTable) == 0);   // Bomb Arrows: no bow, never offered
+    CHECK(me.HasItem(kBoomerang));
+    CHECK_FALSE(me.HasItem(kBow));
+    CHECK_FALSE(me.HasItem(lv::kNoItem));
+    // A roll on many seeds: never a bow row without a bow.
+    for (std::uint64_t seed = 1; seed < 200; ++seed) {
+        for (const auto& o : lv::Roll(seed, 1, 2, 0, me, kItemTable)) {
+            CHECK(o.id != 13);
+            CHECK(o.id != 14);
+        }
+    }
+    // Lost the item (bombs spent, a bag gone): an owned row is not offered again.
+    me.items = 0;
+    me.owned = {{10, 1}};
+    CHECK(lv::Weight(kItemTable[1], me, kItemTable) == 0);
+}
+
+TEST_CASE("rogue level P1b: one element per item, x2 for another row of the same item, no slot, ages") {
+    lv::Me me;
+    me.items = (1u << kBoomerang) | (1u << kBow);
+    me.owned = {{11, 1}};   // Frost Boomerang
+    CHECK(lv::Weight(kItemTable[2], me, kItemTable) == 20);   // its own upgrade: x2 (no other row of the item)
+    CHECK(lv::Weight(kItemTable[3], me, kItemTable) == 0);    // Flame Boomerang: the boomerang has its element
+    CHECK(lv::Weight(kItemTable[1], me, kItemTable) == 20);   // Razor: another row of my boomerang x2
+    CHECK(lv::Weight(kItemTable[4], me, kItemTable) == 10);   // Bomb Arrows: another item, plain
+    me.owned = {{10, 1}, {11, 2}};
+    CHECK(lv::Weight(kItemTable[1], me, kItemTable) == 40);   // owned x2, the item's other row x2
+    CHECK(lv::Weight(kItemTable[3], me, kItemTable) == 0);
+    me.owned = {{10, 3}};
+    CHECK(lv::Weight(kItemTable[1], me, kItemTable) == 0);    // at max level
+    CHECK(lv::Weight(kItemTable[2], me, kItemTable) == 20);   // an element row after a plain one: allowed
+    // Item rows hold no weapon/ability slot.
+    lv::Me full;
+    full.items = 1u << kBoomerang;
+    full.weapon_slots = 0;
+    full.ability_slots = 0;
+    CHECK(lv::Weight(kItemTable[0], full, kItemTable) == 0);
+    CHECK(lv::Weight(kItemTable[1], full, kItemTable) == 10);
+    // Ages: Hawkeye Arrows adult, Razor Boomerang child.
+    lv::Me adult;
+    adult.age = lv::kAgeAdult;
+    adult.items = (1u << kBoomerang) | (1u << kBow);
+    CHECK(lv::Weight(kItemTable[5], adult, kItemTable) == 10);
+    CHECK(lv::Weight(kItemTable[1], adult, kItemTable) == 0);
+    lv::Me child;
+    child.items = adult.items;
+    CHECK(lv::Weight(kItemTable[5], child, kItemTable) == 0);
+    // MeOf carries the items.
+    const lv::Me m = lv::MeOf(lv::Picks{}, lv::kAgeChild, false, {}, 1u << kBow);
+    CHECK(m.HasItem(kBow));
+}
+
+TEST_CASE("rogue level P1b: the real table's item rows: live ones by index + 1 with their item, trial ones never") {
+    namespace ar = CoopRogueArsenal;
+    int items = 0;
+    for (std::size_t i = 0; i < ar::kRows.size(); ++i) {
+        const auto& a = ar::kRows[i];
+        if (a.kind != ar::Kind::item) continue;
+        ++items;
+        const lv::Row* r = lv::Find(static_cast<std::uint8_t>(i + 1));
+        // Every item row's item is one my inventory can be read for (coop_rogue_grants ItemFlagsOf).
+        CHECK_MESSAGE(!CoopRogueGrants::ItemFlagsOf(static_cast<std::uint8_t>(a.item)).empty(), std::string(a.id));
+        if (!a.live || a.trial) {
+            CHECK_MESSAGE(r == nullptr, std::string(a.id));
+            continue;
+        }
+        REQUIRE_MESSAGE(r != nullptr, std::string(a.id));
+        CHECK(r->kind == lv::Kind::item);
+        CHECK(r->item == static_cast<std::uint8_t>(a.item));
+        CHECK((r->element == lv::kNoElement) == (a.element == ar::Element::none));
+    }
+    CHECK(items > 0);
+    // Owner check P1b: Bomb Arrows is offered with a bow (adult), never without one.
+    const lv::Row* bomb_arrows = nullptr;
+    for (const auto& r : lv::Table()) {
+        if (lv::ArsenalId(r.id) == "bomb_arrows") bomb_arrows = &r;
+    }
+    REQUIRE(bomb_arrows != nullptr);
+    lv::Me adult;
+    adult.age = lv::kAgeAdult;
+    CHECK(lv::Weight(*bomb_arrows, adult, lv::Table()) == 0);
+    adult.items = 1u << static_cast<int>(ar::Item::bow);
+    CHECK(lv::Weight(*bomb_arrows, adult, lv::Table()) == 10);
+}
+
+TEST_CASE("rogue level P1b: every item's inventory flag is an item flag of game_items") {
+    int known = 0;
+    for (int item = 0; item < lv::kMostItems; ++item) {
+        for (const auto n : CoopRogueGrants::ItemFlagsOf(static_cast<std::uint8_t>(item))) {
+            CHECK_MESSAGE(CoopCheatGive::IsItemFlag(n), std::string(n));
+            ++known;
+        }
+    }
+    CHECK(known >= 12);
+    CHECK(CoopRogueGrants::ItemFlagsOf(lv::kNoItem).empty());
 }
