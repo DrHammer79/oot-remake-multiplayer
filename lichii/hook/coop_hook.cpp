@@ -5476,9 +5476,10 @@ Coop* LastEnded() {
 // bans follow the player and not the name.
 static void WithPlayerKey(Settings& settings) {
     const auto config = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
+    std::optional<std::array<std::uint8_t, 16>> game_key;   // fix-weak-stored-keys-0144: game-key.txt, if any
     if (!settings.player_key) {
         std::string note;
-        settings.player_key = LoadPlayerKey(config / "player-key.txt", note);
+        settings.player_key = LoadPlayerKey(config / "player-key.txt", note, &game_key);
         if (!note.empty()) {
             LOG_INFO(Core, "coop: {}", note);
         }
@@ -5493,7 +5494,7 @@ static void WithPlayerKey(Settings& settings) {
     }
     // Row 63, Gold Skulltulas Not shared: each race is kept per host beside coop.ini (coop_gold_mode.h).
     CoopGoldMode::SetRaceDir(config / "gold-race");
-    if (settings.player_key) CoopGoldMode::SetOwnKey(*settings.player_key);
+    if (settings.player_key) CoopGoldMode::SetOwnKey(game_key ? *game_key : *settings.player_key);
 }
 
 void Start() {

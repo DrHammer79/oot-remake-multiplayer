@@ -13,6 +13,8 @@
 #include <string_view>
 #include <vector>
 
+#include "coop/protocol/os_random.hpp"
+
 namespace CoopHook {
 
 struct Settings {
@@ -51,7 +53,12 @@ std::string PlayerKeyText(const std::array<std::uint8_t, 16>& key);
 // file gets a new random key written to it, once, so the kit keeps it; if
 // that cannot be written the key holds for this run only (`note` says so).
 // Not in coop.ini: the launcher writes that file anew from its template.
-std::array<std::uint8_t, 16> LoadPlayerKey(const std::filesystem::path& file, std::string& note);
+// fix-weak-stored-keys-0144: a kept key with a whole zero 32-bit word (coop::protocol::zero_draw: the old faulty source;
+// renew_weak, Linux builds only) is made anew once; the old key moves to game-key.txt beside it first. `game_key`: the
+// key in game-key.txt (nothing: none), which the host's game ids are made from instead of the player key.
+std::array<std::uint8_t, 16> LoadPlayerKey(const std::filesystem::path& file, std::string& note,
+                                           std::optional<std::array<std::uint8_t, 16>>* game_key = nullptr,
+                                           bool renew_weak = coop::protocol::kOldDrawsMayBeWeak);
 // The secret in `file` (player-id.txt beside coop.ini: 64 hex digits; # lines are comments), made there once when
 // missing or broken, as LoadPlayerKey. Never logged.
 std::array<std::uint8_t, 32> LoadPlayerSecret(const std::filesystem::path& file, std::string& note);
