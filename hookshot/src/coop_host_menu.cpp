@@ -388,6 +388,8 @@ int Menu::HostStart(const HosCoopHostOptions* o) {
         job.difficulty_no_scale = o->difficulty_no_scale == 1;
     }
     job.approve_joins = COOP_HAS(o, HosCoopHostOptions, approve_joins) && o->approve_joins != 0;
+    // design-perma-ban-0144 Phase 2: on unless the host turned it off (0, every older caller: on).
+    job.ask_new_players = !(COOP_HAS(o, HosCoopHostOptions, new_players_open) && o->new_players_open != 0);
     job.same_network_open = COOP_HAS(o, HosCoopHostOptions, same_network_open) && o->same_network_open != 0;
     job.relay_via = Trim(COOP_HAS(o, HosCoopHostOptions, relay_via) ? Text(o->relay_via) : std::string());
     job.relay_key = COOP_HAS(o, HosCoopHostOptions, relay_key) ? Text(o->relay_key) : std::string();
@@ -507,6 +509,8 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
         coop::server::save_kept_bans(bans);
         config.session.host_identity = bans.identity;
         config.session.ban_list = bans.list;
+        config.session.known_players = bans.known;   // (Phase 2: coop-known.txt beside it)
+        config.session.ask_new_players = job.ask_new_players;
         config.session.own_pc = coop::net::this_pc().parts_for(bans.identity->public_key());
         Say("coop: host: PC id: " + std::to_string(config.session.own_pc.size()) + " parts; ban list: " +
             std::to_string(bans.list->bans()) + " kept");

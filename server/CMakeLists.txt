@@ -3,6 +3,7 @@
 add_library(coop_server_lib STATIC
   session.cpp
   ban_list.cpp
+  known_players.cpp
   player_id.cpp
   heroes_villains.cpp
   world.cpp

@@ -148,6 +148,9 @@ TEST_CASE("lobby: the players who ask to join are kept until answered or over, w
     CHECK(k.Take(JoinKnock{7, 0, 0, "Riley"}) == "Riley is no longer waiting to join");
     CHECK(k.open().size() == 1);
     CHECK_FALSE(k.Take(JoinKnock{7, 0, 0, "Riley"}));  // over already: no second line
+    // design-perma-ban-0144 Phase 2: asked about after a ban (the server's chat line says why).
+    CHECK(k.Take(JoinKnock{9, 600, coop::protocol::join_knock::new_player, "Saria"}) ==
+          "Saria wants to join (new to you): /allow Saria or /deny Saria");
     // Answered: forgotten.
     k.Forget(8);
     CHECK(k.open().empty());
@@ -162,12 +165,15 @@ TEST_CASE("lobby: the host's answer and its lines") {
     CHECK(AnswerFor(knock, Command::Kind::allow, false) == JoinAllow{7, true, false});
     CHECK(AnswerFor(knock, Command::Kind::deny, true) == JoinAllow{7, false, true});
     CHECK(AnswerLine("Riley", true, false) == "you let Riley in");
-    CHECK(AnswerLine("Riley", true, true) == "you let Riley in; they join without asking until you stop hosting");
+    CHECK(AnswerLine("Riley", true, true) == "you let Riley in; they join without asking from now on");
     CHECK(AnswerLine("Riley", false, false) == "you turned Riley away");
-    CHECK(AnswerLine("Riley", false, true) == "you turned Riley away; they are kept out until you stop hosting");
+    CHECK(AnswerLine("Riley", false, true) == "you turned Riley away; they are kept out, as with a ban (/bans lists it)");
     CHECK(NoKnockLine("allow", "") == "allow: nobody is asking to join");
     CHECK(NoKnockLine("deny", "Saria") == "deny: nobody called Saria is asking to join");
     CHECK(WaitingLine() == "the host is asked to let you in: waiting for their answer (the Lobby tab shows how long)");
+    // design-perma-ban-0144 Phase 2: asked about after a ban, the joiner reads why and what to do with no answer.
+    CHECK(WaitingLine(true, 600) == "this host asks before letting in players they have not played with yet: waiting for "
+                                    "their answer (up to 10 minutes; if nobody answers, join again later)");
 }
 
 TEST_CASE("lobby: who hosts, in the chat and on the title") {

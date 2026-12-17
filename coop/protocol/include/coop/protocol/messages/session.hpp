@@ -564,6 +564,10 @@ inline constexpr std::uint8_t known = 1u << 0;
 // Seed gate, to the joiner only: it waits for the host's randomizer seed check, not for the host's
 // answer (SessionConfig::world_wait_us).
 inline constexpr std::uint8_t world = 1u << 1;
+// design-perma-ban-0144 Phase 2, to the host and the joiner: the host has a ban and does not know this player (not
+// played with it for 10 minutes, or an older game that cannot prove who it is), so it is asked about. Older games
+// keep the bit and show their usual line.
+inline constexpr std::uint8_t new_player = 1u << 2;
 }  // namespace join_knock
 
 // JOIN_KNOCK, server only. To the host: `nickname` asks to join; answer with

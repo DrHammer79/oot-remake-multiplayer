@@ -107,8 +107,14 @@ either side of it (your own controls' buttons or keys), and on the title's Join 
   player.** To recognise PCs, the game makes a scrambled PC id from two of Windows' and the board's own ids, different
   for every host you join, banned or not; a host sees only that value, never your PC's id, address or Steam account.
   Keep `coop-host-key.txt` with the list: without it (a new PC) your bans stop knowing the players (their names stay);
-  the kit carries both to a new version. The most players (Players) work as in a private game. The server
-  limits each player's message rate.
+  the kit carries both to a new version. **After your first ban the game asks you before it lets in anyone you have
+  not played with** (10 minutes together, or Let in always): a friend you played with joins at once; a new player, or
+  an older version of the game (it cannot prove who it is), waits for **Let in** as with Approve joins, and the chat says
+  why. `coop-known.txt` beside `coop.ini` keeps who you played with; no older file knows that, so in the first days
+  after the update a friend from before is asked once (the chat line says so). Settings > Hosting > **Ask about new
+  players after a ban** (also under Approve joins on Your game > Who can join) turns it off. A host busy in a fight is
+  reminded once; with no answer in 10 minutes the player is told the host did not let them in and can try again. The
+  most players (Players) work as in a private game. The server limits each player's message rate.
 - **Each new player waits for your answer.** A public game asks you about every new player (**Approve joins**, on by
   default for public games: Host a game, the title's Host page, or `public_approve_joins = off` in `coop-options.ini` to
   let them in at once; Host.bat passes `--open-joins` then). Its password is public, so without this a stranger would be
