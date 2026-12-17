@@ -161,11 +161,13 @@
 #include "coop_form_unlock_notice.h"
 #include "coop_form_copies.h"
 #include "coop_form_copies_game.h"
+#include "coop_mirror_bodies_game.h"
 #include "coop_form_anchor.h"  // fix-form-target-player-0142: SentPlace
 #include "coop_navi_pos.h"     // fix-form-target-player-0142: our form's root (OwnForm)
 #include "coop_voice.h"
 #include "coop_settings.h"
 #include "coop_spawn.h"
+#include "coop_item_once.h"
 #include "coop_scrub_sale.h"
 #include "coop_bean_spots.h"
 #include "coop_shop_sale.h"
@@ -717,13 +719,16 @@ public:
         if (flag_error.empty()) CoopStory::AddShared(session.shared);  // docs/flags.md, "Story and cutscenes"
         if (flag_error.empty()) CoopQuests::AddShared(session.shared);  // docs/flags.md, "Threads of Time"
         if (flag_error.empty()) CoopChests::AddShared(session.shared);  // docs/items.md, "Chests"
-        if (flag_error.empty() && scrub_sale_on_) {  // docs/items.md, "One-time sales"
+        // fix-rewards-items-off-0144: with items off, nothing that marks an item given once is shared.
+        once_ = CoopItemOnce::For(EnvString("LICHII_COOP_ITEMS"), scrub_sale_on_, shop_sale_on_,
+                                  CoopShopSale::SeedHasShops());
+        if (flag_error.empty() && once_.scrub_sale) {  // docs/items.md, "One-time sales"
             const std::size_t added = CoopScrubSale::Merge(session.shared);
             LOG_INFO(Core, "coop: scrubs: sharing {} one-time sale flags (off with LICHII_COOP_SCRUB_SALE=0)", added);
         }
         // docs/items.md "One-time sales": a randomizer seed with shops sells each one-time shelf once for the group.
-        shop_sale_ = shop_sale_on_ && CoopShopSale::SeedHasShops();
-        if (flag_error.empty() && shop_sale_on_) {  // one-time gifts (coop_shop_sale.h kOnceGifts): once for the group
+        shop_sale_ = once_.shop_sale;
+        if (flag_error.empty() && once_.gifts) {  // one-time gifts (coop_shop_sale.h kOnceGifts): once for the group
             const std::size_t added = CoopShopSale::MergeGifts(session.shared);
             LOG_INFO(Core, "coop: gifts: sharing {} one-time gift flags (Great Fairies, cows, Medigoron, frogs)", added);
         }
@@ -741,7 +746,7 @@ public:
         if (!flag_error.empty()) {
             Notice("Items and progress are not shared in this session: the shared flags file could not be read (" +
                    flag_error + "). Fix or remove LICHII_COOP_FLAGS in coop-options.ini, then join again.");
-        } else if (EnvString("LICHII_COOP_ITEMS") == "0") {
+        } else if (!once_.items) {
             Notice(sharing_ ? "Items are not shared in this session: LICHII_COOP_ITEMS=0 is set in coop-options.ini."
                             : "Items and progress are not shared in this session: LICHII_COOP_ITEMS=0 is set in "
                               "coop-options.ini.");
@@ -1002,7 +1007,7 @@ public:
                 session_->share_pickup_named(coop::protocol::FlagKey(o.flag, std::uint16_t{0}));
             }
         }
-        if (sharing_ && scrub_sale_on_) {  // a Business Scrub's one-time sale: bought once for everyone
+        if (sharing_ && once_.scrub_sale) {  // a Business Scrub's one-time sale: bought once for everyone
             for (const auto& f : CoopScrubSale::kSaleFlags) {
                 session_->share_pickup_named(coop::protocol::FlagKey(f.hash, std::uint16_t{0}));
             }
@@ -1016,7 +1021,7 @@ public:
         } else if (sharing_) {
             LOG_INFO(Core, "coop: bean spots: off (LICHII_COOP_BEANS=0): each game plants its own");
         }
-        if (sharing_ && shop_sale_on_) {  // a one-time gift (coop_shop_sale.h kOnceGifts): given once for everyone
+        if (sharing_ && once_.gifts) {  // a one-time gift (coop_shop_sale.h kOnceGifts): given once for everyone
             for (const auto& f : CoopShopSale::kOnceGifts) {
                 session_->share_pickup_named(coop::protocol::FlagKey(f.hash, std::uint16_t{0}));
             }
@@ -1030,18 +1035,8 @@ public:
                                   skulltulas);
             session_->set_tokens_anywhere(CoopShopSale::SeedTokensElsewhere());  // row 331
         }
-        if (sharing_) {  // row 272: once-per-save rewards (bottles, upgrades) given once for the group
-            for (const auto family : coop::host::rewards::kFamilies) {  // each family on its own
-                std::vector<coop::protocol::FlagKey> sources = coop::host::rewards::sources(family);
-                if (scrub_sale_on_) {  // C2-5: a scrub's bag tier is paid by its own sale Bool (rewards::kSales)
-                    const auto sales = coop::host::rewards::sales(family);
-                    sources.insert(sources.end(), sales.begin(), sales.end());
-                }
-                session_->guard_reward(coop::host::rewards::units(family), sources);
-            }
-            for (const auto& r : coop::host::rewards::kOther) {
-                session_->share_pickup_named(coop::protocol::FlagKey(r.hash, std::uint16_t{0}));
-            }
+        if (sharing_ && once_.rewards) {  // row 272: once-per-save rewards (bottles, upgrades) given once for the group
+            CoopItemOnce::ShareRewards(*session_, once_.scrub_sale);
         }
         // Row 218: heart containers add up across players as heart pieces do (FlagWatcher::share_containers).
         session_->share_containers(coop::protocol::FlagKey{0xfbe01da1u, 0});
@@ -1145,6 +1140,7 @@ public:
         CoopRide::OnEvent(event);  // their horses (PLAYER_RIDE, issue 199)
         CoopFairy::OnEvent(event);  // their Navis (NAVI_SAMPLE, row 316)
         CoopFormCopiesGame::OnEvent(event);  // their enemy forms (PLAYER_FORM, FORM_MOVES, row 342 P3)
+        CoopMirrorBodiesGame::OnEvent(event);  // their Dark Links (MIRROR_BODY, design-boss-darklink-morpha-0144 B2)
         CoopLobby::OnEvent(event, client);  // the Lobby's mutes and the host's actions
         // Their voices (VOICE_FRAME, docs/voice.md), but one we muted ourselves (the Lobby).
         if (const auto* v = event.kind == coop::net::EventKind::message
@@ -1452,9 +1448,9 @@ public:
                 sale_here.z = reading->position[2];
             }
             const std::string sale_scene = reading && reading->scene ? *reading->scene : std::string();
-            const bool sale_on = scrub_sale_on_;
+            const bool sale_on = once_.scrub_sale;
             const bool shop_on = shop_sale_;
-            const bool gift_on = shop_sale_on_;
+            const bool gift_on = once_.gifts;
             // Row 98(2): this frame's result hold (coop_event_result.h): a new scene is a new visit; the flags of an
             // event whose result we set here land; a result guard (ours, and the eye switch path's guards, which used
             // to wait for its replay) of a class-asker event not set here and not played waits.
@@ -2107,7 +2103,7 @@ public:
                      "put back, not sent",
                      g.count.hash, g.amount);
         }
-        if (sharing_) {  // row 272: our number, so the host's answer to our own reward Bool counts as ours
+        if (sharing_ && once_.rewards) {  // row 272: our number, so the host's answer to our own reward Bool counts as ours
             std::uint8_t self = 0;
             session_->with_client([&](coop::net::Client& c) {
                 self = c.player_number();
@@ -2609,6 +2605,15 @@ public:
         CoopFrameTop::Here("look-share-link-sound");  // fix-283: the part that just ran (coop_frame_top.h)
         // Row 342 P3: our form said to the others, their forms' copies made (before the puppets: a formed
         // player's Link copy is hidden, coop_form_copies_game.h).
+        // design-boss-darklink-morpha-0144 B2: our Dark Link said to the others, theirs planned (made just below).
+        {
+            std::optional<coop::protocol::Vec3> link;
+            if (view.position) {
+                link = coop::protocol::Vec3{(*view.position)[0], (*view.position)[1], (*view.position)[2]};
+            }
+            CoopMirrorBodiesGame::Frame(view.game ? view.scene : std::optional<std::string>{},
+                                        report.connected ? session_.get() : nullptr, link);
+        }
         CoopFormCopiesGame::Frame(view.game ? base_ : 0, view.scene, report.connected ? session_.get() : nullptr,
                                   report.server_now_us);
         CoopFrameTop::Here("form-copies");  // fix-283: the part that just ran (coop_frame_top.h)
@@ -4468,6 +4473,8 @@ private:
     bool bean_spots_on_ = EnvString("LICHII_COOP_BEANS") != "0";  // =0: each game's bean spots its own
     bool shop_sale_on_ = EnvString("LICHII_COOP_SHOP_SALE") != "0";  // =0: the randomizer's one-time shelves each game's own
     bool shop_sale_ = false;  // this session shares the shop sold counters (a seed with shops)
+    // fix-rewards-items-off-0144: this session's once-for-the-group switches (all off with LICHII_COOP_ITEMS=0)
+    CoopItemOnce::Gate once_ = CoopItemOnce::For(EnvString("LICHII_COOP_ITEMS"), scrub_sale_on_, shop_sale_on_, false);
     bool live_events_ = false;     // LICHII_COOP_LIVE_EVENTS: on unless =0 (issue 129)
     // deku-switches (#176 #129): an eye-switch room event starts by our eye's FirstOn (coop_eye_switch.h).
     // On by default since defaults-sweep-0121; LICHII_COOP_EYE_SWITCH=0 turns it off.

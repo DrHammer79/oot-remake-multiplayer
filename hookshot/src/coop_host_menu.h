@@ -150,6 +150,7 @@ private:
         std::uint32_t pose_upload_kbps = 0;
         bool public_game = false;   // (HosCoopHostOptions::public_game)
         bool open_joins = false;    // (HosCoopHostOptions::open_joins: a public game's joiners not held)
+        bool friends_only = false;  // (HosCoopHostOptions::friends_only: Steam friends only)
         std::string bans_file;      // (HosCoopHostOptions::bans_file)
         bool loopback = false;      // (LoopbackNextHost: listen on 127.0.0.1 only)
         // (HosCoopHostOptions::difficulty and its custom values, as given: the server's start choice, RunHost)

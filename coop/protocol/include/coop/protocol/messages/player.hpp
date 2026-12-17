@@ -176,6 +176,31 @@ struct NaviState {
   bool operator==(const NaviState&) const = default;
 };
 
+// MIRROR_BODY (design-boss-darklink-morpha-0144 B2, protocol 27 unchanged): the sender's game's own mirror boss (Dark
+// Link, who copies the sender's Link: design-150-darklink-mirror-0141) where it is and what its AS slot 0 plays, so
+// every other game in that place shows it on a body that gives and takes no hit (lichii/hook/coop_mirror_bodies.h).
+// On (kMirrorOn): about 10 a second on the samples channel (unreliable) while it lives; off: once on the session
+// channel (reliable) at its end. `epoch` counts the sender's mirrors (from 1); a later epoch replaces an earlier one.
+// `yaw` is its facing in radians (atan2 of its rotation's forward x, z), `frame` its slot-0 frame. On: scene and
+// animation not empty; off: animation empty and place, yaw, frame zero. Same player field rules as PLAYER_STATUS. The
+// server relays it like NAVI_SAMPLE (the sender's place only), never kept; an older reader skips the type.
+inline constexpr std::uint8_t kMirrorOn = 0x01;
+inline constexpr float kMaxMirrorPlace = 100000.0f;  // metres, each axis
+inline constexpr float kMaxMirrorYaw = 6.2831853f;
+inline constexpr float kMaxMirrorFrame = 100000.0f;
+inline constexpr std::size_t kMaxMirrorAnimationChars = 63;  // (fits a 0x40 name cell with its end)
+struct MirrorBody {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::uint32_t epoch = 0;                    // not 0
+  std::uint8_t flags = 0;                     // kMirrorOn; other bits refused
+  std::string scene;
+  Vec3 place{};
+  float yaw = 0.0f;
+  std::string animation;
+  float frame = 0.0f;
+  bool operator==(const MirrorBody&) const = default;
+};
+
 // PLAYER_INPUT (row 11, 0.13.0; docs/native-player.md): the buttons and sticks the sender's own Link read, game
 // frame by game frame, for the others' real Player_<Age> of that player (LICHII_COOP_NATIVE_PLAYER). Samples
 // channel (unreliable): each message repeats the frames of the one before, and `sequence` (the sender's game-frame
