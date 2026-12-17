@@ -83,7 +83,7 @@ struct HostConfig {
   std::function<void(Addr, std::span<const std::uint8_t>)> send;
   std::function<void(const std::string&)> log;
   std::function<std::uint64_t()> unix_now;  // empty: the system clock
-  std::function<StunId()> random_id;        // empty: random_device
+  std::function<StunId()> random_id;        // empty: os_random
   bool allow_private = false;               // tests on 127.0.0.1 only
   std::uint64_t stun_wait_ms = 3000;
   std::uint64_t punch_ms = 10'000;          // how long the server punches after a paste
