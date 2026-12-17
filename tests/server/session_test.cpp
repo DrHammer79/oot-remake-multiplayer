@@ -14084,6 +14084,58 @@ TEST_CASE("steam guest links (review-0144-by): the host's Steam helper gone forg
   CHECK(r.h.session.stats().peer_offers == 1);
 }
 
+TEST_CASE("steam guest links: a game that saw the link later puts it down, no new offer until the place changes") {
+  SteamRoom r(false);
+  r.up(2, 3);
+  r.up(3, 2);
+  r.h.clear();
+  PeerLink worse{3, r.link(), false};
+  worse.worse = true;
+  r.h.receive(2, worse, kChannelSession);
+  CHECK(messages_to<PeerEnd>(r.h, 2).size() == 1);
+  CHECK(messages_to<PeerEnd>(r.h, 3).size() == 1);
+  CHECK(r.h.session.stats().peer_ends == 1);
+  CHECK(std::any_of(r.logs.begin(), r.logs.end(), [](const std::string& l) {
+    return l.find("put down by player 2 (later than the server path)") != std::string::npos;
+  }));
+  // Relayed again, and no new offer in this place; a late up from either changes nothing.
+  r.h.clear();
+  r.up(3, 2);
+  r.h.receive(2, sample_at("Field", 1.0f), kChannelPlayerSamples);
+  r.h.run(500'000);
+  CHECK(samples_from(r.h, 3, 2) >= 1);
+  CHECK(messages_to<PeerOffer>(r.h, 2).empty());
+  CHECK(messages_to<PeerEnd>(r.h, 2).empty());
+  // Another place and back: offered again (a new link), no second PEER_END for the old one.
+  r.h.receive(3, sample_at("Village", 0.0f), kChannelPlayerSamples);
+  r.h.run(250'000);
+  CHECK(messages_to<PeerEnd>(r.h, 2).empty());
+  r.h.receive(3, sample_at("Field", 0.0f), kChannelPlayerSamples);
+  r.h.run(250'000);
+  const auto again = messages_to<PeerOffer>(r.h, 2);
+  REQUIRE(again.size() == 1);
+  CHECK(again[0].link != r.link());
+}
+
+TEST_CASE("steam guest links: poses by the server from one side: that side's poses relayed, samples stay linked") {
+  SteamRoom r(false);
+  PeerLink ann{3, r.link(), true};
+  ann.poses_by_server = true;
+  r.h.receive(2, ann, kChannelSession);
+  r.up(3, 2);
+  r.h.clear();
+  const std::uint8_t pose_channel = channel_of(Message{a_pose()});
+  for (int i = 0; i < 3; ++i) {
+    r.h.now += 33'000;
+    r.h.receive(2, sample_at("Field", 2.0f), kChannelPlayerSamples);
+    r.h.receive(2, a_pose(), pose_channel);
+    r.h.receive(3, a_pose(), pose_channel);
+  }
+  CHECK(samples_from(r.h, 3, 2) == 0);                  // Ann's samples: by the link
+  CHECK(messages_to<PlayerPose>(r.h, 3).size() == 3);   // Ann's poses: by the server again
+  CHECK(messages_to<PlayerPose>(r.h, 2).empty());       // Bob's poses: still by the link
+}
+
 // ---- fix-spawn-grief-0144: a player's made OBJECT_SPAWN is checked (coop/protocol/spawn_guard.hpp) ----
 
 namespace {

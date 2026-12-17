@@ -360,10 +360,17 @@ struct PeerOffer {
 };
 // PEER_LINK (client -> server, session channel): this game's side of the link is up (8 streams came over it) or
 // down (1 s without one). The server stops relaying the three streams between the pair once both said up.
+// A trailing flags byte (bit 0 poses_by_server, bit 1 worse; absent = both false):
+// - poses_by_server: this game's pose upload over its links went over its cap, so its own PLAYER_POSE goes by the
+//   server again (samples and Navi stay on the link); the server relays this game's poses to the other.
+// - worse (with up false): this game saw the link later than the server path for 5 s and put it down; the server
+//   ends the offer (PEER_END to both) and offers that pair no new link until the place changes.
 struct PeerLink {
   std::uint8_t other = 0;  // 1 to 16
   std::uint16_t link = 0;
   bool up = false;
+  bool poses_by_server = false;
+  bool worse = false;
   bool operator==(const PeerLink&) const = default;
 };
 // PEER_END (server -> the games of the pair): the offer is withdrawn (another place, one left, a rule changed).
