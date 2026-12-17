@@ -179,6 +179,7 @@
 #include "coop_spawn.h"
 #include "coop_chat_history.h"
 #include "coop_puppet.h"
+#include "coop_native_input.h"  // design-native-copies-uses-0144 U4: the copy feel guard's state and count
 #include "coop_puppet_config.h"
 #include "coop_pack_notice.h"
 #include "coop_frame_clock.h"
@@ -635,6 +636,15 @@ void SetCopyCtx() {
     // both runtimes: v3 0089/0096/0098, patches-v4 0077-0079); LICHII_COOP_COPY_CTX_REFUSE=0 turns it off.
     const bool refuse = CoopCopyCtx::Switch(Env("LICHII_COOP_COPY_CTX_REFUSE").c_str());
     CoopCopyCtx::TheTable().SetRefuse(refuse);
+    // design-native-copies-uses-0144 U4: the hammer pound, spin and jump attack play live on a copy only while its
+    // rumble, camera shake and HUD notice are refused here (all three wraps in, every row refusing).
+    const bool feel_wraps = WrapIn(HOS_COOP_WRAP_FEEL_RUMBLE) && WrapIn(HOS_COOP_WRAP_FEEL_SHAKE) &&
+                            WrapIn(HOS_COOP_WRAP_FEEL_NOTICE) && WrapIn(HOS_COOP_WRAP_COPY_UPDATE);
+    bool rows_refuse = true;
+    for (const auto& row : CoopCopyFeel::kRows) rows_refuse = rows_refuse && row.refuse;
+    CoopNativeInput::FeelGuardOn().store(on && refuse && feel_wraps && rows_refuse, std::memory_order_relaxed);
+    LOG_INFO(Core, "coop: live use: copy feel guard {} (hammer, spin and jump attack live only with it)",
+             on && refuse && feel_wraps && rows_refuse ? "on" : "off");
     LOG_INFO(Core, "coop: copy ctx: refuse {} (LICHII_COOP_COPY_CTX_REFUSE=0 turns it off): a copy's save writes, a seat's "
              "PlayerStatus members", refuse ? "on" : "off");
     // The owner's guess rule (12-08): the write list (N5) is not read yet, so the refusal is the probable version.
@@ -6998,6 +7008,7 @@ int CopyCtxWrite(uint32_t id, uint64_t* x, void* ctx) {
         if (CoopCopyFeel::RowOf(id)) {
             bool skip = false;
             if (auto k = t.Feel(id, x, ctx, &skip)) CopyCtxFeelSay(*k);
+            if (skip) CoopNativeInput::FeelRefused().fetch_add(1, std::memory_order_relaxed);  // (U4's live use line)
             return skip ? 1 : 0;
         }
         if (auto k = t.Write(id, x, ctx)) CopyCtxSay(*k);

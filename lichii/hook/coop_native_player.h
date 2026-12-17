@@ -144,6 +144,28 @@ inline std::string_view NativeCopiesList(std::string_view manifest) {
     return manifest.substr(lb, rb - lb);
 }
 
+// design-native-copies-uses-0144 U1/U2: the pack's harmless gear twins (build.py manifest "native_gear":
+// ["Weapon_Sword_Kokiri_CopyGear", ...], json.dumps), each name once; none when the key is missing.
+inline std::vector<std::string> PackNativeGear(std::string_view manifest) {
+    std::vector<std::string> out;
+    const auto at = manifest.find("\"native_gear\"");
+    if (at == std::string_view::npos) return out;
+    const auto lb = manifest.find('[', at);
+    const auto rb = lb == std::string_view::npos ? lb : manifest.find(']', lb);
+    if (rb == std::string_view::npos) return out;
+    const std::string_view list = manifest.substr(lb, rb - lb);
+    for (std::size_t q = list.find('"'); q != std::string_view::npos;) {
+        const std::size_t end = list.find('"', q + 1);
+        if (end == std::string_view::npos) break;
+        std::string name(list.substr(q + 1, end - q - 1));
+        if (name.ends_with("_CopyGear") && std::find(out.begin(), out.end(), name) == out.end()) {
+            out.push_back(std::move(name));
+        }
+        q = list.find('"', end + 1);
+    }
+    return out;
+}
+
 // G4: the characters' real Players the pack's "native_copies" lists (IsNativeCharacter), sorted, once each.
 inline std::vector<std::string> PackNativeCharacters(std::string_view manifest) {
     std::vector<std::string> out;

@@ -361,10 +361,23 @@ bool HostService::start(std::string& error) {
       // invite code (a public game has none: nobody learns this PC's address), and only a code made with the join
       // password gets the address back (add_answer checks its signature; then the punches start).
       if (config_.invite) {
-        c.direct = [this](const std::string& answer) -> std::optional<relay::DirectAddress> {
-          if (!rendezvous_ || !invite_where_ || stopped_) return std::nullopt;
-          if (add_answer(answer) != nat::CodeError::kOk) return std::nullopt;
-          return relay::DirectAddress{invite_where_->ip, invite_where_->port};
+        // design-room-direct-way-0144: the room shows before the STUN round ends (up to 3 s); an ask in that time
+        // waits for this PC's address (the link asks again each round, at most 5 s) instead of being refused.
+        c.direct = [this](const std::string& answer, std::uint64_t waited_ms, bool last) -> relay::DirectOutcome {
+          using Is = relay::DirectOutcome::Is;
+          if (!rendezvous_ || stopped_) return {};
+          if (!invite_shown_ && !last) return {Is::kWait, {}};
+          if (!invite_where_) {
+            say("direct way: no, no internet address here");
+            return {};
+          }
+          const nat::CodeError e = rendezvous_->add_answer(answer, now_ms(), nat::HostRendezvous::From::kRoom);
+          if (e != nat::CodeError::kOk) {
+            say("direct way: no, " + nat::explain_direct(e));
+            return {};
+          }
+          say("direct way: guest let through, after " + std::to_string(waited_ms) + " ms");
+          return {Is::kTaken, relay::DirectAddress{invite_where_->ip, invite_where_->port}};
         };
       }
       const std::string relay_text = config_.relay_via;

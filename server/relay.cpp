@@ -414,21 +414,32 @@ void Relay::direct(Endpoint from, const Message& m, std::uint64_t now_ms, std::v
     say("a guest from " + address_text(from.host) + " asked the direct way for " + what + ": no host has it");
     return answer(LookupResult::kUnknown);
   }
+  // design-room-direct-way-0144: a resend from the same guest address and port for the same host (its first ask
+  // still waits: the host may not know its own address yet) keeps its ticket and is passed on again; it does not
+  // take another of the host's places. (It still counted against the limits above.)
+  std::uint32_t ticket = 0;
   std::size_t waiting = 0;
-  for (const auto& [ticket, d] : directs_) waiting += d.token == *token ? 1u : 0u;
-  if (waiting >= config_.max_directs_per_session) {
-    ++stats_.directs_limited;
-    return answer(LookupResult::kFull);
+  for (const auto& [t, d] : directs_) {
+    if (d.token != *token) continue;
+    ++waiting;
+    if (d.guest == from) ticket = t;
   }
-  do {
-    ++next_ticket_;
-  } while (next_ticket_ == 0 || directs_.count(next_ticket_) != 0);
-  directs_[next_ticket_] = Direct{from, *token, now_ms};
+  if (ticket == 0) {
+    if (waiting >= config_.max_directs_per_session) {
+      ++stats_.directs_limited;
+      return answer(LookupResult::kFull);
+    }
+    do {
+      ++next_ticket_;
+    } while (next_ticket_ == 0 || directs_.count(next_ticket_) != 0);
+    ticket = next_ticket_;
+    directs_[ticket] = Direct{from, *token, now_ms};
+  }
   const Session& s = sessions_.at(*token);
   Message pass;
   pass.kind = Kind::kDirectAnswer;
   pass.token = s.token;
-  pass.ticket = next_ticket_;
+  pass.ticket = ticket;
   pass.answer = m.answer;
   out.push_back({s.link, encode(pass)});
   ++stats_.directs_passed;

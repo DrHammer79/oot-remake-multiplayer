@@ -493,27 +493,42 @@ void RelayLink::handle(const Message& m, std::uint64_t now) {
       return;
     case Kind::kDirectAnswer: {
       // A guest's answer code (the direct way): the host's server checks it; only a code made with the join
-      // password gets this host's address back.
+      // password gets this host's address back. The host's server says the outcome in its own words.
       if (m.token != token_) return;
       last_heard_ms_ = now;
-      Message reply;
-      reply.kind = Kind::kDirectReply;
-      reply.token = token_;
-      reply.ticket = m.ticket;
-      if (config_.direct) {
-        if (const auto at = config_.direct(m.answer)) {
-          reply.ip = at->ip;
-          reply.port = at->port;
+      // The relay passes a guest's resend again with the same ticket: one answer, one punch run.
+      for (WaitingDirect& w : directs_waiting_) {
+        if (w.ticket == m.ticket) {
+          w.answer = m.answer;
+          return;
         }
       }
-      say(reply.ip != 0 ? "a guest asked for the direct way: answer code taken, punching toward them"
-                        : "a guest asked for the direct way: not taken, they come through the relay");
-      send_relay(reply);
+      const bool full = directs_waiting_.size() >= kMaxDirectsWaiting;
+      if (!answer_direct(m.ticket, m.answer, now, now, full)) directs_waiting_.push_back({m.ticket, m.answer, now});
       return;
     }
     default:
       return;
   }
+}
+
+bool RelayLink::answer_direct(std::uint32_t ticket, const std::string& answer, std::uint64_t since_ms,
+                              std::uint64_t now, bool last) {
+  const std::uint64_t waited = now - since_ms;
+  last = last || waited >= kDirectWaitMs;
+  DirectOutcome outcome;
+  if (config_.direct) outcome = config_.direct(answer, waited, last);
+  if (outcome.is == DirectOutcome::Is::kWait && !last) return false;
+  Message reply;
+  reply.kind = Kind::kDirectReply;
+  reply.token = token_;
+  reply.ticket = ticket;
+  if (outcome.is == DirectOutcome::Is::kTaken) {
+    reply.ip = outcome.at.ip;
+    reply.port = outcome.at.port;
+  }
+  send_relay(reply);
+  return true;
 }
 
 void RelayLink::service() {
@@ -558,6 +573,10 @@ void RelayLink::service() {
   for (const std::uint16_t id : idle) close_flow(id, true);
 
   now = now_ms();
+  // Answer codes waiting for this host's own address: asked again each round (design-room-direct-way-0144 A).
+  if (!registered_) directs_waiting_.clear();
+  std::erase_if(directs_waiting_,
+                [&](const WaitingDirect& w) { return answer_direct(w.ticket, w.answer, w.since_ms, now, false); });
   if (!registered_) {
     const std::uint64_t every = refused_hard_ ? kRefusedRetryMs : kRegisterEveryMs;
     if (last_register_ms_ == 0 || now - last_register_ms_ >= every) {
@@ -637,6 +656,7 @@ void RelayLink::service() {
 }
 
 void RelayLink::stop() {
+  directs_waiting_.clear();
   if (socket_ == ENET_SOCKET_NULL || code_.empty()) return;
   Message m;
   m.kind = Kind::kBye;

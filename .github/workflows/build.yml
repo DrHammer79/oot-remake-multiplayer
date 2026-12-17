@@ -320,6 +320,8 @@ jobs:
         run: python tools/puppet_pack/tests/test_ui_pack.py -v
       - name: Pause menu Multiplayer tab and page tests
         run: python tools/puppet_pack/tests/test_pause_menu.py -v
+      - name: Pane editor layout reader tests (snail_layout.py on a layout ui_pack edited; made-up layout)
+        run: python tools/puppet_pack/tests/test_snail_layout.py -v
       - name: Native tabs' frame table tests (tab_layout.py; the frame on the game's files needs COOP_TEST_ROMFS)
         run: python tools/puppet_pack/tests/test_tab_layout.py -v
       - name: Co-op's own - menu screen (CoopMenu_00) tests
@@ -874,6 +876,8 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_layout_test.ps1
       - name: Kit clean layout tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_clean_layout_test.ps1
+      - name: Kit Steam library tests (the SDK folder, Valve's signature, the release-kit stop)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/steam_sdk_test.ps1
       - name: Kit path check tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/paths_test.ps1
       - name: Kit Longshot 4 install tests
@@ -1199,11 +1203,13 @@ jobs:
       - name: The Linux kit
         run: |
           release=$(if [ "$GITHUB_REF_TYPE" = tag ]; then echo "$GITHUB_REF_NAME"; else echo "ci-${GITHUB_SHA::8}"; fi)
+          # (--test-kit: no player gets this kit, so it has no Steam library: the public repo and CI hold no Valve file;
+          # the release kits are made on the build PC from the maintainer's SDK copy, tools/release/steam_sdk.ps1)
           # (v1 with a linux-x64 full file that cannot be had: a start below gets as far as the install and stops there)
           printf '{"v": 1, "longshot": {"tag": "v4.1.0"}, "platforms": {"linux-x64": {"full": {"name": "Longshot", "sha256": "%s", "size": 1}, "program": "Longshot"}}, "url": "https://127.0.0.1:9/", "version": "0.0"}\n' \
             "$(printf 'ab%.0s' $(seq 32))" > "$RUNNER_TEMP/builders.json"
           bash tools/release/make_kit_linux.sh --module "$MODULE" --server "$SERVER" --licenses build \
-            --builders "$RUNNER_TEMP/builders.json" --release "$release" --out "$RUNNER_TEMP/kit" --steam-link "$STEAM_LINK"
+            --builders "$RUNNER_TEMP/builders.json" --release "$release" --out "$RUNNER_TEMP/kit" --steam-link "$STEAM_LINK" --test-kit
           # Squadala-<tag>-linux.zip and its checksum only (no oot-coop-* copy from v0.11.4 on): Squadala-<tag>-linux.sha256
           # for a clean-layout kit, Squadala-<tag>-linux.zip.sha256 for an old-layout one (the Linux bridge; design-kit-cleanup K6)
           (cd "$RUNNER_TEMP/kit" && sha256sum -c Squadala-*-linux*.sha256)

@@ -366,6 +366,36 @@ constexpr std::uint32_t GearKind(std::size_t i, std::string_view name) {
                ? kBraceletKind
                : kGearKinds[i];
 }
+// design-native-copies-uses-0144 U4: the live use families (CoopNativeInput::kUseCount, checked in coop_puppet.cpp).
+inline constexpr std::size_t kLiveUseFamilies = 7;
+// A worn piece that carries a hit of its own when swung (read-native-copies-uses N-U3: every sword's, the hammer's and
+// the Deku stick's WeaponAtk + AttackAllReceipt; the stick's WeaponChemical too), by its game name or its copies
+// (_Blade<n>, _CopyGear). The boomerang hits only in flight (no family throws it) and shields are targets: not here.
+constexpr bool GearHitsWhenSwung(std::string_view name) {
+    return name.starts_with("Weapon_Sword_") || name.starts_with("Weapon_Hammer") ||
+           name.starts_with("Weapon_DekuStick") || name.starts_with("Item_DekuStick");
+}
+// U4: a copy may swing live only when it holds something to swing and every such piece it wears is its harmless
+// _CopyGear twin (U2): a sword twin with the game's own hammer or stick worn beside it is not harmless (their swings
+// are the same CutS* commands, so the family cannot tell which piece is in hand).
+template <typename Worn>
+constexpr bool ArmedHarmless(const Worn& worn) {
+    bool any = false;
+    for (const auto& w : worn) {
+        const std::string_view name(w);
+        if (!GearHitsWhenSwung(name)) continue;
+        if (!name.ends_with("_CopyGear")) return false;
+        any = true;
+    }
+    return any;
+}
+template <typename Worn>
+constexpr bool HammerWorn(const Worn& worn) {
+    for (const auto& w : worn) {
+        if (std::string_view(w).starts_with("Weapon_Hammer")) return true;
+    }
+    return false;
+}
 // Armor (mask, tunic, boots, gauntlets): taken off with addr::kUnequipArmor.
 // The bracelet is no armor: it is taken off as the belt pieces are.
 constexpr bool GearIsArmor(std::size_t i, std::string_view name) {
@@ -1858,6 +1888,11 @@ private:
         CoopLinkSound::Player link_effect = CoopLinkSound::EffectPlayer();
         CoopLinkSound::NayruFeed nayru;  // fix-owner6-nayru: its body's 'Nayru time left' feed (HeardCall)
         CoopLinkSound::NayruTimer nayru_timer;  // fix-owner6-nayru-3: its real Player body's Nayru timer (HeardCall)
+        // design-native-copies-uses-0144 U1 (LiveOwn, LiveSounds): the use (CoopNativeInput::Use) its own command plays
+        // live now (0 none), the last time one did, and the sound names it played itself meanwhile (one source).
+        std::uint8_t live_use = 0;
+        std::uint64_t live_sound_ms = 0;
+        std::vector<std::string> live_sounds;
         CoopLinkSound::Player link_piece = CoopLinkSound::PieceEffectPlayer();  // its held pieces' (the sword trail)
         CoopLinkSound::Player link_navi = CoopLinkSound::NaviEffectPlayer();  // row 316: their Navi's, on their fairy
         // build-sync-net-lanes-0144 P3: their Navi's voice (her call), on their fairy's sound user
@@ -2035,6 +2070,18 @@ private:
     void TwinCheck(Slot& slot, Guest& guest, std::uint64_t now_ms);
     // The piece a puppet wears for `want`: the 0.12.0 copy for a twin the game refused (twin_refused_).
     std::optional<std::string> Wearable(const std::optional<std::string>& want) const;
+    // design-native-copies-uses-0144 U1 (build-native-copies-uses-0144-u2 '## U1'): what slot `slot` wears for
+    // `want`: Wearable's, and for a remote player's real Player (not a _Pvp one) the piece's harmless
+    // <item>_CopyGear twin when the pack made it (NativeGearTwin). One name, so worn / equip_name / LeftOff agree.
+    std::optional<std::string> WornWant(const Slot& slot, const std::optional<std::string>& want) const;
+    // U1: the command NativeSettle judges for a remote real Player whose own command `own` is the use their player's
+    // game confirmed (LiveUseOf) or the tail of it: "" (shown, as a move). Also tells the Planner the copy's own
+    // family (the match) and whether it wears its sword's twin. Anything else: `own`.
+    std::optional<std::string> LiveOwn(Slot& slot, const std::optional<std::string>& own);
+    // U1: one source per sound: while their real Player plays a use live, the names its own sound user plays are
+    // learned and their relayed ones of those names are not started on it (until kLiveSoundTailMs after the use).
+    void LiveSounds(Slot& slot, Guest& guest, std::uint64_t user, std::uint64_t now_ms);
+    static constexpr std::uint64_t kLiveSoundTailMs = 500;
     std::optional<Call> Move(Slot& slot, Guest& guest);
     // Whether the game still has a teleport queued for this actor (kSetQueueWord); false when not readable.
     bool TeleportQueued(Guest& guest, std::uint64_t actor) const;
@@ -2412,6 +2459,10 @@ struct PlannerSettings {
     // a player in plain move (Planner::PlainMove) is shown by their real Player also while their poses come. Off: the
     // row-431 rule (their look donor whenever their poses come). A kill switch for one release (P5 removes it).
     bool native_body = true;
+    // design-native-copies-uses-0144 U1: LICHII_COOP_LIVE_USES (on unless 0/off; CoopNativeInput::LiveUsesSwitch): a
+    // use their own game confirmed (roll, guard, sword with its harmless twin) is played by their real Player itself
+    // (Planner::LiveUse). Off: every use is their look donor's, as before. Removed in U5.
+    bool live_uses = true;
     bool debug = false;           // LICHII_COOP_TEST_PUPPET: one more, beside you,
                                   // wearing your own gear
     std::uint64_t debug_delay_ms = 3000;  // after the scene is known
@@ -2668,6 +2719,13 @@ public:
     static constexpr std::string_view kNativeMoveCommands[] = {
         "Wait", "WaitAgainst", "WaitUnbalanced", "WaitUnsteady", "Move", "Turn", "Brake", "MoveIceEd", "Walk", "Run"};
     static constexpr std::uint64_t kNativeBackMs = 500;
+    // design-native-copies-uses-0144 U1 (LiveUse): LIVE = PLAIN MOVE or a confirmed use. Their sampled command enters a
+    // family whose press CoopNativeInput::ConfirmGate confirmed (kConfirmMs); their real Player's own command must
+    // enter the same family within kLiveUseMatchMs of it, else that use is their donor's until they move plainly
+    // again; kLiveUseMisses such misses of one family in kLiveUseMissWindowMs turn it off until the scene changes.
+    static constexpr std::uint64_t kLiveUseMatchMs = 200;
+    static constexpr std::size_t kLiveUseMisses = 3;
+    static constexpr std::uint64_t kLiveUseMissWindowMs = 10000;
     void SetTunics(bool on) { settings_.tunics = on; }
     void SetGreenPuppet(bool on) { settings_.green_puppet = on; }
     // Tunic actors that do not work here (Director::FailedTunics): the plain
@@ -2724,8 +2782,31 @@ private:
         std::uint32_t body_drops = 0;
         bool body_was_live = false;
         bool body_known = false;
+        // design-native-copies-uses-0144 U1 (LiveUse): the use (CoopNativeInput::Use) their command is in, its command,
+        // since when, when its press was confirmed, whether their real Player's own command matched it, and whether
+        // it fell to their donor (until plain move); the families off after kMissesOff mismatches in kMissWindowMs
+        // (until the scene changes), and the 5 s 'live use:' line's counts.
+        std::uint8_t use = 0;
+        std::string use_cmd;
+        std::uint64_t use_since_ms = 0;
+        std::uint64_t use_given_ms = 0;
+        bool use_matched = false;
+        bool use_fallback = false;
+        std::uint8_t uses_off = 0;
+        std::string use_scene;
+        std::array<std::vector<std::uint64_t>, kLiveUseFamilies> use_misses{};
+        std::array<std::uint32_t, kLiveUseFamilies> use_given{};
+        std::uint32_t use_feel = 0;  // U4: copy feel requests refused while an armed use of theirs was live
+        std::uint32_t use_dropped = 0;
+        std::uint32_t use_matches = 0;
+        std::uint32_t use_fallbacks = 0;
+        std::uint64_t use_line_ms = 0;
+        std::vector<std::string> took_said;
     };
     std::map<std::uint8_t, MovesHold> moves_hold_;
+    // U1: whether player r's real Player plays their use live now (see kLiveUseMatchMs). `eligible`: the body test
+    // applies to them (P1), `can_start`: their real Player is the body shown (a use never starts on their donor).
+    bool LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_start, std::uint64_t now_ms);
     // fix-native-adopt-freeze-cause-0144 (CapNatives): SetNativeHeld, the players given a real Player by the last
     // plan, those shown by their copy for the cap, and the log lines (TakeNotes).
     std::uint32_t native_held_ = 0;
@@ -2949,6 +3030,21 @@ bool NativePvpCopies();
 // Set once by CoopPuppetConfig::Configure. Any thread.
 void SetNativeOwnSteps(bool on);
 bool NativeOwnSteps();
+// design-native-copies-uses-0144 U1/U2: the pack's harmless gear twins (manifest "native_gear": <item>_CopyGear names).
+// Set once by CoopPuppetConfig::Configure; any thread. NativeGearTwin: whether `item`'s twin is there.
+void SetNativeGear(std::vector<std::string> twins);
+bool NativeGearTwin(std::string_view item);
+// U1: player n's use (CoopNativeInput::Use as a byte; 0 none) their real Player plays live now (Planner), and the
+// family of that real Player's own command (Director::LiveOwn; the Planner's match) and whether it wears its
+// sword's _CopyGear twin (the sword family needs it). The setters are for the tests too. Any thread.
+// U4: SetLiveSwordOk = ArmedHarmless of its worn pieces (every Armed family needs it); SetLiveHammerWorn: a hammer is
+// worn (its swings are CutS*, so the sword family then needs the feel guard too). LiveFamilyAllowed: whether player
+// n's real Player may play family `use` live by its gear and this game's feel guard (CoopNativeInput::FeelGuardOn).
+std::uint8_t LiveUseOf(std::uint8_t player);
+void SetLiveOwnUse(std::uint8_t player, std::uint8_t use);
+void SetLiveSwordOk(std::uint8_t player, bool ok);
+void SetLiveHammerWorn(std::uint8_t player, bool worn);
+bool LiveFamilyAllowed(std::uint8_t player, std::uint8_t use);
 // fix-discord-u12: the game's player id M+0x480 names our Link (1), another or none (0), not read yet / no Link (-1):
 // the main Director's last KeepOurPlayerId frame. Any thread (the quick-switch menu's status line says it).
 int PlayerIdOurs();
