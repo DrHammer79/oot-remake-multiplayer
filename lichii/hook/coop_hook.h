@@ -114,6 +114,18 @@ std::optional<Markers> CurrentMarkers();
 // what is drawn into that frame (the name tags on the game's balloons, the overlay's tags and edge arrows). The last
 // frame's markers as they are when the game gave no view. Any thread.
 std::optional<Markers> MarkersNow();
+// player-markers-toggle-0144 (Multiplayer > Settings > Map: "Name tags"; LICHII_COOP_NAME_TAGS=0 at start): off, the
+// two above hand out no other player's marker (no tag over a head, no edge arrow or dot), on this screen only; the
+// map's players are their own rows. Counts from the next frame. Any thread.
+void SetNameTags(bool on);
+bool NameTagsOn();
+// The markers as the Name tags switch leaves them: on, as they are (whatever Heroes vs Villains hid already stays
+// hidden); off, only our own debug marker (LICHII_COOP_DEBUG_CAMERA). It only ever takes markers away.
+inline void KeepShownTags(Markers& markers, bool tags_on) {
+    if (!tags_on) {
+        std::erase_if(markers.items, [](const Marker& m) { return !m.self; });
+    }
+}
 // (mod API v5: the mods' labels, hookshot coop_mod_labels.h) World points placed now by the camera of the frame the
 // game builds (CoopCamera::Now), with MarkersNow's math (coop::overlay::place): each {x, y, depth} in the pixels of
 // width x height (y down), or nothing when behind the camera or not finite. Nothing at all when there is no fresh

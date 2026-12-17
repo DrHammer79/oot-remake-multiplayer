@@ -652,6 +652,33 @@ TEST_CASE("title menu: players on the map are on unless turned off: off writes 0
     CHECK(Options::Read("", "LICHII_COOP_MAP=1\r\n").map_players);
 }
 
+TEST_CASE("title menu: name tags (player-markers-toggle-0144) are on unless turned off: off writes 0, on takes the line away") {
+    Options o;
+    CHECK(o.name_tags);
+    CHECK(Options::Read("", "").name_tags);
+    std::string c, opt;
+    o.name_tags = false;
+    o.Write(c, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_NAME_TAGS") == "0");
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_MAP").has_value());   // (the map rows are their own)
+    CHECK_FALSE(Options::Read("", opt).name_tags);
+    CHECK(Options::Read("", opt).map_players);
+    int seen = 0;
+    for (const auto& [k, v] : o.Environment()) {
+        if (k == "LICHII_COOP_NAME_TAGS") {
+            CHECK(v == "0");
+            ++seen;
+        }
+    }
+    CHECK(seen == 1);
+    CHECK(ViewKey("LICHII_COOP_NAME_TAGS"));   // (a game's own in local co-op, as the map's)
+    CHECK_FALSE(PlayerKey("LICHII_COOP_NAME_TAGS"));
+    o.name_tags = true;
+    o.Write(c, opt);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_NAME_TAGS").has_value());
+    CHECK(Options::Read("", "LICHII_COOP_NAME_TAGS=off\r\n").name_tags == false);
+}
+
 TEST_CASE("title menu: enemy hearts are off unless turned on: on writes 1, off takes the line away") {
     Options o;
     CHECK_FALSE(o.enemy_hearts);   // (design-enemy-health-display question 1: off by default)
