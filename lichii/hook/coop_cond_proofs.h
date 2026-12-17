@@ -18,7 +18,10 @@ inline constexpr int kBurning = 0, kFrozen = 1, kStun = 6;
 
 inline constexpr bool kBurningLive = false;        // PROOF COND0 (Burning = 0, started by the request bit): not run yet
 inline constexpr bool kFrozenLive = true;          // PROOF COND1 PASS 12-17 11:20 UTC (ingame-proofs-0144-5: Wolfos act5=1 total=240, ice; CONDCOPY PASS)
-inline constexpr bool kStunLive = false;           // PROOF COND6 (stun = 6, started by the request bit, proof step 3): not run yet
+// PROOF COND6 PASS (design-rogue-stun-burn-0145 S1, read from ingame-proofs-0144 logs): act5=1 on all three tries near
+// a Moblin, Stun_St / Stun_Lp / Stun_Ed and the blue glow (shots 2.6 s in, gone at 5.9 s), its timer ran down from 267
+// over about 4.5 s; the copy played the stun too. "act1=0" was our probe reading in the start's own call (fixed there).
+inline constexpr bool kStunLive = true;
 
 // Whether a type's condition rows may be live (offered) and its look synced.
 constexpr bool Live(int type) {

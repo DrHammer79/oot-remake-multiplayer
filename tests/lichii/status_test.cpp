@@ -299,7 +299,7 @@ TEST_CASE("status P1: ReadStatus sends a mapped condition with the frames left a
     Set(m, 0x80);                                     // type 7 (a stun: StunLooks'), not ours
     CHECK_FALSE(CoopStatus::ReadStatus(m, kActor));
     Set(m, 0x82);
-    m.Put<float>(kCond + CoopStatus::kTimers + 8 * 1 + 4, 30.0f);  // 30 frames left
+    m.Put<float>(kCond + CoopStatus::kTimers + 8 * 1 + 4, 60.0f);  // 60 frames left (60 a second)
     const auto s = CoopStatus::ReadStatus(m, kActor);
     REQUIRE(s);
     CHECK(s->kind == sk::frozen);
@@ -458,6 +458,29 @@ TEST_CASE("status P1: a copy is started with the owner's condition and ended wit
     REQUIRE(lines.size() == 1);
     CHECK(lines[0] == "look: freeze actor=Enemy_Wolfos side=copy off left=0 why=sync");
     CHECK_FALSE(looks.Wears(kActor));
+}
+
+TEST_CASE("design-rogue-stun-burn-0145 S1: the timers count 60 a second: 240 frames <-> 4000 ms both ways") {
+    CHECK(CoopStatus::kFrameMs == doctest::Approx(1000.0f / 60.0f));
+    // Owner: a freeze of 240 frames left is sent as 4000 ms.
+    RwMemory owner;
+    RwBody(owner);
+    Set(owner, 0x2);
+    owner.Put<float>(kCond + CoopStatus::kTimers + 8 * 1 + 4, 240.0f);
+    const auto s = CoopStatus::ReadStatus(owner, kActor);
+    REQUIRE(s);
+    CHECK(s->left_ms == 4000);
+    // Copy: the owner's 4000 ms is written back as frames: (4000 + the 500 ms guard) * 60 / 1000 = 270.
+    RwMemory m;
+    RwBody(m);
+    SL looks;
+    looks.Show(m, {Owner(sk::frozen, 4000)}, kAlive, 1000);
+    Set(m, 0x2);
+    for (int i = 0; i < SL::kTakeFrames; ++i) looks.Show(m, {Owner(sk::frozen, 4000)}, kAlive, 1000 + 16 * i);
+    float second = 0.0f;
+    REQUIRE(m.Read(kCond + CoopStatus::kTimers + 8 + 4, &second, sizeof second));
+    CHECK(second == doctest::Approx(270.0f));
+    CHECK(CoopStatus::kGuessLines.size() == 2);   // (the 30-a-second guess is gone)
 }
 
 TEST_CASE("status P1: the copy's own condition (our own arrow first) is never ours: no start, no end") {
