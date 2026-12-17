@@ -365,7 +365,8 @@ std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
     return out;
 }
 
-std::int32_t OnMadeHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker, std::string_view of) {
+std::int32_t OnMadeHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker, std::string_view of,
+                       std::uint64_t fire) {
     if (!g_armed.load(std::memory_order_acquire) || life == 0 || attacker == 0 || sum <= 0 || of.empty()) {
         return sum;
     }
@@ -387,7 +388,9 @@ std::int32_t OnMadeHit(std::uint64_t life, std::int32_t sum, std::uint64_t attac
         k.attacker = attacker;
         k.item = ri::Item::effect;
         k.at_ms = now;
-        k.seed = ri::Seed(s.seed, 0, life, now);
+        // One roll per bomb (section 4: the chance is per bomb), not per enemy it hits: every hit of this made actor
+        // (its address within its fire) rolls the same, and the gate keeps the one blast.
+        k.seed = ri::Seed(s.seed, 0, attacker, fire);
         k.of = ra::Find(of) != nullptr ? ra::Find(of)->id : std::string_view{};   // (the table's own text)
         s.strikes.push_back(k);
     }

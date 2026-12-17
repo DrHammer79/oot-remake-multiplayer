@@ -851,7 +851,7 @@ std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<
     // its SCALE rows here, before Might; its MAKE / COND go to the calc thread. design-rogue-weapon-upgrades-0144 W2: a
     // made actor's enemy hit takes the effect rows of its fire's row the same way (after the row's own pct).
     const std::int32_t item_sum = !ours                 ? CoopRogueItemsGame::OnHit(life, j.sum, by, strength)
-                                  : made != nullptr     ? CoopRogueItemsGame::OnMadeHit(life, j.sum, by, made->id)
+                                  : made != nullptr     ? CoopRogueItemsGame::OnMadeHit(life, j.sum, by, made->id, j.fire)
                                                         : j.sum;
     return CoopRogueEffectsLinkGame::OnOther(life, item_sum, by, ours, frozen);
 }
