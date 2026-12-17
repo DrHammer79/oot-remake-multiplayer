@@ -1058,6 +1058,18 @@ TEST_CASE("dbno texts: the clock, the rules, our own notices and the others'") {
     CHECK(CoopDbno::OwnLine(Event::got_up, ""));
     CHECK_FALSE(CoopDbno::OwnLine(Event::died, ""));
     CHECK_FALSE(CoopDbno::OwnLine(Event::back, ""));
+    // The banner: the lines of being down or watching only while so (bled_out, gave_up, boss_watch, went_down),
+    // the rest ordinary pages.
+    using CoopDbno::BannerUse;
+    for (const std::string_view by : {"", "Saria"}) {
+        for (const Event e : {Event::went_down, Event::bled_out, Event::gave_up, Event::boss_watch}) {
+            CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::while_down);
+        }
+        for (const Event e : {Event::revived, Event::respawned, Event::wiped, Event::got_up}) {
+            CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::page);
+        }
+    }
+    CHECK(CoopDbno::BannerUseOf("Saria is down: hold B beside them to revive") == BannerUse::page);
 
     const proto::DbnoStatus down{2, State::downed, 450, 0, 0};
     const proto::DbnoStatus held{2, State::downed, 450, 3, 200};
@@ -1392,7 +1404,12 @@ TEST_CASE("dbno spectate: the move beside them refused: the entrance, then up th
     g.team = {Mate(2, {30, 0, 0})};
     g.beside_result = CoopDbno::Moved::failed;
     Spectate(g);
-    g.Run(CoopDbno::kSpectateMinUs + 3 * kFrame);
+    std::uint8_t by = 0xFF;
+    for (std::uint64_t t = 0; t < CoopDbno::kSpectateMinUs + 3 * kFrame; t += kFrame) {
+        const Output o = g.Step();
+        if (std::count(o.events.begin(), o.events.end(), Event::respawned) != 0) by = o.by;
+    }
+    CHECK(by == 0);  // at the entrance: beside nobody, so the line names nobody
     CHECK(g.beside_asks == 1);
     CHECK(g.entrance_asks == 1);
     CHECK(g.machine.Now() == State::up);
@@ -2360,6 +2377,57 @@ TEST_CASE("dbno run: every player down in a session: all down, nobody out") {
     CHECK(out.state == State::downed);
     CHECK_FALSE(g.Saw(Event::wiped));
     CHECK(*g.life == CoopDbno::kDownedLife);
+}
+
+// audit-trial-run-0144 F8: in a run only players in the arena (trial_me in_arena) count as up.
+TEST_CASE("dbno run: a player outside the arena never keeps our fall from being all down") {
+    Game g;
+    Teammate away = Mate(1, {1, 0, 0}, State::up, "spot01");   // (up, on its way: another scene)
+    away.out_of_run = true;
+    g.team = {away};
+    g.rules = CoopDbno::RunRules(On(), true);
+    g.run.on = true;
+    Output out = g.Down();
+    CHECK(out.state == State::downed);
+    out = g.Run(CoopDbno::kWipeGraceUs + kFrame);
+    CHECK(out.all_down);                     // (before F8: never; the run had no end)
+    CHECK_FALSE(g.Saw(Event::wiped));
+    CHECK(g.entrance_asks == 0);
+}
+
+TEST_CASE("dbno run: the next wave brings a spectator up beside one in the arena, never one outside it") {
+    Game g;
+    Teammate away = Mate(1, {20, 0, 0});      // (the field arena is in Hyrule Field: same scene, nearer, outside its circle)
+    away.out_of_run = true;
+    away.here = false;
+    Teammate in = Mate(2, {40, 0, 0});        // (in the arena, out of reach)
+    in.here = false;
+    g.auto_here = false;
+    g.team = {away, in};
+    g.rules = CoopDbno::RunRules(On(), true);
+    g.run.on = true;
+    g.Down();
+    Output out = g.Run(g.rules.BleedUs() + kS);
+    CHECK(out.state == State::spectating);
+    CHECK_FALSE(out.all_down);
+    g.run.wave_start = true;
+    out = g.Step();
+    CHECK(out.move_beside == 2);
+    CHECK(g.beside_asks == 1);
+}
+
+TEST_CASE("dbno run: a player in the arena stands (no all down), one outside it never counts as standing") {
+    Game g;
+    g.team = {Mate(1, {1, 0, 0})};   // (in the arena: out_of_run false)
+    g.rules = CoopDbno::RunRules(On(), true);
+    g.run.on = true;
+    g.Down();
+    const Output out = g.Run(CoopDbno::kWipeGraceUs + kFrame);
+    CHECK_FALSE(out.all_down);
+    CHECK(CoopDbno::Standing(g.team[0]));
+    Teammate away = g.team[0];
+    away.out_of_run = true;
+    CHECK_FALSE(CoopDbno::Standing(away));
 }
 
 

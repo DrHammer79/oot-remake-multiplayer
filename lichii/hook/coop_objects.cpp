@@ -73,12 +73,14 @@
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
 #include "coop_boss_guard.h"
+#include "coop_burn_look_game.h"
 #include "coop_brain_state.h"
 #include "coop_boss_orders.h"
 #include "coop_boss_shooter_table.h"
 #include "coop_boss_shots.h"
 #include "coop_difficulty.h"
 #include "coop_rogue_effects_game.h"  // Trial of Courage: DevOn (LICHII_COOP_ROGUE_DEV)
+#include "coop_rogue_items.h"         // ShotCauseOfWord: which shot of ours a hit record names (PvP's copy hits)
 #include "coop_rogue_items_game.h"    // design-rogue-item-upgrades-0144 P2: our item hit's cause (TakeHitCause)
 #include "coop_rogue_spawn.h"         // Trial of Courage P0: the dev command's made enemies
 #include "coop_rogue_boss.h"          // design-rogue-bosses B0: the run's mini-bosses (no scene, the death rule)
@@ -1329,6 +1331,7 @@ public:
                     stun_looks_.EndAll(guest, alive);
                     hurt_looks_.EndAll(guest, alive);  // row 349
                     status_looks_.EndAll(guest, alive);  // design-enemy-status-looks P1
+                    CoopBurnLookGame::EndCopies();         // design-rogue-stun-burn-0145 B2: their flames with them
                 }
                 // design-enemy-status-looks P1: the owners' conditions on our copies (the game's own start / heal).
                 if (!status_wants_.empty() && !std::exchange(status_guess_said_, true)) {
@@ -1338,6 +1341,16 @@ public:
                     LOG_INFO(Core, "coop: objects: {}", line);
                 }
                 status_worn_ = status_looks_.Worn();
+                {  // design-rogue-stun-burn-0145 B2: a copy we started burning wears the owner's enemy's flames too
+                    std::vector<std::pair<u64, std::string>> burning;
+                    for (const auto& [actor, kind] : status_worn_) {
+                        if (kind != CoopStatus::Kind::burning) continue;
+                        const auto w = std::find_if(status_wants_.begin(), status_wants_.end(),
+                                                    [a = actor](const CoopStatus::StatusLooks::Want& x) { return x.actor == a; });
+                        burning.emplace_back(actor, w != status_wants_.end() ? w->name : std::string());
+                    }
+                    CoopBurnLookGame::Copies(burning, main_);
+                }
                 // design-enemy-status-looks P4 (U6): with the native seat on, another player's horse is the game's own
                 // Epona; whether her body takes a condition at all is said once per answer (read only).
                 if (CoopRide::HorseSeatOn()) {
@@ -5223,6 +5236,7 @@ public:
     std::uint32_t pvp_form_hits_ = 0;  // design-form-attack A3m: copy hits by our enemy form (shown, never sent)
     std::set<std::string_view> pvp_form_kinds_;  // the kinds whose copy hit was said (once per kind)
     std::uint32_t pvp_nut_flashes_ = 0;  // design-pvp-nut-stun: our nut flashes on copies
+    std::uint32_t pvp_named_shots_ = 0;  // our arrows, seeds and boomerangs told by their record's word (NameOurShot)
     std::uint32_t pvp_hook_hits_ = 0;  // design-pvp-nut-stun phase 4: our hook's hits on copies (the N5 line)
     bool pvp_replay_ = true;  // LICHII_COOP_PVP_REPLAY=0: write the life only
     Core::Memory::Memory* memory_ = nullptr;  // set by Share for Collect
@@ -7633,10 +7647,31 @@ private:
                     }
                 }
             }
+            // fix-pvp-shot-taken-for-sword-0144: the game names our Link for his arrow's, seed's and boomerang's hit
+            // too; the record's word says which struck, and the strike names our newest such shot.
+            if (hit.from.our_link && !hit.from.stun && hit.amount > 0) {
+                auto cause = CoopRogueItems::ShotCauseOfWord((*rec)[CoopHitReplay::kRecStrength]);
+                if (!cause && CoopRogueItems::IsBoomerangKind(hit.kind[0], hit.kind[1])) {
+                    cause = CoopRogueItems::kCauseBoomerang;
+                }
+                if (cause) {
+                    const auto ours = CoopProjectiles::TheOwnShots().NewestIn(CoopRogueItems::CauseMaskOf(*cause),
+                                                                              CoopEvery::NowUs());
+                    const bool named = ours && CoopPvpNative::NameOurShot(hit, ours->made, ours->cause);
+                    const auto n_shot = ++pvp_named_shots_;
+                    if (n_shot <= 32 || (n_shot & (n_shot - 1)) == 0) {
+                        LOG_INFO(Core, "coop: pvp native: our shot (cause {}) on P{}'s copy: {} ({} so far)",
+                                 named ? ours->cause : *cause, n,
+                                 named ? fmt::format("sent as a shot (#{})", ours->made->value)
+                                       : std::string("no such shot of ours known: sent as a sword strike"),
+                                 n_shot);
+                    }
+                }
+            }
             // phase 4 (N6): a boomerang record on a copy, by name (the victim starts its stun from these words)
             if (hit.from.our_link && CoopPvpNative::StunKindOf(hit.kind[0], hit.kind[1]) ==
                                          CoopPvpNative::StunKind::boomerang) {
-                LOG_INFO(Core, "coop: pvp stun: boomerang hit on P{}'s copy (counted {}): sent as today, the victim "
+                LOG_INFO(Core, "coop: pvp stun: boomerang hit on P{}'s copy (counted {}): its damage is sent, the victim "
                                "also stuns", n, hit.amount);
             }
             // U2/U7 probe (docs 5.8): the whole record, to find the AttackParam row (its AttackType hash) or the

@@ -153,6 +153,9 @@ struct MapView {
     std::array<float, 3> self{};
     bool adult = false;  // our Link's age (the Customize page's camera, coop_look_view.h)
     bool event = false;
+    // rca-trial-start-warp-0144: our Link's actor exists (PlayerReading::link_actor). The place and scene come from the
+    // GameUI copy, which outlives Link (issue #341): after a load they are read 80-100 frames before Link stands.
+    bool link = false;
     std::vector<MapPlayer> others;
 };
 // Fills `out` (its vectors and strings keep their room: no allocation once

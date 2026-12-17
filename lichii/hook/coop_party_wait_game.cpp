@@ -98,7 +98,7 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
                 by = g.set_by;
             }
             line = ModeLine(g.on.load(), by, NameOf(client, by)) +
-                   (client.is_host() ? ". /wait on or /wait off changes it" : "");
+                   (client.hosts_rules() ? ". /wait on or /wait off changes it" : "");
             return;
         }
         case Command::bad:
@@ -106,7 +106,7 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
             return;
         case Command::on:
         case Command::off:
-            if (!client.is_host()) {
+            if (!client.hosts_rules()) {
                 line = "wait: only the host can change it";
                 return;
             }

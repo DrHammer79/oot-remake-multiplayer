@@ -598,6 +598,10 @@ namespace lobby_bans {
 inline constexpr std::uint8_t rules = 1u << 0;
 // ... as an admin id on a server with no hosting game, not as the host.
 inline constexpr std::uint8_t admin = 1u << 1;
+// The server has no hosting game (coop_server --dedicated): whoever the HOST number names holds no host's powers
+// (rules, Lobby moderation, Trial). Sent to every game at join on such a server (flags may be just this bit: no
+// page); an older game keeps it as an unknown bit and shows "no page", as before. Never a "may use the list" bit.
+inline constexpr std::uint8_t no_host = 1u << 2;
 }  // namespace lobby_bans
 // LOBBY_BANS (513), the server to the host (or an admin): the list now. Sent after WELCOME, when the list or the
 // turned-away players change, and as the answer to a LOBBY_BAN_EDIT. rows: the entries from 'first' on (at most

@@ -3204,6 +3204,19 @@ TEST_CASE("banned players messages have their numbers, senders and layout (desig
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(static_cast<std::uint8_t>(std::get<LobbyBans>(back).rows.at(0).kind) == 9);
+  // design-official-game-host-rows-0145: no_host (bit 2) goes round, alone (no page) or with an admin's page; a bit
+  // a newer server sends is kept too.
+  for (const std::uint8_t flags : {lobby_bans::no_host,
+                                   static_cast<std::uint8_t>(lobby_bans::rules | lobby_bans::admin | lobby_bans::no_host),
+                                   static_cast<std::uint8_t>(lobby_bans::no_host | 0x80)}) {
+    const Message told = LobbyBans{flags, 0, 0, {}};
+    const Bytes tb = must_encode(told);
+    CHECK(tb[kHeaderSize] == flags);
+    Message told_back;
+    REQUIRE(decode(tb, told_back) == Error::none);
+    CHECK(told_back == told);
+  }
+  CHECK(lobby_bans::no_host == 4);
 
   // Too many rows, an empty name, a name over 32 letters.
   Bytes out;
