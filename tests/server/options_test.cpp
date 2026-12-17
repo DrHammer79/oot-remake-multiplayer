@@ -173,6 +173,26 @@ TEST_CASE("command line: --dbno on or off, on by default") {
   }
 }
 
+TEST_CASE("command line: --boss-one-owner on or off, on by default (design-boss-owner-model-0144 P1a)") {
+  std::string error;
+  CHECK(parse_command_line({}, error)->boss_one_owner);
+  auto off = parse_command_line({"--boss-one-owner", "off"}, error);
+  REQUIRE(off.has_value());
+  CHECK_FALSE(off->boss_one_owner);
+  auto on = parse_command_line({"--boss-one-owner", "on"}, error);
+  REQUIRE(on.has_value());
+  CHECK(on->boss_one_owner);
+  error.clear();
+  CHECK(!parse_command_line({"--boss-one-owner", "maybe"}, error).has_value());
+  CHECK(!error.empty());
+  CHECK(std::string(usage()).find("--boss-one-owner") != std::string::npos);
+  CHECK(parse_command_line({}, error)->boss_parts_follow_root);  // P4
+  auto parts_off = parse_command_line({"--boss-parts-follow-root", "off"}, error);
+  REQUIRE(parts_off.has_value());
+  CHECK_FALSE(parts_off->boss_parts_follow_root);
+  CHECK(std::string(usage()).find("--boss-parts-follow-root") != std::string::npos);
+}
+
 TEST_CASE("command line: --pvp on or off, on by default") {
   std::string error;
   CHECK(parse_command_line({}, error)->pvp);   // (defaults-show-0130: a bare coop_server's session had PvP off)
@@ -250,6 +270,31 @@ TEST_CASE("command line: --approve-joins, off by default (docs/protocol.md, Host
   CHECK(line->approve_joins);
   CHECK(line->port == 4000);
   CHECK(std::string(usage()).find("--approve-joins") != std::string::npos);
+}
+
+TEST_CASE("command line: a host's --password has at least 6 characters, joins keep any (audit B4)") {
+  std::string error;
+  CHECK_FALSE(parse_command_line({"--password", "12345"}, error).has_value());
+  CHECK(error.find("shorter than 6 characters") != std::string::npos);
+  CHECK(parse_command_line({"--password", "123456"}, error).has_value());
+  CHECK(host_password_problem("1") != nullptr);
+  CHECK(host_password_problem("\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9") != nullptr);   // (5 characters, 10 bytes)
+  CHECK(host_password_problem("ABCDEFGHJKLMNPQRSTUV") == nullptr);                  // (a made one)
+  CHECK(password_problem("1") == nullptr);   // (a join to an older host's short password still goes)
+}
+
+TEST_CASE("command line: --open-joins only with --public and without --approve-joins (fix-public-join-guard-0144)") {
+  std::string error;
+  CHECK_FALSE(parse_command_line({}, error)->open_joins);
+  auto pub = parse_command_line({"--relay-via", "relay.example.net", "--relay-room", "forest-4821", "--public",
+                                 "--open-joins"}, error);
+  REQUIRE(pub.has_value());
+  CHECK(pub->open_joins);
+  CHECK_FALSE(parse_command_line({"--open-joins"}, error).has_value());
+  CHECK(error.find("--public") != std::string::npos);
+  CHECK_FALSE(parse_command_line({"--relay-via", "relay.example.net", "--relay-room", "forest-4821", "--public",
+                                  "--open-joins", "--approve-joins"}, error).has_value());
+  CHECK(std::string(usage()).find("--open-joins") != std::string::npos);
 }
 
 TEST_CASE("command line: --same-network-open, off by default (docs/protocol.md, Same network)") {

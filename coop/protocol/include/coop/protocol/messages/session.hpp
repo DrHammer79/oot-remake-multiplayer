@@ -192,6 +192,9 @@ enum class RefuseReason : std::uint8_t {
   // close. MOD_LIST is the game's own word (a changed game can lie): this stops ordinary mods, the server's own checks
   // stay the guard. Older games show it as an unknown reason.
   mods_differ = 13,
+  // A public game (fix-public-kick-ban-0144): the game sent no player key (player-key.txt), so the host could not
+  // keep it out once kicked or banned. Older games show it as an unknown reason; the raw value is kept on decode.
+  no_player_key = 14,
   // Never sent: the game's own refusal of a server that did not encrypt
   // although the game has a join password (docs/protocol.md "Encrypted
   // traffic"), so nobody on the path can stand in for a no-password server.
@@ -305,7 +308,9 @@ struct Pong {
 };
 
 struct Chat {
-  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  // 0 from a client, 1 to 16 relayed; 0 from the server: the server's own line (fix-public-automod-0144: votes and
+  // kicks; a game before 0.14.4 drops it)
+  std::uint8_t player_number = kPlayerSelf;
   std::string text;  // up to 200 characters
   bool operator==(const Chat&) const = default;
 };
@@ -335,6 +340,37 @@ struct EventRing {
   std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
   std::vector<RingCount> lanes;              // 1 to kMaxRingEntries, each lane once
   bool operator==(const EventRing&) const = default;
+};
+
+// Steam guest links (design-steam-relay-0144 phase 5, design-direct-links-0142 r4; protocol 27, older games ignore
+// the types). Only between two guests who both joined through the Steam link (the host's Steam helper named their
+// 127.0.0.1 ports): the server offers, the two guests' Steam helpers carry PLAYER_SAMPLE, PLAYER_POSE and NAVI_SAMPLE
+// between them, sealed with the pair key; nothing else, and never an address (there is no address field).
+// PEER_OFFER (server -> both games of the pair, session channel): the other player, the link's number (never 0), the
+// other's Steam member id (lobby members see each other in a Steam lobby; never 0), a fresh pair key, and the
+// server's own stream tiers (near distance, far pose step) for the sender.
+struct PeerOffer {
+  std::uint8_t other = 0;  // 1 to 16
+  std::uint16_t link = 0;  // 1 to 65535
+  std::uint64_t member = 0;
+  std::array<std::uint8_t, 32> pair_key{};
+  float near_distance = 0.0f;   // finite, >= 0
+  std::uint8_t far_pose_every = 1;  // 1 to 255
+  bool operator==(const PeerOffer&) const = default;
+};
+// PEER_LINK (client -> server, session channel): this game's side of the link is up (8 streams came over it) or
+// down (1 s without one). The server stops relaying the three streams between the pair once both said up.
+struct PeerLink {
+  std::uint8_t other = 0;  // 1 to 16
+  std::uint16_t link = 0;
+  bool up = false;
+  bool operator==(const PeerLink&) const = default;
+};
+// PEER_END (server -> the games of the pair): the offer is withdrawn (another place, one left, a rule changed).
+struct PeerEnd {
+  std::uint8_t other = 0;  // 1 to 16
+  std::uint16_t link = 0;
+  bool operator==(const PeerEnd&) const = default;
 };
 
 

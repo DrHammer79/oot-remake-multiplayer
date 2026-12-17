@@ -747,7 +747,27 @@ std::string_view PackFamily(std::string_view name) {
     if (name.starts_with("Enemy_MiddleBoss_Lizalfos")) return "middleboss_lizalfos";
     if (name.starts_with("Enemy_Stalfos")) return "stalfos";
     if (name.starts_with("Enemy_Wolfos")) return "wolfos";
+    // fix-ironknuckle-sit-0144 (Inside Ganon's Castle room 24, and the IronKnuckleBlackStage hall): the Black and White
+    // knuckle sit on their thrones linked to each other by a Reference link (Banc InsideGanonCastle_Static), and the
+    // seated one's Sit module (Enemy_IronKnuckle.action.Sit: QueryActorGetReferenceLinkDstActor -> QueryLifeGetLifeByActor
+    // -> SelectorMathLessOrEqualS32) stands it up from its partner's life in ITS OWN game. With an owner each (turns,
+    // fewer-fighting-enemies pick, chases) the partner died in one game while the seated one's owner was another: there
+    // its partner's life never fell (a copy, asleep or far), so it stayed seated for good, and every copy followed its
+    // owner's Sit (verb 189). One family: one owner for the pair, the partner's death and the stand-up in one game.
+    // (Spirit Temple's Silver knuckles sit alone, no Reference: a lone one sends nothing. Nabooru's is a mid-boss.)
+    if (name.starts_with("Enemy_IronKnuckle_")) return "ironknuckle";
     return {};
+}
+
+bool SeatedTakesNoHit(std::string_view name, std::string_view animation) {
+    // Only the Reference-linked throne pair (Black, White): it stands up from its partner's life, never from a hit.
+    // A lone Silver (Spirit Temple) or another knuckle keeps the plain N4 rule: the hand-over to its hitter as before.
+    if (PackFamily(name) != "ironknuckle" || !(name.starts_with("Enemy_IronKnuckle_Black") ||
+                                               name.starts_with("Enemy_IronKnuckle_White"))) {
+        return false;
+    }
+    const std::string_view base = AnimationBase(animation);
+    return base == "Sit" || base == "StandUp";
 }
 
 bool KeepsTarget(std::string_view name) {
@@ -1206,6 +1226,13 @@ bool WaitsOnCeilingForLink(std::string_view actor, std::string_view animation) {
     // Not her 'Sleep' (also a pre-battle word, coop::protocol::anim::IsPreBattle): she sleeps on no ceiling.
     const std::string_view base = AnimationBase(animation);
     return IsCeilingWait(base) || (IsBoss(actor) && base.starts_with("Pre_Battle_Ceiling"));
+}
+
+bool WaitsUnfoundOnCeiling(std::string_view actor, std::string_view animation) {
+    // review-0144-bt: only her wait itself ('Pre_Battle_Ceiling_Wait'), not her '_Turn' / '_Find': in those the owner's
+    // own AI already found its Link, and a copy whose own AI then asks to go back to its wait is no find of ours.
+    const std::string_view base = AnimationBase(animation);
+    return IsCeilingWait(base) || (IsBoss(actor) && base.starts_with("Pre_Battle_Ceiling_Wait"));
 }
 
 bool UnderCeilingEnemy(const proto::Vec3& enemy, const proto::Vec3& link) {
@@ -2422,6 +2449,10 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     if (o.look) {
         state.look = o.look;  // row 344: its model's stun look (an older build skips it)
     }
+    if (o.no_hit) {
+        // design-boss-owner-model-0144 P2: closed and open both (a copy opens with its owner; an older build skips it)
+        state.guard = *o.no_hit ? proto::object_guard::takes_no_hit : std::uint8_t{0};
+    }
     if (o.status) {
         state.status = o.status;  // design-enemy-status-looks P1: its bad condition (component 34)
     }
@@ -2656,6 +2687,24 @@ void Sync::NoteOwnBrainWant(std::uint64_t address, std::uint64_t now_us) {
     Object& o = it->second;
     o.own_ai_at = now_us;  // row 97: its own AI acts (read while our event runs)
     o.brain_want_at = now_us;
+}
+
+void Sync::NoteOwnFind(std::uint64_t address, std::uint64_t now_us) {
+    const auto it = objects_.find(address);
+    if (it == objects_.end() || !IsBoss(it->second.name)) {
+        return;
+    }
+    Object& o = it->second;
+    const bool waits = !o.received.empty() && o.received.back().animation &&
+                       WaitsUnfoundOnCeiling(o.name, o.received.back().animation->name);
+    if (!waits) {
+        return;  // a fight's own other move: the owner's verbs drive it, nothing to claim
+    }
+    if (o.own_find_at == 0 || now_us < o.own_find_at || now_us - o.own_find_at > kCeilingFindKeepUs) {
+        notes_.emplace_back("bosses: " + o.name + ": our game's own AI found our Link while its owner's waits on "
+                            "the ceiling: claimed for our game, its fight starts here (fix-gohma-start-0144)");
+    }
+    o.own_find_at = std::max<std::uint64_t>(now_us, 1);
 }
 
 std::optional<float> Sync::LureDistance(const proto::Vec3& at) const {
@@ -3176,6 +3225,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.shooter = s.shooter;
         o.look = s.look;  // row 344
         o.status = s.status;  // design-enemy-status-looks P1
+        o.no_hit = s.guard;  // design-boss-owner-model-0144 P2
         o.brain = s.brain;
         if (s.brain) {
             o.brain_in.reset();  // row 149: our own values are sent from here on
@@ -3413,8 +3463,20 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // (a nut, the boomerang, the hookshot). Its own reaction is refused or put back (the gate, the
                 // Mover); the owner's game makes the stun. Waits kZeroHitWaitUs for a fall read late.
                 const auto own = owners_.find(o.id);
-                if (own != owners_.end() && own->second.player != 0 && own->second.player != self && o.reacts &&
-                    !o.guard && !o.npc && !IsBossOrPart(o.name)) {
+                // fix-ironknuckle-sit-0144: a knuckle on its throne ('Sit', and its 'StandUp' off it) takes no life
+                // from any hit; that is no stun. Said as one, every sword hit of every player on the seated one
+                // handed it to the hitter (bubba000 1215-185830 longshot_log.1.txt:34671-35184: P2, P3, P4 and the
+                // host by turns, each for well under a second), so no game kept it long enough to stand it up.
+                const std::string_view own_anim = o.animation ? std::string_view(o.animation->name) : std::string_view();
+                const std::string_view owner_anim = !o.received.empty() && o.received.back().animation
+                                                        ? std::string_view(o.received.back().animation->name)
+                                                        : std::string_view();
+                const bool seated = SeatedTakesNoHit(o.name, own_anim) || SeatedTakesNoHit(o.name, owner_anim);
+                if (seated && own != owners_.end() && own->second.player != 0 && own->second.player != self) {
+                    notes_.emplace_back("N4: a hit of ours on the copy of " + o.name +
+                                        " on its throne took no life: no stun, nothing said (its owner stands it up)");
+                } else if (own != owners_.end() && own->second.player != 0 && own->second.player != self && o.reacts &&
+                           !o.guard && !o.npc && !IsBossOrPart(o.name)) {
                     o.zero_hit_at = std::max<std::uint64_t>(now_us, 1);
                     o.zero_hit_record = s.hit_record;
                 }
@@ -3657,6 +3719,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.shooter = s->shooter;
         o.look = s->look;  // row 344
         o.status = s->status;  // design-enemy-status-looks P1
+        o.no_hit = s->guard;  // design-boss-owner-model-0144 P2
         o.brain = s->brain;
         if (s->brain) {
             o.brain_in.reset();  // row 149: our own values are sent from here on
@@ -4294,7 +4357,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                  (o.shooter && o.sent_shooter_seq != o.shooter->seq) ||  // rows 222, 286: a new shot at once
                                  (o.shots && o.sent_shots_seq != o.shots->seq) ||  // PR #335: a new bullet awake at once
                                  LookChanged(o.look, o.sent_look) ||  // row 344: a stun's start and end at once
-                                 StatusChanged(o.status, o.sent_status);  // design-enemy-status-looks P1: the same
+                                 StatusChanged(o.status, o.sent_status) ||  // design-enemy-status-looks P1: the same
+                                 o.no_hit != o.sent_no_hit;  // design-boss-owner-model-0144 P2: a weak point at once
             if (!o.sent_once || changed || now_us - o.sent_at >= kStillEveryUs) {
                 proto::ObjectSample sample;
                 sample.id = o.id;
@@ -4319,6 +4383,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 o.sent_slots = std::move(slots);
                 o.sent_look = o.look;
                 o.sent_status = o.status;
+                o.sent_no_hit = o.no_hit;
                 if (o.bsa) {
                     o.sent_bsa_seq = o.bsa->seq;
                 }
@@ -4604,7 +4669,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 owner->second.player != self && now_seen.contains(address) && !o.received.empty() &&
                 now_us >= o.received.back().time && now_us - o.received.back().time <= kPoseStaleUs &&
                 o.received.back().animation && WaitsOnCeilingForLink(o.name, o.received.back().animation->name) &&
-                UnderCeilingEnemy(o.position, *player_)) {
+                (UnderCeilingEnemy(o.position, *player_) ||
+                 // fix-gohma-start-0144: our Link looked up at her from anywhere (her own AI here found it)
+                 (o.own_find_at != 0 && now_us >= o.own_find_at && now_us - o.own_find_at <= kCeilingFindKeepUs &&
+                  WaitsUnfoundOnCeiling(o.name, o.received.back().animation->name)))) {
                 ChaseStep(o, now_us);
             }
         }
@@ -5515,6 +5583,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 o->received_seed = true;
             }
             o->bsa_in.reset();
+            o->no_hit_in.clear();  // design-boss-owner-model-0144 P2: the new owner's say from its first sample
             o->variants_in.reset();
             o->orders_in.reset();
             o->part_orders_in.reset();  // S4
@@ -5600,6 +5669,18 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // Row 149: the owner's blackboard move state (a full list replaces ours, a delta changes it).
                 std::size_t dropped = 0;
                 o->brain_in = proto::MergeKeyed(o->brain_in ? &*o->brain_in : nullptr, *sample->state.brain, dropped);
+            }
+            if (sample->state.guard) {
+                // design-boss-owner-model-0144 P2: the owner's weak point, shown as late as its pose (Guards).
+                const bool closed = (*sample->state.guard & proto::object_guard::takes_no_hit) != 0;
+                const std::uint64_t t = sample->state.time.server_time_us;
+                if ((o->no_hit_in.empty() || o->no_hit_in.back().second != closed) &&
+                    (o->no_hit_in.empty() || t >= o->no_hit_in.back().first)) {
+                    o->no_hit_in.emplace_back(t, closed);
+                    while (o->no_hit_in.size() > kGuardKeep) {
+                        o->no_hit_in.pop_front();
+                    }
+                }
             }
             if (sample->state.shots) {
                 o->shots_in = sample->state.shots;  // Twinrova hand-over: the owner's shots
@@ -6027,6 +6108,29 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
         }
     }
     ReplayStuns(self, now_us, writes);
+}
+
+void Sync::Guards(std::uint64_t now_us, std::vector<GuardWant>& out) const {
+    for (const auto& [address, o] : objects_) {
+        if (!IsBossOrPart(o.name)) {
+            continue;
+        }
+        GuardWant w;
+        w.address = address;
+        const auto owner = owners_.find(o.id);
+        if (owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_ &&
+            !o.no_hit_in.empty()) {
+            const std::uint64_t behind = BehindUs(owner->second.player);
+            const std::uint64_t t = now_us > behind ? now_us - behind : 0;
+            for (const auto& [at, closed] : o.no_hit_in) {
+                if (at > t) {
+                    break;
+                }
+                w.closed = closed;
+            }
+        }
+        out.push_back(w);
+    }
 }
 
 void Sync::TakeTakeoverPlaces(std::uint64_t now_us, std::vector<PoseWrite>& out) {

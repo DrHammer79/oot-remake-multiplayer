@@ -507,6 +507,69 @@ Error encode_body(const EventRing& m, Writer& w) {
   return Error::none;
 }
 
+// PEER_OFFER: u8 other, u16 link, u64 member, 32 bytes pair key, f32 near distance, u8 far pose step. PEER_LINK: u8
+// other, u16 link, u8 up (0 or 1). PEER_END: u8 other, u16 link.
+Error check_peer_offer(const PeerOffer& m) {
+  if (!valid_player(m.other) || m.link == 0 || m.member == 0 || m.far_pose_every == 0) return Error::bad_value;
+  if (!std::isfinite(m.near_distance) || m.near_distance < 0.0f) return Error::bad_value;
+  return Error::none;
+}
+
+Error encode_body(const PeerOffer& m, Writer& w) {
+  COOP_TRY(check_peer_offer(m));
+  w.u8(m.other);
+  w.u16(m.link);
+  w.u64(m.member);
+  w.bytes(m.pair_key.data(), m.pair_key.size());
+  w.f32(m.near_distance);
+  w.u8(m.far_pose_every);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, PeerOffer& m) {
+  COOP_READ(r.u8(m.other));
+  COOP_READ(r.u16(m.link));
+  COOP_READ(r.u64(m.member));
+  std::span<const std::uint8_t> key;
+  COOP_READ(r.take(m.pair_key.size(), key));
+  std::copy(key.begin(), key.end(), m.pair_key.begin());
+  COOP_READ(r.f32(m.near_distance));
+  COOP_READ(r.u8(m.far_pose_every));
+  return check_peer_offer(m);
+}
+
+Error encode_body(const PeerLink& m, Writer& w) {
+  if (!valid_player(m.other) || m.link == 0) return Error::bad_value;
+  w.u8(m.other);
+  w.u16(m.link);
+  w.u8(m.up ? 1 : 0);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, PeerLink& m) {
+  std::uint8_t up = 0;
+  COOP_READ(r.u8(m.other));
+  COOP_READ(r.u16(m.link));
+  COOP_READ(r.u8(up));
+  if (!valid_player(m.other) || m.link == 0 || up > 1) return Error::bad_value;
+  m.up = up == 1;
+  return Error::none;
+}
+
+Error encode_body(const PeerEnd& m, Writer& w) {
+  if (!valid_player(m.other) || m.link == 0) return Error::bad_value;
+  w.u8(m.other);
+  w.u16(m.link);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, PeerEnd& m) {
+  COOP_READ(r.u8(m.other));
+  COOP_READ(r.u16(m.link));
+  if (!valid_player(m.other) || m.link == 0) return Error::bad_value;
+  return Error::none;
+}
+
 Error decode_body(Reader& r, EventRing& m) {
   COOP_READ(r.u8(m.player_number));
   std::uint8_t count = 0;
@@ -1197,6 +1260,9 @@ void write_object_state(const ObjectState& s, Writer& w) {
         write_orders(p.orders, w);
       }
     });
+  }
+  if (s.guard) {
+    component(ObjectComponent::guard, [&] { w.u8(*s.guard); });  // design-boss-owner-model-0144 P2 (1 byte)
   }
   if (s.slot) {
     component(ObjectComponent::slot, [&] {  // design-child-ids-0142 P1: maker id, holder hash, item (15 bytes)
@@ -2351,6 +2417,9 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       }
       return Error::none;
     }
+    case ObjectComponent::guard:  // design-boss-owner-model-0144 P2
+      COOP_READ(c.u8(s.guard.emplace()));
+      return Error::none;
     case ObjectComponent::slot: {  // design-child-ids-0142 P1
       ObjectSlot& slot = s.slot.emplace();
       COOP_TRY(read_object_id(c, slot.maker));
@@ -5221,6 +5290,7 @@ MessageType type_of(const Message& message) {
       MessageType::hv_ready, MessageType::hv_preflight, MessageType::hv_setup,
       MessageType::grab_state, MessageType::event_ring,
       MessageType::enemy_sound,
+      MessageType::peer_offer, MessageType::peer_link, MessageType::peer_end,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -5354,6 +5424,9 @@ std::string type_name(std::uint16_t type) {
     case MessageType::story_end: return "STORY_END";
     case MessageType::whisper: return "WHISPER";
     case MessageType::event_ring: return "EVENT_RING";
+    case MessageType::peer_offer: return "PEER_OFFER";
+    case MessageType::peer_link: return "PEER_LINK";
+    case MessageType::peer_end: return "PEER_END";
     case MessageType::pickup_share: return "PICKUP_SHARE";
   }
   return "type " + std::to_string(type);
@@ -5461,6 +5534,9 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::chat:
     case MessageType::whisper:
     case MessageType::event_ring:
+    case MessageType::peer_offer:
+    case MessageType::peer_link:
+    case MessageType::peer_end:
     case MessageType::pickup_share:
     case MessageType::join_partner:
     case MessageType::player_equip:
@@ -5583,6 +5659,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
 bool may_send(Sender from, MessageType type) {
   switch (type) {
     case MessageType::hello:
+    case MessageType::peer_link:
     case MessageType::join_proof:
     case MessageType::rejoin_claim:
     case MessageType::object_group:
@@ -5619,6 +5696,8 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::side_state:
     case MessageType::hv_score:
     case MessageType::hv_preflight:
+    case MessageType::peer_offer:
+    case MessageType::peer_end:
       return from == Sender::server;
     case MessageType::ping:
     case MessageType::pong:
@@ -5779,7 +5858,11 @@ Error check_received(const Message& message, Sender from, std::uint8_t channel) 
   if (!may_send(from, type)) return Error::wrong_sender;
   if (!allowed_on_channel(type, channel)) return Error::wrong_channel;
   if (const std::uint8_t* player = player_field(message)) {
-    const bool ok = from == Sender::client ? *player == kPlayerSelf : valid_player(*player);
+    // (fix-public-automod-0144: a CHAT from the server with player 0 is the server's own line: a vote, a kick; a game
+    // before 0.14.4 drops it here)
+    const bool ok = from == Sender::client ? *player == kPlayerSelf
+                                           : valid_player(*player) ||
+                                                 (*player == kPlayerSelf && std::holds_alternative<Chat>(message));
     if (!ok) return Error::wrong_sender;
   }
   return Error::none;
@@ -5864,6 +5947,9 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::chat: return decode_as<Chat>(body, out);
     case MessageType::whisper: return decode_as<Whisper>(body, out);
     case MessageType::event_ring: return decode_as<EventRing>(body, out);
+    case MessageType::peer_offer: return decode_as<PeerOffer>(body, out);
+    case MessageType::peer_link: return decode_as<PeerLink>(body, out);
+    case MessageType::peer_end: return decode_as<PeerEnd>(body, out);
     case MessageType::pickup_share: return decode_as<PickupShare>(body, out);
     case MessageType::player_sample: return decode_as<PlayerSample>(body, out);
     case MessageType::test_payload: return decode_as<TestPayload>(body, out);

@@ -59,6 +59,9 @@ typedef struct HosCoopHostOptions {
                                      older caller: it does */
     uint16_t difficulty_boss_life;    /* custom: boss life, percent (25 to 500); 0, every older caller: as enemies */
     uint16_t difficulty_boss_damage;  /* custom: boss damage, percent (25 to 400); 0: as enemies */
+    uint8_t open_joins;     /* with public_game: 1, new players join at once (the host turned Approve joins off for
+                               public games); 0, every older caller: each one waits for the host's answer (a public
+                               game's password is public, so it is held by default) */
 } HosCoopHostOptions;
 
 typedef struct HosCoopJoinOptions {

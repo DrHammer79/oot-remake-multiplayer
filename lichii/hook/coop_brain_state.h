@@ -802,4 +802,20 @@ private:
 
 Table& TheTable();
 
+// design-boss-owner-model-0144 P2: the player a fight line (Table::TakeFightLines: "<name> owner pN:" in the owner's
+// game, "<name> copy pN:" in a copy's, N the boss's owner) names as the boss's owner; 0 when it names none.
+inline int FightLineOwner(std::string_view line) {
+    for (const std::string_view role : {std::string_view(" owner p"), std::string_view(" copy p")}) {
+        if (const auto at = line.find(role); at != std::string_view::npos) {
+            int n = 0;
+            std::size_t i = at + role.size();
+            for (; i < line.size() && line[i] >= '0' && line[i] <= '9' && n < 1000; ++i) {
+                n = n * 10 + (line[i] - '0');
+            }
+            return i < line.size() && line[i] == ':' ? n : 0;
+        }
+    }
+    return 0;
+}
+
 }  // namespace CoopBrainState

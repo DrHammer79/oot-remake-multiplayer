@@ -167,6 +167,9 @@ struct Seen {
     std::optional<coop::protocol::ObjectLook> look;
     // design-enemy-status-looks P1: its bad condition as its game has it (CoopStatus::ReadStatus), only when mapped.
     std::optional<coop::protocol::StatusLook> status;
+    // design-boss-owner-model-0144 P2: a boss or part's own "takes no hit now" (CoopBossNative::HitGuard::TakesNoHit),
+    // when its Life component was read.
+    std::optional<bool> guard;
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
     // checked near the boss): sent with our DAMAGE so the owner's replay lands there (boss-intro).
     std::optional<coop::protocol::Vec3> hit_at{};
@@ -713,6 +716,8 @@ bool IsCeilingWait(std::string_view name);
 // Row 303: that, or a boss in its pre-battle wait on the ceiling (Gohma's 'Pre_Battle_Ceiling_*'), whose fight its
 // own game's AI starts only for a Link it perceives: a copy's player under it claims it (the server hands it over).
 bool WaitsOnCeilingForLink(std::string_view actor, std::string_view animation);
+// fix-gohma-start-0144: that wait before any Link was found (not her '_Turn' / '_Find'): a copy's own find counts only then.
+bool WaitsUnfoundOnCeiling(std::string_view actor, std::string_view animation);
 // Our Link at `link` stands under a ceiling enemy at `enemy`: within
 // kCeilingUnderM across (x, z) and below it by at most kCeilingDropM (y up).
 inline constexpr float kCeilingUnderM = 4.0f;
@@ -883,6 +888,9 @@ inline constexpr float kPackReach = 25.0f;
 // lizalfos-sync-0131: a PackFamily of mid-bosses (the Dodongo's Cavern Lizalfos pair, "middleboss_lizalfos"): one
 // group of every one of the family in the walk (no reach), each entry with the boss bit (the root's own one too).
 constexpr bool MiddleBossPair(std::string_view family) { return family == "middleboss_lizalfos"; }
+// fix-ironknuckle-sit-0144: a throne-pair Iron Knuckle (Black, White; never a lone Silver) on its throne ('Sit', and 'StandUp' off it) takes no life from a hit, so
+// a hit of ours on its copy there that took none is no stun (N4 says nothing: no DAMAGE 0, no hand-over to the hitter).
+bool SeatedTakesNoHit(std::string_view name, std::string_view animation);
 // An enemy that keeps its target (no attack read sent, so no turns): Anubis, which mirrors its target.
 bool KeepsTarget(std::string_view name);
 // Row 287: Phantom Ganon's phase 1, the ride through the paintings (his AS slot 0 'Appear', 'Run' and the ride-jump
@@ -1608,6 +1616,7 @@ public:
     // copy delay behind (another floor, a warp) and it is left where it stands (noted).
     static constexpr float kTakeoverPlaceMaxM = 8.0f;
     static constexpr float kTakeoverPlaceMinM = 0.05f;
+    static constexpr std::size_t kGuardKeep = 16;  // design-boss-owner-model-0144 P2: an owner's guard changes kept
     // design-150-darklink-mirror-0141 (Table::SetMirror): the mirror boss (Dark Link) takes no turns and its copy's
     // stun is said to nobody (no DAMAGE 0 hand-over): every game fights its own, only its life is judged by one.
     void SetMirrorBoss(bool on) { mirror_boss_ = on; }
@@ -1649,6 +1658,13 @@ public:
     // does (kWakeLatchUs): OBJECT_PRESENT flags it targeting and the server hands it over, never while its
     // owner's game fights it (in_fight, the owner's Link nearer). Present thread.
     void NoteOwnBrainWant(std::uint64_t address, std::uint64_t now_us);
+    // fix-gohma-start-0144 (CoopBossNative::Table::TakeOwnFinds): a boss copy whose own AI asked to leave what its
+    // owner plays. Read only while the owner's boss waits on its ceiling for its Link (WaitsOnCeilingForLink): our
+    // game's Link found her (Gohma's look-up, from anywhere in the room, not only under her), so the copy is flagged
+    // targeting for kCeilingFindKeepUs and the server gives her to us (row 303, chased_by): our game's AI plays her
+    // find and intro and every other game's copy follows it.
+    void NoteOwnFind(std::uint64_t address, std::uint64_t now_us);
+    static constexpr std::uint64_t kCeilingFindKeepUs = 3'000'000;
     static constexpr std::uint64_t kWakeLatchUs = 1'200'000;
     // Present thread (row 169): the boss copies read in a stun of their own this walk (their own game's stun
     // animation, the owner's last one not a stun: the reading that asks the hand-over, issue 150), every walk while
@@ -1701,6 +1717,15 @@ public:
         std::optional<coop::protocol::ObjectLook> look;
     };
     void Looks(std::uint64_t now_us, std::vector<LookWant>& out) const;
+
+    // design-boss-owner-model-0144 P2, present thread, every frame: each boss and part the walk knows and whether its
+    // copy is held unhittable now: its owner's guard (component 38) as late as its pose is shown (BehindUs); ours,
+    // nobody's or none heard: false (CoopBossGuard lets go of what it held).
+    struct GuardWant {
+        std::uint64_t address = 0;
+        bool closed = false;
+    };
+    void Guards(std::uint64_t now_us, std::vector<GuardWant>& out) const;
 
     // design-enemy-status-looks P1, present thread, every frame: each enemy the walk knows, with whose its shown
     // condition is: from 0 (owner): a copy of another player's with a fresh sample, status = that sample's (shown as
@@ -2087,6 +2112,11 @@ private:
         // design-boss-owner-model-0144 P1c: its old owner's last place, to put it at once it is ours (0: none).
         std::optional<PoseWrite> take_place;
         std::uint64_t take_place_at = 0;
+        // design-boss-owner-model-0144 P2: ours as last read (sent on a change), and its owner's changes in (its
+        // sample time, closed), the newest kGuardKeep.
+        std::optional<bool> no_hit;
+        std::optional<bool> sent_no_hit;
+        std::deque<std::pair<std::uint64_t, bool>> no_hit_in;
         std::uint64_t react_at = 0;  // a copy: our last hit on it, or the owner's replayed, or its own stun (kHitNoWakeUs)
         // design-enemy-sync phase 4 (step 1): a copy's new hit id of our own game's with no fall (a stun), when seen
         // and its hit record; a DAMAGE 0 with that record goes out kZeroHitWaitUs later unless a fall came.
@@ -2169,6 +2199,7 @@ private:
         std::uint64_t took_over_at = 0;  // issue 157: its own AI's play put back (NoteTakeover)
         std::string took_over_name;      // ... and what it was (a guard's, issue 191)
         std::uint64_t brain_want_at = 0; // issue 101: its own brain asked for another phase (NoteOwnBrainWant)
+        std::uint64_t own_find_at = 0;   // fix-gohma-start-0144: a boss copy's own AI left its owner's wait (NoteOwnFind)
         std::uint64_t owner_anim_since = 0;  // the owner's animation (base name) is this one since
         // Row 392: `received` holds only our hand-over stand-in (where the copy stood here when it changed hands),
         // until the new owner's first real sample; one stamped no later than the stand-in replaces it.

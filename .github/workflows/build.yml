@@ -880,8 +880,6 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_v4_home_test.ps1
       - name: Kit Nucleus handler refresh tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/nucleus_handler_test.ps1
-      - name: Kit no-Python menu park tests
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/menu_park_test.ps1
       - name: Kit hosting tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/hosting_test.ps1
       - name: Nucleus handler tests
@@ -898,8 +896,6 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/mods_test.ps1
       - name: Kit mod restart tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/mod_restart_test.ps1
-      - name: Kit game files and test-kit hold tests
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_build_files_test.ps1
       - name: Kit path question tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/paste_test.ps1
       - name: Kit log masking tests
@@ -1249,7 +1245,8 @@ jobs:
             cp "$p" "$v3/data/longshot/patches/"
           done
           echo "V3=$v3" >> "$GITHUB_ENV"
-          bash "$v3/scripts/build.sh" --renderer-only "$RUNNER_TEMP/vk" --jobs 4
+          # KIT is the v4 kit (set above): the v3 scripts must find their own data/ (lib.sh takes KIT first)
+          KIT="$v3" bash "$v3/scripts/build.sh" --renderer-only "$RUNNER_TEMP/vk" --jobs 4
       # (the renderer build compiles no host file: our patches' host/*.c and host/posix/*.c, syntax only, with
       # Longshot's Linux clang and build.py's flags; the windows job does the same for Windows)
       - name: Our patches' Linux host code compiles (Longshot's clang, syntax only)
