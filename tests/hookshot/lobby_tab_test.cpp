@@ -15,6 +15,7 @@
 #include "coop/protocol/messages.hpp"
 #include "coop/protocol/difficulty.hpp"
 #include "coop_room_list.h"
+#include "coop_text_fit.h"
 
 using namespace CoopLobbyTab;
 using coop::protocol::LobbyActionKind;
@@ -1117,4 +1118,249 @@ TEST_CASE("lobby tab P3: the To row takes one history row of the native list, so
     CHECK(Picked(v) == "Say something");
     t.Press(Input::kUp);   // (one row older, in the smaller window)
     CHECK(t.view().rows[1].name == "Link");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// design-perma-ban-0144 Phase 3: Banned players (Unban), Turned away (Let in anyway), the official game's admin id.
+namespace {
+
+using coop::protocol::BanRowKind;
+using coop::protocol::BanWhy;
+using coop::protocol::LobbyBanOp;
+using coop::protocol::LobbyBanRow;
+namespace ban_row = coop::protocol::ban_row;
+
+constexpr std::int32_t kDec17 = 20804;   // 2026-12-17
+
+LobbyBanRow BanRowOf(BanRowKind kind, std::uint16_t number, std::string name, std::string other = {},
+                     BanWhy why = BanWhy::none, std::uint8_t flags = 0) {
+    LobbyBanRow r;
+    r.kind = kind;
+    r.number = number;
+    r.day = kDec17;
+    r.why = why;
+    r.ids = kind == BanRowKind::ban ? 3 : 1;
+    r.flags = flags;
+    r.name = std::move(name);
+    r.other = std::move(other);
+    return r;
+}
+
+// The host's game with a list of `total` bans ("Pest1" ...), the server's window from `first` (16 rows, as it sends).
+Lobby Banned(int total, int first = 0, bool host = true) {
+    Lobby l = Game(host);
+    l.bans.received = l.bans.rules = true;
+    l.bans.admin = !host;
+    l.bans.total = total;
+    l.bans.first = first;
+    for (int i = first; i < total && i < first + 16; ++i) {
+        l.bans.rows.push_back(BanRowOf(BanRowKind::ban, static_cast<std::uint16_t>(i + 1), "Pest" + std::to_string(i + 1)));
+    }
+    return l;
+}
+
+}  // namespace
+
+TEST_CASE("lobby tab P3: Banned players shows only when the server says the list is ours, never to a guest") {
+    for (const bool host : {false, true}) {
+        CAPTURE(host);
+        Tab t;
+        t.Show();
+        Lobby l = Game(host);
+        t.Set(l);
+        CHECK(Names(t.view()) == std::vector<std::string>{"Players (3)", "Chat"});   // (nothing sent: no page)
+        l.bans.received = true;   // (the server said: not ours, a hand-over host's or a guest's)
+        t.Set(l);
+        CHECK(Names(t.view()) == std::vector<std::string>{"Players (3)", "Chat"});
+    }
+    Tab t;
+    t.Show();
+    Lobby l = Banned(2);
+    t.Set(l);
+    CHECK(Names(t.view()) == std::vector<std::string>{"Players (3)", "Chat", "Banned players (2)"});
+    l.bans.rows.push_back(BanRowOf(BanRowKind::turned_away, 4, "Mido", "Pest1", BanWhy::same_pc, ban_row::can_let_in));
+    t.Set(l);
+    CHECK(Names(t.view()) == std::vector<std::string>{"Players (3)", "Chat", "Banned players (2)", "Turned away (1)"});
+    CHECK(Actions(t.view()) <= 5);
+}
+
+TEST_CASE("lobby tab P3: the list: names and days, a long name cut, 0 bans, Back to its button") {
+    Tab t;
+    t.Show();
+    t.Set(Banned(0));
+    Open(t, "Banned players (0)");
+    CHECK(t.page() == Page::kBans);
+    auto r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kBans);
+    CHECK(r->ban.op == LobbyBanOp::show);
+    CHECK(r->ban.number == 0);
+    View v = t.view();
+    REQUIRE(v.rows.size() == 1);
+    CHECK(v.rows[0].kind == RowKind::kNote);
+    CHECK(t.Press(Input::kBack));
+    CHECK(t.page() == Page::kTop);
+    CHECK(Picked(t.view()) == "Banned players (0)");
+
+    Lobby l = Banned(2);
+    l.bans.rows[1].name = "A name of thirty-two characters!";
+    l.bans.rows.push_back(BanRowOf(BanRowKind::let_in, 3, "Malon"));
+    l.bans.total = 3;
+    t.Set(l);
+    Open(t, "Banned players (3)");
+    v = t.view();
+    REQUIRE(v.rows.size() == 3);
+    CHECK(v.rows[0].name == "Pest1");
+    CHECK(v.rows[0].value == "2026-12-17");
+    CHECK(v.rows[1].name == CoopTextFit::Fit("A name of thirty-two characters!", kBanNameLetters));   // (its page: whole)
+    CHECK(v.rows[1].name.rfind("A name of", 0) == 0);
+    CHECK(v.rows[1].name.size() <= kBanNameLetters);
+    CHECK(v.rows[2].name == "Malon");
+    CHECK(v.rows[2].value == "let in 2026-12-17");
+    for (const auto& row : v.rows) CHECK(row.own_name);   // (a player's name is never looked up in the table)
+    CHECK(Picked(v) == "Pest1");
+    CHECK(v.help.find("Banned on 2026-12-17") == 0);
+}
+
+TEST_CASE("lobby tab P3: 60 and more bans page by seven, each turn asks the server for its window") {
+    Tab t;
+    t.Show();
+    t.Set(Banned(65));
+    Open(t, "Banned players (65)");
+    t.TakeRequest();
+    View v = t.view();
+    REQUIRE(v.rows.size() == 8);   // (7 names + the page row)
+    CHECK(v.rows[7].name == "Page");
+    CHECK(v.rows[7].value == "1 of 10");
+    t.Turn(1);   // (ZR)
+    auto r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->ban.op == LobbyBanOp::show);
+    CHECK(r->ban.number == 7);
+    v = t.view();
+    CHECK(v.rows[0].name == "Pest8");   // (the window from 0 holds rows 1 to 16: shown at once)
+    t.Turn(-1);
+    t.Turn(-1);   // (round: the last page)
+    r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->ban.number == 63);
+    v = t.view();
+    REQUIRE_FALSE(v.rows.empty());
+    CHECK(v.rows[0].kind == RowKind::kNote);   // (not in the window yet: it says so)
+    t.Set(Banned(65, 63));
+    v = t.view();
+    CHECK(Names(v) == std::vector<std::string>{"Pest64", "Pest65", "Page"});
+    CHECK(v.rows[2].value == "10 of 10");
+    // The page row: Right turns, a click on its left half turns back.
+    t.Select(2);
+    t.Press(Input::kRight);
+    r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->ban.number == 0);
+    t.Set(Banned(65, 0));
+    v = t.view();
+    const int page_row = RowOf(v, "Page");
+    REQUIRE(page_row >= 0);
+    t.Click(static_cast<std::size_t>(page_row), -1);
+    r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->ban.number == 63);
+}
+
+TEST_CASE("lobby tab P3: Unban asks first: No keeps it, Yes sends it by number and name, a gone row closes its page") {
+    Tab t;
+    t.Show();
+    Lobby l = Banned(2);
+    l.bans.rows[0].name = "A name of thirty-two characters!";
+    t.Set(l);
+    Open(t, "Banned players (2)");
+    t.TakeRequest();
+    t.Click(0, 0);   // (the mouse)
+    REQUIRE(t.page() == Page::kBan);
+    View v = t.view();
+    CHECK(v.rows[0].kind == RowKind::kHeading);
+    CHECK(v.rows[0].name == "A name of thirty-two characters!");   // (whole here)
+    CHECK(Picked(v) == "Unban");
+    t.Press(Input::kDecide);
+    REQUIRE(t.page() == Page::kBanQuestion);
+    CHECK(Picked(t.view()) == "No, keep it");
+    t.Press(Input::kDecide);
+    CHECK(t.page() == Page::kBan);
+    CHECK(Picked(t.view()) == "Unban");
+    CHECK_FALSE(t.TakeRequest());
+    t.Press(Input::kDecide);
+    Choose(t, "Yes");
+    auto r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kBans);
+    CHECK(r->ban.op == LobbyBanOp::unban);
+    CHECK(r->ban.number == 1);
+    CHECK(r->ban.name == "A name of thirty-two characters!");
+    CHECK(t.page() == Page::kBans);
+    // The list changed meanwhile (the console lifted it): its page closes to the list.
+    Open(t, "Pest2");
+    REQUIRE(t.page() == Page::kBan);
+    t.Set(Banned(1));   // (Pest1 only now)
+    CHECK(t.page() == Page::kBans);
+    // No longer ours: the page goes.
+    Lobby gone = Game(true);
+    t.Set(gone);
+    CHECK(t.page() == Page::kTop);
+}
+
+TEST_CASE("lobby tab P3: Turned away: why by names, Let in anyway asks first, an old game's row is dim") {
+    Tab t;
+    t.Show();
+    Lobby l = Banned(1);
+    l.bans.rows.push_back(BanRowOf(BanRowKind::turned_away, 7, "Mido", "Pest1", BanWhy::same_pc, ban_row::can_let_in));
+    l.bans.rows.push_back(BanRowOf(BanRowKind::turned_away, 8, "Old", "Pest1", BanWhy::same_network, 0));
+    t.Set(l);
+    Open(t, "Turned away (2)");
+    REQUIRE(t.page() == Page::kTurned);
+    View v = t.view();
+    REQUIRE(v.rows.size() == 3);
+    CHECK(v.rows[0].kind == RowKind::kNote);
+    CHECK(v.rows[1].name == "Old");   // (the newest first)
+    CHECK(v.rows[1].value == "same network as Pest1");
+    CHECK(v.rows[1].fixed);
+    CHECK(v.rows[2].name == "Mido");
+    CHECK(v.rows[2].value == "same PC as Pest1");
+    t.Select(1);
+    t.Press(Input::kDecide);
+    CHECK(t.page() == Page::kTurned);   // (dim: nothing)
+    CHECK_FALSE(t.TakeRequest());
+    Choose(t, "Mido");
+    REQUIRE(t.page() == Page::kBanQuestion);
+    CHECK(t.view().rows[0].name == "Let Mido in anyway?");
+    Choose(t, "Yes");
+    auto r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->ban.op == LobbyBanOp::let_in);
+    CHECK(r->ban.number == 7);
+    CHECK(r->ban.name == "Mido");
+}
+
+TEST_CASE("lobby tab P3: an admin id (the official game) has Kick and Ban on a player's page and the list") {
+    Tab t;
+    t.Show();
+    t.Set(Banned(1, 0, false));   // (not hosting: an admin)
+    CHECK(Has(t.view(), "Banned players (1)"));
+    Open(t, "Players (3)");
+    Choose(t, "Mido");
+    CHECK(Has(t.view(), "Kick"));
+    CHECK(Has(t.view(), "Ban"));
+    Tab guest;
+    guest.Show();
+    guest.Set(Game(false));
+    Open(guest, "Players (3)");
+    Choose(guest, "Mido");
+    CHECK_FALSE(Has(guest.view(), "Kick"));
+    CHECK_FALSE(Has(guest.view(), "Ban"));
+}
+
+TEST_CASE("lobby tab P3: the day a row shows") {
+    CHECK(DayText(kDec17) == "2026-12-17");
+    CHECK(DayText(0).empty());
+    CHECK(DayText(20454) == "2026-01-01");
+    CHECK(DayText(11016) == "2000-02-29");
 }

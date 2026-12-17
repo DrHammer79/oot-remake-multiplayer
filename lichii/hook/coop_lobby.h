@@ -101,8 +101,9 @@ proto::JoinAllow AnswerFor(const proto::JoinKnock& knock, Command::Kind kind, bo
 std::string AnswerLine(std::string_view name, bool allow, bool always);
 // The chat line when /allow or /deny finds nobody (`who` as typed).
 std::string NoKnockLine(std::string_view word, std::string_view who);
-// The chat line for a joiner whose own join waits for the host (its JOIN_KNOCK).
-std::string WaitingLine();
+// The chat line for a joiner whose own join waits for the host (its JOIN_KNOCK): `new_player` (join_knock::new_player)
+// says why (the host has a ban and does not know this player yet), with the wait in minutes.
+std::string WaitingLine(bool new_player = false, std::uint16_t wait_s = 0);
 
 // The chat line when the session's host changes to another game (the host left, another took over): "" when nothing
 // changed, and when this game is the new host (the host_changed event's own line says that).

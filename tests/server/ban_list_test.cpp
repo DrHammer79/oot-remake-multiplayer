@@ -24,6 +24,36 @@ BanCandidate who(std::string p, std::vector<std::string> pcs = {}, std::string n
 
 }  // namespace
 
+TEST_CASE("ban list P3: admin lines are kept, never entries, added and taken back by number") {
+  BanList list = BanList::parse("ban | 2026-12-17 | Riley | p:" + P1 + "\nadmin | 2026-12-16 | Owner | p:" + P2 + "\n");
+  CHECK(list.entries() == 1);
+  CHECK(list.bans() == 1);
+  CHECK(list.summary().size() == 1);   // (/bans and the page show bans and let-ins only)
+  CHECK(list.is_admin(P2));
+  CHECK_FALSE(list.is_admin(P1));
+  CHECK_FALSE(list.is_admin(""));
+  REQUIRE(list.admins().size() == 1);
+  CHECK(list.admins()[0].name == "Owner");
+  CHECK(list.admins()[0].date == "2026-12-16");
+  // An admin line never matches a join as a ban.
+  CHECK(list.check(who(P2), kToday, true).verdict == BanVerdict::none);
+  const std::uint64_t v = list.version();
+  CHECK(list.add_admin(P3, "Max|x", kToday) == 2);
+  CHECK(list.version() != v);
+  CHECK(list.add_admin(P3, "Max", kToday) == 0);   // (it is one already)
+  CHECK(list.add_admin("", "Nobody", kToday) == 0);
+  CHECK(list.text().find("admin | 2026-12-17 | Max x | p:" + P3) != std::string::npos);
+  // Read back: the same (kept as lines this build reads, older builds keep them as they are).
+  BanList again = BanList::parse(list.text());
+  CHECK(again.is_admin(P3));
+  CHECK(again.entries() == 1);
+  CHECK(again.remove_admin(1));
+  CHECK_FALSE(again.is_admin(P2));
+  CHECK(again.is_admin(P3));
+  CHECK_FALSE(again.remove_admin(2));
+  CHECK(again.entries() == 1);   // (the ban stays)
+}
+
 TEST_CASE("ban list: days read and write") {
   CHECK(day_text(0) == "1970-01-01");
   CHECK(day_of("1970-01-01") == 0);

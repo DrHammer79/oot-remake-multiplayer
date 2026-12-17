@@ -241,6 +241,8 @@ std::optional<CommandLine> parse_command_line(const std::vector<std::string>& ar
       line.approve_joins = true;
     } else if (arg == "--open-joins") {
       line.open_joins = true;
+    } else if (arg == "--no-ask-new-players") {
+      line.no_ask_new_players = true;
     } else if (arg == "--same-network-open") {
       line.same_network_open = true;
     } else if (arg == "--password" || arg == "--password-env") {
@@ -429,7 +431,8 @@ const char* usage() {
          "                   [--game-build ID] [--max-players N] [--max-half-open N]\n"
          "                   [--pose-upload-kbps N] [--run-for-ms N]\n"
          "                   [--password TEXT | --password-env NAME] [--pvp on|off] [--party-wait on|off]\n"
-         "                   [--difficulty WHICH] [--dbno on|off] [--approve-joins] [--open-joins] [--same-network-open]\n"
+         "                   [--difficulty WHICH] [--dbno on|off] [--approve-joins] [--open-joins]\n"
+         "                   [--no-ask-new-players] [--same-network-open]\n"
          "                   [--boss-one-owner on|off] [--boss-parts-follow-root on|off]\n"
          "  --port N         UDP port to listen on (default 27510, 0 for any)\n"
          "  --bind ADDRESS   listen only on this IPv4 address of this PC, for\n"
@@ -513,6 +516,8 @@ const char* usage() {
          "                   60 s: turned away). The first player in hosts\n"
          "  --open-joins     a --public game lets new players in at once; without\n"
          "                   it each one waits for the host's answer\n"
+         "  --no-ask-new-players  after a ban, players the host has not played\n"
+         "                   with join without asking (default: they wait)\n"
          "  --same-network-open  players on this network (a private address)\n"
          "                   join without the join password\n"
          "  --test-delay-ms N --test-jitter-ms J  TESTS ONLY (needs OOT_COOP_TEST=1):\n"

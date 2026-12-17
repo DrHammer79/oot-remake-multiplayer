@@ -66,6 +66,9 @@ typedef struct HosCoopHostOptions {
                                and the Steam link's lobby is the only way in, for the host's own Steam friends; no invite,
                                relay, UPnP or same-network line (wins over public_game). Hosting fails without the Steam
                                link. 0, every older caller: off */
+    uint8_t new_players_open; /* design-perma-ban-0144 Phase 2: 1, after a ban players the host has not played with join
+                                 without asking (the host turned "Ask about new players" off); 0, every
+                                 older caller: they wait for the host's answer */
 } HosCoopHostOptions;
 
 typedef struct HosCoopJoinOptions {

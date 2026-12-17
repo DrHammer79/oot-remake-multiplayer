@@ -155,6 +155,7 @@ private:
         bool open_joins = false;    // (HosCoopHostOptions::open_joins: a public game's joiners not held)
         bool friends_only = false;  // (HosCoopHostOptions::friends_only: Steam friends only)
         std::string bans_file;      // (HosCoopHostOptions::bans_file)
+        bool ask_new_players = true;   // (HosCoopHostOptions::new_players_open: 0, every older caller: on)
         bool loopback = false;      // (LoopbackNextHost: listen on 127.0.0.1 only)
         // (HosCoopHostOptions::difficulty and its custom values, as given: the server's start choice, RunHost)
         std::uint8_t difficulty = 0;

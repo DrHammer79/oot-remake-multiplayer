@@ -131,7 +131,7 @@ Issue 261: a room name is easy to guess, so the host can see who asks to join an
 
 | Type | Name | From | Channel | Body |
 |---|---|---|---|---|
-| 525 | `JOIN_KNOCK` | server | session | `u32` knock (not 0), `u16` wait in seconds (0 to 600; 0, to the host only: this knock is over), `u8` flags (bit 0: the host let this player key in before in this session, and no player in has it now; bit 1, protocol 19, to the joiner only: it waits for the host's seed check, not for the host's answer, "Seed gate"; unknown bits kept), nickname (1 to 16, as `HELLO`'s) |
+| 525 | `JOIN_KNOCK` | server | session | `u32` knock (not 0), `u16` wait in seconds (0 to 600; 0, to the host only: this knock is over), `u8` flags (bit 0: the host let this player key in before in this session, and no player in has it now; bit 1, protocol 19, to the joiner only: it waits for the host's seed check, not for the host's answer, "Seed gate"; bit 2, 0.14.4, to both: the host has a ban and does not know this player, "Known players"; unknown bits kept), nickname (1 to 16, as `HELLO`'s) |
 | 526 | `JOIN_ALLOW` | client | session | `u32` knock (not 0), `u8` allow (0 no, 1 yes; others refused), `u8` remember (0 or 1; others refused) |
 
 Types 525 to 529 are kept for it (525 and 526 used; 527 and 528: "Player ids" below).
@@ -172,6 +172,24 @@ nothing changes for them.
   server's own) is never matched or written down; with a list, an empty server window lets only a game on the host's
   PC in first ("the host is not in yet"). `coop-bans.txt` (raw keys) is read once into `k:` lines, then left alone.
 - Logs say "ban N (same PC)", never an id.
+- **Known players (Phase 2)** (`coop-known.txt` beside the list, server/known_players.hpp): one line a player by its
+  `p:` id: first and last day, minutes played with this host (all, and on the last day), the name last seen, and
+  `allowed` after `/allow always`. A minute counts for a joined player with a proven id that was in at both ends of it
+  (never a seat or a game on the host's own PC). Known = 10 minutes played, or allowed; a kick or a ban takes the line
+  out; `/deny always` from the host's game on the server's own PC is a kept ban. **Once the list holds a ban, every
+  player the host does not know is asked about** (`JOIN_KNOCK` flag bit 2, to the host and the joiner;
+  `SessionConfig::ask_new_players`, the host's "Ask about new players" row, `coop_server
+  --no-ask-new-players`), approval on or off; an older game (no `PLAYER_ID`) is never known (its key can be copied).
+  The host's chat line says why ("new to you ...", or "their game cannot prove who they are (an older version)"); the
+  first 7 days after the file was made (`# since` line) it adds "friends from before <day> are asked once", as no older
+  file tells who a host played with (`coop-bans.txt` holds banned keys only, logs hold names only). At half the wait
+  the host is reminded once; no answer in 600 s: `REFUSED` 9 as any knock. Stats `new_players_asked`,
+  `old_games_asked`, `joins_known`.
+- **A dedicated server** (nobody to ask): with a ban kept, an older game is refused as `REFUSED` 10 (another co-op
+  version: stat `old_games_refused`); and its **newcomers door** (`/newcomers on|off|auto`, default auto): off lets in
+  only players with 60 minutes there on an earlier day; auto closes it for an hour after 2 newcomers were banned from
+  the console within an hour (vote-kicks and the server's own kicks never count), twice as long each time that day, at
+  most 8 hours. A refused newcomer gets `REFUSED` 9. Stats `newcomers_refused`, `newcomers_closed`.
 
 ### Seed gate (protocol 19, no new types)
 
@@ -932,7 +950,7 @@ race, and resets them when the session empties.
 
 ### Lobby (protocol 11, `LOBBY_ACTION`, `LOBBY_MUTES`, `LOBBY_RESULT`)
 
-Types 510 to 519 (lobby-b; 510 to 512 used). All three on the session channel. The host's moderation from the Lobby tab and the chat commands (play-online.md, "Lobby"); the server carries out every one of them and takes them from the host only, so no game can moderate by itself. A player's own mutes never reach the wire.
+Types 510 to 519 (lobby-b; 510 to 514 used). All three on the session channel. The host's moderation from the Lobby tab and the chat commands (play-online.md, "Lobby"); the server carries out every one of them and takes them from the host only, so no game can moderate by itself. A player's own mutes never reach the wire.
 
 - `LOBBY_ACTION` (510, client only): `u8` action (1 kick, 2 ban, 3 mute voice, 4 unmute voice, 5 mute chat, 6 unmute chat), `u8` target player (1 to 16). From anyone but the host it is refused (`lobby_refused`) and answered `not_host`; the host itself, or a number nobody has, is answered too and nothing happens.
   - **Kick**: the server sends the target `REFUSED` 7 (kicked), closes it, and tells the others `PLAYER_LEFT` with reason 2 (kicked). The game stops and does not join again by itself (its client takes a `REFUSED` 7 or 8 after `WELCOME` too); the player may join again by hand.
@@ -946,6 +964,10 @@ Types 510 to 519 (lobby-b; 510 to 512 used). All three on the session channel. T
 - `LOBBY_MUTES` (511, server only): `u8` player, `u8` bits (bit 0 voice, bit 1 chat; unknown bits kept): what the host muted of that player now. Sent to everyone on each change, and after `WELCOME` to a joiner for each muted player (the others learn it of a muted player who comes back).
 - `LOBBY_RESULT` (512, server only): `u8` action, `u8` target (as `LOBBY_ACTION`'s), `u8` result (0 done, 1 not host, 2 no such player, 3 the host itself, 4 already so; an unknown result is kept), to the player who sent the `LOBBY_ACTION`.
 - `REFUSED` reasons 7 (kicked) and 8 (banned) are protocol 11's.
+- **Banned players** (design-perma-ban-0144 Phase 3; protocol stays 27: older games and servers drop both as unknown types). On the session channel:
+  - `LOBBY_BANS` (513, server only): `u8` flags (bit 0 rules: the receiver may change the list; bit 1 admin: by an admin id, not as the host; unknown bits kept), `u16` total entries, `u16` first (the first entry row's 0-based index), `u8` row count (at most 16 entries and 8 turned-away rows), then each row: `u8` kind (1 ban, 2 let in anyway, 3 turned away today; unknown kept), `u16` number (an entry's 1-based number as `/bans` shows it; a turned-away row's own), `i32` day (days since 1970-01-01; 0 not known), `u8` why (turned away: 1 same player, 2 same PC, 3 same Steam account, 4 same key, 5 same network, 6 a PC seen with a banned player, 7 same old key), `u8` ids (a ban: how many ids and networks it holds), `u8` flags (bit 0: it proved a player id, so it can be let in anyway), str name (1 to 32), str other (the banned player a turned-away row matched; 0 to 32). Names, days and counts only: never an id, an address or a Steam account. Sent only to the host's game on the server's own PC (its bans are kept) and, on a server with no hosting game, to an admin id's game: after `WELCOME`, on every change of the list or of today's turned-away players, and as the answer to each `LOBBY_BAN_EDIT`. A game that no longer may gets one with flags 0 (the page goes). Stat `ban_pages_sent`.
+  - `LOBBY_BAN_EDIT` (514, client only): `u8` op (1 show the entries from `number` on, 2 unban entry `number`, 3 let in anyway turned-away row `number`; unknown kept and refused), `u16` number, str name (0 to 32: the row's name; an unban or let-in whose name no longer matches the number is refused with a chat line, so a list changed meanwhile is never edited by a stale number). From a game that may not (a guest, a hand-over host) it is refused (`ban_edits_refused`) and answered with flags 0. Unban removes the entry at once (the next join is checked against the list as it is); let in anyway writes an `ok` line for that player id. Stat `ban_edits`.
+  - **Admin ids** (a server with no hosting game, the official game): the console's `/admin N` writes `admin | date | name | p:<player id>` into the list; that game's `LOBBY_ACTION`s are taken as the host's (stat `lobby_admin_actions`; its bans are kept and count toward the newcomers door) and it gets `LOBBY_BANS`. Builds before Phase 3 keep the line as one they do not read.
 - **Host changes**: when the host leaves, the new host (the lowest number, "Who hosts") has the controls from the server's next `LOBBY_ACTION` on; the bans and mutes stay. There is no "make host": the server runs inside the host's game (hos_coop_host.h), so handing the host role to another game would move the flags' and save's truth there while the server and its controls stay on the first PC, and the session would still end when that game closes.
 ### Local players (protocol 11)
 
