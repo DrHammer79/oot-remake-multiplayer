@@ -184,8 +184,7 @@ std::string_view refuse_reason_text(proto::RefuseReason reason) {
     case proto::RefuseReason::kicked:
       return "the host took you out of the game: you can join again";
     case proto::RefuseReason::banned:
-      return "the host banned you from this game: you cannot join it again until the host "
-             "stops hosting";
+      return "the host banned you from this game";   // (kept or this session's: the server decides)
     case proto::RefuseReason::not_let_in:
       return "the host did not let you in (they said no, did not answer in time, or left; the official game may let in "
              "only players who played there before, for a while): ask them, or try again later";

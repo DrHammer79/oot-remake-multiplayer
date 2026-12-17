@@ -66,7 +66,7 @@ TEST_CASE("lobby: the server's answers become plain lines") {
     CHECK(ResultLine({LobbyActionKind::kick, 2, LobbyResultCode::done}, "Saria") ==
           "you took Saria out of the game");
     CHECK(ResultLine({LobbyActionKind::ban, 2, LobbyResultCode::done}, "Saria") ==
-          "you banned Saria until you stop hosting");
+          "you banned Saria");
     CHECK_FALSE(ResultLine({LobbyActionKind::mute_chat, 2, LobbyResultCode::done}, "Saria"));
     CHECK_FALSE(ResultLine({LobbyActionKind::mute_chat, 2, LobbyResultCode::unchanged}, "Saria"));
     CHECK(ResultLine({LobbyActionKind::kick, 2, LobbyResultCode::not_host}, "Saria") ==

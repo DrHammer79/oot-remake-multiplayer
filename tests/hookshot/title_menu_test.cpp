@@ -882,7 +882,7 @@ TEST_CASE("title menu: a join told to connect says joining until the session's w
     CHECK(PlainStatus(h)[0] == "Your friend's game turned this one away: the session is full.");
     CHECK(PlainStatus(h)[1] == "Press Leave, then join again.");
     // One row: only the part before ':' (the full reason is in the chat and the log); a ban offers no join again.
-    h.refused = "the host banned you from this game: you cannot join it again until the host stops hosting";
+    h.refused = "the host banned you from this game";
     h.banned = true;
     CHECK(PlainStatus(h) ==
           std::vector<std::string>{"Your friend's game turned this one away: the host banned you from this game.",

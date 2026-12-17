@@ -32,6 +32,8 @@ struct Glue {
     Knocks knocks;                                              // who asks to join (we host)
     std::uint32_t refusals = 0;                                 // Seen::refusals (never reset)
     std::uint32_t names_taken = 0;                              // Seen::names_taken (never reset)
+    std::map<std::uint8_t, std::string> last_names;             // a number's last name seen (a banned player has
+                                                                // left before LOBBY_RESULT: "you banned P1")
 
     void Line(std::string text) {
         if (lines.size() < 32) {
@@ -45,17 +47,26 @@ struct Glue {
                 return p.name;
             }
         }
+        if (const auto it = last_names.find(number); it != last_names.end()) {
+            return it->second;
+        }
         return "P" + std::to_string(number);
     }
     // The room from the client, with what we keep of each player (under mutex).
     void Copy(const coop::net::Client& client) {
         const bool on = client.state() == coop::net::State::connected;
         const std::uint8_t host_before = seen.connected ? seen.host : 0;
+        for (const auto& p : seen.players) {
+            if (!p.name.empty()) {
+                last_names[p.number] = p.name;
+            }
+        }
         seen.connected = on;
         seen.self = on ? client.player_number() : 0;
         seen.host = on ? client.host_number() : 0;
         seen.players.clear();
         if (!on) {
+            last_names.clear();   // (a new session's numbers are new players)
             return;
         }
         for (const auto& p : client.players()) {
