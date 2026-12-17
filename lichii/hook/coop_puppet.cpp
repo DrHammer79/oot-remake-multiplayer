@@ -2682,6 +2682,11 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
                     std::to_string(NativeGear::kFightingMs / 1000) + " s, their look donor shows it drawn");
             }
             last = std::max<std::uint64_t>(now_ms, 1);
+            // The next check reads this slot again (Hold asks it in hand first): with up to 7 pieces worn the turn
+            // comes back only every 7 x kHoldCheckMs = 3.5 s, past kFightMs, so a fight would never be counted.
+            for (std::size_t gi = 0; gi < kGearSlots.size(); ++gi) {
+                if (kGearSlots[gi] == slot.hold_slot) slot.hold_check_next = gi;
+            }
         }
         // Said once until a check finds it holding: an animation that keeps
         // undoing it would otherwise log twice a second.
