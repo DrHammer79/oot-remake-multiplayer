@@ -200,6 +200,9 @@ public:
     std::size_t Live(std::uint64_t now_ms) const;
     // Field arena F2: the asks still within kBindWaitMs and not bound (they stand in every cap until they bind).
     std::size_t Unbound(std::uint64_t now_ms) const;
+    // A run's entries with no spot yet: not asked of the director. They stand in the caps too, so a Link who stood
+    // still for some waves does not meet them all at once when he moves (rca-trial-no-enemies-0144).
+    std::size_t Waiting() const;
     // F2 rule 3: a bound run one at 'address' its owner (we) deletes asleep: off the list now with no event (the
     // director re-queues it by the tag answered). Nothing for an address not a live run one of ours.
     std::optional<std::uint64_t> Recycle(std::uint64_t address);

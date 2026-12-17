@@ -3262,6 +3262,45 @@ TEST_CASE("hookshot: map-icons-255-4: the bridge's map change warps run with no 
     CHECK(bridge.find("if (!CoopTeleport::MapChange(r.scene, r.entrance)) {") != std::string::npos);
 }
 
+TEST_CASE("hookshot: rca-trial-no-enemies-0144: a Trial run played alone runs its parts, solo play without one does not") {
+    const std::string hook = ReadFile(kRepo / "lichii" / "hook" / "coop_hook.cpp");
+    const auto body = [&](const char* head) {
+        const auto at = hook.find(head);
+        REQUIRE(at != std::string::npos);
+        return hook.substr(at, hook.find("\n}\n", at) - at);
+    };
+    const std::string solo = body("void LocalFrameOff(Core::System& system, bool writes) {");
+    const auto gate = solo.find(
+        "if (const bool rogue = CoopRogue::RunOn() || CoopObjects::RogueBusy(); rogue || rogue_until != 0) {");
+    REQUIRE(gate != std::string::npos);
+    const auto call = solo.find("RogueSoloFrame(system, base, memory, reading);", gate);
+    REQUIRE(call != std::string::npos);
+    CHECK(solo.find("}", gate) > call);              // (inside the gate)
+    CHECK(gate > solo.find("if (!writes) {"));      // (a code mod's read-only frame: never)
+    CHECK(call < solo.find("if (!step.Publish(CoopLocalGame::HasSeats())) return;"));
+    // Solo play without a run: the parts are called from nowhere else in the solo frame.
+    for (const char* part : {"CoopRogueEffectsGame::", "CoopObjects::Share(", "CoopSpawn::", "CoopTime::", "CoopDbno::Frame("}) {
+        CAPTURE(part);
+        CHECK(solo.find(part) == std::string::npos);
+    }
+    // The five parts, in the session frame's order.
+    const std::string parts = body("void RogueSoloFrame(Core::System& system, u64 base, EmulatorMemory& memory,");
+    std::size_t last = 0;
+    for (const char* part : {"CoopRogueEffectsGame::Frame(", "CoopObjects::Share(system, nullptr, scene, 0);",
+                             "CoopSpawn::Frame(system, nullptr, scene, 0);", "CoopTime::Frame(system, main, nullptr, 0,",
+                             "CoopDbno::Frame(scene, reading, nullptr, 0);"}) {
+        CAPTURE(part);
+        const auto at = parts.find(part, last);
+        REQUIRE(at != std::string::npos);
+        last = at;
+    }
+    // The gate itself does no work: atomic loads, never the objects' instance.
+    const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
+    const auto busy = objects.find("bool RogueBusy() {");
+    REQUIRE(busy != std::string::npos);
+    CHECK(objects.substr(busy, objects.find("\n}\n", busy) - busy).find("Instance()") == std::string::npos);
+}
+
 TEST_CASE("hookshot: chat-box-340 (B #185): the unread notice counts only the lines H shows again") {
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     CHECK(module.find("const std::size_t shown = std::min<std::size_t>(g_native.missed, kReplay);") != std::string::npos);

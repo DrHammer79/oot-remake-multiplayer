@@ -1880,7 +1880,12 @@ public:
     // Trial of Courage P0 (coop_rogue_spawn.h, design-rogue-hordes section 3): the enemy our dev command made at
     // `address` is bound now: at its first walk it becomes a made id of ours at once (the run-time spawn rule's
     // body without its IsRunTimeSpawn wait or SpawnTwin), sent as OBJECT_SPAWN, then an ordinary shared enemy.
-    void ShareMade(std::uint64_t address, std::string name) { share_made_[address] = std::move(name); }
+    // `elite` (Trial P2): its id says so to every game (kRogueEliteBit), so the one that counts the kill pays it.
+    void ShareMade(std::uint64_t address, std::string name, bool elite = false) {
+        share_made_[address] = {std::move(name), elite};
+    }
+    // A made id's value is its maker's counter (under 2^32); this bit above it marks a run's elite.
+    static constexpr std::uint64_t kRogueEliteBit = std::uint64_t{1} << 40;
     // Whether `id` is one of those (P1: the kill intake, the kill gate's rule).
     bool IsRogue(const coop::protocol::ObjectId& id) const { return rogue_ids_.contains(id); }
     // Field arena F1 (design-rogue-field-arena rule 4): the run as the walk reads it; while a run is on in a circle
@@ -1894,6 +1899,7 @@ public:
     struct RogueDeath {
         coop::protocol::ObjectId id{};
         std::string name;
+        bool Elite() const { return (id.value & kRogueEliteBit) != 0; }
     };
     std::vector<RogueDeath> TakeRogueDeaths() { return std::exchange(rogue_deaths_, {}); }
     // Field arena F0 (coop_rogue_spawn.h FieldWatch): OBJECT_SAMPLEs our Tick has sent this game run (present thread).
@@ -2601,7 +2607,11 @@ private:
     std::map<std::uint64_t, std::uint64_t> bound_;  // actor to director key
     std::uint64_t next_key_ = 1;
     std::uint64_t made_counter_ = 0;
-    std::map<std::uint64_t, std::string> share_made_;      // ShareMade: actor to its name, until its first walk
+    struct MadeHere {
+        std::string name;
+        bool elite = false;
+    };
+    std::map<std::uint64_t, MadeHere> share_made_;         // ShareMade: actor to its name, until its first walk
     std::set<coop::protocol::ObjectId> rogue_ids_;         // IsRogue
     bool rogue_run_on_ = false;                            // SetRogueRun
     // fix-spawn-grief-0144: when each maker's refused made spawn was last noted (one note a minute per maker).
