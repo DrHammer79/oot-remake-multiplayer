@@ -261,9 +261,12 @@ TEST_CASE("ride: a player who never sent a ride is still seated on a horse (fix-
     child.adult = false;
     CHECK(rides.Plan(scene, false, {child}, kP2Live, 1'050'000).empty());
 
-    // Their game's ride comes after all: the same copy (the key of their next mount), now at their offset.
-    CHECK(rides.Plan(scene, false, {Rider(at, turn)}, kP2Live, 1'060'000).front().key == key);
+    // Shown again after those frames without her: a new copy (design-epona-p4-fail-0144 P1: the Director never makes a
+    // key twice, and the old copy was deleted).
+    const std::uint64_t seat_key = rides.Plan(scene, false, {Rider(at, turn)}, kP2Live, 1'060'000).front().key;
+    CHECK(seat_key != key);
     (void)rides.Changes();
+    // Their game's ride comes after all: the same copy (the seat copy's key), now at their offset.
     proto::PlayerRide on;
     on.flags = proto::kRideRiding;
     on.horse = "Animal_Epona_Adult";
@@ -271,7 +274,7 @@ TEST_CASE("ride: a player who never sent a ride is still seated on a horse (fix-
     rides.Receive(Relayed(on), 1'070'000);
     copies = rides.Plan(scene, false, {Rider(at, turn)}, kP2Live, 1'080'000);
     REQUIRE(copies.size() == 1);
-    CHECK(copies[0].key == key);
+    CHECK(copies[0].key == seat_key);
     CHECK(Near(copies[0].position, Add(at, CoopRide::FromFrame(CoopPuppet::QuatToMatrix(turn), on.offset))));
     changes = rides.Changes();
     REQUIRE(changes.size() == 1);
@@ -505,6 +508,172 @@ TEST_CASE("epona-sync: the others draw a free Epona where her owner's game has h
     CoopPuppet::Remote child = Rider({48.0f, 1.0f, 60.0f}, Yaw(90.0f), "Wait");
     child.adult = false;
     CHECK(rides.Plan(scene, false, {child}, kP2Live, 2'120'000).empty());
+}
+
+// design-epona-p4-fail-0144 P1 (fault 2): the Director makes one actor per key, never twice. The rider's PLAYER_RIDE
+// never stops while the WATCHER leaves and comes back (or has a cutscene), so the mount stays the same: the key must
+// still be new each time she is shown again, or the watcher sees no horse.
+TEST_CASE("epona-p4-fail P1: a horse shown again after the watcher's scene change, cutscene or a free horse: a new key") {
+    CoopRide::Rides rides;
+    const std::optional<std::string> scene = std::string("HyruleField");
+    proto::PlayerRide on;
+    on.flags = proto::kRideRiding;
+    on.horse = "Animal_Epona_Adult";
+    on.offset = {0.0f, -1.1f, 0.0f};
+    std::uint64_t now = 1'000'000;
+    rides.Receive(Relayed(on), now);
+    auto copies = rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, now + 10'000);
+    REQUIRE(copies.size() == 1);
+    const std::uint64_t first = copies[0].key;
+    // The watcher (us) goes to Kakariko and back; their rides keep coming all the while.
+    for (int i = 0; i < 10; ++i) {
+        now += 100'000;
+        rides.Receive(Relayed(on), now);
+        CHECK(rides.Plan(std::string("KakarikoVillage"), false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, now + 10'000)
+                  .empty());
+    }
+    now += 100'000;
+    rides.Receive(Relayed(on), now);
+    copies = rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, now + 10'000);
+    REQUIRE(copies.size() == 1);
+    const std::uint64_t second = copies[0].key;
+    CHECK(second != first);
+    CHECK((second >> 61) == 1);
+    CHECK(((second >> 32) & 0xff) == 2);
+    CHECK((second & 0xffffffffull) > (first & 0xffffffffull));  // PoseTargets: the newest is the highest
+    // Shown on: the same key.
+    now += 33'000;
+    rides.Receive(Relayed(on), now);
+    CHECK(rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, now + 10'000).front().key == second);
+    // Our cutscene, the ride never stopping: a new key after it.
+    now += 33'000;
+    rides.Receive(Relayed(on), now);
+    CHECK(rides.Plan(scene, true, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, now + 10'000).empty());
+    now += 33'000;
+    rides.Receive(Relayed(on), now);
+    copies = rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, now + 10'000);
+    REQUIRE(copies.size() == 1);
+    const std::uint64_t third = copies[0].key;
+    CHECK(third != second);
+    CHECK(third != first);
+    // Their puppet re-made (not live for a frame): a new key too.
+    now += 33'000;
+    rides.Receive(Relayed(on), now);
+    CHECK(rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, 0, now + 10'000).empty());
+    now += 33'000;
+    rides.Receive(Relayed(on), now);
+    const std::uint64_t fourth = rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, now + 10'000).front().key;
+    CHECK(fourth != third);
+
+    // A free horse: we leave and come back while their game sends her all the while: a new key.
+    proto::PlayerRide loose;
+    loose.flags = proto::kRideFree;
+    loose.horse = "Animal_Epona_Adult";
+    loose.place = {5.0f, 0.0f, 5.0f};
+    now += 33'000;
+    rides.Receive(Relayed(loose), now);
+    const std::uint64_t free_key =
+        rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0), "Wait")}, kP2Live, now + 10'000).front().key;
+    CHECK(free_key == fourth);  // getting off in view: the same copy
+    now += 33'000;
+    rides.Receive(Relayed(loose), now);
+    CHECK(rides.Plan(std::string("LonLonRanch"), false, {Rider({0, 0, 0}, Yaw(0), "Wait")}, kP2Live, now + 10'000)
+              .empty());
+    now += 33'000;
+    rides.Receive(Relayed(loose), now);
+    copies = rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0), "Wait")}, kP2Live, now + 10'000);
+    REQUIRE(copies.size() == 1);
+    CHECK(copies[0].key != free_key);
+    const std::uint64_t back = copies[0].key;
+    // Riding -> free -> riding in view: one key throughout.
+    now += 33'000;
+    rides.Receive(Relayed(on), now);
+    CHECK(rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, now + 10'000).front().key == back);
+    now += 33'000;
+    rides.Receive(Relayed(loose), now);
+    CHECK(rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0), "Wait")}, kP2Live, now + 10'000).front().key == back);
+    now += 33'000;
+    rides.Receive(Relayed(on), now);
+    CHECK(rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, now + 10'000).front().key == back);
+    // They leave the game and join again: never a key given before.
+    rides.Forget(2);
+    now += 33'000;
+    CHECK(rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0), "Wait")}, kP2Live, now + 10'000).empty());
+    now += 33'000;
+    rides.Receive(Relayed(on), now);
+    const std::uint64_t rejoined = rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, now + 10'000).front().key;
+    for (const std::uint64_t old : {first, second, third, fourth, back}) {
+        CHECK(rejoined != old);
+    }
+}
+
+TEST_CASE("epona-p4-fail P1: a seat-only copy keeps its key when their game's first ride comes") {
+    CoopRide::Rides rides;
+    const std::optional<std::string> scene = std::string("HyruleField");
+    auto copies = rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0), "HorseWait")}, kP2Live, 1'000'000);
+    REQUIRE(copies.size() == 1);
+    const std::uint64_t key = copies[0].key;
+    proto::PlayerRide on;
+    on.flags = proto::kRideRiding;
+    on.horse = "Animal_Epona_Adult";
+    on.offset = {0.0f, -1.1f, 0.0f};
+    rides.Receive(Relayed(on), 1'010'000);
+    CHECK(rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, 1'020'000).front().key == key);
+    // Off and on again in view (their new ride): a new copy, as before.
+    rides.Receive(Relayed(proto::PlayerRide{}), 1'030'000);
+    CHECK(rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, 1'040'000).empty());
+    rides.Receive(Relayed(on), 1'050'000);
+    CHECK(rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, 1'060'000).front().key != key);
+}
+
+// design-epona-p4-fail-0144 P2 (fault 3): a real-horse copy is never a ride target: her sender gets our reason bit.
+TEST_CASE("epona-p4-fail P2: each horse copy's ride prompt is switched off once, a set one is left, a stuck one given up") {
+    using N = CoopRide::NoRidePrompt;
+    N prompt;
+    // No copies (the switch off, or none live): nothing to call or say.
+    auto step = prompt.Frame({});
+    CHECK_FALSE(step.call);
+    CHECK(step.lines.empty());
+    // A copy with no reason set: one call, for her sender.
+    N::Copy a{2, 0x1000, 0x2000, 0};
+    step = prompt.Frame({a});
+    REQUIRE(step.call);
+    CHECK(step.call->sender == 0x2000);
+    CHECK(step.call->actor == 0x1000);
+    prompt.Called(*step.call);
+    // The read shows our bit: no call, said once.
+    a.reasons = 1u << N::kReason;
+    step = prompt.Frame({a});
+    CHECK_FALSE(step.call);
+    REQUIRE(step.lines.size() == 1);
+    CHECK(step.lines[0] == "P2's horse copy 0x1000: no ride prompt (the game's attention switch)");
+    CHECK(prompt.Frame({a}).lines.empty());
+    // Another reason the game set (its own) does not count as ours.
+    N::Copy b{3, 0x3000, 0x4000, 1u << 2};
+    step = prompt.Frame({a, b});
+    REQUIRE(step.call);
+    CHECK(step.call->actor == 0x3000);
+    // A sender whose bit never comes: three calls, then given up and refused (a copy we cannot lock is not kept).
+    N::Copy c{4, 0x5000, 0x6000, 0};
+    N stuck;
+    for (unsigned i = 0; i < N::kTries; ++i) {
+        step = stuck.Frame({c});
+        REQUIRE(step.call);
+        stuck.Called(*step.call);
+    }
+    step = stuck.Frame({c});
+    CHECK_FALSE(step.call);
+    REQUIRE(step.warnings.size() == 1);
+    REQUIRE(step.refuse.size() == 1);
+    CHECK(step.refuse[0] == 0x5000);
+    step = stuck.Frame({c});
+    CHECK_FALSE(step.call);
+    CHECK(step.refuse.empty());
+    // Gone and a new copy at the same place in memory: switched off afresh.
+    CHECK_FALSE(stuck.Frame({}).call);
+    CHECK(stuck.Frame({c}).call);
+    // The reason is the one our lock-on switch uses (no game call passes it).
+    CHECK(N::kReason == 31u);
 }
 
 TEST_CASE("anim-sync-all: each player's live horse copy is a pose target, the newest mount first, no other copy") {
@@ -761,7 +930,10 @@ TEST_CASE("native-seat P1: a copy the horse manager linked is deleted and not ma
     (void)rides.Changes();
     CoopRide::RefuseCopyHorse(0x1000);
     CoopRide::RefuseCopyHorse(0x1000);  // once
-    CHECK(CoopRide::TakeRefusedCopyHorses() == std::vector<std::uint64_t>{0x1000});
+    const auto refused = CoopRide::TakeRefusedCopyHorses();
+    REQUIRE(refused.size() == 1);
+    CHECK(refused[0].actor == 0x1000);
+    CHECK_FALSE(refused[0].unlockable);
     CHECK(CoopRide::TakeRefusedCopyHorses().empty());
     rides.Refuse(2);
     CHECK(rides.Plan(scene, false, {Rider(there, Yaw(0.0f))}, kP2Live, 5'020'000).empty());

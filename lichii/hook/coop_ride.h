@@ -87,8 +87,45 @@ void SetCopyHorseActors(std::vector<std::uint64_t> actors);
 std::vector<std::uint64_t> CopyHorseActors();
 bool IsCopyHorse(std::uint64_t actor);
 // Any thread: a copy the horse manager links (read guard (c)): the next Frame deletes it (Rides::Refuse).
-void RefuseCopyHorse(std::uint64_t actor);
-std::vector<std::uint64_t> TakeRefusedCopyHorses();
+// design-epona-p4-fail-0144 P2: `unlockable`: one whose ride prompt would not switch off (NoRidePrompt gave up).
+void RefuseCopyHorse(std::uint64_t actor, bool unlockable = false);
+struct RefusedHorse {
+    std::uint64_t actor = 0;
+    bool unlockable = false;
+};
+std::vector<RefusedHorse> TakeRefusedCopyHorses();
+
+// design-epona-p4-fail-0144 P2 (fault 3; acts only with the seat switch, whose copies are the game's own Epona): the
+// hold stops her AI, but her AttentionSender still offers our Link 'Ride', 'Ride2', 'JumpRide', so we could mount
+// another player's copy. Each copy's sender gets our reason bit through the game's valid switch (main+0x6b9890,
+// sender, reason, 0: CoopPvpNative::CopyAim's call), which turns every client off; the game's own by-name 'on' (at a
+// rider's get-off) returns at once while a reason is set. Pure: the glue (coop_objects.cpp PvpShieldCaller) reads
+// each copy's sender and reasons, makes the call, and refuses a given-up copy (RefuseCopyHorse: not kept).
+class NoRidePrompt {
+public:
+    static constexpr std::uint32_t kReason = 31;  // CoopPvpNative::kAimReason (static_assert in the glue)
+    static constexpr unsigned kTries = 3;         // calls for one copy before it is given up
+    struct Copy {
+        std::uint8_t number = 0;  // the player whose horse she is
+        std::uint64_t actor = 0;
+        std::uint64_t sender = 0;
+        std::uint32_t reasons = 0;  // the sender's reasons as read this frame
+    };
+    struct Step {
+        std::optional<Copy> call;            // switch this one off now: (sender, kReason, 0)
+        std::vector<std::string> lines;      // said once per copy
+        std::vector<std::string> warnings;   // given up
+        std::vector<std::uint64_t> refuse;   // given-up copies' actors (RefuseCopyHorse)
+    };
+    // Each frame: the horse copies live now (none: nothing is read or called).
+    Step Frame(const std::vector<Copy>& copies);
+    // The call chosen by Frame was made.
+    void Called(const Copy& c) { ++tries_[c.actor]; }
+
+private:
+    std::map<std::uint64_t, unsigned> tries_;  // actor -> calls made while our bit stayed clear
+    std::map<std::uint64_t, bool> done_;       // actor -> said (true: switched off, false: given up)
+};
 
 // The turn and place of `what` in the frame of `frame` (rows, as the actor
 // holds its matrix), and back. Exact inverses for a proper rotation `frame`.
@@ -167,8 +204,9 @@ public:
     // live, at the puppet's place; or, for a free horse (kRideFree), at the
     // place its owner's game gave (their puppet need not be live). A remote
     // whose command names a horse and whose game sent no ride under kStaleUs
-    // gets one at the seat (Seat) under their puppet. One key for a player's horse from the
-    // first message until she is gone, across getting on and off.
+    // gets one at the seat (Seat) under their puppet. One key for a player's horse while she is shown here, across
+    // getting on and off; a new key each time she is shown again (design-epona-p4-fail-0144 P1: the watcher's
+    // scene change or cutscene, not only the rider's new ride).
     std::vector<CoopSpawn::Copy> Plan(const std::optional<std::string>& scene, bool local_event,
                                       const std::vector<CoopPuppet::Remote>& remotes,
                                       std::uint32_t live_puppets, std::uint64_t now_us);
@@ -249,6 +287,13 @@ private:
     std::map<std::uint8_t, std::uint64_t> ridden_keys_;  // P3: RiddenKeys (present thread)
     static constexpr std::uint8_t kShownKept = 0x20;     // P3: kept for a seat that has not let go yet
     std::map<std::uint8_t, std::uint32_t> refused_;  // present thread: number -> mount not made again
+    // design-epona-p4-fail-0144 P1: each player's copy key serial (low 32 bits), and the mount it was given for.
+    // Never reset (Forget too): a key the Director has spent is never planned again. Present thread.
+    struct Serial {
+        std::uint32_t serial = 0;
+        std::uint32_t mount = 0;
+    };
+    std::map<std::uint8_t, Serial> serials_;
 };
 
 // anim-sync-all P1 (coord reports/design-anim-sync-all.md): the horse copies the spawn director has live
