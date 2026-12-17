@@ -91,7 +91,8 @@ public:
                 out.log.push_back("rush end: " + name + " asked by us (not taken): given up after " +
                                   std::to_string(asks_) + " asks");
             } else {
-                out.log.push_back("rush end: " + name + " asked by us (not taken): asked again next");
+                gone_at_ = in.now_us;  // (asked again kGoneUs after the refusal, not into the same busy frame)
+                out.log.push_back("rush end: " + name + " asked by us (not taken): asked again in 2 s");
             }
         }
         if (waiting_ && in.now_us - asked_at_ >= kMaxAgeUs) {
