@@ -496,6 +496,9 @@ bool AskSceneChange(Core::System& system, std::uint64_t main_base, std::string_v
 bool MoveLink(Core::System& system, std::uint64_t main_base, const Vec& to);
 // - test only (`face X Z`): our Link turned on the spot to face the world point (x, z).
 bool FaceLink(Core::System& system, std::uint64_t main_base, float x, float z);
+// - test only (the play-test state's `facing`, fix-tooling-facing-0144): our Link's actor rotation (+0x328, rows of 3,
+//   row-major; the matrix FaceLink writes and the forms read his forward from). Nothing: no Link actor or not read.
+std::optional<std::array<float, 9>> LinkRotation(Core::System& system, std::uint64_t main_base);
 
 // The game's own skip of the event that runs now (SeqOneShotEventRequestForceSkip's call, made from the cave on the
 // game's calc thread): the boss intros' skip, shared with the shared story cutscenes (story-skip-together,

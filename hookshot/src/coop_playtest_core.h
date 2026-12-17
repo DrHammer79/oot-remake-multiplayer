@@ -237,7 +237,13 @@ std::string NotReadyReason(const CoopModJson::Value* status);
 // NotReadyReason). An old snapshot shows null in every Link member (a
 // walk that trusts a stale pos says "arrived" 11 m away) and `"snapshot_stale":true`; `snapshot_present` keeps its number.
 // No reply (`status` null) or no `game`: all null, `snapshot_stale` false (`control` says why).
-std::string LinkMembers(const CoopModJson::Value* status);
+// fix-tooling-facing-0144: `facing` given (degrees, the convention below) replaces Longshot's when the sample is fresh:
+// Longshot's is the map's Player_Rot_For_Map, which stood at one value for a whole session while Link turned and walked.
+std::string LinkMembers(const CoopModJson::Value* status, std::optional<double> facing = std::nullopt);
+// Link's facing in the state's convention (degrees, 0 toward +z, 90 toward +x, in [-180, 180)) from his actor's
+// rotation (rows of 3, row-major: column 2 is the way he faces, as the forms read it). Nothing: non-finite or no
+// flat forward (straight up or down).
+std::optional<double> FacingDegOfRows(const std::array<float, 9>& rows);
 // The state's `room` member (leading comma): the dungeon room our Link stands in, guessed from the rooms table
 // (coop_rooms.h: the puppet pack's coop_rooms.txt, the same guess the Fairy and the joiner use) at the Link sample's
 // `pos`. null when the sample is old or missing, the scene has no rooms (not a dungeon, or no pack) or no placement of

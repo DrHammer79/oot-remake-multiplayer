@@ -30,6 +30,7 @@
 
 #include "common/logging.h"
 #include "coop/host/game_items.hpp"
+#include "coop_boss.h"         // LinkRotation (state: our Link's facing)
 #include "coop_boss_native.h"  // ActionVerbAt (state: our Link's verb)
 #include "coop_camera.h"
 #include "coop_dbno_body.h"    // TheCrawl().OurBsa
@@ -394,7 +395,12 @@ std::string StateMembers(bool full_world = false, std::optional<Value> status = 
         }
         out += RoomMember(status ? &*status : nullptr, scene, rooms);
     }
-    out += LinkMembers(status ? &*status : nullptr);
+    {
+        // fix-tooling-facing-0144: Link's own facing (his actor's rotation), not Longshot's map value (see LinkMembers).
+        std::optional<double> facing;
+        if (const auto rows = CoopBoss::LinkRotation(*g_system, CoopRuntime::MainBase())) facing = FacingDegOfRows(*rows);
+        out += LinkMembers(status ? &*status : nullptr, facing);
+    }
     {
         auto& store = CoopWorldSnapshot::TheStore();
         out += BodyMember(store.Enabled() ? store.Get() : std::nullopt, WorldListNow());

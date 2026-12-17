@@ -959,6 +959,37 @@ TEST_CASE("playtest: LinkMembers shows null for every Link member of an old snap
     CHECK(m.find(",\"snapshot_stale\":true") != std::string::npos);
 }
 
+TEST_CASE("playtest: FacingDegOfRows reads Link's facing from his rotation rows (0 +z, 90 +x)") {
+    const auto turned = [](double deg) {  // a turn about the up axis, as the test `face` line writes it
+        const float r = static_cast<float>(deg * 3.14159265358979323846 / 180.0);
+        return std::array<float, 9>{std::cos(r), 0.0f, std::sin(r), 0.0f, 1.0f, 0.0f, -std::sin(r), 0.0f, std::cos(r)};
+    };
+    for (const double deg : {0.0, 45.0, 90.0, 135.0, -45.0, -90.0, -171.1}) {
+        const auto got = FacingDegOfRows(turned(deg));
+        REQUIRE(got.has_value());
+        CHECK(*got == doctest::Approx(deg).epsilon(1e-4));
+    }
+    const auto back = FacingDegOfRows(turned(180.0));
+    REQUIRE(back.has_value());
+    CHECK(std::abs(std::abs(*back) - 180.0) < 1e-3);       // (the wrap's edge: -180)
+    CHECK(*FacingDegOfRows(turned(270.0)) == doctest::Approx(-90.0));
+    CHECK_FALSE(FacingDegOfRows({1, 0, 0, 0, 0, 1, 0, -1, 0}).has_value());  // forward straight up: no flat facing
+    CHECK_FALSE(FacingDegOfRows({1, 0, NAN, 0, 1, 0, 0, 0, 1}).has_value());
+}
+
+TEST_CASE("playtest: LinkMembers puts Link's own facing over Longshot's map value, only on a fresh sample") {
+    const auto fresh = Status(Snap(998));
+    const std::string m = LinkMembers(&fresh, 12.34);
+    CHECK(m.find(",\"facing\":12.3") != std::string::npos);
+    CHECK(m.find(",\"facing\":90") == std::string::npos);
+    CHECK(m.find(",\"pos\":[1.5,100,-2.5]") != std::string::npos);  // the rest stays Longshot's
+    CHECK(LinkMembers(&fresh, std::nullopt).find(",\"facing\":90") != std::string::npos);  // none read: Longshot's
+    CHECK(LinkMembers(&fresh, NAN).find(",\"facing\":90") != std::string::npos);
+    const auto old = Status(Snap(11890), 12984);
+    CHECK(LinkMembers(&old, 12.34).find(",\"facing\":null") != std::string::npos);  // old: every member null
+    CHECK(LinkMembers(nullptr, 12.34).find(",\"facing\":null") != std::string::npos);
+}
+
 TEST_CASE("playtest: RoomMember gives the room of the nearest placement, null when it cannot know") {
     const CoopRooms::Table rooms(CoopRooms::Parse("Dungeon 3 1.5 100 -4\nDungeon 7 40 100 40\n"));
     const auto fresh = Status(Snap(998), 1000, "\"Dungeon\"");
