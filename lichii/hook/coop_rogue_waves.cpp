@@ -119,6 +119,24 @@ std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players, Plan
             if (BossAt(pick)->pair) out.push_back({pick, false});
             left -= RowAt(pick)->cost;
             boss = true;
+            // B2: 3-4 players from wave 20: a second boss (another kind first), never over kBossRules.most.
+            if (out.size() < kBossRules.most && w >= kBossRules.second_wave &&
+                std::max(1u, players) >= kBossRules.second_players) {
+                std::vector<std::uint8_t> others;
+                for (const std::uint8_t b : bosses) {
+                    if (b != pick && !BossAt(b)->pair && RowAt(b)->cost <= left) others.push_back(b);
+                }
+                std::optional<std::uint8_t> second;
+                if (!others.empty()) {
+                    second = others[SplitMix64(boss_rng) % others.size()];
+                } else if (RowAt(pick)->cost <= left) {
+                    second = pick;
+                }
+                if (second) {
+                    out.push_back({*second, false});
+                    left -= RowAt(*second)->cost;
+                }
+            }
         }
     }
     // P2: a champion wave opens with one champion (its cost from the budget; never an elite).
@@ -153,7 +171,7 @@ unsigned DamagePct(unsigned wave) {
 
 unsigned XpOf(const KindRow& kind, bool elite) {
     if (kind.tier == Tier::boss) {
-        return kind.cost * kWaveRules.boss_xp;
+        return kind.cost * kBossRules.xp;
     }
     if (kind.tier == Tier::champion) {
         return kind.cost * kWaveRules.champion_xp;

@@ -87,8 +87,16 @@ const KindRow* RowAt(std::uint8_t kind);
 const BossRow* BossAt(std::uint8_t kind);
 // The index of an actor name: a wave kind or a boss (nothing for any other).
 std::optional<std::uint8_t> IndexOf(std::string_view actor);
-// B1: a boss wave: every kBossEvery-th wave (10, 20, ...).
-inline constexpr unsigned kBossEvery = 10;
+// design-rogue-bosses: the boss waves' numbers (tuned only here).
+struct BossRules {
+    unsigned every = 10;           // B1: a boss wave every 10th wave (10, 20, ...)
+    unsigned second_wave = 20;     // B2: a second boss from this boss wave on ...
+    unsigned second_players = 3;   // ... with at least this many players (3-4)
+    std::size_t most = 2;          // B2: never more boss entries in a wave (the server's trial_boss live cap)
+    unsigned xp = 3;               // B1: a boss kill: cost x 3
+};
+inline constexpr BossRules kBossRules{};
+inline constexpr unsigned kBossEvery = kBossRules.every;
 inline constexpr bool BossWave(unsigned wave) { return wave >= kBossEvery && wave % kBossEvery == 0; }
 
 // Appendix B, the design numbers (tuned only here).
@@ -103,7 +111,6 @@ struct WaveRules {
     unsigned damage_most_pct = 400;      // protocol kMaxDamagePct
     unsigned elite_xp = 5;               // XpOf an elite: cost x 5
     unsigned champion_xp = 3;            // a champion: cost x 3
-    unsigned boss_xp = 3;                // design-rogue-bosses B1: a boss wave's mini-boss: cost x 3
 };
 inline constexpr WaveRules kWaveRules{};
 
@@ -129,7 +136,8 @@ struct PlanOptions {
 // first wave; a champion wave (CoopRogueElite::ChampionWave) opens with one champion, which no other entry is.
 // B1: with bosses on, a boss wave (BossWave) opens with a boss instead (one picked by the seed among kBossKinds whose
 // first wave is reached and whose arenas mask holds the arena; a pair kind is two entries of one cost); no boss fits:
-// the champion as before.
+// the champion as before. B2: from kBossRules.second_wave with second_players or more, a second boss (another kind
+// when one fits, else the same; its cost from the budget too) unless the first is a pair: at most kBossRules.most.
 std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players, PlanOptions options = {});
 // How many of a plan's first entries are its bosses.
 std::size_t BossEntries(const std::vector<Make>& plan);
