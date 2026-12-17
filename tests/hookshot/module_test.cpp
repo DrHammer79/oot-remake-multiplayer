@@ -3249,12 +3249,12 @@ TEST_CASE("hookshot: map-icons-255-4: the bridge's map change warps run with no 
     REQUIRE(solo_case != std::string::npos);
     CHECK(hook.find("LocalFrameOff(system, true);", solo_case) < hook.find("case CoopSessionEnd::Path::read_only:"));
     // Every warp the bridge sends by the map change event (an entrance, a boss stage, the other age) goes through
-    // MapChange's want_map, which WantsSoloFrame reads, with the window and the starter Frame keeps after it.
+    // MapChange's MapAsk (rca-trial-start-warp-0144), which WantsSoloFrame reads, with the window and the starter Frame keeps after it.
     const std::string tp = ReadFile(kRepo / "lichii" / "hook" / "coop_teleport_game.cpp");
     const auto at = tp.find("bool WantsSoloFrame() {");
     REQUIRE(at != std::string::npos);
     const std::string body = tp.substr(at, tp.find("\n}\n", at) - at);
-    for (const char* part : {"g.starter.active()", "g.trip.phase() != Trip::Phase::idle", "if (g.want_map) return true;",
+    for (const char* part : {"g.starter.active()", "g.trip.phase() != Trip::Phase::idle", "if (g.map_ask.active()) return true;",
                              "g.events_open || g.underway || g.entrance_until_us != 0"}) {
         CHECK(body.find(part) != std::string::npos);
     }
@@ -3928,4 +3928,45 @@ TEST_CASE("hookshot: patches-v4 0082 (live uses U3): the shoot node goes to the 
     CHECK(module.find("w = (w & HOS_COOP_COPY_SHOOT_KEEP) | HOS_COOP_COPY_SHOOT_DONE;") != std::string::npos);
     // N-U4's watch rides the PlayerCamera switcher's wrap, only while a copy can aim.
     CHECK(module.find("if (CoopNativeInput::AimWatch::Watching()) AimWatchCamera(x[0]);") != std::string::npos);
+}
+
+TEST_CASE("hookshot: rca-trial-start-warp-0144: the trial's steps wait for our Link's actor, every map change is held for him") {
+    const std::string rogue = ReadFile(kRepo / "hookshot" / "src" / "coop_rogue_module.cpp");
+    CHECK(rogue.find("bool InGame(CoopHook::MapView& v) { return !CoopSave::OnTitle() && CoopHook::CurrentMapView(v) && v.link; }") !=
+          std::string::npos);
+    // KitIn counts its frames only with Link free (no event), in a row; capped with its line.
+    const auto kit_in = rogue.find("void KitIn(State& s, std::uint64_t now) {");
+    REQUIRE(kit_in != std::string::npos);
+    const std::string kit = rogue.substr(kit_in, 700);
+    CHECK(kit.find("if (!InGame(v) || v.event) {") != std::string::npos);
+    CHECK(kit.find("s.frames = 0;") != std::string::npos);
+    // A run that ends, goes home or starts again drops a held arena ask (never fired in the story save).
+    for (const char* head : {"void Abort(State& s, const std::string& why) {", "void Back(State& s) {", "void RunHome() {",
+                             "void GuestAgain(State& s, std::uint64_t now) {", "void AgainRun(State& s) {"}) {
+        const auto at = rogue.find(head);
+        REQUIRE(at != std::string::npos);
+        CHECK(rogue.substr(at, 1200).find("CoopTeleport::DropMapChange(") != std::string::npos);
+    }
+    // ArenaStep: a given-up map change ends the step at once; 90 s in all.
+    const auto arena = rogue.find("void ArenaStep(State& s, std::uint64_t now) {");
+    REQUIRE(arena != std::string::npos);
+    const std::string step = rogue.substr(arena, 1800);
+    CHECK(step.find("CoopTeleport::MapChangePhase(s.scene)") != std::string::npos);
+    CHECK(step.find("phase == Phase::failed") != std::string::npos);
+    CHECK(step.find("CoopRogue::kGatherMaxMs") != std::string::npos);
+    // The teleport glue: no hold only for the arrival watch's retry any more; Local::link from the reading.
+    const std::string glue = ReadFile(kRepo / "lichii" / "hook" / "coop_teleport_game.cpp");
+    CHECK(glue.find("map_retry &&") == std::string::npos);
+    CHECK(glue.find("g.map_ask.Tick(local, main_base != 0, now)") != std::string::npos);
+    CHECK(glue.find("local.link = reading->link_actor;") != std::string::npos);
+    CHECK(glue.find("if (CoopSave::OnTitle()) DropMapChange(") != std::string::npos);
+    // Heroes vs Villains: the session over, another setup, arrived or given up: its ask ends too.
+    const std::string place = ReadFile(kRepo / "lichii" / "hook" / "coop_hv_place_game.cpp");
+    const auto gone = place.find("void OnDisconnect() {");
+    REQUIRE(gone != std::string::npos);
+    CHECK(place.substr(gone, 500).find("DropStaleAsk();") != std::string::npos);
+    const std::string hook = ReadFile(kRepo / "lichii" / "hook" / "coop_hook.cpp");
+    CHECK(hook.find("view.link = reading->link_actor;") != std::string::npos);
+    CHECK(hook.find("v.link = frame_.link;") != std::string::npos);
+    CHECK(hook.find("out.link = solo.link;") != std::string::npos);
 }
