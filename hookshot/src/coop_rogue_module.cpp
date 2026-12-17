@@ -1295,10 +1295,11 @@ void Frame() {
         SetMe(NowMs(), true);
     }
     if (!g_busy.load(std::memory_order_relaxed)) {   // (nothing under way: the one bool)
-        if (!CoopSave::SessionLive()) return;
+        // (the clock first: an idle game, solo too, takes the save lock 4 times a second, never each frame)
         const std::uint64_t now = NowMs();
         if (now - g_poll_at < kPollMs) return;   // (a guest: the host's trial_run looked at 4 times a second)
         g_poll_at = now;
+        if (!CoopSave::SessionLive()) return;
         if (!HostRunHeard()) return;
         g_busy.store(true, std::memory_order_relaxed);
     }
