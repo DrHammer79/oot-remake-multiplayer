@@ -11,12 +11,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <random>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "common/logging.h"
 #include "coop/host/save_transfer.hpp"
@@ -49,7 +51,13 @@ namespace {
 namespace fs = std::filesystem;
 namespace save = coop::host::save;
 
-constexpr std::uint64_t kSaveWaitMs = 6000;      // our autosave asked: the trip goes on after it, or after this
+// trial-saves-trips-0144: no new save on disk = no trip. Our autosave asked: waited for this long with the pause menu
+// shut (the game may write nothing under it), kSaveCapMs in all; then Start is refused and the story goes on.
+constexpr std::uint64_t kSaveWaitMs = 10000;
+constexpr std::uint64_t kSaveCapMs = 60000;
+constexpr std::uint64_t kMenuLineMs = 1500;      // the menu still open this long after the ask: "close the menu"
+constexpr std::uint64_t kSaveLookMs = 100;       // the story folder looked at this often
+constexpr std::uint64_t kSaveSettleMs = 500;     // the new save's last write this old: whole (progress.sav, caption.sav)
 constexpr std::uint64_t kTitleWaitMs = CoopPauseTab::kToTitleMs + 10000;
 constexpr std::uint64_t kPressLineMs = 20000;    // on the title this long with the run file mounted: "Press Continue"
 constexpr std::uint64_t kArenaWaitMs = 30000;
@@ -57,11 +65,14 @@ constexpr int kHeartsAfterFrames = 60;           // design Not proven 4: the hea
 constexpr std::uint64_t kKitInMaxMs = 60000;     // rca-trial-start-warp-0144: the run file in, Link free by then
 constexpr const char* kDefaultArena = "BarinadeStage";   // design-rogue-core 2 (fallback order: GanondorfStage)
 constexpr const char* kSaveRefusedLine =
-    "Your game could not save just now: the story continues from your last save.";
+    "your game did not save just now, so there is no run and your story goes on. (Is the game's autosave on?)";
 
 // title_load (P1b): Start run on the title: Continue pressed for the story file, then the trip from the game.
 // again_to_title (P1c): Again from the result: the title, the story folder mounted again, then kit_to_title's run file.
 enum class Step { idle, kit_saving, kit_to_title, kit_loading, kit_in, arena, back_to_title, title_load, again_to_title };
+
+// Each slot_NN of a save folder with a progress.sav, and when that was written.
+using SlotTimes = std::map<std::string, fs::file_time_type>;
 
 struct State {
     Step step = Step::idle;
@@ -70,14 +81,19 @@ struct State {
     CoopRogue::Age age = CoopRogue::Age::child;
     std::string own_dir;
     std::string slot_dir;
-    std::optional<fs::file_time_type> saved_at;
+    SlotTimes saves;                              // own_dir's slots when our autosave was asked
+    std::optional<fs::file_time_type> new_save;   // kit_saving: a slot written since, its write time (settling)
+    std::uint64_t new_save_at = 0;                // ... and when that time was first seen
+    std::uint64_t looked = 0;                     // the story folder's last look
+    bool menu_up = false;                         // kit_saving: the pause menu at the last frame
+    bool start = false;   // kit_saving: our own Start, its run begins once the save is in (BeginRun)
     int kit_values = 0;
     int frames = 0;
     bool said_press = false;
     std::string scene;
     bool run = false;   // (P1a) a step of the run's trip, not a dev command's
     // arena (rca-trial-start-warp-0144): the arena's kArenaWaitMs counts from the first real ask, with our Link there
-    // (a load stands it still); the step's own cap is kGatherMaxMs from t0.
+    // (a load stands it still); the step's own cap is kGatherMaxMs from t0. kit_saving: the time with the menu shut.
     std::uint64_t waited = 0;
     std::uint64_t last = 0;
 };
@@ -156,30 +172,58 @@ void Say(const std::string& line) {
     CoopHook::LocalNotice("Trial of Courage: " + line);
 }
 
-std::optional<fs::file_time_type> WriteTime(const std::string& slot_dir) {
-    std::error_code ec;
-    const auto t = fs::last_write_time(fs::path(slot_dir) / std::string(save::kSlotFiles[0]), ec);
-    if (ec) return std::nullopt;
-    return t;
-}
-
 // (Options: title.) rca-trial-start-warp-0144: and our Link's actor (MapView::link): the place and scene are read ~90
 // frames before he stands after a load, and a map change asked then was lost.
 bool InGame(CoopHook::MapView& v) { return !CoopSave::OnTitle() && CoopHook::CurrentMapView(v) && v.link; }
 
+SlotTimes SlotsOf(const std::string& dir) {
+    SlotTimes out;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.size() != 7 || !name.starts_with("slot_")) continue;
+        std::error_code tec;
+        const auto t = fs::last_write_time(it->path() / std::string(save::kSlotFiles[0]), tec);
+        if (!tec) out[name] = t;
+    }
+    return out;
+}
+// The slot of the story folder written since our autosave was asked (the last of them), and when. Told by the slots'
+// own times, not by the newest of the folder: a save dated ahead (the PC's clock set back) never hides the new one.
+std::optional<std::pair<std::string, fs::file_time_type>> NewSlot(const State& s) {
+    std::optional<std::pair<std::string, fs::file_time_type>> out;
+    for (const auto& [name, t] : SlotsOf(s.own_dir)) {
+        const auto was = s.saves.find(name);
+        if (was != s.saves.end() && was->second == t) continue;
+        if (!out || t > out->second) out.emplace((fs::path(s.own_dir) / name).string(), t);
+    }
+    return out;
+}
+
 void Back(State& s);
 void RunHome();
 void StartRun(State& s);
+bool BeginRun(State& s, std::uint64_t now);
 
 // A trip step failed. A run's trip: cancelled (idle at once) while the run file is not mounted; once it is, the run
 // ends and the trip home starts (design 6 P1a fallback: "ToTitle gives up -> run cancelled with a line, state idle").
 void Abort(State& s, const std::string& why) {
     Say(why);
     CoopTeleport::DropMapChange("the trial's trip stopped");   // (a held arena ask never fires in the story save)
-    const bool run = s.run;
+    const bool run = s.run, start = s.start;
     const std::string own = s.own_dir;
+    const bool to_title = s.step == Step::kit_to_title || s.step == Step::again_to_title;
     s = State{};
-    if (!run || g_run.Idle()) return;
+    if (!CoopSave::TrialOn()) {
+        CoopSave::DropTripHold();
+        if (to_title) {
+            std::error_code ec;
+            if (!own.empty()) fs::remove(CoopRogue::MarkerPath(own), ec);   // (nothing mounted: the story never left)
+            // (on the title already: the story file, just saved, is loaded again)
+            if (CoopSave::TitleUp() && CoopSave::SetTrial(false)) CoopTitle::LoadHostSaveOnTitle(false, true);
+        }
+    }
+    if (!run || start || g_run.Idle()) return;
     if (CoopSave::TrialOn()) {
         Say("the run ends: back to your story file.");
         if (g_run.State() != CoopRogue::RunState::leaving) g_run.End(NowMs());
@@ -188,10 +232,7 @@ void Abort(State& s, const std::string& why) {
         return;
     }
     Say("the run is cancelled.");
-    if (!own.empty()) {
-        std::error_code ec;
-        fs::remove(CoopRogue::MarkerPath(own), ec);   // (nothing was mounted: the story folder never left)
-    }
+    g_done_run_id = g_run.Now(NowMs()).run_id;   // (a guest: out of this run, not pulled into it again)
     g_run.Cancel();
     g_in_arena = false;
 }
@@ -221,12 +262,17 @@ void Kit(State& s, bool run = false) {
     s.age = v.adult ? CoopRogue::Age::adult : CoopRogue::Age::child;
     s.own_dir = own;
     s.slot_dir = slot;
-    s.saved_at = WriteTime(slot);
+    s.saves = SlotsOf(own);
     const bool asked = CoopSave::AskOwnAutoSave();
-    Log(std::string("kit: our autosave ") + (asked ? "asked" : "could not be asked") + "; story slot " + slot);
+    Log(std::string("kit: our autosave ") + (asked ? "asked" : "could not be asked") + "; story slot so far " + slot);
+    if (!asked) {
+        s = State{};
+        return Say(kSaveRefusedLine);
+    }
     s.step = Step::kit_saving;
     s.t0 = NowMs();
-    s.until = s.t0 + kSaveWaitMs;
+    s.last = s.t0;
+    s.menu_up = CoopPauseTab::GameMenuUp();
 }
 
 void Arena(State& s, std::string scene) {
@@ -289,19 +335,36 @@ void TimeCmd(const std::string& arg) {
 
 // ---- the frame steps (under g_mutex) ----
 
+// The story's save first (trial-saves-trips-0144): the game rotates its autosaves, so the new save is in another slot of
+// the folder, seldom the slot played before. None in time: no trip, nothing loaded, the story goes on.
 void KitSaving(State& s, std::uint64_t now) {
-    const auto t = WriteTime(s.slot_dir);
-    const bool saved = t && (!s.saved_at || *t != *s.saved_at);
-    if (!saved && now < s.until) return;
-    if (!saved) Say(kSaveRefusedLine);
-    const CoopRogue::Marker m{fs::path(s.slot_dir), CoopRogue::FolderHash(s.slot_dir)};
-    const fs::path marker = CoopRogue::MarkerPath(s.own_dir);
-    const std::string text = CoopRogue::MarkerText(m);
-    std::FILE* f = std::fopen(marker.string().c_str(), "wb");
-    const bool ok = f != nullptr && std::fwrite(text.data(), 1, text.size(), f) == text.size();
-    if (f != nullptr) std::fclose(f);
-    if (!ok || m.files.empty()) return Abort(s, "could not keep the story slot's marker in " + marker.string());
-    Log("kit: story slot hashed (" + std::to_string(m.files.size()) + " files) into " + marker.string());
+    if (s.run && !s.start && g_run.State() == CoopRogue::RunState::leaving) return Abort(s, "the run is over already.");
+    if (CoopSave::OnTitle()) return Abort(s, kSaveRefusedLine);   // (a hand quit: nothing is played that could be saved)
+    const bool menu = CoopPauseTab::GameMenuUp();
+    if (!menu) s.waited += now - s.last;
+    s.last = now;
+    if (menu && !s.said_press && now - s.t0 > kMenuLineMs) {
+        s.said_press = true;
+        Say("close the menu: your game saves first, then the run starts.");
+    }
+    if (std::exchange(s.menu_up, menu) && !menu && !s.new_save) CoopSave::AskOwnAutoSave();   // (the ask may be used up)
+    if (now - s.looked < kSaveLookMs) return;
+    s.looked = now;
+    const auto slot = NewSlot(s);
+    if (!slot) {
+        if (s.waited > kSaveWaitMs || now - s.t0 > kSaveCapMs) Abort(s, kSaveRefusedLine);
+        return;
+    }
+    if (s.new_save != slot->second) {
+        s.new_save = slot->second;
+        s.new_save_at = now;
+    }
+    if (now - s.new_save_at < kSaveSettleMs) return;
+    if (!CoopSave::HoldForTrip(s.own_dir)) return Abort(s, kSaveRefusedLine);
+    s.slot_dir = slot->first;
+    Log("kit: saved: story slot " + s.slot_dir);
+    if (s.start && !BeginRun(s, now)) return;
+    if (s.run) g_base = Base{s.own_dir, s.slot_dir, s.age};
     CoopPauseTab::ToTitle();
     s.step = Step::kit_to_title;
     s.t0 = now;
@@ -310,18 +373,38 @@ void KitSaving(State& s, std::uint64_t now) {
 
 void KitToTitle(State& s, std::uint64_t now) {
     if (!CoopSave::TitleUp()) {
-        if (now > s.until) Abort(s, "the game did not go to its title: no run file made");
+        if (now > s.until) return Abort(s, "the game did not go to its title: no run file made");
+        if (now - s.looked < kSaveLookMs) return;
+        s.looked = now;
+        // (the game saved once more on the way: that slot is the story now. Not looked at on the title: the title's slot
+        // fixes write old slots again, CoopSave::NoteTitle)
+        const auto slot = NewSlot(s);
+        if (slot && !CoopSave::TitleUp()) s.slot_dir = slot->first;
         return;
     }
+    if (s.run && g_run.State() == CoopRogue::RunState::leaving) return Abort(s, "the run is over already.");
+    if (CoopSave::FolderNow() != s.own_dir) return Abort(s, "the story folder is not the one left: no run file made");
+    if (s.run) g_base.slot_dir = s.slot_dir;
     const auto slot = save::read_slot(s.slot_dir);
     if (!slot) return Abort(s, "the story slot could not be read: no run file made");
+    const CoopRogue::Marker m{fs::path(s.slot_dir), CoopRogue::FolderHash(s.slot_dir)};
+    const fs::path marker = CoopRogue::MarkerPath(s.own_dir);
+    const std::string text = CoopRogue::MarkerText(m);
+    std::FILE* f = std::fopen(marker.string().c_str(), "wb");
+    const bool ok = f != nullptr && std::fwrite(text.data(), 1, text.size(), f) == text.size();
+    if (f != nullptr) std::fclose(f);
+    if (!ok || m.files.empty()) return Abort(s, "could not keep the story slot's marker in " + marker.string());
+    Log("kit: story slot hashed (" + std::to_string(m.files.size()) + " files) into " + marker.string());
     int n = 0;
     const auto run = CoopRogue::KitSlot(*slot, s.age, CoopRogue::DefaultKit(), &n);
     const fs::path trial = save::trial_dir_of(s.own_dir);
-    // (design REVIEW FIX: written while the trial folder is NOT mounted; mounted only after, SetTrial(true))
-    const auto result = run ? save::write_trial_save(trial, *run, s.own_dir) : save::WriteResult::failed;
+    // (design REVIEW FIX: written while the trial folder is NOT mounted; mounted only after, SetTrial(true). The settings
+    // files come from the player's own folder, also for a guest that plays the host's save in its co-op folder)
+    const auto result = run ? save::write_trial_save(trial, *run, save::own_dir_of(s.own_dir)) : save::WriteResult::failed;
     if (result != save::WriteResult::written) return Abort(s, "the run file could not be written into " + trial.string());
-    if (!CoopSave::SetTrial(true)) return Abort(s, "the trial folder could not be mounted: the story file stays");
+    if (!CoopSave::SetTrial(true, s.slot_dir)) {
+        return Abort(s, "the trial folder could not be mounted: the story file stays");
+    }
     CoopTitle::LoadHostSaveOnTitle(false, true);
     s.kit_values = n;
     s.step = Step::kit_loading;
@@ -333,6 +416,10 @@ void KitToTitle(State& s, std::uint64_t now) {
 void KitLoading(State& s, std::uint64_t now) {
     CoopHook::MapView v;
     if (InGame(v)) {
+        // (nothing but SetTrial moves the folder during a trip: never an arena trip, a pick or an autosave in the story)
+        if (!CoopSave::TrialOn() || !save::is_trial_dir(CoopSave::FolderNow())) {
+            return Abort(s, "the file loaded is not the run file: no arena");
+        }
         s.step = Step::kit_in;
         s.frames = 0;
         s.until = now + kKitInMaxMs;
@@ -415,12 +502,17 @@ void ArenaStep(State& s, std::uint64_t now) {
     }
 }
 
-// The trip home failed: the run is left idle (the line says where the game stays; /trial back tries again).
+// The trip home failed. A run's goes on trying (trial-saves-trips-0144: left idle, the player went on in the run file as
+// if it were the story); a dev command's ends with its line.
 void BackFailed(State& s, const std::string& why) {
-    const bool run = s.run;
-    Say(why + (run ? ": /trial back tries again" : ""));
-    s = State{};
-    if (run) RunHome();
+    Say(why + (s.run ? ": tried again" : ""));
+    if (!s.run) {
+        s = State{};
+        return;
+    }
+    s.t0 = NowMs();
+    s.until = s.t0 + kTitleWaitMs;
+    if (!CoopSave::OnTitle()) CoopPauseTab::ToTitle();
 }
 
 void BackToTitle(State& s, std::uint64_t now) {
@@ -574,10 +666,20 @@ void StartRun(State& s) {
     Kit(s, true);   // the trip to the arena: autosave, title, run file (its own refusals said there)
     if (s.step != Step::kit_saving) return;
     s.run = true;
-    g_base = Base{s.own_dir, s.slot_dir, s.age};
+    s.start = true;   // (the run begins once the save is in: a Start refused for its save never reaches the guests)
+    CoopHook::LocalNotice("Trial of Courage: saving, then the title screen.");
+}
+
+// Our Start's save is in (KitSaving): the run begins, just before the trip to the title. False: refused with its line.
+bool BeginRun(State& s, std::uint64_t now) {
+    const CoopRogue::StartAsk a = Ask(State{});   // (asked again: the session may have changed while the game saved)
+    if (const std::string why = CoopRogue::StartProblem(a); !why.empty()) {
+        Abort(s, why);
+        return false;
+    }
+    s.start = false;
     g_result.clear();
     g_record = false;
-    const std::uint64_t now = NowMs();
     // design-rogue-bosses B1: the host's boss waves switch rides trial_run's flags (every game plans the same).
     const std::uint8_t flags = static_cast<std::uint8_t>((a.session ? 0u : CoopRogue::kFlagSoloPause) |
                                                          (CoopCoreSwitches::TrialBosses() ? CoopRogue::kFlagBosses : 0u) |
@@ -588,10 +690,10 @@ void StartRun(State& s) {
     g_said_state = CoopRogue::RunState::gather;
     g_said_wave = 0;
     g_said_count = 0;
-    CoopHook::LocalNotice("Trial of Courage: saving, then the title screen.");
     const auto r = g_run.Now(now);
     Log("run: start (run " + std::to_string(r.run_id) + ", arena " + std::string(CoopRogue::ArenaName(r.arena)) +
         "): gather");
+    return true;
 }
 
 void EndRun(State& s) {
@@ -761,6 +863,12 @@ void SessionFrame(State& s, std::uint64_t now) {
         return;
     }
     if (in->run_id == g_done_run_id) return;   // (that run is over for us: the host is on its way back too)
+    // trial-saves-trips-0144: the host's next run while we are still on the way home from the last one: taken once we are
+    // home (else the way home marked the new run as done, RunHome, and we stayed out of it).
+    if (!g_run.Idle() && in->run_id != g_run.Now(now).run_id &&
+        (s.step == Step::back_to_title || (g_run.State() == RS::leaving && s.step == Step::idle))) {
+        return;
+    }
     const bool was_idle = g_run.Idle();
     const std::uint32_t was_id = was_idle ? 0 : g_run.Now(now).run_id;
     g_run.Mirror(*in, now);
@@ -791,8 +899,7 @@ void SessionFrame(State& s, std::uint64_t now) {
             g_run.Drop(now);
             return;
         }
-        s.run = true;
-        g_base = Base{s.own_dir, s.slot_dir, s.age};
+        s.run = true;   // (g_base: once its save is in, KitSaving)
         CoopHook::LocalNotice("Trial of Courage: the host started a run: saving, then the title screen.");
         Log(std::string("run: our trip (guest") + (in->state == RS::gather ? "" : ", mid-run") + ")");
     }
