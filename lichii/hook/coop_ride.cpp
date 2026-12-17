@@ -493,18 +493,24 @@ std::vector<CoopSpawn::Copy> Rides::Plan(const std::optional<std::string>& scene
         // Director makes one actor per key and never twice, and the mount goes up only when the RIDER's side starts
         // again: a watcher who left and came back (or had a cutscene) got the spent key and no horse. A new serial
         // when they were not shown last frame or the mount changed; else the same (riding <-> free, a seat: no blink).
+        // design-epona-p4-fail-0144 P3 (c): the game's own horse only for a player shown by their real Player (it has a
+        // Rider); the stand-in for one shown by a pack puppet. A bound seat keeps the copy it is on.
+        const auto last = drawn_.find(r.number);
+        const bool seated = r.number < 32 && (seated_ & (1u << r.number)) != 0 && last != drawn_.end();
+        const bool real = native_ && (seated ? last->second.real : r.number < 32 && (seat_players_ & (1u << r.number)) != 0);
         Serial& s = serials_[r.number];
-        if (s.serial == 0 || shown_.count(r.number) == 0 || s.mount != mount) {
+        if (s.serial == 0 || shown_.count(r.number) == 0 || s.mount != mount || s.real != real) {
             ++s.serial;
             s.mount = mount;
+            s.real = real;
         }
         c.key = kKeyBit | (std::uint64_t(r.number) << 32) | s.serial;
         c.actor = seat_only ? std::string(kHorse) : ride->message.horse;
         // design-epona-native-seat-0144 P1: the game's own horse (her brain held by the Director's hold entry,
         // CopyHorseActors), placed with her setter so her physics takes the place written.
-        c.real = native_;
-        c.setter = native_;
-        const auto last = drawn_.find(r.number);
+        c.real = real;
+        c.setter = real;
+        if (native_ && !real) stand_in_keys_.insert(c.key);
         if (got_off) {
             c.position = last->second.position;
             c.rotation = last->second.rotation;
@@ -549,7 +555,7 @@ std::vector<CoopSpawn::Copy> Rides::Plan(const std::optional<std::string>& scene
                                               std::int64_t(now_us) - std::int64_t(ride->at_us));
             c.animation = std::move(a);
         }
-        drawn_[r.number] = Drawn{c.position, c.rotation.value_or(Mat3{1, 0, 0, 0, 1, 0, 0, 0, 1}), now_us, c.key, c.actor};
+        drawn_[r.number] = Drawn{c.position, c.rotation.value_or(Mat3{1, 0, 0, 0, 1, 0, 0, 0, 1}), now_us, c.key, c.actor, c.real};
         out.push_back(std::move(c));
         shown[r.number] = got_off ? kShownOff : unridden ? proto::kRideFree : seat_only ? kShownSeat : proto::kRideRiding;
     }
@@ -557,7 +563,7 @@ std::vector<CoopSpawn::Copy> Rides::Plan(const std::optional<std::string>& scene
     // first: get-off, Rider idle, unbind) stays where it was last drawn, same key, whatever else ended this frame.
     ridden_keys_.clear();
     for (const auto& [number, how] : shown) {
-        if (how == proto::kRideRiding || how == kShownSeat) {
+        if ((how == proto::kRideRiding || how == kShownSeat) && drawn_[number].real) {
             ridden_keys_[number] = drawn_[number].key;
         }
     }
@@ -570,8 +576,8 @@ std::vector<CoopSpawn::Copy> Rides::Plan(const std::optional<std::string>& scene
         c.actor = d.actor.empty() ? std::string(kHorse) : d.actor;
         c.position = d.position;
         c.rotation = d.rotation;
-        c.real = native_;
-        c.setter = native_;
+        c.real = d.real;
+        c.setter = d.real;
         out.push_back(std::move(c));
         shown[number] = kShownKept;
     }
@@ -596,16 +602,16 @@ std::vector<CoopSpawn::Copy> Rides::Plan(const std::optional<std::string>& scene
         } else if (how == kShownSeat) {
             changes_.push_back("P" + std::to_string(number) + " rides on their screen with no PLAYER_RIDE from " +
                                "their game: " + std::string(kHorse) + " under them at the seat (horse copy " +
-                               CopyName() + ")");
+                               CopyName(drawn_[number].real) + ")");
         } else if (how == proto::kRideRiding) {
             changes_.push_back("P" + std::to_string(number) + " rides " +
                                rides[number].message.horse + " (horse copy " +
-                               CopyName() + (before != 0 ? ", the same copy)" : ")"));
+                               CopyName(drawn_[number].real) + (before != 0 ? ", the same copy)" : ")"));
         } else {
             changes_.push_back("P" + std::to_string(number) + "'s " + rides[number].message.horse +
                                (before != 0 ? std::string(" waits, nobody on her (the same copy)")
                                             : " is here, nobody on her (horse copy " +
-                                                  CopyName() + ")"));
+                                                  CopyName(drawn_[number].real) + ")"));
         }
     }
     for (const auto& [number, how] : shown_) {
@@ -640,8 +646,8 @@ void Rides::Refuse(std::uint8_t number) {
                        "made again until their next ride (read guard)");
 }
 
-std::string Rides::CopyName() const {
-    return native_ ? "the game's " + std::string(kHorse) + ", brain held" : std::string(kHorseStandIn);
+std::string Rides::CopyName(bool real) {
+    return real ? "the game's " + std::string(kHorse) + ", brain held" : std::string(kHorseStandIn);
 }
 
 std::vector<std::string> Rides::Changes() {
@@ -798,7 +804,10 @@ public:
         // one the director has live is known to every scan of ours (and the hold) before the walk below.
         rides_.SetNative(HorseSeatOn());
         if (rides_.Native()) {
-            const auto live = CoopSpawn::TheDirector().Live();
+            rides_.SetSeatPlayers(CoopPuppet::HorseSeatPlayers());
+            auto live = CoopSpawn::TheDirector().Live();
+            // (P3 (c): a stand-in under a pack puppet is no horse of the game's: never held, locked or refused)
+            std::erase_if(live, [this](const auto& copy) { return rides_.StandInKey(copy.first); });
             for (const RefusedHorse& refused : TakeRefusedCopyHorses()) {
                 for (const auto& t : PoseTargets(live)) {
                     if (t.actor == refused.actor) {

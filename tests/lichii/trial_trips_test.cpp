@@ -32,6 +32,13 @@
 #include <vector>
 
 #include <enet/enet.h>
+#ifdef _WIN32
+// windows.h, through enet.h, makes these words macros; the hook headers below use them as names.
+#undef near
+#undef far
+#undef small
+#undef Yield
+#endif
 
 #include "../test_temp.h"
 #include "common/fs/path_util.h"

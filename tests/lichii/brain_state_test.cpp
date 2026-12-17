@@ -2058,3 +2058,43 @@ TEST_CASE("fix-twinrova-merge-0144: ForceMerge sets a sister's own DungeonBossKo
     for (const auto& n : t.TakeNotes()) said += n.find("IsDamagedDie not found: not set") != std::string::npos;
     CHECK(said == 1);
 }
+
+TEST_CASE("build-twinrova-sisters-idle-0144: ClearLock sets a sister's own lock flag false by name, no key: nothing") {
+    constexpr std::uint64_t kKotake = 0x1100000, kKoume = 0x1200000, kBoardK = 0x2100000;
+    constexpr char kLockKey[] = "DungeonBossKotake_IsStateChangeLockedByAnime";
+    FakeGuest g;
+    g.Blackboard(kKotake, kBoardK, {}, {{"IsRequestEvent", 1}, {kLockKey, 1}});
+    Table t;
+    t.Publish(std::vector<Member>{{kKotake, Role::owner, 1, "Enemy_DungeonBoss_Kotake", false},
+                                  {kKoume, Role::owner, 1, "Enemy_DungeonBoss_Koume", false}});
+    Frame(t, g);
+    CHECK(LockKeysOf("Enemy_DungeonBoss_Twinrova").empty());
+    CHECK(t.LockRead(kKotake) == std::optional<bool>(true));
+    CHECK_FALSE(t.LockRead(kKoume));  // her brain not there
+    for (int i = 0; i < 3; ++i) Frame(t, g);
+    CHECK(g.sets.empty());  // never by itself
+    CHECK_FALSE(t.ClearLock(0x9900000));
+    CHECK(t.ClearLock(kKotake));
+    // A frame whose call was not made: asked again.
+    REQUIRE(t.Step(g, false, 0, kMain));
+    CHECK(g.Bool(kBoardK, 1));
+    for (int i = 0; i < 3; ++i) Frame(t, g);
+    CHECK(g.sets == std::vector<std::string>{kLockKey});
+    CHECK_FALSE(g.Bool(kBoardK, 1));
+    CHECK(g.Bool(kBoardK, 0));  // every other flag is her own AI's
+    CHECK(t.LockRead(kKotake) == std::optional<bool>(false));
+    // Already false: no call. No brain (gone, or loading): no call, one note.
+    g.sets.clear();
+    t.TakeNotes();
+    CHECK(t.ClearLock(kKotake));
+    CHECK(t.ClearLock(kKoume));
+    for (int i = 0; i < 3; ++i) Frame(t, g);
+    CHECK(g.sets.empty());
+    int not_found = 0, nothing = 0;
+    for (const auto& n : t.TakeNotes()) {
+        not_found += n.find("IsStateChangeLockedByAnime not found") != std::string::npos;
+        nothing += n.find("nothing to clear") != std::string::npos;
+    }
+    CHECK(not_found == 1);
+    CHECK(nothing == 1);
+}

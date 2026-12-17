@@ -330,6 +330,8 @@ enum class Role : std::uint8_t { owner, copy };
 // Twinrova hand-over (tw-handover-3): a boss whose copy holds its own AI's starts of a move other than the owner's
 // (Table::OnActionVerb, answered busy) so its AI asks the owner's move when the owner's put-in comes. Twinrova only.
 bool HoldsOwnStarts(std::string_view name);
+// build-twinrova-sisters-idle-0144: Kotake or Koume, the two her battle manager orders (not merged Twinrova).
+bool IsTwinrovaSister(std::string_view name);
 
 // Whether a plain enemy's death runs here now: its life is 0 in our game, or its owner's died.
 bool PlainDeath(std::optional<std::int32_t> life, bool owner_dead);
@@ -987,6 +989,16 @@ public:
     // (start-over of an attack, a re-choice) already decides after them.
     void StateChanged(std::uint64_t actor);
 
+    // build-twinrova-sisters-idle-0144 (rca-twinrova-sisters-idle-0144, P1): Twinrova's sisters just made ours whose AI
+    // chooses again (since the last call): their lock flag is to be cleared (CoopBrainState::Table::ClearLock). The
+    // brain verb waits kUnlockWaitSteps for it, so the flag goes in first.
+    std::vector<std::uint64_t> TakeLockClears();
+    // P2 (coop_boss_sisters.h): this boss is alive and fighting here (its fight begun, no event on it, not dying).
+    bool FightRuns(std::uint64_t actor) const;
+    // P2: ours and fighting: its AI chooses again from its root brain verb, kUnlockWaitSteps from now. False: not so.
+    bool ChooseAgain(std::uint64_t actor);
+    static constexpr std::uint64_t kUnlockWaitSteps = 3;
+
     // Lines for the log since the last call (first sightings, first applies).
     std::vector<std::string> TakeNotes();
     // tooling-crash-record-boss-brains-0144 (reports/rca-crash-null-node-800e9a54-0144.md, rows 1313/1281/1296/523): the
@@ -1235,6 +1247,7 @@ private:
         std::uint64_t hold_asks = 0;
         int hold_rechoices = 0;
         bool rechoose = false;
+        std::uint64_t unlock_until = 0;  // build-twinrova-sisters-idle-0144: `rechoose` waits until this step
         // Row 149: made ours between moves (resume) at this step, its old owner's move state not yet put in (StateChanged).
         std::optional<std::uint64_t> resumed_at;
         // The move last re-chosen as stuck, and how often. The re-choice itself makes its AI ask another move
@@ -1428,6 +1441,8 @@ private:
     bool event_all_ = true;          // the last SetEvent held every entry (no keeps_running)
     std::vector<std::string> dying_;  // the bodies whose death has begun (SetDying)
     bool Dying(std::string_view name) const;
+    static bool FightRuns(const Entry& e, bool not_begun);
+    std::vector<std::uint64_t> lock_clears_;  // (TakeLockClears)
     std::vector<std::string> not_begun_;  // the bodies whose fight has not begun here (SetNotBegun)
     bool NotBegun(std::string_view name) const;
     std::vector<std::uint64_t> parts_dying_;  // fix-discord-u16-b1 (SetPartsDying)
