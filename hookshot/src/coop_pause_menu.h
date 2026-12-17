@@ -258,7 +258,7 @@ struct Session {
         std::string problem;          // why Start cannot be pressed now (StartProblem; "" it can)
         std::string result;           // P1c, at the result: "Wave 5   3:07   14 kills"
         bool record = false;          // and it is a new record
-        bool shown = false;           // build-hide-trial-0144: LICHII_COOP_TRIAL=1; false: no Trial of Courage row/page
+        bool shown = true;            // false: LICHII_COOP_TRIAL=0, no Trial of Courage row/page (build-unhide-trial-0144)
         bool operator==(const Trial&) const = default;
     };
     Trial trial;

@@ -1948,7 +1948,7 @@ void Act(const Request& r) {
         break;
     case Request::Kind::kTrialStart:   // design-rogue-core P1b: the module says each step in the chat
         CoopRogueModule::MenuStart();
-        g_menu.SetNote({"Trial of Courage: saving, then the title screen."});
+        g_menu.SetNote({"Trial of Courage: close this menu to save, then the title screen."});
         break;
     case Request::Kind::kTrialAgain:   // design-rogue-core P1c
         CoopRogueModule::MenuAgain();
