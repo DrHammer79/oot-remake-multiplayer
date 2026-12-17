@@ -430,6 +430,12 @@ class Client {
   // ENet's intercept: a datagram on this client's socket from that address (network order); true when it was a way
   // probe (taken or not), which ENet must never see.
   bool on_raw(std::uint32_t from_host, std::uint16_t from_port, std::span<const std::uint8_t> data);
+  // ENet's intercept, for any other datagram (phase 2): one from the way the session does not use now (the first way's
+  // address, or the Steam way's port) is ENet's too: the address is set to the peer's, so ENet takes it. Nothing else
+  // changes.
+  void take_other_way(std::uint32_t& from_host, std::uint16_t& from_port, std::span<const std::uint8_t> data) const;
+  // The way the session uses now ("Steam", or the first way's name); empty without a STEAM_PATH. Same thread as service().
+  std::string way_in_use() const;
   // Says goodbye to the server if connected and stops for good.
   void stop();
 
@@ -656,8 +662,15 @@ class Client {
   std::optional<std::uint64_t> steam_host_news_;
   std::uint16_t steam_way_port_ = 0;
   std::unique_ptr<PathPair> path_pair_;
+  // The address this connection was made to (ENet's form): the first way, where the session goes back to. And whether
+  // the next attempt goes over the Steam way (a rejoin after a drop alternates first way, Steam way: design 4.4).
+  std::uint32_t first_host_ = 0;
+  std::uint16_t first_port_ = 0;
+  bool steam_attempt_ = false;
   void on_steam_path(const protocol::SteamPath& path);
   void service_path_pair(std::uint64_t now);
+  // ENet's peer sends on the way the path pair uses (none: the first way); in-flight reliable data goes again at once.
+  void follow_way();
   std::unique_ptr<LateRound> late_round_;  // service(): a late round reads before ENet judges (enet_late_round.hpp)
   std::uint32_t name_taken_retries_ = 0;
   bool small_datagrams_ = false;
