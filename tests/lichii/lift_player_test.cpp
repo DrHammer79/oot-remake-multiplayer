@@ -4824,5 +4824,5 @@ TEST_CASE("lift player: a character carrier's arms first, then the bind (fix-car
     const std::string src = SourceOf("coop_puppet.cpp");
     CHECK(src.find("slot.third_hold.Frame(want, held, other, busy || arms_wait)") != std::string::npos);
     CHECK(src.find("(slot.third_carried != 0 && slot.third_arming)") != std::string::npos);
-    CHECK(src.find("th::CarrierArmsFirst(IsCharacterActor(slot.actor_name) ||") != std::string::npos);
+    CHECK(src.find("th::CarrierArmsFirst(OwnSkeleton(slot.actor_name) ||") != std::string::npos);
 }

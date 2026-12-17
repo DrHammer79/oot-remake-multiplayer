@@ -17,6 +17,7 @@ alone (write_skins), every other model and the pack are built.
 import hashlib
 import json
 import os
+import re
 import struct
 
 from . import bfres, byml, zs
@@ -37,6 +38,10 @@ CODE_EXTS = (".dll", ".exe", ".nro", ".nso", ".nsp", ".ips", ".pchtxt", ".bat", 
 CODE_DIRS = ("exefs", "cheats")
 # Beside romfs (the folder's top only): the model's own description and its maker's notes, never read as anything.
 TOP_DOCS = (".md", ".txt")
+# Phase 3 (r2.3): a tunic made for the model, beside its body: Model/Armor_<Age>_<name>.Armor_<Age>_<name>.bfres.zs (the
+# game's own item model names). Worn on the model's puppet as the item's copy <item>_Skin_<id> (skin.gear_items), on
+# your own Link as a self file; the game's item, which every other Link wears, is never changed.
+ARMOR_RE = re.compile(r"^Model/(Armor_(?:Adult|Child)_[A-Za-z0-9_]+)\.\1\.bfres\.zs$")
 
 
 class ModelError(ValueError):
@@ -60,6 +65,31 @@ def skin_model(skin_id, variant):
 
 def model_info_path(skin_id, variant):
     return f"Component/ModelInfo/{project(skin_id, variant)}.engine__component__ModelInfo.bgyml"
+
+
+def armor_item(rel):
+    """The item of a tunic model path (ARMOR_RE: Model/Armor_Adult_Zora.Armor_Adult_Zora.bfres.zs -> Armor_Adult_Zora),
+    else None."""
+    m = ARMOR_RE.match(rel)
+    return m.group(1) if m else None
+
+
+def armor_variant(item):
+    return "Adult" if item.startswith("Armor_Adult_") else "Child"
+
+
+def gear_project(skin_id, item):
+    """A tunic's own project (CoopSkin_<id>_<item>): the mod's model under it, as the body's (project())."""
+    return f"CoopSkin_{skin_id}_{item}"
+
+
+def gear_model(skin_id, item):
+    """The mod's tunic model under the skin's project (a pack path; the file is the mod's, unchanged)."""
+    return f"Model/{gear_project(skin_id, item)}.{item}.bfres.zs"
+
+
+def gear_info_path(skin_id, item):
+    return f"Component/ModelInfo/{gear_project(skin_id, item)}.engine__component__ModelInfo.bgyml"
 
 
 def scan(mod_dir):
@@ -119,15 +149,15 @@ def check_layout(mod_dir, romfs, files):
                 bad.append(rel)
             continue
         r = rel[len(head):]
-        if r in models or (r.startswith("Tex/") and r.count("/") == 1 and r.endswith(".bntx.zs")):
+        if r in models or armor_item(r) or (r.startswith("Tex/") and r.count("/") == 1 and r.endswith(".bntx.zs")):
             continue
         if not head and top_doc(r):
             continue
         bad.append(rel)
     if bad:
         raise ModelError(", ".join(bad[:5]) + (f" and {len(bad) - 5} more" if len(bad) > 5 else "")
-                         + ": not a model's file (only romfs/Model/Player_<Age>.Player_<Age>.bfres.zs and romfs/Tex/"
-                         "*.bntx.zs; a tunic comes later)")
+                         + ": not a model's file (only romfs/Model/Player_<Age>.Player_<Age>.bfres.zs, a tunic's "
+                         "romfs/Model/Armor_<Age>_<name>.Armor_<Age>_<name>.bfres.zs and romfs/Tex/*.bntx.zs)")
 
 
 def romfs_files(romfs, files=None, mod_dir=None):
@@ -280,6 +310,75 @@ def check_model_only(romfs, files, dicts, read, game_read, game_has, game_table,
         # ~320 KB over its raw size).
         model_sizes[v] = round_up(entry + max(0, len(data) - len(game_data)))
     return models, tex_sizes, model_sizes
+
+
+def check_armors(romfs, files, dicts, read, game_read, game_has, game_table):
+    """Phase 3 (r2.3): K3-K5, K7 and K10 for the tunics of a model-only folder (ARMOR_RE), after check_model_only (K1,
+    K6 and K8 checked its textures). A tunic binds to Link's bones by name (the game's tunic does), so each bone is the
+    game tunic's or Link's; its textures are the mod's or the game's. Returns {item: (mod path, size entry)}; ModelError
+    on any refusal (the whole model is refused, as for its body: one folder, one hash)."""
+    tex_names = {f[len("Tex/"):-len(".bntx.zs")] for f in files if f.startswith("Tex/") and f.endswith(".bntx.zs")}
+    out = {}
+    players = {}
+    for rel in files:
+        item = armor_item(rel)
+        if item is None:
+            continue
+        entry = game_table.get(rel[:-3])
+        if not game_has(rel) or entry is None:
+            raise ModelError(f"{rel}: the game has no such tunic model (or no size for it) to measure it by")
+        data = unpack(rel, read(os.path.join(romfs, *rel.split("/"))), dicts, MAX_MODEL_RAW)
+        v = armor_variant(item)
+        try:
+            mine = bfres.Bfres(data)   # K4
+            game_data = dicts.decompress(game_read(rel))
+            game = bfres.Bfres(game_data)
+            if v not in players:
+                players[v] = bfres.Bfres(dicts.decompress(game_read(player_model(v)))).skeleton()
+        except (ValueError, struct.error, IndexError, KeyError, OSError) as e:
+            raise ModelError(f"{rel}: not a model the game reads ({e})")
+        if mine.model.name != item:
+            raise ModelError(f"{rel}: its model is named {mine.model.name}, not {item}")
+        # K5: every bone one the game's tunic or Link has (it follows Link's bones by name), its skin table and weights
+        known = {b.name for b in game.skeleton()} | {b.name for b in players[v]}
+        ours = mine.skeleton()
+        stray = [b.name for b in ours if b.name not in known]
+        if stray:
+            raise ModelError(f"{rel}: bone {stray[0]} is neither the game's tunic's nor Link's: it would not follow Link")
+        if any(i >= len(ours) for i in mine.model.matrix_bones):
+            raise ModelError(f"{rel}: a skin index names a bone it does not have")
+        if any(s.skin_count > MAX_SKIN_COUNT for s in mine.model.shapes):
+            raise ModelError(f"{rel}: a shape with more than {MAX_SKIN_COUNT} skin indices per vertex")
+        # K7: the mod's textures, the game's, or one the game's own tunic names (not the game's own names it would
+        # change for everyone: K6 refused those already)
+        theirs = _textures(game.model)
+        missing = sorted(t for t in _textures(mine.model)
+                         if t not in tex_names and t not in theirs and not game_has(f"Tex/{t}.bntx.zs")
+                         and game_table.get(f"Tex/{t}.bntx") is None)
+        if missing:
+            raise ModelError(f"{rel}: {len(missing)} textures are in neither the model nor the game ("
+                             + ", ".join(missing[:5]) + (" ..." if len(missing) > 5 else "")
+                             + "): a tunic ships every texture it names, under names of its own")
+        out[item] = (rel, round_up(entry + max(0, len(data) - len(game_data))))   # K10
+    return out
+
+
+def gear_self_pack(game_members, item, skin_id, fmdb):
+    """(pack bytes, ActorParam bytes, ModelInfo bytes) of your own Link's tunic in the model: the game's item pack, its
+    ActorParam naming a ModelInfo of the skin's own (gear_info_path) with the game's FmdbName and the project
+    CoopSkin_<id>_<item>. Put over Pack/Actor/<item>.pack.zs for the wearer only (the kit), as the body's self pack."""
+    from .build import actor_param_path
+    from . import sarc
+    ap = actor_param_path(item)
+    if ap not in game_members:
+        raise ModelError(f"the game's {item} pack has no {ap}")
+    doc = byml.loads(game_members[ap])
+    doc.setdefault("Components", {})["ModelInfoRef"] = "?" + gear_info_path(skin_id, item)
+    info = byml.dumps({"FmdbName": fmdb, "ModelProjectName": gear_project(skin_id, item)})
+    out = dict(game_members)
+    out[ap] = byml.dumps(doc)
+    out[gear_info_path(skin_id, item)] = info
+    return sarc.write(out), out[ap], info
 
 
 def read_meta(mod_dir):
