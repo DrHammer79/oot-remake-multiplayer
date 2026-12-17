@@ -10521,12 +10521,12 @@ TEST_CASE("design-boss-softlocks-0144 4a: a finder whose intro never ends gives 
   h.clear();
   ObjectState intro = state_at(0, 12);
   intro.animation = Animation{"C01-Enemy_DungeonBoss_Gohma-A-0", 1.0f, 1.0f};
-  for (std::uint64_t t = 0; t < 4 * kSecond; t += 250'000) {
+  for (std::uint64_t t = 0; t < 3 * kSecond; t += 250'000) {  // about 4 s since the ask: kept
     h.receive(2, ObjectSample{0, placed(7), 1, intro}, kChannelObjectSamples);
     h.run(250'000);
   }
   CHECK(messages_to<HandoverAsk>(h, 2).empty());
-  for (std::uint64_t t = 0; t < 3 * kSecond; t += 250'000) {
+  for (std::uint64_t t = 0; t < 3 * kSecond; t += 250'000) {  // past 5 s: to the ready game
     h.receive(2, ObjectSample{0, placed(7), 1, intro}, kChannelObjectSamples);
     h.run(250'000);
   }
