@@ -14959,3 +14959,25 @@ TEST_CASE("steam ways: a public or official game takes no STEAM_HERE unless stea
   CHECK_FALSE(is_same_network(0x7f000001u));
   CHECK_FALSE(is_same_network(0x7f00002au));
 }
+
+TEST_CASE("a mirror body goes to the sender's place only (design-boss-darklink-morpha-0144 B2)") {
+  ObjectHarness h;
+  h.receive(1, sample_in("WaterTemple"), kChannelPlayerSamples);
+  h.receive(2, sample_in("WaterTemple"), kChannelPlayerSamples);
+  h.receive(3, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.clear();
+  const MirrorBody on{0, 1, kMirrorOn, "WaterTemple", {-77.9f, 125.5f, -61.0f}, 0.5f, "Wait", 3.0f};
+  h.receive(1, on, kChannelPlayerSamples);
+  const auto got = messages_to<MirrorBody>(h, 2);
+  REQUIRE(got.size() == 1);
+  CHECK(got.front().player_number == 1);
+  CHECK(got.front().animation == "Wait");
+  CHECK(messages_to<MirrorBody>(h, 3).empty());  // another place
+  CHECK(messages_to<MirrorBody>(h, 1).empty());  // never back to its sender
+  // Its off, on the session channel, the same way.
+  h.clear();
+  h.receive(1, MirrorBody{0, 1, 0, "WaterTemple", {}, 0.0f, "", 0.0f}, kChannelSession);
+  REQUIRE(messages_to<MirrorBody>(h, 2).size() == 1);
+  CHECK((messages_to<MirrorBody>(h, 2).front().flags & kMirrorOn) == 0);
+  CHECK(messages_to<MirrorBody>(h, 3).empty());
+}

@@ -36,7 +36,7 @@ enum class Lane : std::uint8_t {
   input,        // PLAYER_INPUT
   objects,      // OBJECT_SAMPLE, WORLD_MOVE, PLATFORM_CLOCK, PLATFORM_COUNTER
   sounds,       // LINK_SOUND, LINK_EFFECT, EMOTE, the ocarina
-  navi,         // NAVI_SAMPLE, NAVI_STATE
+  navi,         // NAVI_SAMPLE, NAVI_STATE, MIRROR_BODY
   voice,        // VOICE_FRAME
 };
 inline constexpr std::size_t kLanes = 12;
