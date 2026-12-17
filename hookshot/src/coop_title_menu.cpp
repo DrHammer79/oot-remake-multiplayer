@@ -483,6 +483,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     o.original_game = On(IniGet(options_ini, "original_game"));
     o.list_room = On(IniGet(options_ini, "list_room"));
     o.public_game = On(IniGet(options_ini, "public_game"));
+    o.friends_only = On(IniGet(options_ini, "friends_only"));   // (design-lobby-sections-0144 phase 2: unset = off)
     o.upnp = !Off(IniGet(options_ini, "upnp"));
     if (const auto v = IniGet(options_ini, "server_password"); v && PasswordOk(*v)) {
         o.password = *v;
@@ -620,6 +621,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     o = IniUnset(o, "same_network_open");
     o = list_room ? IniSet(o, "list_room", "on", true) : IniUnset(o, "list_room");
     o = public_game ? IniSet(o, "public_game", "on", true) : IniUnset(o, "public_game");
+    o = friends_only ? IniSet(o, "friends_only", "on", true) : IniUnset(o, "friends_only");
     // (the relay: the kit's default needs no line; a room name, or none)
     // A line whose value did not change is kept as the player wrote it (its spacing and a comment after it).
     if (std::string(Trim(IniGet(o, "relay").value_or(kDefaultRelay))) != relay) {
