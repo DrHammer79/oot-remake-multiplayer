@@ -78,6 +78,7 @@ std::array<std::atomic<std::uint32_t>, 32> g_native_swap_gap_mm{};
 std::array<std::atomic<std::uint64_t>, 32> g_object_native{};  // row 414: NativelyHeldObjects (by player)
 std::array<std::atomic<std::uint64_t>, 32> g_bomb_held{};      // row 414 step 2: SetBombHolders (by player)
 std::array<std::atomic<std::uint64_t>, 32> g_bomb_in_hands{};  // row 501 F3a: SetBombHolders' in_hands (by player)
+std::array<std::atomic<std::uint8_t>, 32> g_native_in_hand{};  // design-native-copies-default-0144 P3: NativeInHand
 std::atomic<std::uint32_t> g_bomb_real{0};  // row 501 F3a: HoldsBombAsRealPlayer (bit = player)
 std::atomic<std::uint32_t> g_hold_ready{0};                    // row 414 step 2: ObjectHoldReady (bit = player)
 // Row 511 G1: CarrierHere (by player; CoopLiftPlayer::CarrierHere values): set by the director's frame of each live
@@ -2666,6 +2667,22 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             break;
         }
         slot.in_hand = static_cast<std::uint8_t>(slot.in_hand ^ bit);
+        if (RemoteNative(slot) && state == addr::kEquipStateAway && slot.hold_slot >= 0 &&
+            static_cast<std::size_t>(slot.hold_slot) < slot.hold_fight_ms.size()) {
+            // design-native-copies-default-0144 P3 (N-E1): the real Player's own Player code put away a piece their
+            // bit asks in hand. Twice within kFightMs: that slot is not counted in hand for kFightingMs (the Planner
+            // keeps a player with it drawn on their look donor); Hold asks it again as on a puppet.
+            std::uint64_t& last = slot.hold_fight_ms[static_cast<std::size_t>(slot.hold_slot)];
+            ++slot.hold_fights;
+            if (last != 0 && now_ms - last <= NativeGear::kFightMs && (slot.hold_fighting & bit) == 0) {
+                slot.hold_fighting = static_cast<std::uint8_t>(slot.hold_fighting | bit);
+                slot.hold_fighting_until_ms = now_ms + NativeGear::kFightingMs;
+                Say(who + " real Player puts equipment slot " + std::to_string(slot.hold_slot) +
+                    " away by itself again (N-E1 fight): not counted in hand for " +
+                    std::to_string(NativeGear::kFightingMs / 1000) + " s, their look donor shows it drawn");
+            }
+            last = std::max<std::uint64_t>(now_ms, 1);
+        }
         // Said once until a check finds it holding: an animation that keeps
         // undoing it would otherwise log twice a second.
         if ((slot.hold_said & bit) == 0) {
@@ -3072,6 +3089,21 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (slot.body_move) return Move(slot, guest);
             if (!RemoteNative(slot) || t == nullptr) return std::nullopt;  // a local co-op player's: its own game's
             if (auto c = Equip(slot, *t, guest, now_ms)) return c;
+            // design-native-copies-default-0144 P3: their pieces in hand and their lit stick's flame on their real
+            // Player, with the puppet's own calls (Hold: the game's change state; CoopPuppetFlame). Hold runs parked
+            // too, so a piece is in hand before the body is shown (the Planner shows it walking with the piece out only
+            // once it is: NativeInHand); the flame burns only while this body is the one drawn.
+            NativeGearStep(slot, *t, now_ms);
+            if (auto c = Hold(slot, *t, guest, now_ms)) return c;
+            if (t->lit || slot.flame.on || slot.flame.next != CoopPuppetFlame::State::Step::none) {
+                if (auto c = CoopPuppetFlame::Next(slot.flame, t->lit.value_or(0), t->drawn.value_or(0),
+                                                   TargetDrawn(*t) && !slot.native_parked, guest, input_.main_base,
+                                                   slot.actor, slot.block, "P" + std::to_string(slot.number),
+                                                   [this](const std::string& line) { Say(line); })) {
+                    pending_ = Pending::flame;
+                    return c;
+                }
+            }
             if (auto c = OcarinaLongCall(slot, t, guest, now_ms)) return c;  // design-ocarina-songs-heard
             // Row 510: their sounds and effects on their real Player while it is shown, as on a puppet (HeardCall); a
             // parked one plays none (their donor stands in and is heard), and their Navi's keys stay on this, their
@@ -3501,6 +3533,11 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.in_hand = 0;
     slot.hold_known = 0;
     slot.hold_retry_ms = 0;
+    slot.hold_fight_ms = {};
+    slot.hold_fighting = 0;
+    slot.hold_fighting_until_ms = 0;
+    slot.hold_fights = 0;
+    if (slot.number < kDonorBase) SetNativeInHand(slot.number, 0);   // (a new actor holds nothing yet)
     slot.hold_id = {};
     slot.far_since_ms = {};
     slot.rewear_tries = {};
@@ -4791,6 +4828,33 @@ void Director::LeftBehind(Slot& slot, Guest& guest, std::uint64_t now_ms) {
 // follows it) both hands hold the Ocarina, as on the player's own Link: every
 // hand-slot piece is put away then, whatever their drawn bits say
 // (held-ocarina-b: players saw a shield in the hand of an Ocarina player).
+void Director::NativeGearStep(Slot& slot, const Target& target, std::uint64_t now_ms) {
+    if (slot.hold_fighting != 0 && now_ms >= slot.hold_fighting_until_ms) {
+        slot.hold_fighting = 0;   // (counted again; a new fight starts it over)
+        slot.hold_fight_ms = {};
+    }
+    const std::uint8_t in_hand = NativeGear::InHand(slot.in_hand, slot.hold_known, slot.hold_fighting);
+    SetNativeInHand(slot.number, in_hand);
+    const bool any = in_hand != 0 || target.drawn.value_or(0) != 0 || slot.hold_fights != 0 || slot.flame.on;
+    if (!any || (slot.native_gear_ms != 0 && now_ms - slot.native_gear_ms < NativeGear::kLineMs)) return;
+    if (slot.native_gear_ms == 0) {   // (the first line a full kLineMs after the first piece)
+        slot.native_gear_ms = std::max<std::uint64_t>(now_ms, 1);
+        return;
+    }
+    slot.native_gear_ms = std::max<std::uint64_t>(now_ms, 1);
+    std::string pieces;
+    for (std::size_t i = 0; i < kGearSlots.size(); ++i) {
+        const int s = kGearSlots[i];
+        if (s < 0 || (in_hand & (1u << s)) == 0) continue;
+        pieces += (pieces.empty() ? "" : ", ") + std::string(kGearNames[i]) + " '" + slot.worn[i] + "'";
+    }
+    Say("native gear: P" + std::to_string(slot.number) + " in hand " + (pieces.empty() ? "none" : pieces) +
+        " (drawn " + Hex(target.drawn.value_or(0)) + "), fights " + std::to_string(slot.hold_fights) +
+        (slot.hold_fighting != 0 ? " (slots " + Hex(slot.hold_fighting) + " not counted)" : std::string()) +
+        ", flame " + (slot.flame.on ? "on" : "off") + (slot.native_parked ? ", parked" : ", shown"));
+    slot.hold_fights = 0;
+}
+
 std::optional<Call> Director::Hold(Slot& slot, const Target& target, Guest& guest,
                                    std::uint64_t now_ms) {
     if (!target.drawn || now_ms < slot.hold_retry_ms || target.show == Show::hide) {
@@ -8837,7 +8901,8 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             // is the body shown only where it must be: while it holds (an object, a bomb, a player: below) and for
             // a player whose poses do not come. Not a Character Select character: its puppet takes no pose either.
             // design-native-copies-default-0144 P1 (owner 12-16: "Do them for 0.14.4"): that blanket rule is replaced by
-            // what the player does. In PLAIN MOVE (PlainMove: standing and moving, nothing in hand, a fresh sample) the
+            // what the player does. In PLAIN MOVE (PlainMove: standing and moving, nothing in hand but pieces their real Player
+            // holds too (P3), a fresh sample) the
             // body shown is their real Player, the game's own Link run from their move stick at our frame rate; any
             // action is their look donor's pose, as before. Back to the real Player after kNativeBackMs (below).
             // LICHII_COOP_NATIVE_BODY=0 (settings_.native_body): the row-431 rule.
@@ -8851,7 +8916,8 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
                     park_why = "their look donor shows their pose";
                 } else if (!PlainMove(r)) {
                     native = false;
-                    const bool late = NativeMoves(r) && (!r.drawn || *r.drawn == 0) && !r.downed;  // only the age failed
+                    const bool late = NativeMoves(r) && NativeGear::DrawnPlain(r.drawn, NativeInHand(r.number)) &&
+                                      !r.downed;  // only the age failed
                     if (late) ++h.body_drops;
                     park_why = late ? "their sample is late: their look donor shows their pose"
                                     : "an action: their look donor shows their pose";
@@ -9650,7 +9716,8 @@ bool Planner::NativeMoves(const Remote& r) {
 
 bool Planner::PlainMove(const Remote& r) {
     if (!NativeMoves(r)) return false;
-    if (r.drawn && *r.drawn != 0) return false;  // something in hand: their pose (design 3b's equipment phase widens it)
+    // A piece out is plain only once it is in hand on their real Player (design 3b, P3: NativeInHand, Director::Hold).
+    if (!NativeGear::DrawnPlain(r.drawn, NativeInHand(r.number))) return false;
     if (r.downed) return false;                   // DBNO (issue 86): their crawl is the pose
     return !r.sample_age_ms || *r.sample_age_ms <= CoopNativeKeep::kFreshMs;
 }
@@ -10556,6 +10623,14 @@ std::atomic<std::uint32_t> g_pvp_copies{0};
 
 void SetPvpCopies(std::uint32_t mask) {
     g_pvp_copies.store(mask, std::memory_order_relaxed);
+}
+
+std::uint8_t NativeInHand(std::uint8_t player) {
+    return player < g_native_in_hand.size() ? g_native_in_hand[player].load(std::memory_order_relaxed) : 0;
+}
+
+void SetNativeInHand(std::uint8_t player, std::uint8_t bits) {
+    if (player < g_native_in_hand.size()) g_native_in_hand[player].store(bits, std::memory_order_relaxed);
 }
 
 std::uint32_t PvpCopies() {
