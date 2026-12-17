@@ -52,7 +52,7 @@ bool ValidPlayer(std::uint8_t n) {
 // A teammate who counts as up: a player, up, and not a Villain (heroes-villains.md: a spirit revives nobody,
 // is nobody to watch or come up beside, and keeps no Hero from the Game Over).
 bool Up(const Teammate& t) {
-    return ValidPlayer(t.number) && t.state == State::up && !t.villain;
+    return ValidPlayer(t.number) && t.state == State::up && !t.villain && !t.out_of_run;
 }
 
 // "3", "2.5", "0.5" as a count of `per_one` (tenths: 10, quarter hearts: 4,
@@ -618,6 +618,7 @@ Output Machine::Frame(const Input& in) {
                 } else if (in.moved == Moved::failed || late) {
                     if (move_ == Move::beside) {
                         move_ = Move::entrance;
+                        move_to_ = 0;  // (beside nobody now: the respawned line names no one)
                         move_since_us_ = in.now_us;
                         out.move_entrance = true;
                     } else if (!in.enemy_near_us) {
@@ -1052,6 +1053,16 @@ std::optional<std::string> OwnLine(Event event, std::string_view by_name) {
         break;
     }
     return std::nullopt;
+}
+
+BannerUse BannerUseOf(std::string_view own_line) {
+    for (const std::string_view down :
+         {"You are down.", "Nobody reached you in time:", "You gave up", "The boss fight goes on:"}) {
+        if (own_line.starts_with(down)) {
+            return BannerUse::while_down;
+        }
+    }
+    return BannerUse::page;
 }
 
 std::optional<std::string> TheirLine(const std::optional<proto::DbnoStatus>& before,

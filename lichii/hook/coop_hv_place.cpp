@@ -68,7 +68,7 @@ Mover::Step Mover::Frame(const Facts& f) {
         Finish();
         return out;
     }
-    if (f.busy) {
+    if (f.busy || !f.link) {
         settled_since_.reset();
         if (!asked_) return out;
     } else if (!settled_since_) {

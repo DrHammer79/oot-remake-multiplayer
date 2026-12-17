@@ -7776,6 +7776,88 @@ TEST_CASE("objects: a boss or a fish our event binds stays unclaimed (row 97)") 
     }
 }
 
+TEST_CASE("objects: a boss part our event binds gets neither its owner's animation nor its place meanwhile") {
+    // Ganon's Crystal (a part with no brain, so CoopBossNative never names it) plays 'C01_Tail' for our event, which
+    // waits for its end; the owner's Crystal stands on that animation and is sent once a second.
+    constexpr const char* kCrystal = "Enemy_DungeonBoss_Ganon_Crystal";
+    struct Out {
+        std::size_t plays = 0;
+        std::size_t poses = 0;
+        std::size_t notes = 0;
+    };
+    struct Case {
+        const char* name = kCrystal;
+        bool event = true;
+        std::optional<bool> member = true;
+        bool refused = false;
+        std::uint8_t owner = 2;
+    };
+    // What the copy is given over 3 s of the owner's still samples, then over 1 s after the event.
+    auto run = [&](const Case& c) {
+        Sync sync;
+        sync.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+        Seen part = Acting(0x100, 0x11, std::nullopt, 5.0f, "Wait", c.name);
+        Tick(sync, 0, {part});
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, c.owner);
+        Tick(sync, 5 * kMs, {part});
+        sync.TakeNotes();
+        auto span = [&](std::uint64_t from, std::uint64_t to) {
+            Out out;
+            for (std::uint64_t t = from; t < to; t += 50) {
+                if ((t - from) % 1000 == 0) {
+                    proto::ObjectSample s = OwnerSample(id, 2, t * kMs, 6.0f, 100, "C01_Tail");
+                    s.state.slots = std::vector<proto::SlotAnimation>{{1, proto::Animation{"Eye", 0.0f, 1.0f}}};
+                    sync.Receive(s);
+                }
+                Tick(sync, t * kMs, {part});
+                std::vector<CoopObjects::PlayWish> plays;
+                sync.Plays(t * kMs, plays);
+                std::vector<CoopObjects::PoseWrite> poses;
+                sync.Poses(t * kMs, poses);
+                out.plays += plays.size();
+                out.poses += poses.size();
+                for (const std::string& n : sync.TakeNotes()) {
+                    out.notes += n.find("our event binds it") != std::string::npos ? 1 : 0;
+                }
+            }
+            return out;
+        };
+        sync.SetEvent(c.event, 10 * kMs);
+        if (c.event) {
+            part.event_member = c.member;
+            part.refused = c.refused;
+        }
+        const Out during = span(10, 3010);
+        CHECK_FALSE(sync.EventPartner(0x100, 3000 * kMs));  // never claimed
+        sync.SetEvent(false, 3010 * kMs);
+        part.event_member.reset();
+        part.refused = false;
+        return std::pair{during, span(3010, 4010)};
+    };
+    const auto [plain, plain_after] = run({.event = false});
+    CHECK(plain.plays > 0);
+    CHECK(plain.poses > 0);
+    CHECK(plain.notes == 0);
+
+    for (const bool refused : {false, true}) {  // (refused before it joined: the member test wins)
+        CAPTURE(refused);
+        const auto [bound, after] = run({.refused = refused});
+        CHECK(bound.plays == 0);
+        CHECK(bound.poses == 0);
+        CHECK(bound.notes == 1);  // said once an event
+        CHECK(after.plays == plain_after.plays);  // the event over: its owner's again
+        CHECK(after.poses == plain_after.poses);
+    }
+    for (const std::optional<bool> member : {std::optional<bool>(false), std::optional<bool>()}) {
+        const auto [left, after] = run({.member = member});  // not in our event (Ganon's Attention has no member at all)
+        CHECK(left.plays == plain.plays);
+        CHECK(left.poses == plain.poses);
+        CHECK(left.notes == 0);
+    }
+    CHECK(run({.owner = 1}).first.notes == 0);  // our own: nothing to hold back
+}
+
 TEST_CASE("objects: a boss's minion is made by the game that owns the boss, the others make that one (native boss sync)") {
     const std::string dodongo = "Enemy_DungeonBoss_Dodongo";
     const std::string baby = "Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo";

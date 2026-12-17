@@ -295,6 +295,11 @@ struct Teammate {
     // possessed enemy revives nobody, keeps nobody waiting, is never watched, never come up beside, and does not
     // stop the wipe (docs/heroes-villains.md "Down but not out with Villains"). Off: every teammate is a Hero.
     bool villain = false;
+    // audit-trial-run-0144 F8: a Trial of Courage run is on and they are not in its arena (their trial_me phase is not
+    // in_arena: still on the way, refused at the start, an older game). Like a Villain they never count as up: they
+    // neither keep a fallen player in the arena waiting (nobody in the arena standing is the run's all down) nor are
+    // watched or come up beside (a spectator is never moved out of the arena). Set only while a run is on.
+    bool out_of_run = false;
 };
 
 // Whether t counts as a teammate up for down but not out: a valid player, up, and not a Villain (issue 423). Every
@@ -659,6 +664,12 @@ std::string Clock(std::uint64_t left_us);
 std::string RulesLine(const Rules& rules, std::uint8_t self, std::string_view by_name);
 // A chat notice for our own event; nothing for one that needs none.
 std::optional<std::string> OwnLine(Event event, std::string_view by_name);
+// What the game's banner does with one of our notices (its English, before the player's language): an ordinary page,
+// or a page only while we are down or watching (went_down, bled_out, gave_up, boss_watch: its pages still waiting
+// once we are up are dropped; they wait behind the held line, and came after it, when we were up again).
+// The chat's history keeps every line.
+enum class BannerUse : std::uint8_t { page, while_down };
+BannerUse BannerUseOf(std::string_view own_line);
 // A chat notice for another player's change of state: "Saria is down",
 // "Mido revived Saria", "Saria is out". Nothing when it is no news.
 std::optional<std::string> TheirLine(const std::optional<proto::DbnoStatus>& before,
