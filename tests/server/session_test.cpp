@@ -9118,7 +9118,15 @@ TEST_CASE("perma ban P2: minutes played make a player known, a kick ends it, the
   REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
   REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3));
   REQUIRE_FALSE(join_id(h, 3, "Navi", 5, 9, kOwnLoop));   // (the host's own PC: never counted)
-  h.run(7'000'000);
+  for (int i = 0; i < 14; ++i) {   // (all of them walk: a minute counts only for a player who did something in it)
+    for (const ConnectionId id : {1u, 2u, 3u}) {
+      PlayerSample walk;
+      walk.time = {h.now, static_cast<std::uint32_t>(i + 1)};
+      walk.position = Vec3{2.0f * static_cast<float>(i), 0.0f, 0.0f};
+      h.receive(id, walk, kChannelPlayerSamples);
+    }
+    h.run(500'000);
+  }
   CHECK(h.session.known_players().known(p_of(host, 2)));
   CHECK_FALSE(h.session.known_players().known(p_of(host, 1)));
   CHECK_FALSE(h.session.known_players().known(p_of(host, 5)));
@@ -14747,6 +14755,50 @@ TEST_CASE("/kicknew: takes out the new players of the last N minutes, never the 
   REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
   REQUIRE_FALSE(join_keyed(h, 2, "Saria", 2));
   CHECK(h.session.admin("/kicknew 5", h.now).find("for public games") != std::string::npos);
+  CHECK(h.session.player_count() == 2);
+}
+
+namespace {
+// Game id's Link at x metres (a sample).
+void stand(Harness& h, ConnectionId id, float x) {
+  PlayerSample s;
+  s.time = {h.now, static_cast<std::uint32_t>(h.now / 1000)};
+  s.position = Vec3{x, 0.0f, 0.0f};
+  h.receive(id, s, kChannelPlayerSamples);
+}
+}  // namespace
+
+TEST_CASE("known players: 10 active minutes make a player known, 12 idle ones do not, so the guard and /kicknew reach it") {
+  IdHost host;
+  SessionConfig config = id_config(host, 0);
+  config.public_game = true;
+  config.dedicated = true;
+  config.known_minute_us = 500'000;   // (a "minute" of half a second)
+  Harness h(config);
+  fake_relay(h);
+  const auto join = [&](std::uint8_t n, std::uint8_t player) {
+    return join_id(h, n, "N" + std::to_string(n), player, static_cast<std::uint8_t>(n + 100), kLoopback, std::nullopt, port_of(n));
+  };
+  for (std::uint8_t n = 1; n <= 4; ++n) REQUIRE_FALSE(join(n, n));
+  for (int minute = 0; minute < 13; ++minute) {
+    stand(h, 1, 2.0f * static_cast<float>(minute));                // walks
+    stand(h, 2, (minute % 2) == 0 ? 0.0f : 0.3f);                  // jitters in place
+    h.receive(3, Chat{0, "hello"}, kChannelSession);               // stands and chats
+    h.receive(4, Pong{h.now}, kChannelSession);                    // only there
+    h.run(500'000);
+  }
+  CHECK(h.session.known_players().known(p_of(host, 1)));
+  CHECK_FALSE(h.session.known_players().known(p_of(host, 2)));
+  CHECK(h.session.known_players().known(p_of(host, 3)));
+  CHECK_FALSE(h.session.known_players().known(p_of(host, 4)));
+  // The pace is for the idle one's id, not for the known one's.
+  for (const ConnectionId id : {1u, 2u}) h.session.disconnected(id, h.now);
+  h.collect();
+  for (std::uint8_t n = 11; n <= 12; ++n) REQUIRE_FALSE(join(n, n));
+  h.clear();
+  CHECK(join(13, 2) == kFull);
+  CHECK_FALSE(join(14, 1));
+  CHECK(h.session.admin("/kicknew 5", h.now) == "kicked 3 new players");   // (4, 11 and 12)
   CHECK(h.session.player_count() == 2);
 }
 

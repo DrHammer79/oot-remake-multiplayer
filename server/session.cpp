@@ -684,6 +684,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   c.state = State::joined;
   c.joined_order = ++joins_;
   c.in_since = in_since.value_or(now_us);
+  c.active_at = now_us;
   c.number = welcome.player_number;
   c.nickname = hello.nickname;
   c.player_key = player_key;
@@ -1394,6 +1395,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     }
     times.push_back(now_us);
   }
+  if (std::holds_alternative<Chat>(message) || std::holds_alternative<Whisper>(message) ||
+      std::holds_alternative<VoiceFrame>(message)) {
+    c.active_at = now_us;
+  }
   if (std::holds_alternative<Whisper>(message)) {
     on_whisper(id, c, message);
     return;
@@ -1516,6 +1521,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     if (here && sample->position) {
       c.position = *sample->position;
       c.position_at = now_us;
+      note_place(c, *sample->position, now_us);
     }
     // fix-regress-hookshot-0144 (review): its own world changes made here before its samples said so, judged once
     // this sample's Link place is known, so the "far from its Link" rule holds for them too.
@@ -2685,6 +2691,8 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   c.named_before = left;
   hv_.place(c.number, scene);
   c.position.reset();  // the old scene's place means nothing here
+  c.active_place.reset();
+  c.active_at = now_us;
   // A load straight into a boss room (a warp, a teleport, a move in from another scene) sends BOSS_ROOM on the
   // reliable channel before the first PLAYER_SAMPLE of the new scene: a room in the scene entered is kept, else
   // that player was not counted for the fight (issue 402).
@@ -6198,13 +6206,14 @@ void Session::count_known_minutes(std::uint64_t now_us) {
     return;
   }
   if (now_us - known_minute_at_ < config_.known_minute_us) return;
-  known_minute_at_ = now_us;
-  // A minute counts for a player in at both ends of it (a proven id; never a seat or a game on the host's own PC).
+  const std::uint64_t minute_began = std::exchange(known_minute_at_, now_us);
+  // A minute counts for a player in at both ends of it (a proven id; never a seat or a game on the host's own PC) who
+  // did something in it (design-bot-flood-0144: a bot that only stands there never gets known).
   std::set<ConnectionId> seen;
   for (const auto& [id, c] : connections_) {
     if (c.state != State::joined || c.parent || c.id_p.empty() || c.own_pc) continue;
     seen.insert(id);
-    if (minute_seen_.contains(id)) known_->add_minute(c.id_p, c.nickname, today());
+    if (minute_seen_.contains(id) && game_active_at(id) >= minute_began) known_->add_minute(c.id_p, c.nickname, today());
   }
   minute_seen_ = std::move(seen);
 }
@@ -6268,6 +6277,20 @@ std::string Session::seat_source(const Connection& c) const {
 bool Session::known_game(const Connection& c) const {
   // (a second game with the same id is in by its name alone, its player_key taken off: never known)
   return !c.id_p.empty() && c.player_key && known_->known(c.id_p);
+}
+
+std::uint64_t Session::game_active_at(ConnectionId game) const {
+  std::uint64_t at = 0;
+  for (const auto& [id, c] : connections_) {
+    if (id == game || c.parent == game) at = std::max(at, c.active_at);
+  }
+  return at;
+}
+
+void Session::note_place(Connection& c, const Vec3& at, std::uint64_t now_us) {
+  if (c.active_place && metres(*c.active_place, at) < kActiveMoveM) return;
+  if (c.active_place) c.active_at = now_us;   // (the first place after a join or a scene change is no move)
+  c.active_place = at;
 }
 
 void Session::end_slow_mode(const char* why) {
@@ -7012,7 +7035,7 @@ void Session::local_join(ConnectionId id, Connection& c, const LocalJoin& j, std
     local.number = free_number();
     local.nickname = j.nickname;
     local.address = c.address;
-    local.connected_at = local.last_heard = local.last_ping = now_us;
+    local.connected_at = local.last_heard = local.last_ping = local.active_at = now_us;
     local.reliable_budget = 2.0 * config_.reliable_per_second;
     local.unreliable_budget = 2.0 * config_.unreliable_per_second;
     local.object_budget = 2.0 * config_.object_samples_per_second;
