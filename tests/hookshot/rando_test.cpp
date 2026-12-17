@@ -406,6 +406,37 @@ TEST_CASE("rando: a failed build leaves no stage and no seed folder") {
     CHECK_FALSE(fs::exists(w.mods / FolderFor(loader.Value(kId, "seed"), "default")));
 }
 
+TEST_CASE("rando: a failed build of a new seed leaves the seed played before on (fix-regress-hookshot-0144)") {
+    // fix-rando-old-seed-merge-0144 switched the other seeds off before the build: a build that then failed left no
+    // seed on at all (v0.14.3 kept the old one playing).
+    World w;
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando rando(loader, w.Hooks());
+    rando.Start();
+    w.Settings(loader);
+    REQUIRE(loader.Set(kFolder, "seed", "GOOD1"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 2);
+    const std::string good = FolderFor("GOOD1", "default");
+    REQUIRE(On(loader, good));
+    {
+        const std::lock_guard lock(w.mutex);
+        w.fail_at = 3;  // the new seed's build
+    }
+    REQUIRE(loader.Set(kFolder, "seed", "FAIL2"));
+    rando.Wait();
+    CHECK(w.runs.size() == 4);
+    CHECK_FALSE(fs::exists(w.mods / FolderFor("FAIL2", "default")));
+    CHECK(On(loader, good));
+    // A good seed after it is built and played alone again (row 1260 stays fixed).
+    REQUIRE(loader.Set(kFolder, "seed", "GOOD3"));
+    rando.Wait();
+    CHECK(On(loader, FolderFor("GOOD3", "default")));
+    CHECK_FALSE(On(loader, good));
+}
+
 TEST_CASE("rando: a failed build is said once and not tried again until the settings change") {
     World w;
     w.fail_at = 1;
