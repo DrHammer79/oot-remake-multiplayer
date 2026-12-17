@@ -259,6 +259,7 @@ try {
     Check ((Get-PuppetToolHash $tool) -eq $hash) "the pack tool hash is build.py's [$(Get-PuppetToolHash $tool)]"
     $man = Join-Path $ph 'coop_puppet.json'
     Write-File (Join-Path $ph 'romfs\x') 'tunic'   # (the "x" the tunics below name: a complete pack)
+    Write-File (Join-Path $ph 'coop_self\green.Angin_Tile_S_Alb.bntx.zs') 'GREENS'   # (your own green copy: fix-pack-stale-why-0144)
     Write-File $man '{"tool": "tools/puppet_pack", "actors": []}'
     Check ((Get-PuppetPackHint $man $tool) -match 'without the other players'' sounds.*make-puppet-pack\.cmd') 'a pack without "sound": run make-puppet-pack again'
     Write-File $man '{"actors": [], "sound": false}'
@@ -309,6 +310,7 @@ try {
     Check ($cmoAt -ge 0 -and $cmoArgs[$cmoAt + 1] -eq "Kid2=$(Join-Path $cmoProfile 'coop-models\A kid')" -and $cmoArgs -contains '--models-key') "coop-models: --skin ID=FOLDER and --models-key in the pack command [$cmoArgs]"
     Check (-not (@(Get-KitPackArgs 'T' 'G' (Join-Path $ph 'no-profile\x')) -contains '--skin')) 'no coop-models: no --skin'
     Write-File (Join-Path $cmoPack 'romfs\x') 'tunic'
+    Write-File (Join-Path $cmoPack 'coop_self\green.Angin_Tile_S_Alb.bntx.zs') 'GREENS'
     $cmoKey = Get-KitCoopModelsKey $cmoProfile
     Write-File (Join-Path $cmoPack 'coop_puppet.json') "{`"actors`": [], `"sound`": true, `"tunics`": {`"Red`": [`"x`"]}, `"tool_sha256`": `"$hash`", `"models_key`": `"$cmoKey`"}"
     Check ($null -eq (Get-PuppetPackHint (Join-Path $cmoPack 'coop_puppet.json') $tool)) 'coop-models: the same models: nothing said'
@@ -394,6 +396,16 @@ try {
     Check ((Test-KitPuppetPackStale $man $tool) -and (Test-KitPuppetPackStale $man (Join-Path $ph 'no-tool'))) 'a look file gone: stale, with or without the tool (the start makes it again)'
     Write-File (Join-Path $ph 'coop_look\red.bin') 'red'
     Check ($null -eq (Get-PuppetPackHint $man $tool)) 'every look file there: nothing said'
+    # fix-pack-stale-why-0144 (row 1591): a pack without your own green copy is one the module calls "older than this
+    # module": stale, with or without the tool, so the start makes it again; a --tunics none pack needs none.
+    Remove-Item -LiteralPath (Join-Path $ph 'coop_self\green.Angin_Tile_S_Alb.bntx.zs') -Force
+    $h = Get-PuppetPackHint $man $tool
+    Check ($h -match 'older than this module \(no own green tunic copies') "no own green copy: older than this module [$h]"
+    Check ((Test-KitPuppetPackStale $man $tool) -and (Test-KitPuppetPackStale $man (Join-Path $ph 'no-tool'))) 'no own green copy: stale, with or without the tool'
+    $manOff = Join-Path $ph 'off.json'
+    Write-File $manOff "{`"actors`": [], `"sound`": true, `"tunics`": {}, `"tunics_off`": true, `"tool_sha256`": `"$hash`"}"
+    Check ($null -eq (Get-PuppetPackHint $manOff $tool)) 'no own green copy in a --tunics none pack: nothing said'
+    Write-File (Join-Path $ph 'coop_self\green.Angin_Tile_S_Alb.bntx.zs') 'GREENS'
     Write-File $man "{`"actors`": [], `"sound`": true, `"tunics`": {`"Red`": [`"x`", `"Tex/gone.bntx.zs`"], `"Blue`": [`"y`"]}, `"tool_sha256`": `"$hash`"}"
     $h = Get-PuppetPackHint $man $tool
     Check ($h -match 'incomplete \(romfs/Tex/gone\.bntx\.zs is missing and 1 more\)') "tunic files gone: incomplete, the first named and how many more [$h]"
@@ -841,6 +853,7 @@ try {
     Write-File $pack '{"sound": true, "tunics": {"red": ["x"]}, "look_files": {"gear": "coop_look/gear.bin"}}'
     Write-File (Join-Path (Split-Path -Parent $pack) 'coop_look\gear.bin') 'gear'
     Write-File (Join-Path (Split-Path -Parent $pack) 'romfs\x') 'tunic'
+    Write-File (Join-Path (Split-Path -Parent $pack) 'coop_self\green.Angin_Tile_S_Alb.bntx.zs') 'GREENS'
     Write-File (Join-Path $hk 'hookshot\hookshot_coop.dll') 'MODULE 2'
     Write-File (Join-Path $g 'hookshot_coop.dll') 'MODULE 2'
     Write-File (Join-Path $hk 'hookshot\patches\0002-b.patch') "two`n"
