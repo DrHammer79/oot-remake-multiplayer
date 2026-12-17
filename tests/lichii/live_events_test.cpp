@@ -1373,3 +1373,24 @@ TEST_CASE("boss doors: the door and the appear asker are in the boss's area (For
         }
     }
 }
+
+TEST_CASE("fix-twinrova-merge-0144: an ask by body passes Expire with the event played, one by name is still dropped") {
+    CoopLiveEvents::Requester r;
+    const auto played = [](const std::string&) { return true; };
+    r.WantByBody("SageOfSpirit_BossChange", "", 0, 0, "Enemy_DungeonBoss_Kotake");
+    r.WantByBody("InsideGanonCastle_Dungeon_Boss_GetMasterSword", "", 0, 0, "Enemy_DungeonBoss_Ganon");
+    r.WantByBody("InsideGanonCastle_Dungeon_BossDie_2", "", 0, 0, "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
+    r.WantByBody("InsideGanonCastle_Dungeon_BossBind0", "", 0, 0, "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
+    r.Expire("", 1'000'000, played);
+    CHECK(r.Waiting() == 4);
+    r.Want("Dm_SpiritTemple_BossOut", "", 0, 0);
+    r.Expire("", 1'000'000, played);
+    CHECK(r.Waiting() == 4);
+    bool dropped = false;
+    for (const auto& n : r.TakeNotes()) {
+        dropped = dropped || (n.find("Dm_SpiritTemple_BossOut dropped") != std::string::npos &&
+                              n.find("played already") != std::string::npos);
+        CHECK(n.find("SageOfSpirit_BossChange dropped") == std::string::npos);
+    }
+    CHECK(dropped);
+}

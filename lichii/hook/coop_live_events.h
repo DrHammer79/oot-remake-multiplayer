@@ -399,7 +399,7 @@ private:
         bool room_asker = false;  // WantFromRoom: the starter is found when it is asked
         std::optional<int> room;  // cutscene-bleed: our Link's room when it was decided, if known
         bool held = false;        // cutscene-bleed: our Link is in another room now (Expire): not asked yet
-        bool own = false;         // WantOwn: never dropped as played
+        bool own = false;         // WantOwn, WantByBody: never dropped as played
         std::string body = {};    // WantByBody: asked through this actor's performer only
         bool busy_noted = false;  // WantByBody: its performer's busy note given
     };

@@ -430,6 +430,9 @@ void Requester::WantByBody(std::string name, std::string scene, std::uint64_t at
             w.starter = 0;
             w.room_asker = false;
             w.body = body;
+            // fix-twinrova-merge-0144 P2: never dropped as played (Ganon's settings in a save that has beaten him, the
+            // sisters' merge in one that has seen it: the follower's ask by body was dropped and its screen stayed black).
+            w.own = true;
         }
     }
 }

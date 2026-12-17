@@ -240,6 +240,11 @@ Now:
   step (patch 0007, after difficulty and the replayed hits). For a copy boss's Life component it leaves the
   boss at life 1. Its hits still go to the owner as DAMAGE, and the owner's game judges them. The stunner
   becomes the owner (the stun hand-over), so its hits are the game's own there.
+- What the hold cuts of our game's own hit goes to the owner too (`CoopActorEvents::HeldCut`, `Sync::GameHeld`,
+  `OwedHeld`). The fall the copy shows is only the life down to 1, and a hit on a copy at 1 shows none, so before
+  0.14.4 only the owner could finish a boss. It is sent once, only with a hit of our game's own on that body (not a
+  tick, not the sisters' shared life), and the owner's own Life step still decides (Gohma stops at 1 outside her
+  eye). Log: `boss: our hit on a copy held at 1 goes whole to its owner (N its own Life step cut; ...)`.
 - The owner's death kills every copy through the same step. The walk marks a copy `owner_dead` once the
   owner's samples say life 0 or its ObjectRemove dead comes (`Sync::OwnerSaysDead`). The hold is then lifted,
   and the owner's life 0 (CoopObjects `Lower`, the game's Life step) kills it the game's own way. A copy
