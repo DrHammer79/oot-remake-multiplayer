@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "coop_rogue_items.h"
@@ -30,10 +31,14 @@ struct Due {
     std::uint64_t actor = 0;   // our real enemy's actor
     std::uint64_t at_ms = 0;   // steady clock
     bool ours = false;         // our own hit (our loadout, not MOD_DATA)
+    // W3 (ours only): a hit of an actor our weapon row 'of' made (Bomb Bloom's frost / flame rows; the table's own
+    // text); cause 0. Never on the wire: a made actor's hit sends no cause (no chains, design 4.1).
+    std::string_view of{};
 };
 
-// Any thread. A cause that is no item's (0, killed, reflected ...) or actor 0 is not noted.
-void Note(std::uint8_t player, std::uint8_t cause, std::uint64_t actor, bool ours);
+// Any thread. A cause that is no item's (0, killed, reflected ...) or actor 0 is not noted; 'of' (ours only) names a
+// weapon row of the table whose made actor struck (cause 0).
+void Note(std::uint8_t player, std::uint8_t cause, std::uint64_t actor, bool ours, std::string_view of = {});
 bool Pending();
 // The calc thread: what is due now (older than kDueKeepMs: dropped).
 std::vector<Due> Take(std::uint64_t now_ms);
@@ -43,13 +48,16 @@ void Clear();
 // The cause a hit of ours sends in its DAMAGE: a shot its own cause, a held sword 1, the hammer 11; a stick or an
 // unknown piece none (0: DamageCause has no stick; its rows act on our own enemies only).
 std::uint8_t WireCause(const CoopRogueItems::Hit& h, CoopRogueItems::Item item);
-// Whether 'owned' has a cond row (not on_attacker: P4) covering 'item' held as 'weapon': only then is a cause sent.
-bool HasCond(std::span<const CoopRogueItems::Owned> owned, CoopRogueItems::Item item, std::uint32_t weapon);
+// Whether 'owned' has a cond row (not on_attacker: P4) covering 'item' held as 'weapon' (an effect hit: of 'of'): only
+// then is a cause sent.
+bool HasCond(std::span<const CoopRogueItems::Owned> owned, CoopRogueItems::Item item, std::uint32_t weapon,
+             std::string_view of = {});
 // The item rows a player's picks own: their arsenal rows by id (CoopRogueLevel::ArsenalId; filler, grant and unknown
 // ids left out), live rows only, each level clamped to its row.
 std::vector<CoopRogueItems::Owned> OwnedOf(const CoopRogueLevel::Picks& picks);
-// The cond rows of 'owned' a hit of 'cause' starts (Plan's roll by 'seed'); never an on_attacker row (P4).
+// The cond rows of 'owned' a hit of 'cause' starts (Plan's roll by 'seed'; 'of' set: a made actor of that weapon row,
+// its effect rows); never an on_attacker row (P4).
 std::vector<CoopRogueItems::Strike::Cond> Conds(std::span<const CoopRogueItems::Owned> owned, std::uint8_t cause,
-                                                std::uint64_t seed);
+                                                std::uint64_t seed, std::string_view of = {});
 
 }  // namespace CoopRogueItemsOwner

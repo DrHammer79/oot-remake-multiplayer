@@ -108,7 +108,7 @@ std::string_view PictureOf(std::uint8_t id, int level) {
     default: break;
     }
     // (P2 combos: a partner's picture; fairy_fountain and embrace have none, as their partners)
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 61> kArsenal{{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 68> kArsenal{{
         {"bomb_bloom", "Item_Bomb"},
         {"megaton_tremor", "Item_Hammer"},
         {"dins_ember", "Item_DinFire"},
@@ -173,6 +173,14 @@ std::string_view PictureOf(std::uint8_t id, int level) {
         {"ember_heart", "Item_DinFire"},
         {"chu_powder", "Item_Bombchu"},
         {"aftershock", "Item_Hammer"},
+        // W3 element rows: the weapon's own picture (Bomb Bloom's: its bomb)
+        {"flame_hammer", "Item_Hammer"},
+        {"storm_hammer", "Item_Hammer"},
+        {"frost_stick", "Item_DekuStick"},
+        {"storm_arrows", "Item_Arrow_Normal"},
+        {"storm_seeds", "Weapon_Range_SlingShot"},
+        {"frost_bloom", "Item_Bomb"},
+        {"flame_bloom", "Item_Bomb"},
     }};
     const std::string_view a = lv::ArsenalId(id);
     for (const auto& [row, icon] : kArsenal) {

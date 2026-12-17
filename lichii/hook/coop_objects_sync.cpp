@@ -3365,13 +3365,14 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 o.record_seen_at = now_us;
             }
         }
-        if (s.own_hit && s.hit_cause != 0) {
+        if (s.own_hit && (s.hit_cause != 0 || !s.hit_of.empty())) {
             // design-rogue-item-upgrades-0144 P2: our item's hit with a cond row of ours on it: on our own enemy our
-            // owner path rolls it; on a copy its cause goes with our DAMAGE and the owner's game rolls it.
+            // owner path rolls it; on a copy its cause goes with our DAMAGE and the owner's game rolls it (a made
+            // actor's hit, W3's hit_of, has no cause to send: our own enemies only).
             const auto own = owners_.find(o.id);
             if (own != owners_.end() && own->second.player != 0 && own->second.player == self) {
-                CoopRogueItemsOwner::Note(self, s.hit_cause, o.address, true);
-            } else {
+                CoopRogueItemsOwner::Note(self, s.hit_cause, o.address, true, s.hit_of);
+            } else if (s.hit_cause != 0) {
                 o.cause_seen = s.hit_cause;
                 o.cause_seen_at = now_us;
             }

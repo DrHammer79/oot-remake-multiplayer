@@ -87,6 +87,35 @@ TEST_CASE("rogue items owner P2: the hitter's cond rows are rolled by the hit's 
     CHECK(ro::Conds(owned, 1, 77).size() == ro::Conds(owned, 1, 77).size());
 }
 
+TEST_CASE("rogue items owner W3: Bomb Bloom's element rows by its made actor (ours only, no cause)") {
+    const std::vector<ri::Owned> owned{{ra::Find("frost_bloom"), 3}, {ra::Find("frost_bombs"), 3}};
+    int frozen = 0;
+    for (std::uint64_t seed = 1; seed <= 200; ++seed) {
+        const auto c = ro::Conds(owned, 0, seed, "bomb_bloom");
+        if (c.empty()) continue;
+        ++frozen;
+        REQUIRE(c.size() == 1);
+        CHECK(c[0].row->id == "frost_bloom");   // (never the player's own bombs' row)
+        CHECK(c[0].type == 1);
+    }
+    CHECK(frozen > 100);   // L3 70 %
+    CHECK(frozen < 200);
+    CHECK(ro::Conds(owned, 0, 3, "dins_ember").empty());   // (no row of that weapon)
+    CHECK(ro::Conds(owned, 7, 3).size() == 1);             // (our own bomb: frost_bombs, L3 100 %)
+    CHECK(ro::Conds(owned, 7, 3)[0].row->id == "frost_bombs");
+    CHECK(ro::HasCond(owned, ri::Item::effect, ri::kWeaponNone, "bomb_bloom"));
+    CHECK_FALSE(ro::HasCond(owned, ri::Item::effect, ri::kWeaponNone, "chu_pack"));
+    ro::Clear();
+    ro::Note(1, 0, 0x4000, false, "bomb_bloom");   // (another player's made hit: never)
+    ro::Note(1, 0, 0x4000, true, "no_such_row");
+    CHECK_FALSE(ro::Pending());
+    ro::Note(1, 0, 0x4000, true, "bomb_bloom");
+    const auto due = ro::Take(0);
+    REQUIRE(due.size() == 1);
+    CHECK(due[0].of == "bomb_bloom");
+    CHECK(due[0].ours);
+}
+
 TEST_CASE("rogue items owner P2: the due queue: item causes only, taken once, old ones dropped") {
     ro::Clear();
     CHECK_FALSE(ro::Pending());

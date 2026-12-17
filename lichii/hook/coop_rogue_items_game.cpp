@@ -137,7 +137,7 @@ struct State {
     // P2 (a session): a struck body's Life component -> (the item's DamageCause, when), for the objects walk's own hit
     // (TakeHitCause): it rides in our DAMAGE to the enemy's owner, or goes to our own owner path. Only for an item a
     // cond row of ours covers.
-    std::map<std::uint64_t, std::pair<std::uint8_t, std::uint64_t>> causes;
+    std::map<std::uint64_t, std::pair<HitCause, std::uint64_t>> causes;
     bool weapon_said = false;
     // WU1 (design-rogue-weapon-upgrades-0144): each (weapon, strength word) said once, so the owner's log shows which
     // words the adult and two-handed swords write.
@@ -303,7 +303,7 @@ void OwnerCond(State& s, CoopPuppet::Guest& guest, const ro::Due& d, std::uint64
         theirs = ro::OwnedOf(*picks);
         owned = theirs;
     }
-    for (const ri::Strike::Cond& c : ro::Conds(owned, d.cause, ri::Seed(s.seed, d.player, life, d.at_ms))) {
+    for (const ri::Strike::Cond& c : ro::Conds(owned, d.cause, ri::Seed(s.seed, d.player, life, d.at_ms), d.of)) {
         const auto cond = CoopStatus::Read(guest, d.actor);
         const bool active = cond && (cond->active & (1u << c.type)) != 0;
         if (!cond || !s.gate.Cond(life, active, now_ms)) continue;
@@ -419,7 +419,7 @@ std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
             for (auto it = s.causes.begin(); it != s.causes.end();) {
                 it = now - it->second.second > kShotKeepMs ? s.causes.erase(it) : std::next(it);
             }
-            if (s.causes.size() < kMaxStrikes) s.causes[life] = {cause, now};
+            if (s.causes.size() < kMaxStrikes) s.causes[life] = {HitCause{cause, {}}, now};
         }
     }
     return out;
@@ -453,6 +453,14 @@ std::int32_t OnMadeHit(std::uint64_t life, std::int32_t sum, std::uint64_t attac
         k.seed = ri::Seed(s.seed, 0, attacker, fire);
         k.of = ra::Find(of) != nullptr ? ra::Find(of)->id : std::string_view{};   // (the table's own text)
         s.strikes.push_back(k);
+        // W3 (a session): a cond effect row of 'of' (Frost / Fire Bloom) on this made hit goes to our owner path when
+        // the enemy is ours (the objects walk, TakeHitCause); a made actor's hit sends no cause to another game.
+        if (!s.solo && !k.of.empty() && ro::HasCond(s.loadout.All(), ri::Item::effect, ri::kWeaponNone, k.of)) {
+            for (auto it = s.causes.begin(); it != s.causes.end();) {
+                it = now - it->second.second > kShotKeepMs ? s.causes.erase(it) : std::next(it);
+            }
+            if (s.causes.size() < kMaxStrikes) s.causes[life] = {HitCause{0, k.of}, now};
+        }
     }
     return out;
 }
@@ -602,15 +610,15 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
     return out;
 }
 
-std::uint8_t TakeHitCause(std::uint64_t life) {
-    if (life == 0 || !g_armed.load(std::memory_order_acquire)) return 0;
+HitCause TakeHitCause(std::uint64_t life) {
+    if (life == 0 || !g_armed.load(std::memory_order_acquire)) return {};
     State& s = TheState();
     std::lock_guard lock(s.mutex);
     const auto it = s.causes.find(life);
-    if (it == s.causes.end()) return 0;
+    if (it == s.causes.end()) return {};
     const auto [cause, at] = it->second;
     s.causes.erase(it);
-    return SteadyMs() - at <= kShotKeepMs ? cause : std::uint8_t{0};
+    return SteadyMs() - at <= kShotKeepMs ? cause : HitCause{};
 }
 
 void Clear() {

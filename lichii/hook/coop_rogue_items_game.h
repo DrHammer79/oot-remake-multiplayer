@@ -65,10 +65,15 @@ struct MakeOrder {
 // actors LiveCap still allows. The make orders of this frame's strikes.
 std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link, std::size_t players,
                             std::size_t room, std::uint64_t now_ms);
-// design-rogue-item-upgrades-0144 P2 (the objects walk, any thread): the DamageCause of our item hit on the body whose
-// Life component is 'life' (taken once; 0: none, or no cond row of ours covers that item). It rides in our DAMAGE to
-// the enemy's owner (whose game rolls our cond rows) or, on an enemy we own, goes to CoopRogueItemsOwner::Note.
-std::uint8_t TakeHitCause(std::uint64_t life);
+// design-rogue-item-upgrades-0144 P2 (the objects walk, any thread): what made our hit on the body whose Life
+// component is 'life', when a cond row of ours covers it (taken once; both empty: none). 'cause' (an item's
+// DamageCause) rides in our DAMAGE to the enemy's owner (whose game rolls our cond rows) or, on an enemy we own, goes to
+// CoopRogueItemsOwner::Note; 'of' (W3: a made actor of that weapon row, cause 0) only to our own owner path.
+struct HitCause {
+    std::uint8_t cause = 0;
+    std::string_view of{};   // (the table's own text)
+};
+HitCause TakeHitCause(std::uint64_t life);
 
 // A scene swap: strikes, cooldowns, spins and the enemy reads forgotten (the owned rows stay).
 void Clear();
