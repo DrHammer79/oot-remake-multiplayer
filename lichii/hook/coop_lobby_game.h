@@ -93,6 +93,10 @@ struct Seen {
     // Row 208: the session holds our join until the host lets us in (approve_joins: JOIN_KNOCK came); cleared by
     // the WELCOME, REFUSED or disconnect that ends the wait.
     bool held = false;
+    // design-official-game-host-rows-0145: the server has no hosting game (coop::net::Client::no_host, LOBBY_BANS
+    // lobby_bans::no_host): `host` still names whose save it is, but nobody here holds the host's powers, so no game
+    // shows the host's rows (coop_pause host_now, the Lobby tab's hosting, Trial's host).
+    bool no_host = false;
 };
 Seen Now();
 // A refusal auto-rejoin must not try again after (Seen::refusals): the host's own choice (kicked, banned, not let in)

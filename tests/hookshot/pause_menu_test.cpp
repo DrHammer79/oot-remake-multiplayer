@@ -2830,6 +2830,48 @@ TEST_CASE("pause tab: Co-op settings' host rows in a friend's game: the host's r
     CHECK_FALSE(m.options().pvp);   // (a guest's file untouched)
 }
 
+// design-official-game-host-rows-0145: a server with no hosting game (coop_pause: host_now false, no_host true even
+// for the game HOST names): the guest's pages with the server's words; a press asks nothing and keeps the file.
+TEST_CASE("pause tab: official game host rows: no host: guest rows, the server's words, PvP asks nothing") {
+    Session s = Joined();
+    s.rules = true, s.dbno = true;
+    s.no_host = true;
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetSession(s);
+    m.SetRejoin("Saria", "ABCDE-FGHJK");
+    m.Open(Page::kYourGame);
+    REQUIRE_FALSE(m.view().rows.empty());
+    CHECK(m.view().rows.front().name == "This public game has no host.");
+    CHECK_FALSE(Has(m, "Players"));   // (no host's rows)
+    SelectRow(m, "Game rules");
+    CHECK(m.view().help == "This game's rules, set by its server.");
+    m.Open(Page::kRules);
+    for (const char* name : {"PvP", "Wait for the party", "Down but not out"}) {
+        INFO(name);
+        SelectRow(m, name);
+        for (const Input in : {Input::kDecide, Input::kLeft, Input::kRight}) {
+            m.Press(in);
+            CHECK_FALSE(m.TakeRequest().has_value());
+        }
+        CHECK(m.view().help.find("The server sets this") != std::string::npos);
+    }
+    CHECK_FALSE(m.options().pvp);   // (the player's own next Host untouched)
+    // The same game on a server with a hosting game, handed over: the migrated host's rows, a press asks.
+    Session handed = Joined();
+    handed.rules = true, handed.dbno = true;
+    handed.host_now = true;
+    Menu h;
+    h.Show(CoopTitleMenu::Options{});
+    h.SetSession(handed);
+    h.Open(Page::kRules);
+    SelectRow(h, "PvP");
+    h.Press(Input::kDecide);
+    const auto r = h.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->text == "/pvp on");
+}
+
 TEST_CASE("pause tab: Difficulty rows: Easy, Normal, Hard, Custom, the scaling apart") {
     using CoopDifficulty::Choice;
     using CoopDifficulty::Preset;
@@ -3773,6 +3815,59 @@ TEST_CASE("pause tab: fix-host-migration-page-0141: a migrated host sees a host'
     guest.rules = true;
     CHECK(pvp_kind(moved) == pvp_kind(first));
     CHECK(pvp_kind(moved) != pvp_kind(guest));
+}
+
+// fix-handover-host-page-0145: a game started with a server line (coop.ini / LICHII_COOP_SERVER) and a server outside
+// it: the menu started nothing, so its state is idle. Built the way SessionNow builds it (LauncherState, ShownState,
+// host_now), the server's host, first in or after a hand-over, gets the host page with Game rules > Game modes > Trial.
+namespace {
+Session LauncherSession(bool self_is_host) {
+    const int menu = CoopTitleMenu::LauncherState(HOS_COOP_IDLE, true);
+    Session s;
+    switch (CoopTitleMenu::ShownState(menu, false, true)) {
+    case HOS_COOP_CONNECTED: s.state = State::kJoined; break;
+    case HOS_COOP_JOINING: s.state = State::kJoining; break;
+    default: s.state = State::kOff; break;
+    }
+    s.hosting = false;
+    s.by_launcher = true;
+    s.players = 2;
+    s.rules = true;
+    const int self = 2, host = self_is_host ? 2 : 1;   // (the server's numbers: Lobby().self / .host)
+    s.host_now = !s.hosting && s.state == State::kJoined && host != 0 && host == self;
+    return s;
+}
+}  // namespace
+
+TEST_CASE("pause tab: fix-handover-host-page-0145: a launcher game the server names host gets the host page") {
+    const Session moved = LauncherSession(true);
+    CHECK(moved.state == State::kJoined);
+    CHECK(moved.host_now);
+    CHECK(RoleOf(moved) == Role::kHostNow);
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetSession(moved);
+    CHECK(m.view().rows[0].value == "Hosting");
+    m.Open(Page::kYourGame);
+    CHECK(Names(m) ==
+          std::vector<std::string>{"You host this game now: its server runs elsewhere.", "Players", "Game rules", "Unstuck", "Auto-rejoin", "Leave the game"});
+    Menu g;
+    g.Show(CoopTitleMenu::Options{});
+    g.SetSession(moved);
+    g.Open(Page::kGameModes);
+    REQUIRE(g.page() == Page::kGameModes);
+    CHECK(RowNamed(g.view(), "Trial of Courage") != nullptr);
+    // Same start, another player hosts: the guest page
+    const Session other = LauncherSession(false);
+    CHECK(RoleOf(other) == Role::kGuest);
+    Menu o;
+    o.Show(CoopTitleMenu::Options{});
+    o.SetSession(other);
+    o.Open(Page::kYourGame);
+    const std::vector<std::string> rows = Names(o);
+    REQUIRE(!rows.empty());
+    CHECK(rows.front() == "In your friend's game");
+    CHECK(std::find(rows.begin(), rows.end(), "Leave the game") != rows.end());
 }
 
 TEST_CASE("pause tab: fix-host-migration-page-0141: the other players keep the guest page, a reconnect never flashes the host's") {
@@ -5170,9 +5265,14 @@ TEST_CASE("pause tab: M12: every Multiplayer page in every role fits the sheet's
     launcher_host.by_launcher = true;
     Session launcher_guest = guest;
     launcher_guest.by_launcher = true;
+    Session launcher_migrated = migrated;   // (fix-handover-host-page-0145)
+    launcher_migrated.by_launcher = true;
+    Session no_host = guest;   // (design-official-game-host-rows-0145: the official game, whoever HOST names)
+    no_host.no_host = true;
     std::vector<Role> roles = {
+        {"no host", no_host},
         {"solo", Session{}},          {"host", host},                  {"guest", guest},    {"migrated host", migrated},
-        {"launcher host", launcher_host}, {"launcher guest", launcher_guest},
+        {"launcher host", launcher_host}, {"launcher guest", launcher_guest}, {"launcher migrated host", launcher_migrated},
         {"local game 1", Session{}, false, 0}, {"local game 2", guest, false, 2},
     };
     for (const Role& role : roles) {
