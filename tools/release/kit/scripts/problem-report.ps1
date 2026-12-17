@@ -58,6 +58,10 @@ $script:ProblemPairNeeds = 'its create timed out'
 # (as problem_report.py)
 $script:ProblemCensus = 'coop: flags: census: '
 $script:ProblemCensusCut = 1000
+# WAY lines (design-room-direct-way-0144 E): how each room guest reached the host (the host's "direct way: guest let
+# through" / "direct way: no, <why>", the guest's "direct way: result" / "direct way: silent"). Never a problem and not
+# counted; in a report sent for other lines they are their own section, "Ways to the host". (as problem_report.py)
+$script:ProblemWayRx = New-Object regex 'coop: (?:host: direct way: (?:guest let through|no, )|join: direct way: (?:result |silent ))', 'Compiled'
 # A start merge that failed or timed out: the report keeps the last $ProblemMergeKept lines of the tool's own output
 # before it (context: in the text, not counted)
 $script:ProblemMergeEnd = 'coop: merge: (?:ended with \d+ after|did not end in \d+ ms|could not be started)'
@@ -134,9 +138,10 @@ $script:ProblemModuleRx = New-Object regex 'coop: build ([A-Za-z0-9._+-]{1,40}),
 $script:ProblemContextRx = New-Object regex $script:ProblemContext, 'Compiled'
 $script:ProblemPairRx = New-Object regex $script:ProblemPair, 'Compiled'
 
-# '' (not a problem), 'problem', 'context', 'pair' or 'census'
+# '' (not a problem), 'problem', 'context', 'pair', 'census' or 'way'
 function Get-ProblemKind([string]$Line) {
     if ($Line.Contains($script:ProblemCensus)) { return 'census' }
+    if ($script:ProblemWayRx.IsMatch($Line)) { return 'way' }
     if (-not $script:ProblemLineRx.IsMatch($Line) -or $script:ProblemRoutineRx.IsMatch($Line)) { return '' }
     if ($script:ProblemContextRx.IsMatch($Line)) { return 'context' }
     if ($script:ProblemPairRx.IsMatch($Line)) { return 'pair' }
@@ -310,6 +315,12 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
                     elseif ($seenKinds.Count -lt 40 -and -not $lines.Contains($t)) { $seenKinds[$kind] = $t; $lines[$t] = 1; $kinds[$t] = 'context' }
                     continue
                 }
+                if ($line.Contains(': direct way: ') -and $script:ProblemWayRx.IsMatch($line)) {
+                    $t = $line.Trim()
+                    $kinds[$t] = 'way'
+                    if ($lines.Contains($t)) { $lines[$t]++ } elseif ($lines.Count -lt 20000) { $lines[$t] = 1 }
+                    continue
+                }
                 if ($line.Contains($script:ProblemCensus)) {
                     $t = $line.Trim()
                     $kinds[$t] = 'census'
@@ -430,7 +441,7 @@ function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, 
     $pairsOk = @($new.Values | Where-Object { $_.Kind -eq 'problem' -and $_.Line.Contains($script:ProblemPairNeeds) }).Count -gt 0
     $shown = [ordered]@{}
     foreach ($fp in $new.Keys) { if ($new[$fp].Kind -ne 'pair' -or $pairsOk) { $shown[$fp] = $new[$fp] } }
-    $counted = @($shown.Keys | Where-Object { $shown[$_].Kind -ne 'context' -and $shown[$_].Kind -ne 'census' })
+    $counted = @($shown.Keys | Where-Object { $shown[$_].Kind -ne 'context' -and $shown[$_].Kind -ne 'census' -and $shown[$_].Kind -ne 'way' })
     # (filter-21: a new crash record is a real problem too, so the context lines go with it)
     if ($counted.Count -eq 0 -and (-not $HasCrash -or $shown.Count -eq 0)) { return $null }
     $new = $shown
@@ -454,9 +465,12 @@ function New-ProblemReport([string[]]$Logs, [hashtable]$State, [string]$OutDir, 
         # (filter-21: most first, ties in the order met, as the Linux kit; the seen tally last and not as 'Nx' lines,
         # which the bot counts as problem lines)
         $i = 0
-        $rows = @($new.Values | Where-Object { $_.Kind -ne 'census' } | ForEach-Object { @{ E = $_; I = $i++ } } | Sort-Object { -$_.E.Count }, { $_.I } | ForEach-Object { $_.E })
+        $rows = @($new.Values | Where-Object { $_.Kind -ne 'census' -and $_.Kind -ne 'way' } | ForEach-Object { @{ E = $_; I = $i++ } } | Sort-Object { -$_.E.Count }, { $_.I } | ForEach-Object { $_.E })
         foreach ($e in $rows) { if (-not $e.Line.Contains('coop: seen: ')) { $lines += ('{0}x {1}' -f $e.Count, $e.Line) } }
         foreach ($e in $rows) { if ($e.Line.Contains('coop: seen: ')) { $lines += ('seen {0}x {1}' -f $e.Count, $e.Line) } }
+        # (design-room-direct-way-0144: not as 'Nx' lines, which the bot counts as problem lines)
+        $ways = @($new.Values | Where-Object { $_.Kind -eq 'way' } | ForEach-Object { 'way {0}x {1}' -f $_.Count, $_.Line })
+        if ($ways.Count) { $lines += ''; $lines += 'Ways to the host (how room guests reached the host; not problems):'; $lines += $ways }
         $census = @($new.Values | Where-Object { $_.Kind -eq 'census' } | ForEach-Object { $_.Line })
         if ($census.Count) { $lines += ''; $lines += 'Flags no list has (the flag census; not problems):'; $lines += $census }
         if ($tails.Count) { $lines += ''; $lines += $tails }

@@ -126,5 +126,8 @@ AnswerRead read_answer(std::string_view typed, std::string_view password, std::u
 // One plain line for the host whose pasted answer code was not taken (the
 // game's menu, not Host.bat's window): what was wrong and what to do.
 std::string explain_answer(CodeError error);
+// The reason in the host's "direct way: no, ..." line, for a room guest's answer code the relay passed
+// (design-room-direct-way-0144 D): the room guest typed a join password, not an invite code.
+std::string explain_direct(CodeError error);
 
 }  // namespace coop::server::nat
