@@ -109,13 +109,14 @@ bool player_id_signed(const PlayerIdBody& body, const IdPublicKey& host, const J
 }
 
 std::vector<std::uint8_t> player_id_bytes(const PlayerIdBody& body) {
-  std::vector<std::uint8_t> out;
-  out.insert(out.end(), body.key.begin(), body.key.end());
-  out.insert(out.end(), body.signature.begin(), body.signature.end());
+  // Made at its final size: gcc 13 gives a false -Wstringop-overflow for insert + push_back here.
   const std::size_t n = std::min(body.pcs.size(), kMaxPcParts);
-  out.push_back(static_cast<std::uint8_t>(n));
-  for (std::size_t i = 0; i < n; ++i) out.insert(out.end(), body.pcs[i].begin(), body.pcs[i].end());
-  out.insert(out.end(), body.old_key_tag.begin(), body.old_key_tag.end());
+  std::vector<std::uint8_t> out(kIdKeyBytes + kIdSignatureBytes + 1 + n * kPcPartBytes + kOldKeyTagBytes);
+  auto at = std::copy(body.key.begin(), body.key.end(), out.begin());
+  at = std::copy(body.signature.begin(), body.signature.end(), at);
+  *at++ = static_cast<std::uint8_t>(n);
+  for (std::size_t i = 0; i < n; ++i) at = std::copy(body.pcs[i].begin(), body.pcs[i].end(), at);
+  std::copy(body.old_key_tag.begin(), body.old_key_tag.end(), at);
   return out;
 }
 
