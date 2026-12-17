@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop/net/peer_links.hpp"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -32,12 +33,12 @@ void PeerLinks::say(const std::string& line) const {
 
 void PeerLinks::frame(LinkFrame kind, std::uint16_t link, std::span<const std::uint8_t> rest) {
   if (!config_.to_helper) return;
-  std::vector<std::uint8_t> out;
-  out.reserve(3 + rest.size());
-  out.push_back(static_cast<std::uint8_t>(kind));
-  out.push_back(static_cast<std::uint8_t>(link & 0xff));
-  out.push_back(static_cast<std::uint8_t>(link >> 8));
-  out.insert(out.end(), rest.begin(), rest.end());
+  // Made at its final size: gcc 15 gives a false -Wfree-nonheap-object for reserve + push_back here.
+  std::vector<std::uint8_t> out(3 + rest.size());
+  out[0] = static_cast<std::uint8_t>(kind);
+  out[1] = static_cast<std::uint8_t>(link & 0xff);
+  out[2] = static_cast<std::uint8_t>(link >> 8);
+  std::copy(rest.begin(), rest.end(), out.begin() + 3);
   config_.to_helper(out);
 }
 
