@@ -2835,10 +2835,13 @@ TEST_CASE("pause tab: Co-op settings' host rows in a friend's game: the host's r
 // for the game HOST names): the guest's pages with the server's words; a press asks nothing and keeps the file.
 TEST_CASE("pause tab: official game host rows: no host: guest rows, the server's words, PvP asks nothing") {
     Session s = Joined();
+    s.lines.clear();   // (its status line would stand in for the rows' help on Your game)
     s.rules = true, s.dbno = true;
     s.no_host = true;
     Menu m;
-    m.Show(CoopTitleMenu::Options{});
+    CoopTitleMenu::Options own;
+    own.pvp = false;   // (not the default, so a press that changed it would show)
+    m.Show(own);
     m.SetSession(s);
     m.SetRejoin("Saria", "ABCDE-FGHJK");
     m.Open(Page::kYourGame);
@@ -3854,7 +3857,9 @@ TEST_CASE("pause tab: fix-handover-host-page-0145: a launcher game the server na
           std::vector<std::string>{"You host this game now: its server runs elsewhere.", "Players", "Game rules", "Unstuck", "Auto-rejoin", "Leave the game"});
     Menu g;
     g.Show(CoopTitleMenu::Options{});
-    g.SetSession(moved);
+    Session trial = moved;
+    trial.trial.shown = true;   // (build-hide-trial-0144: its row needs LICHII_COOP_TRIAL=1)
+    g.SetSession(trial);
     g.Open(Page::kGameModes);
     REQUIRE(g.page() == Page::kGameModes);
     CHECK(RowNamed(g.view(), "Trial of Courage") != nullptr);
