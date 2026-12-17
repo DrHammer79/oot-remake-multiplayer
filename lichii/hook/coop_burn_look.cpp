@@ -85,9 +85,22 @@ Look::Listed Look::ListLocked(std::uint64_t actor, Side side, std::string name, 
     return Listed::ok;
 }
 
+std::size_t Look::Copies(const std::vector<std::pair<std::uint64_t, std::string>>& worn, std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    std::set<std::uint64_t> now;
+    std::size_t full = 0;
+    for (const auto& [actor, name] : worn) {
+        now.insert(actor);
+        if (!copies_seen_.contains(actor) && ListLocked(actor, Side::copy, name, now_ms) == Listed::full) ++full;
+    }
+    copies_seen_ = std::move(now);
+    return full;
+}
+
 void Look::EndAll(Side side) {
     std::lock_guard lock(mutex_);
     (side == Side::owner ? end_owner_ : end_copy_) = true;
+    if (side == Side::copy) copies_seen_.clear();
 }
 
 bool Look::Busy() {
@@ -273,7 +286,7 @@ std::optional<CoopPuppet::Call> Look::Next(CoopPuppet::Guest& guest, bool after_
             Read(guest, handles + 0xa, slink);
             if (elink != -1) {
                 body->step = Step::on;
-                body->on_ms = std::max<std::uint64_t>(now_ms, 1);
+                body->on_ms = now_ms;
                 Line(say, Head(*body) + " on (" + kKey + ")");
             } else {
                 // Handles unchanged = no flame: said once for the kind, never asked again (a sound alone is stopped).
@@ -282,7 +295,7 @@ std::optional<CoopPuppet::Call> Look::Next(CoopPuppet::Guest& guest, bool after_
                 if (slink != -1) {
                     body->step = Step::stop;
                     body->why = Why::ended;
-                    body->on_ms = std::max<std::uint64_t>(now_ms, 1);
+                    body->on_ms = now_ms;
                 } else {
                     bodies_.erase(body);
                 }
