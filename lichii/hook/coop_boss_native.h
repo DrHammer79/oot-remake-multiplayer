@@ -419,7 +419,18 @@ struct Boss {
     // fix-boss-stall-waits-0143: its current action verbs' own Attack or Interrupt attribute this frame (addr::IsAttack;
     // no memory of a reaction; nothing: not read). The stall check's reading (StallJudged).
     std::optional<bool> own_attack = std::nullopt;
+    // design-boss-softlocks-0144 P3 (Iron Knuckle throne pair; CoopObjects::Sync::ThronePartnerDead): its throne partner
+    // died in this scene visit and our Link is near it (only ever set for a Black or White knuckle); whether the
+    // partner's actor is on our walk now and its life (the proof line).
+    bool throne_partner_dead = false;
+    bool throne_partner_found = false;
+    std::optional<std::int32_t> throne_partner_life = std::nullopt;
 };
+
+// design-boss-softlocks-0144 P3: the seated knuckle's 'Sit' (and its LOD names).
+constexpr bool ThroneSits(std::string_view animation) {
+    return animation == "Sit" || animation == "Sit_LOD" || animation == "Sit_ModelOnlyLOD";
+}
 
 // Boss turns (Session::next_turn): LICHII_COOP_BOSS_TURNS's text; on unless "0".
 constexpr bool TurnsSwitch(std::string_view value) { return value != "0"; }
@@ -607,6 +618,7 @@ struct Counts {
     std::uint64_t made_ours_mid_roll = 0;
     std::uint64_t takeover_stuck = 0;  // design-boss-owner-model-0144 P1c: stuck soon after its take-over: re-chosen
     std::uint64_t idle_stuck = 0;      // design-boss-owner-model-0144 P1c: still kIdleStillSteps with no hit: re-chosen
+    std::uint64_t throne_stood = 0;    // design-boss-softlocks-0144 P3: a knuckle of ours seated past its partner's death: stood up
     std::uint64_t made_ours_mid_stun = 0;  // fix-kd-down-stall-0144: made ours in its old owner's stun: re-chosen
     // ... and of those, chosen again at the roll's end (its own AI's last ask was another move).
     std::uint64_t mid_roll_rechosen = 0;
@@ -1053,6 +1065,14 @@ public:
     // cutscene, a fight not begun and an order group's wait are never judged (as row 149's).
     static constexpr std::uint64_t kTakeoverWatchSteps = 600;
     static constexpr std::uint64_t kTakeoverStillSteps = 180;
+    // design-boss-softlocks-0144 P3 (ThroneWatch): our Black/White knuckle in 'Sit' this many frames with its partner
+    // dead (Boss::throne_partner_dead) gets the brain verb its own brain sets when 'Sit' ends (Enemy_IronKnuckle.brain.root:
+    // OneShotBSABrainVerbSetter BrainVerb 12), through the game's set (our caller's call: every copy follows); again
+    // after kThroneStandEverySteps while it still sits, at most kMaxThroneStands times per entry.
+    static constexpr std::int32_t kThroneStandVerb = 12;
+    static constexpr std::uint64_t kThroneSitSteps = 120;
+    static constexpr std::uint64_t kThroneStandEverySteps = 300;
+    static constexpr int kMaxThroneStands = 5;
     static constexpr float kTakeoverStillM = 0.15f;
     static constexpr int kMaxTakeoverRechoices = 2;
     // Out of a take-over's window (the whole fight): kIdleStillSteps (20 s) still with no hit is an AI that lost its
@@ -1222,6 +1242,13 @@ private:
         std::optional<std::int32_t> still_life;
         int takeover_rechoices = 0;
         int idle_rechoices = 0;
+        // design-boss-softlocks-0144 P3 (ThroneWatch): the step its 'Sit' began (none: not in it), its proof line said
+        // for this Sit, the step of its last stand-up and how many, and one due (Step sets brain verb 12).
+        std::optional<std::uint64_t> sit_since;
+        bool sit_said = false;
+        std::optional<std::uint64_t> stand_at;
+        int stand_tries = 0;
+        bool stand_due = false;
         // Row 178: a copy made ours in the middle of a move (put_action) whose AI did not run its body: that move
         // asked again as ours with kReqStartOver, naming the node its own AI names for it (restart_ask), so its
         // module runs it from its start in our game (its own sub-state, physics and animation events) and its AI
@@ -1316,6 +1343,7 @@ private:
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
     void StillWatch(Entry& e, const Boss& b, bool member_waits);  // P1c: the take-over and idle stuck watch (Publish)
+    void ThroneWatch(Entry& e, const Boss& b);  // design-boss-softlocks-0144 P3 (Publish)
     void Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps = kStallSteps,
               int max_rechoices = kMaxStallRechoices);   // the owner's stall check (Publish)
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)
@@ -1447,6 +1475,7 @@ private:
     // Row 190: the game's answer to an action request of ours (counted; the first few said).
     void NoteAnswer(const char* what, std::uint64_t result, bool is_action);
     std::uint64_t pending_bsa_ = 0;  // the copy whose change pending_ is (brain, action, late)
+    bool pending_stand_ = false;     // design-boss-softlocks-0144 P3: pending_ (rechoose) is ThroneWatch's stand-up
     // pending_bsa_'s asked change: out of its queue (made) or asked again; late_ran: a late move the game ran
     // (taken, or its AI's same ask of that frame), the only kind that sets own_action_ran.
     void Made(bool made, bool late_ran = true);

@@ -12873,3 +12873,85 @@ TEST_CASE("objects: deku-scrubs-231: a brother our game deleted sends no OBJECT_
     const Step step = Tick(sync, 40 * kMs + Sync::kLeftWaitUs, {});
     CHECK(All<proto::ObjectRemove>(step).empty());
 }
+
+TEST_CASE("objects: design-boss-softlocks-0144 P3: a throne knuckle's partner dead in this visit, our Link near") {
+    using CoopObjects::ThroneColour;
+    using CoopObjects::ThronePartnerColour;
+    CHECK(ThroneColour("Enemy_IronKnuckle_Black") == "Black");
+    CHECK(ThroneColour("Enemy_IronKnuckle_White") == "White");
+    CHECK(ThronePartnerColour("Enemy_IronKnuckle_Black") == "White");
+    CHECK(ThronePartnerColour("Enemy_IronKnuckle_White") == "Black");
+    CHECK(ThroneColour("Enemy_IronKnuckle_Silver").empty());  // (Spirit Temple: no partner)
+    CHECK(ThroneColour("Enemy_MiddleBoss_IronKnuckle_Nabooru").empty());
+    CHECK(ThroneColour("Enemy_IronKnuckle_Black_Dictionary").empty());
+    CHECK(ThronePartnerColour("Enemy_Stalchild").empty());
+    // Room 24's thrones, 8 m apart: Black 0x100, White 0x200, ours (self 1).
+    const auto walk = [](std::int32_t black_life, bool black_here = true) {
+        std::vector<Seen> w;
+        if (black_here) w.push_back(Enemy(0x100, 0x11, black_life, 0.0f, "Enemy_IronKnuckle_Black"));
+        w.push_back(Enemy(0x200, 0x12, 30, 8.0f, "Enemy_IronKnuckle_White"));
+        return w;
+    };
+    {  // the Black killed by our own hit here: read alive, then 0, then gone
+        Sync s;
+        s.SetPlayer(coop::protocol::Vec3{4.0f, 0.0f, 0.0f});
+        Tick(s, 0, walk(30));
+        Own(s, *s.IdOf(0x100), 1, 1);
+        Own(s, *s.IdOf(0x200), 1, 1);
+        Tick(s, 100 * kMs, walk(30));
+        CHECK_FALSE(s.ThronePartnerDead(0x200));  // (alive: its own Sit stands it up)
+        Tick(s, 200 * kMs, walk(0));
+        auto p = s.ThronePartnerDead(0x200);
+        REQUIRE(p);
+        CHECK(p->found);
+        CHECK(p->life == 0);
+        CHECK_FALSE(s.ThronePartnerDead(0x100));  // (the dead one: its partner lives)
+        for (std::uint64_t i = 3; i < 10; ++i) {
+            Tick(s, i * 100 * kMs, walk(0, false));  // its body gone (the case that sits for good)
+        }
+        p = s.ThronePartnerDead(0x200);
+        REQUIRE(p);
+        CHECK_FALSE(p->found);
+        // Our Link out of the room: nothing.
+        s.SetPlayer(coop::protocol::Vec3{60.0f, 0.0f, 0.0f});
+        CHECK_FALSE(s.ThronePartnerDead(0x200));
+        s.SetPlayer(std::nullopt);
+        CHECK_FALSE(s.ThronePartnerDead(0x200));
+        // A new scene forgets it.
+        s.SetPlayer(coop::protocol::Vec3{4.0f, 0.0f, 0.0f});
+        Tick(s, 2000 * kMs, walk(0, false), 1, "OtherScene");
+        Tick(s, 2100 * kMs, walk(0, false), 1, "OtherScene");
+        CHECK_FALSE(s.ThronePartnerDead(0x200));
+    }
+    {  // the Black owned by player 2, its owner's dead ObjectRemove (the death in another game; a joiner's kill list)
+        Sync s;
+        s.SetPlayer(coop::protocol::Vec3{4.0f, 0.0f, 0.0f});
+        Tick(s, 0, walk(30));
+        const proto::ObjectId black = *s.IdOf(0x100);
+        Own(s, black, 2, 1);
+        Own(s, *s.IdOf(0x200), 1, 1);
+        Tick(s, 100 * kMs, walk(30));
+        CHECK_FALSE(s.ThronePartnerDead(0x200));
+        s.Receive(proto::ObjectRemove{2, black, 1, proto::RemoveReason::dead, {}});
+        Tick(s, 200 * kMs, walk(30));  // (applied in this Tick, after its throne note: the next one has it)
+        Tick(s, 300 * kMs, walk(30));
+        CHECK(s.ThronePartnerDead(0x200));
+    }
+    {  // the Black unloaded alive (left the walk, no death read): never a death
+        Sync s;
+        s.SetPlayer(coop::protocol::Vec3{4.0f, 0.0f, 0.0f});
+        Tick(s, 0, walk(30));
+        Own(s, *s.IdOf(0x100), 1, 1);
+        Own(s, *s.IdOf(0x200), 1, 1);
+        for (std::uint64_t i = 1; i < 10; ++i) {
+            Tick(s, i * 100 * kMs, walk(30, false));
+        }
+        CHECK_FALSE(s.ThronePartnerDead(0x200));
+    }
+    {  // a lone Silver: never
+        Sync s;
+        s.SetPlayer(coop::protocol::Vec3{0.0f, 0.0f, 0.0f});
+        Tick(s, 0, {Enemy(0x300, 0x13, 30, 1.0f, "Enemy_IronKnuckle_Silver")});
+        CHECK_FALSE(s.ThronePartnerDead(0x300));
+    }
+}
