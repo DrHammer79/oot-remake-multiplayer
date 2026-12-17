@@ -352,16 +352,15 @@ private:
 // P1 (design 5.1-5.3): the condition on the wire (OBJECT_SAMPLE 34 / PLAYER_SAMPLE 13) and on every copy.
 
 // The timer's second word counts the frames left (P0 lines: Player_Child left=65/65 on, 65/0 off; Player_Adult
-// 210/208.966 a frame in). GUESS (line "status guess: 30 game frames a second"): a frame is 1/30 s.
-inline constexpr float kFrameMs = 1000.0f / 30.0f;
+// 210/208.966 a frame in), 60 a second (design-rogue-stun-burn-0145: a stun of 267 ran 4.1-4.5 s by the presented
+// frames, a freeze of 240 sent as left=7967 ms at 1/30 s ended after about 4 s). Both players need the same build.
+inline constexpr float kFrameMs = 1000.0f / 60.0f;
 
 // The guesses this phase builds on (owner rule 12-08: a phase waiting for a game log builds the probable version),
 // each logged once a session (`coop: status guess: ...`) with the line that confirms or overturns it.
-inline constexpr std::array<const char*, 3> kGuessLines{
+inline constexpr std::array<const char*, 2> kGuessLines{
     "status guess: type 3 = sleep paralysis (confirmed by a 'look: ... type=3' owner line on a sleep / paralysis "
     "hit; overturned by type=3 on ice, fire or sparks)",
-    "status guess: 30 game frames a second for left= (confirmed by a copy's 'side=copy off why=sync' within about "
-    "0.5 s of its owner's off; overturned by 'why=timer' or 'why=guard' lines)",
     "status guess: the copy's timer is written to the owner's left + 500 ms once the start is taken (confirmed by no "
     "'why=timer' line in a look; overturned by one)",
 };

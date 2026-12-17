@@ -417,6 +417,41 @@ TEST_CASE("rogue weapons W2: effect rows act only on their .of row's made actors
     CHECK(makes < 410);
 }
 
+TEST_CASE("design-rogue-stun-burn-0145 S1: a probe made this call is not read this call, on at act5 = watched to its end") {
+    using Say = ri::CondWatch::Say;
+    ri::CondWatch w;
+    w.made_ms = 1000;
+    CHECK(w.Next(true, false, 1000) == Say::none);   // the start's own call: the game has not run
+    CHECK_FALSE(w.first);
+    CHECK(w.Next(true, true, 1016) == Say::none);    // frame 1: after one game update
+    CHECK(w.first);
+    for (int f = 2; f < ri::CondWatch::kFrames; ++f) {
+        CHECK(w.Next(true, true, 1000 + 16 * f) == Say::none);
+        CHECK_FALSE(w.first);
+    }
+    CHECK(w.Next(true, true, 1080) == Say::act5);
+    CHECK(w.watching);
+    CHECK(w.Next(true, true, 3000) == Say::none);
+    CHECK(w.Next(true, false, 5450) == Say::ended);
+    CHECK(w.Ms(5450) == 4450);
+    // Off at act5: no watch. The component gone at frame 1: act5 at once (act1 read there). Never ending: let go.
+    ri::CondWatch off;
+    off.Next(true, false, 0);
+    for (int f = 1; f < ri::CondWatch::kFrames; ++f) off.Next(true, false, 0);
+    CHECK(off.Next(true, false, 0) == Say::act5);
+    CHECK_FALSE(off.watching);
+    ri::CondWatch gone;
+    gone.Next(true, false, 0);
+    CHECK(gone.Next(false, false, 16) == Say::act5);
+    CHECK(gone.first);
+    ri::CondWatch stuck;
+    for (int f = 0; f <= ri::CondWatch::kFrames; ++f) stuck.Next(true, true, 0);
+    REQUIRE(stuck.watching);
+    CHECK(stuck.Next(true, true, ri::CondWatch::kWatchMs) == Say::none);
+    CHECK(stuck.Next(true, true, ri::CondWatch::kWatchMs + 1) == Say::lost);
+    CHECK(stuck.Next(false, false, 1) == Say::lost);
+}
+
 TEST_CASE("design-rogue-conditions-0144: CondFor asks only what the enemy's own setting takes") {
     const auto by = [](std::optional<bool> frozen, std::optional<bool> stun, std::optional<bool> burn) {
         return [=](int t) -> std::optional<bool> {
