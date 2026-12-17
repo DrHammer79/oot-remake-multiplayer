@@ -11961,10 +11961,11 @@ TEST_CASE("rca-trial-no-enemies F13: an elite's id says so to every game, its de
     Sync guest;
     host.SetRogueRun(true, 3);   // (the field arena: each game makes its share)
     guest.SetRogueRun(true, 3);
+    const std::uint64_t none = 0;
+    Tick(guest, 0, {}, 2);   // (a new scene forgets what was made before it)
     guest.ShareMade(0x100, kind, true);
     guest.ShareMade(0x200, kind);
-    const std::uint64_t none = 0;
-    const auto step = Tick(guest, 0, {Enemy(0x100, none, 3, 0.0f, kind), Enemy(0x200, none, 3, 9.0f, kind)}, 2);
+    const auto step = Tick(guest, 5 * kMs, {Enemy(0x100, none, 3, 0.0f, kind), Enemy(0x200, none, 3, 9.0f, kind)}, 2);
     const auto spawns = All<proto::ObjectSpawn>(step);
     REQUIRE(spawns.size() == 2);
     Tick(host, 0, {}, 1);
