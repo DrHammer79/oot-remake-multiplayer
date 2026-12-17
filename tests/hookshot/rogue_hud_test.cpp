@@ -322,14 +322,15 @@ struct BarGame final : nui::Game {
         last[p] = frames;
         return a;
     }
-    // F14: layout's parts list (head layout+0x40, each linked at part+8) with these parts: (vtable, name, fill, trace).
+    // F14: the parts list of layout's screen (layout+0x28; head screen+0x40, each linked at part+8) with these parts.
     struct Part {
         std::uint64_t vtable;
         std::string name;
         std::uint64_t fill = 0, trace = 0;
     };
     void Parts(std::uint64_t layout, const std::vector<Part>& parts) {
-        const std::uint64_t head = layout + hud::addr::kLayoutParts;
+        const std::uint64_t screen = layout + 0x800000, head = screen + hud::addr::kScreenParts;
+        Write(layout + hud::addr::kLayoutScreen, &screen, 8);
         std::uint64_t prev = head;
         for (const Part& p : parts) {
             const std::uint64_t at = 0x98000000 + next_part++ * 0x100, link = at + hud::addr::kPartLink,
@@ -483,8 +484,8 @@ TEST_CASE("rogue hud bar: no fill animation, no bar pane or no float calls: hidd
 }
 
 // audit-trial-run-0144 F14 (LOG 48320 "no FunctionalAnimGaugeRatio in Pa_RogueBar_00: the numbers only"): the game makes
-// the gauge's Functional animations in code, in its TraceGauge part on the layout's parts list; the lookup never lists them.
-TEST_CASE("rogue hud bar: the fill made in code: found on the layout's TraceGauge named Pa_RogueBar_00, driven, shown") {
+// the gauge's Functional animations in code, in its TraceGauge part on the screen's parts list; the lookup never lists them.
+TEST_CASE("rogue hud bar: the fill made in code: found on the screen's TraceGauge named Pa_RogueBar_00, driven, shown") {
     BarGame g;
     g.Anim(hud::kBarMax, 40);
     const std::uint64_t fill = g.CodeAnim(100), trace = g.CodeAnim(100), other = g.CodeAnim(50);
