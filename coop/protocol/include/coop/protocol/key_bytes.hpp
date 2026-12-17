@@ -29,4 +29,19 @@ using PlayerKey = std::array<std::uint8_t, kPlayerKeyBytes>;
 inline constexpr std::size_t kSealedPlayerKeyBytes = kPlayerKeyBytes + 16;  // the key, then its tag
 using SealedPlayerKey = std::array<std::uint8_t, kSealedPlayerKeyBytes>;
 
+// Player ids (design-perma-ban-0144, HOST_ID and PLAYER_ID; player_id.hpp): Ed25519 keys and signatures, the PC id
+// parts and the old key's tag as PLAYER_ID carries them.
+inline constexpr std::size_t kIdKeyBytes = 32;
+inline constexpr std::size_t kIdSignatureBytes = 64;
+inline constexpr std::size_t kPcPartBytes = 16;
+inline constexpr std::size_t kMaxPcParts = 2;
+inline constexpr std::size_t kOldKeyTagBytes = 16;
+using IdPublicKey = std::array<std::uint8_t, kIdKeyBytes>;
+using IdSignature = std::array<std::uint8_t, kIdSignatureBytes>;
+using PcPart = std::array<std::uint8_t, kPcPartBytes>;
+using OldKeyTag = std::array<std::uint8_t, kOldKeyTagBytes>;
+// PLAYER_ID's sealed body: key, signature, u8 part count, the parts, the old key's tag, then the seal's 16-byte tag.
+inline constexpr std::size_t kMinSealedPlayerIdBytes = kIdKeyBytes + kIdSignatureBytes + 1 + kOldKeyTagBytes + 16;
+inline constexpr std::size_t kMaxSealedPlayerIdBytes = kMinSealedPlayerIdBytes + kMaxPcParts * kPcPartBytes;
+
 }  // namespace coop::protocol

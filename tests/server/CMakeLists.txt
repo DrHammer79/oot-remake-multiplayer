@@ -8,6 +8,8 @@ add_executable(coop_server_tests
   options_test.cpp
   loopback_test.cpp
   relay_test.cpp
+  ban_list_test.cpp
+  player_id_test.cpp
   upnp_test.cpp
   nat_test.cpp
   nat_loopback_test.cpp

@@ -115,6 +115,7 @@
 #include "coop/net/traffic.hpp"
 #include <bitset>
 #include "coop/protocol/messages.hpp"
+#include "coop/protocol/player_id.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
 
 struct _ENetHost;
@@ -131,6 +132,13 @@ struct ClientConfig {
   // The player's own key (the Lobby, protocol 11): sent sealed in JOIN_PROOF
   // on every connection, so the host's mutes and bans follow this player.
   std::optional<protocol::PlayerKey> player_key;
+  // design-perma-ban-0144: the player's own secret (player-id.txt beside coop.ini). With it, a server that sends a
+  // HOST_ID whose signature checks gets PLAYER_ID (this player's id for that host, signed for this join) and no raw
+  // player_key; an old server (no HOST_ID) still gets the raw key. Unset: never a PLAYER_ID.
+  std::optional<protocol::IdSeed> player_secret;
+  // This PC's id parts for a host (coop::net::this_pc().parts_for), asked only when a PLAYER_ID is made (never in
+  // Solo); unset or empty: none sent.
+  std::function<std::vector<protocol::PcPart>(const protocol::IdPublicKey&)> pc_parts;
   // The join password, for the server's JOIN_CHALLENGE (every session has
   // one). Empty: the server refuses with bad_password.
   std::string join_password;
@@ -634,6 +642,9 @@ class Client {
   std::uint64_t hello_sent_us_ = 0;
   // This attempt has answered its JOIN_CHALLENGE: a second one is refused.
   bool challenge_answered_ = false;
+  // This attempt's HOST_ID (design-perma-ban-0144): the first one before the JOIN_CHALLENGE only; checked in
+  // answer_challenge against the shares really sent and got.
+  std::optional<protocol::HostId> host_id_;
   // This attempt's X25519 key pair and HELLO as sent, until the challenge;
   // then the keys (traffic_crypto.hpp) for the rest of the connection.
   std::optional<protocol::KeyPair> key_pair_;

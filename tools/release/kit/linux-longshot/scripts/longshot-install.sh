@@ -140,7 +140,8 @@ squadala_fetch_builder() {
 
 # The player's own co-op files in a module home (as longshot-install.ps1's $SquadalaPlayerFiles; gold-race is a folder).
 SQUADALA_PLAYER_FILES='coop.ini coop-options.ini player-key.txt coop-player.ini coop-name-checked.txt coop-bans.txt
-    coop-saves.ini coop-difficulty.ini coop-ngplus.ini coop-character-ages.txt gold-race'
+    coop-saves.ini coop-difficulty.ini coop-ngplus.ini coop-character-ages.txt gold-race
+    player-id.txt coop-host-key.txt coop-banlist.txt coop-known.txt'
 
 # squadala_install_module KIT VERSIONDIR [PREVIOUSVERSIONDIR]: the co-op module's one home on v4, <version>/squadala/: hookshot_coop.so and
 # any library beside it, the window icon, coop.ini and coop-options.ini (when there is none), coop-kit.txt (the kit's

@@ -272,6 +272,10 @@ inline std::vector<Message> every_message() {
   all.push_back(JoinKnock{0xFFFF'FFFFu, 0, 0, "Big Goron"});
   all.push_back(JoinAllow{7, true, true});
   all.push_back(JoinAllow{1, false, false});
+  // Player ids (design-perma-ban-0144).
+  all.push_back(HostId{IdPublicKey{1, 2, 3}, IdSignature{4, 5, 6}});
+  all.push_back(PlayerId{std::vector<std::uint8_t>(kMinSealedPlayerIdBytes, 7)});
+  all.push_back(PlayerId{std::vector<std::uint8_t>(kMaxSealedPlayerIdBytes, 9)});
   // Split screen (protocol 11, "Local players").
   all.push_back(LocalJoin{2, "Mido"});
   all.push_back(LocalJoined{1, 5, RefuseReason::server_full});

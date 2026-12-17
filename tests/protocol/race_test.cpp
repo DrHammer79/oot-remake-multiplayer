@@ -57,7 +57,7 @@ using Private = List<FlagSet, FlagState, FlagSnapshot, FlagReset, FlagOrigin, Sa
                      PlatformClock, PlatformCounter, TimeOfDay, BombTake, BombAnswer, BombShare, LiftAsk,
                      LiftAnswer, LiftPlace, LiftShare, JoinPartner, FlagDigest, FlagDigestAsk, FlagLoad>;
 using Public = List<Hello, Welcome, Refused, PlayerJoined, PlayerLeft, Ping, Pong, PlayerStatus, Chat, PlayerSample,
-                    TestPayload, Host, PlayerEquip, PlayerPose, JoinChallenge, JoinProof, PlayerLife, PvpMode, PvpHit,
+                    TestPayload, Host, PlayerEquip, PlayerPose, JoinChallenge, JoinProof, HostId, PlayerId, PlayerLife, PvpMode, PvpHit,
                     PvpHurt, RejoinToken, RejoinClaim, PlayerRide, OcarinaNote, DbnoMode, DbnoStatus, DbnoRevive,
                     DbnoThreat, Difficulty, BossDifficulty, VoiceFrame, ModList, ModSettings, ModData, LobbyAction, LobbyMutes, LobbyResult,
                     LocalJoin, LocalJoined, LocalLeave, LinkSound, LinkEffect, EnemySound, PlayerLook, JoinKnock, JoinAllow, PvpStrike,

@@ -1,5 +1,7 @@
 #include "coop/net/client.hpp"
 
+#include "coop/protocol/player_id.hpp"
+
 #include "coop/protocol/race.hpp"
 
 // ENet pulls in windows.h on Windows; keep its min and max macros out.
@@ -605,6 +607,7 @@ void Client::service(std::uint32_t wait_ms) {
             hello_sent_us_ = now_us();
             hello_name_ = hello.nickname;
             challenge_answered_ = false;
+            host_id_.reset();
             state_ = State::handshaking;
           } else {
             end_attempt(DropReason::connection_lost);
@@ -770,6 +773,13 @@ void Client::on_receive(const std::uint8_t* data, std::size_t size,
         return;
       }
       on_welcome(*welcome);
+    } else if (const auto* host_id = std::get_if<proto::HostId>(&message)) {
+      // design-perma-ban-0144: one HOST_ID per attempt, before its JOIN_CHALLENGE only; checked when that comes.
+      if (host_id_ || challenge_answered_) {
+        ++rejected_;
+        return;
+      }
+      host_id_ = *host_id;
     } else if (const auto* challenge = std::get_if<proto::JoinChallenge>(&message)) {
       // One answer per connection: the proof is for this nonce only.
       if (challenge_answered_) {
@@ -1228,15 +1238,39 @@ bool Client::answer_challenge(const proto::JoinChallenge& challenge,
                                  hello_packet_, packet, /*is_server=*/false);
   const proto::JoinProofBytes proof = proto::join_proof(
       password, challenge.nonce, key_pair_->share(), *challenge.key_share);
+  const proto::KeyShare own_share = key_pair_->share();
   key_pair_.reset();
   hello_packet_.clear();
   if (!keys) return false;
+  // design-perma-ban-0144: a HOST_ID signed for this very join (our share as sent, the server's as got): our player id
+  // for that host, signed for this join, sealed under its own subkey, right before the proof. Then no raw key goes
+  // out (a new host never learns it); a server without a HOST_ID (or one that does not check) gets the raw key.
+  bool sent_id = false;
+  if (host_id_ && config_.player_secret &&
+      proto::host_join_signed(host_id_->host_key, host_id_->signature, challenge.nonce, own_share,
+                              *challenge.key_share)) {
+    std::vector<proto::PcHardened> none;
+    std::vector<proto::PcPart> parts;
+    if (config_.pc_parts) parts = config_.pc_parts(host_id_->host_key);
+    proto::PlayerIdBody body = proto::make_player_id(*config_.player_secret, host_id_->host_key, challenge.nonce,
+                                                     own_share, *challenge.key_share, none, config_.player_key);
+    for (const proto::PcPart& p : parts) {
+      if (body.pcs.size() < proto::kMaxPcParts) body.pcs.push_back(p);
+    }
+    std::vector<std::uint8_t> plain = proto::player_id_bytes(body);
+    sent_id = send_raw(proto::PlayerId{proto::seal_player_id(keys->send, plain)}, proto::kChannelSession);
+    std::fill(plain.begin(), plain.end(), std::uint8_t{0});
+    if (config_.log) config_.log("coop: player id sent for this host (PC id: " + std::to_string(body.pcs.size()) + " parts)");
+  } else if (host_id_ && config_.log) {
+    config_.log("coop: the server's host id does not check: joining as an older game would");
+  }
+  host_id_.reset();
   // The proof goes out plain (the server needs it to make its keys); from
   // the next packet on, everything is sealed.
   proto::JoinProof answer{proof};
   // The Lobby: our player key, sealed with a key from this connection's
-  // client-to-server key (nobody on the way reads it).
-  if (config_.player_key) answer.player_key = proto::seal_player_key(keys->send, *config_.player_key);
+  // client-to-server key (nobody on the way reads it). Not with a PLAYER_ID: that carries the key's proof instead.
+  if (config_.player_key && !sent_id) answer.player_key = proto::seal_player_key(keys->send, *config_.player_key);
   const bool sent = send_raw(answer, proto::kChannelSession);
   cipher_ = std::make_unique<proto::TrafficCipher>(*keys);
   keys->wipe();

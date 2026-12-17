@@ -33,11 +33,13 @@ add_executable(coop_tests
   protocol/join_password_test.cpp
   protocol/mod_world_test.cpp
   protocol/official_mark_test.cpp
+  protocol/player_id_test.cpp
   protocol/race_test.cpp
   protocol/spawn_guard_test.cpp
   protocol/traffic_crypto_test.cpp
   net/clock_test.cpp
   net/client_test.cpp
+  net/pc_id_test.cpp
   net/small_path_test.cpp
   net/lag_path_test.cpp
   net/encrypt_loopback_test.cpp

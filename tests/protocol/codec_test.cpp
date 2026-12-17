@@ -294,6 +294,9 @@ TEST_CASE("truncated buffers are refused at every length") {
                                   std::holds_alternative<ObjectSpawn>(m) ||
                                   std::holds_alternative<ObjectSample>(m) ||
                                   std::holds_alternative<VoiceFrame>(m) ||
+                                  // PLAYER_ID is sealed: a cut of whole PC parts is still a sealed size (its seal
+                                  // then does not open, design-perma-ban-0144)
+                                  (std::holds_alternative<PlayerId>(m) && (full.size() - n) % kPcPartBytes == 0) ||
                                   // DAMAGE without its optional hit place (protocol 12), and only that
                                   (std::holds_alternative<Damage>(m) && std::get<Damage>(m).hit_at &&
                                    n == full.size() - 12);

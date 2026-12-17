@@ -85,9 +85,14 @@ the log:
 |---|---|
 | `/players` | Number, name and short key id of each player (never an address). |
 | `/kick N` | Kicks player N (they can join again). |
-| `/ban N` | Bans player N's key; kept in `/var/lib/squadala-public/bans.txt` across restarts. |
-| `/unban KEYID` | Lifts a ban: the key id from `/players` or the bans file (8 or more of its hex digits). |
+| `/ban N` | Bans player N: every id seen of them (player id, PC, Steam account, network for 30 days) goes into `/var/lib/squadala-public/coop-banlist.txt`, kept across restarts (design-perma-ban-0144). The old `bans.txt` is read once into it. Keep `coop-host-key.txt` beside it: the list's ids are made for that key. |
+| `/bans` | The kept bans: number, date and name (never an id). |
+| `/unban N` | Lifts ban N (a number `/bans` shows). A ban made only for this session still goes by `/unban KEYID`. |
 | `/mute N voice` / `/mute N chat` | Mutes player N's voice or chat for everyone; `/unmute` undoes it. |
+
+The relay keeps the guests' source tags over its restarts with `--relay --source-key-file /var/lib/squadala-relay/source.key`
+(design-perma-ban-0144): without it a restarted relay gives every guest a new tag, and the 30-day network part of a ban
+starts over.
 
 The commands act on every player, also the one who hosts the session's progress. `--dedicated` refuses
 `--approve-joins` and `--invite` (there is no host to answer them).

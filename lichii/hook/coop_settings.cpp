@@ -1,6 +1,8 @@
 #include "coop_settings.h"
 
 #include "coop_colors.h"
+#include "coop/protocol/join_password.hpp"
+#include "coop/protocol/player_id.hpp"
 
 #include <cstdlib>
 #include <random>
@@ -252,6 +254,32 @@ std::array<std::uint8_t, 16> LoadPlayerKey(const std::filesystem::path& file, st
     note = out.good() ? "a new player key was made in " + file.string()
                       : "the player key could not be written to " + file.string() + ": it holds for this run only";
     return key;
+}
+
+std::array<std::uint8_t, 32> LoadPlayerSecret(const std::filesystem::path& file, std::string& note) {
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(file, ec)) {
+        std::ifstream in(file, std::ios::binary);
+        std::string line;
+        while (std::getline(in, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+            if (line.empty() || line[0] == '#') continue;
+            if (line.size() != 64 || line.find_first_not_of("0123456789abcdef") != std::string::npos) break;
+            std::array<std::uint8_t, 32> secret{};
+            for (std::size_t i = 0; i < secret.size(); ++i) {
+                secret[i] = static_cast<std::uint8_t>(std::stoi(line.substr(2 * i, 2), nullptr, 16));
+            }
+            return secret;
+        }
+    }
+    const std::array<std::uint8_t, 32> secret = coop::protocol::random_nonce();
+    std::filesystem::create_directories(file.parent_path(), ec);
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out << "# This game's own player secret (design-perma-ban-0144). Each host sees another id made from it; never share it.\n"
+        << coop::protocol::id_hex(secret) << "\n";
+    note = out.good() ? "a new player id was made in " + file.string()
+                      : "the player id could not be written to " + file.string() + ": it holds for this run only";
+    return secret;
 }
 
 Settings LoadSettings(const std::filesystem::path& ini, std::vector<std::string>& errors) {
