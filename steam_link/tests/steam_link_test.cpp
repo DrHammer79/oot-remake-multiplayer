@@ -117,6 +117,8 @@ class FakeSteam : public SteamPort {
   void set_status(const std::string& t) override { status = t; }
   void clear_status() override { status.clear(); }
   std::vector<FriendInLobby> friends_in_lobbies() override { return friends; }
+  bool can_check_friends() override { return friend_calls; }
+  bool is_friend(SteamId who) override { return friend_calls && my_friends.count(who) > 0; }
   bool request_lobby_data(SteamId lobby) override {
     if (!answer_data) return true;   // (asked; Steam never answers)
     hub_.events[id_].push_back({SteamEvent::Kind::kLobbyData, hub_.lobbies.count(lobby) > 0, lobby});
@@ -125,6 +127,9 @@ class FakeSteam : public SteamPort {
   std::string status;
   std::vector<FriendInLobby> friends;
   bool answer_data = true;
+  std::set<SteamId> my_friends;   // (is_friend: this player's immediate Steam friends)
+  bool friend_calls = true;       // (false: a Steam library without the friends-list calls)
+  bool closed(SteamId peer) const { return !talked_.count(peer) && !accepted_.count(peer); }
 
  private:
   Hub& hub_;
@@ -800,4 +805,101 @@ TEST_CASE("steam_link: two helpers on the fake Steam meet by MEET, EXPECT and DI
   REQUIRE(guest.open());
   CHECK(host.peers() == 1);
   CHECK(word(hs.last("PEER "), 4) == "42");
+}
+
+TEST_CASE("steam_link: Steam friends only lets in the host's Steam friends, another member is told NOTFRIEND, no PEER") {
+  std::string why;
+  REQUIRE(net_start(why));
+  Hub hub;
+  FakeSteam host_steam(hub, 100), friend_steam(hub, 200), stranger_steam(hub, 300);
+  host_steam.my_friends = {200};
+  Side hs, fs, ss;
+  Link host(host_steam, hs.config());
+  Link pal(friend_steam, fs.config());
+  Link stranger(stranger_steam, ss.config());
+  Udp server;
+  REQUIRE(server.open(0, why));
+  host.command("HOST " + std::to_string(server.port()) + " friendsonly 27 - dauro");
+  run({&host}, 2, {&hs});
+  const std::string ready = hs.last("READY ");
+  REQUIRE_FALSE(ready.empty());
+  CHECK(hub.lobbies[host.lobby()].data["kind"] == "o");
+  CHECK(hub.lobbies[host.lobby()].data.count("room") == 0);
+
+  pal.command("JOIN " + word(ready, 1) + " 27");
+  run({&pal, &host}, 10, {&hs, &fs});
+  CHECK_FALSE(fs.last("OPEN ").empty());
+  CHECK(word(hs.last("PEER "), 4) == "200");
+  CHECK(host.peers() == 1);
+
+  stranger.command("JOIN " + word(ready, 1) + " 27");
+  run({&stranger, &host}, 10, {&hs, &ss});
+  CHECK(ss.last("OPEN ").empty());
+  CHECK(ss.last("FAIL ") == "FAIL this game lets in only its host's Steam friends");
+  CHECK(stranger.done());
+  CHECK(host.peers() == 1);   // (no socket for it)
+  for (const std::string& line : hs.said) CHECK(word(line, 4) != "300");   // (no PEER line names it)
+  run({&host}, 250, {&hs});   // (2.5 s: its session is closed)
+  CHECK(host_steam.closed(300));
+  CHECK(host.hosting());
+  CHECK(host.peers() == 1);
+}
+
+TEST_CASE("steam_link: Steam friends only without Steam's friends-list calls fails, never an open lobby") {
+  Hub hub;
+  FakeSteam host_steam(hub, 100);
+  host_steam.friend_calls = false;
+  Side hs;
+  Link host(host_steam, hs.config());
+  host.command("HOST 27510 friendsonly 27 - dauro");
+  run({&host}, 2, {&hs});
+  CHECK(hs.last("FAIL ") == "FAIL Steam friends only needs a newer Steam");
+  CHECK(hs.last("READY ").empty());
+  CHECK(hub.lobbies.empty());
+  CHECK(host.done());
+}
+
+TEST_CASE("steam_link: a plain friends' game lets in any member, friend or not") {
+  std::string why;
+  REQUIRE(net_start(why));
+  Hub hub;
+  FakeSteam host_steam(hub, 100), guest_steam(hub, 300);
+  Side hs, gs;
+  Link host(host_steam, hs.config());
+  Link guest(guest_steam, gs.config());
+  Udp server;
+  REQUIRE(server.open(0, why));
+  host.command("HOST " + std::to_string(server.port()) + " friends 27 - dauro");
+  run({&host}, 2, {&hs});
+  CHECK(hub.lobbies[host.lobby()].data["kind"] == "f");
+  guest.command("JOIN " + word(hs.last("READY "), 1) + " 27");
+  run({&guest, &host}, 10, {&hs, &gs});
+  CHECK_FALSE(gs.last("OPEN ").empty());
+}
+
+TEST_CASE("steam_link: a Steam friends only host ignores EXPECT: nobody outside its lobby gets in by a Steam way") {
+  std::string why;
+  REQUIRE(net_start(why));
+  Hub hub;
+  FakeSteam host_steam(hub, 100), stranger_steam(hub, 300);
+  host_steam.my_friends = {200};
+  Side hs, ss;
+  Link host(host_steam, hs.config());
+  Link stranger(stranger_steam, ss.config());
+  Udp server;
+  REQUIRE(server.open(0, why));
+  host.command("HOST " + std::to_string(server.port()) + " friendsonly 27 - dauro");
+  run({&host}, 2, {&hs});
+  REQUIRE_FALSE(hs.last("READY ").empty());
+  host.command("EXPECT 300");   // (a non-friend the server would name: ignored)
+  host.command("EXPECT 200");   // (even a friend: the lobby is the one door)
+  CHECK(host.expected() == 0);
+  stranger.command("MEET 27");
+  stranger.command("DIAL 100");
+  run({&stranger, &host}, 10, {&ss, &hs});
+  CHECK(host.peers() == 0);
+  CHECK_FALSE(stranger.open());
+  CHECK(ss.last("OPEN ").empty());
+  for (const std::string& line : hs.said) CHECK(word(line, 4) != "300");   // (no PEER line names it)
+  CHECK(host.hosting());
 }

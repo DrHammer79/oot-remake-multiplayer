@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -934,6 +935,7 @@ struct FakeSteamLink {
     std::mutex mutex;
     std::vector<std::string> heard;
     std::string answer_host = "READY S-01G00000ABCDE";
+    std::string after_host;   // (said right after answer_host: a link that stops once its lobby was ready)
     std::string answer_join = "OPEN 27999";
     std::string answer_meet = "ME 200";              // (Steam ways: MEET's answer)
     std::string answer_dial = "OPEN 27998 27997";    // (and DIAL's)
@@ -992,6 +994,7 @@ struct FakeSteamLink {
             }
             if (line.rfind("HOST ", 0) == 0) {
                 say(answer_host);
+                if (!after_host.empty()) say(after_host);
             } else if (line.rfind("JOIN ", 0) == 0) {
                 say(answer_join);
             } else if (line == "FRIENDS") {
@@ -1056,6 +1059,114 @@ TEST_CASE("host menu: Host asks the Steam link for a lobby on its server's port 
     CHECK(fake.line("HOST ").find(st.password) == std::string::npos);   // (the password never goes to Steam)
     menu.Leave();
     CHECK(wait_for([&] { return !fake.line("QUIT").empty(); }, 3000));
+}
+
+namespace {
+
+// design-lobby-sections-0144 phase 2: a Steam-friends-only host's options, with a relay, a room, UPnP and an invite
+// asked as well (all of them must be shut), and the menu's log kept.
+struct FriendsOnlyHost {
+    Game game;
+    FakeSteamLink fake;
+    std::mutex log_mutex;
+    std::vector<std::string> log;
+    HosCoopHostOptions o = host_options();
+    CoopHostMenu::Hooks hooks() {
+        CoopHostMenu::Hooks h = fake.add(game.hooks());
+        h.log = [this](const std::string& line) {
+            std::lock_guard lock(log_mutex);
+            log.push_back(line);
+        };
+        o.friends_only = 1;
+        o.public_game = 1;   // (friends only wins)
+        o.relay_via = "127.0.0.1:1";
+        o.relay_room = "forest-gang";
+        o.upnp = 1;
+        o.invite = 1;
+        o.same_network_open = 1;
+        return h;
+    }
+    bool logged(const std::string& has) {
+        std::lock_guard lock(log_mutex);
+        return std::any_of(log.begin(), log.end(), [&](const std::string& l) { return l.find(has) != std::string::npos; });
+    }
+};
+
+}  // namespace
+
+TEST_CASE("host menu: Steam friends only: 127.0.0.1, no invite, relay, UPnP or LAN way, and the Steam link still starts") {
+    EnetLife enet;
+    FriendsOnlyHost f;
+    CoopHostMenu::Menu menu(f.hooks());
+    REQUIRE(menu.HostStart(&f.o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).steam_state == HOS_COOP_STEAM_READY; }, 5000));
+    const HosCoopStatus st = status_of(menu);
+    CHECK(st.state == HOS_COOP_HOSTING);
+    CHECK(f.logged("Steam friends only: listening on 127.0.0.1"));
+    CHECK(f.fake.line("HOST ") == "HOST " + std::to_string(st.port) + " friendsonly " +
+                                      std::to_string(coop::protocol::kProtocolVersion) + " - Saria");
+    CHECK(st.no_invite == 1);
+    CHECK(st.same_network_open == 0);
+    CHECK(st.upnp_open == 0);
+    CHECK(std::string(st.relay_code).empty());
+    CHECK(std::string(st.relay_room).empty());
+    CHECK_FALSE(coop::protocol::is_public_join_password(st.password));   // (not a public game's: a password of its own)
+    CHECK(std::string(st.steam_code) == "S-01G00000ABCDE");
+    menu.Leave();
+    CHECK(wait_for([&] { return !f.fake.line("QUIT").empty(); }, 3000));
+}
+
+TEST_CASE("host menu: Steam friends only: a Steam link failing before its lobby is ready stops hosting with its reason") {
+    EnetLife enet;
+    FriendsOnlyHost f;
+    f.fake.answer_host = "FAIL Steam friends only needs a newer Steam";
+    CoopHostMenu::Menu menu(f.hooks());
+    REQUIRE(menu.HostStart(&f.o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_FAILED; }, 5000));
+    const HosCoopStatus st = status_of(menu);
+    CHECK(st.problem == HOS_COOP_PROBLEM_STEAM);
+    CHECK(std::string(st.message) == "Steam: Steam friends only needs a newer Steam");
+    CHECK(f.game.disconnects.load() == 1);   // (its own game left the server it had joined)
+}
+
+TEST_CASE("host menu: Steam friends only: a Steam link lost after its lobby was ready leaves the game running, door shut") {
+    EnetLife enet;
+    FriendsOnlyHost f;
+    f.fake.after_host = "FAIL Steam is not running any more";
+    CoopHostMenu::Menu menu(f.hooks());
+    REQUIRE(menu.HostStart(&f.o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).steam_state == HOS_COOP_STEAM_FAILED; }, 5000));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const HosCoopStatus st = status_of(menu);
+    CHECK(st.state == HOS_COOP_HOSTING);
+    CHECK(std::string(st.message) == "Steam stopped: host again to let friends in");
+    CHECK(f.game.disconnects.load() == 0);
+    menu.Leave();
+}
+
+TEST_CASE("host menu: Steam friends only without the Steam link program is refused, never an open game") {
+    EnetLife enet;
+    Game game;
+    CoopHostMenu::Menu menu(game.hooks());   // (no steam_helper)
+    HosCoopHostOptions o = host_options();
+    o.friends_only = 1;
+    CHECK(menu.HostStart(&o) == 0);
+    const HosCoopStatus st = status_of(menu);
+    CHECK(st.state == HOS_COOP_FAILED);
+    CHECK(st.problem == HOS_COOP_PROBLEM_STEAM);
+    CHECK_FALSE(game.target().has_value());
+}
+
+TEST_CASE("host menu: an older caller's options (no friends_only field) host as before") {
+    EnetLife enet;
+    Game game;
+    CoopHostMenu::Menu menu(game.hooks());   // (no Steam link program either)
+    HosCoopHostOptions o = host_options();
+    o.friends_only = 1;   // (past the size an older caller gives: never read)
+    o.size = static_cast<std::uint32_t>(offsetof(HosCoopHostOptions, friends_only));
+    REQUIRE(menu.HostStart(&o) == 1);
+    CHECK(wait_for([&] { return status_of(menu).state == HOS_COOP_HOSTING; }, 3000));
+    menu.Leave();
 }
 
 TEST_CASE("host menu: Steam not running: the host still hosts, the Steam code stays empty") {

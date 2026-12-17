@@ -91,6 +91,9 @@ const char* const kPrivateHelp =
 // (each one literal: coop_i18n's table finds it whole)
 const char* const kPublicHelp =
     "Anyone joins, no password; your address stays hidden. Players can change your save.";
+// design-lobby-sections-0144 phase 2: Who can join's third value, only with the Steam link.
+const char* const kSteamFriendsHelp = "Only your Steam friends see this game and can join. Steam must be open.";
+const char* const kNextHostNote = "Applies at your next Host: stop hosting, then start again.";
 
 // A join password is never drawn: one star per character.
 std::string Masked(const std::string& password) {
@@ -510,14 +513,28 @@ struct Menu::Line {
 // host's), so they stay usable in a friend's game too. PvP and down but not out: not in a session, what the next
 // Host uses (PvP saved; down but not out is the server's own until a host changes it, so its rows wait for a
 // session); in one, the rules in force, the host's to change, a guest's dimmed (fixed): a press says why.
+Menu::GameKind Menu::NextKind() const {
+    if (options_.friends_only && session_.steam_link) return kKindSteam;
+    return options_.public_game ? kKindPublic : kKindPrivate;
+}
+
+Menu::GameKind Menu::HostedKind() const {
+    return session_.friends_only ? kKindSteam : session_.public_game ? kKindPublic : kKindPrivate;
+}
+
+const char* Menu::KindHelp(GameKind kind) const {
+    return kind == kKindSteam ? kSteamFriendsHelp : kind == kKindPublic ? kPublicHelp : kPrivateHelp;
+}
+
 void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     const bool live = session_.rules;
     const char* const kYourNextHost = "Your own setting for the next game you host; the game you are in keeps its host's.";
-    out.push_back({Choice("Game", options_.public_game ? "Public game" : "Private game"), Act::kGameKind,
+    const GameKind kind = NextKind();
+    out.push_back({Choice("Game", kind == kKindSteam ? "Steam friends only" : kind == kKindPublic ? "Public game" : "Private game"),
+                   Act::kGameKind,
                    guest ? std::string(kYourNextHost)
-                   : session_.hosting && options_.public_game != session_.public_game
-                       ? std::string("Applies at your next Host: stop hosting, then start again.")
-                       : std::string(options_.public_game ? kPublicHelp : kPrivateHelp)});
+                   : session_.hosting && kind != HostedKind() ? std::string(kNextHostNote)
+                                                              : std::string(KindHelp(kind))});
     out.push_back({Toggle("Approve joins", ApproveJoinsChoice()), Act::kApproveJoins,
                    guest ? std::string(kYourNextHost)
                          : std::string("On: each player who asks to join waits until you let them in or refuse them "
@@ -1256,12 +1273,16 @@ std::vector<Menu::Line> Menu::Lines() const {
         } else if (host) {
             YourGameLines(out, true);
         } else {
+            const GameKind kind = NextKind();
             out.push_back({Action("Start hosting", "Start", session_.by_launcher || guest), Act::kStartHost,
-                           options_.public_game ? "Starts a public game on this PC: it shows in Public games, and anyone can join without a password."
+                           kind == kKindPublic ? "Starts a public game on this PC: it shows in Public games, and anyone can join without a password."
+                           : kind == kKindSteam ? "Starts a game on this PC that only your Steam friends see and join."
                                                 : "Starts a game on this PC and makes a code for your friends."});
-            out.push_back({Choice("Who can join", options_.public_game ? "Anyone (public list)" : "Friends with the code"),
-                           Act::kGameKind, options_.public_game ? kPublicHelp : kPrivateHelp});
-            if (options_.public_game) {
+            out.push_back({Choice("Who can join", kind == kKindSteam    ? "Steam friends only"
+                                                  : kind == kKindPublic ? "Anyone (public list)"
+                                                                        : "Friends with the code"),
+                           Act::kGameKind, KindHelp(kind)});
+            if (kind == kKindPublic) {
                 out.push_back({Action("Room name", typing_ && typing_act_ == Act::kRoom ? options_.relay_room + "_"
                                                    : options_.relay_room.empty()        ? Ph("None")
                                                                                         : options_.relay_room),
@@ -1572,7 +1593,9 @@ std::vector<Menu::Line> Menu::Lines() const {
         break;
     case Page::kInvite: {
         const bool hosting = session_.hosting && session_.state == State::kHosting;
-        if (hosting || session_.hosting) {   // (P2: a host not hosting yet sees the row, dim, until the code comes)
+        if (session_.hosting && session_.friends_only) {   // (Steam friends only: the Steam code is the one way in)
+            SteamCodeLine(out);
+        } else if (hosting || session_.hosting) {   // (P2: a host not hosting yet sees the row, dim, until the code comes)
             SteamCodeLine(out);
             out.push_back({Action("Copy invite code", CodeValue(), !hosting || session_.code.empty()), Act::kCopyInvite,
                            "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
@@ -1580,7 +1603,7 @@ std::vector<Menu::Line> Menu::Lines() const {
             out.push_back({Note("Only the host has the invite code: ask them for it."), Act::kNone, {}});
         }
         out.push_back({Note("Friends: Multiplayer > Join a game > Paste code and join"), Act::kNone, {}});
-        if (hosting && !session_.public_game) {
+        if (hosting && !session_.public_game && !session_.friends_only) {
             out.push_back({Action("Copy network address", "Copy"), Act::kCopyLan,
                            "For friends on your home network: copies one line with this PC's address."});
         }
@@ -1590,7 +1613,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         if (!session_.lines.empty()) out.push_back({Note(session_.lines.front()), Act::kNone, {}});
         out.push_back({Action("Port", typing_ && typing_act_ == Act::kHostPort ? port_text_ + "_" : std::to_string(options_.host_port)),
                        Act::kHostPort, kHostPortHelp});
-        if (!session_.public_game) {
+        if (!session_.public_game && !session_.friends_only) {   // (Steam friends only: Steam is the one door)
             out.push_back({Action("Copy address: network", "Copy"), Act::kCopyLan,
                            "For friends in the same house: copies one line with this PC's address. They paste it in Join a game."});
             out.push_back({Action("Copy address: VPN", "Copy"), Act::kCopyVpn,
@@ -1945,14 +1968,22 @@ void Menu::TitleCodeLines(std::vector<Line>& out, bool off) const {
 // The title's Host page: the choices, then Start hosting; while hosting, the code and password to send, who asks.
 void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
     if (!host) {
-        Row who = Choice("Who can join", options_.public_game ? "Public" : "Private");
-        who.cells = {"Private", "Public"};   // (the title shows it as the game's Options toggle: left, right)
-        who.cell = options_.public_game ? 1 : 0;
-        out.push_back({std::move(who), Act::kGameKind,
-                       "Private: friends join with the code you send. Public: listed in Join a game."});
+        const GameKind kind = NextKind();
+        if (session_.steam_link) {   // (design-lobby-sections-0144 phase 2: three values, a plain Choice with arrows)
+            out.push_back({Choice("Who can join", kind == kKindSteam    ? "Steam friends only"
+                                                  : kind == kKindPublic ? "Public"
+                                                                        : "Private"),
+                           Act::kGameKind, KindHelp(kind)});
+        } else {
+            Row who = Choice("Who can join", options_.public_game ? "Public" : "Private");
+            who.cells = {"Private", "Public"};   // (the title shows it as the game's Options toggle: left, right)
+            who.cell = options_.public_game ? 1 : 0;
+            out.push_back({std::move(who), Act::kGameKind,
+                           "Private: friends join with the code you send. Public: listed in Join a game."});
+        }
         out.push_back({Choice("Players", std::to_string(options_.max_players)), Act::kPlayers,
                        "The most players in your game, you included."});
-        if (options_.public_game) {
+        if (kind == kKindPublic) {
             out.push_back({Action("Room name", typing_ && typing_act_ == Act::kRoom ? options_.relay_room + "_"
                                                : options_.relay_room.empty()        ? Ph("None")
                                                                                     : options_.relay_room),
@@ -1982,19 +2013,23 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
         out.push_back({Note("Players  " + players), Act::kNone, {}});
     } else {
         SteamCodeLine(out);
-        out.push_back({Action("Code", CodeValue(), session_.code.empty()),
-                       Act::kCopyInvite,
-                       "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
+        if (!session_.friends_only) {   // (Steam friends only: the Steam code, the password, players, Stop)
+            out.push_back({Action("Code", CodeValue(), session_.code.empty()),
+                           Act::kCopyInvite,
+                           "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
+        }
         if (session_.state == State::kHosting && !session_.password.empty()) {
             const std::string shown = show_password_ ? PasswordLines(session_.password).front() : Ph("Hidden");
             out.push_back({Action("Password", shown), Act::kShowPassword,
                            "Your friend types it after picking your game. A shows it."});
         }
         out.push_back({Note("Players  " + players), Act::kNone, {}});
-        out.push_back({Action("Same network", "Copy address"), Act::kCopyLan,
-                       "For friends on your home network: copies one line they paste in Enter a code."});
-        out.push_back({Action("Paste answer code", ""), Act::kPasteAnswer,
-                       "Only when your friend's game shows an answer code: copy it, then press A here."});
+        if (!session_.friends_only) {
+            out.push_back({Action("Same network", "Copy address"), Act::kCopyLan,
+                           "For friends on your home network: copies one line they paste in Enter a code."});
+            out.push_back({Action("Paste answer code", ""), Act::kPasteAnswer,
+                           "Only when your friend's game shows an answer code: copy it, then press A here."});
+        }
     }
     {   // design-hv-setup-menu-0144: the Heroes vs Villains setup, once hosting too (its Start is there)
         const bool running = session_.hv_stage == coop::protocol::HvStage::started;
@@ -2880,7 +2915,7 @@ void Menu::Decide(Act act) {
         Go(Page::kHost, !InSession() && !session_.by_launcher ? Act::kStartHost : Act::kNone);
         break;
     case Act::kStartHost:
-        if (options_.public_game && options_.relay_room.empty()) {   // (as kGameKind: a ready name)
+        if (NextKind() == kKindPublic && options_.relay_room.empty()) {   // (as kGameKind: a ready name)
             options_.relay_room = CoopTitleMenu::Options::RandomRoomName(static_cast<std::uint64_t>(
                 std::chrono::steady_clock::now().time_since_epoch().count()));
         }
@@ -3481,8 +3516,15 @@ void Menu::Change(Act act, int step) {
         Clamp();
         break;
     }
-    case Act::kGameKind:
-        options_.public_game = !options_.public_game;   // (two choices: either way flips it)
+    case Act::kGameKind: {
+        // (Friends with the code, Steam friends only (only with the Steam link), Anyone: round both ways; two choices
+        // without the link, so either way flips it)
+        const int n = session_.steam_link ? 3 : 2;
+        const int at = session_.steam_link ? static_cast<int>(NextKind()) : options_.public_game ? 1 : 0;
+        const int next = (at + (step < 0 ? n - 1 : 1)) % n;
+        const GameKind kind = !session_.steam_link ? (next == 1 ? kKindPublic : kKindPrivate) : static_cast<GameKind>(next);
+        options_.public_game = kind == kKindPublic;
+        options_.friends_only = kind == kKindSteam;
         if (options_.public_game && options_.relay_room.empty()) {   // (a public game needs a name: a ready one)
             options_.relay_room = CoopTitleMenu::Options::RandomRoomName(static_cast<std::uint64_t>(
                 std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -3490,12 +3532,13 @@ void Menu::Change(Act act, int step) {
         // (while hosting, the page shows the session's lines in place of a row's help: the note says it plainly)
         if (session_.hosting) {
             note_.clear();
-            if (options_.public_game != session_.public_game) {
-                note_ = {"Applies at your next Host: stop hosting, then start again."};
+            if (NextKind() != HostedKind()) {
+                note_ = {kNextHostNote};
             }
         }
         request_ = Request{Request::Kind::kSave, {}};
         break;
+    }
     case Act::kMic: {
         if (!microphones_) {
             break;
@@ -4522,11 +4565,12 @@ void Menu::JoinFormLines(std::vector<Line>& out, bool off) const {
 // design-menu-ux 3.1 (DESIGN QUESTION 12-07): Your game > Who can join (hosting): Who can join, Approve joins, the
 // join password (A shows or hides it) and Change join password.
 void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
-        out.push_back({Choice("Who can join", options_.public_game ? "Anyone (public list)" : "Friends with the code"),
+        const GameKind kind = NextKind();
+        out.push_back({Choice("Who can join", kind == kKindSteam    ? "Steam friends only"
+                                              : kind == kKindPublic ? "Anyone (public list)"
+                                                                    : "Friends with the code"),
                        Act::kGameKind,
-                       options_.public_game == session_.public_game
-                           ? std::string(session_.public_game ? kPublicHelp : kPrivateHelp)
-                           : std::string("Applies at your next Host: stop hosting, then start again.")});
+                       kind == HostedKind() ? std::string(KindHelp(kind)) : std::string(kNextHostNote)});
     std::vector<Line> rules;
     HostRuleLines(rules, false);
     for (const Line& l : rules) {
@@ -4574,19 +4618,24 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
         // (design-unstuck-row-0143: while the ask row shows, Copy invite code yields its place (7 rows); its other home,
         // the first page's Invite a friend, is always there for a host)
         const bool ask_row = (!own || session_.state == State::kHosting) && !session_.asking.empty();
-        if (own && (session_.public_game || !session_.no_code) && !(ask_row && !title_)) {
+        if (own && (session_.public_game || session_.friends_only || !session_.no_code) && !(ask_row && !title_)) {
             SteamCodeLine(out);
-            out.push_back({Action("Copy invite code", session_.public_game ? options_.relay_room : CodeValue(),
-                                  !session_.public_game && session_.code.empty()),
-                           Act::kCopyInvite,
-                           session_.public_game ? "Your public game's room name: friends find it in Join a game."
-                                                : "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
+            if (!session_.friends_only) {   // (Steam friends only: the Steam code is the one way in)
+                out.push_back({Action("Copy invite code", session_.public_game ? options_.relay_room : CodeValue(),
+                                      !session_.public_game && session_.code.empty()),
+                               Act::kCopyInvite,
+                               session_.public_game ? "Your public game's room name: friends find it in Join a game."
+                                                    : "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
+            }
         }
         const std::string players = std::to_string(session_.players > 0 ? session_.players : 1);
         out.push_back({PageRow("Players", own ? players + " of " + std::to_string(options_.max_players) : players),
                        Act::kOpenLobby, "Who is in your game: the Lobby tab."});
         if (own) {
-            out.push_back({PageRow("Who can join", options_.public_game ? "Anyone" : "Friends"), Act::kOpenWhoCanJoin,
+            out.push_back({PageRow("Who can join", NextKind() == kKindSteam    ? "Steam friends"
+                                                   : NextKind() == kKindPublic ? "Anyone"
+                                                                               : "Friends"),
+                           Act::kOpenWhoCanJoin,
                            "Who can join, approving joins, and the join password."});
         }
         out.push_back({PageRow("Game rules", ""), Act::kOpenRules, "The rules of this game, yours to change."});
