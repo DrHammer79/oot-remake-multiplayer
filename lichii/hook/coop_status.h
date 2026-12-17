@@ -5,8 +5,9 @@
 //
 // Where (design 2.3, read from the game's code): Condition component = [[actor + 0x270] + 0x1b0] (getter main+0xb34a80).
 // Its words: +0x154 the active mask (bit `type`: the body is in condition `type` now, main+0x2de5490), +0x158 the start
-// request, +0x15c the heal request, +0x170 + 8 * type the timer (f32 total, f32 second word), +0x4a8 the ConditionParam
-// pointer (byte +8: enable bits). Types are 0..16.
+// request, +0x15c the heal request, +0x170 + 8 * type the timer (f32 total, f32 second word). Types are 0..16.
+// design-rogue-conditions-0144 fact 4: +0x4a8 is NOT the ConditionParam (it is a small per-actor block whose bits the
+// start's checks read, null on every enemy logged); the ConditionParam is [[component + 0x20] + 0x150] (Takes below).
 #pragma once
 
 #include <algorithm>
@@ -26,7 +27,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"  // StatusLook (P1)
-#include "coop_cond_proofs.h"           // design-rogue-item-upgrades-0144 P3: Burning / ElectricShock by their proofs
+#include "coop_cond_proofs.h"           // design-rogue-item-upgrades-0144 P3: Burning by its proof
 #include "coop_colors.h"  // ModelOf
 #include "coop_puppet.h"  // CoopPuppet::Guest
 
@@ -38,8 +39,12 @@ inline constexpr std::uint64_t kActive = 0x154;
 inline constexpr std::uint64_t kStartRequest = 0x158;  // P1 (P0b moved there: no wire in P0)
 inline constexpr std::uint64_t kHealRequest = 0x15c;   // P1
 inline constexpr std::uint64_t kTimers = 0x170;        // + 8 * type: f32 total, f32 second word
-inline constexpr std::uint64_t kParam = 0x4a8;         // ConditionParam; its byte + 8 holds the enable bits
-inline constexpr std::uint64_t kParamEnable = 8;
+inline constexpr std::uint64_t kParam = 0x4a8;         // a small per-actor block (NOT the ConditionParam: see above);
+inline constexpr std::uint64_t kParamEnable = 8;       // its byte + 8, logged as enable= (meaning not read)
+// design-rogue-conditions-0144 fact 3: words the start's checks read, logged by the rogue probe line (read only).
+inline constexpr std::uint64_t kBusyWord = 0x28;       // bit 0: suspended, bit 2: time stopped
+inline constexpr std::uint64_t kSwitchedOff = 0x160;   // bit `type`: switched off by its AI
+inline constexpr std::uint64_t kWhyWord = 0x420;       // the start's last answer (1: a check refused, 4: a delay runs)
 inline constexpr std::uint64_t kModelDirty = 0x120;    // the model's dirty word (design P0a `dirty=`)
 inline constexpr int kTypes = 17;                      // every accessor bounds the type with cmp #0x11
 
@@ -57,14 +62,14 @@ struct TypeKind {
 // have no line yet (no 65 / 60-frame look but type 1's): one line each here when the owner's log shows them (U5).
 // Types 6, 7, 9, 10, 11, 15, 16 seen in those logs are stuns and short world states (Floormaster Stun_Start 240,
 // Torch Slug HammerStun_St 300, Stalfos 240; a 1-frame Player word): the stun look is StunLooks' (row 344), not ours.
-// design-rogue-item-upgrades-0144 P3: Burning 0 and ElectricShock 2 (design fact 4's expectation) are mapped once their
-// in-game proof passed (coop_cond_proofs.h PROOF COND0 / COND2, the same switch that turns their item rows on); until
-// then their entry maps to none (not sent, as before). Their copies' looks then run as frozen's: the owner's left
-// (its 65 / 60-frame timer) + kGuardMs, ended with the owner's off or kSilentMs after it went silent (StatusLooks).
-inline constexpr std::array<TypeKind, 4> kTable{
+// design-rogue-item-upgrades-0144 P3: Burning 0 is mapped once its in-game proof passed (coop_cond_proofs.h PROOF
+// COND0, the same switch that turns its item rows on); until then its entry maps to none (not sent, as before). Its
+// copies' looks then run as frozen's: the owner's left + kGuardMs, ended with the owner's off or kSilentMs after it went
+// silent (StatusLooks). design-rogue-conditions-0144: ElectricShock 2 has no entry (no enemy takes it; only Link has its
+// look) and the stun 6 none either (its look on copies is StunLooks', row 344).
+inline constexpr std::array<TypeKind, 3> kTable{
     TypeKind{CoopCondProofs::kBurning, CoopCondProofs::kBurningLive ? Kind::burning : Kind::none},
     TypeKind{1, Kind::frozen},
-    TypeKind{CoopCondProofs::kElectricShock, CoopCondProofs::kElectricShockLive ? Kind::shocked : Kind::none},
     TypeKind{3, Kind::sleep_paralysis}};
 
 constexpr Kind KindOf(int type) {
@@ -140,6 +145,56 @@ inline bool RequestBit(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint6
     if (type < 0 || type >= kTypes) return false;
     const auto component = ComponentOf(guest, actor);
     return component && guest.Fetch32(*component + word, 1u << type, 0, nullptr);
+}
+
+// design-rogue-conditions-0144 fact 4: whether the body's OWN ConditionParam takes condition 'type' (0 Burning,
+// 1 Frozen, 2 ElectricShock, 6 stun), read live as the game's start check reads it (so a mod's changed settings count):
+// p = [[component + 0x20] + 0x150]; while its flag byte is 0, go to its parent (a link only when [p + 0x10] and
+// [p + 0x18] are set and u32 [[p + 0x18] + 0xc] == u32 [p + 0x20]; next = [[p + 0x18]]; at most kMaxParents); the
+// value byte of the param reached (the root's own is the class default: Burn on, the rest off). nullopt: another type,
+// no component, or a read failed (do not ask). Read only: an enemy's settings are shared by its kind, never written.
+struct TakeBytes {
+    int type;
+    std::uint16_t flag;   // non-zero: this param sets the value itself
+    std::uint16_t value;  // the setting
+};
+inline constexpr std::array<TakeBytes, 4> kTakeBytes{
+    TakeBytes{0, 0x167, 0x151}, TakeBytes{1, 0x16a, 0x153}, TakeBytes{2, 0x16d, 0x152}, TakeBytes{6, 0x176, 0x158}};
+inline constexpr std::uint64_t kParamOwner = 0x20;    // component + 0x20: the owner whose + 0x150 is the param
+inline constexpr std::uint64_t kParamOfOwner = 0x150;
+inline constexpr std::uint64_t kParentA = 0x10, kParentB = 0x18, kParentKey = 0xc, kOwnKey = 0x20;
+inline constexpr int kMaxParents = 8;
+inline std::optional<bool> TakesAt(CoopPuppet::Guest& guest, std::uint64_t component, int type) {
+    const TakeBytes* bytes = nullptr;
+    for (const TakeBytes& b : kTakeBytes) {
+        if (b.type == type) bytes = &b;
+    }
+    std::uint64_t owner = 0, p = 0;
+    if (bytes == nullptr || !guest.Read(component + kParamOwner, &owner, sizeof owner) || owner == 0 ||
+        !guest.Read(owner + kParamOfOwner, &p, sizeof p) || p == 0) {
+        return std::nullopt;
+    }
+    for (int parents = 0;; ++parents) {
+        std::uint8_t flag = 0, value = 0;
+        if (!guest.Read(p + bytes->flag, &flag, sizeof flag) || !guest.Read(p + bytes->value, &value, sizeof value)) {
+            return std::nullopt;
+        }
+        if (flag != 0) return value != 0;
+        std::uint64_t a = 0, b = 0;
+        if (!guest.Read(p + kParentA, &a, sizeof a) || !guest.Read(p + kParentB, &b, sizeof b)) return std::nullopt;
+        std::uint32_t key = 0, own = 0;
+        const bool linked = a != 0 && b != 0 && guest.Read(b + kParentKey, &key, sizeof key) &&
+                            guest.Read(p + kOwnKey, &own, sizeof own) && key == own;
+        if (!linked) return value != 0;   // the root: its own (default) value
+        std::uint64_t next = 0;
+        if (parents >= kMaxParents || !guest.Read(b, &next, sizeof next) || next == 0) return std::nullopt;
+        p = next;
+    }
+}
+inline std::optional<bool> Takes(CoopPuppet::Guest& guest, std::uint64_t actor, int type) {
+    const auto component = ComponentOf(guest, actor);
+    if (!component) return std::nullopt;
+    return TakesAt(guest, *component, type);
 }
 
 // P0a: one line when a body's condition changes (each type that went on or off), and while one is on a `tick` line

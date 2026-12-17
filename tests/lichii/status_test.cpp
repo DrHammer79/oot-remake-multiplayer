@@ -312,15 +312,15 @@ TEST_CASE("status P1: ReadStatus sends a mapped condition with the frames left a
     CHECK(CoopStatus::TypeOf(CoopStatus::Kind::burning).has_value() == CoopCondProofs::kBurningLive);  // (U5 / COND0)
 }
 
-TEST_CASE("status P3 (design-rogue-item-upgrades-0144): Burning 0 and ElectricShock 2 sync only once proven") {
+TEST_CASE("status P3 (design-rogue-item-upgrades-0144): Burning 0 syncs only once proven, ElectricShock 2 and stun 6 never (design-rogue-conditions-0144)") {
     using CoopStatus::Kind;
     CHECK(CoopStatus::KindOf(0) == (CoopCondProofs::kBurningLive ? Kind::burning : Kind::none));
-    CHECK(CoopStatus::KindOf(2) == (CoopCondProofs::kElectricShockLive ? Kind::shocked : Kind::none));
+    CHECK(CoopStatus::KindOf(2) == Kind::none);
+    CHECK(CoopStatus::KindOf(6) == Kind::none);   // (the stun look on copies is StunLooks')
     CHECK(CoopStatus::TypeOf(Kind::burning) == (CoopCondProofs::kBurningLive ? std::optional<int>(0) : std::nullopt));
-    CHECK(CoopStatus::TypeOf(Kind::shocked) ==
-          (CoopCondProofs::kElectricShockLive ? std::optional<int>(2) : std::nullopt));
+    CHECK_FALSE(CoopStatus::TypeOf(Kind::shocked));
     CHECK(CoopStatus::KindOf(1) == Kind::frozen);   // (frozen's look stays mapped either way)
-    CHECK(CoopStatus::Word(2) == (CoopCondProofs::kElectricShockLive ? "shock" : "type 2"));
+    CHECK(CoopStatus::Word(2) == "type 2");
     // A body burning and frozen at once: the lowest mapped type is its look (frozen until Burning is proven).
     RwMemory m;
     RwBody(m);
@@ -328,9 +328,76 @@ TEST_CASE("status P3 (design-rogue-item-upgrades-0144): Burning 0 and ElectricSh
     const auto s = CoopStatus::ReadStatus(m, kActor);
     REQUIRE(s);
     CHECK(s->kind == static_cast<std::uint8_t>(CoopCondProofs::kBurningLive ? Kind::burning : Kind::frozen));
-    Set(m, 0x5);   // burning + shocked: nothing mapped until proven
-    CHECK(CoopStatus::ReadStatus(m, kActor).has_value() ==
-          (CoopCondProofs::kBurningLive || CoopCondProofs::kElectricShockLive));
+    Set(m, 0x5);   // burning + type 2: only burning, once proven
+    CHECK(CoopStatus::ReadStatus(m, kActor).has_value() == CoopCondProofs::kBurningLive);
+    Set(m, 0x44);  // type 2 + stun 6: nothing mapped
+    CHECK_FALSE(CoopStatus::ReadStatus(m, kActor));
+}
+
+namespace {
+constexpr std::uint64_t kOwner = 0x80060000;
+constexpr std::uint64_t kParamA = 0x80070000, kParamB = 0x80071000, kParamC = 0x80072000;
+// A ConditionParam at 'p' with nothing set (flags 0, values 0, no parent), key 'key'.
+void Param(Memory& m, std::uint64_t p, std::uint32_t key) {
+    m.Map(p, 0x180);
+    m.Put<std::uint32_t>(p + CoopStatus::kOwnKey, key);
+}
+// 'child' -> 'parent': [child + 0x10] set, [child + 0x18] = a holder whose + 0 is the parent and + 0xc the child's key.
+void Link(Memory& m, std::uint64_t child, std::uint64_t parent, std::uint64_t holder, std::uint32_t key) {
+    m.Put<std::uint64_t>(child + CoopStatus::kParentA, 1);
+    m.Put<std::uint64_t>(child + CoopStatus::kParentB, holder);
+    m.Put<std::uint64_t>(holder, parent);
+    m.Put<std::uint32_t>(holder + CoopStatus::kParentKey, key);
+}
+}  // namespace
+
+TEST_CASE("design-rogue-conditions-0144: Takes reads the enemy's own ConditionParam, its parents, the root's default") {
+    Memory m;
+    Body(m);
+    CHECK_FALSE(CoopStatus::Takes(m, kActor, 1));   // (no owner word yet: unreadable = do not ask)
+    m.Put<std::uint64_t>(kCond + CoopStatus::kParamOwner, kOwner);
+    m.Put<std::uint64_t>(kOwner + CoopStatus::kParamOfOwner, kParamA);
+    Param(m, kParamA, 7);
+    Param(m, kParamB, 8);
+    Param(m, kParamC, 9);
+    // Root alone, nothing set: the root's own value bytes (the class defaults: Burn on, the rest off).
+    m.Put<std::uint8_t>(kParamA + 0x151, 1);
+    CHECK(CoopStatus::Takes(m, kActor, 0) == true);
+    CHECK(CoopStatus::Takes(m, kActor, 1) == false);
+    CHECK(CoopStatus::Takes(m, kActor, 2) == false);
+    CHECK(CoopStatus::Takes(m, kActor, 6) == false);
+    CHECK_FALSE(CoopStatus::Takes(m, kActor, 3));   // (a type without known bytes: nullopt)
+    // Its own value, by its flag.
+    m.Put<std::uint8_t>(kParamA + 0x16a, 1);
+    m.Put<std::uint8_t>(kParamA + 0x153, 1);
+    CHECK(CoopStatus::Takes(m, kActor, 1) == true);
+    m.Put<std::uint8_t>(kParamA + 0x153, 0);
+    CHECK(CoopStatus::Takes(m, kActor, 1) == false);
+    // A parent's value: A (flag unset) -> B (flag set, stun on); B's parent C is not reached.
+    Link(m, kParamA, kParamB, 0x80073000, 7);
+    m.Put<std::uint8_t>(kParamB + 0x176, 1);
+    m.Put<std::uint8_t>(kParamB + 0x158, 1);
+    CHECK(CoopStatus::Takes(m, kActor, 6) == true);
+    // Two hops: A -> B (flag unset) -> C (burn off, set).
+    Link(m, kParamB, kParamC, 0x80074000, 8);
+    m.Put<std::uint8_t>(kParamC + 0x167, 1);
+    CHECK(CoopStatus::Takes(m, kActor, 0) == false);
+    // A broken link (the holder's key is not A's): A is the root, its own value counts.
+    m.Put<std::uint32_t>(0x80073000 + CoopStatus::kParentKey, 99);
+    CHECK(CoopStatus::Takes(m, kActor, 6) == false);
+    CHECK(CoopStatus::Takes(m, kActor, 0) == true);
+    // No [p + 0x10]: no link either.
+    m.Put<std::uint32_t>(0x80073000 + CoopStatus::kParentKey, 7);
+    CHECK(CoopStatus::Takes(m, kActor, 6) == true);
+    m.Put<std::uint64_t>(kParamA + CoopStatus::kParentA, 0);
+    CHECK(CoopStatus::Takes(m, kActor, 6) == false);
+    // A loop (A -> A) stops after kMaxParents: nullopt.
+    Link(m, kParamA, kParamA, 0x80075000, 7);
+    CHECK_FALSE(CoopStatus::Takes(m, kActor, 2));
+    // An unreadable byte: nullopt. Nothing was ever written.
+    m.Unmap(kParamA + 0x16d, 1);
+    CHECK_FALSE(CoopStatus::Takes(m, kActor, 2));
+    CHECK(m.writes == 0);
 }
 
 TEST_CASE("status P1: StatusChanged sends a start, an end, another kind and a refresh at once, not the count down") {

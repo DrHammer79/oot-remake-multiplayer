@@ -185,6 +185,18 @@ private:
     std::map<std::string_view, std::uint64_t> made_ms_;
 };
 
+// design-rogue-conditions-0144: the condition a cond row of type 'type' asks of one enemy, by that enemy's own setting
+// (takes(t): true / false / nullopt unreadable, CoopStatus::Takes): the type itself if taken; else for Frozen the
+// game's stun (6) if taken; else nothing (a refusal: no ask and no cooldown spent).
+template <typename TakesFn>
+std::optional<int> CondFor(int type, TakesFn&& takes) {
+    if (takes(type) == std::optional<bool>(true)) return type;
+    if (type == CoopCondProofs::kFrozen && takes(CoopCondProofs::kStun) == std::optional<bool>(true)) {
+        return CoopCondProofs::kStun;
+    }
+    return std::nullopt;
+}
+
 // /rogue item <id> [1-3] | /rogue item off | /rogue cond <0-16> (dev switch only). Nothing for any other text (the
 // effects' own /rogue command reads it then).
 struct Command {
