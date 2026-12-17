@@ -953,10 +953,13 @@ DEVLOST_TAIL = 60
 DEVLOST_GPU_MAX = 16
 # (as problem-send.ps1's DevLostGpuFirst / DevLostGpuLast: the first line of each start line that names the GPU's path, and
 # the run's last line of each memory kind before the loss; fix-devlost-writeback-gap-0144, rows 957 and 1152, added the
-# sparse mirrors', imports', write-backs left out and drawn parts lines and the device-lost report's memory line)
-DEVLOST_GPU_FIRST = ("vk: native matrix multiplies", "vk: GPU hang watch", "vk: RX_VK_CHECKPOINTS", "vk: integrated GPU or AMD RDNA 3:")
+# sparse mirrors', imports', write-backs left out and drawn parts lines and the device-lost report's memory line;
+# fix-local-games-vram-over-allowance-0144, row 1542: the start's switches line and the last share read in play)
+DEVLOST_GPU_FIRST = ("vk: native matrix multiplies", "vk: GPU hang watch", "vk: RX_VK_CHECKPOINTS", "vk: integrated GPU or AMD RDNA 3:",
+                     "vk: switches set (")
 DEVLOST_GPU_LAST = ("vk: over the driver's video-memory allowance", "mem: commit_free=", "vk: sparse mirrors:", "vk: imports:",
-                    "vk: write-backs left out", "vk: drawn parts", "vk: device lost: memory:")
+                    "vk: write-backs left out", "vk: drawn parts", "vk: device lost: memory:",
+                    "vk: test allowance (RX_VK_TEST_ALLOWED_FILE)")
 _DEVLOST_RE = re.compile(r"device[ _]lost|vulkan fatal", re.I)
 
 
