@@ -6698,8 +6698,9 @@ bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3*
     if (!(d2 <= guard::kWorldReachM * guard::kWorldReachM)) why = "far from its Link";
   }
   if (why == nullptr) {
-    const bool ok = move ? c.world_move_rate.Take(now_us, guard::kWorldMoveBurst, guard::kWorldMoveRefillUs)
-                         : c.world_rate.Take(now_us, guard::kWorldBurst, guard::kWorldRefillUs);
+    const auto* moved = move ? std::get_if<WorldMove>(&message) : nullptr;
+    const bool ok = moved != nullptr ? c.world_moves.Take(moved->hash, now_us)
+                                     : c.world_rate.Take(now_us, guard::kWorldBurst, guard::kWorldRefillUs);
     if (ok) return true;
     why = "too fast";
   }

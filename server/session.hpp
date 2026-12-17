@@ -816,7 +816,7 @@ struct Stats {
   std::uint64_t room_event_flood = 0;
   std::uint64_t boss_death_unkept = 0;
   // WORLD_BREAK/PLACE/HIT/MOVE, SIGN_CUT, GRASS_CUT refused: for a scene that is not the sender's (nor the one it just
-  // left), far from its Link (kWorldReachM), or over its rate (kWorldBurst / kWorldMoveBurst).
+  // left), far from its Link (kWorldReachM), or over its rate (kWorldBurst; WORLD_MOVE per object, MoveBudget).
   std::uint64_t world_change_refused = 0;
   // fix-regress-hookshot-0144: world changes held for a scene the sender's samples had not reached yet (sent just after
   // a scene load, or by a joiner before its first sample); judged once they reach it, else dropped (world_change_refused).
@@ -1091,7 +1091,7 @@ class Session {
     protocol::spawn_guard::Rate drop_rate;
     protocol::spawn_guard::Rate room_event_rate;
     protocol::spawn_guard::Rate world_rate;
-    protocol::spawn_guard::Rate world_move_rate;
+    protocol::spawn_guard::MoveBudget world_moves;  // fix-regress-hookshot-0144: per moving object
     protocol::spawn_guard::Rate placed_announce_rate;
     std::uint64_t guard_refused = 0;
     std::deque<std::pair<std::string, std::string>> mod_data_held;

@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace coop::protocol::spawn_guard {
 
@@ -60,13 +61,19 @@ inline constexpr std::uint64_t kDropRefillUs = 100'000;
 inline constexpr std::uint32_t kRoomEventBurst = 40;
 inline constexpr std::uint64_t kRoomEventRefillUs = 50'000;
 
-// WORLD_BREAK/PLACE/HIT, SIGN_CUT, GRASS_CUT per player: 64 at once, then 20 a second; WORLD_MOVE (about 20 a
-// second per moving object): 120 at once, then 100 a second. Each only in the sender's scene (or the one it just
-// left: a late one) and, with its Link's place known there, within kWorldReachM of it (an arrow's or a bomb's reach).
+// WORLD_BREAK/PLACE/HIT, SIGN_CUT, GRASS_CUT per player: 64 at once, then 20 a second. WORLD_MOVE is judged per
+// moving object (MoveBudget, fix-regress-hookshot-0144: one cap for all of a player's moves refused honest play with
+// more than 5 objects moving): its game sends one each 50 ms per object (coop_world.h kMoveEveryUs), so each object
+// 20 at once then 25 a second, and at most kWorldMovers objects moving at once per player (a game sends moves only for
+// objects within 3 m of its own Link, kPusherM); one silent kWorldMoverIdleUs frees its place. Each only in the
+// sender's scene (or the one it just left: a late one) and, with its Link's place known there, within kWorldReachM of
+// it (an arrow's or a bomb's reach).
 inline constexpr std::uint32_t kWorldBurst = 64;
 inline constexpr std::uint64_t kWorldRefillUs = 50'000;
-inline constexpr std::uint32_t kWorldMoveBurst = 120;
-inline constexpr std::uint64_t kWorldMoveRefillUs = 10'000;
+inline constexpr std::uint32_t kWorldMoveBurst = 20;
+inline constexpr std::uint64_t kWorldMoveRefillUs = 40'000;
+inline constexpr std::size_t kWorldMovers = 24;
+inline constexpr std::uint64_t kWorldMoverIdleUs = 2'000'000;
 inline constexpr float kWorldReachM = 80.0f;
 inline constexpr std::uint64_t kWorldPlaceFreshUs = 3'000'000;  // a Link place older than this is not judged
 // fix-regress-hookshot-0144: a world change for a scene the sender's samples have not reached yet (sent between a scene
@@ -84,6 +91,20 @@ inline constexpr float kSpawnReachM = 100.0f;
 inline constexpr std::size_t kPlacedAnnounceLive = 48;
 inline constexpr std::uint32_t kPlacedAnnounceBurst = 24;
 inline constexpr std::uint64_t kPlacedAnnounceRefillUs = 500'000;
+
+// One player's WORLD_MOVE budget: per moving object, at most kWorldMovers objects at once. Not thread safe.
+class MoveBudget {
+ public:
+  bool Take(std::uint64_t hash, std::uint64_t now_us);
+
+ private:
+  struct Mover {
+    std::uint64_t hash = 0;
+    std::uint64_t last_us = 0;
+    Rate rate;
+  };
+  std::vector<Mover> movers_;
+};
 
 // One maker's spawn budget. Not thread safe.
 class Budget {
