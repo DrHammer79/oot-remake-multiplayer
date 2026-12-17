@@ -93,3 +93,57 @@ TEST_CASE("rogue waves: experience and kind names") {
     REQUIRE(knuckle != nullptr);
     CHECK(rw::XpOf(*knuckle, false) == 30);
 }
+
+TEST_CASE("design-rogue-bosses B1: a boss opens every 10th wave with bosses on, none off, never before its first wave") {
+    const rw::PlanOptions on{true, 0};  // BarinadeStage
+    for (std::uint64_t seed = 1; seed < 40; ++seed) {
+        for (unsigned w = 1; w <= 40; ++w) {
+            const auto plan = rw::Plan(seed, w, 1, on);
+            const std::size_t n = rw::BossEntries(plan);
+            CHECK(n == (rw::BossWave(w) ? (plan[0].kind == rw::kBossIndex0 ? 2u : 1u) : 0u));
+            for (std::size_t i = 0; i < plan.size(); ++i) {
+                const rw::KindRow* row = rw::RowAt(plan[i].kind);
+                REQUIRE(row != nullptr);
+                CHECK(row->first_wave <= w);
+                CHECK((row->tier == rw::Tier::boss) == (i < n));
+                if (n != 0) CHECK(row->tier != rw::Tier::champion);  // (the boss in place of the champion)
+            }
+            const auto off = rw::Plan(seed, w, 1);
+            CHECK(rw::BossEntries(off) == 0);
+        }
+    }
+    // Wave 10: only Lizalfos (first wave 10): the pair; wave 20 adds Flare Dancer; Big Octo rises in no arena.
+    const auto w10 = rw::Plan(7, 10, 1, on);
+    REQUIRE(rw::BossEntries(w10) == 2);
+    CHECK(rw::RowAt(w10[0].kind)->actor == "Enemy_MiddleBoss_Lizalfos");
+    std::set<std::string> seen;
+    for (std::uint64_t seed = 1; seed < 200; ++seed) {
+        const auto p = rw::Plan(seed, 30, 2, on);
+        seen.insert(std::string(rw::RowAt(p[0].kind)->actor));
+    }
+    CHECK(seen == std::set<std::string>{"Enemy_MiddleBoss_Lizalfos", "Enemy_MiddleBoss_FlareDancer",
+                                        "Enemy_MiddleBoss_Poe_Meg"});
+    // The same plan in every game (the same options).
+    CHECK(rw::Plan(99, 20, 3, on).size() == rw::Plan(99, 20, 3, on).size());
+}
+
+TEST_CASE("design-rogue-bosses B1: never over budget, a pair is one cost, a boss kill is cost x 3") {
+    const rw::PlanOptions on{true, 3};
+    for (std::uint64_t seed = 1; seed < 40; ++seed) {
+        for (unsigned w : {10u, 20u, 30u, 40u}) {
+            const auto plan = rw::Plan(seed, w, 1, on);
+            unsigned spent = 0;
+            const std::size_t n = rw::BossEntries(plan);
+            if (n != 0) spent += rw::RowAt(plan[0].kind)->cost;
+            for (std::size_t i = n; i < plan.size(); ++i) {
+                spent += rw::RowAt(plan[i].kind)->cost * (plan[i].elite ? 3u : 1u);
+            }
+            CHECK(spent <= rw::Budget(w, 1));
+        }
+    }
+    CHECK(rw::XpOf(rw::kBossKinds[1].kind, false) == 36);
+    CHECK(rw::IndexOf("Enemy_MiddleBoss_FlareDancer") == std::optional<std::uint8_t>(rw::kBossIndex0 + 1));
+    CHECK(rw::IndexOf("Enemy_Moblin") == std::optional<std::uint8_t>(5));
+    CHECK_FALSE(rw::IndexOf("Enemy_MiddleBoss_DarkLink"));
+    CHECK(rw::RowAt(static_cast<std::uint8_t>(rw::kAllKinds)) == nullptr);
+}

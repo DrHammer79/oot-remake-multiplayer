@@ -47,12 +47,21 @@ std::optional<std::string_view> TellKey(std::string_view actor) {
     return std::nullopt;
 }
 
-void ChampionClock::Reset() { *this = ChampionClock{}; }
+void ChampionClock::Reset() {
+    const bool bosses = bosses_;
+    *this = ChampionClock{};
+    bosses_ = bosses;  // (the run's setting, not the clock's)
+}
+
+std::uint32_t ChampionClock::HoldMostMs() const {
+    return bosses_ && CoopRogueWaves::BossWave(wave_) ? kBossHoldMostMs : kChampionHoldMostMs;
+}
 
 void ChampionClock::Resume(std::uint16_t wave, std::uint32_t elapsed_ms) {
     wave_ = std::max<std::uint16_t>(wave, 1);
     start_ms_ = elapsed_ms;
     done_ms_.reset();
+    downs_ = 0;
 }
 
 std::uint32_t ChampionClock::EndMs() const {
@@ -61,7 +70,7 @@ std::uint32_t ChampionClock::EndMs() const {
     if (!ChampionWave(wave_)) {
         return plain;
     }
-    const std::uint32_t most = start_ms_ + kChampionHoldMostMs;
+    const std::uint32_t most = start_ms_ + HoldMostMs();
     if (done_ms_) {
         return std::min(std::max(plain, *done_ms_), most);
     }
@@ -73,12 +82,13 @@ std::uint16_t ChampionClock::Tick(std::uint32_t elapsed_ms) {
         start_ms_ = EndMs();
         ++wave_;
         done_ms_.reset();
+        downs_ = 0;
     }
     return wave_;
 }
 
-void ChampionClock::ChampionDone(std::uint16_t wave, std::uint32_t elapsed_ms) {
-    if (wave == wave_ && ChampionWave(wave_) && !done_ms_) {
+void ChampionClock::ChampionDone(std::uint16_t wave, std::uint32_t elapsed_ms, unsigned of) {
+    if (wave == wave_ && ChampionWave(wave_) && !done_ms_ && ++downs_ >= of) {
         done_ms_ = elapsed_ms;
     }
 }

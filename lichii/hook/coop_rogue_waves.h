@@ -20,7 +20,7 @@
 
 namespace CoopRogueWaves {
 
-enum class Tier : std::uint8_t { small, medium, heavy, champion };
+enum class Tier : std::uint8_t { small, medium, heavy, champion, boss };
 
 // One row of appendix A. phase 1: a v1 kind; phase 2: added by P2 (build-rogue-elites-0144: the three medium kinds
 // and the three champions). Plan uses both from first_wave on (InPlan); champions only as a champion wave's first.
@@ -55,6 +55,42 @@ inline constexpr std::array<KindRow, 18> kKinds{{
     {"Enemy_IronKnuckle_White", 10, 15, Tier::champion, 3.5f, 2},
 }};
 
+// design-rogue-bosses: a boss wave's mini-boss (a real game mini-boss made by name, run by the boss owner model;
+// spawn_guard kTrialBosses holds the same names). kind.first_wave: its first boss wave; pair: the game's own pair
+// fight (two of it make one entry, one budget); arenas: bit (1 << CoopRogueArena id) of each arena it may rise in.
+inline constexpr std::uint32_t kAllArenas = 0xffffffffu;
+struct BossRow {
+    KindRow kind;
+    bool pair = false;
+    std::uint32_t arenas = kAllArenas;
+};
+// The B0 candidates (coord reports/design-rogue-bosses.md section 2 "Kinds"); a kind the owner's B0 check fails is
+// taken out here (and from spawn_guard kTrialBosses). Big Octo is bound to its water arena (it circles a centre its own
+// query computes): no Trial arena holds that water, so it rises in none until B0 proves otherwise.
+inline constexpr std::array<BossRow, 4> kBossKinds{{
+    {{"Enemy_MiddleBoss_Lizalfos", 10, 10, Tier::boss, 6.0f, 3}, true, kAllArenas},
+    {{"Enemy_MiddleBoss_FlareDancer", 12, 20, Tier::boss, 6.0f, 3}, false, kAllArenas},
+    {{"Enemy_MiddleBoss_Poe_Meg", 12, 30, Tier::boss, 6.0f, 3}, false, kAllArenas},
+    {{"Enemy_MiddleBoss_BigOcto", 15, 30, Tier::boss, 8.0f, 3}, false, 0u},
+}};
+// The boss row of an actor name, or of a dev command's kind ("FlareDancer", "MiddleBoss_FlareDancer"); any case.
+const BossRow* FindBoss(std::string_view name);
+
+// B1: one index space for a make list entry (Make::kind, the director's kind): kKinds' rows, then kBossKinds' from
+// kBossIndex0 on.
+inline constexpr std::size_t kBossIndex0 = kKinds.size();
+inline constexpr std::size_t kAllKinds = kKinds.size() + kBossKinds.size();
+static_assert(kAllKinds <= 255, "a kind index is a u8");
+inline constexpr bool IsBossIndex(std::uint8_t kind) { return kind >= kBossIndex0 && kind < kAllKinds; }
+// The row of an index (nothing past kAllKinds), its boss row (a boss index only).
+const KindRow* RowAt(std::uint8_t kind);
+const BossRow* BossAt(std::uint8_t kind);
+// The index of an actor name: a wave kind or a boss (nothing for any other).
+std::optional<std::uint8_t> IndexOf(std::string_view actor);
+// B1: a boss wave: every kBossEvery-th wave (10, 20, ...).
+inline constexpr unsigned kBossEvery = 10;
+inline constexpr bool BossWave(unsigned wave) { return wave >= kBossEvery && wave % kBossEvery == 0; }
+
 // Appendix B, the design numbers (tuned only here).
 struct WaveRules {
     std::uint64_t wave_ms = 30'000;      // a wave's length; the clock never waits for kills (but a champion wave)
@@ -67,6 +103,7 @@ struct WaveRules {
     unsigned damage_most_pct = 400;      // protocol kMaxDamagePct
     unsigned elite_xp = 5;               // XpOf an elite: cost x 5
     unsigned champion_xp = 3;            // a champion: cost x 3
+    unsigned boss_xp = 3;                // design-rogue-bosses B1: a boss wave's mini-boss: cost x 3
 };
 inline constexpr WaveRules kWaveRules{};
 
@@ -80,12 +117,22 @@ const KindRow* FindKind(std::string_view name);
 unsigned Budget(unsigned wave, unsigned players);
 
 struct Make {
-    std::uint8_t kind = 0;  // index into kKinds
+    std::uint8_t kind = 0;  // index into kKinds (or a boss index, RowAt)
     bool elite = false;     // P2 (coop_rogue_elite.h): life x 3, damage x 1.5, cost x 3 of the budget, xp cost x 5
+};
+// design-rogue-bosses B1: the host's run (trial_run flags kFlagBosses) and its arena; every game plans with the same.
+struct PlanOptions {
+    bool bosses = false;    // boss waves on
+    std::uint8_t arena = 0; // CoopRogueArena id (a boss rises only in its arenas mask)
 };
 // The wave's make list (appendix B "Plan"); never over Budget (an elite counts cost x 3), never a kind before its
 // first wave; a champion wave (CoopRogueElite::ChampionWave) opens with one champion, which no other entry is.
-std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players);
+// B1: with bosses on, a boss wave (BossWave) opens with a boss instead (one picked by the seed among kBossKinds whose
+// first wave is reached and whose arenas mask holds the arena; a pair kind is two entries of one cost); no boss fits:
+// the champion as before.
+std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players, PlanOptions options = {});
+// How many of a plan's first entries are its bosses.
+std::size_t BossEntries(const std::vector<Make>& plan);
 
 // splitmix64 (the stream Plan draws from).
 std::uint64_t SplitMix64(std::uint64_t& state);
