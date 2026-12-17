@@ -2360,8 +2360,9 @@ TEST_CASE("dbno run: a player outside the arena never keeps our fall from being 
 
 TEST_CASE("dbno run: the next wave brings a spectator up beside one in the arena, never one outside it") {
     Game g;
-    Teammate away = Mate(1, {1, 0, 0}, State::up, "spot01");
+    Teammate away = Mate(1, {20, 0, 0});      // (the field arena is in Hyrule Field: same scene, nearer, outside its circle)
     away.out_of_run = true;
+    away.here = false;
     Teammate in = Mate(2, {40, 0, 0});        // (in the arena, out of reach)
     in.here = false;
     g.auto_here = false;
