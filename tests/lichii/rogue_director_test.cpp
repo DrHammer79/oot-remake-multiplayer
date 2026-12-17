@@ -276,6 +276,69 @@ TEST_CASE("rogue director: the published run and the kill queue") {
     CHECK(Current() == RunView{});
 }
 
+TEST_CASE("rogue director: rca-trial-no-enemies: a wave that brought nothing says why, once a wave") {
+    const auto said = [](const WaveFacts& f, const Counts& live) {
+        Director d;
+        d.Start(1, kSeed, 1);
+        d.Tick(1000, 1, 1, live, CapsFor(false));
+        CHECK_FALSE(d.Barren(1000 + Director::kBarrenMs - 1, f).has_value());
+        const auto out = d.Barren(1000 + Director::kBarrenMs, f);
+        REQUIRE(out.has_value());
+        CHECK_FALSE(d.Barren(1000 + 2 * Director::kBarrenMs, f).has_value());  // (once)
+        CHECK(out->line.starts_with("rogue: wave 1: 0 of "));
+        return *out;
+    };
+    WaveFacts f;
+    f.caps = CapsFor(false);
+    CHECK(said(f, {}).line.ends_with(" made: Link not read"));
+    f.link = CoopRogueArena::Point{42.41f, 102.01f, -98.14f};
+    f.candidates = 3;
+    f.waiting = 4;
+    CHECK(said(f, {}).line.ends_with(" made: no spot (3 candidates, our Link at 42.4 102.0 -98.1)"));
+    CHECK(said(f, {}).notice == "No room for enemies here: move around.");
+    f.waiting = 0;
+    CHECK(said(f, {}).line.ends_with(" made: asked, not made"));
+    CHECK(said(f, {}).notice == "The trial could not bring its enemies.");
+    f.counts = {kAwakeCap, kAwakeCap, kAwakeCap};  // the room is full: said in the log only
+    CHECK(said(f, f.counts).line.find(" made: cap awake ") != std::string::npos);
+    CHECK(said(f, f.counts).notice.empty());
+}
+
+TEST_CASE("rogue director: rca-trial-no-enemies: no reason while enemies came, the next wave counts its own") {
+    Director d;
+    d.Start(1, kSeed, 1);
+    const auto asks = d.Tick(1000, 1, 1, {}, CapsFor(false));
+    REQUIRE_FALSE(asks.empty());
+    d.Bound(asks[0].tag);
+    WaveFacts f;
+    f.caps = CapsFor(false);
+    CHECK_FALSE(d.Barren(1000 + Director::kBarrenMs, f).has_value());
+    d.Tick(40'000, 2, 1, {}, CapsFor(false));
+    CHECK_FALSE(d.Barren(40'000 + Director::kBarrenMs - 1, f).has_value());
+    const auto out = d.Barren(40'000 + Director::kBarrenMs, f);
+    REQUIRE(out.has_value());
+    CHECK(out->line.starts_with("rogue: wave 2: 0 of "));
+    d.End();
+    CHECK_FALSE(d.Barren(99'000, f).has_value());
+}
+
+TEST_CASE("rogue director: rca-trial-no-enemies: the clock's owner says when the spawn step does not run") {
+    DriveWatch w;
+    CHECK_FALSE(DrivenAt(77).has_value());
+    CHECK_FALSE(w.Step(77, 1, 1000, DrivenAt(77)).has_value());
+    CHECK_FALSE(w.Step(77, 1, 5999, DrivenAt(77)).has_value());
+    const auto line = w.Step(77, 1, 6000, DrivenAt(77));
+    REQUIRE(line.has_value());
+    CHECK(*line == "wave 1: no enemies: the spawn step does not run (co-op off / no walk)");
+    CHECK_FALSE(w.Step(77, 1, 7000, DrivenAt(77)).has_value());  // (once a wave)
+    CHECK(w.Step(77, 2, 31'000, DrivenAt(77)).has_value());
+    NoteDriven(77, 32'000);
+    CHECK_FALSE(w.Step(77, 3, 36'999, DrivenAt(77)).has_value());  // driven: nothing to say
+    CHECK(w.Step(77, 3, 37'000, DrivenAt(77)).has_value());        // ... and stale again
+    CHECK_FALSE(DrivenAt(78).has_value());                         // (another run's stamp is not this one's)
+    CHECK_FALSE(w.Step(78, 1, 40'000, DrivenAt(78)).has_value());  // a new run counts from its own start
+}
+
 // ---- design-rogue-field-arena F2: shares, caps, recycle, night swap ----
 namespace {
 

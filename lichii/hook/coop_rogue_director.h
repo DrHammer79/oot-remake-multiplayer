@@ -69,6 +69,23 @@ std::vector<Kill> TakeKills();
 // Forgets what was posted and not taken (a run's end).
 void DropKills();
 
+// rca-trial-no-enemies-0144: the spawn step (coop_objects.cpp RogueRun) says each time it runs for a run that its
+// waves are driven; the module, which owns the clock, watches that it goes on (DriveWatch). Steady ms.
+void NoteDriven(std::uint32_t run_id, std::uint64_t now_ms);
+std::optional<std::uint64_t> DrivenAt(std::uint32_t run_id);  // nothing: never for this run
+class DriveWatch {
+public:
+    static constexpr std::uint64_t kStaleMs = 5000;
+    // Each frame our game owns a run in its waves: the line, once a wave, when the spawn step has not run this long.
+    std::optional<std::string> Step(std::uint32_t run_id, std::uint16_t wave, std::uint64_t now_ms,
+                                    std::optional<std::uint64_t> driven_ms);
+
+private:
+    std::uint32_t run_id_ = 0;
+    std::uint64_t since_ms_ = 0;
+    std::uint16_t said_wave_ = 0;
+};
+
 // The wave of the run's clock (waves state, ms since wave 1 began): 1 + elapsed / wave_ms.
 std::uint16_t WaveAt(std::uint32_t elapsed_ms);
 
@@ -111,6 +128,19 @@ struct Ask {
     std::uint8_t kind = 0;
     bool elite = false;
     std::uint16_t wave = 0;
+};
+
+// rca-trial-no-enemies-0144: a wave that brought nothing says why (Director::Barren).
+struct WaveFacts {
+    std::optional<CoopRogueArena::Point> link;  // our Link, when the walk read him
+    std::size_t candidates = 0;                 // the spots to pick from (table + learned)
+    std::size_t waiting = 0;                    // asks with no spot yet (Spawner::Waiting)
+    Counts counts{};
+    Caps caps{};
+};
+struct BarrenWave {
+    std::string line;
+    std::string notice;  // for the player; empty: the room is full (a cap), nothing is wrong
 };
 
 class Director {
@@ -164,6 +194,9 @@ public:
     std::uint32_t Kills() const { return kills_; }
     std::uint32_t Recycled() const { return recycled_; }
     CoopRogueArena::Share ShareNow() const { return share_; }
+    static constexpr std::uint64_t kBarrenMs = 10'000;
+    // This long into a wave with entries of ours and no enemy bound since it began: why, once a wave.
+    std::optional<BarrenWave> Barren(std::uint64_t now_ms, const WaveFacts& facts);
     // The log lines due ("rogue: wave N budget B made M", drops, the end), each once.
     std::vector<std::string> TakeLines();
 
@@ -203,6 +236,9 @@ private:
     std::uint32_t xp_ = 0;
     std::uint32_t dropped_ = 0;
     std::uint32_t recycled_ = 0;
+    std::uint64_t wave_ms_ = 0;       // when this wave began here (its first Tick)
+    unsigned wave_binds_ = 0;         // binds since then, any wave's entries
+    std::uint16_t barren_said_ = 0;   // the last wave Barren spoke of
     CoopRogueArena::Share share_{};
     CoopRogueWaves::PlanOptions options_{};  // design-rogue-bosses B1 (SetPlanOptions)
     bool owner_ = true;

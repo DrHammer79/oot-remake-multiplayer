@@ -4002,11 +4002,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             refused.insert(s->address);
             continue;
         } else if (const auto made = share_made_.find(s->address);
-                   made != share_made_.end() && made->second == s->name) {
+                   made != share_made_.end() && made->second.name == s->name) {
             // Trial of Courage P0 (ShareMade): an enemy our dev command made, bound by the director: ours, a made id
             // at once (not the run-time spawn rule's late wait or SpawnTwin: it is no spawn of the game's).
+            const std::uint64_t elite = made->second.elite ? kRogueEliteBit : 0;
             share_made_.erase(made);
-            o.id = {proto::ObjectKind::made, self, ++made_counter_};
+            o.id = {proto::ObjectKind::made, self, ++made_counter_ | elite};
             o.spawned_us = now_us;
             owners_[o.id] = {self, 0};
             rogue_ids_.insert(o.id);

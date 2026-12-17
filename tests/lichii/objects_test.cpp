@@ -12037,6 +12037,42 @@ TEST_CASE("design-rogue-bosses B0: no KILL_CREDIT in a Trial run (a run's mini-b
     CHECK_FALSE(CoopKillGate::TheTable().Look(0x200).credited);
 }
 
+TEST_CASE("rca-trial-no-enemies F13: an elite's id says so to every game, its death carries it, a plain one's does not") {
+    const std::string kind = "Enemy_Moblin";
+    Sync host;
+    Sync guest;
+    host.SetRogueRun(true, 3);   // (the field arena: each game makes its share)
+    guest.SetRogueRun(true, 3);
+    const std::uint64_t none = 0;
+    Tick(guest, 0, {}, 2);   // (a new scene forgets what was made before it)
+    guest.ShareMade(0x100, kind, true);
+    guest.ShareMade(0x200, kind);
+    const auto step = Tick(guest, 5 * kMs, {Enemy(0x100, none, 3, 0.0f, kind), Enemy(0x200, none, 3, 9.0f, kind)}, 2);
+    const auto spawns = All<proto::ObjectSpawn>(step);
+    REQUIRE(spawns.size() == 2);
+    Tick(host, 0, {}, 1);
+    for (const auto& s : spawns) {
+        auto heard = s;
+        heard.player_number = 2;
+        host.Receive(heard);
+    }
+    Tick(host, 10 * kMs, {}, 1);
+    for (const auto& s : spawns) {
+        proto::ObjectRemove r;
+        r.id = s.id;
+        r.reason = proto::RemoveReason::dead;
+        r.player_number = 2;
+        host.Receive(r);
+    }
+    Tick(host, 20 * kMs, {}, 1);
+    const auto deaths = host.TakeRogueDeaths();
+    REQUIRE(deaths.size() == 2);
+    CHECK(deaths[0].Elite() != deaths[1].Elite());
+    for (const auto& d : deaths) {
+        CHECK(d.Elite() == (d.id == *guest.IdOf(0x100)));
+    }
+}
+
 TEST_CASE("kill credit 2b: a kept-dead boss killed by P: one credit per player in the scene, P once, us by ourselves") {
     const std::string boss = "Enemy_MiddleBoss_IronKnuckle_Nabooru";
     Sync sync;
