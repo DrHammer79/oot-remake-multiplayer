@@ -35,6 +35,20 @@ def frame_dict_id(b):
     return int.from_bytes(b[off:off + n], "little") if n else 0
 
 
+def frame_content_size(b):
+    """A zstd frame's unpacked size by its header (18 bytes hold it), None when the frame does not say."""
+    if b[:4] != ZSTD_MAGIC or len(b) < 6:
+        raise ZsError("not a zstd frame")
+    fhd = b[4]
+    single = (fhd >> 5) & 1
+    n = (1 if single else 0, 2, 4, 8)[fhd >> 6]
+    at = 5 + (0 if single else 1) + (0, 1, 2, 4)[fhd & 3]
+    if n == 0 or len(b) < at + n:
+        return None
+    value = int.from_bytes(b[at:at + n], "little")
+    return value + 256 if n == 2 else value
+
+
 def _decompress(dctx, raw, did):
     try:
         return dctx.decompressobj().decompress(raw)
