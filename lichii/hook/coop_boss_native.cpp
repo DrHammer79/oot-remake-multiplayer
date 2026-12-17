@@ -640,6 +640,13 @@ void Table::Publish(const std::vector<Boss>& bosses) {
         e.life_component = b.plain ? 0 : b.life_component;
         e.plain = b.plain;
         e.mirror = mirror;
+        // build-rush-end-p1-0144 (design-rush-no-end-0144 P1): a copy whose death is on is let out of the unfit hold
+        // (CopiesGatedIdle): a downed partner's Dark Link played no death, so his stage never asked its end.
+        e.death_on = b.owner_dead || b.own_death || (b.life && *b.life <= 0) || Dying(b.name);
+        if (e.death_on && e.unfit.Gated() && !e.death_free_said) {
+            e.death_free_said = true;
+            Note(b.name + ": its death is on: not held (dark link mirror: his own death plays)");
+        }
         if (mirror && b.role == Role::copy && !e.mirror_said) {
             e.mirror_said = true;
             Note(b.name + ": a copy mirrors its own Link (mirror per game)");
@@ -2010,8 +2017,20 @@ std::vector<std::uint64_t> Table::CopiesGatedIdle() const {
     std::lock_guard lock(mutex_);
     std::vector<std::uint64_t> out;
     for (const auto& [bsa, e] : by_bsa_) {
-        if (e.role == Role::copy && e.mirror && e.unfit.Gated()) {
+        if (e.role == Role::copy && e.mirror && e.unfit.Gated() && !e.death_on && !e.dying) {
             out.push_back(e.actor);
+        }
+    }
+    return out;
+}
+
+Table::MirrorBossNow Table::MirrorBoss() const {
+    std::lock_guard lock(mutex_);
+    MirrorBossNow out;
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.name == CoopBossMirror::kBoss) {
+            out.here = true;
+            out.dead = out.dead || e.death_on || e.dying;
         }
     }
     return out;

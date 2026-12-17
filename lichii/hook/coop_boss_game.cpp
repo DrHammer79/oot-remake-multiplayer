@@ -67,6 +67,7 @@
 #include "coop_frame_top.h"
 #include "coop_every.h"
 #include "coop_rogue_director.h"  // design-rogue-bosses B3: RunOn (no boss story in a run)
+#include "coop_rush_end.h"  // build-rush-end-p1-0144: a boss rush stage's end asked of our game
 
 namespace CoopBoss {
 namespace {
@@ -318,6 +319,7 @@ struct Glue {
     std::vector<std::string> wanted;               // events for the live-event requester (TakeWantedEvents)
     // design-boss-door-entry-0142: door events for the requester, each with its starter actor (TakeDoorAsks).
     std::vector<std::pair<std::string, std::uint64_t>> door_asks;
+    std::vector<std::string> rush_end_asks;        // build-rush-end-p1-0144: for the requester (TakeRushEndAsks)
     bool door_by_door = false;                     // LICHII_COOP_BOSS_DOOR_STARTER=door: the door actor starts it
     std::uint64_t door_look_at = 0;                // steady clock, us: the last door look asked
     std::mutex searched_mutex;
@@ -1038,6 +1040,36 @@ void Asks(bool session) {
     }
 }
 
+// build-rush-end-p1-0144 (design-rush-no-end-0144 P1): a boss rush stage's end our game did not ask itself after
+// its boss died (coop_rush_end.h). Its own cursor on our game's requests; runs with the boss cutscenes off too (not
+// Glue::Scenes), never without a session (Solo, co-op idle) nor in a Trial run.
+CoopRushEnd::RushEnd rush_end;
+std::uint64_t rush_end_cursor = 0;
+
+void RushEndStep(bool session, const std::optional<std::string>& scene) {
+    auto& requests = CoopLiveEvents::TheGameRequests();
+    CoopRushEnd::In in;
+    in.scene = scene;
+    in.session = session && requests.Live();
+    in.trial = CoopRogueDirector::RunOn();
+    for (const auto& r : requests.Since(rush_end_cursor)) {
+        in.game_asks.emplace_back(std::string(r.name), r.taken);
+    }
+    if (in.session && in.scene && CoopRushEnd::RowOf(*in.scene) != nullptr) {
+        const auto boss = CoopBossNative::TheTable().MirrorBoss();
+        in.here = boss.here;
+        in.dead = boss.dead;
+    }
+    in.now_us = CoopEvery::NowUs();
+    CoopRushEnd::Out out = rush_end.Step(in);
+    for (const auto& line : out.log) {
+        LOG_INFO(Core, "coop: {}", line);
+    }
+    if (out.ask) {
+        TheGlue().rush_end_asks.push_back(std::move(*out.ask));
+    }
+}
+
 } // namespace
 
 void Frame(Core::System& system, std::uint64_t main_base, const std::optional<std::string>& scene,
@@ -1056,6 +1088,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     TheGlue().Frame(system, main_base, scene, position, event_running, shut_in, session, server_now_us, in_menu);
     Watch(event_running, scene);
     Asks(session != nullptr);
+    RushEndStep(session != nullptr, scene);
 }
 
 namespace {
@@ -1644,6 +1677,10 @@ std::vector<std::string> TakeWantedEvents() {
 
 std::vector<std::pair<std::string, std::uint64_t>> TakeDoorAsks() {
     return std::exchange(TheGlue().door_asks, {});
+}
+
+std::vector<std::string> TakeRushEndAsks() {
+    return std::exchange(TheGlue().rush_end_asks, {});
 }
 
 void WantEvent(std::string name) {
