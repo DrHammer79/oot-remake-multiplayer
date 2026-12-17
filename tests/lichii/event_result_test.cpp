@@ -849,6 +849,65 @@ TEST_CASE("event result: owner option A: an enemy clear lock room keeps no kill,
     }
 }
 
+TEST_CASE("B1 Dark Link: his room runs its own clear, each game's Dark Link dies by itself") {
+    // design-boss-darklink-morpha-0144 B1: tester-01111 longshot_log.4.txt: the copy's game kept the owner's kill,
+    // set EventBool+EventFinish at once: WaterTemple_Room22_Cleared deleted the living Dark Link (still in DamageL).
+    constexpr std::uint64_t kDarkLink = 0x4974202072beaec6ULL;
+    const std::string event = "WaterTempleRoom22Clear";
+    REQUIRE(CoopEventResult::IsEnemyClear(event));
+    const auto none = [](const std::string&) { return false; };
+    const auto all_alive = [](std::uint64_t) { return true; };
+    CHECK_FALSE(CoopEventResult::KillKeepers("WaterTemple", all_alive, none).contains(kDarkLink));
+    CoopEventResult::Setter s([](CoopPuppet::Guest&, std::uint64_t, std::span<const std::string_view>,
+                                 const std::array<float, 3>&, float) { return std::vector<std::uint64_t>{}; });
+    s.Visit("WaterTemple");
+    CHECK_FALSE(s.Want(event, "WaterTemple"));
+    // WaterTemple_Room22_Cleared (it deletes him) still waits until our game played the clear.
+    const auto cleared = coop::protocol::flag_hash("WaterTemple_Room22_Cleared");
+    CHECK(CoopEventResult::HoldFor("WaterTemple", {}, none).Waits(cleared));
+    CHECK_FALSE(CoopEventResult::HoldFor("WaterTemple", {}, [&](const std::string& e) { return e == event; })
+                    .Waits(cleared));
+    // A player in the temple with no Dark Link: the clear is given up after kClearFallbackMs, his flags land.
+    const std::vector<std::string> held{event};
+    CHECK(s.GivenUp(held, 1000).empty());
+    CHECK(s.GivenUp(held, 1000 + CoopEventResult::kLockFallbackMs).empty());
+    CHECK(s.GivenUp(held, 1000 + CoopEventResult::kClearFallbackMs) == std::set<std::string>{event});
+    CHECK(CoopEventResult::HoldFor("WaterTemple", {}, none, nullptr, {event}).Releases(cleared));
+    // kTriggers: Dark Link is the only kill row reading IsDeathEventPlay; it is no copy kept, no result set.
+}
+
+TEST_CASE("B1 Dark Link: another game's room lock waits at the door until our Link is well inside room 22") {
+    const auto lock = coop::protocol::flag_hash(CoopEventResult::kFightLock);
+    const auto none = [](const std::string&) { return false; };
+    const auto at = [&](float x, float y, float z, bool our_lock = false) {
+        return CoopEventResult::HoldFor("WaterTemple", {}, none, nullptr, {},
+                                        CoopEventResult::FightHere{{x, y, z}, our_lock})
+            .Waits(lock);
+    };
+    CHECK(at(-77.9f, 125.5f, -90.0f));    // room 7, before the door
+    CHECK(at(-77.9f, 125.5f, -86.0f));    // in the doorway
+    CHECK_FALSE(at(-77.9f, 125.5f, -62.0f));  // inside: it lands, the doors shut behind him
+    CHECK_FALSE(at(-70.0f, 128.0f, -40.0f));
+    CHECK(at(-77.9f, 125.5f, -33.0f));    // room 6, before the other door
+    CHECK(at(-80.0f, 108.0f, -62.0f));    // room 21, under room 22
+    CHECK(at(-50.0f, 125.5f, -62.0f));    // 28 m off the doors' line
+    CHECK_FALSE(at(-77.9f, 125.5f, -90.0f, true));  // our own 1: a 0 (a clear) lands
+    // The clear drops the wait: ours played, or given up.
+    const std::string clear = "WaterTempleRoom22Clear";
+    CHECK_FALSE(CoopEventResult::HoldFor("WaterTemple", {}, [&](const std::string& e) { return e == clear; }, nullptr,
+                                         {}, CoopEventResult::FightHere{{-77.9f, 125.5f, -90.0f}, false})
+                    .Waits(lock));
+    CHECK_FALSE(CoopEventResult::HoldFor("WaterTemple", {}, none, nullptr, {clear},
+                                         CoopEventResult::FightHere{{-77.9f, 125.5f, -90.0f}, false})
+                    .Waits(lock));
+    // Another scene, or no Link known: nothing waits.
+    CHECK_FALSE(CoopEventResult::HoldFor("ForestTemple", {}, none, nullptr, {},
+                                         CoopEventResult::FightHere{{-77.9f, 125.5f, -90.0f}, false})
+                    .Waits(lock));
+    CHECK_FALSE(CoopEventResult::HoldFor("WaterTemple", {}, none).Waits(lock));
+    CHECK(CoopEventResult::InFightRoom({-78.5f, 126.3f, -63.5f}));  // his own placement
+}
+
 TEST_CASE("event result: crossing last kills: only the lowest-numbered owner lets the other's kill land, after a wait") {
     // review-dc-0118: P1 owns A, P2 owns B; each kills its own within one round trip, so each keeps the other's kill.
     constexpr std::uint64_t kA = 0x23456e4b5b005315ULL;
@@ -1073,10 +1132,11 @@ TEST_CASE("row 336: a lock-only event's set given up lands its flags as class li
     CHECK_FALSE(h.Waits(clear));
     CHECK(h.Releases(clear));
     CHECK(h.Releases(played));
-    // a class-asker event that was class asker before row 336 keeps its old floor (held until a leave or a load)
+    // a class-asker event that was class asker before row 336 keeps its old floor (held until a leave or a load);
+    // an own clear (B1, OWN_CLEARS: Dark Link's room) has the enemy clears' 30 s fallback instead
     for (const auto& g : CoopEventResult::Guards()) {
         const std::string e(g.event);
-        if (CoopEventResult::IsLockOnly(e)) continue;
+        if (CoopEventResult::IsLockOnly(e) || CoopEventResult::IsEnemyClear(e)) continue;
         CAPTURE(e);
         const std::uint32_t f = coop::protocol::flag_hash(std::string(g.flag));
         CHECK(HoldFor(g.scene, {}, none).Waits(f) == HoldFor(g.scene, {}, none, nullptr, {e}).Waits(f));

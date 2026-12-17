@@ -153,6 +153,7 @@ add_executable(coop_tests
   lichii/local_view_test.cpp
   lichii/solo_view_test.cpp
   lichii/session_gate_test.cpp
+  lichii/title_screen_test.cpp
   lichii/session_end_test.cpp
   lichii/world_test.cpp
   lichii/ocarina_test.cpp
