@@ -5,6 +5,7 @@ add_library(coop_protocol STATIC
   protocol/src/join_password.cpp
   protocol/src/mod_world.cpp
   protocol/src/official_mark.cpp
+  protocol/src/os_random.cpp
   protocol/src/player_id.cpp
   protocol/src/path_probe.cpp
   protocol/src/race.cpp
@@ -15,7 +16,7 @@ add_library(coop_protocol STATIC
 target_include_directories(coop_protocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/protocol/include")
 target_link_libraries(coop_protocol PRIVATE monocypher coop_warnings)
 if(WIN32)
-  target_link_libraries(coop_protocol PRIVATE bcrypt)  # BCryptGenRandom (join_password.cpp)
+  target_link_libraries(coop_protocol PRIVATE bcrypt)  # BCryptGenRandom (os_random.cpp)
 endif()
 
 # The client over ENet that the test tool, Lichii and the recomp use.

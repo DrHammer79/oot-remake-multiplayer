@@ -77,7 +77,7 @@ struct RelayLinkConfig {
   // while it is not empty, and once empty when it was not (the relay forgets it). Printable ASCII, cut to
   // kMaxRoomTagBytes; anything else is not sent.
   std::function<std::string()> tag;
-  // The session token; std::random_device when empty.
+  // The session token; the OS's source (os_random.hpp) when empty.
   std::function<std::uint64_t()> random;
 };
 

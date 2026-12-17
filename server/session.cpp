@@ -7,6 +7,7 @@
 #include "coop/protocol/scene_place.hpp"
 #include "coop/protocol/difficulty.hpp"
 #include "coop/protocol/join_password.hpp"
+#include "coop/protocol/os_random.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
 #include "coop/protocol/player_id.hpp"
 #include "coop/net/path_pair.hpp"
@@ -17,7 +18,6 @@
 #include <cstring>
 #include <sstream>
 #include <limits>
-#include <random>
 #include <set>
 #include <span>
 #include <utility>
@@ -117,9 +117,8 @@ Session::Session(SessionConfig config)
   dbno_.set_by = 0;
   // design-reset-fence-seq-0144: FLAG_LOAD's room, so a game's ack from another session (a server started again)
   // is never taken for this one's.
-  std::random_device random;
-  while (room_id_ == 0) room_id_ = static_cast<std::uint32_t>(random());
-  while (steam_salt_ == 0) steam_salt_ = (static_cast<std::uint64_t>(random()) << 32) ^ random();
+  while (room_id_ == 0) room_id_ = protocol::os_random_u32();
+  while (steam_salt_ == 0) steam_salt_ = protocol::os_random_u64();
   difficulty_ = lobby_difficulty();
   // design-perma-ban-0144: the kept list (the host's file, or one for this run) and the id its hashes use.
   bans_ = config_.ban_list ? config_.ban_list : std::make_shared<BanList>();
@@ -7575,11 +7574,7 @@ void Session::on_steam_here(ConnectionId id, Connection& c, const SteamHere& m) 
 void Session::offer_steam_path(ConnectionId id, Connection& c) {
   if (++next_path_ == 0) ++next_path_;
   c.path = next_path_;
-  std::random_device random;
-  for (std::size_t i = 0; i < c.path_key.size(); i += 4) {
-    const std::uint32_t v = random();
-    for (std::size_t k = 0; k < 4; ++k) c.path_key[i + k] = static_cast<std::uint8_t>(v >> (8 * k));
-  }
+  protocol::os_random(c.path_key);
   c.path_serials = protocol::ProbeWindow{};
   send(id, kChannelSession, SteamPath{steam_host_, c.path, c.path_key});
   if (!c.steam_expected) steam_orders_.push_back(SteamOrder{true, c.steam_claim});
@@ -7714,11 +7709,7 @@ void Session::review_peer_links() {
       p.link = next_peer_link_;
       PeerOffer offer;
       offer.link = p.link;
-      std::random_device random;
-      for (std::size_t i = 0; i < offer.pair_key.size(); i += 4) {
-        const std::uint32_t v = random();
-        for (std::size_t k = 0; k < 4; ++k) offer.pair_key[i + k] = static_cast<std::uint8_t>(v >> (8 * k));
-      }
+      protocol::os_random(offer.pair_key);
       offer.near_distance = config_.near_distance;
       offer.far_pose_every = std::max<std::uint8_t>(config_.far_pose_every, 1);
       offer.other = p.number_b;
