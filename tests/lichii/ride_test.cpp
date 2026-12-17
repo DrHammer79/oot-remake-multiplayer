@@ -1161,5 +1161,56 @@ TEST_CASE("native-seat P3: the director seats only with the switch, writes no pl
     // Switch off: no host is ever set (the ride module publishes hosts only with native copies), so no read or call.
     const std::string ride = read("/../lichii/hook/coop_ride.cpp");
     CHECK(ride.find("if (rides_.Native()) {\n            const auto live = CoopSpawn::TheDirector().Live();\n            for (const auto& [number, key] : rides_.RiddenKeys())") != std::string::npos);
+    // design-epona-p4-fail-0144 P3: a real Player's slot only, and no input for it while its seat is bound.
+    CHECK(src.find("if (!RemoteNative(slot) || slot.actor == 0 || slot.block == 0 || player == 0 ||") != std::string::npos);
+    const std::string input = read("/../lichii/hook/coop_native_player_game.cpp");
+    CHECK(input.find("slot.parked || slot.horse_seated ||") != std::string::npos);
     CHECK(src.find("const auto step = slot.horse_ride.Frame(want, riding_host, riding_any, rider_state == 0, input_.local_event);") != std::string::npos);
+}
+
+// design-epona-p4-fail-0144 P3 (c): the game's own horse only under a player shown by their real Player.
+TEST_CASE("native-seat P3: a player shown by a pack puppet keeps the stand-in, chosen per player") {
+    CoopRide::Rider rider;
+    const Vec3 there{10.0f, 0.0f, 10.0f};
+    HorseSeen horse;
+    horse.address = 0x1;
+    horse.position = {10.0f, -1.0f, 10.3f};
+    const auto sent = rider.Tick(true, there, Yaw(0.0f), {horse}, 5'000'000);
+    REQUIRE(sent);
+    const std::optional<std::string> scene = std::string("HyruleField");
+    CoopRide::Rides rides;
+    rides.SetNative(true);
+    rides.SetSeatPlayers(1u << 3);  // (P3 has a real Player here, P2 only a puppet)
+    rides.Receive(Relayed(*sent), 5'000'000);
+    const auto plan = [&](std::uint64_t now) { return rides.Plan(scene, false, {Rider(there, Yaw(0.0f))}, kP2Live, now); };
+    const auto puppet = plan(5'010'000);
+    REQUIRE(puppet.size() == 1);
+    CHECK_FALSE(puppet[0].real);
+    CHECK_FALSE(puppet[0].setter);
+    CHECK(rides.StandInKey(puppet[0].key));  // never held, locked or refused as a horse of the game's
+    CHECK(rides.RiddenKeys().empty());       // no seat asked
+    auto changes = rides.Changes();
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].find("CoopRide_Epona") != std::string::npos);
+    // Their real Player is here now: the game's horse, as a new copy.
+    rides.SetSeatPlayers(1u << 2);
+    const auto real = plan(5'020'000);
+    REQUIRE(real.size() == 1);
+    CHECK(real[0].real);
+    CHECK(real[0].setter);
+    CHECK(real[0].key > puppet[0].key);
+    CHECK_FALSE(rides.StandInKey(real[0].key));
+    CHECK(rides.RiddenKeys().at(2) == real[0].key);
+    // Seated, then their real Player is gone: the horse under the seat stays what it is until the seat lets go.
+    rides.SetSeated(1u << 2);
+    rides.SetSeatPlayers(0);
+    const auto held = plan(5'030'000);
+    REQUIRE(held.size() == 1);
+    CHECK(held[0].real);
+    CHECK(held[0].key == real[0].key);
+    rides.SetSeated(0);
+    const auto back = plan(5'040'000);
+    REQUIRE(back.size() == 1);
+    CHECK_FALSE(back[0].real);
+    CHECK(back[0].key > real[0].key);
 }

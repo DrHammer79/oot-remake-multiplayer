@@ -463,6 +463,17 @@ inline constexpr std::array kMergeKeys{
     MakeKey("Enemy_DungeonBoss_Koume", "DungeonBossKotake_IsDamagedDie", Kind::boolean),
 };
 
+// build-twinrova-sisters-idle-0144 (rca-twinrova-sisters-idle-0144): the flag a sister's circling move (runprovoke) sets
+// and clears again. While one is set, the sisters' battle manager does not count down to its next attack order
+// (main+0x27211d8 looks this key's id up in her blackboard, main+0x272125c reads the bool). A sister made ours in that
+// move never runs its end here, so the flag stayed on and no order came any more. Never carried or put back: set false
+// only by Table::ClearLock, through the game's own setter, as the merge key above.
+inline constexpr std::array kLockKeys{
+    MakeKey("Enemy_DungeonBoss_Kotake", "DungeonBossKotake_IsStateChangeLockedByAnime", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Koume", "DungeonBossKotake_IsStateChangeLockedByAnime", Kind::boolean),
+};
+static_assert(kLockKeys[0].id == 0xab766980u);  // (the id the manager asks for, read in the game's code)
+
 // An ask key is a blackboard bool, one per actor, and no row, watched or read key of its actor.
 constexpr bool AskFits() {
     for (std::size_t i = 0; i < kAskKeys.size(); ++i) {
@@ -550,6 +561,8 @@ std::vector<Key> WatchKeysOf(std::string_view boss);
 std::vector<Key> AskKeysOf(std::string_view boss);
 // fix-twinrova-merge-0144: the actor's merge key of kMergeKeys (none, or one).
 std::vector<Key> MergeKeysOf(std::string_view boss);
+// build-twinrova-sisters-idle-0144: the actor's lock key of kLockKeys (none, or one).
+std::vector<Key> LockKeysOf(std::string_view boss);
 // 6a: the keys of kReadKeys of one actor.
 std::vector<Key> ReadKeysOf(std::string_view boss);
 
@@ -705,6 +718,12 @@ public:
     // first, else a copy) through the game's own bool setter at the next Step, so its own AI asks the merge. Returns
     // the actor, or 0: none listed by that name, or it has no merge key (nothing set).
     std::uint64_t ForceMerge(std::string_view name);
+    // build-twinrova-sisters-idle-0144: set this sister's lock flag (kLockKeys) false at the next Step, before the boss
+    // table's caller sets her brain verb (kBrainState < kBossTable). Already false, or no such key: no call, one note.
+    // False: not listed, or an actor with no lock key.
+    bool ClearLock(std::uint64_t actor);
+    // ... and the flag as the last Step read it (nothing: not read).
+    std::optional<bool> LockRead(std::uint64_t actor) const;
     // The steady clock the fight lines are timed by (tests: their own).
     void SetClock(std::uint64_t (*now_us)()) { clock_ = now_us; }
     // Bosses of ours whose hand-over put in at least one value that differed from ours (since the last call): their AI
@@ -733,6 +752,9 @@ private:
         bool force_ask = false;          // design-boss-event-flag-0142 P1: ForceAsk, set at the next Step
         std::vector<Slot> merges;        // fix-twinrova-merge-0144: its merge key (MergeKeysOf), found as `slots` are
         bool force_merge = false;        // fix-twinrova-merge-0144: ForceMerge, set at the next Step
+        std::vector<Slot> locks;         // build-twinrova-sisters-idle-0144: her lock key (LockKeysOf), found as `slots`
+        bool clear_lock = false;         // ... ClearLock, kept until the call is made
+        std::optional<bool> lock_last;   // ... the flag as last read
         std::optional<BrainState> read_mine;  // 6a: ours: their values as last read
         std::uint32_t put = 0;           // this hand-over's counts, for its note
         std::uint32_t same = 0;
@@ -803,6 +825,7 @@ private:
     std::vector<AskChange> ask_changes_;             // (TakeAskRises)
     // design-boss-event-flag-0142 P0: the entry's ask flag read; a change is kept (mutex_ held).
     void AskOf(CoopPuppet::Guest& guest, Entry& e);
+    void LockOf(CoopPuppet::Guest& guest, Entry& e);  // build-twinrova-sisters-idle-0144: lock_last (mutex_ held)
     CoopEvery::Every fight_every_{kFightLineUs};     // design-boss-sync-adult2 P0
     std::uint64_t (*clock_)() = CoopEvery::NowUs;
     std::vector<std::uint64_t> changed_;  // (TakeChanged)
@@ -810,7 +833,7 @@ private:
     std::uint64_t block_ = 0;
     bool allocating_ = false;
     bool malloc_failed_ = false;
-    enum class Pending : std::uint8_t { none, malloc, set, ask, merge } pending_ = Pending::none;  // ask: ForceAsk's
+    enum class Pending : std::uint8_t { none, malloc, set, ask, merge, lock } pending_ = Pending::none;  // ask: ForceAsk's
     std::uint64_t pending_actor_ = 0;
     std::uint64_t frame_ = 0;  // Step's frames (a call of Step with after_call false), for CopyPlan
     // boss-copy-sync: the game's setter call for one s32 or bool value (the block written first). Nothing: no slot of

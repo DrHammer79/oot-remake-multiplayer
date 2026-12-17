@@ -424,6 +424,13 @@ game could never finish: a black screen, no fade back, no warp.
   answers 0. Every other death (a real hit outside chance time, anything our game judges) keeps its revive. Log: `the game's
   Life step asks the module before its revive`, and the 10 s line's `past its revive N`. Needs a game build with the
   new patch 0007; not proven in game yet.
+- **Which bosses the revive holds (read in the boss files, 0.14.4).** The flags on the boss's BSA are the keys listed in
+  `HealParameters`, `EnableGutsBlackboardKeys`: one key, `DungeonBossCommon_IsEnableGuts`, true from the start; besides
+  a few moves of Gohma, Morpha, Volvagia and Ganon only the chance-time modules write it. Any key on answers 1. Listed
+  for Gohma, King Dodongo, Phantom Ganon, Volvagia, Morpha, Bongo Bongo, Twinrova, Ganondorf and Ganon (both halves); not
+  for Barinade, Kotake, Koume or the mini-bosses, which die from any killing hit. So a non-owner's killing hit that
+  reaches the owner's game outside the chance time leaves such a boss at 1, as a one-player hit does; the fight goes on
+  and any player's hit in the next chance time ends it.
 - **The revive is asked on every step at 0 (boss-die-0116).** The skip above held for one frame only. LANE2
   2026-11-19 (module 861e61fe, hs-boss-away-reset and two more): the test kill went past the stops and the revive
   (`past a copy's own life stops 1, past its revive 1`), yet Gohma read `21 -> 1` and stayed in `Die` at life 1, no
@@ -1378,6 +1385,11 @@ boss-sync-adult1 r7-r9). Counts `copy_back`, `copy_refused`, `per_key`.
 Phantom Ganon, Ganondorf, Morpha, Bongo Bongo, Ganon, Barinade), 2 to 4 players (each copy follows its own owner),
 late join and reconnect (no put-back until the owner's values came), every hand-over (the role change drops a copy's
 put-back). Twinrova's sisters carry no blackboard keys: their battle state is the manager's orders (row 222).
+One flag of theirs is cleared, never carried: `DungeonBossKotake_IsStateChangeLockedByAnime` (`kLockKeys`). Their
+manager counts down to its next order only while neither has it set; a sister made ours in the middle of the move that
+set it never ran that move's end, so no order came and she never attacked again. Cleared when she is made ours and
+chooses again, and by the net in `coop_boss_sisters.h` (our manager silent for 25 s: both choose again, at most three
+times until its next order).
 Solo or co-op idle: no boss is listed, nothing is read or written.
 
 **Fight line (design-boss-sync-adult2 P0).** Every 2 s (`kFightLineUs`) each walked boss with a carried key or a

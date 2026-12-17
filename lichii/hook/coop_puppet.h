@@ -1135,6 +1135,9 @@ public:
         // owner8 boomerang stun: their AS command now (its target's), "" none. What the body SHOWS while the pose copy
         // moves it (anim_name is cleared then) or the game runs it (a real Player): CoopColors::ShownAnim reads it first.
         std::string their_anim;
+        // design-epona-p4-fail-0144 P3: a real Player bound to its horse copy's seat (mounting, riding, getting off): no
+        // input, so its own ride states never steer, get off or start a ride by themselves.
+        bool horse_seated = false;
     };
     std::vector<SlotView> Slots() const;  // the calc thread, or tests
     // Every live puppet, for co-op's own Customize colours (coop_char_colours.h): its actor, its block's dress
@@ -1827,6 +1830,12 @@ private:
         CoopLiftPlayer::SeatRide horse_ride;
         std::uint64_t horse_host = 0;  // the horse the cell was bound to (0: none)
         CoopLiftPlayer::FallbackWatch horse_watch;
+        // design-epona-p4-fail-0144 P3: the game's ride has it on the horse (Rider names the copy) until its unbind: it
+        // is the body shown. Before that, and when the ride is given up (`gave_up`), their donor stays the body shown.
+        bool horse_mounted = false;
+        bool horse_gave_up = false;
+        int horse_wait_frames = 0;  // frames its horse was asked for and not ready
+        bool horse_stepped = false;  // its SeatRide step of this game frame is made (NewFrame clears it)
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool third_event_said = false;  // row 448: 'no let-go until our event ends' logged for this hold
         bool third_hold_event_said = false;  // row 448: 'no carrier call until it ends' logged (ThirdHoldCall)
@@ -1943,6 +1952,12 @@ private:
     bool NativeShown(const Target& t) const;
     // Row 11 animations: whether a remote real Player is parked out of sight for `t` (their action, not dressed yet).
     bool NativeParked(const Target& t) const;
+    // design-epona-p4-fail-0144 P3: player `number`'s real Player is on their horse copy by the game's ride.
+    bool HorseMounted(std::uint8_t number) const;
+    // P3: it waits for its horse copy's seat: parked on its player's place, not far above it, so the ride starts there.
+    static bool HorseSeatWaits(const Slot& slot);
+    // P3: one frame of a real Player whose seat is bound: no place of ours; drawn once it is on the horse.
+    void HorseSeatFrame(Slot& slot, Guest& guest);
     // Row 381: player `number`'s real Player settles (Slot::native_settling).
     bool NativeSettling(std::uint8_t number) const;
     // Row 353: a parked real Player is not drawn (500 m up it was a speck in the sky and its shadow on open
@@ -2939,6 +2954,10 @@ std::uint64_t GrabRideHost(std::uint8_t victim);
 // the game's own ride (Director::HorseRideCall). HorseSeated: bit n while player n's copy's cell is bound to their
 // horse (mounting, riding or getting off): the ride module keeps that horse copy until it is let go. Any thread.
 void SetHorseRideHost(std::uint8_t player, std::uint64_t horse);
+// design-epona-p4-fail-0144 P3 (c): bit n while the body planned for player n is their real Player (CoopNative_<Age>,
+// its characters, models and _Pvp twins): it has the Player's Rider, so it can be seated. A pack puppet has none: that
+// player's horse stays the stand-in. Set by the Director each frame; any thread.
+std::uint32_t HorseSeatPlayers();
 // The ride call (main+0x2e9d5c0): (rider, cell, mode 1 ride / 3 off, seat 0, x4 = [main+0x4c7e618]).
 Call HorseRideArgs(std::uint64_t main_base, std::uint64_t rider, std::uint64_t cell, bool off, std::uint64_t arg);
 std::uint64_t HorseRideHost(std::uint8_t player);

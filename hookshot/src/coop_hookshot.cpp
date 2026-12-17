@@ -5650,8 +5650,8 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 LOG_INFO(Core, "coop: bosses: Mirror Shield query: target P{}'s {}, answered {} ({}; the actor's own {})",
                          who, copy != 0 ? "copy" : "seat Link", answer, whose, game);
             } else {
-                LOG_INFO(Core, "coop: bosses: Mirror Shield query: target actor {:#x} (not a player's), state {}",
-                         target, game);
+                LOG_INFO(Core, "coop: bosses: Mirror Shield query: target actor {:#x} ({}), state {}", target,
+                         link ? "not a player's" : "our own Link not read just now", game);
             }
         }
         return 0;
