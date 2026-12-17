@@ -88,6 +88,13 @@ struct BanMatch {
   bool changed = false;      // the list changed (ids linked, network days started again)
 };
 
+// Phase 3: an "admin" line (a server with no hosting game: the official game).
+struct BanAdmin {
+  std::string date;
+  std::string name;
+  std::string p;   // the player id tag (hex)
+};
+
 class BanList {
  public:
   static BanList parse(std::string_view text);
@@ -137,12 +144,5 @@ class BanList {
 };
 
 std::string clean_ban_name(std::string_view name);
-
-// Phase 3: an "admin" line (a server with no hosting game: the official game).
-struct BanAdmin {
-  std::string date;
-  std::string name;
-  std::string p;   // the player id tag (hex)
-};
 
 }  // namespace coop::server
