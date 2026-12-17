@@ -537,9 +537,11 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         Note(b.name + ": its AI did not run its body as a copy: it chooses again");
                     }
                 }
-                if (e.role == Role::copy && b.role == Role::owner && e.rechoose && IsTwinrovaSister(b.name)) {
+                if (e.role == Role::copy && b.role == Role::owner && e.rechoose && IsTwinrovaSister(b.name) && !OwnTime(e) &&
+                    FightRuns(e, NotBegun(b.name))) {
                     // build-twinrova-sisters-idle-0144 P1: the move that set her lock flag does not run here any more,
                     // so nothing would clear it, and her manager waits for that. Her next circling move sets it again.
+                    // Mid-fight only: never in an event, her death or the merge (life 0), or before her fight began.
                     e.unlock_until = steps_ + kUnlockWaitSteps;
                     lock_clears_.push_back(b.actor);
                 }
