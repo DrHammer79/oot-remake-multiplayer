@@ -153,6 +153,7 @@ add_executable(coop_tests
   lichii/local_view_test.cpp
   lichii/solo_view_test.cpp
   lichii/session_gate_test.cpp
+  lichii/title_screen_test.cpp
   lichii/session_end_test.cpp
   lichii/world_test.cpp
   lichii/ocarina_test.cpp
@@ -227,6 +228,7 @@ add_executable(coop_tests
     ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_combos_a.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_combos_b.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_combos_c.cpp
+  lichii/rogue_items_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_items.cpp
   lichii/ngplus_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_ngplus_rules.cpp
   lichii/live_events_test.cpp
   lichii/event_keep_test.cpp

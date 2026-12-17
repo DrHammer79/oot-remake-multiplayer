@@ -1247,6 +1247,107 @@ TEST_CASE("fix-ganondorf-end-black-0144: every game asks Ganondorf's and Ganon's
     }
 }
 
+TEST_CASE("build-boss-ganondorf-end-0144: Ganondorf's and Ganon's death scenes have their boss (BossOfScene), rooms unchanged") {
+    // design-boss-softlocks-0144 1a: the glue read boss_ours / boss_alive only in the 8 rooms' scenes, so in
+    // InsideGanonCastle and FinalBattleField they were never known and Join played the death flow alone.
+    const auto castle = CoopBoss::BossOfScene("InsideGanonCastle");
+    REQUIRE(castle);
+    CHECK(castle->row == kGanondorf);
+    CHECK(castle->room == nullptr);
+    REQUIRE(castle->bodies.size() == 1);
+    CHECK(castle->bodies[0] == "Enemy_DungeonBoss_Ganondorf");
+    CHECK(castle->later.empty());
+    CHECK(castle->appear.empty());
+    const auto field = CoopBoss::BossOfScene("FinalBattleField");
+    REQUIRE(field);
+    CHECK(field->row == 9);
+    CHECK(field->room == nullptr);
+    REQUIRE(field->bodies.size() == 1);
+    CHECK(field->bodies[0] == "Enemy_DungeonBoss_Ganon");
+    REQUIRE(field->later.size() == 1);
+    CHECK(field->later[0] == "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
+    const auto all = CoopBoss::AllBodies(*field);
+    CHECK(all.size() == 2);
+    // The 8 rooms as Rooms(), Bodies() and AppearBodies(); kRooms itself is not grown (doors, pull-in, arenas).
+    CHECK(CoopBoss::Rooms().size() == 8);
+    for (const auto& room : CoopBoss::Rooms()) {
+        const auto sb = CoopBoss::BossOfScene(room.scene);
+        REQUIRE(sb);
+        CHECK(sb->row == room.index);
+        CHECK(sb->room == &room);
+        CHECK(sb->bodies.size() == CoopBoss::Bodies(room).size());
+        CHECK(sb->appear.size() == CoopBoss::AppearBodies(room).size());
+        CHECK(sb->later.empty());
+    }
+    CHECK_FALSE(CoopBoss::BossOfScene("Kakariko"));
+    CHECK_FALSE(CoopBoss::BossOfScene("GanondorfStage"));
+}
+
+TEST_CASE("build-boss-ganondorf-end-0144: a stage death with the owner unknown asks the setting, never the flow alone") {
+    // dev 655a12201 had no effect in a real game: boss_ours was always unknown there (nullopt) and Join picked
+    // Dm_InsideGanonCastle_BossOut alone (bubba run.1.log:39238 'playing it here too'), which ends black.
+    const Vec owner_at{0.0f, 0.0f, 0.0f};
+    const Vec near{12.0f, 0.0f, 0.0f};
+    const auto with = [](Local l, std::optional<bool> ours, std::optional<bool> lives) {
+        l.boss_ours = ours;
+        l.boss_alive = lives;
+        return l;
+    };
+    const std::string die1 = "InsideGanonCastle_Dungeon_BossDie_1";
+    const std::string die2 = "InsideGanonCastle_Dungeon_BossDie_2";
+    struct Row {
+        std::uint8_t boss;
+        std::string scene;
+        std::string setting;
+    };
+    for (const Row& row : {Row{kGanondorf, "InsideGanonCastle", die1}, Row{9, "FinalBattleField", die2}}) {
+        CAPTURE(row.scene);
+        SUBCASE("owner and life unknown: the setting at once") {
+            Director d;
+            d.Receive(Scene(1, row.boss, proto::BossSceneKind::outro_start, owner_at, row.scene));
+            const Actions out = d.Tick(with(At(near, 2, false, row.scene), std::nullopt, std::nullopt), {}, 1'000'000);
+            CHECK(out.play == std::optional<std::string>(row.setting));
+            CHECK_FALSE(out.play == std::optional<std::string>(std::string(CoopBossScenes::Bosses()[row.boss].outro)));
+        }
+        SUBCASE("owner unknown, body read dead: the setting") {
+            Director d;
+            d.Receive(Scene(1, row.boss, proto::BossSceneKind::outro_start, owner_at, row.scene));
+            CHECK(d.Tick(with(At(near, 2, false, row.scene), std::nullopt, false), {}, 1'000'000).play ==
+                  std::optional<std::string>(row.setting));
+        }
+        SUBCASE("owner unknown, body alive: waits as a copy, then the setting (never the flow alone)") {
+            Director d;
+            d.Receive(Scene(1, row.boss, proto::BossSceneKind::outro_start, owner_at, row.scene));
+            CHECK_FALSE(d.Tick(with(At(near, 2, false, row.scene), std::nullopt, true), {}, 1'000'000).play);
+            CHECK_FALSE(
+                d.Tick(with(At(near, 2, false, row.scene), std::nullopt, true), {}, 1'000'000 + Director::kCopyWaitUs).play);
+            const Actions out = d.Tick(with(At(near, 2, false, row.scene), std::nullopt, true), {},
+                                       1'000'000 + Director::kStageDeathWaitUs);
+            CHECK(out.play == std::optional<std::string>(row.setting));
+        }
+        SUBCASE("a copy read dead: the setting, a live copy: waits") {
+            Director d;
+            d.Receive(Scene(1, row.boss, proto::BossSceneKind::outro_start, owner_at, row.scene));
+            CHECK(d.Tick(with(At(near, 2, false, row.scene), false, false), {}, 1'000'000).play ==
+                  std::optional<std::string>(row.setting));
+            Director e;
+            e.Receive(Scene(1, row.boss, proto::BossSceneKind::outro_start, owner_at, row.scene));
+            CHECK_FALSE(e.Tick(with(At(near, 3, false, row.scene), false, true), {}, 1'000'000).play);
+        }
+    }
+    SUBCASE("a boss rush stage (not the death scene) keeps the death flow, as before") {
+        Director d;
+        d.Receive(Scene(1, kGanondorf, proto::BossSceneKind::outro_start, owner_at, "GanondorfStage"));
+        CHECK(d.Tick(with(At(near, 2, false, "GanondorfStage"), std::nullopt, std::nullopt), {}, 1'000'000).play ==
+              std::optional<std::string>("Dm_InsideGanonCastle_BossOut"));
+    }
+    SUBCASE("a dungeon boss with the owner unknown keeps the death flow, as before (rooms unchanged)") {
+        Director d;
+        d.Receive(Scene(1, kGohma, proto::BossSceneKind::outro_start, kInRoom));
+        CHECK(d.Tick(At(kInRoom, 2), {}, 1'000'000).play == std::optional<std::string>("Dm_Deku_BossOut"));
+    }
+}
+
 TEST_CASE("boss scenes: T1: two games each owning a sister: the merge starts no death, her real death one") {
     constexpr std::uint8_t kTwinrova = 7;
     const std::string spirit = "SpiritTemple";

@@ -29,7 +29,7 @@
 #   Uninstall Squadala.bat  Squadala's Longshot 4 install off this PC (scripts\uninstall.ps1; asks to keep the saves)
 #   Choose Game File.bat    another game file (.nup) for the game: Start Squadala.bat -ChooseGame (a list of the .nup files found, or one dragged in)
 #   server\                 coop_server.exe and the Visual C++ runtime
-#   hookshot\               hookshot_coop.dll (the co-op module), the runtime, TOOLS.txt (the pack tool's Python), OOTRR.txt, CHARACTER-SELECT.txt
+#   hookshot\               hookshot_coop.dll (the co-op module), the runtime, TOOLS.txt (the pack tool's Python), OOTRR.txt, CHARACTER-SELECT.txt;
 #                           squadala-steam-link.exe + steam_appid.txt (the Steam link, MIT; steam_api64.dll with -SteamApi)
 #   scripts\                everything else the launcher runs; collect-logs.cmd for bug reports
 #   tools\puppet_pack\      builds the other players' Link from the player's own game
@@ -122,6 +122,9 @@ function Get-Sha([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SH
 # player runs on purpose in Tools\ ($KitTools, from kit\Tools\; Update.bat is made there below), everything else in
 # "Squadala files\" (the kit's home: every script finds it as the parent of its scripts\ folder; $KitHomeTop from kit\).
 $KitTop = @('Start Squadala.bat', 'Start Squadala Local Co-op.bat', 'collect-logs.cmd')
+# Squadala.exe (design-launcher-exe-0144): the launcher window at the top, built here from launcher\Squadala.cs (not copied):
+# its buttons run the files above. No kit without it (build-launcher.ps1 throws when csc.exe is missing).
+$KitLauncher = 'Squadala.exe'
 $KitTools = @('README.txt', 'Revert.bat', 'NVIDIA DLSS.bat', 'AMD FSR 4.bat', 'Intel XeSS.bat', 'Uninstall Character Select.bat',
     'Reinstall Character Select.bat', 'Uninstall Squadala.bat', 'Choose Game File.bat', 'check-hosting.cmd')
 $KitHomeTop = @('start-server.cmd', 'make-puppet-pack.cmd', 'coop-options.ini')
@@ -198,6 +201,7 @@ New-Item -ItemType Directory -Force -Path $kit | Out-Null
 Write-Host "Kit: $top"
 $src = Join-Path $here 'kit'
 foreach ($f in $KitTop) { Copy-Text (Join-Path $src $f) (Join-Path $top $f) }
+& (Join-Path $here 'launcher\build-launcher.ps1') -Out (Join-Path $top $KitLauncher) -Release $Release
 foreach ($f in $KitTools) { Copy-Text (Join-Path $src "Tools\$f") (Join-Path $top "Tools\$f") }
 foreach ($f in $KitHomeTop) { Copy-Text (Join-Path $src $f) (Join-Path $kit $f) }
 foreach ($f in $KitScripts) { Copy-Text (Join-Path $src "scripts\$f") (Join-Path $kit "scripts\$f") }
@@ -348,6 +352,7 @@ $commit = Invoke-Git $repo rev-parse HEAD
     "hookshot pin: $($pin.commit)",
     "hookshot_coop.dll: $((Get-Sha $HookshotDll).Substring(0, 16)) (sha256, first 16)",
     "coop_server.exe: $((Get-Sha $server).Substring(0, 16)) (sha256, first 16)",
+    "$($KitLauncher): $((Get-Sha (Join-Path $top $KitLauncher)).Substring(0, 16)) (sha256, first 16)",
     "visual c++ runtime: $($crt.Name)",
     "default port: $Port"))
 Mark-KitStep 'docs_version'
@@ -370,10 +375,11 @@ if ($hits) { throw "The build PC's user folder appears in: $(($hits | Select-Obj
 $own = @(Get-ChildItem $top -Recurse -File | ForEach-Object { $_.FullName.Substring($kitRoot.Length) } |
     Where-Object { $_ -notmatch ('^(?i)' + [regex]::Escape("$KitHomeName\") + '(logs\\|coop-options\.ini$)') } | Sort-Object)
 [System.IO.File]::WriteAllLines((Join-Path $kit 'MANIFEST.txt'), [string[]](@("# Files of $name, for Update.bat. Do not edit.", "$KitHomeName\MANIFEST.txt") + $own))
-# The top holds exactly the five entries of the design (a review of a kit sees it at once).
+# The top holds exactly the entries of the design (a review of a kit sees it at once): the five of design-kit-cleanup and
+# Squadala.exe.
 $topNames = @(Get-ChildItem -LiteralPath $top -Force | ForEach-Object Name | Sort-Object)
-$topWant = @(@($KitTop) + 'Tools' + $KitHomeName | Sort-Object)
-if (($topNames -join '|') -ne ($topWant -join '|')) { throw "The kit's top is not the clean five: $($topNames -join ', ')" }
+$topWant = @(@($KitTop) + $KitLauncher + 'Tools' + $KitHomeName | Sort-Object)
+if (($topNames -join '|') -ne ($topWant -join '|')) { throw "The kit's top is not the clean six: $($topNames -join ', ')" }
 # N1 (design-kit-cleanup): the longest path in the kit. The start measures the TOP (start.ps1 step 4, start-checks.ps1
 # Get-KitPathProblem, 'long' over 80 letters, as up to 0.13.x); a top of 80 letters plus the deepest top-relative kit path
 # ("Squadala files\..." included) must stay under Windows' 260 (MAX_PATH with its NUL).

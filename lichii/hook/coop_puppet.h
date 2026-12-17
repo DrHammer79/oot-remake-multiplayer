@@ -412,7 +412,8 @@ constexpr bool GearIsUnsafe(std::string_view name) {
 // per piece so a refused copy is seen in the log.
 constexpr bool CopyRefused(std::string_view worn, std::string_view made) {
     const bool copy = worn.find("_Look") != std::string_view::npos ||
-                      worn.find("_Blade") != std::string_view::npos;
+                      worn.find("_Blade") != std::string_view::npos ||
+                      worn.find("_Skin_") != std::string_view::npos;  // (an installed model's gear copy, phase 3)
     return copy && !made.empty() && made != worn;
 }
 // The equipment slot each of them lands in (seen in the game: the sword in
@@ -905,6 +906,25 @@ struct Target {
 // body: a formed player's every body is hidden, their Foe is their hit body).
 inline bool TargetDrawn(const Target& t) { return t.show != Show::hide; }
 
+// design-native-copies-default-0144 P3: equipment in hand on another player's real Player. The Director runs Hold
+// (the game's change state) and the lit flame on the real Player as on a puppet; a piece counts as in hand there only
+// once the game's slot byte took it (Pending::hold) and the game's own Player code does not keep putting it away
+// (N-E1: two put-aways within kFightMs = a fight; that slot is not counted for kFightingMs, so a player with it drawn
+// stays on their look donor). The Planner's PlainMove takes a drawn bit as plain only when it is counted here.
+namespace NativeGear {
+inline constexpr std::uint64_t kFightMs = 2000;
+inline constexpr std::uint64_t kFightingMs = 10000;
+inline constexpr std::uint64_t kLineMs = 5000;
+// The slots (bits, as PLAYER_EQUIP's drawn) that are in hand on the real Player and count for the Planner.
+inline std::uint8_t InHand(std::uint8_t in_hand, std::uint8_t known, std::uint8_t fighting) {
+    return static_cast<std::uint8_t>(in_hand & known & ~fighting);
+}
+// Their drawn bits are plain for the real Player: unknown (an older sender) or every drawn piece in hand on it.
+inline bool DrawnPlain(const std::optional<std::uint8_t>& drawn, std::uint8_t in_hand) {
+    return !drawn || (*drawn & ~in_hand) == 0;
+}
+}  // namespace NativeGear
+
 // design-form-damage D3 step 1: one player's PvP bodies at the end of a calc frame with their live Foe `foe` (0 none).
 // With a Foe: it is the shown hit body (LivePvpActor) and the lock-on target (LivePvpAimActor); the _Pvp body that held
 // the shown place goes to the parked ones (`parked`: CopyLives keeps holding its Life, the lock-on switches it off and
@@ -1304,6 +1324,11 @@ public:
     // Planner shows the plain copies again (a carried Link plays Link's own Eaten, as 0.13.0 rc2). One log line.
     void SetCarryActors(std::vector<std::string> actors) { carry_actors_ = std::move(actors); }
     bool CarryOff() const { return carry_off_.load(); }
+    // design-custom-models-0145 phase 3 (N4): the installed models with a skeleton of their own (CoopSkins::
+    // OwnSkeletonActors: a pack-form model's puppets). With a Character Select character's (IsCharacterActor) they take
+    // no pose copy and get their player's AS variables (row 307) instead (OwnSkeleton).
+    void SetOwnSkeletonActors(std::vector<std::string> actors) { own_skeleton_actors_ = std::move(actors); }
+    bool OwnSkeleton(std::string_view actor) const;
     // fix-fairy-no-pack-0142: the pack's look copies (`<actor>_Look<k>`, LookItemName: the fairies' Dm_Npc_Navi copies)
     // the game keeps refusing (kRefusedTunicFallback in a row) while none was ever made: the copies are not in the
     // actor table it reads (no pack where it reads it, an older pack). LookCopiesOff() then stays true for the session
@@ -1656,6 +1681,13 @@ private:
         std::size_t hold_check_next = 0;    // the gear piece the next check starts from
         std::uint8_t hold_said = 0;         // slots whose "set again" was logged and not yet held (bits)
         std::array<std::uint32_t, kGearCount> hold_id{};  // the piece each change was made for
+        // design-native-copies-default-0144 P3 (a real Player only, NativeGear): the game's own Player code put a
+        // piece away that their bit asks in hand.
+        std::array<std::uint64_t, 8> hold_fight_ms{};  // its last put-away, by equipment slot (0 none)
+        std::uint8_t hold_fighting = 0;             // slots put away twice within kFightMs: not counted in hand
+        std::uint64_t hold_fighting_until_ms = 0;
+        std::uint32_t hold_fights = 0;              // since the last native gear line
+        std::uint64_t native_gear_ms = 0;           // last native gear line
         std::uint64_t tint_actor = 0;       // the actor the colour line was logged for
         std::uint32_t tint_color = 0;       // and its colour
         std::uint64_t rewear_ms = 0;        // no new "left behind" check before this
@@ -1949,6 +1981,9 @@ private:
     static constexpr std::uint64_t kDressAgainMs = 3000;
     std::optional<Call> Hold(Slot& slot, const Target& target, Guest& guest,
                              std::uint64_t now_ms);
+    // design-native-copies-default-0144 P3: a real Player's pieces in hand told to the Planner (NativeInHand), its
+    // fights ended, and its 5 s line.
+    void NativeGearStep(Slot& slot, const Target& target, std::uint64_t now_ms);
     void LeftBehind(Slot& slot, Guest& guest, std::uint64_t now_ms);
     void RefusedCopy(Slot& slot, Guest& guest, std::size_t i, std::uint64_t piece, std::uint64_t now_ms);
     // The name of the piece the game holds in equipment slot `s` of `actor`: "" none, nullopt not read (not set up).
@@ -2172,6 +2207,7 @@ private:
     // fix-players-invisible-until-load-0144: counts a state-4 drop in this scene; true when it put `actor` on DroppedHere.
     bool DroppedInScene(const std::string& actor, const std::string& who);
     std::vector<std::string> carry_actors_;        // SetCarryActors (sorted)
+    std::vector<std::string> own_skeleton_actors_;  // SetOwnSkeletonActors (sorted)
     std::atomic<bool> carry_off_{false};
     bool carry_made_ = false;                      // a carry twin was taken once: the game makes them
     std::map<std::string, int> carry_timeouts_;    // by actor name: create timeouts before one was made
@@ -2445,6 +2481,10 @@ struct PlannerSettings {
     // player who wears one with the same hash is shown in it, before a character or a colour. Empty: none installed,
     // or LICHII_COOP_SKINS=0 (off).
     std::vector<CoopSkins::PackSkin> skins;
+    // Phase 3: their real Player copies the pack lists (CoopNativePlayer::PackNativeSkins, sorted), and how many distinct
+    // models are shown at once (N2, LICHII_COOP_SKINS_MAX).
+    std::vector<std::string> native_skins;
+    std::size_t skins_cap = CoopSkins::kShownCap;
 };
 
 // Character Select (github.com/snaildev99/OoT-Character-Select): a player there
@@ -2612,7 +2652,8 @@ public:
     static bool NativeMoves(const Remote& r);
     // design-native-copies-default-0144 P1: PLAIN MOVE, the one test that picks the body shown for a player whose poses
     // come: their real Player (driven by their move stick at our frame rate) while they only stand and move
-    // (NativeMoves) with nothing in hand (PLAYER_EQUIP drawn bits 0; unset = an older sender: nothing drawn), not
+    // (NativeMoves) with nothing in hand (PLAYER_EQUIP drawn bits 0; unset = an older sender: nothing drawn) or, P3, only
+    // pieces their real Player already holds in its hand too (NativeInHand, NativeGear::DrawnPlain), not
     // downed (DBNO), and their newest sample is fresh (sample_age_ms <= CoopNativeKeep::kFreshMs; unset = not known:
     // fresh). Anything else is an action: their look donor shows their pose. Holders, the lift ring and our carrier
     // keep their own rules (Plan).
@@ -2888,6 +2929,10 @@ std::vector<GamePlace> GamePlaces();
 // LICHII_COOP_PVP_NATIVE off) keeps every copy plain. Any thread.
 void SetPvpCopies(std::uint32_t mask);
 std::uint32_t PvpCopies();
+// design-native-copies-default-0144 P3: player n's pieces in hand on their real Player (NativeGear::InHand bits; 0 none
+// or no real Player). Set by the Director, read by the Planner (PlainMove).
+std::uint8_t NativeInHand(std::uint8_t player);
+void SetNativeInHand(std::uint8_t player, std::uint8_t bits);
 // Row 11 (coop_native_player_game.cpp): bit n set = player n's copy may be the real Player_<Age> now (the input
 // wraps there, no failure this session). Set each present; 0 (the default, the emulator) keeps every copy plain.
 // SetNativeFail: told the first time a real Player fails here (the Director's checks). Any thread.

@@ -3326,6 +3326,20 @@ TEST_CASE("hookshot: patch 0089 (copy context): the header is the module's, the 
     CHECK(module.find("Env(\"LICHII_COOP_COPY_CTX\")") != std::string::npos);
 }
 
+TEST_CASE("hookshot: copy ctx refuse on by default, patches-v4 0077-0079 carry the module's headers (native copies P2)") {
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("const bool refuse = CoopCopyCtx::Switch(Env(\"LICHII_COOP_COPY_CTX_REFUSE\").c_str());") !=
+          std::string::npos);
+    CHECK(module.find("Env(\"LICHII_COOP_COPY_CTX_REFUSE\") == \"1\"") == std::string::npos);
+    const auto v4 = kRepo / "hookshot" / "patches-v4";
+    CHECK(NewFile(ReadFile(v4 / "0077-coop-v4-copy-context.patch"), "host/hos_coop_copy_ctx.h") ==
+          ReadFile(kRepo / "hookshot" / "src" / "hos_coop_copy_ctx.h"));
+    CHECK(NewFile(ReadFile(v4 / "0078-coop-v4-copy-feel.patch"), "host/hos_coop_copy_feel.h") ==
+          ReadFile(kRepo / "hookshot" / "src" / "hos_coop_copy_feel.h"));
+    CHECK(NewFile(ReadFile(v4 / "0079-coop-v4-item-read.patch"), "host/hos_coop_item_read.h") ==
+          ReadFile(kRepo / "hookshot" / "src" / "hos_coop_item_read.h"));
+}
+
 TEST_CASE("hookshot: patch 0092 (copy feel, count only): the header is the module's, three rows, the same filter") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0092-coop-copy-feel-count.patch");
     CHECK(NewFile(patch, "host/hos_coop_copy_feel.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_copy_feel.h"));

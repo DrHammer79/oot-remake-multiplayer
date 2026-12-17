@@ -630,6 +630,7 @@ private:
     void Switch(const Plan& plan);        // the list's switches for a plan that builds nothing
     void Remember(const Plan& plan);      // Switch's kHostOffFile / kHostOnFile part
     void SwitchOthersOff(const Plan& plan);   // a build / refresh plan: the other seeds off before it (row 1260)
+    void SwitchOthersBack(const Plan& plan);  // ... and on again when it made no seed (fix-regress-hookshot-0144)
     void NoteMergeSeed(const Plan& plan);     // kMergeSeedFile = plan.merge_seed (removed when empty)
     void Work(Plan plan, Want want);      // the worker: builds until the settings stop changing
     void Build(const Plan& plan, const Want& want);

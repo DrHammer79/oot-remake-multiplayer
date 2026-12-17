@@ -49,7 +49,13 @@ int AddXp(Progress& p, std::uint32_t xp, int party_now);
 std::uint64_t SplitMix64(std::uint64_t& state);
 std::uint64_t Seed(std::uint64_t run_seed, std::uint32_t player, int level, std::uint32_t reroll);
 
-enum class Kind : std::uint8_t { weapon, ability, upgrade, combo, grant };
+enum class Kind : std::uint8_t { weapon, ability, upgrade, combo, grant, item };
+// design-rogue-item-upgrades (P1b): an item row (Kind::item) names one of my items (the arsenal's Item, as its number)
+// and at most one element. It holds no weapon/ability slot. It is offered only while my inventory has its item
+// (Me::items); one element per item: once I own an element row of an item (frost / flame / storm), the item's other
+// element rows are offered no more. Weight 10, x2 owned (an upgrade), x2 when I own another row of the same item.
+inline constexpr std::uint8_t kNoItem = 0xFF, kNoElement = 0;
+inline constexpr int kMostItems = 32;   // Me::items is a 32-bit set (bit = the item's number)
 inline constexpr std::uint8_t kAgeChild = 1, kAgeAdult = 2, kAgesBoth = 3;
 
 struct Row {
@@ -61,6 +67,8 @@ struct Row {
     std::uint8_t partner_a = 0, partner_b = 0;   // combo only (row ids)
     bool filler = false;             // heart / magic / ammo refill: only fills a short roll
     std::string_view name;
+    std::uint8_t item = kNoItem;     // item rows: the arsenal Item's number; kNoItem for every other row
+    std::uint8_t element = kNoElement;   // item rows: 0 none, else the arsenal Element's number + 1
 };
 
 // What my game knows of me (P1 fills it from the run's state).
@@ -69,7 +77,9 @@ struct Me {
     std::vector<std::pair<std::uint8_t, int>> owned;   // (row id, level or times taken)
     int weapon_slots = kDefaultWeaponSlots, ability_slots = kDefaultAbilitySlots;
     bool hearts_low = false;         // at or below half
+    std::uint32_t items = 0;         // the items my inventory has (bit = item number; coop_rogue_grants ItemsHeld)
     int Owned(std::uint8_t id) const;
+    bool HasItem(std::uint8_t item) const { return item < kMostItems && ((items >> item) & 1u) != 0; }
 };
 
 struct Offer {
@@ -128,9 +138,10 @@ int Take(Picks& p, std::uint8_t id, int held = 0);
 // The rows of `now` that are new or higher than in `was`, with their level now (the watchers' notices).
 std::vector<std::pair<std::uint8_t, std::uint8_t>> Gained(const Picks& was, const Picks& now);
 // My game's view for the roll: what I own, my age, my hearts. `held` (P3): grant rows my inventory already has
-// (row id, level); a row counts at the higher of its pick and its held level.
+// (row id, level); a row counts at the higher of its pick and its held level. `items` (item upgrades P1b): the items
+// my inventory has (coop_rogue_grants Held::items).
 Me MeOf(const Picks& p, std::uint8_t age, bool hearts_low,
-        std::span<const std::pair<std::uint8_t, int>> held = {});
+        std::span<const std::pair<std::uint8_t, int>> held = {}, std::uint32_t items = 0);
 
 // What one player owes (design 4.0 pick queue, 4.4 join mid-way). The first party level my game sees in a run says
 // what came before me: a joiner at level L owes the picks of levels 2..L, at most kJoinMostPicks of them (the newest;
