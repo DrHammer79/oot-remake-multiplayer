@@ -40,12 +40,7 @@ void Note(std::uint8_t player, std::uint8_t cause, std::uint64_t actor, bool our
     std::lock_guard lock(q.mutex);
     if (q.due.size() >= kMaxDue) q.due.pop_front();
     q.due.push_back(Due{player, cause, actor, SteadyMs(), ours, made != nullptr ? made->id : std::string_view{}});
-}
-
-bool Pending() {
-    Queue& q = TheQueue();
-    std::lock_guard lock(q.mutex);
-    return !q.due.empty();
+    detail::g_due.store(q.due.size(), std::memory_order_release);
 }
 
 std::vector<Due> Take(std::uint64_t now_ms) {
@@ -56,13 +51,22 @@ std::vector<Due> Take(std::uint64_t now_ms) {
         if (now_ms < d.at_ms || now_ms - d.at_ms <= kDueKeepMs) out.push_back(d);
     }
     q.due.clear();
+    detail::g_due.store(0, std::memory_order_release);
     return out;
+}
+
+void Expire(std::uint64_t now_ms) {
+    Queue& q = TheQueue();
+    std::lock_guard lock(q.mutex);
+    std::erase_if(q.due, [&](const Due& d) { return now_ms >= d.at_ms && now_ms - d.at_ms > kDueKeepMs; });
+    detail::g_due.store(q.due.size(), std::memory_order_release);
 }
 
 void Clear() {
     Queue& q = TheQueue();
     std::lock_guard lock(q.mutex);
     q.due.clear();
+    detail::g_due.store(0, std::memory_order_release);
 }
 
 std::uint8_t WireCause(const ri::Hit& h, ri::Item item) {
@@ -92,16 +96,47 @@ std::vector<ri::Owned> OwnedOf(const CoopRogueLevel::Picks& picks) {
     return out;
 }
 
-std::vector<ri::Strike::Cond> Conds(std::span<const ri::Owned> owned, std::uint8_t cause, std::uint64_t seed,
-                                    std::string_view of) {
+std::vector<CondRoll> CondRolls(std::span<const ri::Owned> owned, std::uint8_t cause, std::uint64_t seed,
+                                std::string_view of) {
     const ri::Item item = !of.empty() ? ri::Item::effect : ri::ItemOfCause(cause);
-    std::vector<ri::Strike::Cond> out;
+    std::vector<CondRoll> out;
     if (item == ri::Item::none) return out;
     const std::uint32_t weapon = item == ri::Item::hammer ? ri::kWeaponHammer : ri::kWeaponNone;
-    for (const ri::Strike::Cond& c : ri::Plan(owned, item, ri::Blow{weapon, 0, of}, seed).conds) {
-        if (!c.row->on_hit.on_attacker) out.push_back(c);
+    const ri::Blow blow{weapon, 0, of};
+    // (Plan's walk: every covering row counts a salt, so each row rolls as it does there)
+    std::uint64_t salt = 0;
+    for (const ri::Owned& o : ri::Effects(owned, item, weapon, of)) {
+        const auto& h = o.row->on_hit;
+        ++salt;
+        if (h.block != ra::HitBlock::cond || h.on_attacker || !ri::Acts(*o.row, item, blow)) continue;
+        const std::uint32_t chance = ra::At(*o.row, h.chance, o.level);
+        out.push_back(CondRoll{ri::Strike::Cond{o.row, o.level, h.cond_type}, chance, ri::Roll(seed, salt, chance)});
     }
     return out;
+}
+
+std::vector<ri::Strike::Cond> Conds(std::span<const ri::Owned> owned, std::uint8_t cause, std::uint64_t seed,
+                                    std::string_view of) {
+    std::vector<ri::Strike::Cond> out;
+    for (const CondRoll& r : CondRolls(owned, cause, seed, of)) {
+        if (r.hit) out.push_back(r.cond);
+    }
+    return out;
+}
+
+const char* OutcomeWord(Outcome o) {
+    switch (o) {
+    case Outcome::started: return "started";
+    case Outcome::miss: return "miss";
+    case Outcome::not_living: return "not living (killed by the hit?)";
+    case Outcome::takes_neither: return "takes neither";
+    case Outcome::already_on: return "already on";
+    case Outcome::cooldown: return "cooldown";
+    case Outcome::no_component: return "no component";
+    case Outcome::no_picks: return "no picks";
+    case Outcome::no_row: return "no cond row of theirs";
+    }
+    return "?";
 }
 
 }  // namespace CoopRogueItemsOwner

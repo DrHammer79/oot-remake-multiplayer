@@ -32,7 +32,8 @@ relay, room and version and is at most 5 minutes old by the kit's clock. So:
 - No host game: the first player in hosts the session's progress (their save decides for that
   run). When they leave, the player who has been in the longest takes over (join order).
 - The player who hosts the progress gets no host powers there: no kick, ban or mute, no letting
-  players in, no PvP, down-but-not-out or difficulty change. Moderation is the console's alone, and the
+  players in, no PvP, down-but-not-out or difficulty change. Since 0.14.5 the server tells every game so at join
+  (LOBBY_BANS bit 2, no host): Your game says "This public game has no host." and the rules are only to read. Moderation is the console's alone, and the
   session keeps the server's settings. (The save's mod settings stay that player's.) Since 0.14.4 the server
   moderates by itself too (fix-public-automod-0144, docs/protocol.md "Lobby"): a game that floods messages the
   server refuses, or changes its mods mid-game, is kicked; and the players can vote one out (`/votekick N` in
