@@ -719,6 +719,10 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   c.rejoin_claim.reset();
   c.rejoin_token = random_nonce();
   send(id, kChannelSession, RejoinToken{c.rejoin_token});
+  // design-official-game-host-rows-0145: a server with no hosting game tells every game so, at once (before
+  // DIFFICULTY and the rules below): the player the HOST number names holds no host's powers (hosts_rules). An
+  // admin's page goes here too (rules|admin|no_host); push_bans then finds it sent.
+  if (config_.dedicated && !c.parent) send_bans(id, c, bans_flags(id));
   send_to_others(id, kChannelSession, PlayerJoined{c.number, c.nickname});
   // The first player in hosts. The joiner learns who hosts, then gets the
   // whole flag table, both on the progress channel and so before any
@@ -6011,8 +6015,10 @@ LobbyBans Session::bans_page(const Connection& c, std::uint8_t flags) const {
 void Session::send_bans(ConnectionId id, Connection& c, std::uint8_t flags) {
   c.bans_sent_list = bans_->version();
   c.bans_sent_turned = turned_version_;
-  c.bans_sent_flags = flags;
-  send(id, kChannelSession, bans_page(c, flags));
+  c.bans_sent_flags = flags;   // (without no_host: push_bans compares what bans_flags gives)
+  LobbyBans page = bans_page(c, flags);
+  if (config_.dedicated) page.flags |= lobby_bans::no_host;   // (every page: nobody here holds the host's powers)
+  send(id, kChannelSession, std::move(page));
   ++stats_.ban_pages_sent;
 }
 

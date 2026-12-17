@@ -198,6 +198,9 @@ struct Session {
     // made it the session's host (fix-host-migration-page-0141). The server is another game's or a coop_server: no code,
     // password, port or player cap of its own (RoleOf: Role::kHostNow).
     bool host_now = false;
+    // kJoined: the server has no hosting game (design-official-game-host-rows-0145, CoopLobby seen.no_host): host_now
+    // is false for every game, and the words say nobody hosts ("This public game has no host.", "The server sets this").
+    bool no_host = false;
     int players = 0;           // in the session, this one included (0: not known)
     std::string code;          // the invite code (hosting), or the answer code (kWaitHost)
     bool code_done = false;    // hosting: the code's making ended (an empty `code` then: none could be made)

@@ -461,7 +461,11 @@ CoopPauseMenu::Session SessionNow() {
     if (s.state == State::kJoined || s.state == State::kHosting) s.unstuck_held = CoopTeleport::UnstuckHeld();
     // fix-host-migration-page-0141: the server's host now (its HOST message), so a migrated host's pages are a host's.
     // Joined only (a reconnect is joining; its host number 0 for a moment is no host), never a local seat (seats never host).
-    s.host_now = !s.hosting && s.state == State::kJoined && seen.connected && seen.host != 0 && seen.host == seen.self;
+    // design-official-game-host-rows-0145: a server with no hosting game (seen.no_host) gives that game no host's
+    // powers: the guest's pages, and the words say nobody hosts (Session::no_host).
+    s.host_now = !s.hosting && s.state == State::kJoined && seen.connected && seen.host != 0 && seen.host == seen.self &&
+                 !seen.no_host;
+    s.no_host = !s.hosting && s.state == State::kJoined && seen.connected && seen.no_host;
     if (s.hosting) {
         s.players = st.players;
         // (shown: never with the join password. design-steam-relay-0144 phase 2: the Code row keeps the code for
