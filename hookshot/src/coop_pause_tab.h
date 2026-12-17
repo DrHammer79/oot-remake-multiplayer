@@ -372,6 +372,9 @@ private:
     std::uint64_t call_ms_ = 0;  // the last call of any kind (pad or screen): one later than kStaleMs is the whole
                                  // game stalled (AfterStall)
     std::uint64_t swallow_ = 0;   // buttons the module took, kept from the game until let go
+    // rca-mp-tab-after-host-left-0144: the R / ZR that opened ours in native mode stays the game's while held (the Map
+    // sequence's step that opens CoopMenu_00 may look at a later pad read of the frame); dropped when let go (OnPad)
+    std::uint64_t minus_pass_ = 0;
     bool refused_a_ = false;
     bool minus_ok_ = false;    // SetMinusTabsUsable
     bool minus_native_ = false;   // SetMinusNative

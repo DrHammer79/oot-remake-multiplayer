@@ -1056,8 +1056,15 @@ public:
     // (Run's end): the client sends no event then, so the parts get a `disconnected` here and forget the
     // session as on a drop (the difficulty, PvP, down but not out, ...), and playing on alone is the game as
     // it is. Not logged or put in the chat as a lost connection. The network thread, with the client.
-    void OnSessionEvent(const coop::net::Event& event, coop::net::Client& client, bool left) {
+    // `after_refused`: that leave follows a REFUSED (the Lobby keeps the refusal for the menu's note).
+    void OnSessionEvent(const coop::net::Event& event, coop::net::Client& client, bool left, bool after_refused = false) {
         if (!left) {
+            using Seen = CoopSessionEnd::LeaveTold::Seen;
+            const auto k = event.kind;
+            leave_told_.Note(k == coop::net::EventKind::welcomed || k == coop::net::EventKind::reconnected ? Seen::welcomed
+                             : k == coop::net::EventKind::refused      ? Seen::refused
+                             : k == coop::net::EventKind::disconnected ? Seen::disconnected
+                                                                        : Seen::other);
             Log(event);
         }
         CoopPuppet::OnEvent(event);
@@ -1149,7 +1156,9 @@ public:
         CoopFairy::OnEvent(event);  // their Navis (NAVI_SAMPLE, row 316)
         CoopFormCopiesGame::OnEvent(event);  // their enemy forms (PLAYER_FORM, FORM_MOVES, row 342 P3)
         CoopMirrorBodiesGame::OnEvent(event);  // their Dark Links (MIRROR_BODY, design-boss-darklink-morpha-0144 B2)
-        CoopLobby::OnEvent(event, client);  // the Lobby's mutes and the host's actions
+        if (!after_refused) {   // (the REFUSED cleared what a leave clears and set the refusal the menu shows)
+            CoopLobby::OnEvent(event, client);  // the Lobby's mutes and the host's actions
+        }
         // Their voices (VOICE_FRAME, docs/voice.md), but one we muted ourselves (the Lobby).
         if (const auto* v = event.kind == coop::net::EventKind::message
                                 ? std::get_if<coop::protocol::VoiceFrame>(&event.message)
@@ -1189,8 +1198,7 @@ public:
         CoopFrameClock::BeginPresent();  // jitter-b: the game frame this present reads
         FrameView view;
         view.at = Clock::now();
-        CoopFresh::Present();
-        view.present = CoopFresh::Presents();
+        view.present = CoopFresh::Presents();   // (counted once a frame by OnFrameBody, every path)
         const auto reading = Read(system, view);
 
         // The game's flags, when it is the right game and a list is shared.
@@ -4062,13 +4070,14 @@ private:
             net_line_ms_ = 0;
         }
         session_->with_client([&](coop::net::Client& c) {
-            const bool was_connected = c.state() == coop::net::State::connected;
             c.stop();
             c.service(0);
-            if (was_connected) {  // solo after a session: nothing of it stays (OnSessionEvent)
+            // Solo after a session: nothing of it stays (OnSessionEvent). Told once however it ended (own Leave, the
+            // host ended it, kicked, banned); a lost link was told by the client (rca-mp-tab-after-host-left-0144).
+            if (const auto end = leave_told_.Take(); end.tell) {
                 coop::net::Event left;
                 left.kind = coop::net::EventKind::disconnected;
-                OnSessionEvent(left, c, true);
+                OnSessionEvent(left, c, true, end.after_refused);
             }
         });
         if (!quiet_) {
@@ -5370,6 +5379,7 @@ private:
     std::atomic<std::uint8_t> last_whisperer_ = 0;  // /r: the last player whose private line reached us
     std::atomic<int> refusal_ = -1;  // the last typed line's CoopChat::NotSent when it was refused here, else -1
     std::atomic<bool> welcomed_once_ = false;
+    CoopSessionEnd::LeaveTold leave_told_;  // the network thread (OnSessionEvent, Run's end)
     std::atomic<bool> sources_reset_ = false;  // deku-sync-fix: welcomed or reconnected (network thread)
     // Network thread (Run): the "no packets from the server" warning is out (issue 143).
     bool quiet_warned_ = false;
@@ -6195,6 +6205,11 @@ void RogueGrantsFrame(Core::System& system) {
 }
 
 void OnFrameBody(Core::System& system) {
+    // rca-mp-tab-after-host-left-0144: one present a frame on every path (session, solo, read only), counted here and
+    // not in Coop::Frame: a game with no session never ran that, so CoopFresh's count stood still in solo and every
+    // net judged by it (CoopMenuGivenUp: the Map back after a lost R) never fired; the ended session's last Frame
+    // would have counted twice.
+    CoopFresh::Present();
     PickGuardFrame(system);
 #ifdef COOP_HOOKSHOT
     {   // (its own guard: a throw costs only this check, not the frame's co-op)
