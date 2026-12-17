@@ -17,6 +17,7 @@
 
 #include "common/logging.h"
 #include "coop_boss_native.h"
+#include "coop_burn_look_game.h"
 #include "coop_difficulty.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_every.h"
@@ -128,6 +129,7 @@ struct State {
     ri::Loadout loadout;
     std::uint64_t seed = 0;
     // What the calc thread's walk read (for the Life step).
+    std::uint64_t main = 0;   // the game's main base (design-rogue-stun-burn-0145 B1: the burn look's calls)
     std::uint64_t link = 0;
     std::map<std::uint64_t, std::uint32_t> pieces;   // a piece our Link holds -> its WeaponOf
     std::uint32_t held = ri::kWeaponNone;            // the piece in his sword hand (slot 0)
@@ -261,6 +263,11 @@ void Walk(State& s, CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t 
 bool StartCond(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, int type, std::string_view row) {
     const auto takes = CoopStatus::Takes(guest, actor, type);
     if (!CoopStatus::RequestBit(guest, actor, CoopStatus::kStartRequest, type)) return false;
+    if (type == CoopCondProofs::kBurning) {
+        // design-rogue-stun-burn-0145 B1: the condition draws no fire; the enemy's own Chemical_Fire plays while its
+        // bit is on (coop_burn_look.h). Only here: a body we set burning, nothing else is ever listed.
+        CoopBurnLookGame::Owner(actor, NameOf(guest, actor), s.main);
+    }
     if (s.probes.size() < 16) {
         Vec3 me{}, at{};
         char dist[24] = "?";
@@ -576,6 +583,7 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
         guest.Read(link + CoopPuppet::addr::kActorPosition, link_at.data(), sizeof link_at);
     }
     std::lock_guard lock(s.mutex);
+    s.main = main;
     s.link = link;
     s.pieces = std::move(pieces);
     s.held = held;
