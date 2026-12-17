@@ -344,6 +344,8 @@ jobs:
         run: python tools/puppet_pack/tests/test_form_icons.py -v
       - name: Pack size-table guard (every new pack actor's entries vs the game's) tests
         run: python tools/puppet_pack/tests/test_size_guard.py -v
+      - name: Size-table entries of files with another file's crc32 tests
+        run: python tools/puppet_pack/tests/test_size_clash.py -v
       - name: OOTRR's quick gear files never in a co-op pack (design-ootrr-buttons R1) tests
         run: python tools/puppet_pack/tests/test_ootrr_files.py -v
       - name: Enemy kill counters table (row 342 kill gate) tests
