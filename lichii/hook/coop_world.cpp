@@ -690,8 +690,8 @@ std::uint64_t WorldSync::IdentifyToken(const proto::Vec3& at, std::uint64_t now_
 }
 
 void WorldSync::Token(const proto::WorldBreak& b) {
-    if (CoopGoldMode::NotShared()) {
-        return;  // race mode: another game's token is nothing of ours
+    if (CoopGoldMode::OwnSkulltulas()) {
+        return;  // race mode or items off: another game's token is nothing of ours
     }
     auto& spots = token_spots_[scene_];
     // The token whose key `b` names is taken here too, whichever id the two
@@ -1068,7 +1068,7 @@ void WorldSync::DoorOpenedElsewhere(std::uint64_t lock, std::uint8_t from, std::
 }
 
 void WorldSync::OweToken(std::uint64_t placement, const proto::Vec3& at, std::uint64_t now_us) {
-    if (placement == 0 || CoopGoldMode::NotShared() || !Finite(at) || IsSkulltulaTaken(placement) ||
+    if (placement == 0 || CoopGoldMode::OwnSkulltulas() || !Finite(at) || IsSkulltulaTaken(placement) ||
         IsTokenTaken(TokenId(placement)) || owed_.contains(placement) || owed_.size() >= 64) {
         return;
     }
@@ -1903,8 +1903,8 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
         }
         const bool faller = IsFaller(s.name);
         const bool token = IsGoldToken(s.name);
-        if (token && CoopGoldMode::NotShared()) {
-            continue;  // race mode: each game's tokens are its own (coop_gold_mode.h)
+        if (token && CoopGoldMode::OwnSkulltulas()) {
+            continue;  // race mode or items off: each game's tokens are its own (coop_gold_mode.h)
         }
         const bool key = IsLyingKey(s.name) || token;
         const bool shifter = IsShifter(s.name);
