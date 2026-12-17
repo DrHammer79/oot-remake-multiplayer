@@ -221,6 +221,7 @@ void Director::Receive(const proto::Message& message) {
 
 void Director::Reset() {
     fights_ = {};
+    merge_ = MergeWait{};
     playing_.reset();
     event_ = false;
     max_life_.reset();
@@ -300,6 +301,64 @@ void Director::CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t no
     out.log.push_back(*out.play + ": the others are past it (player " + std::to_string(f.starter) +
                       "), our game still has the stage before: asking it here, its own flow makes the next stage (" +
                       std::to_string(f.catch_asks) + " of " + std::to_string(kCatchUpAsks) + ")");
+}
+
+static_assert(kBosses[Director::kMergeRow].intro == "SageOfSpirit_BossChange");
+
+void Director::MergeStep(const Local& local, std::uint64_t now_us, Actions& out) {
+    const Fight& f = fights_[kMergeRow];
+    const std::string_view merge = kBosses[kMergeRow].intro;
+    const bool merged_here = f.stage_here || (playing_ && playing_->boss == kMergeRow) || local.twinrova_walked;
+    if (out.play && *out.play == merge && !merged_here) {
+        merge_.named_at = now_us;  // Join / CatchUpStage asked it by name now
+    }
+    if (merged_here) {
+        merge_.named_at = 0;
+    } else if (merge_.named_at != 0 && now_us - merge_.named_at >= kMergeNamedUs && !merge_.named_body &&
+               !local.sister_body.empty() && !local.event) {
+        // P2: dropped (a save that has it played) or refused: once through our own sister's performer.
+        merge_.named_body = true;
+        merge_.named_at = 0;
+        out.body_ask = {std::string(merge), local.sister_body};
+        out.log.push_back(std::string(merge) + ": asked by name " + std::to_string(kMergeNamedUs / 1'000'000) +
+                          " s ago and not taken here: asking it through our " + local.sister_body +
+                          "'s performer");
+    }
+    if (!local.sisters_dead) {
+        if (local.sisters_alive) {
+            const std::uint64_t named_at = merge_.named_at;
+            const bool named_body = merge_.named_body;
+            merge_ = MergeWait{};  // a new fight (or the sisters made again): its own sets
+            merge_.named_at = named_at;  // (a late joiner's catch-up runs while its sisters live)
+            merge_.named_body = named_body;
+        } else {
+            merge_.dead_since = 0;
+        }
+        return;
+    }
+    if (merge_.dead_since == 0) merge_.dead_since = now_us;
+    if (merged_here || local.event || local.sister_body.empty()) return;
+    const std::uint64_t dead_for = now_us - merge_.dead_since;
+    const bool start_heard = f.phase != Phase::none && f.starter != 0 && f.starter != local.self;
+    const std::uint64_t wait = local.sisters_ours || start_heard ? kMergeDeadUs : kMergeCopyUs;
+    if (dead_for >= wait && merge_.sets < kMergeSets &&
+        (merge_.set_at == 0 || now_us - merge_.set_at >= kMergeEveryUs)) {
+        ++merge_.sets;
+        merge_.set_at = now_us;
+        out.merge_flag = local.sister_body;
+        std::string who = local.sister_body;
+        if (const auto at = who.rfind('_'); at != std::string::npos) who = who.substr(at + 1);
+        out.log.push_back("the sisters died with no hit read: " + who + "'s own merge flag set (" +
+                          std::to_string(merge_.sets) + " of " + std::to_string(kMergeSets) + ")");
+        return;
+    }
+    const std::uint64_t ask_after = local.sisters_ours ? kMergeAskUs : kMergeAskLaterUs;
+    if (dead_for >= ask_after && !merge_.body_asked && !out.play && !out.body_ask) {
+        merge_.body_asked = true;
+        out.body_ask = {std::string(merge), local.sister_body};
+        out.log.push_back(std::string(merge) + ": no merge " + std::to_string(ask_after / 1'000'000) +
+                          " s after both sisters died: asking it through our " + local.sister_body + "'s performer");
+    }
 }
 
 bool Director::StageChangePlaying() const {
@@ -974,6 +1033,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
             out.refuse_deaths |= static_cast<std::uint16_t>(1u << i);
         }
     }
+    MergeStep(local, now_us, out);  // fix-twinrova-merge-0144
     return out;
 }
 

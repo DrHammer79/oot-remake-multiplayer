@@ -27,6 +27,8 @@ enum class Kind : std::uint32_t {
     Refused = 4, // a Life step took a give tied to our replayed hit, which its damage step never took (LifeTable):
                  // Life component; from: the component's life flags (Life + 0x1d18);
                  // flags kWithdrawn: the replay was still waiting in the component, withdrawn
+    Held = 5,    // a copy boss's Life step held at 1 (CoopBossNative HeldLifeStep): Life component, the part of our
+                 // game's own damage it cut (HeldCut)
 };
 
 // Event::flags.
@@ -572,6 +574,17 @@ inline std::int32_t Step(Ring& ring, LifeTable& table, std::uint64_t component, 
         ring.Push(e);
     }
     return sum + table.Take(component, judged, last_id, withdraw);
+}
+
+// fix-boss-held-hit-0144: the part of our game's own damage of this frame (`own`) that a copy boss's held Life step
+// cut (`before` -> `after`, CoopBossNative::Table::HeldLifeStep): its owner's game judges it (Sync::GameHeld). None of
+// it for a step that took our replay of another player's hit (`replay`), and never more than our own damage: what was
+// given to the step (the owner's life, LifeTable) is no hit of ours.
+constexpr std::int32_t HeldCut(std::int32_t own, std::int32_t before, std::int32_t after, bool replay) noexcept {
+    if (replay || own <= 0 || after >= before) {
+        return 0;
+    }
+    return own < before - after ? own : before - after;
 }
 
 // enemy-late-kill: a give tied to our replay was taken in the replay's place (Step's `withdraw`). The replay still

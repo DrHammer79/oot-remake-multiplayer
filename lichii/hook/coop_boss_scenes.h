@@ -128,6 +128,16 @@ struct Local {
     // fix-boss-end-hold-0144: bit b: boss row b's body (its CoopBoss::Bodies, or Ganondorf's / Ganon's) is on our
     // walk, ours or a copy, wherever we are (a stage such as TwinrovaStage too, where boss_ours is not read).
     std::uint16_t boss_walked = 0;
+    // fix-twinrova-merge-0144 (rca-twinrova-no-merge-0144 (3)): Koume and Kotake on our walk (ours or copies), read in
+    // a session only (Solo, co-op idle: all false, nothing set or asked). sisters_dead: both walked and both read at
+    // life 0; sisters_alive: one of them read with life left (a new fight); sisters_ours: our game owns one of them;
+    // twinrova_walked: the fused Twinrova is on our walk; sister_body: the sister's actor name the merge goes through
+    // (ours first).
+    bool sisters_dead = false;
+    bool sisters_alive = false;
+    bool sisters_ours = false;
+    bool twinrova_walked = false;
+    std::string sister_body;
 };
 
 // One of our game's own event requests since the last tick.
@@ -173,6 +183,11 @@ struct Actions {
     // death (or intro) another game started and our game has not played yet, while we are in its area: the glue lets
     // them through the boss ask gate (CoopBossAsk::Book::Allow), so our copy's own ask ends it here at once.
     std::vector<std::string> let_ask;
+    // fix-twinrova-merge-0144 P1: set this sister's own merge flag (CoopBrainState::Table::ForceMerge): her own AI
+    // then asks the merge through her own performer. P2: ask (event, body) through that body's performer
+    // (the requester's WantByBody, not dropped as played).
+    std::optional<std::string> merge_flag;
+    std::optional<std::pair<std::string, std::string>> body_ask;
 };
 static_assert(kBossCount <= 16);
 
@@ -212,7 +227,21 @@ public:
     // fix-boss-end-hold-0144: another's death heard while our game has the boss outside its end's own scene (a stage):
     // its own death ask ends it (let_ask); the death flow alone only when none was taken by then (once a fight).
     static constexpr std::uint64_t kOwnAskWaitUs = 6'000'000;
-    static constexpr float kNearStart = 6.0f;  // during the intro a joiner this near its spot is not moved
+    static constexpr float kNearStart = 6.0f;
+    // fix-twinrova-merge-0144: both sisters dead this long with no merge here: the owner's game sets a sister's merge
+    // flag (kMergeDeadUs); a copy's game only once the owner's merge start was heard, or after kMergeCopyUs. At most
+    // kMergeSets a fight, kMergeEveryUs apart. P2: no merge kMergeAskUs after both died (the owner's game; the others
+    // kMergeAskLaterUs): asked once through a sister's performer; a merge asked by name (Join, CatchUpStage) and not
+    // taken within kMergeNamedUs: the same, once.
+    static constexpr std::uint64_t kMergeDeadUs = 1'000'000;
+    static constexpr std::uint64_t kMergeCopyUs = 6'000'000;
+    static constexpr std::uint32_t kMergeSets = 3;
+    static constexpr std::uint64_t kMergeEveryUs = 3'000'000;
+    static constexpr std::uint64_t kMergeAskUs = 10'000'000;
+    static constexpr std::uint64_t kMergeAskLaterUs = 15'000'000;
+    static constexpr std::uint64_t kMergeNamedUs = 3'000'000;
+    // The merge row (kBosses: "Twinrova (the sisters merge)", SageOfSpirit_BossChange).
+    static constexpr std::uint8_t kMergeRow = 10;  // during the intro a joiner this near its spot is not moved
 
     // Network thread: BOSS_SCENE, BOSS_HEART, PLAYER_LEFT. Taken on the next Tick.
     void Receive(const coop::protocol::Message& message);
@@ -326,6 +355,17 @@ private:
     // came back or walked in late) and that our game, still in the stage before, never ran: its own event asked here.
     void CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t now_us, Actions& out);
     void ForgetStages(std::uint8_t boss, bool ours_again);
+    // fix-twinrova-merge-0144: the sisters' merge when both died with no hit read (MergeStep, once a Tick).
+    void MergeStep(const Local& local, std::uint64_t now_us, Actions& out);
+    struct MergeWait {
+        std::uint64_t dead_since = 0;  // both sisters read dead since (0: not)
+        std::uint32_t sets = 0;        // merge flags set this fight (kMergeSets at most)
+        std::uint64_t set_at = 0;
+        bool body_asked = false;       // P2: the merge asked through a sister's performer after the wait
+        std::uint64_t named_at = 0;    // P2: Join / CatchUpStage asked the merge by name (0: not, or answered)
+        bool named_body = false;       // P2: ... and asked it through a sister's performer after that
+    };
+    MergeWait merge_;
     // design-boss-door-entry-0142: the door entry of fight `b` this tick (when started and not over).
     void DoorStep(std::uint8_t b, const Local& local, const std::vector<Request>& ours, std::uint64_t now_us,
                   Actions& out);

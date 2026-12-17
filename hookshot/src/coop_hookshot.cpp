@@ -4654,7 +4654,18 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         bool finishing = false;
         if (CoopBossNative::Table& bosses = CoopBossNative::TheTable(); *sum > 0 && bosses.Watches(a)) {
             if (const auto life = life_now()) {
+                const std::int32_t before = *sum;  // (ours and what was given)
                 *sum = bosses.HeldLifeStep(a, *life, *sum);
+                // fix-boss-held-hit-0144: what it cut of our game's own hit goes to the boss's owner (Sync::GameHeld).
+                if (const std::int32_t cut = CoopActorEvents::HeldCut(own, before, *sum,
+                                                                      replay_taken != CoopHitReplay::kNoId);
+                    cut > 0) {
+                    CoopActorEvents::Event e;
+                    e.kind = CoopActorEvents::Kind::Held;
+                    e.a = a;
+                    e.b = static_cast<std::uint32_t>(cut);
+                    CoopActorEvents::TheRing().Push(e);
+                }
                 finishing = bosses.Finishes(a);
             }
         }

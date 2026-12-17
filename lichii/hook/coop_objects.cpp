@@ -3531,7 +3531,7 @@ public:
             sync_.Bind(live);
         }
 #ifdef COOP_HOOKSHOT
-        StepHits();
+        StepHits(server_now_us);
 #endif
         share_now_us_ = server_now_us;
         {
@@ -5705,6 +5705,11 @@ private:
                     step_hits_.emplace_back(e.a, CoopActorEvents::Amount(e.b));  // (for the Sync: StepHits)
                 }
                 break;
+            case CoopActorEvents::Kind::Held:
+                if (held_hits_.size() < kStepHitsKept) {
+                    held_hits_.emplace_back(e.a, CoopActorEvents::Amount(e.b));  // (for the Sync: StepHits)
+                }
+                break;
             case CoopActorEvents::Kind::Refused:
                 // enemy-late-kill: why its damage step never took our replayed hit (the lane's question):
                 // the life flags (bits 3 and 12 also make the Life step skip its sum) and whether the replay
@@ -5746,7 +5751,7 @@ private:
     // Sync as this game's hits on its copies (Sync::GameHit) instead of the
     // life read falling. Not with LICHII_COOP_OBJECTS_HIT_REPLAY: there the
     // other players' hits are dealt by the game too and would come back.
-    void StepHits() {
+    void StepHits(u64 server_now_us) {
         const bool on = CoopActorEvents::LifeStepSeen().load(std::memory_order_relaxed) && !replay_;
         if (on != sync_.LifeEvents()) {
             sync_.SetLifeEvents(on);
@@ -5760,6 +5765,13 @@ private:
             }
         }
         step_hits_.clear();
+        // fix-boss-held-hit-0144: with the hit replay too (the fall alone never shows what the hold at 1 cut).
+        for (const auto& [component, cut] : held_hits_) {
+            if (const auto actor = life_components_.find(component); actor != life_components_.end()) {
+                sync_.GameHeld(actor->second, cut, server_now_us);
+            }
+        }
+        held_hits_.clear();
         if (const std::size_t loose = sync_.LooseDrops(); loose != loose_said_) {
             LOG_INFO(Core, "coop: actors: {} life fell on copies with no Life step for it (counted as hits)",
                      loose - loose_said_);
@@ -5868,6 +5880,7 @@ private:
     static constexpr std::size_t kStepHitsKept = 4096;
     static constexpr u64 kGivenWaitUs = 250'000;
     std::vector<std::pair<u64, s32>> step_hits_;
+    std::vector<std::pair<u64, s32>> held_hits_;  // what a held boss copy's Life step cut (CoopActorEvents Kind::Held)
     std::vector<LifeGiven> life_given_;
     std::size_t loose_said_ = 0;
     std::size_t actor_creates_ = 0;
@@ -8779,6 +8792,9 @@ private:
             w.direct = true;
             w.test_kill = true;
             writes.push_back(w);
+            // (a killing hit on a boss copy as a real one: its Life step holds the copy at 1, the last life is the
+            // owner's to judge; given straight to the step, so no hit id and no Held event come for it)
+            sync_.TestHeldKill(best->address, share_now_us_);
             LOG_INFO(Core, "coop: test kill {} {:#x} at {:.2f} {:.2f} {:.2f} ({:.1f} m, life {}): hit",
                      name, best->address, best->position[0], best->position[1], best->position[2],
                      best_m, best->life->life);

@@ -520,3 +520,14 @@ TEST_CASE("actor events: review-b212-2: a raise is written as life by the hook, 
     // No overflow on an absurd raise.
     CHECK(HealInStep(0x7ffffff0, -0x100).life == 0x7fffffff);
 }
+
+TEST_CASE("actor events: what a held boss copy's Life step cut of our own hit (fix-boss-held-hit-0144)") {
+    using CoopActorEvents::HeldCut;
+    CHECK(HeldCut(15, 15, 11, false) == 4);  // a killing hit at life 12, held at 1
+    CHECK(HeldCut(3, 3, 0, false) == 3);     // a hit on a copy at 1: all of it
+    CHECK(HeldCut(3, 3, 3, false) == 0);     // nothing cut
+    CHECK(HeldCut(3, 3, 5, false) == 0);     // raised (its death has begun)
+    CHECK(HeldCut(15, 15, 11, true) == 0);   // our replay of another player's hit: theirs
+    CHECK(HeldCut(0, 12, 11, false) == 0);   // only a given life: no hit of ours
+    CHECK(HeldCut(2, 14, 11, false) == 2);   // our part at most
+}

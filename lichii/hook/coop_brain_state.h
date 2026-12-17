@@ -452,6 +452,17 @@ inline constexpr std::array kAskKeys{
     MakeKey("Enemy_MiddleBoss_IronKnuckle_Nabooru", "IsRequestEvent", Kind::boolean),
 };
 
+// fix-twinrova-merge-0144 (rca-twinrova-no-merge-0144 (3) P1): Koume's and Kotake's "died from a real hit" bool (both
+// run Kotake's AI files: action.root node 15 sets it in InterruptDie when QueryDamageCalculatorGetDamage says yes; the
+// utility root's MiddleDemo StartEvent asks SageOfSpirit_BossChange on it). A death given to the Life step (a test
+// kill, our fallbacks) takes life with no hit read, so neither sister asks the merge. Never carried, read or put back:
+// set true only by Table::ForceMerge, through the game's own bool setter (main+0xd6cb40: finds the key by name,
+// leaves a locked one alone; a blackboard without the key is left as it is).
+inline constexpr std::array kMergeKeys{
+    MakeKey("Enemy_DungeonBoss_Kotake", "DungeonBossKotake_IsDamagedDie", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Koume", "DungeonBossKotake_IsDamagedDie", Kind::boolean),
+};
+
 // An ask key is a blackboard bool, one per actor, and no row, watched or read key of its actor.
 constexpr bool AskFits() {
     for (std::size_t i = 0; i < kAskKeys.size(); ++i) {
@@ -537,6 +548,8 @@ std::vector<Key> KeysOf(std::string_view boss);
 std::vector<Key> WatchKeysOf(std::string_view boss);
 // design-boss-event-flag-0142 phase 0: the actor's ask key of kAskKeys (none, or one).
 std::vector<Key> AskKeysOf(std::string_view boss);
+// fix-twinrova-merge-0144: the actor's merge key of kMergeKeys (none, or one).
+std::vector<Key> MergeKeysOf(std::string_view boss);
 // 6a: the keys of kReadKeys of one actor.
 std::vector<Key> ReadKeysOf(std::string_view boss);
 
@@ -688,6 +701,10 @@ public:
     // setter at the next Step, so its own StartEvent asks its scene (coop_boss_ask.h Due). False: not listed, or it has
     // no ask key.
     bool ForceAsk(std::uint64_t actor);
+    // fix-twinrova-merge-0144 P1: set the merge key (kMergeKeys) true on one listed actor named `name` (our owned one
+    // first, else a copy) through the game's own bool setter at the next Step, so its own AI asks the merge. Returns
+    // the actor, or 0: none listed by that name, or it has no merge key (nothing set).
+    std::uint64_t ForceMerge(std::string_view name);
     // The steady clock the fight lines are timed by (tests: their own).
     void SetClock(std::uint64_t (*now_us)()) { clock_ = now_us; }
     // Bosses of ours whose hand-over put in at least one value that differed from ours (since the last call): their AI
@@ -714,6 +731,8 @@ private:
         std::vector<Slot> asks;          // design-boss-event-flag-0142 P0: its ask key (AskKeysOf), found as `slots` are
         std::int32_t ask_last = -1;      // its ask flag as last read (-1: not read yet)
         bool force_ask = false;          // design-boss-event-flag-0142 P1: ForceAsk, set at the next Step
+        std::vector<Slot> merges;        // fix-twinrova-merge-0144: its merge key (MergeKeysOf), found as `slots` are
+        bool force_merge = false;        // fix-twinrova-merge-0144: ForceMerge, set at the next Step
         std::optional<BrainState> read_mine;  // 6a: ours: their values as last read
         std::uint32_t put = 0;           // this hand-over's counts, for its note
         std::uint32_t same = 0;
@@ -791,7 +810,7 @@ private:
     std::uint64_t block_ = 0;
     bool allocating_ = false;
     bool malloc_failed_ = false;
-    enum class Pending : std::uint8_t { none, malloc, set, ask } pending_ = Pending::none;  // ask: ForceAsk's
+    enum class Pending : std::uint8_t { none, malloc, set, ask, merge } pending_ = Pending::none;  // ask: ForceAsk's
     std::uint64_t pending_actor_ = 0;
     std::uint64_t frame_ = 0;  // Step's frames (a call of Step with after_call false), for CopyPlan
     // boss-copy-sync: the game's setter call for one s32 or bool value (the block written first). Nothing: no slot of

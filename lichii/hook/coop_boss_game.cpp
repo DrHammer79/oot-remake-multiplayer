@@ -725,6 +725,24 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             here.boss_walked |= static_cast<std::uint16_t>(1u << room.index);
         }
     }
+    // fix-twinrova-merge-0144: Koume and Kotake on our walk, in a session only (Solo: nothing set or asked).
+    if (session != nullptr) {
+        static constexpr std::array<std::string_view, 1> kKotake{"Enemy_DungeonBoss_Kotake"};
+        static constexpr std::array<std::string_view, 1> kKoume{"Enemy_DungeonBoss_Koume"};
+        static constexpr std::array<std::string_view, 1> kTwinrova{"Enemy_DungeonBoss_Twinrova"};
+        const auto kotake_ours = CoopObjects::LastBossOurs(kKotake);
+        const auto koume_ours = CoopObjects::LastBossOurs(kKoume);
+        const auto dead = [](std::span<const std::string_view> body) {
+            return CoopObjects::LastBossAlive(body) == false && CoopObjects::LastBossReadDead(body);
+        };
+        here.sisters_dead = kotake_ours && koume_ours && dead(kKotake) && dead(kKoume);
+        here.sisters_alive = CoopObjects::LastBossAlive(kKotake) == true || CoopObjects::LastBossAlive(kKoume) == true;
+        here.sisters_ours = kotake_ours == true || koume_ours == true;
+        here.twinrova_walked = CoopObjects::LastBossOurs(kTwinrova).has_value();
+        if (kotake_ours || koume_ours) {
+            here.sister_body = std::string(kotake_ours == true || !koume_ours ? kKotake[0] : kKoume[0]);
+        }
+    }
     for (const std::string_view death_scene : {std::string_view("InsideGanonCastle"), std::string_view("FinalBattleField")}) {
         if (const auto sb = CoopBoss::BossOfScene(death_scene);
             sb && sb->row < 16 && CoopObjects::LastBossOurs(CoopBoss::AllBodies(*sb)).has_value()) {
@@ -791,6 +809,19 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     }
     for (const auto& s : a.let_ask) {  // fix-boss-end-hold-0144: our copy's own end of a death another game started
         CoopBossAsk::TheBook().Allow(s, CoopEvery::NowUs());
+    }
+    // fix-twinrova-merge-0144 P1: the sister's own merge flag; her own AI asks the merge (a copy's ask let through).
+    if (a.merge_flag) {
+        CoopBossAsk::TheBook().Allow("SageOfSpirit_BossChange", CoopEvery::NowUs());
+        if (CoopBrainState::TheTable().ForceMerge(*a.merge_flag) == 0) {
+            LOG_INFO(Core, "coop: boss: {}: not on our boss brain list (gone or loading): merge flag not set",
+                     *a.merge_flag);
+        }
+    }
+    // fix-twinrova-merge-0144 P2: the merge through our own sister's performer (never dropped as played).
+    if (a.body_ask) {
+        CoopBossAsk::TheBook().Allow(a.body_ask->first, CoopEvery::NowUs());
+        body_asks.push_back(std::move(*a.body_ask));
     }
     if (a.play) {
         CoopBossAsk::TheBook().Allow(*a.play, CoopEvery::NowUs());  // design-boss-event-flag-0142: our glue's own ask
