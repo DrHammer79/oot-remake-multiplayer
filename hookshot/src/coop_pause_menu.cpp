@@ -490,8 +490,8 @@ Role RoleOf(const Session& s) {
 bool Menu::InSession() const { return RoleOf(session_) != Role::kNone; }
 
 // In a friend's game: the host's rules are to read. Co-op that came with the game's start counts too: the module
-// makes such a guest Joined once the session took it in (CoopTitleMenu::LauncherState), while the launcher's host
-// keeps the menu's own state. A launcher guest's Heroes vs Villains rows were the player's own (lane 2, 2026-12-11).
+// makes such a game Joined once the session took it in (CoopTitleMenu::LauncherState); if the server names it host it
+// is Role::kHostNow (fix-handover-host-page-0145). A launcher guest's Heroes vs Villains rows were the player's own (lane 2, 2026-12-11).
 // (fix-host-migration-page-0141: by the role, so a migrated host, Role::kHostNow, is no guest)
 bool Menu::Guest() const {
     return RoleOf(session_) == Role::kGuest && (!session_.by_launcher || session_.state == State::kJoined);

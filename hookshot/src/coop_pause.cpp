@@ -429,7 +429,7 @@ CoopPauseMenu::Session SessionNow() {
     const CoopLobby::Seen seen = Lobby();   // what the Lobby tab shows too
     CoopPauseMenu::Session s;
     const bool launcher = LauncherLive();
-    const int state = CoopTitleMenu::LauncherState(st.state, launcher, seen.self != 0 && seen.self == seen.host);
+    const int state = CoopTitleMenu::LauncherState(st.state, launcher);
     switch (CoopTitleMenu::ShownState(state, g_doing == "hosting", seen.connected)) {
     case HOS_COOP_STARTING: s.state = State::kStarting; break;
     case HOS_COOP_HOSTING: s.state = State::kHosting; break;
