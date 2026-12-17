@@ -122,6 +122,16 @@ std::vector<Key> AskKeysOf(std::string_view boss) {
     return out;
 }
 
+std::vector<Key> MergeKeysOf(std::string_view boss) {
+    std::vector<Key> out;
+    for (const Key& k : kMergeKeys) {
+        if (k.boss == boss) {
+            out.push_back(k);
+        }
+    }
+    return out;
+}
+
 std::vector<Key> ReadKeysOf(std::string_view boss) {
     std::vector<Key> out;
     for (const Key& k : kReadKeys) {
@@ -261,6 +271,9 @@ void Table::Publish(std::span<const Member> members) {
             }
             for (const Key& k : AskKeysOf(m.name)) {
                 e.asks.push_back(Slot{k, 0, 0});  // design-boss-event-flag-0142 P0
+            }
+            for (const Key& k : MergeKeysOf(m.name)) {
+                e.merges.push_back(Slot{k, 0, 0});  // fix-twinrova-merge-0144
             }
         } else if (e.member.role != m.role) {
             e.todo.clear();
@@ -532,6 +545,9 @@ bool Table::FindBoard(CoopPuppet::Guest& guest, Entry& e) {
     for (Slot& s : e.asks) {
         s.name_at = 0;
     }
+    for (Slot& s : e.merges) {
+        s.name_at = 0;
+    }
     for (const Kind kind : {Kind::s32, Kind::boolean}) {
         const bool is_s32 = kind == Kind::s32;
         std::int32_t names = 0;
@@ -548,7 +564,7 @@ bool Table::FindBoard(CoopPuppet::Guest& guest, Entry& e) {
         if (!guest.Read(names_at, at.data(), at.size() * sizeof(std::uint64_t))) {
             continue;
         }
-        for (std::vector<Slot>* list : {&e.slots, &e.watch, &e.reads, &e.asks}) {  // (adult2 P0: watched; 6a: read; asks)
+        for (std::vector<Slot>* list : {&e.slots, &e.watch, &e.reads, &e.asks, &e.merges}) {  // (adult2 P0: watched; 6a: read; asks; merge)
             for (Slot& s : *list) {
                 if (s.key.kind != kind) {
                     continue;
@@ -789,6 +805,17 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                      (v != nullptr ? std::to_string(v->value) : std::string("not read")));
             }
             break;
+        case Pending::merge:
+            // fix-twinrova-merge-0144 P1: ForceMerge's write; the merge ask shows as the game's own request.
+            if (const auto it = entries_.find(pending_actor_); it != entries_.end()) {
+                const std::optional<BrainState> now = ReadValues(guest, it->second, it->second.merges);
+                const BrainValue* v = now && !it->second.merges.empty()
+                                          ? ValueOf(*now, it->second.merges.front().key.id)
+                                          : nullptr;
+                Note(it->second.member.name + ": boss merge: DungeonBossKotake_IsDamagedDie set by us: now " +
+                     (v != nullptr ? std::to_string(v->value) : std::string("not read")));
+            }
+            break;
         case Pending::none:
             break;
         }
@@ -799,7 +826,8 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     if (block_ == 0 && !allocating_ && !malloc_failed_ &&
         std::any_of(entries_.begin(), entries_.end(), [&guest](const auto& listed) {
             // (an actor with a blackboard key of ours, or a CCT: the others carry nothing, so no block for them)
-            return listed.second.slots.size() > 1 || listed.second.force_ask || MoveOf(guest, listed.first).has_value();
+            return listed.second.slots.size() > 1 || listed.second.force_ask || listed.second.force_merge ||
+                   MoveOf(guest, listed.first).has_value();
         })) {
         // Made while the boss is still a copy, so the values go in the frame it is made ours.
         CoopPuppet::Call c;
@@ -829,6 +857,29 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             c.x[1] = e.asks.front().name_at;
             c.x[2] = block_;
             pending_ = Pending::ask;
+            pending_actor_ = actor;
+            return c;
+        }
+        // fix-twinrova-merge-0144 P1: a forced merge flag the same way (its key looked up again: a sister whose brain
+        // is gone or loading, or has no such key, is not set; one note).
+        for (auto& [actor, e] : entries_) {
+            if (!std::exchange(e.force_merge, false)) continue;
+            (void)FindBoard(guest, e);
+            if (e.blackboard == 0 || e.merges.empty() || e.merges.front().name_at == 0) {
+                Note(e.member.name + ": boss merge: DungeonBossKotake_IsDamagedDie not found: not set");
+                continue;
+            }
+            std::array<std::uint8_t, addr::kValueBytes> block{};
+            block[0] = 1;
+            if (!guest.Write(block_, block.data(), block.size())) {
+                return std::nullopt;
+            }
+            CoopPuppet::Call c;
+            c.function = main_base + addr::kSetBool;
+            c.x[0] = e.blackboard;
+            c.x[1] = e.merges.front().name_at;
+            c.x[2] = block_;
+            pending_ = Pending::merge;
             pending_actor_ = actor;
             return c;
         }
@@ -1181,6 +1232,22 @@ bool Table::ForceAsk(std::uint64_t actor) {
     if (it == entries_.end() || it->second.asks.empty()) return false;
     it->second.force_ask = true;
     return true;
+}
+
+std::uint64_t Table::ForceMerge(std::string_view name) {
+    std::lock_guard lock(mutex_);
+    Entry* pick = nullptr;
+    std::uint64_t at = 0;
+    for (auto& [actor, e] : entries_) {
+        if (e.member.name != name || e.merges.empty()) continue;
+        if (pick == nullptr || (e.member.role == Role::owner && pick->member.role != Role::owner)) {
+            pick = &e;
+            at = actor;
+        }
+    }
+    if (pick == nullptr) return 0;
+    pick->force_merge = true;
+    return at;
 }
 
 std::vector<std::uint64_t> Table::TakeChanged() {

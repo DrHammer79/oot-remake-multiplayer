@@ -28,7 +28,8 @@ inline constexpr std::uint64_t kForceAfterUs = 1'500'000;  // its copy's flag is
 inline constexpr std::uint64_t kHoldMaxUs = 90'000'000;    // a held copy request is let through after this (never stuck)
 // fix-boss-end-hold-0144: shorter backstops. A copy whose death is said (its owner's life 0 or dead remove: the owner's
 // boss IS dead) holds its own Die / Death ask at most kHoldDeadUs; a thief's Arrest at most kHoldArrestUs. An Appear or
-// MiddleDemo (and a live copy's death) keeps kHoldMaxUs.
+// MiddleDemo of a live copy (and a live copy's death) keeps kHoldMaxUs; a dead copy's MiddleDemo (the sisters' merge,
+// fix-twinrova-merge-0144) kHoldDeadUs.
 inline constexpr std::uint64_t kHoldDeadUs = 5'000'000;
 inline constexpr std::uint64_t kHoldArrestUs = 10'000'000;
 inline constexpr std::uint64_t kMarkUs = kOwnerAskUs;      // the owner's mark rides the boss's samples this long

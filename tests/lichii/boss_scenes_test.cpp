@@ -1700,3 +1700,129 @@ TEST_CASE("fix-ganon-p2-starter-0144 P1: Ganon's settings name the body whose pe
         CHECK(CoopBossScenes::StarterBody(s).empty());
     }
 }
+
+// fix-twinrova-merge-0144 (rca-twinrova-no-merge-0144 (3)): both sisters dead with no hit read (a test kill, a death
+// given to the Life step): no game asked the merge. The owner's game sets a sister's own merge flag after 1 s.
+namespace {
+const Vec kSpiritRoom{0.0f, 140.0f, -157.8f};
+constexpr std::uint8_t kMergeRow = 10;
+const std::optional<std::string> kKotakeBody("Enemy_DungeonBoss_Kotake");
+Local Sisters(std::uint8_t self, bool dead, bool ours, bool event = false) {
+    Local l = At(kSpiritRoom, self, event, "SpiritTemple");
+    l.sisters_dead = dead;
+    l.sisters_alive = !dead;
+    l.sisters_ours = ours;
+    l.sister_body = *kKotakeBody;
+    return l;
+}
+bool Logged(const Actions& a, const std::string& what) {
+    return std::any_of(a.log.begin(), a.log.end(), [&](const std::string& l) { return l.find(what) != std::string::npos; });
+}
+}  // namespace
+
+TEST_CASE("fix-twinrova-merge-0144: both sisters dead, no merge for 1 s: the owner's game sets one sister's merge flag") {
+    Director d;
+    d.Tick(Sisters(1, false, true), {}, 1'000'000);
+    SUBCASE("set after 1 s, 3 s apart, 3 at most, the ask through her performer once at 10 s") {
+        CHECK_FALSE(d.Tick(Sisters(1, true, true), {}, 10'000'000).merge_flag);
+        CHECK_FALSE(d.Tick(Sisters(1, true, true), {}, 10'900'000).merge_flag);
+        Actions out = d.Tick(Sisters(1, true, true), {}, 11'000'000);
+        CHECK(out.merge_flag == kKotakeBody);
+        CHECK(Logged(out, "the sisters died with no hit read: Kotake's own merge flag set (1 of 3)"));
+        int sets = 1, body = 0;
+        for (std::uint64_t t = 11'500'000; t <= 60'000'000; t += 500'000) {
+            const Actions o = d.Tick(Sisters(1, true, true), {}, t);
+            sets += o.merge_flag ? 1 : 0;
+            if (o.body_ask) {
+                ++body;
+                CHECK(o.body_ask->first == "SageOfSpirit_BossChange");
+                CHECK(o.body_ask->second == *kKotakeBody);
+                CHECK(t >= 20'000'000);
+            }
+            CHECK_FALSE(o.play);
+        }
+        CHECK(sets == 3);
+        CHECK(body == 1);
+    }
+    SUBCASE("a merge taken before that: nothing set, nothing asked") {
+        d.Tick(Sisters(1, true, true), {}, 10'000'000);
+        d.Tick(Sisters(1, true, true, true), Took("SageOfSpirit_BossChange"), 10'500'000);
+        for (std::uint64_t t = 11'000'000; t <= 40'000'000; t += 500'000) {
+            const Actions o = d.Tick(Sisters(1, true, true, t < 20'000'000), {}, t);
+            CHECK_FALSE(o.merge_flag);
+            CHECK_FALSE(o.body_ask);
+        }
+    }
+    SUBCASE("the fused Twinrova here, an event running, or a sister alive: nothing") {
+        for (std::uint64_t t = 10'000'000; t <= 40'000'000; t += 500'000) {
+            Local l = Sisters(1, true, true);
+            l.twinrova_walked = t < 20'000'000;
+            l.event = t >= 20'000'000 && t < 30'000'000;
+            if (t >= 30'000'000) {
+                l.sisters_dead = false;
+                l.sisters_alive = true;
+            }
+            const Actions o = d.Tick(l, {}, t);
+            CHECK_FALSE(o.merge_flag);
+            CHECK_FALSE(o.body_ask);
+        }
+    }
+    SUBCASE("Solo / no session: the glue reads no sisters, nothing is ever set") {
+        for (std::uint64_t t = 10'000'000; t <= 40'000'000; t += 500'000) {
+            Local l = At(kSpiritRoom, 1, false, "SpiritTemple");
+            const Actions o = d.Tick(l, {}, t);
+            CHECK_FALSE(o.merge_flag);
+            CHECK_FALSE(o.body_ask);
+        }
+    }
+}
+
+TEST_CASE("fix-twinrova-merge-0144: a copy's game waits for the owner's merge start, or 6 s, 3 sets at most") {
+    SUBCASE("no start heard: 6 s, then the ask through her performer at 15 s") {
+        Director c;
+        c.Tick(Sisters(2, false, false), {}, 1'000'000);
+        int sets = 0, body = 0;
+        std::uint64_t first = 0, asked = 0;
+        for (std::uint64_t t = 10'000'000; t <= 60'000'000; t += 500'000) {
+            const Actions o = c.Tick(Sisters(2, true, false), {}, t);
+            if (o.merge_flag && first == 0) first = t;
+            sets += o.merge_flag ? 1 : 0;
+            if (o.body_ask) {
+                ++body;
+                asked = t;
+            }
+        }
+        CHECK(first == 16'000'000);
+        CHECK(sets == 3);
+        CHECK(body == 1);
+        CHECK(asked == 25'000'000);
+    }
+    SUBCASE("the owner's start heard: 1 s, its merge asked by name and not taken in 3 s: once by her body") {
+        Director c;
+        c.Tick(Sisters(2, false, false), {}, 1'000'000);
+        c.Tick(Sisters(2, true, false), {}, 10'000'000);
+        c.Receive(Scene(1, kMergeRow, proto::BossSceneKind::intro_start, kSpiritRoom, "SpiritTemple"));
+        Actions out = c.Tick(Sisters(2, true, false), {}, 10'500'000);
+        CHECK(out.play == std::optional<std::string>("SageOfSpirit_BossChange"));  // Join, by name (as before)
+        CHECK_FALSE(out.merge_flag);
+        out = c.Tick(Sisters(2, true, false), {}, 11'000'000);
+        CHECK(out.merge_flag == kKotakeBody);
+        int body = 0;
+        for (std::uint64_t t = 11'500'000; t <= 14'000'000; t += 500'000) {
+            const Actions o = c.Tick(Sisters(2, true, false), {}, t);
+            if (o.body_ask) {
+                ++body;
+                CHECK(t == 13'500'000);
+                CHECK(Logged(o, "not taken here: asking it through our Enemy_DungeonBoss_Kotake's performer"));
+            }
+        }
+        CHECK(body == 1);
+        // Taken now: never another set or ask.
+        c.Tick(Sisters(2, true, false, true), Took("SageOfSpirit_BossChange"), 14'500'000);
+        for (std::uint64_t t = 15'000'000; t <= 40'000'000; t += 500'000) {
+            const Actions o = c.Tick(Sisters(2, true, false), {}, t);
+            CHECK_FALSE(o.merge_flag);
+            CHECK_FALSE(o.body_ask);
+        }
+    }
+}
