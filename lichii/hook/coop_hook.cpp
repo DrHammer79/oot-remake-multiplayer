@@ -761,6 +761,27 @@ public:
         if (!flag_error.empty()) {
             LOG_ERROR(Core, "coop: {}; flags are not shared", flag_error);
         }
+        // fix-items-off-pickups-0144: items off: chests, one-time pickups and Gold Skulltulas are each game's own too.
+        CoopGoldMode::SetItemsOwn(!once_.items);
+        if (!once_.items && session.shared) {
+            std::vector<coop::host::FlagKey> own;
+            for (const auto& k : CoopChests::Keys()) own.push_back(coop::host::FlagKey::key64_flag(k.key));
+            for (const auto& o : CoopChests::OpenedFlags()) own.push_back(coop::host::FlagKey(o.flag, std::uint16_t{0}));
+            for (const auto& k : CoopDungeon::Keys()) {
+                if (CoopItemOnce::GivesItem(k.actor)) own.push_back(coop::host::FlagKey::key64_flag(k.key));
+            }
+            for (const auto& k : CoopDungeon::WorldKeys()) {
+                if (CoopItemOnce::GivesItem(k.actor)) own.push_back(coop::host::FlagKey::key64_flag(k.key));
+            }
+            for (const std::uint64_t key : coop::host::gold_skulltula_keys()) {
+                own.push_back(coop::host::FlagKey::key64_flag(key));
+                own.push_back(coop::host::FlagKey::key64_flag(coop::host::gold_skulltula_twin(key)));
+            }
+            const std::size_t gone = CoopItemOnce::Unshare(session.shared, own);
+            LOG_INFO(Core, "coop: flags: items off (LICHII_COOP_ITEMS=0): {} chest, one-time pickup and Gold Skulltula "
+                           "keys kept in each game",
+                     gone);
+        }
         sharing_ = session.shared.has_value();
         // fix-chest-item-not-shared-0143: every way this session starts with items not shared is said in the chat,
         // not only in the log (a player saw a chest's sword stay in one game and could not tell why).
@@ -777,7 +798,8 @@ public:
         // too. LICHII_COOP_PICKUPS=0 turns both off.
         pickups_ = sharing_ && !(std::getenv("LICHII_COOP_PICKUPS") != nullptr &&
                                  std::string_view(std::getenv("LICHII_COOP_PICKUPS")) == "0");
-        session.learn_pickups = pickups_;
+        item_pickups_ = pickups_ && once_.items;  // fix-items-off-pickups-0144: items off: each game's own
+        session.learn_pickups = item_pickups_;
         // design-flag-heal-0142: the flag digest compares the games and heals a guest from the host
         // (LICHII_COOP_FLAG_HEAL=probe: logs only, =0: off). LICHII_COOP_TEST_DROP_FLAG: the owner's check.
         session.flag_heal = coop::host::flag_heal_mode(std::getenv("LICHII_COOP_FLAG_HEAL"));
@@ -799,9 +821,11 @@ public:
         session_ = std::make_unique<coop::host::Session>(*client_, std::move(session));
         if (pickups_ && CoopDungeon::On()) {  // docs/dungeon.md: chests, silver rupees, cleared rooms stay done
             for (const auto& k : CoopDungeon::Keys()) {
+                if (!once_.items && CoopItemOnce::GivesItem(k.actor)) continue;  // items off: a chest, a Skulltula
                 session_->share_pickup(coop::protocol::FlagKey::key64_flag(k.key));
             }
             for (const auto& k : CoopDungeon::WorldKeys()) {  // row 220: overworld obstacles that stay done
+                if (!once_.items && CoopItemOnce::GivesItem(k.actor)) continue;
                 session_->share_pickup(coop::protocol::FlagKey::key64_flag(k.key));
             }
         }
@@ -815,8 +839,9 @@ public:
         // heart check's refusal line, which the problem report keeps (the lines here and the merge's it drops).
         one_time_why_.clear();
         if (!pickups_) one_time_why_ = "one-time pickups are not shared here (LICHII_COOP_PICKUPS, or sharing off)";
+        else if (!once_.items) one_time_why_ = "one-time pickups are not shared here (LICHII_COOP_ITEMS=0)";
         else if (EnvString("LICHII_COOP_ONE_TIME_KEYS").empty()) one_time_why_ = "LICHII_COOP_ONE_TIME_KEYS is not set";
-        if (const std::string file = EnvString("LICHII_COOP_ONE_TIME_KEYS"); pickups_ && !file.empty()) {
+        if (const std::string file = EnvString("LICHII_COOP_ONE_TIME_KEYS"); item_pickups_ && !file.empty()) {
             std::string note;
             const auto list = CoopPickups::LoadOneTime(file, note);
             if (!list || list->hearts.empty()) {
@@ -1019,7 +1044,7 @@ public:
                 session_->share_one_way(coop::protocol::FlagKey(f.hash, std::uint16_t{0}));
             }
         }
-        if (pickups_ && CoopChests::On()) {  // one way: an opened chest never closes again
+        if (item_pickups_ && CoopChests::On()) {  // one way: an opened chest never closes again
             for (const auto& k : CoopChests::Keys()) {
                 session_->share_pickup(coop::protocol::FlagKey::key64_flag(k.key));
             }
@@ -1047,7 +1072,7 @@ public:
                 session_->share_pickup_named(coop::protocol::FlagKey(f.hash, std::uint16_t{0}));
             }
         }
-        if (pickups_) {  // issue 89: every Gold Skulltula's key, and the token count guarded by them
+        if (item_pickups_) {  // issue 89: every Gold Skulltula's key, and the token count guarded by them
             std::vector<coop::protocol::FlagKey> skulltulas;
             for (const std::uint64_t key : coop::host::gold_skulltula_keys()) {
                 skulltulas.push_back(coop::protocol::FlagKey::key64_flag(key));
@@ -1350,7 +1375,7 @@ public:
         // load, keeps the last answer), so our own record waits until we are out.
         if (reading && reading->scene) own_record_hall_ = CoopKillGate::IsHall(*reading->scene);
         if (memory && reading) OwnRecordFrame(*memory);
-        if (pickups_) {
+        if (item_pickups_) {
             // Row 1180: only a key our game's own 64-bit key list holds (CoopPickups::SplitByList).
             const auto split = CoopPickups::SplitByList(
                 CoopPickups::Since(pickups_given_), [&](std::uint64_t key) -> std::optional<bool> {
@@ -4369,6 +4394,7 @@ private:
     std::string_view boss_shut_in_name_;  // issue 148: CoopBoss::ShutInFlag, and its hash
     std::uint32_t boss_shut_in_hash_ = 0;
     bool pickups_ = false;  // one-time pickups are shared (coop_pickups.h)
+    bool item_pickups_ = false;  // ... and items are (fix-items-off-pickups-0144: chests, pickups, Skulltulas)
     std::optional<CoopPickups::OneTime> one_time_;  // the session's one-time list (rows 514/515: its heart lines)
     std::string one_time_why_;  // why there is none with heart lines (fix-local-coop-profile-files-0141)
     CoopHeartRestore::Check heart_check_;  // rows 514/515: the host's heart check at its own save load

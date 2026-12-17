@@ -148,6 +148,8 @@ struct Seen {
     // Rows 222, 286 (coop_boss_shooter_table.h): for one of ours, the calls its Shooter took on our game (sent in its
     // samples, component 30).
     std::optional<coop::protocol::BossShooterCalls> shooter;
+    // design-ganon-copy-shots-0144: the same calls' bodies (component 39).
+    std::optional<coop::protocol::BossShooterBodies> shooter_body{};
     // Row 149 (coop_brain_state.h): for one of ours, the move state in its AI blackboard (sent in its samples,
     // component 25).
     std::optional<coop::protocol::KeyedValues> brain;
@@ -1958,6 +1960,8 @@ public:
     std::vector<std::pair<std::uint64_t, coop::protocol::BossPartOrders>> BossPartOrdersIn() const;
     // Rows 222, 286: the owner's Shooter calls for our copies (by address), as BossOrdersIn.
     std::vector<std::pair<std::uint64_t, coop::protocol::BossShooterCalls>> BossShooterIn() const;
+    // The bodies that came with a copy's owner's calls, its newest few (nullptr: none).
+    const coop::protocol::BossShooterBodies* BossShooterBodiesIn(std::uint64_t address) const;
     // Row 149 (coop_brain_state.h): the last owner's blackboard move state (by address), for our copies and for one
     // just made ours (until our own values are sent).
     std::vector<std::pair<std::uint64_t, coop::protocol::KeyedValues>> BrainStateIn() const;
@@ -2088,6 +2092,8 @@ private:
         std::optional<coop::protocol::BossPartOrders> part_orders;     // S4: a root of ours, as last read
         std::optional<coop::protocol::BossPartOrders> part_orders_in;  // S4: a root's copy, the owner's latest
         std::optional<coop::protocol::BossShooterCalls> shooter;     // rows 222, 286: ours, as last read
+        std::optional<coop::protocol::BossShooterBodies> shooter_body;     // component 39: ours, as last read
+        std::optional<coop::protocol::BossShooterBodies> shooter_body_in;  // component 39: a copy's, newest few
         std::optional<coop::protocol::ObjectLook> look;              // row 344: ours, as last read (not 0)
         std::optional<coop::protocol::StatusLook> status;            // design-enemy-status-looks P1: ours, as last read
         // design-enemy-status-looks P1: a copy wearing a condition this game started (SetStatusWorn): its life drops

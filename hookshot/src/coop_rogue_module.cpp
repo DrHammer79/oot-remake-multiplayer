@@ -14,7 +14,6 @@
 #include <map>
 #include <mutex>
 #include <optional>
-#include <random>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -22,6 +21,7 @@
 
 #include "common/logging.h"
 #include "coop/host/save_transfer.hpp"
+#include "coop/protocol/os_random.hpp"
 #include "coop_boss.h"
 #include "coop_hook.h"
 #include "coop_hv_mode.h"
@@ -579,14 +579,12 @@ void RunHome() {
 }
 
 std::uint32_t NewRunId() {
-    static std::random_device rd;
-    std::uint32_t id = rd();
+    const std::uint32_t id = coop::protocol::os_random_u32();
     return id == 0 ? 1 : id;
 }
 
 std::uint64_t NewSeed() {
-    static std::random_device rd;
-    return (static_cast<std::uint64_t>(rd()) << 32) | rd();
+    return coop::protocol::os_random_u64();
 }
 
 // design-rogue-field-arena F1: whether the story slot's progress.sav has reached Hyrule Field (the clock gate's two

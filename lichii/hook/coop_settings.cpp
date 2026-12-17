@@ -2,10 +2,10 @@
 
 #include "coop_colors.h"
 #include "coop/protocol/join_password.hpp"
+#include "coop/protocol/os_random.hpp"
 #include "coop/protocol/player_id.hpp"
 
 #include <cstdlib>
-#include <random>
 #include <fstream>
 #include <sstream>
 
@@ -240,14 +240,8 @@ std::array<std::uint8_t, 16> LoadPlayerKey(const std::filesystem::path& file, st
             return *key;
         }
     }
-    std::random_device random;
     std::array<std::uint8_t, 16> key{};
-    for (std::size_t i = 0; i < key.size(); i += 4) {
-        const std::uint32_t r = random();
-        for (std::size_t j = 0; j < 4; ++j) {
-            key[i + j] = static_cast<std::uint8_t>(r >> (8 * j));
-        }
-    }
+    coop::protocol::os_random(key);
     std::filesystem::create_directories(file.parent_path(), ec);
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     out << PlayerKeyText(key) << "\n";

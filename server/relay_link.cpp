@@ -1,12 +1,11 @@
 #include "relay_link.hpp"
 
 #include <chrono>
-#include <memory>
-#include <random>
 #include <utility>
 #include <vector>
 
 #include "bind_host.hpp"
+#include "coop/protocol/os_random.hpp"
 
 namespace coop::server::relay {
 
@@ -308,12 +307,7 @@ std::string lookup_text(std::optional<LookupResult> result, const RelayJoin& joi
 }
 
 RelayLink::RelayLink(RelayLinkConfig config) : config_(std::move(config)) {
-  if (!config_.random) {
-    auto device = std::make_shared<std::random_device>();
-    config_.random = [device] {
-      return (static_cast<std::uint64_t>((*device)()) << 32) ^ static_cast<std::uint64_t>((*device)());
-    };
-  }
+  if (!config_.random) config_.random = protocol::os_random_u64;
   started_ms_ = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                std::chrono::steady_clock::now().time_since_epoch())
                                                .count());

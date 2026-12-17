@@ -795,6 +795,12 @@ void SetBossShooter() {
         return;
     }
     t.SetOn(on);
+    // design-ganon-copy-shots-0144: LICHII_COOP_BOSS_SHOT_BODY=0: a copy needs its own AI's params blocks, as before.
+    const bool bodies = Env("LICHII_COOP_BOSS_SHOT_BODY") != "0";
+    t.SetBodies(bodies);
+    if (on && !bodies) {
+        LOG_INFO(Core, "coop: bosses: boss shots: no bodies sent or used (LICHII_COOP_BOSS_SHOT_BODY=0)");
+    }
     LOG_INFO(Core, "coop: bosses: boss shots {} ({})", on ? "the owner's" : "each game's own",
              wrapped ? (on ? "wrapped" : "wrapped, off by LICHII_COOP_BOSS_SHOOTER")
                      : "not wrapped in this hookshot.exe");
@@ -963,11 +969,11 @@ void LogBossShooter() {
                    "AI, {} of our own AI's open records put back, {} kept prepares sent; started again with {} of "
                    "the owner's open prepares; {} own prepares carried the owner's, {} shoots waited for our own AI's; "
                    "records our own AI held at a copy change: {} kept awake, {} taken by the owner's prepare, {} put "
-                   "back",
+                   "back; {} made from the owner's body, {} carried with it",
              c.owner_kept, c.owner_refused, c.copy_skipped, c.copy_own_ran, c.made, c.refused, c.no_template,
              c.not_prepared, c.dropped, c.restarts, c.put_back, c.own_given, c.own_carried, c.own_shot, c.kept_given,
              c.own_put_back, c.kept_sent, c.open_made, c.prepare_carried, c.parked, c.orphan_kept, c.orphan_taken,
-             c.orphan_put_back);
+             c.orphan_put_back, c.body_made, c.body_carried);
 }
 
 // Row 222: how many plugs of the action-verb wrap read as a name (the owner's variations), and how many did not.
@@ -6004,7 +6010,8 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 const CoopBossShooter::Writer write = [](std::uint64_t at, const void* in, std::size_t n) {
                     return CoopRuntime::Write(at, in, n);
                 };
-                const CoopBossShooter::Answer a = table.OnCall(read, kind, x[0], x[1], x[2], t_own_call, &s, write);
+                const CoopBossShooter::Answer a = table.OnCall(read, kind, x[0], x[1], x[2], t_own_call, &s, write,
+                                                              CoopRuntime::MainBase());
                 if (a.skip) {
                     if (probe.On() && !calls.empty() && calls.back().first == id) {
                         const CoopShooterProbe::Call call = std::move(calls.back().second);

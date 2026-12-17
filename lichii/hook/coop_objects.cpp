@@ -3967,6 +3967,9 @@ public:
                 shooter.Publish(members, SteadyNowMs());
                 for (const auto& [address, state] : sync_.BossShooterIn()) {
                     shooter.Receive(address, state);
+                    if (const auto* bodies = sync_.BossShooterBodiesIn(address)) {
+                        shooter.ReceiveBodies(address, *bodies);  // component 39
+                    }
                 }
                 for (const std::string& note : shooter.TakeNotes()) {
                     LOG_INFO(Core, "coop: bosses: {}", note);
@@ -6864,7 +6867,7 @@ private:
                 }
                 gimmicks_.push_back(std::move(g));
             }
-            if (CoopStrike::OwnGameMob(known.first, CoopGoldMode::NotShared())) {
+            if (CoopStrike::OwnGameMob(known.first, CoopGoldMode::OwnSkulltulas())) {
                 OwnMob m;
                 m.address = a;
                 m.name = known.first;
@@ -7040,6 +7043,7 @@ private:
                     s.orders = CoopBossOrders::TheTable().OwnerOrders(a);  // row 222: its manager's orders, ours
                     s.part_orders = CoopBossOrders::TheTable().RootOrders(a);  // S4: a root's orders per part, ours
                     s.shooter = CoopBossShooter::TheTable().OwnerShots(a, SteadyNowMs());  // rows 222, 286: ours
+                    s.shooter_body = CoopBossShooter::TheTable().OwnerBodies(a, SteadyNowMs());  // (component 39)
                     s.shots = CoopBossShots::TheTable().OwnerShots(a, CoopEvery::NowUs());  // PR #335: its shots, ours
                     if (own_hit_life) {
                         s.hit_at = NewOwnHitAt(r, a, *own_hit_life, s.position, own_hit_took_life);
