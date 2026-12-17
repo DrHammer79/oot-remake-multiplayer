@@ -1140,6 +1140,22 @@ TEST_CASE("title menu: approve_joins (the host's) is read from coop-options.ini,
     CHECK(IniGet(options, "approve_joins") == "on");
 }
 
+TEST_CASE("title menu: public_approve_joins (a public game's Approve joins) is on without a line, off is written") {
+    CHECK(Options::Read("", "").public_approve_joins);
+    CHECK(Options::Read("", "public_approve_joins = on\r\n").public_approve_joins);
+    CHECK_FALSE(Options::Read("", "public_approve_joins = off\r\n").public_approve_joins);
+    Options o;
+    std::string coop, options;
+    o.public_approve_joins = false;
+    o.Write(coop, options);
+    CHECK(IniGet(options, "public_approve_joins") == "off");
+    CHECK_FALSE(Options::Read("", options).public_approve_joins);
+    o.public_approve_joins = true;
+    o.Write(coop, options);
+    CHECK(Options::Read("", options).public_approve_joins);
+    CHECK_FALSE(IniGet(options, "public_approve_joins").has_value());
+}
+
 TEST_CASE("title menu: damage_taken is 100 unless coop-options.ini says one of the steps") {
     CHECK(Options::Read("", "").damage_taken == 100);
     CHECK(Options::Read("", "damage_taken = 75\r\n").damage_taken == 75);

@@ -161,11 +161,17 @@ class RelayLink {
   std::size_t flows() const { return flows_.size(); }
   // Datagrams of new guests not taken because max_flows guests were in (fix-net-silent-drops-0143).
   std::uint64_t flows_refused() const { return flows_refused_; }
+  // fix-public-kick-ban-0144: the relay's source tag (kGuestSource) of the guest whose flow sends to the server from
+  // this local port (the port the server sees for that guest at 127.0.0.1); none: no such flow, or the relay sent
+  // none (a relay before 0.14.4).
+  std::optional<GuestSource> source_of_port(std::uint16_t port) const;
 
  private:
   struct Flow {
     ENetSocket socket = ENET_SOCKET_NULL;
     std::uint64_t last_ms = 0;
+    std::uint16_t port = 0;  // the local port it sends to the server from (0: unknown)
+    std::optional<GuestSource> source;
   };
 
   std::uint64_t now_ms() const;

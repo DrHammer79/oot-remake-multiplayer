@@ -94,4 +94,27 @@ std::string rando_settings_name(const std::vector<ModSetting>& values);
 inline constexpr std::size_t kMaxWorldTagBytes = 48;  // (= relay_wire.hpp kMaxRoomTagBytes)
 std::string world_tag(const ModList& host, const std::vector<ModSetting>* values);
 
+// Match the host (design-mods-match-host-0144): what a guest's game switches so its needed-alike mods are the host's.
+// `installed`: every mod of this game that every player needs alike ("coop" not "own", not co-op's own packs), on or
+// off, by its MOD_LIST id and version. A randomizer seed and the randomizer's control mod are the seed gate's
+// (docs/seed-gate.md) and never in a plan. A hash not known yet is no difference.
+struct InstalledMod {
+  std::string id;
+  std::string version;
+  bool on = false;
+  bool operator==(const InstalledMod&) const = default;
+};
+struct MatchPlan {
+  std::vector<std::string> off;            // on here, the host does not run it: switched off for the session
+  std::vector<std::string> on;             // the host runs it, here it is off with the same version: switched on
+  std::vector<ModEntry> missing;           // the host runs it, this game has not got it: told (ask the host for it)
+  std::vector<ModEntry> other_version;     // the host's entry; this game has another version: told, left as it is
+  std::vector<ModEntry> other_files;       // the host's entry; same version, other files: told, left as it is
+  bool switches() const { return !off.empty() || !on.empty(); }
+  bool empty() const { return !switches() && missing.empty() && other_version.empty() && other_files.empty(); }
+  bool operator==(const MatchPlan&) const = default;
+};
+// `mine`: this game's own MOD_LIST (for the hashes of the mods on now; nullptr: none known).
+MatchPlan match_plan(const ModList& host, const std::vector<InstalledMod>& installed, const ModList* mine);
+
 }  // namespace coop::protocol
