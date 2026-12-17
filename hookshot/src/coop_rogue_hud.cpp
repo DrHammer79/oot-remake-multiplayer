@@ -115,12 +115,53 @@ Bar::Anim Bar::FindAnim(nui::Game& game, const char* name) {
     const std::string path = std::string(kBarPane) + "/" + name;
     if (path.size() + 1 > kNameBytes || !game.Write(block_, path.c_str(), path.size() + 1)) return {};
     const auto a = game.Call(game.At(addr::kAnimFind), {layout_, block_, 0, 0, 0});
+    return a ? AnimAt(game, *a) : Anim{};
+}
+
+Bar::Anim Bar::AnimAt(nui::Game& game, std::uint64_t anim) {
     std::uint64_t player = 0;
-    if (!a || *a == 0 || !ReadValue(game, *a + addr::kAnimPlayer, player) || player == 0) return {};
+    if (anim == 0 || !ReadValue(game, anim + addr::kAnimPlayer, player) || player == 0) return {};
     const auto l = game.Call(game.At(addr::kAnimLastFrame), {player, 0, 0, 0, 0});
     const auto last = l ? static_cast<std::int32_t>(static_cast<std::uint32_t>(*l)) : 0;
     if (last <= 0) return {};
-    return {*a, last};
+    return {anim, last};
+}
+
+// F14: the TraceGauge part named kBarPane on layout's parts list (the status screen's own find), 0 none.
+std::uint64_t Bar::FindGauge(nui::Game& game, std::uint64_t layout) {
+    if (layout == 0) return 0;
+    static constexpr std::size_t kName = std::char_traits<char>::length(kBarPane) + 1;
+    const std::uint64_t head = layout + addr::kLayoutParts;
+    const std::uint64_t vtable = game.At(addr::kTraceGaugeVtable);
+    std::uint64_t link = 0;
+    if (!ReadValue(game, head + 8, link)) return 0;
+    for (int i = 0; link != 0 && link != head && i < addr::kMaxParts; ++i) {
+        const std::uint64_t part = link - addr::kPartLink;
+        std::uint64_t vt = 0, name = 0;
+        std::array<char, kName> text{};
+        if (ReadValue(game, part, vt) && vt == vtable && ReadValue(game, part + addr::kPartName, name) && name != 0 &&
+            game.Read(name, text.data(), text.size()) && std::string_view(text.data(), kName) ==
+                                                              std::string_view(kBarPane, kName)) {
+            return part;
+        }
+        if (!ReadValue(game, link + 8, link)) return 0;
+    }
+    return 0;
+}
+
+// The bar part's own layout (PaMpGauge_00's, kPathFind's out), 0 none.
+std::uint64_t Bar::PartLayout(nui::Game& game) {
+    const std::string path = std::string(kBarPane) + "/" + kBarFill;
+    const std::uint64_t out = block_ + kNameBytes - 8;
+    const std::uint64_t zero = 0;
+    if (path.size() + 1 > kNameBytes - 8 || !game.Write(block_, path.c_str(), path.size() + 1) ||
+        !game.Write(out, &zero, sizeof zero)) {
+        return 0;
+    }
+    const auto n = game.Call(game.At(addr::kPathFind), {block_, layout_, out, 0, 0});
+    std::uint64_t layout = 0;
+    if (!n || *n == 0 || !ReadValue(game, out, layout) || layout == layout_) return 0;
+    return layout;
 }
 
 void Bar::Find(nui::Game& game) {
@@ -143,14 +184,28 @@ void Bar::Find(nui::Game& game) {
     }
     pane_ = *p;
     fill_ = FindAnim(game, kBarFill);
-    if (fill_.anim == 0) {   // (read-rogue-icon-set NOT proven: the game makes it in code; not in the lookup's list)
+    bool own = false;
+    if (fill_.anim != 0) {
+        trace_ = FindAnim(game, kBarTrace);
+    } else {
+        // F14: the game makes the Functional animations in code, so the lookup does not list them: its TraceGauge.
+        std::uint64_t gauge = FindGauge(game, layout_);
+        if (gauge == 0) gauge = FindGauge(game, PartLayout(game));
+        std::uint64_t fill = 0, trace = 0;
+        if (gauge != 0 && ReadValue(game, gauge + addr::kGaugeFill, fill)) {
+            fill_ = AnimAt(game, fill);
+            if (ReadValue(game, gauge + addr::kGaugeTrace, trace)) trace_ = AnimAt(game, trace);
+            own = fill_.anim != 0;
+        }
+    }
+    if (fill_.anim == 0) {
         Say(std::string("no ") + kBarFill + " in " + kBarPane + ": the numbers only");
         return;
     }
-    trace_ = FindAnim(game, kBarTrace);
     const Anim max = FindAnim(game, kBarMax);
     if (max.anim != 0) game.CallFloat(game.At(addr::kAnimStopAt), max.anim, static_cast<float>(max.last));
-    Say("found (fill last frame " + std::to_string(fill_.last) + (trace_.anim ? ", trail" : ", no trail") +
+    Say(std::string(own ? "found its TraceGauge" : "found") + " (fill last frame " + std::to_string(fill_.last) +
+        (trace_.anim ? ", trail" : ", no trail") +
         (max.anim ? ", length " + std::to_string(max.last) : ", no length") + ")");
     dead_ = false;
 }

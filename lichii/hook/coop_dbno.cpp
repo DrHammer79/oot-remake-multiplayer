@@ -52,7 +52,7 @@ bool ValidPlayer(std::uint8_t n) {
 // A teammate who counts as up: a player, up, and not a Villain (heroes-villains.md: a spirit revives nobody,
 // is nobody to watch or come up beside, and keeps no Hero from the Game Over).
 bool Up(const Teammate& t) {
-    return ValidPlayer(t.number) && t.state == State::up && !t.villain;
+    return ValidPlayer(t.number) && t.state == State::up && !t.villain && !t.out_of_run;
 }
 
 // "3", "2.5", "0.5" as a count of `per_one` (tenths: 10, quarter hearts: 4,

@@ -17,9 +17,13 @@
 // last x (1 - value/last), FULL at frame 0, EMPTY at its last frame; the plain GaugeRatio is only played, never driven).
 // Bar finds FunctionalAnimGaugeRatio (and FunctionalAnimTraceRatio, the drain trail, stopped at the same place) by path
 // with the layouts' animation lookup, stops GaugeMax at its last frame (the gauge's full length), and shows the part
-// only after the fill was stopped once. No fill animation found (the read's NOT proven: the game makes it in code, so
-// the lookup may not list it), no float calls, or a pack before P5: the bar stays hidden and the numbers line is the
-// level (the design's fallback), said once in the log.
+// only after the fill was stopped once. audit-trial-run-0144 F14 (LOG "no FunctionalAnimGaugeRatio in Pa_RogueBar_00"):
+// the lookup lists only the layout file's animations; the two Functional ones are made in code by the layout build's
+// "TraceGauge" part (f_8078e3a0: +0x18 its pane's name, +0x28 the fill, +0x30 the trail) and kept on the layout's list
+// of such parts (head layout+0x40, first at +0x48, each linked at part+8: the status screen's f_833ddce0 finds its
+// Pa_MpGauge_00 there by name). So the lookup first, then that TraceGauge named Pa_RogueBar_00 on the HUD's layout, then
+// on the bar part's own layout. No fill found either way, no float calls, or a pack before P5: the bar stays hidden and
+// the numbers line is the level (the design's fallback), said once in the log.
 #pragma once
 
 #include <array>
@@ -66,6 +70,15 @@ inline constexpr std::uint64_t kAnimPlayer = 0x20;          // animation+: its p
 inline constexpr std::uint64_t kAnimLastFrame = 0x2d1340;   // (player) -> s32 its last frame
 inline constexpr std::uint64_t kAnimStopAt = 0x2d2d90;      // (animation, s0 frame): stopped at that frame
 inline constexpr std::uint64_t kPaneShow = 0x8022aea0 - 0x80020000;   // (pane, 0/1)
+// F14: the game's TraceGauge part (made in f_80790920's "TraceGauge" branch: its vtable [0x84cb7290] + 0x10).
+inline constexpr std::uint64_t kTraceGaugeVtable = 0x84c416a8 - 0x80020000;
+inline constexpr std::uint64_t kLayoutParts = 0x40;   // layout+: the parts list's head (its first at head+8)
+inline constexpr std::uint64_t kPartLink = 0x8;       // part+: its link (next at link+8)
+inline constexpr std::uint64_t kPartName = 0x18;      // part+: char* the name of the pane it drives
+inline constexpr std::uint64_t kGaugeFill = 0x28;     // TraceGauge+: FunctionalAnimGaugeRatio
+inline constexpr std::uint64_t kGaugeTrace = 0x30;    // TraceGauge+: FunctionalAnimTraceRatio
+inline constexpr std::uint64_t kPathFind = 0x43c4a0;  // (path, layout, &layout out) -> the name in the last part
+inline constexpr int kMaxParts = 256;                 // (a walk never longer: a list we misread ends there)
 }  // namespace addr
 inline constexpr const char* kBarFill = "FunctionalAnimGaugeRatio";
 inline constexpr const char* kBarTrace = "FunctionalAnimTraceRatio";
@@ -90,6 +103,9 @@ private:
     void Forget();
     void Find(CoopNativeUi::Game& game);
     Anim FindAnim(CoopNativeUi::Game& game, const char* name);
+    Anim AnimAt(CoopNativeUi::Game& game, std::uint64_t anim);
+    std::uint64_t FindGauge(CoopNativeUi::Game& game, std::uint64_t layout);
+    std::uint64_t PartLayout(CoopNativeUi::Game& game);
     void Say(const std::string& line);
 
     std::uint64_t block_ = 0, layout_ = 0, pane_ = 0;

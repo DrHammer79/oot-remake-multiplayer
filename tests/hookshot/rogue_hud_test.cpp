@@ -303,6 +303,7 @@ struct BarGame final : nui::Game {
     std::map<std::string, std::uint64_t> anims;   // path -> animation
     std::map<std::uint64_t, std::int32_t> last;   // player -> its last frame
     bool has_pane = true, floats = true;
+    std::uint64_t part_layout = 0;   // F14: the bar part's own layout (kPathFind's out), 0 none
     std::vector<std::pair<std::uint64_t, float>> stops;
     std::vector<std::uint64_t> shows;
     std::size_t calls = 0;
@@ -313,6 +314,38 @@ struct BarGame final : nui::Game {
         Write(a + hud::addr::kAnimPlayer, &p, sizeof p);
         last[p] = frames;
     }
+    // F14: an animation made in code (not in the lookup's list).
+    std::uint64_t CodeAnim(std::int32_t frames) {
+        const std::uint64_t a = 0x9a000000 + code_anims * 0x100, p = 0x9b000000 + code_anims * 0x100;
+        ++code_anims;
+        Write(a + hud::addr::kAnimPlayer, &p, sizeof p);
+        last[p] = frames;
+        return a;
+    }
+    // F14: layout's parts list (head layout+0x40, each linked at part+8) with these parts: (vtable, name, fill, trace).
+    struct Part {
+        std::uint64_t vtable;
+        std::string name;
+        std::uint64_t fill = 0, trace = 0;
+    };
+    void Parts(std::uint64_t layout, const std::vector<Part>& parts) {
+        const std::uint64_t head = layout + hud::addr::kLayoutParts;
+        std::uint64_t prev = head;
+        for (const Part& p : parts) {
+            const std::uint64_t at = 0x98000000 + next_part++ * 0x100, link = at + hud::addr::kPartLink,
+                                name = at + 0x80;
+            Write(at, &p.vtable, 8);
+            Write(at + hud::addr::kPartName, &name, 8);
+            Write(name, p.name.c_str(), p.name.size() + 1);
+            Write(at + hud::addr::kGaugeFill, &p.fill, 8);
+            Write(at + hud::addr::kGaugeTrace, &p.trace, 8);
+            Write(prev + 8, &link, 8);
+            prev = link;
+        }
+        Write(prev + 8, &head, 8);
+    }
+    std::uint64_t GaugeVtable() const { return kMain + hud::addr::kTraceGaugeVtable; }
+    std::size_t code_anims = 0, next_part = 0;
     bool Read(std::uint64_t a, void* out, std::size_t n) override {
         auto* o = static_cast<std::uint8_t*>(out);
         for (std::size_t i = 0; i < n; ++i) {
@@ -339,6 +372,11 @@ struct BarGame final : nui::Game {
         if (f == At(hud::addr::kAnimFind)) {
             const auto it = anims.find(Text(x[1]));
             return x[0] == kLay && it != anims.end() ? it->second : 0;
+        }
+        if (f == At(hud::addr::kPathFind)) {
+            if (x[1] != kLay || part_layout == 0 || Text(x[0]).rfind(std::string(hud::kBarPane) + "/", 0) != 0) return 0;
+            Write(x[2], &part_layout, sizeof part_layout);
+            return x[0];
         }
         if (f == At(hud::addr::kAnimLastFrame)) {
             const auto it = last.find(x[0]);
@@ -442,4 +480,64 @@ TEST_CASE("rogue hud bar: no fill animation, no bar pane or no float calls: hidd
         CHECK(g.shows.empty());
         CHECK(!bar.Shown());
     }
+}
+
+// audit-trial-run-0144 F14 (LOG 48320 "no FunctionalAnimGaugeRatio in Pa_RogueBar_00: the numbers only"): the game makes
+// the gauge's Functional animations in code, in its TraceGauge part on the layout's parts list; the lookup never lists them.
+TEST_CASE("rogue hud bar: the fill made in code: found on the layout's TraceGauge named Pa_RogueBar_00, driven, shown") {
+    BarGame g;
+    g.Anim(hud::kBarMax, 40);
+    const std::uint64_t fill = g.CodeAnim(100), trace = g.CodeAnim(100), other = g.CodeAnim(50);
+    g.Parts(BarGame::kLay, {{0x1234, std::string(hud::kBarPane), other, other},       // (not a TraceGauge)
+                            {g.GaugeVtable(), "Pa_MpGauge_00", other, other},         // (another gauge)
+                            {g.GaugeVtable(), std::string(hud::kBarPane), fill, trace}});
+    hud::Bar bar;
+    bar.Step(g, BarGame::kLay, 15, 60);
+    REQUIRE(g.stops.size() == 3);
+    CHECK(g.stops[0] == std::make_pair(g.AnimOf(hud::kBarMax), 40.0f));
+    CHECK(g.stops[1].first == fill);
+    CHECK(g.stops[1].second == doctest::Approx(75.0f));
+    CHECK(g.stops[2].first == trace);
+    CHECK(g.stops[2].second == doctest::Approx(75.0f));
+    CHECK(g.shows == std::vector<std::uint64_t>{BarGame::kPane});
+    CHECK(bar.Shown());
+    const auto lines = bar.TakeLines();
+    CHECK(std::find(lines.begin(), lines.end(),
+                    "rogue: hud bar: found its TraceGauge (fill last frame 100, trail, length 40)") != lines.end());
+    bar.Step(g, BarGame::kLay, 45, 60);
+    REQUIRE(g.stops.size() == 5);
+    CHECK(g.stops[3] == std::make_pair(fill, 25.0f));
+}
+
+TEST_CASE("rogue hud bar: the TraceGauge on the bar part's own layout when the HUD's list has none") {
+    BarGame g;
+    g.part_layout = 0x9c000000;
+    const std::uint64_t fill = g.CodeAnim(80);
+    g.Parts(BarGame::kLay, {});
+    g.Parts(g.part_layout, {{g.GaugeVtable(), std::string(hud::kBarPane), fill, 0}});
+    hud::Bar bar;
+    bar.Step(g, BarGame::kLay, 30, 60);
+    REQUIRE(g.stops.size() == 1);   // (no length animation, no trail)
+    CHECK(g.stops[0] == std::make_pair(fill, 40.0f));
+    CHECK(bar.Shown());
+}
+
+TEST_CASE("rogue hud bar: a parts list with no TraceGauge of ours (or a list that never ends): the numbers only") {
+    BarGame g;
+    const std::uint64_t other = g.CodeAnim(50);
+    g.Parts(BarGame::kLay, {{g.GaugeVtable(), "Pa_MpGauge_00", other, other}, {0x1234, std::string(hud::kBarPane), other, 0}});
+    hud::Bar bar;
+    bar.Step(g, BarGame::kLay, 15, 60);
+    CHECK(g.stops.empty());
+    CHECK(g.shows.empty());
+    CHECK(bar.TakeLines() ==
+          std::vector<std::string>{"rogue: hud bar: no FunctionalAnimGaugeRatio in Pa_RogueBar_00: the numbers only"});
+
+    BarGame loop;   // (a list whose last link points back at its first part, never the head: the walk stops)
+    loop.Parts(BarGame::kLay, {{0x1234, "x", 0, 0}});
+    const std::uint64_t first = 0x98000000 + hud::addr::kPartLink;
+    loop.Write(first + 8, &first, 8);
+    hud::Bar bar2;
+    bar2.Step(loop, BarGame::kLay, 15, 60);
+    CHECK(!bar2.Shown());
 }
