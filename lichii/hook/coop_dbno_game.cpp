@@ -431,7 +431,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     in.position = reading ? reading->position : Vec3{};
     in.team = team;
     // Spectating: A (as the player pressed it) watches the next player.
-    const bool button = g.button.load();
+    // fix-ganon-p2-starter-0144 P2: not while our own event has the whole pad: its A is the event's (the Draw prompt),
+    // never the next player nor the downed give-up hold.
+    const bool button = g.button.load() && !g.own_event_pad.load(std::memory_order_acquire);
     in.next = g.machine.Now() == State::spectating && button && !g.was_button;
     in.give_up = g.machine.Now() == State::downed && button;  // row 330: hold A to give up
     g.was_button = button;
