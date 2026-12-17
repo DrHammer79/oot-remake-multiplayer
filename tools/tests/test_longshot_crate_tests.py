@@ -88,9 +88,15 @@ MENU = "testing_game::tests::the_menu_passes_its_tests"
 OTHER = "testing_game::tests::the_mods_tab_passes_its_tests"
 
 
-def output(*failed, passed=288):
+COST = "menu: a held scroll costs nothing: AssertionError: every frame's script under 3.54 ms: dropdown 0.000\n"
+LAYOUT = "menu: every row is there: AssertionError: row 3 is missing\n"
+
+
+def output(*failed, passed=288, cases=COST):
     """What cargo test --no-fail-fast prints for these failed tests in one target"""
     text = "".join("test %s ... FAILED\n" % f for f in failed)
+    if MENU in failed:
+        text += cases
     text += "test result: %s. %d passed; %d failed; 0 ignored; 0 measured\n" % (
         "FAILED" if failed else "ok", passed, len(failed))
     if failed:
@@ -137,6 +143,14 @@ class Rerun(unittest.TestCase):
         crash = FLAKE[1].replace("1 target failed", "2 targets failed")
         self.assertEqual(self.go((101, crash))[0], 101)
         self.assertEqual(self.go((101, FLAKE[1] + "  process didn't exit successfully: x (signal: 11)\n"))[0], 101)
+
+    def test_menu_test_failing_for_another_reason_is_red(self):
+        self.assertEqual(self.go(output(MENU, cases=LAYOUT))[0], 101)
+        self.assertEqual(self.go(output(MENU, cases=COST + LAYOUT))[0], 101)
+
+    def test_rerun_failing_another_way_stops(self):
+        code, calls, _ = self.go(FLAKE, output(MENU, cases=LAYOUT))
+        self.assertEqual((code, len(calls)), (101, 2))
 
     def test_three_reds(self):
         code, calls, log = self.go(FLAKE, FLAKE, FLAKE)

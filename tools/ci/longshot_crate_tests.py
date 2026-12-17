@@ -46,6 +46,8 @@ FLAKY = {
     ],
 }
 RERUNS = 2
+# The menu test is a whole TypeScript suite, one "menu: " line per failed case: only its frame-cost limit, alone, is the flake
+ONLY = {"testing_game::tests::the_menu_passes_its_tests": ("menu: ", "every frame's script under ")}
 FAILED_RE = re.compile(r"^test (.+?) \.\.\. FAILED\s*$", re.M)
 RESULT_RE = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed;", re.M)
 DIR_RE = re.compile(r"^(?:---|\+\+\+) [ab]/((?:builder|game)/crates/[^/\s]+)/")
@@ -159,7 +161,8 @@ def cargo_cmd(cargo, name, triple, jobs=0):
 
 def sole_flake(name, output):
     """The FLAKY test that is the one and only thing wrong in output (cargo test --no-fail-fast of crate name), or None:
-    exactly one test failed, it is in FLAKY, its one target failed as tests do, and nothing crashed or failed to build"""
+    exactly one test failed, it is in FLAKY, for its ONLY reason, its one target failed as tests do, and nothing crashed
+    or failed to build"""
     failed = FAILED_RE.findall(output)
     if len(failed) != 1 or failed[0] not in [test for test, _ in FLAKY.get(name, [])]:
         return None
@@ -167,7 +170,9 @@ def sole_flake(name, output):
         return None
     if "could not compile" in output or "process didn't exit successfully" in output:
         return None
-    return failed[0]
+    prefix, marker = ONLY[failed[0]]
+    cases = [line for line in output.splitlines() if line.startswith(prefix)]
+    return failed[0] if len(cases) == 1 and marker in cases[0] else None
 
 
 def run_crate(name, cargo, triple, jobs, run):
@@ -178,7 +183,7 @@ def run_crate(name, cargo, triple, jobs, run):
         return code
     why = dict(FLAKY[name])[test]
     alone = [cargo, "test", "--locked", "--offline", "-p", name, "--target", triple] + (
-        ["--jobs", str(jobs)] if jobs else []) + ["--", "--exact", test]
+        ["--jobs", str(jobs)] if jobs else []) + ["--no-fail-fast", "--", "--exact", test]
     for attempt in range(1, RERUNS + 1):
         print("::warning::RERUN %d of %d: %s: %s was the only failure (%s); running it again alone" % (
             attempt, RERUNS, name, test, why), flush=True)
@@ -190,8 +195,8 @@ def run_crate(name, cargo, triple, jobs, run):
         if code == 0:
             print("::error::%s: the rerun of %s ran %d tests, not 1" % (name, test, passed))
             return 1
-        if RESULT_RE.search(output) is None or "could not compile" in output:
-            return code  # the rerun itself broke: not the flake
+        if sole_flake(name, output) != test:
+            return code  # the rerun failed in another way: not the flake
     return code
 
 
