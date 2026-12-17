@@ -180,6 +180,11 @@ static_assert(kBossCount <= 16);
 std::atomic<std::uint16_t>& RefusedDeaths();
 // Whether our game's ask of `name` is refused now: the death (flow or setting) of a boss in RefusedDeaths.
 bool RefuseAsk(std::string_view name);
+// fix-ganon-p2-starter-0144 P1: the boss body whose performer must ask `setting` in our game, as the boss's own
+// StartEvent does (its flow finds an anchor through the starter's links; by name alone it waits there, black):
+// GetMasterSword -> Enemy_DungeonBoss_Ganon; BossDie_2 and BossBind0 -> Enemy_DungeonBoss_Ganon_SecondHalfBattle.
+// Empty: any other setting, asked as before.
+std::string_view StarterBody(std::string_view setting);
 
 class Director {
 public:

@@ -117,6 +117,8 @@ struct Glue {
     std::atomic<PadMode> pad_mode{PadMode::game};
     std::atomic<bool> button{false};  // A as the player holds it (before we take it): spectating's next player
     std::atomic<bool> revive_button{false};  // pad::revive (B, row 317) as the player holds it: the Reviver
+    // fix-ganon-p2-starter-0144 P2: downed or spectating while our Link is in an event of our own (Frame -> OnPad).
+    std::atomic<bool> own_event_pad{false};
     std::atomic<bool> ocarina_down{false};   // U13: downed or spectating with our free Ocarina out (Frame)
     std::atomic<std::uint32_t> ocarina_reads{0};  // U13: pad reads since then (DownedOcarinaPad's B pulse)
     std::atomic<bool> enemies_near{false};  // the objects walk
@@ -429,7 +431,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     in.position = reading ? reading->position : Vec3{};
     in.team = team;
     // Spectating: A (as the player pressed it) watches the next player.
-    const bool button = g.button.load();
+    // fix-ganon-p2-starter-0144 P2: not while our own event has the whole pad: its A is the event's (the Draw prompt),
+    // never the next player nor the downed give-up hold.
+    const bool button = g.button.load() && !g.own_event_pad.load(std::memory_order_acquire);
     in.next = g.machine.Now() == State::spectating && button && !g.was_button;
     in.give_up = g.machine.Now() == State::downed && button;  // row 330: hold A to give up
     g.was_button = button;
@@ -598,6 +602,17 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      : out.state == State::spectating ? PadMode::spectating
                      : g.reviver.TakesButton()        ? PadMode::reviver
                                                       : PadMode::game);
+    // fix-ganon-p2-starter-0144 P2: downed or spectating in an event of OUR game (not another player's, not the free
+    // Ocarina): the game gets the whole pad (the event's prompts) and the spectate camera lets go, until it ends.
+    const bool own_event_pad =
+        (out.state == State::downed || out.state == State::spectating) && reading &&
+        coop::host::our_link_in_event(reading->event_running.value_or(false), reading->event_whose);
+    if (g.own_event_pad.exchange(own_event_pad, std::memory_order_acq_rel) != own_event_pad) {
+        LOG_INFO(Core, "coop: dbno: {}",
+                 own_event_pad ? "our Link is in our own event while down or watching: the game gets the whole pad "
+                                 "(its prompts) until the event ends"
+                               : "our own event's whole pad is over: the down's / watch's pad again");
+    }
 
     // Enemies near our Link, for those who spectate (told only while we are up).
     // With PvP on, another player up beside us is a threat too: a player
@@ -620,7 +635,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // where they are: our scene, and in a dungeon our room (rooms load one at
     // a time: coop_teleport.h CheckMove; the camera moves, Link does not, so his room stays the one loaded).
     std::optional<Vec3> offset;
-    if (out.state == State::spectating && reading && scene) {
+    if (out.state == State::spectating && reading && scene && !own_event_pad) {
         for (const Teammate& t : team) {
             if (t.number == out.watching && t.here) {
                 offset = Vec3{(*t.position)[0] - in.position[0], (*t.position)[1] - in.position[1],
@@ -829,12 +844,13 @@ Pad OnPad(const Pad& in) {
             static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
                                            std::chrono::steady_clock::now().time_since_epoch())
                                            .count()));
-        return DownedPad(in, Body::TheCrawl().GameCrawl());
+        return DownOrWatchPad(State::downed, g.own_event_pad.load(std::memory_order_acquire), in,
+                              Body::TheCrawl().GameCrawl());
     }
     case PadMode::reviver:
         return ReviverPadFor(in, strip_open);
     case PadMode::spectating:
-        return SpectatorPad(in);
+        return DownOrWatchPad(State::spectating, g.own_event_pad.load(std::memory_order_acquire), in);
     case PadMode::game:
         break;
     }

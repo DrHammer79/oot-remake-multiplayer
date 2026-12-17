@@ -320,6 +320,8 @@ struct Glue {
     // design-boss-door-entry-0142: door events for the requester, each with its starter actor (TakeDoorAsks).
     std::vector<std::pair<std::string, std::uint64_t>> door_asks;
     std::vector<std::string> rush_end_asks;        // build-rush-end-p1-0144: for the requester (TakeRushEndAsks)
+    // fix-ganon-p2-starter-0144 P1: events our boss body's performer asks (CoopBossScenes::StarterBody, TakeBodyAsks).
+    std::vector<std::pair<std::string, std::string>> body_asks;
     bool door_by_door = false;                     // LICHII_COOP_BOSS_DOOR_STARTER=door: the door actor starts it
     std::uint64_t door_look_at = 0;                // steady clock, us: the last door look asked
     std::mutex searched_mutex;
@@ -792,7 +794,13 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     }
     if (a.play) {
         CoopBossAsk::TheBook().Allow(*a.play, CoopEvery::NowUs());  // design-boss-event-flag-0142: our glue's own ask
-        wanted.push_back(std::move(*a.play));
+        // fix-ganon-p2-starter-0144 P1: Ganon's settings by his own body's performer (their flows wait on its anchor).
+        if (const std::string_view body = CoopBossScenes::StarterBody(*a.play); !body.empty()) {
+            LOG_INFO(Core, "coop: boss: {}: asked through our {}'s performer (its starter), not by name", *a.play, body);
+            body_asks.emplace_back(std::move(*a.play), std::string(body));
+        } else {
+            wanted.push_back(std::move(*a.play));
+        }
     }
     for (const auto& line : a.door_log) {
         if (line.starts_with("guess: ")) {
@@ -1696,6 +1704,10 @@ std::vector<std::pair<std::string, std::uint64_t>> TakeDoorAsks() {
 
 std::vector<std::string> TakeRushEndAsks() {
     return std::exchange(TheGlue().rush_end_asks, {});
+}
+
+std::vector<std::pair<std::string, std::string>> TakeBodyAsks() {
+    return std::exchange(TheGlue().body_asks, {});
 }
 
 void WantEvent(std::string name) {
