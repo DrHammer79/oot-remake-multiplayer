@@ -1252,6 +1252,20 @@ class Kit(unittest.TestCase):
             self.assertIn(part, tail)
         self.assertNotIn("could not answer", tail)
 
+    def test_filter32_held_link_void_out_and_made_not_run(self):
+        for line in [
+                "[hos host] coop: lift: our held Link's own PreAbyss (the game's void-out reaction) not taken 4 times in this hold",
+                "[hos host] coop: lift: our held Link's own PreAbyss (the game's void-out reaction) not taken: it is in P2's hands at 1.00 -2.00 3.00",
+                "[hos host] coop: lift: our held Link's own PreAbyss (the game's void-out reaction) not taken: it is in P2's hands (place not read)",
+                "[hos host] coop: puppet: P2 Carry_Pvp made (actor 0x2ade188, state 3) but not run by the game after 10000 ms: kept and waited for (not a failed create)",
+                "[hos host] coop: puppet: P1 Dm_Npc_Navi_Look1 made (actor 0x2ade190, state 5) but not run by the game after 10000 ms: kept and waited for (not a failed create)"]:
+            self.assertFalse(pr.is_problem(line), line)
+        for line in [
+                "[hos host] coop: puppet: P1: actor 0x12 is a stray (its create timed out): deleted",
+                "[hos host] warning: coop: native player: P2's real Player was made but not run by the game in 10000 ms, 3x: P2's copy is the plain puppet until our next zone load (failure 1 of 3 this session) (the other players keep theirs)",
+                "[hos host] coop: lift: our held Link's own PreAbyss (the game's void-out reaction) not taken: something else failed"]:
+            self.assertTrue(pr.is_problem(line), line)
+
     def test_older_sessions_not_read_filter10(self):
         old = self.log("longshot_log.8.txt", "8" * 32, ["[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae"])
         new = self.log("longshot_log.9.txt", "9" * 32, ["[hos host] coop: flags: could not apply a flag of this kit"])
