@@ -8,7 +8,7 @@
 //  - The roll: MY game rolls MY offers: rng = SplitMix64(run_seed ^ player x 0x9E3779B97F4A7C15 ^ level << 8 ^ reroll).
 //    Eligible rows: level below max; a NEW weapon/ability needs a free slot of its kind; my age in the row's ages; a
 //    grant not at its cap. Weight 10; x2 owned (an upgrade); x3 when a combo row pairs it with a row I own; grant rows
-//    x2 while my hearts are at or below half. Three distinct rows without replacement; fewer than three eligible: the
+//    x2 while my hearts are at or below half. A row may have its own base weight (the weapon grants: 20). Three distinct rows without replacement; fewer than three eligible: the
 //    fillers (heart refill, magic refill, ammo refill: the table's filler rows in table order) fill the rest.
 //  - Auto-pick at timer 0: the offer with the highest weight, ties the first.
 // The table rows here are a VIEW (ids and rules only): the one table (coop_rogue_arsenal.h kRows, plus the grant rows
@@ -54,6 +54,8 @@ enum class Kind : std::uint8_t { weapon, ability, upgrade, combo, grant, item };
 // and at most one element. It holds no weapon/ability slot. It is offered only while my inventory has its item
 // (Me::items); one element per item: once I own an element row of an item (frost / flame / storm), the item's other
 // element rows are offered no more. Weight 10, x2 owned (an upgrade), x2 when I own another row of the same item.
+// design-rogue-weapon-upgrades-0144: both rules go by the item's FAMILY (CoopRogueArsenal::FamilyOf: a named sword's row
+// and a "sword" row are one family), so sword rows build on each other and a sword has one element.
 inline constexpr std::uint8_t kNoItem = 0xFF, kNoElement = 0;
 inline constexpr int kMostItems = 32;   // Me::items is a 32-bit set (bit = the item's number)
 inline constexpr std::uint8_t kAgeChild = 1, kAgeAdult = 2, kAgesBoth = 3;
@@ -69,6 +71,8 @@ struct Row {
     std::string_view name;
     std::uint8_t item = kNoItem;     // item rows: the arsenal Item's number; kNoItem for every other row
     std::uint8_t element = kNoElement;   // item rows: 0 none, else the arsenal Element's number + 1
+    std::uint32_t base_weight = 10;      // the roll's weight before its factors
+    std::string_view caption{};          // what the row does, the card's line ("" none)
 };
 
 // What my game knows of me (P1 fills it from the run's state).
@@ -78,6 +82,7 @@ struct Me {
     int weapon_slots = kDefaultWeaponSlots, ability_slots = kDefaultAbilitySlots;
     bool hearts_low = false;         // at or below half
     std::uint32_t items = 0;         // the items my inventory has (bit = item number; coop_rogue_grants ItemsHeld)
+    bool rows_full = false;          // my picks hold kMaxPickRows rows: a new row could not be stored, so none is offered
     int Owned(std::uint8_t id) const;
     bool HasItem(std::uint8_t item) const { return item < kMostItems && ((items >> item) & 1u) != 0; }
 };
@@ -112,6 +117,10 @@ inline constexpr std::uint8_t kGrantHeart = 0xE1, kGrantMagic = 0xE2, kGrantDefe
 // P2c shatter: the Ice Arrow item the arsenal row ice_arrow's pick gives (coop_rogue_grants FlagsOf). A gift id only,
 // no row of the roll's table (the row offered is the arsenal's ice_arrow).
 inline constexpr std::uint8_t kGrantIceArrow = 0xEA;
+// design-rogue-weapon-upgrades-0144 (W1b): the arms no run kit has, so their upgrades can come up: one each, weight
+// kArmWeight until held (a new arm opens its rows). No Giant's Knife: it breaks.
+inline constexpr std::uint8_t kGrantBiggoron = 0xEB, kGrantHammer = 0xEC, kGrantSticks = 0xED, kGrantBoomerang = 0xEE;
+inline constexpr std::uint32_t kArmWeight = 20;
 std::span<const Row> Table();
 const Row* Find(std::uint8_t id);              // in Table(); nullptr: unknown (an id of another version)
 std::string_view ArsenalId(std::uint8_t id);   // the arsenal row's id ("bomb_bloom"); "" for a filler or unknown

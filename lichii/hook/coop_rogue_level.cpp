@@ -97,12 +97,18 @@ bool PairsWithMine(const Row& row, const Me& me, std::span<const Row> table) {
     return false;
 }
 
-// Item upgrades: I own another row of `row`'s item (`element_only`: another ELEMENT row of it).
-bool OwnsOtherOfItem(const Row& row, const Me& me, std::span<const Row> table, bool element_only) {
+// The family of an item's number (the named swords: sword; kNoItem stays itself).
+CoopRogueArsenal::Item Family(std::uint8_t item) {
+    return CoopRogueArsenal::FamilyOf(static_cast<CoopRogueArsenal::Item>(item));
+}
+
+// Item upgrades: I own another row of `row`'s item family (`element_only`: another ELEMENT row of it).
+bool OwnsOtherOfFamily(const Row& row, const Me& me, std::span<const Row> table, bool element_only) {
     for (const auto& [id, level] : me.owned) {
         if (id == row.id || level <= 0) continue;
         const Row* r = RowOf(table, id);
-        if (r != nullptr && r->kind == Kind::item && r->item == row.item && (!element_only || r->element != kNoElement)) {
+        if (r != nullptr && r->kind == Kind::item && Family(r->item) == Family(row.item) &&
+            (!element_only || r->element != kNoElement)) {
             return true;
         }
     }
@@ -119,17 +125,18 @@ std::uint32_t Weight(const Row& row, const Me& me, std::span<const Row> table) {
     } else if (have >= row.max_level) {
         return 0;
     }
+    if (have == 0 && me.rows_full) return 0;   // (it would arm but never be stored)
     if (have == 0 && row.kind == Kind::weapon && Used(me, table, Kind::weapon) >= me.weapon_slots) return 0;
     if (have == 0 && row.kind == Kind::ability && Used(me, table, Kind::ability) >= me.ability_slots) return 0;
     if (row.kind == Kind::combo && (!AtMax(row.partner_a, me, table) || !AtMax(row.partner_b, me, table))) return 0;
     if (row.kind != Kind::combo && ReplacedByMine(row.id, me, table)) return 0;
     if (row.kind == Kind::item) {
         if (!me.HasItem(row.item)) return 0;   // (an item I do not have: never offered)
-        if (row.element != kNoElement && OwnsOtherOfItem(row, me, table, true)) return 0;   // (one element per item)
+        if (row.element != kNoElement && OwnsOtherOfFamily(row, me, table, true)) return 0;   // (one each)
     }
-    std::uint32_t w = 10;
+    std::uint32_t w = row.base_weight;
     if (have > 0) w *= 2;
-    if (row.kind == Kind::item && OwnsOtherOfItem(row, me, table, false)) w *= 2;   // (build into one item)
+    if (row.kind == Kind::item && OwnsOtherOfFamily(row, me, table, false)) w *= 2;   // (build into one item)
     if (PairsWithMine(row, me, table)) w *= 3;
     if (row.kind == Kind::grant && me.hearts_low) w *= 2;
     return w;
@@ -210,8 +217,9 @@ struct Built {
             r.partner_a = IdOf(a.partner_a);
             r.partner_b = IdOf(a.partner_b);
             r.name = a.name;
+            r.caption = a.caption;
             if (a.kind == ar::Kind::item) {   // (item upgrades P1b: the item it acts on, its element)
-                static_assert(static_cast<int>(ar::Item::nayrus_love) < kMostItems, "coop_rogue_level: Me::items");
+                static_assert(static_cast<int>(ar::Item::effect) < kMostItems, "coop_rogue_level: Me::items");
                 r.item = static_cast<std::uint8_t>(a.item);
                 r.element = a.element == ar::Element::none ? kNoElement : static_cast<std::uint8_t>(1 + static_cast<int>(a.element));
             }
@@ -227,6 +235,16 @@ struct Built {
         rows.push_back(Row{kGrantDekuShield, Kind::grant, 1, kAgeChild, 1, 0, 0, false, "Deku Shield"});
         rows.push_back(Row{kGrantHylianShield, Kind::grant, 1, kAgesBoth, 1, 0, 0, false, "Hylian Shield"});
         rows.push_back(Row{kGrantMirrorShield, Kind::grant, 1, kAgeAdult, 1, 0, 0, false, "Mirror Shield"});
+        // design-rogue-weapon-upgrades-0144: the arms whose upgrades need them.
+        const auto arm = [this](std::uint8_t id, std::uint8_t ages, std::string_view name) {
+            Row r{id, Kind::grant, 1, ages, 1, 0, 0, false, name};
+            r.base_weight = kArmWeight;
+            rows.push_back(r);
+        };
+        arm(kGrantBiggoron, kAgeAdult, "Biggoron's Sword");
+        arm(kGrantHammer, kAgeAdult, "Megaton Hammer");
+        arm(kGrantSticks, kAgeChild, "Deku Sticks");
+        arm(kGrantBoomerang, kAgeChild, "Boomerang");
         rows.push_back(Row{kFillerHeart, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Heart Refill"});
         rows.push_back(Row{kFillerMagic, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Magic Refill"});
         rows.push_back(Row{kFillerAmmo, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Ammo Refill"});
@@ -312,6 +330,7 @@ Me MeOf(const Picks& p, std::uint8_t age, bool hearts_low, std::span<const std::
     me.age = age;
     me.items = items;
     me.hearts_low = hearts_low;
+    me.rows_full = p.rows.size() >= kMaxPickRows;
     for (const auto& [id, l] : p.rows) me.owned.emplace_back(id, static_cast<int>(l));
     for (const auto& [id, l] : held) {
         if (l <= 0) continue;

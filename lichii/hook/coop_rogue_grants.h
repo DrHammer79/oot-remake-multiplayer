@@ -9,7 +9,8 @@
 //  - Rows (ids in coop_rogue_level.h kGrant*): Heart Container (17: most life +1 heart, then filled), Great Fairy's
 //    magic (1: Item_FairyBless_MP, 2: Item_FairyBless_MPDouble), Great Fairy's defence (Item_FairyBless_DefenseDouble +
 //    PlayerStatus.IsDefenseUP), Bow (adult) / Slingshot (child) (1: the weapon, 2/3: the medium/large quiver or bullet
-//    bag), Bomb Bag (small/medium/large), Deku (child) / Hylian / Mirror (adult) Shield; fillers: heart refill
+//    bag), Bomb Bag (small/medium/large), Deku (child) / Hylian / Mirror (adult) Shield; the arms (adult:
+//    Biggoron's Sword, Megaton Hammer; child: Deku Sticks with the capacity filled, Boomerang); fillers: heart refill
 //    (Life = MaxLife), magic refill (MP = MPMax), ammo refill (every owned ammo to its capacity).
 //  - What my game already holds counts as owned for the roll (HeldLevel): a shield the run kit gave is not offered.
 // The queue: my pick (the module's game-thread step) queues the gift; the present frame (coop_hook) writes it on the
