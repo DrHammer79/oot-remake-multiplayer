@@ -128,8 +128,8 @@ struct Request {
     // controller / keyboard (CoopInput::CycleController / CycleKeyboard),
     // applied and saved by the module, which then hands the new rows back
     // (SetInputRows). kLookParts: look() is the look chosen on the Customize
-    // page (coop_look_menu.h); worn when the menu closes. kSetPassword: `text` is the host's new join password
-    // (CoopHostMenu::Menu::SetPassword; never logged). kAllow / kDeny: the oldest player asking to join let in or
+    // page (coop_look_menu.h); worn when the menu closes. kSetPassword: `text` is the host's new join password, "" for
+    // a random one (CoopPause::SetJoinPassword; never logged). kAllow / kDeny: the oldest player asking to join let in or
     // turned away (the chat's /allow, /deny); `text` is their name. kRefreshFound: the Find page's list asked again.
     enum class Kind { kHost, kJoin, kLeave, kSave, kLook, kPaste, kCopyInvite, kPasteAnswer, kCopyAnswer, kCopyLan,
                       kController, kKeyboard, kLookParts, kCopyVpn,

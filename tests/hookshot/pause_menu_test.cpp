@@ -2177,11 +2177,18 @@ TEST_CASE("pause tab: Host: Change join password is typed as stars and handed to
     CHECK_FALSE(m.TakeRequest().has_value());
     SelectRow(m, "Change join password");
     CHECK(SelectedValue(m) == "Type");   // (the half-typed one is gone)
-    // Enter on nothing: the note says so
+    // Enter on nothing: a new random one is asked for, and the row said so while it was empty
     m.Press(Input::kDecide);
+    CHECK(m.view().help.find("leave it empty and press Enter") != std::string::npos);
+    m.Char('x');
+    CHECK(m.view().help.find("leave it empty") == std::string::npos);
+    m.Press(Input::kErase);
     m.Press(Input::kDecide);
-    CHECK_FALSE(m.TakeRequest().has_value());
-    CHECK(m.view().help.find("type the new one first") != std::string::npos);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kSetPassword);
+    CHECK(r->text.empty());
+    SelectRow(m, "Change join password");
     // Pasted: in place of what was typed, handed on Enter; one with a space is refused
     m.Press(Input::kDecide);
     m.Char('q');

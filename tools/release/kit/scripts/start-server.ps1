@@ -53,7 +53,12 @@ if ($kitAccess.PublicGame) {
 # makes it and hands it over in OOT_COOP_SESSION_PASSWORD, so the host's own game has it too.
 $madePassword = $false
 if ($null -eq $password) {
-    $password = if ($env:OOT_COOP_SESSION_PASSWORD) { $env:OOT_COOP_SESSION_PASSWORD } else { New-JoinPassword }
+    # (with a room name: the one kept for it, kit-paths.ps1)
+    $password = if ($env:OOT_COOP_SESSION_PASSWORD) { $env:OOT_COOP_SESSION_PASSWORD } else { Get-KitKeptPassword $kitAccess }
+    if (-not $password) {
+        $password = New-JoinPassword
+        Save-KitKeptPassword (Join-Path $kit 'coop-options.ini') $kitAccess $password
+    }
     $madePassword = $true
 }
 if (-not (Test-CoopPassword $password)) { Write-Host 'server_password: no spaces, at most 128 characters. The server was not started.'; exit 1 }
@@ -86,7 +91,11 @@ if ($kitAccess.PublicGame) {
     Write-Host "Public game: room $($kitAccess.RelayRoom). Anyone can join it from Public games with no password, only through the relay (your address is never shown). Kick or ban in the game's Lobby tab."
 }
 elseif ($madePassword) {
-    Write-Host 'Join password: a new random one for this session; it is inside the invite code (server_password in coop-options.ini sets your own).'
+    if (Get-KitPasswordRoom $kitAccess) {
+        Write-Host 'Join password: a random one, kept for your room name; it is inside the invite code (server_password in coop-options.ini sets your own; delete the kept_password line there for a new one).'
+    } else {
+        Write-Host 'Join password: a new random one for this session; it is inside the invite code (server_password in coop-options.ini sets your own).'
+    }
     # Shown here only (never in the log), for friends who join by a VPN or home-network address.
     Write-Host "Join password for this session: $password   (only needed when a friend joins by address instead of the invite code)"
 }
