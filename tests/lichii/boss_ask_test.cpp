@@ -2,6 +2,7 @@
 // design-boss-event-flag-0142: the boss ask rules (coop_boss_ask.h).
 #include <doctest/doctest.h>
 
+#include <string>
 #include <vector>
 
 #include "coop_boss_ask.h"
@@ -157,4 +158,63 @@ TEST_CASE("design-rogue-bosses B0: a Trial run's mini-boss kind's scene is refus
     CHECK(b.Gate("InsideTheDekuTree_BossRoomDoor", kS) == Verdict::pass);  // another request: the game decides
     CoopRogueBoss::TheRegistry().Clear();
     CHECK(b.Gate(kLose, kS) == Verdict::pass);
+}
+
+TEST_CASE("fix-boss-end-hold-0144: our boss's own request is its owner's ask: the mark goes out, its copies pass") {
+    for (const auto& [actor, setting] : {std::pair{"Enemy_DungeonBoss_Twinrova", "SageOfSpirit_BossEnd"},
+                                         std::pair{"Enemy_MiddleBoss_IronKnuckle_Nabooru", "SageOfSpirit_MiddleBossEnd"},
+                                         std::pair{"Enemy_MiddleBoss_GerudoThief", "GerudoFortress_MiddleBossDefeat_01"}}) {
+        CAPTURE(actor);
+        Book owner;
+        const std::vector<Boss> ours{{0x3000, actor, false}};
+        owner.Publish(ours);
+        bool fresh = false;
+        CHECK_FALSE(owner.OutFor(0x3000, 2 * kS, &fresh));  // no flag rise read
+        CHECK(owner.Gate(setting, 2 * kS) == Verdict::pass);
+        const auto mark = owner.OutFor(0x3000, 2 * kS, &fresh);
+        REQUIRE(mark);
+        CHECK(fresh);
+        CHECK(owner.Gate(setting, 3 * kS) == Verdict::pass);  // asked every frame: the same mark (once per 10 s)
+        CHECK(owner.OutFor(0x3000, 3 * kS, &fresh) == mark);
+        CHECK_FALSE(fresh);
+
+        Book copy;
+        const std::vector<Boss> theirs{{0x4000, actor, true}};
+        copy.Publish(theirs);
+        CHECK(copy.Gate(setting, 2 * kS) == Verdict::hold);
+        copy.MarkIn(0x4000, *mark, 2 * kS + 100'000, 1);
+        CHECK(copy.Gate(setting, 2 * kS + 100'000) == Verdict::owner_asked);
+        bool waited = false;
+        for (const auto& line : copy.TakeLines()) waited = waited || line.find("waited") != std::string::npos;
+        CHECK(waited);
+    }
+}
+
+TEST_CASE("fix-boss-end-hold-0144: a dead copy's held end passes at 5 s, a live one is still held at 60 s") {
+    Book b;
+    std::vector<Boss> bosses{{kGohma, "Enemy_DungeonBoss_Gohma", true, true}};
+    b.Publish(bosses);
+    CHECK(b.Gate(kDie, 1 * kS) == Verdict::hold);
+    CHECK(b.Gate(kDie, 1 * kS + CoopBossAsk::kHoldDeadUs - 1) == Verdict::hold);
+    CHECK(b.Gate(kDie, 1 * kS + CoopBossAsk::kHoldDeadUs) == Verdict::held_too_long);
+    // Its Appear (not a death) keeps the long backstop.
+    CHECK(b.Gate("InsideTheDekuTree_BossAppear", 1 * kS) == Verdict::hold);
+    CHECK(b.Gate("InsideTheDekuTree_BossAppear", 1 * kS + CoopBossAsk::kHoldDeadUs) == Verdict::hold);
+
+    Book alive;
+    alive.Publish(std::vector<Boss>{{kGohma, "Enemy_DungeonBoss_Gohma", true, false}});
+    CHECK(alive.Gate(kDie, 1 * kS) == Verdict::hold);
+    CHECK(alive.Gate(kDie, 61 * kS) == Verdict::hold);
+
+    Book thief;  // a thief's Arrest: 10 s
+    thief.Publish(std::vector<Boss>{{0x5000, "Enemy_MiddleBoss_GerudoThief", true, false}});
+    CHECK(thief.Gate("GerudoFortress_MiddleBossLose", 1 * kS) == Verdict::hold);
+    CHECK(thief.Gate("GerudoFortress_MiddleBossLose", 1 * kS + CoopBossAsk::kHoldArrestUs - 1) == Verdict::hold);
+    CHECK(thief.Gate("GerudoFortress_MiddleBossLose", 1 * kS + CoopBossAsk::kHoldArrestUs) == Verdict::held_too_long);
+
+    // Held every frame for 5 s: a few lines, not one per frame.
+    Book lines;
+    lines.Publish(bosses);
+    for (std::uint64_t t = kS; t <= kS + CoopBossAsk::kHoldDeadUs; t += 16'000) lines.Gate(kDie, t);
+    CHECK(lines.TakeLines().size() <= 4);
 }

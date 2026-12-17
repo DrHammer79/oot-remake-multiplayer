@@ -717,6 +717,18 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             here.boss_made = CoopObjects::LastBossAlive(sb->appear);  // row 361
         }
     }
+    // fix-boss-end-hold-0144: which rows' boss is on our walk, wherever we are (a stage too).
+    for (const auto& room : CoopBoss::Rooms()) {
+        if (room.index < 16 && CoopObjects::LastBossOurs(CoopBoss::Bodies(room)).has_value()) {
+            here.boss_walked |= static_cast<std::uint16_t>(1u << room.index);
+        }
+    }
+    for (const std::string_view death_scene : {std::string_view("InsideGanonCastle"), std::string_view("FinalBattleField")}) {
+        if (const auto sb = CoopBoss::BossOfScene(death_scene);
+            sb && sb->row < 16 && CoopObjects::LastBossOurs(CoopBoss::AllBodies(*sb)).has_value()) {
+            here.boss_walked |= static_cast<std::uint16_t>(1u << sb->row);
+        }
+    }
     if (local.scene && scenes.DoorEntry()) {
         for (const auto& room : CoopBoss::Rooms()) {
             const CoopLiveEvents::BossDoor* door = room.scene == *local.scene ? CoopBossDoor::RowFor(room.index) : nullptr;
@@ -774,6 +786,9 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     CoopBossNative::TheTable().SetDying(std::move(dying));
     for (const auto& line : a.log) {
         LOG_INFO(Core, "coop: boss: {}", line);
+    }
+    for (const auto& s : a.let_ask) {  // fix-boss-end-hold-0144: our copy's own end of a death another game started
+        CoopBossAsk::TheBook().Allow(s, CoopEvery::NowUs());
     }
     if (a.play) {
         CoopBossAsk::TheBook().Allow(*a.play, CoopEvery::NowUs());  // design-boss-event-flag-0142: our glue's own ask
@@ -965,7 +980,7 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
         // design-boss-event-flag-0142 P1: every walked boss, dead ones too (a dead boss asks its death), for the gate.
         std::vector<CoopBossAsk::Boss> all;
         for (const auto& r : walk->reads) {
-            all.push_back(CoopBossAsk::Boss{r.key, r.actor, r.copy});
+            all.push_back(CoopBossAsk::Boss{r.key, r.actor, r.copy, r.dead});
         }
         CoopBossAsk::TheBook().Publish(all);
     }

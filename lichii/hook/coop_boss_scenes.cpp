@@ -398,6 +398,19 @@ void Director::Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t
     const bool stage = StageDeath(boss, setting);
     const bool copy_alive =
         (stage ? local.boss_ours != true : local.boss_ours == false) && local.boss_alive == true;
+    // fix-boss-end-hold-0144: outside its end's own scene (a stage: TwinrovaStage, a rematch) with the boss in our game,
+    // the cutscene alone is not asked: it would be taken as played and the boss's own end refused after it, so the
+    // stage never ended (rca-twinrova-downed-end-0144). Our boss's own death ask ends it (let through: LetAsk); the
+    // death flow alone only if none was taken within kOwnAskWaitUs (WaitForOwnAsk).
+    if (kind == Kind::outro && setting == boss.outro && !AskedSetting(b, "Die").empty() &&
+        ((local.boss_walked >> b) & 1u) != 0) {
+        f.own_wait_since = std::max<std::uint64_t>(now_us, 1);
+        out.log.push_back(std::string(boss.outro) + ": player " + std::to_string(f.outro_by) +
+                          "'s boss died; our game has the boss here (outside its end's scene): its own death ask "
+                          "ends it, the death flow alone only if none is taken within " +
+                          std::to_string(kOwnAskWaitUs / 1'000'000) + " s");
+        return;
+    }
     if (kind == Kind::outro && copy_alive && setting != boss.outro) {
         f.wait_copy_since = now_us;
         out.log.push_back(std::string(setting) + ": player " + std::to_string(f.outro_by) +
@@ -452,6 +465,48 @@ void Director::WaitForCopy(std::uint8_t b, const Local& local, std::uint64_t now
         out.log.push_back(*out.play + ": playing it here too (player " + std::to_string(f.outro_by) +
                           " started it), the death flow alone: our copy of the boss still lives (its own death "
                           "setting would wait for it); one death cutscene here, nothing asked again");
+    }
+}
+
+void Director::WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out) {
+    Fight& f = fights_[b];
+    if (f.own_wait_since == 0) {
+        return;
+    }
+    if (f.death_played || (playing_ && playing_->boss == b && playing_->kind == Kind::outro) || !Here(b, local)) {
+        f.own_wait_since = 0;  // its own death runs (or ran) here, or we left
+        return;
+    }
+    if (out.play || now_us < f.own_wait_since || now_us - f.own_wait_since < kOwnAskWaitUs) {
+        return;
+    }
+    f.own_wait_since = 0;
+    if (std::exchange(f.flow_fallback, true)) {
+        return;
+    }
+    f.asked_at = now_us;
+    out.play = std::string(kBosses[b].outro);
+    out.log.push_back(*out.play + ": no own death ask of our boss taken within " +
+                      std::to_string(kOwnAskWaitUs / 1'000'000) + " s: the death flow alone, once (player " +
+                      std::to_string(f.outro_by) + " started it)");
+}
+
+void Director::LetAsk(std::uint8_t b, const Local& local, Actions& out) const {
+    const Fight& f = fights_[b];
+    const bool ours_runs = playing_ && playing_->boss == b;
+    const char* key = nullptr;
+    if (f.phase == Phase::outro && !f.death_played && !(ours_runs && playing_->kind == Kind::outro)) {
+        key = "Die";
+    } else if (f.phase == Phase::intro && !f.intro_ran && !ours_runs) {
+        key = "Appear";
+    }
+    if (key == nullptr || !Here(b, local)) {
+        return;
+    }
+    for (std::size_t n = 0;; ++n) {
+        const std::string_view s = AskedSetting(b, key, n);
+        if (s.empty()) break;
+        out.let_ask.emplace_back(s);
     }
 }
 
@@ -622,7 +677,9 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
             }
             return;
         }
-        out.log.push_back(label + ": our game did not take it");
+        if (++f.not_taken <= 2) {  // fix-boss-end-hold-0144: a held ask is refused every frame
+            out.log.push_back(label + ": our game did not take it");
+        }
         if (kind == Kind::outro && StageDeath(kBosses[b], r.name) && f.asked_at != 0 && now_us - f.asked_at <= kJoinUs) {
             // fix-ganondorf-end-black-0144: a stage death's flow alone ends black with no next stage: its setting is
             // asked again (a few times: another event of ours may hold the manager for a moment), never the flow.
@@ -642,9 +699,12 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
             }
             return;
         }
-        if (kind == Kind::outro && r.name != flow && f.asked_at != 0 && now_us - f.asked_at <= kJoinUs) {
+        if (kind == Kind::outro && r.name != flow && f.asked_at != 0 && now_us - f.asked_at <= kJoinUs &&
+            !std::exchange(f.flow_fallback, true)) {
             // Our ask of the boss's own death setting was refused: the death flow alone, once (the cutscene
             // still plays; the quest step and the warp then wait until our Link is out of the dungeon).
+            // fix-boss-end-hold-0144: once a fight (a flag, not asked_at: a held ask is refused every frame and the
+            // renewed asked_at kept this asking the cutscene again for 90 s).
             f.asked_at = now_us;
             out.play = std::string(flow);
             out.log.push_back(label + ": asking the death flow alone instead (no quest step, no warp here)");
@@ -790,6 +850,8 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         Fight& f = fights_[i];
         const auto b = static_cast<std::uint8_t>(i);
         WaitForCopy(b, local, now_us, out);
+        WaitForOwnAsk(b, local, now_us, out);
+        LetAsk(b, local, out);
         CatchUpStage(b, local, now_us, out);
         // Nobody waits for an end that never came (a lost message, a stuck game).
         if (f.phase == Phase::intro && f.starter != local.self && now_us - f.at >= kIntroMaxUs) {

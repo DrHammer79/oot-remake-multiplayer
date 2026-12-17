@@ -26,6 +26,11 @@ namespace CoopBossAsk {
 inline constexpr std::uint64_t kOwnerAskUs = 10'000'000;   // an owner's ask lets its copies' requests through this long
 inline constexpr std::uint64_t kForceAfterUs = 1'500'000;  // its copy's flag is set when it has not risen by then
 inline constexpr std::uint64_t kHoldMaxUs = 90'000'000;    // a held copy request is let through after this (never stuck)
+// fix-boss-end-hold-0144: shorter backstops. A copy whose death is said (its owner's life 0 or dead remove: the owner's
+// boss IS dead) holds its own Die / Death ask at most kHoldDeadUs; a thief's Arrest at most kHoldArrestUs. An Appear or
+// MiddleDemo (and a live copy's death) keeps kHoldMaxUs.
+inline constexpr std::uint64_t kHoldDeadUs = 5'000'000;
+inline constexpr std::uint64_t kHoldArrestUs = 10'000'000;
 inline constexpr std::uint64_t kMarkUs = kOwnerAskUs;      // the owner's mark rides the boss's samples this long
 
 // One boss of the walk in our game (the glue's Publish, every frame).
@@ -33,13 +38,14 @@ struct Boss {
     std::uint64_t key = 0;  // its actor
     std::string actor;      // its name
     bool copy = false;      // another player's
+    bool dead = false;      // fix-boss-end-hold-0144: its death is said (CoopBossWatch::Read::dead)
 };
 
 enum class Verdict : std::uint8_t {
     pass,         // not a boss-asked scene, or no copy of its boss here, or ours: the game decides
     owner_asked,  // a copy's request, its owner asked within kOwnerAskUs: let through
     hold,         // a copy's request before its owner's ask: "not taken"
-    held_too_long, // held kHoldMaxUs: let through (the line says so)
+    held_too_long, // held its backstop (kHoldMaxUs, kHoldDeadUs, kHoldArrestUs): let through (the line says so)
     glue_asked,    // our scene glue asks it (another game started that scene: its owner asked): let through
     trial_refused  // design-rogue-bosses: a scene of a Trial run's mini-boss kind while one is live: "not taken"
 };
@@ -63,7 +69,9 @@ public:
     std::vector<Boss> Due(std::uint64_t now_us);
     // Our scene glue asks for `request` itself now (coop_boss_scenes.h Actions::play: another game started it).
     void Allow(std::string_view request, std::uint64_t now_us);
-    // The wrap (any game thread): our game asks for the event `request`.
+    // The wrap (any game thread): our game asks for the event `request`. fix-boss-end-hold-0144: OUR boss's own request
+    // of one of its scenes passes and counts as its owner's ask (as OwnerRose, at most once per kOwnerAskUs): the mark
+    // then rides its samples even when its ask flag's rise was never read (Nabooru's Iron Knuckle, the thieves).
     Verdict Gate(std::string_view request, std::uint64_t now_us);
     // The gate's lines since the last take ("boss ask: ...").
     std::vector<std::string> TakeLines();
@@ -86,7 +94,11 @@ private:
     std::vector<Boss> bosses_;
     std::map<std::uint64_t, Copy> copies_;
     std::map<std::uint64_t, Owned> owned_;
-    std::map<std::string, std::uint64_t, std::less<>> held_since_;  // by setting
+    struct Held {
+        std::uint64_t since = 0;
+        bool let = false;  // its "waited" line was said (once per hold)
+    };
+    std::map<std::string, Held, std::less<>> held_since_;  // by setting
     std::map<std::string, std::uint64_t, std::less<>> allowed_;     // by setting: our glue asked it then
     std::map<std::string, std::uint32_t, std::less<>> said_;        // lines per setting and verdict (bounded)
     std::vector<std::string> lines_;
@@ -94,6 +106,8 @@ private:
     // boss is a copy a moment, and a count from 1 again could equal the copies' last seq: that ask would be lost).
     std::uint32_t next_seq_ = 0;
     void Say(std::string line);
+    // A held setting is let through: its one "waited N s" line (lock held); drop: its hold is over.
+    void Waited(std::string_view setting, Verdict v, std::uint64_t now_us, bool drop);
 };
 Book& TheBook();
 
