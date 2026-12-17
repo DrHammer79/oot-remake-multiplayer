@@ -10,6 +10,8 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <string>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -74,6 +76,12 @@ inline constexpr std::string_view kSteeredAllBosses[] = {
     // His body reads only QueryTargetIsValid (QueryGetPlayerStatusIsActiveGlassTruth is our own Player's lens). His
     // hands fail (below) and are parts of their own: not steered here (phase 4 steers parts).
     "Enemy_DungeonBoss_BongoBongo",
+    // design-boss-darklink-morpha-0144 C1: her N4 fail (QueryTargetIsSwim picks her attack from the target's swimming)
+    // is met by her land filter (LandOnly: a swimming player is no candidate, so the node reads false for every pick
+    // but our own Link, which the game reads itself). Her tentacles follow her pick (FollowsRoot), and keep our Link in
+    // the Spin attack, the grab (KeepsOurLink).
+    "Enemy_DungeonBoss_Morpha",
+    "Enemy_DungeonBoss_Morpha_Tentacle",
     // Mid-bosses: only the common enemy nodes (TargetIsValid / IsDefeated / IsInaccessible) and their events.
     "Enemy_MiddleBoss_BigOcto",
     "Enemy_MiddleBoss_Poe_Meg",
@@ -92,7 +100,6 @@ struct NotSteered {
     std::string_view why;
 };
 inline constexpr NotSteered kNotSteered[] = {
-    {"Enemy_DungeonBoss_Morpha", "QueryTargetIsSwim picks her attack from the target's swimming"},
     {"Enemy_DungeonBoss_Twinrova", "QueryTargetGetTargetEquipedMirrorShieldAbsorbElement picks her element"},
     {"Enemy_DungeonBoss_Kotake", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
     {"Enemy_DungeonBoss_Koume", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
@@ -135,8 +142,10 @@ public:
     // Phase 2: stunned -> the nearest; else a hitter who may be chosen (ok, in the area) -> the hitter; else the
     // nearest with hysteresis. Phantom Ganon and Ganondorf (kSteeredAllBosses, phase 1b) use this rule too; a
     // ball-returner rule of their own is not built.
+    // hold (design-boss-darklink-morpha-0144 C1, AttackHold): the pick of the frame before stays while it may still
+    // be chosen (ok, in the area), whoever is nearer or hit last; it is chosen anew only between attacks.
     std::optional<Pick> Choose(std::uint64_t boss, const coop::protocol::Vec3& boss_at,
-                               std::span<const Candidate> candidates, const Mood& mood = {});
+                               std::span<const Candidate> candidates, const Mood& mood = {}, bool hold = false);
     void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
     void Forget() { current_.clear(); }
 
@@ -156,8 +165,72 @@ float Distance(const coop::protocol::Vec3& a, const coop::protocol::Vec3& b);
 inline constexpr std::uint64_t kIdleUs = 15'000'000;
 inline constexpr std::uint64_t kIdleAvoidUs = 10'000'000;
 inline constexpr std::uint64_t kLostUs = 3'000'000;
+// design-boss-twinrova-ganondorf-0144 phase G1 (a player's Ganondorf stood minutes with nobody to go at): a steered boss
+// in its fight never stays without an actor in slot 0. Lost for kLostUs = refill (Said::refill: Steer puts a player
+// back with the game's own SetTargetInfo), again every kRefillUs while it lasts; judged by the slot, never by
+// stillness. Not while quiet (an event, its stun). The permission risk (coop_boss_native.h KeepsLinkAsAttacker, N2):
+// a second idle at the same player's copy with no act at it since the first keeps that copy out for kIdleAvoidLongUs.
+// An act at a player = its sign changed or a hit while slot 0 named that player for kAimSettledUs (the walk carries
+// no attack attribute here: the nearest sign of an attack start).
+inline constexpr std::uint64_t kRefillUs = 3'000'000;
+inline constexpr std::uint64_t kIdleAvoidLongUs = 60'000'000;
+inline constexpr std::uint64_t kAimSettledUs = 1'000'000;
 // A boss that moved this far from where it last acted acts too (a walk or a circle in one looping animation).
 inline constexpr float kMovedM = 1.0f;
+// G1: who goes back in an empty slot 0: our own Link when it is up and here (the game's attack permission is surely
+// its, coop_boss_native.h KeepsLinkAsAttacker), else the policy's pick; nobody: none.
+std::optional<std::uint8_t> RefillWho(bool our_link_up, const std::optional<Pick>& pick);
+
+// G1: the game's own "this actor is the target" put into an empty slot 0, as OneShotTargetSetTargetInfoByPtr does:
+// main+0x9dfe50 (slot, const slot* src) clears the slot, takes src's kind (+0x12a) and, for kind 2, tail-calls
+// main+0x9df6c0, which copies src's ActorLink (+0x08, bound only while its generation holds), its id (+0x00, checked
+// against the actor's +0x458) and its +0x20..+0xdf (affiliation +0xdf). Read from the main dump with capstone. Our src
+// is a block of our own (the game's malloc, once): the image of a slot the game's own clear leaves (+0xa4/+0xb4/
+// +0xc4 1.0f, +0xd0..+0xdb -1, +0xdd 2, +0xde 1), affiliation 3 (Player: the clear's own value, the perception
+// path's), kind 2, the actor's id, an unbound link (generation -1), which ActorLink::Set (link, actor, 0: no hold)
+// then binds. Two calls, two frames: Set, then SetTargetInfo. One ask at a time; each step waits for its call.
+inline constexpr std::uint64_t kMalloc = 0x14c6c90;          // main+, as coop_boss_native.h
+inline constexpr std::uint64_t kSetFromTargetInfo = 0x9dfe50;  // main+, CoopBossWatch::aim_addr
+inline constexpr std::uint64_t kActorId = 0x458;              // u32: the id a slot's +0x00 names (main+0x9df8d4)
+inline constexpr std::uint64_t kActorGeneration = 0x18;       // u32: what a bound link's generation equals
+inline constexpr std::size_t kScratchSize = 0x130;            // one Target slot
+inline constexpr std::uint64_t kStepUs = 1'000'000;           // a step whose call never came back is dropped
+struct RefillCall {
+    std::uint64_t function = 0;  // absolute
+    std::array<std::uint64_t, 3> x{};
+};
+std::array<std::uint8_t, kScratchSize> ScratchImage(std::uint32_t actor_id);
+class Refiller {
+public:
+    using Read = std::function<bool(std::uint64_t, void*, std::size_t)>;
+    using Write = std::function<bool(std::uint64_t, const void*, std::size_t)>;
+    enum class Step : std::uint8_t { none, malloc, link, set };
+    // Put actor in slot (a boss's slot 0) for boss; replaces an ask not yet linked.
+    void Ask(std::uint64_t boss, std::uint64_t slot, std::uint64_t actor, std::uint64_t now_us);
+    // This frame's call, or none (no ask, a call in flight). said gets a line to log, when there is one.
+    std::optional<RefillCall> Next(std::uint64_t main, std::uint64_t now_us, const Read& read, const Write& write,
+                                   std::string* said = nullptr);
+    void Done(std::uint64_t result);  // the call of this frame came back (x0)
+    Step Pending() const { return pending_; }
+    std::uint64_t Block() const { return block_; }
+    std::uint32_t Refilled() const { return refilled_; }
+    void Forget() {  // the block stays (one per session)
+        ask_.reset();
+        pending_ = Step::none;
+    }
+
+private:
+    struct AskOf {
+        std::uint64_t boss = 0, slot = 0, actor = 0, at = 0;
+        bool linked = false;
+    };
+    std::optional<AskOf> ask_;
+    Step pending_ = Step::none;
+    std::uint64_t pending_at_ = 0;
+    std::uint64_t block_ = 0;
+    std::uint32_t refilled_ = 0;
+};
+
 class Keeper {
 public:
     struct Seen {
@@ -167,12 +240,15 @@ public:
         std::optional<std::uint8_t> aimed;  // whom the policy has it go at now
         std::uint8_t kind = 0;         // slot 0's kind byte (said with a loss)
         std::optional<coop::protocol::Vec3> at;  // its place (moved kMovedM = it acts)
+        bool quiet = false;            // G1: an event runs or it is stunned: no refill (the loss clock restarts)
     };
     struct Said {
         bool idle = false;
         std::optional<std::uint8_t> avoided;  // idle: whom it stops going at for kIdleAvoidUs
         bool lost = false;
         std::uint64_t lost_us = 0;
+        bool refill = false;           // G1: put a player back in slot 0 now
+        bool avoid_long = false;       // G1: the avoid is kIdleAvoidLongUs (said once per player)
     };
     Said See(std::uint64_t boss, std::uint64_t now_us, const Seen& seen);
     // An avoided player is not ok while the avoid lasts, unless nobody else is ok.
@@ -193,6 +269,59 @@ private:
         std::uint64_t lost_at = 0;
         bool lost_said = false;
         std::optional<coop::protocol::Vec3> moved_from;  // its place when it last acted or moved
+        std::uint64_t refill_at = 0;  // G1: the last refill of this loss (0: none yet)
+        std::optional<std::uint8_t> aimed;  // G1: whom slot 0 named, since aimed_at
+        std::uint64_t aimed_at = 0;
+        std::optional<std::uint8_t> idle_at;  // G1: whom the last idle was at
+        bool acted_at_idle = false;  // G1: it acted at idle_at since that idle
+        std::uint32_t long_said = 0;  // G1: bit n: the long avoid of player n was said
+    };
+    std::map<std::uint64_t, State> state_;
+};
+
+// design-boss-darklink-morpha-0144 phase C1: Morpha and her tentacles go at every player on land.
+// - LandOnly: her QueryTargetIsSwim (LandBattle actionseq.root [4]) picks her attack from her target's swimming, which a
+//   friend's real-Player copy may not show. So another player is a candidate only while their own game says they are
+//   not in the water: the InWater bit of their sample's as_move (kAsVarMoveBools; not sent by an older build: on land).
+//   Our own Link is always a candidate (the game reads it itself); nobody else on land: our Link, as before.
+// - FollowsRoot: each tentacle (its own search, Tentacle.root [4] TargetSearchAndSet) is set to its body's pick of the
+//   same frame; with no pick of the body this frame (not ours, not read) it is left to its own search.
+// - KeepsOurLink: the Spin attack is the grab (Tentacle.root [40] case 2 -> MorphaTentacleSpin, whose
+//   OneShotEnemyRequestPredationEatDamageToPlayer and Ridable act on the real Link). While her NowTentacleAttack
+//   (carried, CoopBrainState kKeys) is kMorphaSpin, body and tentacles go at our Link. Not read: the body is steered,
+//   the tentacles are left to their own search (the design's fallback).
+// - AttackHold: her pick changes only between attacks: at a change of her attack keys (NowTentacleAttack,
+//   NextTentacleAttack) and kAttackWindowUs after it; unchanged for kAttackHoldMaxUs (keys that do not move): not held.
+inline constexpr std::string_view kMorpha = "Enemy_DungeonBoss_Morpha";
+inline constexpr std::string_view kMorphaTentacle = "Enemy_DungeonBoss_Morpha_Tentacle";
+// The tentacle attack enum (Enemy_DungeonBoss_Morpha_Tentacle.root.ainb [40]'s cases): 0 Slam, 2 Spin, 3 Slap
+// (SlapSubFastBack), 4 Swarm, 5 SpinSub, 8 SwarmRandom.
+inline constexpr std::int32_t kMorphaSpin = 2;
+inline constexpr std::uint64_t kAttackWindowUs = 500'000;
+inline constexpr std::uint64_t kAttackHoldMaxUs = 10'000'000;
+// The bosses whose other candidates must be on land (Morpha).
+bool LandOnly(std::string_view actor);
+// The root whose pick a part takes (Morpha's tentacle: Morpha), none for every other actor.
+std::optional<std::string_view> FollowsRoot(std::string_view actor);
+// Morpha or her tentacle while her NowTentacleAttack is the Spin (grab): our Link only. Not read: false.
+bool KeepsOurLink(std::string_view actor, std::optional<std::int32_t> now_attack);
+// LandOnly: every other player whose bit is set in `in_water` (bit n: player n) is not ok. Our Link (0) stays.
+void FilterLand(std::span<Candidate> candidates, std::uint32_t in_water);
+// KeepsOurLink: only our Link stays ok.
+void FilterOurLink(std::span<Candidate> candidates);
+// A player sample's as_move bits say InWater (kAsVarMoveBools). No as_move: false.
+bool InWaterBits(std::uint32_t as_move_bits);
+class AttackHold {
+public:
+    // True: keep the pick. sign: her attack keys as one value (nothing: not read -> never held).
+    bool Held(std::uint64_t boss, std::uint64_t now_us, std::optional<std::uint64_t> sign);
+    void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
+    void Forget() { state_.clear(); }
+
+private:
+    struct State {
+        std::uint64_t sign = 0;
+        std::uint64_t since = 0;  // when the sign last changed (an attack boundary)
     };
     std::map<std::uint64_t, State> state_;
 };

@@ -32,6 +32,9 @@ $env:OOT_COOP_KIT_START = '1'
 . (Join-Path $PSScriptRoot 'hosting.ps1')
 . (Join-Path $PSScriptRoot 'relay-join.ps1')
 . (Join-Path $PSScriptRoot 'invite.ps1')
+# Squadala.exe's hidden console: Read-Host (here and in every script this one runs with &) shows it (console-mode.ps1).
+$consoleMode = Join-Path $PSScriptRoot 'console-mode.ps1'
+if (Test-Path -LiteralPath $consoleMode) { . $consoleMode }
 $kit = Split-Path -Parent $PSScriptRoot
 # (Start Squadala's start log: this script's lines too, when start.ps1 began one, kit-paths.ps1 Start-KitStartLog)
 [void](Start-KitStartLog $kit)
@@ -61,6 +64,7 @@ function Clear-KeysTypedAhead {
     [void](Clear-KitKeysAhead)   # (kit-paths.ps1: a local co-op digit is kept, row 302)
 }
 function Read-YesNo([string]$Question, [int]$Seconds) {
+    if (Get-Command Show-KitConsole -ErrorAction SilentlyContinue) { [void](Show-KitConsole) }   # (Squadala.exe's hidden console)
     $redirected = $true
     try { $redirected = [Console]::IsInputRedirected } catch { }
     if ($redirected) {

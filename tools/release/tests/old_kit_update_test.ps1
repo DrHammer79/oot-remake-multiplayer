@@ -52,6 +52,8 @@ try {
     $kit = @(Get-ChildItem -LiteralPath $play -Directory)[0].FullName
     # The old kit's home: "Squadala files\" when it is a clean kit itself (0.14.0 on, design-kit-cleanup), else its top.
     $oldClean = Test-Path -LiteralPath (Join-Path $kit 'Squadala files\scripts\update.ps1')
+    # (the old kit's own top, as unzipped: a Revert to it gives this top back; a newer kit may add top files, Squadala.exe)
+    $oldTop = @(Get-ChildItem -LiteralPath $kit | ForEach-Object Name | Sort-Object)
     $okh = if ($oldClean) { Join-Path $kit 'Squadala files' } else { $kit }
     $oldVersion = ([System.IO.File]::ReadAllLines((Join-Path $okh 'VERSION.txt'))[0])
     Write-Host "old kit: $oldVersion$(if ($oldClean) { ' (clean kit)' })"
@@ -193,6 +195,8 @@ try {
     $newTop = @(Get-ChildItem -LiteralPath $newKit -File:(-not $newClean) | ForEach-Object Name | Sort-Object)
     Check ((Compare-Object $top $newTop).Count -eq 0) "the kit's top folder is the new kit's [$($top -join ', ')]"
     Check (Test-Path -LiteralPath (Join-Path $kit 'Start Squadala.bat')) 'the start file Start Squadala.bat is there'
+    # design-launcher-exe-0144 N1: the old updater installs the launcher it does not know by name (any top file of the new kit).
+    if ($files -contains 'Squadala.exe') { Check (Test-Path -LiteralPath (Join-Path $kit 'Squadala.exe') -PathType Leaf) 'N1: Squadala.exe (new top file) is at the top' }
     Check (-not (Test-Path -LiteralPath (Join-Path $kit 'Start OoT Co-op.bat'))) 'one start file: Start OoT Co-op.bat was removed (by the old MANIFEST.txt)'
     # The new kit's first start (play.ps1 -NoUpdate after the old updater: update.ps1 -Tidy) moves a shortcut that started it.
     $links = Join-Path $Work 'links'
@@ -237,9 +241,9 @@ try {
         $ErrorActionPreference = 'Stop'
         $back = if (Test-Path -LiteralPath (Join-Path $okh 'VERSION.txt')) { [System.IO.File]::ReadAllLines((Join-Path $okh 'VERSION.txt'))[0] } else { '' }
         if ($oldClean) {
-            # (a clean old kit: back on it in the same clean layout, the top the same entries)
+            # (a clean old kit: back on it in the same clean layout, the top its own entries again)
             $topB = @(Get-ChildItem -LiteralPath $kit | ForEach-Object Name | Sort-Object)
-            Check ($code -eq 0 -and $back -eq $oldVersion -and (Compare-Object $topB $newTop).Count -eq 0) "Revert: back on $oldTag, the clean layout [$code, $back] [$($topB -join ', ')] [$(@($o | Select-Object -Last 2) -join ' / ')]"
+            Check ($code -eq 0 -and $back -eq $oldVersion -and (Compare-Object $topB $oldTop).Count -eq 0) "Revert: back on $oldTag, the clean layout [$code, $back] [$($topB -join ', ')] [$(@($o | Select-Object -Last 2) -join ' / ')]"
         } else {
             Check ($code -eq 0 -and $back -eq $oldVersion -and -not (Test-Path -LiteralPath $kh)) "Revert across: back on $oldTag, the old layout [$code, $back] [$(@($o | Select-Object -Last 2) -join ' / ')]"
         }

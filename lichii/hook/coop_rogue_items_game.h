@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Item upgrades in the game (design-rogue-item-upgrades-0144 P1a; the pure rules are coop_rogue_items.h). The Effect
+// Runner's game side (coop_rogue_effects_game.cpp) calls in at three places:
+//   - its Life step, after its Judge said the hit is none of the Runner's made actors, on a body that is not our Link:
+//     OnHit attributes the hit to one of our items, answers the SCALE rows' sum and hands the strike to the calc thread;
+//   - its calc caller (Next, under its lock): Step reads the enemies, our shots (solo) and the pieces our Link holds,
+//     turns each strike into MAKE orders (Item_Bomb set off at the hit place, the Runner's own make path: attribution,
+//     self-hit drop, LiveCap, the spawn sync's effect bit) and COND starts (CoopStatus' start request, own enemies);
+//   - its chat (dev switch): /rogue item <id> [level], /rogue item off, /rogue cond <type>.
+// Mode off: nothing is armed, OnHit returns on its first load and the chat refuses without LICHII_COOP_ROGUE_DEV=1.
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace CoopPuppet {
+class Guest;
+}
+
+namespace CoopRogueItemsGame {
+
+// Any thread.
+bool Armed();   // an item row is owned
+bool Busy();    // a dev cond or a condition's proof lines are still to come
+// A pick (the Runner's ArmRow, dev false) or the dev command (dev true: trial rows too). The chat's line.
+std::string Arm(std::string_view id, int level, bool dev);
+void Disarm();
+std::string Show();  // "razor_boomerang 2, bomb_arrows 1" (none: empty)
+
+// The Life step (any game thread). 'life': the struck body's Life component; 'sum' after Difficulty; 'attacker' the
+// record's attacker (0: none). The sum after the item's SCALE rows (unchanged when the hit is none of our items).
+std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker);
+
+// /rogue item ... and /rogue cond ... (the effects' OnChat asks first; the dev switch is its check). Nothing: not ours.
+std::optional<std::string> OnChat(std::string_view text);
+
+// One actor of a MAKE for the Runner's make path.
+struct MakeOrder {
+    std::string_view row;    // the item row's id (the table's own text)
+    int level = 1;
+    std::string_view thing;  // the actor's name (the table's own text)
+    bool set_off = false;
+    std::array<float, 3> at{};
+    std::uint32_t delay_ms = 0;
+};
+// The calc thread (the Runner's Next, its lock held). 'link': our Link's actor (0: none or held); 'room': the made
+// actors LiveCap still allows. The make orders of this frame's strikes.
+std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link, std::size_t players,
+                            std::size_t room, std::uint64_t now_ms);
+// A scene swap: strikes, cooldowns, spins and the enemy reads forgotten (the owned rows stay).
+void Clear();
+
+}  // namespace CoopRogueItemsGame

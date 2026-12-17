@@ -5697,7 +5697,7 @@ class NupTest(unittest.TestCase):
                 n.read("Pack/Nope.zs")
 
     def test_nup_files_has_the_stand_in_sources(self):
-        from puppet_pack import native_copy, tag_table
+        from puppet_pack import look_items, native_copy, tag_table
         # The pack built from a .nup (before this fix) had "shots": []: only REQUIRED was extracted, so
         # every STAND_INS source was "left out". They are read from the .nup when it has them.
         self.assertEqual({f"Pack/Actor/{src}.pack.zs" for src, _ in build.STAND_INS} |
@@ -5717,7 +5717,11 @@ class NupTest(unittest.TestCase):
                           asb_carry.RUTO_MODEL + ".zs"} |   # (puppet-carry-0121: asb_carry.RUTO_SKELETON's source)
                          {native_copy.PLAYER_DEATH_TABLE,     # 0.13.0 gate: the native copies' death table,
                           f"Pack/Actor/{build.FIELD_STAND_INS[0][1]}.pack.zs",   # the Din's Fire dome's source,
-                          tag_table.GLOB},                     # the _Pvp players' tags (NupFilesCoverTest)
+                          tag_table.GLOB} |                    # the _Pvp players' tags (NupFilesCoverTest)
+                         # design-native-copies-uses-0144 U2: the gear twins' items the looks do not extract, and
+                         # the shields' shared collection (ResidentCommon)
+                         {f"Pack/Actor/{i}.pack.zs" for i in native_copy.GEAR if i not in look_items.ITEMS} |
+                         {native_copy.GEAR_SHARED_PACK},
                          set(dumpcheck.OPTIONAL))
         seed = "Pack/Actor/Shootable_DekuSeed.pack.zs"
         nup.write_nup(self.path, [(self.TID, 0, nup.KIND_BASE, dict(self.base, **{seed: (b"seed", nup.CODEC_RAW)}))])

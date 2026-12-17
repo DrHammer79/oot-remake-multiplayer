@@ -60,9 +60,10 @@ def find_romfs(mod_dir):
     for cand in (os.path.join(mod_dir, "romfs"), mod_dir):
         model_dir = os.path.join(cand, "Model")
         if os.path.isdir(model_dir) and any(n.startswith("Armor_") for n in os.listdir(model_dir)):
-            # (review-0144-cf: a tunic set, design-custom-models-0145 phase 3, said as such, not as a broken folder)
-            raise SkinError(f"{mod_dir}: a tunic model only (Model/Armor_*): tunics come in a later version; this one "
-                            "takes Link's body (Model/Player_Adult or Player_Child)")
+            # (review-0144-cf: a tunic set alone, said as such, not as a broken folder; phase 3 wears a tunic on the
+            # model it is made for: its files go into that model's folder, beside its body)
+            raise SkinError(f"{mod_dir}: a tunic model only (Model/Armor_*): a tunic goes into the folder of the model "
+                            "it is made for, beside its body (romfs/Model/Player_Adult or Player_Child)")
     raise SkinError(f"{mod_dir}: no romfs folder with Pack/Actor or Model/Player_<Age>.Player_<Age>.bfres.zs in it")
 
 
@@ -71,9 +72,11 @@ class Skin:
     table (or None), `files` its romfs files by path (with .zs). design-custom-models-0145: `sources` maps a
     pack path to the mod's own file when they differ (the model-only form's renamed player model), `sizes` the
     size-table entries the checks measured (coop_models K10), `projects[variant]` the model-only form's own model
-    project (CoopSkin_<id>_<Age>; None for the pack form), `hash` the folder's identity (coop_models.folder_hash)."""
+    project (CoopSkin_<id>_<Age>; None for the pack form), `hash` the folder's identity (coop_models.folder_hash),
+    `armors` the model-only form's tunics {item: project} (phase 3, coop_models.check_armors)."""
 
-    def __init__(self, skin_id, romfs, members, table, files, sources=None, sizes=None, projects=None, hash=None):
+    def __init__(self, skin_id, romfs, members, table, files, sources=None, sizes=None, projects=None, hash=None,
+                 armors=None):
         self.id = skin_id
         self.romfs = romfs
         self.members = members
@@ -83,6 +86,7 @@ class Skin:
         self.sizes = sizes or {}
         self.projects = projects or {}
         self.hash = hash
+        self.armors = armors or {}
 
     @property
     def model_only(self):
@@ -174,6 +178,7 @@ def _load_model_only(skin_id, mod_dir, romfs, scanned, dicts, read, game):
         coop_models.check_layout(mod_dir, romfs, scanned)
         models, tex_sizes, model_sizes = coop_models.check_model_only(
             romfs, files, dicts, read, game_read, game_has, game_table, ours)
+        armors = coop_models.check_armors(romfs, files, dicts, read, game_read, game_has, game_table)
         members = {}
         for v in models:
             if v not in game_members:
@@ -182,18 +187,25 @@ def _load_model_only(skin_id, mod_dir, romfs, scanned, dicts, read, game):
     except coop_models.ModelError as e:
         raise SkinError(str(e))
     sources, sizes, out = {}, dict(tex_sizes), []
+    tunics = {rel: item for item, (rel, _) in armors.items()}
     for f in files:
         v = next((v for v, rel in models.items() if rel == f), None)
-        if v is None:
+        if v is not None:
+            dst = coop_models.skin_model(skin_id, v)
+            sizes[dst] = model_sizes[v]
+        elif f in tunics:
+            # (phase 3: its tunic under the skin's own project, as the body; the game's tunic is never written)
+            dst = coop_models.gear_model(skin_id, tunics[f])
+            sizes[dst] = armors[tunics[f]][1]
+        else:
             out.append(f)
             continue
-        dst = coop_models.skin_model(skin_id, v)
         sources[dst] = os.path.join(romfs, *f.split("/"))
-        sizes[dst] = model_sizes[v]
         out.append(dst)
     return Skin(skin_id, romfs, members, None, out, sources=sources, sizes=sizes,
                 projects={v: coop_models.project(skin_id, v) for v in models},
-                hash=coop_models.folder_hash(romfs, files, read))
+                hash=coop_models.folder_hash(romfs, files, read),
+                armors={item: coop_models.gear_project(skin_id, item) for item in armors})
 
 
 def model_info(members, components):
@@ -384,8 +396,26 @@ def gear_items(skin, dicts, read, game_has=None, game_read=None, log=None):
     out = []
     folder = os.path.join(skin.romfs, "Pack", "Actor")
     have = set(skin.files)
-    if skin.model_only or not os.path.isdir(folder):
-        return out   # (the model-only form: no gear of its own until phase 3)
+    if skin.model_only:
+        # Phase 3 (r2.3): each tunic it brings: a copy of the GAME's item pack naming the mod's tunic model under the
+        # skin's own project (coop_models.gear_model), as the body's; the game's item is never changed.
+        for item, project in sorted(skin.armors.items()):
+            game_pack = f"Pack/Actor/{item}.pack.zs"
+            got = None
+            if game_has is not None and game_read is not None and game_has(game_pack):
+                try:
+                    members = sarc.read(dicts.decompress(game_read(game_pack)))
+                    got = model_info_of(members, item)
+                except Exception:  # noqa: BLE001 - the game's pack unreadable: said below
+                    got = None
+            if got is None or got[0] != item:
+                if log is not None:
+                    log(f"skin {skin.id}: {item} left out: the game's {item} pack is not one this tunic fits")
+                continue
+            out.append((item, members, got[0], project, got[2]))
+        return out
+    if not os.path.isdir(folder):
+        return out
     for name in sorted(os.listdir(folder)):
         if not name.endswith(".pack.zs") or not name.startswith(GEAR_PREFIXES):
             continue

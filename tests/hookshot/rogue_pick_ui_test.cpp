@@ -433,3 +433,17 @@ TEST_CASE("rogue pick ui P4: after a load the pictures are made again, with no r
     CHECK_FALSE(g.visible[PaneOf("A_Guide_00")]);
     CHECK(g.visible[PaneOf("Pa_RogueLine_0")]);
 }
+
+TEST_CASE("rogue pick ui P1b: an item upgrade shows its item's own icon") {
+    namespace lv = CoopRogueLevel;
+    auto id_of = [](std::string_view arsenal) -> std::uint8_t {
+        for (const auto& r : lv::Table()) {
+            if (lv::ArsenalId(r.id) == arsenal) return r.id;
+        }
+        return 0;
+    };
+    CHECK(ru::PictureOf(id_of("bomb_arrows"), 1) == "Item_Arrow_Normal");
+    CHECK(ru::PictureOf(id_of("razor_boomerang"), 2) == "Item_Boomerang");
+    CHECK(ru::PictureOf(id_of("heavy_hammer"), 1) == "Item_Hammer");
+    CHECK(ru::PictureOf(id_of("spin_burst"), 1) == "Weapon_Sword_Kokiri");
+}
