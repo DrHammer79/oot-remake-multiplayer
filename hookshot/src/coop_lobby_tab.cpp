@@ -514,7 +514,9 @@ std::vector<Tab::Line> Tab::Lines() const {
             note("They can join again.");
         } else {
             note("They cannot join again under any name");
-            note("until you unban them.");
+            // (only a game that rules the kept list keeps the ban past this session: a next host after a hand-over, a
+            // seat's ban and an older server's ban end with the session, protocol.md "Kept bans")
+            note(lobby_.bans.rules ? "until you unban them." : "while this game lasts.");
         }
         action("No, stay", Act::kNo, "Keeps them in the game.");
         action("Yes", Act::kYes, kick ? "Kicks them now." : "Bans them now.");
