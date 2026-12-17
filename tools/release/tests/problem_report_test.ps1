@@ -412,6 +412,18 @@ foreach ($c in @(
     @{ l = '[hos host] coop: bosses: Gohma: its own move made late was not taken by the game (3: its slot had taken a request this frame)'; r = $false }
 )) { Check ((Test-ProblemLine $c.l) -eq (-not $c.r)) "filter-18 routine=$($c.r): $($c.l)" }
 
+# filter-32 (0144): held Link's void-out not taken and a made actor not run yet are quiet; the near lines still count
+foreach ($c in @(
+    @{ l = '[hos host] coop: lift: our held Link''s own PreAbyss (the game''s void-out reaction) not taken 4 times in this hold'; r = $true }
+    @{ l = '[hos host] coop: lift: our held Link''s own PreAbyss (the game''s void-out reaction) not taken: it is in P2''s hands at 1.00 -2.00 3.00'; r = $true }
+    @{ l = '[hos host] coop: lift: our held Link''s own PreAbyss (the game''s void-out reaction) not taken: it is in P2''s hands (place not read)'; r = $true }
+    @{ l = '[hos host] coop: puppet: P2 Carry_Pvp made (actor 0x2ade188, state 3) but not run by the game after 10000 ms: kept and waited for (not a failed create)'; r = $true }
+    @{ l = '[hos host] coop: puppet: P1 Dm_Npc_Navi_Look1 made (actor 0x2ade190, state 5) but not run by the game after 10000 ms: kept and waited for (not a failed create)'; r = $true }
+    @{ l = '[hos host] coop: puppet: P1: actor 0x12 is a stray (its create timed out): deleted'; r = $false }
+    @{ l = '[hos host] warning: coop: native player: P2''s real Player was made but not run by the game in 10000 ms, 3x: P2''s copy is the plain puppet until our next zone load (failure 1 of 3 this session) (the other players keep theirs)'; r = $false }
+    @{ l = '[hos host] coop: lift: our held Link''s own PreAbyss (the game''s void-out reaction) not taken: something else failed'; r = $false }
+)) { Check ((Test-ProblemLine $c.l) -eq (-not $c.r)) "filter-32 routine=$($c.r): $($c.l)" }
+
 # filter-19 (0142): another release's turned-away join and the cooldown ask are quiet; the near lines still count
 foreach ($c in @(
     @{ l = '[hos host] coop: multiplayer tab: the pause menu''s Multiplayer page says: Turned away: wrong protocol version'; r = $true }
