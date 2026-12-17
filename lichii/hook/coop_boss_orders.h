@@ -236,6 +236,21 @@ public:
     Counts GetCounts() const;
     std::vector<std::string> TakeNotes();
 
+    // build-twinrova-sisters-idle-0144 P2 (rca-twinrova-sisters-idle-0144; asked by coop_boss_sisters.h): our game
+    // decides for both of Twinrova's sisters, and its manager gave neither an order for kSilentFrames (the longest gap
+    // seen in a fight that goes on is about 1050). `blocked`: no time to judge (an event, our Link down, a Mirror Shield
+    // cycle, ...): counted from now. At most kMaxSilentTries until its next order.
+    struct Silence {
+        std::uint64_t kotake = 0;  // their actors
+        std::uint64_t koume = 0;
+        int tries = 0;  // this one's number, from 1
+    };
+    static constexpr std::uint64_t kSilentFrames = 1500;
+    static constexpr int kMaxSilentTries = 3;
+    // The sisters' actors (kotake, koume; tries 0) while our game decides for both, else nothing.
+    std::optional<Silence> OurSisters() const;
+    std::optional<Silence> ManagerSilent(bool blocked);
+
 private:
     enum class Kind : std::uint8_t { orders, tiles, hand };
     struct Entry {
@@ -335,6 +350,9 @@ private:
     std::size_t pending_tile_bit_ = 0;
     Sweep sweep_;
     std::uint64_t frame_ = 0;  // Step's frames (a sweep's ranks are fixed the frame after its last mark)
+    std::uint64_t silent_from_ = 0;  // ManagerSilent: counted from this frame_
+    int silent_tries_ = 0;
+    std::optional<Silence> SistersLocked() const;  // (mutex_ held)
     bool noted_no_tile_entry_ = false;
 };
 
