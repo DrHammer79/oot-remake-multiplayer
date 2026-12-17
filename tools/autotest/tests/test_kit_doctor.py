@@ -423,6 +423,15 @@ class V4Start(unittest.TestCase):
                          (inst["home"], inst["cache"], "pipe-A"))
         self.assertEqual((p.pid, p.image), (41, "C:/build/longshot-game.exe"))
 
+    def test_the_shader_preparing_child_is_never_the_game(self):
+        text = ("40|12|C:/build/longshot-game.exe|\"C:/build/longshot-game.exe\" --prepare-shaders\n"
+                "41|12|C:/build/longshot-game.exe|\"C:/build/longshot-game.exe\" --profile A\n"
+                "junk line\n"
+                "42|12|C:/Program Files/x/longshot-game.exe|\n")
+        self.assertEqual(kd.hookshot.parse_v4_children(text),
+                         [(41, 12, "C:/build/longshot-game.exe"), (42, 12, "C:/Program Files/x/longshot-game.exe")])
+        self.assertEqual(kd.hookshot.parse_v4_children(""), [])
+
     def test_a_builder_that_ends_first_is_said(self):
         with self.assertRaisesRegex(RuntimeError, "ended .exit 3. before it started the game"):
             kd.hookshot.v4_game(FakeBuilder(40, 3), children=lambda: [], sleep=lambda s: None)
