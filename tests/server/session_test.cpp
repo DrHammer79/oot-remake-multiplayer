@@ -14773,7 +14773,7 @@ TEST_CASE("known players: 10 active minutes make a player known, 12 idle ones do
   SessionConfig config = id_config(host, 0);
   config.public_game = true;
   config.dedicated = true;
-  config.known_minute_us = 500'000;   // (a "minute" of half a second)
+  config.known_minute_us = 2'000'000;   // (a "minute" of 2 s: one chat line in each is within the chat rate)
   Harness h(config);
   fake_relay(h);
   const auto join = [&](std::uint8_t n, std::uint8_t player) {
@@ -14785,7 +14785,7 @@ TEST_CASE("known players: 10 active minutes make a player known, 12 idle ones do
     stand(h, 2, (minute % 2) == 0 ? 0.0f : 0.3f);                  // jitters in place
     h.receive(3, Chat{0, "hello"}, kChannelSession);               // stands and chats
     h.receive(4, Pong{h.now}, kChannelSession);                    // only there
-    h.run(500'000);
+    h.run(2'000'000);
   }
   CHECK(h.session.known_players().known(p_of(host, 1)));
   CHECK_FALSE(h.session.known_players().known(p_of(host, 2)));
@@ -14800,6 +14800,70 @@ TEST_CASE("known players: 10 active minutes make a player known, 12 idle ones do
   CHECK_FALSE(join(14, 1));
   CHECK(h.session.admin("/kicknew 5", h.now) == "kicked 3 new players");   // (4, 11 and 12)
   CHECK(h.session.player_count() == 2);
+}
+
+TEST_CASE("idle seats: a full public game gives the longest idle new player's seat to a joiner, never otherwise") {
+  for (const bool dedicated : {false, true}) {
+    SessionConfig config = dedicated ? dedicated_public_config() : public_config();
+    config.max_players = 4;
+    Harness h(config);
+    fake_relay(h);
+    REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+    for (ConnectionId id = 2; id <= 4; ++id) REQUIRE_FALSE(new_player(h, id, static_cast<int>(id)));
+    for (ConnectionId id = 1; id <= 4; ++id) stand(h, id, 0.0f);
+    later(h, 60);
+    if (dedicated) stand(h, 1, 5.0f);
+    stand(h, 2, 5.0f);                                             // (idle from here: a minute less than 3)
+    later(h, 539);
+    stand(h, 4, 0.2f);                                             // (jitter)
+    h.receive(4, Chat{0, "hi"}, kChannelSession);
+    CHECK(new_player(h, 10, 10) == kFull);                         // full, nobody idle for 10 minutes yet
+    CHECK(h.session.player_count() == 4);
+    later(h, 61);
+    stand(h, 2, 5.2f);
+    CHECK(h.session.player_count() == 4);                          // idle, but nobody asks for the seat
+    CHECK_FALSE(new_player(h, 11, 11));                            // 3 goes (2 is idle too, for less long)
+    CHECK(all_to<Refused>(h, 3).front() == Refused{RefuseReason::kicked});
+    CHECK(all_to<Refused>(h, 2).empty());
+    CHECK(said(h, 2, "N3 was taken out: idle for 11 minutes, and the game is full"));
+    CHECK(h.session.player_count() == 4);
+    CHECK(h.session.stats().idle_taken_out == 1);
+    h.session.disconnected(11, h.now);
+    h.collect();
+    CHECK_FALSE(new_player(h, 12, 3, 1));                          // no hold: it may come back
+  }
+  SessionConfig config;   // a private game: never
+  config.max_players = 2;
+  Harness h(config);
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(new_player(h, 2, 2));
+  later(h, 3600);
+  CHECK(new_player(h, 3, 3) == kFull);
+  CHECK(h.session.player_count() == 2);
+}
+
+TEST_CASE("idle seats: the pace turns a joiner away before any idle player loses the seat, a split-screen player counts") {
+  SessionConfig config = public_config();
+  config.max_players = 4;
+  config.new_joins_per_minute = 1;
+  Harness h(config);
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(new_player(h, 2, 2));
+  h.receive(2, LocalJoin{1, "Seat"}, kChannelSession);
+  later(h, 61);
+  REQUIRE_FALSE(new_player(h, 3, 3));
+  REQUIRE(h.session.player_count() == 4);
+  later(h, 660);
+  CHECK_FALSE(new_player(h, 4, 4));                                // 2 goes, its split-screen player with it
+  CHECK(all_to<Refused>(h, 2).size() == 1);
+  CHECK(h.session.player_count() == 3);
+  h.receive(4, LocalJoin{1, "Seat4"}, kChannelSession);
+  REQUIRE(h.session.player_count() == 4);
+  CHECK(new_player(h, 5, 5) == kFull);                             // (3 is idle, but the pace is used up)
+  CHECK(h.session.stats().idle_taken_out == 1);
+  CHECK(h.session.player_count() == 4);
 }
 
 TEST_CASE("votekick: a player in for less than 5 minutes has no vote and is not counted, a known one votes at once") {
