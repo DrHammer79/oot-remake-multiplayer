@@ -103,6 +103,7 @@ void Frame(const std::optional<coop::host::PlayerReading>& reading, const ReadUI
     if (in_play) {
         f.scene = *reading->scene;
         f.busy = reading->event_running.value_or(false) || reading->in_menu.value_or(false);
+        f.link = reading->link_actor;
     }
     f.now_ms = now_ms;
     CoopHvPlace::Mover::Step step;

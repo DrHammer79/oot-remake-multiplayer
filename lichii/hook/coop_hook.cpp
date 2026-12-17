@@ -402,6 +402,7 @@ struct FrameView {
     std::optional<Markers> markers;  // none: no camera
     std::string camera_note;         // for the panel, when the game runs
     bool event = false;              // our own event hides the others (and the game its HUD)
+    bool link = false;               // our Link's actor exists (PlayerReading::link_actor; MapView::link)
 };
 
 // The overlay's Camera from the game's: its matrix is row-major world to clip, the overlay's column-major view and
@@ -3002,6 +3003,7 @@ public:
         v.self = *frame_.position;
         v.adult = frame_.age == coop::protocol::Age::adult;
         v.event = frame_.event;
+        v.link = frame_.link;
         v.others.resize(frame_.others.size());
         for (std::size_t i = 0; i < frame_.others.size(); ++i) {
             const auto& s = frame_.others[i];
@@ -3766,6 +3768,7 @@ private:
         }
         if (reading) {
             view.position = reading->position;
+            view.link = reading->link_actor;   // (rca-trial-start-warp-0144: MapView::link)
             view.scene = reading->scene;
             view.age = reading->age;
             if (reading->scene) CoopKillGate::TheTable().SetScene(*reading->scene);  // (the count gate's hall rule)
@@ -5690,6 +5693,8 @@ void LocalFrameOff(Core::System& system, bool writes) {
                 solo.adult = facts.adult;
                 // Our own event (a cutscene, not the Ocarina, not another player's): G1, classified above.
                 solo.event = coop::host::local_event_hides(solo_running, solo_whose, solo_anim);
+                // rca-trial-start-warp-0144: the place outlives Link (issue #341): his actor itself (MapView::link).
+                solo.link = full ? full->link_actor : reader.find_player_actor().has_value();
             }
             g_solo_view.Publish(solo, CoopSoloView::Clock::now());
         }
@@ -6497,6 +6502,7 @@ bool CurrentMapView(MapView& out) {
     out.self = solo.self;
     out.adult = solo.adult;
     out.event = solo.event;
+    out.link = solo.link;
     out.others.clear();
     return true;
 }
