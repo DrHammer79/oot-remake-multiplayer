@@ -354,7 +354,7 @@ const std::vector<Command>& Commands() {
         {"/allow, /allow <player>",
          "The host only: lets in the player asking to join (first, or by name). Add always: no more asking."},
         {"/deny, /deny <player>",
-         "The host only: turns away the player asking to join. Add always: bans them, as /ban does."},
+         "The host only: turns away the player asking to join. Add always: bans them."},
     };
     return list;
 }
