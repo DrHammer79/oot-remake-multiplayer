@@ -636,6 +636,12 @@ Pad DownedOcarinaPad(const Pad& in, std::uint32_t read);
 // What it gets from a spectating player: the pause buttons and the camera
 // stick; Link does not move (A, the switch button, is ours).
 Pad SpectatorPad(const Pad& in);
+// fix-ganon-p2-starter-0144 P2: what the game gets from a player in `state` (downed: DownedPad; spectating:
+// SpectatorPad; else the read as it is). While `own_event` (coop::host::our_link_in_event: an event of OUR game
+// holds our Link; not another player's replayed here, not the free Ocarina) the read goes whole: the event's own
+// prompts (Ganon's Dm_FinalBattle_0010 waits at EventWaitForKeyInput for A, the Master Sword's Draw; the ending's
+// wait too) could not be pressed by a downed or spectating player. Its end gives the rules' pad back at once.
+Pad DownOrWatchPad(State state, bool own_event, const Pad& in, bool game_crawl = false);
 // What it gets from a player beside a downed one: everything but the revive button (pad::revive); A goes to the
 // game (its Lift of a downed young teammate, row 317).
 Pad ReviverPad(const Pad& in);

@@ -970,6 +970,20 @@ Pad SpectatorPad(const Pad& in) {
     return out;
 }
 
+Pad DownOrWatchPad(State state, bool own_event, const Pad& in, bool game_crawl) {
+    if (own_event) {
+        return in;
+    }
+    switch (state) {
+    case State::downed:
+        return DownedPad(in, game_crawl);
+    case State::spectating:
+        return SpectatorPad(in);
+    default:
+        return in;
+    }
+}
+
 Pad ReviverPad(const Pad& in) {
     Pad out = in;
     out.buttons &= ~pad::revive;
