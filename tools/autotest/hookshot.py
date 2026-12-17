@@ -28,6 +28,7 @@ log has them in order with its own lines (groups.py grades that log); a warp is 
 """
 import argparse
 import base64
+import contextlib
 import json
 import math
 import os
@@ -1602,6 +1603,54 @@ def exe_dir(game):
     return os.path.join(game, "bin") if os.path.isfile(os.path.join(game, "bin", "longshot.exe")) else game
 
 
+# ------------------------------------------------------------------------------- the session folder's json files
+# session.json and pids.json are written by more than one process (two live.py commands, the runner inside them).
+LOCK_LIMIT = 15.0   # s a writer waits for the lock
+LOCK_STALE = 5.0    # s after which a lock is a dead writer's (a write takes milliseconds)
+
+
+@contextlib.contextmanager
+def json_lock(folder, limit=LOCK_LIMIT, stale=LOCK_STALE):
+    """The session folder's one writer lock (session.lock), held for a read-change-write of its json files."""
+    path = os.path.join(folder, "session.lock")
+    end = time.monotonic() + limit
+    while True:
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except (FileExistsError, PermissionError):   # (PermissionError: Windows, the lock just being removed)
+            try:
+                if time.time() - os.path.getmtime(path) > stale:
+                    os.remove(path)
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() >= end:
+                raise TimeoutError("%s held for over %g s" % (path, limit))
+            time.sleep(0.02)
+    try:
+        yield
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def write_json_atomic(path, data):
+    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())   # (never another writer's temp file)
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1)
+    for i in range(20):   # (Windows: a reader holding the old file a moment refuses the replace)
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if i == 19:
+                raise
+            time.sleep(0.05)
+
+
 # ------------------------------------------------------------------------------- Longshot 4 (the v4 layout)
 # A v4 game is a Squadala home (the kit's install, or a lane copy such as oot-test-v4\A): install.json names the
 # version folder that holds Longshot.exe (the builder) and the co-op module (squadala\), and player 1's profile is
@@ -1686,6 +1735,7 @@ def v4_start(inst, env, log, say, popen=subprocess.Popen, game=None):
     pid, image = (game or v4_game)(builder)
     p = PidProcess(pid)   # (the game itself: quit, kill and the watchdog's job act on it, not the builder)
     p.image = image
+    p.builder = [builder.pid, lanes.hs.pid_started(builder.pid)]   # (it stays after the game: live.py ends it)
     return p
 
 
@@ -2075,18 +2125,21 @@ def run(a):
             return
         try:
             pids = {"games": {x: p.pid for x, p in procs.items()}, "server": server.pid if server else None,
-                    "images": {x: p.image for x, p in procs.items() if getattr(p, "image", None)}}
-            if getattr(a, "only", None):   # the session's other game and its server stay as they are
-                try:
-                    with open(os.path.join(out, "pids.json"), encoding="utf-8") as f:
-                        old = json.load(f)
-                except (OSError, ValueError):
-                    old = {}
-                pids = {"games": dict(old.get("games") or {}, **pids["games"]),
-                        "server": pids["server"] or old.get("server"),
-                        "images": dict(old.get("images") or {}, **pids["images"])}
-            with open(os.path.join(out, "pids.json"), "w", encoding="utf-8") as f:
-                json.dump(pids, f)
+                    "images": {x: p.image for x, p in procs.items() if getattr(p, "image", None)},
+                    "builders": {x: p.builder for x, p in procs.items() if getattr(p, "builder", None)}}
+            path = os.path.join(out, "pids.json")
+            with json_lock(out):
+                if getattr(a, "only", None):   # the session's other game, its server and clients stay as they are
+                    try:
+                        with open(path, encoding="utf-8") as f:
+                            old = json.load(f)
+                    except (OSError, ValueError):
+                        old = {}
+                    pids = dict(old, games=dict(old.get("games") or {}, **pids["games"]),
+                                server=pids["server"] or old.get("server"),
+                                images=dict(old.get("images") or {}, **pids["images"]),
+                                builders=dict(old.get("builders") or {}, **pids["builders"]))
+                write_json_atomic(path, pids)
         except OSError as e:
             say("pids.json not written: %s" % e)
 
