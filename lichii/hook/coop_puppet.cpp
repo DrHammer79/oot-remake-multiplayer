@@ -8851,7 +8851,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
                     park_why = "their look donor shows their pose";
                 } else if (!PlainMove(r)) {
                     native = false;
-                    const bool late = NativeMoves(r) && (!r.drawn || *r.drawn == 0);  // only the sample's age failed
+                    const bool late = NativeMoves(r) && (!r.drawn || *r.drawn == 0) && !r.downed;  // only the age failed
                     if (late) ++h.body_drops;
                     park_why = late ? "their sample is late: their look donor shows their pose"
                                     : "an action: their look donor shows their pose";
@@ -9651,6 +9651,7 @@ bool Planner::NativeMoves(const Remote& r) {
 bool Planner::PlainMove(const Remote& r) {
     if (!NativeMoves(r)) return false;
     if (r.drawn && *r.drawn != 0) return false;  // something in hand: their pose (design 3b's equipment phase widens it)
+    if (r.downed) return false;                   // DBNO (issue 86): their crawl is the pose
     return !r.sample_age_ms || *r.sample_age_ms <= CoopNativeKeep::kFreshMs;
 }
 

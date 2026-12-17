@@ -6323,6 +6323,11 @@ TEST_CASE("native body: PlainMove") {
     r.drawn = std::uint8_t{0};
     r.sample_age_ms = CoopNativeKeep::kFreshMs + 1;
     CHECK_FALSE(Planner::PlainMove(r));
+    r.sample_age_ms.reset();  // unset: fresh
+    CHECK(Planner::PlainMove(r));
+    r.downed = true;          // DBNO: their crawl is the pose
+    CHECK_FALSE(Planner::PlainMove(r));
+    r.downed = false;
     r.sample_age_ms = 16;
     r.anim = CoopPuppet::Anim{"Roll"};
     CHECK_FALSE(Planner::PlainMove(r));
