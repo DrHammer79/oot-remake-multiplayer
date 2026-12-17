@@ -186,6 +186,9 @@ struct Local {
     // Whether boss_alive's false is a reading of its death (a body read at life 0 this scene,
     // CoopObjects::LastBossReadDead). Gone without it (never read here) is no proof: only a guess.
     bool boss_read_dead = false;
+    // T1 (design-boss-twinrova-ganondorf-0144): our game plays a mid-fight stage change of a boss now (CoopBossScenes::
+    // Director::StageChangePlaying: Twinrova's sisters merge). Its event is never the boss's death, nor a long one.
+    bool stage_scene = false;
     // ShutInFlag(room) of the scene's boss room as the game has it: nothing
     // when the room has no such flag or it cannot be read (issue 148).
     std::optional<bool> shut_in;
