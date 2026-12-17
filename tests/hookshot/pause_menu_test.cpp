@@ -2526,7 +2526,7 @@ TEST_CASE("pause tab: the title's Host opens on its choices, hosts on Start host
     m.SetTitle(true);
     m.Open(Page::kHost);
     CHECK_FALSE(m.TakeRequest().has_value());   // (not hosted on opening)
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Approve joins", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
     // (the cursor on Start hosting: one A hosts with the choices as they are, as most hosts want; Up to change them)
     CHECK(Selected(m) == "Start hosting");
     SelectRow(m, "Who can join");
@@ -2538,13 +2538,13 @@ TEST_CASE("pause tab: the title's Host opens on its choices, hosts on Start host
     CHECK(m.view().rows[2].cell == -1);
     m.Press(Input::kRight);   // (Anyone: the room name row)
     (void)m.TakeRequest();
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Room name", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Room name", "Approve joins", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
     CHECK(m.view().rows[0].cell == 1);
     CHECK(SelectedValue(m) == "Public");
     m.Press(Input::kDecide);   // (A flips it back, as the left and right do)
     (void)m.TakeRequest();
     CHECK(m.view().rows[0].cell == 0);
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Approve joins", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
     m.Press(Input::kRight);
     (void)m.TakeRequest();
     CHECK(m.view().rows[0].cell == 1);
@@ -2596,6 +2596,23 @@ TEST_CASE("pause tab: Co-op settings' host rows, not in a session: what the next
     m.Press(Input::kDecide);
     CHECK(m.options().approve_joins);
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    // (fix-public-join-guard-0144) A public game's own Approve joins: on by default, the row shows and flips it.
+    SelectRow(m, "Who can join");
+    m.Press(Input::kRight);
+    (void)m.TakeRequest();
+    REQUIRE(m.options().public_game);
+    CHECK(m.options().public_approve_joins);
+    SelectRow(m, "Approve joins");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.options().public_approve_joins);
+    CHECK(m.options().approve_joins);   // (the private game's stays)
+    (void)m.TakeRequest();
+    m.Press(Input::kDecide);
+    CHECK(m.options().public_approve_joins);
+    (void)m.TakeRequest();
+    SelectRow(m, "Who can join");
+    m.Press(Input::kLeft);
+    (void)m.TakeRequest();
     SelectRow(m, "Game rules");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kRules);
@@ -4682,7 +4699,7 @@ const MapLine kMapMultiplayer[] = {
     {"Customize Link > Kokiri Tunic", MapSet::kNone, "D3 A", "D3 A", "D2 A"},
     {"Customize Link > All parts to the game's own", MapSet::kNone, "D3 A D31", "D3 A D31", "D2 A D31"},
     // The title's Host and Join (their pages open straight from the title's buttons)
-    {"Who can join", MapSet::kTitleHost, "U5", nullptr, nullptr},
+    {"Who can join", MapSet::kTitleHost, "U6", nullptr, nullptr},   // (Approve joins under Players: fix-public-join-guard-0144)
     {"Heroes vs Villains", MapSet::kTitleHost, "U", nullptr, nullptr},   // (design-hv-setup-menu-0144)
     {"Start hosting", MapSet::kTitleHost, "", nullptr, nullptr},
     {"Enter a code or address", MapSet::kTitleJoin, "D2", nullptr, nullptr},   // (past the games and the title's Search, ntr-p6b)

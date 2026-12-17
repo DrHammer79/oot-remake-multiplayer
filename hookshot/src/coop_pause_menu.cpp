@@ -511,7 +511,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                    : session_.hosting && options_.public_game != session_.public_game
                        ? std::string("Applies at your next Host: stop hosting, then start again.")
                        : std::string(options_.public_game ? kPublicHelp : kPrivateHelp)});
-    out.push_back({Toggle("Approve joins", options_.approve_joins), Act::kApproveJoins,
+    out.push_back({Toggle("Approve joins", ApproveJoinsChoice()), Act::kApproveJoins,
                    guest ? std::string(kYourNextHost)
                          : std::string("On: each player who asks to join waits until you let them in or refuse them "
                                        "(Let in on Your game, or /allow and /deny in the chat). Applies at your next "
@@ -1253,7 +1253,7 @@ std::vector<Menu::Line> Menu::Lines() const {
             }
             out.push_back({Choice("Players", std::to_string(options_.max_players)), Act::kPlayers,
                            "The most players in your game, you included."});
-            out.push_back({Toggle("Approve joins", options_.approve_joins), Act::kApproveJoins,
+            out.push_back({Toggle("Approve joins", ApproveJoinsChoice()), Act::kApproveJoins,
                            "On: you let in each player who asks to join (Let in or Refuse on Your game)."});
             out.push_back({PageRow("Game rules", ""), Act::kOpenRules, kNextHostRules});
             if (rando_shortcut_ && !title_) {   // (design-rando-settings-menu-0143 phase 5, Q4: the seed's home is the Mods tab)
@@ -1936,6 +1936,9 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
                                                                                     : options_.relay_room),
                            Act::kRoom, "Your game's name in Join a game: 3 to 24 letters, digits, - or _."});
         }
+        // (fix-public-join-guard-0144: the title's Host page has it too; a public game's is on unless turned off)
+        out.push_back({Toggle("Approve joins", ApproveJoinsChoice()), Act::kApproveJoins,
+                       "On: you let in each player who asks to join (Let in or Refuse on Your game)."});
         DifficultyLines(out);   // (the lobby's, picked as it is made: in force from the start, shown in the lists)
         // design-hv-setup-menu-0144: the Heroes vs Villains setup, ready before hosting.
         out.push_back({Action("Heroes vs Villains", options_.hv.on ? "Ready" : "Off"), Act::kOpenHvSetup,
@@ -3523,7 +3526,10 @@ void Menu::Change(Act act, int step) {
         request_ = Request{Request::Kind::kSave, {}};
         break;
     case Act::kApproveJoins:
-        options_.approve_joins = step > 0 ? true : step < 0 ? false : !options_.approve_joins;
+    {   // (a public game's own choice, public_approve_joins: on unless turned off; a private game's approve_joins)
+        bool& approve = options_.public_game ? options_.public_approve_joins : options_.approve_joins;
+        approve = step > 0 ? true : step < 0 ? false : !approve;
+    }
         request_ = Request{Request::Kind::kSave, {}};
         break;
     case Act::kGoldSkulltulas:

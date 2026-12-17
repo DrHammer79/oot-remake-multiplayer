@@ -101,6 +101,9 @@ struct CommandLine {
   // --approve-joins: the host lets each new player in (docs/protocol.md,
   // "Host approval"); off by default.
   bool approve_joins = false;
+  // --open-joins: with --public (not --dedicated, which has no host to answer), new players join at once. Without it a
+  // public game holds each new player for the host's answer (HostServiceConfig::public_open_joins).
+  bool open_joins = false;
   // --same-network-open: players from a private address join without the
   // join password (docs/protocol.md "Same network").
   bool same_network_open = false;
@@ -123,6 +126,11 @@ std::optional<CommandLine> parse_command_line(const std::vector<std::string>& ar
 // null when it is fine. Empty passes here (the option may come from an
 // environment variable); main then refuses to start without a password.
 const char* password_problem(std::string_view password);
+// A password a host chooses (coop_server --password / --password-env, the game's Host page, a change while hosting):
+// password_problem, and at least kMinHostPasswordChars characters, as a short one falls to guessing from many
+// addresses (audit B4). Joins keep password_problem: an older host's shorter password still lets its friends in.
+inline constexpr std::size_t kMinHostPasswordChars = 6;
+const char* host_password_problem(std::string_view password);
 
 // The --help text.
 const char* usage();
