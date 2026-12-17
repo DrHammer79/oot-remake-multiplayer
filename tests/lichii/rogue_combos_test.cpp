@@ -74,9 +74,10 @@ TEST_CASE("rogue combos: shatter and its partner ice_arrow (build-rogue-arsenal-
     CHECK(sh.cooldown_ms[0] == tremor.cooldown_ms[4]);   // megaton_tremor L5's own tremor
     CHECK(sh.count[0] == tremor.count[4]);
     CHECK(sh.pct[0] == tremor.pct[4]);
-    // the two rows were appended: every id before them is where it was (the levelup ids are the index + 1)
-    CHECK(ra::kRows[ra::kRows.size() - 2].id == "ice_arrow");
-    CHECK(ra::kRows[ra::kRows.size() - 1].id == "shatter");
+    // the two rows were appended: every id before them is where it was (the levelup ids are the index + 1); the item
+    // rows (design-rogue-item-upgrades-0144) come after them
+    CHECK(ra::kRows[25].id == "ice_arrow");
+    CHECK(ra::kRows[26].id == "shatter");
     for (const auto& r : ra::kRows) {
         CAPTURE(r.id);
         CHECK((r.frozen_pct == 0 || r.id == "shatter"));

@@ -30,6 +30,7 @@
 #include "coop_pvp_game.h"
 #include "coop_rogue_effects.h"
 #include "coop_rogue_effects_link_game.h"
+#include "coop_rogue_items_game.h"
 #include "coop_spawn.h"
 #include "coop_svc.h"
 
@@ -490,6 +491,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
         c.bombs.clear();
         c.link = 0;
         c.runner.Rearm(now_ms);
+        CoopRogueItemsGame::Clear();  // (design-rogue-item-upgrades-0144: strikes, cooldowns, spins)
     }
     re::Hold hold;
     hold.event = g_event.load(std::memory_order_acquire);
@@ -549,6 +551,33 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
         FrozenRead(c, guest, main, !hold.loading && (c.runner.Level("shatter") > 0 || m.frost_pct > 100));
     }
     const std::size_t cap = re::LiveCap(g_players.load(std::memory_order_acquire));
+    if (CoopRogueItemsGame::Armed() || CoopRogueItemsGame::Busy()) {
+        // design-rogue-item-upgrades-0144 P1a: the item rows' MAKE (a blast at the hit place) through this make path,
+        // each a fire of its own (its attribution, self-hit drop, LiveCap and the spawn sync's effect bit with it).
+        const auto makes = CoopRogueItemsGame::Step(guest, main, hold.loading ? 0 : c.link,
+                                                    g_players.load(std::memory_order_acquire),
+                                                    cap > c.bombs.size() ? cap - c.bombs.size() : 0, now_ms);
+        for (const CoopRogueItemsGame::MakeOrder& o : makes) {
+            const std::uint64_t id = ++c.fires;
+            {
+                Hits& h = TheHits();
+                std::lock_guard hl(h.mutex);
+                FireLog& f = h.fires[id];
+                f.id = std::string(o.row);
+                f.level = o.level;
+                f.bombs = 1;
+            }
+            Bomb b;
+            b.key = CoopSpawn::Director::kRogueKeyBit | ++c.seq;
+            b.fire = id;
+            b.row = o.row;
+            b.thing = o.thing;
+            b.set_off = o.set_off;
+            b.at = o.at;
+            b.asked_ms = now_ms + o.delay_ms;
+            c.bombs.push_back(b);
+        }
+    }
     if (const auto fire = c.runner.Step(now_ms, hold, c.bombs.size(), cap); fire && fire->count != 0) {
         const auto foes = LivingFoes(guest, main);
         const auto orders = CoopRogueCombos::Orders(*fire->row, link_at, facing, foes, fire->count);  // (P2: parts)
@@ -601,7 +630,8 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     here.rearm = rearm;
     here.now_ms = now_ms;
     auto call = CoopRogueEffectsLinkGame::Step(guest, here);
-    if (!c.runner.On() && c.bombs.empty() && !CoopRogueEffectsLinkGame::Busy() && !call) {
+    if (!c.runner.On() && c.bombs.empty() && !CoopRogueEffectsLinkGame::Busy() && !call &&
+        !CoopRogueItemsGame::Armed() && !CoopRogueItemsGame::Busy()) {
         g_active.store(false, std::memory_order_release);  // (disarmed, the last bomb gone, the Link side done)
     }
     return call;
@@ -624,6 +654,15 @@ void UseCaller() {
 
 // Arms `id` at `level` (c.mutex held): a Link-side row joins what our Link owns, a make row is the Runner's. The line.
 std::string ArmRow(Calc& c, const std::string& id, int level) {
+    if (const re::Row* item = CoopRogueArsenal::Find(id); item != nullptr && item->kind == CoopRogueArsenal::Kind::item) {
+        // design-rogue-item-upgrades-0144: an item row acts on its item's hits (coop_rogue_items_game.h), no timer.
+        std::string line = CoopRogueItemsGame::Arm(id, level, false);
+        if (CoopRogueItemsGame::Armed()) {
+            UseCaller();
+            g_active.store(true, std::memory_order_release);
+        }
+        return line;
+    }
     std::string replaced;
     if (const re::Row* combo = CoopRogueArsenal::Find(id);
         combo != nullptr && combo->kind == CoopRogueArsenal::Kind::combo && (combo->live || combo->trial)) {
@@ -698,6 +737,13 @@ std::optional<std::string> OnChat(std::string_view text) {
     if (!DevOn()) {
         return std::nullopt;
     }
+    if (auto item = CoopRogueItemsGame::OnChat(text)) {   // /rogue item, /rogue cond (design-rogue-item-upgrades-0144)
+        if (CoopRogueItemsGame::Armed() || CoopRogueItemsGame::Busy()) {
+            UseCaller();
+            g_active.store(true, std::memory_order_release);
+        }
+        return item;
+    }
     const auto command = re::ParseCommand(text);
     if (!command) {
         return std::nullopt;
@@ -709,6 +755,9 @@ std::optional<std::string> OnChat(std::string_view text) {
         std::string armed = CoopRogueEffectsLinkGame::Show();
         if (c.runner.On()) {
             armed = c.runner.Show() + (armed.empty() ? "" : ", ") + armed;
+        }
+        if (const std::string items = CoopRogueItemsGame::Show(); !items.empty()) {
+            armed += (armed.empty() ? "" : ", ") + items;
         }
         return "rogue: " + (armed.empty() ? std::string("nothing armed") : armed + " armed") + "; " + re::Usage();
     }
@@ -723,6 +772,7 @@ std::optional<std::string> OnChat(std::string_view text) {
     case re::Command::Kind::off:
         c.runner.Disarm();
         CoopRogueEffectsLinkGame::Disarm();  // (a ward up ends, a Heart Vessel's hearts go back, at the next step)
+        CoopRogueItemsGame::Disarm();
         LOG_INFO(Core, "coop: rogue: effect off");
         return std::string("rogue: effect off");
     case re::Command::Kind::effect:
@@ -742,6 +792,7 @@ void DisarmPicked() {
     std::lock_guard lock(c.mutex);
     c.runner.Disarm();
     CoopRogueEffectsLinkGame::Disarm();   // (a ward up ends, a Heart Vessel's hearts go back, at the next step)
+    CoopRogueItemsGame::Disarm();         // (design-rogue-item-upgrades-0144 4.4: run end disarms every item row)
     LOG_INFO(Core, "coop: rogue: effect off (run end)");
 }
 
@@ -792,7 +843,10 @@ std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<
     if (life != 0 && life == link_life) {
         return CoopRogueEffectsLinkGame::OnOurLink(j.sum, by, ours);
     }
-    return CoopRogueEffectsLinkGame::OnOther(life, j.sum, by, ours, frozen);
+    // design-rogue-item-upgrades-0144 4.1: a hit of one of our items (never a made actor's: Judge said not ours) takes
+    // its SCALE rows here, before Might; its MAKE / COND go to the calc thread.
+    const std::int32_t item_sum = ours ? j.sum : CoopRogueItemsGame::OnHit(life, j.sum, by);
+    return CoopRogueEffectsLinkGame::OnOther(life, item_sum, by, ours, frozen);
 }
 
 namespace {
