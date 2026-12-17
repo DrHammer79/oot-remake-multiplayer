@@ -260,3 +260,25 @@ TEST_CASE("path pair: a move the server never confirms is given up, the Steam wa
   CHECK(t.pair.using_way() == PathPair::Way::first);
   CHECK(PathPair::kMoveOn);   // (the one switch of phase 2: false keeps phase 1)
 }
+
+// design-room-direct-way-0144 phase 2 (test 7): on Steam, the first way dies and the join helper mends it through the
+// relay under the same 127.0.0.1 port (slower). path_pair sees only a quiet first way and then answers again: it never
+// moves a second time, and nothing leaves.
+TEST_CASE("path pair: the first way cut while on Steam and mended slower through the relay: no second move") {
+  Sim s;
+  s.rtt_us[0] = 120'000;
+  s.rtt_us[1] = 40'000;
+  s.pair.set_steam(true, s.now);
+  s.run(12'000'000);
+  REQUIRE(s.pair.using_way() == PathPair::Way::steam);
+  REQUIRE(s.pair.moves() == 1);
+  s.moves_sent.clear();
+  s.cut[0] = true;
+  s.run(31'000'000);   // (the helper's silence time once in: link_timeout_ms, 30 s)
+  s.cut[0] = false;
+  s.rtt_us[0] = 160'000;   // (the relay's way)
+  s.run(60'000'000);
+  CHECK(s.pair.using_way() == PathPair::Way::steam);
+  CHECK(s.pair.moves() == 1);
+  CHECK(s.moves_sent.empty());
+}

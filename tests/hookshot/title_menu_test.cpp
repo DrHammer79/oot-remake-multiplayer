@@ -118,6 +118,56 @@ TEST_CASE("title menu: settings read from and written to the two files") {
     CHECK(IniGet(o2, "pvp") == "on");   // (row 309: PvP is on by default)
 }
 
+TEST_CASE("title menu: a made join password is kept with its room name until either changes") {
+    Options o;
+    o.relay_room = "Forest-Gang";
+    const std::string room = PasswordRoom(o, false);
+    CHECK(room == "forest-gang");
+    // a file from before the two lines: nothing kept, so Host makes one; then the same name gets it again
+    const std::string old = "# mine\r\nrelay_room = Forest-Gang\r\nserver_password =\r\n";
+    CHECK(KeptPassword(old, room).empty());
+    std::string text = KeepPassword(old, room, "ABCDEFGHJKLMNPQRSTUV");
+    CHECK(text.rfind(old, 0) == 0);   // (the host's own lines as they were)
+    CHECK(KeptPassword(text, room) == "ABCDEFGHJKLMNPQRSTUV");
+    CHECK(KeptPassword(text, "FOREST-GANG") == "ABCDEFGHJKLMNPQRSTUV");   // (the relay's names have no case)
+    CHECK(Options::Read("", text).password.empty());   // (never read as the host's own)
+    // the menu's other rows saved: it stays
+    Options base = Options::Read("", text), changed = base;
+    changed.pvp = !base.pvp;
+    std::string coop;
+    changed.WriteChanges(base, coop, text);
+    CHECK(KeptPassword(text, room) == "ABCDEFGHJKLMNPQRSTUV");
+    // another room name: a new one, and the first room's is gone
+    CHECK(KeptPassword(text, "lake-house").empty());
+    text = KeepPassword(text, "lake-house", "WXYZ23456789ABCDEFGH");
+    CHECK(KeptPassword(text, "lake-house") == "WXYZ23456789ABCDEFGH");
+    CHECK(KeptPassword(text, room).empty());
+    // changed while hosting: the new one is the kept one
+    text = KeepPassword(text, "lake-house", "typed-by-host");
+    CHECK(KeptPassword(text, "lake-house") == "typed-by-host");
+    // none kept: the host's own password, a public game, Steam friends only, no room name, a bad one, no relay
+    CHECK(PasswordRoom(o, true).empty());
+    Options own = o;
+    own.password = "my-own-one";
+    CHECK(PasswordRoom(own, false).empty());
+    Options open = o;
+    open.public_game = true;
+    CHECK(PasswordRoom(open, false).empty());
+    CHECK(PasswordRoom(Options{}, false).empty());
+    Options bad = o;
+    bad.relay_room = "a b";
+    CHECK(PasswordRoom(bad, false).empty());
+    Options no_relay = o;
+    no_relay.relay.clear();
+    CHECK(PasswordRoom(no_relay, false).empty());
+    CHECK(KeptPassword(text, "").empty());
+    CHECK(KeepPassword(old, "", "ABCDEFGHJKLMNPQRSTUV") == old);
+    // a kept line edited by hand into one no host may use: not used (Host makes a new one), never kept either
+    CHECK(KeptPassword("kept_password = abc\nkept_password_room = forest-gang\n", room).empty());
+    CHECK(KeptPassword("kept_password = squadala-public-game:forest-gang\nkept_password_room = forest-gang\n", room).empty());
+    CHECK(KeepPassword(old, room, "abc") == old);
+}
+
 TEST_CASE("title menu: unknown values in the files read as the defaults") {
     const Options o = Options::Read("name = \r\n", "color = mauve\r\nLICHII_COOP_CHAT_KEY=k9\r\nserver_password = a b\r\n");
     CHECK(o.name == "Player");
@@ -650,6 +700,33 @@ TEST_CASE("title menu: players on the map are on unless turned off: off writes 0
     CHECK_FALSE(IniGet(opt, "LICHII_COOP_MAP").has_value());
     CHECK_FALSE(IniGet(opt, "LICHII_COOP_MAP_NAMES").has_value());
     CHECK(Options::Read("", "LICHII_COOP_MAP=1\r\n").map_players);
+}
+
+TEST_CASE("title menu: name tags (player-markers-toggle-0144) are on unless turned off: off writes 0, on takes the line away") {
+    Options o;
+    CHECK(o.name_tags);
+    CHECK(Options::Read("", "").name_tags);
+    std::string c, opt;
+    o.name_tags = false;
+    o.Write(c, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_NAME_TAGS") == "0");
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_MAP").has_value());   // (the map rows are their own)
+    CHECK_FALSE(Options::Read("", opt).name_tags);
+    CHECK(Options::Read("", opt).map_players);
+    int seen = 0;
+    for (const auto& [k, v] : o.Environment()) {
+        if (k == "LICHII_COOP_NAME_TAGS") {
+            CHECK(v == "0");
+            ++seen;
+        }
+    }
+    CHECK(seen == 1);
+    CHECK(ViewKey("LICHII_COOP_NAME_TAGS"));   // (a game's own in local co-op, as the map's)
+    CHECK_FALSE(PlayerKey("LICHII_COOP_NAME_TAGS"));
+    o.name_tags = true;
+    o.Write(c, opt);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_NAME_TAGS").has_value());
+    CHECK(Options::Read("", "LICHII_COOP_NAME_TAGS=off\r\n").name_tags == false);
 }
 
 TEST_CASE("title menu: enemy hearts are off unless turned on: on writes 1, off takes the line away") {

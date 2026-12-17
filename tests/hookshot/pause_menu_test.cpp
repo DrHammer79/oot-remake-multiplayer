@@ -17,6 +17,7 @@
 #include "coop/protocol/difficulty.hpp"
 #include "coop_colors.h"
 #include "coop_difficulty.h"
+#include "coop_hook.h"   // (CoopHook::KeepShownTags: player-markers-toggle-0144)
 #include "coop_lobby_tab.h"
 #include "coop_mods.h"
 #include "coop_mods_tab.h"
@@ -1105,7 +1106,7 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     CHECK(m.view().rows[0].kind == RowKind::kToggle);
     CHECK_FALSE(m.view().rows[0].on);
     m.Open(Page::kSetMap);
-    CHECK(Names(m) == std::vector<std::string>{"Show players on map", "Names on map"});
+    CHECK(Names(m) == std::vector<std::string>{"Show players on map", "Names on map", "Name tags"});
     m.Open(Page::kSetControls);
     CHECK(Names(m) == std::vector<std::string>{"Commands"});   // (no patch 0015: no input rows)
     m.Open(Page::kSetYou);
@@ -1186,7 +1187,7 @@ TEST_CASE("pause tab: Settings: players on the map and their names, on unless tu
     m.Show(o);
     m.Open(Page::kSetMap);
     View v = m.view();
-    REQUIRE(v.rows.size() == 2);   // (Settings > Map)
+    REQUIRE(v.rows.size() == 3);   // (Settings > Map: the two map rows, then Name tags)
     CHECK(v.rows[0].kind == RowKind::kToggle);
     CHECK(v.rows[0].on);
     CHECK(v.rows[1].on);
@@ -1203,6 +1204,67 @@ TEST_CASE("pause tab: Settings: players on the map and their names, on unless tu
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
     m.Press(Input::kRight);
     CHECK(m.options().map_names);
+}
+
+TEST_CASE("pause tab: Settings > Map > Name tags (player-markers-toggle-0144): on unless turned off, alone, saved") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kSetMap);
+    SelectRow(m, "Name tags");
+    const auto row = [&] { return m.view().rows[static_cast<std::size_t>(m.view().selected)]; };
+    CHECK(row().kind == RowKind::kToggle);
+    CHECK(row().on);   // (default ON: as before the row)
+    CHECK(m.options().name_tags);
+    m.Press(Input::kDecide);   // name tags off alone: the map rows stay on
+    CHECK_FALSE(m.options().name_tags);
+    CHECK(m.options().map_players);
+    CHECK(m.options().map_names);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    CHECK_FALSE(row().on);
+    SelectRow(m, "Show players on map");   // both off
+    m.Press(Input::kLeft);
+    CHECK_FALSE(m.options().map_players);
+    CHECK_FALSE(m.options().name_tags);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    m.Open(Page::kSettings);
+    SelectRow(m, "Map");
+    CHECK(row().value == "Off");   // (the page row: Off only when neither shows anyone)
+    m.Open(Page::kSetMap);
+    SelectRow(m, "Name tags");
+    m.Press(Input::kRight);
+    CHECK(m.options().name_tags);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    m.Press(Input::kRight);   // (right keeps it on)
+    CHECK(m.options().name_tags);
+    SelectRow(m, "Show players on map");   // map off alone: name tags stay on
+    CHECK_FALSE(m.options().map_players);
+    CHECK(m.options().name_tags);
+}
+
+TEST_CASE("name tags switch (player-markers-toggle-0144): off hides every other player's marker, on hides nothing more") {
+    CoopHook::Markers in;
+    CoopHook::Marker hero, edge, self;
+    hero.tag = "Saria";
+    hero.tag_head = true;
+    edge.tag = "Darunia";
+    edge.edge = true;
+    self.self = true;
+    // (a Villain the host's rule hides never reaches the list: CoopHvSideGame::TagShown, view.hidden)
+    in.items = {hero, edge, self};
+    CoopHook::Markers on = in;
+    CoopHook::KeepShownTags(on, true);
+    CHECK(on.items.size() == 3);   // on: exactly what the producer gave (nothing added, nothing taken)
+    CoopHook::Markers off = in;
+    CoopHook::KeepShownTags(off, false);
+    REQUIRE(off.items.size() == 1);   // off: no tag over a head, no edge arrow; our own debug marker only
+    CHECK(off.items[0].self);
+    CoopHook::Markers none;   // (solo: no markers at all, either way)
+    CoopHook::KeepShownTags(none, false);
+    CHECK(none.items.empty());
+    CoopHook::Markers hidden_villain;   // a hidden Villain stays hidden with tags on: the switch never adds one
+    hidden_villain.items = {self};
+    CoopHook::KeepShownTags(hidden_villain, true);
+    CHECK(hidden_villain.items.size() == 1);
 }
 
 TEST_CASE("pause tab: Settings: the password on this network, not needed unless chosen (row 251), saved") {
@@ -2115,11 +2177,18 @@ TEST_CASE("pause tab: Host: Change join password is typed as stars and handed to
     CHECK_FALSE(m.TakeRequest().has_value());
     SelectRow(m, "Change join password");
     CHECK(SelectedValue(m) == "Type");   // (the half-typed one is gone)
-    // Enter on nothing: the note says so
+    // Enter on nothing: a new random one is asked for, and the row said so while it was empty
     m.Press(Input::kDecide);
+    CHECK(m.view().help.find("leave it empty and press Enter") != std::string::npos);
+    m.Char('x');
+    CHECK(m.view().help.find("leave it empty") == std::string::npos);
+    m.Press(Input::kErase);
     m.Press(Input::kDecide);
-    CHECK_FALSE(m.TakeRequest().has_value());
-    CHECK(m.view().help.find("type the new one first") != std::string::npos);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kSetPassword);
+    CHECK(r->text.empty());
+    SelectRow(m, "Change join password");
     // Pasted: in place of what was typed, handed on Enter; one with a space is refused
     m.Press(Input::kDecide);
     m.Char('q');
@@ -4681,6 +4750,7 @@ const MapLine kMapMultiplayer[] = {
     {"Settings > Controls > Commands > /teleport <player>", MapSet::kNone, "D4 A D2 A A D2", "D4 A D2 A A D2", "D3 A D2 A A D2"},
     {"Settings > Map > Show players on map", MapSet::kNone, "D4 A D3 A", "D4 A D3 A", "D3 A D3 A"},
     {"Settings > Map > Names on map", MapSet::kNone, "D4 A D3 A D", "D4 A D3 A D", "D3 A D3 A D"},
+    {"Settings > Map > Name tags", MapSet::kNone, "D4 A D3 A D2", "D4 A D3 A D2", "D3 A D3 A D2"},
     {"Settings > Hosting > Players when you host", MapSet::kNone, "D4 A D4 A", "D4 A D4 A", "D3 A D4 A"},
     {"Settings > Hosting > Port when you host", MapSet::kNone, "D4 A D4 A D", "D4 A D4 A D", "D3 A D4 A D"},
     {"Settings > Hosting > Relay", MapSet::kNone, "D4 A D4 A D2", "D4 A D4 A D2", "D3 A D4 A D2"},
