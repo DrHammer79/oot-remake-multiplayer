@@ -5687,15 +5687,16 @@ void Session::on_vote_kick(ConnectionId id, Connection& c, const std::string& te
   // design-bot-flood-0144: fresh games from many addresses cannot vote a player out: only a known player, or one in for
   // vote_min_in_us, has a vote, and the majority is of those.
   const std::string minutes = std::to_string((config_.vote_min_in_us + 59'999'999) / 60'000'000) + " minutes";
-  const auto may_vote = [&](const Connection& oc) {
-    return known_game(oc) || now_us - oc.in_since >= config_.vote_min_in_us;
+  // (review-0144-fp) the host's game, one on the server's PC and an admin's are never fresh bots: they vote at once.
+  const auto may_vote = [&](ConnectionId g) {
+    return !new_player_game(g) || now_us - connections_.at(g).in_since >= config_.vote_min_in_us;
   };
-  if (!may_vote(connections_.at(voter))) {
+  if (!may_vote(voter)) {
     refuse_vote("/votekick: you can vote once you have been in this game for " + minutes);
     return;
   }
   for (const auto& [other, oc] : connections_) {
-    if (oc.state == State::joined && !oc.parent && other != game && may_vote(oc)) {
+    if (oc.state == State::joined && !oc.parent && other != game && may_vote(other)) {
       games.insert(other);
       voices.insert(voice_of(other));
     }
@@ -6310,6 +6311,11 @@ std::optional<ConnectionId> Session::idle_new_game(std::uint64_t now_us) const {
   std::uint64_t since = 0;
   for (const auto& [id, c] : connections_) {
     if (c.state != State::joined || c.parent || !new_player_game(id)) continue;
+    // (review-0144-fp) never a game with a downed, out or watching (spectating) player: it waits to be revived
+    const bool down = std::any_of(connections_.begin(), connections_.end(), [&](const auto& e) {
+      return (e.first == id || e.second.parent == id) && e.second.dbno != DbnoState::up;
+    });
+    if (down) continue;
     const std::uint64_t at = game_active_at(id);
     if (now_us - at < config_.idle_seat_us || (idle && at >= since)) continue;
     idle = id;
