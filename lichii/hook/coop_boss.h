@@ -132,6 +132,23 @@ std::string_view ShutInFlag(const Room& room);
 // The eight boss rooms, by index: 0 to 2 child, 3 to 7 adult.
 std::span<const Room> Rooms();
 const Room* RoomByIndex(std::uint8_t index);
+
+// build-boss-ganondorf-end-0144 (design-boss-softlocks-0144 1a/P1): the boss of a scene for the glue's "is it ours /
+// alive" readings and the dying list: the 8 rooms as Rooms() (bodies = Bodies, appear = AppearBodies), plus the two
+// bosses with no room, in their own death scenes (CoopBossBeaten::DeathScene): InsideGanonCastle = row 8, Ganondorf;
+// FinalBattleField = row 9, Ganon, whose second half (Enemy_DungeonBoss_Ganon_SecondHalfBattle) is `later`: once it
+// is seen, its readings are the boss's (the first half is gone or offstage by then; BossDie_2 is the second half's).
+// Not in kRooms: that table also drives doors, pull-in, arenas and MayMoveIn. Nothing for any other scene.
+struct SceneBoss {
+    std::uint8_t row = 0;                            // CoopBossScenes::Bosses() index (rooms: the room index)
+    std::span<const std::string_view> bodies;        // the boss (the first half for Ganon)
+    std::span<const std::string_view> later;         // a later half that replaces `bodies` once seen; empty: none
+    std::span<const std::string_view> appear;        // AppearBodies (rooms); empty for rows 8 and 9
+    const Room* room = nullptr;                      // the room, or null for rows 8 and 9
+};
+std::optional<SceneBoss> BossOfScene(std::string_view scene);
+// Every body of a SceneBoss (bodies + later), for the dying list.
+std::vector<std::string_view> AllBodies(const SceneBoss& boss);
 // The boss room of a dungeon scene, or null.
 const Room* RoomOfScene(std::string_view scene);
 // Whether a point of that room's scene is in the room.
