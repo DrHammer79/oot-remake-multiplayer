@@ -10,12 +10,23 @@
 //   - the move stick is pushed against the sender's camera: ViewOf reads a camera's ground directions from its
 //     matrix, Restick puts the stick into ours (the same direction in the world, no handedness assumed);
 //   - only the move stick is sent and given (ForCopy): no button, and never the camera stick (our camera's).
+//   - design-native-copies-uses-0144 U1 (LICHII_COOP_LIVE_USES, on unless 0/off): the button words are sent and kept
+//     (never the camera stick), and ConfirmGate is the ONE place a copy gets a button: an edge is given only when that
+//     player's own game shows it took a use of an enabled family (their sampled AS command enters it within
+//     kConfirmMs); every other edge and level is dropped. Off: no word is sent or given, as before.
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <deque>
+#include <mutex>
 #include <optional>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -67,6 +78,295 @@ inline void Restick(Frame& f, const View& theirs, const View& ours) {
 // (a door, a talk, the Ocarina, an item of this game's save), and never the camera stick (our camera's).
 inline Frame ForCopy(const Frame& f) { return CoopPlayerInput::MovementOnly(f); }
 
+// U1: what goes on the wire and into a copy's queue with live uses on: the words and the move stick, never the camera
+// stick. Only ConfirmGate::Give lets a word reach the copy (CoopPlayerInput::Wraps::SetGive).
+inline Frame WithWords(Frame f) {
+    f.sticks[2] = 0.0f;
+    f.sticks[3] = 0.0f;
+    return f;
+}
+
+// LICHII_COOP_LIVE_USES: on unless 0/off (=0: today, no word sent or given). Read once.
+inline bool LiveUsesSwitch() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_LIVE_USES");
+        if (v == nullptr) return true;
+        const std::string_view s(v);
+        return !(s == "0" || s == "off" || s == "OFF" || s == "Off");
+    }();
+    return on;
+}
+
+// ---- U1: the live uses (design-native-copies-uses-0144 section 4.3, names from N-U1) ----------------------------
+// The families of the Player's AS commands (AS/Player_Child and Player_Adult.root.asb: one 471-command table for both
+// ages; read-native-copies-uses-0144 N-U1). Only slot 0 is sampled: a use done while walking plays its *Upper twin on
+// the upper slot with slot 0 "Move", so no family is seen and it stays on the plain-move path (no button given).
+enum class Use : std::uint8_t { none = 0, roll = 1, guard = 2, sword = 3 };
+inline constexpr std::size_t kUseCount = 4;
+struct LiveUse {
+    std::string_view command;
+    Use use;
+};
+inline constexpr LiveUse kLiveUses[] = {
+    // Roll: Rolling (no end command; SideStep/SideStepLand/BackFlip are the Z-target dodges: no family).
+    {"Rolling", Use::roll},
+    // Shield: CrouchGuard(+FailHit), GuardFailHit, GuardBreak (GuardBeam* = mirror beam, GuardNayru* = Nayru's: never).
+    {"CrouchGuard", Use::guard},
+    {"CrouchGuardFailHit", Use::guard},
+    {"GuardFailHit", Use::guard},
+    {"GuardBreak", Use::guard},
+    // Sword swings (hammer and stick swings hang under the same commands: U4 tells them apart by the item).
+    {"CutS1", Use::sword},
+    {"CutS2", Use::sword},
+    {"CutS3", Use::sword},
+    {"CutS4", Use::sword},
+    {"CutS5", Use::sword},
+    {"CutSF", Use::sword},
+    {"CutReverse", Use::sword},
+    {"CutReverseQuick", Use::sword},
+    {"StepCut", Use::sword},
+    {"StepCutApproach", Use::sword},
+    {"SwordStopped", Use::sword},
+};
+inline Use UseOf(std::string_view command) {
+    for (const LiveUse& u : kLiveUses) {
+        if (u.command == command) return u.use;
+    }
+    return Use::none;
+}
+inline const char* UseName(Use u) {
+    switch (u) {
+        case Use::roll: return "roll";
+        case Use::guard: return "guard";
+        case Use::sword: return "sword";
+        default: return "none";
+    }
+}
+
+// The released word's bits as the read builds them (coop_player_input.h, Frame): pressed/held bit i is controller bit
+// kPressedBits[i], released bit j controller bit kReleasedBits[j]. A given held bit that lets go gets the released bit
+// of the same controller bit (none for a held bit with no released bit). By the read's layout only: no bit is named.
+inline constexpr std::array<std::uint8_t, 14> kPressedBits{0, 1, 3, 4, 13, 14, 2, 5, 16, 17, 18, 19, 7, 6};
+inline constexpr std::array<std::uint8_t, 8> kReleasedBits{4, 13, 14, 5, 16, 17, 18, 19};
+inline std::uint8_t ReleasedOf(std::uint16_t held_bits) {
+    std::uint8_t out = 0;
+    for (std::size_t j = 0; j < kReleasedBits.size(); ++j) {
+        for (std::size_t i = 0; i < kPressedBits.size(); ++i) {
+            if (kPressedBits[i] == kReleasedBits[j] && (held_bits & (1u << i)) != 0) {
+                out |= static_cast<std::uint8_t>(1u << j);
+            }
+        }
+    }
+    return out;
+}
+
+// CONFIRMED EDGES for one player (design section 2, the ONE mechanism). Pure; the caller locks (Gates).
+//   Heard: a frame of their input arrived (the network thread): its pressed edges wait aside, with the time.
+//   Enter: their sampled AS command entered a command of an enabled family (the Planner): the edges that waited at
+//     most kConfirmMs are confirmed, and so is an edge heard up to kConfirmMs after it (the two ride one channel, the
+//     sample may come first). Each confirmed edge is given once.
+//   Give: the copy's buttons read (a game thread): the confirmed edges as pressed (once), their held level while their
+//     player holds it, released when they let go or their command leaves the family (Leave). Everything else: 0.
+// An edge that no command confirms in kConfirmMs is dropped (counted): that use is their look donor's, as before.
+class ConfirmGate {
+public:
+    static constexpr std::uint64_t kConfirmMs = 150;
+    static constexpr std::size_t kMaxWaiting = 8;
+
+    struct Counts {
+        std::array<std::uint32_t, kUseCount> given{};  // edges given, by family
+        std::uint32_t dropped = 0;                    // edges no family confirmed in kConfirmMs
+    };
+
+    // A scene change, a parked or new copy: nothing waits, nothing is held. With sender_too (they left) also
+    // forgotten: that their words were seen.
+    void Reset(bool sender_too = false) {
+        waiting_.clear();
+        use_ = Use::none;
+        entered_ms_ = 0;
+        entry_given_ = false;
+        to_give_ = 0;
+        held_ = 0;
+        up_ = 0;
+        let_go_ = 0;
+        last_held_ = 0;
+        if (sender_too) words_seen_ = false;
+    }
+    void Heard(const Frame& f, std::uint64_t now_ms) {
+        if (f.pressed != 0 || f.held != 0 || f.released != 0) words_seen_ = true;
+        Expire(now_ms);
+        const auto up = static_cast<std::uint16_t>(last_held_ & ~f.held);
+        last_held_ = f.held;
+        if (f.pressed != 0) {
+            up_ &= static_cast<std::uint16_t>(~f.pressed);  // pressed anew
+            if (use_ != Use::none && !entry_given_ && now_ms - entered_ms_ <= kConfirmMs) {
+                Confirm(f.pressed);  // their command came first (one press per entry: the use's own)
+                entry_given_ = true;
+            } else {
+                if (waiting_.size() >= kMaxWaiting) {
+                    counts_.dropped += static_cast<std::uint32_t>(std::popcount(waiting_.front().bits));
+                    waiting_.pop_front();
+                }
+                waiting_.push_back({f.pressed, now_ms});
+            }
+        }
+        std::uint16_t waiting = 0;
+        for (const Waiting& w : waiting_) waiting |= w.bits;
+        up_ |= static_cast<std::uint16_t>(up & (held_ | to_give_ | waiting));  // (a tap may end before its confirm)
+    }
+    // Returns the edges confirmed now (0: none waited: the use is their donor's).
+    std::uint32_t Enter(Use use, std::uint64_t now_ms) {
+        if (use == Use::none) {
+            Leave();
+            return 0;
+        }
+        if (use != use_) {
+            let_go_ |= held_;  // another family: the old levels end
+            held_ = 0;
+            to_give_ = 0;
+        }
+        use_ = use;
+        entered_ms_ = now_ms;
+        entry_given_ = false;
+        Expire(now_ms);
+        // One press per entry: the newest that waited (the one that started this command). Older ones did something
+        // else or nothing in their game (a C item, a door): never given, counted dropped (a copy never uses them).
+        std::uint16_t bits = 0;
+        if (!waiting_.empty()) {
+            bits = waiting_.back().bits;
+            waiting_.pop_back();
+            for (const Waiting& w : waiting_) counts_.dropped += static_cast<std::uint32_t>(std::popcount(w.bits));
+            waiting_.clear();
+        }
+        if (bits != 0) {
+            Confirm(bits);
+            entry_given_ = true;
+        }
+        return static_cast<std::uint32_t>(std::popcount(bits));
+    }
+    // Their command left the family: its held levels are released at the next read, nothing more is given.
+    void Leave() {
+        use_ = Use::none;
+        entered_ms_ = 0;
+        entry_given_ = false;
+        to_give_ = 0;
+        let_go_ |= held_;
+        held_ = 0;
+        up_ = 0;
+    }
+    Frame Give(const Frame& raw, std::uint64_t now_ms) {
+        Expire(now_ms);
+        Frame out = CoopPlayerInput::MovementOnly(raw);
+        const std::uint16_t fresh = to_give_;
+        to_give_ = 0;
+        held_ |= fresh;
+        const auto off = static_cast<std::uint16_t>((held_ & up_ & ~fresh) | let_go_);
+        held_ &= static_cast<std::uint16_t>(~off);
+        up_ &= static_cast<std::uint16_t>(~off);
+        let_go_ = 0;
+        out.pressed = fresh;
+        out.held = held_;
+        out.released = ReleasedOf(off);
+        return out;
+    }
+    bool WordsSeen() const { return words_seen_; }
+    Use Current() const { return use_; }
+    bool HasWaiting() const { return !waiting_.empty(); }
+    std::uint64_t GivenMs() const { return given_ms_; }
+    Counts TakeCounts() { return std::exchange(counts_, Counts{}); }
+
+private:
+    struct Waiting {
+        std::uint16_t bits;
+        std::uint64_t ms;
+    };
+    void Expire(std::uint64_t now_ms) {
+        while (!waiting_.empty() && now_ms - waiting_.front().ms > kConfirmMs) {
+            counts_.dropped += static_cast<std::uint32_t>(std::popcount(waiting_.front().bits));
+            waiting_.pop_front();
+        }
+    }
+    void Confirm(std::uint16_t bits) {
+        to_give_ |= bits;
+        given_ms_ = std::max<std::uint64_t>(entered_ms_, 1);
+        counts_.given[static_cast<std::size_t>(use_)] += static_cast<std::uint32_t>(std::popcount(bits));
+    }
+    std::deque<Waiting> waiting_;
+    Use use_ = Use::none;
+    std::uint64_t entered_ms_ = 0;
+    bool entry_given_ = false;     // this entry gave its one press (another press waits for the next entry)
+    std::uint64_t given_ms_ = 0;   // when the last edge was confirmed (the entry's time)
+    std::uint16_t to_give_ = 0;    // confirmed, not given yet
+    std::uint16_t held_ = 0;       // given and held
+    std::uint16_t up_ = 0;         // of those, let go by their player (Heard)
+    std::uint16_t let_go_ = 0;     // released at the next read (Leave, another family)
+    std::uint16_t last_held_ = 0;  // their held word in the last frame heard
+    bool words_seen_ = false;      // an older sender sends none: every use stays their donor's
+    Counts counts_;
+};
+
+// One gate per player number (1..kMaxPlayers), shared by the network thread (Heard), the Planner (Enter, Leave, Of)
+// and the game's pad read (Give). Any thread.
+class Gates {
+public:
+    static constexpr std::size_t kMaxPlayers = CoopPlayerInput::Wraps::kMaxPlayers;
+    struct State {
+        bool words_seen = false;
+        bool waiting = false;
+        Use current = Use::none;
+        std::uint64_t given_ms = 0;
+    };
+    void Heard(std::uint8_t n, const std::vector<Frame>& frames, std::uint64_t now_ms) {
+        if (!Valid(n)) return;
+        std::lock_guard lock(mutex_);
+        for (const Frame& f : frames) gates_[n].Heard(f, now_ms);
+    }
+    std::uint32_t Enter(std::uint8_t n, Use use, std::uint64_t now_ms) {
+        if (!Valid(n)) return 0;
+        std::lock_guard lock(mutex_);
+        return gates_[n].Enter(use, now_ms);
+    }
+    void Leave(std::uint8_t n) {
+        if (!Valid(n)) return;
+        std::lock_guard lock(mutex_);
+        gates_[n].Leave();
+    }
+    Frame Give(std::uint8_t n, const Frame& raw, std::uint64_t now_ms) {
+        if (!Valid(n)) return CoopPlayerInput::MovementOnly(raw);
+        std::lock_guard lock(mutex_);
+        return gates_[n].Give(raw, now_ms);
+    }
+    void Reset(std::uint8_t n, bool sender_too = false) {
+        if (!Valid(n)) return;
+        std::lock_guard lock(mutex_);
+        gates_[n].Reset(sender_too);
+    }
+    void ResetAll() {
+        std::lock_guard lock(mutex_);
+        for (auto& g : gates_) g.Reset(true);
+    }
+    State Of(std::uint8_t n) const {
+        if (!Valid(n)) return {};
+        std::lock_guard lock(mutex_);
+        const ConfirmGate& g = gates_[n];
+        return {g.WordsSeen(), g.HasWaiting(), g.Current(), g.GivenMs()};
+    }
+    ConfirmGate::Counts TakeCounts(std::uint8_t n) {
+        if (!Valid(n)) return {};
+        std::lock_guard lock(mutex_);
+        return gates_[n].TakeCounts();
+    }
+
+private:
+    static bool Valid(std::uint8_t n) { return n >= 1 && n <= kMaxPlayers; }
+    mutable std::mutex mutex_;
+    std::array<ConfirmGate, kMaxPlayers + 1> gates_{};
+};
+inline Gates& TheGates() {
+    static Gates gates;
+    return gates;
+}
+
 // The sending game. The present thread.
 class Sender {
 public:
@@ -77,10 +377,12 @@ public:
         fresh_.clear();
         next_ = 0;
     }
+    // U1 (LiveUsesSwitch): the button words go too (never the camera stick). Off: the move stick only, as before.
+    void SetWords(bool on) { words_ = on; }
     // The local Link's frames since the last call (Wraps::TakeLocal), in order.
     void Push(const std::vector<Frame>& frames) {
         for (const Frame& f : frames) {
-            fresh_.push_back(ForCopy(f));  // what a copy may get is all that is sent
+            fresh_.push_back(words_ ? WithWords(f) : ForCopy(f));  // what a copy may get is all that is sent
             if (fresh_.size() > kMaxFrames) {
                 fresh_.erase(fresh_.begin());  // (a stall: the oldest are given up)
             }
@@ -119,6 +421,7 @@ private:
     std::vector<Frame> previous_;
     std::vector<Frame> fresh_;
     std::uint32_t next_ = 0;  // the sequence of the next frame pushed
+    bool words_ = false;
 };
 static_assert(Sender::kMaxFrames <= proto::kMaxPlayerInputRuns);
 static_assert(CoopPlayerInput::kFrameBytes == proto::kPlayerInputFrameBytes);
@@ -130,6 +433,9 @@ public:
     static constexpr std::uint32_t kRestartGap = 600;
 
     void Reset() { have_ = false; }
+    // U1 (LiveUsesSwitch): the button words are kept (for ConfirmGate; Wraps gives them only through it). Off: dropped
+    // here, as before.
+    void SetWords(bool on) { words_ = on; }
     // The frames of `m` not given yet, in order (the stick put into `ours`, the camera stick dropped). Nothing
     // for a message that is not a batch.
     std::vector<Frame> Accept(const proto::PlayerInput& m, const View& ours) {
@@ -149,7 +455,7 @@ public:
             }
         }
         for (std::size_t i = skip; i < frames->size(); ++i) {
-            Frame f = ForCopy((*frames)[i]);
+            Frame f = words_ ? WithWords((*frames)[i]) : ForCopy((*frames)[i]);
             Restick(f, m.view, ours);
             out.push_back(f);
         }
@@ -161,6 +467,7 @@ public:
 
 private:
     bool have_ = false;
+    bool words_ = false;
     std::uint32_t next_ = 0;
 };
 
