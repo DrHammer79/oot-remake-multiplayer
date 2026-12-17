@@ -169,7 +169,9 @@ TEST_CASE("rogue level: fillers fill a short roll in table order, auto-pick take
 TEST_CASE("rogue level P1: the one table is the arsenal's live rows by index + 1, P3's grant rows, the three fillers") {
     const auto table = lv::Table();
     std::size_t live = 0;
-    for (const auto& a : CoopRogueArsenal::kRows) live += a.live && !a.trial ? 1 : 0;
+    for (const auto& a : CoopRogueArsenal::kRows) {
+        live += a.live && !a.trial && a.kind != CoopRogueArsenal::Kind::item ? 1 : 0;   // (item rows: P1b)
+    }
     REQUIRE(table.size() == live + 9 + 3);   // (P3: nine grant rows)
     std::set<std::uint8_t> ids;
     for (const auto& r : table) {
