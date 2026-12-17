@@ -18,8 +18,8 @@ inline constexpr std::array<std::uint8_t, 4> kPathProbeMagic = {'O', 'C', 'M', 1
 inline constexpr std::size_t kPathProbeBytes = 4 + 1 + 4 + 4 + 8 + 16;
 using PathKey = std::array<std::uint8_t, 32>;
 
-// ask: game -> server; answer: server -> game, the ask's serial and time. move / moved: phase 2 (the server takes
-// none yet).
+// ask: game -> server; answer: server -> game, the ask's serial and time. move: game -> server on the way it wants
+// the session on; moved: server -> game on that way, the move's serial and time (phase 2, coop/net/path_pair.hpp).
 enum class ProbeKind : std::uint8_t { ask = 0, answer = 1, move = 2, moved = 3 };
 
 struct PathProbe {

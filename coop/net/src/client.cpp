@@ -38,8 +38,12 @@ thread_local Client* t_client = nullptr;
 int ENET_CALLBACK client_intercept(ENetHost* host, ENetEvent*) {
   if (t_client == nullptr || host->receivedData == nullptr) return 0;
   const std::span<const std::uint8_t> data(host->receivedData, host->receivedDataLength);
-  return t_client->on_raw(host->receivedAddress.host, host->receivedAddress.port, data) ? 1 : 0;
+  if (t_client->on_raw(host->receivedAddress.host, host->receivedAddress.port, data)) return 1;
+  t_client->take_other_way(host->receivedAddress.host, host->receivedAddress.port, data);   // (Steam ways: both are ENet's)
+  return 0;
 }
+
+const std::uint32_t kLoopback = ENET_HOST_TO_NET_32(0x7f000001u);
 
 bool is_delta(const proto::FlagEntry& flag) { return flag.kind == proto::FlagKind::count_delta; }
 
@@ -327,6 +331,7 @@ void Client::set_steam_here(std::uint64_t member) {
   if (member == 0) {
     path_pair_.reset();
     steam_way_port_ = 0;
+    follow_way();   // (back on the first way)
   }
   if (state_ == State::connected) send_raw(proto::SteamHere{member}, proto::kChannelSession);
 }
@@ -336,6 +341,7 @@ std::optional<std::uint64_t> Client::take_steam_host() { return std::exchange(st
 void Client::set_steam_way(std::uint16_t game_port, std::uint16_t link_port) {
   steam_way_port_ = game_port;
   if (path_pair_) path_pair_->set_steam(game_port != 0, now_us());
+  follow_way();   // (a Steam way that closed: the first way at once)
   config_.steam_link_port = link_port;   // (guest links follow the helper's newest link port; 0: none until a new OPEN)
   if (link_port != 0 && link_socket_ == -1) open_peer_links();
   if (config_.log) config_.log(game_port != 0 ? "coop: net: Steam way open beside the " + config_.first_way + " way"
@@ -351,6 +357,7 @@ void Client::on_steam_path(const proto::SteamPath& path) {
   steam_host_news_ = path.member;
   if (path.member == 0) {
     path_pair_.reset();
+    follow_way();   // (the server sends on the first way again: so do we)
     if (config_.log) config_.log("coop: net: the host's Steam link is gone; the session stays on the " + config_.first_way + " way");
     return;
   }
@@ -363,10 +370,12 @@ void Client::on_steam_path(const proto::SteamPath& path) {
 void Client::service_path_pair(std::uint64_t now) {
   if (!path_pair_ || peer_ == nullptr) return;
   for (const PathPair::Probe& p : path_pair_->tick(now)) {
-    ENetAddress to = peer_->address;
+    ENetAddress to{};
+    to.host = first_host_;
+    to.port = first_port_;
     if (p.way == PathPair::Way::steam) {
       if (steam_way_port_ == 0) continue;
-      to.host = ENET_HOST_TO_NET_32(0x7f000001u);
+      to.host = kLoopback;
       to.port = steam_way_port_;
     }
     ENetBuffer buffer{};
@@ -374,17 +383,48 @@ void Client::service_path_pair(std::uint64_t now) {
     buffer.dataLength = p.bytes.size();
     enet_socket_send(host_->socket, &to, &buffer, 1);
   }
+  follow_way();   // (a way given up on: back where it was)
   if (const auto line = path_pair_->line(now); line && config_.log) config_.log(*line);
+}
+
+void Client::follow_way() {
+  if (peer_ == nullptr) return;
+  ENetAddress want{};
+  want.host = first_host_;
+  want.port = first_port_;
+  if (path_pair_ && path_pair_->using_way() == PathPair::Way::steam && steam_way_port_ != 0) {
+    want.host = kLoopback;
+    want.port = steam_way_port_;
+  }
+  if (peer_->address.host == want.host && peer_->address.port == want.port) return;
+  peer_->address = want;
+  resend_in_flight(*peer_, host_->serviceTime);   // (what the old way held goes at once, not after its backoff)
+  if (config_.log) config_.log(path_pair_ ? path_pair_->text() : "coop: net: ways: back on the " + config_.first_way + " way");
+}
+
+void Client::take_other_way(std::uint32_t& from_host, std::uint16_t& from_port, std::span<const std::uint8_t> data) const {
+  if (peer_ == nullptr || steam_way_port_ == 0 || !addressed_to(*peer_, data)) return;
+  const bool first = from_host == first_host_ && from_port == first_port_;
+  const bool steam = from_host == kLoopback && from_port == steam_way_port_;
+  if (!first && !steam) return;
+  from_host = peer_->address.host;
+  from_port = peer_->address.port;
+}
+
+std::string Client::way_in_use() const {
+  if (!path_pair_) return {};
+  return path_pair_->using_way() == PathPair::Way::steam ? "Steam" : config_.first_way;
 }
 
 bool Client::on_raw(std::uint32_t from_host, std::uint16_t from_port, std::span<const std::uint8_t> data) {
   if (!proto::looks_like_probe(data)) return false;
   if (!path_pair_) return true;
-  if (steam_way_port_ != 0 && from_host == ENET_HOST_TO_NET_32(0x7f000001u) && from_port == steam_way_port_) {
+  if (steam_way_port_ != 0 && from_host == kLoopback && from_port == steam_way_port_) {
     path_pair_->receive(PathPair::Way::steam, data, now_us());
-  } else if (peer_ != nullptr && from_host == peer_->address.host && from_port == peer_->address.port) {
+  } else if (peer_ != nullptr && from_host == first_host_ && from_port == first_port_) {
     path_pair_->receive(PathPair::Way::first, data, now_us());
   }
+  follow_way();   // (a "moved": ENet sends on that way from now on)
   return true;
 }
 
@@ -441,6 +481,13 @@ void Client::begin_attempt() {
     address_known_ = true;
   }
   address.host = address_host_;
+  if (PathPair::kMoveOn && steam_attempt_ && steam_way_port_ != 0) {   // (Steam ways: a rejoin over the Steam way, as a Steam code guest joins)
+    address.host = kLoopback;
+    address.port = steam_way_port_;
+    if (config_.log) config_.log("coop: net: trying to join again over the Steam way");
+  }
+  first_host_ = address.host;
+  first_port_ = address.port;
   peer_ = enet_host_connect(host_, &address, proto::kChannelCount, 0);
   if (peer_ == nullptr) {
     state_ = State::connecting;
@@ -459,6 +506,8 @@ void Client::end_attempt(DropReason reason) {
   if (peer_links_) peer_links_->clear();   // (Steam guest links: none outside the session)
   path_pair_.reset();   // (Steam ways: the server forgot this connection's path; a rejoin's STEAM_HERE gets a new one)
   const bool was_connected = state_ == State::connected;
+  // Steam ways: after a drop the first way first, then the two in turn while the Steam way is open.
+  steam_attempt_ = !was_connected && steam_way_port_ != 0 && !steam_attempt_;
   // Only a REFUSED name taken keeps the retry window going; any other end
   // of an attempt closes it, so a later name taken gets its full window.
   name_taken_since_us_ = 0;
