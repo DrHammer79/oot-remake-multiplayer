@@ -1256,6 +1256,16 @@ public:
     void SetLifeEvents(bool on) { life_events_ = on; }
     bool LifeEvents() const { return life_events_; }
     void GameHit(std::uint64_t address, std::int32_t amount);
+    // fix-boss-held-hit-0144: what a boss copy's own Life step cut of our game's hit to hold the copy at 1
+    // (CoopBossNative::HeldLifeStep, CoopActorEvents::HeldCut). No fall ever shows it, so with or without
+    // SetLifeEvents it goes to the owner with our DAMAGE, once, when our game's own hit came with it (not a tick, not
+    // a sister's shared life); the owner's game judges the whole hit. Waits kStepWaitUs for that hit, then dropped.
+    void GameHeld(std::uint64_t address, std::int32_t cut, std::uint64_t now_us);
+    // Test only (a test kill on another player's boss copy, given straight to the Life step): as a real killing hit,
+    // its fall and the last life its held step keeps are ours.
+    void TestHeldKill(std::uint64_t address, std::uint64_t now_us);
+    // The life of our hits sent to owners that way.
+    std::size_t HeldHits() const { return held_hits_; }
     // Life another game's change takes through the Life step itself (not
     // the game's damage, so no GameHit comes for it): its fall is no hit.
     void Stepped(std::uint64_t address, std::int32_t amount, std::uint64_t now_us);
@@ -2203,6 +2213,11 @@ private:
         std::int32_t step_rest = 0;
         // fix-boss-refill-hits: of step_wait, what came while a boss copy stood below its owner's life (StepHits).
         std::int32_t step_behind = 0;
+        // fix-boss-held-hit-0144: what the held Life step cut (GameHeld), not yet paid (waits for own_hit_at).
+        std::int32_t held_cut = 0;
+        std::uint64_t held_until = 0;
+        // When a hit of ours that crossed a hand-over gave a boss its death (death_given; not its old owner's word).
+        std::uint64_t death_by_hit_at = 0;
         // Owner side: life a copy bomb's blast took here (BlastNear).
         std::int32_t blast_credit = 0;
         std::uint64_t blast_until = 0;
@@ -2334,6 +2349,8 @@ private:
     // `behind`: a boss copy of another player's below its owner's life before this walk (fix-boss-refill-hits): the
     // part of its steps its own game cut (o.step_behind) counts too, at once when held at 1, else when the wait ends.
     std::int32_t StepHits(Object& o, std::int32_t fell, std::int32_t life, std::uint64_t now_us, bool behind = false);
+    // The held cut (GameHeld) that goes to the owner in this walk (0: none, still waiting, or not to be sent).
+    std::int32_t OwedHeld(Object& o, bool own_hit, std::uint8_t self, std::uint64_t now_us);
     // Counts `owed` (a cut part of a behind copy's step) as our hit, said once per count (BehindHits).
     std::int32_t OwedBehind(Object& o, std::int32_t owed, std::int32_t life);
     // Rows 257/258: a boss's part (Barinade's jellyfish) whose boss is still alive here is never deleted from
@@ -2624,6 +2641,7 @@ private:
     bool life_events_ = false;
     std::size_t loose_drops_ = 0;
     std::size_t behind_hits_ = 0;
+    std::size_t held_hits_ = 0;
     std::uint8_t self_ = 0;
     // Take(): each key taken in this scene, and the actors that had it in the
     // two Ticks after it came (the first walk was collected before Taken()

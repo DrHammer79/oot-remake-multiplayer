@@ -2344,6 +2344,23 @@ void Sync::GameHit(std::uint64_t address, std::int32_t amount) {
     }
 }
 
+void Sync::GameHeld(std::uint64_t address, std::int32_t cut, std::uint64_t now_us) {
+    const auto it = objects_.find(address);
+    if (it != objects_.end() && cut > 0) {
+        it->second.held_cut += cut;
+        it->second.held_until = now_us + kStepWaitUs;
+    }
+}
+
+void Sync::TestHeldKill(std::uint64_t address, std::uint64_t now_us) {
+    const auto it = objects_.find(address);
+    if (it == objects_.end() || !IsBossOrPart(it->second.name) || Ours(address).value_or(true)) {
+        return;
+    }
+    TestOwnHit(address, now_us);
+    GameHeld(address, 1, now_us);
+}
+
 std::vector<Sync::AwayRead> Sync::AwayToRead() const {
     std::vector<AwayRead> out;
     out.reserve(away_.size());
@@ -2506,6 +2523,40 @@ std::int32_t Sync::StepHits(Object& o, std::int32_t fell, std::int32_t life, std
     rest -= given;
     o.step_rest = rest;
     return hits;
+}
+
+std::int32_t Sync::OwedHeld(Object& o, bool own_hit, std::uint8_t self, std::uint64_t now_us) {
+    // fix-boss-held-hit-0144: a killing hit of ours on a boss copy was sent as the fall it showed (down to 1), and a
+    // hit on a copy standing at 1 not at all: the owner's boss stood at 1 and only the owner could finish it.
+    if (o.held_cut <= 0) {
+        return 0;
+    }
+    const auto owner = owners_.find(o.id);
+    const bool known = owner != owners_.end() && owner->second.player != 0;
+    // Ours now, or its owner's died: nobody is left to judge it.
+    const bool over = !IsBossOrPart(o.name) || (known && owner->second.player == self) || o.dead_at != 0 ||
+                      o.death_given || o.owner_life_zero;
+    if (over || (now_us >= o.held_until && !own_hit)) {
+        o.held_cut = 0;
+        return 0;
+    }
+    if (!known || (!own_hit && (o.own_hit_at == 0 || now_us - o.own_hit_at > kStepWaitUs))) {
+        return 0;  // (the owner's news or the hit's record a walk later)
+    }
+    std::int32_t owed = std::exchange(o.held_cut, 0);
+    if (life_events_) {
+        // StepHits has the same hit as a step whose fall is not seen: one count (OwedBehind may have paid it).
+        owed = std::min(owed, o.step_wait);
+        o.step_wait -= owed;
+        o.step_behind = std::min(o.step_behind, o.step_wait);
+    }
+    if (owed > 0) {
+        held_hits_ += static_cast<std::size_t>(owed);
+        notes_.emplace_back("boss: our hit on a copy held at 1 goes whole to its owner (" + std::to_string(owed) +
+                            " its own Life step cut; the owner's life " +
+                            (o.owner_life ? std::to_string(*o.owner_life) : std::string("?")) + "): " + o.name);
+    }
+    return owed;
 }
 
 std::int32_t Sync::OwedBehind(Object& o, std::int32_t owed, std::int32_t life) {
@@ -3402,7 +3453,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             const std::optional<std::int32_t> stepped =
                 life_events_ ? std::optional<std::int32_t>(StepHits(o, fell, life->life, now_us, behind))
                              : std::nullopt;
-            if (fell > 0 || stepped.value_or(0) > 0) {
+            const std::int32_t held = OwedHeld(
+                o, s.own_hit || (o.test_own_hit_until != 0 && now_us < o.test_own_hit_until), self, now_us);
+            if (fell > 0 || stepped.value_or(0) > 0 || held > 0) {
                 o.fight_until = now_us + kFightUs;
                 // design-enemy-sync phase 4: a hit id seen before with its fall read now took life (no stun).
                 o.zero_hit_at = 0;
@@ -3495,6 +3548,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     }
                     drop = *stepped;
                 }
+                drop += held;  // (never part of a fall: no replay, no wait above can have it)
                 const auto owner = owners_.find(o.id);
                 // Whose hit (issue 133): on a copy, a drop whose newest hit record names our Link or one of our
                 // own projectiles is our hit, even beside a copy's blast (else it was never sent: a lost kill).
@@ -6119,7 +6173,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     LifeWrite lower{o->address, to, from - to, std::nullopt};
                     lower.direct = true;
                     writes.push_back(lower);
-                    o->death_given = o->death_given || to <= 0;
+                    if (to <= 0) {
+                        o->death_given = true;
+                        o->death_by_hit_at = std::max<std::uint64_t>(now_us, 1);
+                    }
                     o->life = to;  // a second returned hit in this pass counts from here
                     if (o->hurt_until != 0) {
                         o->hurt_target = std::max(0, o->hurt_target - (from - to));
@@ -6152,6 +6209,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
             o->damage_debit += amount;
             o->debit_until = now_us + kBlastCreditUs;
+            if (o->death_by_hit_at != 0 && *o->life > 0 && now_us - o->death_by_hit_at >= kHandedUs) {
+                // fix-boss-held-hit-0144: a hit of ours ended it as it came to us, but our game kept it alive (its own
+                // stop): no death, so it takes hits again (else Lower refused every other player's for good).
+                o->death_given = false;
+                o->death_by_hit_at = 0;
+            }
             const std::int32_t have = o->hurt_until != 0 ? o->hurt_target : *o->life;
             Lower(*o, std::max(0, have - amount), now_us, writes, damage->player_number, damage->hit_at,
                   damage->hit_record);
@@ -6181,7 +6244,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // no later chance at them (we are a copy by then), and the server takes off what it passes on
                 // after this ask. A life as read gave the boss those hits back at every hand-over.
                 if (state.state.life && o->hurt_until != 0 && o->hurt_target < state.state.life->life) {
-                    state.state.life->life = std::max(0, o->hurt_target);
+                    // fix-boss-held-hit-0144: never a boss's death (only its own game's life 0 is one): a killing hit
+                    // our game has not taken may be one it refuses (Gohma at 1 outside her eye).
+                    state.state.life->life = std::max(IsBossOrPart(o->name) ? 1 : 0, o->hurt_target);
                 }
             } else {
                 state.state.time = {now_us, 0};
@@ -6251,6 +6316,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     lower.direct = true;
                     writes.push_back(lower);
                     o->death_given = true;
+                    if (handed->state.life->life > 0) {
+                        o->death_by_hit_at = std::max<std::uint64_t>(now_us, 1);
+                    }
                 }
                 notes_.emplace_back("ours now at life 0 (" + std::to_string(*o->life) + " > " +
                                     std::to_string(theirs) + "): lowered through its own Life step: " + o->name);
