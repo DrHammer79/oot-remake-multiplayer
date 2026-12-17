@@ -188,17 +188,10 @@ def folder_hash(romfs, files, read):
 
 def frame_content_size(raw):
     """A zstd frame's declared unpacked size (its header), None when the frame does not say."""
-    if raw[:4] != zs.ZSTD_MAGIC or len(raw) < 6:
+    try:
+        return zs.frame_content_size(raw)
+    except ValueError:
         raise ModelError("not a zstd file")
-    fhd = raw[4]
-    single = (fhd >> 5) & 1
-    did = (0, 1, 2, 4)[fhd & 3]
-    fcs = (1 if single else 0, 2, 4, 8)[fhd >> 6]
-    at = 5 + (0 if single else 1) + did
-    if fcs == 0 or len(raw) < at + fcs:
-        return None
-    value = int.from_bytes(raw[at:at + fcs], "little")
-    return value + 256 if fcs == 2 else value
 
 
 def unpack(rel, raw, dicts, limit):
@@ -256,17 +249,20 @@ def round_up(n):
     return (n + ROUND - 1) // ROUND * ROUND
 
 
-def check_model_only(romfs, files, dicts, read, game_read, game_has, game_table, ours=()):
+def check_model_only(romfs, files, dicts, read, game_read, game_has, game_table, ours=(), name_taken=None):
     """K3-K8 and K10 for a model-only folder (after check_layout). 'files': its romfs paths; 'game_read(path)' the
     game's raw file, 'game_has(path)', 'game_table.get(path without .zs)'; 'ours': paths other models of this build
-    wrote (in the table now, not the game's: K9 decides those). Returns ({variant: mod model path},
+    wrote (in the pack now, not the game's: K9 decides those); 'name_taken(path)': the game or the pack has that file
+    (default: game_has). A name is never looked up in the size table for this: its rows are crc32s, and a new name can
+    have the crc32 of another file (fix-models-size-table-clash-0144). Returns ({variant: mod model path},
     {mod tex path: size entry}, {variant: size entry of the model}). ModelError on any refusal."""
+    name_taken = name_taken or game_has
     models = {v: player_model(v) for v in ("Child", "Adult") if player_model(v) in files}
     if not models:
         raise ModelError("no romfs/Model/Player_Adult.Player_Adult.bfres.zs or Player_Child")
     texes = [f for f in files if f.startswith("Tex/")]
     # K6: nothing the game has (it would change every player's look), the drop-in player models aside (renamed).
-    shadow = [f for f in texes if f not in ours and (game_has(f) or game_table.get(f[:-3]) is not None)]
+    shadow = [f for f in texes if f not in ours and name_taken(f)]
     if shadow:
         raise ModelError(", ".join(shadow[:5]) + (f" and {len(shadow) - 5} more" if len(shadow) > 5 else "")
                          + ": the game has a texture of that name (it would change every player's look); a model's "
@@ -300,8 +296,7 @@ def check_model_only(romfs, files, dicts, read, game_read, game_has, game_table,
         # K7: every texture its materials name is the mod's, the game's, or one the game's own Player names too.
         known = _textures(game.model)
         missing = sorted(t for t in _textures(mine.model)
-                         if t not in tex_names and t not in known and not game_has(f"Tex/{t}.bntx.zs")
-                         and game_table.get(f"Tex/{t}.bntx") is None)
+                         if t not in tex_names and t not in known and not name_taken(f"Tex/{t}.bntx.zs"))
         if missing:
             raise ModelError(f"{rel}: {len(missing)} textures are in neither the model nor the game ("
                              + ", ".join(missing[:5]) + (" ..." if len(missing) > 5 else "")
@@ -312,11 +307,12 @@ def check_model_only(romfs, files, dicts, read, game_read, game_has, game_table,
     return models, tex_sizes, model_sizes
 
 
-def check_armors(romfs, files, dicts, read, game_read, game_has, game_table):
+def check_armors(romfs, files, dicts, read, game_read, game_has, game_table, name_taken=None):
     """Phase 3 (r2.3): K3-K5, K7 and K10 for the tunics of a model-only folder (ARMOR_RE), after check_model_only (K1,
     K6 and K8 checked its textures). A tunic binds to Link's bones by name (the game's tunic does), so each bone is the
     game tunic's or Link's; its textures are the mod's or the game's. Returns {item: (mod path, size entry)}; ModelError
     on any refusal (the whole model is refused, as for its body: one folder, one hash)."""
+    name_taken = name_taken or game_has
     tex_names = {f[len("Tex/"):-len(".bntx.zs")] for f in files if f.startswith("Tex/") and f.endswith(".bntx.zs")}
     out = {}
     players = {}
@@ -353,8 +349,7 @@ def check_armors(romfs, files, dicts, read, game_read, game_has, game_table):
         # change for everyone: K6 refused those already)
         theirs = _textures(game.model)
         missing = sorted(t for t in _textures(mine.model)
-                         if t not in tex_names and t not in theirs and not game_has(f"Tex/{t}.bntx.zs")
-                         and game_table.get(f"Tex/{t}.bntx") is None)
+                         if t not in tex_names and t not in theirs and not name_taken(f"Tex/{t}.bntx.zs"))
         if missing:
             raise ModelError(f"{rel}: {len(missing)} textures are in neither the model nor the game ("
                              + ", ".join(missing[:5]) + (" ..." if len(missing) > 5 else "")

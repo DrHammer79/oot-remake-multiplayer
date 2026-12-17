@@ -240,8 +240,10 @@ std::optional<CoopCopyFeel::NewCaller> Table::Feel(std::uint32_t id, std::uint64
     // Phase 2: a copy's request only (a seat plays at this PC: its pad and camera are its own; a name alone is ours).
     const CoopCopyFeel::Row& r = CoopCopyFeel::kRows[*row];
     if (Refusing() && r.refuse && (in->kind & kCopy) != 0) {
-        x[0] = r.x0;
-        if (r.two_regs) x[1] = 0;
+        if (!r.keep_x0) {
+            x[0] = r.x0;
+            if (r.two_regs) x[1] = 0;
+        }
         feel_.Refuse(*row);
         if (skip != nullptr) *skip = true;
         if (said) said->refused = true;

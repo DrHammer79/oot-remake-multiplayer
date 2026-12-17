@@ -367,7 +367,7 @@ constexpr std::uint32_t GearKind(std::size_t i, std::string_view name) {
                : kGearKinds[i];
 }
 // design-native-copies-uses-0144 U4: the live use families (CoopNativeInput::kUseCount, checked in coop_puppet.cpp).
-inline constexpr std::size_t kLiveUseFamilies = 7;
+inline constexpr std::size_t kLiveUseFamilies = 9;   // (U4 4-6, U3 7-8)
 // A worn piece that carries a hit of its own when swung (read-native-copies-uses N-U3: every sword's, the hammer's and
 // the Deku stick's WeaponAtk + AttackAllReceipt; the stick's WeaponChemical too), by its game name or its copies
 // (_Blade<n>, _CopyGear). The boomerang hits only in flight (no family throws it) and shields are targets: not here.
@@ -2792,7 +2792,7 @@ private:
         std::uint64_t use_given_ms = 0;
         bool use_matched = false;
         bool use_fallback = false;
-        std::uint8_t uses_off = 0;
+        std::uint16_t uses_off = 0;  // (bit per CoopNativeInput::Use: U3 uses bits 7-8)
         std::string use_scene;
         std::array<std::vector<std::uint64_t>, kLiveUseFamilies> use_misses{};
         std::array<std::uint32_t, kLiveUseFamilies> use_given{};
