@@ -626,6 +626,56 @@ TEST_CASE("epona-p4-fail P1: a seat-only copy keeps its key when their game's fi
     CHECK(rides.Plan(scene, false, {Rider({0, 0, 0}, Yaw(0))}, kP2Live, 1'060'000).front().key != key);
 }
 
+// design-epona-p4-fail-0144 P2 (fault 3): a real-horse copy is never a ride target: her sender gets our reason bit.
+TEST_CASE("epona-p4-fail P2: each horse copy's ride prompt is switched off once, a set one is left, a stuck one given up") {
+    using N = CoopRide::NoRidePrompt;
+    N prompt;
+    // No copies (the switch off, or none live): nothing to call or say.
+    auto step = prompt.Frame({});
+    CHECK_FALSE(step.call);
+    CHECK(step.lines.empty());
+    // A copy with no reason set: one call, for her sender.
+    N::Copy a{2, 0x1000, 0x2000, 0};
+    step = prompt.Frame({a});
+    REQUIRE(step.call);
+    CHECK(step.call->sender == 0x2000);
+    CHECK(step.call->actor == 0x1000);
+    prompt.Called(*step.call);
+    // The read shows our bit: no call, said once.
+    a.reasons = 1u << N::kReason;
+    step = prompt.Frame({a});
+    CHECK_FALSE(step.call);
+    REQUIRE(step.lines.size() == 1);
+    CHECK(step.lines[0] == "P2's horse copy 0x1000: no ride prompt (the game's attention switch)");
+    CHECK(prompt.Frame({a}).lines.empty());
+    // Another reason the game set (its own) does not count as ours.
+    N::Copy b{3, 0x3000, 0x4000, 1u << 2};
+    step = prompt.Frame({a, b});
+    REQUIRE(step.call);
+    CHECK(step.call->actor == 0x3000);
+    // A sender whose bit never comes: three calls, then given up and refused (a copy we cannot lock is not kept).
+    N::Copy c{4, 0x5000, 0x6000, 0};
+    N stuck;
+    for (unsigned i = 0; i < N::kTries; ++i) {
+        step = stuck.Frame({c});
+        REQUIRE(step.call);
+        stuck.Called(*step.call);
+    }
+    step = stuck.Frame({c});
+    CHECK_FALSE(step.call);
+    REQUIRE(step.warnings.size() == 1);
+    REQUIRE(step.refuse.size() == 1);
+    CHECK(step.refuse[0] == 0x5000);
+    step = stuck.Frame({c});
+    CHECK_FALSE(step.call);
+    CHECK(step.refuse.empty());
+    // Gone and a new copy at the same place in memory: switched off afresh.
+    CHECK_FALSE(stuck.Frame({}).call);
+    CHECK(stuck.Frame({c}).call);
+    // The reason is the one our lock-on switch uses (no game call passes it).
+    CHECK(N::kReason == 31u);
+}
+
 TEST_CASE("anim-sync-all: each player's live horse copy is a pose target, the newest mount first, no other copy") {
     const std::uint64_t ride = CoopRide::Rides::kKeyBit;
     const std::map<std::uint64_t, std::uint64_t> live{
@@ -880,7 +930,10 @@ TEST_CASE("native-seat P1: a copy the horse manager linked is deleted and not ma
     (void)rides.Changes();
     CoopRide::RefuseCopyHorse(0x1000);
     CoopRide::RefuseCopyHorse(0x1000);  // once
-    CHECK(CoopRide::TakeRefusedCopyHorses() == std::vector<std::uint64_t>{0x1000});
+    const auto refused = CoopRide::TakeRefusedCopyHorses();
+    REQUIRE(refused.size() == 1);
+    CHECK(refused[0].actor == 0x1000);
+    CHECK_FALSE(refused[0].unlockable);
     CHECK(CoopRide::TakeRefusedCopyHorses().empty());
     rides.Refuse(2);
     CHECK(rides.Plan(scene, false, {Rider(there, Yaw(0.0f))}, kP2Live, 5'020'000).empty());

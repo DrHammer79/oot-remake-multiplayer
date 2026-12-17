@@ -87,8 +87,45 @@ void SetCopyHorseActors(std::vector<std::uint64_t> actors);
 std::vector<std::uint64_t> CopyHorseActors();
 bool IsCopyHorse(std::uint64_t actor);
 // Any thread: a copy the horse manager links (read guard (c)): the next Frame deletes it (Rides::Refuse).
-void RefuseCopyHorse(std::uint64_t actor);
-std::vector<std::uint64_t> TakeRefusedCopyHorses();
+// design-epona-p4-fail-0144 P2: `unlockable`: one whose ride prompt would not switch off (NoRidePrompt gave up).
+void RefuseCopyHorse(std::uint64_t actor, bool unlockable = false);
+struct RefusedHorse {
+    std::uint64_t actor = 0;
+    bool unlockable = false;
+};
+std::vector<RefusedHorse> TakeRefusedCopyHorses();
+
+// design-epona-p4-fail-0144 P2 (fault 3; acts only with the seat switch, whose copies are the game's own Epona): the
+// hold stops her AI, but her AttentionSender still offers our Link 'Ride', 'Ride2', 'JumpRide', so we could mount
+// another player's copy. Each copy's sender gets our reason bit through the game's valid switch (main+0x6b9890,
+// sender, reason, 0: CoopPvpNative::CopyAim's call), which turns every client off; the game's own by-name 'on' (at a
+// rider's get-off) returns at once while a reason is set. Pure: the glue (coop_objects.cpp PvpShieldCaller) reads
+// each copy's sender and reasons, makes the call, and refuses a given-up copy (RefuseCopyHorse: not kept).
+class NoRidePrompt {
+public:
+    static constexpr std::uint32_t kReason = 31;  // CoopPvpNative::kAimReason (static_assert in the glue)
+    static constexpr unsigned kTries = 3;         // calls for one copy before it is given up
+    struct Copy {
+        std::uint8_t number = 0;  // the player whose horse she is
+        std::uint64_t actor = 0;
+        std::uint64_t sender = 0;
+        std::uint32_t reasons = 0;  // the sender's reasons as read this frame
+    };
+    struct Step {
+        std::optional<Copy> call;            // switch this one off now: (sender, kReason, 0)
+        std::vector<std::string> lines;      // said once per copy
+        std::vector<std::string> warnings;   // given up
+        std::vector<std::uint64_t> refuse;   // given-up copies' actors (RefuseCopyHorse)
+    };
+    // Each frame: the horse copies live now (none: nothing is read or called).
+    Step Frame(const std::vector<Copy>& copies);
+    // The call chosen by Frame was made.
+    void Called(const Copy& c) { ++tries_[c.actor]; }
+
+private:
+    std::map<std::uint64_t, unsigned> tries_;  // actor -> calls made while our bit stayed clear
+    std::map<std::uint64_t, bool> done_;       // actor -> said (true: switched off, false: given up)
+};
 
 // The turn and place of `what` in the frame of `frame` (rows, as the actor
 // holds its matrix), and back. Exact inverses for a proper rotation `frame`.
