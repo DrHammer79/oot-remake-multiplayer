@@ -32,6 +32,15 @@ namespace proto = coop::protocol;
 
 namespace {
 
+// The client whose service() runs (Steam ways): ENet's intercept has no pointer of its own.
+thread_local Client* t_client = nullptr;
+
+int ENET_CALLBACK client_intercept(ENetHost* host, ENetEvent*) {
+  if (t_client == nullptr || host->receivedData == nullptr) return 0;
+  const std::span<const std::uint8_t> data(host->receivedData, host->receivedDataLength);
+  return t_client->on_raw(host->receivedAddress.host, host->receivedAddress.port, data) ? 1 : 0;
+}
+
 bool is_delta(const proto::FlagEntry& flag) { return flag.kind == proto::FlagKind::count_delta; }
 
 // Two count deltas as one, held to the s32 range.
@@ -256,6 +265,7 @@ bool Client::start() {
   host_->maximumWaitingData = config_.max_waiting_bytes;
   host_->mtu = std::clamp<std::uint32_t>(config_.mtu, ENET_PROTOCOL_MINIMUM_MTU,
                                          ENET_PROTOCOL_MAXIMUM_MTU);  // issue 143
+  host_->intercept = client_intercept;   // (Steam ways: way probes never reach ENet)
   if (config_.steam_link_port != 0) open_peer_links();
   begin_attempt();
   return true;
@@ -310,7 +320,76 @@ void Client::service_peer_links() {
   peer_links_->tick(now_us());
 }
 
+// Steam ways (design-direct-connection-0144 phase 1; path_pair.hpp).
+void Client::set_steam_here(std::uint64_t member) {
+  if (member == steam_here_) return;
+  steam_here_ = member;
+  if (member == 0) {
+    path_pair_.reset();
+    steam_way_port_ = 0;
+  }
+  if (state_ == State::connected) send_raw(proto::SteamHere{member}, proto::kChannelSession);
+}
+
+std::optional<std::uint64_t> Client::take_steam_host() { return std::exchange(steam_host_news_, std::nullopt); }
+
+void Client::set_steam_way(std::uint16_t game_port, std::uint16_t link_port) {
+  steam_way_port_ = game_port;
+  if (path_pair_) path_pair_->set_steam(game_port != 0, now_us());
+  config_.steam_link_port = link_port;   // (guest links follow the helper's newest link port; 0: none until a new OPEN)
+  if (link_port != 0 && link_socket_ == -1) open_peer_links();
+  if (config_.log) config_.log(game_port != 0 ? "coop: net: Steam way open beside the " + config_.first_way + " way"
+                                              : "coop: net: Steam way closed; the session stays on the " + config_.first_way + " way");
+}
+
+std::optional<std::string> Client::ways_text() const {
+  if (!path_pair_) return std::nullopt;
+  return path_pair_->text();
+}
+
+void Client::on_steam_path(const proto::SteamPath& path) {
+  steam_host_news_ = path.member;
+  if (path.member == 0) {
+    path_pair_.reset();
+    if (config_.log) config_.log("coop: net: the host's Steam link is gone; the session stays on the " + config_.first_way + " way");
+    return;
+  }
+  const std::uint64_t now = now_us();
+  path_pair_ = std::make_unique<PathPair>(path.path, path.key, config_.first_way, now);
+  path_pair_->set_steam(steam_way_port_ != 0, now);
+  if (config_.log) config_.log("coop: net: the host's server offered a Steam way");
+}
+
+void Client::service_path_pair(std::uint64_t now) {
+  if (!path_pair_ || peer_ == nullptr) return;
+  for (const PathPair::Probe& p : path_pair_->tick(now)) {
+    ENetAddress to = peer_->address;
+    if (p.way == PathPair::Way::steam) {
+      if (steam_way_port_ == 0) continue;
+      to.host = ENET_HOST_TO_NET_32(0x7f000001u);
+      to.port = steam_way_port_;
+    }
+    ENetBuffer buffer{};
+    buffer.data = const_cast<std::uint8_t*>(p.bytes.data());
+    buffer.dataLength = p.bytes.size();
+    enet_socket_send(host_->socket, &to, &buffer, 1);
+  }
+  if (const auto line = path_pair_->line(now); line && config_.log) config_.log(*line);
+}
+
+bool Client::on_raw(std::uint32_t from_host, std::uint16_t from_port, std::span<const std::uint8_t> data) {
+  if (!proto::looks_like_probe(data)) return false;
+  if (!path_pair_) return true;
+  if (steam_way_port_ != 0 && from_host == ENET_HOST_TO_NET_32(0x7f000001u) && from_port == steam_way_port_) {
+    path_pair_->receive(PathPair::Way::steam, data, now_us());
+  } else if (peer_ != nullptr && from_host == peer_->address.host && from_port == peer_->address.port) {
+    path_pair_->receive(PathPair::Way::first, data, now_us());
+  }
+  return true;
+}
+
 void Client::stop() {
+  path_pair_.reset();
   if (peer_ != nullptr) {
     // Sends the goodbye at once and forgets the peer; no reply is awaited.
     enet_peer_disconnect_now(peer_, 0);
@@ -378,6 +457,7 @@ void Client::end_attempt(DropReason reason) {
     peer_ = nullptr;
   }
   if (peer_links_) peer_links_->clear();   // (Steam guest links: none outside the session)
+  path_pair_.reset();   // (Steam ways: the server forgot this connection's path; a rejoin's STEAM_HERE gets a new one)
   const bool was_connected = state_ == State::connected;
   // Only a REFUSED name taken keeps the retry window going; any other end
   // of an attempt closes it, so a later name taken gets its full window.
@@ -432,6 +512,10 @@ void Client::service(std::uint32_t wait_ms) {
 
   // fix-net-stall-drop-0143: a round that began late reads the socket before ENet judges the link (ENet checks its
   // time-outs first in enet_host_service); the time-outs go back when the round ends, however it ends.
+  struct Serving {   // (Steam ways: client_intercept finds this client)
+    explicit Serving(Client* c) { t_client = c; }
+    ~Serving() { t_client = nullptr; }
+  } serving{this};
   if (!late_round_) late_round_ = std::make_unique<LateRound>();
   late_round_->begin(host_, enet_time_get());
   struct RoundEnd {
@@ -550,6 +634,7 @@ void Client::service(std::uint32_t wait_ms) {
       check_join_timeouts(now);
       if (ring_moved_ && now >= next_ring_us_) send_ring(now);
       service_peer_links();
+      service_path_pair(now);
       break;
     case State::waiting_retry:
       if (now >= retry_at_us_) begin_attempt();
@@ -721,6 +806,10 @@ void Client::on_connected_message(proto::Message message, std::uint8_t channel) 
   }
   if (const auto* end = std::get_if<proto::PeerEnd>(&message)) {
     if (peer_links_) peer_links_->end(*end);
+    return;
+  }
+  if (const auto* path = std::get_if<proto::SteamPath>(&message)) {   // (Steam ways: the client's own)
+    on_steam_path(*path);
     return;
   }
   if (peer_links_ && !peer_links_->fresh(message)) return;
@@ -937,6 +1026,7 @@ void Client::on_welcome(const proto::Welcome& welcome) {
   clear_shared();
   rings_.clear();  // a new connection: the server counts our ring and its drops anew
   ring_sent_ = {};
+  if (steam_here_ != 0) send_raw(proto::SteamHere{steam_here_}, proto::kChannelSession);   // (Steam ways: each connection)
   ring_moved_ = false;
   next_ring_us_ = now + ms_to_us(config_.ring_interval_ms);
   Player self;
