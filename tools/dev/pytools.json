@@ -121,6 +121,7 @@
   {"name": "Hook API PR 9 on v4 (patches-v4 0071) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_hook_api_9_v4.py", "-v"], "cost": 1.0},
   {"name": "Device-lost report gives the stopped dispatch's grid and the VRAM budget (patches-v4 0081) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_devlost_dispatch_grid_v4.py", "-v"], "cost": 0.5},
   {"name": "Every way out ends with no DLL's detach on Windows (patches-v4 0083) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_process_end_v4.py", "-v"], "cost": 10.0},
+  {"name": "Copy shot on v4 (patches-v4 0082, design-native-copies-uses-0144 U3) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_copy_shot_v4.py", "-v"], "cost": 1.0},
   {"name": "Hook API PR 10 on v4 (patches-v4 0072) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_hook_api_10_v4.py", "-v"], "cost": 1.0},
   {"name": "Hook API PR 11 on v4 (patches-v4 0073) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_hook_api_11_v4.py", "-v"], "cost": 1.0},
   {"name": "Hook API PR 12 on v4 (patches-v4 0074) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_hook_api_12_v4.py", "-v"], "cost": 1.0},
