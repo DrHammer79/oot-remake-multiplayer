@@ -148,7 +148,7 @@ pk::Pick RollPick(const Levels& L, const CoopRogue::RunInfo& info, int level, st
     CoopHook::MapView v;
     const std::uint8_t age = CoopHook::CurrentMapView(v) && v.adult ? lv::kAgeAdult : lv::kAgeChild;
     const auto held = CoopRogueGrants::Snapshot();   // (P3: my inventory's grant levels, my hearts)
-    const lv::Me me = lv::MeOf(L.picks, age, held.hearts_low, held.levels);
+    const lv::Me me = lv::MeOf(L.picks, age, held.hearts_low, held.levels, held.items);   // (items: item upgrades)
     const auto offers = lv::Roll(info.seed, CoopModData::MyNumber(), level, reroll, me, lv::Table());
     pk::Pick p{level, offers, {}, {}};
     for (const auto& o : offers) {
