@@ -146,6 +146,8 @@ What you need:
   own beside the co-op module). It uses Steam's free test app **Spacewar** (App 480): if the Steam code row says
   **Off**, install Spacewar once from Steam (open `steam://install/480` in a browser or Steam's address bar), then
   host again.
+- Steam's library in the kit (`steam_api64.dll`; Linux: `libsteam_api.so`) is Valve's, shipped under the Steamworks SDK
+  agreement; only the separate Steam link (MIT) loads it, never the co-op module.
 - While you host or join through Steam, or look at the Friends list (or the title's Browse games), your friends see you
   "Playing Spacewar" in Steam. It ends with the session, or about 15 seconds after the list closes.
 - `LICHII_COOP_STEAM = off` in the kit's `coop-options.ini` turns it all off: no Steam rows, nothing of Steam starts.

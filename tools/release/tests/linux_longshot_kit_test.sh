@@ -1376,10 +1376,37 @@ if [[ $(uname -s) == Linux ]]; then
         --release v0.0.0-test --out "$mk/out-none" --no-zip >"$tmp/mk0.txt" 2>&1; export CODE=$?
     check 'make_kit_linux.sh: no --builders -> refused (Longshot 4 only), no kit' bash -c \
         '[ $CODE -ne 0 ] && grep -q "Longshot 4 only" "$1" && [ ! -e "$2" ]' _ "$tmp/mk0.txt" "$mk/out-none/Squadala-v0.0.0-test-linux"
+    # Steam's library (owner 12-17): a release kit (--release v1.2.3...) stops without the Steam link or libsteam_api.so; with
+    # --steam-sdk (a stand-in SDK folder: an ELF library in linux64/) it carries the file unchanged, the notice and its SHA-256
+    cp "$(command -v ls)" "$mk/squadala-steam-link"
+    mkdir -p "$mk/sdk/linux64" "$mk/sdk/win64"
+    cp "$so" "$mk/sdk/linux64/libsteam_api.so"; printf 'win\n' >"$mk/sdk/win64/steam_api64.dll"
+    mkargs=(--module "$mk/hookshot_coop.so" --server "$mk/coop_server" --licenses "$mk/build" --builders "$mk/builders.json" --cache "$mkcache" --no-zip)
+    env -u SQUADALA_STEAM_SDK bash "$release/make_kit_linux.sh" "${mkargs[@]}" --release v0.0.0 --out "$mk/out-s1" >"$tmp/mks1.txt" 2>&1; export CODE=$?
+    check 'make_kit_linux.sh: a release kit without the Steam link stops, no kit' bash -c \
+        '[ $CODE -ne 0 ] && grep -q "release kit v0.0.0: no --steam-link" "$1" && [ ! -e "$2" ]' _ "$tmp/mks1.txt" "$mk/out-s1/Squadala-v0.0.0-linux"
+    env -u SQUADALA_STEAM_SDK bash "$release/make_kit_linux.sh" "${mkargs[@]}" --release v0.0.0 --steam-link "$mk/squadala-steam-link" --out "$mk/out-s2" >"$tmp/mks2.txt" 2>&1; export CODE=$?
+    check 'make_kit_linux.sh: a release kit without libsteam_api.so stops and names --steam-sdk' bash -c \
+        '[ $CODE -ne 0 ] && grep -q "no libsteam_api.so" "$1" && grep -q -- "--steam-sdk" "$1" && [ ! -e "$2" ]' _ "$tmp/mks2.txt" "$mk/out-s2/Squadala-v0.0.0-linux"
+    SQUADALA_STEAM_SDK=$mk/sdk bash "$release/make_kit_linux.sh" "${mkargs[@]}" --release v0.0.0 --steam-link "$mk/squadala-steam-link" --out "$mk/out-s3" >"$tmp/mks3.txt" 2>&1 || tail -n5 "$tmp/mks3.txt"
+    skit="$mk/out-s3/Squadala-v0.0.0-linux"; [[ -d $skit/Squadala\ files ]] && skit="$skit/Squadala files"
+    check 'make_kit_linux.sh: a release kit takes libsteam_api.so from SQUADALA_STEAM_SDK, byte for byte, in MANIFEST.txt' bash -c \
+        'cmp -s "$2" "$1/data/longshot/libsteam_api.so" && grep -q "data/longshot/libsteam_api.so$" "$1/MANIFEST.txt"' _ "$skit" "$mk/sdk/linux64/libsteam_api.so"
+    check 'make_kit_linux.sh: the notice (the agreement, the MIT Steam link) and both SHA-256 values; VERSION.txt has the SHA-256' bash -c \
+        'n=$1/data/licenses/Steamworks-SDK-NOTICE.txt; s=$(sha256sum "$2" | cut -d" " -f1); w=$(sha256sum "$3" | cut -d" " -f1)
+         grep -q "Steamworks SDK Access Agreement" "$n" && grep -q "squadala-steam-link (MIT" "$n" && grep -q "sha256 $s" "$n" && grep -q "sha256 $w" "$n" &&
+         grep -qx "libsteam_api.so: $s (sha256; Valve.s Steamworks SDK file, unchanged)" "$1/VERSION.txt"' _ "$skit" "$mk/sdk/linux64/libsteam_api.so" "$mk/sdk/win64/steam_api64.dll"
+    printf 'not a library\n' >"$mk/sdk-bad.so"; mkdir -p "$mk/sdk-bad/linux64"; cp "$mk/sdk-bad.so" "$mk/sdk-bad/linux64/libsteam_api.so"
+    bash "$release/make_kit_linux.sh" "${mkargs[@]}" --release v0.0.0 --steam-link "$mk/squadala-steam-link" --steam-sdk "$mk/sdk-bad" --out "$mk/out-s4" >"$tmp/mks4.txt" 2>&1; export CODE=$?
+    check 'make_kit_linux.sh: a release kit with a libsteam_api.so that is no x86-64 library stops' bash -c '[ $CODE -ne 0 ] && grep -q "not an x86-64 Linux library" "$1"' _ "$tmp/mks4.txt"
+    env -u SQUADALA_STEAM_SDK bash "$release/make_kit_linux.sh" "${mkargs[@]}" --release v0.0.0 --test-kit --steam-link "$mk/squadala-steam-link" --out "$mk/out-s5" >"$tmp/mks5.txt" 2>&1; export CODE=$?
+    check 'make_kit_linux.sh: --test-kit without libsteam_api.so: a kit and a warning, no library, no notice' bash -c \
+        '[ $CODE -eq 0 ] && grep -q "WARNING (test kit): no libsteam_api.so" "$1" && [ -z "$(find "$2" -name libsteam_api.so -o -name Steamworks-SDK-NOTICE.txt)" ]' _ "$tmp/mks5.txt" "$mk/out-s5"
+    rm -rf "$mk"/out-s[1-5] "$mk/sdk" "$mk/sdk-bad" "$mk/sdk-bad.so"
     for lay in clean old; do
         bash "$release/make_kit_linux.sh" --module "$mk/hookshot_coop.so" --server "$mk/coop_server" --licenses "$mk/build" \
             --builders "$mk/builders.json" --cache "$mkcache" \
-            --release v0.0.0-test --out "$mk/out-$lay" --layout $lay $zarg >"$tmp/mk.txt" 2>&1 || tail -n5 "$tmp/mk.txt"
+            --release v0.0.0-test --test-kit --out "$mk/out-$lay" --layout $lay $zarg >"$tmp/mk.txt" 2>&1 || tail -n5 "$tmp/mk.txt"
         mtop=$mk/out-$lay/Squadala-v0.0.0-test-linux mkit=$mtop pre=
         [[ $lay == clean ]] && { mkit="$mtop/Squadala files"; pre='Squadala files/'; }
         check "make_kit_linux.sh $lay: a kit was built" [ -f "$mkit/MANIFEST.txt" ]

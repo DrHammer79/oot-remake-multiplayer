@@ -227,14 +227,17 @@ check 'new version: the name, key and race records are carried, a file already t
 rm -rf "$ver41"
 # (the Steam link, design-steam-relay-0144: beside the module in its home, runnable; a kit without it puts none)
 printf '#!/bin/sh\n' >"$kit/data/longshot/squadala-steam-link"; printf '480\n' >"$kit/data/longshot/steam_appid.txt"
+printf 'valve\n' >"$kit/data/longshot/libsteam_api.so"   # (Steam's library, release kits)
 mkdir -p "$ver41/squadala"
 squadala_install_module "$kit" "$ver41" "$ver"
 check 'the Steam link and steam_appid.txt go beside the module, runnable' bash -c \
     '[[ -x $1/squadala-steam-link && $(cat "$1/steam_appid.txt") == 480 ]]' _ "$ver41/squadala"
-rm -rf "$ver41" "$kit/data/longshot/squadala-steam-link" "$kit/data/longshot/steam_appid.txt"
+check "the kit's libsteam_api.so goes beside the Steam link (its find_dll looks there first)" bash -c \
+    '[[ $(cat "$1/libsteam_api.so") == valve ]]' _ "$ver41/squadala"
+rm -rf "$ver41" "$kit/data/longshot/squadala-steam-link" "$kit/data/longshot/steam_appid.txt" "$kit/data/longshot/libsteam_api.so"
 mkdir -p "$ver41/squadala"
 squadala_install_module "$kit" "$ver41" "$ver"
-check 'a kit without the Steam link puts none' bash -c '[[ ! -e $1/squadala-steam-link ]]' _ "$ver41/squadala"
+check 'a kit without the Steam link (or a virus checker took its files) puts none' bash -c '[[ ! -e $1/squadala-steam-link && ! -e $1/libsteam_api.so ]]' _ "$ver41/squadala"
 rm -rf "$ver41"
 
 # --- Saves: a 0.13 game in the kit comes first (a second PC user: a fresh Squadala home) ----------------------------
