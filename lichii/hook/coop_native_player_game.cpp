@@ -190,7 +190,7 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
             continue;
         }
         actors[slot.number] = slot.actor;
-        parked[slot.number] = slot.parked || slot.phase != CoopPuppet::Phase::live || !on;
+        parked[slot.number] = slot.parked || slot.horse_seated || slot.phase != CoopPuppet::Phase::live || !on;
     }
     g.input.SetStill(still);
     static std::array<std::uint64_t, CoopPlayerInput::Wraps::kMaxPlayers + 1> gate_actors{};
