@@ -9935,8 +9935,16 @@ void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target
     } else {
         // (a wait past kNativeFarM is no frame under it: the put-backs in a row go on counting)
         if (k.far_ms <= 0.0) slot.native_far = 0, slot.native_far_excused = false;
-        if (k.kind == CoopNativeKeep::Kind::nudge) {
-            Pose(slot, guest, k.to, nullptr, now_ms);
+        // design-native-copies-default-0144 facing phase (CoopNativeKeep::FaceStep): standing, it turns toward their
+        // facing past a dead band; written with the place as the holder path does (Pose place+facing).
+        CoopNativeKeep::Face face;
+        if (Mat3 rows{}; t.anim && ReadValue(guest, slot.actor + addr::kActorRotation, rows)) {
+            const bool fresh = !t.sample_age_ms || *t.sample_age_ms <= CoopNativeKeep::kFreshMs;
+            face = CoopNativeKeep::FaceStep(rows, t.rotation, dt_ms, CoopNativeKeep::StandCommand(t.anim->name), fresh);
+        }
+        if (face.turn) slot.native_keep_meter.Faced(face.off_deg);
+        if (k.kind == CoopNativeKeep::Kind::nudge || face.turn) {
+            Pose(slot, guest, k.kind == CoopNativeKeep::Kind::nudge ? k.to : at, face.turn ? &face.to : nullptr, now_ms);
             slot.body_move = true;
         }
     }
