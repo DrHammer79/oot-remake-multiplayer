@@ -56,7 +56,6 @@ constexpr std::uint32_t kHeldSlots = 8;        // the EquipmentUser's hand slots
 constexpr std::uint64_t kShotKeepMs = 1500;    // a solo shot read by the walk, kept as OwnShots keeps one
 constexpr std::size_t kMaxStrikes = 32;        // strikes waiting for the calc thread (more in one frame: dropped)
 constexpr std::size_t kMaxLines = 64;
-constexpr int kProbeFrames = 5;                // the cond line: active after 1 and after 5 calc frames
 // The hit record's words (Life + 0x240): the hit place (3 floats) and the strength word.
 constexpr std::uint64_t kRecPlaceAt = CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecPlace;
 constexpr std::uint64_t kRecStrengthAt = CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecStrength;
@@ -114,8 +113,9 @@ struct Probe {
     std::string name;
     int type = 0;
     std::string_view row;  // empty: the dev command's /rogue cond
-    int frames = 0;
+    ri::CondWatch watch;   // frame 1 = the call after the start's (design-rogue-stun-burn-0145 S1)
     bool act1 = false;
+    float total = -1.0f;   // the timer's total at the act5 line
     // design-rogue-conditions-0144 change 2: " dist=<m> takes=<0|1> req=<+0x158 bit> why=<+0x420> busy=<+0x28> no=<+0x160
     // bit>": dist and takes at the ask, the rest read at frame 1 (req=1: its update did not run; req=0 why=1 act1=0: a
     // check refused it; why=4: a delay runs).
@@ -270,6 +270,7 @@ bool StartCond(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, int type
             std::snprintf(dist, sizeof dist, "%.1f", std::sqrt(dx * dx + dy * dy + dz * dz));
         }
         Probe p{.actor = actor, .name = NameOf(guest, actor), .type = type, .row = row};
+        p.watch.made_ms = SteadyMs();
         p.facts = std::string(" dist=") + dist + " takes=" + (takes ? (*takes ? "1" : "0") : "?");
         s.probes.push_back(std::move(p));
     }
@@ -291,30 +292,49 @@ std::string FrameFacts(CoopPuppet::Guest& guest, std::uint64_t component, int ty
     return " req=" + bit(r, req) + " why=" + hex(w, why) + " busy=" + hex(b, busy) + " no=" + bit(n, no);
 }
 
-// (s.mutex held) The probes' lines: active after 1 and after kProbeFrames frames, the timer's total.
+// (s.mutex held) The probes' lines: active at frame 1 (the call after the start's) and at frame CondWatch::kFrames,
+// the timer's total; then, for a start that is on, how long it lasted (design-rogue-stun-burn-0145 S1).
 void Probes(State& s, CoopPuppet::Guest& guest) {
+    const std::uint64_t now_ms = SteadyMs();
     for (auto it = s.probes.begin(); it != s.probes.end();) {
         Probe& p = *it;
-        ++p.frames;
         const auto c = CoopStatus::Read(guest, p.actor);
         const bool on = c && (c->active & (1u << p.type)) != 0;
-        if (p.frames == 1) {
+        const auto say = p.watch.Next(c.has_value(), on, now_ms);
+        if (p.watch.first) {
             p.act1 = on;
             p.facts += c ? FrameFacts(guest, c->component, p.type) : std::string(" req=? why=? busy=? no=?");
         }
-        if (p.frames < kProbeFrames && c) {
+        if (say == ri::CondWatch::Say::none) {
             ++it;
             continue;
         }
-        const auto timer = c ? CoopStatus::TimerOf(guest, c->component, p.type) : std::nullopt;
-        if (p.row.empty()) {
+        if (say == ri::CondWatch::Say::act5) {
+            const auto timer = c ? CoopStatus::TimerOf(guest, c->component, p.type) : std::nullopt;
+            p.total = timer ? timer->total : -1.0f;
             char total[32];
-            std::snprintf(total, sizeof total, "%.1f", timer ? timer->total : -1.0f);
-            LOG_INFO(Core, "coop: rogue: cond type={} on {} act1={} act5={} total={}{}{}", p.type, p.name,
-                     p.act1 ? 1 : 0, on ? 1 : 0, total, p.facts, c ? "" : " (its Condition component went)");
-        } else if (Said(++s.cond_lines)) {
-            LOG_INFO(Core, "coop: rogue: item {} cond {} on {} act1={} act5={}{}", p.row, p.type, p.name, p.act1 ? 1 : 0,
-                     on ? 1 : 0, p.facts);
+            std::snprintf(total, sizeof total, "%.1f", p.total);
+            if (p.row.empty()) {
+                LOG_INFO(Core, "coop: rogue: cond type={} on {} act1={} act5={} total={}{}{}", p.type, p.name,
+                         p.act1 ? 1 : 0, on ? 1 : 0, total, p.facts, c ? "" : " (its Condition component went)");
+            } else if (Said(++s.cond_lines)) {
+                LOG_INFO(Core, "coop: rogue: item {} cond {} on {} act1={} act5={}{}", p.row, p.type, p.name,
+                         p.act1 ? 1 : 0, on ? 1 : 0, p.facts);
+            } else {
+                p.watch.watching = false;   // (its start line not said: its end is not either)
+            }
+            if (p.watch.watching) {
+                ++it;
+                continue;
+            }
+        } else if (say == ri::CondWatch::Say::ended) {
+            if (p.row.empty()) {
+                LOG_INFO(Core, "coop: rogue: cond type={} on {} ended after {} ms (total {:.0f})", p.type, p.name,
+                         p.watch.Ms(now_ms), p.total);
+            } else {
+                LOG_INFO(Core, "coop: rogue: item {} cond {} on {} ended after {} ms (total {:.0f})", p.row, p.type,
+                         p.name, p.watch.Ms(now_ms), p.total);
+            }
         }
         it = s.probes.erase(it);
     }

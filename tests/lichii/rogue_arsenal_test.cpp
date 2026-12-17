@@ -218,6 +218,17 @@ TEST_CASE("rogue arsenal: item rows (design-rogue-item-upgrades-0144 appendix A2
         }
     }
     CHECK(ra::Find("thunder_nut")->trial);
+    // design-rogue-stun-burn-0145 S1: PROOF COND6 passed: the storm rows are live (offered), thunder_nut stays trial.
+    CHECK(CoopCondProofs::kStunLive);
+    for (const char* id : {"storm_boomerang", "storm_blade", "storm_hammer", "storm_arrows", "storm_seeds"}) {
+        INFO(id);
+        CHECK(ra::Find(id)->live);
+        CHECK_FALSE(ra::Find(id)->trial);
+        CHECK(ra::Find(id)->caption.find("stun") != std::string_view::npos);
+    }
+    CHECK_FALSE(ra::Find("thunder_nut")->live);
+    CHECK_FALSE(ra::Find("storm_hook")->live);
+    CHECK(ra::Find("frost_stick")->caption.find("or stun") != std::string_view::npos);   // frost's fallback said
     CHECK(ra::Find("frost_guard")->on_hit.on_attacker);
     CHECK(ra::Find("storm_blade")->element == ra::Element::storm);
     CHECK(ra::Find("blast_hook")->on_hit.cooldown_ms[2] == 2000);

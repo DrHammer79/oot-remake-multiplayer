@@ -199,6 +199,38 @@ std::optional<int> CondFor(int type, TakesFn&& takes) {
     return std::nullopt;
 }
 
+// design-rogue-stun-burn-0145 S1: one condition start's probe, call by call. The call that wrote the start request
+// reads nothing (the game has not run its update yet: COND1 / COND6 printed act1=0 for starts that worked); frame 1 is
+// the next call. At frame kFrames (or once the Condition component is gone) the act5 line; a start that is on then is
+// watched until its condition ends (the "ended after <ms>" line), let go if the component goes or after kWatchMs.
+struct CondWatch {
+    static constexpr int kFrames = 5;
+    static constexpr std::uint64_t kWatchMs = 30000;
+    enum class Say : std::uint8_t { none, act5, ended, lost };
+    std::uint64_t made_ms = 0;
+    int frames = -1;        // -1: made in this call, nothing read yet
+    bool first = false;     // this call is frame 1 (act1 is read here)
+    bool watching = false;  // after act5: waiting for the end (the caller may clear it: a line not said)
+    // One call: 'seen' = its Condition component read, 'on' = the condition's bit now.
+    Say Next(bool seen, bool on, std::uint64_t now_ms) {
+        first = false;
+        if (frames < 0) {
+            frames = 0;
+            return Say::none;
+        }
+        if (watching) {
+            if (seen && !on) return Say::ended;
+            if (!seen || Ms(now_ms) > kWatchMs) return Say::lost;
+            return Say::none;
+        }
+        first = ++frames == 1;
+        if (frames < kFrames && seen) return Say::none;
+        watching = seen && on;
+        return Say::act5;
+    }
+    std::uint64_t Ms(std::uint64_t now_ms) const { return now_ms >= made_ms ? now_ms - made_ms : 0; }
+};
+
 // /rogue item <id> [1-3] | /rogue item off | /rogue cond <0-16> (dev switch only). Nothing for any other text (the
 // effects' own /rogue command reads it then).
 struct Command {
