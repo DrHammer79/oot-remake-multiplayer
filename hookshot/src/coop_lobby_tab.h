@@ -232,6 +232,10 @@ std::string WhyWords(const coop::protocol::LobbyBanRow& row);
 
 // The chat's text rows: full width (design-menu-ux 3.3, CoopTextFit letters), as the native list's (kListLineChars).
 inline constexpr std::size_t kChatChars = 46;
+// A note or heading row of the tab: MenuLines (coop_pause_tab.cpp) cuts it with FitTo(kListLineChars) letters (width and
+// bytes, CoopTextFit::Fit; "Nobody is banned. Ban a player from their p..." in 0.14.4's rc). A longer sentence is
+// more note rows, each a whole part (lobby_tab_test checks every page's rows in every language against it).
+inline constexpr std::size_t kNoteRowLetters = 46;
 // The Quick message row's choices, in English (the request says them through the table).
 inline constexpr int kQuickMessages = 4;
 const char* QuickMessage(int i);
