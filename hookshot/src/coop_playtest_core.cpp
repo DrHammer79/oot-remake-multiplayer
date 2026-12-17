@@ -878,12 +878,25 @@ std::string GiveRefusal(const CoopModJson::Value* status) {
     return "";
 }
 
-std::string LinkMembers(const CoopModJson::Value* status) {
+std::optional<double> FacingDegOfRows(const std::array<float, 9>& rows) {
+    const double x = rows[2], z = rows[8];
+    if (!std::isfinite(x) || !std::isfinite(z) || std::hypot(x, z) < 1e-4) return std::nullopt;
+    double d = std::fmod(std::atan2(x, z) * 180.0 / 3.14159265358979323846 + 180.0, 360.0);
+    return (d < 0.0 ? d + 360.0 : d) - 180.0;  // (Longshot's state_wrap)
+}
+
+std::string LinkMembers(const CoopModJson::Value* status, std::optional<double> facing) {
     const auto* game = GameOf(status);
     const bool old = SnapshotIsOld(status);
     std::string out;
     for (const char* k : {"pos", "facing", "camera", "life", "max_life", "rupees", "age", "event", "loading", "prompt"}) {
         const auto* v = old || !game ? nullptr : game->Get(k);
+        if (!old && game && facing && std::isfinite(*facing) && std::string_view(k) == "facing") {
+            char text[32];
+            std::snprintf(text, sizeof text, "%.1f", *facing);
+            out += ",\"facing\":" + std::string(text);
+            continue;
+        }
         out += ",\"" + std::string(k) + "\":" + (v ? Compact(*v) : std::string("null"));
     }
     const auto* at = game ? game->Get("frame") : nullptr;
