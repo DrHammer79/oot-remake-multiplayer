@@ -8908,9 +8908,9 @@ TEST_CASE("objects: refill: two hits of ours in one walk both count") {
 
 TEST_CASE("objects: a copy level with its owner keeps the cut of its own Life step (no refill: unchanged)") {
     // The copy and its owner at the same life: the fall it shows is what goes, as before this fix (a stop of its
-    // phase, or its hold at 1, is the owner's too).
+    // phase is the owner's too; what the co-op's own hold at 1 cut comes by GameHeld, fix-boss-held-hit-0144).
     RefillCopy held(10, 10);
-    held.sync.GameHit(0x100, 12);  // held at 1: 9 fell
+    held.sync.GameHit(0x100, 12);  // a stop of its own at 1: 9 fell
     CHECK(SentUntil(held.sync, 20, 900, 1) == 9);
     CHECK(held.sync.BehindHits() == 0);
     RefillCopy stop(10, 10);
@@ -8923,6 +8923,231 @@ TEST_CASE("objects: a copy level with its owner keeps the cut of its own Life st
     plain.sync.GameHit(0x100, 12);
     CHECK(SentUntil(plain.sync, 20, 900, 0, "Enemy_Stalfos") == 9);
     CHECK(plain.sync.BehindHits() == 0);
+}
+
+// fix-boss-held-hit-0144: a killing hit of ours on a boss copy, and every hit on a copy standing at 1, goes WHOLE to
+// its owner, as the games really run (the hit replay on: no SetLifeEvents) and with the Life step's events.
+namespace {
+struct HeldCopy {
+    static constexpr const char* kSister = "Enemy_DungeonBoss_Kotake";
+    Sync sync;
+    proto::ObjectId id;
+    proto::ObjectSample s;
+    std::string name;
+    HeldCopy(std::int32_t life, std::int32_t owner_life, bool events, std::string boss = kSister)
+        : name(std::move(boss)) {
+        sync.SetHurt(true);
+        sync.SetLifeEvents(events);
+        RTick(sync, 0, {Enemy(0x100, 0x11, life, 0.0f, name)});
+        id = *sync.IdOf(0x100);
+        Own(sync, id, 2, 1);
+        s.player_number = 2;
+        s.id = id;
+        s.epoch = 1;
+        s.state.life = proto::ObjectLife{owner_life, 40};
+        sync.Receive(s);
+        RTick(sync, 10 * kMs, {Enemy(0x100, 0x11, life, 0.0f, name)});
+    }
+    // Our game's own hit of `amount` at `life`: what the Life step's events say of it. Returns the life left.
+    std::int32_t Hit(std::uint64_t ms, std::int32_t life, std::int32_t amount) {
+        const std::int32_t step = amount >= life ? life - 1 : amount;  // (HeldLifeStep)
+        sync.GameHit(0x100, amount);
+        sync.GameHeld(0x100, CoopActorEvents::HeldCut(amount, amount, step, false), kRefillT0 + ms * kMs);
+        return life - step;
+    }
+    // Walks of 50 ms with `life`; our game's own hit id moved in the first when `own`. The DAMAGE sent.
+    std::int32_t Walk(std::uint64_t from_ms, std::uint64_t to_ms, std::int32_t life, bool own, std::uint8_t self = 1) {
+        std::int32_t sent = 0;
+        for (std::uint64_t t = from_ms; t <= to_ms; t += 50) {
+            Seen seen = Enemy(0x100, 0x11, life, 0.0f, name);
+            seen.own_hit = own && t == from_ms;
+            const Step step = Tick(sync, kRefillT0 + t * kMs, {seen}, self);
+            for (const auto& d : All<proto::Damage>(step)) epoch = d.epoch;
+            sent += DamageSent(step);
+        }
+        return sent;
+    }
+    std::uint16_t epoch = 0;
+};
+} // namespace
+
+TEST_CASE("objects: held boss copy: a killing hit of ours goes whole to the owner, once") {
+    for (const bool events : {false, true}) {
+        CAPTURE(events);
+        HeldCopy c(12, 12, events);
+        const std::int32_t left = c.Hit(20, 12, 15);
+        REQUIRE(left == 1);
+        CHECK(c.Walk(20, 1200, left, true) == 15);
+        CHECK(c.sync.HeldHits() == 4);
+    }
+}
+
+TEST_CASE("objects: held boss copy: every hit of ours on a copy standing at 1 reaches the owner") {
+    for (const bool events : {false, true}) {
+        CAPTURE(events);
+        HeldCopy c(1, 1, events);
+        CHECK(c.Hit(20, 1, 2) == 1);
+        CHECK(c.Walk(20, 900, 1, true) == 2);
+        CHECK(c.Hit(1000, 1, 3) == 1);
+        CHECK(c.Walk(1000, 1900, 1, true) == 3);
+        CHECK(c.Walk(1950, 3000, 1, false) == 0);  // nothing left over
+    }
+}
+
+TEST_CASE("objects: held boss copy: a real hit's record goes along and the owner's sister is hit to 0 by her own step") {
+    for (const std::int32_t life : {12, 1}) {
+        CAPTURE(life);
+        HeldCopy c(life, life, false);
+        const std::int32_t left = c.Hit(20, life, 15);
+        Seen hit = Enemy(0x100, 0x11, left, 0.0f, c.name);
+        hit.own_hit = true;
+        hit.hit_record = proto::HitRecord{};
+        (*hit.hit_record)[0] = 77;
+        std::vector<proto::Damage> sent = All<proto::Damage>(RTick(c.sync, 20 * kMs, {hit}));
+        for (std::uint64_t t = 70; t <= 900; t += 50) {
+            for (auto& d : All<proto::Damage>(RTick(c.sync, t * kMs, {Enemy(0x100, 0x11, left, 0.0f, c.name)}))) {
+                sent.push_back(d);
+            }
+        }
+        REQUIRE(sent.size() == 1);
+        CHECK(sent[0].amount == 15);
+        REQUIRE(sent[0].hit_record);
+        CHECK((*sent[0].hit_record)[0] == 77);
+
+        Sync owner;
+        owner.SetHurt(true);
+        Tick(owner, 0, {Enemy(0x200, 0x11, life, 0.0f, c.name)});
+        const proto::ObjectId id = *owner.IdOf(0x200);
+        Own(owner, id, 1);
+        proto::Damage d = sent[0];
+        d.id = id;
+        d.epoch = 0;
+        d.player_number = 2;
+        owner.Receive(d);
+        const Step step = Tick(owner, 100 * kMs, {Enemy(0x200, 0x11, life, 0.0f, c.name)});
+        REQUIRE(step.writes.size() == 1);
+        CHECK(step.writes[0].life == 0);
+        CHECK(step.writes[0].hurt == life);
+        CHECK_FALSE(step.writes[0].direct);  // (the hit replayed with that record, never a life written)
+        CHECK(step.writes[0].record);
+    }
+}
+
+TEST_CASE("objects: held boss copy: the hit's record read a walk before or after its cut") {
+    HeldCopy before(1, 5, false);
+    CHECK(before.Walk(20, 20, 1, true) == 0);
+    before.Hit(40, 1, 3);
+    CHECK(before.Walk(70, 900, 1, false) == 3);
+    HeldCopy after(1, 5, false);
+    after.Hit(20, 1, 3);
+    CHECK(after.Walk(20, 20, 1, false) == 0);
+    CHECK(after.Walk(70, 900, 1, true) == 3);
+}
+
+TEST_CASE("objects: held boss copy: a sister's shared life, or a tick, with no hit of ours on her is not sent") {
+    HeldCopy c(1, 12, false);  // (lagging: her owner's has 12)
+    c.Hit(20, 1, 3);
+    CHECK(c.Walk(20, 900, 1, false) == 0);
+    CHECK(c.Walk(1000, 1900, 1, true) == 0);  // and not with a later hit that took nothing
+    CHECK(c.sync.HeldHits() == 0);
+}
+
+TEST_CASE("objects: held boss copy: a refill not taken here yet: the whole hit, counted once") {
+    for (const bool events : {false, true}) {
+        CAPTURE(events);
+        HeldCopy c(9, 9, events, "Enemy_DungeonBoss_Ganondorf");
+        c.s.state.life = proto::ObjectLife{40, 40};
+        c.sync.Receive(c.s);
+        c.Walk(15, 15, 9, false);
+        const std::int32_t left = c.Hit(20, 9, 12);
+        CHECK(c.Walk(20, 900, left, true) == 12);
+    }
+}
+
+TEST_CASE("objects: held boss copy: an owner change hands the rest over once, ours now sends nothing") {
+    SUBCASE("to another player: once, with the new epoch") {
+        HeldCopy c(1, 1, false);
+        c.Hit(20, 1, 2);
+        CHECK(c.Walk(20, 20, 1, true) == 0);  // (summed, not sent yet)
+        Own(c.sync, c.id, 3, 2);
+        CHECK(c.Walk(70, 900, 1, false) == 2);
+        CHECK(c.epoch == 2);
+    }
+    SUBCASE("ours now, before it was sent: nothing sent") {
+        HeldCopy c(1, 1, false);
+        c.Hit(20, 1, 2);
+        Own(c.sync, c.id, 1, 2);
+        CHECK(c.Walk(20, 900, 1, true) == 0);
+        c.Hit(1000, 1, 2);
+        CHECK(c.Walk(1000, 1900, 1, true) == 0);
+        CHECK(c.sync.HeldHits() == 2);  // (the second not counted: our own game judged it)
+    }
+    SUBCASE("not a boss: untouched") {
+        HeldCopy c(5, 5, false, "Enemy_Stalfos");
+        c.sync.GameHeld(0x100, 3, kRefillT0 + 20 * kMs);
+        CHECK(c.Walk(20, 900, 5, true) == 0);
+    }
+}
+
+TEST_CASE("objects: held boss copy: a test kill on it counts as a killing hit, on ours nothing more") {
+    HeldCopy c(12, 12, false);
+    c.sync.TestHeldKill(0x100, kRefillT0 + 20 * kMs);
+    CHECK(c.Walk(40, 900, 1, false) == 12);
+    Own(c.sync, c.id, 1, 2);
+    c.Walk(950, 950, 1, false);
+    c.sync.TestHeldKill(0x100, kRefillT0 + 960 * kMs);
+    CHECK(c.Walk(1000, 1900, 1, false) == 0);
+}
+
+TEST_CASE("objects: held boss copy: the owner's Gohma at 1 keeps her stop through such hits and a hand-over") {
+    const std::string kBoss = "Enemy_DungeonBoss_Gohma";
+    const auto gohma = [&kBoss](std::int32_t life) { return std::vector<Seen>{Enemy(0x200, 0x11, life, 0.0f, kBoss)}; };
+    Sync owner;
+    owner.SetHurt(true);
+    Tick(owner, 0, gohma(1));
+    const proto::ObjectId id = *owner.IdOf(0x200);
+    Own(owner, id, 1);
+    owner.Receive(HitBy(id, 2, 3));
+    Step step = Tick(owner, 100 * kMs, gohma(1));
+    REQUIRE(step.writes.size() == 1);  // replayed as a hit: her own Life step judges it
+    CHECK(step.writes[0].hurt == 1);
+    CHECK_FALSE(step.writes[0].direct);
+    // Asked for her while that hit waits: alive, as her game has her.
+    owner.Receive(proto::HandoverAsk{id, 0, 2});
+    const auto answer = All<proto::HandoverState>(Tick(owner, 150 * kMs, gohma(1)));
+    REQUIRE(answer.size() == 1);
+    CHECK(answer[0].state.life->life == 1);
+    // Her game refused it: nothing written, no death said, and the next hit is judged again.
+    step = Tick(owner, 900 * kMs, gohma(1));
+    CHECK(NoPlainWrite(step.writes));
+    CHECK(All<proto::ObjectRemove>(step).empty());
+    owner.Receive(HitBy(id, 2, 3));
+    CHECK(Tick(owner, 1000 * kMs, gohma(1)).writes.size() == 1);
+}
+
+TEST_CASE("objects: held boss copy: a boss our crossing hit did not end takes other players' hits again") {
+    const std::string kBoss = "Enemy_DungeonBoss_Gohma";
+    const auto gohma = [&kBoss](bool own) {
+        Seen s = Enemy(0x100, 0x11, 1, 0.0f, kBoss);
+        s.own_hit = own;
+        return std::vector<Seen>{s};
+    };
+    Sync sync;
+    sync.SetHurt(true);
+    Tick(sync, 0, gohma(false));
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 2);
+    Tick(sync, 10 * kMs, gohma(false));
+    sync.GameHeld(0x100, 2, 20 * kMs);
+    Tick(sync, 20 * kMs, gohma(true));  // summed, not sent
+    sync.Receive(Handed(id, 1, 21));
+    Own(sync, id, 1, 1);
+    const Step given = Tick(sync, 50 * kMs, gohma(false));
+    REQUIRE(given.writes.size() == 1);  // into her own Life step, once; her stop holds her
+    CHECK(given.writes[0].direct);
+    CHECK(DamageSent(given) == 0);
+    sync.Receive(HitBy(id, 2, 1, 1));
+    CHECK(Tick(sync, 3000 * kMs, gohma(false)).writes.size() == 1);
 }
 
 TEST_CASE("objects: refill: hits of two other players in one pass both come off the owner's refilled life") {
