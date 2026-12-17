@@ -441,6 +441,18 @@ struct RoomView {
     bool encrypted = false;  // docs/protocol.md "Encrypted traffic"
 };
 
+// P1a's magic rows of a Trial of Courage run (coop_rogue_effects_game.h): PlayerStatus.MPMax, read only while armed.
+std::optional<std::int32_t> RogueMagicMost(EmulatorMemory& memory) {
+    if (!CoopRogueEffectsGame::Active()) {
+        return std::nullopt;
+    }
+    const auto most = coop::host::GameFlagStore(memory).read(coop::protocol::FlagKey{CoopLifeGauge::kMPMax, 0});
+    if (!most || most->kind != coop::protocol::FlagKind::int32) {
+        return std::nullopt;
+    }
+    return static_cast<std::int32_t>(most->value);
+}
+
 // Issue 84: a one-way story flag back on the wrong side in a game whose own
 // quest proves the right value (Mido blocks again past him; the Deku Tree's
 // mouth shut with the quest Complete): a shared value from a save behind the
@@ -2737,13 +2749,7 @@ public:
                                                                  .count()));
         // Trial of Courage P0a (coop_rogue_effects_game.h): the dev command's Effect Runner, solo too; returns at once
         // while nothing is armed (LICHII_COOP_ROGUE_DEV=1 and /rogue effect only).
-        std::optional<std::int32_t> rogue_magic_most;  // P1a's magic rows: PlayerStatus.MPMax, read only while armed
-        if (memory && CoopRogueEffectsGame::Active()) {
-            const auto most = coop::host::GameFlagStore(*memory).read(coop::protocol::FlagKey{CoopLifeGauge::kMPMax, 0});
-            if (most && most->kind == coop::protocol::FlagKind::int32) {
-                rogue_magic_most = static_cast<std::int32_t>(most->value);
-            }
-        }
+        const auto rogue_magic_most = memory ? RogueMagicMost(*memory) : std::nullopt;
         CoopRogueEffectsGame::Frame(view.game ? base_ : 0, view.scene,
                                     reading && reading->event_running.value_or(false),
                                     reading && reading->in_menu.value_or(false), 1 + view.others.size(), 0,
@@ -5625,6 +5631,32 @@ void WatchMapDrops(EmulatorMemory& memory, bool in_play, const std::optional<std
 
 }  // namespace
 
+namespace {
+// Trial of Courage with no session (rca-trial-no-enemies-0144): the parts of a run that Coop::Frame calls, in its order,
+// for a run played alone. Only while a run is on, and until its end is cleared (LocalFrameOff's gate).
+void RogueSoloFrame(Core::System& system, u64 base, EmulatorMemory& memory,
+                    const std::optional<coop::host::PlayerReading>& reading) {
+    const std::optional<std::string> scene = reading ? reading->scene : std::nullopt;
+    const u64 main = reading ? base : 0;
+    const bool event = reading && reading->event_running.value_or(false);
+    const bool menu = reading && reading->in_menu.value_or(false);
+    CoopObjects::SetLocalEvent(event, reading && coop::host::our_link_in_event(event, reading->event_whose));
+    if (reading) {
+        coop::host::GameFlags bottles(memory);
+        CoopDbno::NoteBottledFairy(coop::host::bottled_fairy([&](std::uint32_t h) { return bottles.get_bool(h); },
+                                                             [&](std::uint32_t h) { return bottles.get_enum(h); }));
+    }
+    CoopRogueEffectsGame::Frame(main, scene, event, menu, 1, 0, reading ? RogueMagicMost(memory) : std::nullopt);
+    CoopObjects::Share(system, nullptr, scene, 0);
+    CoopSpawn::Frame(system, nullptr, scene, 0);
+    CoopTime::Frame(system, main, nullptr, 0, event, false);
+    CoopDbno::Frame(scene, reading, nullptr, 0);
+    for (const auto& line : CoopDbno::TakeLines()) {
+        LOG_INFO(Core, "coop: {}", line);  // (no chat box here)
+    }
+}
+}  // namespace
+
 // Split screen needs no session (docs/local-coop.md): with co-op off, the first Link is read here for local co-op's
 // frame step, as Coop::Read does while it is on. Only Ocarina of Time on a build the table knows. What is read and
 // when the Director is published: CoopLocalGame::OffFrame (tested).
@@ -5737,6 +5769,14 @@ void LocalFrameOff(Core::System& system, bool writes) {
     // way, with no session (as a frame that is not connected); otherwise solo is unchanged.
     if (CoopTeleport::WantsSoloFrame()) {
         CoopTeleport::Frame(system, base, full ? full : reader.read(), nullptr);
+    }
+    // rca-trial-no-enemies-0144: a Trial of Courage run played alone. No run: these loads only.
+    static bool rogue_ran = false;
+    if (const bool rogue = CoopRogue::RunOn() || CoopObjects::RogueBusy(); rogue || rogue_ran) {
+        rogue_ran = rogue;  // (one frame more after the end: the one-life rule lets our Link go)
+        auto reading = full ? full : reader.read();
+        if (reading) reading->event_whose = solo_whose;
+        RogueSoloFrame(system, base, memory, reading);
     }
     if (!step.Publish(CoopLocalGame::HasSeats())) return;
     if (!full) full = reader.read();   // seats came in this frame's step

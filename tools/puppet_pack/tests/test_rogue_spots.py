@@ -41,6 +41,17 @@ class RogueSpotsTest(unittest.TestCase):
         self.assertEqual(len(found[1][1]), 16)
         self.assertEqual(rs.short(found), [("BarinadeStage", 0), ("StalfosWeakStage", 0)])
 
+    def test_only_the_starts_side_of_a_door(self):
+        half = 3.141592653589793
+        found = rs.arenas({"BarinadeStage": [
+            actor("StartPos", 0.0, 0.0, -10.0),
+            actor("DestinationAnchor", 0.0, 0.0, -2.0, [0.0, half, 0.0]),   # the door's landing in the room (faces -z)
+            actor("DestinationAnchor", 0.0, 0.0, 2.0, [0.0, 0.0, 0.0]),     # ... and in the corridor
+            actor("WarpSafePosAnchor", 0.0, 0.0, 12.0),                     # the corridor
+            actor("DestinationAnchor", 0.0, 0.0, -24.0, [0.0, 0.0, 0.0]),   # faces the room's middle: no door
+        ]})
+        self.assertEqual([p[2] for p, _ in found[0][1]], [-24.0, -10.0, -2.0])
+
     def test_render(self):
         found = rs.arenas({"BarinadeStage": [actor("StartPos", 1.0, 2.0, 3.0)]})
         text = rs.render(found)
@@ -60,7 +71,7 @@ class RogueSpotsTest(unittest.TestCase):
         ]})
         field = dict(found)["HyruleField_Child"]
         self.assertEqual([p for p, _ in field], [(cx, 150.0, cz), (cx + rs.FIELD_R - 1.0, 150.0, cz)])
-        self.assertEqual(dict(found)["HyruleField_Adult"], [])
+        self.assertEqual(dict(found)["HyruleField_Adult"], field)   # (one Banc: the adult field has the child's)
         self.assertNotIn("HyruleField_Child", [name for name, _ in rs.short(found)])   # (N5 is sealed rooms only)
 
     def test_field_exits_rendered(self):
