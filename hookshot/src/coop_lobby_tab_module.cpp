@@ -156,6 +156,18 @@ Lobby Read(int max_players) {
     if (l.hosting) {
         l.asking = CoopLobby::Asking();   // (the Let in page: the oldest first, as the chat's /allow takes them)
     }
+    // design-perma-ban-0144 Phase 3: the Banned players page, as the server sent it (only ever to the host's game on
+    // the hosting PC, or an admin id's: a guest's stays empty).
+    {
+        const CoopLobby::BansSeen b = CoopLobby::Bans();
+        l.bans.received = b.received;
+        l.bans.rules = (b.flags & proto::lobby_bans::rules) != 0;
+        l.bans.admin = (b.flags & proto::lobby_bans::admin) != 0;
+        l.bans.total = b.total;
+        l.bans.first = b.first;
+        l.bans.rows = b.rows;
+        l.bans.serial = b.serial;
+    }
     l.chat = ChatMsgs(seen);
     // (P3: the Chat page's To row; the FLAG RULE: LICHII_COOP_CHAT_LOG off = 0.14.2's page, no To row)
     static const bool chat_log_flag = CoopChatLog::FlagOn(CoopFiles::Env("LICHII_COOP_CHAT_LOG"));
@@ -243,6 +255,10 @@ void Carry(std::optional<Request> r) {
         break;
     }
     case Request::Kind::kSeen: CoopChatHistory::Saw(r->ms); break;
+    case Request::Kind::kBans:   // (Phase 3: a window of the list, Unban or Let in anyway; the server checks it is ours)
+        LOG_INFO(Core, "coop: lobby tab: banned players: {} {}", static_cast<int>(r->ban.op), r->ban.number);
+        CoopLobby::AskBans(r->ban);
+        break;
     case Request::Kind::kMultiplayer:   // (L8: the - menu's tab jumps; the window shows the tab's note instead)
         if (g_native_call) g_to_multiplayer = true;
         LOG_INFO(Core, "coop: lobby tab: Host or join a game{}", g_native_call ? ": the Multiplayer tab" : "");

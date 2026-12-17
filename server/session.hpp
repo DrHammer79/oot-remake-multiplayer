@@ -29,6 +29,7 @@
 #include "coop/protocol/path_probe.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
 #include "ban_list.hpp"
+#include "known_players.hpp"
 #include "heroes_villains.hpp"
 #include "player_id.hpp"
 #include "world.hpp"
@@ -80,6 +81,13 @@ bool is_same_network_ipv6(const std::array<std::uint8_t, 16>& address);
 
 // Players a server takes unless told otherwise (coop_server --max-players).
 inline constexpr std::uint8_t kDefaultMaxPlayers = 16;
+
+// design-perma-ban-0144 Phase 2: the official game's newcomers door (SessionConfig::newcomers; /newcomers on|off|auto).
+enum class NewcomersDoor : std::uint8_t {
+  open,         // everyone (who is not banned)
+  closed,       // only regulars: kRegularMinutes played here on an earlier day
+  auto_close,   // open, closed for a while after newcomers were banned (the default)
+};
 
 struct SessionConfig {
   // The game build every player must run. Empty: the first player to join
@@ -172,6 +180,25 @@ struct SessionConfig {
   // and kept when the session empties. None: one for this run only. Names are never kept (one is easy to change, and
   // someone else may have it).
   std::shared_ptr<BanList> ban_list;
+  // design-perma-ban-0144 Phase 2: the players this host knows (coop-known.txt; its owner writes it when version()
+  // moves). Every known_minute_us a joined player with a proven player id (not on the host's own PC) plays here counts
+  // a minute. None: one for this run only.
+  std::shared_ptr<KnownPlayers> known_players;
+  std::uint64_t known_minute_us = 60'000'000;
+  // 4.3 step 5: once the list holds a ban, a player the host does not know (kKnownMinutes played here, or let in
+  // always) waits for the host's answer, as with approve_joins; an old game (no PLAYER_ID) is never known. The host's
+  // "Ask about new players" row (coop_server --no-ask-new-players: off). Only with a host_identity (else no
+  // game proves an id and nobody could be known); never on a dedicated server (nobody to ask: the newcomers door).
+  bool ask_new_players = true;
+  // A dedicated server's newcomers door (docs/official-game.md): closed lets in only regulars; auto_close closes it for
+  // newcomers_close_us once newcomers_bans newcomers were banned from the console within newcomers_window_us (vote-
+  // kicks and the server's own kicks never count: a cheater could make those), twice as long each time that day, at
+  // most newcomers_close_max_us. With a ban kept, a dedicated server refuses an old game (it cannot prove who it is).
+  NewcomersDoor newcomers = NewcomersDoor::auto_close;
+  std::uint32_t newcomers_bans = 2;
+  std::uint64_t newcomers_window_us = 3'600'000'000;
+  std::uint64_t newcomers_close_us = 3'600'000'000;
+  std::uint64_t newcomers_close_max_us = 28'800'000'000;
   // This PC's id parts under host_identity (coop::net::this_pc().parts_for): a game proving one of them is the host's
   // own (never matched or written down; review 12-17: never "the first in" or "from 127.0.0.1"). Empty: not known.
   std::vector<protocol::PcPart> own_pc;
@@ -645,6 +672,18 @@ struct Stats {
   std::uint64_t player_id_stray = 0;   // ... a second one, or one outside awaiting_proof: dropped
   std::uint64_t bans_asked = 0;        // joins held for the host: a network, a PC seen with a banned player, an old key
   std::uint64_t host_not_in = 0;       // joins refused: an empty server window with a ban list, the host not in yet
+  // design-perma-ban-0144 Phase 2.
+  std::uint64_t new_players_asked = 0;   // joins held for the host after a ban: a player it does not know
+  std::uint64_t old_games_asked = 0;     // ... of them, an old game (no PLAYER_ID: never known)
+  std::uint64_t joins_known = 0;         // let in without asking: a player the host knows (coop-known.txt)
+  std::uint64_t old_games_refused = 0;   // a dedicated server with a ban: an old game refused (wrong_coop_version)
+  std::uint64_t newcomers_refused = 0;   // a dedicated server's newcomers door closed: a newcomer refused
+  std::uint64_t newcomers_closed = 0;    // times the door closed by itself (auto_close)
+  // design-perma-ban-0144 Phase 3: the Banned players page.
+  std::uint64_t ban_pages_sent = 0;      // LOBBY_BANS sent (to the host's game on this PC, or an admin)
+  std::uint64_t ban_edits = 0;           // LOBBY_BAN_EDITs carried out (a ban lifted, a let-in taken back, Let in anyway)
+  std::uint64_t ban_edits_refused = 0;   // LOBBY_BAN_EDITs from a game that may not (a guest, a hand-over host), or stale
+  std::uint64_t lobby_admin_actions = 0;  // LOBBY_ACTIONs taken from an admin id on a server with no hosting game
   std::uint64_t lobby_shared_key = 0;  // a player key another player in has too (a copied kit): by name
   std::uint64_t lobby_mutes_kept = 0;  // ... from the same address: it kept that player's mutes (a restart)
   std::uint64_t kick_held = 0;       // HELLOs refused: kicked from this public game within kick_hold_us
@@ -1004,6 +1043,8 @@ class Session {
   std::optional<std::uint8_t> host() const;
   // The host's kept ban list (design-perma-ban-0144; SessionConfig::ban_list, or this run's own).
   const BanList& ban_list() const { return *bans_; }
+  // The players this host knows (Phase 2; SessionConfig::known_players, or this run's own).
+  const KnownPlayers& known_players() const { return *known_; }
   // The server console's moderation (coop_server --dedicated, docs/official-game.md): "/players" (number, name, a
   // short key id, never an address), "/kick N", "/ban N", "/bans" (the kept list: number, date, name, never an id),
   // "/unban N" (a number /bans shows; or a this-session ban's key id, 8 or more hex digits), "/mute N voice|chat",
@@ -1119,6 +1160,15 @@ class Session {
     protocol::KeyShare id_client_share{};
     protocol::KeyShare id_server_share{};
     bool own_pc = false;
+    // Phase 2: held as a player the host does not know (its knocks say so), and whether the host was reminded once.
+    bool asked_as_new = false;
+    bool reminded = false;
+    // Phase 3: the Banned players page (LOBBY_BANS): the window this game asked for last (0-based), and what it was
+    // sent last (the list's version, the turned-away rows' version, its flags), so each change goes out once.
+    std::uint16_t ban_page_first = 0;
+    std::uint64_t bans_sent_list = 0;
+    std::uint64_t bans_sent_turned = 0;
+    std::uint8_t bans_sent_flags = 0;
     // A kept ban found it after it joined (its proven Steam way): taken out at the next tick (run_auto_kicks).
     bool ban_out = false;
     // While awaiting_proof or held: the HELLO to admit; the nonce it was sent.
@@ -1595,6 +1645,28 @@ class Session {
   bool ban_kept_by(std::optional<ConnectionId> actor) const;
   void tell_turned_away(const std::string& nickname, const BanMatch& m);
   std::string ban_admin(const std::vector<std::string>& w);
+  // Phase 3: an admin id's game (a server with no hosting game: the official game; its "admin" line, console /admin);
+  // what this game may do with the list (lobby_bans bits: the host's game on the server's own PC, or an admin; 0: no
+  // page); the page for it; the pushes due (each tick); the page's Unban / Let in anyway; a player turned away today
+  // (the page's row, kept for Let in anyway: its player id never leaves the server); the console's /admin, /admins,
+  // /unadmin.
+  bool is_admin_game(ConnectionId id) const;
+  std::uint8_t bans_flags(ConnectionId id) const;
+  protocol::LobbyBans bans_page(const Connection& c, std::uint8_t flags) const;
+  void send_bans(ConnectionId id, Connection& c, std::uint8_t flags);
+  void push_bans();
+  void on_lobby_ban_edit(ConnectionId id, Connection& c, const protocol::LobbyBanEdit& e);
+  void note_turned_away(const Connection& c, const std::string& nickname, const BanMatch& m);
+  std::string admins_admin(const std::vector<std::string>& w);
+  // Phase 2: 4.3 step 5 is on (a ban kept, a host id, not dedicated, the host's row on); why a player is asked about;
+  // a minute played; the newcomers door (open now?, a newcomer banned from the console, /newcomers).
+  bool asks_new_players() const;
+  std::string new_player_reason(const Connection& c) const;
+  void count_known_minutes(std::uint64_t now_us);
+  void remind_held_new_players(std::uint64_t now_us);
+  bool newcomers_open(std::uint64_t now_us) const;
+  void note_newcomer_ban(const Connection& t, std::uint64_t now_us);
+  std::string newcomers_admin(const std::vector<std::string>& w, std::uint64_t now_us);
   bool lobby_banned(const std::string& id, const std::string& nickname,
                     std::optional<std::uint32_t> address, const std::string& source = {}) const;
   // design-lobby-sections-0144 phase 2: a Steam guest's ("m:" + 16 hex, its member id hashed with steam_salt_) first.
@@ -1957,6 +2029,29 @@ class Session {
   std::shared_ptr<BanList> bans_;
   std::shared_ptr<const HostIdentity> ids_;
   std::set<std::pair<std::size_t, std::int32_t>> told_turned_away_;
+  // Phase 3: today's turned-away players (newest last, at most protocol::kMaxTurnedAwayRows), the page's rows with Let
+  // in anyway; their numbers; a version bumped on each change (the pushes).
+  struct TurnedAway {
+    std::uint16_t number = 0;
+    std::int32_t day = 0;
+    std::string name;
+    std::string p;                      // its player id tag ("" an old game: it cannot be let in past a ban)
+    protocol::BanWhy why = protocol::BanWhy::none;
+    std::string other;                  // the banned player it matched
+  };
+  std::vector<TurnedAway> turned_away_;
+  std::uint16_t turned_serial_ = 0;
+  std::uint64_t turned_version_ = 0;
+  // Phase 2: the players this host knows; when the last minute was counted and who was in then (a minute counts for a
+  // player in at both ends); the newcomers door, closed until, the recent newcomer bans, and today's closings.
+  std::shared_ptr<KnownPlayers> known_;
+  std::uint64_t known_minute_at_ = 0;
+  std::set<ConnectionId> minute_seen_;
+  NewcomersDoor newcomers_ = NewcomersDoor::auto_close;
+  std::uint64_t newcomers_closed_until_ = 0;
+  std::vector<std::uint64_t> newcomer_bans_;
+  std::uint32_t newcomers_closings_ = 0;
+  std::int32_t newcomers_closings_day_ = 0;
   // This session's own bans (seats, a hand-over host's, a player a ban list could not take): gone when it empties.
   std::set<std::string> banned_ids_;
   std::set<std::uint32_t> banned_addresses_;

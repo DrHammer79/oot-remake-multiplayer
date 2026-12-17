@@ -132,6 +132,8 @@ KeptBans open_kept_bans(const std::string& old_bans_file, std::int32_t today) {
   if (old_bans_file.empty()) {
     out.identity = HostIdentity::fresh();
     out.list = std::make_shared<BanList>();
+    out.known = std::make_shared<KnownPlayers>(KnownPlayers::fresh(today));
+    out.known_written = out.known->version();
     return out;
   }
   const std::filesystem::path old_file(std::u8string(old_bans_file.begin(), old_bans_file.end()));
@@ -165,10 +167,22 @@ KeptBans open_kept_bans(const std::string& old_bans_file, std::int32_t today) {
   }
   if (!key_note.empty()) out.note += (out.note.empty() ? "" : "; ") + key_note;
   if (out.list->expire(today)) out.written = 0;
+  // Phase 2: the players this host knows. None yet (the first hosting after the update): a fresh one "since" today.
+  out.known_path = utf8(dir / "coop-known.txt");
+  if (std::filesystem::is_regular_file(dir / "coop-known.txt", ec)) {
+    std::ifstream in(dir / "coop-known.txt", std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    out.known = std::make_shared<KnownPlayers>(KnownPlayers::parse(text.str()));
+    out.known_written = out.known->version();
+  } else {
+    out.known = std::make_shared<KnownPlayers>(KnownPlayers::fresh(today));   // (written at the first save)
+  }
   return out;
 }
 
 void save_kept_bans(KeptBans& bans) {
+  save_known_players(bans);
   if (bans.list_path.empty() || !bans.list || bans.list->version() == bans.written ||
       bans.list->version() == bans.failed) {
     return;   // (no change, or this version could not be written: not again every tick)
@@ -189,6 +203,31 @@ void save_kept_bans(KeptBans& bans) {
     bans.written = bans.list->version();
   } else {
     bans.failed = bans.list->version();
+    std::filesystem::remove(temp, ec);
+  }
+}
+
+void save_known_players(KeptBans& bans) {
+  if (bans.known_path.empty() || !bans.known || bans.known->version() == bans.known_written ||
+      bans.known->version() == bans.known_failed) {
+    return;   // (no change, or this version could not be written: not again every tick)
+  }
+  const std::filesystem::path path(std::u8string(bans.known_path.begin(), bans.known_path.end()));
+  const std::filesystem::path temp = path.string() + ".new";
+  {
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    out << bans.known->text();
+    if (!out.good()) {
+      bans.known_failed = bans.known->version();
+      return;
+    }
+  }
+  std::error_code ec;
+  std::filesystem::rename(temp, path, ec);
+  if (!ec) {
+    bans.known_written = bans.known->version();
+  } else {
+    bans.known_failed = bans.known->version();
     std::filesystem::remove(temp, ec);
   }
 }

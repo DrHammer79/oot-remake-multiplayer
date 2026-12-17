@@ -228,10 +228,18 @@ struct KeptBans {
   std::uint64_t written = 0;   // the list's version() last written
   std::uint64_t failed = 0;    // the version a write failed for (read-only file, full disk): tried again once it changes
   std::string note;
+  // Phase 2: coop-known.txt beside it (the players this host knows: SessionConfig::known_players); made "since" today
+  // when there is none (no older file tells who the host played with).
+  std::shared_ptr<KnownPlayers> known;
+  std::string known_path;
+  std::uint64_t known_written = 0;
+  std::uint64_t known_failed = 0;   // (as failed, for coop-known.txt)
 };
 KeptBans open_kept_bans(const std::string& old_bans_file, std::int32_t today);
-// Writes the list when it changed since the last write (KeptBans::written).
+// Writes the list (and the known players) when it changed since the last write (KeptBans::written, known_written).
 void save_kept_bans(KeptBans& bans);
+// The known players alone (save_kept_bans does it too): when they changed since the last write.
+void save_known_players(KeptBans& bans);
 // The old file's raw keys ("k:" and 32 hex digits a line), for the one-time read.
 std::vector<protocol::PlayerKey> read_old_ban_keys(const std::string& path);
 // Today in days since 1970, UTC.

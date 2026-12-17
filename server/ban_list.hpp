@@ -13,6 +13,9 @@
 // key: it must not frame the real player); net: a network (address or relay tag, hashed with the host's key), until
 // the day after "@". A "+" id was added
 // by the game (it refuses, but never adds others: one step only); a "?" id was only seen (the host is asked about it).
+//   admin | 2026-12-17 | Riley | p:<hex>
+// (Phase 3, a server with no hosting game: that player id may use the host's Lobby powers and the Banned players page;
+// the console's /admin N writes it. Kept as an unknown line by builds before it, so it never counts as a ban.)
 // "ok" = let in although the PC or network matches. Deleting a line undoes it. Lines that do not read and words this
 // build does not know are kept as they are.
 
@@ -85,6 +88,13 @@ struct BanMatch {
   bool changed = false;      // the list changed (ids linked, network days started again)
 };
 
+// Phase 3: an "admin" line (a server with no hosting game: the official game).
+struct BanAdmin {
+  std::string date;
+  std::string name;
+  std::string p;   // the player id tag (hex)
+};
+
 class BanList {
  public:
   static BanList parse(std::string_view text);
@@ -110,6 +120,12 @@ class BanList {
   std::size_t bans() const;
   std::size_t entries() const;
   const BanEntry* entry(std::size_t number) const;
+  // Phase 3: the "admin" lines (never entries: /bans, the page and matching skip them), whether a player id is one,
+  // one more (its number among them, 0: the list is full, no id, or it is one already) and one less (1-based).
+  std::vector<BanAdmin> admins() const;
+  bool is_admin(std::string_view p) const;
+  std::size_t add_admin(std::string_view p, std::string_view name, std::int32_t today);
+  bool remove_admin(std::size_t number);
   // Bumped on every change, so the owner writes the file only then.
   std::uint64_t version() const { return version_; }
 

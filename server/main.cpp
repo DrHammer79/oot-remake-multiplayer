@@ -419,6 +419,8 @@ int main(int argc, char** argv) {
     save_kept_bans(bans);
     config.session.host_identity = bans.identity;
     config.session.ban_list = bans.list;
+    config.session.known_players = bans.known;   // (Phase 2: coop-known.txt beside it)
+    config.session.ask_new_players = !line->no_ask_new_players;
     config.session.own_pc = coop::net::this_pc().parts_for(bans.identity->public_key());
     say("PC id: " + std::to_string(config.session.own_pc.size()) + " parts; ban list: " +
         std::to_string(bans.list->bans()) + " kept");
@@ -434,7 +436,9 @@ int main(int argc, char** argv) {
       exit_code = 1;
     } else {
       if (line->invite || line->dedicated) TypedLines::get().start();
-      if (line->dedicated) say("dedicated: type /players, /kick N, /ban N, /bans, /unban N, /mute N voice|chat");
+      if (line->dedicated) {
+        say("dedicated: type /players, /kick N, /ban N, /bans, /unban N, /mute N voice|chat, /newcomers on|off|auto");
+      }
       auto started = std::chrono::steady_clock::now();
       while (!g_stop) {
         host.service(5);
