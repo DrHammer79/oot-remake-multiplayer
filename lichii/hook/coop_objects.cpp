@@ -3878,6 +3878,9 @@ public:
                                        b.owner, b.name, std::find(own.begin(), own.end(), b.actor) != own.end()});
                 }
                 board.Publish(members);
+                for (const std::uint64_t sister : bosses.TakeLockClears()) {
+                    board.ClearLock(sister);  // build-twinrova-sisters-idle-0144 P1
+                }
                 for (const auto& [address, state] : sync_.BrainStateIn()) {
                     board.Receive(address, CoopBrainState::FromKeyed(state));
                 }

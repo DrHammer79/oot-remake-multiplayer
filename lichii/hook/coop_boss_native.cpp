@@ -537,6 +537,12 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         Note(b.name + ": its AI did not run its body as a copy: it chooses again");
                     }
                 }
+                if (e.role == Role::copy && b.role == Role::owner && e.rechoose && IsTwinrovaSister(b.name)) {
+                    // build-twinrova-sisters-idle-0144 P1: the move that set her lock flag does not run here any more,
+                    // so nothing would clear it, and her manager waits for that. Her next circling move sets it again.
+                    e.unlock_until = steps_ + kUnlockWaitSteps;
+                    lock_clears_.push_back(b.actor);
+                }
                 EndStartHold(e, "role changed");
                 e.own_last_verb.clear();
                 e.hold_since = steps_;
@@ -1422,6 +1428,10 @@ bool SlotRuns(CoopPuppet::Guest& guest, std::uint64_t bsa, std::int32_t slot, st
 
 bool HoldsOwnStarts(std::string_view name) {
     return name == "Enemy_DungeonBoss_Twinrova";
+}
+
+bool IsTwinrovaSister(std::string_view name) {
+    return name == "Enemy_DungeonBoss_Kotake" || name == "Enemy_DungeonBoss_Koume";
 }
 
 bool Table::OwnerMoveWaits(const Entry& e, std::int32_t slot) const {
@@ -2522,7 +2532,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 call = std::move(c);
                 return true;
             }
-            if (e.rechoose && !e.dying) {
+            if (e.rechoose && !e.dying && steps_ >= e.unlock_until) {
                 // Row 149: the brain verb it is in, set again (force) through the game's own function. Our
                 // caller's call: the wrap keeps it as any change of ours, so every copy does the same.
                 CoopPuppet::Call c;
@@ -3218,6 +3228,33 @@ void Table::StateChanged(std::uint64_t actor) {
     Note(e->name + ": its old owner's move state differed from ours: the move its AI goes on with was chosen from "
                    "our stale state, its AI chooses again (row 149)");
 }
+
+std::vector<std::uint64_t> Table::TakeLockClears() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(lock_clears_, {});
+}
+
+bool Table::FightRuns(const Entry& e, bool not_begun) {
+    return !e.plain && !e.dying && !e.death_on && !e.event_held && (!not_begun || e.hit);
+}
+
+bool Table::FightRuns(std::uint64_t actor) const {
+    std::lock_guard lock(mutex_);
+    const Entry* e = FindActor(actor);
+    return e != nullptr && FightRuns(*e, NotBegun(e->name));
+}
+
+bool Table::ChooseAgain(std::uint64_t actor) {
+    std::lock_guard lock(mutex_);
+    Entry* e = FindActor(actor);
+    if (e == nullptr || e->role != Role::owner || !FightRuns(*e, NotBegun(e->name))) {
+        return false;
+    }
+    e->rechoose = true;
+    e->unlock_until = steps_ + kUnlockWaitSteps;
+    return true;
+}
+
 std::size_t Table::EarlyBsas() const {
     std::lock_guard lock(mutex_);
     return early_.size();

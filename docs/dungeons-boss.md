@@ -1357,6 +1357,11 @@ boss-sync-adult1 r7-r9). Counts `copy_back`, `copy_refused`, `per_key`.
 Phantom Ganon, Ganondorf, Morpha, Bongo Bongo, Ganon, Barinade), 2 to 4 players (each copy follows its own owner),
 late join and reconnect (no put-back until the owner's values came), every hand-over (the role change drops a copy's
 put-back). Twinrova's sisters carry no blackboard keys: their battle state is the manager's orders (row 222).
+One flag of theirs is cleared, never carried: `DungeonBossKotake_IsStateChangeLockedByAnime` (`kLockKeys`). Their
+manager counts down to its next order only while neither has it set; a sister made ours in the middle of the move that
+set it never ran that move's end, so no order came and she never attacked again. Cleared when she is made ours and
+chooses again, and by the net in `coop_boss_sisters.h` (our manager silent for 25 s: both choose again, at most three
+times until its next order).
 Solo or co-op idle: no boss is listed, nothing is read or written.
 
 **Fight line (design-boss-sync-adult2 P0).** Every 2 s (`kFightLineUs`) each walked boss with a carried key or a

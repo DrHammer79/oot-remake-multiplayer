@@ -3047,6 +3047,52 @@ TEST_CASE("native boss: row 325: made ours mid-move that is no attack: its AI ch
     }
 }
 
+TEST_CASE("build-twinrova-sisters-idle-0144: a sister made ours mid-move, no attack: her lock is cleared before her AI chooses") {
+    // The old owner's circling move had set her lock flag; it does not run here, so nothing cleared it and her battle
+    // manager gave no order any more. The flag's clear is asked once, and her brain verb waits for it.
+    FakeGuest g;
+    const std::int32_t brain = 6;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    auto turn = ActionFromRequest(GameRequest(104, 0));
+    REQUIRE(turn);
+    turn->flags = 0;
+    for (const char* name : {"Enemy_DungeonBoss_Kotake", "Enemy_DungeonBoss_Koume", "Enemy_DungeonBoss_Twinrova",
+                             "Enemy_DungeonBoss_PhantomGanon"}) {
+        CAPTURE(name);
+        const bool sister = IsTwinrovaSister(name);
+        const auto boss = [&](Role role) {
+            Boss b = Phantom(role);
+            b.name = name;
+            b.animation = "Wait";
+            b.attacking = false;
+            return b;
+        };
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({boss(Role::copy)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(1, kNode), true, false));
+        t.Receive(kActor, BossBsa{3, 6, turn, {}});
+        REQUIRE(t.Step(g, false, 0, kMain));
+        REQUIRE(t.Step(g, true, kBlock, kMain));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        CHECK(t.TakeLockClears().empty());  // a copy: nothing
+        t.Publish({boss(Role::owner)});
+        CHECK(t.TakeLockClears() == (sister ? std::vector<std::uint64_t>{kActor} : std::vector<std::uint64_t>{}));
+        t.Publish({boss(Role::owner)});
+        CHECK(t.TakeLockClears().empty());  // once
+        int frames = 0;
+        std::optional<CoopPuppet::Call> c;
+        while (!c && frames < 10) {
+            ++frames;
+            c = t.Step(g, false, 0, kMain);
+        }
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK(frames == (sister ? static_cast<int>(Table::kUnlockWaitSteps) : 1));  // any other boss: at once, as before
+    }
+}
+
 TEST_CASE("native boss: row 361: King Dodongo made ours mid-roll rolls on: nothing chosen again or started over") {
     // Row 361 (meeshmouse, 3 players): his owner loaded (a lava void-out), left or was handed past mid-roll; the new
     // owner's AI chose again from mid-arena (row 325's re-choice) and its roll went across the lava pit, where no wall

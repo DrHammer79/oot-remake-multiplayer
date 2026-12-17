@@ -132,6 +132,16 @@ std::vector<Key> MergeKeysOf(std::string_view boss) {
     return out;
 }
 
+std::vector<Key> LockKeysOf(std::string_view boss) {
+    std::vector<Key> out;
+    for (const Key& k : kLockKeys) {
+        if (k.boss == boss) {
+            out.push_back(k);
+        }
+    }
+    return out;
+}
+
 std::vector<Key> ReadKeysOf(std::string_view boss) {
     std::vector<Key> out;
     for (const Key& k : kReadKeys) {
@@ -274,6 +284,9 @@ void Table::Publish(std::span<const Member> members) {
             }
             for (const Key& k : MergeKeysOf(m.name)) {
                 e.merges.push_back(Slot{k, 0, 0});  // fix-twinrova-merge-0144
+            }
+            for (const Key& k : LockKeysOf(m.name)) {
+                e.locks.push_back(Slot{k, 0, 0});  // build-twinrova-sisters-idle-0144
             }
         } else if (e.member.role != m.role) {
             e.todo.clear();
@@ -548,6 +561,9 @@ bool Table::FindBoard(CoopPuppet::Guest& guest, Entry& e) {
     for (Slot& s : e.merges) {
         s.name_at = 0;
     }
+    for (Slot& s : e.locks) {
+        s.name_at = 0;
+    }
     for (const Kind kind : {Kind::s32, Kind::boolean}) {
         const bool is_s32 = kind == Kind::s32;
         std::int32_t names = 0;
@@ -564,7 +580,8 @@ bool Table::FindBoard(CoopPuppet::Guest& guest, Entry& e) {
         if (!guest.Read(names_at, at.data(), at.size() * sizeof(std::uint64_t))) {
             continue;
         }
-        for (std::vector<Slot>* list : {&e.slots, &e.watch, &e.reads, &e.asks, &e.merges}) {  // (adult2 P0: watched; 6a: read; asks; merge)
+        for (std::vector<Slot>* list : {&e.slots, &e.watch, &e.reads, &e.asks, &e.merges,
+                                        &e.locks}) {  // (adult2 P0: watched; 6a: read; asks; merge; lock)
             for (Slot& s : *list) {
                 if (s.key.kind != kind) {
                     continue;
@@ -651,6 +668,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         ++frame_;
         for (auto& [actor, e] : entries_) {
             AskOf(guest, e);  // design-boss-event-flag-0142 P0: one bool per boss with an ask key
+            LockOf(guest, e);  // build-twinrova-sisters-idle-0144: one bool per sister
         }
         if (fight_every_.Due(clock_())) {
             for (auto& [actor, e] : entries_) {
@@ -816,6 +834,16 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                      (v != nullptr ? std::to_string(v->value) : std::string("not read")));
             }
             break;
+        case Pending::lock:
+            // build-twinrova-sisters-idle-0144: ClearLock's write.
+            if (const auto it = entries_.find(pending_actor_); it != entries_.end()) {
+                it->second.clear_lock = false;
+                LockOf(guest, it->second);
+                const std::optional<bool> now = it->second.lock_last;
+                Note(it->second.member.name + ": blackboard: IsStateChangeLockedByAnime was 1, cleared by us: now " +
+                     (now ? std::to_string(*now ? 1 : 0) : std::string("not read")));
+            }
+            break;
         case Pending::none:
             break;
         }
@@ -827,6 +855,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         std::any_of(entries_.begin(), entries_.end(), [&guest](const auto& listed) {
             // (an actor with a blackboard key of ours, or a CCT: the others carry nothing, so no block for them)
             return listed.second.slots.size() > 1 || listed.second.force_ask || listed.second.force_merge ||
+                   listed.second.clear_lock ||
                    MoveOf(guest, listed.first).has_value();
         })) {
         // Made while the boss is still a copy, so the values go in the frame it is made ours.
@@ -880,6 +909,30 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             c.x[1] = e.merges.front().name_at;
             c.x[2] = block_;
             pending_ = Pending::merge;
+            pending_actor_ = actor;
+            return c;
+        }
+        // build-twinrova-sisters-idle-0144: a sister's lock flag cleared the same way. Asked again next frame when this
+        // frame could not make the call.
+        for (auto& [actor, e] : entries_) {
+            if (!e.clear_lock) continue;
+            LockOf(guest, e);
+            if (!e.lock_last || !*e.lock_last) {
+                e.clear_lock = false;
+                Note(e.member.name + ": blackboard: IsStateChangeLockedByAnime " +
+                     (e.lock_last ? "is 0: nothing to clear" : "not found: not cleared"));
+                continue;
+            }
+            std::array<std::uint8_t, addr::kValueBytes> block{};
+            if (!guest.Write(block_, block.data(), block.size())) {
+                return std::nullopt;
+            }
+            CoopPuppet::Call c;
+            c.function = main_base + addr::kSetBool;
+            c.x[0] = e.blackboard;
+            c.x[1] = e.locks.front().name_at;
+            c.x[2] = block_;
+            pending_ = Pending::lock;
             pending_actor_ = actor;
             return c;
         }
@@ -1248,6 +1301,35 @@ std::uint64_t Table::ForceMerge(std::string_view name) {
     if (pick == nullptr) return 0;
     pick->force_merge = true;
     return at;
+}
+
+void Table::LockOf(CoopPuppet::Guest& guest, Entry& e) {
+    e.lock_last.reset();
+    if (e.locks.empty()) {
+        return;
+    }
+    (void)FindBoard(guest, e);
+    if (e.blackboard == 0 || e.locks.front().name_at == 0) {
+        return;
+    }
+    const std::optional<BrainState> read = ReadValues(guest, e, e.locks);
+    if (const BrainValue* v = read ? ValueOf(*read, e.locks.front().key.id) : nullptr; v != nullptr) {
+        e.lock_last = v->value != 0;
+    }
+}
+
+bool Table::ClearLock(std::uint64_t actor) {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    if (it == entries_.end() || it->second.locks.empty()) return false;
+    it->second.clear_lock = true;
+    return true;
+}
+
+std::optional<bool> Table::LockRead(std::uint64_t actor) const {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    return it == entries_.end() ? std::nullopt : it->second.lock_last;
 }
 
 std::vector<std::uint64_t> Table::TakeChanged() {
