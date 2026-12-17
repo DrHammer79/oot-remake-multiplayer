@@ -602,6 +602,15 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
     s.solo = players <= 1;
     Nearest nearest{s.cond_ask.value_or(0), {}, {}};
     Walk(s, guest, main, now_ms, link_at, s.cond_ask ? &nearest : nullptr);
+    // The Gate's cond cooldown counts from the end of our condition (Gate::Held): read only enemies it started on.
+    s.gate.Held(now_ms, [&](std::uint64_t life) -> std::optional<bool> {
+        const auto e = s.enemies.find(life);
+        if (e == s.enemies.end()) return std::nullopt;
+        constexpr std::uint32_t kOurs = 1u << CoopCondProofs::kBurning | 1u << CoopCondProofs::kFrozen |
+                                        1u << CoopCondProofs::kStun;
+        const auto c = CoopStatus::Read(guest, e->second);
+        return c && (c->active & kOurs) != 0;
+    });
 
     if (s.cond_ask) {   // the dev command: /rogue cond <type> on the nearest living enemy that takes it by its own setting
         const int type = *std::exchange(s.cond_ask, std::nullopt);

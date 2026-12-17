@@ -168,8 +168,21 @@ private:
 
 class Gate {
 public:
-    // COND on 'life': false while that condition is 'active' or within kCondCooldownMs of the last start there.
+    // COND on 'life': false while that condition is 'active' or within kCondCooldownMs of the last start there, or of
+    // the last call Held saw one of our conditions on it (the cooldown counts from the END: a stun of ~4.4 s outlasts
+    // 3 s counted from its start, so a 100 % row could hold an enemy stunned for ever).
     bool Cond(std::uint64_t life, bool active, std::uint64_t now_ms);
+    // Each call: for every enemy Cond started on, on(life) = nullopt (gone: forgotten), true (a condition of ours on:
+    // its cooldown starts again now), false (off: forgotten once its cooldown is over). No entry: no read.
+    template <typename OnFn>
+    void Held(std::uint64_t now_ms, OnFn&& on) {
+        for (auto it = cond_ms_.begin(); it != cond_ms_.end();) {
+            const std::optional<bool> o = on(it->first);
+            if (o && *o) it->second = now_ms;
+            const bool keep = o && (*o || now_ms - it->second < kCondCooldownMs);
+            it = keep ? std::next(it) : cond_ms_.erase(it);
+        }
+    }
     // MAKE of 'row' for 'shot' (a shot's address, or a spin's key): 'limit' makes a shot (a spin_only row: its count,
     // one enemy each; else 1), and 'cooldown_ms' since the row's last make (0: none).
     bool Make(std::string_view row, std::uint64_t shot, std::uint32_t limit, std::uint32_t cooldown_ms,
