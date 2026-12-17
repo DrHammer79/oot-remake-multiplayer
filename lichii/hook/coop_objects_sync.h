@@ -180,6 +180,10 @@ struct Seen {
     // refused replay and never sent).
     bool own_hit = false;
     bool replay_hit = false;
+    // design-rogue-item-upgrades-0144 P2: with own_hit, the DamageCause of our item that made it, when a cond row of
+    // ours covers that item (CoopRogueItemsGame::TakeHitCause; 0: none). Our DAMAGE carries it to the enemy's owner.
+    std::uint8_t hit_cause = 0;
+    std::string_view hit_of{};   // W3: a made actor of this weapon row of ours struck (cause 0; our own enemy only)
     // Protocol 14: with a hit taken, the hit record its damage step took (CoopObjects' ReadHitRecord).
     std::optional<coop::protocol::HitRecord> hit_record{};
     // Its last record id was read in this walk and in the one before (so "did not move" is known; PvP's FollowLife).
@@ -2123,6 +2127,11 @@ private:
         std::optional<coop::protocol::Vec3> place_seen;  // a new hit's place, waiting for its life drop
         std::uint64_t place_seen_at = 0;
         std::optional<coop::protocol::HitRecord> record_seen;  // protocol 14: a new own hit's record, waiting for its drop
+        // design-rogue-item-upgrades-0144 P2: a new own hit's item cause (Seen::hit_cause), waiting for its drop as
+        // record_seen does; hit_cause: the newest of our hits summed now (in our DAMAGE's cause; cleared with it).
+        std::uint8_t cause_seen = 0;
+        std::uint64_t cause_seen_at = 0;
+        std::uint8_t hit_cause = 0;
         std::uint64_t record_seen_at = 0;
         std::uint64_t ours_hit_at = 0;   // issue 133: our Link's or projectile's newest hit on it (Seen::hit_ours)
         std::uint64_t own_hit_at = 0;    // design-deku-scrubs-231-0144: our game's last new own hit (Seen::own_hit)

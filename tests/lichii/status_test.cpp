@@ -115,11 +115,13 @@ TEST_CASE("status P0: the kind table both ways (only Frozen = 1 proven), and the
     CHECK(CoopStatus::KindOf(1) == CoopStatus::Kind::frozen);
     CHECK(CoopStatus::TypeOf(CoopStatus::Kind::frozen) == 1);
     for (const auto& t : CoopStatus::kTable) {
+        if (t.kind == CoopStatus::Kind::none) continue;   // (an unproven entry: design-rogue-item-upgrades-0144 P3)
         CHECK(CoopStatus::TypeOf(CoopStatus::KindOf(t.type)) == t.type);
     }
-    CHECK(CoopStatus::KindOf(0) == CoopStatus::Kind::none);
+    CHECK(CoopStatus::KindOf(0) == (CoopCondProofs::kBurningLive ? CoopStatus::Kind::burning : CoopStatus::Kind::none));
     CHECK(CoopStatus::KindOf(5) == CoopStatus::Kind::none);
-    CHECK_FALSE(CoopStatus::TypeOf(CoopStatus::Kind::burning));
+    CHECK(CoopStatus::TypeOf(CoopStatus::Kind::burning).has_value() == CoopCondProofs::kBurningLive);
+    CHECK_FALSE(CoopStatus::TypeOf(CoopStatus::Kind::none));
     CHECK(CoopStatus::Word(1) == "freeze");
     CHECK(CoopStatus::Word(12) == "type 12");
 }
@@ -307,7 +309,28 @@ TEST_CASE("status P1: ReadStatus sends a mapped condition with the frames left a
     CHECK(CoopStatus::ReadStatus(m, kActor)->kind == sk::sleep_paralysis);
     CHECK(CoopStatus::KindOf(1) == CoopStatus::Kind::frozen);
     CHECK(CoopStatus::TypeOf(CoopStatus::Kind::sleep_paralysis) == 3);
-    CHECK_FALSE(CoopStatus::TypeOf(CoopStatus::Kind::burning));  // no line for burn yet (U5)
+    CHECK(CoopStatus::TypeOf(CoopStatus::Kind::burning).has_value() == CoopCondProofs::kBurningLive);  // (U5 / COND0)
+}
+
+TEST_CASE("status P3 (design-rogue-item-upgrades-0144): Burning 0 and ElectricShock 2 sync only once proven") {
+    using CoopStatus::Kind;
+    CHECK(CoopStatus::KindOf(0) == (CoopCondProofs::kBurningLive ? Kind::burning : Kind::none));
+    CHECK(CoopStatus::KindOf(2) == (CoopCondProofs::kElectricShockLive ? Kind::shocked : Kind::none));
+    CHECK(CoopStatus::TypeOf(Kind::burning) == (CoopCondProofs::kBurningLive ? std::optional<int>(0) : std::nullopt));
+    CHECK(CoopStatus::TypeOf(Kind::shocked) ==
+          (CoopCondProofs::kElectricShockLive ? std::optional<int>(2) : std::nullopt));
+    CHECK(CoopStatus::KindOf(1) == Kind::frozen);   // (frozen's look stays mapped either way)
+    CHECK(CoopStatus::Word(2) == (CoopCondProofs::kElectricShockLive ? "shock" : "type 2"));
+    // A body burning and frozen at once: the lowest mapped type is its look (frozen until Burning is proven).
+    RwMemory m;
+    RwBody(m);
+    Set(m, 0x3);
+    const auto s = CoopStatus::ReadStatus(m, kActor);
+    REQUIRE(s);
+    CHECK(s->kind == static_cast<std::uint8_t>(CoopCondProofs::kBurningLive ? Kind::burning : Kind::frozen));
+    Set(m, 0x5);   // burning + shocked: nothing mapped until proven
+    CHECK(CoopStatus::ReadStatus(m, kActor).has_value() ==
+          (CoopCondProofs::kBurningLive || CoopCondProofs::kElectricShockLive));
 }
 
 TEST_CASE("status P1: StatusChanged sends a start, an end, another kind and a refresh at once, not the count down") {
@@ -434,7 +457,7 @@ TEST_CASE("status P1: another kind from the owner ends ours and starts the new o
     REQUIRE(looks.Worn().size() == 1);
     CHECK(looks.Worn()[0].second == CoopStatus::Kind::sleep_paralysis);
     Clear(m, CoopStatus::kHealRequest);
-    looks.Show(m, {Owner(sk::burning)}, kAlive, 1200);  // no type for burn yet: as none, ours ends
+    looks.Show(m, {Owner(sk::light_shock)}, kAlive, 1200);  // no game type for it: as none, ours ends
     CHECK(Word32(m, kCond + CoopStatus::kHealRequest) == 0x8);
     CHECK_FALSE(looks.Wears(kActor));
 }
@@ -514,8 +537,8 @@ TEST_CASE("status P3: a self start waits a frame, is asked once, skipped when al
     REQUIRE(lines.size() == 1);
     CHECK(lines[0].find("skipped") != std::string::npos);
     CHECK(Word32(m, kCond + CoopStatus::kStartRequest) == 0);
-    // No game type for burn yet (U5), and no body: said, nothing written.
-    starts.Ask(CoopStatus::Kind::burning, "fire");
+    // A kind with no game type (light_shock: never mapped), and no body: said, nothing written.
+    starts.Ask(CoopStatus::Kind::light_shock, "spark");
     starts.Ask(CoopStatus::Kind::frozen, "no body");
     std::this_thread::sleep_for(std::chrono::milliseconds(CoopStatus::SelfStarts::kWaitMs + 20));
     lines = starts.Run(m, 0);
@@ -620,9 +643,12 @@ TEST_CASE("status P4: each boss part's guess lines once a session, naming the P0
     CoopStatus::BossGuesses g;
     const auto v = g.Seen("Enemy_DungeonBoss_Volvagia");
     REQUIRE(v.size() == 2);
-    CHECK(v[0] == "look guess: Enemy_DungeonBoss_Volvagia burn expected off: she breathes fire and lives in lava "
-                  "(confirmed by no 'look: burn|type N actor=Enemy_DungeonBoss_Volvagia side=owner on' line in its "
-                  "fight; overturned by one: its copies then show it as any body)");
+    // (design-rogue-item-upgrades-0144 P3: the burn word names its type once PROOF COND0 maps it)
+    CHECK(v[0] == std::string("look guess: Enemy_DungeonBoss_Volvagia burn expected off: she breathes fire and lives in "
+                              "lava (confirmed by no 'look: ") +
+                      (CoopCondProofs::kBurningLive ? "burn" : "burn|type N") +
+                      " actor=Enemy_DungeonBoss_Volvagia side=owner on' line in its fight; overturned by one: its "
+                      "copies then show it as any body)");
     CHECK(v[1].starts_with("look guess: Enemy_DungeonBoss_Volvagia freeze synced: an ice arrow (confirmed by the "
                            "owner's 'look: freeze actor=Enemy_DungeonBoss_Volvagia side=owner on ... enable=' line"));
     CHECK(g.Seen("Enemy_DungeonBoss_Volvagia").empty());
