@@ -2007,6 +2007,32 @@ TEST_CASE("map ask: not taken, asked again three times in all, then failed with 
     CHECK(a.why() == "not taken after 3 asks");
 }
 
+TEST_CASE("map ask: Link gone or a load after the ask (its reservation missed): taken, never asked into the next scene") {
+    using CoopTeleport::MapAsk;
+    for (const bool load : {false, true}) {
+        for (const bool again : {false, true}) {   // (again: held for its next ask when Link goes)
+            MapAsk a;
+            std::uint64_t t = 10 * kS;
+            a.Want("BarinadeStage", "BarinadeStage", false, t);
+            Local l = At("Kakariko", 1, 2, 3);
+            l.link = true;
+            REQUIRE(a.Tick(l, true, t) == MapAsk::Act::ask);
+            a.Asked(t);
+            if (again) {
+                t += MapAsk::kAgainUs;
+                REQUIRE(a.Tick(l, true, t) == MapAsk::Act::again);
+            }
+            t += 16'667;
+            CHECK(a.Tick(load ? [&] { Local b = l; b.loading_banc = true; return b; }() : Local{}, true, t) == MapAsk::Act::none);
+            CHECK(a.phase() == MapAsk::Phase::taken);
+            for (int i = 0; i < 600; ++i) {   // the next scene, or another file: Link stands free
+                t += 16'667;
+                CHECK(a.Tick(l, true, t) == MapAsk::Act::none);
+            }
+        }
+    }
+}
+
 TEST_CASE("map ask: dropped (the run ended or went home) is never asked, every hold has its cap") {
     using CoopTeleport::MapAsk;
     MapAsk a;

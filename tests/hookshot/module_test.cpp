@@ -3959,6 +3959,12 @@ TEST_CASE("hookshot: rca-trial-start-warp-0144: the trial's steps wait for our L
     CHECK(glue.find("map_retry &&") == std::string::npos);
     CHECK(glue.find("g.map_ask.Tick(local, main_base != 0, now)") != std::string::npos);
     CHECK(glue.find("local.link = reading->link_actor;") != std::string::npos);
+    CHECK(glue.find("if (CoopSave::OnTitle()) DropMapChange(") != std::string::npos);
+    // Heroes vs Villains: the session over, another setup, arrived or given up: its ask ends too.
+    const std::string place = ReadFile(kRepo / "lichii" / "hook" / "coop_hv_place_game.cpp");
+    const auto gone = place.find("void OnDisconnect() {");
+    REQUIRE(gone != std::string::npos);
+    CHECK(place.substr(gone, 500).find("DropStaleAsk();") != std::string::npos);
     const std::string hook = ReadFile(kRepo / "lichii" / "hook" / "coop_hook.cpp");
     CHECK(hook.find("view.link = reading->link_actor;") != std::string::npos);
     CHECK(hook.find("v.link = frame_.link;") != std::string::npos);

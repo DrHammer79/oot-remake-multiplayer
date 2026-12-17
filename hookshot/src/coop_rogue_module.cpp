@@ -404,7 +404,7 @@ void ArenaStep(State& s, std::uint64_t now) {
     // its first real ask and stand still while no Link stands (the load); given up by the teleport glue: at once.
     using Phase = CoopTeleport::MapAsk::Phase;
     const Phase phase = CoopTeleport::MapChangePhase(s.scene);
-    if (phase == Phase::failed) {
+    if (phase == Phase::failed || phase == Phase::none) {   // (none: dropped on the title, or replaced)
         return Abort(s, "the map change to the arena " + s.scene + " was not taken by the game");
     }
     if ((phase == Phase::asked || phase == Phase::taken || s.waited > 0) && in) s.waited += now - s.last;

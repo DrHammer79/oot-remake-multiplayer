@@ -49,6 +49,7 @@
 #include "coop_live_events.h"
 #include "coop_svc.h"
 #include "coop_rogue_run.h"
+#include "coop_save.h"  // OnTitle
 
 namespace CoopTeleport {
 namespace {
@@ -1026,6 +1027,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     bool want_beside = false;
     bool beside_same = false;
     bool want_entrance = false;
+    // (the title: what was asked in the last game is never asked in the next file loaded)
+    if (CoopSave::OnTitle()) DropMapChange("the title is up");
     std::optional<std::pair<std::string, std::string>> want_map;
     bool map_retry = false;
     int map_try = 0;

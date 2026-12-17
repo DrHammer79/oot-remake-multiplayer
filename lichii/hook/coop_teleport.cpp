@@ -846,6 +846,12 @@ void MapAsk::Asked(std::uint64_t now_us) {
 }
 
 MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
+    if (active() && asks_ > 0 && (!game || !local.link || local.loading_banc)) {
+        // Link stood when we asked: gone or loading since, the game left that scene (our load, its reservation missed
+        // between two reads, or the player's own way out). Never asked again into what comes after it.
+        phase_ = Phase::taken;
+        return Act::none;
+    }
     if (phase_ == Phase::held) {
         // No game, no Link or a load: held, nothing used up but the time (a run file's load, a scene's arrival).
         if (!game || !local.link || local.loading_banc) {
