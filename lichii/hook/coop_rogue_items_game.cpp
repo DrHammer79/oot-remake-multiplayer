@@ -269,7 +269,7 @@ bool StartCond(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, int type
             const float dx = at[0] - me[0], dy = at[1] - me[1], dz = at[2] - me[2];
             std::snprintf(dist, sizeof dist, "%.1f", std::sqrt(dx * dx + dy * dy + dz * dz));
         }
-        Probe p{actor, NameOf(guest, actor), type, row};
+        Probe p{.actor = actor, .name = NameOf(guest, actor), .type = type, .row = row};
         p.facts = std::string(" dist=") + dist + " takes=" + (takes ? (*takes ? "1" : "0") : "?");
         s.probes.push_back(std::move(p));
     }
