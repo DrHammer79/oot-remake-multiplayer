@@ -192,6 +192,22 @@ TEST_CASE("rogue items: Gate: a cond once per enemy per 3 s and never while acti
     CHECK_FALSE(g.Cond(0x10, false, 1000 + ri::kCondCooldownMs - 1));
     CHECK(g.Cond(0x20, false, 1001));          // another enemy
     CHECK(g.Cond(0x10, false, 1000 + ri::kCondCooldownMs));
+    {   // the cooldown counts from the end: a stun on until 5450 holds the next start back until 5450 + the cooldown
+        ri::Gate h;
+        CHECK(h.Cond(0x30, false, 1000));
+        int reads = 0;
+        h.Held(5450, [&](std::uint64_t) { ++reads; return std::optional<bool>(true); });
+        CHECK(reads == 1);
+        CHECK_FALSE(h.Cond(0x30, false, 5451));
+        CHECK_FALSE(h.Cond(0x30, false, 5450 + ri::kCondCooldownMs - 1));
+        CHECK(h.Cond(0x30, false, 5450 + ri::kCondCooldownMs));
+        h.Held(9000 + ri::kCondCooldownMs, [](std::uint64_t) { return std::optional<bool>(false); });   // over: forgotten
+        h.Held(20000, [&](std::uint64_t) { ++reads; return std::optional<bool>(true); });
+        CHECK(reads == 1);   // no entry: no read
+        CHECK(h.Cond(0x40, false, 30000));
+        h.Held(30001, [](std::uint64_t) { return std::nullopt; });   // gone: forgotten
+        CHECK(h.Cond(0x40, false, 30002));
+    }
     // bomb_arrows: one blast an arrow, however many enemies it touches
     CHECK(g.Make("bomb_arrows", 0xa0, 1, 0, 5000));
     CHECK_FALSE(g.Make("bomb_arrows", 0xa0, 1, 0, 5010));
