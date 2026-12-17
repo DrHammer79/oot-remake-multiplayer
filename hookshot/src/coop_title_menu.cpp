@@ -5,6 +5,8 @@
 
 #include "coop_steam_link.h"   // (IsSteamCode: a Steam code is never a name to look up)
 #include "hos_coop_host.h"
+#include "coop/protocol/join_password.hpp"
+#include "options.hpp"   // (coop::server::host_password_problem)
 #include "session.hpp"   // (coop::server::is_same_network: the server's own rule for a line without the password)
 
 #include <algorithm>
@@ -550,6 +552,38 @@ bool RoomNameOk(std::string_view room) {
     return std::all_of(room.begin(), room.end(), [](unsigned char c) {
         return std::isalnum(c) != 0 || c == '-' || c == '_';
     });
+}
+
+static std::string LowerRoom(std::string_view room) {
+    std::string out(Trim(room));
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
+static bool KeepableOk(std::string_view password) {
+    return PasswordOk(password) && coop::server::host_password_problem(password) == nullptr &&
+           !coop::protocol::is_public_join_password(password);
+}
+
+std::string PasswordRoom(const Options& o, bool friends_only) {
+    if (friends_only || o.public_game || !o.password.empty() || o.relay.empty() || o.relay_room.empty() ||
+        !RoomNameOk(o.relay_room)) {
+        return {};
+    }
+    return LowerRoom(o.relay_room);
+}
+
+std::string KeptPassword(std::string_view options_ini, std::string_view room) {
+    if (Trim(room).empty() || LowerRoom(IniGet(options_ini, "kept_password_room").value_or("")) != LowerRoom(room)) {
+        return {};
+    }
+    std::string kept(Trim(IniGet(options_ini, "kept_password").value_or("")));
+    return KeepableOk(kept) ? kept : std::string();
+}
+
+std::string KeepPassword(std::string_view options_ini, std::string_view room, std::string_view password) {
+    if (Trim(room).empty() || !KeepableOk(password)) return std::string(options_ini);
+    return IniSet(IniSet(options_ini, "kept_password", password, true), "kept_password_room", LowerRoom(room), true);
 }
 
 bool RelayOk(std::string_view relay) {
