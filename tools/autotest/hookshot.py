@@ -1644,20 +1644,36 @@ def v4_env(inst, env):
     return env
 
 
+# The builder's first start runs "longshot-game --prepare-shaders" (a short child that only fills the shader cache)
+# before the game itself; it is the builder's child too, so it is never taken for the game (ingame-proofs-0144-2:
+# v4c1 "closed before its renderer started" was that process).
+V4_SHADER_FLAG = "--prepare-shaders"
+
+
+def parse_v4_children(text):
+    """[(pid, parent pid, exe path)] of v4_children's lines '<pid>|<parent>|<exe>|<command line>', without the
+    shader-preparing process (its command line holds V4_SHADER_FLAG)."""
+    out = []
+    for ln in (text or "").splitlines():
+        f = ln.strip().split("|", 3)
+        if len(f) < 2 or not f[0].isdigit() or not f[1].isdigit():
+            continue
+        if len(f) > 3 and V4_SHADER_FLAG in f[3].split():
+            continue
+        out.append((int(f[0]), int(f[1]), f[2] if len(f) > 2 else ""))
+    return out
+
+
 def v4_children():
-    """[(pid, parent pid, exe path)] of every running longshot-game (Windows; elsewhere none known)."""
+    """[(pid, parent pid, exe path)] of every running longshot-game but the shader-preparing one (Windows; elsewhere
+    none known)."""
     if not WINDOWS:
         return []
     r = lanes.hs.run_quiet(["powershell", "-NoProfile", "-Command",
-                            "Get-CimInstance Win32_Process -Filter \"Name = '%s'\" | ForEach-Object { '{0} {1} {2}' -f "
-                            "$_.ProcessId, $_.ParentProcessId, $_.ExecutablePath }" % V4_GAME_EXE],
+                            "Get-CimInstance Win32_Process -Filter \"Name = '%s'\" | ForEach-Object { '{0}|{1}|{2}|{3}' -f "
+                            "$_.ProcessId, $_.ParentProcessId, $_.ExecutablePath, $_.CommandLine }" % V4_GAME_EXE],
                            capture_output=True, text=True)
-    out = []
-    for ln in (r.stdout or "").splitlines():
-        f = ln.strip().split(" ", 2)
-        if len(f) >= 2 and f[0].isdigit() and f[1].isdigit():
-            out.append((int(f[0]), int(f[1]), f[2] if len(f) > 2 else ""))
-    return out
+    return parse_v4_children(r.stdout)
 
 
 def v4_start(inst, env, log, say, popen=subprocess.Popen, game=None):
