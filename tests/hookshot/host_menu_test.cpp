@@ -38,6 +38,7 @@
 #include "relay.hpp"
 #include "relay_link.hpp"
 #include "stun.hpp"
+#include "test_limits.hpp"
 
 namespace nat = coop::server::nat;
 using CoopHostMenu::Target;
@@ -94,6 +95,26 @@ struct FakeStun {
     }
 };
 
+// The menu's last log lines (its host thread's server among them), named when a wait runs out: a red run then
+// says what the server did last instead of only that the state never came.
+struct MenuLog {
+    std::mutex mutex;
+    std::vector<std::string> lines;
+    void add(const std::string& line) {
+        std::lock_guard lock(mutex);
+        if (lines.size() >= 12) lines.erase(lines.begin());
+        lines.push_back(line);
+    }
+    std::vector<std::string> last() {
+        std::lock_guard lock(mutex);
+        return lines;
+    }
+};
+MenuLog& menu_log() {
+    static MenuLog log;
+    return log;
+}
+
 // The game: what the connect hook was told, and a real client started there.
 struct Game {
     std::mutex mutex;
@@ -113,6 +134,7 @@ struct Game {
         };
         h.disconnect = [this] { ++disconnects; };
         h.default_name = [] { return std::string("Saria"); };
+        h.log = [](const std::string& line) { menu_log().add(line); };
         h.stun_servers = std::vector<nat::Addr>{};  // no internet in tests
         return h;
     }
@@ -148,9 +170,11 @@ HosCoopStatus status_of(const CoopHostMenu::Menu& menu) {
     return s;
 }
 
-// Waits up to `ms` for `done`, pumping what the test owns.
+// Waits up to `ms` (longer under a sanitizer: coop_test::limit_ms) for `done`, pumping what the test owns.
+// Run out, it names the menu's last log lines.
 bool wait_for(const std::function<bool()>& done, int ms, const std::function<void()>& pump = {}) {
-    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    const int limit = coop_test::limit_ms(ms);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(limit);
     while (std::chrono::steady_clock::now() < until) {
         if (pump) {
             pump();
@@ -160,6 +184,11 @@ bool wait_for(const std::function<bool()>& done, int ms, const std::function<voi
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
+    if (done()) {
+        return true;
+    }
+    MESSAGE("waited " << limit << " ms; the menu's last log lines:");
+    for (const auto& line : menu_log().last()) MESSAGE("  " << line);
     return false;
 }
 

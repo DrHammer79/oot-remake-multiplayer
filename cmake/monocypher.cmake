@@ -23,3 +23,9 @@ if(MSVC)
 else()
   target_compile_options(monocypher PRIVATE -w)
 endif()
+# Under ThreadSanitizer the library is built plain: it has no threads or shared state of its own, and instrumented
+# Argon2 (16 MiB, 3 passes: the PC id, player_id.cpp) took ~8x as long (WSL: 40 ms -> 320 ms a part), so every Host
+# in the tsan job waited seconds before "hosting" (fix-tsan-host-menu-0144). Our code around it stays instrumented.
+if(COOP_TSAN)
+  target_compile_options(monocypher PRIVATE -fno-sanitize=thread)
+endif()
