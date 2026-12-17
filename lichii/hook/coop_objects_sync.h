@@ -898,6 +898,12 @@ constexpr bool MiddleBossPair(std::string_view family) { return family == "middl
 // fix-ironknuckle-sit-0144: a throne-pair Iron Knuckle (Black, White; never a lone Silver) on its throne ('Sit', and 'StandUp' off it) takes no life from a hit, so
 // a hit of ours on its copy there that took none is no stun (N4 says nothing: no DAMAGE 0, no hand-over to the hitter).
 bool SeatedTakesNoHit(std::string_view name, std::string_view animation);
+// design-boss-softlocks-0144 P3: a throne-pair knuckle's colour ("Black", "White"; "" for any other actor, a lone Silver
+// and Nabooru included) and its partner's (the other colour; "" for none).
+std::string_view ThroneColour(std::string_view name);
+std::string_view ThronePartnerColour(std::string_view name);
+// P3: our Link within this of the seated knuckle counts as in its room (its own Sit needs a Link in sight anyway).
+inline constexpr float kThroneLinkM = 30.0f;
 // An enemy that keeps its target (no attack read sent, so no turns): Anubis, which mirrors its target.
 bool KeepsTarget(std::string_view name);
 // Row 287: Phantom Ganon's phase 1, the ride through the paintings (his AS slot 0 'Appear', 'Run' and the ride-jump
@@ -1977,6 +1983,16 @@ public:
     // The owner of the copy at `address` said it died: its life 0 in the owner's samples, or its
     // ObjectRemove dead (one boss death for everyone: the copy's Life step lets it die then).
     bool OwnerSaysDead(std::uint64_t address) const;
+    // design-boss-softlocks-0144 P3 (Iron Knuckle throne pair, Inside Ganon's Castle room 24 and the
+    // IronKnuckleBlackStage hall): the knuckle at `address` is Black or White, the other one of its pair was on our walk
+    // in this scene visit and died (its life read 0 after alive here, its owner's 0 or dead ObjectRemove, a kill from
+    // before we came, or its death animation; never an unload or a leave), and our Link is within kThroneLinkM of it.
+    // `found`: the partner's actor is still on our walk; `life`: its life as last read (the proof line). Read only.
+    struct ThronePartner {
+        bool found = false;
+        std::optional<std::int32_t> life;
+    };
+    std::optional<ThronePartner> ThronePartnerDead(std::uint64_t address) const;
     // fix-discord-u16-b1: the bosses (their actor addresses) one of whose parts (IsBossPart) is dying in our game:
     // read at life 0 here and on our walk this tick (its own death not over: the game has not deleted it yet). Each once.
     // fix-discord-u16-b1-3: only a part our walk read alive and then at 0 (a death here), for kPartDyingUs from that.
@@ -2525,6 +2541,10 @@ private:
     std::vector<std::string> notes_;
     std::vector<std::string_view> rally_makers_;  // row 211 (SetRallyMakers)
     std::map<std::uint64_t, Object> objects_;  // by actor address
+    // design-boss-softlocks-0144 P3: the throne colours (ThroneColour) whose knuckle died in this scene visit (NoteThrones,
+    // each Tick before the objects that left are dropped; Reset forgets them).
+    std::set<std::string, std::less<>> throne_dead_;
+    void NoteThrones();
     std::vector<std::uint64_t> ours_now_;     // copies that became ours (TakeOursNow)
     std::vector<std::uint64_t> own_stuns_;                          // row 169 (TakeOwnStuns)
     std::map<std::uint64_t, Decided> decided_;  // by director key
