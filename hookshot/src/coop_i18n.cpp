@@ -325,8 +325,10 @@ constexpr Entry kzh_Hans[] = {
     // ---- The Lobby and Mods tabs (0.11) --------------------------------
     {"Lobby", "大厅"},
     {"Mods", "模组"},
-    {"The players show here once this game is in the session.", "这局进了游戏后，玩家会显示在这里。"},
-    {"Load your file to play: the others see you once you do.", "载入存档才能玩：载入之后其他玩家才看得到你。"},
+    {"Once this game is in the session,", "这局进了游戏后，"},
+    {"the players show here.", "玩家会显示在这里。"},
+    {"Load your file to play:", "载入存档才能玩："},
+    {"the others see you once you do.", "载入之后其他玩家才看得到你。"},
     {"Co-op is starting...", "联机正在启动…"},
     // Row 208: the Lobby tab while this game is not in the session yet
     {"The host has to let you in.", "房主需要让你进入。"},
@@ -1626,8 +1628,10 @@ constexpr Entry kzh_Hant[] = {
     // ---- The Lobby and Mods tabs (0.11) --------------------------------
     {"Lobby", "大廳"},
     {"Mods", "模組"},
-    {"The players show here once this game is in the session.", "這局進了遊戲後，玩家會顯示在這裡。"},
-    {"Load your file to play: the others see you once you do.", "載入存檔才能玩：載入之後其他玩家才看得到你。"},
+    {"Once this game is in the session,", "這局進了遊戲後，"},
+    {"the players show here.", "玩家會顯示在這裡。"},
+    {"Load your file to play:", "載入存檔才能玩："},
+    {"the others see you once you do.", "載入之後其他玩家才看得到你。"},
     {"Co-op is starting...", "連線正在啟動…"},
     // Row 208: the Lobby tab while this game is not in the session yet
     {"The host has to let you in.", "房主需要讓你進入。"},
