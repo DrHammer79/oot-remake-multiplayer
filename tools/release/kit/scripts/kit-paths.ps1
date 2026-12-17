@@ -660,7 +660,7 @@ function Use-KitPuppetPack([string]$Manifest, [string]$ToolDir, [string[]]$Missi
             }
         }
         elseif ($env:LICHII_COOP_SELF_TUNIC) { Remove-Item env:LICHII_COOP_SELF_TUNIC }
-        [void](Set-KitCoopModelEnv (Get-KitPackProfileDir (Split-Path -Parent $Manifest)))   # (design-custom-models-0145)
+        [void](Set-KitCoopModelEnv (Get-KitPackProfileDir (Split-Path -Parent $Manifest)) (Split-Path -Parent $Manifest))   # (design-custom-models-0145)
         if ($want -and -not $self -and (Get-KitTunic $want) -ne 'green') {
             Write-Host "Your Link stays green: the puppet pack has no tunic of your colour. $script:KitPackRemake"
         }
@@ -4871,10 +4871,58 @@ function Get-KitCoopModelArgs([string]$ProfileDir) {
     return ($a + @('--models-key', (Get-KitCoopModelsKey $ProfileDir)))
 }
 
+# design-custom-models-0145 phase 2: your own Link in the model you wear. The pack made each model's own Player pack
+# per age (coop_puppet.json skins[].self_files: {romfs path: file beside the pack}); the one you wear is put over
+# romfs\Pack\Actor\Player_<Age>.pack.zs for you only, as your own tunic is (Set-KitSelfTunic). What was there before
+# (the pack's own liftable Player_Child, or nothing) is kept in coop_skin_self\_base and put back when you wear Link
+# again. Returns the files put in.
+function Set-KitSelfModel([string]$PackDir, [string]$Id) {
+    $romfs = Join-Path $PackDir 'romfs'
+    $base = Join-Path $PackDir 'coop_skin_self\_base'
+    $put = [ordered]@{}
+    if ($Id) {
+        try {
+            $json = [System.IO.File]::ReadAllText((Join-Path $PackDir 'coop_puppet.json')) | ConvertFrom-Json -ErrorAction Stop
+            foreach ($s in @($json.skins)) {
+                if ("$($s.id)" -ine $Id -or -not $s.self_files) { continue }
+                foreach ($f in $s.self_files.PSObject.Properties) {
+                    if ($f.Name -match '^Pack/Actor/Player_(Adult|Child)\.pack\.zs$' -and "$($f.Value)" -match '^coop_skin_self/[A-Za-z0-9]{1,20}/Player_(Adult|Child)\.pack\.zs$') {
+                        $src = Join-Path $PackDir $f.Value
+                        if (Test-Path -LiteralPath $src -PathType Leaf) { $put[$f.Name] = $src }
+                    }
+                }
+            }
+        } catch { $put = [ordered]@{} }
+    }
+    foreach ($v in 'Adult', 'Child') {
+        $rel = "Pack/Actor/Player_$v.pack.zs"
+        $dst = Join-Path $romfs $rel
+        $keep = Join-Path $base "Player_$v.pack.zs"
+        $none = Join-Path $base "Player_$v.none"
+        if ($put.Contains($rel)) {
+            # (the pack's own file kept once: a second start in a model never keeps the model's copy as the base)
+            if (-not (Test-Path -LiteralPath $keep) -and -not (Test-Path -LiteralPath $none)) {
+                New-Item -ItemType Directory -Force -Path $base | Out-Null
+                if (Test-Path -LiteralPath $dst -PathType Leaf) { Copy-Item -LiteralPath $dst -Destination $keep -Force }
+                else { [System.IO.File]::WriteAllText($none, '') }
+            }
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+            Copy-Item -LiteralPath $put[$rel] -Destination $dst -Force
+        } elseif (Test-Path -LiteralPath $keep) {
+            Copy-Item -LiteralPath $keep -Destination $dst -Force
+            Remove-Item -LiteralPath $keep -Force
+        } elseif (Test-Path -LiteralPath $none) {
+            if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force }
+            Remove-Item -LiteralPath $none -Force
+        }
+    }
+    return @($put.Keys)
+}
+
 # The model you wear: <profile>\coop-model.txt (its first line, an installed model's id; empty or no file: Link). The
 # game gets it as LICHII_COOP_SKIN (CoopPuppetConfig: it sends that model's hash as MOD_DATA coop/skin). Returns the id
 # or ''. LICHII_COOP_SKINS=0: off (nothing worn, nothing sent, nobody shown in a model).
-function Set-KitCoopModelEnv([string]$ProfileDir) {
+function Set-KitCoopModelEnv([string]$ProfileDir, [string]$PackDir = '') {
     $id = ''
     $file = if ($ProfileDir) { Join-Path $ProfileDir 'coop-model.txt' } else { '' }
     if ($env:LICHII_COOP_SKINS -notmatch '^(0|off)$' -and $file -and (Test-Path -LiteralPath $file -PathType Leaf)) {
@@ -4883,8 +4931,22 @@ function Set-KitCoopModelEnv([string]$ProfileDir) {
         if ($first -and $known) { $id = $known[0].Id }
         elseif ($first) { Write-Host "Your Link: coop-model.txt names '$first', which is no model in coop-models: you stay Link." }
     }
+    if (-not $PackDir -and $ProfileDir) { $PackDir = Join-Path $ProfileDir 'mods\coop-puppet' }
+    # Phase 2: your own Link in it (its Player packs over the pack's), or back to the pack's own.
+    $own = if ($PackDir -and (Test-Path -LiteralPath (Join-Path $PackDir 'coop_puppet.json'))) { @(Set-KitSelfModel $PackDir $id) } else { @() }
+    if ($id -and -not $own.Count) { Write-Host "Your model: $id is not in the puppet pack yet (it is made at the next pack make): you stay Link for now." }
     if ($id) { $env:LICHII_COOP_SKIN = $id; Write-Host "Your model: $id (the others see it when they have the same model installed)." }
     elseif ($env:LICHII_COOP_SKIN) { Remove-Item env:LICHII_COOP_SKIN }
+    # Phase 2: the menu's Model row: the models the pack has (LICHII_COOP_MODELS, "A,B") and the file its choice goes to.
+    $ids = @()
+    if ($env:LICHII_COOP_SKINS -notmatch '^(0|off)$' -and $PackDir) {
+        try {
+            $json = [System.IO.File]::ReadAllText((Join-Path $PackDir 'coop_puppet.json')) | ConvertFrom-Json -ErrorAction Stop
+            $ids = @(@($json.skins) | ForEach-Object { "$($_.id)" } | Where-Object { $_ -cmatch '^[A-Za-z0-9]{1,20}$' })
+        } catch { $ids = @() }
+    }
+    if ($ids.Count) { $env:LICHII_COOP_MODELS = $ids -join ',' } elseif ($env:LICHII_COOP_MODELS) { Remove-Item env:LICHII_COOP_MODELS }
+    if ($file) { $env:LICHII_COOP_MODEL_FILE = $file } elseif ($env:LICHII_COOP_MODEL_FILE) { Remove-Item env:LICHII_COOP_MODEL_FILE }
     return $id
 }
 

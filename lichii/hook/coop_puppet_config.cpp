@@ -572,6 +572,13 @@ void Configure(bool perceived_safe) {
                                     : "coop: custom models: you chose " + id + ", which the puppet pack has not "
                                       "made (its line in the pack's make says why): the others see you as Link");
             }
+            // Phase 2: "Show others' custom models" Off (LICHII_COOP_OTHERS_MODELS=0): every other player as without a
+            // model; ours is still worn and sent.
+            if (const auto others = Env("LICHII_COOP_OTHERS_MODELS");
+                (others == "0" || others == "off") && !settings.skins.empty()) {
+                settings.skins.clear();
+                lines.push_back("coop: custom models: Show others' custom models is off: every other player as Link");
+            }
         }
         const auto bytes = own ? CoopSkins::Encode(*own) : std::vector<std::uint8_t>{};
         if (const auto r = CoopModData::Set(CoopModData::kCoopModId, CoopModData::kSkinKey, bytes);

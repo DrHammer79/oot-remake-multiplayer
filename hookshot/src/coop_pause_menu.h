@@ -157,7 +157,11 @@ struct Request {
                       kTrialAgain,   // design-rogue-core P1c: the result's Again (its Back is kTrialEnd)
                       // design-rando-settings-menu-0143 phase 5 (Q4): the Host page's Randomizer settings: the module
                       // puts the Mods tab on the randomizer's page and says where it is
-                      kOpenRando };
+                      kOpenRando,
+                      // design-custom-models-0145 phase 2: kModel: `text` the custom model to wear from the next start
+                      // ("" Link): the module writes it to the kit's coop-model.txt. kRestart: Longshot's own Restart
+                      // (CoopPause::WantRestart), as the Mods tab's.
+                      kModel, kRestart };
     Kind kind = Kind::kHost;
     std::string text;
 };
@@ -444,6 +448,12 @@ public:
     // rows (coop_snail_custom.h), is the one home of Link's look (the owner, 0.11.9: "one home per thing"). The Customize
     // page keeps Your name and says where the colours are; the main page's Customize Link row says it too.
     void SetSnailHome(bool on) { snail_home_ = on; }
+    // design-custom-models-0145 phase 2: the custom models the puppet pack has (the kit's LICHII_COOP_MODELS) and the one
+    // worn since this start (LICHII_COOP_SKIN; "" Link). With one or more: the main page's Model row (Left and Right:
+    // Link, then each; saved at once, worn from the next start) with a Restart row while the choice is not the one
+    // worn, and Settings > You's "Show others' custom models". None: neither (the game as without them).
+    void SetModels(std::vector<std::string> ids, std::string worn);
+    const std::string& ModelChosen() const { return model_; }
     bool SnailHome() const { return snail_home_; }
     static constexpr const char* kSnailHomeNote = "Link's colours are on the Characters tab: press L, pick Link, then Customize.";
     // (fix-menu-help-fit-0141-2: two note lines on the page, each within a list line; after every row's help they ran
@@ -519,6 +529,7 @@ private:
         kStartHost, kHostPort, kCopyInvite, kPasteAnswer, kCopyAnswer, kCopyLan, kCopyVpn, kLeave,
         kRejoin, kCode, kClearCode, kJoinIp, kJoinPort, kJoinPassword, kJoinNow, kRelay, kRoom,
         kName, kLook, kPlayers, kVoice, kMic, kVoiceMode, kChatKey, kController, kKeyboard, kMapPlayers, kMapNames,
+        kModel, kModelRestart, kOthersModels,   // (design-custom-models-0145 phase 2)
         kSameNetwork, kGameKind,
         kOpenCustomize, kNgPlus, kSaveSet,
         kOpenFind, kFindList, kFindSearch, kFindGame, kFindFilter, kFindSort, kFindRefresh, kFindPage,
@@ -667,6 +678,9 @@ private:
     bool DifficultyEditable() const;
     bool character_ = false;  // SetCharacter
     bool snail_home_ = false;  // SetSnailHome
+    std::vector<std::string> models_;   // SetModels
+    std::string model_, model_worn_;    // the choice, and the one worn since this start ("" Link)
+    bool model_restart_armed_ = false;  // the Restart row pressed once (a second press restarts)
     bool title_ = false;      // SetTitle
     std::string picked_;      // the title: the game picked on the list that asks for a password ("": none)
     std::string picked_host_; // (its host, so a long name gives way on the page's note: TitleGameName)

@@ -295,6 +295,24 @@ try {
     Check ((Set-KitCoopModelEnv $cmoProfile) -eq 'SSLinkv2' -and $env:LICHII_COOP_SKIN -eq 'SSLinkv2') 'coop-model.txt: the worn model goes to the game as LICHII_COOP_SKIN'
     Write-File (Join-Path $cmoProfile 'coop-model.txt') 'gone'
     Check (-not (Set-KitCoopModelEnv $cmoProfile) -and -not $env:LICHII_COOP_SKIN) 'coop-model.txt naming no installed model: Link, no LICHII_COOP_SKIN'
+    # design-custom-models-0145 P2: the model worn is your own Link too (its Player packs over the pack's, the pack's own
+    # put back when you wear Link again); the menu gets the pack's models (LICHII_COOP_MODELS) and coop-model.txt's path.
+    $cmoActor = Join-Path $cmoPack 'romfs\Pack\Actor'
+    Write-File (Join-Path $cmoActor 'Player_Adult.pack.zs') 'pack own adult'
+    Write-File (Join-Path $cmoPack 'coop_skin_self\SSLinkv2\Player_Adult.pack.zs') 'model adult'
+    Write-File (Join-Path $cmoPack 'coop_skin_self\SSLinkv2\Player_Child.pack.zs') 'model child'
+    Write-File (Join-Path $cmoPack 'coop_puppet.json') ('{"actors": [], "skins": [{"id": "SSLinkv2", "self_files": {' +
+        '"Pack/Actor/Player_Adult.pack.zs": "coop_skin_self/SSLinkv2/Player_Adult.pack.zs", ' +
+        '"Pack/Actor/Player_Child.pack.zs": "coop_skin_self/SSLinkv2/Player_Child.pack.zs"}}, {"id": "Kid2"}, {"id": "bad id"}]}')
+    Write-File (Join-Path $cmoProfile 'coop-model.txt') 'SSLinkv2'
+    [void](Set-KitCoopModelEnv $cmoProfile)
+    [void](Set-KitCoopModelEnv $cmoProfile)   # (twice: the pack's own file is kept once, never the model's copy)
+    Check ((Get-Content -Raw (Join-Path $cmoActor 'Player_Adult.pack.zs')) -eq 'model adult' -and (Get-Content -Raw (Join-Path $cmoActor 'Player_Child.pack.zs')) -eq 'model child') 'coop-models: your own Link wears the model (its Player packs in the pack)'
+    Check ($env:LICHII_COOP_MODELS -ceq 'SSLinkv2,Kid2' -and $env:LICHII_COOP_MODEL_FILE -eq (Join-Path $cmoProfile 'coop-model.txt')) "coop-models: the menu's models and coop-model.txt's path [$env:LICHII_COOP_MODELS]"
+    Write-File (Join-Path $cmoProfile 'coop-model.txt') ''
+    [void](Set-KitCoopModelEnv $cmoProfile)
+    Check ((Get-Content -Raw (Join-Path $cmoActor 'Player_Adult.pack.zs')) -eq 'pack own adult' -and -not (Test-Path (Join-Path $cmoActor 'Player_Child.pack.zs')) -and -not $env:LICHII_COOP_SKIN) 'coop-models: back to Link: the pack own Player packs again, none left over'
+    foreach ($v in 'LICHII_COOP_SKIN', 'LICHII_COOP_MODELS', 'LICHII_COOP_MODEL_FILE') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
     $pa526 = @(Get-KitPackArgs 'T' '' '')
     Check ($pa526.Count -ge 4 -and $pa526[0] -eq '-I' -and $pa526[1] -eq '-B' -and $pa526[2] -eq '-u' -and $pa526[3] -eq 'T') "row 526: the kit's pack command runs python -I -B -u <tool> [$pa526]"
     Check ((Get-KitHookshotNeedText 'module') -match '20 minutes the first time with the Character Select mod') 'row 526: the module step''s text says about 20 minutes the first time with Character Select'
