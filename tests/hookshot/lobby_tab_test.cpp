@@ -1345,6 +1345,77 @@ TEST_CASE("lobby tab P3: Turned away: why by names, Let in anyway asks first, an
     CHECK(r->ban.name == "Mido");
 }
 
+TEST_CASE("lobby tab: every Lobby question opens on its safe answer: after another question, a refresh, a double press") {
+    // Kick, Ban and Kick again right after each other: the one asked before never shapes the next one's rows.
+    {
+        Tab t;
+        t.Show();
+        t.Set(Game(true));
+        Open(t, "Players (3)");
+        Choose(t, "Saria");
+        for (const char* q : {"Kick", "Ban", "Kick"}) {
+            CAPTURE(q);
+            Choose(t, q);
+            REQUIRE(t.page() == Page::kQuestion);
+            CHECK(Picked(t.view()) == "No, stay");
+            t.Set(Game(true));   // (the list refreshed while it is open)
+            REQUIRE(t.page() == Page::kQuestion);
+            CHECK(Picked(t.view()) == "No, stay");
+            t.Press(Input::kDecide);   // (the second press of a double press)
+            CHECK(t.page() == Page::kPlayer);
+            CHECK(Picked(t.view()) == q);
+            CHECK_FALSE(t.TakeRequest());
+        }
+    }
+    // Unban and Take back Let in anyway: No, keep it, also after a refresh; a double press changes nothing.
+    for (const BanRowKind kind : {BanRowKind::ban, BanRowKind::let_in}) {
+        CAPTURE(static_cast<int>(kind));
+        Tab t;
+        t.Show();
+        Lobby l = Banned(1);
+        l.bans.rows[0].kind = kind;
+        t.Set(l);
+        Open(t, "Banned players (1)");
+        t.TakeRequest();
+        Choose(t, "Pest1");
+        REQUIRE(t.page() == Page::kBan);
+        const std::string act = kind == BanRowKind::ban ? "Unban" : "Take back Let in anyway";
+        CHECK(Picked(t.view()) == act);
+        t.Press(Input::kDecide);
+        REQUIRE(t.page() == Page::kBanQuestion);
+        CHECK(Picked(t.view()) == "No, keep it");
+        t.Set(l);
+        REQUIRE(t.page() == Page::kBanQuestion);
+        CHECK(Picked(t.view()) == "No, keep it");
+        t.Press(Input::kDecide);
+        CHECK(t.page() == Page::kBan);
+        CHECK(Picked(t.view()) == act);
+        const auto r = t.TakeRequest();
+        CHECK((!r || r->kind != Request::Kind::kBans || r->ban.op == LobbyBanOp::show));
+    }
+    // Let in anyway (a turned-away row asks at once): No, keep it, also after a refresh; a double press lets nobody in.
+    {
+        Tab t;
+        t.Show();
+        Lobby l = Banned(1);
+        l.bans.rows.push_back(BanRowOf(BanRowKind::turned_away, 7, "Mido", "Pest1", BanWhy::same_pc, ban_row::can_let_in));
+        t.Set(l);
+        Open(t, "Turned away (1)");
+        REQUIRE(t.page() == Page::kTurned);
+        Choose(t, "Mido");
+        REQUIRE(t.page() == Page::kBanQuestion);
+        CHECK(Picked(t.view()) == "No, keep it");
+        t.Set(l);
+        REQUIRE(t.page() == Page::kBanQuestion);
+        CHECK(Picked(t.view()) == "No, keep it");
+        t.Press(Input::kDecide);
+        CHECK(t.page() == Page::kTurned);
+        CHECK(Picked(t.view()) == "Mido");
+        const auto r = t.TakeRequest();
+        CHECK((!r || r->kind != Request::Kind::kBans || r->ban.op == LobbyBanOp::show));
+    }
+}
+
 TEST_CASE("lobby tab P3: an admin id (the official game) has Kick and Ban on a player's page and the list") {
     Tab t;
     t.Show();
