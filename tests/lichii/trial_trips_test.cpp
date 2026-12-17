@@ -1,0 +1,1046 @@
+// Trial of Courage, the trips and the saves (trial-saves-trips-0144): the real coop_rogue_module.cpp and coop_save.cpp on
+// real save folders, with a fake game (it saves, goes to its title and loads) and, in a session, the real server and
+// clients. What must hold: no new save = no trip; the run file comes from the newest slot; the story folder is never
+// mounted while a run is on; the way home is the folder the trip left; a joiner never gets the run file.
+//
+// Both files are compiled into this program (their state is reset between the cases; their clock is the fake game's).
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <enet/enet.h>
+
+#include "../test_temp.h"
+#include "common/fs/path_util.h"
+#include "common/logging.h"
+#include "coop/host/flags.hpp"
+#include "coop/host/game_items.hpp"
+#include "coop/host/map_drop_log.hpp"
+#include "coop/host/save_transfer.hpp"
+#include "coop/net/client.hpp"
+#include "coop/protocol/messages.hpp"
+#include "coop_boss.h"
+#include "coop_boundary.h"
+#include "coop_core_switches.h"
+#include "coop_every.h"
+#include "coop_gold_mode.h"
+#include "coop_hook.h"
+#include "coop_hv_mode.h"
+#include "coop_lobby_game.h"
+#include "coop_local_game.h"
+#include "coop_mod_data.h"
+#include "coop_objects.h"
+#include "coop_own_record.h"
+#include "coop_pause_tab.h"
+#include "coop_race_mode.h"
+#include "coop_rogue_arena.h"
+#include "coop_rogue_director.h"
+#include "coop_rogue_elite.h"
+#include "coop_rogue_kit.h"
+#include "coop_rogue_module.h"
+#include "coop_rogue_records.h"
+#include "coop_rogue_run.h"
+#include "coop_rogue_spawn.h"
+#include "coop_save.h"
+#include "coop_teleport_game.h"
+#include "coop_testinput.h"
+#include "coop_time.h"
+#include "coop_title.h"
+#include "coop_title_screen.h"
+#include "enet_server.hpp"
+
+// The two files' clock: the fake game's, so their waits take no real time.
+namespace {
+std::atomic<std::int64_t> g_fake_ms{1'000'000};
+}
+namespace std::chrono {
+struct coop_trial_clock {
+    static time_point<steady_clock> now() { return time_point<steady_clock>(milliseconds(g_fake_ms.load())); }
+};
+}  // namespace std::chrono
+#define steady_clock coop_trial_clock
+#include "../../lichii/hook/coop_save.cpp"
+#include "../../hookshot/src/coop_rogue_module.cpp"
+#undef steady_clock
+
+namespace {
+
+namespace save = coop::host::save;
+namespace proto = coop::protocol;
+namespace net = coop::net;
+namespace fs = std::filesystem;
+using Bytes = std::vector<std::uint8_t>;
+using coop::host::flag_hash;
+using Step = CoopRogueModule::Step;
+using RS = CoopRogue::RunState;
+
+std::uint32_t H(const char* name) { return flag_hash(name); }
+
+constexpr std::uint32_t kStoryBool = 0x5eed0b01;   // not an item flag: never touched
+constexpr std::uint32_t kStoryInt = 0x5eed0b02;
+
+// The fake story save's values, by type: Bool (0), Int (2), UInt (20).
+struct Story {
+    std::map<std::uint32_t, std::uint32_t> bools, ints, uints;
+};
+
+Story FullStory() {
+    Story s;
+    for (const char* b : {"IsGet.Weapon_Sword_Kokiri", "IsGet.Weapon_Sword_Master", "IsGet.Weapon_Sword_Biggoron",
+                          "IsGet.Weapon_Shield_Deku", "IsGet.Weapon_Shield_Hylian", "IsGet.Weapon_Shield_Mirror",
+                          "IsGet.Item_Hookshot", "IsGet.Item_Melody_ZeldaLullaby", "IsGet.Item_Medal_Forest",
+                          "IsGet.Item_Stone_Forest", "IsGet.Item_PocketEgg", "IsGet.Item_ZeldaLetter",
+                          "IsGet.Armor_Adult_Goron", "PlayerStatus.AssignableItem.BottleInfo.BottleA.IsValid",
+                          "PlayerStatus.IsDefenseUP", "DungeonInfo.FireTemple.IsGetBossKey"}) {
+        s.bools[H(b)] = 1;
+    }
+    s.bools[kStoryBool] = 1;
+    s.ints[H("PouchData.Weapon_Sword_Kokiri.StockNum")] = 1;
+    s.ints[H("PouchData.Weapon_Sword_Master.StockNum")] = 1;
+    s.ints[H("PouchData.Weapon_Sword_Biggoron.StockNum")] = 1;
+    s.ints[H("PouchData.Weapon_Shield_Deku.StockNum")] = 1;
+    s.ints[H("PouchData.Weapon_Shield_Hylian.StockNum")] = 1;
+    s.ints[H("PouchData.Item_Hookshot.StockNum")] = 1;
+    s.ints[H("PouchData.Item_PocketEgg.StockNum")] = 1;
+    s.ints[H("PouchData.Item_Bomb.StockNum")] = 30;
+    s.ints[H("PouchData.BottleA.StockNum")] = 1;
+    s.ints[H("PouchData.Obj_Heart_Piece.StockNum")] = 3;
+    s.ints[H("DungeonInfo.FireTemple.SmallKeyNum")] = 2;
+    s.ints[H("PlayerStatus.CurrentRupee")] = 250;
+    s.ints[H("PlayerStatus.MaxLife")] = 64;
+    s.ints[H("PlayerStatus.Life")] = 40;
+    s.ints[H("PlayerStatus.MPMax")] = 96;
+    s.ints[H("PlayerStatus.MP")] = 50;
+    s.ints[H("PouchData.Armor_Adult_Normal.StockNum")] = 1;
+    s.ints[kStoryInt] = 77;
+    s.uints[H("PlayerStatus.AssignableItem.BottleInfo.BottleA.BottleItem")] = 0x1234;
+    s.uints[H("DungeonInfo.FireTemple.EnteredFloorBit")] = 0x5;
+    return s;
+}
+
+// A saved game in tools/autotest/save_flags.py's layout (as tests/host/own_values_test.cpp's FakeSave).
+Bytes FakeSave(const Story& s) {
+    Bytes d(0x20, 0);
+    const auto put = [&](std::size_t at, std::uint32_t x) {
+        for (std::size_t i = 0; i < 4; ++i) d.at(at + i) = static_cast<std::uint8_t>(x >> (8 * i));
+    };
+    const auto add = [&](std::uint32_t x) {
+        for (std::size_t i = 0; i < 4; ++i) d.push_back(static_cast<std::uint8_t>(x >> (8 * i)));
+    };
+    put(0, 0x01020304);
+    for (std::uint32_t type = 0; type < 0x20; ++type) {
+        add(0), add(type);
+        const std::map<std::uint32_t, std::uint32_t>* m = type == 0 ? &s.bools : type == 2 ? &s.ints
+                                                         : type == 20 ? &s.uints : nullptr;
+        if (m != nullptr) {
+            for (const auto& [h, v] : *m) add(h), add(v);
+        }
+    }
+    add(0), add(0x20);
+    put(8, static_cast<std::uint32_t>(d.size()));
+    for (int i = 0; i < 16; ++i) d.push_back(static_cast<std::uint8_t>(0xa0 + i));   // the pool
+    return d;
+}
+
+void WriteFile(const fs::path& p, const Bytes& b) {
+    fs::create_directories(p.parent_path());
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+}
+
+// Every file under a folder, by relative path and bytes (the whole own folder, not only its slots).
+std::map<std::string, Bytes> Tree(const fs::path& root) {
+    std::map<std::string, Bytes> out;
+    for (const auto& e : fs::recursive_directory_iterator(root)) {
+        if (!e.is_regular_file()) continue;
+        std::ifstream in(e.path(), std::ios::binary);
+        out[fs::relative(e.path(), root).generic_string()] =
+            Bytes(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    return out;
+}
+
+
+Bytes SaveWith(std::uint32_t mark) {   // a story save told apart by its kStoryInt
+    Story s = FullStory();
+    s.ints[kStoryInt] = mark;
+    return FakeSave(s);
+}
+std::uint32_t MarkOf(const Bytes& progress) {
+    const auto at = save::save_value_at(progress, kStoryInt);
+    if (!at) return 0;
+    std::uint32_t v = 0;
+    for (std::size_t i = 0; i < 4; ++i) v |= static_cast<std::uint32_t>(progress[at->offset + i]) << (8 * i);
+    return v;
+}
+std::uint32_t MarkOfSlot(const fs::path& dir) {
+    const auto slot = save::read_slot(dir);
+    return slot ? MarkOf(slot->files.front().bytes) : 0;
+}
+
+// The game as the module sees it: a save folder mounted, a title, a pause menu, its own autosaves (6, by turns).
+struct Game {
+    fs::path root, own, mounted;
+    std::vector<fs::path> mounts;      // every folder mounted, in order
+    bool autosave_on = true;
+    bool menu = false;                 // the pause menu: nothing is written under it
+    bool title = false;
+    bool remount_ok = true;
+    int to_title = 0, saving = 0, link_in = 0;
+    bool auto_load = false;
+    bool no_press = false;             // Continue is not pressed yet: the title stays up
+    int title_asks = 0, loads = 0;
+    unsigned next_slot = 1;
+    std::uint32_t mark = 100;          // the story as it is played now (what its next save holds)
+    std::uint32_t loaded_mark = 0;
+    fs::path loaded_from;
+    std::string scene = "Story";
+    std::string asked_scene;
+    std::vector<std::string> notices;
+    fs::file_time_type stamp = fs::file_time_type::clock::now();
+
+    bool Said(std::string_view part) const {
+        return std::any_of(notices.begin(), notices.end(),
+                           [&](const std::string& n) { return n.find(part) != std::string::npos; });
+    }
+    void WriteSlotIn(const fs::path& dir, const std::string& name, std::uint32_t m) {
+        stamp += std::chrono::seconds(10);
+        WriteFile(dir / name / "progress.sav", SaveWith(m));
+        WriteFile(dir / name / "caption.sav", Bytes(300, static_cast<std::uint8_t>(m)));
+        fs::last_write_time(dir / name / "progress.sav", stamp);
+        fs::last_write_time(dir / name / "caption.sav", stamp);
+    }
+    void Autosave() {
+        char name[16];
+        std::snprintf(name, sizeof name, "slot_%02u", next_slot);
+        next_slot = next_slot % 6 + 1;
+        WriteSlotIn(mounted, name, mark);
+    }
+    void GoTitle() {
+        title = true;
+        menu = false;
+        to_title = 0;
+        link_in = 0;
+        CoopSave::NoteTitleScreen(true);
+        CoopSave::NoteTitle(true);
+    }
+    void Load() {   // Continue: the newest slot of the folder mounted
+        const auto slot = save::newest_slot(mounted);
+        REQUIRE(slot);
+        CoopSave::NoteGameSaveLoad(true);
+        title = false;
+        CoopSave::NoteTitle(false);
+        CoopSave::NoteTitleScreen(false);
+        loaded_from = *slot;
+        loaded_mark = MarkOfSlot(*slot);
+        CoopSave::NoteGameSaveLoad(false);
+        mark = loaded_mark;
+        scene = save::is_trial_dir(mounted) ? "RunFile" : "Story";
+        link_in = 3;
+        ++loads;
+        auto_load = false;
+    }
+    void Frame() {
+        if (CoopSave::TakeSaveRequest() != CoopSave::SaveRequest::none && autosave_on) saving = 3;
+        if (saving > 0 && !menu && !title && --saving == 0) Autosave();
+        if (to_title > 0 && --to_title == 0) GoTitle();
+        CoopSave::NoteTitle(title);
+        if (link_in > 0) --link_in;
+        if (!asked_scene.empty() && !title) scene = std::exchange(asked_scene, {});
+        if (auto_load && !no_press && title && CoopSave::TrialFolderReady()) Load();
+    }
+};
+Game* g_game = nullptr;
+
+// The other games of a session: plain clients on the same server.
+struct Peer {
+    std::unique_ptr<net::Client> client;
+    std::uint32_t save_mark = 0;         // as the host: what its save holds
+    save::Assembler assembler;
+    std::vector<std::uint32_t> got;      // as a guest: the host's saves that came, by mark
+    void Step() {
+        client->service(0);
+        while (auto e = client->next_event()) {
+            if (e->kind != net::EventKind::message) continue;
+            if (const auto* ask = std::get_if<proto::SaveAsk>(&e->message); ask != nullptr && client->is_host()) {
+                SendSave(proto::SaveReason::join, ask->player_number);
+            }
+            if (const auto* part = std::get_if<proto::SavePart>(&e->message)) {
+                if (assembler.add(*part, client->host_number()) == save::Assembler::Result::complete) {
+                    const auto slot = save::unpack(assembler.take());
+                    got.push_back(slot ? MarkOf(slot->files.front().bytes) : 0);
+                }
+            }
+        }
+    }
+    void SendSave(proto::SaveReason reason, std::uint8_t to) {
+        static std::uint32_t id = 77;
+        const save::SaveSlot slot{{{"progress.sav", SaveWith(save_mark)}, {"caption.sav", Bytes(300, 1)}}};
+        for (auto& p : save::split(save::pack(slot), id++, reason, to)) REQUIRE(client->send(proto::Message{p}));
+    }
+    void SetValue(const char* key, std::vector<std::uint8_t> value) {
+        proto::ModData d;
+        d.mod_id = "coop";
+        d.key = key;
+        d.value = std::move(value);
+        REQUIRE(client->send(proto::Message{d}));
+    }
+    void SendRun(RS state, std::uint32_t id) {
+        CoopRogue::RunInfo r;
+        r.state = state;
+        r.run_id = id;
+        r.seed = 5;
+        r.wave = state == RS::waves ? 1 : 0;
+        r.state_left_ms = 5000;
+        SetValue("trial_run", CoopRogue::PackRun(r));
+    }
+    void SendMe() { SetValue("trial_me", CoopRogue::PackMe({})); }
+};
+
+struct World {
+    fs::path dir;
+    Game game;
+    struct Enet {
+        Enet() { REQUIRE(enet_initialize() == 0); }
+        ~Enet() { enet_deinitialize(); }
+    } enet;
+    std::unique_ptr<coop::server::EnetServer> server;
+    std::unique_ptr<net::Client> us;
+    std::vector<std::unique_ptr<Peer>> peers;
+
+    explicit World(const char* name) : dir(ModTestDir(name)) {
+        static const bool once = [] {
+#ifdef _WIN32
+            _putenv_s("LICHII_COOP_TRIAL", "1");
+#else
+            setenv("LICHII_COOP_TRIAL", "1", 1);
+#endif
+            return true;
+        }();
+        (void)once;
+        fs::remove_all(dir);
+        g_game = &game;
+        game.root = dir;
+        game.own = dir / "save" / "0400486024DEC000";
+        game.mounted = game.own;
+        game.WriteSlotIn(game.own, "slot_00", 1);       // an old save by hand
+        game.WriteSlotIn(game.own, "slot_06", 50);      // the last autosave: the slot played
+        WriteFile(game.own / "option.sav", Bytes(10, 1));
+        WriteFile(game.own / "account.sav", Bytes(12, 2));
+        Reset();
+        CoopSave::SetSaveRequests(true);
+        CoopSave::SetNativeSaveLoads(true);
+        CoopSave::SetSwitch([this] { return game.mounted.string(); },
+                            [this](const std::string& to) {
+                                if (!game.remount_ok) return false;
+                                fs::create_directories(to);
+                                game.mounted = to;
+                                game.mounts.emplace_back(to);
+                                return true;
+                            });
+        CoopSave::NoteSaveDir(game.own.string());
+    }
+    ~World() {
+        us.reset();
+        peers.clear();
+        server.reset();
+        Reset();
+        g_game = nullptr;
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+    World(const World&) = delete;
+
+    // Both files' state as at the game's start.
+    void Reset() {
+        {
+            using namespace CoopSave;
+            g_dir.clear(), g_planner = save::Planner{}, g_test_save_ask = false, g_save_request_due = false;
+            g_played = save::PlayedSlot{}, g_title_seen = false, g_trial = false, g_trial_slot_in = false;
+            g_resync = g_guest_live = g_guest_played = g_title_ask = false;
+            g_guest = save::GuestSession{}, g_outbox.clear(), g_notices.clear(), g_lines = save::GuestNotices{};
+            g_root = nullptr, g_remount = nullptr, g_in_game = g_decided = false, g_pending.clear();
+            g_title_up = g_suspended = false, g_decided_client = nullptr, g_decided_host = false, g_home_failed.clear();
+            g_group_save = g_own_race = g_race_now = g_ended = g_live = g_over_now = g_use = false;
+            g_set_read = g_set_applied = true, g_mp_saves = false, g_list_stale = g_restage_due = false;
+            g_race_dir.clear(), g_playthroughs.reset(), g_playthrough_slot.reset(), g_playthrough_new = false;
+            ResetTrip();
+            NoteTitleScreen(false);
+        }
+        {
+            using namespace CoopRogueModule;
+            g_state = State{}, g_run = CoopRogue::Run{}, g_in_arena = false, g_said_state = RS::idle;
+            g_busy = false, g_base = Base{}, g_problem_at = 0, g_done_run_id = 0, g_me_set = false, g_poll_at = 0;
+            g_view_on = false, g_view.reset(), g_local_frames = 0, g_local_since = 0;
+        }
+        CoopRogue::SetRunOn(false, false);
+        CoopRogue::SetFlagsLocal(false);
+        CoopModData::Frame(nullptr, 0);
+        CoopGoldMode::SetRaceDir(dir / "gold-race");
+        CoopGoldMode::SetOwnKey({1, 2, 3});
+    }
+    static void ResetTrip();
+
+    static net::ClientConfig Config(std::uint16_t port, const std::string& name) {
+        net::ClientConfig c;
+        c.host = "127.0.0.1";
+        c.port = port;
+        c.hello.build_id = "coop-tests 0";
+        c.hello.game_build_id = "e0f3ccfaf50065ae";
+        c.hello.game_version = "1.1.1";
+        c.hello.nickname = name;
+        c.join_password = "test-pass";
+        c.retry_first_ms = 50;
+        c.retry_max_ms = 400;
+        return c;
+    }
+    void StartServer() {
+        coop::server::ServerOptions o;
+        o.port = 0;
+        o.bind = 0x7F000001u;
+        o.session.join_password = "test-pass";
+        o.session.seed_gate = false;
+        server = std::make_unique<coop::server::EnetServer>(o);
+        REQUIRE(server->start());
+    }
+    Peer& AddPeer(const std::string& name) {
+        auto p = std::make_unique<Peer>();
+        p->client = std::make_unique<net::Client>(Config(server->port(), name));
+        REQUIRE(p->client->start());
+        peers.push_back(std::move(p));
+        Peer& out = *peers.back();
+        REQUIRE(Until([&] { return out.client->state() == net::State::connected && out.client->host_number() != 0; }));
+        return out;
+    }
+    void Join() {
+        us = std::make_unique<net::Client>(Config(server->port(), "us"));
+        REQUIRE(us->start());
+        REQUIRE(Until([&] { return us->state() == net::State::connected && CoopSave::SessionLive(); }));
+    }
+    bool WeHost() const { return us && us->is_host(); }
+
+    void Frame() {
+        g_fake_ms += 50;
+        if (server) server->service(1);
+        for (auto& p : peers) p->Step();
+        if (us) {
+            us->service(0);
+            while (auto e = us->next_event()) {
+                if (e->kind == net::EventKind::welcomed) CoopGoldMode::OnWelcomed(us->is_host());
+                CoopSave::OnEvent(*e, *us);
+                CoopModData::OnEvent(*e, *us);
+            }
+            if (!game.title) CoopSave::NoteInGame(game.link_in == 0);
+            CoopGoldMode::MarkRaceSent(CoopGoldMode::RaceId());
+            CoopSave::PollSlotOpens();
+            CoopSave::OnFrame(*us, false, false);
+        } else {
+            CoopSave::SoloFrame();
+        }
+        CoopRogueModule::Frame();
+        game.Frame();
+        // The rule of the whole mode: from the run file's mount to the way home nothing but the trial folder is mounted.
+        if (CoopSave::TrialOn()) REQUIRE(save::is_trial_dir(game.mounted));
+    }
+    bool Until(const std::function<bool()>& done, int frames = 4000) {
+        for (int i = 0; i < frames; ++i) {
+            if (done()) return true;
+            Frame();
+        }
+        return done();
+    }
+    void Frames(int n) {
+        for (int i = 0; i < n; ++i) Frame();
+    }
+    static Step Now() { return CoopRogueModule::g_state.step; }
+    static RS Run() { return CoopRogueModule::g_run.State(); }
+    static bool InArena() { return CoopRogueModule::g_in_arena && Now() == Step::idle; }
+    bool Home() const { return Run() == RS::idle && Now() == Step::idle && !game.title && game.link_in == 0; }
+};
+
+void World::ResetTrip() {
+    CoopSave::g_trip = CoopSave::TripHold::none;
+    CoopSave::g_trial_from.clear();
+}
+
+}  // namespace
+
+// ---- the game's side that the two files call ----
+std::filesystem::path CoopFiles::PlayerDir() { return g_game != nullptr ? g_game->root : fs::path("."); }
+std::filesystem::path CoopRuntime::GameDir() { return CoopFiles::PlayerDir(); }
+void CoopRuntime::Log(const std::string& line) {
+    static const bool say = std::getenv("COOP_TRIAL_TEST_LOG") != nullptr;
+    if (say) std::printf("%s\n", line.c_str());
+}
+bool CoopHook::CurrentMapView(MapView& out) {
+    if (g_game == nullptr || g_game->title || g_game->link_in != 0) return false;
+    out.scene = g_game->scene;
+    out.adult = false;
+    out.event = false;
+    out.link = true;
+    return true;
+}
+void CoopHook::LocalNotice(std::string line) {
+    if (g_game != nullptr) g_game->notices.push_back(std::move(line));
+}
+std::optional<std::int32_t> CoopObjects::OurLinkLife() { return 12; }
+bool CoopObjects::AskRoguePullBack() { return false; }
+bool CoopPauseTab::GameMenuUp() noexcept { return g_game->menu; }
+void CoopPauseTab::ToTitle() noexcept {
+    ++g_game->title_asks;
+    if (!g_game->title) g_game->to_title = 4;
+}
+bool CoopTeleport::MapChange(std::string scene, std::string) {
+    g_game->asked_scene = std::move(scene);
+    return true;
+}
+CoopTeleport::MapAsk::Phase CoopTeleport::MapChangePhase(std::string_view) { return MapAsk::Phase::taken; }
+void CoopTeleport::DropMapChange(std::string_view) {}
+std::optional<std::filesystem::path> CoopTitle::KitOptionsFile() { return std::nullopt; }
+void CoopTitle::LoadHostSaveOnTitle(bool, bool) { g_game->auto_load = true; }
+bool CoopTime::RequestSet(std::uint32_t) { return true; }
+bool CoopBoss::Fighting() { return false; }
+namespace {
+World* g_world = nullptr;
+}
+CoopLobby::Seen CoopLobby::Now() {
+    Seen s;
+    if (g_world == nullptr || !g_world->us || g_world->us->state() != net::State::connected) return s;
+    s.connected = true;
+    s.self = g_world->us->player_number();
+    s.host = g_world->us->host_number();
+    return s;
+}
+
+namespace {
+struct Here {   // (the Lobby's stand-in reads this world)
+    explicit Here(World& w) { g_world = &w; }
+    ~Here() { g_world = nullptr; }
+};
+}  // namespace
+
+TEST_CASE("trial trips: solo with co-op off, the rotated autosave is the story the run starts from and comes home to") {
+    World w("coop_trial_trips_solo");
+    Here here(w);
+    Game& g = w.game;
+    g.mark = 101;   // played since the last save
+    w.Frames(3);
+    const auto before = Tree(g.own);
+    CoopRogueModule::MenuStart();
+    CHECK(World::Run() == RS::idle);   // (nothing begins before the save is in)
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    // the save made at Start went into another slot than the one played, and the run file is made from it
+    CHECK(MarkOfSlot(g.own / "slot_01") == 101);
+    CHECK(CoopRogueModule::g_base.slot_dir == (g.own / "slot_01").string());
+    CHECK(g.loaded_mark == 101);
+    CHECK(g.scene == "BarinadeStage");
+    const auto marker = CoopRogue::MarkerPath(g.own);
+    std::ifstream in(marker, std::ios::binary);
+    const auto m = CoopRogue::ParseMarker(std::string(std::istreambuf_iterator<char>(in), {}));
+    in.close();
+    REQUIRE(m);
+    CHECK(m->slot_dir == g.own / "slot_01");
+    // the run's own saves go into the trial folder only
+    const auto story = Tree(g.own);
+    g.mark = 999;
+    g.Autosave();
+    w.Frames(20);
+    CHECK(Tree(g.own) == story);
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(g.mounted == g.own);
+    CHECK(g.loaded_from == g.own / "slot_01");
+    CHECK(g.loaded_mark == 101);
+    CHECK(Tree(g.own) == story);
+    for (const auto& [name, bytes] : before) CHECK(story.at(name) == bytes);   // every older save as it was
+    CHECK(g.mounts == std::vector<fs::path>{save::trial_dir_of(g.own), g.own});
+}
+
+TEST_CASE("trial trips: a save dated ahead (the PC's clock set back) does not hide the save made at Start") {
+    World w("coop_trial_trips_clock");
+    Here here(w);
+    Game& g = w.game;
+    g.stamp -= std::chrono::hours(48);
+    g.mark = 120;
+    w.Frames(3);
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(g.loaded_mark == 120);
+    CHECK(CoopRogueModule::g_base.slot_dir == (g.own / "slot_01").string());
+}
+
+TEST_CASE("trial trips: no new save on disk, no trip: the game's autosave off") {
+    World w("coop_trial_trips_off");
+    Here here(w);
+    Game& g = w.game;
+    g.autosave_on = false;
+    w.Frames(3);
+    const auto before = Tree(g.own);
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Now() == Step::idle; }));
+    w.Frames(50);
+    CHECK(g.Said("your game did not save just now"));
+    CHECK(World::Run() == RS::idle);
+    CHECK(g.title_asks == 0);
+    CHECK(g.loads == 0);
+    CHECK(g.mounts.empty());
+    CHECK(Tree(g.own) == before);
+    CHECK_FALSE(CoopRogue::FlagsLocal());
+    // and it can be started again once the game saves
+    g.autosave_on = true;
+    CoopRogueModule::MenuStart();
+    CHECK(w.Until([&] { return World::InArena(); }));
+}
+
+TEST_CASE("trial trips: Start from the pause menu waits for the menu to close, and a menu kept open is refused") {
+    World w("coop_trial_trips_menu");
+    Here here(w);
+    Game& g = w.game;
+    g.menu = true;
+    w.Frames(3);
+    CoopRogueModule::MenuStart();
+    w.Frames(600);   // 30 s under the menu
+    CHECK(World::Now() == Step::kit_saving);
+    CHECK(g.title_asks == 0);
+    CHECK(g.Said("close the menu"));
+    SUBCASE("closed") {
+        g.menu = false;
+        REQUIRE(w.Until([&] { return World::InArena(); }));
+        CHECK(g.loaded_mark == 100);
+    }
+    SUBCASE("never closed") {
+        REQUIRE(w.Until([&] { return World::Now() == Step::idle; }));
+        CHECK(g.Said("your game did not save just now"));
+        CHECK(g.title_asks == 0);
+        CHECK(g.mounts.empty());
+    }
+}
+
+TEST_CASE("trial trips: on the title by hand while the save is waited for: no trip") {
+    World w("coop_trial_trips_quit");
+    Here here(w);
+    Game& g = w.game;
+    g.autosave_on = false;
+    w.Frames(3);
+    CoopRogueModule::MenuStart();
+    w.Frames(5);
+    g.GoTitle();
+    w.Frames(200);
+    CHECK(World::Now() == Step::idle);
+    CHECK(World::Run() == RS::idle);
+    CHECK(g.mounts.empty());
+    CHECK_FALSE(g.auto_load);
+}
+
+TEST_CASE("trial trips: solo after an earlier session, and solo after a session that ended on the title") {
+    World w("coop_trial_trips_after");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    w.Join();
+    w.Frames(5);
+    SUBCASE("left in the game") {}
+    SUBCASE("left on the title") {
+        g.GoTitle();
+        w.Frames(3);
+        g.Load();
+    }
+    w.us.reset();   // Leave
+    w.server.reset();
+    w.Frames(10);
+    g.mark = 140;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(g.loaded_mark == 140);
+}
+
+TEST_CASE("trial trips: the run file cannot be mounted: the story is loaded again, nothing of it lost") {
+    World w("coop_trial_trips_mount");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.mark = 150;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Now() == Step::kit_to_title; }));
+    g.remount_ok = false;
+    REQUIRE(w.Until([&] { return g.loads == 1; }));
+    w.Frames(10);
+    CHECK(w.Home());
+    CHECK(g.mounted == g.own);
+    CHECK(g.loaded_mark == 150);
+}
+
+TEST_CASE("trial trips: the title cannot be reached at the end: tried again, never left idle in the run file") {
+    World w("coop_trial_trips_stuck");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CoopRogueModule::MenuEnd();
+    for (int i = 0; i < 1000; ++i) {   // 50 s: the game never gets there
+        g.to_title = 0;
+        w.Frame();
+    }
+    CHECK(World::Now() == Step::back_to_title);
+    CHECK(World::Run() == RS::leaving);
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(g.mounted == g.own);
+}
+
+TEST_CASE("trial trips: the title is not reached at Start: the trip stops and the save folder is free again") {
+    World w("coop_trial_trips_notitle");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.mark = 160;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Now() == Step::kit_to_title; }));
+    for (int i = 0; i < 1000 && World::Now() != Step::idle; ++i) {   // the game never gets there
+        g.to_title = 0;
+        w.Frame();
+    }
+    REQUIRE(World::Now() == Step::idle);
+    CHECK(World::Run() == RS::idle);
+    CHECK(g.mounts.empty());
+    CHECK_FALSE(g.title);
+    // (no hold left on the folder: a save set, a Host or a Join on the next title switch it as ever)
+    CHECK(CoopSave::ChooseSaveSet(true) != CoopRogue::kNotInRunLine);
+    CoopRogueModule::MenuStart();   // and a new Start goes all the way
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(g.loaded_mark == 160);
+}
+
+TEST_CASE("trial trips: the multiplayer saves are not switched to under a run") {
+    World w("coop_trial_trips_set");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.no_press = true;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Now() == Step::kit_loading; }));
+    REQUIRE(g.title);
+    CHECK(CoopSave::ChooseSaveSet(true) == CoopRogue::kNotInRunLine);
+    CHECK_FALSE(CoopSave::MultiplayerSaves());
+    CHECK(save::is_trial_dir(g.mounted));
+}
+
+TEST_CASE("trial trips: a join during the host's run gets the story slot, never the run file, and the game id stays") {
+    World w("coop_trial_trips_join");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    w.Join();
+    REQUIRE(w.WeHost());
+    g.mark = 160;
+    w.Frames(5);
+    CoopGoldMode::SetPlaythrough("0123456789abcdef");
+    const std::string id = CoopGoldMode::RaceId();
+    REQUIRE_FALSE(id.empty());
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    g.mark = 999;
+    g.Autosave();   // the run's own autosave: the newest file there is
+    // (as patch 0025 reports it: our game wrote the trial folder's slot)
+    CoopSave::g_played.on_open(g.mounted / "slot_00", true, 1);
+    Peer& guest = w.AddPeer("late");
+    REQUIRE(guest.client->send(proto::Message{proto::SaveAsk{}}));
+    REQUIRE(w.Until([&] { return !guest.got.empty(); }));
+    CHECK(guest.got == std::vector<std::uint32_t>{160});
+    CHECK(CoopGoldMode::RaceId() == id);
+    CHECK(World::InArena());
+}
+
+TEST_CASE("trial trips: a normal guest takes part from its co-op folder and comes home to it") {
+    World w("coop_trial_trips_guest");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();   // joined from the title: the host's save is written and switched to
+    w.Join();
+    const fs::path coop = save::coop_dir_of(g.own);
+    REQUIRE(w.Until([&] { return g.mounted == coop; }));
+    g.Load();
+    w.Frames(5);
+    const auto own_before = Tree(g.own);
+    g.mark = 301;   // played since, in the host's world
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(g.loaded_mark == 301);
+    CHECK(Tree(g.own) == own_before);
+    const auto coop_before = Tree(coop);
+
+    SUBCASE("the host ends the run") {
+        // the host's next save comes in meanwhile: kept for a later title, not written over the story on the way home
+        host.save_mark = 399;
+        host.SendSave(proto::SaveReason::host_load, 0);
+        w.Frames(20);
+        host.SendRun(RS::idle, 0);
+        REQUIRE(w.Until([&] { return w.Home(); }));
+        CHECK(g.mounted == coop);
+        CHECK(g.loaded_mark == 301);
+        CHECK(Tree(coop) == coop_before);
+        CHECK(Tree(g.own) == own_before);
+    }
+    SUBCASE("a hand quit: not pulled into the same run again") {
+        host.SendRun(RS::waves, 7);
+        w.Frames(20);
+        g.GoTitle();   // a hand quit: our own run ends, the host's goes on
+        REQUIRE(w.Until([&] { return w.Home(); }));
+        const int loads = g.loads;
+        w.Frames(400);
+        CHECK(World::Run() == RS::idle);
+        CHECK(g.loads == loads);
+        CHECK(g.mounted == coop);
+    }
+    SUBCASE("the host leaves with a player staying: we host, and come home to the group's save") {
+        w.AddPeer("third").SendMe();
+        w.peers.front()->client.reset();
+        w.peers.erase(w.peers.begin());
+        REQUIRE(w.Until([&] { return w.WeHost() && CoopRogueModule::g_run.Owner(); }, 20000));
+        CHECK(World::InArena());
+        w.Frames(20);
+        CoopRogueModule::MenuEnd();
+        REQUIRE(w.Until([&] { return w.Home(); }));
+        CHECK(g.mounted == coop);
+        CHECK(g.loaded_mark == 301);
+        CHECK(Tree(g.own) == own_before);
+        g.GoTitle();   // the group's save is this session's: kept at the next title too
+        w.Frames(20);
+        CHECK(g.mounted == coop);
+        g.Load();
+        w.Frames(5);
+        // and that host's next run goes out from there and comes back there
+        g.mark = 302;
+        CoopRogueModule::g_problem_at = 0;
+        CoopRogueModule::MenuStart();
+        REQUIRE(w.Until([&] { return World::InArena(); }));
+        CHECK(g.loaded_mark == 302);
+        CoopRogueModule::MenuEnd();
+        REQUIRE(w.Until([&] { return w.Home(); }));
+        CHECK(g.mounted == coop);
+        CHECK(g.loaded_mark == 302);
+    }
+    SUBCASE("the host leaves and nobody stays: we host alone, home to the folder left all the same") {
+        w.peers.clear();
+        REQUIRE(w.Until([&] { return w.WeHost() && CoopRogueModule::g_run.Owner(); }, 20000));
+        g.no_press = true;
+        CoopRogueModule::MenuEnd();
+        REQUIRE(w.Until([&] { return g.title && !CoopSave::TrialOn(); }));
+        w.Frames(50);
+        CHECK(g.mounted == coop);
+        g.no_press = false;
+        REQUIRE(w.Until([&] { return w.Home(); }));
+        CHECK(g.loaded_mark == 301);
+    }
+    SUBCASE("our connection is gone: home to the folder left, then the next title is our own saves again") {
+        g.no_press = true;   // (a slow title: the folder waits there for the file to load)
+        w.us.reset();
+        REQUIRE(w.Until([&] { return g.title && !CoopSave::TrialOn(); }));
+        w.Frames(50);
+        CHECK(g.mounted == coop);
+        g.no_press = false;
+        REQUIRE(w.Until([&] { return w.Home(); }));
+        CHECK(g.mounted == coop);
+        CHECK(g.loaded_mark == 301);
+        g.GoTitle();
+        w.Frames(5);
+        CHECK(g.mounted == g.own);
+        CHECK(Tree(g.own) == own_before);
+    }
+}
+
+TEST_CASE("trial trips: the host leaves while we wait on the title with the run file: the story is not mounted") {
+    World w("coop_trial_trips_role");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    const fs::path coop = save::coop_dir_of(g.own);
+    REQUIRE(w.Until([&] { return g.mounted == coop; }));
+    g.Load();
+    w.Frames(5);
+    w.AddPeer("third").SendMe();
+    g.mark = 301;
+    g.no_press = true;
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return World::Now() == Step::kit_loading; }));
+    REQUIRE(g.title);
+    const auto own_before = Tree(g.own), coop_before = Tree(coop);
+    w.peers.front()->client.reset();
+    w.peers.erase(w.peers.begin());
+    REQUIRE(w.Until([&] { return w.WeHost() && CoopRogueModule::g_run.Owner(); }, 20000));
+    w.Frames(50);   // (Frame checks the mount each time)
+    CHECK(save::is_trial_dir(g.mounted));
+    CHECK(World::Run() != RS::idle);
+    CHECK(Tree(g.own) == own_before);
+    CHECK(Tree(coop) == coop_before);
+    CHECK(g.title);
+    g.no_press = false;
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(g.mounted == coop);
+    CHECK(g.loaded_mark == 301);
+}
+
+TEST_CASE("trial trips: solo on the title with the run file, a session starts: the story is not mounted") {
+    World w("coop_trial_trips_host");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.mark = 170;
+    g.no_press = true;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Now() == Step::kit_loading; }));
+    REQUIRE(g.title);
+    w.StartServer();
+    bool guest = false;
+    SUBCASE("we host") {}
+    SUBCASE("we join") { guest = true; }
+    if (guest) w.AddPeer("host").save_mark = 300;
+    w.Join();
+    w.Frames(100);
+    CHECK(save::is_trial_dir(g.mounted));
+    CHECK(w.WeHost() == !guest);
+    CHECK(g.title);
+    g.no_press = false;
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(g.mounted == g.own);
+    CHECK(g.loaded_mark == 170);
+}
+
+TEST_CASE("trial trips: a guest whose game did not save is refused once, not pulled in again and again") {
+    World w("coop_trial_trips_refused");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+    g.Load();
+    w.Frames(5);
+    g.autosave_on = false;
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return g.Said("your game did not save just now"); }));
+    g.notices.clear();
+    g.autosave_on = true;
+    w.Frames(600);
+    CHECK(World::Run() == RS::idle);
+    CHECK(World::Now() == Step::idle);
+    CHECK(g.title_asks == 0);
+    CHECK(g.notices.empty());
+    host.SendRun(RS::gather, 8);   // the host's next run: taken
+    CHECK(w.Until([&] { return World::InArena(); }));
+}
+
+TEST_CASE("trial trips: a slow guest still on its way home does not lose the host's next run") {
+    World w("coop_trial_trips_slow");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+    g.Load();
+    w.Frames(5);
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    host.SendRun(RS::leaving, 7);
+    REQUIRE(w.Until([&] { return World::Now() == Step::back_to_title; }));
+    host.SendRun(RS::gather, 8);
+    for (int i = 0; i < 100; ++i) {   // 5 s more to the title than the host
+        g.to_title = 4;
+        w.Frame();
+    }
+    CHECK(World::Now() == Step::back_to_title);
+    REQUIRE(w.Until([&] { return World::InArena() && CoopRogueModule::g_run.Now(0).run_id == 8; }));
+    CHECK(save::is_trial_dir(g.mounted));
+}
+
+TEST_CASE("trial trips: Again makes the run file anew from the same story slot and comes home to it") {
+    World w("coop_trial_trips_again");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.mark = 180;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Run() == RS::waves; }));
+    g.mark = 999;
+    g.Autosave();
+    CoopRogue::NoteAllDown();
+    REQUIRE(w.Until([&] { return World::Run() == RS::result; }));
+    CoopRogueModule::MenuAgain();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(g.loaded_mark == 180);
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(g.mounted == g.own);
+    CHECK(g.loaded_mark == 180);
+}
+
+TEST_CASE("trial trips: a crash in the middle of a run: the next start plays the story folder, with the save made at Start") {
+    World w("coop_trial_trips_crash");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.mark = 190;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    // the next start: the module knows nothing, Longshot mounts the account's own folder; the trial folder and the
+    // marker are still there
+    w.Reset();
+    CoopSave::SetSaveRequests(true);
+    g.mounted = g.own;
+    g.mounts.clear();
+    CoopSave::SetSwitch([&] { return g.mounted.string(); },
+                        [&](const std::string& to) {
+                            g.mounted = to;
+                            g.mounts.emplace_back(to);
+                            return true;
+                        });
+    g.GoTitle();
+    w.Frames(20);
+    CHECK(g.mounted == g.own);
+    CHECK(g.mounts.empty());
+    g.Load();
+    CHECK(g.loaded_mark == 190);
+    w.Frames(5);
+    CoopRogueModule::MenuStart();   // and a new run goes as ever
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(g.loaded_mark == 190);
+}

@@ -642,3 +642,15 @@ foreach(area IN ITEMS protocol host hook)
 endforeach()
 set_property(TARGET coop_tests PROPERTY SOURCES "${coop_tests_main}" ${coop_tests_hookshot_files})
 target_link_libraries(coop_tests PRIVATE coop_tests_code)
+
+# Trial of Courage's trips (trial-saves-trips-0144): coop_save.cpp and coop_rogue_module.cpp with a fake game. A program
+# of its own: it compiles both files in, with stand-ins for the emulator's log and for the game's side they call.
+add_executable(coop_trial_tests main.cpp lichii/trial_trips_test.cpp)
+target_include_directories(coop_trial_tests PRIVATE trial_stubs)
+target_include_directories(coop_trial_tests PRIVATE ../hookshot/compat ../lichii/hook ../hookshot/src)
+if(MSVC)
+  target_compile_options(coop_trial_tests PRIVATE /bigobj)
+endif()
+target_link_libraries(coop_trial_tests PRIVATE coop_tests_code coop coop_presence coop_host coop_overlay coop_voice
+  coop_server_lib monocypher doctest::doctest coop_warnings)
+coop_add_doctests(coop_trial_tests)
