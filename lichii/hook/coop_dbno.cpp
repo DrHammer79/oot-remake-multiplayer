@@ -1056,12 +1056,10 @@ std::optional<std::string> OwnLine(Event event, std::string_view by_name) {
 }
 
 BannerUse BannerUseOf(std::string_view own_line) {
-    if (own_line.starts_with("You are down.")) {
-        return BannerUse::while_down;
-    }
-    for (const std::string_view held : {"Nobody reached you in time:", "You gave up", "The boss fight goes on:"}) {
-        if (own_line.starts_with(held)) {
-            return BannerUse::none;
+    for (const std::string_view down :
+         {"You are down.", "Nobody reached you in time:", "You gave up", "The boss fight goes on:"}) {
+        if (own_line.starts_with(down)) {
+            return BannerUse::while_down;
         }
     }
     return BannerUse::page;

@@ -664,11 +664,11 @@ std::string Clock(std::uint64_t left_us);
 std::string RulesLine(const Rules& rules, std::uint8_t self, std::string_view by_name);
 // A chat notice for our own event; nothing for one that needs none.
 std::optional<std::string> OwnLine(Event event, std::string_view by_name);
-// What the game's banner does with one of our notices (its English, before the player's language): an ordinary page;
-// a page only while we are down (went_down: dropped if it still waits once we are up); or no page (bled_out, gave_up,
-// boss_watch: the held line "Watching ..." says it, and their pages came only after it, when we were up again).
+// What the game's banner does with one of our notices (its English, before the player's language): an ordinary page,
+// or a page only while we are down or watching (went_down, bled_out, gave_up, boss_watch: its pages still waiting
+// once we are up are dropped; they wait behind the held line, and came after it, when we were up again).
 // The chat's history keeps every line.
-enum class BannerUse : std::uint8_t { page, while_down, none };
+enum class BannerUse : std::uint8_t { page, while_down };
 BannerUse BannerUseOf(std::string_view own_line);
 // A chat notice for another player's change of state: "Saria is down",
 // "Mido revived Saria", "Saria is out". Nothing when it is no news.
