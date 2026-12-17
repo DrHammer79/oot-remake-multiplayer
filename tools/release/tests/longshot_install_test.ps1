@@ -1293,10 +1293,18 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
 
     # CHANGES 2: the pack's Python downloaded into a python\ that is there without python.exe (a half delete, an
     # antivirus quarantine) replaces that folder, not lands inside it; a failed unpack leaves no python.new.
+    # The kit's hookshot\ text files as make_kit_hookshot.ps1 stages them (its own Copy-Text lines, from the repo's
+    # kit\hookshot): no stand-in PIN (fix-kit-pin-missing-no-pack-0144: the 0.14.4 kit has none, and the Python's download
+    # took Longshot's repo from PIN alone, so every player without a Python got no pack).
     $dkit = Join-Path $packRoot 'dkit'
     $dsq = Join-Path $packRoot 'dhome'
-    Write-File (Join-Path $dkit 'hookshot\TOOLS.txt') "release=tools-test`nlock_sha256=$('a' * 64)`n"
-    Write-File (Join-Path $dkit 'hookshot\PIN') "repo=https://example.invalid/longshot`n"
+    $mkHs = @([regex]::Matches((Read-Text (Join-Path $PSScriptRoot '..\make_kit_hookshot.ps1')), 'Copy-Text \(Join-Path \$src ''hookshot\\([^'']+)''\) \(Join-Path \$hsKit ''([^'']+)''\)'))
+    foreach ($m in $mkHs) { Write-File (Join-Path $dkit "hookshot\$($m.Groups[2].Value)") (Read-Text (Join-Path $release "kit\hookshot\$($m.Groups[1].Value)")) }
+    $kitHs = @(Get-ChildItem -LiteralPath (Join-Path $dkit 'hookshot') -File | ForEach-Object Name)
+    Check (($kitHs -contains 'TOOLS.txt') -and ($kitHs -notcontains 'PIN')) "pin-missing: the made kit's hookshot\ has TOOLS.txt and no PIN [$($kitHs -join ', ')]"
+    $lsRepo = (Read-SquadalaPackKeys (Join-Path $release '..\..\hookshot\PIN')).repo
+    $lsRel = (Read-SquadalaPackKeys (Join-Path $dkit 'hookshot\TOOLS.txt')).release
+    $script:i6urls = @()
     $zsrc = Join-Path $packRoot 'zsrc'
     Write-File (Join-Path $zsrc 'python.exe') 'fake python'
     $goodZip = Join-Path $packRoot 'good.zip'
@@ -1306,6 +1314,7 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
     $script:i6zip = $goodZip
     $realDl = ${function:Get-KitDownload}
     function Get-KitDownload($Urls, [string]$Out, [string]$Sha, $Mirrors) {
+        $script:i6urls += @($Urls)
         if ($Out -like '*.lock') { Write-File $Out "tool python 3.12 windows-x64 $('b' * 64) x x - https://example.invalid/python.zip`n" }
         else { Copy-Item -LiteralPath $script:i6zip -Destination $Out -Force }
         return ''
@@ -1315,12 +1324,25 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
         Write-File (Join-Path $dsq 'python\Lib\left.txt') 'left from a half delete'
         $got = Get-SquadalaPackPython $dkit $dsq 6>$null
         Check ($got -eq (Join-Path $dsq 'python\python.exe') -and (Test-Path -LiteralPath $got) -and -not (Test-Path -LiteralPath (Join-Path $dsq 'python\python.new')) -and -not (Test-Path -LiteralPath (Join-Path $dsq 'python.new')) -and -not (Test-Path -LiteralPath (Join-Path $dsq 'python.old')) -and -not (Test-Path -LiteralPath (Join-Path $dsq 'python\Lib\left.txt'))) "i6 python: a python\ without python.exe is replaced, not entered [$got]"
+        Check ($lsRepo -match '^https://' -and @($script:i6urls)[0] -eq "$lsRepo/releases/download/$lsRel/tools.lock") "pin-missing: the made kit (no PIN) downloads tools.lock from hookshot/PIN's repo [$(@($script:i6urls)[0])]"
         Remove-Item -LiteralPath (Join-Path $dsq 'python\python.exe') -Force
         $script:i6zip = $badZip
         $ErrorActionPreference = 'Continue'
         $got = Get-SquadalaPackPython $dkit $dsq 6>$null 2>$null
         $ErrorActionPreference = 'Stop'
         Check ($got -eq '' -and -not (Test-Path -LiteralPath (Join-Path $dsq 'python.new')) -and (Test-Path -LiteralPath (Join-Path $dsq 'python'))) "i6 python: a failed unpack leaves no python.new and the folder there as it was [$got]"
+        # A kit updated in place from before TOOLS.txt had repo= (its PIN still there): PIN's repo. Neither: '' and SAID.
+        $script:i6zip = $goodZip
+        $okit = Join-Path $packRoot 'okit'
+        Write-File (Join-Path $okit 'hookshot\TOOLS.txt') "release=tools-test`nlock_sha256=$('a' * 64)`n"
+        Write-File (Join-Path $okit 'hookshot\PIN') "repo=https://example.invalid/longshot`n"
+        $script:i6urls = @()
+        $got = Get-SquadalaPackPython $okit (Join-Path $packRoot 'ohome') 6>$null
+        Check ($got -and @($script:i6urls)[0] -eq 'https://example.invalid/longshot/releases/download/tools-test/tools.lock') "pin-missing: TOOLS.txt without repo= falls back on the kit's PIN [$(@($script:i6urls)[0])]"
+        Remove-Item -LiteralPath (Join-Path $okit 'hookshot\PIN') -Force
+        $script:i6urls = @()
+        $said = @(& { Get-SquadalaPackPython $okit (Join-Path $packRoot 'nhome') } 6>&1 | ForEach-Object { "$_" })
+        Check (@($script:i6urls).Count -eq 0 -and $said[-1] -eq '' -and ($said -join '|') -match 'TOOLS\.txt has no repo=') "pin-missing: no repo= and no PIN -> '' and the line says why [$($said -join '|')]"
     } finally { ${function:Get-KitDownload} = $realDl }
 
     # Move-KitFolder never moves into a folder that is there (Move-Item would nest it; the copy fallback's clean-up
