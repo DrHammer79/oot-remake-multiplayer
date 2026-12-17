@@ -45,6 +45,7 @@ struct RunView {
     std::uint16_t wave = 0;
     std::uint8_t arena = 0;
     std::uint8_t players = 1;  // the party when the countdown began (at least 1)
+    bool bosses = false;       // design-rogue-bosses B1: the host's run has boss waves (trial_run flags kFlagBosses)
     // F2: our share now (the roster: players in the arena by trial_me, by player number); solo / sealed: {0, 1}.
     CoopRogueArena::Share share{};
     bool operator==(const RunView&) const = default;
@@ -56,7 +57,7 @@ bool RunOn();
 
 // ---- kills: the objects' side posts, the run's module takes (any thread) ----
 struct Kill {
-    std::uint8_t kind = 0;   // index into CoopRogueWaves::kKinds
+    std::uint8_t kind = 0;   // index into CoopRogueWaves::kKinds (or a boss index: CoopRogueWaves::RowAt)
     bool elite = false;      // (P2)
     std::uint16_t wave = 0;  // the wave it was made in
     std::uint32_t xp = 0;    // CoopRogueWaves::XpOf
@@ -122,6 +123,12 @@ public:
     // entries already made. Asks the old host had not bound are made again.
     void Resume(std::uint32_t run_id, std::uint64_t seed, std::uint16_t wave, std::uint32_t made_index, unsigned players);
     bool Running() const { return running_; }
+    // design-rogue-bosses B1: the run's plan options (boss waves, arena) and whether our game owns the run: a boss
+    // entry is made by the run's owner only (never a share's), the other entries share as before. Set before Tick.
+    void SetPlanOptions(CoopRogueWaves::PlanOptions options, bool owner) {
+        options_ = options;
+        owner_ = owner;
+    }
     std::uint32_t RunId() const { return run_id_; }
 
     // Each frame of the run's owner: the run's wave (a higher one plans it: the last wave's line is said, its unasked
@@ -196,6 +203,8 @@ private:
     std::uint32_t dropped_ = 0;
     std::uint32_t recycled_ = 0;
     CoopRogueArena::Share share_{};
+    CoopRogueWaves::PlanOptions options_{};  // design-rogue-bosses B1 (SetPlanOptions)
+    bool owner_ = true;
     std::vector<std::string> lines_;
 };
 

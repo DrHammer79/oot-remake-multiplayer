@@ -14155,6 +14155,23 @@ TEST_CASE("fix-spawn-grief-0144: legit made spawns pass (a shot, a bomb, a rolle
   CHECK(h.session.stats().spawn_refused_actor == 2);
 }
 
+TEST_CASE("design-rogue-bosses B0: a Trial boss is made only while the host's run is on, two alive at most") {
+  GuardHarness h;
+  const auto made = [](std::uint64_t v) { return ObjectId{ObjectKind::made, 3, v}; };
+  h.receive(3, ObjectSpawn{0, made(1), "Enemy_MiddleBoss_FlareDancer", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.object_count() == 0);
+  CHECK(h.session.stats().spawn_refused_actor == 1);
+  h.receive(1, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // the host's run is on
+  h.receive(3, ObjectSpawn{0, made(2), "Enemy_MiddleBoss_FlareDancer", 0, state_at(1, 1)}, kChannelOwnership);
+  h.receive(3, ObjectSpawn{0, made(3), "Enemy_MiddleBoss_Lizalfos", 0, state_at(1, 1)}, kChannelOwnership);
+  h.receive(3, ObjectSpawn{0, made(4), "Enemy_MiddleBoss_Lizalfos", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.object_count() == 2);
+  CHECK(h.session.stats().spawn_refused_many == 1);
+  // Never a boss outside the list, run on or not.
+  h.receive(3, ObjectSpawn{0, made(5), "Enemy_DungeonBoss_Ganon", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.stats().spawn_refused_actor == 2);
+}
+
 TEST_CASE("fix-spawn-grief-0144: a flood of made enemies is capped by rate and by live count") {
   GuardHarness h;
   std::uint64_t n = 0;

@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "coop_boss_watch.h"  // kAskScenes, SettingOf, SceneOf
+#include "coop_rogue_boss.h"   // design-rogue-bosses: trial_refused
 
 namespace CoopBossAsk {
 
@@ -17,6 +18,7 @@ std::string_view VerdictName(Verdict v) {
         case Verdict::hold: return "held (no owner ask yet)";
         case Verdict::held_too_long: return "let through (held 90 s)";
         case Verdict::glue_asked: return "let through (our scene glue asked it: another game started it)";
+        case Verdict::trial_refused: return "refused (a Trial run's boss: no scene)";
     }
     return "pass";
 }
@@ -109,6 +111,8 @@ std::vector<Boss> Book::Due(std::uint64_t now_us) {
 
 Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
     const std::string_view setting = CoopBossWatch::SettingOf(request);
+    // design-rogue-bosses B0: a Trial run's mini-boss never plays its Appear, Die or Arrest scene (no story moves).
+    if (CoopRogueBoss::TheRegistry().RefusesScene(setting)) return Verdict::trial_refused;
     std::lock_guard lock(mutex_);
     bool copy_here = false;
     bool owner_asked = false;
