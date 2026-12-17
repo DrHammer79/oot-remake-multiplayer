@@ -2603,9 +2603,10 @@ public:
     static bool NativeMoves(const Remote& r);
     // design-native-copies-default-0144 P1: PLAIN MOVE, the one test that picks the body shown for a player whose poses
     // come: their real Player (driven by their move stick at our frame rate) while they only stand and move
-    // (NativeMoves) with nothing in hand (PLAYER_EQUIP drawn bits 0; unset = an older sender: nothing drawn) and their
-    // newest sample is fresh (sample_age_ms <= CoopNativeKeep::kFreshMs; unset = not known: fresh). Anything else is
-    // an action: their look donor shows their pose. Holders, the lift ring and our carrier keep their own rules (Plan).
+    // (NativeMoves) with nothing in hand (PLAYER_EQUIP drawn bits 0; unset = an older sender: nothing drawn), not
+    // downed (DBNO), and their newest sample is fresh (sample_age_ms <= CoopNativeKeep::kFreshMs; unset = not known:
+    // fresh). Anything else is an action: their look donor shows their pose. Holders, the lift ring and our carrier
+    // keep their own rules (Plan).
     static bool PlainMove(const Remote& r);
     // Whether AS command `name` is one of the Player's own stand-and-move commands (kNativeMoveCommands; "" = none
     // playing counts as one). NativeMoves for the sender's command; Director::NativeSettle for the real Player's own.
