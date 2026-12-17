@@ -318,7 +318,7 @@ function Start-SquadalaPackMake([string]$Kit, [string]$SqHome, [string]$ProfileD
     try {
     if (Test-SquadalaPackMakeHeld $p) {
         Write-Host '  Puppet pack: a new one is still being made beside the game (started at an earlier start); this start plays with the pack in place, and the new one goes in at the next start.'
-        $script:SquadalaPackWhy = ''
+        $script:SquadalaPackWhy = 'a new pack was still being made beside the game (started at an earlier start): it goes in at the next start'
         return $null
     }
     $stopped = Stop-SquadalaPackLeftover $p $Kit
@@ -328,6 +328,7 @@ function Start-SquadalaPackMake([string]$Kit, [string]$SqHome, [string]$ProfileD
     $manifest = Join-Path $p.Mod 'coop_puppet.json'
     if (-not $Force -and -not (Test-KitPuppetPackStale $manifest $toolDir)) {
         Write-Host '  puppet pack: up to date (made again only when the pack tool, the Character Select characters or a pack file change)'
+        $script:SquadalaPackWhy = 'judged up to date (not made again)'
         return $null
     }
     # design-pack-parts-0144 phase 5: whole packs are no longer kept per Character Select set (pack-variants): the parts
@@ -366,7 +367,7 @@ function Start-SquadalaPackMake([string]$Kit, [string]$SqHome, [string]$ProfileD
             # (a hidden console of its own, no redirect here: it outlives this window, whose console would end a child sharing
             # it; the tool writes its own lines to make.out / make.err (--out/--err) and lowers its own priority (--background))
             [void](Start-Process -FilePath $python -ArgumentList (Join-SquadalaArgs $bgArgs) -WorkingDirectory $p.State -WindowStyle Hidden -PassThru)
-            $script:SquadalaPackWhy = ''
+            $script:SquadalaPackWhy = "being made again beside the game$(if ($hint) { " ($((($hint -split '\. ')[0]).TrimEnd('.')))" }): it goes in at the next start$(if ("$stopped" -match 'could not be made') { '; the make beside the game failed last time (pack\make.err says why)' })"
             return $null
         }
     }
@@ -539,13 +540,18 @@ function Save-SquadalaPackFailTail([string]$Kit, $P, [string]$Why) {
 }
 
 # SQUADALA_PACK_WHY for the game this start runs (local co-op's games too: they inherit it): set only when the profile
-# has no whole pack (no mods\coop-puppet\coop_puppet.json), else removed (a pack in place says nothing). Never throws.
+# has no whole pack (no mods\coop-puppet\coop_puppet.json), else removed. fix-pack-stale-why-0144: a pack in place that
+# this start did not put in (a failed make, one left for the next start, judged up to date) hands what the start said
+# as SQUADALA_PACK_KEPT_WHY instead: the module's old-pack lines say it (row 1591's upload named no cause). Never throws.
 function Set-SquadalaPackWhyEnv([string]$ProfileDir) {
     try {
         if ($ProfileDir -and (Test-Path -LiteralPath (Join-Path $ProfileDir 'mods\coop-puppet\coop_puppet.json') -PathType Leaf)) {
             Remove-Item -LiteralPath 'Env:SQUADALA_PACK_WHY' -ErrorAction SilentlyContinue
+            if ($script:SquadalaPackWhy) { $env:SQUADALA_PACK_KEPT_WHY = $script:SquadalaPackWhy }
+            else { Remove-Item -LiteralPath 'Env:SQUADALA_PACK_KEPT_WHY' -ErrorAction SilentlyContinue }
             return
         }
+        Remove-Item -LiteralPath 'Env:SQUADALA_PACK_KEPT_WHY' -ErrorAction SilentlyContinue
         $why = if ($script:SquadalaPackWhy) { $script:SquadalaPackWhy } else { 'no pack in place after the pack step (none made this start)' }
         $env:SQUADALA_PACK_WHY = $why
     } catch { }

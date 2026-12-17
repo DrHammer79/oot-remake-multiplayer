@@ -365,7 +365,9 @@ if os.environ.get("FAKE_PACK_FAIL"):
 look = {"gear": "coop_look/gear.bin"}
 os.makedirs(os.path.join(mod, "coop_look"), exist_ok=True)
 open(os.path.join(mod, "coop_look", "gear.bin"), "w").write("g")
-open(os.path.join(mod, "coop_puppet.json"), "w").write('{"body": "%s", "look_files": {"gear": "coop_look/gear.bin"}}' % os.environ.get("FAKE_PACK_BODY", ""))
+os.makedirs(os.path.join(mod, "coop_self"), exist_ok=True)   # (your own green copy: fix-pack-stale-why-0144)
+open(os.path.join(mod, "coop_self", "green.Angin_Tile_S_Alb.bntx.zs"), "w").write("s")
+open(os.path.join(mod, "coop_puppet.json"), "w").write('{"body": "%s", "tunics": {"green": []}, "look_files": {"gear": "coop_look/gear.bin"}}' % os.environ.get("FAKE_PACK_BODY", ""))
 PY
 export PACK_RUNS="$tmp/pack-runs.txt"; : >"$PACK_RUNS"
 pk=$sq/profile/mods/coop-puppet
@@ -421,6 +423,10 @@ check 'pack: a file its manifest names is gone: made again' bash -c '[[ $1 == *"
 : >"$PACK_RUNS"
 out=$(inst)
 check 'pack: whole again: up to date' bash -c '[[ $1 == *"puppet pack: up to date"* && ! -s $2 ]]' _ "$out" "$PACK_RUNS"
+# fix-pack-stale-why-0144 (row 1591): a pack without your own green copy (before npc-colour) is made again, same stamp
+rm -f "$pk/coop_self/green.Angin_Tile_S_Alb.bntx.zs"; : >"$PACK_RUNS"
+out=$(FAKE_PACK_BODY=v5 inst)
+check 'pack: no own green copy: made again' bash -c '[[ $1 == *"coop_self/green.Angin_Tile_S_Alb.bntx.zs is missing"* && -s $2 && -f $3/coop_self/green.Angin_Tile_S_Alb.bntx.zs ]]' _ "$out" "$PACK_RUNS" "$pk"
 unset OOT_COOP_PACK_PY
 else
     echo "skip pack: (no python3 on this box)"

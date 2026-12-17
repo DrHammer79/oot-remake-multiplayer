@@ -1098,12 +1098,20 @@ try {
         Check ($env:SQUADALA_PACK_WHY -match 'none made this start') "pack why: no pack and nothing said -> the plain why [$env:SQUADALA_PACK_WHY]"
         Write-File (Join-Path $prof 'mods\coop-puppet\coop_puppet.json') '{}'
         Set-SquadalaPackWhyEnv $prof
-        Check ($null -eq $env:SQUADALA_PACK_WHY) 'pack why: a pack in place -> none'
+        Check ($null -eq $env:SQUADALA_PACK_WHY -and $null -eq $env:SQUADALA_PACK_KEPT_WHY) 'pack why: a pack in place, nothing said -> none'
+        # fix-pack-stale-why-0144: a pack kept in place by a failed make (row 1586/1591) -> the kept why, said by the old-pack lines
+        $script:SquadalaPackWhy = 'the make failed: it crashed (an access violation, 0xC0000005)'
+        Set-SquadalaPackWhyEnv $prof
+        Check ($null -eq $env:SQUADALA_PACK_WHY -and $env:SQUADALA_PACK_KEPT_WHY -match '0xC0000005') "pack why: a failed make over a pack in place -> kept why [$env:SQUADALA_PACK_KEPT_WHY]"
+        Remove-Item -LiteralPath (Join-Path $prof 'mods\coop-puppet\coop_puppet.json') -Force
+        Set-SquadalaPackWhyEnv $prof
+        Check ($null -eq $env:SQUADALA_PACK_KEPT_WHY -and $env:SQUADALA_PACK_WHY -match '0xC0000005') 'pack why: the same with no pack -> the no-pack why, no kept why'
+        Write-File (Join-Path $prof 'mods\coop-puppet\coop_puppet.json') '{}'
         Remove-Item -LiteralPath (Join-Path $prof 'mods\coop-puppet') -Recurse -Force
         Write-File (Join-Path $packRoot 'make.err') ("Traceback (most recent call last):{0}FileNotFoundError: no romfs{0}{0}" -f [char]10)
         Check ((Get-SquadalaPackLastError (Join-Path $packRoot 'make.err')) -eq '; it said: FileNotFoundError: no romfs') 'pack why: a failed make names the tool''s last line'
         Check ((Get-SquadalaPackLastError (Join-Path $packRoot 'none.err')) -eq '') 'pack why: no make.err -> nothing added'
-    } finally { if ($null -eq $wasWhy) { Remove-Item -LiteralPath 'Env:SQUADALA_PACK_WHY' -ErrorAction SilentlyContinue } else { $env:SQUADALA_PACK_WHY = $wasWhy }; $script:SquadalaPackWhy = '' }
+    } finally { if ($null -eq $wasWhy) { Remove-Item -LiteralPath 'Env:SQUADALA_PACK_WHY' -ErrorAction SilentlyContinue } else { $env:SQUADALA_PACK_WHY = $wasWhy }; Remove-Item -LiteralPath 'Env:SQUADALA_PACK_KEPT_WHY' -ErrorAction SilentlyContinue; $script:SquadalaPackWhy = '' }
 
     # A make with a fake pack tool (needs a Python on this PC; the kit's own is Longshot's, puppet-pack.ps1 Get-SquadalaPackPython).
     $py = Get-Command python.exe -ErrorAction SilentlyContinue

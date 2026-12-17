@@ -3383,6 +3383,9 @@ function Get-KitHostPort([string]$Kit, [int[]]$Listening, [int]$Default) {
 # How to make the puppet pack again. A Hookshot-only kit has no make-puppet-pack.cmd: its launcher's build step
 # makes the pack (play.ps1 sets this there).
 $script:KitPackRemake = 'Run make-puppet-pack.cmd again.'
+# Your own Link's green tile copy every tunic pack has (tools/puppet_pack build.py write_tunics); the module looks for it
+# (hookshot/src/coop_look_live.cpp, "older than this module"). Linux: longshot-install.sh squadala_pack_gap.
+$script:KitPackOwnGreen = 'coop_self\green.Angin_Tile_S_Alb.bntx.zs'
 
 # The files a puppet pack's manifest ($Json, coop_puppet.json read) names that are not there: look_files (beside the
 # manifest: coop_look\<colour>.bin, coop_look\gear.bin) and each tunic's files (in its romfs\). Relative paths, the
@@ -3484,6 +3487,12 @@ function Get-PuppetPackHint([string]$Manifest, [string]$ToolDir) {
         # (a pack from before the tool hash: made by an older tool, so without the newer fixes, e.g. 0.11.1's colours)
         if ($tool -and -not $json.tool_sha256) {
             return "Puppet pack: made by an older version of the pack tool. $script:KitPackRemake (for the latest puppet fixes)"
+        }
+        # fix-pack-stale-why-0144: a tunic pack without your own Link's green copies (packs before npc-colour) is one the
+        # module calls "older than this module": your tunic colour never changes in the game. Made again, with or without the tool.
+        # Only when the pack has a green tunic: the tool writes the own green copy with it, so a pack made without green never loops.
+        if ($json.tunics -and $json.tunics.PSObject.Properties['green'] -and -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $Manifest) $script:KitPackOwnGreen) -PathType Leaf)) {
+            return "Puppet pack: older than this module (no own green tunic copies, $script:KitPackOwnGreen). $script:KitPackRemake"
         }
     } catch {
         return "Puppet pack: coop_puppet.json could not be read. $script:KitPackRemake"
