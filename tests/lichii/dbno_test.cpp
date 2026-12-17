@@ -1058,6 +1058,18 @@ TEST_CASE("dbno texts: the clock, the rules, our own notices and the others'") {
     CHECK(CoopDbno::OwnLine(Event::got_up, ""));
     CHECK_FALSE(CoopDbno::OwnLine(Event::died, ""));
     CHECK_FALSE(CoopDbno::OwnLine(Event::back, ""));
+    // The banner: the lines of being down or watching only while so (bled_out, gave_up, boss_watch, went_down),
+    // the rest ordinary pages.
+    using CoopDbno::BannerUse;
+    for (const std::string_view by : {"", "Saria"}) {
+        for (const Event e : {Event::went_down, Event::bled_out, Event::gave_up, Event::boss_watch}) {
+            CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::while_down);
+        }
+        for (const Event e : {Event::revived, Event::respawned, Event::wiped, Event::got_up}) {
+            CHECK(CoopDbno::BannerUseOf(*CoopDbno::OwnLine(e, by)) == BannerUse::page);
+        }
+    }
+    CHECK(CoopDbno::BannerUseOf("Saria is down: hold B beside them to revive") == BannerUse::page);
 
     const proto::DbnoStatus down{2, State::downed, 450, 0, 0};
     const proto::DbnoStatus held{2, State::downed, 450, 3, 200};
@@ -1392,7 +1404,12 @@ TEST_CASE("dbno spectate: the move beside them refused: the entrance, then up th
     g.team = {Mate(2, {30, 0, 0})};
     g.beside_result = CoopDbno::Moved::failed;
     Spectate(g);
-    g.Run(CoopDbno::kSpectateMinUs + 3 * kFrame);
+    std::uint8_t by = 0xFF;
+    for (std::uint64_t t = 0; t < CoopDbno::kSpectateMinUs + 3 * kFrame; t += kFrame) {
+        const Output o = g.Step();
+        if (std::count(o.events.begin(), o.events.end(), Event::respawned) != 0) by = o.by;
+    }
+    CHECK(by == 0);  // at the entrance: beside nobody, so the line names nobody
     CHECK(g.beside_asks == 1);
     CHECK(g.entrance_asks == 1);
     CHECK(g.machine.Now() == State::up);

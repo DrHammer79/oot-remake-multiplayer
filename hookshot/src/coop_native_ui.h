@@ -179,6 +179,7 @@ struct ChatIn {            // CoopHook::ChatLine, without the hook (a notice alr
     // design-chat-global-private-0143 P3: a private line (CoopChat::Channel::whisper), and one we wrote ("you -> ...")
     bool whisper = false;
     bool mine = false;
+    bool while_down = false;   // CoopDbno::BannerUse::while_down: DropWhileDown takes it out
 };
 
 struct Shown {
@@ -189,6 +190,7 @@ struct Shown {
     float seconds = 0.0f;       // how long the banner shows it
     std::uint64_t came_ms = 0;  // when it came (ChatFeed)
     std::uint32_t colour = 0;   // the speaker's, 0xRRGGBB; 0: the game's own
+    bool while_down = false;    // ChatIn's
 };
 
 // The page as the banner's line: "speaker: text", or the text alone.
@@ -222,6 +224,10 @@ public:
     void Again(const std::vector<ChatIn>& lines, std::uint64_t now_ms);
     // A page Next gave that could not be shown yet: first again, and the banner not busy.
     void PutBack(Shown line);
+    // Our Link is up: the waiting pages of lines true only while he was down go. How many pages went.
+    std::size_t DropWhileDown() {
+        return std::erase_if(waiting_, [](const Shown& s) { return s.while_down; });
+    }
     bool Busy(std::uint64_t now_ms) const { return now_ms < busy_until_; }
     std::size_t waiting() const { return waiting_.size(); }
     // Others' chat lines dropped since the last call (too many waiting, or stale when their turn came): never shown,
