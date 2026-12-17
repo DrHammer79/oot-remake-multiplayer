@@ -14,7 +14,7 @@
 // slot (the slot's word and depth are atomic for the frame step's look); counters are relaxed atomics; nothing locks.
 // LICHII_COOP_COPY_CTX=0 turns it off (Hookshot then calls nothing; the per-site guards keep their answers).
 //
-// Phase 2 (refuse; LICHII_COOP_COPY_CTX_REFUSE=1 until the owner check passed, then default on): a write made in a
+// Phase 2 (refuse; default on since design-native-copies-default-0144 P2, LICHII_COOP_COPY_CTX_REFUSE=0 off): a write made in a
 // note is refused by giving the setter hash 0 (each wrapped setter's own "nothing" path: `cbz w3` / `cbz w2` /
 // `cbz w1`): a listed copy's every write (minus kCopyAllow), a seat's writes of the PlayerStatus members the per-site
 // guards refuse today (kSeatRefused); a seat's other writes pass (it plays at this PC on the shared save) and so does
@@ -91,7 +91,7 @@ public:
     Table();
     void SetOn(bool on) { Word(words_.on).store(on ? 1u : 0u, std::memory_order_relaxed); }
     bool On() { return Word(words_.on).load(std::memory_order_relaxed) != 0; }
-    // Phase 2's switch (LICHII_COOP_COPY_CTX_REFUSE): off = log only, as phase 1.
+    // Phase 2's switch (LICHII_COOP_COPY_CTX_REFUSE, on unless 0): off = log only, as phase 1.
     void SetRefuse(bool on) { refuse_.store(on, std::memory_order_relaxed); }
     bool Refusing() const { return refuse_.load(std::memory_order_relaxed); }
 
