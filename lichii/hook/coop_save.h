@@ -59,8 +59,9 @@ void SetSaveRequests(bool on);
 // `autosave` (AskOwnAutoSave); none when no file is played.
 enum class SaveRequest { none, guests, test };
 SaveRequest TakeSaveRequest();
-// The test commands' `autosave` (rejoin-host-273-2): our game asked for its own autosave with the same call, at the
-// game-thread step. False when it cannot be: no file played, or a runtime with no such call (the emulator).
+// The test commands' `autosave` (rejoin-host-273-2) and a Trial of Courage Start: our game asked for its own autosave
+// with the same call, at the game-thread step. False when it cannot be: on the title, or a runtime with no such call (the
+// emulator). Also solo, with co-op off and after a session (it goes by the title, not by a session's frames).
 bool AskOwnAutoSave();
 // row 583: our game refused the guests' autosave ask for its cooldown after its own save, and that cooldown outlasts
 // the round's window (Hookshot measured it): the round ends at once with our save on disk (save::Planner's
@@ -190,9 +191,16 @@ void ResumePendingSwitch();
 // (save::trial_dir_of), so no save of the run can reach the story folder. Hookshot only (the folder switch); on the
 // title's menu with no file loaded only. SetTrial(true): the trial folder is mounted (its run file written BEFORE, while
 // it is not mounted: Longshot plays a work copy made at the mount); a run holds it, so HomeFrame leaves it. false: back
-// to today's choice (the own folder, or the co-op folder of a guest that chose it). False when it could not be done
-// (not on the title, a file loaded, no switch, the remount refused). Any thread.
-bool SetTrial(bool want);
+// to exactly the folder the trip left (the own folder; the co-op folder of a guest, or of a host on the group's save),
+// whatever the session is now. False when it could not be done (not on the title, a file loaded, no switch, the remount
+// refused). `story_slot`: the slot the run file was made from, which a guest that joins during the run gets (empty: the
+// newest of the folder left). Any thread.
+bool SetTrial(bool want, const std::string& story_slot = {});
+// trial-saves-trips-0144: from here to the title and until the way home's file is loading, only SetTrial switches the
+// save folder: a role change, a reconnect, a host that left or the host's save coming in waits for the next title, as
+// with a file loaded. False when `story_dir` is not the folder mounted now. DropTripHold: the trip ended before SetTrial.
+bool HoldForTrip(const std::string& story_dir);
+void DropTripHold();
 // A run holds the trial folder (SetTrial(true) and no SetTrial(false) since).
 bool TrialOn();
 // The folder SetTrial last asked for is mounted, on the title's menu with no file loaded: for a run, the trial folder
