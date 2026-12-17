@@ -1412,6 +1412,23 @@ TEST_CASE("lobby tab: every note and heading of the ban, unban and turned-away p
         Choose(t, "Ban");
         const View v = t.view();
         RowsFit(v, "ban question");
+        // (no kept list here, bans.rules off: a next host's or an older server's ban lasts this session only)
+        CHECK(Names(v) == std::vector<std::string>{"Ban Mido?", "They leave the game now.",
+                                                   "They cannot join again under any name", "while this game lasts.",
+                                                   "No, stay", "Yes"});
+        CHECK(v.selected == 4);   // (the cursor on No, stay)
+    }
+    {   // The host's game that rules the kept list: the ban lasts until it is unbanned.
+        Tab t;
+        t.Show();
+        Lobby l = Game(true);
+        l.bans.received = l.bans.rules = true;
+        t.Set(l);
+        Open(t, "Players (3)");
+        Choose(t, "Mido");
+        Choose(t, "Ban");
+        const View v = t.view();
+        RowsFit(v, "ban question, kept list");
         CHECK(Names(v) == std::vector<std::string>{"Ban Mido?", "They leave the game now.",
                                                    "They cannot join again under any name", "until you unban them.",
                                                    "No, stay", "Yes"});
