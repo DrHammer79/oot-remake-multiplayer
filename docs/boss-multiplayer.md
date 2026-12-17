@@ -503,6 +503,17 @@ only while the slot already holds an actor (kind 2), at most 4 sets a second. Hi
 player in the boss's samples (object component 35, `aim`), taken there by HurtOurLink; copies face the same pick.
 `LICHII_COOP_BOSS_AIM=0` turns steering off. The guesses are logged once as `coop: boss aim guess:` lines.
 
+Refill (design-boss-twinrova-ganondorf-0144 phase G1, with `boss_steer_all`): a steered boss whose slot 0 held an actor
+this fight and holds none for 3 s gets a player put back, again every 3 s while it lasts (never in an event or its
+stun; judged by the slot, never by stillness), also with nobody else here. Our own Link first when it is up (its attack
+permission is sure), else the policy's pick. The game's own call: main+0x9dfe50 (slot, src) as
+`OneShotTargetSetTargetInfoByPtr` runs it, with src a block of ours (the game's malloc, once) holding the image the
+game's own clear leaves, kind 2, affiliation 3 (Player), the actor's id (+0x458) and a link bound by ActorLink::Set
+(two calls, two frames). Read in the main dump: main+0x9df6c0 copies src's link, id and +0x20..+0xdf (affiliation
+too), so the affiliation is ours to give. Line: `boss aim: <boss> refill: slot 0 holds no actor (kind n): <who> put
+back`; the live proof is the next watch line's `kind=2` and an attack after it. N2's permission risk: a second idle at
+the same copy with no act at it since the first keeps that copy out 60 s instead of 10 s (`idle at Pn twice`).
+
 ## Who asks which scene (design-boss-event-flag-0142 phase 0, 2026-12-12)
 
 Every boss below starts its scenes through the shared AI module `BossCommon.StartEvent` (one instance per scene, its
