@@ -270,6 +270,147 @@ inline constexpr std::array<const char*, 3> kGuessLines{
     "'why=timer' line in a look; overturned by one)",
 };
 
+// ---------------------------------------------------------------------------------------------------------------
+// P4 (design "Bosses' parts, Epona, polish", rev2 C4b / U9 / U6): per boss part, what each condition is expected to
+// do. The code path is P1's for every body (a copy shows what its owner's sample says; a part whose condition is its
+// parent's has none of its own to send, so its parent's sample carries it), so this table changes no behaviour: it
+// is the probable answer (owner rule 12-08) the game's own params were not readable for (the P0 lines of 12-15 say
+// enable=? for every enemy), each row logged once a session as a 'look guess:' line naming the P0 line that confirms
+// or overturns it. A copy whose game will not take a start is let go by StatusLooks' refused rule (why=refused).
+enum class Expect : std::uint8_t {
+    synced,  // the game starts it in this fight: the owner's sample carries it, every copy shows it
+    off,     // its ConditionParam is expected to disable it (the owner's game never starts it): nothing to do
+    parent,  // the part has no condition of its own: the hit's condition is its parent's and shows on the parent
+};
+struct BossLook {
+    std::string_view actor;   // the game's actor name (the walk's, exact)
+    Kind kind;                // none for a parent row (every kind)
+    Expect expect;
+    std::string_view parent;  // parent rows only
+    std::string_view source;  // what starts it (or why not) in the fight
+};
+inline constexpr std::array kBossLooks{
+    BossLook{"Enemy_DungeonBoss_Koume", Kind::frozen, Expect::synced, {}, "Kotake's ice beam sent back by the Mirror Shield"},
+    BossLook{"Enemy_DungeonBoss_Koume", Kind::burning, Expect::off, {}, "fire is her own element"},
+    BossLook{"Enemy_DungeonBoss_Kotake", Kind::burning, Expect::synced, {}, "Koume's fire beam sent back by the Mirror Shield"},
+    BossLook{"Enemy_DungeonBoss_Kotake", Kind::frozen, Expect::off, {}, "ice is her own element"},
+    BossLook{"Enemy_DungeonBoss_Twinrova", Kind::frozen, Expect::synced, {}, "a charged ice beam sent back"},
+    BossLook{"Enemy_DungeonBoss_Twinrova", Kind::burning, Expect::synced, {}, "a charged fire beam sent back"},
+    BossLook{"Enemy_DungeonBoss_Volvagia", Kind::burning, Expect::off, {}, "she breathes fire and lives in lava"},
+    BossLook{"Enemy_DungeonBoss_Volvagia", Kind::frozen, Expect::synced, {}, "an ice arrow"},
+    BossLook{"Enemy_DungeonBoss_Dodongo", Kind::burning, Expect::off, {}, "he breathes fire"},
+    BossLook{"Enemy_DungeonBoss_Dodongo", Kind::frozen, Expect::synced, {}, "an ice arrow"},
+    BossLook{"Enemy_DungeonBoss_BongoBongo", Kind::frozen, Expect::synced, {}, "an ice arrow on the body"},
+    BossLook{"Enemy_DungeonBoss_BongoBongo_LeftHand", Kind::frozen, Expect::synced, {},
+             "an ice arrow on a hand (its FrozenSt hand stun is no condition)"},
+    BossLook{"Enemy_DungeonBoss_BongoBongo_RightHand", Kind::frozen, Expect::synced, {},
+             "an ice arrow on a hand (its FrozenSt hand stun is no condition)"},
+    BossLook{"Enemy_DungeonBoss_Gohma", Kind::frozen, Expect::synced, {}, "an ice arrow"},
+    BossLook{"Enemy_DungeonBoss_Gohma", Kind::burning, Expect::synced, {}, "a fire arrow or Din's Fire"},
+    BossLook{"Enemy_DungeonBoss_Barinade", Kind::frozen, Expect::synced, {}, "an ice arrow"},
+    BossLook{"Enemy_DungeonBoss_Barinade", Kind::burning, Expect::synced, {}, "a fire arrow or Din's Fire"},
+    BossLook{"Enemy_DungeonBoss_Barinade_Arm", Kind::none, Expect::parent, "Enemy_DungeonBoss_Barinade", "a hit on an arm"},
+    BossLook{"Enemy_DungeonBoss_Morpha", Kind::frozen, Expect::synced, {}, "an ice arrow on the core"},
+    BossLook{"Enemy_DungeonBoss_Morpha", Kind::burning, Expect::synced, {}, "a fire arrow or Din's Fire on the core"},
+    BossLook{"Enemy_DungeonBoss_Morpha_Tentacle", Kind::none, Expect::parent, "Enemy_DungeonBoss_Morpha", "a hit on the water tentacle"},
+    BossLook{"Enemy_DungeonBoss_PhantomGanon", Kind::frozen, Expect::synced, {}, "an ice arrow"},
+    BossLook{"Enemy_DungeonBoss_PhantomGanon", Kind::burning, Expect::synced, {}, "a fire arrow or Din's Fire"},
+    BossLook{"Enemy_DeadHand", Kind::frozen, Expect::synced, {}, "an ice arrow"},
+    BossLook{"Enemy_DeadHand", Kind::burning, Expect::synced, {}, "a fire arrow or Din's Fire"},
+    BossLook{"Enemy_DungeonBoss_Ganondorf", Kind::frozen, Expect::synced, {}, "an ice arrow"},
+    BossLook{"Enemy_DungeonBoss_Ganondorf", Kind::burning, Expect::synced, {}, "a fire arrow or Din's Fire"},
+    BossLook{"Enemy_DungeonBoss_Ganon", Kind::frozen, Expect::synced, {}, "an ice arrow"},
+    BossLook{"Enemy_DungeonBoss_Ganon", Kind::burning, Expect::synced, {}, "a fire arrow or Din's Fire"},
+};
+inline const char* KindWord(Kind kind) {
+    switch (kind) {
+    case Kind::frozen: return "freeze";
+    case Kind::burning: return "burn";
+    case Kind::shocked: return "shock";
+    case Kind::light_shock: return "light_shock";
+    case Kind::sleep_paralysis: return "sleep";
+    case Kind::none: break;
+    }
+    return "any";
+}
+// The P0 line's word for a kind: its game type's (Word) once mapped, else "<word>|type N" (burn and shock have no
+// type number yet, so the owner's line says "type N").
+inline std::string LineWord(Kind kind) {
+    if (const auto type = TypeOf(kind)) return Word(*type);
+    return std::string(KindWord(kind)) + "|type N";
+}
+inline std::string BossGuessLine(const BossLook& b) {
+    const std::string actor(b.actor);
+    switch (b.expect) {
+    case Expect::synced:
+        return "look guess: " + actor + " " + KindWord(b.kind) + " synced: " + std::string(b.source) +
+               " (confirmed by the owner's 'look: " + LineWord(b.kind) + " actor=" + actor +
+               " side=owner on ... enable=' line and its copy's 'side=copy on'; overturned by 'side=copy off ... "
+               "why=refused' for it)";
+    case Expect::off:
+        return "look guess: " + actor + " " + KindWord(b.kind) + " expected off: " + std::string(b.source) +
+               " (confirmed by no 'look: " + LineWord(b.kind) + " actor=" + actor +
+               " side=owner on' line in its fight; overturned by one: its copies then show it as any body)";
+    case Expect::parent:
+        return "look guess: " + actor + " any shown on " + std::string(b.parent) + ": " + std::string(b.source) +
+               " (confirmed by 'look: ... actor=" + std::string(b.parent) + " side=owner on' after it and none for " +
+               actor + "; overturned by a 'look: ... actor=" + actor + " side=owner on' line: synced as its own body)";
+    }
+    return {};
+}
+// Each boss part's rows said once a session when a copy of it is first shown (the probable answers above).
+class BossGuesses {
+public:
+    static constexpr std::size_t kMaxLines = kBossLooks.size();
+    std::vector<std::string> Seen(std::string_view actor) {
+        std::vector<std::string> lines;
+        if (actor.empty() || said_.contains(actor)) return lines;
+        bool any = false;
+        for (const BossLook& b : kBossLooks) {
+            if (b.actor != actor) continue;
+            any = true;
+            if (lines_ < kMaxLines) {
+                ++lines_;
+                lines.push_back(BossGuessLine(b));
+            }
+        }
+        if (any) said_.emplace(actor);
+        return lines;
+    }
+
+private:
+    std::set<std::string, std::less<>> said_;
+    std::size_t lines_ = 0;
+};
+
+// Epona (U6): each game has its own horse; with the native seat on (CoopRide::HorseSeatOn) another player's horse is
+// the game's own Epona. Probable answer (owner yes-to-all 12-13, design "else out of scope with the P0 line as the
+// proof"): a horse takes no condition in this game (nothing in a fight starts one on her), so no horse status goes on
+// the wire. The proof line: whether her body has a Condition component at all, and its enable byte, once per answer.
+inline constexpr const char* kHorseGuess =
+    "look guess: Epona takes no condition: no horse status is sent (confirmed by 'look: bodies: horse cond=no', or "
+    "cond=yes with no 'look: ... actor=<her name> side=owner on' line while riding through fire or ice; overturned by "
+    "one: then a horse status needs its own sample field)";
+class HorseCheck {
+public:
+    // Each frame, one horse copy (0: none). Reads only when the address changes; each answer said once a session.
+    std::optional<std::string> Note(CoopPuppet::Guest& guest, std::uint64_t horse) {
+        if (horse == 0 || horse == last_) return std::nullopt;
+        last_ = horse;
+        const auto component = ComponentOf(guest, horse);
+        if (!said_.insert(component.has_value()).second) return std::nullopt;
+        if (!component) return std::string("look: bodies: horse cond=no");
+        const auto enable = EnableOf(guest, *component);
+        char b[24] = "?";
+        if (enable) std::snprintf(b, sizeof b, "%#x", static_cast<unsigned>(*enable));
+        return std::string("look: bodies: horse cond=yes enable=") + b;
+    }
+
+private:
+    std::uint64_t last_ = 0;
+    std::set<bool> said_;
+};
+
 // Owner side: the body's mapped condition now (the lowest mapped type on), nullopt with none (or no component).
 inline std::optional<coop::protocol::StatusLook> ReadStatus(CoopPuppet::Guest& guest, std::uint64_t actor) {
     const auto c = Read(guest, actor);
@@ -314,6 +455,7 @@ public:
     static constexpr std::uint64_t kSilentMs = 1000;   // a look whose owner went silent this long past until: ended
     static constexpr int kRestartsSaid = 2;            // more restarts in one look than this: said once (why=timer)
     static constexpr int kTakeFrames = 5;              // frames a start request is given before it counts as not taken
+    static constexpr int kRefuseTries = 3;             // P4: start requests never taken in one look: the game refuses it
     static constexpr std::size_t kMaxLines = 96;       // lines a session
     enum class From : std::uint8_t {
         owner,  // a fresh sample of its owner (another player) is shown now: status is what that sample has
@@ -350,8 +492,10 @@ public:
             }
             if (w.from == From::stale) {
                 if (it != mine_.end() && now_ms > it->second.until + kSilentMs) {
-                    End(guest, w.actor, it->second.type);
-                    Say(lines, it->second, w.name, "off", 0, "guard");
+                    if (!it->second.refused) {
+                        End(guest, w.actor, it->second.type);
+                        Say(lines, it->second, w.name, "off", 0, "guard");
+                    }
                     mine_.erase(it);
                 }
                 continue;
@@ -364,8 +508,10 @@ public:
                 continue;
             }
             if (it != mine_.end() && (!type || it->second.kind != kind)) {
-                End(guest, w.actor, it->second.type);  // ended (or another kind now): ours ends
-                Say(lines, it->second, w.name, "off", 0, "sync");
+                if (!it->second.refused) {  // ended (or another kind now): ours ends (a refused one was said)
+                    End(guest, w.actor, it->second.type);
+                    Say(lines, it->second, w.name, "off", 0, "sync");
+                }
                 mine_.erase(it);
                 it = mine_.end();
             }
@@ -386,7 +532,13 @@ public:
                 continue;
             }
             Mine& m = it->second;
+            if (m.refused) {  // P4: its game will not take this kind (its ConditionParam, or a part's parent): no asks
+                m.left = left;
+                m.until = until;
+                continue;
+            }
             ++m.frames;
+            if (on) m.taken = true;
             if (m.frames == 1) m.act1 = on;
             if (m.frames == kTakeFrames && !m.req_said) {
                 m.req_said = true;
@@ -412,8 +564,14 @@ public:
                 m.frames = 0;
                 m.timed = false;
                 Say(lines, m, w.name, "on", left, "refresh");
+            } else if (!on && m.frames > kTakeFrames && !m.taken && ++m.tries >= kRefuseTries) {
+                // P4: never taken after kRefuseTries asks: this body's game refuses the kind (a boss part whose
+                // ConditionParam disables it, U9, or whose condition is its parent's). Said once; no more asks, not
+                // worn (so a boss copy is not held as frozen), and no heal at the end (nothing to heal).
+                m.refused = true;
+                Say(lines, m, w.name, "off", left, "refused");
             } else if (!on && m.frames > kTakeFrames) {
-                // Its own game ended it before the owner did (U7), or never took it (U10): asked again.
+                // Its own game ended it before the owner did (U7), or never took it yet (U10): asked again.
                 Start(guest, w.actor, *type);
                 m.frames = 0;
                 m.timed = false;
@@ -433,7 +591,7 @@ public:
     // Sharing stopped: every look we started on a body still alive is ended.
     void EndAll(CoopPuppet::Guest& guest, const Alive& alive) {
         for (const auto& [actor, m] : mine_) {
-            if (alive(actor)) End(guest, actor, m.type);
+            if (alive(actor) && !m.refused) End(guest, actor, m.type);
         }
         mine_.clear();
     }
@@ -441,10 +599,15 @@ public:
     std::vector<std::pair<std::uint64_t, Kind>> Worn() const {
         std::vector<std::pair<std::uint64_t, Kind>> out;
         out.reserve(mine_.size());
-        for (const auto& [actor, m] : mine_) out.emplace_back(actor, m.kind);
+        for (const auto& [actor, m] : mine_) {
+            if (!m.refused) out.emplace_back(actor, m.kind);
+        }
         return out;
     }
-    bool Wears(std::uint64_t actor) const { return mine_.contains(actor); }
+    bool Wears(std::uint64_t actor) const {
+        const auto it = mine_.find(actor);
+        return it != mine_.end() && !it->second.refused;
+    }
     std::size_t Lines() const { return lines_; }
 
 private:
@@ -459,6 +622,9 @@ private:
         bool timed = false;
         int restarts = 0;
         bool restarts_said = false;
+        bool taken = false;    // P4: its game showed the bit at least once this look
+        int tries = 0;         // P4: start requests not taken this look (kRefuseTries of them refuse it)
+        bool refused = false;  // P4: kRefuseTries asks never taken: left alone until the look ends
     };
     static bool Request(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t word, int type) {
         const auto component = ComponentOf(guest, actor);
