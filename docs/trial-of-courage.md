@@ -10,7 +10,8 @@ in a game from start to end. A report with your log helps (Report a problem).
 
 - **Alone:** the title's first page has a **Trial of Courage** row (no Host or Join needed). In a game: the - menu,
   Game rules > Game modes > Trial of Courage.
-- **With others:** the host opens the same page. Everyone in the game who has not left the run goes with them.
+- **With others:** the host opens the same page. Everyone in the game who has not left the run goes with them. Every
+  player needs 0.14.4 or newer: with an older game in, Start is grey and its help names who needs the update.
 - **Arena:** a sealed room the game itself uses for fights, or a circle in Hyrule Field at dusk (only a story file
   that has reached the field). The host (or you, alone) picks it before Start; during a run it is fixed.
 - **Start run:** close the menu. Your game saves first, then goes to the title screen and loads the run file. If the
