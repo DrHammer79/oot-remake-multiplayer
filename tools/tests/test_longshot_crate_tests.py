@@ -164,5 +164,52 @@ class Rerun(unittest.TestCase):
         self.assertEqual(self.go(FLAKE, name="crash")[0], 101)
 
 
+# Build full 50044092952 (dev 1efa9a25c), job longshot-crates: the first run and both reruns, their real case lines
+REAL = ("menu: a held scroll, an open dropdown, the pointer moving and typing cost the script almost nothing a frame "
+        "(the engine's): AssertionError: every frame's script under %s ms: dropdown 0.000/0.000, held scroll "
+        "0.000/0.000, hover 0.000/0.000, typing 0.000/0.000, search %s, narrowing %s\n")
+RUNS = [output(MENU, cases=REAL % ("2.35", "0.120/3.878", "0.012/1.934")),
+        output(MENU, passed=0, cases=REAL % ("3.93", "0.138/4.303", "0.016/1.996")),
+        output(MENU, passed=0, cases=REAL % ("2.37", "0.126/3.840", "0.012/2.029"))]
+
+
+class WorstFrameOnly(unittest.TestCase):
+    go = Rerun.go
+
+    def test_real_runs_pass_with_a_warning_of_the_numbers(self):
+        code, calls, log = self.go(*RUNS)
+        self.assertEqual((code, len(calls)), (0, 3))
+        warning = [line for line in log.splitlines() if line.startswith("::warning::") and "single frames" in line]
+        self.assertEqual(len(warning), 1, log)
+        for text in ("run 1: limit 2.35 ms", "search 0.120/3.878", "run 2: limit 3.93 ms", "search 0.138/4.303",
+                     "run 3: limit 2.37 ms", "narrowing 0.012/2.029"):
+            self.assertIn(text, warning[0])
+
+    def test_a_median_over_a_fifth_of_the_limit_is_red(self):
+        grown = output(MENU, passed=0, cases=REAL % ("2.37", "0.600/3.840", "0.012/2.029"))
+        for runs in ([grown, RUNS[1], RUNS[2]], [RUNS[0], grown, RUNS[2]], [RUNS[0], RUNS[1], grown]):
+            code, _, log = self.go(*runs)
+            self.assertEqual(code, 101)
+            self.assertNotIn("single frames", log)
+
+    def test_a_median_over_the_limit_is_red(self):
+        over = output(MENU, cases=REAL % ("2.35", "2.500/3.878", "0.012/1.934"))
+        self.assertEqual(self.go(over, RUNS[1], RUNS[2])[0], 101)
+
+    def test_another_assertion_or_failure_is_still_red(self):
+        self.assertEqual(self.go(RUNS[0], output(MENU, passed=0, cases=LAYOUT))[0], 101)
+        self.assertEqual(self.go(output(MENU, OTHER, cases=RUNS[0][1].split("test result")[0]))[0], 101)
+        self.assertEqual(self.go((101, RUNS[0][1] + RUNS[0][1].splitlines()[1] + "\n"), )[0], 101)
+
+    def test_an_unreadable_cost_line_is_red(self):
+        odd = output(MENU, cases=REAL % ("2.35", "0.120/3.878", "n/a"))
+        self.assertEqual(self.go(odd, RUNS[1], RUNS[2])[0], 101)
+
+    def test_green_on_a_rerun_needs_no_warning(self):
+        code, _, log = self.go(RUNS[0], GREEN)
+        self.assertEqual(code, 0)
+        self.assertNotIn("single frames", log)
+
+
 if __name__ == "__main__":
     unittest.main()
