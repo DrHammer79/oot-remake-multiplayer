@@ -1291,12 +1291,19 @@ std::vector<Menu::Line> Menu::Lines() const {
             }
             // (a list's count once it was heard: the kind listed last; the other says nothing until it is opened)
             const auto count = [this](bool online) {
-                return online == find_online_ && !found_.empty() ? std::to_string(FoundShown().size()) : std::string();
+                return !find_steam_ && online == find_online_ && !found_.empty() ? std::to_string(FoundShown().size())
+                                                                                 : std::string();
             };
             out.push_back({PageRow("Games near you", count(false), off), Act::kOpenNear,
                            "The games hosted on your home network."});
             out.push_back({PageRow("Public games", count(true), off), Act::kOpenPublic,
                            "The public games on your relay: anyone can join them."});
+            if (session_.steam_link) {   // (design-steam-relay-0144 phase 2: only with the Steam link program here)
+                out.push_back({PageRow("Steam friends", find_steam_ && !found_.empty() ? std::to_string(FoundShown().size())
+                                                                                      : std::string(), off),
+                               Act::kOpenSteam,
+                               "Your Steam friends hosting a co-op game (Steam must be open). No address is shared."});
+            }
             const bool code_in = join_ip_.empty() && !Trim(join_).empty();   // (an invite code pasted: shown here)
             out.push_back({PageRow("Type an address", code_in ? ShownCode(std::string(Trim(join_))) : join_ip_, off),
                            Act::kOpenAddress,
@@ -1312,7 +1319,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         JoinFormLines(out, host);
         break;
     case Page::kFind: {
-        if (title_) {
+        if (title_ && !find_steam_) {   // (the title's Steam friends: the pause list's shape, opened from its Join page)
             TitleListLines(out, host || session_.by_launcher);
             break;
         }
@@ -1330,7 +1337,8 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({Choice("Sort", CoopBrowse::SortWords(find_sort_)), Act::kFindSort,
                        "The most players first, the fewest first, or by name."});
         out.push_back({Action("Refresh", "Ask again"), Act::kFindRefresh,
-                       find_online_ ? "Asks the relay for its public rooms again."
+                       find_steam_  ? "Asks Steam again which friends host a game."
+                       : find_online_ ? "Asks the relay for its public rooms again."
                                     : "Forgets the games heard and listens again: the ones still hosting come back "
                                       "within 2 seconds."});
         break;
@@ -1534,6 +1542,7 @@ std::vector<Menu::Line> Menu::Lines() const {
     case Page::kInvite: {
         const bool hosting = session_.hosting && session_.state == State::kHosting;
         if (hosting || session_.hosting) {   // (P2: a host not hosting yet sees the row, dim, until the code comes)
+            SteamCodeLine(out);
             out.push_back({Action("Copy invite code", CodeValue(), !hosting || session_.code.empty()), Act::kCopyInvite,
                            "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
         } else {   // (host-only rows are absent for a guest, never dim: design-menu-ux 4.4)
@@ -1872,6 +1881,10 @@ void Menu::TitleCodeLines(std::vector<Line>& out, bool off) const {
     }
     out.push_back({Action("Join", "", off || Trim(join_).empty()), Act::kJoinNow,
                    Trim(join_).empty() ? "Paste a code or type an address first." : "Joins your friend's game."});
+    if (session_.steam_link) {   // (design-steam-relay-0144 phase 2)
+        out.push_back({PageRow("Steam friends", "", off), Act::kOpenSteam,
+                       "Your Steam friends hosting a co-op game (Steam must be open). No address is shared."});
+    }
 }
 
 // The title's Host page: the choices, then Start hosting; while hosting, the code and password to send, who asks.
@@ -1913,6 +1926,7 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
         out.push_back({NamedNote("Room  ", options_.relay_room, ""), Act::kNone, {}});
         out.push_back({Note("Players  " + players), Act::kNone, {}});
     } else {
+        SteamCodeLine(out);
         out.push_back({Action("Code", CodeValue(), session_.code.empty()),
                        Act::kCopyInvite,
                        "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
@@ -1936,6 +1950,21 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
                    "Ends your game for everyone in it. Back keeps it going."});
 }
 
+// The host's Steam code (design-steam-relay-0144 phase 2), first: friends with Steam paste it in Join a game and
+// nobody's address is shared. Shown while the Steam link runs or said why it could not; A copies it (with the join
+// password, as the Code row's copy).
+void Menu::SteamCodeLine(std::vector<Line>& out) const {
+    if (!session_.hosting || session_.steam_state == 0) return;
+    const bool ready = session_.steam_state == 2 && !session_.steam_code.empty();
+    const std::string value = ready                       ? ShownCode(session_.steam_code)
+                              : session_.steam_state == 1 ? std::string("Starting...")
+                                                          : Ph("Off");
+    out.push_back({Action("Steam code", value, !ready), Act::kCopySteam,
+                   ready ? "Puts the Steam code on the clipboard: friends with Steam open paste it in Join a game. No "
+                           "address is shared."
+                         : "Steam is not open, or did not answer: friends join with the Code below."});
+}
+
 std::string Menu::CodeValue() const {
     if (!session_.code.empty()) return ShownCode(session_.code);
     return session_.state == State::kHosting && session_.code_done ? Ph("None") : std::string("Starting...");
@@ -1953,7 +1982,7 @@ bool Menu::BackLeaves() const {
     switch (page_) {
     case Page::kMain: return true;
     case Page::kJoin: return !seed_offer_ && (!title_ || InSession());   // (the title's Join page: back to the list; a seed offer: No)
-    case Page::kFind: return title_;
+    case Page::kFind: return title_ && !find_steam_;
     case Page::kAddress: case Page::kFindOptions: case Page::kTrial: return true;
     case Page::kCustomize: return false;
     case Page::kHost:
@@ -2690,6 +2719,7 @@ bool Menu::Press(Input input) {
             }
             if (title_ && !InSession()) {   // (the title's code page or a game's password: the list again)
                 picked_.clear();
+                if (find_steam_) find_steam_ = false, found_.clear(), found_state_.clear();   // (the title's own list)
                 Go(Page::kFind, Act::kOpenJoin);
                 break;
             }
@@ -2724,6 +2754,10 @@ bool Menu::Press(Input input) {
         case Page::kCustomize:   // (Press gave it to the page)
             break;
         case Page::kFind:
+            if (find_steam_) {   // (Steam friends: the Join page's row that opened it, the title's too)
+                Go(Page::kJoin, Act::kOpenSteam);
+                break;
+            }
             if (title_) {
                 Go(Page::kMain, Act::kOpenJoin);
                 break;
@@ -2843,6 +2877,9 @@ void Menu::Decide(Act act) {
         break;
     case Act::kCopyInvite:
         request_ = Request{Request::Kind::kCopyInvite, {}};
+        break;
+    case Act::kCopySteam:
+        request_ = Request{Request::Kind::kCopySteam, {}};
         break;
     case Act::kPasteAnswer:
         request_ = Request{Request::Kind::kPasteAnswer, {}};
@@ -3013,8 +3050,17 @@ void Menu::Decide(Act act) {
         break;
     case Act::kOpenNear:     // (P2: the pause Join's two lists, each a row of its own; the module hears the one shown)
     case Act::kOpenPublic:
-        if (find_online_ != (act == Act::kOpenPublic)) {
+        if (find_steam_ || find_online_ != (act == Act::kOpenPublic)) {
+            find_steam_ = false;
             find_online_ = act == Act::kOpenPublic;
+            found_.clear(), found_state_.clear();
+        }
+        find_page_ = 0;
+        Go(Page::kFind);
+        break;
+    case Act::kOpenSteam:   // (design-steam-relay-0144 phase 2: the module asks the Steam link while it shows)
+        if (!find_steam_) {
+            find_steam_ = true;
             found_.clear(), found_state_.clear();
         }
         find_page_ = 0;
@@ -3071,10 +3117,27 @@ void Menu::Decide(Act act) {
         const auto lines = Lines();
         std::size_t k = 0;
         for (std::size_t i = 0; i < selected_ && i < lines.size(); ++i) k += lines[i].act == Act::kFindGame ? 1 : 0;
-        const std::vector<Found> games = title_ ? TitleFound() : FoundShown();
-        if (!title_) k += static_cast<std::size_t>(FindPage(games.size())) * kFindPerPage;   // (the page's first)
+        const bool title_list = title_ && !find_steam_;
+        const std::vector<Found> games = title_list ? TitleFound() : FoundShown();
+        if (!title_list) k += static_cast<std::size_t>(FindPage(games.size())) * kFindPerPage;   // (the page's first)
         if (k >= games.size()) break;
         const Found& g = games[k];
+        if (g.steam) {
+            // A Steam friend's game: its Steam code on the Join page, then the host's password and Join (the lobby
+            // never holds the password). Never a room on the relay: the code goes as it is.
+            join_ip_ = g.join;
+            join_port_.clear();
+            join_password_.clear();
+            UpdateJoinFromIpPort();
+            if (title_) {
+                picked_ = !g.name.empty() ? g.name : g.join;
+                picked_host_ = g.host;
+                note_.clear();
+            }
+            Go(JoinForm(), Act::kJoinPassword);
+            if (!title_) note_ = {"This game needs the host's password. Type it, then Join."};   // (as PrefillJoin)
+            break;
+        }
         const bool online = title_ ? g.online : find_online_;
         join_password_.clear();
         if (online) {
@@ -4026,7 +4089,7 @@ View Menu::view() const {
     case Page::kCustomize:   // (above)
         break;
     case Page::kFind:   // (P2: the pause Join's two lists say which; the title's page stays Browse games)
-        v.help_title = CoopI18n::Tr(title_ ? "Browse games" : find_online_ ? "Public games" : "Games near you");
+        v.help_title = CoopI18n::Tr(find_steam_ ? "Steam friends" : title_ ? "Browse games" : find_online_ ? "Public games" : "Games near you");
         break;
     case Page::kAddress: v.help_title = CoopI18n::Tr("Type an address"); break;
     case Page::kFindOptions: v.help_title = CoopI18n::Tr("List options"); break;
@@ -4298,6 +4361,7 @@ void Menu::FoundLines(std::vector<Line>& out) const {
         if (games.empty()) {
             const std::string none = !found_.empty() ? std::string("None match the search or Show")
                                      : !found_state_.empty()                   ? found_state_
+                                     : find_steam_                             ? std::string("Asking Steam...")
                                      : find_online_                            ? std::string("Asking the relay...")
                                                                                : std::string("Looking for games...");
             out.push_back({Note(none), Act::kNone, {}});
@@ -4399,6 +4463,7 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
         // the first page's Invite a friend, is always there for a host)
         const bool ask_row = (!own || session_.state == State::kHosting) && !session_.asking.empty();
         if (own && (session_.public_game || !session_.no_code) && !(ask_row && !title_)) {
+            SteamCodeLine(out);
             out.push_back({Action("Copy invite code", session_.public_game ? options_.relay_room : CodeValue(),
                                   !session_.public_game && session_.code.empty()),
                            Act::kCopyInvite,
@@ -4503,7 +4568,7 @@ std::optional<Page> Menu::Opens(Act act) {
     case Act::kOpenCommands: return Page::kCommands;
     case Act::kOpenCustomize: return Page::kCustomize;
     case Act::kOpenFind: return Page::kFind;
-    case Act::kOpenNear: case Act::kOpenPublic: return Page::kFind;
+    case Act::kOpenNear: case Act::kOpenPublic: case Act::kOpenSteam: return Page::kFind;
     case Act::kOpenAddress: return Page::kAddress;
     case Act::kOpenFindOptions: return Page::kFindOptions;
     case Act::kOpenTrial: return Page::kTrial;
@@ -4536,7 +4601,7 @@ View Menu::Child(std::size_t row) const {
     if (!page) return {};
     Menu child = *this;   // (read only: a copy goes there; nothing is asked of the module)
     if (*page == Page::kRules) child.rules_from_ = page_;
-    if (lines[row].act == Act::kOpenNear || lines[row].act == Act::kOpenPublic) {
+    if (lines[row].act == Act::kOpenNear || lines[row].act == Act::kOpenPublic || lines[row].act == Act::kOpenSteam) {
         child.Decide(lines[row].act);   // (its list: find_online_ as the row sets it)
     } else {
         child.Go(*page);

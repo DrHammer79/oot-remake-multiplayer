@@ -39,6 +39,7 @@ struct LinkConfig {
   std::uint64_t pending_ms = 10000;   // a session asked before its lobby entry showed up: rechecked this long
   std::uint64_t ping_every_ms = 2000;
   std::uint64_t ping_say_ms = 30000;
+  std::uint64_t list_wait_ms = 5000;   // FRIENDS: how long the friends' lobbies may take to answer
 };
 
 class Link {
@@ -48,7 +49,7 @@ class Link {
   Link(const Link&) = delete;
   Link& operator=(const Link&) = delete;
 
-  // A control line from the game, without "SQSL 1 ": HOST, JOIN or QUIT.
+  // A control line from the game, without "SQSL 1 ": HOST, JOIN, FRIENDS or QUIT.
   void command(const std::string& line);
   // One round: Steam's events, both ways of every tunnel, timers.
   void step();
@@ -56,6 +57,7 @@ class Link {
   bool done() const { return done_; }
   bool hosting() const { return mode_ == Mode::kHosting; }
   bool open() const { return mode_ == Mode::kOpen; }
+  bool listing() const { return mode_ == Mode::kListing; }
   std::size_t peers() const { return peers_.size(); }
   std::uint16_t guest_port() const { return game_sock_.port(); }
   std::uint16_t link_port() const { return link_sock_.port(); }
@@ -63,7 +65,8 @@ class Link {
   SteamId lobby() const { return lobby_; }
 
  private:
-  enum class Mode { kIdle, kCreating, kHosting, kEntering, kHello, kOpen };
+  // kListing: FRIENDS asked; back to kIdle once every friend's lobby answered (or list_wait_ms passed).
+  enum class Mode { kIdle, kCreating, kHosting, kEntering, kHello, kOpen, kListing };
   struct Ping {
     std::uint64_t sent_at = 0;    // the PING waiting for its PONG (0: none)
     std::uint64_t last_sent = 0, said_at = 0, total_ms = 0, count = 0, serial = 0;
@@ -78,6 +81,9 @@ class Link {
   void host(const std::vector<std::string>& words);
   void join(const std::vector<std::string>& words);
   void quit(const std::string& why);
+  void friends();
+  void list_answer(SteamId lobby, bool ok);
+  void list_end();
   void fail(const std::string& why);
   void on_event(const SteamEvent& e);
   void on_control(SteamId peer, const std::string& text);
@@ -119,6 +125,10 @@ class Link {
   std::map<std::uint16_t, SteamId> links_;
   std::map<SteamId, std::uint64_t> link_pending_;
   std::vector<std::uint8_t> buf_;
+  // Steam friends (phase 2): the friends' lobbies still to answer (lobby -> the friend's Steam name), until when.
+  std::map<SteamId, std::string> list_wait_;
+  std::uint64_t list_until_ = 0;
+  int listed_ = 0;
 };
 
 std::vector<std::string> split_words(const std::string& line);

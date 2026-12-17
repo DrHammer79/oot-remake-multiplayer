@@ -696,6 +696,10 @@ fi
 step 'Co-op into the game'
 [[ -f $LS/hookshot_coop.so ]] || fail 'data/longshot/hookshot_coop.so is missing: unzip the kit again.'
 cp -f "$LS/hookshot_coop.so" "$GAME/hookshot_coop.so"
+if [[ -f $LS/squadala-steam-link ]]; then   # (the Steam link beside the module: design-steam-relay-0144)
+    install -m 755 "$LS/squadala-steam-link" "$GAME/squadala-steam-link"
+    cp -f "$LS/steam_appid.txt" "$GAME/steam_appid.txt"
+fi
 say "  hookshot_coop.so -> $GAME"
 # The randomizer, OOTRR (data/longshot/OOTRR.txt: its release and SHA-256), into data/game/tools/ootrr where the
 # module finds it with no setting; it reads the game's own files beside it (data/game/romfs) and never changes
