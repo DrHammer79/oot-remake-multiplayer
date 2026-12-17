@@ -9749,7 +9749,7 @@ TEST_CASE("live uses U1/U2: the pack's gear twins are read from the manifest and
     CHECK_FALSE(CoopPuppet::NativeGearTwin("Weapon_Sword_Kokiri"));
 }
 
-TEST_CASE("live uses U3: bow, slingshot and hookshot only with the shot guard AND the aim switch, the boomerang only with its twin (2 to 5 players, both ages)") {
+TEST_CASE("live uses U3: bow, slingshot and hookshot only with the shot guard AND the aim switch, the boomerang always their donor's (2 to 5 players, both ages)") {
     NativeReset reset;
     LiveUseReset live;
     struct AimReset {
@@ -9759,7 +9759,7 @@ TEST_CASE("live uses U3: bow, slingshot and hookshot only with the shot guard AN
             CoopNativeInput::LiveAimForce() = -1;
             CoopNativeInput::ShotGuardOn() = false;
             CoopNativeInput::AimingCopies() = 0;
-            for (std::uint8_t n = 0; n < 32; ++n) CoopPuppet::SetLiveBoomerangOk(n, false);
+            CoopPuppet::SetNativeGear({});
         }
     } aim;
     using CoopPuppet::Planner;
@@ -9797,6 +9797,8 @@ TEST_CASE("live uses U3: bow, slingshot and hookshot only with the shot guard AN
             }
             return parked;
         };
+        // (the pack's boomerang twin is there, as the copy wears it in its hand: it still never throws it)
+        CoopPuppet::SetNativeGear({"Weapon_Boomerang_CopyGear"});
         // P2 bow/slingshot charge, P3 hookshot, P4 boomerang, P5 bow/slingshot shot (each with their press).
         const std::array<const char*, 4> uses{"BowCharge", "HookshotShoot", "BoomerangThrow", "BowShoot"};
         const auto press_all = [&](std::uint64_t at) {
@@ -9829,7 +9831,7 @@ TEST_CASE("live uses U3: bow, slingshot and hookshot only with the shot guard AN
         now += 30;
         CHECK(parked[2]);
         CHECK(parked[3]);
-        CHECK(parked[4]);   // (the boomerang: no twin worn)
+        CHECK(parked[4]);
         CHECK(parked[5]);
         walk(now);
         // The aim switch alone (an older hookshot.exe without patch 0082): their donor.
@@ -9847,7 +9849,7 @@ TEST_CASE("live uses U3: bow, slingshot and hookshot only with the shot guard AN
         now += 30;
         CHECK_FALSE(parked[2]);
         CHECK_FALSE(parked[3]);
-        CHECK(parked[4]);   // the boomerang still needs its twin
+        CHECK(parked[4]);   // the boomerang: their donor, whatever is on
         CHECK_FALSE(parked[5]);
         CHECK(gates.Give(2, CoopPlayerInput::Frame{}, now).pressed == 0x8);
         CHECK(gates.Give(3, CoopPlayerInput::Frame{}, now).pressed == 0x10);
@@ -9866,13 +9868,17 @@ TEST_CASE("live uses U3: bow, slingshot and hookshot only with the shot guard AN
         for (std::uint8_t n = 2; n <= 5; ++n) CoopPuppet::SetLiveOwnUse(n, 0);
         walk(now);
         CHECK(CoopNativeInput::AimingCopies().load() == 0);   // (walking: nobody aims)
-        // The boomerang with its harmless twin worn: live.
-        CoopPuppet::SetLiveBoomerangOk(4, true);
-        parked = press_all(now += 20);
-        now += 30;
-        CHECK_FALSE(parked[4]);
-        CHECK(gates.Give(4, CoopPlayerInput::Frame{}, now).pressed == 0x20);
-        CHECK((CoopNativeInput::AimingCopies().load() & (1u << 4)) == 0);   // (a throw, not an aim)
+        // One boomerang per throw: from throw to catch the copy never plays it (its worn boomerang would fly too), so
+        // the only one seen is the stand-in on their real path (CoopSpawn::StandIn, spawn_test).
+        for (const char* c : {"BoomerangThrow", "BoomerangCatch"}) {
+            INFO(c);
+            gates.Heard(4, {Press(0x20)}, (now += 20) + 5);
+            remotes[2].anim = CoopPuppet::Anim{c};
+            parked = plan(now += 30);
+            CHECK(parked[4]);
+            CHECK(CoopPuppet::LiveUseOf(4) == 0);
+            CHECK(gates.Give(4, CoopPlayerInput::Frame{}, now).pressed == 0);
+        }
         walk(now);
         // A player who leaves aims no more.
         CoopNativeInput::AimingCopies() = 1u << 9;

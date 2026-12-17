@@ -141,8 +141,6 @@ std::array<std::atomic<std::uint8_t>, 32> g_live_own{};
 std::atomic<std::uint32_t> g_live_sword_ok{0};    // U4: ArmedHarmless of the worn pieces (every Armed family)
 std::atomic<std::uint32_t> g_live_hammer_worn{0};  // U4: a hammer worn (its CutS* swings need the feel guard)
 static_assert(CoopPuppet::kLiveUseFamilies == CoopNativeInput::kUseCount);
-// U3: bit n: player n's real Player wears the boomerang's harmless _CopyGear twin (and not the game's boomerang).
-std::atomic<std::uint32_t> g_live_boomerang_ok{0};
 // U1/U2: the pack's gear twins (SetNativeGear), sorted.
 std::mutex g_native_gear_mutex;
 std::vector<std::string> g_native_gear;
@@ -1168,7 +1166,6 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 g_live_sword_ok.fetch_and(~(std::uint32_t{1} << PlayerOf(slot.number)), std::memory_order_relaxed);
                 g_live_own[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
                 SetLiveHammerWorn(PlayerOf(slot.number), false);  // (U4: as its twin bit)
-                SetLiveBoomerangOk(PlayerOf(slot.number), false);  // (U3: the same)
             }
             slot.live_use = 0;
             slot.object_hold = CoopLiftPlayer::ThirdHold{};
@@ -4208,17 +4205,6 @@ std::optional<std::string> Director::LiveOwn(Slot& slot, const std::optional<std
     // slots and swing under the same CutS* commands).
     SetLiveSwordOk(player, ArmedHarmless(slot.worn));
     SetLiveHammerWorn(player, HammerWorn(slot.worn));
-    // U3: the thrown boomerang is the worn piece itself: its twin worn somewhere, the game's own one nowhere.
-    bool boomerang_twin = false, boomerang_game = false;
-    for (const std::string& w : slot.worn) {
-        boomerang_twin = boomerang_twin || w == "Weapon_Boomerang_CopyGear";
-        boomerang_game = boomerang_game || w == "Weapon_Boomerang";
-    }
-    if (boomerang_twin && !boomerang_game) {
-        g_live_boomerang_ok.fetch_or(1u << player, std::memory_order_relaxed);
-    } else {
-        g_live_boomerang_ok.fetch_and(~(1u << player), std::memory_order_relaxed);
-    }
     const std::uint8_t live = g_live_use[player].load(std::memory_order_relaxed);
     namespace ni = CoopNativeInput;
     const auto own_u = static_cast<ni::Use>(own_use);
@@ -9885,11 +9871,8 @@ bool Planner::LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_sta
         // (U2), and the pound / spin / jump only while this game refuses a copy's feel (U4); else their donor.
         if (use != ni::Use::none && !LiveFamilyAllowed(n, static_cast<std::uint8_t>(use))) use = ni::Use::none;
         // U3: a bow, slingshot or hookshot use only while this game refuses a copy's shoot node and their aim is
-        // allowed (N-U4: LICHII_COOP_LIVE_AIM); the boomerang only with its harmless twin worn. Else their donor.
+        // allowed (N-U4: LICHII_COOP_LIVE_AIM). Else their donor.
         if (ni::Shoots(use) && !ni::ShotsLive()) use = ni::Use::none;
-        if (use == ni::Use::boomerang && (g_live_boomerang_ok.load(std::memory_order_relaxed) & (1u << n)) == 0) {
-            use = ni::Use::none;
-        }
         if (use != ni::Use::none && (h.uses_off & (1u << static_cast<unsigned>(use))) != 0) use = ni::Use::none;
     }
     const ni::Gates::State state = gates.Of(n);
@@ -10977,15 +10960,6 @@ std::uint8_t LiveUseOf(std::uint8_t player) {
 
 void SetLiveOwnUse(std::uint8_t player, std::uint8_t use) {
     if (player < 32) g_live_own[player].store(use, std::memory_order_relaxed);
-}
-
-void SetLiveBoomerangOk(std::uint8_t player, bool ok) {
-    if (player >= 32) return;
-    if (ok) {
-        g_live_boomerang_ok.fetch_or(1u << player, std::memory_order_relaxed);
-    } else {
-        g_live_boomerang_ok.fetch_and(~(1u << player), std::memory_order_relaxed);
-    }
 }
 
 void SetLiveHammerWorn(std::uint8_t player, bool worn) {
