@@ -33,6 +33,9 @@ struct Settings {
     // Joined through the Steam link: its link port for Steam guest links (coop::net::ClientConfig::steam_link_port);
     // 0 none. Not read from coop.ini.
     std::uint16_t steam_link_port = 0;
+    // Steam ways (design-direct-connection-0144): how the way this game joined by is called in the "ways" line
+    // (coop::net::ClientConfig::first_way). Not read from coop.ini.
+    std::string first_way = "server";
     bool enabled() const { return !server.empty(); }
 };
 

@@ -26,6 +26,7 @@
 #include "coop/protocol/messages.hpp"
 #include "coop/protocol/spawn_guard.hpp"
 #include "coop/protocol/difficulty.hpp"
+#include "coop/protocol/path_probe.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
 #include "heroes_villains.hpp"
 #include "world.hpp"
@@ -109,6 +110,10 @@ struct SessionConfig {
   // link of their own for PLAYER_SAMPLE, PLAYER_POSE and NAVI_SAMPLE (PEER_OFFER: a Steam member id, never an
   // address). Nobody else is ever offered one. Off: no offer.
   bool steam_links = true;
+  // Steam ways (design-direct-connection-0144, owner question 2): in a public game (a public join password) or an
+  // official one (dedicated) a STEAM_HERE would let strangers' games learn each other's Steam id (a guest link's
+  // PEER_OFFER names it), so there it is ignored unless this is on. Private games: always taken.
+  bool steam_ways_public = false;
   // Most PLAYER_POSE bytes a second the server sends everyone together (the
   // host's upload), shared evenly by the players; past a player's share its
   // poses wait for the next one. 0: no cap.
@@ -704,6 +709,12 @@ struct Stats {
   std::uint64_t peer_ends = 0;
   std::uint64_t peer_link_skipped = 0;
   std::uint64_t peer_link_dropped = 0;
+  // Steam ways (design-direct-connection-0144): STEAM_PATHs sent, STEAM_HEREs not taken (a public game, a seat, an id
+  // another player or the host has), way probes answered and probes that got nothing (unknown path, bad MAC, old).
+  std::uint64_t steam_paths = 0;
+  std::uint64_t steam_here_ignored = 0;
+  std::uint64_t path_probes = 0;
+  std::uint64_t path_probes_refused = 0;
   std::uint64_t host_resets = 0;   // FLAG_RESETs from the host (its save load)
   // A rejoin (its token shown) after a host's save load it missed: given the load (Session::resync_rejoiner).
   std::uint64_t rejoin_load_resyncs = 0;
@@ -887,6 +898,22 @@ class Session {
   // wrong-password count hold one relayed guest, not "this PC" (every relayed guest).
   using RelaySource = std::function<std::optional<std::array<std::uint8_t, 16>>(std::uint16_t port)>;
   void set_relay_source(RelaySource source) { relay_source_ = std::move(source); }
+  // Steam ways (design-direct-connection-0144): the host's own Steam member id (its helper's "ME"; 0: its helper is
+  // gone). With it, a joined player's STEAM_HERE gets a STEAM_PATH (the host's id, a path number, a fresh key) and the
+  // host's helper is told to EXPECT that member, so the guest's helper dials it over Steam with no lobby. 0: every
+  // STEAM_PATH is withdrawn (member 0). Never logged.
+  void set_steam_host(std::uint64_t member);
+  // What the host's helper must be told since the last call: EXPECT (expect) or FORGET a member. Never logged.
+  struct SteamOrder {
+    bool expect = false;
+    std::uint64_t member = 0;
+    bool operator==(const SteamOrder&) const = default;
+  };
+  std::vector<SteamOrder> take_steam_orders() { return std::exchange(steam_orders_, {}); }
+  // A way probe ("OCM", coop/protocol/path_probe.hpp) that came on the game port, from whichever way: the answer to
+  // send back to where it came from, or nullopt when it gets none (an unknown path, a bad MAC, an old serial, not an
+  // ask). The transport's intercept calls it before ENet sees the datagram.
+  std::optional<std::array<std::uint8_t, protocol::kPathProbeBytes>> answer_probe(std::span<const std::uint8_t> datagram);
 
   // One packet from a connection on a channel.
   void received(ConnectionId id, std::uint8_t channel,
@@ -1037,6 +1064,13 @@ class Session {
     std::uint32_t refusals = 0;
     std::uint64_t refusals_since = 0;
     std::string auto_kick_why;
+    // Steam ways (design-direct-connection-0144): the member id its STEAM_HERE named (0 none), whether the host's
+    // helper was told to EXPECT it, and its STEAM_PATH's number (0 none), key and the probe serials taken.
+    std::uint64_t steam_claim = 0;
+    bool steam_expected = false;
+    std::uint32_t path = 0;
+    protocol::PathKey path_key{};
+    protocol::ProbeWindow path_serials;
     // While awaiting_proof or held: the HELLO to admit; the nonce it was sent.
     std::optional<protocol::Hello> pending_hello;
     // While held: its knock (JOIN_KNOCK) and since when it waits.
@@ -1697,6 +1731,10 @@ class Session {
   // Twinrova's KotakeKoumeBattleManager), with no root of its own. It changes owner only when its owner is
   // unfit (paused, dead, loading, gone) or unready, never by distance, a nearer player, a chase or a stun hit.
   bool orders_root(const Object& o) const;
+  // design-deku-scrubs-231-0144: a NON-boss root a game flags battle_manager (the Scrub Brothers' group; no client
+  // sends the bit on a non-boss otherwise). It moves only from an unfit owner, or from an unready owner (its Link
+  // not in the fight) to a ready game; never by distance, a chase, a turn or a stun (DAMAGE 0).
+  bool puzzle_root(const Object& o) const;
   // Row 232: a game whose own Link a summoned piece of this boss holds (object_presence::grabbed_here) while its
   // owner's game is not held: the boss's AI answers that grab only there. None while its owner is held too.
   std::optional<ConnectionId> grab_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const;
@@ -1822,6 +1860,13 @@ class Session {
   bool may_peer_link(ConnectionId a, const Connection& ca, ConnectionId b, const Connection& cb) const;
   bool peer_linked(ConnectionId from, ConnectionId to) const;
   bool peer_poses_by_server(ConnectionId from, ConnectionId to) const;
+  // Steam ways
+  std::uint64_t steam_host_ = 0;
+  std::uint32_t next_path_ = 0;
+  std::vector<SteamOrder> steam_orders_;
+  bool steam_ways_allowed() const;
+  void on_steam_here(ConnectionId id, Connection& c, const protocol::SteamHere& m);
+  void offer_steam_path(ConnectionId id, Connection& c);
   void review_peer_links();
   void end_peer_link(std::size_t index, const char* why);
   void on_peer_link(ConnectionId id, const Connection& c, const protocol::PeerLink& m);
