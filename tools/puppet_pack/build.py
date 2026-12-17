@@ -4014,7 +4014,7 @@ def make_puppets(out, log, rec, romfs, dicts, ai_rows, sp, heaps, sound, player_
 
 
 def make_native(out, log, rec, romfs, dicts, ai_rows, sp, characters, cloth, link_projects, pvp_on, sound,
-                player_footsteps, skins=()):
+                player_footsteps, skins=(), gai=None):
     """The "native" part (parts.py): the remote players' real Player copies (native_copy.add_native_copies), with their
     rows and size-table entries. pvp_on: the pack says "pvp" (no _Pvp copy left out by the puppets part). skins
     (design-custom-models-0145 phase 3): [[id, hash, {age: project}]] of the model-only skins the puppets part made: each
@@ -4052,7 +4052,12 @@ def make_native(out, log, rec, romfs, dicts, ai_rows, sp, characters, cloth, lin
                                                   skins={v: [{"skin": sid, "project": projects[v]}
                                                              for sid, _, projects in skins or () if v in projects]
                                                          for v in VARIANTS})
-    return {"native_copies": [c["actor"] for c in native_copies]}
+    # design-native-copies-uses-0144 U2: the copies' harmless gear twins <item>_CopyGear (native_copy.add_gear_twins),
+    # only beside copies; nothing wears one until the module's Director::Equip names it for a native copy.
+    native_gear = native_copy.add_gear_twins(romfs, out_romfs, dicts, table, ai_rows,
+                                             {r["__RowId"]: r for r in gai or ()}, new_ai, new_gai, log) \
+        if native_copies else []
+    return {"native_copies": [c["actor"] for c in native_copies], "native_gear": [g["actor"] for g in native_gear]}
 
 
 def make_actors_small(out, log, rec, romfs, dicts, ai_rows, sp, stand_in_effects, enemy_forms_on):
@@ -4506,10 +4511,11 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     stages.start("native")
     made_native = part("native", lambda out, say, rec: make_native(
         out, say, rec, romfs, dicts, ai_rows, sp, characters, cloth, link_projects, pvp_on, sound, player_footsteps,
-        native_skins),
+        native_skins, gai),
         {"characters": characters, "mod": mod_key, "cloth": cloth, "link_projects": link_projects, "pvp": pvp_on,
          "sound": sound, "player_footsteps": player_footsteps, "skins": native_skins}, reads=parts.READS["native"])
     native_copies = made_native["native_copies"]
+    native_gear = made_native.get("native_gear", [])
     stages.start("actors-small")
     if side_wait:   # (the side process fetches the same forms' files into the same romfs folder: none written by both)
         side_wait.pop()()
@@ -4625,6 +4631,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "shots": shots,
         "impacts": impacts,
         "native_copies": native_copies,
+        "native_gear": native_gear,   # design-native-copies-uses-0144 U2: the copies' <item>_CopyGear twins
         **({"forms": forms} if enemy_forms_on else {}),
         "hv": hv_manifest(forms),  # design-hv-setup-menu-0144: read by the game's setup check (PACK CHANGE)
         "tunics": tunic_files,
