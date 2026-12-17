@@ -276,6 +276,15 @@ public:
     // `max_age_us` (Expire), so an ask its door entry gave up on is never asked later elsewhere with a stale starter.
     void WantOwn(std::string name, std::string scene, std::uint64_t at_us, std::uint64_t max_age_us,
                  std::uint64_t starter);
+    // fix-ganon-p2-starter-0144 P1: an event whose flow finds its anchor through its STARTER's links (Ganon's
+    // GetMasterSword: #66 EventDmLocatorWarpToStarterLinkAnchor, IsWaitEnd, linked by Enemy_DungeonBoss_Ganon in the
+    // stage files): asked by name alone it waits there for ever and the screen stays black. Asked here through the
+    // performer of our own actor named `body` (kPerformerRequest, as the boss's own StartEvent does), found when it is
+    // picked, in the same Step as the call: present and named `body`, else NOT asked (by name alone is that black),
+    // one note. Its performer busy (state 3): kept, tried again each Step (one note), until `max_age_us` (Expire).
+    // Asked exactly once: no build, no link, no by-name fallback.
+    void WantByBody(std::string name, std::string scene, std::uint64_t at_us, std::uint64_t max_age_us,
+                    std::string body);
     // deku-switches-b (0.10.1 playtest, Deku Tree): a room gimmick event started by our room's own asker. The room
     // graph acts on the asker's outputs, not on the event: the compass room's lifts rise from
     // `EventRequestActor.EventBool` (IsOn <- OR(EventBool, flag AND plate)), the slingshot ladder falls from it, the web
@@ -391,6 +400,8 @@ private:
         std::optional<int> room;  // cutscene-bleed: our Link's room when it was decided, if known
         bool held = false;        // cutscene-bleed: our Link is in another room now (Expire): not asked yet
         bool own = false;         // WantOwn: never dropped as played
+        std::string body = {};    // WantByBody: asked through this actor's performer only
+        bool busy_noted = false;  // WantByBody: its performer's busy note given
     };
     bool paused_ = false;  // cutscene-bleed (#197): our teleport is under way (Pause)
     bool current_room_asker_ = false;  // current_starter_ is a room asker: checked again just before the link
@@ -401,6 +412,7 @@ private:
     std::string current_;
     std::vector<Arg> current_args_;
     std::uint64_t current_starter_ = 0;
+    std::string current_body_;  // fix-ganon-p2-starter-0144: current_ asked through this body's performer
     std::uint64_t block_ = 0;
     Next next_ = Next::none;  // the call made last, whose return comes next
     bool malloc_failed_ = false;

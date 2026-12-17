@@ -1011,6 +1011,16 @@ std::atomic<std::uint16_t>& RefusedDeaths() {
     return mask;
 }
 
+std::string_view StarterBody(std::string_view setting) {
+    if (setting == "InsideGanonCastle_Dungeon_Boss_GetMasterSword") {
+        return "Enemy_DungeonBoss_Ganon";
+    }
+    if (setting == "InsideGanonCastle_Dungeon_BossDie_2" || setting == "InsideGanonCastle_Dungeon_BossBind0") {
+        return "Enemy_DungeonBoss_Ganon_SecondHalfBattle";
+    }
+    return {};
+}
+
 bool RefuseAsk(std::string_view name) {
     const std::uint16_t mask = RefusedDeaths().load(std::memory_order_acquire);
     if (mask == 0) {
