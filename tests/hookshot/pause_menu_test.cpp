@@ -1089,7 +1089,7 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     m.Open(Page::kSetHosting);
     CHECK(Names(m) == std::vector<std::string>{"Players when you host", "Port when you host", "Relay", "Room name",
                                                "List my room", "Password on this network",
-                                               "Ask about new players after a ban"});
+                                               "Ask about new players"});
     View v = m.view();
     CHECK(v.rows[1].value == "27510");
     CHECK(v.rows[2].value == "Squadala relay");   // (the relay: the built-in one)
@@ -2072,11 +2072,11 @@ TEST_CASE("pause tab: Host: the join password is hidden until A, shown in groups
     Session s = Hosting(1);
     m.SetSession(s);   // (no password: no row)
     m.Open(Page::kWhoCanJoin);   // (design-menu-ux 3.1: Your game > Who can join)
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Ask about new players after a ban"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Ask about new players"});
     s.password = "abcdefghijklmnopqrst";
     m.SetSession(s);
     // design-menu-ux 3.1: Join password (A shows or hides it; shown: Change join password under it)
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Ask about new players after a ban",
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Ask about new players",
                                                "Join password"});
     SelectRow(m, "Join password");
     CHECK(SelectedValue(m) == "Hidden");
@@ -2085,12 +2085,12 @@ TEST_CASE("pause tab: Host: the join password is hidden until A, shown in groups
     m.Press(Input::kDecide);   // shown: ten a line, in fives
     CHECK_FALSE(m.TakeRequest().has_value());
     View v = m.view();
-    CHECK(v.rows[2].name == "Join password");
-    CHECK(v.rows[2].value == "abcde fghij");
-    CHECK(v.rows[3].name.empty());
-    CHECK(v.rows[3].value == "klmno pqrst");
-    CHECK(v.rows[4].name == "Change join password");
-    CHECK(Fits(v.rows[4]));
+    CHECK(v.rows[3].name == "Join password");   // (under Who can join, Approve joins, Ask about new players)
+    CHECK(v.rows[3].value == "abcde fghij");
+    CHECK(v.rows[4].name.empty());
+    CHECK(v.rows[4].value == "klmno pqrst");
+    CHECK(v.rows[5].name == "Change join password");
+    CHECK(Fits(v.rows[5]));
     CHECK(Selected(m) == "Join password");
     m.Press(Input::kDown);   // A on its second line hides it too, back on the first
     CHECK(SelectedValue(m) == "klmno pqrst");
@@ -2102,10 +2102,10 @@ TEST_CASE("pause tab: Host: the join password is hidden until A, shown in groups
     m.SetSession(s);
     m.Press(Input::kDecide);
     v = m.view();
-    CHECK(v.rows[2].value == "xxxxx xxxxx");
-    CHECK(v.rows[4].value == "xxxxx xxxxx...");
-    CHECK(v.rows[5].name == "Change join password");
-    for (std::size_t i = 2; i <= 5; ++i) CHECK(Fits(v.rows[i]));
+    CHECK(v.rows[3].value == "xxxxx xxxxx");
+    CHECK(v.rows[5].value == "xxxxx xxxxx...");
+    CHECK(v.rows[6].name == "Change join password");
+    for (std::size_t i = 3; i <= 6; ++i) CHECK(Fits(v.rows[i]));
     // Another page, or the menu closed: hidden again
     m.Press(Input::kBack);
     m.Open(Page::kWhoCanJoin);
@@ -3179,14 +3179,14 @@ TEST_CASE("pause tab: kMenuPages names every page a step can open, PageWord's wo
     CHECK(have == want);
 }
 
-// design-perma-ban-0144 Phase 2: Settings > Hosting's "Ask about new players after a ban", on unless turned off.
-TEST_CASE("pause tab: Settings: Ask about new players after a ban, on unless turned off, kept in coop-options.ini") {
+// design-perma-ban-0144 Phase 2: Settings > Hosting's "Ask about new players", on unless turned off.
+TEST_CASE("pause tab: Settings: Ask about new players, on unless turned off, kept in coop-options.ini") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     CHECK(m.options().ask_new_players);
     m.Open(Page::kSetHosting);
-    SelectRow(m, "Ask about new players after a ban");
-    CHECK(RowNamed(m.view(), "Ask about new players after a ban")->on);
+    SelectRow(m, "Ask about new players");
+    CHECK(RowNamed(m.view(), "Ask about new players")->on);
     m.Press(Input::kLeft);
     CHECK_FALSE(m.options().ask_new_players);
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
@@ -3990,7 +3990,7 @@ TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Sh
     SelectRow(m, "Who can join");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kWhoCanJoin);
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Ask about new players after a ban",
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Approve joins", "Ask about new players",
                                                "Join password"});
     m.Press(Input::kBack);
     CHECK(Selected(m) == "Who can join");

@@ -151,6 +151,7 @@ TEST_CASE("lobby: the players who ask to join are kept until answered or over, w
     // design-perma-ban-0144 Phase 2: asked about after a ban (the server's chat line says why).
     CHECK(k.Take(JoinKnock{9, 600, coop::protocol::join_knock::new_player, "Saria"}) ==
           "Saria wants to join (new to you): /allow Saria or /deny Saria");
+    k.Forget(9);
     // Answered: forgotten.
     k.Forget(8);
     CHECK(k.open().empty());

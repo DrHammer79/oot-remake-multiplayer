@@ -641,7 +641,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
         if (c.id_p.empty()) ++stats_.old_games_asked;
         const std::string reason = new_player_reason(c);
         log(hello.nickname + " is held for the host: " + reason);
-        say_to(*host_, hello.nickname + " asks to join: " + reason + ". Let them in on Your game (or /allow); /deny keeps them out.");
+        say_to(*host_, hello.nickname + " asks to join: " + reason + ". /allow or /deny");   // (fits a chat line)
       }
       hold(id, c, hello, player_key, now_us);
       return;
@@ -5918,13 +5918,13 @@ bool Session::asks_new_players() const {
 }
 
 std::string Session::new_player_reason(const Connection& c) const {
-  if (c.id_p.empty()) return "their game cannot prove who they are (an older version), and you have banned a player";
-  std::string out = "new to you (you have banned a player, so the game asks you about anyone you have not played with for " +
-                    std::to_string(kKnownMinutes) + " minutes)";
+  if (c.id_p.empty()) return "their game cannot prove who they are (an older version)";
+  std::string out = "new to you (after a ban, players you have not played " + std::to_string(kKnownMinutes) +
+                    " min with wait)";
   // The first days: no older file tells who the host played with, so friends from before are asked once (4.5).
   if (const auto since = known_->since(); since && today() - *since < kKnownSinceNoteDays) {
     const std::string day = day_text(*since);
-    out += "; the game keeps who you play with since " + day.substr(5) + ", so friends from before are asked once";
+    out += "; friends from before " + day.substr(5) + " are asked once";
   }
   return out;
 }

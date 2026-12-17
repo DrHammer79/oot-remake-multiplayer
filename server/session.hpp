@@ -187,7 +187,7 @@ struct SessionConfig {
   std::uint64_t known_minute_us = 60'000'000;
   // 4.3 step 5: once the list holds a ban, a player the host does not know (kKnownMinutes played here, or let in
   // always) waits for the host's answer, as with approve_joins; an old game (no PLAYER_ID) is never known. The host's
-  // "Ask about new players after a ban" row (coop_server --no-ask-new-players: off). Only with a host_identity (else no
+  // "Ask about new players" row (coop_server --no-ask-new-players: off). Only with a host_identity (else no
   // game proves an id and nobody could be known); never on a dedicated server (nobody to ask: the newcomers door).
   bool ask_new_players = true;
   // A dedicated server's newcomers door (docs/official-game.md): closed lets in only regulars; auto_close closes it for

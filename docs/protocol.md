@@ -178,10 +178,10 @@ nothing changes for them.
   (never a seat or a game on the host's own PC). Known = 10 minutes played, or allowed; a kick or a ban takes the line
   out; `/deny always` from the host's game on the server's own PC is a kept ban. **Once the list holds a ban, every
   player the host does not know is asked about** (`JOIN_KNOCK` flag bit 2, to the host and the joiner;
-  `SessionConfig::ask_new_players`, the host's "Ask about new players after a ban" row, `coop_server
+  `SessionConfig::ask_new_players`, the host's "Ask about new players" row, `coop_server
   --no-ask-new-players`), approval on or off; an older game (no `PLAYER_ID`) is never known (its key can be copied).
   The host's chat line says why ("new to you ...", or "their game cannot prove who they are (an older version)"); the
-  first 7 days after the file was made (`# since` line) it adds that friends from before are asked once, as no older
+  first 7 days after the file was made (`# since` line) it adds "friends from before <day> are asked once", as no older
   file tells who a host played with (`coop-bans.txt` holds banned keys only, logs hold names only). At half the wait
   the host is reminded once; no answer in 600 s: `REFUSED` 9 as any knock. Stats `new_players_asked`,
   `old_games_asked`, `joins_known`.

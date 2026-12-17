@@ -112,7 +112,7 @@ either side of it (your own controls' buttons or keys), and on the title's Join 
   an older version of the game (it cannot prove who it is), waits for **Let in** as with Approve joins, and the chat says
   why. `coop-known.txt` beside `coop.ini` keeps who you played with; no older file knows that, so in the first days
   after the update a friend from before is asked once (the chat line says so). Settings > Hosting > **Ask about new
-  players after a ban** (also under Approve joins on Your game > Who can join) turns it off. A host busy in a fight is
+  players** (also under Approve joins on Your game > Who can join) turns it off. A host busy in a fight is
   reminded once; with no answer in 10 minutes the player is told the host did not let them in and can try again. The
   most players (Players) work as in a private game. The server limits each player's message rate.
 - **Each new player waits for your answer.** A public game asks you about every new player (**Approve joins**, on by

@@ -541,7 +541,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                                        "(Let in on Your game, or /allow and /deny in the chat). Applies at your next "
                                        "Host.")});
     // design-perma-ban-0144 Phase 2: under Approve joins (coop-options.ini ask_new_players; on unless turned off).
-    out.push_back({Toggle("Ask about new players after a ban", options_.ask_new_players), Act::kAskNewPlayers,
+    out.push_back({Toggle("Ask about new players", options_.ask_new_players), Act::kAskNewPlayers,
                    guest ? std::string(kYourNextHost)
                          : std::string("On: once you have banned someone, a player you have not played with for 10 minutes waits until you let "
                        "them in (Let in on Your game, or /allow and /deny in the chat). Applies at your next Host.")});
@@ -1474,7 +1474,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "Not needed: when you host, players from a private address join without the join password. "
                        "Only on a network you trust: a tunnel, a VPN or a port forward can bring others in that way."});
         // design-perma-ban-0144 Phase 2 (Settings > Hosting; also under Approve joins on Your game > Who can join).
-        out.push_back({Toggle("Ask about new players after a ban", options_.ask_new_players), Act::kAskNewPlayers,
+        out.push_back({Toggle("Ask about new players", options_.ask_new_players), Act::kAskNewPlayers,
                        "On: once you have banned someone, a player you have not played with for 10 minutes waits until you let "
                        "them in (Let in on Your game, or /allow and /deny in the chat). Applies at your next Host."});
         {
