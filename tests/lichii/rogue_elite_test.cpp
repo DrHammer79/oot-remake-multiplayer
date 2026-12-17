@@ -210,3 +210,58 @@ TEST_CASE("rogue elite: the director asks elites and champions as planned and sa
     CHECK(found);
     CHECK_FALSE(d.EliteOf(123456));
 }
+
+TEST_CASE("design-rogue-bosses B1: a boss wave holds up to 180 s, a pair until both fall") {
+    re::ChampionClock c;
+    c.SetBosses(true);
+    c.Resume(10, 0);
+    CHECK(c.HoldMostMs() == re::kBossHoldMostMs);
+    CHECK(c.Tick(100'000) == 10);  // past the champion's 90 s: still held
+    c.ChampionDone(10, 110'000, 2);
+    CHECK(c.Tick(111'000) == 10);  // one of the pair
+    c.ChampionDone(10, 120'000, 2);
+    CHECK(c.Tick(120'000) == 11);
+    // Not dead: the wave goes on at 180 s.
+    c.Resume(20, 0);
+    CHECK(c.Tick(179'999) == 20);
+    CHECK(c.Tick(180'000) == 21);
+    // Boss waves off: a 10th wave is a plain champion wave (90 s).
+    re::ChampionClock off;
+    off.Resume(10, 0);
+    CHECK(off.HoldMostMs() == re::kChampionHoldMostMs);
+    CHECK(off.Tick(90'000) == 11);
+    // Wave 15 with bosses on: a champion wave as before.
+    c.Resume(15, 0);
+    CHECK(c.HoldMostMs() == re::kChampionHoldMostMs);
+    c.Reset();
+    CHECK(c.Wave() == 1);
+    c.Resume(10, 0);
+    CHECK(c.HoldMostMs() == re::kBossHoldMostMs);  // (Reset keeps the run's setting)
+}
+
+TEST_CASE("design-rogue-bosses B1: the director asks a boss wave's boss on the run owner only, and says its bind") {
+    for (const bool owner : {true, false}) {
+        rd::Director d;
+        d.SetPlanOptions({true, 0}, owner);
+        d.Start(1, 42, 2);
+        std::uint64_t now = 0;
+        std::vector<rd::Ask> all;
+        for (int i = 0; i < 100; ++i) {
+            const auto asks = d.Tick(now, 10, 2, rd::Counts{}, rd::CapsFor(false), CoopRogueArena::Share{static_cast<std::uint8_t>(owner ? 0 : 1), 2});
+            all.insert(all.end(), asks.begin(), asks.end());
+            now += rw::kWaveRules.pulse_ms;
+            if (asks.empty() && d.Waiting() == 0) break;
+        }
+        std::size_t bosses = 0;
+        for (const auto& a : all) {
+            if (rw::IsBossIndex(a.kind)) {
+                ++bosses;
+                d.Bound(a.tag);
+            }
+        }
+        CHECK(bosses == (owner ? 2u : 0u));  // (wave 10: the Lizalfos pair)
+        bool said = false;
+        for (const auto& l : d.TakeLines()) said = said || l.find("rogue: boss MiddleBoss_Lizalfos of wave 10 up") == 0;
+        CHECK(said == owner);
+    }
+}

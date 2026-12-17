@@ -6567,7 +6567,8 @@ void Session::send_streamed(ConnectionId from, const Connection& sender, std::ui
     } else if (!same) {
       every = config_.other_scene_sample_every;
     }
-    if (peer_linked(from, id)) {   // (its Steam guest link carries it)
+    // (its Steam guest link carries it; a pose not once the sender's link poses went over its cap)
+    if (peer_linked(from, id) && !(pose && peer_poses_by_server(from, id))) {
       ++stats_.peer_link_skipped;
       continue;
     }
@@ -6609,6 +6610,9 @@ bool Session::trial_run_on() const {
 bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
                             std::uint64_t now_us) {
   namespace guard = protocol::spawn_guard;
+  // design-rogue-bosses B0: a Trial boss wave's mini-boss is a made boss only while the host's run is on; in story
+  // play (or on the official game) it is refused as any other boss body.
+  if (kind == guard::Kind::trial_boss && !trial_run_on()) kind = guard::Kind::refused;
   std::size_t live = 0;
   if (kind != guard::Kind::refused) {
     for (const auto& [oid, o] : objects_) {
@@ -6617,7 +6621,7 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
       }
     }
   }
-  const bool trial = kind == guard::Kind::enemy && trial_run_on();
+  const bool trial = (kind == guard::Kind::enemy || kind == guard::Kind::trial_boss) && trial_run_on();
   if (kind != guard::Kind::refused && spawn_far(c, spawn, now_us)) {
     ++stats_.spawn_refused_far;
     guard_refused(c, (spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...") +
@@ -6764,12 +6768,24 @@ bool Session::peer_linked(ConnectionId from, ConnectionId to) const {
   return false;
 }
 
+bool Session::peer_poses_by_server(ConnectionId from, ConnectionId to) const {
+  for (const PeerPair& p : peer_pairs_) {
+    if (p.a == from && p.b == to) return p.poses_server_a;
+    if (p.b == from && p.a == to) return p.poses_server_b;
+  }
+  return false;
+}
+
 void Session::review_peer_links() {
   for (std::size_t i = peer_pairs_.size(); i-- > 0;) {
     const PeerPair& p = peer_pairs_[i];
     const auto a = connections_.find(p.a), b = connections_.find(p.b);
     if (a == connections_.end() || b == connections_.end() || a->second.number != p.number_a ||
         b->second.number != p.number_b || !may_peer_link(p.a, a->second, p.b, b->second)) {
+      if (p.put_down) {   // (ended already: both games got PEER_END; the place changed, a new offer may come)
+        peer_pairs_.erase(peer_pairs_.begin() + static_cast<std::ptrdiff_t>(i));
+        continue;
+      }
       end_peer_link(i, "not both Steam guests in one place any more");
     }
   }
@@ -6831,6 +6847,21 @@ void Session::on_peer_link(ConnectionId id, const Connection& c, const PeerLink&
     const bool is_a = p.a == id && m.other == p.number_b;
     const bool is_b = p.b == id && m.other == p.number_a;
     if (!is_a && !is_b) break;
+    if (p.put_down) return;   // (ended: late words from either game change nothing)
+    if (m.worse) {
+      // A game saw the link later than the server path for 5 s (PeerLinks): end it for both, keep the pair so this
+      // place offers it no new link (review_peer_links drops it once the place changes).
+      p.put_down = true;
+      p.up_a = p.up_b = false;
+      ++stats_.peer_ends;
+      send(p.a, kChannelSession, PeerEnd{p.number_b, p.link});
+      send(p.b, kChannelSession, PeerEnd{p.number_a, p.link});
+      log("players " + std::to_string(p.number_a) + " and " + std::to_string(p.number_b) + ": Steam guest link " +
+          std::to_string(p.link) + " put down by player " + std::to_string(c.number) +
+          " (later than the server path); their streams go through the server");
+      return;
+    }
+    (is_a ? p.poses_server_a : p.poses_server_b) = m.poses_by_server;
     const bool was = p.up_a && p.up_b;
     (is_a ? p.up_a : p.up_b) = m.up;
     const bool now = p.up_a && p.up_b;
@@ -6842,7 +6873,6 @@ void Session::on_peer_link(ConnectionId id, const Connection& c, const PeerLink&
     return;
   }
   ++stats_.peer_link_dropped;
-  (void)c;
 }
 
 }  // namespace coop::server

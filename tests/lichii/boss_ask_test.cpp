@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "coop_boss_ask.h"
+#include "coop_rogue_boss.h"
 
 using CoopBossAsk::Book;
 using CoopBossAsk::Boss;
@@ -142,4 +143,18 @@ TEST_CASE("boss ask: a new owner's first ask is new, and an owner's count never 
     REQUIRE(second);
     CHECK(*second != *first);
     CHECK(fresh);
+}
+
+TEST_CASE("design-rogue-bosses B0: a Trial run's mini-boss kind's scene is refused (trial_refused), solo too") {
+    Book b;  // nothing published (Solo): only the rogue list counts
+    const char* kLose = "GerudoFortress_MiddleBossLose";
+    CHECK(b.Gate(kLose, kS) == Verdict::pass);
+    CoopRogueBoss::Live l;
+    l.address = 0x2000;
+    l.actor = "Enemy_MiddleBoss_GerudoThief";  // (a kind with boss-asked scenes, coop_boss_watch.h kAskScenes)
+    CoopRogueBoss::TheRegistry().Publish({l});
+    CHECK(b.Gate(kLose, kS) == Verdict::trial_refused);
+    CHECK(b.Gate("InsideTheDekuTree_BossRoomDoor", kS) == Verdict::pass);  // another request: the game decides
+    CoopRogueBoss::TheRegistry().Clear();
+    CHECK(b.Gate(kLose, kS) == Verdict::pass);
 }

@@ -1086,6 +1086,13 @@ try {
     $script:KitLocalVramAtLoad = $null
     Remove-Item env:RX_VK_TEST_VRAM_MB -ErrorAction SilentlyContinue
     Check ($script:KitLocalRunKeys -contains 'RX_VK_TEST_VRAM_MB') 'vram env: a run key, put back after the starts'
+    # (fix-local-games-vram-over-allowance-0144: the share also for the v4 game's vram-share.txt, and marked as the kit's)
+    Set-KitLocalEnvironment 2 27561 'pw' 0 -VramMB 4096
+    Check ($env:OOT_COOP_VRAM_SHARE -eq '4096' -and $script:KitV4VramShareMB -eq 4096) "vram share file: a local game's start carries its share to Start-KitV4Play ($($script:KitV4VramShareMB)) and names it the kit's"
+    Set-KitLocalEnvironment 1 27561 'pw' 0
+    Check ($null -eq $env:OOT_COOP_VRAM_SHARE -and $script:KitV4VramShareMB -eq 0) 'vram share file: one game: no share, nothing named'
+    Check ($script:KitLocalRunKeys -contains 'OOT_COOP_VRAM_SHARE') 'vram share file: OOT_COOP_VRAM_SHARE is a run key, put back after the starts'
+    Remove-Item env:RX_VK_TEST_VRAM_MB -ErrorAction SilentlyContinue
     # (v3 start, 8 GB card, 2 games: each game starts with 4096; the name is gone after)
     $global:vramSeen = @{}
     $launchVram = { param($exe, $p) $global:vramSeen[$p] = "$env:RX_VK_TEST_VRAM_MB"; & $launch508 $exe $p }
@@ -1127,12 +1134,22 @@ try {
         $global:vramSeen = @{}
         [void](Start-KitLocalCoopV4 $kitV 'install' 2 6>$null)
         Check ($global:vramSeen.Count -eq 0) 'vram v4 start: 4 GB card, 2 games: no builder started'
+        # (fix-local-games-vram-over-allowance-0144, row 1542: the running games, game 1 started alone included, take the share in play)
+        foreach ($s in 1..3) { Remove-Item -LiteralPath (Get-KitV4VramFile (Get-KitV4ProfileDir 'install' $s)) -Force -ErrorAction SilentlyContinue }
+        $w = @(Set-KitV4RunningVramShare 'install' @(1, 2) 4096)
+        $f1 = Get-KitV4VramFile (Get-KitV4ProfileDir 'install' 1)
+        Check (($w -join ',') -eq '1,2' -and ([System.IO.File]::ReadAllText($f1)).Trim() -eq '4096' -and -not (Test-Path -LiteralPath (Get-KitV4VramFile (Get-KitV4ProfileDir 'install' 3)))) "vram running: games 1 and 2 that run get the share in their vram-share.txt, no other seat ($($w -join ','))"
+        Check (@(Set-KitV4RunningVramShare 'install' @(1, 2) 0).Count -eq 0) 'vram running: no share (no card read): nothing written'
+        Write-File (Join-Path (Get-KitV4ProfileDir 'install' 2) 'longshot_env.txt') "RX_VK_TEST_VRAM_MB=3000`r`n"
+        Check ((@(Set-KitV4RunningVramShare 'install' @(1, 2) 2730) -join ',') -eq '1') 'vram running: a seat whose player set RX_VK_TEST_VRAM_MB is left alone'
+        Remove-Item -LiteralPath (Join-Path (Get-KitV4ProfileDir 'install' 2) 'longshot_env.txt') -Force
     }
     Check ($null -eq $env:RX_VK_TEST_VRAM_MB) 'vram v4 start: the name is gone after'
     # (every start and restart of a local session passes the share: v3/v4 restarts of game 1, seats, adds)
     $lcV = [System.IO.File]::ReadAllText((Join-Path $scripts 'local-coop.ps1'))
     Check (([regex]::Matches($lcV, 'Set-KitLocalEnvironment [^\r\n]*-VramMB ')).Count -eq 5 -and ([regex]::Matches($lcV, '(?m)^\s+[^#\r\n]*Set-KitLocalEnvironment ')).Count -eq 5) 'vram: all 5 game starts of Set-KitLocalEnvironment pass -VramMB'
     Check (([regex]::Matches($lcV, 'Restart-KitLocal(Host|HostV4|SeatV4) [^\r\n]*-VramMB \$vram\.Share')).Count -eq 3) 'vram: the restarts of game 1 (v3, v4) and of a seat (v4) pass the session''s share'
+    Check ($lcV -match 'Set-KitV4RunningVramShare \$Install \(@\(@\(1\) \+ \$running\) \| Sort-Object -Unique\) \$vram\.Share') 'vram: the v4 add (Start the games) gives game 1 and every running game the share'
     # (Solo / online / one game: the name is set nowhere else in the kit)
     $other = @(Get-ChildItem -LiteralPath $scripts -Filter '*.ps1' | Where-Object { $_.Name -ne 'local-coop.ps1' -and ([System.IO.File]::ReadAllText($_.FullName)).Contains('RX_VK_TEST_VRAM_MB') } | ForEach-Object { $_.Name })
     Check ($other.Count -eq 0) "vram: no other kit script sets RX_VK_TEST_VRAM_MB (Solo and online untouched) ($($other -join ', '))"

@@ -283,7 +283,7 @@ struct ViewDefault {
 };
 constexpr ViewDefault kViewKeys[] = {
     {"LICHII_COOP_HUD", "1"},          {"LICHII_COOP_CHAT_KEY", "T"}, {"LICHII_COOP_SHOW_PLAYERS", "0"},
-    {"LICHII_COOP_MAP", "1"},          {"LICHII_COOP_MAP_NAMES", "1"},
+    {"LICHII_COOP_MAP", "1"},          {"LICHII_COOP_MAP_NAMES", "1"},    {"LICHII_COOP_OTHERS_MODELS", "1"},
 };
 
 // The value `text` gives a view key: its line's, else the default.
@@ -519,6 +519,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
         o.come_back_start = come_back == std::optional<std::string>("start");
     }
     o.map_names = !Off(IniGet(options_ini, "LICHII_COOP_MAP_NAMES"));
+    o.others_models = !Off(IniGet(options_ini, "LICHII_COOP_OTHERS_MODELS"));   // (on unless 0: design-custom-models-0145)
     o.enemy_hearts = On(IniGet(options_ini, "LICHII_COOP_ENEMY_HEARTS"));   // (off unless on: design-enemy-health-display)
     // The relay lines Host.bat reads too (coop-options.ini, "Advanced: relay"): the Multiplayer tab's Host uses them
     // the same way. Read only: the menu writes none of them.
@@ -646,6 +647,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
                           : IniUnset(o, "LICHII_COOP_COME_BACK");
     o = IniUnset(o, "LICHII_COOP_HUD_SIZE");   // (0.11.8's "Player list" size, removed: a kit's old line goes)
     o = map_names ? IniUnset(o, "LICHII_COOP_MAP_NAMES") : IniSet(o, "LICHII_COOP_MAP_NAMES", "0", false);
+    o = others_models ? IniUnset(o, "LICHII_COOP_OTHERS_MODELS") : IniSet(o, "LICHII_COOP_OTHERS_MODELS", "0", false);
     o = enemy_hearts ? IniSet(o, "LICHII_COOP_ENEMY_HEARTS", "1", false) : IniUnset(o, "LICHII_COOP_ENEMY_HEARTS");
     options_ini = std::move(o);
 }
@@ -698,6 +700,7 @@ std::vector<std::pair<std::string, std::string>> Options::Environment() const {
         {"LICHII_COOP_VOICE_MIC", voice_mic},
         {"LICHII_COOP_MAP", map_players ? "" : "0"},
         {"LICHII_COOP_MAP_NAMES", map_names ? "" : "0"},
+        {"LICHII_COOP_OTHERS_MODELS", others_models ? "" : "0"},
         {"LICHII_COOP_ENEMY_HEARTS", enemy_hearts ? "1" : ""},
         {"LICHII_COOP_COME_BACK", !come_back ? "0" : come_back_start ? "start" : ""},
     };

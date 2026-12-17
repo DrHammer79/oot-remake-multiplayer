@@ -26,11 +26,12 @@ Shared& TheShared() {
 }
 
 std::string Short(std::uint8_t kind) {
-    if (kind >= CoopRogueWaves::kKinds.size()) {
+    const CoopRogueWaves::KindRow* row = CoopRogueWaves::RowAt(kind);
+    if (row == nullptr) {
         return "?";
     }
     constexpr std::string_view kPrefix = "Enemy_";
-    return std::string(CoopRogueWaves::kKinds[kind].actor.substr(kPrefix.size()));
+    return std::string(row->actor.substr(kPrefix.size()));
 }
 
 }  // namespace
@@ -84,7 +85,10 @@ Caps CapsFor(bool session) {
 }
 
 void Director::Start(std::uint32_t run_id, std::uint64_t seed, unsigned players) {
+    const auto options = options_;  // (design-rogue-bosses B1: the run's plan options outlive the reset)
+    const bool owner = owner_;
     *this = Director{};
+    SetPlanOptions(options, owner);
     running_ = true;
     run_id_ = run_id;
     seed_ = seed;
@@ -93,7 +97,10 @@ void Director::Start(std::uint32_t run_id, std::uint64_t seed, unsigned players)
 
 void Director::Resume(std::uint32_t run_id, std::uint64_t seed, std::uint16_t wave, std::uint32_t made_index,
                       unsigned players) {
+    const auto options = options_;
+    const bool owner = owner_;
     *this = Director{};
+    SetPlanOptions(options, owner);
     running_ = true;
     run_id_ = run_id;
     seed_ = seed;
@@ -123,15 +130,18 @@ std::uint8_t DayKind(std::uint8_t kind, std::uint16_t wave) {
 }
 
 void Director::PlanWave(std::uint16_t wave, unsigned players, std::uint32_t skip, CoopRogueArena::Share share) {
-    const auto plan = CoopRogueWaves::Plan(seed_, wave, players);
+    const auto plan = CoopRogueWaves::Plan(seed_, wave, players, options_);
+    // design-rogue-bosses B1: the boss entries (the plan's first) are the run owner's; the rest share by their index
+    // after them (the same shares as a wave with no boss: a guest's share never makes a boss).
+    const std::size_t bosses = CoopRogueWaves::BossEntries(plan);
     WaveCount& c = waves_[wave];
     c.budget = CoopRogueWaves::Budget(wave, players);
     c.share = share;
     share_ = share;
     c.planned = 0;
     for (std::size_t i = 0; i < plan.size(); ++i) {
-        if (!CoopRogueArena::Mine(static_cast<std::uint32_t>(i), share)) {
-            continue;   // (F2: another game's share)
+        if (i < bosses ? !owner_ : !CoopRogueArena::Mine(static_cast<std::uint32_t>(i - bosses), share)) {
+            continue;   // (F2: another game's share; a boss: the run owner's)
         }
         ++c.planned;
         if (i >= skip) {
@@ -241,6 +251,12 @@ void Director::Bound(std::uint64_t tag) {
                              (tell ? std::string(*tell) : std::string("none (N4 not scanned)")));
         }
     }
+    // design-rogue-bosses B1: a boss says so at its bind (the B-N lines follow it: coop_rogue_boss.h Watch).
+    if (CoopRogueWaves::IsBossIndex(it->second.kind)) {
+        const auto pct = CoopRogueElite::PercentsOf(it->second.wave, false);
+        lines_.push_back("rogue: boss " + Short(it->second.kind) + " of wave " + std::to_string(it->second.wave) +
+                         " up: life " + std::to_string(pct.life) + "% damage " + std::to_string(pct.damage) + "%");
+    }
     if (const auto c = waves_.find(it->second.wave); c != waves_.end()) {
         ++c->second.made;
     }
@@ -264,10 +280,11 @@ void Director::GaveUp(std::uint64_t tag) {
 }
 
 std::optional<Kill> Director::KillOf(const Entry& e) {
-    if (e.kind >= CoopRogueWaves::kKinds.size()) {
+    const CoopRogueWaves::KindRow* row = CoopRogueWaves::RowAt(e.kind);
+    if (row == nullptr) {
         return std::nullopt;
     }
-    Kill k{e.kind, e.elite, e.wave, CoopRogueWaves::XpOf(CoopRogueWaves::kKinds[e.kind], e.elite)};
+    Kill k{e.kind, e.elite, e.wave, CoopRogueWaves::XpOf(*row, e.elite)};
     ++kills_;
     xp_ += k.xp;
     return k;

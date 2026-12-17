@@ -174,6 +174,13 @@ Row Choice(std::string name, std::string value) {
     return r;
 }
 
+// design-custom-models-0145: model ids are compared without case (the kit drops a second folder of the same id so).
+bool SameModel(const std::string& a, const std::string& b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
+               return std::tolower(x) == std::tolower(y);
+           });
+}
+
 Row Toggle(std::string name, bool on) {
     Row r;
     r.name = std::move(name);
@@ -1239,6 +1246,16 @@ std::vector<Menu::Line> Menu::Lines() const {
         } else {
             out.push_back({PageRow("Customize Link", "Colours"), Act::kOpenCustomize, kCustomizeHelp});
         }
+        if (!models_.empty()) {   // design-custom-models-0145 phase 2: your custom model (the kit's coop-models)
+            out.push_back({Choice("Model", model_.empty() ? std::string("Link") : model_), Act::kModel,
+                           "Your Link as a custom model from your coop-models folder, from the next start. Players with "
+                           "the same model installed see it; the others see Link."});
+            if (!SameModel(model_, model_worn_)) {
+                out.push_back({Action("Restart to wear it", model_restart_armed_ ? std::string("Press again") : std::string()),
+                               Act::kModelRestart,
+                               "The model applies at the next start. Press twice to restart the game now (save first)."});
+            }
+        }
         out.push_back({PageRow("Settings", ""), Act::kOpenSettings, kSettingsHelp});   // (M17: a button, no value)
         // design-rogue-core P1b: on the title (no file played, no Game rules page there) Trial of Courage starts from
         // here too, with no Host or Join; the pause tab reaches it by Game rules > Game modes.
@@ -1502,6 +1519,11 @@ std::vector<Menu::Line> Menu::Lines() const {
                        "dungeon maps (not the world map). Off: neither shows them."});
         out.push_back({Toggle("Names on map", options_.map_names), Act::kMapNames,
                        "Each player's name beside their arrow on the maps. Off: the arrows only."});
+        if (!models_.empty()) {   // (design-custom-models-0145 phase 2)
+            out.push_back({Toggle("Show others' custom models", options_.others_models), Act::kOthersModels,
+                           "Other players in a custom model you have installed too show as that model. Off: they "
+                           "show as Link. From the next start."});
+        }
         if (char_ages_.shown) {   // a Character Select pick per age (coop_char_ages.h)
             out.push_back({Toggle("Character by age", char_ages_.on), Act::kCharAges,
                            "On: a character for child Link and one for adult Link. The one you pick on the "
@@ -3274,6 +3296,14 @@ void Menu::Decide(Act act) {
         typing_act_ = act;
         typing_fresh_ = false;
         break;
+    case Act::kModelRestart:   // (design-custom-models-0145 phase 2: twice, as the Mods tab's Restart)
+        if (!model_restart_armed_) {
+            model_restart_armed_ = true;
+        } else {
+            model_restart_armed_ = false;
+            request_ = Request{Request::Kind::kRestart, {}};
+        }
+        break;
     case Act::kLook:
     case Act::kPlayers:
     case Act::kVoiceMode:
@@ -3300,6 +3330,8 @@ void Menu::Decide(Act act) {
     case Act::kVoice:
     case Act::kMapPlayers:
     case Act::kMapNames:
+    case Act::kOthersModels:
+    case Act::kModel:
     case Act::kEnemyHearts:
     case Act::kCharAges:
     case Act::kSameNetwork:
@@ -3544,6 +3576,23 @@ void Menu::Change(Act act, int step) {
         options_.map_names = step > 0 ? true : step < 0 ? false : !options_.map_names;
         request_ = Request{Request::Kind::kSave, {}};
         break;
+    case Act::kOthersModels:
+        options_.others_models = step > 0 ? true : step < 0 ? false : !options_.others_models;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    case Act::kModel: {   // (Link, then each model; round)
+        if (models_.empty()) break;
+        const std::size_t n = models_.size() + 1;
+        std::size_t i = 0;
+        for (std::size_t k = 0; k < models_.size(); ++k) {
+            if (SameModel(models_[k], model_)) i = k + 1;
+        }
+        i = (i + (step < 0 ? n - 1 : 1)) % n;
+        model_ = i == 0 ? std::string() : models_[i - 1];
+        model_restart_armed_ = false;
+        request_ = Request{Request::Kind::kModel, model_};
+        break;
+    }
     case Act::kListRoom:
         options_.list_room = step > 0 ? true : step < 0 ? false : !options_.list_room;
         request_ = Request{Request::Kind::kSave, {}};
@@ -4426,6 +4475,17 @@ std::vector<CoopLookMenu::Shape> Menu::Picture() const {
     return page_ == Page::kCustomize ? customize_.view().picture : std::vector<CoopLookMenu::Shape>{};
 }
 
+void Menu::SetModels(std::vector<std::string> ids, std::string worn) {
+    std::string known;   // (the pack's own spelling of it; a model no longer in the pack: worn as Link)
+    for (const auto& id : ids) {
+        if (known.empty() && SameModel(id, worn)) known = id;
+    }
+    models_ = std::move(ids);
+    model_worn_ = known;
+    model_ = model_worn_;
+    model_restart_armed_ = false;
+}
+
 void Menu::TakeCustomize() {
     if (auto look = customize_.TakeChange()) {
         look_ = *look;
@@ -4650,6 +4710,8 @@ Page Menu::SettingsGroup(Act act) {
         return Page::kSetControls;
     case Act::kMapPlayers: case Act::kMapNames:
         return Page::kSetMap;
+    case Act::kOthersModels:
+        return Page::kSetYou;
     case Act::kPlayers: case Act::kRoom: case Act::kListRoom: case Act::kSameNetwork: case Act::kHostPort: case Act::kRelay:
         return Page::kSetHosting;
     case Act::kSaveSet: case Act::kNgPlus: case Act::kOriginal: case Act::kAutoRejoin: case Act::kComeBack:

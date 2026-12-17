@@ -668,6 +668,7 @@ function Use-KitPuppetPack([string]$Manifest, [string]$ToolDir, [string[]]$Missi
             }
         }
         elseif ($env:LICHII_COOP_SELF_TUNIC) { Remove-Item env:LICHII_COOP_SELF_TUNIC }
+        [void](Set-KitCoopModelEnv (Get-KitPackProfileDir (Split-Path -Parent $Manifest)) (Split-Path -Parent $Manifest))   # (design-custom-models-0145)
         if ($want -and -not $self -and (Get-KitTunic $want) -ne 'green') {
             Write-Host "Your Link stays green: the puppet pack has no tunic of your colour. $script:KitPackRemake"
         }
@@ -676,6 +677,7 @@ function Use-KitPuppetPack([string]$Manifest, [string]$ToolDir, [string[]]$Missi
     foreach ($line in $Missing) { Write-Host $line }
     if ($env:LICHII_COOP_PUPPET) { Remove-Item env:LICHII_COOP_PUPPET; Write-Host 'Option: LICHII_COOP_PUPPET off (no pack)' }
     if ($env:LICHII_COOP_SELF_TUNIC) { Remove-Item env:LICHII_COOP_SELF_TUNIC }
+    if ($env:LICHII_COOP_SKIN) { Remove-Item env:LICHII_COOP_SKIN }
     return $false
 }
 
@@ -3434,6 +3436,11 @@ function Get-PuppetPackHint([string]$Manifest, [string]$ToolDir) {
         if ($json.liftable -eq $true -and -not (@(Get-KitPackArgs '' '' '') -like '--puppet-liftable*')) {
             return "Puppet pack: made with lifting on, so other players' young Link did not show. $script:KitPackRemake"
         }
+        # design-custom-models-0145: a model put into, changed in or taken out of <profile>\coop-models since.
+        $models = Get-KitCoopModelsKey (Get-KitPackProfileDir (Split-Path -Parent $Manifest))
+        if ("$($json.models_key)" -ne $models) {
+            return "Puppet pack: made with other custom models than the ones in coop-models now. $script:KitPackRemake"
+        }
         $tool = Get-PuppetToolHash $ToolDir
         if ($tool -and $json.tool_sha256 -and $json.tool_sha256 -ne $tool) {
             return "Puppet pack: made by another version of the pack tool. $script:KitPackRemake (for the latest puppet fixes)"
@@ -3640,6 +3647,164 @@ function Get-KitDownload([string[]]$Urls, [string]$To, [string]$Sha256, [string[
     return ($failed -join '; ')
 }
 
+# design-custom-models-0145 phase 1: installed custom models. One folder = one model in <profile>\coop-models (never in
+# mods: there it would replace Link for everyone). Each becomes a skin of the pack, made on this PC (build.py --skin
+# ID=FOLDER; the checks K1-K10 are the pack tool's, tools\puppet_pack\coop_models.py, and a refused model is left out
+# alone with its line). The id: coop-model.json's "id" when it is 1-20 letters/digits, else the folder's name cut to
+# them. At most $script:KitCoopModelsMax, by id; a second folder with an id already taken is left out. Nothing is ever
+# downloaded: another player's model shows only when this PC has the same files (the same hash).
+$script:KitCoopModelsMax = 8
+function Get-KitCoopModelsDir([string]$ProfileDir) {
+    if (-not $ProfileDir) { return '' }
+    return (Join-Path $ProfileDir 'coop-models')
+}
+
+function Get-KitCoopModelId([string]$Folder) {
+    $meta = Join-Path $Folder 'coop-model.json'
+    if (Test-Path -LiteralPath $meta -PathType Leaf) {
+        try {
+            $id = "$(([System.IO.File]::ReadAllText($meta) | ConvertFrom-Json -ErrorAction Stop).id)"
+            if ($id -cmatch '^[A-Za-z0-9]{1,20}$') { return $id }
+        } catch { }
+    }
+    $id = ((Split-Path -Leaf $Folder) -replace '[^A-Za-z0-9]', '')
+    if ($id.Length -gt 20) { $id = $id.Substring(0, 20) }
+    return $id
+}
+
+# [{ Id; Folder }] of the installed models, sorted by id (case-blind), at most $script:KitCoopModelsMax.
+function Get-KitCoopModels([string]$ProfileDir) {
+    $dir = Get-KitCoopModelsDir $ProfileDir
+    if (-not $dir -or -not (Test-Path -LiteralPath $dir -PathType Container)) { return @() }
+    $seen = @{}
+    $out = @()
+    $folders = @(Get-ChildItem -LiteralPath $dir -Directory -ErrorAction SilentlyContinue |
+        Where-Object { -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and $_.Name -notlike '_*' })
+    $rows = @(foreach ($f in $folders) { [pscustomobject]@{ Id = (Get-KitCoopModelId $f.FullName); Folder = $f.FullName } })
+    foreach ($r in @($rows | Where-Object { $_.Id } | Sort-Object { $_.Id.ToLowerInvariant() }, Folder)) {
+        $k = $r.Id.ToLowerInvariant()
+        if ($seen.ContainsKey($k)) { continue }
+        $seen[$k] = $true
+        $out += $r
+        if ($out.Count -ge $script:KitCoopModelsMax) { break }
+    }
+    return $out
+}
+
+# The installed models' key (each id, file path, size and write time): another key makes the pack again
+# (Get-PuppetPackHint, coop_puppet.json "models_key"). '' with none.
+function Get-KitCoopModelsKey([string]$ProfileDir) {
+    $models = @(Get-KitCoopModels $ProfileDir)
+    if (-not $models) { return '' }
+    $lines = foreach ($m in $models) {
+        "model|$($m.Id)"
+        foreach ($f in @(Get-ChildItem -LiteralPath $m.Folder -Recurse -File -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+            "$($f.FullName.Substring($m.Folder.Length).ToLowerInvariant())|$($f.Length)|$($f.LastWriteTimeUtc.Ticks)"
+        }
+    }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes(($lines -join "`n")))
+        return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+    } finally { $sha.Dispose() }
+}
+
+# The profile folder of a pack folder (<profile>\mods\coop-puppet or _coop-puppet.new): '' when that is no folder.
+function Get-KitPackProfileDir([string]$PackDir) {
+    if (-not $PackDir) { return '' }
+    $mods = Split-Path -Parent $PackDir
+    if (-not $mods -or (Split-Path -Leaf $mods) -ne 'mods') { return '' }
+    return (Split-Path -Parent $mods)
+}
+
+# The pack command's model arguments: --skin ID=FOLDER per installed model and --models-key; none without models.
+function Get-KitCoopModelArgs([string]$ProfileDir) {
+    $models = @(Get-KitCoopModels $ProfileDir)
+    if (-not $models) { return @() }
+    $a = @()
+    foreach ($m in $models) { $a += @('--skin', "$($m.Id)=$($m.Folder)") }
+    return ($a + @('--models-key', (Get-KitCoopModelsKey $ProfileDir)))
+}
+
+# design-custom-models-0145 phase 2: your own Link in the model you wear. The pack made each model's own Player pack
+# per age (coop_puppet.json skins[].self_files: {romfs path: file beside the pack}); the one you wear is put over
+# romfs\Pack\Actor\Player_<Age>.pack.zs for you only, as your own tunic is (Set-KitSelfTunic). What was there before
+# (the pack's own liftable Player_Child, or nothing) is kept in coop_skin_self\_base and put back when you wear Link
+# again. Returns the files put in.
+function Set-KitSelfModel([string]$PackDir, [string]$Id) {
+    $romfs = Join-Path $PackDir 'romfs'
+    $base = Join-Path $PackDir 'coop_skin_self\_base'
+    $put = [ordered]@{}
+    if ($Id) {
+        try {
+            $json = [System.IO.File]::ReadAllText((Join-Path $PackDir 'coop_puppet.json')) | ConvertFrom-Json -ErrorAction Stop
+            foreach ($s in @($json.skins)) {
+                if ("$($s.id)" -ine $Id -or -not $s.self_files) { continue }
+                foreach ($f in $s.self_files.PSObject.Properties) {
+                    if ($f.Name -match '^Pack/Actor/Player_(Adult|Child)\.pack\.zs$' -and "$($f.Value)" -match '^coop_skin_self/[A-Za-z0-9]{1,20}/Player_(Adult|Child)\.pack\.zs$') {
+                        $src = Join-Path $PackDir $f.Value
+                        if (Test-Path -LiteralPath $src -PathType Leaf) { $put[$f.Name] = $src }
+                    }
+                }
+            }
+        } catch { $put = [ordered]@{} }
+    }
+    foreach ($v in 'Adult', 'Child') {
+        $rel = "Pack/Actor/Player_$v.pack.zs"
+        $dst = Join-Path $romfs $rel
+        $keep = Join-Path $base "Player_$v.pack.zs"
+        $none = Join-Path $base "Player_$v.none"
+        if ($put.Contains($rel)) {
+            # (the pack's own file kept once: a second start in a model never keeps the model's copy as the base)
+            if (-not (Test-Path -LiteralPath $keep) -and -not (Test-Path -LiteralPath $none)) {
+                New-Item -ItemType Directory -Force -Path $base | Out-Null
+                if (Test-Path -LiteralPath $dst -PathType Leaf) { Copy-Item -LiteralPath $dst -Destination $keep -Force }
+                else { [System.IO.File]::WriteAllText($none, '') }
+            }
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+            Copy-Item -LiteralPath $put[$rel] -Destination $dst -Force
+        } elseif (Test-Path -LiteralPath $keep) {
+            Copy-Item -LiteralPath $keep -Destination $dst -Force
+            Remove-Item -LiteralPath $keep -Force
+        } elseif (Test-Path -LiteralPath $none) {
+            if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force }
+            Remove-Item -LiteralPath $none -Force
+        }
+    }
+    return @($put.Keys)
+}
+
+# The model you wear: <profile>\coop-model.txt (its first line, an installed model's id; empty or no file: Link). The
+# game gets it as LICHII_COOP_SKIN (CoopPuppetConfig: it sends that model's hash as MOD_DATA coop/skin). Returns the id
+# or ''. LICHII_COOP_SKINS=0: off (nothing worn, nothing sent, nobody shown in a model).
+function Set-KitCoopModelEnv([string]$ProfileDir, [string]$PackDir = '') {
+    $id = ''
+    $file = if ($ProfileDir) { Join-Path $ProfileDir 'coop-model.txt' } else { '' }
+    if ($env:LICHII_COOP_SKINS -notmatch '^(0|off)$' -and $file -and (Test-Path -LiteralPath $file -PathType Leaf)) {
+        $first = "$(@(Get-Content -LiteralPath $file -TotalCount 1 -ErrorAction SilentlyContinue))".Trim()
+        $known = @(Get-KitCoopModels $ProfileDir | Where-Object { $_.Id -ieq $first })
+        if ($first -and $known) { $id = $known[0].Id }
+        elseif ($first) { Write-Host "Your Link: coop-model.txt names '$first', which is no model in coop-models: you stay Link." }
+    }
+    if (-not $PackDir -and $ProfileDir) { $PackDir = Join-Path $ProfileDir 'mods\coop-puppet' }
+    # Phase 2: your own Link in it (its Player packs over the pack's), or back to the pack's own.
+    $own = if ($PackDir -and (Test-Path -LiteralPath (Join-Path $PackDir 'coop_puppet.json'))) { @(Set-KitSelfModel $PackDir $id) } else { @() }
+    if ($id -and -not $own.Count) { Write-Host "Your model: $id is not in the puppet pack yet (it is made at the next pack make): you stay Link for now." }
+    if ($id) { $env:LICHII_COOP_SKIN = $id; Write-Host "Your model: $id (the others see it when they have the same model installed)." }
+    elseif ($env:LICHII_COOP_SKIN) { Remove-Item env:LICHII_COOP_SKIN }
+    # Phase 2: the menu's Model row: the models the pack has (LICHII_COOP_MODELS, "A,B") and the file its choice goes to.
+    $ids = @()
+    if ($env:LICHII_COOP_SKINS -notmatch '^(0|off)$' -and $PackDir) {
+        try {
+            $json = [System.IO.File]::ReadAllText((Join-Path $PackDir 'coop_puppet.json')) | ConvertFrom-Json -ErrorAction Stop
+            $ids = @(@($json.skins) | ForEach-Object { "$($_.id)" } | Where-Object { $_ -cmatch '^[A-Za-z0-9]{1,20}$' })
+        } catch { $ids = @() }
+    }
+    if ($ids.Count) { $env:LICHII_COOP_MODELS = $ids -join ',' } elseif ($env:LICHII_COOP_MODELS) { Remove-Item env:LICHII_COOP_MODELS }
+    if ($file) { $env:LICHII_COOP_MODEL_FILE = $file } elseif ($env:LICHII_COOP_MODEL_FILE) { Remove-Item env:LICHII_COOP_MODEL_FILE }
+    return $id
+}
+
 # The kit's puppet pack command, one place for every caller (puppet-pack.ps1, make-puppet-pack.cmd, the
 # test kits' jobs): python's arguments for tools\puppet_pack\build.py from the game file $From into the pack folder $Mod.
 # --title-rows / --pause-tab: the title's Host, Join and Co-op Settings rows and the pause menu's Multiplayer tab. They
@@ -3678,6 +3843,8 @@ function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod, [string]$Vo
     $a = @('-I', '-B', '-u', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--puppet-pvp=auto', '--enemy-forms', '--puppet-carry')
     if ($VoiceCache) { $a += @('--voice-cache', $VoiceCache) }
     if ($PartsStore) { $a += @('--parts-store', $PartsStore) }
+    # design-custom-models-0145: the models installed in <profile>\coop-models (the pack folder's profile)
+    $a += @(Get-KitCoopModelArgs (Get-KitPackProfileDir $Mod))
     return $a
 }
 
@@ -3894,6 +4061,55 @@ function Get-KitV4KeepBase([string[]]$Entries, [string]$SettingsPath) {
 # in the profile's run log; the run before's is kept as squadala-run.1.log. Returns the builder's process.
 # $script:KitV4PlayRun (tests): a scriptblock (program, arguments, run log) -> a process-like object.
 $script:KitV4PlayRun = $null
+# fix-local-games-vram-over-allowance-0144 (row 1542: two games on an 8 GB card, each over the driver's allowance, both
+# 'device lost'): the share a local game starts with (local-coop.ps1 Set-KitLocalEnvironment) is read once, at its start, so a game that runs already when the session grows
+# (game 1 started alone, then Start the games / Start missing games) kept the whole card. Every game the kit starts on
+# Longshot 4 therefore reads its share of the card from its profile's squadala\vram-share.txt too: Longshot's own
+# RX_VK_TEST_ALLOWED_FILE (gpu/vk/vk_vma.cpp vram_usage: the file's MB bound the driver's allowance, read again once a
+# second; 0 or no file = the driver's), which every rule that gives memory back reads (texture budget, compaction, shadows,
+# mirrors). One game: 0. A local session writes its share there for every game it starts and every game that runs
+# (local-coop.ps1 Add-KitLocalCoopV4), so a running game shrinks in play. The player's own RX_VK_TEST_ALLOWED_FILE (the
+# environment, unless it is a kit file inherited from a game, or the first longshot_env.txt the game reads) is kept.
+$script:KitV4VramFileName = 'vram-share.txt'
+$script:KitV4VramFileAtLoad = $env:RX_VK_TEST_ALLOWED_FILE
+if ($script:KitV4VramFileAtLoad -and ([System.IO.Path]::GetFileName($script:KitV4VramFileAtLoad) -eq $script:KitV4VramFileName)) { $script:KitV4VramFileAtLoad = $null }
+# (the share in MB of the next Start-KitV4Play, set by local-coop.ps1 Set-KitLocalEnvironment; taken and put back to 0)
+$script:KitV4VramShareMB = 0
+function Get-KitV4VramFile([string]$ProfileDir) { return (Join-Path (Join-Path $ProfileDir 'squadala') $script:KitV4VramFileName) }
+# True when the first of $Files that is there sets $Name (a line <name>=<value>, not a note).
+function Test-KitEnvFileSets([string[]]$Files, [string]$Name) {
+    foreach ($f in @($Files | Where-Object { $_ })) {
+        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
+        $t = ''
+        try { $t = [System.IO.File]::ReadAllText($f) } catch { }
+        return ($t -match ('(?m)^[\uFEFF\s]*' + [regex]::Escape($Name) + '[ \t]*=[ \t]*[^\s#]'))
+    }
+    return $false
+}
+# The switch files a Longshot 4 game of $ProfileDir reads, the first there is taken (build-core game_env.rs file_of).
+function Get-KitV4EnvFiles([string]$ProfileDir, [string]$GameDir) {
+    if ($env:HOS_ENV_FILE) { return @($env:HOS_ENV_FILE) }
+    $f = @()
+    if ($ProfileDir) { $f += (Join-Path $ProfileDir 'longshot_env.txt') }
+    if ($GameDir) { $f += @((Join-Path $GameDir 'config\longshot_env.txt'), (Join-Path $GameDir 'longshot_env.txt')) }
+    return $f
+}
+# Whether the games of $ProfileDir read the kit's share file (false: the player's own RX_VK_TEST_ALLOWED_FILE).
+function Test-KitV4VramFileOurs([string]$ProfileDir, [string]$GameDir) {
+    if ($script:KitV4VramFileAtLoad) { return $false }
+    return (-not (Test-KitEnvFileSets (Get-KitV4EnvFiles $ProfileDir $GameDir) 'RX_VK_TEST_ALLOWED_FILE'))
+}
+# Writes $MB (0: the driver's allowance) to the profile's share file; true when written.
+function Set-KitV4VramShare([string]$ProfileDir, [int]$MB) {
+    if (-not $ProfileDir) { return $false }
+    $f = Get-KitV4VramFile $ProfileDir
+    try {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $f) | Out-Null
+        [System.IO.File]::WriteAllText($f, "$([math]::Max(0, $MB))`r`n")
+        return $true
+    } catch { return $false }
+}
+
 # Run values outlive Longshot's own restart (fix-v4-restart-runset, patch-v4 0032): the builder starts the game again
 # without LONGSHOT_SET (build-driver play.rs ONE_OFF_VARS), so the whole run list (LONGSHOT_SET's and $Set's, $Set winning)
 # also goes in LONGSHOT_KEEP, with LONGSHOT_KEEP_BASE from the profile's settings.toml (Get-KitV4KeepBase), for this start's
@@ -3925,7 +4141,14 @@ function Start-KitV4Play($Layout, [string[]]$Set = @()) {
     $a = @('play', '--profile', $Layout.Profile)
     foreach ($s in $Set) { $a += @('--set', $s) }
     $a += @('--output', 'user')
-    $had = @{ LONGSHOT_CACHE = $env:LONGSHOT_CACHE; LONGSHOT_KEEP = $env:LONGSHOT_KEEP; LONGSHOT_KEEP_BASE = $env:LONGSHOT_KEEP_BASE }
+    $had = @{ LONGSHOT_CACHE = $env:LONGSHOT_CACHE; LONGSHOT_KEEP = $env:LONGSHOT_KEEP; LONGSHOT_KEEP_BASE = $env:LONGSHOT_KEEP_BASE
+        RX_VK_TEST_ALLOWED_FILE = $env:RX_VK_TEST_ALLOWED_FILE }
+    # (fix-local-games-vram-over-allowance-0144: the game's share of the card, read again in play; one game: 0)
+    $share = $script:KitV4VramShareMB
+    $script:KitV4VramShareMB = 0
+    if ($Layout -and $Layout.Profile -and (Test-KitV4VramFileOurs $Layout.Profile $Layout.GameDir) -and (Set-KitV4VramShare $Layout.Profile $share)) {
+        $env:RX_VK_TEST_ALLOWED_FILE = Get-KitV4VramFile $Layout.Profile
+    }
     try {
         if ($keepList.Count) {
             $env:LONGSHOT_KEEP = $keepList -join ','
@@ -4026,15 +4249,29 @@ function Get-KitNucleusErrorFiles([string[]]$Dirs, [int]$Max = 3) {
 # HardwareInformation.qwMemorySize (Win32_VideoController.AdapterRAM stops at 4 GB). @() when unreadable; never
 # throws. $script:KitGpuMemoryOf: tests (a scriptblock returning @{ Name; GB } items).
 $script:KitGpuMemoryOf = $null
+# Whether a display class entry (its MatchingDeviceId, e.g. pci\ven_1002&dev_7312) is an adapter of $Present (the PNP
+# device ids Windows lists now). Nothing listed, or an entry with no id: true (as before: never a card less).
+function Test-KitGpuPresent([string]$MatchingId, [string[]]$Present) {
+    $Present = @($Present | Where-Object { $_ })
+    if (-not $MatchingId -or -not $Present.Count) { return $true }
+    foreach ($d in $Present) { if ($d.StartsWith($MatchingId, [System.StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    return $false
+}
 function Get-KitGpuMemory {
     if ($script:KitGpuMemoryOf) { return @(& $script:KitGpuMemoryOf) }
     $out = @()
+    # (fix-local-games-vram-over-allowance-0144: the class key keeps the entries of cards no longer in the PC; one of them, larger
+    # than the card there is, would give each local game a share over its half. Only the adapters Windows has now, when it
+    # says which: Test-KitGpuPresent)
+    $present = @()
+    try { $present = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { "$($_.PNPDeviceID)" } | Where-Object { $_ }) } catch { }
     try {
         $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
         # (SilentlyContinue: the class's Properties key refuses a plain user; Stop would end the whole list there)
         foreach ($key in @(Get-ChildItem -LiteralPath $class -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) {
             $p = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
             if (-not $p -or -not $p.DriverDesc) { continue }
+            if (-not (Test-KitGpuPresent "$($p.MatchingDeviceId)" $present)) { continue }
             $m = $p.'HardwareInformation.qwMemorySize'
             if ($null -eq $m) { $m = $p.'HardwareInformation.MemorySize' }
             if ($m -is [byte[]]) { $m = if ($m.Length -ge 8) { [BitConverter]::ToUInt64($m, 0) } elseif ($m.Length -ge 4) { [BitConverter]::ToUInt32($m, 0) } else { 0 } }

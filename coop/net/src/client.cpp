@@ -288,6 +288,7 @@ void Client::open_peer_links() {
     if (state_ == State::connected) send_raw(link, proto::kChannelSession);
   };
   c.log = config_.log;
+  c.server_now_us = [this]() -> std::uint64_t { return state_ == State::connected ? server_now_us() : 0; };
   peer_links_ = std::make_unique<PeerLinks>(std::move(c));
 }
 
@@ -708,6 +709,7 @@ void Client::on_receive(const std::uint8_t* data, std::size_t size,
     ++rejected_;
     return;
   }
+  if (peer_links_) peer_links_->heard(message);   // (Steam guest links: the server path's lateness, link check)
   on_connected_message(std::move(message), channel);
 }
 

@@ -30,6 +30,7 @@
 #include "coop_race_mode.h"
 #include "coop_rogue_arena.h"   // field arena F1: the arena rows, the field start refusal, dusk
 #include "coop_rogue_director.h"
+#include "coop_core_switches.h"     // design-rogue-bosses B1: LICHII_COOP_TRIAL_BOSSES
 #include "coop_rogue_elite.h"      // P2: the champion wave's clock hold
 #include "coop_rogue_kit.h"
 #include "coop_rogue_records.h"
@@ -530,7 +531,10 @@ void StartRun(State& s) {
     g_result.clear();
     g_record = false;
     const std::uint64_t now = NowMs();
-    g_run.Start(now, NewRunId(), NewSeed(), g_arena, a.session ? std::uint8_t{0} : CoopRogue::kFlagSoloPause);
+    // design-rogue-bosses B1: the host's boss waves switch rides trial_run's flags (every game plans the same).
+    const std::uint8_t flags = static_cast<std::uint8_t>((a.session ? 0u : CoopRogue::kFlagSoloPause) |
+                                                         (CoopCoreSwitches::TrialBosses() ? CoopRogue::kFlagBosses : 0u));
+    g_run.Start(now, NewRunId(), NewSeed(), g_arena, flags);
     CoopRogue::SetFlagsLocal(true);   // (before the trip to the title: design 3 REVIEW FIX, timing)
     g_in_arena = false;
     g_said_state = CoopRogue::RunState::gather;
@@ -903,6 +907,7 @@ void RunFrame(State& s, std::uint64_t now) {
         // P2: the clock with the champion hold. A new run starts it at wave 1; a host change (or a clock out of step
         // with the run's wave) goes on from the run's wave as beginning now (that wave may run up to one wave long).
         const std::uint16_t run_wave = std::max<std::uint16_t>(clock.wave, 1);
+        g_champion_clock.SetBosses((clock.flags & CoopRogue::kFlagBosses) != 0);  // design-rogue-bosses B1
         if (clock.run_id != g_champion_clock_run || g_champion_clock.Wave() != run_wave) {
             if (run_wave == 1) {
                 g_champion_clock.Reset();
@@ -919,17 +924,23 @@ void RunFrame(State& s, std::uint64_t now) {
         for (const CoopRogueDirector::Kill& k : CoopRogueDirector::TakeKills()) {
             g_run.AddKill(k.xp);
             AddXpLocked(k.xp);
-            if (k.kind < CoopRogueWaves::kKinds.size() &&
-                CoopRogueWaves::kKinds[k.kind].tier == CoopRogueWaves::Tier::champion) {
+            const CoopRogueWaves::KindRow* row = CoopRogueWaves::RowAt(k.kind);
+            if (row != nullptr && row->tier == CoopRogueWaves::Tier::champion) {
                 g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms);
                 Log("champion of wave " + std::to_string(k.wave) + " down at " +
                     std::to_string(clock.elapsed_ms) + " ms");
+            }
+            // design-rogue-bosses B1: a boss wave holds until its boss falls (a pair: both).
+            if (const CoopRogueWaves::BossRow* boss = CoopRogueWaves::BossAt(k.kind)) {
+                g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms, boss->pair ? 2u : 1u);
+                Log("boss " + std::string(boss->kind.actor) + " of wave " + std::to_string(k.wave) + " down at " +
+                    std::to_string(clock.elapsed_ms) + " ms (xp " + std::to_string(k.xp) + ")");
             }
         }
         if (g_champion_clock.Holding(clock.elapsed_ms) && !g_champion_held) {
             g_champion_held = true;
             Log("wave " + std::to_string(g_champion_clock.Wave()) +
-                " held for its champion (at most " + std::to_string(CoopRogueElite::kChampionHoldMostMs / 1000) +
+                " held for its champion (at most " + std::to_string(g_champion_clock.HoldMostMs() / 1000) +
                 " s from its start)");
         }
         if (const std::uint16_t w = g_champion_clock.Tick(clock.elapsed_ms); w > clock.wave) {
@@ -993,6 +1004,7 @@ void PublishRun(std::uint64_t now) {
         v.wave = r.wave;
         v.arena = r.arena;
         v.players = static_cast<std::uint8_t>(r.party_size == 0 ? 1 : r.party_size);
+        v.bosses = (r.flags & CoopRogue::kFlagBosses) != 0;  // design-rogue-bosses B1
         v.share = ShareNow();
     }
     if (v == said) return;
