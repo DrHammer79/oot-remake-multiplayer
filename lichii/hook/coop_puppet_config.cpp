@@ -34,6 +34,9 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
     // puppet. CoopNativePlayerGame::Switch reads it the same way.
     const auto native = env("LICHII_COOP_NATIVE_PLAYER");
     settings.native_player = !(native == "0" || native == "off" || native == "OFF" || native == "Off");
+    // design-native-copies-default-0144 P1 (Planner::PlainMove): on unless 0/off; =0 brings back the row-431 rule.
+    const auto body = env("LICHII_COOP_NATIVE_BODY");
+    settings.native_body = !(body == "0" || body == "off" || body == "OFF" || body == "Off");
     bool pack_plain = false;
     if (const auto tunics = env("LICHII_COOP_TUNICS"); tunics == "0" || tunics == "off") {
         settings.tunics = false;

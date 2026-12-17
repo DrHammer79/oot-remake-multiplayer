@@ -2372,6 +2372,10 @@ struct PlannerSettings {
     // default stays false for the planner tests, the kit's From() sets it): the other
     // player is the game's own Player_<Age>, made and then left alone.
     bool native_player = false;
+    // design-native-copies-default-0144 P1: LICHII_COOP_NATIVE_BODY (on unless 0/off; coop_puppet_config.cpp reads it):
+    // a player in plain move (Planner::PlainMove) is shown by their real Player also while their poses come. Off: the
+    // row-431 rule (their look donor whenever their poses come). A kill switch for one release (P5 removes it).
+    bool native_body = true;
     bool debug = false;           // LICHII_COOP_TEST_PUPPET: one more, beside you,
                                   // wearing your own gear
     std::uint64_t debug_delay_ms = 3000;  // after the scene is known
@@ -2606,6 +2610,13 @@ public:
     // handed to it at once and back once they have been moving for kNativeBackMs (Plan; no flicker, Director's
     // swap keeps the copy drawn). No animation known yet: moves.
     static bool NativeMoves(const Remote& r);
+    // design-native-copies-default-0144 P1: PLAIN MOVE, the one test that picks the body shown for a player whose poses
+    // come: their real Player (driven by their move stick at our frame rate) while they only stand and move
+    // (NativeMoves) with nothing in hand (PLAYER_EQUIP drawn bits 0; unset = an older sender: nothing drawn), not
+    // downed (DBNO), and their newest sample is fresh (sample_age_ms <= CoopNativeKeep::kFreshMs; unset = not known:
+    // fresh). Anything else is an action: their look donor shows their pose. Holders, the lift ring and our carrier
+    // keep their own rules (Plan).
+    static bool PlainMove(const Remote& r);
     // Whether AS command `name` is one of the Player's own stand-and-move commands (kNativeMoveCommands; "" = none
     // playing counts as one). NativeMoves for the sender's command; Director::NativeSettle for the real Player's own.
     static bool IsNativeMoveCommand(std::string_view name);
@@ -2663,6 +2674,15 @@ private:
         bool seen = false;
         std::uint64_t moving_since_ms = 0;
         bool lift_near = false;  // row 312: LiftNear's last answer (its hysteresis)
+        // design-native-copies-default-0144 P1: the 5 s 'native body' line (Plan): frames planned under the plain-move
+        // test, frames shown live, swaps between the two bodies, plain moves dropped only for a late sample.
+        std::uint64_t body_since_ms = 0;
+        std::uint32_t body_frames = 0;
+        std::uint32_t body_live = 0;
+        std::uint32_t body_swaps = 0;
+        std::uint32_t body_drops = 0;
+        bool body_was_live = false;
+        bool body_known = false;
     };
     std::map<std::uint8_t, MovesHold> moves_hold_;
     // fix-native-adopt-freeze-cause-0144 (CapNatives): SetNativeHeld, the players given a real Player by the last
