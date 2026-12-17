@@ -1837,6 +1837,55 @@ TEST_CASE("pause tab (tabs-overhaul-01110 step 2): native mode leaves the Map's 
     CHECK(p.MinusTab() == -1);
 }
 
+TEST_CASE("pause tab (rca-mp-tab-after-host-left-0144): the R / ZR that opens ours stays the game's while held, once") {
+    for (const std::uint64_t right : {kPadR, kPadZR}) {
+        Page p = UsablePage();
+        p.SetMinusTabsUsable(true);
+        p.SetMinusNative(true);
+        std::uint64_t now = 1000;
+        p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+        // Held for 5 reads (the game reads the pad several times a frame): every read has it, one step only.
+        for (int i = 0; i < 5; ++i) {
+            CHECK((p.OnPad(right, now + 10 + i) & right) != 0);
+            CHECK(p.MinusTab() == 0);
+        }
+        CHECK(p.TakeStripSound() == nullptr);
+        // B, + and - stay the game's beside it; A and the D-pad stay ours.
+        CHECK((p.OnPad(right | kPadB, now + 16) & (right | kPadB)) == (right | kPadB));
+        CHECK((p.OnPad(right | kPadA, now + 17) & kPadA) == 0);
+        CHECK((p.OnPad(right | kPadA, now + 17) & right) != 0);
+        // Let go, then again: a new press is ours (R steps to Lobby, ZR pages), kept from the game.
+        p.OnPad(0, now + 20);
+        CHECK((p.OnPad(right, now + 22) & right) == 0);
+        CHECK(p.MinusTab() == (right == kPadR ? 1 : 0));
+        CHECK((p.OnPad(right, now + 24) & right) == 0);
+        p.OnPad(0, now + 26);
+    }
+    // The module puts the Map back (CoopMenu_00 never came) with R still held: no new step onto ours.
+    Page p = UsablePage();
+    p.SetMinusTabsUsable(true);
+    p.SetMinusNative(true);
+    std::uint64_t now = 1000;
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+    p.OnPad(kPadR, now + 10);
+    REQUIRE(p.MinusTab() == 0);
+    p.MinusToMap();
+    for (int i = 0; i < 3; ++i) {
+        p.OnPad(kPadR, now + 12 + i);
+        CHECK(p.MinusTab() == -1);
+    }
+    p.OnPad(0, now + 16);
+    p.OnPad(kPadR, now + 18);
+    CHECK(p.MinusTab() == 0);
+    // Without native mode nothing of this: the R that opens ours is kept from the game as before.
+    Page c = UsablePage();
+    c.SetMinusTabsUsable(true);
+    c.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+    CHECK((c.OnPad(kPadR, now + 10) & kPadR) == 0);
+    CHECK((c.OnPad(kPadR, now + 11) & kPadR) == 0);
+    CHECK(c.MinusTab() == 0);
+}
+
 TEST_CASE("pause tab (tabs-overhaul-01110 step 2): without native mode the Map's ZR stays the game's and R is kept from it") {
     Page p = UsablePage();
     p.SetMinusTabsUsable(true);
