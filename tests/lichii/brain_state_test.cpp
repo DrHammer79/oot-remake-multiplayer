@@ -2031,3 +2031,30 @@ TEST_CASE("brain state: a fight line names its boss's owner, from an owner's lin
     CHECK(FightLineOwner("Enemy_DungeonBoss_Ganondorf copy p3 rows") == 0);
     CHECK(FightLineOwner("owner changes 9") == 0);
 }
+
+TEST_CASE("fix-twinrova-merge-0144: ForceMerge sets a sister's own DungeonBossKotake_IsDamagedDie once, no key: nothing") {
+    constexpr std::uint64_t kKotake = 0x1100000, kKoume = 0x1200000, kBoardK = 0x2100000;
+    constexpr char kMergeKey[] = "DungeonBossKotake_IsDamagedDie";
+    FakeGuest g;
+    g.Blackboard(kKotake, kBoardK, {}, {{"IsRequestEvent", 0}, {kMergeKey, 0}});
+    Table t;
+    t.Publish(std::vector<Member>{{kKotake, Role::owner, 1, "Enemy_DungeonBoss_Kotake", false},
+                                  {kKoume, Role::copy, 2, "Enemy_DungeonBoss_Koume", false}});
+    Frame(t, g);
+    t.TakeNotes();
+    CHECK(MergeKeysOf("Enemy_DungeonBoss_Twinrova").empty());
+    CHECK(t.ForceMerge("Enemy_DungeonBoss_Twinrova") == 0);
+    CHECK(t.ForceMerge("Enemy_DungeonBoss_Kotake") == kKotake);
+    for (int i = 0; i < 3; ++i) Frame(t, g);
+    CHECK(g.sets == std::vector<std::string>{kMergeKey});
+    CHECK(g.Bool(kBoardK, 1));
+    CHECK_FALSE(g.Bool(kBoardK, 0));  // her ask flag is her own AI's
+    // Koume's brain not there (gone, or loading): nothing set, one note, no call.
+    g.sets.clear();
+    CHECK(t.ForceMerge("Enemy_DungeonBoss_Koume") == kKoume);
+    for (int i = 0; i < 3; ++i) Frame(t, g);
+    CHECK(g.sets.empty());
+    int said = 0;
+    for (const auto& n : t.TakeNotes()) said += n.find("IsDamagedDie not found: not set") != std::string::npos;
+    CHECK(said == 1);
+}

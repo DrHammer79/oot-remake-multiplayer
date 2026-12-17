@@ -218,3 +218,16 @@ TEST_CASE("fix-boss-end-hold-0144: a dead copy's held end passes at 5 s, a live 
     for (std::uint64_t t = kS; t <= kS + CoopBossAsk::kHoldDeadUs; t += 16'000) lines.Gate(kDie, t);
     CHECK(lines.TakeLines().size() <= 4);
 }
+
+TEST_CASE("fix-twinrova-merge-0144: a dead copy's MiddleDemo passes at 5 s, a live copy's is still held at 60 s") {
+    const char* kMerge = "SageOfSpirit_BossChange";
+    Book dead;
+    dead.Publish(std::vector<Boss>{{0x7000, "Enemy_DungeonBoss_Kotake", true, true}});
+    CHECK(dead.Gate(kMerge, 1 * kS) == Verdict::hold);
+    CHECK(dead.Gate(kMerge, 1 * kS + CoopBossAsk::kHoldDeadUs - 1) == Verdict::hold);
+    CHECK(dead.Gate(kMerge, 1 * kS + CoopBossAsk::kHoldDeadUs) == Verdict::held_too_long);
+    Book alive;
+    alive.Publish(std::vector<Boss>{{0x7000, "Enemy_DungeonBoss_Kotake", true, false}});
+    CHECK(alive.Gate(kMerge, 1 * kS) == Verdict::hold);
+    CHECK(alive.Gate(kMerge, 61 * kS) == Verdict::hold);
+}

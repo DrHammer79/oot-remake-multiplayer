@@ -131,10 +131,12 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
             return Verdict::pass;
         }
         copy_here = true;
-        const std::uint64_t max = scene->key == "Arrest"                              ? kHoldArrestUs
+        // fix-twinrova-merge-0144 P1: a DEAD copy's MiddleDemo (the sisters' merge) is held kHoldDeadUs too.
+        const std::uint64_t max = scene->key == "Arrest"                                  ? kHoldArrestUs
+                                  : scene->key == "MiddleDemo" && b.dead                    ? kHoldDeadUs
                                   : scene->key == "Appear" || scene->key == "MiddleDemo" ? kHoldMaxUs
-                                  : b.dead                                              ? kHoldDeadUs
-                                                                                        : kHoldMaxUs;
+                                  : b.dead                                                  ? kHoldDeadUs
+                                                                                            : kHoldMaxUs;
         hold_max = std::min(hold_max, max);
         const auto c = copies_.find(b.key);
         if (c != copies_.end() && c->second.asked_at != 0 && now_us >= c->second.asked_at &&
