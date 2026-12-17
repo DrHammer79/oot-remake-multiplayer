@@ -2433,6 +2433,12 @@ constexpr u64 kGuardEuWord = 0x13a0;      // EquipmentUser (table + kPartsEquipm
 // call: the copy's Life is no longer made invincible (that list hid the hit reaction on the attacker's screen).
 // Row 382: then the lock-on switches of the same bodies (NextAim: the shown one a target, the parked one none, and
 // our lock handed to the shown one at a swap). The calc thread, at the svc cave.
+// Whether the PvP walk registered the shield caller (RegisterPvpShieldCaller): else only the horse copies use it.
+std::atomic<bool>& PvpShieldForPvp() {
+    static std::atomic<bool> on{false};
+    return on;
+}
+
 class PvpShieldCaller {
 public:
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
@@ -2454,6 +2460,9 @@ public:
                 // never runs a frame with our lock on the parked body.
                 if (++aim_chain_ >= kAimChain) return std::nullopt;
                 return NextAim(guest, main_base);
+            } else if (was == Pending::horse) {
+                // design-epona-p4-fail-0144 P2: registered for the seat switch only (PvP never on): nothing more.
+                if (!PvpShieldForPvp().load()) return std::nullopt;
             } else if (was == Pending::hand) {
                 if (++hand_calls_ <= 8 || hand_calls_ % 200 == 0) {
                     LOG_INFO(Core, "coop: pvp native: P{}'s lock-on handed to their shown _Pvp body {:#x} (the "
@@ -2464,6 +2473,13 @@ public:
             }
         } else {
             aim_chain_ = 0;
+            if (!PvpShieldForPvp().load()) {
+                // design-epona-p4-fail-0144 P2: this caller was registered for the seat switch only (PvP never on):
+                // the horse copies' ride prompt, nothing of PvP's.
+                auto horse = NextHorse(guest, main_base);
+                if (horse) pending_ = Pending::horse;
+                return horse;
+            }
             PublishLives(guest);  // gap 7: once a frame, also with PvP off (then none)
             // design-boss-target-steer-0142: phase 0 reads (no boss of ours: nothing); phase 1 may ask one Set.
             auto boss_set = CoopBoss::AimFrame(guest, main_base);
@@ -2471,6 +2487,11 @@ public:
             if (boss_set) {
                 pending_ = Pending::boss;
                 return boss_set;
+            }
+            // design-epona-p4-fail-0144 P2: before the PvP-off return below, so it works with PvP off.
+            if (auto horse = NextHorse(guest, main_base)) {
+                pending_ = Pending::horse;
+                return horse;
             }
         }
         if (main_base == 0 || pending_ != Pending::none || !CoopPvpNativeGame::On()) {
@@ -2734,7 +2755,47 @@ private:
         return c;
     }
 
-    enum class Pending : std::uint8_t { none, aim, hand, boss };  // boss: design-boss-target-steer-0142 P1
+    // design-epona-p4-fail-0144 P2 (coop_ride.h NoRidePrompt; only with LICHII_COOP_HORSE_SEAT, whose horse copies are
+    // the game's own Epona): each copy's AttentionSender gets our reason bit through the game's valid switch, the same
+    // call as CopyAim's, so our Link is never offered 'Ride' on another player's horse. No copies: no read, no call.
+    std::optional<CoopPuppet::Call> NextHorse(CoopPuppet::Guest& guest, std::uint64_t main_base) {
+        static_assert(CoopRide::NoRidePrompt::kReason == CoopPvpNative::kAimReason);
+        std::vector<CoopRide::NoRidePrompt::Copy> copies;
+        if (main_base != 0 && !CoopRide::CopyHorseActors().empty()) {
+            for (const CoopPose::CopyTarget& t : CoopRide::PoseTargets(CoopSpawn::TheDirector().Live())) {
+                if (!CoopRide::IsCopyHorse(t.actor)) continue;
+                CoopRide::NoRidePrompt::Copy c;
+                c.number = t.number;
+                c.actor = t.actor;
+                u64 table = 0;
+                if (!guest.Read(t.actor + kActorComponents, &table, 8) || table == 0 ||
+                    !guest.Read(table + CoopPvpNative::kComponentAttentionSender, &c.sender, 8) || c.sender == 0 ||
+                    !guest.Read(c.sender + CoopPvpNative::kSenderReasons, &c.reasons, sizeof c.reasons)) {
+                    continue;
+                }
+                copies.push_back(c);
+            }
+        } else if (!horse_seen_) {
+            return std::nullopt;
+        }
+        horse_seen_ = !copies.empty();
+        auto step = horse_prompt_.Frame(copies);
+        for (const auto& line : step.lines) LOG_INFO(Core, "coop: ride: {}", line);
+        for (const auto& line : step.warnings) LOG_WARNING(Core, "coop: ride: {}", line);
+        for (const u64 actor : step.refuse) CoopRide::RefuseCopyHorse(actor, true);
+        if (!step.call) return std::nullopt;
+        horse_prompt_.Called(*step.call);
+        CoopPuppet::Call c;
+        c.function = main_base + CoopPvpNative::kSenderChangeValid;
+        c.x[0] = step.call->sender;
+        c.x[1] = CoopRide::NoRidePrompt::kReason;
+        c.x[2] = 0;
+        return c;
+    }
+    CoopRide::NoRidePrompt horse_prompt_;
+    bool horse_seen_ = false;  // copies were read last frame (an empty frame then clears the prompt's memory)
+
+    enum class Pending : std::uint8_t { none, aim, hand, boss, horse };  // boss: design-boss-target-steer-0142 P1
     static constexpr unsigned kAimChain = 8;  // calls chained in one frame (a swap is 3: on, hand-over, off)
     unsigned aim_chain_ = 0;
     std::pair<std::uint32_t, u64> hand_key_{CoopPvpNative::kNoLockId, 0};
@@ -2756,6 +2817,19 @@ private:
 PvpShieldCaller& ThePvpShield() {
     static PvpShieldCaller caller;
     return caller;
+}
+// The shield caller is registered once: by the PvP walk (ReadPvpCopies), or by the seat switch's hold
+// (design-epona-p4-fail-0144 P2: the horse copies' ride prompt, PvP off too). Any thread.
+void RegisterPvpShieldCaller(bool for_pvp) {
+    if (for_pvp) PvpShieldForPvp().store(true);
+    static const bool once = [] {
+        CoopSvc::AddCaller(kPvpShieldCallerOrder, [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                                     std::uint64_t /*now_ms*/) {
+            return ThePvpShield().Next(guest, after_call, result, TheBossMain().load());
+        });
+        return true;
+    }();
+    (void)once;
 }
 
 // Gap 4 (reports/pvp-native-hit.md; coop_pvp_native.h "Native hits on the victim"): each live _Pvp body's slot-0
@@ -7352,14 +7426,7 @@ private:
             CoopPvpNative::TheCopySteps().Reset();
             return;
         }
-        static const bool shield_caller = [] {
-            CoopSvc::AddCaller(kPvpShieldCallerOrder, [](CoopPuppet::Guest& guest, bool after_call,
-                                                         std::uint64_t result, std::uint64_t /*now_ms*/) {
-                return ThePvpShield().Next(guest, after_call, result, TheBossMain().load());
-            });
-            return true;
-        }();
-        (void)shield_caller;
+        RegisterPvpShieldCaller(true);
         static const bool blade_caller = [] {
             CoopSvc::AddCaller(kPvpBladeCallerOrder, [](CoopPuppet::Guest& guest, bool after_call,
                                                         std::uint64_t /*result*/, std::uint64_t now_ms) {
@@ -9482,6 +9549,7 @@ private:
                 held.push_back(horse);
             }
             TheMover().Hold(std::move(held), CoopHold::MasksFor(1));
+            RegisterPvpShieldCaller(false);  // design-epona-p4-fail-0144 P2: the copies' ride prompt off, PvP off too
         }
         if (const auto ours = sync_.TakeOursNow(); release_ && !ours.empty()) {
             std::vector<u64> no_replay;
