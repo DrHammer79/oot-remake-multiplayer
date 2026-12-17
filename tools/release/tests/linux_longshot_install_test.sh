@@ -367,7 +367,7 @@ os.makedirs(os.path.join(mod, "coop_look"), exist_ok=True)
 open(os.path.join(mod, "coop_look", "gear.bin"), "w").write("g")
 os.makedirs(os.path.join(mod, "coop_self"), exist_ok=True)   # (your own green copy: fix-pack-stale-why-0144)
 open(os.path.join(mod, "coop_self", "green.Angin_Tile_S_Alb.bntx.zs"), "w").write("s")
-open(os.path.join(mod, "coop_puppet.json"), "w").write('{"body": "%s", "look_files": {"gear": "coop_look/gear.bin"}}' % os.environ.get("FAKE_PACK_BODY", ""))
+open(os.path.join(mod, "coop_puppet.json"), "w").write('{"body": "%s", "tunics": {"green": []}, "look_files": {"gear": "coop_look/gear.bin"}}' % os.environ.get("FAKE_PACK_BODY", ""))
 PY
 export PACK_RUNS="$tmp/pack-runs.txt"; : >"$PACK_RUNS"
 pk=$sq/profile/mods/coop-puppet
