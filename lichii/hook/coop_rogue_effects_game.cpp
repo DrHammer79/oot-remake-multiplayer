@@ -820,7 +820,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
 }
 
-std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<std::uint64_t()>& attacker) {
+std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<std::uint64_t()>& attacker,
+                      const std::function<std::uint32_t()>& strength) {
     if (sum > 0 && CoopRogueMake::TheEffectCopies().Any()) {
         // P1b (design N4): a live copy of another player's effect actor (a run's bomb, bombchu or nut) hit our own
         // Link here: dropped, PvP off. By the record's attacker only (an enemy's hit in the same frames is taken).
@@ -845,7 +846,7 @@ std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<
     }
     // design-rogue-item-upgrades-0144 4.1: a hit of one of our items (never a made actor's: Judge said not ours) takes
     // its SCALE rows here, before Might; its MAKE / COND go to the calc thread.
-    const std::int32_t item_sum = ours ? j.sum : CoopRogueItemsGame::OnHit(life, j.sum, by);
+    const std::int32_t item_sum = ours ? j.sum : CoopRogueItemsGame::OnHit(life, j.sum, by, strength);
     return CoopRogueEffectsLinkGame::OnOther(life, item_sum, by, ours, frozen);
 }
 

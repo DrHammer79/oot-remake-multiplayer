@@ -138,7 +138,7 @@ TEST_CASE("rogue arsenal: item rows (design-rogue-item-upgrades-0144 appendix A2
         CHECK(r.max_level == 3);
         CHECK(r.live != r.trial);
     }
-    CHECK(items == 27);
+    CHECK(items == 38);   // design-rogue-weapon-upgrades-0144 W1a: + 11 weapon rows
     // P1a's live rows: the scale and make blocks (no open proof); every cond row is a trial row (U10 / U1 / U2).
     for (const std::string_view id :
          {"razor_boomerang", "keen_arrows", "bomb_arrows", "blast_seeds", "twin_blast", "spin_burst", "heavy_hammer"}) {
@@ -260,4 +260,93 @@ TEST_CASE("rogue arsenal: rows of every phase read back by field name (P0a, P0b,
     CHECK(ra::Find("heart_vessel")->amount[4] == 6);
     CHECK(ra::Find("magic_font")->cooldown_ms[0] == 2000);
     CHECK(ra::Find("magic_font")->ward_ms[0] == 0);
+}
+
+TEST_CASE("rogue arsenal: the held weapons' rows (design-rogue-weapon-upgrades-0144 section 4, W1a)") {
+    CHECK(ra::FamilyOf(ra::Item::kokiri_sword) == ra::Item::sword);
+    CHECK(ra::FamilyOf(ra::Item::master_sword) == ra::Item::sword);
+    CHECK(ra::FamilyOf(ra::Item::great_sword) == ra::Item::sword);
+    CHECK(ra::FamilyOf(ra::Item::hammer) == ra::Item::hammer);
+    // Covers per held weapon id (Kokiri 1, Master 2, Biggoron 3, Giant 4, Broken 5, Hammer 6, Stick 7).
+    for (std::uint32_t w = 0; w <= 7; ++w) {
+        INFO("weapon " << w);
+        CHECK(ra::Covers(ra::Item::sword, ra::Item::sword, w));
+        CHECK(ra::Covers(ra::Item::kokiri_sword, ra::Item::sword, w) == (w == 1));
+        CHECK(ra::Covers(ra::Item::master_sword, ra::Item::sword, w) == (w == 2));
+        CHECK(ra::Covers(ra::Item::great_sword, ra::Item::sword, w) == (w == 3 || w == 4));
+        CHECK_FALSE(ra::Covers(ra::Item::kokiri_sword, ra::Item::hammer, w));
+        CHECK_FALSE(ra::Covers(ra::Item::sword, ra::Item::hammer, w));
+        CHECK(ra::Covers(ra::Item::hammer, ra::Item::hammer, w));
+        CHECK_FALSE(ra::Covers(ra::Item::none, ra::Item::none, w));
+    }
+    struct Want {
+        std::string_view id;
+        ra::Item item;
+        ra::Ages ages;
+        ra::HitBlock block;
+        std::array<std::uint32_t, 3> numbers;  // scale: pct; make: chance
+        bool finisher_only;
+        bool spin_only;
+    };
+    using I = ra::Item;
+    using A = ra::Ages;
+    using B = ra::HitBlock;
+    for (const Want& w : {Want{"kokiri_edge", I::kokiri_sword, A::child, B::scale, {200, 300, 400}, false, false},
+                          Want{"master_edge", I::master_sword, A::adult, B::scale, {150, 200, 250}, false, false},
+                          Want{"great_edge", I::great_sword, A::adult, B::scale, {125, 150, 175}, false, false},
+                          Want{"finisher_edge", I::sword, A::both, B::scale, {200, 300, 400}, true, false},
+                          Want{"spin_edge", I::sword, A::both, B::scale, {200, 300, 400}, false, true},
+                          Want{"finish_blast", I::sword, A::both, B::make, {34, 67, 100}, true, false},
+                          Want{"blast_hammer", I::hammer, A::adult, B::make, {50, 75, 100}, false, false},
+                          Want{"stick_edge", I::stick, A::child, B::scale, {150, 200, 300}, false, false},
+                          Want{"blast_stick", I::stick, A::child, B::make, {34, 50, 67}, false, false},
+                          Want{"hard_seeds", I::slingshot, A::child, B::scale, {200, 300, 400}, false, false},
+                          Want{"heavy_bombs", I::bombs, A::both, B::scale, {150, 200, 300}, false, false},
+                          Want{"keen_arrows", I::bow, A::adult, B::scale, {150, 200, 250}, false, false}}) {
+        INFO(w.id);
+        const ra::Row* r = ra::Find(w.id);
+        REQUIRE(r != nullptr);
+        CHECK(r->kind == ra::Kind::item);
+        CHECK(r->live);
+        CHECK_FALSE(r->trial);
+        CHECK(r->max_level == 3);
+        CHECK(r->item == w.item);
+        CHECK(r->ages == w.ages);
+        CHECK(r->element == ra::Element::none);
+        CHECK(r->on_hit.block == w.block);
+        CHECK(r->on_hit.finisher_only == w.finisher_only);
+        CHECK(r->on_hit.spin_only == w.spin_only);
+        CHECK_FALSE(r->caption.empty());
+        CHECK(r->caption.size() <= 53);
+        for (int l = 1; l <= 3; ++l) {
+            const auto i = static_cast<std::size_t>(l - 1);
+            if (w.block == B::scale) {
+                CHECK(ra::At(*r, r->on_hit.pct, l) == w.numbers[i]);
+                CHECK(ra::At(*r, r->on_hit.chance, l) == 100);
+            } else {
+                CHECK(ra::At(*r, r->on_hit.chance, l) == w.numbers[i]);
+                CHECK(ra::At(*r, r->on_hit.count, l) == 1);
+                CHECK(r->on_hit.thing == "Item_Bomb");
+                CHECK(r->on_hit.set_off);
+            }
+        }
+    }
+}
+
+TEST_CASE("rogue arsenal: RowOk refuses finisher_only / spin_only off the sword family, and both at once") {
+    ra::Row r = *ra::Find("finisher_edge");
+    CHECK(ra::RowOk(r));
+    r.item = ra::Item::master_sword;
+    CHECK(ra::RowOk(r));            // a named sword is of the family
+    r.item = ra::Item::hammer;
+    CHECK_FALSE(ra::RowOk(r));
+    r = *ra::Find("finisher_edge");
+    r.on_hit.spin_only = true;
+    CHECK_FALSE(ra::RowOk(r));      // never both
+    r = *ra::Find("spin_edge");
+    r.item = ra::Item::stick;
+    CHECK_FALSE(ra::RowOk(r));
+    r = *ra::Find("kokiri_edge");
+    r.item = ra::Item::effect;      // effect rows come with W2's .of
+    CHECK_FALSE(ra::RowOk(r));
 }

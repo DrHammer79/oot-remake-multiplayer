@@ -77,7 +77,29 @@ struct Struck {
     ri::Item item = ri::Item::none;
     std::uint64_t at_ms = 0;
     std::uint64_t seed = 0;
+    // design-rogue-weapon-upgrades-0144: the held weapon (a hit of our Link or his piece, never a shot) and the
+    // strength word if the Life step read it (else Step reads the record, as before).
+    bool held = false;
+    std::uint32_t weapon = ri::kWeaponNone;
+    std::optional<std::uint32_t> word;
 };
+
+// The MAKE keys of a held weapon's strikes (W8), apart from each other and from a shot's address (below 2^48).
+constexpr std::uint64_t kSpinKey = 1ull << 60, kFinisherKey = 2ull << 60, kSwingKey = 3ull << 60;
+constexpr std::size_t kMaxWords = 32;
+
+const char* WeaponName(std::uint32_t w) {
+    switch (w) {
+    case CoopPvpNative::kWeaponKokiri: return "kokiri";
+    case CoopPvpNative::kWeaponMaster: return "master";
+    case CoopPvpNative::kWeaponBiggoron: return "biggoron";
+    case CoopPvpNative::kWeaponGiant: return "giant";
+    case CoopPvpNative::kWeaponBroken: return "broken";
+    case CoopPvpNative::kWeaponHammer: return "hammer";
+    case CoopPvpNative::kWeaponStick: return "stick";
+    default: return "unknown";
+    }
+}
 
 // A condition start whose proof is read over the next calc frames (act1 / act5 / total).
 struct Probe {
@@ -106,9 +128,14 @@ struct State {
     std::vector<std::string> lines;
     std::uint64_t scale_lines = 0, blast_lines = 0, cond_lines = 0, copy_lines = 0;
     bool weapon_said = false;
+    // WU1 (design-rogue-weapon-upgrades-0144): each (weapon, strength word) said once, so the owner's log shows which
+    // words the adult and two-handed swords write.
+    std::set<std::pair<std::uint32_t, std::uint32_t>> words_said;
     // The calc thread's own.
     ri::Gate gate;
-    ri::Spins spins;
+    ri::Spins spins;                         // spin hits only
+    ri::Spins finishers;                     // finisher hits only
+    ri::Spins swings{ri::kSwingGapMs};       // any other hit of a held weapon (hammer, stick, plain sword)
     std::vector<Probe> probes;
     std::optional<int> cond_ask;  // /rogue cond <type>: on the nearest living enemy at the next Step
 };
@@ -147,6 +174,15 @@ std::optional<std::pair<std::uint64_t, std::int32_t>> LifeOf(CoopPuppet::Guest& 
         return std::nullopt;
     }
     return std::pair{life, hearts};
+}
+
+// (s.mutex held) WU1's line: a held weapon's strength word, once per new (weapon, word).
+void SayWord(State& s, std::uint32_t weapon, std::uint32_t word) {
+    if (s.words_said.size() >= kMaxWords || !s.words_said.insert({weapon, word}).second) return;
+    char b[96];
+    std::snprintf(b, sizeof b, "rogue: strike %s word=0x%08x%s", WeaponName(weapon), static_cast<unsigned>(word),
+                  ri::IsSpin(word) ? " (spin)" : ri::IsFinisher(word) ? " (finisher)" : "");
+    Line(s, b);
 }
 
 bool EnemyKind(CoopDifficulty::Kind k) {
@@ -272,7 +308,8 @@ std::string Show() {
     return s.loadout.Show();
 }
 
-std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker) {
+std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
+                   const std::function<std::uint32_t()>& word) {
     if (!g_armed.load(std::memory_order_acquire) || life == 0 || attacker == 0 || sum <= 0) {
         return sum;
     }
@@ -302,16 +339,26 @@ std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker)
         }
         return sum;
     }
+    // design-rogue-weapon-upgrades-0144: the held weapon names the sword (Covers); the strength word is read only when
+    // a covering row is spin_only / finisher_only (it gates SCALE as well as MAKE).
+    const bool held = h.by_our_link && !h.shot_cause;
+    ri::Blow blow{held ? h.weapon : ri::kWeaponNone, 0};
+    std::optional<std::uint32_t> read;
+    if (held && word && ri::NeedsWord(s.loadout.All(), item, blow.weapon)) {
+        read = word();
+        blow.word = *read;
+        SayWord(s, blow.weapon, *read);
+    }
     std::vector<const ra::Row*> said;
-    const std::int32_t out = ri::Scale(s.loadout.All(), item, sum, &said);
+    const std::int32_t out = ri::Scale(s.loadout.All(), item, sum, &said, blow);
     for (const ra::Row* r : said) {
         if (Said(++s.scale_lines)) {
             Line(s, "rogue: item " + std::string(r->id) + " sum " + std::to_string(sum) + " -> " + std::to_string(out));
         }
     }
-    if (ri::Strikes(s.loadout.All(), item) && s.strikes.size() < kMaxStrikes) {
+    if (ri::Strikes(s.loadout.All(), item, blow.weapon) && s.strikes.size() < kMaxStrikes) {
         const std::uint64_t now = SteadyMs();
-        s.strikes.push_back(Struck{life, attacker, item, now, ri::Seed(s.seed, 0, life, now)});
+        s.strikes.push_back(Struck{life, attacker, item, now, ri::Seed(s.seed, 0, life, now), held, blow.weapon, read});
     }
     return out;
 }
@@ -391,10 +438,22 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
         Vec3 at{};
         const bool place = guest.Read(k.life + kRecPlaceAt, at.data(), sizeof at) && std::isfinite(at[0]) &&
                            std::isfinite(at[1]) && std::isfinite(at[2]);
-        guest.Read(k.life + kRecStrengthAt, &strength, sizeof strength);
-        const bool spin = k.item == ri::Item::sword && strength == ri::kSpinStrength;
-        const ri::Strike plan = ri::Plan(s.loadout.All(), k.item, spin, k.seed);
-        const std::uint64_t shot = k.item == ri::Item::sword ? s.spins.Key(k.at_ms) : k.attacker;
+        if (k.word) {
+            strength = *k.word;
+        } else {
+            guest.Read(k.life + kRecStrengthAt, &strength, sizeof strength);
+            if (k.held) SayWord(s, k.weapon, strength);
+        }
+        const bool sword = ra::FamilyOf(k.item) == ri::Item::sword;
+        const bool spin = sword && ri::IsSpin(strength);
+        const bool finisher = sword && ri::IsFinisher(strength);
+        const ri::Strike plan = ri::Plan(s.loadout.All(), k.item, ri::Blow{k.weapon, strength}, k.seed);
+        // W8: a held weapon's MAKE key is its strike's (each kind its own Spins, renewed only by that kind of hit);
+        // a shot keeps its address.
+        const std::uint64_t shot = !k.held ? k.attacker
+                                   : spin     ? kSpinKey | s.spins.Key(k.at_ms)
+                                   : finisher ? kFinisherKey | s.finishers.Key(k.at_ms)
+                                              : kSwingKey | s.swings.Key(k.at_ms);
         for (const ri::Strike::Make& m : plan.makes) {
             const auto& h = m.row->on_hit;
             if (!place) {
@@ -417,7 +476,7 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
             }
             if (Said(++s.blast_lines)) {
                 LOG_INFO(Core, "coop: rogue: item {} blast at {} ({} {}{})", m.row->id, Place(at), count, h.thing,
-                         spin ? ", spin" : "");
+                         spin ? ", spin" : finisher ? ", finisher" : "");
             }
         }
         for (const ri::Strike::Cond& c : plan.conds) {
@@ -449,6 +508,8 @@ void Clear() {
     s.strikes.clear();
     s.gate.Clear();
     s.spins.Clear();
+    s.finishers.Clear();
+    s.swings.Clear();
     s.probes.clear();
     s.enemies.clear();
     s.shots.clear();

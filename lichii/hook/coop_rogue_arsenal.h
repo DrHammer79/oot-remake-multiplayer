@@ -44,8 +44,34 @@ using Levels = std::array<std::uint32_t, kMaxLevel>;
 // design-rogue-item-upgrades-0144 (appendix A1): the item an item row upgrades. bow: every arrow cause; bombs: the bomb
 // and the bombchu; hookshot: both hook kinds; dins_fire: the cast field (cause magic).
 enum class Item : std::uint8_t {
-    none, sword, hammer, stick, boomerang, hookshot, bow, slingshot, bombs, nuts, shield, dins_fire, nayrus_love
+    none, sword, hammer, stick, boomerang, hookshot, bow, slingshot, bombs, nuts, shield, dins_fire, nayrus_love,
+    // design-rogue-weapon-upgrades-0144 (APPENDED): a named sword's rows act only on that sword's hits (Covers);
+    // great_sword = Biggoron's Sword + the Giant's Knife (a broken knife is only "sword"). effect: a row on the hits of
+    // the actors another row of this table made (W2's .of).
+    kokiri_sword, master_sword, great_sword, effect
 };
+
+// The held-weapon ids of a hit (CoopPvpNative::WeaponId, h.weapon in the Life step; coop_rogue_items.cpp asserts they
+// match): kept here as numbers so this table stays free of the emulator headers.
+inline constexpr std::uint32_t kHeldKokiri = 1, kHeldMaster = 2, kHeldBiggoron = 3, kHeldGiant = 4, kHeldBroken = 5;
+
+// design-rogue-weapon-upgrades-0144 section 3: the family a row's item belongs to (the three named swords: sword).
+// The roll's element rule and its "x2 same family" go by it; spin_only / finisher_only are sword-family only.
+constexpr Item FamilyOf(Item item) {
+    return item == Item::kokiri_sword || item == Item::master_sword || item == Item::great_sword ? Item::sword : item;
+}
+
+// Does a row of 'row' act on a hit attributed to 'hit' (ItemOfWeapon / Attribute: every sword is Item::sword) made with
+// the held weapon 'weapon'? sword covers every sword hit; a named sword only its own weapon ids; any other row its item.
+constexpr bool Covers(Item row, Item hit, std::uint32_t weapon) {
+    switch (row) {
+    case Item::none: return false;
+    case Item::kokiri_sword: return hit == Item::sword && weapon == kHeldKokiri;
+    case Item::master_sword: return hit == Item::sword && weapon == kHeldMaster;
+    case Item::great_sword: return hit == Item::sword && (weapon == kHeldBiggoron || weapon == kHeldGiant);
+    default: return row == hit;
+    }
+}
 // The element an item row gives (one per item: the roll keeps frost / flame / storm rows of one item apart).
 enum class Element : std::uint8_t { none, frost, flame, storm };
 // The ON-HIT block of an item row (design section 2 "The ONE mechanism"), in this order on a hit:
@@ -60,6 +86,9 @@ struct OnHit {
     Levels count{};        // make: actors a strike (spin_only: enemies a spin, one actor each)
     int cond_type = -1;    // cond: the game's BadCondition type (Burning 0, Frozen 1, ElectricShock 2: design fact 4)
     bool spin_only = false;    // sword: a spin attack's hits only (strength word 0x03020302)
+    // design-rogue-weapon-upgrades-0144: sword family: the last strike of a combo only (strength word 0x03010302).
+    // spin_only and finisher_only test the masked word (w & 0x00ffff00) and gate SCALE as well as MAKE; never both.
+    bool finisher_only = false;
     bool on_attacker = false;  // cond: on the enemy that struck Link (shield, Nayru's Love), not the struck one
     std::string_view thing{};  // make: the actor's name
     bool set_off = false;      // make: life 0 on its first live frame (the game's own explosion)
@@ -286,7 +315,7 @@ inline constexpr std::array kRows{
         .caption = "What it strikes is shocked"},
     Row{.id = "keen_arrows", .name = "Hawkeye Arrows", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
         .live = true, .proof = "facts 6, 10", .item = Item::bow, .element = Element::none,
-        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{125, 150, 200}, .chance = Levels{100, 100, 100}},
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{150, 200, 250}, .chance = Levels{100, 100, 100}},
         .caption = "Arrows strike harder"},
     Row{.id = "bomb_arrows", .name = "Bomb Arrows", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
         .live = true, .proof = "facts 6, 9, 11", .item = Item::bow, .element = Element::none,
@@ -376,6 +405,53 @@ inline constexpr std::array kRows{
         .live = false, .proof = "U2, U10 (P4)", .trial = true, .item = Item::nayrus_love, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{50, 75, 100}, .cond_type = 1, .on_attacker = true},
         .caption = "Enemies striking Link while Nayru's Love is up freeze"},
+    // design-rogue-weapon-upgrades-0144 section 4 (W1a): the held weapons' own rows, appended last. Every number is the
+    // design's CHOICE; each SCALE level adds at least +1 life on the weapon's plain hit (W1 base hits, W2 whole life).
+    // The make rows' blast at sword's reach: WU2 (if it staggers our Link, they go trial).
+    Row{.id = "kokiri_edge", .name = "Forest Edge", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
+        .live = true, .proof = "weapon W1, W2, W5", .item = Item::kokiri_sword, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{200, 300, 400}, .chance = Levels{100, 100, 100}},
+        .caption = "The Kokiri Sword cuts deeper"},
+    Row{.id = "master_edge", .name = "Sage's Edge", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
+        .live = true, .proof = "weapon W1, W2, W5", .item = Item::master_sword, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{150, 200, 250}, .chance = Levels{100, 100, 100}},
+        .caption = "The Master Sword cuts deeper"},
+    Row{.id = "great_edge", .name = "Goron Temper", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
+        .live = true, .proof = "weapon W1, W2, W5", .item = Item::great_sword, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{125, 150, 175}, .chance = Levels{100, 100, 100}},
+        .caption = "The two-handed sword cuts deeper"},
+    Row{.id = "finisher_edge", .name = "Final Cut", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
+        .live = true, .proof = "weapon W3, WU1", .item = Item::sword, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{200, 300, 400}, .chance = Levels{100, 100, 100}, .finisher_only = true},
+        .caption = "The last strike of a combo hits far harder"},
+    Row{.id = "spin_edge", .name = "Whirling Blade", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
+        .live = true, .proof = "weapon W3, WU1", .item = Item::sword, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{200, 300, 400}, .chance = Levels{100, 100, 100}, .spin_only = true},
+        .caption = "A spin attack hits far harder"},
+    Row{.id = "finish_blast", .name = "Blast Finish", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
+        .live = true, .proof = "weapon W3, W8; WU1, WU2", .item = Item::sword, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{34, 67, 100}, .count = Levels{1, 1, 1}, .finisher_only = true, .thing = "Item_Bomb", .set_off = true},
+        .caption = "The last strike of a combo may set off a blast"},
+    Row{.id = "blast_hammer", .name = "Volcano Hammer", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
+        .live = true, .proof = "weapon W8; WU2", .item = Item::hammer, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{50, 75, 100}, .count = Levels{1, 1, 1}, .thing = "Item_Bomb", .set_off = true},
+        .caption = "A hammer blow may set off a blast"},
+    Row{.id = "stick_edge", .name = "Heartwood Stick", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
+        .live = true, .proof = "weapon W1, W2", .item = Item::stick, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{150, 200, 300}, .chance = Levels{100, 100, 100}},
+        .caption = "The Deku Stick hits harder"},
+    Row{.id = "blast_stick", .name = "Powder Stick", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
+        .live = true, .proof = "weapon W8; WU2", .item = Item::stick, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{34, 50, 67}, .count = Levels{1, 1, 1}, .thing = "Item_Bomb", .set_off = true},
+        .caption = "A stick's strike may set off a blast"},
+    Row{.id = "hard_seeds", .name = "Stone Seeds", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
+        .live = true, .proof = "weapon W1, W2", .item = Item::slingshot, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{200, 300, 400}, .chance = Levels{100, 100, 100}},
+        .caption = "Seeds strike harder"},
+    Row{.id = "heavy_bombs", .name = "Goron Powder", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
+        .live = true, .proof = "weapon W1, W2", .item = Item::bombs, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{150, 200, 300}, .chance = Levels{100, 100, 100}},
+        .caption = "Your bombs blast harder"},
 };
 
 constexpr const Row* Find(std::string_view id) {
@@ -420,7 +496,8 @@ constexpr bool ItemRowOk(const Row& r) {
     }
     if ((h.block == HitBlock::cond) != (h.cond_type >= 0) || h.cond_type >= 17 ||
         (h.block == HitBlock::cond) != (r.element != Element::none) || (h.on_attacker && h.block != HitBlock::cond) ||
-        (h.spin_only && r.item != Item::sword)) {
+        ((h.spin_only || h.finisher_only) && FamilyOf(r.item) != Item::sword) || (h.spin_only && h.finisher_only) ||
+        r.item == Item::effect) {  // (effect rows come with W2's .of)
         return false;
     }
     for (int l = 1; l <= r.max_level; ++l) {
