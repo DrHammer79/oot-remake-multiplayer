@@ -184,6 +184,9 @@ struct SessionConfig {
   std::uint64_t slow_mode_us = 600'000'000;
   // A /votekick voice counts once its game is known here or has been in this long (fresh bots cannot vote players out).
   std::uint64_t vote_min_in_us = 300'000'000;
+  // Idle seats, public and dedicated games only: when the game is full and somebody could come in, the new player who
+  // has done nothing the longest (Connection::active_at), at least this long, gives up the seat. 0: off.
+  std::uint64_t idle_seat_us = 600'000'000;
   // design-perma-ban-0144: the host's id (coop-host-key.txt): HOST_ID goes to every joining game, which then proves
   // its player id (PLAYER_ID); the ban list's network and Steam ids are hashed with it. None: no HOST_ID (games join
   // with their raw key, as with an older host) and the list's hashes use a key for this run only.
@@ -709,6 +712,7 @@ struct Stats {
   std::uint64_t joins_paced = 0;        // refused: new players come in too fast (the pace, or slow mode)
   std::uint64_t slow_modes = 0;         // times slow mode started
   std::uint64_t kicked_new = 0;         // players /kicknew took out
+  std::uint64_t idle_taken_out = 0;     // idle new players taken out of a full game for a joiner
   // Host approval (SessionConfig::approve_joins).
   std::uint64_t joins_held = 0;        // joiners held and the host asked (JOIN_KNOCK)
   std::uint64_t joins_allowed = 0;     // ... the host let in
@@ -1664,6 +1668,10 @@ class Session {
   bool known_game(const Connection& c) const;
   bool slow_mode(std::uint64_t now_us) const { return now_us < slow_until_; }
   void end_slow_mode(const char* why);
+  // A new player's game: never the host's of a hosted game, one on the host's PC, an admin's or a known player's.
+  bool new_player_game(ConnectionId id) const;
+  // The game whose seat a joiner may have (SessionConfig::idle_seat_us), none: nobody is idle that long.
+  std::optional<ConnectionId> idle_new_game(std::uint64_t now_us) const;
   // When a game's player, or one of its split-screen players, last did something (Connection::active_at); a sample's
   // place, taken as a move when it is far enough from the last one.
   std::uint64_t game_active_at(ConnectionId game) const;

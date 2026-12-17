@@ -619,7 +619,10 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     remove_player(*holder, LeaveReason::timed_out, now_us,
                   "replaced: the same name came back from the same address");
   }
-  if (player_count() >= max_players()) {
+  // design-bot-flood-0144 D: in a full public game an idle new player's seat goes to a joiner (taken below, once this
+  // one may really come in).
+  const bool full = player_count() >= max_players();
+  if (full && !idle_new_game(now_us)) {
     refuse(id, c, RefuseReason::server_full, now_us);
     return;
   }
@@ -665,6 +668,22 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   // design-bot-flood-0144: the join guard, last, so it counts only joins that get their seat here. Never for one the
   // host let in (a held join is the host's to answer) or a rejoin that proved its old place.
   if (!host_let_in && !in_since && !join_guard(id, c, hello.nickname, player_key, now_us)) return;
+  if (full) {
+    if (const auto idle = idle_new_game(now_us)) {
+      // An ordinary kick for its game, but without the hold: the player may come back by hand.
+      const std::string name = connections_.at(*idle).nickname;
+      const std::uint64_t minutes = (now_us - game_active_at(*idle)) / 60'000'000;
+      ++stats_.idle_taken_out;
+      send(*idle, kChannelSession, Refused{RefuseReason::kicked});
+      actions_.push_back(DisconnectAction{*idle});
+      remove_player(*idle, LeaveReason::kicked, now_us, "idle in a full game: " + hello.nickname + " gets the seat");
+      say_to_all(name + " was taken out: idle for " + std::to_string(minutes) + " minutes, and the game is full");
+    }
+    if (player_count() >= max_players()) {   // (a joiner that waited for the seed check got it)
+      refuse(id, c, RefuseReason::server_full, now_us);
+      return;
+    }
+  }
   // A game coming back to a restarted server (protocol 10): its old number
   // when free, so the numbers (colours, objects' owners) do not swap with
   // the order the games notice the restart in (stray, 2026-11-12).
@@ -6279,6 +6298,26 @@ bool Session::known_game(const Connection& c) const {
   return !c.id_p.empty() && c.player_key && known_->known(c.id_p);
 }
 
+bool Session::new_player_game(ConnectionId id) const {
+  const Connection& c = connections_.at(id);
+  const bool host = !config_.dedicated && host_ && same_game(id, *host_);
+  return !host && !known_game(c) && !c.own_pc && !is_admin_game(id);
+}
+
+std::optional<ConnectionId> Session::idle_new_game(std::uint64_t now_us) const {
+  if (!self_moderated() || config_.idle_seat_us == 0) return std::nullopt;
+  std::optional<ConnectionId> idle;
+  std::uint64_t since = 0;
+  for (const auto& [id, c] : connections_) {
+    if (c.state != State::joined || c.parent || !new_player_game(id)) continue;
+    const std::uint64_t at = game_active_at(id);
+    if (now_us - at < config_.idle_seat_us || (idle && at >= since)) continue;
+    idle = id;
+    since = at;
+  }
+  return idle;
+}
+
 std::uint64_t Session::game_active_at(ConnectionId game) const {
   std::uint64_t at = 0;
   for (const auto& [id, c] : connections_) {
@@ -6335,9 +6374,7 @@ bool Session::join_guard(ConnectionId id, Connection& c, const std::string& nick
   } else if (slow) {
     const auto new_seat = [&](const auto& e) {
       if (e.second.state != State::joined) return false;
-      const ConnectionId game = game_of(e.first);
-      const Connection& g = connections_.at(game);
-      return !known_game(g) && !g.own_pc && (config_.dedicated || !host_ || game != *host_);
+      return new_player_game(game_of(e.first));
     };
     const auto seats =
         static_cast<std::size_t>(std::count_if(connections_.begin(), connections_.end(), new_seat));
@@ -6375,9 +6412,7 @@ std::string Session::kick_new(const std::vector<std::string>& w, std::optional<C
   std::vector<ConnectionId> out;
   for (const auto& [id, c] : connections_) {
     if (c.state != State::joined || c.parent || now_us - c.in_since > within) continue;
-    const bool host = !config_.dedicated && host_ && same_game(id, *host_);
-    if (host || known_game(c) || c.own_pc || is_admin_game(id)) continue;
-    out.push_back(id);
+    if (new_player_game(id)) out.push_back(id);
   }
   std::size_t kicked = 0;
   for (const ConnectionId id : out) {

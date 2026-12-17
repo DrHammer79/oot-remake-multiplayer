@@ -40,6 +40,7 @@ relay, room and version and is at most 5 minutes old by the kit's clock. So:
   (only players the server knows, or in for 5 minutes, have a vote).
   A flood of new players is slowed down at the door (design-bot-flood-0144): at most 3 games from one network, at
   most 6 new players a minute, and slow mode (one a minute) by itself when many networks try at once.
+  When the game is full, a joiner gets the seat of the new player who has done nothing the longest, at least 10 minutes.
   Every kick shows in everyone's chat.
 - When everyone leaves, the session empties and resets (flags, objects, world); the next first
   player's save decides. Kept bans stay.
