@@ -1497,9 +1497,11 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
                 + ([""] + tails if tails else [])) + "\r\n"}
         stuck_fs, stuck_coop, stuck_note = (stuck_lines(logs) if any(c.name.startswith("stuck-") for c in crashes)
                                             else ([], [], ""))
-        try:
-            files["problem-report.txt"] += boot_context(crashes, logs, mask, user, pc, names, kit.profiles_of)
-        except (OSError, UnicodeError):
+        try:   # (any fault leaves the report as it was; only while it stays under the gate's entry cap, 120 KB)
+            block = boot_context(crashes, logs, mask, user, pc, names, kit.profiles_of)
+            if len((files["problem-report.txt"] + block).encode("utf-8")) <= 100 * 1024:
+                files["problem-report.txt"] += block
+        except Exception:
             pass
         for n, c in enumerate(crashes, 1):
             name = re.sub(r"-\d+-\d+(?=\.txt$)", "", c.name)
