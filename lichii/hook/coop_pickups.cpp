@@ -97,7 +97,7 @@ void Note(std::string_view name, std::uint64_t hash) {
     if (hash == 0 || hash == ~std::uint64_t{0} || !IsPickup(name)) {
         return;
     }
-    if (CoopGoldMode::NotShared() && (name == "Enemy_Skulltula_Gold" || name == "Obj_Token_Gold")) {
+    if (CoopGoldMode::OwnSkulltulas() && (name == "Enemy_Skulltula_Gold" || name == "Obj_Token_Gold")) {
         return;  // row 63, Not shared: each game's Gold Skulltulas are its own
     }
     Noted& n = TheNoted();

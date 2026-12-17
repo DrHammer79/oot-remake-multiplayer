@@ -6853,7 +6853,7 @@ private:
                 }
                 gimmicks_.push_back(std::move(g));
             }
-            if (CoopStrike::OwnGameMob(known.first, CoopGoldMode::NotShared())) {
+            if (CoopStrike::OwnGameMob(known.first, CoopGoldMode::OwnSkulltulas())) {
                 OwnMob m;
                 m.address = a;
                 m.name = known.first;
