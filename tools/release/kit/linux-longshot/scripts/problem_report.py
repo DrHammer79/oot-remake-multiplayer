@@ -97,6 +97,10 @@ PROBLEM_PAIR_NEEDS = "its create timed out"
 # and not counted; in a report sent for other lines they are its last section, "Flags no list has", uncut to 1000.
 PROBLEM_CENSUS = "coop: flags: census: "
 PROBLEM_CENSUS_CUT = 1000
+# WAY lines (design-room-direct-way-0144 E): how each room guest reached the host (the host's "direct way: guest let
+# through" / "direct way: no, <why>", the guest's "direct way: result" / "direct way: silent"). Never a problem and not
+# counted; in a report sent for other lines they are their own section, "Ways to the host". (as problem-report.ps1)
+PROBLEM_WAY = re.compile(r"coop: (?:host: direct way: (?:guest let through|no, )|join: direct way: (?:result |silent ))")
 # A start merge that failed or timed out: the report keeps the last PROBLEM_MERGE_KEPT lines of the tool's own output
 # before it (context: in the text, not counted).
 PROBLEM_MERGE_END = re.compile(r"coop: merge: (?:ended with \d+ after|did not end in \d+ ms|could not be started)")
@@ -313,9 +317,12 @@ def fingerprint(masked, exact=False):
 
 
 def line_kind(line):
-    """"" (not a problem), "problem", "context", "pair" (see PROBLEM_CONTEXT) or "census" (PROBLEM_CENSUS)."""
+    """"" (not a problem), "problem", "context", "pair" (see PROBLEM_CONTEXT), "census" (PROBLEM_CENSUS) or "way"
+    (PROBLEM_WAY)."""
     if PROBLEM_CENSUS in line:
         return "census"
+    if PROBLEM_WAY.search(line):
+        return "way"
     if not PROBLEM_LINE.search(line) or PROBLEM_ROUTINE.search(line):
         return ""
     if PROBLEM_CONTEXT.search(line):
@@ -635,7 +642,7 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
     # (filter-13: a pair line counts only beside its abandon line; context never counts and is never marked sent)
     pairs_ok = any(PROBLEM_PAIR_NEEDS in e["line"] for e in new.values() if e.get("kind", "problem") == "problem")
     shown = {fp: e for fp, e in new.items() if e.get("kind", "problem") != "pair" or pairs_ok}
-    counted = [fp for fp, e in shown.items() if e.get("kind", "problem") not in ("context", "census")]
+    counted = [fp for fp, e in shown.items() if e.get("kind", "problem") not in ("context", "census", "way")]
     # (filter-21: a new crash record is a real problem too, so the context lines go with it)
     if not counted and not (has_crash and shown):
         return None
@@ -654,9 +661,13 @@ def new_report(logs, state, out_dir, version="", user="", pc="", names=None, ins
     if mods:
         lines.append("")
     # (filter-21: the seen tally after the problems and not as 'Nx' lines, which the bot counts as problem lines)
-    rows = sorted((e for e in new.values() if e.get("kind") != "census"), key=lambda e: -e["count"])
+    rows = sorted((e for e in new.values() if e.get("kind") not in ("census", "way")), key=lambda e: -e["count"])
     lines += [f"{e['count']}x {e['line']}" for e in rows if "coop: seen: " not in e["line"]]
     lines += [f"seen {e['count']}x {e['line']}" for e in rows if "coop: seen: " in e["line"]]
+    # (design-room-direct-way-0144: not as 'Nx' lines, which the bot counts as problem lines)
+    ways = [f"way {e['count']}x {e['line']}" for e in new.values() if e.get("kind") == "way"]
+    if ways:
+        lines += ["", "Ways to the host (how room guests reached the host; not problems):"] + ways
     census = [e["line"] for e in new.values() if e.get("kind") == "census"]
     if census:
         lines += ["", "Flags no list has (the flag census; not problems):"] + census
