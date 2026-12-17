@@ -14454,3 +14454,153 @@ TEST_CASE("automod: a flood of spawns the spawn guard refuses gets the game kick
   CHECK(h.session.stats().auto_kicks == 1);
   CHECK(said(h, 1, "Grief was kicked by the server (too many refused spawns or world changes)"));
 }
+
+// Steam ways (design-direct-connection-0144 phase 1): a guest that joined any way says its Steam member (STEAM_HERE);
+// with the host's helper ready the server answers STEAM_PATH (the host's member, a path, a fresh key) and tells the
+// host's helper EXPECT; way probes signed with that key are answered, nothing else.
+namespace {
+constexpr std::uint64_t kMemberHost = 0x0110000100000101ull;
+
+struct WaysRoom {
+  std::vector<std::string> logs;
+  Harness h;
+  explicit WaysRoom(SessionConfig c = {}) : h(with_log(std::move(c), logs)) {
+    h.join(1, "Host", enet_address(127, 0, 0, 1), 41000);   // the host's own game
+    h.join(2, "Ann", enet_address(25, 1, 2, 3), 40404);     // straight in
+    h.join(3, "Bob", enet_address(127, 0, 0, 1), 52003);    // a relay-room guest
+    h.clear();
+  }
+  static SessionConfig with_log(SessionConfig c, std::vector<std::string>& logs) {
+    c.log = [&logs](const std::string& line) { logs.push_back(line); };
+    return c;
+  }
+};
+
+std::array<std::uint8_t, kPathProbeBytes> ask(const SteamPath& p, std::uint32_t serial) {
+  return encode_probe(PathProbe{ProbeKind::ask, p.path, serial, 777}, p.key);
+}
+}  // namespace
+
+TEST_CASE("steam ways: STEAM_HERE gets STEAM_PATH once the host's helper is ready, its helper is told EXPECT and FORGET") {
+  WaysRoom r;
+  r.h.receive(2, SteamHere{kMemberA}, kChannelSession);
+  r.h.run(1000);
+  CHECK(messages_to<SteamPath>(r.h, 2).empty());   // (no host helper yet)
+  CHECK(r.h.session.take_steam_orders().empty());
+  r.h.session.set_steam_host(kMemberHost);
+  r.h.run(1000);
+  const auto to_a = messages_to<SteamPath>(r.h, 2);
+  REQUIRE(to_a.size() == 1);
+  CHECK(to_a[0].member == kMemberHost);
+  CHECK(to_a[0].path != 0);
+  CHECK(to_a[0].key != std::array<std::uint8_t, 32>{});
+  CHECK(r.h.session.take_steam_orders() == std::vector<Session::SteamOrder>{{true, kMemberA}});
+  r.h.receive(3, SteamHere{kMemberB}, kChannelSession);
+  r.h.run(1000);
+  const auto to_b = messages_to<SteamPath>(r.h, 3);
+  REQUIRE(to_b.size() == 1);
+  CHECK(to_b[0].path != to_a[0].path);
+  CHECK(to_b[0].key != to_a[0].key);
+  CHECK(r.h.session.take_steam_orders() == std::vector<Session::SteamOrder>{{true, kMemberB}});
+  CHECK(messages_to<SteamPath>(r.h, 1).empty());
+  CHECK(r.h.session.stats().steam_paths == 2);
+
+  // Two guests with Steam in one place: offered a guest link by their members, whatever way each came in.
+  for (ConnectionId id = 1; id <= 3; ++id) r.h.receive(id, sample_at("Field", 0.0f), kChannelPlayerSamples);
+  r.h.run(250'000);
+  const auto offers = messages_to<PeerOffer>(r.h, 2);
+  REQUIRE(offers.size() == 1);
+  CHECK(offers[0].member == kMemberB);
+  CHECK(messages_to<PeerOffer>(r.h, 1).empty());
+
+  // The same account a second time (the host's game, or another game of Ann's account): ignored.
+  r.h.clear();
+  r.h.receive(1, SteamHere{kMemberA}, kChannelSession);
+  r.h.receive(1, SteamHere{kMemberHost}, kChannelSession);
+  r.h.run(1000);
+  CHECK(messages_to<SteamPath>(r.h, 1).empty());
+  CHECK(r.h.session.stats().steam_here_ignored == 2);
+
+  // Bob leaves: the host's helper forgets him. The host's helper goes: Ann's path is withdrawn.
+  r.h.session.disconnected(3, r.h.now, "");
+  r.h.run(1000);
+  CHECK(r.h.session.take_steam_orders() == std::vector<Session::SteamOrder>{{false, kMemberB}});
+  r.h.clear();
+  r.h.session.set_steam_host(0);
+  r.h.run(1000);
+  REQUIRE(messages_to<SteamPath>(r.h, 2).size() == 1);
+  CHECK(messages_to<SteamPath>(r.h, 2)[0] == SteamPath{});
+  // No log line holds an address, a port or a member id.
+  for (const std::string& line : r.logs) {
+    CAPTURE(line);
+    for (const char* bad : {"127.0.0.1", "25.1.2.3", "40404", "52003", "41000"}) CHECK(line.find(bad) == std::string::npos);
+    for (const std::uint64_t m : {kMemberA, kMemberB, kMemberHost}) CHECK(line.find(std::to_string(m)) == std::string::npos);
+  }
+}
+
+TEST_CASE("steam ways: a probe with the path's key and a fresh serial is answered, a wrong MAC, old serial or path gets nothing") {
+  WaysRoom r;
+  r.h.session.set_steam_host(kMemberHost);
+  r.h.receive(2, SteamHere{kMemberA}, kChannelSession);
+  r.h.run(1000);
+  const auto paths = messages_to<SteamPath>(r.h, 2);
+  REQUIRE(paths.size() == 1);
+  const SteamPath p = paths[0];
+  const auto a5 = ask(p, 5);
+  const auto answer = r.h.session.answer_probe(a5);
+  REQUIRE(answer.has_value());
+  CHECK(answer->size() <= a5.size());   // never bigger than the ask
+  const auto read = read_probe(*answer, p.key);
+  REQUIRE(read.has_value());
+  CHECK(read->kind == ProbeKind::answer);
+  CHECK(read->serial == 5);
+  CHECK(read->time == 777);
+  CHECK_FALSE(r.h.session.answer_probe(a5).has_value());   // replayed
+  CHECK(r.h.session.answer_probe(ask(p, 3)).has_value());  // a little older (the other way overtook it): once
+  CHECK_FALSE(r.h.session.answer_probe(ask(p, 3)).has_value());
+  auto bad = ask(p, 9);
+  bad[kPathProbeBytes - 1] ^= 1;
+  CHECK_FALSE(r.h.session.answer_probe(bad).has_value());
+  SteamPath other = p;
+  other.key[0] ^= 1;
+  CHECK_FALSE(r.h.session.answer_probe(ask(other, 10)).has_value());   // not its key
+  other = p;
+  other.path = p.path + 100;
+  CHECK_FALSE(r.h.session.answer_probe(ask(other, 11)).has_value());   // no such path
+  CHECK_FALSE(r.h.session.answer_probe(encode_probe(PathProbe{ProbeKind::answer, p.path, 12, 1}, p.key)).has_value());
+  CHECK(r.h.session.stats().path_probes == 2);
+  CHECK(r.h.session.stats().path_probes_refused == 6);
+  // The player left: its path answers nothing.
+  r.h.session.disconnected(2, r.h.now, "");
+  r.h.run(1000);
+  CHECK_FALSE(r.h.session.answer_probe(ask(p, 20)).has_value());
+}
+
+TEST_CASE("steam ways: a public or official game takes no STEAM_HERE unless steam_ways_public, loopback is never the same network") {
+  for (const bool dedicated : {false, true}) {
+    CAPTURE(dedicated);
+    SessionConfig c;
+    c.dedicated = dedicated;
+    WaysRoom r(c);
+    if (!dedicated) r.h.session.set_join_password(public_join_password("room-1"));   // (a public game)
+    r.h.session.set_steam_host(kMemberHost);
+    r.h.receive(2, SteamHere{kMemberA}, kChannelSession);
+    r.h.receive(3, SteamHere{kMemberB}, kChannelSession);
+    for (ConnectionId id = 2; id <= 3; ++id) r.h.receive(id, sample_at("Field", 0.0f), kChannelPlayerSamples);
+    r.h.run(250'000);
+    CHECK(messages_to<SteamPath>(r.h, 2).empty());
+    CHECK(messages_to<PeerOffer>(r.h, 2).empty());
+    CHECK(r.h.session.take_steam_orders().empty());
+    CHECK(r.h.session.stats().steam_here_ignored == 2);
+    c.steam_ways_public = true;
+    WaysRoom on(c);
+    if (!dedicated) on.h.session.set_join_password(public_join_password("room-1"));
+    on.h.session.set_steam_host(kMemberHost);
+    on.h.receive(2, SteamHere{kMemberA}, kChannelSession);
+    on.h.run(1000);
+    CHECK(messages_to<SteamPath>(on.h, 2).size() == 1);
+  }
+  // A Steam helper's port is 127.0.0.1: never a "same network" address (no join without the password through it).
+  CHECK_FALSE(is_same_network(0x7f000001u));
+  CHECK_FALSE(is_same_network(0x7f00002au));
+}

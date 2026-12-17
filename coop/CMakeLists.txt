@@ -5,6 +5,7 @@ add_library(coop_protocol STATIC
   protocol/src/join_password.cpp
   protocol/src/mod_world.cpp
   protocol/src/official_mark.cpp
+  protocol/src/path_probe.cpp
   protocol/src/race.cpp
   protocol/src/spawn_guard.cpp
   protocol/src/heroes_villains.cpp
@@ -23,6 +24,7 @@ add_library(coop_net STATIC
   net/src/traffic.cpp
   net/src/lanes.cpp
   net/src/peer_links.cpp
+  net/src/path_pair.cpp
   net/src/sync_switches.cpp
 )
 target_include_directories(coop_net PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/net/include")

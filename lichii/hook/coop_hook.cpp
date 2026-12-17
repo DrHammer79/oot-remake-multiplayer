@@ -675,6 +675,7 @@ public:
         config.player_key = settings_.player_key;
         config.join_password = settings_.password;
         config.steam_link_port = settings_.steam_link_port;   // (Steam guest links; 0: none)
+        config.first_way = settings_.first_way;   // (Steam ways: the "ways" line's name of the way in)
         config.log = [](const std::string& line) { LOG_INFO(Core, "{}", line); };
         // Seed gate (docs/seed-gate.md): HELLO names the randomizer seeds this game plays; the join waits until its
         // mods are hashed (the server lets in only the host's seed exactly).
@@ -2963,6 +2964,17 @@ public:
     // The host's new join password, for this client's next connection (coop_hook.h). Any thread.
     void SetJoinPassword(const std::string& password) {
         session_->with_client([&](coop::net::Client& c) { c.set_join_password(password); });
+    }
+
+    // Steam ways (coop_hook.h). Any thread.
+    void SetSteamHere(std::uint64_t member) {
+        session_->with_client([&](coop::net::Client& c) { c.set_steam_here(member); });
+    }
+    std::optional<std::uint64_t> TakeSteamHost() {
+        return session_->with_client([&](coop::net::Client& c) { return c.take_steam_host(); });
+    }
+    void SetSteamWay(std::uint16_t game_port, std::uint16_t link_port) {
+        session_->with_client([&](coop::net::Client& c) { c.set_steam_way(game_port, link_port); });
     }
 
     // The player's new nickname, saved while co-op is on (coop_hook.h). Any thread.
@@ -6246,6 +6258,25 @@ void SetJoinPassword(const std::string& password) {
     if (g_coop) {
         g_coop->SetJoinPassword(password);
         LOG_INFO(Core, "coop: this game's own reconnect uses the new join password");   // (never the password)
+    }
+}
+
+void SetSteamHere(std::uint64_t member) {
+    std::lock_guard lock(g_mutex);
+    if (g_coop) {
+        g_coop->SetSteamHere(member);
+    }
+}
+
+std::optional<std::uint64_t> TakeSteamHost() {
+    std::lock_guard lock(g_mutex);
+    return g_coop ? g_coop->TakeSteamHost() : std::nullopt;
+}
+
+void SetSteamWay(std::uint16_t game_port, std::uint16_t link_port) {
+    std::lock_guard lock(g_mutex);
+    if (g_coop) {
+        g_coop->SetSteamWay(game_port, link_port);
     }
 }
 

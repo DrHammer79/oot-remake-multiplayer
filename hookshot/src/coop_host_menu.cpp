@@ -627,12 +627,19 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
                     std::uint16_t peer_port = 0;
                     std::uint64_t member = 0;
                     if (CoopSteamLink::ParsePeerLine(line, peer_port, member)) host.set_steam_member(peer_port, member);
+                    // Steam ways (design-direct-connection-0144): the host's own Steam id, for the guests' STEAM_PATH.
+                    if (line.rfind("ME ", 0) == 0) host.set_steam_host(std::strtoull(line.c_str() + 3, nullptr, 10));
                     if (!SteamHostLine(line)) {
                         host.set_steam_member(0, 0);   // (its ports are nobody's now; Steam guest links end)
+                        host.set_steam_host(0);        // (every Steam way withdrawn)
                         steam.reset();
                         break;
                     }
                 }
+            }
+            // Steam ways: who the host's helper takes without its lobby (players in the server who said STEAM_HERE).
+            for (const auto& order : host.take_steam_orders()) {
+                if (steam) steam->Send((order.expect ? "EXPECT " : "FORGET ") + std::to_string(order.member));
             }
             const coop::server::HostStatus s = host.status();
             std::lock_guard lock(mutex_);
@@ -769,7 +776,9 @@ int Menu::Join(const HosCoopJoinOptions* o, const std::string& asker) {
     // goodbye would stop the client this connect starts. Only a switch from a session straight to a plain address
     // waits here, for what is left of the old one's goodbye.
     Reap();
-    if (!hooks_.connect || !hooks_.connect(Target{host, where->port, name, password})) {
+    Target direct{host, where->port, name, password};
+    direct.first_way = coop::server::is_same_network(where->ip) ? "LAN" : "straight";   // (Steam ways' line)
+    if (!hooks_.connect || !hooks_.connect(direct)) {
         Fail("this game's co-op did not start (see the log)", HOS_COOP_PROBLEM_CLIENT_FAILED);
         return 0;
     }
@@ -830,8 +839,9 @@ void Menu::RunJoin(JoinJob job, const std::atomic<bool>& stop) {
             const nat::JoinState state = helper.state();
             if (state == nat::JoinState::kOpen && !connected) {
                 connected = true;
-                const bool ok = hooks_.connect &&
-                                hooks_.connect(Target{"127.0.0.1", helper.game_port(), job.name, job.password});
+                Target target{"127.0.0.1", helper.game_port(), job.name, job.password};
+                target.first_way = helper.direct() ? "straight" : "punched";   // (Steam ways' line)
+                const bool ok = hooks_.connect && hooks_.connect(target);
                 std::lock_guard lock(mutex_);
                 status_.state = ok ? HOS_COOP_CONNECTED : HOS_COOP_FAILED;
                 status_.problem = ok ? HOS_COOP_PROBLEM_NONE : HOS_COOP_PROBLEM_CLIENT_FAILED;
@@ -923,8 +933,9 @@ void Menu::RunRelayJoin(RelayJoinJob job_in, const std::atomic<bool>& stop) {
             Fail(relay::lookup_text(result, job.join), HOS_COOP_PROBLEM_RELAY_JOIN);
             return;
         }
-        const bool ok = hooks_.connect &&
-                        hooks_.connect(Target{relay::address_text(at.host), at.port, job.name, job.password});
+        Target target{relay::address_text(at.host), at.port, job.name, job.password};
+        target.first_way = "room";   // (Steam ways' line)
+        const bool ok = hooks_.connect && hooks_.connect(target);
         {
             std::lock_guard lock(mutex_);
             status_.state = ok ? HOS_COOP_CONNECTED : HOS_COOP_FAILED;
@@ -1011,6 +1022,8 @@ void Menu::RunSteamJoin(SteamJoinJob job, const std::atomic<bool>& stop) {
                 if (!connected && CoopSteamLink::ParseOpenLine(line, port, link_port)) {
                     Target target{"127.0.0.1", port, job.name, job.password};
                     target.steam_link_port = link_port;   // (Steam guest links; 0: an older helper)
+                    target.by_steam = true;               // (Steam ways: its only way; no second helper)
+                    target.first_way = "Steam";
                     const bool ok = hooks_.connect && hooks_.connect(target);
                     if (!ok) {
                         Fail("this game's co-op did not start (see the log)", HOS_COOP_PROBLEM_CLIENT_FAILED);
@@ -1125,7 +1138,9 @@ bool Menu::TryRelayDirect(const RelayJoinJob& job, std::uint32_t relay_host, std
     if (stop) {
         return true;
     }
-    const bool ok = hooks_.connect && hooks_.connect(Target{"127.0.0.1", helper.game_port(), job.name, job.password});
+    Target target{"127.0.0.1", helper.game_port(), job.name, job.password};
+    target.first_way = "straight";   // (a room's direct way; Steam ways' line)
+    const bool ok = hooks_.connect && hooks_.connect(target);
     {
         std::lock_guard lock(mutex_);
         status_.state = ok ? HOS_COOP_CONNECTED : HOS_COOP_FAILED;
