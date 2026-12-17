@@ -573,6 +573,14 @@ using CopyDone = std::function<void(bool)>;
 using PasteDone = std::function<void(std::optional<std::string>)>;
 std::vector<std::pair<std::uint64_t, CopyDone>> g_copying;
 const char* g_copy_way = "";   // (Delivered, for the copy's `done`: the way that took it, CoopClipboard::Done::way)
+std::string g_copy_why;        // (Delivered, the same: why none took it, CoopClipboard::Done::why; "" taken or Windows)
+// The log's words for a copy's result: "" taken, " (it could not be: <why>)" not (each way's answer, Linux).
+std::string CopyResult(bool ok) {
+    if (ok) {
+        return {};
+    }
+    return g_copy_why.empty() ? std::string(" (it could not be)") : " (it could not be: " + g_copy_why + ")";
+}
 #ifndef _WIN32
 // Linux: a copy neither SDL's clipboard nor a tool took (the paste note's words: coop_host_menu.cpp ReadPastedAnswer).
 constexpr const char* kCopyFailedWhy =
@@ -637,8 +645,10 @@ void Delivered() {
             CopyDone done = std::move(g_copying[i].second);
             g_copying.erase(g_copying.begin() + static_cast<std::ptrdiff_t>(i));
             g_copy_way = d->way != nullptr ? d->way : "";
+            g_copy_why = d->why;
             done(d->ok);
             g_copy_way = "";
+            g_copy_why.clear();
         } else {
             ++i;
         }
@@ -722,7 +732,7 @@ void Follow(const HosCoopStatus& st) {
             }
 #endif
             LOG_INFO(Core, "coop: multiplayer tab: host: the {} is on the clipboard{}{}{}",
-                     relay_in ? "relay's room or join code" : "invite code", ok ? "" : " (it could not be)",
+                     relay_in ? "relay's room or join code" : "invite code", CopyResult(ok),
                      *g_copy_way != 0 ? ", through " : "", g_copy_way);
         });
     }
@@ -739,7 +749,7 @@ void Follow(const HosCoopStatus& st) {
                 }
 #endif
                 LOG_INFO(Core, "coop: multiplayer tab: join: the answer code is on the clipboard{}{}{}",
-                         ok ? "" : " (it could not be)", *g_copy_way != 0 ? ", through " : "", g_copy_way);
+                         CopyResult(ok), *g_copy_way != 0 ? ", through " : "", g_copy_way);
             }
         });
     }
@@ -1470,7 +1480,10 @@ void Copy(const std::string& text, const char* what, const std::string& shown = 
         g_menu.SetNote({std::string("No ") + what + " yet."});
         return;
     }
-    CopyThen(text, [said = shown.empty() ? text : shown](bool ok) {
+    CopyThen(text, [said = shown.empty() ? text : shown, what = std::string(what)](bool ok) {
+        if (!ok) {
+            LOG_INFO(Core, "coop: multiplayer tab: the {} is on the clipboard{}", what, CopyResult(ok));
+        }
 #ifdef _WIN32
         g_menu.SetNote({ok ? std::string("Copied: ") + said
                            : std::string("The clipboard could not be used: write the code down instead.")});
