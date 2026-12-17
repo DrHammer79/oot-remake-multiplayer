@@ -59,6 +59,7 @@
 #include "coop/host/scene.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
+#include "coop/net/pc_id.hpp"
 #include "coop/net/sync_switches.hpp"
 #include "coop/overlay/overlay.hpp"
 #include "coop/presence/presence.hpp"
@@ -676,6 +677,10 @@ public:
         config.hello.game_version = std::string(kGameVersion);
         config.hello.nickname = settings_.name;
         config.player_key = settings_.player_key;
+        // design-perma-ban-0144: the player id for a host that sends HOST_ID, with this PC's id parts for that host
+        // (read and hardened on the network thread at the first such join, never in Solo).
+        config.player_secret = settings_.player_secret;
+        config.pc_parts = [](const coop::protocol::IdPublicKey& host) { return coop::net::this_pc().parts_for(host); };
         config.join_password = settings_.password;
         config.steam_link_port = settings_.steam_link_port;   // (Steam guest links; 0: none)
         config.first_way = settings_.first_way;   // (Steam ways: the "ways" line's name of the way in)
@@ -5430,6 +5435,14 @@ static void WithPlayerKey(Settings& settings) {
     if (!settings.player_key) {
         std::string note;
         settings.player_key = LoadPlayerKey(config / "player-key.txt", note);
+        if (!note.empty()) {
+            LOG_INFO(Core, "coop: {}", note);
+        }
+    }
+    // design-perma-ban-0144: the player's own secret (player-id.txt), for the id each host gets (Host or Join only).
+    if (!settings.player_secret) {
+        std::string note;
+        settings.player_secret = LoadPlayerSecret(config / "player-id.txt", note);
         if (!note.empty()) {
             LOG_INFO(Core, "coop: {}", note);
         }

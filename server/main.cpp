@@ -29,6 +29,7 @@
 #endif
 
 #include "coop/version.hpp"
+#include "coop/net/pc_id.hpp"
 #include "coop/protocol/join_password.hpp"
 #include "coop/protocol/official_mark.hpp"
 #include "coop/protocol/messages/session.hpp"
@@ -407,8 +408,15 @@ int main(int argc, char** argv) {
               ? "official key: the listing is signed (kits show the official public game)"
               : "official key: NOT the kits' built-in key: the listing is signed, but no kit shows it as official");
     }
-    std::vector<std::string> bans = read_ban_file(line->bans_file);
-    config.session.kept_bans = bans;
+    // design-perma-ban-0144: the host's id and kept ban list beside --bans-file (the old bans file is read once).
+    KeptBans bans = open_kept_bans(line->bans_file, today_utc());
+    if (!bans.note.empty()) say("bans: " + bans.note);
+    save_kept_bans(bans);
+    config.session.host_identity = bans.identity;
+    config.session.ban_list = bans.list;
+    config.session.own_pc = coop::net::this_pc().parts_for(bans.identity->public_key());
+    say("PC id: " + std::to_string(config.session.own_pc.size()) + " parts; ban list: " +
+        std::to_string(bans.list->bans()) + " kept");
     config.log = say;
     HostService host(config);
     std::string why;
@@ -421,7 +429,7 @@ int main(int argc, char** argv) {
       exit_code = 1;
     } else {
       if (line->invite || line->dedicated) TypedLines::get().start();
-      if (line->dedicated) say("dedicated: type /players, /kick N, /ban N, /unban KEYID, /mute N voice|chat");
+      if (line->dedicated) say("dedicated: type /players, /kick N, /ban N, /bans, /unban N, /mute N voice|chat");
       auto started = std::chrono::steady_clock::now();
       while (!g_stop) {
         host.service(5);
@@ -438,13 +446,7 @@ int main(int argc, char** argv) {
             say(host.admin(typed.substr(at)));
           }
         }
-        if (!line->bans_file.empty() && host.session() != nullptr) {   // (a ban made or lifted: kept for next time)
-          std::vector<std::string> now = host.session()->key_bans();
-          if (now != bans) {
-            write_ban_file(line->bans_file, now);
-            bans = std::move(now);
-          }
-        }
+        save_kept_bans(bans);   // (a ban made, linked or lifted: kept for next time)
         if (line->run_for_ms &&
             std::chrono::steady_clock::now() - started >= std::chrono::milliseconds(*line->run_for_ms)) {
           break;

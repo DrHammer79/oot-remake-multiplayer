@@ -12,7 +12,7 @@ bool is_hex(std::string_view s) {
   return s.size() >= 8 && s.size() <= 64 && s.find_first_not_of("0123456789abcdef") == std::string_view::npos;
 }
 
-bool known_kind(std::string_view k) { return k == "p" || k == "pc" || k == "m" || k == "k" || k == "kt"; }
+bool known_kind(std::string_view k) { return k == "p" || k == "pc" || k == "m" || k == "k" || k == "k?"; }
 
 std::string trim(std::string_view s) {
   const auto a = s.find_first_not_of(" \t\r");
@@ -45,7 +45,7 @@ const char* why_of(std::string_view kind) {
   if (kind == "p") return "same player";
   if (kind == "pc") return "same PC";
   if (kind == "m") return "same Steam account";
-  return "same key";   // k, kt
+  return "same key";   // k, k?
 }
 
 std::size_t id_count(const BanEntry& e) { return e.ids.size() + e.nets.size(); }
@@ -199,14 +199,8 @@ bool BanList::id_matches(const BanId& id, const BanCandidate& who) const {
   if (id.kind == "p") return !who.p.empty() && id.hex == who.p;
   if (id.kind == "pc") return std::find(who.pcs.begin(), who.pcs.end(), id.hex) != who.pcs.end();
   if (id.kind == "m") return !who.m.empty() && id.hex == who.m;
-  if (id.kind == "k") {
-    if (!who.k.empty() && id.hex == who.k) return true;
-    return !who.kt.empty() && key_tag_ && key_tag_(id.hex) == who.kt;   // an old ban by key, an updated game
-  }
-  if (id.kind == "kt") {
-    if (!who.kt.empty() && id.hex == who.kt) return true;
-    return !who.k.empty() && key_tag_ && key_tag_(who.k) == id.hex;     // a new ban, the player went back to an old game
-  }
+  if (id.kind == "k") return (!who.k.empty() && id.hex == who.k) || (who.old_proof && who.old_proof(id.hex));
+  if (id.kind == "k?") return !who.k.empty() && id.hex == who.k;   // old games only (a new game's proof: step 4, asked)
   return false;
 }
 
@@ -274,8 +268,6 @@ BanMatch BanList::check(const BanCandidate& who, std::int32_t today, bool networ
       add("p", who.p, '+');
       for (const std::string& pc : who.pcs) add("pc", pc, '+');
       add("m", who.m, '+');
-      add("kt", who.kt, '+');
-      add("k", who.k, '+');
     } else {
       for (const std::string& pc : who.pcs) add("pc", pc, '?');
     }
@@ -309,10 +301,13 @@ BanMatch BanList::check(const BanCandidate& who, std::int32_t today, bool networ
     const bool seen = std::any_of(e.ids.begin(), e.ids.end(), [&](const BanId& id) {
       return id.mark == '?' && id.kind == "pc" && id_matches(id, who);
     });
-    if (!net && !seen) continue;
+    const bool old_key = who.old_proof && std::any_of(e.ids.begin(), e.ids.end(), [&](const BanId& id) {
+      return id.kind == "k?" && who.old_proof(id.hex);
+    });
+    if (!net && !seen && !old_key) continue;
     out.verdict = net && network_refuses ? BanVerdict::banned : BanVerdict::ask;
     out.number = number;
-    out.why = net ? "same network" : "PC seen with";
+    out.why = net ? "same network" : seen ? "PC seen with" : "same old key";
     out.name = e.name;
     out.date = e.date;
     return out;
@@ -334,8 +329,7 @@ std::size_t BanList::add_ban(const BanCandidate& who, std::string_view name, std
   add("p", who.p);
   for (const std::string& pc : who.pcs) add("pc", pc);
   add("m", who.m);
-  add("k", who.k);
-  add("kt", who.kt);
+  add("k?", who.k);   // a raw key an old game showed now: refuses old games only (it may be a framer's copy)
   if (e.ids.empty()) return 0;   // a network alone is never a lasting ban
   if (!who.net.empty() && is_hex(who.net)) e.nets.push_back(BanNet{who.net, today + kNetBanDays});
   // An "ok" line for this player id goes: the host has changed their mind.
@@ -346,6 +340,17 @@ std::size_t BanList::add_ban(const BanCandidate& who, std::string_view name, std
                          [&](const BanId& id) { return id.kind == "p" && id.hex == who.p; });
     });
   }
+  lines_.push_back(Line{std::move(e), {}});
+  ++version_;
+  return entries();
+}
+
+std::size_t BanList::add_old_ban(const std::string& hk, std::int32_t today) {
+  if (lines_.size() >= kMaxBanLines || !is_hex(hk)) return 0;
+  BanEntry e;
+  e.date = day_text(today);
+  e.name = "(an earlier ban)";
+  e.ids.push_back(BanId{"k", hk, 0});
   lines_.push_back(Line{std::move(e), {}});
   ++version_;
   return entries();
@@ -419,32 +424,5 @@ const BanEntry* BanList::entry(std::size_t number) const {
   return line ? &*line->entry : nullptr;
 }
 
-bool BanList::has_key(std::string_view hex) const {
-  for (const Line& line : lines_) {
-    if (!line.entry || line.entry->ok) continue;
-    for (const BanId& id : line.entry->ids) {
-      if (id.mark != '?' && (id.kind == "k" || id.kind == "p") && id.hex == hex) return true;
-    }
-  }
-  return false;
-}
-
-std::size_t BanList::number_of_key(std::string_view prefix, std::size_t& found) const {
-  found = 0;
-  std::size_t n = 0, number = 0;
-  for (const Line& line : lines_) {
-    if (!line.entry) continue;
-    ++n;
-    if (line.entry->ok) continue;
-    for (const BanId& id : line.entry->ids) {
-      if (id.mark == 0 && (id.kind == "k" || id.kind == "p") && id.hex.rfind(prefix, 0) == 0) {
-        ++found;
-        number = n;
-        break;
-      }
-    }
-  }
-  return number;
-}
 
 }  // namespace coop::server

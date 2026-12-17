@@ -103,23 +103,39 @@ TEST_CASE("ban list: a network holds 30 days, refuses in a public game, asks in 
   CHECK(none.add_ban(net_only, "x", kToday) == 0);
 }
 
-TEST_CASE("ban list: an old ban by raw key holds for an updated game by its key tag, and the other way round") {
+TEST_CASE("ban list: an old ban (k:) holds for an old game's key and a new game's proof, and links the new game in") {
   BanList list = BanList::parse("ban | 2026-12-01 | (old) | k:" + K1 + "\n");
-  list.set_key_tag([](const std::string& raw) { return std::string(32, raw[0] == '2' ? '9' : '0'); });
   BanCandidate updated = who(P1, {PC1});
-  updated.kt = std::string(32, '9');
+  updated.old_proof = [](const std::string& hk) { return hk == K1; };
   CHECK(list.check(updated, kToday, false).verdict == BanVerdict::banned);
   // The new game's ids were linked: its PC refuses now.
   CHECK(list.check(who(P2, {PC1}), kToday, false).verdict == BanVerdict::banned);
-  // A ban by tag, the player back on an old game sending its raw key.
-  BanList tagged;
-  tagged.set_key_tag([](const std::string&) { return std::string(32, '9'); });
-  BanCandidate b = who(P1);
-  b.kt = std::string(32, '9');
-  tagged.add_ban(b, "Max", kToday);
   BanCandidate old;
   old.k = K1;
-  CHECK(tagged.check(old, kToday, false).verdict == BanVerdict::banned);
+  CHECK(list.check(old, kToday, false).verdict == BanVerdict::banned);
+  REQUIRE(list.add_old_ban(std::string(32, '7'), kToday) == 2);
+  CHECK(list.text().find("k:" + std::string(32, '7')) != std::string::npos);
+}
+
+TEST_CASE("ban list: framing by an old raw key: an old game banned now (k?) refuses old games only, a new game is asked") {
+  BanList list;
+  BanCandidate framer;   // someone who holds the player's raw key joins as an old game and gets banned
+  framer.k = K1;
+  framer.net = NET;
+  REQUIRE(list.add_ban(framer, "Fake", kToday) == 1);
+  CHECK(list.text().find("k?:" + K1) != std::string::npos);
+  BanCandidate old;
+  old.k = K1;
+  CHECK(list.check(old, kToday, false).verdict == BanVerdict::banned);
+  // The real player, on a new game proving that old key: asked about, never refused, nothing added.
+  BanCandidate real = who(P1, {PC1});
+  real.old_proof = [](const std::string& hk) { return hk == K1; };
+  const BanMatch m = list.check(real, kToday, false);
+  CHECK(m.verdict == BanVerdict::ask);
+  CHECK(m.why == "same old key");
+  CHECK(list.text().find(P1) == std::string::npos);
+  // The k? line reads back as it was.
+  CHECK(BanList::parse(list.text()).text() == list.text());
 }
 
 TEST_CASE("ban list: damaged lines and unknown words are kept, the list is capped") {

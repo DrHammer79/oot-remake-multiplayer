@@ -16,7 +16,9 @@
 #include "coop/protocol/codec.hpp"
 #include "coop/protocol/difficulty.hpp"
 #include "coop/protocol/join_password.hpp"
+#include "coop/protocol/player_id.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
+#include "player_id.hpp"
 #include "session.hpp"
 #include "world.hpp"
 
@@ -90,6 +92,18 @@ struct Harness {
   // packets its traffic keys come from.
   std::map<ConnectionId, PlayerKey> player_keys;
   std::map<ConnectionId, Bytes> hello_packets, challenge_packets;
+  // design-perma-ban-0144: a new game's player id (its secret, its PC's hardened parts, its old raw key) per
+  // connection: after a HOST_ID that checks it sends PLAYER_ID, then a JOIN_PROOF without the raw key, as the client
+  // does. The HOST_IDs each connection was sent (kept out of `sent`), and the PLAYER_ID bytes sent last per connection.
+  struct GameId {
+    IdSeed secret{};
+    std::vector<PcHardened> pcs;
+    std::optional<PlayerKey> old_key;
+  };
+  std::map<ConnectionId, GameId> game_ids;
+  std::map<ConnectionId, HostId> host_ids;
+  std::map<ConnectionId, Bytes> player_id_sent;
+  std::map<ConnectionId, Bytes> player_id_override;   // sent as this connection's PLAYER_ID instead (a copy)
   // Every DIFFICULTY sent since the last clear(), in order (not in `sent`).
   std::vector<std::pair<ConnectionId, Difficulty>> difficulties;
   std::vector<Difficulty> difficulty_to(ConnectionId id) const {
@@ -168,6 +182,10 @@ struct Harness {
           loads.push_back({s->to, *load, sent.size()});
           continue;
         }
+        if (const auto* host_id = std::get_if<HostId>(&m)) {
+          host_ids[s->to] = *host_id;
+          continue;
+        }
         if (const auto* challenge = std::get_if<JoinChallenge>(&m)) {
           if (challenge->key_share) server_shares[challenge->nonce] = *challenge->key_share;
           challenge_packets[s->to] = s->bytes;
@@ -188,8 +206,25 @@ struct Harness {
     to_answer.clear();
     for (const auto& [id, nonce] : answer) {
       JoinProof p{proof(password, nonce)};
-      if (const auto key = player_keys.find(id); key != player_keys.end()) {
-        static const KeyPair game_keys = KeyPair::from_secret({7, 7, 7});  // hello_from's
+      static const KeyPair game_keys = KeyPair::from_secret({7, 7, 7});  // hello_from's
+      const auto game_id = game_ids.find(id);
+      const auto host_id = host_ids.find(id);
+      if (const auto copy = player_id_override.find(id); copy != player_id_override.end()) {
+        session.received(id, kChannelSession, copy->second, now);
+      }
+      if (game_id != game_ids.end() && host_id != host_ids.end() &&
+          host_join_signed(host_id->second.host_key, host_id->second.signature, nonce, *hello_from("x").key_share,
+                           server_shares.at(nonce))) {
+        const auto keys = derive_traffic_keys(game_keys, server_shares.at(nonce), password, hello_packets[id],
+                                              challenge_packets[id], /*is_server=*/false);
+        REQUIRE(keys);
+        const PlayerIdBody body =
+            make_player_id(game_id->second.secret, host_id->second.host_key, nonce, *hello_from("x").key_share,
+                           server_shares.at(nonce), game_id->second.pcs, game_id->second.old_key);
+        const PlayerId pid{seal_player_id(keys->send, player_id_bytes(body))};
+        player_id_sent[id] = bytes_of(pid);
+        session.received(id, kChannelSession, player_id_sent[id], now);
+      } else if (const auto key = player_keys.find(id); key != player_keys.end()) {
         const auto keys = derive_traffic_keys(game_keys, server_shares.at(nonce), password, hello_packets[id],
                                               challenge_packets[id], /*is_server=*/false);
         REQUIRE(keys);
@@ -8678,28 +8713,28 @@ TEST_CASE("lobby: a ban follows the key: a new name does not get in, others behi
   CHECK(h.session.stats().lobby_banned == 1);
 }
 
-TEST_CASE("lobby: a host's kept bans (by key) are in force from the start and stay when the session empties") {
-  std::vector<std::string> kept;
+TEST_CASE("lobby: a host's kept bans are in force from the start and stay when the session empties") {
+  auto list = std::make_shared<BanList>();
   {
-    Harness h;
-    REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+    SessionConfig config;
+    config.ban_list = list;
+    Harness h(config);
+    REQUIRE_FALSE(join_keyed(h, 1, "Link", 1, 0x0100007F));   // (the host's own game: 127.0.0.1, no tag; no PC id known)
     REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
-    CHECK(h.session.key_bans().empty());
+    CHECK(list->bans() == 0);
     h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
-    kept = h.session.key_bans();
-    REQUIRE(kept.size() == 1);
-    CHECK(kept[0].rfind("k:02", 0) == 0);
+    REQUIRE(list->bans() == 1);
+    CHECK(list->text().find("k?:") != std::string::npos);   // (an old game's key: hashed, never raw)
+    CHECK(list->text().find(id_hex(key_of(2))) == std::string::npos);
   }
   SessionConfig config;
-  config.kept_bans = kept;
-  config.kept_bans.push_back("n:zelda");   // (a name is never kept: someone else may have it)
+  config.ban_list = list;
   Harness h(config);
   REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
   h.clear();
   CHECK(join_keyed(h, 2, "Sheik", 2) == Refused{RefuseReason::banned});   // (the key: out under any name)
   h.clear();
   CHECK_FALSE(join_keyed(h, 3, "Zelda", 3));                            // (another Zelda: in)
-  CHECK(h.session.key_bans() == kept);
   // Everyone leaves (the session empties): the kept ban stays.
   h.session.disconnected(1, h.now);
   h.session.disconnected(3, h.now);
@@ -8707,6 +8742,237 @@ TEST_CASE("lobby: a host's kept bans (by key) are in force from the start and st
   REQUIRE_FALSE(join_keyed(h, 4, "Link", 1));
   h.clear();
   CHECK(join_keyed(h, 5, "Sheik", 2) == Refused{RefuseReason::banned});
+}
+
+namespace {
+
+// design-perma-ban-0144: the host's id, its kept list, a day; the host's own PC is `own_pc` (0: not known).
+struct IdHost {
+  std::shared_ptr<const HostIdentity> ids = HostIdentity::fresh();
+  std::shared_ptr<BanList> list = std::make_shared<BanList>();
+  std::vector<std::string> logs;
+};
+
+PcHardened pc_of(std::uint8_t n) {
+  PcHardened p{};
+  p.fill(n);
+  return p;
+}
+
+SessionConfig id_config(IdHost& host, std::uint8_t own_pc = 9) {
+  SessionConfig c;
+  c.host_identity = host.ids;
+  c.ban_list = host.list;
+  if (own_pc != 0) c.own_pc = {pc_part_for_host(pc_of(own_pc), host.ids->public_key())};
+  c.today = [] { return *day_of("2026-12-17"); };
+  c.log = [&host](const std::string& line) { host.logs.push_back(line); };
+  return c;
+}
+
+// A new game: player id `player`, on PC `pc` (0: none readable), with an old raw key or none. Refused, or not (in, or
+// held: the test looks).
+std::optional<Refused> join_id(Harness& h, ConnectionId id, const std::string& name, std::uint8_t player, std::uint8_t pc,
+                               std::optional<std::uint32_t> address = std::nullopt,
+                               std::optional<std::uint8_t> old_key = std::nullopt,
+                               std::optional<std::uint16_t> port = std::nullopt) {
+  Harness::GameId g;
+  g.secret.fill(player);
+  if (pc != 0) g.pcs.push_back(pc_of(pc));
+  if (old_key) g.old_key = key_of(*old_key);
+  h.game_ids[id] = g;
+  h.connect(id, address, port);
+  h.receive(id, hello_from(name), kChannelSession);
+  const auto refused = all_to<Refused>(h, id);
+  if (!refused.empty()) return refused.front();
+  return std::nullopt;
+}
+
+bool welcomed(const Harness& h, ConnectionId id) { return !all_to<Welcome>(h, id).empty(); }
+bool held_for_host(const Harness& h, ConnectionId id) { return !all_to<JoinKnock>(h, id).empty(); }
+
+constexpr std::uint32_t kOwnLoop = 0x0100007F;   // 127.0.0.1 in ENet's memory order
+
+}  // namespace
+
+TEST_CASE("perma ban: a kept ban holds over a new name, key and kit on the same PC, and its new ids are linked") {
+  IdHost host;
+  Harness h(id_config(host));
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3));
+  CHECK(h.session.stats().players_proved == 2);
+  CHECK(h.player_keys.empty());   // (no raw key went out: the HOST_ID checked)
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  REQUIRE(host.list->bans() == 1);
+  h.clear();
+  CHECK(join_id(h, 3, "Sheik", 5, 3) == Refused{RefuseReason::banned});   // a fresh kit, a new name, the same PC
+  CHECK(join_id(h, 4, "Impa", 5, 4) == Refused{RefuseReason::banned});    // that kit's id on another PC: still out
+  CHECK_FALSE(join_id(h, 5, "Saria", 6, 7));                               // someone else: in
+  CHECK(welcomed(h, 5));
+  // The host was told once (per ban and day), with names only.
+  const auto told = all_to<Chat>(h, 1);
+  CHECK(std::count_if(told.begin(), told.end(),
+                      [](const Chat& c) { return c.text.find("was turned away: ") != std::string::npos; }) == 1);
+  CHECK(std::count_if(told.begin(), told.end(), [](const Chat& c) {
+          return c.text == "Sheik was turned away: same PC as Zelda, banned 12-17";
+        }) == 1);
+  // The session empties and the host hosts again: still out.
+  h.session.disconnected(1, h.now);
+  h.session.disconnected(5, h.now);
+  h.clear();
+  REQUIRE_FALSE(join_id(h, 6, "Link", 1, 9, kOwnLoop));
+  h.clear();
+  CHECK(join_id(h, 7, "Zelda", 2, 3) == Refused{RefuseReason::banned});
+  CHECK(h.session.stats().lobby_banned == 3);
+}
+
+TEST_CASE("perma ban: the host's own PC is never written down, and a stranger cannot come into an empty window first") {
+  IdHost host;
+  Harness h(id_config(host));
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_id(h, 2, "Navi", 2, 9, kOwnLoop));   // a second game on the host's PC
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  REQUIRE(host.list->bans() == 1);
+  CHECK(host.list->text().find("pc:") == std::string::npos);   // (only its player id: the PC is the host's)
+  h.clear();
+  CHECK_FALSE(join_id(h, 3, "Tatl", 3, 9, kOwnLoop));   // another game on the host's PC: in
+  CHECK(welcomed(h, 3));
+  h.clear();
+  CHECK(join_id(h, 4, "Navi", 2, 5) == Refused{RefuseReason::banned});   // that player id elsewhere: out
+  h.session.disconnected(1, h.now);
+  h.session.disconnected(3, h.now);
+  h.clear();
+  CHECK(join_id(h, 5, "Stranger", 7, 6) == Refused{RefuseReason::not_let_in});
+  CHECK(h.session.stats().host_not_in == 1);
+  h.clear();
+  CHECK_FALSE(join_id(h, 6, "Link", 1, 9, kOwnLoop));
+  CHECK(welcomed(h, 6));
+}
+
+TEST_CASE("perma ban: a network alone asks the host in a private game (a let-in joins), refuses in a public one") {
+  constexpr std::uint32_t kHouse = 0x0A00A8C0;
+  IdHost host;
+  {
+    Harness h(id_config(host));
+    REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+    REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3, kHouse));
+    h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+    h.clear();
+    CHECK_FALSE(join_id(h, 3, "Sister", 4, 5, kHouse));
+    CHECK(held_for_host(h, 3));
+    CHECK(h.session.stats().bans_asked == 1);
+    const auto chats = all_to<Chat>(h, 1);
+    REQUIRE_FALSE(chats.empty());
+    CHECK(chats.back().text.find("on the same network as Zelda, banned 12-17") != std::string::npos);
+    const auto knocks = all_to<JoinKnock>(h, 1);
+    REQUIRE_FALSE(knocks.empty());
+    h.receive(1, JoinAllow{knocks.back().knock, true, false}, kChannelSession);
+    CHECK(welcomed(h, 3));
+    CHECK(host.list->text().find("+p:") == std::string::npos);   // (a network-only match links nothing)
+  }
+  SessionConfig config = id_config(host);
+  config.public_game = true;
+  Harness h(config);
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  h.clear();
+  CHECK(join_id(h, 2, "Sister", 4, 5, kHouse) == Refused{RefuseReason::banned});
+}
+
+TEST_CASE("perma ban: an old game banned now keeps out old games with that key, a new game proving it is only asked") {
+  IdHost host;
+  Harness h(id_config(host));
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_keyed(h, 2, "Fake", 7));   // an old game (no PLAYER_ID) showing raw key 7: a framer's copy?
+  CHECK(h.session.stats().players_proved == 1);
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  REQUIRE(host.list->text().find("k?:") != std::string::npos);
+  h.clear();
+  CHECK(join_keyed(h, 3, "Fake2", 7) == Refused{RefuseReason::banned});
+  h.clear();
+  // The real owner of key 7, on a new game: asked, never refused, nothing linked.
+  CHECK_FALSE(join_id(h, 4, "Real", 4, 5, std::nullopt, 7));
+  CHECK(held_for_host(h, 4));
+  CHECK(host.list->text().find("+p:") == std::string::npos);
+}
+
+TEST_CASE("perma ban: an earlier ban by key (coop-bans.txt) holds for the updated game by its key's proof, and links it") {
+  IdHost host;
+  host.list->add_old_ban(id_hex(old_key_hk(host.ids->public_key(), key_of(7))), *day_of("2026-12-01"));
+  Harness h(id_config(host));
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  h.clear();
+  CHECK(join_id(h, 2, "Zelda", 2, 3, std::nullopt, 7) == Refused{RefuseReason::banned});
+  h.clear();
+  CHECK(join_id(h, 3, "Zelda2", 8, 3) == Refused{RefuseReason::banned});   // its PC was linked
+  h.clear();
+  CHECK(join_keyed(h, 4, "Old", 7) == Refused{RefuseReason::banned});      // an old game with that key
+  h.clear();
+  CHECK_FALSE(join_id(h, 5, "Saria", 5, 5, std::nullopt, 6));              // another old key: in
+}
+
+TEST_CASE("perma ban: a PLAYER_ID copied from another connection does not open, and nothing is proved by it") {
+  IdHost host;
+  Harness h(id_config(host));
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3));
+  REQUIRE(h.player_id_sent.count(2) == 1);
+  h.player_id_override[3] = h.player_id_sent.at(2);
+  h.player_keys[3] = key_of(3);
+  h.connect(3);
+  h.receive(3, hello_from("Copy"), kChannelSession);
+  CHECK(h.session.stats().player_id_bad == 1);
+  CHECK(h.session.stats().players_proved == 2);
+  // A second PLAYER_ID on one connection, or one after the proof: dropped.
+  h.receive_raw(2, h.player_id_sent.at(2), kChannelSession);
+  CHECK(h.session.stats().player_id_stray == 1);   // (after the proof: never relayed)
+}
+
+TEST_CASE("perma ban: a Steam account the host's helper named is kept, and found under a new player id and PC") {
+  IdHost host;
+  Harness h(id_config(host));
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  h.session.set_steam_member(40001, 0x0110000100000042ull);
+  REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3, kOwnLoop, std::nullopt, 40001));
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  REQUIRE(host.list->text().find(" m:") != std::string::npos);
+  h.session.disconnected(2, h.now);
+  h.clear();
+  CHECK(join_id(h, 3, "Sheik", 5, 6, kOwnLoop, std::nullopt, 40001) == Refused{RefuseReason::banned});
+}
+
+TEST_CASE("perma ban: /bans and /unban N in the console and the host's chat, no id in any log line") {
+  IdHost host;
+  Harness h(id_config(host));
+  REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+  REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3, 0x0A00A8C0, 4));
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  h.clear();
+  h.receive(1, Chat{0, "/bans"}, kChannelSession);
+  const auto said = all_to<Chat>(h, 1);
+  REQUIRE(said.size() == 1);
+  CHECK(said[0].text.find("1 ban 2026-12-17 Zelda") != std::string::npos);
+  CHECK(all_to<Chat>(h, 2).empty());   // (never relayed)
+  CHECK(join_id(h, 3, "Zelda", 2, 3) == Refused{RefuseReason::banned});
+  h.clear();
+  h.receive(1, Chat{0, "/unban 1"}, kChannelSession);
+  CHECK(all_to<Chat>(h, 1).back().text == "unban: done");
+  CHECK(h.session.admin("/bans", h.now) == "bans: none kept");
+  h.clear();
+  CHECK_FALSE(join_id(h, 4, "Zelda", 2, 3));
+  // No player id, PC part, key, hk, Steam or network hash, or address in any log line.
+  std::vector<std::string> secrets{id_hex(key_of(4)), id_hex(old_key_hk(host.ids->public_key(), key_of(4))),
+                                   "192.168", "10.0.168"};
+  for (std::uint8_t p : {1, 2}) {
+    IdSeed s{};
+    s.fill(p);
+    secrets.push_back(id_hex(player_tag(id_public_key(player_seed_for_host(s, host.ids->public_key())))).substr(0, 12));
+  }
+  for (std::uint8_t pc : {3, 9}) secrets.push_back(id_hex(pc_part_for_host(pc_of(pc), host.ids->public_key())).substr(0, 12));
+  REQUIRE_FALSE(host.logs.empty());
+  for (const std::string& line : host.logs) {
+    for (const std::string& s : secrets) {
+      CHECK_MESSAGE(line.find(s) == std::string::npos, line);
+    }
+  }
 }
 
 TEST_CASE("lobby: over the relay (this PC's address) a ban follows the key too") {
@@ -11172,18 +11438,22 @@ TEST_CASE("lobby: the server console (coop_server --dedicated) lists, kicks, ban
   CHECK(h.session.admin("/kick", h.now).rfind("commands:", 0) == 0);
   CHECK(h.session.admin("/shutdown", h.now).rfind("commands:", 0) == 0);
   CHECK(h.session.admin("  /ban 3", h.now) == "ban 3: done");
-  const std::vector<std::string> bans = h.session.key_bans();
-  REQUIRE(bans.size() == 1);
-  CHECK(bans[0].rfind("k:03", 0) == 0);
+  // design-perma-ban-0144: the console's ban is kept in the list; /bans shows number, date and name, never an id.
+  REQUIRE(h.session.ban_list().bans() == 1);
+  const std::string bans = h.session.admin("/bans", h.now);
+  CHECK(bans.find("\n  1 ban ") != std::string::npos);
+  CHECK(bans.find("Saria") != std::string::npos);
+  CHECK(bans.find(id_hex(key_of(3))) == std::string::npos);
   h.collect();
   h.clear();
   CHECK(join_keyed(h, 4, "Sheik", 3) == Refused{RefuseReason::banned});
   h.clear();
-  // Unban by the short key id (/players' or the bans file's); too short or unknown ids are refused.
+  // Unban by the number /bans shows; a number with no ban, or a key id with no ban this session, is said so.
+  CHECK(h.session.admin("/unban 7", h.now).rfind("unban: no ban with that number", 0) == 0);
   CHECK(h.session.admin("/unban k:03", h.now).rfind("unban: give", 0) == 0);
   CHECK(h.session.admin("/unban ffffffffffff", h.now) == "unban: no ban with that key id");
-  CHECK(h.session.admin("/unban " + bans[0].substr(2, 12), h.now) == "unban: done");
-  CHECK(h.session.key_bans().empty());
+  CHECK(h.session.admin("/unban 1", h.now) == "unban: done");
+  CHECK(h.session.ban_list().bans() == 0);
   CHECK_FALSE(join_keyed(h, 5, "Saria", 3));
   h.clear();
   // Mute: the session's host player too (the console is above every player); twice is "already".
@@ -11213,7 +11483,7 @@ TEST_CASE("dedicated: the player who hosts the progress has no host powers, the 
   h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
   h.receive(1, LobbyAction{LobbyActionKind::mute_chat, 2}, kChannelSession);
   CHECK(h.session.stats().lobby_refused == 2);
-  CHECK(h.session.key_bans().empty());
+  CHECK(h.session.ban_list().bans() == 0);
   // PvP, down but not out, difficulty: the server's settings stay.
   h.receive(1, PvpMode{0, true}, kChannelSession);
   CHECK_FALSE(h.session.pvp());

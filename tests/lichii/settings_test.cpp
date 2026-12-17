@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "coop_settings.h"
+#include "coop/protocol/player_id.hpp"
 #include "../test_temp.h"
 
 using CoopHook::ApplyEnvironment;
@@ -335,5 +336,26 @@ TEST_CASE("settings: the player key is 32 hex digits, kept in its own file and m
     const auto again = LoadPlayerKey(file, note);
     CHECK(again != made);  // a broken file gets a new one (16 random bytes: never the same)
     CHECK(note.find("a new player key was made") == 0);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("settings: the player id secret is kept in player-id.txt, made once, never in the note") {
+    using CoopHook::LoadPlayerSecret;
+    const auto dir = ModTestDir("coop-player-id-test");
+    std::filesystem::remove_all(dir);
+    const auto file = dir / "player-id.txt";
+    std::string note;
+    const auto made = LoadPlayerSecret(file, note);
+    CHECK(note.find("a new player id was made") == 0);
+    CHECK(note.find(coop::protocol::id_hex(made)) == std::string::npos);
+    REQUIRE(std::filesystem::is_regular_file(file));
+    note.clear();
+    CHECK(LoadPlayerSecret(file, note) == made);
+    CHECK(note.empty());
+    {
+        std::ofstream broken(file, std::ios::binary | std::ios::trunc);
+        broken << "# a comment\nnot a secret\n";
+    }
+    CHECK(LoadPlayerSecret(file, note) != made);
     std::filesystem::remove_all(dir);
 }

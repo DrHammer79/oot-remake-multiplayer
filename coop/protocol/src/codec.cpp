@@ -4114,6 +4114,38 @@ Error decode_body(Reader& r, JoinKnock& m) {
   return Error::none;
 }
 
+// HOST_ID: 32-byte host key, 64-byte signature.
+Error encode_body(const HostId& m, Writer& w) {
+  w.bytes(m.host_key.data(), m.host_key.size());
+  w.bytes(m.signature.data(), m.signature.size());
+  return Error::none;
+}
+
+Error decode_body(Reader& r, HostId& m) {
+  m = HostId{};
+  COOP_TRY(read_array(r, m.host_key));
+  return read_array(r, m.signature);
+}
+
+bool player_id_size_ok(std::size_t n) {
+  return n >= kMinSealedPlayerIdBytes && n <= kMaxSealedPlayerIdBytes && (n - kMinSealedPlayerIdBytes) % kPcPartBytes == 0;
+}
+
+// PLAYER_ID: the sealed body, all of it (kMinSealedPlayerIdBytes + 16 a PC part, at most two).
+Error encode_body(const PlayerId& m, Writer& w) {
+  if (!player_id_size_ok(m.sealed.size())) return Error::bad_value;
+  w.bytes(m.sealed.data(), m.sealed.size());
+  return Error::none;
+}
+
+Error decode_body(Reader& r, PlayerId& m) {
+  m = PlayerId{};
+  if (!player_id_size_ok(r.left())) return Error::bad_value;
+  m.sealed.resize(r.left());
+  for (std::uint8_t& b : m.sealed) COOP_READ(r.u8(b));
+  return Error::none;
+}
+
 // JOIN_ALLOW: u32 knock (not 0), u8 allow (0 or 1), u8 remember (0 or 1).
 Error encode_body(const JoinAllow& m, Writer& w) {
   if (m.knock == 0) return Error::bad_value;
@@ -5355,6 +5387,7 @@ MessageType type_of(const Message& message) {
       MessageType::player_look,
       MessageType::switch_state,
       MessageType::join_knock,  MessageType::join_allow,
+      MessageType::host_id,     MessageType::player_id,
       MessageType::bomb_take,   MessageType::bomb_answer, MessageType::bomb_share,
       MessageType::lift_ask,    MessageType::lift_answer, MessageType::lift_place,
       MessageType::lift_share,
@@ -5477,6 +5510,8 @@ std::string type_name(std::uint16_t type) {
     case MessageType::boss_alive: return "BOSS_ALIVE";
     case MessageType::join_knock: return "JOIN_KNOCK";
     case MessageType::join_allow: return "JOIN_ALLOW";
+    case MessageType::host_id: return "HOST_ID";
+    case MessageType::player_id: return "PLAYER_ID";
     case MessageType::bomb_take: return "BOMB_TAKE";
     case MessageType::bomb_answer: return "BOMB_ANSWER";
     case MessageType::bomb_share: return "BOMB_SHARE";
@@ -5613,6 +5648,8 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::hello:
     case MessageType::join_challenge:
     case MessageType::join_proof:
+    case MessageType::host_id:
+    case MessageType::player_id:
     case MessageType::rejoin_token:
     case MessageType::rejoin_claim:
     case MessageType::welcome:
@@ -5758,6 +5795,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::peer_link:
     case MessageType::steam_here:
     case MessageType::join_proof:
+    case MessageType::player_id:
     case MessageType::rejoin_claim:
     case MessageType::object_group:
     case MessageType::fish_lure:
@@ -5778,6 +5816,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::welcome:
     case MessageType::refused:
     case MessageType::join_challenge:
+    case MessageType::host_id:
     case MessageType::rejoin_token:
     case MessageType::player_joined:
     case MessageType::player_left:
@@ -6121,6 +6160,8 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::lobby_result: return decode_as<LobbyResult>(body, out);
     case MessageType::join_knock: return decode_as<JoinKnock>(body, out);
     case MessageType::join_allow: return decode_as<JoinAllow>(body, out);
+    case MessageType::host_id: return decode_as<HostId>(body, out);
+    case MessageType::player_id: return decode_as<PlayerId>(body, out);
     case MessageType::bomb_take: return decode_as<BombTake>(body, out);
     case MessageType::bomb_answer: return decode_as<BombAnswer>(body, out);
     case MessageType::bomb_share: return decode_as<BombShare>(body, out);

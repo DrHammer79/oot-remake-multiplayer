@@ -27,6 +27,10 @@ struct Settings {
     // player-key.txt beside coop.ini (LoadPlayerKey); sent sealed in JOIN_PROOF so the
     // host's mutes and bans follow this player, not the name.
     std::optional<std::array<std::uint8_t, 16>> player_key;
+    // design-perma-ban-0144: the player's own secret, from player-id.txt beside coop.ini (LoadPlayerSecret), read at
+    // Host or Join only. Each host gets a player id made from it and that host's id (never this secret, never the same
+    // id twice); a new host no longer gets the raw player key.
+    std::optional<std::array<std::uint8_t, 32>> player_secret;
     // This game hosts (Hookshot's menu started our own server): the seed gate never checks its first player, so its
     // HELLO names the seeds known now and waits for no hash (docs/seed-gate.md). Not read from coop.ini.
     bool hosting = false;
@@ -48,6 +52,9 @@ std::string PlayerKeyText(const std::array<std::uint8_t, 16>& key);
 // that cannot be written the key holds for this run only (`note` says so).
 // Not in coop.ini: the launcher writes that file anew from its template.
 std::array<std::uint8_t, 16> LoadPlayerKey(const std::filesystem::path& file, std::string& note);
+// The secret in `file` (player-id.txt beside coop.ini: 64 hex digits; # lines are comments), made there once when
+// missing or broken, as LoadPlayerKey. Never logged.
+std::array<std::uint8_t, 32> LoadPlayerSecret(const std::filesystem::path& file, std::string& note);
 
 // Reads `key = value` lines. Blank lines, `#` or `;` comments and `[section]`
 // headers are skipped. Keys: server (`host` or `host:port`), port, name, password,

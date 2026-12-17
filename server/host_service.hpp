@@ -20,8 +20,10 @@
 #include <string>
 #include <vector>
 
+#include "ban_list.hpp"
 #include "coop/protocol/official_mark.hpp"
 #include "enet_server.hpp"
+#include "player_id.hpp"
 #include "nat_codes.hpp"
 
 namespace coop::server {
@@ -206,8 +208,6 @@ class HostService {
 
 // "1.2.3.4" for an IPv4 address held first dotted part highest.
 std::string show_ipv4(std::uint32_t ip);
-// The host's kept bans file (one lobby id of a player key, "k:" and hex, a line; comments and anything else skipped):
-// read sorted, written whole. The game's Host (coop-bans.txt) and coop_server --bans-file use it.
 // Row 260: what the in-process server holds, for the host's memory line every 30 s (coop_host_menu.cpp):
 // "server: <n> connections, deferred <n> (<bytes> B), ... ; enet: <n> peers, out <bytes> B (largest <bytes>), ...".
 std::string host_memory_line(const Session::Sizes& sizes, const EnetServer::Queues& queues);
@@ -216,7 +216,24 @@ std::string host_memory_line(const Session::Sizes& sizes, const EnetServer::Queu
 // rejoin 1" (fix-net-silent-drops-0143). A problem line (problem-report.ps1: "could not").
 std::string refused_sends_line(const EnetServer::RefusedSends& refused, std::size_t most = 4);
 
-std::vector<std::string> read_ban_file(const std::string& path);
-void write_ban_file(const std::string& path, const std::vector<std::string>& bans);
+// design-perma-ban-0144: the host's kept bans, beside the old bans file (the game's Host: coop-bans.txt beside coop.ini;
+// coop_server --bans-file: the official game's bans.txt): coop-host-key.txt (the host's id, made once) and
+// coop-banlist.txt (the list). The old file is read ONCE, when there is no coop-banlist.txt yet (each "k:" key becomes
+// an earlier ban by its hk), and then left alone, so an older release still finds its bans. `note`: what happened,
+// never an id. An empty old_bans_file: a key and list for this run only.
+struct KeptBans {
+  std::shared_ptr<const HostIdentity> identity;
+  std::shared_ptr<BanList> list;
+  std::string list_path;
+  std::uint64_t written = 0;   // the list's version() last written
+  std::string note;
+};
+KeptBans open_kept_bans(const std::string& old_bans_file, std::int32_t today);
+// Writes the list when it changed since the last write (KeptBans::written).
+void save_kept_bans(KeptBans& bans);
+// The old file's raw keys ("k:" and 32 hex digits a line), for the one-time read.
+std::vector<protocol::PlayerKey> read_old_ban_keys(const std::string& path);
+// Today in days since 1970, UTC.
+std::int32_t today_utc();
 
 }  // namespace coop::server

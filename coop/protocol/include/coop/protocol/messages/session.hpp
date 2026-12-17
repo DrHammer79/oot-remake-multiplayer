@@ -579,6 +579,24 @@ struct JoinKnock {
   bool operator==(const JoinKnock&) const = default;
 };
 
+// HOST_ID (527), server to client, right before JOIN_CHALLENGE (design-perma-ban-0144, docs/protocol.md "Player ids"):
+// the host's public id and its signature over (label, nonce, the game's share, the server's share) of this join
+// (player_id.hpp host_join_signed). A game checks it against the JOIN_CHALLENGE that follows; one that checks makes its
+// player id for this host. Older games drop it (an unknown type).
+struct HostId {
+  IdPublicKey host_key{};
+  IdSignature signature{};
+  bool operator==(const HostId&) const = default;
+};
+
+// PLAYER_ID (528), client to server, right before JOIN_PROOF, only after a HOST_ID that checked: the player id body
+// (player_id.hpp player_id_bytes) sealed with seal_player_id: kMinSealedPlayerIdBytes plus 16 a PC part, at most
+// kMaxSealedPlayerIdBytes. The server keeps it until the proof gives the keys, then opens it. Older servers drop it.
+struct PlayerId {
+  std::vector<std::uint8_t> sealed;
+  bool operator==(const PlayerId&) const = default;
+};
+
 // JOIN_ALLOW, the host to the server: its answer to the knock `knock`.
 // remember: allowed, that player key gets in without asking from now on;
 // not allowed, it is turned away without asking (as a ban). Both until the

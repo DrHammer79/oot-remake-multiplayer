@@ -22,6 +22,7 @@ endif()
 add_library(coop_net STATIC
   net/src/clock.cpp
   net/src/client.cpp
+  net/src/pc_id.cpp
   net/src/traffic.cpp
   net/src/lanes.cpp
   net/src/peer_links.cpp
@@ -30,6 +31,9 @@ add_library(coop_net STATIC
 )
 target_include_directories(coop_net PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/net/include")
 target_link_libraries(coop_net PUBLIC coop_protocol PRIVATE enet coop_warnings)
+if(WIN32)
+  target_link_libraries(coop_net PRIVATE advapi32)   # RegGetValueW (pc_id.cpp: the MachineGuid)
+endif()
 
 # The co-op library: protocol and networking, filled in by later stage 0 steps.
 add_library(coop STATIC
