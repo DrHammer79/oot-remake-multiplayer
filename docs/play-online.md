@@ -137,8 +137,8 @@ reaches anyone: Valve's relays carry the game between the PCs.
   and Public games.
 - The join password, Approve joins and everything else work as with an invite code. Players with Steam and without it
   can be in one game: friends without Steam use the Code row.
-- Only Steam friends can use your Steam code (Steam keeps the game to friends; a public game is open to anyone with
-  the code).
+- Only Steam friends can use your Steam code (Steam keeps the game to friends). That goes for a public game too:
+  everyone else joins it from Public games.
 - **Steam friends only**: Host a game > Who can join has a third value with Steam open: **Steam friends only**. Your game
   then shows only in your Steam friends' Friends section, and only they get in (your game checks your own Steam friends
   list; anyone else with the code is turned away: "this game lets in only its host's Steam friends"). They still type
@@ -147,16 +147,28 @@ reaches anyone: Valve's relays carry the game between the PCs.
   but nobody new gets in until you host again. A friend who is Invisible on Steam, or has Steam closed, does not see it.
   Host.bat does not host it (`friends_only = on` in `coop-options.ini`): host from the game's Multiplayer menu.
 
+**The quicker way, by itself** (private games): joined with an invite code, a room name or an address, and both of you
+have Steam open? Your game then measures the way through Steam beside the one you joined by, and uses the quicker one. If
+one of them drops, the game goes on over the other. Two guests with Steam in the same place also send their movements
+straight to each other through Steam instead of through the host. Nothing to turn on, and no address is shared; the
+programs of players linked this way know each other's Steam id (the public profile number), which the game never shows.
+Without Steam everything works as before.
+
+**Public games and the official public game** never do this, and no setting turns it on there: your game tells nobody in
+them your Steam id, so strangers never learn it. Only if you join a friend's public game through Steam yourself (Friends,
+or their Steam code) does Steam show you to that friend and to their other friends who came in the same way.
+
 What you need:
 
 - Steam open and signed in, on both PCs. The kit carries the Steam link (`squadala-steam-link`, a small program of its
-  own beside the co-op module). It uses Steam's free test app **Spacewar** (App 480): if the Steam code row says
-  **Off**, install Spacewar once from Steam (open `steam://install/480` in a browser or Steam's address bar), then
-  host again.
+  own beside the co-op module). It uses Steam's free test app **Spacewar** (App 480), which you do not need to
+  install: the kit carries Steam's library. If the Steam code row says **Off**, open Steam, sign in and host again. (Only
+  when the library is missing, as in a test kit: install Spacewar once from Steam, `steam://install/480`.)
 - Steam's library in the kit (`steam_api64.dll`; Linux: `libsteam_api.so`) is Valve's, shipped under the Steamworks SDK
   agreement; only the separate Steam link (MIT) loads it, never the co-op module.
-- While you host or join through Steam, or look at the Friends list (or the title's Browse games), your friends see you
-  "Playing Spacewar" in Steam. It ends with the session, or about 15 seconds after the list closes.
+- Your Steam friends see you "Playing Spacewar" while you host, while you are in a private game (however you joined it) or
+  in one you joined through Steam, and while you look at the Friends list (or the title's Browse games). It ends with the
+  session, or about 15 seconds after the list closes.
 - `LICHII_COOP_STEAM = off` in the kit's `coop-options.ini` turns it all off: no Steam rows, nothing of Steam starts.
 
 **Steam Deck**: in Game Mode, Steam may not let the game's Steam link in as Spacewar (the Steam code row says **Off**).

@@ -6880,12 +6880,14 @@ std::uint64_t Session::steam_member_of(const Connection& c) const {
   if (c.address && ipv4_of(*c.address) == 0x7f000001u && c.port && *c.port != 0) {
     if (const auto it = steam_members_.find(*c.port); it != steam_members_.end()) return it->second;
   }
-  return steam_ways_allowed() ? c.steam_claim : 0;
+  return c.steam_claim;   // (0 in a public or official game: on_steam_here takes none there)
 }
 
 // Steam ways (design-direct-connection-0144). No message, log line or stat holds an address or a member id.
+// Owner, 2026-12-17: Steam's direct links (the ways and the guest links) only in private games, with no switch that
+// turns them on elsewhere: in a public game (a public join password) or an official one (dedicated) a PEER_OFFER would
+// tell strangers' games each other's Steam id, also between two guests who each came in through the host's Steam link.
 bool Session::steam_ways_allowed() const {
-  if (config_.steam_ways_public) return true;
   return !config_.dedicated && !protocol::is_public_join_password(config_.join_password);
 }
 
@@ -7027,7 +7029,7 @@ std::optional<std::uint16_t> Session::steam_way_port(ConnectionId id) const {
 }
 
 bool Session::may_peer_link(ConnectionId a, const Connection& ca, ConnectionId b, const Connection& cb) const {
-  if (!config_.steam_links || a == b || same_game(a, b)) return false;
+  if (!config_.steam_links || !steam_ways_allowed() || a == b || same_game(a, b)) return false;
   if (ca.state != State::joined || cb.state != State::joined || ca.parent || cb.parent) return false;
   const std::uint64_t ma = steam_member_of(ca), mb = steam_member_of(cb);
   if (ma == 0 || mb == 0 || ma == mb) return false;

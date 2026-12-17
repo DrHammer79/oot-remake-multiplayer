@@ -10,6 +10,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #include "coop_steam_link.h"
@@ -23,6 +24,14 @@ struct WayHooks {
     std::function<void(std::uint16_t game_port, std::uint16_t link_port)> way;
     std::function<void(const std::string&)> log;
 };
+
+// Where a Way may run (owner, 2026-12-17): never in a public game (the list's or the official one, whose password is
+// the room's: strangers there never learn this player's Steam id, so it is not even told to their server).
+bool WayForGame(std::string_view password);
+// The same for a session that came with the game's start (coop.ini's server and password lines, the kit's Join.bat or
+// a line typed there): also never toward this PC, which is Host.bat's own server or player 1's local co-op game. The
+// one real host behind 127.0.0.1 is an invite code's, through the kit's join helper (join_helper).
+bool WayForStart(std::string_view server, std::string_view password, bool join_helper);
 
 class Way {
 public:

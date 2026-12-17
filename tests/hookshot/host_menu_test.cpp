@@ -1423,6 +1423,24 @@ TEST_CASE("host menu: Steam ways: the helper says ME, dials only the host the se
     }
 }
 
+TEST_CASE("host menu: Steam ways: never in a public game, nor at the start toward this PC's own server") {
+    using CoopSteamLink::WayForGame;
+    using CoopSteamLink::WayForStart;
+    const std::string room = coop::protocol::public_join_password("forest-4821");
+    CHECK(WayForGame("deku-tree"));
+    CHECK(WayForGame(""));
+    CHECK_FALSE(WayForGame(room));
+    // coop.ini's session at the game's start: a friend's address, a relay's, an invite code's join helper on this PC
+    CHECK(WayForStart("192.168.1.20", "deku-tree", false));
+    CHECK(WayForStart("relay.example.net", "deku-tree", false));
+    CHECK(WayForStart("127.0.0.1", "deku-tree", true));
+    CHECK_FALSE(WayForStart("127.0.0.1", "deku-tree", false));   // (Host.bat's own server, player 1's local game)
+    CHECK_FALSE(WayForStart("LocalHost", "deku-tree", false));
+    CHECK_FALSE(WayForStart("", "deku-tree", false));            // (solo)
+    CHECK_FALSE(WayForStart("relay.example.net", room, false));
+    CHECK_FALSE(WayForStart("127.0.0.1", room, true));
+}
+
 TEST_CASE("host menu: Steam ways: Steam not running is one log line, and the client is never told anything") {
     EnetLife enet;
     FakeSteamLink fake;
