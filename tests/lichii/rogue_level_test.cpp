@@ -295,7 +295,7 @@ namespace {
 // Fake item rows (numbers here are the test's own: boomerang 3, bow 5) and one weapon row.
 constexpr std::uint8_t kBoomerang = 3, kBow = 5;
 constexpr std::array<lv::Row, 6> kItemTable{{
-    {1, Kind::weapon, 5, lv::kAgesBoth, 0, 0, 0, false, "Bomb Bloom"},
+    {1, Kind::weapon, 5, lv::kAgesBoth, 0, 0, 0, false, "Bomb Bloom", lv::kNoItem, lv::kNoElement},
     {10, Kind::item, 3, lv::kAgeChild, 0, 0, 0, false, "Razor Boomerang", kBoomerang, lv::kNoElement},
     {11, Kind::item, 3, lv::kAgesBoth, 0, 0, 0, false, "Frost Boomerang", kBoomerang, 1},
     {12, Kind::item, 3, lv::kAgesBoth, 0, 0, 0, false, "Flame Boomerang", kBoomerang, 2},
