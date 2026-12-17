@@ -32,6 +32,17 @@ struct PeerLinksConfig {
   std::function<void(const std::string&)> log;                    // the game's log ("coop: net: ...")
   std::uint32_t up_after = 8;                // streams received over a link before this side says up
   std::uint64_t silent_us = 1'000'000;       // a link this quiet is down (the server relays again)
+  // Link worse than the server path (design-direct-links-0142 4.4 / r4): the server clock now (Client::server_now_us;
+  // 0 or unset: no check). A sample's lateness is that minus its stamp; both paths carry the same stamp, so the two
+  // latenesses differ by the paths alone, whatever the sender's clock offset. Later by the link for worse_for_us
+  // (smoothed, 1/8 a sample): the link is put down (PEER_LINK worse; the server ends it).
+  std::function<std::uint64_t()> server_now_us;
+  std::uint64_t worse_for_us = 5'000'000;
+  // Pose upload over all links (design risk: every linked peer gets this game's poses from its own upload, a pose
+  // stream being about 160 KB/s before tiers, docs/protocol.md "Interest"). Over this a second: first every link
+  // gets every far_pose_every-th pose, then (still over) poses go by the server again (PEER_LINK poses_by_server).
+  // 0: no cap. Default: one whole pose stream, so links never cost more than one more server stream.
+  std::uint32_t pose_cap_bytes_per_second = 160'000;
 };
 
 class PeerLinks {
@@ -54,7 +65,11 @@ class PeerLinks {
   // A frame from the helper: the message inside (its player field is the link's other player, never what it
   // said), or nothing (another kind, an unknown link, a packet that does not open, a type a link never carries).
   std::optional<protocol::Message> receive(std::span<const std::uint8_t> frame, std::uint64_t now_us);
-  // Silence: a link quiet for silent_us says down.
+  // A message that came by the server (Client: before the double check): the server path's lateness of a linked
+  // player's PLAYER_SAMPLE.
+  void heard(const protocol::Message& message);
+  // Silence: a link quiet for silent_us says down. A link later than the server path for worse_for_us is put down.
+  // The pose upload of the last second against the cap.
   void tick(std::uint64_t now_us);
   // False for a PLAYER_SAMPLE or PLAYER_POSE of a linked player whose sequence came already (by the link or the
   // server, while both carry it); every other message is fresh.
@@ -62,6 +77,8 @@ class PeerLinks {
 
   bool empty() const { return links_.empty(); }
   bool up(std::uint8_t other) const;
+  // 0: poses by every link by its tiers; 1: every far_pose_every-th to all; 2: poses by the server.
+  int pose_step() const { return pose_step_; }
 
  private:
   struct Link {
@@ -76,14 +93,21 @@ class PeerLinks {
     bool up = false;
     std::optional<protocol::Vec3> position;   // the other's, from its last linked sample
     std::optional<std::uint32_t> sample_seq, pose_seq;   // the other's newest given, by either path
+    std::optional<double> link_late_us, server_late_us;    // the other's samples, smoothed, by each path
+    std::uint64_t worse_since_us = 0;                       // 0: the link is not later
   };
+  void link_says(std::uint8_t other, const Link& l, bool up, bool worse = false);
+  std::optional<double> late_us(const protocol::Message& m) const;
   void frame(LinkFrame kind, std::uint16_t link, std::span<const std::uint8_t> rest);
-  void close(std::uint8_t other, const char* why);
+  void close(std::uint8_t other, const char* why);   // why null: no line (the caller wrote one)
   void say(const std::string& line) const;
 
   PeerLinksConfig config_;
   std::map<std::uint8_t, Link> links_;   // by the other player's number
   std::optional<protocol::Vec3> own_position_;
+  int pose_step_ = 0;
+  std::uint64_t pose_window_us_ = 0;   // 0: no window open
+  std::uint64_t pose_bytes_ = 0;       // sealed pose bytes to the helper in this window
 };
 
 }  // namespace coop::net
