@@ -2362,6 +2362,57 @@ TEST_CASE("dbno run: every player down in a session: all down, nobody out") {
     CHECK(*g.life == CoopDbno::kDownedLife);
 }
 
+// audit-trial-run-0144 F8: in a run only players in the arena (trial_me in_arena) count as up.
+TEST_CASE("dbno run: a player outside the arena never keeps our fall from being all down") {
+    Game g;
+    Teammate away = Mate(1, {1, 0, 0}, State::up, "spot01");   // (up, on its way: another scene)
+    away.out_of_run = true;
+    g.team = {away};
+    g.rules = CoopDbno::RunRules(On(), true);
+    g.run.on = true;
+    Output out = g.Down();
+    CHECK(out.state == State::downed);
+    out = g.Run(CoopDbno::kWipeGraceUs + kFrame);
+    CHECK(out.all_down);                     // (before F8: never; the run had no end)
+    CHECK_FALSE(g.Saw(Event::wiped));
+    CHECK(g.entrance_asks == 0);
+}
+
+TEST_CASE("dbno run: the next wave brings a spectator up beside one in the arena, never one outside it") {
+    Game g;
+    Teammate away = Mate(1, {20, 0, 0});      // (the field arena is in Hyrule Field: same scene, nearer, outside its circle)
+    away.out_of_run = true;
+    away.here = false;
+    Teammate in = Mate(2, {40, 0, 0});        // (in the arena, out of reach)
+    in.here = false;
+    g.auto_here = false;
+    g.team = {away, in};
+    g.rules = CoopDbno::RunRules(On(), true);
+    g.run.on = true;
+    g.Down();
+    Output out = g.Run(g.rules.BleedUs() + kS);
+    CHECK(out.state == State::spectating);
+    CHECK_FALSE(out.all_down);
+    g.run.wave_start = true;
+    out = g.Step();
+    CHECK(out.move_beside == 2);
+    CHECK(g.beside_asks == 1);
+}
+
+TEST_CASE("dbno run: a player in the arena stands (no all down), one outside it never counts as standing") {
+    Game g;
+    g.team = {Mate(1, {1, 0, 0})};   // (in the arena: out_of_run false)
+    g.rules = CoopDbno::RunRules(On(), true);
+    g.run.on = true;
+    g.Down();
+    const Output out = g.Run(CoopDbno::kWipeGraceUs + kFrame);
+    CHECK_FALSE(out.all_down);
+    CHECK(CoopDbno::Standing(g.team[0]));
+    Teammate away = g.team[0];
+    away.out_of_run = true;
+    CHECK_FALSE(CoopDbno::Standing(away));
+}
+
 
 // --- design-boss-owner-model-0144 P5: downed players spectate until the boss falls ---
 

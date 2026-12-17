@@ -31,6 +31,7 @@
 #include "coop_rogue_effects.h"
 #include "coop_rogue_effects_link_game.h"
 #include "coop_rogue_items_game.h"
+#include "coop_rogue_items_owner.h"   // rca-frost-real-hit-0144: a due item hit wakes the calc step (Frame)
 #include "coop_spawn.h"
 #include "coop_svc.h"
 
@@ -805,7 +806,15 @@ bool Active() {
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu, std::size_t players,
            std::uint64_t /*now_ms*/, std::optional<std::int32_t> magic_most) {
     if (!g_active.load(std::memory_order_acquire)) {
-        return;
+        // rca-frost-real-hit-0144 cause 2: another player's item hit on an enemy we own is due (CoopRogueItemsOwner,
+        // noted by the objects sync) while nothing is armed here: wake the calc step for it (one load while idle; never
+        // in solo: only a session notes). Here, not at the note: this thread holds no sync lock, and main / scene are
+        // set below before the step runs. It sleeps again once nothing is due (Next's end).
+        if (!CoopRogueItemsOwner::Pending()) {
+            return;
+        }
+        UseCaller();
+        g_active.store(true, std::memory_order_release);
     }
     CoopRogueEffectsLinkGame::SetMagicMost(magic_most);
     g_main.store(main_base, std::memory_order_release);
@@ -823,7 +832,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
 }
 
 std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<std::uint64_t()>& attacker,
-                      const std::function<std::uint32_t()>& strength) {
+                      const std::function<std::uint32_t()>& strength, const std::function<std::uint64_t()>& kind) {
     if (sum > 0 && CoopRogueMake::TheEffectCopies().Any()) {
         // P1b (design N4): a live copy of another player's effect actor (a run's bomb, bombchu or nut) hit our own
         // Link here: dropped, PvP off. By the record's attacker only (an enemy's hit in the same frames is taken).
@@ -850,7 +859,7 @@ std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<
     // design-rogue-item-upgrades-0144 4.1: a hit of one of our items (never a made actor's: Judge said not ours) takes
     // its SCALE rows here, before Might; its MAKE / COND go to the calc thread. design-rogue-weapon-upgrades-0144 W2: a
     // made actor's enemy hit takes the effect rows of its fire's row the same way (after the row's own pct).
-    const std::int32_t item_sum = !ours                 ? CoopRogueItemsGame::OnHit(life, j.sum, by, strength)
+    const std::int32_t item_sum = !ours                 ? CoopRogueItemsGame::OnHit(life, j.sum, by, strength, kind)
                                   : made != nullptr     ? CoopRogueItemsGame::OnMadeHit(life, j.sum, by, made->id, j.fire)
                                                         : j.sum;
     return CoopRogueEffectsLinkGame::OnOther(life, item_sum, by, ours, frozen);

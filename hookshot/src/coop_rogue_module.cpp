@@ -635,7 +635,8 @@ CoopRogue::StartAsk Ask(const State& s) {
     a.session = CoopSave::SessionLive();
     // (P1b guess, from coop_pause.cpp's host_now: a session's host is the game whose Lobby says host == self)
     const CoopLobby::Seen seen = CoopLobby::Now();
-    a.host = a.session && seen.connected && seen.host != 0 && seen.host == seen.self;
+    a.host = a.session && seen.connected && seen.host != 0 && seen.host == seen.self &&
+             !seen.no_host;   // (design-official-game-host-rows-0145: a server with no hosting game counts no run)
     // (one game mode at a time, design 4.6: also the next Host's choice, so the row says it before a session starts)
     a.race = CoopRaceMode::InForce() || CoopRaceMode::Choice();
     a.hv = CoopHvMode::InForce().on || CoopHvMode::Choice().on;
