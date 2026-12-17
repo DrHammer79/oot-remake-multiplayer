@@ -17,6 +17,7 @@
 #include "coop_link_sound.h"  // row 343: NoteOurCastField
 #include "coop_frame_clock.h"
 #include "coop_spawn.h"
+#include "coop_ride.h"
 
 namespace proto = coop::protocol;
 using CoopSpawn::Act;
@@ -2359,6 +2360,88 @@ TEST_CASE("spawn: a ridden horse copy is only ever its stand-in") {
         }
         CHECK(d.Live().empty());
     }
+}
+
+// design-epona-p4-fail-0144 P1 (fault 2): through the real Director. It makes one actor per key and never twice: the
+// key of a horse copy deleted as the watcher left is spent. Rides gives her a new key when she is shown again, so a
+// watcher who comes back while the rider never stopped riding gets her made again.
+TEST_CASE("spawn: a ridden horse shown, gone and shown again is made twice (epona-p4-fail P1)") {
+    using R = StandInRig;
+    namespace addr = CoopPuppet::addr;
+    StandInRig rig;
+    CoopSpawn::Director d;
+    d.SetStandIns({"CoopRide_Epona"});
+    CoopRide::Rides rides;
+    proto::PlayerRide on;
+    on.player_number = 2;
+    on.flags = proto::kRideRiding;
+    on.horse = "Animal_Epona_Adult";
+    on.offset = {0.0f, -1.1f, 0.0f};
+    CoopPuppet::Remote rider;
+    rider.number = 2;
+    rider.scene = "HyruleField";
+    rider.position = {1.0f, 2.0f, 3.0f};
+    rider.rotation = CoopPuppet::Quat{0.0f, 0.0f, 0.0f, 1.0f};
+    rider.adult = true;
+    rider.anim = CoopPuppet::Anim{"HorseMove", 0.0f, 1.0f};
+    std::uint64_t now_us = 1'000'000;
+    std::uint64_t ms = 0;
+    int creates = 0;
+    bool malloced = false;
+    bool taking = false;
+    // Frames of the Director: the slots' malloc, a create (its request made ready at once), its take, deletes.
+    auto frames = [&](const std::vector<Copy>& copies) {
+        d.SetRides(R::base, copies);
+        for (int i = 0; i < 12; ++i) {
+            ms += 16;
+            auto c = d.Step(rig.guest, false, 0, ms);
+            if (!c) {
+                continue;
+            }
+            if (c->function == R::base + addr::kCreate) {
+                ++creates;
+                const std::uint64_t handle = c->x[3];
+                d.Step(rig.guest, true, 0, ms);
+                rig.guest.Set(handle, R::request);
+                rig.guest.Set(R::request, std::uint32_t{addr::kRequestReady});
+                taking = true;
+            } else if (!malloced) {
+                malloced = true;
+                d.Step(rig.guest, true, R::block, ms);
+            } else if (taking) {
+                taking = false;
+                d.Step(rig.guest, true, R::actor, ms);
+            } else {
+                d.Step(rig.guest, true, 0, ms);
+            }
+        }
+    };
+    const std::optional<std::string> field = std::string("HyruleField");
+    auto plan = [&](const std::optional<std::string>& scene) {
+        now_us += 33'000;
+        rides.Receive(on, now_us);
+        return rides.Plan(scene, false, {rider}, 1u << 2, now_us + 5'000);
+    };
+    const auto shown = plan(field);
+    REQUIRE(shown.size() == 1);
+    frames(shown);
+    CHECK(creates == 1);
+    CHECK(d.Live().count(shown[0].key) == 1);
+    // We go to Kakariko: the copy is deleted; the rider's PLAYER_RIDE never stops.
+    const auto away = plan(std::string("KakarikoVillage"));
+    CHECK(away.empty());
+    frames(away);
+    CHECK(d.Live().count(shown[0].key) == 0);
+    // The cause: the same key again is never made again.
+    frames(shown);
+    CHECK(creates == 1);
+    frames({});
+    // Back in the field: Rides gives a new key, and the Director makes her again.
+    const auto again = plan(field);
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].key != shown[0].key);
+    frames(again);
+    CHECK(creates == 2);
 }
 
 // Native puppets phase 2 (coop_bomb_share.h, LICHII_COOP_BOMB_SHARE=1): a

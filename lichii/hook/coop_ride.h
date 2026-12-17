@@ -167,8 +167,9 @@ public:
     // live, at the puppet's place; or, for a free horse (kRideFree), at the
     // place its owner's game gave (their puppet need not be live). A remote
     // whose command names a horse and whose game sent no ride under kStaleUs
-    // gets one at the seat (Seat) under their puppet. One key for a player's horse from the
-    // first message until she is gone, across getting on and off.
+    // gets one at the seat (Seat) under their puppet. One key for a player's horse while she is shown here, across
+    // getting on and off; a new key each time she is shown again (design-epona-p4-fail-0144 P1: the watcher's
+    // scene change or cutscene, not only the rider's new ride).
     std::vector<CoopSpawn::Copy> Plan(const std::optional<std::string>& scene, bool local_event,
                                       const std::vector<CoopPuppet::Remote>& remotes,
                                       std::uint32_t live_puppets, std::uint64_t now_us);
@@ -249,6 +250,13 @@ private:
     std::map<std::uint8_t, std::uint64_t> ridden_keys_;  // P3: RiddenKeys (present thread)
     static constexpr std::uint8_t kShownKept = 0x20;     // P3: kept for a seat that has not let go yet
     std::map<std::uint8_t, std::uint32_t> refused_;  // present thread: number -> mount not made again
+    // design-epona-p4-fail-0144 P1: each player's copy key serial (low 32 bits), and the mount it was given for.
+    // Never reset (Forget too): a key the Director has spent is never planned again. Present thread.
+    struct Serial {
+        std::uint32_t serial = 0;
+        std::uint32_t mount = 0;
+    };
+    std::map<std::uint8_t, Serial> serials_;
 };
 
 // anim-sync-all P1 (coord reports/design-anim-sync-all.md): the horse copies the spawn director has live

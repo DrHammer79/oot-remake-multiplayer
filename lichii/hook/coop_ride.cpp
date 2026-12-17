@@ -350,7 +350,7 @@ std::uint8_t Rides::FlagsOf(std::uint8_t number, std::uint64_t now_us) {
 }
 
 std::vector<CoopPose::CopyTarget> PoseTargets(const std::map<std::uint64_t, std::uint64_t>& live) {
-    // Ride keys: kKeyBit | number << 32 | mount (Plan); the other copy kinds have other bits of 58-63 set.
+    // Ride keys: kKeyBit | number << 32 | serial (Plan: the newest copy is the highest); the other copy kinds have other bits of 58-63 set.
     constexpr unsigned kKindShift = 58;
     std::vector<CoopPose::CopyTarget> out;
     for (const auto& [key, actor] : live) {
@@ -433,7 +433,16 @@ std::vector<CoopSpawn::Copy> Rides::Plan(const std::optional<std::string>& scene
         if (const auto no = refused_.find(r.number); no != refused_.end() && no->second == mount) {
             continue;  // design-epona-native-seat-0144 read guard: this mount's copy was linked by the horse manager
         }
-        c.key = kKeyBit | (std::uint64_t(r.number) << 32) | mount;
+        // design-epona-p4-fail-0144 P1 (fault 2): the key's low bits are a serial per player, not the mount. The
+        // Director makes one actor per key and never twice, and the mount goes up only when the RIDER's side starts
+        // again: a watcher who left and came back (or had a cutscene) got the spent key and no horse. A new serial
+        // when they were not shown last frame or the mount changed; else the same (riding <-> free, a seat: no blink).
+        Serial& s = serials_[r.number];
+        if (s.serial == 0 || shown_.count(r.number) == 0 || s.mount != mount) {
+            ++s.serial;
+            s.mount = mount;
+        }
+        c.key = kKeyBit | (std::uint64_t(r.number) << 32) | s.serial;
         c.actor = seat_only ? std::string(kHorse) : ride->message.horse;
         // design-epona-native-seat-0144 P1: the game's own horse (her brain held by the Director's hold entry,
         // CopyHorseActors), placed with her setter so her physics takes the place written.
