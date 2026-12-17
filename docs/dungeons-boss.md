@@ -50,6 +50,7 @@ Ganon's Castle (`InsideGanonCastle` room 63, `Enemy_DungeonBoss_Ganondorf`; Gano
 3. **The intro.** An event in the first 10 s of the fight (`kMinFightUs`) is never the boss's death. In integrate-p8, a game that skipped its intro took the next event, 0.1 s later, for the outro and sent `defeated` with nobody fighting. The first event that starts while Link is in the room is the intro (`intro started`); its end is `intro over`. A game cannot start another game's intro: a moved player's own game plays it when Link arrives (if the room starts it on entry; check 4). To leave together, a game whose intro still runs once any other player in that room has finished theirs skips the rest of it with the game's own force skip: `SeqOneShotEventRequestForceSkip` (0x32d1890) takes the event manager, and while an event runs calls 0x3b3af30 with the current event (`[[S+0xeb8] + 8 * u32 [S+0xf18]]`, `S` = manager +0x68). The hook does the same from the svc cave, every 0.5 s for up to 6 s. If no event starts within 10 s of entering (the intro was seen before), the fight has begun.
 4. **The boss's death.** The next event in the room after the fight began may be the outro. Not every event is: in the integrate-p7 run (Water Temple), an event of about 6 s during the fight (Morpha's tentacle grabbing Link, most likely) was taken for the death. That game sent `defeated`, every game stopped its fight, and a player who then walked out was not pulled back. So when the object walk (`LICHII_COOP_OBJECTS=1`, the kit default) can read the boss, the event is only the death once the boss's body actors (`CoopBoss::Bodies`: the boss actor; for Twinrova also Koume and Kotake; never eggs, minions or shots) are gone or at 0 life (`CoopObjects::LastBossAlive`), or once it has run 15 s. A body actor whose life is not read makes the reading unknown, and then the old rule holds (only Morpha's life is seen read so far). Taking the room's own outro event by name would be surer, but the hook reads only the running event's address, not its name. An event that ends with the boss alive goes back to the fight (`the event is over and the boss is alive: the fight goes on`), and the heartbeat goes on while it is decided. Without that reading, the first event is the death, as before. After a real death nobody is pulled into that room again until they leave the dungeon's scene: walking out of a beaten boss room is allowed, by design (the heart container and blue warp are there, and there is nothing left to fight).
    **A boss of several bodies dies with its last body (T1, 0.14.4).** Twinrova's sisters lose life together and both read 0 at the last stage 1 hit, before the merge's flow (`SageOfSpirit_BossChange`) makes the fused Twinrova. That read as her death: `beaten_here`, the death event searched by name, BOSS_SCENE outro_start, `SageOfSpirit_BossEnd` in every game and the beaten set (warp) in the starter's (tester note 9, design-boss-twinrova-ganondorf-0144). Now `CoopObjects::BossAliveKept` keeps a boss of several bodies alive while its earlier bodies read 0 or gone and `Bodies()[0]` (the fused Twinrova) is off the walk and never read at life 0, and `BossReadDead` takes only `Bodies()[0]` at 0 as a death. The merge's own event is no death and no "long event" guess either: `CoopBossScenes::Director::StageChangePlaying` (a scene row with no death event) fills `CoopBoss::Local::stage_scene`; in the fight it starts no outro, and in the outro's wait it goes back to the fight (`a stage change of the boss: the fight goes on`). `AppearBodies` (row 361) answers as before. Tests: objects_test, boss_test, boss_scenes_test ("T1:").
+   **A game that comes in during stage 2 makes the fused Twinrova by the merge's own event (0.14.4, fix-twinrova-join-stage2-0144).** A game that joins the session, comes back, or walks into the room after the merge makes Koume and Kotake with its own door event (the merge's BOSS_SCENE start went out before it was there). The games past the merge now answer its late intro_start with intro_end of the merge row too (only a game whose own merge ran and whose sisters are not alive again); the late game marks the merge row on and, once its intro is over, no event runs and its sisters live (`boss_made`), asks `SageOfSpirit_BossChange` itself (`Director::CatchUpStage`, up to 5 tries 2 s apart): its flow makes the fused Twinrova there as in the games that were there. A game in the session but away during the merge asks it when it walks in. After a wipe (our game made the sisters again after its own merge) nothing is asked or told. Ganon's sword moment and bind are not caught up (no room, the bind is the last blow). Test: boss_scenes_test "fix-twinrova-join-stage2-0144".
 
 Off with `LICHII_COOP_BOSS=0`. `LICHII_COOP_DEBUG_BOSS=1` logs the phase each second. Log lines start `coop: boss:`. The cave (moves and skips) is patched in only with puppets or spawns on (`LICHII_COOP_PUPPET`, as every kit has).
 
@@ -1460,10 +1461,11 @@ for her AI, which still perceives nobody.
 - Hook (`CoopObjects::WaitsOnCeilingForLink`): a boss copy whose owner's last sample plays `Pre_Battle_Ceiling_*`
   (not her `Sleep`), with our Link under it (`UnderCeilingEnemy`: 4 m across, up to 30 m below), is claimed
   (targeting), as a ceiling Skulltula is.
-- Server (`Session::pre_battle`, before the turns and near rules): a boss whose owner's last state is a pre-battle wait
-  (`anim::IsPreBattle`, life above 0) goes to the player whose copy claims it, held `handover_chased_us`, never to a
-  game whose own intro has not played (`chased_by`, boss-copy-b). Log `hand-over: ... its pre-battle wait: another
-  player found it (row 303)`, stat `boss_to_finder`. Her owner under her finds her itself (no claim: it owns her).
+- Server (`Session::pre_battle`, before the unready, turns and near rules): a boss whose owner's last state is a
+  pre-battle wait (`anim::IsPreBattle`, life above 0) goes to the player whose copy claims it, held
+  `handover_chased_us`, also to a game whose own intro has not played (`chased_by` with_unready; see "Gohma never
+  starts" below). Log `hand-over: ... its pre-battle wait: another player found it (row 303)`, stat
+  `boss_to_finder`. Her owner under her finds her itself (no claim: it owns her).
 - Solo or co-op idle: no copies, no claim, nothing changes.
 
 **Every boss swept.** The other bosses start their fight from their room's arrival event in each game (King Dodongo,
@@ -1476,6 +1478,30 @@ rule.
 to an unready finder), `objects_test` (row 303: the names; under her, 6 m across, ours already). In game:
 `tools/autotest/ingame/test_boss_stuck.py` (B, not her owner, looks up under her: she must leave the ceiling within the
 solo trigger's wait; then the fight, both world lists every second, the kill and her death in both).
+
+## Gohma never starts: every finder refused as unready (design-boss-softlocks-0144 4a)
+
+**What was seen.** Players look up at her and nothing happens; only her owner's look-up starts her (0.14.3 testers,
+2 to 5+ players).
+
+**Why.** A game is `unready` until it has played `Dm_Deku_BossIn` (`Readiness::Step`), and that intro is the very
+scene her look-up starts. Before the first look-up every game is unready, so row 303's `chased_by` (which skipped every
+unready game, boss-copy-b) refused every finder. Log: 'not ready to own the boss: its intro is not played here
+(Dm_Deku_BossIn)' on entering, 'ready' only after the intro; the host's fight line says 'finder 0'.
+
+**Now (server, `Session::run_ownership`).**
+- Row 303 only (she is in her pre-battle wait, her fight not begun) takes an unready finder (`chased_by(..., true)`).
+  She waits in her owner's game too, so nothing is lost; boss-copy-b's reason (a fight already running) does not hold.
+  Every other use of `chased_by` (the out-of-fight chase) keeps the check.
+- Row 303 now runs above the unready rule ("its owner's game has not begun the fight"), and remembers its finder
+  (`Object::finder`). While she is the finder's and its game is unready (its intro playing), that rule, and every rule
+  below it (near, chase), leaves her there, at most `boss_finder_intro_us` (30 s; stat `boss_kept_for_finder`). Without
+  this a ready game got her back on the next tick. An unfit finder (loading, dead, paused) still gives her on.
+- Tested: `session_test` "design-boss-softlocks-0144 4a" (all unready / owner ready: handed to the finder once, kept
+  through C01 with a nearer ready player; nobody claims: stays; an intro past 30 s: to the ready game) and row 303's
+  refusal case (an unready claimer while her fight runs: refused as before).
+- Not proven in game: that a copy's find fires in a real game. Lines: 'our game's own AI found our Link while its
+  owner's waits on the ceiling', then on the host 'hand-over: ... its pre-battle wait: another player found it (row 303)'.
 
 ## Gohma's intro taken mid-way: nobody's fight began (issue 150, lane-2 NEXT2-47)
 

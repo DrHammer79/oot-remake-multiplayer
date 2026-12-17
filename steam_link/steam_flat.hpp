@@ -38,6 +38,8 @@ class FlatSteam : public SteamPort {
   void clear_status() override;
   std::vector<FriendInLobby> friends_in_lobbies() override;
   bool request_lobby_data(SteamId lobby) override;
+  bool can_check_friends() override;
+  bool is_friend(SteamId who) override;
 
   struct Api;
 

@@ -139,6 +139,13 @@ reaches anyone: Valve's relays carry the game between the PCs.
   can be in one game: friends without Steam use the Code row.
 - Only Steam friends can use your Steam code (Steam keeps the game to friends; a public game is open to anyone with
   the code).
+- **Steam friends only**: Host a game > Who can join has a third value with Steam open: **Steam friends only**. Your game
+  then shows only in your Steam friends' Friends section, and only they get in (your game checks your own Steam friends
+  list; anyone else with the code is turned away: "this game lets in only its host's Steam friends"). They still type
+  your join password. There is no invite code, network address or public list for it: the Host page shows the Steam
+  code, the password and the players. Steam must stay open: if the Steam link stops, the game goes on for those in it,
+  but nobody new gets in until you host again. A friend who is Invisible on Steam, or has Steam closed, does not see it.
+  Host.bat does not host it (`friends_only = on` in `coop-options.ini`): host from the game's Multiplayer menu.
 
 What you need:
 

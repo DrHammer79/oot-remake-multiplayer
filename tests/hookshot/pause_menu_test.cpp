@@ -5947,6 +5947,115 @@ TEST_CASE("pause tab: hosting with the Steam link: the Steam code row comes firs
     CHECK(Index(m, "Steam code") < 0);
 }
 
+
+// design-lobby-sections-0144 phase 2: Who can join's third value, Steam friends only, only with the Steam link.
+TEST_CASE("pause tab: Who can join: Steam friends only is a third value only with the Steam link, round both ways") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kHost);
+    SelectRow(m, "Who can join");
+    m.Press(Input::kRight);   // (no link: two values, as before)
+    CHECK(SelectedValue(m) == "Anyone (public list)");
+    m.Press(Input::kRight);
+    CHECK(SelectedValue(m) == "Friends with the code");
+    CHECK_FALSE(m.options().friends_only);
+    Session s;
+    s.steam_link = true;
+    m.SetSession(s);
+    (void)m.TakeRequest();
+    SelectRow(m, "Who can join");
+    m.Press(Input::kRight);
+    CHECK(SelectedValue(m) == "Steam friends only");
+    CHECK(m.options().friends_only);
+    CHECK_FALSE(m.options().public_game);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);   // (remembered: coop-options.ini friends_only)
+    CHECK(m.view().help == "Only your Steam friends see this game and can join. Steam must be open.");
+    CHECK(Index(m, "Room name") < 0);   // (no new row: the 7-row cap)
+    m.Press(Input::kRight);
+    CHECK(SelectedValue(m) == "Anyone (public list)");
+    CHECK(m.options().public_game);
+    CHECK_FALSE(m.options().friends_only);
+    m.Press(Input::kDecide);   // (A: one step right, round)
+    CHECK(SelectedValue(m) == "Friends with the code");
+    m.Press(Input::kLeft);
+    CHECK(SelectedValue(m) == "Anyone (public list)");
+    m.Press(Input::kLeft);
+    CHECK(SelectedValue(m) == "Steam friends only");
+    CHECK(RowValue(m, "Who can join") == "Steam friends only");
+    // A saved friends_only without the link (Steam turned off) shows today's two values
+    m.SetSession(Session{});
+    CHECK(RowValue(m, "Who can join") == "Friends with the code");
+}
+
+TEST_CASE("pause tab: hosting Steam friends only: the Steam code and password, no invite code, address or answer code rows") {
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.friends_only = true;
+    m.Show(o);
+    Session s = Hosting(1, "");
+    s.steam_link = true;
+    s.friends_only = true;
+    s.no_code = true;   // (no invite round: HosCoopStatus::no_invite)
+    s.steam_state = 2;
+    s.steam_code = "S-01G00000ABCDE";
+    s.password = "pw-steam";
+    m.SetSession(s);
+    m.Open(Page::kYourGame);
+    CHECK(Index(m, "Steam code") >= 0);
+    CHECK(Index(m, "Copy invite code") < 0);
+    CHECK(RowValue(m, "Who can join") == "Steam friends");
+    m.Open(Page::kInvite);
+    CHECK(Index(m, "Steam code") >= 0);
+    CHECK(Index(m, "Copy invite code") < 0);
+    CHECK(Index(m, "Copy network address") < 0);
+    m.Open(Page::kConnection);
+    CHECK(Index(m, "Copy address: network") < 0);
+    CHECK(Index(m, "Paste answer code") < 0);
+    m.Open(Page::kWhoCanJoin);
+    CHECK(RowValue(m, "Who can join") == "Steam friends only");
+    CHECK(Index(m, "Join password") >= 0);   // (still asked: owner question 2)
+    SelectRow(m, "Who can join");
+    m.Press(Input::kRight);   // (changed while hosting: the next Host's)
+    CHECK(m.view().help.find("next Host") != std::string::npos);
+}
+
+TEST_CASE("pause tab: the title's Host with the Steam link: Who can join is a plain choice of three, and hosting friends only shows the Steam code") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    Session s;
+    s.steam_link = true;
+    m.SetSession(s);
+    m.Open(Page::kHost);
+    SelectRow(m, "Who can join");
+    CHECK(SelectedValue(m) == "Private");
+    CHECK(m.view().rows[0].cell == -1);   // (no two-cell toggle with three values)
+    m.Press(Input::kRight);
+    (void)m.TakeRequest();
+    CHECK(SelectedValue(m) == "Steam friends only");
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Approve joins", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
+    m.Press(Input::kRight);
+    (void)m.TakeRequest();
+    CHECK(SelectedValue(m) == "Public");
+    CHECK(Index(m, "Room name") >= 0);
+    m.Press(Input::kLeft);
+    (void)m.TakeRequest();
+    Session h = Hosting(1, "");
+    h.steam_link = true;
+    h.friends_only = true;
+    h.no_code = true;
+    h.steam_state = 2;
+    h.steam_code = "S-01G00000ABCDE";
+    h.password = "pw-steam";
+    m.SetSession(h);
+    CHECK(Index(m, "Steam code") >= 0);
+    CHECK(Index(m, "Password") >= 0);
+    CHECK(Index(m, "Code") < 0);
+    CHECK(Index(m, "Same network") < 0);
+    CHECK(Index(m, "Paste answer code") < 0);
+    CHECK(Index(m, "Stop hosting") >= 0);
+}
+
 TEST_CASE("pause tab: custom models: the Model row, its Restart and Show others' custom models (design-custom-models-0145)") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});

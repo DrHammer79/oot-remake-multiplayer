@@ -10410,17 +10410,18 @@ TEST_CASE("row 303: a boss in its pre-battle wait goes to the player whose copy 
   CHECK(h.session.stats().boss_stalled == 0);
 }
 
-TEST_CASE("row 303: no finder hand-over out of the pre-battle wait, nor to a game whose intro has not played") {
+TEST_CASE("row 303: no finder hand-over out of the pre-battle wait, nor to an unready game once her fight runs") {
   SessionConfig config = quiet_config();
   struct Case {
     const char* animation;
     std::int32_t life;
     bool finder_unready;
   };
-  // Her fight moves (a claim in a fight is no hand-over), her pre-battle wait at life 0 (her finish), and a finder
-  // still in its own intro (boss-copy-b: its copy's ceiling wait is the intro's).
+  // Her fight moves (a claim in a fight is no hand-over), her pre-battle wait at life 0 (her finish), and an unready
+  // claimer while her fight runs (boss-copy-b). An unready finder in her pre-battle wait is handed her
+  // (design-boss-softlocks-0144 4a, next test): her find is its intro.
   for (const Case c : {Case{"CeilingMove", 21, false}, Case{"Walk", 21, false}, Case{"Pre_Battle_Ceiling_Wait", 0, false},
-                       Case{"Pre_Battle_Ceiling_Wait", 21, true}}) {
+                       Case{"CeilingMove", 21, true}, Case{"Walk", 21, true}}) {
     CAPTURE(std::string(c.animation));
     CAPTURE(c.life);
     CAPTURE(c.finder_unready);
@@ -10441,6 +10442,96 @@ TEST_CASE("row 303: no finder hand-over out of the pre-battle wait, nor to a gam
     CHECK(h.session.stats().boss_to_finder == 0);
     CHECK(messages_to<HandoverAsk>(h, 1).empty());
   }
+}
+
+TEST_CASE("design-boss-softlocks-0144 4a: Gohma waiting on the ceiling goes to the player who looks up at her, its intro "
+          "not played yet, and stays through that intro") {
+  SessionConfig config = quiet_config();
+  // The state the server really sees (bubba 005253 longshot_log 10026): every game is unready on entering her room
+  // ('its intro is not played here (Dm_Deku_BossIn)'), ready only after the intro her find starts. Her owner's game
+  // too, or (a late owner) ready already.
+  for (const bool owner_unready : {true, false}) {
+    CAPTURE(owner_unready);
+    OwnerHarness h(config);
+    const std::uint8_t owner_flags = owner_unready ? object_presence::unready : std::uint8_t{0};
+    h.receive(1, boss_presence(static_cast<std::uint8_t>(object_presence::awake | owner_flags)), kChannelOwnership);
+    h.receive(2, boss_presence(static_cast<std::uint8_t>(object_presence::awake | object_presence::unready)),
+              kChannelOwnership);
+    h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+    h.stand(1, 8);
+    h.stand(2, 13);
+    const auto samples = [&](ConnectionId from, std::uint16_t epoch, std::uint64_t us, const ObjectState& s) {
+      for (std::uint64_t t = 0; t < us; t += 250'000) {
+        h.receive(from, ObjectSample{0, placed(7), epoch, s}, kChannelObjectSamples);
+        h.run(250'000);
+      }
+    };
+    const ObjectState wait = held_move("Pre_Battle_Ceiling_Wait", 21);
+    // Nobody looks up: she stays with her owner.
+    h.clear();
+    samples(1, 0, 2 * kSecond, wait);
+    CHECK(h.asks() == 0);
+    // Player 2 looks up under her: its copy claims her (targeting), its game still unready. Before: refused for good.
+    h.receive(2, boss_presence(static_cast<std::uint8_t>(object_presence::awake | object_presence::targeting |
+                                                         object_presence::unready)),
+              kChannelOwnership);
+    samples(1, 0, config.handover_chased_us + kSecond, wait);
+    REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().boss_to_finder == 1);
+    CHECK(h.session.stats().boss_to_ready == 0);
+    h.receive(1, HandoverState{0, placed(7), 0, wait}, kChannelOwnership);
+    REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+    // Its game's AI finds its Link and plays her intro (C01), still unready; player 1 now stands nearer. Not asked
+    // back: not by the unready rule (player 1 ready), nor a nearer player.
+    h.clear();
+    h.stand(1, 3);
+    h.stand(2, 30);
+    ObjectState intro = state_at(0, 12);
+    intro.animation = Animation{"C01-Enemy_DungeonBoss_Gohma-A-0", 1.0f, 1.0f};
+    samples(2, 1, 10 * kSecond, intro);
+    CHECK(messages_to<HandoverAsk>(h, 2).empty());
+    CHECK(h.session.stats().boss_to_finder == 1);  // once
+    CHECK(h.session.stats().boss_to_ready == 0);
+    CHECK(h.session.stats().boss_kept_for_finder > 0);
+  }
+}
+
+TEST_CASE("design-boss-softlocks-0144 4a: a finder whose intro never ends gives her to a ready game after "
+          "boss_finder_intro_us") {
+  SessionConfig config = quiet_config();
+  config.boss_finder_intro_us = 5 * kSecond;
+  OwnerHarness h(config);
+  h.receive(1, boss_presence(object_presence::awake), kChannelOwnership);  // her owner's game is ready
+  h.receive(2, boss_presence(static_cast<std::uint8_t>(object_presence::awake | object_presence::targeting |
+                                                       object_presence::unready)),
+            kChannelOwnership);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.stand(1, 8);
+  h.stand(2, 13);
+  const ObjectState wait = held_move("Pre_Battle_Ceiling_Wait", 21);
+  h.clear();
+  for (std::uint64_t t = 0; t < config.handover_chased_us + kSecond; t += 250'000) {
+    h.receive(1, ObjectSample{0, placed(7), 0, wait}, kChannelObjectSamples);
+    h.run(250'000);
+  }
+  REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  h.receive(1, HandoverState{0, placed(7), 0, wait}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.receive(2, boss_presence(object_presence::awake | object_presence::unready), kChannelOwnership);
+  h.clear();
+  ObjectState intro = state_at(0, 12);
+  intro.animation = Animation{"C01-Enemy_DungeonBoss_Gohma-A-0", 1.0f, 1.0f};
+  for (std::uint64_t t = 0; t < 3 * kSecond; t += 250'000) {  // about 4 s since the ask: kept
+    h.receive(2, ObjectSample{0, placed(7), 1, intro}, kChannelObjectSamples);
+    h.run(250'000);
+  }
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());
+  for (std::uint64_t t = 0; t < 3 * kSecond; t += 250'000) {  // past 5 s: to the ready game
+    h.receive(2, ObjectSample{0, placed(7), 1, intro}, kChannelObjectSamples);
+    h.run(250'000);
+  }
+  CHECK(messages_to<HandoverAsk>(h, 2) == std::vector<HandoverAsk>{{placed(7), 1, 1}});
+  CHECK(h.session.stats().boss_to_ready == 1);
 }
 
 TEST_CASE("issue 150: a boss in its owner's intro, and just after it, is not asked away by a chase or a nearer player") {
@@ -13430,6 +13521,90 @@ TEST_CASE("join password: wrong guesses from one relayed guest block that guest 
   CHECK(h.session.connected(next++, h.now, kLoopback, 40101));        // another relayed player
 }
 
+
+// design-lobby-sections-0144 phase 2: Steam guests are all 127.0.0.1 too; the host's Steam link names each one's port with
+// its Steam member id (set_steam_member), and the session tags it "m:" + a salted hash of that id.
+TEST_CASE("lobby: a ban holds a Steam guest by its Steam member, whatever key, name or port it comes back with") {
+  Harness h;
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  h.session.set_steam_member(50001, 777);
+  h.session.set_steam_member(50002, 888);
+  REQUIRE_FALSE(join_relayed(h, 2, "Grief", 2, 50001));
+  REQUIRE_FALSE(join_relayed(h, 3, "Friend", 3, 50002));
+  h.clear();
+  h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  CHECK(h.session.player_count() == 2);
+  h.clear();
+  h.session.set_steam_member(50003, 777);   // (the same Steam player through a new link port)
+  CHECK(join_relayed(h, 4, "Grief2", 4, 50003) == Refused{RefuseReason::banned});
+  h.clear();
+  h.session.set_steam_member(50004, 999);   // another Steam player: in
+  CHECK_FALSE(join_relayed(h, 5, "Saria", 5, 50004));
+  h.clear();
+  CHECK_FALSE(join_relayed(h, 6, "Split", 6, 30000));   // an unnamed 127.0.0.1 port (this PC's split screen): in
+  CHECK(h.session.player_count() == 4);
+}
+
+TEST_CASE("public game: a kick holds a Steam guest out under a new key and name") {
+  Harness h(public_config());
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  h.session.set_steam_member(50001, 777);
+  REQUIRE_FALSE(join_relayed(h, 2, "Grief", 2, 50001));
+  h.clear();
+  h.receive(1, LobbyAction{LobbyActionKind::kick, 2}, kChannelSession);
+  h.clear();
+  h.session.set_steam_member(50002, 777);
+  CHECK(join_relayed(h, 3, "Grief2", 3, 50002) == Refused{RefuseReason::kicked});
+  h.clear();
+  h.session.set_steam_member(50003, 888);
+  CHECK_FALSE(join_relayed(h, 4, "Saria", 4, 50003));
+}
+
+TEST_CASE("join password: wrong guesses from one Steam guest block that Steam player only, not every Steam guest or this PC") {
+  Harness h(with_password("hunter2"));
+  ConnectionId next = 1;
+  for (int i = 0; i < 5; ++i) {
+    const ConnectionId id = next++;
+    const auto port = static_cast<std::uint16_t>(50001 + i);
+    h.session.set_steam_member(port, 777);   // (one guesser, a new link port each try)
+    REQUIRE(h.session.connected(id, h.now, kLoopback, port));
+    h.collect();
+    h.clear();
+    h.receive(id, hello_from("Ganon"), kChannelSession);
+    auto challenge = only_message_to<JoinChallenge>(h, id);
+    REQUIRE(challenge);
+    h.receive(id, JoinProof{h.proof("guess" + std::to_string(i), challenge->nonce)}, kChannelSession);
+  }
+  CHECK(h.session.stats().bad_password == 5);
+  CHECK(h.session.wrong_guess_addresses() == 1);
+  h.session.set_steam_member(50009, 777);
+  CHECK_FALSE(h.session.connected(next++, h.now, kLoopback, 50009));   // the guesser, from a new port
+  CHECK(h.session.stats().password_blocked == 1);
+  h.session.set_steam_member(50010, 888);
+  CHECK(h.session.connected(next++, h.now, kLoopback, 50010));         // another Steam guest
+  CHECK(h.session.connected(next++, h.now, kLoopback, 30000));         // this PC's own game (no tag)
+}
+
+TEST_CASE("Steam guest: a port named only after the first datagram is tagged at the password proof") {
+  Harness h(with_password("hunter2"));
+  ConnectionId next = 10;
+  for (int i = 0; i < 5; ++i) {   // (the PEER line comes late: each try is tagged at its proof, not at connect)
+    const ConnectionId id = next++;
+    const auto port = static_cast<std::uint16_t>(50101 + i);
+    REQUIRE(h.session.connected(id, h.now, kLoopback, port));
+    h.session.set_steam_member(port, 777);
+    h.collect();
+    h.clear();
+    h.receive(id, hello_from("Ganon"), kChannelSession);
+    auto challenge = only_message_to<JoinChallenge>(h, id);
+    REQUIRE(challenge);
+    h.receive(id, JoinProof{h.proof("guess" + std::to_string(i), challenge->nonce)}, kChannelSession);
+  }
+  h.session.set_steam_member(50120, 777);
+  CHECK_FALSE(h.session.connected(next++, h.now, kLoopback, 50120));   // the m: block holds it
+  CHECK(h.session.connected(next++, h.now, kLoopback, 30000));         // this PC's games are never blocked by it
+}
+
 // fix-public-automod-0144: the server moderates a public or dedicated game by itself.
 namespace {
 std::vector<std::string> server_lines(const Harness& h, ConnectionId id) {
@@ -14783,4 +14958,26 @@ TEST_CASE("steam ways: a public or official game takes no STEAM_HERE unless stea
   // A Steam helper's port is 127.0.0.1: never a "same network" address (no join without the password through it).
   CHECK_FALSE(is_same_network(0x7f000001u));
   CHECK_FALSE(is_same_network(0x7f00002au));
+}
+
+TEST_CASE("a mirror body goes to the sender's place only (design-boss-darklink-morpha-0144 B2)") {
+  ObjectHarness h;
+  h.receive(1, sample_in("WaterTemple"), kChannelPlayerSamples);
+  h.receive(2, sample_in("WaterTemple"), kChannelPlayerSamples);
+  h.receive(3, sample_in("KokiriForest"), kChannelPlayerSamples);
+  h.clear();
+  const MirrorBody on{0, 1, kMirrorOn, "WaterTemple", {-77.9f, 125.5f, -61.0f}, 0.5f, "Wait", 3.0f};
+  h.receive(1, on, kChannelPlayerSamples);
+  const auto got = messages_to<MirrorBody>(h, 2);
+  REQUIRE(got.size() == 1);
+  CHECK(got.front().player_number == 1);
+  CHECK(got.front().animation == "Wait");
+  CHECK(messages_to<MirrorBody>(h, 3).empty());  // another place
+  CHECK(messages_to<MirrorBody>(h, 1).empty());  // never back to its sender
+  // Its off, on the session channel, the same way.
+  h.clear();
+  h.receive(1, MirrorBody{0, 1, 0, "WaterTemple", {}, 0.0f, "", 0.0f}, kChannelSession);
+  REQUIRE(messages_to<MirrorBody>(h, 2).size() == 1);
+  CHECK((messages_to<MirrorBody>(h, 2).front().flags & kMirrorOn) == 0);
+  CHECK(messages_to<MirrorBody>(h, 3).empty());
 }
