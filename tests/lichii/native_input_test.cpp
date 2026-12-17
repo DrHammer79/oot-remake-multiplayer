@@ -240,13 +240,97 @@ TEST_CASE("live uses: the families are N-U1's AS commands, the same for both age
                           "StepCut", "StepCutApproach", "SwordStopped"}) {
         CHECK(UseOf(c) == Use::sword);
     }
-    // Not in U1 (or never): moves, dodges, lock-on, the mirror beam and Nayru's guard, spin, jump, items, upper twins.
+    // U4: spin / charge, jump attack, the hammer's own pound commands.
+    for (const char* c : {"ChargeWait", "ChargeMove", "ChargeAttack", "ChargeAttackReverse"}) CHECK(UseOf(c) == Use::spin);
+    for (const char* c : {"CutJumpSt", "CutJumpEd", "CutJumpLand", "CutAfterJumpSt", "CutAfterLand"}) {
+        CHECK(UseOf(c) == Use::jump);
+    }
+    for (const char* c : {"CutHammerAfter", "CutHammerNoGround"}) CHECK(UseOf(c) == Use::hammer);
+    // Never (or not yet): moves, dodges, lock-on, the mirror beam and Nayru's guard, aim and shots (U3), upper twins,
+    // the Deku nut throw (N-U2: its create cannot be refused without a patch) and the stick's ignition (no press).
     for (const char* c : {"", "Move", "Wait", "SideStep", "BackFlip", "LockOnWait", "GuardBeam", "GuardNayru",
-                          "ChargeAttack", "CutJumpSt", "BowShootUpper", "BoomerangThrowUpper", "HookshotReturnUpper",
-                          "DekuNutThrow", "AttackA", "Roll", "Guard"}) {
+                          "BowShootUpper", "BoomerangThrowUpper", "HookshotReturnUpper", "DekuNutThrow",
+                          "DekuStickIgnition", "DekuStickBurnedUpper", "AttackA", "Roll", "Guard", "Hammer", "Stick",
+                          "Throw"}) {
         INFO(c);
         CHECK(UseOf(c) == Use::none);
     }
+}
+
+TEST_CASE("live uses U4: armed, feel and chain rules of the families") {
+    for (Use u : {Use::sword, Use::spin, Use::jump, Use::hammer}) CHECK(Armed(u));
+    for (Use u : {Use::none, Use::roll, Use::guard}) CHECK_FALSE(Armed(u));
+    for (Use u : {Use::spin, Use::jump, Use::hammer}) CHECK(NeedsFeelGuard(u));
+    for (Use u : {Use::none, Use::roll, Use::guard, Use::sword}) CHECK_FALSE(NeedsFeelGuard(u));
+    CHECK(Chained(Use::sword, Use::spin));
+    CHECK(Chained(Use::jump, Use::sword));
+    CHECK(Chained(Use::sword, Use::hammer));
+    CHECK(Chained(Use::roll, Use::roll));
+    CHECK_FALSE(Chained(Use::roll, Use::sword));
+    CHECK_FALSE(Chained(Use::guard, Use::spin));
+    CHECK_FALSE(Chained(Use::none, Use::sword));
+    CHECK_FALSE(Chained(Use::sword, Use::none));
+    CHECK(std::string(UseName(Use::spin)) == "spin");
+    CHECK(std::string(UseName(Use::jump)) == "jump");
+    CHECK(std::string(UseName(Use::hammer)) == "hammer");
+}
+
+TEST_CASE("live uses U4: a swing held into its charge keeps the given press held, another family releases it") {
+    ConfirmGate g;
+    g.Heard(Words(0x2, 0x2), 1000);           // B
+    CHECK(g.Enter(Use::sword, 1050) == 1);    // CutS1
+    CHECK(g.Give(Words(0, 0x2), 1060).pressed == 0x2);
+    g.Heard(Words(0, 0x2), 1100);             // still held
+    CHECK(g.Enter(Use::spin, 1300) == 0);     // ChargeWait: the same press, no new edge
+    Frame out = g.Give(Words(0, 0x2), 1310);
+    CHECK(out.pressed == 0);
+    CHECK(out.held == 0x2);                   // kept: the charge goes on
+    CHECK(out.released == 0);
+    CHECK(g.Current() == Use::spin);
+    g.Heard(Words(0, 0), 1500);               // they let go: the spin is let off
+    out = g.Give(Words(0, 0), 1510);
+    CHECK(out.held == 0);
+    // A roll after a held swing: not one chain, the level ends.
+    g.Heard(Words(0x2, 0x2), 2000);
+    CHECK(g.Enter(Use::sword, 2010) == 1);
+    CHECK(g.Give(Words(0, 0x2), 2020).held == 0x2);
+    g.Heard(Words(0x1, 0x3), 2300);
+    CHECK(g.Enter(Use::roll, 2340) == 1);
+    out = g.Give(Words(0, 0x3), 2350);
+    CHECK(out.pressed == 0x1);
+    CHECK(out.held == 0x1);                   // B's level ended with the swing's family
+    // A press beside a chain step (a C item while the swing turns into its charge): the step never gives it.
+    g.Leave();
+    g.Heard(Words(0, 0), 2900);
+    g.Heard(Words(0x2, 0x2), 3000);
+    CHECK(g.Enter(Use::sword, 3010) == 1);
+    CHECK(g.Give(Words(0, 0x2), 3020).pressed == 0x2);
+    g.Heard(Words(0x40, 0x42), 3200);         // a C press, after the swing's entry window
+    CHECK(g.Enter(Use::spin, 3250) == 0);     // the charge: no new press
+    out = g.Give(Words(0, 0x42), 3260);
+    CHECK(out.pressed == 0);
+    CHECK(out.held == 0x2);
+    g.Heard(Words(0x40, 0x42), 3300);         // a press heard right after the step: not the step's either
+    CHECK(g.Give(Words(0, 0x42), 3310).pressed == 0);
+    const auto c = g.TakeCounts();
+    CHECK(c.given[static_cast<std::size_t>(Use::sword)] == 3);
+    CHECK(c.given[static_cast<std::size_t>(Use::roll)] == 1);
+    CHECK(c.given[static_cast<std::size_t>(Use::spin)] == 0);
+}
+
+TEST_CASE("live uses U4: a jump attack's press is confirmed by the jump family, a nut throw's never") {
+    ConfirmGate g;
+    g.Heard(Words(0x1, 0x1), 3000);           // A while Z-targeting
+    CHECK(g.Enter(Use::jump, 3040) == 1);     // CutJumpSt
+    CHECK(g.Give(Words(0, 0x1), 3050).pressed == 0x1);
+    CHECK(g.Enter(Use::sword, 3400) == 0);    // CutAfterLand -> a swing: one chain, nothing new
+    g.Heard(Words(0, 0), 3500);
+    g.Leave();
+    g.Heard(Words(0x40, 0x40), 4000);         // a nut's C press: DekuNutThrow is no family
+    CHECK(g.Enter(UseOf("DekuNutThrow"), 4040) == 0);
+    CHECK(g.Give(Words(0, 0x40), 4050).pressed == 0);
+    CHECK(g.Give(Words(0, 0x40), 4300).pressed == 0);
+    CHECK(g.TakeCounts().dropped == 1);
 }
 
 TEST_CASE("live uses: an edge reaches the copy once, only when their command confirms it within kConfirmMs") {
