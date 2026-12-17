@@ -254,6 +254,10 @@ void Director::Say(Actions& out, std::uint8_t b, proto::BossSceneKind kind, cons
     }
 }
 
+bool Director::StageChangePlaying() const {
+    return playing_ && kBosses[playing_->boss].outro.empty();
+}
+
 void Director::Skip(const char* why, std::uint64_t now_us, Actions& out) {
     if (!playing_ || playing_->skip) {
         return;
