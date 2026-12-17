@@ -1192,5 +1192,123 @@ try {
     Remove-Item -LiteralPath $lxRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# design-launcher-exe-0144 P2: this kit's shortcuts and Steam entries start "Squadala.exe --play" only once the exe ran on
+# this PC (Squadala files\launcher-ok.txt names it); Squadala.exe gone (Revert.bat to a kit without it, an antivirus)
+# sends them back to "Start Squadala.bat". Temp folders only (OOT_COOP_SHORTCUT_DIRS / OOT_COOP_STEAM_DIR).
+$p2Root = Join-Path ([System.IO.Path]::GetTempPath()) ('oot-coop-links-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+try {
+    function Write-P2File([string]$Path, [string]$Text) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+        [System.IO.File]::WriteAllText($Path, $Text)
+    }
+    $p2Sh = New-Object -ComObject WScript.Shell
+    function New-P2Link([string]$Path, [string]$Target, [string]$Arguments = '') {
+        $l = $p2Sh.CreateShortcut($Path); $l.TargetPath = $Target; $l.Arguments = $Arguments; $l.Save()
+    }
+    function Get-P2Link([string]$Path) { $l = $p2Sh.CreateShortcut($Path); return "$($l.TargetPath)|$($l.Arguments)|$($l.IconLocation)" }
+    $p2Latin = [System.Text.Encoding]::GetEncoding(28591)
+    # One Steam entry as Steam writes it: appid, AppName, Exe, StartDir, icon, ShortcutPath, LaunchOptions, IsHidden,
+    # tags; $NoOptions: an entry without LaunchOptions (an older Steam / another tool).
+    function Get-P2SteamEntry([int]$N, [string]$Exe, [string]$Options, [bool]$NoOptions) {
+        $s = { param([string]$Name, [string]$Value) [char]1 + $Name + [char]0 + $p2Latin.GetString([System.Text.Encoding]::UTF8.GetBytes($Value)) + [char]0 }
+        $e = [char]0 + "$N" + [char]0 + [char]2 + 'appid' + [char]0 + [char]0x9C + [char]0x08 + [char]0xFF + [char]0x80
+        $e += (& $s 'AppName' 'Squadala') + (& $s 'Exe' """$Exe""") + (& $s 'StartDir' """$(Split-Path -Parent $Exe)\""") + (& $s 'icon' '') + (& $s 'ShortcutPath' '')
+        if (-not $NoOptions) { $e += & $s 'LaunchOptions' $Options }
+        return $e + [char]2 + 'IsHidden' + [char]0 + [char]0 + [char]0 + [char]0 + [char]0 + [char]0 + 'tags' + [char]0 + [char]8 + [char]8
+    }
+    function Get-P2Steam([string]$File) { $p2Latin.GetString([System.IO.File]::ReadAllBytes($File)) }
+    function Get-P2Options([string]$Text, [string]$Exe) {
+        $i = $Text.IndexOf("Exe$([char]0)""$Exe""$([char]0)", [StringComparison]::OrdinalIgnoreCase)
+        if ($i -lt 0) { return '<no entry>' }
+        $o = $Text.IndexOf("LaunchOptions$([char]0)", $i)
+        if ($o -lt 0) { return '<none>' }
+        $o += 14
+        return $Text.Substring($o, $Text.IndexOf([char]0, $o) - $o)
+    }
+    $k = Join-Path $p2Root 'My kit'
+    $h = Join-Path $k 'Squadala files'
+    Write-P2File "$k\Start Squadala.bat" 'start'
+    Write-P2File "$k\Start Squadala Local Co-op.bat" 'local'
+    Write-P2File "$k\Squadala.exe" 'launcher'
+    Write-P2File "$h\VERSION.txt" "kit: Squadala-v0.14.4 (release v0.14.4)`r`n"
+    Write-P2File "$h\scripts\start.ps1" 'start'
+    Write-P2File "$h\MANIFEST.txt" "# Files`r`nStart Squadala.bat`r`nSquadala.exe`r`n"
+    $other = Join-Path $p2Root 'Other kit'
+    Write-P2File "$other\Start Squadala.bat" 'start'
+    $desk = Join-Path $p2Root 'desktop'; $menu = Join-Path $p2Root 'startmenu\Squadala'
+    New-Item -ItemType Directory -Force -Path $desk, $menu | Out-Null
+    $bat = "$k\Start Squadala.bat"; $exe = "$k\Squadala.exe"; $lbat = "$k\Start Squadala Local Co-op.bat"
+    New-P2Link "$desk\Play.lnk" $bat
+    New-P2Link "$menu\Repair.lnk" $bat '-Repair'
+    New-P2Link "$desk\Local.lnk" $lbat '3'
+    New-P2Link "$desk\Gone.lnk" "$k\Play-OoT-Coop.bat"
+    New-P2Link "$desk\Other.lnk" "$other\Start Squadala.bat"
+    $steam = Join-Path $p2Root 'steam'
+    $vdf = Join-Path $steam 'userdata\111\config\shortcuts.vdf'
+    $vdfText = [char]0 + 'shortcuts' + [char]0 + (Get-P2SteamEntry 0 $bat '-Repair' $false) + (Get-P2SteamEntry 1 "$other\Start Squadala.bat" '' $false) + [char]8 + [char]8
+    Write-P2File $vdf ''; [System.IO.File]::WriteAllBytes($vdf, $p2Latin.GetBytes($vdfText))
+    $vdf2 = Join-Path $steam 'userdata\222\config\shortcuts.vdf'
+    $vdf2Text = [char]0 + 'shortcuts' + [char]0 + (Get-P2SteamEntry 0 $bat '' $true) + [char]8 + [char]8
+    Write-P2File $vdf2 ''; [System.IO.File]::WriteAllBytes($vdf2, $p2Latin.GetBytes($vdf2Text))
+    $env:OOT_COOP_SHORTCUT_DIRS = "$desk;$(Split-Path -Parent $menu)"
+    $env:OOT_COOP_STEAM_DIR = $steam
+    try {
+        # No launcher-ok.txt: the exe never ran here (SmartScreen, Smart App Control, an antivirus): all stay on the .bat.
+        # (a shortcut to a gone launcher goes to the start file as before: Start Squadala.bat while the exe never ran)
+        $out = @(Update-KitStartLinks $k)
+        Check (-not (Test-KitLauncherOk $k) -and ($out -join ' ') -eq 'The shortcut "Gone" now starts "Start Squadala.bat".' -and (Get-P2Link "$desk\Gone.lnk") -like "$bat||*" -and
+            (Get-P2Link "$desk\Play.lnk") -like "$bat||*" -and (Get-P2Steam $vdf) -ceq $vdfText) "launcher P2: no launcher-ok.txt -> shortcuts and Steam stay on Start Squadala.bat [$out]"
+        Write-P2File "$h\launcher-ok.txt" "ran`r`npc: SOME-OTHER-PC`r`n"
+        $out = @(Update-KitStartLinks $k)
+        Check (-not (Test-KitLauncherOk $k) -and $out.Count -eq 0 -and (Get-P2Link "$desk\Play.lnk") -like "$bat||*") 'launcher P2: launcher-ok.txt of another PC (a copied kit folder) -> nothing moves'
+        New-P2Link "$desk\Gone.lnk" "$k\Play-OoT-Coop.bat"
+        Write-P2File "$h\launcher-ok.txt" "ran`r`npc: $([Environment]::MachineName)`r`n"
+        Check (Test-KitLauncherOk $k) 'launcher P2: launcher-ok.txt naming this PC + the exe -> Test-KitLauncherOk'
+        $out = @(Update-KitStartLinks $k)
+        $text = $out -join ' '
+        Check ((Get-P2Link "$desk\Play.lnk") -eq "$exe|--play|$exe,0") "launcher P2: the desktop shortcut starts Squadala.exe --play with its icon [$(Get-P2Link "$desk\Play.lnk")]"
+        Check ((Get-P2Link "$menu\Repair.lnk") -like "$exe|--play -Repair|*") "launcher P2: a Start menu shortcut keeps its arguments after --play [$(Get-P2Link "$menu\Repair.lnk")]"
+        Check ((Get-P2Link "$desk\Gone.lnk") -like "$exe|--play|*") 'launcher P2: a shortcut to a gone launcher (Play-OoT-Coop.bat) goes straight to Squadala.exe'
+        Check ((Get-P2Link "$desk\Local.lnk") -like "$lbat|3|*" -and (Get-P2Link "$desk\Other.lnk") -like "$other\Start Squadala.bat||*") 'launcher P2: the Local Co-op shortcut and another kit''s stay as they are'
+        $st = Get-P2Steam $vdf
+        Check ($st.Contains("Exe$([char]0)""$exe""") -and (Get-P2Options $st $exe) -eq '--play -Repair' -and $st.Contains("""$other\Start Squadala.bat""") -and
+            (Get-P2Options $st "$other\Start Squadala.bat") -eq '' -and $st.Contains("StartDir$([char]0)""$k\""") -and $st.Length -eq $vdfText.Length + ($exe.Length - $bat.Length) + 7 -and
+            $st.Contains([string][char]0x9C + [char]0x08 + [char]0xFF + [char]0x80) -and (Test-Path -LiteralPath "$vdf.before-squadala")) "launcher P2: the Steam entry starts ""Squadala.exe"" --play -Repair, another kit's and the binary bytes as they were"
+        $st2 = Get-P2Steam $vdf2
+        Check ($st2.Contains("Exe$([char]0)""$exe""$([char]0)$([char]1)LaunchOptions$([char]0)--play$([char]0)") -and $st2.EndsWith([string][char]8 + [char]8 + [char]8 + [char]8)) 'launcher P2: a Steam entry without LaunchOptions gets "--play" right after its Exe'
+        Check ($text -match 'shortcut "Play" now starts "Squadala\.exe"' -and $text -match 'Steam entry for this kit now starts "Squadala\.exe"') "launcher P2: says what moved [$text]"
+        $before = Get-P2Steam $vdf
+        $out = @(Update-KitStartLinks $k)
+        Check ($out.Count -eq 0 -and (Get-P2Steam $vdf) -ceq $before -and (Get-P2Link "$menu\Repair.lnk") -like "$exe|--play -Repair|*") "launcher P2: the next start moves nothing again [$out]"
+        # The launcher's own "Desktop shortcut" (Squadala.exe --play) and one the player made with --local 2.
+        New-P2Link "$desk\Mine local.lnk" $exe '--local 2'
+        # Revert.bat to a kit without Squadala.exe (its MANIFEST drops it, the updater removes it); launcher-ok.txt stays.
+        Remove-Item -LiteralPath $exe -Force
+        $out = @(Update-KitStartLinks $k)
+        $text = $out -join ' '
+        Check ((Get-P2Link "$desk\Play.lnk") -like "$bat||*" -and (Get-P2Link "$desk\Play.lnk") -notmatch 'Squadala\.exe') "launcher P2: Squadala.exe gone -> the desktop shortcut starts Start Squadala.bat again, no exe icon [$(Get-P2Link "$desk\Play.lnk")]"
+        Check ((Get-P2Link "$menu\Repair.lnk") -like "$bat|-Repair|*" -and (Get-P2Link "$desk\Gone.lnk") -like "$bat||*") 'launcher P2: back to the .bat with their own arguments, --play dropped'
+        Check ((Get-P2Link "$desk\Mine local.lnk") -like "$lbat|2|*") "launcher P2: a Squadala.exe --local 2 shortcut goes to Start Squadala Local Co-op.bat 2 [$(Get-P2Link "$desk\Mine local.lnk")]"
+        $st = Get-P2Steam $vdf
+        Check ($st.Contains("Exe$([char]0)""$bat""") -and -not $st.Contains('Squadala.exe') -and (Get-P2Options $st $bat) -eq '-Repair') "launcher P2: Steam back on Start Squadala.bat with -Repair [$(Get-P2Options $st $bat)]"
+        $st2 = Get-P2Steam $vdf2
+        Check ($st2.Contains("Exe$([char]0)""$bat""") -and (Get-P2Options $st2 $bat) -eq '') 'launcher P2: the Steam entry that had no LaunchOptions starts the .bat with none'
+        Check ($text -match 'now starts "Start Squadala\.bat"') "launcher P2: says they went back [$text]"
+        # Forward again (Update.bat): the exe is back and launcher-ok.txt was kept -> they follow it again.
+        Write-P2File $exe 'launcher'
+        $null = @(Update-KitStartLinks $k)
+        Check ((Get-P2Link "$desk\Play.lnk") -eq "$exe|--play|$exe,0" -and (Get-P2Options (Get-P2Steam $vdf) $exe) -eq '--play -Repair') 'launcher P2: forward again -> Squadala.exe again'
+        Check (Test-KitPlayerPath 'Squadala files\launcher-ok.txt') 'launcher P2: launcher-ok.txt is the player''s (never installed or removed by an update)'
+        # An antivirus took the exe, launcher-ok.txt still there: back to the .bat (it works).
+        Remove-Item -LiteralPath $exe -Force
+        $null = @(Update-KitStartLinks $k)
+        Check (-not (Test-KitLauncherOk $k) -and (Get-P2Link "$desk\Play.lnk") -like "$bat||*") 'launcher P2: exe taken by an antivirus -> back to the .bat'
+    } finally {
+        Remove-Item env:OOT_COOP_SHORTCUT_DIRS, env:OOT_COOP_STEAM_DIR -ErrorAction SilentlyContinue
+    }
+} finally {
+    Remove-Item -LiteralPath $p2Root -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'

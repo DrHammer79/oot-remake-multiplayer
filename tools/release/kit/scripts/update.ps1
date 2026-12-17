@@ -584,6 +584,7 @@ function Test-KitPlayerPath([string]$Rel) {
     $p = $Rel.Replace('/', '\').TrimStart('\')
     if ($p.StartsWith("$KitHomeName\", [StringComparison]::OrdinalIgnoreCase)) { $p = $p.Substring($KitHomeName.Length + 1) }
     if ($p -ieq 'coop-options.ini') { return $true }            # merged, never replaced
+    if ($p -ieq 'launcher-ok.txt') { return $true }             # Squadala.exe ran on this PC (Test-KitLauncherOk)
     if ($p -ieq $KitLayoutJournalName -or $p.StartsWith('leftovers\', [StringComparison]::OrdinalIgnoreCase) -or $p -ieq $InProgress) { return $true }
     foreach ($dir in 'emulator\user\', 'logs\') {
         if ($p.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase)) { return $true }
@@ -886,6 +887,47 @@ function Get-KitSteamLists {
         ForEach-Object { Join-Path $_.FullName 'config\shortcuts.vdf' } | Where-Object { Test-Path -LiteralPath $_ })
 }
 
+# The kit's launcher (design-launcher-exe-0144) and its "Windows let it run on this PC" file (Squadala.exe writes it at
+# every start but --print, with a "pc: <name>" line).
+$KitLauncherName = 'Squadala.exe'
+$KitLauncherOkName = 'launcher-ok.txt'
+
+# True when this kit's shortcuts and Steam entries start Squadala.exe (P2): the exe is at the top and has run on this PC
+# (launcher-ok.txt names it). Not yet (never started, SmartScreen / Smart App Control / an antivirus stopped it, a kit
+# folder copied from another PC) -> they stay on "Start Squadala.bat", which works.
+function Test-KitLauncherOk([string]$Top) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Top $KitLauncherName) -PathType Leaf)) { return $false }
+    $ok = Join-Path (Get-KitHomeDir $Top) $KitLauncherOkName
+    if (-not (Test-Path -LiteralPath $ok -PathType Leaf)) { return $false }
+    try { return [bool](@([System.IO.File]::ReadAllLines($ok)) | Where-Object { $_.Trim() -ieq "pc: $([Environment]::MachineName)" }) } catch { return $false }
+}
+
+# A Steam shortcuts.vdf entry's string fields after its Exe field (Steam writes Exe, StartDir, icon, ShortcutPath,
+# LaunchOptions in a row: 0x01 name NUL value NUL each). $Text is the file as Latin-1 (one char per byte), $At the index
+# just after the Exe value's NUL. Get: LaunchOptions' value ($null: none). Set: that value, the field added after Exe
+# when the entry has none.
+function Find-KitSteamOptions([string]$Text, [int]$At) {
+    $i = $At
+    while ($i -lt $Text.Length -and $Text[$i] -eq [char]1) {
+        $n = $Text.IndexOf([char]0, $i + 1); if ($n -lt 0) { break }
+        $v = $Text.IndexOf([char]0, $n + 1); if ($v -lt 0) { break }
+        if ($Text.Substring($i + 1, $n - $i - 1) -ieq 'LaunchOptions') { return @(($n + 1), $v) }
+        $i = $v + 1
+    }
+    return $null
+}
+function Get-KitSteamOptions([string]$Text, [int]$At) {
+    $f = Find-KitSteamOptions $Text $At
+    if (-not $f) { return $null }
+    return $Text.Substring($f[0], $f[1] - $f[0])
+}
+function Set-KitSteamOptions([string]$Text, [int]$At, [string]$Value) {
+    $f = Find-KitSteamOptions $Text $At
+    if ($f) { return $Text.Substring(0, $f[0]) + $Value + $Text.Substring($f[1]) }
+    if (-not $Value) { return $Text }
+    return $Text.Substring(0, $At) + [char]1 + 'LaunchOptions' + [char]0 + $Value + [char]0 + $Text.Substring($At)
+}
+
 # Every way in to this kit follows its start file. A shortcut (desktop, Start menu, taskbar pin) or Steam entry that
 # starts a launcher of the kit that is gone, or the old name "Start OoT Co-op.bat" once this version's MANIFEST.txt no
 # longer has it (v0.11.4 on), now starts the kit's start file (Get-KitStartFile): forward after an update (the emulator
@@ -893,6 +935,10 @@ function Get-KitSteamLists {
 # old-name file goes (an updater up to v0.11.3 removes it already, by MANIFEST.txt; a kit going back to v0.11.3 or older
 # gets it back from previous\ and keeps it). Runs on every start (update.ps1 -Status / -Tidy) and after every update or
 # Revert.bat. Returns the lines to say.
+# Squadala.exe (design-launcher-exe-0144 P2): once it has run on this PC (Test-KitLauncherOk), the ones that start
+# "Start Squadala.bat" (or a gone launcher) start "Squadala.exe --play" (their arguments after it; the exe's icon).
+# Squadala.exe gone (Revert.bat to a kit without it, an antivirus took it): those that start it go back to
+# "Start Squadala.bat" ("--local" ones to "Start Squadala Local Co-op.bat"), their arguments without the switch.
 function Update-KitStartLinks([string]$KitDir) {
     $start = Get-KitStartFile $KitDir
     if (-not $start) { return @() }
@@ -902,6 +948,9 @@ function Update-KitStartLinks([string]$KitDir) {
     $manifest = Join-Path (Get-KitHomeDir $root) 'MANIFEST.txt'
     $retire = ($startName -eq 'Start Squadala.bat') -and (Test-Path -LiteralPath $old) -and (Test-Path -LiteralPath $manifest) -and
         -not [bool](@([System.IO.File]::ReadAllLines($manifest)) | Where-Object { $_.Trim() -ieq 'Start OoT Co-op.bat' })
+    $exe = Join-Path $root $KitLauncherName
+    $useExe = ($startName -eq 'Start Squadala.bat') -and (Test-KitLauncherOk $root)
+    $localBat = Join-Path $root 'Start Squadala Local Co-op.bat'
     $lines = @()
     $isOld = {
         param([string]$Target)
@@ -910,7 +959,22 @@ function Update-KitStartLinks([string]$KitDir) {
         if (-not ([System.IO.Path]::GetDirectoryName($t)).Equals($root, [StringComparison]::OrdinalIgnoreCase)) { return $false }
         if ($t.Equals($start, [StringComparison]::OrdinalIgnoreCase)) { return $false }
         if ($retire -and $t.Equals($old, [StringComparison]::OrdinalIgnoreCase)) { return $true }
-        return ($t -match '(?i)\.(bat|cmd)$') -and -not (Test-Path -LiteralPath $t)
+        return ($t -match '(?i)\.(bat|cmd|exe)$') -and -not (Test-Path -LiteralPath $t)
+    }
+    # Where one that starts $Target with $Arguments goes: @(file, arguments), or $null when it stays.
+    $move = {
+        param([string]$Target, [string]$Arguments)
+        if (-not $Target) { return $null }
+        try { $t = [System.IO.Path]::GetFullPath($Target) } catch { return $null }
+        $a = "$Arguments".Trim()
+        if ($t.Equals($exe, [StringComparison]::OrdinalIgnoreCase)) {
+            if (-not (& $isOld $t)) { return $null }
+            if ($a -match '^(?i)--local(?:\s+(.*))?$' -and (Test-Path -LiteralPath $localBat)) { return @($localBat, "$($Matches[1])".Trim()) }
+            return @($start, ($a -replace '^(?i)--(play|local)(\s+|$)', '').Trim())
+        }
+        if ($useExe -and ($t.Equals($start, [StringComparison]::OrdinalIgnoreCase) -or (& $isOld $t))) { return @($exe, "--play $a".Trim()) }
+        if (& $isOld $t) { return @($start, $a) }
+        return $null
     }
     $shell = $null
     $leaf = Split-Path -Leaf $root
@@ -933,31 +997,55 @@ function Update-KitStartLinks([string]$KitDir) {
                 if (-not $named) { continue }
                 if (-not $shell) { $shell = New-Object -ComObject WScript.Shell }
                 $s = $shell.CreateShortcut($f.FullName)
-                if (-not (& $isOld $s.TargetPath)) { continue }
-                $s.TargetPath = $start; $s.WorkingDirectory = $root; $s.Save()
-                $lines += "The shortcut ""$($f.BaseName)"" now starts ""$startName""."
+                $was = $s.TargetPath
+                $to = & $move $was $s.Arguments
+                if (-not $to) { continue }
+                $s.TargetPath = $to[0]; $s.Arguments = $to[1]; $s.WorkingDirectory = $root
+                # (the icon follows: the exe's own, or none again; an icon the player chose elsewhere stays)
+                $icon = "$($s.IconLocation)" -replace ',-?\d+$', ''
+                if (-not $icon -or $icon.Equals($was, [StringComparison]::OrdinalIgnoreCase)) {
+                    $s.IconLocation = $(if ($to[0] -eq $exe) { "$exe,0" } else { ',0' })
+                }
+                $s.Save()
+                $lines += "The shortcut ""$($f.BaseName)"" now starts ""$(Split-Path -Leaf $to[0])""."
             } catch { }
         }
     }
-    # Steam keeps each path as plain UTF-8 text between the binary fields (no lengths), so a path is swapped in place.
+    # Steam keeps each field as plain UTF-8 text between binary bytes (no lengths), so a path is swapped in place: the
+    # entry's Exe field ("<path>") and its LaunchOptions ("--play"), then the same path in its other fields (its icon).
     $latin = [System.Text.Encoding]::GetEncoding(28591)
-    $names = @('Start Squadala.bat', 'Start OoT Co-op.bat', 'Play-OoT-Coop.bat', 'Host.bat', 'Join.bat') | Where-Object { $_ -ne $startName }
+    $utf8 = [System.Text.Encoding]::UTF8
     foreach ($vdf in Get-KitSteamLists) {
         try {
             $text = $latin.GetString([System.IO.File]::ReadAllBytes($vdf))
             $new = $text
-            foreach ($n in $names) {
-                $p = Join-Path $root $n
-                if (-not (& $isOld $p)) { continue }
-                $from = $latin.GetString([System.Text.Encoding]::UTF8.GetBytes($p))
-                $to = $latin.GetString([System.Text.Encoding]::UTF8.GetBytes($start))
-                $new = [regex]::Replace($new, [regex]::Escape($from), { param($m) $to }, 'IgnoreCase')
+            $moved = @()
+            $exeFields = @([regex]::Matches($text, '\x01(?i:exe)\x00([^\x00]*)\x00'))
+            [array]::Reverse($exeFields)
+            foreach ($m in $exeFields) {
+                $value = $utf8.GetString($latin.GetBytes($m.Groups[1].Value))
+                $path = $value.Trim().Trim('"')
+                if (-not $path) { continue }
+                $at = $m.Index + $m.Length
+                $to = & $move $path $utf8.GetString($latin.GetBytes("$(Get-KitSteamOptions $new $at)"))
+                if (-not $to) { continue }
+                if ($to[1] -cne $utf8.GetString($latin.GetBytes("$(Get-KitSteamOptions $new $at)"))) {
+                    $new = Set-KitSteamOptions $new $at $latin.GetString($utf8.GetBytes($to[1]))
+                }
+                $q = if ($value.TrimStart().StartsWith('"')) { '"' } else { '' }
+                $new = $new.Substring(0, $m.Groups[1].Index) + $latin.GetString($utf8.GetBytes("$q$($to[0])$q")) + $new.Substring($m.Groups[1].Index + $m.Groups[1].Length)
+                $moved += , @($path, $to[0])
+            }
+            foreach ($pair in $moved) {
+                $from = $latin.GetString($utf8.GetBytes($pair[0]))
+                $into = $latin.GetString($utf8.GetBytes($pair[1]))
+                $new = [regex]::Replace($new, [regex]::Escape($from), { param($x) $into }, 'IgnoreCase')
             }
             if ($new -ceq $text) { continue }
             Copy-Item -LiteralPath $vdf -Destination "$vdf.before-squadala" -Force
             [System.IO.File]::WriteAllBytes("$vdf.new", $latin.GetBytes($new))
             Move-Item -LiteralPath "$vdf.new" -Destination $vdf -Force
-            $lines += "Your Steam entry for this kit now starts ""$startName""" +
+            $lines += "Your Steam entry for this kit now starts ""$(Split-Path -Leaf $moved[0][1])""" +
                 $(if (Get-Process -Name steam -ErrorAction SilentlyContinue) { ' (after Steam restarts; until then start it from the kit folder).' } else { '.' })
         } catch { }
     }

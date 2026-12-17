@@ -2358,6 +2358,31 @@ try {
     Copy-Item -LiteralPath $lexe -Destination "$lz\Squadala.exe"
     $lr = Invoke-Launcher "$lz\Squadala.exe" '--print play'
     Check ($lr[0] -eq 1 -and $lr[1] -match 'still inside its zip file') "launcher: a copy outside its kit (zip temp) starts nothing and says to unzip [$($lr[1])]"
+    # design-launcher-exe-0144 P2: --print writes no launcher-ok.txt; any other start does (with this PC's name: then
+    # update.ps1 moves the kit's shortcuts and Steam entries to Squadala.exe). "Desktop shortcut" (--desktop-shortcut, no
+    # window): Squadala.lnk -> Squadala.exe --play with its icon; another kit's Squadala.lnk stays. A temp desktop only.
+    $lok = Join-Path $k 'launcher-ok.txt'
+    Check (-not (Test-Path -LiteralPath $lok)) 'launcher P2: --print writes no launcher-ok.txt'
+    $ldesk = Join-Path $sk 'p2-desktop'
+    $env:OOT_COOP_DESKTOP = $ldesk
+    try {
+        $lsh = New-Object -ComObject WScript.Shell
+        $lr = Invoke-Launcher $lexe '--desktop-shortcut'
+        $ll = $lsh.CreateShortcut("$ldesk\Squadala.lnk")
+        Check ($lr[0] -eq 0 -and $lr[1] -ieq "$ldesk\Squadala.lnk" -and $ll.TargetPath -ieq $lexe -and $ll.Arguments -eq '--play' -and $ll.IconLocation -ieq "$lexe,0" -and
+            $ll.WorkingDirectory -ieq $lt) "launcher P2: Desktop shortcut makes Squadala.lnk -> Squadala.exe --play, its icon [$($lr[1]) | $($ll.TargetPath) $($ll.Arguments) $($ll.IconLocation)]"
+        Check ((Read-File $lok) -match "(?m)^pc: $([regex]::Escape([Environment]::MachineName))\r?$") "launcher P2: a start writes launcher-ok.txt naming this PC [$(Read-File $lok)]"
+        $lr = Invoke-Launcher $lexe '--desktop-shortcut'
+        Check ($lr[0] -eq 0 -and $lr[1] -ieq "$ldesk\Squadala.lnk" -and @(Get-ChildItem -LiteralPath $ldesk -Filter '*.lnk').Count -eq 1) 'launcher P2: pressed again -> the same one shortcut'
+        Remove-Item -LiteralPath "$ldesk\Squadala.lnk" -Force
+        $lo = $lsh.CreateShortcut("$ldesk\Squadala.lnk"); $lo.TargetPath = "$sk\elsewhere\Squadala.exe"; $lo.Save()
+        $lr = Invoke-Launcher $lexe '--desktop-shortcut'
+        Check ($lr[0] -eq 0 -and $lr[1] -ieq "$ldesk\Squadala ($(Split-Path -Leaf $lt)).lnk" -and $lsh.CreateShortcut("$ldesk\Squadala.lnk").TargetPath -ieq "$sk\elsewhere\Squadala.exe" -and
+            $lsh.CreateShortcut($lr[1]).TargetPath -ieq $lexe) "launcher P2: another kit's Squadala.lnk stays; this kit's is ""Squadala (<kit folder>)"" [$($lr[1])]"
+    } finally {
+        Remove-Item env:OOT_COOP_DESKTOP -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $ldesk, $lok -Recurse -Force -ErrorAction SilentlyContinue
+    }
     # Play runs hidden (owner 12-17): the start's console starts hidden (OOT_COOP_CONSOLE_HIDDEN=1), the launcher window
     # stays until the start ends. A question shows the console: Read-Host of a script with console-mode.ps1 at once, any
     # other one (here [Console]::ReadKey) by the launcher once the start sits still for 8 s; so nothing waits hidden.
