@@ -424,8 +424,10 @@ TEST_CASE("design-rogue-conditions-0144: CondFor asks only what the enemy's own 
         };
     };
     CHECK(ri::CondFor(1, by(true, true, true)) == 1);              // takes ice: frozen
-    CHECK(ri::CondFor(1, by(false, true, true)) == 6);             // ice cannot hold it: the game's stun
-    CHECK(ri::CondFor(1, by(std::nullopt, true, true)) == 6);      // (unreadable ice: the stun if that reads yes)
+    // ice cannot hold it: the game's stun, once the stun is proven (COND6); before that nothing
+    const std::optional<int> stun = CoopCondProofs::Live(CoopCondProofs::kStun) ? std::optional<int>(6) : std::nullopt;
+    CHECK(ri::CondFor(1, by(false, true, true)) == stun);
+    CHECK(ri::CondFor(1, by(std::nullopt, true, true)) == stun);   // (unreadable ice: the stun if that reads yes)
     CHECK_FALSE(ri::CondFor(1, by(false, false, true)));           // neither: nothing asked
     CHECK_FALSE(ri::CondFor(1, by(false, std::nullopt, true)));
     CHECK(ri::CondFor(0, by(false, true, true)) == 0);

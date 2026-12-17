@@ -326,7 +326,9 @@ std::optional<int> Asked(State& s, CoopPuppet::Guest& guest, std::uint64_t actor
     const auto type = ri::CondFor(c.type, [&](int t) { return CoopStatus::Takes(guest, actor, t); });
     if (!type && Said(++s.cond_lines)) {
         LOG_INFO(Core, "coop: rogue: item {} cond {}: {} takes {}: nothing asked", c.row->id, c.type,
-                 NameOf(guest, actor), c.type == CoopCondProofs::kFrozen ? "neither it nor the stun" : "not it");
+                 NameOf(guest, actor),
+                 c.type == CoopCondProofs::kFrozen && CoopCondProofs::Live(CoopCondProofs::kStun) ? "neither it nor the stun"
+                                                                                                    : "not it");
     }
     return type;
 }
