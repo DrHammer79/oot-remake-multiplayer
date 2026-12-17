@@ -202,6 +202,24 @@ class PerformerPlaysTest(unittest.TestCase):
         self.assertTrue(eye_switches.enemy_clear({"trigger": [flag], "doors": [counter, shutter]}))
         self.assertFalse(eye_switches.enemy_clear({"trigger": [flag], "doors": [shutter]}))
 
+    def test_own_clears(self):
+        # B1 (design-boss-darklink-morpha-0144): Dark Link's room clear is no lock-only event (it sets a quest step),
+        # yet its clear flag deletes him: it is an enemy clear by the short list OWN_CLEARS.
+        dl = ("actor", "Enemy_MiddleBoss_DarkLink", 9, "IsDeathEventPlay", False, 0, (0.0, 0.0, 0.0), ())
+        dead = ("actor", "Enemy_Stalfos_Weak", 1, "Dead", False, 0, (0.0, 0.0, 0.0), ())
+        plate = ("actor", "Obj_StepSwitch_A_01", 2, "FirstOn", False, 0, (0.0, 0.0, 0.0), ())
+        askers = {
+            ("WaterTempleRoom22Clear", "WaterTemple", (0, 0, 0)): {"trigger": [dl], "doors": []},
+            ("ForestTemple_Room04_OpenDoor_AppearTBox", "ForestTemple", (0, 0, 0)): {"trigger": [dead], "doors": []},
+            ("Some_Plate", "ForestTemple", (0, 0, 0)): {"trigger": [plate], "doors": []},
+            ("Some_Kill_Not_Lock", "ForestTemple", (0, 0, 0)): {"trigger": [dead], "doors": []},
+        }
+        locks = [("ForestTemple_Room04_OpenDoor_AppearTBox", "ForestTemple"), ("Some_Plate", "ForestTemple")]
+        self.assertEqual(eye_switches.clear_events(askers, locks),
+                         {("WaterTempleRoom22Clear", "WaterTemple"),
+                          ("ForestTemple_Room04_OpenDoor_AppearTBox", "ForestTemple")})
+        self.assertEqual(eye_switches.OWN_CLEARS, {("WaterTempleRoom22Clear", "WaterTemple")})
+
 
 if __name__ == "__main__":
     unittest.main()
