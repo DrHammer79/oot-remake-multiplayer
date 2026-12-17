@@ -69,6 +69,11 @@ inline constexpr std::uint32_t kWorldMoveBurst = 120;
 inline constexpr std::uint64_t kWorldMoveRefillUs = 10'000;
 inline constexpr float kWorldReachM = 80.0f;
 inline constexpr std::uint64_t kWorldPlaceFreshUs = 3'000'000;  // a Link place older than this is not judged
+// fix-regress-hookshot-0144: a world change for a scene the sender's samples have not reached yet (sent between a scene
+// load and the first sample there, or by a joiner before its first sample) is held at most this long, at most this
+// many per player, until its samples reach that scene; then judged as from there. Never relayed otherwise.
+inline constexpr std::uint64_t kWorldHeldUs = 5'000'000;
+inline constexpr std::size_t kWorldHeldMax = 256;
 // A made OBJECT_SPAWN or a placed announce (review-0144-bj): at most this far from the sender's Link when its place is
 // known (an enemy's shot from across a boss arena, a run wave's ring, a minion by its boss).
 inline constexpr float kSpawnReachM = 100.0f;
