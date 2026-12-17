@@ -78,6 +78,11 @@ std::vector<std::uint8_t> PackRun(const RunInfo& r);
 // empty -> an idle RunInfo; a short value, version 0, an unknown state -> nothing. A newer version is read by its
 // first 39 bytes (its fields are added after them).
 std::optional<RunInfo> UnpackRun(std::span<const std::uint8_t> b);
+// A guest: the host's trial_run r (nothing: no value) takes us into its run. build-hide-trial-0144: never without the
+// Trial switch (CoopCoreSwitches::TrialSwitch), also when a tester's build hosts one; else a run on we have not left.
+inline bool HostRunTakesUs(bool trial_switch, const std::optional<RunInfo>& r, std::uint32_t done_run_id) {
+    return trial_switch && r && r->state != RunState::idle && r->run_id != done_run_id;
+}
 
 struct MeInfo {
     Phase phase = Phase::idle;

@@ -260,6 +260,21 @@ TEST_CASE("rogue run: trial_run round trip and bad bytes") {
     CHECK_FALSE(UnpackRun(bad));
 }
 
+// build-hide-trial-0144: 0.14.4 hides the mode; a host's trial_run (a tester's build) takes no guest in without it.
+TEST_CASE("rogue run: a host's trial_run takes a guest in only with LICHII_COOP_TRIAL=1") {
+    CoopRogue::RunInfo r;
+    r.state = CoopRogue::RunState::gather;
+    r.run_id = 7;
+    const auto heard = CoopRogue::UnpackRun(CoopRogue::PackRun(r));
+    REQUIRE(heard.has_value());
+    CHECK_FALSE(CoopRogue::HostRunTakesUs(false, heard, 0));
+    CHECK(CoopRogue::HostRunTakesUs(true, heard, 0));
+    CHECK_FALSE(CoopRogue::HostRunTakesUs(true, heard, 7));   // (the run we left)
+    CHECK_FALSE(CoopRogue::HostRunTakesUs(true, std::nullopt, 0));
+    r.state = CoopRogue::RunState::idle;
+    CHECK_FALSE(CoopRogue::HostRunTakesUs(true, CoopRogue::UnpackRun(CoopRogue::PackRun(r)), 0));
+}
+
 TEST_CASE("rogue run: trial_me round trip and bad bytes") {
     const MeInfo m{Phase::in_arena, 513, 3, 2};
     const Bytes b = PackMe(m);
