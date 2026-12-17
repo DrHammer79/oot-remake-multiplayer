@@ -399,12 +399,13 @@ TEST_CASE("lobby tab G2: Kick and Ban ask first: No, stay has the cursor, Yes do
         CHECK(t.page() == Page::kQuestion);
         CHECK_FALSE(t.TakeRequest());
         View v = t.view();
-        REQUIRE(v.rows.size() == 4);
+        const std::size_t notes = ban ? 3 : 2;   // (the notes between the heading and the answers)
+        REQUIRE(v.rows.size() == notes + 3);
         CHECK(v.rows[0].kind == RowKind::kHeading);
         CHECK(v.rows[0].name == (ban ? "Ban Saria?" : "Kick Saria?"));
-        CHECK(v.rows[1].kind == RowKind::kNote);
-        CHECK(v.rows[2].name == "No, stay");
-        CHECK(v.rows[3].name == "Yes");
+        for (std::size_t i = 1; i <= notes; ++i) CHECK(v.rows[i].kind == RowKind::kNote);
+        CHECK(v.rows[notes + 1].name == "No, stay");
+        CHECK(v.rows[notes + 2].name == "Yes");
         CHECK(Picked(v) == "No, stay");
         // No, stay: back on the player's page, on the row asked from; nothing asked of the server.
         t.Press(Input::kDecide);
@@ -1199,8 +1200,8 @@ TEST_CASE("lobby tab P3: the list: names and days, a long name cut, 0 bans, Back
     CHECK(r->ban.op == LobbyBanOp::show);
     CHECK(r->ban.number == 0);
     View v = t.view();
-    REQUIRE(v.rows.size() == 1);
-    CHECK(v.rows[0].kind == RowKind::kNote);
+    REQUIRE(v.rows.size() == 3);
+    for (const auto& row : v.rows) CHECK(row.kind == RowKind::kNote);
     CHECK(t.Press(Input::kBack));
     CHECK(t.page() == Page::kTop);
     CHECK(Picked(t.view()) == "Banned players (0)");
@@ -1321,14 +1322,15 @@ TEST_CASE("lobby tab P3: Turned away: why by names, Let in anyway asks first, an
     Open(t, "Turned away (2)");
     REQUIRE(t.page() == Page::kTurned);
     View v = t.view();
-    REQUIRE(v.rows.size() == 3);
+    REQUIRE(v.rows.size() == 4);
     CHECK(v.rows[0].kind == RowKind::kNote);
-    CHECK(v.rows[1].name == "Old");   // (the newest first)
-    CHECK(v.rows[1].value == "same network as Pest1");
-    CHECK(v.rows[1].fixed);
-    CHECK(v.rows[2].name == "Mido");
-    CHECK(v.rows[2].value == "same PC as Pest1");
-    t.Select(1);
+    CHECK(v.rows[1].kind == RowKind::kNote);
+    CHECK(v.rows[2].name == "Old");   // (the newest first)
+    CHECK(v.rows[2].value == "same network as Pest1");
+    CHECK(v.rows[2].fixed);
+    CHECK(v.rows[3].name == "Mido");
+    CHECK(v.rows[3].value == "same PC as Pest1");
+    t.Select(2);
     t.Press(Input::kDecide);
     CHECK(t.page() == Page::kTurned);   // (dim: nothing)
     CHECK_FALSE(t.TakeRequest());

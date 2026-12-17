@@ -1016,9 +1016,8 @@ void Tab::Decide(const Line& line) {
     case Act::kBan:
         if (Shown() != nullptr) {
             const std::uint8_t who = player_;
+            asked_ = line.act;   // (before Open: the question's rows differ, and Open puts the cursor on No, stay)
             Open(Page::kQuestion, who);
-            asked_ = line.act;
-            Clamp();   // (the cursor on No, stay: the first selectable row)
         }
         return;
     case Act::kVoteKick:
