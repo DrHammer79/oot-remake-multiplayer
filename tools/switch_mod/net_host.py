@@ -38,7 +38,8 @@ import deps  # noqa: E402
 from build import find_tool  # noqa: E402
 
 # kProtocolVersion and RefuseReason live in messages/session.hpp since the header split (bs-11).
-PROTOCOL_HPP = REPO / "coop" / "protocol" / "include" / "coop" / "protocol" / "messages" / "session.hpp"
+PROTOCOL = REPO / "coop" / "protocol"
+PROTOCOL_HPP = PROTOCOL / "include" / "coop" / "protocol" / "messages" / "session.hpp"
 
 
 def protocol_version() -> int:
@@ -121,10 +122,10 @@ def build(clang: str, out: Path, d: dict[str, Path]) -> Path:
         objs.append(str(obj))
     exe = out / ("net_host_harness" + (".exe" if os.name == "nt" else ""))
     clangxx = host_cxx(clang, out)
-    cmd = [clangxx, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", str(HERE / "net_host_harness.cpp"), *objs,
-           "-o", str(exe)]
+    cmd = [clangxx, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", str(HERE / "net_host_harness.cpp"),
+           "-I", str(PROTOCOL / "include"), str(PROTOCOL / "src" / "os_random.cpp"), *objs, "-o", str(exe)]
     if os.name == "nt":
-        cmd += ["-lws2_32", "-D_CRT_SECURE_NO_WARNINGS"]
+        cmd += ["-lws2_32", "-lbcrypt", "-D_CRT_SECURE_NO_WARNINGS"]
     r = subprocess.run(cmd)
     if r.returncode:
         sys.exit("net_host: link failed")

@@ -26,10 +26,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <random>
 #include <thread>
 
 #include "../../switch/net/coop_join.h"
+#include "coop/protocol/os_random.hpp"
 
 // ---- the platform the net code asks for ----
 extern "C" void coop_plat_log(const char* text, size_t len) {
@@ -41,9 +41,7 @@ extern "C" uint64_t coop_plat_ms() {
     return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
 extern "C" void coop_plat_random(void* out, size_t len) {
-    std::random_device rd;
-    auto* p = static_cast<unsigned char*>(out);
-    for (size_t i = 0; i < len; ++i) p[i] = static_cast<unsigned char>(rd());
+    coop::protocol::os_random({static_cast<unsigned char*>(out), len});
 }
 
 // ---- nn::socket on the PC (only the int forms enet_nx.cpp uses) ----
