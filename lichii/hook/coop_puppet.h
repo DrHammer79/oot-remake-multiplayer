@@ -46,6 +46,7 @@
 #include "coop_puppet_sound.h"
 #include "coop_puppet_standin.h"
 #include "coop_seen.h"
+#include "coop_skins.h"  // design-custom-models-0145: installed custom models (MOD_DATA coop/skin)
 
 namespace coop::protocol {
 struct Equipment;
@@ -2343,6 +2344,8 @@ struct Remote {
     std::uint16_t character = 0;
     // ... and their Customize options there (CoopLookShare::CustomOf): 0 is none set.
     std::uint32_t custom = 0;
+    // design-custom-models-0145: the custom model they wear (MOD_DATA coop/skin, CoopSkins::Decode); none: Link.
+    std::optional<CoopSkins::Value> skin;
     // Issue 86: their DBNO state is not up (SetDownedPlayers; Publish fills it). Their crawl is then DBNO's, shown;
     // otherwise a crawl is a crawlspace and their copy is hidden (coop::host::visibility).
     bool downed = false;
@@ -2434,6 +2437,10 @@ struct PlannerSettings {
     std::vector<std::string> no_lift_actors;
     // The pack's carry twins (PackCarryActors, sorted): the Planner's carried pose, Director::SetCarryActors.
     std::vector<std::string> carry_actors;
+    // design-custom-models-0145: the custom models this pack has (CoopSkins::PackSkins of each coop_puppet.json); a
+    // player who wears one with the same hash is shown in it, before a character or a colour. Empty: none installed,
+    // or LICHII_COOP_SKINS=0 (off).
+    std::vector<CoopSkins::PackSkin> skins;
 };
 
 // Character Select (github.com/snaildev99/OoT-Character-Select): a player there
@@ -2559,9 +2566,11 @@ public:
     // `tunic`: the tunic copy given to the player (Remote::tunic_copy); none: the one nearest `color`.
     // `native` false: never the real Player (the test puppet; a player the real Player cannot show).
     // `pvp`: PvP on for that player: a character's real Player only when its _Pvp twin is listed and works (G4 + rc17).
+    // `skin`: the custom model they wear (Remote::skin): this pack's skin of the same hash first (design-custom-models-
+    // 0145: skin > character > colour > Link; never the real Player, which has Link's model).
     std::string ActorFor(bool adult, std::optional<std::uint32_t> color = {}, std::uint16_t character = 0,
                          const std::optional<std::string>& tunic = std::nullopt, bool native = true,
-                         bool pvp = false) const;
+                         bool pvp = false, const std::optional<CoopSkins::Value>& skin = std::nullopt) const;
     // Row 11: whether player `r`'s copy may be the real Player_<Age> (with the switch on): NativeAllowed() says
     // so for that number, and the real Player shows them as they are: Link (no character of their own: another
     // mesh), standing in the world (shown, not riding), not in PvP on real bodies, not held by our Link, and their
