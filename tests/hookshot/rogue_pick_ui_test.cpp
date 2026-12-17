@@ -448,6 +448,8 @@ TEST_CASE("rogue pick ui P1b: an item upgrade shows its item's own icon") {
     CHECK(ru::PictureOf(id_of("razor_boomerang"), 2) == "Item_Boomerang");
     CHECK(ru::PictureOf(id_of("heavy_hammer"), 1) == "Item_Hammer");
     CHECK(ru::PictureOf(id_of("spin_burst"), 1) == "Weapon_Sword_Kokiri");
+    CHECK(ru::PictureOf(id_of("bloom_echo"), 1) == "Item_Bomb");     // (W2: Bomb Bloom's own)
+    CHECK(ru::PictureOf(id_of("bloom_powder"), 2) == "Item_Bomb");
 }
 
 TEST_CASE("rogue pick ui W1b: the card says what the offer does, with and without rerolls left") {

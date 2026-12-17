@@ -103,15 +103,22 @@ private:
 
 // design-rogue-weapon-upgrades-0144: what a hit was struck with beyond its item: the held weapon (WeaponOf; a named
 // sword row covers only its own ids, CoopRogueArsenal::Covers) and the record's strength word (0: not read).
+// W2: a hit of an actor a weapon row made (Item::effect) names that row's id in 'of'.
 struct Blow {
     std::uint32_t weapon = kWeaponNone;
     std::uint32_t word = 0;
+    std::string_view of{};
 };
-// Does owned 'row' act on a hit of 'item' struck as 'blow'? Covers, and spin_only / finisher_only by the word.
+// Does a row cover a hit of 'item' held as 'weapon' (CoopRogueArsenal::Covers), or, an effect row, a made actor of its
+// .of row ('of': the hit's made row id)?
+bool Covered(const Row& row, Item item, std::uint32_t weapon, std::string_view of = {});
+// Does owned 'row' act on a hit of 'item' struck as 'blow'? Covered, and spin_only / finisher_only by the word.
 bool Acts(const Row& row, Item item, Blow blow);
 
-// The owned rows covering 'item' held as 'weapon', in block order (scale, make, cond), arming order within a block.
-std::vector<Owned> Effects(std::span<const Owned> owned, Item item, std::uint32_t weapon = kWeaponNone);
+// The owned rows covering 'item' held as 'weapon' (an effect hit: of 'of'), in block order (scale, make, cond),
+// arming order within a block.
+std::vector<Owned> Effects(std::span<const Owned> owned, Item item, std::uint32_t weapon = kWeaponNone,
+                           std::string_view of = {});
 
 // SCALE: the sum after every owned scale row that acts on the blow (each in turn, CoopRogueEffects::Scaled's rounding:
 // a positive sum stays at least 1; a sum of 0 stays 0, design U5). 'said': the rows that changed it.
@@ -140,7 +147,7 @@ struct Strike {
 };
 Strike Plan(std::span<const Owned> owned, Item item, Blow blow, std::uint64_t seed);
 // Whether 'item' held as 'weapon' has any covering owned make or cond row (a strike worth handing to the calc thread).
-bool Strikes(std::span<const Owned> owned, Item item, std::uint32_t weapon = kWeaponNone);
+bool Strikes(std::span<const Owned> owned, Item item, std::uint32_t weapon = kWeaponNone, std::string_view of = {});
 
 // Where a make row's actors go: on the hit place, or (ring_dm) evenly round it, the first along +x.
 std::vector<Vec3> Places(const Vec3& at, std::uint32_t count, std::uint32_t ring_dm);
