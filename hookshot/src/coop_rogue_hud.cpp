@@ -127,11 +127,13 @@ Bar::Anim Bar::AnimAt(nui::Game& game, std::uint64_t anim) {
     return {anim, last};
 }
 
-// F14: the TraceGauge part named kBarPane on layout's parts list (the status screen's own find), 0 none.
+// F14: the TraceGauge part named kBarPane on the parts list of layout's screen (the status screen's own find), 0 none.
 std::uint64_t Bar::FindGauge(nui::Game& game, std::uint64_t layout) {
     if (layout == 0) return 0;
     static constexpr std::size_t kName = std::char_traits<char>::length(kBarPane) + 1;
-    const std::uint64_t head = layout + addr::kLayoutParts;
+    std::uint64_t screen = 0;
+    if (!ReadValue(game, layout + addr::kLayoutScreen, screen) || screen == 0) return 0;
+    const std::uint64_t head = screen + addr::kScreenParts;
     const std::uint64_t vtable = game.At(addr::kTraceGaugeVtable);
     std::uint64_t link = 0;
     if (!ReadValue(game, head + 8, link)) return 0;

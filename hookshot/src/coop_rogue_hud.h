@@ -19,10 +19,10 @@
 // with the layouts' animation lookup, stops GaugeMax at its last frame (the gauge's full length), and shows the part
 // only after the fill was stopped once. audit-trial-run-0144 F14 (LOG "no FunctionalAnimGaugeRatio in Pa_RogueBar_00"):
 // the lookup lists only the layout file's animations; the two Functional ones are made in code by the layout build's
-// "TraceGauge" part (f_8078e3a0: +0x18 its pane's name, +0x28 the fill, +0x30 the trail) and kept on the layout's list
-// of such parts (head layout+0x40, first at +0x48, each linked at part+8: the status screen's f_833ddce0 finds its
-// Pa_MpGauge_00 there by name). So the lookup first, then that TraceGauge named Pa_RogueBar_00 on the HUD's layout, then
-// on the bar part's own layout. No fill found either way, no float calls, or a pack before P5: the bar stays hidden and
+// "TraceGauge" part (f_8078e3a0: +0x18 its pane's name, +0x28 the fill, +0x30 the trail) and kept on the SCREEN's list
+// of such parts (f_80459730 builds it: head screen+0x40, first at +0x48, each linked at part+8; a layout's screen is at
+// layout+0x28: the status screen's f_833ddce0 finds its Pa_MpGauge_00 there by name). So the lookup first, then that
+// TraceGauge named Pa_RogueBar_00 on the screen of the HUD's layout, then on that of the bar part's own layout. No fill found either way, no float calls, or a pack before P5: the bar stays hidden and
 // the numbers line is the level (the design's fallback), said once in the log.
 #pragma once
 
@@ -72,7 +72,8 @@ inline constexpr std::uint64_t kAnimStopAt = 0x2d2d90;      // (animation, s0 fr
 inline constexpr std::uint64_t kPaneShow = 0x8022aea0 - 0x80020000;   // (pane, 0/1)
 // F14: the game's TraceGauge part (made in f_80790920's "TraceGauge" branch: its vtable [0x84cb7290] + 0x10).
 inline constexpr std::uint64_t kTraceGaugeVtable = 0x84c416a8 - 0x80020000;
-inline constexpr std::uint64_t kLayoutParts = 0x40;   // layout+: the parts list's head (its first at head+8)
+inline constexpr std::uint64_t kLayoutScreen = 0x28;  // layout+: the screen it belongs to
+inline constexpr std::uint64_t kScreenParts = 0x40;   // screen+: the parts list's head (its first at head+8)
 inline constexpr std::uint64_t kPartLink = 0x8;       // part+: its link (next at link+8)
 inline constexpr std::uint64_t kPartName = 0x18;      // part+: char* the name of the pane it drives
 inline constexpr std::uint64_t kGaugeFill = 0x28;     // TraceGauge+: FunctionalAnimGaugeRatio
