@@ -816,6 +816,83 @@ bool LoadReserved(const Local& local) {
            (!local.scene || *local.reserved_banc != *local.scene);
 }
 
+// rca-trial-start-warp-0144 (coop_teleport.h).
+void MapAsk::Want(std::string scene, std::string start, bool retry, std::uint64_t now_us) {
+    phase_ = Phase::held;
+    scene_ = std::move(scene);
+    start_ = std::move(start);
+    why_.clear();
+    retry_ = retry;
+    asks_ = 0;
+    busy_left_ = kBusyFrames;
+    since_us_ = now_us;
+    last_us_ = now_us;
+}
+
+void MapAsk::Drop() {
+    if (active()) phase_ = Phase::none;
+}
+
+void MapAsk::Fail(std::string why) {
+    phase_ = Phase::failed;
+    why_ = std::move(why);
+}
+
+void MapAsk::Asked(std::uint64_t now_us) {
+    if (phase_ != Phase::held) return;
+    phase_ = Phase::asked;
+    ++asks_;
+    last_us_ = now_us;
+}
+
+MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
+    if (active() && asks_ > 0 && (!game || !local.link || local.loading_banc)) {
+        // Link stood when we asked: gone or loading since, the game left that scene (our load, its reservation missed
+        // between two reads, or the player's own way out). Never asked again into what comes after it.
+        phase_ = Phase::taken;
+        return Act::none;
+    }
+    if (phase_ == Phase::held) {
+        // No game, no Link or a load: held, nothing used up but the time (a run file's load, a scene's arrival).
+        if (!game || !local.link || local.loading_banc) {
+            if (now_us - since_us_ >= kHoldUs) {
+                Fail(std::string("no free frame in ") + std::to_string(kHoldUs / 1'000'000) + " s (" +
+                     (!game ? "no game" : !local.link ? "our Link's actor is missing" : "a load runs") + ")");
+                return Act::failed;
+            }
+            return Act::none;
+        }
+        if (local.event || local.menu || LoadReserved(local)) {
+            if (--busy_left_ <= 0) {
+                Fail(std::string("no free frame for 5 s (") +
+                     (local.event ? "an event runs" : local.menu ? "a game menu is in front" : "a scene load is reserved") +
+                     ")");
+                return Act::failed;
+            }
+            return Act::none;
+        }
+        return Act::ask;
+    }
+    if (phase_ != Phase::asked) return Act::none;
+    if (local.loading_banc || (local.reserved_banc && *local.reserved_banc == scene_)) {
+        phase_ = Phase::taken;
+        return Act::none;
+    }
+    if (local.event) {
+        last_us_ = now_us;   // (our event runs, or the game's: its end starts the wait)
+        return Act::none;
+    }
+    if (now_us - last_us_ < kAgainUs) return Act::none;
+    if (asks_ >= kMaxAsks) {
+        Fail("not taken after " + std::to_string(asks_) + " asks");
+        return Act::failed;
+    }
+    phase_ = Phase::held;
+    busy_left_ = kBusyFrames;
+    since_us_ = now_us;
+    return Act::again;
+}
+
 MoveCheck CheckMove(const CoopRooms::Table& rooms, std::string_view scene, const Vec& from, const Vec& to) {
     if (!CoopDungeon::IsDungeonScene(scene)) {
         return MoveCheck::ok;

@@ -174,7 +174,7 @@ inline bool IsNutFlash(std::uint32_t kind0, std::uint32_t kind1, std::int32_t am
 // the kind words 00000001 00000100 and the game counts 1 for it (Item_Boomerang AttackParam BaseAttackPower 1):
 // P 11643 ("U2 record .. +0x228 1): .. 00000001 00000001 00000100 00000014"), the only one of the 22 records of that
 // play with these words (review-0140-f section 3; N6: one record, every table hit is logged by name). It keeps its
-// damage exactly as today (a sword-filed strike) and the victim ALSO starts the stun round from the taken strike's
+// damage exactly as today (a shot naming our boomerang: NameOurShot) and the victim ALSO starts the stun round from the taken strike's
 // words (StunAfterHit). The hookshot's tip has no words in any log: it is recognised from the code path (HookRuleOf),
 // never from a word pair.
 inline constexpr std::uint32_t kBoomerangKind0 = 0x00000001;
@@ -251,6 +251,8 @@ inline HookRule HookRuleOf(const HookHit& h) {
 // nuts, the boomerang and the hookshot's tip (a shot: a made object); bombs
 // and bombchus (a blast: a made object); Din's Fire (a cast: `other`, no
 // object, the victim checks that the attacker cast one: CastWatch).
+// Our Link with a made object of ours is our shot too: the game names our Link, not the shot, as the attacker of an
+// arrow's, a seed's and the boomerang's hit (rca-frost-real-hit-0144 cause 1), so the walk names it (NameOurShot).
 inline std::optional<proto::PvpSource> StrikeSource(const RecordFrom& r, std::uint8_t self) {
     if (r.stun) {
         // design-pvp-nut-stun: our nut's flash is a shot naming our nut (the codec's rule: a shot names its made
@@ -260,8 +262,9 @@ inline std::optional<proto::PvpSource> StrikeSource(const RecordFrom& r, std::ui
         }
         return std::nullopt;
     }
-    if (r.our_link) return proto::PvpSource::sword;
-    if (r.made && r.made->kind == proto::ObjectKind::made && self != 0 && r.made->maker == self) {
+    const bool ours = r.made && r.made->kind == proto::ObjectKind::made && self != 0 && r.made->maker == self;
+    if (r.our_link) return ours ? proto::PvpSource::shot : proto::PvpSource::sword;
+    if (ours) {
         return r.blast ? proto::PvpSource::blast : proto::PvpSource::shot;
     }
     if (r.cast && !r.made && self != 0) return proto::PvpSource::other;
@@ -2104,6 +2107,18 @@ struct CopyHit {
     bool withheld = false;     // build-pvp-shield-block-p1: its Life step showed no flinch (CopyStepHit::withheld)
 };
 
+// fix-pvp-shot-taken-for-sword-0144: a hit our Link is named for whose record says an arrow, a seed or the boomerang
+// struck (the walk: CoopRogueItems::ShotCauseOfWord, StunKindOf) takes our newest such shot's made object and cause, so
+// it goes as a shot, not as a sword strike (StrikeSource). True: named. Left as it was, a sword strike: a stun (the nut
+// and the hook have their own rule), no such shot known (the codec's rule: a shot names its object), and a hit our game
+// counted 0 for (a shot's 0 is a stun and takes nothing, a sword's 0 takes the weapon's count: CountPathB).
+inline bool NameOurShot(CopyHit& hit, const std::optional<proto::ObjectId>& made, std::uint8_t cause) {
+    if (!hit.from.our_link || hit.from.stun || hit.from.made || hit.amount <= 0 || !made) return false;
+    hit.from.made = made;
+    hit.cause = cause;
+    return true;
+}
+
 // Row 388: whose a hit on a copy is when its attacker handle does not name our Link or a piece it holds. The
 // record's attacker place (CoopHitReplay::kRecFrom) is the attacker actor's own place: in the owner's rc4 game every
 // one of P2's 61 sword records on P1's copy held exactly P2's Link place (record 0xd2113f541ee1d8e0: -87.66 96.65
@@ -2168,7 +2183,10 @@ public:
     // True: `hit` is the attack that already struck this victim, touching again (not sent). Call once per hit, in
     // order.
     bool Again(const CopyHit& hit) {
-        if (hit.victim == 0 || hit.victim > proto::kMaxPlayers || hit.own_shot || hit.from.made || hit.from.cast ||
+        // (A shot named by its record's word, NameOurShot, keeps its attack id as our Link's hits do: its second touch,
+        // counted 0, has no object and would else be a second strike.)
+        const bool shot = hit.from.made && (!hit.from.our_link || hit.from.stun);
+        if (hit.victim == 0 || hit.victim > proto::kMaxPlayers || hit.own_shot || shot || hit.from.cast ||
             hit.from.blast || hit.attack == 0) {
             return false;
         }

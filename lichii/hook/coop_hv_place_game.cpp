@@ -31,6 +31,8 @@ struct Glue {
     std::string scene;   // our Link's scene ("" not in play)
     std::uint64_t read_ms = 0;
     bool read_once = false;
+    std::uint32_t number = 0;             // the last setup told
+    std::optional<std::uint32_t> asked;   // the setup whose map change we asked (DropStaleAsk)
 };
 
 Glue& TheGlue() {
@@ -51,15 +53,33 @@ void Log(const std::vector<std::string>& lines) {
     for (const std::string& l : lines) LOG_INFO(Core, "coop: {}", l);
 }
 
-}  // namespace
+// A map change is held and asked again for a while (CoopTeleport::MapAsk): ours ends with its move (arrived, given up,
+// another setup, the session over), never asked later. Called without the lock.
+void DropStaleAsk() {
+    Glue& g = TheGlue();
+    {
+        std::lock_guard lock(g.mutex);
+        if (!g.asked || (g.mover.Waiting() && *g.asked == g.number)) return;
+        g.asked.reset();
+    }
+    CoopTeleport::DropMapChange("the Heroes vs Villains move is over");
+}
 
-void OnSetup(const proto::HvSetup& s, bool host) {
+void TakeSetup(const proto::HvSetup& s, bool host) {
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
+    g.number = s.number;
     g.place = s.stage == proto::HvStage::started ? s.scene : std::string();
     const bool was = g.mover.Waiting();
     g.mover.Setup(s, host);
     if (!was && g.mover.Waiting()) LOG_INFO(Core, "coop: hv place: #{} to {} at {} once in play", s.number, s.scene, s.start);
+}
+
+}  // namespace
+
+void OnSetup(const proto::HvSetup& s, bool host) {
+    TakeSetup(s, host);
+    DropStaleAsk();
 }
 
 void OnWelcome() {
@@ -71,10 +91,13 @@ void OnWelcome() {
 
 void OnDisconnect() {
     Glue& g = TheGlue();
-    std::lock_guard lock(g.mutex);
-    g.mover.Drop();   // (a rejoin to this session keeps what was moved; a new session's WELCOME clears it)
-    g.entered.reset();
-    g.place.clear();
+    {
+        std::lock_guard lock(g.mutex);
+        g.mover.Drop();   // (a rejoin to this session keeps what was moved; a new session's WELCOME clears it)
+        g.entered.reset();
+        g.place.clear();
+    }
+    DropStaleAsk();
 }
 
 void Frame(const std::optional<coop::host::PlayerReading>& reading, const ReadUInt* read_uint, std::uint64_t now_ms) {
@@ -103,6 +126,7 @@ void Frame(const std::optional<coop::host::PlayerReading>& reading, const ReadUI
     if (in_play) {
         f.scene = *reading->scene;
         f.busy = reading->event_running.value_or(false) || reading->in_menu.value_or(false);
+        f.link = reading->link_actor;
     }
     f.now_ms = now_ms;
     CoopHvPlace::Mover::Step step;
@@ -111,6 +135,7 @@ void Frame(const std::optional<coop::host::PlayerReading>& reading, const ReadUI
         if (!g.mover.Waiting()) return;
         step = g.mover.Frame(f);
     }
+    DropStaleAsk();   // (arrived or given up: before any new ask below)
     Log(step.log);
     if (step.ask && CoopTeleport::LentGearScene(f.scene)) {
         // design-darklink-black-after-win-0144: no map change out of a rematch stage (its lent gear would be kept)
@@ -121,6 +146,9 @@ void Frame(const std::optional<coop::host::PlayerReading>& reading, const ReadUI
         std::lock_guard lock(g.mutex);
         step = g.mover.Refused();
         Log(step.log);
+    } else if (step.ask) {
+        std::lock_guard lock(g.mutex);
+        g.asked = g.number;
     }
     if (!step.chat.empty()) {
         std::lock_guard lock(g.mutex);

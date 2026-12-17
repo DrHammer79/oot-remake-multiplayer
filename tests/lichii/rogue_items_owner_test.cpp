@@ -4,6 +4,10 @@
 // the picks' rows, the roll of a hitter's cond rows on the owner's enemy, the due queue.
 #include <doctest/doctest.h>
 
+#include <iterator>
+#include <set>
+#include <string_view>
+
 #include "../../lichii/hook/coop_rogue_items_owner.h"
 
 namespace ro = CoopRogueItemsOwner;
@@ -136,4 +140,71 @@ TEST_CASE("rogue items owner P2: the due queue: item causes only, taken once, ol
     CHECK(due.back().player == 3);
     CHECK_FALSE(due.back().ours);
     CHECK(ro::Take(0).empty());
+}
+
+TEST_CASE("rca-frost-real-hit-0144: an arrow of our Link's, sword in hand, sends the arrow's cause and rolls only the arrow row") {
+    const std::vector<ri::Owned> owned{{ra::Find("frost_blade"), 3}, {ra::Find("frost_arrows"), 3}};
+    REQUIRE(owned[0].row != nullptr);
+    REQUIRE(owned[1].row != nullptr);
+    ri::Hit h;
+    h.target_enemy = true;
+    h.by_our_link = true;
+    h.weapon = 2;   // (the Master Sword in hand)
+    h.shot_cause = ri::ShotCauseOfWord(0x03010106);
+    const ri::Item item = ri::Attribute(h);
+    CHECK(item == ri::Item::bow);
+    const std::uint8_t cause = ro::WireCause(h, item);
+    CHECK(cause == 2);
+    CHECK(ro::HasCond(owned, item, ri::kWeaponNone));
+    ro::Clear();
+    ro::Note(2, cause, 0x5000, false);
+    CHECK(ro::Pending());
+    const auto due = ro::Take(0);
+    REQUIRE(due.size() == 1);
+    CHECK_FALSE(ro::Pending());
+    int hits = 0;
+    for (std::uint64_t seed = 1; seed <= 2000; ++seed) {
+        const auto rolls = ro::CondRolls(owned, due[0].cause, seed);
+        REQUIRE(rolls.size() == 1);
+        CHECK(rolls[0].cond.row->id == "frost_arrows");
+        CHECK(rolls[0].chance == 50);
+        hits += rolls[0].hit ? 1 : 0;
+        CHECK(ro::Conds(owned, due[0].cause, seed).size() == (rolls[0].hit ? 1u : 0u));
+    }
+    CHECK(hits >= 900);    // 45 %
+    CHECK(hits <= 1100);   // 55 %
+    // seeds the same way: frost_seeds only
+    const std::vector<ri::Owned> seeds{{ra::Find("frost_blade"), 3}, {ra::Find("frost_seeds"), 3}};
+    const auto s = ro::CondRolls(seeds, *ri::ShotCauseOfWord(0x0301010e), 5);
+    REQUIRE(s.size() == 1);
+    CHECK(s[0].cond.row->id == "frost_seeds");
+}
+
+TEST_CASE("rca-frost-real-hit-0144: the sleeping owner wakes for a due hit, keeps it until main is known, then sleeps") {
+    ro::Clear();
+    CHECK_FALSE(ro::StepRuns(false, false, ro::Pending()));   // solo idle / nothing armed: asleep
+    ro::Note(3, 2, 0x6000, false);
+    CHECK(ro::StepRuns(false, false, ro::Pending()));         // one due: the step runs
+    // a wake's first step (or a scene swap's) with no main: not taken, only old ones dropped
+    CHECK_FALSE(ro::TakesDue(0));
+    ro::Expire(0);
+    CHECK(ro::Pending());
+    CHECK(ro::TakesDue(0x1000));
+    const auto due = ro::Take(0);
+    REQUIRE(due.size() == 1);
+    CHECK(due[0].actor == 0x6000);
+    CHECK_FALSE(ro::StepRuns(false, false, ro::Pending()));   // asleep again
+    ro::Note(3, 2, 0x6000, false);
+    ro::Expire(~0ull >> 1);                                    // (far later, still no main: dropped, asleep)
+    CHECK_FALSE(ro::Pending());
+}
+
+TEST_CASE("rca-frost-real-hit-0144: each refusal of the owner's roll has its own word") {
+    using O = ro::Outcome;
+    const O all[] = {O::started, O::miss, O::not_living, O::takes_neither, O::already_on,
+                     O::cooldown, O::no_component, O::no_picks, O::no_row};
+    std::set<std::string_view> words;
+    for (O o : all) words.insert(ro::OutcomeWord(o));
+    CHECK(words.size() == std::size(all));
+    CHECK(std::string_view(ro::OutcomeWord(O::not_living)).starts_with("not living"));
 }

@@ -875,6 +875,11 @@ void Client::on_connected_message(proto::Message message, std::uint8_t channel) 
   if (const auto* mods = std::get_if<proto::ModSettings>(&message)) {
     if (const auto race = proto::race_of(mods->settings)) race_ = *race;
   }
+  // design-official-game-host-rows-0145: every LOBBY_BANS says whether this server has a hosting game (the game
+  // still gets the page as before).
+  if (const auto* bans = std::get_if<proto::LobbyBans>(&message)) {
+    no_host_ = (bans->flags & proto::lobby_bans::no_host) != 0;
+  }
   if (race_ && proto::race_private(message)) {
     ++race_dropped_;
     return;
@@ -1381,6 +1386,7 @@ void Client::clear_shared() {
   kept_deltas_.clear();
   kept_snapshot_sent_ = false;
   host_number_ = 0;
+  no_host_ = false;   // a new session: its server says again (LOBBY_BANS at join)
   race_ = false;  // a new session: off until its host's settings say on
 }
 

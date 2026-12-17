@@ -68,6 +68,9 @@ public:
     struct Facts {
         bool in_play = false;          // Link in a scene (a reading with a scene)
         bool busy = false;             // an event runs or a game menu is in front
+        // rca-trial-start-warp-0144: our Link's actor exists (PlayerReading::link_actor). The scene outlives him after
+        // a load (the GameUI copy, issue #341): with no Link the map change event has nobody to bind, so no ask.
+        bool link = false;
         std::string scene;             // our scene ("" none)
         std::uint64_t now_ms = 0;
     };

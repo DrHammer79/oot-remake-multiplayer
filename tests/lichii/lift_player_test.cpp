@@ -1439,6 +1439,101 @@ TEST_CASE("lift-model-b step 2: the link gate takes a donor only when its record
     CHECK(third_hold::kLinkGeneration == 0x1ffffffffull);  // main+0x8954a0's one store at +0x10
 }
 
+TEST_CASE("fix-carry-gate-line-0145: a failed link gate names what failed") {
+    LinkGate g;
+    g.actor = 0x1000;
+    CHECK(g.Why() == "the link gate failed: the link vtables not read");
+    g.vtables = true;
+    CHECK(g.Why() == "the link gate failed: its record not read");
+    g.read = true;
+    g.record_generation = 6;
+    g.actor_generation = 7;
+    CHECK(g.Why() == "the link gate failed: its record names no actor");
+    g.record_actor = 0x2000;
+    CHECK(g.Why() == "the link gate failed: its record names another actor 0x2000");
+    g.record_actor = 0x1000;
+    CHECK_FALSE(g.Ok());
+    CHECK(g.Why() == "the link gate failed: its record has generation 6, the actor 7");
+    g.record_generation = g.actor_generation = 0xffffffffu;
+    CHECK(g.Why() == "the link gate failed: the actor has no generation (gone)");
+    g.record_generation = g.actor_generation = 7;
+    CHECK(g.Ok());
+    CHECK(g.Why().empty());
+    g.actor = 0;
+    CHECK(g.Why() == "the link gate failed: no actor");
+}
+
+TEST_CASE("fix-carry-gate-line-0145: a carry not held is said only when it lasts, once, and once when it is over") {
+    using S = FallbackWatch::Say;
+    FallbackWatch w;
+    std::uint64_t frame = 100;
+    auto run = [&](int frames, std::uint64_t key, HoldState state) {  // the says of these frames, in order
+        std::vector<S> said;
+        for (int i = 0; i < frames; ++i) {
+            ++frame;
+            // The director asks a slot again after each call of the same frame: it counts once.
+            for (int ask = 0; ask < 3; ++ask) {
+                if (const S s = w.Frame(frame, key, state); s != S::nothing) said.push_back(s);
+            }
+        }
+        return said;
+    };
+    SUBCASE("a donor going is no failure, however long") {
+        CHECK(ThirdHoldState(true, true, true, false) == HoldState::waiting);
+        CHECK(ThirdHoldState(true, true, true, true) == HoldState::waiting);
+        CHECK(run(10 * kFallbackFrames, 3, ThirdHoldState(true, true, true, false)).empty());
+        // Nor the old one let go before the new one is taken.
+        CHECK(ThirdHoldState(false, false, true, false) == HoldState::waiting);
+    }
+    SUBCASE("one bad frame, or many apart, is not said") {
+        for (int i = 0; i < 2 * kFallbackFrames; ++i) {
+            CHECK(run(1, 3, ThirdHoldState(true, false, true, false)).empty());
+            CHECK(run(1, 3, ThirdHoldState(true, false, true, true)).empty());
+        }
+        CHECK(run(kFallbackFrames - 1, 3, HoldState::failing).empty());
+        CHECK(run(1, 3, HoldState::ok).empty());  // (and nothing to say over)
+    }
+    SUBCASE("a lasting failure: one line, one more when it is over, then silent for this carry") {
+        CHECK(ThirdHoldState(true, false, false, true) == HoldState::failing);
+        CHECK(run(kFallbackFrames - 1, 3, HoldState::failing).empty());
+        CHECK(run(1, 3, HoldState::failing) == std::vector<S>{S::failed});
+        CHECK(w.Frames() == kFallbackFrames);
+        CHECK(run(kFallbackFrames, 3, HoldState::failing).empty());
+        CHECK(run(1, 3, HoldState::waiting).empty());  // going: not over yet
+        CHECK(run(5, 3, HoldState::ok) == std::vector<S>{S::recovered});
+        CHECK(w.Frames() == 2 * kFallbackFrames);
+        CHECK(run(3 * kFallbackFrames, 3, HoldState::failing).empty());
+        CHECK(run(5, 3, HoldState::ok).empty());
+        // Another carry, or the same player again after this one ended: said again.
+        CHECK(run(kFallbackFrames, 4, HoldState::failing) == std::vector<S>{S::failed});
+        CHECK(run(1, 0, HoldState::failing).empty());
+        CHECK(run(kFallbackFrames, 4, HoldState::failing) == std::vector<S>{S::failed});
+    }
+    SUBCASE("our own Link: said before the Victim frees it, at 30 frames a second too") {
+        CHECK(static_cast<std::uint64_t>(kOurFallbackFrames) * 33'334 < kNoHoldUs);
+    }
+}
+
+TEST_CASE("fix-carry-gate-line-0145: the director says every hold and ride fallback through the watch") {
+    std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / "coop_puppet.cpp",
+                    std::ios::binary);
+    REQUIRE(f);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    const std::string src = ss.str();
+    CHECK(src.find("\"the link gate failed\"") == std::string::npos);  // never without its reason
+    for (const char* call : {"ThirdHoldCall", "SeatRideCall", "GrabRideCall", "HorseRideCall", "ObjectHoldCall"}) {
+        CAPTURE(call);
+        const auto at = src.find(std::string("std::optional<Call> Director::") + call + "(");
+        REQUIRE(at != std::string::npos);
+        const std::string body = src.substr(at, src.find("\n}\n", at) - at);
+        CHECK(body.find("_watch.Frame(") != std::string::npos);
+        CHECK(body.find("link.Why()") != std::string::npos);
+    }
+    const auto third = src.find("std::optional<Call> Director::ThirdHoldCall(");
+    CHECK(src.find("ThirdHoldState(now == carried, going, lifter_read, gate)", third) != std::string::npos);
+}
+
 TEST_CASE("lift-model-b step 2 (review-c123-35): a held donor stays left to the game while its carrier gets no call, and is freed on every end") {
     using D = ThirdHold::Do;
     // A small director: the carrier slot (live real Player carrying P2) and the game's Lifter. The carrier is judged
@@ -1489,7 +1584,9 @@ TEST_CASE("lift-model-b (review-c123-35 nit): a carrier that goes idle without a
     // A carrier mid-carry: bound cell, carries P2, its Lifter held P2's donor when last read, the gate line said.
     ThirdHold h;
     std::uint8_t carried = 2;
-    bool gate_said = true;
+    FallbackWatch gate_watch;
+    for (int f = 1; f <= kFallbackFrames; ++f) gate_watch.Frame(static_cast<std::uint64_t>(f), 2, HoldState::failing);
+    REQUIRE(gate_watch.Frames() == kFallbackFrames);
     bool last_held = true;
     bool going = true;  // (a donor's flag; the same slot rule)
     CHECK(h.Frame(true, false, false) == D::bind);
@@ -1498,9 +1595,9 @@ TEST_CASE("lift-model-b (review-c123-35 nit): a carrier that goes idle without a
     // Before the fix the slot kept all of it: re-made live, it said it held P2 before its new Lifter was read,
     // and its first try was a lift on a cell never bound for the new carry.
     CHECK(CarrierHolds(true, carried, 2, last_held, h.GaveUp()));
-    ForgetThirdCarry(h, carried, gate_said, last_held, going);  // the slot loop, for any slot not live
+    ForgetThirdCarry(h, carried, gate_watch, last_held, going);  // the slot loop, for any slot not live
     CHECK(carried == 0);
-    CHECK_FALSE(gate_said);
+    CHECK(gate_watch.Frames() == 0);
     CHECK_FALSE(last_held);
     CHECK_FALSE(going);
     CHECK_FALSE(h.Bound());
@@ -1516,7 +1613,8 @@ TEST_CASE("lift-model-b (review-c123-35 nit): a carrier that goes idle without a
     for (int i = 0; i <= release::kTries; ++i) spent.Frame(false, true, false);
     REQUIRE(spent.GaveUp());
     std::uint8_t c2 = 3;
-    bool g2 = false, l2 = true, o2 = false;
+    FallbackWatch g2;
+    bool l2 = true, o2 = false;
     ForgetThirdCarry(spent, c2, g2, l2, o2);
     CHECK_FALSE(spent.GaveUp());
     CHECK(spent.Frame(false, true, false) == D::let_go);

@@ -11,6 +11,7 @@
 // every copy through StatusLooks. No new wire message. Solo: the hitter's Step starts it at once (P1a), nothing here.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -39,10 +40,24 @@ struct Due {
 // Any thread. A cause that is no item's (0, killed, reflected ...) or actor 0 is not noted; 'of' (ours only) names a
 // weapon row of the table whose made actor struck (cause 0).
 void Note(std::uint8_t player, std::uint8_t cause, std::uint64_t actor, bool ours, std::string_view of = {});
-bool Pending();
+namespace detail {
+inline std::atomic<std::size_t> g_due{0};   // the queue's size (written under its lock)
+}
+// Any thread, one load (the effects' Frame asks it every frame: rca-frost-real-hit-0144 cause 2).
+inline bool Pending() { return detail::g_due.load(std::memory_order_acquire) != 0; }
 // The calc thread: what is due now (older than kDueKeepMs: dropped).
 std::vector<Due> Take(std::uint64_t now_ms);
+// The calc thread while no main is known: only the hits older than kDueKeepMs dropped (the rest wait), so a step
+// that cannot take them still lets the owner sleep again once they are old.
+void Expire(std::uint64_t now_ms);
 void Clear();
+
+// rca-frost-real-hit-0144 cause 2 (the sleeping owner): the owner's calc step runs while an item row is armed, a probe
+// or dev ask is busy, or a hit is due (a due hit wakes it; nothing armed in the owner's game is the usual case for
+// another player's hit). It takes the due hits only once the scene's main is known (a wake's first step may have
+// none), so a scene swap or a wake never drops them; kDueKeepMs bounds them. With none left it sleeps again.
+constexpr bool StepRuns(bool armed, bool busy, bool due) { return armed || busy || due; }
+constexpr bool TakesDue(std::uint64_t main) { return main != 0; }
 
 // ---- pure ----
 // The cause a hit of ours sends in its DAMAGE: a shot its own cause, a held sword 1, the hammer 11; a stick or an
@@ -59,5 +74,19 @@ std::vector<CoopRogueItems::Owned> OwnedOf(const CoopRogueLevel::Picks& picks);
 // its effect rows); never an on_attacker row (P4).
 std::vector<CoopRogueItems::Strike::Cond> Conds(std::span<const CoopRogueItems::Owned> owned, std::uint8_t cause,
                                                 std::uint64_t seed, std::string_view of = {});
+// rca-frost-real-hit-0144 3: every cond row of 'owned' a hit of 'cause' rolls (Plan's rows and salts), with its chance
+// and its roll; Conds is the rolls that came up.
+struct CondRoll {
+    CoopRogueItems::Strike::Cond cond;
+    std::uint32_t chance = 0;
+    bool hit = false;
+};
+std::vector<CondRoll> CondRolls(std::span<const CoopRogueItems::Owned> owned, std::uint8_t cause, std::uint64_t seed,
+                                std::string_view of = {});
+// What became of one due hit's row on the owner's side (its "owner roll" line): each its own word.
+enum class Outcome : std::uint8_t {
+    started, miss, not_living, takes_neither, already_on, cooldown, no_component, no_picks, no_row
+};
+const char* OutcomeWord(Outcome o);
 
 }  // namespace CoopRogueItemsOwner

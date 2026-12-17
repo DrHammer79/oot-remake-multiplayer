@@ -17,6 +17,7 @@
 
 #include "common/logging.h"
 #include "coop_boss_native.h"
+#include "coop_burn_look_game.h"
 #include "coop_difficulty.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_every.h"
@@ -48,6 +49,8 @@ static_assert(ri::kWeaponNone == CoopPvpNative::kWeaponNone && ri::kWeaponKokiri
                   ri::kWeaponStick == CoopPvpNative::kWeaponStick,
               "coop_rogue_items.h: the weapon ids are CoopPvpNative::WeaponOf's");
 static_assert(ri::kSpinStrength == 0x03020302u);
+static_assert(ri::kBoomerangKind0 == CoopPvpNative::kBoomerangKind0 && ri::kBoomerangKind1 == CoopPvpNative::kBoomerangKind1,
+              "coop_rogue_items.h: the boomerang's kind words are StunKindOf's");
 
 constexpr std::uint64_t kActorName = 0x260;    // -> the actor's name (as coop_rogue_effects_game.cpp)
 constexpr std::uint64_t kLifeValue = 0x1c10;   // the Life component's value entry, the life at its +8
@@ -88,6 +91,8 @@ struct Struck {
     std::optional<std::uint32_t> word;
     // W2: an effect strike's made row id (the table's own text; empty: an item hit).
     std::string_view of{};
+    // rca-frost-real-hit-0144: a shot told by its word (its attacker is our Link): its MAKE key (ri::ShotKey); 0: none.
+    std::uint64_t key = 0;
 };
 
 // The MAKE keys of a held weapon's strikes (W8), apart from each other and from a shot's address (below 2^48).
@@ -128,6 +133,7 @@ struct State {
     ri::Loadout loadout;
     std::uint64_t seed = 0;
     // What the calc thread's walk read (for the Life step).
+    std::uint64_t main = 0;   // the game's main base (design-rogue-stun-burn-0145 B1: the burn look's calls)
     std::uint64_t link = 0;
     std::map<std::uint64_t, std::uint32_t> pieces;   // a piece our Link holds -> its WeaponOf
     std::uint32_t held = ri::kWeaponNone;            // the piece in his sword hand (slot 0)
@@ -146,6 +152,9 @@ struct State {
     // WU1 (design-rogue-weapon-upgrades-0144): each (weapon, strength word) said once, so the owner's log shows which
     // words the adult and two-handed swords write.
     std::set<std::pair<std::uint32_t, std::uint32_t>> words_said;
+    // rca-frost-real-hit-0144: each strength byte of our Link's hit that names no known shot or blade, said once (the
+    // hammer's, the stick's, a bomb's, the hook's ... show in the owner's log).
+    std::set<std::uint8_t> bytes_said;
     // The calc thread's own.
     ri::Gate gate;
     ri::Spins spins;                         // spin hits only
@@ -261,6 +270,11 @@ void Walk(State& s, CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t 
 bool StartCond(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, int type, std::string_view row) {
     const auto takes = CoopStatus::Takes(guest, actor, type);
     if (!CoopStatus::RequestBit(guest, actor, CoopStatus::kStartRequest, type)) return false;
+    if (type == CoopCondProofs::kBurning) {
+        // design-rogue-stun-burn-0145 B1: the condition draws no fire; the enemy's own Chemical_Fire plays while its
+        // bit is on (coop_burn_look.h). Only here: a body we set burning, nothing else is ever listed.
+        CoopBurnLookGame::Owner(actor, NameOf(guest, actor), s.main);
+    }
     if (s.probes.size() < 16) {
         Vec3 me{}, at{};
         char dist[24] = "?";
@@ -342,9 +356,10 @@ void Probes(State& s, CoopPuppet::Guest& guest) {
 
 // (s.mutex held) design-rogue-conditions-0144 CondFor: the type a cond row asks of 'actor' by its own setting; a
 // refusal (it takes neither) is logged (counted) and asks nothing.
-std::optional<int> Asked(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, const ri::Strike::Cond& c) {
+std::optional<int> Asked(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, const ri::Strike::Cond& c,
+                         bool say = true) {
     const auto type = ri::CondFor(c.type, [&](int t) { return CoopStatus::Takes(guest, actor, t); });
-    if (!type && Said(++s.cond_lines)) {
+    if (!type && say && Said(++s.cond_lines)) {
         LOG_INFO(Core, "coop: rogue: item {} cond {}: {} takes {}: nothing asked", c.row->id, c.type,
                  NameOf(guest, actor),
                  c.type == CoopCondProofs::kFrozen && CoopCondProofs::Live(CoopCondProofs::kStun) ? "neither it nor the stun"
@@ -364,34 +379,65 @@ void OwnerCond(State& s, CoopPuppet::Guest& guest, const ro::Due& d, std::uint64
             break;
         }
     }
-    if (life == 0) return;   // (gone, or no enemy the walk counts)
+    // rca-frost-real-hit-0144 3: one counted line per due hit, always (a dead enemy's name is never read).
+    char who[48];
+    std::snprintf(who, sizeof who, "P%u cause %u", static_cast<unsigned>(d.player), static_cast<unsigned>(d.cause));
+    const auto say = [&](const std::string& on, const std::string& what) {
+        if (Said(++s.owner_lines)) {
+            LOG_INFO(Core, "coop: rogue: owner roll: {}{}{} on {}: {}", who, d.of.empty() ? "" : " of ", d.of, on, what);
+        }
+    };
+    if (life == 0) {   // (gone, killed by this very hit, or no enemy the walk counts)
+        char at[32];
+        std::snprintf(at, sizeof at, "actor %#llx", static_cast<unsigned long long>(d.actor));
+        say(at, ro::OutcomeWord(ro::Outcome::not_living));
+        return;
+    }
+    const std::string name = NameOf(guest, d.actor);
     std::vector<ri::Owned> theirs;
     std::span<const ri::Owned> owned = s.loadout.All();
     if (!d.ours) {
         const auto value = CoopModData::Get(d.player, CoopModData::kCoopModId, CoopRogueLevel::kModKey);
         const auto picks = value ? CoopRogueLevel::UnpackPicks(*value) : std::nullopt;
         if (!picks) {
-            if (Said(++s.owner_lines)) {
-                LOG_INFO(Core, "coop: rogue: item cond by P{} (cause {}): no picks of theirs known: nothing", d.player,
-                         d.cause);
-            }
+            say(name, ro::OutcomeWord(ro::Outcome::no_picks));
             return;
         }
         theirs = ro::OwnedOf(*picks);
         owned = theirs;
     }
-    for (const ri::Strike::Cond& c : ro::Conds(owned, d.cause, ri::Seed(s.seed, d.player, life, d.at_ms), d.of)) {
-        // design-rogue-conditions-0144: what this enemy's own setting takes, before the Gate (a refusal costs no cooldown)
-        const auto type = Asked(s, guest, d.actor, c);
-        if (!type) continue;
-        const auto cond = CoopStatus::Read(guest, d.actor);
-        const bool active = cond && (cond->active & (1u << *type)) != 0;
-        if (!cond || !s.gate.Cond(life, active, now_ms)) continue;
-        if (StartCond(s, guest, d.actor, *type, c.row->id) && Said(++s.owner_lines)) {
-            LOG_INFO(Core, "coop: rogue: item {} cond {} by P{} on our {} (owner path)", c.row->id, *type, d.player,
-                     NameOf(guest, d.actor));
+    const auto rolls = ro::CondRolls(owned, d.cause, ri::Seed(s.seed, d.player, life, d.at_ms), d.of);
+    if (rolls.empty()) {
+        say(name, ro::OutcomeWord(ro::Outcome::no_row));
+        return;
+    }
+    std::string text;
+    for (const ro::CondRoll& r : rolls) {
+        const ri::Strike::Cond& c = r.cond;
+        ro::Outcome o = ro::Outcome::miss;
+        std::optional<int> type;
+        if (r.hit) {
+            // design-rogue-conditions-0144: what this enemy's own setting takes, before the Gate (a refusal costs no
+            // cooldown)
+            type = Asked(s, guest, d.actor, c, false);
+            const auto cond = type ? CoopStatus::Read(guest, d.actor) : std::nullopt;
+            const bool active = cond && (cond->active & (1u << *type)) != 0;
+            o = !type                                         ? ro::Outcome::takes_neither
+                : !cond                                       ? ro::Outcome::no_component
+                : active                                      ? ro::Outcome::already_on
+                : !s.gate.Cond(life, false, now_ms)           ? ro::Outcome::cooldown
+                : StartCond(s, guest, d.actor, *type, c.row->id) ? ro::Outcome::started
+                                                              : ro::Outcome::no_component;
+        }
+        if (!text.empty()) text += "; ";
+        text += std::string(c.row->id) + " " + std::to_string(r.chance) + "% " + (r.hit ? "hit" : "miss");
+        if (o == ro::Outcome::started) {
+            text += " -> started type " + std::to_string(*type);
+        } else if (o != ro::Outcome::miss) {
+            text += std::string(" -> ") + ro::OutcomeWord(o);
         }
     }
+    say(name, text);
 }
 
 }  // namespace
@@ -429,6 +475,7 @@ void Disarm() {
     s.loadout.Disarm();
     s.strikes.clear();
     s.causes.clear();
+    ro::Clear();   // (the run's end: no due hit outlives it; a scene swap keeps them, Clear below)
     Refresh();
 }
 
@@ -439,7 +486,7 @@ std::string Show() {
 }
 
 std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
-                   const std::function<std::uint32_t()>& word) {
+                   const std::function<std::uint32_t()>& word, const std::function<std::uint64_t()>& kind) {
     if (!g_armed.load(std::memory_order_acquire) || life == 0 || attacker == 0 || sum <= 0) {
         return sum;
     }
@@ -460,6 +507,46 @@ std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
         h.by_our_link = true;
         h.weapon = s.held;
     }
+    // rca-frost-real-hit-0144 cause 1: an arrow's, seed's or nut's hit names our Link, not the shot: its record's
+    // strength byte says which (the boomerang: its kind words); a blade's or an unknown byte stays the held weapon's.
+    // Read once, only while armed, only for our Link's hit on an enemy that no shot of ours names.
+    std::optional<std::uint32_t> read;
+    std::uint64_t key = 0;
+    if (h.by_our_link && !h.shot_cause && h.target_enemy && word) {
+        read = word();
+        const auto byte = static_cast<std::uint8_t>(*read & 0xffu);
+        std::optional<std::uint8_t> cause = ri::ShotCauseOfWord(*read);
+        if (!cause && byte != ri::kStrikeBlade && kind) {
+            const std::uint64_t k = kind();
+            if (ri::IsBoomerangKind(static_cast<std::uint32_t>(k), static_cast<std::uint32_t>(k >> 32))) {
+                cause = ri::kCauseBoomerang;
+            }
+        }
+        if (cause) {
+            h.shot_cause = cause;
+            const std::uint32_t mask = ri::CauseMaskOf(*cause);
+            std::uint64_t newest = 0;
+            if (s.solo) {
+                std::uint64_t seen = 0;
+                for (const auto& [a, cs] : s.shots) {
+                    if ((mask >> cs.first & 1u) != 0 && cs.second >= seen) {
+                        newest = a;
+                        seen = cs.second;
+                    }
+                }
+            } else {
+                newest = CoopProjectiles::TheOwnShots().NewestAddress(mask, CoopEvery::NowUs());
+            }
+            key = ri::ShotKey(newest, SteadyMs());
+        } else if (byte != ri::kStrikeBlade && s.bytes_said.size() < 16 && s.bytes_said.insert(byte).second) {
+            char b[160];
+            std::snprintf(b, sizeof b,
+                          "rogue: item: our Link's hit, strength word=0x%08x (byte 0x%02x names no shot): taken as the "
+                          "held %s",
+                          static_cast<unsigned>(*read), static_cast<unsigned>(byte), WeaponName(h.weapon));
+            Line(s, b);
+        }
+    }
     const ri::Item item = ri::Attribute(h);
     if (item == ri::Item::none) {
         if (h.by_our_link && h.target_enemy && !h.shot_cause && !s.weapon_said) {
@@ -473,9 +560,8 @@ std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
     // a covering row is spin_only / finisher_only (it gates SCALE as well as MAKE).
     const bool held = h.by_our_link && !h.shot_cause;
     ri::Blow blow{held ? h.weapon : ri::kWeaponNone, 0};
-    std::optional<std::uint32_t> read;
     if (held && word && ri::NeedsWord(s.loadout.All(), item, blow.weapon)) {
-        read = word();
+        if (!read) read = word();
         blow.word = *read;
         SayWord(s, blow.weapon, *read);
     }
@@ -488,7 +574,8 @@ std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
     }
     if (ri::Strikes(s.loadout.All(), item, blow.weapon) && s.strikes.size() < kMaxStrikes) {
         const std::uint64_t now = SteadyMs();
-        s.strikes.push_back(Struck{life, attacker, item, now, ri::Seed(s.seed, 0, life, now), held, blow.weapon, read, {}});
+        s.strikes.push_back(
+            Struck{life, attacker, item, now, ri::Seed(s.seed, 0, life, now), held, blow.weapon, read, {}, key});
     }
     // P2: in a session COND is the enemy owner's: the item's cause for the objects walk (TakeHitCause), only when a
     // cond row of ours covers it (none: the DAMAGE says "unknown", as before).
@@ -499,7 +586,15 @@ std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
             for (auto it = s.causes.begin(); it != s.causes.end();) {
                 it = now - it->second.second > kShotKeepMs ? s.causes.erase(it) : std::next(it);
             }
-            if (s.causes.size() < kMaxStrikes) s.causes[life] = {HitCause{cause, {}}, now};
+            if (s.causes.size() < kMaxStrikes) {
+                s.causes[life] = {HitCause{cause, {}}, now};
+                // rca-frost-real-hit-0144 3: the hitter rolls no COND in a session; the enemy's owner does (its "owner
+                // roll" line).
+                if (Said(++s.copy_lines)) {
+                    Line(s, "rogue: item cause " + std::to_string(cause) + " (" + ri::NameOf(item) +
+                                ") sent with the hit: the owner rolls");
+                }
+            }
         }
     }
     return out;
@@ -596,6 +691,7 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
         guest.Read(link + CoopPuppet::addr::kActorPosition, link_at.data(), sizeof link_at);
     }
     std::lock_guard lock(s.mutex);
+    s.main = main;
     s.link = link;
     s.pieces = std::move(pieces);
     s.held = held;
@@ -626,8 +722,14 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
 
     // P2: the hits on enemies we own that a player's items made (their DAMAGE's cause, or our own in a session): that
     // player's cond rows, rolled here, started on our real enemy.
-    for (const ro::Due& d : ro::Take(now_ms)) {
-        OwnerCond(s, guest, d, now_ms);
+    // rca-frost-real-hit-0144 cause 2: only once the scene's main is known (a wake's first step may have none): the
+    // walk above read its living enemies, so a due hit of an old scene finds none and never touches a dead actor.
+    if (ro::TakesDue(main)) {
+        for (const ro::Due& d : ro::Take(now_ms)) {
+            OwnerCond(s, guest, d, now_ms);
+        }
+    } else {
+        ro::Expire(now_ms);
     }
 
     while (!s.strikes.empty()) {
@@ -649,7 +751,8 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
         const ri::Strike plan = ri::Plan(s.loadout.All(), k.item, ri::Blow{k.weapon, strength, k.of}, k.seed);
         // W8: a held weapon's MAKE key is its strike's (each kind its own Spins, renewed only by that kind of hit);
         // a shot keeps its address; a made actor's hit (W2 effect rows) its actor's: one blast per bomb.
-        const std::uint64_t shot = !k.held ? k.attacker
+        const std::uint64_t shot = k.key != 0 ? k.key
+                                   : !k.held  ? k.attacker
                                    : spin     ? kSpinKey | s.spins.Key(k.at_ms)
                                    : finisher ? kFinisherKey | s.finishers.Key(k.at_ms)
                                               : kSwingKey | s.swings.Key(k.at_ms);
@@ -682,10 +785,7 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
             if (c.row->on_hit.on_attacker) {
                 continue;   // (frost_guard / nayrus_rebuke: the attacker's condition waits on U2, P4)
             }
-            if (!s.solo) {   // (P2: the enemy owner's game starts it, by our cause in its DAMAGE or our own walk)
-                if (Said(++s.copy_lines)) {
-                    LOG_INFO(Core, "coop: rogue: item {} cond in a session: the enemy's owner starts it", c.row->id);
-                }
+            if (!s.solo) {   // (P2: the enemy owner's game rolls and starts it: OnHit's "sent with the hit" line)
                 continue;
             }
             const auto e = s.enemies.find(k.life);
@@ -715,7 +815,8 @@ HitCause TakeHitCause(std::uint64_t life) {
 }
 
 void Clear() {
-    ro::Clear();
+    // (a scene swap: the due hits stay, rca-frost-real-hit-0144 cause 2; an old scene's finds no living enemy and
+    // kDueKeepMs bounds it. The run's end clears them: Disarm.)
     State& s = TheState();
     std::lock_guard lock(s.mutex);
     s.strikes.clear();

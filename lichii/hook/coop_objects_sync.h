@@ -2550,6 +2550,10 @@ private:
     // own AI asked for another animation since the event began, within
     // kEventNpcM (own_ai); a townsperson within kEventNpcM (issue 200).
     PartnerWhy EventPartnerWhy(const Object& o) const;
+    // A boss or its part that is an event member in our Link's event: it keeps its owner (never claimed), but that
+    // event plays and places it here, so it gets neither its owner's animation (Plays) nor its place (Poses) while the
+    // event runs. A refused one too: it can be refused before it joins; the member test is the game's own.
+    bool ActsInOurEvent(const Object& o) const;
     static bool OwnerEventKeeps(const Object& o, std::uint64_t now_us);  // S2: OwnerEventHolds
     std::uint64_t event_since_ = 0;  // row 97: when our event began (SetEvent)
     std::vector<coop::protocol::Vec3> lures_;  // our own cast lures (SetLures)
