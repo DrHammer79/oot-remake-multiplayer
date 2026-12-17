@@ -422,8 +422,8 @@ private:
 // Heroes vs Villains' place, the arrival watch's retry), as Trip's map_event does for /teleport.
 // - held: not asked while it cannot be: no game, no Link actor or a load runs (these frames use nothing up, kHoldUs in
 //   all), or an event, a game menu or a reserved load (kBusyFrames of those). Past either cap: failed.
-// - asked: taken once a load runs or the game has reserved our scene. Not taken kAgainUs after the ask or the last
-//   frame of an event: held again, kMaxAsks asks in all, then failed.
+// - asked: taken once a load runs, Link is gone or the game has reserved our scene. Not taken kAgainUs after the ask or
+//   the last frame of an event: held again, kMaxAsks asks in all, then failed.
 // Drop: nothing more is asked (a run ended or left while its arena ask waits: never fired in the story save).
 class MapAsk {
 public:
