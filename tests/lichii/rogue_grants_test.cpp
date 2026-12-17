@@ -9,6 +9,7 @@
 
 #include "coop/host/game_items.hpp"
 #include "coop_cheat_give.h"
+#include "coop_rogue_arsenal.h"
 #include "coop_rogue_grants.h"
 #include "coop_rogue_level.h"
 
@@ -67,7 +68,9 @@ struct Game {
 
 constexpr std::uint8_t kGrantRows[] = {lv::kGrantHeart,      lv::kGrantMagic,        lv::kGrantDefence,
                                        lv::kGrantBow,        lv::kGrantSlingshot,    lv::kGrantBombs,
-                                       lv::kGrantDekuShield, lv::kGrantHylianShield, lv::kGrantMirrorShield};
+                                       lv::kGrantDekuShield, lv::kGrantHylianShield, lv::kGrantMirrorShield,
+                                       lv::kGrantBiggoron,   lv::kGrantHammer,       lv::kGrantSticks,
+                                       lv::kGrantBoomerang};
 
 std::uint32_t CapHash(std::string_view member) {
     const std::string want = "0xf80f8077." + std::string(member);
@@ -304,4 +307,40 @@ TEST_CASE("rogue grants: the roll and the pick see what my inventory holds") {
     CHECK(lv::Take(p, lv::kGrantBow, 0) == 3);   // (at its max)
     CHECK(lv::Take(p, lv::kGrantHeart, 0) == 1);
     CHECK(lv::Take(p, lv::kGrantHeart, 0) == 2);
+}
+
+TEST_CASE("rogue grants W1b: the arms, held once given, the sticks come full and stay held when used up") {
+    using I = CoopRogueArsenal::Item;
+    const auto has = [](std::uint32_t items, I i) { return ((items >> static_cast<int>(i)) & 1u) != 0; };
+    Game g;
+    CHECK(gr::ItemsHeld(g.flags) == 0);
+    struct Arm {
+        std::uint8_t id;
+        const char* item;
+        I opens;
+    };
+    for (const Arm& a : {Arm{lv::kGrantBiggoron, "Weapon_Sword_Biggoron", I::great_sword},
+                         Arm{lv::kGrantHammer, "Item_Hammer", I::hammer},
+                         Arm{lv::kGrantSticks, "Item_DekuStick", I::stick},
+                         Arm{lv::kGrantBoomerang, "Item_Boomerang", I::boomerang}}) {
+        CAPTURE(a.item);
+        CHECK(gr::HeldLevel(g.flags, a.id) == 0);
+        CHECK_FALSE(has(gr::ItemsHeld(g.flags), a.opens));
+        CHECK(g.give(a.id, 1).ok);
+        CHECK(g.flags.at("IsGet." + std::string(a.item)) == 1);
+        CHECK(g.flags.at("PouchData." + std::string(a.item) + ".StockNum") == (a.id == lv::kGrantSticks ? 10 : 1));
+        CHECK(gr::HeldLevel(g.flags, a.id) == 1);
+        CHECK(has(gr::ItemsHeld(g.flags), a.opens));
+        CHECK_FALSE(g.give(a.id, 2).changed);   // (one only)
+    }
+    CHECK(g.flags.at_hash(CapHash("DekuStick")) == 10);
+    CHECK(has(gr::ItemsHeld(g.flags), I::sword));   // (Biggoron's Sword is a sword too)
+    CHECK_FALSE(has(gr::ItemsHeld(g.flags), I::master_sword));
+    CHECK_FALSE(has(gr::ItemsHeld(g.flags), I::kokiri_sword));
+    CHECK_FALSE(has(gr::ItemsHeld(g.flags), I::effect));
+    g.flags.set("PouchData.Item_DekuStick.StockNum", 0);
+    CHECK(gr::HeldLevel(g.flags, lv::kGrantSticks) == 1);
+    CHECK_FALSE(has(gr::ItemsHeld(g.flags), I::stick));   // (its upgrades wait until I hold one again)
+    CHECK(g.give(lv::kFillerAmmo, 1).ok);
+    CHECK(g.flags.at("PouchData.Item_DekuStick.StockNum") == 10);
 }

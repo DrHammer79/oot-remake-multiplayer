@@ -246,3 +246,21 @@ TEST_CASE("rogue pick P4: a reroll asked but never rolled is given back when the
     CHECK(p.RerollsLeft() == 2);
     CHECK_FALSE(p.TakeReroll().has_value());
 }
+
+TEST_CASE("rogue pick W1b: what the offer under the cursor does, by the cursor, also after a reroll") {
+    pk::Picker p;
+    pk::Pick first = Three(2);
+    first.abouts = {"", "Two does this", "Three does that"};
+    p.Queue(first);
+    p.Step(0, true);
+    CHECK(p.ViewNow(0)->about.empty());
+    std::optional<pk::Chosen> c;
+    Pad(p, pk::kPadRight, 10, c);
+    CHECK(p.ViewNow(10)->about == "Two does this");
+    pk::Pick again = Three(2);
+    again.abouts = {"One anew"};
+    p.Reroll(again);
+    CHECK(p.ViewNow(20)->about == "One anew");
+    p.Reroll(Three(2));   // (none given: none shown)
+    CHECK(p.ViewNow(30)->about.empty());
+}

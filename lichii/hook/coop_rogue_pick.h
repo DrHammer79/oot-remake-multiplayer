@@ -41,6 +41,7 @@ struct Pick {
     std::vector<CoopRogueLevel::Offer> offers;
     std::vector<std::string> names;      // one per offer (the module's words)
     std::vector<std::string> pictures;   // one per offer: the game's icon name, "" none (P4)
+    std::vector<std::string> abouts{};   // one per offer: what it does (the card's line), "" none
 };
 
 struct Chosen {
@@ -57,6 +58,7 @@ struct View {
     std::array<std::string, kSlots> names;
     std::array<std::string, kSlots> pictures;   // the game's icon name each slot shows ("" none)
     std::string caption;              // the name under the cursor
+    std::string about;                // what the offer under the cursor does ("" none)
     int level = 0;
     int seconds_left = 0;
     bool arrows = false;
@@ -85,6 +87,7 @@ public:
         f.offers = std::move(p.offers);
         f.names = std::move(p.names);
         f.pictures = std::move(p.pictures);
+        f.abouts = std::move(p.abouts);
         cursor_ = 0;
     }
 
@@ -153,6 +156,7 @@ public:
             v.pictures[k] = i < static_cast<int>(p.pictures.size()) ? p.pictures[i] : std::string();
         }
         if (cursor_ >= 0 && cursor_ < static_cast<int>(p.names.size())) v.caption = p.names[cursor_];
+        if (cursor_ >= 0 && cursor_ < static_cast<int>(p.abouts.size())) v.about = p.abouts[cursor_];
         return v;
     }
 

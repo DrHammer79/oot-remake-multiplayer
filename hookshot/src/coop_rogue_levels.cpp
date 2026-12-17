@@ -143,19 +143,20 @@ void Chosen(Levels& L, const pk::Chosen& c) {
     L.armed = true;
 }
 
-// My offers for `level` (`reroll`: the run's rerolls so far, P4), with their names and pictures.
+// My offers for `level` (`reroll`: the run's rerolls so far, P4), with their names, pictures and card lines.
 pk::Pick RollPick(const Levels& L, const CoopRogue::RunInfo& info, int level, std::uint32_t reroll, std::string& ids) {
     CoopHook::MapView v;
     const std::uint8_t age = CoopHook::CurrentMapView(v) && v.adult ? lv::kAgeAdult : lv::kAgeChild;
     const auto held = CoopRogueGrants::Snapshot();   // (P3: my inventory's grant levels, my hearts)
     const lv::Me me = lv::MeOf(L.picks, age, held.hearts_low, held.levels, held.items);   // (items: item upgrades)
     const auto offers = lv::Roll(info.seed, CoopModData::MyNumber(), level, reroll, me, lv::Table());
-    pk::Pick p{level, offers, {}, {}};
+    pk::Pick p{level, offers, {}, {}, {}};
     for (const auto& o : offers) {
         const lv::Row* r = lv::Find(o.id);
         p.names.push_back(r != nullptr ? OfferName(me, *r) : std::string("?"));
         const int becomes = r != nullptr ? std::min(me.Owned(o.id) + 1, r->max_level) : 1;
         p.pictures.emplace_back(CoopRoguePickUi::PictureOf(o.id, becomes));
+        p.abouts.push_back(r != nullptr && !r->caption.empty() ? CoopI18n::Tr(r->caption) : std::string());
         ids += (ids.empty() ? "" : ",") + std::to_string(o.id);
     }
     return p;
