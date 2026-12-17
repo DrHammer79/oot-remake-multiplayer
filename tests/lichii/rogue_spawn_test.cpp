@@ -162,7 +162,7 @@ TEST_CASE("rogue spawn: the dev command") {
         REQUIRE(c);
         CHECK(c->kind == rs::Command::Kind::bad);
     }
-    CHECK(rs::Usage().find("/rogue boss <kind> (Lizalfos, FlareDancer, Poe_Meg, BigOcto)") != std::string::npos);
+    CHECK(rs::Usage().find("/rogue boss <kind> (Lizalfos, FlareDancer, Poe_Meg, BigOcto, Barinade, Ganondorf)") != std::string::npos);
     // Not ours: the Effect Runner's /rogue lines and plain chat go on.
     CHECK_FALSE(rs::Parse("/rogue effect bomb_bloom 2").has_value());
     CHECK_FALSE(rs::Parse("/rogue").has_value());

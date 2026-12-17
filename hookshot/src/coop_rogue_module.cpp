@@ -123,6 +123,19 @@ std::optional<RunView> g_view;
 std::atomic<bool> g_view_on{false};   // g_view holds a run (mode off: RunNow is one load)
 // design-rogue-hordes P2 (coop_rogue_elite.h): the run owner's wave clock with the champion hold, and the run it is of.
 CoopRogueElite::ChampionClock g_champion_clock;
+// design-rogue-bosses B2: how many boss entries the clock's wave holds for, fixed when that wave begins, with the
+// party size the director planned it with. party_size moves at every level-up (AddXp takes the session's size then),
+// so a plan made again at a kill could count 1 boss of a 2-boss wave (a player left: the wave goes on with one alive)
+// or 2 of a 1-boss wave (a player joined: the wave waits the whole hold).
+std::uint16_t g_boss_of_wave = 0;
+unsigned g_boss_of = 1;
+template <class RunNowT>
+unsigned BossesOf(const RunNowT& r, std::uint16_t wave) {
+    const auto plan = CoopRogueWaves::Plan(r.seed, wave, std::max<unsigned>(r.party_size, 1),
+                                           {(r.flags & CoopRogue::kFlagBosses) != 0, r.arena,
+                                            (r.flags & CoopRogue::kFlagArenaBoss) != 0});
+    return static_cast<unsigned>(std::max<std::size_t>(CoopRogueWaves::BossEntries(plan), 1));
+}
 std::uint32_t g_champion_clock_run = 0;
 bool g_champion_held = false;   // the "held" line said for the current wave
 
@@ -533,7 +546,8 @@ void StartRun(State& s) {
     const std::uint64_t now = NowMs();
     // design-rogue-bosses B1: the host's boss waves switch rides trial_run's flags (every game plans the same).
     const std::uint8_t flags = static_cast<std::uint8_t>((a.session ? 0u : CoopRogue::kFlagSoloPause) |
-                                                         (CoopCoreSwitches::TrialBosses() ? CoopRogue::kFlagBosses : 0u));
+                                                         (CoopCoreSwitches::TrialBosses() ? CoopRogue::kFlagBosses : 0u) |
+                                                         (CoopCoreSwitches::TrialArenaBoss() ? CoopRogue::kFlagArenaBoss : 0u));
     g_run.Start(now, NewRunId(), NewSeed(), g_arena, flags);
     CoopRogue::SetFlagsLocal(true);   // (before the trip to the title: design 3 REVIEW FIX, timing)
     g_in_arena = false;
@@ -918,6 +932,8 @@ void RunFrame(State& s, std::uint64_t now) {
             }
             g_champion_clock_run = clock.run_id;
             g_champion_held = false;
+            g_boss_of_wave = run_wave;
+            g_boss_of = BossesOf(clock, run_wave);
         }
         // Each kill: the party's count (AddKill) and its pool entry (design-rogue-levelup 4.0) through AddXpLocked,
         // under the g_mutex this frame already holds (the public CoopRogueModule::AddXp takes g_mutex itself).
@@ -932,7 +948,9 @@ void RunFrame(State& s, std::uint64_t now) {
             }
             // design-rogue-bosses B1: a boss wave holds until its boss falls (a pair: both).
             if (const CoopRogueWaves::BossRow* boss = CoopRogueWaves::BossAt(k.kind)) {
-                g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms, boss->pair ? 2u : 1u);
+                // (B2: the wave's boss entries, a pair or two kinds, all fall before it goes on)
+                const unsigned of = k.wave == g_boss_of_wave ? g_boss_of : BossesOf(clock, k.wave);
+                g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms, of);
                 Log("boss " + std::string(boss->kind.actor) + " of wave " + std::to_string(k.wave) + " down at " +
                     std::to_string(clock.elapsed_ms) + " ms (xp " + std::to_string(k.xp) + ")");
             }
@@ -946,6 +964,8 @@ void RunFrame(State& s, std::uint64_t now) {
         if (const std::uint16_t w = g_champion_clock.Tick(clock.elapsed_ms); w > clock.wave) {
             g_run.SetWave(w);
             g_champion_held = false;
+            g_boss_of_wave = w;
+            g_boss_of = BossesOf(g_run.Now(now), w);   // (the party size the director plans wave w with)
         }
     }
     const auto r = g_run.Now(now);
@@ -1005,6 +1025,7 @@ void PublishRun(std::uint64_t now) {
         v.arena = r.arena;
         v.players = static_cast<std::uint8_t>(r.party_size == 0 ? 1 : r.party_size);
         v.bosses = (r.flags & CoopRogue::kFlagBosses) != 0;  // design-rogue-bosses B1
+        v.arena_boss = (r.flags & CoopRogue::kFlagArenaBoss) != 0;  // B3
         v.share = ShareNow();
     }
     if (v == said) return;
