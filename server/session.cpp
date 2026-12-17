@@ -8,6 +8,7 @@
 #include "coop/protocol/difficulty.hpp"
 #include "coop/protocol/join_password.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
+#include "coop/net/path_pair.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -5762,7 +5763,8 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   Connection c = std::move(it->second);
   connections_.erase(it);
   if (c.steam_expected) {   // (Steam ways: the host's helper forgets it; a LOST connection only after its rejoin hold)
-    if (reason == LeaveReason::timed_out && steam_host_ != 0 && config_.steam_rejoin_hold_us > 0) {
+    // (PathPair::kMoveOn off: phase 1, no rejoin over the Steam way, so no hold either)
+    if (net::PathPair::kMoveOn && reason == LeaveReason::timed_out && steam_host_ != 0 && config_.steam_rejoin_hold_us > 0) {
       steam_holds_[c.steam_claim] = now_us + config_.steam_rejoin_hold_us;
     } else {
       steam_orders_.push_back(SteamOrder{false, c.steam_claim});

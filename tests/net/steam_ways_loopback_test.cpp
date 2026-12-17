@@ -423,3 +423,28 @@ TEST_CASE("steam ways: after a drop the guest tries its first way, then its Stea
   }
   CHECK(over_steam);
 }
+
+TEST_CASE("steam ways: a moved guest's Steam way re-ported by the host's helper: the server follows the new port, never back alone") {
+  Ways w;
+  w.steam.delay = std::chrono::milliseconds(15);
+  REQUIRE(w.host.start());
+  REQUIRE(w.pump([&] { return w.host.state() == State::connected; }));
+  REQUIRE(w.guest.start());
+  REQUIRE(w.pump([&] { return w.guest.state() == State::connected; }));
+  w.open_steam_way();
+  w.pump([] { return false; }, 1500);
+  w.room.cut = true;   // (silence: onto the Steam way)
+  REQUIRE(w.pump([&] { return w.guest.way_in_use() == "Steam" && w.guest_peer_port() == w.steam.inner_port(); }, 4000));
+  const auto id = w.guest_id();
+  REQUIRE(id.has_value());
+  // The host's helper now names another port for the same member (the old one gone).
+  constexpr std::uint16_t kNewPort = 9;
+  w.server.session().set_steam_member(w.steam.inner_port(), 0);
+  w.server.session().set_steam_member(kNewPort, kGuestMember);
+  w.server.service(1);
+  const auto a = w.server.peer_address(*id);
+  REQUIRE(a.has_value());
+  CHECK(a->host == ENET_HOST_TO_NET_32(0x7f000001u));
+  CHECK(a->port == kNewPort);
+  CHECK(w.guest.way_in_use() == "Steam");
+}
