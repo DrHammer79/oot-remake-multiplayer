@@ -705,6 +705,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             }
             Fall(e, b);
         }
+        ThroneWatch(e, b);  // design-boss-softlocks-0144 P3
         if (e.roll_rechoose && (b.role != Role::owner || e.dying || e.plain)) {
             e.roll_rechoose = false;  // (a copy again, or its death: nothing of ours to choose)
         } else if (e.roll_rechoose && !RollsOnToItsWall(b.name, b.animation)) {
@@ -766,6 +767,45 @@ void Table::Publish(const std::vector<Boss>& bosses) {
 // 12-15: only a ground pound under him woke it), shows as one animation that goes nowhere. Within kTakeoverWatchSteps
 // of a take-over: kTakeoverStillSteps so, at most kMaxTakeoverRechoices per take-over ('take-over stuck: restarted');
 // else kIdleStillSteps, at most kMaxIdleRechoices per still stretch ('idle: restarted').
+// design-boss-softlocks-0144 P3: the second Iron Knuckle of a throne pair stays seated. Its own Sit stands it up from
+// the partner ACTOR it took into memory at its start (Enemy_IronKnuckle.action.Sit: QueryActorGetReferenceLinkDstActor,
+// OneShotSetMemoryActor); a Sit started again after the partner's body is gone (each owner change starts Sit anew in
+// the new owner's game, a pause, a join) finds none and waits for good, in every game (bubba000 12-15, pisces 138347:
+// one steady owner, still seated). Ours, seated kThroneSitSteps with the partner dead and our Link near (the Sync's),
+// gets the brain verb its own brain sets when Sit ends; the wrap keeps our caller's call: every copy follows.
+// Solo never gets here (no session: no entries). Each Sit after the death says once whether its partner's actor is
+// found and its life (the line that proves the cause).
+void Table::ThroneWatch(Entry& e, const Boss& b) {
+    if (!ThroneSits(b.animation)) {
+        e.sit_since.reset();
+        e.sit_said = false;
+        e.stand_due = false;
+        return;
+    }
+    if (!e.sit_since) {
+        e.sit_since = steps_;
+    }
+    if (b.role != Role::owner || !b.throne_partner_dead || e.dying || e.event_held) {
+        e.stand_due = false;
+        return;
+    }
+    if (!e.sit_said) {
+        e.sit_said = true;
+        Note(b.name + ": sits after its partner's death: partner actor found " + (b.throne_partner_found ? "1" : "0") +
+             ", its life " + (b.throne_partner_life ? std::to_string(*b.throne_partner_life) : std::string("?")));
+    }
+    if (e.stand_due || steps_ - *e.sit_since < kThroneSitSteps || e.stand_tries >= kMaxThroneStands ||
+        (e.stand_at && steps_ - *e.stand_at < kThroneStandEverySteps)) {
+        return;
+    }
+    e.stand_due = true;
+    e.stand_at = steps_;
+    ++e.stand_tries;
+    ++counts_.throne_stood;
+    Note(b.name + ": its partner is dead and it still sits: stood up (brain verb " + std::to_string(kThroneStandVerb) +
+         ", " + std::to_string(e.stand_tries) + " of " + std::to_string(kMaxThroneStands) + ")");
+}
+
 void Table::StillWatch(Entry& e, const Boss& b, bool member_waits) {
     const bool takeover = e.made_ours_at != 0 && steps_ - e.made_ours_at <= kTakeoverWatchSteps;
     const bool judged = b.position && !e.event_held && !e.dying && !(NotBegun(b.name) && !e.hit) &&
@@ -2447,6 +2487,20 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 }
                 e.restart_action.reset();  // (a block it cannot write: its AI chooses again instead)
                 e.rechoose = true;
+            }
+            if (e.stand_due && !e.dying) {
+                // design-boss-softlocks-0144 P3 (ThroneWatch): its Sit's end, as its own brain sets it.
+                e.stand_due = false;
+                CoopPuppet::Call c;
+                c.function = main_base + addr::kSetBrainVerb;
+                c.x[0] = bsa;
+                c.x[1] = static_cast<std::uint32_t>(kThroneStandVerb);
+                c.x[2] = 1;
+                c.x[3] = 0;  // (the asking node: not read by the function)
+                pending_ = Pending::rechoose;
+                pending_bsa_ = bsa;
+                call = std::move(c);
+                return true;
             }
             if (e.rechoose && !e.dying) {
                 // Row 149: the brain verb it is in, set again (force) through the game's own function. Our
