@@ -273,6 +273,13 @@ public static class FakeLongshot {
     }
 }
 '@
+    # (fix-kit-test-standin-hang-0144: a stand-in whose program is renamed or written over while Windows and the .NET
+    # runtime still load it (Build 50059031366) must fail and end, not wait at a box nobody closes on a CI machine: the
+    # critical-error box (a bad or missing image while loading) and the open-file box are off for every process this test
+    # starts, which inherit them (checked: a child reads 0x8001). The fault box (2) is not inherited; the stand-in catches
+    # its own exceptions (Main above).)
+    Add-Type -Namespace SquadalaTest -Name ErrorMode -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+    [void][SquadalaTest.ErrorMode]::SetErrorMode(0x8003)
     New-Item -ItemType Directory -Force -Path (Join-Path $kit 'longshot4'), (Join-Path $kit 'hookshot'), (Join-Path $kit 'scripts') | Out-Null
     Copy-Item -LiteralPath $fakeExe -Destination (Join-Path $kit 'longshot4\Longshot.exe')
     Write-File (Join-Path $kit 'longshot4\squadala-program.json') "{`"made_for`":`"v4.0.0`",`"bases`":[`"$($baseSha.ToUpperInvariant())`"]}"
@@ -544,7 +551,12 @@ public static class FakeLongshot {
         while ($true) {
             $ps = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $p = $null; try { $p = $_.Path } catch { }; $p -and $p.StartsWith($full, [StringComparison]::OrdinalIgnoreCase) })
             if (-not $ps.Count) { return }
-            if ([DateTime]::UtcNow -gt $until) { Check $false "${What}: the stand-in game ended ($(($ps | ForEach-Object { "$($_.Id) $($_.Path)" }) -join ', ') still runs)"; return }
+            if ([DateTime]::UtcNow -gt $until) {
+                # (what holds it: its start time, its threads' waits, a fault-report process beside it)
+                $why = ($ps | ForEach-Object { $q = $_; $t = @($q.Threads | ForEach-Object { "$($_.ThreadState)/$($_.WaitReason)" } | Group-Object | ForEach-Object { "$($_.Count)x $($_.Name)" }) -join ' '; "$($q.Id) $($q.Path) started $($q.StartTime.ToUniversalTime().ToString('HH:mm:ss.fff')) threads [$t]" }) -join ', '
+                $wer = @(Get-Process -Name WerFault, WerFaultSecure -ErrorAction SilentlyContinue).Count
+                Check $false "${What}: the stand-in game ended ($why still runs; fault-report processes: $wer)"; return
+            }
             Start-Sleep -Milliseconds 100
         }
     }
@@ -593,6 +605,9 @@ public static class FakeLongshot {
     [System.IO.File]::WriteAllBytes((Join-Path $kit3 'longshot4\Longshot.exe'), $bytes)
     $src3 = Get-SquadalaProgramSource $kit3
     $oldSha = Get-SquadalaSha256 (Join-Path $v3 'Longshot.exe')
+    # (the program is swapped under no stand-in still starting: the module-only start's game ends first. A game still
+    # ending while .previous is removed is the race below, forced on its own)
+    Wait-SquadalaStandIns 'I4: before the program update'
     $env:FAKE_BUILD_EXIT = '121'
     Check ((Invoke-SquadalaV4Start $kit3 $src3) -eq 1) 'I4: program update, build fails: exit 1'
     Check ((Get-SquadalaSha256 (Join-Path $v3 'Longshot.exe.previous')) -eq $oldSha -and (Get-SquadalaSha256 (Join-Path $v3 'Longshot.exe')) -eq (Get-SquadalaSha256 $src3.Exe)) 'I4: program update: the old program kept as Longshot.exe.previous until built'
