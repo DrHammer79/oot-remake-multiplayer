@@ -722,8 +722,10 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
                              InRoom(kBosses[b], f.scene, f.starter_at, *local.scene, *local.position);
         if (in_room) {
             f.was_in = true;
-        } else if (f.was_in && (room == nullptr || local.scene != room->scene || !local.position ||
-                                !CoopBoss::StillInside(*room, *local.position))) {
+        } else if (f.was_in && local.scene && local.position &&
+                   (room == nullptr || *local.scene != room->scene || !CoopBoss::StillInside(*room, *local.position))) {
+            // Judged only on a frame with a scene and a position (as Sync::Step): a frame without them (a load, a
+            // menu) keeps was_in, so it never alone makes a corner a reason to move.
             f.was_in = false;
         }
         if (room != nullptr && local.scene == room->scene && Here(b, local)) {

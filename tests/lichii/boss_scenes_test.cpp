@@ -1280,6 +1280,15 @@ TEST_CASE("build-boss-morpha-room-0144: a corner of Morpha's room is no reason t
             CHECK_FALSE(b.Tick(AtWater(p), {}, t).move_to);
         }
     }
+    {
+        // A frame without a position (a load, a menu) keeps was_in: the corner again is still no reason to move.
+        Local none = AtWater(corner);
+        none.position.reset();
+        t += 3'100'000;
+        b.Tick(none, {}, t);
+        t += 3'100'000;
+        CHECK_FALSE(b.Tick(AtWater(corner), {}, t).move_to);
+    }
     t += 3'100'000;
     CHECK(b.Tick(AtWater(out_door), {}, t).move_to);  // out of the door: brought back
     // Once out of the door, a corner is reached only through it again: until back in, it moves as before.
