@@ -219,8 +219,9 @@ std::optional<ENetAddress> EnetServer::peer_address(ConnectionId id) const {
   return it->second->address;
 }
 
-// A moved player whose Steam way ended (withdrawn, the helper gone, Steam closed, a new helper port): the server sends
-// on the address it connected from again, as the game does once it hears of it (or its silence rule says so).
+// A moved player whose Steam way ended (withdrawn, the helper gone, Steam closed): the server sends on the address it
+// connected from again, as the game does once it hears of it (or its silence rule says so). A new helper port for the
+// same member: the server follows it there.
 void EnetServer::review_ways() {
   for (auto it = moved_from_.begin(); it != moved_from_.end();) {
     const auto peer = peers_.find(it->first);
@@ -228,12 +229,21 @@ void EnetServer::review_ways() {
       it = moved_from_.erase(it);
       continue;
     }
-    const auto port = session_.steam_way_port(it->first);
-    if (port && peer->second->address.host == ENET_HOST_TO_NET_32(0x7f000001u) && peer->second->address.port == *port) {
+    ENetAddress& at = peer->second->address;
+    if (at.host == ENET_HOST_TO_NET_32(0x7f000001u) && session_.steam_way_of(at.port) == it->first) {
+      ++it;   // (still on its Steam way)
+      continue;
+    }
+    if (const auto port = session_.steam_way_port(it->first)) {
+      // Re-ported (the host's helper named a new port for its member): the Steam way lives on there; the game keeps
+      // sending on it, so the server follows rather than going back alone (both sides stay on the same way).
+      at.host = ENET_HOST_TO_NET_32(0x7f000001u);
+      at.port = *port;
+      net::resend_in_flight(*peer->second, host_->serviceTime);
       ++it;
       continue;
     }
-    peer->second->address = it->second;
+    at = it->second;
     net::resend_in_flight(*peer->second, host_->serviceTime);
     it = moved_from_.erase(it);
   }
