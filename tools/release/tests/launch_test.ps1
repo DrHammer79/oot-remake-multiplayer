@@ -398,6 +398,8 @@ try {
     Check ($null -eq (Get-PuppetPackHint $man $tool)) 'every look file there: nothing said'
     # fix-pack-stale-why-0144 (row 1591): a pack without your own green copy is one the module calls "older than this
     # module": stale, with or without the tool, so the start makes it again; a --tunics none pack needs none.
+    Write-File $man "{`"actors`": [], `"sound`": true, `"tunics`": {`"Red`": [`"x`"], `"green`": [`"x`"]}, `"look_files`": {`"gear`": `"coop_look/gear.bin`", `"red`": `"coop_look/red.bin`"}, `"tool_sha256`": `"$hash`"}"
+    Check ($null -eq (Get-PuppetPackHint $man $tool)) 'a pack with green and its own green copy: nothing said'
     Remove-Item -LiteralPath (Join-Path $ph 'coop_self\green.Angin_Tile_S_Alb.bntx.zs') -Force
     $h = Get-PuppetPackHint $man $tool
     Check ($h -match 'older than this module \(no own green tunic copies') "no own green copy: older than this module [$h]"
@@ -405,6 +407,9 @@ try {
     $manOff = Join-Path $ph 'off.json'
     Write-File $manOff "{`"actors`": [], `"sound`": true, `"tunics`": {}, `"tunics_off`": true, `"tool_sha256`": `"$hash`"}"
     Check ($null -eq (Get-PuppetPackHint $manOff $tool)) 'no own green copy in a --tunics none pack: nothing said'
+    $manRed = Join-Path $ph 'red-only.json'
+    Write-File $manRed "{`"actors`": [], `"sound`": true, `"tunics`": {`"Red`": [`"x`"]}, `"tool_sha256`": `"$hash`"}"
+    Check ($null -eq (Get-PuppetPackHint $manRed $tool)) 'no own green copy in a pack made without green: nothing said (never made again for it)'
     Write-File (Join-Path $ph 'coop_self\green.Angin_Tile_S_Alb.bntx.zs') 'GREENS'
     Write-File $man "{`"actors`": [], `"sound`": true, `"tunics`": {`"Red`": [`"x`", `"Tex/gone.bntx.zs`"], `"Blue`": [`"y`"]}, `"tool_sha256`": `"$hash`"}"
     $h = Get-PuppetPackHint $man $tool

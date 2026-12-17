@@ -3490,7 +3490,8 @@ function Get-PuppetPackHint([string]$Manifest, [string]$ToolDir) {
         }
         # fix-pack-stale-why-0144: a tunic pack without your own Link's green copies (packs before npc-colour) is one the
         # module calls "older than this module": your tunic colour never changes in the game. Made again, with or without the tool.
-        if ($json.tunics_off -ne $true -and -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $Manifest) $script:KitPackOwnGreen) -PathType Leaf)) {
+        # Only when the pack has a green tunic: the tool writes the own green copy with it, so a pack made without green never loops.
+        if ($json.tunics -and $json.tunics.PSObject.Properties['green'] -and -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $Manifest) $script:KitPackOwnGreen) -PathType Leaf)) {
             return "Puppet pack: older than this module (no own green tunic copies, $script:KitPackOwnGreen). $script:KitPackRemake"
         }
     } catch {

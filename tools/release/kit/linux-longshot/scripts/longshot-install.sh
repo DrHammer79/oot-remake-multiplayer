@@ -742,8 +742,9 @@ if not isinstance(m, dict):
     print("coop_puppet.json"); sys.exit()
 want = list((m.get("look_files") or {}).values())
 want += ["romfs/" + f for fs in (m.get("tunics") or {}).values() for f in (fs or [])]
-# (fix-pack-stale-why-0144: the own green tunic copy the module needs; a pack before npc-colour has none)
-if m.get("tunics_off") is not True:
+# (fix-pack-stale-why-0144: the own green tunic copy the module needs; a pack before npc-colour has none.
+# Only with a green tunic: the tool writes it with green, so a pack made without green is never made again for it)
+if "green" in (m.get("tunics") or {}):
     want.append("coop_self/green.Angin_Tile_S_Alb.bntx.zs")
 gone = [f for f in want if f and not os.path.isfile(os.path.join(d, f))]
 if gone:
