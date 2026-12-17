@@ -1,9 +1,10 @@
 #include "nat_codes.hpp"
 
+#include "coop/protocol/os_random.hpp"
+
 #include <algorithm>
 #include <cstring>
 #include <optional>
-#include <random>
 #include <utility>
 
 namespace coop::server::nat {
@@ -256,8 +257,7 @@ std::string make_password(const std::function<std::uint32_t()>& random) {
 }
 
 std::string make_password() {
-  std::random_device device;
-  return make_password([&device] { return static_cast<std::uint32_t>(device()); });
+  return make_password(protocol::os_random_u32);
 }
 
 bool is_made_password(std::string_view password) {
