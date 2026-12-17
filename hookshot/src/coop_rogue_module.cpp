@@ -533,7 +533,8 @@ void StartRun(State& s) {
     const std::uint64_t now = NowMs();
     // design-rogue-bosses B1: the host's boss waves switch rides trial_run's flags (every game plans the same).
     const std::uint8_t flags = static_cast<std::uint8_t>((a.session ? 0u : CoopRogue::kFlagSoloPause) |
-                                                         (CoopCoreSwitches::TrialBosses() ? CoopRogue::kFlagBosses : 0u));
+                                                         (CoopCoreSwitches::TrialBosses() ? CoopRogue::kFlagBosses : 0u) |
+                                                         (CoopCoreSwitches::TrialArenaBoss() ? CoopRogue::kFlagArenaBoss : 0u));
     g_run.Start(now, NewRunId(), NewSeed(), g_arena, flags);
     CoopRogue::SetFlagsLocal(true);   // (before the trip to the title: design 3 REVIEW FIX, timing)
     g_in_arena = false;
@@ -934,7 +935,8 @@ void RunFrame(State& s, std::uint64_t now) {
             if (const CoopRogueWaves::BossRow* boss = CoopRogueWaves::BossAt(k.kind)) {
                 // (B2: the wave's boss entries, a pair or two kinds, all fall before it goes on)
                 const auto plan = CoopRogueWaves::Plan(clock.seed, k.wave, std::max<unsigned>(clock.party_size, 1),
-                                                       {(clock.flags & CoopRogue::kFlagBosses) != 0, clock.arena});
+                                                       {(clock.flags & CoopRogue::kFlagBosses) != 0, clock.arena,
+                                                        (clock.flags & CoopRogue::kFlagArenaBoss) != 0});
                 const auto of = static_cast<unsigned>(std::max<std::size_t>(CoopRogueWaves::BossEntries(plan), 1));
                 g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms, of);
                 Log("boss " + std::string(boss->kind.actor) + " of wave " + std::to_string(k.wave) + " down at " +
@@ -1009,6 +1011,7 @@ void PublishRun(std::uint64_t now) {
         v.arena = r.arena;
         v.players = static_cast<std::uint8_t>(r.party_size == 0 ? 1 : r.party_size);
         v.bosses = (r.flags & CoopRogue::kFlagBosses) != 0;  // design-rogue-bosses B1
+        v.arena_boss = (r.flags & CoopRogue::kFlagArenaBoss) != 0;  // B3
         v.share = ShareNow();
     }
     if (v == said) return;

@@ -64,6 +64,7 @@
 #include "coop_svc.h"
 #include "coop_frame_top.h"
 #include "coop_every.h"
+#include "coop_rogue_director.h"  // design-rogue-bosses B3: RunOn (no boss story in a run)
 
 namespace CoopBoss {
 namespace {
@@ -646,7 +647,9 @@ void Glue::EntryLine(const Local& local, std::uint64_t at_us) {
 bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, bool event,
                   coop::host::Session* session, std::uint64_t now_us) {
     auto& requests = CoopLiveEvents::TheGameRequests();
-    if (!scenes_on || !requests.Live()) {
+    // design-rogue-bosses B3: in a Trial run nothing of a boss fight's story is shared or played (no intro, death
+    // setting, door entry or beaten record): a run's boss (coop_rogue_boss.h) is a wave's enemy, never its room's.
+    if (!scenes_on || !requests.Live() || CoopRogueDirector::RunOn()) {
         max_life_cap.reset();
         CoopBossNative::TheTable().SetDying({});
         CoopObjects::SetDyingBosses({});
@@ -1318,7 +1321,8 @@ void OnEvent(const coop::net::Event& event) {
         // for a player who joins; never a player's BOSS_ROOM defeated, maybe a guess). A game whose own flags lack
         // it gets its beaten set at a scene outside the boss's (coop_boss_beaten.h, coop_hook.cpp).
         if (const auto room = CoopBossBeaten::ProvenDeath(event.message);
-            room && CoopBossBeaten::TheRecord().Add(*room)) {
+            room && !CoopRogueDirector::RunOn() &&  // (design-rogue-bosses B3: never a run's boss)
+            CoopBossBeaten::TheRecord().Add(*room)) {
             // fix-283: the slow presents of the next 10 s say which part of our frame work (coop_frame_top.h)
             CoopFrameTop::TheWindow().Open(CoopFrameTop::Why::boss_kill, CoopFrameTop::NowUs());
             LOG_INFO(Core, "coop: boss: the group beat the boss of room {}: kept for this session", *room);

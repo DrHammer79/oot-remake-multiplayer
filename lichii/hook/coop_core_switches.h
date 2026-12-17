@@ -35,5 +35,11 @@ inline bool Spawn() { return EnvOnUnlessOff("LICHII_COOP_SPAWN"); }
 // design-rogue-bosses B1: Trial of Courage boss waves (every 10th wave a real mini-boss) in the runs this game hosts;
 // off ("0"): those waves stay champion waves. The host's value rides its trial_run (flags kFlagBosses).
 inline bool TrialBosses() { return EnvOnUnlessOff("LICHII_COOP_TRIAL_BOSSES"); }
+// design-rogue-bosses B3 (an optional proof, OFF unless "1"): BarinadeStage's and GanondorfStage's own dungeon boss on
+// their boss waves from wave 30, in place of the mini-boss. Rides trial_run's flags (kFlagArenaBoss).
+inline bool TrialArenaBoss() {
+    const char* v = std::getenv("LICHII_COOP_TRIAL_ARENA_BOSS");  // NOLINT(concurrency-mt-unsafe): read at a run's start
+    return v != nullptr && std::string_view(v) == "1";
+}
 
 }  // namespace CoopCoreSwitches
