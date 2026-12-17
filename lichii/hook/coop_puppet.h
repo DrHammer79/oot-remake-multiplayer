@@ -1786,7 +1786,7 @@ private:
         // game (ThirdHoldCall); `third_carried`: that player's number while the hold is kept or let go (0 none).
         CoopLiftPlayer::ThirdHold third_hold;
         std::uint8_t third_carried = 0;
-        bool third_gate_said = false;
+        CoopLiftPlayer::FallbackWatch third_gate_watch;  // the 'not held by its Lifter' line (a lasting failure only)
         bool third_last_held = false;  // its Lifter held that player's donor when last read (CarrierHolds)
         bool third_busy_said = false;  // carry-hold-rc13: its 'waits to take' line said this carry
         bool third_arming = false;     // fix-carry-npc-horizontal-0144-3: a character carrier's arms first (ThirdHoldCall)
@@ -1817,19 +1817,19 @@ private:
         // carry-fable S2 (a copy only, CoopLiftPlayer::SeatRide): our real Link rides this copy's seat while its
         // player carries us (SeatRideCall).
         CoopLiftPlayer::SeatRide seat_ride;
-        bool seat_said = false;
+        CoopLiftPlayer::FallbackWatch seat_watch;
         // design-form-grab step 2b (a copy only, off by default: GrabCopyRide): this player's Link copy rides the
         // seat of the form holding them (GrabRideCall), the same steps on the same cell (kThirdLink).
         CoopLiftPlayer::SeatRide grab_ride;
         CoopFormGrab::CopyRideGate grab_gate;
         std::uint64_t grab_host = 0;  // the actor the cell was bound to (0: none)
-        bool grab_said = false;
+        CoopLiftPlayer::FallbackWatch grab_watch;
         // design-epona-native-seat-0144 P3 (a copy only, LICHII_COOP_HORSE_SEAT): this player's Link copy rides its
         // horse copy (the game's own Epona, coop_ride.h) by the game's own ride call (HorseRideCall), the same steps
         // on the same cell (kThirdLink).
         CoopLiftPlayer::SeatRide horse_ride;
         std::uint64_t horse_host = 0;  // the horse the cell was bound to (0: none)
-        bool horse_said = false;
+        CoopLiftPlayer::FallbackWatch horse_watch;
         // design-epona-p4-fail-0144 P3: the game's ride has it on the horse (Rider names the copy) until its unbind: it
         // is the body shown. Before that, and when the ride is given up (`gave_up`), their donor stays the body shown.
         bool horse_mounted = false;
@@ -1843,7 +1843,7 @@ private:
         // (ObjectHoldCall, the same steps as third_hold); `object_actor`: that actor while held or let go (0 none).
         CoopLiftPlayer::ThirdHold object_hold;
         std::uint64_t object_actor = 0;
-        bool object_gate_said = false;
+        CoopLiftPlayer::FallbackWatch object_gate_watch;
         bool object_last_held = false;  // its Lifter held object_actor when last read
         // Row 501 F1 (CoopLiftPlayer::object_hold::ArmsReady): wanted and not yet held: the arms are asked first.
         bool object_arming = false;

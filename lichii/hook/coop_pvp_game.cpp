@@ -152,14 +152,14 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
         switch (command->kind) {
         case Command::Kind::show:
             line = ModeLine(now, client.player_number(), NameOf(client, now.set_by)) +
-                   (client.is_host() ? ". /pvp on or /pvp off changes it" : "");
+                   (client.hosts_rules() ? ". /pvp on or /pvp off changes it" : "");
             return;
         case Command::Kind::bad:
             line = "pvp: /pvp on, /pvp off, or /pvp alone to see it";
             return;
         case Command::Kind::on:
         case Command::Kind::off: {
-            if (!client.is_host()) {
+            if (!client.hosts_rules()) {
                 line = "pvp: only the host can change it";
                 return;
             }

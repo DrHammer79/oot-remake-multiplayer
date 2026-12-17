@@ -1681,6 +1681,39 @@ TEST_CASE("client flags: count deltas go to the host's game, never into the tabl
   }
 }
 
+TEST_CASE("client: a server with no hosting game (LOBBY_BANS no_host): HOST self keeps is_host, not hosts_rules") {
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  welcome_as(client, server, events, 1, {{2, "Saria"}});
+  CHECK(client.is_host());
+  CHECK(client.hosts_rules());
+  CHECK_FALSE(client.no_host());
+  server.send(proto::LobbyBans{proto::lobby_bans::no_host, 0, 0, {}}, proto::kChannelSession);
+  REQUIRE(pump(client, server, [&] {
+    events.drain(client);
+    return client.no_host();
+  }));
+  CHECK(client.is_host());   // (the session's save is still ours)
+  CHECK_FALSE(client.hosts_rules());
+  // The server drops us; a plain server (no bit) welcomes us back: the host's powers again.
+  server.drop();
+  REQUIRE(wait_event(client, server, events, EventKind::disconnected));
+  CHECK_FALSE(client.no_host());
+  welcome_as(client, server, events, 1, {{2, "Saria"}});
+  CHECK(client.is_host());
+  CHECK(client.hosts_rules());
+  // A plain server's page (the host's own list) never sets it.
+  server.send(proto::LobbyBans{proto::lobby_bans::rules, 0, 0, {}}, proto::kChannelSession);
+  server.send(proto::Chat{2, "after"}, proto::kChannelSession);
+  REQUIRE(pump(client, server, [&] {
+    events.drain(client);
+    return events.count(EventKind::chat) != 0;
+  }));
+  CHECK(client.hosts_rules());
+}
+
 TEST_CASE("client flags: our unanswered count delta survives our becoming host") {
   auto delta = [](std::uint32_t hash, std::int32_t change) {
     return proto::FlagEntry{hash, 0, proto::FlagKind::count_delta,

@@ -498,6 +498,13 @@ class Client {
   bool synced() const { return synced_; }
   // Whether this client hosts: connected and named by the last HOST.
   bool is_host() const;
+  // design-official-game-host-rows-0145: the server has no hosting game (LOBBY_BANS lobby_bans::no_host, a dedicated
+  // server): whoever HOST names still holds the session's save (is_host keeps that meaning: saves, flags, time, mod
+  // settings) but no host's powers. Cleared with the session (clear_shared) and on each WELCOME.
+  bool no_host() const { return no_host_; }
+  // Whether this client may use the host's powers (game rules, difficulty, Lobby moderation, Trial): is_host() on a
+  // server that has a hosting game. The one rule every power user asks.
+  bool hosts_rules() const { return is_host() && !no_host_; }
   // The player named by the last HOST; 0 before one (and after a drop).
   std::uint8_t host_number() const { return host_number_; }
   // Flags sent in a FLAG_SET that no FLAG_STATE or snapshot has carried yet.
@@ -717,6 +724,7 @@ class Client {
   std::map<FlagKey, protocol::FlagEntry> kept_deltas_;
   bool kept_snapshot_sent_ = false;  // the snapshot they ride on has gone out
   std::uint8_t host_number_ = 0;
+  bool no_host_ = false;   // the last LOBBY_BANS carried lobby_bans::no_host (this connection)
   struct EarlyMessage {
     protocol::Message message;
     std::uint8_t channel = 0;
