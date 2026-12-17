@@ -32,6 +32,7 @@ boot, as the lane runs do (`--no-restore` keeps whatever the copies hold).
     python -I tools/autotest/live.py stop --session DIR
 """
 import argparse
+import copy
 import json
 import os
 import re
@@ -58,6 +59,7 @@ IDLE_MINUTES = 10    # no tester command for this long after the boot: the teste
 WATCH_EVERY = 5.0    # s between the watchdog's looks
 SERVER_PASSWORD = "autotest-pass"   # the session's join password: given to the boot, kept in session.json (runner)
 QUIT_WAIT = 15.0     # s a game gets to quit before it is killed
+BUILDER_WAIT = 3.0   # s a Longshot 4 builder gets to end after its game before it is ended
 
 
 def session_file(d):
@@ -84,27 +86,51 @@ def read_json(path, default=None):
         return default
 
 
-def write_json(path, data):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-    for i in range(20):   # (Windows: a reader holding the old file a moment refuses the replace)
+write_json = hookshot.write_json_atomic
+
+
+class Session(dict):
+    """session.json as loaded; `base` is what was read, so save() writes only what this command changed."""
+    base = None
+
+
+def load(d):
+    for i in range(20):   # (Windows: another command's replace under way)
         try:
-            os.replace(tmp, path)
-            return
+            with open(session_file(d), encoding="utf-8") as f:
+                s = Session(json.load(f))
+            break
         except PermissionError:
             if i == 19:
                 raise
             time.sleep(0.05)
+    s.base = copy.deepcopy(dict(s))
+    return s
 
 
-def load(d):
-    with open(session_file(d), encoding="utf-8") as f:
-        return json.load(f)
+def merged(base, mine, theirs):
+    """`theirs` (the file now) with the changes from `base` to `mine` put in; dicts key by key."""
+    out = dict(theirs)
+    for k in set(base) | set(mine):
+        if k not in mine:
+            out.pop(k, None)
+        elif k not in base or mine[k] != base[k]:
+            if isinstance(mine[k], dict) and isinstance(out.get(k), dict):
+                out[k] = merged(base.get(k) or {}, mine[k], out[k])
+            else:
+                out[k] = mine[k]
+    return out
 
 
 def save(d, s):
-    write_json(session_file(d), s)
+    """Writes the session under its lock. A command holds its loaded copy for a long time, so what another command
+    wrote since (a game planned down, the other game's offset) is kept."""
+    with hookshot.json_lock(d):
+        base = getattr(s, "base", None)
+        now = read_json(session_file(d)) if base is not None else None
+        write_json(session_file(d), merged(base, s, now) if now is not None else s)
+    if base is not None:
+        s.base = copy.deepcopy(dict(s))
 
 
 def lock_owner(d):
@@ -614,14 +640,32 @@ def release_lock(n, owner, game=None):
 
 def write_pids(d, games=None, server=False):
     """pids.json with these games' pids replaced (a pid of None: down) and, unless False, the server's."""
-    p = read_json(os.path.join(d, "pids.json"), {}) or {}
-    g = dict(p.get("games") or {})
-    for x, pid in (games or {}).items():
-        g[x] = pid
-    p["games"] = g
-    if server is not False:
-        p["server"] = server
-    write_json(os.path.join(d, "pids.json"), p)
+    with hookshot.json_lock(d):
+        p = read_json(os.path.join(d, "pids.json"), {}) or {}
+        g = dict(p.get("games") or {})
+        for x, pid in (games or {}).items():
+            g[x] = pid
+        p["games"] = g
+        if server is not False:
+            p["server"] = server
+        write_json(os.path.join(d, "pids.json"), p)
+
+
+def end_builder(d, x, killer=None, started=None, wait=BUILDER_WAIT, clock=time.monotonic, sleep=time.sleep):
+    """A Longshot 4 game's builder (Longshot.exe) stays after its game and blocks a relaunch: ends the one this session
+    started for game x. It is known by its pid AND start time (pids.json "builders"), so no other Longshot is touched.
+    Returns what was done, or None (no builder of ours runs)."""
+    b = ((read_json(os.path.join(d, "pids.json"), {}) or {}).get("builders") or {}).get(x)
+    started = started or lanes.hs.pid_started
+    if not b or b[1] is None or started(b[0]) != b[1]:
+        return None
+    end = clock() + wait   # (it may end by itself right after its game)
+    while clock() < end:
+        sleep(0.5)
+        if started(b[0]) != b[1]:
+            return None
+    (killer or kill)(b[0])
+    return "builder %d ended" % b[0]
 
 
 def plan(d, what, why):
@@ -647,8 +691,9 @@ def quit_one(a, alive=None, quit=None, killer=None, wait=QUIT_WAIT, clock=time.m
     s = plan(d, a.player, "killed" if a.kill else "quit")
     pid = game_pids(d)[0].get(a.player)
     if not pid or not alive(pid):
+        ended_b = end_builder(d, a.player, killer)
         write_pids(d, {a.player: None})
-        return {"player": a.player, "pid": pid, "how": "was not running"}
+        return {"player": a.player, "pid": pid, "how": "was not running" + (", " + ended_b if ended_b else "")}
     how = "killed"
     if a.kill:
         killer(pid)
@@ -664,6 +709,9 @@ def quit_one(a, alive=None, quit=None, killer=None, wait=QUIT_WAIT, clock=time.m
     if alive(pid):
         killer(pid)
         how += ", killed after %d s" % wait
+    ended_b = end_builder(d, a.player, killer)
+    if ended_b:
+        how += ", " + ended_b
     write_pids(d, {a.player: None})
     touch(d)
     return {"player": a.player, "pid": pid, "how": how}
@@ -737,17 +785,18 @@ def client_exe(r, given=None):
 
 def write_clients(d, clients, images=None):
     """pids.json's third players: {name: pid} (a pid of None: gone) and {name: exe} for the watchdog's job."""
-    p = read_json(os.path.join(d, "pids.json"), {}) or {}
-    c, im = dict(p.get("clients") or {}), dict(p.get("client_images") or {})
-    for n, pid in clients.items():
-        if pid:
-            c[n] = pid
-            im[n] = (images or {}).get(n) or im.get(n)
-        else:
-            c.pop(n, None)
-            im.pop(n, None)
-    p["clients"], p["client_images"] = c, im
-    write_json(os.path.join(d, "pids.json"), p)
+    with hookshot.json_lock(d):
+        p = read_json(os.path.join(d, "pids.json"), {}) or {}
+        c, im = dict(p.get("clients") or {}), dict(p.get("client_images") or {})
+        for n, pid in clients.items():
+            if pid:
+                c[n] = pid
+                im[n] = (images or {}).get(n) or im.get(n)
+            else:
+                c.pop(n, None)
+                im.pop(n, None)
+        p["clients"], p["client_images"] = c, im
+        write_json(os.path.join(d, "pids.json"), p)
 
 
 def client_pids(d):
@@ -880,6 +929,7 @@ def relaunch(a, alive=None, runner=None, rotate=rotate_log):
     if pid and alive(pid):
         return {"error": "game %s still runs (pid %d): live.py quit first" % (x, pid)}
     plan(d, x, "relaunch")
+    end_builder(d, x, wait=0.0)   # (a game that crashed or was closed by hand left its builder running)
     log = s["games"][x]["log"]
     held = rotate(log)   # the runner writes game-out-X.txt from the start: the old one is kept beside it
     if held:   # (x stays planned down, as after a failed runner: the watchdog must not read its dead pid as 'game x ended'
@@ -973,6 +1023,10 @@ def _close_games(d, s, out, alive, quit, killer, wait, clock, sleep):
     if server and alive(server):
         killer(server)
         out["server"] = "killed"
+    for x in session_tags(s):
+        ended_b = end_builder(d, x, killer, clock=clock, sleep=sleep)
+        if ended_b:
+            out[x] = out.get(x, "") + ", " + ended_b
     for n, p in sorted(client_pids(d).items()):
         if alive(p):
             killer(p)
