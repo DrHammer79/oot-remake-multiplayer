@@ -73,7 +73,7 @@ PROBLEM_ROUTINE = re.compile(
 # same report also has PAIR_NEEDS (the create's abandon line); alone they are routine.
 PROBLEM_CONTEXT = re.compile(
     r"coop: look: the \S+ wardrobe's step failed \(bad allocation\): tried again at the next step|coop: look: the look worker's pass failed \(bad allocation\): tried again at the next one|"
-    r"warning: coop: the game was not started with Start Squadala|warning: coop: memory: low: |warning: coop: this game's network thread ran \d+ ms late|"
+    r"warning: coop: the game was not started with Start Squadala|warning: coop: memory: low: |warning: coop: this game's network thread ran \d+ ms late|warning: coop: host: the server's thread ran \d+ ms late|"
     r"warning: coop: no packets from the server for \d+ ms|warning: coop: connection lost; reconnecting|coop: host: player \d+ left: .*\(timed out|"
     r"(?:server refused: |Multiplayer page says: Turned away: |the join was turned away \()(?:wrong join password|this host asks for its join password on its own network too)|"
     r"coop: host: refused a connection, reason 6\b|too many wrong join passwords from one address: it is turned away for \d+ s\s*$|"

@@ -42,6 +42,9 @@ struct Target {
     // Our own server (this game hosts): its first player, never checked by the seed gate, so its client does not wait
     // for the mods' hashes (docs/seed-gate.md).
     bool own = false;
+    // Joined through the Steam link: the guest helper's link port for Steam guest links (design-steam-relay-0144
+    // phase 5); 0 none.
+    std::uint16_t steam_link_port = 0;
 };
 
 struct Hooks {
@@ -142,6 +145,7 @@ private:
         std::uint8_t max_players = 0;  // HostMaxPlayers'
         std::uint32_t pose_upload_kbps = 0;
         bool public_game = false;   // (HosCoopHostOptions::public_game)
+        bool open_joins = false;    // (HosCoopHostOptions::open_joins: a public game's joiners not held)
         std::string bans_file;      // (HosCoopHostOptions::bans_file)
         bool loopback = false;      // (LoopbackNextHost: listen on 127.0.0.1 only)
         // (HosCoopHostOptions::difficulty and its custom values, as given: the server's start choice, RunHost)

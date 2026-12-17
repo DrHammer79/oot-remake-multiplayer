@@ -1087,10 +1087,55 @@ TEST_CASE("host menu: Join with a Steam code: the link enters the lobby and the 
     CHECK(t.port == 27999);
     CHECK(t.name == "Link");
     CHECK(t.password == "pw-steam");
+    CHECK(t.steam_link_port == 0);   // (an older helper: no guest link port)
     CHECK(fake.line("JOIN ") == "JOIN S-01G00000ABCDE " + std::to_string(coop::protocol::kProtocolVersion));
     menu.Leave();
     CHECK(game.disconnects == 1);
     CHECK(wait_for([&] { return !fake.line("QUIT").empty(); }, 3000));
+}
+
+TEST_CASE("host menu: the Steam link's PEER and OPEN lines: ports and members read, anything else refused") {
+    std::uint16_t port = 0, link = 0;
+    std::uint64_t member = 0;
+    REQUIRE(CoopSteamLink::ParsePeerLine("PEER 2 in 52001 76561197960287930", port, member));
+    CHECK(port == 52001);
+    CHECK(member == 76561197960287930ull);
+    REQUIRE(CoopSteamLink::ParsePeerLine("PEER 2 out 52001", port, member));
+    CHECK(port == 52001);
+    CHECK(member == 0);
+    CHECK_FALSE(CoopSteamLink::ParsePeerLine("PEER 2 in", port, member));            // (an older helper)
+    CHECK_FALSE(CoopSteamLink::ParsePeerLine("PEER 2 in 52001", port, member));      // no member
+    CHECK_FALSE(CoopSteamLink::ParsePeerLine("PEER 2 in 70000 5", port, member));    // no port
+    CHECK_FALSE(CoopSteamLink::ParsePeerLine("PEER 2 in 52001 0", port, member));
+    CHECK_FALSE(CoopSteamLink::ParsePeerLine("PEER 2 in 52001 99999999999999999999999", port, member));
+    CHECK_FALSE(CoopSteamLink::ParsePeerLine("PING 2 52001", port, member));
+    REQUIRE(CoopSteamLink::ParseOpenLine("OPEN 27999 28001", port, link));
+    CHECK(port == 27999);
+    CHECK(link == 28001);
+    REQUIRE(CoopSteamLink::ParseOpenLine("OPEN 27999", port, link));
+    CHECK(link == 0);
+    REQUIRE(CoopSteamLink::ParseOpenLine("OPEN 27999 x", port, link));
+    CHECK(link == 0);
+    CHECK_FALSE(CoopSteamLink::ParseOpenLine("OPEN 0", port, link));
+    CHECK_FALSE(CoopSteamLink::ParseOpenLine("READY S-01G00000ABCDE", port, link));
+}
+
+TEST_CASE("host menu: a Steam join with a guest link port hands it to the game's co-op") {
+    EnetLife enet;
+    Game game;
+    FakeSteamLink fake;
+    fake.answer_join = "OPEN 27999 28001";
+    CoopHostMenu::Menu menu(fake.add(game.hooks()));
+    HosCoopJoinOptions o{};
+    o.size = sizeof o;
+    o.target = "S-01G00000ABCDE";
+    o.password = "pw-steam";
+    o.name = "Link";
+    REQUIRE(menu.Join(&o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_CONNECTED; }, 5000));
+    CHECK(game.target()->port == 27999);
+    CHECK(game.target()->steam_link_port == 28001);
+    menu.Leave();
 }
 
 TEST_CASE("host menu: a Steam join the link refuses says why") {

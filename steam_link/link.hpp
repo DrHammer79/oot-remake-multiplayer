@@ -18,6 +18,10 @@ namespace sqsl {
 
 constexpr int kDataChannel = 0;
 constexpr int kControlChannel = 1;
+// Steam guest links (design-steam-relay-0144 phase 5): guest to guest, only to members the game's OPEN named.
+constexpr int kLinkChannel = 2;
+// The game's frames on the link port: [u8 kind][u16 link, little-endian] then OPEN: u64 member | DATA | CLOSE.
+constexpr std::uint8_t kFrameOpen = 1, kFrameData = 2, kFrameClose = 3;
 constexpr const char* kHello = "HELLO squadala 1";
 constexpr const char* kWelcome = "WELCOME squadala 1";
 constexpr const char* kLobbyTag = "squadala_coop";   // lobby data "1": ours (App 480's lobbies are shared)
@@ -54,6 +58,8 @@ class Link {
   bool open() const { return mode_ == Mode::kOpen; }
   std::size_t peers() const { return peers_.size(); }
   std::uint16_t guest_port() const { return game_sock_.port(); }
+  std::uint16_t link_port() const { return link_sock_.port(); }
+  std::size_t links() const { return links_.size(); }
   SteamId lobby() const { return lobby_; }
 
  private:
@@ -78,6 +84,9 @@ class Link {
   void host_step(std::uint64_t now);
   void guest_step(std::uint64_t now);
   void ping_step(SteamId peer, Ping& ping, const std::string& who, std::uint64_t now);
+  void link_step(std::uint64_t now);
+  void link_frame(const std::uint8_t* data, std::size_t size, std::uint64_t now);
+  void close_link_session(SteamId member);
   static void pong(Ping& ping, const std::string& text, std::uint64_t now);
   void send_text(SteamId peer, const std::string& text, bool reliable);
   void say(const std::string& line) const;
@@ -103,6 +112,12 @@ class Link {
   std::uint16_t game_port_ = 0;   // the game's client, once it sent
   std::uint64_t hello_since_ = 0, hello_at_ = 0, host_heard_ = 0;
   Ping host_ping_;
+  // Guest links: the game's link port socket and its sender, the open links (link number -> member), and Steam
+  // sessions other members asked for before the game's OPEN named them (until when to wait).
+  Udp link_sock_;
+  std::uint16_t link_game_port_ = 0;
+  std::map<std::uint16_t, SteamId> links_;
+  std::map<SteamId, std::uint64_t> link_pending_;
   std::vector<std::uint8_t> buf_;
 };
 

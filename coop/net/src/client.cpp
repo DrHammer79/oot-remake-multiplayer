@@ -182,6 +182,9 @@ std::string_view refuse_reason_text(proto::RefuseReason reason) {
              "then join again";
     case proto::RefuseReason::world_not_ready:
       return "the host's game is still checking its randomizer seed: join again in a moment";
+    case proto::RefuseReason::no_player_key:
+      return "public games need this game's player key (player-key.txt in the kit), and it sent none: "
+             "start the game again so it makes one, then join again";
     case proto::RefuseReason::wrong_coop_version:
       return "another co-op version: this game and the host's are different releases; "
              "run Update.bat in the older kit so both have the newest";
@@ -221,6 +224,7 @@ bool Client::switched_off(proto::MessageType type) const {
 
 Client::~Client() {
   stop();
+  if (link_socket_ != -1) enet_socket_destroy(static_cast<ENetSocket>(link_socket_));
   if (host_ != nullptr) enet_host_destroy(host_);
   if (enet_started_) enet_deinitialize();
 }
@@ -252,8 +256,57 @@ bool Client::start() {
   host_->maximumWaitingData = config_.max_waiting_bytes;
   host_->mtu = std::clamp<std::uint32_t>(config_.mtu, ENET_PROTOCOL_MINIMUM_MTU,
                                          ENET_PROTOCOL_MAXIMUM_MTU);  // issue 143
+  if (config_.steam_link_port != 0) open_peer_links();
   begin_attempt();
   return true;
+}
+
+// Steam guest links (design-steam-relay-0144 phase 5; coop/net/peer_links.hpp): a socket on 127.0.0.1 toward the
+// guest helper's link port. Not opened: the links stay off and every stream goes through the server, as before.
+void Client::open_peer_links() {
+  const ENetSocket s = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
+  if (s == ENET_SOCKET_NULL) return;
+  ENetAddress local{};
+  local.host = ENET_HOST_TO_NET_32(0x7f000001u);
+  local.port = 0;
+  if (enet_socket_bind(s, &local) != 0 || enet_socket_set_option(s, ENET_SOCKOPT_NONBLOCK, 1) != 0) {
+    enet_socket_destroy(s);
+    return;
+  }
+  link_socket_ = static_cast<std::intptr_t>(s);
+  PeerLinksConfig c;
+  c.to_helper = [this](std::span<const std::uint8_t> frame) {
+    ENetAddress helper{};
+    helper.host = ENET_HOST_TO_NET_32(0x7f000001u);
+    helper.port = config_.steam_link_port;
+    ENetBuffer buffer{};
+    buffer.data = const_cast<std::uint8_t*>(frame.data());
+    buffer.dataLength = frame.size();
+    enet_socket_send(static_cast<ENetSocket>(link_socket_), &helper, &buffer, 1);
+  };
+  c.to_server = [this](const proto::PeerLink& link) {
+    if (state_ == State::connected) send_raw(link, proto::kChannelSession);
+  };
+  c.log = config_.log;
+  peer_links_ = std::make_unique<PeerLinks>(std::move(c));
+}
+
+void Client::service_peer_links() {
+  if (!peer_links_ || link_socket_ == -1) return;
+  std::uint8_t data[4096];
+  for (int n = 0; n < 256; ++n) {
+    ENetAddress from{};
+    ENetBuffer buffer{};
+    buffer.data = data;
+    buffer.dataLength = sizeof data;
+    const int size = enet_socket_receive(static_cast<ENetSocket>(link_socket_), &from, &buffer, 1);
+    if (size <= 0) break;
+    // Only the helper that let us in, on this PC.
+    if (from.host != ENET_HOST_TO_NET_32(0x7f000001u) || from.port != config_.steam_link_port) continue;
+    auto message = peer_links_->receive(std::span<const std::uint8_t>(data, static_cast<std::size_t>(size)), now_us());
+    if (message && state_ == State::connected) on_connected_message(std::move(*message), proto::kChannelPlayerSamples);
+  }
+  peer_links_->tick(now_us());
 }
 
 void Client::stop() {
@@ -262,6 +315,7 @@ void Client::stop() {
     enet_peer_disconnect_now(peer_, 0);
     peer_ = nullptr;
   }
+  if (peer_links_) peer_links_->clear();
   if (state_ != State::idle) state_ = State::stopped;
   players_.clear();
   clear_shared();
@@ -322,6 +376,7 @@ void Client::end_attempt(DropReason reason) {
     enet_peer_disconnect_now(peer_, 0);
     peer_ = nullptr;
   }
+  if (peer_links_) peer_links_->clear();   // (Steam guest links: none outside the session)
   const bool was_connected = state_ == State::connected;
   // Only a REFUSED name taken keeps the retry window going; any other end
   // of an attempt closes it, so a later name taken gets its full window.
@@ -493,6 +548,7 @@ void Client::service(std::uint32_t wait_ms) {
       }
       check_join_timeouts(now);
       if (ring_moved_ && now >= next_ring_us_) send_ring(now);
+      service_peer_links();
       break;
     case State::waiting_retry:
       if (now >= retry_at_us_) begin_attempt();
@@ -656,6 +712,16 @@ void Client::on_receive(const std::uint8_t* data, std::size_t size,
 }
 
 void Client::on_connected_message(proto::Message message, std::uint8_t channel) {
+  // Steam guest links (peer_links.hpp): offers and ends are the links' own; a stream a link gave already is a double.
+  if (const auto* offer = std::get_if<proto::PeerOffer>(&message)) {
+    if (peer_links_) peer_links_->offer(*offer, player_number_);
+    return;
+  }
+  if (const auto* end = std::get_if<proto::PeerEnd>(&message)) {
+    if (peer_links_) peer_links_->end(*end);
+    return;
+  }
+  if (peer_links_ && !peer_links_->fresh(message)) return;
   // Race mode (coop/protocol/race.hpp): the host's setting, as the server relays it; the world stays ours.
   if (const auto* mods = std::get_if<proto::ModSettings>(&message)) {
     if (const auto race = proto::race_of(mods->settings)) race_ = *race;
@@ -837,8 +903,9 @@ bool Client::apply_room(const proto::Message& message, std::uint8_t channel,
       if (names_asked_.empty()) config_.hello.nickname = name->nickname;  // the next join asks for this one
     }
   } else if (const auto* chat = std::get_if<proto::Chat>(&message)) {
+    // (player 0: the server's own line, a vote or a kick: fix-public-automod-0144)
     const Player* known = find_player(chat->player_number);
-    if (known == nullptr || known->self) return false;
+    if (chat->player_number != proto::kPlayerSelf && (known == nullptr || known->self)) return false;
     event.kind = EventKind::chat;
     event.player = chat->player_number;
     event.text = chat->text;
@@ -940,6 +1007,7 @@ bool Client::send_on(const proto::Message& message, std::uint8_t channel) {
     return false;
   }
   if (!send_raw(message, channel)) return false;
+  if (peer_links_) peer_links_->send(message);   // (Steam guest links: the three streams also by each link)
   if (const auto* sample = std::get_if<proto::PlayerSample>(&message); sample != nullptr && sample->scene) {
     rings_.scene(0, *sample->scene);
   }

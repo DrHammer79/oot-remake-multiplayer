@@ -41,5 +41,8 @@ inline bool TrialArenaBoss() {
     const char* v = std::getenv("LICHII_COOP_TRIAL_ARENA_BOSS");  // NOLINT(concurrency-mt-unsafe): read at a run's start
     return v != nullptr && std::string_view(v) == "1";
 }
+// design-boss-owner-model-0144 phase 1b (key boss_steer_all): every boss whose N4 check passed is steered
+// (CoopBossAim::kSteeredAllBosses), not only the first six. "0"/"off": only the first six, as before.
+inline bool BossSteerAll() { return EnvOnUnlessOff("LICHII_COOP_BOSS_STEER_ALL"); }
 
 }  // namespace CoopCoreSwitches

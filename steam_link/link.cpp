@@ -81,6 +81,9 @@ void Link::quit(const std::string& why) {
     steam_.close(id);
   }
   peers_.clear();
+  for (const auto& [number, member] : links_) steam_.close(member);
+  links_.clear();
+  link_sock_.close();
   if (owner_ != 0) {
     send_text(owner_, "BYE", true);
     steam_.close(owner_);
@@ -187,6 +190,15 @@ void Link::on_event(const SteamEvent& e) {
         pending_[e.id] = now() + config_.pending_ms;
       } else if ((mode_ == Mode::kHello || mode_ == Mode::kOpen) && e.id == owner_) {
         steam_.accept(e.id);
+      } else if (mode_ == Mode::kOpen && e.id != steam_.self() && steam_.lobby_member(lobby_, e.id)) {
+        // Another guest of this lobby (a guest link): only once the game's OPEN names it (the server offered it).
+        bool named = false;
+        for (const auto& [number, member] : links_) named = named || member == e.id;
+        if (named) {
+          steam_.accept(e.id);
+        } else {
+          link_pending_[e.id] = now() + config_.pending_ms;
+        }
       }
       return;
     case SteamEvent::Kind::kSessionFailed:
@@ -219,7 +231,8 @@ void Link::on_control(SteamId peer, const std::string& text) {
         p.number = next_number_++;
         p.last_ms = t;
         it = peers_.emplace(peer, std::move(p)).first;
-        say("PEER " + std::to_string(it->second.number) + " in");
+        say("PEER " + std::to_string(it->second.number) + " in " + std::to_string(it->second.sock.port()) + " " +
+            std::to_string(peer));
       }
       it->second.last_ms = t;
       send_text(peer, kWelcome, true);
@@ -228,7 +241,7 @@ void Link::on_control(SteamId peer, const std::string& text) {
       if (text.rfind("PONG ", 0) == 0) {
         pong(it->second.ping, text, t);
       } else if (text == "BYE") {
-        say("PEER " + std::to_string(it->second.number) + " out");
+        say("PEER " + std::to_string(it->second.number) + " out " + std::to_string(it->second.sock.port()));
         steam_.close(peer);
         peers_.erase(it);
       }
@@ -244,7 +257,13 @@ void Link::on_control(SteamId peer, const std::string& text) {
       return;
     }
     mode_ = Mode::kOpen;
-    say("OPEN " + std::to_string(game_sock_.port()));
+    std::string link_why;
+    if (link_sock_.open(0, link_why)) {   // (guest links; without it the game never answers an offer)
+      say("OPEN " + std::to_string(game_sock_.port()) + " " + std::to_string(link_sock_.port()));
+    } else {
+      log("no guest link port: " + link_why);
+      say("OPEN " + std::to_string(game_sock_.port()));
+    }
     log("the host let this game in");
   } else if (text == "FULL") {
     fail("the host's game is full");
@@ -307,7 +326,7 @@ void Link::host_step(std::uint64_t t) {
     }
     ping_step(it->first, p.ping, std::to_string(p.number), t);
     if (t - p.last_ms > config_.peer_idle_ms) {
-      say("PEER " + std::to_string(p.number) + " out");
+      say("PEER " + std::to_string(p.number) + " out " + std::to_string(p.sock.port()));
       steam_.close(it->first);
       it = peers_.erase(it);
     } else {
@@ -345,6 +364,7 @@ void Link::guest_step(std::uint64_t t) {
     if (from != game_port_) continue;
     steam_.send(owner_, kDataChannel, buf_.data(), static_cast<std::size_t>(size), false);
   }
+  link_step(t);
   ping_step(owner_, host_ping_, "host", t);
   if (host_heard_ != 0 && t - host_heard_ > config_.host_gone_ms) {
     fail("nothing from the host through Steam for a minute");
@@ -373,9 +393,79 @@ void Link::step() {
   }
 }
 
+// Guest links (design-steam-relay-0144 phase 5): the game's frames on the link port go to the member its OPEN
+// named, on channel 2; channel 2 from a member goes to the game only under a link that names that member. No address
+// is ever seen or said: Steam's relays carry it (ICE off), the game knows the member id the server offered.
+void Link::close_link_session(SteamId member) {
+  for (const auto& [number, m] : links_) {
+    if (m == member) return;   // (another link still uses it)
+  }
+  if (member != owner_) steam_.close(member);
+}
+
+void Link::link_frame(const std::uint8_t* data, std::size_t size, std::uint64_t t) {
+  if (size < 3) return;
+  const std::uint16_t number = static_cast<std::uint16_t>(data[1] | (data[2] << 8));
+  if (number == 0) return;
+  if (data[0] == kFrameOpen && size >= 11) {
+    SteamId member = 0;
+    for (int i = 0; i < 8; ++i) member |= static_cast<SteamId>(data[3 + i]) << (8 * i);
+    if (member == 0 || member == owner_ || member == steam_.self() || !steam_.lobby_member(lobby_, member)) {
+      log("a guest link to someone outside this lobby was not opened");
+      return;
+    }
+    links_[number] = member;
+    if (link_pending_.erase(member) != 0) steam_.accept(member);
+    log("guest link " + std::to_string(number) + " open");
+  } else if (data[0] == kFrameData) {
+    const auto it = links_.find(number);
+    if (it == links_.end()) return;
+    std::vector<std::uint8_t> out(data + 1, data + size);   // [u16 link][sealed message]
+    steam_.send(it->second, kLinkChannel, out.data(), out.size(), false);
+  } else if (data[0] == kFrameClose) {
+    const auto it = links_.find(number);
+    if (it == links_.end()) return;
+    const SteamId member = it->second;
+    links_.erase(it);
+    close_link_session(member);
+    log("guest link " + std::to_string(number) + " closed");
+  }
+  (void)t;
+}
+
+void Link::link_step(std::uint64_t t) {
+  for (auto it = link_pending_.begin(); it != link_pending_.end();) {
+    it = t > it->second ? link_pending_.erase(it) : std::next(it);
+  }
+  if (!link_sock_.is_open()) return;
+  std::uint16_t from = 0;
+  for (int n = 0; n < kReceiveBatch; ++n) {
+    const int size = link_sock_.receive(buf_.data(), buf_.size(), from);
+    if (size == -1) break;
+    if (size < 0) continue;
+    if (link_game_port_ == 0) link_game_port_ = from;   // the game's link socket: the first to send here
+    if (from != link_game_port_) continue;
+    link_frame(buf_.data(), static_cast<std::size_t>(size), t);
+  }
+  std::vector<SteamMessage> got;
+  steam_.receive(kLinkChannel, got, kReceiveBatch);
+  for (const SteamMessage& m : got) {
+    if (m.data.size() < 2 || link_game_port_ == 0) continue;
+    const std::uint16_t number = static_cast<std::uint16_t>(m.data[0] | (m.data[1] << 8));
+    const auto it = links_.find(number);
+    if (it == links_.end() || it->second != m.peer) continue;   // only the member that link names
+    std::vector<std::uint8_t> out;
+    out.reserve(m.data.size() + 1);
+    out.push_back(kFrameData);
+    out.insert(out.end(), m.data.begin(), m.data.end());
+    link_sock_.send_to(link_game_port_, out.data(), out.size());
+  }
+}
+
 std::vector<const Udp*> Link::sockets() const {
   std::vector<const Udp*> out;
   if (game_sock_.is_open()) out.push_back(&game_sock_);
+  if (link_sock_.is_open()) out.push_back(&link_sock_);
   for (const auto& [id, p] : peers_) out.push_back(&p.sock);
   return out;
 }

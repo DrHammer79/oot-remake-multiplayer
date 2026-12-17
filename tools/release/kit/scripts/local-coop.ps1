@@ -1,6 +1,7 @@
 # Local co-op: 2 to 4 games on this PC from one start of "Start Squadala.bat", one per player, each with its own
 # controller (docs/play-lan.md, "Two to four players on one PC"). Dot-sourced by play.ps1, which asks how many players
-# (Read-KitLocalPlayers) after its update and game build, then calls Start-KitLocalCoop instead of starting one game.
+# (Read-KitLocalPlayers) after its update, then calls Start-KitLocalCoopV4 instead of starting one game (the 0.13 game's
+# Start-KitLocalCoop went with design-longshot4-install I6; Add-KitLocalCoop and the v3 layouts are still here).
 #
 # What it does:
 #  - Game 1 is the kit's own game (its own saves, coop.ini, logs). It HOSTS the session itself at its start
@@ -1677,11 +1678,6 @@ function Start-KitLocalGame([string]$Exe, [int]$Player, [scriptblock]$Launch = $
 # kit ($Kit), or '' (Controlled folder access off, not known, or the kit not in a protected folder): windows-checks.ps1
 # Get-WcProtectedFolder (its own checks do not run here: $k stays empty). $script:KitLocalProtectedOf: tests.
 $script:KitLocalProtectedOf = $null
-function Get-KitLocalProtected([string]$Kit) {
-    if ($script:KitLocalProtectedOf) { return "$(& $script:KitLocalProtectedOf $Kit)" }
-    $k = $null
-    try { . (Join-Path $PSScriptRoot 'windows-checks.ps1'); return "$(Get-WcProtectedFolder $Kit)" } catch { return '' }
-}
 
 # Row 508 (cause B1): the exes of $Exes that Defender's Controlled folder access blocked since $Since (events 1123
 # blocked / 1124 audited, Microsoft-Windows-Windows Defender/Operational). Bounded (20 events), never fails: @() when
@@ -1904,59 +1900,6 @@ function Get-KitLocalSplitWanted([string]$Kit) {
     try { $text = [System.IO.File]::ReadAllText((Join-Path $Kit 'coop-options.ini')) } catch { }
     return ((Get-KitLocalIniValue $text 'local_split') -eq 'on')   # (row 439: off by default, a window per player; only local_split = on tries it)
 }
-# What the game's answer file says: @{ State = 'on' | 'failed' | 'none'; Views; Why }.
-function Read-KitLocalSplitAnswer([string]$Path) {
-    $text = ''
-    try { $text = [System.IO.File]::ReadAllText($Path) } catch { return @{ State = 'none'; Views = 0; Why = '' } }
-    if ($text -match '^on ([2-4])') { return @{ State = 'on'; Views = [int]$Matches[1]; Why = '' } }
-    if ($text -match '^failed: (.*)') { return @{ State = 'failed'; Views = 0; Why = $Matches[1].Trim() } }
-    return @{ State = 'none'; Views = 0; Why = '' }
-}
-function Start-KitLocalSplit([string]$Kit, [string]$Exe, [int]$Players, [int]$WaitSeconds = 120, [int]$PollMs = 500,
-        [scriptblock]$Launch = $null, [scriptblock]$Close = $null) {
-    if ($Players -lt 2 -or $Players -gt 4 -or -not (Get-KitLocalSplitWanted $Kit)) { return $null }
-    $dir = Split-Path -Parent $Exe
-    $answer = Join-Path $dir $script:KitLocalSplitFile
-    Remove-Item -LiteralPath $answer -Force -ErrorAction SilentlyContinue   # (a stale answer from an earlier start)
-    $keys = $script:KitLocalRunKeys + @('LICHII_COOP_LOCAL_SPLIT')
-    $saved = @{}
-    foreach ($k in $keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
-    $g = $null
-    try {
-        foreach ($k in $keys) { Remove-Item -Path "env:$k" -ErrorAction SilentlyContinue }
-        $env:LICHII_COOP_LOCAL_SPLIT = "$Players"
-        if ($script:KitLocalVramAtLoad) { $env:RX_VK_TEST_VRAM_MB = $script:KitLocalVramAtLoad }   # (one game: no share, the player's own kept)
-        if ($script:KitLocalVoiceAtLoad) { $env:LICHII_COOP_VOICE = $script:KitLocalVoiceAtLoad }   # (one game: its voice as set)
-        Set-KitSessionLists   # (v4: the title waits, design-longshot4-ui 0028; the player's own Field of view)
-        if ($script:KitLocalPlayer1Color) { $env:LICHII_COOP_COLOR = $script:KitLocalPlayer1Color }
-        if ($Launch) { $g = & $Launch } else { $g = Start-Process -FilePath $Exe -WorkingDirectory $dir -PassThru }
-    } finally {
-        foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
-    }
-    if (-not $g) { return $null }
-    Write-Host "Local co-op: split screen for $Players players in one game. Waiting for the game to set up its views ..."
-    $why = "no answer from the game in $WaitSeconds s"
-    $until = (Get-Date).AddSeconds($WaitSeconds)
-    while ($true) {
-        $a = Read-KitLocalSplitAnswer $answer
-        if ($a.State -eq 'on') {
-            Write-Host "Local co-op: split screen on ($($a.Views) views). Load your save or press Continue; each controller gets its own Link and view."
-            return $g
-        }
-        if ($a.State -eq 'failed') { $why = $a.Why; break }
-        if ($g.HasExited) { $why = 'the game closed'; break }
-        if ((Get-Date) -ge $until) { break }
-        Start-Sleep -Milliseconds $PollMs
-    }
-    Write-Host "Local co-op: split screen did not start ($why), so each player gets a window of their own instead." -ForegroundColor Yellow
-    if (-not $g.HasExited) {
-        if ($Close) { & $Close $g } else {
-            [void](Request-KitLocalGameClose $g)   # (row 1507: its own window; killed below when it does not end)
-            try { if (-not $g.WaitForExit(15000)) { $g.Kill() } } catch { }
-        }
-    }
-    return $null
-}
 
 # Has the game in $Folder, started at $Since, logged its button-prompts line (host/prompts.c build(): 'prompts: <face>
 # icons, ...')? Until then it is writing cache\prompts\ (External.bfotf.zs, rsizetable.zs), which every local player's
@@ -2004,125 +1947,6 @@ function Wait-KitLocalPastPrompts($Game, [string]$Folder, [datetime]$Since, [int
 # (play.ps1 then keeps the window open). Game 1 closing during its wait stops the start: no game joins a dead host.
 # $Launch: tests (Start-KitLocalGame's); $PlaceSeconds / $Settle: tests (Set-KitLocalWindows' wait, Get-KitLocalClosed's).
 $script:KitLocalClosed = @()
-function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pause = 12, [scriptblock]$Launch = $null,
-        [int]$PlaceSeconds = 120, [int]$Settle = 10) {
-    $script:KitLocalClosed = @()
-    $game = Split-Path -Parent $Exe
-    $root = Join-Path $game 'local-players'
-    $running = @(Get-Process longshot -ErrorAction SilentlyContinue | Where-Object {
-        $_.Path -and $_.Path.StartsWith(($root.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase) })
-    if ($running) {
-        Write-Host 'Local co-op: games of an earlier local session still run. Close them first, then start again.' -ForegroundColor Yellow
-        return @()
-    }
-    $port = Get-KitLocalPort
-    $password = New-KitLocalPassword
-    $fps = Get-KitLocalFps $Kit
-    $script:KitLocalMusic = Get-KitLocalMusic $Kit   # (local_music: which games play the music, Set-KitLocalEnvironment)
-    $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"   # (with the setup window's colour for player 1: Save-KitLocalSetup)
-    Set-KitLocalPlayer1Name (Join-Path $game 'coop.ini')
-    $split = Start-KitLocalSplit $Kit $Exe $Players
-    if ($split) { return @($split) }
-    # (fix-local-games-memory-share-0143: each game's share of the card, said before any game opens; under Longshot's floor
-    # no game is started, Test-KitLocalVramRefused)
-    $vram = Get-KitLocalVramVerdict $Players
-    Write-KitLocalVramLine $vram
-    if ($vram.Refuse) { Write-KitLocalLog $Kit @($vram.Line); return @() }
-    # (the claimed controllers, held in this PC's pad table until the windows are placed: local-pads.ps1)
-    $script:KitLocalPadNumbers = @(Lock-KitLocalPads $Kit $Players)
-    $folders = @()
-    for ($p = 2; $p -le $Players; $p++) {
-        $inst = Join-Path $root "player$p"
-        foreach ($l in @(Sync-KitLocalInstance $game $inst)) { Write-Host $l -ForegroundColor Yellow }
-        Write-KitLocalPlayer $inst $Kit $p $port $password $fps -Pad $script:KitLocalPadNumbers[$p - 1]
-        $blind = @(Test-KitLocalLinks $game $inst)
-        if ($blind) {
-            foreach ($l in $blind) { Write-Host $l -ForegroundColor Yellow }
-            Write-Host "Local co-op: player $p's game would start without the game's files, so local co-op is not started." -ForegroundColor Yellow
-            Unlock-KitLocalPads $Kit 0
-            return @()
-        }
-        $folders += $inst
-    }
-    Write-KitLocalInstances $game $folders
-    $ram = [math]::Round(((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).TotalPhysicalMemory) / 1GB)
-    if ($ram -and $ram -lt $script:KitGameMemoryGB * $Players) {
-        Write-Host "Local co-op: each game needs about $script:KitGameMemoryGB GB of RAM; this PC has $ram GB for $Players games. It may run slowly." -ForegroundColor Yellow
-    }
-    Write-Host "Local co-op: $Players games on this PC. Game 1 (keyboard and controller 1) hosts; games 2-$Players (controllers 2-$Players) join it."
-    if ($fps -gt 0) { Write-Host "  Every game runs at $fps FPS (coop-options.ini local_fps), so the windows not in front stay smooth." }
-    $exes = @($Exe) + @($folders | ForEach-Object { Join-Path $_ (Split-Path -Leaf $Exe) })
-    Write-Host "Local co-op: $(Get-KitLocalGpuText) for $Players games."   # (row 508 B2: in start-log.txt)
-    $prot = Get-KitLocalProtected $Kit
-    if ($prot) {
-        Write-Host "Local co-op: Controlled folder access (Windows Security) protects $prot, where this kit is. If a game closes at once, allow each player's game there too: $(($exes | Select-Object -Skip 1) -join ', ')" -ForegroundColor Yellow
-    }
-    $began = Get-Date
-    Write-Host "Starting $Players games one after another (up to a minute each). KEEP THIS WINDOW OPEN until it says all games started." -ForegroundColor Yellow
-    $games = @(); $starts = @(); $who = @(); $said = @{}
-    $hostLost = $false
-    $saved = @{}
-    foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
-    $layout = Get-KitLocalLayout $Players -Kit $Kit
-    try {
-        for ($p = 1; $p -le $Players; $p++) {
-            $exeN = $exes[$p - 1]
-            Set-KitLocalEnvironment $p $port $password $fps (Get-KitLocalPlayerShape $layout $p (Split-Path -Parent $exeN)) -VramMB $vram.Share -GameDir (Split-Path -Parent $exeN)
-            $since = Get-Date
-            $g = $null
-            try { $g = Start-KitLocalGame $exeN $p $Launch } catch { Write-Host "Local co-op: game $p did not start: $($_.Exception.Message)" -ForegroundColor Red }
-            if (-not $g) {
-                $said[$p] = $true
-                Write-KitLocalLog $Kit @("Local co-op: game $p did not start.")
-                if ($p -eq 1) { $hostLost = $true; break }
-                continue
-            }
-            $games += $g; $starts += $since; $who += $p
-            if ($p -ge $Players) { continue }
-            # (game 1 first: it hosts; the first player in hosts. Each next game only once this one is past its prompts:
-            # the games share cache\prompts\, design-crash-0433)
-            Write-Host "Local co-op: game $p of $Players started; waiting for it before game $($p + 1) ..."
-            $tp = $p
-            $why = Wait-KitLocalPastPrompts $g (Split-Path -Parent $exeN) $since $Pause -Tick { param($s) Write-Host "  still waiting for game $tp ($s s) ..." }.GetNewClosure()
-            if ($why -ne 'exited') { continue }
-            $lines = @(Get-KitLocalClosedLine $p $g $exeN $since -Layout v3)
-            $said[$p] = $true
-            if ($p -eq 1) {
-                $lines += 'Local co-op: no other game was started (they would join game 1, which closed).'
-                $hostLost = $true
-            }
-            foreach ($l in $lines) { Write-Host $l -ForegroundColor Red }
-            Write-KitLocalLog $Kit $lines
-            if ($hostLost) { break }
-        }
-    } finally {
-        foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
-    }
-    if ($hostLost) {
-        if (-not $said[1]) { Write-KitLocalLog $Kit @('Local co-op: game 1 (the host) did not start; no other game was started.') }
-        $script:KitLocalClosed = @(1)
-        Unlock-KitLocalPads $Kit 0   # (game 1 lost: the launcher lets go of its numbers now)
-        return @()
-    }
-    Write-Host $(if ($games.Count -eq $Players) { "Local co-op: all $Players games started." } else { "Local co-op: $($games.Count) of $Players games started." })
-    Write-Host 'Local co-op: placing the windows (keep this window open) ...'
-    $placing = Set-KitLocalWindows $games $PlaceSeconds $layout
-    Unlock-KitLocalPads $Kit
-    $closed = @(Get-KitLocalClosed $games $starts[-1] $Settle $who)
-    Write-Host "Local co-op: $($placing.Placed) of $Players windows placed."
-    foreach ($p in $closed) {
-        if ($said[$p]) { continue }
-        $i = [array]::IndexOf($who, $p)
-        $lines = @(Get-KitLocalClosedLine $p $games[$i] $exes[$p - 1] $began -Layout v3)
-        foreach ($l in $lines) { Write-Host $l -ForegroundColor Red }
-        Write-KitLocalLog $Kit $lines
-    }
-    $script:KitLocalClosed = @($closed + @($said.Keys) | Sort-Object -Unique)
-    if ($closed -notcontains 1) {
-        Write-Host '  In each game, load your save or press Continue as usual. Closing game 1 ends the session.'
-    }
-    return $games
-}
 
 # ---- Longshot 4 local co-op (design-longshot4-install section 3, phase I1b) ----
 # One game folder, one PROFILE per player: player 1 the Squadala profile, 2-4 profileB-D (Get-KitV4ProfileDir), each

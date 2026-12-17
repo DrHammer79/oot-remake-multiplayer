@@ -71,6 +71,7 @@
 #include "coop_horse_guard.h"
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
+#include "coop_boss_guard.h"
 #include "coop_brain_state.h"
 #include "coop_boss_orders.h"
 #include "coop_boss_shooter_table.h"
@@ -3328,6 +3329,13 @@ public:
                                        return CoopBossShooter::TheTable().Step(guest, after_call, result,
                                                                                TheBossMain().load(), now_ms);
                                    });
+                // design-boss-owner-model-0144 P2: boss copies held unhittable with their owner's (coop_boss_guard.h).
+                CoopSvc::AddCaller(CoopBossGuard::Table::kCallerOrder,
+                                   [](CoopPuppet::Guest& guest, bool after_call,
+                                      std::uint64_t result, std::uint64_t) {
+                                       return CoopBossGuard::TheTable().Step(guest, after_call, result,
+                                                                             TheBossMain().load());
+                                   });
                 // Twinrova hand-over: our bullets' wakes, read only (coop_boss_shots.h).
                 CoopSvc::AddCaller(CoopBossShots::Table::kCallerOrder,
                                    [](CoopPuppet::Guest& guest, bool after_call,
@@ -3726,7 +3734,18 @@ public:
                     LOG_INFO(Core, "coop: bosses: {}", note);
                 }
                 for (const std::string& line : board.TakeFightLines()) {  // design-boss-sync-adult2 P0
-                    LOG_INFO(Core, "coop: bosses: fight: {}", line);
+                    // design-boss-owner-model-0144 P2: the owner's copy delay and its starved share, beside it.
+                    std::string copies;
+                    {  // (a copy's line names its owner: "copy pN"; our own boss's line names us)
+                        const int owner = CoopBrainState::FightLineOwner(line);
+                        if (owner > 0 && owner <= coop::protocol::kMaxPlayers && owner != sync_.Self()) {
+                            const auto [extra, starved] =
+                                CoopCopyDelay::Instance().Brief(static_cast<std::uint8_t>(owner));
+                            copies = " | copies: delay +" + std::to_string(extra / 1000) + " ms, starved " +
+                                     std::to_string(starved) + "%";
+                        }
+                    }
+                    LOG_INFO(Core, "coop: bosses: fight: {}{}", line, copies);
                 }
                 // Row 149: a boss resumed on a hand-over whose move state then differed chooses again.
                 for (const std::uint64_t changed : board.TakeChanged()) {
@@ -6682,6 +6701,13 @@ private:
                     // design-enemy-status-looks P1: its bad condition (frozen ...), sent while one is on (component 34).
                     s.status = CoopStatus::ReadStatus(g, a);
                 }
+                // design-boss-owner-model-0144 P2: a boss or part's own "takes no hit now", sent by its owner
+                // (component 38) for its copies' weak point (CoopBossGuard).
+                if (CoopObjects::IsBossOrPart(s.name)) {
+                    if (const CoopBossNative::HitGuard hg = ReadHitGuard(r, a); hg.read) {
+                        s.guard = hg.TakesNoHit();
+                    }
+                }
                 // Its life, read between two reads of its hit id (NewHits).
                 const auto life_value = LifeValue(r, a);
                 std::optional<s32> life_read;
@@ -9150,6 +9176,20 @@ private:
         std::erase_if(poses, [this](const PoseWrite& w) { return world_.Places(w.address); });
         world_.Poses(now_us, poses);
         sync_.TakeTakeoverPlaces(now_us, poses);  // design-boss-owner-model-0144 P1c: a boss handed to us, at its old owner's place
+        {
+            // design-boss-owner-model-0144 P2: each boss copy held unhittable while its owner's is (CoopBossGuard).
+            std::vector<CoopObjects::Sync::GuardWant> guards;
+            sync_.Guards(now_us, guards);
+            std::vector<CoopBossGuard::Table::Want> wants;
+            wants.reserve(guards.size());
+            for (const auto& w : guards) {
+                wants.push_back({w.address, w.closed});
+            }
+            CoopBossGuard::TheTable().Set(std::move(wants));
+            for (std::string& line : CoopBossGuard::TheTable().TakeNotes()) {
+                LOG_INFO(Core, "coop: bosses: guard: {}", line);
+            }
+        }
         // Row 178: our own boss that fell out of its room goes back to its fight start, by the same call.
         for (const auto& [actor, start] : CoopBossNative::TheTable().TakeReturns()) {
             // Row 287: and in its battle move state (the put-back moves the body only; left in its knock-down's
@@ -9197,6 +9237,10 @@ private:
         // to act on our Link (issue 101; no play to give back: its brain is let run instead).
         for (const u64 a : CoopBossNative::TheTable().TakeOwnWants()) {
             sync_.NoteOwnBrainWant(a, now_us);
+        }
+        // fix-gohma-start-0144: a boss copy's own AI left its owner's pre-battle ceiling wait (our Link looked up).
+        for (const u64 a : CoopBossNative::TheTable().TakeOwnFinds()) {
+            sync_.NoteOwnFind(a, now_us);
         }
         // Issue 239: a followed copy was written where the Follower drew it, not where it was wished.
         const auto drawn = TheMover().Drawn();

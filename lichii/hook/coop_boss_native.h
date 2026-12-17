@@ -855,6 +855,12 @@ public:
     // The plain enemy copies whose own brain asked for another brain verb than their owner's since the last
     // call (skipped at the wrap): their own AI wants to act here. At most kMaxWants kept.
     std::vector<std::uint64_t> TakeOwnWants();
+    // fix-gohma-start-0144: the boss copies (not plain) whose own AI asked another brain verb than the owner's, or
+    // started another move than the owner's put one, since the last call (skipped at the wrap). In a pre-battle
+    // wait that is its own game's Link starting the fight (Gohma's look-up find: her brain perceives only the Link
+    // of the game it runs in); the Sync reads it only while the owner's boss waits on its ceiling
+    // (WaitsOnCeilingForLink), so a fight's own other moves claim nothing. At most kMaxWants kept.
+    std::vector<std::uint64_t> TakeOwnFinds();
     // Row 178: our own bosses that fell kFallBelowStart below their fight start since the last call, each with
     // that start (its first seen place): put back there (coop_objects Place, as a copy is placed).
     std::vector<std::pair<std::uint64_t, coop::protocol::Vec3>> TakeReturns();
@@ -1398,6 +1404,8 @@ private:
     // every frame never keeps the others waiting (dozens of plain enemies share the one call a frame).
     std::uint64_t served_ = 0;
     std::vector<std::uint64_t> wants_;  // (TakeOwnWants)
+    std::vector<std::uint64_t> finds_;  // (TakeOwnFinds)
+    void NoteFind(const Entry& e);
     std::vector<std::pair<std::uint64_t, coop::protocol::Vec3>> returns_;  // (TakeReturns)
     // One entry's turn in Step. True: Step ends with `call` (a call, or none while the block is asked).
     bool StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::uint64_t main_base,

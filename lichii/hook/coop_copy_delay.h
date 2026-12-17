@@ -20,6 +20,7 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -132,6 +133,16 @@ public:
         return out;
     }
 
+    // design-boss-owner-model-0144 P2: `owner`'s copies now, for the boss fight line: its extra delay and the starved
+    // share of its moving copies' draws in the current window (kWindowUs; percent, 0 with no draw yet).
+    std::pair<std::uint64_t, std::uint64_t> Brief(std::uint8_t owner) const {
+        if (!Valid(owner)) return {0, 0};
+        std::lock_guard lock(mutex_);
+        const Owner& o = owners_[owner];
+        const std::uint64_t share = o.window_shows ? (100 * o.window_starved) / o.window_shows : 0;
+        return {Extra()[owner].load(std::memory_order_relaxed), share};
+    }
+
     // A new session (or a test): every owner starts at no extra.
     void Reset() {
         std::lock_guard lock(mutex_);
@@ -154,7 +165,7 @@ private:
         static std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> extra{};
         return extra;
     }
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::array<Owner, coop::protocol::kMaxPlayers + 1> owners_{};
 };
 

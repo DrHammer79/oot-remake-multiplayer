@@ -573,7 +573,9 @@ TEST_CASE("check_received checks direction, channel and player field") {
   CHECK(check_received(Chat{2, "hi"}, Sender::server, kChannelSession) == Error::none);
   // A client may not claim to be someone; the server always says who.
   CHECK(check_received(Chat{2, "hi"}, Sender::client, kChannelSession) == Error::wrong_sender);
-  CHECK(check_received(Chat{0, "hi"}, Sender::server, kChannelSession) == Error::wrong_sender);
+  // (a CHAT with 0 from the server is its own line: fix-public-automod-0144; any other type with 0 is not)
+  CHECK(check_received(Chat{0, "hi"}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Whisper{0, 2, "hi"}, Sender::server, kChannelSession) == Error::wrong_sender);
   CHECK(check_received(PlayerStatus{3, 0}, Sender::client, kChannelSession) ==
         Error::wrong_sender);
   CHECK(check_received(test::full_sample(), Sender::client, kChannelPlayerSamples) ==
@@ -5146,4 +5148,25 @@ TEST_CASE("an event ring has its number, channel, layout and refusals (build-syn
   CHECK_FALSE(ring_lane_of(MessageType::damage));
   CHECK_FALSE(ring_lane_of(MessageType::player_pose));
   CHECK_FALSE(ring_lane_of(MessageType::event_ring));
+}
+
+TEST_CASE("object samples carry the owner's boss guard, component 38 (design-boss-owner-model-0144 P2)") {
+  CHECK(static_cast<int>(ObjectComponent::guard) == 38);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  s.state.guard = object_guard::takes_no_hit;
+  Message back;
+  const Bytes wire = must_encode(s);
+  REQUIRE(decode(wire, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  s.state.guard = std::uint8_t{0};  // (open: sent too, so a copy opens with its owner)
+  REQUIRE(decode(must_encode(s), back) == Error::none);
+  REQUIRE(std::get<ObjectSample>(back).state.guard);
+  CHECK(*std::get<ObjectSample>(back).state.guard == 0);
+  // 2 + 2 header + 1 byte over the plain sample; none: absent.
+  ObjectSample plain = s;
+  plain.state.guard.reset();
+  CHECK(wire.size() == must_encode(plain).size() + 5);
+  REQUIRE(decode(must_encode(plain), back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.guard);
 }

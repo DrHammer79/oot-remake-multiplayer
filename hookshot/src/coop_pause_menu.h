@@ -562,6 +562,8 @@ private:
     // there is one, "None" when none could be made (the page's help says why).
     std::string CodeValue() const;
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
+    // The Approve joins rows' value: a public game's own (public_approve_joins, on unless turned off), else approve_joins.
+    bool ApproveJoinsChoice() const { return options_.public_game ? options_.public_approve_joins : options_.approve_joins; }
     int HvPages() const;         // More rules' pages
     int HvSetupPages() const;    // the setup page's pages: the setup, the players (5 a page), the checklist
     std::string HvNameOf(std::uint8_t number) const;

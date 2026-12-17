@@ -18,6 +18,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_boss_door.cpp"
     "${_coop_hook}/coop_boss_watch.cpp"
     "${_coop_hook}/coop_boss_aim.cpp"
+    "${_coop_hook}/coop_boss_guard.cpp"
     "${_coop_hook}/coop_boss_ask.cpp"
     "${_coop_hook}/coop_teleport.cpp"
     "${_coop_hook}/coop_teleport_game.cpp"

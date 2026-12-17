@@ -123,7 +123,7 @@ std::vector<std::string> Session::key_bans() const {
 }
 
 bool Session::connected(ConnectionId id, std::uint64_t now_us,
-                        std::optional<std::uint32_t> address) {
+                        std::optional<std::uint32_t> address, std::optional<std::uint16_t> port) {
   if (id >= kLocalPlayerIds) return false;  // (the local players' numbers)
   if (!config_.allowed.empty()) {
     const bool ok = address && std::any_of(config_.allowed.begin(), config_.allowed.end(),
@@ -135,8 +135,10 @@ bool Session::connected(ConnectionId id, std::uint64_t now_us,
       return false;
     }
   }
-  if (address) {
-    if (auto it = wrong_guesses_.find(*address);
+  // (a relayed guest by its relay source, so one guesser no longer blocks every relayed player: fix-public-kick-ban)
+  const std::string source = source_of(address, port);
+  if (const std::string key = guess_key(address, source); !key.empty()) {
+    if (auto it = wrong_guesses_.find(key);
         it != wrong_guesses_.end() && now_us < it->second.blocked_until) {
       ++stats_.password_blocked;
       return false;
@@ -151,8 +153,39 @@ bool Session::connected(ConnectionId id, std::uint64_t now_us,
   c.connected_at = now_us;
   c.last_heard = now_us;
   c.address = address;
+  c.port = port;
+  c.source = source;
   connections_[id] = std::move(c);
   return true;
+}
+
+std::string Session::source_of(std::optional<std::uint32_t> address, std::optional<std::uint16_t> port) const {
+  if (!relay_source_ || !address || !port || ipv4_of(*address) != 0x7F000001u) return {};
+  const auto tag = relay_source_(*port);
+  if (!tag) return {};
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string out = "s:";
+  for (const std::uint8_t b : *tag) {
+    out += kHex[b >> 4];
+    out += kHex[b & 15];
+  }
+  return out;
+}
+
+std::string Session::guess_key(std::optional<std::uint32_t> address, const std::string& source) {
+  if (!source.empty()) return source;
+  return address ? "a:" + std::to_string(*address) : std::string();
+}
+
+bool Session::kick_held(const std::string& id, const std::string& source, std::optional<std::uint32_t> address,
+                        std::uint64_t now_us) const {
+  if (kick_holds_.empty()) return false;
+  const auto held = [&](const std::string& key) {
+    const auto it = kick_holds_.find(key);
+    return it != kick_holds_.end() && now_us < it->second;
+  };
+  return held(id) || (!source.empty() && held(source)) ||
+         (address && (ipv4_of(*address) >> 24) != 127 && held("a:" + std::to_string(*address)));
 }
 
 std::size_t Session::half_open_count(std::uint32_t address) const {
@@ -313,9 +346,11 @@ void Session::on_join_proof(ConnectionId id, Connection& c, const JoinProof& pro
   c.key_pair.reset();
   c.hello_packet.clear();
   c.challenge_packet.clear();
+  // The relay's source tag may come a moment after the first datagram: looked up again before it is needed.
+  if (c.source.empty()) c.source = source_of(c.address, c.port);
   if (!right) {
     ++stats_.bad_password;
-    note_wrong_password(c.address, now_us);
+    note_wrong_password(c, now_us);
     refuse(id, c, RefuseReason::bad_password, now_us, "wrong join password");
     return;
   }
@@ -356,14 +391,15 @@ void Session::on_join_proof(ConnectionId id, Connection& c, const JoinProof& pro
   }
 }
 
-void Session::note_wrong_password(std::optional<std::uint32_t> address, std::uint64_t now_us) {
-  if (!address || config_.max_wrong_passwords == 0) return;
+void Session::note_wrong_password(const Connection& c, std::uint64_t now_us) {
+  const std::string key = guess_key(c.address, c.source);
+  if (key.empty() || config_.max_wrong_passwords == 0) return;
   // A hard cap besides the sweep in tick: ENet's connect handshake means
   // each entry is a real address that answered, but keep memory bounded.
-  if (wrong_guesses_.size() >= kMaxWrongGuessAddresses && !wrong_guesses_.contains(*address)) {
+  if (wrong_guesses_.size() >= kMaxWrongGuessAddresses && !wrong_guesses_.contains(key)) {
     return;
   }
-  WrongGuesses& g = wrong_guesses_[*address];
+  WrongGuesses& g = wrong_guesses_[key];
   if (g.count == 0 || now_us - g.first_at >= config_.wrong_password_window_us) {
     g.count = 0;
     g.first_at = now_us;
@@ -372,11 +408,12 @@ void Session::note_wrong_password(std::optional<std::uint32_t> address, std::uin
     g.blocked_until = now_us + config_.wrong_password_block_us;
     g.count = 0;
     // No address in the log: the log may be sent to others (collect-logs).
-    log("too many wrong join passwords from one address: it is turned away for " +
-        std::to_string(config_.wrong_password_block_us / 1'000'000) + " s" +
-        // Through a relay every guest is this PC (relay_link.hpp): name it,
+    log(std::string(c.source.empty() ? "too many wrong join passwords from one address"
+                                      : "too many wrong join passwords from one relayed player") +
+        ": it is turned away for " + std::to_string(config_.wrong_password_block_us / 1'000'000) + " s" +
+        // Through a relay without source tags (an old relay) every guest is this PC (relay_link.hpp): name it,
         // since the block then turns away all new relayed players.
-        (*address == 0x7F000001u
+        (c.source.empty() && c.address && ipv4_of(*c.address) == 0x7F000001u
              ? std::string(" (it is this PC's own address: with a relay that is every relayed player, "
                            "so new ones wait too; players already in stay)")
              : std::string()));
@@ -407,10 +444,24 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     refuse(id, c, RefuseReason::bad_name, now_us);
     return;
   }
-  if (lobby_banned(lobby_id(hello.nickname, player_key, std::nullopt, 0), hello.nickname, c.address)) {
+  if (lobby_banned(lobby_id(hello.nickname, player_key, std::nullopt, 0), hello.nickname, c.address, c.source)) {
     ++stats_.lobby_banned;
     refuse(id, c, RefuseReason::banned, now_us, "banned by the host");
     return;
+  }
+  // A public game (fix-public-kick-ban-0144): a kicked player waits out its hold, under any name or key from the
+  // same source; and nobody joins without a key (nothing to keep it out by). The first player in hosts.
+  if (config_.public_game && (config_.dedicated || player_count() != 0)) {
+    if (kick_held(lobby_id(hello.nickname, player_key, std::nullopt, 0), c.source, c.address, now_us)) {
+      ++stats_.kick_held;
+      refuse(id, c, RefuseReason::kicked, now_us, "kicked a short while ago: held out of this public game");
+      return;
+    }
+    if (!player_key) {
+      ++stats_.keyless_refused;
+      refuse(id, c, RefuseReason::no_player_key, now_us, "no player key: a public game takes only players with one");
+      return;
+    }
   }
   // Seed gate (docs/seed-gate.md): only the host's randomizer seed, exactly, or none when the host plays none. Before
   // a rejoin takes an old place and before the host is asked: the host is never asked about a game it can't play with.
@@ -906,6 +957,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_join_partner(id, c, *j);
     return;
   }
+  if (const auto* link = std::get_if<PeerLink>(&message)) {   // (Steam guest links: never relayed)
+    on_peer_link(id, c, *link);
+    return;
+  }
   if (std::holds_alternative<FlagSet>(message)) {
     on_flag_set(id, c, message, received_us);
     return;
@@ -1027,6 +1082,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   if (std::holds_alternative<BossAlive>(message)) {
     if (id != host_) {
       ++stats_.boss_alive_refused;
+      note_refused(c, "host-only messages", now_us);
       return;
     }
     set_sender(message, c.number);
@@ -1044,6 +1100,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     const bool from_host = host_ && *host_ == id;
     if (digest != from_host) {
       ++stats_.flag_digests_refused;
+      if (digest) note_refused(c, "host-only messages", now_us);   // (an ask from the host: a host change in flight)
       return;
     }
     std::uint64_t& last = digest ? c.flag_digest_us : c.flag_digest_ask_us;
@@ -1212,6 +1269,15 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   if (std::holds_alternative<Whisper>(message)) {
     on_whisper(id, c, message);
     return;
+  }
+  // fix-public-automod-0144: "/votekick N" is the server's, never relayed (a server before 0.14.4 relays it as a line).
+  if (const auto* chat = std::get_if<Chat>(&message)) {
+    std::string head = chat->text.substr(0, 10);
+    std::transform(head.begin(), head.end(), head.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (head == "/votekick" || head == "/votekick ") {
+      on_vote_kick(id, c, chat->text, now_us);
+      return;
+    }
   }
   if (auto* voice = std::get_if<VoiceFrame>(&message)) {
     if ((lobby_mutes_of(c) & lobby_mute::voice) != 0) {
@@ -1537,10 +1603,33 @@ void Session::tell_difficulty_change(ConnectionId except) {
 void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uint64_t now_us) {
   if (std::holds_alternative<ModSettings>(message) && (!host_ || *host_ != id)) {
     ++stats_.mod_settings_refused;
+    note_refused(c, "host-only messages", now_us);
     return;
   }
   set_sender(message, c.number);
   if (const auto* list = std::get_if<ModList>(&message)) {
+    // fix-public-automod-0144: a public or dedicated game takes no mod change mid-game (a game that brings in a
+    // griefing mod after it joined): another set of mods, another version, or a known hash that changes is kicked by
+    // the server; hashes found later (zero before) are no change. Not relayed.
+    if (c.mods && self_moderated() && config_.auto_kick_refusals != 0) {
+      const auto changed = [](const ModList& was, const ModList& now) {
+        if (was.mods.size() != now.mods.size()) return true;
+        for (const ModEntry& e : now.mods) {
+          const auto it = std::find_if(was.mods.begin(), was.mods.end(), [&](const ModEntry& w) { return w.id == e.id; });
+          if (it == was.mods.end() || it->version != e.version) return true;
+          if (it->hash != ModHash{} && e.hash != ModHash{} && it->hash != e.hash) return true;
+        }
+        return false;
+      };
+      // (review-0144-bz: a change that makes the list the host's, as the mods gate asks, is no griefing)
+      const auto host = host_ ? connections_.find(*host_) : connections_.end();
+      const bool now_host_s = host != connections_.end() && host->first != id && host->second.mods &&
+                              mods_same(*host->second.mods, *list);
+      if (changed(*c.mods, *list) && !now_host_s) {
+        if (c.auto_kick_why.empty()) c.auto_kick_why = "changed its mods mid-game";
+        return;
+      }
+    }
     c.mods = *list;
     log("player " + std::to_string(c.number) + " runs " + std::to_string(list->mods.size()) + " shared mods");
   } else {
@@ -2982,7 +3071,12 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
       // its owner (TurnRule::stun_stays: King Dodongo) is not handed over. The DAMAGE 0 above went to the owner, whose
       // game replays the stun's hit record (ReplayStuns): its own AI takes the stun, every copy follows. A hand-over
       // here came mid-roll or mid-move and gave the stunner's body (where its copy ate the bomb) the old owner's roll.
-      if (turn_rule(root->actor, config_.boss_turn_us, config_.boss_turn_table).stun_stays) {
+      // design-boss-owner-model-0144 P3: every boss's stun is its owner's to apply (boss_stun_to_owner), when the
+      // DAMAGE 0 carries the stun's hit record: that record is what the owner's game replays (ReplayStuns skips a stun
+      // without one). A stun with none (an older game, a weak-point hit that moved no hit id) would be lost there, so
+      // it takes the way back below (the stunner gets the boss, where the stun already is).
+      if ((config_.boss_stun_to_owner && d.hit_record) ||
+          turn_rule(root->actor, config_.boss_turn_us, config_.boss_turn_table).stun_stays) {
         ++f.kept_one_owner;
         ++stats_.boss_stun_kept;
         root->stun_retry.reset();
@@ -3030,7 +3124,7 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
       return;  // a boss is not moved by the distance rule below
     }
     // A hit that takes life stays with the owner (gohma-sync): only a stun (above). With boss_hit_handover: both holds.
-    if (d.amount != 0 && config_.boss_hit_handover && root->owner && *root->owner != id && !orders_root(*root) &&
+    if (d.amount != 0 && config_.boss_hit_handover && !config_.boss_one_owner && root->owner && *root->owner != id && !orders_root(*root) &&
         !root->ask && !busy(c) &&
         has_loaded(id, *root) && !root->unready.contains(id) &&
         (root->hitter_changed_at == 0 || now_us - root->hitter_changed_at >= config_.boss_hitter_cooldown_us) &&
@@ -3510,6 +3604,7 @@ boss_parts::Pick Session::part_owner(const Object& o, ConnectionId owner, std::u
   v.reach_m = config_.boss_turn_m;
   v.join = root.parts_join;  // 6a
   v.hold = root.join_hold;
+  v.one_owner = config_.boss_one_owner;  // design-boss-owner-model-0144 P1a: first pick and owner unfit only
   for (ConnectionId id : o.present) {
     const auto it = connections_.find(id);
     if (it == connections_.end()) continue;
@@ -3628,6 +3723,41 @@ bool Session::keeps_stun(Object& o, const Connection& owner, bool owner_cut, std
   return true;
 }
 
+bool Session::keeps_busy(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us) {
+  if (keeps_roll(o, owner, owner_cut, now_us)) {
+    ++stats_.boss_kept_mid_roll;
+    return true;
+  }
+  if (keeps_stun(o, owner, owner_cut, now_us)) {
+    ++stats_.boss_kept_mid_stun;
+    return true;
+  }
+  // design-boss-owner-model-0144 P1a: any attack of its own, as a roll and a stun. Handed over mid-attack, the new
+  // owner's AI chose again from its copy's place; an owner whose game still runs the attack ends it first.
+  if (!o.boss || o.root || (owner.status & status::loading) != 0 || owner.paused_since != 0 || owner_cut) return false;
+  if (!mid_attack(o, now_us)) return false;
+  ++stats_.boss_kept_mid_attack;
+  if (o.busy_said_at != o.attack_began_at) {
+    o.busy_said_at = o.attack_began_at;
+    log("boss one owner: " + (o.actor.empty() ? std::string("a boss") : o.actor) + " of player " +
+        std::to_string(owner.number) + " attacks on in its owner's game (" + unfit_why(owner, now_us) +
+        "): no hand-over until the attack ends");
+  }
+  return true;
+}
+
+bool Session::one_owner_fight(Object& o, ConnectionId owner, std::uint64_t now_us) {
+  if (!config_.boss_one_owner || !o.boss || o.root) return false;
+  if (!in_fight(o, now_us)) {
+    o.one_owner_fight = 0;
+    return false;
+  }
+  if (o.one_owner_fight == 0 && !pre_battle(o) && !plays_event(o) && !o.unready.contains(owner)) {
+    o.one_owner_fight = stamp(now_us);
+  }
+  return o.one_owner_fight != 0;
+}
+
 bool Session::unfit_owner(const Connection& c, std::uint64_t now_us) const {
   if (c.status & status::loading) return true;
   // Downed (or out): its enemies go to a player still up, whose game's AI
@@ -3723,6 +3853,7 @@ std::optional<ConnectionId> Session::next_turn(Object& o, ConnectionId owner, st
   const TurnRule rule = o.boss ? turn_rule(o.actor, config_.boss_turn_us, config_.boss_turn_table)
                                : TurnRule{1, config_.boss_turn_us, false};
   if (rule.steered) return std::nullopt;  // design-boss-target-steer-0142: one owner, the boss goes at each player
+  if (o.boss && config_.boss_one_owner) return std::nullopt;  // design-boss-owner-model-0144 P1a: every boss
   if (now_us - turn_began < rule.min_us) return std::nullopt;
   // A plain enemy (ai-turns): only a kind its owner's game lists (takes_turns: the hook's big melee kinds), and at
   // most one move per enemy_turn_gap_us (report 138's shuttle).
@@ -4067,7 +4198,11 @@ void Session::log_boss_fight(Object& o, std::uint64_t now_us, bool end) {
       ", stunner unfit " + std::to_string(f.refused_unfit) + ", finish " + std::to_string(f.refused_finish) +
       "; refused stuns asked again: given " + std::to_string(f.again_given) + ", owner stunned too " +
       std::to_string(f.again_met) + ", lapsed " + std::to_string(f.again_lapsed) + "; kept with the owner " +
-      std::to_string(f.kept_one_owner) + (end ? " (its end)" : ""));
+      std::to_string(f.kept_one_owner) + (end ? " (its end)" : "") +
+      (config_.boss_one_owner ? "; one owner: hand-overs " + std::to_string(changes) + " (unfit " +
+                                    std::to_string(f.unfit) + ", gone " + std::to_string(f.gone) + ", stun " +
+                                    std::to_string(f.stun) + ", turns " + std::to_string(f.turn) + ")"
+                              : std::string()));
   if (end) {
     f = Object::FightLog{};
     f.ended = true;  // no more lines in this finish
@@ -4304,6 +4439,17 @@ void Session::change_owner(const ObjectId& oid, Object& o, std::optional<Connect
       ++f.unready;
     } else {
       ++f.other;
+      if (why.rfind("its owner let go of it", 0) == 0) {
+        ++f.gone;
+      } else if (why.rfind("its owner is unfit", 0) == 0 || why.find("cutscene of its own") != std::string::npos) {
+        ++f.unfit;
+      }
+    }
+    if (config_.boss_one_owner && why.rfind("a stun by a copy", 0) == 0) {
+      const auto to = connections_.find(*next);
+      log("boss one owner: stun exception: " + (o.actor.empty() ? std::string("a boss") : o.actor) + " -> player " +
+          (to != connections_.end() ? std::to_string(to->second.number) : std::string("?")) +
+          " (a stun by a copy still hands it over until the owner applies stuns)");
     }
     f.changed = true;
   }
@@ -4581,6 +4727,18 @@ void Session::run_ownership(std::uint64_t now_us) {
         }
         if (!busy_part) r->second.join_hold = false;
       }
+      // design-boss-owner-model-0144 P4 (boss_parts_follow_root): the root's owner runs it, as a plain part.
+      if (config_.boss_parts_follow_root) {
+        if (auto r = objects_.find(*o.root); r != objects_.end() && r->second.owner && has_loaded(*r->second.owner, o)) {
+          const ConnectionId root_owner = *r->second.owner;
+          if (root_owner != owner && !r->second.ask &&
+              ask_handover(oid, o, root_owner, now_us, "a boss part follows its root's owner (one owner)")) {
+            ++stats_.boss_part_moves;
+            log_part_move(o, root_owner, "follows its root's owner");
+          }
+          continue;
+        }
+      }
       if (const auto pick = part_owner(o, owner, now_us); pick.to && *pick.to != owner) {
         std::string why = boss_parts::why_text(pick.why);
         if (pick.why == boss_parts::Why::owner_unfit) {
@@ -4615,13 +4773,20 @@ void Session::run_ownership(std::uint64_t now_us) {
     // An owner whose game stands still gives it up, fight or not; a boss's sooner (its AI fights its Link alone).
     // A boss also leaves an owner held in a cutscene of its own game (row 164 follow-up), for a game in none.
     const bool owner_cut = owner_in_own_cutscene(owner, oc, o, now_us);
+    // design-boss-owner-model-0144 P1a (boss_one_owner): once a boss's fight began, only the unfit rule below (and
+    // its owner leaving) moves it; the first-pick rules (unready, pre-battle finder, grab, near) are off.
+    const bool fought = one_owner_fight(o, owner, now_us);
     if (unfit_owner(oc, now_us) || ((o.boss || in_fight(o, now_us)) && unfit_fight_owner(oc, now_us)) || owner_cut) {
-      if (keeps_roll(o, oc, owner_cut, now_us)) {
+      if (config_.boss_one_owner && o.boss) {
+        if (keeps_busy(o, oc, owner_cut, now_us)) {
+          o.candidate.reset();
+          continue;
+        }
+      } else if (keeps_roll(o, oc, owner_cut, now_us)) {
         ++stats_.boss_kept_mid_roll;
         o.candidate.reset();
         continue;
-      }
-      if (keeps_stun(o, oc, owner_cut, now_us)) {
+      } else if (keeps_stun(o, oc, owner_cut, now_us)) {
         ++stats_.boss_kept_mid_stun;
         o.candidate.reset();
         continue;
@@ -4659,7 +4824,7 @@ void Session::run_ownership(std::uint64_t now_us) {
     // intro, is put back into the owner's pre-battle phase when the intro
     // ends, and its own AI asks the intro again: the copy stays at the intro
     // spot (boss-copy-b).
-    if (o.boss && o.unready.contains(owner)) {
+    if (o.boss && !fought && o.unready.contains(owner)) {
       if (auto next = best_other(o, owner, true, now_us); next && !o.unready.contains(*next)) {
         if (ask_handover(oid, o, *next, now_us, "its owner's game has not begun the fight (unready: intro or event)")) {
           ++stats_.boss_to_ready;
@@ -4675,7 +4840,7 @@ void Session::run_ownership(std::uint64_t now_us) {
     // (targeting, the hook's WaitsOnCeilingForLink) marks a fight, and a chase is heard only out of one. The player
     // whose copy claims it in that wait (held handover_chased_us, chased_by: never a game whose own intro has not
     // played) gets it, its game's AI finds its own Link and the fight begins there, as for a solo player.
-    if (o.boss && pre_battle(o)) {
+    if (o.boss && !fought && pre_battle(o)) {
       if (auto finder = chased_by(o, owner, now_us); finder && !hands_back_soon(o, *finder, now_us)) {
         if (ask_handover(oid, o, *finder, now_us, "its pre-battle wait: another player found it (row 303)")) {
           ++stats_.boss_to_finder;
@@ -4731,7 +4896,7 @@ void Session::run_ownership(std::uint64_t now_us) {
     // Row 232: a summoned piece of this boss (Dead Hand's hand) holds another game's own Link while its owner's game
     // is not held: his AI rises only for a grab in his own game, so that game takes him (once his attack in his
     // owner's game has ended, above). Two held games: he stays, and his turns pass him on.
-    if (auto grabbed = grab_owner(o, owner, now_us)) {
+    if (auto grabbed = fought ? std::nullopt : grab_owner(o, owner, now_us)) {
       if (ask_handover(oid, o, *grabbed, now_us, "its piece holds that game's Link (row 232)")) {
         ++stats_.boss_to_grabbed;
         const auto to = connections_.find(*grabbed);
@@ -4763,7 +4928,7 @@ void Session::run_ownership(std::uint64_t now_us) {
 
     // A boss in a fight: the player clearly nearer it than its owner (issue
     // 150). Its AI chases only its owner's Link, so the near one gets it.
-    if (o.boss && config_.boss_near_hold_us != 0 && in_fight(o, now_us)) {
+    if (o.boss && config_.boss_near_hold_us != 0 && !fought && in_fight(o, now_us)) {
       std::optional<ConnectionId> want;
       const bool may = (o.changed_at == 0 ||
                         now_us - o.changed_at >= config_.boss_hitter_cooldown_us) &&
@@ -5056,12 +5221,26 @@ std::optional<LobbyResultCode> Session::apply_lobby(const LobbyAction& a, std::o
     const bool ban = a.action == LobbyActionKind::ban;
     // A kicked player is asked about again (a let-in holds for the hosting, not past a kick); "always" stays.
     allowed_ids_.erase(key);
+    // fix-public-kick-ban-0144: what the player cannot change goes with its key: a relayed guest's source tag, and
+    // a direct guest's address (never this PC's own, 127.x: an old relay's guests or the host's own game). In a
+    // private game a keyed player's address is not kept (a housemate with their own key still gets in, as before);
+    // in a public game, and for a player without a key, it is. A seat goes by its game's key and seat alone.
+    const bool own_address = t.address && (ipv4_of(*t.address) >> 24) == 127;
     if (ban) {
       banned_ids_.insert(key);
-      // Without a key (and so by name): the address too, as a last resort.
-      if (!t.player_key && !t.parent && t.address && (ipv4_of(*t.address) >> 24) != 127) {
+      if (!t.parent && !t.source.empty()) banned_sources_.insert(t.source);
+      if (!t.parent && t.address && !own_address && (config_.public_game || !t.player_key)) {
         banned_addresses_.insert(*t.address);
       }
+    } else if (config_.public_game) {
+      // A public game's kick holds the player out for kick_hold_us (it was straight back with a new key or name).
+      const std::uint64_t until = now_us + config_.kick_hold_us;
+      const auto hold = [&](const std::string& k) {
+        if (kick_holds_.size() < kMaxKickHolds || kick_holds_.contains(k)) kick_holds_[k] = until;
+      };
+      hold(key);
+      if (!t.parent && !t.source.empty()) hold(t.source);
+      if (!t.parent && t.address && !own_address) hold("a:" + std::to_string(*t.address));
     }
     if (t.parent) {
       // A split-screen seat: its game stays; it is told its seat left (the
@@ -5073,8 +5252,11 @@ std::optional<LobbyResultCode> Session::apply_lobby(const LobbyAction& a, std::o
       send(*target, kChannelSession, Refused{ban ? RefuseReason::banned : RefuseReason::kicked});
       actions_.push_back(DisconnectAction{*target});
     }
+    const std::string name = t.nickname;
     remove_player(*target, LeaveReason::kicked, now_us,
                   std::string(ban ? "banned by " : "kicked by ") + by);
+    // fix-public-automod-0144: every game sees who took whom out, and why (a game before 0.14.4: only "left").
+    say_to_all(name + (ban ? " was banned by " : " was kicked by ") + by);
     ++stats_.lobby_done;
     return answer(LobbyResultCode::done);
   }
@@ -5102,6 +5284,179 @@ std::optional<LobbyResultCode> Session::apply_lobby(const LobbyAction& a, std::o
   ++stats_.lobby_done;
   log(who + (on ? " muted" : " unmuted") + (bit == lobby_mute::voice ? " (voice)" : " (chat)") + " by " + by);
   return answer(LobbyResultCode::done);
+}
+
+// fix-public-automod-0144: the server moderates a public or dedicated game by itself (nobody may be there to kick).
+ConnectionId Session::game_of(ConnectionId id) const {
+  const auto it = connections_.find(id);
+  return it != connections_.end() && it->second.parent ? *it->second.parent : id;
+}
+
+void Session::say_to(ConnectionId id, const std::string& text) {
+  std::string line = text;
+  if (line.size() > 190) {  // (kMaxChatChars characters: cut at a whole UTF-8 character)
+    std::size_t n = 190;
+    while (n > 0 && (static_cast<unsigned char>(line[n]) & 0xC0) == 0x80) --n;
+    line.resize(n);
+  }
+  send(id, kChannelSession, Chat{kPlayerSelf, std::move(line)});
+}
+
+void Session::say_to_all(const std::string& text) {
+  log("said to all: " + text);
+  for (const auto& [id, c] : connections_) {
+    if (c.state == State::joined && !c.parent) say_to(id, text);
+  }
+}
+
+void Session::note_refused(Connection& c, const char* what, std::uint64_t now_us) {
+  if (!self_moderated() || config_.auto_kick_refusals == 0 || c.state != State::joined) return;
+  if (c.refusals == 0 || now_us - c.refusals_since >= config_.auto_kick_window_us) {
+    c.refusals = 0;
+    c.refusals_since = now_us;
+  }
+  if (++c.refusals >= config_.auto_kick_refusals && c.auto_kick_why.empty()) {
+    c.auto_kick_why = std::string("too many refused ") + what;
+  }
+}
+
+void Session::run_auto_kicks(std::uint64_t now_us) {
+  std::vector<std::pair<ConnectionId, std::string>> due;
+  for (auto& [id, c] : connections_) {
+    if (c.auto_kick_why.empty()) continue;
+    if (c.state == State::joined) due.emplace_back(game_of(id), c.auto_kick_why);
+    c.auto_kick_why.clear();
+  }
+  for (const auto& [game, why] : due) {
+    const auto it = connections_.find(game);
+    if (it == connections_.end() || it->second.state != State::joined) continue;  // (out already: two seats' kicks)
+    if (!config_.dedicated && host_ && same_game(game, *host_)) {
+      log("the server would kick the host's own game (" + why + "): it is the host's, so it stays");
+      continue;
+    }
+    ++stats_.auto_kicks;
+    const std::string by = "the server (" + why + ")";
+    apply_lobby(LobbyAction{LobbyActionKind::kick, it->second.number}, std::nullopt, now_us, by.c_str());
+  }
+}
+
+void Session::run_votes(std::uint64_t now_us) {
+  std::erase_if(vote_starts_, [&](const auto& s) { return now_us - s.second >= kVoteStartEveryUs; });
+  for (auto it = votes_.begin(); it != votes_.end();) {
+    const auto target = connections_.find(it->first);
+    if (target == connections_.end() || target->second.state != State::joined ||
+        target->second.number != it->second.number) {
+      it = votes_.erase(it);  // (the player left: nothing to say)
+      continue;
+    }
+    if (now_us >= it->second.until) {
+      say_to_all("the vote to kick " + target->second.nickname + " ran out");
+      it = votes_.erase(it);
+      continue;
+    }
+    ++it;
+  }
+}
+
+void Session::on_vote_kick(ConnectionId id, Connection& c, const std::string& text, std::uint64_t now_us) {
+  const ConnectionId voter = game_of(id);
+  const auto refuse_vote = [&](const std::string& why) {
+    ++stats_.votes_refused;
+    say_to(voter, why);
+  };
+  if (!self_moderated()) {
+    refuse_vote("/votekick is for public games: here the host kicks (ask them)");
+    return;
+  }
+  // The player: its number, or its name (as the list shows it).
+  std::string want = text.size() > 9 ? text.substr(9) : std::string();
+  while (!want.empty() && (want.front() == ' ' || want.front() == '\t')) want.erase(want.begin());
+  while (!want.empty() && (want.back() == ' ' || want.back() == '\t' || want.back() == '\r')) want.pop_back();
+  std::optional<ConnectionId> target;
+  if (!want.empty() && want.size() <= 3 && want.find_first_not_of("0123456789") == std::string::npos) {
+    const int n = std::stoi(want);
+    if (n >= 1 && n <= 255) target = connection_of(static_cast<std::uint8_t>(n));
+  } else if (!want.empty()) {
+    for (const auto& [other, oc] : connections_) {
+      if (oc.state == State::joined && name_key(oc.nickname) == name_key(want)) target = other;
+    }
+  }
+  if (!target) {
+    refuse_vote(want.empty() ? "type /votekick and the player's name or number"
+                             : "/votekick: nobody here is called " + want);
+    return;
+  }
+  const ConnectionId game = game_of(*target);
+  if (game == voter) {
+    refuse_vote("/votekick: that is your own game");
+    return;
+  }
+  if (!config_.dedicated && host_ && same_game(game, *host_)) {
+    refuse_vote("/votekick: the host's game cannot be voted out");
+    return;
+  }
+  const Connection& t = connections_.at(game);
+  // Who may vote: every other game in (a game's split-screen seats are one vote), never the target's. Games from one
+  // source (relay tag, else address; review-0144-bz) are one vote: a griefer's second game on the same PC is no
+  // second vote, and cannot vote an honest player out of a small game alone.
+  const auto voice_of = [&](ConnectionId g) {
+    const Connection& oc = connections_.at(g);
+    if (!oc.source.empty()) return oc.source;
+    if (oc.address && (ipv4_of(*oc.address) >> 24) != 127) return "a:" + std::to_string(*oc.address);
+    return "g:" + std::to_string(g);
+  };
+  std::set<ConnectionId> games;
+  std::set<std::string> voices;
+  for (const auto& [other, oc] : connections_) {
+    if (oc.state == State::joined && !oc.parent && other != game) {
+      games.insert(other);
+      voices.insert(voice_of(other));
+    }
+  }
+  if (voices.size() < 2) {
+    refuse_vote("/votekick: a vote needs at least 2 other players in the game");
+    return;
+  }
+  const std::size_t needed = std::max<std::size_t>(2, voices.size() / 2 + 1);
+  auto vote = votes_.find(game);
+  if (vote == votes_.end()) {
+    // One start per 2 min per source: coming back under a new connection does not start another.
+    const std::string starter = voice_of(voter);
+    if (const auto s = vote_starts_.find(starter); s != vote_starts_.end() && now_us - s->second < kVoteStartEveryUs) {
+      refuse_vote("/votekick: you started a vote a short while ago: wait " +
+                  std::to_string((kVoteStartEveryUs - (now_us - s->second)) / 1'000'000 + 1) + " s");
+      return;
+    }
+    vote_starts_[starter] = now_us;
+    ++stats_.votes_started;
+    vote = votes_.emplace(game, KickVote{t.number, {}, now_us + kVoteWindowUs}).first;
+  } else if (vote->second.voters.contains(voter)) {
+    refuse_vote("/votekick: your vote is in already");
+    return;
+  }
+  vote->second.voters.insert(voter);
+  std::set<std::string> said_yes;
+  for (const ConnectionId g : vote->second.voters) {
+    if (games.contains(g)) said_yes.insert(voice_of(g));
+  }
+  const std::size_t votes = said_yes.size();
+  const std::string count = std::to_string(votes) + " of " + std::to_string(needed);
+  const std::string name = t.nickname;
+  const std::uint8_t number = t.number;
+  if (votes >= needed) {
+    votes_.erase(vote);
+    ++stats_.votes_passed;
+    say_to_all(name + " was voted out (" + count + " votes)");
+    apply_lobby(LobbyAction{LobbyActionKind::kick, number}, std::nullopt, now_us, "a vote");
+    return;
+  }
+  if (votes == 1) {
+    say_to_all(connections_.at(voter).nickname + " started a vote to kick " + name + ": " + count +
+               " votes. To agree, type /votekick " + std::to_string(number) + " within 60 s");
+  } else {
+    say_to_all("vote to kick " + name + ": " + count + " votes");
+  }
+  (void)c;
 }
 
 std::string Session::admin(std::string_view line, std::uint64_t now_us) {
@@ -5205,9 +5560,9 @@ std::string Session::lobby_id(const Connection& c) const {
 }
 
 bool Session::lobby_banned(const std::string& id, const std::string& nickname,
-                           std::optional<std::uint32_t> address) const {
+                           std::optional<std::uint32_t> address, const std::string& source) const {
   return banned_ids_.contains(id) || banned_ids_.contains("n:" + name_key(nickname)) ||
-         (address && banned_addresses_.contains(*address));
+         (address && banned_addresses_.contains(*address)) || (!source.empty() && banned_sources_.contains(source));
 }
 
 std::optional<ConnectionId> Session::connection_of(std::uint8_t number) const {
@@ -5360,6 +5715,9 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   const ConnectionId game = it->second.parent.value_or(id);
   Connection c = std::move(it->second);
   connections_.erase(it);
+  for (std::size_t i = peer_pairs_.size(); i-- > 0;) {   // its Steam guest links end with it
+    if (peer_pairs_[i].a == id || peer_pairs_[i].b == id) end_peer_link(i, "one of them left");
+  }
   // bsc-scenes-ledger: a player who left gets no "missing" line (its number may come back as someone else's).
   for (auto& [boss, ledger] : boss_ledger_) ledger.players.erase(c.number);
   // Left or kicked: no way back with an old password (the host may have changed
@@ -5432,6 +5790,8 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
       if (id.rfind("k:", 0) == 0) banned_ids_.insert(id);
     }
     banned_addresses_.clear();
+    banned_sources_.clear();
+    votes_.clear();
     allowed_ids_.clear();
     remembered_ids_.clear();
     flags_.clear();
@@ -5521,6 +5881,7 @@ void Session::forgive_stood_still(std::uint64_t now_us, std::uint64_t stood_stil
 
 void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size_t transport_kept) {
   if (stood_still_us >= kStoodStillUs) forgive_stood_still(now_us, stood_still_us, transport_kept);
+  review_peer_links();   // Steam guest links: offers made and withdrawn (nothing without a Steam guest)
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
   hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
@@ -5537,6 +5898,11 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
     ++it;
     forget_dropped_scene(scene);
   }
+  // fix-public-automod-0144: the server's own kicks, and the votes that ran out.
+  run_auto_kicks(now_us);
+  run_votes(now_us);
+  // A public game's kick holds that ran out.
+  std::erase_if(kick_holds_, [&](const auto& h) { return now_us >= h.second; });
   // Wrong-password counts whose window and block are both over.
   for (auto it = wrong_guesses_.begin(); it != wrong_guesses_.end();) {
     const WrongGuesses& g = it->second;
@@ -5767,6 +6133,12 @@ void Session::local_join(ConnectionId id, Connection& c, const LocalJoin& j, std
     answer.reason = RefuseReason::banned;
   } else if (player_count() >= max_players()) {
     answer.reason = RefuseReason::server_full;
+  } else if (config_.max_guest_seats && !hosts_rules(id) &&
+             std::count_if(connections_.begin(), connections_.end(),
+                           [&](const auto& e) { return e.second.parent == id; }) >= *config_.max_guest_seats) {
+    answer.reason = RefuseReason::server_full;   // (SessionConfig::max_guest_seats: this game has its seats)
+    log("split-screen player refused: " + j.nickname + " (player " + std::to_string(c.number) +
+        "'s game has the most seats a guest's game may add here)");
   } else {
     Connection local;
     local.state = State::joined;
@@ -5899,10 +6271,15 @@ void Session::send_to_place(ConnectionId from, const Connection& sender, std::ui
   if (race_held(m)) return;
   std::vector<std::uint8_t> bytes;
   if (encode(m, bytes) != Error::none) return;
+  const bool navi = std::holds_alternative<NaviSample>(m);
   for (const auto& [id, r] : connections_) {
     if (same_game(id, from) || r.state != State::joined) continue;
     if (!sender.scene.empty() && !r.scene.empty() && !same_place(sender.scene, r.scene)) {
       ++stats_.interest_skipped;
+      continue;
+    }
+    if (navi && peer_linked(from, id)) {   // (its Steam guest link carries it)
+      ++stats_.peer_link_skipped;
       continue;
     }
     actions_.push_back(SendAction{id, channel, bytes});
@@ -6174,6 +6551,10 @@ void Session::send_streamed(ConnectionId from, const Connection& sender, std::ui
     } else if (!same) {
       every = config_.other_scene_sample_every;
     }
+    if (peer_linked(from, id)) {   // (its Steam guest link carries it)
+      ++stats_.peer_link_skipped;
+      continue;
+    }
     std::uint32_t& due = pose ? r.poses_due[n] : r.samples_due[n];
     const bool take = every <= 1 || due % every == 0;
     ++due;
@@ -6319,6 +6700,8 @@ void Session::guard_refused(Connection& c, const std::string& what, std::uint64_
     c.spawn_refused_logged_us = now_us == 0 ? 1 : now_us;
     c.spawn_refused_unlogged = 0;
   }
+  // fix-public-automod-0144: a flood of them gets the game kicked by the server (public and dedicated games).
+  note_refused(c, "spawns or world changes", now_us);
 }
 
 std::uint64_t Session::guard_refusals(std::uint8_t number) const {
@@ -6330,6 +6713,123 @@ std::uint64_t Session::guard_refusals(std::uint8_t number) const {
 
 void Session::log(const std::string& line) const {
   if (config_.log) config_.log(line);
+}
+
+// Steam guest links (design-steam-relay-0144 phase 5, design-direct-links-0142 r4). Only the host's Steam helper's
+// ports count: a relay-room guest, a direct guest and the host's own game are never Steam guests, so never offered,
+// and no message, log line or stat here holds an address or a member id.
+void Session::set_steam_member(std::uint16_t port, std::uint64_t member) {
+  if (port == 0) {   // the host's Steam helper is gone: none of its ports is a Steam guest's any more
+    steam_members_.clear();
+    return;
+  }
+  if (member == 0) {
+    steam_members_.erase(port);
+  } else {
+    steam_members_[port] = member;
+  }
+}
+
+std::uint64_t Session::steam_member_of(const Connection& c) const {
+  if (!c.address || ipv4_of(*c.address) != 0x7f000001u || !c.port || *c.port == 0) return 0;
+  const auto it = steam_members_.find(*c.port);
+  return it == steam_members_.end() ? 0 : it->second;
+}
+
+bool Session::may_peer_link(ConnectionId a, const Connection& ca, ConnectionId b, const Connection& cb) const {
+  if (!config_.steam_links || a == b || same_game(a, b)) return false;
+  if (ca.state != State::joined || cb.state != State::joined || ca.parent || cb.parent) return false;
+  const std::uint64_t ma = steam_member_of(ca), mb = steam_member_of(cb);
+  if (ma == 0 || mb == 0 || ma == mb) return false;
+  return !ca.scene.empty() && !cb.scene.empty() && same_place(ca.scene, cb.scene);
+}
+
+bool Session::peer_linked(ConnectionId from, ConnectionId to) const {
+  for (const PeerPair& p : peer_pairs_) {
+    if (p.up_a && p.up_b && ((p.a == from && p.b == to) || (p.a == to && p.b == from))) return true;
+  }
+  return false;
+}
+
+void Session::review_peer_links() {
+  for (std::size_t i = peer_pairs_.size(); i-- > 0;) {
+    const PeerPair& p = peer_pairs_[i];
+    const auto a = connections_.find(p.a), b = connections_.find(p.b);
+    if (a == connections_.end() || b == connections_.end() || a->second.number != p.number_a ||
+        b->second.number != p.number_b || !may_peer_link(p.a, a->second, p.b, b->second)) {
+      end_peer_link(i, "not both Steam guests in one place any more");
+    }
+  }
+  if (!config_.steam_links || steam_members_.empty()) return;
+  for (auto a = connections_.begin(); a != connections_.end(); ++a) {
+    for (auto b = std::next(a); b != connections_.end(); ++b) {
+      if (!may_peer_link(a->first, a->second, b->first, b->second)) continue;
+      const bool offered = std::any_of(peer_pairs_.begin(), peer_pairs_.end(), [&](const PeerPair& p) {
+        return p.a == a->first && p.b == b->first;
+      });
+      if (offered) continue;
+      PeerPair p;
+      p.a = a->first;
+      p.b = b->first;
+      p.number_a = a->second.number;
+      p.number_b = b->second.number;
+      if (++next_peer_link_ == 0) ++next_peer_link_;
+      p.link = next_peer_link_;
+      PeerOffer offer;
+      offer.link = p.link;
+      std::random_device random;
+      for (std::size_t i = 0; i < offer.pair_key.size(); i += 4) {
+        const std::uint32_t v = random();
+        for (std::size_t k = 0; k < 4; ++k) offer.pair_key[i + k] = static_cast<std::uint8_t>(v >> (8 * k));
+      }
+      offer.near_distance = config_.near_distance;
+      offer.far_pose_every = std::max<std::uint8_t>(config_.far_pose_every, 1);
+      offer.other = p.number_b;
+      offer.member = steam_member_of(b->second);
+      send(p.a, kChannelSession, offer);
+      offer.other = p.number_a;
+      offer.member = steam_member_of(a->second);
+      send(p.b, kChannelSession, offer);
+      peer_pairs_.push_back(p);
+      ++stats_.peer_offers;
+      log("players " + std::to_string(p.number_a) + " and " + std::to_string(p.number_b) +
+          ": a Steam guest link offered (link " + std::to_string(p.link) + ")");
+    }
+  }
+}
+
+void Session::end_peer_link(std::size_t index, const char* why) {
+  const PeerPair p = peer_pairs_[index];
+  peer_pairs_.erase(peer_pairs_.begin() + static_cast<std::ptrdiff_t>(index));
+  ++stats_.peer_ends;
+  if (const auto a = connections_.find(p.a); a != connections_.end() && a->second.state == State::joined) {
+    send(p.a, kChannelSession, PeerEnd{p.number_b, p.link});
+  }
+  if (const auto b = connections_.find(p.b); b != connections_.end() && b->second.state == State::joined) {
+    send(p.b, kChannelSession, PeerEnd{p.number_a, p.link});
+  }
+  log("players " + std::to_string(p.number_a) + " and " + std::to_string(p.number_b) + ": Steam guest link " +
+      std::to_string(p.link) + " ended (" + why + "); their streams go through the server");
+}
+
+void Session::on_peer_link(ConnectionId id, const Connection& c, const PeerLink& m) {
+  for (PeerPair& p : peer_pairs_) {
+    if (p.link != m.link) continue;
+    const bool is_a = p.a == id && m.other == p.number_b;
+    const bool is_b = p.b == id && m.other == p.number_a;
+    if (!is_a && !is_b) break;
+    const bool was = p.up_a && p.up_b;
+    (is_a ? p.up_a : p.up_b) = m.up;
+    const bool now = p.up_a && p.up_b;
+    if (was != now) {
+      log("players " + std::to_string(p.number_a) + " and " + std::to_string(p.number_b) + ": Steam guest link " +
+          std::to_string(p.link) + (now ? " up: their player streams go by the link"
+                                         : " down: their player streams go through the server again"));
+    }
+    return;
+  }
+  ++stats_.peer_link_dropped;
+  (void)c;
 }
 
 }  // namespace coop::server

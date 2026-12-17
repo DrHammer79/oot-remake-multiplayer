@@ -81,6 +81,7 @@
 #include "coop_rogue_effects_game.h"
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
+#include "coop_boss_guard.h"
 #include "coop_boss_orders.h"
 #include "coop_boss_shield.h"
 #include "coop_boss_shooter_table.h"
@@ -671,6 +672,12 @@ void SetBossNative() {
     if (t.TakeoverWatchOn() != watch) {
         t.SetTakeoverWatch(watch);
         LOG_INFO(Core, "coop: bosses: take-over watch {} (LICHII_COOP_BOSS_TAKEOVER_WATCH)", watch ? "on" : "off");
+    }
+    // design-boss-owner-model-0144 P2: boss copies held unhittable with their owner's (fallback key boss_copy_board).
+    const bool board = CoopBossGuard::CopyBoardSwitch(Env("LICHII_COOP_BOSS_COPY_BOARD"));
+    if (CoopBossGuard::TheTable().On() != board) {
+        CoopBossGuard::TheTable().SetOn(board);
+        LOG_INFO(Core, "coop: bosses: copy guard {} (LICHII_COOP_BOSS_COPY_BOARD)", board ? "on" : "off");
     }
     // enemy-sync phase 2: copies are held from their owner's first state (Table::held_from_first_, always on since
     // phase 7 removed the LICHII_COOP_COPY_BODY kill switch).
@@ -1717,6 +1724,7 @@ CoopHostMenu::Menu& HostMenu() {
             s.name = t.name;
             s.password = t.password;
             s.hosting = t.own;   // (seed gate: our own server's first player waits for no hash)
+            s.steam_link_port = t.steam_link_port;   // (Steam guest links, design-steam-relay-0144 phase 5)
             return CoopHook::Begin(std::move(s));
         };
         h.disconnect = [] {

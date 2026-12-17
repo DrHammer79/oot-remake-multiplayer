@@ -2,6 +2,7 @@
 #include "coop_boss_scenes.h"
 
 #include "coop_boss_watch.h"  // design-boss-event-flag-0142 P3: kAskScenes
+#include "coop_boss_beaten.h"  // fix-ganondorf-end-black-0144: DeathScene (Ganondorf's and Ganon's)
 
 #include <algorithm>
 #include <cmath>
@@ -95,16 +96,31 @@ const CoopBoss::Room* RoomOf(const Boss& b) {
 // InsideTheDekuTree_Level_Room_L_Common: Create_WarpPrefab, the Gimmick_Warp_FromDungeon module whose area asks
 // the warp's event). The death flow alone (Dm_Deku_BossOut, a timeline) shows the warp in the cutscene but
 // moves no quest, and the shared quest step waits until our Link is out of the dungeon (coop_hook.cpp): no
-// warp to enter. Only in the boss room's own dungeon scene, and only when our game has the boss (Join); elsewhere (the boss rush, Ganondorf and Ganon, who
-// have no room) the death flow, as before.
+// warp to enter. Only in the boss room's own dungeon scene, and only when our game has the boss (Join); elsewhere (the boss
+// rush) the death flow, as before.
+// fix-ganondorf-end-black-0144: Ganondorf and Ganon have no room, and their death setting (the boss's own Die ask,
+// InsideGanonCastle_Dungeon_BossDie_1 / _BossDie_2) is the flow that makes the next stage (the tower's collapse, the
+// end): the death flow alone (Dm_InsideGanonCastle_BossOut) is only its timeline and ends black with no stage change,
+// and our copy's own later ask of the setting was refused (one death cutscene per game) or held (the ask gate): every
+// game but the final hitter's stayed black. In their own death scene (CoopBossBeaten::DeathScene, not a boss rush
+// stage) the setting is asked, as in a room boss's dungeon.
 std::string_view DeathToAsk(const Boss& b, const std::optional<std::string>& scene) {
     const CoopBoss::Room* room = RoomOf(b);
     const std::size_t i = static_cast<std::size_t>(&b - kBosses.data());
     const std::string_view asked = !b.outro_asks[0].empty() ? b.outro_asks[0] : AskedSetting(i, "Die");
-    if (room == nullptr || !scene || *scene != room->scene || asked.empty()) {
+    if (!scene || asked.empty()) {
         return b.outro;
     }
-    return asked;
+    if (room != nullptr) {
+        return *scene == room->scene ? asked : b.outro;
+    }
+    const std::optional<std::string_view> death = CoopBossBeaten::DeathScene(static_cast<std::uint8_t>(i));
+    return death && *scene == *death ? asked : b.outro;
+}
+
+// A death setting that makes the next stage (Ganondorf's, Ganon's: no room, DeathToAsk): its flow alone is no end.
+bool StageDeath(const Boss& b, std::string_view setting) {
+    return RoomOf(b) == nullptr && !b.outro.empty() && setting != b.outro;
 }
 
 bool Finite(const Vec& p) {
@@ -359,6 +375,19 @@ void Director::WaitForCopy(std::uint8_t b, const Local& local, std::uint64_t now
         out.play = std::string(DeathToAsk(boss, local.scene));
         out.log.push_back(*out.play + ": our copy of the boss died here: asking its own death (player " +
                           std::to_string(f.outro_by) + " started it)");
+    } else if (const std::string_view setting = DeathToAsk(boss, local.scene);
+               StageDeath(boss, setting) && now_us - f.wait_copy_since >= kCopyWaitUs) {
+        // fix-ganondorf-end-black-0144: the flow alone would end black with no next stage: wait longer for our
+        // released copy, then the setting anyway (its flow takes the copy's death when it comes).
+        if (now_us - f.wait_copy_since < kStageDeathWaitUs) {
+            return;
+        }
+        f.wait_copy_since = 0;
+        f.asked_at = now_us;
+        out.play = std::string(setting);
+        out.log.push_back(*out.play + ": our copy of the boss still lives after " +
+                          std::to_string(kStageDeathWaitUs / 1'000'000) + " s: asking its own death anyway (player " +
+                          std::to_string(f.outro_by) + " started it); its death flow alone makes no next stage");
     } else if (now_us - f.wait_copy_since >= kCopyWaitUs) {
         f.wait_copy_since = 0;
         f.asked_at = now_us;
@@ -512,6 +541,25 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
             return;
         }
         out.log.push_back(label + ": our game did not take it");
+        if (kind == Kind::outro && StageDeath(kBosses[b], r.name) && f.asked_at != 0 && now_us - f.asked_at <= kJoinUs) {
+            // fix-ganondorf-end-black-0144: a stage death's flow alone ends black with no next stage: its setting is
+            // asked again (a few times: another event of ours may hold the manager for a moment), never the flow.
+            if (f.stage_refused_since == 0) {
+                f.stage_refused_since = now_us;
+            }
+            if (now_us - f.stage_refused_since < kStageAskForUs) {
+                f.asked_at = now_us;
+                out.play = r.name;
+                if (f.stage_asks++ % 20 == 0) {
+                    out.log.push_back(label + ": asking it again (" + std::to_string(f.stage_asks) +
+                                      "x, for 10 s at most): its death flow alone makes no next stage");
+                }
+            } else if (f.stage_asks != 0) {
+                f.stage_asks = 0;
+                out.log.push_back(label + ": still not taken after 10 s: nothing more asked");
+            }
+            return;
+        }
         if (kind == Kind::outro && r.name != flow && f.asked_at != 0 && now_us - f.asked_at <= kJoinUs) {
             // Our ask of the boss's own death setting was refused: the death flow alone, once (the cutscene
             // still plays; the quest step and the warp then wait until our Link is out of the dungeon).
