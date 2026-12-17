@@ -138,7 +138,7 @@ TEST_CASE("rogue arsenal: item rows (design-rogue-item-upgrades-0144 appendix A2
         CHECK((r.max_level == 3 || (r.item == ra::Item::effect && r.max_level == 2)));   // (W2: Big Bloom & co: 2)
         CHECK(r.live != r.trial);
     }
-    CHECK(items == 43);   // design-rogue-weapon-upgrades-0144 W1a: + 11 weapon rows; W2: + 5 effect rows
+    CHECK(items == 50);   // design-rogue-weapon-upgrades-0144 W1a: + 11 weapon rows; W2: + 5 effect rows; W3: + 7
     // P1a's live rows: the scale and make blocks (no open proof); every cond row is a trial row (U10 / U1 / U2).
     for (const std::string_view id :
          {"razor_boomerang", "keen_arrows", "bomb_arrows", "blast_seeds", "twin_blast", "spin_burst", "heavy_hammer"}) {
@@ -147,11 +147,47 @@ TEST_CASE("rogue arsenal: item rows (design-rogue-item-upgrades-0144 appendix A2
         CHECK(ra::Find(id)->live);
         CHECK(ra::Find(id)->on_hit.block != ra::HitBlock::cond);
     }
+    // P2 / P3: a cond row is live exactly when its type's proof passed (coop_cond_proofs.h); one that also waits on
+    // U2 (P4: hook, nut, shield, Nayru's Love) stays trial whatever the type.
     for (const ra::Row& r : ra::kRows) {
         if (r.on_hit.block == ra::HitBlock::cond) {
             INFO(r.id);
-            CHECK(r.trial);
+            const bool u2 = r.proof.find("U2") != std::string_view::npos;
+            CHECK(r.live == (!u2 && ra::CondLive(r.on_hit.cond_type) && (r.of.empty() || ra::Find(r.of)->live)));
+            CHECK(r.trial == !r.live);
         }
+    }
+    for (const std::string_view id : {"frost_boomerang", "frost_arrows", "frost_seeds", "frost_bombs", "frost_blade",
+                                      "frost_hammer"}) {
+        INFO(id);
+        CHECK(ra::Find(id)->live == CoopCondProofs::Live(CoopCondProofs::kFrozen));
+    }
+    // design-rogue-weapon-upgrades-0144 W3: the seven element rows, each on its type's switch, one element per family.
+    struct W3 {
+        std::string_view id;
+        ra::Item item;
+        ra::Element element;
+        int type;
+        std::uint32_t l1, l3;
+    };
+    for (const W3& w : {W3{"flame_hammer", ra::Item::hammer, ra::Element::flame, 0, 40, 100},
+                        W3{"storm_hammer", ra::Item::hammer, ra::Element::storm, 2, 40, 100},
+                        W3{"frost_stick", ra::Item::stick, ra::Element::frost, 1, 20, 50},
+                        W3{"storm_arrows", ra::Item::bow, ra::Element::storm, 2, 20, 50},
+                        W3{"storm_seeds", ra::Item::slingshot, ra::Element::storm, 2, 20, 50},
+                        W3{"frost_bloom", ra::Item::effect, ra::Element::frost, 1, 30, 70},
+                        W3{"flame_bloom", ra::Item::effect, ra::Element::flame, 0, 30, 70}}) {
+        INFO(w.id);
+        const ra::Row* r = ra::Find(w.id);
+        REQUIRE(r != nullptr);
+        CHECK(r->item == w.item);
+        CHECK(r->element == w.element);
+        CHECK(r->on_hit.block == ra::HitBlock::cond);
+        CHECK(r->on_hit.cond_type == w.type);
+        CHECK(ra::At(*r, r->on_hit.chance, 1) == w.l1);
+        CHECK(ra::At(*r, r->on_hit.chance, 3) == w.l3);
+        CHECK(r->live == CoopCondProofs::Live(w.type));
+        CHECK(r->of == (w.item == ra::Item::effect ? "bomb_bloom" : ""));
     }
     const ra::Row& razor = *ra::Find("razor_boomerang");
     CHECK(razor.item == ra::Item::boomerang);
@@ -363,7 +399,7 @@ TEST_CASE("rogue arsenal W2: an effect row names a weapon row (.of), is live onl
         CHECK(of->kind == ra::Kind::weapon);   // (never an item row: an item row's blast is never an effect row's hit)
         if (r.live) CHECK(of->live);
     }
-    CHECK(effects == 5);
+    CHECK(effects == 7);   // (W3: + Frost Bloom, Fire Bloom)
     CHECK(ra::Find("bloom_powder")->live);
     CHECK(ra::Find("bloom_echo")->live);
     for (const std::string_view id : {"ember_heart", "chu_powder", "aftershock"}) {

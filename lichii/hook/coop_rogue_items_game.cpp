@@ -12,6 +12,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <span>
 #include <utility>
 
 #include "common/logging.h"
@@ -21,12 +22,15 @@
 #include "coop_every.h"
 #include "coop_fairy.h"
 #include "coop_hit_replay.h"
+#include "coop_mod_data.h"
 #include "coop_objects.h"
 #include "coop_projectiles.h"
 #include "coop_puppet.h"
 #include "coop_pvp_native.h"
 #include "coop_rogue_effects_game.h"
 #include "coop_rogue_items.h"
+#include "coop_rogue_items_owner.h"
+#include "coop_rogue_level.h"
 #include "coop_spawn.h"
 #include "coop_status.h"
 
@@ -36,6 +40,7 @@ namespace {
 namespace ri = CoopRogueItems;
 namespace ra = CoopRogueArsenal;
 namespace bn = CoopBossNative;
+namespace ro = CoopRogueItemsOwner;
 using Vec3 = std::array<float, 3>;
 
 static_assert(ri::kWeaponNone == CoopPvpNative::kWeaponNone && ri::kWeaponKokiri == CoopPvpNative::kWeaponKokiri &&
@@ -128,7 +133,11 @@ struct State {
     // The Life step's strikes and lines, said by the calc thread.
     std::deque<Struck> strikes;
     std::vector<std::string> lines;
-    std::uint64_t scale_lines = 0, blast_lines = 0, cond_lines = 0, copy_lines = 0;
+    std::uint64_t scale_lines = 0, blast_lines = 0, cond_lines = 0, copy_lines = 0, owner_lines = 0;
+    // P2 (a session): a struck body's Life component -> (the item's DamageCause, when), for the objects walk's own hit
+    // (TakeHitCause): it rides in our DAMAGE to the enemy's owner, or goes to our own owner path. Only for an item a
+    // cond row of ours covers.
+    std::map<std::uint64_t, std::pair<HitCause, std::uint64_t>> causes;
     bool weapon_said = false;
     // WU1 (design-rogue-weapon-upgrades-0144): each (weapon, strength word) said once, so the owner's log shows which
     // words the adult and two-handed swords write.
@@ -267,10 +276,48 @@ void Probes(State& s, CoopPuppet::Guest& guest) {
     }
 }
 
+// (s.mutex held) P2: one hit on an enemy we own by a player's item: that player's cond rows (ours: our loadout; another
+// player's: its picks in MOD_DATA coop/rogue, live rows only), rolled, started on the real enemy (a living enemy of
+// the walk: never a player, a form or a body Difficulty does not count; the Gate: never while active, kCondCooldownMs).
+void OwnerCond(State& s, CoopPuppet::Guest& guest, const ro::Due& d, std::uint64_t now_ms) {
+    std::uint64_t life = 0;
+    for (const auto& [l, a] : s.enemies) {
+        if (a == d.actor) {
+            life = l;
+            break;
+        }
+    }
+    if (life == 0) return;   // (gone, or no enemy the walk counts)
+    std::vector<ri::Owned> theirs;
+    std::span<const ri::Owned> owned = s.loadout.All();
+    if (!d.ours) {
+        const auto value = CoopModData::Get(d.player, CoopModData::kCoopModId, CoopRogueLevel::kModKey);
+        const auto picks = value ? CoopRogueLevel::UnpackPicks(*value) : std::nullopt;
+        if (!picks) {
+            if (Said(++s.owner_lines)) {
+                LOG_INFO(Core, "coop: rogue: item cond by P{} (cause {}): no picks of theirs known: nothing", d.player,
+                         d.cause);
+            }
+            return;
+        }
+        theirs = ro::OwnedOf(*picks);
+        owned = theirs;
+    }
+    for (const ri::Strike::Cond& c : ro::Conds(owned, d.cause, ri::Seed(s.seed, d.player, life, d.at_ms), d.of)) {
+        const auto cond = CoopStatus::Read(guest, d.actor);
+        const bool active = cond && (cond->active & (1u << c.type)) != 0;
+        if (!cond || !s.gate.Cond(life, active, now_ms)) continue;
+        if (StartCond(s, guest, d.actor, c.type, c.row->id) && Said(++s.owner_lines)) {
+            LOG_INFO(Core, "coop: rogue: item {} cond {} by P{} on our {} (owner path)", c.row->id, c.type, d.player,
+                     NameOf(guest, d.actor));
+        }
+    }
+}
+
 }  // namespace
 
 bool Armed() { return g_armed.load(std::memory_order_acquire); }
-bool Busy() { return g_busy.load(std::memory_order_acquire); }
+bool Busy() { return g_busy.load(std::memory_order_acquire) || ro::Pending(); }
 
 std::string Arm(std::string_view id, int level, bool dev) {
     State& s = TheState();
@@ -301,6 +348,7 @@ void Disarm() {
     if (s.loadout.Any()) LOG_INFO(Core, "coop: rogue: item rows off ({})", s.loadout.Show());
     s.loadout.Disarm();
     s.strikes.clear();
+    s.causes.clear();
     Refresh();
 }
 
@@ -362,6 +410,18 @@ std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
         const std::uint64_t now = SteadyMs();
         s.strikes.push_back(Struck{life, attacker, item, now, ri::Seed(s.seed, 0, life, now), held, blow.weapon, read, {}});
     }
+    // P2: in a session COND is the enemy owner's: the item's cause for the objects walk (TakeHitCause), only when a
+    // cond row of ours covers it (none: the DAMAGE says "unknown", as before).
+    if (!s.solo && h.target_enemy) {
+        if (const std::uint8_t cause = ro::WireCause(h, item);
+            cause != 0 && ro::HasCond(s.loadout.All(), item, blow.weapon)) {
+            const std::uint64_t now = SteadyMs();
+            for (auto it = s.causes.begin(); it != s.causes.end();) {
+                it = now - it->second.second > kShotKeepMs ? s.causes.erase(it) : std::next(it);
+            }
+            if (s.causes.size() < kMaxStrikes) s.causes[life] = {HitCause{cause, {}}, now};
+        }
+    }
     return out;
 }
 
@@ -393,6 +453,14 @@ std::int32_t OnMadeHit(std::uint64_t life, std::int32_t sum, std::uint64_t attac
         k.seed = ri::Seed(s.seed, 0, attacker, fire);
         k.of = ra::Find(of) != nullptr ? ra::Find(of)->id : std::string_view{};   // (the table's own text)
         s.strikes.push_back(k);
+        // W3 (a session): a cond effect row of 'of' (Frost / Fire Bloom) on this made hit goes to our owner path when
+        // the enemy is ours (the objects walk, TakeHitCause); a made actor's hit sends no cause to another game.
+        if (!s.solo && !k.of.empty() && ro::HasCond(s.loadout.All(), ri::Item::effect, ri::kWeaponNone, k.of)) {
+            for (auto it = s.causes.begin(); it != s.causes.end();) {
+                it = now - it->second.second > kShotKeepMs ? s.causes.erase(it) : std::next(it);
+            }
+            if (s.causes.size() < kMaxStrikes) s.causes[life] = {HitCause{0, k.of}, now};
+        }
     }
     return out;
 }
@@ -465,6 +533,12 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
         }
     }
 
+    // P2: the hits on enemies we own that a player's items made (their DAMAGE's cause, or our own in a session): that
+    // player's cond rows, rolled here, started on our real enemy.
+    for (const ro::Due& d : ro::Take(now_ms)) {
+        OwnerCond(s, guest, d, now_ms);
+    }
+
     while (!s.strikes.empty()) {
         const Struck k = s.strikes.front();
         s.strikes.pop_front();
@@ -517,9 +591,9 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
             if (c.row->on_hit.on_attacker) {
                 continue;   // (frost_guard / nayrus_rebuke: the attacker's condition waits on U2, P4)
             }
-            if (!s.solo) {
+            if (!s.solo) {   // (P2: the enemy owner's game starts it, by our cause in its DAMAGE or our own walk)
                 if (Said(++s.copy_lines)) {
-                    LOG_INFO(Core, "coop: rogue: item {} cond in a session: left to its owner (P2)", c.row->id);
+                    LOG_INFO(Core, "coop: rogue: item {} cond in a session: the enemy's owner starts it", c.row->id);
                 }
                 continue;
             }
@@ -536,10 +610,23 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
     return out;
 }
 
+HitCause TakeHitCause(std::uint64_t life) {
+    if (life == 0 || !g_armed.load(std::memory_order_acquire)) return {};
+    State& s = TheState();
+    std::lock_guard lock(s.mutex);
+    const auto it = s.causes.find(life);
+    if (it == s.causes.end()) return {};
+    const auto [cause, at] = it->second;
+    s.causes.erase(it);
+    return SteadyMs() - at <= kShotKeepMs ? cause : HitCause{};
+}
+
 void Clear() {
+    ro::Clear();
     State& s = TheState();
     std::lock_guard lock(s.mutex);
     s.strikes.clear();
+    s.causes.clear();
     s.gate.Clear();
     s.spins.Clear();
     s.finishers.Clear();

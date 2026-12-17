@@ -505,6 +505,41 @@ TEST_CASE("rogue level W1b: the swords are one family: x2 across them, one eleme
     CHECK(lv::Weight(swords[2], fake, swords) == 20);
 }
 
+TEST_CASE("rogue level W3: Bomb Bloom's element rows: one element per .of, only with Bomb Bloom owned") {
+    using I = CoopRogueArsenal::Item;
+    const auto effect = static_cast<std::uint8_t>(I::effect), bombs = static_cast<std::uint8_t>(I::bombs);
+    const auto fake_row = [](std::uint8_t id, Kind kind, std::uint8_t item, std::uint8_t element, std::uint8_t of) {
+        lv::Row r;
+        r.id = id;
+        r.kind = kind;
+        r.max_level = kind == Kind::weapon ? 5 : 3;
+        r.item = item;
+        r.element = element;
+        r.of = of;
+        r.ages = lv::kAgesBoth;
+        return r;
+    };
+    // (fake rows as the real ones: no element row is live before its proof; bloom 1, Frost Bloom 2, Fire Bloom 3,
+    // Frost Bombs 4, another weapon 5 with an element row of its own 6)
+    const std::vector<lv::Row> rows{fake_row(1, Kind::weapon, lv::kNoItem, lv::kNoElement, 0),
+                                    fake_row(2, Kind::item, effect, 1, 1), fake_row(3, Kind::item, effect, 2, 1),
+                                    fake_row(4, Kind::item, bombs, 1, 0),
+                                    fake_row(5, Kind::weapon, lv::kNoItem, lv::kNoElement, 0),
+                                    fake_row(6, Kind::item, effect, 2, 5)};
+    lv::Me me;
+    me.age = lv::kAgeChild;
+    me.items = 0xFFFFFFFFu;
+    CHECK(lv::Weight(rows[1], me, rows) == 0);    // (no Bomb Bloom)
+    me.owned = {{1, 1}};
+    CHECK(lv::Weight(rows[1], me, rows) == 10);
+    CHECK(lv::Weight(rows[2], me, rows) == 10);
+    me.owned = {{1, 1}, {2, 1}};
+    CHECK(lv::Weight(rows[2], me, rows) == 0);    // (Frost Bloom owned: no Fire Bloom)
+    CHECK(lv::Weight(rows[3], me, rows) == 10);   // (Frost Bombs: the bombs' family, not Bomb Bloom's)
+    me.owned = {{1, 1}, {2, 1}, {5, 1}};
+    CHECK(lv::Weight(rows[5], me, rows) == 10);   // (another weapon's element row: its own .of)
+}
+
 TEST_CASE("rogue level W1b: with 30 rows picked no new row is offered, my own still are") {
     const auto table = lv::Table();
     lv::Picks p;

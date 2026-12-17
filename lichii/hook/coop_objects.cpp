@@ -79,6 +79,7 @@
 #include "coop_boss_shots.h"
 #include "coop_difficulty.h"
 #include "coop_rogue_effects_game.h"  // Trial of Courage: DevOn (LICHII_COOP_ROGUE_DEV)
+#include "coop_rogue_items_game.h"    // design-rogue-item-upgrades-0144 P2: our item hit's cause (TakeHitCause)
 #include "coop_rogue_spawn.h"         // Trial of Courage P0: the dev command's made enemies
 #include "coop_rogue_boss.h"          // design-rogue-bosses B0: the run's mini-bosses (no scene, the death rule)
 #include "coop_native_guard.h"        // design-rogue-bosses B0: an actor's starter key (kActorUnit, kActorId)
@@ -7209,6 +7210,11 @@ private:
             return std::nullopt;  // our replay of the owner's hit, not one of our game's
         }
         s.own_hit = true;
+        {   // design-rogue-item-upgrades-0144 P2 / W3: our item's cause (none: no cond row of ours covers it)
+            const CoopRogueItemsGame::HitCause hc = CoopRogueItemsGame::TakeHitCause(*life);
+            s.hit_cause = hc.cause;
+            s.hit_of = hc.of;
+        }
         const u64 attacker = HitAttacker(r, *life);
         ReaderGuest guest(r);
         s.hit_ours = CoopProjectiles::HitIsOurs(attacker, our_link_, CoopProjectiles::TheOwnShots(), CoopEvery::NowUs(),

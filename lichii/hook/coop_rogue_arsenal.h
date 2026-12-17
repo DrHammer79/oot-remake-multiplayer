@@ -25,6 +25,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include "coop_cond_proofs.h"   // design-rogue-item-upgrades-0144 P2 / P3: one switch per condition type
+
 namespace CoopRogueArsenal {
 
 // item (design-rogue-item-upgrades-0144): an upgrade of an item Link owns; it acts only on that item's hits (OnHit).
@@ -163,6 +165,12 @@ struct Row {
     std::string_view of{};
     // Every table fills a Row by field name (designated initializers): a new field can never shift another's numbers.
 };
+
+// design-rogue-item-upgrades-0144 P2 / P3 (and design-rogue-weapon-upgrades-0144 W3): a cond row of a condition type
+// is live (offered) exactly when that type's in-game proof passed (coop_cond_proofs.h, ONE switch per type: PROOF
+// COND0 Burning, COND1 Frozen, COND2 ElectricShock); until then a trial row (the dev command only). Rows that also wait
+// on U2 (hookshot, nut, shield, Nayru's Love: a hit the game counts 0, P4) stay trial whatever the type.
+constexpr bool CondLive(int type) { return CoopCondProofs::Live(type); }
 
 // Appendix A2. P0a: bomb_bloom only ("a bomb flower's blast opens at the nearest enemy": MAKE Item_Bomb + set_off,
 // both ages, facts 1-3). L1 -> L5 5.0/1/150, 4.75/1/200, 4.25/1/250, 3.75/2/150, 3.5/2/200: the balance sheet's levels
@@ -306,15 +314,18 @@ inline constexpr std::array kRows{
         .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{250, 400, 600}, .chance = Levels{100, 100, 100}},
         .caption = "It stuns and bites: its hits take more"},
     Row{.id = "frost_boomerang", .name = "Frost Boomerang", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
-        .live = false, .proof = "U10 (P2)", .trial = true, .item = Item::boomerang, .element = Element::frost,
+        .live = CondLive(1), .proof = "U10: PROOF COND1 (P2)", .trial = !CondLive(1),
+        .item = Item::boomerang, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{40, 70, 100}, .cond_type = 1},
         .caption = "What it strikes freezes solid"},
     Row{.id = "flame_boomerang", .name = "Flame Boomerang", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
-        .live = false, .proof = "U10, U1 (P3)", .trial = true, .item = Item::boomerang, .element = Element::flame,
+        .live = CondLive(0), .proof = "U10, U1: PROOF COND0 (P3)", .trial = !CondLive(0),
+        .item = Item::boomerang, .element = Element::flame,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{40, 70, 100}, .cond_type = 0},
         .caption = "What it strikes bursts into flame"},
     Row{.id = "storm_boomerang", .name = "Storm Boomerang", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
-        .live = false, .proof = "U10, U1 (P3)", .trial = true, .item = Item::boomerang, .element = Element::storm,
+        .live = CondLive(2), .proof = "U10, U1: PROOF COND2 (P3)", .trial = !CondLive(2),
+        .item = Item::boomerang, .element = Element::storm,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{40, 70, 100}, .cond_type = 2},
         .caption = "What it strikes is shocked"},
     Row{.id = "keen_arrows", .name = "Hawkeye Arrows", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
@@ -326,7 +337,8 @@ inline constexpr std::array kRows{
         .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{34, 67, 100}, .count = Levels{1, 1, 1}, .thing = "Item_Bomb", .set_off = true},
         .caption = "A bomb blast opens where an arrow strikes"},
     Row{.id = "frost_arrows", .name = "Frost Fletching", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
-        .live = false, .proof = "U10 (P2)", .trial = true, .item = Item::bow, .element = Element::frost,
+        .live = CondLive(1), .proof = "U10: PROOF COND1 (P2)", .trial = !CondLive(1),
+        .item = Item::bow, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{20, 35, 50}, .cond_type = 1},
         .caption = "Any arrow may freeze"},
     Row{.id = "blast_seeds", .name = "Blast Seeds", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
@@ -334,7 +346,8 @@ inline constexpr std::array kRows{
         .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{20, 35, 50}, .count = Levels{1, 1, 1}, .thing = "Item_Bomb", .set_off = true},
         .caption = "A seed's strike may burst into a blast"},
     Row{.id = "frost_seeds", .name = "Frost Seeds", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
-        .live = false, .proof = "U10 (P2)", .trial = true, .item = Item::slingshot, .element = Element::frost,
+        .live = CondLive(1), .proof = "U10: PROOF COND1 (P2)", .trial = !CondLive(1),
+        .item = Item::slingshot, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{20, 35, 50}, .cond_type = 1},
         .caption = "A seed's strike may freeze"},
     Row{.id = "twin_blast", .name = "Twin Blast", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
@@ -342,7 +355,8 @@ inline constexpr std::array kRows{
         .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{100, 100, 100}, .count = Levels{1, 2, 3}, .thing = "Item_Bomb", .set_off = true, .delay_ms = 500, .ring_dm = 20},
         .caption = "Each blast that hits sets off more around it"},
     Row{.id = "frost_bombs", .name = "Frost Bombs", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
-        .live = false, .proof = "U10 (P2)", .trial = true, .item = Item::bombs, .element = Element::frost,
+        .live = CondLive(1), .proof = "U10: PROOF COND1 (P2)", .trial = !CondLive(1),
+        .item = Item::bombs, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{50, 75, 100}, .cond_type = 1},
         .caption = "Enemies caught in a blast freeze"},
     Row{.id = "spin_burst", .name = "Spin Burst", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
@@ -350,15 +364,18 @@ inline constexpr std::array kRows{
         .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{100, 100, 100}, .count = Levels{1, 2, 3}, .spin_only = true, .thing = "Item_Bomb", .set_off = true},
         .caption = "A spin attack sets off a blast on what it strikes"},
     Row{.id = "frost_blade", .name = "Frost Blade", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
-        .live = false, .proof = "U10 (P2)", .trial = true, .item = Item::sword, .element = Element::frost,
+        .live = CondLive(1), .proof = "U10: PROOF COND1 (P2)", .trial = !CondLive(1),
+        .item = Item::sword, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{10, 20, 30}, .cond_type = 1},
         .caption = "A sword strike may freeze"},
     Row{.id = "flame_blade", .name = "Flame Blade", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
-        .live = false, .proof = "U10, U1 (P3)", .trial = true, .item = Item::sword, .element = Element::flame,
+        .live = CondLive(0), .proof = "U10, U1: PROOF COND0 (P3)", .trial = !CondLive(0),
+        .item = Item::sword, .element = Element::flame,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{10, 20, 30}, .cond_type = 0},
         .caption = "A sword strike may set the enemy alight"},
     Row{.id = "storm_blade", .name = "Storm Blade", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
-        .live = false, .proof = "U10, U1 (P3)", .trial = true, .item = Item::sword, .element = Element::storm,
+        .live = CondLive(2), .proof = "U10, U1: PROOF COND2 (P3)", .trial = !CondLive(2),
+        .item = Item::sword, .element = Element::storm,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{10, 20, 30}, .cond_type = 2},
         .caption = "A sword strike may shock"},
     Row{.id = "heavy_hammer", .name = "Titan's Hammer", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
@@ -366,7 +383,8 @@ inline constexpr std::array kRows{
         .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{150, 200, 300}, .chance = Levels{100, 100, 100}},
         .caption = "Hammer blows take far more"},
     Row{.id = "frost_hammer", .name = "Glacier Hammer", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
-        .live = false, .proof = "U10 (P2)", .trial = true, .item = Item::hammer, .element = Element::frost,
+        .live = CondLive(1), .proof = "U10: PROOF COND1 (P2)", .trial = !CondLive(1),
+        .item = Item::hammer, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{40, 70, 100}, .cond_type = 1},
         .caption = "A hammer blow freezes"},
     Row{.id = "quake_hammer", .name = "Quake Hammer", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
@@ -374,7 +392,8 @@ inline constexpr std::array kRows{
         .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{100, 100, 100}, .count = Levels{1, 1, 2}, .thing = "PlayerShockWave"},
         .caption = "A hammer blow sends the hammer's ground wave out"},
     Row{.id = "ember_stick", .name = "Ember Stick", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
-        .live = false, .proof = "U10, U1 (P3)", .trial = true, .item = Item::stick, .element = Element::flame,
+        .live = CondLive(0), .proof = "U10, U1: PROOF COND0 (P3)", .trial = !CondLive(0),
+        .item = Item::stick, .element = Element::flame,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{20, 35, 50}, .cond_type = 0},
         .caption = "The stick's strike may set the enemy alight"},
     Row{.id = "blast_hook", .name = "Blast Hook", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
@@ -398,7 +417,8 @@ inline constexpr std::array kRows{
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{30, 60, 100}, .cond_type = 1, .on_attacker = true},
         .caption = "An enemy striking the raised shield freezes"},
     Row{.id = "dins_inferno", .name = "Din's Inferno", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
-        .live = false, .proof = "U10, U1 (P3)", .trial = true, .item = Item::dins_fire, .element = Element::flame,
+        .live = CondLive(0), .proof = "U10, U1: PROOF COND0 (P3)", .trial = !CondLive(0),
+        .item = Item::dins_fire, .element = Element::flame,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{50, 75, 100}, .cond_type = 0},
         .caption = "Enemies the dome strikes keep burning"},
     Row{.id = "dins_echo", .name = "Din's Echo", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
@@ -480,6 +500,43 @@ inline constexpr std::array kRows{
         .live = false, .proof = "weapon W9; arsenal N1", .trial = true, .item = Item::effect, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{25, 50, 75}, .count = Levels{1, 1, 1}, .thing = "Item_Bomb", .set_off = true},
         .caption = "What the tremor hits may blast", .of = "megaton_tremor"},
+    // design-rogue-weapon-upgrades-0144 section 4 (W3): the weapons' element rows and Bomb Bloom's, live with their
+    // condition type's proof (CondLive; trial until then). One element per family (per .of for Bomb Bloom's rows).
+    Row{.id = "flame_hammer", .name = "Lava Hammer", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
+        .live = CondLive(0), .proof = "weapon W3; U10, U1: PROOF COND0", .trial = !CondLive(0),
+        .item = Item::hammer, .element = Element::flame,
+        .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{40, 70, 100}, .cond_type = 0},
+        .caption = "A hammer blow sets the enemy alight"},
+    Row{.id = "storm_hammer", .name = "Thunder Hammer", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
+        .live = CondLive(2), .proof = "weapon W3; U10, U1: PROOF COND2", .trial = !CondLive(2),
+        .item = Item::hammer, .element = Element::storm,
+        .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{40, 70, 100}, .cond_type = 2},
+        .caption = "A hammer blow shocks the enemy"},
+    Row{.id = "frost_stick", .name = "Frostwood Stick", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
+        .live = CondLive(1), .proof = "weapon W3; U10: PROOF COND1", .trial = !CondLive(1),
+        .item = Item::stick, .element = Element::frost,
+        .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{20, 35, 50}, .cond_type = 1},
+        .caption = "The stick's strike may freeze"},
+    Row{.id = "storm_arrows", .name = "Storm Fletching", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
+        .live = CondLive(2), .proof = "weapon W3; U10, U1: PROOF COND2", .trial = !CondLive(2),
+        .item = Item::bow, .element = Element::storm,
+        .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{20, 35, 50}, .cond_type = 2},
+        .caption = "An arrow may shock what it strikes"},
+    Row{.id = "storm_seeds", .name = "Storm Seeds", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
+        .live = CondLive(2), .proof = "weapon W3; U10, U1: PROOF COND2", .trial = !CondLive(2),
+        .item = Item::slingshot, .element = Element::storm,
+        .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{20, 35, 50}, .cond_type = 2},
+        .caption = "A seed may shock what it strikes"},
+    Row{.id = "frost_bloom", .name = "Frost Bloom", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
+        .live = CondLive(1), .proof = "weapon W3, W9; U10: PROOF COND1", .trial = !CondLive(1),
+        .item = Item::effect, .element = Element::frost,
+        .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{30, 50, 70}, .cond_type = 1},
+        .caption = "Bomb Bloom may freeze what it hits", .of = "bomb_bloom"},
+    Row{.id = "flame_bloom", .name = "Fire Bloom", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
+        .live = CondLive(0), .proof = "weapon W3, W9; U10, U1: PROOF COND0", .trial = !CondLive(0),
+        .item = Item::effect, .element = Element::flame,
+        .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{30, 50, 70}, .cond_type = 0},
+        .caption = "Bomb Bloom may set alight what it hits", .of = "bomb_bloom"},
 };
 
 constexpr const Row* Find(std::string_view id) {
