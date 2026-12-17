@@ -1450,9 +1450,19 @@ public:
                 };
                 event_result_.Visit(hold_scene_, played);
                 // Row 336: a lock-only event (class live in 0.12.0) whose set is given up lands as it did there.
+                // B1 (Dark Link's room): another game's room lock waits at the door until our Link is inside.
+                std::optional<CoopEventResult::FightHere> fight;
+                if (reading && reading->scene) {
+                    fight = CoopEventResult::FightHere{
+                        {reading->position[0], reading->position[1], reading->position[2]},
+                        coop::host::GameFlags(*memory)
+                            .get_bool(coop::protocol::flag_hash(CoopEventResult::kFightLock))
+                            .value_or(false)};
+                }
                 result_hold = CoopEventResult::HoldFor(hold_scene_, event_result_.Applied(), played, have_key,
                                                        event_result_.GivenUp(result_held_events_, SteadyMs(),
-                                                                             OurLinkInEvent(reading)));
+                                                                             OurLinkInEvent(reading)),
+                                                       fight);
                 const std::pair<std::size_t, std::size_t> waits{result_hold.waiting_keys.size(),
                                                                 result_hold.waiting.size()};
                 if (waits != trigger_wait_logged_) {
@@ -1869,6 +1879,16 @@ public:
                 }
                 sale_held_logged_ = sale;
             }
+        }
+        if (hold) {  // B1: another game's Dark Link room lock waits at our door (CoopEventResult::kFightLock)
+            const auto lock = coop::protocol::flag_hash(CoopEventResult::kFightLock);
+            const bool door = std::any_of(hold->held_keys().begin(), hold->held_keys().end(),
+                                          [lock](const coop::protocol::FlagKey& k) { return k.hash == lock; });
+            if (door && !fight_door_logged_) {
+                LOG_INFO(Core, "coop: dungeon: Dark Link's room: another player began the fight: our door stays open "
+                               "until we are in");
+            }
+            fight_door_logged_ = door;
         }
         if (hold && gimmick_held != holding_logged_) {
             holding_logged_ = gimmick_held;
@@ -4325,6 +4345,7 @@ private:
         }
     }
     bool holding_logged_ = false;  // issue 129: HoldFlagStore held something last frame
+    bool fight_door_logged_ = false;  // B1: Dark Link's room lock from another game held last frame (log)
     std::uint32_t sale_held_logged_ = 0;  // a scrub sale flag the hold kept last frame (log)
 #ifdef COOP_HOOKSHOT
     // Every 10 s while the flag watcher goes by the game's events (coop_flag_native.h): what it read, and what its
