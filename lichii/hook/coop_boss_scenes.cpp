@@ -339,8 +339,13 @@ void Director::Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t
     // kCopyWaitUs for our walk to read it dead (WaitForCopy); then the death flow alone, and nothing more. Review
     // boss-0113 must-fix 1: without that, every guest's copy (always alive here) got the flow alone and #88 came
     // back at every boss.
-    const bool copy_alive = local.boss_ours == false && local.boss_alive == true;
     const std::string_view setting = DeathToAsk(boss, local.scene);
+    // build-boss-ganondorf-end-0144 (design-boss-softlocks-0144 1a): a stage death (Ganondorf's, Ganon's) never falls
+    // back to its death flow alone, which ends black with no next stage: an owner not known with a live body waits
+    // as a copy does (WaitForCopy then asks the setting), otherwise the setting is asked.
+    const bool stage = StageDeath(boss, setting);
+    const bool copy_alive =
+        (stage ? local.boss_ours != true : local.boss_ours == false) && local.boss_alive == true;
     if (kind == Kind::outro && copy_alive && setting != boss.outro) {
         f.wait_copy_since = now_us;
         out.log.push_back(std::string(setting) + ": player " + std::to_string(f.outro_by) +
@@ -349,7 +354,7 @@ void Director::Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t
     }
     f.asked_at = now_us;
     out.play = std::string(kind == Kind::intro                         ? boss.intro
-                           : local.boss_ours.has_value() && !copy_alive ? setting
+                           : (local.boss_ours.has_value() || stage) && !copy_alive ? setting
                                                                         : boss.outro);
     out.log.push_back(*out.play + ": playing it here too (player " +
                       std::to_string(kind == Kind::intro ? f.starter : f.outro_by) + " started it)");

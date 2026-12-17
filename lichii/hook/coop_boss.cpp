@@ -107,6 +107,30 @@ std::string_view ShutInFlag(const Room& room) {
     return room.index == 0 ? std::string_view("InsideTheDekuTree_BossArea_ShutIn") : std::string_view();
 }
 
+std::optional<SceneBoss> BossOfScene(std::string_view scene) {
+    static constexpr std::array<std::string_view, 1> kGanondorf{"Enemy_DungeonBoss_Ganondorf"};
+    static constexpr std::array<std::string_view, 1> kGanonFirst{"Enemy_DungeonBoss_Ganon"};
+    static constexpr std::array<std::string_view, 1> kGanonSecond{"Enemy_DungeonBoss_Ganon_SecondHalfBattle"};
+    for (const Room& r : kRooms) {
+        if (r.scene == scene) {
+            return SceneBoss{r.index, Bodies(r), {}, AppearBodies(r), &r};
+        }
+    }
+    if (scene == "InsideGanonCastle") {
+        return SceneBoss{8, kGanondorf, {}, {}, nullptr};
+    }
+    if (scene == "FinalBattleField") {
+        return SceneBoss{9, kGanonFirst, kGanonSecond, {}, nullptr};
+    }
+    return std::nullopt;
+}
+
+std::vector<std::string_view> AllBodies(const SceneBoss& boss) {
+    std::vector<std::string_view> out(boss.bodies.begin(), boss.bodies.end());
+    out.insert(out.end(), boss.later.begin(), boss.later.end());
+    return out;
+}
+
 const Room* RoomOfScene(std::string_view scene) {
     for (const Room& r : kRooms) {
         if (r.scene == scene) {
