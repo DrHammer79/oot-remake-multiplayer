@@ -2434,10 +2434,11 @@ constexpr u64 kGuardEuWord = 0x13a0;      // EquipmentUser (table + kPartsEquipm
 // our lock handed to the shown one at a swap). The calc thread, at the svc cave.
 class PvpShieldCaller {
 public:
-    std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t /*result*/,
+    std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t main_base) {
         if (after_call) {
             const Pending was = std::exchange(pending_, Pending::none);
+            if (was == Pending::boss) CoopBoss::AimCallDone(result);  // design-boss-twinrova-ganondorf-0144 G1
             if (was == Pending::aim) {
                 // Row 382: each swap is two of these (a swing, a roll, the shield ...): the first few are said, then
                 // one in 200, so a long fight does not fill the log.
@@ -3479,7 +3480,9 @@ public:
             sync_.SetBeingMade(std::move(being_made));
         }
         sync_.SetChildSlots(child_slots_);  // design-child-ids-0142 P1 kill switch (LICHII_COOP_CHILD_SLOTS=0)
+        CoopFrameTop::Here("objects-sync-prep");  // fix-onframe-map-key-0144: a throw in Tick names its step
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
+        CoopFrameTop::Here("objects-sync-tick");
         {
             // bsc-watch (design-boss-sync-complete phase 1): this walk's bosses for coop_boss_game's watch.
             // The watch measures how long a difference lasts: our steady clock, never the server estimate (it steps

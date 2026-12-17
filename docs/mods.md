@@ -61,6 +61,16 @@ A mod marked `"coop": "own"` (a HUD, a camera) is your own business and is not c
 - **Public games** are stricter: the server closes a player whose mods still differ 20 s after it saw them differ (mods differ). Your game then matches at the title anyway; join again after the restart. The list a game sends is its own word (a changed game can lie), so this stops ordinary mods; the server's own checks guard against the rest.
 - A mod with code may need the Squadala window and a second restart to switch (the Mods tab says "Restart needed").
 
+### Custom player models
+
+You can play as a model of your own and see the others in theirs (0.14.4). A model is a folder in `<profile>\coop-models` (never in `mods`: there it would replace every Link on your PC). Your game builds every model you installed into its own pack at the next start; nothing is ever sent or downloaded.
+
+- **Wearing one:** the Multiplayer page's **Model** row (Link, then each installed model). It is worn from the next start (the Restart row restarts now).
+- **Seeing others in theirs:** only when you installed the same model, the same files (another version shows them as Link). Settings > You > **Show others' custom models** turns them off; yours is still shown to others.
+- **A model's tunics** go into the same folder as its body; the other players' tunics stay theirs.
+- **A refused folder** (code or scripts in it, a texture that would change everyone's look, a texture it names but does not bring, more than 400 MB) is left out with one line in the log; your other models and the game are not touched.
+- Up to 4 different models are shown at once; more players in models: the lowest player numbers keep theirs.
+
 A setting marked `"shared"` is the host's in a co-op game: your tab shows the host's value, locked. The randomizer's seed is one. A guest keeps the host's values as its own afterwards, so a restart before joining again plays the same seed; change them in the tab to play your own.
 
 ### Character Select
@@ -200,6 +210,24 @@ For OOTRR's extra settings, use **Customize settings** (from 0.14.3, under Setti
 - `coop`: `everyone` (default: every player needs the same mod) or `own`.
 - `code`: a path inside the mod's folder, or one per system. `api`: the interface version the code was written for; a loader with an older one refuses the mod.
 - Settings: `toggle` ("0"/"1"), `choice`, `number`, `text` (`max_length` 1 to 30000, 512 before 0.13.2; default 64). `restart`: a change counts after a restart. `shared`: the host's value in co-op.
+
+### A player model for co-op
+
+Make it a folder of its own, put in `<profile>\coop-models`:
+
+```
+<ModId>\coop-model.json        {"id": "MyHero", "name": "...", "version": "1"}   (optional)
+<ModId>\romfs\Model\Player_Adult.Player_Adult.bfres.zs
+<ModId>\romfs\Model\Player_Child.Player_Child.bfres.zs
+<ModId>\romfs\Model\Armor_Adult_Zora.Armor_Adult_Zora.bfres.zs   (a tunic made for it, optional)
+<ModId>\romfs\Tex\*.bntx.zs
+```
+
+- Keep the game's model names: the game builds each player's copy under names of its own.
+- Link's skeleton, exactly (bone names and parents in order): the game's own animations, sword and shield play on it. A tunic's bones are the game tunic's or Link's.
+- Every texture file has a name the game does not have, with the model's tag in it (4 to 12 letters, such as `MyHro`); a tunic's too (`Mt_Vest_<tag>_Adult_Zora_Alb`, never the game's `Mt_Vest_Armor_Adult_Zora_Alb`). A new version that changes a texture's pixels changes its name or tag.
+- Every texture the model names is in the folder or in the base game: none from another mod or from co-op's own colour copies.
+- Only model and texture files (and notes, `.md`/`.txt`, at the top): no code, scripts or links.
 
 ### Writing a code mod
 

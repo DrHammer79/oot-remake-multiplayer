@@ -566,6 +566,21 @@ void Configure(bool perceived_safe) {
                 for (const auto& s : settings.skins) ids += (ids.empty() ? "" : ", ") + s.id;
                 lines.push_back("coop: custom models: the puppet pack has " + std::to_string(settings.skins.size()) +
                                 " installed (" + ids + "): a player wearing one of them is shown in it");
+                // Phase 3: their real Player copies (lifted and carried by the game's own lift), the cap of models shown
+                // at once (N2), and the pack-form ones that take no pose copy (N4).
+                for (const auto& text : PackManifests()) {
+                    for (auto& name : CoopNativePlayer::PackNativeSkins(text)) settings.native_skins.push_back(std::move(name));
+                }
+                std::sort(settings.native_skins.begin(), settings.native_skins.end());
+                settings.native_skins.erase(std::unique(settings.native_skins.begin(), settings.native_skins.end()),
+                                            settings.native_skins.end());
+                settings.skins_cap = CoopSkins::CapFrom(Env("LICHII_COOP_SKINS_MAX"));
+                std::size_t posed = 0;
+                for (const auto& s : settings.skins) posed += s.own_skeleton ? 0 : 1;
+                lines.push_back("coop: custom models: " + std::to_string(settings.native_skins.size()) +
+                                " real Player copies (lift and carry), at most " + std::to_string(settings.skins_cap) +
+                                " models shown at once (lowest player numbers first), " + std::to_string(posed) + " of " +
+                                std::to_string(settings.skins.size()) + " with Link's skeleton (posed as Link)");
             }
             if (const auto id = Env("LICHII_COOP_SKIN"); !id.empty()) {
                 own = CoopSkins::Own(settings.skins, id);

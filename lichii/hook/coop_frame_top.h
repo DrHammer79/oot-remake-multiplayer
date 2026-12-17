@@ -52,11 +52,16 @@ public:
         top_ = Top{};
         open_ = true;
     }
-    // The span since the last mark (or Begin) was the part `name` (a string literal). Before Begin: nothing.
+    // The span since the last mark (or Begin) was the part `name` (a string literal). Before Begin: no span.
     void Mark(const char* name, std::uint64_t now_us) noexcept {
+        last_ = name;  // (kept outside a call too: Last)
         if (!open_) return;
         Close(name, now_us);
     }
+    // fix-onframe-map-key-0144: the last part marked, timed or not (a frame's throw names the step after it). From(x):
+    // the frame work starts at x (Last is x until the next mark).
+    const char* Last() const noexcept { return last_; }
+    void From(const char* name) noexcept { last_ = name; }
     Top End(std::uint64_t now_us) noexcept {
         if (open_) Close("rest", now_us);
         open_ = false;
@@ -72,6 +77,7 @@ private:
     std::uint64_t last_us_ = 0;
     Top top_{};
     bool open_ = false;
+    const char* last_ = "none";
 };
 
 // A boss's own body (an Enemy_DungeonBoss_ actor that is not one of its parts or spawns: Gohma's eggs, the baby
@@ -205,6 +211,9 @@ inline std::uint64_t NowUs() noexcept {
 }
 // The part of the frame work that just ran was `name` (a string literal).
 inline void Here(const char* name) noexcept { ThreadMarks().Mark(name, NowUs()); }
+// fix-onframe-map-key-0144: the part this thread's frame work marked last (Here); From: a fresh frame starts at name.
+inline const char* LastHere() noexcept { return ThreadMarks().Last(); }
+inline void HereFrom(const char* name) noexcept { ThreadMarks().From(name); }
 
 inline Outside& TheOutside() noexcept {
     static Outside outside;
