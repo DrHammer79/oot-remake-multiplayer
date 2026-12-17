@@ -165,7 +165,8 @@ bool Fused(std::string_view name) {
 } // namespace
 
 bool IsShared(std::string_view name) {
-    return Find(name) != nullptr || (CoopEnemyShots::On() && CoopEnemyShots::IsEnemyShot(name));
+    return Find(name) != nullptr || (CoopEnemyShots::On() && CoopEnemyShots::IsEnemyShot(name)) ||
+           (CoopEnemyShots::On() && CoopEnemyShots::RocksOn() && CoopEnemyShots::IsTrailRock(name));  // fix-dmt-rocks-0144
 }
 bool Explodes(std::string_view name) {
     const Kind* k = Find(name);
@@ -313,6 +314,11 @@ void Sync::Apply(std::uint64_t now_us) {
         if (const auto* s = std::get_if<proto::ObjectSpawn>(&m)) {
             if (s->id.kind != proto::ObjectKind::made || !IsShared(s->actor) ||
                 copies_.count(s->id) != 0 || !s->state.position || !Finite(*s->state.position)) {
+                continue;
+            }
+            // fix-dmt-rocks-0144: a trail rock is shown only from our rock owner (another player, not us).
+            if (CoopEnemyShots::IsTrailRock(s->actor) &&
+                (rock_owner_ == 0 || s->id.maker != rock_owner_ || s->id.maker == rock_self_)) {
                 continue;
             }
             // fix-spawn-grief-0144 (coop/protocol/spawn_guard.hpp): at most a maker's live count of shots (an old or
@@ -658,7 +664,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             continue;
         }
         const bool enemy_shot = CoopEnemyShots::IsEnemyShot(s.name);
-        if (enemy_shot) {
+        // fix-dmt-rocks-0144: a trail rock goes the enemy shots' way, its maker the trail's rock owner.
+        const bool rock = CoopEnemyShots::IsTrailRock(s.name);
+        if (enemy_shot || rock) {
             // A copy enemy here fires its own shot next to the owner's copy
             // shot: never claimed by place, only by the director's report.
             auto local = local_.find(s.address);
@@ -668,6 +676,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
             if (local == local_.end()) {
                 const auto verdict = self == 0 ? CoopEnemyShots::Verdict::keep
+                                     : rock    ? CoopEnemyShots::DecideRock(self, rock_owner_)
                                                : CoopEnemyShots::Decide(s.name, s.position, shooters_);
                 decided_.push_back({s.name, s.position, verdict});
                 if (verdict != CoopEnemyShots::Verdict::send) {
@@ -690,7 +699,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         const bool runner = runner_made_.count(s.address) != 0;
         bool claimed = false;
         for (auto& [id, r] : copies_) {
-            if (enemy_shot || s.flower || runner) {
+            if (enemy_shot || rock || s.flower || runner) {
                 break;  // (row 332: a lifted bomb flower is ours, never another player's copy)
             }
             if (r.address == 0 && r.actor == s.name && Distance(r.Position(), s.position) < kClaimDistance) {
@@ -2911,7 +2920,14 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         }
         const auto free = std::find_if(slots_.begin(), slots_.end(),
                                        [](const Slot& s) { return s.key == 0; });
-        if (free == slots_.end()) {
+        // fix-longshot-water-unmade-0144: a long-lived kind (an enemy, a drop, ...) never takes the shot lane's
+        // kShotSlots, so another player's shot is made even while those fill their own slots for a whole scene.
+        const bool lane_kept =
+            free != slots_.end() && !ShotLane(copy.key) &&
+            std::size_t(std::count_if(slots_.begin(), slots_.end(), [](const Slot& s) {
+                return s.key != 0 && !ShotLane(s.key);
+            })) >= kSlots - kShotSlots;
+        if (free == slots_.end() || lane_kept) {
             // design-copy-giveup-retry-0141 (case F): asked the frame a slot frees; a long wait is said once.
             if (slots_full_since_ == 0) {
                 slots_full_since_ = now_ms;
@@ -2924,9 +2940,15 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
                 };
                 const auto waiting = std::count_if(copies_.begin(), copies_.end(),
                                                    [&](const Copy& w) { return Due(w, now_ms); });
-                Say(std::to_string(waiting) + " copies wait for a free slot (" + std::to_string(kSlots) + " busy: " +
+                Say(std::to_string(waiting) + " copies wait for a free slot (" +
+                    std::to_string(busy({Phase::creating, Phase::waiting, Phase::live})) + " of " +
+                    std::to_string(kSlots) + " busy: " +
                     std::to_string(busy({Phase::creating, Phase::waiting})) + " being made, " +
-                    std::to_string(busy({Phase::live})) + " live)");
+                    std::to_string(busy({Phase::live})) + " live; " + std::to_string(kShotSlots) +
+                    " kept for shots)");
+            }
+            if (lane_kept) {
+                continue;  // the shot lane's slots: a shot later in the list may still take one
             }
             return std::nullopt;  // all busy: next frame
         }
@@ -3160,6 +3182,7 @@ public:
         }
         // Enemy shots: who owns the enemies (coop_objects' last walk).
         sync_.SetShooters(CoopEnemyShots::Shooters(now_us));
+        sync_.SetRockOwner(self, CoopEnemyShots::RockOwner(now_us));  // fix-dmt-rocks-0144
         sync_.SetHide(CoopEnemyShots::HideOn());
         sync_.CastFields(fields);  // row 343: our Link's casts, before Tick (a scene change ends them there)
         sync_.SetLiftedByUs(TheDirector().LiftedByUs());  // bomb-putaway-0131: our Lifter's hold, the take
@@ -3514,6 +3537,22 @@ private:
         return a;
     }
 
+    // fix-dmt-rocks-0144: a rolling rock of a trail rock's name with a placement hash is placed (the world sync's
+    // movable, CoopWorld::IsRoller), never a spawner's rock. Unread: taken as made (the spawners' rocks have none).
+    static bool PlacedRock(Core::Memory::Memory& memory, u64 a, std::string_view name) {
+        if (!CoopEnemyShots::IsTrailRock(name)) {
+            return false;
+        }
+        constexpr u64 kActorPlacement = 0x3d8;  // (coop_objects.cpp's)
+        constexpr u64 kPlacementHash = 0x88;
+        const auto placement = Get<u64>(memory, a + kActorPlacement);
+        if (!placement || *placement == 0 || !memory.IsValidVirtualAddressRange(*placement + kPlacementHash, 8)) {
+            return false;
+        }
+        const auto hash = Get<u64>(memory, *placement + kPlacementHash);
+        return hash && *hash != 0 && *hash != ~u64{0};
+    }
+
     // The shared made actors on the list. False when the list changed under us.
     bool Walk(Core::Memory::Memory& memory, std::vector<Seen>& out, std::vector<Seen>& fields) {
         const auto manager = Get<u64>(memory, main_ + CoopPuppet::addr::kActorManagerPtr);
@@ -3547,7 +3586,7 @@ private:
                             Get<float>(memory, a + CoopPuppet::addr::kActorPosition + 4 * i).value_or(0.0f);
                     }
                     fields.push_back(std::move(f));
-                } else if (IsShared(name) || flower) {
+                } else if ((IsShared(name) || flower) && !PlacedRock(memory, a, name)) {
                     Seen s;
                     s.address = a;
                     s.name = flower ? std::string("Item_Bomb") : name;  // row 332: shared as a bomb
@@ -3567,7 +3606,7 @@ private:
                         // Issue 169: the fuse's blink; issue 85: the hook's chain.
                         s.animation = Slot0(memory, a);
                     }
-                    if (CoopEnemyShots::IsEnemyShot(s.name)) {
+                    if (CoopEnemyShots::IsEnemyShot(s.name) || CoopEnemyShots::IsTrailRock(s.name)) {
                         s.vtable = Get<u64>(memory, a).value_or(0);  // checked again at a delete
                     }
                     if (Explodes(s.name)) {

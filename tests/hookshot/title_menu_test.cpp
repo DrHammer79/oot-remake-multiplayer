@@ -1811,3 +1811,16 @@ TEST_CASE("title menu: Come back where I left is on unless coop-options.ini says
     o.Write(coop, opt);
     CHECK_FALSE(IniGet(opt, "LICHII_COOP_COME_BACK").has_value());
 }
+
+TEST_CASE("title options: Show others' custom models, on unless 0 (design-custom-models-0145)") {
+    CoopTitleMenu::Options o = CoopTitleMenu::Options::Read("", "");
+    CHECK(o.others_models);
+    std::string coop, opt;
+    o.others_models = false;
+    o.Write(coop, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_OTHERS_MODELS") == "0");
+    CHECK_FALSE(CoopTitleMenu::Options::Read(coop, opt).others_models);
+    o.others_models = true;
+    o.Write(coop, opt);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_OTHERS_MODELS").has_value());
+}

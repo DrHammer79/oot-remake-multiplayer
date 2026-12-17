@@ -1812,6 +1812,8 @@ class Session {
     std::uint8_t number_a = 0, number_b = 0;
     std::uint16_t link = 0;
     bool up_a = false, up_b = false;
+    bool poses_server_a = false, poses_server_b = false;   // PEER_LINK poses_by_server, by its sender
+    bool put_down = false;   // a game saw the link later than the server path: ended, no new offer in this place
   };
   std::map<std::uint16_t, std::uint64_t> steam_members_;
   std::vector<PeerPair> peer_pairs_;
@@ -1819,6 +1821,7 @@ class Session {
   std::uint64_t steam_member_of(const Connection& c) const;
   bool may_peer_link(ConnectionId a, const Connection& ca, ConnectionId b, const Connection& cb) const;
   bool peer_linked(ConnectionId from, ConnectionId to) const;
+  bool peer_poses_by_server(ConnectionId from, ConnectionId to) const;
   void review_peer_links();
   void end_peer_link(std::size_t index, const char* why);
   void on_peer_link(ConnectionId id, const Connection& c, const protocol::PeerLink& m);

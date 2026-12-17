@@ -422,6 +422,11 @@ function Install-SquadalaModule([string]$Kit, [string]$VersionDir, [string]$Prev
         }
     }
     Get-ChildItem -LiteralPath $hs -Filter '*.dll' -File | Copy-Item -Destination $home_ -Force
+    # (the Steam link beside the module, design-steam-relay-0144: the module starts it from its own folder)
+    foreach ($n in 'squadala-steam-link.exe', 'steam_appid.txt') {
+        $f = Join-Path $hs $n
+        if (Test-Path -LiteralPath $f) { Copy-Item -LiteralPath $f -Destination $home_ -Force }
+    }
     $icon = Join-Path $Kit 'scripts\squadala-icon.png'
     if (Test-Path -LiteralPath $icon) { Copy-Item -LiteralPath $icon -Destination $home_ -Force }
     $ini = Join-Path $home_ 'coop.ini'
@@ -1448,6 +1453,8 @@ function Set-SquadalaSelfTunic([string]$ProfileDir, [switch]$Quiet) {
         $env:LICHII_COOP_SELF_TUNIC = $self
         if (-not $Quiet) { Write-Host "  Your Link: the $self tunic files in the co-op pack (your coop-options.ini color is painted on in the game)." }
     } elseif ($env:LICHII_COOP_SELF_TUNIC) { Remove-Item env:LICHII_COOP_SELF_TUNIC }
+    # design-custom-models-0145: the model you wear (<profile>\coop-model.txt) goes to the game as LICHII_COOP_SKIN.
+    if (Get-Command Set-KitCoopModelEnv -ErrorAction SilentlyContinue) { [void](Set-KitCoopModelEnv $ProfileDir) }
     return $self
 }
 
