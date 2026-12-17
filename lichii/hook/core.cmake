@@ -174,6 +174,8 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_link_sound.cpp"
     "${_coop_hook}/coop_enemy_sound.cpp"
     "${_coop_hook}/coop_puppet_flame.cpp"
+    "${_coop_hook}/coop_burn_look.cpp"
+    "${_coop_hook}/coop_burn_look_game.cpp"
     "${_coop_hook}/coop_testinput.cpp"
     "${_coop_hook}/coop_time.cpp"
     "${_coop_hook}/coop_time_sync.cpp"
