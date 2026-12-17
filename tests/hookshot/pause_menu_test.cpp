@@ -4009,7 +4009,8 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
     CHECK(RowNamed(m.view(), "Game modes")->value == "Off");
     m.Open(Page::kGameModes);
     // design-hv-setup-menu-0144: Race mode and one row to the setup page; the mode's toggle and values are not here.
-    CHECK(Names(m) == std::vector<std::string>{"Race mode", "Heroes vs Villains", "Trial of Courage"});
+    // (build-hide-trial-0144: no Trial of Courage row without LICHII_COOP_TRIAL=1, the default Session)
+    CHECK(Names(m) == std::vector<std::string>{"Race mode", "Heroes vs Villains"});
     CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == "Off");
     SelectRow(m, "Heroes vs Villains");
     m.Press(Input::kDecide);
@@ -5421,11 +5422,46 @@ TEST_CASE("pause tab: Shared items: Item pickups for a guest, in race mode and i
     CHECK(m.view().help.size() <= 160);
 }
 
+// build-hide-trial-0144: 0.14.4 hides Trial of Courage; its tests below run with the switch on (LICHII_COOP_TRIAL=1).
+Session TrialShown(Session s) {
+    s.trial.shown = true;
+    return s;
+}
+
+TEST_CASE("pause menu: Trial of Courage hidden without LICHII_COOP_TRIAL=1: no row, no page, no Start") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetSession(Session{});   // (trial.shown false: the game's default)
+    m.Open(Page::kGameModes);
+    CHECK(Names(m) == std::vector<std::string>{"Race mode", "Heroes vs Villains"});
+    SelectRow(m, "Heroes vs Villains");   // (the cursor walks the two rows only)
+    m.Press(Input::kDown);
+    CHECK(Selected(m) != "Trial of Courage");
+    m.Open(Page::kTrial);   // (a test input's page word or an old link: Game modes, never the page)
+    CHECK(m.page() == Page::kGameModes);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    m.Open(Page::kRules);
+    SelectRow(m, "Game modes");
+    CHECK(m.view().help.find("Trial") == std::string::npos);
+    Menu t;   // the title's first page, solo
+    t.Show(CoopTitleMenu::Options{});
+    t.SetTitle(true);
+    t.SetSession(Session{});
+    t.Open(Page::kMain);
+    CHECK(RowNamed(t.view(), "Trial of Courage") == nullptr);
+    Menu h;   // a host's Game modes
+    h.Show(CoopTitleMenu::Options{});
+    h.SetSession(Hosting(2));
+    h.Open(Page::kGameModes);
+    CHECK(Names(h) == std::vector<std::string>{"Race mode", "Heroes vs Villains"});
+}
+
 // design-rogue-core P1b: Game rules > Game modes > Trial of Courage, solo (no session) and host; refusals; interplay.
 TEST_CASE("pause menu: Game modes > Trial of Courage: solo Start run, its refusals, End run, a guest's page") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     Session solo;   // (no Host/Join: the page works alone)
+    solo.trial.shown = true;
     solo.trial.arena = "BarinadeStage";
     m.SetSession(solo);
     m.Open(Page::kGameModes);
@@ -5488,7 +5524,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulat
     {
         Menu g;
         g.Show(CoopTitleMenu::Options{});
-        Session s = Joined();
+        Session s = TrialShown(Joined());
         g.SetSession(s);
         g.Open(Page::kTrial);
         CHECK(Names(g) == std::vector<std::string>{"Arena", "The host starts the run."});
@@ -5498,6 +5534,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulat
         e.Show(CoopTitleMenu::Options{});
         Session s;
         s.trial.offered = false;
+        s.trial.shown = true;
         e.SetSession(s);
         e.Open(Page::kGameModes);
         REQUIRE(RowNamed(e.view(), "Trial of Courage") != nullptr);
@@ -5506,7 +5543,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulat
     {   // the host: its own Start row (the session's refusals come in trial.problem)
         Menu h;
         h.Show(CoopTitleMenu::Options{});
-        Session s = Hosting(2);
+        Session s = TrialShown(Hosting(2));
         h.SetSession(s);
         h.Open(Page::kTrial);
         CHECK(Names(h) == std::vector<std::string>{"Arena", "Start run"});
@@ -5517,7 +5554,7 @@ TEST_CASE("pause menu: Trial of Courage on the title's first page, with no Host 
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     m.SetTitle(true);
-    m.SetSession(Session{});
+    m.SetSession(TrialShown(Session{}));
     m.Open(Page::kMain);
     REQUIRE(RowNamed(m.view(), "Trial of Courage") != nullptr);
     SelectRow(m, "Trial of Courage");
@@ -5527,7 +5564,7 @@ TEST_CASE("pause menu: Trial of Courage on the title's first page, with no Host 
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
     // (in a session the title's first page keeps its rows; the host reaches the page by Game rules)
-    m.SetSession(Hosting(2));
+    m.SetSession(TrialShown(Hosting(2)));
     m.Open(Page::kMain);
     CHECK(RowNamed(m.view(), "Trial of Courage") == nullptr);
 }
@@ -5536,6 +5573,7 @@ TEST_CASE("pause menu: Trial of Courage's result: the line, Again and Back (desi
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     Session s;
+    s.trial.shown = true;
     s.trial.state = 5;
     s.trial.wave = 6;
     s.trial.result = "Wave 6   4:02   21 kills";
@@ -5761,6 +5799,7 @@ TEST_CASE("pause menu: Trial of Courage's Arena: Sealed room or Hyrule Field, sa
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     Session solo;
+    solo.trial.shown = true;
     solo.trial.arena = "BarinadeStage";
     m.SetSession(solo);
     m.Open(Page::kTrial);
@@ -5792,7 +5831,7 @@ TEST_CASE("pause menu: Trial of Courage's Arena: Sealed room or Hyrule Field, sa
     // A guest: fixed.
     Menu g;
     g.Show(CoopTitleMenu::Options{});
-    g.SetSession(Joined());
+    g.SetSession(TrialShown(Joined()));
     g.Open(Page::kTrial);
     CHECK(RowNamed(g.view(), "Arena")->fixed);
 }

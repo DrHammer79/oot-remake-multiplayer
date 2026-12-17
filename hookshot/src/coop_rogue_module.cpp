@@ -597,8 +597,8 @@ std::optional<CoopRogue::RunInfo> HostRun() {
 
 // A guest: the host has a run on we have not left.
 bool HostRunHeard() {
-    const auto r = HostRun();
-    return r && r->state != CoopRogue::RunState::idle && r->run_id != g_done_run_id;
+    if (!CoopCoreSwitches::TrialSwitch()) return false;   // (build-hide-trial-0144: 0.14.4 follows no run)
+    return CoopRogue::HostRunTakesUs(true, HostRun(), g_done_run_id);
 }
 
 CoopRogue::Phase PhaseNow() {
@@ -1139,6 +1139,9 @@ bool OnChat(const std::string& text) {
 }
 
 void Frame() {
+    // build-hide-trial-0144: the mode hidden (no LICHII_COOP_TRIAL=1, no dev switch): no trial_me, no host's run
+    // looked at, nothing armed; every other mode takes its normal branch (CoopRogue::RunOn stays false).
+    if (!CoopCoreSwitches::TrialSwitch() && !DevOn()) return;
     if (!g_me_set) {   // (once: "this game knows the mode", design 4.2's trial_me; kept and sent at each join)
         std::lock_guard lock(g_mutex);
         SetMe(NowMs(), true);
@@ -1194,7 +1197,8 @@ MenuTrial MenuState() {
     t.wave = r.wave;
     t.elapsed_ms = r.elapsed_ms;
     t.arena = std::string(CoopRogue::ArenaName(g_run.Idle() ? g_arena : r.arena));
-    t.offered = !CoopSave::FolderNow().empty();
+    t.shown = CoopCoreSwitches::TrialSwitch();   // (build-hide-trial-0144: off, no row anywhere)
+    t.offered = t.shown && !CoopSave::FolderNow().empty();
     if (g_run.Idle() && (g_problem_at == 0 || now - g_problem_at >= kProblemEveryMs)) {
         g_problem_at = now;
         CoopRogue::StartAsk a = Ask(g_state);
@@ -1217,6 +1221,7 @@ void MenuAgain() {
 }
 
 void MenuStart() {
+    if (!CoopCoreSwitches::TrialSwitch()) return;   // (build-hide-trial-0144: no row asks it; refused all the same)
     std::lock_guard lock(g_mutex);
     Log("menu: Start run");
     if (g_state.step != Step::idle) {
