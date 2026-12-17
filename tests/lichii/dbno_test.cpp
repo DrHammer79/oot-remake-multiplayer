@@ -1311,6 +1311,26 @@ TEST_CASE("dbno spectate: the pad keeps the camera stick and the pause buttons o
     CHECK(out.stick == std::array<std::int32_t, 4>{0, 0, 1000, -2000});
 }
 
+TEST_CASE("fix-ganon-p2-starter-0144 P2: downed or spectating, our own event gets the whole pad, else the rules") {
+    using CoopDbno::Pad;
+    namespace pad = CoopDbno::pad;
+    Pad in;
+    in.buttons = pad::a | pad::b | pad::plus | pad::stick_l_dirs | (1ull << 4);
+    in.stick = {30000, -20000, 1000, -2000};
+    // Our own event (the Master Sword's Draw prompt): A reaches the game, downed or spectating.
+    CHECK(CoopDbno::DownOrWatchPad(State::spectating, true, in) == in);
+    CHECK(CoopDbno::DownOrWatchPad(State::downed, true, in) == in);
+    CHECK(CoopDbno::DownOrWatchPad(State::downed, true, in, true) == in);
+    // No event of ours (none, or another player's replayed here): the rules' pads as before, A dropped.
+    CHECK(CoopDbno::DownOrWatchPad(State::spectating, false, in) == CoopDbno::SpectatorPad(in));
+    CHECK((CoopDbno::DownOrWatchPad(State::spectating, false, in).buttons & pad::a) == 0);
+    CHECK(CoopDbno::DownOrWatchPad(State::downed, false, in) == CoopDbno::DownedPad(in));
+    CHECK(CoopDbno::DownOrWatchPad(State::downed, false, in, true) == CoopDbno::DownedPad(in, true));
+    CHECK((CoopDbno::DownOrWatchPad(State::downed, false, in).buttons & pad::a) == 0);
+    // Up: the read as it is.
+    CHECK(CoopDbno::DownOrWatchPad(State::up, false, in) == in);
+}
+
 TEST_CASE("dbno spectate: the others' lines") {
     const proto::DbnoStatus down{2, State::downed, 100, 0, 0};
     const proto::DbnoStatus watching{2, State::spectating, 0, 0, 0};
