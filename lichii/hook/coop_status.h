@@ -123,6 +123,16 @@ inline std::optional<std::uint8_t> EnableOf(CoopPuppet::Guest& guest, std::uint6
     return bits;
 }
 
+// The ONE writer of a body's start / heal request words ('word': kStartRequest or kHealRequest): bit 'type' set by the
+// guest's fetch-or (the AI node's own call sets the same bit, design-enemy-status-looks 2.3). StatusLooks starts and ends
+// its copies' looks with it; the item upgrades' COND rows start a condition on a struck enemy with it
+// (design-rogue-item-upgrades-0144). False: a type out of 0..16, no Condition component, or the write failed.
+inline bool RequestBit(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t word, int type) {
+    if (type < 0 || type >= kTypes) return false;
+    const auto component = ComponentOf(guest, actor);
+    return component && guest.Fetch32(*component + word, 1u << type, 0, nullptr);
+}
+
 // P0a: one line when a body's condition changes (each type that went on or off), and while one is on a `tick` line
 // per life drop (at most kMaxTicks a look). At most kMaxLines lines a session. Only bodies with a condition on are
 // kept, so the walk's cost with none on is Read alone.
@@ -461,8 +471,7 @@ private:
         bool restarts_said = false;
     };
     static bool Request(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t word, int type) {
-        const auto component = ComponentOf(guest, actor);
-        return component && guest.Fetch32(*component + word, 1u << type, 0, nullptr);
+        return RequestBit(guest, actor, word, type);
     }
     static bool Start(CoopPuppet::Guest& guest, std::uint64_t actor, int type) {
         return Request(guest, actor, kStartRequest, type);
