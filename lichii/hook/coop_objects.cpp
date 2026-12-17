@@ -3641,6 +3641,17 @@ public:
                 }
             }
             CoopEnemyShots::NoteShooters(std::move(shooters), server_now_us);
+            // fix-dmt-rocks-0144 (issue 84): the trail's rolling rocks have one maker, the lowest player number on
+            // the trail (coop_enemy_shots.h IsTrailRock); its game's rocks are shown in every game there.
+            const bool trail = scene && CoopEnemyShots::IsRockScene(*scene) && CoopEnemyShots::RocksOn();
+            const u8 rock_owner = trail ? sync_.SceneDecider(self, server_now_us) : u8{0};
+            CoopEnemyShots::NoteRockOwner(self, rock_owner, server_now_us);
+            if (trail && rock_owner != rock_owner_logged_) {
+                LOG_INFO(Core, "coop: spawn: trail rocks: P{}'s ({}): {}", rock_owner,
+                         rock_owner == self ? "ours" : "another player's",
+                         rock_owner == self ? "our spawners' rocks are sent" : "our spawners held, theirs shown");
+            }
+            rock_owner_logged_ = rock_owner;
         }
         if (CoopBossNative::Table& bosses = CoopBossNative::TheTable(); bosses.BrainOn()) {
             // Native boss sync (coop_boss_native.h): which bosses are
@@ -10003,6 +10014,7 @@ private:
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();
     CoopRogueSpawn::Spawner rogue_;
+    u8 rock_owner_logged_ = 0;  // fix-dmt-rocks-0144: the trail rock owner last logged (0: none)
     CoopRogueSpawn::Spots rogue_spots_;
     CoopRogueSpawn::FrameMeter rogue_frames_;
     CoopTeleport::Grounded rogue_grounded_;
