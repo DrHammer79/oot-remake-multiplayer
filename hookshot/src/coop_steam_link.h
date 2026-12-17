@@ -104,7 +104,7 @@ private:
     mutable std::mutex mutex_;
     Snapshot now_;
     std::thread thread_;
-    std::atomic<bool> stop_{false}, ask_{false}, running_{false};
+    std::atomic<bool> stop_{false}, ask_{false}, running_{false}, failed_{false};
 };
 
 }  // namespace CoopSteamLink
