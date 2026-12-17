@@ -147,3 +147,31 @@ TEST_CASE("design-rogue-bosses B1: never over budget, a pair is one cost, a boss
     CHECK_FALSE(rw::IndexOf("Enemy_MiddleBoss_DarkLink"));
     CHECK(rw::RowAt(static_cast<std::uint8_t>(rw::kAllKinds)) == nullptr);
 }
+
+TEST_CASE("design-rogue-bosses B2: two bosses at 3-4 players from wave 20, never over two, one before") {
+    const rw::PlanOptions on{true, 0};
+    for (std::uint64_t seed = 1; seed < 60; ++seed) {
+        for (unsigned players = 1; players <= 4; ++players) {
+            for (unsigned w : {10u, 20u, 30u, 40u}) {
+                const auto plan = rw::Plan(seed, w, players, on);
+                const std::size_t n = rw::BossEntries(plan);
+                CHECK(n <= rw::kBossRules.most);
+                const bool pair = rw::BossAt(plan[0].kind)->pair;
+                if (pair) {
+                    CHECK(n == 2);
+                } else if (w >= 20 && players >= 3) {
+                    CHECK(n == 2);
+                } else {
+                    CHECK(n == 1);
+                }
+            }
+        }
+    }
+    // Another kind when one fits (wave 30: three kinds in BarinadeStage).
+    bool two_kinds = false;
+    for (std::uint64_t seed = 1; seed < 60; ++seed) {
+        const auto plan = rw::Plan(seed, 30, 4, on);
+        if (!rw::BossAt(plan[0].kind)->pair) two_kinds = two_kinds || plan[0].kind != plan[1].kind;
+    }
+    CHECK(two_kinds);
+}

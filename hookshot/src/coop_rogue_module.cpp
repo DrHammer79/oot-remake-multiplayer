@@ -932,7 +932,11 @@ void RunFrame(State& s, std::uint64_t now) {
             }
             // design-rogue-bosses B1: a boss wave holds until its boss falls (a pair: both).
             if (const CoopRogueWaves::BossRow* boss = CoopRogueWaves::BossAt(k.kind)) {
-                g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms, boss->pair ? 2u : 1u);
+                // (B2: the wave's boss entries, a pair or two kinds, all fall before it goes on)
+                const auto plan = CoopRogueWaves::Plan(clock.seed, k.wave, std::max<unsigned>(clock.party_size, 1),
+                                                       {(clock.flags & CoopRogue::kFlagBosses) != 0, clock.arena});
+                const auto of = static_cast<unsigned>(std::max<std::size_t>(CoopRogueWaves::BossEntries(plan), 1));
+                g_champion_clock.ChampionDone(k.wave, clock.elapsed_ms, of);
                 Log("boss " + std::string(boss->kind.actor) + " of wave " + std::to_string(k.wave) + " down at " +
                     std::to_string(clock.elapsed_ms) + " ms (xp " + std::to_string(k.xp) + ")");
             }
