@@ -132,7 +132,7 @@ std::optional<std::string> ResultLine(const proto::LobbyResult& result, std::str
             return "you took " + n + " out of the game";
         }
         if (ban) {
-            return "you banned " + n + " until you stop hosting";
+            return "you banned " + n;   // (kept or this session's: the server decides, design-perma-ban-0144 4.2)
         }
         return std::nullopt;  // LOBBY_MUTES's line says it
     case LobbyResultCode::not_host: return std::string("lobby: only the host can do that");
