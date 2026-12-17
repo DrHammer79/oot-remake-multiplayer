@@ -5631,10 +5631,14 @@ void OnFrameBody(Core::System& system);
 // limit, runs 081813 + 082906) ends this frame's co-op work, logged once, and never the game (solo too).
 void OnFrame(Core::System& system) {
     static CoopBoundary::Site site{"CoopHook::OnFrame"};
+    // fix-onframe-map-key-0144 (row 1558): the line names the step: the throw came in the part after the last one
+    // marked (CoopFrameTop::Here, coop_frame_top.h), so one line locates the next one.
+    CoopFrameTop::HereFrom("frame-start");
     CoopBoundary::Run(site, [&] { OnFrameBody(system); },
                       [](const char* where, const char* what, std::uint64_t n) {
-                          LOG_ERROR(Core, "coop: {} threw ({}, {} so far): this frame's co-op work skipped", where,
-                                    what, n);
+                          LOG_ERROR(Core, "coop: {} threw ({}, {} so far): this frame's co-op work skipped (in the "
+                                          "step after '{}')",
+                                    where, what, n, CoopFrameTop::LastHere());
                       });
 }
 
