@@ -50,8 +50,11 @@ Game.KeepSymLinkOnExit = true;   // instance folders stay: the next start makes 
 // (the game makes it at its start), else every game writes the same longshot_log.txt and co-op logs.
 Game.DirExclusions = ["user", "nucleus-players", "logs"];
 // Written by Game.Play for each game.
+// design-perma-ban-0144: player-id.txt, coop-host-key.txt, coop-banlist.txt, coop-known.txt: each game its own (never one
+// player id for every local player).
 Game.FileSymlinkExclusions = ["coop.ini", "coop-options.ini", "coop-player.ini", "coop-kit.txt", "player-key.txt", "longshot_log.txt",
-    "longshot_log.1.txt", "hookshot_log.txt", "longshot_load_start.txt", "longshot_damaged_files.txt"];
+    "longshot_log.1.txt", "hookshot_log.txt", "longshot_load_start.txt", "longshot_damaged_files.txt",
+    "player-id.txt", "coop-host-key.txt", "coop-banlist.txt", "coop-known.txt"];
 // Small files a game writes in place: a copy each. (The big caches stay links: the game saves one through a .tmp
 // moved over it, which puts the game's own file in its instance folder and leaves the original as it is.)
 Game.FileSymlinkCopyInstead = ["longshot_options.ini", "language.txt", "longshot_pipeline_states.bin",

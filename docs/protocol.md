@@ -134,7 +134,44 @@ Issue 261: a room name is easy to guess, so the host can see who asks to join an
 | 525 | `JOIN_KNOCK` | server | session | `u32` knock (not 0), `u16` wait in seconds (0 to 600; 0, to the host only: this knock is over), `u8` flags (bit 0: the host let this player key in before in this session, and no player in has it now; bit 1, protocol 19, to the joiner only: it waits for the host's seed check, not for the host's answer, "Seed gate"; unknown bits kept), nickname (1 to 16, as `HELLO`'s) |
 | 526 | `JOIN_ALLOW` | client | session | `u32` knock (not 0), `u8` allow (0 no, 1 yes; others refused), `u8` remember (0 or 1; others refused) |
 
-Types 525 to 529 are kept for it (525 and 526 used).
+Types 525 to 529 are kept for it (525 and 526 used; 527 and 528: "Player ids" below).
+
+### Player ids (design-perma-ban-0144, `HOST_ID` and `PLAYER_ID`, protocol stays 27)
+
+A host's ban must hold over a new name, a new key and a fresh copy of the kit. So the host has an id of its own and each
+game proves who it is **to that host**; older builds drop both messages as unknown types (before `WELCOME` too), so
+nothing changes for them.
+
+| Type | Name | Sent by | Channel | Body |
+|---|---|---|---|---|
+| 527 | `HOST_ID` | server | session | 32-byte host public key (Ed25519), 64-byte signature over (label, this join's nonce, the game's key share, the server's key share). Sent right before `JOIN_CHALLENGE`. |
+| 528 | `PLAYER_ID` | client | session | Sealed (XChaCha20-Poly1305 under its own subkey of the client-to-server traffic key; not `seal_player_key`'s): player public key 32, signature 64 over the same bytes plus the host key, `u8` PC part count 0 to 2, 16 bytes each, 16-byte old-key proof. 145 to 177 bytes. Sent right before `JOIN_PROOF`, only after a `HOST_ID` whose signature checks against the challenge that follows. |
+
+- **The host's id** is `coop-host-key.txt` beside `coop.ini` (the official game: beside `bans.txt`), made at the first
+  Host. Its signature binds each `HOST_ID` to its join: one copied from another connection or shown by another host does
+  not check, and the game then joins as with an older host (its raw key in `JOIN_PROOF`).
+- **The player id** is made from the game's own secret (`player-id.txt`) and the host's public key, so it differs for
+  each host and two hosts cannot match players (two hosts who share one private key on purpose can). Its signature binds
+  it to the join; the server opens it only after the join password proved, keeps the first one per connection
+  (`player_id_stray` counts the others) and counts a bad one `player_id_bad` (the game is then as one without a key). A
+  game that sent `PLAYER_ID` sends no raw key: a new host never learns it. The server knows a proven player by
+  `player_tag` (BLAKE2b of its public key) wherever it used the key (mutes, the Lobby's "k:" ids).
+- **PC id parts**: the Windows MachineGuid (Wine/Proton: `/etc/machine-id`) and the SMBIOS system UUID (`kPcIdBoardPart`),
+  filler values left out, each through Argon2id (16 MiB, 3 passes) salted with the host's public id, then keyed with it.
+  No raw PC id, disk serial or MAC address leaves the game; a host sees only values made for that host.
+- **Old-key proof**: BLAKE2b keyed with hk = BLAKE2b(host key, the old raw player key) over this join's signed bytes:
+  new on each connection, so no lasting id on the wire. The ban list keeps hk, never a raw key.
+- **The ban list** (`coop-banlist.txt`, server/ban_list.hpp): one ban a line, every id seen of that player (`p:` player
+  id, `pc:` PC parts, `m:` a Steam account the host's own helper named, hashed with the host key, `k:` hk of an
+  earlier ban's key, `k?:` hk of a key an older game showed after 0.14.4, `net:` the network hashed with the host key,
+  for 30 days). Checked in `admit()`, the one gate every join passes (a rejoin and a let-in knock too): an `ok` line for
+  the player id lets in; a lasting id refuses (`REFUSED` 8) and links the new ids in, marked `+` (a `+` id refuses
+  but links nothing: one step only; PCs it brings are noted `?` and asked about); a network alone refuses in a public
+  or official game and asks the host (`JOIN_KNOCK`) in a private one; a `k?:` key proved by a new game is asked about,
+  never refused (anyone who hosted that player before holds the raw key). The host's own PC (a part equal to the
+  server's own) is never matched or written down; with a list, an empty server window lets only a game on the host's
+  PC in first ("the host is not in yet"). `coop-bans.txt` (raw keys) is read once into `k:` lines, then left alone.
+- Logs say "ban N (same PC)", never an id.
 
 ### Seed gate (protocol 19, no new types)
 
@@ -900,7 +937,7 @@ Types 510 to 519 (lobby-b; 510 to 512 used). All three on the session channel. T
 - `LOBBY_ACTION` (510, client only): `u8` action (1 kick, 2 ban, 3 mute voice, 4 unmute voice, 5 mute chat, 6 unmute chat), `u8` target player (1 to 16). From anyone but the host it is refused (`lobby_refused`) and answered `not_host`; the host itself, or a number nobody has, is answered too and nothing happens.
   - **Kick**: the server sends the target `REFUSED` 7 (kicked), closes it, and tells the others `PLAYER_LEFT` with reason 2 (kicked). The game stops and does not join again by itself (its client takes a `REFUSED` 7 or 8 after `WELCOME` too); the player may join again by hand.
   - **Who a player is**: the **player key** sealed in its `JOIN_PROOF` (16 random bytes, below), so a mute or ban follows the player whatever name it takes, also over the relay. A split-screen seat is its game's key and its seat number. Only a `HELLO` without a key (an older build) falls back to the name (any ASCII case).
-  - **Ban**: as a kick with `REFUSED` 8 (banned); the server keeps the player's key, and refuses a `HELLO` with that key with `REFUSED` 8 (`lobby_banned`), under any name and from any address; a banned seat's game gets `LOCAL_JOINED` reason 8 for that seat. Only for a player without a key the server keeps the name and, as a last resort, the address too, which keeps out everyone joining directly from behind that router (a household, a carrier's shared address); this PC's own address (127.x, every relayed player's) is never kept. A relayed player is kept by its relay source tag too (fix-public-kick-ban-0144: the relay sends the host's link a keyed hash of each guest's address, relay kind `0x87` `GUEST_SOURCE`, never the address; the server finds it by the local port the guest's flow uses), so a new key or name from the same guest is refused; a relay before 0.14.4 sends none, and then only the key holds. In a public game a keyed direct player's address is kept as well (in a private game it is not: a housemate with their own key still gets in). Forgotten when the session empties (on the game's own server: when the host stops hosting).
+  - **Ban**: as a kick with `REFUSED` 8 (banned); the server keeps the player's key, and refuses a `HELLO` with that key with `REFUSED` 8 (`lobby_banned`), under any name and from any address; a banned seat's game gets `LOCAL_JOINED` reason 8 for that seat. Only for a player without a key the server keeps the name and, as a last resort, the address too, which keeps out everyone joining directly from behind that router (a household, a carrier's shared address); this PC's own address (127.x, every relayed player's) is never kept. A relayed player is kept by its relay source tag too (fix-public-kick-ban-0144: the relay sends the host's link a keyed hash of each guest's address, relay kind `0x87` `GUEST_SOURCE`, never the address; the server finds it by the local port the guest's flow uses), so a new key or name from the same guest is refused; a relay before 0.14.4 sends none, and then only the key holds. In a public game a keyed direct player's address is kept as well (in a private game it is not: a housemate with their own key still gets in). Forgotten when the session empties (on the game's own server: when the host stops hosting). **Kept bans** (design-perma-ban-0144): a ban by the host's game on the server's own PC, or by the server console, goes into the host's ban list ("Player ids" above) and holds in every later game of that host; a seat's ban and a ban by a next host after a hand-over stay this session's.
   - **Public games** (fix-public-kick-ban-0144): a kick holds the player's key, relay source and address out for 10 minutes (`kick_hold_us`; `REFUSED` 7, stat `kick_held`), and a game without a player key is refused with `REFUSED` 14 (stat `keyless_refused`). The wrong-password count goes by the relay source too, so one guesser no longer turns away every relayed player.
   - **The server's own moderation** (fix-public-automod-0144; public and dedicated games only, where nobody may be there to kick): a game that sends `auto_kick_refusals` (20) messages within `auto_kick_window_us` (60 s) that no honest game sends (`Session::note_refused`: a host-only message from a guest, the spawn guard's refusals) is kicked by the server at the next tick, held out as any public kick (stat `auto_kicks`); so is a game whose `MOD_LIST` changes mid-game (another set of mods or version, or a known hash that changes; a hash found later is no change), and that list is not relayed. The hosting game of a hosted game is never kicked by it. **Vote-kick**: a `CHAT` `/votekick N` (a number or a name; the Lobby tab's "Vote to kick" row sends it) is the server's and never relayed: it starts or adds to a vote against that player's game; it passes with a majority of the other games in (split-screen seats are one vote, never the target's), at least 2, within 60 s, and kicks (held out, never a kept ban). One vote per target; a game starts at most one every 2 minutes; the host's game cannot be voted out in a hosted game (in the dedicated game anyone can); in a private game the voter is told to ask the host. Stats `votes_started`, `votes_passed`, `votes_refused`. **Server lines**: each kick, ban, vote step and server kick goes to every game as a `CHAT` with player 0 (the server's own line; no protocol change: a game before 0.14.4 drops it in `check_received`), shown as "server: ...".
   - **Kick or ban of a split-screen seat**: only that seat leaves (the others get `PLAYER_LEFT` kicked, and so does its own game); its game stays in. The host's own seats cannot be targeted (`is_host`).

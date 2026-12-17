@@ -197,6 +197,11 @@ int run_relay(const coop::server::CommandLine& line, const std::string& key) {
   config.host_key = key;
   if (line.relay_max_per_address != 0) allow_sessions_per_address(config, line.relay_max_per_address);
   config.log = [](const std::string& text) { say("relay: " + text); };
+  if (!line.source_key_file.empty()) {   // design-perma-ban-0144: guests' source tags stay over restarts
+    std::string note;
+    config.source_secret = load_or_make_source_key(line.source_key_file, note);
+    if (!note.empty()) say("relay: " + note);
+  }
   RelayServer relay(line.port, line.bind, config);
   if (!relay.start()) {
     std::fprintf(stderr, "coop_server: cannot listen on UDP port %u for the relay\n",

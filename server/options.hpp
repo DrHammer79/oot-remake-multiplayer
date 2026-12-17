@@ -72,6 +72,9 @@ struct CommandLine {
   std::string relay_key_env;
   // --relay-max-per-address N: with --relay, sessions allowed from one address (0: the relay's default, 2).
   std::size_t relay_max_per_address = 0;
+  // --source-key-file PATH: with --relay, the secret the guests' source tags are made with, kept there over restarts
+  // (design-perma-ban-0144: a host's network ban keeps working when the relay restarts). Empty: a new one each start.
+  std::string source_key_file;
   // --invite: learn this PC's internet address with STUN from the game port,
   // print an invite code (address + join password) and take answer codes
   // typed into the window (punch.hpp). Needs a join password.
