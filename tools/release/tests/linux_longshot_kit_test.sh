@@ -15,7 +15,12 @@ failed=0
 check() {  # check "what" command...
     local what=$1
     shift
-    if "$@"; then echo "ok   $what"; else echo "FAIL $what"; failed=$((failed + 1)); fi
+    if "$@"; then echo "ok   $what"; else echo "FAIL $what"; failed=$((failed + 1)); return 1; fi
+}
+check_out() {  # check_out FILE "what" command...: check, and on a FAIL the last lines of FILE (a start's output)
+    local out=$1
+    shift
+    check "$@" || { echo "    its output ($out):"; tail -n 20 "$out" 2>/dev/null | sed 's/^/    | /'; }
 }
 has() { grep -qF -- "$2" "$1"; }
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/oot-coop-ls-test-XXXXXX")
@@ -1046,18 +1051,39 @@ if [[ $(uname -s) == Linux ]]; then
         "$(printf 'ab%.0s' {1..32})" "$tmp/no-release" >"$kit/scripts/squadala-builders.json"
     : >"$log"
     https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 OOT_COOP_SECRET=1 OOT_COOP_NO_SHORTCUT=1 bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start1.txt" 2>&1; export CODE=$?
-    check 'start: Longshot 4 only: no Longshot and no program to be had -> stops at the install in plain words, no 0.13 build' bash -c \
+    check_out "$tmp/start1.txt" 'start: Longshot 4 only: no Longshot and no program to be had -> stops at the install in plain words, no 0.13 build' bash -c \
         '[ $CODE -ne 0 ] && grep -q "The game is not ready" "$1" && ! grep -q "^started \|^build.py " "$2"' _ "$tmp/start1.txt" "$log"
-    ((CODE != 0)) || tail -n 20 "$tmp/start1.txt"
     check 'start: without a terminal, what it says goes to data/logs/start.log' has "$D/logs/start.log" 'start without a terminal'
     rm -f "$kit/scripts/squadala-builders.json"
     bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start0.txt" 2>&1; export CODE=$?
-    check 'start: a kit without its builder list (scripts/squadala-builders.json): unzip again, nothing built' bash -c \
+    check_out "$tmp/start0.txt" 'start: a kit without its builder list (scripts/squadala-builders.json): unzip again, nothing built' bash -c \
         '[ $CODE -ne 0 ] && grep -q "Files of the kit are missing" "$1"' _ "$tmp/start0.txt"
     printf '{"v": 1, "platforms": {"windows-x64": {"full": {"sha256": "x"}}}}\n' >"$kit/scripts/squadala-builders.json"
     bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start0b.txt" 2>&1; export CODE=$?
-    check 'start: a builder list with no Linux program: said, nothing built' bash -c \
+    check_out "$tmp/start0b.txt" 'start: a builder list with no Linux program: said, nothing built' bash -c \
         '[ $CODE -ne 0 ] && grep -q "has no Linux one" "$1"' _ "$tmp/start0b.txt"
+    # fix-linux-start-lock-fd-0144: without a terminal the start's words go through a copy into data/logs/start.log (tee,
+    # a process of its own). A slow copy (1 s here; CI under load: a few ms) still has them in the start's output when
+    # the start has ended; before the fix a check reading them at once missed them (1 run in 20 on CI).
+    real_tee=$(command -v tee)
+    mkdir -p "$tmp/slow-tee"
+    printf '#!/bin/sh\nsleep 1\nexec "%s" "$@"\n' "$real_tee" >"$tmp/slow-tee/tee"
+    chmod +x "$tmp/slow-tee/tee"
+    PATH=$tmp/slow-tee:$PATH bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start0c.txt" 2>&1; export CODE=$?
+    check_out "$tmp/start0c.txt" 'start: a slow copy into start.log: the start ends after its last words are in its output' bash -c \
+        '[ $CODE -ne 0 ] && grep -q "has no Linux one" "$1"' _ "$tmp/start0c.txt"
+    # A child of the start left running 30 s (here one the copy leaves) holds no start lock (data/.start.lock, fd 9): a
+    # second start at once is not "starting already". The copy itself never has fd 9 (opened before the lock).
+    mkdir -p "$tmp/left-tee"
+    printf '#!/bin/sh\n[ -e /proc/$$/fd/9 ] && echo "fd 9" >>"%s/fds"\nsleep 30 &\necho $! >>"%s/pids"\nexec "%s" "$@"\n' \
+        "$tmp/left-tee" "$tmp/left-tee" "$real_tee" >"$tmp/left-tee/tee"
+    chmod +x "$tmp/left-tee/tee"
+    PATH=$tmp/left-tee:$PATH bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start0d.txt" 2>&1
+    bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start0e.txt" 2>&1; export CODE=$?
+    check_out "$tmp/start0e.txt" 'start: a child of the start before still running 30 s: the next start is not "starting already"' bash -c \
+        '[ $CODE -ne 0 ] && grep -q "has no Linux one" "$1" && ! grep -q "starting already" "$1" && [ -s "$2/pids" ] && kill -0 "$(head -n 1 "$2/pids")" && [ ! -e "$2/fds" ]' \
+        _ "$tmp/start0e.txt" "$tmp/left-tee"
+    xargs kill <"$tmp/left-tee/pids" 2>/dev/null || true
     printf '{"v": 1, "longshot": {"tag": "v4.1.0"}, "platforms": {"linux-x64": {"full": {"name": "Longshot", "sha256": "%s", "size": 1}, "program": "Longshot"}}, "url": "%s/", "version": "0.0"}\n' \
         "$(printf 'ab%.0s' {1..32})" "$tmp/no-release" >"$kit/scripts/squadala-builders.json"
     check 'start: "sh start-squadala.sh" works too (POSIX sh start file)' sh -n "$kit/start-squadala.sh"

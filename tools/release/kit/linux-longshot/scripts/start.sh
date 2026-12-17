@@ -76,8 +76,20 @@ done
 
 # Without a terminal, what is said goes to data/logs/start.log too.
 mkdir -p "$LOGS" 2>/dev/null || true
+# The copy (tee) is a process of its own that bash does not wait for: at the end of the start (kit_start_log_wait,
+# EXIT) its last lines are waited for, else a start that stopped (fail) ended before its words reached the file or
+# window it was started with (fix-linux-start-lock-fd-0144: a check reading them at once missed them 1 time in 20; Steam
+# ending the start's processes at once would cut them from start.log). (It is started before the start lock, fd 9,
+# is opened: it never holds the lock.)
+kit_start_log_wait() {
+    local n=0
+    exec >/dev/null 2>&1   # (this start's end of the copy's pipe closed: the copy reads to its end and ends)
+    # (up to 2 s: a child that kept the pipe open must not hold the start up)
+    while kill -0 "$1" 2>/dev/null && ((n < 40)); do sleep 0.05; n=$((n + 1)); done
+}
 if ! kit_tty && [[ -w $LOGS ]]; then
     exec > >(tee -a "$LOGS/start.log") 2>&1
+    trap "kit_start_log_wait $!" EXIT
     say "--- $(date '+%Y-%m-%d %H:%M:%S') start without a terminal"
 fi
 
