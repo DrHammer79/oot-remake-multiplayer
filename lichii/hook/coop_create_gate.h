@@ -7,10 +7,15 @@
 // full scene is another try at that path: before this gate each slot asked again every 1-5 s on its own, a native and
 // its _Carry donor together, so a few players in the Market made hundreds of drops and a crash per ~66-321 of them.
 //
-// - Back-off: a state-4 drop in a scene starts ONE wait for every create in that scene (5 s, then 10, 20, 40 s at
-//   most); a new scene (the load frees the memory) starts again at none.
+// - Back-off: a state-4 drop in a scene starts ONE wait for every create in that scene (5 s, then 10 s at most); a new
+//   scene (the load frees the memory), a create the game made, or a body of ours deleted (memory freed) starts again
+//   at none. fix-regress-lichii-0144: 10 s at most, no longer 40 s: hookshot patch 0094 now guards the game's own
+//   unchecked path (no write at guest 0), so the wait only spaces the tries; one heavy create in flight and 5-10 s
+//   between drops is still far below v0.14.3's every slot every 1-5 s, and a player's body is never held out longer
+//   than one 10 s wait plus its own create.
 // - One heavy create in flight: a Player-effect body (a puppet copy or a real Player copy) or a Navi look copy is
-//   asked only while no other heavy create is waiting for the game's answer (any Director sharing the gate).
+//   asked only while no other heavy create is waiting for the game's answer (any Director sharing the gate). Players'
+//   bodies first: a Navi look copy does not take the claim while a player's body wants one (WantPlayerBody).
 // Any thread (a mutex); the Directors call it from their own frame.
 #pragma once
 
@@ -23,7 +28,9 @@
 namespace CoopCreateGate {
 
 inline constexpr std::uint64_t kFirstWaitMs = 5000;
-inline constexpr std::uint64_t kMaxWaitMs = 40000;
+inline constexpr std::uint64_t kMaxWaitMs = 10000;
+// A player's body that wanted the claim this recently keeps a Navi look copy from taking it (the Directors ask each frame).
+inline constexpr std::uint64_t kPlayerFirstMs = 1000;
 // A heavy create's claim not given back (its Director or slot went before the answer) ends by itself after this: longer
 // than the Director's create timeout (10 s), so a slow answer is never overtaken.
 inline constexpr std::uint64_t kClaimMaxMs = 15000;
@@ -49,11 +56,28 @@ public:
         Scene(scene);
         return now_ms < until_ms_ ? until_ms_ - now_ms : 0;
     }
+    // A create the game made (taken), or a body of ours it deleted, in `scene`: there was (or now is) room, so the
+    // back-off starts again at none (a drop after this waits kFirstWaitMs). The claim is kept (Release gives it back).
+    void Room(const std::string& scene) {
+        std::lock_guard lock(mutex_);
+        Scene(scene);
+        step_ms_ = 0;
+        until_ms_ = 0;
+    }
+    // A player's body (not a Navi look copy) wants a heavy create now (waiting at the back-off or the claim).
+    void WantPlayerBody(std::uint64_t now_ms) {
+        std::lock_guard lock(mutex_);
+        player_want_ms_ = now_ms;
+        player_wanted_ = true;
+    }
     // One heavy create in flight: true when `owner`'s slot may ask (it holds the claim now), false while another's
-    // create waits for its answer.
-    bool Claim(const void* owner, std::uint8_t slot, std::uint64_t now_ms) {
+    // create waits for its answer. `navi`: a Navi look copy, which waits while a player's body wants the claim.
+    bool Claim(const void* owner, std::uint8_t slot, std::uint64_t now_ms, bool navi = false) {
         std::lock_guard lock(mutex_);
         if (owner_ != nullptr && !(owner_ == owner && slot_ == slot) && now_ms < claim_ms_ + kClaimMaxMs) return false;
+        if (navi && player_wanted_ && now_ms < player_want_ms_ + kPlayerFirstMs && !(owner_ == owner && slot_ == slot)) {
+            return false;
+        }
         owner_ = owner;
         slot_ = slot;
         claim_ms_ = now_ms;
@@ -82,6 +106,7 @@ private:
         until_ms_ = 0;
         drops_ = 0;
         owner_ = nullptr;
+        player_wanted_ = false;
     }
 
     mutable std::mutex mutex_;
@@ -92,6 +117,8 @@ private:
     const void* owner_ = nullptr;
     std::uint8_t slot_ = 0;
     std::uint64_t claim_ms_ = 0;
+    std::uint64_t player_want_ms_ = 0;
+    bool player_wanted_ = false;
 };
 
 // The game's one gate: the puppets' and the fairies' Directors share it (coop_puppet.cpp, coop_fairy.cpp). A Director

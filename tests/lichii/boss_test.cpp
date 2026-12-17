@@ -1525,3 +1525,52 @@ TEST_CASE("boss: with boss pull-in off we are never pulled in, and it is said on
     on.Receive(From(1, Forest(), proto::BossState::intro_end));
     CHECK(on.Tick(Held(), 2 * kS).pull);
 }
+
+TEST_CASE("boss: T1: Twinrova's merge is a stage change, never her death or a long event, the fused one at 0 is") {
+    const CoopBoss::Room& spirit = *CoopBoss::RoomOfScene("SpiritTemple");
+    Sync s;
+    s.Tick(At("SpiritTemple", spirit.arrive), 1 * kS);
+    s.Tick(At("SpiritTemple", spirit.arrive, true), 2 * kS);
+    s.Tick(At("SpiritTemple", spirit.arrive, false), 20 * kS);
+    REQUIRE(s.phase() == Sync::Phase::fight);
+    const auto here = [&](bool event, bool stage, std::optional<bool> alive, bool read_dead) {
+        Local l = At("SpiritTemple", spirit.arrive, event);
+        l.boss_alive = alive;
+        l.boss_hurt = true;
+        l.boss_read_dead = read_dead;
+        l.stage_scene = stage;
+        return l;
+    };
+    // The merge's event rises a tick before the area rules see our game's ask of it: waiting to see, then the fight.
+    auto a = s.Tick(here(true, false, true, false), 60 * kS);
+    CHECK(a.beaten_here == nullptr);
+    a = s.Tick(here(true, true, true, false), 60 * kS + kS / 10);
+    CHECK(s.phase() == Sync::Phase::fight);
+    // 60 s of merge with the boss hurt: no guess, no death.
+    for (std::uint64_t t = 61; t <= 120; t += 5) {
+        a = s.Tick(here(true, true, true, false), t * kS);
+        CHECK_FALSE(Has(a, proto::BossState::defeated));
+        CHECK(a.beaten_here == nullptr);
+    }
+    CHECK(s.phase() == Sync::Phase::fight);
+    s.Tick(here(false, false, true, false), 121 * kS);
+    // Unread when it rose (the walk stale): the gone wait is dropped too once it reads as the stage change.
+    s.Tick(here(true, false, std::nullopt, false), 140 * kS);
+    a = s.Tick(here(true, true, std::nullopt, false), 140 * kS + kS / 10);
+    CHECK(s.phase() == Sync::Phase::fight);
+    a = s.Tick(here(false, false, true, false), 150 * kS);
+    a = s.Tick(here(false, false, true, false), 170 * kS);
+    CHECK_FALSE(Has(a, proto::BossState::defeated));
+    // A stage change seen as it rises: the fight goes on at once.
+    s.Tick(here(true, true, true, false), 180 * kS);
+    CHECK(s.phase() == Sync::Phase::fight);
+    s.Tick(here(false, false, true, false), 190 * kS);
+    // The fused Twinrova read at life 0: her death, once.
+    a = s.Tick(here(true, false, false, true), 200 * kS);
+    CHECK(a.beaten_here == &spirit);
+    int beaten = a.beaten_here != nullptr ? 1 : 0;
+    for (std::uint64_t t = 201; t <= 230; t += 5) {
+        beaten += s.Tick(here(true, false, false, true), t * kS).beaten_here != nullptr ? 1 : 0;
+    }
+    CHECK(beaten == 1);
+}
