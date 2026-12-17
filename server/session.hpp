@@ -114,6 +114,10 @@ struct SessionConfig {
   // official one (dedicated) a STEAM_HERE would let strangers' games learn each other's Steam id (a guest link's
   // PEER_OFFER names it), so there it is ignored unless this is on. Private games: always taken.
   bool steam_ways_public = false;
+  // Steam ways phase 2 (design-direct-connection-0144 4.4 "Reconnect"): a player with a Steam way whose connection was
+  // LOST (timed out, not left, kicked or banned) stays EXPECTed by the host's helper this long, so its game can join
+  // again over the Steam way (an ordinary join from the helper's port: password, bans). 0: FORGET at once.
+  std::uint64_t steam_rejoin_hold_us = 60'000'000;
   // Most PLAYER_POSE bytes a second the server sends everyone together (the
   // host's upload), shared evenly by the players; past a player's share its
   // poses wait for the next one. 0: no cap.
@@ -715,6 +719,7 @@ struct Stats {
   std::uint64_t steam_here_ignored = 0;
   std::uint64_t path_probes = 0;
   std::uint64_t path_probes_refused = 0;
+  std::uint64_t path_moves = 0;   // signed MOVEs taken (phase 2), resent copies included
   std::uint64_t host_resets = 0;   // FLAG_RESETs from the host (its save load)
   // A rejoin (its token shown) after a host's save load it missed: given the load (Session::resync_rejoiner).
   std::uint64_t rejoin_load_resyncs = 0;
@@ -914,6 +919,21 @@ class Session {
   // send back to where it came from, or nullopt when it gets none (an unknown path, a bad MAC, an old serial, not an
   // ask). The transport's intercept calls it before ENet sees the datagram.
   std::optional<std::array<std::uint8_t, protocol::kPathProbeBytes>> answer_probe(std::span<const std::uint8_t> datagram);
+  // Phase 2 (design 4.1): any way probe, and where it came from (ENet's form: host in network order, port in host
+  // order). An ask: its answer, as answer_probe. A MOVE of a joined connection's path, signed with its key, a fresh
+  // serial, from one of that connection's two ways (the address it connected from, or the host helper's 127.0.0.1
+  // port of its Steam member): "moved" to send back, and that connection: its transport sends to where the MOVE came
+  // from from now on. Bans, kicks and mutes keep the address it connected from (connected()): a move never changes it.
+  struct ProbeTake {
+    std::optional<std::array<std::uint8_t, protocol::kPathProbeBytes>> reply;
+    std::optional<ConnectionId> moved;
+  };
+  ProbeTake take_probe(std::span<const std::uint8_t> datagram, std::uint32_t from_host, std::uint16_t from_port);
+  // The joined connection whose Steam way (a STEAM_PATH, its member on that host helper port) is 127.0.0.1:port; none:
+  // a Steam code guest's own port, a relay room's, nobody's.
+  std::optional<ConnectionId> steam_way_of(std::uint16_t port) const;
+  // That connection's Steam way port, while it has one.
+  std::optional<std::uint16_t> steam_way_port(ConnectionId id) const;
 
   // One packet from a connection on a channel.
   void received(ConnectionId id, std::uint8_t channel,
@@ -1071,6 +1091,7 @@ class Session {
     std::uint32_t path = 0;
     protocol::PathKey path_key{};
     protocol::ProbeWindow path_serials;
+    bool path_on_steam = false;   // its last MOVE was to its Steam way (the log says each change once)
     // While awaiting_proof or held: the HELLO to admit; the nonce it was sent.
     std::optional<protocol::Hello> pending_hello;
     // While held: its knock (JOIN_KNOCK) and since when it waits.
@@ -1864,6 +1885,8 @@ class Session {
   std::uint64_t steam_host_ = 0;
   std::uint32_t next_path_ = 0;
   std::vector<SteamOrder> steam_orders_;
+  std::map<std::uint64_t, std::uint64_t> steam_holds_;   // member -> until (steam_rejoin_hold_us)
+  std::optional<std::uint16_t> steam_way_port_of(const Connection& c) const;
   bool steam_ways_allowed() const;
   void on_steam_here(ConnectionId id, Connection& c, const protocol::SteamHere& m);
   void offer_steam_path(ConnectionId id, Connection& c);

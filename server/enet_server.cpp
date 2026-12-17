@@ -44,11 +44,17 @@ int ENET_CALLBACK intercept(ENetHost* host, ENetEvent*) {
   // Steam ways (design-direct-connection-0144): a way probe is answered to wherever it came from (the relay, the
   // join helper, the host's Steam helper's port or the guest itself); never ENet's.
   if (protocol::looks_like_probe(data)) {
-    if (const auto answer = t_serving->session().answer_probe(data)) t_serving->send_raw(host->receivedAddress, *answer);
+    const auto took = t_serving->session().take_probe(data, host->receivedAddress.host, host->receivedAddress.port);
+    if (took.moved) t_serving->move_way(*took.moved, host->receivedAddress);
+    if (took.reply) t_serving->send_raw(host->receivedAddress, *took.reply);
     return 1;
   }
-  return t_serving->handle_raw(host->receivedAddress, data) ? 1 : 0;
+  if (t_serving->handle_raw(host->receivedAddress, data)) return 1;
+  t_serving->take_other_way(host->receivedAddress, data);   // (Steam ways: both ways are ENet's)
+  return 0;
 }
+
+bool same_address(const ENetAddress& a, const ENetAddress& b) { return a.host == b.host && a.port == b.port; }
 
 struct Serving {
   explicit Serving(EnetServer* s) { t_serving = s; }
@@ -133,6 +139,7 @@ void EnetServer::service(std::uint32_t timeout_ms) {
   session_.tick(now_us(), std::uint64_t{late_ms} * 1000, kept);
   apply_actions();
   release_held();
+  if (!moved_from_.empty()) review_ways();
   // ENet forgets to take a player's lost fragments off its count; past
   // kMaxWaitingBytes it would refuse (and never acknowledge) all they send.
   std::vector<ENetPeer*> lost_full;
@@ -173,6 +180,65 @@ void EnetServer::service(std::uint32_t timeout_ms) {
   enet_host_flush(host_);
 }
 
+void EnetServer::move_way(ConnectionId id, const ENetAddress& to) {
+  const auto it = peers_.find(id);
+  if (it == peers_.end()) return;
+  ENetPeer* peer = it->second;
+  if (same_address(peer->address, to)) return;
+  const auto from = moved_from_.find(id);
+  if (from == moved_from_.end()) {
+    moved_from_[id] = peer->address;   // (it was on the address it connected from)
+  } else if (same_address(from->second, to)) {
+    moved_from_.erase(from);           // (back on it)
+  }
+  peer->address = to;
+  net::resend_in_flight(*peer, host_->serviceTime);
+}
+
+void EnetServer::take_other_way(ENetAddress& from, std::span<const std::uint8_t> datagram) const {
+  // (only a datagram for that very peer: a rejoin's CONNECT over the same way gets a peer of its own)
+  const auto take = [&](ConnectionId id) {
+    if (const auto it = peers_.find(id); it != peers_.end() && net::addressed_to(*it->second, datagram)) from = it->second->address;
+  };
+  if (from.host == ENET_HOST_TO_NET_32(0x7f000001u)) {   // (a host helper port: whose Steam way, if anyone's)
+    if (const auto id = session_.steam_way_of(from.port)) {
+      take(*id);
+      return;
+    }
+  }
+  for (const auto& [id, first] : moved_from_) {
+    if (!same_address(first, from)) continue;
+    take(id);
+    return;
+  }
+}
+
+std::optional<ENetAddress> EnetServer::peer_address(ConnectionId id) const {
+  const auto it = peers_.find(id);
+  if (it == peers_.end()) return std::nullopt;
+  return it->second->address;
+}
+
+// A moved player whose Steam way ended (withdrawn, the helper gone, Steam closed, a new helper port): the server sends
+// on the address it connected from again, as the game does once it hears of it (or its silence rule says so).
+void EnetServer::review_ways() {
+  for (auto it = moved_from_.begin(); it != moved_from_.end();) {
+    const auto peer = peers_.find(it->first);
+    if (peer == peers_.end()) {
+      it = moved_from_.erase(it);
+      continue;
+    }
+    const auto port = session_.steam_way_port(it->first);
+    if (port && peer->second->address.host == ENET_HOST_TO_NET_32(0x7f000001u) && peer->second->address.port == *port) {
+      ++it;
+      continue;
+    }
+    peer->second->address = it->second;
+    net::resend_in_flight(*peer->second, host_->serviceTime);
+    it = moved_from_.erase(it);
+  }
+}
+
 std::size_t EnetServer::end_session() {
   std::vector<ENetPeer*> all;
   all.reserve(peers_.size());
@@ -199,6 +265,7 @@ void EnetServer::drop_now(ENetPeer* peer, enet_uint32 code, const std::string& w
     links_.erase(seen);
   }
   peers_.erase(id);
+  moved_from_.erase(id);
   path_marks_.erase(id);
   ciphers_.erase(id);
   held_.drop_if([id](const Held& h) { return h.id == id; });
@@ -259,6 +326,7 @@ void EnetServer::handle(const ENetEvent& event) {
     case ENET_EVENT_TYPE_DISCONNECT: {
       ConnectionId id = id_of(event.peer);
       peers_.erase(id);
+      moved_from_.erase(id);
       path_marks_.erase(id);
       // (delayed: its key opens what it sent before it left, until its leave)
       if (!options_.test_delay.on()) ciphers_.erase(id);

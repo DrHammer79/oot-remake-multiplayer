@@ -2,6 +2,7 @@
 #include <doctest/doctest.h>
 
 #include <string>
+#include <vector>
 
 #include "coop/net/path_pair.hpp"
 #include "coop/protocol/path_probe.hpp"
@@ -68,6 +69,7 @@ TEST_CASE("path pair: probes 5 a second for 5 s then 1 a second on each open way
   for (int i = 0; i < 100; ++i) {   // 10 s in 100 ms steps
     now += 100'000;
     for (const auto& p : pair.tick(now)) {
+      if (read_probe(p.bytes, key)->kind == ProbeKind::move) continue;   // (phase 2's MOVEs: not this case's)
       (p.way == PathPair::Way::first ? first : steam) += 1;
       // The room way answers in 104 ms, the Steam way in 61 ms; the room way loses every 10th.
       const auto answer = answer_of(p, key);
@@ -104,4 +106,157 @@ TEST_CASE("path pair: probes 5 a second for 5 s then 1 a second on each open way
   CHECK_FALSE(pair.line(1'000'000 + 31'000'000).has_value());
   pair.set_steam(false, now);
   CHECK(pair.text().find("Steam not open") != std::string::npos);
+}
+
+// Phase 2 (design 4.1): the move rule on a fake clock. The server's side answers asks and MOVEs ("moved") after each
+// way's round trip; a way can lose everything (cut), every n-th answer, or only the MOVEs.
+namespace {
+struct Sim {
+  PathKey key = key_of(5);
+  std::uint64_t now = 1'000'000;
+  PathPair pair{9, key, "room", now};
+  std::uint64_t rtt_us[2] = {60'000, 60'000};
+  bool cut[2] = {false, false};
+  int drop_every[2] = {0, 0};
+  bool drop_moves = false;
+  std::uint64_t sent[2] = {0, 0};
+  struct Due {
+    PathPair::Way way;
+    std::uint64_t at;
+    std::array<std::uint8_t, kPathProbeBytes> bytes;
+  };
+  std::vector<Due> due;
+  std::vector<PathPair::Way> moves_sent;
+  void step() {
+    now += 1'000;
+    for (const auto& p : pair.tick(now)) {
+      auto read = read_probe(p.bytes, key);
+      REQUIRE(read.has_value());
+      const auto w = static_cast<std::size_t>(p.way);
+      if (read->kind == ProbeKind::move) {
+        moves_sent.push_back(p.way);
+        if (drop_moves) continue;
+      }
+      ++sent[w];
+      if (cut[w] || (drop_every[w] != 0 && sent[w] % static_cast<std::uint64_t>(drop_every[w]) == 0)) continue;
+      read->kind = read->kind == ProbeKind::move ? ProbeKind::moved : ProbeKind::answer;
+      due.push_back(Due{p.way, now + rtt_us[w], encode_probe(*read, key)});
+    }
+    for (auto it = due.begin(); it != due.end();) {
+      if (it->at > now) {
+        ++it;
+        continue;
+      }
+      if (!cut[static_cast<std::size_t>(it->way)]) pair.receive(it->way, it->bytes, now);
+      it = due.erase(it);
+    }
+  }
+  void run(std::uint64_t us) {
+    for (const std::uint64_t until = now + us; now < until;) step();
+  }
+  // How long until the way in use is `way` (at most `us`).
+  std::uint64_t until_using(PathPair::Way way, std::uint64_t us) {
+    const std::uint64_t from = now;
+    while (pair.using_way() != way && now - from < us) step();
+    return now - from;
+  }
+};
+}  // namespace
+
+TEST_CASE("path pair: moves once from 120 to 40 ms after 10 s, only on the server's moved, and not back within 30 s") {
+  Sim s;
+  s.rtt_us[0] = 120'000;
+  s.rtt_us[1] = 40'000;
+  s.pair.set_steam(true, s.now);
+  s.run(9'000'000);
+  CHECK(s.pair.using_way() == PathPair::Way::first);   // (not 10 s yet)
+  CHECK(s.moves_sent.empty());
+  s.run(3'000'000);
+  CHECK(s.pair.using_way() == PathPair::Way::steam);
+  CHECK(s.pair.moves() == 1);
+  REQUIRE_FALSE(s.moves_sent.empty());
+  for (const auto w : s.moves_sent) CHECK(w == PathPair::Way::steam);
+  CHECK(s.pair.text().find(": using Steam") != std::string::npos);
+  CHECK(s.pair.text().find("room 120 ms") != std::string::npos);
+  CHECK(s.pair.text().find("Steam 40 ms") != std::string::npos);
+  // The room gets quicker at once: no move back within 30 s of the last one, then one.
+  s.rtt_us[0] = 10'000;
+  s.run(25'000'000);
+  CHECK(s.pair.using_way() == PathPair::Way::steam);
+  CHECK(s.pair.moves() == 1);
+  s.run(10'000'000);
+  CHECK(s.pair.using_way() == PathPair::Way::first);
+  CHECK(s.pair.moves() == 2);
+}
+
+TEST_CASE("path pair: 3 ms better, or 5 ms but under 10 %, or quicker but losing more, never moves") {
+  struct Case {
+    std::uint64_t room_us, steam_us;
+    int steam_drop_every;
+  };
+  for (const Case c : {Case{43'000, 40'000, 0}, Case{100'000, 94'000, 0}, Case{120'000, 40'000, 3}}) {
+    CAPTURE(c.room_us);
+    CAPTURE(c.steam_drop_every);
+    Sim s;
+    s.rtt_us[0] = c.room_us;
+    s.rtt_us[1] = c.steam_us;
+    s.drop_every[1] = c.steam_drop_every;
+    s.pair.set_steam(true, s.now);
+    s.run(60'000'000);
+    CHECK(s.pair.using_way() == PathPair::Way::first);
+    CHECK(s.moves_sent.empty());
+  }
+}
+
+TEST_CASE("path pair: the way in use silent 2 s while the other answers moves at once, both ways, both silent: nothing") {
+  Sim s;
+  s.rtt_us[0] = 60'000;
+  s.rtt_us[1] = 80'000;   // (never quicker: only silence moves it)
+  s.pair.set_steam(true, s.now);
+  s.run(8'000'000);
+  REQUIRE(s.pair.using_way() == PathPair::Way::first);
+  s.cut[0] = true;
+  CHECK(s.until_using(PathPair::Way::steam, 5'000'000) <= 2'500'000);
+  CHECK(s.pair.using_way() == PathPair::Way::steam);
+  // The Steam way goes silent, the room is back: moves back at once (the 30 s rule is for quicker, not for silence).
+  s.run(1'000'000);
+  s.cut[0] = false;
+  s.cut[1] = true;
+  CHECK(s.until_using(PathPair::Way::first, 5'000'000) <= 2'500'000);
+  CHECK(s.pair.using_way() == PathPair::Way::first);
+  // Both silent: asked, never confirmed, given up; the session stays where it is (ENet's own rule ends it).
+  s.run(1'000'000);
+  s.cut[0] = s.cut[1] = true;
+  s.run(10'000'000);
+  CHECK(s.pair.using_way() == PathPair::Way::first);
+  CHECK(s.pair.moves() == 2);
+}
+
+TEST_CASE("path pair: a move the server never confirms is given up, the Steam way closing while in use is the first at once") {
+  Sim s;
+  s.rtt_us[0] = 120'000;
+  s.rtt_us[1] = 40'000;
+  s.drop_moves = true;
+  s.pair.set_steam(true, s.now);
+  s.run(14'000'000);
+  CHECK(s.pair.using_way() == PathPair::Way::first);
+  CHECK(s.pair.moves_given_up() >= 1);
+  s.drop_moves = false;
+  s.run(3'000'000);
+  REQUIRE(s.pair.using_way() == PathPair::Way::steam);
+  // The guest's helper said NO WAY: the first way at once, and the server is told by a MOVE on it.
+  s.moves_sent.clear();
+  s.pair.set_steam(false, s.now);
+  CHECK(s.pair.using_way() == PathPair::Way::first);
+  CHECK(s.pair.moving() == PathPair::Way::first);
+  s.step();
+  REQUIRE_FALSE(s.moves_sent.empty());
+  CHECK(s.moves_sent.front() == PathPair::Way::first);
+  // A "moved" nobody asked for (another serial, another way, another key) is not taken.
+  Sim t;
+  t.pair.set_steam(true, t.now);
+  const auto fake = encode_probe(PathProbe{ProbeKind::moved, 9, 4242, t.now}, t.key);
+  CHECK_FALSE(t.pair.receive(PathPair::Way::steam, fake, t.now));
+  CHECK(t.pair.using_way() == PathPair::Way::first);
+  CHECK(PathPair::kMoveOn);   // (the one switch of phase 2: false keeps phase 1)
 }

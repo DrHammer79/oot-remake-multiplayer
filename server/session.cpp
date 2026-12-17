@@ -5742,7 +5742,13 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   const ConnectionId game = it->second.parent.value_or(id);
   Connection c = std::move(it->second);
   connections_.erase(it);
-  if (c.steam_expected) steam_orders_.push_back(SteamOrder{false, c.steam_claim});   // (Steam ways: the host's helper forgets it)
+  if (c.steam_expected) {   // (Steam ways: the host's helper forgets it; a LOST connection only after its rejoin hold)
+    if (reason == LeaveReason::timed_out && steam_host_ != 0 && config_.steam_rejoin_hold_us > 0) {
+      steam_holds_[c.steam_claim] = now_us + config_.steam_rejoin_hold_us;
+    } else {
+      steam_orders_.push_back(SteamOrder{false, c.steam_claim});
+    }
+  }
   for (std::size_t i = peer_pairs_.size(); i-- > 0;) {   // its Steam guest links end with it
     if (peer_pairs_[i].a == id || peer_pairs_[i].b == id) end_peer_link(i, "one of them left");
   }
@@ -5910,6 +5916,23 @@ void Session::forgive_stood_still(std::uint64_t now_us, std::uint64_t stood_stil
 void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size_t transport_kept) {
   if (stood_still_us >= kStoodStillUs) forgive_stood_still(now_us, stood_still_us, transport_kept);
   review_peer_links();   // Steam guest links: offers made and withdrawn (nothing without a Steam guest)
+  // Steam ways: a lost player's rejoin hold ran out. Back in already (over the Steam way: its member on a helper port)?
+  // That connection owns the EXPECT. Else the host's helper forgets it now.
+  for (auto it = steam_holds_.begin(); it != steam_holds_.end();) {
+    if (now_us < it->second) {
+      ++it;
+      continue;
+    }
+    bool back = false;
+    for (auto& [id, c] : connections_) {
+      if (c.state == State::joined && (c.steam_claim == it->first || steam_member_of(c) == it->first)) {
+        c.steam_expected = back = true;
+        break;
+      }
+    }
+    if (!back) steam_orders_.push_back(SteamOrder{false, it->first});
+    it = steam_holds_.erase(it);
+  }
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
   hv_send(hv_.tick(now_us));   // Heroes vs Villains: a round's clock
@@ -6829,6 +6852,7 @@ void Session::set_steam_host(std::uint64_t member) {
     if (c.state != State::joined || c.steam_claim == 0) continue;
     if (member == 0) {
       c.steam_expected = false;   // (the helper that was told is gone)
+      c.path_on_steam = false;
       if (c.path != 0) {
         c.path = 0;
         send(id, kChannelSession, SteamPath{});
@@ -6837,6 +6861,7 @@ void Session::set_steam_host(std::uint64_t member) {
       offer_steam_path(id, c);
     }
   }
+  if (member == 0) steam_holds_.clear();   // (the helper that kept them is gone)
   log(member == 0 ? "Steam ways: the host's Steam link is gone; every Steam way is withdrawn"
                   : "Steam ways: the host's Steam link is ready");
 }
@@ -6851,6 +6876,7 @@ void Session::on_steam_here(ConnectionId id, Connection& c, const SteamHere& m) 
     if (c.steam_expected) steam_orders_.push_back(SteamOrder{false, c.steam_claim});
     c.steam_expected = false;
     c.path = 0;
+    c.path_on_steam = false;
     c.steam_claim = 0;
   }
   if (m.member == 0) {
@@ -6868,6 +6894,8 @@ void Session::on_steam_here(ConnectionId id, Connection& c, const SteamHere& m) 
     return;
   }
   c.steam_claim = m.member;
+  // Back after a lost connection (over either way): the host's helper still EXPECTs it; this connection owns that now.
+  if (steam_holds_.erase(m.member) != 0) c.steam_expected = true;
   // A guest who came in through the host's Steam link has its Steam way already.
   const bool by_steam = c.address && ipv4_of(*c.address) == 0x7f000001u && c.port && steam_members_.count(*c.port) != 0;
   log("player " + std::to_string(c.number) + ": Steam open" + (by_steam ? " (joined through Steam)" : ""));
@@ -6892,19 +6920,66 @@ void Session::offer_steam_path(ConnectionId id, Connection& c) {
 
 std::optional<std::array<std::uint8_t, protocol::kPathProbeBytes>> Session::answer_probe(
     std::span<const std::uint8_t> datagram) {
+  return take_probe(datagram, 0, 0).reply;   // (from nowhere: a MOVE never matches a way)
+}
+
+Session::ProbeTake Session::take_probe(std::span<const std::uint8_t> datagram, std::uint32_t from_host,
+                                       std::uint16_t from_port) {
+  ProbeTake out;
   const auto path = protocol::probe_path(datagram);
-  if (!path || *path == 0) return std::nullopt;
-  for (auto& [id, c] : connections_) {
-    if (c.path != *path || c.state != State::joined) continue;
-    const auto probe = protocol::read_probe(datagram, c.path_key);
-    if (!probe || probe->kind != protocol::ProbeKind::ask || !c.path_serials.take(probe->serial)) break;
-    ++stats_.path_probes;
-    protocol::PathProbe answer = *probe;
-    answer.kind = protocol::ProbeKind::answer;
-    return protocol::encode_probe(answer, c.path_key);
+  if (path && *path != 0) {
+    for (auto& [id, c] : connections_) {
+      if (c.path != *path || c.state != State::joined) continue;
+      const auto probe = protocol::read_probe(datagram, c.path_key);
+      if (!probe || (probe->kind != protocol::ProbeKind::ask && probe->kind != protocol::ProbeKind::move)) break;
+      protocol::PathProbe reply = *probe;
+      if (probe->kind == protocol::ProbeKind::move) {
+        // Only to one of its own two ways: a signed MOVE from anywhere else (a copy sent on by a stranger) is nothing.
+        const bool first = c.address && c.port && *c.address == from_host && *c.port == from_port;
+        const auto steam_port = steam_way_port_of(c);
+        const bool steam = !first && steam_port && ipv4_of(from_host) == 0x7f000001u && *steam_port == from_port;
+        if ((!first && !steam) || !c.path_serials.take(probe->serial)) break;
+        ++stats_.path_moves;
+        if (c.path_on_steam != steam) {
+          c.path_on_steam = steam;
+          log("player " + std::to_string(c.number) + (steam ? ": moved to its Steam way" : ": moved back to its first way"));
+        }
+        reply.kind = protocol::ProbeKind::moved;
+        out.moved = id;
+      } else {
+        if (!c.path_serials.take(probe->serial)) break;
+        ++stats_.path_probes;
+        reply.kind = protocol::ProbeKind::answer;
+      }
+      out.reply = protocol::encode_probe(reply, c.path_key);
+      return out;
+    }
   }
   ++stats_.path_probes_refused;
+  return out;
+}
+
+std::optional<std::uint16_t> Session::steam_way_port_of(const Connection& c) const {
+  if (c.path == 0 || c.steam_claim == 0) return std::nullopt;
+  for (const auto& [port, member] : steam_members_) {
+    if (member == c.steam_claim) return port;
+  }
   return std::nullopt;
+}
+
+std::optional<ConnectionId> Session::steam_way_of(std::uint16_t port) const {
+  const auto it = steam_members_.find(port);
+  if (it == steam_members_.end()) return std::nullopt;
+  for (const auto& [id, c] : connections_) {
+    if (c.state == State::joined && c.path != 0 && c.steam_claim == it->second) return id;
+  }
+  return std::nullopt;
+}
+
+std::optional<std::uint16_t> Session::steam_way_port(ConnectionId id) const {
+  const auto it = connections_.find(id);
+  if (it == connections_.end() || it->second.state != State::joined) return std::nullopt;
+  return steam_way_port_of(it->second);
 }
 
 bool Session::may_peer_link(ConnectionId a, const Connection& ca, ConnectionId b, const Connection& cb) const {

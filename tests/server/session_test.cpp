@@ -14819,3 +14819,120 @@ TEST_CASE("steam ways: a public or official game takes no STEAM_HERE unless stea
   CHECK_FALSE(is_same_network(0x7f000001u));
   CHECK_FALSE(is_same_network(0x7f00002au));
 }
+
+// Steam ways phase 2 (design-direct-connection-0144 4.1, 4.4, 4.5): a MOVE signed with the path's key, a fresh serial,
+// from one of the player's own two ways moves it; bans keep the address it connected from; a lost player stays
+// EXPECTed for its rejoin over the Steam way, a left, kicked or banned one is forgotten at once.
+TEST_CASE("steam ways: a MOVE from one of the player's two ways is taken, from anywhere else, replayed or unsigned nothing, bans keep the first address") {
+  WaysRoom r;
+  r.h.session.set_steam_host(kMemberHost);
+  r.h.receive(2, SteamHere{kMemberA}, kChannelSession);
+  r.h.run(1000);
+  const auto paths = messages_to<SteamPath>(r.h, 2);
+  REQUIRE(paths.size() == 1);
+  const SteamPath p = paths[0];
+  const std::uint32_t lo = enet_address(127, 0, 0, 1), ann = enet_address(25, 1, 2, 3);
+  const auto move = [&p](std::uint32_t serial, const PathKey& key) {
+    return encode_probe(PathProbe{ProbeKind::move, p.path, serial, 99}, key);
+  };
+  // No helper port names her member yet: 127.0.0.1 is nobody's Steam way.
+  CHECK_FALSE(r.h.session.take_probe(move(1, p.key), lo, 52100).moved.has_value());
+  CHECK_FALSE(r.h.session.steam_way_port(2).has_value());
+  r.h.session.set_steam_member(52100, kMemberA);   // (the host helper's "PEER n in 52100 <member>")
+  CHECK(r.h.session.steam_way_of(52100) == ConnectionId{2});
+  CHECK(r.h.session.steam_way_port(2) == std::uint16_t{52100});
+  CHECK_FALSE(r.h.session.steam_way_of(52003).has_value());   // (Bob's relay flow)
+  CHECK_FALSE(r.h.session.steam_way_port(3).has_value());     // (no STEAM_HERE: no Steam way)
+
+  auto t = r.h.session.take_probe(move(2, p.key), lo, 52100);
+  REQUIRE(t.moved == ConnectionId{2});
+  REQUIRE(t.reply.has_value());
+  const auto moved = read_probe(*t.reply, p.key);
+  REQUIRE(moved.has_value());
+  CHECK(moved->kind == ProbeKind::moved);
+  CHECK(moved->serial == 2);
+  CHECK(t.reply->size() <= kPathProbeBytes);
+  CHECK_FALSE(r.h.session.take_probe(move(2, p.key), lo, 52100).moved.has_value());                      // replayed
+  CHECK_FALSE(r.h.session.take_probe(move(3, p.key), lo, 52003).moved.has_value());                      // Bob's port
+  CHECK_FALSE(r.h.session.take_probe(move(4, p.key), enet_address(25, 1, 2, 4), 40404).moved.has_value());  // elsewhere
+  PathKey wrong = p.key;
+  wrong[5] ^= 1;
+  CHECK_FALSE(r.h.session.take_probe(move(5, wrong), ann, 40404).moved.has_value());                     // not its key
+  CHECK_FALSE(r.h.session.answer_probe(move(6, p.key)).has_value());   // (answer_probe: asks only)
+  t = r.h.session.take_probe(move(7, p.key), ann, 40404);              // back to the address it connected from
+  CHECK(t.moved == ConnectionId{2});
+  t = r.h.session.take_probe(ask(p, 8), lo, 52100);                   // an ask on either way: an answer, no move
+  CHECK_FALSE(t.moved.has_value());
+  REQUIRE(t.reply.has_value());
+  CHECK(read_probe(*t.reply, p.key)->kind == ProbeKind::answer);
+  CHECK(r.h.session.stats().path_moves == 2);
+  CHECK(std::count(r.logs.begin(), r.logs.end(), "player 2: moved to its Steam way") == 1);
+  CHECK(std::count(r.logs.begin(), r.logs.end(), "player 2: moved back to its first way") == 1);
+
+  // On her Steam way, banned: the helper forgets her at once (no rejoin hold), her first address stays banned, and she
+  // cannot come back over the Steam way either.
+  REQUIRE(r.h.session.take_probe(move(9, p.key), lo, 52100).moved == ConnectionId{2});
+  CHECK(r.h.session.take_steam_orders() == std::vector<Session::SteamOrder>{{true, kMemberA}});
+  r.h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  CHECK(r.h.session.take_steam_orders() == std::vector<Session::SteamOrder>{{false, kMemberA}});
+  r.h.clear();
+  r.h.connect(5, ann, 40999);
+  r.h.receive(5, hello_from("Impa"), kChannelSession);
+  CHECK(all_to<Refused>(r.h, 5) == std::vector<Refused>{Refused{RefuseReason::banned}});
+  r.h.connect(6, lo, 52100);   // (the host helper's port for her member)
+  r.h.receive(6, hello_from("Ann"), kChannelSession);
+  CHECK(all_to<Refused>(r.h, 6) == std::vector<Refused>{Refused{RefuseReason::banned}});
+  for (const std::string& line : r.logs) {
+    CAPTURE(line);
+    for (const char* bad : {"127.0.0.1", "25.1.2.3", "40404", "52100"}) CHECK(line.find(bad) == std::string::npos);
+    CHECK(line.find(std::to_string(kMemberA)) == std::string::npos);
+  }
+}
+
+TEST_CASE("steam ways: a lost player stays EXPECTed for its rejoin over the Steam way, left, or the hold over: FORGET") {
+  SessionConfig c;
+  c.silence_timeout_us = 120'000'000;   // (nobody else times out while the clock runs)
+  c.steam_rejoin_hold_us = 2'000'000;
+  WaysRoom r(c);
+  r.h.session.set_steam_host(kMemberHost);
+  r.h.receive(2, SteamHere{kMemberA}, kChannelSession);
+  r.h.receive(3, SteamHere{kMemberB}, kChannelSession);
+  r.h.run(1000);
+  CHECK(r.h.session.take_steam_orders() == std::vector<Session::SteamOrder>{{true, kMemberA}, {true, kMemberB}});
+  const auto later = [&r] {   // (61 s on; the host's game is heard, so only the one we drop is silent)
+    r.h.now += 61'000'000;
+    r.h.receive(1, sample_at("Field", 0.0f), kChannelPlayerSamples);
+  };
+  // Ann's connection is lost (nothing heard for a while): no FORGET yet.
+  later();
+  r.h.session.disconnected(2, r.h.now, "");
+  r.h.run(1000);
+  CHECK(r.h.session.take_steam_orders().empty());
+  // Her game comes back over the Steam way (the helper's port names her member) and says STEAM_HERE: hers again.
+  const std::uint32_t lo = enet_address(127, 0, 0, 1);
+  r.h.session.set_steam_member(52100, kMemberA);
+  r.h.join(6, "Ann", lo, 52100);
+  r.h.receive(6, SteamHere{kMemberA}, kChannelSession);
+  r.h.run(3'000'000);
+  CHECK(messages_to<SteamPath>(r.h, 6).empty());   // (joined through Steam: that is its way)
+  CHECK(r.h.session.take_steam_orders().empty());   // (the hold ran out: she owns the EXPECT)
+  r.h.session.disconnected(6, r.h.now, "");   // she leaves: forgotten at once
+  CHECK(r.h.session.take_steam_orders() == std::vector<Session::SteamOrder>{{false, kMemberA}});
+  // Bob is lost and never comes back: forgotten when his hold is over.
+  later();
+  r.h.session.disconnected(3, r.h.now, "");
+  r.h.run(1'000'000);
+  CHECK(r.h.session.take_steam_orders().empty());
+  r.h.run(1'500'000);
+  CHECK(r.h.session.take_steam_orders() == std::vector<Session::SteamOrder>{{false, kMemberB}});
+  // The host's helper gone: every hold with it (it forgot them all).
+  r.h.join(7, "Cid", enet_address(25, 1, 2, 9), 40500);
+  r.h.receive(7, SteamHere{kMemberB}, kChannelSession);
+  r.h.run(1000);
+  CHECK(r.h.session.take_steam_orders() == std::vector<Session::SteamOrder>{{true, kMemberB}});
+  later();
+  r.h.session.disconnected(7, r.h.now, "");
+  r.h.session.set_steam_host(0);
+  r.h.run(3'000'000);
+  CHECK(r.h.session.take_steam_orders().empty());
+}
