@@ -125,6 +125,9 @@ struct Local {
     // build-boss-rooms-0144: the boss door's lock open in our game (IsChainLockDoorOpen.<door>; nothing: the door
     // has no boss lock, or unread). A door entry is never asked through a lock still on (design N4).
     std::optional<bool> boss_door_open;
+    // fix-boss-end-hold-0144: bit b: boss row b's body (its CoopBoss::Bodies, or Ganondorf's / Ganon's) is on our
+    // walk, ours or a copy, wherever we are (a stage such as TwinrovaStage too, where boss_ours is not read).
+    std::uint16_t boss_walked = 0;
 };
 
 // One of our game's own event requests since the last tick.
@@ -166,6 +169,10 @@ struct Actions {
     // the request (RefuseAsk: the manager's own "not taken"), whoever asks (its own death logic, late). While an
     // event runs the manager refuses such asks itself (the boss's logic asks every frame during its death).
     std::uint16_t refuse_deaths = 0;
+    // fix-boss-end-hold-0144: the boss-asked settings (CoopBossWatch::kAskScenes: its Die, or Appear) of a fight whose
+    // death (or intro) another game started and our game has not played yet, while we are in its area: the glue lets
+    // them through the boss ask gate (CoopBossAsk::Book::Allow), so our copy's own ask ends it here at once.
+    std::vector<std::string> let_ask;
 };
 static_assert(kBossCount <= 16);
 
@@ -197,6 +204,9 @@ public:
     static constexpr std::uint64_t kStageDeathWaitUs = 6'000'000;
     // A refused ask of a stage death is asked again for this long (another event of ours may hold the manager).
     static constexpr std::uint64_t kStageAskForUs = 10'000'000;
+    // fix-boss-end-hold-0144: another's death heard while our game has the boss outside its end's own scene (a stage):
+    // its own death ask ends it (let_ask); the death flow alone only when none was taken by then (once a fight).
+    static constexpr std::uint64_t kOwnAskWaitUs = 6'000'000;
     static constexpr float kNearStart = 6.0f;  // during the intro a joiner this near its spot is not moved
 
     // Network thread: BOSS_SCENE, BOSS_HEART, PLAYER_LEFT. Taken on the next Tick.
@@ -280,6 +290,11 @@ private:
         bool stage_here = false;
         std::uint32_t catch_asks = 0;
         std::uint64_t catch_at = 0;
+        // fix-boss-end-hold-0144: our boss's own death ask awaited (0: not); the death flow alone asked after a refusal
+        // or that wait (once a fight: a held ask is refused every frame); refused asks of it seen (lines bounded).
+        std::uint64_t own_wait_since = 0;
+        bool flow_fallback = false;
+        std::uint32_t not_taken = 0;
     };
     struct Playing {
         std::uint8_t boss = 0;
@@ -296,6 +311,8 @@ private:
     void Ours(const Request& r, const Local& local, std::uint64_t now_us, Actions& out);
     void Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t now_us, Actions& out);
     void WaitForCopy(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
+    void WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
+    void LetAsk(std::uint8_t b, const Local& local, Actions& out) const;
     bool Here(std::uint8_t b, const Local& local) const;
     std::int32_t Base(const Local& local) const;
     void Say(Actions& out, std::uint8_t b, coop::protocol::BossSceneKind kind, const Local& local) const;
