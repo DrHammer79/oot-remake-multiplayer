@@ -10,6 +10,12 @@
 //   Squadala.exe --local [2|3|4] [args] = "Start Squadala Local Co-op.bat" [2|3|4] [args]
 //   Squadala.exe --print <play|local|update|report|tools> [args]
 //                                       prints the command a button runs and exits (tests only; nothing is started)
+//   Squadala.exe --desktop-shortcut     the "Desktop shortcut" button with no window: prints the .lnk it made
+//                                       (tests: OOT_COOP_DESKTOP names the desktop folder)
+//
+// Every start but --print (Windows, SmartScreen and the antivirus let it run) writes "Squadala files\launcher-ok.txt"
+// with this PC's id (a hash of its name): from then on update.ps1 Update-KitStartLinks points this kit's shortcuts and Steam entries at
+// "Squadala.exe --play" instead of "Start Squadala.bat" (design-launcher-exe-0144 P2). Never written, they stay on the .bat.
 // Any other arguments go on to Play ("Squadala.exe -Repair" opens the window; Play runs "Start Squadala.bat -Repair").
 //
 // Play, Local co-op and Update now (and --play/--local) run their start file with its console window HIDDEN and
@@ -41,6 +47,7 @@ namespace Squadala
         public const string LocalBat = "Start Squadala Local Co-op.bat";
         public const string UpdateBat = "Tools\\Update.bat";
         public const string ReportCmd = "collect-logs.cmd";
+        public const string OkFile = "launcher-ok.txt";
 
         // The kit's top: the folder this exe is in.
         public static string Top()
@@ -113,6 +120,79 @@ namespace Squadala
         public static bool Watched(string button)
         {
             return button == "play" || button == "local" || button == "update";
+        }
+
+        // "Windows let this exe run on this PC": Squadala files\launcher-ok.txt with a "pc: <id>" line (update.ps1
+        // Test-KitLauncherOk reads it). Written once per PC; a kit folder copied to another PC gets its own line then.
+        public static void MarkStarted(string top)
+        {
+            try
+            {
+                string f = Path.Combine(top, HomeName + "\\" + OkFile);
+                string pc = "pc: " + PcId();
+                if (File.Exists(f) && Array.IndexOf(File.ReadAllLines(f), pc) >= 0) return;
+                File.WriteAllText(f, "Squadala.exe started on this PC, so this kit's shortcuts and Steam entries start it" +
+                    " (update.ps1 Update-KitStartLinks). Delete this file to send them back to \"Start Squadala.bat\".\r\n" + pc + "\r\n");
+            }
+            catch (Exception) { }
+        }
+
+        // This PC as launcher-ok.txt names it: SHA-256 of the upper-case PC name, 16 hex digits (update.ps1 Get-KitPcId),
+        // never the name itself (a PC name often holds its owner's name, and a kit folder may be zipped and shared).
+        public static string PcId()
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(Environment.MachineName.ToUpperInvariant()));
+                return BitConverter.ToString(h, 0, 8).Replace("-", "").ToLowerInvariant();
+            }
+        }
+
+        // The desktop: OOT_COOP_DESKTOP (tests: never the player's own), else the player's.
+        public static string Desktop()
+        {
+            string d = Environment.GetEnvironmentVariable("OOT_COOP_DESKTOP");
+            return String.IsNullOrEmpty(d) ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) : d;
+        }
+
+        private static object Com(object o, string name, BindingFlags how, params object[] args)
+        {
+            return o.GetType().InvokeMember(name, how, null, o, args);
+        }
+
+        // "Desktop shortcut": "Squadala.lnk" on the desktop -> this exe --play, its icon. One there already for another
+        // kit stays; this kit's is then "Squadala (<kit folder>).lnk". Returns the .lnk's path; throws when it cannot.
+        public static string DesktopShortcut(string top)
+        {
+            string exe = Path.GetFullPath(Application.ExecutablePath);
+            string desk = Desktop();
+            Directory.CreateDirectory(desk);
+            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
+            try
+            {
+                string path = Path.Combine(desk, "Squadala.lnk");
+                if (File.Exists(path))
+                {
+                    object had = Com(shell, "CreateShortcut", BindingFlags.InvokeMethod, path);
+                    string target = Convert.ToString(Com(had, "TargetPath", BindingFlags.GetProperty));
+                    Marshal.FinalReleaseComObject(had);
+                    if (!String.Equals(target, exe, StringComparison.OrdinalIgnoreCase))
+                        path = Path.Combine(desk, "Squadala (" + Path.GetFileName(top) + ").lnk");
+                }
+                object lnk = Com(shell, "CreateShortcut", BindingFlags.InvokeMethod, path);
+                try
+                {
+                    Com(lnk, "TargetPath", BindingFlags.SetProperty, exe);
+                    Com(lnk, "Arguments", BindingFlags.SetProperty, "--play");
+                    Com(lnk, "WorkingDirectory", BindingFlags.SetProperty, top);
+                    Com(lnk, "IconLocation", BindingFlags.SetProperty, exe + ",0");
+                    Com(lnk, "Description", BindingFlags.SetProperty, "Start Squadala");
+                    Com(lnk, "Save", BindingFlags.InvokeMethod);
+                }
+                finally { Marshal.FinalReleaseComObject(lnk); }
+                return path;
+            }
+            finally { Marshal.FinalReleaseComObject(shell); }
         }
 
         // The kit's version: VERSION.txt's first line, "kit: Squadala-v0.14.4 (release v0.14.4)".
@@ -287,8 +367,14 @@ namespace Squadala
             AcceptButton = play;
             AddButton("&Local co-op", 20, 182, 185, 34, "local");
             AddButton("&Update now", 215, 182, 185, 34, "update");
-            AddButton("&Report a problem", 20, 224, 185, 34, "report");
-            AddButton("&Tools folder", 215, 224, 185, 34, "tools");
+            AddButton("&Report a problem", 20, 224, 120, 34, "report");
+            AddButton("&Tools folder", 150, 224, 120, 34, "tools");
+            Button desk = new Button();
+            desk.Text = "&Desktop shortcut";
+            desk.SetBounds(280, 224, 120, 34);
+            desk.Click += delegate { MakeDesktopShortcut(); };
+            Controls.Add(desk);
+            buttons.Add(desk);
 
             Button close = new Button();
             close.Text = "Close";
@@ -327,6 +413,19 @@ namespace Squadala
             Controls.Add(b);
             buttons.Add(b);
             return b;
+        }
+
+        private void MakeDesktopShortcut()
+        {
+            try
+            {
+                string lnk = Kit.DesktopShortcut(top);
+                status.Text = "\"" + Path.GetFileNameWithoutExtension(lnk) + "\" is on your desktop: it starts the game (Play).";
+            }
+            catch (Exception e)
+            {
+                status.Text = "Could not make the desktop shortcut: " + e.Message;
+            }
         }
 
         private void Press(string what)
@@ -409,6 +508,12 @@ namespace Squadala
                 return 0;
             }
             if (zip != null) { MessageBox.Show(zip, "Squadala", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
+            Kit.MarkStarted(top);
+            if (first == "--desktop-shortcut")
+            {
+                try { Console.Out.WriteLine(Kit.DesktopShortcut(top)); Console.Out.Flush(); return 0; }
+                catch (Exception e) { Console.Out.WriteLine("failed: " + e.Message); Console.Out.Flush(); return 1; }
+            }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             // --play / --local: as the button at once (the window shows the start and closes when it ends).
