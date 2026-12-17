@@ -85,6 +85,7 @@ function Clear-KitTypedAhead {
 # A line typed, pasted or dragged in. Nothing typed for $Seconds: '' (0 or less: no limit). Once something is typed
 # the limit is off. Input redirected (tests, CI): one line read. QuickEdit is on while it waits (right-click pastes).
 function Read-TimedLine([int]$Seconds) {
+    [void](Show-KitConsole)   # (Squadala.exe's hidden console: a question shows it)
     $redirected = $true
     try { $redirected = [Console]::IsInputRedirected } catch { }
     $script:KitLineTimedOut = $false
@@ -175,6 +176,44 @@ function Read-KitPath([int]$Seconds, [scriptblock]$Fits) {
     if ($copied -and $Fits -and (& $Fits $copied)) { Write-Host "  Taken from what you copied: $copied"; return $copied }
     return ''
 }
+# --- Squadala.exe's hidden console (design-launcher-exe-0144, owner 12-17: players must not mess with the window) -----
+# Squadala.exe starts "Start Squadala.bat" with its console window hidden and OOT_COOP_CONSOLE_HIDDEN=1 (the launcher
+# window shows the start's last line meanwhile). A question or a stop shows the console (Show-KitConsole), and it stays
+# shown for the rest of that start: every Read-Host of a script that loads this file goes through the Read-Host below,
+# Read-TimedLine (so Read-KitPath) calls it, and start.ps1 and windows-checks.ps1 call it before they stop. A question
+# of a script that does not load this file: Squadala.exe shows the window itself once the start sits still (no new text,
+# no CPU) for 8 s, so a hidden question never waits for ever. Without the variable (a double-click of the .bat) nothing
+# changes. update.ps1, which runs alone, carries a short copy.
+function Get-KitConsoleNative {
+    if (-not $script:KitConsoleShowNative) {
+        $name = New-Object System.Reflection.AssemblyName 'OotCoopConsoleShow'
+        $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($name, 'Run')
+        $type = $asm.DefineDynamicModule('OotCoopConsoleShow').DefineType('OotCoopConsoleShow', 'Public, Class')
+        foreach ($m in @(@('kernel32.dll', 'GetConsoleWindow', [IntPtr], @()), @('user32.dll', 'ShowWindow', [bool], @([IntPtr], [int])),
+                @('user32.dll', 'IsWindowVisible', [bool], @([IntPtr])), @('user32.dll', 'SetForegroundWindow', [bool], @([IntPtr])))) {
+            $type.DefinePInvokeMethod($m[1], $m[0], 'Public, Static, PinvokeImpl', 'Standard', $m[2], [Type[]]$m[3], 'Winapi',
+                'Unicode').SetImplementationFlags('PreserveSig')
+        }
+        $script:KitConsoleShowNative = $type.CreateType()
+    }
+    return $script:KitConsoleShowNative
+}
+function Get-KitConsoleWindow { try { return (Get-KitConsoleNative)::GetConsoleWindow() } catch { return [IntPtr]::Zero } }
+# $true when it showed the hidden console now; never fails.
+function Show-KitConsole {
+    if ($env:OOT_COOP_CONSOLE_HIDDEN -ne '1') { return $false }
+    $env:OOT_COOP_CONSOLE_HIDDEN = ''
+    try {
+        $native = Get-KitConsoleNative
+        $h = $native::GetConsoleWindow()
+        if ($h -eq [IntPtr]::Zero) { return $false }
+        [void]$native::ShowWindow($h, 1)
+        [void]$native::SetForegroundWindow($h)
+        return $true
+    } catch { return $false }
+}
+function Read-Host { [void](Show-KitConsole); Microsoft.PowerShell.Utility\Read-Host @args }
+
 
 # Turns QuickEdit off in the kit's own console window (issue #68). With QuickEdit on, one click in the window starts
 # a text selection, and Windows then pauses every program that writes to that window until Enter or Esc: players

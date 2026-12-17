@@ -1118,8 +1118,37 @@ function Copy-KitFileAside([string]$From, [string]$To) {
                 try { [System.IO.File]::Replace($tmp, $To, [NullString]::Value) } catch [System.PlatformNotSupportedException] { Move-Item -LiteralPath $tmp -Destination $To -Force -ErrorAction Stop }
             } else { Move-Item -LiteralPath $tmp -Destination $To -Force -ErrorAction Stop }
             return
-        } catch { if ($try -ge 12) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; throw } }
+        } catch {
+            # A running exe (Squadala.exe, the launcher window left open while Tools\Update.bat runs) cannot be written or
+            # deleted, but it can be renamed on its own volume. File.Replace above does that itself (the running image
+            # becomes "<name>~RF<hex>.TMP"); where it fails all the same, the exe goes aside as <name>.old-<n> and the new
+            # one takes its place. Remove-KitOldExe takes either away at a later start (design-launcher-exe-0144 N2).
+            if ($To -match '(?i)\.exe$' -and (Move-KitRunningExeAside $tmp $To)) { return }
+            if ($try -ge 12) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; throw }
+        }
         Start-Sleep -Milliseconds 250
+    }
+}
+
+# $To (a running exe) renamed to <name>.old-<n>, then $New moved in; $true when done. A failed second move puts the old
+# one back.
+function Move-KitRunningExeAside([string]$New, [string]$To) {
+    if (-not (Test-Path -LiteralPath $To -PathType Leaf)) { return $false }
+    $n = 1
+    while (Test-Path -LiteralPath "$To.old-$n") { $n++ }
+    $aside = "$To.old-$n"
+    try { [System.IO.File]::Move($To, $aside) } catch { return $false }
+    try { [System.IO.File]::Move($New, $To) } catch { try { [System.IO.File]::Move($aside, $To) } catch { }; return $false }
+    return $true
+}
+
+# The exes an update put aside while they ran: File.Replace over a running exe (Squadala.exe, the launcher window left
+# open) succeeds and leaves the running image renamed "<name>~RF<hex>.TMP" (Windows' ReplaceFile), or
+# Move-KitRunningExeAside's "<name>.old-<n>". Deleted at the top once they no longer run (each start's update.ps1
+# -Status/-Tidy, and each update); one still running stays for the next time.
+function Remove-KitOldExe([string]$Top) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $Top -File -Force -Filter '*.exe*' -ErrorAction SilentlyContinue)) {
+        if ($f.Name -match '(?i)\.exe(\.old-\d+|~RF[0-9a-f]+\.TMP)$') { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
     }
 }
 
@@ -1532,6 +1561,7 @@ function Get-KitSameVersionText([string]$To) {
 
 # Yes or no, $Default when no key comes in $Seconds (or no answer comes from a redirected input).
 function Read-KitYesNo([string]$Question, [int]$Seconds, [bool]$Default) {
+    [void](Show-KitConsole)   # (Squadala.exe's hidden console)
     $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
     $redirected = $true
     try { $redirected = [Console]::IsInputRedirected } catch { }
@@ -1813,6 +1843,7 @@ function Invoke-KitUpdate {
     # Shortcuts to a start file that is gone (the old "Start OoT Co-op.bat" after an update by an older updater) follow
     # the kit's start file (said with -Tidy; -Status prints only its one line).
     # -Status does it after its line is printed (below): the line must not wait for the shortcut scan.
+    if (-not $unfinished) { Remove-KitOldExe $dir }
     if (-not $unfinished -and -not $Status) {
         $links = @(Update-KitStartLinks $dir)
         if ($Tidy) { foreach ($l in $links) { Write-Host $l } }
@@ -2030,6 +2061,25 @@ function Invoke-KitUpdate {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+
+# Squadala.exe's hidden console (design-launcher-exe-0144): a question shows it, as console-mode.ps1 Show-KitConsole
+# does (this file runs alone from a temp file, so it carries this short copy; never fails).
+function Show-KitConsole {
+    if ($env:OOT_COOP_CONSOLE_HIDDEN -ne '1') { return $false }
+    $env:OOT_COOP_CONSOLE_HIDDEN = ''
+    try {
+        $name = New-Object System.Reflection.AssemblyName 'OotCoopUpdateShow'
+        $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly($name, 'Run')
+        $type = $asm.DefineDynamicModule('OotCoopUpdateShow').DefineType('OotCoopUpdateShow', 'Public, Class')
+        $type.DefinePInvokeMethod('GetConsoleWindow', 'kernel32.dll', 'Public, Static, PinvokeImpl', 'Standard', [IntPtr], [Type[]]@(), 'Winapi', 'Unicode').SetImplementationFlags('PreserveSig')
+        $type.DefinePInvokeMethod('ShowWindow', 'user32.dll', 'Public, Static, PinvokeImpl', 'Standard', [bool], [Type[]]@([IntPtr], [int]), 'Winapi', 'Unicode').SetImplementationFlags('PreserveSig')
+        $native = $type.CreateType()
+        $h = $native::GetConsoleWindow()
+        if ($h -eq [IntPtr]::Zero) { return $false }
+        return [bool]$native::ShowWindow($h, 1)
+    } catch { return $false }
+}
+function Read-Host { [void](Show-KitConsole); Microsoft.PowerShell.Utility\Read-Host @args }
 
 # QuickEdit off in this window: a click in it would pause the update (issue #68). The same function as
 # console-mode.ps1 (this file runs alone from a temp file, so it carries its own copy; update_test.ps1 checks they match).
