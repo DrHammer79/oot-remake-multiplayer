@@ -92,11 +92,15 @@ TEST_CASE("rogue items: Loadout arms live rows, trial rows only by the dev comma
     CHECK(l.Level("razor_boomerang") == 2);
     CHECK(l.Arm("razor_boomerang", 9, false) == ri::Loadout::Armed::ok);
     CHECK(l.Level("razor_boomerang") == 3);   // (its own 3 levels)
-    CHECK(l.Arm("frost_boomerang", 1, false) == ri::Loadout::Armed::not_live);   // U10: trial
-    CHECK(l.Arm("frost_boomerang", 1, true) == ri::Loadout::Armed::ok);
+    // (frost_hook waits on U2 too: trial whatever the condition proofs say; frost_boomerang follows PROOF COND1)
+    CHECK(l.Arm("frost_hook", 1, false) == ri::Loadout::Armed::not_live);
+    CHECK(l.Arm("frost_boomerang", 1, false) ==
+          (CoopCondProofs::kFrozenLive ? ri::Loadout::Armed::ok : ri::Loadout::Armed::not_live));
+    CHECK(l.Arm("frost_hook", 1, true) == ri::Loadout::Armed::ok);
     CHECK(l.Arm("might", 1, true) == ri::Loadout::Armed::not_item);
     CHECK(l.Arm("nothing", 1, true) == ri::Loadout::Armed::unknown);
-    CHECK(l.Show() == "razor_boomerang 3, frost_boomerang 1");
+    CHECK(l.Show() == (CoopCondProofs::kFrozenLive ? "razor_boomerang 3, frost_boomerang 1, frost_hook 1"
+                                                   : "razor_boomerang 3, frost_hook 1"));
     l.Disarm();
     CHECK_FALSE(l.Any());
 }
@@ -369,7 +373,7 @@ TEST_CASE("rogue items: the dev command") {
     CHECK_FALSE(ri::ParseCommand("/rogue effect bomb_bloom"));   // the effects' own
     CHECK_FALSE(ri::ParseCommand("/rogue"));
     CHECK_FALSE(ri::ParseCommand("/rogueitem x"));
-    CHECK(ri::Usage().find("frost_boomerang (trial)") != std::string::npos);
+    CHECK(ri::Usage().find("frost_hook (trial)") != std::string::npos);   // (U2: trial whatever the proofs)
 }
 
 TEST_CASE("rogue weapons W2: effect rows act only on their .of row's made actors, an echo's blast never echoes") {
