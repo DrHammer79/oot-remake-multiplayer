@@ -9351,14 +9351,20 @@ TEST_CASE("perma ban P3: the official game's admin id has the host's Lobby power
   const auto number = [&](ConnectionId id) { return all_to<Welcome>(h, id).front().player_number; };
   const std::uint8_t owner = number(1), pest = number(2);
   h.run(500'000);
-  CHECK(all_to<LobbyBans>(h, 1).empty());   // (no admin yet: nobody has the page)
+  // design-official-game-host-rows-0145: no admin yet: nobody has the page, but each game is told at join, once,
+  // that nobody here hosts (flags just no_host, no rows).
+  REQUIRE(all_to<LobbyBans>(h, 1).size() == 1);
+  CHECK(all_to<LobbyBans>(h, 1)[0] == LobbyBans{lobby_bans::no_host, 0, 0, {}});
+  REQUIRE(all_to<LobbyBans>(h, 2).size() == 1);
+  CHECK(all_to<LobbyBans>(h, 2)[0] == LobbyBans{lobby_bans::no_host, 0, 0, {}});
   // Not an admin: refused, and no page.
   h.receive(1, LobbyAction{LobbyActionKind::ban, pest}, kChannelSession);
   CHECK(h.session.player_count() == 2);
   REQUIRE_FALSE(all_to<LobbyResult>(h, 1).empty());
   CHECK(all_to<LobbyResult>(h, 1).back().result == LobbyResultCode::not_host);
   h.receive(1, LobbyBanEdit{LobbyBanOp::show, 0, ""}, kChannelSession);
-  CHECK(all_to<LobbyBans>(h, 1).back().flags == 0);
+  CHECK(all_to<LobbyBans>(h, 1).back().flags == lobby_bans::no_host);
+  CHECK(all_to<LobbyBans>(h, 1).back().rows.empty());
   // The console makes the owner an admin: an admin line, never an entry.
   CHECK(h.session.admin("/admin " + std::to_string(owner), h.now) == "admin: done");
   CHECK(h.session.admin("/admin " + std::to_string(owner), h.now) == "admin: it was so already");
@@ -9367,8 +9373,8 @@ TEST_CASE("perma ban P3: the official game's admin id has the host's Lobby power
   h.clear();
   h.run(500'000);
   REQUIRE_FALSE(all_to<LobbyBans>(h, 1).empty());
-  CHECK(all_to<LobbyBans>(h, 1).back().flags == (lobby_bans::rules | lobby_bans::admin));
-  CHECK(all_to<LobbyBans>(h, 2).empty());
+  CHECK(all_to<LobbyBans>(h, 1).back().flags == (lobby_bans::rules | lobby_bans::admin | lobby_bans::no_host));
+  CHECK(all_to<LobbyBans>(h, 2).empty());   // (since the clear: told once at join, nothing more)
   // Its ban is kept, as the console's; its page lifts it.
   h.receive(1, LobbyAction{LobbyActionKind::ban, pest}, kChannelSession);
   CHECK(host.list->bans() == 1);
@@ -9382,9 +9388,55 @@ TEST_CASE("perma ban P3: the official game's admin id has the host's Lobby power
   h.clear();
   h.run(500'000);
   REQUIRE_FALSE(all_to<LobbyBans>(h, 1).empty());
-  CHECK(all_to<LobbyBans>(h, 1).back().flags == 0);
+  CHECK(all_to<LobbyBans>(h, 1).back().flags == lobby_bans::no_host);
   h.receive(1, LobbyAction{LobbyActionKind::kick, pest}, kChannelSession);
   CHECK(all_to<LobbyResult>(h, 1).back().result == LobbyResultCode::not_host);
+}
+
+TEST_CASE("official game host rows: a dedicated server tells each game at join, before DIFFICULTY, nobody hosts") {
+  IdHost host;
+  SessionConfig config = id_config(host, 0);
+  config.dedicated = true;
+  Harness h(config);
+  REQUIRE_FALSE(join_id(h, 1, "First", 1, 1));
+  REQUIRE_FALSE(join_id(h, 2, "Second", 2, 2));
+  for (const ConnectionId id : {ConnectionId{1}, ConnectionId{2}}) {
+    const auto sent = h.to(id);
+    // (DIFFICULTY is kept out of `sent`; HOST goes just before it, after the page)
+    std::size_t bans_at = sent.size(), host_at = sent.size(), bans = 0;
+    for (std::size_t i = 0; i < sent.size(); ++i) {
+      if (std::holds_alternative<LobbyBans>(sent[i].message)) {
+        if (bans++ == 0) bans_at = i;
+        CHECK(std::get<LobbyBans>(sent[i].message) == LobbyBans{lobby_bans::no_host, 0, 0, {}});
+      }
+      if (std::holds_alternative<Host>(sent[i].message) && host_at == sent.size()) host_at = i;
+    }
+    CHECK(bans == 1);
+    CHECK(bans_at < host_at);
+  }
+  // The first in still holds HOST (whose save it is) but no host's powers: a LOBBY_BAN_EDIT is refused.
+  h.clear();
+  h.receive(1, LobbyBanEdit{LobbyBanOp::show, 0, ""}, kChannelSession);
+  REQUIRE(all_to<LobbyBans>(h, 1).size() == 1);
+  CHECK(all_to<LobbyBans>(h, 1)[0] == LobbyBans{lobby_bans::no_host, 0, 0, {}});
+  h.receive(2, LobbyBanEdit{LobbyBanOp::show, 0, ""}, kChannelSession);
+  CHECK(all_to<LobbyBans>(h, 2).back().flags == lobby_bans::no_host);
+}
+
+TEST_CASE("official game host rows: a plain or public server never sends no_host") {
+  for (const bool is_public : {false, true}) {
+    IdHost host;
+    SessionConfig config = id_config(host);
+    if (is_public) config.public_game = true;
+    Harness h(config);
+    REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
+    REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 2));
+    h.run(500'000);
+    h.receive(2, LobbyBanEdit{LobbyBanOp::show, 0, ""}, kChannelSession);
+    for (const ConnectionId id : {ConnectionId{1}, ConnectionId{2}}) {
+      for (const LobbyBans& page : all_to<LobbyBans>(h, id)) CHECK((page.flags & lobby_bans::no_host) == 0);
+    }
+  }
 }
 
 TEST_CASE("perma ban P3: a hosted game has no admin ids") {

@@ -44,6 +44,7 @@
 #include "coop_teleport_game.h"
 #include "coop_pad_claims.h"  // design-form-buttons-0143 R3-R5a
 #include "coop_rogue_run.h"   // design-rogue-core P1c: the run's rules
+#include "coop_mod_data.h"    // audit-trial-run-0144 F8: each player's trial_me
 
 namespace CoopDbno {
 namespace {
@@ -188,7 +189,7 @@ bool Change(const proto::DbnoMode& want) {
     proto::DbnoMode ask = want;
     ask.set_by = 0;
     return session->with_client([&](coop::net::Client& client) {
-        return client.state() == coop::net::State::connected && client.is_host() && client.send(ask);
+        return client.state() == coop::net::State::connected && client.hosts_rules() && client.send(ask);
     });
 }
 
@@ -213,13 +214,13 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
         switch (command->kind) {
         case Command::Kind::show:
             line = RulesLine(now, client.player_number(), NameOf(client, now.set_by)) +
-                   (client.is_host() ? ". /dbno on, off, time 60, hold 3, hearts 3 change it" : "");
+                   (client.hosts_rules() ? ". /dbno on, off, time 60, hold 3, hearts 3 change it" : "");
             return;
         case Command::Kind::bad:
             line = "dbno: /dbno on, /dbno off, /dbno time 60, /dbno hold 3, /dbno hearts 3, or /dbno alone";
             return;
         case Command::Kind::change:
-            if (!client.is_host()) {
+            if (!client.hosts_rules()) {
                 line = "dbno: only the host can change it";
                 return;
             }
@@ -351,9 +352,19 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Issue 423: each player's Heroes vs Villains side, read before our lock (the side book has its own). A Villain is
     // in the team as one who never counts as up (CoopDbno::Standing), and is no fallen player to revive.
     std::array<bool, proto::kMaxPlayers + 1> villain_of{};
+    // audit-trial-run-0144 F8: in a run only the players whose trial_me says in_arena count as up (read before our
+    // lock too; the mod data has its own). One still on the way or left outside never keeps our fall from being the
+    // run's all down, and is never watched or come up beside (out of the arena).
+    const bool run_on = CoopRogue::RunOn();
+    std::array<bool, proto::kMaxPlayers + 1> out_of_run{};
     for (const auto& r : remotes) {
         if (r.number <= proto::kMaxPlayers) {
             villain_of[r.number] = CoopHvSideGame::SideOf(r.number) == proto::HvSide::villain;
+            if (run_on) {
+                const auto b = CoopModData::Get(r.number, CoopModData::kCoopModId, "trial_me");
+                const auto me = b ? CoopRogue::UnpackMe(*b) : std::nullopt;
+                out_of_run[r.number] = !me || me->phase != CoopRogue::Phase::in_arena;
+            }
         }
     }
     {
@@ -377,6 +388,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             }
             t.here = reading.has_value() && ShownHere(scene, reading->position, t);
             t.villain = r.number <= proto::kMaxPlayers && villain_of[r.number];
+            t.out_of_run = r.number <= proto::kMaxPlayers && out_of_run[r.number];
             const bool villain = t.villain;
             team.push_back(std::move(t));
             if (!villain && g.roster.Downed(r.number)) {

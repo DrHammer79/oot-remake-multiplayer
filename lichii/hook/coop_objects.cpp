@@ -73,6 +73,7 @@
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
 #include "coop_boss_guard.h"
+#include "coop_burn_look_game.h"
 #include "coop_brain_state.h"
 #include "coop_boss_orders.h"
 #include "coop_boss_shooter_table.h"
@@ -1329,6 +1330,7 @@ public:
                     stun_looks_.EndAll(guest, alive);
                     hurt_looks_.EndAll(guest, alive);  // row 349
                     status_looks_.EndAll(guest, alive);  // design-enemy-status-looks P1
+                    CoopBurnLookGame::EndCopies();         // design-rogue-stun-burn-0145 B2: their flames with them
                 }
                 // design-enemy-status-looks P1: the owners' conditions on our copies (the game's own start / heal).
                 if (!status_wants_.empty() && !std::exchange(status_guess_said_, true)) {
@@ -1338,6 +1340,16 @@ public:
                     LOG_INFO(Core, "coop: objects: {}", line);
                 }
                 status_worn_ = status_looks_.Worn();
+                {  // design-rogue-stun-burn-0145 B2: a copy we started burning wears the owner's enemy's flames too
+                    std::vector<std::pair<u64, std::string>> burning;
+                    for (const auto& [actor, kind] : status_worn_) {
+                        if (kind != CoopStatus::Kind::burning) continue;
+                        const auto w = std::find_if(status_wants_.begin(), status_wants_.end(),
+                                                    [a = actor](const CoopStatus::StatusLooks::Want& x) { return x.actor == a; });
+                        burning.emplace_back(actor, w != status_wants_.end() ? w->name : std::string());
+                    }
+                    CoopBurnLookGame::Copies(burning, main_);
+                }
                 // design-enemy-status-looks P4 (U6): with the native seat on, another player's horse is the game's own
                 // Epona; whether her body takes a condition at all is said once per answer (read only).
                 if (CoopRide::HorseSeatOn()) {

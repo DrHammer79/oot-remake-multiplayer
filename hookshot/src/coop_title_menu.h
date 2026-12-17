@@ -321,9 +321,10 @@ std::optional<std::string> LocalSeatJoinLine(std::string_view coop_ini);
 int ShownState(int state, bool host, bool in_session);
 // Co-op that came with the game's start (coop.ini's server line: a launcher's or a test kit's Join): the menu started
 // nothing, so its own state stays idle. A guest the session took in is joined; its Your game page said only
-// "Connecting..." for ever (kit2 lanes, 2026-12-11). The launcher's host keeps the menu's state (its page is the
-// launcher's).
-int LauncherState(int state, bool launcher_live, bool self_hosts);
+// "Connecting..." for ever (kit2 lanes, 2026-12-11). Its host is the same: the server lives outside this game, so it
+// is a joined game the server named host (host_now), whether it hosts from the start or after a hand-over
+// (fix-handover-host-page-0145: an idle state left it "Connecting..." with no Game rules).
+int LauncherState(int state, bool launcher_live);
 // A refusal reason for one menu row: the part before its first ':' (the full text is in the chat and the log).
 std::string ShortReason(const std::string& reason);
 // The menus' line for a refusal: "Your friend's game turned this one away: <ShortReason>."
