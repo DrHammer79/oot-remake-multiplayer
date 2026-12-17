@@ -6264,7 +6264,8 @@ void Session::send(ConnectionId to, std::uint8_t channel, const Message& m) {
 bool Session::place_only(const Message& m) {
   return std::holds_alternative<LinkSound>(m) || std::holds_alternative<LinkEffect>(m) ||
          std::holds_alternative<EnemySound>(m) || std::holds_alternative<NaviSample>(m) ||
-         std::holds_alternative<NaviState>(m);
+         std::holds_alternative<NaviState>(m) ||
+         std::holds_alternative<MirrorBody>(m);  // (design-boss-darklink-morpha-0144 B2: a Dark Link body)
 }
 
 void Session::send_to_place(ConnectionId from, const Connection& sender, std::uint8_t channel, const Message& m) {

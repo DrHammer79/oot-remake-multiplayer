@@ -161,6 +161,7 @@
 #include "coop_form_unlock_notice.h"
 #include "coop_form_copies.h"
 #include "coop_form_copies_game.h"
+#include "coop_mirror_bodies_game.h"
 #include "coop_form_anchor.h"  // fix-form-target-player-0142: SentPlace
 #include "coop_navi_pos.h"     // fix-form-target-player-0142: our form's root (OwnForm)
 #include "coop_voice.h"
@@ -1144,6 +1145,7 @@ public:
         CoopRide::OnEvent(event);  // their horses (PLAYER_RIDE, issue 199)
         CoopFairy::OnEvent(event);  // their Navis (NAVI_SAMPLE, row 316)
         CoopFormCopiesGame::OnEvent(event);  // their enemy forms (PLAYER_FORM, FORM_MOVES, row 342 P3)
+        CoopMirrorBodiesGame::OnEvent(event);  // their Dark Links (MIRROR_BODY, design-boss-darklink-morpha-0144 B2)
         CoopLobby::OnEvent(event, client);  // the Lobby's mutes and the host's actions
         // Their voices (VOICE_FRAME, docs/voice.md), but one we muted ourselves (the Lobby).
         if (const auto* v = event.kind == coop::net::EventKind::message
@@ -2583,6 +2585,15 @@ public:
         CoopFrameTop::Here("look-share-link-sound");  // fix-283: the part that just ran (coop_frame_top.h)
         // Row 342 P3: our form said to the others, their forms' copies made (before the puppets: a formed
         // player's Link copy is hidden, coop_form_copies_game.h).
+        // design-boss-darklink-morpha-0144 B2: our Dark Link said to the others, theirs planned (made just below).
+        {
+            std::optional<coop::protocol::Vec3> link;
+            if (view.position) {
+                link = coop::protocol::Vec3{(*view.position)[0], (*view.position)[1], (*view.position)[2]};
+            }
+            CoopMirrorBodiesGame::Frame(view.game ? view.scene : std::optional<std::string>{},
+                                        report.connected ? session_.get() : nullptr, link);
+        }
         CoopFormCopiesGame::Frame(view.game ? base_ : 0, view.scene, report.connected ? session_.get() : nullptr,
                                   report.server_now_us);
         CoopFrameTop::Here("form-copies");  // fix-283: the part that just ran (coop_frame_top.h)

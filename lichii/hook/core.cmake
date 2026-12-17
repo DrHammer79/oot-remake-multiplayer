@@ -45,6 +45,8 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_enemy_forms_ui.cpp"
     "${_coop_hook}/coop_form_copies.cpp"
     "${_coop_hook}/coop_form_copies_game.cpp"
+    "${_coop_hook}/coop_mirror_bodies.cpp"
+    "${_coop_hook}/coop_mirror_bodies_game.cpp"
     "${_coop_hook}/coop_heroes_villains_game.cpp"
     "${_coop_hook}/coop_hv_probe.cpp"
     "${_coop_hook}/coop_hv_spirit_game.cpp"

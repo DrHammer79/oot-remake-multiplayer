@@ -5170,3 +5170,64 @@ TEST_CASE("object samples carry the owner's boss guard, component 38 (design-bos
   REQUIRE(decode(must_encode(plain), back) == Error::none);
   CHECK_FALSE(std::get<ObjectSample>(back).state.guard);
 }
+
+TEST_CASE("mirror body: type 670, samples channel (off on the session one too), both ways (design-boss-darklink-morpha-0144 B2)") {
+  CHECK(static_cast<std::uint16_t>(MessageType::mirror_body) == 670);
+  CHECK(type_name(670) == "MIRROR_BODY");
+  CHECK(channel_of(MessageType::mirror_body) == kChannelPlayerSamples);
+  CHECK(allowed_on_channel(MessageType::mirror_body, kChannelPlayerSamples));
+  CHECK(allowed_on_channel(MessageType::mirror_body, kChannelSession));  // (its off, reliable)
+  CHECK_FALSE(allowed_on_channel(MessageType::mirror_body, kChannelOwnership));
+  CHECK(may_send(Sender::client, MessageType::mirror_body));
+  CHECK(may_send(Sender::server, MessageType::mirror_body));
+
+  Message back;
+  const MirrorBody on{0, 4, kMirrorOn, "WaterTemple", {-77.9f, 125.5f, -61.0f}, -1.25f, "Attack_A", 17.5f};
+  const Bytes b = must_encode(Message{on});
+  // type, length; u8 player, u32 epoch, u8 flags, scene (u16 + 11), place 3 x f32, yaw, animation (u16 + 8), frame
+  CHECK(b.size() == 4 + 1 + 4 + 1 + (2 + 11) + 12 + 4 + (2 + 8) + 4);
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{on});
+  CHECK(check_received(Message{on}, Sender::client, kChannelPlayerSamples) == Error::none);
+  MirrorBody relayed = on;
+  relayed.player_number = 2;
+  CHECK(sender_of(Message{relayed}) == std::optional<std::uint8_t>{2});
+  CHECK(check_received(Message{relayed}, Sender::client, kChannelPlayerSamples) == Error::wrong_sender);
+  CHECK(check_received(Message{relayed}, Sender::server, kChannelPlayerSamples) == Error::none);
+  const MirrorBody off{2, 4, 0, "WaterTemple", {}, 0.0f, "", 0.0f};
+  REQUIRE(decode(must_encode(Message{off}), back) == Error::none);
+  CHECK(back == Message{off});
+  CHECK(check_received(Message{off}, Sender::server, kChannelSession) == Error::none);
+
+  Bytes out;
+  MirrorBody bad = on;
+  bad.epoch = 0;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = on;
+  bad.flags = 0x02;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // unknown flag bit
+  bad = on;
+  bad.animation.clear();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // on plays something
+  bad = on;
+  bad.scene.clear();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // and is somewhere
+  bad = on;
+  bad.animation = std::string(kMaxMirrorAnimationChars + 1, 'a');
+  CHECK(encode(Message{bad}, out) == Error::string_too_long);  // a name a 0x40 cell holds
+  bad = on;
+  bad.yaw = 7.0f;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = on;
+  bad.frame = -1.0f;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = on;
+  bad.place[1] = std::numeric_limits<float>::infinity();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = off;
+  bad.animation = "Wait";
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // off plays nothing
+  bad = off;
+  bad.place = {1.0f, 0.0f, 0.0f};
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // and is nowhere
+}
