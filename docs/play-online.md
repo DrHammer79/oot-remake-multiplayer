@@ -114,7 +114,7 @@ either side of it (your own controls' buttons or keys), and on the title's Join 
 Not there yet (said plainly): a ban made by name only (a player without a key) is not kept after the session; there is
 no server-wide block list or report button; chat has the per-player rate limit but no word filter.
 
-## Steam: a Steam code and Steam friends (0.14.4)
+## Steam: a Steam code and the Friends section (0.14.4)
 
 With Steam open on both PCs, a friend can join through Steam instead of an invite code. Nobody's internet address
 reaches anyone: Valve's relays carry the game between the PCs.
@@ -122,8 +122,12 @@ reaches anyone: Valve's relays carry the game between the PCs.
 - **Host**: Host a game as usual. With Steam open, the Host page shows a **Steam code** row first (`S-` and 13 letters
   or digits), above the usual Code. Press A on it: the Steam code and your join password go on the clipboard. Send it
   to a Steam friend.
-- **Join**: Join a game > Paste code and join takes a Steam code like any code. Or open **Steam friends**: your Steam
-  friends hosting a game are listed; pick one, type the host's join password, then Join.
+- **Join**: Join a game > Paste code and join takes a Steam code like any code. Or open **Friends** (the first list,
+  above Public games and Games near you): every co-op game a Steam friend has open, named after its host ("Saria's
+  game"). A friend's public game joins at once, no password; any other asks the host's join password, then Join. On a
+  list, the **Section** row on top flips between Friends, Public games and Games near you with Left and Right. The
+  title's Browse games lists your friends' games first too (marked Friend). A friend's public game is in both Friends
+  and Public games.
 - The join password, Approve joins and everything else work as with an invite code. Players with Steam and without it
   can be in one game: friends without Steam use the Code row.
 - Only Steam friends can use your Steam code (Steam keeps the game to friends; a public game is open to anyone with
@@ -135,14 +139,14 @@ What you need:
   own beside the co-op module). It uses Steam's free test app **Spacewar** (App 480): if the Steam code row says
   **Off**, install Spacewar once from Steam (open `steam://install/480` in a browser or Steam's address bar), then
   host again.
-- While you host or join through Steam, or look at the Steam friends list, your friends see you "Playing Spacewar" in
-  Steam. It ends with the session.
+- While you host or join through Steam, or look at the Friends list (or the title's Browse games), your friends see you
+  "Playing Spacewar" in Steam. It ends with the session, or about 15 seconds after the list closes.
 - `LICHII_COOP_STEAM = off` in the kit's `coop-options.ini` turns it all off: no Steam rows, nothing of Steam starts.
 
 **Steam Deck**: in Game Mode, Steam may not let the game's Steam link in as Spacewar (the Steam code row says **Off**).
 Then switch to Desktop Mode, open Steam there, and start Squadala from Desktop Mode: the Steam code works there.
 
-Solo play never starts anything of Steam: only Host, Join with a Steam code, or the Steam friends list do.
+Solo play never starts anything of Steam: only Host, Join with a Steam code, or the Friends list do.
 
 ## When the invite code does not work: a free VPN network
 

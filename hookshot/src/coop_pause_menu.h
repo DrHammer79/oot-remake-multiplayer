@@ -38,7 +38,7 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   kGameModes,   // (kFind: the Join page's Find a game)
                   // design-native-tabs-redesign P2 (pages <= 7 rows): Join a game > Type an address (Address, Port,
                   // Password, Join), and a found-games list's List options (Search, Show, Sort, Refresh). Off the
-                  // title, kFind is the list of one kind (Games near you or Public games: find_online_).
+                  // title, kFind is the list of one kind (Friends, Games near you or Public games: section_).
                   kAddress, kFindOptions,
                   // design-rogue-core P1b: Game rules > Game modes > Trial of Courage (Arena, Start run / End run)
                   kTrial,
@@ -98,7 +98,10 @@ constexpr int kDifficultyRows = 4;   // the Level row: Easy, Normal, Hard, Custo
 // Right (or A) turn, round (row 264, coop_list_pages.h: every game list pages; none runs on under the menu's scroll).
 // The title's own Join list pages on its buttons instead (CoopTitleNative::LookFor). Five: with List options and the
 // Page row the page is the sheet's 7 rows (fix-menu-nits-pages-0141 M12; 8 made 10, the last 3 under the card).
-inline constexpr int kFindPerPage = 5;
+inline constexpr int kFindPerPage = 5;   // (4 under the Section row: FindPerPage)
+// design-lobby-sections-0144: the list the Find page shows; one value. The title's Browse games also has All (its
+// default: the friends' games first, then this network's and the relay's).
+enum class Section { kAll, kFriends, kNear, kPublic };
 int DifficultyIndex(const coop::protocol::DifficultyChoice& choice);
 coop::protocol::DifficultyChoice DifficultyAt(const coop::protocol::DifficultyChoice& now, int index);
 // The session's difficulty as CoopDifficulty::Get says it (its State, field for field).
@@ -473,16 +476,19 @@ public:
         bool online = false;       // the title's list (both kinds): a relay room (else a game on this network)
         std::string why{};         // one that cannot be joined: why, and what to do (CoopPauseTab::ListWhy)
         bool steam = false;        // a Steam friend's game: `join` is its Steam code (design-steam-relay-0144 phase 2)
+        std::string steam_room{};  // a friend's public game over Steam (is_public): its room, whose public password joins it
         bool operator==(const Found&) const = default;
     };
     void SetFound(std::vector<Found> games, std::string state);
     // A private game picked on a public list (Browse games, the Lobby tab): the Join page with `room` typed and its
     // Password row chosen, saying the game needs the host's password. Nothing is tried.
     void PrefillJoin(const std::string& room);
-    bool find_online() const { return find_online_; }
-    // The Find page lists the Steam friends hosting a co-op game (Join a game > Steam friends; the module asks the
-    // Steam link only while this list shows: nothing of Steam starts otherwise).
-    bool find_steam() const { return find_steam_; }
+    Section section() const { return section_; }
+    bool find_online() const { return section_ == Section::kPublic; }
+    // The Find page lists the Steam friends hosting a co-op game (Join a game > Friends; the module asks the Steam link
+    // only while this list shows: nothing of Steam starts otherwise). design-lobby-sections-0144: its Section row flips
+    // between Friends, Public games and Games near you.
+    bool find_steam() const { return section_ == Section::kFriends; }
     // The title's own pages (CoopPause::OpenNative; docs/hookshot.md "The title menu"): Join opens straight on the
     // list of games, this network's and the relay's public ones in one (the module hands both, Found::online), with
     // "Enter a code or address" after the games and no filter rows; that row's page (the Join page) has Paste a code,
@@ -572,7 +578,10 @@ private:
     // The Host page's Code row's value, on the title and the - page alike: the code (ShownCode), "Starting..." until
     // there is one, "None" when none could be made (the page's help says why).
     std::string CodeValue() const;
-    void SteamCodeLine(std::vector<Line>& out) const;   // the host's Steam code row (none when the link is off)
+    void SteamCodeLine(std::vector<Line>& out) const;
+    std::string SectionName() const;   // the Find page's Section row: the list it shows (design-lobby-sections-0144)
+    bool SectionRow() const;           // the Find page has it (only with the Steam link)
+    int FindPerPage() const;           // games a page: kFindPerPage, one less under the Section row (7 rows at most)   // the host's Steam code row (none when the link is off)
     void HostRuleLines(std::vector<Line>& out, bool guest) const;
     int HvPages() const;         // More rules' pages
     int HvSetupPages() const;    // the setup page's pages: the setup, the players (5 a page), the checklist
@@ -682,8 +691,7 @@ private:
     bool title_ = false;      // SetTitle
     std::string picked_;      // the title: the game picked on the list that asks for a password ("": none)
     std::string picked_host_; // (its host, so a long name gives way on the page's note: TitleGameName)
-    bool find_online_ = true;                 // the Find a game page lists the relay's rooms (else this network's)
-    bool find_steam_ = false;                 // ... or the Steam friends' games (kOpenSteam; over find_online_)
+    Section section_ = Section::kPublic;       // the Find page's list (design-lobby-sections-0144; the title: All)
     std::string find_search_, search_before_; // its search, as typed
     int find_filter_ = 0, find_sort_ = 0;      // its filter and order (CoopBrowse)
     int hv_page_ = 0;                          // More rules' page of rows (from 0)

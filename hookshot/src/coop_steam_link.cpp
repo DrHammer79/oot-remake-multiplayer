@@ -8,6 +8,7 @@
 #include <iterator>
 #include <sstream>
 #include <thread>
+#include <utility>
 
 #include <enet/enet.h>
 
@@ -122,9 +123,14 @@ bool ParseFriendLine(const std::string& line, FriendGame& out) {
     const std::vector<std::string> w = Words(line);
     std::uint64_t proto = 0;
     if (w.size() < 4 || w[0] != "FRIEND" || !IsSteamCode(w[1]) || !Number(w[2], 1000000, proto)) return false;
+    // (design-lobby-sections-0144: the kind and the room after the protocol, then the friend's Steam name)
+    if (w.size() < 6 || (w[3] != "f" && w[3] != "p" && w[3] != "o")) return false;
+    const int name_word = 5;
+    out.kind = w[3][0];
+    out.room = w[4] == "-" ? std::string() : w[4];
     // (the name is the rest of the line as the helper wrote it: its own spaces kept)
     std::size_t at = 0;
-    for (int word = 0; word < 3; ++word) {
+    for (int word = 0; word < name_word; ++word) {
         at = line.find_first_not_of(' ', at);
         at = line.find(' ', at);
     }
@@ -362,6 +368,9 @@ void FriendsList::Run(std::string program) {
             std::vector<FriendGame> pending;
             std::uint64_t next_ask = 0;
             bool asking = true;
+            // (design-lobby-sections-0144: a first answer with nobody is asked once more kRetryEmptyMs later, still
+            // "Asking Steam...": a Steam that just started may not have its friends' games yet)
+            bool first = true;
             while (!stop_) {
                 if (!asking && (ask_.exchange(false) || (next_ask != 0 && NowMs() >= next_ask))) {
                     helper.Send("FRIENDS");
@@ -374,6 +383,11 @@ void FriendsList::Run(std::string program) {
                     if (ParseFriendLine(line, g)) {
                         if (pending.size() < 64) pending.push_back(std::move(g));
                     } else if (line.rfind("FRIENDS ", 0) == 0) {
+                        if (std::exchange(first, false) && pending.empty()) {
+                            asking = false;
+                            next_ask = NowMs() + kRetryEmptyMs;
+                            continue;
+                        }
                         std::lock_guard lock(mutex_);
                         now_.games = std::move(pending);
                         now_.state = now_.games.empty() ? "No Steam friend hosts a co-op game now" : "";

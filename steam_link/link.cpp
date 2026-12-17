@@ -33,6 +33,38 @@ bool parse_port(const std::string& s, std::uint16_t& out) {
   return true;
 }
 
+// A room name as the relay takes it (letters, digits, - and _): one word of a FRIEND line.
+bool room_word_ok(const std::string& s) {
+  if (s.empty() || s.size() > 64) return false;
+  for (const char c : s) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+// A name from Steam on one line of its own: control characters become spaces, the ends trimmed.
+std::string one_line(const std::string& s) {
+  std::string out;
+  for (const char c : s) out += static_cast<unsigned char>(c) < 0x20 ? ' ' : c;
+  const auto first = out.find_first_not_of(' ');
+  if (first == std::string::npos) return {};
+  return out.substr(first, out.find_last_not_of(' ') - first + 1);
+}
+
+// A Steam id written in decimal (lobby data "owner"); 0 for anything else.
+SteamId parse_id(const std::string& s) {
+  if (s.empty() || s.size() > 20) return 0;
+  SteamId v = 0;
+  for (const char c : s) {
+    if (c < '0' || c > '9') return 0;
+    const SteamId d = static_cast<SteamId>(c - '0');
+    if (v > (~SteamId{0} - d) / 10) return 0;
+    v = v * 10 + d;
+  }
+  return v;
+}
+
 bool parse_lobby_type(const std::string& s, LobbyType& out) {
   if (s == "friends") out = LobbyType::kFriends;
   else if (s == "public") out = LobbyType::kPublic;
@@ -112,12 +144,14 @@ void Link::command(const std::string& line) {
 
 void Link::host(const std::vector<std::string>& words) {
   if (mode_ != Mode::kIdle) return;
-  if (words.size() < 4 || !parse_port(words[1], server_port_) || !parse_lobby_type(words[2], lobby_type_)) {
+  // HOST <port> <kind> <protocol> <room or -> [name] (design-lobby-sections-0144: the room, a public game's only)
+  if (words.size() < 5 || !parse_port(words[1], server_port_) || !parse_lobby_type(words[2], lobby_type_)) {
     fail("bad HOST line");
     return;
   }
   proto_ = words[3];
-  for (std::size_t i = 4; i < words.size(); ++i) {
+  host_room_ = lobby_type_ == LobbyType::kPublic && room_word_ok(words[4]) ? words[4] : std::string();
+  for (std::size_t i = 5; i < words.size(); ++i) {
     if (!host_name_.empty()) host_name_ += ' ';
     host_name_ += words[i];
   }
@@ -140,9 +174,13 @@ void Link::join(const std::vector<std::string>& words) {
   log("entering the lobby of " + words[1]);
 }
 
-// Steam friends (design-steam-relay-0144 phase 2): the friends playing App 480 in a lobby; each lobby's data is
-// asked (never entered) and only a Squadala co-op lobby is said: "FRIEND <steam code> <protocol> <friend's Steam
-// name>", then "FRIENDS <count>". Nothing is joined: the game picks one and joins it with JOIN as a typed code.
+// Steam friends (design-steam-relay-0144 phase 2; design-lobby-sections-0144 phase 1): the friends playing App 480 in a
+// lobby; each lobby's data is asked (never entered) and only a Squadala co-op lobby is said: "FRIEND <steam code>
+// <protocol> <kind> <room or -> <Steam name>" (kind f a friends' game, p a public one with its room, o Steam friends
+// only), said only when the lobby's HOST (its data "owner") is one of this player's friends seen in it, by that
+// friend's Steam name: a friend who is a guest in a stranger's game is not a friend's game. The host is always in its
+// own lobby, so no friend's game is missed. Then "FRIENDS <count>". Nothing is joined: the game picks one and joins it
+// with JOIN as a typed code.
 void Link::friends() {
   if (mode_ != Mode::kIdle) return;
   list_wait_.clear();
@@ -151,12 +189,12 @@ void Link::friends() {
   list_until_ = now() + config_.list_wait_ms;
   std::vector<SteamId> cached;
   for (const FriendInLobby& f : steam_.friends_in_lobbies()) {
-    if (f.lobby == 0 || list_wait_.count(f.lobby) != 0) continue;
-    std::string name;
-    for (const char c : f.name) name += static_cast<unsigned char>(c) < 0x20 ? ' ' : c;   // (one line)
-    list_wait_[f.lobby] = name.empty() ? std::string("?") : name;
-    // (Steam answers with a kLobbyData event; data it already holds is read at once)
-    if (!steam_.request_lobby_data(f.lobby)) cached.push_back(f.lobby);
+    if (f.lobby == 0 || f.id == 0) continue;
+    const bool asked = list_wait_.count(f.lobby) != 0;
+    const std::string name = one_line(f.name);
+    list_wait_[f.lobby][f.id] = name.empty() ? std::string("?") : name;
+    // (Steam answers with a kLobbyData event; data it already holds is read at once; one ask a lobby)
+    if (!asked && !steam_.request_lobby_data(f.lobby)) cached.push_back(f.lobby);
   }
   log("Steam friends: " + std::to_string(list_wait_.size()) + " in a Spacewar lobby");
   for (const SteamId lobby : cached) list_answer(lobby, true);
@@ -169,8 +207,15 @@ void Link::list_answer(SteamId lobby, bool ok) {
   if (ok && steam_.lobby_data(lobby, kLobbyTag) == "1") {
     std::string proto = steam_.lobby_data(lobby, "proto");
     if (proto.empty() || proto.find_first_not_of("0123456789") != std::string::npos) proto = "0";
-    say("FRIEND " + steam_code(lobby) + " " + proto + " " + it->second);
-    ++listed_;
+    std::string kind = steam_.lobby_data(lobby, "kind");
+    if (kind != "p" && kind != "o") kind = "f";   // (an older host's lobby: a friends' game)
+    std::string room = kind == "p" ? steam_.lobby_data(lobby, "room") : std::string();
+    if (!room_word_ok(room)) room = "-";
+    const auto host = it->second.find(parse_id(steam_.lobby_data(lobby, "owner")));
+    if (host != it->second.end()) {
+      say("FRIEND " + steam_code(lobby) + " " + proto + " " + kind + " " + room + " " + host->second);
+      ++listed_;
+    }
   }
   list_wait_.erase(it);
   if (list_wait_.empty()) list_end();
@@ -197,6 +242,12 @@ void Link::on_event(const SteamEvent& e) {
       steam_.set_lobby_data(lobby_, kLobbyTag, "1");
       steam_.set_lobby_data(lobby_, "proto", proto_);
       if (!host_name_.empty()) steam_.set_lobby_data(lobby_, "name", host_name_);
+      // (design-lobby-sections-0144: the host's own Steam id, so a friend's list says only games its friends HOST and a
+      // guest knows the host still holds the lobby; the kind; a public game's room, already public, so a friend joins
+      // it with the room's public password)
+      steam_.set_lobby_data(lobby_, "owner", std::to_string(steam_.self()));
+      steam_.set_lobby_data(lobby_, "kind", lobby_type_ == LobbyType::kPublic ? "p" : "f");
+      if (lobby_type_ == LobbyType::kPublic && !host_room_.empty()) steam_.set_lobby_data(lobby_, "room", host_room_);
       steam_.set_status("Squadala co-op: hosting");
       mode_ = Mode::kHosting;
       say("READY " + steam_code(lobby_));
@@ -221,6 +272,10 @@ void Link::on_event(const SteamEvent& e) {
       owner_ = steam_.lobby_owner(lobby_);
       if (owner_ == 0 || owner_ == steam_.self()) {
         fail("that lobby has no host");
+        return;
+      }
+      if (parse_id(steam_.lobby_data(lobby_, "owner")) != owner_) {   // (Steam hands a lobby to a guest when its host goes)
+        fail("the host left that game");
         return;
       }
       steam_.set_status("Squadala co-op: playing");

@@ -12,11 +12,12 @@ reports/design-steam-relay-0144 (coordination folder); this folder is phases 0, 
 - It looks for that library next to itself, then in an installed Spacewar (steam://install/480), or where --dll says.
 
 ## Control lines (127.0.0.1 UDP; every line starts "SQSL 1 ")
-- game to helper: `HOST <server port> <friends|public|invisible|private> <protocol> [host name]`, `JOIN <steam code>`,
-  `FRIENDS` (the Steam friends hosting a co-op game), `ALIVE` (every 2 s; 15 s without one and the helper quits), `QUIT`.
+- game to helper: `HOST <server port> <friends|public|invisible|private> <protocol> <room or -> [host name]` (the room: a
+  public game's, put in its lobby data), `JOIN <steam code>`, `FRIENDS` (the Steam friends hosting a co-op game), `ALIVE` (every 2 s; 15 s without one and the helper quits), `QUIT`.
 - helper to game: `STEAM on`, `RELAY <state>`, `READY <steam code>`, `OPEN <local port> [<link port>]`,
   `PING <who> <ms>`, `PEER <n> in <port> <member>` / `PEER <n> out <port>` (the host's 127.0.0.1 port for that Steam
-  player toward the server, and its Steam member id: the server tells Steam guests apart by it), `FRIEND <steam code> <protocol> <Steam name>` (one per friend's co-op lobby, after FRIENDS),
+  player toward the server, and its Steam member id: the server tells Steam guests apart by it), `FRIEND <steam code> <protocol> <f|p|o> <room or -> <Steam name>` (one per co-op lobby a friend HOSTS, after FRIENDS: f a
+  friends' game, p a public one with its room, o Steam friends only; the lobby data `owner` names the host),
   `FRIENDS <count>` (the list is complete), `FAIL <why>`, `BYE`.
 
 ## Between helpers (ISteamNetworkingMessages)
