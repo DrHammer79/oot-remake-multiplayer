@@ -5,6 +5,7 @@ add_library(coop_protocol STATIC
   protocol/src/join_password.cpp
   protocol/src/mod_world.cpp
   protocol/src/official_mark.cpp
+  protocol/src/player_id.cpp
   protocol/src/path_probe.cpp
   protocol/src/race.cpp
   protocol/src/spawn_guard.cpp
