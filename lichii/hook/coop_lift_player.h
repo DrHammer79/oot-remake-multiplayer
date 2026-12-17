@@ -774,7 +774,7 @@ public:
         }
         if (recovered_ || (frames_ > 0 && frame == last_)) return Say::nothing;
         last_ = frame;
-        ++frames_;
+        if (frames_ < std::numeric_limits<int>::max()) ++frames_;  // (a failure kept for a whole session: no overflow)
         if (said_ || frames_ < lasts) return Say::nothing;
         said_ = true;
         return Say::failed;
