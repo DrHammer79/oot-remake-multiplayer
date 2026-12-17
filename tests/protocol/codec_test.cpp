@@ -1373,6 +1373,73 @@ TEST_CASE("object samples carry a boss Shooter's calls, component 30 (rows 222, 
   CHECK(decode_bytes(raw) == Error::bad_value);
 }
 
+TEST_CASE("object samples carry the bodies of a boss Shooter's calls, component 39 (design-ganon-copy-shots-0144)") {
+  CHECK(static_cast<int>(ObjectComponent::shooter_body) == 39);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  const Bytes none = must_encode(s);
+  const auto value = [](ShooterValueType type, const char* name, std::initializer_list<std::uint8_t> bytes) {
+    ShooterValue v{type, name, {}};
+    std::copy(bytes.begin(), bytes.end(), v.value.begin());
+    return v;
+  };
+  BossShooterBody p{3, BossShooterKind::prepare, 0, "Wrist_R", {}, {}};
+  p.list = {value(ShooterValueType::s32, "AttackSignFrame", {12, 0, 0, 0}),
+            value(ShooterValueType::vec3, "CenterPos", {0, 0, 0x80, 0x3f, 0, 0, 0, 0x40, 0, 0, 0x40, 0x40}),
+            value(ShooterValueType::f32, "BattleFieldRadius", {0, 0, 0x80, 0x3f}),
+            value(ShooterValueType::boolean, "LightBall_IsStrong", {1})};
+  BossShooterBody a{4, BossShooterKind::shoot, 1, "", std::vector<std::uint8_t>(0x60, 0xff), {}};  // (NaNs are the game's)
+  BossShooterBody b{6, BossShooterKind::shoot, 2, "", std::vector<std::uint8_t>(0x78, 0x11), {}};
+  s.state.shooter_body = BossShooterBodies{std::vector<BossShooterBody>{p, a, b}};
+  const Bytes bytes = must_encode(s);
+  Message back;
+  REQUIRE(decode(bytes, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  CHECK(bytes.size() == none.size() + 4 + 1 + ShooterBodyBytes(p) + ShooterBodyBytes(a) + ShooterBodyBytes(b));
+  // A state without it is as before.
+  REQUIRE(decode(none, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.shooter_body);
+  // Refused.
+  Bytes out;
+  const auto refused = [&](auto&& change) {
+    ObjectSample bad = s;
+    change(bad.state.shooter_body->recent);
+    return encode(bad, out) == Error::bad_value;
+  };
+  using Recent = std::vector<BossShooterBody>;
+  CHECK(refused([](Recent& r) { r[0].seq = 0; }));
+  CHECK(refused([](Recent& r) { r[1].seq = 3; }));
+  CHECK(refused([](Recent& r) { r[0].kind = BossShooterKind::sleep; }));
+  CHECK(refused([](Recent& r) { r[0].cls = 1; }));
+  CHECK(refused([](Recent& r) { r[1].cls = 3; }));
+  CHECK(refused([](Recent& r) { r[1].plain.push_back(0); }));
+  CHECK(refused([](Recent& r) { r[1].name = "Bone"; }));
+  CHECK(refused([](Recent& r) { r[0].name = std::string(kMaxShooterBodyName + 1, 'a'); }));
+  CHECK(refused([](Recent& r) { r[0].name = "a\n"; }));
+  CHECK(refused([](Recent& r) { r[0].list.assign(kMaxShooterBodyValues + 1, r[0].list[0]); }));
+  CHECK(refused([](Recent& r) { r[0].list[0].type = static_cast<ShooterValueType>(6); }));
+  CHECK(refused([](Recent& r) { r[0].list[0].name = std::string(kMaxShooterBodyValueName + 1, 'a'); }));
+  CHECK(refused([](Recent& r) { r[0].list[0].name.clear(); }));
+  CHECK(refused([](Recent& r) { r[0].list[0].value[4] = 1; }));
+  CHECK(refused([](Recent& r) { r[0].list[1].value = {0, 0, 0xc0, 0x7f}; }));
+  CHECK(refused([](Recent& r) { r[0].list[3].value[0] = 2; }));
+  CHECK(refused([](Recent& r) {  // together over one sample's room
+    BossShooterBody big = r[0];
+    big.list.assign(kMaxShooterBodyValues, r[0].list[1]);
+    for (ShooterValue& v : big.list) v.name = std::string(kMaxShooterBodyValueName, 'a');
+    r = {big, big};
+    r[1].seq = 9;
+  }));
+  // The decoder refuses them too: the count and, in the first body, the kind and the class.
+  const std::size_t at = none.size() + 4;
+  REQUIRE(bytes[at] == 3);
+  for (const std::size_t i : {at, at + 5, at + 6}) {
+    Bytes raw = bytes;
+    raw[i] = 9;
+    CHECK(decode_bytes(raw) == Error::bad_value);
+  }
+}
+
 TEST_CASE("object samples carry a battle manager's orders, component 23 (protocol 16, row 222)") {
   CHECK(kProtocolVersion >= 16);
   CHECK(static_cast<int>(ObjectComponent::orders) == 23);

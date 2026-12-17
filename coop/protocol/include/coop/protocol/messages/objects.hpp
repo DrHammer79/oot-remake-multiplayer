@@ -76,6 +76,9 @@ enum class ObjectComponent : std::uint16_t {
   // design-boss-owner-model-0144 P2: the owner's boss's "takes no hit now" (object_guard bits, one byte). Older builds
   // skip it by its length (no version change); an older server drops it (its copies then take hits as before).
   guard = 38,
+  // design-ganon-copy-shots-0144: what a copy needs to build the params of the shooter calls (30) itself
+  // (BossShooterBodies below). Older builds skip it by its length (no version change).
+  shooter_body = 39,
 };
 
 struct ObjectLife {
@@ -299,6 +302,49 @@ constexpr std::size_t BossShooterTailOnWire(BossShooterKind kind) {
                                           : 0;
 }
 
+// Component 39 (design-ganon-copy-shots-0144, protocol 27): what differs from one node's params block to another's, for
+// the prepare and shoot calls of component 30 (the same `seq`), so a copy builds the block itself
+// (lichii/hook/coop_boss_shooter.h BuildPrepare, BuildShoot). `cls`: 0 a prepare, else the shoot params' class.
+// `name`: a prepare's bone or socket ("": none). `plain`: a shoot's plain words from +0x1920 to its class's end (they
+// hold the game's "none" NaNs: not checked). `list`: the block's overwrite list (the shot's own AI values).
+inline constexpr std::size_t kMaxShooterBodyName = 63;
+inline constexpr std::size_t kMaxShooterBodyValues = 12;
+inline constexpr std::size_t kMaxShooterBodyValueName = 79;
+inline constexpr std::size_t kMaxShooterBodyBytes = 1400;  // all of one sample's bodies on the wire
+enum class ShooterValueType : std::uint8_t { s32 = 2, f32 = 3, boolean = 4, vec3 = 5 };  // the game's own numbers
+struct ShooterValue {
+  ShooterValueType type = ShooterValueType::s32;
+  std::string name;
+  std::array<std::uint8_t, 12> value{};  // ShooterValueBytes(type) of them, the rest 0
+  bool operator==(const ShooterValue&) const = default;
+};
+struct BossShooterBody {
+  std::uint32_t seq = 0;
+  BossShooterKind kind = BossShooterKind::prepare;
+  std::uint8_t cls = 0;  // 0 prepare; 1 OneShotShooterShoot's, 2 the ground shots' (coop_boss_shooter.h)
+  std::string name;
+  std::vector<std::uint8_t> plain;
+  std::vector<ShooterValue> list;
+  bool operator==(const BossShooterBody&) const = default;
+};
+struct BossShooterBodies {
+  std::vector<BossShooterBody> recent;  // oldest first, seqs rising, at most kMaxBossShooterCalls
+  bool operator==(const BossShooterBodies&) const = default;
+};
+constexpr std::size_t ShooterValueBytes(ShooterValueType t) {
+  return t == ShooterValueType::vec3 ? 12 : t == ShooterValueType::boolean ? 1 : 4;
+}
+// The plain bytes of a kind and class (nothing: no such pair).
+constexpr std::optional<std::size_t> ShooterPlainBytes(BossShooterKind kind, std::uint8_t cls) {
+  if (kind == BossShooterKind::prepare && cls == 0) return 0;
+  if (kind == BossShooterKind::shoot && cls == 1) return 0x1980 - 0x1920;
+  if (kind == BossShooterKind::shoot && cls == 2) return 0x1998 - 0x1920;
+  return std::nullopt;
+}
+// Whether a body may go on the wire (the limits above, printable names, finite floats in the list), and its bytes there.
+bool ValidShooterBody(const BossShooterBody& b);
+std::size_t ShooterBodyBytes(const BossShooterBody& b);
+
 // Components 25-28 (protocol 18, sync plan S1): keyed values of an object (25 its AI blackboard; 26-28 a room's) (docs/protocol.md "Keyed
 // values"). A key is an owner (u64: a placement hash, or 0 for the object itself) and a name (u32: Murmur3 of the
 // game's own name for it: a blackboard key, a plug, a word, an event). The server keeps one merged list per component in the object's
@@ -450,6 +496,7 @@ struct ObjectState {
   std::optional<BossAskMark> ask;                   // design-boss-event-flag-0142 P1: its owner's scene ask (36)
   std::optional<ObjectSlot> slot{};                 // design-child-ids-0142 P1: a made child's maker slot (37)
   std::optional<std::uint8_t> guard{};              // design-boss-owner-model-0144 P2: object_guard bits (38)
+  std::optional<BossShooterBodies> shooter_body{};  // design-ganon-copy-shots-0144: the shooter calls' bodies (39)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s
