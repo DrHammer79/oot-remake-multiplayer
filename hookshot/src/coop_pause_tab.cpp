@@ -809,7 +809,9 @@ bool LayoutLookAgain(bool known, std::uint64_t known_screen, int known_state, st
 HopStep CharactersHopNext(CharactersHop& h, bool ours, bool minus_open, int lit, std::uint64_t now_ms) {
     if (!minus_open) return HopStep::kGiveUp;   // (not the open screen any more: not one tap more)
     if (h.started_ms == 0) h.started_ms = now_ms;
-    if (now_ms - h.started_ms > kHopMaxMs || h.taps >= kHopMaxTaps) return HopStep::kGiveUp;
+    if (now_ms - h.started_ms > kHopMaxMs) return HopStep::kGiveUp;
+    if (now_ms < h.tap_until_ms) return HopStep::kTapL;   // (the last L still held)
+    if (h.taps >= kHopMaxTaps) return HopStep::kGiveUp;
     if (now_ms < h.next_ms) return HopStep::kWait;
     if (!ours) {
         if (lit < 0) return HopStep::kWait;
@@ -820,6 +822,7 @@ HopStep CharactersHopNext(CharactersHop& h, bool ours, bool minus_open, int lit,
     }
     ++h.taps;
     h.next_ms = now_ms + kHopGapMs;
+    h.tap_until_ms = now_ms + kHopTapMs;
     return HopStep::kTapL;
 }
 

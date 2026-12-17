@@ -1514,6 +1514,35 @@ TEST_CASE("pause tab (#322): the hop to the Characters tab taps L until the stri
     CHECK(CharactersHopNext(slow, true, true, 2, 1000 + kHopMaxMs + 1) == HopStep::kGiveUp);
 }
 
+TEST_CASE("pause tab (rca-f1-lost-press-0144): each hop L is held for kHopTapMs, so a late read of the game still gets it") {
+    using namespace CoopPauseTab;
+    CharactersHop h;
+    CHECK(CharactersHopNext(h, false, true, 2, 1000) == HopStep::kTapL);
+    // The game took no step yet (Map still lit): L held at every read, never "the left edge" meanwhile.
+    for (std::uint64_t now = 1004; now < 1000 + kHopTapMs; now += 4) CHECK(CharactersHopNext(h, false, true, 2, now) == HopStep::kTapL);
+    CHECK(CharactersHopNext(h, false, true, 1, 1000 + kHopTapMs) == HopStep::kWait);   // (let go, then the gap)
+    CHECK(h.taps == 1);
+    CHECK(CharactersHopNext(h, false, true, 1, 1000 + kHopGapMs) == HopStep::kTapL);
+    CHECK(h.taps == 2);
+    // The last tap is held to its end, then the limit.
+    CharactersHop t;
+    std::uint64_t now = 1000;
+    int edges = 0, reads = 0;
+    bool prev = false;
+    for (; now < 1000 + kHopMaxMs; now += 4) {
+        const HopStep s = CharactersHopNext(t, true, true, 2, now);
+        const bool l = s == HopStep::kTapL;
+        edges += (l && !prev) ? 1 : 0, reads += l ? 1 : 0, prev = l;
+        if (s == HopStep::kGiveUp) break;
+    }
+    CHECK(edges == kHopMaxTaps);
+    CHECK(reads == kHopMaxTaps * static_cast<int>(kHopTapMs / 4));
+    // Shut while held: over at once.
+    CharactersHop s;
+    CHECK(CharactersHopNext(s, false, true, 2, 1000) == HopStep::kTapL);
+    CHECK(CharactersHopNext(s, false, false, 2, 1004) == HopStep::kGiveUp);
+}
+
 TEST_CASE("pause tab: the fourth tab's place and fades taken one update ahead, not past where they head") {
     CHECK(Ahead(1023.83f, 1020.12f, 1000.0f) == doctest::Approx(1016.41f));   // (the strip's drop, a run's numbers)
     CHECK(Ahead(1000.48f, 1000.34f, 1000.0f) == doctest::Approx(1000.20f));
