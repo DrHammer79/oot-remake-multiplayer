@@ -17,7 +17,7 @@ namespace CoopCondProofs {
 inline constexpr int kBurning = 0, kFrozen = 1, kStun = 6;
 
 inline constexpr bool kBurningLive = false;        // PROOF COND0 (Burning = 0, started by the request bit): not run yet
-inline constexpr bool kFrozenLive = false;         // PROOF COND1 (Frozen = 1 started by the request bit, U10): not run yet
+inline constexpr bool kFrozenLive = true;          // PROOF COND1 PASS 12-17 11:20 UTC (ingame-proofs-0144-5: Wolfos act5=1 total=240, ice; CONDCOPY PASS)
 inline constexpr bool kStunLive = false;           // PROOF COND6 (stun = 6, started by the request bit, proof step 3): not run yet
 
 // Whether a type's condition rows may be live (offered) and its look synced.

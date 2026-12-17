@@ -115,7 +115,7 @@ TEST_CASE("status P0: the kind table both ways (only Frozen = 1 proven), and the
     CHECK(CoopStatus::KindOf(1) == CoopStatus::Kind::frozen);
     CHECK(CoopStatus::TypeOf(CoopStatus::Kind::frozen) == 1);
     for (const auto& t : CoopStatus::kTable) {
-        if (t.kind == CoopStatus::Kind::none) continue;   // (an unproven entry: design-rogue-item-upgrades-0144 P3)
+        if (!CoopStatus::Mapped(t)) continue;   // (Burning before its proof: design-rogue-item-upgrades-0144 P3)
         CHECK(CoopStatus::TypeOf(CoopStatus::KindOf(t.type)) == t.type);
     }
     CHECK(CoopStatus::KindOf(0) == (CoopCondProofs::kBurningLive ? CoopStatus::Kind::burning : CoopStatus::Kind::none));
@@ -350,6 +350,26 @@ void Link(Memory& m, std::uint64_t child, std::uint64_t parent, std::uint64_t ho
     m.Put<std::uint32_t>(holder + CoopStatus::kParentKey, key);
 }
 }  // namespace
+
+TEST_CASE("design-rogue-conditions-0144: the dev switch maps Burning 0 before its proof, and only Burning") {
+    using CoopStatus::Kind;
+    const bool before = CoopStatus::BurnSynced();
+    CHECK(before == CoopCondProofs::kBurningLive);   // (no LICHII_COOP_ROGUE_DEV in the test run)
+    CoopStatus::TestBurnSync() = true;
+    CHECK(CoopStatus::KindOf(0) == Kind::burning);
+    CHECK(CoopStatus::TypeOf(Kind::burning) == 0);
+    CHECK(CoopStatus::Word(0) == "burn");
+    CHECK(CoopStatus::KindOf(2) == Kind::none);
+    CHECK(CoopStatus::KindOf(6) == Kind::none);
+    RwMemory m;
+    RwBody(m);
+    Set(m, 0x3);   // burning + frozen: the lowest mapped type, burning
+    const auto s = CoopStatus::ReadStatus(m, kActor);
+    REQUIRE(s);
+    CHECK(s->kind == static_cast<std::uint8_t>(Kind::burning));
+    CoopStatus::TestBurnSync() = false;
+    CHECK(CoopStatus::KindOf(0) == (CoopCondProofs::kBurningLive ? Kind::burning : Kind::none));
+}
 
 TEST_CASE("design-rogue-conditions-0144: Takes reads the enemy's own ConditionParam, its parents, the root's default") {
     Memory m;
