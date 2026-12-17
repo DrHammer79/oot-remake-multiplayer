@@ -141,7 +141,91 @@ void Link::command(const std::string& line) {
     join(words);
   } else if (words[0] == "FRIENDS") {
     friends();
+  } else if (words[0] == "MEET") {
+    meet(words);
+  } else if (words[0] == "DIAL") {
+    dial(words);
+  } else if (words[0] == "EXPECT") {
+    expect(words, true);
+  } else if (words[0] == "FORGET") {
+    expect(words, false);
   }
+}
+
+// Steam ways (design-direct-connection-0144). A guest that joined another way (invite code, room, address) says MEET
+// <protocol>: no lobby is entered; "ME <member>" tells the game its own Steam id (the game hands it to the server,
+// sealed). DIAL <member> (the host's, from the server) says HELLO to that member as a Steam code guest does to its
+// lobby's owner, and on WELCOME "OPEN <game port> <link port>" as today. The host's helper takes HELLO and sessions
+// from EXPECTed members as from its lobby's members; FORGET ends that (and such a player's tunnel).
+void Link::meet(const std::vector<std::string>& words) {
+  if (mode_ != Mode::kIdle) return;
+  if (words.size() >= 2) want_proto_ = words[1];
+  mode_ = Mode::kMet;
+  steam_.set_status("Squadala co-op: playing");
+  say("ME " + std::to_string(steam_.self()));
+  log("Steam way: waiting for the host's Steam id");
+}
+
+void Link::dial(const std::vector<std::string>& words) {
+  if (mode_ != Mode::kMet) return;
+  const SteamId member = words.size() >= 2 ? parse_id(words[1]) : 0;
+  if (member == 0 || member == steam_.self()) {
+    log("Steam way: not a host to dial");
+    return;
+  }
+  owner_ = member;
+  mode_ = Mode::kHello;
+  hello_since_ = now();
+  hello_at_ = 0;
+  host_heard_ = 0;
+  log("Steam way: saying hello to the host");
+}
+
+// A dialled way that ended (no answer, the host's BYE, a minute of silence): back to kMet, the game told "NO WAY", so
+// its session goes on over the way it joined by, and a later DIAL may try again.
+void Link::way_lost(const std::string& why) {
+  for (const auto& [number, member] : links_) steam_.close(member);
+  links_.clear();
+  link_pending_.clear();
+  link_sock_.close();
+  link_game_port_ = 0;
+  game_sock_.close();
+  game_port_ = 0;
+  if (owner_ != 0) steam_.close(owner_);
+  owner_ = 0;
+  host_ping_ = Ping{};
+  mode_ = Mode::kMet;
+  say("NO WAY " + why);
+  log("Steam way: " + why);
+}
+
+void Link::expect(const std::vector<std::string>& words, bool on) {
+  const SteamId member = words.size() >= 2 ? parse_id(words[1]) : 0;
+  if (member == 0 || member == steam_.self()) return;
+  if (on) {
+    // Steam friends only (design-lobby-sections-0144 phase 2): the lobby, behind the friend check, is the one door;
+    // a Steam way never lets a member in past it.
+    if (friends_only_) {
+      log("Steam friends only: a Steam way's EXPECT is ignored");
+      return;
+    }
+    expected_.insert(member);
+    pending_.erase(member);
+    if (mode_ == Mode::kHosting) steam_.accept(member);   // (it may have called already, before the server's word)
+    return;
+  }
+  expected_.erase(member);
+  pending_.erase(member);
+  const auto it = peers_.find(member);
+  if (it == peers_.end() || (lobby_ != 0 && steam_.lobby_member(lobby_, member))) return;
+  say("PEER " + std::to_string(it->second.number) + " out " + std::to_string(it->second.sock.port()));
+  send_text(member, "BYE", true);
+  steam_.close(member);
+  peers_.erase(it);
+}
+
+bool Link::may_call(SteamId peer) const {
+  return (!friends_only_ && expected_.count(peer) != 0) || (lobby_ != 0 && steam_.lobby_member(lobby_, peer));
 }
 
 void Link::host(const std::vector<std::string>& words) {
@@ -261,6 +345,7 @@ void Link::on_event(const SteamEvent& e) {
       steam_.set_status("Squadala co-op: hosting");
       mode_ = Mode::kHosting;
       say("READY " + steam_code(lobby_));
+      say("ME " + std::to_string(steam_.self()));   // (Steam ways: the host's server hands it to guests, sealed)
       log("lobby ready");
       return;
     case SteamEvent::Kind::kLobbyEntered: {
@@ -296,14 +381,15 @@ void Link::on_event(const SteamEvent& e) {
       return;
     }
     case SteamEvent::Kind::kSessionRequest:
-      if (mode_ == Mode::kHosting && steam_.lobby_member(lobby_, e.id)) {
+      if (mode_ == Mode::kHosting && may_call(e.id)) {
         steam_.accept(e.id);
       } else if (mode_ == Mode::kHosting) {
         pending_[e.id] = now() + config_.pending_ms;
       } else if ((mode_ == Mode::kHello || mode_ == Mode::kOpen) && e.id == owner_) {
         steam_.accept(e.id);
-      } else if (mode_ == Mode::kOpen && e.id != steam_.self() && steam_.lobby_member(lobby_, e.id)) {
-        // Another guest of this lobby (a guest link): only once the game's OPEN names it (the server offered it).
+      } else if (mode_ == Mode::kOpen && e.id != steam_.self()) {
+        // Another guest (a guest link): only once the game's OPEN names it (the server offered it). No lobby needed
+        // (design-direct-connection-0144): a guest that joined by invite code or room shares none.
         bool named = false;
         for (const auto& [number, member] : links_) named = named || member == e.id;
         if (named) {
@@ -329,7 +415,7 @@ void Link::on_control(SteamId peer, const std::string& text) {
     auto it = peers_.find(peer);
     if (text == kHello) {
       if (it == peers_.end()) {
-        if (!steam_.lobby_member(lobby_, peer)) return;   // only this lobby's members
+        if (!may_call(peer)) return;   // only this lobby's members and the members the server said EXPECT
         // Steam friends only (design-lobby-sections-0144 phase 2): the one check place. Not this host's immediate
         // friend: told so, no socket, no PEER; its session closes a moment later (host_step), once NOTFRIEND is out.
         if (friends_only_ && !steam_.is_friend(peer)) {
@@ -387,11 +473,11 @@ void Link::on_control(SteamId peer, const std::string& text) {
     }
     log("the host let this game in");
   } else if (text == "FULL") {
-    fail("the host's game is full");
+    if (lobby_ == 0) way_lost("the host's game is full"); else fail("the host's game is full");
   } else if (text == "NOTFRIEND") {
-    fail("this game lets in only its host's Steam friends");
+    if (lobby_ == 0) way_lost("this game lets in only its host's Steam friends"); else fail("this game lets in only its host's Steam friends");
   } else if (text == "BYE") {
-    fail("the host ended the game");
+    if (lobby_ == 0) way_lost("the host ended the Steam way"); else fail("the host ended the game");
   } else if (text.rfind("PONG ", 0) == 0) {
     pong(host_ping_, text, t);
   }
@@ -430,7 +516,7 @@ void Link::host_step(std::uint64_t t) {
   }
   // Sessions asked before the asker showed in the lobby.
   for (auto it = pending_.begin(); it != pending_.end();) {
-    if (steam_.lobby_member(lobby_, it->first)) {
+    if (may_call(it->first)) {
       steam_.accept(it->first);
       it = pending_.erase(it);
     } else if (t > it->second) {
@@ -470,7 +556,7 @@ void Link::host_step(std::uint64_t t) {
 void Link::guest_step(std::uint64_t t) {
   if (mode_ == Mode::kHello) {
     if (t - hello_since_ > config_.hello_give_up_ms) {
-      fail("the host's game did not answer through Steam");
+      if (lobby_ == 0) way_lost("the host's game did not answer through Steam"); else fail("the host's game did not answer through Steam");
       return;
     }
     if (hello_at_ == 0 || t - hello_at_ >= config_.hello_every_ms) {
@@ -499,7 +585,7 @@ void Link::guest_step(std::uint64_t t) {
   link_step(t);
   ping_step(owner_, host_ping_, "host", t);
   if (host_heard_ != 0 && t - host_heard_ > config_.host_gone_ms) {
-    fail("nothing from the host through Steam for a minute");
+    if (lobby_ == 0) way_lost("nothing from the host through Steam for a minute"); else fail("nothing from the host through Steam for a minute");
   }
 }
 
@@ -544,8 +630,8 @@ void Link::link_frame(const std::uint8_t* data, std::size_t size, std::uint64_t 
   if (data[0] == kFrameOpen && size >= 11) {
     SteamId member = 0;
     for (int i = 0; i < 8; ++i) member |= static_cast<SteamId>(data[3 + i]) << (8 * i);
-    if (member == 0 || member == owner_ || member == steam_.self() || !steam_.lobby_member(lobby_, member)) {
-      log("a guest link to someone outside this lobby was not opened");
+    if (member == 0 || member == owner_ || member == steam_.self()) {
+      log("a guest link to the host or to this game was not opened");
       return;
     }
     links_[number] = member;

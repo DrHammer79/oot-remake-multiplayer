@@ -8,6 +8,7 @@ add_library(squadala_steam_link_core STATIC
   selftest.cpp
   steam_flat.cpp
   udp.cpp
+  udp_steam.cpp
 )
 target_include_directories(squadala_steam_link_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(squadala_steam_link_core PUBLIC cxx_std_20)

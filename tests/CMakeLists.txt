@@ -41,9 +41,11 @@ add_executable(coop_tests
   net/small_path_test.cpp
   net/lag_path_test.cpp
   net/encrypt_loopback_test.cpp
+  net/steam_ways_loopback_test.cpp
   net/late_round_test.cpp
   net/lanes_test.cpp
   net/peer_links_test.cpp
+  net/path_pair_test.cpp
   net/sync_switches_test.cpp
   presence/presence_test.cpp
   presence/show_delay_test.cpp
@@ -388,7 +390,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   test_temp_test.cpp hookshot/original_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_original.cpp
   hookshot/file_write_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_file_write.cpp
   hookshot/host_menu_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_host_menu.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_steam_link.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_steam_link.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_steam_way.cpp
   hookshot/input_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_input.cpp
   hookshot/mods_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mod_json.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mod_library.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_mods.cpp

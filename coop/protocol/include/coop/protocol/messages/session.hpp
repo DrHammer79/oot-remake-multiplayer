@@ -380,6 +380,24 @@ struct PeerEnd {
   bool operator==(const PeerEnd&) const = default;
 };
 
+// Steam ways (design-direct-connection-0144; protocol 27, older games and servers ignore the types). A joined game
+// with Steam open beside any way in tells the server its own Steam member id; the server answers with the host's, so
+// the guest's helper dials the host's helper over Steam's relays: a second way to the same server, no address on it.
+// STEAM_HERE (client -> server, session channel, sealed): this game's Steam member id; 0 = its Steam link is gone.
+struct SteamHere {
+  std::uint64_t member = 0;
+  bool operator==(const SteamHere&) const = default;
+};
+// STEAM_PATH (server -> one game, session channel, sealed): the host's Steam member id (0 = withdrawn: the host's
+// helper went away), the path's number and a fresh 32-byte key that signs this game's way probes ("OCM",
+// coop/protocol/path_probe.hpp). Path 0 only with member 0.
+struct SteamPath {
+  std::uint64_t member = 0;
+  std::uint32_t path = 0;
+  std::array<std::uint8_t, 32> key{};
+  bool operator==(const SteamPath&) const = default;
+};
+
 
 // TEST_PAYLOAD, used only by the stage 0 test tool. The filler is the rest of
 // the body after the sequence number.

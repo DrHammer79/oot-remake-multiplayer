@@ -30,6 +30,7 @@
 #include "coop/protocol/messages.hpp"
 #include "coop_off_frame.h"
 #include "coop_steam_link.h"
+#include "coop_steam_way.h"
 #include "coop_title_menu.h"
 #include "host_service.hpp"
 #include "nat_codes.hpp"
@@ -936,6 +937,8 @@ struct FakeSteamLink {
     std::string answer_host = "READY S-01G00000ABCDE";
     std::string after_host;   // (said right after answer_host: a link that stops once its lobby was ready)
     std::string answer_join = "OPEN 27999";
+    std::string answer_meet = "ME 200";              // (Steam ways: MEET's answer)
+    std::string answer_dial = "OPEN 27998 27997";    // (and DIAL's)
     std::vector<std::string> answer_friends;   // (FRIENDS: these lines, then "FRIENDS <n>")
     std::atomic<int> friends_asked{0};
     std::atomic<bool> stop{false};
@@ -998,6 +1001,10 @@ struct FakeSteamLink {
                 ++friends_asked;
                 for (const std::string& f : answer_friends) say(f);
                 say("FRIENDS " + std::to_string(answer_friends.size()));
+            } else if (line.rfind("MEET ", 0) == 0) {
+                say(answer_meet);
+            } else if (line.rfind("DIAL ", 0) == 0) {
+                say(answer_dial);
             } else if (line == "QUIT") {
                 break;
             }
@@ -1369,4 +1376,64 @@ TEST_CASE("host menu: Steam friends: a link that ended is started again only by 
     list.Look("squadala-steam-link", false);   // (the page left, then opened again)
     list.Look("squadala-steam-link", true);
     REQUIRE(wait_for([&] { return spawns.load() == 3; }, 5000));
+}
+
+// Steam ways (design-direct-connection-0144 phase 1): the helper beside a join that is not a Steam code join.
+namespace {
+struct WayProbe {
+    std::mutex mutex;
+    std::vector<std::uint64_t> here;
+    std::vector<std::pair<std::uint16_t, std::uint16_t>> ways;
+    std::optional<std::uint64_t> news;
+    std::vector<std::string> logs;
+    CoopSteamLink::WayHooks hooks() {
+        CoopSteamLink::WayHooks h;
+        h.here = [this](std::uint64_t m) { std::lock_guard l(mutex); here.push_back(m); };
+        h.host = [this] { std::lock_guard l(mutex); return std::exchange(news, std::nullopt); };
+        h.way = [this](std::uint16_t g, std::uint16_t k) { std::lock_guard l(mutex); ways.emplace_back(g, k); };
+        h.log = [this](const std::string& s) { std::lock_guard l(mutex); logs.push_back(s); };
+        return h;
+    }
+    template <class F> auto with(F f) { std::lock_guard l(mutex); return f(); }
+};
+}  // namespace
+
+TEST_CASE("host menu: Steam ways: the helper says ME, dials only the host the server names, hands the client its ports") {
+    EnetLife enet;
+    FakeSteamLink fake;
+    WayProbe probe;
+    const CoopHostMenu::Hooks h = fake.add({});
+    CoopSteamLink::Way way("squadala-steam-link", coop::protocol::kProtocolVersion, probe.hooks(), h.steam_spawn);
+    way.Start();
+    REQUIRE(wait_for([&] { return probe.with([&] { return !probe.here.empty(); }); }, 5000));
+    CHECK(probe.with([&] { return probe.here[0]; }) == 200);
+    CHECK(fake.line("MEET ") == "MEET " + std::to_string(coop::protocol::kProtocolVersion));
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    CHECK(fake.line("DIAL ").empty());   // (no STEAM_PATH yet: nobody to dial)
+    probe.with([&] { probe.news = 100; return 0; });
+    REQUIRE(wait_for([&] { return probe.with([&] { return !probe.ways.empty(); }); }, 5000));
+    CHECK(fake.line("DIAL ") == "DIAL 100");
+    CHECK(probe.with([&] { return probe.ways[0]; }) == std::pair<std::uint16_t, std::uint16_t>{27998, 27997});
+    way.Stop();
+    CHECK(wait_for([&] { return !fake.line("QUIT").empty(); }, 3000));
+    for (const std::string& line : probe.logs) {
+        CAPTURE(line);
+        CHECK(line.find("200") == std::string::npos);   // (no Steam id in the log)
+        CHECK(line.rfind("coop: net: Steam way: ", 0) == 0);
+    }
+}
+
+TEST_CASE("host menu: Steam ways: Steam not running is one log line, and the client is never told anything") {
+    EnetLife enet;
+    FakeSteamLink fake;
+    fake.answer_meet = "FAIL Steam did not start (is Steam running and signed in?)";
+    WayProbe probe;
+    const CoopHostMenu::Hooks h = fake.add({});
+    CoopSteamLink::Way way("squadala-steam-link", coop::protocol::kProtocolVersion, probe.hooks(), h.steam_spawn);
+    way.Start();
+    REQUIRE(wait_for([&] { return probe.with([&] { return !probe.logs.empty(); }); }, 5000));
+    way.Stop();
+    CHECK(probe.logs == std::vector<std::string>{"coop: net: Steam way: off (Steam did not start (is Steam running and signed in?))"});
+    CHECK(probe.here.empty());
+    CHECK(probe.ways.empty());
 }

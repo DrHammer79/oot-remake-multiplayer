@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -50,7 +51,8 @@ class Link {
   Link(const Link&) = delete;
   Link& operator=(const Link&) = delete;
 
-  // A control line from the game, without "SQSL 1 ": HOST, JOIN, FRIENDS or QUIT.
+  // A control line from the game, without "SQSL 1 ": HOST, JOIN, FRIENDS, QUIT; Steam ways
+  // (design-direct-connection-0144): MEET and DIAL on a guest, EXPECT and FORGET on the host.
   void command(const std::string& line);
   // One round: Steam's events, both ways of every tunnel, timers.
   void step();
@@ -59,6 +61,8 @@ class Link {
   bool hosting() const { return mode_ == Mode::kHosting; }
   bool open() const { return mode_ == Mode::kOpen; }
   bool listing() const { return mode_ == Mode::kListing; }
+  bool met() const { return mode_ == Mode::kMet; }
+  std::size_t expected() const { return expected_.size(); }
   std::size_t peers() const { return peers_.size(); }
   std::uint16_t guest_port() const { return game_sock_.port(); }
   std::uint16_t link_port() const { return link_sock_.port(); }
@@ -67,7 +71,8 @@ class Link {
 
  private:
   // kListing: FRIENDS asked; back to kIdle once every friend's lobby answered (or list_wait_ms passed).
-  enum class Mode { kIdle, kCreating, kHosting, kEntering, kHello, kOpen, kListing };
+  // kMet: MEET said (a guest that joined another way, no lobby): waits for DIAL, and comes back here when that way ends.
+  enum class Mode { kIdle, kCreating, kHosting, kEntering, kHello, kOpen, kListing, kMet };
   struct Ping {
     std::uint64_t sent_at = 0;    // the PING waiting for its PONG (0: none)
     std::uint64_t last_sent = 0, said_at = 0, total_ms = 0, count = 0, serial = 0;
@@ -83,6 +88,11 @@ class Link {
   void join(const std::vector<std::string>& words);
   void quit(const std::string& why);
   void friends();
+  void meet(const std::vector<std::string>& words);
+  void dial(const std::vector<std::string>& words);
+  void expect(const std::vector<std::string>& words, bool on);
+  void way_lost(const std::string& why);
+  bool may_call(SteamId peer) const;
   void list_answer(SteamId lobby, bool ok);
   void list_end();
   void fail(const std::string& why);
@@ -116,6 +126,7 @@ class Link {
   std::map<SteamId, std::uint64_t> refused_;
   std::map<SteamId, Peer> peers_;
   std::map<SteamId, std::uint64_t> pending_;   // session asked, not (yet) a lobby member: until when to recheck
+  std::set<SteamId> expected_;   // Steam ways: members the game said EXPECT (they call without being in the lobby)
   int next_number_ = 1;
   // Guest
   SteamId owner_ = 0;
