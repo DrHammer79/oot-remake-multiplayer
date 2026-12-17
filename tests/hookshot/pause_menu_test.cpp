@@ -6055,3 +6055,63 @@ TEST_CASE("pause tab: the title's Host with the Steam link: Who can join is a pl
     CHECK(Index(m, "Paste answer code") < 0);
     CHECK(Index(m, "Stop hosting") >= 0);
 }
+
+TEST_CASE("pause tab: custom models: the Model row, its Restart and Show others' custom models (design-custom-models-0145)") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kMain);
+    CHECK_FALSE(Has(m, "Model"));   // (no model installed: no row, the menu as before)
+    m.SetModels({"SSLink", "Kid2"}, "sslink");
+    m.Open(Page::kMain);
+    REQUIRE(Has(m, "Model"));
+    SelectRow(m, "Model");
+    CHECK(SelectedValue(m) == "SSLink");   // (the one worn, as the pack names it)
+    CHECK_FALSE(Has(m, "Restart to wear it"));
+    m.Press(Input::kRight);
+    CHECK(SelectedValue(m) == "Kid2");
+    auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kModel);
+    CHECK(r->text == "Kid2");
+    CHECK(Has(m, "Restart to wear it"));
+    m.Press(Input::kRight);
+    CHECK(SelectedValue(m) == "Link");
+    CHECK(m.TakeRequest()->text.empty());
+    m.Press(Input::kLeft);
+    m.Press(Input::kLeft);
+    CHECK(SelectedValue(m) == "SSLink");
+    CHECK(m.TakeRequest()->text == "SSLink");
+    CHECK_FALSE(Has(m, "Restart to wear it"));   // (back to the one worn: nothing to restart for)
+    m.Press(Input::kDecide);
+    CHECK(SelectedValue(m) == "Kid2");
+    m.TakeRequest();
+    SelectRow(m, "Restart to wear it");
+    m.Press(Input::kDecide);   // (once: armed only)
+    CHECK_FALSE(m.TakeRequest());
+    CHECK(SelectedValue(m) == "Press again");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kRestart);
+
+    m.Open(Page::kSetYou);
+    REQUIRE(Has(m, "Show others' custom models"));
+    CHECK(m.options().others_models);   // (on by default)
+    SelectRow(m, "Show others' custom models");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.options().others_models);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+
+    Menu none;
+    none.Show(CoopTitleMenu::Options{});
+    none.SetModels({"SSLink"}, "Gone");   // (a model no longer in the pack: worn as Link)
+    none.Open(Page::kMain);
+    SelectRow(none, "Model");
+    CHECK(SelectedValue(none) == "Link");
+    none.Open(Page::kSetYou);
+    CHECK(Has(none, "Show others' custom models"));
+    Menu bare;
+    bare.Show(CoopTitleMenu::Options{});
+    bare.Open(Page::kSetYou);
+    CHECK_FALSE(Has(bare, "Show others' custom models"));
+}

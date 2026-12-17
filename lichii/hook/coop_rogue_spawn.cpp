@@ -63,7 +63,9 @@ std::vector<std::string_view> Words(std::string_view text) {
 }
 
 std::string_view Short(const CoopRogueWaves::KindRow& row) {
+    constexpr std::string_view kBossPrefix = "Enemy_MiddleBoss_";
     constexpr std::string_view kPrefix = "Enemy_";
+    if (row.actor.starts_with(kBossPrefix)) return row.actor.substr(kBossPrefix.size());
     return row.actor.starts_with(kPrefix) ? row.actor.substr(kPrefix.size()) : row.actor;
 }
 
@@ -232,7 +234,12 @@ std::string Usage() {
     for (const auto& k : CoopRogueWaves::kKinds) {
         kinds += (kinds.empty() ? "" : ", ") + std::string(Short(k));
     }
-    return "rogue: /rogue make <1-" + std::to_string(kMostPerCommand) + "> <kind> (" + kinds + "), /rogue clear";
+    std::string bosses;
+    for (const auto& b : CoopRogueWaves::kBossKinds) {
+        bosses += (bosses.empty() ? "" : ", ") + std::string(Short(b.kind));
+    }
+    return "rogue: /rogue make <1-" + std::to_string(kMostPerCommand) + "> <kind> (" + kinds + "), /rogue boss <kind> (" +
+           bosses + "), /rogue clear";
 }
 
 std::optional<Command> Parse(std::string_view text) {
@@ -248,6 +255,22 @@ std::optional<Command> Parse(std::string_view text) {
             return c;
         }
         c.kind = Command::Kind::clear;
+        return c;
+    }
+    if (verb == "boss") {
+        // design-rogue-bosses B0: one mini-boss by name (the proof of B-N1..N4).
+        if (words.size() != 3) {
+            c.error = Usage();
+            return c;
+        }
+        const auto* boss = CoopRogueWaves::FindBoss(words[2]);
+        if (boss == nullptr) {
+            c.error = "rogue: no boss '" + std::string(words[2]) + "'; " + Usage();
+            return c;
+        }
+        c.kind = Command::Kind::boss;
+        c.count = 1;
+        c.row = &boss->kind;
         return c;
     }
     if (verb != "make") {
@@ -294,6 +317,9 @@ std::optional<std::string> OnChat(std::string_view text) {
         break;
     case Command::Kind::clear:
         answer = "rogue: clearing";
+        break;
+    case Command::Kind::boss:
+        answer = "rogue: making boss " + std::string(Short(*command->row));
         break;
     }
     Inbox& inbox = TheInbox();

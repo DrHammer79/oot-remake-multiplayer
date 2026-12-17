@@ -14168,6 +14168,58 @@ TEST_CASE("steam guest links (review-0144-by): the host's Steam helper gone forg
   CHECK(r.h.session.stats().peer_offers == 1);
 }
 
+TEST_CASE("steam guest links: a game that saw the link later puts it down, no new offer until the place changes") {
+  SteamRoom r(false);
+  r.up(2, 3);
+  r.up(3, 2);
+  r.h.clear();
+  PeerLink worse{3, r.link(), false};
+  worse.worse = true;
+  r.h.receive(2, worse, kChannelSession);
+  CHECK(messages_to<PeerEnd>(r.h, 2).size() == 1);
+  CHECK(messages_to<PeerEnd>(r.h, 3).size() == 1);
+  CHECK(r.h.session.stats().peer_ends == 1);
+  CHECK(std::any_of(r.logs.begin(), r.logs.end(), [](const std::string& l) {
+    return l.find("put down by player 2 (later than the server path)") != std::string::npos;
+  }));
+  // Relayed again, and no new offer in this place; a late up from either changes nothing.
+  r.h.clear();
+  r.up(3, 2);
+  r.h.receive(2, sample_at("Field", 1.0f), kChannelPlayerSamples);
+  r.h.run(500'000);
+  CHECK(samples_from(r.h, 3, 2) >= 1);
+  CHECK(messages_to<PeerOffer>(r.h, 2).empty());
+  CHECK(messages_to<PeerEnd>(r.h, 2).empty());
+  // Another place and back: offered again (a new link), no second PEER_END for the old one.
+  r.h.receive(3, sample_at("Village", 0.0f), kChannelPlayerSamples);
+  r.h.run(250'000);
+  CHECK(messages_to<PeerEnd>(r.h, 2).empty());
+  r.h.receive(3, sample_at("Field", 0.0f), kChannelPlayerSamples);
+  r.h.run(250'000);
+  const auto again = messages_to<PeerOffer>(r.h, 2);
+  REQUIRE(again.size() == 1);
+  CHECK(again[0].link != r.link());
+}
+
+TEST_CASE("steam guest links: poses by the server from one side: that side's poses relayed, samples stay linked") {
+  SteamRoom r(false);
+  PeerLink ann{3, r.link(), true};
+  ann.poses_by_server = true;
+  r.h.receive(2, ann, kChannelSession);
+  r.up(3, 2);
+  r.h.clear();
+  const std::uint8_t pose_channel = channel_of(Message{a_pose()});
+  for (int i = 0; i < 3; ++i) {
+    r.h.now += 33'000;
+    r.h.receive(2, sample_at("Field", 2.0f), kChannelPlayerSamples);
+    r.h.receive(2, a_pose(), pose_channel);
+    r.h.receive(3, a_pose(), pose_channel);
+  }
+  CHECK(samples_from(r.h, 3, 2) == 0);                  // Ann's samples: by the link
+  CHECK(messages_to<PlayerPose>(r.h, 3).size() == 3);   // Ann's poses: by the server again
+  CHECK(messages_to<PlayerPose>(r.h, 2).empty());       // Bob's poses: still by the link
+}
+
 // ---- fix-spawn-grief-0144: a player's made OBJECT_SPAWN is checked (coop/protocol/spawn_guard.hpp) ----
 
 namespace {
@@ -14236,6 +14288,23 @@ TEST_CASE("fix-spawn-grief-0144: legit made spawns pass (a shot, a bomb, a rolle
   // A slot child's name without its slot is no made spawn (a boss part, an object).
   h.receive(1, ObjectSpawn{0, made(7), "Weapon_PoeCantera", 0, state_at(1, 1)}, kChannelOwnership);
   h.receive(1, ObjectSpawn{0, made(8), "Enemy_DungeonBoss_Morpha_Tentacle", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.stats().spawn_refused_actor == 2);
+}
+
+TEST_CASE("design-rogue-bosses B0: a Trial boss is made only while the host's run is on, two alive at most") {
+  GuardHarness h;
+  const auto made = [](std::uint64_t v) { return ObjectId{ObjectKind::made, 3, v}; };
+  h.receive(3, ObjectSpawn{0, made(1), "Enemy_MiddleBoss_FlareDancer", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.object_count() == 0);
+  CHECK(h.session.stats().spawn_refused_actor == 1);
+  h.receive(1, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // the host's run is on
+  h.receive(3, ObjectSpawn{0, made(2), "Enemy_MiddleBoss_FlareDancer", 0, state_at(1, 1)}, kChannelOwnership);
+  h.receive(3, ObjectSpawn{0, made(3), "Enemy_MiddleBoss_Lizalfos", 0, state_at(1, 1)}, kChannelOwnership);
+  h.receive(3, ObjectSpawn{0, made(4), "Enemy_MiddleBoss_Lizalfos", 0, state_at(1, 1)}, kChannelOwnership);
+  CHECK(h.session.object_count() == 2);
+  CHECK(h.session.stats().spawn_refused_many == 1);
+  // Never a boss outside the list, run on or not.
+  h.receive(3, ObjectSpawn{0, made(5), "Enemy_DungeonBoss_Ganon", 0, state_at(1, 1)}, kChannelOwnership);
   CHECK(h.session.stats().spawn_refused_actor == 2);
 }
 

@@ -7,7 +7,9 @@
 //   shot:  a player's shot or thrown item (coop_spawn.cpp kKinds), a lifted bomb flower, an enemy's shot
 //          (coop_enemy_shots.cpp kShots/kBossShots), a Trial run's effect actor (the same item names);
 //   enemy: a regular enemy the game made in play (rolls, splits, hatchlings, a boss's minions, run-time spawns, a
-//          Trial run's waves) or a made child named by its maker slot (coop_holders.inc).
+//          Trial run's waves) or a made child named by its maker slot (coop_holders.inc);
+//   trial_boss: design-rogue-bosses B0: one of the mini-bosses a Trial of Courage boss wave makes (kTrialBosses),
+//          accepted only while the host's Trial run is on, at most 2 alive per maker.
 // Anything else (a boss body, an NPC, an object, a picture-book actor) is refused. A legal kind is still capped per
 // player: live count and rate (a burst, then one each refill), higher while the host's Trial of Courage run is on.
 // tests/lichii/spawn_guard_tables_test.cpp keeps these lists equal to the module's tables.
@@ -19,7 +21,7 @@
 
 namespace coop::protocol::spawn_guard {
 
-enum class Kind : std::uint8_t { refused = 0, shot = 1, enemy = 2 };
+enum class Kind : std::uint8_t { refused = 0, shot = 1, enemy = 2, trial_boss = 3 };
 
 // The class of a made actor. by_slot: the spawn names its maker slot (ObjectState::slot, design-child-ids-0142).
 Kind KindOf(std::string_view actor, bool by_slot);
@@ -29,6 +31,9 @@ std::span<const std::string_view> PlayerShots();
 std::span<const std::string_view> EnemyShotPrefixes();
 std::span<const std::string_view> SlotChildren();
 std::span<const std::string_view> BossMinions();
+// design-rogue-bosses: the mini-bosses a Trial run's boss wave may make (the module's CoopRogueWaves::kBossKinds).
+std::span<const std::string_view> TrialBosses();
+bool IsTrialBoss(std::string_view actor);
 
 struct Limits {
   std::size_t live = 0;        // made objects of this kind alive at once, per maker
@@ -89,6 +94,7 @@ class Budget {
  private:
   Rate shots_;
   Rate enemies_;
+  Rate bosses_;  // trial_boss
 };
 
 }  // namespace coop::protocol::spawn_guard

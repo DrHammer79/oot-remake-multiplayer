@@ -170,6 +170,9 @@ struct Options {
     std::string voice_mic;         // LICHII_COOP_VOICE_MIC: the voice's microphone by its name ("": the game's)
     bool map_players = true;       // LICHII_COOP_MAP (0: no other players on the minimap and the pause map)
     bool map_names = true;         // LICHII_COOP_MAP_NAMES (0: their icons without names)
+    // LICHII_COOP_OTHERS_MODELS (design-custom-models-0145 phase 2, "Show others' custom models"; 0: every other player as
+    // without a model, ours still worn and sent; from the next start). On by default: it shows only files this PC has.
+    bool others_models = true;
     bool enemy_hearts = false;     // LICHII_COOP_ENEMY_HEARTS (1: the Z-targeted enemy's hearts at the top middle of the
                                    // HUD, design-enemy-health-display; off by default)
     std::string relay = kDefaultRelay;   // relay (host and join rooms through it, Host.bat's too; kDefaultRelay without a
