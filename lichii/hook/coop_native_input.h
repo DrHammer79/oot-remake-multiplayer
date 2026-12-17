@@ -18,13 +18,16 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -101,8 +104,9 @@ inline bool LiveUsesSwitch() {
 // The families of the Player's AS commands (AS/Player_Child and Player_Adult.root.asb: one 471-command table for both
 // ages; read-native-copies-uses-0144 N-U1). Only slot 0 is sampled: a use done while walking plays its *Upper twin on
 // the upper slot with slot 0 "Move", so no family is seen and it stays on the plain-move path (no button given).
-enum class Use : std::uint8_t { none = 0, roll = 1, guard = 2, sword = 3 };
-inline constexpr std::size_t kUseCount = 4;
+// U3 adds bow (bow and slingshot), boomerang and hookshot as 7-9 (U4 holds 4-6).
+enum class Use : std::uint8_t { none = 0, roll = 1, guard = 2, sword = 3, bow = 7, boomerang = 8, hookshot = 9 };
+inline constexpr std::size_t kUseCount = 10;
 struct LiveUse {
     std::string_view command;
     Use use;
@@ -127,6 +131,23 @@ inline constexpr LiveUse kLiveUses[] = {
     {"StepCut", Use::sword},
     {"StepCutApproach", Use::sword},
     {"SwordStopped", Use::sword},
+    // U3 (N-U1 names). Bow and slingshot: one Bow* family (first-person aim has no slot-0 command: BowAim is a node).
+    {"BowCharge", Use::bow},
+    {"BowReLoad", Use::bow},
+    {"BowShoot", Use::bow},
+    // Boomerang: the throw and its catch (a copy's boomerang may not come back here: the catch then misses, donor).
+    {"BoomerangThrow", Use::boomerang},
+    {"BoomerangCatch", Use::boomerang},
+    // Hookshot / Longshot (pull-to-tip: the copy has no tip of its own here, its HookshotMove misses: donor).
+    {"HookshotShoot", Use::hookshot},
+    {"HookshotAimEd", Use::hookshot},
+    {"HookshotCancel", Use::hookshot},
+    {"HookshotHit", Use::hookshot},
+    {"HookshotMove", Use::hookshot},
+    {"HookshotMoveEd", Use::hookshot},
+    {"HookshotReturn", Use::hookshot},
+    {"HookshotStings", Use::hookshot},
+    {"HookshotCatch", Use::hookshot},
 };
 inline Use UseOf(std::string_view command) {
     for (const LiveUse& u : kLiveUses) {
@@ -139,8 +160,118 @@ inline const char* UseName(Use u) {
         case Use::roll: return "roll";
         case Use::guard: return "guard";
         case Use::sword: return "sword";
+        case Use::bow: return "bow";
+        case Use::boomerang: return "boomerang";
+        case Use::hookshot: return "hookshot";
         default: return "none";
     }
+}
+
+// ---- U3: shots and throws (design-native-copies-uses-0144 U3; read-native-copies-uses-0144 N-U2, N-U4) ------------
+// Bow and slingshot share one Bow* family (told apart only by their item, PLAYER_EQUIP 18) and the hookshot has its
+// own: what they fire is woken by the shoot node in the copy's own update (N-U2), so each is live only while this game
+// refuses a copy's shoot node (hookshot patches-v4 0082, wrap 62: ShotGuardOn, set by the runtime that has it) AND
+// their aim is allowed: whether a copy's aim moves OUR camera (N-U4) is not proven, so LiveAimOn is off until a play
+// proves it (LICHII_COOP_LIVE_AIM=1 turns it on to take the count; kAimProven the default). The boomerang is the worn
+// Weapon_Boomerang itself (no shot): live only with its harmless _CopyGear twin worn (Director::LiveOwn).
+constexpr bool Shoots(Use u) { return u == Use::bow || u == Use::hookshot; }
+inline constexpr bool kAimProven = false;  // N-U4: true once a play proved it (then the switch's default is on)
+// LICHII_COOP_LIVE_AIM's text: 1/on on, 0/off off, anything else (unset) kAimProven.
+inline bool AimSwitchFrom(const char* v) {
+    if (v == nullptr) return kAimProven;
+    const std::string_view s(v);
+    if (s == "1" || s == "on" || s == "ON" || s == "On") return true;
+    if (s == "0" || s == "off" || s == "OFF" || s == "Off") return false;
+    return kAimProven;
+}
+// Tests force it (0/1); -1: the switch (read once).
+inline std::atomic<int>& LiveAimForce() {
+    static std::atomic<int> f{-1};
+    return f;
+}
+inline bool LiveAimOn() {
+    const int f = LiveAimForce().load(std::memory_order_relaxed);
+    if (f >= 0) return f != 0;
+    static const bool on = AimSwitchFrom(std::getenv("LICHII_COOP_LIVE_AIM"));
+    return on;
+}
+// Set by hookshot (copy ctx on + refuse on + the shoot node and actor update wraps in + the shot row refusing); off on
+// any runtime without them (the Bow*/Hookshot* families then stay their donor's). Any thread.
+inline std::atomic<bool>& ShotGuardOn() {
+    static std::atomic<bool> on{false};
+    return on;
+}
+inline bool ShotsLive() { return ShotGuardOn().load(std::memory_order_relaxed) && LiveAimOn(); }
+// N-U4's count: bit n = player n's real Player plays a Shoots use live now (Planner::LiveUse).
+inline std::atomic<std::uint32_t>& AimingCopies() {
+    static std::atomic<std::uint32_t> bits{0};
+    return bits;
+}
+
+// N-U4 (log only): does a copy's aim move OUR camera? Hookshot's PlayerCamera switcher wrap (patch 0064, v4 0014)
+// hands each update of our PlayerCamera's switcher its state word ([[camera+0x270]+0x360]+0x7d0, the u64 flags the
+// switcher picks its camera type from); a change of that word is counted apart for updates while a copy aims
+// (AimingCopies != 0) and while none does, with the bits that changed. Watching only while a copy CAN aim (LiveAimOn
+// and ShotGuardOn). Word: the game's thread; Line: the frame step.
+class AimWatch {
+public:
+    static constexpr std::uint64_t kLineMs = 5000;
+    struct Counts {
+        std::uint64_t aim_frames = 0, aim_changes = 0, aim_bits = 0, other_changes = 0, other_bits = 0;
+    };
+    static bool Watching() { return LiveAimOn() && ShotGuardOn().load(std::memory_order_relaxed); }
+    void Word(std::uint64_t word, bool copy_aiming) {
+        const std::uint64_t last = last_.exchange(word, std::memory_order_relaxed);
+        const bool had = seen_.exchange(true, std::memory_order_relaxed);
+        if (copy_aiming) aim_frames_.fetch_add(1, std::memory_order_relaxed);
+        if (!had || last == word) return;
+        if (copy_aiming) {
+            aim_changes_.fetch_add(1, std::memory_order_relaxed);
+            aim_bits_.fetch_or(last ^ word, std::memory_order_relaxed);
+        } else {
+            other_changes_.fetch_add(1, std::memory_order_relaxed);
+            other_bits_.fetch_or(last ^ word, std::memory_order_relaxed);
+        }
+    }
+    Counts Now() const {
+        return {aim_frames_.load(std::memory_order_relaxed), aim_changes_.load(std::memory_order_relaxed),
+                aim_bits_.load(std::memory_order_relaxed), other_changes_.load(std::memory_order_relaxed),
+                other_bits_.load(std::memory_order_relaxed)};
+    }
+    // At most every kLineMs, and only when a copy aimed since the last line: the totals since the start.
+    std::optional<std::string> Line(std::uint64_t now_ms) {
+        if (now_ms - line_ms_ < kLineMs) return std::nullopt;
+        const Counts c = Now();
+        if (c.aim_frames == said_frames_) return std::nullopt;
+        line_ms_ = now_ms;
+        said_frames_ = c.aim_frames;
+        char text[320];
+        std::snprintf(text, sizeof text,
+                      "live use: aim camera watch (N-U4, LICHII_COOP_LIVE_AIM): a copy aimed %llu camera updates, our "
+                      "camera's state word changed %llu times then (bits %#llx); %llu times while none aimed (bits "
+                      "%#llx)",
+                      static_cast<unsigned long long>(c.aim_frames), static_cast<unsigned long long>(c.aim_changes),
+                      static_cast<unsigned long long>(c.aim_bits), static_cast<unsigned long long>(c.other_changes),
+                      static_cast<unsigned long long>(c.other_bits));
+        return std::string(text);
+    }
+    void Reset() {
+        last_ = 0;
+        seen_ = false;
+        aim_frames_ = aim_changes_ = aim_bits_ = other_changes_ = other_bits_ = 0;
+        line_ms_ = said_frames_ = 0;
+    }
+
+private:
+    std::atomic<std::uint64_t> last_{0};
+    std::atomic<bool> seen_{false};
+    std::atomic<std::uint64_t> aim_frames_{0}, aim_changes_{0}, aim_bits_{0}, other_changes_{0}, other_bits_{0};
+    std::uint64_t line_ms_ = 0;      // (the frame step's thread only)
+    std::uint64_t said_frames_ = 0;
+};
+inline AimWatch& TheAimWatch() {
+    static AimWatch w;
+    return w;
 }
 
 // The released word's bits as the read builds them (coop_player_input.h, Frame): pressed/held bit i is controller bit

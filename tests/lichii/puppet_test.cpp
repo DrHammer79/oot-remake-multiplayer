@@ -9543,3 +9543,135 @@ TEST_CASE("live uses U1/U2: the pack's gear twins are read from the manifest and
     CoopPuppet::SetNativeGear({});
     CHECK_FALSE(CoopPuppet::NativeGearTwin("Weapon_Sword_Kokiri"));
 }
+
+TEST_CASE("live uses U3: bow, slingshot and hookshot only with the shot guard AND the aim switch, the boomerang only with its twin (2 to 5 players, both ages)") {
+    NativeReset reset;
+    LiveUseReset live;
+    struct AimReset {
+        AimReset() { Clear(); }
+        ~AimReset() { Clear(); }
+        static void Clear() {
+            CoopNativeInput::LiveAimForce() = -1;
+            CoopNativeInput::ShotGuardOn() = false;
+            CoopNativeInput::AimingCopies() = 0;
+            for (std::uint8_t n = 0; n < 32; ++n) CoopPuppet::SetLiveBoomerangOk(n, false);
+        }
+    } aim;
+    using CoopPuppet::Planner;
+    auto& gates = CoopNativeInput::TheGates();
+    constexpr auto kBow = static_cast<std::uint8_t>(CoopNativeInput::Use::bow);
+    constexpr auto kHook = static_cast<std::uint8_t>(CoopNativeInput::Use::hookshot);
+    std::uint64_t now = 700'000;
+    for (const int ages : {0, 1, 2}) {   // all children (slingshot), all adults (bow), mixed
+        INFO("ages " << ages);
+        AimReset::Clear();
+        CoopPuppet::PlannerSettings s;
+        s.native_player = true;
+        Planner p(s);
+        std::vector<CoopPuppet::Remote> remotes(4);
+        for (std::uint8_t i = 0; i < 4; ++i) {
+            remotes[i].number = static_cast<std::uint8_t>(2 + i);
+            remotes[i].adult = ages == 1 || (ages == 2 && (i % 2) == 1);
+            remotes[i].young = !remotes[i].adult;
+            remotes[i].scene = "Field";
+            remotes[i].anim = CoopPuppet::Anim{"Move"};
+            remotes[i].position = {10.0f + i, 0.0f, 10.0f};
+        }
+        CoopPuppet::SetNativeAllowed(0x3cu);
+        const auto plan = [&](std::uint64_t at) {
+            for (const auto& r : remotes) {
+                coop::protocol::PlayerPose m;
+                m.player_number = r.number;
+                m.skeleton = CoopPose::SkeletonId(120, r.adult ? "Player_Adult" : "Player_Child");
+                CoopPose::Receive(m, at - 10);
+            }
+            auto in = p.Plan(kBase, std::string("Field"), CoopPuppet::Vec3{60.0f, 0, 10}, false, remotes, at);
+            std::map<std::uint8_t, bool> parked;
+            for (const auto& t : in.targets) {
+                if (t.number >= 2 && t.number <= 5) parked[t.number] = t.native_parked;
+            }
+            return parked;
+        };
+        // P2 bow/slingshot charge, P3 hookshot, P4 boomerang, P5 bow/slingshot shot (each with their press).
+        const std::array<const char*, 4> uses{"BowCharge", "HookshotShoot", "BoomerangThrow", "BowShoot"};
+        const auto press_all = [&](std::uint64_t at) {
+            for (std::uint8_t i = 0; i < 4; ++i) {
+                gates.Heard(static_cast<std::uint8_t>(2 + i), {Press(static_cast<std::uint16_t>(0x8u << i))}, at + 5);
+                remotes[i].anim = CoopPuppet::Anim{uses[i]};
+            }
+            return plan(at + 30);
+        };
+        const auto walk = [&](std::uint64_t& at) {
+            for (auto& r : remotes) r.anim = CoopPuppet::Anim{"Move"};
+            plan(at += 20);
+            auto parked = plan(at += Planner::kNativeBackMs);
+            for (std::uint8_t n = 2; n <= 5; ++n) CHECK_FALSE(parked[n]);
+            gates.ResetAll();
+        };
+        auto parked = plan(now += 1000);
+        for (std::uint8_t n = 2; n <= 5; ++n) CHECK_FALSE(parked[n]);
+        // Neither the shot guard (no wrap 62 / refusal) nor the aim switch: every one their donor, no press given.
+        parked = press_all(now += 20);
+        now += 30;
+        for (std::uint8_t n = 2; n <= 5; ++n) CHECK(parked[n]);
+        for (std::uint8_t n = 2; n <= 5; ++n) CHECK(gates.Give(n, CoopPlayerInput::Frame{}, now).pressed == 0);
+        CHECK(CoopNativeInput::AimingCopies().load() == 0);
+        walk(now);
+        // The wrap refusing but aim not allowed (N-U4 not proven, the default): still their donor.
+        CoopNativeInput::ShotGuardOn() = true;
+        CHECK_FALSE(CoopNativeInput::LiveAimOn());
+        parked = press_all(now += 20);
+        now += 30;
+        CHECK(parked[2]);
+        CHECK(parked[3]);
+        CHECK(parked[4]);   // (the boomerang: no twin worn)
+        CHECK(parked[5]);
+        walk(now);
+        // The aim switch alone (an older hookshot.exe without patch 0082): their donor.
+        CoopNativeInput::ShotGuardOn() = false;
+        CoopNativeInput::LiveAimForce() = 1;
+        parked = press_all(now += 20);
+        now += 30;
+        CHECK(parked[2]);
+        CHECK(parked[3]);
+        CHECK(parked[5]);
+        walk(now);
+        // Both: bow/slingshot and hookshot play live on their real Players, each given its own press once.
+        CoopNativeInput::ShotGuardOn() = true;
+        parked = press_all(now += 20);
+        now += 30;
+        CHECK_FALSE(parked[2]);
+        CHECK_FALSE(parked[3]);
+        CHECK(parked[4]);   // the boomerang still needs its twin
+        CHECK_FALSE(parked[5]);
+        CHECK(gates.Give(2, CoopPlayerInput::Frame{}, now).pressed == 0x8);
+        CHECK(gates.Give(3, CoopPlayerInput::Frame{}, now).pressed == 0x10);
+        CHECK(gates.Give(4, CoopPlayerInput::Frame{}, now).pressed == 0);
+        CHECK(gates.Give(5, CoopPlayerInput::Frame{}, now).pressed == 0x40);
+        CHECK(CoopPuppet::LiveUseOf(2) == kBow);
+        CHECK(CoopPuppet::LiveUseOf(3) == kHook);
+        CHECK(CoopNativeInput::AimingCopies().load() == ((1u << 2) | (1u << 3) | (1u << 5)));
+        CoopPuppet::SetLiveOwnUse(2, kBow);   // their real Players do it here (Director::LiveOwn)
+        CoopPuppet::SetLiveOwnUse(3, kHook);
+        CoopPuppet::SetLiveOwnUse(5, kBow);
+        parked = plan(now += 300);
+        CHECK_FALSE(parked[2]);
+        CHECK_FALSE(parked[3]);
+        CHECK_FALSE(parked[5]);
+        for (std::uint8_t n = 2; n <= 5; ++n) CoopPuppet::SetLiveOwnUse(n, 0);
+        walk(now);
+        CHECK(CoopNativeInput::AimingCopies().load() == 0);   // (walking: nobody aims)
+        // The boomerang with its harmless twin worn: live.
+        CoopPuppet::SetLiveBoomerangOk(4, true);
+        parked = press_all(now += 20);
+        now += 30;
+        CHECK_FALSE(parked[4]);
+        CHECK(gates.Give(4, CoopPlayerInput::Frame{}, now).pressed == 0x20);
+        CHECK((CoopNativeInput::AimingCopies().load() & (1u << 4)) == 0);   // (a throw, not an aim)
+        walk(now);
+        // A player who leaves aims no more.
+        CoopNativeInput::AimingCopies() = 1u << 9;
+        plan(now += 20);
+        CHECK(CoopNativeInput::AimingCopies().load() == 0);
+    }
+}

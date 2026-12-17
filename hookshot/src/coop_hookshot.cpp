@@ -176,6 +176,7 @@
 #include "coop_spawn.h"
 #include "coop_chat_history.h"
 #include "coop_puppet.h"
+#include "coop_native_input.h"  // design-native-copies-uses-0144 U3: the shot guard, the aim switch and watch
 #include "coop_puppet_config.h"
 #include "coop_pack_notice.h"
 #include "coop_frame_clock.h"
@@ -623,6 +624,27 @@ void LogFlagNative() {
 bool WrapIn(std::uint32_t id) {  // (as CoopHookshot::HasWrap)
     return id < 64 && (g_world_wraps.load() >> id & 1) != 0;
 }
+
+// design-native-copies-uses-0144 U3 (N-U4, log only): our PlayerCamera's switcher (patch 0064's wrap, x0 its node)
+// hands the watch its owner's state word, the one the switcher picks the camera type from: [[[[[x0+8]+8]+0x1f0]
+// +0x270]+0x360]+0x7d0 (u64; CoopDbno's kActorComponents / kComponentState / kStateFlags), only for the actor named
+// PlayerCamera (actor+0x260 -> its name). Runs only while a copy can aim (AimWatch::Watching).
+void AimWatchCamera(std::uint64_t node) {
+    std::uint64_t a = 0, owner = 0, name_at = 0, parts = 0, state = 0, word = 0;
+    char name[16] = {};
+    constexpr std::string_view kCamera = "PlayerCamera";
+    if (node == 0 || !CoopRuntime::Read(node + 8, &a, sizeof a) || a == 0 || !CoopRuntime::Read(a + 8, &a, sizeof a) ||
+        a == 0 || !CoopRuntime::Read(a + 0x1f0, &owner, sizeof owner) || owner == 0 ||
+        !CoopRuntime::Read(owner + 0x260, &name_at, sizeof name_at) || name_at == 0 ||
+        !CoopRuntime::Read(name_at, name, kCamera.size() + 1) ||
+        std::string_view(name, kCamera.size()) != kCamera || name[kCamera.size()] != '\0' ||
+        !CoopRuntime::Read(owner + 0x270, &parts, sizeof parts) || parts == 0 ||
+        !CoopRuntime::Read(parts + 0x360, &state, sizeof state) || state == 0 ||
+        !CoopRuntime::Read(state + 0x7d0, &word, sizeof word)) {
+        return;
+    }
+    CoopNativeInput::TheAimWatch().Word(word, CoopNativeInput::AimingCopies().load(std::memory_order_relaxed) != 0);
+}
 // design-copy-context-0142 phase 1 (patch 0089, coop_copy_ctx.h): the copy context, on unless LICHII_COOP_COPY_CTX=0
 // (log only: it changes nothing in the game). Said once a hello: whether this hookshot.exe has the wraps.
 void SetCopyCtx() {
@@ -632,6 +654,25 @@ void SetCopyCtx() {
     // both runtimes: v3 0089/0096/0098, patches-v4 0077-0079); LICHII_COOP_COPY_CTX_REFUSE=0 turns it off.
     const bool refuse = CoopCopyCtx::Switch(Env("LICHII_COOP_COPY_CTX_REFUSE").c_str());
     CoopCopyCtx::TheTable().SetRefuse(refuse);
+    // design-native-copies-uses-0144 U3 (patches-v4 0082): the bow, slingshot and hookshot play live on a copy only
+    // while its shoot node is refused here (wrap 62 and the actor update in, refuse on, the shot row refusing) AND their
+    // aim is allowed (N-U4 not proven: LICHII_COOP_LIVE_AIM=1 to take the count). Else their donor, one line.
+    {
+        const auto shot_row = CoopCopyFeel::RowOf(HOS_COOP_WRAP_COPY_SHOOT);
+        const bool shot_wraps = WrapIn(HOS_COOP_WRAP_COPY_SHOOT) && WrapIn(HOS_COOP_WRAP_COPY_UPDATE);
+        const bool guard = on && refuse && shot_wraps && shot_row && CoopCopyFeel::kRows[*shot_row].refuse;
+        CoopNativeInput::ShotGuardOn().store(guard, std::memory_order_relaxed);
+        LOG_INFO(Core, "coop: live use: copy shot guard {}; aim {} (LICHII_COOP_LIVE_AIM; N-U4 not proven): bow, "
+                 "slingshot and hookshot {}; aim camera watch {}",
+                 guard ? "on (a copy's shoot node is refused, patches-v4 0082)"
+                       : (shot_wraps ? "off (copy ctx or its refusal off)"
+                                     : "off (the shoot node is not wrapped in this hookshot.exe: patches-v4 0082)"),
+                 CoopNativeInput::LiveAimOn() ? "on" : "off",
+                 guard && CoopNativeInput::LiveAimOn() ? "play live on a copy" : "stay on their donor",
+                 CoopNativeInput::AimWatch::Watching() && WrapIn(HOS_COOP_WRAP_CRAWL_CAMERA)
+                     ? "on (\"aim camera watch\" lines)"
+                     : "off");
+    }
     LOG_INFO(Core, "coop: copy ctx: refuse {} (LICHII_COOP_COPY_CTX_REFUSE=0 turns it off): a copy's save writes, a seat's "
              "PlayerStatus members", refuse ? "on" : "off");
     // The owner's guess rule (12-08): the write list (N5) is not read yet, so the refusal is the probable version.
@@ -3708,6 +3749,8 @@ void Frame(void* ctx, int site) {
     if (site == HOS_COOP_SITE_FRAME) {
         // design-copy-context-0142: stale notes marked, the per-60 s "copy ctx" lines (none while nothing happened).
         for (const std::string& line : CoopCopyCtx::TheTable().OnFrame(SteadyMs())) LOG_INFO(Core, "coop: {}", line);
+        // design-native-copies-uses-0144 U3 (N-U4): the aim camera watch's line, only after a copy aimed.
+        if (auto aim = CoopNativeInput::TheAimWatch().Line(SteadyMs())) LOG_INFO(Core, "coop: {}", *aim);
     }
     if (site == HOS_COOP_SITE_FRAME) {
         // The play-test bridge's hold (docs/playtest.md): first, before any co-op work and with no lock of ours held,
@@ -5770,6 +5813,8 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // seen in some frames only and the camera shook). The game's function always runs. Fast: one load otherwise.
         BridgeGuest guest;
         CoopDbno::Body::TheCrawl().SwitcherCamera(guest, x[0]);
+        // design-native-copies-uses-0144 U3 (N-U4, log only): our camera's state word, while a copy can aim.
+        if (CoopNativeInput::AimWatch::Watching()) AimWatchCamera(x[0]);
         return 0;
     }
     if (id == HOS_COOP_WRAP_POSE_SLOT && phase == 0) {
@@ -6945,6 +6990,22 @@ void CopyCtxFeelSay(const CoopCopyFeel::NewCaller& k) {
              CoopCopyFeel::kRows[k.row].name, CopyCtxFrom(k.caller),
              k.refused ? "refused: skipped with its own nothing answer" : "counted; it ran as shipped");
 }
+// design-native-copies-uses-0144 U3 (patches-v4 0082): a copy's shoot node refused: its state word gets the done state
+// the function's own end writes on every path (hos_coop_copy_shot.h), so the copy's AINB goes on as after a shot and
+// nothing is woken. A node that cannot be read or written is still refused (never a second shot), said once.
+void CopyShotDone(std::uint64_t node) {
+    static std::atomic<bool> said{false};
+    std::uint32_t w = 0;
+    const std::uint64_t at = node + HOS_COOP_COPY_SHOOT_STATE;
+    bool ok = node != 0 && CoopRuntime::Read(at, &w, sizeof w);
+    if (ok) {
+        w = (w & HOS_COOP_COPY_SHOOT_KEEP) | HOS_COOP_COPY_SHOOT_DONE;
+        ok = CoopRuntime::Write(at, &w, sizeof w);
+    }
+    if (!ok && !said.exchange(true)) {
+        LOG_INFO(Core, "coop: copy ctx: a copy's shot was refused but its shoot node {:#x} could not be set done", node);
+    }
+}
 // The setters' and the feel requests' one way in (0089's filter calls it only while a note is open). 1 = a feel
 // request refused (patch 0096's filter skips the game's function; x0 holds its "nothing" answer); else 0.
 int CopyCtxWrite(uint32_t id, uint64_t* x, void* ctx) {
@@ -6952,8 +7013,10 @@ int CopyCtxWrite(uint32_t id, uint64_t* x, void* ctx) {
     return CoopExportGuard::Guard(site, 0, [&]() -> int {
         CoopCopyCtx::Table& t = CoopCopyCtx::TheTable();
         if (CoopCopyFeel::RowOf(id)) {
+            const std::uint64_t node = x != nullptr ? x[0] : 0;   // (the shoot node's x0, before any answer)
             bool skip = false;
             if (auto k = t.Feel(id, x, ctx, &skip)) CopyCtxFeelSay(*k);
+            if (skip && id == HOS_COOP_WRAP_COPY_SHOOT) CopyShotDone(node);
             return skip ? 1 : 0;
         }
         if (auto k = t.Write(id, x, ctx)) CopyCtxSay(*k);
@@ -6981,6 +7044,7 @@ static_assert(CoopCopyCtx::kWrapSetW3 == HOS_COOP_WRAP_SAVE_SET_W3 && CoopCopyCt
               CoopCopyCtx::kWrapSetW1 == HOS_COOP_WRAP_SAVE_SET_W1);
 static_assert(CoopCopyCtx::kSites == HOS_COOP_SITE_COUNT);
 static_assert(HOS_COOP_WRAP_FEEL_FIRST > HOS_COOP_WRAP_SAVE_SET_W1 && HOS_COOP_WRAP_FEEL_LAST < 64);
+static_assert(HOS_COOP_WRAP_COPY_SHOOT > HOS_COOP_WRAP_FEEL_LAST && HOS_COOP_WRAP_COPY_SHOOT < 64);   // (patches-v4 0082)
 static_assert(CoopNativeGuard::kSeatFirst == CoopLocalGame::LocalNumber(1));
 // Row 521 seat case (patch-v4 0030, hos_coop_seat_bodies.h): the seats' Links' rigid bodies, for Hookshot's
 // coop.areaOwnLink (the map, room and save areas see only our Link).

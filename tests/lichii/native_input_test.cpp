@@ -242,7 +242,7 @@ TEST_CASE("live uses: the families are N-U1's AS commands, the same for both age
     }
     // Not in U1 (or never): moves, dodges, lock-on, the mirror beam and Nayru's guard, spin, jump, items, upper twins.
     for (const char* c : {"", "Move", "Wait", "SideStep", "BackFlip", "LockOnWait", "GuardBeam", "GuardNayru",
-                          "ChargeAttack", "CutJumpSt", "BowShoot", "BoomerangThrow", "HookshotShoot", "BowShootUpper",
+                          "ChargeAttack", "CutJumpSt", "BowShootUpper", "BoomerangThrowUpper", "HookshotReturnUpper",
                           "DekuNutThrow", "AttackA", "Roll", "Guard"}) {
         INFO(c);
         CHECK(UseOf(c) == Use::none);
@@ -380,4 +380,75 @@ TEST_CASE("live uses: with the switch on the words are sent and kept, never the 
     REQUIRE(got.size() == 1);
     CHECK(got[0].held == 0);
     CHECK(got[0].pressed == 0);
+}
+
+
+// ---- design-native-copies-uses-0144 U3: shots and throws ----------------------------------------------------------
+TEST_CASE("live uses U3: bow (and slingshot), boomerang and hookshot families are N-U1's commands, upper twins are not") {
+    for (const char* c : {"BowCharge", "BowReLoad", "BowShoot"}) CHECK(UseOf(c) == Use::bow);
+    for (const char* c : {"BoomerangThrow", "BoomerangCatch"}) CHECK(UseOf(c) == Use::boomerang);
+    for (const char* c : {"HookshotShoot", "HookshotAimEd", "HookshotCancel", "HookshotHit", "HookshotMove",
+                          "HookshotMoveEd", "HookshotReturn", "HookshotStings", "HookshotCatch"}) {
+        CHECK(UseOf(c) == Use::hookshot);
+    }
+    for (const char* c : {"BowAim", "HookAim", "BowShootUpper", "BoomerangThrowUpper", "HookshotReturnUpper",
+                          "DekuNutThrow", "ItemEmpty", "WeaponEmpty"}) {
+        INFO(c);
+        CHECK(UseOf(c) == Use::none);
+    }
+    CHECK(Shoots(Use::bow));
+    CHECK(Shoots(Use::hookshot));
+    CHECK_FALSE(Shoots(Use::boomerang));
+    CHECK_FALSE(Shoots(Use::sword));
+    CHECK(std::string(UseName(Use::bow)) == "bow");
+    CHECK(std::string(UseName(Use::boomerang)) == "boomerang");
+    CHECK(std::string(UseName(Use::hookshot)) == "hookshot");
+    CHECK(static_cast<std::size_t>(Use::hookshot) < kUseCount);
+}
+
+TEST_CASE("live uses U3: aim is off until N-U4 is proven, LICHII_COOP_LIVE_AIM=1 turns it on, shots need both") {
+    CHECK_FALSE(kAimProven);
+    CHECK(AimSwitchFrom(nullptr) == kAimProven);
+    CHECK(AimSwitchFrom("") == kAimProven);
+    CHECK(AimSwitchFrom("1"));
+    CHECK(AimSwitchFrom("on"));
+    CHECK_FALSE(AimSwitchFrom("0"));
+    CHECK_FALSE(AimSwitchFrom("off"));
+    CHECK(AimSwitchFrom("yes") == kAimProven);
+    LiveAimForce() = -1;
+    ShotGuardOn() = false;
+    CHECK_FALSE(ShotsLive());
+    LiveAimForce() = 1;
+    CHECK_FALSE(ShotsLive());          // the switch alone: no wrap, no shot guard
+    ShotGuardOn() = true;
+    CHECK(ShotsLive());
+    CHECK(AimWatch::Watching());
+    LiveAimForce() = 0;
+    CHECK_FALSE(ShotsLive());          // the wrap alone: aim not allowed
+    CHECK_FALSE(AimWatch::Watching());
+    ShotGuardOn() = false;
+    LiveAimForce() = -1;
+}
+
+TEST_CASE("live uses U3 (N-U4): the aim camera watch counts our camera word's changes apart while a copy aims") {
+    AimWatch w;
+    CHECK_FALSE(w.Line(10'000));       // nothing aimed: no line
+    w.Word(0x10, false);
+    w.Word(0x10, false);
+    w.Word(0x30, false);               // our own move: counted apart
+    CHECK_FALSE(w.Line(10'000));       // still no copy aimed: no line
+    w.Word(0x30, true);
+    w.Word(0x30, true);                // a copy aims, our camera stays
+    auto line = w.Line(10'000);
+    REQUIRE(line);
+    CHECK(*line == "live use: aim camera watch (N-U4, LICHII_COOP_LIVE_AIM): a copy aimed 2 camera updates, our camera's "
+                   "state word changed 0 times then (bits 0); 1 times while none aimed (bits 0x20)");
+    w.Word(0x1030, true);              // a copy aims and our word changes: the FAIL count
+    CHECK_FALSE(w.Line(12'000));       // at most every kLineMs
+    line = w.Line(15'000);
+    REQUIRE(line);
+    CHECK(line->find("a copy aimed 3 camera updates, our camera's state word changed 1 times then (bits 0x1000)") !=
+          std::string::npos);
+    CHECK_FALSE(w.Line(30'000));       // no copy aimed since: quiet
+    CHECK(w.Now().aim_changes == 1);
 }
