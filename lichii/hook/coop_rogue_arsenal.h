@@ -171,6 +171,11 @@ struct Row {
 // COND0 Burning, COND1 Frozen, COND6 stun); until then a trial row (the dev command only). Rows that also wait
 // on U2 (hookshot, nut, shield, Nayru's Love: a hit the game counts 0, P4) stay trial whatever the type.
 constexpr bool CondLive(int type) { return CoopCondProofs::Live(type); }
+// A frost row's caption: its stun fallback (ri::CondFor: an enemy ice cannot hold is stunned) is named only once the
+// stun's own proof passed (COND6), since CondFor asks the stun only then; before that, the ice-only line.
+constexpr std::string_view FrostCaption(std::string_view with_stun, std::string_view ice_only) {
+    return CoopCondProofs::Live(CoopCondProofs::kStun) ? with_stun : ice_only;
+}
 
 // Appendix A2. P0a: bomb_bloom only ("a bomb flower's blast opens at the nearest enemy": MAKE Item_Bomb + set_off,
 // both ages, facts 1-3). L1 -> L5 5.0/1/150, 4.75/1/200, 4.25/1/250, 3.75/2/150, 3.5/2/200: the balance sheet's levels
@@ -317,7 +322,8 @@ inline constexpr std::array kRows{
         .live = CondLive(1), .proof = "U10: PROOF COND1 (P2)", .trial = !CondLive(1),
         .item = Item::boomerang, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{40, 70, 100}, .cond_type = 1},
-        .caption = "What it strikes freezes (or is stunned)"},
+        .caption = FrostCaption("What it strikes freezes (or is stunned)",
+                                 "What it strikes freezes solid")},
     Row{.id = "flame_boomerang", .name = "Flame Boomerang", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
         .live = CondLive(0), .proof = "U10, U1: PROOF COND0 (P3)", .trial = !CondLive(0),
         .item = Item::boomerang, .element = Element::flame,
@@ -340,7 +346,8 @@ inline constexpr std::array kRows{
         .live = CondLive(1), .proof = "U10: PROOF COND1 (P2)", .trial = !CondLive(1),
         .item = Item::bow, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{20, 35, 50}, .cond_type = 1},
-        .caption = "Any arrow may freeze (or stun what ice can't hold)"},
+        .caption = FrostCaption("Any arrow may freeze (or stun what ice can't hold)",
+                                 "Any arrow may freeze")},
     Row{.id = "blast_seeds", .name = "Blast Seeds", .kind = Kind::item, .max_level = 3, .ages = Ages::child,
         .live = true, .proof = "facts 6, 9, 11", .item = Item::slingshot, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{20, 35, 50}, .count = Levels{1, 1, 1}, .thing = "Item_Bomb", .set_off = true},
@@ -349,7 +356,8 @@ inline constexpr std::array kRows{
         .live = CondLive(1), .proof = "U10: PROOF COND1 (P2)", .trial = !CondLive(1),
         .item = Item::slingshot, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{20, 35, 50}, .cond_type = 1},
-        .caption = "A seed may freeze (or stun what ice can't hold)"},
+        .caption = FrostCaption("A seed may freeze (or stun what ice can't hold)",
+                                 "A seed's strike may freeze")},
     Row{.id = "twin_blast", .name = "Twin Blast", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
         .live = true, .proof = "facts 6, 9 (Runner bombs never chain)", .item = Item::bombs, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{100, 100, 100}, .count = Levels{1, 2, 3}, .thing = "Item_Bomb", .set_off = true, .delay_ms = 500, .ring_dm = 20},
@@ -358,7 +366,8 @@ inline constexpr std::array kRows{
         .live = CondLive(1), .proof = "U10: PROOF COND1 (P2)", .trial = !CondLive(1),
         .item = Item::bombs, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{50, 75, 100}, .cond_type = 1},
-        .caption = "Enemies caught in a blast freeze (or are stunned)"},
+        .caption = FrostCaption("Enemies caught in a blast freeze (or are stunned)",
+                                 "Enemies caught in a blast freeze")},
     Row{.id = "spin_burst", .name = "Spin Burst", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
         .live = true, .proof = "facts 7, 9", .item = Item::sword, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{100, 100, 100}, .count = Levels{1, 2, 3}, .spin_only = true, .thing = "Item_Bomb", .set_off = true},
@@ -367,7 +376,8 @@ inline constexpr std::array kRows{
         .live = CondLive(1), .proof = "U10: PROOF COND1 (P2)", .trial = !CondLive(1),
         .item = Item::sword, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{10, 20, 30}, .cond_type = 1},
-        .caption = "A sword hit may freeze (or stun what ice can't hold)"},
+        .caption = FrostCaption("A sword hit may freeze (or stun what ice can't hold)",
+                                 "A sword strike may freeze")},
     Row{.id = "flame_blade", .name = "Flame Blade", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
         .live = CondLive(0), .proof = "U10, U1: PROOF COND0 (P3)", .trial = !CondLive(0),
         .item = Item::sword, .element = Element::flame,
@@ -386,7 +396,8 @@ inline constexpr std::array kRows{
         .live = CondLive(1), .proof = "U10: PROOF COND1 (P2)", .trial = !CondLive(1),
         .item = Item::hammer, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{40, 70, 100}, .cond_type = 1},
-        .caption = "A hammer blow freezes (or stuns what ice can't hold)"},
+        .caption = FrostCaption("A hammer blow freezes (or stuns what ice can't hold)",
+                                 "A hammer blow freezes")},
     Row{.id = "quake_hammer", .name = "Quake Hammer", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
         .live = false, .proof = "arsenal fact 11, N1", .trial = true, .item = Item::hammer, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{100, 100, 100}, .count = Levels{1, 1, 2}, .thing = "PlayerShockWave"},
@@ -407,7 +418,8 @@ inline constexpr std::array kRows{
     Row{.id = "frost_hook", .name = "Frost Chain", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
         .live = false, .proof = "U2, U10 (P4)", .trial = true, .item = Item::hookshot, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{50, 75, 100}, .cond_type = 1},
-        .caption = "The bitten enemy freezes (or is stunned)"},
+        .caption = FrostCaption("The bitten enemy freezes (or is stunned)",
+                                 "The bitten enemy freezes")},
     Row{.id = "thunder_nut", .name = "Thunder Nut", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
         .live = false, .proof = "U2, U10, U1 (P4)", .trial = true, .item = Item::nuts, .element = Element::storm,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{50, 75, 100}, .cond_type = 6},
@@ -516,7 +528,8 @@ inline constexpr std::array kRows{
         .live = CondLive(1), .proof = "weapon W3; U10: PROOF COND1", .trial = !CondLive(1),
         .item = Item::stick, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{20, 35, 50}, .cond_type = 1},
-        .caption = "A stick hit may freeze (or stun what ice can't hold)"},
+        .caption = FrostCaption("A stick hit may freeze (or stun what ice can't hold)",
+                                 "The stick's strike may freeze")},
     Row{.id = "storm_arrows", .name = "Storm Fletching", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
         .live = CondLive(6), .proof = "weapon W3; U10: PROOF COND6", .trial = !CondLive(6),
         .item = Item::bow, .element = Element::storm,
@@ -531,7 +544,8 @@ inline constexpr std::array kRows{
         .live = CondLive(1), .proof = "weapon W3, W9; U10: PROOF COND1", .trial = !CondLive(1),
         .item = Item::effect, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{30, 50, 70}, .cond_type = 1},
-        .caption = "Bomb Bloom may freeze (or stun) what it hits", .of = "bomb_bloom"},
+        .caption = FrostCaption("Bomb Bloom may freeze (or stun) what it hits",
+                                 "Bomb Bloom may freeze what it hits"), .of = "bomb_bloom"},
     Row{.id = "flame_bloom", .name = "Fire Bloom", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
         .live = CondLive(0), .proof = "weapon W3, W9; U10, U1: PROOF COND0", .trial = !CondLive(0),
         .item = Item::effect, .element = Element::flame,

@@ -202,10 +202,12 @@ inline std::optional<bool> TakesAt(CoopPuppet::Guest& guest, std::uint64_t compo
         if (flag != 0) return value != 0;
         std::uint64_t a = 0, b = 0;
         if (!guest.Read(p + kParentA, &a, sizeof a) || !guest.Read(p + kParentB, &b, sizeof b)) return std::nullopt;
+        if (a == 0 || b == 0) return value != 0;   // the root: its own (default) value
         std::uint32_t key = 0, own = 0;
-        const bool linked = a != 0 && b != 0 && guest.Read(b + kParentKey, &key, sizeof key) &&
-                            guest.Read(p + kOwnKey, &own, sizeof own) && key == own;
-        if (!linked) return value != 0;   // the root: its own (default) value
+        if (!guest.Read(b + kParentKey, &key, sizeof key) || !guest.Read(p + kOwnKey, &own, sizeof own)) {
+            return std::nullopt;   // (an unreadable link: do not ask)
+        }
+        if (key != own) return value != 0;   // the root: its own (default) value
         std::uint64_t next = 0;
         if (parents >= kMaxParents || !guest.Read(b, &next, sizeof next) || next == 0) return std::nullopt;
         p = next;
