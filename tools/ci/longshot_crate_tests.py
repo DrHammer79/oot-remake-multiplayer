@@ -47,6 +47,8 @@ RERUNS = 2
 # failed only so and every median is under MEDIAN_SHARE of its limit, the job passes with a warning; a median over it
 # (the script's cost grew) stays red.
 MEDIAN_SHARE = 0.2
+# and no single frame may reach MOST_LIMITS x its limit (the real runs: at most 1.65 x): a big hitch a patch adds stays red
+MOST_LIMITS = 3
 COST_RE = re.compile(r"every frame's script under (\d+(?:\.\d+)?) ms: (.+?)\s*$")
 MEASURE_RE = re.compile(r"^(.+?) (\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)$")
 # The menu test is a whole TypeScript suite, one "menu: " line per failed case: only its frame-cost limit, alone, is the flake
@@ -181,7 +183,7 @@ def sole_flake(name, output):
 
 def worst_frame_only(output):
     """(limit ms, [(measure, median, most)]) of the one "menu: " frame-cost case in output when only single frames are
-    over: every median under MEDIAN_SHARE of the limit and some most over it; else None (unreadable, a median over)"""
+    over: every median under MEDIAN_SHARE of the limit, some most over it, none at MOST_LIMITS x it; else None"""
     cases = [line for line in output.splitlines() if line.startswith(ONLY[MENU][0])]
     m = COST_RE.search(cases[0]) if len(cases) == 1 else None
     if m is None:
@@ -194,7 +196,7 @@ def worst_frame_only(output):
         measures.append((p.group(1), float(p.group(2)), float(p.group(3))))
     if not measures or any(med >= MEDIAN_SHARE * limit for _, med, _ in measures):
         return None
-    if not any(most >= limit for _, _, most in measures):
+    if not limit <= max(most for _, _, most in measures) < MOST_LIMITS * limit:
         return None
     return limit, measures
 
