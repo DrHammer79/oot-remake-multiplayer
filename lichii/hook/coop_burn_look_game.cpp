@@ -63,7 +63,23 @@ void Listed(bl::Look::Listed l, const std::string& name, bl::Side side) {
     }
 }
 
+std::atomic<bool> g_copies{false};   // a Copies call has listed (or forgotten) a worn copy since the last end
+
 }  // namespace
+
+void Copies(const std::vector<std::pair<std::uint64_t, std::string>>& worn, std::uint64_t main) {
+    if (worn.empty() && !g_copies.load(std::memory_order_acquire)) return;   // (idle: the usual frame)
+    Use(main);
+    g_copies.store(!worn.empty(), std::memory_order_release);
+    if (bl::TheLook().Copies(worn, SteadyMs()) != 0) {
+        Listed(bl::Look::Listed::full, worn.front().second, bl::Side::copy);
+    }
+}
+
+void EndCopies() {
+    g_copies.store(false, std::memory_order_release);
+    bl::TheLook().EndAll(bl::Side::copy);
+}
 
 void Owner(std::uint64_t actor, std::string name, std::uint64_t main) {
     if (actor == 0) return;

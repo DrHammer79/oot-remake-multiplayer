@@ -1,5 +1,6 @@
 // Tests for the burn look (lichii/hook/coop_burn_look.cpp, design-rogue-stun-burn-0145 B1): the enemy's own
-// Chemical_Fire played with the chemistry's own start / stop while the Burning bit is on. Guest memory is fake pages.
+// Chemical_Fire played with the chemistry's own start / stop while the Burning bit is on; B2: the same on the copies
+// StatusLooks wears burning. Guest memory is fake pages.
 #include <doctest/doctest.h>
 
 #include <array>
@@ -314,4 +315,87 @@ TEST_CASE("burn look: a body whose Burning never comes on is dropped without a c
     CHECK(w.Has("never came on"));
     CHECK(l.Bodies() == 0);
     CHECK(l.Block() == 0);   // no memory asked either
+}
+
+TEST_CASE("burn look B2: a copy StatusLooks wears burning gets the flame, off with the owner's end") {
+    Look l;
+    World w;
+    const Enemy e = MakeEnemy(w.g, 0x100000);
+    w.present.insert(e.actor);
+    // StatusLooks started Burning on the copy (its Worn() has it) and the game took it: the bit is on
+    w.burning[e.actor] = true;
+    CHECK(l.Copies({{e.actor, "Enemy_Moblin"}}, 0) == 0);
+    Started(w, ToStart(w, l, e, 0));
+    CHECK(!w.After(l, 0, 0));
+    CHECK(w.Has("burn look: Enemy_Moblin side=copy on (Chemical_Fire)"));
+    // still worn next frames: listed once, no second start
+    for (int i = 1; i < 10; ++i) {
+        CHECK(l.Copies({{e.actor, "Enemy_Moblin"}}, 16 * i) == 0);
+        CHECK(!w.Frame(l, 16 * i));
+    }
+    CHECK(l.Bodies() == 1);
+    // the owner's end: StatusLooks' heal request clears the bit (it leaves the worn set too)
+    w.burning[e.actor] = false;
+    l.Copies({}, 1500);
+    const auto stop = w.Frame(l, 1500);
+    REQUIRE(stop);
+    CHECK(stop->function == kMain + addr::kStop);
+    CHECK(!w.After(l, 0, 1500));
+    CHECK(w.Has("burn look: Enemy_Moblin side=copy off after 1500 ms why=ended"));
+}
+
+TEST_CASE("burn look B2: the owner lost, the guard's end clears the bit: the flame stops by the same rule") {
+    Look l;
+    World w;
+    const Enemy e = MakeEnemy(w.g, 0x100000);
+    w.present.insert(e.actor);
+    w.burning[e.actor] = true;
+    l.Copies({{e.actor, "Enemy_Wolfos"}}, 0);
+    Started(w, ToStart(w, l, e, 0));
+    w.After(l, 0, 0);
+    // stale owner: still worn while the guard waits, the flame stays
+    for (int i = 1; i < 5; ++i) {
+        l.Copies({{e.actor, "Enemy_Wolfos"}}, 400 * i);
+        CHECK(!w.Frame(l, 400 * i));
+    }
+    // the guard ends it (heal request): bit off
+    w.burning[e.actor] = false;
+    l.Copies({}, 2500);
+    REQUIRE(w.Frame(l, 2500));
+    w.After(l, 0, 2500);
+    CHECK(w.Has("side=copy off after 2500 ms why=ended"));
+}
+
+TEST_CASE("burn look B2: sharing stops: the copies' flames stop, the owner's stay") {
+    Look l;
+    World w;
+    const Enemy mine = MakeEnemy(w.g, 0x100000);
+    const Enemy copy = MakeEnemy(w.g, 0x200000);
+    for (const Enemy* e : {&mine, &copy}) {
+        w.present.insert(e->actor);
+        w.burning[e->actor] = true;
+    }
+    l.List(mine.actor, Side::owner, "Enemy_Moblin", 0);
+    Started(w, ToStart(w, l, mine, 0));
+    w.After(l, 0, 0);
+    l.Copies({{copy.actor, "Enemy_Stalfos"}}, 16);
+    Started(w, ToStart(w, l, copy, 16));
+    w.After(l, 0, 16);
+    l.EndAll(Side::copy);
+    const auto stop = w.Frame(l, 100);
+    REQUIRE(stop);
+    CHECK(stop->x[0] == kBlock + Look::kHandles + Look::kHandleSize);   // the copy's slot
+    CHECK(!w.After(l, 0, 100));
+    CHECK(w.Has("Enemy_Stalfos side=copy off after 84 ms why=all"));
+    CHECK(l.Bodies() == 1);
+    // the next share lists the copy again
+    CHECK(l.Copies({{copy.actor, "Enemy_Stalfos"}}, 200) == 0);
+    CHECK(l.Bodies() == 2);
+}
+
+TEST_CASE("burn look B2: a copy over the room is counted, not listed") {
+    Look l;
+    for (std::uint64_t i = 0; i < Look::kMaxBodies; ++i) l.List(0x100000 + i * 0x100000, Side::owner, "Enemy_Moblin", 0);
+    CHECK(l.Copies({{0x9000000, "Enemy_Wolfos"}}, 0) == 1);
+    CHECK(l.Copies({{0x9000000, "Enemy_Wolfos"}}, 16) == 0);   // (seen: not asked again while worn)
 }

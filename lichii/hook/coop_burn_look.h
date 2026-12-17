@@ -80,6 +80,11 @@ public:
     enum class Listed : std::uint8_t { ok, again, full, refused };
     // Any thread. 'name' is the actor's name (its kind: a refusal holds for the kind).
     Listed List(std::uint64_t actor, Side side, std::string name, std::uint64_t now_ms);
+    // B2, the calc thread each frame: the copies StatusLooks wears burning now (actor, name). A body new in the set is
+    // listed side=copy once; one that left it is forgotten here (the bit rule still stops its flame: the owner's end
+    // is the game's heal request, which clears the bit).
+    // Returns the new ones refused for room (kMaxBodies listed already).
+    std::size_t Copies(const std::vector<std::pair<std::uint64_t, std::string>>& worn, std::uint64_t now_ms);
     // Sharing ended (side copy) or the run ended (side owner): every flame of that side stops at the next frame.
     void EndAll(Side side);
     bool Busy();
@@ -112,6 +117,7 @@ private:
 
     std::mutex mutex_;
     std::vector<Body> bodies_;
+    std::set<std::uint64_t> copies_seen_;   // B2: the worn set of the last Copies
     std::set<std::string> refused_;   // kinds with no key, or whose start gave no flame handle (said once each)
     bool end_owner_ = false;
     bool end_copy_ = false;
