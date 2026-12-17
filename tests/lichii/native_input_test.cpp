@@ -299,8 +299,21 @@ TEST_CASE("live uses U4: a swing held into its charge keeps the given press held
     out = g.Give(Words(0, 0x3), 2350);
     CHECK(out.pressed == 0x1);
     CHECK(out.held == 0x1);                   // B's level ended with the swing's family
+    // A press beside a chain step (a C item while the swing turns into its charge): the step never gives it.
+    g.Leave();
+    g.Heard(Words(0, 0), 2900);
+    g.Heard(Words(0x2, 0x2), 3000);
+    CHECK(g.Enter(Use::sword, 3010) == 1);
+    CHECK(g.Give(Words(0, 0x2), 3020).pressed == 0x2);
+    g.Heard(Words(0x40, 0x42), 3200);         // a C press, after the swing's entry window
+    CHECK(g.Enter(Use::spin, 3250) == 0);     // the charge: no new press
+    out = g.Give(Words(0, 0x42), 3260);
+    CHECK(out.pressed == 0);
+    CHECK(out.held == 0x2);
+    g.Heard(Words(0x40, 0x42), 3300);         // a press heard right after the step: not the step's either
+    CHECK(g.Give(Words(0, 0x42), 3310).pressed == 0);
     const auto c = g.TakeCounts();
-    CHECK(c.given[static_cast<std::size_t>(Use::sword)] == 2);
+    CHECK(c.given[static_cast<std::size_t>(Use::sword)] == 3);
     CHECK(c.given[static_cast<std::size_t>(Use::roll)] == 1);
     CHECK(c.given[static_cast<std::size_t>(Use::spin)] == 0);
 }

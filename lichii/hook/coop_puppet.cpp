@@ -1165,6 +1165,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 // design-native-copies-uses-0144 U1: its twin and own use go with it (a next copy proves its own).
                 g_live_sword_ok.fetch_and(~(std::uint32_t{1} << PlayerOf(slot.number)), std::memory_order_relaxed);
                 g_live_own[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
+                SetLiveHammerWorn(PlayerOf(slot.number), false);  // (U4: as its twin bit)
             }
             slot.live_use = 0;
             slot.object_hold = CoopLiftPlayer::ThirdHold{};

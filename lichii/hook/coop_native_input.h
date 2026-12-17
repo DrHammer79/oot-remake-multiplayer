@@ -266,7 +266,11 @@ public:
             Leave();
             return 0;
         }
-        if (use != use_ && !Chained(use_, use)) {
+        // U4: a step of a chain (a swing into its charge, a jump attack into its landing swing) is made by the press
+        // already given and still held: it gives nothing new (a press that waits is for an entry of its own family).
+        // (only while that press is held: let go, the next swing is a new entry with a press of its own)
+        const bool chain_step = use != use_ && Chained(use_, use) && held_ != 0;
+        if (use != use_ && !chain_step) {
             let_go_ |= held_;  // another family: the old levels end (a chain keeps them: Chained)
             held_ = 0;
             to_give_ = 0;
@@ -275,6 +279,10 @@ public:
         entered_ms_ = now_ms;
         entry_given_ = false;
         Expire(now_ms);
+        if (chain_step) {
+            entry_given_ = true;
+            return 0;
+        }
         // One press per entry: the newest that waited (the one that started this command). Older ones did something
         // else or nothing in their game (a C item, a door): never given, counted dropped (a copy never uses them).
         std::uint16_t bits = 0;
