@@ -536,6 +536,18 @@ public static class FakeLongshot {
     Check ($said -match "stored game file is wrong" -and $said -notmatch 'not at .* any more') "stored longshot.exe: said as wrong, not as moved [$said]"
 
     # --- 15. Phase I4: update, keep the old program until built, fast check, repair, 0.13 saves, hs-cache, uninstall ---
+    # (kit-test-intermittent-0144: every start plays a stand-in game it does not wait for; one still running holds the
+    # program it runs from. Waited out by its process, not a sleep; one that never ends fails here, by name)
+    function Wait-SquadalaStandIns([string]$What, [int]$Seconds = 60) {
+        $full = [System.IO.Path]::GetFullPath($env:SQUADALA_HOME).TrimEnd('\') + '\'
+        $until = [DateTime]::UtcNow.AddSeconds($Seconds)
+        while ($true) {
+            $ps = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $p = $null; try { $p = $_.Path } catch { }; $p -and $p.StartsWith($full, [StringComparison]::OrdinalIgnoreCase) })
+            if (-not $ps.Count) { return }
+            if ([DateTime]::UtcNow -gt $until) { Check $false "${What}: the stand-in game ended ($(($ps | ForEach-Object { "$($_.Id) $($_.Path)" }) -join ', ') still runs)"; return }
+            Start-Sleep -Milliseconds 100
+        }
+    }
     $env:SQUADALA_LOCALAPPDATA = $lad
     $env:SQUADALA_HOME = Join-Path $root 'home3\Squadala'
     $script:shaCalls = 0
@@ -595,7 +607,32 @@ public static class FakeLongshot {
     Check ($script:shaCalls -eq 3) "I4: changed program of the same size: kit, installed and copy hashed once each ($script:shaCalls)"
     Check ((Get-SquadalaSha256 (Join-Path $v3 'Longshot.exe.previous')) -eq $oldSha -and (Get-SquadalaSha256 (Join-Path $v3 'Longshot.exe')) -eq (Get-SquadalaSha256 $src4.Exe)) 'I4: second update before a good build: the first .previous (last built with) kept'
     $env:FAKE_BUILD_EXIT = ''
+    Wait-SquadalaStandIns 'I4: before the good build'   # (the module-only start's game ran from what is now .previous)
     Check ((Invoke-SquadalaV4Start $kit3 $src3) -eq 0 -and -not (Test-Path (Join-Path $v3 'Longshot.exe.previous'))) 'I4: program update: built, the old program removed'
+    # (the race itself, kit-test-intermittent-0144: a game of the old program still ending holds .previous when the build
+    # is done; the kit waits for it, with a limit, never one try and silence)
+    $race = Join-Path $root 'race-previous'
+    New-Item -ItemType Directory -Force -Path $race | Out-Null
+    $rp = Join-Path $race 'Longshot.exe.previous'; $held = Join-Path $race 'held.txt'
+    $hold = { param([int]$Ms)
+        Remove-Item -LiteralPath $held -ErrorAction SilentlyContinue
+        Write-File $rp 'old program'
+        $cmd = "`$f = [System.IO.File]::Open('$rp', 'Open', 'Read', 'None'); Set-Content -LiteralPath '$held' 'held'; Start-Sleep -Milliseconds $Ms; `$f.Close()"
+        $hp = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-Command', $cmd) -WindowStyle Hidden -PassThru
+        $u = [DateTime]::UtcNow.AddSeconds(30)
+        while (-not (Test-Path -LiteralPath $held) -and [DateTime]::UtcNow -lt $u) { Start-Sleep -Milliseconds 50 }
+        return $hp }
+    $hp = & $hold 1500
+    $t0 = [DateTime]::UtcNow
+    $gone = Complete-SquadalaProgram $race
+    Check ((Test-Path -LiteralPath $held) -and $gone -and -not (Test-Path -LiteralPath $rp) -and ([DateTime]::UtcNow - $t0).TotalMilliseconds -ge 500) 'I4 race: .previous held a moment after the build (a game still ending): waited for, then removed'
+    $hp.WaitForExit()
+    $hp = & $hold 6000
+    $said = @(Complete-SquadalaProgram $race 1 6>&1)
+    Check (("$($said[-1])" -eq 'False') -and (Test-Path -LiteralPath $rp) -and ($said | Where-Object { "$_" -match 'still in use.*removed at the next start' })) 'I4 race: still held after the limit: kept and said, not a silent leftover'
+    $hp.WaitForExit()
+    Check ((Complete-SquadalaProgram $race) -and -not (Test-Path -LiteralPath $rp)) 'I4 race: removed at the next good build'
+    Wait-SquadalaStandIns 'I4: after the good build'
     # (repair: the program written again, then verify --profile --repair)
     Remove-Item -LiteralPath (Join-Path $v3 'verify.txt') -ErrorAction SilentlyContinue
     Check ((Invoke-SquadalaV4Start $kit3 $src3 -Repair) -eq 0) 'I4: -Repair: exit 0'
@@ -613,8 +650,7 @@ public static class FakeLongshot {
     Write-File (Join-Path $env:SQUADALA_HOME 'profileB\saves\save\b.bin') 'b'
     Write-File (Join-Path $env:SQUADALA_HOME 'profileB\settings\settings.toml') 's'
     $lbefore = Get-TreeState (Join-Path $lad 'Longshot')
-    $until = [DateTime]::UtcNow.AddSeconds(15)
-    while ((Get-SquadalaRunning $env:SQUADALA_HOME) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200 }   # (the fake game ends)
+    Wait-SquadalaStandIns 'I4: before uninstall keep'
     $say = @(Invoke-SquadalaUninstall $env:SQUADALA_HOME 'keep' $env:OOT_COOP_DESKTOP)
     $left = @(Get-ChildItem -LiteralPath $env:SQUADALA_HOME -Recurse -Directory | ForEach-Object { $_.FullName.Substring($env:SQUADALA_HOME.Length + 1) } | Where-Object { $_ -notlike 'profile*\saves\*' })
     Check ((($left | Sort-Object) -join ',') -eq 'profile,profile\saves,profileB,profileB\saves') "I4: uninstall keep: only the profiles' saves left ($($left -join ','))"
@@ -623,8 +659,7 @@ public static class FakeLongshot {
     Check (($say -join ' ') -match 'saves are kept') 'I4: uninstall keep: said where the saves are'
     $script:askedLongshot = 0
     Check ((Invoke-SquadalaV4Start $kit3 $src3) -eq 0 -and (Read-Text (Join-Path $p3 "saves\save\$acct\slot_00")) -eq 'v3 slot 0' -and $script:SquadalaSavesFrom -eq 'kept') 'I4: a reinstall uses the kept saves'
-    $until = [DateTime]::UtcNow.AddSeconds(15)
-    while ((Get-SquadalaRunning $env:SQUADALA_HOME) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200 }
+    Wait-SquadalaStandIns 'I4: before uninstall delete'
     [void](Invoke-SquadalaUninstall $env:SQUADALA_HOME 'delete' $env:OOT_COOP_DESKTOP)
     Check (-not (Test-Path $env:SQUADALA_HOME)) 'I4: uninstall delete: the Squadala folder is gone'
     Check ((@(Invoke-SquadalaUninstall $env:SQUADALA_HOME 'keep' '') -join ' ') -match 'not installed') 'I4: uninstall with nothing installed says so'
