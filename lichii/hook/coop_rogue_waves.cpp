@@ -32,11 +32,10 @@ const KindRow* FindKind(std::string_view name) {
 
 const BossRow* FindBoss(std::string_view name) {
     constexpr std::string_view kPrefix = "Enemy_";
-    constexpr std::string_view kBossPrefix = "Enemy_MiddleBoss_";
     for (const BossRow& b : kBossKinds) {
         const std::string_view actor = b.kind.actor;
-        if (SameNoCase(name, actor) || SameNoCase(name, actor.substr(kPrefix.size())) ||
-            SameNoCase(name, actor.substr(kBossPrefix.size()))) {
+        const std::string_view bare = actor.substr(actor.find('_', kPrefix.size()) + 1);  // (no Enemy_*Boss_)
+        if (SameNoCase(name, actor) || SameNoCase(name, actor.substr(kPrefix.size())) || SameNoCase(name, bare)) {
             return &b;
         }
     }
@@ -106,12 +105,17 @@ std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players, Plan
     if (options.bosses && BossWave(w)) {
         std::uint64_t boss_rng = seed ^ (static_cast<std::uint64_t>(w) * 0xD1B54A32D192ED03ull);
         std::vector<std::uint8_t> bosses;
-        for (std::size_t i = 0; i < kBossKinds.size(); ++i) {
-            const BossRow& b = kBossKinds[i];
-            if (b.kind.first_wave <= w && b.kind.cost <= left && options.arena < 32 &&
-                (b.arenas & (1u << options.arena)) != 0) {
-                bosses.push_back(static_cast<std::uint8_t>(kBossIndex0 + i));
-            }
+        const auto fits = [&](const BossRow& b) {
+            return b.kind.first_wave <= w && b.kind.cost <= left && options.arena < 32 &&
+                   (b.arenas & (1u << options.arena)) != 0;
+        };
+        // B3: the arena's own dungeon boss alone when it is on and fits; else the mini-bosses.
+        for (std::size_t i = 0; options.arena_boss && i < kBossKinds.size(); ++i) {
+            if (kBossKinds[i].arena_boss && fits(kBossKinds[i])) bosses.push_back(static_cast<std::uint8_t>(kBossIndex0 + i));
+        }
+        const bool arena_boss = !bosses.empty();
+        for (std::size_t i = 0; !arena_boss && i < kBossKinds.size(); ++i) {
+            if (!kBossKinds[i].arena_boss && fits(kBossKinds[i])) bosses.push_back(static_cast<std::uint8_t>(kBossIndex0 + i));
         }
         if (!bosses.empty()) {
             const std::uint8_t pick = bosses[SplitMix64(boss_rng) % bosses.size()];
@@ -120,7 +124,7 @@ std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players, Plan
             left -= RowAt(pick)->cost;
             boss = true;
             // B2: 3-4 players from wave 20: a second boss (another kind first), never over kBossRules.most.
-            if (out.size() < kBossRules.most && w >= kBossRules.second_wave &&
+            if (!arena_boss && out.size() < kBossRules.most && w >= kBossRules.second_wave &&
                 std::max(1u, players) >= kBossRules.second_players) {
                 std::vector<std::uint8_t> others;
                 for (const std::uint8_t b : bosses) {

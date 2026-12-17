@@ -63,5 +63,7 @@ TEST_CASE("design-rogue-bosses B0: a Trial boss only with the host's run on, two
   // Its own rate: the enemies' budget is untouched.
   for (int i = 0; i < 32; ++i) CHECK(b.Take(Kind::enemy, true, 0, now) == Verdict::ok);
   CHECK(IsTrialBoss("Enemy_MiddleBoss_Lizalfos"));
-  CHECK_FALSE(IsTrialBoss("Enemy_DungeonBoss_Barinade"));
+  CHECK(IsTrialBoss("Enemy_DungeonBoss_Barinade"));  // B3
+  CHECK_FALSE(IsTrialBoss("Enemy_DungeonBoss_Ganon"));
+  CHECK_FALSE(IsTrialBoss("Enemy_DungeonBoss_Barinade_Arm"));
 }

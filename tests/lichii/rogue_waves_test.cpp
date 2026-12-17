@@ -175,3 +175,19 @@ TEST_CASE("design-rogue-bosses B2: two bosses at 3-4 players from wave 20, never
     }
     CHECK(two_kinds);
 }
+
+TEST_CASE("design-rogue-bosses B3: the arena's own dungeon boss alone, from wave 30, its arena only, key off: never") {
+    for (std::uint64_t seed = 1; seed < 40; ++seed) {
+        const auto barinade = rw::Plan(seed, 30, 4, {true, 0, true});
+        REQUIRE(rw::BossEntries(barinade) == 1);
+        CHECK(rw::RowAt(barinade[0].kind)->actor == "Enemy_DungeonBoss_Barinade");
+        const auto ganondorf = rw::Plan(seed, 40, 1, {true, 1, true});
+        REQUIRE(rw::BossEntries(ganondorf) == 1);
+        CHECK(rw::RowAt(ganondorf[0].kind)->actor == "Enemy_DungeonBoss_Ganondorf");
+        // Wave 20: before its first wave: a mini-boss; the field: none of its own; key off: never.
+        CHECK_FALSE(rw::BossAt(rw::Plan(seed, 20, 1, {true, 0, true})[0].kind)->arena_boss);
+        CHECK_FALSE(rw::BossAt(rw::Plan(seed, 30, 1, {true, 3, true})[0].kind)->arena_boss);
+        CHECK_FALSE(rw::BossAt(rw::Plan(seed, 30, 1, {true, 0, false})[0].kind)->arena_boss);
+    }
+    CHECK(rw::FindBoss("Barinade") == &rw::kBossKinds[4]);
+}

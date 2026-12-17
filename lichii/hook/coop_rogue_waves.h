@@ -63,15 +63,20 @@ struct BossRow {
     KindRow kind;
     bool pair = false;
     std::uint32_t arenas = kAllArenas;
+    bool arena_boss = false;  // B3: the arena's own dungeon boss (PlanOptions::arena_boss only, in place of the others)
 };
 // The B0 candidates (coord reports/design-rogue-bosses.md section 2 "Kinds"); a kind the owner's B0 check fails is
 // taken out here (and from spawn_guard kTrialBosses). Big Octo is bound to its water arena (it circles a centre its own
 // query computes): no Trial arena holds that water, so it rises in none until B0 proves otherwise.
-inline constexpr std::array<BossRow, 4> kBossKinds{{
-    {{"Enemy_MiddleBoss_Lizalfos", 10, 10, Tier::boss, 6.0f, 3}, true, kAllArenas},
-    {{"Enemy_MiddleBoss_FlareDancer", 12, 20, Tier::boss, 6.0f, 3}, false, kAllArenas},
-    {{"Enemy_MiddleBoss_Poe_Meg", 12, 30, Tier::boss, 6.0f, 3}, false, kAllArenas},
-    {{"Enemy_MiddleBoss_BigOcto", 15, 30, Tier::boss, 8.0f, 3}, false, 0u},
+// B3 (optional proof, off by default): BarinadeStage's and GanondorfStage's own dungeon boss, made by name at the
+// stage's start area with no boot event (no intro, no death scene: coop_rogue_boss.h), from wave 30 in its arena only.
+inline constexpr std::array<BossRow, 6> kBossKinds{{
+    {{"Enemy_MiddleBoss_Lizalfos", 10, 10, Tier::boss, 6.0f, 3}, true, kAllArenas, false},
+    {{"Enemy_MiddleBoss_FlareDancer", 12, 20, Tier::boss, 6.0f, 3}, false, kAllArenas, false},
+    {{"Enemy_MiddleBoss_Poe_Meg", 12, 30, Tier::boss, 6.0f, 3}, false, kAllArenas, false},
+    {{"Enemy_MiddleBoss_BigOcto", 15, 30, Tier::boss, 8.0f, 3}, false, 0u, false},
+    {{"Enemy_DungeonBoss_Barinade", 20, 30, Tier::boss, 10.0f, 3}, false, 1u << 0, true},
+    {{"Enemy_DungeonBoss_Ganondorf", 20, 30, Tier::boss, 10.0f, 3}, false, 1u << 1, true},
 }};
 // The boss row of an actor name, or of a dev command's kind ("FlareDancer", "MiddleBoss_FlareDancer"); any case.
 const BossRow* FindBoss(std::string_view name);
@@ -131,6 +136,7 @@ struct Make {
 struct PlanOptions {
     bool bosses = false;    // boss waves on
     std::uint8_t arena = 0; // CoopRogueArena id (a boss rises only in its arenas mask)
+    bool arena_boss = false;  // B3: the arena's own dungeon boss on its boss waves (trial_run flags kFlagArenaBoss)
 };
 // The wave's make list (appendix B "Plan"); never over Budget (an elite counts cost x 3), never a kind before its
 // first wave; a champion wave (CoopRogueElite::ChampionWave) opens with one champion, which no other entry is.
@@ -138,6 +144,7 @@ struct PlanOptions {
 // first wave is reached and whose arenas mask holds the arena; a pair kind is two entries of one cost); no boss fits:
 // the champion as before. B2: from kBossRules.second_wave with second_players or more, a second boss (another kind
 // when one fits, else the same; its cost from the budget too) unless the first is a pair: at most kBossRules.most.
+// B3: with arena_boss on, a boss wave whose arena has its own dungeon boss (first wave reached) brings it alone.
 std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players, PlanOptions options = {});
 // How many of a plan's first entries are its bosses.
 std::size_t BossEntries(const std::vector<Make>& plan);
