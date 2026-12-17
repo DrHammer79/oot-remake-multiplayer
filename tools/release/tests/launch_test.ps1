@@ -2358,7 +2358,7 @@ try {
     Copy-Item -LiteralPath $lexe -Destination "$lz\Squadala.exe"
     $lr = Invoke-Launcher "$lz\Squadala.exe" '--print play'
     Check ($lr[0] -eq 1 -and $lr[1] -match 'still inside its zip file') "launcher: a copy outside its kit (zip temp) starts nothing and says to unzip [$($lr[1])]"
-    # design-launcher-exe-0144 P2: --print writes no launcher-ok.txt; any other start does (with this PC's name: then
+    # design-launcher-exe-0144 P2: --print writes no launcher-ok.txt; any other start does (with this PC's id, a hash of its name: then
     # update.ps1 moves the kit's shortcuts and Steam entries to Squadala.exe). "Desktop shortcut" (--desktop-shortcut, no
     # window): Squadala.lnk -> Squadala.exe --play with its icon; another kit's Squadala.lnk stays. A temp desktop only.
     $lok = Join-Path $k 'launcher-ok.txt'
@@ -2371,7 +2371,9 @@ try {
         $ll = $lsh.CreateShortcut("$ldesk\Squadala.lnk")
         Check ($lr[0] -eq 0 -and $lr[1] -ieq "$ldesk\Squadala.lnk" -and $ll.TargetPath -ieq $lexe -and $ll.Arguments -eq '--play' -and $ll.IconLocation -ieq "$lexe,0" -and
             $ll.WorkingDirectory -ieq $lt) "launcher P2: Desktop shortcut makes Squadala.lnk -> Squadala.exe --play, its icon [$($lr[1]) | $($ll.TargetPath) $($ll.Arguments) $($ll.IconLocation)]"
-        Check ((Read-File $lok) -match "(?m)^pc: $([regex]::Escape([Environment]::MachineName))\r?$") "launcher P2: a start writes launcher-ok.txt naming this PC [$(Read-File $lok)]"
+        $pcSha = [System.Security.Cryptography.SHA256]::Create()
+        $pcId = (($pcSha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes([Environment]::MachineName.ToUpperInvariant()))[0..7] | ForEach-Object { $_.ToString('x2') }) -join ''); $pcSha.Dispose()
+        Check ((Read-File $lok) -match "(?m)^pc: $pcId\r?$" -and (Read-File $lok) -notmatch [regex]::Escape([Environment]::MachineName)) "launcher P2: a start writes launcher-ok.txt with this PC's id, never its name [$(Read-File $lok)]"
         $lr = Invoke-Launcher $lexe '--desktop-shortcut'
         Check ($lr[0] -eq 0 -and $lr[1] -ieq "$ldesk\Squadala.lnk" -and @(Get-ChildItem -LiteralPath $ldesk -Filter '*.lnk').Count -eq 1) 'launcher P2: pressed again -> the same one shortcut'
         Remove-Item -LiteralPath "$ldesk\Squadala.lnk" -Force
