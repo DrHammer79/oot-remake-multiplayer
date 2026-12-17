@@ -250,7 +250,11 @@ void Link::host(const std::vector<std::string>& words) {
     host_name_ += words[i];
   }
   mode_ = Mode::kCreating;
-  steam_.create_lobby(lobby_type_, static_cast<int>(config_.max_peers) + 1);
+  // A public game's lobby is a friends lobby too (owner 12-17: Steam's links only where players know each other): a
+  // public one is in Steam's lobby search, where any stranger's program reads its host's Steam id and room. Strangers
+  // join it from the public list, through the relay; the host's friends see it in Friends as before (kind p).
+  steam_.create_lobby(lobby_type_ == LobbyType::kPublic ? LobbyType::kFriends : lobby_type_,
+                      static_cast<int>(config_.max_peers) + 1);
   log("asking Steam for a lobby");
 }
 
