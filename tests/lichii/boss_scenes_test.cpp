@@ -1598,3 +1598,95 @@ TEST_CASE("fix-twinrova-join-stage2-0144: a game that comes in during Twinrova's
         CHECK(merges_asked(b, 1, 21'000'000, 80'000'000) == 0);
     }
 }
+
+TEST_CASE("fix-boss-end-hold-0144: in a stage with the boss here, another's death lets our boss's own end through, no cutscene alone") {
+    // rca-twinrova-downed-end-0144: in TwinrovaStage the cutscene alone was asked (and dropped as played), while our
+    // copy's own SageOfSpirit_BossEnd was held 90 s by the ask gate. Now its own Die settings are let through.
+    const std::array<std::vector<std::string>, 8> kDie{{
+        {"InsideTheDekuTree_BossDie", "InsideTheDekuTree_BossDie_DreamWorld"},
+        {"Get_StoneOfFire_DefeatBoss"},
+        {"Get_StoneOfWater_DestroyBoss"},
+        {"ForestTemple_SageOfForest_PhantomGanonDefeat"},
+        {"SageOfFire_DefeatBoss"},
+        {"Demo_SageOfWater_BossDefeat"},
+        {"ShadowTemple_BossWin"},
+        {"SageOfSpirit_BossEnd"},
+    }};
+    const Vec starter{0.0f, 0.0f, 0.0f};
+    const Vec near{10.0f, 0.0f, 0.0f};
+    for (std::uint8_t row = 0; row < kDie.size(); ++row) {
+        CAPTURE(int(row));
+        const std::string stage = "RematchStage" + std::to_string(row);
+        Local l = At(near, 2, false, stage);
+        l.boss_walked = static_cast<std::uint16_t>(1u << row);
+        Director d;
+        d.Receive(Scene(1, row, proto::BossSceneKind::outro_start, starter, stage));
+        Actions out = d.Tick(l, {}, 1'000'000);
+        CHECK_FALSE(out.play);  // never the cutscene alone at once
+        CHECK(out.let_ask == kDie[row]);
+        // Our copy's own ask is taken: nothing more asked, nothing let through any more.
+        const std::string own = kDie[row][0];
+        out = d.Tick(l, Took(own.c_str()), 1'100'000);
+        CHECK_FALSE(out.play);
+        CHECK(out.let_ask.empty());
+        l.event = true;
+        CHECK_FALSE(d.Tick(l, {}, 1'200'000).play);
+        l.event = false;
+        CHECK_FALSE(d.Tick(l, {}, 1'300'000 + Director::kOwnAskWaitUs).play);
+    }
+    SUBCASE("no own ask taken within 6 s: the death flow alone, once") {
+        Local l = At(near, 2, false, "TwinrovaStage");
+        l.boss_walked = 1u << 7;
+        Director d;
+        d.Receive(Scene(1, 7, proto::BossSceneKind::outro_start, starter, "TwinrovaStage"));
+        CHECK_FALSE(d.Tick(l, {}, 1'000'000).play);
+        CHECK_FALSE(d.Tick(l, {}, 1'000'000 + Director::kOwnAskWaitUs - 1).play);
+        Actions out = d.Tick(l, {}, 1'000'000 + Director::kOwnAskWaitUs);
+        CHECK(out.play == std::optional<std::string>(std::string(CoopBossScenes::Bosses()[7].outro)));
+        for (std::uint64_t t = 1'000'000 + Director::kOwnAskWaitUs + 100'000; t < 30'000'000; t += 100'000) {
+            CHECK_FALSE(d.Tick(l, {Request{"SageOfSpirit_BossEnd", false}}, t).play);
+        }
+    }
+    SUBCASE("the boss not in our walk: the death flow, as before") {
+        Director d;
+        d.Receive(Scene(1, 7, proto::BossSceneKind::outro_start, starter, "TwinrovaStage"));
+        CHECK(d.Tick(At(near, 2, false, "TwinrovaStage"), {}, 1'000'000).play ==
+              std::optional<std::string>(std::string(CoopBossScenes::Bosses()[7].outro)));
+    }
+}
+
+TEST_CASE("fix-boss-end-hold-0144: 300 refused asks of a held end: at most one cutscene ask, at most 3 lines") {
+    const Vec starter{0.0f, 0.0f, 0.0f};
+    const Vec near{10.0f, 0.0f, 0.0f};
+    for (const bool walked : {true, false}) {
+        CAPTURE(walked);
+        Local l = At(near, 2, false, "TwinrovaStage");
+        l.boss_walked = walked ? (1u << 7) : 0u;
+        Director d;
+        d.Receive(Scene(1, 7, proto::BossSceneKind::outro_start, starter, "TwinrovaStage"));
+        const std::string flow(CoopBossScenes::Bosses()[7].outro);
+        Actions first = d.Tick(l, {}, 1'000'000);
+        int cutscene = first.play == std::optional<std::string>(flow) ? 1 : 0;
+        std::size_t lines = 0;
+        for (int i = 1; i <= 300; ++i) {
+            Actions out = d.Tick(l, {Request{"SageOfSpirit_BossEnd", false}}, 1'000'000 + std::uint64_t(i) * 16'000);
+            if (out.play == std::optional<std::string>(flow)) ++cutscene;
+            lines += out.log.size();
+        }
+        // The walked game asks none (its copy's own end is let through); the other asks its first and, after the
+        // refusal, the fallback once: never one per refusal.
+        CHECK(cutscene <= (walked ? 0 : 2));
+        CHECK(lines <= (walked ? 3u : 4u));  // (+1: the other game's fallback line)
+    }
+}
+
+TEST_CASE("fix-boss-end-hold-0144: an intro another game started lets our boss's own Appear through until ours runs") {
+    Director d;
+    d.Receive(Scene(1, kGohma, proto::BossSceneKind::intro_start, kInRoom));
+    Local l = At(kInRoom, 2);
+    Actions out = d.Tick(l, {}, 1'000'000);
+    CHECK(std::find(out.let_ask.begin(), out.let_ask.end(), "InsideTheDekuTree_BossAppear") != out.let_ask.end());
+    CHECK(d.Tick(At(kFar, 2), {}, 1'100'000).let_ask.empty());  // out of its area: nothing
+    out = d.Tick(l, Took("InsideTheDekuTree_BossAppear"), 1'200'000);
+    CHECK(out.let_ask.empty());
+}

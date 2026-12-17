@@ -16,7 +16,7 @@ std::string_view VerdictName(Verdict v) {
         case Verdict::pass: return "pass";
         case Verdict::owner_asked: return "let through (owner asked)";
         case Verdict::hold: return "held (no owner ask yet)";
-        case Verdict::held_too_long: return "let through (held 90 s)";
+        case Verdict::held_too_long: return "let through (held too long)";
         case Verdict::glue_asked: return "let through (our scene glue asked it: another game started it)";
         case Verdict::trial_refused: return "refused (a Trial run's boss: no scene)";
     }
@@ -116,10 +116,26 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
     bool copy_here = false;
     bool owner_asked = false;
+    std::uint64_t hold_max = kHoldMaxUs;
     for (const Boss& b : bosses_) {
-        if (!CoopBossWatch::SceneOf(b.actor, setting)) continue;
-        if (!b.copy) return Verdict::pass;  // ours (or one of ours of that name): the game's own ask
+        const auto scene = CoopBossWatch::SceneOf(b.actor, setting);
+        if (!scene) continue;
+        if (!b.copy) {
+            // Ours (or one of ours of that name): the game's own ask. fix-boss-end-hold-0144: it is its owner's ask
+            // too (the flag's rise is not always read: rca-twinrova-downed-end-0144 (1) 6), so its copies may play it.
+            Owned& o = owned_[b.key];
+            if (o.rose_at == 0 || now_us < o.rose_at || now_us - o.rose_at >= kOwnerAskUs) {
+                o.seq = ++next_seq_;
+                o.rose_at = std::max<std::uint64_t>(now_us, 1);
+            }
+            return Verdict::pass;
+        }
         copy_here = true;
+        const std::uint64_t max = scene->key == "Arrest"                              ? kHoldArrestUs
+                                  : scene->key == "Appear" || scene->key == "MiddleDemo" ? kHoldMaxUs
+                                  : b.dead                                              ? kHoldDeadUs
+                                                                                        : kHoldMaxUs;
+        hold_max = std::min(hold_max, max);
         const auto c = copies_.find(b.key);
         if (c != copies_.end() && c->second.asked_at != 0 && now_us >= c->second.asked_at &&
             now_us - c->second.asked_at < kOwnerAskUs) {
@@ -129,27 +145,40 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
     if (!copy_here) return Verdict::pass;
     if (const auto a = allowed_.find(setting);
         a != allowed_.end() && now_us >= a->second && now_us - a->second < kGlueAskUs) {
-        held_since_.erase(std::string(setting));
-        return Verdict::glue_asked;  // (no line: the glue's own line says it)
+        Waited(setting, Verdict::glue_asked, now_us, true);
+        return Verdict::glue_asked;  // (no line of its own: the glue's line says it)
     }
     const auto said = [&](Verdict v) {
         const std::string tag = std::string(setting) + "/" + std::string(VerdictName(v));
         std::uint32_t& n = said_[tag];
-        if (++n <= 3 || n % 100 == 0) {
+        // fix-boss-end-hold-0144: a held request is asked every frame: one line, then one each 600 (about 10 s).
+        if (v == Verdict::hold ? n++ == 0 || n % 600 == 0 : ++n <= 3 || n % 100 == 0) {
             Say("boss ask: request '" + std::string(setting) + "' of a boss copy: " + std::string(VerdictName(v)) +
                 " (" + std::to_string(n) + "x)");
         }
         return v;
     };
     if (owner_asked) {
-        held_since_.erase(std::string(setting));
+        Waited(setting, Verdict::owner_asked, now_us, true);
         return said(Verdict::owner_asked);
     }
-    auto [it, fresh] = held_since_.try_emplace(std::string(setting), std::max<std::uint64_t>(now_us, 1));
-    if (!fresh && now_us >= it->second && now_us - it->second >= kHoldMaxUs) {
+    auto [it, fresh] = held_since_.try_emplace(std::string(setting), Held{std::max<std::uint64_t>(now_us, 1)});
+    if (!fresh && now_us >= it->second.since && now_us - it->second.since >= hold_max) {
+        Waited(setting, Verdict::held_too_long, now_us, false);
         return said(Verdict::held_too_long);
     }
     return said(Verdict::hold);
+}
+
+void Book::Waited(std::string_view setting, Verdict v, std::uint64_t now_us, bool drop) {
+    const auto it = held_since_.find(setting);
+    if (it == held_since_.end()) return;
+    if (!std::exchange(it->second.let, true)) {
+        const std::uint64_t ms = now_us >= it->second.since ? (now_us - it->second.since) / 1000 : 0;
+        Say("boss: " + std::string(setting) + "'s scene waited " + std::to_string(ms / 1000) + "." +
+            std::to_string(ms % 1000 / 100) + " s for its owner: " + std::string(VerdictName(v)));
+    }
+    if (drop) held_since_.erase(it);
 }
 
 void Book::Allow(std::string_view request, std::uint64_t now_us) {
