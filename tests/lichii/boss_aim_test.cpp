@@ -46,7 +46,7 @@ TEST_CASE("boss aim: the bosses with a clean N4 row are steered, the others not"
         REQUIRE(CoopBossAim::NotSteeredWhy(n.actor).has_value());
         CHECK_FALSE(CoopBossAim::NotSteeredWhy(n.actor)->empty());
     }
-    for (const char* open : {"Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Twinrova", "Enemy_DeadHand",
+    for (const char* open : {"Enemy_DungeonBoss_Twinrova", "Enemy_DeadHand",
                              "Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_MiddleBoss_GerudoThief"}) {
         CHECK_FALSE(CoopBossAim::Steered(open, true));
         CHECK(CoopBossAim::NotSteeredWhy(open).has_value());
@@ -580,4 +580,109 @@ TEST_CASE("boss aim refill: an unbound link (the actor went) is dropped, a call 
     CHECK_FALSE(r.Next(kMain, CoopBossAim::kStepUs + 2, read, write, &said).has_value());
     CHECK_FALSE(said.empty());
     CHECK(r.Refilled() == 0);
+}
+
+// design-boss-darklink-morpha-0144 phase C1: Morpha and her tentacles go at every player on land; the grab keeps ours.
+TEST_CASE("boss aim C1: Morpha and her tentacles are steered with boss_steer_all, with a land filter") {
+    CHECK(CoopBossAim::Steered(CoopBossAim::kMorpha, true));
+    CHECK(CoopBossAim::Steered(CoopBossAim::kMorphaTentacle, true));
+    CHECK_FALSE(CoopBossAim::Steered(CoopBossAim::kMorpha, false));
+    CHECK_FALSE(CoopBossAim::NotSteeredWhy(CoopBossAim::kMorpha).has_value());
+    CHECK(CoopBossAim::LandOnly(CoopBossAim::kMorpha));
+    CHECK_FALSE(CoopBossAim::LandOnly("Enemy_DungeonBoss_Gohma"));
+    CHECK_FALSE(CoopBossAim::LandOnly(CoopBossAim::kMorphaTentacle));  // it follows her pick
+    REQUIRE(CoopBossAim::FollowsRoot(CoopBossAim::kMorphaTentacle));
+    CHECK(*CoopBossAim::FollowsRoot(CoopBossAim::kMorphaTentacle) == CoopBossAim::kMorpha);
+    CHECK_FALSE(CoopBossAim::FollowsRoot(CoopBossAim::kMorpha));
+    CHECK_FALSE(CoopBossAim::FollowsRoot("Enemy_DungeonBoss_BongoBongo_LeftHand"));
+}
+
+TEST_CASE("boss aim C1: a swimmer is filtered out, nobody on land -> our own Link") {
+    Policy p;
+    const proto::Vec3 boss{0, 0, 0};
+    // P2 swims nearest, P3 on land farther: P3.
+    std::vector<Candidate> c{At(0, 20.0f), At(2, 2.0f), At(3, 10.0f)};
+    CoopBossAim::FilterLand(c, 1u << 2);
+    auto pick = p.Choose(kBoss, boss, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 3);
+    // Both others swim: our own Link (always a candidate, even in the water: the game reads it itself).
+    c = {At(0, 20.0f), At(2, 2.0f), At(3, 10.0f)};
+    CoopBossAim::FilterLand(c, (1u << 2) | (1u << 3) | 1u);
+    pick = p.Choose(kBoss, boss, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    // The sample's InWater bit (kAsVarMoveBools[1]) is what says swimming; the others do not.
+    CHECK(CoopBossAim::InWaterBits(1u << 1));
+    CHECK_FALSE(CoopBossAim::InWaterBits(1u << 0));  // InAir
+    CHECK_FALSE(CoopBossAim::InWaterBits(0));
+}
+
+TEST_CASE("boss aim C1: in the Spin (grab) Morpha and her tentacles keep our Link") {
+    CHECK(CoopBossAim::KeepsOurLink(CoopBossAim::kMorpha, CoopBossAim::kMorphaSpin));
+    CHECK(CoopBossAim::KeepsOurLink(CoopBossAim::kMorphaTentacle, CoopBossAim::kMorphaSpin));
+    CHECK_FALSE(CoopBossAim::KeepsOurLink(CoopBossAim::kMorpha, 0));  // Slam
+    CHECK_FALSE(CoopBossAim::KeepsOurLink(CoopBossAim::kMorpha, 4));  // Swarm
+    CHECK_FALSE(CoopBossAim::KeepsOurLink(CoopBossAim::kMorpha, std::nullopt));  // not read: steered
+    CHECK_FALSE(CoopBossAim::KeepsOurLink("Enemy_DungeonBoss_Gohma", CoopBossAim::kMorphaSpin));
+    Policy p;
+    const proto::Vec3 boss{0, 0, 0};
+    std::vector<Candidate> c{At(0, 30.0f), At(2, 1.0f)};
+    CoopBossAim::FilterOurLink(c);
+    const auto pick = p.Choose(kBoss, boss, c, {}, true);  // even held, the grab takes our Link
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+}
+
+TEST_CASE("boss aim C1: the pick is kept through an attack, chosen anew between attacks") {
+    Policy p;
+    CoopBossAim::AttackHold hold;
+    const proto::Vec3 boss{0, 0, 0};
+    constexpr std::uint64_t kSlam = 0, kSwarm = std::uint64_t{4} << 32;
+    std::uint64_t t = 1'000'000;
+    std::vector<Candidate> c{At(0, 10.0f), At(2, 5.0f)};
+    CHECK_FALSE(hold.Held(kBoss, t, kSlam));  // her first attack keys: a boundary
+    auto pick = p.Choose(kBoss, boss, c, {}, hold.Held(kBoss, t, kSlam));
+    REQUIRE(pick);
+    CHECK(pick->player == 2);
+    // In the attack: our Link walks right up to her, and hits her: she stays on P2.
+    t += CoopBossAim::kAttackWindowUs;
+    c[0].at[0] = 1.0f;
+    CoopBossAim::Mood hit;
+    hit.hitter = 0;
+    REQUIRE(hold.Held(kBoss, t, kSlam));
+    pick = p.Choose(kBoss, boss, c, hit, hold.Held(kBoss, t, kSlam));
+    REQUIRE(pick);
+    CHECK(pick->player == 2);
+    CHECK_FALSE(pick->changed);
+    // P2 goes into the water in the attack: no longer a candidate, so the hold lets go (never a swimmer).
+    {
+        auto w = c;
+        CoopBossAim::FilterLand(w, 1u << 2);
+        pick = p.Choose(kBoss, boss, w, {}, true);
+        REQUIRE(pick);
+        CHECK(pick->player == 0);
+        pick = p.Choose(kBoss, boss, c, {}, false);  // back on land, nearer rule again: our Link (1 m)
+        REQUIRE(pick);
+        CHECK(pick->player == 0);
+        c[0].at[0] = 10.0f;
+        c[1].at[0] = 5.0f;
+        pick = p.Choose(kBoss, boss, c, {}, false);
+        REQUIRE(pick);
+        CHECK(pick->player == 2);
+    }
+    // The next attack (her keys change): the pick is chosen anew.
+    t += 1'000'000;
+    c[0].at[0] = 1.0f;
+    CHECK_FALSE(hold.Held(kBoss, t, kSwarm));
+    pick = p.Choose(kBoss, boss, c, {}, false);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    CHECK(pick->changed);
+    // Keys that never move: held at most kAttackHoldMaxUs, then the plain rule.
+    CHECK(hold.Held(kBoss, t + CoopBossAim::kAttackWindowUs, kSwarm));
+    CHECK_FALSE(hold.Held(kBoss, t + CoopBossAim::kAttackHoldMaxUs, kSwarm));
+    // Keys not read: never held, and the state is dropped.
+    CHECK_FALSE(hold.Held(kBoss, t + 1, std::nullopt));
+    CHECK_FALSE(hold.Held(kBoss, t + 2, kSwarm));  // fresh again: a boundary
 }
