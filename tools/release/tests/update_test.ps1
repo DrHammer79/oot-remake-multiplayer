@@ -1152,6 +1152,27 @@ try {
     Stop-Process -Id $lxRun.Id -Force -ErrorAction SilentlyContinue; $lxRun.WaitForExit(10000) | Out-Null
     $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $k -Tidy 2>&1
     Check ($LASTEXITCODE -eq 0 -and (Get-LxAside $k).Count -eq 0 -and (Read-LxFile "$k\Squadala.exe") -eq 'new launcher') "launcher N2: the next start's -Tidy deletes the aside exe [$(($out | Select-Object -Last 2) -join ' / ')]"
+    # An update (or Revert) to a kit WITHOUT Squadala.exe (0.14.3) while the launcher runs: Remove-Item of a running exe
+    # fails (access denied), so the whole update rolled back; Remove-KitGoneFile renames it aside instead.
+    $src5 = Join-Path $lxRoot 'src5\Squadala-v0.14.5'
+    New-LxKit $src5 'v0.14.5'
+    Write-LxManifest $src5
+    Copy-Item -LiteralPath $updater -Destination "$src5\scripts\update.ps1" -Force
+    $z5 = Join-Path $lxRoot 'Squadala-v0.14.5-windows.zip'
+    & "$env:SystemRoot\System32\tar.exe" -a -c -f $z5 -C (Split-Path -Parent $src5) 'Squadala-v0.14.5'
+    if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
+    [System.IO.File]::WriteAllText("$z5.sha256", "$((Get-FileHash -LiteralPath $z5 -Algorithm SHA256).Hash.ToLowerInvariant())  Squadala-v0.14.5-windows.zip`n")
+    $rel5 = @{ tag_name = 'v0.14.5'; draft = $false; html_url = 'local'; assets = @(
+        @{ name = 'Squadala-v0.14.5-windows.zip'; browser_download_url = $z5; size = (Get-Item $z5).Length },
+        @{ name = 'Squadala-v0.14.5-windows.zip.sha256'; browser_download_url = "$z5.sha256"; size = 80 }) }
+    $lxList5 = Join-Path $lxRoot 'list5.json'; [System.IO.File]::WriteAllText($lxList5, (ConvertTo-Json -Depth 5 @($rel5)))
+    Copy-Item -LiteralPath $sleeper -Destination "$k\Squadala.exe" -Force
+    $lxRun = Start-Process -FilePath "$k\Squadala.exe" -PassThru; Start-Sleep -Milliseconds 500
+    $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $k -Yes -Api $lxList5 2>&1
+    Check ($LASTEXITCODE -eq 0 -and (Get-KitVersion $k) -eq 'v0.14.5' -and -not (Test-Path -LiteralPath "$k\Squadala.exe") -and (Test-Path -LiteralPath "$k\Squadala.exe.old-1") -and -not $lxRun.HasExited) "launcher N2: an update to a kit without Squadala.exe while it runs goes through, the running one aside [$(($out | Select-Object -Last 3) -join ' / ')]"
+    Stop-Process -Id $lxRun.Id -Force -ErrorAction SilentlyContinue; $lxRun.WaitForExit(10000) | Out-Null
+    $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Kit $k -Tidy 2>&1
+    Check ((Get-LxAside $k).Count -eq 0) 'launcher N2: and the next -Tidy deletes it'
     # Move-KitRunningExeAside (where File.Replace fails all the same): the running exe goes to .old-1, the new one in.
     $m = Join-Path $lxRoot 'aside'; New-Item -ItemType Directory -Force -Path $m | Out-Null
     Copy-Item -LiteralPath $sleeper -Destination "$m\Squadala.exe"; Write-LxFile "$m\Squadala.exe.new" 'new'

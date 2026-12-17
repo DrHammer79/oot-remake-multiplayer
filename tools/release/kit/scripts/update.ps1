@@ -1142,6 +1142,19 @@ function Move-KitRunningExeAside([string]$New, [string]$To) {
     return $true
 }
 
+# A file of the old kit the new one no longer has, deleted. A running exe cannot be deleted (Squadala.exe, the launcher
+# window left open while Tools\Revert.bat goes back to a kit without it): renamed aside as <name>.old-<n> instead, as
+# Move-KitRunningExeAside does (Remove-KitOldExe takes it away at a later start of a kit that has it). Else it throws.
+function Remove-KitGoneFile([string]$Path) {
+    try { Remove-Item -LiteralPath $Path -Force -ErrorAction Stop }
+    catch {
+        if ($Path -notmatch '(?i)\.exe$' -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw }
+        $n = 1
+        while (Test-Path -LiteralPath "$Path.old-$n") { $n++ }
+        [System.IO.File]::Move($Path, "$Path.old-$n")
+    }
+}
+
 # The exes an update put aside while they ran: File.Replace over a running exe (Squadala.exe, the launcher window left
 # open) succeeds and leaves the running image renamed "<name>~RF<hex>.TMP" (Windows' ReplaceFile), or
 # Move-KitRunningExeAside's "<name>.old-<n>". Deleted at the top once they no longer run (each start's update.ps1
@@ -1308,7 +1321,7 @@ function Install-KitFiles([string]$NewKit, [string]$KitDir, [string]$Backup, [st
             Invoke-KitLogAside $KitDir { $script:LayoutText = @((Invoke-KitLayoutMove $KitDir $stopAfter).Text) }
             Stop-KitForTest 'moved'
         }
-        foreach ($rel in $gone) { Remove-Item -LiteralPath (Join-Path $KitDir $rel) -Force }
+        foreach ($rel in $gone) { Remove-KitGoneFile (Join-Path $KitDir $rel) }
         Stop-KitForTest 'gone'
         # (6) MANIFEST.txt, then VERSION.txt.
         foreach ($rel in $last) {
