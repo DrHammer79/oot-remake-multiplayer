@@ -8715,8 +8715,10 @@ TEST_CASE("lobby: a ban follows the key: a new name does not get in, others behi
 
 TEST_CASE("lobby: a host's kept bans are in force from the start and stay when the session empties") {
   auto list = std::make_shared<BanList>();
+  const auto ids = HostIdentity::fresh();   // (the host's id: an old game's key is kept as hk for it)
   {
     SessionConfig config;
+    config.host_identity = ids;
     config.ban_list = list;
     Harness h(config);
     REQUIRE_FALSE(join_keyed(h, 1, "Link", 1, 0x0100007F));   // (the host's own game: 127.0.0.1, no tag; no PC id known)
@@ -8728,6 +8730,7 @@ TEST_CASE("lobby: a host's kept bans are in force from the start and stay when t
     CHECK(list->text().find(id_hex(key_of(2))) == std::string::npos);
   }
   SessionConfig config;
+  config.host_identity = ids;
   config.ban_list = list;
   Harness h(config);
   REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
@@ -8945,13 +8948,16 @@ TEST_CASE("perma ban: /bans and /unban N in the console and the host's chat, no 
   REQUIRE_FALSE(join_id(h, 1, "Link", 1, 9, kOwnLoop));
   REQUIRE_FALSE(join_id(h, 2, "Zelda", 2, 3, 0x0A00A8C0, 4));
   h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
+  h.run(5'000'000);   // (past the join's message rate: the line is not held back)
   h.clear();
   h.receive(1, Chat{0, "/bans"}, kChannelSession);
   const auto said = all_to<Chat>(h, 1);
-  REQUIRE(said.size() == 1);
-  CHECK(said[0].text.find("1 ban 2026-12-17 Zelda") != std::string::npos);
+  REQUIRE(said.size() == 2);   // (a line each: the count, then each ban)
+  CHECK(said[0].text == "bans: 1 kept (/unban N lifts one)");
+  CHECK(said[1].text.rfind("1 ban 2026-12-17 Zelda", 0) == 0);
   CHECK(all_to<Chat>(h, 2).empty());   // (never relayed)
   CHECK(join_id(h, 3, "Zelda", 2, 3) == Refused{RefuseReason::banned});
+  h.run(5'000'000);
   h.clear();
   h.receive(1, Chat{0, "/unban 1"}, kChannelSession);
   CHECK(all_to<Chat>(h, 1).back().text == "unban: done");
