@@ -363,8 +363,12 @@ std::vector<Tab::Line> Tab::Lines() const {
     if (!lobby_.connected) {
         if (!lobby_.waiting.empty()) {   // (co-op started, not in the session yet: what it is doing)
             note(lobby_.waiting);
-            note(lobby_.waiting_next.empty() ? "The players show here once this game is in the session."
-                                             : lobby_.waiting_next);
+            if (lobby_.waiting_next.empty()) {   // (two rows: a note row holds kListLineChars letters, FitTo)
+                note("Once this game is in the session,");
+                note("the players show here.");
+            } else {
+                note(lobby_.waiting_next);
+            }
         } else {   // (native-tabs P3, L8: the note box and one row that takes the player to the Multiplayer tab)
             note("Not in a game yet");
             action("Host or join a game", Act::kToMultiplayer, "Not in a game yet. Host or Join on the Multiplayer tab.");
@@ -402,11 +406,13 @@ std::vector<Tab::Line> Tab::Lines() const {
         // Before a file is loaded (at the title or the file select) this game has no place yet.
         if (std::any_of(lobby_.players.begin(), lobby_.players.end(),
                         [](const Player& pl) { return pl.self && pl.place.empty(); })) {
-            note("Load your file to play: the others see you once you do.");
+            note("Load your file to play:");
+            note("the others see you once you do.");
         }
         // Row 415: a race (the host's Race mode) shares nothing of the world, so everyone can see why (own seeds).
         if (lobby_.race) {
-            note("Race mode: everyone plays their own world; nothing of it is shared.");
+            note("Race mode: everyone plays their own world.");
+            note("Nothing of it is shared.");
         }
         const std::vector<const Player*> all = Ordered(lobby_.players);
         const int pages = PlayersPages(), page = PlayersPage();
@@ -502,8 +508,16 @@ std::vector<Tab::Line> Tab::Lines() const {
         if (p == nullptr) return out;
         const bool kick = asked_ == Act::kKick;
         heading(CoopI18n::TrAround(kick ? "Kick " : "Ban ", p->name, "?"), true);
-        note(kick ? "They leave the game now. They can join again."
-                  : "They leave the game now and cannot join again under any name until you unban them.");
+        // (each note a row of at most kListLineChars letters (MenuLines' FitTo): the whole of it shows before Yes)
+        note("They leave the game now.");
+        if (kick) {
+            note("They can join again.");
+        } else {
+            note("They cannot join again under any name");
+            // (only a game that rules the kept list keeps the ban past this session: a next host after a hand-over, a
+            // seat's ban and an older server's ban end with the session, protocol.md "Kept bans")
+            note(lobby_.bans.rules ? "until you unban them." : "while this game lasts.");
+        }
         action("No, stay", Act::kNo, "Keeps them in the game.");
         action("Yes", Act::kYes, kick ? "Kicks them now." : "Bans them now.");
         return out;
@@ -525,7 +539,9 @@ std::vector<Tab::Line> Tab::Lines() const {
         // (names and days only: never an id, an address or a Steam account, so a stream may show the page)
         if (!lobby_.bans.rules) return out;
         if (lobby_.bans.total == 0) {
-            note("Nobody is banned. Ban a player from their page (Players): they stay out of your games under any name.");
+            note("Nobody is banned.");
+            note("To ban a player, pick them on Players.");
+            note("A ban keeps them out under any name.");
             return out;
         }
         bool loaded = false;
@@ -581,7 +597,8 @@ std::vector<Tab::Line> Tab::Lines() const {
     case Page::kTurned: {
         const std::vector<const proto::LobbyBanRow*> rows = TurnedRows();
         if (rows.empty()) return out;
-        note("Kept out by the ban list today. Let one in anyway if it took the wrong person.");
+        note("Kept out by the ban list today.");
+        note("Wrong person? Let them in anyway.");
         for (const proto::LobbyBanRow* r : rows) {
             const bool can = (r->flags & proto::ban_row::can_let_in) != 0;
             Line l;
@@ -603,16 +620,28 @@ std::vector<Tab::Line> Tab::Lines() const {
         const proto::LobbyBanRow* r = BanShown();
         if (r == nullptr) return out;
         if (r->kind == proto::BanRowKind::turned_away) {
-            heading(CoopI18n::TrAround("Let ", r->name, " in anyway?"), true);
-            note(CoopI18n::Tr("The ban list turned them away: ") + WhyWords(*r) +
-                     CoopI18n::Tr(". They can join from now on; the ban itself stays."),
-                 true);
+            heading(CoopI18n::TrAround("Let ", r->name, " in?"), true);   // (a 32-letter name fits: 41)
+            note("The ban list turned them away:");
+            // (what matched, then a long name on its own row: "same Steam account as " and 32 letters is 55)
+            const std::string why = WhyWords(*r) + ".";
+            if (r->other.empty() || CoopTextFit::Fit(why, kNoteRowLetters) == why) {
+                note(why, true);
+            } else {
+                std::string head = why.substr(0, why.size() - r->other.size() - 1);
+                while (!head.empty() && head.back() == ' ') head.pop_back();
+                note(head, true);
+                note(r->other + ".", true);
+            }
+            note("They can join now; the ban itself stays.");
         } else if (r->kind == proto::BanRowKind::let_in) {
-            heading(CoopI18n::TrAround("Take back Let in anyway for ", r->name, "?"), true);
-            note("The ban list matches them again: they are turned away or asked about.");
+            heading(CoopI18n::TrAround("Ban ", r->name, " again?"), true);   // (a 32-letter name fits: 43)
+            note("The ban list matches them again:");
+            note("they are turned away or asked about.");
         } else {
             heading(CoopI18n::TrAround("Unban ", r->name, "?"), true);
-            note("They can join again at once. What the ban knew of them is forgotten: ban them again if they come back to grief.");
+            note("They can join again at once.");
+            note("What the ban knew of them is forgotten.");
+            note("Ban them again if they come back to grief.");
         }
         action("No, keep it", Act::kNo, "Changes nothing.");
         action("Yes", Act::kBanYes,

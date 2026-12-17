@@ -671,9 +671,11 @@ TEST_CASE("lobby tab G2: Players tells its state by notes at the top, the cursor
     t.Set(l);
     Open(t, "Players (3)");
     const View v = t.view();
-    REQUIRE(v.rows.size() == 5);
-    CHECK(v.rows[0].name == "Load your file to play: the others see you once you do.");
-    CHECK(v.rows[1].name == "Race mode: everyone plays their own world; nothing of it is shared.");
+    REQUIRE(v.rows.size() == 7);
+    CHECK(v.rows[0].name == "Load your file to play:");
+    CHECK(v.rows[1].name == "the others see you once you do.");
+    CHECK(v.rows[2].name == "Race mode: everyone plays their own world.");
+    CHECK(v.rows[3].name == "Nothing of it is shared.");
     CHECK(Picked(v) == "Saria (you)");
 }
 
@@ -781,10 +783,10 @@ TEST_CASE("lobby tab: row 415: a race session says so on Players, the usual sess
     l.race = true;
     t.Set(l);
     Open(t, "Players (3)");
-    CHECK(Has(t.view(), "Race mode: everyone plays their own world; nothing of it is shared."));
+    CHECK(Has(t.view(), "Race mode: everyone plays their own world."));
     l.race = false;
     t.Set(l);
-    CHECK_FALSE(Has(t.view(), "Race mode: everyone plays their own world; nothing of it is shared."));
+    CHECK_FALSE(Has(t.view(), "Race mode: everyone plays their own world."));
 }
 
 TEST_CASE("lobby tab: in the session before a file is loaded, Players has a line to load one") {
@@ -794,12 +796,12 @@ TEST_CASE("lobby tab: in the session before a file is loaded, Players has a line
         Lobby l = Game(host);
         t.Set(l);
         Open(t, "Players (3)");
-        CHECK(Has(t.view(), "Load your file to play: the others see you once you do."));
+        CHECK(Has(t.view(), "Load your file to play:"));
         for (auto& p : l.players) {
             if (p.self) p.place = "Kokiri Forest";
         }
         t.Set(l);
-        CHECK_FALSE(Has(t.view(), "Load your file to play: the others see you once you do."));
+        CHECK_FALSE(Has(t.view(), "Load your file to play:"));
     }
 }
 
@@ -810,14 +812,15 @@ TEST_CASE("lobby tab: co-op started but not in the session yet says so, not 'not
     l.waiting = "Co-op is starting...";
     t.Set(l);
     View v = t.view();
-    REQUIRE(v.rows.size() == 2);
+    REQUIRE(v.rows.size() == 3);
     CHECK(v.rows[0].name == "Co-op is starting...");
     CHECK_FALSE(Has(v, "Not in a game yet"));
     CHECK_FALSE(Has(v, "Host or join a game"));
     l.waiting = "Your friend's game turned this one away: the session is full.";
     t.Set(l);
     CHECK(t.view().rows[0].name == l.waiting);
-    CHECK(t.view().rows[1].name == "The players show here once this game is in the session.");
+    CHECK(t.view().rows[1].name == "Once this game is in the session,");
+    CHECK(t.view().rows[2].name == "the players show here.");
     l.waiting_next = "Ask the host to choose Host (Multiplayer tab, or the title screen). Keep this page open: it joins "
                      "by itself.";
     t.Set(l);
@@ -1331,7 +1334,7 @@ TEST_CASE("lobby tab P3: Turned away: why by names, Let in anyway asks first, an
     CHECK_FALSE(t.TakeRequest());
     Choose(t, "Mido");
     REQUIRE(t.page() == Page::kBanQuestion);
-    CHECK(t.view().rows[0].name == "Let Mido in anyway?");
+    CHECK(t.view().rows[0].name == "Let Mido in?");
     Choose(t, "Yes");
     auto r = t.TakeRequest();
     REQUIRE(r);
@@ -1363,4 +1366,137 @@ TEST_CASE("lobby tab P3: the day a row shows") {
     CHECK(DayText(0).empty());
     CHECK(DayText(20454) == "2026-01-01");
     CHECK(DayText(11016) == "2000-02-29");
+}
+
+// fix-ban-page-text-cut-0144: a note or heading row is cut at kNoteRowLetters (MenuLines' FitTo(kListLineChars)), after
+// it is put in the player's language: every row of these pages, in every language we ship, shows whole.
+namespace {
+void RowsFit(const View& v, const char* where) {
+    CAPTURE(where);
+    for (const CoopI18n::Lang* lang : {static_cast<const CoopI18n::Lang*>(nullptr), CoopI18n::ForCode("zh-Hans"),
+                                       CoopI18n::ForCode("zh-Hant")}) {
+        for (const auto& r : v.rows) {
+            if (r.kind != RowKind::kNote && r.kind != RowKind::kHeading) continue;
+            const std::string shown = r.own_name || lang == nullptr ? r.name : CoopI18n::Tr(lang, r.name);
+            CAPTURE(shown);
+            CHECK(CoopTextFit::Fit(shown, kNoteRowLetters) == shown);
+        }
+    }
+    CHECK(v.rows.size() <= 8);   // (7 rows, a list's page row)
+}
+}  // namespace
+
+TEST_CASE("lobby tab: every note and heading of the ban, unban and turned-away pages fits its row, in every language") {
+    CHECK(kNoteRowLetters == CoopPauseTab::kListLineChars);
+    REQUIRE(CoopI18n::ForCode("zh-Hans") != nullptr);
+    REQUIRE(CoopI18n::ForCode("zh-Hant") != nullptr);
+    const std::string long_name = "A name of thirty-two characters!";
+    {   // Nobody banned.
+        Tab t;
+        t.Show();
+        t.Set(Banned(0));
+        Open(t, "Banned players (0)");
+        RowsFit(t.view(), "no bans");
+        CHECK(Names(t.view()) == std::vector<std::string>{"Nobody is banned.", "To ban a player, pick them on Players.",
+                                                          "A ban keeps them out under any name."});
+    }
+    {   // Kick and Ban ask: the whole question shows before Yes.
+        Tab t;
+        t.Show();
+        t.Set(Game(true));
+        Open(t, "Players (3)");
+        Choose(t, "Mido");
+        Choose(t, "Kick");
+        RowsFit(t.view(), "kick question");
+        t.Press(Input::kBack);
+        Choose(t, "Ban");
+        const View v = t.view();
+        RowsFit(v, "ban question");
+        // (no kept list here, bans.rules off: a next host's or an older server's ban lasts this session only)
+        CHECK(Names(v) == std::vector<std::string>{"Ban Mido?", "They leave the game now.",
+                                                   "They cannot join again under any name", "while this game lasts.",
+                                                   "No, stay", "Yes"});
+        CHECK(v.selected == 4);   // (the cursor on No, stay)
+    }
+    {   // The host's game that rules the kept list: the ban lasts until it is unbanned.
+        Tab t;
+        t.Show();
+        Lobby l = Game(true);
+        l.bans.received = l.bans.rules = true;
+        t.Set(l);
+        Open(t, "Players (3)");
+        Choose(t, "Mido");
+        Choose(t, "Ban");
+        const View v = t.view();
+        RowsFit(v, "ban question, kept list");
+        CHECK(Names(v) == std::vector<std::string>{"Ban Mido?", "They leave the game now.",
+                                                   "They cannot join again under any name", "until you unban them.",
+                                                   "No, stay", "Yes"});
+    }
+    {   // A ban's page, its Unban question; a let-in's page and its question; the list's own rows.
+        Tab t;
+        t.Show();
+        Lobby l = Banned(1);
+        l.bans.rows[0].name = long_name;
+        l.bans.rows.push_back(BanRowOf(BanRowKind::let_in, 2, long_name));
+        l.bans.total = 2;
+        t.Set(l);
+        Open(t, "Banned players (2)");
+        t.TakeRequest();
+        RowsFit(t.view(), "list");
+        t.Click(0, 0);
+        REQUIRE(t.page() == Page::kBan);
+        RowsFit(t.view(), "ban page");
+        Choose(t, "Unban");
+        REQUIRE(t.page() == Page::kBanQuestion);
+        RowsFit(t.view(), "unban question");
+        t.Press(Input::kBack);
+        t.Press(Input::kBack);
+        t.Click(1, 0);
+        REQUIRE(t.page() == Page::kBan);
+        RowsFit(t.view(), "let-in page");
+        Choose(t, "Take back Let in anyway");
+        REQUIRE(t.page() == Page::kBanQuestion);
+        RowsFit(t.view(), "take back question");
+        CHECK(t.view().rows[0].name == "Ban " + long_name + " again?");
+    }
+    {   // Turned away: the page and Let in anyway, every why with a long banned name.
+        for (const BanWhy why : {BanWhy::same_player, BanWhy::same_pc, BanWhy::same_steam, BanWhy::same_key,
+                                 BanWhy::same_network, BanWhy::same_old_key, BanWhy::pc_seen_with}) {
+            CAPTURE(static_cast<int>(why));
+            Tab t;
+            t.Show();
+            Lobby l = Banned(1);
+            l.bans.rows.push_back(BanRowOf(BanRowKind::turned_away, 7, long_name, long_name, why, ban_row::can_let_in));
+            t.Set(l);
+            Open(t, "Turned away (1)");
+            REQUIRE(t.page() == Page::kTurned);
+            RowsFit(t.view(), "turned away");
+            Choose(t, long_name);
+            REQUIRE(t.page() == Page::kBanQuestion);
+            const View v = t.view();
+            RowsFit(v, "let in question");
+            CHECK(v.rows.size() <= 7);
+            // (the banned player's name whole: on the why's row, or on its own row when both do not fit)
+            CHECK(std::any_of(v.rows.begin(), v.rows.end(), [&](const CoopPauseMenu::Row& r) {
+                return r.name.size() >= long_name.size() + 1 &&
+                       r.name.compare(r.name.size() - long_name.size() - 1, std::string::npos, long_name + ".") == 0;
+            }));
+        }
+    }
+    {   // The older notes of the tab: Players before a file is loaded and in a race, the wait for the session.
+        Tab t;
+        t.Show();
+        Lobby l = Game(false);
+        l.race = true;
+        t.Set(l);
+        Open(t, "Players (3)");
+        RowsFit(t.view(), "players");
+        Tab w;
+        w.Show();
+        Lobby wl;
+        wl.waiting = "Co-op is starting...";
+        w.Set(wl);
+        RowsFit(w.view(), "waiting");
+    }
 }
