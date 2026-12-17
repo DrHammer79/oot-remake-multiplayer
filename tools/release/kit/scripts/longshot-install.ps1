@@ -107,15 +107,16 @@ function Install-SquadalaProgram([string]$From, [string]$VersionDir, $Known = $n
     if ((Get-SquadalaSha256 $new) -ne $want) { Remove-Item -LiteralPath $new -Force; throw "The copy of Squadala's Longshot.exe is damaged ($new)." }
     $prev = "$to.previous"
     $movedOld = $false
-    if ($had -and -not (Test-Path -LiteralPath $prev)) {
-        # (the last program a game was built with is kept beside until the new game is built. A .previous that is
-        # already there is that program, from an update whose build never finished: it is kept, and the program over
-        # which the new one is written now was never built with)
-        Invoke-SquadalaFileStep { Move-Item -LiteralPath $to -Destination $prev -Force -ErrorAction Stop }
-        $movedOld = $true
-    }
-    try { Invoke-SquadalaFileStep { Move-Item -LiteralPath $new -Destination $to -Force -ErrorAction Stop } }
-    catch {
+    try {
+        if ($had -and -not (Test-Path -LiteralPath $prev)) {
+            # (the last program a game was built with is kept beside until the new game is built. A .previous that is
+            # already there is that program, from an update whose build never finished: it is kept, and the program over
+            # which the new one is written now was never built with)
+            Invoke-SquadalaFileStep { Move-Item -LiteralPath $to -Destination $prev -Force -ErrorAction Stop }
+            $movedOld = $true
+        }
+        Invoke-SquadalaFileStep { Move-Item -LiteralPath $new -Destination $to -Force -ErrorAction Stop }
+    } catch {
         # (never a half update: the program before goes back in place and the copy goes; the next start tries again)
         if ($movedOld) { try { Move-Item -LiteralPath $prev -Destination $to -Force -ErrorAction Stop } catch { } }
         Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue

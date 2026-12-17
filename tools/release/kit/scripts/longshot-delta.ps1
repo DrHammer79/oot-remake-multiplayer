@@ -217,12 +217,13 @@ function Install-SquadalaBuilder {
             }
         }
         $movedOld = $false
-        if ((Test-Path -LiteralPath $program) -and -not (Test-Path -LiteralPath "$program.previous")) {
-            & $step $program "$program.previous"
-            $movedOld = $true
-        }
-        try { & $step $new $program }
-        catch {
+        try {
+            if ((Test-Path -LiteralPath $program) -and -not (Test-Path -LiteralPath "$program.previous")) {
+                & $step $program "$program.previous"
+                $movedOld = $true
+            }
+            & $step $new $program
+        } catch {
             if ($movedOld) { try { Move-Item -LiteralPath "$program.previous" -Destination $program -Force -ErrorAction Stop } catch { } }
             Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
             throw "The new Squadala builder could not be put in place: $program is still in use (a game still ending, or a virus scanner reading it). Nothing was changed: close the game and start again."
