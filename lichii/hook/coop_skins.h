@@ -11,6 +11,7 @@
 // Pure: no game, no network (the tests drive it). CoopPuppetConfig::Configure reads the pack and sends our own value;
 // the puppet planner (CoopPuppet::Planner::ActorFor) asks ActorFor.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace CoopSkins {
@@ -28,6 +30,10 @@ inline constexpr std::uint8_t kAdult = 2;
 inline constexpr std::size_t kHashBytes = 32;
 inline constexpr std::size_t kMaxId = 20;
 inline constexpr std::size_t kHead = 2 + kHashBytes + 1;   // format, ages, hash, id length
+// Phase 3 (N2): distinct models shown at once (each its own model and textures in the heap); more wearers' models than
+// this: the later players (by number) as without one. LICHII_COOP_SKINS_MAX sets it (1..kMaxShownCap).
+inline constexpr std::size_t kShownCap = 4;
+inline constexpr std::size_t kMaxShownCap = 8;
 using Hash = std::array<std::uint8_t, kHashBytes>;
 
 // MOD_DATA coop/skin: u8 format (1), u8 ages (bit 0 child, bit 1 adult), 32 bytes sha256, u8 id length (1-20), the id.
@@ -44,6 +50,11 @@ struct PackSkin {
     Hash hash{};
     std::string child;   // CoopPuppet_Child_Skin_<id>, "" when the model has no child
     std::string adult;
+    // Phase 3: its gear copies ("gear": {item: <item>_Skin_<id>}), worn on its puppet in place of the item (DressInGear).
+    std::vector<std::pair<std::string, std::string>> gear;
+    // Phase 3 (N4): a pack-form model ("form": "pack") has a skeleton of its own and retargeted clips: its puppet takes
+    // no pose copy (as a Character Select character's). A model-only one has Link's skeleton (K5): posed as Link.
+    bool own_skeleton = false;
     bool operator==(const PackSkin&) const = default;
 };
 
@@ -214,6 +225,13 @@ inline std::vector<PackSkin> PackSkins(std::string_view manifest) {
                         if (age == "Child") s.child = detail::Text(name);
                         if (age == "Adult") s.adult = detail::Text(name);
                     });
+                } else if (k == "gear") {
+                    detail::Members(v, 0, [&](const std::string& item, std::string_view name) {
+                        std::string actor = detail::Text(name);
+                        if (!item.empty() && !actor.empty()) s.gear.emplace_back(item, std::move(actor));
+                    });
+                } else if (k == "form") {
+                    s.own_skeleton = detail::Text(v) == "pack";
                 }
             });
             if (IdOk(s.id) && hash_ok && (!s.child.empty() || !s.adult.empty())) out.push_back(std::move(s));
@@ -238,14 +256,100 @@ inline std::optional<Value> Own(const std::vector<PackSkin>& skins, std::string_
     return std::nullopt;
 }
 
+// This pack's skin with the hash 'value' names, when the wearer has that age and the skin has a puppet of it; else none.
+inline const PackSkin* Find(const std::vector<PackSkin>& skins, const Value& value, bool adult) {
+    if ((value.ages & (adult ? kAdult : kChild)) == 0) return nullptr;
+    for (const auto& s : skins) {
+        if (s.hash == value.hash) return (adult ? s.adult : s.child).empty() ? nullptr : &s;
+    }
+    return nullptr;
+}
+
 // The skin puppet this game shows for a player who sent 'value', at that age: the actor of this pack's skin with the
 // same hash, when the wearer has that age (an age the model lacks: the usual puppet); "" when this pack has none.
 inline std::string ActorFor(const std::vector<PackSkin>& skins, const Value& value, bool adult) {
-    if ((value.ages & (adult ? kAdult : kChild)) == 0) return {};
-    for (const auto& s : skins) {
-        if (s.hash == value.hash) return adult ? s.adult : s.child;
+    const PackSkin* s = Find(skins, value, adult);
+    return s == nullptr ? std::string() : (adult ? s->adult : s->child);
+}
+
+// Phase 3 (N2): the models shown at once. 'wearers': each player's (number, value) in any order; the models this pack
+// has are taken by the players' numbers, lowest first, up to 'cap' distinct ones. Returns the hashes shown (a player
+// whose model is not among them is shown as without one: their puppet as before).
+inline std::vector<Hash> Shown(const std::vector<PackSkin>& skins,
+                               std::vector<std::pair<std::uint8_t, Value>> wearers, std::size_t cap) {
+    std::sort(wearers.begin(), wearers.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<Hash> out;
+    for (const auto& [number, value] : wearers) {
+        (void)number;
+        if (std::find(out.begin(), out.end(), value.hash) != out.end()) continue;
+        if (Find(skins, value, true) == nullptr && Find(skins, value, false) == nullptr) continue;
+        if (out.size() >= cap) continue;
+        out.push_back(value.hash);
     }
-    return {};
+    return out;
+}
+
+// The cap from LICHII_COOP_SKINS_MAX's text: 1..kMaxShownCap, else kShownCap.
+inline std::size_t CapFrom(std::string_view text) {
+    if (text.empty() || text.size() > 2) return kShownCap;
+    std::size_t n = 0;
+    for (const char c : text) {
+        if (c < '0' || c > '9') return kShownCap;
+        n = n * 10 + static_cast<std::size_t>(c - '0');
+    }
+    return n >= 1 && n <= kMaxShownCap ? n : kShownCap;
+}
+
+// Whether 'actor' is skin 'id''s puppet or one of its copies (quiet, _Pvp, no-lift and carry twins, its real Player
+// copy CoopNative_<Age>_Skin_<id>): "_Skin_<id>" ending the name or followed by '_'.
+inline bool IsActorOf(std::string_view actor, std::string_view id) {
+    if (id.empty()) return false;
+    for (std::size_t at = actor.find("_Skin_"); at != std::string_view::npos; at = actor.find("_Skin_", at + 1)) {
+        const std::size_t end = at + 6 + id.size();
+        if (actor.substr(at + 6, id.size()) == id && (end == actor.size() || actor[end] == '_')) return true;
+    }
+    return false;
+}
+
+// Phase 3: the pieces of 'gear' (optional item names) the skin has a copy of become that copy (<item>_Skin_<id>),
+// before the colour copies (a model's own tunic is not recoloured: the colours paint Link's textures).
+template <class GearArray>
+void DressInGear(GearArray& gear, const PackSkin& skin) {
+    for (auto& piece : gear) {
+        if (!piece) continue;
+        for (const auto& [item, copy] : skin.gear) {
+            if (*piece == item) {
+                piece = copy;
+                break;
+            }
+        }
+    }
+}
+
+// Phase 3 (N4): the puppets that take no pose copy (PackSkin::own_skeleton): each such skin's puppet and quiet copy per
+// age; their twins start with one of these and '_' (OwnSkeleton).
+inline std::vector<std::string> OwnSkeletonActors(const std::vector<PackSkin>& skins) {
+    std::vector<std::string> out;
+    for (const auto& s : skins) {
+        if (!s.own_skeleton) continue;
+        for (const std::string_view age : {std::string_view("Child"), std::string_view("Adult")}) {
+            if ((age == "Child" ? s.child : s.adult).empty()) continue;
+            out.push_back("CoopPuppet_" + std::string(age) + "_Skin_" + s.id);
+            out.push_back("CoopPuppet_" + std::string(age) + "Quiet_Skin_" + s.id);
+        }
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+inline bool OwnSkeleton(const std::vector<std::string>& actors, std::string_view actor) {
+    for (const auto& base : actors) {
+        if (actor.substr(0, base.size()) == base && (actor.size() == base.size() || actor[base.size()] == '_')) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace CoopSkins
