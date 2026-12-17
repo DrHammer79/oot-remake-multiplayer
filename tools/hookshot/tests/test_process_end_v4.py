@@ -80,6 +80,15 @@ class PatchText(unittest.TestCase):
         for part in re.split(r"^diff --git ", text, flags=re.M)[1:]:
             cls.parts[re.match(r"a/(\S+) b/", part).group(1)] = part
 
+    def test_hunks_are_whole(self):
+        for name, part in self.parts.items():
+            for hunk in re.split(r"^@@ ", part, flags=re.M)[1:]:
+                first, *body = hunk.split("\n")
+                old, new = (int(n or 1) for n in re.match(r"-\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", first).groups())
+                self.assertEqual(body.pop(), "", name)   # (the last line ends with a newline)
+                self.assertEqual((sum(line[:1] in " -" and line != "" for line in body),
+                                  sum(line[:1] in " +" and line != "" for line in body)), (old, new), name)
+
     def test_files(self):
         self.assertEqual(sorted(self.parts), sorted(HOST_FILES + ["host/hos_coop_end.h"]))
 
