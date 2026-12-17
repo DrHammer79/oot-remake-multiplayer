@@ -1352,6 +1352,9 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
       c.position = *sample->position;
       c.position_at = now_us;
     }
+    // fix-regress-hookshot-0144 (review): its own world changes made here before its samples said so, judged once
+    // this sample's Link place is known, so the "far from its Link" rule holds for them too.
+    if (here && sample->scene) release_world_held(id, c, now_us);
     if (sample->age) c.age = *sample->age;
   } else if (const auto* st = std::get_if<PlayerStatus>(&message)) {
     on_status(c, st->flags, now_us);
@@ -2550,8 +2553,10 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   }
   // The switches and gimmicks the others set off here while this game was still loading the scene.
   replay_scene_relays(id, scene, now_us);
-  // fix-regress-hookshot-0144: its own world changes made here before its samples said so.
-  release_world_held(id, c, scene, now_us);
+  // fix-regress-hookshot-0144: world changes held for another scene than this one will never be judged.
+  if (!c.world_held.empty() && c.world_held_scene != scene) {
+    drop_world_held(c, "its samples reached another scene", now_us);
+  }
   // build-sync-net-lanes-0144 P1: their Navi went only to their place (place_only); here, the newest of each one
   // already in this place, so this game shows her look at once, not after the next change or half second.
   for (const auto& [oid, o] : connections_) {
@@ -6672,7 +6677,7 @@ bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3*
   if (scene != c.scene && scene != c.named_before) {
     // fix-regress-hookshot-0144: the samples (another, unreliable channel) may not have reached the scene this reliable
     // change was made in yet: just after a scene load, or a joiner before its first sample (v0.14.3 took them all).
-    // Held until set_scene reaches it (release_world_held); a lying game's change for a scene it is not in never is.
+    // Held until its samples reach it (release_world_held, after that sample's Link place); a lying game's change for a scene it is not in never is.
     if (scene.empty()) {
       why = "another scene";
     } else {
@@ -6709,10 +6714,10 @@ bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3*
   return false;
 }
 
-void Session::release_world_held(ConnectionId id, Connection& c, const std::string& scene, std::uint64_t now_us) {
-  if (c.world_held.empty()) return;
-  if (c.world_held_scene != scene || now_us - c.world_held_since > protocol::spawn_guard::kWorldHeldUs) {
-    drop_world_held(c, "its samples reached another scene", now_us);
+void Session::release_world_held(ConnectionId id, Connection& c, std::uint64_t now_us) {
+  if (c.world_held.empty() || c.world_held_scene != c.scene) return;
+  if (now_us - c.world_held_since > protocol::spawn_guard::kWorldHeldUs) {
+    drop_world_held(c, "its samples reached that scene too late", now_us);
     return;
   }
   auto held = std::exchange(c.world_held, {});
