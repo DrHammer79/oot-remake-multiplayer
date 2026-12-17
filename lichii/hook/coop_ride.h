@@ -42,6 +42,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -230,11 +231,18 @@ public:
     // physics takes the place written), not the pack's stand-in. Present thread.
     void SetNative(bool on) { native_ = on; }
     bool Native() const { return native_; }
+    // design-epona-p4-fail-0144 P3 (c): with the seat on, bit n while player n is shown by their real Player
+    // (CoopPuppet::HorseSeatPlayers), which has a Rider: only their copy is the game's own horse. A player shown by a
+    // pack puppet (no Rider) keeps the stand-in. A change gives a new copy, never under a bound seat. Before Plan.
+    void SetSeatPlayers(std::uint32_t players) { seat_players_ = players; }
+    // Whether this copy key was planned as the stand-in while the seat is on (it is no horse of the game's: not held,
+    // no ride prompt to switch off, no seat). Present thread.
+    bool StandInKey(std::uint64_t key) const { return stand_in_keys_.count(key) != 0; }
     // Read guard: player `number`'s copy was linked by the horse manager: deleted, and not made again for this
     // mount (their next ride, a new key, may be). Present thread.
     void Refuse(std::uint8_t number);
     // The name the log gives a copy: the stand-in's, or the game's own horse.
-    std::string CopyName() const;
+    static std::string CopyName(bool real);
     // design-epona-native-seat-0144 P3: bit n while player n's Link copy is seated on their horse copy
     // (CoopPuppet::HorseSeated: mounting, riding or getting off). Plan keeps that copy where it was last drawn, same
     // key, after their ride is over (off, stale, left, elsewhere, our cutscene) until the seat lets it go: never a
@@ -270,6 +278,7 @@ private:
         std::uint64_t at_us = 0;
         std::uint64_t key = 0;     // P3: the copy's key (a kept copy keeps it)
         std::string actor;         // P3: the copy's actor
+        bool real = false;         // P3: the game's own horse (a kept copy stays what it is)
     };
     std::map<std::uint8_t, Drawn> drawn_;
     std::map<std::uint8_t, std::uint64_t> afoot_since_;  // riding heard, their command on foot since (present thread)
@@ -284,6 +293,8 @@ private:
     Vec3 seat_ = kSeat;                   // guarded
     bool native_ = false;                 // P1: copies are the game's own horse
     std::uint32_t seated_ = 0;            // P3: SetSeated (present thread)
+    std::uint32_t seat_players_ = ~0u;    // P3: SetSeatPlayers (present thread; unset: every player)
+    std::set<std::uint64_t> stand_in_keys_;  // P3: StandInKey (present thread)
     std::map<std::uint8_t, std::uint64_t> ridden_keys_;  // P3: RiddenKeys (present thread)
     static constexpr std::uint8_t kShownKept = 0x20;     // P3: kept for a seat that has not let go yet
     std::map<std::uint8_t, std::uint32_t> refused_;  // present thread: number -> mount not made again
@@ -292,6 +303,7 @@ private:
     struct Serial {
         std::uint32_t serial = 0;
         std::uint32_t mount = 0;
+        bool real = false;
     };
     std::map<std::uint8_t, Serial> serials_;
 };
