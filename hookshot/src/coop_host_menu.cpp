@@ -20,6 +20,7 @@
 
 #include "coop/net/bind_guard.hpp"
 #include "coop/net/client.hpp"
+#include "coop/net/pc_id.hpp"
 #include "coop/protocol/difficulty.hpp"
 #include "coop/protocol/join_password.hpp"
 #include "coop/protocol/messages/player.hpp"
@@ -499,9 +500,16 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
         config.relay_list = config.relay_room.empty() ? std::string() : job.relay_list;   // (the public list: opt-in)
         config.public_game = job.public_game;
         config.public_open_joins = job.open_joins;   // (else start() holds a public game's joiners for the host)
-        // The host's kept bans (player keys; HosCoopHostOptions::bans_file): in force from the start.
-        std::vector<std::string> bans = coop::server::read_ban_file(job.bans_file);
-        config.session.kept_bans = bans;
+        // design-perma-ban-0144: the host's id and kept ban list beside coop.ini (HosCoopHostOptions::bans_file names
+        // the old coop-bans.txt there, read once): in force from the start. This PC's id is read here, at Host only.
+        coop::server::KeptBans bans = coop::server::open_kept_bans(job.bans_file, coop::server::today_utc());
+        if (!bans.note.empty()) Say("coop: host: bans: " + bans.note);
+        coop::server::save_kept_bans(bans);
+        config.session.host_identity = bans.identity;
+        config.session.ban_list = bans.list;
+        config.session.own_pc = coop::net::this_pc().parts_for(bans.identity->public_key());
+        Say("coop: host: PC id: " + std::to_string(config.session.own_pc.size()) + " parts; ban list: " +
+            std::to_string(bans.list->bans()) + " kept");
         config.counts = false;  // the game's log need not have them every 5 s
         config.log_invite = false;  // it holds the join password; the menu shows it
         config.log = [this](const std::string& text) { Say("coop: host: " + text); };
@@ -610,13 +618,7 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
                     Say("coop: host: memory: " + ProcessMemoryText() + "; " + server);
                 });
             }
-            if (!job.bans_file.empty() && host.session() != nullptr) {   // (a new ban by key: kept for next time)
-                std::vector<std::string> now = host.session()->key_bans();
-                if (now != bans) {
-                    coop::server::write_ban_file(job.bans_file, now);
-                    bans = std::move(now);
-                }
-            }
+            coop::server::save_kept_bans(bans);   // (a ban made, linked or lifted: kept for next time)
             std::deque<std::string> pasted;
             std::optional<std::string> new_password;
             {

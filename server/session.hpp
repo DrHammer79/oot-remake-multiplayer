@@ -28,7 +28,9 @@
 #include "coop/protocol/difficulty.hpp"
 #include "coop/protocol/path_probe.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
+#include "ban_list.hpp"
 #include "heroes_villains.hpp"
+#include "player_id.hpp"
 #include "world.hpp"
 
 namespace coop::protocol {
@@ -162,11 +164,19 @@ struct SessionConfig {
   // mid-game, is kicked by the server (held out as any public kick). 0: off.
   std::uint32_t auto_kick_refusals = 20;
   std::uint64_t auto_kick_window_us = 60'000'000;
-  // Bans the host made in earlier sessions, kept by their player key (lobby
-  // ids "k:<hex>", the host's ban file): in force from the start and kept when
-  // the session empties. Names are never kept (one is easy to change, and
+  // design-perma-ban-0144: the host's id (coop-host-key.txt): HOST_ID goes to every joining game, which then proves
+  // its player id (PLAYER_ID); the ban list's network and Steam ids are hashed with it. None: no HOST_ID (games join
+  // with their raw key, as with an older host) and the list's hashes use a key for this run only.
+  std::shared_ptr<const HostIdentity> host_identity;
+  // The host's kept ban list (coop-banlist.txt; its owner writes it when version() moves), in force from the start
+  // and kept when the session empties. None: one for this run only. Names are never kept (one is easy to change, and
   // someone else may have it).
-  std::vector<std::string> kept_bans;
+  std::shared_ptr<BanList> ban_list;
+  // This PC's id parts under host_identity (coop::net::this_pc().parts_for): a game proving one of them is the host's
+  // own (never matched or written down; review 12-17: never "the first in" or "from 127.0.0.1"). Empty: not known.
+  std::vector<protocol::PcPart> own_pc;
+  // Today in days since 1970 (ban dates, a network's 30 days). Unset: the system clock (UTC).
+  std::function<std::int32_t()> today;
   // Players on the host's own network join without the password
   // (docs/protocol.md "Same network"): a proof with the same-network key
   // (protocol::kSameNetworkPassword) is taken from a private address only
@@ -629,6 +639,12 @@ struct Stats {
   std::uint64_t lobby_refused = 0;   // LOBBY_ACTION from a player who does not host
   std::uint64_t lobby_banned = 0;    // HELLOs and LOCAL_JOINs refused: a banned player
   std::uint64_t lobby_bad_key = 0;   // a sealed player key that did not open: the player is known by name
+  // design-perma-ban-0144: player ids and the kept ban list.
+  std::uint64_t players_proved = 0;    // PLAYER_IDs that opened and checked (a per-host player id)
+  std::uint64_t player_id_bad = 0;     // ... that did not open, read or check: no player id (as no key)
+  std::uint64_t player_id_stray = 0;   // ... a second one, or one outside awaiting_proof: dropped
+  std::uint64_t bans_asked = 0;        // joins held for the host: a network, a PC seen with a banned player, an old key
+  std::uint64_t host_not_in = 0;       // joins refused: an empty server window with a ban list, the host not in yet
   std::uint64_t lobby_shared_key = 0;  // a player key another player in has too (a copied kit): by name
   std::uint64_t lobby_mutes_kept = 0;  // ... from the same address: it kept that player's mutes (a restart)
   std::uint64_t kick_held = 0;       // HELLOs refused: kicked from this public game within kick_hold_us
@@ -986,13 +1002,13 @@ class Session {
   Sizes sizes() const;
   // The host's player number; none while the session is empty.
   std::optional<std::uint8_t> host() const;
-  // The bans by player key now (the kept ones and this session's), for the
-  // host's ban file; sorted.
-  std::vector<std::string> key_bans() const;
+  // The host's kept ban list (design-perma-ban-0144; SessionConfig::ban_list, or this run's own).
+  const BanList& ban_list() const { return *bans_; }
   // The server console's moderation (coop_server --dedicated, docs/official-game.md): "/players" (number, name, a
-  // short key id, never an address), "/kick N", "/ban N", "/unban KEYID" (its first 8 or more hex digits),
-  // "/mute N voice|chat", "/unmute N voice|chat". Returns what to print. Acts as the host would, on anyone (the
-  // session's host player too); a ban by key is kept as the host's (key_bans()).
+  // short key id, never an address), "/kick N", "/ban N", "/bans" (the kept list: number, date, name, never an id),
+  // "/unban N" (a number /bans shows; or a this-session ban's key id, 8 or more hex digits), "/mute N voice|chat",
+  // "/unmute N voice|chat". Returns what to print. Acts as the host would, on anyone (the session's host player too);
+  // its bans are kept (ban_list()).
   std::string admin(std::string_view line, std::uint64_t now_us);
   // Whether players hurt each other now (config.pvp, then the host's PVP_MODE).
   bool pvp() const { return pvp_; }
@@ -1092,6 +1108,19 @@ class Session {
     protocol::PathKey path_key{};
     protocol::ProbeWindow path_serials;
     bool path_on_steam = false;   // its last MOVE was to its Steam way (the log says each change once)
+    // design-perma-ban-0144: its PLAYER_ID while awaiting_proof (the first one, sealed until the proof gives the keys);
+    // then what it proved: its player id tag (hex, the list's "p:"), its PC parts for this host (hex), its old key's
+    // proof and the join it is bound to (nonce and both shares); own_pc: one of its PC parts is the server's own.
+    std::optional<std::vector<std::uint8_t>> sealed_player_id;
+    std::string id_p;
+    std::vector<std::string> id_pcs;
+    std::optional<protocol::OldKeyTag> old_key_proof;
+    protocol::JoinNonce id_nonce{};
+    protocol::KeyShare id_client_share{};
+    protocol::KeyShare id_server_share{};
+    bool own_pc = false;
+    // A kept ban found it after it joined (its proven Steam way): taken out at the next tick (run_auto_kicks).
+    bool ban_out = false;
     // While awaiting_proof or held: the HELLO to admit; the nonce it was sent.
     std::optional<protocol::Hello> pending_hello;
     // While held: its knock (JOIN_KNOCK) and since when it waits.
@@ -1556,6 +1585,16 @@ class Session {
   ConnectionId game_of(ConnectionId id) const;
   // A ban of a player known by name (no key, or a key another player had)
   // holds for that name whatever key comes with it.
+  // design-perma-ban-0144: what the list knows c by (its proven ids, its old key, Steam, network; the server's own PC
+  // parts taken out), the gate in admit() (true: it may go on; false: refused or held), today, whether a ban by
+  // `actor` is kept (the console, or a game on the server's own PC), and the line the host sees once per ban and day.
+  BanCandidate ban_candidate(const Connection& c, const std::optional<protocol::PlayerKey>& key) const;
+  bool ban_gate(ConnectionId id, Connection& c, const protocol::Hello& hello,
+                const std::optional<protocol::PlayerKey>& key, bool approved, std::uint64_t now_us);
+  std::int32_t today() const;
+  bool ban_kept_by(std::optional<ConnectionId> actor) const;
+  void tell_turned_away(const std::string& nickname, const BanMatch& m);
+  std::string ban_admin(const std::vector<std::string>& w);
   bool lobby_banned(const std::string& id, const std::string& nickname,
                     std::optional<std::uint32_t> address, const std::string& source = {}) const;
   // design-lobby-sections-0144 phase 2: a Steam guest's ("m:" + 16 hex, its member id hashed with steam_salt_) first.
@@ -1913,6 +1952,12 @@ class Session {
   // player without a key (a last resort: it keeps out everyone behind that
   // router), and never this PC's own (127.x: every relayed player).
   std::map<std::string, std::uint8_t> lobby_mutes_;
+  // design-perma-ban-0144: the kept list (config_.ban_list or this run's), the id it hashes with, whether HOST_ID goes
+  // out, and the "turned away" lines the host was told today (ban number, day: once per ban and day).
+  std::shared_ptr<BanList> bans_;
+  std::shared_ptr<const HostIdentity> ids_;
+  std::set<std::pair<std::size_t, std::int32_t>> told_turned_away_;
+  // This session's own bans (seats, a hand-over host's, a player a ban list could not take): gone when it empties.
   std::set<std::string> banned_ids_;
   std::set<std::uint32_t> banned_addresses_;
   // fix-public-kick-ban-0144: banned relayed guests by source tag (cleared with the bans), and a public game's kick

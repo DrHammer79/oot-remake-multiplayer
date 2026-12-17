@@ -88,6 +88,13 @@ SealedPlayerKey seal_player_key(const std::array<std::uint8_t, 32>& client_to_se
 std::optional<PlayerKey> open_player_key(const std::array<std::uint8_t, 32>& client_to_server,
                                          const SealedPlayerKey& sealed);
 
+// PLAYER_ID's body (design-perma-ban-0144) sealed the same way, under a subkey of its own (another label: never two
+// seals under one key and nonce). open_player_id: nothing when the tag does not match.
+std::vector<std::uint8_t> seal_player_id(const std::array<std::uint8_t, 32>& client_to_server,
+                                         std::span<const std::uint8_t> plain);
+std::optional<std::vector<std::uint8_t>> open_player_id(const std::array<std::uint8_t, 32>& client_to_server,
+                                                        std::span<const std::uint8_t> sealed);
+
 // A public tag of the player key for one use `label` (BLAKE2b keyed by the key, 8 bytes): the same key and label give
 // the same tag, and the tag tells nothing of the key. The Gold Skulltula race (CoopGoldMode::RaceId) names a host's
 // game with it.

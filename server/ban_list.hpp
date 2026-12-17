@@ -7,8 +7,11 @@
 //   ban | 2026-12-17 | Riley | p:<hex> pc:<hex> m:<hex> k:<hex> | net:<hex>@2027-01-16 | +p:<hex> ?pc:<hex>
 //   ok | 2026-12-17 | Riley | p:<hex>
 // p: the player id (per host); pc: a PC id part (per host); m: a Steam account the host's helper proved (hashed with the
-// host's private key); k: an old game's raw player key; kt: a new game's tag of its old key (old "k:" bans still hold);
-// net: a network (address or relay tag, hashed with the host's private key), until the day after "@". A "+" id was added
+// host's key); k: hk of an old ban's raw player key (protocol::old_key_hk; only from coop-bans.txt, read once): it refuses
+// an old game showing that key and a new game proving it; k?: hk of a raw key an OLD game showed after 0.14.4: it refuses
+// only old games showing it, a new game proving it is asked about (anyone who hosted that player before holds the raw
+// key: it must not frame the real player); net: a network (address or relay tag, hashed with the host's key), until
+// the day after "@". A "+" id was added
 // by the game (it refuses, but never adds others: one step only); a "?" id was only seen (the host is asked about it).
 // "ok" = let in although the PC or network matches. Deleting a line undoes it. Lines that do not read and words this
 // build does not know are kept as they are.
@@ -33,7 +36,7 @@ std::string day_text(std::int32_t day);
 std::optional<std::int32_t> day_of(std::string_view text);
 
 struct BanId {
-  std::string kind;   // p, pc, m, k, kt
+  std::string kind;   // p, pc, m, k, k?
   std::string hex;    // lowercase hex
   char mark = 0;      // 0: lasting, '+': added by the game (refuses, never adds), '?': only seen (asks)
   bool operator==(const BanId&) const = default;
@@ -59,8 +62,9 @@ struct BanCandidate {
   std::string p;                 // player id tag (a game that proved one)
   std::vector<std::string> pcs;  // PC id parts (the host's own PC's already taken out)
   std::string m;                 // proven Steam account, hashed
-  std::string k;                 // an old game's raw player key
-  std::string kt;                // a new game's tag of its old key
+  std::string k;                 // an old game (no PLAYER_ID): hk of the raw key it showed
+  // A new game: whether its old key's proof matches this hk (protocol::old_key_proof over its join); unset: no proof.
+  std::function<bool(const std::string& hk_hex)> old_proof;
   std::string net;               // network, hashed
 };
 
@@ -74,7 +78,8 @@ enum class BanVerdict : std::uint8_t {
 struct BanMatch {
   BanVerdict verdict = BanVerdict::none;
   std::size_t number = 0;    // the entry's number (1-based, /bans), 0: none
-  std::string why;           // "same PC", "same player", "same Steam account", "same key", "same network", "PC seen with"
+  std::string why;           // "same PC", "same player", "same Steam account", "same key", "same network", "PC seen with",
+                             // "same old key"
   std::string name;          // the entry's name
   std::string date;          // the entry's date
   bool changed = false;      // the list changed (ids linked, network days started again)
@@ -82,20 +87,17 @@ struct BanMatch {
 
 class BanList {
  public:
-  // A new game's tag of an old raw key (hex in, hex out), so an old "k:" ban holds for it; none: only raw keys match.
-  using KeyTag = std::function<std::string(const std::string& raw_key_hex)>;
-
   static BanList parse(std::string_view text);
   std::string text() const;
-
-  void set_key_tag(KeyTag tag) { key_tag_ = std::move(tag); }
 
   // 4.3 steps 2 to 4 (step 1, the host's own game and PC, is the caller's). network_refuses: a public or official game
   // (a network-only match refuses, nothing added); else it asks. Links new ids into a matched ban (one step only).
   BanMatch check(const BanCandidate& who, std::int32_t today, bool network_refuses);
 
-  // A kept ban of every id given; returns its number (0: the list is full or nothing to ban by).
+  // A kept ban of every id given (an old game's key as "k?"); returns its number (0: the list is full or nothing to
+  // ban by). `old_bans`: hk of the raw keys of coop-bans.txt (read once) as "k:" lines.
   std::size_t add_ban(const BanCandidate& who, std::string_view name, std::int32_t today);
+  std::size_t add_old_ban(const std::string& hk, std::int32_t today);
   // An "ok" line for this player id (Let in anyway); returns its number (0: full or no id).
   std::size_t add_ok(std::string_view p, std::string_view name, std::int32_t today);
   // Takes entry `number` (1-based, as /bans shows) out; false: no such entry.
@@ -111,9 +113,6 @@ class BanList {
   // Bumped on every change, so the owner writes the file only then.
   std::uint64_t version() const { return version_; }
 
-  // A lobby id this ban list knows as banned ("k:<hex>"), for the old key-only callers (tests, the admin's /unban KEYID).
-  bool has_key(std::string_view hex) const;
-  std::size_t number_of_key(std::string_view hex_prefix, std::size_t& found) const;
 
  private:
   struct Line {
@@ -125,7 +124,6 @@ class BanList {
   const Line* entry_line(std::size_t number) const;
 
   std::vector<Line> lines_;
-  KeyTag key_tag_;
   std::uint64_t version_ = 0;
 };
 

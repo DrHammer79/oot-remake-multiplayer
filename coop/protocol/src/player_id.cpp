@@ -18,6 +18,7 @@ constexpr char kPlayerLabel[] = "squadala player id v1";
 constexpr char kPlayerSeedLabel[] = "squadala player seed v1";
 constexpr char kPcLabel[] = "squadala pc part v1";
 constexpr char kOldKeyLabel[] = "squadala old key v1";
+constexpr char kOldProofLabel[] = "squadala old key proof v1";
 constexpr char kTagLabel[] = "squadala player tag v1";
 constexpr std::uint32_t kArgonBlocks = 16 * 1024;   // 16 MiB (chosen)
 constexpr std::uint32_t kArgonPasses = 3;           // (chosen)
@@ -97,7 +98,7 @@ PlayerIdBody make_player_id(const IdSeed& player_secret, const IdPublicKey& host
     if (body.pcs.size() >= kMaxPcParts) break;
     body.pcs.push_back(pc_part_for_host(part, host));
   }
-  if (old_key) body.old_key_tag = old_key_tag(host, *old_key);
+  if (old_key) body.old_key_tag = old_key_proof(old_key_hk(host, *old_key), host, nonce, client_share, server_share);
   return body;
 }
 
@@ -141,8 +142,14 @@ std::optional<PlayerIdBody> read_player_id(std::span<const std::uint8_t> b) {
 
 PcPart pc_part_for_host(const PcHardened& part, const IdPublicKey& host) { return keyed<kPcPartBytes>(host, kPcLabel, part); }
 
-OldKeyTag old_key_tag(const IdPublicKey& host, const PlayerKey& raw_key) {
+OldKeyTag old_key_hk(const IdPublicKey& host, const PlayerKey& raw_key) {
   return keyed<kOldKeyTagBytes>(host, kOldKeyLabel, raw_key);
+}
+
+OldKeyTag old_key_proof(const OldKeyTag& hk, const IdPublicKey& host, const JoinNonce& nonce,
+                        const KeyShare& client_share, const KeyShare& server_share) {
+  const auto msg = signed_bytes(kPlayerLabel, nonce, client_share, server_share, &host);
+  return keyed<kOldKeyTagBytes>(hk, kOldProofLabel, msg);
 }
 
 PlayerKey player_tag(const IdPublicKey& player) {
@@ -173,7 +180,7 @@ bool filler_pc_text(std::string_view text) {
   return std::find(std::begin(kKnown), std::end(kKnown), hex) != std::end(kKnown);
 }
 
-std::optional<PcHardened> harden_pc_text(std::string_view kind, std::string_view text) {
+std::optional<PcHardened> harden_pc_text(std::string_view kind, std::string_view text, const IdPublicKey& host) {
   if (filler_pc_text(text)) return std::nullopt;
   std::string norm;
   for (const char ch : text) {
@@ -183,6 +190,8 @@ std::optional<PcHardened> harden_pc_text(std::string_view kind, std::string_view
   if (!work) return std::nullopt;
   std::string salt = "squadala pc ";
   salt += kind;
+  salt += ' ';
+  salt.append(reinterpret_cast<const char*>(host.data()), host.size());
   crypto_argon2_config config{CRYPTO_ARGON2_ID, kArgonBlocks, kArgonPasses, 1};
   crypto_argon2_inputs inputs{reinterpret_cast<const std::uint8_t*>(norm.data()),
                               reinterpret_cast<const std::uint8_t*>(salt.data()),

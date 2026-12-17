@@ -27,7 +27,9 @@ struct PlayerIdBody {
   IdPublicKey key{};               // the player's public key for this host
   IdSignature signature{};
   std::vector<PcPart> pcs;         // 0 to kMaxPcParts, keyed with the host's key
-  OldKeyTag old_key_tag{};         // BLAKE2b(host key, old raw player key); all 0: no old key
+  // The old player key's proof (review 12-17): BLAKE2b keyed with hk = old_key_hk(host, raw key) over this join's signed
+  // bytes, so it is new on each connection and no lasting id on the wire; all 0: no old key.
+  OldKeyTag old_key_tag{};
   bool operator==(const PlayerIdBody&) const = default;
 };
 
@@ -50,15 +52,19 @@ std::vector<std::uint8_t> player_id_bytes(const PlayerIdBody& body);
 std::optional<PlayerIdBody> read_player_id(std::span<const std::uint8_t> bytes);
 
 PcPart pc_part_for_host(const PcHardened& part, const IdPublicKey& host);
-OldKeyTag old_key_tag(const IdPublicKey& host, const PlayerKey& raw_key);
+// hk: what the ban list keeps of an old raw key (never the raw key), and the proof a new game shows of it.
+OldKeyTag old_key_hk(const IdPublicKey& host, const PlayerKey& raw_key);
+OldKeyTag old_key_proof(const OldKeyTag& hk, const IdPublicKey& host, const JoinNonce& nonce,
+                        const KeyShare& client_share, const KeyShare& server_share);
 // What the server knows a proven player by (its lobby key, "k:" ids, the ban list's "p:"): BLAKE2b-128 of its key.
 PlayerKey player_tag(const IdPublicKey& player);
 
 // A PC id text as read (a MachineGuid, /etc/machine-id, an SMBIOS UUID): filler values (empty, all 0, all F, the
 // makers' known placeholders, two or fewer different digits) count as none.
 bool filler_pc_text(std::string_view text);
-// Argon2id (16 MiB, 3 passes) over the text and its kind ("guid", "uuid"); none: filler, or no memory for it.
-std::optional<PcHardened> harden_pc_text(std::string_view kind, std::string_view text);
+// Argon2id (16 MiB, 3 passes) over the text, salted with its kind ("machine", "board") and the host's public id (review
+// 12-17: no one table serves all hosts; the caller keeps it per host for the run); none: filler, or no memory for it.
+std::optional<PcHardened> harden_pc_text(std::string_view kind, std::string_view text, const IdPublicKey& host);
 
 std::string id_hex(std::span<const std::uint8_t> bytes);
 

@@ -73,9 +73,15 @@ protocol::IdSignature HostIdentity::sign_join(const protocol::JoinNonce& nonce, 
 }
 
 std::string HostIdentity::keyed_hex(std::string_view label, std::span<const std::uint8_t> data) const {
+  // Key separation (review 12-17): a subkey with its own label, never the signing key itself.
+  static constexpr char kHashKey[] = "squadala host hash key v1";
+  std::uint8_t sub[32];
+  crypto_blake2b_keyed(sub, sizeof sub, seed_.data(), seed_.size(), reinterpret_cast<const std::uint8_t*>(kHashKey),
+                       sizeof kHashKey - 1);
   std::uint8_t out[16];
   crypto_blake2b_ctx ctx;
-  crypto_blake2b_keyed_init(&ctx, sizeof out, seed_.data(), seed_.size());
+  crypto_blake2b_keyed_init(&ctx, sizeof out, sub, sizeof sub);
+  crypto_wipe(sub, sizeof sub);
   crypto_blake2b_update(&ctx, reinterpret_cast<const std::uint8_t*>(label.data()), label.size());
   const std::uint8_t zero = 0;
   crypto_blake2b_update(&ctx, &zero, 1);
