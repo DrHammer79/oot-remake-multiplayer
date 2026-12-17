@@ -99,12 +99,12 @@ Mover::Step Mover::Frame(const Facts& f) {
     return out;
 }
 
-Mover::Step Mover::Refused() {
+Mover::Step Mover::Refused(std::string_view why) {
     Step out;
     if (!target_) return out;
     const auto row = proto::hv_place_row(target_->scene);
     const std::string name = row ? std::string(proto::kHvPlaces[*row].name) : target_->scene;
-    out.log.push_back("hv place: #" + std::to_string(target_->number) + " not asked: the map change is off here");
+    out.log.push_back("hv place: #" + std::to_string(target_->number) + " not asked: " + std::string(why));
     out.chat = GiveUpLine(name, target_->host);
     Finish();
     return out;
