@@ -698,6 +698,34 @@ class Kit(unittest.TestCase):
         self.assertIn("scene load began", text)
         self.assertEqual(pr.check_zip(z, USER, PC), "")
 
+    def test_boot_crash_adds_mods_and_size_tables(self):
+        pr.set_choice(self.kit, True)
+        mods = self.game / "mods"
+        (mods / "bigskin" / "romfs" / "Model").mkdir(parents=True)
+        (mods / "bigskin" / "romfs" / "Model" / "Player_Adult.bfres.zs").write_text("x")
+        (mods / "gfx" / "romfs" / "System" / "GameGraphics").mkdir(parents=True)
+        (mods / "gfx" / "romfs" / "System" / "GameGraphics" / "a.byml").write_text("x")
+        (mods / "_hidden").mkdir()
+        (mods / "coop-mods.list").write_text("coop-mods 1\noff gfx\n")
+        run = "4" * 32
+        log = self.log("longshot_log.1.txt", run, ["[hos host] coop: merge: Size tables: for /home/testuser/x",
+                                                   "[hos host] CRASH: hos_fatal"])
+        for name, up in (("crash-20261217T091621Z.txt", 28), ("crash-20261217T101621Z.txt", 900)):
+            (self.game / "bug-reports" / "pending" / name).write_text(
+                f"Longshot crash record 1\nrun_id: {run}\nuptime_s: {up}\nreason: hos_fatal\n"
+                "thread: sead::MainThread\nguest_backtrace: 0x80001000\n")
+            z = self.add([log])
+            text = zip_text(z)["problem-report.txt"]
+            if up < 60:
+                self.assertIn("bigskin: on, serves Model/Player_*", text)
+                self.assertIn("gfx: off, serves System/GameGraphics", text)
+                self.assertNotIn("_hidden", text)
+                self.assertIn("Size tables lines of the crashed run: 1", text)
+                self.assertNotIn("testuser", text)
+                self.assertEqual(pr.check_zip(z, USER, PC), "")
+            else:
+                self.assertNotIn("Mods at the start", text)
+
     def test_report_masked_once(self):
         pr.set_choice(self.kit, True)
         quiet = self.log("longshot_log.1.txt", "1" * 32, ["[hos host] coop: host: player 2 joined: Mido"])

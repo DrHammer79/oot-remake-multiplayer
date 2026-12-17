@@ -651,6 +651,26 @@ $plainLog = New-Log 'longshot_log.30.txt' '30303030303030303030303030303030' @('
 $plainZip = Add-ProblemSendReport $kit 'kit: x' @($plainLog) @($game) 'Testuser' 'TESTPC-01'
 Check ($plainZip -and "$((Read-ZipText $plainZip)['problem-report.txt'])" -notmatch 'OOTRR''s output') 'filter-28: no seed line, no OOTRR output'
 
+# tooling-boot-crash-mods-context-0144: a boot crash brings the Mods list and the run's size table lines; a play crash not
+$bg = Join-Path $tmp 'bootgame'
+New-Item -ItemType Directory -Path (Join-Path $bg 'bug-reports\pending'), (Join-Path $bg 'mods\bigskin\romfs\Model'), (Join-Path $bg 'mods\gfx\romfs\System\GameGraphics'), (Join-Path $bg 'mods\_hidden') -Force | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $bg 'mods\bigskin\romfs\Model\Player_Adult.bfres.zs'), 'x')
+[System.IO.File]::WriteAllText((Join-Path $bg 'mods\gfx\romfs\System\GameGraphics\a.byml'), 'x')
+[System.IO.File]::WriteAllText((Join-Path $bg 'mods\coop-mods.list'), "coop-mods 1`noff gfx`n")
+$bootLog = New-Log 'longshot_log.40.txt' '40404040404040404040404040404040' @('[hos host] coop: merge: Size tables: the game reads the puppet pack''s for C:\Users\Testuser\x', '[hos host] CRASH: hos_fatal')
+foreach ($case in @(@{ Up = 28; Name = 'crash-20261217T091621Z.txt' }, @{ Up = 900; Name = 'crash-20261217T101621Z.txt' })) {
+    [System.IO.File]::WriteAllText((Join-Path $bg "bug-reports\pending\$($case.Name)"), "Longshot crash record 1`r`nrun_id: 40404040404040404040404040404040`r`nuptime_s: $($case.Up)`r`nreason: hos_fatal`r`nthread: sead::MainThread`r`nguest_backtrace: 0x80001000`r`n")
+    $bz = Add-ProblemSendReport $kit 'kit: x' @($bootLog) @($bg) 'Testuser' 'TESTPC-01'
+    $bt = if ($bz) { "$((Read-ZipText $bz)['problem-report.txt'])" } else { '' }
+    if ($case.Up -lt 60) {
+        Check ($bt -match 'Mods at the start .*: 2\r' -and $bt -match 'bigskin: on, serves Model/Player_\*' -and $bt -match 'gfx: off, serves System/GameGraphics') 'boot crash: the Mods list with what each serves'
+        Check ($bt -match 'Size tables lines of the crashed run: 1' -and $bt -match 'C:\\Users\\<user>' -and $bt -notmatch 'Testuser') 'boot crash: the size table lines, masked'
+        Check ($bz -and (Test-ProblemSendZip $bz 'Testuser' 'TESTPC-01') -eq '') 'boot crash: the zip passes the gate'
+    } else {
+        Check ($bz -and $bt -notmatch 'Mods at the start') 'a play crash adds no Mods list'
+    }
+}
+
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }

@@ -788,10 +788,18 @@ class Kit:
         except (OSError, subprocess.SubprocessError):
             return None
         try:
+            self.squadala_dir = Path(home)
             d = json.loads((Path(home) / "install.json").read_text(encoding="utf-8")).get("game_dir", "")
         except (OSError, ValueError, AttributeError):
             return None
         return Path(d) if d and os.path.isdir(d) else None
+
+    def profiles_of(self, game):
+        """The Longshot 4 profile folders that play `game` (Squadala's, and local co-op's), when it is its game."""
+        sq = self.squadala_game()
+        if sq is None or Path(game).resolve() != sq.resolve():
+            return []
+        return [self.squadala_dir / p for p in ("profile", "profileB", "profileC", "profileD")]
 
     def game_dirs(self):
         sq = self.squadala_game()
@@ -1306,6 +1314,144 @@ def ootrr_text(path, mask, user, pc, names):
     return "\r\n".join(out) + "\r\n"
 
 
+# tooling-boot-crash-mods-context-0144 (rows 1589 1590, rca-crash-gfx-scene-null-0144): a crash at boot is most often a
+# mod file that failed its load, and its upload held only the record. A boot crash (crash-*.txt whose uptime_s is under
+# BOOT_CRASH_SECONDS, or a sead::MainThread hos_fatal with a guest frame in the boot's model scene, 0x831dd000-0x831dd4ff)
+# adds to problem-report.txt the Mods tab's list (on / off, which serve GameGraphics or the Player models) and the
+# crashed run's 'Size tables:' lines. (as problem-send.ps1)
+BOOT_CRASH_SECONDS = 60
+BOOT_MODS_MAX = 60
+BOOT_SIZE_MAX = 30
+
+
+def _head(path, n):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return [line.rstrip("\r\n") for _, line in zip(range(n), f)]
+    except OSError:
+        return []
+
+
+def _field(lines, name):
+    return next((m.group(1) for m in (re.match(rf"\s*{name}:\s*(.*?)\s*$", l) for l in lines) if m), "")
+
+
+def boot_crash(path):
+    if not Path(path).name.startswith("crash-"):
+        return False
+    lines = _head(path, 200)
+    uptime = _field(lines, "uptime_s")
+    if re.fullmatch(r"\d{1,9}", uptime) and int(uptime) < BOOT_CRASH_SECONDS:
+        return True
+    return (_field(lines, "reason") == "hos_fatal" and _field(lines, "thread") == "sead::MainThread"
+            and any(re.match(r"\s*guest_backtrace:\s*0x831dd[0-4][0-9a-f]{2}\s*$", l) for l in lines))
+
+
+def mod_off(mods, name):
+    """Whether the Mods tab has `name` (under mods, '/') off, as kit-paths.ps1 Test-KitModListOff: a Longshot 4 profile's
+    profile.json beside mods, else mods/coop-mods.list."""
+    profile = Path(mods).parent / "profile.json"
+    if profile.is_file():
+        toml = re.search(r"""^[ \t]*id[ \t]*=[ \t]*["']([^"'\r\n]*)["']""",
+                         "\n".join(_head(Path(mods) / name / "mod.toml", 200)).split("\n[")[0], re.M)
+        want = toml.group(1) if toml else f"local/{name}"
+        recorded, entries = False, []
+        try:
+            top = json.loads(profile.read_text(encoding="utf-8-sig"))
+            entries, recorded = list(top.get("mods", [])), "mods_recorded" in top
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
+        for e in entries:
+            if isinstance(e, dict) and e.get("id") == want:
+                return not e.get("on", True)
+        return bool(toml) or recorded
+    lines = _head(Path(mods) / "coop-mods.list", 2000)
+    if not lines or lines[0] != "coop-mods 1":
+        return False
+    for line in lines[1:]:
+        state, _, row = line.partition(" ")
+        if state in ("on", "off") and row.lower() == name.lower():
+            return state == "off"
+    return "default off" in lines
+
+
+def mod_rows(mods):
+    """(name under mods, off, what it serves) for each mod folder (contents/<title id>/ too)."""
+    mods = Path(mods)
+    names = []
+    for d in sorted(p for p in mods.iterdir() if p.is_dir()):
+        if d.name.lower() == "contents":
+            names += sorted(f"contents/{t.name}/{m.name}" for t in d.iterdir() if t.is_dir()
+                            for m in t.iterdir() if m.is_dir())
+        elif not d.name.startswith("_"):
+            names.append(d.name)
+    for n in names:
+        romfs = mods / n / "romfs"
+        serves = []
+        if any(p.is_file() for p in (romfs / "System" / "GameGraphics").rglob("*")):
+            serves.append("System/GameGraphics")
+        if any((romfs / "Model").glob("Player_*")):
+            serves.append("Model/Player_*")
+        yield n, mod_off(mods, n), serves
+
+
+def boot_mods_dirs(record, profiles_of=None):
+    """The mods folders of a record's game (<game>/[diagnostics/]bug-reports/pending/<record>): its mods/, and the
+    mods/ of each Longshot 4 profile that plays it (profiles_of(game) gives the profile folders)."""
+    game = Path(record).parent.parent.parent
+    if game.name == "diagnostics":
+        game = game.parent
+    dirs = [game / "mods"] + [Path(p) / "mods" for p in (profiles_of(game) if profiles_of else [])]
+    return [d for d in dirs if d.is_dir()]
+
+
+def boot_context(crashes, logs, mask, user, pc, names, profiles_of=None):
+    """The lines a boot crash adds to problem-report.txt ('' for none)."""
+    boot = [c for c in crashes if boot_crash(c)]
+    if not boot:
+        return ""
+    rec = boot[-1]
+    rows = []
+    for d in boot_mods_dirs(rec, profiles_of):
+        try:
+            for name, off, serves in mod_rows(d):
+                rows.append(f"  [{d.parent.name}] {name}: {'off' if off else 'on'}"
+                            + (f", serves {' and '.join(serves)}" if serves else ""))
+        except OSError:
+            continue
+    out = ["", f"Mods at the start (boot crash; the mods folders as they are at this send, not counted): {len(rows)}"]
+    out += rows[:BOOT_MODS_MAX]
+    head = _head(rec, 200)
+    m = re.match(r"[0-9a-f]{16,}", _field(head, "run_id"))
+    run_id = m.group(0) if m else ""
+    logname = re.split(r"[\\/]", _field(head, "log"))[-1]
+    pick = None
+    for log in logs:
+        top = "\n".join(_head(log, 400))
+        if run_id and re.search(rf"run_id:\s*{run_id}", top):
+            pick = log
+            break
+        if logname and pick is None and Path(log).name == logname and not (run_id and "run_id:" in top):
+            pick = log
+    if pick is None:
+        out.append("Size tables lines: the crashed run's log was not found")
+    else:
+        try:
+            with open(pick, encoding="utf-8", errors="replace") as f:
+                size = [l.strip() for l in f if "Size tables:" in l]
+        except OSError:
+            size = []
+        out.append(f"Size tables lines of the crashed run: {len(size)}")
+        out += [f"  {l}" for l in size[-BOOT_SIZE_MAX:]]
+    masked = []
+    for line in out:
+        m = protect_names(protect(line, mask, user, pc), names)
+        if has_address(m):
+            m = "(a line with an address was left out)"
+        masked.append(m[:300] + "..." if len(m) > 300 else m)
+    return "\r\n".join(masked) + "\r\n"
+
+
 def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=60):
     """The report of the sessions since the last one (and the new crash records), queued as
     problem-send/<date>-<id>.zip; the local coop-report zip is written as before. The queued path or None."""
@@ -1351,6 +1497,10 @@ def add_report(kit, version="", logs=None, game_dirs=None, user="", pc="", wait=
                 + ([""] + tails if tails else [])) + "\r\n"}
         stuck_fs, stuck_coop, stuck_note = (stuck_lines(logs) if any(c.name.startswith("stuck-") for c in crashes)
                                             else ([], [], ""))
+        try:
+            files["problem-report.txt"] += boot_context(crashes, logs, mask, user, pc, names, kit.profiles_of)
+        except (OSError, UnicodeError):
+            pass
         for n, c in enumerate(crashes, 1):
             name = re.sub(r"-\d+-\d+(?=\.txt$)", "", c.name)
             text = name + "\r\n" + crash_text(c, mask, user, pc, names)
