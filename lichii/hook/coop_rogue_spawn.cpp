@@ -522,6 +522,14 @@ std::size_t Spawner::Unbound(std::uint64_t now_ms) const {
     }));
 }
 
+std::size_t Spawner::Waiting() const {
+    std::size_t n = 0;
+    for (const Batch& b : batches_) {
+        n += b.run ? b.waiting : 0;
+    }
+    return n;
+}
+
 std::optional<std::uint64_t> Spawner::Recycle(std::uint64_t address) {
     if (address == 0) {
         return std::nullopt;

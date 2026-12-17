@@ -187,6 +187,10 @@ void SetLocalEvent(bool in_event, bool ours);
 // The last SetLocalEvent's in_event (design-copy-giveup-retry-0141: the spawn director's create lines say it).
 bool LocalEvent();
 
+// Trial of Courage (rca-trial-no-enemies-0144): whether Share(no session) still has a run's enemies to look after (the
+// run's end clears its list and marks), or the dev switch asks for its walk. Two atomic loads; any thread.
+bool RogueBusy();
+
 // Network thread, from the session's on_event: takes the object messages.
 void OnEvent(const coop::net::Event& event);
 

@@ -351,6 +351,40 @@ TEST_CASE("rogue spawn: the arena table (P1): only an arena's scene, never the f
     }
 }
 
+TEST_CASE("rogue spawn: rca-trial-no-enemies: every arena has floor markers, Barinade's start point finds one in the room") {
+    for (const char* arena :
+         {"BarinadeStage", "GanondorfStage", "StalfosWeakStage", "HyruleField_Child", "HyruleField_Adult"}) {
+        CAPTURE(arena);
+        CHECK_FALSE(rs::ArenaSpots(arena).empty());
+    }
+    CHECK(rs::FieldExits().size() >= 10);
+    for (const Marker& m : rs::ArenaSpots("BarinadeStage")) {
+        CHECK(m.at[2] < -92.7f);  // the fight room's side of its door: never the corridor
+    }
+    // Standing still where the run puts him: a marker in the room, with no learned point at all.
+    Player link;
+    link.at = {42.41f, 102.01f, -98.14f};
+    link.fz = -1.0f;
+    const std::vector<Player> players{link};
+    const auto spot = rs::PickSpot(rs::ArenaSpots("BarinadeStage"), players, {}, 2.0f);
+    REQUIRE(spot.has_value());
+    CHECK((*spot)[2] < -92.7f);
+}
+
+TEST_CASE("rogue spawn: rca-trial-no-enemies: a run's entries with no spot are counted, the dev command's are not") {
+    rs::Spawner s;
+    const std::vector<Player> players{At(0, 0)};
+    s.AddRun("BarinadeStage", rw::kKinds[0], 1, 0);
+    s.AddRun("BarinadeStage", rw::kKinds[0], 2, 0);
+    s.Add("BarinadeStage", rw::kKinds[0], 3, 0, std::nullopt);
+    CHECK(s.Pulse(1000, {}, players, {}) == 0);
+    CHECK(s.Waiting() == 2);
+    CHECK(s.Unbound(1000) == 0);
+    const auto ring = Ring(15.0f, 12);
+    s.Pulse(2000, ring, players, {});
+    CHECK(s.Waiting() == 0);
+}
+
 // ---- design-rogue-field-arena phase F0 (measure only): the parsers, the line formats and the watches ----
 
 TEST_CASE("rogue field F0: field scenes, the hour, the centre and ring lines") {
