@@ -23,6 +23,7 @@
 #include "coop_mods_tab.h"
 #include "coop_pause_menu.h"
 #include "coop_testinput.h"
+#include "hos_coop_host.h"
 #include "hos_coop_menu.h"
 #include "mod_temp.h"
 
