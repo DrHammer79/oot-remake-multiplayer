@@ -162,6 +162,7 @@ Kind KindOf(ar::Kind k) {
     case ar::Kind::ability: return Kind::ability;
     case ar::Kind::upgrade: return Kind::upgrade;
     case ar::Kind::combo: return Kind::combo;
+    case ar::Kind::item: break;   // (never reached: Built leaves item rows out until P1b)
     }
     return Kind::weapon;
 }
@@ -184,6 +185,8 @@ struct Built {
         for (std::size_t i = 0; i < ar::kRows.size(); ++i) {
             const ar::Row& a = ar::kRows[i];
             if (!a.live || a.trial) continue;
+            // design-rogue-item-upgrades-0144: item rows join the roll with P1b (their kind, Me.items, one element).
+            if (a.kind == ar::Kind::item) continue;
             Row r;
             r.id = static_cast<std::uint8_t>(i + 1);
             r.kind = KindOf(a.kind);
