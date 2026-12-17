@@ -1393,6 +1393,26 @@ public:
             const bool link = !no_link_since_ || view.at - *no_link_since_ < kHoldRelease;
             const std::optional<std::string> scene =
                 hold_scene_.empty() ? std::nullopt : std::optional<std::string>(hold_scene_);
+            // design-boss-softlocks-0144 P2 (coop_quests.h StepLatch): a shared quest step waits from a dungeon
+            // through its end (the load, SageRoom, the next load and arrival event) until our Link stands free.
+            {
+                CoopQuests::StepLatch::Tick tick;
+                if (view.scene) {
+                    tick.scene = std::string_view(*view.scene);
+                    tick.dungeon = CoopDungeon::IsDungeonScene(*view.scene);
+                }
+                tick.link = reading.has_value();
+                tick.in_event = OurLinkInEvent(reading);
+#ifdef COOP_HOOKSHOT
+                tick.title = CoopSave::OnTitle();
+#endif
+                tick.now_ms = SteadyMs();
+                if (const auto why = quest_latch_.Frame(tick)) {
+                    LOG_INFO(Core, "coop: quests: {} (scene {})", CoopQuests::LatchText(*why),
+                             view.scene ? *view.scene : std::string("unread"));
+                }
+            }
+            const bool quest_held = quest_latch_.Holding();
             // Issue 144 (coop_scrub_talk.h): a scrub's destroy flag waits while our
             // Link is in an event (its talk), or the room graph deletes the scrub mid-talk.
             // G1: only an event our Link is in (not another player's replayed here, not the Ocarina).
@@ -1474,7 +1494,7 @@ public:
                 }
             }
             hold.emplace(*shop_view, [link, scene, talk, near, sale_here, sale_scene, sale_on, shop_on, gift_on,
-                                   result_hold, gifts_held](coop::protocol::FlagKey key) {
+                                   result_hold, gifts_held, quest_held](coop::protocol::FlagKey key) {
                 if (key.kind == coop::protocol::FlagKeyKind::key64) {
                     // Row 98(2) trigger guards: a shared key that would raise our asker's trigger (a silver rupee
                     // counter's key, its last token, an ice block) waits until our game has played the event.
@@ -1505,6 +1525,11 @@ public:
                         return true;
                     }
                 }
+                if (CoopQuests::Find(key.hash) != nullptr) {
+                    // P2: asked before the Link/scene check, which let a step go in any load (the Water pad's
+                    // white screen): only the latch decides.
+                    return quest_held;
+                }
                 if (!link || !scene) {
                     return false;
                 }
@@ -1513,9 +1538,6 @@ public:
                 }
                 if (result_hold.Waits(key.hash)) {
                     return true;  // row 98(2): it would delete our asker before our result is set
-                }
-                if (CoopQuests::Find(key.hash) != nullptr) {
-                    return CoopDungeon::IsDungeonScene(*scene);  // a quest step waits outside dungeons
                 }
                 const auto in = CoopDungeon::HeldIn(key.hash);
                 return in && (in->empty() ? CoopDungeon::IsDungeonScene(*scene) : *scene == *in);
@@ -1545,6 +1567,9 @@ public:
             if (loads.starts != 0) {
                 session_->note_save_load_start();
                 load_mend_.save_load_started();  // the save decides which items are new (before its reverts below)
+                if (const auto why = quest_latch_.Reset()) {
+                    LOG_INFO(Core, "coop: quests: {}", CoopQuests::LatchText(*why));
+                }
             }
             if (loads.loads != 0) {
                 // Row 360: the host's own load of a save of its playthrough keeps the group's progress.
@@ -4459,6 +4484,7 @@ private:
     Notices notifier_;
     static constexpr std::chrono::milliseconds kHoldRelease{500};
     std::optional<Clock::time_point> no_link_since_;  // the first frame without our Link (the hold's debounce)
+    CoopQuests::StepLatch quest_latch_;  // design-boss-softlocks-0144 P2: shared quest steps wait from a dungeon to free
     std::string hold_scene_;       // the last scene read, for the hold
     CoopLiveEvents::Decider live_decider_;
     std::mutex live_mutex_;  // the requester runs on the calc thread (CoopSvc caller)
