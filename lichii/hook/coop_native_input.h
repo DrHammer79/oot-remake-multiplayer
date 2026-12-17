@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -101,8 +102,9 @@ inline bool LiveUsesSwitch() {
 // The families of the Player's AS commands (AS/Player_Child and Player_Adult.root.asb: one 471-command table for both
 // ages; read-native-copies-uses-0144 N-U1). Only slot 0 is sampled: a use done while walking plays its *Upper twin on
 // the upper slot with slot 0 "Move", so no family is seen and it stays on the plain-move path (no button given).
-enum class Use : std::uint8_t { none = 0, roll = 1, guard = 2, sword = 3 };
-inline constexpr std::size_t kUseCount = 4;
+// U4 adds spin (charge), jump (jump attack) and hammer (the pound's own commands).
+enum class Use : std::uint8_t { none = 0, roll = 1, guard = 2, sword = 3, spin = 4, jump = 5, hammer = 6 };
+inline constexpr std::size_t kUseCount = 7;
 struct LiveUse {
     std::string_view command;
     Use use;
@@ -127,6 +129,24 @@ inline constexpr LiveUse kLiveUses[] = {
     {"StepCut", Use::sword},
     {"StepCutApproach", Use::sword},
     {"SwordStopped", Use::sword},
+    // U4 (N-U1 names). Spin / charge: held B after a swing or the stick turn (one chain with the swing, Chained).
+    {"ChargeWait", Use::spin},
+    {"ChargeMove", Use::spin},
+    {"ChargeAttack", Use::spin},
+    {"ChargeAttackReverse", Use::spin},
+    // Jump attack (A while Z-targeting; the CutAfter* pair is the swing it lands into).
+    {"CutJumpSt", Use::jump},
+    {"CutJumpEd", Use::jump},
+    {"CutJumpLand", Use::jump},
+    {"CutAfterJumpSt", Use::jump},
+    {"CutAfterLand", Use::jump},
+    // Hammer only: the pound's after-hit and the swing that finds no ground (its swings are the CutS* above).
+    {"CutHammerAfter", Use::hammer},
+    {"CutHammerNoGround", Use::hammer},
+    // Never a family: DekuStickIgnition (no press starts it: the stick touches a fire, and the copy's stick twin is
+    // chemical NoHit, so it cannot light here; their donor shows it); DekuNutThrow (N-U2: the nut's create was not
+    // traced, so it cannot be refused without a game patch: the nut throw stays their donor's and their nut the
+    // owner's stand-in); the Stick swings are CutS* with the stick twin in hand.
 };
 inline Use UseOf(std::string_view command) {
     for (const LiveUse& u : kLiveUses) {
@@ -139,8 +159,34 @@ inline const char* UseName(Use u) {
         case Use::roll: return "roll";
         case Use::guard: return "guard";
         case Use::sword: return "sword";
+        case Use::spin: return "spin";
+        case Use::jump: return "jump";
+        case Use::hammer: return "hammer";
         default: return "none";
     }
+}
+
+// The families a weapon swings in (U4): the swing's piece carries the hit (N-U3), so each needs every hit-carrying piece
+// worn on the copy to be its harmless _CopyGear twin (CoopPuppet::ArmedHarmless).
+constexpr bool Armed(Use u) { return u == Use::sword || u == Use::spin || u == Use::jump || u == Use::hammer; }
+// The families whose own feel (the pound's and the spin's camera shake, rumble) would reach our pad and camera: live
+// only while this game refuses a copy's feel requests (hookshot's copy ctx phase 2, coop_copy_feel.h: FeelGuardOn).
+constexpr bool NeedsFeelGuard(Use u) { return u == Use::spin || u == Use::jump || u == Use::hammer; }
+// One chain: a swing that becomes a charge, a jump attack that lands into a swing, a hammer swing into its pound. The
+// game goes from one to the next on the SAME press (B held), so the press already given and its held level carry over:
+// no new edge is needed and nothing is released between them.
+constexpr bool Chained(Use a, Use b) { return a != Use::none && b != Use::none && (a == b || (Armed(a) && Armed(b))); }
+
+// U4: the copy feel guard, set by the runtime that has it (hookshot: copy ctx on + refuse on + the three feel wraps
+// installed; else off, and the NeedsFeelGuard families stay their donor's), and the feel requests it refused in a
+// copy's update (any copy: the Planner's live use line takes them while one of its armed uses is live). Any thread.
+inline std::atomic<bool>& FeelGuardOn() {
+    static std::atomic<bool> on{false};
+    return on;
+}
+inline std::atomic<std::uint32_t>& FeelRefused() {
+    static std::atomic<std::uint32_t> n{0};
+    return n;
 }
 
 // The released word's bits as the read builds them (coop_player_input.h, Frame): pressed/held bit i is controller bit
@@ -218,8 +264,8 @@ public:
             Leave();
             return 0;
         }
-        if (use != use_) {
-            let_go_ |= held_;  // another family: the old levels end
+        if (use != use_ && !Chained(use_, use)) {
+            let_go_ |= held_;  // another family: the old levels end (a chain keeps them: Chained)
             held_ = 0;
             to_give_ = 0;
         }

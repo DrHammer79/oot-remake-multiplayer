@@ -138,7 +138,9 @@ constexpr std::uint64_t kOurLiftStaleMs = 250;  // the glue says it each frame: 
 // family of that real Player's own command (Director::LiveOwn) and bit n: it wears its sword's _CopyGear twin.
 std::array<std::atomic<std::uint8_t>, 32> g_live_use{};
 std::array<std::atomic<std::uint8_t>, 32> g_live_own{};
-std::atomic<std::uint32_t> g_live_sword_ok{0};
+std::atomic<std::uint32_t> g_live_sword_ok{0};    // U4: ArmedHarmless of the worn pieces (every Armed family)
+std::atomic<std::uint32_t> g_live_hammer_worn{0};  // U4: a hammer worn (its CutS* swings need the feel guard)
+static_assert(CoopPuppet::kLiveUseFamilies == CoopNativeInput::kUseCount);
 // U1/U2: the pack's gear twins (SetNativeGear), sorted.
 std::mutex g_native_gear_mutex;
 std::vector<std::string> g_native_gear;
@@ -4194,14 +4196,17 @@ std::optional<std::string> Director::LiveOwn(Slot& slot, const std::optional<std
     if (player == 0 || player >= 32) return own;
     const auto own_use = static_cast<std::uint8_t>(own ? CoopNativeInput::UseOf(*own) : CoopNativeInput::Use::none);
     g_live_own[player].store(own_use, std::memory_order_relaxed);
-    const std::uint32_t bit = 1u << player;
-    if (slot.worn[0].ends_with("_CopyGear")) {
-        g_live_sword_ok.fetch_or(bit, std::memory_order_relaxed);
-    } else {
-        g_live_sword_ok.fetch_and(~bit, std::memory_order_relaxed);
-    }
+    // U4: every hit-carrying piece worn must be its twin (not only slot 0's: the hammer and the stick hang in other
+    // slots and swing under the same CutS* commands).
+    SetLiveSwordOk(player, ArmedHarmless(slot.worn));
+    SetLiveHammerWorn(player, HammerWorn(slot.worn));
     const std::uint8_t live = g_live_use[player].load(std::memory_order_relaxed);
-    if (own_use != 0 && (own_use == live || own_use == slot.live_use)) {
+    namespace ni = CoopNativeInput;
+    const auto own_u = static_cast<ni::Use>(own_use);
+    // (a chain: the copy may be a step ahead of or behind their player, a swing vs its charge; a family it may not
+    // play live here never counts as shown)
+    if (own_use != 0 && LiveFamilyAllowed(player, own_use) &&
+        (ni::Chained(own_u, static_cast<ni::Use>(live)) || ni::Chained(own_u, static_cast<ni::Use>(slot.live_use)))) {
         slot.live_use = own_use;  // (its tail: it may end a little after their player's)
         return std::string();     // shown: its own use of their confirmed press
     }
@@ -9855,10 +9860,9 @@ bool Planner::LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_sta
     ni::Use use = ni::Use::none;
     if (eligible && settings_.live_uses && ni::LiveUsesSwitch() && !r.downed && fresh) {
         use = ni::UseOf(cmd);
-        // A copy must never deal damage of its own: the sword only with its harmless twin worn (U2), else their donor.
-        if (use == ni::Use::sword && (g_live_sword_ok.load(std::memory_order_relaxed) & (1u << n)) == 0) {
-            use = ni::Use::none;
-        }
+        // A copy must never deal damage of its own: an armed family only with every swung piece its harmless twin
+        // (U2), and the pound / spin / jump only while this game refuses a copy's feel (U4); else their donor.
+        if (use != ni::Use::none && !LiveFamilyAllowed(n, static_cast<std::uint8_t>(use))) use = ni::Use::none;
         if (use != ni::Use::none && (h.uses_off & (1u << static_cast<unsigned>(use))) != 0) use = ni::Use::none;
     }
     const ni::Gates::State state = gates.Of(n);
@@ -9879,11 +9883,15 @@ bool Planner::LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_sta
     } else {
         const auto u = static_cast<std::uint8_t>(use);
         if (u != h.use) {
-            if (h.use != 0) gates.Leave(n);
+            // U4: a chain (a swing into its charge, a jump attack into its landing swing) goes on with the press
+            // already given: the copy has kLiveUseMatchMs from the step to follow it into the new family.
+            const bool chain = h.use != 0 && ni::Chained(static_cast<ni::Use>(h.use), use) && !h.use_fallback &&
+                               h.use_given_ms != 0;
+            if (h.use != 0 && !chain) gates.Leave(n);
             h.use = u;
             h.use_cmd.clear();
             h.use_since_ms = now_ms;
-            h.use_given_ms = 0;
+            h.use_given_ms = chain ? now_ms : 0;
             h.use_matched = false;
             h.use_fallback = h.use_fallback || !can_start;  // (starts on their donor: stays there)
         }
@@ -9923,26 +9931,35 @@ bool Planner::LiveUse(const Remote& r, MovesHold& h, bool eligible, bool can_sta
         }
     }
     // The 5 s line per player, only when something happened.
+    // U4: the copy feel the guard refused (any copy's; counted for the player whose armed use is live now).
+    const std::uint32_t felt = ni::FeelRefused().exchange(0, std::memory_order_relaxed);
+    if (live && ni::Armed(use)) h.use_feel += felt;
     const ni::ConfirmGate::Counts c = gates.TakeCounts(n);
     for (std::size_t i = 0; i < h.use_given.size(); ++i) h.use_given[i] += c.given[i];
     h.use_dropped += c.dropped;
     if (h.use_line_ms == 0) h.use_line_ms = now_ms;
     if (now_ms - h.use_line_ms >= 5000) {
-        const std::uint32_t given = h.use_given[1] + h.use_given[2] + h.use_given[3];
-        if (given != 0 || h.use_dropped != 0 || h.use_fallbacks != 0) {
+        std::uint32_t given = 0;
+        for (std::size_t i = 1; i < h.use_given.size(); ++i) given += h.use_given[i];
+        if (given != 0 || h.use_dropped != 0 || h.use_fallbacks != 0 || h.use_feel != 0) {
             std::string off;
             for (unsigned i = 1; i < ni::kUseCount; ++i) {
                 if ((h.uses_off & (1u << i)) != 0) off += (off.empty() ? "" : ", ") + std::string(ni::UseName(static_cast<ni::Use>(i)));
             }
-            notes_.push_back("live use: P" + std::to_string(n) + " given " + std::to_string(given) + " edges (roll " +
-                             std::to_string(h.use_given[1]) + ", guard " + std::to_string(h.use_given[2]) + ", sword " +
-                             std::to_string(h.use_given[3]) + "), dropped " + std::to_string(h.use_dropped) +
-                             " unconfirmed, matched " + std::to_string(h.use_matches) + ", donor fallbacks " +
-                             std::to_string(h.use_fallbacks) + " (family off: " + (off.empty() ? "none" : off) + ")");
+            std::string by;
+            for (unsigned i = 1; i < ni::kUseCount; ++i) {
+                by += (i == 1 ? "" : ", ") + std::string(ni::UseName(static_cast<ni::Use>(i))) + " " +
+                      std::to_string(h.use_given[i]);
+            }
+            notes_.push_back("live use: P" + std::to_string(n) + " given " + std::to_string(given) + " edges (" + by +
+                             "), dropped " + std::to_string(h.use_dropped) + " unconfirmed, matched " +
+                             std::to_string(h.use_matches) + ", donor fallbacks " + std::to_string(h.use_fallbacks) +
+                             ", copy feel refused " + std::to_string(h.use_feel) + " (family off: " +
+                             (off.empty() ? "none" : off) + ")");
         }
         h.use_line_ms = now_ms;
         h.use_given = {};
-        h.use_dropped = h.use_matches = h.use_fallbacks = 0;
+        h.use_dropped = h.use_matches = h.use_fallbacks = h.use_feel = 0;
     }
     return live;
 }
@@ -10925,6 +10942,26 @@ std::uint8_t LiveUseOf(std::uint8_t player) {
 
 void SetLiveOwnUse(std::uint8_t player, std::uint8_t use) {
     if (player < 32) g_live_own[player].store(use, std::memory_order_relaxed);
+}
+
+void SetLiveHammerWorn(std::uint8_t player, bool worn) {
+    if (player >= 32) return;
+    if (worn) {
+        g_live_hammer_worn.fetch_or(1u << player, std::memory_order_relaxed);
+    } else {
+        g_live_hammer_worn.fetch_and(~(1u << player), std::memory_order_relaxed);
+    }
+}
+
+bool LiveFamilyAllowed(std::uint8_t player, std::uint8_t use) {
+    namespace ni = CoopNativeInput;
+    if (player >= 32) return false;
+    const auto u = static_cast<ni::Use>(use);
+    const std::uint32_t bit = 1u << player;
+    if (ni::Armed(u) && (g_live_sword_ok.load(std::memory_order_relaxed) & bit) == 0) return false;
+    const bool feel = ni::NeedsFeelGuard(u) ||
+                      (u == ni::Use::sword && (g_live_hammer_worn.load(std::memory_order_relaxed) & bit) != 0);
+    return !feel || ni::FeelGuardOn().load(std::memory_order_relaxed);
 }
 
 void SetLiveSwordOk(std::uint8_t player, bool ok) {
