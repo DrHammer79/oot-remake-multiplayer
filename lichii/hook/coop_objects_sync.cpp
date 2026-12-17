@@ -2700,9 +2700,9 @@ std::size_t Sync::EventPartnersOurs(std::uint64_t now_us) const {
 }
 
 Sync::PartnerWhy Sync::EventPartnerWhy(const Object& o) const {
-    // A boss runs its own changes in our event already (CoopBossNative::SetEvent; row 130: its owner's
-    // motion waits meanwhile, CopiesRunningOwn) and keeps its fight's owner; a fish keeps the lure rules
-    // (issue 151).
+    // A boss or its part keeps its fight's owner, and runs our event here all the same: one with a brain through
+    // CoopBossNative::SetEvent (row 130: its owner's motion waits meanwhile, CopiesRunningOwn), one without (Ganon's
+    // Crystal) through ActsInOurEvent. A fish keeps the lure rules (issue 151).
     if (IsBossOrPart(o.name) || o.fish) {
         return PartnerWhy::none;
     }
@@ -2726,6 +2726,10 @@ Sync::PartnerWhy Sync::EventPartnerWhy(const Object& o) const {
         return PartnerWhy::townsperson;
     }
     return PartnerWhy::none;
+}
+
+bool Sync::ActsInOurEvent(const Object& o) const {
+    return in_event_ && o.event_member.value_or(false) && IsBossOrPart(o.name);
 }
 
 std::vector<Sync::Partner> Sync::EventPartnerList(std::uint64_t now_us) const {
@@ -3395,6 +3399,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             notes_.emplace_back(o.name + ": its own rally ball flies here: its attack goes on, no boss turn (row 211)");
         }
         o.rally_held = rally_held;
+        if (s.event_member.value_or(false) && !o.event_member.value_or(false) && IsBossOrPart(o.name) &&
+            OwnerOf(o.id) != 0 && OwnerOf(o.id) != self) {
+            notes_.emplace_back(o.name + ": our event binds it: its owner's animation and place wait (ActsInOurEvent)");
+        }
         o.event_member = s.event_member;  // row 97
         o.refused = s.refused;            // design-pause-run-v2 phase 3
         o.sensor_in_area = s.sensor_in_area;  // row 138(8)
@@ -6805,6 +6813,9 @@ void Sync::Poses(std::uint64_t now_us, std::vector<PoseWrite>& out) const {
         if (owner == owners_.end() || owner->second.player == 0 || owner->second.player == self_) {
             continue;
         }
+        if (ActsInOurEvent(o)) {
+            continue;  // our event places it; after it, eased to its owner's place (row 347)
+        }
         // Shown as late as its owner's puppet (report 37: that owner's delay, coop_show_delay.h).
         const std::uint64_t behind = BehindUs(owner->second.player);
         const std::uint64_t t = now_us > behind ? now_us - behind : 0;
@@ -7045,6 +7056,11 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         }
         const auto owner = owners_.find(o.id);
         if (owner == owners_.end() || owner->second.player == 0 || owner->second.player == self_) {
+            continue;
+        }
+        // Our event waits for the animation it gave it: the owner's frame set on it at each sample put Ganon's Crystal
+        // back in 'C01_Tail' for the owner's whole scene, and our first shot could not end (the Draw prompt 50 s late).
+        if (ActsInOurEvent(o)) {
             continue;
         }
         const Received& last = o.received.back();
