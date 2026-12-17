@@ -1847,6 +1847,54 @@ Error decode_body(Reader& r, NaviState& m) {
   return check_navi_state(m);
 }
 
+// MIRROR_BODY (design-boss-darklink-morpha-0144 B2): u8 player, u32 epoch (not 0), u8 flags (bit 0 on; others refused),
+// scene (string), place 3 x f32, yaw f32, animation (string), frame f32. On: scene 1 to 64 characters, animation 1 to
+// kMaxMirrorAnimationChars, place each within kMaxMirrorPlace, yaw within kMaxMirrorYaw, frame 0 to kMaxMirrorFrame.
+// Off: scene empty or 1 to 64, animation empty, place, yaw and frame zero.
+Error check_mirror_body(const MirrorBody& m) {
+  if (!valid_player_or_self(m.player_number) || m.epoch == 0) return Error::bad_value;
+  if ((m.flags & ~kMirrorOn) != 0) return Error::bad_value;
+  if (!all_finite(m.place) || !std::isfinite(m.yaw) || !std::isfinite(m.frame)) return Error::bad_value;
+  const bool on = (m.flags & kMirrorOn) != 0;
+  if (on) {
+    if (m.scene.empty() || m.animation.empty()) return Error::bad_value;
+    for (float f : m.place) {
+      if (std::fabs(f) > kMaxMirrorPlace) return Error::bad_value;
+    }
+    if (std::fabs(m.yaw) > kMaxMirrorYaw || m.frame < 0.0f || m.frame > kMaxMirrorFrame) return Error::bad_value;
+  } else if (!m.animation.empty() || m.place != Vec3{} || m.yaw != 0.0f || m.frame != 0.0f) {
+    return Error::bad_value;
+  }
+  COOP_TRY(check_string(m.animation, kMaxMirrorAnimationChars));
+  return check_string(m.scene, kMaxSceneChars);
+}
+
+Error encode_body(const MirrorBody& m, Writer& w) {
+  COOP_TRY(check_mirror_body(m));
+  w.u8(m.player_number);
+  w.u32(m.epoch);
+  w.u8(m.flags);
+  w.str(m.scene);
+  for (float f : m.place) w.f32(f);
+  w.f32(m.yaw);
+  w.str(m.animation);
+  w.f32(m.frame);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, MirrorBody& m) {
+  m = MirrorBody{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u32(m.epoch));
+  COOP_READ(r.u8(m.flags));
+  COOP_TRY(r.str(m.scene, kMaxSceneChars));
+  for (float& f : m.place) COOP_READ(r.f32(f));
+  COOP_READ(r.f32(m.yaw));
+  COOP_TRY(r.str(m.animation, kMaxMirrorAnimationChars));
+  COOP_READ(r.f32(m.frame));
+  return check_mirror_body(m);
+}
+
 Error check_player_input(const PlayerInput& m) {
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   for (float f : m.view) {
@@ -5297,6 +5345,7 @@ MessageType type_of(const Message& message) {
       MessageType::grab_state, MessageType::event_ring,
       MessageType::enemy_sound,
       MessageType::peer_offer, MessageType::peer_link, MessageType::peer_end,
+      MessageType::mirror_body,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -5406,6 +5455,7 @@ std::string type_name(std::uint16_t type) {
     case MessageType::pvp_native: return "PVP_NATIVE";
     case MessageType::navi_sample: return "NAVI_SAMPLE";
     case MessageType::navi_state: return "NAVI_STATE";
+    case MessageType::mirror_body: return "MIRROR_BODY";
     case MessageType::player_input: return "PLAYER_INPUT";
     case MessageType::party_wait_mode: return "PARTY_WAIT_MODE";
     case MessageType::player_form: return "PLAYER_FORM";
@@ -5466,6 +5516,7 @@ std::uint8_t channel_of(MessageType type) {
     case MessageType::player_ride:
     case MessageType::navi_sample:
     case MessageType::navi_state:
+    case MessageType::mirror_body:
     case MessageType::player_input:
     case MessageType::form_moves:
     case MessageType::test_payload:
@@ -5656,6 +5707,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::pvp_native:
     case MessageType::horse_hit:
       return channel == kChannelOwnership;
+    case MessageType::mirror_body:  // (on: samples; off: session, reliable)
     case MessageType::test_payload:
       return channel == kChannelSession || channel == kChannelPlayerSamples;
   }
@@ -5719,6 +5771,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::player_ride:
     case MessageType::navi_sample:
     case MessageType::navi_state:
+    case MessageType::mirror_body:
     case MessageType::player_input:
     case MessageType::test_payload:
     case MessageType::join_partner:
@@ -5828,7 +5881,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, PvpHit> || std::is_same_v<T, PvpHurt> ||
                       std::is_same_v<T, DungeonEvent> || std::is_same_v<T, SwitchState> || std::is_same_v<T, StoryEnd> ||
                       std::is_same_v<T, DoorPlay> ||
-                      std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> || std::is_same_v<T, NaviState> ||
+                      std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> || std::is_same_v<T, NaviState> || std::is_same_v<T, MirrorBody> ||
                       std::is_same_v<T, PlayerInput> ||
                       std::is_same_v<T, OcarinaNote> || std::is_same_v<T, OcarinaSound> || std::is_same_v<T, OcarinaBend> ||
                       std::is_same_v<T, PlatformClock> ||
@@ -6000,6 +6053,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::player_ride: return decode_as<PlayerRide>(body, out);
     case MessageType::navi_sample: return decode_as<NaviSample>(body, out);
     case MessageType::navi_state: return decode_as<NaviState>(body, out);
+    case MessageType::mirror_body: return decode_as<MirrorBody>(body, out);
     case MessageType::player_input: return decode_as<PlayerInput>(body, out);
     case MessageType::time_of_day: return decode_as<TimeOfDay>(body, out);
     case MessageType::object_group: return decode_as<ObjectGroup>(body, out);

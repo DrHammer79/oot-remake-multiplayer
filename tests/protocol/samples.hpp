@@ -226,6 +226,8 @@ inline std::vector<Message> every_message() {
   all.push_back(NaviSample{3, 0, {}, {0, 0, 0, 1}});
   all.push_back(NaviState{0, kNaviAttentionEnemy, kNaviLockingOn, 0, {}});
   all.push_back(NaviState{2, kNaviAttentionNone, kNaviHidden, 5, {0.1f, 1.9f, -0.4f}});
+  all.push_back(MirrorBody{0, 1, kMirrorOn, "WaterTemple", {-77.9f, 125.5f, -60.0f}, 1.5f, "Wait", 12.5f});
+  all.push_back(MirrorBody{3, 2, 0, "WaterTemple", {}, 0.0f, "", 0.0f});
   all.push_back(PlayerForm{0, 1, true, "Enemy_Stalchild", "HyruleField"});
   all.push_back(PlayerForm{4, 7, false, "", ""});
   {
