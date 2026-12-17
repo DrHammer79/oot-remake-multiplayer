@@ -270,7 +270,12 @@ std::uint64_t Page::MinusPad(std::uint64_t buttons, std::uint64_t down) {
         if ((down & right) != 0 && strip_.lit == kMapCategory) {
             minus_tab_ = 0, minus_slide_ = 1;
             MinusTabMoved();
-            if (minus_native_) return buttons & ~swallow_;   // (the game's: the Map sequence opens CoopMenu_00)
+            if (minus_native_) {   // (the game's: the Map sequence opens CoopMenu_00)
+                // (on every read while held: the game reads the pad several times a frame, and its step may take a
+                // later read than this one; a held R is no new press, so no second step for the game or for ours)
+                minus_pass_ |= down & right;
+                return buttons & ~swallow_;
+            }
             strip_sound_ = CoopMenuNav::kSoundTabRight;
             swallow_ |= buttons & ~kPadPassed;
             return buttons & kPadPassed & ~swallow_;
@@ -358,7 +363,7 @@ std::uint64_t Page::MinusPad(std::uint64_t buttons, std::uint64_t down) {
     }
     // (ours shows: its page has the pad; B (on the tab's own rows), + and - stay the game's, which close or change
     // the menu)
-    const std::uint64_t game = kPadB | kPadPlus | kPadMinus;
+    const std::uint64_t game = kPadB | kPadPlus | kPadMinus | minus_pass_;   // (and the R / ZR that opened ours)
     swallow_ |= buttons & ~game;
     return buttons & game & ~swallow_;
 }
@@ -442,6 +447,7 @@ std::uint64_t Page::OnPad(std::uint64_t buttons, std::uint64_t now_ms) {
     const std::uint64_t repeated = minus_repeat_.Presses(buttons, now_ms, vertical) & ~down;
     minus_repeated_ = repeated;
     swallow_ &= buttons;   // (let go: the game gets it again)
+    minus_pass_ &= buttons;   // (the R / ZR that opened ours: let go, a new one is ours)
     if (CanMinus(now_ms)) {   // (the - menu: its tabs of ours)
         return MinusPad(buttons, minus_tab_ >= 0 && typing_ < 0 ? down | repeated : down);
     }
