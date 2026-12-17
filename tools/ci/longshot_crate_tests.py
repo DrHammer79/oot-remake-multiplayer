@@ -29,12 +29,6 @@ SKIP = {
          "left this test's budgetUsed at 0.25 (2 ms of 8; 0.04 of 50); no patch touches game/crates/script or "
          "services/inspect.rs"),
     ],
-    "build-driver": [
-        ("folder::tests::an_install_with_a_base_links_the_files_that_are_the_bases",
-         "upstream timing: the base's data/b is rewritten at the same size inside one mtime tick of its install, so its "
-         "stat still matches the note and it is linked, (2, 2) for (2, 1) (Build full 49819041015; passed in "
-         "49825125528); our patches touch only build-driver's bug_report.rs"),
-    ],
 }
 # Tests that fail by chance on a busy runner but also hold real checks, so they are not left out: when one is the ONLY
 # failure of its crate it runs again, alone, at most RERUNS times; still red = the job is red. Re-check at a new PIN-v4.
