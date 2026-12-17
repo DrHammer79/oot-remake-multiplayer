@@ -108,6 +108,7 @@ class Link {
   std::uint16_t server_port_ = 0;
   LobbyType lobby_type_ = LobbyType::kFriends;
   std::string proto_, host_name_;
+  std::string host_room_;   // HOST's room (design-lobby-sections-0144): a public game's, said in its lobby data
   std::map<SteamId, Peer> peers_;
   std::map<SteamId, std::uint64_t> pending_;   // session asked, not (yet) a lobby member: until when to recheck
   int next_number_ = 1;
@@ -126,7 +127,8 @@ class Link {
   std::map<SteamId, std::uint64_t> link_pending_;
   std::vector<std::uint8_t> buf_;
   // Steam friends (phase 2): the friends' lobbies still to answer (lobby -> the friend's Steam name), until when.
-  std::map<SteamId, std::string> list_wait_;
+  // design-lobby-sections-0144: per lobby, my friends seen in it (id -> Steam name): it is said only when its owner is one.
+  std::map<SteamId, std::map<SteamId, std::string>> list_wait_;
   std::uint64_t list_until_ = 0;
   int listed_ = 0;
 };

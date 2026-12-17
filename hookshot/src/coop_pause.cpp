@@ -1791,7 +1791,8 @@ void Act(const Request& r) {
     case Request::Kind::kRefreshFound:   // (the Find page's list asked again: the relay's rooms, or this network's games)
         if (g_menu.find_steam()) {   // (the Steam friends: asked again; design-steam-relay-0144 phase 2)
             SteamFriends().AskNow();
-        } else if (g_native && g_menu.title()) {   // (the title's list: both kinds)
+        } else if (g_native && g_menu.title()) {   // (the title's list: every kind; All: the friends' too)
+            if (g_menu.section() == CoopPauseMenu::Section::kAll) SteamFriends().AskNow();
             CoopRoomList::AskNow();
             CoopLanNet::Forget();
         } else if (g_menu.find_online()) {
@@ -2401,19 +2402,27 @@ bool g_finding = false;
 void RefreshFound(std::uint64_t now) {
     const bool want = (g_shown || g_native) && (g_menu.page() == CoopPauseMenu::Page::kFind ||
                                                 g_menu.page() == CoopPauseMenu::Page::kFindOptions);   // (P2: its options page keeps the list fresh)
-    const bool steam = want && g_menu.find_steam();
+    // design-lobby-sections-0144: the menu's one section value says which lists are heard; the title's All hears all
+    // three (the friends' games first, word "Steam friend")
+    using Section = CoopPauseMenu::Section;
+    const Section section = g_menu.section();
+    const bool title = g_native && g_menu.title();
+    const bool all = title && section == Section::kAll;
+    const bool steam = want && section == Section::kFriends;
+    bool friends_shown = false;
     {
         static bool steam_looking = false;
-        if (steam || steam_looking) {   // (no Steam friends list ever shown: nothing of it is touched)
+        const bool look = steam || (want && all);
+        if (look || steam_looking) {   // (no Steam friends list ever shown: nothing of it is touched)
             static const std::string program = CoopSteamLink::HelperFile();
-            SteamFriends().Look(program, steam);
-            steam_looking = steam;
+            friends_shown = look && !program.empty();
+            SteamFriends().Look(program, friends_shown);
+            steam_looking = friends_shown;
         }
     }
-    if (steam) {
-        if (g_finding) CoopLanNet::Look(false, now), CoopRoomList::Look(CoopRoomList::Viewer::kMenu, false, now, {});
-        g_finding = false;
-        const CoopSteamLink::FriendsList::Snapshot heard = SteamFriends().Now();
+    // (a game whose host is a Steam friend, named by the friend's Steam name; a public one joined with its room's
+    // public password, none typed)
+    const auto friend_games = [](const CoopSteamLink::FriendsList::Snapshot& heard) {
         const int mine = coop::protocol::kProtocolVersion;
         std::vector<CoopPauseMenu::Menu::Found> games;
         for (const CoopSteamLink::FriendGame& f : heard.games) {
@@ -2426,9 +2435,17 @@ void RefreshFound(std::uint64_t now) {
             g.same_version = f.protocol == mine;
             g.why = g.joinable ? std::string() : CoopPauseTab::ListWhy(0, 0, f.protocol, mine);
             g.steam = true;
+            g.is_public = f.kind == 'p' && !f.room.empty();
+            g.steam_room = g.is_public ? f.room : std::string();
             games.push_back(std::move(g));
         }
-        g_menu.SetFound(std::move(games), heard.state);
+        return games;
+    };
+    if (steam) {
+        if (g_finding) CoopLanNet::Look(false, now), CoopRoomList::Look(CoopRoomList::Viewer::kMenu, false, now, {});
+        g_finding = false;
+        const CoopSteamLink::FriendsList::Snapshot heard = SteamFriends().Now();
+        g_menu.SetFound(friend_games(heard), heard.state);
         return;
     }
     if (!want) {
@@ -2437,16 +2454,32 @@ void RefreshFound(std::uint64_t now) {
         return;
     }
     g_finding = true;
-    // (the title's list: both kinds at once, this network's first; the overlay's: the one its List row says)
-    const bool both = g_native && g_menu.title();
-    const bool online = g_menu.find_online();
-    CoopLanNet::Look(both || !online, now);
-    CoopRoomList::Look(CoopRoomList::Viewer::kMenu, both || online, now, g_menu.options().relay);
+    // (the title's list: All = every kind at once, the friends' first, then this network's; the overlay's: the one its
+    // Section row says)
+    const bool both = title;
+    const bool online = section != Section::kNear;
+    const bool near_heard = title ? all || section == Section::kNear : !online;
+    const bool rooms_heard = title ? all || section == Section::kPublic : online;
+    CoopLanNet::Look(near_heard, now);
+    CoopRoomList::Look(CoopRoomList::Viewer::kMenu, rooms_heard, now, g_menu.options().relay);
     std::vector<CoopPauseMenu::Menu::Found> games;
     std::string state;
     const int mine = coop::protocol::kProtocolVersion;
     if (both) {
-        for (const CoopLan::Heard& h : CoopLanNet::Games(now)) {
+        // (All: a friend's public game once, as the friend's row: the relay's room of the same name left out; a Steam
+        // FAIL is never said here, only in Friends)
+        const auto lower = [](std::string s) {
+            for (char& c : s) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+            return s;
+        };
+        std::vector<std::string> friend_rooms;
+        if (friends_shown) {
+            games = friend_games(SteamFriends().Now());
+            for (const auto& g : games) {
+                if (!g.steam_room.empty()) friend_rooms.push_back(lower(g.steam_room));
+            }
+        }
+        for (const CoopLan::Heard& h : near_heard ? CoopLanNet::Games(now) : std::vector<CoopLan::Heard>{}) {
             const bool full = h.game.max > 0 && h.game.players >= h.game.max;
             games.push_back({h.game.name + "'s game",
                              full && h.game.protocol == mine
@@ -2456,7 +2489,8 @@ void RefreshFound(std::uint64_t now) {
                              h.game.max, h.game.protocol == mine, false, false,
                              CoopPauseTab::ListWhy(h.game.players, h.game.max, h.game.protocol, mine)});
         }
-        for (const CoopRoomList::Room& r : CoopRoomList::Now().rooms) {
+        for (const CoopRoomList::Room& r : rooms_heard ? CoopRoomList::Now().rooms : std::vector<CoopRoomList::Room>{}) {
+            if (std::find(friend_rooms.begin(), friend_rooms.end(), lower(r.room)) != friend_rooms.end()) continue;
             const bool full = r.max > 0 && r.players >= r.max;
             // (another version: which one it runs, row fix-join-rows-blocked; the player's report read "Other version"
             // on every room as the list being broken)
