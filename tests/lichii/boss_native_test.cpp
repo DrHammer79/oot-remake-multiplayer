@@ -7452,6 +7452,32 @@ TEST_CASE("design-boss-softlocks-0144 P3: our seated knuckle with its partner de
     CHECK(t.Totals().throne_stood == Table::kMaxThroneStands);
 }
 
+TEST_CASE("design-boss-softlocks-0144 P3 (review): a stand-up call the frame could not make is asked again, not lost") {
+    FakeGuest g;
+    const std::int32_t sit_verb = 3;
+    g.Write(kBsa + addr::kBsaBrainVerb, &sit_verb, 4);
+    Table t;
+    t.SetOn(true, true);
+    const Boss sits = ThroneWhite(Role::owner, "Sit", true);
+    CHECK(ThroneStands(t, g, Table::kThroneSitSteps - 1, sits) == 0);
+    std::optional<CoopPuppet::Call> c;
+    for (int i = 0; i < 5 && !c; ++i) {
+        t.Publish({sits});
+        c = t.Step(g, false, 0, kMain);  // (due within these frames: asked)
+    }
+    REQUIRE(c);
+    CHECK(c->x[1] == 12);
+    t.Publish({sits});
+    const auto again = t.Step(g, false, 0, kMain);  // (last frame's call not made: asked again at once)
+    REQUIRE(again);
+    CHECK(again->function == kMain + addr::kSetBrainVerb);
+    CHECK(again->x[1] == 12);
+    t.Step(g, true, 0, kMain);
+    CHECK(ThroneStands(t, g, 30, sits) == 0);  // (made: no more until kThroneStandEverySteps)
+    CHECK(t.Totals().throne_stood == 1);
+    CHECK(t.Totals().owner_rechosen == 0);
+}
+
 TEST_CASE("design-boss-softlocks-0144 P3: partner alive, standing up, standing, a copy or event held: nothing") {
     FakeGuest g;
     const std::int32_t sit_verb = 3;
