@@ -50,6 +50,7 @@
 
 #include "coop_objects.h"
 #include "coop_child_probe.h"
+#include "coop_mirror_bodies_game.h"  // design-boss-darklink-morpha-0144 B2: our Dark Link for the others
 #include "coop_drops.h"  // design-drop-owner-roll-0142 P1: the verdict table (CoopDrops::Makers)
 #include "coop_magic_record.h"
 #include "coop_dungeon.h"
@@ -3730,6 +3731,33 @@ public:
                                : CoopEnemyFormsGame::OurFormActor() != 0   ? "form"
                                                                            : "");
             bosses.Publish(list);
+            // design-boss-darklink-morpha-0144 B2: our own Dark Link (the mirror entry, owner or copy) for the others'
+            // bodies of it (coop_mirror_bodies_game.h): its place, facing and slot 0 as this walk read them.
+            {
+                std::optional<CoopMirrorBodies::Ours> ours;
+                for (const CoopBossNative::Boss& b : list) {
+                    if (!bosses.MirrorOn() || b.name != CoopBossMirror::kBoss) {
+                        continue;
+                    }
+                    const auto it = std::find_if(seen.begin(), seen.end(),
+                                                 [&b](const Seen& s) { return s.address == b.actor; });
+                    if (it == seen.end()) {
+                        continue;
+                    }
+                    CoopMirrorBodies::Ours o;
+                    o.actor = b.actor;
+                    o.alive = !b.owner_dead && !b.own_death && !(b.life && *b.life <= 0);
+                    o.place = it->position;
+                    o.yaw = it->rotation ? CoopMirrorBodies::YawOf(*it->rotation) : 0.0f;
+                    if (it->animation) {
+                        o.animation = it->animation->name;
+                        o.frame = it->animation->frame;
+                    }
+                    ours = std::move(o);
+                    break;
+                }
+                CoopMirrorBodiesGame::SetOurs(std::move(ours));
+            }
             TheMover().WantIdleGate(bosses.CopiesGatedIdle());
             for (const auto& [address, state] : sync_.BossVerbsIn()) {
                 // design-enemy-status-looks P1 (C4a): a boss copy we froze plays none of its owner's verbs while the

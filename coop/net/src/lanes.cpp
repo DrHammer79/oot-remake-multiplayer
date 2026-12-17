@@ -25,6 +25,7 @@ Lane lane_of(MessageType type) {
       return Lane::input;
     case MessageType::navi_sample:
     case MessageType::navi_state:
+    case MessageType::mirror_body:  // (design-boss-darklink-morpha-0144 B2: a body's place, like her)
       return Lane::navi;
     case MessageType::object_sample:
     case MessageType::world_move:
