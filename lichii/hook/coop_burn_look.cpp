@@ -46,6 +46,27 @@ bool FreshHandles(CoopPuppet::Guest& guest, std::uint64_t at) {
 
 }  // namespace
 
+bool RealFire(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t main_base) {
+    const std::uint64_t parts = Read64(guest, actor + sa::kActorParts);
+    const std::uint64_t chem = parts != 0 ? Read64(guest, parts + addr::kPartsChemistry) : 0;
+    if (main_base == 0 || chem == 0 || Read64(guest, chem + addr::kChemActor) != actor) return false;
+    std::int8_t pool = -1;
+    std::int16_t index = -1;
+    std::uint32_t serial = 0, live = 0;
+    const std::uint64_t handle = chem + addr::kChemHandle;
+    if (!Read(guest, handle, pool) || !Read(guest, handle + 2, index) || !Read(guest, handle + 4, serial) ||
+        pool < 0 || index < 0) {
+        return false;
+    }
+    const std::uint64_t at = 8 * static_cast<std::uint64_t>(pool);
+    const std::uint64_t bases = Read64(guest, main_base + addr::kPoolBases);
+    const std::uint64_t strides = Read64(guest, main_base + addr::kPoolStrides);
+    const std::uint64_t base = bases != 0 ? Read64(guest, bases + at) : 0;
+    const std::uint64_t stride = strides != 0 ? Read64(guest, strides + at) : 0;
+    return base != 0 && stride != 0 &&
+           Read(guest, base + stride * static_cast<std::uint64_t>(index) + addr::kEventSerial, live) && live == serial;
+}
+
 std::string_view SideName(Side s) {
     return s == Side::owner ? "owner" : "copy";
 }
@@ -55,6 +76,7 @@ std::string_view WhyName(Why w) {
     case Why::ended: return "ended";
     case Why::gone: return "gone";
     case Why::all: return "all";
+    case Why::real: return "real";
     }
     return "?";
 }
@@ -155,6 +177,9 @@ void Look::Frame(std::uint64_t now_ms, const Facts& facts, const Say& say) {
             } else if (!(facts.burning && facts.burning(b.actor) == std::optional<bool>(true))) {
                 b.step = Step::stop;
                 b.why = Why::ended;
+            } else if (facts.real_fire && facts.real_fire(b.actor)) {
+                b.step = Step::stop;   // (it caught fire for real after our start: the game's flame alone)
+                b.why = Why::real;
             }
             ++it;
             continue;

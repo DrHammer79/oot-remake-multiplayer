@@ -44,6 +44,9 @@ void Use(std::uint64_t main) {
                 if (!c) return std::nullopt;
                 return (c->active >> CoopCondProofs::kBurning & 1u) != 0;
             };
+            facts.real_fire = [&guest](std::uint64_t a) {
+                return bl::RealFire(guest, a, g_main.load(std::memory_order_acquire));
+            };
             return bl::TheLook().Next(guest, after_call, result, SteadyMs(), g_main.load(std::memory_order_acquire),
                                       facts, Say);
         });

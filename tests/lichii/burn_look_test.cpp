@@ -221,6 +221,44 @@ TEST_CASE("burn look: a real fire already playing is left alone") {
     CHECK(l.Bodies() == 0);
 }
 
+TEST_CASE("burn look: it catches fire for real while ours plays: ours stops, only the game's flame stays") {
+    Look l;
+    World w;
+    const Enemy e = MakeEnemy(w.g, 0x100000);
+    w.present.insert(e.actor);
+    w.burning[e.actor] = true;
+    // its chemistry component, its flame handle empty; the event pools (pool 1, 0x100 bytes an event)
+    const std::uint64_t chem = 0x180000, bases = 0x190000, strides = 0x191000, events = 0x192000;
+    w.g.Put(w.g.Get<std::uint64_t>(e.actor + sa::kActorParts) + addr::kPartsChemistry, chem);
+    w.g.Put(chem + addr::kChemActor, e.actor);
+    w.g.Put<std::int8_t>(chem + addr::kChemHandle, -1);
+    w.g.Put<std::int16_t>(chem + addr::kChemHandle + 2, -1);
+    w.g.Put<std::uint32_t>(chem + addr::kChemHandle + 4, 0);
+    w.g.Put(kMain + addr::kPoolBases, bases);
+    w.g.Put(kMain + addr::kPoolStrides, strides);
+    w.g.Put(bases + 8, events);
+    w.g.Put<std::uint64_t>(strides + 8, 0x100);
+    w.g.Put<std::uint32_t>(events + 3 * 0x100 + addr::kEventSerial, 42);
+    auto facts = w.facts();
+    facts.real_fire = [&](std::uint64_t a) { return RealFire(w.g, a, kMain); };
+    l.List(e.actor, Side::owner, "Enemy_Moblin", 0);
+    Started(w, ToStart(w, l, e, 0));
+    CHECK(!w.After(l, 0, 0));
+    CHECK(!l.Next(w.g, false, 0, 16, kMain, facts, w.say()));   // not alight: ours stays
+    w.g.Put<std::int8_t>(chem + addr::kChemHandle, 1);
+    w.g.Put<std::int16_t>(chem + addr::kChemHandle + 2, 3);
+    w.g.Put<std::uint32_t>(chem + addr::kChemHandle + 4, 41);
+    CHECK(!l.Next(w.g, false, 0, 32, kMain, facts, w.say()));   // a stale handle: no flame of the game's
+    w.g.Put<std::uint32_t>(chem + addr::kChemHandle + 4, 42);
+    const auto stop = l.Next(w.g, false, 0, 48, kMain, facts, w.say());
+    REQUIRE(stop);
+    CHECK(stop->function == kMain + addr::kStop);
+    CHECK(stop->x[0] == kBlock + Look::kHandles);   // our handles, never the chemistry's
+    CHECK(!w.After(l, 0, 48));
+    CHECK(w.Has("off after 48 ms why=real"));
+    CHECK(l.Bodies() == 0);
+}
+
 TEST_CASE("burn look: no Chemical_Fire key: burn refused for the kind") {
     Look l;
     World w;
