@@ -12,6 +12,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
 #include <chrono>
 #include <mutex>
 #include <cmath>
@@ -68,19 +71,36 @@ struct TypeKind {
 // silent (StatusLooks). design-rogue-conditions-0144: ElectricShock 2 has no entry (no enemy takes it; only Link has its
 // look) and the stun 6 none either (its look on copies is StunLooks', row 344).
 inline constexpr std::array<TypeKind, 3> kTable{
-    TypeKind{CoopCondProofs::kBurning, CoopCondProofs::kBurningLive ? Kind::burning : Kind::none},
+    TypeKind{CoopCondProofs::kBurning, Kind::burning},   // (mapped only while BurnSynced())
     TypeKind{1, Kind::frozen},
     TypeKind{3, Kind::sleep_paralysis}};
 
-constexpr Kind KindOf(int type) {
+// Burning's entry counts once PROOF COND0 passed (kBurningLive), or, before that, in a proof run with
+// LICHII_COOP_ROGUE_DEV=1 (in both games) so the tester can judge its look on the copies (dispatch-0144-3, 12-17 11:21).
+// TestBurnSync: unit tests only.
+inline std::atomic<bool>& TestBurnSync() {
+    static std::atomic<bool> on{false};
+    return on;
+}
+inline bool BurnSynced() {
+    if (CoopCondProofs::kBurningLive) return true;
+    static const bool dev = [] {
+        const char* v = std::getenv("LICHII_COOP_ROGUE_DEV");
+        return v != nullptr && std::strcmp(v, "1") == 0;
+    }();
+    return dev || TestBurnSync().load(std::memory_order_relaxed);
+}
+inline bool Mapped(const TypeKind& t) { return t.kind != Kind::burning || BurnSynced(); }
+
+inline Kind KindOf(int type) {
     for (const TypeKind& t : kTable) {
-        if (t.type == type) return t.kind;
+        if (t.type == type) return Mapped(t) ? t.kind : Kind::none;
     }
     return Kind::none;
 }
-constexpr std::optional<int> TypeOf(Kind kind) {
+inline std::optional<int> TypeOf(Kind kind) {
     for (const TypeKind& t : kTable) {
-        if (t.kind == kind && kind != Kind::none) return t.type;   // (an unproven entry maps to none: no type)
+        if (t.kind == kind && kind != Kind::none && Mapped(t)) return t.type;   // (an unmapped entry: no type)
     }
     return std::nullopt;
 }
