@@ -192,6 +192,22 @@ TEST_CASE("rogue items: Gate: a cond once per enemy per 3 s and never while acti
     CHECK_FALSE(g.Cond(0x10, false, 1000 + ri::kCondCooldownMs - 1));
     CHECK(g.Cond(0x20, false, 1001));          // another enemy
     CHECK(g.Cond(0x10, false, 1000 + ri::kCondCooldownMs));
+    {   // the cooldown counts from the end: a stun on until 5450 holds the next start back until 5450 + the cooldown
+        ri::Gate h;
+        CHECK(h.Cond(0x30, false, 1000));
+        int reads = 0;
+        h.Held(5450, [&](std::uint64_t) { ++reads; return std::optional<bool>(true); });
+        CHECK(reads == 1);
+        CHECK_FALSE(h.Cond(0x30, false, 5451));
+        CHECK_FALSE(h.Cond(0x30, false, 5450 + ri::kCondCooldownMs - 1));
+        CHECK(h.Cond(0x30, false, 5450 + ri::kCondCooldownMs));
+        h.Held(9000 + ri::kCondCooldownMs, [](std::uint64_t) { return std::optional<bool>(false); });   // over: forgotten
+        h.Held(20000, [&](std::uint64_t) { ++reads; return std::optional<bool>(true); });
+        CHECK(reads == 1);   // no entry: no read
+        CHECK(h.Cond(0x40, false, 30000));
+        h.Held(30001, [](std::uint64_t) { return std::nullopt; });   // gone: forgotten
+        CHECK(h.Cond(0x40, false, 30002));
+    }
     // bomb_arrows: one blast an arrow, however many enemies it touches
     CHECK(g.Make("bomb_arrows", 0xa0, 1, 0, 5000));
     CHECK_FALSE(g.Make("bomb_arrows", 0xa0, 1, 0, 5010));
@@ -415,6 +431,41 @@ TEST_CASE("rogue weapons W2: effect rows act only on their .of row's made actors
     }
     CHECK(makes > 270);
     CHECK(makes < 410);
+}
+
+TEST_CASE("design-rogue-stun-burn-0145 S1: a probe made this call is not read this call, on at act5 = watched to its end") {
+    using Say = ri::CondWatch::Say;
+    ri::CondWatch w;
+    w.made_ms = 1000;
+    CHECK(w.Next(true, false, 1000) == Say::none);   // the start's own call: the game has not run
+    CHECK_FALSE(w.first);
+    CHECK(w.Next(true, true, 1016) == Say::none);    // frame 1: after one game update
+    CHECK(w.first);
+    for (int f = 2; f < ri::CondWatch::kFrames; ++f) {
+        CHECK(w.Next(true, true, 1000 + 16 * f) == Say::none);
+        CHECK_FALSE(w.first);
+    }
+    CHECK(w.Next(true, true, 1080) == Say::act5);
+    CHECK(w.watching);
+    CHECK(w.Next(true, true, 3000) == Say::none);
+    CHECK(w.Next(true, false, 5450) == Say::ended);
+    CHECK(w.Ms(5450) == 4450);
+    // Off at act5: no watch. The component gone at frame 1: act5 at once (act1 read there). Never ending: let go.
+    ri::CondWatch off;
+    off.Next(true, false, 0);
+    for (int f = 1; f < ri::CondWatch::kFrames; ++f) off.Next(true, false, 0);
+    CHECK(off.Next(true, false, 0) == Say::act5);
+    CHECK_FALSE(off.watching);
+    ri::CondWatch gone;
+    gone.Next(true, false, 0);
+    CHECK(gone.Next(false, false, 16) == Say::act5);
+    CHECK(gone.first);
+    ri::CondWatch stuck;
+    for (int f = 0; f <= ri::CondWatch::kFrames; ++f) stuck.Next(true, true, 0);
+    REQUIRE(stuck.watching);
+    CHECK(stuck.Next(true, true, ri::CondWatch::kWatchMs) == Say::none);
+    CHECK(stuck.Next(true, true, ri::CondWatch::kWatchMs + 1) == Say::lost);
+    CHECK(stuck.Next(false, false, 1) == Say::lost);
 }
 
 TEST_CASE("design-rogue-conditions-0144: CondFor asks only what the enemy's own setting takes") {
