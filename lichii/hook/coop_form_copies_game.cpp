@@ -1851,7 +1851,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
                 c.position[1] += fc::LiftFor(w.actor);  // (a spirit's fairy over their place)
                 c.place = !fc::HasBsa(w.actor);  // (the caller moves it; a spirit's fairy has no BSA: the director does)
                 c.real = true;    // the pack's own actor by its name, never a stand-in
-                targets.push_back({key, w.player, w.epoch, c.position, w.foe, false, it->second.second, fc::HasBsa(w.actor)});
+                targets.push_back({key, w.player, w.epoch, c.position, w.foe, false, it->second.second, fc::HasBsa(w.actor),
+                                   false, {}, 0.0f, 0});
                 copies.push_back(std::move(c));
                 if (f.asked.insert(key).second) {
                     Say("player " + std::to_string(w.player) + " is a " + w.actor + ": asked at their place");
@@ -1880,12 +1881,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
                 c.position = {b.place[0], b.place[1], b.place[2]};
                 c.place = false;  // (the caller moves it)
                 c.real = true;
-                Shared::Target t{key, b.player, b.epoch, c.position, false, false, CoopMirrorBodies::RowsOfYaw(b.yaw), true};
-                t.mirror = true;
-                t.anim = b.animation;
-                t.frame = b.frame;
-                t.heard_ms = b.heard_ms;
-                targets.push_back(std::move(t));
+                targets.push_back({key, b.player, b.epoch, c.position, false, false, CoopMirrorBodies::RowsOfYaw(b.yaw), true,
+                                   true, b.animation, b.frame, b.heard_ms});
                 copies.push_back(std::move(c));
                 if (f.asked.insert(key).second) {
                     Say("dark link body P" + std::to_string(b.player) + " (epoch " + std::to_string(b.epoch) +
