@@ -152,6 +152,7 @@ void EnetServer::service(std::uint32_t timeout_ms) {
     }
     if (net::full_datagrams_lost(path_marks_[id], *peer, host_->serviceTime)) lost_full.push_back(peer);
     mended_bytes_ += net::mend_waiting_data(*peer);
+    net::cap_resend_waits(*peer, host_->serviceTime);
     const std::size_t outgoing = net::outgoing_bytes(*peer);
     links_[id] = LinkSeen{peer->roundTripTime,
                           static_cast<enet_uint32>(static_cast<std::uint64_t>(peer->packetLoss) * 100 /

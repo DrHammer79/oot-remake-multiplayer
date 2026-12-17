@@ -45,6 +45,7 @@ add_executable(coop_tests
   net/encrypt_loopback_test.cpp
   net/steam_ways_loopback_test.cpp
   net/late_round_test.cpp
+  net/resend_wait_test.cpp
   net/lanes_test.cpp
   net/peer_links_test.cpp
   net/path_pair_test.cpp

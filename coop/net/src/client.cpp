@@ -699,6 +699,7 @@ void Client::service(std::uint32_t wait_ms) {
     // ENet forgets to take thrown-away fragments off its count; past the cap
     // it would refuse (and never acknowledge) the server's packets.
     link_.mended_bytes += mend_waiting_data(*peer_);
+    cap_resend_waits(*peer_, host_->serviceTime);
     link_.waiting_bytes = static_cast<std::uint32_t>(
         std::min<std::size_t>(peer_->totalWaitingData, 0xffffffffu));
     link_.round_trip_ms = peer_->roundTripTime;
