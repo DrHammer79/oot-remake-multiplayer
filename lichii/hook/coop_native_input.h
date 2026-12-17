@@ -184,6 +184,7 @@ public:
         waiting_.clear();
         use_ = Use::none;
         entered_ms_ = 0;
+        entry_given_ = false;
         to_give_ = 0;
         held_ = 0;
         up_ = 0;
@@ -198,8 +199,9 @@ public:
         last_held_ = f.held;
         if (f.pressed != 0) {
             up_ &= static_cast<std::uint16_t>(~f.pressed);  // pressed anew
-            if (use_ != Use::none && now_ms - entered_ms_ <= kConfirmMs) {
-                Confirm(f.pressed);  // their command came first
+            if (use_ != Use::none && !entry_given_ && now_ms - entered_ms_ <= kConfirmMs) {
+                Confirm(f.pressed);  // their command came first (one press per entry: the use's own)
+                entry_given_ = true;
             } else {
                 if (waiting_.size() >= kMaxWaiting) {
                     counts_.dropped += static_cast<std::uint32_t>(std::popcount(waiting_.front().bits));
@@ -225,17 +227,28 @@ public:
         }
         use_ = use;
         entered_ms_ = now_ms;
+        entry_given_ = false;
         Expire(now_ms);
+        // One press per entry: the newest that waited (the one that started this command). Older ones did something
+        // else or nothing in their game (a C item, a door): never given, counted dropped (a copy never uses them).
         std::uint16_t bits = 0;
-        for (const Waiting& w : waiting_) bits |= w.bits;
-        waiting_.clear();
-        if (bits != 0) Confirm(bits);
+        if (!waiting_.empty()) {
+            bits = waiting_.back().bits;
+            waiting_.pop_back();
+            for (const Waiting& w : waiting_) counts_.dropped += static_cast<std::uint32_t>(std::popcount(w.bits));
+            waiting_.clear();
+        }
+        if (bits != 0) {
+            Confirm(bits);
+            entry_given_ = true;
+        }
         return static_cast<std::uint32_t>(std::popcount(bits));
     }
     // Their command left the family: its held levels are released at the next read, nothing more is given.
     void Leave() {
         use_ = Use::none;
         entered_ms_ = 0;
+        entry_given_ = false;
         to_give_ = 0;
         let_go_ |= held_;
         held_ = 0;
@@ -281,6 +294,7 @@ private:
     std::deque<Waiting> waiting_;
     Use use_ = Use::none;
     std::uint64_t entered_ms_ = 0;
+    bool entry_given_ = false;     // this entry gave its one press (another press waits for the next entry)
     std::uint64_t given_ms_ = 0;   // when the last edge was confirmed (the entry's time)
     std::uint16_t to_give_ = 0;    // confirmed, not given yet
     std::uint16_t held_ = 0;       // given and held
