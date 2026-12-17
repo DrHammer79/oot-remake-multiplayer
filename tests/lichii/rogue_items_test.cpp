@@ -416,3 +416,24 @@ TEST_CASE("rogue weapons W2: effect rows act only on their .of row's made actors
     CHECK(makes > 270);
     CHECK(makes < 410);
 }
+
+TEST_CASE("design-rogue-conditions-0144: CondFor asks only what the enemy's own setting takes") {
+    const auto by = [](std::optional<bool> frozen, std::optional<bool> stun, std::optional<bool> burn) {
+        return [=](int t) -> std::optional<bool> {
+            return t == 1 ? frozen : t == 6 ? stun : t == 0 ? burn : std::optional<bool>(false);
+        };
+    };
+    CHECK(ri::CondFor(1, by(true, true, true)) == 1);              // takes ice: frozen
+    // ice cannot hold it: the game's stun, once the stun is proven (COND6); before that nothing
+    const std::optional<int> stun = CoopCondProofs::Live(CoopCondProofs::kStun) ? std::optional<int>(6) : std::nullopt;
+    CHECK(ri::CondFor(1, by(false, true, true)) == stun);
+    CHECK(ri::CondFor(1, by(std::nullopt, true, true)) == stun);   // (unreadable ice: the stun if that reads yes)
+    CHECK_FALSE(ri::CondFor(1, by(false, false, true)));           // neither: nothing asked
+    CHECK_FALSE(ri::CondFor(1, by(false, std::nullopt, true)));
+    CHECK(ri::CondFor(0, by(false, true, true)) == 0);
+    CHECK_FALSE(ri::CondFor(0, by(true, true, false)));            // burn refused: no stun fallback
+    CHECK_FALSE(ri::CondFor(0, by(true, true, std::nullopt)));
+    CHECK(ri::CondFor(6, by(false, true, false)) == 6);
+    CHECK_FALSE(ri::CondFor(6, by(true, false, true)));
+    CHECK_FALSE(ri::CondFor(2, by(true, true, true)));             // ElectricShock: refused (the fake says no)
+}

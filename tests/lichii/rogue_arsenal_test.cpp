@@ -171,10 +171,10 @@ TEST_CASE("rogue arsenal: item rows (design-rogue-item-upgrades-0144 appendix A2
         std::uint32_t l1, l3;
     };
     for (const W3& w : {W3{"flame_hammer", ra::Item::hammer, ra::Element::flame, 0, 40, 100},
-                        W3{"storm_hammer", ra::Item::hammer, ra::Element::storm, 2, 40, 100},
+                        W3{"storm_hammer", ra::Item::hammer, ra::Element::storm, 6, 40, 100},
                         W3{"frost_stick", ra::Item::stick, ra::Element::frost, 1, 20, 50},
-                        W3{"storm_arrows", ra::Item::bow, ra::Element::storm, 2, 20, 50},
-                        W3{"storm_seeds", ra::Item::slingshot, ra::Element::storm, 2, 20, 50},
+                        W3{"storm_arrows", ra::Item::bow, ra::Element::storm, 6, 20, 50},
+                        W3{"storm_seeds", ra::Item::slingshot, ra::Element::storm, 6, 20, 50},
                         W3{"frost_bloom", ra::Item::effect, ra::Element::frost, 1, 30, 70},
                         W3{"flame_bloom", ra::Item::effect, ra::Element::flame, 0, 30, 70}}) {
         INFO(w.id);
@@ -206,7 +206,18 @@ TEST_CASE("rogue arsenal: item rows (design-rogue-item-upgrades-0144 appendix A2
     CHECK(ra::Find("spin_burst")->on_hit.spin_only);
     CHECK(ra::Find("frost_boomerang")->on_hit.cond_type == 1);
     CHECK(ra::Find("flame_blade")->on_hit.cond_type == 0);
-    CHECK(ra::Find("storm_hook")->on_hit.cond_type == 2);
+    CHECK(ra::Find("storm_hook")->on_hit.cond_type == 6);
+    // design-rogue-conditions-0144: no row asks for ElectricShock (2: no enemy takes it); every storm row asks for the
+    // game's stun (6) and is live by its proof (thunder_nut / storm_hook stay trial on U2).
+    for (const ra::Row& r : ra::kRows) {
+        INFO(r.id);
+        CHECK(r.on_hit.cond_type != 2);
+        if (r.element == ra::Element::storm && r.on_hit.block == ra::HitBlock::cond) {
+            CHECK(r.on_hit.cond_type == CoopCondProofs::kStun);
+            CHECK(r.caption.find("shock") == std::string_view::npos);
+        }
+    }
+    CHECK(ra::Find("thunder_nut")->trial);
     CHECK(ra::Find("frost_guard")->on_hit.on_attacker);
     CHECK(ra::Find("storm_blade")->element == ra::Element::storm);
     CHECK(ra::Find("blast_hook")->on_hit.cooldown_ms[2] == 2000);
