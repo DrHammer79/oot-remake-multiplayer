@@ -21,10 +21,11 @@
 #include <string_view>
 
 #include "hos_coop_copy_feel.h"
+#include "hos_coop_copy_shot.h"
 
 namespace CoopCopyFeel {
 
-inline constexpr std::size_t kFeels = 3;
+inline constexpr std::size_t kFeels = 4;   // the three feel requests and (patches-v4 0082) the shoot node
 inline constexpr std::size_t kKinds = 3;      // = CoopCopyCtx::kKinds: copy, seat, named (its Kind order)
 inline constexpr std::size_t kCallers = 256;  // distinct (request, caller, kind) named in the log (more: counted)
 
@@ -34,11 +35,16 @@ struct Row {
     bool refuse;             // phase 2: refused in a copy's update (false: counted only, the fallback)
     std::uint64_t x0;        // the function's own "nothing" answer (hos_coop_copy_feel.h): x0, and x1 when two_regs
     bool two_regs;
+    // design-native-copies-uses-0144 U3: a void function (the shoot node): x0 (x1) are left as they are; the module
+    // writes the node's own done state instead (coop_hookshot.cpp CopyCtxWrite, hos_coop_copy_shot.h).
+    bool keep_x0 = false;
 };
 inline constexpr std::array<Row, kFeels> kRows{
     Row{HOS_COOP_WRAP_FEEL_RUMBLE, "rumble", true, 0, true},                   // x0:x1 0:0, rumble off (main+0xa448f8)
     Row{HOS_COOP_WRAP_FEEL_SHAKE, "camera shake", true, 0xffffffffu, false},   // w0 -1, no shake (main+0x2b8d354)
     Row{HOS_COOP_WRAP_FEEL_NOTICE, "HUD notice", true, 0, false},              // w0 0, nothing queued (main+0x4b427c)
+    // U3 (patches-v4 0082): a copy's shot is never woken here (the owner's stand-in is the one shot); node set done.
+    Row{HOS_COOP_WRAP_COPY_SHOOT, "shot", true, 0, false, true},              // void (main+0x29408a0)
 };
 
 // The row of a wrap id; nullopt for any other id (a save setter's).
