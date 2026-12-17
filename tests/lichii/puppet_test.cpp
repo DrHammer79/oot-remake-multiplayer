@@ -4961,6 +4961,24 @@ TEST_CASE("native copies P3: their drawn pieces go into their real Player's hand
         CHECK(said("native gear: P1 in hand weapon 'Weapon_Stick'") >= 1);   // the 5 s line
         CHECK(said("(slots 0x1 not counted)") >= 1);   // the fights in the 5 s line
     }
+    SUBCASE("every hand piece worn: the fought slot is read again next, so the fight is still counted") {
+        // (review-0144-cv: 7 worn pieces checked in turn come back every 3.5 s, past kFightMs)
+        for (const int s : {1, 2, 3, 4, 5, 6}) {
+            g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotStride * s + addr::kEquipSlotId,
+                        static_cast<std::uint32_t>(10 + s));
+            g.slot_state[s] = addr::kEquipStateAway;
+        }
+        t.gear[1] = "Weapon_Shield_Deku";
+        t.gear[5] = "Item_Slingshot";
+        for (const std::size_t i : {7u, 8u, 9u, 10u}) t.gear[i] = "Item_Boomerang";
+        d.SetInput(Wants({t}));
+        run(6000);
+        CHECK(CoopPuppet::NativeInHand(1) == 0x01);
+        g.slot_state[0] = addr::kEquipStateAway;
+        run(12000);   // (the turn reaches slot 0 within 3.5 s; the fight needs its next read within kFightMs)
+        CHECK(said("N-E1 fight") == 1);
+        CHECK(CoopPuppet::NativeInHand(1) == 0);
+    }
     SUBCASE("put away: not counted, and the Planner shows them on the donor while drawn") {
         t.drawn = std::uint8_t{0x00};
         d.SetInput(Wants({t}));
