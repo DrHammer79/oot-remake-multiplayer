@@ -25,7 +25,7 @@ BONES = [("Root", -1), ("Spine", 0), ("Head", 1), ("Hand_L", 1), ("Hand_R", 1)]
 MATERIALS = [("Mt_Body", ["Mt_Body_Game_Alb"]), ("Mt_Hair", ["Mt_Hair_Game_Alb"])]
 SHAPES = [("Body", 0, 4), ("Hair", 1, 1)]
 # A tunic: a cloth bone of its own and Link's spine (it binds to Link's bones by name), its vest texture.
-TUNIC = {"bones": [("Root", -1), ("Spine", 0), ("Ph_Cloth", 1)], "materials": [("Mt_Vest", ["Mt_Vest_SSKai_Alb"])],
+TUNIC = {"bones": [("Root", -1), ("Spine", 0), ("Ph_Cloth", 1)], "materials": [("Mt_Vest", ["Mt_Vest_TagA_Alb"])],
          "shapes": [("Vest", 0, 4)], "matrix": (0, 1, 2)}
 
 
@@ -387,10 +387,10 @@ class CoopModelsTest(unittest.TestCase):
         return members
 
     def tunic(self, root, item="Armor_Adult_Zora", texes=None, **kw):
-        """A tunic in a model folder: its model naming its own texture (Mt_Vest_SSKai_Alb) and the game's other one."""
+        """A tunic in a model folder: its model naming its own texture (Mt_Vest_TagA_Alb) and the game's other one."""
         tunic = dict(TUNIC, **kw)
         self.put(root, f"romfs/Model/{item}.{item}.bfres.zs", self.plain(fake_model(item, pad=500, **tunic)))
-        for tex, data in (texes if texes is not None else {"Mt_Vest_SSKai_Alb": fake_tex(b"\x02")}).items():
+        for tex, data in (texes if texes is not None else {"Mt_Vest_TagA_Alb": fake_tex(b"\x02")}).items():
             self.put(root, f"romfs/Tex/{tex}.bntx.zs", self.plain(data))
 
     def tunic_skins(self, folder, self_dir=None):
@@ -452,7 +452,7 @@ class CoopModelsTest(unittest.TestCase):
         cases = [
             ({"bones": TUNIC["bones"] + [("Tail", 0)]}, None, "bone Tail is neither"),
             ({"materials": [("Mt_Vest", ["Mt_Vest_Other_Alb"])]}, None, "textures are in neither"),
-            ({}, {"Mt_Vest_SSKai_Alb": fake_tex(), "Mt_Vest_Armor_Adult_Zora_Alb": fake_tex()},
+            ({}, {"Mt_Vest_TagA_Alb": fake_tex(), "Mt_Vest_Armor_Adult_Zora_Alb": fake_tex()},
              "the game has a texture of that name"),
             ({"matrix": (0, 9)}, None, "a skin index names a bone"),
         ]
@@ -464,7 +464,7 @@ class CoopModelsTest(unittest.TestCase):
         folder = self.model("named")
         self.put(folder, "romfs/Model/Armor_Adult_Zora.Armor_Adult_Zora.bfres.zs",
                  self.plain(fake_model("Armor_Adult_Goron", **TUNIC)))
-        self.put(folder, "romfs/Tex/Mt_Vest_SSKai_Alb.bntx.zs", self.plain(fake_tex()))
+        self.put(folder, "romfs/Tex/Mt_Vest_TagA_Alb.bntx.zs", self.plain(fake_tex()))
         self.left_out(folder, "its model is named Armor_Adult_Goron")
         folder = self.model("unknown")
         self.tunic(folder, item="Armor_Adult_Kaiju")
