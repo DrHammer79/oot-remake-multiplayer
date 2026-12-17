@@ -684,14 +684,18 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     here.self = local.self;
     here.max_life = max_life;
     here.max_life_from_others = max_life && *max_life == max_life_from_others.load();
-    if (local.scene) {
-        for (const auto& room : CoopBoss::Rooms()) {  // the scene's boss (a dungeon has one boss room)
-            if (room.scene == *local.scene) {
-                here.boss_ours = CoopObjects::LastBossOurs(CoopBoss::Bodies(room));
-                here.boss_alive = CoopObjects::LastBossAlive(CoopBoss::Bodies(room));
-                here.boss_made = CoopObjects::LastBossAlive(CoopBoss::AppearBodies(room));  // row 361
-                break;
-            }
+    // build-boss-ganondorf-end-0144: the scene's boss (a dungeon's boss room, or Ganondorf's / Ganon's death scene:
+    // without them boss_ours was never known there and Join played the death flow alone: black for every follower).
+    if (const auto sb = local.scene ? CoopBoss::BossOfScene(*local.scene) : std::nullopt) {
+        std::span<const std::string_view> bodies = sb->bodies;
+        if (!sb->later.empty() && (CoopObjects::LastBossOurs(sb->later).has_value() ||
+                                   CoopObjects::LastBossAlive(sb->later).has_value())) {
+            bodies = sb->later;  // Ganon's second half is loaded: it is the boss now
+        }
+        here.boss_ours = CoopObjects::LastBossOurs(bodies);
+        here.boss_alive = CoopObjects::LastBossAlive(bodies);
+        if (sb->room != nullptr) {
+            here.boss_made = CoopObjects::LastBossAlive(sb->appear);  // row 361
         }
     }
     if (local.scene && scenes.DoorEntry()) {
@@ -736,6 +740,14 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             if (scenes.phase(room.index) >= CoopBossScenes::Director::Phase::outro &&
                 (room.scene == *local.scene || scenes.DeathBegunHere(room.index, here))) {
                 for (const auto body : CoopBoss::Bodies(room)) dying.emplace_back(body);
+            }
+        }
+        // build-boss-ganondorf-end-0144: Ganondorf and Ganon (no room): the same, from their death scenes.
+        for (const std::string_view death_scene : {std::string_view("InsideGanonCastle"), std::string_view("FinalBattleField")}) {
+            const auto sb = CoopBoss::BossOfScene(death_scene);
+            if (sb && scenes.phase(sb->row) >= CoopBossScenes::Director::Phase::outro &&
+                (death_scene == *local.scene || scenes.DeathBegunHere(sb->row, here))) {
+                for (const auto body : CoopBoss::AllBodies(*sb)) dying.emplace_back(body);
             }
         }
     }
