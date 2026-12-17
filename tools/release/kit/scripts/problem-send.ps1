@@ -676,7 +676,7 @@ function Test-ProblemBootCrash([string]$Record) {
     [bool](($l -match '^\s*reason:\s*hos_fatal\s*$') -and ($l -match '^\s*thread:\s*sead::MainThread\s*$') -and
         ($l -match '^\s*guest_backtrace:\s*0x831dd[0-4][0-9a-f]{2}\s*$'))
 }
-# The game folder of a record (<game>\[diagnostics\]bug-reports\pending\<record>).
+# A record's game folder: three folders up, one more when that is diagnostics.
 function Get-ProblemRecordGameDir([string]$Record) {
     $dir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $Record))
     if ((Split-Path -Leaf $dir) -eq 'diagnostics') { $dir = Split-Path -Parent $dir }
