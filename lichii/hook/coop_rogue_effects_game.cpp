@@ -638,7 +638,9 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
 }
 
 // The Life step's judgement of P0a's made actors (below LifeStep).
-re::Judged Judge(std::uint64_t life, std::uint64_t by, std::int32_t sum, std::uint64_t link_life, bool frozen);
+// 'made' (enemy_hit only): the table row of the fire whose actor hit (design-rogue-weapon-upgrades-0144 W2, W9).
+re::Judged Judge(std::uint64_t life, std::uint64_t by, std::int32_t sum, std::uint64_t link_life, bool frozen,
+                 const re::Row** made);
 
 void UseCaller() {
     static const bool registered = [] {
@@ -838,21 +840,26 @@ std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<
     const std::uint64_t by = attacker();
     const std::uint64_t link_life = g_link_life.load(std::memory_order_acquire);
     const bool frozen = life != link_life && FrozenNow(life);   // P2c shatter / ice_arrow
-    const re::Judged j = Judge(life, by, sum, link_life, frozen);
+    const re::Row* made = nullptr;
+    const re::Judged j = Judge(life, by, sum, link_life, frozen, &made);
     const bool ours = j.why != re::Judged::Why::not_ours;
     // P1a: Nayru's Ward and Hylian Fortitude on our Link, Goron's Might on our hits (after the row's own percent).
     if (life != 0 && life == link_life) {
         return CoopRogueEffectsLinkGame::OnOurLink(j.sum, by, ours);
     }
     // design-rogue-item-upgrades-0144 4.1: a hit of one of our items (never a made actor's: Judge said not ours) takes
-    // its SCALE rows here, before Might; its MAKE / COND go to the calc thread.
-    const std::int32_t item_sum = ours ? j.sum : CoopRogueItemsGame::OnHit(life, j.sum, by, strength);
+    // its SCALE rows here, before Might; its MAKE / COND go to the calc thread. design-rogue-weapon-upgrades-0144 W2: a
+    // made actor's enemy hit takes the effect rows of its fire's row the same way (after the row's own pct).
+    const std::int32_t item_sum = !ours                 ? CoopRogueItemsGame::OnHit(life, j.sum, by, strength)
+                                  : made != nullptr     ? CoopRogueItemsGame::OnMadeHit(life, j.sum, by, made->id, j.fire)
+                                                        : j.sum;
     return CoopRogueEffectsLinkGame::OnOther(life, item_sum, by, ours, frozen);
 }
 
 namespace {
 
-re::Judged Judge(std::uint64_t life, std::uint64_t by, std::int32_t sum, std::uint64_t link_life, bool frozen) {
+re::Judged Judge(std::uint64_t life, std::uint64_t by, std::int32_t sum, std::uint64_t link_life, bool frozen,
+                 const re::Row** made) {
     Hits& h = TheHits();
     std::lock_guard lock(h.mutex);
     if (h.attribution.Size() == 0 && h.fires.empty()) {
@@ -866,6 +873,9 @@ re::Judged Judge(std::uint64_t life, std::uint64_t by, std::int32_t sum, std::ui
         if (auto f = h.fires.find(j.fire); f != h.fires.end()) {
             ++f->second.hits;
             f->second.shattered += j.shattered ? 1 : 0;
+            if (made != nullptr) {
+                *made = CoopRogueArsenal::Find(f->second.id);   // (an item row's blast: its own id, never a .of)
+            }
         }
         break;
     case re::Judged::Why::self_dropped:

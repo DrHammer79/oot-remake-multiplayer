@@ -102,12 +102,13 @@ CoopRogueArsenal::Item Family(std::uint8_t item) {
     return CoopRogueArsenal::FamilyOf(static_cast<CoopRogueArsenal::Item>(item));
 }
 
-// Item upgrades: I own another row of `row`'s item family (`element_only`: another ELEMENT row of it).
+// Item upgrades: I own another row of `row`'s item family (`element_only`: another ELEMENT row of it). Effect rows
+// (W2) are one family per .of: Bomb Bloom's rows build on each other, not on Din's Ember's.
 bool OwnsOtherOfFamily(const Row& row, const Me& me, std::span<const Row> table, bool element_only) {
     for (const auto& [id, level] : me.owned) {
         if (id == row.id || level <= 0) continue;
         const Row* r = RowOf(table, id);
-        if (r != nullptr && r->kind == Kind::item && Family(r->item) == Family(row.item) &&
+        if (r != nullptr && r->kind == Kind::item && Family(r->item) == Family(row.item) && r->of == row.of &&
             (!element_only || r->element != kNoElement)) {
             return true;
         }
@@ -131,7 +132,11 @@ std::uint32_t Weight(const Row& row, const Me& me, std::span<const Row> table) {
     if (row.kind == Kind::combo && (!AtMax(row.partner_a, me, table) || !AtMax(row.partner_b, me, table))) return 0;
     if (row.kind != Kind::combo && ReplacedByMine(row.id, me, table)) return 0;
     if (row.kind == Kind::item) {
-        if (!me.HasItem(row.item)) return 0;   // (an item I do not have: never offered)
+        if (row.of != 0) {   // (W2 effect row: its weapon row owned, and not replaced by a combo of mine)
+            if (me.Owned(row.of) <= 0 || ReplacedByMine(row.of, me, table)) return 0;
+        } else if (!me.HasItem(row.item)) {
+            return 0;   // (an item I do not have: never offered)
+        }
         if (row.element != kNoElement && OwnsOtherOfFamily(row, me, table, true)) return 0;   // (one each)
     }
     std::uint32_t w = row.base_weight;
@@ -222,6 +227,7 @@ struct Built {
                 static_assert(static_cast<int>(ar::Item::effect) < kMostItems, "coop_rogue_level: Me::items");
                 r.item = static_cast<std::uint8_t>(a.item);
                 r.element = a.element == ar::Element::none ? kNoElement : static_cast<std::uint8_t>(1 + static_cast<int>(a.element));
+                r.of = IdOf(a.of);   // (W2: an effect row's weapon row; 0 for every other row)
             }
             rows.push_back(r);
         }

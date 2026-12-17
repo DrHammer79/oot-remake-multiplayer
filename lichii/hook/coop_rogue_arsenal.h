@@ -157,6 +157,10 @@ struct Row {
     Element element = Element::none;
     OnHit on_hit{};
     std::string_view caption{};
+    // design-rogue-weapon-upgrades-0144 W2: an effect row (item Item::effect) names the weapon row of this table whose
+    // made actors' hits it acts on (OnMadeHit). Never on any other row; an item row's own bomb is never a weapon row's
+    // actor, so an effect row's blast never takes an effect row again (no chains).
+    std::string_view of{};
     // Every table fills a Row by field name (designated initializers): a new field can never shift another's numbers.
 };
 
@@ -452,6 +456,30 @@ inline constexpr std::array kRows{
         .live = true, .proof = "weapon W1, W2", .item = Item::bombs, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{150, 200, 300}, .chance = Levels{100, 100, 100}},
         .caption = "Your bombs blast harder"},
+    // design-rogue-weapon-upgrades-0144 section 4 (W2): Bomb Bloom's own upgrades and the trial weapons' (effect rows,
+    // .of the weapon row whose made actors' hits they act on; live only while that row is). Order on a made hit:
+    // the row's pct, then these SCALE rows, then Might. bloom_echo: once per bomb, 400 ms after the hit.
+    Row{.id = "bloom_powder", .name = "Big Bloom", .kind = Kind::item, .max_level = 2, .ages = Ages::both,
+        .live = true, .proof = "weapon W9", .item = Item::effect, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{125, 150}, .chance = Levels{100, 100}},
+        .caption = "Bomb Bloom blasts harder", .of = "bomb_bloom"},
+    Row{.id = "bloom_echo", .name = "Second Bloom", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
+        .live = true, .proof = "weapon W9; facts 6, 9 (Runner bombs never chain)", .item = Item::effect,
+        .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{34, 67, 100}, .count = Levels{1, 1, 1}, .thing = "Item_Bomb", .set_off = true, .delay_ms = 400},
+        .caption = "What Bomb Bloom hits may blast again", .of = "bomb_bloom"},
+    Row{.id = "ember_heart", .name = "Din's Fury", .kind = Kind::item, .max_level = 2, .ages = Ages::both,
+        .live = false, .proof = "weapon W9; arsenal N1", .trial = true, .item = Item::effect, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{125, 150}, .chance = Levels{100, 100}},
+        .caption = "Din's Ember burns hotter", .of = "dins_ember"},
+    Row{.id = "chu_powder", .name = "Chu Fury", .kind = Kind::item, .max_level = 2, .ages = Ages::both,
+        .live = false, .proof = "weapon W9; arsenal N2", .trial = true, .item = Item::effect, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::scale, .pct = Levels{125, 150}, .chance = Levels{100, 100}},
+        .caption = "Your Bombchus blast harder", .of = "chu_pack"},
+    Row{.id = "aftershock", .name = "Aftershock", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
+        .live = false, .proof = "weapon W9; arsenal N1", .trial = true, .item = Item::effect, .element = Element::none,
+        .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{25, 50, 75}, .count = Levels{1, 1, 1}, .thing = "Item_Bomb", .set_off = true},
+        .caption = "What the tremor hits may blast", .of = "megaton_tremor"},
 };
 
 constexpr const Row* Find(std::string_view id) {
@@ -496,9 +524,19 @@ constexpr bool ItemRowOk(const Row& r) {
     }
     if ((h.block == HitBlock::cond) != (h.cond_type >= 0) || h.cond_type >= 17 ||
         (h.block == HitBlock::cond) != (r.element != Element::none) || (h.on_attacker && h.block != HitBlock::cond) ||
-        ((h.spin_only || h.finisher_only) && FamilyOf(r.item) != Item::sword) || (h.spin_only && h.finisher_only) ||
-        r.item == Item::effect) {  // (effect rows come with W2's .of)
+        ((h.spin_only || h.finisher_only) && FamilyOf(r.item) != Item::sword) || (h.spin_only && h.finisher_only)) {
         return false;
+    }
+    // W2: .of only on an effect row, and it names a weapon row (the made actors' row); an effect row is live only while
+    // its .of row is (trial with it).
+    if ((r.item == Item::effect) == r.of.empty()) {
+        return false;
+    }
+    if (r.item == Item::effect) {
+        const Row* of = Find(r.of);
+        if (of == nullptr || of->kind != Kind::weapon || (r.live && !of->live)) {
+            return false;
+        }
     }
     for (int l = 1; l <= r.max_level; ++l) {
         const auto i = static_cast<std::size_t>(l - 1);
