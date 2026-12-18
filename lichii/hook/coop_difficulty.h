@@ -189,6 +189,11 @@ enum class Kind : std::uint8_t {
     rogue_enemy_life = 8,
     rogue_enemy = 9,
 };
+// An attacker kind whose hit on Link is an enemy's (not a player's, PvP): the Damage scale, the pick screen's Shield and
+// the Trial's Link effects all go by this one list (build-unhide-trial-0144: the Shield lacked rogue_enemy).
+constexpr bool HitsAsEnemy(Kind by) {
+    return by == Kind::enemy || by == Kind::folded_enemy || by == Kind::boss || by == Kind::rogue_enemy;
+}
 // The fold_key of a rogue kind's slot: hp_pct << 16 | damage_pct.
 constexpr std::uint64_t RoguePercents(std::uint16_t hp_pct, std::uint16_t damage_pct) {
     return (std::uint64_t{hp_pct} << 16) | damage_pct;
@@ -273,7 +278,7 @@ public:
         if (kind == Kind::our_link_life) {
             const Slot* a = Find(attacker());
             const Kind by = a == nullptr ? Kind::none : static_cast<Kind>(a->kind.load(std::memory_order_acquire));
-            if (by == Kind::enemy || by == Kind::folded_enemy || by == Kind::boss || by == Kind::rogue_enemy) {
+            if (HitsAsEnemy(by)) {
                 const std::uint16_t pct =
                     by == Kind::enemy         ? values.damage_pct
                     : by == Kind::boss        ? values.boss_damage_pct

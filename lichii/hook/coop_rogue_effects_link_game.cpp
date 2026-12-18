@@ -517,8 +517,7 @@ std::int32_t OnOurLink(std::int32_t sum, std::uint64_t attacker, bool ours) {
     }
     if (CoopPvp::On()) {
         const auto by = CoopDifficulty::TheKinds().Of(attacker);
-        if (by != CoopDifficulty::Kind::enemy && by != CoopDifficulty::Kind::folded_enemy &&
-            by != CoopDifficulty::Kind::boss) {
+        if (!CoopDifficulty::HitsAsEnemy(by)) {
             return sum;  // (PvP: another player's hit is not an enemy's)
         }
     }

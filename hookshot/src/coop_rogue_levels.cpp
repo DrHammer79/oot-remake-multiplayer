@@ -460,7 +460,7 @@ std::int32_t Shield(std::uint64_t life, std::int32_t sum, const std::function<st
         const bool ours = kinds.Of(life) == K::our_link_life;
         if (!ours) return sum;
         const K by = kinds.Of(attacker());
-        const bool enemy = by == K::enemy || by == K::folded_enemy || by == K::boss;
+        const bool enemy = CoopDifficulty::HitsAsEnemy(by);   // (a solo run's enemies are rogue_enemy too)
         const std::int32_t out = lv::ShieldTakes(sum, true, ours, enemy);
         if (out != sum) g_shield_hits.fetch_add(1, std::memory_order_relaxed);
         return out;
