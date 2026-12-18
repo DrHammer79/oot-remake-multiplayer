@@ -125,7 +125,7 @@ std::uint8_t RockOwner(std::uint64_t now_us);
 // Our own new rock: send (we own the trail's rocks), hide (another player does), keep (no owner known: each game
 // its own, as before).
 Verdict DecideRock(std::uint8_t self, std::uint8_t owner);
-// LICHII_COOP_TRAIL_ROCKS=0: each game its own rocks again (as before 0.14.4).
+// LICHII_COOP_TRAIL_ROCKS=0: each game its own rocks again (as before 0.15.0).
 bool RocksOn();
 
 } // namespace CoopEnemyShots

@@ -1091,7 +1091,7 @@ Branch `customizer-puppets`, Hookshot only. Every player sees the others' part c
 
 ## Custom models
 
-Issue 250, (2). Each player can wear a character model mod (a "playable <character>" mod for the game, as made for emulators: a `romfs` folder), and the others see it on that player's puppet, **only when they have the same model installed** (design-custom-models-0145, 0.14.4). Nothing is ever sent or downloaded: each player's own PC builds the models they installed into their own pack. The pack builder is `tools/puppet_pack/skin.py` and `coop_models.py` (`build.py --skin`, given by the kit per installed model); the module side is `lichii/hook/coop_skins.h` and the planner.
+Issue 250, (2). Each player can wear a character model mod (a "playable <character>" mod for the game, as made for emulators: a `romfs` folder), and the others see it on that player's puppet, **only when they have the same model installed** (design-custom-models-0145, 0.15.0). Nothing is ever sent or downloaded: each player's own PC builds the models they installed into their own pack. The pack builder is `tools/puppet_pack/skin.py` and `coop_models.py` (`build.py --skin`, given by the kit per installed model); the module side is `lichii/hook/coop_skins.h` and the planner.
 
 - **What such a mod does.** Read from one mod (2026-11-16): it adds its own model project (the game's NPC model, rigged as a player), Link's animations retargeted onto that skeleton (`AnimationParam` resources with `IsRetarget` and `RetargetModel: Skeleton`), and its own `ModelInfo`, `EquipmentUserParam` and physics components. To use them it **replaces the game's files in place**: `Pack/Actor/Player_<Age>`, `AS/Player_<Age>.root.asb`, gear packs such as `Armor_Adult_Goron`, and the resource size table. Put into `mods` as it is, it changes every puppet too (they read the same AS root) and its size table hides the pack's entries (no puppets that run).
 - **So a skin is the mod repackaged under its own names**, never installed in place:
@@ -1204,7 +1204,7 @@ dressing) skips it by `CoopStandIn::IsStandIn`. The order per remote player (`Co
   players show as a plain Link, without their look, items or moves. Close the game and run Start Squadala.bat again."
   (Linux: start-squadala.sh); only after rung 4, the older "names only" line. Solo: nothing is made or said.
 - Test switch `LICHII_COOP_STANDIN`: `1` = a stand-in for everyone, pack or not (the phase 0 probe, with its meter line
-  `coop: puppet: standin: ...` every 10 s); `0` = never (names only, as before 0.14.4); unset = the rules above.
+  `coop: puppet: standin: ...` every 10 s); `0` = never (names only, as before 0.15.0); unset = the rules above.
 - The name tag, its marker and the minimap dot are drawn from the player's network place (`coop_hook.cpp`,
   `coop::overlay::collect`), never from the slot's actor: a stand-in changes none of them.
 - Not done yet (phase 2): a reason (b) decision is not asked again at a scene change; the "pack is ready" line.

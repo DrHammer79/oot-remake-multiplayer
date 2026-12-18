@@ -1166,7 +1166,7 @@ jobs:
   # Co-op on Longshot for Linux and Steam Deck (docs/setup-linux.md): the module as a .so and
   # the server, built on Ubuntu 22.04 (glibc 2.35, Longshot's own baseline) and loaded as the patched
   # game loads it (tests/hookshot/load_module.c); the Linux kit zip (tools/release/make_kit_linux.sh), Longshot 4
-  # only from 0.14.4 on (design-longshot4-install I3: a stand-in builder list here; Squadala's Linux program itself is
+  # only from 0.15.0 on (design-longshot4-install I3: a stand-in builder list here; Squadala's Linux program itself is
   # built by squadala-builder.yml's linux-x64 leg). The game itself needs a player's files: not here. Full tier, pushes to linux-longshot, and the tag tier
   # (a release tag v*: the only Build job of a tag push).
   linux-longshot:

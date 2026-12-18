@@ -93,15 +93,15 @@ class KitStamp(unittest.TestCase):
             for p in (a, b):
                 with open(p, "wb") as f:
                     f.write(fake_binary("v0.14.3-17-gdeadbeef0"))
-            rc, out, err = self.ps("Set-KitVersionSlot '%s' 'v0.14.4'; Get-KitVersionSlot '%s'" % (a, a))
+            rc, out, err = self.ps("Set-KitVersionSlot '%s' 'v0.15.0'; Get-KitVersionSlot '%s'" % (a, a))
             self.assertEqual(rc, 0, err)
-            self.assertEqual(out.splitlines(), ["v0.14.4", "v0.14.4"])
-            vs.stamp(b, "v0.14.4")
+            self.assertEqual(out.splitlines(), ["v0.15.0", "v0.15.0"])
+            vs.stamp(b, "v0.15.0")
             with open(a, "rb") as fa, open(b, "rb") as fb:
                 self.assertEqual(fa.read(), fb.read())   # byte for byte what version_slot.py makes
-            rc, out, err = self.ps("Set-KitVersionSlot '%s' 'v0.14.4-test-1a2b3c4d' | Out-Null; Get-KitVersionSlot '%s'" % (a, a))
-            self.assertEqual((rc, out), (0, "v0.14.4-test-1a2b3c4d"), err)
-            self.assertEqual(vs.read(a), "v0.14.4-test-1a2b3c4d")
+            rc, out, err = self.ps("Set-KitVersionSlot '%s' 'v0.15.0-test-1a2b3c4d' | Out-Null; Get-KitVersionSlot '%s'" % (a, a))
+            self.assertEqual((rc, out), (0, "v0.15.0-test-1a2b3c4d"), err)
+            self.assertEqual(vs.read(a), "v0.15.0-test-1a2b3c4d")
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
@@ -129,7 +129,7 @@ class KitStamp(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
 
     def test_which_kits_are_stamped(self):
-        cases = {"v0.14.4": True, "v0.14.4-rc1": True, "v0.14.4-test-1a2b3c4d": True, "v1.0.0-beta1": True,
+        cases = {"v0.15.0": True, "v0.15.0-rc1": True, "v0.15.0-test-1a2b3c4d": True, "v1.0.0-beta1": True,
                  "": False, "dev-1a2b3c4d": False, "ci-1a2b3c4d": False, "Squadala-x": False}
         script = "; ".join("[string](Test-KitVersionStamp '%s')" % k for k in cases)
         rc, out, err = self.ps(script)
@@ -174,7 +174,7 @@ class KitScriptsStamp(unittest.TestCase):
         sh = self.read("tools", "release", "make_kit_linux.sh").splitlines()
         a = next(i for i, l in enumerate(sh) if l.startswith("if [[ $release =~ ^v"))
         block = "\n".join(sh[a:next(i for i in range(a, len(sh)) if sh[i] == "fi") + 1])
-        for release, want in (("v0.14.4", "v0.14.4"), ("v0.14.4-test-abcdef12", "v0.14.4-test-abcdef12"),
+        for release, want in (("v0.15.0", "v0.15.0"), ("v0.15.0-test-abcdef12", "v0.15.0-test-abcdef12"),
                               ("ci-abcdef12", "v0.14.3-7-gabc"), ("dev-abcdef12", "v0.14.3-7-gabc")):
             with self.subTest(release=release), tempfile.TemporaryDirectory() as d:
                 os.makedirs(os.path.join(d, "tools", "dev")); os.makedirs(os.path.join(d, "shim"))

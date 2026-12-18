@@ -117,61 +117,61 @@ class Store(unittest.TestCase):
         self.assertNotEqual(store.key(self.repo, self.c1), store.key(self.repo, self.c3))
 
     def test_put_then_get_same_version_any_commit_of_the_train(self):
-        self.assertEqual(self.main("put", "builders", "--dir", self.make_set("0.14.4"), "--repo", self.repo), 0)
-        got = store.get_builders(self.root, self.repo, self.c2, "0.14.4")
-        self.assertTrue(got and got.endswith("0.14.4"))
+        self.assertEqual(self.main("put", "builders", "--dir", self.make_set("0.15.0"), "--repo", self.repo), 0)
+        got = store.get_builders(self.root, self.repo, self.c2, "0.15.0")
+        self.assertTrue(got and got.endswith("0.15.0"))
         store.check_set(got)
-        self.assertIsNone(store.get_builders(self.root, self.repo, self.c3, "0.14.4"))   # other train: a miss
-        self.assertEqual(self.main("get", "builders", "--repo", self.repo, "--rev", self.c3, "--version", "0.14.4"), store.MISS)
+        self.assertIsNone(store.get_builders(self.root, self.repo, self.c3, "0.15.0"))   # other train: a miss
+        self.assertEqual(self.main("get", "builders", "--repo", self.repo, "--rev", self.c3, "--version", "0.15.0"), store.MISS)
 
     def test_put_twice_keeps_the_first_bytes(self):
-        self.main("put", "builders", "--dir", self.make_set("0.14.4"), "--repo", self.repo)
-        first = os.path.join(store.get_builders(self.root, self.repo, self.c1, "0.14.4"), "store.json")
+        self.main("put", "builders", "--dir", self.make_set("0.15.0"), "--repo", self.repo)
+        first = os.path.join(store.get_builders(self.root, self.repo, self.c1, "0.15.0"), "store.json")
         with open(first) as f:
             before = f.read()
-        self.main("put", "builders", "--dir", self.make_set("0.14.4"), "--repo", self.repo)
+        self.main("put", "builders", "--dir", self.make_set("0.15.0"), "--repo", self.repo)
         with open(first) as f:
             self.assertEqual(f.read(), before)
 
     def test_bad_set_is_refused(self):
-        d = self.make_set("0.14.4")
-        with open(os.path.join(d, "squadala-builder-0.14.4-linux-x64"), "ab") as f:
+        d = self.make_set("0.15.0")
+        with open(os.path.join(d, "squadala-builder-0.15.0-linux-x64"), "ab") as f:
             f.write(b"x")
         self.assertEqual(self.main("put", "builders", "--dir", d, "--repo", self.repo), 1)
-        self.assertFalse(os.path.isdir(os.path.join(self.root, "builders", store.key(self.repo, self.c1), "0.14.4")))
+        self.assertFalse(os.path.isdir(os.path.join(self.root, "builders", store.key(self.repo, self.c1), "0.15.0")))
 
     def test_other_version_without_train_is_a_miss(self):
         r = self.commit_tool()
         self.main("put", "builders", "--dir", self.make_set("0.14.3", head=r), "--repo", self.repo)
-        self.assertIsNone(store.get_builders(self.root, self.repo, r, "0.14.4"))
+        self.assertIsNone(store.get_builders(self.root, self.repo, r, "0.15.0"))
 
     def test_other_version_with_train_is_relisted_and_stored(self):
         self.main("put", "builders", "--dir", self.make_set("0.14.3", train="a" * 64), "--repo", self.repo)
-        self.assertIsNone(store.get_builders(self.root, self.repo, self.c1, "0.14.4"))   # no relist tool: a miss
+        self.assertIsNone(store.get_builders(self.root, self.repo, self.c1, "0.15.0"))   # no relist tool: a miss
         r = self.commit_tool()
         self.main("put", "builders", "--dir", self.make_set("0.14.3", train="a" * 64, head=r), "--repo", self.repo)
         os.remove(os.path.join(self.repo, "tools", "release", "squadala_builder.py"))   # r's own tool is used
-        got = store.get_builders(self.root, self.repo, r, "0.14.4")
-        self.assertTrue(got and got.endswith("0.14.4"))
+        got = store.get_builders(self.root, self.repo, r, "0.15.0")
+        self.assertTrue(got and got.endswith("0.15.0"))
         m = store.check_set(got)
-        self.assertEqual(m["version"], "0.14.4")
+        self.assertEqual(m["version"], "0.15.0")
         self.assertEqual(sorted(m["platforms"]), ["linux-x64", "windows-x64"])
-        self.assertEqual(m["url"], "https://example.invalid/o/r/releases/download/builders-0.14.4/")
+        self.assertEqual(m["url"], "https://example.invalid/o/r/releases/download/builders-0.15.0/")
         with open(os.path.join(got, "store.json")) as f:
             self.assertEqual(json.load(f)["relisted_from"], "0.14.3")
         self.assertEqual([x for x in os.listdir(os.path.dirname(got)) if x.startswith(".")], [])
 
     def test_off_switch(self):
         os.environ["OOT_STORE"] = "off"
-        self.assertEqual(self.main("put", "builders", "--dir", self.make_set("0.14.4"), "--repo", self.repo), 0)
+        self.assertEqual(self.main("put", "builders", "--dir", self.make_set("0.15.0"), "--repo", self.repo), 0)
         self.assertFalse(os.path.exists(self.root))
-        self.assertEqual(self.main("get", "builders", "--repo", self.repo, "--rev", self.c1, "--version", "0.14.4"), store.MISS)
+        self.assertEqual(self.main("get", "builders", "--repo", self.repo, "--rev", self.c1, "--version", "0.15.0"), store.MISS)
 
     def test_gc_keeps_newest_keys(self):
-        self.main("put", "builders", "--dir", self.make_set("0.14.4"), "--repo", self.repo)
+        self.main("put", "builders", "--dir", self.make_set("0.15.0"), "--repo", self.repo)
         os.utime(os.path.join(self.root, "builders", store.key(self.repo, self.c1)), (1, 1))
-        os.utime(os.path.join(self.root, "builders", store.key(self.repo, self.c1), "0.14.4"), (1, 1))
-        self.main("put", "builders", "--dir", self.make_set("0.14.5", head=self.c3), "--repo", self.repo)
+        os.utime(os.path.join(self.root, "builders", store.key(self.repo, self.c1), "0.15.0"), (1, 1))
+        self.main("put", "builders", "--dir", self.make_set("0.15.1", head=self.c3), "--repo", self.repo)
         self.assertEqual(self.main("gc", "--keep", "1"), 0)
         self.assertEqual(os.listdir(os.path.join(self.root, "builders")), [store.key(self.repo, self.c3)])
 

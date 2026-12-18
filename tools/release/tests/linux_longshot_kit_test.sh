@@ -1041,7 +1041,7 @@ mv "$HOME/Downloads-away" "$HOME/Downloads"
 rm -rf "$kit2"
 
 # --- start.sh (Linux only: its checks read this PC) --------------------------------------------
-# (Longshot 4 only from 0.14.4 on, design-longshot4-install I3: a start installs Squadala on the player's Longshot 4,
+# (Longshot 4 only from 0.15.0 on, design-longshot4-install I3: a start installs Squadala on the player's Longshot 4,
 # tested in linux_longshot_install_test.sh with a stand-in Longshot, its restart loop too. Here what a start does before
 # that, on this kit with a stand-in builder list and no Longshot: it stops at the install in plain words and never runs
 # the 0.13 build (build.sh). The 0.13 start's game cases went with that build.)

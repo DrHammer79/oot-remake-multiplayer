@@ -2,7 +2,7 @@
 // Co-op's chat log in the bottom left corner (design-chat-global-private-0143, phase 1): the room's chat as short lines
 // of the game's own HUD text, stacked, newest at the bottom, each fading out 10 s after it came.
 //
-// The pack's CoopChat_00 (tools/puppet_pack/coop_chat.py): the game's small layout PlayerStatus3D_00 (since 0.14.4; the
+// The pack's CoopChat_00 (tools/puppet_pack/coop_chat.py): the game's small layout PlayerStatus3D_00 (since 0.15.0; the
 // talk window's MessageDialog_00 in 0.14.3, whose hidden dialog took 1.3 MB of the screens' heap) on a screen of
 // the banner's class UISimpleInfoScreen (reads no pad, slots 5 / 6 open and close it, sort key 2998: every screen of
 // the game's draws over it), its N_Pos_00 stored hidden, and 19 hidden part copies under RootPane: the

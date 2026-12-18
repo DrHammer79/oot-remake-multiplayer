@@ -558,7 +558,7 @@ void Relay::from_guest(Endpoint from, std::span<const std::uint8_t> bytes, std::
   ++stats_.to_host;
   out.push_back({s->link, encode(m)});
   // fix-public-kick-ban-0144: the guest's source tag with the flow's first datagrams (after the data, so the link has
-  // the flow open; repeated, since a datagram can be lost). A link before 0.14.4 drops it.
+  // the flow open; repeated, since a datagram can be lost). A link before 0.15.0 drops it.
   if (Flow& f = s->flows[flow]; f.sources_sent < kGuestSourceRepeats) {
     ++f.sources_sent;
     Message tag;
