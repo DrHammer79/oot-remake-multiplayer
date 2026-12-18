@@ -2794,7 +2794,8 @@ public:
                                                           : std::nullopt,
                                   static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                                  std::chrono::steady_clock::now().time_since_epoch())
-                                                                 .count()));
+                                                                 .count()),
+                                  reading && reading->equipment ? reading->equipment->armor : std::nullopt);
         // Trial of Courage P0a (coop_rogue_effects_game.h): the dev command's Effect Runner, solo too; returns at once
         // while nothing is armed (LICHII_COOP_ROGUE_DEV=1 and /rogue effect only).
         const auto rogue_magic_most = memory ? RogueMagicMost(*memory) : std::nullopt;

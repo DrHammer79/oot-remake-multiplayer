@@ -229,6 +229,8 @@ struct Shared {
     // slots on the way (entries[i].locked).
     std::size_t open_on = 0;            // (pad_mutex)
     std::vector<bool> locked;           // (pad_mutex)
+    // build-forms-link-slot-picture-0145: Link's slot's picture (ui::LinkPicture of the frame's age and worn tunic).
+    std::string link_picture;           // (pad_mutex)
     // design-form-unlock-counts phase 4: a form-to-form switch is under way (from the pick in a form to the next
     // form's first live frame): Link stays hidden (the Anchor's keep_hidden), the camera stays the form camera and the
     // others keep our last form's PLAYER_FORM, so nobody sees Link between two forms.
@@ -3429,7 +3431,7 @@ std::optional<ui::SwapView> StripView(StripWordFn word, std::string_view game_co
         if (!s.strip_open || !s.can_show.load(std::memory_order_acquire)) {
             return std::nullopt;
         }
-        return ui::MakeSwapView(s.entries, s.strip_cursor, word, s.names, game_code);
+        return ui::MakeSwapView(s.entries, s.strip_cursor, word, s.names, game_code, s.link_picture);
     } catch (...) {
         return std::nullopt;
     }
@@ -3684,7 +3686,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
 }
 
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu,
-           std::optional<bool> adult, std::uint64_t now_ms) {
+           std::optional<bool> adult, std::uint64_t now_ms, std::optional<std::string> armor) {
     Shared& s = TheShared();
     FrameSide& f = TheFrameSide();
     const bool wanted = Wanted();
@@ -3979,6 +3981,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         s.current = current;
         s.open_on = open_on;
         s.locked = std::move(locked);
+        s.link_picture = std::string(ui::LinkPicture(child, armor));
     }
     {
         ef::ArmWorld a;
