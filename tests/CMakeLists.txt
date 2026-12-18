@@ -36,6 +36,7 @@ add_executable(coop_tests
   protocol/player_id_test.cpp
   protocol/race_test.cpp
   protocol/spawn_guard_test.cpp
+  protocol/scene_world_test.cpp
   protocol/traffic_crypto_test.cpp
   net/clock_test.cpp
   net/client_test.cpp
