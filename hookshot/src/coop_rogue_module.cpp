@@ -56,6 +56,12 @@ namespace save = coop::host::save;
 // shut (the game may write nothing under it), kSaveCapMs in all; then Start is refused and the story goes on.
 constexpr std::uint64_t kSaveWaitMs = 10000;
 constexpr std::uint64_t kSaveCapMs = 60000;
+// build-trial-start-cooldown-0144 (rca-trial-no-enemies-0144 fault 2): right after a save (a load too) the game's gate
+// refuses for its cooldown, ~15 s of play, and that cooldown does not count under the pause menu. While the gate
+// refuses for it alone the time is not part of kSaveWaitMs or kSaveCapMs: waited at most kSaveCoolCapMs with the menu
+// shut in all, the player told how long (once the hook has measured it, else after kCoolLineMs).
+constexpr std::uint64_t kSaveCoolCapMs = 90000;
+constexpr std::uint64_t kCoolLineMs = 1000;
 constexpr std::uint64_t kMenuLineMs = 1500;      // the menu still open this long after the ask: "close the menu"
 constexpr std::uint64_t kSaveLookMs = 100;       // the story folder looked at this often
 constexpr std::uint64_t kSaveSettleMs = 500;     // the new save's last write this old: whole (progress.sav, caption.sav)
@@ -67,6 +73,8 @@ constexpr std::uint64_t kKitInMaxMs = 60000;     // rca-trial-start-warp-0144: t
 constexpr const char* kDefaultArena = "BarinadeStage";   // design-rogue-core 2 (fallback order: GanondorfStage)
 constexpr const char* kSaveRefusedLine =
     "your game did not save just now, so there is no run and your story goes on. (Is the game's autosave on?)";
+constexpr const char* kSaveOffLine =
+    "the game's autosave is off, so your game cannot save first: there is no run and your story goes on.";
 
 // title_load (P1b): Start run on the title: Continue pressed for the story file, then the trip from the game.
 // again_to_title (P1c): Again from the result: the title, the story folder mounted again, then kit_to_title's run file.
@@ -97,6 +105,8 @@ struct State {
     // (a load stands it still); the step's own cap is kGatherMaxMs from t0. kit_saving: the time with the menu shut.
     std::uint64_t waited = 0;
     std::uint64_t last = 0;
+    std::uint64_t cooled = 0;   // kit_saving: the time with the menu shut while the gate refused for its cooldown alone
+    bool said_cool = false;     // kit_saving: the player told of that wait
 };
 
 std::mutex g_mutex;
@@ -166,6 +176,10 @@ std::uint64_t NowMs() {
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
             .count());
 }
+
+// rca-trial-guest-nosave-0144 fault 3: the time from a stamp to the frame's now, 0 when the stamp is ahead (a stamp
+// made by a later clock read than the frame's: never a wrapped, huge wait).
+std::uint64_t Since(std::uint64_t now, std::uint64_t then) { return now > then ? now - then : 0; }
 
 void Log(const std::string& line) { LOG_INFO(Core, "coop: rogue: {}", line); }
 void Say(const std::string& line) {
@@ -246,7 +260,7 @@ std::string_view Trim(std::string_view s) {
 
 // ---- the commands (under g_mutex) ----
 
-void Kit(State& s, bool run = false) {
+void Kit(State& s, bool run = false, std::uint64_t now = 0) {   // (now: the frame's own clock, a frame step's call)
     if (CoopSave::TrialOn()) return Say("a run file is in already: /trial back first");
     if (!run && CoopSave::SessionLive()) return Say("the kit proof runs solo only (no Host/Join)");
     CoopHook::MapView v;
@@ -271,7 +285,7 @@ void Kit(State& s, bool run = false) {
         return Say(kSaveRefusedLine);
     }
     s.step = Step::kit_saving;
-    s.t0 = NowMs();
+    s.t0 = now != 0 ? now : NowMs();
     s.last = s.t0;
     s.menu_up = CoopPauseTab::GameMenuUp();
 }
@@ -342,25 +356,49 @@ void KitSaving(State& s, std::uint64_t now) {
     if (s.run && !s.start && g_run.State() == CoopRogue::RunState::leaving) return Abort(s, "the run is over already.");
     if (CoopSave::OnTitle()) return Abort(s, kSaveRefusedLine);   // (a hand quit: nothing is played that could be saved)
     const bool menu = CoopPauseTab::GameMenuUp();
-    if (!menu) s.waited += now - s.last;
+    // (build-trial-start-cooldown-0144: the gate's answers to our ask, noted by Hookshot's RequestHostAutoSave)
+    using Gate = CoopSave::OwnAutoSave::Gate;
+    const auto gate = CoopSave::OwnAutoSaveWait();
+    if (gate.gate == Gate::off && !s.new_save) {
+        Log("kit: our game's gate refuses for its autosave-off setting (step 2): no run");
+        return Abort(s, kSaveOffLine);
+    }
+    const bool cooling = gate.gate == Gate::cooldown && !s.new_save;
+    if (!menu) (cooling ? s.cooled : s.waited) += Since(now, s.last);
     s.last = now;
-    if (menu && !s.said_press && now - s.t0 > kMenuLineMs) {
+    if (menu && !s.said_press && Since(now, s.t0) > kMenuLineMs) {
         s.said_press = true;
         Say("close the menu: your game saves first, then the run starts.");
     }
-    if (std::exchange(s.menu_up, menu) && !menu && !s.new_save) CoopSave::AskOwnAutoSave();   // (the ask may be used up)
-    if (now - s.looked < kSaveLookMs) return;
+    if (cooling && !menu && !s.said_cool && (gate.left_us || s.cooled > kCoolLineMs)) {
+        s.said_cool = true;
+        const std::string n = gate.left_us ? std::to_string((*gate.left_us + 999'999) / 1'000'000) : std::string();
+        Log("kit: our game's gate refuses for its cooldown after a save: waited for (" +
+            (n.empty() ? std::string("not measured yet") : "about " + n + " s") + ")");
+        Say(n.empty() ? "your game saved a moment ago: the run starts in a moment, keep the menu closed."
+                      : "your game saved a moment ago: the run starts in about " + n + " s, keep the menu closed.");
+    }
+    if (std::exchange(s.menu_up, menu) && !menu && !s.new_save) {
+        CoopSave::AskOwnAutoSave();   // (the ask may be used up)
+    } else if (!menu && gate.gate == Gate::ended && !s.new_save) {
+        Log("kit: our autosave asked again (its window ended refused)");
+        CoopSave::AskOwnAutoSave();
+    }
+    if (Since(now, s.looked) < kSaveLookMs) return;
     s.looked = now;
     const auto slot = NewSlot(s);
     if (!slot) {
-        if (s.waited > kSaveWaitMs || now - s.t0 > kSaveCapMs) Abort(s, kSaveRefusedLine);
+        if (s.waited > kSaveWaitMs || s.waited + s.cooled > kSaveCoolCapMs ||
+            Since(Since(now, s.t0), s.cooled) > kSaveCapMs) {
+            Abort(s, kSaveRefusedLine);
+        }
         return;
     }
     if (s.new_save != slot->second) {
         s.new_save = slot->second;
         s.new_save_at = now;
     }
-    if (now - s.new_save_at < kSaveSettleMs) return;
+    if (Since(now, s.new_save_at) < kSaveSettleMs) return;
     if (!CoopSave::HoldForTrip(s.own_dir)) return Abort(s, kSaveRefusedLine);
     s.slot_dir = slot->first;
     Log("kit: saved: story slot " + s.slot_dir);
@@ -495,9 +533,9 @@ void ArenaStep(State& s, std::uint64_t now) {
     if (phase == Phase::failed || phase == Phase::none) {   // (none: dropped on the title, or replaced)
         return Abort(s, "the map change to the arena " + s.scene + " was not taken by the game");
     }
-    if ((phase == Phase::asked || phase == Phase::taken || s.waited > 0) && in) s.waited += now - s.last;
+    if ((phase == Phase::asked || phase == Phase::taken || s.waited > 0) && in) s.waited += Since(now, s.last);
     s.last = now;
-    if (s.waited > kArenaWaitMs || now - s.t0 > CoopRogue::kGatherMaxMs) {
+    if (s.waited > kArenaWaitMs || Since(now, s.t0) > CoopRogue::kGatherMaxMs) {
         Abort(s, "the arena " + s.scene + " was not reached in " +
                      std::to_string((s.waited > kArenaWaitMs ? kArenaWaitMs : CoopRogue::kGatherMaxMs) / 1000) + " s");
     }
@@ -697,6 +735,12 @@ bool BeginRun(State& s, std::uint64_t now) {
 }
 
 void EndRun(State& s) {
+    // review-0144-gf: the wait for our game's save (its cooldown: up to kSaveCoolCapMs of shut menu) can be left at any
+    // time: nothing is mounted or written by us yet, the story goes on as it is.
+    if (s.step == Step::kit_saving) {
+        Log("kit: End run during the wait for our game's save: no run");
+        return Abort(s, "Start cancelled: there is no run and your story goes on.");
+    }
     if (g_run.Idle()) return Say("no run is on.");
     if (g_run.State() == CoopRogue::RunState::leaving) return Say("on the way back already.");
     // (mid-trip only where the trip can be left: the title waiting for Continue, or nothing under way)
@@ -911,7 +955,7 @@ void SessionFrame(State& s, std::uint64_t now) {
     if (travel && !CoopSave::TrialOn() && s.step == Step::idle) {
         CoopHook::MapView v;
         if (!InGame(v)) return;   // (on the title: the join's own load of the host's save comes first)
-        Kit(s, true);
+        Kit(s, true, now);   // (fault 3: the wait starts on this frame's clock, as KitSaving below reads it)
         if (s.step != Step::kit_saving) {
             Log("run: our trip could not start: our run ends");
             g_run.Drop(now);
@@ -1375,6 +1419,10 @@ MenuTrial MenuState() {
         g_problem = CoopRogue::StartProblem(a);
     }
     t.problem = g_run.Idle() ? g_problem : std::string();
+    // review-0144-gf: our own Start waits for the game's save: shown as travelling, so End run can leave the wait
+    if (g_run.Idle() && g_state.step == Step::kit_saving && g_state.start) {
+        t.state = static_cast<int>(CoopRogue::RunState::gather);
+    }
     if (r.state == CoopRogue::RunState::result) {
         t.result = g_result;
         t.record = g_record;
