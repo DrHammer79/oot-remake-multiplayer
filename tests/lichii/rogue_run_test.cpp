@@ -653,6 +653,31 @@ TEST_CASE("rogue run: Rejoin run is open while the run we left takes players") {
     CHECK_FALSE(CoopRogue::RejoinOpen(std::nullopt, 9));
 }
 
+TEST_CASE("fix-trial-host-cancel-wait-0145: a guest whose host cleared its value is out at once, never on its way home") {
+    for (const auto st : {CoopRogue::RunState::gather, CoopRogue::RunState::countdown, CoopRogue::RunState::waves,
+                          CoopRogue::RunState::result, CoopRogue::RunState::over}) {
+        CoopRogue::RunInfo host;
+        host.state = st;
+        host.run_id = 5;
+        CoopRogue::Run g;
+        g.Mirror(host, 1000);
+        CHECK(g.HostCancelled(true));             // (no 10 s wait)
+        CHECK_FALSE(g.HostCancelled(false));      // (no word of a clear: the 10 s rule, as before)
+        CHECK_FALSE(g.HostLost(1000 + CoopRogue::kNoHostMs - 1));
+    }
+    CoopRogue::RunInfo host;
+    host.state = CoopRogue::RunState::leaving;
+    host.run_id = 5;
+    CoopRogue::Run g;
+    g.Mirror(host, 1000);
+    CHECK_FALSE(g.HostCancelled(true));           // (the host home first: our way home goes on, rca-guest-home-10s-0144)
+    CoopRogue::Run idle;
+    CHECK_FALSE(idle.HostCancelled(true));
+    CoopRogue::Run o;                             // an owner (solo / host) has no host to cancel on it
+    o.Start(0, 1, 1, 0, 0);
+    CHECK_FALSE(o.HostCancelled(true));
+}
+
 TEST_CASE("rogue run: a kill adds to the party's kills and experience, in waves only (design-rogue-hordes P1)") {
     CoopRogue::Run run;
     CHECK_FALSE(run.AddKill(3));   // idle
