@@ -43,10 +43,14 @@ struct LocalMember {
 };
 
 // The teammates `self` (a RosterNumber) has on its own PC: every other member, in our scene (one game, one scene),
-// in the game while its Link is read, never out of the run. Teammate::here stays false (design P5: until S2 gives a
-// seat's place to the spectating camera, a local player is never watched; it is still revived beside and come up
-// beside).
+// in the game while its Link is read, never out of the run. Teammate::here is in_game (design P5, S2): the game draws
+// every Link of this PC where it stands (the same scene and room), so its feet are the spectating camera's place.
 std::vector<Teammate> LocalTeam(std::span<const LocalMember> members, std::uint8_t self,
+                                const std::optional<std::string>& scene);
+
+// design S2 (1): the downed players of this PC that `self` may revive (Reviver's Fallen): every other member down
+// (not spectating: a bled-out player waits for the wave) whose Link is read, in our scene.
+std::vector<Fallen> LocalFallen(std::span<const LocalMember> members, std::uint8_t self,
                                 const std::optional<std::string>& scene);
 
 // What a seat's frame is given (the glue reads it from the seat's own Player and the frame's run).
@@ -81,6 +85,9 @@ public:
     State Now() const noexcept { return state_.load(std::memory_order_acquire); }
     // The seat left play, or the run is over: nothing held, the guard off (the game's own rules again).
     void Reset() noexcept;
+    // design S2 (2): a hold by a player of this PC (`from`: its RosterNumber), straight into this Seat's Machine (the
+    // calc thread, as the frame): never a message. Counted from the next frame, as a DBNO_REVIVE is.
+    void Hold(std::uint8_t from, bool holding, std::uint64_t now_us) { machine_.Hold(from, holding, now_us); }
 
 private:
     Machine machine_;

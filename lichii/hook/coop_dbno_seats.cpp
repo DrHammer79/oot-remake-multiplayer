@@ -31,11 +31,21 @@ std::vector<Teammate> LocalTeam(std::span<const LocalMember> members, std::uint8
         t.in_game = m.position.has_value() && scene.has_value();
         t.scene = scene;
         t.position = m.position;
-        t.here = false;        // (design P5: never watched in S1)
+        t.here = t.in_game;    // (design P5: the game draws it where it stands)
         t.out_of_run = false;  // (a local player is in the arena with player 1)
         team.push_back(std::move(t));
     }
     return team;
+}
+
+std::vector<Fallen> LocalFallen(std::span<const LocalMember> members, std::uint8_t self,
+                                const std::optional<std::string>& scene) {
+    std::vector<Fallen> fallen;
+    for (const LocalMember& m : members) {
+        if (m.number == 0 || m.number == self || m.state != State::downed || !m.position || !scene) continue;
+        fallen.push_back(Fallen{m.number, scene, *m.position});
+    }
+    return fallen;
 }
 
 SeatOut Seat::Frame(const SeatIn& s) {
