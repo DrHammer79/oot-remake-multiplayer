@@ -202,6 +202,7 @@
 #include "coop_event_owner.h"
 #include "coop_world_snapshot.h"
 #include "coop_core_switches.h"
+#include "coop_copy_awake.h"  // design-enemy-copy-awake-0145 phase 1: the hold rule (log only)
 #include "coop_copy_gate.h"
 #include "coop_frame_top.h"
 #include <set>
@@ -4007,6 +4008,89 @@ public:
                 }
                 for (const std::string& note : shots.TakeNotes()) {
                     LOG_INFO(Core, "coop: bosses: {}", note);
+                }
+            }
+        }
+        {  // design-enemy-copy-awake-0145 phase 1 (coop_copy_awake.h): the hold rule on the walk's copies of other
+           // players' plain enemies and form bodies. LOG ONLY ("would hold"): nothing is written, no game call.
+            CoopCopyAwake::Rule& awake = CoopCopyAwake::TheRule();
+            constexpr u64 kSleepMask = 0x30;  // actor +0x30: sleep reasons (bits 0-9), delete asked (bit 16)
+            struct Pick {
+                const Seen* s;
+                u8 owner;
+                std::optional<u8> foe;  // a formed player's Foe copy: that player
+            };
+            std::vector<Pick> picks;
+            for (const Seen& s : seen) {
+                const auto foe = CoopFormCopiesGame::FoeCopyOf(s.address);
+                const bool plain = s.name.starts_with("Enemy_") && !IsBossOrPart(s.name);
+                if (!plain && !foe && !awake.Held(s.address)) {
+                    continue;
+                }
+                const std::optional<u8> owner = foe ? foe : sync_.OwnerOf(s.address);
+                const u8 o = owner.value_or(0);
+                if ((o == 0 || o == self) && !awake.Held(s.address)) {
+                    continue;  // ours or not shared: the game alone decides (only a held one is handed in to go)
+                }
+                picks.push_back({&s, o, foe});
+            }
+            if (!picks.empty() || awake.Tracked() != 0) {  // (solo, co-op idle: not stepped, nothing allocated)
+                std::vector<PoseWrite> poses;
+                std::vector<PlayWish> plays;
+                if (!picks.empty()) {
+                    sync_.Poses(server_now_us, poses);  // the Mover's places (the owner's, as late as shown)
+                    sync_.Plays(server_now_us, plays);  // the owner's newest animations
+                }
+                const auto camera = CoopCamera::Now();
+                std::vector<CoopCopyAwake::Copy> copies;
+                copies.reserve(picks.size());
+                for (const Pick& p : picks) {
+                    const Seen& s = *p.s;
+                    CoopCopyAwake::Copy c;
+                    c.address = s.address;
+                    c.name = s.name;
+                    c.owner = p.owner;
+                    c.boss = IsBossOrPart(s.name);
+                    c.form = p.foe.has_value();
+                    c.plain = !c.form && !c.boss && s.name.starts_with("Enemy_");
+                    if (s.life) {
+                        c.life = s.life->life;
+                    }
+                    if (c.form) {  // a form body: its own moves are its player's; its place the form copy's
+                        if (s.animation) {
+                            c.move = s.animation->name;
+                        }
+                        if (const auto shown = CoopFormCopiesGame::ShownCopyOf(*p.foe)) {
+                            c.owner_place = shown->place;
+                        }
+                    } else {
+                        const auto play = std::find_if(plays.begin(), plays.end(), [&s](const PlayWish& w) {
+                            return w.address == s.address && w.slot == 0;
+                        });
+                        if (play != plays.end()) {
+                            c.move = play->name;
+                        }
+                        c.owner_rests = IsLodAnimation(c.move);  // (Sync::OwnerRests' LOD half)
+                        const auto pose = std::find_if(poses.begin(), poses.end(),
+                                                       [&s](const PoseWrite& w) { return w.address == s.address; });
+                        if (pose != poses.end()) {
+                            c.owner_place = pose->position;
+                        }
+                    }
+                    c.place = s.position;
+                    c.state = r.Get<u32>(s.address + kActorState).value_or(0);
+                    c.mask = r.Get<u32>(s.address + kSleepMask).value_or(0);
+                    c.refused = s.refused;
+                    if (c.owner_place) {
+                        c.in_view = camera && CoopCopyAwake::InView(camera->clip_from_world, *c.owner_place);
+                        c.metres = player_ ? Apart(*player_, *c.owner_place) : CoopCopyAwake::kHoldFarM + 1.0f;
+                    } else {
+                        c.metres = CoopCopyAwake::kHoldFarM + 1.0f;
+                    }
+                    copies.push_back(std::move(c));
+                }
+                for (const CoopCopyAwake::Line& line : awake.Step(copies, self, *scene, server_now_us)) {
+                    LOG_INFO(Core, "{}", CoopCopyAwake::Text(line));
                 }
             }
         }
