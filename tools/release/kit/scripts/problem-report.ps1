@@ -291,7 +291,7 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
                     elseif ($line.Contains('ExeFS patches') -and $exefsTail.Count -lt $script:ProblemCrashExefsLines -and $script:ProblemCrashExefsRx.IsMatch($line)) {
                         $exefsTail.Add([System.Tuple]::Create($lineNo, $line))
                     }
-                    elseif ($line.Contains('mem: ') -and $script:ProblemCrashMemRx.IsMatch($line)) {
+                    elseif (($line.Contains('mem: ') -or $line.Contains('commit limit')) -and $script:ProblemCrashMemRx.IsMatch($line)) {
                         $memTail.Enqueue([System.Tuple]::Create($lineNo, $line))
                         if ($memTail.Count -gt $script:ProblemCrashMemLines) { [void]$memTail.Dequeue() }
                     }
