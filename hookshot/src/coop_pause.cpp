@@ -451,7 +451,8 @@ CoopPauseMenu::Session SessionNow() {
     {   // design-rogue-core P1b: Game modes > Trial of Courage (also with no session: solo)
         CoopRogueModule::SetArena(g_menu.options().trial_arena);
         const CoopRogueModule::MenuTrial t = CoopRogueModule::MenuState();
-        s.trial = {t.offered, t.state, t.wave, t.elapsed_ms, t.arena, t.problem, t.result, t.record, t.shown, t.own};
+        s.trial = {t.offered,  t.state,  t.wave,  t.elapsed_ms, t.arena,      t.problem,   t.result,
+                   t.record,   t.shown,  t.own,   t.host_state, t.host_wave,  t.trip_busy};
         // (design 4.6: Resync from host is refused in a run)
         if (s.state == State::kJoined && t.state != 0 && s.resync_held.empty()) {
             s.resync_held = CoopRogue::kNotInRunLine;
@@ -1957,6 +1958,14 @@ void Act(const Request& r) {
     case Request::Kind::kTrialEnd:
         CoopRogueModule::MenuEnd();
         g_menu.SetNote({"Trial of Courage: back to your story file."});
+        break;
+    case Request::Kind::kTrialLeave:   // design-trial-guest-page-0145 P2: a guest's Leave run / Back
+        CoopRogueModule::MenuLeave();
+        g_menu.SetNote({"Trial of Courage: back to your story file."});
+        break;
+    case Request::Kind::kTrialRejoin:
+        CoopRogueModule::MenuRejoin();
+        g_menu.SetNote({"Trial of Courage: saving, then the title screen."});
         break;
     case Request::Kind::kOpenRando:   // design-rando-settings-menu-0143 phase 5 (Q4): the Mods tab, the randomizer's page
         // (no jump between tabs from here: the design's fallback. The Mods tab is put on the randomizer's page, so R

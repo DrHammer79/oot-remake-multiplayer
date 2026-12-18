@@ -371,6 +371,13 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     const RS state = run ? run->info.state : RS::idle;
     const bool playing = run && run->in_arena && (state == RS::countdown || state == RS::waves);
     if (state != RS::countdown && state != RS::waves) Stop(L, state);
+    // design-trial-guest-page-0145 P2: a guest whose run ended by its own way out (Leave run, a lost link): my picks
+    // value cleared once (Stop keeps it; the card's close is what cleared it), no result card of mine
+    if (run && run->left && state == RS::leaving && !L.result_done) {
+        L.result_done = true;
+        Log("rogue: picks value cleared: we left the run");
+        ClearValue(L);
+    }
     CoopRogueGrants::SetOn(playing);   // (P3: the present frame gives queued grants and reads my inventory)
     if (playing && state == RS::waves) Owe(L, run->info);
 

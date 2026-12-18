@@ -63,6 +63,11 @@ struct MenuTrial {
     // rca-trial-stale-run-rejoin-0144: our game owns the run on (solo, host, or an owner its session now names a guest):
     // its page keeps End run (Back at the result) whatever the role
     bool own = false;
+    // design-trial-guest-page-0145 P2 (a guest): the host's run we are OUT of (left or cancelled; else 0), and whether
+    // our trip is at a step that cannot be left (Leave run fixed for those seconds).
+    int host_state = 0;
+    int host_wave = 0;
+    bool trip_busy = false;
 };
 MenuTrial MenuState();
 // coop-options.ini's trial_arena (the menu's Options, read each time the tab shows): the arena the next Start uses.
@@ -74,6 +79,10 @@ void MenuStart();
 void MenuEnd();
 // Again (P1c, at the result): a fresh run with the kit (Back is MenuEnd: the trip home).
 void MenuAgain();
+// design-trial-guest-page-0145 P2, a guest: Leave run (also the result's Back): the disconnect path (Run::Drop) asked by
+// the row: our trip home, the others play on. Rejoin run: the run we left is ours to take again (the mid-run join).
+void MenuLeave();
+void MenuRejoin();
 
 // ---- design-rogue-levelup P1 (coop_rogue_levels.h) ----
 // The run as the level glue sees it (any thread, never waits on the trip's steps): nothing while idle (one load).
@@ -81,6 +90,7 @@ struct RunView {
     CoopRogue::RunInfo info;
     bool owner = true;      // solo / host: our game owns the run
     bool in_arena = false;  // trial_me phase in_arena (design-rogue-levelup: the pick screen is made from here on)
+    bool left = false;      // a guest whose run ended by its own way out (Leave run, a lost link: GuestDrop), till home
 };
 std::optional<RunView> RunNow();
 // A kill's XP into the party's pool (design-rogue-hordes "OnKill(kind, elite, xp) to levelup's party pool"; host or
