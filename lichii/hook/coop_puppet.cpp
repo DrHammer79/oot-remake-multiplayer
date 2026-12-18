@@ -7066,7 +7066,7 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
 // look donor, or their puppet with real Players off) by the game's own ride call, as Link rides a Like Like: the game
 // holds him on the copy's Weapon_R bone every frame, with no body of his own, so nothing falls or snaps back (rows
 // 430/431/434: the Lifter of a remote real Player dropped a held Link ~3 frames after every take). Every end is the
-// game's own get-off (mode 3: its safe-spot check); thrown, our Link's controller then gets the carrier game's
+// game's own get-off (main+0x11de7d0(rider, 1, 1)); thrown, our Link's controller then gets the carrier game's
 // measured velocity once, through its own SetLinearVelocity, and its own fall flies and lands it. `ending`: this
 // slot's actor goes (deleted, re-made): off first.
 // fix-epona-seat-p3-drop-0144 (coord reports/rca-epona-seat-p3-drop-0144.md): the game's own "is riding"
