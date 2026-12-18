@@ -517,6 +517,13 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         ++counts_.made_ours_mid_stun;
                         Note(b.name + ": made ours in its old owner's stun ('" + b.animation +
                              "'): our AI never ran that stun, so it chooses again (no chance time here to end it)");
+                    } else if (plan == MadeOurs::restart_move && IsTwinrovaSister(b.name)) {
+                        // rca-twinrova-first-takeover-0144 fix 1: a sister's attack is her old owner's manager's
+                        // order, which ours never gave: started over, it was cut the next frame and left her in
+                        // 'BeamAttack_Charge_Loop' (0 beams of 5 tries). She chooses again (the lock clear below).
+                        e.rechoose = true;
+                        Note(b.name + ": made ours mid-attack (verb " + std::to_string(e.put_action->verb) +
+                             "): her attack was her old manager's order, its AI chooses again, nothing started over");
                     } else if (plan == MadeOurs::restart_move) {
                         // Row 178: made ours in the middle of the owner's move (Phantom Ganon handed over mid
                         // RushAttack when his owner went down): that move starts over as ours (SetRestart).
@@ -537,6 +544,12 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         e.rechoose = true;
                         Note(b.name + ": its AI did not run its body as a copy: it chooses again");
                     }
+                }
+                if (e.role == Role::copy && b.role == Role::owner && e.wanted && e.event_held) {
+                    // rca-twinrova-first-takeover-0144 fix 2: in our event its own AI ran it all along (OwnTime):
+                    // no plan and no lock clear. Logged, so a hand-over inside our intro is seen as one.
+                    Note(b.name +
+                         ": made ours inside our own event: our game's AI already runs it, nothing to take over");
                 }
                 if (e.role == Role::copy && b.role == Role::owner && IsTwinrovaSister(b.name) && !OwnTime(e) &&
                     FightRuns(e, NotBegun(b.name))) {
@@ -1593,7 +1606,12 @@ void Table::EndSession() {
             Note(e.name + ": the session ended: its own AI goes on (it last asked the move its body runs)");
             continue;
         }
-        if (plan == MadeOurs::restart_move) {
+        if (plan == MadeOurs::restart_move && IsTwinrovaSister(e.name)) {
+            // rca-twinrova-first-takeover-0144 fix 1, as in Publish: her attack was her old manager's order.
+            e.rechoose = true;
+            what = "made ours mid-attack (verb " + std::to_string(e.put_action->verb) +
+                   "): her attack was her old manager's order, its AI chooses again, nothing started over";
+        } else if (plan == MadeOurs::restart_move) {
             SetRestart(e);
             what = "its move (verb " + std::to_string(e.put_action->verb) + ") starts over as ours (row 178)";
         } else {
@@ -3008,6 +3026,10 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             } else if (e != nullptr && e->role == Role::owner) {
                 e->rechoose = false;
                 ++counts_.owner_rechosen;
+                if (IsTwinrovaSister(e->name)) {
+                    // rca-twinrova-first-takeover-0144: the in-game proof that her re-choice is made (then her next ask).
+                    Note(e->name + ": her AI chose again (brain verb set again) in '" + e->seen_animation + "'");
+                }
             }
             pending_stand_ = false;
             break;
