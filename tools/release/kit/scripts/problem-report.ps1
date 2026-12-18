@@ -19,7 +19,7 @@ param([Parameter(Position = 0)][ValidateSet('on', 'off', 'send', 'nosend', 'note
 $script:ProblemLine = '(?i:warning|error): coop|coop: .*\b(?:fail\w*|could not|couldn''t|refus\w*|not taken|gave up|' +
     'giving up|stuck|lost|timed out|not written|not sent|damaged|mismatch\w*|wrong)\b|coop: guard: a fault|\brow 502 guard\b|' +
     '\brow 1149 guard\b|\bnvn: (?:BeginRecording while recording|command buffer 0x[0-9a-f]+ names slot \d+|pool class \d+ link \S+ is not a block)|' +
-    '\bCRASH\b|\bcrash record\b|\b(?i:fatal error|unhandled exception)\b|\bboss end: .*: missing |\bboss watch: .* end .*: drifts (?!anim=0 verb=0 life=0 parts=0)'
+    '\bCRASH\b|\bcrash record\b|\b(?i:fatal error|unhandled exception)\b|\bmem: commit of .* failed \(error \d+\)|\bmem: Windows is out of memory|\bstill refused after \d+ s at the commit limit|\bboss end: .*: missing |\bboss watch: .* end .*: drifts (?!anim=0 verb=0 life=0 parts=0)'
 # Routine status lines that only contain such words (counters a second or every 10 s, notes of normal states; 0.14.1: the
 # traffic, relay, boss-shot, copy and end-of-session notes, a load window with the title menu up, a crash's register and
 # stack dump lines; the lock line is read apart, ProblemLockRx)
@@ -86,6 +86,11 @@ $script:ProblemCrashBrainRx = [regex]'coop: bosses: .*(?:brain verb|\(brain \d|s
 # $ProblemCrashExefsLines, in the log's order.
 $script:ProblemCrashExefsLines = 40
 $script:ProblemCrashExefsRx = [regex]'mods: .+: its ExeFS patches are (?:on|off) at this start|mods: ExeFS patches: \d+ of \d+ switched mods on'
+# (tooling-problem-mem-lines-0144, rca-crash-boot-guest-window-0144: Longshot's own commit-limit lines, "mem: commit of .. failed
+# (error 1455)", "mem: Windows is out of memory", "still refused after 5 s at the commit limit", have no "coop:": they are problem
+# lines, and the newest $ProblemCrashMemLines of them go with a crash's lines too, so a crash at the PC's commit limit reads so)
+$script:ProblemCrashMemLines = 10
+$script:ProblemCrashMemRx = [regex]'\bmem: commit of .* failed \(error \d+\)|\bmem: Windows is out of memory|\bstill refused after \d+ s at the commit limit'
 $script:ProblemCrashTailHeading = "Before the crash (the last $($script:ProblemCrashTailLines) coop: lines of each crashed run, with every boss brain line before them (the newest $($script:ProblemCrashBrainLines)) and the start's switched ExeFS patch lines, not counted):"
 # Where the module writes a player's name: player 2 joined: Mido, player 2 left: Mido (...) (the server), player 2 'Mido'
 # joined (a game), Mods: player 2 (Mido), name 'Mido' (our own)
@@ -270,6 +275,7 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
         $coopTail = New-Object 'System.Collections.Generic.Queue[System.Tuple[long,string]]'
         $brainTail = New-Object 'System.Collections.Generic.Queue[System.Tuple[long,string]]'   # (row 1313)
         $exefsTail = New-Object 'System.Collections.Generic.List[System.Tuple[long,string]]'   # (fix-crash-record-fatal-text-0144)
+        $memTail = New-Object 'System.Collections.Generic.Queue[System.Tuple[long,string]]'   # (tooling-problem-mem-lines-0144)
         $lineNo = [long]0
         $crashTail = $null   # set at the run's first CRASH line: the coop: lines before it
         try {
@@ -279,11 +285,15 @@ function Read-ProblemRun([string]$Path, [hashtable]$Mask, [string]$UserName = $e
                     if ($line.Contains('CRASH:')) {
                         # (the last coop: lines and the boss brain lines, each once, in the log's order)
                         $before = New-Object 'System.Collections.Generic.SortedDictionary[long,string]'
-                        foreach ($q in @($coopTail) + @($brainTail) + @($exefsTail)) { $before[$q.Item1] = $q.Item2 }
+                        foreach ($q in @($coopTail) + @($brainTail) + @($exefsTail) + @($memTail)) { $before[$q.Item1] = $q.Item2 }
                         $crashTail = @($before.Values)
                     }
                     elseif ($line.Contains('ExeFS patches') -and $exefsTail.Count -lt $script:ProblemCrashExefsLines -and $script:ProblemCrashExefsRx.IsMatch($line)) {
                         $exefsTail.Add([System.Tuple]::Create($lineNo, $line))
+                    }
+                    elseif ($line.Contains('mem: ') -and $script:ProblemCrashMemRx.IsMatch($line)) {
+                        $memTail.Enqueue([System.Tuple]::Create($lineNo, $line))
+                        if ($memTail.Count -gt $script:ProblemCrashMemLines) { [void]$memTail.Dequeue() }
                     }
                     elseif ($line.Contains('coop:')) {
                         $coopTail.Enqueue([System.Tuple]::Create($lineNo, $line))
