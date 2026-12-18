@@ -300,7 +300,7 @@ bool Run::TakeOver(std::uint64_t now) {
 }
 
 bool Run::HostLost(std::uint64_t now) const {
-    return !owner_ && info_.state != RunState::idle && now >= heard_at_ && now - heard_at_ >= kNoHostMs;
+    return !owner_ && info_.state != RunState::idle && info_.state != RunState::leaving && now >= heard_at_ && now - heard_at_ >= kNoHostMs;
 }
 
 void Run::Drop(std::uint64_t now) {
