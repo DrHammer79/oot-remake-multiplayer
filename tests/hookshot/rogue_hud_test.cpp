@@ -273,7 +273,7 @@ TEST_CASE("rogue result F1: A alone closes, that A held, a new A is Link's (toda
 
 TEST_CASE("rogue result F1: never opened, every button and the sticks as they came") {
     res::Pad pad;
-    for (std::uint64_t b : {0ull, res::kPadA, 0x2ull, 0x10ull, 0x3FFFFFull, ~0ull}) {
+    for (const std::uint64_t b : std::array<std::uint64_t, 6>{0, res::kPadA, 0x2, 0x10, 0x3FFFFF, ~std::uint64_t{0}}) {
         std::int32_t stick[4] = {-7, 8, -9, 10};
         CHECK(pad.OnPad(b, stick) == b);
         CHECK(stick[0] == -7);
