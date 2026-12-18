@@ -70,7 +70,7 @@ PROBLEM_ROUTINE = re.compile(
     r"coop: horse hit: horse copy hit \(P\d+'s Epona, counted \d+\): not sent: not ours \(an enemy's or another player's\)|coop: native player: P\d+'s copy's own PreDie \(.*\) not taken: its player's game judges its death|"
     r"coop: cutscene: our game started \S+: not sent \(it changes the player's own things\)|coop: bosses: .*: its move started over as ours was not taken by the game \(3: its slot had taken a request this frame\)|"
     # filter-32 (0144): a held Link's own void-out not taken, a made actor the game has not run yet
-    r"coop: lift: our held Link's own PreAbyss \(the game's void-out reaction\) not taken(?:: it is in P\d+'s hands| \d+ times in this hold)|: kept and waited for \(not a failed create\)\s*$", re.I)
+    r"coop: lift: our held Link's own PreAbyss \(the game's void-out reaction\) not taken(?:: it is in P\d+'s hands| \d+ times in this hold)|: kept and waited for \(not a failed create\)\s*$|coop: bosses: .*: aim slot \d+: owner \(.*\), ours before \(.*\): ours: no place: not written \(it aims as its own\)\s*$", re.I)
 # CONTEXT lines (filter-13): a notice the player already reads in the game. Never a report by itself and not counted, but
 # kept in the text of a report sent for other lines (it explains stale-pack lines). PAIR lines: a problem only when the
 # same report also has PAIR_NEEDS (the create's abandon line); alone they are routine.

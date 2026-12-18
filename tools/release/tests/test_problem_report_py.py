@@ -1327,6 +1327,10 @@ class Kit(unittest.TestCase):
                 "[hos host] coop: lift: our held Link's own PreAbyss (the game's void-out reaction) not taken: something else failed"]:
             self.assertTrue(pr.is_problem(line), line)
 
+    def test_filter33_boss_aim_no_place(self):
+        self.assertFalse(pr.is_problem("[hos host] coop: bosses: Enemy_DungeonBoss_Dodongo: aim slot 1: owner (9.2, 73.4, -77.6), ours before (0.0, 0.0, 0.0): ours: no place: not written (it aims as its own)"))
+        self.assertTrue(pr.is_problem("[hos host] coop: bosses: Enemy_DungeonBoss_Dodongo: aim slot 1: owner (9.2, 73.4, -77.6), ours before (0.0, 0.0, 0.0): ours: write failed: not written (it aims as its own)"))
+
     def test_older_sessions_not_read_filter10(self):
         old = self.log("longshot_log.8.txt", "8" * 32, ["[hos host] coop: net: CRASH: exception 0xc0000005 at longshot.exe+0xf9f3dae"])
         new = self.log("longshot_log.9.txt", "9" * 32, ["[hos host] coop: flags: could not apply a flag of this kit"])
