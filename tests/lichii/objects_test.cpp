@@ -13406,3 +13406,36 @@ TEST_CASE("objects: build-enemy-copy-asleep: a copy is awake only in actor state
     CHECK_FALSE(CoopBossNative::CopyAwake(0u));
     CHECK(CoopBossNative::CopyAwake(std::nullopt));
 }
+
+// build-enemy-copy-awake-p0a-0145 (design-enemy-copy-awake-0145 phase 0a): the feeder's read of why a copy sleeps
+// (actor +0x30 low 10 bits, +0x4a8, its placement's +0x98 and +0x80) and the asleep line's words for it.
+TEST_CASE("objects: build-enemy-copy-awake p0a: the asleep line says the sleep reasons, range bits and placement") {
+    std::map<std::uint64_t, std::uint64_t> mem{{0x1000 + 0x30, 0x0000c008}, {0x1000 + 0x4a8, 0x308},
+                                               {0x1000 + 0x3d8, 0x9000},    {0x9000 + 0x98, 0x40},
+                                               {0x9000 + 0x80, 0x7700}};
+    const auto get32 = [&](std::uint64_t a) -> std::optional<std::uint32_t> {
+        const auto it = mem.find(a);
+        return it == mem.end() ? std::nullopt : std::optional<std::uint32_t>(static_cast<std::uint32_t>(it->second));
+    };
+    const auto get64 = [&](std::uint64_t a) -> std::optional<std::uint64_t> {
+        const auto it = mem.find(a);
+        return it == mem.end() ? std::nullopt : std::optional<std::uint64_t>(it->second);
+    };
+    const CoopBossNative::SleepRead s = CoopBossNative::ReadSleep(0x1000, get32, get64);
+    CHECK(s.mask == 0x008u);  // (bit 15 above the 10 reason bits is not a reason)
+    CHECK(CoopBossNative::AsleepHow(6u, s, 41.2f) ==
+          "state 6, sleep mask 0x008 (reasons 3), range bits 0x308 (actor +0x4a8), placement flags 0x00000040 (+0x98), "
+          "group object yes ([+0x3d8]+0x80), 41 m from our Link");
+    mem[0x1000 + 0x30] = (1u << 7) | (1u << 9);
+    mem[0x9000 + 0x80] = 0;
+    CHECK(CoopBossNative::AsleepHow(6u, CoopBossNative::ReadSleep(0x1000, get32, get64), std::nullopt) ==
+          "state 6, sleep mask 0x280 (reasons 7, 9), range bits 0x308 (actor +0x4a8), placement flags 0x00000040 "
+          "(+0x98), group object no ([+0x3d8]+0x80)");
+    mem.erase(0x1000 + 0x3d8);  // no placement: its parts not known
+    mem[0x1000 + 0x30] = 0;
+    CHECK(CoopBossNative::AsleepHow(6u, CoopBossNative::ReadSleep(0x1000, get32, get64), 30.0f) ==
+          "state 6, sleep mask 0x000 (no reason), range bits 0x308 (actor +0x4a8), placement flags not known (+0x98), "
+          "group object not known ([+0x3d8]+0x80), 30 m from our Link");
+    // Not read (an owner's entry, solo): only the state and the distance, as before.
+    CHECK(CoopBossNative::AsleepHow(6u, {}, 41.0f) == "state 6, 41 m from our Link");
+}
