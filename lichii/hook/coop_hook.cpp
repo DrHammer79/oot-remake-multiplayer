@@ -2083,14 +2083,22 @@ public:
                     return "nothing";
                 }
             };
+            // Row 1716: what decides a long window next time: how much of it truly held our changes (a window of short
+            // reader misses holds a few frames in many stretches, our changes sent between them), the reader's
+            // misses since the last line and the step the last failed at, and the scene last read.
+            const std::string held = fmt::format(
+                "held {:.1f} s of it in {} stretch(es); reader misses since the last line {} (last at: {}); scene {}",
+                static_cast<double>(report.window_held_frames) / 60.0, report.window_stretches, read_misses_,
+                read_miss_step_ != nullptr ? read_miss_step_ : "none", hold_scene_.empty() ? "unread" : hold_scene_);
+            read_misses_ = 0;
             if (report.window_hold == Hold::settle) {
-                LOG_INFO(Core, "coop: flags: a load window open for {} s ends: it held our own flag changes {} s ({}); "
-                               "our Link is back and they are sent now",
-                         report.window_for / 60, report.window_held_for / 60, why(report.window_held_by));
+                LOG_INFO(Core, "coop: flags: a load window open for {} s: its hold of our own flag changes ended {} s "
+                               "in ({}); our Link is read, they are sent now ({})",
+                         report.window_for / 60, report.window_held_for / 60, why(report.window_held_by), held);
             } else {
                 LOG_WARNING(Core, "coop: flags: a load window open for {} s (held by {}; title menu up: {}): our own "
-                                  "flag changes are not sent while it lasts",
-                            report.window_for / 60, why(report.window_hold), title ? "yes" : "no");
+                                  "flag changes are not sent while it lasts ({})",
+                            report.window_for / 60, why(report.window_hold), title ? "yes" : "no", held);
             }
             break;
         }
@@ -3822,6 +3830,10 @@ private:
         EmulatorMemory memory(system.ApplicationMemory(), base_);
         coop::host::PlayerReader reader(memory, &drawn_state_, &as_vars_memo_);
         auto reading = reader.read();
+        if (!reading) {
+            ++read_misses_;
+            read_miss_step_ = reader.miss() != nullptr ? reader.miss() : "the place read but not plausible";
+        }
         // sword-3: the sword and shield as the game's own query has them
         // (coop_puppet_own.h), not as the passing request byte was seen.
         if (reading && reading->equipment && reading->equipment->drawn) {
@@ -4634,6 +4646,10 @@ private:
     std::optional<Clock::time_point> no_link_since_;  // the first frame without our Link (the hold's debounce)
     CoopQuests::StepLatch quest_latch_;  // design-boss-softlocks-0144 P2: shared quest steps wait from a dungeon to free
     std::string hold_scene_;       // the last scene read, for the hold
+    // Row 1716 (fix-flag-window-no-link-0144): reader misses (frames without a reading, the game running) since the
+    // flags' last long-window line, and the step the last one failed at (PlayerReader::miss), for that line.
+    std::uint64_t read_misses_ = 0;
+    const char* read_miss_step_ = nullptr;
     CoopLiveEvents::Decider live_decider_;
     std::mutex live_mutex_;  // the requester runs on the calc thread (CoopSvc caller)
     CoopLiveEvents::Requester live_requester_;

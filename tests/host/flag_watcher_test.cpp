@@ -2292,6 +2292,71 @@ TEST_CASE("flag watcher: a change held by a long load window goes out once our L
   CHECK(w.window_held_for() == 0);
 }
 
+// Row 1716 (fix-flag-window-no-link-0144): our Link read, with the reader missing one frame every second. Each
+// miss restarted the 2 s settle, so one window stayed open the whole session (37 minutes in the report). A short
+// miss holds only its own frame now: the window ends kSettleFrames of read frames after the load; a miss that
+// lasts kReadMissFrames is a load again and starts the settle over.
+TEST_CASE("flag watcher: short reader misses after a load do not keep its window open (row 1716)") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  w.set_scene(true);
+  w.frame(store);
+  for (int i = 0; i < 90; ++i) {  // a load: 1.5 s without Link
+    w.set_loading(true);
+    w.frame(store);
+  }
+  REQUIRE(w.window_hold() == FlagWatcher::WindowHold::no_link);
+  bool chest_sent = false;
+  int frames = 0;
+  for (; frames < 10 * 60 && w.window_for() != 0; ++frames) {
+    w.set_loading(frames % 60 == 59);  // Link read, one frame a second missed
+    if (frames == 70) store.set(kChest, 1);  // our game's own change between two misses
+    for (const auto& m : decode(w.frame(store))) {
+      if (const auto* set = std::get_if<proto::FlagSet>(&m)) {
+        chest_sent = chest_sent || std::find(set->flags.begin(), set->flags.end(), entry(kChest, 1)) != set->flags.end();
+      }
+    }
+  }
+  CHECK(w.window_for() == 0);  // ended: the misses did not keep it open
+  CHECK(frames <= FlagWatcher::kSettleFrames + 4);
+  CHECK(chest_sent);
+
+  // The same misses with no window open: each opens one that ends 2 s of read frames later, never one minute long.
+  std::uint64_t longest = 0;
+  for (int i = 0; i < 5 * 60 * 60; ++i) {
+    w.set_loading(i % 60 == 59);
+    w.frame(store);
+    longest = (std::max)(longest, w.window_for());
+  }
+  CHECK(longest < 3 * 60);
+  for (int i = 0; i < 10 * 60 && w.window_for() != 0; ++i) {
+    w.set_loading(false);
+    w.frame(store);
+  }
+  REQUIRE(w.window_for() == 0);
+
+  // A miss of kReadMissFrames inside a settle is a load: the settle starts over, its window's counters count it.
+  w.set_loading(true);
+  w.frame(store);
+  w.set_loading(false);
+  for (int i = 0; i < 60; ++i) w.frame(store);
+  for (std::uint64_t i = 0; i <= FlagWatcher::kReadMissFrames; ++i) {
+    w.set_loading(true);
+    w.frame(store);
+  }
+  w.set_loading(false);
+  int settle = 0;
+  for (; settle < 10 * 60 && w.window_for() != 0; ++settle) {
+    w.set_loading(false);
+    w.frame(store);
+    if (settle == 0) {
+      CHECK(w.window_stretches() == 2);
+      CHECK(w.window_held_frames() == FlagWatcher::kReadMissFrames + 2);
+    }
+  }
+  CHECK(settle >= FlagWatcher::kSettleFrames);
+}
+
 TEST_CASE("flag watcher: window_hold names the title menu and the game's own load node (row 645)") {
   FakeStore store = game();
   FlagWatcher w(shared(), FlagRole::player);
