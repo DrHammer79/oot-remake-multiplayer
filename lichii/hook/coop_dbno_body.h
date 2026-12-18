@@ -471,6 +471,9 @@ public:
         bool lying = false;          // downed or spectating
     };
     void WantSeats(const std::vector<SeatBody>& seats);
+    // A seat is still held by us: lying, posed, or one of our keys still on its components (the seats' frame names it
+    // up until this is false, also after the run).
+    bool SeatsHeld() const;
     // The Player whose slot-0 plays are skipped for seat k now (0: none). For tests and the log.
     std::uint64_t SeatHeldActor(int seat) const noexcept {
         return seat >= 1 && seat <= kMostSeatBodies

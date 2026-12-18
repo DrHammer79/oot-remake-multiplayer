@@ -39,7 +39,8 @@ struct SeatsGlue {
     std::array<std::uint8_t, kMostSeats> number{};      // each live Seat's RosterNumber (HoldSeat)
     std::array<Reviver, kMostSeats> reviver;             // design S2 (1): each seat's own revive hold
     std::array<bool, kMostSeats> holding_said{};
-    bool bodies = false;                                 // the Crawl was given a seat list (told once more when none)
+    bool bodies = false;                                 // the Crawl was given a seat list (named up until let go)
+    std::atomic<bool> adult{false};                      // the seats' age, last in a run (their stand-up after it)
 };
 
 SeatsGlue& TheSeatsGlue() {
@@ -113,6 +114,7 @@ void Drop(SeatsGlue& g, int seat, const char* why) {
 
 SeatsOut SeatsFrame(const SeatsFrameIn& in) {
     SeatsGlue& g = TheSeatsGlue();
+    if (in.run) g.adult.store(in.adult, std::memory_order_relaxed);
     const std::vector<CoopLocalGame::SeatNow> now = CoopLocalGame::Seats();
     SetSeatsInPlay(static_cast<int>(now.size()));
     // A seat keeps its Seat while it is asked for in a run, also through a frame its Player is being made (no life
@@ -130,7 +132,23 @@ SeatsOut SeatsFrame(const SeatsFrameIn& in) {
     }
     if (!any) {
         g.any.store(false, std::memory_order_release);
-        if (std::exchange(g.bodies, false)) Body::TheCrawl().WantSeats({});   // (the last seat's keys come out)
+        if (g.bodies) {
+            // The run is over (or the seats left play): a seat still in play may still lie with our keys in its living
+            // Player's components (shield, unseen, the held pose). It is named up until the Crawl has let all go, then
+            // the list ends; a seat that left play is not named (its components went with its Player).
+            std::vector<Body::Crawl::SeatBody> up;
+            for (const auto& s : now) {
+                if (s.player < 1 || s.player > kMostSeats) continue;
+                const SeatRead read = ReadSeat(s.actor);
+                up.push_back({s.player, 0, s.actor, read.life ? read.life_component : 0, read.emitter,
+                              g.adult.load(std::memory_order_relaxed), false});
+            }
+            Body::TheCrawl().WantSeats(up);
+            if (up.empty() || !Body::TheCrawl().SeatsHeld()) {
+                Body::TheCrawl().WantSeats({});
+                g.bodies = false;
+            }
+        }
         return {};
     }
 

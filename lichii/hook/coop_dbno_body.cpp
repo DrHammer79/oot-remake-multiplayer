@@ -1891,6 +1891,14 @@ void Crawl::WantSeats(const std::vector<SeatBody>& seats) {
     }
 }
 
+bool Crawl::SeatsHeld() const {
+    std::lock_guard lock(mutex_);
+    for (const auto& [k, s] : seats_) {
+        if (s.want.lying || s.posed || s.shield.on_at != 0 || s.unseen.on_at != 0) return true;
+    }
+    return false;
+}
+
 void Crawl::SetSeatHeld(CoopPuppet::Guest* guest, int seat, std::uint64_t actor, bool child) {
     // (the lock is held) The controller is read again each frame the seat is held (a new Player: another).
     const auto i = static_cast<std::size_t>(seat - 1);
