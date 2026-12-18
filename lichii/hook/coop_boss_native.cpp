@@ -787,6 +787,9 @@ void Table::Publish(const std::vector<Boss>& bosses) {
         e.seen_animation = b.animation;  // (boss-3p G1: EndSession's made-ours plan)
         e.seen_attacking = b.attacking;
         e.seen_position = b.position;
+        e.awake = b.role != Role::copy || b.awake;  // build-enemy-copy-asleep-0145 (an owner's: never consulted)
+        e.actor_state = b.actor_state;
+        e.apart = b.apart;
         e.released = false;
         next.emplace(b.bsa, std::move(e));
     }
@@ -1454,13 +1457,42 @@ std::string UpdateText(CoopPuppet::Guest& guest, std::uint64_t bsa) {
     std::uint32_t mask = 0;
     std::uint32_t kind = 0;
     guest.Read(bsa + addr::kBsaUpdateKind, &kind, sizeof kind);
-    if (guest.Read(bsa + addr::kBsaActor, &actor, sizeof actor) && actor != 0 &&
-        guest.Read(actor + addr::kActorRequestMask, &mask, sizeof mask) && (mask & addr::kActorUpdateGate) != 0) {
-        return "gated (requests " + Hex(mask) + ")";
+    // build-enemy-copy-asleep-0145: its actor state too (4 present; 6 asleep: +0x44 keeps its last kind, "full").
+    const bool have_actor = guest.Read(bsa + addr::kBsaActor, &actor, sizeof actor) && actor != 0;
+    std::uint32_t state = 0;
+    const std::string state_text = have_actor && guest.Read(actor + addr::kActorState, &state, sizeof state)
+                                       ? ", actor state " + std::to_string(state)
+                                       : std::string(", actor state not known");
+    if (have_actor && guest.Read(actor + addr::kActorRequestMask, &mask, sizeof mask) &&
+        (mask & addr::kActorUpdateGate) != 0) {
+        return "gated (requests " + Hex(mask) + ")" + state_text;
     }
-    return kind == 2 ? std::string("gated") : kind == 1 ? std::string("full") : std::string("not known");
+    return (kind == 2 ? std::string("gated") : kind == 1 ? std::string("full") : std::string("not known")) + state_text;
 }
 }  // namespace
+
+void Table::CopyAsleep(Entry& e) {
+    e.slept = true;
+    counts_.asleep_skips += e.due.size();
+    e.due.clear();
+    if (e.asking == Entry::Asking::due) {
+        e.asking = Entry::Asking::none;
+    }
+    e.drift = 0;
+    e.zero_steps = 0;
+    e.heal_waiting = false;
+    e.heal_held_verb = -1;
+    if (std::find(asleep_kinds_.begin(), asleep_kinds_.end(), e.name) != asleep_kinds_.end()) {
+        return;
+    }
+    asleep_kinds_.push_back(e.name);
+    std::string how = "state " + (e.actor_state ? std::to_string(*e.actor_state) : std::string("not known"));
+    if (e.apart) {
+        how += ", " + std::to_string(static_cast<int>(std::lround(*e.apart))) + " m from our Link";
+    }
+    Note(e.name + ": asleep in our game (" + how + "): its owner's moves wait, its move now is asked when it wakes " +
+         "(said once per kind)");
+}
 
 bool Table::HealHeld(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
     // fix-enemy-move-heal-residual-0142 (row 822): Withered Deku Baba's slot ran verb 40 through all kHealTries asks
@@ -2732,6 +2764,43 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
     if (!e.wanted) {
         return false;
     }
+    if (!e.awake) {
+        // build-enemy-copy-asleep-0145 (rca-enemy-watch-pairs-0145 plan A): our game does not update it (asleep, actor
+        // state 6, ~25 m or more from our Link): its slot records keep the took-request bit, every ask is answered
+        // busy. Nothing is asked (no owner's change, heal, drift or zero fix, no late own ask); the owner's changes
+        // are dropped, and the owner's state now is put once when it wakes.
+        CopyAsleep(e);
+        return false;
+    }
+    if (std::exchange(e.slept, false)) {
+        // Its wake: the owner's state now (brain verb, its move in the owner's variation and places), once, so it
+        // never starts a move its owner left while it slept. The heal asks the kept move again if it was not taken.
+        // review-0144-hl: put_taken stays as it was before it slept (nothing was asked meanwhile): a move it took is
+        // not asked again (no restart of a running or finished attack, none per wake when it flips asleep/awake at
+        // the range edge).
+        Resync(e, *e.wanted);
+        const BossBsa& state = *e.wanted;
+        if (actions_on_ && state.action && !e.put_taken &&
+            !(e.put_action && SlotRuns(guest, bsa, e.put_action->slot, e.put_action->verb, e.put_variant)) &&
+            std::none_of(e.due.begin(), e.due.end(),
+                         [](const Entry::Due& x) { return std::holds_alternative<BossAction>(x.change.what); })) {
+            // Resync kept the move put in before it slept, and it was not taken (answered busy: its game had stopped
+            // updating it) and its slot does not run it: asked again at once, as the heal builds it (the owner's
+            // variation and places).
+            Entry::Due d{BossChange{state.seq, *state.action}, true};
+            d.variant = ActionVariantOf(state, e.wanted_variants);
+            const BossVariant* entry = ActionVariantEntry(state, e.wanted_variants);
+            if (entry != nullptr && d.variant && *d.variant == entry->name) {
+                d.variant_places = entry->places;
+            }
+            if (entry != nullptr) {
+                d.variant_kind = entry->kind;
+            }
+            e.due.push_back(std::move(d));
+        }
+        ++counts_.wake_resyncs;
+        Stream(e, "awake in our game: the owner's state now (seq " + std::to_string(e.wanted->seq) + ")");
+    }
     if (OwnTime(e)) {
         // Our event or our hit: the copy's own changes run; the ones it
         // made a moment before we knew are made now, late.
@@ -3550,6 +3619,7 @@ void Table::Reset() {
     shot_ends_.clear();
     stream_notes_ = 0;
     update_held_kinds_.clear();  // (said once per kind per session)
+    asleep_kinds_.clear();       // build-enemy-copy-asleep-0145 (the same)
     for (auto& slot : dying_life_) {
         slot.store(0, std::memory_order_relaxed);
     }
