@@ -49,6 +49,8 @@ struct RunView {
     bool arena_boss = false;   // B3: ... and the arena's own dungeon boss (kFlagArenaBoss)
     // F2: our share now (the roster: players in the arena by trial_me, by player number); solo / sealed: {0, 1}.
     CoopRogueArena::Share share{};
+    // build-trial-edge-gate-0144: our own trip reached the arena (trial_me phase in_arena); a local view, not on the wire.
+    bool in_arena = false;
     bool operator==(const RunView&) const = default;
 };
 void Publish(const RunView& view);

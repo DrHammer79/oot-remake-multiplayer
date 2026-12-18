@@ -8326,12 +8326,13 @@ private:
                    u64 now) {
         const CoopRogueDirector::RunView run = CoopRogueDirector::Current();
         const CoopRogueArena::Row& row = CoopRogueArena::RowOf(run.arena);
-        if (!run.on || !row.Circle() || !CoopRogueArena::InScene(row, scene) || !walk.link) {
+        // build-trial-edge-gate-0144: only once our trip is in the arena (the run file's load is not: no Link to move).
+        if (!CoopRogueArena::EdgeOn(run.on, run.in_arena, row, scene, walk.link.has_value())) {
             rogue_edge_.Reset();
             return;
         }
-        if (rogue_pull_.Waiting()) {
-            return;  // (a place move under way: its ok / failed line comes first)
+        if (rogue_pull_.Waiting() || !rogue_edge_.MayTry(now)) {
+            return;  // (a place move under way: its ok / failed line comes first; a failed one: 3 s apart)
         }
         const CoopRogueArena::Point at = walk.link->at;
         switch (rogue_edge_.Step(row, at, now)) {
@@ -8347,10 +8348,13 @@ private:
         }
         const CoopRogueArena::Point to = CoopRogueArena::PullTarget(row, rogue_spots_.Points());
         if (main_ == 0 || !CoopBoss::MoveLink(system, main_, CoopBoss::Vec{to[0], to[1], to[2]})) {
-            LOG_INFO(Core, "coop: rogue: edge pull-back {} failed (the place move was not asked: LICHII_COOP_BOSS=0?)",
-                     player);
+            if (rogue_edge_.Failed(now)) {   // (once per streak; tried again 3 s later)
+                LOG_INFO(Core, "coop: rogue: edge pull-back {} failed (the place move was not asked: LICHII_COOP_BOSS=0?)",
+                         player);
+            }
             return;
         }
+        rogue_edge_.Asked();
         rogue_pull_.Asked(to, now);
         LOG_INFO(Core, "coop: rogue: edge pull-back {}: {:.1f} m from the middle, place move asked to {:.1f} {:.1f} {:.1f}",
                  player, CoopRogueArena::FromCentre(row, at), to[0], to[1], to[2]);

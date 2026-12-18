@@ -39,6 +39,8 @@ inline constexpr float kPullPastM = 12.0f;
 inline constexpr std::uint64_t kPullHeldMs = 1500;
 inline constexpr float kPullAtOnceM = 25.0f;
 inline constexpr float kPullInsideM = 5.0f;
+// A pull-back whose place move was not asked: tried again this much later (its line once per streak).
+inline constexpr std::uint64_t kPullRetryMs = 3000;
 // Every exit, loading zone or hole of a circle's scene lies at least this far past R (design 4.4 "Edges").
 inline constexpr float kExitPastM = 30.0f;
 
@@ -65,15 +67,27 @@ bool InScene(const Row& row, std::string_view scene);
 float FromCentre(const Row& row, const Point& at);
 
 enum class Edge : std::uint8_t { none, warn, pull };
+// Whether the edge rule runs this walk (build-trial-edge-gate-0144): a run on, OUR trip in the arena (not the run
+// file's load, which may stand in the field arena's scene with a Link the place move cannot find), a circle row,
+// its scene, our Link read.
+bool EdgeOn(bool run_on, bool in_arena, const Row& row, std::string_view scene, bool link);
+
 // The edge rule (design 2 rule 1) on our Link's place, each walk. A sealed row: always none.
 class EdgeWatch {
 public:
     Edge Step(const Row& row, const Point& at, std::uint64_t now_ms);
     void Reset() { *this = EdgeWatch{}; }
+    // A pull-back whose place move was not asked: true the first time of a streak (its line), and no try before
+    // kPullRetryMs later. A move asked (Asked) or Reset ends the streak.
+    bool Failed(std::uint64_t now_ms);
+    void Asked() { fail_said_ = false, retry_at_ = 0; }
+    bool MayTry(std::uint64_t now_ms) const { return now_ms >= retry_at_; }
 
 private:
     std::uint64_t past_since_ = 0;  // since when past R + kPullPastM (0: not)
     bool warned_ = false;           // the notice said for this walk out (again only after he came back inside R)
+    bool fail_said_ = false;        // the failed line said for this streak
+    std::uint64_t retry_at_ = 0;    // no pull try before this
 };
 
 // Where the pull puts him: the newest learned point (oldest first in 'learned') within R - kPullInsideM of the

@@ -89,8 +89,21 @@ struct MeInfo {
     std::uint16_t kills = 0;
     std::uint8_t downs = 0;
     std::uint8_t revives = 0;
+    // build-trial-edge-gate-0144: a guest whose trip to the host's run was cancelled (its save refused): OutTag of that
+    // run's id while the host's run is on; 0 otherwise. Bytes 6-7, the old spare: older games write 0 and never read
+    // them, so to them this game is an idle player as before (no new phase: their UnpackMe would refuse it).
+    std::uint16_t out_run = 0;
     bool operator==(const MeInfo&) const = default;
 };
+// A run id's out_run tag (never 0).
+inline std::uint16_t OutTag(std::uint32_t run_id) { return static_cast<std::uint16_t>(run_id % 0xffffu + 1u); }
+// A guest's out_run: the host's run is on and it is the one we left (g_done_run_id); else 0.
+inline std::uint16_t OutRunOf(const std::optional<RunInfo>& host, std::uint32_t done_run_id) {
+    return host && host->state != RunState::idle && done_run_id != 0 && host->run_id == done_run_id ? OutTag(done_run_id)
+                                                                                                    : 0;
+}
+// The host: whether a player's trial_me says it is out of our run 'run_id' (the gather does not wait for it).
+inline bool OutOf(const MeInfo& m, std::uint32_t run_id) { return m.out_run != 0 && m.out_run == OutTag(run_id); }
 std::vector<std::uint8_t> PackMe(const MeInfo& m);
 std::optional<MeInfo> UnpackMe(std::span<const std::uint8_t> b);
 
