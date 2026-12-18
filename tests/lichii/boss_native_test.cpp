@@ -7653,7 +7653,8 @@ TEST_CASE("build-twinrova-idle-2-0144: a sister made ours by resume or by row 17
             CAPTURE(notes);
             // (resume: between moves; else row 178's start-over, or Twinrova whose own AI had left the move: goes on)
             CHECK((notes.find(resume ? "made ours between moves" : "starts over as ours (row 178)") != std::string::npos ||
-                   (!resume && notes.find("its own AI already in verb") != std::string::npos)));
+                   (!resume && notes.find("its own AI already in verb") != std::string::npos) ||
+                   (!resume && sister && notes.find("made ours mid-attack (verb 104)") != std::string::npos)));
             CHECK(t.TakeLockClears() == (sister ? std::vector<std::uint64_t>{kActor} : std::vector<std::uint64_t>{}));
             t.Publish({boss(Role::owner)});
             CHECK(t.TakeLockClears().empty());  // once
@@ -7685,5 +7686,127 @@ TEST_CASE("build-twinrova-idle-2-0144: a sister of ours counts her attack starts
             CHECK(t.StateLine(kActor).find("'Wait' at (10, -2, 301)") != std::string::npos);
             CHECK(t.StateLine(0x9900000) == "not listed");
         }
+    }
+}
+
+TEST_CASE("build-twinrova-sister-rechoose-0144: a sister made ours mid-attack chooses again, never row 178's start-over") {
+    // rca-twinrova-first-takeover-0144 fix 1: a sister's attack is her old owner's manager's order. Started over as
+    // ours (row 178) it was cut the next frame and left her in 'BeamAttack_Charge_Loop' (0 beams in 5 tries). Now she
+    // chooses again (her lock cleared first, in a session); merged Twinrova and every other boss keep row 178.
+    FakeGuest g;
+    const std::int32_t brain = 6;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    auto beam = ActionFromRequest(GameRequest(121, 0));
+    REQUIRE(beam);
+    beam->flags = 0;
+    for (const bool session_end : {false, true}) {
+        for (const char* name : {"Enemy_DungeonBoss_Kotake", "Enemy_DungeonBoss_Koume", "Enemy_DungeonBoss_Twinrova",
+                                 "Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Gohma"}) {
+            CAPTURE(session_end);
+            CAPTURE(name);
+            const bool sister = IsTwinrovaSister(name);
+            const auto boss = [&](Role role) {
+                Boss b = Phantom(role);
+                b.name = name;
+                b.animation = "BeamAttack_Charge_Loop";
+                b.attacking = true;
+                return b;
+            };
+            Table t;
+            t.SetOn(true, true);
+            t.SetTurns(true);
+            t.Publish({boss(Role::copy)});
+            CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(121, kNode), true, false));  // (its own node known)
+            t.Receive(kActor, BossBsa{3, 6, beam, {}});
+            REQUIRE(t.Step(g, false, 0, kMain));
+            REQUIRE(t.Step(g, true, kBlock, kMain));
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+            (void)t.TakeNotes();
+            if (session_end) {
+                t.EndSession();
+                t.Publish({});
+            } else {
+                t.Publish({boss(Role::owner)});
+            }
+            std::string notes;
+            for (const auto& n : t.TakeNotes()) notes += n + " | ";
+            CAPTURE(notes);
+            CHECK((notes.find("starts over as ours (row 178)") != std::string::npos) == !sister);
+            CHECK((notes.find("made ours mid-attack (verb 121): her attack was her old manager's order, its AI "
+                              "chooses again, nothing started over") != std::string::npos) == sister);
+            CHECK(t.TakeLockClears() ==
+                  (sister && !session_end ? std::vector<std::uint64_t>{kActor} : std::vector<std::uint64_t>{}));
+            g.bytes.erase(kBlock + addr::kReqVerb);  // (the block is written again)
+            int frames = 0;
+            std::optional<CoopPuppet::Call> c;
+            while (!c && frames < 10) {
+                ++frames;
+                c = t.Step(g, false, 0, kMain);
+            }
+            REQUIRE(c);
+            CHECK(c->function == kMain + (sister ? addr::kSetBrainVerb : addr::kRequestActionVerb));
+            CHECK(c->x[0] == kBsa);
+            // (in a session her brain verb waits for the lock clear, as row 325's)
+            CHECK(frames == (sister && !session_end ? static_cast<int>(Table::kUnlockWaitSteps) : 1));
+            CHECK_FALSE(t.Step(g, true, sister ? 0 : addr::kActionTaken, kMain));
+            CHECK(t.Totals().owner_rechosen == (sister ? 1u : 0u));
+            CHECK(t.Totals().owner_restarted == (sister ? 0u : 1u));
+            notes.clear();
+            for (const auto& n : t.TakeNotes()) notes += n + " | ";
+            CHECK((notes.find("her AI chose again (brain verb set again) in 'BeamAttack_Charge_Loop'") !=
+                   std::string::npos) == sister);
+            CHECK_FALSE(t.Step(g, false, 0, kMain));  // once
+        }
+    }
+}
+
+TEST_CASE("build-twinrova-sister-rechoose-0144: a boss made ours inside our own event: the note, no plan, no clear") {
+    // rca-twinrova-first-takeover-0144 fix 2: in our event its own AI ran it all along (OwnTime): nothing is taken
+    // over, now said in one line (both 12-17 first hand-overs landed in the new owner's intro).
+    FakeGuest g;
+    const std::int32_t brain = 6;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    auto beam = ActionFromRequest(GameRequest(121, 0));
+    REQUIRE(beam);
+    beam->flags = 0;
+    for (const char* name : {"Enemy_DungeonBoss_Kotake", "Enemy_DungeonBoss_PhantomGanon"}) {
+        CAPTURE(name);
+        const auto boss = [&](Role role) {
+            Boss b = Phantom(role);
+            b.name = name;
+            b.animation = "BeamAttack_Charge_Loop";
+            b.attacking = true;
+            return b;
+        };
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({boss(Role::copy)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(121, kNode), true, false));
+        t.Receive(kActor, BossBsa{3, 6, beam, {}});
+        REQUIRE(t.Step(g, false, 0, kMain));
+        REQUIRE(t.Step(g, true, kBlock, kMain));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        t.SetEvent(true);
+        (void)t.TakeNotes();
+        t.Publish({boss(Role::owner)});
+        std::string notes;
+        for (const auto& n : t.TakeNotes()) notes += n + " | ";
+        CAPTURE(notes);
+        CHECK(notes.find(std::string(name) +
+                         ": made ours inside our own event: our game's AI already runs it, nothing to take over") !=
+              std::string::npos);
+        CHECK(notes.find("row 178") == std::string::npos);
+        CHECK(notes.find("mid-attack") == std::string::npos);
+        CHECK(t.TakeLockClears().empty());
+        for (int i = 0; i < 10; ++i) {
+            if (auto c = t.Step(g, false, 0, kMain)) {
+                CHECK(c->function != kMain + addr::kSetBrainVerb);
+                CHECK(c->function != kMain + addr::kRequestActionVerb);
+                (void)t.Step(g, true, 0, kMain);
+            }
+        }
+        CHECK(t.Totals().owner_rechosen == 0u);
+        CHECK(t.Totals().owner_restarted == 0u);
     }
 }
