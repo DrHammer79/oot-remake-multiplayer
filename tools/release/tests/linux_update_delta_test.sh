@@ -2,7 +2,7 @@
 # Row bs-13 (design-build-seconds-0144 3.11): the Linux changed-files update (tools/release/make_update_delta.sh and
 # scripts/update.sh's delta_kit). The Linux twin of update_delta_test.ps1.
 #   bash tools/release/tests/linux_update_delta_test.sh       (Linux; CI's linux job runs it)
-# Fake clean releases (no network, no game): v0.14.3 and v0.14.4 (some files changed, one added, one dropped). Checks: the
+# Fake clean releases (no network, no game): v0.14.3 and v0.15.0 (some files changed, one added, one dropped). Checks: the
 # delta holds only what changed; a v0.14.3 kit takes it and ends with the same tree as the whole-zip update, the player's
 # files kept; each fallback (opt-out in coop-options.ini or OOT_COOP_UPDATE_WHOLE, a kit file the player changed, a damaged
 # delta, a delta whose content is not its list, a kit of another version) takes the whole zip and still updates; times.
@@ -65,30 +65,30 @@ tree() {   # tree DIR: every file and folder with its SHA-256, minus the update'
 rel=$tmp/rel
 mkdir -p "$rel/a" "$rel/b"
 make_clean "$rel/a/Squadala-v0.14.3-linux" v0.14.3 0
-make_clean "$rel/b/Squadala-v0.14.4-linux" v0.14.4 1
+make_clean "$rel/b/Squadala-v0.15.0-linux" v0.15.0 1
 zipit "$rel/a/Squadala-v0.14.3-linux" "$rel/Squadala-v0.14.3-linux.zip"
-zipit "$rel/b/Squadala-v0.14.4-linux" "$rel/Squadala-v0.14.4-linux.zip"
-(cd "$rel" && sha256sum Squadala-v0.14.3-linux.zip >Squadala-v0.14.3-linux.sha256 && sha256sum Squadala-v0.14.4-linux.zip >Squadala-v0.14.4-linux.sha256)
-dz=$rel/Squadala-v0.14.4-linux-from-v0.14.3.zip
+zipit "$rel/b/Squadala-v0.15.0-linux" "$rel/Squadala-v0.15.0-linux.zip"
+(cd "$rel" && sha256sum Squadala-v0.14.3-linux.zip >Squadala-v0.14.3-linux.sha256 && sha256sum Squadala-v0.15.0-linux.zip >Squadala-v0.15.0-linux.sha256)
+dz=$rel/Squadala-v0.15.0-linux-from-v0.14.3.zip
 check 'make_update_delta.sh makes the zip and its .sha256' \
-    bash "$release/make_update_delta.sh" "$rel/b/Squadala-v0.14.4-linux" "$rel/Squadala-v0.14.3-linux.zip" "$dz" v0.14.3 v0.14.4
+    bash "$release/make_update_delta.sh" "$rel/b/Squadala-v0.15.0-linux" "$rel/Squadala-v0.14.3-linux.zip" "$dz" v0.14.3 v0.15.0
 names=$("$py" -c 'import sys, zipfile; print("|".join(sorted(n for n in zipfile.ZipFile(sys.argv[1]).namelist() if not n.endswith("/"))))' "$dz")
-want="FILES.sha256|Squadala-v0.14.4-linux/$H/MANIFEST.txt|Squadala-v0.14.4-linux/$H/VERSION.txt|Squadala-v0.14.4-linux/$H/data/coop-options.ini|Squadala-v0.14.4-linux/$H/data/longshot/hookshot_coop.so|Squadala-v0.14.4-linux/$H/data/only-v0.14.4.txt|Squadala-v0.14.4-linux/$H/data/parts/part7.txt"
+want="FILES.sha256|Squadala-v0.15.0-linux/$H/MANIFEST.txt|Squadala-v0.15.0-linux/$H/VERSION.txt|Squadala-v0.15.0-linux/$H/data/coop-options.ini|Squadala-v0.15.0-linux/$H/data/longshot/hookshot_coop.so|Squadala-v0.15.0-linux/$H/data/only-v0.15.0.txt|Squadala-v0.15.0-linux/$H/data/parts/part7.txt"
 check "the delta holds only the changed, new and coop-options.ini files [$names]" [ "$names" = "$want" ]
-check "the delta is smaller ($(stat -c %s "$dz") vs $(stat -c %s "$rel/Squadala-v0.14.4-linux.zip") bytes)" \
-    [ "$(stat -c %s "$dz")" -lt "$(($(stat -c %s "$rel/Squadala-v0.14.4-linux.zip") / 2))" ]
-check 'FILES.sha256 starts "# from v0.14.3 to v0.14.4"' [ "$("$py" -c 'import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read("FILES.sha256").decode().splitlines()[0])' "$dz")" = '# from v0.14.3 to v0.14.4' ]
+check "the delta is smaller ($(stat -c %s "$dz") vs $(stat -c %s "$rel/Squadala-v0.15.0-linux.zip") bytes)" \
+    [ "$(stat -c %s "$dz")" -lt "$(($(stat -c %s "$rel/Squadala-v0.15.0-linux.zip") / 2))" ]
+check 'FILES.sha256 starts "# from v0.14.3 to v0.15.0"' [ "$("$py" -c 'import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read("FILES.sha256").decode().splitlines()[0])' "$dz")" = '# from v0.14.3 to v0.15.0' ]
 
-list() {   # list NAME [DELTA_ZIP DELTA_SHA]: a release list with v0.14.3 and v0.14.4 (and the delta's two assets)
+list() {   # list NAME [DELTA_ZIP DELTA_SHA]: a release list with v0.14.3 and v0.15.0 (and the delta's two assets)
     {
-        echo '[{"tag_name": "v0.14.4", "assets": ['
+        echo '[{"tag_name": "v0.15.0", "assets": ['
         [[ -n ${2-} ]] && printf '  {"browser_download_url": "%s"},\n  {"browser_download_url": "%s"},\n' "$2" "$3"
-        printf '  {"browser_download_url": "%s"},\n  {"browser_download_url": "%s"}]},\n' "$rel/Squadala-v0.14.4-linux.zip" "$rel/Squadala-v0.14.4-linux.sha256"
+        printf '  {"browser_download_url": "%s"},\n  {"browser_download_url": "%s"}]},\n' "$rel/Squadala-v0.15.0-linux.zip" "$rel/Squadala-v0.15.0-linux.sha256"
         printf ' {"tag_name": "v0.14.3", "assets": [{"browser_download_url": "%s"}, {"browser_download_url": "%s"}]}]\n' "$rel/Squadala-v0.14.3-linux.zip" "$rel/Squadala-v0.14.3-linux.sha256"
     } >"$rel/$1.json"
     echo "$rel/$1.json"
 }
-with=$(list with "$dz" "$rel/Squadala-v0.14.4-linux-from-v0.14.3.sha256")
+with=$(list with "$dz" "$rel/Squadala-v0.15.0-linux-from-v0.14.3.sha256")
 whole=$(list whole)
 
 new_kit() {   # new_kit NAME: a v0.14.3 kit with a player's things; prints its top
@@ -107,10 +107,10 @@ up() {   # up KIT LIST OUT [ENV=VALUE...]: update.sh --yes; its exit code
     shift 3
     env OOT_COOP_UPDATE_API="$l" "$@" bash "$k/$H/scripts/update.sh" --yes </dev/null >"$o" 2>&1
 }
-updated() {   # updated KIT [PREV]: v0.14.4 with the changes, the player's things kept, PREV (v0.14.3) kept for revert, no marker
+updated() {   # updated KIT [PREV]: v0.15.0 with the changes, the player's things kept, PREV (v0.14.3) kept for revert, no marker
     local k=$1 p=${2:-v0.14.3}
-    grep -q 'release v0.14.4' "$k/$H/VERSION.txt" && grep -q changed "$k/$H/data/longshot/hookshot_coop.so" &&
-        [ -f "$k/$H/data/only-v0.14.4.txt" ] && [ ! -e "$k/$H/data/only-v0.14.3.txt" ] &&
+    grep -q 'release v0.15.0' "$k/$H/VERSION.txt" && grep -q changed "$k/$H/data/longshot/hookshot_coop.so" &&
+        [ -f "$k/$H/data/only-v0.15.0.txt" ] && [ ! -e "$k/$H/data/only-v0.14.3.txt" ] &&
         [ "$(cat "$k/$H/data/game/saves/file1.sav")" = 'my save' ] && grep -q '^auto_update = yes' "$k/$H/data/coop-options.ini" &&
         [ "$(cat "$k/my notes.txt")" = mine ] && grep -q "release $p" "$k/$H/previous/$p/$H/VERSION.txt" &&
         [ ! -e "$k/update-in-progress.txt" ]
@@ -150,20 +150,20 @@ fallback opt-out "$with" '' 'printf "update_changed_files = no\n" >>"$k/$H/data/
 fallback env-whole "$with" '' ':' OOT_COOP_UPDATE_WHOLE=1
 fallback changed-file "$with" 'is not its v0.14.3 file' 'printf "edited\n" >"$k/$H/data/parts/part9.txt"'
 mkdir -p "$rel/bad"
-printf '%064d  x.zip\n' 0 >"$rel/bad/Squadala-v0.14.4-linux-from-v0.14.3.sha256"
-fallback damaged "$(list bad "$dz" "$rel/bad/Squadala-v0.14.4-linux-from-v0.14.3.sha256")" 'damaged' ':'
+printf '%064d  x.zip\n' 0 >"$rel/bad/Squadala-v0.15.0-linux-from-v0.14.3.sha256"
+fallback damaged "$(list bad "$dz" "$rel/bad/Squadala-v0.15.0-linux-from-v0.14.3.sha256")" 'damaged' ':'
 mkdir -p "$rel/tw" "$rel/tampered"
 (cd "$rel/tw" && "$py" -I -m zipfile -e "$dz" .)
-printf 'not the listed file\n' >"$rel/tw/Squadala-v0.14.4-linux/$H/data/parts/part7.txt"
+printf 'not the listed file\n' >"$rel/tw/Squadala-v0.15.0-linux/$H/data/parts/part7.txt"
 (cd "$rel/tw" && "$py" -c 'import os, sys, zipfile
 z = zipfile.ZipFile(sys.argv[1], "w")
 z.write("FILES.sha256")
-for d, _, fs in os.walk("Squadala-v0.14.4-linux"):
+for d, _, fs in os.walk("Squadala-v0.15.0-linux"):
     z.write(d)
     for f in fs: z.write(os.path.join(d, f))
-z.close()' "$rel/tampered/Squadala-v0.14.4-linux-from-v0.14.3.zip")
-(cd "$rel/tampered" && sha256sum Squadala-v0.14.4-linux-from-v0.14.3.zip >Squadala-v0.14.4-linux-from-v0.14.3.sha256)
-fallback tampered "$(list tampered "$rel/tampered/Squadala-v0.14.4-linux-from-v0.14.3.zip" "$rel/tampered/Squadala-v0.14.4-linux-from-v0.14.3.sha256")" 'is not the one its list names' ':'
+z.close()' "$rel/tampered/Squadala-v0.15.0-linux-from-v0.14.3.zip")
+(cd "$rel/tampered" && sha256sum Squadala-v0.15.0-linux-from-v0.14.3.zip >Squadala-v0.15.0-linux-from-v0.14.3.sha256)
+fallback tampered "$(list tampered "$rel/tampered/Squadala-v0.15.0-linux-from-v0.14.3.zip" "$rel/tampered/Squadala-v0.15.0-linux-from-v0.14.3.sha256")" 'is not the one its list names' ':'
 fallback other-version "$with" '' 'sed -i "s/v0.14.3/v0.14.2/g" "$k/$H/VERSION.txt"'
 
 # --- Time (the row's before -> after): the faster of 3 each way
@@ -171,7 +171,7 @@ best() { LC_ALL=C sort -n | head -n1; }
 secs() { local s=$EPOCHREALTIME; up "$@" /dev/null; awk -v a="$s" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.2f\n", b - a }'; }
 tws=$(for i in 1 2 3; do secs "$(new_kit "tw$i")" "$whole"; done | best)
 tds=$(for i in 1 2 3; do secs "$(new_kit "td$i")" "$with"; done | best)
-echo "TIME linux update v0.14.3 -> v0.14.4 (local files): whole zip $tws s, changed files $tds s; download $(stat -c %s "$rel/Squadala-v0.14.4-linux.zip") -> $(stat -c %s "$dz") bytes"
+echo "TIME linux update v0.14.3 -> v0.15.0 (local files): whole zip $tws s, changed files $tds s; download $(stat -c %s "$rel/Squadala-v0.15.0-linux.zip") -> $(stat -c %s "$dz") bytes"
 
 ((failed)) && { echo "$failed failed"; exit 1; }
 echo 'all passed'

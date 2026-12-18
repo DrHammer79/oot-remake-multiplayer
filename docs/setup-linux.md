@@ -57,7 +57,7 @@ restart it once).
 
 ## With your Longshot 4
 
-Every Linux kit from 0.14.4 on is a Longshot 4 kit (it has `scripts/squadala-builders.json`): it puts Squadala beside
+Every Linux kit from 0.15.0 on is a Longshot 4 kit (it has `scripts/squadala-builders.json`): it puts Squadala beside
 your own Longshot 4. Kits up to 0.14.3 could still build an older game in the kit's `data/game` with Longshot 3's
 builder; that build is gone (where this page still names `data/game`, it is that older kit's). **Your Longshot is only
 read, never changed.**

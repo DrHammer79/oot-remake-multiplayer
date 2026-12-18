@@ -6,7 +6,7 @@
 #      program and profile, the game built on Longshot's builder cache from your game file; your Longshot is only read
 #   4. starts the game; Host and Join are in its menu (the Multiplayer tab)
 # The kit is Longshot 4 only (scripts/squadala-builders.json): the 0.13 build on this PC (Longshot 3's builder, the game in
-# data/game) is gone from 0.14.4 on.
+# data/game) is gone from 0.15.0 on.
 #
 #   bash start-squadala.sh                     all of the above
 #   bash start-squadala.sh --game FILE.nup     the game file, no question (also --exefs, --rebuild, --jobs N)

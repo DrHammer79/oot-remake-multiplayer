@@ -195,7 +195,7 @@ namespace Squadala
             finally { Marshal.FinalReleaseComObject(shell); }
         }
 
-        // The kit's version: VERSION.txt's first line, "kit: Squadala-v0.14.4 (release v0.14.4)".
+        // The kit's version: VERSION.txt's first line, "kit: Squadala-v0.15.0 (release v0.15.0)".
         public static string Version(string top)
         {
             try

@@ -32,9 +32,9 @@ relay, room and version and is at most 5 minutes old by the kit's clock. So:
 - No host game: the first player in hosts the session's progress (their save decides for that
   run). When they leave, the player who has been in the longest takes over (join order).
 - The player who hosts the progress gets no host powers there: no kick, ban or mute, no letting
-  players in, no PvP, down-but-not-out or difficulty change. Since 0.14.5 the server tells every game so at join
+  players in, no PvP, down-but-not-out or difficulty change. Since 0.15.1 the server tells every game so at join
   (LOBBY_BANS bit 2, no host): Your game says "This public game has no host." and the rules are only to read. Moderation is the console's alone, and the
-  session keeps the server's settings. (The save's mod settings stay that player's.) Since 0.14.4 the server
+  session keeps the server's settings. (The save's mod settings stay that player's.) Since 0.15.0 the server
   moderates by itself too (fix-public-automod-0144, docs/protocol.md "Lobby"): a game that floods messages the
   server refuses, or changes its mods mid-game, is kicked; and the players can vote one out (`/votekick N` in
   the chat, or "Vote to kick" on the Lobby tab): a majority of the other games, at least 2, within 60 s
@@ -93,14 +93,14 @@ the log:
 | `/ban N` | Bans player N: every id seen of them (player id, PC, Steam account, network for 30 days) goes into `/var/lib/squadala-public/coop-banlist.txt`, kept across restarts (design-perma-ban-0144). The old `bans.txt` is read once into it. Keep `coop-host-key.txt` beside it: the list's ids are made for that key. |
 | `/bans` | The kept bans: number, date and name (never an id). |
 | `/unban N` | Lifts ban N (a number `/bans` shows). A ban made only for this session still goes by `/unban KEYID`. |
-| `/admin N` | Makes player N an admin (design-perma-ban-0144 Phase 3): an `admin` line with their player id (made for this server, never shown) goes into `coop-banlist.txt`. An admin's game has the host's Lobby powers here: Kick, Ban (kept, as the console's) and mutes on a player's page, and the **Banned players** and **Turned away** pages with Unban and Let in anyway. Their game must be 0.14.4 or newer (it proves who it is). |
+| `/admin N` | Makes player N an admin (design-perma-ban-0144 Phase 3): an `admin` line with their player id (made for this server, never shown) goes into `coop-banlist.txt`. An admin's game has the host's Lobby powers here: Kick, Ban (kept, as the console's) and mutes on a player's page, and the **Banned players** and **Turned away** pages with Unban and Let in anyway. Their game must be 0.15.0 or newer (it proves who it is). |
 | `/admins` | The admins: number, date and name. |
 | `/unadmin N` | Takes admin N back (a number `/admins` shows). |
 | `/mute N voice` / `/mute N chat` | Mutes player N's voice or chat for everyone; `/unmute` undoes it. |
 | `/kicknew N` | Kicks every new player (less than 10 minutes played here) who came in within the last N minutes (1 to 60); their networks stay out for 10 minutes. Never an admin or a known player. |
 | `/newcomers on\|off\|auto` | The newcomers door (design-perma-ban-0144 Phase 2; no word: how it stands). **auto** (the default) closes it for an hour after 2 players new to the server were banned from this console or by an admin within an hour (vote-kicks and the server's own kicks never count), twice as long each time that day, at most 8 hours; `/newcomers auto` opens it again at once. **off**: only players with 60 minutes here on an earlier day (`coop-known.txt` beside the list) get in. **on**: everyone. A restart starts at auto. The answer also says whether slow mode is on (a flood of new players: one gets in a minute, for 10 minutes or while it goes on); `/newcomers auto` ends that too. |
 
-With a ban kept, a game older than 0.14.4 is refused here as another co-op version: it cannot prove who it is, so a
+With a ban kept, a game older than 0.15.0 is refused here as another co-op version: it cannot prove who it is, so a
 banned player could come back on an old kit.
 
 The relay keeps the guests' source tags over its restarts with `--relay --source-key-file /var/lib/squadala-relay/source.key`

@@ -1,10 +1,10 @@
 # Heroes vs Villains (in Squadala!, unfinished)
 
-Status (2026-12-13): a host option since 0.14.1; from 0.14.4 it starts from one setup page with a checklist. It is
+Status (2026-12-13): a host option since 0.14.1; from 0.15.0 it starts from one setup page with a checklist. It is
 covered by unit tests only and has not been proven in a game. It is off unless the host turns it on. Points marked
 **[game]** below can only be proven by a game run.
 
-**Turning it on (0.14.4):** the title's Host a game > Heroes vs Villains, or Game rules > Game modes > Heroes vs Villains
+**Turning it on (0.15.0):** the title's Host a game > Heroes vs Villains, or Game rules > Game modes > Heroes vs Villains
 in a session. One page, three parts turned by its Page row:
 
 - **The setup:** the mode (Off / Ready to start / Running), Place (the whole world, or a dungeon this save has entered:
@@ -30,7 +30,7 @@ needs the page. The host can also type `/hv start`, `/hv start alone` or `/hv st
 - Pick a side with the Your side row on that page or `/side villain` / `/side hero`, unless the host assigns sides.
 - As a Villain, fly as a fairy spirit (X rises, B sinks), take an enemy by running into it, fight the Heroes with the
   enemy's own moves, and leave it with one press of the forms button. Enemy forms does not need to be on.
-- Take 37 kinds (five up to 0.14.2, 14 in 0.14.3, 37 from 0.14.4; `kHvKinds`): Stalchild, Moblin, club Moblin, Stalfos,
+- Take 37 kinds (five up to 0.14.2, 14 in 0.14.3, 37 from 0.15.0; `kHvKinds`): Stalchild, Moblin, club Moblin, Stalfos,
   Wolfos, White Wolfos, Dinolfos, Torch Slug, ReDead, Gibdo, Dodongo, baby Dodongo, Freezard, blue and red Tektite,
   Keese (plain, fire and ice), Guay, Bubble (blue, white, red and green), Poe, the Poe sisters Amy, Beth and Joelle,
   Biri, Floormaster, Gohma Larva, Armos, Octorok, Deku Baba, Stinger, Shell Blade, Skullwalltula and Skulltula.
@@ -273,7 +273,7 @@ game's normal camera, on its hidden Link.
 
 The possessable kinds (`kHvKinds`, coop/protocol heroes_villains.hpp) are the forms kinds whose Foe copy in the pack
 swings its attacks (`enemy_forms.py` KINDS, Foe from `make_foe_variant`), but for the mini-bosses and the Iron
-Knuckles: 37 from 0.14.4 (design-hv-villain-world-0143 V3; `tools/puppet_pack/tests/test_hv_kinds.py` keeps the list
+Knuckles: 37 from 0.15.0 (design-hv-villain-world-0143 V3; `tools/puppet_pack/tests/test_hv_kinds.py` keeps the list
 in step with KINDS). MVP: five. A Villain touching any other live enemy is told in the chat: "Not taken: <name> (not a
 kind a Villain takes)", once per enemy per 5 s.
 

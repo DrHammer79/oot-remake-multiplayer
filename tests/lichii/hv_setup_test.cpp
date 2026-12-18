@@ -43,11 +43,11 @@ TEST_CASE("heroes villains setup: /hv start, /hv start alone, /hv stop") {
 TEST_CASE("heroes villains setup: the hv setup line and the preflight lines") {
     CoopHvSetup::SetupFacts f;
     f.number = 3;
-    f.release = "0.14.4";
+    f.release = "0.15.0";
     f.sides = {{"Link", false}, {"Zelda", true}};
     f.difficulty = "life 100% damage 100%";
     f.mods = 2;
-    CHECK(CoopHvSetup::SetupLine(f) == "hv setup: #3 kit 0.14.4 protocol " + std::to_string(proto::kProtocolVersion) +
+    CHECK(CoopHvSetup::SetupLine(f) == "hv setup: #3 kit 0.15.0 protocol " + std::to_string(proto::kProtocolVersion) +
                                            " place world sides Link=H,Zelda=V villains auto rules Casual rounds off "
                                            "difficulty life 100% damage 100% seed none mods 2");
     f.flags = proto::kHvSetupTestAlone;

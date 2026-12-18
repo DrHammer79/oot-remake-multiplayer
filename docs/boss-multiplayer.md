@@ -78,7 +78,7 @@ What that does not give yet: **an attack aimed at more than one player at once**
 and a shot or a grab is real only in the owner's game (a copy's own shots are refused, the owner's come as copies),
 except the split shots below.
 
-## The same for all, and per player (boss-sync-complete, closed in 0.14.4)
+## The same for all, and per player (boss-sync-complete, closed in 0.15.0)
 
 - **The same in every game**: the boss's place, animation, attack phase, parts, life bar and refills, stun and hit
   reactions, the parts' deaths, the room's doors, and the intro and death (each game plays its own copy of the event,
@@ -89,12 +89,12 @@ except the split shots below.
 - **How to check a fight** (two players or more, then `/bugreport` from each game): a guest's log has one
   `boss watch: <boss> end died: drifts anim=N verb=N life=N parts=N worst=<kind> <ms> ms (ours=<a> owner=<b>)
   intro=yes outro=yes beaten=yes` line. All counts 0: the fight was the same on both screens; a count names what
-  differed. From 0.14.4 only this end line is written (no line per drift). `intro=late`: that game came into the
+  differed. From 0.15.0 only this end line is written (no line per drift). `intro=late`: that game came into the
   fight after its start (joined or reconnected mid-fight). A mini-boss's line has no intro/outro/beaten fields (no
   events of its own). The host's log has `boss end: <dungeon> (boss N): players N intro N outro N beaten N`, with
   ` away N` for players out of the room at the death (walked out, died out of it, passed through): they are never
   "missing". A `missing ... from player N` line names a player who was in the fight and did not get that scene.
-- **0.14.4 removes three false alarms** of the 0.14.1/0.14.2 reports (892, 896, 898, 959, 973, 999): a game that heard
+- **0.15.0 removes three false alarms** of the 0.14.1/0.14.2 reports (892, 896, 898, 959, 973, 999): a game that heard
   another game's defeat first never said its own fight was over ("missing beaten"); a player who had left the room was
   judged ("missing intro, outro, beaten"); a boss let go as its death began was logged "end left". No intro or death
   event name was proven missing, so the scene table (coop_boss_scenes.cpp) is unchanged.
@@ -299,7 +299,7 @@ The full boss rush (`BossRush_01..03`, `BossRushBossStageExitSuccess*`) boots ev
 rematch's boot event after the warp with the test step `event NAME` (docs/testing.md). Not a co-op bug: a player
 reaches these stages only through the game's own rematch, which plays the boot event.
 
-**No co-op trip into or out of a rematch stage (design-darklink-black-after-win-0144, 0.14.4).** The statue's flow
+**No co-op trip into or out of a rematch stage (design-darklink-black-after-win-0144, 0.15.0).** The statue's flow
 stores the player's pouch, lends the rematch's gear and gives the pouch back at the win or the way out. A co-op map
 change skips that swap: into a stage, the win gives back a pouch never stored (no gear, 0 of 0 life and magic, a black
 load); out of one, the player keeps the lent gear. So `CoopTeleport::LentGearScene` (the generated hall list,

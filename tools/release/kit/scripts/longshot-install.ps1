@@ -1260,7 +1260,7 @@ function Approve-SquadalaKitModCode([string]$Exe, [string]$ProfileDir, [string]$
     return $done
 }
 
-# build-legacy-glitches-0144 (owner 0.14.4: "a legacy glitches mod made by Layz that i want to add"): the mods the kit
+# build-legacy-glitches-0144 (owner 0.15.0: "a legacy glitches mod made by Layz that i want to add"): the mods the kit
 # carries whole, as their authors made them: <kit>\hookshot\mods\<folder>, each a manifest mod (a mod.toml asking for
 # the permission exefs). Today one: Legacy Glitches by Layz (legacy-glitches: one ExeFS patch, a NOP at main+0x9d6b88).
 # Each start puts the kit's copy into <profile>\mods\<folder> (Install-SquadalaBundledMods) and NEVER switches it on:
