@@ -626,6 +626,11 @@ Check ($mMid -gt 0 -and $mFirst -gt $mMid) 'the session lines are above the prob
 $hostile = New-Log 'mod_host_log.txt' 'ffff0000ffff0000ffff0000ffff0000' @('[hos host] coop: build v1.0 <b>evil</b>, protocol 9', '[hos host] coop: build v0.14.0-3-gabc123, protocol 25', '[hos host] coop: flags: could not apply a flag of mod H')
 $hRun = Read-ProblemRun $hostile (New-MaskState) 'Testuser' 'TESTPC-01'
 Check ($hRun.Module -eq 'v0.14.0-3-gabc123 (protocol 25)') 'only a clean version/protocol start line is taken'
+# 0144: the hookshot module writes 'coop: build hookshot v0.14.3, protocol 26' (a name word before the version)
+$hsLog = New-Log 'mod_hs_log.txt' '99990000999900009999000099990000' @('[hos host] coop: build hookshot v0.14.3, protocol 26', '[hos host] coop: flags: could not apply a flag of mod HS')
+Check ((Read-ProblemRun $hsLog (New-MaskState) 'Testuser' 'TESTPC-01').Module -eq 'v0.14.3 (protocol 26)') 'hookshot-named start line: the version is taken'
+$hsLog2 = New-Log 'mod_hs2_log.txt' '88880000888800008888000088880000' @('[hos host] coop: build hookshot v0.14.2-524-g3c128043a, protocol 26', '[hos host] coop: flags: could not apply a flag of mod HS2')
+Check ((Read-ProblemRun $hsLog2 (New-MaskState) 'Testuser' 'TESTPC-01').Module -eq 'v0.14.2-524-g3c128043a (protocol 26)') 'hookshot-named start line with a git-describe tail'
 
 # 0142: install time = the later of VERSION.txt and the newest previous\<version>\ (an older updater kept the zip's time)
 $ik = Join-Path $tmp 'instkit'

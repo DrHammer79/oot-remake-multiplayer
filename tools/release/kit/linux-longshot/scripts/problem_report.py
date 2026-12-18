@@ -110,7 +110,7 @@ PROBLEM_MERGE_FAILED = re.compile(r"coop: merge: (?:ended with [1-9]\d* after|di
 PROBLEM_MERGE_KEPT = 5
 # The multiplayer tab's lock line: not a line of its own, one line with the largest N from 500 ms
 # The module's own start line ("coop: build v0.14.1, protocol 25"): which module made a session (player text: untrusted).
-PROBLEM_MODULE = re.compile(r"coop: build ([A-Za-z0-9._+-]{1,40}), protocol (\d{1,4})\b")
+PROBLEM_MODULE = re.compile(r"coop: build (?:[A-Za-z]+ )?([A-Za-z0-9._+-]{1,40}), protocol (\d{1,4})\b")
 SESSIONS_LISTED = 20
 # (crash-context: a run that ended in a CRASH record brings its last coop: lines before the CRASH line, not counted: the
 # newest CRASH_TAIL_RUNS crashed runs of one report)
