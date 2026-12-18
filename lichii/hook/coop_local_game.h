@@ -156,6 +156,9 @@ public:
     // design-trial-seats-0145 S1: extra player `player`'s Seat is not up (downed in a run): wrap 18 answers "off" for
     // its Player whether the game has its controller or not, so nothing of its pad reaches its Link. Any thread.
     void SetStill(int player, bool still);
+    // design-trial-seats-0145 S2: the buttons extra player `player` holds on its own controller (NpadOfHeld), read
+    // from the game's controller manager (no pad hook); 0 with no such controller. Any thread (the seats' frame).
+    std::uint64_t HeldButtons(int player) const;
 
     const CoopLocalInput::Players& Players() const { return players_; }
     // The extra players asked for (calc thread).
@@ -252,6 +255,18 @@ private:
 bool HasSeats();
 // Game::SetStill (design-trial-seats-0145 S1); nothing before Install.
 void SetStill(int player, bool still);
+// design-trial-seats-0145 S2: a controller's held word (+0x114, CoopPlayerInput::addr::kPadHeld) as Switch NpadButton
+// bits, A and B only (the revive's B, CoopDbno::pad::revive). The Player's own read takes the word in the game's
+// button order, whose first two are controller bits 0 and 1 (coop_player_input.h, the out block's bit list), the same
+// places as NpadButton A (1 << 0) and B (1 << 1). Not yet seen in a run: the seats' line 'local seat N: holds the
+// revive' proves it in one.
+inline constexpr std::uint32_t kHeldA = 1u << 0;
+inline constexpr std::uint32_t kHeldB = 1u << 1;
+constexpr std::uint64_t NpadOfHeld(std::uint32_t held) {
+    return ((held & kHeldA) != 0 ? 1ull << 0 : 0) | ((held & kHeldB) != 0 ? 1ull << 1 : 0);
+}
+// Game::HeldButtons; 0 before Install.
+std::uint64_t HeldButtons(int player);
 
 // hos_coop_wrap; its return value.
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x);
