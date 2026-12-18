@@ -8057,6 +8057,26 @@ TEST_CASE("native boss: copy asleep: falls asleep in the middle of a heal: no gi
     CHECK(d.verbs[0] == 233);
 }
 
+TEST_CASE("native boss: copy asleep: a taken move is not asked again on wake, also when it flips at the range edge") {
+    // review-0144-hl: the owner's 233 was put in and taken before it slept and the owner is still in it: each wake
+    // resyncs once (its brain verb is the owner's already) and asks nothing (no restart of the running move).
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    FallAsleep(t, g);
+    int calls = 0;
+    for (int flip = 0; flip < 20; ++flip) {
+        t.Publish({SleepyCopy(flip % 2 == 1)});
+        calls += Drive(t, g, 3).calls;
+    }
+    t.Publish({SleepyCopy(true)});
+    calls += Drive(t, g, Table::kHealHoldSteps + 4 * Table::kHealSteps).calls;
+    CHECK(calls == 0);
+    CHECK(t.Totals().wake_resyncs == 10);
+    CHECK(t.Totals().heal_asks == 0);
+    CHECK(ReadSleepNotes(t).asleep == 1);
+}
+
 TEST_CASE("native boss: copy asleep: a Guay-shaped named run (verb 1 'Circle') is not counted as a same-verb hold") {
     Table t;
     t.SetOn(true, true);

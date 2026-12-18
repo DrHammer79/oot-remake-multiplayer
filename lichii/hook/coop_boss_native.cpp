@@ -2638,14 +2638,18 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
     if (std::exchange(e.slept, false)) {
         // Its wake: the owner's state now (brain verb, its move in the owner's variation and places), once, so it
         // never starts a move its owner left while it slept. The heal asks the kept move again if it was not taken.
-        e.put_taken = false;
+        // review-0144-hl: put_taken stays as it was before it slept (nothing was asked meanwhile): a move it took is
+        // not asked again (no restart of a running or finished attack, none per wake when it flips asleep/awake at
+        // the range edge).
         Resync(e, *e.wanted);
         const BossBsa& state = *e.wanted;
-        if (actions_on_ && state.action &&
+        if (actions_on_ && state.action && !e.put_taken &&
+            !(e.put_action && SlotRuns(guest, bsa, e.put_action->slot, e.put_action->verb, e.put_variant)) &&
             std::none_of(e.due.begin(), e.due.end(),
                          [](const Entry::Due& x) { return std::holds_alternative<BossAction>(x.change.what); })) {
-            // Resync kept the move put in before it slept: its asks were answered busy while it slept, so whether its
-            // body runs it is not known. Asked again, as the heal builds it (the owner's variation and places).
+            // Resync kept the move put in before it slept, and it was not taken (answered busy: its game had stopped
+            // updating it) and its slot does not run it: asked again at once, as the heal builds it (the owner's
+            // variation and places).
             Entry::Due d{BossChange{state.seq, *state.action}, true};
             d.variant = ActionVariantOf(state, e.wanted_variants);
             const BossVariant* entry = ActionVariantEntry(state, e.wanted_variants);
