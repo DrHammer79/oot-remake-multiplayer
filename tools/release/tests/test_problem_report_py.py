@@ -1228,6 +1228,11 @@ class Kit(unittest.TestCase):
                                                            "[hos host] coop: flags: could not apply a flag of mod H"])
         key, events, module = pr.read_run(str(hostile), pr.Mask(), USER, PC, [])
         self.assertEqual(module, "v0.14.0-3-gabc123 (protocol 25)")
+        # 0144: the hookshot module's line has a name word before the version
+        hs = self.log("longshot_log.hs.txt", "e" * 32, ["[hos host] coop: build hookshot v0.14.3, protocol 26", "[hos host] coop: flags: could not apply a flag of mod HS"])
+        self.assertEqual(pr.read_run(str(hs), pr.Mask(), USER, PC, [])[2], "v0.14.3 (protocol 26)")
+        hs2 = self.log("longshot_log.hs2.txt", "f" * 32, ["[hos host] coop: build hookshot v0.14.2-524-g3c128043a, protocol 26", "[hos host] coop: flags: could not apply a flag of mod HS2"])
+        self.assertEqual(pr.read_run(str(hs2), pr.Mask(), USER, PC, [])[2], "v0.14.2-524-g3c128043a (protocol 26)")
 
     def test_census_section_0142(self):
         # design-flag-census-0142: the census lines are never a problem, never counted; beside a problem they are the
