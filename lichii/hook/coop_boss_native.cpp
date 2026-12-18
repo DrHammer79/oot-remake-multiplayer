@@ -1478,7 +1478,10 @@ std::string AsleepHow(std::optional<std::uint32_t> state, const SleepRead& sleep
         return "0x" + std::string(h.size() < digits ? digits - h.size() : 0, '0') + h;
     };
     std::string how = "state " + (state ? std::to_string(*state) : std::string("not known"));
-    if (sleep.mask || sleep.range_bits || sleep.placement_flags || sleep.group_object) {
+    if (sleep.mask || sleep.word || sleep.range_bits || sleep.placement_flags || sleep.group_object || sleep.bsa_flags) {
+        if (sleep.word) {
+            how += ", word +0x30 " + padded(*sleep.word, 8);  // build-enemy-copy-awake-p0c-0145 (bits above the reasons)
+        }
         if (sleep.mask) {
             std::string reasons;
             for (std::uint32_t bit = 0; bit < 10; ++bit) {
@@ -1498,11 +1501,20 @@ std::string AsleepHow(std::optional<std::uint32_t> state, const SleepRead& sleep
         how += ", group object " +
                (sleep.group_object ? std::string(*sleep.group_object ? "yes" : "no") : std::string("not known")) +
                " ([+0x3d8]+0x80)";
+        if (sleep.bsa_flags) {
+            how += ", BSA flags " + padded(*sleep.bsa_flags, 4) + " (+0xc4)";  // (p0c: read by the feeder only)
+        }
     }
     if (apart) {
         how += ", " + std::to_string(static_cast<int>(std::lround(*apart))) + " m from our Link";
     }
     return how;
+}
+
+std::string PresentHow(std::optional<std::uint32_t> state, const SleepRead& sleep, std::optional<float> apart,
+                       std::string_view animation) {
+    return AsleepHow(state, sleep, apart) + ", animation " +
+           (animation.empty() ? std::string("not known") : "'" + std::string(animation) + "'");
 }
 
 void Table::CopyAsleep(Entry& e) {
@@ -3078,6 +3090,16 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                  last_ask + ", the owner's variation: " +
                  (!e.put_variant ? std::string("not known") : e.put_variant->empty() ? std::string("plain") : *e.put_variant) +
                  ")");
+            // build-enemy-copy-awake-p0c-0145 (design-enemy-copy-awake-0145 phase 0c): a copy read PRESENT (state 4) and
+            // still not taking the owner's move: another update gate than the sleep mask; its words, once per kind
+            // (an owner's entry or a state not read: none).
+            if (e.role == Role::copy && e.actor_state && *e.actor_state == 4 &&
+                std::find(present_kinds_.begin(), present_kinds_.end(), e.name) == present_kinds_.end()) {
+                present_kinds_.push_back(e.name);
+                Note(e.name + ": present but not updated in our game (" +
+                     PresentHow(e.actor_state, e.sleep, e.apart, e.seen_animation) +
+                     "): its slot stays busy (said once per kind)");
+            }
         } else if (e.heal_tries < kHealTries && steps_ >= e.heal_step) {
             ++e.heal_tries;
             e.heal_step = steps_ + kHealSteps;
@@ -3651,6 +3673,7 @@ void Table::Reset() {
     stream_notes_ = 0;
     update_held_kinds_.clear();  // (said once per kind per session)
     asleep_kinds_.clear();       // build-enemy-copy-asleep-0145 (the same)
+    present_kinds_.clear();      // build-enemy-copy-awake-p0c-0145 (the same)
     for (auto& slot : dying_life_) {
         slot.store(0, std::memory_order_relaxed);
     }

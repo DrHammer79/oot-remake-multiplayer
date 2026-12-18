@@ -396,8 +396,11 @@ inline constexpr std::uint32_t kSleepReasonBits = 0x3ff;
 inline constexpr std::uint64_t kActorRangeBits = 0x4a8;         // u32: bits 8-9 out of range (main+0x1a7710)
 inline constexpr std::uint64_t kPlacementSleepFlags = 0x98;     // u32 at [actor +0x3d8] +0x98 (bit 6: reason 9)
 inline constexpr std::uint64_t kPlacementGroupObject = 0x80;    // u64 at [actor +0x3d8] +0x80 (0: no range sleep ask)
+inline constexpr std::uint64_t kSleepBsaFlags = 0xc4;           // u16 at BSA +0xc4 (coop_objects.cpp kBsaFlags; p0c line)
 struct SleepRead {
     std::optional<std::uint32_t> mask;             // +0x30 & kSleepReasonBits
+    std::optional<std::uint32_t> word;             // +0x30 whole (build-enemy-copy-awake-p0c-0145)
+    std::optional<std::uint16_t> bsa_flags;        // BSA +0xc4 (p0c; the feeder's, kSleepBsaFlags; not read: left out)
     std::optional<std::uint32_t> range_bits;       // +0x4a8
     std::optional<std::uint32_t> placement_flags;  // [+0x3d8]+0x98
     std::optional<bool> group_object;              // [+0x3d8]+0x80 != 0
@@ -460,13 +463,19 @@ constexpr bool CopyAwake(std::optional<std::uint32_t> state) { return !state || 
 // 0x00000040 (+0x98), group object yes ([+0x3d8]+0x80), 41 m from our Link". A part not read says "not known"; none
 // read (an entry the feeder did not read): only the state and the distance, as before.
 std::string AsleepHow(std::optional<std::uint32_t> state, const SleepRead& sleep, std::optional<float> apart);
+// build-enemy-copy-awake-p0c-0145 (design-enemy-copy-awake-0145 phase 0c): the words of a copy PRESENT (state 4) that
+// our game does not update: AsleepHow's (with the whole +0x30 word and the BSA flags when read) and its animation
+// ("animation 'CeilingWait'"; none read: "animation not known"). The give-up line and the Life kept line say them.
+std::string PresentHow(std::optional<std::uint32_t> state, const SleepRead& sleep, std::optional<float> apart,
+                       std::string_view animation);
 // The feeder's read of it (pure: get32/get64(address) give std::optional, nothing when the address is not readable).
 // No placement ([+0x3d8] 0 or not readable): its flags and group object stay not known.
 template <class Get32, class Get64>
 SleepRead ReadSleep(std::uint64_t actor, Get32&& get32, Get64&& get64) {
     SleepRead s;
-    if (const std::optional<std::uint32_t> mask = get32(actor + kActorSleepReasons)) {
-        s.mask = *mask & kSleepReasonBits;
+    if (const std::optional<std::uint32_t> word = get32(actor + kActorSleepReasons)) {
+        s.word = *word;
+        s.mask = *word & kSleepReasonBits;
     }
     s.range_bits = get32(actor + kActorRangeBits);
     const std::optional<std::uint64_t> placement = get64(actor + 0x3d8);  // (coop_boss_orders.h kActorPlacement)
@@ -1524,6 +1533,7 @@ private:
     std::uint64_t stream_notes_ = 0;
     std::uint64_t hold_notes_ = 0;  // the start holds' lines (at most kMaxStreamNotes)
     std::vector<std::string> asleep_kinds_;  // build-enemy-copy-asleep-0145: kinds said asleep once (per session)
+    std::vector<std::string> present_kinds_;  // build-enemy-copy-awake-p0c-0145: kinds said present, not updated (same)
     std::vector<std::string> update_held_kinds_;  // fix-enemy-heal-hold-verb40-0144: kinds said once
 
     mutable std::mutex mutex_;

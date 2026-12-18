@@ -13458,18 +13458,50 @@ TEST_CASE("objects: build-enemy-copy-awake p0a: the asleep line says the sleep r
     const CoopBossNative::SleepRead s = CoopBossNative::ReadSleep(0x1000, get32, get64);
     CHECK(s.mask == 0x008u);  // (bit 15 above the 10 reason bits is not a reason)
     CHECK(CoopBossNative::AsleepHow(6u, s, 41.2f) ==
-          "state 6, sleep mask 0x008 (reasons 3), range bits 0x308 (actor +0x4a8), placement flags 0x00000040 (+0x98), "
-          "group object yes ([+0x3d8]+0x80), 41 m from our Link");
+          "state 6, word +0x30 0x0000c008, sleep mask 0x008 (reasons 3), range bits 0x308 (actor +0x4a8), placement "
+          "flags 0x00000040 (+0x98), group object yes ([+0x3d8]+0x80), 41 m from our Link");
     mem[0x1000 + 0x30] = (1u << 7) | (1u << 9);
     mem[0x9000 + 0x80] = 0;
     CHECK(CoopBossNative::AsleepHow(6u, CoopBossNative::ReadSleep(0x1000, get32, get64), std::nullopt) ==
-          "state 6, sleep mask 0x280 (reasons 7, 9), range bits 0x308 (actor +0x4a8), placement flags 0x00000040 "
-          "(+0x98), group object no ([+0x3d8]+0x80)");
+          "state 6, word +0x30 0x00000280, sleep mask 0x280 (reasons 7, 9), range bits 0x308 (actor +0x4a8), "
+          "placement flags 0x00000040 (+0x98), group object no ([+0x3d8]+0x80)");
     mem.erase(0x1000 + 0x3d8);  // no placement: its parts not known
     mem[0x1000 + 0x30] = 0;
     CHECK(CoopBossNative::AsleepHow(6u, CoopBossNative::ReadSleep(0x1000, get32, get64), 30.0f) ==
-          "state 6, sleep mask 0x000 (no reason), range bits 0x308 (actor +0x4a8), placement flags not known (+0x98), "
-          "group object not known ([+0x3d8]+0x80), 30 m from our Link");
+          "state 6, word +0x30 0x00000000, sleep mask 0x000 (no reason), range bits 0x308 (actor +0x4a8), placement "
+          "flags not known (+0x98), group object not known ([+0x3d8]+0x80), 30 m from our Link");
     // Not read (an owner's entry, solo): only the state and the distance, as before.
     CHECK(CoopBossNative::AsleepHow(6u, {}, 41.0f) == "state 6, 41 m from our Link");
+}
+
+// build-enemy-copy-awake-p0c-0145 (design-enemy-copy-awake-0145 phase 0c): the words of a copy present (state 4) and
+// not updated, from fixed reads: the whole +0x30 word (bits above the 10 reasons kept), the BSA flags when the feeder
+// read them (the give-up line), none for the Life kept line (no BSA read there), and its animation.
+TEST_CASE("objects: build-enemy-copy-awake p0c: the present-not-updated words from fixed reads") {
+    std::map<std::uint64_t, std::uint64_t> mem{{0x1000 + 0x30, 0x00010000}, {0x1000 + 0x4a8, 0x200},
+                                               {0x1000 + 0x3d8, 0x9000},    {0x9000 + 0x98, 0x400040},
+                                               {0x9000 + 0x80, 0x7700}};
+    const auto get32 = [&](std::uint64_t a) -> std::optional<std::uint32_t> {
+        const auto it = mem.find(a);
+        return it == mem.end() ? std::nullopt : std::optional<std::uint32_t>(static_cast<std::uint32_t>(it->second));
+    };
+    const auto get64 = [&](std::uint64_t a) -> std::optional<std::uint64_t> {
+        const auto it = mem.find(a);
+        return it == mem.end() ? std::nullopt : std::optional<std::uint64_t>(it->second);
+    };
+    CoopBossNative::SleepRead s = CoopBossNative::ReadSleep(0x1000, get32, get64);
+    CHECK(s.word == 0x00010000u);
+    CHECK(s.mask == 0u);
+    CHECK_FALSE(s.bsa_flags);  // (the feeder's own read)
+    // The Life kept line's words (no BSA flags read there).
+    CHECK(CoopBossNative::PresentHow(4u, s, 36.4f, "CeilingWait") ==
+          "state 4, word +0x30 0x00010000, sleep mask 0x000 (no reason), range bits 0x200 (actor +0x4a8), placement "
+          "flags 0x00400040 (+0x98), group object yes ([+0x3d8]+0x80), 36 m from our Link, animation 'CeilingWait'");
+    // The give-up line's (the feeder read the BSA's flags); no animation read, no Link.
+    s.bsa_flags = 0x8001;
+    CHECK(CoopBossNative::PresentHow(4u, s, std::nullopt, "") ==
+          "state 4, word +0x30 0x00010000, sleep mask 0x000 (no reason), range bits 0x200 (actor +0x4a8), placement "
+          "flags 0x00400040 (+0x98), group object yes ([+0x3d8]+0x80), BSA flags 0x8001 (+0xc4), animation not known");
+    // Nothing read: the state and the animation only.
+    CHECK(CoopBossNative::PresentHow(4u, {}, std::nullopt, "Walk") == "state 4, animation 'Walk'");
 }

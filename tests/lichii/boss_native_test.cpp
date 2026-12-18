@@ -8439,6 +8439,8 @@ struct SleepNotes {
     int not_taken = 0;   // the give-up line
     int waits = 0;       // the update-wait line
     std::string asleep_text;
+    int present = 0;     // build-enemy-copy-awake-p0c-0145: the present-but-not-updated line
+    std::string present_text;
 };
 SleepNotes ReadSleepNotes(Table& t) {
     SleepNotes s;
@@ -8449,6 +8451,10 @@ SleepNotes ReadSleepNotes(Table& t) {
         }
         s.not_taken += n.find("asked again 3 times, not taken") != std::string::npos ? 1 : 0;
         s.waits += n.find("waits for its game to update it") != std::string::npos ? 1 : 0;
+        if (n.find(": present but not updated in our game (") != std::string::npos) {
+            ++s.present;
+            s.present_text = n;
+        }
     }
     return s;
 }
@@ -8519,6 +8525,95 @@ TEST_CASE("native boss: copy asleep: the line says why the game sleeps it (build
     CHECK(s.asleep_text.find("Enemy_DungeonBoss_Gohma: asleep in our game (state 6, sleep mask 0x008 (reasons 3), "
                              "range bits 0x308 (actor +0x4a8), placement flags 0x00000040 (+0x98), group object yes "
                              "([+0x3d8]+0x80), 41 m from our Link): its owner's moves wait") != std::string::npos);
+    CHECK(s.present == 0);  // (build-enemy-copy-awake-p0c-0145: a copy in state 6 gets only this line)
+}
+
+// build-enemy-copy-awake-p0c-0145 (design-enemy-copy-awake-0145 phase 0c): a copy read PRESENT (state 4) whose slot
+// never takes the owner's move (tester ip26: Enemy_Skulltula 'CeilingWait', 6 give-ups) gets, with its give-up line, a
+// line of what our game reads of it, once per kind; a state not read (or an owner's entry) gets the give-up line only.
+namespace {
+SleepNotes GiveUpNotes(const Boss& b) {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    t.Publish({b});
+    BusyPastRetries(t, g);
+    for (std::uint64_t i = 0; i < Table::kHealHoldSteps + 10 * Table::kHealSteps; ++i) {
+        if (t.Step(g, false, 0, kMain)) {
+            CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+        }
+    }
+    CHECK(t.Totals().heal_given_up == 1);
+    return ReadSleepNotes(t);
+}
+Boss PresentCopy() {
+    Boss b = Gohma(Role::copy);
+    b.awake = true;
+    b.actor_state = 4u;
+    b.apart = 14.2f;
+    b.animation = "CeilingWait";
+    b.sleep.word = 0x00010000;
+    b.sleep.mask = 0;
+    b.sleep.range_bits = 0x200;
+    b.sleep.placement_flags = 0x40;
+    b.sleep.group_object = false;
+    b.sleep.bsa_flags = 0x0102;
+    return b;
+}
+}  // namespace
+
+TEST_CASE("native boss: build-enemy-copy-awake p0c: a present copy's give-up names what our game reads of it") {
+    const SleepNotes s = GiveUpNotes(PresentCopy());
+    CHECK(s.not_taken == 1);
+    CHECK(s.asleep == 0);
+    REQUIRE(s.present == 1);
+    CAPTURE(s.present_text);
+    CHECK(s.present_text ==
+          "Enemy_DungeonBoss_Gohma: present but not updated in our game (state 4, word +0x30 0x00010000, sleep mask "
+          "0x000 (no reason), range bits 0x200 (actor +0x4a8), placement flags 0x00000040 (+0x98), group object no "
+          "([+0x3d8]+0x80), BSA flags 0x0102 (+0xc4), 14 m from our Link, animation 'CeilingWait'): its slot stays "
+          "busy (said once per kind)");
+}
+
+TEST_CASE("native boss: build-enemy-copy-awake p0c: a give-up with no state read gets no present line") {
+    Boss b = PresentCopy();
+    b.actor_state = std::nullopt;  // (awake as before: CopyAwake)
+    const SleepNotes s = GiveUpNotes(b);
+    CHECK(s.not_taken == 1);
+    CHECK(s.present == 0);
+}
+
+TEST_CASE("native boss: build-enemy-copy-awake p0c: the present line is said once per kind (a second give-up: none)") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    t.Publish({PresentCopy()});
+    // Every call the table makes is answered: a block for its malloc, busy for its asks (verb 40 holds slot 0).
+    const auto drive = [&](std::uint64_t given_up) {
+        bool answered = false;
+        std::uint64_t result = 0;
+        for (std::uint64_t i = 0; i < 50 * (Table::kHealHoldSteps + 10 * Table::kHealSteps) &&
+                                  t.Totals().heal_given_up < given_up;
+             ++i) {
+            const auto c = t.Step(g, answered, result, kMain);
+            answered = c.has_value();
+            result = c && c->function == kMain + addr::kMalloc ? kBlock : addr::kActionSlotBusy;
+        }
+    };
+    drive(1);
+    REQUIRE(t.Totals().heal_given_up == 1);
+    // The owner's next change of the same copy, never taken either: a second give-up, no second present line.
+    const BossAction a = PlainAction(234, true);
+    t.Receive(kActor, BossBsa{3, 3, a, {BossChange{3, a}}});
+    drive(2);
+    REQUIRE(t.Totals().heal_given_up == 2);
+    const SleepNotes s = ReadSleepNotes(t);
+    CHECK(s.not_taken == 2);
+    CHECK(s.present == 1);
 }
 
 TEST_CASE("native boss: copy asleep: on its wake the owner's move now (C, 'Wander') is asked once, A and B never") {
@@ -8653,6 +8748,7 @@ TEST_CASE("native boss: copy asleep: an owner entry read as asleep runs as today
     CHECK(awake == asleep);
     CHECK(std::get<5>(asleep) == 0u);
     CHECK(std::get<4>(asleep).find("asleep in our game") == std::string::npos);
+    CHECK(std::get<4>(awake).find("present but not updated") == std::string::npos);  // (p0c: an owner's: none)
     Table solo;
     solo.SetOn(true, true);
     FakeGuest g;
