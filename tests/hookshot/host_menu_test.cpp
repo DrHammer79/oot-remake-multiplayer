@@ -1669,3 +1669,18 @@ TEST_CASE("host menu: Steam ways: Steam not running is one log line, and the cli
     CHECK(probe.here.empty());
     CHECK(probe.ways.empty());
 }
+
+// design-relay-lockout-shared-address-0145: the lockout's log line counts this game's own wrong asks in 10 minutes.
+TEST_CASE("host menu: a relay lockout line counts this game's own wrong asks, the same one again once as different") {
+    CoopHostMenu::RelayWrongAsks asks;
+    CHECK(asks.LockoutLine(0) == "relay lockout: this game sent 0 wrong asks (0 different) in the last 10 minutes");
+    // A typed code is asked as a code and as a room: 2 asks a Join; pressed 3 times.
+    for (int i = 0; i < 3; ++i) asks.Add(1000 + static_cast<std::uint64_t>(i), "ABCDEFGH", "ABCD-EFGH");
+    asks.Add(2000, "", "Forest-Gang");
+    asks.Add(2001, "", "forest-gang");   // (a room in another case is the same room)
+    CHECK(asks.LockoutLine(3000) == "relay lockout: this game sent 8 wrong asks (3 different) in the last 10 minutes");
+    // Older than 10 minutes: no longer counted.
+    CHECK(asks.LockoutLine(1002 + 10 * 60'000) ==
+          "relay lockout: this game sent 2 wrong asks (1 different) in the last 10 minutes");
+    CHECK(asks.LockoutLine(2001 + 10 * 60'000) == "relay lockout: this game sent 0 wrong asks (0 different) in the last 10 minutes");
+}

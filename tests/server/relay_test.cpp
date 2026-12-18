@@ -81,9 +81,11 @@ const Endpoint kGuest{0x0200000Au, 50000};
 
 struct Fixture {
   std::uint64_t next_random = 12345;
+  std::vector<std::string> said;  // (the relay's journal lines)
   Relay relay{[this] {
     RelayConfig c;
     c.random = [this] { return next_random++ * 0x9E3779B97F4A7C15ull; };
+    c.log = [this](const std::string& line) { said.push_back(line); };
     return c;
   }()};
 
@@ -115,6 +117,16 @@ struct Fixture {
     return static_cast<LookupResult>(m.status);
   }
 };
+
+// A join code that is not `code`, different for each i (0 to 1023): design-relay-lockout-shared-address-0145 counts
+// different wrong codes, so the tests need many.
+std::string other_code(const std::string& code, int i) {
+  std::string w = code;
+  w[0] = kCodeLetters[static_cast<std::size_t>(i) % 32];
+  w[1] = kCodeLetters[static_cast<std::size_t>(i) / 32 % 32];
+  if (w == code) w[2] = w[2] == 'A' ? 'B' : 'A';
+  return w;
+}
 
 }  // namespace
 
@@ -272,20 +284,51 @@ TEST_CASE("relay: a room name is one host's until it stops, and bad names are re
   CHECK(f.register_room(4, "lake-gang", Endpoint{0x0A00000Au, 1}, 31'000).kind == Kind::kRegisteredName);
 }
 
-TEST_CASE("relay: wrong room names count with wrong codes against one limit (issue 261)") {
+TEST_CASE("relay: wrong room names count with wrong codes in one window, a right one still gets in (issue 261, 0145)") {
   Fixture f;
   const std::string code = f.register_room(1, "forest-gang").code;
-  std::string wrong = code;
-  wrong[0] = wrong[0] == 'A' ? 'B' : 'A';
   for (int i = 0; i < 5; ++i) CHECK(f.lookup_room("lake-gang-" + std::to_string(i), kGuest, 100) == LookupResult::kUnknown);
-  for (int i = 0; i < 4; ++i) CHECK(f.lookup(wrong, kGuest, 100) == LookupResult::kUnknown);
+  for (int i = 0; i < 4; ++i) CHECK(f.lookup(other_code(code, i), kGuest, 100) == LookupResult::kUnknown);
   // Not a room name at all counts too.
   CHECK(f.lookup_room("x", kGuest, 100) == LookupResult::kUnknown);
   CHECK(f.relay.stats().lookups_wrong == 10);
-  // Ten wrong: even the right name or code waits.
-  CHECK(f.lookup_room("forest-gang", kGuest, 200) == LookupResult::kSlowDown);
-  CHECK(f.lookup(code, kGuest, 200) == LookupResult::kSlowDown);
+  // Ten different wrong: an 11th wrong one waits, the right name and code do not (design-relay-lockout-shared-address-0145).
+  CHECK(f.lookup_room("lake-gang-9", kGuest, 200) == LookupResult::kSlowDown);
+  CHECK(f.lookup(other_code(code, 9), kGuest, 200) == LookupResult::kSlowDown);
+  CHECK(f.lookup_room("forest-gang", kGuest, 200) == LookupResult::kOk);
+  CHECK(f.lookup(code, kGuest, 200) == LookupResult::kOk);
   CHECK(f.lookup_room("forest-gang", Endpoint{0x0300000Au, 1}, 200) == LookupResult::kOk);
+}
+
+// design-relay-lockout-shared-address-0145: the relay judges the answer, not the ask.
+TEST_CASE("relay: a right code and a right room get in while their address is over the limit of wrong codes") {
+  Fixture f;
+  std::vector<std::string>& said = f.said;
+  const std::string code = f.register_room(1, "forest-gang").code;
+  for (int i = 0; i < 10; ++i) CHECK(f.lookup(other_code(code, i), kGuest, 100) == LookupResult::kUnknown);
+  CHECK(f.lookup(other_code(code, 10), kGuest, 100) == LookupResult::kSlowDown);
+  CHECK(f.lookup(code, kGuest, 110) == LookupResult::kOk);
+  CHECK(f.lookup_room("forest-gang", kGuest, 120) == LookupResult::kOk);
+  CHECK(f.relay.stats().lookups_ok_over_limit == 2);
+  CHECK(std::count_if(said.begin(), said.end(), [](const std::string& l) {
+          return l.find("while over the limit of wrong codes") != std::string::npos;
+        }) == 2);
+}
+
+TEST_CASE("relay: the same wrong code asked 23 times counts once") {
+  Fixture f;
+  std::vector<std::string>& said = f.said;
+  const std::string code = f.register_host(1);
+  said.clear();
+  for (int i = 0; i < 23; ++i) CHECK(f.lookup(other_code(code, 0), kGuest, 100 + static_cast<std::uint64_t>(i)) == LookupResult::kUnknown);
+  CHECK(said.size() == 1);
+  CHECK(f.relay.stats().lookups_wrong == 1);
+  CHECK(f.relay.stats().lookups_repeat == 22);
+  // Nine other wrong ones are still answered "no host has it": the repeats took none of the window.
+  for (int i = 1; i < 10; ++i) CHECK(f.lookup(other_code(code, i), kGuest, 200) == LookupResult::kUnknown);
+  CHECK(f.relay.stats().lookups_limited == 0);
+  // A code also asked as a room (a typed code is both): 2 targets once, not 2 for each Join.
+  for (int i = 0; i < 5; ++i) CHECK(f.lookup_room("abcd-efgh", Endpoint{0x0300000Au, 1}, 300) == LookupResult::kUnknown);
 }
 
 TEST_CASE("relay: a failed lookup is said with its reason, never with a wrong code, and counted (private-lobby-fix)") {
@@ -325,12 +368,15 @@ TEST_CASE("relay: a failed lookup is said with its reason, never with a wrong co
   CHECK(ask(lookup_room_message("drumstick"), Endpoint{0x0400000Au, 1}, 20) == LookupResult::kFull);
   CHECK(relay.stats().lookups_full == 1);
   CHECK(said_with("the most it takes") == 1);
-  // Over the limit: said once a window, however many asks follow.
+  // At 10 different wrong ones: said once a window, however many wrong asks follow; the 11th on are not said one by one.
   for (int i = 0; i < 7; ++i) ask(lookup_room_message("nope-" + std::to_string(i)), kGuest, 30);
+  CHECK(said_with("10 different wrong codes and room names in 10 minutes") == 1);
   said.clear();
-  for (int i = 0; i < 5; ++i) CHECK(ask(lookup_room_message("drumstick"), kGuest, 40) == LookupResult::kSlowDown);
-  CHECK(said_with("over the limit") == 1);
+  for (int i = 0; i < 5; ++i) CHECK(ask(lookup_room_message("nope-x" + std::to_string(i)), kGuest, 40) == LookupResult::kSlowDown);
+  CHECK(said.empty());
   CHECK(relay.stats().lookups_limited == 5);
+  // The right room is judged by the host's own limits, not the wrong ones: this host takes one guest address.
+  CHECK(ask(lookup_room_message("drumstick"), kGuest, 40) == LookupResult::kFull);
 }
 
 TEST_CASE("relay join text: a code or a room name with its relay, as Join.bat reads it (issue 261)") {
@@ -384,6 +430,14 @@ TEST_CASE("relay join text: a code or a room name with its relay, as Join.bat re
   both.code = "LAKEGANG";
   CHECK(lookup_text(LookupResult::kUnknown, both).find("no join code or room \"forest-gang\"") != std::string::npos);
   CHECK(lookup_text(LookupResult::kOk, code).find("connecting") != std::string::npos);
+  // design-relay-lockout-shared-address-0145: the lockout says what to do, names the shared address, fits the status'
+  // 256 bytes, and holds "wrong" (a report picks the line).
+  const std::string locked = lookup_text(LookupResult::kSlowDown, both);
+  CHECK(locked.size() < 256);
+  CHECK(locked.find("your whole network counts") != std::string::npos);
+  CHECK(locked.find("Check the code with the host and Join again") != std::string::npos);
+  CHECK(locked.find("wait 10 minutes") != std::string::npos);
+  CHECK(locked.find("wrong") != std::string::npos);
 }
 
 TEST_CASE("relay: a host gets a code, and a guest with it reaches the host and back") {
@@ -433,15 +487,16 @@ TEST_CASE("relay: a host gets a code, and a guest with it reaches the host and b
   CHECK(decoded(out[0]).kind == Kind::kRefused);
 }
 
-TEST_CASE("relay: wrong codes are counted and then refused for a while") {
+TEST_CASE("relay: 30 different wrong codes shut the address until the window ends (design-relay-lockout-shared-address-0145)") {
   Fixture f;
   const std::string code = f.register_host(1);
-  std::string wrong = code;
-  wrong[0] = wrong[0] == 'A' ? 'B' : 'A';
-  for (int i = 0; i < 10; ++i) CHECK(f.lookup(wrong, kGuest, 100) == LookupResult::kUnknown);
-  // Over the limit: even the right code waits.
+  for (int i = 0; i < 10; ++i) CHECK(f.lookup(other_code(code, i), kGuest, 100) == LookupResult::kUnknown);
+  for (int i = 10; i < 30; ++i) CHECK(f.lookup(other_code(code, i), kGuest, 100) == LookupResult::kSlowDown);
+  CHECK(f.relay.stats().lookups_limited == 20);
+  // Turned away: even the right code waits (nothing is looked up, so a guesser learns nothing).
   CHECK(f.lookup(code, kGuest, 200) == LookupResult::kSlowDown);
-  CHECK(f.relay.stats().lookups_limited == 1);
+  CHECK(f.lookup(other_code(code, 0), kGuest, 200) == LookupResult::kSlowDown);
+  CHECK(f.relay.stats().lookups_limited == 22);
   // Another address is not held up.
   CHECK(f.lookup(code, Endpoint{0x0300000Au, 1}, 200) == LookupResult::kOk);
   // After the window (10 minutes); the host kept its code with a keepalive.
@@ -1690,11 +1745,18 @@ TEST_CASE("relay: the direct way's wrong rooms count with the lookups', and its 
     CHECK(decoded(out[0]).status == static_cast<std::uint8_t>(LookupResult::kUnknown));
   }
   CHECK(f.lookup_room("wrong", kGuest, 20) == LookupResult::kUnknown);  // (the 10th wrong one, same window)
-  auto out = f.relay.received(kGuest, encode(direct_message("forest")), 30);
+  auto out = f.relay.received(kGuest, encode(direct_message("nope-x")), 25);
   REQUIRE(out.size() == 1);
-  CHECK(out[0].to == kGuest);  // (even the right room waits: not passed to the host)
-  CHECK(decoded(out[0]).status == static_cast<std::uint8_t>(LookupResult::kSlowDown));
-  CHECK(f.relay.stats().directs_passed == 0);
+  CHECK(decoded(out[0]).status == static_cast<std::uint8_t>(LookupResult::kSlowDown));  // (an 11th wrong one waits)
+  // A right room still goes to its host (design-relay-lockout-shared-address-0145); another host's, so "forest"'s
+  // places below stay free.
+  REQUIRE(f.register_room(2, "lake", host_at(2)).kind == Kind::kRegisteredName);
+  out = f.relay.received(kGuest, encode(direct_message("lake")), 30);
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].to == host_at(2));
+  CHECK(decoded(out[0]).kind == Kind::kDirectAnswer);
+  CHECK(f.relay.stats().directs_passed == 1);
+  CHECK(f.relay.stats().lookups_ok_over_limit == 1);
 
   // At most 8 answer codes wait for one host; then "full" until they are answered or time out.
   const Endpoint other{0x0900000Au, 1};
@@ -1730,6 +1792,32 @@ TEST_CASE("relay: the direct way's wrong rooms count with the lookups', and its 
   }
   CHECK(passed == 10);
   CHECK(f.relay.stats().directs_limited >= 10);
+}
+
+// design-relay-lockout-shared-address-0145: the direct way, judged by the answer as the lookups.
+TEST_CASE("relay: the direct way's repeated wrong room counts once, and a right one alone opens no window") {
+  Fixture f;
+  REQUIRE(f.register_room(1, "forest", host_at(1)).kind == Kind::kRegisteredName);
+  for (int i = 0; i < 15; ++i) {   // (a Join's 3 re-sends, pressed 5 times)
+    auto out = f.relay.received(kGuest, encode(direct_message("nope")), static_cast<std::uint64_t>(10 + i));
+    REQUIRE(out.size() == 1);
+    CHECK(decoded(out[0]).status == static_cast<std::uint8_t>(LookupResult::kUnknown));
+  }
+  CHECK(f.relay.stats().lookups_wrong == 1);
+  for (int i = 0; i < 9; ++i) CHECK(f.lookup_room("nope-" + std::to_string(i), kGuest, 30) == LookupResult::kUnknown);
+  CHECK(f.lookup_room("nope-9", kGuest, 30) == LookupResult::kSlowDown);
+  // Over the limit, the direct way to a right room still reaches the host.
+  auto out = f.relay.received(kGuest, encode(direct_message("forest")), 40);
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].to == host_at(1));
+  CHECK(decoded(out[0]).kind == Kind::kDirectAnswer);
+
+  // Right asks alone, however many: no window, so 10 wrong ones after them are all answered.
+  Fixture g;
+  const std::string code = g.register_host(1);
+  for (int i = 0; i < 40; ++i) CHECK(g.lookup(code, kGuest, 100) == LookupResult::kOk);
+  for (int i = 0; i < 10; ++i) CHECK(g.lookup(other_code(code, i), kGuest, 200) == LookupResult::kUnknown);
+  CHECK(g.relay.stats().lookups_limited == 0);
 }
 
 // design-room-direct-way-0144 (relay.cpp direct): a guest resends its ask while the host waits for its own address.

@@ -103,6 +103,24 @@ coop::protocol::DifficultyChoice HostDifficulty(std::uint8_t code, std::uint16_t
                                                 std::uint16_t enemies, bool no_scale = false,
                                                 std::uint16_t boss_life = 0, std::uint16_t boss_damage = 0);
 
+// design-relay-lockout-shared-address-0145: this game's own wrong asks to a relay (its kUnknown answers), kept for
+// window_ms, so a lockout answer (kSlowDown) can say in the log how many of the address's wrong asks were this game's.
+class RelayWrongAsks {
+public:
+    static constexpr std::uint64_t kWindowMs = 10 * 60'000;   // (the relay's window_ms)
+    // A kUnknown answer at `now_ms` for a join of `code` and/or `room`: each one given was asked (the code first, then
+    // the room: relay_link's lookup_on_relay and direct_on_relay).
+    void Add(std::uint64_t now_ms, const std::string& code, const std::string& room);
+    // "relay lockout: this game sent N wrong asks (M different) in the last 10 minutes" (N = 0: the address is shared
+    // with other games, or this game started again since).
+    std::string LockoutLine(std::uint64_t now_ms);
+
+private:
+    void Prune(std::uint64_t now_ms);
+    std::mutex mutex_;
+    std::deque<std::pair<std::uint64_t, std::string>> asks_;   // (time, 'c' + code or 'r' + room key)
+};
+
 class Menu {
 public:
     explicit Menu(Hooks hooks);
@@ -200,6 +218,9 @@ private:
     // `relay_host` / `relay_port`: the relay as ENet keeps it.
     bool TryRelayDirect(const RelayJoinJob& job, std::uint32_t relay_host, std::uint16_t relay_port,
                         const std::atomic<bool>& stop);
+    // A relay's answer to this game's join of `code` / `room` (lookup or direct way): a kUnknown (`unknown`) is kept in
+    // wrong_asks_, a kSlowDown (`locked_out`) says the lockout's line in the log.
+    void NoteWrongAsk(bool unknown, bool locked_out, const std::string& code, const std::string& room);
     std::vector<coop::server::nat::Addr> StunServers() const;
     std::string NameOr(const char* given) const;
 
@@ -210,6 +231,7 @@ private:
     std::uint64_t session_ = 0;                 // (under mutex_) counts starts, so an ended session's Settle knows
     std::atomic<bool> loopback_next_{false};   // (LoopbackNextHost)
     std::atomic<std::uint32_t> relay_no_game_{0};   // (RelayNoGame)
+    RelayWrongAsks wrong_asks_;   // (the lockout's log line)
     bool direct_connected_ = false;  // a plain address: the client only, no thread
     std::mutex calls_;  // one start, join or leave at a time (the menu and the game's exit)
     mutable std::mutex mutex_;
