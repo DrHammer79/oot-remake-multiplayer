@@ -21,6 +21,10 @@ std::string_view SceneOf(const Row& row, bool adult) { return adult ? row.scene_
 
 bool InScene(const Row& row, std::string_view scene) { return scene == row.scene_child || scene == row.scene_adult; }
 
+bool EdgeOn(bool run_on, bool in_arena, const Row& row, std::string_view scene, bool link) {
+    return run_on && in_arena && row.Circle() && InScene(row, scene) && link;
+}
+
 float FromCentre(const Row& row, const Point& at) {
     return std::hypot(at[0] - row.centre_x, at[2] - row.centre_z);
 }
@@ -37,7 +41,8 @@ Edge EdgeWatch::Step(const Row& row, const Point& at, std::uint64_t now_ms) {
     if (!held) past_since_ = 0;
     if (held && past_since_ == 0) past_since_ = now_ms == 0 ? 1 : now_ms;
     if (d > row.r_m + kPullAtOnceM || (held && now_ms - past_since_ >= kPullHeldMs)) {
-        Reset();
+        past_since_ = 0;   // (a new walk out; a failed streak stays: Failed / Asked)
+        warned_ = false;
         return Edge::pull;
     }
     if (!warned_) {
@@ -45,6 +50,13 @@ Edge EdgeWatch::Step(const Row& row, const Point& at, std::uint64_t now_ms) {
         return Edge::warn;
     }
     return Edge::none;
+}
+
+bool EdgeWatch::Failed(std::uint64_t now_ms) {
+    retry_at_ = now_ms + kPullRetryMs;
+    const bool say = !fail_said_;
+    fail_said_ = true;
+    return say;
 }
 
 Point PullTarget(const Row& row, const std::deque<Point>& learned) {

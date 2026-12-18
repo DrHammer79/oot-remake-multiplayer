@@ -99,6 +99,38 @@ TEST_CASE("rogue arena: the edge rule: in, the notice once, pull after 1.5 s pas
     CHECK(room.Step(ra::RowOf(0), At(1000, 1000), 10) == ra::Edge::none);
 }
 
+TEST_CASE("rogue arena: the edge rule runs only once our trip is in the arena (build-trial-edge-gate-0144)") {
+    const ra::Row& f = Field();
+    // The run file's load stands in the field arena's scene with a Link the place move cannot find: off.
+    CHECK_FALSE(ra::EdgeOn(true, false, f, "HyruleField_Adult", true));
+    CHECK(ra::EdgeOn(true, true, f, "HyruleField_Adult", true));
+    CHECK(ra::EdgeOn(true, true, f, "HyruleField_Child", true));
+    CHECK_FALSE(ra::EdgeOn(false, true, f, "HyruleField_Adult", true));        // no run
+    CHECK_FALSE(ra::EdgeOn(true, true, f, "Market_Day", true));                // another scene
+    CHECK_FALSE(ra::EdgeOn(true, true, f, "HyruleField_Adult", false));        // no Link read
+    CHECK_FALSE(ra::EdgeOn(true, true, ra::RowOf(0), "BarinadeStage", true));  // a sealed room
+}
+
+TEST_CASE("rogue arena: a pull-back that was not asked: its line once per streak, tried again 3 s later") {
+    const ra::Row& f = Field();
+    ra::EdgeWatch w;
+    CHECK(w.MayTry(0));
+    CHECK(w.Step(f, At(-0.04f, 32.16f), 1000) == ra::Edge::pull);
+    CHECK(w.Failed(1000));                                 // the line, once
+    CHECK_FALSE(w.MayTry(1001));
+    CHECK_FALSE(w.MayTry(3999));
+    CHECK(w.MayTry(4000));
+    CHECK(w.Step(f, At(-0.04f, 32.16f), 4000) == ra::Edge::pull);  // (the pull's own reset keeps the streak)
+    CHECK_FALSE(w.Failed(4000));                           // same streak: no second line
+    CHECK_FALSE(w.MayTry(6999));
+    w.Asked();                                             // a move asked ends the streak
+    CHECK(w.MayTry(7000));
+    CHECK(w.Failed(7000));
+    w.Reset();                                             // the gate off ends it too
+    CHECK(w.MayTry(7001));
+    CHECK(w.Failed(7001));
+}
+
 TEST_CASE("rogue arena: the pull's target: the newest learned point inside R - 5, else the land point") {
     const ra::Row& f = Field();
     std::deque<ra::Point> learned;
