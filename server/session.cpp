@@ -2281,15 +2281,18 @@ void Session::on_dbno_mode(ConnectionId id, Connection& c, const DbnoMode& m) {
 }
 
 // To the downed player only, and only while the mode is on: that game
-// counts the hold and decides.
+// counts the hold and decides. design-trial-seats-0145 S3: a split-screen
+// seat has no transport of its own, so its game's connection gets it, the
+// target kept (as WHISPER); a seat of the sender's own game is never a
+// message (that game counts it itself).
 void Session::on_dbno_revive(ConnectionId id, Connection& c, Message& message) {
   const std::uint8_t target = std::get<DbnoRevive>(message).target;
   const auto to = dbno_.on ? connection_of(target) : std::nullopt;
-  if (!to || *to == id || !set_sender(message, c.number)) {
+  if (!to || *to == id || same_game(id, *to) || !set_sender(message, c.number)) {
     ++stats_.dbno_revives_dropped;
     return;
   }
-  send(*to, kChannelOwnership, message);
+  send(connections_.at(*to).parent.value_or(*to), kChannelOwnership, message);
   ++stats_.dbno_revives_relayed;
   ++stats_.relayed;
 }

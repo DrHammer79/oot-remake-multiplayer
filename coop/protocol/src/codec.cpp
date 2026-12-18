@@ -6523,8 +6523,10 @@ bool local_sample_carries(MessageType type) {
 }
 
 bool local_message_carries(MessageType type) {
+  // design-trial-seats-0145 S3: and a seat's down state and revive hold (protocol 27, no layout change).
   return type == MessageType::player_status || type == MessageType::player_equip ||
-         type == MessageType::player_life || type == MessageType::ocarina_note;
+         type == MessageType::player_life || type == MessageType::ocarina_note ||
+         type == MessageType::dbno_state || type == MessageType::dbno_revive;
 }
 
 std::optional<Message> local_envelope(std::uint8_t seat, const Message& inner) {

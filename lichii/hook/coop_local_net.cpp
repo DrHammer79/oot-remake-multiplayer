@@ -138,6 +138,10 @@ std::optional<std::uint8_t> SeatNumber(int seat) {
     return TheSeats().Number(seat);
 }
 
+std::optional<Message> Wrap(int seat, const Message& own) {
+    return TheSeats().Wrap(seat, own);
+}
+
 void Online(coop::host::GameMemory& memory, const std::optional<coop::host::PlayerReading>& own, bool connected,
             std::uint64_t server_now_us, const Seats::Send& send, const Seats::Log& log) {
     static std::once_flag logged;

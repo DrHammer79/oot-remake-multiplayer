@@ -117,6 +117,31 @@ std::optional<MeInfo> UnpackMe(std::span<const std::uint8_t> b) {
     return m;
 }
 
+std::vector<std::uint8_t> PackSeats(std::span<const std::uint8_t> numbers) {
+    std::vector<std::uint8_t> b;
+    const std::size_t n = std::min(numbers.size(), kMostTrialSeats);
+    b.push_back(static_cast<std::uint8_t>(n));
+    b.insert(b.end(), numbers.begin(), numbers.begin() + static_cast<std::ptrdiff_t>(n));
+    return b;
+}
+
+std::optional<std::vector<std::uint8_t>> UnpackSeats(std::span<const std::uint8_t> b) {
+    if (b.empty() || b[0] > kMostTrialSeats || b.size() != 1u + b[0]) return std::nullopt;
+    std::vector<std::uint8_t> out(b.begin() + 1, b.end());
+    if (std::find(out.begin(), out.end(), std::uint8_t{0}) != out.end()) return std::nullopt;
+    return out;
+}
+
+Party PlayerShare(const MeInfo& m, std::size_t seats) {
+    const int n = 1 + static_cast<int>(std::min(seats, kMostTrialSeats));
+    return Party{n, m.phase == Phase::in_arena ? n : 0};
+}
+
+bool SeatInArena(std::uint8_t number, const MeInfo& parent, std::span<const std::uint8_t> seats) {
+    return number != 0 && parent.phase == Phase::in_arena &&
+           std::find(seats.begin(), seats.end(), number) != seats.end();
+}
+
 // ---- Run ----
 
 std::uint32_t Run::InState(std::uint64_t now) const {

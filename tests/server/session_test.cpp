@@ -8631,6 +8631,52 @@ TEST_CASE("local players: a split-screen game that goes silent times out with it
   CHECK(nothing_to_local_players(h));
 }
 
+// design-trial-seats-0145 S3: a split-screen seat goes down and is revived across PCs.
+TEST_CASE("trial seats S3: a revive of a seat reaches its game's connection, never from its own game") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, LocalJoin{1, "Saria"}, kChannelSession);
+  const std::uint8_t seat = local_joined_to(h, 1).player_number;
+  REQUIRE(seat != 0);
+  h.clear();
+  h.receive(2, DbnoRevive{0, seat, true}, kChannelOwnership);   // player 2 beside game 1's seat
+  CHECK(only_message_to<DbnoRevive>(h, 1) == DbnoRevive{2, seat, true});   // the target kept: game 1 knows whose
+  CHECK(h.to(2).empty());
+  CHECK(nothing_to_local_players(h));
+  CHECK(h.session.stats().dbno_revives_relayed == 1);
+  h.clear();
+  h.receive(1, DbnoRevive{0, seat, true}, kChannelOwnership);   // player 1 on its own seat: never a message
+  const auto own_seat = local_envelope(1, DbnoRevive{0, 1, true});   // the seat on its own player 1
+  REQUIRE(own_seat.has_value());
+  h.receive(1, *own_seat, kChannelSession);
+  CHECK(h.sent.empty());
+  CHECK(h.session.stats().dbno_revives_dropped == 2);
+  // The seat holds B beside player 2 (another PC): DBNO_REVIVE in its envelope, sent as the seat's own.
+  const auto on_other = local_envelope(1, DbnoRevive{0, 2, true});
+  REQUIRE(on_other.has_value());
+  h.receive(1, *on_other, kChannelSession);
+  CHECK(only_message_to<DbnoRevive>(h, 2) == DbnoRevive{seat, 2, true});
+  CHECK(h.to(1).empty());
+  CHECK(nothing_to_local_players(h));
+}
+
+TEST_CASE("trial seats S3: a seat's DBNO_STATE is relayed as the seat's, never back to its own game") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, LocalJoin{1, "Saria"}, kChannelSession);
+  const std::uint8_t seat = local_joined_to(h, 1).player_number;
+  REQUIRE(seat != 0);
+  h.clear();
+  const auto down = local_envelope(1, DbnoStatus{0, DbnoState::downed, 450, 0, 0, 50});
+  REQUIRE(down.has_value());
+  h.receive(1, *down, kChannelSession);
+  CHECK(only_message_to<DbnoStatus>(h, 2) == DbnoStatus{seat, DbnoState::downed, 450, 0, 0, 50});
+  CHECK(h.to(1).empty());
+  CHECK(nothing_to_local_players(h));
+}
+
 TEST_CASE("local players: seats' envelopes do not use up their game's own message rate") {
   Harness h;
   h.join(1, "Link");

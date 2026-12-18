@@ -149,6 +149,17 @@ struct Party {
     int in_arena = 0;
 };
 
+// design-trial-seats-0145 S3: MOD_DATA coop/"trial_seats", a game's split-screen seats in the session (membership
+// only, never a state): one byte count (at most kMostTrialSeats), then that many session numbers (1 and up).
+inline constexpr std::size_t kMostTrialSeats = 3;
+std::vector<std::uint8_t> PackSeats(std::span<const std::uint8_t> numbers);
+std::optional<std::vector<std::uint8_t>> UnpackSeats(std::span<const std::uint8_t> b);
+// A player's share of the gather: itself and the seats its trial_seats lists, all in the arena when its trial_me says
+// so (its seats are made beside its Link).
+Party PlayerShare(const MeInfo& m, std::size_t seats);
+// Whether player 'number' is a seat that 'parent's trial_seats lists while that game is in the arena.
+bool SeatInArena(std::uint8_t number, const MeInfo& parent, std::span<const std::uint8_t> seats);
+
 // The times (fix-trial-clock-in-hold-0145). Every 'now' below is the RUN's clock: on the owner, the game's clock
 // (hookshot's CoopGameClock: it steps only as the game runs its frames, at most 100 ms a frame), so a stall of the
 // owner (a long load, a frozen window, a held game) pauses the run for everyone, waves, state times and the summary's
