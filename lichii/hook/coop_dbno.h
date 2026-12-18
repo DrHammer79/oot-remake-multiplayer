@@ -39,6 +39,10 @@ namespace proto = coop::protocol;
 using Vec3 = proto::Vec3;
 using State = proto::DbnoState;
 
+// The highest player number the rules count: past every session number come this PC's split-screen seats' own
+// (CoopLocalGame::LocalNumber, kMaxPlayers + 1 to + 3) until the session gives them one (design-trial-seats-0145 S1).
+inline constexpr std::uint8_t kMostNumber = static_cast<std::uint8_t>(proto::kMaxPlayers + 3);
+
 // --- The session's rules (DBNO_MODE) ---
 
 // A game starts every connection with the mode off, until its server says
@@ -479,8 +483,8 @@ private:
     // wipe): its Game Over's Try Again loads the last save, maybe far away;
     // once back, our Link is moved beside a teammate.
     bool out_alone_ = false;
-    std::array<std::uint64_t, proto::kMaxPlayers + 1> near_us_{};  // last time each was nearby; 0 never
-    std::array<std::uint64_t, proto::kMaxPlayers + 1> hold_us_{};  // last hold per player; 0 none
+    std::array<std::uint64_t, kMostNumber + 1> near_us_{};  // last time each was nearby; 0 never
+    std::array<std::uint64_t, kMostNumber + 1> hold_us_{};  // last hold per player; 0 none
     std::optional<proto::DbnoStatus> sent_;
     std::uint64_t sent_us_ = 0;
     bool tell_again_ = false;
@@ -515,7 +519,7 @@ public:
     static std::uint64_t HoldUs(const std::optional<Entry>& entry, const Rules& rules);
 
 private:
-    std::array<std::optional<Entry>, proto::kMaxPlayers + 1> entries_{};
+    std::array<std::optional<Entry>, kMostNumber + 1> entries_{};
 };
 
 // --- Enemies near our Link (DBNO_THREAT), told while we are up ---

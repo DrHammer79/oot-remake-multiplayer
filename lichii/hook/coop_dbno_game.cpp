@@ -14,6 +14,7 @@
 #include "coop_hallway.h"
 #include "coop_hv_side_game.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -105,6 +106,7 @@ struct Glue {
     bool was_button = false;  // A last frame (the spectator's switch)
     std::uint64_t game_overs = 0;  // row 350: CoopSave::GameOverSaves as the last frame saw it
     bool move_refused = false;  // the respawn's move could not even be asked
+    bool seat_move_done = false;  // design-trial-seats-0145 S1: a move beside a seat of ours (one room): done next frame
 
     // The game's threads.
     LifeGuard guard;
@@ -468,7 +470,46 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // design-boss-owner-model-0144 P5: downed players spectate until the boss falls (key boss_down_spectate).
     static const bool boss_down_spectate = CoopCoreSwitches::EnvOnUnlessOff("LICHII_COOP_BOSS_DOWN_SPECTATE");
     in.boss_spectate = in.boss_fight && boss_down_spectate;
+    // design-trial-seats-0145 S1: this PC's split-screen seats in a run, each its own Seat (coop_dbno_seats_game.cpp),
+    // stepped with this frame's one wave start / revive-all. Player 1's team gains them, and with a teammate on this PC
+    // the run's rules are a team's (a bleed-out, someone up) also with no session. No run or no seat: as before.
+    std::vector<Teammate> with_seats;
+    std::vector<std::uint8_t> seat_numbers;
+    {
+        SeatsFrameIn s;
+        s.now_us = now_us;
+        s.run = run_on;
+        s.connected = connected;
+        s.self = self;
+        s.rules = RunRules(connected && heard ? rules : Rules{}, true);
+        s.guard_live = in.guard_live;
+        s.scene = scene;
+        if (reading) s.first = reading->position;
+        s.first_state = g.machine.Now();
+        s.max_life = in.max_life;
+        s.remotes = team;
+        s.run_now = in.run;
+        const std::vector<Teammate> seats = SeatsFrame(s);
+        if (!seats.empty()) {
+            with_seats = team;
+            with_seats.insert(with_seats.end(), seats.begin(), seats.end());
+            for (const Teammate& t : seats) seat_numbers.push_back(t.number);
+            in.team = with_seats;
+            in.rules = s.rules;
+            in.connected = true;
+        }
+    }
+    if (std::exchange(g.seat_move_done, false) && in.moved == Moved::none) {
+        in.moved = Moved::done;
+    }
     const Output out = g.machine.Frame(in);
+    // A move beside a seat of ours (the wave start's, a run): one sealed room, no trip: up in place the next frame.
+    const bool beside_seat = out.move_beside != 0 && std::find(seat_numbers.begin(), seat_numbers.end(),
+                                                               out.move_beside) != seat_numbers.end();
+    if (beside_seat) {
+        g.seat_move_done = true;
+        LOG_INFO(Core, "coop: dbno: respawn: beside local P{} (one room: no trip)", out.move_beside);
+    }
     if (out.all_down) CoopRogue::NoteAllDown();   // (design-rogue-core 4.4: nobody standing = the run's over)
     g.own_number.store(self, std::memory_order_relaxed);
     g.own_state.store(static_cast<std::uint8_t>(g.machine.Now()), std::memory_order_relaxed);
@@ -683,7 +724,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 }
                 LOG_INFO(Core, "coop: dbno: our Link: event {} (by P{})", static_cast<int>(e), out.by);
             }
-            if (out.move_beside != 0) {
+            if (out.move_beside != 0 && !beside_seat) {
                 move_beside = std::make_pair(out.move_beside, NameOf(client, out.move_beside));
             }
             if (out.state == State::downed) {
@@ -809,8 +850,11 @@ std::uint64_t OurLifeComponent() {
 
 std::int32_t LifeStep(std::uint64_t component, std::int32_t life, std::int32_t sum) {
     Glue& g = TheGlue();
-    if (component == 0 || component != g.life_component.load(std::memory_order_acquire)) {
+    if (component == 0) {
         return sum;
+    }
+    if (component != g.life_component.load(std::memory_order_acquire)) {
+        return SeatLifeStep(component, life, sum);  // (design-trial-seats-0145 S1: a seat's in a run; else the game's)
     }
     sum = g.guard.Step(life, sum);
     sum = Lowered(life, sum, g.take_to.Take());

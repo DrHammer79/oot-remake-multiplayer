@@ -736,3 +736,35 @@ TEST_CASE("local game: solo never writes the pad proof line") {
     for (int i = 0; i < 3; i++) game.See(InPlay());
     for (const auto& line : w.log) CHECK(line.find("seen: local") == std::string::npos);
 }
+
+TEST_CASE("local game: a seat downed in a run gets input off with its controller there, and its pad back once up") {
+    // design-trial-seats-0145 S1: wrap 18 answers "off" while the seat's Seat is not up.
+    World w;
+    static constexpr std::uint64_t main = 0x80000000;
+    auto deps = w.Deps();
+    deps.main_base = [] { return main; };
+    CoopLocalGame::Game game(std::move(deps));
+    game.See(InPlay());
+    REQUIRE(game.Add(1, SeatOn(1)));
+    w.Live(17, 0x9000);
+    game.See(InPlay());
+    w.memory.Node(0x100000, 0x9000);   // the extra player's node
+    w.memory.Node(0x200000, 0x8000);   // the first Link's
+    const std::uint64_t manager = 0x300000;
+    w.memory.words[main + CoopLocalInput::addr::kControllerManager] = manager;
+    w.memory.words[manager + 0x110] = 0x310000;   // controller 1 is there
+    const auto off = [&](std::uint64_t node) {
+        std::uint64_t x[32] = {};
+        x[19] = node;
+        const int taken = game.Wrap(CoopPlayerInput::kWrapInputOff, 0, x);
+        x[0] = 0;
+        game.Wrap(CoopPlayerInput::kWrapInputOff, 1, x);
+        return std::make_pair(taken, x[0]);
+    };
+    CHECK(off(0x100000) == std::make_pair(0, std::uint64_t{0}));   // up: its pad
+    game.SetStill(1, true);
+    CHECK(off(0x100000) == std::make_pair(1, std::uint64_t{1}));   // downed: off
+    CHECK(off(0x200000) == std::make_pair(0, std::uint64_t{0}));   // the first Link: never
+    game.SetStill(1, false);
+    CHECK(off(0x100000) == std::make_pair(0, std::uint64_t{0}));
+}

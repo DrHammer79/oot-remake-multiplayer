@@ -46,7 +46,7 @@ float Level(const Vec3& a, const Vec3& b) {
 }
 
 bool ValidPlayer(std::uint8_t n) {
-    return n >= 1 && n <= proto::kMaxPlayers;
+    return n >= 1 && n <= kMostNumber;   // (design-trial-seats-0145 S1: a seat's own number too)
 }
 
 // A teammate who counts as up: a player, up, and not a Villain (heroes-villains.md: a spirit revives nobody,

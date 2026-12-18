@@ -4825,8 +4825,9 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             }
         }
         // Down but not out (coop_dbno_game.h): our Link's last life is held back, after every other
-        // change to the sum (difficulty, PvP), so the guard sees what would really be taken.
-        if (a != 0 && a == CoopDbno::OurLifeComponent()) {
+        // change to the sum (difficulty, PvP), so the guard sees what would really be taken. design-trial-seats-0145
+        // S1: and a split-screen seat's in a run, by its own guard (one compare with no seat).
+        if (a != 0 && CoopDbno::GuardedComponent(a)) {
             std::uint64_t value = 0;
             std::int32_t life = 0;
             if (CoopRuntime::Read(a + CoopDbno::kLifeValueEntry, &value, sizeof value) && value != 0 &&
@@ -6098,6 +6099,19 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // Native boss sync: a boss's action verb request (x0 BSA, x1 the request in guest memory).
         CoopBossNative::Table& t = CoopBossNative::TheTable();
         CoopDbno::Body::Crawl& crawl = CoopDbno::Body::TheCrawl();
+        // design-trial-seats-0145 S1 (4.4): a split-screen seat's PreDie in a run is a life its guard did not hold (a
+        // script, the guard off): said once a fall, never answered (a seat is not a copy: its death is the game's).
+        if (x[1] != 0) {
+            if (const int seat = CoopDbno::SeatOfBsa(x[0]); seat != 0) {
+                CoopBossNative::Request seat_r{};
+                if (CoopRuntime::Read(x[1], seat_r.data(), seat_r.size())) {
+                    if (const auto ask = CoopBossNative::ActionFromRequest(seat_r);
+                        ask && ask->verb == CoopNativeGuard::kPreDieVerb) {
+                        CoopDbno::NoteSeatPreDie(seat);
+                    }
+                }
+            }
+        }
         if (x[1] == 0 || (!t.ActionsOn() && !crawl.IsOurs(x[0]) && !CoopEnemyFormsGame::IsForm(x[0]) &&
                           !CoopFormCopiesGame::IsCopy(x[0]) && CoopNativeGuard::CopyOfBsa(x[0]) == 0)) {
             return 0;

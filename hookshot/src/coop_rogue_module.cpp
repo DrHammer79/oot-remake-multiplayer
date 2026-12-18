@@ -34,6 +34,8 @@
 #include "coop_rogue_arena.h"   // field arena F1: the arena rows, the field start refusal, dusk
 #include "coop_rogue_director.h"
 #include "coop_core_switches.h"     // design-rogue-bosses B1: LICHII_COOP_TRIAL_BOSSES
+#include "coop_dbno_game.h"         // design-trial-seats-0145 S1: the seats in the party
+#include "coop_dbno_seats.h"
 #include "coop_enemy_forms_game.h"  // rca-trial-form-start-0144: a form ends before Start's save
 #include "coop_rogue_elite.h"      // P2: the champion wave's clock hold
 #include "coop_rogue_kit.h"
@@ -874,7 +876,7 @@ void StartRun(State& s) {
     const CoopRogue::StartAsk a = Ask(s);
     // (P1b guess: a randomizer seed is not read here yet; the session's seed is P1d's. Logged so a run on a seed shows.)
     Log(std::string("start asked: race ") + (a.race ? "on" : "off") + ", hv " + (a.hv ? "on" : "off") +
-        ", seats " + (CoopLocalGame::HasSeats() ? "in (they play this run file with us, design P2)" : "none") + ", randomizer seed not read (guess: none)");
+        ", seats " + (CoopLocalGame::HasSeats() ? std::to_string(CoopDbno::SeatsInPlay()) + " in (they play this run file with us, design P2)" : "none") + ", randomizer seed not read (guess: none)");
     if (const std::string why = CoopRogue::StartProblem(a); !why.empty()) return Say(why);
     Kit(s, true);   // the trip to the arena: autosave, title, run file (its own refusals said there)
     if (s.step != Step::kit_saving) return;
@@ -990,7 +992,7 @@ void SetMe(std::uint64_t now, bool force) {
 }
 
 // The owner's party (design 4.1's gather): the players whose game sent a trial_me, and those in the arena.
-CoopRogue::Party PartyNow() {
+CoopRogue::Party PartyCount() {
     CoopRogue::Party p{1, g_in_arena ? 1 : 0};
     if (!CoopSave::SessionLive()) return p;
     const std::uint8_t me = CoopModData::MyNumber();
@@ -1014,6 +1016,20 @@ CoopRogue::Party PartyNow() {
         if (m->phase == CoopRogue::Phase::in_arena) ++p.in_arena;
     }
     return p;
+}
+
+// design-trial-seats-0145 S1: and this PC's split-screen seats, in the arena with us (made beside our Link).
+CoopRogue::Party PartyNow() {
+    const CoopRogue::Party p = PartyCount();
+    const int seats = CoopDbno::SeatsInPlay();
+    const CoopDbno::PartyCount with = CoopDbno::WithSeats({p.players, p.in_arena}, seats, g_in_arena);
+    static CoopDbno::PartyCount said{0, 0};
+    if (seats > 0 && !(with == said)) {
+        said = with;
+        Log("run: party: 1 + " + std::to_string(seats) + " seats here, " + std::to_string(with.players) + " players, " +
+            std::to_string(with.in_arena) + " in the arena");
+    }
+    return CoopRogue::Party{with.players, with.in_arena};
 }
 
 // design-rogue-field-arena F2 (shares): the roster is every player whose trial_me says in_arena (we: our trip reached
