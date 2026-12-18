@@ -2640,6 +2640,23 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         // never starts a move its owner left while it slept. The heal asks the kept move again if it was not taken.
         e.put_taken = false;
         Resync(e, *e.wanted);
+        const BossBsa& state = *e.wanted;
+        if (actions_on_ && state.action &&
+            std::none_of(e.due.begin(), e.due.end(),
+                         [](const Entry::Due& x) { return std::holds_alternative<BossAction>(x.change.what); })) {
+            // Resync kept the move put in before it slept: its asks were answered busy while it slept, so whether its
+            // body runs it is not known. Asked again, as the heal builds it (the owner's variation and places).
+            Entry::Due d{BossChange{state.seq, *state.action}, true};
+            d.variant = ActionVariantOf(state, e.wanted_variants);
+            const BossVariant* entry = ActionVariantEntry(state, e.wanted_variants);
+            if (entry != nullptr && d.variant && *d.variant == entry->name) {
+                d.variant_places = entry->places;
+            }
+            if (entry != nullptr) {
+                d.variant_kind = entry->kind;
+            }
+            e.due.push_back(std::move(d));
+        }
         ++counts_.wake_resyncs;
         Stream(e, "awake in our game: the owner's state now (seq " + std::to_string(e.wanted->seq) + ")");
     }
