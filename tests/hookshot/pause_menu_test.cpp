@@ -5712,12 +5712,13 @@ TEST_CASE("pause menu: rca-trial-stale-run-rejoin-0144: a guest that owns its ru
     r = m.TakeRequest();
     REQUIRE(r.has_value());
     CHECK(r->kind == Request::Kind::kTrialEnd);
-    // the host's run (not ours): the guest's page as today, nothing to press
+    // the host's run (not ours): the guest's page (design-trial-guest-page-0145: Leave run), no End run
     s.trial.own = false;
     s.trial.state = 3;
     s.trial.result.clear();
     m.SetSession(s);
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Wave 4   1:15", "The host starts the run."});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Wave 4   1:15", "Leave run"});
+    CHECK(RowNamed(m.view(), "End run") == nullptr);
 }
 
 TEST_CASE("pause menu: Trial of Courage on the title's first page, with no Host or Join") {
