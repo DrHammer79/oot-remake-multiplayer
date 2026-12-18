@@ -730,6 +730,20 @@ TEST_CASE("fix-trial-clock-in-hold-0145: a 3-min stall of the owner between two 
     const std::uint32_t after = r.Now(host.Run()).elapsed_ms;
     CHECK(after - before <= CoopGameClock::kMostPerFrameMs);   // (the stall counts as one frame)
     CHECK(WaveAt(after) == 1);                                 // was wave 7 on the wall clock
+    {   // (review-0144-if: the cause, run 18: the same run fed the WALL, as the module did before, jumps the waves)
+        Game w;
+        Run on_wall;
+        REQUIRE(on_wall.Start(w.wall, 9, 99, 0, 0));
+        REQUIRE(on_wall.Tick(w.wall, Party{1, 1}));
+        while (on_wall.State() == S::countdown) {
+            w.Frame(kFrameMs);
+            on_wall.Tick(w.wall, Party{1, 1});
+        }
+        w.Play(20000);
+        CHECK(WaveAt(on_wall.Now(w.wall).elapsed_ms) == 1);
+        w.Frame(180000);
+        CHECK(WaveAt(on_wall.Now(w.wall).elapsed_ms) >= 7);   // (wave 1 -> 7: the stall counted as play)
+    }
     // Its state times stand too: a countdown or the over's 3 s are not used up by a stall.
     Game h2;
     Run c;
