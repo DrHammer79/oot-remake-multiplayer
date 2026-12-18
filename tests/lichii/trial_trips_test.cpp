@@ -579,6 +579,14 @@ bool Logged(std::string_view part) {
     }
     return false;
 }
+// fix-trial-host-cancel-wait-0145: the module's lines from line 'from' on that hold 'part'.
+std::size_t CountSince(std::size_t from, std::string_view part) {
+    std::size_t n = 0;
+    for (std::size_t i = from; i < g_log_lines.size(); ++i) {
+        if (g_log_lines[i].find(part) != std::string::npos) ++n;
+    }
+    return n;
+}
 }  // namespace
 void CoopRuntime::Log(const std::string& line) {
     static const bool say = std::getenv("COOP_TRIAL_TEST_LOG") != nullptr;
@@ -1334,6 +1342,72 @@ TEST_CASE("trial trips: a slow guest on its way home is not dropped as a disconn
     CHECK(World::Run() == RS::leaving);
     REQUIRE(w.Until([&] { return w.Home(); }));
     CHECK(save::is_coop_dir(g.mounted));
+}
+
+// fix-trial-host-cancel-wait-0145: a host that cancels its run (Abort: its start trip failed) and stays in the session
+// clears trial_run (an erased key): the guest's run ends at once under the host's cancel, not after the 10 s rule as a
+// disconnect; the way home and the kit's restore happen once.
+TEST_CASE("fix-trial-host-cancel-wait-0145: the host cancels while we gather in the arena: our run ends at once, home once") {
+    World w("coop_trial_trips_host_cancel");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+    g.Load();
+    w.Frames(5);
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    w.Frames(5);
+    const std::size_t from = g_log_lines.size();
+    host.SetValue("trial_run", {});   // the host's cancel: its value cleared, the host still in the session
+    w.Frames(10);                     // half a second: far less than the 10 s rule
+    CHECK(World::Run() != RS::gather);
+    CHECK(CountSince(from, "the host cancelled its run") == 1);
+    CHECK(CountSince(from, "a disconnect") == 0);
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(save::is_coop_dir(g.mounted));
+    CHECK(CountSince(from, "kit restored") == 1);
+    w.Frames(250);   // past 10 s: nothing more happens
+    CHECK(w.Home());
+    CHECK(CountSince(from, "kit restored") == 1);
+    CHECK(CountSince(from, "no host value for 10 s") == 0);
+}
+
+TEST_CASE("fix-trial-host-cancel-wait-0145: the host cancels while we wait on the title with the run file: home at once") {
+    World w("coop_trial_trips_host_cancel_title");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    const fs::path coop = save::coop_dir_of(g.own);
+    REQUIRE(w.Until([&] { return g.mounted == coop; }));
+    g.Load();
+    w.Frames(5);
+    g.mark = 301;
+    g.no_press = true;
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return World::Now() == Step::kit_loading; }));
+    const std::size_t from = g_log_lines.size();
+    host.SetValue("trial_run", {});
+    w.Frames(10);
+    CHECK(World::Run() != RS::gather);
+    CHECK(CountSince(from, "the host cancelled its run") == 1);
+    CHECK(CountSince(from, "a disconnect") == 0);
+    g.no_press = false;
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(g.mounted == coop);
+    CHECK(g.loaded_mark == 301);
+    CHECK(CountSince(from, "kit restored") == 1);
+    w.Frames(250);
+    CHECK(w.Home());
+    CHECK(CountSince(from, "kit restored") == 1);
 }
 
 namespace {
