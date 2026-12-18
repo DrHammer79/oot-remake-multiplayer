@@ -953,6 +953,29 @@ class Kit(unittest.TestCase):
             self.assertNotIn(old, g)
         self.assertLessEqual(len(gpu), pr.DEVLOST_GPU_MAX)
 
+    def test_devlost_late_recordings_line_kept(self):
+        # fix-devlost-late-value-free-0144 (rows 1716 1618 1542, patches-v4 0085): the device-lost report's second memory line
+        # (late recordings) is the last memory line among the GPU lines; the first (sparse binds) stays in the tail
+        log = self.log("longshot_log.9.txt", "9" * 32, [
+            "[hos Presentation Thread] vulkan: GPU: AMD Radeon Test 5600, driver 1.2.3, VRAM 5.0 of 6.0 GB"]
+            + [f"[hos host] late line {i}" for i in range(1, 11)]
+            + ["[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)",
+               "[hos Presentation Thread] vk: device lost: memory: sparse binds signalled 548, done 547; recording 70123, GPU done 70121; "
+               "dead blocks 45, frees waiting 3; blocks grown at the last submission 12 (recording 70123); last write-back: none",
+               "[hos Presentation Thread] vk: device lost: memory: late recordings 3 (last at recording 70120, value 70118 under signal 70119); frees held by the fence 41 (compaction passes 1, images 38, arenas 2), last at recording 70120; compaction: run 4, last pass ended at recording 70121, 5 blocks (160 MB) given back, GPU done 70119; video memory 4710 MB used, driver allowance 4710 MB (taken as 4239), 812 MB free in blocks",
+               "[hos Presentation Thread] vk: device lost: 2 checkpoints (9000 markers set)"])
+        pend = self.game / "bug-reports" / "pending"
+        pend.mkdir(parents=True, exist_ok=True)
+        rec = pend / "crash-20261212T110100Z.txt"
+        rec.write_text(f"when: 2026-12-12T11:00:00Z\nreason: device lost\nrun_id: {'9' * 32}\n")
+        tail, gpu = pr.devlost_lines(rec, [log])
+        g, t = "\n".join(gpu), "\n".join(tail)
+        self.assertIn("device lost: memory: late recordings 3 (last at recording 70120, value 70118 under signal 70119)", g)
+        self.assertIn("5 blocks (160 MB) given back", g)
+        self.assertIn("memory: sparse binds signalled 548", t)
+        self.assertIn("memory: late recordings 3 ", t)
+        self.assertIn("checkpoints (9000", tail[-1])
+
     def test_unclean_device_lost_sent_like_a_crash(self):
         # tooling-devlost-send-0141: an unclean-*.txt with 'log_tail_device_lost: yes' is sent (once) with the log lines; 'no' is not.
         pr.set_choice(self.kit, True)
