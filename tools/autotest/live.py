@@ -242,6 +242,8 @@ def runner_argv(a, games, port, pipe, d):
         argv += ["--server", a.server]
     if getattr(a, "host_in_game", False):
         argv.append("--host-in-game")   # (hookshot.py run refuses it with --server, and without --script-b)
+        if getattr(a, "b_joins_in_game", False):
+            argv.append("--b-joins-in-game")   # (B co-op off at its start: it joins from its own page, live.py join)
     argv += ["--port", str(port), "--out", d, "--name", "live", "--pipe", pipe, "--keep-open", "--every", "0",
              "--password", SERVER_PASSWORD, "--scenario-timeout", str(a.boot_timeout)]
     if a.no_restore:
@@ -330,10 +332,22 @@ def dry_run(a):
     --lane-check-only runs it, so a boot command that cannot work is a SETUP-FAIL before any run."""
     games, port, pipe = resolve(a)
     argv, why = check_runner(a, games, port, pipe, os.path.abspath(a.session))
+    why = pack_setup_fail(a, games) or why
     out = {"ok": why is None, "dry_run": True, "lane": a.lane, "runner": argv}
     if why:
         out["error"] = why
     return out
+
+
+def pack_setup_fail(a, games):
+    """tooling-live-kit-reach-0145 (ingame-proofs-0144-18: B 'no Pa_FormSlot_04..06 (an older pack?)' in a pair that
+    should be identical): the two homes' puppet packs differ -> 'SETUP-FAIL: ...' before any game starts (kit_pack.py);
+    None when they match, with one game, or with --allow-pack-diff (a deliberate older guest)."""
+    if len(games) != 2 or getattr(a, "allow_pack_diff", False):
+        return None
+    import kit_pack
+    why = kit_pack.problem(games.get("A"), games.get("B"))
+    return "SETUP-FAIL: " + why if why else None
 
 
 def start(a):
@@ -349,7 +363,9 @@ def start(a):
     games, port, pipe = resolve(a)
     if getattr(a, "dll", None) and len(games) == 1:
         raise SystemExit("--dll swaps the module of both games of the lane: not with one game alone")
-    _, why = check_runner(a, games, port, pipe, d)     # (before the watchdog and the lane lock: a refusal leaves none)
+    why = pack_setup_fail(a, games)
+    if not why:
+        _, why = check_runner(a, games, port, pipe, d)     # (before the watchdog and the lane lock: a refusal leaves none)
     if why:
         return {"ok": False, "session": d, "lane": a.lane, "lock": "not taken", "error": why}
     for f in (watchdog_file(d), stop_file(d), os.path.join(d, "pids.json")):
@@ -366,6 +382,7 @@ def start(a):
                     "server": a.server and os.path.abspath(a.server), "env": switches + list(a.env),
                     "server_args": server_args,
                     "host_in_game": bool(getattr(a, "host_in_game", False)),
+                    "b_joins_in_game": bool(getattr(a, "b_joins_in_game", False)),
                     "display": getattr(a, "display", None), "boot_timeout": a.boot_timeout, "password": SERVER_PASSWORD,
                     "playtest": playtest_base(a.lane) if getattr(a, "playtest", False) else 0}}
     if a.lane and len(games) == 1:
@@ -692,6 +709,7 @@ def quit_one(a, alive=None, quit=None, killer=None, wait=QUIT_WAIT, clock=time.m
     pid = game_pids(d)[0].get(a.player)
     if not pid or not alive(pid):
         ended_b = end_builder(d, a.player, killer)
+        remember_dead(d, a.player, pid)
         write_pids(d, {a.player: None})
         return {"player": a.player, "pid": pid, "how": "was not running" + (", " + ended_b if ended_b else "")}
     how = "killed"
@@ -712,9 +730,20 @@ def quit_one(a, alive=None, quit=None, killer=None, wait=QUIT_WAIT, clock=time.m
     ended_b = end_builder(d, a.player, killer)
     if ended_b:
         how += ", " + ended_b
+    remember_dead(d, a.player, pid)
     write_pids(d, {a.player: None})
     touch(d)
     return {"player": a.player, "pid": pid, "how": how}
+
+
+def remember_dead(d, x, pid):
+    """The pid of game x that quit, was killed or crashed (session.json dead_pids): relaunch closes its crash
+    watcher's dialog (kit_crash.py), which pids.json no longer names once the game is written down as gone."""
+    if not pid:
+        return
+    s = load(d)
+    s.setdefault("dead_pids", {})[x] = int(pid)
+    save(d, s)
 
 
 def server_cmd(a, alive=None, killer=None, popen=None, sleep=time.sleep, holder=None):
@@ -910,7 +939,7 @@ def rotate_log(log, held_s=ROTATE_HELD_S, replace=os.replace, sleep=time.sleep, 
             sleep(0.5)
 
 
-def relaunch(a, alive=None, runner=None, rotate=rotate_log):
+def relaunch(a, alive=None, runner=None, rotate=rotate_log, closer=None):
     """Starts a game that `quit` closed (or that crashed) again, joining the session's server."""
     alive = alive or lanes.hs.pid_alive
     d = os.path.abspath(a.session)
@@ -928,6 +957,10 @@ def relaunch(a, alive=None, runner=None, rotate=rotate_log):
     pid = game_pids(d)[0].get(x)
     if pid and alive(pid):
         return {"error": "game %s still runs (pid %d): live.py quit first" % (x, pid)}
+    # tooling-live-kit-reach-0145: the crashed (or killed) game's 'Longshot closed unexpectedly' dialog blocks this
+    # start (ingame-proofs-0144-17): its crash watcher closed with the window's close, only this game's (kit_crash.py)
+    import kit_crash
+    crash = (closer or kit_crash.close_dialogs)([p for p in (pid, (s.get("dead_pids") or {}).get(x)) if p and not alive(p)])
     plan(d, x, "relaunch")
     end_builder(d, x, wait=0.0)   # (a game that crashed or was closed by hand left its builder running)
     log = s["games"][x]["log"]
@@ -940,12 +973,75 @@ def relaunch(a, alive=None, runner=None, rotate=rotate_log):
                                                        getattr(a, "env", None) or ()))
     s = load(d)
     s["offsets"][x] = 0
+    (s.get("dead_pids") or {}).pop(x, None)   # (its watcher is handled: a later pid of that number is another game's)
     save(d, s)
     if code == 0:
         plan(d, x, None)
     touch(d)
-    return {"ok": code == 0, "player": x, "pid": game_pids(d)[0].get(x),
-            "boot": "played" if code == 0 else "FAILED (see steps.txt): the game stays down"}
+    out = {"ok": code == 0, "player": x, "pid": game_pids(d)[0].get(x),
+           "boot": "played" if code == 0 else "FAILED (see steps.txt): the game stays down"}
+    if crash.get("closed") or crash.get("left"):
+        out["crash_dialog"] = crash
+    return out
+
+
+def actors(a, client=None):
+    """tooling-live-kit-reach-0145 (the testers' offline/ip0144-17/w.py, folded in): game x's actors whose name holds
+    one of `names` (all with none), from the bridge's state world list: id, name, pos, dist; and our own pos and life.
+    How a boot's or a route's spot is read from the game instead of guessed."""
+    d = os.path.abspath(a.session)
+    s = open_session(d)
+    x = a.player
+    if x not in session_tags(s):
+        return {"error": "game %s is not in this session (it has %s)" % (x, " and ".join(session_tags(s)))}
+    port = s["games"][x].get("playtest_port")
+    if not port and client is None:
+        return {"error": "game %s has no play-test bridge port in this session" % x}
+    import playtest_client
+    c = client or playtest_client.Client(port, timeout=15.0, hold=False)
+    try:
+        g = playtest_client.game_of(c.state())
+        c.resume()
+    finally:
+        if client is None:
+            c.close()
+    names = list(a.names or [])
+    found = [{k: v.get(k) for k in ("id", "name", "pos", "dist")}
+             for v in ((g.get("world") or {}).get("actors") or [])
+             if not names or any(n in (v.get("name") or "") for n in names)]
+    touch(d)
+    return {"player": x, "pos": g.get("pos"), "life": g.get("life"), "scene": g.get("scene"), "actors": found}
+
+
+def join(a, client=None, sleep=time.sleep):
+    """tooling-live-kit-reach-0145: game x joins `target` from Multiplayer > Join a game, typed on its own page as a
+    player does (kit_join.py): the rc's menu Join proof, no LICHII_COOP_SERVER. The password is never in the reply."""
+    d = os.path.abspath(a.session)
+    s = open_session(d)
+    x = a.player
+    if x not in session_tags(s):
+        return {"error": "game %s is not in this session (it has %s)" % (x, " and ".join(session_tags(s)))}
+    port = s["games"][x].get("playtest_port")
+    if not port and client is None:
+        return {"error": "game %s has no play-test bridge port in this session" % x}
+    target, password = a.target, a.password
+    if not target:   # (the session's own host: its port, and its password unless one is given)
+        r = s.get("runner") or {}
+        target = "127.0.0.1:%d" % int(r.get("port") or s.get("port") or PORT)
+        password = password or r.get("password")
+    import kit_join
+    import playtest_client
+    c = client or playtest_client.Client(port, timeout=10.0, hold=False)
+    try:
+        out = kit_join.drive(c, target, password, a.join_port, sleep=sleep)
+    except kit_join.JoinError as e:
+        out = {"error": "join: %s" % e}
+    finally:
+        if client is None:
+            c.close()
+    touch(d)
+    out["player"] = x
+    return out
 
 
 def wait_log(session, x, pattern, mn=1, mx=None, timeout=60.0, clock=time.monotonic, sleep=time.sleep):
@@ -1279,6 +1375,9 @@ def main(argv=None):
                     help="no --server: game A hosts through its own Multiplayer > Host (its boot's `menu host` step, "
                          "LICHII_COOP_TEST_HOST, on 127.0.0.1 only) and B joins it on 127.0.0.1 (hookshot.py run "
                          "--host-in-game; rows 260, 292); `server start` and `relaunch` refuse such a session")
+    st.add_argument("--b-joins-in-game", action="store_true",
+                    help="with --host-in-game: B starts with co-op off and joins from its own Multiplayer > Join a "
+                         "game (live.py join B, typed as a player does; tooling-live-kit-reach-0145)")
     st.add_argument("--port", type=int, help="default %d (a lane: its own)" % PORT)
     st.add_argument("--boot-a", help="default (no --boot-a, --boot-b or --load): scenarios/live-kakariko-child.A.txt")
     st.add_argument("--boot-b", help="default: scenarios/live-kakariko-child.B.txt")
@@ -1287,6 +1386,8 @@ def main(argv=None):
     st.add_argument("--no-restore", action="store_true", help="keep the copies' saves (default: their baseline)")
     st.add_argument("--env", action="append", default=[], help="K=V, or A:K=V / B:K=V for one game")
     st.add_argument("--boot-timeout", type=int, default=900)
+    st.add_argument("--allow-pack-diff", action="store_true",
+                    help="start even when the two homes' puppet packs differ (default: SETUP-FAIL, kit_pack.py)")
     st.add_argument("--display", help="the monitor the game windows go to, by device name (default $%s, else %s): "
                                       "tools/autotest/placement.py" % (hookshot.placement.ENV,
                                                                        hookshot.placement.DEFAULT_DISPLAY))
@@ -1314,6 +1415,18 @@ def main(argv=None):
     cl.add_argument("--name", default="p3", help="the player's name and this client's name (default p3)")
     cl.add_argument("--seconds", type=int, default=0, help="(start) how long it stays, 0 until stopped or the session ends")
     cl.add_argument("--exe", help="(start) coop_test (default: the one built beside the session's server)")
+    ac = sub.add_parser("actors", help="game X's actors whose name holds one of NAMES (all: none given), with pos and dist")
+    ac.add_argument("--session", required=True)
+    ac.add_argument("player", choices=TAGS)
+    ac.add_argument("names", nargs="*")
+    jn = sub.add_parser("join", help="game X joins a game from Multiplayer > Join a game, typed as a player does")
+    jn.add_argument("--session", required=True)
+    jn.add_argument("player", choices=TAGS)
+    jn.add_argument("target", nargs="?",
+                    help="a room name, an address (host or host:port) or an invite code (default: this session's own "
+                         "host, 127.0.0.1:<port>, with its password)")
+    jn.add_argument("--password", help="the host's join password (typed on the page; never printed)")
+    jn.add_argument("--join-port", type=int, help="the host's port typed on the Port row (default: the target's own)")
     rl = sub.add_parser("relaunch", help="start a game that quit (or crashed) again; it joins the session's server")
     rl.add_argument("--session", required=True)
     rl.add_argument("player", choices=TAGS)
@@ -1358,13 +1471,13 @@ def main(argv=None):
     try:
         out = {"start": start, "do": do, "state": state, "shot": shot, "checkpoint": checkpoint, "stop": stop,
                "watchdog": watchdog, "quit": quit_one, "server": server_cmd, "client": client_cmd,
-               "relaunch": relaunch}[a.cmd](a)
+               "relaunch": relaunch, "join": join, "actors": actors}[a.cmd](a)
     except (Exception, SystemExit) as e:
         log_call(a, False, "%s: %s" % (e.__class__.__name__, e), began)
         raise
     log_call(a, "error" not in out, out.get("error") if isinstance(out, dict) else None, began)
     print(json.dumps(out, indent=1))
-    return 1 if a.cmd == "do" and "error" in out else 0
+    return 1 if a.cmd in ("do", "join") and "error" in out else 0
 
 
 if __name__ == "__main__":
