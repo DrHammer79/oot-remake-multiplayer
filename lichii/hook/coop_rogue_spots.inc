@@ -23,12 +23,10 @@ constexpr CoopDifficulty::Marker kRogueSpots[] = {
     {-2.940f, 171.050f, -36.630f, 0.000f, 0.000f},
     {-2.940f, 171.050f, -18.630f, 0.000f, 0.000f},
     {-2.940f, 171.050f, -12.630f, 0.000f, 0.000f},
-    {-0.014f, 157.651f, -40.702f, 0.000f, 1.000f},
     {0.060f, 171.050f, -39.630f, 0.000f, 0.000f},
     {0.060f, 171.050f, -33.630f, 0.000f, 0.000f},
     {0.060f, 171.050f, -15.630f, 0.000f, 0.000f},
     {0.060f, 171.050f, -9.630f, 0.000f, 0.000f},
-    {0.066f, 156.618f, -9.424f, -0.000f, -1.000f},
     {0.081f, 171.047f, -24.628f, 0.000f, 1.000f},
     {3.060f, 171.050f, -36.630f, 0.000f, 0.000f},
     {3.060f, 171.050f, -30.630f, 0.000f, 0.000f},
@@ -68,10 +66,10 @@ constexpr CoopDifficulty::Marker kRogueSpots[] = {
 };
 constexpr RogueArenaSpots kRogueArenaSpots[] = {
     {"BarinadeStage", 0, 3},
-    {"GanondorfStage", 3, 44},
-    {"StalfosWeakStage", 44, 47},
-    {"HyruleField_Child", 47, 52},
-    {"HyruleField_Adult", 52, 57},
+    {"GanondorfStage", 3, 42},
+    {"StalfosWeakStage", 42, 45},
+    {"HyruleField_Child", 45, 50},
+    {"HyruleField_Adult", 50, 55},
 };
 // The field scenes' exit actors (x, z): the circle keeps R + 30 m from each (coop_rogue_arena.h).
 constexpr RogueFieldExit kRogueFieldExits[] = {

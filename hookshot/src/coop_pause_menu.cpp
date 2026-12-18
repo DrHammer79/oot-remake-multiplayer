@@ -10,6 +10,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <iterator>
 #include <utility>
 
 #include "coop/protocol/join_password.hpp"
@@ -740,11 +741,11 @@ std::string HvRowName(const std::string& name, const std::string& value) {
     return TitleGameName(name, "", 2 + value.size());
 }
 
-// The arena's words on the Trial of Courage page (design-rogue-core 3: P1 one value, read only).
+// The arena's words on the Trial of Courage page (design-rogue-core 3; design-rogue-core-p2-rows-0145 B: the second
+// sealed room, GanondorfStage, is "Ganon's Tower").
 std::string TrialArenaWords(const std::string& scene) {
-    if (scene.empty() || scene == "BarinadeStage" || scene == "GanondorfStage" || scene == "StalfosWeakStage") {
-        return "Sealed room";
-    }
+    if (scene.empty() || scene == "BarinadeStage" || scene == "StalfosWeakStage") return "Sealed room";
+    if (scene == "GanondorfStage") return "Ganon's Tower";
     if (scene == "HyruleField") return "Hyrule Field";
     return scene;
 }
@@ -3672,9 +3673,13 @@ void Menu::Change(Act act, int step) {
         options_.pickups_shared = !options_.pickups_shared;   // (two choices, as Gold Skulltulas)
         request_ = Request{Request::Kind::kSave, {}};
         break;
-    case Act::kTrialArena: {   // design-rogue-field-arena F1: Sealed room <-> Hyrule Field (trial_arena)
+    case Act::kTrialArena: {   // design-rogue-core-p2-rows-0145 B: Sealed room -> Ganon's Tower -> Hyrule Field, both ways
         if (Guest() || TrialOn()) break;
-        options_.trial_arena = options_.trial_arena == "HyruleField" ? std::string() : std::string("HyruleField");
+        static constexpr std::string_view kCycle[] = {"", "GanondorfStage", "HyruleField"};   // ("": BarinadeStage)
+        constexpr std::size_t n = std::size(kCycle);
+        const auto at = std::find(std::begin(kCycle), std::end(kCycle), options_.trial_arena);
+        const std::size_t i = at == std::end(kCycle) ? 0 : static_cast<std::size_t>(at - std::begin(kCycle));
+        options_.trial_arena = std::string(kCycle[(i + (step < 0 ? n - 1 : 1)) % n]);
         request_ = Request{Request::Kind::kSave, {}};
         break;
     }

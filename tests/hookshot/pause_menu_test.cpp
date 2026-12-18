@@ -5964,8 +5964,9 @@ TEST_CASE("pause tab: the Host page's Randomizer settings row (phase 5), only of
     if (title.page() == Page::kHost) CHECK(RowNamed(title.view(), "Randomizer settings") == nullptr);
 }
 
-// design-rogue-field-arena F1: the Arena row's second value, Hyrule Field (trial_arena), solo or the host, no run on.
-TEST_CASE("pause menu: Trial of Courage's Arena: Sealed room or Hyrule Field, saved, fixed in a run and for a guest") {
+// design-rogue-field-arena F1 + design-rogue-core-p2-rows-0145 B: the Arena row's three values, Sealed room ->
+// Ganon's Tower (GanondorfStage) -> Hyrule Field (trial_arena), both ways round, solo or the host, no run on.
+TEST_CASE("pause menu: Trial of Courage's Arena: Sealed room, Ganon's Tower or Hyrule Field, saved, fixed in a run and for a guest") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     Session solo;
@@ -5978,15 +5979,29 @@ TEST_CASE("pause menu: Trial of Courage's Arena: Sealed room or Hyrule Field, sa
     CHECK_FALSE(RowNamed(m.view(), "Arena")->fixed);
     SelectRow(m, "Arena");
     m.Press(Input::kRight);
-    CHECK(m.options().trial_arena == "HyruleField");
-    CHECK(RowNamed(m.view(), "Arena")->value == "Hyrule Field");
+    CHECK(m.options().trial_arena == "GanondorfStage");
+    CHECK(RowNamed(m.view(), "Arena")->value == "Ganon's Tower");
     auto r = m.TakeRequest();
     REQUIRE(r.has_value());
     CHECK(r->kind == Request::Kind::kSave);
-    m.Press(Input::kDecide);   // (A turns it too)
+    m.Press(Input::kRight);
+    CHECK(m.options().trial_arena == "HyruleField");
+    CHECK(RowNamed(m.view(), "Arena")->value == "Hyrule Field");
+    (void)m.TakeRequest();
+    m.Press(Input::kDecide);   // (A turns it as Right does: round to the first)
     CHECK(m.options().trial_arena.empty());
     CHECK(RowNamed(m.view(), "Arena")->value == "Sealed room");
     (void)m.TakeRequest();
+    m.Press(Input::kLeft);     // (Left: the other way round)
+    CHECK(m.options().trial_arena == "HyruleField");
+    m.Press(Input::kLeft);
+    CHECK(m.options().trial_arena == "GanondorfStage");
+    CHECK(RowNamed(m.view(), "Arena")->value == "Ganon's Tower");
+    m.Press(Input::kLeft);
+    CHECK(m.options().trial_arena.empty());
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kSave);
     // A run on: the run's arena, fixed.
     solo.trial.state = 3;
     solo.trial.wave = 1;
@@ -6004,6 +6019,18 @@ TEST_CASE("pause menu: Trial of Courage's Arena: Sealed room or Hyrule Field, sa
     g.SetSession(TrialShown(Joined()));
     g.Open(Page::kTrial);
     CHECK(RowNamed(g.view(), "Arena")->fixed);
+    // A guest in the host's Ganon's Tower run: its words, still fixed; Left/Right change nothing.
+    Session gs = TrialShown(Joined());
+    gs.trial.state = 3;
+    gs.trial.wave = 1;
+    gs.trial.arena = "GanondorfStage";
+    g.SetSession(gs);
+    CHECK(RowNamed(g.view(), "Arena")->value == "Ganon's Tower");
+    CHECK(RowNamed(g.view(), "Arena")->fixed);
+    SelectRow(g, "Arena");
+    g.Press(Input::kLeft);
+    CHECK(g.options().trial_arena.empty());
+    CHECK_FALSE(g.TakeRequest().has_value());
 }
 
 // fix-seed-builds-old-one-0144 (a player's logs, v0.14.3): a join made on the title closes its page; the refusal's offer

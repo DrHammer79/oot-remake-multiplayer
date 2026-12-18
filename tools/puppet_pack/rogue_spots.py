@@ -29,6 +29,9 @@ from .extra_spots import at, f, facing, is_ground  # noqa: E402
 ARENAS = ("BarinadeStage", "GanondorfStage", "StalfosWeakStage")  # coop_rogue_run.h kArenas, by id
 APART_M = 4.0
 DOOR_M = 5.0  # the two landings of one door (4 m apart in the game's rooms)
+# build-trial-arena-2-0145: a sealed room's floor is its start's level; markers more than HEIGHT_M above or under it lie
+# on another floor (GanondorfStage has two 13-14 m under its floor) and are not the fight room's.
+HEIGHT_M = 2.0
 MOST_LEAST = 16
 # build-trial-spots-0144 (rca-trial-no-spot-0144 fix 3): a still player needs spots near him. Every arena: SPREAD_LEAST
 # markers, NEAR_LEAST of them NEAR_M from its arrival (a sealed room's StartPos, the field's pull-back land point).
@@ -65,7 +68,8 @@ def arena_points(actors, floor=is_ground):
 
 
 def room_points(actors):
-    """A sealed arena's floor markers on its start's side of every door: a run never leaves the fight room.
+    """A sealed arena's floor markers on its start's side of every door and within HEIGHT_M of its start's height: a
+    run never leaves the fight room.
 
     A door is a pair of DestinationAnchors that face away from each other within DOOR_M, one landing on each side."""
     starts = sorted(at(a) for a in actors if str(a.get("Gyaml", "")) == "StartPos")
@@ -84,7 +88,9 @@ def room_points(actors):
                 doors.append((*middle, *fp))
 
     def in_room(a):
-        x, _, z = at(a)
+        x, y, z = at(a)
+        if abs(y - starts[0][1]) > HEIGHT_M:
+            return False
         return all((x - mx) * fx + (z - mz) * fz > 0.0 for mx, mz, fx, fz in doors)
 
     return arena_points([a for a in actors if in_room(a)], is_floor)
