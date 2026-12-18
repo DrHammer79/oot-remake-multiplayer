@@ -191,6 +191,12 @@ nothing changes for them.
   only players with 60 minutes there on an earlier day; auto closes it for an hour after 2 newcomers were banned from
   the console within an hour (vote-kicks and the server's own kicks never count), twice as long each time that day, at
   most 8 hours. A refused newcomer gets `REFUSED` 9. Stats `newcomers_refused`, `newcomers_closed`.
+- **The ExeFS module** (switch/net, the join of the emulator build) is an older game here, on purpose: it reads
+  `HOST_ID` (logs it, keeps nothing) and sends no `PLAYER_ID`, so its `JOIN_PROOF` carries no key. A player id would
+  need Ed25519, the player's own secret and PC id parts in the freestanding module (its own design row). So a host with
+  its id and no ban lets it in as before; a dedicated server keeping a ban refuses it with `REFUSED` 10; a listen host
+  keeping a ban asks about it ("their game cannot prove who they are"); a public game refuses it as keyless
+  (`REFUSED` 14: a dedicated one always, another once its host is in). ctest `exefs_join_current_protocol` (tools/switch_mod/net_host.py) runs the first three.
 
 ### Seed gate (protocol 19, no new types)
 

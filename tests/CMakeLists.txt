@@ -495,8 +495,10 @@ add_test(NAME coop_test_two_clients COMMAND coop_test --clients 2 --seconds 3 --
 
 # The ExeFS module's join (switch/net), built for this PC as the module builds it, joins this build's coop_server at
 # the CURRENT kProtocolVersion (net_host.py reads it from messages.hpp): with host options set, as the session's host
-# next to a coop_test player (seed gate: its empty MOD_LIST), and one protocol behind (refused, no crash). Fails the day
-# a protocol bump changes HELLO, WELCOME or MOD_LIST without switch/net following. Needs clang and Python (fetches the
+# next to a coop_test player (seed gate: its empty MOD_LIST), and one protocol behind (refused, no crash). Player ids
+# (design-perma-ban-0144): the module reads HOST_ID and sends no PLAYER_ID (an older game to the host): a host with its
+# id and no ban lets it in, a dedicated server keeping a ban refuses it (wrong_coop_version), a listen host keeping a
+# ban is asked about it. Fails the day a protocol bump changes HELLO, WELCOME or MOD_LIST without switch/net following. Needs clang and Python (fetches the
 # ENet + Monocypher pins of cmake/*.cmake once); left out where either is missing or when cross-compiling.
 find_package(Python3 COMPONENTS Interpreter QUIET)
 find_program(COOP_EXEFS_CLANG NAMES clang HINTS "$ENV{ProgramFiles}/LLVM/bin")
@@ -506,7 +508,9 @@ if(Python3_Interpreter_FOUND AND COOP_EXEFS_CLANG AND NOT CMAKE_CROSSCOMPILING)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/switch_mod/net_host.py"
       --llvm "${coop_exefs_llvm}" --out "${CMAKE_CURRENT_BINARY_DIR}/switch-net-host"
       --server $<TARGET_FILE:coop_server> --client $<TARGET_FILE:coop_test>)
-  set_tests_properties(exefs_join_current_protocol PROPERTIES TIMEOUT 300 LABELS exefs)
+  # Five runs of 10-45 s each after a clang build: ~90 s alone, but once TIMEOUT 300 under load ~42 (integrate-0144-6-2).
+  # PROCESSORS 2: ctest -j counts its server + clients; the script prints each case's time, so a timeout names the slow one.
+  set_tests_properties(exefs_join_current_protocol PROPERTIES TIMEOUT 600 PROCESSORS 2 LABELS exefs)
 endif()
 
 # Where the test data files are (source paths are trimmed out of __FILE__, cmake/trim_paths.cmake). No absolute path
