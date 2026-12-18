@@ -70,8 +70,10 @@ std::int32_t LifeStep(std::uint64_t component, std::int32_t life, std::int32_t s
 // none): a revive, or a Link the game left at no life while downed.
 std::optional<std::int32_t> TakeLifeWrite();
 
-// The game's input thread, each poll: what the game gets from the pad.
-Pad OnPad(const Pad& in);
+// The game's input thread, each poll: what the game gets from the pad. fix-menu-while-down-0144: `menu` (a game menu
+// is up, CoopPauseTab::GameMenuUp): downed or spectating, the read goes to the game whole (DownOrWatchPad) and the rules
+// take no A / B / stick from it (MenuPress); reviver and game modes as before.
+Pad OnPad(const Pad& in, bool menu = false);
 
 // --- The screen ---
 

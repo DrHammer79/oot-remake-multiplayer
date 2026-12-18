@@ -971,8 +971,8 @@ Pad SpectatorPad(const Pad& in) {
     return out;
 }
 
-Pad DownOrWatchPad(State state, bool own_event, const Pad& in, bool game_crawl) {
-    if (own_event) {
+Pad DownOrWatchPad(State state, bool own_event, const Pad& in, bool game_crawl, bool menu) {
+    if (own_event || menu) {
         return in;
     }
     switch (state) {
