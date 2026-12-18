@@ -1721,6 +1721,44 @@ function Test-SquadalaRoom([string]$SqHome, [string]$Cache, [bool]$Built = $fals
     return ''
 }
 
+# build-devlost-fault-map-0144 (patches-v4 0086, reports/rca-devlost-one-game-0144.md Diagnostic P2): the renderer's
+# fault-address map runs only with RX_VK_FAULT_MAP=1, set for the start when one of the newest $SquadalaFaultMapRecords crash
+# records of the game folder (bug-reports\pending or sent, any version) says the GPU device was lost: its 'reason:' line is
+# 'device lost', or an unclean record says 'log_tail_device_lost: yes'. Only those lines are read (the record is data). A
+# value of the player's own is kept. The Linux kit's problem_report.py devlost_recent is the same rule.
+$script:SquadalaFaultMapRecords = 5
+function Test-SquadalaDevLostRecent([string[]]$GameDirs) {
+    $found = @{}
+    foreach ($d in @($GameDirs | Where-Object { $_ })) {
+        $pend = Get-KitCrashPendingDir $d
+        foreach ($dir in @($pend, (Join-Path (Split-Path -Parent $pend) 'sent'))) {
+            foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.txt' -File -ErrorAction SilentlyContinue)) {
+                if ($f.Name -match '^(crash|unclean)-\d{8}T\d{6}Z' -and -not $found.ContainsKey($f.Name)) { $found[$f.Name] = $f }
+            }
+        }
+    }
+    $newest = @($found.Values | Sort-Object { $_.Name -replace '^(crash|unclean)-', '' } | Select-Object -Last $script:SquadalaFaultMapRecords)
+    foreach ($f in $newest) {
+        $lines = @()
+        try { $lines = @(Get-Content -LiteralPath $f.FullName -TotalCount 200 -ErrorAction Stop) } catch { continue }
+        foreach ($line in $lines) {
+            if ($f.Name -like 'unclean-*') {
+                if ($line -match '^\s*log_tail_device_lost:\s*(\S+)') { if ($Matches[1] -ieq 'yes') { return $true }; break }
+            } elseif ($line -match '^\s*reason:\s*(.*?)\s*$') {
+                if ($Matches[1] -match '^(?i)device[ _]lost$') { return $true }; break
+            }
+        }
+    }
+    $false
+}
+# True when it set RX_VK_FAULT_MAP=1 (this process's environment: the game, and a local session's games, start from it)
+function Set-SquadalaFaultMap([string[]]$GameDirs) {
+    if ($null -ne [Environment]::GetEnvironmentVariable('RX_VK_FAULT_MAP')) { return $false }
+    if (-not (Test-SquadalaDevLostRecent $GameDirs)) { return $false }
+    $env:RX_VK_FAULT_MAP = '1'
+    $true
+}
+
 function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]$AskLocal, [switch]$Restart, [switch]$ChooseGame) {
     # (design-pack-parts-0144 phase 0: time lines of this start, puppet-pack.ps1 Write-SquadalaTimeLine)
     $startT0 = [DateTime]::UtcNow
@@ -1872,6 +1910,8 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
     foreach ($line in $retry.Lines) { Write-Host $line -ForegroundColor Yellow }
     if ($retry.Action -eq 'retry') { $record.shader_retry = $retry.Key; Write-SquadalaInstallJson $sq $record }
     $env:OOT_COOP_KIT = $Kit
+    # (after a lost GPU device, the renderer's fault-address map for this start: Test-SquadalaDevLostRecent)
+    [void](Set-SquadalaFaultMap @($(if ($l) { $l.GameDir } else { '' })))
     # (Original game: profile.json in step before the builder reads it for the build and its stamp; kit-paths.ps1)
     $orig = Sync-KitV4OriginalGame $profileDir (Join-Path $versionDir 'squadala')
     if ($orig) { Write-Host $orig }

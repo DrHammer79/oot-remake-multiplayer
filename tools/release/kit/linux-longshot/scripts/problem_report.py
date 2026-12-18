@@ -17,6 +17,7 @@ to Longshot. A quiet session sends nothing.
   problem_report.py now           a report at once, whatever the answer
   problem_report.py on|off|send|nosend   the answers (start-squadala.sh --problem-reports ...): off turns sending off too
   problem_report.py note-on|note-off     the "What happened?" box after a sent crash report (on unless turned off)
+  problem_report.py fault-map     start.sh: exit 0 when a recent crash record says the GPU device was lost (RX_VK_FAULT_MAP=1)
 
 Files (data/logs): problem-reports.json (local reports' answer, sessions read, problems reported), problem-send.json
 (sending's answer, a random install id, crash records sent, the note box's answer), coop-report-<date>.zip (the newest 10), problem-send/
@@ -988,7 +989,7 @@ DEVLOST_GPU_MAX = 16
 # sparse mirrors', imports', write-backs left out and drawn parts lines and the device-lost report's memory line;
 # fix-local-games-vram-over-allowance-0144, row 1542: the start's switches line and the last share read in play)
 DEVLOST_GPU_FIRST = ("vk: native matrix multiplies", "vk: GPU hang watch", "vk: RX_VK_CHECKPOINTS", "vk: integrated GPU or AMD RDNA 3:",
-                     "vk: switches set (")
+                     "vk: switches set (", "vk: fault map:")
 DEVLOST_GPU_LAST = ("vk: over the driver's video-memory allowance", "mem: commit_free=", "vk: sparse mirrors:", "vk: imports:",
                     "vk: write-backs left out", "vk: drawn parts", "vk: device lost: memory:",
                     "vk: test allowance (RX_VK_TEST_ALLOWED_FILE)")
@@ -1202,6 +1203,41 @@ def crash_hint(game_dirs, version, installed, state_file):
         return None
     hid = crash_hint_id(rec)
     return hid, rec.name, CRASH_HINTS[hid]
+
+
+# build-devlost-fault-map-0144 (patches-v4 0086, reports/rca-devlost-one-game-0144.md Diagnostic P2): the renderer's
+# fault-address map runs only with RX_VK_FAULT_MAP=1, which start.sh sets when one of the newest FAULT_MAP_RECORDS crash
+# records of the game folders (pending or sent, any version) says the GPU device was lost: its 'reason:' line is 'device
+# lost', or an unclean record says 'log_tail_device_lost: yes'. Only those lines are read (the record is data). As the
+# Windows kit's longshot-install.ps1 Test-SquadalaDevLostRecent.
+FAULT_MAP_RECORDS = 5
+
+
+def devlost_recent(game_dirs, n=FAULT_MAP_RECORDS):
+    """Whether one of the newest n crash records of these game folders says the GPU device was lost."""
+    found = {}
+    for d in game_dirs:
+        for reports in (Path(d) / "bug-reports", Path(d) / "diagnostics" / "bug-reports"):
+            for sub in ("pending", "sent"):
+                for f in (reports / sub).glob("*.txt"):
+                    if re.match(r"^(?:crash|unclean)-\d{8}T\d{6}Z", f.name):
+                        found.setdefault(f.name, f)
+    for f in sorted(found.values(), key=lambda f: re.sub(r"^(crash|unclean)-", "", f.name))[-n:]:
+        if f.name.startswith("unclean-"):
+            if unclean_devlost(f):
+                return True
+            continue
+        try:
+            with open(f, encoding="utf-8", errors="replace") as h:
+                for _, line in zip(range(200), h):
+                    m = re.match(r"\s*reason:\s*(.*?)\s*$", line)
+                    if m:
+                        if re.fullmatch(r"device[ _]lost", m.group(1), re.I):
+                            return True
+                        break
+        except OSError:
+            pass
+    return False
 
 
 def show_crash_hint(kit, version, game_dirs=None):
@@ -1898,6 +1934,11 @@ def main(argv=None):
         argv = argv[2:]
     cmd = argv[0] if argv else "now"
     kit = Kit(kit_path)
+    if cmd == "fault-map":   # (start.sh: 0 sets RX_VK_FAULT_MAP=1 for the game, build-devlost-fault-map-0144)
+        try:
+            return 0 if devlost_recent(kit.game_dirs()) else 1
+        except Exception:  # noqa: BLE001 (never stops the start)
+            return 1
     user = os.environ.get("USER") or ""
     try:
         import pwd
