@@ -63,7 +63,7 @@ struct RunInfo {
     std::uint32_t xp = 0;
     std::uint32_t xp_need = 0;
     std::uint32_t kills = 0;
-    std::uint32_t elapsed_ms = 0;    // the run's clock: runs in waves only
+    std::uint32_t elapsed_ms = 0;    // the run's clock: runs in waves only (ms of the owner's game time: class Run)
     std::uint16_t state_left_ms = 0; // gather/countdown/over: ms left in the state (the wire's u16: the gather's
                                      // first 24.5 s of 90 read 65535)
     std::uint8_t party_size = 0;     // players when the countdown began
@@ -125,6 +125,12 @@ struct Party {
     int in_arena = 0;
 };
 
+// The times (fix-trial-clock-in-hold-0145). Every 'now' below is the RUN's clock: on the owner, the game's clock
+// (hookshot's CoopGameClock: it steps only as the game runs its frames, at most 100 ms a frame), so a stall of the
+// owner (a long load, a frozen window, a held game) pauses the run for everyone, waves, state times and the summary's
+// time alike; at 30 fps it keeps the wall's pace. A guest's Now runs the owner's last value on by its own game clock
+// until the next one (the wire's ms keep their unit). Only the link's watches take the WALL: Mirror's 'wall' stamp
+// and HostLost (the 10 s rule), and the send rule (SendDue/Sent: the wire's pace).
 class Run {
 public:
     RunState State() const { return info_.state; }
@@ -163,19 +169,21 @@ public:
     void Cancel();
 
     // ---- a mirror (guest): the host's trial_run as received at "now" (idle clears) ----
-    void Mirror(const RunInfo& in, std::uint64_t now);
+    // 'wall': when it was heard, for HostLost. One clock for both: Mirror(in, now).
+    void Mirror(const RunInfo& in, std::uint64_t now, std::uint64_t wall);
+    void Mirror(const RunInfo& in, std::uint64_t now) { Mirror(in, now, now); }
     // P1d, host migration (design 4.3): the new host's mirror becomes the owner, same run id, seed, wave and clock
     // (as run on to "now"); its trial_run goes out at once. False when idle or already the owner.
     bool TakeOver(std::uint64_t now);
     // P1d: a guest that heard no host value for kNoHostMs ends its run as a disconnect (the module: Drop + home).
     // Never in leaving: our way home is under way (nothing is mirrored there, and the host's clean clear arrives as an
     // erased key, no value), so the host's value has nothing left to say (rca-guest-home-10s-0144).
-    bool HostLost(std::uint64_t now) const;
+    bool HostLost(std::uint64_t wall) const;   // (the wall: Mirror's 'wall' stamps)
     // A guest's own end (the host gone, our connection gone, a quit by hand): leaving, ours from here.
     void Drop(std::uint64_t now);
 
     // ---- trial_run's send rule (owner): on a state/wave change (one send per 250 ms), else every 1 s in waves;
-    // the idle value (cleared) once after a run. ----
+    // the idle value (cleared) once after a run. Wall times (the wire's pace, not the run's). ----
     bool SendDue(std::uint64_t now) const;
     void Sent(std::uint64_t now);
 
@@ -191,7 +199,7 @@ private:
     bool dirty_ = false;
     bool ever_sent_ = false;
     std::uint64_t sent_at_ = 0;
-    std::uint64_t heard_at_ = 0;   // a mirror: the last host value (Mirror)
+    std::uint64_t heard_at_ = 0;   // a mirror: the last host value (Mirror's wall stamp)
 };
 
 // Why a run cannot start now ("" = it can): design 4.4's refusals, in this order.

@@ -88,7 +88,8 @@ private:
     std::uint16_t said_wave_ = 0;
 };
 
-// The wave of the run's clock (waves state, ms since wave 1 began): 1 + elapsed / wave_ms.
+// The wave of the run's clock (waves state, ms since wave 1 began: the owner's game time, coop_rogue_run.h class Run,
+// so a stalled owner never skips waves): 1 + elapsed / wave_ms.
 std::uint16_t WaveAt(std::uint32_t elapsed_ms);
 
 // The caps (appendix B as amended by design-rogue-field-arena 8). A game makes only while all three are under.
