@@ -1290,6 +1290,41 @@ TEST_CASE("trial trips: a slow guest still on its way home does not lose the hos
     CHECK(save::is_trial_dir(g.mounted));
 }
 
+TEST_CASE("trial trips: a slow guest on its way home is not dropped as a disconnect when the host is home first") {
+    // rca-guest-home-10s-0144: on the way home nothing is mirrored (the 10 s clock stands still) and the host's clean
+    // clear arrives as an erased key (no value): that is not a lost host.
+    World w("coop_trial_trips_slow_home");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+    g.Load();
+    w.Frames(5);
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    host.SendRun(RS::leaving, 7);
+    REQUIRE(w.Until([&] { return World::Now() == Step::back_to_title; }));
+    for (int i = 0; i < 220; ++i) {   // 11 s on the way to the title
+        g.to_title = 4;
+        w.Frame();
+    }
+    CHECK(World::Now() == Step::back_to_title);
+    host.SetValue("trial_run", {});   // the host home first: its value cleared (an erased key)
+    for (int i = 0; i < 5; ++i) {
+        g.to_title = 4;
+        w.Frame();
+    }
+    CHECK(World::Now() == Step::back_to_title);
+    CHECK_FALSE(CoopRogueModule::g_run.Owner());   // (no Drop: not a disconnect)
+    CHECK(World::Run() == RS::leaving);
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(save::is_coop_dir(g.mounted));
+}
+
 namespace {
 // A guest in the host's run 7, at its result (rca-trial-guest-again-0144).
 void GuestAtResult(World& w, Peer& host) {

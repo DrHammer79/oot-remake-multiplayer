@@ -552,6 +552,25 @@ TEST_CASE("rogue run: a guest with no host value for 10 s has lost it, Drop is i
     CHECK_FALSE(o.HostLost(60000));
 }
 
+TEST_CASE("rca-guest-home-10s-0144: a guest on its way home has no host to lose, every other state still loses it") {
+    for (const auto st : {CoopRogue::RunState::gather, CoopRogue::RunState::countdown, CoopRogue::RunState::waves,
+                          CoopRogue::RunState::result, CoopRogue::RunState::over}) {
+        CoopRogue::RunInfo host;
+        host.state = st;
+        host.run_id = 5;
+        CoopRogue::Run g;
+        g.Mirror(host, 1000);
+        CHECK(g.HostLost(1000 + CoopRogue::kNoHostMs));   // (a real host loss: the disconnect, as before)
+    }
+    CoopRogue::RunInfo host;
+    host.state = CoopRogue::RunState::leaving;
+    host.run_id = 5;
+    CoopRogue::Run g;
+    g.Mirror(host, 1000);
+    CHECK_FALSE(g.HostLost(1000 + CoopRogue::kNoHostMs));
+    CHECK_FALSE(g.HostLost(1000 + 3 * CoopRogue::kNoHostMs));
+}
+
 TEST_CASE("rogue run: a kill adds to the party's kills and experience, in waves only (design-rogue-hordes P1)") {
     CoopRogue::Run run;
     CHECK_FALSE(run.AddKill(3));   // idle
