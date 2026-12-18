@@ -172,6 +172,28 @@ TEST_CASE("session: two players share a flag through the host, both ways") {
   CHECK(server.session().stats().dropped() == 0);
 }
 
+TEST_CASE("rca-trial-outsider-flags-0144: a host in a run sends no flag digest (the heal is off by rule)") {
+  EnetLife enet;
+  coop::server::EnetServer server(any_port());
+  REQUIRE(server.start());
+  std::vector<Peer*> peers;
+  Peer a(server.port(), "Link");
+  join(server, peers, a);
+  REQUIRE(pump(server, peers, [&] { return a.last.hosting; }));
+  a.session.set_run(true);
+  bool digest = false;
+  const auto saw_digest = [&] {
+    for (const auto& line : a.last.heal_lines) digest |= line.find("sending the flag digest") != std::string::npos;
+    return digest;
+  };
+  // FlagHeal::kSettledUs (3 s) and more: settled, a host would send its first digest by now.
+  pump(server, peers, saw_digest, 4000);
+  CHECK_FALSE(digest);
+  // Home again: the digest comes (the check above can see one).
+  a.session.set_run(false);
+  CHECK(pump(server, peers, saw_digest, 6000));
+}
+
 TEST_CASE("session: a new host sends its table, and a later joiner gets it") {
   EnetLife enet;
   coop::server::EnetServer server(any_port());

@@ -2088,6 +2088,13 @@ public:
         }
         }
         for (const auto& line : report.heal_lines) LOG_INFO(Core, "{}", line);  // design-flag-heal-0142
+        if (const coop::host::FlagStats fs = session_->flag_stats(); fs.away_given != away_told_) {
+            away_told_ = fs.away_given;  // rca-trial-outsider-flags-0144: once per way home (0 again: a new session)
+            if (fs.away_given != 0) {
+                LOG_INFO(Core, "coop: flags: back from the run: {} group change(s) taken ({} exact, {} counts)",
+                         fs.away_entries, fs.away_exact, fs.away_counts);
+            }
+        }
         if (report.host_reset) {
             // docs/flags.md, "Saves": the host loaded a save. Session-wide state
             // kept outside the flags is dropped here (each owner adds its clear:
@@ -4541,6 +4548,7 @@ private:
     CoopEvery::Every flag_traffic_log_{10 * CoopEvery::kSecondUs};
     std::uint64_t flag_traffic_sum_ = 0;
     bool hold_timeout_told_ = false;               // rows 106/107: the chat notice once a run
+    std::uint64_t away_told_ = 0;                  // rca-trial-outsider-flags-0144: FlagStats::away_given logged
     CoopStuckLoad::WindowLog long_window_;        // the load window line (a new file's opening: info once)
     CoopScrubTalk::Hold scrub_talk_;  // issue 144: scrub destroy flags wait for our event
     std::uint8_t scrub_near_ = 0;     // issue 144: the scrub groups near our Link (for the log)
