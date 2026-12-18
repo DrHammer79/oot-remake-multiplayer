@@ -130,6 +130,11 @@ pool, `f` late pages' fix, `E` recording end, `k` mirror make fill of pool; and 
 `vk: device lost: memory:` line gives the sparse binds given and done, the recording against the GPU's progress, the
 blocks waiting to be freed, the last growth and the last write-back (pool, size, whole or diff, 0036's drawn parts).
 No behaviour change. The exe only: no game rebuild beyond it.
+**Frees wait for a late recording (v4 and the 3.2 lane, rows 1716, 1618 and 1542).** `0085` (v4), `0100` (3.2): a recording
+replayed late carries a timeline value the GPU may have done already; what it reads (VRAM compaction's old images and
+given-back blocks, texture stamps, staging arenas) now goes only once the GPU is past the next signal
+(`vk_retirement_value`), as upstream's own users of that value do. On time nothing changes. v4's device-lost report adds
+`vk: device lost: memory: late recordings ...` (reports/rca-devlost-one-game-0144.md). The exe only.
 **The chat box's mouse wheel (v4, fix-chat-scroll-0144).** `0063`: the open chat box (T) shows the game's scroll bar, but
 nothing on v4 called the module's `hos_coop_mouse` (0002 declared it, 0041 gave the box its keys only), so the wheel over
 the chat never reached it. `host/coop_bridge.c` looks up the optional export; `host/display.c` WM_MOUSEWHEEL and
