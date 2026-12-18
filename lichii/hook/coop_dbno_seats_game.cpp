@@ -155,7 +155,11 @@ std::vector<Teammate> SeatsFrame(const SeatsFrameIn& in) {
         g.bsa[i].store(read.bsa, std::memory_order_release);
 
         std::vector<Teammate> team = LocalTeam(members, self.number, in.scene);
-        team.insert(team.end(), in.remotes.begin(), in.remotes.end());
+        for (const Teammate& r : in.remotes) {   // (a seat of ours in the session's list: its Seat's entry only)
+            bool ours = false;
+            for (const LocalMember& m : members) ours = ours || m.number == r.number;
+            if (!ours) team.push_back(r);
+        }
         SeatIn s;
         s.now_us = in.now_us;
         s.rules = in.rules;

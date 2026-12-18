@@ -491,9 +491,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         s.run_now = in.run;
         const std::vector<Teammate> seats = SeatsFrame(s);
         if (!seats.empty()) {
-            with_seats = team;
-            with_seats.insert(with_seats.end(), seats.begin(), seats.end());
             for (const Teammate& t : seats) seat_numbers.push_back(t.number);
+            // (a seat in the session is also in the session's list under its number: one Teammate each, its Seat's)
+            for (const Teammate& t : team) {
+                if (std::find(seat_numbers.begin(), seat_numbers.end(), t.number) == seat_numbers.end()) {
+                    with_seats.push_back(t);
+                }
+            }
+            with_seats.insert(with_seats.end(), seats.begin(), seats.end());
             in.team = with_seats;
             in.rules = s.rules;
             in.connected = true;
