@@ -23,7 +23,7 @@ $KitLayoutJournal = 'layout-move.txt'
 $KitLayoutLeftovers = 'leftovers'
 $KitTab = [string][char]9
 # The top of a clean kit, besides Tools\ and home. A file of these names stays at the top; an old-layout copy of it
-# (no "Squadala files" in its text) is first copied to previous\<old>\ for Revert. Squadala.exe (0.14.4 on, the launcher
+# (no "Squadala files" in its text) is first copied to previous\<old>\ for Revert. Squadala.exe (0.15.0 on, the launcher
 # window): no old kit had it.
 $KitTopKeep = @('Start Squadala.bat', 'Start Squadala Local Co-op.bat', 'collect-logs.cmd', 'Squadala.exe')
 # The player's items: moved into home whole, never opened, never rewritten (update.ps1 Test-KitPlayerPath; relay-join.txt

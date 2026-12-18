@@ -811,7 +811,7 @@ public static class FakeLongshot {
     $cl = @((Read-Text $calls) -split "`n" | Where-Object { $_ } | ForEach-Object { ((($_ -replace '^\d+:', '') -split '\|') | Where-Object { $_ -in 'installed', 'allow', 'build', 'play' }) -join '' })
     Check ($r.Code -eq '0' -and (($cl | Where-Object { $_ }) -join ',') -eq 'installed,allow,build,play') "code (g): the start accepts before its build [$($cl -join ',')]"
     Remove-Item -LiteralPath $csKit -Recurse -Force -ErrorAction SilentlyContinue
-    # (h) build-legacy-glitches-0144 (owner 0.14.4): the mods the kit carries whole (hookshot\mods\<folder>; Legacy Glitches
+    # (h) build-legacy-glitches-0144 (owner 0.15.0): the mods the kit carries whole (hookshot\mods\<folder>; Legacy Glitches
     # by Layz, one ExeFS patch). Put into the profile stamped, never switched on (a manifest row: Longshot enters it off),
     # its code accepted only while it is the kit's, so Longshot builds it in behind its switch (on/off: a restart).
     $repoMods = Join-Path $PSScriptRoot '..\kit\hookshot\mods'
@@ -1352,7 +1352,7 @@ $m = Start-SquadalaPackMake $Kit $Sq $Prof $Game -Force
     # CHANGES 2: the pack's Python downloaded into a python\ that is there without python.exe (a half delete, an
     # antivirus quarantine) replaces that folder, not lands inside it; a failed unpack leaves no python.new.
     # The kit's hookshot\ text files as make_kit_hookshot.ps1 stages them (its own Copy-Text lines, from the repo's
-    # kit\hookshot): no stand-in PIN (fix-kit-pin-missing-no-pack-0144: the 0.14.4 kit has none, and the Python's download
+    # kit\hookshot): no stand-in PIN (fix-kit-pin-missing-no-pack-0144: the 0.15.0 kit has none, and the Python's download
     # took Longshot's repo from PIN alone, so every player without a Python got no pack).
     $dkit = Join-Path $packRoot 'dkit'
     $dsq = Join-Path $packRoot 'dhome'

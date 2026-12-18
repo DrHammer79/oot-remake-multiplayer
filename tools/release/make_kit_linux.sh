@@ -21,7 +21,7 @@
 #
 # --builders (needed): the squadala-builders.json of this release (CI's squadala-builder workflow) with a linux-x64
 # program: the kit installs Squadala onto the player's Longshot 4 (scripts/longshot-install.sh), and carries a static
-# zstd for its delta, built here from PIN-v4's zstd-pack source (needs curl, make and a C compiler). From 0.14.4 on the
+# zstd for its delta, built here from PIN-v4's zstd-pack source (needs curl, make and a C compiler). From 0.15.0 on the
 # kit is Longshot 4 only: no Longshot 3 build (hookshot/PIN, hookshot/patches, build.sh) is in it.
 # --licenses: the CMake build folder that fetched ENet, fmt and SpeexDSP (_deps/enet-src, _deps/fmt-src, _deps/speexdsp-src): their
 # licence texts go in data/licenses/.

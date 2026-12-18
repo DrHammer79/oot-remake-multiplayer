@@ -221,15 +221,15 @@ last 60 lines of that run's log before the `device lost` line and up to 16 GPU l
 name, driver version and VRAM lines, the first line of each start line that names the card's path, and the last line
 before the loss of each memory kind (the video-memory allowance, `mem: commit_free=`, `vk: sparse mirrors:`,
 `vk: imports:`, `vk: write-backs left out`, `vk: drawn parts` and the device-lost report's own
-`vk: device lost: memory:` line, 0.14.4), so the team can see what the game was doing and on which card. On
-Windows (0.14.4) it also holds the System log's display events of the 10 minutes before the record (id 4101, the
+`vk: device lost: memory:` line, 0.15.0), so the team can see what the game was doing and on which card. On
+Windows (0.15.0) it also holds the System log's display events of the 10 minutes before the record (id 4101, the
 display driver was reset, and any event of NVIDIA's driver `nvlddmkm`): each only as its UTC time, id and source,
-never the event's text. On Linux (0.14.4) it holds the kernel's GPU lines from 10 minutes before the record to 1 minute
+never the event's text. On Linux (0.15.0) it holds the kernel's GPU lines from 10 minutes before the record to 1 minute
 after (`journalctl -k`, else `dmesg`; only amdgpu, drm, ring timeout, page fault, GPU reset, i915, xe, nouveau and
 NVIDIA's NVRM/Xid lines, at most 20, the nearest the record's time), each as its seconds from the record and its text,
 masked as the rest with its hex and PCI addresses as `<addr>`, under `The kernel's GPU lines: n`; when neither can be
 read (a user outside the systemd-journal group), `kernel log: not readable (journalctl/dmesg)`. Longshot's own
-device-lost report is written whole (0.14.4, patch v4 0080: the log quiet stops at its first line) and names the present
+device-lost report is written whole (0.15.0, patch v4 0080: the log quiet stops at its first line) and names the present
 copy's steps (`present copy`, `present overlays`, `present copy end`).
 Quiet sessions send nothing. Whole logs are never sent (collect-logs stays the way to send those, by hand).
 

@@ -2194,8 +2194,8 @@ try {
     # copy) starts nothing and says to unzip. The .bat starts above and below stay the same without it.
     $lt = TopOf $k
     $lexe = Join-Path $lt 'Squadala.exe'
-    & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $release 'launcher\build-launcher.ps1') -Out $lexe -Release 'v0.14.4' | Out-Null
-    Check ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $lexe) -and ([Diagnostics.FileVersionInfo]::GetVersionInfo($lexe).FileVersion -eq '0.14.4.0')) 'launcher: build-launcher.ps1 builds Squadala.exe (version from the tag)'
+    & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $release 'launcher\build-launcher.ps1') -Out $lexe -Release 'v0.15.0' | Out-Null
+    Check ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $lexe) -and ([Diagnostics.FileVersionInfo]::GetVersionInfo($lexe).FileVersion -eq '0.15.0.0')) 'launcher: build-launcher.ps1 builds Squadala.exe (version from the tag)'
     function Invoke-Launcher([string]$Exe, [string]$Arguments) {
         $si = New-Object System.Diagnostics.ProcessStartInfo $Exe, $Arguments
         $si.UseShellExecute = $false; $si.RedirectStandardOutput = $true; $si.CreateNoWindow = $true

@@ -9123,7 +9123,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             // distance, as it already was for every action; the real Player stays kept, parked (NativeKept), and
             // is the body shown only where it must be: while it holds (an object, a bomb, a player: below) and for
             // a player whose poses do not come. Not a Character Select character: its puppet takes no pose either.
-            // design-native-copies-default-0144 P1 (owner 12-16: "Do them for 0.14.4"): that blanket rule is replaced by
+            // design-native-copies-default-0144 P1 (owner 12-16: "Do them for 0.15.0"): that blanket rule is replaced by
             // what the player does. In PLAIN MOVE (PlainMove: standing and moving, nothing in hand but pieces their real Player
             // holds too (P3), a fresh sample) the
             // body shown is their real Player, the game's own Link run from their move stick at our frame rate; any

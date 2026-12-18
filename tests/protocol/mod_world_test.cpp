@@ -149,8 +149,8 @@ TEST_CASE("mod world: mods_same and the Heroes vs Villains preflight") {
   CHECK_FALSE(proto::mods_same(host, proto::ModList{0, {entry("a", 1), entry("b", 2, true)}}));  // another kit
   REQUIRE(proto::mod_diffs(host, proto::ModList{0, {entry("a", 1), entry("b", 2)}}).size() == 1);  // one kit line
 
-  proto::HvPlayerFacts h{1, true, proto::HvReady{proto::kHvReadySpirit | proto::kHvReadyKinds, 0}, &host, "0.14.4"};
-  proto::HvPlayerFacts g{2, false, proto::HvReady{proto::kHvReadySpirit | proto::kHvReadyKinds, 0}, &host, "0.14.4"};
+  proto::HvPlayerFacts h{1, true, proto::HvReady{proto::kHvReadySpirit | proto::kHvReadyKinds, 0}, &host, "0.15.0"};
+  proto::HvPlayerFacts g{2, false, proto::HvReady{proto::kHvReadySpirit | proto::kHvReadyKinds, 0}, &host, "0.15.0"};
   CHECK(proto::hv_start_ok(proto::hv_preflight({h, g}, false, 1, 1), 0));
   CHECK_FALSE(proto::hv_start_ok(proto::hv_preflight({h, g}, true, 1, 1), 0));  // race
   CHECK(proto::hv_preflight({h, g}, false, 2, 0).session == proto::kHvSessionSides);
@@ -158,20 +158,20 @@ TEST_CASE("mod world: mods_same and the Heroes vs Villains preflight") {
   CHECK(proto::hv_start_ok(proto::hv_preflight({h}, false, 1, 0), proto::kHvSetupTestAlone));
   const proto::ModList early{0, {entry("a", 0), entry("b", 0)}};  // coop_mods_runtime's first list: zero hashes
   g.mods = &early;
-  CHECK(proto::hv_player_checks(g, &host, "0.14.4") == proto::kHvCheckModsPending);  // never "differ"
+  CHECK(proto::hv_player_checks(g, &host, "0.15.0") == proto::kHvCheckModsPending);  // never "differ"
   const proto::ModList more{0, {entry("a", 1, true), entry("b", 2, true), entry("c", 3, true)}};
   g.mods = &more;
-  CHECK(proto::hv_player_checks(g, &host, "0.14.4") == proto::kHvCheckModsDiffer);
+  CHECK(proto::hv_player_checks(g, &host, "0.15.0") == proto::kHvCheckModsDiffer);
   g.mods = &host;
   g.release = "0.14.3";
-  CHECK(proto::hv_player_checks(g, &host, "0.14.4") == proto::kHvCheckRelease);
+  CHECK(proto::hv_player_checks(g, &host, "0.15.0") == proto::kHvCheckRelease);
   g.release.clear();
-  CHECK(proto::hv_player_checks(g, &host, "0.14.4") == proto::kHvCheckRelease);  // not known
-  g.release = "0.14.4";
+  CHECK(proto::hv_player_checks(g, &host, "0.15.0") == proto::kHvCheckRelease);  // not known
+  g.release = "0.15.0";
   g.ready.reset();
-  CHECK(proto::hv_player_checks(g, &host, "0.14.4") == proto::kHvCheckNoReady);
+  CHECK(proto::hv_player_checks(g, &host, "0.15.0") == proto::kHvCheckNoReady);
   g.ready = proto::HvReady{proto::kHvReadySpirit, 3};
-  CHECK(proto::hv_player_checks(g, &host, "0.14.4") == proto::kHvCheckKinds);
+  CHECK(proto::hv_player_checks(g, &host, "0.15.0") == proto::kHvCheckKinds);
   CHECK(proto::hv_first_bit(0x30) == 0x10);
   CHECK(proto::hv_check_line(proto::kHvCheckModsDiffer, "Mika", false) == "Mika: mods differ from yours (Mods tab says which)");
   CHECK(proto::hv_check_line(proto::kHvCheckModsDiffer, "Mika", true) == "Your mods differ: open the Mods tab");
