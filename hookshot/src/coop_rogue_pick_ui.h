@@ -24,7 +24,8 @@
 //    "<name>_Sh" from UI/Tex/Icon, the game's texture load; hidden until loaded). The offer's icon name: PictureOf (only
 //    names of the game's 128 icons; a row with no fitting icon shows the frame and name only, N_ReplaceIcon_00 hidden).
 //    Both functions' first words are checked (addr::kIconWords): another word = no pictures, said once. The objects are
-//    made once per layout and dropped (never called again) when the layout changes or a load came (DropPictures).
+//    made once per layout in the UI screens' heap (fault 9) and dropped (never called again) when the layout changes or the
+//    screen is made again (ForgetPictures); a load sets their names again (DropPictures).
 //  - Guides: B "Skip" (the Back guide's words, Pa_Guide_02), X "Reroll (n)" in the Sort guide (A_Guide_00 >
 //    Pa_Guide_01, the pack stores it hidden; its letter set to X) shown while rerolls are left, in the place of the
 //    heading line Pa_RogueLine_0 (hidden meanwhile). The level and the time are on line 1.
@@ -63,7 +64,7 @@ inline constexpr const char* kSkipText = "Pa_Guide_02/T_Guide_00";
 inline constexpr const char* kLetterX = "\xEE\x81\x82";   // U+E042, the X button's letter (docs/game-ui.md)
 
 namespace addr {   // (offsets from main, build e0f3ccfa; reports/read-rogue-icon-set.md section 1)
-inline constexpr std::uint64_t kIconPartMake = 0xa37320;   // (part 0x40 with +0x20 the layout, heap 0): +0x30/+0x38
+inline constexpr std::uint64_t kIconPartMake = 0xa37320;   // (part 0x40 with +0x20 the layout, heap): +0x30/+0x38
 inline constexpr std::uint64_t kIconPartSet = 0xa737e0;    // (part, &(const char*) name, hide, pouch)
 inline constexpr std::uint64_t kIconPart = 0x40, kIconLayoutAt = 0x20, kIconAt = 0x30, kIconShadowAt = 0x38;
 inline constexpr std::array<std::pair<std::uint64_t, std::uint32_t>, 4> kIconWords{{
@@ -100,9 +101,12 @@ public:
     // Each frame: `screen` the live screen (0: none), `shown` what it shows (none: closed). Opens, fills, closes.
     void Step(CoopNativeUi::Game& game, std::uint64_t screen, const std::optional<Shown>& shown);
     bool IsOpen() const { return open_; }
-    // A load came (or the screen may be another): the picture objects are never called again; made anew on the
-    // next fill (the heap they came from may be gone).
+    // A load came: the panes found again and the pictures' names set again; the picture objects (made in the UI
+    // screens' heap, CoopNativeIcon::UiHeap) kept while the layout is the one they were made on (fault 9d: the game never
+    // frees them, so each make is a leak).
     void DropPictures();
+    // The screen was made again or unloaded: the picture objects are never called again; made anew on the next fill.
+    void ForgetPictures();
     std::vector<std::string> TakeLines() { return std::exchange(lines_, {}); }
 
     static constexpr std::size_t kPathBytes = 128;
@@ -127,6 +131,7 @@ private:
     std::array<std::array<std::uint64_t, 2>, kLines> line_{};
     std::uint64_t name_ = 0, left_ = 0, right_ = 0;
     std::array<std::uint64_t, CoopRoguePick::kSlots> icon_part_{};
+    std::uint64_t pictures_on_ = 0;   // the layout icon_part_ were made on (0: none made)
     std::array<std::string, CoopRoguePick::kSlots> icon_name_;
     std::uint64_t reroll_guide_ = 0, reroll_text_ = 0, reroll_letter_ = 0, skip_text_ = 0, heading_ = 0;
     int icons_ok_ = -1;   // the functions' words: -1 not read yet, 0 another, 1 as checked

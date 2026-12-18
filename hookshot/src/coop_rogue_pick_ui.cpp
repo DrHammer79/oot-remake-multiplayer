@@ -8,6 +8,7 @@
 
 #include "coop_form_swap_screen.h"   // (the game's pane calls, as the form swap screen makes them)
 #include "coop_i18n.h"
+#include "coop_native_icon.h"
 
 namespace CoopRoguePickUi {
 
@@ -278,9 +279,16 @@ std::uint64_t Screen::NextText() {
 }
 
 void Screen::DropPictures() {
+    icon_name_ = {};   // (the names set again; the objects kept while their layout is the same, fault 9d)
+    layout_ = 0;       // (the panes found again too)
+    refill_ = true;
+}
+
+void Screen::ForgetPictures() {
     icon_part_ = {};
     icon_name_ = {};
-    layout_ = 0;      // (the panes found again too)
+    pictures_on_ = 0;
+    layout_ = 0;
     refill_ = true;
 }
 
@@ -288,6 +296,7 @@ void Screen::DropPictures() {
 void Screen::MakePictures(nui::Game& game, std::uint64_t layout) {
     icon_part_ = {};
     icon_name_ = {};
+    pictures_on_ = 0;
     if (icons_ok_ < 0) {
         icons_ok_ = 1;
         for (const auto& [off, word] : addr::kIconWords) {
@@ -297,6 +306,12 @@ void Screen::MakePictures(nui::Game& game, std::uint64_t layout) {
         if (icons_ok_ == 0) Say("pictures off: the game's icon calls are not the checked words");
     }
     if (icons_ok_ != 1) return;
+    // rca-trial-levelup-crash-0144 fault 9: the part make given heap 0 takes the thread's current heap and runs its
+    // ctor on a null object (the crash at the first pick). The UI screens' heap, checked, or no make (names only).
+    const CoopNativeIcon::PictureHeap heap = CoopNativeIcon::UiHeap(game);
+    Say(heap.note);
+    if (heap.heap == 0) return;
+    pictures_on_ = layout;
     for (std::size_t i = 0; i < icon_part_.size(); ++i) {
         const std::string path = SlotPath(static_cast<int>(i)) + "/" + kSlotIconPath;
         std::uint64_t holder = 0;
@@ -312,7 +327,7 @@ void Screen::MakePictures(nui::Game& game, std::uint64_t layout) {
         const std::array<std::uint8_t, addr::kIconPart> zero{};
         if (!game.Write(*part, zero.data(), zero.size()) ||
             !game.Write(*part + addr::kIconLayoutAt, &holder, sizeof holder) ||
-            !game.Call(game.At(addr::kIconPartMake), {*part, 0, 0, 0, 0})) {
+            !game.Call(game.At(addr::kIconPartMake), {*part, heap.heap, 0, 0, 0})) {
             Say("a picture was not made");
             continue;
         }
@@ -376,7 +391,7 @@ bool Screen::Fill(nui::Game& game, std::uint64_t screen, const Shown& s, bool al
         skip_text_ = Path(game, layout, kSkipText);
         if (reroll_guide_ == 0 || reroll_text_ == 0) Say("no reroll guide (" + std::string(kRerollGuide) + ")");
         if (skip_text_ == 0) Say("no skip guide (" + std::string(kSkipText) + ")");
-        MakePictures(game, layout);
+        if (layout != pictures_on_) MakePictures(game, layout);   // (9d: once per layout, kept through a load)
         all = true;
     }
     const auto show = [&](std::uint64_t pane, bool on) {

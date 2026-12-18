@@ -700,9 +700,15 @@ TEST_CASE("trial trips: Start from the pause menu waits for the menu to close, a
         REQUIRE(w.Until([&] { return World::InArena(); }));
         CHECK(g.loaded_mark == 100);
     }
+    SUBCASE("closed after 70 s (rca-trial-levelup-crash-0144 fault 10: menu time is not part of the 60 s cap)") {
+        w.Frames(800);   // (70 s under the menu in all)
+        CHECK(World::Now() == Step::kit_saving);
+        g.menu = false;
+        REQUIRE(w.Until([&] { return World::InArena(); }));
+    }
     SUBCASE("never closed") {
         REQUIRE(w.Until([&] { return World::Now() == Step::idle; }));
-        CHECK(g.Said("your game did not save just now"));
+        CHECK(g.Said("the menu stayed open"));
         CHECK(g.title_asks == 0);
         CHECK(g.mounts.empty());
     }
@@ -1280,4 +1286,16 @@ TEST_CASE("trial trips: a crash in the middle of a run: the next start plays the
     CoopRogueModule::MenuStart();   // and a new run goes as ever
     REQUIRE(w.Until([&] { return World::InArena(); }));
     CHECK(g.loaded_mark == 190);
+}
+
+TEST_CASE("rca-trial-levelup-crash-0144 fault 10: Start run with the pause menu left open: the wait's give-up") {
+    namespace m = CoopRogueModule;
+    using W = m::SaveWait;
+    CHECK(m::KitSaveWait(61000, 0, 0, 61000) == W::wait);       // (menu up 61 s: the old cap refused here)
+    CHECK(m::KitSaveWait(70000, 0, 0, 70000) == W::wait);
+    CHECK(m::KitSaveWait(91000, 0, 0, 91000) == W::menu);       // (past kSaveMenuCapMs: the menu's own line)
+    CHECK(m::KitSaveWait(11000, 11000, 0, 0) == W::refused);    // (menu shut 11 s, no save)
+    CHECK(m::KitSaveWait(95000, 5000, 20000, 69000) == W::wait);   // (shut 26 s in all, of it 20 s cooling)
+    CHECK(m::KitSaveWait(70000, 5000, 0, 4000) == W::refused);  // (61 s neither menu nor cooldown)
+    CHECK(m::KitSaveWait(90000, 2000, 89000, 0) == W::refused); // (kSaveCoolCapMs)
 }

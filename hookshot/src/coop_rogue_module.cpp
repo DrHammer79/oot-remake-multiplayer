@@ -54,13 +54,11 @@ namespace save = coop::host::save;
 
 // trial-saves-trips-0144: no new save on disk = no trip. Our autosave asked: waited for this long with the pause menu
 // shut (the game may write nothing under it), kSaveCapMs in all; then Start is refused and the story goes on.
-constexpr std::uint64_t kSaveWaitMs = 10000;
-constexpr std::uint64_t kSaveCapMs = 60000;
 // build-trial-start-cooldown-0144 (rca-trial-no-enemies-0144 fault 2): right after a save (a load too) the game's gate
 // refuses for its cooldown, ~15 s of play, and that cooldown does not count under the pause menu. While the gate
 // refuses for it alone the time is not part of kSaveWaitMs or kSaveCapMs: waited at most kSaveCoolCapMs with the menu
 // shut in all, the player told how long (once the hook has measured it, else after kCoolLineMs).
-constexpr std::uint64_t kSaveCoolCapMs = 90000;
+// (kSaveWaitMs, kSaveCapMs, kSaveCoolCapMs, kSaveMenuCapMs and the give-up test: KitSaveWait, coop_rogue_module.h)
 constexpr std::uint64_t kCoolLineMs = 1000;
 constexpr std::uint64_t kMenuLineMs = 1500;      // the menu still open this long after the ask: "close the menu"
 constexpr std::uint64_t kSaveLookMs = 100;       // the story folder looked at this often
@@ -73,6 +71,8 @@ constexpr std::uint64_t kKitInMaxMs = 60000;     // rca-trial-start-warp-0144: t
 constexpr const char* kDefaultArena = "BarinadeStage";   // design-rogue-core 2 (fallback order: GanondorfStage)
 constexpr const char* kSaveRefusedLine =
     "your game did not save just now, so there is no run and your story goes on. (Is the game's autosave on?)";
+constexpr const char* kSaveMenuLine =
+    "the menu stayed open, so your game could not save: no run. Press Start run again and close the menu.";
 constexpr const char* kSaveOffLine =
     "the game's autosave is off, so your game cannot save first: there is no run and your story goes on.";
 
@@ -107,6 +107,7 @@ struct State {
     std::uint64_t last = 0;
     std::uint64_t cooled = 0;   // kit_saving: the time with the menu shut while the gate refused for its cooldown alone
     bool said_cool = false;     // kit_saving: the player told of that wait
+    std::uint64_t menu_ms = 0;  // kit_saving: the time with the pause menu up (fault 10: not part of kSaveCapMs)
 };
 
 std::mutex g_mutex;
@@ -364,7 +365,7 @@ void KitSaving(State& s, std::uint64_t now) {
         return Abort(s, kSaveOffLine);
     }
     const bool cooling = gate.gate == Gate::cooldown && !s.new_save;
-    if (!menu) (cooling ? s.cooled : s.waited) += Since(now, s.last);
+    (menu ? s.menu_ms : cooling ? s.cooled : s.waited) += Since(now, s.last);
     s.last = now;
     if (menu && !s.said_press && Since(now, s.t0) > kMenuLineMs) {
         s.said_press = true;
@@ -388,8 +389,11 @@ void KitSaving(State& s, std::uint64_t now) {
     s.looked = now;
     const auto slot = NewSlot(s);
     if (!slot) {
-        if (s.waited > kSaveWaitMs || s.waited + s.cooled > kSaveCoolCapMs ||
-            Since(Since(now, s.t0), s.cooled) > kSaveCapMs) {
+        const SaveWait w = KitSaveWait(Since(now, s.t0), s.waited, s.cooled, s.menu_ms);
+        if (w == SaveWait::menu) {
+            Log("kit: the pause menu stayed up " + std::to_string(s.menu_ms / 1000) + " s while our save was asked: no run");
+            Abort(s, kSaveMenuLine);
+        } else if (w == SaveWait::refused) {
             Abort(s, kSaveRefusedLine);
         }
         return;
@@ -1262,11 +1266,7 @@ int AddXpLocked(std::uint32_t points) {
     // (the players in the run: everyone in the session; solo 1. P1a runs solo only.)
     const int party = std::max<int>(1, static_cast<int>(CoopModData::Players().size()));
     const int gained = g_run.AddXp(points, party);
-    if (gained > 0) {
-        const auto r = g_run.Now(now);
-        Log("level " + std::to_string(r.party_level) + " xp " + std::to_string(r.xp) + "/" + std::to_string(r.xp_need) +
-            " party " + std::to_string(r.party_size));
-    }
+    // (the 'rogue: level L xp X/N party P' line is the levels' (Owe), on every game: one line a level, rca fault 9)
     PublishView(now);
     return gained;
 }

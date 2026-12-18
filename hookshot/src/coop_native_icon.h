@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "coop_native_ui.h"
@@ -43,9 +44,24 @@ inline constexpr std::size_t kSlotAt = 32;
 inline constexpr std::size_t kNameAt = 48;
 inline constexpr std::size_t kScratchBytes = kNameAt + addr::kNameCap;
 
-// The object on 'layout' (the layout holding P_ReplaceIcon_00), or 0 when the game made none or the object has no
-// pane or no texture holder.
-std::uint64_t Make(CoopNativeUi::Game& game, std::uint64_t layout, std::uint64_t scratch);
+// rca-trial-levelup-crash-0144 fault 9: the heap a picture is made in. The game's part make given heap 0 does not use
+// kNew: it takes the calling thread's current heap and runs the ctor on what it gives, unchecked (a null object or name
+// buffer = 'write guest 0x10'); our calls come from NativeStep, outside the game's heap scopes. So every picture is made
+// in the UI screens' parent heap (coop_ui_heap.h: [[main+kUiScreensSlot]] -> manager +0xf0 -> maker +0x18, the heap the
+// game cuts every screen from; its tryAlloc returns 0 when full). heap 0: unreadable, or its largest free block reads
+// under kMinBlock (the game does not check its make's result): no make, names only. note: the heap's line for the log
+// (with its class, size and, where the class is known, free and largest block), or why there is none. Build e0f3ccfa
+// only: the callers run on that build alone (their screens are made only there).
+inline constexpr std::uint64_t kMinBlock = 64 * 1024;
+struct PictureHeap {
+    std::uint64_t heap = 0;
+    std::string note;
+};
+PictureHeap UiHeap(CoopNativeUi::Game& game);
+
+// The object on 'layout' (the layout holding P_ReplaceIcon_00) with its name buffer and texture holder from 'heap'
+// (UiHeap; the ctor's x3), or 0 when heap is 0, the game made none or the object has no pane or no texture holder.
+std::uint64_t Make(CoopNativeUi::Game& game, std::uint64_t layout, std::uint64_t scratch, std::uint64_t heap);
 // Names the object's texture (truncated to the cap); false when the call did not run.
 bool Set(CoopNativeUi::Game& game, std::uint64_t obj, std::string_view name, std::uint64_t scratch);
 // The object's load state (for the log) and its picture pane; none / 0 when unreadable.
