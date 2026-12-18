@@ -19,6 +19,10 @@ PictureHeap UiHeap(nui::Game& game) {
         h.note = "pictures off: no heap (the ui screens' heap is not readable)";
         return h;
     }
+    if (r.name != kHeapName) {   // (a wrong pointer chain must never reach the game's allocator)
+        h.note = "pictures off: not the screens' heap: " + CoopUiHeap::Line(r);
+        return h;
+    }
     h.note = "pictures on " + CoopUiHeap::Line(r);
     if (r.has_free && r.largest < kMinBlock) {
         h.note = "pictures off: heap full: " + CoopUiHeap::Line(r);

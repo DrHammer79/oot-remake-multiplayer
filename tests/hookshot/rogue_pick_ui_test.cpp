@@ -466,6 +466,23 @@ TEST_CASE("rogue pick ui P4: after a load the pictures are made again, with no r
     CHECK(g.visible[PaneOf("Pa_RogueLine_0")]);
 }
 
+TEST_CASE("rca-trial-levelup-crash-0144 fault 9: a heap that is not StaticScreenHeap: no make, names only") {
+    FakeGame g;
+    g.IconWords();
+    g.made = true;
+    g.List();
+    g.PutUiHeap(1ull << 20);
+    g.Write(0x70400000, "OtherHeap", 10);   // (a wrong pointer chain: never handed to the game's allocator)
+    ru::Screen screen;
+    ru::Shown s;
+    s.slots = {true, true, true};
+    s.pictures = {"Item_Bomb", "", ""};
+    screen.Step(g, kOurs, s);
+    CHECK(g.To(At(ru::addr::kIconPartMake)).empty());
+    CHECK(screen.IsOpen());
+    CHECK(Has(screen.TakeLines(), "rogue: pick screen: pictures off: not the screens' heap"));
+}
+
 TEST_CASE("rca-trial-levelup-crash-0144 fault 9: no readable heap or a full one: no make, names only, the screen filled") {
     for (const bool readable : {false, true}) {
         FakeGame g;
