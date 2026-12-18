@@ -105,6 +105,9 @@ class PlayerReader {
   // instead of the one the game's lookup finds; its place is the actor's own,
   // never the GameUI copy (that one is the first Link's). 0: the lookup again.
   void set_actor(std::uint64_t actor) { actor_ = actor; }
+  // Row 1716 (fix-flag-window-no-link-0144): the step at which the last read_position (read) found no place, for
+  // the flags' long-window line; nullptr when it found one.
+  const char* miss() const { return miss_; }
 
   // The parts, for tests and for the emulator's debug overlay.
   std::optional<Vec3> read_position();      // GameUI copy, else the actor's
@@ -171,6 +174,7 @@ class PlayerReader {
   DrawnState& drawn_memo_;
   AsVarsMemo* as_vars_memo_ = nullptr;  // nothing: as_vars is not read
   std::uint64_t actor_ = 0;  // set_actor's
+  const char* miss_ = nullptr;  // miss()
 };
 
 // A rotation matrix (row-major, v' = M v) to a unit quaternion with w >= 0.
