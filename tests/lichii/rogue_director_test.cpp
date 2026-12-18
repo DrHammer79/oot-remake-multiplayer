@@ -186,6 +186,59 @@ TEST_CASE("rogue director: made_index counts the wave's binds, a give-up goes in
     CHECK(d.MadeIndex() == 2);
 }
 
+TEST_CASE("build-trial-counts-0144 6a: a recycle takes its bind back: re-binds never count past the plan") {
+    Director d;
+    d.Start(1, kSeed, 1);
+    std::uint64_t now = 0;
+    const auto all = Drain(d, now, 1, 1);
+    const std::size_t planned = all.size();
+    REQUIRE(planned >= 3);
+    for (const auto& a : all) {
+        d.Bound(a.tag);
+    }
+    CHECK(d.MadeIndex() == planned);
+    CHECK(d.Recycle(all[0].tag));
+    CHECK(d.Recycle(all[1].tag));
+    CHECK(d.MadeIndex() == planned - 2);   // (a new host makes them again)
+    now += kPulse;
+    const auto again = Drain(d, now, 1, 1);
+    REQUIRE(again.size() == 2);
+    for (const auto& a : again) {
+        d.Bound(a.tag);
+    }
+    CHECK(d.MadeIndex() == planned);
+    CHECK(d.Recycled() == 2);
+    d.End();
+    const auto lines = d.TakeLines();
+    const std::string made = "made " + std::to_string(planned) + " of " + std::to_string(planned);
+    CHECK(Has(lines, made));          // was 'made planned+2 of planned' ('13 of 8')
+    CHECK(Has(lines, "recycled 2"));
+}
+
+TEST_CASE("build-trial-counts-0144 6c: the cap line names the own count's ids when own is above ours alive") {
+    Director d;
+    d.Start(1, kSeed, 1);
+    WaveFacts f;
+    f.link = CoopRogueArena::Point{0.0f, 0.0f, 0.0f};
+    f.caps = CapsFor(true);
+    f.counts = Counts{0, f.caps.own, 0};   // the own cap full
+    f.ours_alive = 2;
+    f.own_ids = "m2.1 m2.2 m1.7";
+    const auto first = d.Tick(0, 1, 2, f.counts, f.caps);
+    CHECK(first.empty());
+    const auto b = d.Barren(Director::kBarrenMs + 1, f);
+    REQUIRE(b.has_value());
+    CHECK(b->line.find("own " + std::to_string(f.caps.own) + "/") != std::string::npos);
+    CHECK(b->line.find("ours alive 2, ids m2.1 m2.2 m1.7") != std::string::npos);
+    Director e;   // own at ours alive: no ids
+    e.Start(1, kSeed, 1);
+    f.ours_alive = f.caps.own;
+    CHECK(e.Tick(0, 1, 2, f.counts, f.caps).empty());
+    const auto c = e.Barren(Director::kBarrenMs + 1, f);
+    REQUIRE(c.has_value());
+    CHECK(c->line.find("ids") == std::string::npos);
+}
+
 TEST_CASE("rogue director: a kill counts once, only a bound one, with its kind's experience") {
     Director d;
     d.Start(1, kSeed, 1);

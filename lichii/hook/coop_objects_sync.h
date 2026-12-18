@@ -1915,18 +1915,35 @@ public:
         std::size_t own = 0;
         std::size_t total = 0;
     };
+    // build-trial-counts-0144 (6b): a rogue id counts only while an object of it is in our list and not dead (dead_at
+    // 0, no death said) nor removed (rogue_ended_): every remove path erases or ends the object, so none of the 12 has
+    // to mark it, and a spawn marked rogue then refused (a twin, the spawn guard) never had one.
     RogueCount RogueCounts() const {
         RogueCount c;
-        for (const auto& id : rogue_ids_) {
-            if (rogue_ended_.contains(id)) {
-                continue;
-            }
+        for (const auto& id : LiveRogueIds()) {
             ++c.total;
-            if (const auto o = owners_.find(id); o != owners_.end() && o->second.player == self_ && self_ != 0) {
+            if (OwnRogue(id)) {
                 ++c.own;
             }
         }
         return c;
+    }
+    // 6c: the ids the own count holds ("m2.1f m2.20"), at most kOwnIdsShown, for the Barren cap line.
+    static constexpr std::size_t kOwnIdsShown = 16;
+    std::string RogueOwnIdsText() const {
+        std::string out;
+        std::size_t n = 0;
+        for (const auto& id : LiveRogueIds()) {
+            if (!OwnRogue(id)) {
+                continue;
+            }
+            if (n++ == kOwnIdsShown) {
+                out += " ...";
+                break;
+            }
+            out += (out.empty() ? "" : " ") + CoopDigest::IdText(id);
+        }
+        return out;
     }
     // F2 rule 3 (recycle): whether the actor at 'address' is a rogue id we made and own now.
     bool OwnsOurRogue(std::uint64_t address) const {
@@ -2629,6 +2646,20 @@ private:
     std::uint64_t samples_in_ = 0;                         // SamplesIn
     std::uint64_t rogue_samples_in_ = 0;                   // RogueSamplesIn
     std::set<coop::protocol::ObjectId> rogue_ended_;       // RogueCounts: removed (sent or taken)
+    // 6b: the rogue ids with a live object in our list (RogueCounts), and whether one is ours now.
+    std::set<coop::protocol::ObjectId> LiveRogueIds() const {
+        std::set<coop::protocol::ObjectId> live;
+        for (const auto& [address, o] : objects_) {
+            if (o.dead_at == 0 && !o.dead_said && rogue_ids_.contains(o.id) && !rogue_ended_.contains(o.id)) {
+                live.insert(o.id);
+            }
+        }
+        return live;
+    }
+    bool OwnRogue(const coop::protocol::ObjectId& id) const {
+        const auto o = owners_.find(id);
+        return o != owners_.end() && o->second.player == self_ && self_ != 0;
+    }
     std::uint8_t decider_ = 0;
     std::set<std::uint64_t> refused_;  // our own rolls, to delete
     std::size_t refused_count_ = 0;
