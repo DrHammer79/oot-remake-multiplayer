@@ -206,8 +206,7 @@ bool Table::TakeOrder(Entry& e, std::uint64_t node, std::uint32_t type, const Pa
         }
         ++counts_.owner_kept;
         if (e.kind == Kind::orders) {
-            silent_from_ = frame_;  // (ManagerSilent: the sisters' manager goes on)
-            silent_tries_ = 0;
+            silent_from_ = frame_;  // (ManagerSilent: the sisters' manager goes on; its tries end only by an attack)
         }
         NoteVerb(e, kKept);
         if (o.seq == 1) {
@@ -976,22 +975,52 @@ std::optional<Table::Silence> Table::OurSisters() const {
     return SistersLocked();
 }
 
-std::optional<Table::Silence> Table::ManagerSilent(bool blocked) {
+std::optional<Table::Silence> Table::ManagerSilent(bool blocked, std::uint64_t attack_starts) {
     std::lock_guard lock(mutex_);
     std::optional<Silence> s = SistersLocked();
-    if (!s) {
+    if (!s || attack_starts != 0) {
+        // build-twinrova-idle-2-0144 B: the tries are counted anew only by an attack start (or no sisters of ours),
+        // never by an order: on 12-17 the manager went on giving orders with no attack for 374 s. An attack start
+        // also counts the orders' silence anew (the fight goes on).
         silent_tries_ = 0;
+        silent_from_ = frame_;
+        attack_from_ = frame_;
     }
     if (!s || blocked) {
         silent_from_ = frame_;
+        attack_from_ = frame_;
         return std::nullopt;
     }
-    if (silent_tries_ >= kMaxSilentTries || frame_ - silent_from_ < kSilentFrames) {
+    const std::uint64_t since_order = frame_ - silent_from_;
+    const std::uint64_t since_attack = frame_ - attack_from_;
+    if (silent_tries_ >= kMaxSilentTries || (since_order < kSilentFrames && since_attack < kNoAttackFrames)) {
         return std::nullopt;
     }
     silent_from_ = frame_;
+    attack_from_ = frame_;
     s->tries = ++silent_tries_;
+    s->no_attack = since_attack >= kNoAttackFrames;
+    s->since_order = since_order;
+    s->since_attack = since_attack;
     return s;
+}
+
+std::size_t Table::ReplayNewest(std::uint64_t actor) {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    if (it == entries_.end() || it->second.kind != Kind::orders || it->second.member.role != Role::owner) {
+        return 0;
+    }
+    Entry& e = it->second;
+    std::size_t put = 0;
+    for (auto o = e.mine.recent.rbegin(); o != e.mine.recent.rend(); ++o) {  // (newest first: one of each type)
+        const auto same = [&o](const BossOrder& r) { return r.type == o->type; };
+        if (std::none_of(e.replay.begin(), e.replay.end(), same)) {
+            e.replay.push_front(BossOrder{0, o->type, o->payload});  // (oldest type first, as our manager gave them)
+            ++put;
+        }
+    }
+    return put;
 }
 
 Table& TheTable() {
