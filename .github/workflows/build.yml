@@ -520,6 +520,8 @@ jobs:
         run: python tools/hookshot/tests/test_crash_note_v4.py -v
       - name: Device-lost report gives the stopped dispatch's grid and the VRAM budget (patches-v4 0081) tests
         run: python tools/hookshot/tests/test_devlost_dispatch_grid_v4.py -v
+      - name: Late-value free fence and the device-lost late recordings line (patches-v4 0085, patches 0100) tests
+        run: python tools/hookshot/tests/test_devlost_late_value_v4.py -v
       - name: Every way out ends with no DLL's detach on Windows (patches-v4 0083) tests
         run: python tools/hookshot/tests/test_process_end_v4.py -v
       - name: Chat box mouse wheel on v4 (patches-v4 0063) tests
