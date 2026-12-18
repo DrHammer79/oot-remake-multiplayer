@@ -500,6 +500,8 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     hold.in_form = CoopEnemyFormsGame::OurFormOn();
     Vec3 link_at{};
     std::optional<float> facing;
+    std::optional<Vec3> form_at;          // phase C: in a form, the form actor's place and forward
+    std::optional<float> form_facing;
     if (main == 0) {
         c.link = 0;
     } else {
@@ -526,7 +528,21 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
         const auto life = LifeOf(guest, c.link);
         g_link_life.store(life ? life->first : 0, std::memory_order_release);
         hold.downed = life && life->second <= 0;  // (no life left: downed or dying, solo or not)
+        if (hold.in_form) {
+            const std::uint64_t form = CoopEnemyFormsGame::OurFormActor();
+            Vec3 at{};
+            if (form != 0 && CoopFairy::ActorPresent(guest, form) &&
+                guest.Read(form + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) {
+                form_at = at;
+                std::array<float, 9> fr{};
+                if (guest.Read(form + CoopPuppet::addr::kActorRotation, fr.data(), sizeof fr) &&
+                    std::isfinite(fr[2]) && std::isfinite(fr[8]) && (fr[2] != 0.0f || fr[8] != 0.0f)) {
+                    form_facing = std::atan2(fr[2], fr[8]);
+                }
+            }
+        }
     }
+    const auto from = re::FireFrom(hold.in_form, link_at, facing, form_at, form_facing);
     Finish(c, now_ms);
     SayHits(c, guest);
     {  // P1a: Zora's Haste and Kokiri Bloom on the make rows (1000 / 0 while not owned)
@@ -541,7 +557,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
         c.warded_seen = warded;
         c.ward_was = ward;
         c.runner.SetWard(ward);
-        if (!hold.Any() && c.link != 0 && main != 0) {
+        if (!hold.Any() && !hold.in_form && c.link != 0 && main != 0) {  // (Link's own stride and reach)
             Guesses(c, guest, main, link_at, m, now_ms);  // P2c magnet / swiftness (N5 guesses)
         } else {
             c.stride_last.reset();
@@ -579,9 +595,10 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
             c.bombs.push_back(b);
         }
     }
-    if (const auto fire = c.runner.Step(now_ms, hold, c.bombs.size(), cap); fire && fire->count != 0) {
+    if (const auto fire = from ? c.runner.Step(now_ms, hold, c.bombs.size(), cap) : std::nullopt;
+        fire && fire->count != 0) {
         const auto foes = LivingFoes(guest, main);
-        const auto orders = CoopRogueCombos::Orders(*fire->row, link_at, facing, foes, fire->count);  // (P2: parts)
+        const auto orders = CoopRogueCombos::Orders(*fire->row, from->at, from->yaw, foes, fire->count);  // (P2: parts)
         const std::uint64_t id = ++c.fires;
         {
             Hits& h = TheHits();
@@ -612,12 +629,13 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
                      (o.delay_ms != 0 ? " +" + std::to_string(o.delay_ms) + " ms" : "");
         }
         g_last_fire_ms.store(now_ms, std::memory_order_release);
-        if (!fire->row->look.empty()) {
+        if (!fire->row->look.empty() && !hold.in_form) {  // (phase C: no look on our hidden Link)
             CoopRogueEffectsLinkGame::Look(fire->row->look);  // P1b: the row's look on our Link (LINK_EFFECT to others)
         }
         if (id <= 20 || id % 20 == 0) {
-            LOG_INFO(Core, "coop: rogue: effect {} fire {} (level {}, {} enemies within {} m): {} {} {}", fire->row->id,
-                     id, fire->level, foes.size(), re::kAimRangeM, orders.size(), fire->row->thing, where);
+            LOG_INFO(Core, "coop: rogue: effect {} fire {} (level {}, {} enemies within {} m): {} {} {}{}", fire->row->id,
+                     id, fire->level, foes.size(), re::kAimRangeM, orders.size(), fire->row->thing, where,
+                     hold.in_form ? " (from our form)" : "");
         }
     }
     if (!c.bombs.empty() || c.listed) {
@@ -848,9 +866,13 @@ std::int32_t LifeStep(std::uint64_t life, std::int32_t sum, const std::function<
     }
     const std::uint64_t by = attacker();
     const std::uint64_t link_life = g_link_life.load(std::memory_order_acquire);
-    const bool frozen = life != link_life && FrozenNow(life);   // P2c shatter / ice_arrow
+    // Phase C: our own enemy form is our body as Link is: a made actor's hit on its life is dropped (PvP off), never
+    // an enemy hit (a tremor at the form's feet would wear its own form down).
+    const std::uint64_t form_life = CoopEnemyFormsGame::OurFormLife();
+    const std::uint64_t self = form_life != 0 && life == form_life ? form_life : link_life;
+    const bool frozen = life != self && FrozenNow(life);   // P2c shatter / ice_arrow
     const re::Row* made = nullptr;
-    const re::Judged j = Judge(life, by, sum, link_life, frozen, &made);
+    const re::Judged j = Judge(life, by, sum, self, frozen, &made);
     const bool ours = j.why != re::Judged::Why::not_ours;
     // P1a: Nayru's Ward and Hylian Fortitude on our Link, Goron's Might on our hits (after the row's own percent).
     if (life != 0 && life == link_life) {

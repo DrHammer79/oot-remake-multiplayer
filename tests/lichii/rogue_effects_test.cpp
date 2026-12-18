@@ -38,10 +38,84 @@ TEST_CASE("rogue effects: the Runner fires at once, then every cooldown, holds k
     re::Hold down;
     down.downed = true;
     CHECK_FALSE(r.Step(6500, down, 0, 12));
+    CHECK(r.Step(7000, {}, 0, 12));  // free again: due at once (kept, not reset)
+}
+
+// design-rogue-core-p2-rows-0145 phase C: an enemy form is no blanket hold; each row of the arsenal asks FiresInForm.
+TEST_CASE("rogue effects phase C: FiresInForm over every row of the arsenal") {
+    std::size_t fire = 0, rest = 0;
+    for (const re::Row& row : CoopRogueArsenal::kRows) {
+        CAPTURE(row.id);
+        const bool want = row.kind != CoopRogueArsenal::Kind::item &&
+                          (row.block == CoopRogueArsenal::Block::make || row.block == CoopRogueArsenal::Block::vitals);
+        CHECK(re::FiresInForm(row) == want);
+        (want ? fire : rest) += 1;
+        re::Hold form;
+        form.in_form = true;
+        CHECK(form.Holds(row) == !want);
+        CHECK_FALSE(form.Any());   // (no blanket hold)
+        CHECK_FALSE(re::Hold{}.Holds(row));
+    }
+    CHECK(fire != 0);
+    CHECK(rest != 0);
+    // By name: Link's own items and body rest; made actors and vitals fire.
+    for (const char* id : {"bomb_bloom", "megaton_tremor", "dins_ember", "nut_burst", "chu_pack", "mountain_roar",
+                           "goddess_wrath", "shatter", "fairys_favor", "great_fairys_gift", "heart_vessel",
+                           "magic_font", "fairy_fountain", "embrace"}) {
+        CAPTURE(id);
+        REQUIRE(CoopRogueArsenal::Find(id) != nullptr);
+        CHECK(re::FiresInForm(*CoopRogueArsenal::Find(id)));
+    }
+    for (const char* id : {"nayrus_ward", "might", "haste", "bloom", "fortitude", "magnet", "swiftness", "iron_hide",
+                           "ice_arrow", "razor_boomerang", "keen_arrows", "bomb_arrows", "blast_seeds", "twin_blast"}) {
+        CAPTURE(id);
+        REQUIRE(CoopRogueArsenal::Find(id) != nullptr);
+        CHECK_FALSE(re::FiresInForm(*CoopRogueArsenal::Find(id)));
+    }
+}
+
+TEST_CASE("rogue effects phase C: the Runner fires a make row in a form, other holds still hold, the timer kept") {
+    re::Runner r;
+    REQUIRE(r.Arm("bomb_bloom", 1) == re::Runner::Armed::ok);
     re::Hold form;
     form.in_form = true;
-    CHECK_FALSE(r.Step(6500, form, 0, 12));
-    CHECK(r.Step(7000, {}, 0, 12));  // free again: due at once (kept, not reset)
+    auto f = r.Step(1000, form, 0, 12);
+    REQUIRE(f);
+    CHECK(f->row->id == "bomb_bloom");
+    CHECK(f->count == 1);
+    CHECK_FALSE(r.Step(5999, form, 0, 12));   // its cooldown as outside a form
+    re::Hold menu = form;
+    menu.menu = true;
+    CHECK_FALSE(r.Step(6000, menu, 0, 12));   // a form in a menu: held
+    re::Hold down = form;
+    down.downed = true;
+    CHECK_FALSE(r.Step(6100, down, 0, 12));
+    CHECK(r.Step(6200, form, 0, 12));          // kept: due at once
+}
+
+TEST_CASE("rogue effects phase C: a fire starts at the form's place and facing, never our hidden Link's") {
+    const re::Vec3 link{1, 2, 3};
+    const re::Vec3 form{40, 5, -7};
+    auto f = re::FireFrom(false, link, 0.5f, form, 1.5f);
+    REQUIRE(f);
+    CHECK(f->at == link);
+    CHECK(f->yaw == std::optional<float>(0.5f));
+    f = re::FireFrom(true, link, 0.5f, form, 1.5f);
+    REQUIRE(f);
+    CHECK(f->at == form);
+    CHECK(f->yaw == std::optional<float>(1.5f));
+    f = re::FireFrom(true, link, 0.5f, form, std::nullopt);
+    REQUIRE(f);
+    CHECK_FALSE(f->yaw);                                       // (no forward read: the create's own)
+    CHECK_FALSE(re::FireFrom(true, link, 0.5f, std::nullopt, 1.5f));   // form unread: no fire this frame
+    CHECK_FALSE(re::FireFrom(true, link, 0.5f, re::Vec3{NAN, 0, 0}, 1.5f));
+    // The orders of an at_link row (the tremor) go at the form's feet.
+    const re::Row& tremor = *CoopRogueArsenal::Find("megaton_tremor");
+    f = re::FireFrom(true, link, 0.5f, form, 1.5f);
+    const auto orders = re::Orders(tremor, f->at, f->yaw, {}, 1);
+    REQUIRE(orders.size() == 1);
+    CHECK(std::fabs(orders[0].at[0] - form[0]) < 0.01f);
+    CHECK(std::fabs(orders[0].at[2] - form[2]) < 0.01f);
 }
 
 TEST_CASE("rogue effects: over the cap a fire is skipped and its timer kept ready, count cut to the room") {
