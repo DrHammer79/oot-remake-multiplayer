@@ -3996,7 +3996,7 @@ TEST_CASE("hookshot: rca-trial-start-warp-0144: the trial's steps wait for our L
     CHECK(kit.find("if (!InGame(v) || v.event) {") != std::string::npos);
     CHECK(kit.find("s.frames = 0;") != std::string::npos);
     // A run that ends, goes home or starts again drops a held arena ask (never fired in the story save).
-    for (const char* head : {"void Abort(State& s, const std::string& why) {", "void Back(State& s) {", "void RunHome() {",
+    for (const char* head : {"void Abort(State& s, const std::string& why) {", "void Back(State& s) {", "void RunHome(bool rejoin) {",
                              "void GuestAgain(State& s, std::uint64_t now) {", "void AgainRun(State& s) {"}) {
         const auto at = rogue.find(head);
         REQUIRE(at != std::string::npos);
