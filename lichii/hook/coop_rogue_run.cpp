@@ -299,6 +299,10 @@ bool Run::TakeOver(std::uint64_t now) {
     return true;
 }
 
+bool Run::HostCancelled(bool cleared) const {
+    return cleared && !owner_ && info_.state != RunState::idle && info_.state != RunState::leaving;
+}
+
 bool Run::HostLost(std::uint64_t now) const {
     return !owner_ && info_.state != RunState::idle && info_.state != RunState::leaving && now >= heard_at_ && now - heard_at_ >= kNoHostMs;
 }

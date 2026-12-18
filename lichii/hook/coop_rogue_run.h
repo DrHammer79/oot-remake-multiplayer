@@ -195,6 +195,10 @@ public:
     // Never in leaving: our way home is under way (nothing is mirrored there, and the host's clean clear arrives as an
     // erased key, no value), so the host's value has nothing left to say (rca-guest-home-10s-0144).
     bool HostLost(std::uint64_t now) const;
+    // fix-trial-host-cancel-wait-0145: a guest whose host, still in the session, cleared its trial_run itself (cleared:
+    // CoopModData::Cleared): the host's run is over (its cancel, Abort), so ours ends at once (the module: Drop + home),
+    // not by the 10 s rule as a disconnect. Never in leaving (as HostLost: our way home is under way already).
+    bool HostCancelled(bool cleared) const;
     // A guest's own end (the host gone, our connection gone, a quit by hand): leaving, ours from here.
     void Drop(std::uint64_t now);
 
