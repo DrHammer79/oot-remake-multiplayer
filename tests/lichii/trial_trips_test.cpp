@@ -228,6 +228,10 @@ struct Game {
     bool off_bool = false;
     int ask_left = 0;                  // our own ask open at the hook's step: frames of its window left (30 s)
     int gate_asks = 0;
+    // rca-trial-form-start-0144: our Player as an enemy form. While formed the game takes an autosave ask but saves
+    // nothing (the fault); the forms' leave (EndForm) ends the form leave_frames later (never, with form_ends false).
+    bool formed = false, form_ends = true, never_write = false;
+    int leave_frames = 0, end_forms = 0, asks_formed = 0;
     int title_asks = 0, loads = 0;
     unsigned next_slot = 1;
     std::uint32_t mark = 100;          // the story as it is played now (what its next save holds)
@@ -297,6 +301,7 @@ struct Game {
     }
     void Frame() {
         if (CoopSave::TakeSaveRequest() != CoopSave::SaveRequest::none) {
+            if (formed) ++asks_formed;
             if (hook_gate) {
                 ask_left = 600;
                 ++gate_asks;
@@ -306,7 +311,8 @@ struct Game {
         }
         if (ask_left > 0) Gate();
         if (cooldown > 0.0f && !menu && !title) cooldown = std::max(0.0f, cooldown - 1.0f);
-        if (saving > 0 && !menu && !title && --saving == 0) Autosave();
+        if (saving > 0 && !menu && !title && !formed && --saving == 0 && !never_write) Autosave();
+        if (leave_frames > 0 && --leave_frames == 0) formed = false;
         if (to_title > 0 && --to_title == 0) GoTitle();
         CoopSave::NoteTitle(title);
         if (link_in > 0) --link_in;
@@ -565,6 +571,13 @@ std::optional<std::filesystem::path> CoopTitle::KitOptionsFile() { return std::n
 void CoopTitle::LoadHostSaveOnTitle(bool, bool) { g_game->auto_load = true; }
 bool CoopTime::RequestSet(std::uint32_t) { return true; }
 bool CoopBoss::Fighting() { return false; }
+bool CoopEnemyFormsGame::OurFormStarted() noexcept { return g_game != nullptr && g_game->formed; }
+bool CoopEnemyFormsGame::OurFormOn() noexcept { return g_game != nullptr && g_game->formed; }
+void CoopEnemyFormsGame::EndForm() noexcept {
+    if (g_game == nullptr) return;
+    ++g_game->end_forms;
+    if (g_game->formed && g_game->form_ends && g_game->leave_frames == 0) g_game->leave_frames = 8;
+}
 namespace {
 World* g_world = nullptr;
 }
@@ -1298,4 +1311,158 @@ TEST_CASE("rca-trial-levelup-crash-0144 fault 10: Start run with the pause menu 
     CHECK(m::KitSaveWait(95000, 5000, 20000, 69000) == W::wait);   // (shut 26 s in all, of it 20 s cooling)
     CHECK(m::KitSaveWait(70000, 5000, 0, 4000) == W::refused);  // (61 s neither menu nor cooldown)
     CHECK(m::KitSaveWait(90000, 2000, 89000, 0) == W::refused); // (kSaveCoolCapMs)
+}
+
+// rca-trial-form-start-0144 (RC fault 14): Start run as an enemy form. The game took our autosave ask and saved nothing
+// while our Link was the form's hidden Link: 'your game did not save just now', no run; a guest became an outsider.
+TEST_CASE("rca-trial-form-start-0144 T1: Start as a form: the form ends first, then our save, then the run as Link") {
+    World w("coop_trial_trips_form_start");
+    Here here(w);
+    Game& g = w.game;
+    g.mark = 210;
+    w.Frames(3);
+    g.formed = true;
+    SUBCASE("menu shut") {
+        CoopRogueModule::MenuStart();
+        REQUIRE(w.Until([&] { return World::InArena(); }));
+        CHECK(g.end_forms == 1);
+    }
+    SUBCASE("Start under the menu: no leave under it, the form ends once it is shut") {
+        g.menu = true;
+        CoopRogueModule::MenuStart();
+        w.Frames(100);
+        CHECK(World::Now() == Step::kit_saving);
+        CHECK(g.end_forms == 0);
+        CHECK(g.formed);
+        CHECK(g.Said("close the menu"));
+        g.menu = false;
+        REQUIRE(w.Until([&] { return World::InArena(); }));
+        CHECK(g.end_forms == 1);
+    }
+    SUBCASE("formed again before the save (a strip pick): the form ends again, then the save") {
+        g.hook_gate = true;
+        g.cooldown = 100.0f;   // (5 s: the save waits)
+        CoopRogueModule::MenuStart();
+        REQUIRE(w.Until([&] { return g.gate_asks == 1; }));
+        CHECK_FALSE(g.formed);
+        g.formed = true;
+        REQUIRE(w.Until([&] { return World::InArena(); }));
+        CHECK(g.end_forms == 2);
+    }
+    CHECK(g.asks_formed == 0);   // never an ask while formed
+    CHECK(g.Said("you go in as Link: your form ends, then your game saves."));
+    CHECK_FALSE(g.Said("your game did not save just now"));
+    CHECK(g.loaded_mark == 210);
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(g.loaded_mark == 210);
+}
+
+TEST_CASE("rca-trial-form-start-0144 T2: a guest in a form when the host starts takes part, never cancelled") {
+    World w("coop_trial_trips_form_guest");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    const fs::path coop = save::coop_dir_of(g.own);
+    REQUIRE(w.Until([&] { return g.mounted == coop; }));
+    g.Load();
+    w.Frames(5);
+    g.mark = 301;
+    g.formed = true;
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(g.end_forms == 1);
+    CHECK(g.asks_formed == 0);
+    CHECK(g.loaded_mark == 301);
+    CHECK_FALSE(g.Said("the run is cancelled"));
+    CHECK(CoopRogueModule::MeNow().out_run == 0);
+    host.SendRun(RS::idle, 0);
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(g.mounted == coop);
+}
+
+TEST_CASE("rca-trial-form-start-0144 T3: a form that never ends: its own line at 10 s, no run, no trip") {
+    World w("coop_trial_trips_form_cap");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    const auto before = Tree(g.own);
+    g.formed = true;
+    g.form_ends = false;
+    const std::int64_t sent = g_fake_ms.load();
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Now() == Step::idle; }));
+    CHECK(g_fake_ms.load() - sent >= 10000);
+    CHECK(g.Said("your enemy form did not end, so there is no run and your story goes on."));
+    CHECK_FALSE(g.Said("your game did not save just now"));
+    CHECK(g.end_forms >= 10);    // (once a second, not each frame)
+    CHECK(g.end_forms <= 12);
+    CHECK(g.asks_formed == 0);
+    CHECK(World::Run() == RS::idle);
+    CHECK(g.title_asks == 0);
+    CHECK(g.mounts.empty());
+    CHECK(Tree(g.own) == before);
+}
+
+TEST_CASE("rca-trial-form-start-0144 T4: not formed: the forms are never touched, the lines of today") {
+    World w("coop_trial_trips_form_none");
+    Here here(w);
+    Game& g = w.game;
+    g.mark = 220;
+    w.Frames(3);
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(g.end_forms == 0);
+    CHECK_FALSE(g.Said("you go in as Link"));
+    CHECK(g.loaded_mark == 220);
+    CHECK(CoopRogueModule::g_base.slot_dir == (g.own / "slot_01").string());
+}
+
+TEST_CASE("rca-trial-form-start-0144 T5: a save the game writes in the form's leave frames is not the kit's save") {
+    World w("coop_trial_trips_form_leave_save");
+    Here here(w);
+    Game& g = w.game;
+    g.mark = 230;
+    w.Frames(3);
+    g.formed = true;
+    g.saving = 3;   // (an earlier ask the game held while formed: it saves the moment the form ends)
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(g.end_forms == 1);
+    // slot_01 came from the leave frames, before the settle; the kit's own ask after it wrote slot_02
+    CHECK(fs::exists(g.own / "slot_01" / "progress.sav"));
+    CHECK(CoopRogueModule::g_base.slot_dir == (g.own / "slot_02").string());
+}
+
+TEST_CASE("rca-trial-form-start-0144 T6: the gate took our ask and no save came: the held-back line") {
+    World w("coop_trial_trips_form_held");
+    Here here(w);
+    Game& g = w.game;
+    g.hook_gate = true;
+    g.never_write = true;
+    w.Frames(3);
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Now() == Step::idle; }));
+    CHECK(g.Said("your game held its save back, so there is no run and your story goes on."));
+    CHECK_FALSE(g.Said("(Is the game's autosave on?)"));
+    CHECK(World::Run() == RS::idle);
+    CHECK(g.title_asks == 0);
+}
+
+TEST_CASE("rca-trial-form-start-0144: FormLeaveStep") {
+    namespace m = CoopRogueModule;
+    using F = m::FormLeave;
+    CHECK(m::FormLeaveStep(true, true, 0, 0, 5000, 0) == F::wait);          // (menu up: no leave under it)
+    CHECK(m::FormLeaveStep(true, false, 0, 900, 5000, 0) == F::wait);       // (nor the ask)
+    CHECK(m::FormLeaveStep(true, true, 0, 0, 0, 91000) == F::menu);         // (kSaveMenuCapMs)
+    CHECK(m::FormLeaveStep(false, true, 0, 0, 1000, 0) == F::end_form);     // (first leave)
+    CHECK(m::FormLeaveStep(false, true, 500, 0, 500, 0) == F::wait);        // (at most once a second)
+    CHECK(m::FormLeaveStep(false, true, 9000, 0, 1000, 0) == F::end_form);
+    CHECK(m::FormLeaveStep(false, true, 10001, 0, 1000, 0) == F::cap);      // (kFormLeaveCapMs)
+    CHECK(m::FormLeaveStep(false, false, 10001, 450, 0, 0) == F::wait);     // (plain, not settled yet)
+    CHECK(m::FormLeaveStep(false, false, 3000, 500, 0, 0) == F::ask);       // (kFormSettleMs in a row)
 }

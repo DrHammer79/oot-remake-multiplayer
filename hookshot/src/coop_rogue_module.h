@@ -101,4 +101,25 @@ inline SaveWait KitSaveWait(std::uint64_t elapsed, std::uint64_t waited, std::ui
     return elapsed > held && elapsed - held > kSaveCapMs ? SaveWait::refused : SaveWait::wait;
 }
 
+// rca-trial-form-start-0144 (RC fault 14): Start run in an enemy form. The game takes our autosave ask but saves nothing
+// while our Link is the form's hidden Link, so the form ends first by the forms' own leave (CoopEnemyFormsGame::EndForm,
+// at most once a kFormEndEveryMs, never under the pause menu), then the ask goes out once our Link has been plain
+// kFormSettleMs in a row. formed = OurFormStarted() || OurFormOn(); form_ms = the time formed with the menu shut,
+// plain_ms = the time plain in a row, since_end_ms = since the last EndForm (none yet: any value >= kFormEndEveryMs),
+// menu_ms = the whole wait's time under the menu (KitSaveWait's cap). Pure.
+inline constexpr std::uint64_t kFormLeaveCapMs = 10000;   // (> FormLife::kDieMostMs 6 s: a dying form ends in it)
+inline constexpr std::uint64_t kFormSettleMs = 500;
+inline constexpr std::uint64_t kFormEndEveryMs = 1000;
+enum class FormLeave { wait, end_form, ask, cap, menu };
+inline FormLeave FormLeaveStep(bool menu_up, bool formed, std::uint64_t form_ms, std::uint64_t plain_ms,
+                               std::uint64_t since_end_ms, std::uint64_t menu_ms) {
+    if (menu_ms > kSaveMenuCapMs) return FormLeave::menu;
+    if (menu_up) return FormLeave::wait;
+    if (formed) {
+        if (form_ms > kFormLeaveCapMs) return FormLeave::cap;
+        return since_end_ms >= kFormEndEveryMs ? FormLeave::end_form : FormLeave::wait;
+    }
+    return plain_ms >= kFormSettleMs ? FormLeave::ask : FormLeave::wait;
+}
+
 }  // namespace CoopRogueModule
