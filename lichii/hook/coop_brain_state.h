@@ -474,6 +474,20 @@ inline constexpr std::array kLockKeys{
 };
 static_assert(kLockKeys[0].id == 0xab766980u);  // (the id the manager asks for, read in the game's code)
 
+// build-twinrova-idle-2-0144 B2 (rca-twinrova-idle-2-0144 (2)): the sisters' own state bools the idle net's line names
+// (both run Kotake's AI files and blackboard table: BlackboardParamTable_Enemy_DungeonBoss_Kotake). Read only: never
+// carried, put back or set.
+inline constexpr std::array kSisterStateKeys{
+    MakeKey("Enemy_DungeonBoss_Kotake", "DungeonBossKotake_IsMainMove", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Kotake", "DungeonBossKotake_IsPreMainMove", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Kotake", "DungeonBossKotake_IsUnderIntervalThreshold", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Kotake", "DungeonBossKotake_IsStartAttackAnime", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Koume", "DungeonBossKotake_IsMainMove", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Koume", "DungeonBossKotake_IsPreMainMove", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Koume", "DungeonBossKotake_IsUnderIntervalThreshold", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Koume", "DungeonBossKotake_IsStartAttackAnime", Kind::boolean),
+};
+
 // An ask key is a blackboard bool, one per actor, and no row, watched or read key of its actor.
 constexpr bool AskFits() {
     for (std::size_t i = 0; i < kAskKeys.size(); ++i) {
@@ -563,6 +577,8 @@ std::vector<Key> AskKeysOf(std::string_view boss);
 std::vector<Key> MergeKeysOf(std::string_view boss);
 // build-twinrova-sisters-idle-0144: the actor's lock key of kLockKeys (none, or one).
 std::vector<Key> LockKeysOf(std::string_view boss);
+// build-twinrova-idle-2-0144 B2: the actor's state keys of kSisterStateKeys (none, or four), in that order.
+std::vector<Key> SisterStateKeysOf(std::string_view boss);
 // 6a: the keys of kReadKeys of one actor.
 std::vector<Key> ReadKeysOf(std::string_view boss);
 
@@ -724,6 +740,9 @@ public:
     bool ClearLock(std::uint64_t actor);
     // ... and the flag as the last Step read it (nothing: not read).
     std::optional<bool> LockRead(std::uint64_t actor) const;
+    // build-twinrova-idle-2-0144 B2: "main=1 pre=0 interval=? start-anime=0 lock=1" as the last Step read them (?: not
+    // read or not found); "not listed" for an actor not on the list.
+    std::string SisterStateRead(std::uint64_t actor) const;
     // The steady clock the fight lines are timed by (tests: their own).
     void SetClock(std::uint64_t (*now_us)()) { clock_ = now_us; }
     // Bosses of ours whose hand-over put in at least one value that differed from ours (since the last call): their AI
@@ -755,6 +774,8 @@ private:
         std::vector<Slot> locks;         // build-twinrova-sisters-idle-0144: her lock key (LockKeysOf), found as `slots`
         bool clear_lock = false;         // ... ClearLock, kept until the call is made
         std::optional<bool> lock_last;   // ... the flag as last read
+        std::vector<Slot> states;        // build-twinrova-idle-2-0144 B2: her state keys (SisterStateKeysOf), found as `slots`
+        std::vector<std::optional<bool>> state_last;  // ... as last read (LockOf), one per key
         std::optional<BrainState> read_mine;  // 6a: ours: their values as last read
         std::uint32_t put = 0;           // this hand-over's counts, for its note
         std::uint32_t same = 0;

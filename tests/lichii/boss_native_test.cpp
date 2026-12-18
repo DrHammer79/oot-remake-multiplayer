@@ -7613,3 +7613,77 @@ TEST_CASE("design-boss-softlocks-0144 P3: an owner change after the death: the N
     CHECK(ThroneStands(t, g, Table::kThroneSitSteps + 5, ThroneWhite(Role::owner, "Sit", true)) == 1);
     CHECK(t.Totals().throne_stood == 1);
 }
+
+TEST_CASE("build-twinrova-idle-2-0144: a sister made ours by resume or by row 178's start-over: her lock is cleared too") {
+    // 12-17 (rca-twinrova-idle-2-0144 (1)): every sister take-over took the resume or the row-178 branch, which set no
+    // `rechoose`, so the clear (P1) ran in no try. Now every take-over of a sister mid-fight clears it, once.
+    FakeGuest g;
+    const std::int32_t brain = 6;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    auto turn = ActionFromRequest(GameRequest(104, 0));
+    REQUIRE(turn);
+    turn->flags = 0;
+    for (const bool resume : {true, false}) {
+        for (const char* name : {"Enemy_DungeonBoss_Kotake", "Enemy_DungeonBoss_Koume", "Enemy_DungeonBoss_Twinrova",
+                                 "Enemy_DungeonBoss_PhantomGanon"}) {
+            CAPTURE(resume);
+            CAPTURE(name);
+            const bool sister = IsTwinrovaSister(name);
+            const auto boss = [&](Role role) {
+                Boss b = Phantom(role);
+                b.name = name;
+                b.animation = "Wait";
+                b.attacking = !resume;  // (resume: between moves; row 178: mid-attack)
+                return b;
+            };
+            Table t;
+            t.SetOn(true, true);
+            t.SetTurns(true);
+            t.Publish({boss(Role::copy)});
+            // resume: its own AI asked the owner's move itself; row 178: another one, naming its node
+            CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(resume ? 104 : 1, kNode), true, false));
+            t.Receive(kActor, BossBsa{3, 6, turn, {}});
+            REQUIRE(t.Step(g, false, 0, kMain));
+            REQUIRE(t.Step(g, true, kBlock, kMain));
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+            (void)t.TakeNotes();
+            t.Publish({boss(Role::owner)});
+            std::string notes;
+            for (const auto& n : t.TakeNotes()) notes += n + " | ";
+            CAPTURE(notes);
+            // (resume: between moves; else row 178's start-over, or Twinrova whose own AI had left the move: goes on)
+            CHECK((notes.find(resume ? "made ours between moves" : "starts over as ours (row 178)") != std::string::npos ||
+                   (!resume && notes.find("its own AI already in verb") != std::string::npos)));
+            CHECK(t.TakeLockClears() == (sister ? std::vector<std::uint64_t>{kActor} : std::vector<std::uint64_t>{}));
+            t.Publish({boss(Role::owner)});
+            CHECK(t.TakeLockClears().empty());  // once
+        }
+    }
+}
+
+TEST_CASE("build-twinrova-idle-2-0144: a sister of ours counts her attack starts, a copy or another boss: none") {
+    for (const char* name : {"Enemy_DungeonBoss_Kotake", "Enemy_DungeonBoss_PhantomGanon"}) {
+        for (const Role role : {Role::owner, Role::copy}) {
+            CAPTURE(name);
+            const bool counts = IsTwinrovaSister(name) && role == Role::owner;
+            Table t;
+            t.SetOn(true, true);
+            Boss b = Phantom(role);
+            b.name = name;
+            b.animation = "Wait";
+            b.position = coop::protocol::Vec3{10.4f, -2.0f, 300.6f};
+            for (const std::optional<bool> a : {std::optional<bool>(false), std::optional<bool>(true),
+                                                std::optional<bool>(true), std::optional<bool>(),
+                                                std::optional<bool>(false), std::optional<bool>(true)}) {
+                b.attacking = a;
+                t.Publish({b});
+            }
+            CHECK(t.TakeSisterAttackStarts() == (counts ? 2u : 0u));
+            CHECK(t.TakeSisterAttackStarts() == 0u);
+            CHECK(t.OwnsFight(kActor) == (role == Role::owner));
+            CHECK(t.StateLine(kActor).find(std::string(role == Role::owner ? "ours" : "a copy") + ", brain ") == 0);
+            CHECK(t.StateLine(kActor).find("'Wait' at (10, -2, 301)") != std::string::npos);
+            CHECK(t.StateLine(0x9900000) == "not listed");
+        }
+    }
+}

@@ -2098,3 +2098,22 @@ TEST_CASE("build-twinrova-sisters-idle-0144: ClearLock sets a sister's own lock 
     CHECK(not_found == 1);
     CHECK(nothing == 1);
 }
+
+TEST_CASE("build-twinrova-idle-2-0144: SisterStateRead names a sister's four state bools and her lock, not found: ?") {
+    constexpr std::uint64_t kKotake = 0x1100000, kKoume = 0x1200000, kBoardK = 0x2100000;
+    FakeGuest g;
+    g.Blackboard(kKotake, kBoardK, {},
+                 {{"DungeonBossKotake_IsMainMove", 1}, {"DungeonBossKotake_IsPreMainMove", 0},
+                  {"DungeonBossKotake_IsStartAttackAnime", 1}, {"DungeonBossKotake_IsStateChangeLockedByAnime", 1}});
+    Table t;
+    t.Publish(std::vector<Member>{{kKotake, Role::owner, 1, "Enemy_DungeonBoss_Kotake", false},
+                                  {kKoume, Role::owner, 1, "Enemy_DungeonBoss_Koume", false}});
+    Frame(t, g);
+    CHECK(SisterStateKeysOf("Enemy_DungeonBoss_Twinrova").empty());
+    CHECK(SisterStateKeysOf("Enemy_DungeonBoss_Koume").size() == 4);
+    CHECK(t.SisterStateRead(kKotake) == "main=1 pre=0 interval=? start-anime=1 lock=1");
+    CHECK(t.SisterStateRead(kKoume) == "main=? pre=? interval=? start-anime=? lock=?");  // her brain not there
+    CHECK(t.SisterStateRead(0x9900000) == "not listed");
+    for (int i = 0; i < 3; ++i) Frame(t, g);
+    CHECK(g.sets.empty());  // read only
+}
