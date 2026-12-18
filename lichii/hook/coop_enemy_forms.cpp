@@ -94,10 +94,16 @@ bool StickArmed(const ArmWorld& w) {
     if (!CoopPadClaims::OpenerArmed(true, w.reviving)) {
         return false;  // design-form-buttons-0143 R3: the revive hold counts: the press is the game's as it comes
     }
+    if (w.event || w.menu) {
+        // fix-form-leave-under-menu-0144: under a menu or an event no forms input acts, a form on too (the hold back
+        // to Link would end the form from the + / - menu): the press is the game's as it comes, and a hold still under
+        // way when the menu closes is no new one (StickButton: began unarmed, never a toggle until let go).
+        return false;
+    }
     if (w.form_on) {
         return true;
     }
-    if (!w.switch_on || !w.form_in_pack || !w.killed || !w.in_play || w.event || w.menu) {
+    if (!w.switch_on || !w.form_in_pack || !w.killed || !w.in_play) {
         return false;
     }
     if (w.downed) {
