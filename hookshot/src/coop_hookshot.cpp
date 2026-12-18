@@ -1529,6 +1529,7 @@ struct AutoSaveAsk {   // the calc thread's ask still open (RequestHostAutoSave 
     bool extended = false;         // row 600/620: the round was told the game will save soon (NoteSaveTaken)
     float cooldown = 0.0f;         // row 583: the cooldown at the last refusal for it alone (0: none read yet)
     std::uint64_t cooldown_us = 0;
+    bool said_left = false;        // build-trial-start-cooldown-0144: our own ask's "lasts about N s" logged
 };
 AutoSaveAsk g_autosave_ask;
 
@@ -1605,6 +1606,8 @@ void RequestHostAutoSave(void* ctx) {
         g_autosave_ask = AutoSaveAsk{};
     };
     if (now >= g_autosave_ask.until_us) {
+        // build-trial-start-cooldown-0144: our own ask's window ended refused (a Trial Start asks again)
+        if (test) CoopSave::NoteOwnAutoSave(CoopSave::OwnAutoSave::Gate::ended);
         return end("our game's own gate refused the autosave the whole window");
     }
     g_autosave_ask.next_us = now + kAutoSaveRetryUs;
@@ -1656,6 +1659,7 @@ void RequestHostAutoSave(void* ctx) {
                                          coop::host::save::Planner::kFreshSaveCapUs / 1'000'000));
         // row 600/620: the round waits for that save past its first 6 s, up to the cap (guests' asks only)
         if (!test) CoopSave::NoteSaveTaken();
+        if (test) CoopSave::NoteOwnAutoSave(CoopSave::OwnAutoSave::Gate::taken);
         return end(nullptr);
     }
     std::string why;
@@ -1667,6 +1671,14 @@ void RequestHostAutoSave(void* ctx) {
                        "our last save on disk at once",
                  why, g_autosave_ask.refusals);
         CoopSave::NoteSaveOff();
+        return end(nullptr);
+    }
+    if (test && step == Refusal::off) {
+        // build-trial-start-cooldown-0144: the same for our own ask (a Trial Start says so at once)
+        LOG_INFO(Core, "coop: save: our game's gate refused the autosave ask ({}) after {} refusals: it refuses for "
+                       "good, our own ask ends",
+                 why, g_autosave_ask.refusals);
+        CoopSave::NoteOwnAutoSave(CoopSave::OwnAutoSave::Gate::off);
         return end(nullptr);
     }
     if (!test && step == Refusal::player && !g_autosave_ask.extended) {
@@ -1688,15 +1700,28 @@ void RequestHostAutoSave(void* ctx) {
     // row 583: refused for its cooldown after a save alone. Two reads give how fast the game counts it down (its
     // unit is not known here); when it outlasts the window, the game will not save in it: the guests get the save
     // that started the cooldown at once (save::Planner::end_round_cooldown) instead of waiting the window out.
-    if (test) return;
+    // build-trial-start-cooldown-0144: our own ask (a Trial Start) is told the step and how long the cooldown lasts
+    // (CoopSave::OwnAutoSaveWait); it does not count while the game's pause menu is up (rca-trial-no-enemies-0144).
     const float cooldown = AutoSaveCooldownOnly(mgr);
+    std::optional<std::uint64_t> left;
+    if (cooldown > 0.0f && g_autosave_ask.cooldown > 0.0f) {
+        left = coop::host::save::Planner::cooldown_left_us(g_autosave_ask.cooldown, g_autosave_ask.cooldown_us,
+                                                           cooldown, now);
+    }
+    if (test) {
+        using Gate = CoopSave::OwnAutoSave::Gate;
+        CoopSave::NoteOwnAutoSave(step == Refusal::cooldown ? Gate::cooldown : Gate::other, left);
+        if (left && !std::exchange(g_autosave_ask.said_left, true)) {
+            LOG_INFO(Core, "coop: save: our game's autosave cooldown after its own save ({}) lasts about {} s more: "
+                           "our own ask waits for it",
+                     cooldown, *left / 1'000'000);
+        }
+    }
     if (cooldown <= 0.0f) {
         g_autosave_ask.cooldown = 0.0f;
         return;
     }
-    if (g_autosave_ask.cooldown > 0.0f) {
-        const auto left = coop::host::save::Planner::cooldown_left_us(g_autosave_ask.cooldown,
-                                                                      g_autosave_ask.cooldown_us, cooldown, now);
+    if (!test) {
         if (left && *left > g_autosave_ask.until_us - now) {
             LOG_INFO(Core, "coop: save: our game's autosave cooldown after its own save ({}) lasts about {} s more, "
                            "past the {} s wait: the guests get that save on disk at once",

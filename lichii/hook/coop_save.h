@@ -63,6 +63,19 @@ SaveRequest TakeSaveRequest();
 // with the same call, at the game-thread step. False when it cannot be: on the title, or a runtime with no such call (the
 // emulator). Also solo, with co-op off and after a session (it goes by the title, not by a session's frames).
 bool AskOwnAutoSave();
+// build-trial-start-cooldown-0144 (rca-trial-no-enemies-0144 fault 2): how our own ask stands at Hookshot's game-thread
+// step (RequestHostAutoSave notes it; each AskOwnAutoSave starts it anew), for a Trial Start's wait (KitSaving).
+// waiting: no answer yet (or none noted: the emulator); cooldown / off / other: the gate's step at its last refusal
+// (its cooldown after a save; the game's autosave-off Bool, for good; anything else); taken: the gate took it, the
+// game saves at its next step; ended: the ask's window ended refused. left_us: the cooldown still lasts about this
+// long, at the rate it fell between two refusals (none: not measured yet, or it does not fall: the pause menu).
+struct OwnAutoSave {
+    enum class Gate : std::uint8_t { waiting, cooldown, off, other, taken, ended };
+    Gate gate = Gate::waiting;
+    std::optional<std::uint64_t> left_us;
+};
+void NoteOwnAutoSave(OwnAutoSave::Gate gate, std::optional<std::uint64_t> left_us = std::nullopt);
+OwnAutoSave OwnAutoSaveWait();
 // row 583: our game refused the guests' autosave ask for its cooldown after its own save, and that cooldown outlasts
 // the round's window (Hookshot measured it): the round ends at once with our save on disk (save::Planner's
 // end_round_cooldown), so the guests do not wait the whole window for nothing.
