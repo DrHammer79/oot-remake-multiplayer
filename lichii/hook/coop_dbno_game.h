@@ -153,7 +153,5 @@ int SeatOfBsa(std::uint64_t bsa);
 // The action verb wrap: seat `seat`'s Player asked PreDie (a life the guard did not hold: a script, the guard off).
 // Logged once a fall; never answered: a seat is not a copy, its death is the game's.
 void NoteSeatPreDie(int seat);
-// This PC's split-screen seats asked for (the run's party). Any thread.
-int SeatsInPlay();
 
 }  // namespace CoopDbno

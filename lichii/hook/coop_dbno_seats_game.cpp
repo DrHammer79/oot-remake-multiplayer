@@ -31,7 +31,6 @@ struct SeatsGlue {
     std::array<std::atomic<std::int32_t>, kMostSeats> life_now{};    // the last life read (the PreDie line)
     std::array<std::atomic<bool>, kMostSeats> predie_said{};         // once a fall
     std::atomic<bool> any{false};   // a Seat is live: with none, the one test of the Life step and the verb wrap
-    std::atomic<int> in_play{0};    // the seats asked for (the run's party)
     // The frame's own.
     std::array<bool, kMostSeats> on{};
     std::array<State, kMostSeats> said{};
@@ -105,7 +104,7 @@ void Drop(SeatsGlue& g, int seat, const char* why) {
 std::vector<Teammate> SeatsFrame(const SeatsFrameIn& in) {
     SeatsGlue& g = TheSeatsGlue();
     const std::vector<CoopLocalGame::SeatNow> now = CoopLocalGame::Seats();
-    g.in_play.store(static_cast<int>(now.size()), std::memory_order_relaxed);
+    SetSeatsInPlay(static_cast<int>(now.size()));
     // A seat keeps its Seat while it is asked for in a run, also through a frame its Player is being made (no life
     // read: the Machine's own "no Link" rule, as player 1's through a load).
     std::array<const CoopLocalGame::SeatNow*, kMostSeats> kept{};
@@ -231,10 +230,6 @@ void NoteSeatPreDie(int seat) {
     if (g.predie_said[Index(seat)].exchange(true, std::memory_order_relaxed)) return;
     LOG_INFO(Core, "coop: dbno: local seat {}: PreDie (life {}): the game's Game Over asked", seat,
              g.life_now[Index(seat)].load(std::memory_order_relaxed));
-}
-
-int SeatsInPlay() {
-    return TheSeatsGlue().in_play.load(std::memory_order_relaxed);
 }
 
 }  // namespace CoopDbno

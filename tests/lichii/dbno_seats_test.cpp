@@ -207,4 +207,7 @@ TEST_CASE("dbno seats: the run's party counts this PC's seats, in the arena with
     CHECK(WithSeats({1, 1}, 2, true) == PartyCount{3, 3});
     CHECK(WithSeats({1, 0}, 2, false) == PartyCount{3, 0});
     CHECK(WithSeats({3, 2}, 1, true) == PartyCount{4, 3});
+    CoopDbno::SetSeatsInPlay(2);
+    CHECK(CoopDbno::SeatsInPlay() == 2);
+    CoopDbno::SetSeatsInPlay(0);
 }

@@ -97,6 +97,9 @@ struct PartyCount {
     int in_arena = 0;
     bool operator==(const PartyCount&) const = default;
 };
+// This PC's split-screen seats asked for (the seats' frame sets it each frame; the run's party reads it). Any thread.
+void SetSeatsInPlay(int seats);
+int SeatsInPlay();
 constexpr PartyCount WithSeats(PartyCount p, int seats, bool in_arena) {
     if (seats <= 0) return p;
     return PartyCount{p.players + seats, p.in_arena + (in_arena ? seats : 0)};
