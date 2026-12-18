@@ -135,6 +135,12 @@ replayed late carries a timeline value the GPU may have done already; what it re
 given-back blocks, texture stamps, staging arenas) now goes only once the GPU is past the next signal
 (`vk_retirement_value`), as upstream's own users of that value do. On time nothing changes. v4's device-lost report adds
 `vk: device lost: memory: late recordings ...` (reports/rca-devlost-one-game-0144.md). The exe only.
+**The faulting address named (v4, after a lost device).** `0086`: with `RX_VK_FAULT_MAP=1`, which the kit sets for a start
+when one of the newest 5 crash records says 'device lost' (a value of the player's own is kept), the renderer keeps the GPU
+address ranges bound and the last 256 unbound (VK_EXT_device_address_binding_report, a debug-utils messenger for those
+messages alone), each with the give-back site that freed it, and a device fault's address gets a `vk: device fault: map:`
+line: in a live range, in a range unbound N ms / M recordings ago by a site, past a live range's end, or in no known range.
+Start line `vk: fault map: on` or `... not offered by this driver (...)`. Unset nothing changes. The exe only.
 **The chat box's mouse wheel (v4, fix-chat-scroll-0144).** `0063`: the open chat box (T) shows the game's scroll bar, but
 nothing on v4 called the module's `hos_coop_mouse` (0002 declared it, 0041 gave the box its keys only), so the wheel over
 the chat never reached it. `host/coop_bridge.c` looks up the optional export; `host/display.c` WM_MOUSEWHEEL and
