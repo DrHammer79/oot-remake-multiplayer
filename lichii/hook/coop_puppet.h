@@ -1836,6 +1836,7 @@ private:
         bool horse_gave_up = false;
         int horse_wait_frames = 0;  // frames its horse was asked for and not ready
         bool horse_stepped = false;  // its SeatRide step of this game frame is made (NewFrame clears it)
+        int horse_pose_frames = -1;  // frames since it mounted, for the pose lines (-1: none said now)
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool third_event_said = false;  // row 448: 'no let-go until our event ends' logged for this hold
         bool third_hold_event_said = false;  // row 448: 'no carrier call until it ends' logged (ThirdHoldCall)
@@ -2958,8 +2959,22 @@ void SetHorseRideHost(std::uint8_t player, std::uint64_t horse);
 // its characters, models and _Pvp twins): it has the Player's Rider, so it can be seated. A pack puppet has none: that
 // player's horse stays the stand-in. Set by the Director each frame; any thread.
 std::uint32_t HorseSeatPlayers();
-// The ride call (main+0x2e9d5c0): (rider, cell, mode 1 ride / 3 off, seat 0, x4 = [main+0x4c7e618]).
+// The ride call (main+0x2e9d5c0): (rider, cell, mode 1, seat 0, x4 = [main+0x4c7e618]); off: the game's get-off
+// main+0x11de7d0(rider, 1, 1) (fix-epona-seat-p3-drop-0144: mode 3 is a ride kind, never a get-off).
 Call HorseRideArgs(std::uint64_t main_base, std::uint64_t rider, std::uint64_t cell, bool off, std::uint64_t arg);
+// fix-epona-seat-p3-drop-0144: ACTOR's Rider ([[actor+0x270]+0x3a8]) by the game's own "is riding" (main+0x11dc770:
+// state [rider+0x38] 1 and the link at rider+0x20 valid, CoopLiftPlayer::seat::RidesAny). One reader for the seat,
+// grab and horse rides and the two forms readers. HOST 0: riding_host stays false.
+struct RiderNow {
+    bool read = false;                 // the Rider read (non-zero)
+    std::uint64_t rider = 0;
+    std::uint32_t state = 0;           // [rider+0x38] (not read: 0)
+    std::uint32_t generation = 0xffffffffu;  // [rider+0x30]
+    std::uint64_t ridden = 0;          // [[rider+0x28]+0x40] while riding_any (0: not read)
+    bool riding_any = false;
+    bool riding_host = false;          // riding_any and ridden == host
+};
+RiderNow ReadRider(Guest& guest, std::uint64_t actor, std::uint64_t host);
 std::uint64_t HorseRideHost(std::uint8_t player);
 std::uint32_t HorseSeated();
 // Step 2b: a Link copy's cell is bound to ACTOR's seat now (bind .. unbind): that actor's delete waits (A3m 1c's

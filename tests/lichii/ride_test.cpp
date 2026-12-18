@@ -1066,8 +1066,15 @@ TEST_CASE("native-seat P3: the game's ride call seats the copy (Rider, cell, mod
     CHECK(ride.x[3] == 0);
     CHECK(ride.x[4] == 0x7000);  // [main+0x4c7e618], as every caller of the ride passes
     CHECK(st::kRideArgGot == 0x4c7e618);
+    // fix-epona-seat-p3-drop-0144: mode 3 is a third RIDE kind, never a get-off; the game's get-off is
+    // main+0x11de7d0(Rider, 1, 1) (with state 1 it frees the seat, clears rider+0x20, state 0).
     const auto off = CoopPuppet::HorseRideArgs(0x80020000, 0x5000, 0x6000, true, 0x7000);
-    CHECK(off.x[2] == 3);
+    CHECK(off.function == 0x80020000 + 0x11de7d0);
+    CHECK(off.x[0] == 0x5000);
+    CHECK(off.x[1] == 1);
+    CHECK(off.x[2] == 1);
+    CHECK(off.x[3] == 0);
+    CHECK(off.x[4] == 0);
 }
 
 TEST_CASE("native-seat P3: SeatRide's steps: bind, one call, no unbind while pending, off before the unbind") {

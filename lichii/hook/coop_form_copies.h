@@ -122,8 +122,8 @@ inline bool ClearsSensors(bool is_foe) {
 // kHoldLongFrames (the game's longest hold is the kind's MaxRestraintFrame, ReDead 360): said once, the copy stays
 // (no forced delete, no ride call of ours).
 struct RiderView {
-    bool rides_this = false;  // [rider+0x190] != -1 and the ridden actor ([[rider+0x188]+0x40]) is this copy
-    bool rides_any = false;   // [rider+0x190] != -1
+    bool rides_this = false;  // rides_any and the ridden actor ([[rider+0x28]+0x40]) is this copy
+    bool rides_any = false;   // [rider+0x38] 1 and [rider+0x30] != -1 (CoopPuppet::ReadRider)
     bool idle = false;        // [rider+0x38] == 0
 };
 struct Hold {

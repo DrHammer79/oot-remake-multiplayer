@@ -24,7 +24,7 @@ namespace CoopFormGrab {
 
 // Our Link's Rider as read this frame (coop_lift_player.h seat::, fact G11).
 struct RiderRead {
-    bool rides_any = false;                   // [rider+0x190] != -1
+    bool rides_any = false;                   // the game's "is riding": [rider+0x38] 1, [rider+0x30] != -1
     std::optional<std::uint8_t> foe_player;   // the ridden actor is that player's Foe copy (FoeCopyOf)
     bool ridden_is_horse = false;             // the ridden actor's name is a horse's (CoopRide::IsHorse)
 };
@@ -310,7 +310,7 @@ private:
 // Phase 2 step 2: on the holder's game (its own live form) and on a third game (the holder's Foe copy) the HELD
 // player's Link copy rides the holder's form by the game's own ride call (coop_lift_player.h seat::kRide, mode 1,
 // seat 0 as the Player's own ReactionEaten mount gives it: G3), so that game's own module plays the hold; at off the
-// game's own get-off (mode 3). NG3 (the ride call on a copy does not crash: P0b crashed once on a pack-made seat with
+// game's own get-off (main+0x11de7d0(rider, 1, 1)). NG3 (the ride call on a copy does not crash: P0b crashed once on a pack-made seat with
 // the real Link) is NOT proven, so this ships OFF: only LICHII_COOP_GRAB_COPY_RIDE=1 turns it on (the owner's test).
 // Off = phase 2 as built (no bind, no ride call: CoopPuppet::Director::GrabRideCall returns first).
 inline constexpr const char* kCopyRideSwitch = "LICHII_COOP_GRAB_COPY_RIDE";
@@ -334,7 +334,7 @@ inline RideHost CopyRideHost(bool on, const std::optional<Pairs::Pair>& pair, st
 
 // ONE ride call per hold (design phase 2 step 2): the want given to CoopLiftPlayer::SeatRide for the copy's slot.
 // host: the seat's actor this frame (0: no hold); bound, tries: the SeatRide's; idle, riding_host: the copy's Rider
-// read ([rider+0x38] 0, [rider+0x190] names host). Spent (no further call this hold) once the copy rode and the game
+// read ([rider+0x38] 0; riding: state 1 and the link at rider+0x20 names host, CoopPuppet::ReadRider). Spent (no further call this hold) once the copy rode and the game
 // let it go (its own Attack_End) or the one call stayed idle for kRefusedFrames (the game refused it: NG3's "not
 // ridden"). A new host (another hold, a re-made form) waits for the old cell's unbind.
 class CopyRideGate {
