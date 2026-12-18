@@ -419,6 +419,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
         if (const auto it = by_bsa_.find(b.bsa); it != by_bsa_.end() && it->second.actor == b.actor) {
             e = std::move(it->second);
             if (e.role != b.role || (b.role == Role::copy && e.owner != b.owner)) {
+                bool copied_arm = false;  // (build-twinrova-midbeam-0144: armed below, after the take-over resets)
                 if (e.mirror) {
                     // design-150-darklink-mirror-0141 (NP5): only the life judge moves; every game keeps its own AI
                     // (OwnTime held for the old copy: no made-ours branch below; StateChanged returns for it).
@@ -522,6 +523,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         // order, which ours never gave: started over, it was cut the next frame and left her in
                         // 'BeamAttack_Charge_Loop' (0 beams of 5 tries). She chooses again (the lock clear below).
                         e.rechoose = true;
+                        copied_arm = true;
                         Note(b.name + ": made ours mid-attack (verb " + std::to_string(e.put_action->verb) +
                              "): her attack was her old manager's order, its AI chooses again, nothing started over");
                     } else if (plan == MadeOurs::restart_move) {
@@ -574,6 +576,13 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.still_since = 0;  // (design-boss-owner-model-0144 P1c: its take-over watch starts anew)
                 e.takeover_rechoices = 0;
                 e.takeover_alive = false;
+                e.copied_move.clear();
+                e.copied_since = 0;
+                if (copied_arm) {
+                    // build-twinrova-midbeam-0144: the copied move she holds is watched by frames (CopiedMoveWatch).
+                    e.copied_move = b.animation;
+                    e.copied_since = steps_;
+                }
                 // (own asks kept across a role change: all learnt as a copy, the owner learns none; a brain
                 // change puts them away under its verb, as an owner too (SwitchOwnAsks). NEXT29 and NEXT36b: a copy that had them forgotten put
                 // its attacks in through another move's node, no bullet.)
@@ -733,6 +742,9 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 if (takeover_watch_ && !e.rechoose) {
                     StillWatch(e, b, member_waits(b));  // design-boss-owner-model-0144 P1c
                 }
+                if (takeover_watch_) {
+                    CopiedMoveWatch(e, b);  // build-twinrova-midbeam-0144 (also while `rechoose`: it waits there)
+                }
             }
             if (e.dying) {
                 e.restart_action.reset();
@@ -816,6 +828,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
 // 12-15: only a ground pound under him woke it), shows as one animation that goes nowhere. Within kTakeoverWatchSteps
 // of a take-over: kTakeoverStillSteps so, at most kMaxTakeoverRechoices per take-over ('take-over stuck: restarted');
 // else kIdleStillSteps, at most kMaxIdleRechoices per still stretch ('idle: restarted').
+// build-twinrova-midbeam-0144: a sister made ours mid-attack holds the copied move (her AI flies under it, lock back on):
+// CopiedMoveWatch counts frames in it with no attack of hers, place not read; kTakeoverStillSteps -> lock clear + re-choice.
 // design-boss-softlocks-0144 P3: the second Iron Knuckle of a throne pair stays seated. Its own Sit stands it up from
 // the partner ACTOR it took into memory at its start (Enemy_IronKnuckle.action.Sit: QueryActorGetReferenceLinkDstActor,
 // OneShotSetMemoryActor); a Sit started again after the partner's body is gone (each owner change starts Sit anew in
@@ -901,6 +915,45 @@ void Table::StillWatch(Entry& e, const Boss& b, bool member_waits) {
     Note(b.name + ": idle: restarted ('" + b.animation + "' " + std::to_string(kIdleStillSteps / 60) +
          " s in one place with no hit: its AI lost its fight): its AI chooses again from its root (" +
          std::to_string(e.idle_rechoices) + " of " + std::to_string(kMaxIdleRechoices) + ")");
+}
+
+// build-twinrova-midbeam-0144 (ip20 A:408-1163: Koume made ours mid-beam held 'BeamAttack_Loop' 46 s, her AI asking
+// verb 4, Fly, under it, her lock flag back at 1; StillWatch needs a still body): kTakeoverStillSteps frames in the
+// animation she was made ours in, with no attack of hers on, queue her lock clear and her AI chooses again; at most
+// kMaxTakeoverRechoices per take-over (shared with StillWatch), then the sisters' 45-s net. Over for this take-over when
+// her animation changes, an attack of hers starts as ours (her own beam: never cut), her death or the merge; waits
+// (counted anew) in an event, a stun, a pending re-choice or its lock wait.
+void Table::CopiedMoveWatch(Entry& e, const Boss& b) {
+    if (e.copied_move.empty()) {
+        return;
+    }
+    if (b.animation != e.copied_move || e.dying || e.death_on) {
+        e.copied_move.clear();  // (she left the copied move, or her death or the merge)
+        return;
+    }
+    if (b.attacking == true && e.seen_attacking != true && steps_ > e.made_ours_at) {
+        e.copied_move.clear();  // (an attack of hers starts as ours: her own, never cut)
+        return;
+    }
+    if (e.event_held || coop::protocol::anim::IsStun(b.animation) || e.rechoose || steps_ < e.unlock_until ||
+        b.attacking == true) {
+        e.copied_since = steps_;
+        return;
+    }
+    if (e.takeover_rechoices >= kMaxTakeoverRechoices || steps_ - e.copied_since < kTakeoverStillSteps) {
+        return;
+    }
+    e.copied_since = steps_;
+    ++e.takeover_rechoices;
+    ++counts_.takeover_stuck;
+    e.rechoose = true;
+    e.unlock_until = steps_ + kUnlockWaitSteps;  // (her brain verb waits for the clear)
+    lock_clears_.push_back(b.actor);
+    e.still_since = 0;
+    Note(b.name + ": take-over stuck: restarted ('" + b.animation + "' held " + std::to_string(kTakeoverStillSteps) +
+         " frames since it was made ours mid-attack, no attack of her own, " +
+         std::to_string((steps_ - e.made_ours_at) / 60) +
+         " s after it was made ours): lock cleared, its AI chooses again (" + std::to_string(e.takeover_rechoices) + " of " + std::to_string(kMaxTakeoverRechoices) + ")");
 }
 
 void Table::Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps, int max_rechoices) {
