@@ -31,6 +31,7 @@
 #include "coop_boss.h"
 #include "coop_core_switches.h"  // design-boss-owner-model-0144 P5: the boss_down_spectate key
 #include "coop_dbno_body.h"
+#include "coop_dbno_seats.h"   // design-trial-seats-0145: RosterNumber
 #include "coop_emote_body.h"
 #include "coop_objects.h"
 #include "coop_puppet.h"
@@ -475,6 +476,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // the run's rules are a team's (a bleed-out, someone up) also with no session. No run or no seat: as before.
     std::vector<Teammate> with_seats;
     std::vector<std::uint8_t> seat_numbers;
+    SeatsOut seats_out;
     {
         SeatsFrameIn s;
         s.now_us = now_us;
@@ -489,7 +491,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         s.max_life = in.max_life;
         s.remotes = team;
         s.run_now = in.run;
-        const std::vector<Teammate> seats = SeatsFrame(s);
+        s.adult = g.adult.load(std::memory_order_acquire);
+        seats_out = SeatsFrame(s);
+        const std::vector<Teammate>& seats = seats_out.team;
         if (!seats.empty()) {
             for (const Teammate& t : seats) seat_numbers.push_back(t.number);
             // (a seat in the session is also in the session's list under its number: one Teammate each, its Seat's)
@@ -502,8 +506,18 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             in.team = with_seats;
             in.rules = s.rules;
             in.connected = true;
+            // design-trial-seats-0145 S2 (2): a seat's hold on player 1 is player 1's Machine::Hold (no message; not
+            // while carried, row 317), and a downed seat is one player 1 may revive.
+            for (const auto& [from, holding] : seats_out.first_holds) {
+                if (!carried) g.machine.Hold(from, holding, now_us);
+            }
+            for (const Teammate& t : seats) {
+                if (t.state == State::downed && t.position) fallen.push_back(Fallen{t.number, scene, *t.position});
+            }
         }
     }
+    const bool local_team = !seat_numbers.empty();
+    const std::uint8_t first_number = RosterNumber(connected, self, 0, std::nullopt);
     if (std::exchange(g.seat_move_done, false) && in.moved == Moved::none) {
         in.moved = Moved::done;
     }
@@ -655,10 +669,15 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                                                   reading->event_whose);
     // Row 317: not while our Link carries a player (the director left a copy to the game's lifter).
     // Issue 423: a Villain revives nobody (docs/heroes-villains.md "Down but not out with Villains").
-    const bool able = connected && rules.on && out.state == State::up && reading.has_value() && !event &&
-                      CoopPuppet::GameHolds() == 0 && !in.villain;
-    const Reviver::Out rev =
-        g.reviver.Frame(now_us, able, g.revive_button.load(), in.position, scene, fallen);
+    // design-trial-seats-0145 S2: with seats of ours in a run, also with no session (the run's rules are a team's).
+    const bool able = ((connected && rules.on) || local_team) && out.state == State::up && reading.has_value() &&
+                      !event && CoopPuppet::GameHolds() == 0 && !in.villain;
+    Reviver::Out rev = g.reviver.Frame(now_us, able, g.revive_button.load(), in.position, scene, fallen);
+    // S2 (2): a hold on a seat of ours is that Seat's Machine::Hold, never a message.
+    if (rev.send && std::find(seat_numbers.begin(), seat_numbers.end(), rev.send->target) != seat_numbers.end()) {
+        HoldSeat(rev.send->target, first_number, rev.send->holding, now_us);
+        rev.send.reset();
+    }
     // design-form-buttons-0143 R3 / R4: the revive hold counts: the forms button is not armed and a form stands still.
     CoopPadClaims::SetReviveHeld(rev.holding);
     g.pad_mode.store(out.state == State::downed       ? PadMode::downed
@@ -699,7 +718,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // a time: coop_teleport.h CheckMove; the camera moves, Link does not, so his room stays the one loaded).
     std::optional<Vec3> offset;
     if (out.state == State::spectating && reading && scene && !own_event_pad) {
-        for (const Teammate& t : team) {
+        for (const Teammate& t : in.team) {   // (design-trial-seats-0145 P5: our seats too, where they stand)
             if (t.number == out.watching && t.here) {
                 offset = Vec3{(*t.position)[0] - in.position[0], (*t.position)[1] - in.position[1],
                               (*t.position)[2] - in.position[2]};
@@ -711,42 +730,58 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     std::vector<std::string> lines;
     std::optional<View> view;
     std::optional<std::pair<std::uint8_t, std::string>> move_beside;
-    if (session != nullptr && (out.send || rev.send || threat || !out.events.empty() ||
-                               out.state == State::downed || out.state == State::spectating || rev.target != 0)) {
-        session->with_client([&](coop::net::Client& client) {
-            if (connected && out.send) {
-                client.send(*out.send);
+    // design-trial-seats-0145 S2: a seat of ours by its own name (the menu's), with or without a session.
+    const auto name_of = [&](const coop::net::Client* client, std::uint8_t number) -> std::string {
+        for (const SeatShown& st : seats_out.seats) {
+            if (number != 0 && st.number == number) return st.name;
+        }
+        return client != nullptr ? NameOf(*client, number) : number == 0 ? std::string() : "P" + std::to_string(number);
+    };
+    if ((session != nullptr || local_team) &&
+        (out.send || rev.send || threat || !out.events.empty() || out.state == State::downed ||
+         out.state == State::spectating || rev.target != 0)) {
+        const auto show = [&](coop::net::Client* client) {
+            if (client != nullptr && connected && out.send) {
+                client->send(*out.send);
             }
-            if (connected && rev.send) {
-                client.send(*rev.send);
+            if (client != nullptr && connected && rev.send) {
+                client->send(*rev.send);
             }
-            if (connected && threat) {
-                client.send(*threat);
+            if (client != nullptr && connected && threat) {
+                client->send(*threat);
             }
             for (const Event e : out.events) {
-                if (auto line = OwnLine(e, NameOf(client, out.by))) {
+                if (auto line = OwnLine(e, name_of(client, out.by))) {
                     lines.push_back(std::move(*line));
                 }
                 LOG_INFO(Core, "coop: dbno: our Link: event {} (by P{})", static_cast<int>(e), out.by);
             }
             if (out.move_beside != 0 && !beside_seat) {
-                move_beside = std::make_pair(out.move_beside, NameOf(client, out.move_beside));
+                move_beside = std::make_pair(out.move_beside, name_of(client, out.move_beside));
             }
             if (out.state == State::downed) {
                 // Row 404: the share as told the reviver (ten times a second), the same value and pace as its line.
-                view = View{View::Kind::downed, NameOf(client, out.reviver), out.left_us,
+                view = View{View::Kind::downed, name_of(client, out.reviver), out.left_us,
                             g.machine.ToldProgress().value_or(out.progress), false};
                 view->can_give_up = out.can_give_up;
                 view->give_up = out.give_up;
             } else if (out.state == State::spectating) {
-                view = View{View::Kind::spectating, NameOf(client, out.watching), 0, 0.0f, false};
+                view = View{View::Kind::spectating, name_of(client, out.watching), 0, 0.0f, false};
                 view->elsewhere = out.watching != 0 && !watched_here;
             } else if (rev.target != 0) {
-                View v{View::Kind::reviving, NameOf(client, rev.target), 0, 0.0f, rev.holding};
+                View v{View::Kind::reviving, name_of(client, rev.target), 0, 0.0f, rev.holding};
                 float told = 0.0f;
                 std::uint64_t told_at_us = 0;
                 std::uint64_t hold_us = rules.ReviveUs();
-                {
+                const auto local = std::find_if(seats_out.seats.begin(), seats_out.seats.end(),
+                                                [&](const SeatShown& st) { return st.number == rev.target; });
+                if (local != seats_out.seats.end()) {
+                    // design-trial-seats-0145 S2: a seat of ours: its own Machine's clock and share, this frame's.
+                    hold_us = in.rules.ReviveUs();
+                    v.left_us = local->left_us;
+                    told_at_us = now_us;
+                    if (local->reviver == first_number) told = local->progress;
+                } else {
                     std::lock_guard lock(g.mutex);
                     const auto e = g.roster.Downed(rev.target);
                     // design-dbno-boss-revive-grow-0142: the downed game's hold (longer in a boss fight) is our pace.
@@ -763,7 +798,12 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 v.progress = g.ring.Frame(now_us, rev.target, rev.holding, hold_us, told, told_at_us);
                 view = std::move(v);
             }
-        });
+        };
+        if (session != nullptr) {
+            session->with_client([&](coop::net::Client& client) { show(&client); });
+        } else {
+            show(nullptr);
+        }
     }
     // Coming back: our Link is moved first, the respawn follows once it is
     // (Input::moved). Beside the one watched: the /teleport trip (its own

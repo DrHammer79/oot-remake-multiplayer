@@ -3515,3 +3515,95 @@ TEST_CASE("dbno body (cam-shake-0131): without patch 0064's wrap no Crawl camera
         CHECK(c.Totals().crawl_camera_set > sets);
     }
 }
+
+// --- design-trial-seats-0145 S2: a split-screen seat's downed body, beside our Link ---
+
+namespace {
+constexpr std::uint64_t kSeatActor = 0x70000;
+constexpr std::uint64_t kSeatLife = 0x7a000;
+constexpr std::uint64_t kSeatEmitter = 0x7b000;
+Crawl::SeatBody SeatBodyOf(bool lying, bool adult) {
+    return Crawl::SeatBody{1, 2, kSeatActor, kSeatLife, kSeatEmitter, adult, lying};
+}
+}  // namespace
+
+TEST_CASE("dbno body (trial seats S2): a downed adult seat lies in the held pose, shielded and unseen, up: the stand-up, keys out") {
+    Guest g;
+    Crawl c;
+    g_lists = {};
+    MakeAs(g, "Wait", 1.0f, kSeatActor);
+    MakeAs(g, "Wait", 1.0f);   // (our Link: up, never touched)
+    c.Want(Want(false, false, true, kActor));
+    c.WantSeats({SeatBodyOf(true, true)});
+    const auto down = RunFrame(c, g, 1000);
+    CHECK(g_lists.no_reaction.count({kSeatLife, addr::kOurKey}) == 1);
+    CHECK(g_lists.emitter_off.count({kSeatEmitter + addr::kEmitterKeys, addr::kOurKey}) == 1);
+    CHECK_FALSE(g_lists.Holds(kLife, addr::kOurKey));   // (our Link is up)
+    const auto plays = Plays(down);
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].as == std::string(kLyingPose));
+    CHECK(plays[0].rate == kHeldRate);
+    CHECK(Verbs(down).empty());   // (no crawl, no verb of any kind)
+    CHECK(c.SeatHeldActor(1) == kSeatActor);
+    CHECK(c.HeldActor() == 0);    // (our Link's hold is not the seat's)
+    // The game's own slot-0 plays on that seat are skipped; its held pose, other slots and other actors are not.
+    const std::uint64_t controller = ReadAsController(g, kSeatActor);
+    REQUIRE(controller != 0);
+    CHECK(c.SkipSlotPlay(controller, 0, "Wait"));
+    CHECK_FALSE(c.SkipSlotPlay(controller, 0, kLyingPose));
+    CHECK_FALSE(c.SkipSlotPlay(controller, 1, "Wait"));
+    CHECK_FALSE(c.SkipSlotPlay(ReadAsController(g, kActor), 0, "Wait"));
+    CHECK(c.SkipPlay(kSeatActor, 0, "Wait"));
+    CHECK_FALSE(c.SkipPlay(kActor, 0, "Wait"));
+    CHECK(c.Totals().seat_plays_skipped == 2);
+    CHECK(RunFrame(c, g, 1100).empty());   // (held: nothing again)
+    CHECK(c.Totals().crawl_camera == 0);    // (no camera bit for a seat)
+
+    c.WantSeats({SeatBodyOf(false, true)});
+    const auto up = RunFrame(c, g, 2000);
+    CHECK_FALSE(g_lists.Holds(kSeatLife, addr::kOurKey));
+    CHECK_FALSE(g_lists.Holds(kSeatEmitter + addr::kEmitterKeys, addr::kOurKey));
+    const auto ups = Plays(up);
+    REQUIRE(ups.size() == 1);
+    CHECK(ups[0].as == std::string(kStandUpPose));
+    CHECK(ups[0].rate == kPlayRate);
+    CHECK(c.SeatHeldActor(1) == 0);
+    CHECK_FALSE(c.SkipSlotPlay(controller, 0, "Wait"));
+    CHECK(RunFrame(c, g, 2100).empty());
+}
+
+TEST_CASE("dbno body (trial seats S2): a downed child seat lies in the game's Crouch, again when the game plays another, gone: nothing") {
+    Guest g;
+    Crawl c;
+    g_lists = {};
+    MakeAs(g, "Wait", 1.0f, kSeatActor);
+    c.WantSeats({SeatBodyOf(true, false)});
+    const auto down = Plays(RunFrame(c, g, 1000));
+    REQUIRE(down.size() == 1);
+    CHECK(down[0].as == std::string(kChildLyingPose));
+    CHECK(down[0].rate == kPlayRate);
+    const std::uint64_t controller = ReadAsController(g, kSeatActor);
+    CHECK_FALSE(c.SkipSlotPlay(controller, 0, kChildLyingPose));
+    CHECK(c.SkipSlotPlay(controller, 0, "Walk"));
+    CHECK(Plays(RunFrame(c, g, 1100)).empty());
+    SetAs(g, "Walk", 1.0f, kSeatActor);   // (a play that got past the skip)
+    const auto again = Plays(RunFrame(c, g, 1200));
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].as == std::string(kChildLyingPose));
+    c.WantSeats({});   // (it left play: its Player and its components are gone)
+    CHECK(RunFrame(c, g, 1300).empty());
+    CHECK(c.SeatHeldActor(1) == 0);
+    CHECK_FALSE(c.SkipSlotPlay(controller, 0, "Walk"));
+}
+
+TEST_CASE("dbno body (trial seats S2): seats up, or none: nothing is called") {
+    Guest g;
+    Crawl c;
+    g_lists = {};
+    MakeAs(g, "Wait", 1.0f, kSeatActor);
+    c.WantSeats({SeatBodyOf(false, true)});
+    CHECK(RunFrame(c, g, 1000).empty());
+    c.WantSeats({});
+    CHECK(RunFrame(c, g, 1100).empty());
+    CHECK(c.SeatHeldActor(1) == 0);
+}
