@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <tuple>
 #include <limits>
 #include <map>
 #include <string>
@@ -8390,4 +8391,251 @@ TEST_CASE("fix-boss-takeover-edges-0145 (rca-enemy-watch-pairs 3.B): our King Do
         CHECK((notes.find("idle: restarted") != std::string::npos) == (!walks && watch));
       }
     }
+}
+
+// build-enemy-copy-asleep-0145 (rca-enemy-watch-pairs-0145 plan A): a copy our game does not update (asleep, actor
+// state 6, ~25 m or more from our Link) answers every ask busy. It is asked nothing while it sleeps; on its wake the
+// owner's state now goes in once (never the moves the owner left meanwhile); the line is said once per kind.
+namespace {
+constexpr std::uint64_t kSleepPool = 0x6800000;
+Boss SleepyCopy(bool awake) {
+    Boss b = Gohma(Role::copy);
+    b.awake = awake;
+    b.actor_state = awake ? 4u : 6u;
+    b.apart = awake ? 12.0f : 41.0f;
+    return b;
+}
+struct Drove {
+    std::vector<std::int32_t> verbs;  // the action verbs asked
+    std::vector<std::string> plugs;   // their plug names ("": none)
+    int brains = 0;                   // brain verbs set
+    int calls = 0;
+};
+Drove Drive(Table& t, FakeGuest& g, std::uint64_t frames) {
+    Drove d;
+    for (std::uint64_t i = 0; i < frames; ++i) {
+        auto c = t.Step(g, false, 0, kMain);
+        for (int n = 0; c && n < 8; ++n) {
+            ++d.calls;
+            std::uint64_t result = 0;
+            if (c->function == kMain + addr::kMalloc) {
+                result = c->x[0] == addr::kPoolSize ? kSleepPool : kBlock;
+            } else if (c->function == kMain + addr::kRequestActionVerb) {
+                d.verbs.push_back(g.Get<std::int32_t>(kBlock + addr::kReqVerb));
+                d.plugs.push_back(g.Get<std::uint8_t>(kBlock + addr::kReqHasPlug) == 1
+                                      ? CString(g, g.Get<std::uint64_t>(kBlock + addr::kReqPlug))
+                                      : std::string{});
+                result = addr::kActionTaken;
+            } else if (c->function == kMain + addr::kSetBrainVerb) {
+                ++d.brains;
+            }
+            c = t.Step(g, true, result, kMain);
+        }
+    }
+    return d;
+}
+struct SleepNotes {
+    int asleep = 0;      // the asleep line
+    int not_taken = 0;   // the give-up line
+    int waits = 0;       // the update-wait line
+    std::string asleep_text;
+};
+SleepNotes ReadSleepNotes(Table& t) {
+    SleepNotes s;
+    for (const std::string& n : t.TakeNotes()) {
+        if (n.find(": asleep in our game (") != std::string::npos) {
+            ++s.asleep;
+            s.asleep_text = n;
+        }
+        s.not_taken += n.find("asked again 3 times, not taken") != std::string::npos ? 1 : 0;
+        s.waits += n.find("waits for its game to update it") != std::string::npos ? 1 : 0;
+    }
+    return s;
+}
+// The copy, awake: its node learnt, brain 2, the owner's 233 (seq 2) put in and taken; then asleep in our game.
+void FallAsleep(Table& t, FakeGuest& g) {
+    PutIn(t, g, 233, addr::kActionTaken);
+    t.TakeNotes();
+    t.Publish({SleepyCopy(false)});
+}
+// Its owner moves on meanwhile: A 40 ('Jump'), B 41 ('Hop'), C 42 ('Wander'), each by plug.
+void OwnerMovesOn(Table& t, std::uint64_t frames_between, FakeGuest& g, Drove& d) {
+    std::vector<BossChange> recent;
+    BossVariants names;
+    const std::pair<std::int32_t, const char*> moves[] = {{40, "Jump"}, {41, "Hop"}, {42, "Wander"}};
+    std::uint32_t seq = 3;
+    for (const auto& [verb, name] : moves) {
+        BossAction a = *ActionFromRequest(GameRequest(verb, 0, false));
+        a.changed = true;
+        recent.push_back(BossChange{seq, a});
+        names.recent.push_back(BossVariant{seq, name});
+        t.Receive(kActor, BossBsa{seq, 2, a, recent}, names);
+        const Drove part = Drive(t, g, frames_between);
+        d.verbs.insert(d.verbs.end(), part.verbs.begin(), part.verbs.end());
+        d.plugs.insert(d.plugs.end(), part.plugs.begin(), part.plugs.end());
+        d.brains += part.brains;
+        d.calls += part.calls;
+        ++seq;
+    }
+}
+}  // namespace
+
+TEST_CASE("native boss: copy asleep: the owner's A, B, C are not asked while it sleeps") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    FallAsleep(t, g);
+    Drove d;
+    OwnerMovesOn(t, Table::kHealHoldSteps + 4 * Table::kHealSteps, g, d);
+    CHECK(d.calls == 0);  // no call at all: no ask, no heal, no brain put
+    CHECK(t.Totals().heal_asks == 0);
+    CHECK(t.Totals().heal_given_up == 0);
+    CHECK(t.Totals().asleep_skips >= 3);
+    const SleepNotes s = ReadSleepNotes(t);
+    CHECK(s.not_taken == 0);
+    CHECK(s.waits == 0);
+    CHECK(s.asleep == 1);
+    CAPTURE(s.asleep_text);
+    CHECK(s.asleep_text.find("Enemy_DungeonBoss_Gohma: asleep in our game (state 6, 41 m from our Link): its owner's "
+                             "moves wait, its move now is asked when it wakes") != std::string::npos);
+}
+
+TEST_CASE("native boss: copy asleep: on its wake the owner's move now (C, 'Wander') is asked once, A and B never") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    FallAsleep(t, g);
+    Drove asleep;
+    OwnerMovesOn(t, 3, g, asleep);
+    REQUIRE(asleep.calls == 0);
+    t.Publish({SleepyCopy(true)});
+    const Drove d = Drive(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps);
+    REQUIRE(d.verbs.size() == 1);
+    CHECK(d.verbs[0] == 42);
+    CHECK(d.plugs[0] == "Wander");
+    CHECK(d.brains == 0);  // (its brain verb is the owner's already)
+    CHECK(t.Totals().wake_resyncs == 1);
+    CHECK(t.Totals().heal_asks == 0);
+    // Asleep again later: nothing asked, the line not said again (once per kind).
+    t.TakeNotes();
+    t.Publish({SleepyCopy(false)});
+    CHECK(Drive(t, g, 10).calls == 0);
+    CHECK(ReadSleepNotes(t).asleep == 0);
+}
+
+TEST_CASE("native boss: copy asleep: falls asleep in the middle of a heal: no give-up, no update-wait line") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    Row822(t, g);  // (the heal's first try made, answered busy; verb 40 holds slot 0)
+    t.Publish({SleepyCopy(false)});
+    CHECK(Drive(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps).calls == 0);
+    CHECK(t.Totals().heal_given_up == 0);
+    CHECK(t.Totals().heal_update_held == 0);
+    const SleepNotes s = ReadSleepNotes(t);
+    CHECK(s.not_taken == 0);
+    CHECK(s.waits == 0);
+    CHECK(s.asleep == 1);
+    // Its wake: the owner's 233 (seq 4) asked at once, as the owner's state now.
+    t.Publish({SleepyCopy(true)});
+    SlotVerb(g, 0);
+    const Drove d = Drive(t, g, 2);
+    REQUIRE(d.verbs.size() == 1);
+    CHECK(d.verbs[0] == 233);
+}
+
+TEST_CASE("native boss: copy asleep: a taken move is not asked again on wake, also when it flips at the range edge") {
+    // review-0144-hl: the owner's 233 was put in and taken before it slept and the owner is still in it: each wake
+    // resyncs once (its brain verb is the owner's already) and asks nothing (no restart of the running move).
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    FallAsleep(t, g);
+    int calls = 0;
+    for (int flip = 0; flip < 20; ++flip) {
+        t.Publish({SleepyCopy(flip % 2 == 1)});
+        calls += Drive(t, g, 3).calls;
+    }
+    t.Publish({SleepyCopy(true)});
+    calls += Drive(t, g, Table::kHealHoldSteps + 4 * Table::kHealSteps).calls;
+    CHECK(calls == 0);
+    CHECK(t.Totals().wake_resyncs == 10);
+    CHECK(t.Totals().heal_asks == 0);
+    CHECK(ReadSleepNotes(t).asleep == 1);
+}
+
+TEST_CASE("native boss: copy asleep: a Guay-shaped named run (verb 1 'Circle') is not counted as a same-verb hold") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 1);
+    t.Publish({Gohma(Role::copy)});
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(12, kNode), true, false));  // its node
+    const std::int32_t brain = 2;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    BossAction a = *ActionFromRequest(GameRequest(1, 0, false));
+    a.changed = true;
+    t.Receive(kActor, BossBsa{2, 2, a, {BossChange{2, a}}}, BossVariants{{{2, "Circle"}}});
+    REQUIRE(t.Step(g, false, 0, kMain));  // the block
+    auto c = t.Step(g, true, kBlock, kMain);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kRequestActionVerb);
+    CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+    BusyPastRetries(t, g);
+    t.Publish({SleepyCopy(false)});
+    CHECK(Drive(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps).calls == 0);
+    CHECK(t.Totals().heal_held_same_verb == 0);
+    CHECK(t.Totals().heal_held == 0);
+    CHECK(t.Totals().heal_given_up == 0);
+    CHECK(ReadSleepNotes(t).not_taken == 0);
+}
+
+TEST_CASE("native boss: copy asleep: a new session (Reset) says the asleep line again") {
+    Table t;
+    t.SetOn(true, true);
+    for (int session = 0; session < 2; ++session) {
+        FakeGuest g;
+        FallAsleep(t, g);
+        CHECK(Drive(t, g, 10).calls == 0);
+        CHECK(ReadSleepNotes(t).asleep == 1);
+        t.Reset();
+        t.SetOn(true, true);
+    }
+}
+
+TEST_CASE("native boss: copy asleep: an owner entry read as asleep runs as today, solo has nothing") {
+    const auto run = [](bool awake) {
+        Table t;
+        t.SetOn(true, true);
+        FakeGuest g;
+        Boss b = Gohma(Role::owner);
+        b.awake = awake;  // (the feeder reads copies only; an owner's is never consulted)
+        b.actor_state = awake ? 4u : 6u;
+        b.apart = 41.0f;
+        t.Publish({b});
+        CHECK_FALSE(t.OnBrainVerb(kBsa, 3, false, false));
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(9, kNode), true, false));
+        const std::int32_t brain = 3;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        const Drove d = Drive(t, g, 50);
+        const auto s = t.OwnerState(kActor);
+        REQUIRE(s);
+        std::string notes;
+        for (const std::string& n : t.TakeNotes()) {
+            notes += n + "|";
+        }
+        return std::tuple{s->seq, s->brain_verb, s->action ? s->action->verb : -1, d.calls, notes,
+                          t.Totals().asleep_skips, t.Totals().wake_resyncs};
+    };
+    const auto awake = run(true);
+    const auto asleep = run(false);
+    CHECK(awake == asleep);
+    CHECK(std::get<5>(asleep) == 0u);
+    CHECK(std::get<4>(asleep).find("asleep in our game") == std::string::npos);
+    Table solo;
+    solo.SetOn(true, true);
+    FakeGuest g;
+    solo.Publish({});
+    CHECK(Drive(solo, g, 50).calls == 0);
+    CHECK(solo.TakeNotes().empty());
 }
