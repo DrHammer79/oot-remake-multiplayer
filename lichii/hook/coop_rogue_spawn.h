@@ -38,6 +38,14 @@ inline constexpr float kAimM = 15.0f;     // outside the cones, the spot whose n
 // P0 step 2: learned points.
 inline constexpr float kLearnEveryM = 2.5f;
 inline constexpr std::size_t kLearnedMost = 64;
+// build-trial-spots-0144 (rca-trial-no-spot-0144 fix 1): a run's ladder. Rung 1: no farther than kFarM from every
+// standing player (past it nothing senses Link and the game sinks or deletes ours); rung 2: near kNearLastM, nearest
+// first; rung 3: kFarM off. Never relaxed: apart_m, and the floor step in a sealed room.
+inline constexpr float kFarM = 40.0f;
+inline constexpr float kNearLastM = 4.0f;
+// Fix 2: a body's place is floor once its height held this long (CoopTeleport::Grounded's rule).
+inline constexpr std::uint64_t kSteadyMs = 300;
+inline constexpr float kSteadyDyM = 0.1f;
 
 struct Player {
     Point at{};
@@ -51,8 +59,25 @@ struct Player {
 // player; a door's landing with no standing player in front of it. Order: outside every standing player's cone
 // first, the one whose nearest standing player is closest to kAimM; all in a cone: the farthest from every standing
 // player. Ties by candidate order. No standing player or no spot: nullopt (the ask waits for the next pulse).
+// A run (build-trial-spots-0144) picks on the ladder (kFarM): the first 'table' candidates are the arena table's
+// markers (no door-facing rule: one room or one circle), 'circle' drops the floor step (an open hill). Not a run: the
+// rules above, as the dev command has them.
+struct SpotRules {
+    bool run = false;
+    bool circle = false;
+    std::size_t table = 0;
+};
+// Why the last rung tried took no candidate (each counted once, by its first refusal); 'holders' the indices into
+// "apart" that held a candidate.
+struct Refusals {
+    unsigned near = 0, floor = 0, facing = 0, held = 0, far = 0;
+    std::vector<std::size_t> holders;
+};
+// "near N, floor N, facing N, held N (ids), far N"; ids by holder index (0: an ask not made yet), at most 4.
+std::string RefusalText(const Refusals& why, std::span<const std::uint64_t> apart_ids);
 std::optional<Point> PickSpot(std::span<const Marker> candidates, std::span<const Player> players,
-                              const std::vector<Point>& apart, float apart_m);
+                              const std::vector<Point>& apart, float apart_m, const SpotRules& rules = {},
+                              Refusals* why = nullptr);
 
 // P1: the arena table (coop_rogue_spots.inc, tools/puppet_pack/rogue_spots.py): the floor markers of a run's arena
 // scene; none for another scene (or an arena the tool found no markers in: learned points only, design 6 P1).
@@ -81,11 +106,26 @@ public:
     std::size_t Learned() const { return learned_.size(); }
     // The learned points, oldest first (field arena F0: the pull-back's target, PullCheck::Target).
     const std::deque<Point>& Points() const { return learned_; }
+    // Fix 2 (a run): a body standing in this scene each walk (our bound run enemy, the game's own night roll, a
+    // teammate; 'id' its key): once its height held kSteadyMs, its place is a learned point when no learned point is
+    // within kLearnEveryM and, with 'from' (ours: its make point), it stands kLearnEveryM from there. A key not
+    // watched for kForgetMs is forgotten.
+    static constexpr std::uint64_t kForgetMs = 2000;
+    // True when 'at' was learned now (the caller's line: 'rogue: spot learned ...').
+    bool Watch(std::string_view scene, std::uint64_t id, const Point& at, std::uint64_t now_ms,
+               const std::optional<Point>& from = std::nullopt);
     void Reset();
 
 private:
+    struct Track {
+        float y = 0.0f;
+        std::uint64_t steady_ms = 0;  // its height held since
+        std::uint64_t seen_ms = 0;
+    };
+    void Scene(std::string_view scene);
     std::string scene_;
     std::deque<Point> learned_;
+    std::map<std::uint64_t, Track> tracks_;
 };
 
 // The wall time between frames (P0's frame cost check, design N2): Note() once a frame.
@@ -189,8 +229,13 @@ public:
     std::size_t Scene(std::string_view scene, std::uint64_t now_ms);
     // Every kPulseMs: up to kPerPulse waiting asks get a spot (PickSpot from the candidates, apart from "apart", from
     // the asks not made yet and from each other) while fewer than kMostLive are live. Answers how many were asked.
+    // build-trial-spots-0144: 'rules' the ladder of a run (PickSpot); 'apart_ids' the walk's ids of "apart" (by
+    // index, may be short): a pulse that found no spot keeps why (LastRefusals).
     std::size_t Pulse(std::uint64_t now_ms, std::span<const Marker> candidates, std::span<const Player> players,
-                      std::vector<Point> apart);
+                      std::vector<Point> apart, const SpotRules& rules = {},
+                      std::vector<std::uint64_t> apart_ids = {});
+    // The last pulse that found no spot for a waiting ask: why, as RefusalText ("" none since the last spot found).
+    const std::string& LastRefusals() const { return refusals_; }
     // The director's live actors (the list's own keys to actors): the newly bound ones' (address, name) answered.
     std::vector<std::pair<std::uint64_t, std::string>> Bind(const std::map<std::uint64_t, std::uint64_t>& live,
                                                              std::uint64_t now_ms);
@@ -241,6 +286,7 @@ private:
     std::vector<RunEvent> run_events_;
     unsigned bound_since_pulse_ = 0;
     std::optional<RingFill> ring_;
+    std::string refusals_;
 };
 
 // ---- design-rogue-field-arena phase F0 (measure only; LICHII_COOP_ROGUE_DEV / LICHII_COOP_TRIAL_DEV, solo) ----

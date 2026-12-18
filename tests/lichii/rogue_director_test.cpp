@@ -636,7 +636,10 @@ TEST_CASE("rogue field F2: the night swap: Stalchild by day or with players toge
     CHECK(RA::IsNight(3u * 3600u));
     CHECK_FALSE(RA::IsNight(6u * 3600u));
     CHECK_FALSE(RA::IsNight(12u * 3600u));
-    CHECK_FALSE(RA::SwapNightKind(false, 12u * 3600u, 4));   // (a sealed room: never)
+    // build-trial-spots-0144 fix 4: a sealed room always swaps (the game sinks a Stalchild there by itself).
+    CHECK(RA::SwapNightKind(false, 12u * 3600u, 4));
+    CHECK(RA::SwapNightKind(false, 20u * 3600u, 1));
+    CHECK(RA::SwapNightKind(false, std::nullopt, 1));
     CHECK_FALSE(RA::SwapNightKind(true, 20u * 3600u, 1));    // (solo at night: the Stalchild rise)
     CHECK_FALSE(RA::SwapNightKind(true, std::nullopt, 1));   // (no clock read: as planned)
     CHECK(RA::SwapNightKind(true, 12u * 3600u, 1));          // (solo by day)
@@ -661,4 +664,68 @@ TEST_CASE("rogue field F2: the night swap: Stalchild by day or with players toge
     if (stals != 0) {
         CHECK(Has(lines, "night kinds swapped " + std::to_string(stals)));
     }
+}
+
+TEST_CASE("build-trial-spots-0144 fix 4: a lost entry is asked again at most twice, then dropped with its line") {
+    Director d;
+    d.Start(1, kSeed, 1);
+    std::uint64_t now = 0;
+    auto asks = d.Tick(now, 1, 1, {}, CapsFor(false));
+    REQUIRE_FALSE(asks.empty());
+    Ask a = asks[0];
+    for (int i = 0; i < 2; ++i) {
+        d.Bound(a.tag);
+        CHECK(d.Recycle(a.tag, 2));  // asked again
+        now += kPulse;
+        asks = d.Tick(now, 1, 1, {}, CapsFor(false));
+        REQUIRE_FALSE(asks.empty());
+        CHECK(asks[0].kind == a.kind);
+        a = asks[0];
+    }
+    d.Bound(a.tag);
+    CHECK_FALSE(d.Recycle(a.tag, 2));
+    CHECK(Has(d.TakeLines(), " lost 3 times: dropped"));
+    // (the asleep recycle has no most: never dropped)
+    Director e;
+    e.Start(1, kSeed, 1);
+    now = 0;
+    asks = e.Tick(now, 1, 1, {}, CapsFor(false));
+    for (int i = 0; i < 5; ++i) {
+        REQUIRE_FALSE(asks.empty());
+        e.Bound(asks[0].tag);
+        CHECK(e.Recycle(asks[0].tag));
+        now += kPulse;
+        asks = e.Tick(now, 1, 1, {}, CapsFor(false));
+    }
+}
+
+TEST_CASE("build-trial-spots-0144 fix 6: an older wave's entry made in this wave is said as carried") {
+    Director d;
+    d.Start(1, kSeed, 1);
+    const auto asks = d.Tick(0, 1, 1, {}, CapsFor(false));
+    REQUIRE(asks.size() >= 2);
+    d.Bound(asks[0].tag);
+    d.Tick(kPulse, 2, 1, Counts{kAwakeCap, kAwakeCap, kAwakeCap}, CapsFor(false));  // wave 1 said: 1 made
+    CHECK(Has(d.TakeLines(), "rogue: wave 1 budget 8 made 1 of "));
+    d.Bound(asks[1].tag);  // wave 1's, made in wave 2
+    d.Tick(2 * kPulse, 3, 1, Counts{kAwakeCap, kAwakeCap, kAwakeCap}, CapsFor(false));
+    const auto lines = d.TakeLines();
+    CHECK(Has(lines, "rogue: wave 2 budget 10 made 0 of "));
+    CHECK(Has(lines, " (+1 carried made)"));
+}
+
+TEST_CASE("build-trial-spots-0144 fix 6: the no-spot line names the refusals") {
+    Director d;
+    d.Start(1, kSeed, 1);
+    d.Tick(1000, 1, 1, {}, CapsFor(false));
+    WaveFacts f;
+    f.caps = CapsFor(false);
+    f.link = CoopRogueArena::Point{42.41f, 102.01f, -98.14f};
+    f.candidates = 4;
+    f.waiting = 4;
+    f.refusals = "near 1, floor 0, facing 0, held 3 (0x10 0x20 0x0), far 0";
+    const auto out = d.Barren(1000 + Director::kBarrenMs, f);
+    REQUIRE(out.has_value());
+    CHECK(out->line.ends_with(" made: no spot (4 candidates, our Link at 42.4 102.0 -98.1; near 1, floor 0, facing 0, "
+                              "held 3 (0x10 0x20 0x0), far 0)"));
 }

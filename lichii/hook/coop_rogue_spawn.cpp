@@ -93,8 +93,26 @@ Inbox& TheInbox() {
 
 }  // namespace
 
+std::string RefusalText(const Refusals& why, std::span<const std::uint64_t> apart_ids) {
+    std::string out = "near " + std::to_string(why.near) + ", floor " + std::to_string(why.floor) + ", facing " +
+                      std::to_string(why.facing) + ", held " + std::to_string(why.held);
+    if (!why.holders.empty()) {
+        out += " (";
+        for (std::size_t i = 0; i < why.holders.size() && i < 4; ++i) {
+            const std::size_t h = why.holders[i];
+            char id[24];
+            std::snprintf(id, sizeof(id), "0x%llx",
+                          static_cast<unsigned long long>(h < apart_ids.size() ? apart_ids[h] : 0));
+            out += (i ? " " : "") + std::string(id);
+        }
+        out += why.holders.size() > 4 ? " ...)" : ")";
+    }
+    return out + ", far " + std::to_string(why.far);
+}
+
 std::optional<Point> PickSpot(std::span<const Marker> candidates, std::span<const Player> players,
-                              const std::vector<Point>& apart, float apart_m) {
+                              const std::vector<Point>& apart, float apart_m, const SpotRules& rules,
+                              Refusals* why) {
     std::vector<const Player*> standing;
     for (const Player& p : players) {
         if (!p.down) {
@@ -104,65 +122,111 @@ std::optional<Point> PickSpot(std::span<const Marker> candidates, std::span<cons
     if (standing.empty()) {
         return std::nullopt;
     }
-    const Point* out_best = nullptr;  // outside every cone: nearest player closest to kAimM
-    float out_score = 0.0f;
-    const Point* in_best = nullptr;  // in a cone: the farthest from every player
-    float in_score = 0.0f;
-    for (const Marker& m : candidates) {
-        const Point& c = m.at;
-        if (m.fx != 0.0f || m.fz != 0.0f) {
-            // A door's landing faces into its own room: only with a standing player in front of it (FindSpot's rule).
-            const bool in_front = std::any_of(standing.begin(), standing.end(), [&](const Player* p) {
-                return (p->at[0] - c[0]) * m.fx + (p->at[2] - c[2]) * m.fz > 0.0f;
-            });
-            if (!in_front) {
+    // Rung 0: the dev command's rules (today's); a run: rungs 1-3 (build-trial-spots-0144, SpotRules).
+    struct Rung {
+        float near_m;
+        bool far;
+        bool nearest_first;
+    };
+    static constexpr Rung kToday{kNearM, false, false};
+    static constexpr Rung kRun[] = {{kNearM, true, false}, {kNearLastM, true, true}, {kNearLastM, false, true}};
+    const std::span<const Rung> rungs = rules.run ? std::span<const Rung>(kRun) : std::span<const Rung>(&kToday, 1);
+    for (const Rung& rung : rungs) {
+        Refusals refused;
+        const Point* out_best = nullptr;  // outside every cone: nearest player closest to kAimM (nearest first: closest)
+        float out_score = 0.0f;
+        const Point* in_best = nullptr;  // in a cone: the farthest from every player
+        float in_score = 0.0f;
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            const Marker& m = candidates[i];
+            const Point& c = m.at;
+            const bool table = rules.run && i < rules.table;
+            if ((m.fx != 0.0f || m.fz != 0.0f) && !table) {
+                // A door's landing faces into its own room: only with a standing player in front of it (FindSpot's rule).
+                const bool in_front = std::any_of(standing.begin(), standing.end(), [&](const Player* p) {
+                    return (p->at[0] - c[0]) * m.fx + (p->at[2] - c[2]) * m.fz > 0.0f;
+                });
+                if (!in_front) {
+                    ++refused.facing;
+                    continue;
+                }
+            }
+            float nearest = 0.0f;
+            bool first = true;
+            bool too_near = false;
+            bool same_floor = rules.run && rules.circle;  // (an open hill: one floor)
+            bool cone = false;
+            for (const Player* p : standing) {
+                const float d = Flat(p->at, c);
+                too_near = too_near || d < rung.near_m;
+                same_floor = same_floor || std::fabs(c[1] - p->at[1]) <= kStepM;
+                cone = cone || InCone(*p, c);
+                if (first || d < nearest) {
+                    nearest = d;
+                    first = false;
+                }
+            }
+            if (rung.far && nearest > kFarM) {
+                ++refused.far;
                 continue;
             }
-        }
-        float nearest = 0.0f;
-        bool first = true;
-        bool too_near = false;
-        bool same_floor = false;
-        bool cone = false;
-        for (const Player* p : standing) {
-            const float d = Flat(p->at, c);
-            too_near = too_near || d < kNearM;
-            same_floor = same_floor || std::fabs(c[1] - p->at[1]) <= kStepM;
-            cone = cone || InCone(*p, c);
-            if (first || d < nearest) {
-                nearest = d;
-                first = false;
+            if (too_near) {
+                ++refused.near;
+                continue;
+            }
+            if (!same_floor) {
+                ++refused.floor;
+                continue;
+            }
+            const auto holder = std::find_if(apart.begin(), apart.end(),
+                                             [&](const Point& t) { return Flat(c, t) < apart_m - 1e-3f; });
+            if (holder != apart.end()) {
+                ++refused.held;
+                const std::size_t h = static_cast<std::size_t>(holder - apart.begin());
+                if (std::find(refused.holders.begin(), refused.holders.end(), h) == refused.holders.end()) {
+                    refused.holders.push_back(h);
+                }
+                continue;
+            }
+            if (rung.nearest_first) {
+                if (out_best == nullptr || nearest < out_score) {
+                    out_best = &c;
+                    out_score = nearest;
+                }
+            } else if (!cone) {
+                const float score = std::fabs(nearest - kAimM);
+                if (out_best == nullptr || score < out_score) {
+                    out_best = &c;
+                    out_score = score;
+                }
+            } else if (in_best == nullptr || nearest > in_score) {
+                in_best = &c;
+                in_score = nearest;
             }
         }
-        if (too_near || !same_floor ||
-            std::any_of(apart.begin(), apart.end(), [&](const Point& t) { return Flat(c, t) < apart_m - 1e-3f; })) {
-            continue;
+        if (out_best != nullptr) {
+            return *out_best;
         }
-        if (!cone) {
-            const float score = std::fabs(nearest - kAimM);
-            if (out_best == nullptr || score < out_score) {
-                out_best = &c;
-                out_score = score;
-            }
-        } else if (in_best == nullptr || nearest > in_score) {
-            in_best = &c;
-            in_score = nearest;
+        if (in_best != nullptr) {
+            return *in_best;
         }
-    }
-    if (out_best != nullptr) {
-        return *out_best;
-    }
-    if (in_best != nullptr) {
-        return *in_best;
+        if (why != nullptr) {
+            *why = std::move(refused);
+        }
     }
     return std::nullopt;
 }
 
-void Spots::Learn(std::string_view scene, const Point& grounded) {
+void Spots::Scene(std::string_view scene) {
     if (scene != scene_) {
         learned_.clear();
+        tracks_.clear();
         scene_ = std::string(scene);
     }
+}
+
+void Spots::Learn(std::string_view scene, const Point& grounded) {
+    Scene(scene);
     if (!learned_.empty() && Full(learned_.back(), grounded) < kLearnEveryM) {
         return;
     }
@@ -170,6 +234,28 @@ void Spots::Learn(std::string_view scene, const Point& grounded) {
     while (learned_.size() > kLearnedMost) {
         learned_.pop_front();
     }
+}
+
+bool Spots::Watch(std::string_view scene, std::uint64_t id, const Point& at, std::uint64_t now_ms,
+                  const std::optional<Point>& from) {
+    Scene(scene);
+    std::erase_if(tracks_, [&](const auto& t) { return now_ms - t.second.seen_ms > kForgetMs; });
+    auto [it, fresh] = tracks_.try_emplace(id);
+    Track& t = it->second;
+    if (fresh || std::fabs(at[1] - t.y) > kSteadyDyM) {
+        t.y = at[1];
+        t.steady_ms = now_ms;
+    }
+    t.seen_ms = now_ms;
+    if (now_ms - t.steady_ms < kSteadyMs || (from && Flat(at, *from) < kLearnEveryM) ||
+        std::any_of(learned_.begin(), learned_.end(), [&](const Point& p) { return Full(p, at) < kLearnEveryM; })) {
+        return false;
+    }
+    learned_.push_back(at);
+    while (learned_.size() > kLearnedMost) {
+        learned_.pop_front();
+    }
+    return true;
 }
 
 namespace {
@@ -204,6 +290,7 @@ std::vector<Marker> Spots::Candidates(std::span<const Marker> table) const {
 void Spots::Reset() {
     scene_.clear();
     learned_.clear();
+    tracks_.clear();
 }
 
 void FrameMeter::Note(std::uint64_t now_ms) {
@@ -408,16 +495,18 @@ std::size_t Spawner::Scene(std::string_view scene, std::uint64_t now_ms) {
 }
 
 std::size_t Spawner::Pulse(std::uint64_t now_ms, std::span<const Marker> candidates, std::span<const Player> players,
-                           std::vector<Point> apart) {
+                           std::vector<Point> apart, const SpotRules& rules, std::vector<std::uint64_t> apart_ids) {
     if (pulse_ms_ != 0 && now_ms - pulse_ms_ < kPulseMs) {
         return 0;
     }
     pulse_ms_ = now_ms;
     // Our asks the director has not made yet stand nowhere in the walk: their spots are kept apart from too (a bound
     // one's place is the walk's, among the enemies).
+    apart_ids.resize(apart.size(), 0);
     for (const Made& m : made_) {
         if (!m.gone && m.address == 0) {
             apart.push_back(m.position);
+            apart_ids.push_back(0);
         }
     }
     std::size_t asked = 0;
@@ -427,10 +516,13 @@ std::size_t Spawner::Pulse(std::uint64_t now_ms, std::span<const Marker> candida
         if (b == batches_.end()) {
             break;
         }
-        const auto spot = PickSpot(candidates, players, apart, b->row->apart_m);
+        Refusals why;
+        const auto spot = PickSpot(candidates, players, apart, b->row->apart_m, rules, &why);
         if (!spot) {
+            refusals_ = RefusalText(why, apart_ids);
             break;  // the ask waits for the next pulse
         }
+        refusals_.clear();
         Made m;
         m.key = next_key_++;
         m.name = std::string(b->row->actor);
@@ -440,6 +532,7 @@ std::size_t Spawner::Pulse(std::uint64_t now_ms, std::span<const Marker> candida
         made_.push_back(std::move(m));
         --b->waiting;
         apart.push_back(*spot);
+        apart_ids.push_back(0);
         ++asked;
     }
     RingFill ring;
@@ -607,6 +700,7 @@ void Spawner::Reset() {
     pulse_ms_ = 0;
     bound_since_pulse_ = 0;
     ring_.reset();  // (next_key_ goes on: a key the director may still hold is never asked again)
+    refusals_.clear();
 }
 
 // ---- design-rogue-field-arena F0 ----
