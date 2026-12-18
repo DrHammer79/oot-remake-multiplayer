@@ -742,6 +742,17 @@ TEST_CASE("trial trips: the gate's cooldown that never ends, or the autosave-off
         CHECK(g.Said("the game's autosave is off"));
         CHECK_FALSE(g.Said("your game did not save just now"));
     }
+    SUBCASE("End run during the wait (review-0144-gf): left at once, the story as it was") {
+        g.cooldown = 1e9f;
+        CoopRogueModule::MenuStart();
+        w.Frames(100);   // 5 s into the wait
+        CHECK(World::Now() == Step::kit_saving);
+        CHECK(CoopRogueModule::MenuState().state == static_cast<int>(RS::gather));   // (End run offered)
+        CoopRogueModule::MenuEnd();
+        CHECK(World::Now() == Step::idle);
+        CHECK(g.Said("Start cancelled: there is no run and your story goes on."));
+        CHECK(CoopRogueModule::MenuState().state == 0);
+    }
     CHECK(World::Run() == RS::idle);
     CHECK(g.title_asks == 0);
     CHECK(g.mounts.empty());
