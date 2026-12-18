@@ -172,7 +172,7 @@ TEST_CASE("rogue level P1: the one table is the arsenal's live rows by index + 1
     const auto table = lv::Table();
     std::size_t live = 0;
     for (const auto& a : CoopRogueArsenal::kRows) live += a.live && !a.trial ? 1 : 0;   // (P1b: item rows too)
-    REQUIRE(table.size() == live + 13 + 3);   // (P3's nine grant rows, the weapon upgrades' four arms)
+    REQUIRE(table.size() == live + 14 + 3);   // (P3's nine grant rows, the weapon upgrades' four arms, P2's fairy)
     std::set<std::uint8_t> ids;
     for (const auto& r : table) {
         CHECK(ids.insert(r.id).second);   // (unique)
@@ -551,8 +551,10 @@ TEST_CASE("rogue level W1b: with 30 rows picked no new row is offered, my own st
     CHECK(full.rows_full);
     CHECK(lv::Weight(*lv::Find(1), full, table) > 0);
     for (const auto& r : table) {
-        if (full.Owned(r.id) == 0) CHECK(lv::Weight(r, full, table) == 0);
+        if (full.Owned(r.id) == 0 && !r.held_only) CHECK(lv::Weight(r, full, table) == 0);
     }
+    // (a held_only row, the Bottled Fairy, is given on the pick and leveled by what I hold: offered even so)
+    CHECK(lv::Weight(*lv::Find(lv::kGrantFairy), full, table) > 0);
     p.rows.pop_back();
     CHECK_FALSE(lv::MeOf(p, lv::kAgeAdult, false).rows_full);
 }

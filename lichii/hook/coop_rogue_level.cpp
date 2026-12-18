@@ -126,7 +126,8 @@ std::uint32_t Weight(const Row& row, const Me& me, std::span<const Row> table) {
     } else if (have >= row.max_level) {
         return 0;
     }
-    if (have == 0 && me.rows_full) return 0;   // (it would arm but never be stored)
+    // (it would arm but never be stored; a held_only row is given and leveled by what I hold, not by its stored row)
+    if (have == 0 && me.rows_full && !row.held_only) return 0;
     if (have == 0 && row.kind == Kind::weapon && Used(me, table, Kind::weapon) >= me.weapon_slots) return 0;
     if (have == 0 && row.kind == Kind::ability && Used(me, table, Kind::ability) >= me.ability_slots) return 0;
     if (row.kind == Kind::combo && (!AtMax(row.partner_a, me, table) || !AtMax(row.partner_b, me, table))) return 0;
@@ -251,6 +252,10 @@ struct Built {
         arm(kGrantHammer, kAgeAdult, "Megaton Hammer");
         arm(kGrantSticks, kAgeChild, "Deku Sticks");
         arm(kGrantBoomerang, kAgeChild, "Boomerang");
+        // design-rogue-core-p2-rows-0145 A: the Bottled Fairy (its level: a fairy in a bottle of mine now).
+        Row fairy{kGrantFairy, Kind::grant, 1, kAgesBoth, 1, 0, 0, false, "Bottled Fairy"};
+        fairy.held_only = true;
+        rows.push_back(fairy);
         rows.push_back(Row{kFillerHeart, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Heart Refill"});
         rows.push_back(Row{kFillerMagic, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Magic Refill"});
         rows.push_back(Row{kFillerAmmo, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Ammo Refill"});
@@ -337,7 +342,10 @@ Me MeOf(const Picks& p, std::uint8_t age, bool hearts_low, std::span<const std::
     me.items = items;
     me.hearts_low = hearts_low;
     me.rows_full = p.rows.size() >= kMaxPickRows;
-    for (const auto& [id, l] : p.rows) me.owned.emplace_back(id, static_cast<int>(l));
+    for (const auto& [id, l] : p.rows) {
+        if (const Row* r = Find(id); r != nullptr && r->held_only) continue;   // (the fairy: what I hold, not my takes)
+        me.owned.emplace_back(id, static_cast<int>(l));
+    }
     for (const auto& [id, l] : held) {
         if (l <= 0) continue;
         auto it = std::find_if(me.owned.begin(), me.owned.end(), [&](const auto& o) { return o.first == id; });
