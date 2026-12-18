@@ -5727,7 +5727,51 @@ TEST_CASE("pause menu: Trial of Courage's result: the line, Again and Back (desi
     g.trial = s.trial;
     m.SetSession(g);
     CHECK(Names(m) == std::vector<std::string>{"Arena", "Result", "Wave 6   4:02   21 kills", "A new record!",
-                                               "The host starts the run."});
+                                               "The host chooses Again or Back."});
+}
+
+// design-trial-guest-page-0145 P1: a guest's page names the run's state in every state (was "The host starts the run."
+// for all of them); solo and host rows unchanged.
+TEST_CASE("pause menu: Trial of Courage: a guest's page says the run's state, 0 to 6") {
+    Menu g;
+    g.Show(CoopTitleMenu::Options{});
+    Session s = TrialShown(Joined());
+    s.trial.wave = 3;
+    s.trial.elapsed_ms = 65000;
+    g.SetSession(s);
+    g.Open(Page::kTrial);
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "The host starts the run."});
+    s.no_host = true;
+    g.SetSession(s);
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Not in a game without a host."});
+    s.no_host = false;
+    s.trial.state = 1;
+    g.SetSession(s);
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Travelling", "Only the host ends the run."});
+    s.trial.state = 2;
+    g.SetSession(s);
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Get ready", "Only the host ends the run."});
+    s.trial.state = 3;
+    g.SetSession(s);
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Wave 3   1:05", "Only the host ends the run."});
+    s.trial.state = 4;
+    g.SetSession(s);
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Over", "Only the host ends the run."});
+    s.trial.state = 5;
+    s.trial.result = "Wave 3   1:05   4 kills";
+    g.SetSession(s);
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Result", "Wave 3   1:05   4 kills",
+                                               "The host chooses Again or Back."});
+    s.trial.state = 6;
+    g.SetSession(s);
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Going back", "Back to your story file."});
+    // the host's page in the same run: End run as before
+    Session h = TrialShown(Hosting(2));
+    h.trial.state = 3;
+    h.trial.wave = 3;
+    h.trial.elapsed_ms = 65000;
+    g.SetSession(h);
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Wave 3   1:05", "End run"});
 }
 
 TEST_CASE("pause menu: Heroes vs Villains setup Phase 2: the Place row, only entered dungeons, Start waits for the save") {
