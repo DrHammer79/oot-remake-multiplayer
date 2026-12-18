@@ -52,6 +52,19 @@ std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
 std::int32_t OnMadeHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker, std::string_view of,
                        std::uint64_t fire);
 
+// design-rogue-item-upgrades-0144 P4 (U2; any thread, one load): an owned row acts on a hit the game counts 0
+// (hookshot, nuts, shield, Nayru's Love). Only then the Life step hook hands its steps to SeeTake.
+bool WatchesZero();
+// The game's Life step (any game thread), every step of a body while WatchesZero, before anything changes the sum:
+// 'life' its Life component, 'sum' the game's own sum, 'print' the Fingerprint of the step's copy of the record it took
+// last (Life+0x1b20, CoopHitReplay::ReadTakenCopy), 'replay' that take was a replay of ours. A new take the game counts
+// 0 (CoopRogueItems::ZeroTakes) is attributed (AttributeZero: our hook / nut on an enemy, an enemy's strike on our
+// Link's shield or Nayru's Love) and handed to the calc thread like OnHit's strikes: the hook and nut rows act on the
+// struck enemy, the shield and Nayru rows (on_attacker) on the enemy that struck. 'attacker()' and 'word()' (the
+// record's strength word) are read only for such a take.
+void SeeTake(std::uint64_t life, std::int32_t sum, std::uint64_t print, bool replay,
+             const std::function<std::uint64_t()>& attacker, const std::function<std::uint32_t()>& word);
+
 // /rogue item ... and /rogue cond ... (the effects' OnChat asks first; the dev switch is its check). Nothing: not ours.
 std::optional<std::string> OnChat(std::string_view text);
 
