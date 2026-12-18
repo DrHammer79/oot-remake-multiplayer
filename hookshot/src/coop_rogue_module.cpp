@@ -1175,6 +1175,7 @@ void PublishRun(std::uint64_t now) {
         v.bosses = (r.flags & CoopRogue::kFlagBosses) != 0;  // design-rogue-bosses B1
         v.arena_boss = (r.flags & CoopRogue::kFlagArenaBoss) != 0;  // B3
         v.share = ShareNow();
+        v.in_arena = g_in_arena;   // (the edge rule waits for our trip: the run file's load is no arena yet)
     }
     if (v == said) return;
     if (said.waves && !v.waves) CoopRogueDirector::DropKills();   // (a kill after the waves' end counts nothing)

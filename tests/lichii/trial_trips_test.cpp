@@ -586,6 +586,33 @@ TEST_CASE("trial trips: solo with co-op off, the rotated autosave is the story t
     CHECK(g.mounts == std::vector<fs::path>{save::trial_dir_of(g.own), g.own});
 }
 
+TEST_CASE("trial trips: the objects' side sees in_arena only once our trip is in, not during the run file's load") {
+    // build-trial-edge-gate-0144: RogueEdge ran in the run file's load (its Link not movable): 55 failed lines a minute.
+    World w("coop_trial_trips_edge_gate");
+    Here here(w);
+    Game& g = w.game;
+    g.mark = 101;
+    w.Frames(3);
+    CHECK_FALSE(CoopRogueDirector::Current().in_arena);
+    CoopRogueModule::MenuStart();
+    int on_not_in = 0;
+    bool agree = true;
+    REQUIRE(w.Until([&] {
+        const auto v = CoopRogueDirector::Current();
+        if (v.on && !v.in_arena) ++on_not_in;
+        if (v.in_arena && !CoopRogueModule::g_in_arena) agree = false;
+        return World::InArena();
+    }));
+    CHECK(on_not_in > 0);   // the run on while the trip loads: the edge rule must not run there
+    CHECK(agree);
+    w.Frames(1);
+    CHECK(CoopRogueDirector::Current().on);
+    CHECK(CoopRogueDirector::Current().in_arena);
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK_FALSE(CoopRogueDirector::Current().in_arena);
+}
+
 TEST_CASE("trial trips: a save dated ahead (the PC's clock set back) does not hide the save made at Start") {
     World w("coop_trial_trips_clock");
     Here here(w);
