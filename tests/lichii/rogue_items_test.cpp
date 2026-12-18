@@ -392,6 +392,17 @@ TEST_CASE("rogue items: the dev command") {
     CHECK(ri::Usage().find("frost_hook (trial)") != std::string::npos);   // (U2: trial whatever the proofs)
 }
 
+TEST_CASE("fix-rogue-cond-walk-0144: a cond ask waits for main, runs once it is known, gives up after the wait") {
+    using A = ri::CondAsk;
+    CHECK(ri::CondAskStep(false, 0) == A::wait);
+    CHECK(ri::CondAskStep(false, ri::kCondWaitSteps - 1) == A::wait);
+    CHECK(ri::CondAskStep(false, ri::kCondWaitSteps) == A::give_up);
+    CHECK(ri::CondAskStep(false, ri::kCondWaitSteps + 5) == A::give_up);
+    for (const int n : {0, 1, 60, ri::kCondWaitSteps - 1, ri::kCondWaitSteps, ri::kCondWaitSteps + 5})
+        CHECK(ri::CondAskStep(true, n) == A::run);
+    static_assert(ri::kCondWaitSteps == 120);
+}
+
 TEST_CASE("rogue weapons W2: effect rows act only on their .of row's made actors, an echo's blast never echoes") {
     ri::Loadout l;
     REQUIRE(l.Arm("bloom_powder", 2, false) == ri::Loadout::Armed::ok);
