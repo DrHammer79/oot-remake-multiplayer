@@ -680,6 +680,7 @@ public:
         config.hello.game_version = std::string(kGameVersion);
         config.hello.nickname = settings_.name;
         config.player_key = settings_.player_key;
+        config.old_player_key = settings_.game_key;   // fix-weak-stored-keys-0144 (unset: player_key)
         // design-perma-ban-0144: the player id for a host that sends HOST_ID, with this PC's id parts for that host
         // (read and hardened on the network thread at the first such join, never in Solo).
         config.player_secret = settings_.player_secret;
@@ -5476,10 +5477,10 @@ Coop* LastEnded() {
 // bans follow the player and not the name.
 static void WithPlayerKey(Settings& settings) {
     const auto config = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
-    std::optional<std::array<std::uint8_t, 16>> game_key;   // fix-weak-stored-keys-0144: game-key.txt, if any
     if (!settings.player_key) {
         std::string note;
-        settings.player_key = LoadPlayerKey(config / "player-key.txt", note, &game_key);
+        // fix-weak-stored-keys-0144: game-key.txt, if any (the key before a renewal): game ids + the old-key proof.
+        settings.player_key = LoadPlayerKey(config / "player-key.txt", note, &settings.game_key);
         if (!note.empty()) {
             LOG_INFO(Core, "coop: {}", note);
         }
@@ -5494,7 +5495,7 @@ static void WithPlayerKey(Settings& settings) {
     }
     // Row 63, Gold Skulltulas Not shared: each race is kept per host beside coop.ini (coop_gold_mode.h).
     CoopGoldMode::SetRaceDir(config / "gold-race");
-    if (settings.player_key) CoopGoldMode::SetOwnKey(game_key ? *game_key : *settings.player_key);
+    if (settings.player_key) CoopGoldMode::SetOwnKey(settings.game_key ? *settings.game_key : *settings.player_key);
 }
 
 void Start() {

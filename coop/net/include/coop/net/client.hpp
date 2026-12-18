@@ -132,6 +132,9 @@ struct ClientConfig {
   // The player's own key (the Lobby, protocol 11): sent sealed in JOIN_PROOF
   // on every connection, so the host's mutes and bans follow this player.
   std::optional<protocol::PlayerKey> player_key;
+  // fix-weak-stored-keys-0144: the key hosts knew this player by before player_key was made anew (game-key.txt); its
+  // proof (PLAYER_ID old_key_tag) moves their old entries to the player id. Unset: player_key's. Never sent itself.
+  std::optional<protocol::PlayerKey> old_player_key;
   // design-perma-ban-0144: the player's own secret (player-id.txt beside coop.ini). With it, a server that sends a
   // HOST_ID whose signature checks gets PLAYER_ID (this player's id for that host, signed for this join) and no raw
   // player_key; an old server (no HOST_ID) still gets the raw key. Unset: never a PLAYER_ID.

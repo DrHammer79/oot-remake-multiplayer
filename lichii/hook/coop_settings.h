@@ -29,6 +29,9 @@ struct Settings {
     // player-key.txt beside coop.ini (LoadPlayerKey); sent sealed in JOIN_PROOF so the
     // host's mutes and bans follow this player, not the name.
     std::optional<std::array<std::uint8_t, 16>> player_key;
+    // fix-weak-stored-keys-0144: the key in game-key.txt (the player key before it was made anew; LoadPlayerKey), if
+    // any: the host's game ids and the old-key proof a host gets (PLAYER_ID) come from it. Never sent itself.
+    std::optional<std::array<std::uint8_t, 16>> game_key;
     // design-perma-ban-0144: the player's own secret, from player-id.txt beside coop.ini (LoadPlayerSecret), read at
     // Host or Join only. Each host gets a player id made from it and that host's id (never this secret, never the same
     // id twice); a new host no longer gets the raw player key.
