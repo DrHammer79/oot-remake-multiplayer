@@ -153,7 +153,8 @@ TEST_CASE("rogue arsenal: item rows (design-rogue-item-upgrades-0144 appendix A2
         if (r.on_hit.block == ra::HitBlock::cond) {
             INFO(r.id);
             const bool u2 = r.proof.find("U2") != std::string_view::npos;
-            CHECK(r.live == (!u2 && ra::CondLive(r.on_hit.cond_type) && (r.of.empty() || ra::Find(r.of)->live)));
+            CHECK(r.live == ((!u2 || CoopCondProofs::kZeroTakeLive) && ra::CondLive(r.on_hit.cond_type) &&
+                             (r.of.empty() || ra::Find(r.of)->live)));
             CHECK(r.trial == !r.live);
         }
     }
