@@ -219,6 +219,13 @@ struct Game {
     int to_title = 0, saving = 0, link_in = 0;
     bool auto_load = false;
     bool no_press = false;             // Continue is not pressed yet: the title stays up
+    // build-trial-start-cooldown-0144: the gate as Hookshot's RequestHostAutoSave answers our own ask (hook_gate):
+    // its cooldown after a save (1 a frame, not under the pause menu), the autosave-off Bool, the ask's window
+    bool hook_gate = false;
+    float cooldown = 0.0f;
+    bool off_bool = false;
+    int ask_left = 0;                  // our own ask open at the hook's step: frames of its window left (30 s)
+    int gate_asks = 0;
     int title_asks = 0, loads = 0;
     unsigned next_slot = 1;
     std::uint32_t mark = 100;          // the story as it is played now (what its next save holds)
@@ -270,8 +277,33 @@ struct Game {
         ++loads;
         auto_load = false;
     }
+    void Gate() {
+        using G = CoopSave::OwnAutoSave::Gate;
+        if (--ask_left == 0) return CoopSave::NoteOwnAutoSave(G::ended);
+        if (off_bool) {
+            ask_left = 0;
+            return CoopSave::NoteOwnAutoSave(G::off);
+        }
+        if (cooldown > 0.0f) {   // (measured only while it falls: not under the menu)
+            std::optional<std::uint64_t> left;
+            if (!menu) left = static_cast<std::uint64_t>(cooldown) * 50'000;
+            return CoopSave::NoteOwnAutoSave(G::cooldown, left);
+        }
+        ask_left = 0;
+        saving = 3;
+        CoopSave::NoteOwnAutoSave(G::taken);
+    }
     void Frame() {
-        if (CoopSave::TakeSaveRequest() != CoopSave::SaveRequest::none && autosave_on) saving = 3;
+        if (CoopSave::TakeSaveRequest() != CoopSave::SaveRequest::none) {
+            if (hook_gate) {
+                ask_left = 600;
+                ++gate_asks;
+            } else if (autosave_on) {
+                saving = 3;
+            }
+        }
+        if (ask_left > 0) Gate();
+        if (cooldown > 0.0f && !menu && !title) cooldown = std::max(0.0f, cooldown - 1.0f);
         if (saving > 0 && !menu && !title && --saving == 0) Autosave();
         if (to_title > 0 && --to_title == 0) GoTitle();
         CoopSave::NoteTitle(title);
@@ -386,6 +418,7 @@ struct World {
         {
             using namespace CoopSave;
             g_dir.clear(), g_planner = save::Planner{}, g_test_save_ask = false, g_save_request_due = false;
+            g_own_wait = OwnAutoSave{};
             g_played = save::PlayedSlot{}, g_title_seen = false, g_trial = false, g_trial_slot_in = false;
             g_resync = g_guest_live = g_guest_played = g_title_ask = false;
             g_guest = save::GuestSession{}, g_outbox.clear(), g_notices.clear(), g_lines = save::GuestNotices{};
@@ -644,6 +677,73 @@ TEST_CASE("trial trips: Start from the pause menu waits for the menu to close, a
         CHECK(g.title_asks == 0);
         CHECK(g.mounts.empty());
     }
+}
+
+// build-trial-start-cooldown-0144 (rca-trial-no-enemies-0144 fault 2): Start soon after a load. The game's gate refuses
+// for its cooldown after a save (~15.5 s of play, not counted under the pause menu); the 10 s wait gave "no run".
+TEST_CASE("trial trips: Start in the gate's cooldown after a load waits for it, says how long, and starts") {
+    World w("coop_trial_trips_cooldown");
+    Here here(w);
+    Game& g = w.game;
+    g.hook_gate = true;
+    g.mark = 130;
+    w.Frames(3);
+    SUBCASE("shut menu: 15.5 s of cooldown, past the 10 s") {
+        g.cooldown = 310.0f;
+        CoopRogueModule::MenuStart();
+        REQUIRE(w.Until([&] { return World::InArena(); }));
+        CHECK(g.Said("your game saved a moment ago: the run starts in about 16 s, keep the menu closed."));
+        CHECK(g.gate_asks == 1);
+    }
+    SUBCASE("Start under the menu: the cooldown stands still there, and counts once it is shut") {
+        g.cooldown = 300.0f;
+        g.menu = true;
+        CoopRogueModule::MenuStart();
+        w.Frames(600);   // 30 s under the menu: the ask's window ends refused, the cooldown as it was
+        CHECK(World::Now() == Step::kit_saving);
+        CHECK(g.cooldown == 300.0f);
+        CHECK_FALSE(g.Said("your game saved a moment ago"));
+        g.menu = false;
+        REQUIRE(w.Until([&] { return World::InArena(); }));
+        CHECK(g.Said("the run starts in about 15 s"));
+        CHECK(g.gate_asks == 2);   // (asked again as the menu shut)
+    }
+    SUBCASE("a cooldown past the ask's 30 s window: asked again, still waited for") {
+        g.cooldown = 800.0f;   // 40 s
+        CoopRogueModule::MenuStart();
+        REQUIRE(w.Until([&] { return World::InArena(); }));
+        CHECK(g.gate_asks == 2);
+    }
+    CHECK(g.loaded_mark == 130);
+    CHECK_FALSE(g.Said("your game did not save just now"));
+}
+
+TEST_CASE("trial trips: the gate's cooldown that never ends, or the autosave-off setting: no run, no trip") {
+    World w("coop_trial_trips_cooldown_cap");
+    Here here(w);
+    Game& g = w.game;
+    g.hook_gate = true;
+    w.Frames(3);
+    const auto before = Tree(g.own);
+    SUBCASE("cooldown past the cap") {
+        g.cooldown = 1e9f;
+        CoopRogueModule::MenuStart();
+        w.Frames(1700);   // 85 s: still waited for
+        CHECK(World::Now() == Step::kit_saving);
+        REQUIRE(w.Until([&] { return World::Now() == Step::idle; }, 200));   // 90 s of shut menu
+        CHECK(g.Said("your game did not save just now"));
+    }
+    SUBCASE("autosave-off Bool (gate step 2): said at once") {
+        g.off_bool = true;
+        CoopRogueModule::MenuStart();
+        REQUIRE(w.Until([&] { return World::Now() == Step::idle; }, 20));   // 1 s, not 10
+        CHECK(g.Said("the game's autosave is off"));
+        CHECK_FALSE(g.Said("your game did not save just now"));
+    }
+    CHECK(World::Run() == RS::idle);
+    CHECK(g.title_asks == 0);
+    CHECK(g.mounts.empty());
+    CHECK(Tree(g.own) == before);
 }
 
 TEST_CASE("trial trips: on the title by hand while the save is waited for: no trip") {

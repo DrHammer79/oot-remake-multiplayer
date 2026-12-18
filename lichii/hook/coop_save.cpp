@@ -51,6 +51,7 @@ fs::path g_dir;      // the folder the game opened for its account save
 save::Planner g_planner;
 bool g_save_requests = false;   // SetSaveRequests: Hookshot asks our game for its own autosave (TakeSaveRequest)
 bool g_test_save_ask = false;   // AskOwnAutoSave (the test commands' `autosave`), taken by TakeSaveRequest
+OwnAutoSave g_own_wait;          // build-trial-start-cooldown-0144: our own ask's answers (NoteOwnAutoSave)
 std::atomic<bool> g_save_request_due{false};   // set under g_mutex when an ask opens a round; TakeSaveRequest's
                                                // lock-free check (the calc thread, every frame)
 // Player report 120: the slot our game plays (patch 0025's opens, patch 0024's load windows), sent to the guests.
@@ -713,8 +714,19 @@ bool AskOwnAutoSave() {
     std::lock_guard lock(g_mutex);
     if (!g_save_requests || OnTitleLocked()) return false;
     g_test_save_ask = true;
+    g_own_wait = OwnAutoSave{};
     g_save_request_due.store(true, std::memory_order_release);
     return true;
+}
+
+void NoteOwnAutoSave(OwnAutoSave::Gate gate, std::optional<std::uint64_t> left_us) {
+    std::lock_guard lock(g_mutex);
+    g_own_wait = OwnAutoSave{gate, left_us};
+}
+
+OwnAutoSave OwnAutoSaveWait() {
+    std::lock_guard lock(g_mutex);
+    return g_own_wait;
 }
 
 void EndSaveRoundCooldown() {
