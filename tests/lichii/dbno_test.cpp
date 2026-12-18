@@ -2437,6 +2437,51 @@ TEST_CASE("dbno run: a bottled fairy revives by the game's own rule, solo and in
     }
 }
 
+// design-rogue-core-p2-rows-0145 phase C: a formed player's form death is Link's lethal loss (the forms' own
+// OwesLethalLoss + GiveLethalLoss, enemy_forms_test), a plain lethal hit here: no form code in down but not out.
+TEST_CASE("dbno run phase C: the form's death downs Link (session), ends the run (solo), a held fairy saves Link") {
+    for (const bool session : {false, true}) {
+        CAPTURE(session);
+        Game g;
+        if (!session) {
+            g.connected = false;
+            g.team.clear();
+        }
+        g.rules = CoopDbno::RunRules(session ? On() : Rules{}, session);
+        g.run.on = true;
+        CHECK(g.Step().guard == Guard::last_stand);
+        Output out = g.Down();   // the form died: GiveLethalLoss, his whole life as one hit through the guard
+        CHECK(out.state == State::downed);
+        CHECK(g.Saw(Event::went_down));
+        if (!session) {
+            out = g.Run(CoopDbno::kWipeGraceUs + 2 * kFrame);
+            CHECK(out.all_down);   // alone: the run's end, never the game's death
+            CHECK(out.state == State::spectating);
+        } else {
+            CHECK(g.machine.Now() == State::downed);   // a teammate's revive, as any downed player
+            CHECK_FALSE(out.all_down);
+        }
+    }
+    // With a fairy in his bottle the guard is off: the loss is the game's death and its fairy brings Link back.
+    for (const bool session : {false, true}) {
+        CAPTURE(session);
+        Game g;
+        if (!session) {
+            g.connected = false;
+            g.team.clear();
+        }
+        g.rules = CoopDbno::RunRules(session ? On() : Rules{}, session);
+        g.run.on = true;
+        g.bottled_fairy = true;
+        CHECK(g.Step().guard == Guard::off);
+        g.life = 0;   // the form's lethal loss
+        const Output out = g.Run(3 * kS);
+        CHECK(g.machine.Now() == State::up);
+        CHECK_FALSE(out.all_down);
+        CHECK_FALSE(g.Saw(Event::went_down));
+    }
+}
+
 TEST_CASE("dbno run: no run, no session: the game's own death as before") {
     Game g;
     g.connected = false;
