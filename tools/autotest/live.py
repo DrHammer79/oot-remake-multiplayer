@@ -17,7 +17,7 @@ own, `live.py watchdog`, started by `start`): it holds the lane lock under its o
 the maximum duration, a tester idle too long, a game that ended, or the watchdog itself stopped by a signal) it quits
 both games, kills what did not quit and the server, and lets the lock go. A watchdog killed outright cannot clean up,
 but its lock goes stale with it (the lock names its pid), and on Windows its games and server die with it: it holds
-them in a kill-on-close job object (hs.KillOnCloseJob; an orphan coop_server once held lane 1's port for 6 h). Each game's save is restored to its baseline before the
+them in kill-on-close job objects (hs.KillOnCloseJob, live.Jobs: the server in one, each game in its own; an orphan coop_server once held lane 1's port for 6 h). Each game's save is restored to its baseline before the
 boot, as the lane runs do (`--no-restore` keeps whatever the copies hold).
 
     python -I tools/autotest/live.py start --session DIR [--server coop_server.exe] (--lane N [--only A|B] |
@@ -1049,10 +1049,36 @@ def _close_games(d, s, out, alive, quit, killer, wait, clock, sleep):
             out["dll"] = "NOT restored: %s" % e
 
 
-def adopt(d, job):
-    """The session's games and server (pids.json) put in the watchdog's kill-on-close job (hs.KillOnCloseJob), each once:
-    a watchdog killed outright then takes them with it (gate-host170-182cd53b's coop_server outlived its tree-killed
-    watchdog by 6 h, 11-28). A relaunched game or restarted server is a new pid, put in at the next look.
+class Jobs:
+    """The watchdog's kill-on-close jobs (hs.KillOnCloseJob): one for the server and the third players' clients that never
+    holds a game, and one for each game pid (rca-server-silent-exit-0144). Windows nests an empty job under the job of the
+    first process put in it: a Longshot 4 game is in its launcher's own job, so ONE job that took game A first became a
+    child of A's launcher job, and when that launcher ended after `live.py quit A` its job closed and killed the server in
+    ours (no log line, no exit code). Game B and every later server were refused by that job. A one-game job nests under
+    that game's launcher job and holds nothing else; the server's job never nests under a game's."""
+
+    def __init__(self, new_job=None):
+        self.new_job = new_job or lanes.hs.KillOnCloseJob
+        self.server = None
+        self.games = {}
+        self.named = {}   # pid -> the pids.json write it was FIRST named in (adopt)
+
+    def server_job(self):
+        if self.server is None:
+            self.server = self.new_job()
+        return self.server
+
+    def game_job(self, pid):
+        if pid not in self.games:
+            self.games[pid] = self.new_job()
+        return self.games[pid]
+
+
+def adopt(d, jobs):
+    """The session's games and server (pids.json) put in the watchdog's kill-on-close jobs (Jobs: the server and clients
+    in one, each game in its own), each once: a watchdog killed outright then takes them with it (gate-host170-182cd53b's
+    coop_server outlived its tree-killed watchdog by 6 h, 11-28). A relaunched game or restarted server is a new pid, put
+    in at the next look.
     Each pid goes in only while it is still the one named (KillOnCloseJob.add): its image is this session's game exe
     (the game's folder, hookshot.exe_dir) or its server exe, and it was made no later than the pids.json write.
     Returns {pid: why skipped} for the pids left out (watchdog.json 'not adopted')."""
@@ -1063,7 +1089,7 @@ def adopt(d, job):
         return {}
     games, server = game_pids(d)
     images = (read_json(os.path.join(d, "pids.json"), {}) or {}).get("images") or {}
-    want = {}
+    want = {}   # pid -> (image, the job it goes in)
     for x, p in games.items():
         folder = ((s.get("games") or {}).get(x) or {}).get("folder")
         if p and folder and images.get(x):
@@ -1072,28 +1098,48 @@ def adopt(d, job):
             want[p] = os.path.join(hookshot.exe_dir(folder), "longshot.exe" if lanes.hs.WINDOWS else "longshot")
         elif p:
             want[p] = None   # (no folder known: never put in)
+        if p:
+            want[p] = (want[p], jobs.game_job(p))
     if server:
-        want[server] = (s.get("runner") or {}).get("server")
+        want[server] = ((s.get("runner") or {}).get("server"), jobs.server_job())
     cimages = (read_json(os.path.join(d, "pids.json"), {}) or {}).get("client_images") or {}
     for n, p in client_pids(d).items():
-        want[p] = cimages.get(n)   # (a third player's coop_test: no image known, never put in)
+        want[p] = (cimages.get(n), jobs.server_job())   # (a third player's coop_test: no image known, never put in)
     # (each pid keeps the pids.json write it was FIRST named in: a later rewrite, e.g. a game relaunch, must not let a
     # reused pid of a dead server pass the time check as the other lane's server, same exe: review-tests-153-7 nit)
-    if getattr(job, "named", None) is None:
-        job.named = {}
     skipped = {}
-    for p, image in want.items():
-        if not job.add(p, image, job.named.setdefault(p, written)):
+    for p, (image, job) in want.items():
+        if not job.add(p, image, jobs.named.setdefault(p, written)):
             skipped[p] = (getattr(job, "skipped", None) or {}).get(p, "not added")
     return skipped
 
 
-def watch(d, clock=time.time, sleep=time.sleep, alive=None, every=WATCH_EVERY, job=None):
-    """Waits for the session's end; returns why it ended. With `job` (the real watchdog's), each look also puts the
-    session's processes in it (adopt)."""
+def server_end_line(d, sw, noted):
+    """The watchdog's look at the session's server (sw: hs.ExitWatch, opened while it ran): its end not asked by live.py
+    (no `server stop`, no session end) said once in steps.txt and watchdog.txt with its exit code. A kill from outside
+    (a closed job, TerminateProcess) leaves the server's own log without a 'stopping:' / 'ended:' last line: this is the
+    only place it shows (rca-server-silent-exit-0144). Returns the line, or None."""
+    code = sw.ended()
+    if code is None or sw.pid in noted:
+        return None
+    noted.add(sw.pid)
+    sw.close()
+    if (load(d).get("planned") or {}).get("server"):   # (read again now: `server stop` plans before it kills)
+        return None
+    line = ("server pid %d ended (exit code %s) at %s UTC: not asked by live.py (its server-out last line 'stopping:' "
+            "or 'ended:' says why; none = killed from outside)" % (sw.pid, code, time.strftime("%H:%M:%S", time.gmtime())))
+    hookshot.Log(os.path.join(d, "steps.txt"), echo=lambda text: print(text, flush=True))(line)
+    return line
+
+
+def watch(d, clock=time.time, sleep=time.sleep, alive=None, every=WATCH_EVERY, job=None, exit_watch=None):
+    """Waits for the session's end; returns why it ended. With `job` (the real watchdog's Jobs), each look also puts the
+    session's processes in them (adopt) and watches the server's end (server_end_line)."""
     alive = alive or lanes.hs.pid_alive
+    exit_watch = exit_watch or lanes.hs.ExitWatch
     s = load(d)
     noted = set()
+    sw, ended = None, set()   # (the server's ExitWatch; the server pids whose end was looked at)
     while True:
         try:
             s = load(d)
@@ -1107,6 +1153,16 @@ def watch(d, clock=time.time, sleep=time.sleep, alive=None, every=WATCH_EVERY, j
                         print("not adopted into the kill-on-close job: pid %s: %s" % (p, why), flush=True)
             except (OSError, ValueError):
                 pass   # (pids.json being written this moment: the next look)
+            try:
+                server = game_pids(d)[1]
+                if server and server not in ended and (sw is None or sw.pid != server):
+                    if sw is not None:
+                        sw.close()
+                    sw = exit_watch(server)
+                if sw is not None:
+                    server_end_line(d, sw, ended)
+            except (OSError, ValueError):
+                pass
         now = clock()
         if os.path.exists(stop_file(d)):
             return "stop asked"
@@ -1171,8 +1227,8 @@ def watchdog(a):
                 signal.signal(getattr(signal, name), bye)
             except (ValueError, OSError):
                 pass
-    job = lanes.hs.KillOnCloseJob()   # (held by this process only: its end, any end, kills what is in it)
-    return {"watchdog": run_watchdog(os.path.abspath(a.session), watcher=lambda d: watch(d, job=job))}
+    jobs = Jobs()   # (held by this process only: its end, any end, kills what is in them)
+    return {"watchdog": run_watchdog(os.path.abspath(a.session), watcher=lambda d: watch(d, job=jobs))}
 
 
 def stop(a, wait=60.0, clock=time.monotonic, sleep=time.sleep, alive=None):
