@@ -550,7 +550,10 @@ void KitToTitle(State& s, std::uint64_t now) {
     if (!ok || m.files.empty()) return Abort(s, "could not keep the story slot's marker in " + marker.string());
     Log("kit: story slot hashed (" + std::to_string(m.files.size()) + " files) into " + marker.string());
     int n = 0;
-    const auto run = CoopRogue::KitSlot(*slot, s.age, CoopRogue::DefaultKit(), &n);
+    // design-rogue-core-p2-rows-0145 phase D (one load): a run's file also says where it loads, the arena row's scene and
+    // place by age, so Continue loads it straight in the arena (KitIn's scene check). A dev /trial kit: the story's place.
+    const auto place = s.run ? CoopRogue::ArenaPlace(g_run.Now(NowMs()).arena, s.age) : std::nullopt;
+    const auto run = CoopRogue::KitSlot(*slot, s.age, CoopRogue::DefaultKit(), &n, place);
     const fs::path trial = save::trial_dir_of(s.own_dir);
     // (design REVIEW FIX: written while the trial folder is NOT mounted; mounted only after, SetTrial(true). The settings
     // files come from the player's own folder, also for a guest that plays the host's save in its co-op folder)
@@ -565,6 +568,17 @@ void KitToTitle(State& s, std::uint64_t now) {
     s.t0 = now;
     Log("kit: run file written (" + std::to_string(n) + " kit values, " +
         (s.age == CoopRogue::Age::adult ? "adult" : "child") + ") into " + trial.string() + " and mounted");
+    if (place) {
+        std::optional<CoopRogue::Place> now_at;
+        for (const auto& f : run->files) {
+            if (f.name == save::kSlotFiles[0]) now_at = CoopRogue::ReadPlace(f.bytes);
+        }
+        char at[64] = {};
+        std::snprintf(at, sizeof at, "(%.2f, %.2f, %.2f)", static_cast<double>(place->pos[0]),
+                      static_cast<double>(place->pos[1]), static_cast<double>(place->pos[2]));
+        Log(now_at == place ? "kit: place " + place->banc + " " + at + " written: one load"
+                            : std::string("kit: the story save has no place values: the arena by map change"));
+    }
 }
 
 void KitLoading(State& s, std::uint64_t now) {
@@ -618,9 +632,24 @@ void KitIn(State& s, std::uint64_t now) {
     const CoopRogueArena::Row& row = CoopRogueArena::RowOf(g_run.Now(NowMs()).arena);
     const std::string scene(CoopRogueArena::SceneOf(row, s.age == CoopRogue::Age::adult));
     const std::string start(row.start);
+    const std::string own = s.own_dir;
+    // design-rogue-core-p2-rows-0145 phase D: the run file loaded in the arena's scene (its place, kit()): no map change,
+    // straight to ArenaStep's 'in'. Elsewhere (the game did not load that place): on by the trip of today, same path.
+    if (v.scene == scene) {
+        s = State{};
+        s.run = true;
+        s.own_dir = own;
+        s.step = Step::arena;
+        s.scene = scene;
+        s.t0 = NowMs();
+        s.until = s.t0 + kArenaWaitMs;
+        s.last = s.t0;
+        Log("run: one load: the run file loaded in the arena " + scene + ", no map change");
+        return;
+    }
+    Log("run: the run file loaded in " + v.scene + ", not the arena " + scene + ": on by map change");
     if (const std::string why = CoopTestInput::WarpProblem(scene, start); !why.empty()) return Abort(s, why);
     if (!CoopTeleport::MapChange(scene, start)) return Abort(s, "the map change to the arena cannot be asked");
-    const std::string own = s.own_dir;
     s = State{};
     s.run = true;
     s.own_dir = own;
