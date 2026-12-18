@@ -2526,6 +2526,19 @@ TEST_CASE("hookshot: a guest's ask makes the host's game save first, with the ca
     const auto off_at = ask.find("if (!test && step == Refusal::off) {");
     REQUIRE(off_at != std::string::npos);
     CHECK(ask.find("CoopSave::NoteSaveOff();", off_at) < ask.find("if (!test && step == Refusal::player", off_at));
+    // build-trial-start-cooldown-0144: our own ask (a Trial Start) is told each answer of the gate, read by
+    // CoopSave::OwnAutoSaveWait: its window ended, taken, step 2 at once (and it ends), and the cooldown measured too
+    CHECK(ask.find("if (test) CoopSave::NoteOwnAutoSave(CoopSave::OwnAutoSave::Gate::ended);") <
+          ask.find("base + kRequestAutoSave"));
+    CHECK(ask.find("if (test) CoopSave::NoteOwnAutoSave(CoopSave::OwnAutoSave::Gate::taken);") !=
+          std::string::npos);
+    const auto own_off_at = ask.find("if (test && step == Refusal::off) {");
+    REQUIRE(own_off_at != std::string::npos);
+    CHECK(ask.find("CoopSave::NoteOwnAutoSave(CoopSave::OwnAutoSave::Gate::off);", own_off_at) <
+          ask.find("return end(nullptr);", own_off_at));
+    CHECK(ask.find("CoopSave::NoteOwnAutoSave(step == Refusal::cooldown ? Gate::cooldown : Gate::other, left);") !=
+          std::string::npos);
+    CHECK(ask.find("if (test) return;") == std::string::npos);
     const auto player_at = ask.find("if (!test && step == Refusal::player && !g_autosave_ask.extended) {");
     REQUIRE(player_at != std::string::npos);
     CHECK(ask.find("g_autosave_ask.until_us = g_autosave_ask.start_us + coop::host::save::Planner::kFreshSaveCapUs;",
