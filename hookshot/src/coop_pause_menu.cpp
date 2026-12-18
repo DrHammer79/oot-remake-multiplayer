@@ -807,13 +807,43 @@ void Menu::TrialLines(std::vector<Line>& out) const {
     }
     if (Guest()) {
         // (design-official-game-host-rows-0145: a server with no hosting game counts no run: nobody starts one there)
-        // design-trial-guest-page-0145 4.2: the guest's line names the run's state (was one line for every state)
+        // design-trial-guest-page-0145 4.2: the guest's lines name the run's state (was one line for every state), and
+        // one row takes him back to his story (Leave run, Back at the result) or into the run he left (Rejoin run)
         const int s = std::clamp(t.state, 0, 6);
-        const char* line = s == 0   ? (session_.no_host ? "Not in a game without a host." : "The host starts the run.")
-                           : s == 5 ? "The host chooses Again or Back."
-                           : s == 6 ? "Back to your story file."
-                                    : "Only the host ends the run.";
-        out.push_back({Note(line), Act::kNone, {}});
+        if (s == 0 && t.host_state != 0) {
+            static constexpr const char* kHostStates[] = {"", "Travelling", "Get ready", "Wave", "Over", "Result",
+                                                          "Going back"};
+            const int h = std::clamp(t.host_state, 1, 6);
+            out.push_back({Note("You left the run."), Act::kNone, {}});
+            Row host = Note(std::string("The host's run: ") +
+                            (h == 3 ? "Wave " + std::to_string(t.host_wave) : std::string(kHostStates[h])));
+            host.own_name = h == 3;
+            out.push_back({host, Act::kNone, {}});
+            const bool ending = h >= 4;
+            out.push_back({Action("Rejoin run", "", ending), Act::kTrialRejoin,
+                           ending ? std::string("The run is ending: wait for the host's next one.")
+                                  : std::string("Saves, then the title screen and a fresh starter kit. You get the "
+                                                "picks the party has earned.")});
+            return;
+        }
+        if (s == 0) {
+            out.push_back({Note(session_.no_host ? "Not in a game without a host." : "The host starts the run."),
+                           Act::kNone, {}});
+            return;
+        }
+        if (s == 6) {
+            out.push_back({Note("Back to your story file."), Act::kNone, {}});
+            return;
+        }
+        if (s == 5) {
+            out.push_back({Note("The host chooses Again or Back."), Act::kNone, {}});
+            out.push_back({Action("Back", ""), Act::kTrialLeave, "Back to the story file you were playing, as it was saved."});
+            return;
+        }
+        out.push_back({Action("Leave run", "", t.trip_busy), Act::kTrialLeave,
+                       t.trip_busy ? std::string("Wait: the trip to the arena is under way.")
+                                   : std::string("You go back to the story file you were playing, as it was saved. "
+                                                 "The run goes on for the others.")});
         return;
     }
     if (session_.trial.state == 5) {
@@ -3102,6 +3132,16 @@ void Menu::Decide(Act act) {
         break;
     case Act::kTrialBack:
         if (session_.trial.state == 5 && !Guest()) request_ = Request{Request::Kind::kTrialEnd, {}};
+        break;
+    case Act::kTrialLeave:   // (design-trial-guest-page-0145 P2: a guest, a run on and not on its way back already)
+        if (Guest() && TrialOn() && session_.trial.state != 6 && !session_.trial.trip_busy) {
+            request_ = Request{Request::Kind::kTrialLeave, {}};
+        }
+        break;
+    case Act::kTrialRejoin:   // (a guest out of the host's run while it takes players)
+        if (Guest() && !TrialOn() && session_.trial.host_state >= 1 && session_.trial.host_state <= 3) {
+            request_ = Request{Request::Kind::kTrialRejoin, {}};
+        }
         break;
     case Act::kPasteJoin:   // (the clipboard; Paste joins at once when it held a code or an address)
         paste_join_ = true;

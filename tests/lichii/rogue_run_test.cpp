@@ -552,6 +552,88 @@ TEST_CASE("rogue run: a guest with no host value for 10 s has lost it, Drop is i
     CHECK_FALSE(o.HostLost(60000));
 }
 
+// design-trial-guest-page-0145 P2: one gate for End run (owner) and Leave run (guest), every (owner, state, step).
+TEST_CASE("rogue run: LeaveGate for End run and Leave run, every owner, state and trip step") {
+    using RS = CoopRogue::RunState;
+    using At = CoopRogue::TripAt;
+    using LA = CoopRogue::LeaveAsk;
+    const RS states[] = {RS::idle, RS::gather, RS::countdown, RS::waves, RS::over, RS::result, RS::leaving};
+    const At ats[] = {At::idle, At::saving, At::loading, At::busy};
+    for (const bool owner : {false, true}) {
+        for (const bool leave : {false, true}) {
+            for (const RS s : states) {
+                for (const At at : ats) {
+                    CAPTURE(owner);
+                    CAPTURE(leave);
+                    CAPTURE(static_cast<int>(s));
+                    CAPTURE(static_cast<int>(at));
+                    const LA want = at == At::saving    ? LA::cancel_save
+                                    : s == RS::idle      ? LA::no_run
+                                    : owner == leave     ? LA::not_yours
+                                    : s == RS::leaving   ? LA::already
+                                    : at == At::busy     ? LA::wait
+                                                         : LA::go;
+                    CHECK(CoopRogue::LeaveGate(owner, leave, s, at) == want);
+                }
+            }
+        }
+    }
+    // the cases the rows rest on
+    CHECK(CoopRogue::LeaveGate(false, true, RS::waves, At::idle) == LA::go);       // a guest mid-wave
+    CHECK(CoopRogue::LeaveGate(false, true, RS::result, At::idle) == LA::go);      // a guest's Back at the result
+    CHECK(CoopRogue::LeaveGate(false, true, RS::waves, At::loading) == LA::go);    // on the title, run file in
+    CHECK(CoopRogue::LeaveGate(false, true, RS::waves, At::busy) == LA::wait);     // the trip under way
+    CHECK(CoopRogue::LeaveGate(false, true, RS::gather, At::saving) == LA::cancel_save);
+    CHECK(CoopRogue::LeaveGate(false, false, RS::waves, At::idle) == LA::not_yours);   // a guest's End run
+    CHECK(CoopRogue::LeaveGate(true, false, RS::waves, At::idle) == LA::go);       // the host's End run as before
+    CHECK(CoopRogue::LeaveGate(true, false, RS::idle, At::saving) == LA::cancel_save);   // its Start's save wait
+}
+
+TEST_CASE("rogue run: a guest's Leave run is Drop (leaving, ours, nothing sent), the others' left / back edges") {
+    CoopRogue::RunInfo host;
+    host.state = CoopRogue::RunState::waves;
+    host.run_id = 9;
+    host.wave = 3;
+    CoopRogue::Run g;
+    g.Mirror(host, 1000);
+    CHECK_FALSE(g.Owner());
+    g.Drop(2000);
+    CHECK(g.State() == CoopRogue::RunState::leaving);
+    CHECK(g.Owner());
+    CHECK_FALSE(g.SendDue(2000));
+    CHECK_FALSE(g.SendDue(5000));
+    // his trial_me home: idle, out of run 9
+    CoopRogue::MeInfo travelling{CoopRogue::Phase::travelling};
+    CoopRogue::MeInfo out;
+    out.out_run = CoopRogue::OutRunOf(host, 9);
+    CHECK(out.out_run == CoopRogue::OutTag(9));
+    CHECK_FALSE(CoopRogue::LeftRun(false, travelling, 9));   // (on his way home: not yet)
+    CHECK(CoopRogue::LeftRun(false, out, 9));
+    CHECK_FALSE(CoopRogue::LeftRun(true, out, 9));            // (said once)
+    CHECK_FALSE(CoopRogue::LeftRun(false, out, 10));          // (another run: not that one)
+    CoopRogue::MeInfo in{CoopRogue::Phase::in_arena};
+    CHECK_FALSE(CoopRogue::BackInRun(true, travelling));      // (a Rejoin's trip: not back yet)
+    CHECK(CoopRogue::BackInRun(true, in));
+    CHECK_FALSE(CoopRogue::BackInRun(false, in));             // (never left: nothing to say)
+}
+
+TEST_CASE("rogue run: Rejoin run is open while the run we left takes players") {
+    using RS = CoopRogue::RunState;
+    CoopRogue::RunInfo host;
+    host.run_id = 9;
+    for (const RS s : {RS::gather, RS::countdown, RS::waves}) {
+        host.state = s;
+        CHECK(CoopRogue::RejoinOpen(host, 9));
+        CHECK_FALSE(CoopRogue::RejoinOpen(host, 8));   // (not the run we left: taken as any run)
+        CHECK_FALSE(CoopRogue::RejoinOpen(host, 0));
+    }
+    for (const RS s : {RS::idle, RS::over, RS::result, RS::leaving}) {
+        host.state = s;
+        CHECK_FALSE(CoopRogue::RejoinOpen(host, 9));
+    }
+    CHECK_FALSE(CoopRogue::RejoinOpen(std::nullopt, 9));
+}
+
 TEST_CASE("rogue run: a kill adds to the party's kills and experience, in waves only (design-rogue-hordes P1)") {
     CoopRogue::Run run;
     CHECK_FALSE(run.AddKill(3));   // idle
