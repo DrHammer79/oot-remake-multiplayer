@@ -200,6 +200,16 @@ chmod 755 "$top/start-squadala.sh" "$top/start-squadala-local-coop.sh" "$tools"/
 [[ $layout == old ]] || chmod 755 "$top/collect-logs.sh"
 install -m 755 "$server" "$kit/data/server/coop_server"
 install -m 644 "$module" "$kit/data/longshot/hookshot_coop.so"
+# The co-op version text (coop/version.hpp's slot, tools/dev/version_slot.py): a release kit (--release v1.2.3...) says
+# its name in the kit's copies of the module and the server, never in the build tree. The built files carry `git
+# describe` of the build, made before the release's tag exists (v<previous>-N-g<sha>: the 0.14.3 kits said v0.14.2).
+if [[ $release =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+    slot_py=$(command -v python3 || command -v python) || die "no python3 to stamp the co-op version '$release' (tools/dev/version_slot.py)"
+    for f in "$kit/data/longshot/hookshot_coop.so" "$kit/data/server/coop_server"; do
+        v=$("$slot_py" -B "$repo/tools/dev/version_slot.py" stamp "$f" "$release") || die "stamping the co-op version '$release' in $f failed"
+        echo "make_kit_linux: ${f#"$kit/"}: co-op version '$v'"
+    done
+fi
 if [[ -n $steam_link ]]; then   # (the Steam link: design-steam-relay-0144 phase 3)
     install -m 755 "$steam_link" "$kit/data/longshot/squadala-steam-link"
     text "$repo/steam_link/steam_appid.txt" "$kit/data/longshot/steam_appid.txt"
@@ -338,8 +348,8 @@ kind: longshot-linux
 built: $(date '+%Y-%m-%d %H:%M:%S %z')
 co-op repo: $commit ($branch)$dirty
 longshot pin: $ls_commit ($ls_tag)
-hookshot_coop.so: $(sha16 "$module") (sha256, first 16)
-coop_server: $(sha16 "$server") (sha256, first 16)
+hookshot_coop.so: $(sha16 "$kit/data/longshot/hookshot_coop.so") (sha256, first 16)
+coop_server: $(sha16 "$kit/data/server/coop_server") (sha256, first 16)
 EOF
 if [[ -n $steam_sha ]]; then echo "libsteam_api.so: $steam_sha (sha256; Valve's Steamworks SDK file, unchanged)" >>"$kit/VERSION.txt"; fi
 
