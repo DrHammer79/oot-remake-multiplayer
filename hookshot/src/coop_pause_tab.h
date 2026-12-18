@@ -1365,8 +1365,14 @@ int ToTitlePhase() noexcept;
 // up (the menu did not get there, the cursor never reached Title Screen, or the answered title never came), or it was
 // dropped by its asker (CancelToTitle).
 enum class ToTitleEnd { none, running, arrived, gave_up, dropped };
+ToTitleEnd LastToTitleEnd() noexcept;
+// The asker drops its drive (its trip is over): on the way to the question (phases 1, 2) it ends at once, its taps
+// cleared, with the line 'back to the title: dropped (<why>)'; answered (3) or none: nothing (the game is leaving).
+void CancelToTitle(const char* why) noexcept;
 // (Title Screen seen twice before its A: the focus read while the cursor steps is not yet where it lands.)
 inline constexpr std::uint64_t kToTitleSteadyMs = 150;
+// Answered, the most the game's own way to the title may take (the game's clock, map-change frames not counted).
+inline constexpr std::uint64_t kAnsweredMaxMs = 20000;
 
 // The drive's rules (ToTitle's way back to the title), pure: the module (coop_pause_tab_module.cpp ToTitleStep) reads
 // the game into In, taps the buttons Out names and logs its line; tests/hookshot/pause_tab_test.cpp drives it. Its
@@ -1405,8 +1411,15 @@ public:
         phase_ = 1;
         return true;
     }
-    // The question's Title Screen chosen (took: the game took the press).
-    void Answered(std::uint64_t now, bool /*took*/) {
+    // The question's Title Screen chosen (took: the game took the press). Not taken: on System again at once, the same
+    // wait (kToTitleMs from the ask).
+    void Answered(std::uint64_t now, bool took) {
+        if (!took) {
+            downs_ = 0, on04_ms_ = 0;
+            phase_ = 1;
+            return;
+        }
+        answered_ms_ = 0;
         phase_ = 3, phase_ms_ = now;
     }
     // Dropped by its asker: only on the way to the question (1, 2); answered (3), the game is leaving: kept.
@@ -1427,6 +1440,12 @@ public:
         const int phase = phase_.load();
         const std::uint64_t now = in.now;
         const std::uint64_t look = look_ms_.exchange(now);
+        // The title first, in every phase, held or not (build-trial-again-reask-0144: an ask held by the title's own
+        // event outlived the title and pressed Title Screen in the next run): the way there is over.
+        if (in.title) {
+            o.line = Line::title_up;
+            return Stop(o, ToTitleEnd::arrived);
+        }
         // An event in our game with the pause menu shut, or a map change underway (rows 860 890): held (no tap, the
         // wait not counted) until it has run.
         const bool hold = (phase == 1 && !in.seen && in.event) || (phase != 3 && in.map_change);
@@ -1439,14 +1458,17 @@ public:
             o.tap = Tap::hold;
             return o;   // (the phase kept: the player's pad this read)
         }
-        if (CoopGameClock::Counted(t0_.load(), held_ms_.load(), now) > kToTitleMs ||
-            (phase == 3 && now - phase_ms_.load() > 3000)) {
-            if (phase != 3) o.line = Line::given_up;
-            return Stop(o, phase != 3 ? ToTitleEnd::gave_up : ToTitleEnd::arrived);
-        }
-        if (phase != 3 && in.title) {   // (the title already: nothing to go back from, no + tapped over it)
-            o.line = Line::title_up;
-            return Stop(o, ToTitleEnd::arrived);
+        // Answered: the game's own way to the title, alive until the title comes (no timer of ours ends it while the
+        // game leaves); kAnsweredMaxMs of the game's clock with no title, map-change frames not counted: given up.
+        if (phase == 3) {
+            if (!in.underway && now > look) answered_ms_ += now - look;
+            if (answered_ms_.load() > kAnsweredMaxMs) {
+                o.line = Line::answered_no_title;
+                return Stop(o, ToTitleEnd::gave_up);
+            }
+        } else if (CoopGameClock::Counted(t0_.load(), held_ms_.load(), now) > kToTitleMs) {
+            o.line = Line::given_up;
+            return Stop(o, ToTitleEnd::gave_up);
         }
         if (in.tap_held) return o.tap = Tap::keep, o;
         if (phase == 3 || in.tap_wait) return o;   // (let go between taps; answered: the game's own way to the title)

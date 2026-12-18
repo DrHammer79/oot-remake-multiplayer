@@ -273,15 +273,29 @@ void Abort(State& s, const std::string& why) {
     g_in_arena = false;
 }
 
-// rca-trial-guest-again-0144 F3: a trip to the title whose menu trip gave up (CoopPauseTab: 6 s, a cursor that did not
-// get there) is asked again every 2 s inside the step's own limit, while no title page is up and no menu trip runs.
+// build-trial-again-reask-0144: every ask of the trial's trips to the title goes through AskTitle and is ours until
+// the trip step is left or a title page is up (Frame drops it then: CancelToTitle), so no ask outlives its trip.
+std::atomic<bool> g_title_ask_ours{false};
+void AskTitle() {
+    g_title_ask_ours = true;
+    CoopPauseTab::ToTitle();
+}
+bool TripToTitle(Step step) {
+    return step == Step::kit_to_title || step == Step::again_to_title || step == Step::back_to_title;
+}
+
+// rca-trial-guest-again-0144 F3: a trip to the title whose menu trip gave up (CoopPauseTab: the menu did not get
+// there, the cursor never reached Title Screen, or the answered title never came) is asked again, 2 s apart, inside the
+// step's own limit, while no title page is up and no menu trip runs. Only after a give-up (build-trial-again-reask-0144:
+// a drive still on the game's own way to the title is not asked again).
 constexpr std::uint64_t kTitleAskAgainMs = 2000;
 void AskTitleAgain(State& s, std::uint64_t now) {
     if (CoopSave::OnTitle() || CoopPauseTab::GoingToTitle()) return;
+    if (CoopPauseTab::LastToTitleEnd() != CoopPauseTab::ToTitleEnd::gave_up) return;
     if (Since(now, std::max(s.t0, s.asked)) < kTitleAskAgainMs) return;
     s.asked = now;
     Log("trip: no title and no menu trip: the title asked again");
-    CoopPauseTab::ToTitle();
+    AskTitle();
 }
 
 std::string_view Trim(std::string_view s) {
@@ -355,7 +369,7 @@ void Back(State& s) {
     s.step = Step::back_to_title;
     s.t0 = NowMs();
     s.until = s.t0 + kTitleWaitMs;
-    if (!CoopSave::OnTitle()) CoopPauseTab::ToTitle();   // (on a title page already: no to-title asked)
+    if (!CoopSave::OnTitle()) AskTitle();   // (on a title page already: no to-title asked)
     Log("back: to the title");
 }
 
@@ -501,7 +515,7 @@ void KitSaving(State& s, std::uint64_t now) {
     Log("kit: saved: story slot " + s.slot_dir);
     if (s.start && !BeginRun(s, now)) return;
     if (s.run) g_base = Base{s.own_dir, s.slot_dir, s.age};
-    CoopPauseTab::ToTitle();
+    AskTitle();
     s.step = Step::kit_to_title;
     s.t0 = now;
     s.until = now + kTitleWaitMs;
@@ -649,7 +663,7 @@ void BackFailed(State& s, const std::string& why) {
     }
     s.t0 = NowMs();
     s.until = s.t0 + kTitleWaitMs;
-    if (!CoopSave::OnTitle()) CoopPauseTab::ToTitle();
+    if (!CoopSave::OnTitle()) AskTitle();
 }
 
 void BackToTitle(State& s, std::uint64_t now) {
@@ -992,7 +1006,7 @@ void GuestAgain(State& s, std::uint64_t now) {
     s.step = Step::again_to_title;
     s.t0 = now;
     s.until = now + kTitleWaitMs;
-    if (!CoopSave::TitleUp()) CoopPauseTab::ToTitle();
+    if (!CoopSave::TitleUp()) AskTitle();
     CoopHook::LocalNotice("Trial of Courage: again: the title screen, then a fresh run file.");
     Log("run: again (guest, run " + std::to_string(g_run.Now(now).run_id) + "): to the title");
 }
@@ -1173,7 +1187,7 @@ void AgainRun(State& s) {
     s.step = Step::again_to_title;
     s.t0 = now;
     s.until = now + kTitleWaitMs;
-    if (!CoopSave::TitleUp()) CoopPauseTab::ToTitle();
+    if (!CoopSave::TitleUp()) AskTitle();
     CoopHook::LocalNotice("Trial of Courage: again: the title screen, then a fresh run file.");
     Log("run: again (run " + std::to_string(g_run.Now(now).run_id) + "): to the title");
 }
@@ -1486,7 +1500,8 @@ void Frame() {
         std::lock_guard lock(g_mutex);
         SetMe(NowMs(), true);
     }
-    if (!g_busy.load(std::memory_order_relaxed)) {   // (nothing under way: the one bool)
+    // (an ask of ours still alive: dropped below, even with nothing else under way)
+    if (!g_busy.load(std::memory_order_relaxed) && !g_title_ask_ours.load(std::memory_order_relaxed)) {
         // (the clock first: an idle game, solo too, takes the save lock 4 times a second, never each frame)
         const std::uint64_t now = NowMs();
         if (now - g_poll_at < kPollMs) return;   // (a guest: the host's trial_run looked at 4 times a second)
@@ -1498,6 +1513,12 @@ void Frame() {
     std::lock_guard lock(g_mutex);
     const std::uint64_t now = NowMs();
     SessionFrame(g_state, now);   // P1d: the host's run mirrored, migration, the 10 s rule, a guest's trips
+    // build-trial-again-reask-0144: the trip to the title is over (a title page up, or the step left: the run file
+    // loading, the arena, idle after Abort or the way home): our ask is dropped, so it never fires in a run or at home.
+    if (g_title_ask_ours.load(std::memory_order_relaxed) && (CoopSave::OnTitle() || !TripToTitle(g_state.step))) {
+        CoopPauseTab::CancelToTitle("the trial's trip is over");
+        g_title_ask_ours = false;
+    }
     switch (g_state.step) {
     case Step::idle: break;
     case Step::kit_saving: KitSaving(g_state, now); break;

@@ -227,6 +227,7 @@ struct Game {
     CoopPauseTab::ToTitleDrive drive;
     int trip_frames = 4, answer_in = 0;
     bool refused = false;              // the last ask refused (refuse): the menu trip gave up
+    int dropped = 0;                   // drives dropped by the trial (CancelToTitle)
     bool auto_load = false;
     bool no_press = false;             // Continue is not pressed yet: the title stays up
     // build-trial-start-cooldown-0144: the gate as Hookshot's RequestHostAutoSave answers our own ask (hook_gate):
@@ -596,6 +597,12 @@ void CoopPauseTab::ToTitle() noexcept {
     if (g_game->drive.Ask(static_cast<std::uint64_t>(g_fake_ms.load()))) g_game->refused = false;
 }
 bool CoopPauseTab::GoingToTitle() noexcept { return g_game->drive.Phase() != 0; }
+CoopPauseTab::ToTitleEnd CoopPauseTab::LastToTitleEnd() noexcept {
+    return g_game->refused ? ToTitleEnd::gave_up : g_game->drive.End();
+}
+void CoopPauseTab::CancelToTitle(const char*) noexcept {
+    if (g_game->drive.Cancel()) ++g_game->dropped;
+}
 bool CoopTeleport::MapChange(std::string scene, std::string) {
     g_game->asked_scene = std::move(scene);
     return true;
