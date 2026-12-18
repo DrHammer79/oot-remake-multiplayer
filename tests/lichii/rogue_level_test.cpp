@@ -172,7 +172,7 @@ TEST_CASE("rogue level P1: the one table is the arsenal's live rows by index + 1
     const auto table = lv::Table();
     std::size_t live = 0;
     for (const auto& a : CoopRogueArsenal::kRows) live += a.live && !a.trial ? 1 : 0;   // (P1b: item rows too)
-    REQUIRE(table.size() == live + 13 + 3);   // (P3's nine grant rows, the weapon upgrades' four arms)
+    REQUIRE(table.size() == live + 14 + 3);   // (P3's nine grant rows, the weapon upgrades' four arms, P2's fairy)
     std::set<std::uint8_t> ids;
     for (const auto& r : table) {
         CHECK(ids.insert(r.id).second);   // (unique)

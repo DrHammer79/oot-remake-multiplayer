@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <deque>
+#include <iterator>
 #include <mutex>
 
 #include "coop/host/game_items.hpp"
@@ -96,6 +97,83 @@ bool FillAmmo(coop::host::FlagStore& store, const Ammo& a, Result& out) {
     const auto most = cap ? ReadInt(store, cap->hash) : std::nullopt;
     if (!most || *most <= 0) return true;
     return Set(store, a.count, *most, out);
+}
+
+// Writes flag `hash` (`name` for the log) of `kind` = `value` (unless already) into `store`.
+bool SetKind(coop::host::FlagStore& store, const std::string& name, std::uint32_t hash, FlagKind kind,
+             std::uint32_t value, Result& out) {
+    const auto now = store.read(FlagKey(hash, 0));
+    if (!now || now->kind != kind) {
+        out.text = Add(out.text, name + ": not readable");
+        return false;
+    }
+    if (now->value == value) return true;
+    if (!store.write(FlagEntry(FlagKey(hash, 0), kind, value))) {
+        out.text = Add(out.text, name + ": write failed");
+        return false;
+    }
+    out.changed = true;
+    out.text = Add(out.text, name + " set");
+    return true;
+}
+
+void Gift(coop::host::FlagStore& store, std::string_view name, Result& out);
+
+// The Bottled Fairy (design-rogue-core-p2-rows-0145 A), into the game's own bottle flags (game_items letters::kBottles).
+// A bottle of mine holding a fairy already: nothing. Else my first owned empty bottle gets it; else my first slot not
+// owned becomes a bottle as the game's slot unit (rewards::units(bottle): PouchData.Bottle<X>.StockNum + IsValid) and
+// gets it. A bottle holding anything else is never touched; every slot owned and full: not given.
+constexpr std::string_view kBottleStock[] = {"PouchData.BottleA.StockNum", "PouchData.BottleB.StockNum",
+                                             "PouchData.BottleC.StockNum", "PouchData.BottleD.StockNum",
+                                             "PouchData.BottleE.StockNum"};
+static_assert(std::size(kBottleStock) == coop::host::letters::kBottles.size());
+
+bool GiveFairy(coop::host::FlagStore& store, Result& out) {
+    namespace lt = coop::host::letters;
+    int empty = -1, free_slot = -1;
+    for (std::size_t i = 0; i < lt::kBottles.size(); ++i) {
+        const std::string slot = "Bottle" + std::string(1, static_cast<char>('A' + i));
+        const auto valid = store.read(FlagKey(lt::kBottles[i].valid, 0));
+        const auto item = store.read(FlagKey(lt::kBottles[i].item, 0));
+        if (!valid || !item) {
+            out.text = Add(out.text, slot + ": not readable");
+            return false;
+        }
+        const bool owned = valid->value != 0;
+        if (owned && item->value == coop::host::kBottledFairy) {
+            out.text = Add(out.text, slot + " already holds a fairy");
+            return true;
+        }
+        if (owned && item->value == lt::kEmpty && empty < 0) empty = static_cast<int>(i);
+        if (!owned && free_slot < 0) free_slot = static_cast<int>(i);
+    }
+    const int slot = empty >= 0 ? empty : free_slot;
+    if (slot < 0) {
+        out.text = Add(out.text, "every bottle holds something: no room for a fairy");
+        return false;
+    }
+    const auto& b = lt::kBottles[static_cast<std::size_t>(slot)];
+    const std::string at = "Bottle" + std::string(1, static_cast<char>('A' + slot));
+    if (empty < 0) {   // (a new bottle: the slot unit, as the game's own bottle get)
+        Gift(store, kBottleStock[static_cast<std::size_t>(slot)], out);
+        if (!out.ok) return false;
+        if (!SetKind(store, at + ".IsValid", b.valid, FlagKind::boolean, 1, out)) return false;
+    }
+    return SetKind(store, at + ".BottleItem = Fairy", b.item, FlagKind::uint32, coop::host::kBottledFairy, out);
+}
+
+bool HoldsFairy(coop::host::FlagStore& game) {
+    return coop::host::bottled_fairy(
+        [&](std::uint32_t h) -> std::optional<bool> {
+            const auto e = game.read(FlagKey(h, 0));
+            if (!e) return std::nullopt;
+            return e->value != 0;
+        },
+        [&](std::uint32_t h) -> std::optional<std::uint32_t> {
+            const auto e = game.read(FlagKey(h, 0));
+            if (!e) return std::nullopt;
+            return e->value;
+        });
 }
 
 void Gift(coop::host::FlagStore& store, std::string_view name, Result& out) {
@@ -197,6 +275,9 @@ Result Apply(coop::host::FlagStore& store, std::uint8_t id, int level) {
     case lv::kFillerAmmo:
         for (const Ammo& a : kAmmo) out.ok = FillAmmo(store, a, out) && out.ok;
         return out;
+    case lv::kGrantFairy:
+        out.ok = GiveFairy(store, out) && out.ok;
+        return out;
     case lv::kGrantSticks:
         // The first stick's flag brings the capacity (item_grants: 10); then the sticks to it.
         if (level == 1) {
@@ -240,6 +321,8 @@ int HeldLevel(coop::host::FlagStore& game, std::uint8_t id) {
             if (!f.empty() && Has(game, f.front())) return level;
         }
         return 0;
+    case lv::kGrantFairy:   // (held while a bottle of mine holds a fairy; the game's death empties it)
+        return HoldsFairy(game) ? 1 : 0;
     case lv::kGrantDekuShield:
     case lv::kGrantHylianShield:
     case lv::kGrantMirrorShield:

@@ -2,6 +2,7 @@
 // A fake game flag store (every item flag of coop/host game_items, as a save has them) and a fake LinkLife.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -343,4 +344,130 @@ TEST_CASE("rogue grants W1b: the arms, held once given, the sticks come full and
     CHECK_FALSE(has(gr::ItemsHeld(g.flags), I::stick));   // (its upgrades wait until I hold one again)
     CHECK(g.give(lv::kFillerAmmo, 1).ok);
     CHECK(g.flags.at("PouchData.Item_DekuStick.StockNum") == 10);
+}
+
+// design-rogue-core-p2-rows-0145 phase A: the Bottled Fairy.
+namespace {
+// The run kit's bottles: none owned, every BottleItem Empty (coop_rogue_kit NotOwned).
+void KitBottles(FakeFlags& f) {
+    for (const auto& b : coop::host::letters::kBottles) {
+        f.flags.at(b.valid).value = 0;
+        f.flags.at(b.item).value = coop::host::letters::kEmpty;
+    }
+}
+bool GameSeesFairy(FakeFlags& f) {   // (the hook's own read for down but not out, coop_hook NoteBottledFairy)
+    return coop::host::bottled_fairy([&](std::uint32_t h) -> std::optional<bool> { return f.at_hash(h) != 0; },
+                                     [&](std::uint32_t h) -> std::optional<std::uint32_t> {
+                                         return static_cast<std::uint32_t>(f.at_hash(h));
+                                     });
+}
+}  // namespace
+
+TEST_CASE("rogue grants P2 A: the Bottled Fairy row: both ages, one held at a time, weight as Heart Container") {
+    const lv::Row* r = lv::Find(lv::kGrantFairy);
+    REQUIRE(r != nullptr);
+    CHECK(r->kind == lv::Kind::grant);
+    CHECK(r->name == "Bottled Fairy");
+    CHECK(r->ages == lv::kAgesBoth);
+    CHECK(r->max_level == 1);
+    CHECK(r->cap == 1);
+    CHECK(r->held_only);
+    CHECK_FALSE(r->filler);
+    CHECK(r->base_weight == lv::Find(lv::kGrantHeart)->base_weight);
+    CHECK(gr::FlagsOf(lv::kGrantFairy, 1).empty());   // (its writes go by the bottles it finds)
+    for (const std::uint8_t age : {lv::kAgeChild, lv::kAgeAdult}) {
+        lv::Me me;
+        me.age = age;
+        CHECK(lv::Weight(*r, me, lv::Table()) == 10);
+    }
+}
+
+TEST_CASE("rogue grants P2 A: Bottled Fairy: the first slot becomes a bottle with a fairy, the game's revive sees it") {
+    Game g;
+    KitBottles(g.flags);
+    const auto& a = coop::host::letters::kBottles[0];
+    CHECK(gr::HeldLevel(g.flags, lv::kGrantFairy) == 0);
+    CHECK_FALSE(GameSeesFairy(g.flags));
+    const gr::Result r = g.give(lv::kGrantFairy, 1);
+    CHECK(r.ok);
+    CHECK(r.changed);
+    CHECK(g.flags.at("PouchData.BottleA.StockNum") == 1);
+    CHECK(g.flags.at_hash(a.valid) == 1);
+    CHECK(static_cast<std::uint32_t>(g.flags.at_hash(a.item)) == coop::host::kBottledFairy);
+    for (std::size_t i = 1; i < coop::host::letters::kBottles.size(); ++i) {   // (one bottle only)
+        CHECK(g.flags.at_hash(coop::host::letters::kBottles[i].valid) == 0);
+    }
+    CHECK(gr::HeldLevel(g.flags, lv::kGrantFairy) == 1);
+    CHECK(GameSeesFairy(g.flags));
+    const gr::Result again = g.give(lv::kGrantFairy, 1);   // (one held: nothing more)
+    CHECK(again.ok);
+    CHECK_FALSE(again.changed);
+    // The game's death used it: the bottle stays, empty; the next fairy goes into it, no new bottle.
+    g.flags.flags.at(a.item).value = coop::host::letters::kEmpty;
+    CHECK(gr::HeldLevel(g.flags, lv::kGrantFairy) == 0);
+    CHECK_FALSE(GameSeesFairy(g.flags));
+    CHECK(g.give(lv::kGrantFairy, 1).changed);
+    CHECK(static_cast<std::uint32_t>(g.flags.at_hash(a.item)) == coop::host::kBottledFairy);
+    CHECK(g.flags.at_hash(coop::host::letters::kBottles[1].valid) == 0);
+}
+
+TEST_CASE("rogue grants P2 A: Bottled Fairy never touches a bottle holding something else") {
+    namespace lt = coop::host::letters;
+    Game g;
+    KitBottles(g.flags);
+    g.flags.flags.at(lt::kBottles[0].valid).value = 1;
+    g.flags.flags.at(lt::kBottles[0].item).value = lt::kLetter;   // (Ruto's Letter)
+    g.flags.flags.at(lt::kBottles[2].valid).value = 1;            // (an owned empty bottle, after a slot not owned)
+    CHECK(g.give(lv::kGrantFairy, 1).ok);
+    CHECK(static_cast<std::uint32_t>(g.flags.at_hash(lt::kBottles[0].item)) == lt::kLetter);
+    CHECK(g.flags.at_hash(lt::kBottles[1].valid) == 0);   // (an owned empty bottle first, no new one)
+    CHECK(static_cast<std::uint32_t>(g.flags.at_hash(lt::kBottles[2].item)) == coop::host::kBottledFairy);
+    // Every slot owned and full: not given, nothing written.
+    Game full;
+    for (const auto& b : lt::kBottles) {
+        full.flags.flags.at(b.valid).value = 1;
+        full.flags.flags.at(b.item).value = lt::kLetter;
+    }
+    const gr::Result r = full.give(lv::kGrantFairy, 1);
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(r.changed);
+    for (const auto& b : lt::kBottles) CHECK(static_cast<std::uint32_t>(full.flags.at_hash(b.item)) == lt::kLetter);
+}
+
+TEST_CASE("rogue grants P2 A: Bottled Fairy is offered only while no bottle holds one, again after the game used it") {
+    lv::Picks p;
+    CHECK(lv::Take(p, lv::kGrantFairy, 0) == 1);   // (taken once)
+    const lv::Row& row = *lv::Find(lv::kGrantFairy);
+    const std::pair<std::uint8_t, int> holds[] = {{lv::kGrantFairy, 1}};
+    const lv::Me with = lv::MeOf(p, lv::kAgeChild, false, holds);
+    CHECK(lv::Weight(row, with, lv::Table()) == 0);   // (a fairy in my bottle: not offered twice)
+    for (std::uint64_t seed = 0; seed < 200; ++seed) {
+        for (const auto& o : lv::Roll(seed, 1, 2, 0, with, lv::Table())) CHECK(o.id != lv::kGrantFairy);
+    }
+    const lv::Me used = lv::MeOf(p, lv::kAgeChild, false, {});   // (its BottleItem back to Empty)
+    CHECK(used.Owned(lv::kGrantFairy) == 0);   // (my take does not count: what I hold does)
+    CHECK(lv::Weight(row, used, lv::Table()) == 10);
+    bool offered = false;
+    for (std::uint64_t seed = 0; seed < 200 && !offered; ++seed) {
+        for (const auto& o : lv::Roll(seed, 1, 2, 0, used, lv::Table())) offered = offered || o.id == lv::kGrantFairy;
+    }
+    CHECK(offered);
+    CHECK(lv::Take(p, lv::kGrantFairy, 0) == 1);   // (taken again: still level 1)
+    CHECK(p.Level(lv::kGrantFairy) == 1);
+}
+
+TEST_CASE("rogue grants P2 A: the queue gives the fairy on the frame and the held view sees it") {
+    gr::SetOn(false);
+    gr::SetOn(true);
+    FakeFlags flags;
+    KitBottles(flags);
+    FakeLink link;
+    gr::Queue(lv::kGrantFairy, 1);
+    const auto lines = gr::Frame(flags, &link);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].rfind("rogue: grant Bottled Fairy lv 1: ", 0) == 0);
+    const auto held = gr::Snapshot();
+    CHECK(std::find(held.levels.begin(), held.levels.end(), std::pair<std::uint8_t, int>{lv::kGrantFairy, 1}) !=
+          held.levels.end());
+    gr::SetOn(false);
 }
