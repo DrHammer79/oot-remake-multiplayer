@@ -226,6 +226,21 @@ void Say(const std::string& line) {
 // frames before he stands after a load, and a map change asked then was lost.
 bool InGame(CoopHook::MapView& v) { return !CoopSave::OnTitle() && CoopHook::CurrentMapView(v) && v.link; }
 
+// tooling-live-kit-reach-0145 (ingame-proofs-0144-18 item 3: no player path makes an outsider, a session member who
+// takes no part in a run, so the away-flags line 'coop: flags: back from the run: N group change(s) taken' was never
+// proven): LICHII_COOP_TEST_TRIAL_OUT=1, a test switch only (default off, never set by a kit), keeps this guest out of
+// every host run the way a guest whose trip was cancelled is out (g_done_run_id: its trial_me says out_run). It still
+// sends trial_me, so the host's Start run is not greyed as for a game without the mode. Said once when on.
+bool TestStaysOut() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_TEST_TRIAL_OUT");
+        const bool yes = v != nullptr && std::string_view(v) == "1";
+        if (yes) Log("test: LICHII_COOP_TEST_TRIAL_OUT=1: this game stays out of every host run (an outsider; tests only)");
+        return yes;
+    }();
+    return on;
+}
+
 SlotTimes SlotsOf(const std::string& dir) {
     SlotTimes out;
     std::error_code ec;
@@ -1176,6 +1191,12 @@ void SessionFrame(State& s, std::uint64_t now) {
     // Again: the new id was mirrored first, and its gather put over our leaving undid the way home's safe window).
     if (!g_run.Idle() && (s.step == Step::back_to_title ||
                           (in->run_id != g_run.Now(RunMs()).run_id && g_run.State() == RS::leaving && s.step == Step::idle))) {
+        return;
+    }
+    if (g_run.Idle() && TestStaysOut()) {   // (a test's outsider: never taken, as a cancelled trip)
+        g_done_run_id = in->run_id;
+        Log("run: the host's run " + std::to_string(in->run_id) + " (" + CoopRogue::StateName(in->state) +
+            "): we stay out (LICHII_COOP_TEST_TRIAL_OUT=1, tests only)");
         return;
     }
     const bool was_idle = g_run.Idle();

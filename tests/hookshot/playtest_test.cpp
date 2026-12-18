@@ -83,6 +83,35 @@ TEST_CASE("playtest: pause holds the game still, resume lets it run") {
     CHECK_FALSE(gate.Held());
 }
 
+TEST_CASE("playtest: a hold's span is kept once it ends (the module's 'bridge hold N s' line)") {
+    Gate gate(0);
+    FakeGame game(gate);
+    CHECK_FALSE(gate.TakeHoldEnd());          // no hold yet
+    REQUIRE(gate.Pause(2s));
+    REQUIRE(gate.Step(3, 2s));                // a step inside the hold: one hold, its frames counted
+    std::this_thread::sleep_for(60ms);
+    CHECK_FALSE(gate.TakeHoldEnd());          // still held: nothing to say yet
+    gate.Resume();
+    const auto span = gate.TakeHoldEnd();
+    REQUIRE(span);
+    CHECK(span->seconds >= 0.05);
+    CHECK(span->frames >= 3);
+    CHECK_FALSE(gate.TakeHoldEnd());          // taken once
+    gate.Resume();                            // a second Resume with no hold: no span
+    CHECK_FALSE(gate.TakeHoldEnd());
+}
+
+TEST_CASE("playtest: a hold the idle time ended keeps its span too") {
+    Gate gate(0.05);
+    FakeGame game(gate);
+    REQUIRE(gate.Pause(2s));
+    std::this_thread::sleep_for(300ms);
+    CHECK(gate.TakeEndNote() == "idle");
+    const auto span = gate.TakeHoldEnd();
+    REQUIRE(span);
+    CHECK(span->seconds >= 0.05);
+}
+
 TEST_CASE("playtest: the hold is told when it starts and when it ends (co-op keeps sending the still player)") {
     Gate gate(0);
     std::atomic<int> starts{0}, ends{0};
@@ -446,6 +475,32 @@ TEST_CASE("playtest: every command parses, ids come back as given") {
     CHECK(Parse(R"({"cmd":"key","key":"Backspace"})")->vk == 0x08u);
     CHECK(Parse(R"({"cmd":"key","text":"hello there"})")->chars == "hello there");
     CHECK(Parse(R"({"cmd":"key","text":"hello there"})")->vk == 0u);
+    // tooling-live-kit-reach-0145: the Join page's signs as keys (an address's '.' and ':', a code's '-'), each with
+    // the character the window hands after its press; a letter's character stays the press's own (typed 0)
+    CHECK(Parse(R"({"cmd":"key","key":"."})")->vk == 0xBEu);
+    CHECK(Parse(R"({"cmd":"key","key":"."})")->typed == '.');
+    CHECK(Parse(R"({"cmd":"key","key":"-"})")->vk == 0xBDu);
+    CHECK(Parse(R"({"cmd":"key","key":"-"})")->typed == '-');
+    CHECK(Parse(R"({"cmd":"key","key":":"})")->vk == 0xBAu);
+    CHECK(Parse(R"({"cmd":"key","key":":"})")->typed == ':');
+    CHECK(Parse(R"({"cmd":"key","key":"_"})")->vk == 0xBDu);
+    CHECK(Parse(R"({"cmd":"key","key":"_"})")->typed == '_');
+    CHECK(Parse(R"({"cmd":"key","key":"Space"})")->vk == 0x20u);
+    CHECK(Parse(R"({"cmd":"key","key":"Space"})")->typed == 0);
+    CHECK(Parse(R"({"cmd":"key","key":"T"})")->typed == 0);
+    CHECK(Parse(R"({"cmd":"key","key":"7"})")->typed == 0);
+    CHECK(KeyTyped("F1") == 0);
+    CHECK(KeyTyped(";") == 0);
+    CHECK_FALSE(KeyVk(";"));
+    CHECK_FALSE(KeyVk("/"));
+    CHECK_FALSE(KeyVk(" "));
+    // every character of an address line and a room name has a key (a small letter: its letter's key, typed with no
+    // Shift as the window does); capitals (an invite code's, a password's) are typed with `text`, the window's chars
+    for (const char c : std::string("127.0.0.1:27510 my-room_2 pc-name.local")) {
+        const char up = c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+        const std::string name = c == ' ' ? std::string("Space") : std::string(1, up);
+        CHECK_MESSAGE(KeyVk(name).has_value(), "no key for '" << c << "'");
+    }
 }
 
 TEST_CASE("playtest: bad requests are refused with a reason, never acted on") {
