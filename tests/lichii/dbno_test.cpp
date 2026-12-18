@@ -15,6 +15,7 @@
 #include "coop/protocol/codec.hpp"
 #include "coop/protocol/scene_place.hpp"
 #include "coop_dbno.h"
+#include "coop_rogue_run.h"
 
 namespace proto = coop::protocol;
 using CoopDbno::Event;
@@ -2507,4 +2508,19 @@ TEST_CASE("dbno boss spectate: gave up mid-fight: watching until the boss falls 
     g.boss_fight = false;
     g.boss_spectate = false;
     CHECK(g.Run(CoopDbno::kQuietUs + 3 * kFrame).state == State::up);
+}
+
+TEST_CASE("rca-trial-guest-again-0144 T4: downed between the runs (Again's trip to the title): up at once, shielded") {
+    Game g;
+    g.rules = CoopDbno::RunRules(On(), true);
+    g.run.on = true;
+    Output out = g.Down();   // (the old arena's enemies, the run back in gather)
+    CHECK(out.state == State::downed);
+    g.run.revive_all = CoopRogue::TripSafe(CoopRogue::RunState::gather, CoopRogue::TripStep::again_to_title);
+    out = g.Step();
+    CHECK(out.state == State::up);
+    CHECK(out.guard == Guard::shielded);
+    CHECK(*g.life == g.rules.revive_life);
+    // the new run's arena (no trip of ours): the run's rules again
+    CHECK_FALSE(CoopRogue::TripSafe(CoopRogue::RunState::gather, CoopRogue::TripStep::none));
 }

@@ -114,8 +114,10 @@ SharedUp& TheUp() {
 
 void SeeOurLink(std::uint8_t status, std::uint64_t server_us) {
     const auto dbno = CoopDbno::Shown();
-    const bool dbno_out = dbno && (dbno->kind == CoopDbno::View::Kind::downed ||
-                                   dbno->kind == CoopDbno::View::Kind::spectating);
+    // (rca-trial-guest-again-0144 F1: a run's safe window counts as out: no PvP hit between the runs)
+    const bool dbno_out = (dbno && (dbno->kind == CoopDbno::View::Kind::downed ||
+                                    dbno->kind == CoopDbno::View::Kind::spectating)) ||
+                          CoopRogue::TripSafe();
     const bool out = OurLinkOut(dbno_out, CoopObjects::OurLinkLife(), status);
     SharedUp& up = TheUp();
     std::lock_guard lock(up.mutex);
