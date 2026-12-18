@@ -134,6 +134,10 @@ std::vector<std::uint8_t> SeatNumbers() {
     return out;
 }
 
+std::optional<std::uint8_t> SeatNumber(int seat) {
+    return TheSeats().Number(seat);
+}
+
 void Online(coop::host::GameMemory& memory, const std::optional<coop::host::PlayerReading>& own, bool connected,
             std::uint64_t server_now_us, const Seats::Send& send, const Seats::Log& log) {
     static std::once_flag logged;

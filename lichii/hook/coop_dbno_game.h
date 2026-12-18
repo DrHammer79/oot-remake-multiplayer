@@ -63,7 +63,8 @@ std::uint64_t OurBsaNow();
 // The Life step hook (any game thread): the sum to take off `component`,
 // whose life is `life`, when the frame's own sum is `sum`. Our Link's goes
 // through the guard, then takes what the rules lower the life to (out: 0,
-// so the game's own death runs); any other is the game's.
+// so the game's own death runs); a split-screen seat's in a run through its own Seat (SeatLifeStep); any other is the
+// game's.
 std::int32_t LifeStep(std::uint64_t component, std::int32_t life, std::int32_t sum);
 
 // The objects walk: the life our Link is to be raised to now, once (nothing:
@@ -121,5 +122,36 @@ void NoteBottledFairy(bool held);
 // camera is shifted by it (hos_coop_view), so it follows them as it follows
 // Link. Nothing otherwise. Any thread.
 std::optional<Vec3> SpectateOffset();
+
+// --- Split-screen seats in a run (coop_dbno_seats_game.cpp; design-trial-seats-0145 S1) ---
+
+// What the seats' frame is given (Frame, the calc thread).
+struct SeatsFrameIn {
+    std::uint64_t now_us = 0;
+    bool run = false;                    // RunRulesHere: no run, no Seat
+    bool connected = false;              // in a session: a seat goes by its session number
+    std::uint8_t self = 0;               // player 1's session number
+    Rules rules;                         // the run's rules for a team (RunRules(.., true))
+    bool guard_live = false;
+    std::optional<std::string> scene;
+    std::optional<Vec3> first;           // player 1's feet; nothing: no Link read
+    State first_state = State::up;       // player 1's state (its Machine's, last frame)
+    std::optional<std::int32_t> max_life;
+    std::span<const Teammate> remotes;   // the session's players
+    Input::Run run_now;                  // the frame's one wave start / revive-all
+};
+// Steps each seat in play in a run (its own Seat; dropped once it leaves play or the run is over). The seats as player
+// 1's teammates; empty with no run or no seat (then nothing else changes).
+std::vector<Teammate> SeatsFrame(const SeatsFrameIn& in);
+// The Life step hook (any game thread): whether `component` is our Link's or a seat's in a run (the hook asks LifeStep
+// only then). With no Seat: one compare, our Link's.
+bool GuardedComponent(std::uint64_t component);
+// LifeStep for a component that is not our Link's: the seat's own guard (any other: the game's sum).
+std::int32_t SeatLifeStep(std::uint64_t component, std::int32_t life, std::int32_t sum);
+// The action verb wrap (any game thread): the seat (1 to 3) whose Link's BSA is `bsa`; 0 for any other.
+int SeatOfBsa(std::uint64_t bsa);
+// The action verb wrap: seat `seat`'s Player asked PreDie (a life the guard did not hold: a script, the guard off).
+// Logged once a fall; never answered: a seat is not a copy, its death is the game's.
+void NoteSeatPreDie(int seat);
 
 }  // namespace CoopDbno

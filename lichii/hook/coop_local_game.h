@@ -153,6 +153,9 @@ public:
     // Rows 368/369 (PadOf): a pad site gave extra player `player`'s Player its controller; noted for the proof line
     // (PadProof) once the game has that controller. Any thread.
     void PadRead(int player) const;
+    // design-trial-seats-0145 S1: extra player `player`'s Seat is not up (downed in a run): wrap 18 answers "off" for
+    // its Player whether the game has its controller or not, so nothing of its pad reaches its Link. Any thread.
+    void SetStill(int player, bool still);
 
     const CoopLocalInput::Players& Players() const { return players_; }
     // The extra players asked for (calc thread).
@@ -210,6 +213,7 @@ private:
     // The pad proof (PadProof): set on the game's threads when a read of player k was turned to its controller.
     mutable std::array<std::atomic<bool>, CoopLocalInput::kMostExtra> pad_redirected_{};
     std::array<PadProof, CoopLocalInput::kMostExtra> pad_proof_{};
+    std::array<std::atomic<bool>, CoopLocalInput::kMostExtra> still_{};   // SetStill
 };
 
 // The one game side, made at module start (Hookshot). Install also installs
@@ -246,6 +250,8 @@ private:
 };
 // Whether any extra player is asked for (calc thread): Seats() without its list.
 bool HasSeats();
+// Game::SetStill (design-trial-seats-0145 S1); nothing before Install.
+void SetStill(int player, bool still);
 
 // hos_coop_wrap; its return value.
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x);

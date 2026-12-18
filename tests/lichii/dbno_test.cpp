@@ -2714,3 +2714,24 @@ TEST_CASE("rca-trial-guest-again-0144 T4: downed between the runs (Again's trip 
     // the new run's arena (no trip of ours): the run's rules again
     CHECK_FALSE(CoopRogue::TripSafe(CoopRogue::RunState::gather, CoopRogue::TripStep::none));
 }
+
+TEST_CASE("dbno: a split-screen seat's own number (past every session number) is a player the rules count") {
+    // design-trial-seats-0145 S1: the Machine's per-player arrays and the roster take kMaxPlayers + 3.
+    constexpr std::uint8_t seat = proto::kMaxPlayers + 3;
+    static_assert(seat == CoopDbno::kMostNumber);
+    Game g;
+    g.team = {Mate(1, {50, 0, 0}), Mate(seat)};
+    CHECK(CoopDbno::Standing(g.team[1]));
+    g.Down();
+    for (int i = 0; i < 120 && g.machine.Now() == State::downed; ++i) {
+        g.machine.Hold(seat, true, g.now);
+        g.Step();
+    }
+    CHECK(g.machine.Now() == State::up);
+    CoopDbno::Roster roster;
+    proto::DbnoStatus s;
+    s.player_number = seat;
+    s.state = State::downed;
+    roster.Set(s, 1);
+    CHECK(roster.StateOf(seat) == State::downed);
+}
