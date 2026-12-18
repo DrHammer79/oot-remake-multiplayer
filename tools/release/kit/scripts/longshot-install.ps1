@@ -1723,7 +1723,7 @@ function Test-SquadalaRoom([string]$SqHome, [string]$Cache, [bool]$Built = $fals
 
 # build-devlost-fault-map-0144 (patches-v4 0086, reports/rca-devlost-one-game-0144.md Diagnostic P2): the renderer's
 # fault-address map runs only with RX_VK_FAULT_MAP=1, set for the start when one of the newest $SquadalaFaultMapRecords crash
-# records of the game folder (bug-reports\pending or sent, any version) says the GPU device was lost: its 'reason:' line is
+# records of the game folder (Get-KitCrashPendingDir and its 'sent' sibling, any version) says the GPU device was lost: its 'reason:' line is
 # 'device lost', or an unclean record says 'log_tail_device_lost: yes'. Only those lines are read (the record is data). A
 # value of the player's own is kept. The Linux kit's problem_report.py devlost_recent is the same rule.
 $script:SquadalaFaultMapRecords = 5
