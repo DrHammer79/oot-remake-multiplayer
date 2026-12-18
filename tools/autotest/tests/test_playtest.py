@@ -484,6 +484,24 @@ class LiveLifecycle(unittest.TestCase):
         self.assertEqual(s["offsets"], {"A": 7, "B": 0})
         self.assertEqual(s["planned"], {})
 
+    def test_relaunch_closes_the_dead_games_crash_dialog_first(self):
+        # tooling-live-kit-reach-0145 (ingame-proofs-0144-17: 'Longshot closed unexpectedly' blocked the next start)
+        live.quit_one(self.args(player="B", kill=True), alive=self.alive, killer=self.live.discard,
+                      sleep=lambda s: None)
+        asked = []
+
+        def closer(pids):
+            asked.append(list(pids))
+            return {"closed": [901], "left": []}
+        out = live.relaunch(self.args(player="B", boot=None, no_load=False, restore=False), alive=self.alive,
+                            runner=lambda argv: 0, closer=closer)
+        self.assertEqual(asked, [[22]])   # (B's old pid only: A's game and its watcher are never touched)
+        self.assertEqual(out["crash_dialog"], {"closed": [901], "left": []})
+        self.assertNotIn("B", live.load(self.d).get("dead_pids") or {})   # (handled: never closed again)
+        out = live.relaunch(self.args(player="B", boot=None, no_load=False, restore=False), alive=lambda p: False,
+                            runner=lambda argv: 0, closer=lambda pids: {"closed": [], "left": []})
+        self.assertNotIn("crash_dialog", out)
+
     def test_relaunch_answers_a_held_old_log_as_its_error(self):
         # downed-move-53d40ab3-2: os.replace WinError 32 on game-out-B.txt was a traceback ('no JSON answer'); now the
         # rotate's reason is relaunch's JSON error, nothing is started and B stays planned down (review-tests-153-3: a

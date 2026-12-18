@@ -452,6 +452,12 @@ jobs:
         run: python tools/autotest/tests/test_kit_swim.py -v
       - name: Play-test kit doctor tests
         run: python tools/autotest/tests/test_kit_doctor.py -v
+      - name: Live kit reach tests (menu join, puppet pack check, crash dialog, items-off chest)
+        run: |
+          python tools/autotest/tests/test_kit_join.py -v
+          python tools/autotest/tests/test_kit_pack.py -v
+          python tools/autotest/tests/test_kit_crash.py -v
+          python tools/autotest/tests/test_kit_chest.py -v
       - name: Play-test screens tests (boot, type_text)
         run: python tools/autotest/tests/test_kit_screens.py -v
       - name: Play-test songs tests (play_song)

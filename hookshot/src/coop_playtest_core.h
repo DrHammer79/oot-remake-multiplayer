@@ -38,7 +38,14 @@ bool ValidTag(std::string_view tag);
 // The bridge `key`'s name as the Windows virtual key the window gives hos_coop_key (WM_KEYDOWN's wParam, which Longshot
 // passes as it is: ls32-src/host/display.c; Linux maps SDL's keys to the same codes: host/posix/display_sdl.c): F1 to F12
 // = 0x70 to 0x7B, A to Z and 0 to 9 = their upper-case ASCII codes. Any other name: none.
+// tooling-live-kit-reach-0145: also the signs the Join page's address and code fields take, as the US keys a player
+// presses for them: "." VK_OEM_PERIOD 0xBE, "-" VK_OEM_MINUS 0xBD, ":" VK_OEM_1 0xBA (with Shift), "_" 0xBD (with
+// Shift), and "Space" 0x20.
 std::optional<std::uint32_t> KeyVk(std::string_view name);
+// The character the window hands hos_coop_char after the press of a sign key (KeyVk's ".", "-", ":", "_"), as
+// Windows' TranslateMessage makes it with the Shift a player holds for ':' and '_'; 0 for any other name (a letter's,
+// a digit's or Space's character is the press's own: CoopChatBox::KeyChar).
+char KeyTyped(std::string_view name);
 
 // The game's frame hold. The game's calc thread calls AtFrame at the top of every frame hook; the bridge's thread
 // calls the rest. While held, AtFrame waits (the frame's update has not run yet) and runs the jobs the bridge
@@ -67,6 +74,15 @@ public:
     void Touch();
     // How the last hold ended by itself, once (for the log): "idle" or empty.
     std::string TakeEndNote();
+    // tooling-live-kit-reach-0145: a hold from the first Pause (or Step, or RunHeld) until Resume, the client gone or
+    // the idle time: how long the game was the bridge's, in wall-clock seconds, and how many frames the bridge let run
+    // in it. Wall-clock timers (a Trial's wave clock, a server's time-outs) run on through it, so the module logs it
+    // ('bridge hold N s'). Taken once per hold, after it ended.
+    struct HoldSpan {
+        double seconds = 0;
+        std::uint64_t frames = 0;
+    };
+    std::optional<HoldSpan> TakeHoldEnd();
     // Called with true when a hold starts and false when it ends, on the calc thread under the gate's lock: it must
     // not block or call the gate (the module passes it to co-op's network thread: CoopHook::SetHeld). Set before
     // the first frame.
@@ -84,6 +100,12 @@ private:
     double idle_s_;
     std::string end_note_;
     std::function<void(bool)> on_held_;
+    bool hold_on_ = false;            // (a hold is asked: want_hold_ went from false to true, not yet back)
+    Clock::time_point hold_since_{};
+    std::uint64_t hold_frame0_ = 0;
+    std::optional<HoldSpan> hold_end_;
+    void HoldAsked();   // (mu_ held) want_hold_ set
+    void HoldDone();    // (mu_ held) want_hold_ cleared
 };
 
 // The stick: angle in degrees (0 up, 90 right, clockwise), strength 0 to 1, as Longshot's axes (-1 to 1, y up).
@@ -144,6 +166,7 @@ struct Request {
     std::string key;          // key: the host key's name (F1, T, ...) and its virtual key (KeyVk)
     std::uint32_t vk = 0;
     std::string chars;        // key: typed characters in place of a key (hos_coop_char's steps, one per byte)
+    char typed = 0;           // key: a sign key's character, handed after its press (KeyTyped)
     double timeout_s = 60;
 };
 // The request on one line, or `error` (bad_request's message).
