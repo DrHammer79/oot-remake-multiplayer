@@ -136,9 +136,11 @@ inline bool IsNight(std::uint32_t seconds) { return seconds >= kNightFromS || se
 // Appendix A as amended (section 8): Stalchild is night-only in a circle arena; with players together its copies sink
 // on the other games (docs/objects.md :158-159), so co-op leans on the next kind of its cost there too (section 5 way 1).
 inline bool NightOnly(std::string_view actor) { return actor == "Enemy_Stalchild"; }
-// Whether a night-only kind is swapped at make time: a circle arena, and day (a known clock) or players together.
+// Whether a night-only kind is swapped at make time: always in a sealed room (build-trial-spots-0144 fix 4: its
+// floor has no night, the game sinks a Stalchild made there in 2-4 s); in a circle arena by day (a known clock) or
+// with players together.
 inline bool SwapNightKind(bool circle, std::optional<std::uint32_t> clock_s, std::uint8_t share_n) {
-    return circle && ((clock_s && !IsNight(*clock_s)) || share_n >= 2);
+    return !circle || (clock_s && !IsNight(*clock_s)) || share_n >= 2;
 }
 
 // Rule 3, recycle: an enemy its owner sees asleep (state 6, far from its Link) this long is deleted by the owner and

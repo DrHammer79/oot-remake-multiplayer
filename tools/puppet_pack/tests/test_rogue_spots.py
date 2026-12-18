@@ -88,5 +88,40 @@ class RogueSpotsTest(unittest.TestCase):
         self.assertIn('{"HyruleField_Adult", -0.500f, 30.000f},', text)
 
 
+class TrialSpotsTest(unittest.TestCase):
+    """build-trial-spots-0144 (rca-trial-no-spot-0144 fix 3)."""
+
+    def test_sealed_room_takes_floor_tiles_and_floor_enemies(self):
+        found = rs.arenas({"GanondorfStage": [
+            actor("StartPos", 0.0, 0.0, 0.0),
+            actor("Obj_InsideGanonCastle_BrokenFloor_A_01", 10.0, 0.0, 0.0),
+            actor("Enemy_Stalfos_Weak", 0.0, 0.0, 10.0),
+            actor("Enemy_Keese", 0.0, 3.0, -10.0),           # a flyer: no floor
+            actor("Obj_Pot_A_06", -10.0, 0.0, 0.0),          # an object standing there: no
+        ]})
+        self.assertEqual([p for p, _ in dict(found)["GanondorfStage"]],
+                         [(0.0, 0.0, 0.0), (0.0, 0.0, 10.0), (10.0, 0.0, 0.0)])
+
+    def test_field_keeps_ground_kinds_only(self):
+        cx, cz = rs.FIELD_CENTRE
+        found = rs.arenas({"HyruleField_Child": [actor("StartPos", cx, 150.0, cz)],
+                           "HyruleField_Adult": [actor("Enemy_Tektite_Blue", cx + 5.0, 150.0, cz)]})
+        self.assertEqual(dict(found)["HyruleField_Adult"], dict(found)["HyruleField_Child"])
+
+    def test_spread_wants_8_markers_4_of_them_8_to_25_m_from_the_arrival(self):
+        ring = [actor("StartPos", 0.0, 0.0, 0.0)] + [actor("WarpSafePosAnchor", 5.0 * i, 0.0, 30.0) for i in range(8)]
+        near = [actor("WarpSafePosAnchor", 10.0 + 5.0 * i, 0.0, 0.0) for i in range(4)]
+        scenes = {"BarinadeStage": ring, "GanondorfStage": ring + near}
+        found = rs.arenas(scenes)
+        arrive = rs.arrivals(scenes)
+        self.assertEqual(arrive["BarinadeStage"], (0.0, 0.0, 0.0))
+        self.assertEqual(arrive["HyruleField_Child"], rs.FIELD_LAND)
+        short = {name: (n, k) for name, n, k in rs.spread_short(found, arrive)}
+        self.assertEqual(short["BarinadeStage"], (9, 0))        # 9 markers, none 8-25 m from the start
+        self.assertNotIn("GanondorfStage", short)               # 13 markers, 4 of them 10-25 m
+        self.assertEqual(short["StalfosWeakStage"], (0, 0))
+        self.assertIn("HyruleField_Adult", short)
+
+
 if __name__ == "__main__":
     unittest.main()

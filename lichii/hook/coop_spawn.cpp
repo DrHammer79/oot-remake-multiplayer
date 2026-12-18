@@ -1575,6 +1575,12 @@ std::optional<CoopPuppet::Call> Director::NextDoomed(CoopPuppet::Guest& guest, s
             d.since_ms = now_ms;
         }
         if (now_ms - d.since_ms > kWaitMs || done_doomed_.count(d.address) != 0) {
+            if (done_doomed_.count(d.address) != 0) {
+                // build-trial-spots-0144 (fix 5): said, so a dropped delete is seen (a re-used address is erased at
+                // its create's take, below: Pending::take).
+                Say("enemy shot " + Hex(d.address) + ": delete dropped (deleted " +
+                    std::to_string(now_ms - done_doomed_[d.address]) + " ms ago)");
+            }
             it = doomed_.erase(it);
             continue;
         }
@@ -1800,6 +1806,9 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
             } else {
                 slot.taken = result;
                 slot.phase = Phase::live;
+                // build-trial-spots-0144 (fix 5): the game re-used a deleted actor's address for our create: a
+                // delete of this new actor is not the old one's again.
+                done_doomed_.erase(result);
                 if (slot.effects) {
                     effect_fails_[slot.copy_of] = 0;
                 }
