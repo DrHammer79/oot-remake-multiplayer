@@ -1276,6 +1276,9 @@ private:
         std::optional<std::int32_t> still_life;
         int takeover_rechoices = 0;
         int idle_rechoices = 0;
+        // fix-twinrova-watch-cuts-beam-0144: an attack its own AI started as ours since its take-over (Boss::attacking
+        // off -> on while ours, the log's "attack starts"): its AI runs it, the take-over watch ends (StillWatch).
+        bool takeover_alive = false;
         // design-boss-softlocks-0144 P3 (ThroneWatch): the step its 'Sit' began (none: not in it), its proof line said
         // for this Sit, the step of its last stand-up and how many, and one due (Step sets brain verb 12).
         std::optional<std::uint64_t> sit_since;
