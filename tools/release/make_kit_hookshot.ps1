@@ -96,6 +96,7 @@ function Mark-KitStep([string]$Name) {
 . (Join-Path $here 'kit_text.ps1')
 . (Join-Path $here 'kit_pack.ps1')   # (the puppet pack tool's part: Copy-KitPack, Test-KitPackData)
 . (Join-Path $here 'steam_sdk.ps1')   # (Steam's library: the SDK folder, Valve's signature, the notice)
+. (Join-Path $here 'version_slot.ps1')   # (the co-op version text in the module and the server)
 . (Join-Path $here 'kit_deps.ps1')   # (the licences of fmt and ENet: where the build's CMakeCache says their sources are)
 function Copy-Text([string]$From, [string]$To) { Copy-KitText $From $To $Port }
 # The Squadala window mod's stamp, as tools/squadala_ui_mod.py stamp() makes it: SHA-256 of the lines
@@ -270,6 +271,19 @@ $hsKit = Join-Path $kit 'hookshot'
 New-Item -ItemType Directory -Force -Path $hsKit | Out-Null
 Copy-Item -LiteralPath $HookshotDll -Destination $hsKit
 foreach ($dir in $srv, $hsKit) { Get-ChildItem $crt.FullName -Filter '*.dll' | Copy-Item -Destination $dir }
+# The co-op version text (version_slot.ps1): a release kit's module and server say its name, stamped on the kit's copies,
+# never in the build tree. tools/dev/kit.ps1 -Tag passes copies stamped the same way (then this changes nothing).
+$kitDll = Join-Path $hsKit (Split-Path -Leaf $HookshotDll)
+$kitSrv = Join-Path $srv (Split-Path -Leaf $server)
+if (Test-KitVersionStamp $Release) {
+    foreach ($f in $kitDll, $kitSrv) {
+        $was = Get-KitVersionSlot $f
+        $now = Set-KitVersionSlot $f $Release
+        Write-Host "  $(Split-Path -Leaf (Split-Path -Parent $f))\$(Split-Path -Leaf $f): co-op version '$now'$(if ($was -cne $now) { " (built as '$was')" })"
+    }
+} else {
+    Write-Host "  co-op version as built: '$(Get-KitVersionSlot $kitDll)' (not a release kit: not stamped)"
+}
 Copy-Text (Join-Path $src 'hookshot\TOOLS.txt') (Join-Path $hsKit 'TOOLS.txt')   # (the pack tool's Python: puppet-pack.ps1)
 Copy-Text (Join-Path $src 'hookshot\OOTRR.txt') (Join-Path $hsKit 'OOTRR.txt')   # (the randomizer the build fetches)
 Copy-Text (Join-Path $src 'hookshot\CHARACTER-SELECT.txt') (Join-Path $hsKit 'CHARACTER-SELECT.txt')   # (Snail's mod the start fetches, asked first)
@@ -389,8 +403,8 @@ $commit = Invoke-Git $repo rev-parse HEAD
     "built: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')",
     "co-op repo: $commit ($(Invoke-Git $repo rev-parse --abbrev-ref HEAD))$(if (Invoke-Git $repo status --porcelain --untracked-files=no) { ' with uncommitted changes' })",
     "hookshot pin: $($pin.commit)",
-    "hookshot_coop.dll: $((Get-Sha $HookshotDll).Substring(0, 16)) (sha256, first 16)",
-    "coop_server.exe: $((Get-Sha $server).Substring(0, 16)) (sha256, first 16)",
+    "hookshot_coop.dll: $((Get-Sha $kitDll).Substring(0, 16)) (sha256, first 16)",
+    "coop_server.exe: $((Get-Sha $kitSrv).Substring(0, 16)) (sha256, first 16)",
     "$($KitLauncher): $((Get-Sha (Join-Path $top $KitLauncher)).Substring(0, 16)) (sha256, first 16)",
     "visual c++ runtime: $($crt.Name)",
     "default port: $Port") + @(if ($steamLib) { "steam_api64.dll: $($steamLib.Sha) (sha256; Valve's Steamworks SDK file, unchanged$(if ($steamLib.Signer) { ", signed $($steamLib.Signer)" }))" }))
