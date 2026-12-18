@@ -16,6 +16,7 @@ in a game from start to end. A report with your log helps (Report a problem).
   that has reached the field). The host (or you, alone) picks it before Start; during a run it is fixed.
 - **Start run:** close the menu. Your game saves first, then goes to the title screen and loads the run file. If the
   game could not save (for example its autosave is off), there is no run and your story goes on: the chat says why.
+  In an enemy form, Start run ends the form first: you go in as Link.
 - Only one game mode at a time: Start is grey with Race mode or Heroes vs Villains on, and its help says why.
 
 ## The run

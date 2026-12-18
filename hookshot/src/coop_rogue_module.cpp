@@ -34,6 +34,7 @@
 #include "coop_rogue_arena.h"   // field arena F1: the arena rows, the field start refusal, dusk
 #include "coop_rogue_director.h"
 #include "coop_core_switches.h"     // design-rogue-bosses B1: LICHII_COOP_TRIAL_BOSSES
+#include "coop_enemy_forms_game.h"  // rca-trial-form-start-0144: a form ends before Start's save
 #include "coop_rogue_elite.h"      // P2: the champion wave's clock hold
 #include "coop_rogue_kit.h"
 #include "coop_rogue_records.h"
@@ -75,6 +76,12 @@ constexpr const char* kSaveMenuLine =
     "the menu stayed open, so your game could not save: no run. Press Start run again and close the menu.";
 constexpr const char* kSaveOffLine =
     "the game's autosave is off, so your game cannot save first: there is no run and your story goes on.";
+// rca-trial-form-start-0144 F3: the form did not end in kFormLeaveCapMs; the gate took our ask and no save came.
+constexpr const char* kFormLine =
+    "your enemy form did not end, so there is no run and your story goes on. Leave the form, then Start run again.";
+constexpr const char* kSaveHeldLine =
+    "your game held its save back, so there is no run and your story goes on. Stand still on the ground as Link, then "
+    "Start run again.";
 
 // title_load (P1b): Start run on the title: Continue pressed for the story file, then the trip from the game.
 // again_to_title (P1c): Again from the result: the title, the story folder mounted again, then kit_to_title's run file.
@@ -108,6 +115,11 @@ struct State {
     std::uint64_t cooled = 0;   // kit_saving: the time with the menu shut while the gate refused for its cooldown alone
     bool said_cool = false;     // kit_saving: the player told of that wait
     std::uint64_t menu_ms = 0;  // kit_saving: the time with the pause menu up (fault 10: not part of kSaveCapMs)
+    // kit_saving, rca-trial-form-start-0144: our Player in an enemy form, our autosave not asked yet (FormLeaveStep)
+    bool form_leave = false;
+    std::uint64_t form_ms = 0;       // formed with the menu shut
+    std::uint64_t plain_ms = 0;      // plain Link in a row
+    std::uint64_t end_asked_at = 0;  // the last EndForm (0: none yet)
 };
 
 std::mutex g_mutex;
@@ -206,6 +218,9 @@ SlotTimes SlotsOf(const std::string& dir) {
 }
 // The slot of the story folder written since our autosave was asked (the last of them), and when. Told by the slots'
 // own times, not by the newest of the folder: a save dated ahead (the PC's clock set back) never hides the new one.
+// rca-trial-form-start-0144: our Player is an enemy form (started, or live on the Anchor).
+bool Formed() { return CoopEnemyFormsGame::OurFormStarted() || CoopEnemyFormsGame::OurFormOn(); }
+
 std::optional<std::pair<std::string, fs::file_time_type>> NewSlot(const State& s) {
     std::optional<std::pair<std::string, fs::file_time_type>> out;
     for (const auto& [name, t] : SlotsOf(s.own_dir)) {
@@ -279,6 +294,16 @@ void Kit(State& s, bool run = false, std::uint64_t now = 0) {   // (now: the fra
     s.own_dir = own;
     s.slot_dir = slot;
     s.saves = SlotsOf(own);
+    if (Formed()) {   // (rca-trial-form-start-0144 F1: no ask while formed; KitSaving ends the form, then asks)
+        Log("kit: our Player is in a form: it ends first, then our autosave is asked; story slot so far " + slot);
+        Say("you go in as Link: your form ends, then your game saves.");
+        s.form_leave = true;
+        s.step = Step::kit_saving;
+        s.t0 = now != 0 ? now : NowMs();
+        s.last = s.t0;
+        s.menu_up = CoopPauseTab::GameMenuUp();
+        return;
+    }
     const bool asked = CoopSave::AskOwnAutoSave();
     Log(std::string("kit: our autosave ") + (asked ? "asked" : "could not be asked") + "; story slot so far " + slot);
     if (!asked) {
@@ -351,12 +376,63 @@ void TimeCmd(const std::string& arg) {
 
 // ---- the frame steps (under g_mutex) ----
 
+// rca-trial-form-start-0144 F2: kit_saving while our Player is in an enemy form. Under the menu: today's menu time and
+// its line only. Menu shut and formed: the forms' own leave, at most once a second, capped; plain Link kFormSettleMs in
+// a row: the slots are taken again (a save from the leave frames is never the kit's), then our autosave is asked.
+void KitFormLeave(State& s, std::uint64_t now, bool menu) {
+    const std::uint64_t dt = Since(now, s.last);
+    s.last = now;
+    s.menu_up = menu;
+    const bool formed = Formed();
+    if (menu) {
+        s.menu_ms += dt;
+        if (!s.said_press && Since(now, s.t0) > kMenuLineMs) {
+            s.said_press = true;
+            Say("close the menu: your game saves first, then the run starts.");
+        }
+    } else if (formed) {
+        s.form_ms += dt;
+        s.plain_ms = 0;
+    } else {
+        s.plain_ms += dt;
+    }
+    const std::uint64_t since_end = s.end_asked_at == 0 ? kFormEndEveryMs : Since(now, s.end_asked_at);
+    switch (FormLeaveStep(menu, formed, s.form_ms, s.plain_ms, since_end, s.menu_ms)) {
+    case FormLeave::wait: return;
+    case FormLeave::menu:
+        Log("kit: the pause menu stayed up " + std::to_string(s.menu_ms / 1000) + " s while our form was to end: no run");
+        return Abort(s, kSaveMenuLine);
+    case FormLeave::cap:
+        Log("kit: our form did not end in " + std::to_string(kFormLeaveCapMs / 1000) + " s: no run");
+        return Abort(s, kFormLine);
+    case FormLeave::end_form:
+        s.end_asked_at = now != 0 ? now : 1;
+        CoopEnemyFormsGame::EndForm();
+        return;
+    case FormLeave::ask: break;
+    }
+    s.saves = SlotsOf(s.own_dir);
+    if (!CoopSave::AskOwnAutoSave()) {
+        Log("kit: the form ended: our autosave could not be asked");
+        return Abort(s, kSaveRefusedLine);
+    }
+    Log("kit: the form ended (" + std::to_string(Since(now, s.t0)) + " ms): our autosave asked");
+    s.form_leave = false;
+    s.t0 = s.last = now;
+}
+
 // The story's save first (trial-saves-trips-0144): the game rotates its autosaves, so the new save is in another slot of
 // the folder, seldom the slot played before. None in time: no trip, nothing loaded, the story goes on.
 void KitSaving(State& s, std::uint64_t now) {
     if (s.run && !s.start && g_run.State() == CoopRogue::RunState::leaving) return Abort(s, "the run is over already.");
     if (CoopSave::OnTitle()) return Abort(s, kSaveRefusedLine);   // (a hand quit: nothing is played that could be saved)
     const bool menu = CoopPauseTab::GameMenuUp();
+    if (!s.form_leave && !s.new_save && Formed()) {   // (formed again before the save: a strip pick, a restart)
+        Log("kit: our Player is in a form again before our save: it ends first");
+        s.form_leave = true;
+        s.form_ms = s.plain_ms = s.end_asked_at = 0;
+    }
+    if (s.form_leave) return KitFormLeave(s, now, menu);
     // (build-trial-start-cooldown-0144: the gate's answers to our ask, noted by Hookshot's RequestHostAutoSave)
     using Gate = CoopSave::OwnAutoSave::Gate;
     const auto gate = CoopSave::OwnAutoSaveWait();
@@ -394,7 +470,8 @@ void KitSaving(State& s, std::uint64_t now) {
             Log("kit: the pause menu stayed up " + std::to_string(s.menu_ms / 1000) + " s while our save was asked: no run");
             Abort(s, kSaveMenuLine);
         } else if (w == SaveWait::refused) {
-            Abort(s, kSaveRefusedLine);
+            // (rca-trial-form-start-0144 F3: the gate took the ask and still no save: its own line)
+            Abort(s, gate.gate == Gate::taken ? kSaveHeldLine : kSaveRefusedLine);
         }
         return;
     }
