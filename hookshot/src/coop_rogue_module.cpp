@@ -176,6 +176,10 @@ std::uint64_t NowMs() {
             .count());
 }
 
+// rca-trial-guest-nosave-0144 fault 3: the time from a stamp to the frame's now, 0 when the stamp is ahead (a stamp
+// made by a later clock read than the frame's: never a wrapped, huge wait).
+std::uint64_t Since(std::uint64_t now, std::uint64_t then) { return now > then ? now - then : 0; }
+
 void Log(const std::string& line) { LOG_INFO(Core, "coop: rogue: {}", line); }
 void Say(const std::string& line) {
     Log(line);
@@ -255,7 +259,7 @@ std::string_view Trim(std::string_view s) {
 
 // ---- the commands (under g_mutex) ----
 
-void Kit(State& s, bool run = false) {
+void Kit(State& s, bool run = false, std::uint64_t now = 0) {   // (now: the frame's own clock, a frame step's call)
     if (CoopSave::TrialOn()) return Say("a run file is in already: /trial back first");
     if (!run && CoopSave::SessionLive()) return Say("the kit proof runs solo only (no Host/Join)");
     CoopHook::MapView v;
@@ -280,7 +284,7 @@ void Kit(State& s, bool run = false) {
         return Say(kSaveRefusedLine);
     }
     s.step = Step::kit_saving;
-    s.t0 = NowMs();
+    s.t0 = now != 0 ? now : NowMs();
     s.last = s.t0;
     s.menu_up = CoopPauseTab::GameMenuUp();
 }
@@ -359,9 +363,9 @@ void KitSaving(State& s, std::uint64_t now) {
         return Abort(s, kSaveOffLine);
     }
     const bool cooling = gate.gate == Gate::cooldown && !s.new_save;
-    if (!menu) (cooling ? s.cooled : s.waited) += now - s.last;
+    if (!menu) (cooling ? s.cooled : s.waited) += Since(now, s.last);
     s.last = now;
-    if (menu && !s.said_press && now - s.t0 > kMenuLineMs) {
+    if (menu && !s.said_press && Since(now, s.t0) > kMenuLineMs) {
         s.said_press = true;
         Say("close the menu: your game saves first, then the run starts.");
     }
@@ -379,11 +383,12 @@ void KitSaving(State& s, std::uint64_t now) {
         Log("kit: our autosave asked again (its window ended refused)");
         CoopSave::AskOwnAutoSave();
     }
-    if (now - s.looked < kSaveLookMs) return;
+    if (Since(now, s.looked) < kSaveLookMs) return;
     s.looked = now;
     const auto slot = NewSlot(s);
     if (!slot) {
-        if (s.waited > kSaveWaitMs || s.waited + s.cooled > kSaveCoolCapMs || now - s.t0 - s.cooled > kSaveCapMs) {
+        if (s.waited > kSaveWaitMs || s.waited + s.cooled > kSaveCoolCapMs ||
+            Since(Since(now, s.t0), s.cooled) > kSaveCapMs) {
             Abort(s, kSaveRefusedLine);
         }
         return;
@@ -392,7 +397,7 @@ void KitSaving(State& s, std::uint64_t now) {
         s.new_save = slot->second;
         s.new_save_at = now;
     }
-    if (now - s.new_save_at < kSaveSettleMs) return;
+    if (Since(now, s.new_save_at) < kSaveSettleMs) return;
     if (!CoopSave::HoldForTrip(s.own_dir)) return Abort(s, kSaveRefusedLine);
     s.slot_dir = slot->first;
     Log("kit: saved: story slot " + s.slot_dir);
@@ -527,9 +532,9 @@ void ArenaStep(State& s, std::uint64_t now) {
     if (phase == Phase::failed || phase == Phase::none) {   // (none: dropped on the title, or replaced)
         return Abort(s, "the map change to the arena " + s.scene + " was not taken by the game");
     }
-    if ((phase == Phase::asked || phase == Phase::taken || s.waited > 0) && in) s.waited += now - s.last;
+    if ((phase == Phase::asked || phase == Phase::taken || s.waited > 0) && in) s.waited += Since(now, s.last);
     s.last = now;
-    if (s.waited > kArenaWaitMs || now - s.t0 > CoopRogue::kGatherMaxMs) {
+    if (s.waited > kArenaWaitMs || Since(now, s.t0) > CoopRogue::kGatherMaxMs) {
         Abort(s, "the arena " + s.scene + " was not reached in " +
                      std::to_string((s.waited > kArenaWaitMs ? kArenaWaitMs : CoopRogue::kGatherMaxMs) / 1000) + " s");
     }
@@ -925,7 +930,7 @@ void SessionFrame(State& s, std::uint64_t now) {
     if (travel && !CoopSave::TrialOn() && s.step == Step::idle) {
         CoopHook::MapView v;
         if (!InGame(v)) return;   // (on the title: the join's own load of the host's save comes first)
-        Kit(s, true);
+        Kit(s, true, now);   // (fault 3: the wait starts on this frame's clock, as KitSaving below reads it)
         if (s.step != Step::kit_saving) {
             Log("run: our trip could not start: our run ends");
             g_run.Drop(now);

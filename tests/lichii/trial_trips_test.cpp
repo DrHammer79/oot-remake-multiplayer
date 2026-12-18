@@ -82,10 +82,12 @@
 // The two files' clock: the fake game's, so their waits take no real time.
 namespace {
 std::atomic<std::int64_t> g_fake_ms{1'000'000};
+// rca-trial-guest-nosave-0144 fault 3: the clock also moves by this much on each read (0: only World::Frame moves it)
+std::atomic<std::int64_t> g_tick_ms{0};
 }
 namespace std::chrono {
 struct coop_trial_clock {
-    static time_point<steady_clock> now() { return time_point<steady_clock>(milliseconds(g_fake_ms.load())); }
+    static time_point<steady_clock> now() { return time_point<steady_clock>(milliseconds(g_fake_ms += g_tick_ms)); }
 };
 }  // namespace std::chrono
 #define steady_clock coop_trial_clock
@@ -1071,6 +1073,58 @@ TEST_CASE("trial trips: a guest whose game did not save is refused once, not pul
     CHECK(g.notices.empty());
     host.SendRun(RS::gather, 8);   // the host's next run: taken
     CHECK(w.Until([&] { return World::InArena(); }));
+}
+
+// rca-trial-guest-nosave-0144 fault 3: a guest's Kit ran inside the frame step and stamped its wait with a later clock
+// read than the frame's own now: 'waited += now - last' wrapped and every guest was refused in its first frame.
+struct Ticking {   // the clock moves between two reads of one frame
+    Ticking() { g_tick_ms = 1; }
+    ~Ticking() { g_tick_ms = 0; }
+};
+
+TEST_CASE("trial trips: a guest's trip starts when the clock moves between two reads of a frame") {
+    World w("coop_trial_trips_guest_tick");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    const fs::path coop = save::coop_dir_of(g.own);
+    REQUIRE(w.Until([&] { return g.mounted == coop; }));
+    g.Load();
+    w.Frames(5);
+    g.mark = 301;
+    Ticking tick;
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK_FALSE(g.Said("your game did not save just now"));
+    CHECK(g.loaded_mark == 301);
+    host.SendRun(RS::idle, 0);
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(g.mounted == coop);
+}
+
+TEST_CASE("trial trips: a guest whose game does not save, the clock moving inside a frame: refused after the 10 s") {
+    World w("coop_trial_trips_refused_tick");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+    g.Load();
+    w.Frames(5);
+    g.autosave_on = false;
+    Ticking tick;
+    const std::int64_t sent = g_fake_ms.load();
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return g.Said("your game did not save just now"); }));
+    CHECK(g_fake_ms.load() - sent >= 10000);
+    CHECK(g.title_asks == 0);
 }
 
 TEST_CASE("trial trips: a slow guest still on its way home does not lose the host's next run") {
