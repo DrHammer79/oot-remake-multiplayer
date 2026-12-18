@@ -114,6 +114,7 @@
 #include "coop/net/path_mark.hpp"
 #include "coop/net/traffic.hpp"
 #include <bitset>
+#include "coop/protocol/codec.hpp"  // protocol::Error (last_check_error)
 #include "coop/protocol/messages.hpp"
 #include "coop/protocol/player_id.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
@@ -245,6 +246,16 @@ enum class State : std::uint8_t {
 };
 
 std::string_view to_string(State state);
+
+// Why the last send() / send_on() said false (fix-event-start-not-kept-0144); none after one that went out.
+enum class SendRefusal : std::uint8_t {
+  none,
+  not_connected,  // state() was not connected
+  check,          // the protocol's own check refused it: type/channel/sender, or its body in encode (last_check_error())
+  switched_off,   // its sync switch is off (build-sync-net-lanes-0144 P2)
+  over_budget,    // over the send cap, a sheddable lane waits (P1)
+  link,           // the encoded send itself failed
+};
 
 enum class EventKind : std::uint8_t {
   welcomed,        // the first WELCOME: `welcome` is set
@@ -462,6 +473,9 @@ class Client {
   bool send(const protocol::Message& message);
   // Same, on a channel the message type allows (TEST_PAYLOAD on 0 or 3).
   bool send_on(const protocol::Message& message, std::uint8_t channel);
+  // Why the last send() / send_on() said false (none after one that went out), and the check's error for check.
+  SendRefusal last_send_refusal() const { return last_refusal_; }
+  protocol::Error last_check_error() const { return last_check_error_; }
 
   // Sends CHAT. False for empty text, more than kMaxChatChars characters,
   // text the protocol refuses (bad UTF-8, control characters), or when not
@@ -644,6 +658,8 @@ class Client {
   _ENetHost* host_ = nullptr;
   _ENetPeer* peer_ = nullptr;
   State state_ = State::idle;
+  SendRefusal last_refusal_ = SendRefusal::none;
+  protocol::Error last_check_error_ = protocol::Error::none;
   bool ever_welcomed_ = false;
   std::uint8_t player_number_ = 0;
 
