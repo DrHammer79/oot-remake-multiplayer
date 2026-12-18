@@ -472,7 +472,7 @@ struct World {
             g_state = State{}, g_run = CoopRogue::Run{}, g_in_arena = false, g_said_state = RS::idle;
             g_busy = false, g_base = Base{}, g_problem_at = 0, g_done_run_id = 0, g_me_set = false, g_poll_at = 0;
             g_view_on = false, g_view.reset(), g_local_frames = 0, g_local_since = 0;
-            g_other_host = false, g_other_host_at = 0;
+            g_other_host = false, g_other_host_at = 0, g_run_host = 0;
         }
         CoopRogue::SetRunOn(false, false);
         CoopRogue::SetFlagsLocal(false);
@@ -1408,6 +1408,41 @@ TEST_CASE("fix-trial-host-cancel-wait-0145: the host cancels while we wait on th
     w.Frames(250);
     CHECK(w.Home());
     CHECK(CountSince(from, "kit restored") == 1);
+}
+
+// review-0144-ig: a player that cleared a run of its own earlier and is named host by a migration has not cancelled
+// the run we play: its old clear on record is not the host's cancel (the 10 s rule and its take-over as before).
+TEST_CASE("fix-trial-host-cancel-wait-0145: a new host whose old clear is on record does not cancel the run we play") {
+    World w("coop_trial_trips_host_cancel_migrate");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    Peer& next = w.AddPeer("next");   // (before us: the server names it host when the host leaves)
+    g.GoTitle();
+    w.Join();
+    REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+    g.Load();
+    w.Frames(5);
+    next.SendRun(RS::over, 3);        // an old run of its own on the wire, then its clear
+    w.Frames(10);
+    next.SetValue("trial_run", {});
+    w.Frames(10);
+    REQUIRE(CoopModData::Cleared(next.client->player_number(), CoopModData::kCoopModId, "trial_run"));
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    const std::size_t from = g_log_lines.size();
+    w.peers.front()->client.reset();   // the host is gone: the server names 'next'
+    w.peers.erase(w.peers.begin());
+    REQUIRE(w.Until([&] { return CoopLobby::Now().host == next.client->player_number(); }, 20000));
+    w.Frames(20);
+    CHECK(World::Run() == RS::gather);
+    CHECK(CountSince(from, "the host cancelled its run") == 0);
+    next.SendRun(RS::gather, 7);       // its take-over goes out: we play on
+    w.Frames(10);
+    CHECK(World::Run() == RS::gather);
+    CHECK(CountSince(from, "a disconnect") == 0);
 }
 
 namespace {

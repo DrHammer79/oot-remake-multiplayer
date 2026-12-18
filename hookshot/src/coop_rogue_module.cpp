@@ -157,6 +157,9 @@ std::uint32_t g_done_run_id = 0;  // a guest: the run it has left (the host's va
 // rca-trial-stale-run-rejoin-0144: an owner its session names a guest: since when another player hosts (OwnerUnderHost)
 bool g_other_host = false;
 std::uint64_t g_other_host_at = 0;
+// review-0144-ig: a guest: the host whose trial_run we last mirrored (HostCleared reads only that player's clear: a new
+// host after a migration whose own old run's clear is still on record has not cancelled the run we play).
+std::uint8_t g_run_host = 0;
 CoopRogue::MeInfo g_me_sent;      // trial_me as last set
 bool g_me_set = false;
 std::uint64_t g_me_at = 0;
@@ -902,7 +905,7 @@ std::optional<CoopRogue::RunInfo> HostRun() {
 bool HostCleared() {
     if (!CoopSave::SessionLive() || WeHost()) return false;
     const std::uint8_t host = HostNumber();
-    return host != 0 && CoopModData::Cleared(host, CoopModData::kCoopModId, "trial_run");
+    return host != 0 && host == g_run_host && CoopModData::Cleared(host, CoopModData::kCoopModId, "trial_run");
 }
 
 // A guest: the host has a run on we have not left.
@@ -1049,6 +1052,7 @@ void OwnerUnderHostFrame(const State& s, std::uint64_t now, bool live) {
         Log("run: " + who + " hosts our run now: we follow it (run " + std::to_string(r.run_id) + ", " +
             CoopRogue::StateName(in->state) + ", wave " + std::to_string(in->wave) + ")");
         g_run.Mirror(*in, now);
+        g_run_host = seen.host;
         g_other_host = false;
     } else if (u == CoopRogue::UnderHost::end) {
         Log("run: our session changed (" + who + " hosts, run " + std::to_string(r.run_id) +
@@ -1111,6 +1115,7 @@ void SessionFrame(State& s, std::uint64_t now) {
     const bool was_idle = g_run.Idle();
     const std::uint32_t was_id = was_idle ? 0 : g_run.Now(now).run_id;
     g_run.Mirror(*in, now);
+    g_run_host = HostNumber();
     if (was_idle) {
         g_said_state = RS::idle;
         g_said_wave = 0;
