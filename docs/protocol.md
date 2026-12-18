@@ -541,6 +541,20 @@ Every game shows the host's time of day ([time.md](time.md)).
 - `held` (protocol 25): the game's clock gate holds the host's clock ([time.md](time.md), "Clock gate"). Each guest holds its clock to that word; the host takes no jump while held.
 - The server relays it to everyone else like `CHAT`, with the sender's number in the player field.
 
+### Trial worlds (Trial of Courage runs, protocol stays 27, no server change)
+
+A Trial of Courage run is its own world, though its field arena is a story scene (`HyruleField_Adult`). A game that
+plays its run file names every scene it sends as `T~` + the scene (`T~HyruleField_Adult`); a game in its story sends
+the bare name, as before. Only the client's two funnels convert (`coop/protocol/scene_world.hpp`, used by
+`coop/net/src/client.cpp` on sending and at the head of the receive path), for every scene string of every message
+(the `scene` members, `JOIN_PARTNER`'s target and the sample a `LOCAL_SAMPLE` carries). Inside a game a scene of the
+other world reads `~` + the scene: never a game scene, so it is elsewhere for puppets, made enemies, hits, drops,
+lifting, teleports and DBNO. The server and relays see opaque strings and keep scene-scoped tables by the exact
+string, so a run and the story never share one; labels (party list, lobby tab, Players page) show the bare place. A
+`TIME_OF_DAY` from a player whose newest sample is in the other world is not taken; every game in a circle arena sets
+dusk itself. A game with no run sends and reads every byte as before. An older game reads `T~` + name as an unknown
+scene (elsewhere): no puppet, no enemies, its party list may show the raw name.
+
 ### Flag heal (`FLAG_DIGEST`, `FLAG_DIGEST_ASK`, design-flag-heal-0142, no protocol bump)
 
 Nothing ever compared the games after the flag flow above: a lost answer at a host change, a write the game kept refusing or a hold that never ended left a player without an item until "Resync from host" ([flags.md](flags.md), "Flag heal").
