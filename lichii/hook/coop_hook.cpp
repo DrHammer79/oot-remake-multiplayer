@@ -2424,17 +2424,25 @@ public:
             // wrote its own lower max back before the object walk raised Link (a container another player took),
             // the drop is ours alone and the flag stays low, and that container was lost to this player for good.
             // Not while a hold lowers it (rows 136/137, 181): that hold's value wins.
-            std::optional<std::int32_t> walk_max =
+            // fix-trial-host-maxlife-0145: in a Trial of Courage run the group's maximum is the story's (flags stay
+            // local there): held, so a run's Link keeps the run's hearts (the kit's 12, its own picks).
+            const auto walk = CoopObjects::WalkMaxLifeOf(
                 max_life && max_life->kind == coop::protocol::FlagKind::int32
                     ? std::optional<std::int32_t>(static_cast<std::int32_t>(max_life->value))
-                    : std::nullopt;
-            if (session_ && walk_max && !session_->held_lower(coop::protocol::FlagKey{0xfbe01da1u, 0})) {
-                if (const auto group = session_->group_int(coop::protocol::FlagKey{0xfbe01da1u, 0});
-                    group && *group > *walk_max) {
-                    walk_max = group;
+                    : std::nullopt,
+                session_ ? session_->group_int(coop::protocol::FlagKey{0xfbe01da1u, 0}) : std::nullopt,
+                session_ && session_->held_lower(coop::protocol::FlagKey{0xfbe01da1u, 0}).has_value(),
+                CoopRogue::FlagsLocal());
+            {
+                static std::int32_t held_logged = -1;  // the session frame's thread only
+                if (walk.held_story && *walk.held_story != held_logged) {
+                    LOG_INFO(Core, "coop: objects: our Link's max life stays {} (held: a story value in a run: the "
+                                   "group's {} is the story save's)",
+                             walk.max.value_or(-1), *walk.held_story);
                 }
+                held_logged = walk.held_story.value_or(-1);
             }
-            CoopObjects::SetMaxLife(walk_max);
+            CoopObjects::SetMaxLife(walk.max);
             // Boss cutscenes (coop_boss_scenes.h): the one shared heart container sees our maximum and may set it.
             const bool known = max_life && max_life->kind == coop::protocol::FlagKind::int32;
             CoopBoss::SetMaxLife(known ? std::optional<std::int32_t>(static_cast<std::int32_t>(max_life->value))

@@ -1050,6 +1050,18 @@ GivenFate StaleGivenFate(const GivenAsk& a);
 // ours (at most 20 hearts), else nothing. Never lowers it.
 inline constexpr std::int32_t kMostLifeQuarters = coop::host::kMostMaxLife;   // (game_items.hpp: one value)
 std::optional<std::int32_t> RaisedMaxLife(std::int32_t link_max, std::int32_t flag);
+// Row 218 + fix-trial-host-maxlife-0145: the MaxLife the object walk raises our Link to (the `flag` RaisedMaxLife
+// takes): our game's PlayerStatus.MaxLife, or the group's maximum as the flag watcher knows it when that is higher
+// (a container another player took that our game wrote its lower max back over). Not while a hold lowers it (rows
+// 136/137, 181). Not in a Trial of Courage run (`run_local`, CoopRogue::FlagsLocal): flags stay local there, and the
+// watcher's group maximum is the story's (56 while the run file has the kit's 12); it is `held_story` instead, for
+// the log, and the run keeps its own hearts. No flag read: nothing.
+struct WalkMaxLife {
+    std::optional<std::int32_t> max;         // what the walk compares with our Link's max
+    std::optional<std::int32_t> held_story;  // the group's higher story value a run did not take
+};
+WalkMaxLife WalkMaxLifeOf(std::optional<std::int32_t> flag, std::optional<std::int32_t> group, bool lowered_hold,
+                          bool run_local);
 // Rows 136/137: the host loaded an older save and its FLAG_RESET lowered MaxLife while our Link stood in a scene
 // (FlagWatcher::reset_lowered). The component keeps the replaced save's max and writes it back, which the max rule
 // would send to the whole group. The max (and life, held to it) to write into the component: `lower_to` when it is
