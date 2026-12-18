@@ -488,6 +488,17 @@ class Masking(unittest.TestCase):
             events = pr.read_run(str(log), pr.Mask(), USER, PC, [])[1]
         self.assertEqual([len(e["line"]) for e in events.values()], [700, 700, 700])
 
+    def test_desktop_mode_advice_filter35(self):
+        head = ("[hos host] coop: multiplayer tab: local co-op: launcher: 0 started, 0 ran already, 1 did not start; "
+                "restart asked [], restarted [], lost [], not refit [%s]: ")
+        why = ("Local co-op on one Steam Deck needs Desktop Mode (or a docked screen in Desktop Mode): "
+               "Game Mode shows one game window at a time.")
+        self.assertEqual(pr.line_kind(head % "" + why), "")
+        self.assertEqual(pr.line_kind(head % "1" + why), "")
+        for l in (head.replace("lost []", "lost [2]") % "" + why, head % "" + "python3 was not found",
+                  head % "" + "Squadala's program was not found", head % "" + why + " More."):
+            self.assertEqual(pr.line_kind(l), "problem", l)
+
     def test_crash_record_age_0141(self):
         with tempfile.TemporaryDirectory() as d:
             old = Path(d) / "crash-20261119T180000Z.txt"
