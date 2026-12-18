@@ -220,6 +220,7 @@ struct Game {
     bool title = false;
     bool remount_ok = true;
     int to_title = 0, saving = 0, link_in = 0;
+    int refuse = 0;                    // rca-trial-guest-again-0144: frames the menu trip to the title gives up at once
     bool auto_load = false;
     bool no_press = false;             // Continue is not pressed yet: the title stays up
     // build-trial-start-cooldown-0144: the gate as Hookshot's RequestHostAutoSave answers our own ask (hook_gate):
@@ -315,6 +316,7 @@ struct Game {
         if (saving > 0 && !menu && !title && !formed && --saving == 0 && !never_write) Autosave();
         if (leave_frames > 0 && --leave_frames == 0) formed = false;
         if (to_title > 0 && --to_title == 0) GoTitle();
+        if (refuse > 0) --refuse;
         CoopSave::NoteTitle(title);
         if (link_in > 0) --link_in;
         if (!asked_scene.empty() && !title) scene = std::exchange(asked_scene, {});
@@ -447,6 +449,8 @@ struct World {
         }
         CoopRogue::SetRunOn(false, false);
         CoopRogue::SetFlagsLocal(false);
+        CoopRogue::SetTripSafe(false);
+        CoopRogue::SetReviveAll(false);
         CoopModData::Frame(nullptr, 0);
         CoopGoldMode::SetRaceDir(dir / "gold-race");
         CoopGoldMode::SetOwnKey({1, 2, 3});
@@ -560,8 +564,10 @@ bool CoopObjects::AskRoguePullBack() { return false; }
 bool CoopPauseTab::GameMenuUp() noexcept { return g_game->menu; }
 void CoopPauseTab::ToTitle() noexcept {
     ++g_game->title_asks;
+    if (g_game->refuse > 0) return;   // (the menu trip gave up: the cursor never got there)
     if (!g_game->title) g_game->to_title = 4;
 }
+bool CoopPauseTab::GoingToTitle() noexcept { return g_game->to_title > 0; }
 bool CoopTeleport::MapChange(std::string scene, std::string) {
     g_game->asked_scene = std::move(scene);
     return true;
@@ -1246,6 +1252,70 @@ TEST_CASE("trial trips: a slow guest still on its way home does not lose the hos
     }
     CHECK(World::Now() == Step::back_to_title);
     REQUIRE(w.Until([&] { return World::InArena() && CoopRogueModule::g_run.Now(0).run_id == 8; }));
+    CHECK(save::is_trial_dir(g.mounted));
+}
+
+namespace {
+// A guest in the host's run 7, at its result (rca-trial-guest-again-0144).
+void GuestAtResult(World& w, Peer& host) {
+    Game& g = w.game;
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+    g.Load();
+    w.Frames(5);
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK_FALSE(CoopRogue::TripSafe());   // (the run's rules in the arena)
+    host.SendRun(RS::result, 7);
+    REQUIRE(w.Until([&] { return World::Run() == RS::result; }));
+    CHECK(CoopRogue::TripSafe());
+    CHECK(CoopRogue::ReviveAll());
+}
+}  // namespace
+
+TEST_CASE("rca-trial-guest-again-0144 T1/T3: a guest's Again whose menu trip gives up is asked again, safe, into the run") {
+    World w("coop_trial_trips_guest_again_retry");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    GuestAtResult(w, host);
+    g.refuse = 200;   // 10 s: the menu trip to the title gives up (the cursor never got there)
+    host.SendRun(RS::gather, 8);
+    REQUIRE(w.Until([&] { return World::Now() == Step::again_to_title; }));
+    w.Frames(2);
+    CHECK(World::Run() == RS::gather);
+    CHECK(CoopRogue::TripSafe());   // T3: the run in gather, our trip on: every Link up and ours shielded
+    CHECK(CoopRogue::ReviveAll());
+    const int asks = g.title_asks;
+    // well inside Again's 35 s (700 frames): the title asked again once the menu trip can go
+    REQUIRE(w.Until([&] { return World::InArena() && CoopRogueModule::g_run.Now(0).run_id == 8; }, 600));
+    CHECK(g.title_asks > asks);
+    CHECK(save::is_trial_dir(g.mounted));
+    CHECK_FALSE(CoopRogue::TripSafe());   // (the new run's arena: its rules again)
+    CHECK_FALSE(g.Said("you missed the start"));
+}
+
+TEST_CASE("rca-trial-guest-again-0144 T2: a guest's Again that never reaches the title: home, kept home, joined late") {
+    World w("coop_trial_trips_guest_again_fail");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    GuestAtResult(w, host);
+    g.refuse = 760;   // 38 s: past Again's 35 s
+    host.SendRun(RS::gather, 8);
+    REQUIRE(w.Until([&] { return World::Now() == Step::back_to_title; }, 900));
+    for (int i = 0; i < 20; ++i) {   // F2: the host's gather (the same new id) is not put over our way home
+        w.Frame();
+        REQUIRE(World::Now() == Step::back_to_title);
+        CHECK(World::Run() == RS::leaving);
+        CHECK(CoopRogue::TripSafe());
+    }
+    REQUIRE(w.Until([&] { return World::InArena() && CoopRogueModule::g_run.Now(0).run_id == 8; }, 3000));
+    CHECK(g.Said("you missed the start: joining the run now."));
     CHECK(save::is_trial_dir(g.mounted));
 }
 

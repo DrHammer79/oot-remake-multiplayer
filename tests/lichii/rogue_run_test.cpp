@@ -600,3 +600,21 @@ TEST_CASE("rogue run P1: AddXp fills the party level (design-rogue-levelup 4.0),
     m.Mirror(in, T0);
     CHECK(m.AddXp(100, 1) == 0);          // (a guest's game never adds)
 }
+
+TEST_CASE("rca-trial-guest-again-0144 T3: the run's safe window: result, the way home, our own trips to the title") {
+    using CoopRogue::RunState;
+    using CoopRogue::TripStep;
+    using CoopRogue::TripSafe;
+    for (const TripStep t : {TripStep::none, TripStep::kit_to_title, TripStep::again_to_title, TripStep::back_to_title}) {
+        CHECK_FALSE(TripSafe(RunState::idle, t));   // no run: every byte as before (solo story play)
+        CHECK(TripSafe(RunState::result, t));
+        CHECK(TripSafe(RunState::leaving, t));
+        for (const RunState s : {RunState::gather, RunState::countdown, RunState::waves, RunState::over}) {
+            CHECK(TripSafe(s, t) == (t != TripStep::none));
+        }
+    }
+    CoopRogue::SetTripSafe(true);
+    CHECK(CoopRogue::TripSafe());
+    CoopRogue::SetTripSafe(false);
+    CHECK_FALSE(CoopRogue::TripSafe());
+}
