@@ -22,7 +22,7 @@
 //    (addr::kIconPartMake on a 0x40 part whose +0x20 is the part layout holding P_ReplaceIcon_00: it makes the picture
 //    and its shadow, P_ReplaceIconSh_00) and set as the item choice's fill sets them (addr::kIconPartSet: "<name>" and
 //    "<name>_Sh" from UI/Tex/Icon, the game's texture load; hidden until loaded). The offer's icon name: PictureOf (only
-//    names of the game's 128 icons; a row with no fitting icon shows the frame and name only, N_ReplaceIcon_00 hidden).
+//    names of the game's 128 icons; every row has one, a stand-in where the game has no fitting icon: fault 12).
 //    Both functions' first words are checked (addr::kIconWords): another word = no pictures, said once. The objects are
 //    made once per layout in the UI screens' heap (fault 9) and dropped (never called again) when the layout changes or the
 //    screen is made again (ForgetPictures); a load sets their names again (DropPictures).
@@ -75,6 +75,8 @@ inline constexpr std::array<std::pair<std::uint64_t, std::uint32_t>, 4> kIconWor
 
 // The game's icon name an offer shows (row id, the level it would become); "" none.
 std::string_view PictureOf(std::uint8_t id, int level);
+// A row with no picture (an id of another version): its log line the first time it is offered, then "" (any thread).
+std::string NoPictureLine(std::uint8_t id, std::string_view name);
 inline constexpr int kLines = 2;
 // The widest card line (CoopNativeUi::Width, hundredths of an em): 3000 of the 3840-wide layout, 60 an em at the line's
 // full size (coop_party_hud.h kLabelEm 45 at scale 0.75).
