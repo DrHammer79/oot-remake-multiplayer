@@ -58,7 +58,8 @@ constexpr std::array<lv::Row, 9> kDevTable{{
 
 // (P4: the dev rows' pictures, the game's icons)
 constexpr std::array<const char*, kDevTable.size()> kDevPictures{
-    "Item_Bomb", "Item_DinFire", "Item_DekuNut", "Item_Bombchu", "", "Item_FairyBless_MP", "", "", ""};
+    "Item_Bomb", "Item_DinFire", "Item_DekuNut", "Item_Bombchu", "Item_Bottle_RedPotion", "Item_FairyBless_MP",
+    "Item_Bottle_Milk", "Item_Bottle_GreenPotion", "Item_Quiver_Small"};   // (the stand-ins of PictureOf)
 
 std::string NameOf(std::uint8_t id) {
     for (const lv::Row& r : kDevTable) {
@@ -88,10 +89,38 @@ std::string LineText(int line, int box) {
     return b;
 }
 
-// Only names of the game's own UI/Tex/Icon (1.1.1: 128 icons and NoImage; read from the .nup's file list 12-14). No
-// icon of a heart container, a refill or a stat: those rows show the frame and the name only.
+// Only names of the game's own UI/Tex/Icon (1.1.1: 128 icons and NoImage; read from the .nup's file list 12-14). Every row
+// has one (rca-trial-pick-picture-0144 fault 12: a row with none showed an empty frame): the game has no icon of a heart
+// container, a refill or a stat, so those rows show the nearest of its own icons, the stand-ins below.
+namespace {
+
+// Stand-ins (rca-trial-pick-picture-0144): one line per row, so a later real picture (a pack-made heart) is a one-line
+// swap. Grants and fillers by id, arsenal rows by their id.
+constexpr std::array<std::pair<std::uint8_t, std::string_view>, 4> kStandInGrants{{
+    {lv::kGrantHeart, "Item_Bottle_RedPotion"},
+    {lv::kFillerHeart, "Item_Bottle_Milk"},
+    {lv::kFillerMagic, "Item_Bottle_GreenPotion"},
+    {lv::kFillerAmmo, "Item_Quiver_Small"},
+}};
+constexpr std::array<std::pair<std::string_view, std::string_view>, 9> kStandInRows{{
+    {"heart_vessel", "Item_Bottle_RedPotion"},
+    {"magic_font", "Item_Bottle_GreenPotion"},
+    {"fairys_favor", "Item_Bottle_Fairy"},
+    {"fairy_fountain", "Item_Bottle_Fairy"},
+    {"embrace", "Item_Bottle_Fairy"},
+    {"great_fairys_gift", "Item_Bottle_BluePotion"},
+    {"fortitude", "Weapon_Shield_Hylian"},
+    {"magnet", "Weapon_Lure"},
+    {"swiftness", "Armor_Child_Mask_Bunny"},
+}};
+
+}  // namespace
+
 std::string_view PictureOf(std::uint8_t id, int level) {
     const int l = std::max(level, 1);
+    for (const auto& [grant, icon] : kStandInGrants) {
+        if (grant == id) return icon;
+    }
     switch (id) {
     case lv::kGrantMagic: return l >= 2 ? "Item_FairyBless_MPDouble" : "Item_FairyBless_MP";
     case lv::kGrantDefence: return "Item_FairyBless_DefenseDouble";
@@ -108,7 +137,7 @@ std::string_view PictureOf(std::uint8_t id, int level) {
     case lv::kGrantBoomerang: return "Item_Boomerang";
     default: break;
     }
-    // (P2 combos: a partner's picture; fairy_fountain and embrace have none, as their partners)
+    // (P2 combos: a partner's picture; fairy_fountain and embrace: the stand-ins above)
     static constexpr std::array<std::pair<std::string_view, std::string_view>, 68> kArsenal{{
         {"bomb_bloom", "Item_Bomb"},
         {"megaton_tremor", "Item_Hammer"},
@@ -184,10 +213,23 @@ std::string_view PictureOf(std::uint8_t id, int level) {
         {"flame_bloom", "Item_Bomb"},
     }};
     const std::string_view a = lv::ArsenalId(id);
+    if (a.empty()) return {};
     for (const auto& [row, icon] : kArsenal) {
-        if (!a.empty() && a == row) return icon;
+        if (a == row) return icon;
+    }
+    for (const auto& [row, icon] : kStandInRows) {
+        if (a == row) return icon;
     }
     return {};
+}
+
+std::string NoPictureLine(std::uint8_t id, std::string_view name) {
+    static std::mutex mutex;
+    static std::array<bool, 256> said{};
+    if (!PictureOf(id, 1).empty()) return {};
+    std::lock_guard lock(mutex);
+    if (std::exchange(said[id], true)) return {};
+    return "rogue: pick screen: no picture for kind " + std::to_string(id) + " " + std::string(name);
 }
 
 namespace {
@@ -401,7 +443,10 @@ bool Screen::Fill(nui::Game& game, std::uint64_t screen, const Shown& s, bool al
         if (all || shown_->slots[i] != s.slots[i]) show(slot_[i], s.slots[i]);
         if (all) show(count_[i], false);
         if (all || shown_->pictures[i] != s.pictures[i]) {
-            show(picture_[i], !s.pictures[i].empty() && SetPicture(game, i, s.pictures[i]));
+            const bool pic = !s.pictures[i].empty() && SetPicture(game, i, s.pictures[i]);
+            // (fault 12: a picture not shown is said, once per slot and name; no picture part or a failed set)
+            if (!pic && !s.pictures[i].empty()) Say("slot " + std::to_string(i) + " picture " + s.pictures[i] + " not shown");
+            show(picture_[i], pic);
         }
     }
     if (all || shown_->arrows != s.arrows) {

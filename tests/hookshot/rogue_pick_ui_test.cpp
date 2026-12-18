@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "coop_form_swap_screen.h"
@@ -389,8 +390,6 @@ TEST_CASE("rogue pick ui P4: the game's icon name of an offer") {
     CHECK(ru::PictureOf(lv::kGrantSlingshot, 1) == "Weapon_Range_SlingShot");
     CHECK(ru::PictureOf(lv::kGrantMagic, 2) == "Item_FairyBless_MPDouble");
     CHECK(ru::PictureOf(lv::kGrantMirrorShield, 1) == "Weapon_Shield_Mirror");
-    CHECK(ru::PictureOf(lv::kGrantHeart, 1).empty());     // (the game has no heart icon: name only)
-    CHECK(ru::PictureOf(lv::kFillerAmmo, 1).empty());
     CHECK(ru::PictureOf(0, 1).empty());
 }
 
@@ -505,6 +504,8 @@ TEST_CASE("rca-trial-levelup-crash-0144 fault 9: no readable heap or a full one:
         const auto lines = screen.TakeLines();
         CHECK(Has(lines, readable ? "rogue: pick screen: pictures off: heap full: ui screens' heap"
                                   : "rogue: pick screen: pictures off: no heap"));
+        CHECK(Has(lines, "rogue: pick screen: slot 0 picture Item_Bomb not shown"));   // (fault 12: never silent)
+        CHECK_FALSE(Has(lines, "rogue: pick screen: slot 1 picture"));
     }
     FakeGame g;   // (a readable heap with room: the line names it)
     g.IconWords();
@@ -581,4 +582,72 @@ TEST_CASE("rogue pick ui W1b: the arms' and the weapon rows' pictures") {
         if (lv::ArsenalId(r.id) == "master_edge") CHECK(ru::PictureOf(r.id, 1) == "Weapon_Sword_Master");
         if (lv::ArsenalId(r.id) == "great_edge") CHECK(ru::PictureOf(r.id, 1) == "Weapon_Sword_Biggoron");
     }
+}
+
+// The game's own UI/Tex/Icon (1.1.1), all 129 files, read from the .nup's file list 12-18 (tools/puppet_pack/nup.py
+// listdir): a picture name not in it is an empty frame in game (rca-trial-pick-picture-0144 fault 12).
+constexpr std::array<std::string_view, 129> kGameIcons{
+    "Animal_Fish_Bass", "Armor_Adult_Gauntlet_Gold", "Armor_Adult_Gauntlet_Silver", "Armor_Adult_Goron",
+    "Armor_Adult_HeavyBoot", "Armor_Adult_HoverBoot", "Armor_Adult_Normal", "Armor_Adult_Zora",
+    "Armor_Child_Gauntlet_Goron", "Armor_Child_Mask_Amiibo0", "Armor_Child_Mask_Amiibo1", "Armor_Child_Mask_Bunny",
+    "Armor_Child_Mask_Gerudo", "Armor_Child_Mask_Goron", "Armor_Child_Mask_Keaton", "Armor_Child_Mask_Skull",
+    "Armor_Child_Mask_Spooky", "Armor_Child_Mask_Truth", "Armor_Child_Mask_Zora", "Armor_GlassTruth",
+    "Item_AgonyStone", "Item_AlarmCucco", "Item_Arrow_Fire", "Item_Arrow_Fire_PouchIcon", "Item_Arrow_Ice",
+    "Item_Arrow_Ice_PouchIcon", "Item_Arrow_Light", "Item_Arrow_Light_PouchIcon", "Item_Arrow_Normal",
+    "Item_Arrow_Normal_PouchIcon", "Item_Bomb", "Item_BombBag_Large", "Item_BombBag_Medium", "Item_BombBag_Small",
+    "Item_Bombchu", "Item_Boomerang", "Item_Bottle", "Item_Bottle_BigPoe", "Item_Bottle_BlueFire",
+    "Item_Bottle_BluePotion", "Item_Bottle_Bug", "Item_Bottle_Fairy", "Item_Bottle_Fish", "Item_Bottle_GreenPotion",
+    "Item_Bottle_HalfMilk", "Item_Bottle_Letter", "Item_Bottle_Milk", "Item_Bottle_Poe", "Item_Bottle_RedPotion",
+    "Item_BrokenSword", "Item_BulletBag_Large", "Item_BulletBag_Medium", "Item_BulletBag_Small", "Item_ClaimCheck",
+    "Item_CojiroCucco", "Item_DekuNut", "Item_DekuSeed", "Item_DekuStick", "Item_DinFire", "Item_Dungeon_BossKey",
+    "Item_Dungeon_Compass", "Item_Dungeon_Map", "Item_Dungeon_SmallKey", "Item_EyeDrop", "Item_EyeballFrog",
+    "Item_FairyBless_DefenseDouble", "Item_FairyBless_MP", "Item_FairyBless_MPDouble", "Item_FaroreWind",
+    "Item_FishingRod", "Item_Hammer", "Item_Hammer_PouchIcon", "Item_Hookshot", "Item_Longshot", "Item_MagicBean",
+    "Item_NayruLove", "Item_NutBag_Large", "Item_NutBag_Medium", "Item_NutBag_Small", "Item_Ocarina_Fairy",
+    "Item_Ocarina_Time", "Item_Ocarina_Time_PouchIcon", "Item_OddMushroom", "Item_OddPowder", "Item_PoacherSaw",
+    "Item_PocketCucco", "Item_PocketEgg", "Item_Prescription", "Item_Quiver_Large", "Item_Quiver_Medium",
+    "Item_Quiver_Small", "Item_Scale_Gold", "Item_Scale_Silver", "Item_ScrubBusinessSeed", "Item_StickBag_Large",
+    "Item_StickBag_Medium", "Item_StickBag_Small", "Item_Token_Gerudo", "Item_Token_Gold", "Item_Wallet_Large",
+    "Item_Wallet_Medium", "Item_Wallet_Small", "Item_WeirdEgg", "Item_ZeldaLetter",
+    "Land_Gerudo_HorsebackArcheryTarget_A_01", "Obj_Armor_Child_Normal", "Obj_Rupee_Blue", "Obj_Rupee_Gold",
+    "Obj_Rupee_Green", "Obj_Rupee_Purple", "Obj_Rupee_Red", "Obj_Shop_TargetPrize_A_01",
+    "Obj_ZoraDomain_DivingGame_A_01", "Pouch_FishingRod_SinkingLure", "Pouch_Range_BowAndArrow_Fire",
+    "Pouch_Range_BowAndArrow_Ice", "Pouch_Range_BowAndArrow_Light", "Weapon_Lure", "Weapon_Range_Bow",
+    "Weapon_Range_SlingShot", "Weapon_Shield_Deku", "Weapon_Shield_Hylian", "Weapon_Shield_Mirror",
+    "Weapon_SinkingLure", "Weapon_Sword_Biggoron", "Weapon_Sword_BrokenGiant", "Weapon_Sword_Giant",
+    "Weapon_Sword_Kokiri", "Weapon_Sword_Master",
+};
+
+TEST_CASE("rca-trial-pick-picture-0144 fault 12: every row of the table has a picture of the game's own icons") {
+    namespace lv = CoopRogueLevel;
+    namespace ar = CoopRogueArsenal;
+    const auto in_game = [](std::string_view name) {
+        return std::find(kGameIcons.begin(), kGameIcons.end(), name) != kGameIcons.end();
+    };
+    for (std::size_t i = 0; i < ar::kRows.size(); ++i) {   // (live and trial rows: the dev pick shows trial ones)
+        const auto id = static_cast<std::uint8_t>(i + 1);
+        for (int level = 1; level <= ar::kRows[i].max_level; ++level) {
+            CAPTURE(std::string(ar::kRows[i].id));
+            CAPTURE(level);
+            const std::string_view pic = ru::PictureOf(id, level);
+            CHECK_FALSE(pic.empty());
+            CHECK(in_game(pic));
+        }
+    }
+    for (const auto& r : lv::Table()) {   // (grants and fillers too)
+        for (int level = 1; level <= r.max_level; ++level) {
+            CAPTURE(std::string(r.name));
+            CAPTURE(level);
+            const std::string_view pic = ru::PictureOf(r.id, level);
+            CHECK_FALSE(pic.empty());
+            CHECK(in_game(pic));
+        }
+    }
+    CHECK(ru::PictureOf(lv::kGrantHeart, 1) == "Item_Bottle_RedPotion");   // (the stand-ins: no heart icon in the game)
+    CHECK(ru::PictureOf(lv::kFillerAmmo, 1) == "Item_Quiver_Small");
+    // An id of another version: no picture, said once.
+    CHECK(ru::PictureOf(0, 1).empty());
+    CHECK(ru::NoPictureLine(0, "?") == "rogue: pick screen: no picture for kind 0 ?");
+    CHECK(ru::NoPictureLine(0, "?").empty());
+    CHECK(ru::NoPictureLine(lv::kGrantHeart, "Heart Container").empty());   // (a row with a picture: no line)
 }

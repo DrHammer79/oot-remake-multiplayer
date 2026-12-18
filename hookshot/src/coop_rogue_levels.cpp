@@ -156,6 +156,9 @@ pk::Pick RollPick(const Levels& L, const CoopRogue::RunInfo& info, int level, st
         p.names.push_back(r != nullptr ? OfferName(me, *r) : std::string("?"));
         const int becomes = r != nullptr ? std::min(me.Owned(o.id) + 1, r->max_level) : 1;
         p.pictures.emplace_back(CoopRoguePickUi::PictureOf(o.id, becomes));
+        if (p.pictures.back().empty()) {   // (fault 12: never silent)
+            if (const auto line = CoopRoguePickUi::NoPictureLine(o.id, p.names.back()); !line.empty()) Log(line);
+        }
         p.abouts.push_back(r != nullptr && !r->caption.empty() ? CoopI18n::Tr(r->caption) : std::string());
         ids += (ids.empty() ? "" : ",") + std::to_string(o.id);
     }
