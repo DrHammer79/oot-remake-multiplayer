@@ -385,4 +385,24 @@ std::string StartProblem(const StartAsk& a) {
     return {};
 }
 
+LeaveAsk LeaveGate(bool owner, bool leave, RunState state, TripAt at) {
+    // (review-0144-gf: the wait for our save can be left at any time: nothing is mounted or written by us yet)
+    if (at == TripAt::saving) return LeaveAsk::cancel_save;
+    if (state == RunState::idle) return LeaveAsk::no_run;
+    if (owner == leave) return LeaveAsk::not_yours;
+    if (state == RunState::leaving) return LeaveAsk::already;
+    // (mid-trip only where the trip can be left: the title waiting for Continue, or nothing under way)
+    if (at == TripAt::busy) return LeaveAsk::wait;
+    return LeaveAsk::go;
+}
+
+bool LeftRun(bool said_left, const MeInfo& now, std::uint32_t run_id) { return !said_left && OutOf(now, run_id); }
+
+bool BackInRun(bool said_left, const MeInfo& now) { return said_left && now.phase == Phase::in_arena; }
+
+bool RejoinOpen(const std::optional<RunInfo>& host, std::uint32_t done_run_id) {
+    return host && done_run_id != 0 && host->run_id == done_run_id &&
+           (host->state == RunState::gather || host->state == RunState::countdown || host->state == RunState::waves);
+}
+
 }  // namespace CoopRogue

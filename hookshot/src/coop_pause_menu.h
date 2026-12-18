@@ -158,6 +158,8 @@ struct Request {
                       // design-rogue-core P1b: Game modes > Trial of Courage's Start run / End run (CoopRogueModule)
                       kTrialStart, kTrialEnd,
                       kTrialAgain,   // design-rogue-core P1c: the result's Again (its Back is kTrialEnd)
+                      // design-trial-guest-page-0145 P2, a guest: Leave run (the result's Back too) / Rejoin run
+                      kTrialLeave, kTrialRejoin,
                       // design-rando-settings-menu-0143 phase 5 (Q4): the Host page's Randomizer settings: the module
                       // puts the Mods tab on the randomizer's page and says where it is
                       kOpenRando,
@@ -259,6 +261,11 @@ struct Session {
         std::string result;           // P1c, at the result: "Wave 5   3:07   14 kills"
         bool record = false;          // and it is a new record
         bool shown = true;            // false: LICHII_COOP_TRIAL=0, no Trial of Courage row/page (build-unhide-trial-0144)
+        // design-trial-guest-page-0145 P2 (a guest): the host's run we are OUT of (its state and wave; 0: none), and
+        // our trip at a step that cannot be left (Leave run fixed for those seconds)
+        int host_state = 0;
+        int host_wave = 0;
+        bool trip_busy = false;
         bool operator==(const Trial&) const = default;
     };
     Trial trial;
@@ -581,7 +588,8 @@ private:
         kHvPlace,  // (Phase 2: the setup's Place row)
         kHvCopy,   // (Phase 3: the checklist's Copy setup)
         // design-rogue-core P1b: Game modes' Trial of Courage row and its page's rows
-        kOpenTrial, kTrialArena, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack
+        kOpenTrial, kTrialArena, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack,
+        kTrialLeave, kTrialRejoin   // design-trial-guest-page-0145 P2: a guest's rows
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
