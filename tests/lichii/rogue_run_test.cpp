@@ -276,7 +276,7 @@ TEST_CASE("rogue run: a host's trial_run takes a guest in only with LICHII_COOP_
 }
 
 TEST_CASE("rogue run: trial_me round trip and bad bytes") {
-    const MeInfo m{Phase::in_arena, 513, 3, 2};
+    const MeInfo m{Phase::in_arena, 513, 3, 2, 0};
     const Bytes b = PackMe(m);
     REQUIRE(b.size() == kMeWireSize);
     CHECK(b == Bytes{1, 2, 0x01, 0x02, 3, 2, 0, 0});
@@ -289,6 +289,30 @@ TEST_CASE("rogue run: trial_me round trip and bad bytes") {
     bad = b;
     bad[0] = 0;
     CHECK_FALSE(UnpackMe(bad));
+}
+
+TEST_CASE("rogue run: a cancelled guest's trial_me says out of the host's run in the old spare bytes") {
+    // build-trial-edge-gate-0144: no new phase (an older game's UnpackMe refuses one: 'needs an update' at Start).
+    const MeInfo out{Phase::idle, 0, 0, 0, OutTag(7)};
+    const Bytes b = PackMe(out);
+    REQUIRE(b.size() == kMeWireSize);
+    CHECK(b == Bytes{1, 0, 0, 0, 0, 0, 8, 0});
+    CHECK(UnpackMe(b) == out);
+    CHECK(UnpackMe(Bytes{1, 0, 0, 0, 0, 0, 0, 0})->out_run == 0);   // an older game: spare 0, never out
+    CHECK(OutOf(out, 7));
+    CHECK_FALSE(OutOf(out, 8));
+    CHECK_FALSE(OutOf(MeInfo{}, 7));
+    CHECK(OutTag(0xffffu) == 1);   // (never 0: run ids past 16 bits fold)
+    CHECK(OutTag(0xfffeu) == 0xffffu);
+    RunInfo host;
+    host.state = RunState::gather;
+    host.run_id = 7;
+    CHECK(OutRunOf(host, 7) == OutTag(7));
+    CHECK(OutRunOf(host, 6) == 0);             // the host's next run: we are not out of it
+    CHECK(OutRunOf(host, 0) == 0);
+    CHECK(OutRunOf(std::nullopt, 7) == 0);
+    host.state = RunState::idle;
+    CHECK(OutRunOf(host, 7) == 0);             // the run is over: plain idle again
 }
 
 TEST_CASE("rogue run: a mirror runs the clock on from a stale value") {
