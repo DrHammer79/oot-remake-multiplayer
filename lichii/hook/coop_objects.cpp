@@ -5254,6 +5254,7 @@ public:
     CoopPvp::LinkLifeWatch pvp_watch_;  // pairs a fall with its hit id across one read (GivePvp)
     std::uint32_t pvp_unnamed_ = 0;  // row 388: copy hits whose handle named nothing of ours (logged at powers of 2)
     std::uint32_t pvp_form_hits_ = 0;  // design-form-attack A3m: copy hits by our enemy form (shown, never sent)
+    CoopPvpNative::DropNote pvp_drop_note_;  // fix-pvp-copy-drop-line-0144: step hits on no shown body's Life
     std::set<std::string_view> pvp_form_kinds_;  // the kinds whose copy hit was said (once per kind)
     std::uint32_t pvp_nut_flashes_ = 0;  // design-pvp-nut-stun: our nut flashes on copies
     std::uint32_t pvp_named_shots_ = 0;  // our arrows, seeds and boomerangs told by their record's word (NameOurShot)
@@ -7510,7 +7511,15 @@ private:
                 }
             }
             if (n == 0) {
-                continue;  // (the parked body's, or a copy gone since: as before, only the shown body's hits count)
+                // (the parked body's, or a copy gone since: as before, only the shown body's hits count; now said,
+                // fix-pvp-copy-drop-line-0144)
+                if (pvp_drop_note_.Due(SteadyNowMs())) {
+                    LOG_INFO(Core,
+                             "coop: pvp native: a hit on a _Pvp Life that is not a shown body's (life {:#x}, "
+                             "attacker {:#x}, sum {}): dropped ({} so far)",
+                             step.life, step.attacker, step.sum, pvp_drop_note_.Dropped());
+                }
+                continue;
             }
             const auto* rec = &step.record;
             CoopPvpNative::CopyHit hit;

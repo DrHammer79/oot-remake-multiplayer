@@ -378,6 +378,10 @@ public:
         unsigned bounces = 0;    // turned like a bounce (issue 166)
         Vec3 far_at{};           // where it was farthest (a boomerang's or hookshot's turn: where it hit or held)
         bool turn_seen = false;  // ReturnTurns had its turn while it flew
+        // fix-pvp-copy-drop-line-0144: where it was last seen, and how high that was over our Link's feet (none: no
+        // Link read), so a 'gone' line tells the floor from a body.
+        Vec3 last_at{};
+        std::optional<float> over_feet;
     };
     // The ones that left in the last Tick.
     const std::vector<Flight>& Flights() const { return flights_; }
