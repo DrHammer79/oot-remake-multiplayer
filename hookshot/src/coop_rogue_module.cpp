@@ -14,6 +14,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -743,10 +744,17 @@ CoopRogue::Phase PhaseNow() {
     return g_in_arena ? CoopRogue::Phase::in_arena : CoopRogue::Phase::travelling;
 }
 
-// Our trial_me (design 4.2): on change, at most once a second (force: now).
-void SetMe(std::uint64_t now, bool force) {
+// Our trial_me's value now: the phase, and (a guest out of the host's run on: its trip cancelled) out_run.
+CoopRogue::MeInfo MeNow() {
     CoopRogue::MeInfo me;
     me.phase = PhaseNow();
+    if (g_run.Idle()) me.out_run = CoopRogue::OutRunOf(HostRun(), g_done_run_id);   // (build-trial-edge-gate-0144)
+    return me;
+}
+
+// Our trial_me (design 4.2): on change, at most once a second (force: now).
+void SetMe(std::uint64_t now, bool force) {
+    const CoopRogue::MeInfo me = MeNow();
     if (!force && (me == g_me_sent || now - g_me_at < 1000)) return;
     const auto result = CoopModData::Set(CoopModData::kCoopModId, "trial_me", CoopRogue::PackMe(me));
     g_me_set = true;
@@ -763,11 +771,22 @@ CoopRogue::Party PartyNow() {
     CoopRogue::Party p{1, g_in_arena ? 1 : 0};
     if (!CoopSave::SessionLive()) return p;
     const std::uint8_t me = CoopModData::MyNumber();
+    static std::uint32_t said_run = 0;     // (build-trial-edge-gate-0144: the 'out' line once per player and run)
+    static std::set<std::uint8_t> said_out;
+    const std::uint32_t run_id = g_run.Idle() ? 0 : g_run.Now(NowMs()).run_id;
+    if (run_id != said_run) said_run = run_id, said_out.clear();
     for (const auto& [n, name] : CoopModData::Players()) {
         if (n == me) continue;
         const auto b = CoopModData::Get(n, CoopModData::kCoopModId, "trial_me");
         const auto m = b ? CoopRogue::UnpackMe(*b) : std::nullopt;
         if (!m) continue;   // (an older game: not waited for; Start refuses with it in)
+        if (run_id != 0 && CoopRogue::OutOf(*m, run_id)) {   // its trip was cancelled: the gather does not wait for it
+            if (said_out.insert(n).second) {
+                Log("run: player " + std::to_string(n) + " (" + name + ") is out of run " + std::to_string(run_id) +
+                    " (its trip was cancelled): not waited for");
+            }
+            continue;
+        }
         ++p.players;
         if (m->phase == CoopRogue::Phase::in_arena) ++p.in_arena;
     }
@@ -1175,6 +1194,7 @@ void PublishRun(std::uint64_t now) {
         v.bosses = (r.flags & CoopRogue::kFlagBosses) != 0;  // design-rogue-bosses B1
         v.arena_boss = (r.flags & CoopRogue::kFlagArenaBoss) != 0;  // B3
         v.share = ShareNow();
+        v.in_arena = g_in_arena;   // (the edge rule waits for our trip: the run file's load is no arena yet)
     }
     if (v == said) return;
     if (said.waves && !v.waves) CoopRogueDirector::DropKills();   // (a kill after the waves' end counts nothing)
