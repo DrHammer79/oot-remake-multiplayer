@@ -449,7 +449,7 @@ class V4Start(unittest.TestCase):
                 self.calls.append((pid, image))
                 return True
         job = Job()
-        live.adopt(self.d, job)
+        live.adopt(self.d, live.Jobs(new_job=lambda: job))
         self.assertEqual(job.calls, [(41, "C:/build/longshot-game.exe")])
 
     def test_the_doctor_checks_a_v4_home(self):
