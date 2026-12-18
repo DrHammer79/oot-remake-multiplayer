@@ -3840,12 +3840,14 @@ public:
                         // far it is from our Link: one asleep is asked nothing until it wakes (Table::StepOne).
                         b.actor_state = r.Get<u32>(s.address + kActorState);
                         b.awake = CoopBossNative::CopyAwake(b.actor_state);
-                        if (!b.awake) {
-                            // build-enemy-copy-awake-p0a-0145 (design-enemy-copy-awake-0145 phase 0a): why the game
-                            // sleeps it, for the asleep line (read only): its reason mask, range bits, its
-                            // placement's flags and group object.
-                            b.sleep = CoopBossNative::ReadSleep(
-                                s.address, [&](u64 a) { return r.Get<u32>(a); }, [&](u64 a) { return r.Get<u64>(a); });
+                        // build-enemy-copy-awake-p0a-0145 (design-enemy-copy-awake-0145 phase 0a): why the game
+                        // sleeps it, for the asleep line (read only): its reason mask, range bits, its placement's
+                        // flags and group object. p0c: read for every copy (an awake one's give-up line names its
+                        // gate), with the whole +0x30 word and its BSA flags.
+                        b.sleep = CoopBossNative::ReadSleep(
+                            s.address, [&](u64 a) { return r.Get<u32>(a); }, [&](u64 a) { return r.Get<u64>(a); });
+                        if (s.bsa_component != 0) {
+                            b.sleep.bsa_flags = r.Get<u16>(s.bsa_component + kBsaFlags);
                         }
                         if (player_) {
                             b.apart = Apart(*player_, s.position);
@@ -6000,9 +6002,32 @@ private:
                 if (!g.kept) {
                     g.kept = true;
                     ++lives_kept_;
+                    // build-enemy-copy-awake-p0c-0145 (design-enemy-copy-awake-0145 phase 0c): what our game reads of
+                    // it (state, +0x30 word, range bits, placement, distance, animation), once per kind (read only;
+                    // its memory only while on the walk).
+                    const std::string kind = NameOf(g.address);
+                    std::string how;
+                    if (ask.on_walk &&
+                        std::find(kept_how_kinds_.begin(), kept_how_kinds_.end(), kind) == kept_how_kinds_.end()) {
+                        kept_how_kinds_.push_back(kind);
+                        coop::protocol::Vec3 at{};
+                        for (std::size_t i = 0; i < 3; ++i) {
+                            at[i] = r.Get<float>(g.address + kActorPosition + 4 * i).value_or(0.0f);
+                        }
+                        const auto anim = AnimationAt(r, g.address, 0, false, CoopNpcAnim::kSlotPlayFrame);
+                        how = "; " +
+                              CoopBossNative::PresentHow(
+                                  r.Get<u32>(g.address + kActorState),
+                                  CoopBossNative::ReadSleep(
+                                      g.address, [&](u64 a) { return r.Get<u32>(a); },
+                                      [&](u64 a) { return r.Get<u64>(a); }),
+                                  player_ ? std::optional<float>(Apart(*player_, at)) : std::nullopt,
+                                  anim ? std::string_view(anim->name) : std::string_view{}) +
+                              " (said once per kind)";
+                    }
                     LOG_INFO(Core, "coop: objects: {:#x} '{}': its Life step did not take the change yet (asleep): "
-                                   "{} kept for its next step ({} kept so far)",
-                             g.address, NameOf(g.address), ask.pending, lives_kept_);
+                                   "{} kept for its next step ({} kept so far){}",
+                             g.address, kind, ask.pending, lives_kept_, how);
                 }
                 sync_.KeepGiven(g.address, ask.pending, now_us);
                 return false;
@@ -10683,6 +10708,7 @@ private:
     CoopRogueSpawn::Spawner rogue_;
     u8 rock_owner_logged_ = 0;  // fix-dmt-rocks-0144: the trail rock owner last logged (0: none)
     std::vector<std::string> form_asleep_kinds_;  // build-enemy-copy-awake-p0a-0145: form bodies said asleep (once)
+    std::vector<std::string> kept_how_kinds_;     // build-enemy-copy-awake-p0c-0145: kinds the Life kept line read (once)
     CoopRogueSpawn::Spots rogue_spots_;
     CoopRogueSpawn::FrameMeter rogue_frames_;
     CoopTeleport::Grounded rogue_grounded_;
