@@ -221,6 +221,13 @@ struct Game {
     bool remount_ok = true;
     int to_title = 0, saving = 0, link_in = 0;
     int refuse = 0;                    // rca-trial-guest-again-0144: frames the menu trip to the title gives up at once
+    // build-trial-again-reask-0144: the pause tab's drive to the title, the real rules (CoopPauseTab::ToTitleDrive):
+    // the menu walked to System's Title Screen while nothing runs, the question answered 2 frames after its A, then
+    // the game's own trip, trip_frames long. An event holds it on the title, in a load and on the game's own trip.
+    CoopPauseTab::ToTitleDrive drive;
+    int trip_frames = 4, answer_in = 0;
+    bool refused = false;              // the last ask refused (refuse): the menu trip gave up
+    int dropped = 0;                   // drives dropped by the trial (CancelToTitle)
     bool auto_load = false;
     bool no_press = false;             // Continue is not pressed yet: the title stays up
     // build-trial-start-cooldown-0144: the gate as Hookshot's RequestHostAutoSave answers our own ask (hook_gate):
@@ -301,6 +308,24 @@ struct Game {
         saving = 3;
         CoopSave::NoteOwnAutoSave(G::taken);
     }
+    void DriveStep() {
+        if (answer_in > 0 && --answer_in == 0 && drive.Phase() == 2) {   // (the question's Title Screen chosen)
+            drive.Answered(static_cast<std::uint64_t>(g_fake_ms.load()), true);
+            to_title = trip_frames;
+        }
+        if (drive.Phase() == 0) return;
+        CoopPauseTab::ToTitleDrive::In in;
+        in.now = static_cast<std::uint64_t>(g_fake_ms.load());
+        in.title = title;
+        const bool busy = title || link_in > 0 || to_title > 0;   // (the title's event, a load, the game's own trip)
+        in.event = busy;
+        in.underway = link_in > 0;
+        in.seen = in.open = in.on_system = in.on_title_button = !busy;
+        const auto out = drive.Step(in);
+        if (out.tap == CoopPauseTab::ToTitleDrive::Tap::a) answer_in = 2;
+        if (out.tap == CoopPauseTab::ToTitleDrive::Tap::plus || out.tap == CoopPauseTab::ToTitleDrive::Tap::a) ++presses;
+    }
+    int presses = 0;                   // the drive's + and A pressed
     void Frame() {
         if (CoopSave::TakeSaveRequest() != CoopSave::SaveRequest::none) {
             if (formed) ++asks_formed;
@@ -315,6 +340,7 @@ struct Game {
         if (cooldown > 0.0f && !menu && !title) cooldown = std::max(0.0f, cooldown - 1.0f);
         if (saving > 0 && !menu && !title && !formed && --saving == 0 && !never_write) Autosave();
         if (leave_frames > 0 && --leave_frames == 0) formed = false;
+        DriveStep();
         if (to_title > 0 && --to_title == 0) GoTitle();
         if (refuse > 0) --refuse;
         CoopSave::NoteTitle(title);
@@ -564,10 +590,19 @@ bool CoopObjects::AskRoguePullBack() { return false; }
 bool CoopPauseTab::GameMenuUp() noexcept { return g_game->menu; }
 void CoopPauseTab::ToTitle() noexcept {
     ++g_game->title_asks;
-    if (g_game->refuse > 0) return;   // (the menu trip gave up: the cursor never got there)
-    if (!g_game->title) g_game->to_title = 4;
+    if (g_game->refuse > 0) {   // (the menu trip gave up: the cursor never got there)
+        g_game->refused = true;
+        return;
+    }
+    if (g_game->drive.Ask(static_cast<std::uint64_t>(g_fake_ms.load()))) g_game->refused = false;
 }
-bool CoopPauseTab::GoingToTitle() noexcept { return g_game->to_title > 0; }
+bool CoopPauseTab::GoingToTitle() noexcept { return g_game->drive.Phase() != 0; }
+CoopPauseTab::ToTitleEnd CoopPauseTab::LastToTitleEnd() noexcept {
+    return g_game->refused ? ToTitleEnd::gave_up : g_game->drive.End();
+}
+void CoopPauseTab::CancelToTitle(const char*) noexcept {
+    if (g_game->drive.Cancel()) ++g_game->dropped;
+}
 bool CoopTeleport::MapChange(std::string scene, std::string) {
     g_game->asked_scene = std::move(scene);
     return true;
@@ -1317,6 +1352,94 @@ TEST_CASE("rca-trial-guest-again-0144 T2: a guest's Again that never reaches the
     REQUIRE(w.Until([&] { return World::InArena() && CoopRogueModule::g_run.Now(0).run_id == 8; }, 3000));
     CHECK(g.Said("you missed the start: joining the run now."));
     CHECK(save::is_trial_dir(g.mounted));
+}
+
+// build-trial-again-reask-0144 (fault 15b): the game's own trip to the title takes 10 s after the question's answer (a
+// PC under load), and an event holds the drive on the title and in the loads. One ask per trip; nothing of it lives on
+// in the run or at home: no title the trial did not ask for.
+namespace {
+bool StaysInRun(World& w, int frames) {
+    for (int i = 0; i < frames; ++i) {
+        w.Frame();
+        if (!World::InArena() || w.game.title) return false;
+    }
+    return true;
+}
+}  // namespace
+
+TEST_CASE("build-trial-again-reask-0144 T5: Again with a slow title, then a fresh Start run: both runs live on") {
+    World w("coop_trial_trips_again_reask");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.mark = 190;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Run() == RS::waves; }));
+    CoopRogue::NoteAllDown();
+    REQUIRE(w.Until([&] { return World::Run() == RS::result; }));
+    g.trip_frames = 200;   // 10 s from the answer to the title
+    const int asks = g.title_asks;
+    CoopRogueModule::MenuAgain();
+    REQUIRE(w.Until([&] { return World::InArena(); }, 1400));
+    CHECK(g.title_asks == asks + 1);   // (the Again trip: one ask, never asked again)
+    CHECK(StaysInRun(w, 400));         // 20 s in the new run: no second title trip
+    CHECK(World::Run() != RS::idle);
+    CHECK(g.drive.Phase() == 0);
+    // End, then a fresh Start from the story: no ask of the Again trip is left to fire in it
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }, 1400));
+    const int presses = g.presses;
+    for (int i = 0; i < 200; ++i) {   // 10 s home
+        w.Frame();
+        REQUIRE_FALSE(g.title);
+    }
+    CHECK(g.presses == presses);
+    const int asks2 = g.title_asks;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }, 1400));
+    CHECK(g.title_asks == asks2 + 1);
+    CHECK(StaysInRun(w, 400));
+    CHECK(World::Run() != RS::idle);
+}
+
+TEST_CASE("build-trial-again-reask-0144 T6: Start with a slow title: the run lives on, one ask") {
+    World w("coop_trial_trips_start_reask");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.mark = 191;
+    g.trip_frames = 200;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }, 1400));
+    CHECK(g.title_asks == 1);
+    CHECK(StaysInRun(w, 400));
+    CHECK(World::Run() != RS::idle);
+    CHECK(g.loaded_mark == 191);
+}
+
+TEST_CASE("build-trial-again-reask-0144 T7: End with a slow title: home in the story, no title after it") {
+    World w("coop_trial_trips_back_reask");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.mark = 192;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    g.trip_frames = 200;
+    const int asks = g.title_asks;
+    CoopRogueModule::MenuEnd();
+    REQUIRE(w.Until([&] { return w.Home(); }, 1400));
+    CHECK(g.title_asks == asks + 1);
+    const int presses = g.presses;
+    bool title = false;
+    for (int i = 0; i < 600; ++i) {   // 30 s in the story
+        w.Frame();
+        title = title || g.title;
+    }
+    CHECK_FALSE(title);
+    CHECK(g.presses == presses);
+    CHECK(g.drive.Phase() == 0);
+    CHECK(g.mounted == g.own);
 }
 
 TEST_CASE("trial trips: Again makes the run file anew from the same story slot and comes home to it") {
