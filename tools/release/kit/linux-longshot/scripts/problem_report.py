@@ -478,7 +478,7 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
                     before_crash = [t for _, t in sorted(dict(list(coop_tail) + list(brain_tail) + exefs_lines + list(mem_tail)).items())]
                 elif "ExeFS patches" in line and len(exefs_lines) < CRASH_EXEFS_LINES and CRASH_EXEFS.search(line):
                     exefs_lines.append((n, line))
-                elif "mem: " in line and CRASH_MEM.search(line):
+                elif ("mem: " in line or "commit limit" in line) and CRASH_MEM.search(line):
                     mem_tail.append((n, line))
                 elif "coop:" in line:
                     coop_tail.append((n, line))
