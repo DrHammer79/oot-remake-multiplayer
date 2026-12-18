@@ -452,6 +452,8 @@ $lj = @($ll.Gpu) -join "`n"; $lt = @($ll.Tail) -join "`n"
 Check ($lj -match 'device lost: memory: late recordings 3 \(last at recording 70120, value 70118 under signal 70119\)' -and $lj -match '5 blocks \(160 MB\) given back' -and
        $lt -match 'memory: sparse binds signalled 548' -and $lt -match 'memory: late recordings 3 ' -and $ll.Tail[-1] -match 'checkpoints \(9000') 'late: the late recordings line among the GPU lines, both memory lines in the tail'
 Remove-Item -LiteralPath $lateRec, $lateLog -Force
+# build-devlost-fault-map-0144 (patches-v4 0086): the renderer's fault map start line is among the GPU lines (its first)
+Check ($script:DevLostGpuFirst -contains 'vk: fault map:') 'fault map: its start line among the device-lost GPU lines'
 $script:ProblemEventReader = { param([hashtable]$Filter) throw 'no such source' }
 Check (@((Get-ProblemDevLostLines (Join-Path $pend 'crash-20261212T100100Z.txt') @($gapLog)).Events).Count -eq 0) 'gap: no events readable: none, no error'
 $script:ProblemEventReader = { param([hashtable]$Filter) if ($Filter.Id -eq 4101) { [pscustomobject]@{ TimeCreated = [datetime]::new(2026, 12, 12, 9, 59, 0, [DateTimeKind]::Utc).ToLocalTime(); Id = 4101; ProviderName = 'Display' } } }
