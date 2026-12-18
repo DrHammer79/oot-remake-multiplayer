@@ -616,7 +616,10 @@ LifeRouted RouteLife(const LifeAsk& a) {
         // nothing (a life change it is not).
         return a.replay_on && !a.direct && a.has_player ? LifeRouted{LifeRoute::replay, 0} : LifeRouted{};
     }
-    const bool to_step = a.out_of_reach && a.step_seen && a.has_component && a.old >= 0;  // (else replayed: none lost)
+    // fix-copy-asleep-hit-doubled-0144: while a change kept for its Life step waits (its steps do not run), a hurt is
+    // no new replay either: each owner sample re-asked the same fall as a new record (30 of them for one hit).
+    const bool to_step = (a.out_of_reach || (a.kept && a.native)) && a.step_seen && a.has_component &&
+                         a.old >= 0;  // (else replayed: none lost)
     if (a.hurt > 0 && a.replay_on && !a.direct && a.has_player && !to_step) {
         return {LifeRoute::replay, a.hurt};
     }
@@ -625,6 +628,12 @@ LifeRouted RouteLife(const LifeAsk& a) {
     // could not land), so its phase change waits for a hit it can take, as in a one-player game.
     const bool steppable = a.step_seen && a.has_component && a.old >= 0 && (a.hurt > 0 || a.life < a.old);
     if (steppable) {
+        if (a.native && a.kept && a.hurt > 0) {
+            // fix-copy-asleep-hit-doubled-0144: the kept change was taken back (stale) and the hurt is our read life
+            // down to the owner's, so the kept fall is already in it: the fall to the owner's life, merged once.
+            // Tied like the hurt's end (an earlier replay of ours may still wait: dropped if it lands first).
+            return {LifeRoute::step, std::max(a.hurt, a.old - a.life), !a.replay_seen};
+        }
         if (a.native && a.hurt <= 0 && !a.replay_seen) {
             // enemy-late-kill: our replay is not taken yet (a damage step may refuse it and never move its hit
             // id: a Deku Baba's copy did, to the owner's death). The fall goes to the Life step now, tied to the
@@ -2542,6 +2551,7 @@ std::int32_t Sync::StepHits(Object& o, std::int32_t fell, std::int32_t life, std
     o.step_given -= given;
     rest -= given;
     o.step_rest = rest;
+    o.step_given_took = given;
     return hits;
 }
 
@@ -3505,6 +3515,25 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // its replay waits all fight long: every hit of ours fell into the branches below and was never
                 // sent (probe boss-handover 20261117-114108: 2 of A's 3 hits on Gohma's copy lost). Enemies (and
                 // mid-bosses) lost a hit the same way inside kHurtWaitUs and kHurtLateUs.
+                // fix-copy-asleep-hit-doubled-0144: what its Life step took of a change kept for it (the owner's fall,
+                // given while its steps did not run) is the owner's, own hit read or not: booked first as the late
+                // hurt landing (never our hit, never sent, the life to reach not lowered). A replayed record of ours
+                // still in its Life component made the walk read an own hit at the wake: one owner's hit of 1 took
+                // the copy 2 -> 1 -> 0 and DAMAGE 1 killed it in the owner's game too (keep-ip26-skulltula-double).
+                if (fell > 0 && s.kept_taken > 0) {
+                    const std::int32_t kept = std::min(fell, s.kept_taken);
+                    const std::int32_t hurt = std::min(kept, o.hurt_left);
+                    o.hurt_left -= hurt;
+                    if (hurt > 0 && o.hurt_left == 0) {
+                        o.hurt_until = std::min(o.hurt_until, now_us);  // checked below
+                    }
+                    o.late_left -= std::min(kept - hurt, o.late_left);
+                    // (with step events KeepGiven's step_given may have taken it out of drop already: StepHits)
+                    drop -= std::min(drop, std::max(0, kept - (stepped ? o.step_given_took : 0)));
+                    ++kept_taken_;
+                    notes_.emplace_back("its Life step took the kept change: " + std::to_string(kept) +
+                                        " its owner's fall, not a hit of ours: " + o.name);
+                }
                 const bool own_hit = s.own_hit || (o.test_own_hit_until != 0 && now_us < o.test_own_hit_until);
                 if (drop > 0 && own_hit && (o.hurt_left > 0 || (o.late_left > 0 && now_us < o.late_until))) {
                     // Our replay landing in the same walk (its id reached too, not refused) takes its part first:

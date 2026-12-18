@@ -370,7 +370,7 @@ std::string_view OrderGroupOf(std::string_view name);
 // with its owner (only a hit that takes no life, a stun, hands it over), and the owner's game's reaction comes back
 // as its verbs. So the copy's own brain stays skipped (Table::NoteOwnDamage). A life not read either time: unknown,
 // false (the copy runs its own reaction as before).
-bool OwnHitTookLife(std::optional<std::int32_t> before, std::optional<std::int32_t> after);
+bool OwnHitTookLife(std::optional<std::int32_t> before, std::optional<std::int32_t> after, std::int32_t kept = 0);
 
 // One boss the Objects step saw in its walk.
 // Row 178: the game's own "takes no hit now" state of an actor (addr::kLifeInvincible*, kComponentNoHit),

@@ -777,6 +777,12 @@ TEST_CASE("native boss: whether our own hit took life (row 138)") {
     CHECK_FALSE(OwnHitTookLife(18, 20));        // raised meanwhile (its owner's life)
     CHECK_FALSE(OwnHitTookLife(std::nullopt, 18));  // not read the walk before: unknown, its own reaction as before
     CHECK_FALSE(OwnHitTookLife(20, std::nullopt));
+    // fix-copy-asleep-hit-doubled-0144: a fall its Life step explains by a kept change it took (the owner's) is
+    // no hit of ours taking life: NoteOwnDamage is not called for it, no copy hit goes to the owner.
+    CHECK_FALSE(OwnHitTookLife(2, 1, 1));
+    CHECK_FALSE(OwnHitTookLife(3, 1, 2));
+    CHECK(OwnHitTookLife(3, 1, 1));  // a real own hit beside it: ours
+    CHECK(OwnHitTookLife(20, 18, 0));
 }
 
 TEST_CASE("native boss: our own hit that took life leaves the reaction to the owner (row 138 (2)(7), #238)") {

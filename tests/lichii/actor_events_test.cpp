@@ -175,8 +175,13 @@ TEST_CASE("actor events: a fall given in place of a replay its damage step never
     constexpr std::uint64_t kRec = 0x9e3779b97f4a7c15ull;
     CHECK(WithdrawReplay(0x1000, 0x1000, kNoHitId, 1, kRec, kRec));
     CHECK(WithdrawReplay(0x1000, 0x1000, 0x0ffe, 1, kRec, kRec));       // (an older replay taken)
-    CHECK_FALSE(WithdrawReplay(0x1000, 0x1002, kNoHitId, 1, kRec, kRec));  // a later write of ours waits
-    CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, 0x1000, 1, kRec, kRec));    // taken
+    // fix-copy-asleep-hit-doubled-0144: a later write of ours waits (a new replay of the same fall, written after
+    // the give was tied): withdrawn too, or the wake's damage step takes it as a second fall (0x101e / 0x101f).
+    CHECK(WithdrawReplay(0x1000, 0x1002, kNoHitId, 1, kRec, kRec));
+    CHECK(WithdrawReplay(0x101e, 0x101f, kNoHitId, 1, kRec, kRec));
+    CHECK_FALSE(WithdrawReplay(0x1002, 0x1000, kNoHitId, 1, kRec, kRec));  // our last write older than the tied id
+    CHECK_FALSE(WithdrawReplay(0x101e, 0x101f, 0x101e, 1, kRec, kRec));    // the tied one taken
+    CHECK_FALSE(WithdrawReplay(0x101e, 0x101f, kNoHitId, 1, kRec ^ 1, kRec));  // the game's own record waits    CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, 0x1000, 1, kRec, kRec));    // taken
     CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, kNoHitId, 0, kRec, kRec));  // nothing waits
     CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, kNoHitId, 1, kRec ^ 1, kRec));  // the game's own record waits
     CHECK_FALSE(WithdrawReplay(kNoHitId, kNoHitId, kNoHitId, 1, kRec, kRec));
