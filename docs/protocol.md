@@ -1005,10 +1005,13 @@ usual `PLAYER_JOINED`, samples and `PLAYER_LEFT`. Types 460 to 469 are kept; 465
 | 461 | `LOCAL_JOINED` | server | session | u8 seat, u8 player number (0: refused), u8 reason (`REFUSED`'s: 3 full, 4 name taken, 5 bad name; 0 when joined) |
 | 462 | `LOCAL_LEAVE` | game | session | u8 seat |
 | 463 | `LOCAL_SAMPLE` | game | player samples | u8 seat, then one whole message (header and body) to the end: `PLAYER_SAMPLE`, `PLAYER_POSE` or `PLAYER_RIDE` |
-| 464 | `LOCAL_MESSAGE` | game | session | u8 seat, then one whole message: `PLAYER_STATUS`, `PLAYER_EQUIP`, `PLAYER_LIFE` or `OCARINA_NOTE` |
+| 464 | `LOCAL_MESSAGE` | game | session | u8 seat, then one whole message: `PLAYER_STATUS`, `PLAYER_EQUIP`, `PLAYER_LIFE`, `OCARINA_NOTE`, `DBNO_STATE` or `DBNO_REVIVE` |
 
 - An envelope whose inner message does not decode, is of another type (chat, flags and the world
   stay the connection's own) or is itself an envelope does not decode.
+- A seat's `DBNO_STATE` and `DBNO_REVIVE` (protocol 27, no layout change; Trial of Courage seats) go
+  out as any player's; a `DBNO_REVIVE` whose target is a seat goes to that seat's game (the target
+  kept), never from that same game. An older server drops these two envelopes; nothing waits on them.
 - The server answers every `LOCAL_JOIN` (the same answer again for a seat already in); a joined
   seat gets a free number, and the others get `PLAYER_JOINED`. Its own game gets nothing but
   `LOCAL_JOINED`.

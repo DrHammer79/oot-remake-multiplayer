@@ -4066,6 +4066,23 @@ TEST_CASE("local players: seats are 1 to 3, a refusal names why, a join names no
   CHECK(decode_bytes(refused) == Error::bad_value);
 }
 
+TEST_CASE("trial seats S3: LOCAL_MESSAGE carries a seat's DBNO_STATE and DBNO_REVIVE (protocol 27, no layout change)") {
+  const DbnoStatus state{0, DbnoState::downed, 400, 1, 128, 50};
+  const auto s = local_envelope(2, state);
+  REQUIRE(s.has_value());
+  REQUIRE(std::holds_alternative<LocalMessage>(*s));
+  CHECK(std::get<LocalMessage>(*s).seat == 2);
+  Message back;
+  CHECK(decode(must_encode(*s), back) == Error::none);
+  CHECK(local_inner(back) == Message{state});
+  const auto r = local_envelope(1, DbnoRevive{0, 4, true});
+  REQUIRE(r.has_value());
+  CHECK(decode(must_encode(*r), back) == Error::none);
+  CHECK(local_inner(back) == Message{DbnoRevive{0, 4, true}});
+  CHECK_FALSE(local_envelope(1, DbnoThreat{0, true}).has_value());   // no DBNO_THREAT for a seat (design 4.4)
+  CHECK_FALSE(local_envelope(1, Chat{0, "hi"}).has_value());          // chat still the connection's player's
+}
+
 TEST_CASE("local players: an envelope carries only its own kinds, whole, and never another envelope") {
   PlayerSample sample;
   sample.time = {5, 1};

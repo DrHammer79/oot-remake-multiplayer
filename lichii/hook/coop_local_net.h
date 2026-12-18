@@ -106,5 +106,8 @@ void Online(coop::host::GameMemory& memory, const std::optional<coop::host::Play
 std::vector<std::uint8_t> SeatNumbers();
 // Seat `seat`'s session number; nothing while it is not in (design-trial-seats-0145 S1: its DBNO roster number). Any thread.
 std::optional<std::uint8_t> SeatNumber(int seat);
+// Seat `seat`'s own message in its envelope (Seats::Wrap of this game's seats): design-trial-seats-0145 S3, a seat's
+// DBNO_STATE and DBNO_REVIVE. Nothing while the seat is not in. Any thread.
+std::optional<coop::protocol::Message> Wrap(int seat, const coop::protocol::Message& own);
 
 }  // namespace CoopLocalNet

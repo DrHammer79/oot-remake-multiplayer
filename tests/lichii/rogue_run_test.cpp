@@ -277,6 +277,34 @@ TEST_CASE("rogue run: a host's trial_run takes no guest in with LICHII_COOP_TRIA
     CHECK_FALSE(CoopRogue::HostRunTakesUs(true, CoopRogue::UnpackRun(CoopRogue::PackRun(r)), 0));
 }
 
+TEST_CASE("trial seats S3: trial_seats round trip, bad bytes, and a player's share of the party with its seats") {
+    const std::vector<std::uint8_t> seats{5, 7};
+    const Bytes b = CoopRogue::PackSeats(seats);
+    CHECK(b == Bytes{2, 5, 7});
+    CHECK(CoopRogue::UnpackSeats(b) == seats);
+    CHECK(CoopRogue::UnpackSeats(CoopRogue::PackSeats({})) == std::vector<std::uint8_t>{});
+    CHECK_FALSE(CoopRogue::UnpackSeats(Bytes{}));
+    CHECK_FALSE(CoopRogue::UnpackSeats(Bytes{2, 5}));            // short
+    CHECK_FALSE(CoopRogue::UnpackSeats(Bytes{1, 5, 7}));         // long
+    CHECK_FALSE(CoopRogue::UnpackSeats(Bytes{4, 1, 2, 3, 4}));   // more seats than a game has
+    CHECK_FALSE(CoopRogue::UnpackSeats(Bytes{1, 0}));            // no player 0
+    MeInfo m{Phase::travelling, 0, 0, 0, 0};
+    CoopRogue::Party share = CoopRogue::PlayerShare(m, 2);
+    CHECK(share.players == 3);
+    CHECK(share.in_arena == 0);
+    m.phase = Phase::in_arena;
+    share = CoopRogue::PlayerShare(m, 2);
+    CHECK(share.players == 3);
+    CHECK(share.in_arena == 3);
+    share = CoopRogue::PlayerShare(m, 0);   // no seats: the player alone, as before S3
+    CHECK(share.players == 1);
+    CHECK(share.in_arena == 1);
+    CHECK(CoopRogue::SeatInArena(7, m, seats));
+    CHECK_FALSE(CoopRogue::SeatInArena(6, m, seats));
+    m.phase = Phase::travelling;
+    CHECK_FALSE(CoopRogue::SeatInArena(7, m, seats));   // listed, its game not in the arena yet
+}
+
 TEST_CASE("rogue run: trial_me round trip and bad bytes") {
     const MeInfo m{Phase::in_arena, 513, 3, 2, 0};
     const Bytes b = PackMe(m);

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "coop/host/player_reader.hpp"
+#include "coop/protocol/messages.hpp"   // design-trial-seats-0145 S3: a seat's messages (SeatsOut::wire)
 #include "coop_dbno.h"
 
 namespace coop::host {
@@ -140,6 +141,8 @@ struct SeatsFrameIn {
     std::span<const Teammate> remotes;   // the session's players
     Input::Run run_now;                  // the frame's one wave start / revive-all
     bool adult = false;                  // player 1's Link is Player_Adult (the seats are made at its age)
+    std::span<const Fallen> remote_fallen;   // design S3 (3): the session's downed players a seat may revive
+    bool tell_again = false;             // design S3: a newcomer: each Seat tells its state again
 };
 // design S2: one seat as player 1's screen names it and shows its down (the reviving ring).
 struct SeatShown {
@@ -155,6 +158,9 @@ struct SeatsOut {
     std::vector<SeatShown> seats;
     // design S2 (2): a seat's hold on player 1 (its RosterNumber, holding): player 1's Machine::Hold, no message.
     std::vector<std::pair<std::uint8_t, bool>> first_holds;
+    // design S3 (3): each seat's own DBNO_STATE and its hold on another PC's player (seat 1 to 3, the message), to go
+    // out in the seat's envelope (CoopLocalNet::Wrap) while in a session; dropped otherwise.
+    std::vector<std::pair<int, proto::Message>> wire;
 };
 // Steps each seat in play in a run (its own Seat; dropped once it leaves play or the run is over); with no run or no
 // seat, nothing (then nothing else changes).
