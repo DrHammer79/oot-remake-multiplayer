@@ -151,6 +151,10 @@ std::optional<Point> PickSpot(std::span<const Marker> candidates, std::span<cons
                     continue;
                 }
             }
+            if (rules.run && rules.r_m > 0.0f && std::hypot(c[0] - rules.centre_x, c[2] - rules.centre_z) > rules.r_m) {
+                ++refused.far;  // (outside the circle arena's edge: never relaxed)
+                continue;
+            }
             float nearest = 0.0f;
             bool first = true;
             bool too_near = false;

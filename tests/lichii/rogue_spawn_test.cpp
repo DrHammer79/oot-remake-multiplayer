@@ -766,3 +766,23 @@ TEST_CASE("build-trial-spots-0144 fix 2: a body's steady place is learned, a jum
     spots.Watch("GanondorfStage", 6, Point{0, 0, 0}, 5000);
     CHECK(spots.Learned() == 0);
 }
+
+TEST_CASE("review-0144-gq: a circle arena's run never picks past its edge, on any rung") {
+    // Field circle (100, 100) R 60: a learned point 100 m out (the arrival before the pull-back) and one inside.
+    const std::vector<Marker> cands{Marker(-0.04f, 150.0f, 32.16f), Marker(130.7f, 153.3f, 138.7f)};
+    const std::vector<Player> players{LinkAt(53.0f, 151.6f, 122.5f)};
+    rs::SpotRules rules{true, true, 0};
+    // No edge given: rung 3 (kFarM off) takes the far one once the inside one is held.
+    const std::vector<Point> held{Point{130.7f, 153.3f, 138.7f}};
+    CHECK(rs::PickSpot(cands, players, held, 2.0f, rules).has_value());
+    rules.centre_x = 100.0f;
+    rules.centre_z = 100.0f;
+    rules.r_m = 60.0f;
+    rs::Refusals why;
+    CHECK_FALSE(rs::PickSpot(cands, players, held, 2.0f, rules, &why).has_value());
+    CHECK(why.far == 1);
+    CHECK(why.held == 1);
+    const auto spot = rs::PickSpot(cands, players, {}, 2.0f, rules);
+    REQUIRE(spot);
+    CHECK((*spot)[0] == doctest::Approx(130.7f));
+}

@@ -66,6 +66,11 @@ struct SpotRules {
     bool run = false;
     bool circle = false;
     std::size_t table = 0;
+    // A circle arena's edge (review-0144-gq): a run never picks past it on any rung (a learned point from before the
+    // run, a teammate or an enemy outside R); counted as 'far'. r_m 0: no edge.
+    float centre_x = 0.0f;
+    float centre_z = 0.0f;
+    float r_m = 0.0f;
 };
 // Why the last rung tried took no candidate (each counted once, by its first refusal); 'holders' the indices into
 // "apart" that held a candidate.
