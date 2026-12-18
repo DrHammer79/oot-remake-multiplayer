@@ -41,6 +41,7 @@
 #include "coop_rogue_kit.h"
 #include "coop_rogue_records.h"
 #include "coop_mod_data.h"
+#include "coop_local_net.h"     // design-trial-seats-0145 S3: our seats' session numbers (trial_seats)
 #include "coop_rogue_run.h"
 #include "coop_rogue_spawn.h"   // field arena F0: ParseHour, CentreLine
 #include "coop_save.h"
@@ -1029,7 +1030,23 @@ void SetMe(std::uint64_t now, bool force) {
     }
 }
 
+// design-trial-seats-0145 S3 (4): our split-screen seats in the session, as MOD_DATA trial_seats (their session
+// numbers; membership only), on change. A game that never had a seat in a session never sets it (every byte as before).
+std::vector<std::uint8_t> g_seats_sent;
+void SetSeats() {
+    const std::vector<std::uint8_t> now = CoopLocalNet::SeatNumbers();
+    if (now == g_seats_sent) return;
+    g_seats_sent = now;   // (once per change, also when not kept)
+    const auto result = CoopModData::Set(CoopModData::kCoopModId, "trial_seats", CoopRogue::PackSeats(now));
+    if (result != CoopModData::SetResult::done) {
+        Log(std::string("trial_seats not kept: ") + CoopModData::Words(result));
+        return;
+    }
+    Log("run: trial_seats: " + std::to_string(now.size()) + " seat(s) of ours in the session");
+}
+
 // The owner's party (design 4.1's gather): the players whose game sent a trial_me, and those in the arena.
+// design-trial-seats-0145 S3: each with the seats its trial_seats lists (a seat has no trial_me of its own).
 CoopRogue::Party PartyCount() {
     CoopRogue::Party p{1, g_in_arena ? 1 : 0};
     if (!CoopSave::SessionLive()) return p;
@@ -1050,8 +1067,11 @@ CoopRogue::Party PartyCount() {
             }
             continue;
         }
-        ++p.players;
-        if (m->phase == CoopRogue::Phase::in_arena) ++p.in_arena;
+        const auto sb = CoopModData::Get(n, CoopModData::kCoopModId, "trial_seats");
+        const auto seats = sb ? CoopRogue::UnpackSeats(*sb) : std::nullopt;
+        const CoopRogue::Party share = CoopRogue::PlayerShare(*m, seats ? seats->size() : 0);
+        p.players += share.players;
+        p.in_arena += share.in_arena;
     }
     return p;
 }
@@ -1094,6 +1114,7 @@ CoopRogueArena::Share ShareNow() {
 void Publish(std::uint64_t now) {
     if (!CoopSave::SessionLive()) return;
     SetMe(now, false);
+    SetSeats();
     if (!g_run.Owner() || !g_run.SendDue(now)) return;
     const auto bytes = CoopRogue::PackRun(g_run.Now(RunMs()));
     const auto result = CoopModData::Set(CoopModData::kCoopModId, "trial_run", bytes);

@@ -301,3 +301,40 @@ TEST_CASE("dbno seats S2: the fallen a player of this PC may revive: the others 
     CHECK(CoopDbno::LocalFallen(members, 2, std::string("arena")).empty());   // (never itself)
     CHECK(CoopDbno::LocalFallen(members, 1, std::nullopt).empty());
 }
+
+TEST_CASE("dbno seats S3: a DBNO_REVIVE that reached this game counts in the Machine its target names") {
+    const std::vector<std::uint8_t> seats{5, 7};
+    CHECK(CoopDbno::RouteHold(5, seats) == CoopDbno::HoldFor::seat);
+    CHECK(CoopDbno::RouteHold(7, seats) == CoopDbno::HoldFor::seat);
+    CHECK(CoopDbno::RouteHold(2, seats) == CoopDbno::HoldFor::first);   // our own number: player 1's, as before S3
+    CHECK(CoopDbno::RouteHold(0, seats) == CoopDbno::HoldFor::first);
+    CHECK(CoopDbno::RouteHold(5, {}) == CoopDbno::HoldFor::first);      // no seat in the session: every byte as today
+}
+
+TEST_CASE("dbno seats S3: a seat's hold goes to player 1, a seat of this PC, or the wire for another PC's player") {
+    const std::vector<LocalMember> members{{4, State::up, Vec3{}}, {5, State::up, Vec3{}}, {7, State::downed, Vec3{}}};
+    CHECK(CoopDbno::SeatHoldTo(4, members) == CoopDbno::HoldTo::first);
+    CHECK(CoopDbno::SeatHoldTo(7, members) == CoopDbno::HoldTo::seat);
+    CHECK(CoopDbno::SeatHoldTo(2, members) == CoopDbno::HoldTo::wire);
+}
+
+TEST_CASE("dbno seats S3: a downed seat tells its state, and never waits for an answer (an old server drops it)") {
+    Pc pc;
+    pc.Frame();
+    pc.Hit(20);
+    bool told = false;
+    State s = State::up;
+    // Nobody answers the seat's DBNO_STATE (a 0.14.4 server drops the envelope): it bleeds out on its own clock.
+    for (std::uint64_t t = 0; t < (pc.rules.bleed_s + 2) * kS; t += kFrame) {
+        const SeatOut o = pc.SeatStep();
+        told = told || (o.out.send && o.out.send->state == proto::DbnoState::downed);
+        s = o.out.state;
+        pc.FirstStep();
+    }
+    CHECK(told);
+    CHECK(s == State::spectating);
+    pc.run.wave_start = true;   // the next wave start raises it, with no message either
+    pc.Frame();
+    for (int i = 0; i < 10; i++) pc.Frame();
+    CHECK(pc.seat.Now() == State::up);
+}

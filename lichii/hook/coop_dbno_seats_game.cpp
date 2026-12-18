@@ -192,6 +192,7 @@ SeatsOut SeatsFrame(const SeatsFrameIn& in) {
             for (const LocalMember& m : members) ours = ours || m.number == r.number;
             if (!ours) team.push_back(r);
         }
+        if (in.tell_again) g.seats[i].TellAgain();   // (S3: a newcomer learns the seat's state)
         SeatIn s;
         s.now_us = in.now_us;
         s.rules = in.rules;
@@ -203,6 +204,9 @@ SeatsOut SeatsFrame(const SeatsFrameIn& in) {
         s.team = team;
         s.run = in.run_now;
         const SeatOut o = outs[m] = g.seats[i].Frame(s);
+        // design S3 (3): the seat's DBNO_STATE goes out in its envelope (in a session; an older server drops it and
+        // nothing here waits on an answer).
+        if (o.out.send) result.wire.emplace_back(k, proto::Message{*o.out.send});
         if (o.lethal) {
             LOG_INFO(Core, "coop: dbno: local seat {}: lethal hit held (life {} -> {}): downed", k,
                      g.last_life[i].value_or(-1), read.life.value_or(-1));
@@ -239,13 +243,24 @@ SeatsOut SeatsFrame(const SeatsFrameIn& in) {
         const State state = outs[m].out.state;
         const bool able = in.run && state == State::up && read.life.has_value() && read.position.has_value();
         const bool button = (CoopLocalGame::HeldButtons(k) & pad::revive) != 0;
-        const Reviver::Out rev = g.reviver[i].Frame(in.now_us, able, button, read.position.value_or(Vec3{}), in.scene,
-                                                     LocalFallen(members, number, in.scene));
+        // design S3 (3): and the session's downed players in reach (another PC's), by the wire.
+        std::vector<Fallen> fallen = LocalFallen(members, number, in.scene);
+        for (const Fallen& f : in.remote_fallen) {
+            if (SeatHoldTo(f.number, members) == HoldTo::wire) fallen.push_back(f);
+        }
+        const Reviver::Out rev =
+            g.reviver[i].Frame(in.now_us, able, button, read.position.value_or(Vec3{}), in.scene, fallen);
         if (rev.send) {
-            if (rev.send->target == members.front().number) {
+            switch (SeatHoldTo(rev.send->target, members)) {
+            case HoldTo::first:
                 result.first_holds.emplace_back(number, rev.send->holding);
-            } else {
+                break;
+            case HoldTo::seat:
                 HoldSeat(rev.send->target, number, rev.send->holding, in.now_us);
+                break;
+            case HoldTo::wire:   // (a DBNO_REVIVE in the seat's envelope; the downed game counts it)
+                result.wire.emplace_back(k, proto::Message{*rev.send});
+                break;
             }
         }
         if (rev.holding != g.holding_said[i]) {

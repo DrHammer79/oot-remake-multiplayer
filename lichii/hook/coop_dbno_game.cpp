@@ -47,6 +47,7 @@
 #include "coop_pad_claims.h"  // design-form-buttons-0143 R3-R5a
 #include "coop_rogue_run.h"   // design-rogue-core P1c: the run's rules
 #include "coop_mod_data.h"    // audit-trial-run-0144 F8: each player's trial_me
+#include "coop_local_net.h"   // design-trial-seats-0145 S3: our seats' numbers and envelopes
 
 namespace CoopDbno {
 namespace {
@@ -83,6 +84,7 @@ struct Glue {
     struct HoldIn {
         std::uint8_t from;
         bool holding;
+        std::uint8_t target;  // design-trial-seats-0145 S3: ours, or a seat of ours (RouteHold)
     };
     std::vector<HoldIn> holds;        // network thread -> frame
     struct ThreatIn {
@@ -314,7 +316,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     } else if (const auto* r = std::get_if<proto::DbnoRevive>(&event.message)) {
         std::lock_guard lock(g.mutex);
         if (g.holds.size() < 64) {
-            g.holds.push_back({r->player_number, r->holding});
+            g.holds.push_back({r->player_number, r->holding, r->target});
         }
     }
 }
@@ -362,6 +364,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // refused or cancelled guest, a joiner before its trip, a failed trip, the Trial switch off) keeps the story's.
     const bool run_on = CoopDbno::RunRulesHere(CoopRogue::RunOn(), CoopSave::TrialOn());
     std::array<bool, proto::kMaxPlayers + 1> out_of_run{};
+    // design-trial-seats-0145 S3 (4): a seat of another PC has no trial_me of its own: it is in the run while its
+    // game's trial_seats lists it and that game is in the arena. No game lists one: as before.
+    std::vector<std::pair<CoopRogue::MeInfo, std::vector<std::uint8_t>>> seat_lists;
     for (const auto& r : remotes) {
         if (r.number <= proto::kMaxPlayers) {
             villain_of[r.number] = CoopHvSideGame::SideOf(r.number) == proto::HvSide::villain;
@@ -369,7 +374,17 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 const auto b = CoopModData::Get(r.number, CoopModData::kCoopModId, "trial_me");
                 const auto me = b ? CoopRogue::UnpackMe(*b) : std::nullopt;
                 out_of_run[r.number] = !me || me->phase != CoopRogue::Phase::in_arena;
+                const auto sb = me ? CoopModData::Get(r.number, CoopModData::kCoopModId, "trial_seats") : std::nullopt;
+                if (auto seats = sb ? CoopRogue::UnpackSeats(*sb) : std::nullopt; seats && !seats->empty()) {
+                    seat_lists.emplace_back(*me, std::move(*seats));
+                }
             }
+        }
+    }
+    for (const auto& r : remotes) {
+        if (r.number > proto::kMaxPlayers || !out_of_run[r.number]) continue;
+        for (const auto& [parent, seats] : seat_lists) {
+            if (CoopRogue::SeatInArena(r.number, parent, seats)) out_of_run[r.number] = false;
         }
     }
     {
@@ -403,7 +418,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     }
     CoopPuppet::SetDownedPlayers(downed_bits);
 
+    // design-trial-seats-0145 S3 (3): a revive aimed at a seat of ours is that Seat's (none in play: nobody counts it);
+    // any other is player 1's, as before S3.
+    const std::vector<std::uint8_t> our_seats = holds.empty() ? std::vector<std::uint8_t>{} : CoopLocalNet::SeatNumbers();
     for (const auto& h : holds) {
+        if (RouteHold(h.target, our_seats) == HoldFor::seat) {
+            HoldSeat(h.target, h.from, h.holding, now_us);
+            continue;
+        }
         g.machine.Hold(h.from, h.holding, now_us);
     }
     // Row 317: carried by another player (coop_lift_player_game.h), no revive: every hold is let go.
@@ -411,7 +433,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     if (carried) {
         g.machine.DropHolds();
     }
-    if (g.tell_again.exchange(false)) {
+    const bool tell_again = g.tell_again.exchange(false);
+    if (tell_again) {
         g.machine.TellAgain();
     }
 
@@ -492,6 +515,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         s.remotes = team;
         s.run_now = in.run;
         s.adult = g.adult.load(std::memory_order_acquire);
+        s.remote_fallen = fallen;   // (the session's downed players; ours are added below)
+        s.tell_again = tell_again;
         seats_out = SeatsFrame(s);
         const std::vector<Teammate>& seats = seats_out.team;
         if (!seats.empty()) {
@@ -804,6 +829,15 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         } else {
             show(nullptr);
         }
+    }
+    // design-trial-seats-0145 S3 (3): each seat's DBNO_STATE and its hold on another PC's player, in the seat's own
+    // envelope (a seat not in the session has none). An older server drops them; nothing waits on an answer.
+    if (session != nullptr && connected && !seats_out.wire.empty()) {
+        session->with_client([&](coop::net::Client& client) {
+            for (const auto& [seat, message] : seats_out.wire) {
+                if (const auto envelope = CoopLocalNet::Wrap(seat, message)) client.send(*envelope);
+            }
+        });
     }
     // Coming back: our Link is moved first, the respawn follows once it is
     // (Input::moved). Beside the one watched: the /teleport trip (its own
