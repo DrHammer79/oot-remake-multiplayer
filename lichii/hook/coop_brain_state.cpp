@@ -277,6 +277,10 @@ void Table::Publish(std::span<const Member> members) {
     std::map<std::uint64_t, Entry> next;
     for (const Member& m : members) {
         auto it = entries_.find(m.actor);
+        if (it != entries_.end() && it->second.lock_only) {
+            entries_.erase(it);  // (fix-boss-takeover-edges-0145: kept past a session's end for a lock clear: none
+            it = entries_.end(); //  of it carries into this listing)
+        }
         const bool seen = it != entries_.end();
         Entry e = seen ? std::move(it->second) : Entry{};
         if (!seen) {
@@ -332,9 +336,17 @@ void Table::Publish(std::span<const Member> members) {
     }
     // design-boss-sync-adult1 r8 (L4): a boss no longer listed (its fight is over): its copy put-backs' summary. (A
     // listed one's entry was moved into `next`.)
-    for (const auto& [actor, e] : entries_) {
+    for (auto& [actor, e] : entries_) {
         if (next.count(actor) == 0) {
-            SayCounts(e);
+            if (!e.lock_only) {
+                SayCounts(e);
+            }
+            if (e.clear_lock && !e.lock_only) {  // (kept once: the next session's first listing drops it)
+                // fix-boss-takeover-edges-0145 (1): the session ended with a sister's lock clear still to make (her
+                // re-choice as ours waits for it): kept for that one write.
+                e.lock_only = true;
+                next.emplace(actor, std::move(e));
+            }
         }
     }
     entries_ = std::move(next);
@@ -682,13 +694,17 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     }
     if (!after_call) {
         ++frame_;
+        // fix-boss-takeover-edges-0145 (1): one kept past the session's end for its lock clear goes once it is made.
+        std::erase_if(entries_, [](const auto& listed) { return listed.second.lock_only && !listed.second.clear_lock; });
         for (auto& [actor, e] : entries_) {
             AskOf(guest, e);  // design-boss-event-flag-0142 P0: one bool per boss with an ask key
             LockOf(guest, e);  // build-twinrova-sisters-idle-0144: one bool per sister
         }
         if (fight_every_.Due(clock_())) {
             for (auto& [actor, e] : entries_) {
-                FightLineOf(guest, e);
+                if (!e.lock_only) {
+                    FightLineOf(guest, e);
+                }
             }
         }
         malloc_failed_ = false;
@@ -885,7 +901,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     // design-boss-event-flag-0142 P1: a forced ask first (one bool through the game's own setter, as a put-back's).
     if (block_ != 0) {
         for (auto& [actor, e] : entries_) {
-            if (!std::exchange(e.force_ask, false)) continue;
+            if (!std::exchange(e.force_ask, false) || e.lock_only) continue;
             (void)FindBoard(guest, e);
             if (e.blackboard == 0 || e.asks.empty() || e.asks.front().name_at == 0) {
                 Note(e.member.name + ": boss ask: IsRequestEvent not found: not set");
@@ -908,7 +924,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         // fix-twinrova-merge-0144 P1: a forced merge flag the same way (its key looked up again: a sister whose brain
         // is gone or loading, or has no such key, is not set; one note).
         for (auto& [actor, e] : entries_) {
-            if (!std::exchange(e.force_merge, false)) continue;
+            if (!std::exchange(e.force_merge, false) || e.lock_only) continue;
             (void)FindBoard(guest, e);
             if (e.blackboard == 0 || e.merges.empty() || e.merges.front().name_at == 0) {
                 Note(e.member.name + ": boss merge: DungeonBossKotake_IsDamagedDie not found: not set");
@@ -954,6 +970,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         }
     }
     for (auto& [actor, e] : entries_) {
+        if (e.lock_only) {
+            continue;  // (fix-boss-takeover-edges-0145: its lock clear only, above)
+        }
         if (e.member.role != Role::owner) {
             // boss-copy-sync (rows 222, 286, 287): a copy runs on its owner's move state. Its own AI's writes are put
             // back to the owner's newest values (CopyPlan), except while it runs its own changes (runs_own) or

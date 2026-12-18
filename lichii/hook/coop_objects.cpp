@@ -74,6 +74,7 @@
 #include "coop_boss_native.h"
 #include "coop_boss_guard.h"
 #include "coop_burn_look_game.h"
+#include "coop_boss_sisters.h"
 #include "coop_brain_state.h"
 #include "coop_boss_orders.h"
 #include "coop_boss_shooter_table.h"
@@ -3235,7 +3236,13 @@ public:
                     // over or it chooses again), not dropped with no plan: its brain waited for a move its body
                     // never ran. (Publish({}) again below keeps the ones whose call is still to make.)
                     if (CoopBossNative::Table& bosses = CoopBossNative::TheTable(); bosses.BrainOn()) {
-                        bosses.EndSession();
+                        // fix-boss-takeover-edges-0145 (1): a sister made ours here gets her lock clear as in a session
+                        // (the same consumer and write; the board keeps her entry for it past Publish({}) below).
+                        for (const std::uint64_t sister :
+                             CoopBossSisters::DeliverLockClears(CoopBrainState::TheTable(), bosses.EndSession())) {
+                            LOG_INFO(Core, "coop: boss: sister {:#x} not on our boss brain list (gone or loading): lock "
+                                           "flag not cleared at the session's end", sister);
+                        }
                     }
                     // boss-3p G2: the records our copies prepared for the old owner go back by the game's own sleep
                     // (awake for good they used up the part's records: our own AI found none free and the boss
@@ -3299,6 +3306,15 @@ public:
             }
             if (session == nullptr || server_now_us == 0) {
                 DropTestKills();
+            }
+            // fix-boss-takeover-edges-0145 (1): a session's end leaves boss calls to make with no session (EndSession's
+            // released entries, a sister's lock clear): their lines are said now, not at the next session's start.
+            // (Solo from the start: no entries, no lines.)
+            for (const std::string& note : CoopBossNative::TheTable().TakeNotes()) {
+                LOG_INFO(Core, "coop: bosses: {}", note);
+            }
+            for (const std::string& note : CoopBrainState::TheTable().TakeNotes()) {
+                LOG_INFO(Core, "coop: bosses: {}", note);
             }
             return;
         }
@@ -3890,11 +3906,10 @@ public:
                                        b.owner, b.name, std::find(own.begin(), own.end(), b.actor) != own.end()});
                 }
                 board.Publish(members);
-                for (const std::uint64_t sister : bosses.TakeLockClears()) {
-                    if (!board.ClearLock(sister)) {  // build-twinrova-sisters-idle-0144 P1
-                        LOG_INFO(Core, "coop: boss: sister {:#x} not on our boss brain list (gone or loading): lock flag not cleared",
-                                 sister);
-                    }
+                // build-twinrova-sisters-idle-0144 P1 (fix-boss-takeover-edges-0145: the one consumer, also at the end)
+                for (const std::uint64_t sister : CoopBossSisters::DeliverLockClears(board, bosses.TakeLockClears())) {
+                    LOG_INFO(Core, "coop: boss: sister {:#x} not on our boss brain list (gone or loading): lock flag not cleared",
+                             sister);
                 }
                 for (const auto& [address, state] : sync_.BrainStateIn()) {
                     board.Receive(address, CoopBrainState::FromKeyed(state));
