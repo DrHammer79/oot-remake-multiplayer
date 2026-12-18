@@ -268,7 +268,7 @@ def dedicated_with_ban(exe: Path, server: str, out: Path) -> int:
     bans = bans_dir(out, "bans-dedicated", ban=True)
     log_path = out / "e2e-dedicated-ban-server.log"
     with open(log_path, "w", encoding="utf-8") as slog:
-        srv = subprocess.Popen([server, "--port", str(port), "--relay-via", f"127.0.0.1:{relay_port}",
+        srv = subprocess.Popen([server, "--port", str(port), "--bind", "127.0.0.1", "--relay-via", f"127.0.0.1:{relay_port}",
                                 "--relay-room", room, "--public", "--dedicated", "--bans-file", str(bans),
                                 "--run-for-ms", "20000"],
                                stdin=subprocess.DEVNULL, stdout=slog, stderr=subprocess.STDOUT)
