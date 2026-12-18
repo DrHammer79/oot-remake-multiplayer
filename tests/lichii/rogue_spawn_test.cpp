@@ -596,3 +596,173 @@ TEST_CASE("rogue field F6: the receive line every 5 s: samples in a second, the 
     w.Reset();
     CHECK_FALSE(w.Step(20000, 10, 0).has_value());
 }
+
+// ---- build-trial-spots-0144 (coord reports/rca-trial-no-spot-0144.md "Fix" 1, 2, 6): a run's ladder ----
+
+namespace {
+
+Player LinkAt(float x, float y, float z) {
+    Player p;
+    p.at = {x, y, z};
+    return p;
+}
+
+// BarinadeStage's table (coop_rogue_spots.inc) and the learned point under a still Link's feet.
+const std::vector<Marker> kBarinade{Marker(41.928f, 102.210f, -94.742f, 0.0f, -1.0f),
+                                    Marker(42.268f, 102.017f, -112.102f, -0.0f, 1.0f),
+                                    Marker(42.397f, 102.011f, -104.222f, -0.0f, -1.0f),
+                                    Marker(42.4f, 101.9f, -98.9f)};
+const rs::SpotRules kBarinadeRules{true, false, 3};
+
+}  // namespace
+
+TEST_CASE("build-trial-spots-0144: Barinade, a still Link, the 13 m spot held: the run's ladder finds a near one") {
+    const std::vector<Player> players{LinkAt(42.4f, 101.9f, -98.9f)};
+    const std::vector<Point> apart{Point{42.27f, 102.02f, -112.10f}};
+    // Today's rules (the dev command's): none (game log .57 15470 'wave 4: 0 of 7 made: no spot').
+    CHECK_FALSE(rs::PickSpot(kBarinade, players, apart, 2.0f).has_value());
+    // Rung 2 (near 4 m, nearest first): the door landing 4.2 m away (its facing is no rule for a table marker).
+    rs::Refusals why;
+    const auto spot = rs::PickSpot(kBarinade, players, apart, 2.0f, kBarinadeRules, &why);
+    REQUIRE(spot);
+    CHECK((*spot)[2] == doctest::Approx(-94.742f));
+    // That one held too: the 5.3 m marker.
+    const auto next = rs::PickSpot(kBarinade, players, {apart[0], *spot}, 2.0f, kBarinadeRules);
+    REQUIRE(next);
+    CHECK((*next)[2] == doctest::Approx(-104.222f));
+    // All three held: none, and why (rung 3: the learned point under his feet near, the three held).
+    CHECK_FALSE(rs::PickSpot(kBarinade, players, {apart[0], *spot, *next}, 2.0f, kBarinadeRules, &why).has_value());
+    CHECK(why.near == 1);
+    CHECK(why.held == 3);
+    CHECK(why.holders == std::vector<std::size_t>{1, 0, 2});
+    CHECK(rs::RefusalText(why, std::vector<std::uint64_t>{0xa, 0xb}) ==
+          "near 1, floor 0, facing 0, held 3 (0xb 0xa 0x0), far 0");
+}
+
+TEST_CASE("build-trial-spots-0144: field, a still Link: the hill marker 19 m off (no step rule, no facing in a circle)") {
+    const std::vector<Marker> field{Marker(63.238f, 155.888f, 138.997f, -0.0f, -1.0f),
+                                    Marker(90.307f, 148.413f, 82.154f, -0.0f, -1.0f),
+                                    Marker(93.304f, 148.669f, 85.942f, -0.0f, -1.0f),
+                                    Marker(130.717f, 153.256f, 138.720f, -0.0f, -1.0f),
+                                    Marker(135.492f, 153.966f, 133.756f, -0.999f, 0.041f),
+                                    Marker(-0.04f, 150.7f, 32.16f)};
+    const std::vector<Player> players{LinkAt(53.0f, 151.6f, 122.5f)};
+    // (game log .57 6056-6078: the three holders on the two far markers and the learned arrival point)
+    const std::vector<Point> apart{Point{130.72f, 153.26f, 138.72f}, Point{135.49f, 153.97f, 133.76f},
+                                   Point{-0.04f, 150.7f, 32.16f}};
+    CHECK_FALSE(rs::PickSpot(field, players, apart, 2.0f).has_value());  // (today: 7420 '0 of 10 made: no spot')
+    const auto spot = rs::PickSpot(field, players, apart, 2.0f, rs::SpotRules{true, true, 5});
+    REQUIRE(spot);
+    CHECK((*spot)[0] == doctest::Approx(63.238f));
+    CHECK((*spot)[2] == doctest::Approx(138.997f));
+}
+
+TEST_CASE("build-trial-spots-0144: the ladder: 40 m first, then near 4 m, then far, never apart or another floor") {
+    const std::vector<Player> players{At(0, 0)};
+    const rs::SpotRules run{true, false, 0};
+    // Rung 1 takes 15 m over 60 m; with only 60 m: rung 3 (far off).
+    const std::vector<Marker> two{Marker(60, 0, 0), Marker(15, 0, 0)};
+    CHECK((*rs::PickSpot(two, players, {}, 2.0f, run))[0] == doctest::Approx(15));
+    CHECK((*rs::PickSpot(std::vector<Marker>{Marker(60, 0, 0)}, players, {}, 2.0f, run))[0] == doctest::Approx(60));
+    // 5 m and 60 m: rung 2 (40 m kept) takes 5 m before rung 3.
+    CHECK((*rs::PickSpot(std::vector<Marker>{Marker(60, 0, 0), Marker(5, 0, 0)}, players, {}, 2.0f, run))[0] ==
+          doctest::Approx(5));
+    // Under 4 m: never.
+    CHECK_FALSE(rs::PickSpot(std::vector<Marker>{Marker(3.9f, 0, 0)}, players, {}, 2.0f, run).has_value());
+    // apart never relaxed.
+    CHECK_FALSE(rs::PickSpot(std::vector<Marker>{Marker(5, 0, 0)}, players, {Point{5, 0, 1}}, 2.0f, run).has_value());
+    // A sealed room keeps the floor step; a circle drops it.
+    rs::Refusals why;
+    const std::vector<Marker> up{Marker(10, 5, 0)};
+    CHECK_FALSE(rs::PickSpot(up, players, {}, 2.0f, run, &why).has_value());
+    CHECK(why.floor == 1);
+    CHECK(rs::PickSpot(up, players, {}, 2.0f, rs::SpotRules{true, true, 0}).has_value());
+    // A learned point (not the table) keeps the door rule.
+    const std::vector<Marker> door{Marker(15, 0, 0, 1, 0)};
+    CHECK_FALSE(rs::PickSpot(door, players, {}, 2.0f, run).has_value());
+    CHECK(rs::PickSpot(door, players, {}, 2.0f, rs::SpotRules{true, false, 1}).has_value());
+}
+
+TEST_CASE("build-trial-spots-0144: a teammate 3 m from a marker: refused (teammates are players)") {
+    const std::vector<Marker> one{Marker(10, 0, 0)};
+    const rs::SpotRules run{true, false, 1};
+    CHECK(rs::PickSpot(one, std::vector<Player>{At(0, 0)}, {}, 2.0f, run).has_value());
+    CHECK_FALSE(rs::PickSpot(one, std::vector<Player>{At(0, 0), At(13, 0)}, {}, 2.0f, run).has_value());
+}
+
+TEST_CASE("build-trial-spots-0144: a still Link in Barinade, holders never move until killed: every wave asks > 1") {
+    // Each wave: the run's 7 entries; what the pulses ask is made, stands on its make point until the wave's end,
+    // then dies. Today 1 a wave (the 13.2 m spot); the ladder: 3.
+    const auto asked_per_wave = [](const rs::SpotRules& rules) {
+        rs::Spawner s;
+        const std::vector<Player> players{LinkAt(42.4f, 101.9f, -98.9f)};
+        std::vector<std::size_t> per_wave;
+        std::uint64_t now = 1000, tag = 1;
+        for (int wave = 0; wave < 3; ++wave) {
+            for (int i = 0; i < 7; ++i) {
+                s.AddRun("BarinadeStage", Kind("BabyDodongo"), tag++, now);
+            }
+            std::size_t asked = 0;
+            for (int pulse = 0; pulse < 4; ++pulse, now += rs::Spawner::kPulseMs) {
+                std::vector<Point> holders;
+                for (const auto& m : s.All()) {
+                    if (!m.gone) holders.push_back(m.position);
+                }
+                // (holders listed as the walk's enemies; the made list keeps its own asks apart too)
+                asked += s.Pulse(now, kBarinade, players, holders, rules);
+                std::map<std::uint64_t, std::uint64_t> live;
+                for (const auto& m : s.All()) {
+                    if (!m.gone) live[m.key] = 0x1000 + m.key;
+                }
+                s.Bind(live, now);
+            }
+            per_wave.push_back(asked);
+            // The wave's end: every holder killed (and the unasked entries left to the director: forgotten here).
+            s.Reset();
+        }
+        return per_wave;
+    };
+    CHECK(asked_per_wave({}) == std::vector<std::size_t>{1, 1, 1});
+    for (const std::size_t n : asked_per_wave(kBarinadeRules)) {
+        CHECK(n > 1);
+    }
+    // Why, when none is left: the last pulse's refusals.
+    rs::Spawner s;
+    s.AddRun("BarinadeStage", Kind("BabyDodongo"), 1, 0);
+    s.Pulse(0, kBarinade, std::vector<Player>{LinkAt(42.4f, 101.9f, -98.9f)},
+            {Point{41.93f, 102.2f, -94.74f}, Point{42.27f, 102.0f, -112.1f}, Point{42.4f, 102.0f, -104.2f}},
+            kBarinadeRules, {0x11, 0x22, 0x33});
+    CHECK(s.LastRefusals() == "near 1, floor 0, facing 0, held 3 (0x11 0x22 0x33), far 0");
+}
+
+TEST_CASE("build-trial-spots-0144 fix 2: a body's steady place is learned, a jump, its make point and a near one not") {
+    rs::Spots spots;
+    const Point made{0, 0, 0};
+    // Ours, 1 m from its make point and steady: not (its make point is a spot already).
+    spots.Watch("BarinadeStage", 1, Point{1, 0, 0}, 0, made);
+    spots.Watch("BarinadeStage", 1, Point{1, 0, 0}, 400, made);
+    CHECK(spots.Learned() == 0);
+    // 3 m off, its height jumping (a Tektite's hop): not until it held 300 ms.
+    spots.Watch("BarinadeStage", 1, Point{3, 1.0f, 0}, 500, made);
+    spots.Watch("BarinadeStage", 1, Point{3, 0.0f, 0}, 600, made);
+    spots.Watch("BarinadeStage", 1, Point{3, 0.0f, 0}, 850, made);
+    CHECK(spots.Learned() == 0);
+    CHECK(spots.Watch("BarinadeStage", 1, Point{3, 0.05f, 0}, 900, made));
+    CHECK(spots.Learned() == 1);
+    // A roll (no make point) 1 m from that learned point: not; 6 m away: yes.
+    spots.Watch("BarinadeStage", 2, Point{4, 0, 0}, 900);
+    spots.Watch("BarinadeStage", 2, Point{4, 0, 0}, 1300);
+    CHECK(spots.Learned() == 1);
+    spots.Watch("BarinadeStage", 3, Point{9, 0, 0}, 1300);
+    spots.Watch("BarinadeStage", 3, Point{9, 0, 0}, 1600);
+    CHECK(spots.Learned() == 2);
+    // A key not watched for 2 s is forgotten (its steady time starts again).
+    spots.Watch("BarinadeStage", 4, Point{20, 0, 0}, 1600);
+    spots.Watch("BarinadeStage", 4, Point{20, 0, 0}, 1700);
+    spots.Watch("BarinadeStage", 5, Point{30, 0, 0}, 4000);
+    spots.Watch("BarinadeStage", 4, Point{20, 0, 0}, 4000);
+    CHECK(spots.Learned() == 2);
+    // Another scene forgets all.
+    spots.Watch("GanondorfStage", 6, Point{0, 0, 0}, 5000);
+    CHECK(spots.Learned() == 0);
+}

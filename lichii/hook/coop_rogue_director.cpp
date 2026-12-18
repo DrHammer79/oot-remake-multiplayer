@@ -205,6 +205,9 @@ void Director::SayWave(std::uint16_t wave) {
     if (c.swapped != 0) {
         line += ", night kinds swapped " + std::to_string(c.swapped);
     }
+    if (c.carried != 0) {
+        line += " (+" + std::to_string(c.carried) + " carried made)";
+    }
     lines_.push_back(std::move(line));
     waves_.erase(it);
 }
@@ -300,6 +303,8 @@ void Director::Bound(std::uint64_t tag) {
     }
     if (const auto c = waves_.find(it->second.wave); c != waves_.end()) {
         ++c->second.made;
+    } else if (const auto now = waves_.find(wave_); now != waves_.end()) {
+        ++now->second.carried;  // (build-trial-spots-0144 fix 6: an older wave's entry, its line said already)
     }
 }
 
@@ -341,13 +346,20 @@ std::optional<Kill> Director::Died(std::uint64_t tag) {
     return KillOf(e);
 }
 
-bool Director::Recycle(std::uint64_t tag) {
+bool Director::Recycle(std::uint64_t tag, unsigned most) {
     const auto it = asked_.find(tag);
     if (it == asked_.end() || !it->second.bound) {
         return false;
     }
     Entry e = it->second;
     asked_.erase(it);
+    if (most != 0 && e.recycles >= most) {
+        ++dropped_;
+        lines_.push_back("rogue: kind " + Short(e.kind) + " of wave " + std::to_string(e.wave) + " lost " +
+                         std::to_string(e.recycles + 1) + " times: dropped");
+        return false;
+    }
+    ++e.recycles;
     e.bound = false;
     e.tries = 0;
     queue_.push_front(e);
@@ -419,7 +431,8 @@ std::optional<BarrenWave> Director::Barren(std::uint64_t now_ms, const WaveFacts
         char at[64];
         std::snprintf(at, sizeof(at), "%.1f %.1f %.1f", static_cast<double>((*facts.link)[0]),
                       static_cast<double>((*facts.link)[1]), static_cast<double>((*facts.link)[2]));
-        why = "no spot (" + std::to_string(facts.candidates) + " candidates, our Link at " + at + ")";
+        why = "no spot (" + std::to_string(facts.candidates) + " candidates, our Link at " + at +
+              (facts.refusals.empty() ? std::string() : "; " + facts.refusals) + ")";
         out.notice = "No room for enemies here: move around.";
     } else if (!queue_.empty() && !MayMake(facts.counts, facts.caps)) {
         const auto of = [](std::size_t n, std::size_t most) { return std::to_string(n) + "/" + std::to_string(most); };
