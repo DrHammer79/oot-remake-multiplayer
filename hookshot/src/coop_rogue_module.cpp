@@ -732,7 +732,7 @@ std::optional<CoopRogue::RunInfo> HostRun() {
 
 // A guest: the host has a run on we have not left.
 bool HostRunHeard() {
-    if (!CoopCoreSwitches::TrialSwitch()) return false;   // (build-hide-trial-0144: 0.14.4 follows no run)
+    if (!CoopCoreSwitches::TrialSwitch()) return false;   // (LICHII_COOP_TRIAL=0: no run followed)
     return CoopRogue::HostRunTakesUs(true, HostRun(), g_done_run_id);
 }
 
@@ -1287,7 +1287,7 @@ bool OnChat(const std::string& text) {
 }
 
 void Frame() {
-    // build-hide-trial-0144: the mode hidden (no LICHII_COOP_TRIAL=1, no dev switch): no trial_me, no host's run
+    // build-unhide-trial-0144: the mode switched off (LICHII_COOP_TRIAL=0, no dev switch): no trial_me, no host's run
     // looked at, nothing armed; every other mode takes its normal branch (CoopRogue::RunOn stays false).
     if (!CoopCoreSwitches::TrialSwitch() && !DevOn()) return;
     if (!g_me_set) {   // (once: "this game knows the mode", design 4.2's trial_me; kept and sent at each join)
@@ -1295,10 +1295,11 @@ void Frame() {
         SetMe(NowMs(), true);
     }
     if (!g_busy.load(std::memory_order_relaxed)) {   // (nothing under way: the one bool)
-        if (!CoopSave::SessionLive()) return;
+        // (the clock first: an idle game, solo too, takes the save lock 4 times a second, never each frame)
         const std::uint64_t now = NowMs();
         if (now - g_poll_at < kPollMs) return;   // (a guest: the host's trial_run looked at 4 times a second)
         g_poll_at = now;
+        if (!CoopSave::SessionLive()) return;
         if (!HostRunHeard()) return;
         g_busy.store(true, std::memory_order_relaxed);
     }
@@ -1345,7 +1346,7 @@ MenuTrial MenuState() {
     t.wave = r.wave;
     t.elapsed_ms = r.elapsed_ms;
     t.arena = std::string(CoopRogue::ArenaName(g_run.Idle() ? g_arena : r.arena));
-    t.shown = CoopCoreSwitches::TrialSwitch();   // (build-hide-trial-0144: off, no row anywhere)
+    t.shown = CoopCoreSwitches::TrialSwitch();   // (LICHII_COOP_TRIAL=0: no row anywhere)
     t.offered = t.shown && !CoopSave::FolderNow().empty();
     if (g_run.Idle() && (g_problem_at == 0 || now - g_problem_at >= kProblemEveryMs)) {
         g_problem_at = now;
@@ -1369,7 +1370,7 @@ void MenuAgain() {
 }
 
 void MenuStart() {
-    if (!CoopCoreSwitches::TrialSwitch()) return;   // (build-hide-trial-0144: no row asks it; refused all the same)
+    if (!CoopCoreSwitches::TrialSwitch()) return;   // (LICHII_COOP_TRIAL=0: no row asks it; refused all the same)
     std::lock_guard lock(g_mutex);
     Log("menu: Start run");
     if (g_state.step != Step::idle) {

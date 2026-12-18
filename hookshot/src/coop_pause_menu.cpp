@@ -1267,7 +1267,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({PageRow("Settings", ""), Act::kOpenSettings, kSettingsHelp});   // (M17: a button, no value)
         // design-rogue-core P1b: on the title (no file played, no Game rules page there) Trial of Courage starts from
         // here too, with no Host or Join; the pause tab reaches it by Game rules > Game modes.
-        // (build-hide-trial-0144: only with LICHII_COOP_TRIAL=1)
+        // (not with LICHII_COOP_TRIAL=0)
         if (title_ && !InSession() && session_.trial.shown) out.push_back(TrialRow());
         break;
     case Page::kHost: {
@@ -1686,7 +1686,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                                                          : stage == coop::protocol::HvStage::started ? "Running"
                                                                                                      : "Ready"),
                            Act::kOpenHvSetup, "Choose who is who, check every player, then Start it for everyone."});
-            // design-rogue-core P1b: after Heroes vs Villains (build-hide-trial-0144: LICHII_COOP_TRIAL=1 only)
+            // design-rogue-core P1b: after Heroes vs Villains (not with LICHII_COOP_TRIAL=0)
             if (session_.trial.shown) out.push_back(TrialRow());
             break;
         }
@@ -3077,7 +3077,7 @@ void Menu::Decide(Act act) {
     case Act::kResync: request_ = Request{Request::Kind::kResync, {}}; break;
     case Act::kUnstuck: request_ = Request{Request::Kind::kUnstuck, {}}; break;
     case Act::kOpenTrial:
-        if (!session_.trial.shown) break;   // (build-hide-trial-0144: an old page word lands on Game modes)
+        if (!session_.trial.shown) break;   // (LICHII_COOP_TRIAL=0: an old page word lands on Game modes)
         trial_from_ = page_ == Page::kMain ? Page::kMain : Page::kGameModes;
         Go(Page::kTrial);
         break;
