@@ -34,6 +34,7 @@
 #include "coop_rogue_arena.h"   // field arena F1: the arena rows, the field start refusal, dusk
 #include "coop_rogue_director.h"
 #include "coop_core_switches.h"     // design-rogue-bosses B1: LICHII_COOP_TRIAL_BOSSES
+#include "coop_enemy_forms_game.h"  // rca-trial-form-start-0144: a form ends before Start's save
 #include "coop_rogue_elite.h"      // P2: the champion wave's clock hold
 #include "coop_rogue_kit.h"
 #include "coop_rogue_records.h"
@@ -75,6 +76,12 @@ constexpr const char* kSaveMenuLine =
     "the menu stayed open, so your game could not save: no run. Press Start run again and close the menu.";
 constexpr const char* kSaveOffLine =
     "the game's autosave is off, so your game cannot save first: there is no run and your story goes on.";
+// rca-trial-form-start-0144 F3: the form did not end in kFormLeaveCapMs; the gate took our ask and no save came.
+constexpr const char* kFormLine =
+    "your enemy form did not end, so there is no run and your story goes on. Leave the form, then Start run again.";
+constexpr const char* kSaveHeldLine =
+    "your game held its save back, so there is no run and your story goes on. Stand still on the ground as Link, then "
+    "Start run again.";
 
 // title_load (P1b): Start run on the title: Continue pressed for the story file, then the trip from the game.
 // again_to_title (P1c): Again from the result: the title, the story folder mounted again, then kit_to_title's run file.
@@ -108,6 +115,13 @@ struct State {
     std::uint64_t cooled = 0;   // kit_saving: the time with the menu shut while the gate refused for its cooldown alone
     bool said_cool = false;     // kit_saving: the player told of that wait
     std::uint64_t menu_ms = 0;  // kit_saving: the time with the pause menu up (fault 10: not part of kSaveCapMs)
+    // kit_saving, rca-trial-form-start-0144: our Player in an enemy form, our autosave not asked yet (FormLeaveStep)
+    bool form_leave = false;
+    std::uint64_t form_ms = 0;       // formed with the menu shut
+    std::uint64_t plain_ms = 0;      // plain Link in a row
+    std::uint64_t end_asked_at = 0;  // the last EndForm (0: none yet)
+    std::uint64_t asked = 0;    // rca-trial-guest-again-0144 F3: a trip to the title: our last ToTitle asked again
+    bool rejoin = false;        // ... F4: back_to_title after a guest's failed Again: the host's run is joined late
 };
 
 std::mutex g_mutex;
@@ -207,6 +221,9 @@ SlotTimes SlotsOf(const std::string& dir) {
 }
 // The slot of the story folder written since our autosave was asked (the last of them), and when. Told by the slots'
 // own times, not by the newest of the folder: a save dated ahead (the PC's clock set back) never hides the new one.
+// rca-trial-form-start-0144: our Player is an enemy form (started, or live on the Anchor).
+bool Formed() { return CoopEnemyFormsGame::OurFormStarted() || CoopEnemyFormsGame::OurFormOn(); }
+
 std::optional<std::pair<std::string, fs::file_time_type>> NewSlot(const State& s) {
     std::optional<std::pair<std::string, fs::file_time_type>> out;
     for (const auto& [name, t] : SlotsOf(s.own_dir)) {
@@ -218,7 +235,7 @@ std::optional<std::pair<std::string, fs::file_time_type>> NewSlot(const State& s
 }
 
 void Back(State& s);
-void RunHome();
+void RunHome(bool rejoin = false);
 void GuestDrop(std::uint64_t now, const std::string& why);
 void StartRun(State& s);
 bool BeginRun(State& s, std::uint64_t now);
@@ -231,6 +248,8 @@ void Abort(State& s, const std::string& why) {
     const bool run = s.run, start = s.start;
     const std::string own = s.own_dir;
     const bool to_title = s.step == Step::kit_to_title || s.step == Step::again_to_title;
+    // rca-trial-guest-again-0144 F4: a guest's Again trip failed: home, then the host's run joined late (RunHome)
+    const bool rejoin = s.step == Step::again_to_title && !g_run.Idle() && !g_run.Owner();
     s = State{};
     if (!CoopSave::TrialOn()) {
         CoopSave::DropTripHold();
@@ -247,6 +266,7 @@ void Abort(State& s, const std::string& why) {
         if (g_run.State() != CoopRogue::RunState::leaving) g_run.End(NowMs());
         Back(s);
         s.run = true;
+        s.rejoin = rejoin;
         return;
     }
     Say("the run is cancelled.");
@@ -254,6 +274,17 @@ void Abort(State& s, const std::string& why) {
     g_run.Cancel();
     g_in_arena = false;
     g_left = false;
+}
+
+// rca-trial-guest-again-0144 F3: a trip to the title whose menu trip gave up (CoopPauseTab: 6 s, a cursor that did not
+// get there) is asked again every 2 s inside the step's own limit, while no title page is up and no menu trip runs.
+constexpr std::uint64_t kTitleAskAgainMs = 2000;
+void AskTitleAgain(State& s, std::uint64_t now) {
+    if (CoopSave::OnTitle() || CoopPauseTab::GoingToTitle()) return;
+    if (Since(now, std::max(s.t0, s.asked)) < kTitleAskAgainMs) return;
+    s.asked = now;
+    Log("trip: no title and no menu trip: the title asked again");
+    CoopPauseTab::ToTitle();
 }
 
 std::string_view Trim(std::string_view s) {
@@ -282,6 +313,16 @@ void Kit(State& s, bool run = false, std::uint64_t now = 0) {   // (now: the fra
     s.own_dir = own;
     s.slot_dir = slot;
     s.saves = SlotsOf(own);
+    if (Formed()) {   // (rca-trial-form-start-0144 F1: no ask while formed; KitSaving ends the form, then asks)
+        Log("kit: our Player is in a form: it ends first, then our autosave is asked; story slot so far " + slot);
+        Say("you go in as Link: your form ends, then your game saves.");
+        s.form_leave = true;
+        s.step = Step::kit_saving;
+        s.t0 = now != 0 ? now : NowMs();
+        s.last = s.t0;
+        s.menu_up = CoopPauseTab::GameMenuUp();
+        return;
+    }
     const bool asked = CoopSave::AskOwnAutoSave();
     Log(std::string("kit: our autosave ") + (asked ? "asked" : "could not be asked") + "; story slot so far " + slot);
     if (!asked) {
@@ -354,12 +395,63 @@ void TimeCmd(const std::string& arg) {
 
 // ---- the frame steps (under g_mutex) ----
 
+// rca-trial-form-start-0144 F2: kit_saving while our Player is in an enemy form. Under the menu: today's menu time and
+// its line only. Menu shut and formed: the forms' own leave, at most once a second, capped; plain Link kFormSettleMs in
+// a row: the slots are taken again (a save from the leave frames is never the kit's), then our autosave is asked.
+void KitFormLeave(State& s, std::uint64_t now, bool menu) {
+    const std::uint64_t dt = Since(now, s.last);
+    s.last = now;
+    s.menu_up = menu;
+    const bool formed = Formed();
+    if (menu) {
+        s.menu_ms += dt;
+        if (!s.said_press && Since(now, s.t0) > kMenuLineMs) {
+            s.said_press = true;
+            Say("close the menu: your game saves first, then the run starts.");
+        }
+    } else if (formed) {
+        s.form_ms += dt;
+        s.plain_ms = 0;
+    } else {
+        s.plain_ms += dt;
+    }
+    const std::uint64_t since_end = s.end_asked_at == 0 ? kFormEndEveryMs : Since(now, s.end_asked_at);
+    switch (FormLeaveStep(menu, formed, s.form_ms, s.plain_ms, since_end, s.menu_ms)) {
+    case FormLeave::wait: return;
+    case FormLeave::menu:
+        Log("kit: the pause menu stayed up " + std::to_string(s.menu_ms / 1000) + " s while our form was to end: no run");
+        return Abort(s, kSaveMenuLine);
+    case FormLeave::cap:
+        Log("kit: our form did not end in " + std::to_string(kFormLeaveCapMs / 1000) + " s: no run");
+        return Abort(s, kFormLine);
+    case FormLeave::end_form:
+        s.end_asked_at = now != 0 ? now : 1;
+        CoopEnemyFormsGame::EndForm();
+        return;
+    case FormLeave::ask: break;
+    }
+    s.saves = SlotsOf(s.own_dir);
+    if (!CoopSave::AskOwnAutoSave()) {
+        Log("kit: the form ended: our autosave could not be asked");
+        return Abort(s, kSaveRefusedLine);
+    }
+    Log("kit: the form ended (" + std::to_string(Since(now, s.t0)) + " ms): our autosave asked");
+    s.form_leave = false;
+    s.t0 = s.last = now;
+}
+
 // The story's save first (trial-saves-trips-0144): the game rotates its autosaves, so the new save is in another slot of
 // the folder, seldom the slot played before. None in time: no trip, nothing loaded, the story goes on.
 void KitSaving(State& s, std::uint64_t now) {
     if (s.run && !s.start && g_run.State() == CoopRogue::RunState::leaving) return Abort(s, "the run is over already.");
     if (CoopSave::OnTitle()) return Abort(s, kSaveRefusedLine);   // (a hand quit: nothing is played that could be saved)
     const bool menu = CoopPauseTab::GameMenuUp();
+    if (!s.form_leave && !s.new_save && Formed()) {   // (formed again before the save: a strip pick, a restart)
+        Log("kit: our Player is in a form again before our save: it ends first");
+        s.form_leave = true;
+        s.form_ms = s.plain_ms = s.end_asked_at = 0;
+    }
+    if (s.form_leave) return KitFormLeave(s, now, menu);
     // (build-trial-start-cooldown-0144: the gate's answers to our ask, noted by Hookshot's RequestHostAutoSave)
     using Gate = CoopSave::OwnAutoSave::Gate;
     const auto gate = CoopSave::OwnAutoSaveWait();
@@ -397,7 +489,8 @@ void KitSaving(State& s, std::uint64_t now) {
             Log("kit: the pause menu stayed up " + std::to_string(s.menu_ms / 1000) + " s while our save was asked: no run");
             Abort(s, kSaveMenuLine);
         } else if (w == SaveWait::refused) {
-            Abort(s, kSaveRefusedLine);
+            // (rca-trial-form-start-0144 F3: the gate took the ask and still no save: its own line)
+            Abort(s, gate.gate == Gate::taken ? kSaveHeldLine : kSaveRefusedLine);
         }
         return;
     }
@@ -420,6 +513,7 @@ void KitSaving(State& s, std::uint64_t now) {
 void KitToTitle(State& s, std::uint64_t now) {
     if (!CoopSave::TitleUp()) {
         if (now > s.until) return Abort(s, "the game did not go to its title: no run file made");
+        AskTitleAgain(s, now);
         if (now - s.looked < kSaveLookMs) return;
         s.looked = now;
         // (the game saved once more on the way: that slot is the story now. Not looked at on the title: the title's slot
@@ -564,6 +658,7 @@ void BackFailed(State& s, const std::string& why) {
 void BackToTitle(State& s, std::uint64_t now) {
     if (!CoopSave::TitleUp()) {
         if (now > s.until) BackFailed(s, "the game did not go to its title: still on the run file");
+        else AskTitleAgain(s, now);
         return;
     }
     if (!CoopSave::SetTrial(false)) {
@@ -588,7 +683,7 @@ void BackToTitle(State& s, std::uint64_t now) {
         Log("back: no marker at " + marker.string() + ": nothing to compare");
     }
     CoopTitle::LoadHostSaveOnTitle(false, true);
-    if (s.run) RunHome();
+    if (s.run) RunHome(s.rejoin);
     s = State{};
 }
 
@@ -616,13 +711,19 @@ void TitleLoad(State& s, std::uint64_t now) {
 
 // ---- the run (P1a: solo; design 4.1) ----
 
-void RunHome() {
+void RunHome(bool rejoin) {
     CoopTeleport::DropMapChange("the trial's run is over");
-    g_done_run_id = g_run.Now(NowMs()).run_id;   // (a guest: the host's value for this run is not taken again)
+    // (a guest: the host's value for this run is not taken again; rca-trial-guest-again-0144 F4: after a failed Again
+    // it is: the mid-run join (SessionFrame) takes us in late; a second failure is Abort's cancel, which marks it)
+    g_done_run_id = rejoin ? 0 : g_run.Now(NowMs()).run_id;
     g_run.Home();
     g_in_arena = false;
     g_left = false;
     Log("run: idle");
+    if (rejoin) {
+        CoopHook::LocalNotice("Trial of Courage: you missed the start: joining the run now.");
+        Log("run: our Again trip failed: the host's run is joined late");
+    }
 }
 
 // design-trial-guest-page-0145 P2: a guest's own end of the run (a lost link, the host gone, a quit by hand, a trip that
@@ -956,8 +1057,10 @@ void SessionFrame(State& s, std::uint64_t now) {
     if (in->run_id == g_done_run_id) return;   // (that run is over for us: the host is on its way back too)
     // trial-saves-trips-0144: the host's next run while we are still on the way home from the last one: taken once we are
     // home (else the way home marked the new run as done, RunHome, and we stayed out of it).
-    if (!g_run.Idle() && in->run_id != g_run.Now(now).run_id &&
-        (s.step == Step::back_to_title || (g_run.State() == RS::leaving && s.step == Step::idle))) {
+    // rca-trial-guest-again-0144 F2: on our way home (back_to_title) nothing is mirrored, whatever the run id (a failed
+    // Again: the new id was mirrored first, and its gather put over our leaving undid the way home's safe window).
+    if (!g_run.Idle() && (s.step == Step::back_to_title ||
+                          (in->run_id != g_run.Now(now).run_id && g_run.State() == RS::leaving && s.step == Step::idle))) {
         return;
     }
     const bool was_idle = g_run.Idle();
@@ -1105,6 +1208,7 @@ void AgainRun(State& s) {
 void AgainToTitle(State& s, std::uint64_t now) {
     if (!CoopSave::TitleUp() || !CoopSave::SetTrial(false)) {
         if (now > s.until) Abort(s, "Again: the title or the story folder did not come: the run ends");
+        else AskTitleAgain(s, now);
         return;
     }
     s.own_dir = g_base.own_dir;
@@ -1116,6 +1220,29 @@ void AgainToTitle(State& s, std::uint64_t now) {
     Log("again: the story folder is mounted: the run file next");
 }
 int AddXpLocked(std::uint32_t points);   // (below: the party pool, under g_mutex)
+
+// rca-trial-guest-again-0144 F1: our own trip steps out of a run, and the safe window (ReviveAll + the shield) set
+// with one line per flip.
+CoopRogue::TripStep TripStepOf(const State& s) {
+    switch (s.step) {
+    case Step::kit_to_title: return CoopRogue::TripStep::kit_to_title;
+    case Step::again_to_title: return CoopRogue::TripStep::again_to_title;
+    case Step::back_to_title: return CoopRogue::TripStep::back_to_title;
+    default: return CoopRogue::TripStep::none;
+    }
+}
+void SetSafe(bool on, const State& s, CoopRogue::RunState state) {
+    CoopRogue::SetReviveAll(on);
+    if (on == CoopRogue::TripSafe()) return;
+    CoopRogue::SetTripSafe(on);
+    if (!on) return Log("trip safe: off");
+    const auto step = TripStepOf(s);
+    const char* why = step == CoopRogue::TripStep::kit_to_title     ? "kit_to_title"
+                      : step == CoopRogue::TripStep::again_to_title ? "again_to_title"
+                      : step == CoopRogue::TripStep::back_to_title  ? "back_to_title"
+                                                                    : CoopRogue::StateName(state);
+    Log(std::string("trip safe: on (") + why + ")");
+}
 
 // Each frame with a run on (under g_mutex): the owner's timed steps, the lines, the trip home.
 void RunFrame(State& s, std::uint64_t now) {
@@ -1209,7 +1336,7 @@ void RunFrame(State& s, std::uint64_t now) {
         }
     }
     const auto r = g_run.Now(now);
-    CoopRogue::SetReviveAll(r.state == CoopRogue::RunState::result || r.state == CoopRogue::RunState::leaving);
+    SetSafe(CoopRogue::TripSafe(r.state, TripStepOf(s)), s, r.state);
     if (r.state != g_said_state) {
         Log(std::string("run: ") + CoopRogue::StateName(r.state) + " (wave " + std::to_string(r.wave) + ", " +
             std::to_string(r.elapsed_ms) + " ms)");
@@ -1441,7 +1568,7 @@ void Frame() {
     RunFrame(g_state, now);   // (idle run: returns at once)
     // design 4.6: every other mode reads the one switch (difficulty, PvP, Race, HV, pause-world, party wait, teleport)
     CoopRogue::SetRunOn(!g_run.Idle(), CoopSave::SessionLive());
-    if (g_run.Idle()) CoopRogue::SetReviveAll(false);
+    if (g_run.Idle()) SetSafe(false, g_state, CoopRogue::RunState::idle);
     Publish(now);
     Notices(now);      // (design-trial-guest-page-0145: the others' leave and return)
     PublishRun(now);   // (design-rogue-hordes P1: the objects' side's run view)

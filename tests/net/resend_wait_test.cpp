@@ -3,6 +3,8 @@
 // the waits at max(500 ms, 2 * fresh, quiet / 4) after each service round. Two real ENet hosts talk through a relay in
 // the test's own time (enet_time_set, one millisecond a step): the relay holds each datagram for the line's delay and
 // drops what the case says. "plain" = the same run without the helper (an old v0.14.3 side).
+// enet_time_set only offsets ENet's clock, which still runs on in real time (unix.c: gettimeofday - timeBase), so a
+// call can read a millisecond more than the step: runs are the same only to that, never exactly.
 
 #include <doctest/doctest.h>
 
@@ -292,7 +294,14 @@ TEST_CASE("resend wait: a dead link drops exactly when plain ENet drops it") {
       CHECK(std::min(line.server_dropped_at, line.client_dropped_at) >= 5'000 + limit);
     }
     MESSAGE("limit ", limit, " ms: dropped after ", at[0], " ms of silence plain, ", at[1], " ms with the cap");
-    CHECK(at[1] == at[0]);   // a silent line is ENet's as before: nobody who came back in time before is dropped now
+    // A silent line is ENet's as before: nobody who came back in time before is dropped now. Not ==: ENet judges the
+    // drop only when a resend wait runs out, so the few ms its clock runs on in real time (above) can move the drop
+    // to the next resend, in plain runs too (the same plain run 200 times: 13771 or 14026 ms; 55243 or 56266 ms;
+    // Build full tsan: 13773 vs 13771). kSameDropMs is that one resend step and the drift; the fault this pins was
+    // seconds early (10 s limit: 10 s with the cap against 13.8 s plain).
+    constexpr enet_uint32 kSameDropMs = 1'500;
+    CHECK(at[1] + kSameDropMs >= at[0]);
+    CHECK(at[1] <= at[0] + kSameDropMs);
   }
 }
 

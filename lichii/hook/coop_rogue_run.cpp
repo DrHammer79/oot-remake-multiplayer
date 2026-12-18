@@ -340,7 +340,15 @@ namespace {
 std::atomic<bool> g_wave_start{false};
 std::atomic<bool> g_revive_all{false};
 std::atomic<bool> g_all_down{false};
+std::atomic<bool> g_trip_safe{false};
 }  // namespace
+
+bool TripSafe(RunState s, TripStep step) {
+    if (s == RunState::idle) return false;
+    return s == RunState::result || s == RunState::leaving || step != TripStep::none;
+}
+void SetTripSafe(bool on) { g_trip_safe.store(on, std::memory_order_relaxed); }
+bool TripSafe() { return g_trip_safe.load(std::memory_order_relaxed); }
 
 void SignalWaveStart() { g_wave_start.store(true, std::memory_order_relaxed); }
 bool TakeWaveStart() { return g_wave_start.exchange(false, std::memory_order_relaxed); }

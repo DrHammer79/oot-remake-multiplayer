@@ -659,8 +659,8 @@ enum class LiftRefusal : std::uint8_t {
   not_sharing = 4,  // (the server) the lifted game did not say LIFT_SHARE
   freed = 5,        // (after a yes) the lifted game took its place back
   too_far = 6,      // the lifter's Link is not near ours
-  // Our Link's age is not read (0.14.4, owner 2026-12-14: every age is lifted; the name is kept for the wire);
-  // after a yes, our age stopped being read while lifted (freed the same way). Builds before 0.14.4 sent it for an
+  // Our Link's age is not read (0.15.0, owner 2026-12-14: every age is lifted; the name is kept for the wire);
+  // after a yes, our age stopped being read while lifted (freed the same way). Builds before 0.15.0 sent it for an
   // adult Link (only a young Link was lifted then).
   not_young = 7,
 };

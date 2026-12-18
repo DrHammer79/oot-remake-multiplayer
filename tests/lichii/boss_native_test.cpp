@@ -7387,6 +7387,384 @@ TEST_CASE("design-boss-owner-model-0144 P1c: moving, hit, stunned, past the watc
     }
 }
 
+namespace {
+
+Boss KotakeAt(Role role, std::string animation, bool attacking, float x = 8.0f) {
+    Boss b{kActor, kBsa, role, "Enemy_DungeonBoss_Kotake", static_cast<std::uint8_t>(role == Role::owner ? 1 : 2)};
+    b.animation = std::move(animation);
+    b.life = 12;
+    b.attacking = attacking;
+    b.own_attack = attacking;
+    b.position = coop::protocol::Vec3{x, 147.0f, -137.0f};
+    return b;
+}
+
+// Kotake made ours in `animation` (her copy's move), its hand-over's own calls taken: the take-over watch's start.
+void KotakeMadeOurs(Table& t, FakeGuest& g, const char* animation, bool attacking) {
+    t.SetOn(true, true);
+    t.Publish({KotakeAt(Role::copy, animation, attacking)});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    while (t.Step(g, false, 0, kMain)) {
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+    }
+    // Her hand-over's own re-choice (a sister's lock cleared first: kUnlockWaitSteps), taken while she drifts.
+    for (std::uint64_t i = 0; i <= Table::kUnlockWaitSteps + 2; ++i) {
+        t.Publish({KotakeAt(Role::owner, animation, attacking, 8.0f + static_cast<float>(i))});
+        if (t.Step(g, false, 0, kMain)) {
+            (void)t.OnBrainVerb(kBsa, 4, true, true);
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+        }
+    }
+    (void)t.TakeNotes();
+}
+
+// Frames of Kotake as ours in one state, still; true when a call came (a re-choice).
+bool KotakeFor(Table& t, FakeGuest& g, std::uint64_t steps, const char* animation, bool attacking) {
+    for (std::uint64_t i = 0; i < steps; ++i) {
+        t.Publish({KotakeAt(Role::owner, animation, attacking)});
+        if (t.Step(g, false, 0, kMain)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("fix-twinrova-watch-cuts-beam-0144: a beam her own AI starts after the take-over is never cut as stuck") {
+    // ip18 (keep-ip18-twinrova-ask B:13904-14241): Kotake made ours between moves ('Stop', verb 104, no attack), her
+    // own AI asked verb 121 4 s later ("attack starts"), and the take-over watch cut her 'BeamAttack_Loop' as stuck
+    // 180 frames later, 277 frames into a beam that runs 296-325 frames natively (14 owner-side beams, same logs).
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    Table t;
+    KotakeMadeOurs(t, g, "Stop", false);
+    CHECK_FALSE(KotakeFor(t, g, 51, "Stop", false));  // (her verb-104 wait, moving in place: still, short)
+    t.Publish({KotakeAt(Role::owner, "BeamAttack_Charge_Loop", true)});
+    const auto notes = t.TakeNotes();
+    CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+        return n.find("Enemy_DungeonBoss_Kotake: its own AI started an attack as ours ") != std::string::npos &&
+               n.find("('BeamAttack_Charge_Loop'): alive, the take-over watch ends") != std::string::npos;
+    }));
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    CHECK_FALSE(KotakeFor(t, g, 60, "BeamAttack_Charge_Loop", true));
+    // Her whole native beam's loop held still with no hit (here longer than any native one): never cut.
+    CHECK_FALSE(KotakeFor(t, g, Table::kTakeoverStillSteps * 2, "BeamAttack_Loop", true));
+    CHECK(t.Totals().takeover_stuck == 0);
+    CHECK(t.Totals().idle_stuck == 0);
+    // The idle watch still stands behind it: still 20 s in one attack with no hit (an AI that lost its fight).
+    CHECK(KotakeFor(t, g, Table::kIdleStillSteps, "BeamAttack_Loop", true));
+    CHECK(t.Totals().idle_stuck == 1);
+}
+
+TEST_CASE("fix-twinrova-watch-cuts-beam-0144: the move she was taken over in, held still, is still freed") {
+    // run 18 B:14477 (rca-twinrova-first-takeover-0144): her beam taken over in 'BeamAttack_Charge_Loop', her asks
+    // since verb 104 (no attack) x182, her body never left it: 'take-over stuck: restarted ... (1 of 2)'.
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    for (const bool asks_attack : {false, true}) {
+        CAPTURE(asks_attack);
+        Table t;
+        KotakeMadeOurs(t, g, "BeamAttack_Charge_Loop", true);
+        // (attacking on from the copy: no attack of hers starts as ours, the copied state is judged)
+        CHECK_FALSE(KotakeFor(t, g, Table::kTakeoverStillSteps - 2, "BeamAttack_Charge_Loop", asks_attack));
+        CHECK(KotakeFor(t, g, 4, "BeamAttack_Charge_Loop", asks_attack));
+        CHECK(t.Totals().takeover_stuck == 1);
+        const auto notes = t.TakeNotes();
+        CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+            return n.find("Enemy_DungeonBoss_Kotake: take-over stuck: restarted ('BeamAttack_Charge_Loop'") !=
+                   std::string::npos;
+        }));
+    }
+}
+
+namespace {
+
+// build-twinrova-midbeam-0144: a sister (Koume by default) as the ip20 A excerpt shows her.
+Boss SisterAt(Role role, const char* animation, bool attacking, float x, const char* name = "Enemy_DungeonBoss_Koume",
+              std::uint64_t actor = kActor, std::uint64_t bsa = kBsa) {
+    Boss b{actor, bsa, role, name, static_cast<std::uint8_t>(role == Role::owner ? 1 : 2)};
+    b.animation = animation;
+    b.life = 12;
+    b.attacking = attacking;
+    b.own_attack = attacking;
+    b.position = coop::protocol::Vec3{x, 147.0f, -166.0f};
+    return b;
+}
+
+struct MidBeamSister {
+    const char* name;
+    std::uint64_t actor;
+    std::uint64_t bsa;
+};
+
+// Her copy in 'BeamAttack_Loop', verb 121 put in (its own node known), attacking on: the mid-attack plan's start.
+void SistersMidBeamCopies(Table& t, FakeGuest& g, const std::vector<MidBeamSister>& sisters) {
+    auto beam = ActionFromRequest(GameRequest(121, 0));
+    REQUIRE(beam);
+    beam->flags = 0;
+    t.SetOn(true, true);
+    t.SetTurns(true);
+    std::vector<Boss> copies;
+    for (const auto& s : sisters) {
+        copies.push_back(SisterAt(Role::copy, "BeamAttack_Loop", true, 15.0f, s.name, s.actor, s.bsa));
+    }
+    t.Publish(copies);
+    for (const auto& s : sisters) {
+        const std::int32_t brain = 6;
+        g.Write(s.bsa + addr::kBsaBrainVerb, &brain, 4);
+        CHECK_FALSE(t.OnActionVerb(s.bsa, GameRequest(121, kNode), true, false));
+        t.Receive(s.actor, BossBsa{3, 6, beam, {}});
+        REQUIRE(t.Step(g, false, 0, kMain));
+        if (t.Step(g, true, kBlock, kMain)) {  // (the block: made for the first one, written again for the next)
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+        }
+        g.bytes.erase(kBlock + addr::kReqVerb);
+    }
+    (void)t.TakeNotes();
+}
+
+// One frame of ours: published, its call made and answered. What the frame gave.
+struct MidBeamFrame {
+    std::vector<std::uint64_t> clears;
+    std::vector<std::uint64_t> calls;  // (the BSA each call was made for)
+    std::vector<std::uint64_t> functions;
+    std::vector<std::string> notes;
+};
+MidBeamFrame MidBeamStep(Table& t, FakeGuest& g, const std::vector<Boss>& bosses) {
+    MidBeamFrame f;
+    t.Publish(bosses);
+    f.clears = t.TakeLockClears();
+    // (each answer may give the next entry's call: both sisters' in one frame)
+    for (auto c = t.Step(g, false, 0, kMain); c;) {
+        f.calls.push_back(c->x[0]);
+        f.functions.push_back(c->function);
+        const bool brain = c->function == kMain + addr::kSetBrainVerb;  // (row 178's start-over: its action request)
+        c = t.Step(g, true, brain ? 0 : addr::kActionTaken, kMain);
+        REQUIRE(f.calls.size() < 4);
+    }
+    f.notes = t.TakeNotes();
+    return f;
+}
+
+bool HasNote(const std::vector<std::string>& notes, const std::string& part) {
+    return std::any_of(notes.begin(), notes.end(), [&](const std::string& n) { return n.find(part) != std::string::npos; });
+}
+
+// Koume made ours mid-beam (the take-over frame: still attacking, as A:409), then her re-choice answered.
+void KoumeMadeOursMidBeam(Table& t, FakeGuest& g) {
+    SistersMidBeamCopies(t, g, {{"Enemy_DungeonBoss_Koume", kActor, kBsa}});
+    const auto f = MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", true, 15.0f)});
+    CHECK(HasNote(f.notes, "Enemy_DungeonBoss_Koume: made ours mid-attack (verb 121)"));
+    CHECK(f.clears == std::vector<std::uint64_t>{kActor});
+}
+
+}  // namespace
+
+TEST_CASE("build-twinrova-midbeam-0144: a sister made ours mid-beam, flying under the copied loop, is freed (ip20 A)") {
+    // ip20 A:408-1163: Koume made ours mid-attack (verb 121), her attack ends the next frame (A:416), her AI chooses
+    // again (A:422) and asks verb 4 (Fly) for 46 s under 'BeamAttack_Loop', lock back at 1: only the 45-s net freed her.
+    FakeGuest g;
+    Table t;
+    KoumeMadeOursMidBeam(t, g);
+    float x = 15.0f;
+    int frame = 0;
+    std::vector<int> stuck_at, call_at, clear_at;
+    std::vector<std::string> stuck_notes;
+    std::uint64_t last_stuck = 0;
+    for (; frame < 2700; ++frame) {
+        x += 0.05f;  // (her Fly move carries her)
+        const auto f = MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", false, x)});
+        if (!f.calls.empty()) {
+            call_at.push_back(frame);
+            CHECK(f.functions == std::vector<std::uint64_t>{kMain + addr::kSetBrainVerb});
+        }
+        if (!f.clears.empty()) {
+            CHECK(f.clears == std::vector<std::uint64_t>{kActor});
+            clear_at.push_back(frame);
+        }
+        if (t.Totals().takeover_stuck != last_stuck) {
+            last_stuck = t.Totals().takeover_stuck;
+            stuck_at.push_back(frame);
+            for (const auto& n : f.notes) stuck_notes.push_back(n);
+        }
+    }
+    CAPTURE(stuck_at);
+    CAPTURE(call_at);
+    // Her take-over's own re-choice waits kUnlockWaitSteps for its lock clear (taken at the take-over).
+    REQUIRE(call_at.size() == 3);
+    CHECK(call_at[0] < static_cast<int>(Table::kUnlockWaitSteps));
+    // kTakeoverStillSteps frames in the copied loop with no attack of hers, counted from her re-choice's answer.
+    REQUIRE(stuck_at.size() == 2);
+    CHECK(stuck_at[0] - call_at[0] == static_cast<int>(Table::kTakeoverStillSteps));
+    CHECK(clear_at == std::vector<int>{stuck_at[0], stuck_at[1]});
+    // (her brain verb waits kUnlockWaitSteps Steps for the clear; the stuck frame's own Step is the first of them)
+    CHECK(call_at[1] - stuck_at[0] == static_cast<int>(Table::kUnlockWaitSteps) - 1);
+    CHECK(stuck_at[1] - call_at[1] == static_cast<int>(Table::kTakeoverStillSteps));
+    CHECK(call_at[2] - stuck_at[1] == static_cast<int>(Table::kUnlockWaitSteps) - 1);
+    CHECK(t.Totals().takeover_stuck == 2);  // (the cap: the sisters' 45-s net is next)
+    CHECK(t.Totals().idle_stuck == 0);
+    CHECK(HasNote(stuck_notes, "Enemy_DungeonBoss_Koume: take-over stuck: restarted ('BeamAttack_Loop' held 180 "
+                               "frames since it was made ours mid-attack, no attack of her own, "));
+    CHECK(HasNote(stuck_notes, "lock cleared, its AI chooses again (1 of 2)"));
+    CHECK(HasNote(stuck_notes, "lock cleared, its AI chooses again (2 of 2)"));
+}
+
+TEST_CASE("build-twinrova-midbeam-0144: her own beam in the copied loop is never cut, still or moving") {
+    for (const bool moving : {false, true}) {
+        for (const char* own : {"BeamAttack_Loop", "BeamAttack_Charge_Loop"}) {
+            CAPTURE(moving);
+            CAPTURE(own);
+            FakeGuest g;
+            Table t;
+            KoumeMadeOursMidBeam(t, g);
+            float x = 15.0f;
+            std::vector<std::string> notes;
+            for (int frame = 0; frame < 30 + 325 + 400; ++frame) {
+                x += moving ? 0.05f : 0.0f;
+                const bool beam = frame >= 30 && frame < 30 + 325;
+                const char* animation = beam ? own : "BeamAttack_Loop";
+                const auto f = MidBeamStep(t, g, {SisterAt(Role::owner, frame < 30 ? "BeamAttack_Loop" : animation,
+                                                           beam, x)});
+                notes.insert(notes.end(), f.notes.begin(), f.notes.end());
+            }
+            CHECK(t.Totals().takeover_stuck == 0);
+            CHECK(HasNote(notes, "Enemy_DungeonBoss_Koume: its own AI started an attack as ours 0 s after it was made "
+                                 "ours ('" + std::string(own) + "'): alive, the take-over watch ends"));
+        }
+    }
+}
+
+TEST_CASE("build-twinrova-midbeam-0144: her animation changes once: over for this take-over") {
+    FakeGuest g;
+    Table t;
+    KoumeMadeOursMidBeam(t, g);
+    float x = 15.0f;
+    for (int frame = 0; frame < 100 + 1 + 400; ++frame) {
+        x += 0.05f;
+        MidBeamStep(t, g, {SisterAt(Role::owner, frame == 100 ? "Fly_Start" : "BeamAttack_Loop", false, x)});
+    }
+    CHECK(t.Totals().takeover_stuck == 0);
+}
+
+TEST_CASE("build-twinrova-midbeam-0144: handed away and back mid-beam: counted anew, tries from 0") {
+    FakeGuest g;
+    Table t;
+    KoumeMadeOursMidBeam(t, g);
+    float x = 15.0f;
+    for (int frame = 0; frame < 120; ++frame) {
+        x += 0.05f;
+        MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", false, x)});
+    }
+    CHECK(t.Totals().takeover_stuck == 0);
+    // Away to the other game (a copy again) and back, mid-attack again: the role change arms it anew.
+    t.Publish({SisterAt(Role::copy, "BeamAttack_Loop", true, x)});
+    (void)t.Step(g, false, 0, kMain);
+    auto beam = ActionFromRequest(GameRequest(121, 0));
+    REQUIRE(beam);
+    beam->flags = 0;
+    t.Receive(kActor, BossBsa{4, 6, beam, {}});
+    while (auto c = t.Step(g, false, 0, kMain)) {
+        (void)c;
+        CHECK_FALSE(t.Step(g, true, kBlock, kMain));
+    }
+    g.bytes.erase(kBlock + addr::kReqVerb);
+    (void)t.TakeNotes();
+    const auto back = MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", true, x)});
+    CHECK(HasNote(back.notes, "made ours mid-attack (verb 121)"));
+    int first = -1, answered = -1;
+    for (int frame = 0; frame < 2700 && first < 0; ++frame) {
+        x += 0.05f;
+        const auto f = MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", false, x)});
+        if (!f.calls.empty() && answered < 0) {
+            answered = frame;
+        }
+        if (t.Totals().takeover_stuck == 1) {
+            first = frame;
+            CHECK(HasNote(f.notes, "(1 of 2)"));
+        }
+    }
+    REQUIRE(answered >= 0);
+    CHECK(first - answered == static_cast<int>(Table::kTakeoverStillSteps));
+}
+
+TEST_CASE("build-twinrova-midbeam-0144: both sisters made ours mid-beam in one list: each freed on her own") {
+    constexpr std::uint64_t kActor2 = 0x1100000;
+    constexpr std::uint64_t kBsa2 = 0x2100000;
+    FakeGuest g;
+    Table t;
+    SistersMidBeamCopies(t, g, {{"Enemy_DungeonBoss_Koume", kActor, kBsa}, {"Enemy_DungeonBoss_Kotake", kActor2, kBsa2}});
+    const auto both = [&](bool attacking, float x) {
+        return std::vector<Boss>{SisterAt(Role::owner, "BeamAttack_Loop", attacking, x),
+                                 SisterAt(Role::owner, "BeamAttack_Loop", attacking, -x, "Enemy_DungeonBoss_Kotake",
+                                          kActor2, kBsa2)};
+    };
+    const auto f0 = MidBeamStep(t, g, both(true, 15.0f));
+    CHECK(f0.clears == std::vector<std::uint64_t>{kActor, kActor2});
+    std::vector<std::uint64_t> clears;
+    float x = 15.0f;
+    for (int frame = 0; frame < 300; ++frame) {
+        x += 0.05f;
+        const auto f = MidBeamStep(t, g, both(false, x));
+        clears.insert(clears.end(), f.clears.begin(), f.clears.end());
+    }
+    CHECK(t.Totals().takeover_stuck == 2);
+    std::sort(clears.begin(), clears.end());
+    CHECK(clears == std::vector<std::uint64_t>{kActor, kActor2});
+}
+
+TEST_CASE("build-twinrova-midbeam-0144: inside an event she waits, then 180 frames after it ends") {
+    FakeGuest g;
+    Table t;
+    KoumeMadeOursMidBeam(t, g);
+    float x = 15.0f;
+    for (int frame = 0; frame < 20; ++frame) {
+        x += 0.05f;
+        MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", false, x)});
+    }
+    t.SetEvent(true);
+    for (int frame = 0; frame < 300; ++frame) {
+        x += 0.05f;
+        MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", false, x)});
+    }
+    CHECK(t.Totals().takeover_stuck == 0);
+    t.SetEvent(false);
+    int fired = -1;
+    for (int frame = 0; frame < 400 && fired < 0; ++frame) {
+        x += 0.05f;
+        MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", false, x)});
+        if (t.Totals().takeover_stuck == 1) {
+            fired = frame;
+        }
+    }
+    CAPTURE(fired);
+    CHECK(fired >= static_cast<int>(Table::kTakeoverStillSteps) - 2);
+    CHECK(fired <= static_cast<int>(Table::kTakeoverStillSteps) + 2);
+}
+
+TEST_CASE("build-twinrova-midbeam-0144: merged Twinrova, Phantom Ganon, Gohma keep row 178 and are never armed") {
+    for (const char* name : {"Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Gohma"}) {
+        CAPTURE(name);
+        FakeGuest g;
+        Table t;
+        SistersMidBeamCopies(t, g, {{name, kActor, kBsa}});
+        float x = 15.0f;
+        std::vector<std::string> notes;
+        auto f = MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", true, x, name)});
+        notes = f.notes;
+        for (int frame = 0; frame < 600; ++frame) {
+            x += 0.05f;
+            f = MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", false, x, name)});
+            notes.insert(notes.end(), f.notes.begin(), f.notes.end());
+        }
+        CHECK(HasNote(notes, "starts over as ours (row 178)"));
+        CHECK(t.Totals().takeover_stuck == 0);
+        CHECK_FALSE(HasNote(notes, "take-over stuck"));
+    }
+}
+
 TEST_CASE("design-boss-owner-model-0144 P1c: a boss of ours idle 20 s in one place with no hit chooses again (Ganondorf)") {
     // bubba000 12-15: Ganondorf in 'Wait' for ~3 min hitting nobody; only a ground pound under him woke his AI.
     FakeGuest g;

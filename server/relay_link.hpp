@@ -178,7 +178,7 @@ class RelayLink {
   std::uint64_t flows_refused() const { return flows_refused_; }
   // fix-public-kick-ban-0144: the relay's source tag (kGuestSource) of the guest whose flow sends to the server from
   // this local port (the port the server sees for that guest at 127.0.0.1); none: no such flow, or the relay sent
-  // none (a relay before 0.14.4).
+  // none (a relay before 0.15.0).
   std::optional<GuestSource> source_of_port(std::uint16_t port) const;
 
  private:
