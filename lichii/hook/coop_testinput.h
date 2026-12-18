@@ -162,6 +162,8 @@ enum class Kind {
     event,   // test only (boss-route-01112): an event setting asked of our game by name (the live-event requester)
     autosave,  // test only (rejoin-host-273-2): our game asked for its own autosave (CoopSave::AskOwnAutoSave)
     settime,   // test only (field-night): our clock set to a time of day (CoopTime::RequestSet); start: the seconds
+    trialkill, // test only (build-trial-counts-0144): the nearest bound Trial run enemy of ours killed as the run counts
+               // one (CoopRogueSpawn::QueueTestKill); the play-test bridge only: a commands file's is refused
 };
 
 struct Step {

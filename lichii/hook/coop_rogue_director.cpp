@@ -352,8 +352,16 @@ bool Director::Recycle(std::uint64_t tag) {
     e.tries = 0;
     queue_.push_front(e);
     ++recycled_;
+    // build-trial-counts-0144 (6a): the entry is back in the queue, so its bind is taken back: its next bind counts it
+    // again ('made 13 of 8' was 8 binds + 5 re-binds of recycled ones), and a new host makes it again (made_index).
     if (const auto c = waves_.find(e.wave); c != waves_.end()) {
         ++c->second.recycled;
+        if (c->second.made > 0) {
+            --c->second.made;
+        }
+    }
+    if (e.wave == wave_ && made_index_ > 0) {
+        --made_index_;
     }
     return true;
 }
@@ -417,6 +425,10 @@ std::optional<BarrenWave> Director::Barren(std::uint64_t now_ms, const WaveFacts
         const auto of = [](std::size_t n, std::size_t most) { return std::to_string(n) + "/" + std::to_string(most); };
         why = "cap awake " + of(facts.counts.awake, facts.caps.awake) + " own " + of(facts.counts.own, facts.caps.own) +
               " total " + of(facts.counts.total, facts.caps.total);
+        if (facts.counts.own > facts.ours_alive) {
+            why += " (own counts " + std::to_string(facts.counts.own) + ", ours alive " +
+                   std::to_string(facts.ours_alive) + ", ids " + (facts.own_ids.empty() ? "none" : facts.own_ids) + ")";
+        }
         out.notice.clear();
     } else {
         why = "asked, not made";

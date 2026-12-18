@@ -8214,6 +8214,10 @@ private:
                 }
                 continue;
             }
+            if (c.kind == CoopRogueSpawn::Command::Kind::test_kill) {
+                RogueTestKill(r, walk, doomed);
+                continue;
+            }
             if (c.kind == CoopRogueSpawn::Command::Kind::make && c.row != nullptr && session &&
                 !CoopRogueDirector::RunOn()) {
                 // fix-spawn-grief-0144: in a session the dev command's enemies are made in every game of the scene
@@ -8409,11 +8413,13 @@ private:
         const bool circle = CoopRogueArena::RowOf(run.arena).Circle() && CoopRogueArena::InScene(
                                                                               CoopRogueArena::RowOf(run.arena), scene);
         std::size_t ours_awake = 0;
+        std::size_t ours_alive = 0;  // build-trial-counts-0144 (6c): bound, not gone, awake or asleep
         std::vector<CoopRogueArena::AsleepWatch::Seen> sleeping;
         for (const auto& m : rogue_.All()) {
             if (m.gone || m.address == 0) {
                 continue;
             }
+            ++ours_alive;
             const bool asleep = r.Get<u32>(m.address + kActorState).value_or(kStateAlive) == kStateAsleep;
             ours_awake += asleep ? 0 : 1;
             if (circle && (!session || sync_.OwnsOurRogue(m.address))) {
@@ -8462,6 +8468,10 @@ private:
         facts.waiting = waiting;
         facts.counts = counts;
         facts.caps = caps;
+        facts.ours_alive = ours_alive + unbound;
+        if (session && counts.own > facts.ours_alive) {
+            facts.own_ids = sync_.RogueOwnIdsText();  // (6c: which ids hold the own count; only when it is above ours)
+        }
         if (const auto barren = rogue_run_.Barren(now, facts)) {
             LOG_INFO(Core, "coop: {}", barren->line);
             if (!barren->notice.empty()) {
@@ -8469,6 +8479,42 @@ private:
             }
         }
         RogueSay(rogue_run_.TakeLines());
+    }
+    // build-trial-counts-0144 (7), test only (the play-test bridge's "trialkill"): the nearest bound run enemy of ours
+    // is a kill of the run as a death in the walk would be (Director::Died: 'rogue: kill', xp, level, picks, the boss
+    // wave), then the game's delete (doomed, as recycle does). Off the made list first (Spawner::Recycle, no event), so
+    // nothing re-queues it; its OBJECT_REMOVE goes out as 'gone' (life above 0), so the session never counts it twice.
+    void RogueTestKill(Reader& r, const RogueWalk& walk, std::vector<CoopSpawn::Doomed>& doomed) {
+        if (!walk.link) {
+            LOG_INFO(Core, "coop: rogue: test kill: refused, our Link not read");
+            return;
+        }
+        u64 nearest = 0;
+        float best = 0.0f;
+        for (const auto& [address, tag] : rogue_.RunBound()) {
+            const auto at = r.Get<std::array<float, 3>>(address + kActorPosition);
+            if (!at) {
+                continue;
+            }
+            const float dx = (*at)[0] - walk.link->at[0];
+            const float dy = (*at)[1] - walk.link->at[1];
+            const float dz = (*at)[2] - walk.link->at[2];
+            const float d = dx * dx + dy * dy + dz * dz;
+            if (nearest == 0 || d < best) {
+                nearest = address;
+                best = d;
+            }
+        }
+        const auto tag = nearest != 0 ? rogue_.Recycle(nearest) : std::nullopt;
+        const auto kill = tag ? rogue_run_.Died(*tag) : std::nullopt;
+        if (!kill) {
+            LOG_INFO(Core, "coop: rogue: test kill: none (no bound run enemy of ours{})",
+                     rogue_run_.Running() ? "" : ", no run");
+            return;
+        }
+        LOG_INFO(Core, "coop: rogue: test kill {:#x} {:.1f} m from our Link: counted, deleted", nearest, std::sqrt(best));
+        RogueKill(*kill);
+        doomed.push_back({nearest, r.Get<u64>(nearest).value_or(0), 0});
     }
     void RogueKill(const CoopRogueDirector::Kill& kill) {
         CoopRogueDirector::PostKill(kill);
