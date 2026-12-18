@@ -57,4 +57,21 @@ std::uint64_t os_random_u64() {
   return std::bit_cast<std::uint64_t>(b);
 }
 
+bool zero_draw(std::span<const std::uint8_t> bytes) {
+  for (std::size_t i = 0; i + 4 <= bytes.size(); i += 4) {
+    if ((bytes[i] | bytes[i + 1] | bytes[i + 2] | bytes[i + 3]) == 0) return true;
+  }
+  return false;
+}
+
+bool zero_draw_hex(std::string_view hex) {
+  if (hex.empty() || hex.size() % 8 != 0 || hex.find_first_not_of("0123456789abcdefABCDEF") != std::string_view::npos) {
+    return false;
+  }
+  for (std::size_t i = 0; i < hex.size(); i += 8) {
+    if (hex.substr(i, 8) == "00000000") return true;
+  }
+  return false;
+}
+
 }  // namespace coop::protocol

@@ -2366,15 +2366,24 @@ std::string ClientId() {
         return id;
     }
     std::string coop = ReadText(CoopIni());
+    bool weak = false;
     if (const auto have = CoopTitleMenu::IniGet(coop, "client_id"); have && have->size() >= 16) {
-        id = *have;
-        return id;
+        // fix-weak-stored-keys-0144: an id the old faulty source made (a whole zero 8-digit draw) is made anew once.
+        weak = coop::protocol::kOldDrawsMayBeWeak && coop::protocol::zero_draw_hex(*have);
+        if (!weak) {
+            id = *have;
+            return id;
+        }
     }
     for (int i = 0; i < 4; ++i) {
         id += fmt::format("{:08x}", coop::protocol::os_random_u32());
     }
     coop = CoopTitleMenu::IniSet(coop, "client_id", id, true);
-    WriteText(CoopIni(), coop);
+    const bool written = WriteText(CoopIni(), coop);
+    if (weak) {
+        LOG_INFO(Core, "coop: client_id was made by a faulty random source: a new one {}",
+                 written ? "is in coop.ini" : "holds for this run only (coop.ini could not be written)");
+    }
     return id;
 }
 

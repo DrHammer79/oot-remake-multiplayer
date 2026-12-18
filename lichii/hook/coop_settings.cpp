@@ -230,16 +230,82 @@ std::string PlayerKeyText(const std::array<std::uint8_t, 16>& key) {
     return out;
 }
 
-std::array<std::uint8_t, 16> LoadPlayerKey(const std::filesystem::path& file, std::string& note) {
+namespace {
+// The key in a file whose other lines are # comments (game-key.txt); nothing when missing or broken.
+std::optional<std::array<std::uint8_t, 16>> ReadKeyLines(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::string line;
+    while (in && std::getline(in, line)) {
+        const std::string_view text = Trim(line);
+        if (text.empty() || text[0] == '#') continue;
+        return ParsePlayerKey(text);
+    }
+    return std::nullopt;
+}
+
+// `text` into `file` whole: a new file beside it, then moved over it (never half a key, never no file).
+bool WriteWhole(const std::filesystem::path& file, const std::string& text) {
     std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    std::filesystem::path part = file;
+    part += ".new";
+    {
+        std::ofstream out(part, std::ios::binary | std::ios::trunc);
+        out << text;
+        out.flush();
+        if (!out.good()) {
+            out.close();
+            std::filesystem::remove(part, ec);
+            return false;
+        }
+    }
+    std::filesystem::rename(part, file, ec);
+    if (ec) std::filesystem::remove(part, ec);
+    return !ec;
+}
+}  // namespace
+
+std::array<std::uint8_t, 16> LoadPlayerKey(const std::filesystem::path& file, std::string& note,
+                                           std::optional<std::array<std::uint8_t, 16>>* game_key, bool renew_weak) {
+    std::error_code ec;
+    const std::filesystem::path game_file = file.parent_path() / "game-key.txt";
     if (std::filesystem::is_regular_file(file, ec)) {
         std::ifstream in(file, std::ios::binary);
         std::ostringstream text;
         text << in.rdbuf();
+        in.close();
         if (const auto key = ParsePlayerKey(text.str())) {
+            std::optional<std::array<std::uint8_t, 16>> kept = ReadKeyLines(game_file);
+            if (renew_weak && coop::protocol::zero_draw(*key)) {
+                // fix-weak-stored-keys-0144: made by the old faulty source. The old key goes to game-key.txt first (kept if
+                // there already), so this PC's game ids (the host's race ids, the guests' saves for its games) stay.
+                if (!kept) {
+                    if (!WriteWhole(game_file, "# The old player key (fix-weak-stored-keys-0144): keeps this PC's game ids. "
+                                               "Never share it.\n" + PlayerKeyText(*key) + "\n")) {
+                        note = "the player key was made by a faulty random source, but " + game_file.string() +
+                               " could not be written: the key is kept this run";
+                        if (game_key) *game_key = std::nullopt;
+                        return *key;
+                    }
+                    kept = key;
+                }
+                std::array<std::uint8_t, 16> fresh{};
+                coop::protocol::os_random(fresh);
+                if (game_key) *game_key = kept;
+                if (!WriteWhole(file, PlayerKeyText(fresh) + "\n")) {
+                    note = "the player key was made by a faulty random source, but " + file.string() +
+                           " could not be written: the key is kept this run";
+                    return *key;
+                }
+                note = "the player key was made by a faulty random source: a new one is in " + file.string() +
+                       " (game ids kept by game-key.txt)";
+                return fresh;
+            }
+            if (game_key) *game_key = kept;
             return *key;
         }
     }
+    if (game_key) *game_key = ReadKeyLines(game_file);
     std::array<std::uint8_t, 16> key{};
     coop::protocol::os_random(key);
     std::filesystem::create_directories(file.parent_path(), ec);

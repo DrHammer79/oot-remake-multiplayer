@@ -1258,7 +1258,8 @@ bool Client::answer_challenge(const proto::JoinChallenge& challenge,
     std::vector<proto::PcPart> parts;
     if (config_.pc_parts) parts = config_.pc_parts(host_id_->host_key);
     proto::PlayerIdBody body = proto::make_player_id(*config_.player_secret, host_id_->host_key, challenge.nonce,
-                                                     own_share, *challenge.key_share, none, config_.player_key);
+                                                     own_share, *challenge.key_share, none,
+                                                     config_.old_player_key ? config_.old_player_key : config_.player_key);
     for (const proto::PcPart& p : parts) {
       if (body.pcs.size() < proto::kMaxPcParts) body.pcs.push_back(p);
     }
