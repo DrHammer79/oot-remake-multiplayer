@@ -166,6 +166,37 @@ class KitScriptsStamp(unittest.TestCase):
         self.assertIn('coop_server: $(sha16 "$kit/data/server/coop_server")', sh)
         self.assertLess(sh.index('install -m 644 "$module" "$kit/data/longshot/hookshot_coop.so"'), sh.index("version_slot.py\" stamp"))
 
+    def test_linux_kit_stamp_runs(self):
+        """make_kit_linux.sh's stamp block, run by bash on fake kit copies: v* names stamp, ci-/dev- keep the built text."""
+        bash = r"C:\Program Files\Git\bin\bash.exe" if os.name == "nt" else shutil.which("bash")
+        if not bash or not os.path.exists(bash):
+            self.skipTest("needs bash")
+        sh = self.read("tools", "release", "make_kit_linux.sh").splitlines()
+        a = next(i for i, l in enumerate(sh) if l.startswith("if [[ $release =~ ^v"))
+        block = "\n".join(sh[a:next(i for i in range(a, len(sh)) if sh[i] == "fi") + 1])
+        for release, want in (("v0.14.4", "v0.14.4"), ("v0.14.4-test-abcdef12", "v0.14.4-test-abcdef12"),
+                              ("ci-abcdef12", "v0.14.3-7-gabc"), ("dev-abcdef12", "v0.14.3-7-gabc")):
+            with self.subTest(release=release), tempfile.TemporaryDirectory() as d:
+                os.makedirs(os.path.join(d, "tools", "dev")); os.makedirs(os.path.join(d, "shim"))
+                shutil.copy(os.path.join(ROOT, "tools", "dev", "version_slot.py"), os.path.join(d, "tools", "dev"))
+                with open(os.path.join(d, "shim", "python3"), "w", newline="\n") as f:   # (not the Windows Store stub)
+                    f.write('#!/bin/sh\nexec "%s" "$@"\n' % sys.executable.replace("\\", "/"))
+                os.chmod(os.path.join(d, "shim", "python3"), 0o755)
+                built = fake_binary("v0.14.3-7-gabc")
+                files = [os.path.join(d, "kit", "data", "longshot", "hookshot_coop.so"), os.path.join(d, "kit", "data", "server", "coop_server")]
+                for p in files:
+                    os.makedirs(os.path.dirname(p), exist_ok=True)
+                    with open(p, "wb") as f:
+                        f.write(built)
+                script = 'die() { echo "die: $*" >&2; exit 1; }\nPATH="$PWD/shim:$PATH"\nrepo=.; kit=kit; release="$1"\n' + block + "\n"
+                r = subprocess.run([bash, "-c", script, "bash", release], cwd=d, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                for p in files:
+                    with open(p, "rb") as f:
+                        out = f.read()
+                    self.assertEqual(vs.read_bytes(out), want)
+                    self.assertEqual(out, vs.stamp_bytes(built, want))   # only the slot differs, the length kept
+
 
 @unittest.skipUnless(shutil.which("cmake") and shutil.which("git"), "needs cmake and git")
 class VersionCpp(unittest.TestCase):
