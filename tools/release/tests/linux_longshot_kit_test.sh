@@ -1391,6 +1391,12 @@ if [[ $(uname -s) == Linux ]]; then
     so=$(ls /lib/x86_64-linux-gnu/libc.so.6 /usr/lib/x86_64-linux-gnu/libm.so.6 2>/dev/null | head -n1)
     cp "$so" "$mk/hookshot_coop.so"
     cp "$(command -v ls)" "$mk/coop_server"
+    # A kit with a version (all of these) stamps it in the slot of the module and the server, and stops when there is
+    # none (fix-release-version-stamp-0144): the stand-ins carry one, as the built files do (tools/dev/version_slot.py).
+    for f in "$mk/hookshot_coop.so" "$mk/coop_server"; do
+        printf '@@COOP-VERSION-SLOT@@' >>"$f"
+        head -c 107 /dev/zero >>"$f"
+    done
     # Both layouts (K6): clean (LAYOUT.txt) and old (the Linux bridge); with a zip when this PC has zip.
     zarg=--no-zip
     command -v zip >/dev/null && zarg=

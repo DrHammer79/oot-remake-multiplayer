@@ -178,9 +178,12 @@ TEST_CASE("rca-trial-outsider-flags-0144: a host in a run sends no flag digest (
   REQUIRE(server.start());
   std::vector<Peer*> peers;
   Peer a(server.port(), "Link");
+  // In the run from the start (set_run is passed on while not connected): a host settled kSettledUs before the run
+  // began says its one "sending" line while the test waits for hosting, never again, and the check at home cannot
+  // see it (1 in 4 runs on gcc and clang).
+  a.session.set_run(true);
   join(server, peers, a);
   REQUIRE(pump(server, peers, [&] { return a.last.hosting; }));
-  a.session.set_run(true);
   bool digest = false;
   const auto saw_digest = [&] {
     for (const auto& line : a.last.heal_lines) digest |= line.find("sending the flag digest") != std::string::npos;
