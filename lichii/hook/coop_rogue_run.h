@@ -253,6 +253,14 @@ bool TakeWaveStart();
 // The run's result (the module, while state = result or leaving): every Link up again.
 void SetReviveAll(bool on);
 bool ReviveAll();
+// rca-trial-guest-again-0144 F1: the run's safe window: its result, its way home, and our own trip to the title out of
+// a run (the start's, Again's, Back's). In it every Link is up (ReviveAll) and our Link is shielded (coop_dbno_game.cpp:
+// the event shield's own path) with no PvP hit. No run: false whatever the step (solo story play untouched).
+enum class TripStep : std::uint8_t { none, kit_to_title, again_to_title, back_to_title };
+bool TripSafe(RunState s, TripStep step);
+// The window as the module last set it (lock free: coop_dbno_game.cpp and coop_pvp_game.cpp read it each frame).
+void SetTripSafe(bool on);
+bool TripSafe();
 // Nobody is standing in the run (coop_dbno_game.cpp, from the DBNO machine): the owner's Run::AllDown. Taken once.
 void NoteAllDown();
 bool TakeAllDown();

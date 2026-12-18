@@ -582,7 +582,7 @@ function Get-KitLocalFps([string]$Kit) {
 }
 
 # Which games of a local session play the game's music: coop-options.ini local_music = all (every game, as before
-# 0.14.4), else 'one' (the default, and any other value): game 1 alone, games 2..N start with LICHII_COOP_MUSIC=off
+# 0.15.0), else 'one' (the default, and any other value): game 1 alone, games 2..N start with LICHII_COOP_MUSIC=off
 # (patch-v4 0064); every game plays its sound effects either way. design-local-coop-music-0144 phase 2.
 function Get-KitLocalMusic([string]$Kit) {
     $text = ''
@@ -1880,7 +1880,7 @@ function Set-KitLocalEnvironment([int]$Player, [int]$Port, [string]$Password, [i
     } else {
         $env:HOS_WINDOW_NOACTIVATE = '1'          # (opens behind: the focus stays where it is)
         $env:LICHII_COOP_VOICE = 'off'            # (this run only: game 1 has the voice; the kit's file stays as it is)
-        if ($script:KitLocalMusic -ne 'all') {    # (local_music = all: every game plays it, as before 0.14.4)
+        if ($script:KitLocalMusic -ne 'all') {    # (local_music = all: every game plays it, as before 0.15.0)
             $env:LICHII_COOP_MUSIC = 'off'        # (this run only: game 1 plays the music, every game its sound effects;
         }                                         #  patch-v4 0064, design-local-coop-music-0144)
     }

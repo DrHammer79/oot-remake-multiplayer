@@ -474,7 +474,7 @@ squadala_kit_code_foreign() {   # DIR HASH... : prints the exefs files (relative
         ((ok)) || printf '%s\n' "${x#"$dir/exefs/"}"
     done < <(find "$dir/exefs" -type f -print0 2>/dev/null)
 }
-# squadala_bundled_mods KIT PROFILE (build-legacy-glitches-0144, owner 0.14.4): the mods the kit carries whole
+# squadala_bundled_mods KIT PROFILE (build-legacy-glitches-0144, owner 0.15.0): the mods the kit carries whole
 # (KIT/data/longshot/mods/<folder>, each a manifest mod with a mod.toml: Legacy Glitches by Layz), as longshot-install.ps1
 # Install-SquadalaBundledMods: each put into <profile>/mods/<folder> with the kit's stamp (coop-bundled.txt, the copy's
 # content stamp), NEVER switched on (Longshot enters a manifest folder it has not listed off: the Mods tab's switch is the

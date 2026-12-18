@@ -217,8 +217,9 @@ struct Shared {
     bool revive_said = false;                 // (pad_mutex) R4's line said for this revive hold
     // The swap strip (coop_enemy_forms_ui.h), while the game's banner can show it (`can_show`, from DrawScene).
     std::atomic<bool> can_show{false};
-    // The strip's own arming (review-a105-4 d): the frame's StickArmed without its "a form is on" pass through menus
-    // and events, so a hold in the pause menu or an event never opens the strip, in a form too.
+    // The strip's own arming (review-a105-4 d): the frame's StickArmed, never under a menu or an event, so a hold in the
+    // pause menu or an event never opens the strip, in a form too (StickArmed answers the same since
+    // fix-form-leave-under-menu-0144; kept as its own flag for the strip).
     std::atomic<bool> strip_armed{false};
     ui::Strip strip;                    // (pad_mutex)
     std::vector<ui::Entry> entries{ui::Entry{}};  // (pad_mutex) the frame's strip, Link first
@@ -3550,7 +3551,10 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     p.stick_x = static_cast<float>(stick[0]) / pad::kStickMax;
     p.stick_rx = static_cast<float>(stick[2]) / pad::kStickMax;  // (row 467; nn_hid.c host_stick[2] = right x)
     p.stick_ry = static_cast<float>(stick[3]) / pad::kStickMax;
-    const auto leave = s.possess_leave.Step(held, s.in_form && s.villain.load(std::memory_order_acquire));
+    // fix-form-leave-under-menu-0144: a possession's leave press is not taken under a menu or an event (as the menu
+    // branch below takes no press edges); a press held over the menu's close is no new one (ef::PossessLeave).
+    const bool under_menu = g_menu.load(std::memory_order_acquire) || g_event.load(std::memory_order_acquire);
+    const auto leave = s.possess_leave.Step(held, s.in_form && s.villain.load(std::memory_order_acquire), under_menu);
     if (leave.leave) {
         s.toggle.store(true, std::memory_order_release);
         LOG_INFO(Core, "coop: hv: forms button press ({}): leave the possession", ef::OpenerStick(opener));

@@ -65,7 +65,7 @@ namespace coop::protocol {
 // 26 (0.14.3, on top of 25; the release's one bump): DBNO_MODE boss grow + DBNO_STATE hold tenths (dbno-boss-revive-grow);
 // WHISPER (650), private chat (docs/protocol.md, "Private chat"); TIME_OF_DAY flag bit 2, test_gate (PR #385, the
 // play-test settime). Mixed versions are refused at HELLO.
-// 27 (0.14.4, on top of 26): design-reset-fence-seq-0144 phase 1, FLAG_RESET's load number and FLAG_LOAD (136), the
+// 27 (0.15.0, on top of 26): design-reset-fence-seq-0144 phase 1, FLAG_RESET's load number and FLAG_LOAD (136), the
 // guest's ack of a host save load on channel 1 (docs/protocol.md, "Saves"). A 26 game or server refuses type 136 and
 // would read the load number as flags, so mixed versions are refused at HELLO. Rides 27 too: Heroes vs Villains setup
 // (design-hv-setup-menu-0144 P1), HV_READY 586, HV_PREFLIGHT 587, HV_SETUP 589; and EVENT_RING 660 (build-sync-net-lanes-0144 P1);
@@ -309,7 +309,7 @@ struct Pong {
 
 struct Chat {
   // 0 from a client, 1 to 16 relayed; 0 from the server: the server's own line (fix-public-automod-0144: votes and
-  // kicks; a game before 0.14.4 drops it)
+  // kicks; a game before 0.15.0 drops it)
   std::uint8_t player_number = kPlayerSelf;
   std::string text;  // up to 200 characters
   bool operator==(const Chat&) const = default;

@@ -64,7 +64,7 @@ local_ini_get() {
 }
 
 # local_coop_music: which games of the session play the game's music, from the kit's coop-options.ini local_music:
-# all (every game, as before 0.14.4), else one (the default, and any other value: game 1 alone). Windows:
+# all (every game, as before 0.15.0), else one (the default, and any other value: game 1 alone). Windows:
 # local-coop.ps1 Get-KitLocalMusic; design-local-coop-music-0144 phase 2.
 local_coop_music() {
     local v
