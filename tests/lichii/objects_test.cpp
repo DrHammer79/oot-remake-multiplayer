@@ -13396,3 +13396,13 @@ TEST_CASE("objects: design-boss-softlocks-0144 P3: a throne knuckle's partner de
         CHECK_FALSE(s.ThronePartnerDead(0x300));
     }
 }
+
+// build-enemy-copy-asleep-0145: the boss feeder's awake-from-state (CoopBossNative::CopyAwake): only state 4 (present)
+// is updated by our game; 3 (made and kept) and 6 (asleep, ~25 m or more from our Link) are not; not read: awake.
+TEST_CASE("objects: build-enemy-copy-asleep: a copy is awake only in actor state 4 (or not read)") {
+    CHECK(CoopBossNative::CopyAwake(4u));
+    CHECK_FALSE(CoopBossNative::CopyAwake(6u));
+    CHECK_FALSE(CoopBossNative::CopyAwake(3u));
+    CHECK_FALSE(CoopBossNative::CopyAwake(0u));
+    CHECK(CoopBossNative::CopyAwake(std::nullopt));
+}
