@@ -6,7 +6,9 @@
 #include <doctest/doctest.h>
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "coop_rogue_director.h"
@@ -46,14 +48,20 @@ TEST_CASE("rogue elite: Plan makes elites from wave 6 at about the chance, never
             }
         }
         for (const auto& m : rw::Plan(seed, 20, 4)) {
-            ++entries;
+            if (m.kind >= rw::kKinds.size()) {
+                continue;   // (a boss: Plan's default options have none)
+            }
+            const bool told = re::HasTell(rw::kKinds[m.kind].actor);
+            entries += told ? 1 : 0;
             if (m.elite) {
                 ++elites;
                 CHECK(rw::kKinds[m.kind].tier != rw::Tier::champion);
+                CHECK(told);   // N4: a kind with no tell is never an elite
             }
         }
     }
-    // 25 % of the rolls whose budget fits; the last entries of a list rarely fit cost x 3, so somewhat under 25 %.
+    // 25 % of the rolls of a kind with a tell whose budget fits; the last entries of a list rarely fit cost x 3.
+    REQUIRE(entries > 0);
     CHECK(elites > entries * 8 / 100);
     CHECK(elites < entries * 30 / 100);
 }
@@ -120,7 +128,33 @@ TEST_CASE("rogue elite: percents x 3 life and x 1.5 damage, capped, and experien
     REQUIRE(knuckle != nullptr);
     CHECK(rw::XpOf(*moblin, true) == 5 * rw::XpOf(*moblin, false));
     CHECK(rw::XpOf(*knuckle, false) == 30);
-    CHECK_FALSE(re::TellKey("Enemy_Moblin").has_value());   // N4 not scanned yet
+}
+
+TEST_CASE("rogue elite: N4 tells are the scan's own keys, every other kind is never an elite") {
+    CHECK(re::TellKey("Enemy_TorchSlug") == std::optional<std::string_view>("Eye_Red"));
+    CHECK(re::TellKey("Enemy_Gibdo") == std::optional<std::string_view>("EyeLight_Omen"));
+    CHECK(re::TellKey("Enemy_ReDead") == std::optional<std::string_view>("EyeLight_Omen"));
+    unsigned told = 0;
+    for (const auto& k : rw::kKinds) {
+        told += re::HasTell(k.actor) ? 1 : 0;
+        if (k.tier == rw::Tier::champion) {
+            CHECK_FALSE(re::HasTell(k.actor));
+        }
+    }
+    CHECK(told == 3);
+    CHECK_FALSE(re::HasTell("Enemy_Moblin"));
+    CHECK_FALSE(re::HasTell("Enemy_Freezard"));   // its cold air is every Freezard's look
+    CHECK_FALSE(re::HasTell("TorchSlug"));        // (the actor's whole name only)
+    // No elite of a kind without a tell in any wave, seed or party size.
+    for (std::uint64_t seed = 0; seed < 60; ++seed) {
+        for (unsigned w = 6; w <= 30; w += 3) {
+            for (const auto& m : rw::Plan(seed, w, 1 + seed % 4)) {
+                if (m.elite) {
+                    CHECK(re::HasTell(rw::RowAt(m.kind)->actor));
+                }
+            }
+        }
+    }
 }
 
 TEST_CASE("rogue elite: the wave clock holds a champion wave until its champion is down, at most 90 s") {
@@ -200,7 +234,9 @@ TEST_CASE("rogue elite: the director asks elites and champions as planned and sa
         REQUIRE(lines.size() == 1);
         CHECK(lines[0].find("elite ") != std::string::npos);
         CHECK(lines[0].find("life 500% damage 202%") != std::string::npos);   // wave 8: 170 x 3 capped at 500, 135 x 1.5
-        CHECK(lines[0].find("tell none") != std::string::npos);
+        const auto tell = re::TellKey(rw::kKinds[asks[first_elite].kind].actor);
+        REQUIRE(tell.has_value());
+        CHECK(lines[0].find("tell " + std::string(*tell)) != std::string::npos);
         // Its kill gives cost x 5.
         const auto kill = e.Died(asks[first_elite].tag);
         REQUIRE(kill.has_value());

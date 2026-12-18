@@ -1093,6 +1093,8 @@ struct EnemyCopy {
     // AI sinks it, issue 124): how often the director makes it again. 0 once
     // our copy was seen dead.
     std::uint8_t remakes = 0;
+    // Trial P2 (N4): a run's elite (its made id has Sync::kRogueEliteBit): our copy plays its kind's tell.
+    bool elite = false;
 };
 
 // The server repeats OBJECT_OWNER for every shared object about every 10 s.

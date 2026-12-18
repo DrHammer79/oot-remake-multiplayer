@@ -10,8 +10,18 @@
 // - Champion wave: w % 5 == 0: the wave's first entry is one champion (a Tier::champion kind whose first wave is
 //   reached; its cost from the budget), the rest as usual. The wave clock holds until it is dead, at most
 //   kChampionHoldMostMs after the wave began (ChampionClock); a champion wave is never shorter than a wave.
-// - The tell (design N4): a lasting effect key of the enemy's own (pack-time ELink scan). Not scanned yet (no romfs
-//   here): TellKey says none for every kind, and the bind line says "tell none".
+// - The tell (design N4, build-rogue-p2-elites-0145): a lasting effect key of the kind's own ELink user (romfs
+//   ELink2/elink2.Product.110.belnk, the user named by its ActorInfo row's ELinkUserName), played once on the enemy
+//   with the game's own search and emit (CoopSpawn::Copy::effect) on the maker's game at its ask and on every
+//   other game's copy (the made id's kRogueEliteBit). A key is a tell when it is a top-level key of that user whose
+//   emitters are a state's (an eye light that holds: PointLight / Wait), not the kind's always-on look (the Freezard's
+//   always-on cold air key), not a status (Chemical_*, Condition_*, Petrified, Stun), an attack, its warning (Shout_Omen,
+//   OmenLv*, GuardBreak_Omen, AttackSign) or a move's dust, splash or trail. Scan (lane romfs 2026-12-18):
+//     Enemy_TorchSlug  Eye_Red        Enm_TorchSlug_PointLight_eye_00 at Eye_4_R, tinted red
+//     Enemy_Gibdo      EyeLight_Omen  Enm_ReDead_Omen_WaitEyeLight_00 at Head (its wait's eye glow; the scream's
+//     Enemy_ReDead     EyeLight_Omen  warning is the other key Shout_Omen, so it still shows)
+//   Every other kind has none and is NEVER an elite (Plan, HasTell): Stalchild, BabyDodongo, Tektite_Red/_Blue,
+//   Moblin, Wolfos, Dodongo, Stalfos, Dinolfos, Wolfos_White, Freezard, LikeLike (champions never are).
 #pragma once
 
 #include <cstdint>
@@ -51,8 +61,9 @@ struct Percents {
 };
 Percents PercentsOf(unsigned wave, bool elite);
 
-// N4: the effect key an elite of 'actor' plays as its tell (none until the pack-time scan fills the table).
+// N4: the effect key an elite of 'actor' plays as its tell (the scan's table above); none: never an elite.
 std::optional<std::string_view> TellKey(std::string_view actor);
+inline bool HasTell(std::string_view actor) { return TellKey(actor).has_value(); }
 
 // The run's wave clock with the champion hold (the run's owner only; a mirror takes the wave from the run state).
 // Tick(elapsed) gives the wave: a wave lasts wave_ms; a champion wave until its champion is dead (but at least

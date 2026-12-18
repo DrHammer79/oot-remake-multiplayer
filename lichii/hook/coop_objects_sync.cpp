@@ -1977,7 +1977,9 @@ std::vector<EnemyCopy> Sync::Creates() const {
         if (d.slot && (d.slot_bound || (d.address == 0 && last_tick_us_ < d.got_us + kSlotWaitUs))) {
             continue;
         }
-        out.push_back({key, d.name, d.position, d.removed, d.dead ? std::uint8_t{0} : kRemakes});
+        // Trial P2 (N4): a made id with the elite bit is a run's elite (no other id has a counter that high).
+        const bool elite = d.id.kind == proto::ObjectKind::made && (d.id.value & kRogueEliteBit) != 0;
+        out.push_back({key, d.name, d.position, d.removed, d.dead ? std::uint8_t{0} : kRemakes, elite});
     }
     return out;
 }

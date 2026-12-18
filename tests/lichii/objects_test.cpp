@@ -12073,6 +12073,40 @@ TEST_CASE("rca-trial-no-enemies F13: an elite's id says so to every game, its de
     }
 }
 
+TEST_CASE("build-rogue-p2-elites-0145 N4: another game's elite comes to our director as an elite copy, a plain one not") {
+    const std::string kind = "Enemy_TorchSlug";
+    Sync host;
+    Sync guest;
+    host.SetRogueRun(true, 3);
+    guest.SetRogueRun(true, 3);
+    const std::uint64_t none = 0;
+    Tick(guest, 0, {}, 2);
+    guest.ShareMade(0x100, kind, true);
+    guest.ShareMade(0x200, kind);
+    const auto spawns = All<proto::ObjectSpawn>(
+        Tick(guest, 5 * kMs, {Enemy(0x100, none, 3, 1.0f, kind), Enemy(0x200, none, 3, 2.0f, kind)}, 2));
+    REQUIRE(spawns.size() == 2);
+    host.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+    Tick(host, 0, {}, 1);
+    for (const auto& s : spawns) {
+        auto heard = s;
+        heard.player_number = 2;
+        host.Receive(heard);
+    }
+    std::uint64_t t = 10 * kMs;
+    for (int i = 0; i < 4 && host.Creates().size() < 2; ++i, t += kEncounterWaitUs) {
+        Tick(host, t, {}, 1);
+    }
+    const auto creates = host.Creates();
+    REQUIRE(creates.size() == 2);
+    unsigned elites = 0;
+    for (const auto& c : creates) {
+        CHECK(c.name == kind);
+        elites += c.elite ? 1 : 0;
+    }
+    CHECK(elites == 1);
+}
+
 TEST_CASE("build-trial-counts-0144 6b: a rogue id counts only while its object lives here, whatever removed it") {
     const std::string kind = "Enemy_Moblin";
     Sync guest;
