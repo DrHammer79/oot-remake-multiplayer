@@ -178,16 +178,18 @@ bool Screen::Fill(nui::Game& game, std::uint64_t screen, const Shown& s, bool al
         right_ = Path(game, layout, kArrowRightPath);
         // The picture objects, once per layout (an older layout's stay: the layout owns their component list entry).
         if (++icon_layouts_ > 1) Say("picture objects made on layout " + std::to_string(icon_layouts_));
+        const CoopNativeIcon::PictureHeap heap = CoopNativeIcon::UiHeap(game);   // (fault 9: never heap 0)
+        Say(heap.note);
         for (std::size_t i = 0; i < ui::kSwapSlots; ++i) {
             icon_[i] = 0;
             set_[i].clear();
-            if (slot_[i] == 0) continue;
+            if (slot_[i] == 0 || heap.heap == 0) continue;   // (no heap: names only)
             const std::uint64_t part = PartLayout(game, layout, SlotPanePath(i, kSlotPicturePart));
             if (part == 0) {
                 Say("no Pa_FormSlot_NN/" + std::string(kSlotPicturePart) + ": names only");
                 continue;
             }
-            icon_[i] = CoopNativeIcon::Make(game, part, block_ + kIconAt);
+            icon_[i] = CoopNativeIcon::Make(game, part, block_ + kIconAt, heap.heap);
             if (icon_[i] == 0) Say("picture object not made (slot " + std::to_string(i) + ")");
             else if (picture_[i] == 0) Say("picture pane missing");
         }

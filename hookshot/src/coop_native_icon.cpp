@@ -5,20 +5,45 @@
 #include <cstring>
 #include <string>
 
+#include "coop_ui_heap.h"
+
 namespace CoopNativeIcon {
 
 namespace nui = CoopNativeUi;
 
-std::uint64_t Make(nui::Game& game, std::uint64_t layout, std::uint64_t scratch) {
-    if (layout == 0 || scratch == 0) return 0;
+PictureHeap UiHeap(nui::Game& game) {
+    const auto read = [&game](std::uint64_t a, void* out, std::size_t n) { return game.Read(a, out, n); };
+    const CoopUiHeap::Reading r = CoopUiHeap::Read(read, game.Main());
+    PictureHeap h;
+    if (!r.ok || r.heap == 0) {
+        h.note = "pictures off: no heap (the ui screens' heap is not readable)";
+        return h;
+    }
+    if (r.name != kHeapName) {   // (a wrong pointer chain must never reach the game's allocator)
+        h.note = "pictures off: not the screens' heap: " + CoopUiHeap::Line(r);
+        return h;
+    }
+    h.note = "pictures on " + CoopUiHeap::Line(r);
+    if (r.has_free && r.largest < kMinBlock) {
+        h.note = "pictures off: heap full: " + CoopUiHeap::Line(r);
+        return h;
+    }
+    if (!r.has_free) h.note += " (free not read for this class)";
+    h.heap = r.heap;
+    return h;
+}
+
+std::uint64_t Make(nui::Game& game, std::uint64_t layout, std::uint64_t scratch, std::uint64_t heap) {
+    if (layout == 0 || scratch == 0 || heap == 0) return 0;
     const std::uint64_t name = scratch + kPaneNameAt, slot = scratch + kSlotAt;
     if (!game.Write(name, kPicturePane, std::strlen(kPicturePane) + 1) || !game.Write(slot, &name, sizeof name)) {
         return 0;
     }
     const auto obj = game.Call(game.At(addr::kNew), {8, addr::kObjBytes, 0, 0, 0});
     if (!obj || *obj == 0) return 0;
-    // (the game's part make passes the heap it got, 0 when it used kNew, then 0, the name cap and 2)
-    if (!game.CallWide(game.At(addr::kCtor), {*obj, layout, slot, 0, 0, addr::kNameCap, 2, 0})) return 0;
+    // (the game's part make passes the heap it got, then 0, the name cap and 2; never 0: the ctor's name buffer and
+    // texture holder would come from the thread's current heap, unchecked)
+    if (!game.CallWide(game.At(addr::kCtor), {*obj, layout, slot, heap, 0, addr::kNameCap, 2, 0})) return 0;
     const std::uint64_t vtable = game.At(addr::kVtable);
     std::uint8_t flags = 0;
     const std::uint32_t type = 0;
