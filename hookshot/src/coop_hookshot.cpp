@@ -1921,7 +1921,11 @@ struct TypingSaid {
 // game's own talk window or game over is up (the box cannot show its typing line over it: hidden, T is the game's).
 std::atomic<bool> g_chat_log_mode{false};
 std::atomic<bool> g_chat_log_cover{false};
+#ifdef _WIN32
+// Only the ANSI window (FromCodePage's _WIN32 half) gets code-page bytes; on Linux SDL hands whole code points, so the
+// lead byte would be unused there (gcc -Wall -Werror: unused-variable).
 unsigned g_box_lead = 0;  // a double-byte code page's lead byte, waiting for its second
+#endif
 bool g_box_key_set = false;  // the open key was taken from LICHII_COOP_CHAT_KEY
 // The tab's new open key (SetChatKey), taken by the next key press under g_box_mutex. Not a lock: the tab calls in
 // holding CoopPause's own mutex, and TypeChar takes that one while it holds g_box_mutex (one lock order only).
