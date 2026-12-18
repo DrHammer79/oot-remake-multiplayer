@@ -3818,6 +3818,15 @@ public:
                                            CoopBossNative::PlainDeath(life, owner_dead),  // (every body)
                                            s.animation ? s.animation->name : std::string{}, life,
                                            s.position, s.attacking, s.own_attack};
+                    if (*owner != self) {
+                        // build-enemy-copy-asleep-0145: whether our game updates the copy (its actor state), and how
+                        // far it is from our Link: one asleep is asked nothing until it wakes (Table::StepOne).
+                        b.actor_state = r.Get<u32>(s.address + kActorState);
+                        b.awake = CoopBossNative::CopyAwake(b.actor_state);
+                        if (player_) {
+                            b.apart = Apart(*player_, s.position);
+                        }
+                    }
                     if (const auto throne = sync_.ThronePartnerDead(s.address)) {  // design-boss-softlocks-0144 P3
                         b.throne_partner_dead = true;
                         b.throne_partner_found = throne->found;

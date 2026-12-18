@@ -111,6 +111,7 @@ inline constexpr std::uint64_t kBsaUpdateKind = 0x44;          // u32: 1 a full 
 inline constexpr std::uint64_t kBsaActionRecords = 0x1c0;
 inline constexpr std::uint64_t kRecordFlags = 0x7c;            // u8
 inline constexpr std::uint8_t kRecordTookRequest = 1u << 1;
+inline constexpr std::uint64_t kActorState = 0x2c;  // u32: 3 made and kept, 4 present (updated), 6 asleep
 inline constexpr std::uint64_t kActorRequestMask = 0x464;      // u32
 inline constexpr std::uint32_t kActorUpdateGate = 0xC4;
 inline constexpr std::uint64_t kBsaActionAttributes = 0x1a40;
@@ -427,7 +428,18 @@ struct Boss {
     bool throne_partner_dead = false;
     bool throne_partner_found = false;
     std::optional<std::int32_t> throne_partner_life = std::nullopt;
+    // build-enemy-copy-asleep-0145 (rca-enemy-watch-pairs-0145 plan A): a copy our game does not update now (its actor
+    // state is not 4, present: the game sleeps an actor ~25 m or more from its Link, state 6; CopyAwake) is asked
+    // nothing (Table::StepOne): its actor state and its distance to our Link as our walk read them, for the line
+    // (nothing: not read). Read for copies only; an owner's is never consulted.
+    bool awake = true;
+    std::optional<std::uint32_t> actor_state = std::nullopt;
+    std::optional<float> apart = std::nullopt;
 };
+
+// build-enemy-copy-asleep-0145: whether our game updates a copy whose actor state (+0x2c) reads `state`: only state 4
+// (present; 3 made and kept, 6 asleep are not updated, so its slots answer every ask busy). Not read: awake (as before).
+constexpr bool CopyAwake(std::optional<std::uint32_t> state) { return !state || *state == 4; }
 
 // design-boss-softlocks-0144 P3: the seated knuckle's 'Sit' (and its LOD names).
 constexpr bool ThroneSits(std::string_view animation) {
@@ -643,6 +655,10 @@ struct Counts {
     // fix-enemy-heal-hold-verb40-0144: holds past kHealHoldSteps whose slot still took a request before the copy's
     // last update (its game has not updated it since: the heal waits for the update, no give-up).
     std::uint64_t heal_update_held = 0;
+    // build-enemy-copy-asleep-0145: owner's changes a copy asleep in our game was not asked (dropped: it takes the
+    // owner's state now when it wakes), and those wakes (one resync each).
+    std::uint64_t asleep_skips = 0;
+    std::uint64_t wake_resyncs = 0;
     std::uint64_t early_asks_learnt = 0;
     // enemy-sync phase 2 (held from the first frame): our bosses and enemies whose state now (the brain verb its
     // BSA is in) went out before any change of theirs was kept; copies first held from such a state.
@@ -1378,8 +1394,15 @@ private:
         // grace is once per entry), and whether its first node-0 ask was noted.
         std::optional<std::uint64_t> wait_since;
         bool no_node_noted = false;
+        // build-enemy-copy-asleep-0145: copy: whether our game updates it (Boss::awake, Publish), its actor state and
+        // distance to our Link (the line), and whether it slept since its last step awake (the wake's resync).
+        bool awake = true;
+        std::optional<std::uint32_t> actor_state;
+        std::optional<float> apart;
+        bool slept = false;
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
+    void CopyAsleep(Entry& e);  // build-enemy-copy-asleep-0145: a copy our game does not update: nothing asked (StepOne)
     void StillWatch(Entry& e, const Boss& b, bool member_waits);  // P1c: the take-over and idle stuck watch (Publish)
     void ThroneWatch(Entry& e, const Boss& b);  // design-boss-softlocks-0144 P3 (Publish)
     void Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps = kStallSteps,
@@ -1432,6 +1455,7 @@ private:
     void Stream(Entry& e, std::string kind);
     std::uint64_t stream_notes_ = 0;
     std::uint64_t hold_notes_ = 0;  // the start holds' lines (at most kMaxStreamNotes)
+    std::vector<std::string> asleep_kinds_;  // build-enemy-copy-asleep-0145: kinds said asleep once (per session)
     std::vector<std::string> update_held_kinds_;  // fix-enemy-heal-hold-verb40-0144: kinds said once
 
     mutable std::mutex mutex_;
