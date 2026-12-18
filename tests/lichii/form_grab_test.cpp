@@ -360,3 +360,15 @@ TEST_CASE("form grab 2b: switch off = no ride call (the puppet director returns 
     CHECK(game.find("cg::CopyRideHost(ride_on, pair, v, s.self, s.ours_on, s.ours_epoch)") != std::string::npos);
     CHECK(game.find("const bool ride_on = CoopPuppet::GrabCopyRide();") != std::string::npos);
 }
+
+// fix-epona-seat-p3-drop-0144: the two forms readers read the Rider by the game's own "is riding" (main+0x11dc770:
+// state [rider+0x38] == 1 AND the link at rider+0x20 valid, generation +0x30), one reader for all (CoopPuppet::ReadRider).
+// Before, they read +0x190 (never written by a ride): a Link who really rides read as riding nothing.
+TEST_CASE("epona-seat-p3-drop: the forms readers use the game's riding rule (ReadRider)") {
+    const std::string forms = GrabSourceOf("coop_enemy_forms_game.cpp");
+    const std::string copies = GrabSourceOf("coop_form_copies_game.cpp");
+    CHECK(forms.find("CoopPuppet::ReadRider(guest, link_, 0)") != std::string::npos);
+    CHECK(copies.find("CoopPuppet::ReadRider(guest, *link, 0)") != std::string::npos);
+    CHECK(forms.find("seat::kRiderGeneration") == std::string::npos);
+    CHECK(copies.find("seat::kRiderGeneration") == std::string::npos);
+}
