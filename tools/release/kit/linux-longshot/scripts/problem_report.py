@@ -57,7 +57,8 @@ PROBLEM_LINE = re.compile(
     r"(?i:warning|error): coop|coop: .*\b(?:fail\w*|could not|couldn't|refus\w*|not taken|gave up|"
     r"giving up|stuck|lost|timed out|not written|not sent|damaged|mismatch\w*|wrong)\b|coop: guard: a fault|\brow 502 guard\b|"
     r"\brow 1149 guard\b|\bnvn: (?:BeginRecording while recording|command buffer 0x[0-9a-f]+ names slot \d+|pool class \d+ link \S+ is not a block)|"
-    r"\bCRASH\b|\bcrash record\b|\b(?i:fatal error|unhandled exception)\b"
+    r"\bCRASH\b|\bcrash record\b|\b(?i:fatal error|unhandled exception)\b|"
+    r"\bmem: commit of .* failed \(error \d+\)|\bmem: Windows is out of memory|\bstill refused after \d+ s at the commit limit"
     r"|\bboss end: .*: missing |\bboss watch: .* end .*: drifts (?!anim=0 verb=0 life=0 parts=0)")
 PROBLEM_ROUTINE = re.compile(
     r"coop: enemy form: form gauge: the containers are stuck \([^)]*\): the game's refresh asked|"
@@ -127,6 +128,10 @@ CRASH_BRAIN = re.compile(r"coop: bosses: .*(?:brain verb|\(brain \d|started agai
 # CRASH_EXEFS_LINES, in the log's order.
 CRASH_EXEFS_LINES = 40
 CRASH_EXEFS = re.compile(r"mods: .+: its ExeFS patches are (?:on|off) at this start|mods: ExeFS patches: \d+ of \d+ switched mods on")
+# (tooling-problem-mem-lines-0144: Longshot's own commit-limit lines have no "coop:": problem lines, and the newest
+# CRASH_MEM_LINES of them go with a crash's lines too)
+CRASH_MEM_LINES = 10
+CRASH_MEM = re.compile(r"\bmem: commit of .* failed \(error \d+\)|\bmem: Windows is out of memory|\bstill refused after \d+ s at the commit limit")
 CRASH_TAIL_HEADING = (f"Before the crash (the last {CRASH_TAIL_LINES} coop: lines of each crashed run, with every boss brain "
                       f"line before them (the newest {CRASH_BRAIN_LINES}) and the start's switched ExeFS patch lines, not "
                       f"counted):")
@@ -461,6 +466,7 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
     coop_tail = collections.deque(maxlen=CRASH_TAIL_LINES)   # (line number, line)
     brain_tail = collections.deque(maxlen=CRASH_BRAIN_LINES)  # (row 1313: the boss brain lines)
     exefs_lines = []   # (fix-crash-record-fatal-text-0144: the start's switched ExeFS patch lines)
+    mem_tail = collections.deque(maxlen=CRASH_MEM_LINES)   # (tooling-problem-mem-lines-0144)
     before_crash = None   # set at the first CRASH line
     with open(path, encoding="utf-8", errors="replace") as f:
         for n, line in enumerate(f):
@@ -469,9 +475,11 @@ def read_run(path, mask, user, pc, known, names=None, crash_tail=None):
             if before_crash is None:
                 if "CRASH:" in line:
                     # (the last coop: lines and the boss brain lines, each once, in the log's order)
-                    before_crash = [t for _, t in sorted(dict(list(coop_tail) + list(brain_tail) + exefs_lines).items())]
+                    before_crash = [t for _, t in sorted(dict(list(coop_tail) + list(brain_tail) + exefs_lines + list(mem_tail)).items())]
                 elif "ExeFS patches" in line and len(exefs_lines) < CRASH_EXEFS_LINES and CRASH_EXEFS.search(line):
                     exefs_lines.append((n, line))
+                elif ("mem: " in line or "commit limit" in line) and CRASH_MEM.search(line):
+                    mem_tail.append((n, line))
                 elif "coop:" in line:
                     coop_tail.append((n, line))
                     if "coop: bosses: " in line and CRASH_BRAIN.search(line):

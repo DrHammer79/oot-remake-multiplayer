@@ -698,6 +698,20 @@ $brTail = @((Read-ProblemRun (New-Log 'crash_brain.txt' 'acac0000acac0000acac000
 Check ($brTail.Count -eq 89 -and $brTail[-32] -like "*brain verb is 0, the owner's 18*" -and $brTail[-31] -like '*put back 3 times, refused*' -and $brTail[-30] -like '*step 12 end' -and $brTail[-1] -like '*brain verb is 12,*') 'the boss brain lines before the crash, then the last 30, each once in order'
 Check ($brTail[0] -like '*brain verb is 113,*' -and -not ($brTail -match 'brain verb is 112,|action stream|\(after\)')) 'the newest 60 brain lines; no other boss line, none after the crash'
 
+# tooling-problem-mem-lines-0144 (rca-crash-boot-guest-window-0144): Longshot's own commit-limit lines ("mem: commit of .. failed
+# (error 1455)", "mem: Windows is out of memory", "still refused after 5 s at the commit limit") are problem lines (they have no
+# "coop:"), masked of the user and PC name, and go with a crash's lines (the newest 10) before the coop: lines
+$memLines = @('[hos host] coop: menu: open', '[hos host] mem: commit of 0x10000 bytes at 0x83bb7000 failed (error 1455): C:\Users\Testuser\kit\longshot-game.exe on TESTPC-01',
+    '[hos host] mem: Windows is out of memory: the commit limit (RAM + page file) is used up', '[hos host] mem: write at 0x83bb7000 still refused after 5 s at the commit limit',
+    '[hos host] mem: commit_free=900 ours=1') + @(1..40 | ForEach-Object { "[hos host] coop: menu: step $_ end" }) + @(
+    '[hos host] CRASH: exception 0xc0000005 (write 0x83bb7000) at longshot.exe+0x1a2b3c')
+$memRun = Read-ProblemRun (New-Log 'mem_lines.txt' 'bcbc0000bcbc0000bcbc0000bcbc0000' $memLines) (New-MaskState) 'Testuser' 'TESTPC-01'
+$memText = (@($memRun.Events.Values | ForEach-Object { $_.Line }) -join "`n")
+Check ($memText -match 'mem: commit of .* failed \(error 1455\)' -and $memText -match 'Windows is out of memory' -and $memText -match 'still refused after 5 s at the commit limit' -and $memText -notmatch 'commit_free') 'the commit-limit mem: lines are problem lines'
+Check ($memText -notmatch 'Testuser|TESTPC' -and $memText -match '<user>' -and $memText -match '<pc>') 'the commit-limit lines are masked of the user and the PC name'
+$memTailText = @($memRun.CrashTail) -join "`n"
+Check ($memTailText -match 'mem: commit of' -and $memTailText -match 'out of memory' -and $memTailText -match 'still refused' -and $memTailText -notmatch 'Testuser|TESTPC|commit_free' -and @($memRun.CrashTail).Count -eq 33) 'the crash tail brings the mem: commit lines (masked), before the coop: lines'
+
 # fix-crash-record-fatal-text-0144: the start's switched ExeFS patch lines go with a crashed run's lines, first, in order
 $exLines = @('[hos host] mods: OoT Character Select: its ExeFS patches are on at this start (built in behind a switch)',
     '[hos host] mods: ExeFS patches: 1 of 1 switched mods on; 12 bytes of the game''s data set to match') + @(1..40 | ForEach-Object { "[hos host] coop: menu: step $_ end" }) + @(

@@ -87,6 +87,8 @@ Filter-20 (0143) quiets a replayed ocarina sound not sent (`a replay (its cell i
 
 Filter-30 (0144) makes these context: the look wardrobes' `step failed (bad allocation)` and the look worker's `pass failed (bad allocation)` (the PC ran out of memory; the next step or pass paints again). Any other reason in those lines stays a problem.
 
+Filter-33 (0144) keeps Longshot's own commit-limit lines, which have no `coop:` in them: `mem: commit of ... failed (error N)`, `mem: Windows is out of memory` and `still refused after N s at the commit limit`. They are problem lines (the user and PC name masked as in every line), and the newest 10 go with a crash's last lines, so a crash at the PC's commit limit reads as out of memory in triage.
+
 Filter-31 (0144) makes the host's own stall `host: the server's thread ran N ms late` context, as the game's `network thread ran N ms late` (same cause: a long load or a busy PC).
 
 Filter-32 (0144) quiets two designed notes (routine): our held Link's own `PreAbyss ... not taken` (`N times in this hold`, or `it is in PN's hands`: the void-out is skipped on purpose while another player holds us) and a puppet actor `made ... but not run by the game after N ms: kept and waited for (not a failed create)`. A stray deleted after its create timed out and a real Player made but not run stay problems.
