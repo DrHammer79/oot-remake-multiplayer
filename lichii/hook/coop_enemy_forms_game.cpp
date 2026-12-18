@@ -249,8 +249,7 @@ struct Shared {
     // stick's direction at the R press)
     bool attack = false, attack2 = false, special = false, sink = false, evade = false, pose = false;
     ef::Dir dir = ef::Dir::none;
-    bool attack_held = false, attack2_held = false, special_held = false, sink_held = false, evade_held = false,
-         pose_held = false;  // (pad_mutex)
+    ef::FormPress held;  // (pad_mutex) the six press buttons the read before (ef::FormPressStep)
     // design-form-move P1 (2): the player's left stick this pad read: its length (0..1) and its x / y (-1..1, for the
     // walk's direction), taken before Link is given stick 0; 0 while the strip has the stick. Read by the caller's
     // Move as the presses are.
@@ -3624,15 +3623,12 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     s.move_x = static_cast<float>(stick[0]) / pad::kStickMax;
     s.move_y = static_cast<float>(stick[1]) / pad::kStickMax;
     s.look_stick = ef::StickLength(stick[2], stick[3], pad::kStickMax);  // (after the strip kept it: what the camera gets)
+    const ef::FormPress now{(buttons & (pad::b | pad::y)) != 0, (buttons & pad::x) != 0, (buttons & pad::zr) != 0,
+                            (buttons & pad::a) != 0, (buttons & pad::r) != 0, (buttons & pad::l) != 0};
     if (!s.on.load(std::memory_order_acquire)) {
         s.attack = s.attack2 = s.special = s.sink = s.evade = s.pose = false;
         s.dir = ef::Dir::none;
-        s.attack_held = (buttons & (pad::b | pad::y)) != 0;
-        s.attack2_held = (buttons & pad::x) != 0;
-        s.special_held = (buttons & pad::zr) != 0;
-        s.sink_held = (buttons & pad::a) != 0;
-        s.evade_held = (buttons & pad::r) != 0;
-        s.pose_held = (buttons & pad::l) != 0;
+        s.held = now;
         LeadOff(s);  // (no form: the game's own lock-on, nothing of ours)
         return buttons;
     }
@@ -3640,12 +3636,15 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     // ZL and the pause buttons (pad::LinkInForm); B/Y, A and R are the form's;
     // design-form-actions-all P1: X, ZR and L too (F8: already kept from Link by LinkInForm), and the left stick's
     // direction at the R press.
-    const bool attack = (buttons & (pad::b | pad::y)) != 0;
-    const bool attack2 = (buttons & pad::x) != 0;
-    const bool special = (buttons & pad::zr) != 0;
-    const bool sink = (buttons & pad::a) != 0;
-    const bool evade = (buttons & pad::r) != 0;
-    const bool pose = (buttons & pad::l) != 0;
+    // rca-form-menu-tab-0144 (fix 2): under a menu or an event the pad is the game's whole (our tab's R, the + menu's
+    // rows, the Map cursor, a talk's A; the left stick too) and the form takes no press (ef::FormPressStep): nothing
+    // queued for the menu's close, A never leaves the form. Before the held branch: a stunned / reviving form under a
+    // menu is the same (the menu is the game's; the hold goes on, the Driver gets no_input under a menu anyway).
+    if (g_menu.load(std::memory_order_acquire) || g_event.load(std::memory_order_acquire)) {
+        ef::FormPressStep(now, s.held, false);
+        s.move_stick = s.move_x = s.move_y = 0;  // (the form does not walk by a stick the menu has)
+        return LeadIn(s, pad::LinkInForm(buttons, true), now_ms);
+    }
     // design-form-buttons-0143 R4 (coop_pad_claims.h FormFrozen): the revive hold (B on a downed teammate; ReviverPad
     // already took B) holds the form as a stun does: the ring fills and the form stands still, the same branch.
     const bool revive_held = CoopPadClaims::ReviveHeld();
@@ -3656,38 +3655,28 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     if (CoopPadClaims::FormFrozen(CoopPvpStunGame::FormHeld(), revive_held)) {
         // design-pvp-nut-stun phase 2: a nut's stun holds our form: no move, no attack, no A (the held flags follow
         // the buttons, so a press kept through the stun does not fire when it ends); camera, ZL and pause stay.
-        s.attack_held = attack;
-        s.sink_held = sink;
-        s.attack2_held = attack2;
-        s.special_held = special;
-        s.evade_held = evade;
-        s.pose_held = pose;
+        ef::FormPressStep(now, s.held, false);
         stick[0] = stick[1] = 0;
         s.move_stick = s.move_x = s.move_y = 0;  // (design-form-move P1: the Driver walks the form by this stick)
         // (a held form still locks on, design-forms-known-issues-0141 4.4: the same lead-in)
         return LeadIn(s, pad::StunnedInForm(buttons), now_ms);
     }
-    s.attack = s.attack || (attack && !s.attack_held);
-    s.attack2 = s.attack2 || (attack2 && !s.attack2_held);
-    s.special = s.special || (special && !s.special_held);
-    if (sink && !s.sink_held) {
+    const ef::FormPress e = ef::FormPressStep(now, s.held, true);
+    s.attack = s.attack || e.attack;
+    s.attack2 = s.attack2 || e.attack2;
+    s.special = s.special || e.special;
+    if (e.sink) {
         s.a_leave.store(true, std::memory_order_release);
     }
-    s.sink = s.sink || (sink && !s.sink_held);
-    if (evade && !s.evade_held) {
+    s.sink = s.sink || e.sink;
+    if (e.evade) {
         s.evade = true;
         s.dir = ef::DirFor(static_cast<float>(stick[0]) / pad::kStickMax, static_cast<float>(stick[1]) / pad::kStickMax);
     }
-    s.pose = s.pose || (pose && !s.pose_held);
-    s.attack_held = attack;
-    s.attack2_held = attack2;
-    s.special_held = special;
-    s.sink_held = sink;
-    s.evade_held = evade;
-    s.pose_held = pose;
+    s.pose = s.pose || e.pose;
     // Link is carried on the body: he gets stick 0 (as row 467's strip line), the enemy walks itself.
     stick[0] = stick[1] = 0;
-    return LeadIn(s, pad::LinkInForm(buttons), now_ms);  // (design-form-lockon-enemies-0143 phase 1)
+    return LeadIn(s, pad::LinkInForm(buttons, false), now_ms);  // (design-form-lockon-enemies-0143 phase 1)
 }
 
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu,

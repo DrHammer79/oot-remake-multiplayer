@@ -1527,6 +1527,47 @@ TEST_CASE("form move P1: in a form Link keeps the camera stick, ZL and the pause
     CHECK(gp::LinkInForm(gp::stick_l | gp::stick_r | gp::down) == 0);
 }
 
+// rca-form-menu-tab-0144 fix 1: under a menu or an event a form's pad is the game's as it came (our tab's R, the + menu's
+// rows, the Map cursor, a talk's A); with no menu today's whitelist, byte for byte.
+TEST_CASE("form menu pad: under a menu Link gets the pad whole, with none the form whitelist") {
+    namespace gp = CoopEnemyFormsGame::pad;
+    const std::uint64_t all = gp::a | gp::b | gp::x | gp::y | gp::l | gp::r | gp::zl | gp::zr | gp::plus | gp::minus |
+                              gp::down | gp::stick_r | gp::stick_l_dirs | gp::stick_r_dirs;
+    CHECK(gp::LinkInForm(all, true) == all);
+    const std::uint64_t menu_keys = gp::r | gp::a | gp::l | gp::down | gp::stick_l_dirs;
+    CHECK(gp::LinkInForm(menu_keys, true) == menu_keys);
+    CHECK(gp::LinkInForm(menu_keys, false) == 0);
+    CHECK(gp::LinkInForm(all, false) == (gp::zl | gp::plus | gp::minus | gp::stick_r_dirs));
+    CHECK(gp::LinkInForm(all, false) == gp::LinkInForm(all));
+}
+
+// rca-form-menu-tab-0144 fix 2: no press is taken under a menu; a button held when it closes is no new press.
+TEST_CASE("form menu pad: menu presses queue nothing, a button held at the close is no new press") {
+    FormPress held;
+    FormPress rab;
+    rab.evade = rab.sink = rab.attack = true;  // R, A, B down under the menu
+    FormPress e = FormPressStep(rab, held, false);
+    CHECK_FALSE(e.attack);
+    CHECK_FALSE(e.sink);   // (no a_leave)
+    CHECK_FALSE(e.evade);
+    CHECK(held.attack);
+    CHECK(held.sink);
+    FormPress b;
+    b.attack = true;
+    e = FormPressStep(b, held, true);  // menu closed, B still held
+    CHECK_FALSE(e.attack);
+    e = FormPressStep(FormPress{}, held, true);  // let go
+    CHECK_FALSE(e.attack);
+    e = FormPressStep(b, held, true);  // pressed again: the form's attack
+    CHECK(e.attack);
+    CHECK_FALSE(e.sink);
+    FormPress a;
+    a.sink = true;
+    e = FormPressStep(a, held, true);  // no menu: A is a new press (the form's sink / leave) as before
+    CHECK(e.sink);
+    CHECK_FALSE(e.attack);
+}
+
 TEST_CASE("enemy forms P4: leaving, the Session stops wanting the form in the same Step") {
     Session s;
     Session::In i;
@@ -2963,6 +3004,22 @@ std::string Source(const char* file) {
     return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 }  // namespace
+
+// rca-form-menu-tab-0144: the menu / event branch stands before the held (stun / revive) branch and gives the pad whole.
+TEST_CASE("form menu pad: the menu branch comes before FormFrozen in OnPad (source)") {
+    const std::string game = Source("coop_enemy_forms_game.cpp");
+    const auto on_pad = game.find("std::uint64_t OnPad(std::uint64_t buttons");
+    REQUIRE(on_pad != std::string::npos);
+    const auto menu = game.find("pad::LinkInForm(buttons, true)", on_pad);
+    const auto frozen = game.find("CoopPadClaims::FormFrozen(", on_pad);
+    REQUIRE(menu != std::string::npos);
+    REQUIRE(frozen != std::string::npos);
+    CHECK(menu < frozen);
+    const auto branch = game.rfind("if (g_menu.load(std::memory_order_acquire) || g_event.load(", menu);
+    REQUIRE(branch != std::string::npos);
+    CHECK(branch > on_pad);
+    CHECK(game.find("ef::FormPressStep(now, s.held, false);", branch) < menu);
+}
 
 TEST_CASE("form move P1: no wall-clock speed, Link-drives code or form mask 0 is left in the forms path (source)") {
     const std::string game = Source("coop_enemy_forms_game.cpp");
