@@ -93,6 +93,8 @@ Filter-31 (0144) makes the host's own stall `host: the server's thread ran N ms 
 
 Filter-32 (0144) quiets two designed notes (routine): our held Link's own `PreAbyss ... not taken` (`N times in this hold`, or `it is in PN's hands`: the void-out is skipped on purpose while another player holds us) and a puppet actor `made ... but not run by the game after N ms: kept and waited for (not a failed create)`. A stray deleted after its create timed out and a real Player made but not run stay problems.
 
+Filter-34 (0144) quiets the designed note of a start, story end or pickup share of ours `not sent (not in a room: <state>)` (routine: no session is up, co-op idle, stopped or refused, so nobody is there to tell). The other reasons of fix-event-start-not-kept-0144 (`joining`, `reconnecting`, `our own check refused it`, `link error`) stay problems.
+
 Filter-22 (0143) makes these context (the text of a report sent for other lines keeps them; alone they make none): a join turned away for a wrong join password (the client's `server refused`, `join was turned away` and Multiplayer page lines, also the same-network password ask), the host's `refused a connection, reason 6` and `too many wrong join passwords from one address` (the relay variant stays a problem), and the router not removing a UPnP forward at exit (`remove it in the router's page`).
 
 Filter-24 (0143) makes two more UPnP router answers context: `could not forward UDP port <n>: the router already forwards it to another device` (the Host page already says so) and `could not renew the forward; trying again in 60 seconds` (one missed renew, asked again).

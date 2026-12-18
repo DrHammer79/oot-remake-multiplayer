@@ -1815,10 +1815,17 @@ public:
                     bool keep = false;
                     session_->with_client([&](coop::net::Client& c) {
                         sent = c.send(coop::protocol::Message{e});
-                        keep = !sent && Rejoining(c);
-                        LOG_INFO(Core, "coop: dungeon: our game started the event {}: {}", *found,
-                                 sent ? "sent to the others"
-                                      : keep ? "not sent (reconnecting): kept until we are back" : "not sent");
+                        if (sent) {
+                            LOG_INFO(Core, "coop: dungeon: our game started the event {}: sent to the others", *found);
+                            return 0;
+                        }
+                        const auto v = NotSentOf(c);  // fix-event-start-not-kept-0144: why, and kept if it passes
+                        keep = v.keep;
+                        if (v.warn) {
+                            LOG_WARNING(Core, "coop: dungeon: our game started the event {}: {}", *found, v.text);
+                        } else {
+                            LOG_INFO(Core, "coop: dungeon: our game started the event {}: {}", *found, v.text);
+                        }
                         return 0;
                     });
                     if (keep) {  // fix-event-start-lost-0143 (race mode: send() is true, nothing kept)
@@ -2843,7 +2850,9 @@ public:
                 if (!out.send.empty()) {
                     world->with_client([&](coop::net::Client& c) {
                         for (const auto& m : out.send) {
-                            if (!c.send(m)) LOG_INFO(Core, "coop: pickup share: seq {} not sent", m.seq);
+                            if (!c.send(m)) {
+                                LOG_INFO(Core, "coop: pickup share: seq {} not sent ({})", m.seq, NotSentOf(c).reason);
+                            }
                         }
                     });
                 }
@@ -4673,12 +4682,33 @@ private:
             LOG_INFO(Core, "coop: {}: {} of the others' {} were dropped before the game took them", topic, n, what);
         }
     }
-    // Review of fix-event-start-lost-0143: a start not sent is kept only while a session we were welcomed in
-    // reconnects; not co-op idle, a first join, a refusal, a stop, nor a send refused while connected.
-    bool Rejoining(const coop::net::Client& c) const {
-        const auto s = c.state();
-        return welcomed_once_ && (s == coop::net::State::connecting || s == coop::net::State::handshaking ||
-                                  s == coop::net::State::waiting_retry);
+    // fix-event-start-not-kept-0144: where our session is (a start not sent is kept while joining or reconnecting,
+    // never with no session: co-op idle, a refusal, a stop) and why the client refused it (CoopEventKeep::NotSent).
+    CoopEventKeep::Link LinkOf(const coop::net::Client& c) const {
+        using S = coop::net::State;
+        switch (c.state()) {
+        case S::connected: return CoopEventKeep::Link::connected;
+        case S::connecting:
+        case S::handshaking:
+        case S::waiting_retry:
+            return welcomed_once_ ? CoopEventKeep::Link::reconnecting : CoopEventKeep::Link::joining;
+        default: return CoopEventKeep::Link::out;  // idle, refused, stopped
+        }
+    }
+    CoopEventKeep::Verdict NotSentOf(const coop::net::Client& c) const {
+        using R = coop::net::SendRefusal;
+        using K = CoopEventKeep::Refusal;
+        K why = K::none;
+        switch (c.last_send_refusal()) {
+        case R::none: why = K::none; break;
+        case R::not_connected: why = K::not_connected; break;
+        case R::check: why = K::check; break;
+        case R::switched_off: why = K::switched_off; break;
+        case R::over_budget: why = K::over_budget; break;
+        case R::link: why = K::link; break;
+        }
+        return CoopEventKeep::NotSent(LinkOf(c), why, coop::net::to_string(c.state()),
+                                      coop::protocol::to_string(c.last_check_error()));
     }
     // Once a frame: a kept start of ours (not connected when it began) sent now that we are back, or dropped.
     template <typename OnSent>
@@ -4689,7 +4719,7 @@ private:
         }
         bool gone = false;  // left, refused or idle: no session to come back to
         session_->with_client([&](coop::net::Client& c) {
-            gone = !Rejoining(c) && c.state() != coop::net::State::connected;
+            gone = LinkOf(c) == CoopEventKeep::Link::out;
             return 0;
         });
         if (gone) {
@@ -4907,10 +4937,18 @@ private:
                 bool keep = false;
                 session_->with_client([&](coop::net::Client& c) {
                     sent = c.send(proto::Message{e});
-                    keep = !sent && Rejoining(c);
-                    LOG_INFO(Core, "coop: cutscene: our game started the story cutscene {}: {}", *found,
-                             sent ? "sent to the others in this scene"
-                                  : keep ? "not sent (reconnecting): kept until we are back" : "not sent");
+                    if (sent) {
+                        LOG_INFO(Core, "coop: cutscene: our game started the story cutscene {}: sent to the others in "
+                                       "this scene", *found);
+                        return 0;
+                    }
+                    const auto v = NotSentOf(c);  // fix-event-start-not-kept-0144: why, and kept if it passes
+                    keep = v.keep;
+                    if (v.warn) {
+                        LOG_WARNING(Core, "coop: cutscene: our game started the story cutscene {}: {}", *found, v.text);
+                    } else {
+                        LOG_INFO(Core, "coop: cutscene: our game started the story cutscene {}: {}", *found, v.text);
+                    }
                     return 0;
                 });
                 if (sent) {
@@ -5000,7 +5038,8 @@ private:
         if (step.send) {
             session_->with_client([&](coop::net::Client& c) {
                 const bool sent = c.send(proto::Message{proto::StoryEnd{proto::kPlayerSelf, *step.send, 0}});
-                LOG_INFO(Core, "coop: cutscene: our story cutscene's end {}", sent ? "sent (STORY_END)" : "not sent");
+                LOG_INFO(Core, "coop: cutscene: our story cutscene's end {}",
+                         sent ? std::string("sent (STORY_END)") : "not sent (" + NotSentOf(c).reason + ")");
                 return 0;
             });
         }
