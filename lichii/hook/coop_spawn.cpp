@@ -2879,6 +2879,19 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
                Wanted(s.key) != nullptr;
     });
     // Row 622: no create while our Link is not in the world (a load, the title): asked once he is.
+    // rca-trial-no-enemies-0144: a shut lasting 3 s with creates due is said once.
+    if (InWorld()) {
+        world_wait_since_ = 0;
+        world_wait_said_ = false;
+    } else if (!any_new && retry == slots_.end()) {
+        world_wait_since_ = 0;
+    } else if (world_wait_since_ == 0) {
+        world_wait_since_ = now_ms == 0 ? 1 : now_ms;
+    } else if (!world_wait_said_ && now_ms >= world_wait_since_ + 3000) {
+        world_wait_said_ = true;
+        const auto due = std::count_if(copies_.begin(), copies_.end(), [&](const Copy& c) { return Due(c, now_ms); });
+        Say(std::to_string(std::max<std::ptrdiff_t>(due, 1)) + " copies wait: our Link is not in the world");
+    }
     if ((!any_new && retry == slots_.end()) || !InWorld() || !ReadValue(guest, base_ + addr::kActorManagerPtr, manager) || manager == 0 ||
         !ReadValue(guest, base_ + addr::kGotCreateDefault, create_default)) {
         return std::nullopt;
@@ -3124,8 +3137,12 @@ public:
         if (session == nullptr || !scene || scene->empty() || now_us == 0 || !Ready(system)) {
             // Row 953 review: no walk, no count (a session's last count would stay in the solo line).
             CoopBodyCount::Set(CoopBodyCount::Field::game_actors, 0);
-            if (!scene || scene->empty()) {
-                TheDirector().SetOurLink(0);  // row 622: no scene, so our Link is not in the world (no stale actor)
+            // Row 622: no scene, so our Link is not in the world (no stale actor). rca-trial-no-enemies-0144: alone
+            // (a Trial run) nobody else tells him: the Link CoopObjects' walk noted (CoopObjects::Share runs first).
+            const bool has_scene = scene && !scene->empty();
+            if (const auto link = LinkToTell(has_scene, session != nullptr,
+                                             has_scene ? CoopObjects::OurLinkActor() : std::nullopt)) {
+                TheDirector().SetOurLink(*link);
             }
             if (active_) {
                 sync_.Reset();
@@ -3735,6 +3752,12 @@ void Frame(Core::System& system, coop::host::Session* session,
     if (On()) {
         UseDirector();
         TheGlue().Frame(system, session, scene, server_now_us);
+    }
+}
+
+void NoTeller() {
+    if (On()) {
+        TheDirector().ForgetOurLink();
     }
 }
 
