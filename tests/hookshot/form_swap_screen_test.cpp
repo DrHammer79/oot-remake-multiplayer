@@ -130,10 +130,16 @@ struct FakeGame final : nui::Game {
     std::vector<std::array<std::uint64_t, 8>> wide;
     // fault 9: the UI screens' parent heap (coop_ui_heap.h), a frame heap with 'largest' bytes free
     static constexpr std::uint64_t kUiHeap = 0x70300000;
+    std::uint64_t ui_manager = 0;   // (the slot is the screens' manager's GOT slot: an existing chain is followed)
     void PutUiHeap(std::uint64_t largest) {
-        Put<std::uint64_t>(At(CoopUiHeap::kUiScreensSlot), 0x70000000);
-        Put<std::uint64_t>(0x70000000, 0x70100000);
-        Put<std::uint64_t>(0x70100000 + CoopUiHeap::kMakerOffset, 0x70200000);
+        std::uint64_t global = 0;
+        if (!Read(At(CoopUiHeap::kUiScreensSlot), &global, sizeof global)) {
+            global = 0x70000000;
+            Put<std::uint64_t>(At(CoopUiHeap::kUiScreensSlot), global);
+            Put<std::uint64_t>(global, 0x70100000);
+        }
+        Read(global, &ui_manager, sizeof ui_manager);
+        Put<std::uint64_t>(ui_manager + CoopUiHeap::kMakerOffset, 0x70200000);
         Put<std::uint64_t>(0x70200000 + CoopUiHeap::kParentOffset, kUiHeap);
         Put<std::uint64_t>(kUiHeap, At(CoopUiHeap::kVtFrame));
         Put<std::uint64_t>(kUiHeap + 0x20, 0x70400000);
@@ -144,7 +150,7 @@ struct FakeGame final : nui::Game {
         Put<std::uint64_t>(kUiHeap + 0xb8, 0x60000000 + largest);
     }
     void NoUiHeap() {
-        for (std::uint64_t i = 0; i < 8; ++i) mem.erase(At(CoopUiHeap::kUiScreensSlot) + i);
+        for (std::uint64_t i = 0; i < 8; ++i) mem.erase(ui_manager + CoopUiHeap::kMakerOffset + i);
     }
     std::uint64_t Main() const override { return kMain; }
     std::vector<std::string> Sets() const {
