@@ -3249,3 +3249,117 @@ TEST_CASE("type_name: the docs' names, a number with none is \"type N\"") {
   CHECK(proto::type_name(0) == "type 0");
   CHECK(proto::type_name(65535) == "type 65535");
 }
+
+// rca-trial-bystander-0144 fix 5.1 + 5.3 (coop/protocol/scene_world.hpp): a game that plays its run file is in the
+// run's world. Its scenes go out as "T~" + name; the other world's come in as "~" + name (never a game scene, so
+// elsewhere for everything scene-scoped); a clock from a player in the other world is not taken.
+TEST_CASE("client: a run is its own world: scenes on the wire and the clock across worlds") {
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  welcome_client(client, server);
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+  server.send(proto::PlayerJoined{3, "Mido"}, proto::kChannelSession);
+  REQUIRE(wait_event(client, server, events, EventKind::player_joined));
+
+  const auto sample_in = [&](const char* scene) {
+    proto::PlayerSample s;
+    s.time = {client.now_us(), 1};
+    s.position = proto::Vec3{1.0f, 2.0f, 3.0f};
+    s.scene = scene;
+    return s;
+  };
+  const auto sent_scene = [&](const proto::PlayerSample& s) -> std::string {
+    const std::size_t from = server.received.size();
+    REQUIRE(client.send(s));
+    REQUIRE(pump(client, server, [&] { return server.find<proto::PlayerSample>(from).has_value(); }));
+    const auto& got = std::get<proto::PlayerSample>(server.received[*server.find<proto::PlayerSample>(from)].message);
+    REQUIRE(got.scene.has_value());
+    return *got.scene;
+  };
+  // Each message the client hands on, by type, from index `from` of the events.
+  const auto taken = [&](std::size_t from) {
+    pump(client, server, [] { return false; }, 150);
+    events.drain(client);
+    std::vector<proto::Message> out;
+    for (std::size_t i = from; i < events.all.size(); ++i) {
+      if (events.all[i].kind == EventKind::message) out.push_back(events.all[i].message);
+    }
+    return out;
+  };
+  events.drain(client);
+
+  // No run: every byte as before.
+  CHECK_FALSE(client.run_world());
+  CHECK(sent_scene(sample_in("HyruleField_Adult")) == "HyruleField_Adult");
+  {
+    const std::size_t from = events.all.size();
+    proto::PlayerSample story = sample_in("HyruleField_Adult");
+    story.player_number = 1;
+    proto::PlayerSample run = sample_in("T~HyruleField_Adult");
+    run.player_number = 3;
+    server.send(story, proto::channel_of(story));   // (sealed, as the session's traffic is)
+    server.send(run, proto::channel_of(run));
+    const proto::Message ask = proto::DropAsk{3, "T~HyruleField_Adult"};
+    server.send(ask, proto::channel_of(ask));
+    const proto::Message dusk = proto::TimeOfDay{3, 19 * 3600, proto::time_of_day::jump};   // the run's dusk
+    const proto::Message eight = proto::TimeOfDay{1, 8 * 3600, 0};
+    server.send(dusk, proto::channel_of(dusk));
+    server.send(eight, proto::channel_of(eight));
+    const auto got = taken(from);
+    std::vector<std::string> scenes;
+    int times = 0;
+    for (const auto& m : got) {
+      if (const auto* s = std::get_if<proto::PlayerSample>(&m); s && s->scene) scenes.push_back(*s->scene);
+      if (const auto* d = std::get_if<proto::DropAsk>(&m)) scenes.push_back(d->scene);
+      if (const auto* t = std::get_if<proto::TimeOfDay>(&m)) {
+        ++times;
+        CHECK(t->player_number == 1);
+      }
+    }
+    CHECK(std::count(scenes.begin(), scenes.end(), "HyruleField_Adult") == 1);    // P1's story: ours
+    CHECK(std::count(scenes.begin(), scenes.end(), "~HyruleField_Adult") == 2);   // P3's run: elsewhere
+    CHECK(times == 1);                                                             // the run's dusk is not ours
+    CHECK(client.other_world_time_dropped() == 1);
+  }
+
+  // Our run file is in: our scenes go out as the run's, the story's read as the other world.
+  client.set_run_world(true);
+  CHECK(sent_scene(sample_in("HyruleField_Adult")) == "T~HyruleField_Adult");
+  {
+    const std::size_t from = server.received.size();
+    REQUIRE(client.send(proto::DropAsk{0, "HyruleField_Adult"}));
+    REQUIRE(pump(client, server, [&] { return server.find<proto::DropAsk>(from).has_value(); }));
+    CHECK(std::get<proto::DropAsk>(server.received[*server.find<proto::DropAsk>(from)].message).scene ==
+          "T~HyruleField_Adult");
+  }
+  {
+    const std::size_t from = events.all.size();
+    proto::PlayerSample story = sample_in("HyruleField_Adult");
+    story.player_number = 1;
+    proto::PlayerSample run = sample_in("T~HyruleField_Adult");
+    run.player_number = 3;
+    server.send(story, proto::channel_of(story));   // (sealed, as the session's traffic is)
+    server.send(run, proto::channel_of(run));
+    const proto::Message song = proto::TimeOfDay{1, 6 * 3600, proto::time_of_day::jump};   // a Sun's Song
+    const proto::Message dusk = proto::TimeOfDay{3, 19 * 3600, 0};
+    server.send(song, proto::channel_of(song));
+    server.send(dusk, proto::channel_of(dusk));
+    const auto got = taken(from);
+    std::vector<std::string> scenes;
+    int times = 0;
+    for (const auto& m : got) {
+      if (const auto* s = std::get_if<proto::PlayerSample>(&m); s && s->scene) scenes.push_back(*s->scene);
+      if (const auto* t = std::get_if<proto::TimeOfDay>(&m)) {
+        ++times;
+        CHECK(t->player_number == 3);
+      }
+    }
+    CHECK(std::count(scenes.begin(), scenes.end(), "HyruleField_Adult") == 1);    // P3's run: ours now
+    CHECK(std::count(scenes.begin(), scenes.end(), "~HyruleField_Adult") == 1);   // P1's story: elsewhere
+    CHECK(times == 1);
+    CHECK(client.other_world_time_dropped() == 2);
+  }
+  client.stop();
+}

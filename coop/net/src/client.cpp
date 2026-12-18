@@ -3,6 +3,7 @@
 #include "coop/protocol/player_id.hpp"
 
 #include "coop/protocol/race.hpp"
+#include "coop/protocol/scene_world.hpp"
 
 // ENet pulls in windows.h on Windows; keep its min and max macros out.
 #ifndef NOMINMAX
@@ -872,6 +873,19 @@ void Client::on_connected_message(proto::Message message, std::uint8_t channel) 
     return;
   }
   if (peer_links_ && !peer_links_->fresh(message)) return;
+  // rca-trial-bystander-0144 fix 5.1 + 5.3 (coop/protocol/scene_world.hpp): each sender's world as its sample names it
+  // on the wire; its clock is not taken across worlds; then every scene as this game holds it ("~" + the other's).
+  if (const auto* sample = std::get_if<proto::PlayerSample>(&message);
+      sample != nullptr && sample->scene && !sample->scene->empty() && sample->player_number <= proto::kMaxPlayers) {
+    world_of_[sample->player_number] = sample->scene->starts_with(proto::kRunWorldPrefix) ? 2 : 1;
+  }
+  if (const auto* time = std::get_if<proto::TimeOfDay>(&message);
+      time != nullptr && time->player_number <= proto::kMaxPlayers && world_of_[time->player_number] != 0 &&
+      (world_of_[time->player_number] == 2) != run_world_) {
+    ++other_world_time_dropped_;
+    return;
+  }
+  proto::scenes_from_wire(message, run_world_);
   // Race mode (coop/protocol/race.hpp): the host's setting, as the server relays it; the world stays ours.
   if (const auto* mods = std::get_if<proto::ModSettings>(&message)) {
     if (const auto race = proto::race_of(mods->settings)) race_ = *race;
@@ -1026,6 +1040,7 @@ bool Client::apply_room(const proto::Message& message, std::uint8_t channel,
     event.leave_reason = left->reason;
     std::erase_if(players_, [&](const Player& p) { return p.number == left->player_number; });
     rings_.forget(left->player_number);
+    if (left->player_number <= proto::kMaxPlayers) world_of_[left->player_number] = 0;
     std::erase_if(their_joins_, [&](const OpenJoin& j) { return j.player == left->player_number; });
   } else if (const auto* status = std::get_if<proto::PlayerStatus>(&message)) {
     Player* known = player_entry(status->player_number);
@@ -1162,8 +1177,15 @@ bool Client::send_on(const proto::Message& message, std::uint8_t channel) {
     lanes_.skipped(lane);
     return false;
   }
-  if (!send_raw(message, channel)) return false;
-  if (peer_links_) peer_links_->send(message);   // (Steam guest links: the three streams also by each link)
+  // rca-trial-bystander-0144 fix 5.1: the scenes as the wire has them (a run's "T~" + name); a copy only when one changes.
+  std::optional<proto::Message> wire;
+  if (proto::scenes_change_to_wire(message, run_world_)) {
+    wire = message;
+    proto::scenes_to_wire(*wire, run_world_);
+  }
+  const proto::Message& out = wire ? *wire : message;
+  if (!send_raw(out, channel)) return false;
+  if (peer_links_) peer_links_->send(out);   // (Steam guest links: the three streams also by each link)
   if (const auto* sample = std::get_if<proto::PlayerSample>(&message); sample != nullptr && sample->scene) {
     rings_.scene(0, *sample->scene);
   }

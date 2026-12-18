@@ -355,7 +355,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // audit-trial-run-0144 F8: in a run only the players whose trial_me says in_arena count as up (read before our
     // lock too; the mod data has its own). One still on the way or left outside never keeps our fall from being the
     // run's all down, and is never watched or come up beside (out of the arena).
-    const bool run_on = CoopRogue::RunOn();
+    // rca-trial-bystander-0144 fix 5.2: the run's rules only for a game that plays its run file. One outside it (a
+    // refused or cancelled guest, a joiner before its trip, a failed trip, the Trial switch off) keeps the story's.
+    const bool run_on = CoopDbno::RunRulesHere(CoopRogue::RunOn(), CoopSave::TrialOn());
     std::array<bool, proto::kMaxPlayers + 1> out_of_run{};
     for (const auto& r : remotes) {
         if (r.number <= proto::kMaxPlayers) {
@@ -414,7 +416,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     in.now_us = now_us;
     in.rules = rules;
     // design-rogue-core 4.4 (P1c): in a Trial of Courage run the rules are the run's, also with no session.
-    if (CoopRogue::RunOn()) {
+    if (run_on) {
         in.rules = RunRules(rules, connected && heard);
         in.run.on = true;
         in.run.wave_start = CoopRogue::TakeWaveStart();
@@ -428,6 +430,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         }
     } else {
         g.run_said = false;
+        CoopRogue::TakeWaveStart();   // (fix 5.2: a run's wave start outside it is no one's: never kept for later)
     }
     // Not until this connection has its DBNO_MODE: before it, a downed
     // Link neither gets up (mode looks off) nor counts as alone.
