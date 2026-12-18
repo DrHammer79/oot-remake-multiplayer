@@ -575,6 +575,13 @@ $long25 = New-Log 'filter25_cut_log.txt' 'eeee2525eeee2525eeee2525eeee2525' @($c
 $longLines25 = @((Read-ProblemRun $long25 (New-MaskState) 'Testuser' 'TESTPC-01').Events.Values | ForEach-Object { $_.Line })
 Check ($longLines25.Count -eq 3 -and @($longLines25 | Where-Object { $_.Length -eq 700 }).Count -eq 3) 'filter-25: randomizer, heart check and Liftable lines keep 700 chars'
 
+# filter-35 (0144): the Game Mode (Steam Deck) advice of the local co-op launcher is routine
+$lc35 = '[hos host] coop: multiplayer tab: local co-op: launcher: 0 started, 0 ran already, 1 did not start; restart asked [], restarted [], lost [], not refit []: '
+$why35 = 'Local co-op on one Steam Deck needs Desktop Mode (or a docked screen in Desktop Mode): Game Mode shows one game window at a time.'
+Check ((Get-ProblemKind ($lc35 + $why35)) -eq '') 'filter-35: the Desktop Mode advice is routine'
+Check ((Get-ProblemKind ($lc35.Replace('not refit []', 'not refit [1]') + $why35)) -eq '') 'filter-35: the Desktop Mode advice with not refit [1] is routine'
+foreach ($l in @(($lc35.Replace('lost []', 'lost [2]') + $why35), ($lc35 + 'python3 was not found'), ($lc35 + 'Squadala''s program was not found'), ($lc35 + $why35 + ' More.'))) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-35 problem: $l" }
+
 # filter-23 (0143): a map change event refused on purpose (under a menu, on the way to the title) is context
 $ctx23 = @(
     '[hos ModuleSystemWorker2] coop: pause world: the map change event Dm_SY_BancChangeGo is refused while the world runs under a menu (asked again once the menu shuts; said 8 times at most)',
