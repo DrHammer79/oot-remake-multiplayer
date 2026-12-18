@@ -389,6 +389,20 @@ struct HitGuard {
     }
 };
 
+// build-enemy-copy-awake-p0a-0145 (design-enemy-copy-awake-0145 phase 0a): why the game sleeps a copy, for the asleep
+// line only. Read only, copies only, by the feeder's walk (coop_objects.cpp); nothing: not read.
+inline constexpr std::uint64_t kActorSleepReasons = 0x30;       // u32: low 10 bits, one per sleep reason (main+0x99230)
+inline constexpr std::uint32_t kSleepReasonBits = 0x3ff;
+inline constexpr std::uint64_t kActorRangeBits = 0x4a8;         // u32: bits 8-9 out of range (main+0x1a7710)
+inline constexpr std::uint64_t kPlacementSleepFlags = 0x98;     // u32 at [actor +0x3d8] +0x98 (bit 6: reason 9)
+inline constexpr std::uint64_t kPlacementGroupObject = 0x80;    // u64 at [actor +0x3d8] +0x80 (0: no range sleep ask)
+struct SleepRead {
+    std::optional<std::uint32_t> mask;             // +0x30 & kSleepReasonBits
+    std::optional<std::uint32_t> range_bits;       // +0x4a8
+    std::optional<std::uint32_t> placement_flags;  // [+0x3d8]+0x98
+    std::optional<bool> group_object;              // [+0x3d8]+0x80 != 0
+};
+
 struct Boss {
     std::uint64_t actor = 0;
     std::uint64_t bsa = 0;  // [[actor + 0x270] + 0x188]
@@ -442,19 +456,6 @@ struct Boss {
 // (present; 3 made and kept, 6 asleep are not updated, so its slots answer every ask busy). Not read: awake (as before).
 constexpr bool CopyAwake(std::optional<std::uint32_t> state) { return !state || *state == 4; }
 
-// build-enemy-copy-awake-p0a-0145 (design-enemy-copy-awake-0145 phase 0a): why the game sleeps a copy, for the asleep
-// line only. Read only, copies only, by the feeder's walk (coop_objects.cpp); nothing: not read.
-inline constexpr std::uint64_t kActorSleepReasons = 0x30;       // u32: low 10 bits, one per sleep reason (main+0x99230)
-inline constexpr std::uint32_t kSleepReasonBits = 0x3ff;
-inline constexpr std::uint64_t kActorRangeBits = 0x4a8;         // u32: bits 8-9 out of range (main+0x1a7710)
-inline constexpr std::uint64_t kPlacementSleepFlags = 0x98;     // u32 at [actor +0x3d8] +0x98 (bit 6: reason 9)
-inline constexpr std::uint64_t kPlacementGroupObject = 0x80;    // u64 at [actor +0x3d8] +0x80 (0: no range sleep ask)
-struct SleepRead {
-    std::optional<std::uint32_t> mask;             // +0x30 & kSleepReasonBits
-    std::optional<std::uint32_t> range_bits;       // +0x4a8
-    std::optional<std::uint32_t> placement_flags;  // [+0x3d8]+0x98
-    std::optional<bool> group_object;              // [+0x3d8]+0x80 != 0
-};
 // The asleep line's middle: "state 6, sleep mask 0x008 (reasons 3), range bits 0x308 (actor +0x4a8), placement flags
 // 0x00000040 (+0x98), group object yes ([+0x3d8]+0x80), 41 m from our Link". A part not read says "not known"; none
 // read (an entry the feeder did not read): only the state and the distance, as before.
