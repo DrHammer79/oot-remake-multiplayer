@@ -1185,9 +1185,10 @@ void RunFrame(State& s, std::uint64_t now) {
         Log(std::string("run: ") + CoopRogue::StateName(r.state) + " (wave " + std::to_string(r.wave) + ", " +
             std::to_string(r.elapsed_ms) + " ms)");
         if (r.state == RS::countdown) CoopHook::LocalNotice("Trial of Courage: get ready!");
-        // design-rogue-field-arena F1 (4.4 "Time"): the owner (host, or solo) sets dusk once at the countdown in a
-        // circle arena; guests follow by the shipped time sync. The clock is the run file's: Back loads the story's.
-        if (r.state == RS::countdown && g_run.Owner() && CoopRogueArena::RowOf(r.arena).Circle()) {
+        // design-rogue-field-arena F1 (4.4 "Time"): every game in the arena (its run file in) sets dusk once at the
+        // countdown in a circle arena (rca-trial-bystander-0144 fix 5.3: no clock crosses worlds, so none waits for
+        // another's). The clock is the run file's: Back loads the story's.
+        if (r.state == RS::countdown && CoopSave::TrialOn() && CoopRogueArena::RowOf(r.arena).Circle()) {
             const bool asked = CoopTime::RequestSet(CoopRogueArena::kDuskHour * 3600u);
             Log(std::string("field arena: dusk ") + std::to_string(CoopRogueArena::kDuskHour) + ":00 " +
                 (asked ? "asked" : "could not be asked (the clock stays as the file's)"));

@@ -359,6 +359,11 @@ struct Input {
 // Input::bottled_fairy keeps the guard off as outside a run).
 Rules RunRules(const Rules& session, bool connected);
 
+// rca-trial-bystander-0144 fix 5.2: the run's rules (Input::run) only for a game that plays its run file. One outside
+// the run while it is on (a refused or cancelled guest, a joiner before its trip, a failed trip, the Trial switch off)
+// keeps the story's: no spectating, wave-start raise, revive-all or move beside of the run.
+inline bool RunRulesHere(bool run_on, bool run_file_in) { return run_on && run_file_in; }
+
 // Our downs in a boss fight are forgotten once no fight has run for this long (a scene left, the fight over).
 inline constexpr std::uint64_t kBossDownsKeepUs = 10'000'000;
 

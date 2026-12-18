@@ -5,6 +5,7 @@
 #include "coop_teleport.h"
 
 #include "coop/protocol/scene_place.hpp"
+#include "coop/protocol/scene_world.hpp"
 
 #include <cmath>
 #include <utility>
@@ -550,6 +551,12 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     phase_ = Phase::idle;
     if (!local.scene || !local.position || local.event || local.fighting) {
         a.lines.push_back("teleport: stopped: your game got busy (a load, a cutscene or a fight)");
+        return a;
+    }
+    // rca-trial-bystander-0144 fix 5.1: a Link in the other world ("~" + scene: a Trial of Courage run seen from the
+    // story, or the story seen from a run) is in no place this game can load.
+    if (coop::protocol::other_world(target.scene)) {
+        a.lines.push_back("teleport: " + name_ + " is in another world (a Trial of Courage run, or ours is): not moved there");
         return a;
     }
     if (same_only_ && !same) {

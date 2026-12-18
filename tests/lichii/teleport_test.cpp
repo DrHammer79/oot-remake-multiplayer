@@ -200,6 +200,18 @@ TEST_CASE("teleport: the same scene moves Link at once") {
     CHECK_FALSE(trip.Accepted(2, Target("Kokiri", 5, 1, 6), here, kS).move);
 }
 
+// rca-trial-bystander-0144 fix 5.1: a Link in the other world ("~" + scene) is in no place this game can load.
+TEST_CASE("teleport: a Link in a Trial of Courage run's world is not gone to") {
+    Trip trip;
+    const Local here = At("HyruleField_Adult", 0, 0, 0);
+    trip.Start(2, "Saria", here, 0);
+    const auto a = trip.Accepted(2, Target("~HyruleField_Adult", 10, 2, 20), here, kS);
+    CHECK_FALSE(a.scene);
+    CHECK_FALSE(a.move);
+    CHECK(Has(a.lines, "another world"));
+    CHECK(trip.phase() == Trip::Phase::idle);
+}
+
 TEST_CASE("teleport: another scene changes scene, then asks again and moves") {
     Trip trip;
     const Local here = At("Kokiri", 0, 0, 0);

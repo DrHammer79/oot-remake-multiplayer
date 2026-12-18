@@ -590,6 +590,13 @@ class Client {
   // received). While on, no world message is sent or taken in; race_dropped() counts them.
   bool race() const { return race_; }
   std::size_t race_dropped() const { return race_dropped_; }
+  // A Trial of Courage run is its own world (coop/protocol/scene_world.hpp, rca-trial-bystander-0144 fix 5): the hook
+  // sets it every frame (its game plays its run file). Scenes go out as the wire has them and come in as this game
+  // holds them (the other world's "~" + name). A TIME_OF_DAY from a player whose newest sample is in the other world
+  // is not taken (fix 5.3); other_world_time_dropped() counts them. Off: every byte and path as before.
+  void set_run_world(bool in_run) { run_world_ = in_run; }
+  bool run_world() const { return run_world_; }
+  std::size_t other_world_time_dropped() const { return other_world_time_dropped_; }
   // What was sent and received by message type, and refused and skipped, since the last call; clears it
   // (design-net-stats-line: the hook layer's 30 s line). Counted in send_packet and on_receive, plain bytes.
   Traffic traffic();
@@ -718,6 +725,10 @@ class Client {
   void send_ring(std::uint64_t now);
   bool race_ = false;
   std::size_t race_dropped_ = 0;
+  bool run_world_ = false;
+  // Each player's world as its newest sample named it on the wire: 0 not known, 1 the story, 2 a run.
+  std::array<std::uint8_t, protocol::kMaxPlayers + 1> world_of_{};
+  std::size_t other_world_time_dropped_ = 0;
 
   std::map<FlagKey, protocol::FlagEntry> flags_;
   std::map<FlagKey, protocol::FlagEntry> pending_;  // our unanswered FLAG_SETs
