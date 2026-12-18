@@ -7518,8 +7518,9 @@ void SistersMidBeamCopies(Table& t, FakeGuest& g, const std::vector<MidBeamSiste
         CHECK_FALSE(t.OnActionVerb(s.bsa, GameRequest(121, kNode), true, false));
         t.Receive(s.actor, BossBsa{3, 6, beam, {}});
         REQUIRE(t.Step(g, false, 0, kMain));
-        REQUIRE(t.Step(g, true, kBlock, kMain));
-        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        if (t.Step(g, true, kBlock, kMain)) {  // (the block: made for the first one, written again for the next)
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+        }
         g.bytes.erase(kBlock + addr::kReqVerb);
     }
     (void)t.TakeNotes();
@@ -7528,17 +7529,21 @@ void SistersMidBeamCopies(Table& t, FakeGuest& g, const std::vector<MidBeamSiste
 // One frame of ours: published, its call made and answered. What the frame gave.
 struct MidBeamFrame {
     std::vector<std::uint64_t> clears;
-    std::vector<std::uint64_t> calls;  // (the BSA each re-choice call was made for)
+    std::vector<std::uint64_t> calls;  // (the BSA each call was made for)
+    std::vector<std::uint64_t> functions;
     std::vector<std::string> notes;
 };
 MidBeamFrame MidBeamStep(Table& t, FakeGuest& g, const std::vector<Boss>& bosses) {
     MidBeamFrame f;
     t.Publish(bosses);
     f.clears = t.TakeLockClears();
-    if (const auto c = t.Step(g, false, 0, kMain)) {
-        CHECK(c->function == kMain + addr::kSetBrainVerb);
+    // (each answer may give the next entry's call: both sisters' in one frame)
+    for (auto c = t.Step(g, false, 0, kMain); c;) {
         f.calls.push_back(c->x[0]);
-        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        f.functions.push_back(c->function);
+        const bool brain = c->function == kMain + addr::kSetBrainVerb;  // (row 178's start-over: its action request)
+        c = t.Step(g, true, brain ? 0 : addr::kActionTaken, kMain);
+        REQUIRE(f.calls.size() < 4);
     }
     f.notes = t.TakeNotes();
     return f;
@@ -7574,6 +7579,7 @@ TEST_CASE("build-twinrova-midbeam-0144: a sister made ours mid-beam, flying unde
         const auto f = MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", false, x)});
         if (!f.calls.empty()) {
             call_at.push_back(frame);
+            CHECK(f.functions == std::vector<std::uint64_t>{kMain + addr::kSetBrainVerb});
         }
         if (!f.clears.empty()) {
             CHECK(f.clears == std::vector<std::uint64_t>{kActor});
@@ -7594,9 +7600,10 @@ TEST_CASE("build-twinrova-midbeam-0144: a sister made ours mid-beam, flying unde
     REQUIRE(stuck_at.size() == 2);
     CHECK(stuck_at[0] - call_at[0] == static_cast<int>(Table::kTakeoverStillSteps));
     CHECK(clear_at == std::vector<int>{stuck_at[0], stuck_at[1]});
-    CHECK(call_at[1] - stuck_at[0] == static_cast<int>(Table::kUnlockWaitSteps));
+    // (her brain verb waits kUnlockWaitSteps Steps for the clear; the stuck frame's own Step is the first of them)
+    CHECK(call_at[1] - stuck_at[0] == static_cast<int>(Table::kUnlockWaitSteps) - 1);
     CHECK(stuck_at[1] - call_at[1] == static_cast<int>(Table::kTakeoverStillSteps));
-    CHECK(call_at[2] - stuck_at[1] == static_cast<int>(Table::kUnlockWaitSteps));
+    CHECK(call_at[2] - stuck_at[1] == static_cast<int>(Table::kUnlockWaitSteps) - 1);
     CHECK(t.Totals().takeover_stuck == 2);  // (the cap: the sisters' 45-s net is next)
     CHECK(t.Totals().idle_stuck == 0);
     CHECK(HasNote(stuck_notes, "Enemy_DungeonBoss_Koume: take-over stuck: restarted ('BeamAttack_Loop' held 180 "
