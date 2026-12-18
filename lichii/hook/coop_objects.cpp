@@ -8352,7 +8352,12 @@ private:
         rogue_.Pulse(now, candidates, players, walk.enemies, rules, walk.enemy_ids);
         if (const auto ring = rogue_.TakeRingFill();
             ring && CoopRogueSpawn::IsFieldScene(scene) && ring->asked + ring->made + ring->waited > 0) {
-            LOG_INFO(Core, "coop: {}", CoopRogueSpawn::RingLine(*ring));  // field arena F0 (F3), per pulse
+            // field arena F0 (F3), per pulse; build-trial-spots-0144 (order 05:31): only when it changes (a still
+            // 'asked 0 made 0 waited 15' flooded twice a second).
+            if (std::string line = CoopRogueSpawn::RingLine(*ring); line != rogue_ring_said_) {
+                LOG_INFO(Core, "coop: {}", line);
+                rogue_ring_said_ = std::move(line);
+            }
         }
         for (const std::string& line : rogue_.Says(now, rogue_frames_)) {
             LOG_INFO(Core, "coop: {}", line);
@@ -10543,6 +10548,7 @@ private:
     std::string rogue_field_scene_;
     CoopRogueSpawn::FieldWatch rogue_field_;
     CoopRogueSpawn::FarCheck rogue_far_;
+    std::string rogue_ring_said_;  // build-trial-spots-0144: the last ring fill line said (said again only changed)
     CoopRogueBoss::Watch rogue_boss_watch_;  // design-rogue-bosses B0
     CoopRogueSpawn::InWatch rogue_in_;            // field arena F6: samples in/s
     CoopRogueArena::AsleepWatch rogue_asleep_;    // field arena F2 rule 3: our own asleep run enemies
