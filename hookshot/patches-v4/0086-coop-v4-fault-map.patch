@@ -31,7 +31,7 @@ new file mode 100644
 index 000000000..561069c14
 --- /dev/null
 +++ b/gpu/vk/fault_map.h
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,188 @@
 +// (Squadala, oot-remake-multiplayer rows 1716, 1618 and 1542: 'device lost', the GPU's fault 'read invalid' at an address no
 +// record could place; reports/rca-devlost-one-game-0144.md, Diagnostic P2) The fault-address map, with RX_VK_FAULT_MAP=1 only
 +// (the kit sets it for the starts after a crash record whose reason is 'device lost'): VK_EXT_device_address_binding_report
@@ -87,6 +87,7 @@ index 000000000..561069c14
 +};
 +constexpr uint32_t kRing = 256;
 +constexpr uint64_t kPastEnd = 1ull << 20;   // (up to 1 MB past a live range's end is named as past its end)
++constexpr size_t kLive = size_t(1) << 18;   // (the live ranges kept at most, ~20 MB: a driver whose unbinds miss their binds stops there)
 +
 +enum class Hit { none, live, unbound, past_end, busy };
 +struct Found {
@@ -106,8 +107,12 @@ index 000000000..561069c14
 +public:
 +    void bind(uint64_t base, uint64_t size, const char* type, const char* tag) {
 +        std::lock_guard lk(mu_);
-+        live_.emplace(base, Range{base, size, type, tag});
 +        binds_++;
++        if (live_.size() >= kLive) {   // (the table full: counted, not kept)
++            full_++;
++            return;
++        }
++        live_.emplace(base, Range{base, size, type, tag});
 +    }
 +    /// the live range of that base and size leaves the table (a rebinding at the same base: the oldest one); the ring keeps it
 +    void unbind(uint64_t base, uint64_t size, const char* type, const char* by, uint64_t value, int64_t ms) {
@@ -165,10 +170,10 @@ index 000000000..561069c14
 +        return f;
 +    }
 +    /// (the counts, for the report's first line; try_lock as find)
-+    bool counts(size_t* live, uint64_t* binds, uint64_t* unbinds) {
++    bool counts(size_t* live, uint64_t* binds, uint64_t* unbinds, uint64_t* full) {
 +        std::unique_lock lk(mu_, std::try_to_lock);
 +        if (!lk.owns_lock()) return false;
-+        *live = live_.size(), *binds = binds_, *unbinds = unbinds_;
++        *live = live_.size(), *binds = binds_, *unbinds = unbinds_, *full = full_;
 +        return true;
 +    }
 +
@@ -176,7 +181,7 @@ index 000000000..561069c14
 +    std::mutex mu_;
 +    std::multimap<uint64_t, Range> live_;
 +    Unbound ring_[kRing];
-+    uint64_t binds_ = 0, unbinds_ = 0;
++    uint64_t binds_ = 0, unbinds_ = 0, full_ = 0;
 +};
 +
 +inline Table& table() {
@@ -235,10 +240,10 @@ index b685269d9..220d89846 100644
 +    // try_lock: the thread that lost the device may be inside a bind)
 +    if (fault_map::on.load(std::memory_order_relaxed)) {
 +        size_t live = 0;
-+        uint64_t binds = 0, unbinds = 0;
-+        if (fault_map::table().counts(&live, &binds, &unbinds))
-+            logf("vk: device fault: map: %zu ranges live, %llu bound and %llu unbound so far (the last %u kept)", live,
-+                 (unsigned long long)binds, (unsigned long long)unbinds, fault_map::kRing);
++        uint64_t binds = 0, unbinds = 0, full = 0;
++        if (fault_map::table().counts(&live, &binds, &unbinds, &full))
++            logf("vk: device fault: map: %zu ranges live, %llu bound and %llu unbound so far (the last %u kept; %llu bound past a full table)",
++                 live, (unsigned long long)binds, (unsigned long long)unbinds, fault_map::kRing, (unsigned long long)full);
 +        const uint64_t value = fault_map::recording.load(std::memory_order_relaxed);
 +        const int64_t ms = fault_map::now_ms();
 +        for (const auto& a : addrs) {

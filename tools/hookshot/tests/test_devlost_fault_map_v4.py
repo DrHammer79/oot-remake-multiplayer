@@ -102,9 +102,17 @@ int main() {
     say(0x700000800ull, t.find(0x700000800ull, 900, 5000));
     say(0x700001800ull, t.find(0x700001800ull, 900, 5000));
     size_t live = 0;
-    uint64_t binds = 0, unbinds = 0;
-    if (!t.counts(&live, &binds, &unbinds)) return 3;
-    printf("%zu %llu %llu\n", live, (unsigned long long)binds, (unsigned long long)unbinds);
+    uint64_t binds = 0, unbinds = 0, full = 0;
+    if (!t.counts(&live, &binds, &unbinds, &full)) return 3;
+    printf("%zu %llu %llu %llu\n", live, (unsigned long long)binds, (unsigned long long)unbinds, (unsigned long long)full);
+    // (the live ranges are capped: past kLive a bind is counted, not kept)
+    {
+        static Table big;
+        for (uint64_t i = 0; i < kLive + 3; i++) big.bind(0x800000000ull + i * 0x1000ull, 0x1000ull, "buffer", nullptr);
+        size_t l2 = 0;
+        uint64_t b2 = 0, u2 = 0, f2 = 0;
+        if (!big.counts(&l2, &b2, &u2, &f2) || l2 != kLive || b2 != kLive + 3 || f2 != 3) return 9;
+    }
     // (the tag: a Scope sets it for its block and puts the one before back; another thread's is its own)
     if (tag()) return 4;
     {
@@ -133,7 +141,7 @@ EXPECTED = [
     f"(buffer (untagged) +0x8 of 65536 bytes at {0x600000000 + 299 * 0x10000:#x})",
     "vk: device fault: map: 0x700000800 in live image shadows +0x800 of 8192 bytes (at 0x700000000); also in a range unbound before, by mirrors",
     "vk: device fault: map: 0x700001800 in live image shadows +0x1800 of 8192 bytes (at 0x700000000)",
-    "4 306 302",
+    "4 306 302 0",
 ]
 
 
@@ -186,7 +194,7 @@ class FaultMapV4(unittest.TestCase):
         draw = "\n".join(added(self.text, "gpu/vk/vk_draw.cpp"))
         self.assertNotRegex(draw, r"lock_guard|unique_lock|pools_mu|\.lock\(|wait")
         self.assertIn("fault_map::table().find(a.reportedAddress, value, ms)", draw)
-        self.assertIn("fault_map::table().counts(&live, &binds, &unbinds)", draw)
+        self.assertIn("fault_map::table().counts(&live, &binds, &unbinds, &full)", draw)
 
     def test_cost(self):
         src = "\n".join(added(self.text, "gpu/vk/vk_main.cpp"))
