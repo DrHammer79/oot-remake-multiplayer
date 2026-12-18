@@ -1759,31 +1759,43 @@ inline const char* ReleaseLeftText(ReleaseLeft::End e) {
 // - It returns 0 unless the link resolves to an actor with a Ridable at [[actor+0x270]+0x3a0] (slot 116): the
 //   puppet pack's RidableRef (tools/puppet_pack/build.py add_carry_seat), bone Weapon_R, the Lifter's own bind bone.
 //   fix-crash-evidence-0144: only a pack made with --puppet-carry-seat has it (the probe's); the kit's pack has none.
-// - Its 2nd int is a mode: the Rider's message handler main+0x2e9fa60 maps three message kinds to modes 1, 2, 3;
-//   mode 3 only acts while riding ([rider+0x190] != -1): the get-off.
-// - While riding, the rider's own link cell is at rider+0x180: [rider+0x188] the record (+0x40 the ridden actor),
-//   [rider+0x190] its generation (-1: none).
+// - Its 2nd int is a mode: the Rider's message handler main+0x2e9fa60 maps three message kinds to modes 1, 2, 3.
+//   Mode 1 (the one we use) copies the ridable's link into rider+0x20 (main+0x2e9d880-888), sets the state
+//   [rider+0x38] = 1 (0x2e9e1d0 -> 0x2ea0170), the seat [+0x3c] and the mode [+0x44], and returns 1: the ride is
+//   taken IN the call. Mode 3 is a third ride kind (it needs the other link at rider+0x180, else returns 0 at
+//   0x2e9d604-614), never a get-off (fix-epona-seat-p3-drop-0144: the old reads took it for one).
+// - The game's own "is riding" (main+0x11dc770, also 0x2ea0420): state [rider+0x38] == 1 AND the link at rider+0x20
+//   valid: [rider+0x28] the record (+0x40 the ridden actor), [rider+0x30] its generation (-1: none). Nothing of
+//   mode 1 writes rider+0x180..0x190 (those were read before: a ride never showed, 'pending' for ever).
+// - The game's get-off: main+0x11de7d0(rider, 1, 1) (17 of its 26 callers pass 1, 1): with state 1 it frees the seat
+//   (0x11e05c4), clears rider+0x20 and sets state 0 (0x11e05d8).
 namespace seat {
 inline constexpr std::uint64_t kRide = 0x2e9d5c0;         // (Rider*, link*, int mode, int seat, x4 = [kRideArgGot])
 inline constexpr std::uint64_t kRideArgGot = 0x4c7e618;   // every caller loads x4 from this cell
 inline constexpr std::uint64_t kComponentRider = 0x3a8;   // [actor+0x270]+0x3a8
 inline constexpr std::uint64_t kComponentRidable = 0x3a0; // [actor+0x270]+0x3a0 (checked by kRide)
-inline constexpr std::uint64_t kRiderRecord = 0x188;      // the ridden actor's record (+0x40 the actor)
-inline constexpr std::uint64_t kRiderGeneration = 0x190;  // u32, -1: riding nothing
+inline constexpr std::uint64_t kRiderRecord = 0x28;       // the ridden link (rider+0x20): its record (+0x40 the actor)
+inline constexpr std::uint64_t kRiderGeneration = 0x30;   // the ridden link's generation, u32, -1: riding nothing
 inline constexpr std::uint64_t kRecordActor = 0x40;
 inline constexpr std::uint32_t kNoGeneration = 0xffffffffu;
 inline constexpr std::int32_t kModeRide = 1;
-inline constexpr std::int32_t kModeOff = 3;
+inline constexpr std::uint64_t kGetOff = 0x11de7d0;  // the game's get-off: (Rider*, 1, 1)
+inline constexpr std::uint64_t kGetOffArg = 1;
 inline constexpr std::int32_t kSeat = 0;    // the pack's seat 0 (Morpha's tentacle type); seat 1: the Like Like's
-inline constexpr std::uint64_t kRiderState = 0x38;  // u32: 0 idle, 1 after a taken ride call (P0: the mount pending)
+inline constexpr std::uint64_t kRiderState = 0x38;  // u32: 0 rides nothing, 1 riding (set by a taken ride call)
+inline constexpr std::uint32_t kRiderRiding = 1;
 inline constexpr int kRideTries = 4;        // ride calls a carry, each only while the Rider is idle (state 0)
-inline constexpr int kRideWaitFrames = 120; // a taken call's mount is waited for this long (P0: not within 3 frames)
+inline constexpr int kRideWaitFrames = 3;   // state 1 without the host ridden: said after this many frames
+// The game's own "is riding" (main+0x11dc770): state 1 and the ridden link's generation valid.
+inline constexpr bool RidesAny(std::uint32_t state, std::uint32_t generation) {
+    return state == kRiderRiding && generation != kNoGeneration;
+}
 inline constexpr int kEndWaitFrames = 300;  // the copy's delete waits this long for a Rider that is not idle
 inline constexpr int kOffEveryFrames = 30;  // the get-off is asked again this often while still riding ...
 inline constexpr int kOffTries = 4;         // ... this many times; then said once (the game keeps it)
 
 // KILL SWITCH (P0b, 2026-12-02 22:10 UTC, offline/carry-seat-p0/seat0-215955 game-out-A 3973-4050): ONE ride call
-// on the pack's seat, no unbind, crashed the game ~1 s later with the Rider pending (0xC0000005, write of guest
+// on the pack's seat, no unbind, crashed the game ~1 s later with the Rider riding (read as 'pending' then; 0xC0000005, write of guest
 // 0x3d). So the ride call itself is not safe as built, and the seat ride is OFF: no ride call is ever made, and a
 // player lift is the row-419 hold again (ThirdHoldCall's self path, the carrier shown by their real Player).
 // LICHII_COOP_CARRY_SEAT=0 or 1 turns it on with that seat, for the probe runs only. Unset or anything else: off.
@@ -1795,18 +1807,20 @@ inline std::optional<std::int32_t> SeatOfEnv(const char* v) {
 
 // The steps of one seat ride, one Frame() a game frame of the director, on the slot of the carrier's copy.
 // `want`: our Link's carry is held now and the host is a live copy with a Ridable; `riding_host` / `riding_any`: our
-// Rider rides the host / anything now (the game's own state, [rider+0x190]); `idle`: the Rider's state
-// ([rider+0x38]) is 0; `busy`: no first call this frame.
-// P0 (carry-seat-p0 seat 0, 2026-12-02 21:22 UTC, game A 7038-7042 then 0xC0000005): the ride call is TAKEN (rider
-// state 0 -> 1 after the first call) but the mount is ASYNCHRONOUS: [rider+0x190] did not name the host in the next 3
-// frames. The probe called again on each of them, gave up after 4 frames and unbound the link cell while the Rider
-// was still in state 1; the game crashed. So:
-// - ONE ride call, then wait while the Rider is not idle (state 1: the mount is on its way), up to kRideWaitFrames;
-// - a new call only when the Rider is idle again (the game refused or dropped the ride), kRideTries calls a carry;
-// - the cell is NEVER unbound while the Rider is not idle (pending or riding): a carry that ends meanwhile waits
-//   for the mount to land, asks the game's get-off (again every kOffEveryFrames, kOffTries times), and unbinds only
-//   once the Rider is idle and rides nothing.
-// bind -> ride -> [pending] -> [held] -> get_off -> unbind.
+// Rider rides the host / anything now (seat::RidesAny: state 1 and the link at rider+0x20 valid; riding_host: that
+// link names the host); `idle`: the Rider's state ([rider+0x38]) is 0; `busy`: no first call this frame.
+// fix-epona-seat-p3-drop-0144 (rca-epona-seat-p3-drop-0144): the ride call seats IN the call (state 1 and the link at
+// rider+0x20 the same frame). P0's "asynchronous mount" (carry-seat-p0, 2026-12-02) and P3's 121 'pending' frames were
+// the wrong field read ([rider+0x190]): the Rider rode all along. P0 then called again at state 1 (the call's entry
+// 0x2e9d5f0 takes another path then) and unbound the cell under a riding Rider; the game crashed. So:
+// - no pending state: after ONE ride call the Rider rides the host the next frame (mounted);
+// - state 1 without the host ridden: rides another actor (or our call took another way): no call of ours, ever, while
+//   the state is 1; said once after kRideWaitFrames;
+// - state 0 after a call: refused, called again while kRideTries last;
+// - the cell is NEVER unbound while the Rider is not idle after a call of ours: the ride's end asks the game's get-off
+//   (main+0x11de7d0, again every kOffEveryFrames, kOffTries times) and unbinds only at state 0, riding nothing.
+//   A cell no call of ours used (RideTries 0) is unbound at once: the Rider never had it.
+// bind -> ride -> [held] -> get_off -> unbind.
 class SeatRide {
 public:
     enum class Do : std::uint8_t {
@@ -1815,7 +1829,7 @@ public:
         ride,
         get_off,
         unbind,
-        ride_gave_up,  // no mount after kRideTries calls or kRideWaitFrames pending: said once (Victim: kNoHoldUs)
+        ride_gave_up,  // refused kRideTries times, or state 1 on another ride for kRideWaitFrames: said once
         off_gave_up,   // kOffTries get-off calls and it still rides: said once
     };
 
@@ -1829,6 +1843,7 @@ public:
             if (riding_host) {
                 mounted_ = !rode_;
                 rode_ = true;
+                wait_frames_ = 0;
                 return Do::nothing;
             }
             if (!bound_) {
@@ -1837,12 +1852,13 @@ public:
                 return Do::bind;
             }
             if (!idle) {
-                // Pending (or riding another actor): no call of ours; said once when the wait runs out.
-                if (ride_tries_ > 0 && ++wait_frames_ > seat::kRideWaitFrames) {
+                // State 1, the host not ridden: another ride (never a call of ours while it lasts); said once.
+                if (++wait_frames_ > seat::kRideWaitFrames) {
                     return std::exchange(ride_said_, true) ? Do::nothing : Do::ride_gave_up;
                 }
                 return Do::nothing;
             }
+            wait_frames_ = 0;
             if (ride_tries_ >= seat::kRideTries) {
                 return std::exchange(ride_said_, true) ? Do::nothing : Do::ride_gave_up;
             }
@@ -1865,8 +1881,8 @@ public:
             *this = SeatRide{};
             return Do::nothing;
         }
-        // Never unbound while the Rider is not idle: a pending mount is waited for (it lands: the get-off above; the
-        // game drops it: idle), a ride the game keeps after our get-off calls keeps the cell.
+        // Never unbound while the Rider is not idle after a call of ours: the get-off above is waited for, a ride the
+        // game keeps after our get-off calls keeps the cell.
         if (ride_tries_ > 0 && (!idle || riding_any)) {
             ++end_wait_frames_;
             return Do::nothing;
@@ -1881,7 +1897,7 @@ public:
     bool Rode() const { return rode_; }  // our Rider rode the host in this carry
     int RideTries() const { return ride_tries_; }
     int OffTries() const { return off_tries_; }
-    int WaitFrames() const { return wait_frames_; }  // frames pending since the last ride call
+    int WaitFrames() const { return wait_frames_; }  // frames at state 1 with the host not ridden
     // The copy's delete or re-make waits for the unbind, but not for ever (a Rider that never goes idle).
     bool HoldsDelete() const { return bound_ && end_wait_frames_ < seat::kEndWaitFrames; }
     // Read after Frame(): this frame our Rider first rode the host / the ride that had held is over (the unbind).

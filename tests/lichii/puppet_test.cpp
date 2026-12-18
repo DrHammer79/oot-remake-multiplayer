@@ -5087,8 +5087,13 @@ TEST_CASE("native-seat P3: a rider's real Player is seated on their horse copy, 
         g.guest.Map(kBase + cell, 8);
         g.guest.Set(kBase + cell, std::uint64_t{0x534000000});
     }
+    // fix-epona-seat-p3-drop-0144: the game's Rider as it is: the ridden link at rider+0x20 (record +0x28, generation
+    // +0x30), the state +0x38 (1: riding); +0x188/+0x190 are no riding link (+0x190 stays -1 through a whole ride).
+    constexpr std::uint64_t kLinkRecord = 0x28, kLinkGeneration = 0x30, kOldGeneration = 0x190;
+    constexpr std::uint64_t kGetOff = 0x11de7d0;
     g.guest.Set(kParts + st::kComponentRider, kRider);
-    g.guest.Set(kRider + st::kRiderGeneration, st::kNoGeneration);
+    g.guest.Set(kRider + kOldGeneration, st::kNoGeneration);
+    g.guest.Set(kRider + kLinkGeneration, st::kNoGeneration);
     g.guest.Set(kHorse + addr::kActorParts, kHorseParts);
     g.guest.Set(kHorseParts + st::kComponentRidable, std::uint64_t{0x535000000});
     g.guest.Set(kHorse + th::kActorRecord, kRecord);
@@ -5129,43 +5134,73 @@ TEST_CASE("native-seat P3: a rider's real Player is seated on their horse copy, 
     CHECK(d.Slots()[0].horse_seated);  // (no input from here)
     CHECK(d.Slots()[0].parked);
     CHECK(said("mounted (Rider names copy") == 0);
-    // Pending: no second call, nothing moved.
+    // The game seats in the call (main+0x2e9d5c0 mode 1): state 1 and the link at rider+0x20 naming the horse, the
+    // same frame (ingame-proofs-0144-20: 121 frames 'pending' at state 1 were this, read at the wrong field).
     g.guest.Set(kRider + st::kRiderState, std::uint32_t{1});
+    g.guest.Set(kRider + kLinkRecord, kRecord);
+    g.guest.Set(kRider + kLinkGeneration, std::uint32_t{7});
+    calls = run(3);
+    CHECK(said("horse seat: P1 mounted (Rider names copy") == 1);  // within 3 frames
+    CHECK(count(calls, st::kRide, kRider) == 0);                  // never a ride call at state 1
+    // On her: shown, its donor gone, no place of ours; its pose is said (main verb + AS command).
     calls = run(10);
-    CHECK(count(calls, st::kRide, kRider) == 0);
-    CHECK(count(calls, addr::kSetMatrix, kActor) == 0);
-    CHECK(d.Slots()[0].parked);
-    // On her: shown, its donor gone, no place of ours.
-    g.guest.Set(kRider + st::kRiderRecord, kRecord);
-    g.guest.Set(kRider + st::kRiderGeneration, std::uint32_t{7});
-    calls = run(10);
-    CHECK(said("horse seat: P1 mounted (Rider names copy") == 1);
     CHECK(said("P1 real Player shown on their horse copy") == 1);
+    CHECK(said("horse seat: P1's copy pose on their horse copy") >= 1);
     CHECK_FALSE(d.Slots()[0].parked);
     CHECK(d.Slots()[0].horse_seated);
+    CHECK((CoopPuppet::HorseSeated() & 2u) != 0);
     CHECK(count(calls, addr::kSetMatrix, kActor) == 0);
-    // Off her: the game's get-off, the unbind once idle, then parked again while their donor shows them.
+    CHECK(count(calls, st::kRide, kRider) == 0);
+    // Off her: ONE call of the game's get-off main+0x11de7d0(Rider, 1, 1), no ride call (mode 3 is a ride kind).
     CoopPuppet::SetHorseRideHost(1, 0);
     calls = run(2);
-    REQUIRE(count(calls, st::kRide, kRider) == 1);
-    CHECK(d.Slots()[0].horse_seated);
-    g.guest.Set(kRider + st::kRiderGeneration, st::kNoGeneration);
+    CHECK(count(calls, st::kRide, kRider) == 0);
+    REQUIRE(count(calls, kGetOff, kRider) == 1);
+    for (const Call& c : calls) {
+        if (c.function == kBase + kGetOff) {
+            CHECK(c.x[1] == 1);
+            CHECK(c.x[2] == 1);
+        }
+    }
+    CHECK(d.Slots()[0].horse_seated);  // (state 1: never an unbind)
+    // The get-off: the seat freed, rider+0x20 cleared, state 0; then the unbind, the horse bit cleared, parked again.
+    g.guest.Set(kRider + kLinkGeneration, st::kNoGeneration);
     g.guest.Set(kRider + st::kRiderState, std::uint32_t{0});
-    run(6);
+    calls = run(6);
+    CHECK(count(calls, kGetOff, kRider) == 0);
     CHECK(said("ride and get-off done") == 1);
     CHECK_FALSE(d.Slots()[0].horse_seated);
+    CHECK((CoopPuppet::HorseSeated() & 2u) == 0);
     CHECK(d.Slots()[0].parked);
     CHECK(height() == doctest::Approx(Director::kNativeParkLift));
     // The game never takes the ride (the Rider stays idle): given up, parked far up again, their donor still shows them.
     CoopPuppet::SetHorseRideHost(1, kHorse);
     calls = run(20);
     CHECK(count(calls, st::kRide, kRider) == st::kRideTries);
-    CHECK(said("never mounted") == 1);
+    CHECK(said("the game refused the ride") == 1);
     CHECK(d.Slots()[0].parked);
     CHECK(height() == doctest::Approx(Director::kNativeParkLift));
     CoopPuppet::SetHorseRideHost(1, 0);
     run(3);
     CHECK_FALSE(d.Slots()[0].horse_seated);
+    // Its Rider rides another actor already (state 1, the link names another): no ride call ever, said once.
+    constexpr std::uint64_t kOtherRecord = 0x536000000;
+    g.guest.Map(kOtherRecord, 0x1000);
+    g.guest.Set(kOtherRecord + th::kRecordActor, std::uint64_t{0x537000000});
+    g.guest.Set(kRider + st::kRiderState, std::uint32_t{1});
+    g.guest.Set(kRider + kLinkRecord, kOtherRecord);
+    g.guest.Set(kRider + kLinkGeneration, std::uint32_t{3});
+    CoopPuppet::SetHorseRideHost(1, kHorse);
+    calls = run(20);
+    CHECK(count(calls, st::kRide, kRider) == 0);
+    CHECK(count(calls, kGetOff, kRider) == 0);
+    CHECK(said("rides another actor") == 1);
+    CoopPuppet::SetHorseRideHost(1, 0);
+    calls = run(3);
+    CHECK(count(calls, kGetOff, kRider) == 0);  // (not ridden by our call: no get-off of ours)
+    CHECK_FALSE(d.Slots()[0].horse_seated);
+    g.guest.Set(kRider + st::kRiderState, std::uint32_t{0});
+    g.guest.Set(kRider + kLinkGeneration, st::kNoGeneration);
     // A real Player with no Rider to read: said, parked far up again, never bound.
     g.guest.Set(kParts + st::kComponentRider, std::uint64_t{0});
     CoopPuppet::SetHorseRideHost(1, kHorse);
@@ -5174,6 +5209,46 @@ TEST_CASE("native-seat P3: a rider's real Player is seated on their horse copy, 
     CHECK_FALSE(d.Slots()[0].horse_seated);
     CHECK(height() == doctest::Approx(Director::kNativeParkLift));
     CHECK(g_native_fails.empty());
+}
+
+// fix-epona-seat-p3-drop-0144: the one Rider reader (seat, grab and horse rides, the two forms readers): a Link on a
+// horse rides by the game's rule (state 1 + the link at rider+0x20), whatever +0x190 holds; the forms readers then
+// read the ridden actor's name (a horse: no hold, CoopFormGrab::HeldRiding).
+TEST_CASE("epona-seat-p3-drop: ReadRider reads a Link on a horse as riding it, by state 1 and the link at rider+0x20") {
+    namespace st = CoopLiftPlayer::seat;
+    Game g;
+    constexpr std::uint64_t kLink = 0x540000000, kParts = 0x541000000, kRider = 0x542000000;
+    constexpr std::uint64_t kRecord = 0x543000000, kHorse = 0x544000000;
+    for (const std::uint64_t page : {kLink, kParts, kRider, kRecord, kHorse}) g.guest.Map(page, 0x1000);
+    g.guest.Set(kLink + std::uint64_t{0x270}, kParts);  // [actor+0x270]: its components
+    g.guest.Set(kParts + st::kComponentRider, kRider);
+    g.guest.Set(kRider + 0x190, st::kNoGeneration);  // (never written by a ride)
+    g.guest.Set(kRider + 0x30, st::kNoGeneration);
+    // On foot: read, rides nothing.
+    auto r = CoopPuppet::ReadRider(g.guest, kLink, kHorse);
+    CHECK(r.read);
+    CHECK(r.rider == kRider);
+    CHECK_FALSE(r.riding_any);
+    CHECK_FALSE(r.riding_host);
+    // On the horse: state 1, rider+0x28 its record, +0x30 its generation.
+    g.guest.Set(kRider + 0x38, std::uint32_t{1});
+    g.guest.Set(kRider + 0x28, kRecord);
+    g.guest.Set(kRider + 0x30, std::uint32_t{9});
+    g.guest.Set(kRecord + 0x40, kHorse);
+    r = CoopPuppet::ReadRider(g.guest, kLink, kHorse);
+    CHECK(r.riding_any);
+    CHECK(r.riding_host);
+    CHECK(r.ridden == kHorse);
+    CHECK(r.state == 1);
+    CHECK(CoopPuppet::ReadRider(g.guest, kLink, 0).riding_any);       // (the forms readers pass no host)
+    CHECK_FALSE(CoopPuppet::ReadRider(g.guest, kLink, 0).riding_host);
+    // The link valid but the state 0 (got off, not cleared yet): not riding, as the game's own rule.
+    g.guest.Set(kRider + 0x38, std::uint32_t{0});
+    CHECK_FALSE(CoopPuppet::ReadRider(g.guest, kLink, kHorse).riding_any);
+    // No Rider: not read, nothing.
+    g.guest.Set(kParts + st::kComponentRider, std::uint64_t{0});
+    CHECK_FALSE(CoopPuppet::ReadRider(g.guest, kLink, kHorse).read);
+    CHECK_FALSE(CoopPuppet::ReadRider(g.guest, 0, kHorse).read);
 }
 
 TEST_CASE("fix-owner6-nayru-3: a shown real Player gets the game's Nayru start/stop on its Player part, a puppet none") {

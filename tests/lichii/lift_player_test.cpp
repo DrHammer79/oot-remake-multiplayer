@@ -2620,8 +2620,12 @@ TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (t
     CHECK(seat::kComponentRider == 0x3a8);
     CHECK(seat::kComponentRidable == 0x3a0);
     CHECK(seat::kModeRide == 1);
-    CHECK(seat::kModeOff == 3);
+    // fix-epona-seat-p3-drop-0144 (rca-epona-seat-p3-drop-0144): the ride call (mode 1) puts the ridden actor's link at
+    // rider+0x20 (record +0x28, generation +0x30) and sets the state [rider+0x38] to 1; nothing writes +0x188/+0x190.
+    CHECK(seat::kRiderRecord == 0x28);
+    CHECK(seat::kRiderGeneration == 0x30);
     CHECK(seat::kRiderState == 0x38);
+    CHECK(seat::kRideWaitFrames == 3);
     // P0: the Rider's state is read and given to the rules, and a copy's delete waits for the unbind
     CHECK(fn.find("slot.seat_ride.Frame(want, riding_host, riding_any, rider_state == 0)") != std::string::npos);
     CHECK(src.find("if (going && slot.seat_ride.HoldsDelete()) return std::nullopt;") != std::string::npos);
@@ -2648,7 +2652,7 @@ TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (t
           std::string::npos);
 }
 
-TEST_CASE("carry-fable S2: the seat ride's steps: bind, ONE ride call, pending, held, get off, unbind") {
+TEST_CASE("carry-fable S2: the seat ride's steps: bind, ONE ride call, held, get off, unbind") {
     using D = SeatRide::Do;
     SeatRide r;
     CHECK(r.Frame(false, false, false) == D::nothing);  // no carry: nothing, ever
@@ -2658,12 +2662,12 @@ TEST_CASE("carry-fable S2: the seat ride's steps: bind, ONE ride call, pending, 
     CHECK(r.Bound());
     CHECK(r.Frame(true, false, false) == D::ride);
     CHECK(r.RideTries() == 1);
-    // P0: the call is taken (rider state 1) and the mount lands frames later: no second call meanwhile.
-    for (int i = 0; i < 40; ++i) CHECK(r.Frame(true, false, false, false) == D::nothing);
-    CHECK(r.RideTries() == 1);
-    CHECK(r.WaitFrames() == 40);
+    // fix-epona-seat-p3-drop-0144: the game seats in the call (state 1, the link at rider+0x20 naming the host): the
+    // next frame rides the host, mounted; no second call.
     CHECK_FALSE(r.Mounted());
     CHECK(r.Frame(true, true, true, false) == D::nothing);
+    CHECK(r.RideTries() == 1);
+    CHECK(r.WaitFrames() == 0);
     CHECK(r.Mounted());  // this frame only
     for (int i = 0; i < 600; ++i) CHECK(r.Frame(true, true, true, false) == D::nothing);  // held: no call of ours
     CHECK_FALSE(r.Mounted());
@@ -2719,6 +2723,42 @@ TEST_CASE("carry-fable S2 (P0 crash): never a second ride call while pending, ne
     for (int i = 0; i < seat::kEndWaitFrames; ++i) CHECK(n.Frame(false, false, false, false) == D::nothing);
     CHECK(n.Bound());
     CHECK_FALSE(n.HoldsDelete());
+}
+
+// fix-epona-seat-p3-drop-0144: the game seats in the call (state 1 + the link at rider+0x20 the same frame), so there is
+// no pending state: riding the host the next frame is the mount; state 1 without the host is another ride (no call of
+// ours ever while the state is 1, said once); a taken call whose host is not ridden is given up after kRideWaitFrames.
+TEST_CASE("epona-seat-p3-drop: never a ride call while the Rider rides (state 1), said once, no 120-frame pending wait") {
+    using D = SeatRide::Do;
+    SeatRide r;
+    CHECK(r.Frame(true, false, false) == D::bind);
+    int said = 0;
+    for (int i = 0; i < 20; ++i) {
+        const D d = r.Frame(true, false, true, false);  // rides another actor (a Like Like, its own horse)
+        CHECK(d != D::ride);
+        if (d == D::ride_gave_up) ++said;
+    }
+    CHECK(said == 1);
+    CHECK(r.RideTries() == 0);
+    // The ride call seats in the call: the next frame the Rider rides the host = mounted.
+    SeatRide m;
+    CHECK(m.Frame(true, false, false) == D::bind);
+    CHECK(m.Frame(true, false, false) == D::ride);
+    CHECK(m.Frame(true, true, true, false) == D::nothing);
+    CHECK(m.Mounted());
+    CHECK(m.RideTries() == 1);
+    // A taken call (state 1) whose link does not name the host: given up within kRideWaitFrames + 1, no second call.
+    SeatRide w;
+    CHECK(w.Frame(true, false, false) == D::bind);
+    CHECK(w.Frame(true, false, false) == D::ride);
+    int gave_up = 0;
+    for (int i = 0; i <= 3; ++i) {
+        const D d = w.Frame(true, false, true, false);
+        CHECK(d != D::ride);
+        if (d == D::ride_gave_up) ++gave_up;
+    }
+    CHECK(gave_up == 1);
+    CHECK(w.RideTries() == 1);
 }
 
 TEST_CASE("carry-fable S2: a refused ride (the Rider idle again) is called again, kRideTries times, then given up once") {

@@ -138,8 +138,6 @@ constexpr int kTransformSetsSaid = 3;  // "whole transform set" logged for the f
 // the game's per-body layer setter main+0x8d53c0, dump c_051.cpp f_71008d53c0), for NC1's log line only.
 constexpr std::uint64_t kBodyLayerCell = 0x150, kLayerWord = 8;
 constexpr std::uint32_t kLayerBits = 0x3f;
-// A3m step 1c: our Link's Rider (coop_lift_player.h seat::, each cited there from the main read; fact C17).
-namespace seat = CoopLiftPlayer::seat;
 // The Foe copy bit of a copy's key (KeyOf): a PvP switch is a new key, so the copy director deletes the old actor
 // and makes the other one (CoopSpawn::Copy: a copy that changes kind comes with a new key). Bits 32-39 hold the player.
 constexpr std::uint64_t kFoeKeyBit = 1ull << 40;
@@ -631,21 +629,17 @@ private:
             states_.clear();
         }
         malloc_tried_ = false;
-        // A3m 1c: our Link's Rider (fact C17): the generation (-1: rides nothing), its state, the ridden actor.
+        // A3m 1c: our Link's Rider (fact C17): riding by the game's own rule (state 1 + the link at rider+0x20,
+        // CoopPuppet::ReadRider; fix-epona-seat-p3-drop-0144: the old +0x190 read never saw a ride), its state, the
+        // ridden actor.
         std::uint64_t ridden = 0;
         bool rider_any = false, rider_idle = true;
         if (const auto link = CoopObjects::OurLinkActor(); link && *link != 0) {
-            std::uint64_t table = 0, rider = 0, record = 0;
-            std::uint32_t generation = seat::kNoGeneration, state = 0;
-            if (guest.Read(*link + kActorComponents, &table, sizeof table) && table != 0 &&
-                guest.Read(table + seat::kComponentRider, &rider, sizeof rider) && rider != 0 &&
-                guest.Read(rider + seat::kRiderGeneration, &generation, sizeof generation) &&
-                guest.Read(rider + seat::kRiderState, &state, sizeof state)) {
-                rider_any = generation != seat::kNoGeneration;
-                rider_idle = state == 0;
-                if (rider_any && guest.Read(rider + seat::kRiderRecord, &record, sizeof record) && record != 0) {
-                    guest.Read(record + seat::kRecordActor, &ridden, sizeof ridden);
-                }
+            const CoopPuppet::RiderNow now = CoopPuppet::ReadRider(guest, *link, 0);
+            if (now.read) {
+                rider_any = now.riding_any;
+                rider_idle = now.state == 0;
+                ridden = now.ridden;
             }
         }
         std::uint64_t ridden_key = 0;
