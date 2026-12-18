@@ -326,7 +326,7 @@ TEST_CASE("fix-form-swap-screen-0144: each enemy slot shows its picture, set thr
     const auto sets = g.To(At(CoopNativeIcon::addr::kSet));
     CHECK(sets[0].x[0] == obj);
     CHECK(sets[0].x[2] == 1);   // (hidden until the texture is in)
-    CHECK(g.Visible(fs::SlotPanePath(3, fs::kSlotPicture)) == false);   // (Link: no picture file)
+    CHECK(g.Visible(fs::SlotPanePath(3, fs::kSlotPicture)) == false);   // (no name for Link: an older glue)
     CHECK(g.Visible(fs::SlotPanePath(4, fs::kSlotPicture)) == true);
     CHECK(g.Visible(fs::SlotPanePath(5, fs::kSlotPicture)) == true);
     CHECK(g.Visible(fs::SlotPanePath(6, fs::kSlotPicture)) == false);   // (past the list's end)
@@ -353,6 +353,40 @@ TEST_CASE("fix-form-swap-screen-0144: each enemy slot shows its picture, set thr
     s.Step(g, Forms(1), 1400);
     CHECK(g.Sets().size() == 6);
     CHECK(g.To(At(CoopNativeIcon::addr::kCtor)).size() == eui::kSwapSlots);
+}
+
+TEST_CASE("build-forms-link-slot-picture-0145: Link's slot shows his tunic's icon, counted in the pictures line") {
+    FakeGame g;
+    g.Setup();
+    fs::Screen s;
+    eui::SwapView v = Forms(0);   // (slots 3 Link, 4 Stalchild, 5 Moblin)
+    v.actors[0] = "Obj_Armor_Child_Normal";
+    s.Step(g, v, 100);
+    CHECK(g.Sets() == std::vector<std::string>{"Obj_Armor_Child_Normal", "CoopForm_Stalchild", "CoopForm_Moblin"});
+    CHECK(g.Visible(fs::SlotPanePath(3, fs::kSlotPicture)) == true);
+    CHECK(g.Visible(fs::SlotPanePath(4, fs::kSlotPicture)) == true);
+    CHECK(g.Visible(fs::SlotPanePath(5, fs::kSlotPicture)) == true);
+    CHECK(Has(s.TakeLines(), "pictures: 3 set, first Obj_Armor_Child_Normal"));
+    const auto shown = fs::ShownFor(v);
+    CHECK(shown.pictures[3] == "Obj_Armor_Child_Normal");
+    CHECK(shown.pictures[4] == "CoopForm_Stalchild");
+}
+
+TEST_CASE("build-forms-link-slot-picture-0145: an older glue's shorter actors list: no picture, no crash") {
+    eui::SwapView v = View(0, {"Link", "Stalchild", "Moblin"});
+    v.actors = {"Obj_Armor_Child_Normal"};   // (shorter than names)
+    const auto shown = fs::ShownFor(v);
+    CHECK(shown.pictures[3] == "Obj_Armor_Child_Normal");
+    CHECK(shown.pictures[4].empty());
+    CHECK(shown.pictures[5].empty());
+    v.actors.clear();
+    CHECK(fs::ShownFor(v).pictures[3].empty());
+    FakeGame g;
+    g.Setup();
+    fs::Screen s;
+    s.Step(g, v, 100);
+    CHECK(g.Sets().empty());
+    CHECK(g.LastName() == "Link");
 }
 
 TEST_CASE("fix-form-swap-screen-0144: no picture object made: said once, names and arrows as before") {

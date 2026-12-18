@@ -54,7 +54,7 @@ Shown ShownFor(const ui::SwapView& v) {
     const std::size_t n = v.names.size();
     for (std::size_t i = 0; i < ui::kSwapSlots; ++i) {
         s.slots[i] = v.slots[i] != ui::kNoEntry && static_cast<std::size_t>(v.slots[i]) < n;
-        // (Link's actor is ""; an older glue's actors shorter than names: no picture)
+        // (an older glue's actors shorter than names, or an empty name: no picture)
         if (s.slots[i] && static_cast<std::size_t>(v.slots[i]) < v.actors.size()) s.pictures[i] = v.actors[v.slots[i]];
     }
     if (v.cursor < n) {
@@ -198,7 +198,7 @@ bool Screen::Fill(nui::Game& game, std::uint64_t screen, const Shown& s, bool al
     const auto show = [&](std::uint64_t pane, bool on) {
         if (pane != 0) game.Call(game.At(addr::kSetVisible), {pane, on ? 1ull : 0ull, 0, 0, 0});
     };
-    // A slot's picture: an enemy's slot with its object made (Link's has no picture file).
+    // A slot's picture: a slot with a picture name (an enemy's form actor, Link's tunic icon) and its object made.
     const auto pictured = [&](const Shown& v, std::size_t i) {
         return v.slots[i] && !v.pictures[i].empty() && icon_[i] != 0;
     };
