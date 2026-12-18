@@ -171,6 +171,7 @@ struct State {
     ri::Spins swings{ri::kSwingGapMs};       // any other hit of a held weapon (hammer, stick, plain sword)
     std::vector<Probe> probes;
     std::optional<int> cond_ask;  // /rogue cond <type>: on the nearest living enemy at the next Step
+    int cond_waited = 0;          // its Steps without main so far (ri::CondAskStep)
 };
 
 std::atomic<bool> g_armed{false};
@@ -734,6 +735,7 @@ std::optional<std::string> OnChat(std::string_view text) {
         State& s = TheState();
         std::lock_guard lock(s.mutex);
         s.cond_ask = c->type;
+        s.cond_waited = 0;
         Refresh();
         LOG_INFO(Core, "coop: rogue: cond {} asked (dev) on the nearest living enemy", c->type);
         return "rogue: cond " + std::to_string(c->type) + " (" + CoopStatus::Word(c->type) +
@@ -798,8 +800,14 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
     });
 
     if (s.cond_ask) {   // the dev command: /rogue cond <type> on the nearest living enemy that takes it by its own setting
-        const int type = *std::exchange(s.cond_ask, std::nullopt);
-        if (!nearest.any) {
+        // fix-rogue-cond-walk-0144: no main yet (Frame has not stored it): the walk read nothing, keep the ask (Busy()
+        // stays true, so Frame runs and stores main) and answer at a Step that has it.
+        const ri::CondAsk act = ri::CondAskStep(main != 0, s.cond_waited);
+        if (act == ri::CondAsk::wait) {
+            ++s.cond_waited;
+        } else if (act == ri::CondAsk::give_up) {
+            LOG_INFO(Core, "coop: rogue: cond type={}: no scene (main unknown)", *std::exchange(s.cond_ask, std::nullopt));
+        } else if (const int type = *std::exchange(s.cond_ask, std::nullopt); !nearest.any) {
             LOG_INFO(Core, "coop: rogue: cond type={}: no living enemy here", type);
         } else if (!nearest.taking) {
             LOG_INFO(Core, "coop: rogue: no enemy here takes type {} (nearest {})", type, NameOf(guest, nearest.any->first));

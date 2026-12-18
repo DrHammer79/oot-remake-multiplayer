@@ -313,4 +313,14 @@ struct Command {
 std::optional<Command> ParseCommand(std::string_view text);
 std::string Usage();
 
+// fix-rogue-cond-walk-0144: a '/rogue cond' asked before the scene's main is known (the first rogue command of a
+// process: Frame has not stored it yet) waits, step by step, while it keeps the rows busy; after kCondWaitSteps steps
+// without main it is dropped ('no scene'). Main known: it runs at any count.
+inline constexpr int kCondWaitSteps = 120;
+enum class CondAsk : std::uint8_t { wait, run, give_up };
+constexpr CondAsk CondAskStep(bool main_known, int waited) {
+    if (main_known) return CondAsk::run;
+    return waited < kCondWaitSteps ? CondAsk::wait : CondAsk::give_up;
+}
+
 }  // namespace CoopRogueItems
