@@ -557,9 +557,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         CoopEventShield::NoteEventRunning(running);
         const bool held = reading && coop::host::our_link_in_event(running, reading->event_whose);
         const std::uint64_t now_ms = now_us / 1000;
+        // rca-trial-guest-again-0144 F1: and in a run's safe window (its result, its way home, our trip to the title).
         body.shielded = tail.Frame(CoopEventShield::LinkShielded(CoopPauseWorldMode::InForce(),
                                                                   CoopEventShield::GateLive().load(std::memory_order_relaxed),
-                                                                  held),
+                                                                  held) ||
+                                       CoopRogue::TripSafe(),
                                    now_ms);
         CoopEventShield::ShieldOn().store(body.shielded, std::memory_order_relaxed);
     }
