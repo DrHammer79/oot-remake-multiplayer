@@ -807,7 +807,13 @@ void Menu::TrialLines(std::vector<Line>& out) const {
     }
     if (Guest()) {
         // (design-official-game-host-rows-0145: a server with no hosting game counts no run: nobody starts one there)
-        out.push_back({Note(session_.no_host ? "Not in a game without a host." : "The host starts the run."), Act::kNone, {}});
+        // design-trial-guest-page-0145 4.2: the guest's line names the run's state (was one line for every state)
+        const int s = std::clamp(t.state, 0, 6);
+        const char* line = s == 0   ? (session_.no_host ? "Not in a game without a host." : "The host starts the run.")
+                           : s == 5 ? "The host chooses Again or Back."
+                           : s == 6 ? "Back to your story file."
+                                    : "Only the host ends the run.";
+        out.push_back({Note(line), Act::kNone, {}});
         return;
     }
     if (session_.trial.state == 5) {
