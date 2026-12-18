@@ -2703,6 +2703,20 @@ void NativeStep(void* ctx) {
                   now);
         for (const auto& l : swap.TakeLines()) LOG_INFO(Core, "coop: {}", l);
     }
+    // design-trial-pictures-0145: the pack's made pick pictures, read once per start (coop_puppet.json "pick_icons",
+    // tools/puppet_pack/pick_icons.py), as the talk marks' list is (TalkSuffix).
+    static const bool pick_pack_read = [] {
+        std::vector<std::string> names;
+        for (const auto& text : CoopPuppetConfig::PackManifestTexts()) {
+            for (auto& n : CoopRoguePickUi::PackPictures(text)) {
+                if (std::find(names.begin(), names.end(), n) == names.end()) names.push_back(std::move(n));
+            }
+        }
+        LOG_INFO(Core, "coop: {}", CoopRoguePickUi::PackLine(names));
+        CoopRoguePickUi::SetPack(std::move(names));
+        return true;
+    }();
+    (void)pick_pack_read;
     // Trial of Courage P1 (coop_rogue_levels.h): a run's level-ups and their pick screen; no run: returns at once.
     if (CoopRogueLevels::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
         static CoopOffFrame::Slot rogue_levels_heap_read;   // (made or unloaded: its screen heap line now, off the frame)

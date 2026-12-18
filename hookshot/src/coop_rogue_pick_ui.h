@@ -75,6 +75,28 @@ inline constexpr std::array<std::pair<std::uint64_t, std::uint32_t>, 4> kIconWor
 
 // The game's icon name an offer shows (row id, the level it would become); "" none.
 std::string_view PictureOf(std::uint8_t id, int level);
+// design-trial-pictures-0145 (section 3.1): the pack-made pictures (tools/puppet_pack/pick_icons.py writes them as
+// UI/Tex/Icon/<name> from the player's own romfs and lists the names in coop_puppet.json "pick_icons"). Local only:
+// offers travel as ids, each player's card picks its own picture (nothing on the wire).
+inline constexpr std::string_view kMadeHeartContainer = "CoopPick_HeartContainer";   // 0xE1, heart_vessel
+inline constexpr std::string_view kMadeHeart = "CoopPick_Heart";                     // 0xF1 Heart Refill
+inline constexpr std::string_view kMadeMagicJarSmall = "CoopPick_MagicJar_Small";    // 0xF2 Magic Refill
+inline constexpr std::string_view kMadeMagicJarLarge = "CoopPick_MagicJar_Large";    // magic_font
+inline constexpr std::array<std::string_view, 4> kMadeNames{kMadeHeartContainer, kMadeHeart, kMadeMagicJarSmall,
+                                                            kMadeMagicJarLarge};
+// The names a coop_puppet.json lists in "pick_icons" (parsed as CoopTalkMarks::PackMarks parses its list); none without
+// the key, with a value that is not a list, or with a broken list.
+std::vector<std::string> PackPictures(std::string_view manifest);
+// The picture an offer shows: the row's made name when `pack` lists it, else PictureOf (the stand-in). A listed name
+// that is no made name of ours changes nothing.
+std::string_view PictureFor(std::uint8_t id, int level, const std::vector<std::string>& pack);
+// The made names of ours `pack` lists, in kMadeNames order.
+std::vector<std::string> MadeIn(const std::vector<std::string>& pack);
+// 'rogue: pick screen: pack pictures N of 4 (<names>)' or '... 0 of 4 (older pack: stand-ins)'.
+std::string PackLine(const std::vector<std::string>& pack);
+// This start's pack list (set once by the module, coop_hookshot.cpp NativeStep; empty until then: the stand-ins).
+void SetPack(std::vector<std::string> pack);
+std::vector<std::string> Pack();
 // A row with no picture (an id of another version): its log line the first time it is offered, then "" (any thread).
 std::string NoPictureLine(std::uint8_t id, std::string_view name);
 inline constexpr int kLines = 2;
