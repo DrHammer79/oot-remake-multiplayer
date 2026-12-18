@@ -39,6 +39,7 @@ inline constexpr std::uint32_t kOverMs = 3000;
 inline constexpr std::uint32_t kNoHostMs = 10000;      // P1d: a guest with no host trial_run this long: its run ends
 inline constexpr std::uint32_t kSendEveryMs = 1000;    // trial_run again every 1 s in waves
 inline constexpr std::uint32_t kSendGapMs = 250;       // MOD_DATA: one send per 250 ms (docs/protocol.md)
+inline constexpr std::uint32_t kOtherHostMs = 3000;    // an owner the session names a guest: its run ends after this
 
 // The arenas by id (trial_run's u8): design 2's fallback order, then design-rogue-field-arena F1's play circle
 // (coop_rogue_arena.h kRows: the same names in the same order).
@@ -83,6 +84,17 @@ std::optional<RunInfo> UnpackRun(std::span<const std::uint8_t> b);
 inline bool HostRunTakesUs(bool trial_switch, const std::optional<RunInfo>& r, std::uint32_t done_run_id) {
     return trial_switch && r && r->state != RunState::idle && r->run_id != done_run_id;
 }
+
+// rca-trial-stale-run-rejoin-0144: a game that OWNS a run (solo or host) and finds another player named host (it came
+// back as a guest: the server was lost and its friend rejoined first, or its own link dropped long enough for a
+// migration). 'Another host' is positive: connected, a host known, not us (never while reconnecting: there the
+// session stays live with no connection, and the run goes on alone as before). The host's trial_run with our run id
+// (it took our run over while we were gone): follow it as a mirror; another run of the host's: our run ends; no
+// value (or its cleared one): wait kOtherHostMs (since_ms: how long 'another host' has held), then our run ends.
+// none: not an owner, idle, already leaving, or no other host (today's rules hold).
+enum class UnderHost : std::uint8_t { none, wait, follow, end };
+UnderHost OwnerUnderHost(bool owner, RunState state, bool connected, std::uint8_t host, std::uint8_t self,
+                         const std::optional<RunInfo>& in, std::uint32_t our_id, std::uint64_t since_ms);
 
 struct MeInfo {
     Phase phase = Phase::idle;

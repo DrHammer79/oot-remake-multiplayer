@@ -5680,6 +5680,46 @@ TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulat
     }
 }
 
+TEST_CASE("pause menu: rca-trial-stale-run-rejoin-0144: a guest that owns its run keeps End run (Back at the result)") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s = TrialShown(Joined());
+    s.trial.state = 3;
+    s.trial.wave = 4;
+    s.trial.elapsed_ms = 75000;
+    s.trial.own = true;
+    m.SetSession(s);
+    m.Open(Page::kTrial);
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Wave 4   1:15", "End run"});
+    SelectRow(m, "End run");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kTrialEnd);
+    // every state of a run of ours has a row home: End run (greyed nowhere before the way home), Back at the result
+    for (const int st : {1, 2, 4}) {
+        s.trial.state = st;
+        m.SetSession(s);
+        REQUIRE(RowNamed(m.view(), "End run") != nullptr);
+        CHECK_FALSE(RowNamed(m.view(), "End run")->fixed);
+    }
+    s.trial.state = 5;
+    s.trial.result = "Wave 4   1:15   9 kills";
+    m.SetSession(s);
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Result", "Wave 4   1:15   9 kills", "Back"});
+    SelectRow(m, "Back");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kTrialEnd);
+    // the host's run (not ours): the guest's page as today, nothing to press
+    s.trial.own = false;
+    s.trial.state = 3;
+    s.trial.result.clear();
+    m.SetSession(s);
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Wave 4   1:15", "The host starts the run."});
+}
+
 TEST_CASE("pause menu: Trial of Courage on the title's first page, with no Host or Join") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
