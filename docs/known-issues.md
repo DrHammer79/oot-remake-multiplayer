@@ -52,9 +52,6 @@ Known issues with enemy forms on: see the **Enemy forms are experimental** entry
 
 - **Legacy Glitches by Layz** comes with the kit (build-legacy-glitches-0144): Native HSS, hookshot storage as in the older game (one instruction of the game's code made a no-op). It is **off**: in Squadala's **Mods** tab switch **Legacy Glitches** on and restart the game (no build: Longshot builds it in behind its switch). Each player's own choice in co-op. Its game behaviour is not fully tested yet ([mods.md](mods.md#legacy-glitches)).
 
-## New in 0.14.4
-
-- **Legacy Glitches by Layz** comes with the kit (build-legacy-glitches-0144): Native HSS, hookshot storage as in the older game (one instruction of the game's code made a no-op). It is **off**: in Squadala's **Mods** tab switch **Legacy Glitches** on and restart the game (no build: Longshot builds it in behind its switch). Each player's own choice in co-op. Its game behaviour is not fully tested yet ([mods.md](mods.md#legacy-glitches)).
 - **Public games are safer** (protocol 27): the host's game accepts only enemy spawns a normal game makes and kicks a game that keeps sending refused ones; the host can ban a player in the Lobby tab (the ban is kept in a file, also after a rename or restart); players can vote to kick; a public game's host answers each new joiner with Let in or Refuse (**Approve joins**); a join guard turns away a burst of new players. In the code and tests, **not yet seen in a game** (commits 91de4cc5e, 322ca403c, d1f0cc2fe, 889b78d56).
 - **Mods match the host**: when your gameplay mods differ from the host's, Squadala switches them to match, restarts and joins again (build-mods-match-host-0144). **Not yet seen in a game.**
 - **Trial of Courage**: waves of enemies in a sealed room or a circle in Hyrule Field, alone or with your game's players, with a boss every 10th wave. **Not yet seen in a game.**
