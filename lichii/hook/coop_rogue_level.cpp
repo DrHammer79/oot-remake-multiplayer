@@ -126,7 +126,8 @@ std::uint32_t Weight(const Row& row, const Me& me, std::span<const Row> table) {
     } else if (have >= row.max_level) {
         return 0;
     }
-    if (have == 0 && me.rows_full) return 0;   // (it would arm but never be stored)
+    // (it would arm but never be stored; a held_only row is given and leveled by what I hold, not by its stored row)
+    if (have == 0 && me.rows_full && !row.held_only) return 0;
     if (have == 0 && row.kind == Kind::weapon && Used(me, table, Kind::weapon) >= me.weapon_slots) return 0;
     if (have == 0 && row.kind == Kind::ability && Used(me, table, Kind::ability) >= me.ability_slots) return 0;
     if (row.kind == Kind::combo && (!AtMax(row.partner_a, me, table) || !AtMax(row.partner_b, me, table))) return 0;

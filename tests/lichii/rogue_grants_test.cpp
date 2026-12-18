@@ -454,6 +454,12 @@ TEST_CASE("rogue grants P2 A: Bottled Fairy is offered only while no bottle hold
     CHECK(offered);
     CHECK(lv::Take(p, lv::kGrantFairy, 0) == 1);   // (taken again: still level 1)
     CHECK(p.Level(lv::kGrantFairy) == 1);
+    lv::Picks full;   // (my picks hold kMaxPickRows rows, the fairy's among them: it is still offered once used)
+    full.rows.emplace_back(lv::kGrantFairy, 1);
+    for (std::uint8_t id = 1; full.rows.size() < lv::kMaxPickRows; ++id) full.rows.emplace_back(id, 1);
+    const lv::Me at_cap = lv::MeOf(full, lv::kAgeChild, false, {});
+    REQUIRE(at_cap.rows_full);
+    CHECK(lv::Weight(row, at_cap, lv::Table()) == 10);
 }
 
 TEST_CASE("rogue grants P2 A: the queue gives the fairy on the frame and the held view sees it") {
