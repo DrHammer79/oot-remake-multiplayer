@@ -288,7 +288,8 @@ def dedicated_with_ban(exe: Path, server: str, out: Path) -> int:
 
 
 def listen_host_with_ban(exe: Path, server: str, client: str, out: Path) -> int:
-    """A listen host (a player hosts: coop_test, in first) that keeps a ban and asks about new players (the default):
+    """A listen host (a player hosts: coop_test --player-id, in first: with a ban kept, only a game proven on the
+    server's own PC comes in first, "the host is not in yet") that keeps a ban and asks about new players (the default):
     the module, an older game (never known), is held and the host asked "their game cannot prove who they are (an
     older version)". The module waits in proof_sent (not refused, not failed) until its own time ends; no crash."""
     port = free_udp_port()
@@ -301,7 +302,8 @@ def listen_host_with_ban(exe: Path, server: str, client: str, out: Path) -> int:
                            stdout=logs["server"], stderr=subprocess.STDOUT)
     time.sleep(1.0)
     ct = subprocess.Popen([client, "--connect", f"127.0.0.1:{port}", "--password", pw, "--clients", "1",
-                           "--seconds", "14", "--name", "longshot"], stdout=logs["coop_test"], stderr=subprocess.STDOUT)
+                           "--seconds", "14", "--name", "longshot", "--player-id"],
+                          stdout=logs["coop_test"], stderr=subprocess.STDOUT)
     time.sleep(3.0)
     fs = subprocess.run([str(exe), "join", "127.0.0.1", str(port), pw, "emulator", str(proto), "8", "0"],
                         capture_output=True, text=True, timeout=60)
@@ -314,6 +316,10 @@ def listen_host_with_ban(exe: Path, server: str, client: str, out: Path) -> int:
     print("--- freestanding client (listen host keeping a ban) ---\n" + fs.stdout)
     print("--- server (ban / held lines) ---")
     server_lines(server_text, "ban list", "held", "refus", "asks")
+    if "PC id: 0 parts" in server_text:
+        # (a machine with no MachineGuid / machine-id: no game can be the host's own, so nobody comes in first)
+        print("e2e-listen-ban: SKIP (this machine has no PC id: no host's own game to come in first)")
+        return 0
     ok = (fs.returncode == 1 and "join: state proof_sent" in fs.stdout and "host id seen" in fs.stdout
           and "FAIL" not in fs.stdout and ct_rc == 0 and "ban list: 1 kept" in server_text
           and "emulator is held for the host: their game cannot prove who they are (an older version)" in server_text)
