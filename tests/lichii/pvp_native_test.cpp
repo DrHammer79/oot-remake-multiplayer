@@ -2663,3 +2663,17 @@ TEST_CASE("pvp native build-pvp-guard-reaction-p3: the copies whose word is writ
     flags.SetWords(0);  // PvP off / reset
     CHECK_FALSE(flags.Word(2));
 }
+
+TEST_CASE("pvp native fix-pvp-copy-drop-line-0144: a dropped copy hit is counted every time, said once a second") {
+    CoopPvpNative::DropNote note;
+    CHECK(note.Dropped() == 0);
+    CHECK(note.Due(5'000));          // the first drop is said
+    CHECK_FALSE(note.Due(5'000));    // a second in the same walk: counted, not said
+    CHECK_FALSE(note.Due(5'999));
+    CHECK(note.Dropped() == 3);
+    CHECK(note.Due(6'000));          // kEveryMs on: said again, with the count so far
+    CHECK(note.Dropped() == 4);
+    CHECK_FALSE(note.Due(6'500));
+    CHECK(note.Due(60'000));
+    CHECK(note.Dropped() == 6);
+}

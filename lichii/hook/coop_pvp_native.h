@@ -1975,6 +1975,29 @@ inline CopySteps& TheCopySteps() {
     return steps;
 }
 
+// fix-pvp-copy-drop-line-0144 (reports/rca-pvp-arrow-no-hit-0144.md, silent path b): a hit a _Pvp Life step took on
+// a Life that is no player's SHOWN body (the parked twin's, or a copy gone since the step) is dropped by the walk, as
+// before; now it is said. Every drop is counted, the line goes at most once a second (kEveryMs). Only the walk calls
+// it, and only for a step hit it took: nothing runs when PvP is off or no copy was hit.
+class DropNote {
+public:
+    static constexpr std::uint64_t kEveryMs = 1000;
+    // Counts the drop; true when its line is due (the first one, or kEveryMs since the last line).
+    bool Due(std::uint64_t now_ms) {
+        ++dropped_;
+        if (said_ && now_ms - said_ms_ < kEveryMs) return false;
+        said_ = true;
+        said_ms_ = now_ms;
+        return true;
+    }
+    std::uint64_t Dropped() const { return dropped_; }
+
+private:
+    std::uint64_t dropped_ = 0;
+    std::uint64_t said_ms_ = 0;
+    bool said_ = false;
+};
+
 // --- Row 382: only the body a player is SHOWN as can be locked on to ---
 //
 // Owner (rc17s): "targeting players makes the camera go crazy". Root cause: a PvP player has two live _Pvp bodies
