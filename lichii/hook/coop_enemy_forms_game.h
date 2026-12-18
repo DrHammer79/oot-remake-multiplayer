@@ -241,8 +241,9 @@ std::string_view ChosenKind() noexcept;
 
 // The module frame (present thread), every frame, co-op on or off. main_base 0: no game.
 // `adult`: the player reading's age (none: not read); its life comes from CoopObjects::OurLinkLife (a session's walk).
+// `armor`: the tunic the reading says Link wears (Equipment::armor; none: not read): Link's slot's picture.
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu,
-           std::optional<bool> adult, std::uint64_t now_ms);
+           std::optional<bool> adult, std::uint64_t now_ms, std::optional<std::string> armor = std::nullopt);
 
 bool IsForm(std::uint64_t bsa) noexcept;
 // design-forms-pvp-hit P1 (any thread): our own enemy form is live (the caller's form_live: made, found, on Link's

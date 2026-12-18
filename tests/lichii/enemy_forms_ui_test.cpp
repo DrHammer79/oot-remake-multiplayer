@@ -819,6 +819,40 @@ TEST_CASE("unlock counts: Link, the unlocked kinds, the kinds on the way, then t
     CHECK(StripEntries(kKinds, {"CoopForm_Stalfos"}, Killed({}), Counts({{"Enemy_Stalchild", {3, 50}}})).size() == 1);
 }
 
+TEST_CASE("build-forms-link-slot-picture-0145: Link's slot's picture is the game's icon of his tunic") {
+    const std::set<std::string_view> icons{"Obj_Armor_Child_Normal", "Armor_Adult_Normal", "Armor_Adult_Goron",
+                                           "Armor_Adult_Zora"};
+    // a child: the child tunic's icon, whatever the reading says he wears
+    for (const std::optional<std::string_view> armor :
+         {std::optional<std::string_view>{}, std::optional<std::string_view>{""},
+          std::optional<std::string_view>{"Armor_Adult_Goron"}, std::optional<std::string_view>{"Obj_Armor_Child_Normal"}}) {
+        CHECK(LinkPicture(true, armor) == "Obj_Armor_Child_Normal");
+    }
+    // an adult: the worn tunic's icon (its actor name), Kokiri when the name is none or unknown
+    CHECK(LinkPicture(false, "Armor_Adult_Normal") == "Armor_Adult_Normal");
+    CHECK(LinkPicture(false, "Armor_Adult_Goron") == "Armor_Adult_Goron");
+    CHECK(LinkPicture(false, "Armor_Adult_Zora") == "Armor_Adult_Zora");
+    CHECK(LinkPicture(false, std::nullopt) == "Armor_Adult_Normal");
+    CHECK(LinkPicture(false, "") == "Armor_Adult_Normal");
+    CHECK(LinkPicture(false, "Armor_Something_Else") == "Armor_Adult_Normal");
+    for (const bool child : {true, false}) {
+        for (const char* armor : {"", "Armor_Adult_Normal", "Armor_Adult_Goron", "Armor_Adult_Zora", "x"}) {
+            const auto p = LinkPicture(child, armor);
+            CHECK_FALSE(p.empty());
+            CHECK(icons.contains(p));
+        }
+        CHECK(icons.contains(LinkPicture(child, std::nullopt)));
+    }
+    // the swap view: Link's entry carries it, the enemies' entries their form actors as before
+    const std::vector<Entry> e{Entry{}, kKinds[0], kKinds[2]};
+    const SwapView v = MakeSwapView(e, 0, nullptr, {}, "en-US", LinkPicture(false, "Armor_Adult_Zora"));
+    CHECK(v.actors == std::vector<std::string>{"Armor_Adult_Zora", "CoopForm_Stalchild", "CoopForm_Stalfos"});
+    CHECK(v.names[0] == "Link");
+    // (no picture given: Link's stays empty, the enemies' unchanged)
+    CHECK(MakeSwapView(e, 0, nullptr, {}, "en-US").actors ==
+          std::vector<std::string>{"", "CoopForm_Stalchild", "CoopForm_Stalfos"});
+}
+
 TEST_CASE("unlock counts: a slot's name carries 'kills/needed' while not reached, the game's name too") {
     const Entry wolfos("Enemy_Wolfos", "CoopForm_Wolfos", true, 2, 8);
     CHECK(SlotName(wolfos, nullptr, {}, "en-US") == "Wolfos  2/8");

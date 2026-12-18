@@ -12,10 +12,11 @@
 //    not ours (found by its class's vtable AND its layout having Pa_SlideListB_00, which SimpleInfo_00 and the chat
 //    window CoopTalk_00 do not);
 //  - each slot shown when SwapView::slots has an entry for it, hidden past either end of the list; its count
-//    (N_Num_00) hidden; its picture (N_ReplaceIcon_00, fix-form-swap-screen-0144) shown for an enemy's slot: the game's
+//    (N_Num_00) hidden; its picture (N_ReplaceIcon_00, fix-form-swap-screen-0144) shown for a slot with a picture: the game's
 //    own picture object (coop_native_icon.h) on the slot's Pa_ReplaceIcon_00/P_ReplaceIcon_00, named the entry's form
 //    actor (SwapView::actors, the pack's UI/Tex/Icon/CoopForm_<X>, tools/puppet_pack/form_icons.py), set again only
-//    when a slot's name changes; Link's slot (no picture file) and an object the game did not make: hidden;
+//    when a slot's name changes; Link's slot shows the game's icon of his tunic (CoopEnemyFormsUi::LinkPicture); no
+//    name (an older glue) and an object the game did not make: hidden;
 //  - the name under the cursor in Pa_SlideListB_00/T_Text_00 (SwapView::names, the game's own enemy names); the arrows
 //    N_Arrow_00 / N_Arrow_01 shown while there is more to that side.
 // A pack without the screen: Present is false and nothing is called (the glue keeps P1's hold toggle).
