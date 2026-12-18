@@ -156,6 +156,8 @@ public:
     // (as run on to "now"); its trial_run goes out at once. False when idle or already the owner.
     bool TakeOver(std::uint64_t now);
     // P1d: a guest that heard no host value for kNoHostMs ends its run as a disconnect (the module: Drop + home).
+    // Never in leaving: our way home is under way (nothing is mirrored there, and the host's clean clear arrives as an
+    // erased key, no value), so the host's value has nothing left to say (rca-guest-home-10s-0144).
     bool HostLost(std::uint64_t now) const;
     // A guest's own end (the host gone, our connection gone, a quit by hand): leaving, ours from here.
     void Drop(std::uint64_t now);
