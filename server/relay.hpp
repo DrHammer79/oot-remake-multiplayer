@@ -78,7 +78,12 @@ struct RelayConfig {
   std::uint64_t flow_live_ms = 15'000;
   std::uint32_t new_flows_per_window = 12;       // new ones into any room in new_flow_window_ms
   std::uint64_t new_flow_window_ms = 60'000;
-  std::uint32_t lookups_per_window = 10;      // wrong codes from one address
+  // design-relay-lockout-shared-address-0145: the relay judges the answer, not the ask. lookups_per_window different
+  // wrong codes and room names from one address in window_ms (the same wrong one again counts once): further wrong
+  // ones are answered kSlowDown, a right one still gets in. lookups_extra_per_window different wrong ones more: the
+  // address is turned away (nothing looked up, right ones too) until the window ends; 0 shuts it at the first limit.
+  std::uint32_t lookups_per_window = 10;
+  std::uint32_t lookups_extra_per_window = 20;
   std::uint32_t registers_per_window = 6;     // new hosts from one address
   std::uint64_t window_ms = 10 * 60'000;
   // Room list pages asked from one address; LIST_PROOFS and LIST_TAGS, asked with each list: as many, counted apart.
@@ -126,6 +131,8 @@ struct RelayStats {
   std::uint64_t lookups_ok = 0;
   std::uint64_t lookups_wrong = 0;
   std::uint64_t lookups_limited = 0;
+  std::uint64_t lookups_repeat = 0;          // a wrong code or room this address had asked for already in its window
+  std::uint64_t lookups_ok_over_limit = 0;   // a right code or room let in while its address was over the wrong limit
   std::uint64_t lookups_full = 0;   // a right code or room whose host had max_guest_addresses guests (or max_flows_per_session flows) already
   std::uint64_t flows_full = 0;     // datagrams of a new guest flow not taken: its host had max_flows_per_session flows
   std::uint64_t flows_per_address_refused = 0;  // datagrams and lookups not taken: that address had its most connections
@@ -193,7 +200,7 @@ class Relay {
   struct Tries {
     std::uint64_t window_start = 0;
     std::uint32_t count = 0;
-    bool said = false;   // (lookups: "over the limit" said once this window)
+    bool said = false;
   };
 
   void control(Endpoint from, const Message& m, std::uint64_t now_ms, std::vector<Outgoing>& out);
@@ -204,7 +211,7 @@ class Relay {
   // kLookup and kLookupName: lets the guest's address in for the session
   // (token), or says why not.
   LookupResult let_in(Endpoint from, std::optional<std::uint64_t> token, const std::string& what,
-                      std::uint64_t now_ms);
+                      std::uint64_t key, std::uint64_t now_ms);
   void from_guest(Endpoint from, std::span<const std::uint8_t> bytes, std::uint64_t now_ms,
                   std::vector<Outgoing>& out);
   // design-bot-flood-0144 A: this address has its most live flows into `s` (a room on the list).
@@ -216,7 +223,13 @@ class Relay {
   bool over_limit(std::map<std::uint32_t, Tries>& tries, std::uint32_t address, std::uint32_t limit,
                   std::uint64_t now_ms, bool count, std::uint64_t window_ms = 0);
   // kLookup, kLookupName and kDirect: the session `m` names (its code, or its room name), and what it was in words.
-  std::optional<std::uint64_t> target(const Message& m, std::string& what) const;
+  // `key`: the target as the wrong-lookup window keeps it (a hash of 'c' + code, 'r' + room key, 'n' + a bad name).
+  std::optional<std::uint64_t> target(const Message& m, std::string& what, std::uint64_t& key) const;
+  // kLookup, kLookupName and kDirect after target(): kOk (go on to the host's own checks; `over`: the address is over
+  // lookups_per_window), kUnknown or kSlowDown. Only a wrong target opens or grows the address's window. `asked`:
+  // "asked for " or "asked the direct way for " (the journal's words).
+  LookupResult judge_lookup(std::uint32_t address, bool right, std::uint64_t key, const std::string& what,
+                            const char* asked, std::uint64_t now_ms, bool& over);
   // kDirect: passes the answer code to the host's link, or answers the guest why not.
   void direct(Endpoint from, const Message& m, std::uint64_t now_ms, std::vector<Outgoing>& out);
   // kListRooms: the page from `start` that fits a datagram.
@@ -235,7 +248,12 @@ class Relay {
   std::map<std::string, std::uint64_t> by_room_;  // room_key -> token
   std::map<Endpoint, std::pair<std::uint64_t, std::uint16_t>> flows_by_guest_;  // token, flow
   std::map<std::uint32_t, std::uint64_t> guest_session_;  // address -> token (last code wins)
-  std::map<std::uint32_t, Tries> lookups_;
+  // design-relay-lockout-shared-address-0145: an address's wrong lookups in its window, each target once.
+  struct Guesses {
+    std::uint64_t window_start = 0;
+    std::vector<std::uint64_t> wrong;   // the different wrong targets, in the order they came (at most the two limits)
+  };
+  std::map<std::uint32_t, Guesses> lookups_;
   std::map<std::uint32_t, Tries> registers_;
   std::map<std::uint32_t, Tries> lists_;
   std::map<std::uint32_t, Tries> proof_lists_, tag_lists_;  // LIST_PROOFS, LIST_TAGS (lists_per_window each)

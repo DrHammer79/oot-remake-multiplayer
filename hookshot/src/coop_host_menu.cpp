@@ -932,6 +932,36 @@ void Menu::RunJoin(JoinJob job, const std::atomic<bool>& stop) {
     }
 }
 
+void RelayWrongAsks::Prune(std::uint64_t now_ms) {
+    while (!asks_.empty() && now_ms - asks_.front().first >= kWindowMs) asks_.pop_front();
+}
+
+void RelayWrongAsks::Add(std::uint64_t now_ms, const std::string& code, const std::string& room) {
+    std::lock_guard lock(mutex_);
+    Prune(now_ms);
+    if (!code.empty()) asks_.emplace_back(now_ms, "c" + code);
+    if (!room.empty()) asks_.emplace_back(now_ms, "r" + coop::server::relay::room_key(room));
+}
+
+std::string RelayWrongAsks::LockoutLine(std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    Prune(now_ms);
+    std::vector<std::string> different;
+    for (const auto& ask : asks_) {
+        if (std::find(different.begin(), different.end(), ask.second) == different.end()) different.push_back(ask.second);
+    }
+    return "relay lockout: this game sent " + std::to_string(asks_.size()) + " wrong asks (" +
+           std::to_string(different.size()) + " different) in the last 10 minutes";
+}
+
+void Menu::NoteWrongAsk(bool unknown, bool locked_out, const std::string& code, const std::string& room) {
+    const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                       std::chrono::steady_clock::now().time_since_epoch())
+                                                       .count());
+    if (unknown) wrong_asks_.Add(now_ms, code, room);
+    if (locked_out) Say("coop: join: " + wrong_asks_.LockoutLine(now_ms));
+}
+
 void Menu::RunRelayJoin(RelayJoinJob job_in, const std::atomic<bool>& stop) {
     namespace relay = coop::server::relay;
     struct {
@@ -975,6 +1005,8 @@ void Menu::RunRelayJoin(RelayJoinJob job_in, const std::atomic<bool>& stop) {
             return;
         }
         Say("coop: join: " + relay::lookup_text(result, job.join) + " (asked by " + job_in.asker + ")");
+        NoteWrongAsk(result == relay::LookupResult::kUnknown, result == relay::LookupResult::kSlowDown, job.join.code,
+                     job.join.room);
         if (result != relay::LookupResult::kOk) {
             if (result == relay::LookupResult::kUnknown || result == relay::LookupResult::kSlowDown) ++relay_no_game_;
             Fail(relay::lookup_text(result, job.join), HOS_COOP_PROBLEM_RELAY_JOIN);
@@ -1168,6 +1200,8 @@ bool Menu::TryRelayDirect(const RelayJoinJob& job, std::uint32_t relay_host, std
                     // (the relay way would only be refused the same, and count one more wrong name)
                     ++relay_no_game_;   // (before Fail: the status' failure and this count are seen together)
                     Say("coop: join: direct way: " + relay::lookup_text(r.found, join) + " (asked by " + job.asker + ")");
+                    NoteWrongAsk(r.found == relay::LookupResult::kUnknown, r.found == relay::LookupResult::kSlowDown,
+                                 join.code, join.room);
                     Fail(relay::lookup_text(r.found, join), HOS_COOP_PROBLEM_RELAY_JOIN);
                     return true;
                 }
@@ -1239,6 +1273,7 @@ bool Menu::TryRelayDirect(const RelayJoinJob& job, std::uint32_t relay_host, std
             // (the host left the relay, or it does not answer: the client's own drop says the rest; ask again after
             // one more silence time)
             Say("coop: join: direct way: silent " + seconds + " s, the relay way: " + relay::lookup_text(found, join));
+            NoteWrongAsk(found == relay::LookupResult::kUnknown, false, join.code, join.room);
             next_ask = std::chrono::steady_clock::now() + std::chrono::milliseconds(link_silence);
             continue;
         }

@@ -30,6 +30,15 @@ bool is_home_address(std::uint32_t enet_host) {
   return protocol::is_same_network_ipv4(v) || (v >> 24) == 127;
 }
 
+// A lookup's target as the wrong-lookup window keeps it (FNV-1a 64: the same text is the same number on every relay).
+std::uint64_t target_hash(char kind, const std::string& text) {
+  std::uint64_t h = 0xcbf29ce484222325ull;
+  const auto mix = [&h](unsigned char c) { h = (h ^ c) * 0x100000001b3ull; };
+  mix(static_cast<unsigned char>(kind));
+  for (const char c : text) mix(static_cast<unsigned char>(c));
+  return h;
+}
+
 }  // namespace
 
 std::string address_text(std::uint32_t enet_host) {
@@ -103,6 +112,57 @@ bool Relay::over_limit(std::map<std::uint32_t, Tries>& tries, std::uint32_t addr
   return false;
 }
 
+LookupResult Relay::judge_lookup(std::uint32_t address, bool right, std::uint64_t key, const std::string& what,
+                                 const char* asked, std::uint64_t now_ms, bool& over) {
+  over = false;
+  auto it = lookups_.find(address);
+  if (it != lookups_.end() && now_ms - it->second.window_start >= config_.window_ms) {
+    lookups_.erase(it);
+    it = lookups_.end();
+  }
+  const std::size_t limit = config_.lookups_per_window;
+  const std::size_t shut = limit + config_.lookups_extra_per_window;
+  // Turned away: nothing is looked at, so a right answer tells a guesser nothing.
+  if (it != lookups_.end() && it->second.wrong.size() >= shut) {
+    ++stats_.lookups_limited;
+    return LookupResult::kSlowDown;
+  }
+  // A right target never opens or grows a window; over the first limit it still gets in.
+  if (right) {
+    over = it != lookups_.end() && it->second.wrong.size() >= limit;
+    return LookupResult::kOk;
+  }
+  if (it == lookups_.end()) {
+    it = lookups_.emplace(address, Guesses{}).first;
+    it->second.window_start = now_ms;
+  }
+  Guesses& g = it->second;
+  // The same wrong target again (a Join pressed again, a drop's tries, a re-sent ask) counts once: the answer it had.
+  if (const auto seen = std::find(g.wrong.begin(), g.wrong.end(), key); seen != g.wrong.end()) {
+    ++stats_.lookups_repeat;
+    if (static_cast<std::size_t>(seen - g.wrong.begin()) < limit) return LookupResult::kUnknown;
+    ++stats_.lookups_limited;
+    return LookupResult::kSlowDown;
+  }
+  g.wrong.push_back(key);
+  const std::string guest = "a guest from " + address_text(address);
+  const std::string minutes = std::to_string(config_.window_ms / 60'000) + " minutes";
+  if (g.wrong.size() <= limit) {
+    ++stats_.lookups_wrong;
+    say(guest + " " + asked + what + ": no host has it");
+  } else {
+    ++stats_.lookups_limited;
+  }
+  if (g.wrong.size() == shut) {
+    say(guest + " is turned away until the window ends (" + std::to_string(shut) +
+        " different wrong codes and room names)");
+  } else if (g.wrong.size() == limit) {
+    say(guest + " asked for " + std::to_string(limit) + " different wrong codes and room names in " + minutes +
+        ": more wrong ones are not answered until the window ends; a right one still gets in");
+  }
+  return g.wrong.size() <= limit ? LookupResult::kUnknown : LookupResult::kSlowDown;
+}
+
 std::string Relay::new_code() {
   for (;;) {
     std::string code = make_code(config_.random());
@@ -161,23 +221,12 @@ std::map<std::uint64_t, Relay::Session>::iterator Relay::open_session(Endpoint f
 }
 
 LookupResult Relay::let_in(Endpoint from, std::optional<std::uint64_t> token, const std::string& what,
-                           std::uint64_t now_ms) {
-  // A failed lookup is said with its reason (what was asked: a room's name, never a code or a password), at most
-  // lookups_per_window times a window from one address (then once "over the limit"): a guest who could not get in
-  // shows in the journal, not only in the counts (private-lobby-fix, 2026-11-24).
-  if (over_limit(lookups_, from.host, config_.lookups_per_window, now_ms, false)) {
-    ++stats_.lookups_limited;
-    if (Tries& t = lookups_[from.host]; !std::exchange(t.said, true)) {
-      say("a guest from " + address_text(from.host) + " is over the limit of wrong codes and room names (" +
-          std::to_string(config_.lookups_per_window) + "): turned away for now");
-    }
-    return LookupResult::kSlowDown;
-  }
-  if (!token) {
-    over_limit(lookups_, from.host, config_.lookups_per_window, now_ms, true);
-    ++stats_.lookups_wrong;
-    say("a guest from " + address_text(from.host) + " asked for " + what + ": no host has it");
-    return LookupResult::kUnknown;
+                           std::uint64_t key, std::uint64_t now_ms) {
+  // The wrong-lookup window judges the answer, not the ask (design-relay-lockout-shared-address-0145, judge_lookup).
+  bool over = false;
+  if (const LookupResult judged = judge_lookup(from.host, token.has_value(), key, what, "asked for ", now_ms, over);
+      judged != LookupResult::kOk) {
+    return judged;
   }
   Session& s = sessions_.at(*token);
   const bool known = s.guests.find(from.host) != s.guests.end();
@@ -203,7 +252,12 @@ LookupResult Relay::let_in(Endpoint from, std::optional<std::uint64_t> token, co
     refuse_flow(s, from.host, now_ms);
     return LookupResult::kFull;
   }
-  if (!known) say("a guest from " + address_text(from.host) + " used " + what);
+  if (over) {
+    ++stats_.lookups_ok_over_limit;
+    say("a guest from " + address_text(from.host) + " used " + what + " while over the limit of wrong codes");
+  } else if (!known) {
+    say("a guest from " + address_text(from.host) + " used " + what);
+  }
   s.guests[from.host] = now_ms;
   guest_session_[from.host] = s.token;
   ++stats_.lookups_ok;
@@ -403,10 +457,11 @@ void Relay::control(Endpoint from, const Message& m, std::uint64_t now_ms,
     case Kind::kLookup:
     case Kind::kLookupName: {
       std::string what;
-      const std::optional<std::uint64_t> token = target(m, what);
+      std::uint64_t key = 0;
+      const std::optional<std::uint64_t> token = target(m, what, key);
       Message found;
       found.kind = Kind::kFound;
-      found.status = static_cast<std::uint8_t>(let_in(from, token, what, now_ms));
+      found.status = static_cast<std::uint8_t>(let_in(from, token, what, key, now_ms));
       return reply(found);
     }
     default:
@@ -414,16 +469,19 @@ void Relay::control(Endpoint from, const Message& m, std::uint64_t now_ms,
   }
 }
 
-std::optional<std::uint64_t> Relay::target(const Message& m, std::string& what) const {
+std::optional<std::uint64_t> Relay::target(const Message& m, std::string& what, std::uint64_t& key) const {
   std::optional<std::uint64_t> token;
   if (!m.code.empty()) {
+    key = target_hash('c', m.code);
     if (auto code = by_code_.find(m.code); code != by_code_.end()) token = code->second;
     // (the code only when it is right: a wrong one may be a letter off a real one)
     what = token ? "join code " + show_code(m.code) : std::string("a join code");
   } else if (auto room = normalize_room(m.name)) {
+    key = target_hash('r', room_key(*room));
     if (auto held = by_room_.find(room_key(*room)); held != by_room_.end()) token = held->second;
     what = "room \"" + *room + "\"";
   } else {
+    key = target_hash('n', m.name);
     what = "a room name the relay does not take";
   }
   return token;
@@ -442,18 +500,19 @@ void Relay::direct(Endpoint from, const Message& m, std::uint64_t now_ms, std::v
     ++stats_.directs_limited;
     return;
   }
-  // Wrong rooms and codes count with the lookups' (one limit for guessing).
-  if (over_limit(lookups_, from.host, config_.lookups_per_window, now_ms, false)) {
-    ++stats_.lookups_limited;
-    return answer(LookupResult::kSlowDown);
-  }
+  // Wrong rooms and codes count with the lookups' (one window for guessing, judged by the answer: judge_lookup).
   std::string what;
-  const std::optional<std::uint64_t> token = target(m, what);
-  if (!token) {
-    over_limit(lookups_, from.host, config_.lookups_per_window, now_ms, true);
-    ++stats_.lookups_wrong;
-    say("a guest from " + address_text(from.host) + " asked the direct way for " + what + ": no host has it");
-    return answer(LookupResult::kUnknown);
+  std::uint64_t key = 0;
+  const std::optional<std::uint64_t> token = target(m, what, key);
+  bool over = false;
+  if (const LookupResult judged =
+          judge_lookup(from.host, token.has_value(), key, what, "asked the direct way for ", now_ms, over);
+      judged != LookupResult::kOk) {
+    return answer(judged);
+  }
+  if (over) {
+    ++stats_.lookups_ok_over_limit;
+    say("a guest from " + address_text(from.host) + " used " + what + " the direct way while over the limit of wrong codes");
   }
   // design-room-direct-way-0144: a resend from the same guest address and port for the same host (its first ask
   // still waits: the host may not know its own address yet) keeps its ticket and is passed on again; it does not
@@ -706,7 +765,8 @@ std::vector<Outgoing> Relay::tick(std::uint64_t now_ms) {
   std::erase_if(directs_, [&](const auto& d) { return now_ms - d.second.since_ms >= config_.direct_wait_ms; });
   // (the room list's asks and listings have a window of their own: a forged sender's addresses must not pile up
   // either)
-  for (auto [table, window] : {std::pair{&lookups_, config_.window_ms}, std::pair{&registers_, config_.window_ms},
+  std::erase_if(lookups_, [&](const auto& g) { return now_ms - g.second.window_start >= config_.window_ms; });
+  for (auto [table, window] : {std::pair{&registers_, config_.window_ms},
                                std::pair{&new_listings_, config_.window_ms}, std::pair{&lists_, config_.list_window_ms},
                                std::pair{&listings_, config_.list_window_ms},
                                std::pair{&directs_by_address_, config_.window_ms},
