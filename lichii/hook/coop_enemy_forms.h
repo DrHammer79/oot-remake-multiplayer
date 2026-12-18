@@ -1740,4 +1740,26 @@ constexpr bool HeldPlaceTaken(float off_m, std::uint64_t age_ms) {
     return age_ms <= kPlaceHoldMs && off_m > kPlaceJumpM;
 }
 
+// rca-form-menu-tab-0144 (fix 2): a form's six press buttons in one pad read (B/Y attack, X attack2, ZR special, A sink
+// and the form's leave, R evade, L pose). FormPressStep gives this read's new presses (down now, up the read before)
+// when `take`, none otherwise, and `held` follows `now` either way: under a menu or an event (the pad is the game's
+// whole) and while the form is held (a stun, the revive hold) nothing is queued, and a button still down when the menu
+// closes is no new press.
+struct FormPress {
+    bool attack = false, attack2 = false, special = false, sink = false, evade = false, pose = false;
+};
+constexpr FormPress FormPressStep(const FormPress& now, FormPress& held, bool take) {
+    FormPress e;
+    if (take) {
+        e.attack = now.attack && !held.attack;
+        e.attack2 = now.attack2 && !held.attack2;
+        e.special = now.special && !held.special;
+        e.sink = now.sink && !held.sink;
+        e.evade = now.evade && !held.evade;
+        e.pose = now.pose && !held.pose;
+    }
+    held = now;
+    return e;
+}
+
 }  // namespace CoopEnemyForms

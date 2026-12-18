@@ -114,8 +114,10 @@ inline constexpr float kStickMax = 32767.0f;       // (the play-test bridge's Mo
 // row 456: he keeps locking on; the camera, Navi and the form's aim follow his lock-on). Not the left stick
 // (design-form-move P1 (2): it steers the enemy, which walks itself; OnPad also gives Link stick 0) and not its click
 // (L3: the forms button's, branch forms-l3-button), which this whitelist never passes either.
-constexpr std::uint64_t LinkInForm(std::uint64_t buttons) {
-    return buttons & (plus | minus | stick_r_dirs | zl);
+// rca-form-menu-tab-0144 (fix 1): under a menu or an event (`menu`) the pad is the game's as it came (its pages, the
+// Map cursor, our tab's R, a talk's A); the forms button's bit is already off by then (OnPad).
+constexpr std::uint64_t LinkInForm(std::uint64_t buttons, bool menu = false) {
+    return menu ? buttons : buttons & (plus | minus | stick_r_dirs | zl);
 }
 // design-pvp-nut-stun phase 2: a stunned form gets no input: of LinkInForm only the camera stick, ZL and the pause
 // buttons stay (the left stick, which steers the form (design-form-move P1), is zeroed by OnPad too, its Driver copy
