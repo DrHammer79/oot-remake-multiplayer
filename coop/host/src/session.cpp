@@ -151,6 +151,8 @@ FrameReport Session::frame(const std::optional<PlayerReading>& reading, FlagStor
     report.window_hold = watcher_->window_hold();
     report.window_held_for = watcher_->window_held_for();
     report.window_held_by = watcher_->window_held_by();
+    report.window_held_frames = watcher_->window_held_frames();
+    report.window_stretches = watcher_->window_stretches();
     report.host_reset = watcher_->take_reset();
     report.table_owed = watcher_->table_owed();
     report.received = watcher_->take_received();

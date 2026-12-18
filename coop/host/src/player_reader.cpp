@@ -43,20 +43,20 @@ std::optional<std::uint64_t> PlayerReader::game_ui() {
 std::optional<std::uint64_t> PlayerReader::find_player_actor() {
   if (actor_ != 0) {  // (set_actor: another local player's Link, while it is there)
     const auto state = read_u32(memory_, actor_ + addr::kActorState);
-    if (!state || *state != addr::kActorStatePresent) return std::nullopt;
+    if (!state || *state != addr::kActorStatePresent) return miss_ = "set actor not present", std::nullopt;
     return actor_;
   }
   const auto scene = read_ptr(memory_, memory_.main_base() + addr::kSceneModulePtr);
-  if (!scene) return std::nullopt;
+  if (!scene) return miss_ = "scene module", std::nullopt;
   const auto table = read_ptr(memory_, *scene + addr::kSceneTable);
-  if (!table) return std::nullopt;
+  if (!table) return miss_ = "scene table", std::nullopt;
   const auto count = read_u32(memory_, *table + addr::kTableCount);
-  if (!count || *count < addr::kMinTableCount) return std::nullopt;
+  if (!count || *count < addr::kMinTableCount) return miss_ = "scene table count", std::nullopt;
   const auto array = read_ptr(memory_, *table + addr::kTableArray);
-  if (!array) return std::nullopt;
+  if (!array) return miss_ = "scene table array", std::nullopt;
   const auto manager = read_ptr(memory_, *array + addr::kPlayerManagerSlot);
-  if (!manager) return std::nullopt;
-  if (!read_ptr(memory_, *manager + addr::kManagerMustBeSet)) return std::nullopt;
+  if (!manager) return miss_ = "player manager", std::nullopt;
+  if (!read_ptr(memory_, *manager + addr::kManagerMustBeSet)) return miss_ = "player manager unset", std::nullopt;
 
   // As 0x37cca0: the first link when its actor is there, else the second.
   for (const std::uint64_t link_at : {addr::kManagerLinkFirst, addr::kManagerLinkSecond}) {
@@ -74,6 +74,7 @@ std::optional<std::uint64_t> PlayerReader::find_player_actor() {
     if (!state || *state != addr::kActorStatePresent) continue;
     return actor;
   }
+  miss_ = "no present Link in the manager's links";
   return std::nullopt;
 }
 
@@ -86,8 +87,11 @@ std::optional<Vec3> PlayerReader::read_position() {
     }
   }
   // Otherwise the actor itself.
+  miss_ = nullptr;
   if (const auto actor = find_player_actor()) {
-    return read_vec3(memory_, *actor + addr::kActorPosition);
+    auto p = read_vec3(memory_, *actor + addr::kActorPosition);
+    if (!p) miss_ = "actor position";
+    return p;
   }
   return std::nullopt;
 }

@@ -103,6 +103,9 @@ struct FrameReport {
   FlagWatcher::WindowHold window_hold = FlagWatcher::WindowHold::none;
   std::uint64_t window_held_for = 0;
   FlagWatcher::WindowHold window_held_by = FlagWatcher::WindowHold::none;
+  // Row 1716: of the window, the frames that held our changes and in how many stretches (FlagWatcher).
+  std::uint64_t window_held_frames = 0;
+  std::uint64_t window_stretches = 0;
   std::size_t queued = 0;               // messages and flag lists queued to send
   // The host's save load reached this game this frame (FlagWatcher::
   // take_reset): drop session-wide state the save undoes (docs/flags.md, "Saves").

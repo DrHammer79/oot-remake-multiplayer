@@ -563,6 +563,9 @@ class FlagWatcher {
   static constexpr int kTitleFrames = 30;
   static constexpr int kSaveLoadMin = 2;
   static constexpr int kSettleFrames = 120;
+  // Row 1716: a no-Link stretch this long (1/60 s) inside a window's settle is a load and starts the settle over;
+  // a shorter one (a frame the reader missed) only holds its own frames (set_loading).
+  static constexpr std::uint64_t kReadMissFrames = 30;
   bool settling() const { return loading_ || settle_left_ > 0; }
   // The frames above (and kOriginFrames) are 1/60 s of this clock, not
   // calls to frame() (issue 106: high refresh calls it up to 165 a second).
@@ -663,6 +666,10 @@ class FlagWatcher {
   // and what held them last (never `settle`); 0 / none when no window.
   std::uint64_t window_held_for() const { return window_ ? window_held_at_ - window_since_ : 0; }
   WindowHold window_held_by() const { return window_ ? window_held_by_ : WindowHold::none; }
+  // Row 1716: of this window, the frames (1/60 s) that held our changes (loading) and the stretches they came in;
+  // 0 when no window. A long window with few held frames in many stretches is our Link read with short misses.
+  std::uint64_t window_held_frames() const { return window_ ? window_held_frames_ : 0; }
+  std::uint64_t window_stretches() const { return window_ ? window_stretches_ : 0; }
   // A held snapshot was dropped by kHoldMaxFrames or kHeldStatesMax since the last call (the hook's notice).
   bool take_hold_timeout() { return std::exchange(hold_timed_out_, false); }
   // Local changes sent and not answered yet.
@@ -1001,6 +1008,10 @@ class FlagWatcher {
   std::uint64_t window_since_ = 0;   // frames_ when window_ opened
   std::uint64_t window_held_at_ = 0;           // frames_ at this window's last loading frame (window_held_for)
   WindowHold window_held_by_ = WindowHold::none;  // window_hold() then
+  std::uint64_t window_held_frames_ = 0;          // row 1716: loading frames in this window (window_held_frames)
+  std::uint64_t window_stretches_ = 0;            // row 1716: loading stretches in this window (window_stretches)
+  bool frame_loading_ = false;                    // loading_ at the last frame() (a stretch's start)
+  std::uint64_t miss_since_ = 0;                  // frames_ when set_loading's no-Link stretch began
   std::uint16_t snapshot_next_part_ = 0;
   std::uint16_t snapshot_part_count_ = 0;
   Table snapshot_;                        // parts so far

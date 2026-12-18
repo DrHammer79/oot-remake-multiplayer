@@ -523,11 +523,15 @@ bool FlagWatcher::listed(FlagKey key) const {
 }
 
 void FlagWatcher::set_loading(bool loading) {
+  if (loading && !link_loading_) miss_since_ = frames_;
   link_loading_ = loading;
   if (native_forced_) return;  // a load node's load holds it (frame())
   if (loading) {
     loading_ = true;
-    settle_left_ = kSettleFrames;
+    // Row 1716 (fix-flag-window-no-link-0144): a reader miss shorter than kReadMissFrames inside an open window's
+    // settle (our Link read again) holds its own frames but does not start the settle over; one that lasts
+    // kReadMissFrames is a load and does. Before, a miss every < 2 s kept one window open for the whole session.
+    if (!window_ || settle_left_ == 0 || frames_ - miss_since_ >= kReadMissFrames) settle_left_ = kSettleFrames;
   } else {
     loading_ = false;
   }
@@ -873,6 +877,8 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
     window_since_ = frames_;
     window_held_at_ = frames_;
     window_held_by_ = WindowHold::none;
+    window_held_frames_ = 0;
+    window_stretches_ = 0;
     old_counted_ = false;
     window_retry_ = false;
     window_keep_ = false;
@@ -902,7 +908,10 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
   if (window_ && loading_) {
     window_held_at_ = frames_;
     window_held_by_ = window_hold();
+    window_held_frames_ += step;  // row 1716: the frames that truly held our changes, and in how many stretches
+    if (!frame_loading_) ++window_stretches_;
   }
+  frame_loading_ = loading_;
   // Out of every load window with Link: what last_ holds from here is a save's (world-fails-0115).
   if (!window_ && !settling()) {
     played_ = true;
