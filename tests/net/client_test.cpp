@@ -451,6 +451,29 @@ TEST_CASE("client: refusal is reported and not retried") {
   CHECK(events.count(EventKind::connect_failed) == 0);
 }
 
+TEST_CASE("client: a refused send says why (not connected, its own check), a good one clears it") {
+  using coop::net::SendRefusal;
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  const proto::DungeonEvent good{proto::kPlayerSelf, "DodongoCavern", "DodongoCavern_Gimmick_SwitchShutter_Room19"};
+  // fix-event-start-not-kept-0144: before start() (and while joining) the send is refused as not connected.
+  CHECK(client.last_send_refusal() == SendRefusal::none);
+  CHECK_FALSE(client.send(proto::Message{good}));
+  CHECK(client.last_send_refusal() == SendRefusal::not_connected);
+  REQUIRE(client.start());
+  welcome_client(client, server, 1'000'000'000);
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+  REQUIRE(client.state() == State::connected);
+  // An empty scene can never be valid: our own check refuses it, with its error.
+  CHECK_FALSE(client.send(proto::Message{proto::DungeonEvent{proto::kPlayerSelf, "", "Platform"}}));
+  CHECK(client.last_send_refusal() == SendRefusal::check);
+  CHECK(client.last_check_error() == proto::Error::bad_value);
+  CHECK(client.send(proto::Message{good}));
+  CHECK(client.last_send_refusal() == SendRefusal::none);
+  CHECK(client.last_check_error() == proto::Error::none);
+}
+
 TEST_CASE("client: name taken is asked again, then welcomed (a crashed build's old self)") {
   FakeServer server;
   ClientConfig config = config_for(server);
