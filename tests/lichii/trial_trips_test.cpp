@@ -996,8 +996,46 @@ TEST_CASE("trial trips: a guest whose game did not save is refused once, not pul
     CHECK(World::Now() == Step::idle);
     CHECK(g.title_asks == 0);
     CHECK(g.notices.empty());
+    // build-trial-edge-gate-0144: our trial_me tells the host we are out of its run 7 (it does not wait for us)
+    CHECK(CoopRogueModule::MeNow().out_run == CoopRogue::OutTag(7));
+    const auto mine = CoopModData::Get(CoopModData::MyNumber(), CoopModData::kCoopModId, "trial_me");
+    REQUIRE(mine);
+    REQUIRE(CoopRogue::UnpackMe(*mine));
+    CHECK(CoopRogue::UnpackMe(*mine)->out_run == CoopRogue::OutTag(7));
     host.SendRun(RS::gather, 8);   // the host's next run: taken
     CHECK(w.Until([&] { return World::InArena(); }));
+    CHECK(CoopRogueModule::MeNow().out_run == 0);
+}
+
+TEST_CASE("trial trips: the host does not wait the whole gather for a guest whose trip was cancelled") {
+    World w("coop_trial_trips_out");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    w.Join();
+    REQUIRE(w.WeHost());
+    Peer& guest = w.AddPeer("guest");
+    guest.SendMe();
+    g.mark = 170;
+    w.Frames(5);
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    REQUIRE(World::Run() == RS::gather);
+    CHECK(CoopRogueModule::PartyNow().players == 2);   // the guest is waited for ...
+    w.Frames(40);
+    CHECK(World::Run() == RS::gather);
+    const std::uint32_t id = CoopRogueModule::g_run.Now(0).run_id;
+    CoopRogue::MeInfo out;
+    out.out_run = CoopRogue::OutTag(id + 1);           // (another run's tag: still waited for)
+    guest.SetValue("trial_me", CoopRogue::PackMe(out));
+    w.Frames(20);
+    CHECK(CoopRogueModule::PartyNow().players == 2);
+    CHECK(World::Run() == RS::gather);
+    out.out_run = CoopRogue::OutTag(id);               // ... until its trial_me says it is out of this run
+    guest.SetValue("trial_me", CoopRogue::PackMe(out));
+    REQUIRE(w.Until([&] { return World::Run() != RS::gather; }, 100));   // (5 s at most, not the 90 s gather)
+    CHECK(CoopRogueModule::PartyNow().players == 1);
+    CHECK(World::Run() == RS::countdown);
 }
 
 TEST_CASE("trial trips: a slow guest still on its way home does not lose the host's next run") {

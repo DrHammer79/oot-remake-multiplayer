@@ -100,7 +100,7 @@ std::vector<std::uint8_t> PackMe(const MeInfo& m) {
     Put(b, m.kills);
     Put(b, m.downs);
     Put(b, m.revives);
-    Put<std::uint16_t>(b, 0);   // spare
+    Put(b, m.out_run);   // (the old spare: older games write 0 there)
     return b;
 }
 
@@ -113,6 +113,7 @@ std::optional<MeInfo> UnpackMe(std::span<const std::uint8_t> b) {
     m.kills = Get<std::uint16_t>(b, at);
     m.downs = Get<std::uint8_t>(b, at);
     m.revives = Get<std::uint8_t>(b, at);
+    m.out_run = Get<std::uint16_t>(b, at);
     return m;
 }
 
