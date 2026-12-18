@@ -3638,6 +3638,40 @@ TEST_CASE("spawn: no create is asked while our Link is not in the world, it is o
     CHECK(handle != 0);
 }
 
+TEST_CASE("spawn: LinkToTell: a frame with no walk tells 0 with no scene, nothing in a session, the noted Link alone") {
+    using CoopSpawn::LinkToTell;
+    CHECK(LinkToTell(false, false, std::nullopt) == std::optional<std::uint64_t>{0});
+    CHECK(LinkToTell(false, true, 0x7000000) == std::optional<std::uint64_t>{0});
+    CHECK(LinkToTell(false, false, 0x7000000) == std::optional<std::uint64_t>{0});
+    CHECK_FALSE(LinkToTell(true, true, 0x7000000).has_value());
+    CHECK_FALSE(LinkToTell(true, true, std::nullopt).has_value());
+    CHECK(LinkToTell(true, false, 0x7000000) == std::optional<std::uint64_t>{0x7000000});
+    CHECK(LinkToTell(true, false, std::nullopt) == std::optional<std::uint64_t>{0});  // stale walk: still shut
+}
+
+TEST_CASE("spawn: a 0 told at the last load is forgotten once nobody tells: creates are asked (rca-trial-no-enemies-0144)") {
+    GiveUpRig r;
+    r.d.SetOurLink(0);  // a solo Trial run's last load, or a session's last frame with no scene
+    CHECK_FALSE(r.Frames(0, 2000));
+    r.d.ForgetOurLink();  // back in the story, no run: LocalFrameOff's NoTeller
+    std::uint64_t handle = 0;
+    CHECK(r.Frames(2016, 2100, &handle));
+    CHECK(handle != 0);
+}
+
+TEST_CASE("spawn: creates due with our Link out of the world for 3 s are said once (rca-trial-no-enemies-0144)") {
+    GiveUpRig r;
+    r.d.SetOurLink(0);
+    CHECK_FALSE(r.Frames(0, 2900));
+    CHECK_FALSE(r.Said("our Link is not in the world"));
+    CHECK_FALSE(r.Frames(2916, 10000));
+    CHECK(std::count_if(r.said.begin(), r.said.end(), [](const std::string& s) {
+              return s.find("copies wait: our Link is not in the world") != std::string::npos;
+          }) == 1);
+    r.d.SetOurLink(0x7000000);
+    CHECK(r.Frames(10016, 10100));
+}
+
 TEST_CASE("spawn: a create asked before a load is not given up over the load, made after it (row 622)") {
     namespace addr = CoopPuppet::addr;
     GiveUpRig r;

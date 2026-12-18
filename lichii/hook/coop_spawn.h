@@ -766,6 +766,12 @@ public:
         our_link_.store(link, std::memory_order_relaxed);
         link_told_.store(true, std::memory_order_relaxed);
     }
+    // rca-trial-no-enemies-0144: nobody tells our Link any more (a frame with no session and no Trial run): back to
+    // "never told", so a 0 told at the last load does not shut the create gate for good (solo forms after a run).
+    void ForgetOurLink() {
+        link_told_.store(false, std::memory_order_relaxed);
+        our_link_.store(0, std::memory_order_relaxed);
+    }
     // design-copy-giveup-retry-0141 (rule E): the local scene this frame ("" = not known, no scene read). A creating
     // copy asked in one scene and not made before the told scene is another (not empty) one is ended: the load ends
     // the game's request (as CoopPuppet's CreateEndedByLoad), and the copy is asked afresh in the new scene. Present
@@ -953,6 +959,8 @@ private:
     std::string last_scene_;                    // the last not-empty scene told (the director's own)
     bool scene_went_empty_ = false;             // phase 0: the scene went "" since last_scene_
     bool was_in_world_ = true;                  // phase 0: InWorld() at the last frame
+    std::uint64_t world_wait_since_ = 0;        // rca-trial-no-enemies-0144: creates due, gate shut since (ms; 0 not)
+    bool world_wait_said_ = false;              // its line said for this shut
     bool held_last_ = false;                    // CoopPuppet::CreatesHeld() at the last frame
     std::atomic<bool> in_event_{false};         // SetInEvent
     std::set<std::uint64_t> given_up_;          // keys given up this round (kept in started_)
@@ -974,6 +982,16 @@ private:
 };
 
 Director& TheDirector();
+// rca-trial-no-enemies-0144: what Glue::Frame tells the director of our Link on a frame it walks no actors: no scene
+// (a load, the title) -> 0; a session -> nothing (its walk tells him); alone (a Trial run) -> the Link CoopObjects'
+// walk noted (stale after its 1.5 s: a load still shuts the gate), else 0.
+inline std::optional<std::uint64_t> LinkToTell(bool scene, bool session, std::optional<std::uint64_t> walk_link) {
+    if (!scene) return std::uint64_t{0};
+    if (session) return std::nullopt;
+    return walk_link.value_or(0);
+}
+// Present thread: a frame with no session and no Trial run (LocalFrameOff): nobody tells our Link (ForgetOurLink).
+void NoTeller();
 // Registers the director with the svc cave once (the spawn sync and the
 // shared enemies' rolled copies both use it).
 void UseDirector();
