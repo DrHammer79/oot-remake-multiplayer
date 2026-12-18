@@ -1344,6 +1344,111 @@ TEST_CASE("fix-ganon-p2-starter-0144 P2: downed or spectating, our own event get
     CHECK(CoopDbno::DownOrWatchPad(State::up, false, in) == in);
 }
 
+// fix-menu-while-down-0144 (rca-menu-after-pick-0144, RC fault 18): a downed or spectating player's pad stage gave the
+// game only + / - and the stick bits, also under a game menu, so the R our Multiplayer tab passes on never reached the
+// Map's sequence (and no + menu row moved). Under a game menu the read goes whole; outside it the rules' masks as before.
+namespace {
+constexpr std::uint64_t kPadR = 1ull << 7;   // nn::hid R (the - menu's Multiplayer tab, the Map's TrigR)
+constexpr std::uint64_t kPadZr = 1ull << 9;
+constexpr std::uint64_t kPadUp = 1ull << 13;  // the D-pad (a + menu row)
+}  // namespace
+
+TEST_CASE("fix-menu-while-down-0144: under a game menu, downed or spectating, the game gets the whole read") {
+    using CoopDbno::Pad;
+    namespace pad = CoopDbno::pad;
+    Pad in;
+    in.buttons = kPadR | kPadZr | kPadUp | pad::a | pad::b | pad::plus | pad::minus | pad::stick_l_dirs;
+    in.stick = {30000, -20000, 1000, -2000};
+    // Today's rules (no menu): R, ZR, the D-pad, A and B never reach the game.
+    CHECK((CoopDbno::DownOrWatchPad(State::spectating, false, in).buttons & (kPadR | kPadZr | kPadUp)) == 0);
+    CHECK((CoopDbno::DownOrWatchPad(State::downed, false, in).buttons & (kPadR | kPadZr | kPadUp)) == 0);
+    // menu = false: byte for byte the rules' pads (the default too).
+    CHECK(CoopDbno::DownOrWatchPad(State::spectating, false, in, false, false) == CoopDbno::SpectatorPad(in));
+    CHECK(CoopDbno::DownOrWatchPad(State::downed, false, in, false, false) == CoopDbno::DownedPad(in));
+    CHECK(CoopDbno::DownOrWatchPad(State::downed, false, in, true, false) == CoopDbno::DownedPad(in, true));
+    // Under a game menu: the whole read (R for the Multiplayer tab, the D-pad and A on a menu row).
+    CHECK(CoopDbno::DownOrWatchPad(State::spectating, false, in, false, true) == in);
+    CHECK(CoopDbno::DownOrWatchPad(State::downed, false, in, false, true) == in);
+    CHECK(CoopDbno::DownOrWatchPad(State::downed, false, in, true, true) == in);
+    CHECK(CoopDbno::DownOrWatchPad(State::up, false, in, false, true) == in);
+    CHECK(CoopDbno::DownOrWatchPad(State::spectating, true, in, false, true) == in);
+}
+
+TEST_CASE("fix-menu-while-down-0144: a button pressed under a game menu is the menu's until let go") {
+    CoopDbno::MenuPress p;
+    // No menu: the button as it is held.
+    CHECK_FALSE(p.Step(false, false));
+    CHECK(p.Step(true, false));
+    CHECK(p.Step(true, false));
+    CHECK_FALSE(p.Step(false, false));
+    // Under the menu: never ours.
+    CHECK_FALSE(p.Step(true, true));
+    CHECK_FALSE(p.Step(true, true));
+    // Held over the close: still not ours, until let go; then a new press is.
+    CHECK_FALSE(p.Step(true, false));
+    CHECK_FALSE(p.Step(true, false));
+    CHECK_FALSE(p.Step(false, false));
+    CHECK(p.Step(true, false));
+    // Held from before the menu came up: the menu's from then on (no give up running on over a menu).
+    CHECK_FALSE(p.Step(true, true));
+    CHECK_FALSE(p.Step(true, false));
+    // Pressed and let go under the menu: nothing held over the close.
+    CoopDbno::MenuPress q;
+    CHECK_FALSE(q.Step(true, true));
+    CHECK_FALSE(q.Step(false, true));
+    CHECK_FALSE(q.Step(false, false));
+    CHECK(q.Step(true, false));
+}
+
+TEST_CASE("fix-menu-while-down-0144: the log's order: up, pick closed, downed, spectating, menu up, R, menu down") {
+    using CoopDbno::Pad;
+    namespace pad = CoopDbno::pad;
+    CoopDbno::MenuPress a;
+    bool was = false;
+    int next = 0, give_up = 0;
+    // One pad read: what the game gets, and the rules' A (Frame: next player / give up from the held A).
+    auto read = [&](State s, bool menu, std::uint64_t buttons) {
+        Pad in;
+        in.buttons = buttons;
+        in.stick = {12000, 0, 500, 0};
+        const bool down_or_watch = s == State::downed || s == State::spectating;
+        const bool button = a.Step((buttons & pad::a) != 0, menu && down_or_watch);
+        if (s == State::spectating && button && !was) ++next;
+        if (s == State::downed && button) ++give_up;
+        was = button;
+        return CoopDbno::DownOrWatchPad(s, false, in, false, menu);
+    };
+    // Up (after the pick screen closed): R reaches the game, menu or not.
+    CHECK((read(State::up, false, kPadR).buttons & kPadR) != 0);
+    CHECK((read(State::up, true, kPadR).buttons & kPadR) != 0);
+    // Downed, then spectating, no menu: R never reaches the game (today's rules, kept).
+    CHECK((read(State::downed, false, kPadR).buttons & kPadR) == 0);
+    CHECK((read(State::spectating, false, kPadR).buttons & kPadR) == 0);
+    // The - menu up while spectating: an R tap over 25 reads reaches the game on every read.
+    for (int i = 0; i < 25; ++i) {
+        CHECK((read(State::spectating, true, kPadR | pad::minus).buttons & kPadR) != 0);
+    }
+    // A on a menu row (End run): the game's, never 'next player'; held over the menu's close: no next either.
+    for (int i = 0; i < 5; ++i) {
+        CHECK((read(State::spectating, true, pad::a).buttons & pad::a) != 0);
+    }
+    CHECK((read(State::spectating, false, pad::a).buttons & pad::a) == 0);
+    CHECK((read(State::spectating, false, pad::a).buttons & pad::a) == 0);
+    CHECK(next == 0);
+    // Menu down: the masks are back, and a new A is 'next player' again.
+    Pad masked;
+    masked.buttons = kPadR;
+    masked.stick = {12000, 0, 500, 0};
+    CHECK(read(State::spectating, false, kPadR) == CoopDbno::SpectatorPad(masked));
+    read(State::spectating, false, pad::a);
+    CHECK(next == 1);
+    // Downed under a menu: A is the menu's, no give up; held over the close: still none.
+    read(State::downed, false, 0);
+    read(State::downed, true, pad::a);
+    read(State::downed, false, pad::a);
+    CHECK(give_up == 0);
+}
+
 TEST_CASE("dbno spectate: the others' lines") {
     const proto::DbnoStatus down{2, State::downed, 100, 0, 0};
     const proto::DbnoStatus watching{2, State::spectating, 0, 0, 0};
