@@ -1626,6 +1626,20 @@ bool FaceLink(Core::System& system, std::uint64_t main_base, float x, float z) {
     return main_base != 0 && TheGlue().on && TheGlue().AskFace(system, main_base, x, z);
 }
 
+std::optional<std::array<float, 9>> LinkRotation(Core::System& system, std::uint64_t main_base) {
+    if (main_base == 0) {
+        return std::nullopt;
+    }
+    CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
+    const auto actor = coop::host::PlayerReader(memory).find_player_actor();
+    std::array<float, 9> rows{};
+    if (!actor || !memory.read(*actor + kActorRotation,
+                               std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(rows.data()), sizeof rows))) {
+        return std::nullopt;
+    }
+    return rows;
+}
+
 bool ForceSkip(std::uint64_t main_base) {
     if (main_base == 0 || !TheGlue().on) {
         return false;
