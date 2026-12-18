@@ -113,6 +113,30 @@ TEST_CASE("objects: a MaxLife raised by another player raises our Link's max lif
     CHECK_FALSE(RaisedMaxLife(-1, 20).has_value());
 }
 
+TEST_CASE("objects: a run's Link never takes the group's story MaxLife (fix-trial-host-maxlife-0145)") {
+    using CoopObjects::RaisedMaxLife;
+    using CoopObjects::WalkMaxLifeOf;
+    // The reported case: a run game at the kit's 12, the watcher's group maximum still the story's 56.
+    const auto run = WalkMaxLifeOf(12, 56, false, true);
+    CHECK(run.max == 12);
+    CHECK(run.held_story == 56);  // the 'held: a story value in a run' line
+    CHECK_FALSE(RaisedMaxLife(12, *run.max).has_value());  // our Link stays at 12
+    // Story play outside a run (row 218, issue 88): the group's higher maximum still raises our Link.
+    const auto story = WalkMaxLifeOf(12, 16, false, false);
+    CHECK(story.max == 16);
+    CHECK_FALSE(story.held_story.has_value());
+    CHECK(RaisedMaxLife(12, *story.max) == 16);
+    // A run's own pick raises the run file's flag itself: the walk takes it (no group needed).
+    CHECK(WalkMaxLifeOf(16, std::nullopt, false, true).max == 16);
+    CHECK(WalkMaxLifeOf(16, 12, false, true).max == 16);  // a lower group value: nothing held
+    CHECK_FALSE(WalkMaxLifeOf(16, 12, false, true).held_story.has_value());
+    // Solo (no session: no group) and a hold lowering it (rows 136/137): the flag alone, as before.
+    CHECK(WalkMaxLifeOf(12, std::nullopt, false, false).max == 12);
+    CHECK(WalkMaxLifeOf(12, 56, true, false).max == 12);
+    CHECK_FALSE(WalkMaxLifeOf(12, 56, true, true).held_story.has_value());
+    CHECK_FALSE(WalkMaxLifeOf(std::nullopt, 56, false, false).max.has_value());  // the flag not read
+}
+
 TEST_CASE("objects: the host's older save lowers our Link's max life only while its reset hold lasts (rows 136/137)") {
     using CoopObjects::LoweredMaxLife;
     // 16 -> 12 (a container taken, then the host loaded a save from before the boss): life held to the new max.
