@@ -2652,7 +2652,7 @@ TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (t
           std::string::npos);
 }
 
-TEST_CASE("carry-fable S2: the seat ride's steps: bind, ONE ride call, pending, held, get off, unbind") {
+TEST_CASE("carry-fable S2: the seat ride's steps: bind, ONE ride call, held, get off, unbind") {
     using D = SeatRide::Do;
     SeatRide r;
     CHECK(r.Frame(false, false, false) == D::nothing);  // no carry: nothing, ever
@@ -2662,12 +2662,12 @@ TEST_CASE("carry-fable S2: the seat ride's steps: bind, ONE ride call, pending, 
     CHECK(r.Bound());
     CHECK(r.Frame(true, false, false) == D::ride);
     CHECK(r.RideTries() == 1);
-    // P0: the call is taken (rider state 1) and the mount lands frames later: no second call meanwhile.
-    for (int i = 0; i < 40; ++i) CHECK(r.Frame(true, false, false, false) == D::nothing);
-    CHECK(r.RideTries() == 1);
-    CHECK(r.WaitFrames() == 40);
+    // fix-epona-seat-p3-drop-0144: the game seats in the call (state 1, the link at rider+0x20 naming the host): the
+    // next frame rides the host, mounted; no second call.
     CHECK_FALSE(r.Mounted());
     CHECK(r.Frame(true, true, true, false) == D::nothing);
+    CHECK(r.RideTries() == 1);
+    CHECK(r.WaitFrames() == 0);
     CHECK(r.Mounted());  // this frame only
     for (int i = 0; i < 600; ++i) CHECK(r.Frame(true, true, true, false) == D::nothing);  // held: no call of ours
     CHECK_FALSE(r.Mounted());
