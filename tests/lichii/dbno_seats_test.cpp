@@ -10,6 +10,8 @@
 #include "coop_dbno_seats.h"
 
 namespace proto = coop::protocol;
+using CoopDbno::Event;
+using CoopDbno::Fallen;
 using CoopDbno::Guard;
 using CoopDbno::Input;
 using CoopDbno::LocalMember;
@@ -40,11 +42,13 @@ struct Pc {
     State first_state = State::up;
     std::optional<std::string> scene = "arena";
     Input::Run run{true, false, false};
+    bool third = false;   // S2: seat 2 (roster 3) up beside them
 
     std::vector<LocalMember> Members() const {
         std::vector<LocalMember> members;
         members.push_back(LocalMember{1, first_state, Vec3{0, 0, 0}});
         members.push_back(LocalMember{2, seat.Now(), Vec3{1, 0, 0}});
+        if (third) members.push_back(LocalMember{3, State::up, Vec3{1, 0, 0.5f}});
         return members;
     }
     // The game's Life step on the seat: `sum` asked, the Seat's answer taken.
@@ -192,11 +196,12 @@ TEST_CASE("dbno seats: the local team is everyone else of the PC, in our scene, 
     CHECK(team[0].number == 1);
     CHECK(team[0].in_game);
     CHECK(team[0].scene == std::optional<std::string>("arena"));
-    CHECK_FALSE(team[0].here);
+    CHECK(team[0].here);   // (S2, P5: the game draws it where it stands)
     CHECK_FALSE(team[0].out_of_run);
     CHECK(CoopDbno::Standing(team[0]));
     CHECK(team[1].number == 3);
     CHECK_FALSE(team[1].in_game);   // (no Link read)
+    CHECK_FALSE(team[1].here);
     CHECK(CoopDbno::LocalTeam(members, 1, std::string("arena")).size() == 2);
 }
 
@@ -210,4 +215,89 @@ TEST_CASE("dbno seats: the run's party counts this PC's seats, in the arena with
     CoopDbno::SetSeatsInPlay(2);
     CHECK(CoopDbno::SeatsInPlay() == 2);
     CoopDbno::SetSeatsInPlay(0);
+}
+
+// --- design-trial-seats-0145 S2: revive on one PC (holds straight into the Machine) ---
+
+namespace {
+// Holds by `from` on the seat each frame for `us`; whether it was revived, and by whom.
+std::pair<bool, std::uint8_t> HoldSeatFor(Pc& pc, std::uint64_t us, std::vector<std::uint8_t> from) {
+    for (std::uint64_t t = 0; t < us; t += kFrame) {
+        for (const std::uint8_t f : from) pc.seat.Hold(f, true, pc.now);
+        const SeatOut o = pc.SeatStep();
+        pc.FirstStep();
+        for (const Event e : o.out.events) {
+            if (e == Event::revived) return {true, o.out.by};
+        }
+    }
+    return {false, 0};
+}
+}  // namespace
+
+TEST_CASE("dbno seats S2: player 1 holding beside a downed seat revives it (by player 1's number), let go starts again") {
+    Pc pc;
+    pc.Frame();
+    pc.Hit(20);
+    pc.Frame();
+    REQUIRE(pc.seat.Now() == State::downed);
+    const std::uint64_t hold = pc.rules.ReviveUs();
+    CHECK_FALSE(HoldSeatFor(pc, hold / 2, {1}).first);
+    CHECK(pc.SeatStep().out.reviver == 1);
+    pc.seat.Hold(1, false, pc.now);
+    CHECK(pc.SeatStep().out.reviver == 0);   // (let go: the count is gone)
+    CHECK_FALSE(HoldSeatFor(pc, hold / 2 + kFrame, {1}).first);   // (half again is not the whole hold)
+    const auto [revived, by] = HoldSeatFor(pc, hold, {1});
+    CHECK(revived);
+    CHECK(by == 1);
+    CHECK(pc.seat.Now() == State::up);
+    CHECK(pc.seat_life == pc.rules.revive_life);
+}
+
+TEST_CASE("dbno seats S2: a seat's hold on player 1 counts in player 1's Machine (by the seat's number)") {
+    Pc pc;
+    pc.Frame();
+    pc.first_life = CoopDbno::kDownedLife;
+    pc.Frame(true);
+    REQUIRE(pc.first_state == State::downed);
+    bool revived = false;
+    std::uint8_t by = 0;
+    for (std::uint64_t t = 0; t < pc.rules.ReviveUs() + kS && !revived; t += kFrame) {
+        pc.first.Hold(2, true, pc.now);
+        pc.SeatStep();
+        const Output o = pc.FirstStep();
+        for (const Event e : o.events) {
+            if (e == Event::revived) revived = true, by = o.by;
+        }
+    }
+    CHECK(revived);
+    CHECK(by == 2);
+    CHECK(pc.first_state == State::up);
+}
+
+TEST_CASE("dbno seats S2: two holders on one seat: whoever began goes on, one reviver") {
+    Pc pc;
+    pc.third = true;
+    pc.Frame();
+    pc.Hit(20);
+    pc.Frame();
+    REQUIRE(pc.seat.Now() == State::downed);
+    CHECK_FALSE(HoldSeatFor(pc, 4 * kFrame, {3}).first);
+    CHECK(pc.SeatStep().out.reviver == 3);
+    const auto [revived, by] = HoldSeatFor(pc, pc.rules.ReviveUs() + kS, {3, 1});
+    CHECK(revived);
+    CHECK(by == 3);
+}
+
+TEST_CASE("dbno seats S2: the fallen a player of this PC may revive: the others downed, read, in our scene") {
+    const std::vector<LocalMember> members{{1, State::up, Vec3{0, 0, 0}},
+                                           {2, State::downed, Vec3{1, 0, 0}},
+                                           {3, State::spectating, Vec3{2, 0, 0}},
+                                           {4, State::downed, std::nullopt}};
+    const std::vector<Fallen> fallen = CoopDbno::LocalFallen(members, 1, std::string("arena"));
+    REQUIRE(fallen.size() == 1);
+    CHECK(fallen[0].number == 2);
+    CHECK(fallen[0].scene == std::optional<std::string>("arena"));
+    CHECK(fallen[0].position == Vec3{1, 0, 0});
+    CHECK(CoopDbno::LocalFallen(members, 2, std::string("arena")).empty());   // (never itself)
+    CHECK(CoopDbno::LocalFallen(members, 1, std::nullopt).empty());
 }

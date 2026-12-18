@@ -298,6 +298,17 @@ void Game::PadRead(int player) const {
     if (HasController(manager, CoopLocalInput::ControllerFor(player))) redirected.store(true, std::memory_order_relaxed);
 }
 
+std::uint64_t Game::HeldButtons(int player) const {
+    if (player < 1 || player > CoopLocalInput::kMostExtra || !deps_.main_base || !deps_.read) return 0;
+    std::uint64_t manager = 0, controller = 0;
+    std::uint32_t held = 0;
+    if (!deps_.read(deps_.main_base() + CoopLocalInput::addr::kControllerManager, &manager, 8) || manager == 0 ||
+        !deps_.read(manager + CoopLocalInput::ControllerSlot(CoopLocalInput::ControllerFor(player)), &controller, 8) ||
+        controller == 0 || !deps_.read(controller + CoopPlayerInput::addr::kPadHeld, &held, sizeof held))
+        return 0;
+    return NpadOfHeld(held);
+}
+
 void Game::SetStill(int player, bool still) {
     if (player < 1 || player > CoopLocalInput::kMostExtra) return;
     if (still_[Index(player)].exchange(still, std::memory_order_relaxed) != still)
@@ -479,6 +490,11 @@ bool HasSeats() {
 
 void SetStill(int player, bool still) {
     if (Game* game = Installed()) game->SetStill(player, still);
+}
+
+std::uint64_t HeldButtons(int player) {
+    const Game* game = Installed();
+    return game ? game->HeldButtons(player) : 0;
 }
 
 }  // namespace CoopLocalGame

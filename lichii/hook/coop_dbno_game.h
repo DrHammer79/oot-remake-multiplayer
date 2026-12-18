@@ -139,10 +139,29 @@ struct SeatsFrameIn {
     std::optional<std::int32_t> max_life;
     std::span<const Teammate> remotes;   // the session's players
     Input::Run run_now;                  // the frame's one wave start / revive-all
+    bool adult = false;                  // player 1's Link is Player_Adult (the seats are made at its age)
 };
-// Steps each seat in play in a run (its own Seat; dropped once it leaves play or the run is over). The seats as player
-// 1's teammates; empty with no run or no seat (then nothing else changes).
-std::vector<Teammate> SeatsFrame(const SeatsFrameIn& in);
+// design S2: one seat as player 1's screen names it and shows its down (the reviving ring).
+struct SeatShown {
+    std::uint8_t number = 0;     // its RosterNumber
+    std::string name;            // "Player <n>" unless the menu named it
+    State state = State::up;
+    std::uint8_t reviver = 0;    // its Machine's reviver now (0: none)
+    float progress = 0.0f;       // ... and the hold's share, 0 to 1
+    std::uint64_t left_us = 0;   // its bleed clock
+};
+struct SeatsOut {
+    std::vector<Teammate> team;       // the seats as player 1's teammates; empty with no run or no seat
+    std::vector<SeatShown> seats;
+    // design S2 (2): a seat's hold on player 1 (its RosterNumber, holding): player 1's Machine::Hold, no message.
+    std::vector<std::pair<std::uint8_t, bool>> first_holds;
+};
+// Steps each seat in play in a run (its own Seat; dropped once it leaves play or the run is over); with no run or no
+// seat, nothing (then nothing else changes).
+SeatsOut SeatsFrame(const SeatsFrameIn& in);
+// design S2 (2): a hold by player 1 (`from`: its RosterNumber) on seat `number` of this PC: that Seat's
+// Machine::Hold (the calc thread). False: no seat of ours goes by that number (a remote player's: the wire).
+bool HoldSeat(std::uint8_t number, std::uint8_t from, bool holding, std::uint64_t now_us);
 // The Life step hook (any game thread): whether `component` is our Link's or a seat's in a run (the hook asks LifeStep
 // only then). With no Seat: one compare, our Link's.
 bool GuardedComponent(std::uint64_t component);

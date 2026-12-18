@@ -844,15 +844,21 @@ void Crawl::SetHeld(CoopPuppet::Guest* guest, std::uint64_t actor) {
 }
 
 bool Crawl::SkipSlotPlay(std::uint64_t controller, std::int32_t slot, std::string_view command) {
-    if (controller == 0 || slot != 0 || controller != held_controller_.load(std::memory_order_acquire)) {
-        return false;  // (every other actor's play: one compare)
+    if (controller == 0 || slot != 0) {
+        return false;
+    }
+    if (controller != held_controller_.load(std::memory_order_acquire)) {
+        return SeatSkips(controller, 0, command);  // (every other actor's play: one compare, one load)
     }
     return SkipPlay(held_actor_.load(std::memory_order_acquire), slot, command);
 }
 
 bool Crawl::SkipPlay(std::uint64_t actor, std::int32_t slot, std::string_view command) {
-    if (actor == 0 || actor != held_actor_.load(std::memory_order_acquire) || slot != 0) {
+    if (actor == 0 || slot != 0) {
         return false;
+    }
+    if (actor != held_actor_.load(std::memory_order_acquire)) {
+        return SeatSkips(0, actor, command);
     }
     if (Riding(command)) {
         return false;  // a horse's (StepPose reads riding_ from it)
@@ -1014,6 +1020,11 @@ std::optional<CoopPuppet::Call> Crawl::Ask(CoopPuppet::Guest& guest, std::int32_
 
 std::optional<CoopPuppet::Call> Crawl::Play(CoopPuppet::Guest& guest, std::string_view command, float rate,
                                             std::uint64_t main_base) {
+    return PlayOn(guest, want_.actor, command, rate, main_base);
+}
+
+std::optional<CoopPuppet::Call> Crawl::PlayOn(CoopPuppet::Guest& guest, std::uint64_t actor, std::string_view command,
+                                              float rate, std::uint64_t main_base) {
     // (the lock is held; the block exists) The lying pose (kLyingPose, a child's kChildLyingPose) on our Link's slot 0
     // through the game's own play call, as the puppets play a command
     // (coop_puppet.cpp): +0 actor, +8 the name, +0x10 index 0, +0x14 rate,
@@ -1032,7 +1043,7 @@ std::optional<CoopPuppet::Call> Crawl::Play(CoopPuppet::Guest& guest, std::strin
     const float unset = -1.0f;
     const float fade_in = CoopPuppet::addr::FadeInFrames(rate);
     const std::int32_t index = 0;
-    std::memcpy(request.data() + 0x00, &want_.actor, 8);
+    std::memcpy(request.data() + 0x00, &actor, 8);
     std::memcpy(request.data() + 0x08, &text, 8);
     std::memcpy(request.data() + 0x10, &index, 4);
     std::memcpy(request.data() + CoopPuppet::addr::kPlayRate, &rate, 4);
@@ -1487,6 +1498,9 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
         for (auto& [n, h] : puppets_) {
             h.tried = false;
         }
+        for (auto& [k, s] : seats_) {
+            s.shield.tried = s.unseen.tried = s.pose_tried = false;
+        }
         // fix-dbno-world-check-no-work-0144: our Link as the game keeps him now. With no component table or no work,
         // every game function we call on him (the world checks: main+0x7f76b0 writes [work+0x1c34]) or his BSA would
         // run on a gone body: nothing this frame, the down's holds on him end.
@@ -1529,6 +1543,32 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
             }
             Note("the game's perception emitter " + std::string(pending_on_ ? "off" : "on again") + " for player " +
                  std::to_string(pending_number_) + "'s puppet: " + (pending_on_ ? "they are " + pending_why_ : "they are back"));
+            break;
+        }
+        case Pending::seat: {
+            const auto it = seats_.find(pending_seat_);
+            if (it == seats_.end()) {
+                break;  // (it left play meanwhile: its components went with its Player)
+            }
+            SeatHold& s = it->second;
+            const std::string who = "local seat " + std::to_string(pending_seat_);
+            if (pending_seat_kind_ == Pending::pose) {
+                ++counts_.seat_poses;
+                if (counts_.seat_poses <= 4 || counts_.seat_poses % 100 == 0) {
+                    Note(who + ": the game's AS '" + std::string(pending_rate_ == kPlayRate && s.want.adult && !s.want.lying
+                                                                     ? kStandUpPose
+                                                                     : s.want.adult ? kLyingPose : kChildLyingPose) +
+                         "' played on slot 0 (" + (s.want.lying ? "lying" : "getting up") + "; " +
+                         std::to_string(counts_.seat_poses) + " seat plays so far)");
+                }
+                break;
+            }
+            Hold& h = pending_seat_kind_ == Pending::shield ? s.shield : s.unseen;
+            h.on_at = pending_on_ ? pending_at_ : 0;
+            Note(who + ": " +
+                 (pending_seat_kind_ == Pending::shield ? "the game's invincibility (no reaction) " : "the game's perception emitter ") +
+                 (pending_seat_kind_ == Pending::shield ? (pending_on_ ? "on" : "off") : (pending_on_ ? "off" : "on again")) +
+                 (s.want.lying ? ": downed" : ": up"));
             break;
         }
         case Pending::pose:
@@ -1651,6 +1691,9 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
     for (const auto& [n, h] : puppets_) {
         puppets_held = puppets_held || h.on_at != 0;
     }
+    for (const auto& [k, s] : seats_) {  // (design-trial-seats-0145 S2: a seat down, or one of its keys still on)
+        puppets_held = puppets_held || s.want.lying || s.posed || s.shield.on_at != 0 || s.unseen.on_at != 0;
+    }
     const bool need_block = want_.lying || want_.shielded || shield_.on_at != 0 || unseen_.on_at != 0 || stand_due_ ||
                             want_.lying != was_lying_ || puppets_held || standing_ || releases_left_ > 0;
     if (block_ == 0) {
@@ -1676,6 +1719,9 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
         }
     }
     if (auto c = StepPuppets(guest, main_base)) {
+        return c;
+    }
+    if (auto c = StepSeats(guest, main_base)) {
         return c;
     }
     if (auto c = StepWorld(guest, main_base)) {
@@ -1810,7 +1856,148 @@ bool Crawl::PuppetUnseen(std::uint8_t number) const {
 
 Crawl::Counts Crawl::Totals() const {
     std::lock_guard lock(mutex_);
-    return counts_;
+    Counts c = counts_;
+    c.seat_plays_skipped = seat_plays_skipped_.load(std::memory_order_relaxed);
+    return c;
+}
+
+// --- design-trial-seats-0145 S2: the seats' downed bodies ---
+
+void Crawl::WantSeats(const std::vector<SeatBody>& seats) {
+    std::lock_guard lock(mutex_);
+    for (auto it = seats_.begin(); it != seats_.end();) {
+        const int k = it->first;
+        const bool named = std::any_of(seats.begin(), seats.end(), [k](const SeatBody& b) { return b.seat == k; });
+        if (named) {
+            ++it;
+            continue;
+        }
+        SetSeatHeld(nullptr, k, 0, false);  // (it left play: its Player, and the keys in its components, are gone)
+        it = seats_.erase(it);
+    }
+    for (const SeatBody& b : seats) {
+        if (b.seat < 1 || b.seat > kMostSeatBodies) {
+            continue;
+        }
+        SeatHold& s = seats_[b.seat];
+        if (s.want.actor != b.actor) {
+            s.posed = false;  // (another Player: a scene's new one was never laid down)
+            s.releases_left = 0;
+        }
+        if (s.want.lying && !b.lying && s.posed) {
+            s.releases_left = kMaxReleases;  // (up: the adult's stand-up from the held pose)
+        }
+        s.want = b;
+    }
+}
+
+bool Crawl::SeatsHeld() const {
+    std::lock_guard lock(mutex_);
+    for (const auto& [k, s] : seats_) {
+        if (s.want.lying || s.posed || s.shield.on_at != 0 || s.unseen.on_at != 0) return true;
+    }
+    return false;
+}
+
+void Crawl::SetSeatHeld(CoopPuppet::Guest* guest, int seat, std::uint64_t actor, bool child) {
+    // (the lock is held) The controller is read again each frame the seat is held (a new Player: another).
+    const auto i = static_cast<std::size_t>(seat - 1);
+    seat_held_child_[i].store(child, std::memory_order_release);
+    seat_held_controller_[i].store(actor != 0 && guest ? ReadAsController(*guest, actor) : 0, std::memory_order_release);
+    seat_held_actor_[i].store(actor, std::memory_order_release);
+    bool any = false;
+    for (const auto& a : seat_held_actor_) {
+        any = any || a.load(std::memory_order_acquire) != 0;
+    }
+    seats_held_.store(any, std::memory_order_release);
+}
+
+bool Crawl::SeatSkips(std::uint64_t controller, std::uint64_t actor, std::string_view command) noexcept {
+    if (!seats_held_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    for (std::size_t i = 0; i < seat_held_actor_.size(); ++i) {
+        const bool mine = controller != 0 ? controller == seat_held_controller_[i].load(std::memory_order_acquire)
+                                          : actor != 0 && actor == seat_held_actor_[i].load(std::memory_order_acquire);
+        if (!mine) {
+            continue;
+        }
+        if (Riding(command) || command == (seat_held_child_[i].load(std::memory_order_acquire) ? kChildLyingPose
+                                                                                               : kLyingPose)) {
+            return false;  // (a horse's, or the held pose itself: our own play)
+        }
+        seat_plays_skipped_.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
+    return false;
+}
+
+std::optional<CoopPuppet::Call> Crawl::StepSeats(CoopPuppet::Guest& guest, std::uint64_t main_base) {
+    // (the lock is held; the block exists) Each seat: its shield, its unseen key, then its pose.
+    for (auto& [k, s] : seats_) {
+        const auto call = [&](std::optional<CoopPuppet::Call> c, Pending kind) {
+            if (c) {
+                pending_ = Pending::seat;
+                pending_seat_ = k;
+                pending_seat_kind_ = kind;
+            }
+            return c;
+        };
+        if (!s.shield.tried) {
+            if (auto c = call(Step(guest, s.shield, Pending::shield, s.want.life, main_base, s.want.lying),
+                              Pending::shield)) {
+                return c;
+            }
+        }
+        if (!s.unseen.tried) {
+            if (auto c = call(Step(guest, s.unseen, Pending::unseen, s.want.emitter, main_base, s.want.lying),
+                              Pending::unseen)) {
+                return c;
+            }
+        }
+        if (s.pose_tried) {
+            continue;
+        }
+        s.pose_tried = true;
+        const std::uint64_t actor = s.want.actor;
+        const std::optional<AsSlot> slot =
+            actor != 0 && (s.want.lying || s.posed) ? ReadSlot0(guest, actor) : std::nullopt;
+        const bool hold = s.want.lying && actor != 0 && !(slot && Riding(slot->name));
+        SetSeatHeld(&guest, k, hold ? actor : 0, !s.want.adult);
+        if (hold) {
+            const std::string_view pose = s.want.adult ? kLyingPose : kChildLyingPose;
+            const bool shown = slot && slot->name == pose && (!s.want.adult || slot->rate == kHeldRate);
+            if (!shown) {
+                s.posed = true;
+                if (auto c = call(PlayOn(guest, actor, pose, s.want.adult ? kHeldRate : kPlayRate, main_base),
+                                  Pending::pose)) {
+                    pending_rate_ = s.want.adult ? kHeldRate : kPlayRate;
+                    pending_child_ = false;
+                    return c;
+                }
+            }
+            continue;
+        }
+        if (!s.posed || s.want.lying) {
+            continue;
+        }
+        // Up: an adult held in kLyingPose gets up by the game's own stand-up, played on (again while slot 0 still
+        // shows the held one); anything else on slot 0: the game's own plays, the down is over for the body.
+        if (s.want.adult && s.releases_left > 0 && slot && AdultLyingCommand(slot->name)) {
+            if (slot->rate == kHeldRate) {
+                --s.releases_left;
+                if (auto c = call(PlayOn(guest, actor, kStandUpPose, kPlayRate, main_base), Pending::pose)) {
+                    pending_rate_ = kPlayRate;
+                    pending_child_ = false;
+                    return c;
+                }
+            }
+            continue;
+        }
+        s.posed = false;
+        s.releases_left = 0;
+    }
+    return std::nullopt;
 }
 
 std::vector<std::string> Crawl::TakeNotes() {
