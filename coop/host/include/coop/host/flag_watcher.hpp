@@ -124,7 +124,14 @@ struct FlagStats {
   std::uint64_t table_resets = 0;      // host: of those, sent as the whole table in FLAG_RESET after its save load
   std::uint64_t own_save_kept = 0;     // player: a save load with no group values known yet: our save's values kept
   std::uint64_t run_frames = 0;        // 1/60 s in a Trial of Courage run (set_run): nothing sent or written
-  std::uint64_t run_dropped = 0;       // flag messages received in a run: dropped
+  std::uint64_t run_dropped = 0;       // flag messages received in a run: dropped (FLAG_ORIGIN, FLAG_SET)
+  // rca-trial-outsider-flags-0144: what others stated meanwhile, kept for the story save (away_) and given to it
+  // once at home through the live paths.
+  std::uint64_t run_kept = 0;          // flag messages received in a run: kept in the away record
+  std::uint64_t away_given = 0;        // ways home that gave the record (also an empty one)
+  std::uint64_t away_entries = 0;      // the last way home: group changes given
+  std::uint64_t away_exact = 0;        // of those: keys a FLAG_RESET named (written exactly)
+  std::uint64_t away_counts = 0;       // of those: count changes the host added
 };
 
 class FlagWatcher {
@@ -628,7 +635,9 @@ class FlagWatcher {
   // and writes nothing received (a load window without its one-minute line): the host's FLAG_RESET after its run
   // file's load included. Off again (after the story save's load window): a re-base, the next read is the
   // baseline, nothing sent for what the run file and the story save differ in. Every game sets it before its trip
-  // to the title (the hook: CoopRogue::FlagsLocal).
+  // to the title (the hook: CoopRogue::FlagsLocal). What other games stated while on is kept (away_), not
+  // written: the first frame home after the baseline (no load window, no held snapshot) hands it to the story save
+  // through the live paths, once (rca-trial-outsider-flags-0144).
   void set_run(bool on);
   bool run() const { return run_; }
   // How long (1/60 s) the snapshot has been held, and the load window open; 0 when not.
@@ -890,6 +899,26 @@ class FlagWatcher {
   std::size_t learned_ = 0;
   bool learn_ = false;
   std::vector<Incoming> queue_;
+  // rca-trial-outsider-flags-0144: the away record. Order-free, one entry per key: the last value of each; a key a
+  // FLAG_RESET named stays exact with its last value; the host's count deltas summed; a whole join snapshot (a
+  // reconnect in the run) replaces it. Kept over set_run(false)'s reset(), cleared by a reconnect's reset().
+  struct Away {
+    bool due = false;                           // home: given by the first frame that may (frame())
+    bool read = false;                          // home: the story save's baseline read (a diff() since)
+    std::optional<protocol::FlagLoad> load;     // the server's join number before the snapshot
+    std::optional<Table> snapshot;              // a whole join snapshot
+    Table parts;                                // one coming in parts
+    std::uint16_t next_part = 0;
+    std::uint16_t part_count = 0;
+    Table exact;                                // FLAG_RESET keys
+    std::uint32_t reset_load = 0;               // the highest FLAG_RESET load number
+    Table states;                               // FLAG_STATE values (not exact)
+    Table deltas;                               // host: count deltas, summed
+    std::uint8_t from = 0;                      // the sender of the last kept FLAG_STATE/FLAG_RESET
+  };
+  Away away_;
+  void keep_away(Incoming& message);              // in a run: folds one message into away_
+  void give_away(std::vector<Incoming>& queue);   // home: away_ as messages, first in the frame's queue
   // The chat notices (take_received).
   void note_received(const FlagKey& key, const protocol::FlagEntry& before, const protocol::FlagEntry& after);
   std::uint8_t from_ = 0;  // who sent the message being applied
