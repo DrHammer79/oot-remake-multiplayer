@@ -88,6 +88,8 @@ public:
     // design S2 (2): a hold by a player of this PC (`from`: its RosterNumber), straight into this Seat's Machine (the
     // calc thread, as the frame): never a message. Counted from the next frame, as a DBNO_REVIVE is.
     void Hold(std::uint8_t from, bool holding, std::uint64_t now_us) { machine_.Hold(from, holding, now_us); }
+    // design S3: a newcomer to the session learns the seat's state with its next frame (as player 1's TellAgain).
+    void TellAgain() { machine_.TellAgain(); }
 
 private:
     Machine machine_;
@@ -97,6 +99,27 @@ private:
     bool move_asked_ = false;  // the frame's own
     std::atomic<State> state_{State::up};
 };
+
+// design S3 (3): a DBNO_REVIVE that reached this game counts in the Machine its target names: a seat of ours (by its
+// session number, CoopLocalNet::SeatNumbers) is that Seat's; any other (our own number, every revive before S3) is
+// player 1's.
+enum class HoldFor : std::uint8_t { first, seat };
+constexpr HoldFor RouteHold(std::uint8_t target, std::span<const std::uint8_t> seat_numbers) {
+    for (const std::uint8_t n : seat_numbers) {
+        if (n != 0 && n == target) return HoldFor::seat;
+    }
+    return HoldFor::first;
+}
+// design S2 (2) + S3 (3): where a seat's own hold goes: player 1 (members.front(): its Machine::Hold), another member of
+// this PC (that Seat's Hold), or a player of another PC (DBNO_REVIVE in the seat's envelope).
+enum class HoldTo : std::uint8_t { first, seat, wire };
+constexpr HoldTo SeatHoldTo(std::uint8_t target, std::span<const LocalMember> members) {
+    if (!members.empty() && target == members.front().number) return HoldTo::first;
+    for (const LocalMember& m : members) {
+        if (m.number == target) return HoldTo::seat;
+    }
+    return HoldTo::wire;
+}
 
 // design S1 (8): this PC's seats are players of the run, in its arena when player 1 is (made beside player 1).
 struct PartyCount {
