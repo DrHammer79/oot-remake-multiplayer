@@ -1830,5 +1830,95 @@ class PackTail(unittest.TestCase):
             self.assertNotIn(pr.PACK_TAIL_HEADING, rep2[2])
 
 
+class FaultMap(unittest.TestCase):
+    """build-devlost-fault-map-0144 (patches-v4 0086): start.sh sets RX_VK_FAULT_MAP=1 for the game only when one of the newest
+    5 crash records of its game folders (pending or sent) says the GPU device was lost; a player's own value is kept; and the
+    renderer's 'vk: fault map:' start line is among a device-lost record's GPU lines."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.root = Path(self._td.name)
+        self.kit_dir = self.root / "kit"
+        (self.kit_dir / "logs").mkdir(parents=True)
+        self.game = self.root / "game"
+        self.pend = self.game / "diagnostics" / "bug-reports" / "pending"
+        self.pend.mkdir(parents=True)
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def rec(self, name, reason, folder=None, extra=""):
+        p = (folder or self.pend) / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"when: 2026-12-18T10:00:00Z\nreason: {reason}\nrun_id: {'a' * 32}\n{extra}", encoding="utf-8")
+        return p
+
+    def test_none_or_other_reasons(self):
+        self.assertFalse(pr.devlost_recent([self.game]))
+        self.rec("crash-20261218T100000Z.txt", "exception")
+        self.rec("crash-20261218T110000Z.txt", "hos_fatal")
+        self.rec("unclean-20261218T120000Z.txt", "ended without a clean exit", extra="log_tail_device_lost: no\n")
+        self.assertFalse(pr.devlost_recent([self.game]))
+        # (the words in another line, not the reason: no)
+        self.rec("crash-20261218T130000Z.txt", "exception", extra="note: device lost\n")
+        self.assertFalse(pr.devlost_recent([self.game]))
+
+    def test_device_lost_record(self):
+        self.rec("crash-20261218T100000Z.txt", "device lost")
+        self.assertTrue(pr.devlost_recent([self.game]))
+
+    def test_unclean_device_lost(self):
+        self.rec("unclean-20261218T100000Z.txt", "ended without a clean exit", extra="log_tail_device_lost: yes\n")
+        self.assertTrue(pr.devlost_recent([self.game]))
+
+    def test_sent_record_counts(self):
+        self.rec("crash-20261218T100000Z.txt", "device lost", folder=self.pend.parent / "sent")
+        self.assertTrue(pr.devlost_recent([self.game]))
+
+    def test_only_the_newest_five(self):
+        self.rec("crash-20261218T090000Z.txt", "device lost")
+        for h in range(10, 15):
+            self.rec(f"crash-20261218T{h}0000Z.txt", "exception")
+        self.assertFalse(pr.devlost_recent([self.game]))
+        self.rec("crash-20261218T150000Z.txt", "device lost")
+        self.assertTrue(pr.devlost_recent([self.game]))
+
+    def test_command(self):
+        old = pr.Kit.game_dirs
+        self.addCleanup(setattr, pr.Kit, "game_dirs", old)
+        pr.Kit.game_dirs = lambda kit: [self.game]
+        self.assertEqual(pr.main(["--kit", str(self.kit_dir), "fault-map"]), 1)
+        self.rec("crash-20261218T100000Z.txt", "device lost")
+        self.assertEqual(pr.main(["--kit", str(self.kit_dir), "fault-map"]), 0)
+
+    def test_start_sh_sets_it_only_then(self):
+        sh = (Path(__file__).resolve().parent.parent / "kit" / "linux-longshot" / "scripts" / "start.sh").read_text(encoding="utf-8")
+        at = sh.index("fault-map")
+        block = sh[sh.rindex("\n    if ", 0, at):sh.index("\n    fi\n", at)]
+        self.assertIn("[[ -z @@{RX_VK_FAULT_MAP+x} ".replace("@@", "$"), block)   # (a player's own value, even empty or 0, is kept)
+        self.assertIn('"$py" -I -B "$KIT/scripts/problem_report.py" --kit "$KIT" fault-map', block)
+        self.assertIn("export RX_VK_FAULT_MAP=1", block)
+        self.assertEqual(sh.count("RX_VK_FAULT_MAP=1"), sh.count("export RX_VK_FAULT_MAP=1"))   # (set nowhere else)
+        # (before the game starts: after the kit's own exports, before local co-op's games or the solo start)
+        self.assertLess(sh.index("export LONGSHOT_NO_UPDATE_CHECK=1"), at)
+        self.assertLess(at, sh.index("export OOT_COOP_KIT_START=1"))
+
+    def test_start_line_among_gpu_lines(self):
+        self.assertIn("vk: fault map:", pr.DEVLOST_GPU_FIRST)
+        log = self.game / "longshot_log.txt"
+        log.write_text("\r\n".join([f"[hos host] run_id: {'a' * 32}",
+                                    "[hos Presentation Thread] vk: fault map: on (the GPU address ranges bound and the last 256 unbound, "
+                                    "named at a device fault; RX_VK_FAULT_MAP)"]
+                                   + [f"[hos host] line {i}" for i in range(1, 80)]
+                                   + ["[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)",
+                                      "[hos Presentation Thread] vk: device lost: 2 checkpoints (9000 markers set)"]), encoding="utf-8")
+        rec = self.rec("crash-20261218T100000Z.txt", "device lost")
+        old = pr.kernel_lines_read
+        self.addCleanup(setattr, pr, "kernel_lines_read", old)
+        pr.kernel_lines_read = lambda t0, t1: None
+        tail, gpu = pr.devlost_lines(rec, [str(log)])
+        self.assertIn("vk: fault map: on (", "\n".join(gpu))
+
+
 if __name__ == "__main__":
     unittest.main()
