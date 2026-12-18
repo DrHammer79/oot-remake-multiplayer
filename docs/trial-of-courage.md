@@ -21,7 +21,8 @@ in a game from start to end. A report with your log helps (Report a problem).
 ## The run
 
 - A short countdown, then waves. The screen shows the wave, the time, the kills and the party's level bar.
-- Some enemies are elites: more life, harder hits, more experience.
+- Some enemies are elites: more life, harder hits, more experience. An elite shows it with the enemy's own effect:
+  a Torch Slug's eyes glow red, a Gibdo's or ReDead's eyes light up. Only these kinds can be elites.
 - A level up opens a pick screen with cards; enemies cannot hurt you while it is open.
 - Every 10th wave is a boss wave.
 - A player who falls can be revived by the others. When nobody in the arena is standing, the run is over.

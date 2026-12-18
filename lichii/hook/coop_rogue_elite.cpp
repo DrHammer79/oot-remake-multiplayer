@@ -42,8 +42,25 @@ Percents PercentsOf(unsigned wave, bool elite) {
     return {static_cast<std::uint16_t>(life), static_cast<std::uint16_t>(damage)};
 }
 
+namespace {
+// The N4 scan's tells (coop_rogue_elite.h): the kind's actor, its own ELink user's key.
+struct Tell {
+    std::string_view actor;
+    std::string_view key;
+};
+constexpr Tell kTells[] = {
+    {"Enemy_TorchSlug", "Eye_Red"},
+    {"Enemy_Gibdo", "EyeLight_Omen"},
+    {"Enemy_ReDead", "EyeLight_Omen"},
+};
+}  // namespace
+
 std::optional<std::string_view> TellKey(std::string_view actor) {
-    (void)actor;   // N4 not scanned (no romfs on the builder's PC): no kind has a lasting key yet.
+    for (const Tell& t : kTells) {
+        if (t.actor == actor) {
+            return t.key;
+        }
+    }
     return std::nullopt;
 }
 

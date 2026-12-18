@@ -156,8 +156,9 @@ std::vector<Make> Plan(std::uint64_t seed, unsigned wave, unsigned players, Plan
             return out;
         }
         const unsigned cost = kKinds[*pick].cost;
-        const bool elite =
-            CoopRogueElite::IsElite(seed, w, static_cast<std::uint32_t>(out.size()), cost, left);
+        // N4: only a kind with a tell (its own lasting effect key) is ever an elite (coop_rogue_elite.h).
+        const bool elite = CoopRogueElite::HasTell(kKinds[*pick].actor) &&
+                           CoopRogueElite::IsElite(seed, w, static_cast<std::uint32_t>(out.size()), cost, left);
         out.push_back({*pick, elite});
         left -= CoopRogueElite::Spend(cost, elite);
     }
