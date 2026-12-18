@@ -1148,7 +1148,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     if (const auto line = CoopBossSisters::Step(
             CoopBossOrders::TheTable(), CoopBossNative::TheTable(), CoopBrainState::TheTable(),
             session == nullptr || event_running || in_menu || CoopDbno::OurState() != CoopDbno::State::up ||
-                CoopBossShield::TheFight().Held() != 0)) {
+                CoopBossShield::TheFight().Held() != 0,
+            position)) {
         LOG_INFO(Core, "coop: {}", *line);
     }
 }

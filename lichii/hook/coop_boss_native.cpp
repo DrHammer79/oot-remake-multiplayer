@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -537,12 +538,16 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         Note(b.name + ": its AI did not run its body as a copy: it chooses again");
                     }
                 }
-                if (e.role == Role::copy && b.role == Role::owner && e.rechoose && IsTwinrovaSister(b.name) && !OwnTime(e) &&
+                if (e.role == Role::copy && b.role == Role::owner && IsTwinrovaSister(b.name) && !OwnTime(e) &&
                     FightRuns(e, NotBegun(b.name))) {
                     // build-twinrova-sisters-idle-0144 P1: the move that set her lock flag does not run here any more,
                     // so nothing would clear it, and her manager waits for that. Her next circling move sets it again.
                     // Mid-fight only: never in an event, her death or the merge (life 0), or before her fight began.
-                    e.unlock_until = steps_ + kUnlockWaitSteps;
+                    // build-twinrova-idle-2-0144 A: on EVERY take-over of hers, not only a re-choice: on 12-17 each one
+                    // took the resume or the row-178 branch (no `rechoose`) and P1 ran in no try.
+                    if (e.rechoose) {
+                        e.unlock_until = steps_ + kUnlockWaitSteps;  // (her brain verb waits for the clear)
+                    }
                     lock_clears_.push_back(b.actor);
                 }
                 EndStartHold(e, "role changed");
@@ -731,8 +736,12 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             Note(b.name + ": its roll as ours is over ('" + b.animation +
                  "'): its AI chooses again from there (row 361)");
         }
+        if (b.role == Role::owner && b.attacking == true && e.seen_attacking != true && IsTwinrovaSister(b.name)) {
+            ++sister_attacks_;  // build-twinrova-idle-2-0144 B: a sister of ours starts an attack (TakeSisterAttackStarts)
+        }
         e.seen_animation = b.animation;  // (boss-3p G1: EndSession's made-ours plan)
         e.seen_attacking = b.attacking;
+        e.seen_position = b.position;
         e.released = false;
         next.emplace(b.bsa, std::move(e));
     }
@@ -3246,15 +3255,47 @@ bool Table::FightRuns(std::uint64_t actor) const {
     return e != nullptr && FightRuns(*e, NotBegun(e->name));
 }
 
-bool Table::ChooseAgain(std::uint64_t actor) {
+bool Table::ChooseAgain(std::uint64_t actor, std::uint64_t wait) {
     std::lock_guard lock(mutex_);
     Entry* e = FindActor(actor);
     if (e == nullptr || e->role != Role::owner || !FightRuns(*e, NotBegun(e->name))) {
         return false;
     }
     e->rechoose = true;
-    e->unlock_until = steps_ + kUnlockWaitSteps;
+    e->unlock_until = steps_ + std::max(wait, kUnlockWaitSteps);
     return true;
+}
+
+std::uint64_t Table::TakeSisterAttackStarts() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(sister_attacks_, 0);
+}
+
+bool Table::OwnsFight(std::uint64_t actor) const {
+    std::lock_guard lock(mutex_);
+    const Entry* e = FindActor(actor);
+    return e != nullptr && e->role == Role::owner && FightRuns(*e, NotBegun(e->name));
+}
+
+std::string Table::StateLine(std::uint64_t actor) const {
+    std::lock_guard lock(mutex_);
+    const Entry* e = FindActor(actor);
+    if (e == nullptr) {
+        return "not listed";
+    }
+    std::string out = std::string(e->role == Role::owner ? "ours" : "a copy") + ", brain " +
+                      std::to_string(e->hold_brain) + " action " +
+                      (e->hold_action ? std::to_string(*e->hold_action) : std::string("?")) + " '" +
+                      e->seen_animation + "' at ";
+    if (e->seen_position) {
+        char at[64];
+        std::snprintf(at, sizeof at, "(%.0f, %.0f, %.0f)", (*e->seen_position)[0], (*e->seen_position)[1],
+                      (*e->seen_position)[2]);
+        out += at;
+    } else {
+        out += "?";
+    }
+    return out;
 }
 
 std::size_t Table::EarlyBsas() const {
