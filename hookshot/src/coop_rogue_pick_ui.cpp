@@ -60,6 +60,12 @@ constexpr std::array<lv::Row, 9> kDevTable{{
 constexpr std::array<const char*, kDevTable.size()> kDevPictures{
     "Item_Bomb", "Item_DinFire", "Item_DekuNut", "Item_Bombchu", "Item_Bottle_RedPotion", "Item_FairyBless_MP",
     "Item_Bottle_Milk", "Item_Bottle_GreenPotion", "Item_Quiver_Small"};   // (the stand-ins of PictureOf)
+static_assert([] {   // (fault 12: a dev row with no picture is an empty frame; a row added without one fails here)
+    for (const char* p : kDevPictures) {
+        if (p == nullptr || p[0] == '\0') return false;
+    }
+    return true;
+}());
 
 std::string NameOf(std::uint8_t id) {
     for (const lv::Row& r : kDevTable) {
