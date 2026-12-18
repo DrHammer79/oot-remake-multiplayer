@@ -5,10 +5,13 @@ stays and blocks the next start of the same home (ingame-proofs-0144-17: the tes
 relaunch closes the watchers of the game it starts again, and only theirs (never another game's), with the window's
 own close (CloseMainWindow), never Enter: the dialog's default button, Report, opens a browser.
 """
+import os
 import re
-import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "hookshot"))
+import hs  # noqa: E402  (run_quiet: no console window flashes, test_no_window)
 
 WATCH = re.compile(r"--crash-watch[\s=]+\"?(\d+)")
 WINDOWS = sys.platform == "win32"
@@ -17,8 +20,8 @@ LIST_PS = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like 
 
 
 def _ps(command, timeout=30):
-    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command], capture_output=True,
-                       text=True, timeout=timeout)
+    r = hs.run_quiet(["powershell", "-NoProfile", "-NonInteractive", "-Command", command], capture_output=True,
+                     text=True, timeout=timeout)
     return r.stdout
 
 
