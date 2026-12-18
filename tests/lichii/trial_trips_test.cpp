@@ -52,6 +52,7 @@
 #include "coop_boss.h"
 #include "coop_boundary.h"
 #include "coop_core_switches.h"
+#include "coop_enemy_forms_game.h"
 #include "coop_every.h"
 #include "coop_gold_mode.h"
 #include "coop_hook.h"
