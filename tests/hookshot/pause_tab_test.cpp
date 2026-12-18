@@ -2987,6 +2987,117 @@ TEST_CASE("pause tab: a sound whose game call could not be made is kept for the 
     CHECK(p.TakeStripSound() == nullptr);
 }
 
+// build-trial-again-reask-0144 (fault 15b): the drive to the title (ToTitleDrive), replayed from the tester's log
+// (keep-ip21-again-title-twice): the question answered, the game's own trip slow, a second ask, the title held by its
+// event, the loads, the arena.
+namespace {
+using Drive = CoopPauseTab::ToTitleDrive;
+Drive::In Walk(std::uint64_t now) {   // (the pause menu up on System, the cursor on Title Screen)
+    Drive::In in;
+    in.now = now;
+    in.seen = in.open = in.on_system = in.on_title_button = true;
+    return in;
+}
+Drive::In Quiet(std::uint64_t now, bool title = false, bool event = false, bool map_change = false) {
+    Drive::In in;
+    in.now = now;
+    in.title = title, in.event = event, in.map_change = map_change, in.underway = map_change;
+    return in;
+}
+// Walked to the question and answered at the end; returns the time.
+std::uint64_t Answer(Drive& d, std::uint64_t now) {
+    for (int i = 0; i < 10 && d.Phase() == 1; ++i, now += 50) d.Step(Walk(now));
+    REQUIRE(d.Phase() == 2);
+    d.Answered(now, true);
+    return now;
+}
+}  // namespace
+
+TEST_CASE("build-trial-again-reask-0144 T1: a slow title after the answer: no second ask, nothing pressed after it") {
+    Drive d;
+    std::uint64_t now = 100000;
+    REQUIRE(d.Ask(now));
+    now = Answer(d, now);
+    CHECK(d.Phase() == 3);
+    for (int i = 0; i < 62; ++i, now += 50) d.Step(Quiet(now));   // 3.1 s: the game's trip, no title yet
+    const bool second = d.Ask(now);   // (the trial's AskTitleAgain: GoingToTitle false before)
+    CHECK_FALSE(second);
+    CHECK(d.Phase() == 3);
+    for (int i = 0; i < 100; ++i, now += 50) d.Step(Quiet(now, true, true));   // the title, its event
+    CHECK(d.Phase() == 0);
+    CHECK(d.End() == CoopPauseTab::ToTitleEnd::arrived);
+    int pressed = 0;
+    for (int i = 0; i < 200; ++i, now += 50) {   // the loads (map changes), then the arena's wave 1
+        if (d.Phase() == 0) continue;
+        const auto out = d.Step(Quiet(now, false, false, i < 100));
+        if (out.tap != Drive::Tap::over && out.tap != Drive::Tap::hold && out.tap != Drive::Tap::none) ++pressed;
+    }
+    CHECK(pressed == 0);
+    CHECK(d.Phase() == 0);
+}
+
+TEST_CASE("build-trial-again-reask-0144 T2: the title up while an event holds: the way there is over") {
+    Drive d;
+    std::uint64_t now = 5000;
+    REQUIRE(d.Ask(now));
+    auto out = d.Step(Quiet(now += 50, false, true));
+    CHECK(out.tap == Drive::Tap::hold);
+    out = d.Step(Quiet(now += 50, true, true));
+    CHECK(out.tap == Drive::Tap::over);
+    CHECK(out.line == Drive::Line::title_up);
+    CHECK(d.Phase() == 0);
+    CHECK(d.End() == CoopPauseTab::ToTitleEnd::arrived);
+    // answered, the title inside 3 s: over at the title, as today
+    REQUIRE(d.Ask(now += 50));
+    now = Answer(d, now);
+    d.Step(Quiet(now += 1000));
+    CHECK(d.Phase() == 3);
+    out = d.Step(Quiet(now += 50, true));
+    CHECK(d.Phase() == 0);
+    CHECK(d.End() == CoopPauseTab::ToTitleEnd::arrived);
+}
+
+TEST_CASE("build-trial-again-reask-0144 T3: Cancel drops a drive on the way to the question, never an answered one") {
+    Drive d;
+    std::uint64_t now = 5000;
+    CHECK_FALSE(d.Cancel());
+    REQUIRE(d.Ask(now));
+    CHECK(d.Cancel());
+    CHECK(d.Phase() == 0);
+    CHECK(d.End() == CoopPauseTab::ToTitleEnd::dropped);
+    REQUIRE(d.Ask(now += 50));
+    d.Step(Walk(now += 50));
+    d.Step(Walk(now += 200));
+    REQUIRE(d.Phase() == 2);
+    CHECK(d.Cancel());
+    CHECK(d.Phase() == 0);
+    REQUIRE(d.Ask(now += 50));
+    now = Answer(d, now);
+    CHECK_FALSE(d.Cancel());
+    CHECK(d.Phase() == 3);
+    CHECK(d.End() == CoopPauseTab::ToTitleEnd::running);
+}
+
+TEST_CASE("build-trial-again-reask-0144 T4: an answer not taken walks again, an answered title that never comes gives up") {
+    Drive d;
+    std::uint64_t now = 5000;
+    REQUIRE(d.Ask(now));
+    for (int i = 0; i < 10 && d.Phase() == 1; ++i, now += 50) d.Step(Walk(now));
+    REQUIRE(d.Phase() == 2);
+    d.Answered(now, false);   // (it did not take it)
+    CHECK(d.Phase() == 1);
+    now = Answer(d, now);
+    REQUIRE(d.Phase() == 3);
+    for (int i = 0; i < 200; ++i, now += 50) d.Step(Quiet(now, false, false, true));   // 10 s of a load: not counted
+    for (int i = 0; i < 380; ++i, now += 50) d.Step(Quiet(now));                       // 19 s
+    CHECK(d.Phase() == 3);
+    Drive::Out out;
+    for (int i = 0; i < 40 && d.Phase() == 3; ++i, now += 50) out = d.Step(Quiet(now));
+    CHECK(d.Phase() == 0);
+    CHECK(out.line == Drive::Line::answered_no_title);
+    CHECK(d.End() == CoopPauseTab::ToTitleEnd::gave_up);
+}
+
 // The Characters hop under CoopNavLock (coop_pause_tab_module.cpp OnPad): its L taps only while it runs; the player's
 // L, B, Minus and A reach the page again the read after it arrives or gives up.
 #include "coop_nav_lock.h"

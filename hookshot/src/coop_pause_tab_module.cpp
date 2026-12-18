@@ -1185,15 +1185,12 @@ bool AllOwn(const std::array<FocusFrame, N>& frames, bool cursor) {
 std::atomic<std::uint64_t> g_key_end_ms{0};   // when the PC's Enter or Esc last ended the page's typing
 bool g_typing_seen = false;          // (the page typed at the last pad read; when typing last ended. g_mutex)
 std::uint64_t g_typing_end_ms = 0;
-// Back to the title (ToTitle): 0 none; 1 the pause menu to System and its cursor to Title Screen; 2 Title Screen
-// pressed, the question awaited; 3 the question answered. With when it began, the last tap, and the pages as last seen.
-std::atomic<int> g_to_title{0};
-// Its times are the game's clock (CoopGameClock: it runs only while the game runs its frames, so a held or stalled game
-// does not use the waits up); `held` the time an event held it (the menu cannot open then), `look` its last pad read.
-std::atomic<std::uint64_t> g_to_title_ms{0}, g_to_title_phase_ms{0}, g_to_title_held_ms{0}, g_to_title_look_ms{0};
-std::atomic<bool> g_to_title_holding{false};
+// Back to the title (ToTitle): its phase (0 none; 1 the pause menu to System and its cursor to Title Screen; 2 Title
+// Screen pressed, the question awaited; 3 the question answered), its times and steps: the rules in ToTitleDrive
+// (coop_pause_tab.h). Its times are the game's clock (CoopGameClock: it runs only while the game runs its frames, so a
+// held or stalled game does not use the waits up).
+ToTitleDrive g_drive;
 std::uint64_t g_tap = 0, g_tap_until = 0, g_tap_next = 0;   // (a button held for a tap, then let go; g_mutex)
-std::atomic<int> g_tap_downs{0};   // (the steps toward Title Screen so far)
 // The last time the screen update saw System's question (UISystemWindowScreen) up (NowMs; rows 860 890's gate, OnPad).
 std::atomic<std::uint64_t> g_system_window_ms{0};
 std::atomic<std::uint64_t> g_pages_seen_ms{0};
@@ -3636,7 +3633,7 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         // (back to the title: the question "Return to the title screen?" open, its first button, Title Screen, chosen
         // as the player's A on it would)
         if (f.kind == Kind::kBlocker && vtable - base == kSystemWindowVtable) g_system_window_ms = NowMs();
-        if (f.kind == Kind::kBlocker && vtable - base == kSystemWindowVtable && f.state == 2 && g_to_title.load() == 2 &&
+        if (f.kind == Kind::kBlocker && vtable - base == kSystemWindowVtable && f.state == 2 && g_drive.Phase() == 2 &&
             !CoopSceneFlow::Underway() && ctx != nullptr && CanCall()) {   // (rows 860 890: not in a map change)
             const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
             std::string names;
@@ -3651,7 +3648,7 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
             LOG_INFO(Core, "coop: pause tab: back to the title: the question's buttons {}: Title Screen (Pa_Button_00) "
                            "chosen{}",
                      names, called && (took & 1) != 0 ? "" : " (it did not take it)");
-            g_to_title = 3, g_to_title_phase_ms = CoopGameClock::NowMs();
+            g_drive.Answered(CoopGameClock::NowMs(), called && (took & 1) != 0);
         }
         std::vector<std::string> lines;
         Page::Do d;
@@ -3758,81 +3755,69 @@ static bool NavStep(CoopNavLock::Run r, bool on, std::uint64_t player) {
 }
 
 // One pad read of the way back to the title (ToTitle): the buttons the game gets (the player's wait), or kNoStep when
-// it is over. g_mutex.
+// it is over. g_mutex. The rules are ToTitleDrive's; here the game is read, the taps held and the lines logged.
 constexpr std::uint64_t kNoStep = ~0ull;
-// (Title Screen seen twice before its A: the focus read while the cursor steps is not yet where it lands.)
-constexpr std::uint64_t kToTitleSteadyMs = 150;
-std::uint64_t g_to_title_on04_ms = 0;
 // Every time here is the game's clock (CoopGameClock), so the waits count the game's frames, not the wall's.
-std::uint64_t ToTitleStep(int phase) {
-    const std::uint64_t now = CoopGameClock::NowMs();
-    const std::uint64_t look = g_to_title_look_ms.exchange(now);
+std::uint64_t ToTitleStep() {
+    const int phase = g_drive.Phase();
+    ToTitleDrive::In in;
+    in.now = CoopGameClock::NowMs();
+    const std::uint64_t now = in.now;
     // (a stamp the game's thread took after `now` was read is seen, not 2^64 ms old)
     const std::uint64_t pages_at = g_pages_seen_game_ms.load();
-    const bool seen = pages_at >= now || now - pages_at < 400, open = seen && g_pages_seen_state.load() == 2;
+    in.seen = pages_at >= now || now - pages_at < 400, in.open = in.seen && g_pages_seen_state.load() == 2;
     // An event in our game (a talk, a cutscene, the save's arrival) with the pause menu shut: the menu cannot open
     // until it ends, so the wait is held (a long event does not use it up) and the player's buttons reach the game (a
     // talk waits for them). With the menu up (seen) nothing is held: then it is not the event that keeps it.
     // Rows 860 890 (coop_scene_flow.h): nor while a map change is underway (the game's scene load, or an event's map
     // change waiting for its load), menu up or not: the question's Title Screen answered then had the game delete the
     // map in the middle of the load. Held the same way (no tap, the wait not counted) until it has run.
-    const bool map_change = phase != 3 && CoopSceneFlow::ToTitleWaits(CoopSceneFlow::Underway());
-    const bool hold = (phase == 1 && !seen && EventNow()) || map_change;
+    in.map_change = phase != 3 && CoopSceneFlow::ToTitleWaits(CoopSceneFlow::Underway());
+    in.event = phase == 1 && !in.seen && EventNow();
+    in.underway = CoopSceneFlow::Underway();
+    in.title = CoopTitle::Up();
+    in.tap_held = now < g_tap_until, in.tap_wait = now < g_tap_next;
+    in.on_system = g_pages_seen_page.load() == kSystemPage;
+    in.on_title_button = phase == 1 && in.open && in.on_system && !in.tap_held && !in.tap_wait &&
+                         FocusedShownName() == "Pa_Button_04";
+    const ToTitleDrive::Out out = g_drive.Step(in);
     static int hold_logged = 0;
-    if (hold != g_to_title_holding.exchange(hold) && hold_logged < 40) {
+    if (out.hold_changed && hold_logged < 40) {
         ++hold_logged;
         LOG_INFO(Core, "coop: pause tab: back to the title: {}",
-                 !hold       ? "on: the event or the map change ended"
-                 : map_change ? "held: a map change is underway (the game's scene load or an event's map change)"
-                              : "held: an event runs (the pause menu opens after it)");
+                 !out.hold       ? "on: the event or the map change ended"
+                 : in.map_change ? "held: a map change is underway (the game's scene load or an event's map change)"
+                                 : "held: an event runs (the pause menu opens after it)");
     }
-    if (hold) {
-        if (now > look) g_to_title_held_ms += now - look;
-        // (Title Screen pressed and held: the question's 3 s is not used up by the hold either)
-        if (phase == 2 && now > look) g_to_title_phase_ms += now - look;
-        g_tap = 0, g_tap_until = 0, g_tap_next = 0;
-        return kNoStep;   // (g_to_title kept: the player's pad this read)
+    switch (out.line) {
+    case ToTitleDrive::Line::none: break;
+    case ToTitleDrive::Line::given_up:
+        LOG_INFO(Core, "coop: pause tab: back to the title: given up (the menu did not get there)");
+        break;
+    case ToTitleDrive::Line::title_up: LOG_INFO(Core, "coop: pause tab: back to the title: the title is up already"); break;
+    case ToTitleDrive::Line::a_on_title: LOG_INFO(Core, "coop: pause tab: back to the title: A on System's Title Screen"); break;
+    case ToTitleDrive::Line::cursor_never:
+        LOG_INFO(Core, "coop: pause tab: back to the title: the cursor never reached Title Screen (on {})", FocusedShownName());
+        break;
+    case ToTitleDrive::Line::answered_no_title:
+        LOG_INFO(Core, "coop: pause tab: back to the title: answered: the title did not come");
+        break;
     }
-    if (CoopGameClock::Counted(g_to_title_ms.load(), g_to_title_held_ms.load(), now) > kToTitleMs ||
-        (phase == 3 && now - g_to_title_phase_ms.load() > 3000)) {
-        if (phase != 3) LOG_INFO(Core, "coop: pause tab: back to the title: given up (the menu did not get there)");
-        g_to_title = 0, g_tap = 0;
-        return kNoStep;
-    }
-    if (phase != 3 && CoopTitle::Up()) {   // (the title already: nothing to go back from, no + tapped over it)
-        LOG_INFO(Core, "coop: pause tab: back to the title: the title is up already");
-        g_to_title = 0, g_tap = 0;
-        return kNoStep;
-    }
-    if (now < g_tap_until) return g_tap;   // (a tap held)
-    g_tap = 0;
-    if (phase == 3 || now < g_tap_next) return 0;   // (let go between taps; answered: the game's own way to the title)
     const auto tap = [&](std::uint64_t b, std::uint64_t hold_ms, std::uint64_t gap) {
         g_tap = b, g_tap_until = now + hold_ms, g_tap_next = now + hold_ms + gap;
         return b;
     };
-    if (phase == 2) {   // (Title Screen pressed: the question comes; none after 3 s, again from the start)
-        if (now - g_to_title_phase_ms.load() > 3000) g_to_title = 1, g_tap_downs = 0;
-        return 0;
+    switch (out.tap) {
+    case ToTitleDrive::Tap::over: g_tap = 0; return kNoStep;
+    case ToTitleDrive::Tap::hold: g_tap = 0, g_tap_until = 0, g_tap_next = 0; return kNoStep;   // (the player's pad)
+    case ToTitleDrive::Tap::keep: return g_tap;   // (a tap held)
+    case ToTitleDrive::Tap::none: g_tap = 0; return 0;
+    case ToTitleDrive::Tap::plus: g_tap = 0; return tap(kPadPlus, 80, 1500);
+    case ToTitleDrive::Tap::right: g_tap = 0; return tap(kPadR, 80, 500);
+    case ToTitleDrive::Tap::a: g_tap = 0; return tap(kPadA, 80, 300);
+    case ToTitleDrive::Tap::down: g_tap = 0; return tap(kPadDown, 80, 250);
     }
-    if (!seen) return tap(kPadPlus, 80, 1500);   // (the pause menu, shut: opened)
-    if (!open) return 0;                          // (opening or closing: its own pace)
-    if (g_pages_seen_page.load() != kSystemPage) return tap(kPadR, 80, 500);   // (on to System)
-    if (FocusedShownName() != "Pa_Button_04") g_to_title_on04_ms = 0;
-    else if (g_to_title_on04_ms == 0) g_to_title_on04_ms = now;
-    if (g_to_title_on04_ms != 0 && now - g_to_title_on04_ms < kToTitleSteadyMs) return 0;   // (seen again first)
-    if (g_to_title_on04_ms != 0) {   // (System's Title Screen)
-        g_to_title_on04_ms = 0;
-        LOG_INFO(Core, "coop: pause tab: back to the title: A on System's Title Screen");
-        g_to_title = 2, g_to_title_phase_ms = now;
-        return tap(kPadA, 80, 300);
-    }
-    if (++g_tap_downs > 12) {
-        LOG_INFO(Core, "coop: pause tab: back to the title: the cursor never reached Title Screen (on {})", FocusedShownName());
-        g_to_title = 0;
-        return kNoStep;
-    }
-    return tap(kPadDown, 80, 250);
+    return kNoStep;
 }
 
 // The left stick's directions for our pages (CoopMenuNav::StickDirs: one at a time, held past its line until let go),
@@ -3903,9 +3888,9 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         }
         {
             std::uint64_t steps = kNoStep;
-            if (const int phase = g_to_title.load(); phase != 0) {
+            if (g_drive.Phase() != 0) {
                 std::lock_guard lock(g_mutex);
-                steps = ToTitleStep(phase);
+                steps = ToTitleStep();
             }
             // (CoopNavLock: held while it presses; its event-held wait (kNoStep) gives the player the pad: a talk
             // waits for their A)
@@ -4592,21 +4577,16 @@ bool KeysTaken() noexcept {
 }
 
 void ToTitle() noexcept {
-    if (g_to_title.load() != 0) return;
-    const std::uint64_t now = CoopGameClock::NowMs();
-    g_to_title_ms = now, g_to_title_phase_ms = now, g_to_title_held_ms = 0, g_to_title_look_ms = now;
-    g_to_title_holding = false;
-    g_tap_downs = 0;
-    g_to_title = 1;
+    if (!g_drive.Ask(CoopGameClock::NowMs())) return;
     LOG_INFO(Core, "coop: pause tab: back to the title: a join with a file loaded (the host's save is loaded there)");
 }
 
 bool GoingToTitle() noexcept {
-    return g_to_title.load() != 0;
+    return g_drive.Phase() != 0;
 }
 
 int ToTitlePhase() noexcept {
-    return g_to_title.load();
+    return g_drive.Phase();
 }
 
 std::string TestState() {
@@ -4640,7 +4620,7 @@ std::string TestState() {
                        menu ? 1 : 0, menu ? g_pages_seen_state.load() : -1, menu ? g_pages_seen_page.load() : -1,
                        0 /* shown: native-tabs P5c, no + page */, 0 /* which */, 0 /* view: G3b, the main one only */, g_page.Typing(), -1 /* cell: G3b, no game browser */,
                        -1 /* set_row: P5c, no Settings page */, 0 /* set_category */, menu ? FocusedShownName() : std::string("-"),
-                       g_to_title.load(), !g_menu_typing_lines.empty() || g_page.Typing() >= 0 ? 1 : 0, 0 /* online: G3b, no game browser */,
+                       g_drive.Phase(), !g_menu_typing_lines.empty() || g_page.Typing() >= 0 ? 1 : 0, 0 /* online: G3b, no game browser */,
                        g_test_pouch.load()) + pads + mpart;
 }
 
