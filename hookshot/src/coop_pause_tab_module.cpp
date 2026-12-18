@@ -89,7 +89,6 @@ std::mutex g_mutex;   // everything below: screen updates on several of the game
 Probe g_probe;
 Page g_page;
 std::atomic<int> g_mouse{-2};       // Page::MousePage, for the mouse (it asks often, from any thread)
-bool g_act_clicked = false;                    // (Act's row came from a click; Act's thread only)
 // The Players view's page, and the player whose view shows (their number; the views kPlayer, kPlayerHost).
 std::atomic<int> g_players_page{0}, g_player{0};
 // The Players / Chat view's chat list (row 282, design-menu-ux 3.3): the place read (CoopChatHistory::Place: rows back
@@ -113,8 +112,6 @@ std::atomic<int> g_detail_page{0};   // row 223: the details list's page (0 sess
 std::atomic<int> g_menu_tab{0};
 std::atomic<bool> g_menu_list{false};
 std::atomic<int> g_menu_top{0};
-std::array<std::atomic<int>, kMenuMost + 1> g_menu_line_row{};
-std::array<std::atomic<bool>, kMenuMost + 1> g_menu_line_pick{};
 // The page co-op's menu shows for this view (CoopPause::OpenNative; -1 none): FollowMenu's, on the pad's thread.
 std::atomic<int> g_menu_open{-1};
 // design-menu-ux G3a: the - menu's Multiplayer tab draws co-op's menu's tree (kTabTree, TreeRows; the menu's row under
@@ -173,10 +170,6 @@ std::uint64_t g_mods_left_ms = 0;   // (pad thread) the mouse's left button last
 CoopMenuNav::Repeat g_menu_keys_repeat;   // co-op's menu's typing keys on the + page: held directions (coop_menu_nav.h)
 std::atomic<bool> g_menu_host_rules{false};   // (Host settings: the page opens at its host rows, FollowMenu)
 std::atomic<bool> g_menu_focus_reset{false};   // (the view came: the game's cursor's row then is no choice)
-int g_menu_focus_seen = -2;                     // the game's cursor's row as last followed. g_mutex
-std::uint64_t g_menu_click_ms = 0;   // the left button last down on the list or Link (Longshot's A for it: not one)
-bool g_model_dragging = false;       // the left button went down on Link (Customize Link): its moves turn him
-float g_model_drag_x = 0.0f;
 // The pad's and the mouse's last state for the cells (OnPad, g_mutex).
 float g_cells_mouse_x = 0, g_cells_mouse_y = 0;
 // native-tabs P5 (A10): the mouse's last place over the typing keys and when it was read (KbMouseMoved). g_mutex.
@@ -197,7 +190,6 @@ int g_cells_press = -1;
 std::atomic<bool> g_show_password{false};   // the host's Session view shows the join password (A on its row)
 std::mutex g_says_mutex;
 std::string g_says;
-std::uint64_t g_says_seen = 0;
 static_assert(kMuteVoice == CoopLobby::kVoice && kMuteChat == CoopLobby::kChat);
 // Panes found, per opening of a screen (Page::Track's number; a menu reopened at the same address is looked up again,
 // so no pane of a freed layout is used). *_ok: both looked up for that opening and parts; the page is usable only then.
@@ -385,7 +377,6 @@ LiveSlot g_live[kLiveSlots];
 CoopTextFit::FontScale g_row_scale;
 const CoopI18n::Lang* g_row_scale_lang = nullptr;
 bool g_row_scale_said = false;
-std::uint64_t g_live_gen = 0, g_live_ms = 0;
 
 // The slot's placeholder, looked up again for each opening of the pages (the reference the game makes for it now): a
 // message file loaded again (another language, the archive reloaded) is found where it is now, never written through
@@ -450,20 +441,6 @@ thread_local const char* g_live_why = "";   // (why LiveTextIn last returned fal
 bool FitPut(void* ctx, std::uint64_t layout, const std::string& path, LiveSlot& l, const std::string& words,
             const std::function<bool(const std::string&)>& put, const std::string& tail = "",
             const std::string& brief = "");   // (below: after TextPaneAt)
-bool LiveText(void* ctx, std::uint64_t layout, std::uint64_t gen, const std::string& path, int slot,
-              const std::string& utf8, const std::string& tail = "", const std::string& brief = "") {
-    if (slot < 0 || slot >= kLiveSlots) return false;
-    LiveSlot& l = g_live[slot];
-    return FitPut(
-        ctx, layout, path, l, utf8,
-        [&](const std::string& shown) {
-            if (l.shown == shown) return true;
-            if (path.size() >= 0x40 || shown.size() >= kLivePlaceholder || !LiveLookup(ctx, slot, gen)) return false;
-            return LiveTextIn(ctx, layout, path, l, shown);
-        },
-        tail, brief);
-}
-
 // The text pane at `path` ("Part/Part/Pane") of `layout`, found as the game's pane-text call finds each pane it sets:
 // the game's path lookup (kPathFind: the last part's layout and the pane's name there), then the pane by that name
 // (kPaneByName). 0 when there is none (g_live_why says why). Uses the scratch memory: nothing of the caller's kept there.
@@ -957,37 +934,6 @@ const CoopLobby::PlayerSeen* ShownPlayer(const CoopLobby::Seen& seen) {
 
 // What the rows say now (co-op's host status and the Lobby's room, its players). No lock of ours held: they take
 // their own.
-// The session's chat and notices as the chat list's messages (design-menu-ux 3.3): "Saria: hi" split into the speaker
-// (in their colour: their number, as the banner's SpeakerColours) and the words, our own "you: hi" as "You", the time it
-// came (chat-box-340's clock) and when (steady ms: the seen mark's clock, CoopChatHistory::Saw).
-std::vector<CoopChatHistory::Msg> ChatMsgs(const CoopLobby::Seen& seen) {
-    std::vector<CoopChatHistory::Msg> out;
-    const std::uint64_t now = NowMs();
-    const auto number_of = [&](std::string_view who) -> int {
-        for (const CoopLobby::PlayerSeen& p : seen.players) {
-            if (p.name == who || (who == "you" && p.self) || who == "P" + std::to_string(p.number)) return p.number;
-        }
-        return 0;
-    };
-    for (const CoopHook::ChatLine& l : CoopHook::ChatHistory()) {
-        CoopChatHistory::Msg m;
-        m.time = CoopChatHistory::Stamp(l.age_ms);
-        m.came_ms = now >= l.age_ms ? now - l.age_ms : 0;
-        m.notice = l.notice;
-        if (l.notice) {
-            m.text = CoopI18n::Tr(l.text);
-        } else {
-            const CoopNativeUi::Said said = CoopNativeUi::SplitSpeaker(l.text);
-            m.self = said.speaker == "you";
-            m.speaker = m.self ? CoopI18n::Tr("You") : said.speaker;
-            m.text = said.text;
-            m.tint = CoopMenuTint::Player(number_of(said.speaker));
-        }
-        out.push_back(std::move(m));
-    }
-    return out;
-}
-
 SessionView ViewNow() {
     HosCoopStatus st{};
     st.size = sizeof st;
@@ -1019,7 +965,10 @@ SessionView ViewNow() {
         v.tally_ok = CoopHookshot::KeyItemTallyNow(v.tally);
         v.detail_page = g_detail_page.load();
     }
-    if (const std::string& title = CoopWindowBrand::TitleOf(CoopRuntime::GameDir()); title != CoopWindowBrand::kTitle) {
+    // (the folder named first: TitleOf returns its own static title, but gcc 13 -Wdangling-reference cannot tell that
+    // from a reference into the temporary path)
+    const std::filesystem::path game_dir = CoopRuntime::GameDir();
+    if (const std::string& title = CoopWindowBrand::TitleOf(game_dir); title != CoopWindowBrand::kTitle) {
         v.version = title;   // the kit's release (0.11.6), as the title bar
     }
     const CoopLobby::Seen seen = CoopLobby::Now();
@@ -1077,19 +1026,6 @@ SessionView ViewNow() {
 // The rows' live texts while our page shows: at most every 250 ms (asked before co-op's status and the Lobby are read,
 // so they are not copied every frame), at once for a new opening of the pages; a pane only when its words changed.
 std::atomic<bool> g_live_poke{false};   // a field changed: the rows are due at their next update
-
-bool LiveDue(std::uint64_t gen) {
-    std::lock_guard lock(g_live_mutex);
-    const std::uint64_t now = NowMs();
-    if (gen != g_live_gen) {
-        g_live_gen = gen;
-        for (LiveSlot& l : g_live) l.shown.clear();   // (a new opening: its panes show the pack's words again)
-    } else if (now - g_live_ms < 250 && !g_live_poke.exchange(false)) {
-        return false;
-    }
-    g_live_ms = now;
-    return true;
-}
 
 // (the - page's list panes, Pa_List_00..07: kListRows, and the eighth, Pa_List_07: kMenuMost a page)
 constexpr int kLinePanes = kMenuMost + 1;
@@ -1158,16 +1094,6 @@ const char* SetFrame(void* ctx, FocusFrame& f, bool on, bool again) {
     const char* why = StopAnimAt(ctx, f.anim, on);
     f.set = why == nullptr ? (on ? 1 : 0) : -1;   // (not stopped: tried again at the next update)
     return why;
-}
-
-// The frame left to the game again: W_Select_00 and N_Cursor_00 shown or not as the page's give-back says
-// (CoopPauseTab::GivenBackShown: the one the game's cursor is on now), the animation at its first frame if ours had it
-// at its last.
-void GiveFrameBack(void* ctx, FocusFrame& f, bool select_shown, bool cursor_shown) {
-    if (f.select != 0) SetVisible(ctx, f.select, select_shown);
-    if (f.cursor != 0) SetVisible(ctx, f.cursor, cursor_shown);
-    if (f.anim != 0 && f.set == 1) StopAnimAt(ctx, f.anim, false);
-    f.set = -1;
 }
 
 // Whether the layout showed every found frame's W_Select_00 (or N_Cursor_00) at the opening (GivenBackShown's all_own).
@@ -3205,6 +3131,7 @@ bool OpenLongshotMenu() {
     return CoopLongshotMenu::Open(show, &CoopPause::WantLongshotMenu);
 }
 
+#ifdef _WIN32   // (ReadCursor / ReadClientCursor read the left button on Windows only)
 // (a test run's, LICHII_COOP_TEST_STATE=1 only: the left button as the file mouse.now in the game's folder says it,
 // "1" down, "0" up, when the PC's own state does not show a test's injected clicks; read at most every 15 ms)
 bool TestLeftButton(bool held) {
@@ -3227,6 +3154,7 @@ bool TestLeftButton(bool held) {
     }
     return said.load() < 0 ? held : said.load() == 1;
 }
+#endif
 
 // The cursor over the game's picture, in the layout's units, with the game's window in front (false otherwise), and
 // the left button.
