@@ -70,6 +70,8 @@ struct Line {
   long resends = 0;        // ENet's packetsLost increases (each a reliable command sent again), both sides
   enet_uint32 last_lost[2] = {0, 0};
   enet_uint32 widest_wait = 0;   // the largest resend wait seen after a service round
+  enet_uint32 late_from = 0;     // widest_late: the same, from this ms on
+  enet_uint32 widest_late = 0;
   bool above_cap = false;        // a wait above resend_wait_cap after the helper ran
   bool server_dropped = false, client_dropped = false;
   enet_uint32 server_dropped_at = 0, client_dropped_at = 0;
@@ -138,10 +140,10 @@ struct Line {
     ENetPeer* peer = is_server ? to_client : to_server;
     if (peer == nullptr) return;
     if (is_server ? cap_server : cap_client) {
-      coop::net::cap_resend_waits(*peer, host->serviceTime);
+      const bool held = coop::net::cap_resend_waits(*peer, host->serviceTime);
       const enet_uint32 cap = coop::net::resend_wait_cap(*peer, host->serviceTime);
       for (ENetListIterator it = enet_list_begin(&peer->sentReliableCommands);
-           it != enet_list_end(&peer->sentReliableCommands); it = enet_list_next(it)) {
+           held && it != enet_list_end(&peer->sentReliableCommands); it = enet_list_next(it)) {
         if (reinterpret_cast<ENetOutgoingCommand*>(it)->roundTripTimeout > cap) above_cap = true;
       }
     }
@@ -149,6 +151,9 @@ struct Line {
     for (ENetListIterator it = enet_list_begin(&peer->sentReliableCommands);
          it != enet_list_end(&peer->sentReliableCommands); it = enet_list_next(it)) {
       widest_wait = std::max(widest_wait, reinterpret_cast<ENetOutgoingCommand*>(it)->roundTripTimeout);
+      if (late_from != 0 && ms() >= late_from) {
+        widest_late = std::max(widest_late, reinterpret_cast<ENetOutgoingCommand*>(it)->roundTripTimeout);
+      }
     }
     enet_uint32& last = last_lost[is_server ? 0 : 1];
     if (peer->packetsLost > last) resends += peer->packetsLost - last;
@@ -238,13 +243,15 @@ Drop lossy(unsigned percent, enet_uint32 stall_from, enet_uint32 stall_to, unsig
 TEST_CASE("resend wait: no wait above the cap through a 5 s stall, and the link lives") {
   for (const bool cap : {false, true}) {
     Line line(cap, cap, 20, 10'000, lossy(0, 5'000, 10'000, 1));
+    line.late_from = 11'000;   // (the line is back at 10 s)
     line.play(20'000);
-    MESSAGE(std::string(cap ? "with cap" : "plain"), ": widest wait ", line.widest_wait, " ms, datagrams ", line.datagrams);
+    MESSAGE(std::string(cap ? "with cap" : "plain"), ": widest wait ", line.widest_wait, " ms, from 11 s ", line.widest_late,
+            " ms, datagrams ", line.datagrams);
     CHECK_FALSE(line.server_dropped);
     CHECK_FALSE(line.client_dropped);
     if (cap) {
       CHECK_FALSE(line.above_cap);
-      CHECK(line.widest_wait <= 10'000 / 4 + 1);
+      CHECK(line.widest_late <= coop::net::kResendWaitFloorMs);   // (in the stall ENet's own waits; once heard, capped)
     } else {
       CHECK(line.widest_wait >= 2'000);   // (what the cap is for: a 5 s stall grows plain ENet's waits past it)
     }
@@ -273,7 +280,7 @@ TEST_CASE("resend wait: a live link with one message lost again and again is dro
   }
 }
 
-TEST_CASE("resend wait: a dead link still drops at its time-out") {
+TEST_CASE("resend wait: a dead link drops exactly when plain ENet drops it") {
   for (const enet_uint32 limit : {10'000u, 30'000u}) {
     enet_uint32 at[2] = {0, 0};
     for (const bool cap : {false, true}) {
@@ -282,13 +289,10 @@ TEST_CASE("resend wait: a dead link still drops at its time-out") {
       CHECK(line.server_dropped);
       CHECK(line.client_dropped);
       at[cap ? 1 : 0] = std::max(line.server_dropped_at, line.client_dropped_at) - 5'000;
-      if (cap) {
-        CHECK(std::min(line.server_dropped_at, line.client_dropped_at) >= 5'000 + limit);
-        CHECK(at[1] <= limit + limit / 4);
-      }
+      CHECK(std::min(line.server_dropped_at, line.client_dropped_at) >= 5'000 + limit);
     }
     MESSAGE("limit ", limit, " ms: dropped after ", at[0], " ms of silence plain, ", at[1], " ms with the cap");
-    CHECK(at[1] <= at[0]);
+    CHECK(at[1] == at[0]);   // a silent line is ENet's as before: nobody who came back in time before is dropped now
   }
 }
 

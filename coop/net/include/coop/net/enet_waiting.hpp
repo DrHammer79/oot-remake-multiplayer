@@ -125,6 +125,10 @@ inline void resend_in_flight(ENetPeer& peer, enet_uint32 service_time) {
 // fresh = round trip + 4 variances (ENet's own first wait): a slow line keeps one doubling above its round trip;
 // quiet = time since the peer last sent anything: a dead line or a peer standing still is not hammered, and a dead
 // peer still leaves at its time-out (at most a quarter more). A wait is never raised; nothing changes on the wire.
+// A line that has acknowledged nothing for longer than a resend wait (a stall, a dead peer, a hosting game standing
+// still, one direction lost) is left to ENet exactly as before: its waits double and ENet checks its time-out on its
+// own schedule, so whoever came back from a silence before (a 10 s limit fired after up to 13.8 s, 30 s after up to
+// 55 s) still does. The moment acknowledgements flow again (ENet sets earliestTimeout back to 0), the waits are capped.
 inline constexpr enet_uint32 kResendWaitFloorMs = 500;
 inline constexpr enet_uint32 kResendWaitQuietShare = 4;
 // ENet computes 1 << (sendAttempts - 1) at every time-out; held here so the shift stays inside 32 bits.
@@ -143,8 +147,15 @@ inline enet_uint32 resend_wait_cap(const ENetPeer& peer, enet_uint32 service_tim
 // Holds every waiting reliable command's resend wait at resend_wait_cap, then points peer.nextTimeout at the
 // earliest one due in the sent list (ENet follows only the list's first command, so a fresh lost message could
 // wait for an older one's long wait).
-inline void cap_resend_waits(ENetPeer& peer, enet_uint32 service_time) {
-  if (peer.state == ENET_PEER_STATE_DISCONNECTED || peer.state == ENET_PEER_STATE_ZOMBIE) return;
+// Returns false when it left the peer alone (not connected, or nothing acknowledged for a while: see above).
+inline bool cap_resend_waits(ENetPeer& peer, enet_uint32 service_time) {
+  if (peer.state == ENET_PEER_STATE_DISCONNECTED || peer.state == ENET_PEER_STATE_ZOMBIE) return false;
+  const enet_uint32 fresh = peer.roundTripTime + 4 * peer.roundTripTimeVariance;
+  if (peer.earliestTimeout != 0 &&
+      static_cast<std::int32_t>(service_time - peer.earliestTimeout) >=
+          static_cast<std::int32_t>(std::max(kResendWaitFloorMs, 2 * fresh))) {
+    return false;
+  }
   const enet_uint32 cap = resend_wait_cap(peer, service_time);
   bool any = false;
   enet_uint32 due = 0;
@@ -163,6 +174,7 @@ inline void cap_resend_waits(ENetPeer& peer, enet_uint32 service_time) {
   walk(peer.outgoingSendReliableCommands, false);
   walk(peer.outgoingCommands, false);
   if (any) peer.nextTimeout = due;
+  return true;
 }
 
 }  // namespace coop::net
