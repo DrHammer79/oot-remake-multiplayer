@@ -437,6 +437,21 @@ Check (@($gl.Events).Count -eq 2 -and $gl.Events[0] -eq '20261212T095829Z event 
 Check (@($script:evAsked).Count -eq 2 -and @($script:evAsked | Where-Object { $_.LogName -eq 'System' -and
         ([datetime]$_.EndTime).ToUniversalTime() -eq [datetime]::new(2026, 12, 12, 10, 0, 0, [DateTimeKind]::Utc) -and
         ([datetime]$_.StartTime).ToUniversalTime() -eq [datetime]::new(2026, 12, 12, 9, 50, 0, [DateTimeKind]::Utc) }).Count -eq 2) 'gap: the System log, the 10 minutes before the record''s when'
+# fix-devlost-late-value-free-0144 (rows 1716 1618 1542, patches-v4 0085): the device-lost report's second memory line (late
+# recordings) is the last memory line among the GPU lines; the first (sparse binds) stays in the tail. Record and log removed after
+$lateLog = New-Log 'longshot_log.9.txt' '99999999999999999999999999999999' (@('[hos Presentation Thread] vulkan: GPU: AMD Radeon Test 5600, driver 1.2.3, VRAM 5.0 of 6.0 GB') +
+    @(1..10 | ForEach-Object { "[hos host] late line $_" }) +
+    @('[hos Presentation Thread] error: VK_ERROR_DEVICE_LOST (VkResult -4)',
+      '[hos Presentation Thread] vk: device lost: memory: sparse binds signalled 548, done 547; recording 70123, GPU done 70121; dead blocks 45, frees waiting 3; blocks grown at the last submission 12 (recording 70123); last write-back: none',
+      '[hos Presentation Thread] vk: device lost: memory: late recordings 3 (last at recording 70120, value 70118 under signal 70119); frees held by the fence 41 (compaction passes 1, images 38, arenas 2), last at recording 70120; compaction: run 4, last pass ended at recording 70121, 5 blocks (160 MB) given back, GPU done 70119; video memory 4710 MB used, driver allowance 4710 MB (taken as 4239), 812 MB free in blocks',
+      '[hos Presentation Thread] vk: device lost: 2 checkpoints (9000 markers set)'))
+$lateRec = Join-Path $pend 'crash-20261212T110100Z.txt'
+[System.IO.File]::WriteAllText($lateRec, "when: 2026-12-12T11:00:00Z`r`nreason: device lost`r`nrun_id: 99999999999999999999999999999999`r`n")
+$ll = Get-ProblemDevLostLines $lateRec @($lateLog)
+$lj = @($ll.Gpu) -join "`n"; $lt = @($ll.Tail) -join "`n"
+Check ($lj -match 'device lost: memory: late recordings 3 \(last at recording 70120, value 70118 under signal 70119\)' -and $lj -match '5 blocks \(160 MB\) given back' -and
+       $lt -match 'memory: sparse binds signalled 548' -and $lt -match 'memory: late recordings 3 ' -and $ll.Tail[-1] -match 'checkpoints \(9000') 'late: the late recordings line among the GPU lines, both memory lines in the tail'
+Remove-Item -LiteralPath $lateRec, $lateLog -Force
 $script:ProblemEventReader = { param([hashtable]$Filter) throw 'no such source' }
 Check (@((Get-ProblemDevLostLines (Join-Path $pend 'crash-20261212T100100Z.txt') @($gapLog)).Events).Count -eq 0) 'gap: no events readable: none, no error'
 $script:ProblemEventReader = { param([hashtable]$Filter) if ($Filter.Id -eq 4101) { [pscustomobject]@{ TimeCreated = [datetime]::new(2026, 12, 12, 9, 59, 0, [DateTimeKind]::Utc).ToLocalTime(); Id = 4101; ProviderName = 'Display' } } }
