@@ -1193,10 +1193,7 @@ bool Client::send_on(const proto::Message& message, std::uint8_t channel) {
     proto::scenes_to_wire(*wire, run_world_);
   }
   const proto::Message& out = wire ? *wire : message;
-  if (!send_raw(out, channel)) {
-    last_refusal_ = SendRefusal::link;
-    return false;
-  }
+  if (!send_raw(out, channel)) return false;  // it says why: check (the body's own check, in encode) or link
   last_refusal_ = SendRefusal::none;
   if (peer_links_) peer_links_->send(out);   // (Steam guest links: the three streams also by each link)
   if (const auto* sample = std::get_if<proto::PlayerSample>(&message); sample != nullptr && sample->scene) {
@@ -1324,8 +1321,18 @@ bool Client::send_raw(const proto::Message& message, std::uint8_t channel) {
     return true;
   }
   std::vector<std::uint8_t> bytes;
-  if (proto::encode(message, bytes) != proto::Error::none) return false;
-  return send_packet(bytes, channel);
+  // fix-event-start-not-kept-0144: check_received checks the type, channel and sender; a body's own values (an
+  // empty DUNGEON_EVENT scene: bad value) are checked here by encode, so that refusal is a check, not a link error.
+  if (const auto error = proto::encode(message, bytes); error != proto::Error::none) {
+    last_refusal_ = SendRefusal::check;
+    last_check_error_ = error;
+    return false;
+  }
+  if (!send_packet(bytes, channel)) {
+    last_refusal_ = SendRefusal::link;
+    return false;
+  }
+  return true;
 }
 
 bool Client::send_packet(std::span<const std::uint8_t> plain, std::uint8_t channel) {

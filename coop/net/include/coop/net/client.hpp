@@ -251,7 +251,7 @@ std::string_view to_string(State state);
 enum class SendRefusal : std::uint8_t {
   none,
   not_connected,  // state() was not connected
-  check,          // the protocol's own check of what a client may send refused it (last_check_error())
+  check,          // the protocol's own check refused it: type/channel/sender, or its body in encode (last_check_error())
   switched_off,   // its sync switch is off (build-sync-net-lanes-0144 P2)
   over_budget,    // over the send cap, a sheddable lane waits (P1)
   link,           // the encoded send itself failed
