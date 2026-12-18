@@ -337,6 +337,32 @@ class Masking(unittest.TestCase):
             self.assertIsNone(pr.new_report(logs[1:], state, Path(d), "", USER, PC, None, None, again))
             self.assertEqual(len(again), 32)
 
+    def test_mem_commit_lines_tooling_problem_mem_lines_0144(self):
+        # Longshot's own commit-limit lines have no "coop:": problem lines, masked, and in a crash's tail
+        for line in ("[hos host] mem: commit of 0x10000 bytes at 0x83bb7000 failed (error 1455)",
+                     "[hos host] mem: Windows is out of memory: the commit limit (RAM + page file) is used up",
+                     "[hos host] mem: write at 0x83bb7000 still refused after 5 s at the commit limit"):
+            self.assertEqual(pr.line_kind(line), "problem", line)
+        self.assertEqual(pr.line_kind("[hos host] mem: commit_free=900 ours=1"), "")
+        lines = ["[hos host] coop: menu: open",
+                 "[hos host] mem: commit of 0x10000 bytes at 0x83bb7000 failed (error 1455): /home/testuser/kit/longshot-game on testpc-01",
+                 "[hos host] mem: Windows is out of memory: the commit limit (RAM + page file) is used up",
+                 "[hos host] mem: write at 0x83bb7000 still refused after 5 s at the commit limit",
+                 "[hos host] mem: commit_free=900 ours=1"] + ["[hos host] coop: menu: step %d end" % i for i in range(1, 41)] + [
+                 "[hos host] CRASH: exception 0xc0000005 (write 0x83bb7000) at longshot.exe+0x1a2b3c"]
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "longshot_log.1.txt"
+            log.write_text("\n".join(["[hos host] run_id: %032d" % 7] + lines) + "\n", encoding="utf-8")
+            state = pr.read_report_state(Path(d) / "state.json")
+            tails = []
+            text = pr.new_report([str(log)], state, Path(d), "", USER, PC, None, None, tails)[2]
+            for kept in ("mem: commit of", "Windows is out of memory", "still refused after 5 s"):
+                self.assertIn(kept, text, kept)
+            for absent in ("testuser", "testpc", "commit_free"):
+                self.assertNotIn(absent, text, absent)
+            self.assertIn("<user>", text)
+            self.assertEqual(len([t for t in tails if t.startswith("  ")]), 33)
+
     def test_crash_context_keeps_every_boss_brain_line(self):
         # tooling-crash-record-boss-brains-0144 (row 1313): the boss brain lines before the crash go with the last 30
         # coop: lines (each once, the log's order; the newest CRASH_BRAIN_LINES), other boss lines do not
