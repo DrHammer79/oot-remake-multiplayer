@@ -3775,7 +3775,7 @@ std::uint64_t ToTitleStep() {
     in.map_change = phase != 3 && CoopSceneFlow::ToTitleWaits(CoopSceneFlow::Underway());
     in.event = phase == 1 && !in.seen && EventNow();
     in.underway = CoopSceneFlow::Underway();
-    in.title = CoopTitle::Up();
+    in.title = CoopTitle::Up() || CoopSave::TitleScreen();
     in.tap_held = now < g_tap_until, in.tap_wait = now < g_tap_next;
     in.on_system = g_pages_seen_page.load() == kSystemPage;
     in.on_title_button = phase == 1 && in.open && in.on_system && !in.tap_held && !in.tap_wait &&
@@ -3794,7 +3794,9 @@ std::uint64_t ToTitleStep() {
     case ToTitleDrive::Line::given_up:
         LOG_INFO(Core, "coop: pause tab: back to the title: given up (the menu did not get there)");
         break;
-    case ToTitleDrive::Line::title_up: LOG_INFO(Core, "coop: pause tab: back to the title: the title is up already"); break;
+    case ToTitleDrive::Line::title_up:
+        LOG_INFO(Core, "coop: pause tab: back to the title: the title is up: the way there is over");
+        break;
     case ToTitleDrive::Line::a_on_title: LOG_INFO(Core, "coop: pause tab: back to the title: A on System's Title Screen"); break;
     case ToTitleDrive::Line::cursor_never:
         LOG_INFO(Core, "coop: pause tab: back to the title: the cursor never reached Title Screen (on {})", FocusedShownName());
@@ -4587,6 +4589,20 @@ bool GoingToTitle() noexcept {
 
 int ToTitlePhase() noexcept {
     return g_drive.Phase();
+}
+
+ToTitleEnd LastToTitleEnd() noexcept {
+    return g_drive.End();
+}
+
+void CancelToTitle(const char* why) noexcept {
+    try {
+        std::lock_guard lock(g_mutex);
+        if (!g_drive.Cancel()) return;
+        g_tap = 0, g_tap_until = 0, g_tap_next = 0;
+        LOG_INFO(Core, "coop: pause tab: back to the title: dropped ({})", why);
+    } catch (...) {
+    }
 }
 
 std::string TestState() {
