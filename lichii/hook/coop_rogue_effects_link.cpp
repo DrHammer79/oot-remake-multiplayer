@@ -194,6 +194,9 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
     }
     for (Owned& o : owned_) {
         const Row& r = *o.row;
+        if (hold.in_form && !CoopRogueEffects::FiresInForm(r)) {
+            continue;  // (phase C: a row on Link's own body rests in a form, its timer kept)
+        }
         if (r.id == "nayrus_ward") {
             if (Due(o, now_ms, m.Cooldown(ra::At(r, r.cooldown_ms, o.level)))) {
                 o.last = now_ms;
@@ -202,8 +205,9 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
                                     std::to_string(o.level) + ")");
             }
         } else if (r.ward_every_ms[0] != 0) {
-            // P2: a make combo's own ward (ward_breaker, goddess_wrath), with its looks.
-            if (Due(o, now_ms, m.Cooldown(ra::At(r, r.ward_every_ms, o.level)))) {
+            // P2: a make combo's own ward (ward_breaker, goddess_wrath), with its looks. Phase C: a ward is Link's own
+            // body, so none starts in a form (one would also take the form death's lethal loss: OnOurLink).
+            if (!hold.in_form && Due(o, now_ms, m.Cooldown(ra::At(r, r.ward_every_ms, o.level)))) {
                 o.last = now_ms;
                 StartWard(out, now_ms, ra::At(r, r.ward_ms, o.level));
                 for (const std::string_view k : r.ward_looks) {
@@ -226,7 +230,7 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
             out.keys.push_back(v->life >= v->max ? kHealFullKey : kHealKey);
             out.lines.push_back(std::string(r.id) + ": +" + std::to_string(heal) + " quarter(s), life " +
                                 std::to_string(v->life) + " of " + std::to_string(v->max));
-            if (const std::uint32_t ward = ra::At(r, r.ward_ms, o.level); ward != 0) {
+            if (const std::uint32_t ward = ra::At(r, r.ward_ms, o.level); ward != 0 && !hold.in_form) {
                 StartWard(out, now_ms, ward);  // (P2b fairy_fountain: the ward comes with every heal)
             }
         }
@@ -270,7 +274,7 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
                 what += ", no magic to fill";
             }
             const std::uint32_t ward = ra::At(r, r.ward_ms, o->level);
-            if (ward != 0) {
+            if (ward != 0 && !hold.in_form) {
                 StartWard(out, now_ms, ward);
                 what += ", ward " + std::to_string(ward) + " ms";
             }

@@ -888,6 +888,26 @@ TEST_CASE("enemy forms: form damage D1: Link's lethal loss once, after he is sho
     CHECK(l.Due(true));
 }
 
+// design-rogue-core-p2-rows-0145 phase C: in a Trial of Courage run a form is no possession: its death owes Link's
+// lethal loss (once, after he is shown), and down but not out takes it from there (dbno_test "phase C").
+TEST_CASE("enemy forms phase C: in a run the form's death owes Link's lethal loss, a possession's never") {
+    World w;
+    w.form_died = true;
+    w.form_die_done = true;
+    const Leave l = LeaveFor(w);
+    CHECK(l == Leave::form_dead);
+    CHECK(OwesLethalLoss(l, false));
+    CHECK_FALSE(OwesLethalLoss(l, true));   // (a Villain's possession: the taken enemy dies in its place)
+    for (Leave other : {Leave::button, Leave::link_dead, Leave::form_gone, Leave::scene, Leave::void_out}) {
+        CHECK_FALSE(OwesLethalLoss(other, false));
+    }
+    LethalLoss loss;
+    loss.Dead();
+    CHECK_FALSE(loss.Due(true));   // shown this frame
+    CHECK(loss.Due(true));         // then the loss, once
+    CHECK_FALSE(loss.Due(true));
+}
+
 TEST_CASE("enemy forms: Link's body hidden by the game's model-visible bit, only our bits set again") {
     BodyHide b;
     b.Hidden(0x1234 | BodyHide::kModelVisibleBit | BodyHide::kShownBit);  // both were on: both ours

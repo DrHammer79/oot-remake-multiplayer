@@ -4,8 +4,9 @@
 // No emulator code: tests/lichii/rogue_effects_test.cpp. The game's side is coop_rogue_effects_game.h.
 //
 // - Runner: one timer per armed row. Fire(row, level) when the cooldown(level) has passed since the last fire; no
-//   fire while our Link is downed, in an event, in a menu, in a load or in an enemy form (the timer is kept, not
-//   reset); a fire over LiveCap is skipped and its timer kept ready; a scene swap re-arms it at a full cooldown.
+//   fire while our Link is downed, in an event, in a menu or in a load, and in an enemy form none of a row that
+//   FiresInForm says no to (the timer is kept, not reset); a fire over LiveCap is skipped and its timer kept ready; a
+//   scene swap re-arms it at a full cooldown.
 // - Places: where a make row's actors go: 1.5 m in front of the nearest enemy within 12 m (on its side toward Link),
 //   the next actors at the next enemies; with no enemy that near, 2 m ahead of Link's feet.
 // - Attribution (design N3 / N4, REVIEW FIX 12-13): by the Life step's own hit record. A sum whose attacker is an
@@ -42,15 +43,36 @@ inline constexpr float kOutM = 1.0f;        // CHOICE (P0b builder): Aim::toward
 // Design 4.1: live shared effect actors per player = max(1, 12 / max(1, players - 1)). Solo (1 player): 12.
 std::size_t LiveCap(std::size_t players);
 
+// design-rogue-core-p2-rows-0145 phase C: a row fires from our enemy form unless it needs Link's own body or items:
+// an item row (Kind::item: Link's bow, bombs ... do not exist on a form) and a KEY row (Nayru's Ward: the game's key
+// on Link's own effect user) rest; a SCALE row never fires (its numbers act in the Life step); MAKE rows and VITALS
+// (mended into Link's life as outside a form: the forms' own Mirror shows it on the form) fire.
+constexpr bool FiresInForm(const Row& row) {
+    if (row.kind == CoopRogueArsenal::Kind::item) {
+        return false;
+    }
+    return row.block == CoopRogueArsenal::Block::make || row.block == CoopRogueArsenal::Block::vitals;
+}
+
 // What stops a fire (design 4.1); the timer is kept while any holds.
 struct Hold {
     bool downed = false;
     bool event = false;
     bool menu = false;
     bool loading = false;  // no Link in the world: a load, the title
-    bool in_form = false;  // v1: no fire in an enemy form
-    bool Any() const { return downed || event || menu || loading || in_form; }
+    bool in_form = false;  // our enemy form is on: not a blanket hold (phase C), each row asks FiresInForm
+    bool Any() const { return downed || event || menu || loading; }
+    bool Holds(const Row& row) const { return Any() || (in_form && !FiresInForm(row)); }
 };
+
+// Phase C: where a fire starts and which way it faces: our Link's place and forward, in an enemy form the form
+// actor's (none: in a form whose place could not be read: no fire this frame, the timers kept).
+struct From {
+    Vec3 at{};
+    std::optional<float> yaw;
+};
+std::optional<From> FireFrom(bool in_form, const Vec3& link, std::optional<float> link_yaw,
+                             const std::optional<Vec3>& form, std::optional<float> form_yaw);
 
 struct Fire {
     const Row* row = nullptr;

@@ -169,6 +169,35 @@ TEST_CASE("rogue link: Great Fairy's Gift at a wave: magic back, its looks, a sh
     CHECK(Has(o, rl::kGiftKey));
 }
 
+// design-rogue-core-p2-rows-0145 phase C: in an enemy form vitals keep mending Link's life (the form's Mirror shows
+// it), a row on Link's own body (Nayru's Ward) rests with its timer kept, and no ward starts (one would take the form
+// death's lethal loss).
+TEST_CASE("rogue link phase C: in a form vitals fire, Nayru's Ward rests, no ward starts") {
+    re::Hold form;
+    form.in_form = true;
+    rl::Loadout l;
+    REQUIRE(l.Arm("nayrus_ward", 1) == rl::Loadout::Armed::ok);
+    REQUIRE(l.Arm("fairys_favor", 3) == rl::Loadout::Armed::ok);
+    auto o = l.Step(1000, form, V(8, 12));
+    CHECK_FALSE(o.ward_up_ms);   // the ward rests
+    REQUIRE(o.life);
+    CHECK(*o.life == 10);        // the heal fires
+    o = l.Step(1100, {}, V(10, 12));
+    CHECK(o.ward_up_ms);         // back as Link: the ward was kept ready
+    rl::Loadout g;
+    g.Arm("great_fairys_gift", 3);  // 60 %, ward 1 s
+    g.Wave();
+    o = g.Step(20, form, V(12, 12, 10, 100));
+    REQUIRE(o.mp);
+    CHECK(*o.mp == 70);          // the gift's magic in a form
+    CHECK_FALSE(o.ward_up_ms);   // its ward not
+    rl::Loadout h;
+    h.Arm("heart_vessel", 1);
+    o = h.Step(0, form, V(12, 12));
+    REQUIRE(o.max);
+    CHECK(*o.max > 12);          // a vessel picked while formed is Link's at once
+}
+
 TEST_CASE("rogue link: Magic Font gives its percent every 2 s, never past the most, nothing with no magic") {
     rl::Loadout l;
     l.Arm("magic_font", 5);  // 6 %
