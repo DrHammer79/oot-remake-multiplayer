@@ -748,21 +748,18 @@ private:
             s.link_lifts.store(read && CoopLiftPlayer::LiftOfVerbs(main_verb, sub_verb) != CoopLiftPlayer::OurLift::none,
                                std::memory_order_release);
         }
-        // design-form-grab phase 1 (F1): our Link's Rider (G11, coop_lift_player.h seat::): the generation (-1:
-        // rides nothing) and the ridden actor's name (a horse is no hold; a failed name read counts as a hold).
+        // design-form-grab phase 1 (F1): our Link's Rider (G11): riding by the game's own rule (state 1 + the link at
+        // rider+0x20, CoopPuppet::ReadRider; fix-epona-seat-p3-drop-0144: the old +0x190 read never saw a ride) and
+        // the ridden actor's name (a horse is no hold; a failed name read counts as a hold).
         {
-            namespace seat = CoopLiftPlayer::seat;
             CoopFormGrab::RiderRead rider_read;
-            std::uint64_t table = 0, rider = 0, record = 0, ridden = 0, name_at = 0;
-            std::uint32_t generation = seat::kNoGeneration;
-            if (guest.Read(link_ + kActorComponents, &table, sizeof table) && table != 0 &&
-                guest.Read(table + seat::kComponentRider, &rider, sizeof rider) && rider != 0 &&
-                guest.Read(rider + seat::kRiderGeneration, &generation, sizeof generation)) {
-                rider_read.rides_any = generation != seat::kNoGeneration;
+            const CoopPuppet::RiderNow now = CoopPuppet::ReadRider(guest, link_, 0);
+            if (now.read) {
+                rider_read.rides_any = now.riding_any;
+                std::uint64_t name_at = 0;
                 std::array<char, 64> name{};
-                if (rider_read.rides_any && guest.Read(rider + seat::kRiderRecord, &record, sizeof record) &&
-                    record != 0 && guest.Read(record + seat::kRecordActor, &ridden, sizeof ridden) && ridden != 0 &&
-                    guest.Read(ridden + kActorNamePointer, &name_at, sizeof name_at) && name_at != 0 &&
+                if (rider_read.rides_any && now.ridden != 0 &&
+                    guest.Read(now.ridden + kActorNamePointer, &name_at, sizeof name_at) && name_at != 0 &&
                     guest.Read(name_at, name.data(), name.size() - 1)) {
                     rider_read.ridden_is_horse =
                         CoopRide::IsHorse(std::string_view(name.data(), strnlen(name.data(), name.size())));

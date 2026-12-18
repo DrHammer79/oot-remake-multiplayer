@@ -5211,6 +5211,46 @@ TEST_CASE("native-seat P3: a rider's real Player is seated on their horse copy, 
     CHECK(g_native_fails.empty());
 }
 
+// fix-epona-seat-p3-drop-0144: the one Rider reader (seat, grab and horse rides, the two forms readers): a Link on a
+// horse rides by the game's rule (state 1 + the link at rider+0x20), whatever +0x190 holds; the forms readers then
+// read the ridden actor's name (a horse: no hold, CoopFormGrab::HeldRiding).
+TEST_CASE("epona-seat-p3-drop: ReadRider reads a Link on a horse as riding it, by state 1 and the link at rider+0x20") {
+    namespace st = CoopLiftPlayer::seat;
+    Game g;
+    constexpr std::uint64_t kLink = 0x540000000, kParts = 0x541000000, kRider = 0x542000000;
+    constexpr std::uint64_t kRecord = 0x543000000, kHorse = 0x544000000;
+    for (const std::uint64_t page : {kLink, kParts, kRider, kRecord, kHorse}) g.guest.Map(page, 0x1000);
+    g.guest.Set(kLink + std::uint64_t{0x270}, kParts);  // [actor+0x270]: its components
+    g.guest.Set(kParts + st::kComponentRider, kRider);
+    g.guest.Set(kRider + 0x190, st::kNoGeneration);  // (never written by a ride)
+    g.guest.Set(kRider + 0x30, st::kNoGeneration);
+    // On foot: read, rides nothing.
+    auto r = CoopPuppet::ReadRider(g.guest, kLink, kHorse);
+    CHECK(r.read);
+    CHECK(r.rider == kRider);
+    CHECK_FALSE(r.riding_any);
+    CHECK_FALSE(r.riding_host);
+    // On the horse: state 1, rider+0x28 its record, +0x30 its generation.
+    g.guest.Set(kRider + 0x38, std::uint32_t{1});
+    g.guest.Set(kRider + 0x28, kRecord);
+    g.guest.Set(kRider + 0x30, std::uint32_t{9});
+    g.guest.Set(kRecord + 0x40, kHorse);
+    r = CoopPuppet::ReadRider(g.guest, kLink, kHorse);
+    CHECK(r.riding_any);
+    CHECK(r.riding_host);
+    CHECK(r.ridden == kHorse);
+    CHECK(r.state == 1);
+    CHECK(CoopPuppet::ReadRider(g.guest, kLink, 0).riding_any);       // (the forms readers pass no host)
+    CHECK_FALSE(CoopPuppet::ReadRider(g.guest, kLink, 0).riding_host);
+    // The link valid but the state 0 (got off, not cleared yet): not riding, as the game's own rule.
+    g.guest.Set(kRider + 0x38, std::uint32_t{0});
+    CHECK_FALSE(CoopPuppet::ReadRider(g.guest, kLink, kHorse).riding_any);
+    // No Rider: not read, nothing.
+    g.guest.Set(kParts + st::kComponentRider, std::uint64_t{0});
+    CHECK_FALSE(CoopPuppet::ReadRider(g.guest, kLink, kHorse).read);
+    CHECK_FALSE(CoopPuppet::ReadRider(g.guest, 0, kHorse).read);
+}
+
 TEST_CASE("fix-owner6-nayru-3: a shown real Player gets the game's Nayru start/stop on its Player part, a puppet none") {
     NativeReset reset;
     g_native_fails.clear();

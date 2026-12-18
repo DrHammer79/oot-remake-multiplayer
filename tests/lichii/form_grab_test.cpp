@@ -10,6 +10,7 @@
 #include "../../lichii/hook/coop_form_copies.h"
 #include "../../lichii/hook/coop_form_grab.h"
 #include "../../lichii/hook/coop_puppet.h"
+#include "../../lichii/hook/coop_ride.h"
 #include "coop/protocol/codec.hpp"
 
 using namespace CoopFormGrab;
@@ -371,4 +372,18 @@ TEST_CASE("epona-seat-p3-drop: the forms readers use the game's riding rule (Rea
     CHECK(copies.find("CoopPuppet::ReadRider(guest, *link, 0)") != std::string::npos);
     CHECK(forms.find("seat::kRiderGeneration") == std::string::npos);
     CHECK(copies.find("seat::kRiderGeneration") == std::string::npos);
+}
+
+TEST_CASE("epona-seat-p3-drop: a Link on a horse reads as riding a horse, which is no hold") {
+    namespace seat = CoopLiftPlayer::seat;
+    CHECK(seat::RidesAny(1, 7));
+    CHECK_FALSE(seat::RidesAny(0, 7));                     // got off (state 0)
+    CHECK_FALSE(seat::RidesAny(1, seat::kNoGeneration));   // no valid link
+    RiderRead horse;
+    horse.rides_any = seat::RidesAny(1, 7);
+    horse.ridden_is_horse = CoopRide::IsHorse("Animal_Epona_Adult");
+    CHECK(horse.rides_any);
+    CHECK(horse.ridden_is_horse);
+    CHECK_FALSE(HeldRiding(horse));
+    CHECK_FALSE(Held(horse));
 }
