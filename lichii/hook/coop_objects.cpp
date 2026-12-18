@@ -4165,6 +4165,10 @@ public:
                 c.act = e.removed ? CoopSpawn::Act::remove : CoopSpawn::Act::show;
                 c.place = false;
                 c.remakes = e.remakes;  // issue 124: a copy that sank by itself comes back
+                if (e.elite) {
+                    // Trial P2 (N4): another game's elite carries its kind's tell, played once on our copy when made.
+                    c.effect = std::string(CoopRogueElite::TellKey(e.name).value_or(""));
+                }
                 enemies.push_back(std::move(c));
             }
             if (enemies.size() != enemies_logged_ || sync_.Refused() != refused_logged_ ||
@@ -8519,6 +8523,10 @@ private:
             c.place = false;  // its own AI moves it
             c.remakes = 0;    // one that went is not made again
             c.real = true;    // the game's own enemy, never a stand-in
+            // P2 (N4): a run's elite plays its kind's tell once as it is made (the director's own emit).
+            if (const auto tag = rogue_.RunTagOf(m); tag && rogue_run_.EliteOf(*tag)) {
+                c.effect = std::string(CoopRogueElite::TellKey(m.name).value_or(""));
+            }
             enemies.push_back(std::move(c));
         }
         return bound;

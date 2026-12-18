@@ -283,7 +283,8 @@ void Director::Bound(std::uint64_t tag) {
     if (it->second.wave == wave_) {
         ++made_index_;
     }
-    // P2 (coop_rogue_elite.h): an elite or a champion says so once at its bind (the tell: N4's key, none yet).
+    // P2 (coop_rogue_elite.h): an elite or a champion says so once at its bind, with its tell (N4's key; a champion
+    // has none).
     if (const std::uint8_t kind = it->second.kind; kind < CoopRogueWaves::kKinds.size()) {
         const bool champion = CoopRogueWaves::kKinds[kind].tier == CoopRogueWaves::Tier::champion;
         if (it->second.elite || champion) {
@@ -292,7 +293,7 @@ void Director::Bound(std::uint64_t tag) {
             lines_.push_back(std::string("rogue: ") + (champion ? "champion " : "elite ") + Short(kind) + " of wave " +
                              std::to_string(it->second.wave) + " up: life " + std::to_string(pct.life) +
                              "% damage " + std::to_string(pct.damage) + "%, tell " +
-                             (tell ? std::string(*tell) : std::string("none (N4 not scanned)")));
+                             (tell && !champion ? std::string(*tell) : std::string("none")));
         }
     }
     // design-rogue-bosses B1: a boss says so at its bind (the B-N lines follow it: coop_rogue_boss.h Watch).

@@ -267,6 +267,10 @@ public:
     // "rogue: kind K alive a of M after 60 s".
     std::vector<std::string> Says(std::uint64_t now_ms, const FrameMeter& meter);
     const std::vector<Made>& All() const { return made_; }
+    // P2 (N4 tell): the director's tag of a run's ask (none: a dev command's).
+    std::optional<std::uint64_t> RunTagOf(const Made& m) const {
+        return m.batch < batches_.size() && batches_[m.batch].run ? std::optional(batches_[m.batch].tag) : std::nullopt;
+    }
     const std::vector<Batch>& Batches() const { return batches_; }
     // Anything asked, live or still to say.
     bool Active() const;
