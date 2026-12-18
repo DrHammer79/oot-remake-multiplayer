@@ -1091,6 +1091,8 @@ public:
     // after a take-over from a copy's place): within kTakeoverWatchSteps (10 s) of the take-over, kTakeoverStillSteps
     // (180 frames) so, moved less than kTakeoverStillM, its AI chooses again; at most kMaxTakeoverRechoices times per
     // take-over. Its own stun (anim::IsStun: King Dodongo's 'Down' is 180 frames of his chance time), a death, a
+    // (build-twinrova-midbeam-0144: a sister made ours mid-attack is judged by CopiedMoveWatch instead of place: the
+    // copied animation held kTakeoverStillSteps with no attack of hers on, moving or not; shares the cap of 2.)
     // cutscene, a fight not begun and an order group's wait are never judged (as row 149's).
     static constexpr std::uint64_t kTakeoverWatchSteps = 600;
     static constexpr std::uint64_t kTakeoverStillSteps = 180;
@@ -1279,6 +1281,10 @@ private:
         // fix-twinrova-watch-cuts-beam-0144: an attack its own AI started as ours since its take-over (Boss::attacking
         // off -> on while ours, the log's "attack starts"): its AI runs it, the take-over watch ends (StillWatch).
         bool takeover_alive = false;
+        // build-twinrova-midbeam-0144 (CopiedMoveWatch): the animation a sister was made ours in by the mid-attack plan
+        // (empty: none, or over for this take-over), and the step its count of frames held in it runs from.
+        std::string copied_move;
+        std::uint64_t copied_since = 0;
         // design-boss-softlocks-0144 P3 (ThroneWatch): the step its 'Sit' began (none: not in it), its proof line said
         // for this Sit, the step of its last stand-up and how many, and one due (Step sets brain verb 12).
         std::optional<std::uint64_t> sit_since;
@@ -1381,6 +1387,7 @@ private:
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
     void StillWatch(Entry& e, const Boss& b, bool member_waits);  // P1c: the take-over and idle stuck watch (Publish)
+    void CopiedMoveWatch(Entry& e, const Boss& b);  // build-twinrova-midbeam-0144: a sister's copied move (Publish)
     void ThroneWatch(Entry& e, const Boss& b);  // design-boss-softlocks-0144 P3 (Publish)
     void Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps = kStallSteps,
               int max_rechoices = kMaxStallRechoices);   // the owner's stall check (Publish)
