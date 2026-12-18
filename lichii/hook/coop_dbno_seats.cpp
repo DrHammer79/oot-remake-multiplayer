@@ -8,6 +8,18 @@
 
 namespace CoopDbno {
 
+namespace {
+std::atomic<int> g_seats_in_play{0};
+}  // namespace
+
+void SetSeatsInPlay(int seats) {
+    g_seats_in_play.store(seats, std::memory_order_relaxed);
+}
+
+int SeatsInPlay() {
+    return g_seats_in_play.load(std::memory_order_relaxed);
+}
+
 std::vector<Teammate> LocalTeam(std::span<const LocalMember> members, std::uint8_t self,
                                 const std::optional<std::string>& scene) {
     std::vector<Teammate> team;

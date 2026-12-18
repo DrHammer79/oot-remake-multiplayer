@@ -34,8 +34,7 @@
 #include "coop_rogue_arena.h"   // field arena F1: the arena rows, the field start refusal, dusk
 #include "coop_rogue_director.h"
 #include "coop_core_switches.h"     // design-rogue-bosses B1: LICHII_COOP_TRIAL_BOSSES
-#include "coop_dbno_game.h"         // design-trial-seats-0145 S1: the seats in the party
-#include "coop_dbno_seats.h"
+#include "coop_dbno_seats.h"        // design-trial-seats-0145 S1: the seats in the party
 #include "coop_enemy_forms_game.h"  // rca-trial-form-start-0144: a form ends before Start's save
 #include "coop_rogue_elite.h"      // P2: the champion wave's clock hold
 #include "coop_rogue_kit.h"
