@@ -839,15 +839,33 @@ std::optional<std::int32_t> TakeLifeWrite() {
     return want;
 }
 
-Pad OnPad(const Pad& in) {
+Pad OnPad(const Pad& in, bool menu) {
     Glue& g = TheGlue();
-    g.button.store((in.buttons & pad::a) != 0, std::memory_order_relaxed);
+    const PadMode mode = g.pad_mode.load(std::memory_order_relaxed);
+    // fix-menu-while-down-0144 (RC fault 18): downed or spectating under a game menu, the menu's buttons are the menu's:
+    // A on a row is never next player or give up, B never a revive, and one held over the menu's close is no new press
+    // until let go (MenuPress). With no menu (or up / reviving) the buttons as they are held, as before.
+    const bool menu_down = menu && (mode == PadMode::downed || mode == PadMode::spectating);
+    static MenuPress a_press, b_press;  // (pad thread only)
+    g.button.store(a_press.Step((in.buttons & pad::a) != 0, menu_down), std::memory_order_relaxed);
     // design-form-buttons-0143 R5a: with the forms' swap strip open, B is its cancel: no revive, ReviverPad not applied.
     const bool strip_open = CoopPadClaims::StripOpen();
     // (a B begun with the strip open is the strip's until let go: the cancel's press never starts the ring)
     static CoopPadClaims::ReviveGate gate;  // (pad thread only)
-    g.revive_button.store(gate.Step((in.buttons & pad::revive) != 0, strip_open), std::memory_order_relaxed);
-    const PadMode mode = g.pad_mode.load(std::memory_order_relaxed);
+    g.revive_button.store(gate.Step(b_press.Step((in.buttons & pad::revive) != 0, menu_down), strip_open),
+                          std::memory_order_relaxed);
+    if (menu_down) {
+        // The whole read to the game (the - menu's R reaches the Map's sequence, + menu rows move); no crawl from the
+        // stick that moves the menu's cursor. Before the U13 Ocarina pulse: no put-away B into a menu.
+        if (mode == PadMode::downed) {
+            Body::TheCrawl().NoteStick(0.0f, 0.0f,
+                                       static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                                                      std::chrono::steady_clock::now().time_since_epoch())
+                                                                      .count()));
+        }
+        return DownOrWatchPad(mode == PadMode::downed ? State::downed : State::spectating,
+                              g.own_event_pad.load(std::memory_order_acquire), in, false, true);
+    }
     if ((mode == PadMode::downed || mode == PadMode::spectating) && g.ocarina_down.load(std::memory_order_acquire)) {
         // U13: the game's B puts the free Ocarina away (its event ends); then the down's own pad.
         return DownedOcarinaPad(in, g.ocarina_reads.fetch_add(1, std::memory_order_relaxed));

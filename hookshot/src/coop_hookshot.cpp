@@ -7731,7 +7731,7 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
             [](uint64_t b, int32_t* s) {
                 // Down but not out (coop_dbno_game.h): a downed Link crawls and uses nothing; beside one, B revives.
                 CoopDbno::Pad pad{b, {s[0], s[1], s[2], s[3]}};
-                pad = CoopDbno::OnPad(pad);
+                pad = CoopDbno::OnPad(pad, CoopPauseTab::GameMenuUp());   // (fix-menu-while-down-0144: menu up)
                 if (b != 0) CoopHookshot::g_test_st_dbno = pad.buttons | (b << 32);   // (in high, out low)
                 for (int i = 0; i < 4; ++i) {
                     s[i] = pad.stick[i];
