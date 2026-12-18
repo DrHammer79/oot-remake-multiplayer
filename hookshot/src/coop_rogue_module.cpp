@@ -734,6 +734,12 @@ bool BeginRun(State& s, std::uint64_t now) {
 }
 
 void EndRun(State& s) {
+    // review-0144-gf: the wait for our game's save (its cooldown: up to kSaveCoolCapMs of shut menu) can be left at any
+    // time: nothing is mounted or written by us yet, the story goes on as it is.
+    if (s.step == Step::kit_saving) {
+        Log("kit: End run during the wait for our game's save: no run");
+        return Abort(s, "Start cancelled: there is no run and your story goes on.");
+    }
     if (g_run.Idle()) return Say("no run is on.");
     if (g_run.State() == CoopRogue::RunState::leaving) return Say("on the way back already.");
     // (mid-trip only where the trip can be left: the title waiting for Continue, or nothing under way)
@@ -1392,6 +1398,10 @@ MenuTrial MenuState() {
         g_problem = CoopRogue::StartProblem(a);
     }
     t.problem = g_run.Idle() ? g_problem : std::string();
+    // review-0144-gf: our own Start waits for the game's save: shown as travelling, so End run can leave the wait
+    if (g_run.Idle() && g_state.step == Step::kit_saving && g_state.start) {
+        t.state = static_cast<int>(CoopRogue::RunState::gather);
+    }
     if (r.state == CoopRogue::RunState::result) {
         t.result = g_result;
         t.record = g_record;
