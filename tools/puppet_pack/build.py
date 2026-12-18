@@ -42,7 +42,7 @@ if __package__ in (None, ""):
 
 from . import merge_tables  # noqa: E402
 from . import parts  # noqa: E402  (the make's parts and their store, design-pack-parts-0144)
-from . import ainb, asb_carry, bfres, byml, coop_models, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rogue_ui, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
+from . import ainb, asb_carry, bfres, byml, coop_models, longpath, native_copy, charsel_ui, coop_chat, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, spirit_fairy, form_icons, form_swap_ui, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, pick_icons, rogue_ui, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, voice_cache, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
 DEFAULT_MOD_NAME = "coop-puppet"
@@ -3263,6 +3263,40 @@ def write_form_icons(romfs, out_romfs, dicts, table, forms, log=print, game_read
     return written
 
 
+def write_pick_icons(romfs, out_romfs, dicts, table, log=print, game_reader=None):
+    """design-trial-pictures-0145 job A: the Trial of Courage cards' pictures (pick_icons.make_icons) into out_romfs,
+    as write_form_icons writes the forms' (compressed as the game's template icon, size-table entry the template's or
+    its own). Returns the names written: coop_puppet.json "pick_icons" ([] when none could be made: the cards keep
+    their stand-ins)."""
+    template_rel = form_icons.icon_path(form_icons.TEMPLATE_ICON)
+    template_path = os.path.join(romfs, *template_rel.split("/"))
+    fetch_from_game(romfs, game_reader, [template_rel])
+    if not os.path.isfile(template_path):
+        log(f"Pick icons: 0 of {len(pick_icons.PICKS)} made (no {template_rel} in the romfs); the cards keep their "
+            f"stand-ins.")
+        return []
+    template_raw = read(template_path)
+
+    def read_romfs(path):
+        f = os.path.join(romfs, *path.split("/"))
+        fetch_from_game(romfs, game_reader, [path])   # (a .nup build: the actor packs and models are not extracted)
+        return dicts.decompress(read(f)) if os.path.isfile(f) else None
+
+    try:
+        icons = pick_icons.make_icons(read_romfs, log)
+    except (form_icons.IconError, bfres.BfresError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
+        log(f"Pick icons: 0 of {len(pick_icons.PICKS)} made ({e}); the cards keep their stand-ins.")
+        return []
+    template_size = table.get(strip_zs(template_rel))
+    written = []
+    for path, data in sorted(icons.items()):
+        write(os.path.join(out_romfs, *path.split("/")), recompress(dicts, template_raw, data))
+        size = max(template_size or 0, len(data) + PACK_SIZE_MARGIN)
+        table.add_new(strip_zs(path), size)
+        written.append(path.split("/")[-1][:-len(".bntx.zs")])
+    return written
+
+
 def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print):
     """Row 342 (`--enemy-forms`): each enemy_forms.FORMS actor, from the enemy's own pack and the child player's
     affiliation. An enemy missing from this romfs is left out with a note. Returns the manifest's "forms"."""
@@ -4356,9 +4390,14 @@ def make_ui(out, say, rec, romfs, dicts, stages, title_rows, pause_tab, charsel_
     icon_files = write_form_icons(romfs, out_romfs, dicts, table, forms, log, game_reader) if form_swap else []
     if form_swap and any("copy_of" not in f for f in forms) and form_icons.have_tools():
         soft.append("form icons")
+    # design-trial-pictures-0145 (pick_icons.py): the Trial of Courage cards' pictures (heart container, heart, magic
+    # jars), UI/Tex/Icon/CoopPick_<X>.bntx.zs, with the Trial's screens (pause_tab). One that cannot be drawn is left
+    # out and its card keeps its stand-in; the manifest lists the ones made.
+    stages.start("pick-icons")
+    pick_files = write_pick_icons(romfs, out_romfs, dicts, table, log, game_reader) if pause_tab else []
     return {"charsel_native": charsel_files, "title_menu": title_files, "pause_menu": pause_files,
             "coop_screen": coop_screen, "talk_window": talk_window, "chat_log": chat_log, "form_swap": form_swap,
-            "form_icons": icon_files}, not soft
+            "form_icons": icon_files, "pick_icons": pick_files}, not soft
 
 
 # The ui part's data beside its code (parts.code_key hashes Python only): read by charsel_ui, coop_menu and ui_pack.
@@ -4561,6 +4600,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                                                                                 "pause_menu", "form_icons"))
     coop_screen, talk_window, chat_log, form_swap = (made_ui[k] for k in ("coop_screen", "talk_window", "chat_log",
                                                                           "form_swap"))
+    pick_files = made_ui.get("pick_icons", [])   # (a ui part kept by an older make has no list: none made then)
     if only is not None:
         stages.end()
         return None
@@ -4701,6 +4741,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "chat_log": chat_log,   # (co-op's chat log CoopChat_00 made: coop_chat.py)
         "form_swap": form_swap,   # (row 342: the form swap screen CoopFormSwap_00 made: form_swap_ui.py)
         "form_icons": icon_files,   # (row 342: the forms' pictures UI/Tex/Icon/CoopForm_<X>.bntx.zs: form_icons.py)
+        # (design-trial-pictures-0145: the Trial cards' pictures made, by name, UI/Tex/Icon/<name>.bntx.zs: pick_icons.py;
+        # always present, [] when none was made: the module shows the stand-ins, the kit does not remake for it)
+        "pick_icons": pick_files,
         "charsel_native": charsel_files,   # (co-op's own Characters tab: its files; [] with Character Select's own)
         # (row 530: whether the tab was wanted, charsel_native_wanted: the kit makes the pack again when that changes,
         # kit-paths.ps1 Get-PuppetPackHint. [] above is also a tab that could not be made, so the list cannot tell.)
