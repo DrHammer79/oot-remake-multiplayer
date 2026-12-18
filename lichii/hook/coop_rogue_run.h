@@ -116,6 +116,30 @@ inline std::uint16_t OutRunOf(const std::optional<RunInfo>& host, std::uint32_t 
 }
 // The host: whether a player's trial_me says it is out of our run 'run_id' (the gather does not wait for it).
 inline bool OutOf(const MeInfo& m, std::uint32_t run_id) { return m.out_run != 0 && m.out_run == OutTag(run_id); }
+
+// ---- design-trial-guest-page-0145 P2: a guest's own way out (Leave run) is the disconnect path (Run::Drop) asked by a
+// menu row; one gate for it and the owner's End run. ----
+// Where our trip stands (the module's step, by kind): idle; saving (the wait for our game's save: nothing mounted);
+// loading (on the title with the run file mounted, waiting for Continue); busy (any other step: it cannot be left).
+enum class TripAt : std::uint8_t { idle, saving, loading, busy };
+enum class LeaveAsk : std::uint8_t {
+    no_run,       // no run is on
+    not_yours,    // End run asked by a guest (only the host ends it), or Leave run by the owner (End run is its row)
+    already,      // on the way back already
+    wait,         // the trip to the arena is under way
+    cancel_save,  // the wait for our save: cancelled, nothing was mounted (our story goes on)
+    go,           // the owner: End; a guest: Drop (+ Back at once while loading)
+};
+// owner: our game owns the run (solo / host); leave: a guest's Leave run (false: End run).
+LeaveAsk LeaveGate(bool owner, bool leave, RunState state, TripAt at);
+// The others' notices (each game still in the run reads the others' trial_me once a second; no new message).
+// said_left: we have said this player left run run_id. LeftRun: he says he is out of it now. BackInRun: he had left and
+// says in_arena again.
+bool LeftRun(bool said_left, const MeInfo& now, std::uint32_t run_id);
+bool BackInRun(bool said_left, const MeInfo& now);
+// A guest's Rejoin run: the host's run is the one we left (done_run_id) and still takes players (gather, countdown or
+// waves: the existing mid-run join); over / result / leaving: wait for the host's next one.
+bool RejoinOpen(const std::optional<RunInfo>& host, std::uint32_t done_run_id);
 std::vector<std::uint8_t> PackMe(const MeInfo& m);
 std::optional<MeInfo> UnpackMe(std::span<const std::uint8_t> b);
 
