@@ -3985,6 +3985,39 @@ TEST_CASE("hookshot: patches-v4 0082 (live uses U3): the shoot node goes to the 
     CHECK(module.find("if (CoopNativeInput::AimWatch::Watching()) AimWatchCamera(x[0]);") != std::string::npos);
 }
 
+TEST_CASE("hookshot: design-rogue-core-p2-rows-0145 phase D: KitIn skips MapChange when in the arena scene") {
+    const std::string rogue = ReadFile(kRepo / "hookshot" / "src" / "coop_rogue_module.cpp");
+    // the run's file is written with the arena row's place (kit()); a dev /trial kit keeps the story's
+    const auto to_title = rogue.find("void KitToTitle(State& s, std::uint64_t now) {");
+    REQUIRE(to_title != std::string::npos);
+    const std::string kt = rogue.substr(to_title, 4000);
+    CHECK(kt.find("const auto place = s.run ? CoopRogue::ArenaPlace(g_run.Now(NowMs()).arena, s.age) : std::nullopt;") !=
+          std::string::npos);
+    CHECK(kt.find("CoopRogue::KitSlot(*slot, s.age, CoopRogue::DefaultKit(), &n, place)") != std::string::npos);
+    CHECK(kt.find("\"kit: place \"") != std::string::npos);
+    CHECK(kt.find("the arena by map change") != std::string::npos);
+    // KitIn: loaded in the arena's scene -> straight to ArenaStep, no map change; else today's trip with its line
+    const auto kit_in = rogue.find("void KitIn(State& s, std::uint64_t now) {");
+    const auto arena = rogue.find("void ArenaStep(State& s, std::uint64_t now) {");
+    REQUIRE(kit_in != std::string::npos);
+    REQUIRE(arena != std::string::npos);
+    const std::string body = rogue.substr(kit_in, arena - kit_in);
+    const auto same = body.find("if (v.scene == scene) {");
+    const auto change = body.find("CoopTeleport::MapChange(scene, start)");
+    REQUIRE(same != std::string::npos);
+    REQUIRE(change != std::string::npos);
+    CHECK(same < change);
+    const std::string skip = body.substr(same, body.find("return;\n    }", same) - same);
+    CHECK(skip.find("MapChange") == std::string::npos);
+    CHECK(skip.find("s.step = Step::arena;") != std::string::npos);
+    CHECK(skip.find("s.scene = scene;") != std::string::npos);
+    CHECK(skip.find("\"run: one load: the run file loaded in the arena \"") != std::string::npos);
+    const auto other = body.find("\": on by map change\"");
+    REQUIRE(other != std::string::npos);
+    CHECK(same < other);
+    CHECK(other < change);
+}
+
 TEST_CASE("hookshot: rca-trial-start-warp-0144: the trial's steps wait for our Link's actor, every map change is held for him") {
     const std::string rogue = ReadFile(kRepo / "hookshot" / "src" / "coop_rogue_module.cpp");
     CHECK(rogue.find("bool InGame(CoopHook::MapView& v) { return !CoopSave::OnTitle() && CoopHook::CurrentMapView(v) && v.link; }") !=
