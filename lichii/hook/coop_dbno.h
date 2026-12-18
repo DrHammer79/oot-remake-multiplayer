@@ -651,7 +651,32 @@ Pad SpectatorPad(const Pad& in);
 // holds our Link; not another player's replayed here, not the free Ocarina) the read goes whole: the event's own
 // prompts (Ganon's Dm_FinalBattle_0010 waits at EventWaitForKeyInput for A, the Master Sword's Draw; the ending's
 // wait too) could not be pressed by a downed or spectating player. Its end gives the rules' pad back at once.
-Pad DownOrWatchPad(State state, bool own_event, const Pad& in, bool game_crawl = false);
+// fix-menu-while-down-0144 (rca-menu-after-pick-0144): `menu` (a game menu is up: CoopPauseTab::GameMenuUp, the + / -
+// menu on any page) gives the read whole too: the menu's own buttons (the - menu's R to our Multiplayer tab, the Map's
+// TrigR, a + menu row's D-pad and A, System's rows) were never the game's for a downed or spectating player. Our Link
+// stays still under it: OnPad takes no revive, give up, next player or crawl from the read then (MenuPress), and with the
+// world running under the menu the Player's pad read is held off (CoopPauseWorld::OurInputOff). menu = false: as before.
+Pad DownOrWatchPad(State state, bool own_event, const Pad& in, bool game_crawl = false, bool menu = false);
+// fix-menu-while-down-0144: one button (A: next player / give up; B: the revive) as the rules read it while a game menu
+// may be up (`menu`): never under the menu, and one pressed under it (or held when it came up) stays the menu's until
+// let go, so an A held over the menu's close is no new press. With no menu ever up: the button as it is held. One per
+// button, pad thread only.
+class MenuPress {
+public:
+    bool Step(bool pressed, bool menu) {
+        if (menu) {
+            held_ = pressed;
+            return false;
+        }
+        if (!pressed) {
+            held_ = false;
+        }
+        return pressed && !held_;
+    }
+
+private:
+    bool held_ = false;
+};
 // What it gets from a player beside a downed one: everything but the revive button (pad::revive); A goes to the
 // game (its Lift of a downed young teammate, row 317).
 Pad ReviverPad(const Pad& in);
