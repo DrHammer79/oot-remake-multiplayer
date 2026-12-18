@@ -143,6 +143,8 @@ struct WaveFacts {
     // (Sync::RogueOwnIdsText); the cap line names them when own is above ours alive.
     std::size_t ours_alive = 0;
     std::string own_ids;
+    // build-trial-spots-0144 (fix 6): why the last pulse found no spot (CoopRogueSpawn::RefusalText; "" none).
+    std::string refusals;
 };
 struct BarrenWave {
     std::string line;
@@ -182,7 +184,9 @@ public:
     std::optional<Kill> Died(std::uint64_t tag);
     // F2 rule 3: a bound one of ours went without a death (its owner deleted it asleep, or the game deleted it far
     // away): its entry goes to the front of our share again, to rise in the ring. False for a tag not bound.
-    bool Recycle(std::uint64_t tag);
+    // build-trial-spots-0144 (fix 4): 'most' != 0: an entry recycled that many times already is dropped instead
+    // (its line, false): a kind the game itself takes back here (a sealed room's Stalchild sinking).
+    bool Recycle(std::uint64_t tag, unsigned most = 0);
     // A death known by another key (a rogue id's OBJECT_REMOVE dead in a session; bit 63 set apart from tags):
     // counted once per key.
     std::optional<Kill> DiedKey(std::uint64_t key, std::uint8_t kind, bool elite, std::uint16_t wave);
@@ -213,6 +217,7 @@ private:
         std::uint16_t wave = 0;
         unsigned tries = 0;
         bool bound = false;
+        unsigned recycles = 0;  // (Recycle's 'most')
     };
     struct WaveCount {
         unsigned budget = 0;
@@ -220,6 +225,7 @@ private:
         unsigned made = 0;
         unsigned recycled = 0;
         unsigned swapped = 0;
+        unsigned carried = 0;  // binds in this wave of older waves' entries (their own count was said)
         CoopRogueArena::Share share{};
     };
     void PlanWave(std::uint16_t wave, unsigned players, std::uint32_t skip, CoopRogueArena::Share share = {});
@@ -235,6 +241,10 @@ private:
     std::map<std::uint64_t, Entry> asked_;   // tag -> entry, until it dies, goes or the run ends
     std::map<std::uint16_t, WaveCount> waves_;
     std::set<std::uint64_t> counted_;        // keys whose death was counted
+    // build-trial-spots-0144 (owner order 05:21): a pair kind's two (wave, kind) are ONE boss: its 'up' said once,
+    // its xp at the pair's second down (both downs still reach the wave clock, which holds for both).
+    std::set<std::pair<std::uint16_t, std::uint8_t>> pair_up_;
+    std::map<std::pair<std::uint16_t, std::uint8_t>, unsigned> pair_downs_;
     std::uint64_t next_tag_ = 1;
     std::uint64_t pulse_ms_ = 0;
     bool pulsed_ = false;

@@ -30,15 +30,33 @@ ARENAS = ("BarinadeStage", "GanondorfStage", "StalfosWeakStage")  # coop_rogue_r
 APART_M = 4.0
 DOOR_M = 5.0  # the two landings of one door (4 m apart in the game's rooms)
 MOST_LEAST = 16
+# build-trial-spots-0144 (rca-trial-no-spot-0144 fix 3): a still player needs spots near him. Every arena: SPREAD_LEAST
+# markers, NEAR_LEAST of them NEAR_M from its arrival (a sealed room's StartPos, the field's pull-back land point).
+SPREAD_LEAST = 8
+NEAR_LEAST = 4
+NEAR_M = (8.0, 25.0)
+FIELD_LAND = (93.304, 148.669, 85.942)  # coop_rogue_arena.h kRows "HyruleField" land
+# More floor the game itself proves in the arenas (rogue only; extra_spots.is_ground stays as it is): a floor tile
+# (Ganon's room is all tiles), and where the game places an enemy that walks on the floor.
+FLOOR_PREFIX = ("Obj_InsideGanonCastle_BrokenFloor_",)
+FLOOR_ENEMIES = ("Enemy_Stalfos_Weak", "Enemy_Stalfos", "Enemy_Tektite_Blue", "Enemy_Tektite_Red", "Enemy_Moblin",
+                 "Enemy_Wolfos", "Enemy_BabyDodongo", "Enemy_Dodongo", "Enemy_Stalchild", "Enemy_Gibdo",
+                 "Enemy_ReDead", "Enemy_Dinolfos", "Enemy_LikeLike")
 FIELD_SCENES = ("HyruleField_Child", "HyruleField_Adult")  # coop_rogue_arena.h kRows "HyruleField", by age
 FIELD_CENTRE = (100.0, 100.0)  # (x, z): coop_rogue_arena.h kRows' centre_x, centre_z
 FIELD_R = 60.0                 # coop_rogue_arena.h kFieldR
 EXIT_ACTORS = ("FieldAndDungeonEntranceEventRequestActor",)  # the field's loading zones (design-rogue-field-arena 2)
 
 
-def arena_points(actors):
-    """[(at, facing)]: the scene's floor markers, sorted, none within APART_M of an earlier one."""
-    found = sorted({(at(a), facing(a)) for a in actors if is_ground(str(a.get("Gyaml", "")))})
+def is_floor(gyaml):
+    """A sealed room's floor marker: extra_spots' ground kinds, a floor tile, a placed floor enemy (the field keeps
+    is_ground: its placed enemies differ by age, and one age's markers stand for both)."""
+    return is_ground(gyaml) or gyaml.startswith(FLOOR_PREFIX) or gyaml in FLOOR_ENEMIES
+
+
+def arena_points(actors, floor=is_ground):
+    """[(at, facing)]: the scene's floor markers ('floor' of its Gyaml), sorted, none within APART_M of an earlier one."""
+    found = sorted({(at(a), facing(a)) for a in actors if floor(str(a.get("Gyaml", "")))})
     kept = []
     for p, face in found:
         if all((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2 >= APART_M * APART_M for q, _ in kept):
@@ -53,7 +71,7 @@ def room_points(actors):
     starts = sorted(at(a) for a in actors if str(a.get("Gyaml", "")) == "StartPos")
     anchors = [(at(a), facing(a)) for a in actors if str(a.get("Gyaml", "")) == "DestinationAnchor"]
     if not starts:
-        return arena_points(actors)
+        return arena_points(actors, is_floor)
     doors = []  # (middle x, middle z, the start's side x, z)
     for p, fp in anchors:
         for q, fq in anchors:
@@ -69,7 +87,7 @@ def room_points(actors):
         x, _, z = at(a)
         return all((x - mx) * fx + (z - mz) * fz > 0.0 for mx, mz, fx, fz in doors)
 
-    return arena_points([a for a in actors if in_room(a)])
+    return arena_points([a for a in actors if in_room(a)], is_floor)
 
 
 def arenas(scenes):
@@ -134,6 +152,29 @@ def short(found):
     return [(name, len(points)) for name, points in found if len(points) < MOST_LEAST and name in ARENAS]
 
 
+def arrivals(scenes):
+    """{arena: (x, y, z)}: where a run puts its players (a sealed room's first StartPos; the field's land point)."""
+    out = {name: FIELD_LAND for name in FIELD_SCENES}
+    for name in ARENAS:
+        starts = sorted(at(a) for a in scenes.get(name, []) if str(a.get("Gyaml", "")) == "StartPos")
+        if starts:
+            out[name] = starts[0]
+    return out
+
+
+def spread_short(found, arrive):
+    """[(arena, markers, near)]: every arena under SPREAD_LEAST markers or under NEAR_LEAST within NEAR_M (flat) of
+    its arrival (no arrival: none near)."""
+    out = []
+    for name, points in found:
+        a = arrive.get(name)
+        near = 0 if a is None else sum(
+            1 for p, _ in points if NEAR_M[0] <= math.hypot(p[0] - a[0], p[2] - a[2]) <= NEAR_M[1])
+        if len(points) < SPREAD_LEAST or near < NEAR_LEAST:
+            out.append((name, len(points), near))
+    return out
+
+
 def main(argv=None):
     from .designed_enemies import scene_actors
 
@@ -151,7 +192,11 @@ def main(argv=None):
     print(f"field exits: {len(exits)}")
     for name, count in short(found):
         print(f"N5: {name} has {count} markers, fewer than {MOST_LEAST}: the run adds learned points", file=sys.stderr)
-    return 1 if short(found) else 0
+    spread = spread_short(found, arrivals(scenes))
+    for name, count, near in spread:
+        print(f"spread: {name} has {count} markers ({SPREAD_LEAST} wanted), {near} of them {NEAR_M[0]:g}-{NEAR_M[1]:g} m "
+              f"from its arrival ({NEAR_LEAST} wanted)", file=sys.stderr)
+    return 1 if short(found) or spread else 0
 
 
 if __name__ == "__main__":

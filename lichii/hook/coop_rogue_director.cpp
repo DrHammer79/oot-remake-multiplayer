@@ -205,6 +205,9 @@ void Director::SayWave(std::uint16_t wave) {
     if (c.swapped != 0) {
         line += ", night kinds swapped " + std::to_string(c.swapped);
     }
+    if (c.carried != 0) {
+        line += " (+" + std::to_string(c.carried) + " carried made)";
+    }
     lines_.push_back(std::move(line));
     waves_.erase(it);
 }
@@ -294,12 +297,19 @@ void Director::Bound(std::uint64_t tag) {
     }
     // design-rogue-bosses B1: a boss says so at its bind (the B-N lines follow it: coop_rogue_boss.h Watch).
     if (CoopRogueWaves::IsBossIndex(it->second.kind)) {
-        const auto pct = CoopRogueElite::PercentsOf(it->second.wave, false);
-        lines_.push_back("rogue: boss " + Short(it->second.kind) + " of wave " + std::to_string(it->second.wave) +
-                         " up: life " + std::to_string(pct.life) + "% damage " + std::to_string(pct.damage) + "%");
+        const CoopRogueWaves::BossRow* boss = CoopRogueWaves::BossAt(it->second.kind);
+        const bool pair = boss != nullptr && boss->pair;
+        if (!pair || pair_up_.insert({it->second.wave, it->second.kind}).second) {
+            const auto pct = CoopRogueElite::PercentsOf(it->second.wave, false);
+            lines_.push_back("rogue: boss " + Short(it->second.kind) + " of wave " + std::to_string(it->second.wave) +
+                             " up: life " + std::to_string(pct.life) + "% damage " + std::to_string(pct.damage) + "%" +
+                             (pair ? " (a pair: one boss)" : ""));
+        }
     }
     if (const auto c = waves_.find(it->second.wave); c != waves_.end()) {
         ++c->second.made;
+    } else if (const auto now = waves_.find(wave_); now != waves_.end()) {
+        ++now->second.carried;  // (build-trial-spots-0144 fix 6: an older wave's entry, its line said already)
     }
 }
 
@@ -326,6 +336,13 @@ std::optional<Kill> Director::KillOf(const Entry& e) {
         return std::nullopt;
     }
     Kill k{e.kind, e.elite, e.wave, CoopRogueWaves::XpOf(*row, e.elite)};
+    if (const CoopRogueWaves::BossRow* boss = CoopRogueWaves::IsBossIndex(e.kind) ? CoopRogueWaves::BossAt(e.kind)
+                                                                                    : nullptr;
+        boss != nullptr && boss->pair && ++pair_downs_[{e.wave, e.kind}] < 2) {
+        k.xp = 0;  // (the pair is one boss: its xp at the second down; this down still reaches the wave clock)
+        lines_.push_back("rogue: boss " + Short(e.kind) + " of wave " + std::to_string(e.wave) +
+                         ": one of its pair down (its xp at the second)");
+    }
     ++kills_;
     xp_ += k.xp;
     return k;
@@ -341,13 +358,20 @@ std::optional<Kill> Director::Died(std::uint64_t tag) {
     return KillOf(e);
 }
 
-bool Director::Recycle(std::uint64_t tag) {
+bool Director::Recycle(std::uint64_t tag, unsigned most) {
     const auto it = asked_.find(tag);
     if (it == asked_.end() || !it->second.bound) {
         return false;
     }
     Entry e = it->second;
     asked_.erase(it);
+    if (most != 0 && e.recycles >= most) {
+        ++dropped_;
+        lines_.push_back("rogue: kind " + Short(e.kind) + " of wave " + std::to_string(e.wave) + " lost " +
+                         std::to_string(e.recycles + 1) + " times: dropped");
+        return false;
+    }
+    ++e.recycles;
     e.bound = false;
     e.tries = 0;
     queue_.push_front(e);
@@ -419,7 +443,8 @@ std::optional<BarrenWave> Director::Barren(std::uint64_t now_ms, const WaveFacts
         char at[64];
         std::snprintf(at, sizeof(at), "%.1f %.1f %.1f", static_cast<double>((*facts.link)[0]),
                       static_cast<double>((*facts.link)[1]), static_cast<double>((*facts.link)[2]));
-        why = "no spot (" + std::to_string(facts.candidates) + " candidates, our Link at " + at + ")";
+        why = "no spot (" + std::to_string(facts.candidates) + " candidates, our Link at " + at +
+              (facts.refusals.empty() ? std::string() : "; " + facts.refusals) + ")";
         out.notice = "No room for enemies here: move around.";
     } else if (!queue_.empty() && !MayMake(facts.counts, facts.caps)) {
         const auto of = [](std::size_t n, std::size_t most) { return std::to_string(n) + "/" + std::to_string(most); };

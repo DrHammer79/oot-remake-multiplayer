@@ -4016,3 +4016,75 @@ TEST_CASE("spawn: fix-hv-spirit-415-0141, a wanted copy not asked yet (our Link 
     r.Frames(2116, 2200);
     CHECK(r.d.CreateState(7) != CoopSpawn::Director::Making::queued);
 }
+
+TEST_CASE("spawn: build-trial-spots-0144: a re-used address deleted again within 2 s is deleted (fix 5)") {
+    namespace addr = CoopPuppet::addr;
+    constexpr std::uint64_t base = 0x8000000;
+    constexpr std::uint64_t manager = 0x20000000;
+    constexpr std::uint64_t block = 0x30000000;
+    constexpr std::uint64_t actor = 0x40000000;
+    constexpr std::uint64_t request = 0x50000000;
+    FakeGuest guest;
+    guest.Map(base + addr::kActorManagerPtr, 8);
+    guest.Map(base + addr::kGotCreateDefault, 8);
+    guest.Set(base + addr::kActorManagerPtr, manager);
+    guest.Set(base + addr::kGotCreateDefault, std::uint64_t{0x1234});
+    guest.Map(block, CoopSpawn::Director::kSlots * CoopSpawn::Director::kSlotSize);
+    guest.Map(actor, 0x600);
+    guest.Map(request, 0x10);
+    guest.Set(actor, std::uint64_t{0xabc});            // vtable
+    guest.Set(actor + 0x538 + 0x10, actor);           // on the list
+    guest.Set(actor + addr::kActorState, std::uint32_t{addr::kStatePresent});
+
+    std::vector<std::string> said;
+    CoopSpawn::Director d([&](const std::string& s) { said.push_back(s); });
+    d.SetInput(base, {});
+    // The first one at this address is deleted (a trialkill or a recycle).
+    d.SetDoomed({{actor, 0xabc}});
+    auto c = d.Step(guest, false, 0, 100);
+    REQUIRE(c);
+    CHECK(c->function == base + addr::kRequestDelete);
+    CHECK_FALSE(d.Step(guest, true, 0, 100));
+    CHECK(d.Deleted() == 1);
+
+    // The game re-uses the address for our next make; its maker takes it (release).
+    Copy copy;
+    copy.key = 1;
+    copy.actor = "Enemy_BabyDodongo";
+    copy.position = {1.0f, 2.0f, 3.0f};
+    d.SetInput(base, {copy});
+    c = d.Step(guest, false, 0, 200);
+    REQUIRE(c);
+    REQUIRE(c->function == base + addr::kMalloc);
+    c = d.Step(guest, true, block, 200);
+    REQUIRE(c);
+    REQUIRE(c->function == base + addr::kCreate);
+    const std::uint64_t handle = c->x[3];
+    CHECK_FALSE(d.Step(guest, true, 0, 200));
+    guest.Set(handle, request);
+    guest.Set(request, std::uint32_t{addr::kRequestReady});
+    c = d.Step(guest, false, 0, 216);
+    REQUIRE(c);
+    REQUIRE(c->function == base + addr::kTakeCreated);
+    CHECK_FALSE(d.Step(guest, true, actor, 216));
+    copy.act = Act::release;
+    d.SetInput(base, {copy});
+    CHECK_FALSE(d.Step(guest, false, 0, 233));
+    CHECK(d.Live().empty());
+
+    // Killed 0.5 s after the first delete: the new actor's delete goes out (it was dropped as the old one's).
+    d.SetDoomed({{actor, 0xabc}});
+    c = d.Step(guest, false, 0, 600);
+    REQUIRE(c);
+    CHECK(c->function == base + addr::kRequestDelete);
+    CHECK(c->x[0] == actor);
+    CHECK_FALSE(d.Step(guest, true, 0, 600));
+    CHECK(d.Deleted() == 2);
+
+    // A third delete of the same actor 0.1 s later (no create between): dropped, and said.
+    d.SetDoomed({{actor, 0xabc}});
+    CHECK_FALSE(d.Step(guest, false, 0, 700));
+    CHECK(d.Deleted() == 2);
+    CHECK(std::any_of(said.begin(), said.end(),
+                      [](const std::string& s) { return s.find(": delete dropped (deleted ") != std::string::npos; }));
+}

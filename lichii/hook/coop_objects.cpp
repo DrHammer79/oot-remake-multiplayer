@@ -8129,6 +8129,10 @@ private:
         std::vector<u64> actors;                       // the whole walk
         std::set<u64> dead;                            // ours whose life is 0
         std::vector<CoopRogueSpawn::Point> enemies;    // every living enemy's place (kept apart from)
+        std::vector<u64> enemy_ids;                    // (build-trial-spots-0144: their actors, by index; the no-spot line)
+        // build-trial-spots-0144 fix 2: places to learn floor from (a run on): our bound run enemies (with their make
+        // point) and, in a circle arena, the game's own night rolls (none).
+        std::vector<std::tuple<u64, CoopRogueSpawn::Point, std::optional<CoopRogueSpawn::Point>>> floor;
         std::optional<CoopRogueSpawn::Player> link;    // our Link
         // Field arena F2 (the awake cap): run enemies awake in our walk that are not on our made list: solo the game's
         // own rolls that count (F1 rule 4), a session every rogue id of another owner's or a roll (any owner's).
@@ -8193,6 +8197,25 @@ private:
         rogue_grounded_.Add(local, SteadyNowMs() * 1000);
         if (const auto g = rogue_grounded_.Last(); g && rogue_grounded_.Scene() == scene) {
             rogue_spots_.Learn(scene, {g->x, g->y, g->z});
+        }
+    }
+    // build-trial-spots-0144 fix 2 (a run on): a living enemy of the walk whose steady place is floor: our bound run
+    // enemy (not a boss; from its make point) or a night roll of the game's own (RollIsRogue: a circle arena).
+    void RogueFloor(RogueWalk& walk, u64 a, const std::string& name, const CoopRogueSpawn::Point& at, bool roll) {
+        // (review-0144-gq: ground kinds only; a blue Tektite stands on water, its steady place is no floor.)
+        if (!rogue_run_.Running() || CoopRogueBoss::IsTrialBoss(name) || name == "Enemy_Tektite_Blue") {
+            return;
+        }
+        for (const auto& m : rogue_.All()) {
+            if (!m.gone && m.address == a) {
+                if (rogue_.Batches()[m.batch].run) {
+                    walk.floor.emplace_back(a, at, m.position);
+                }
+                return;
+            }
+        }
+        if (roll) {
+            walk.floor.emplace_back(a, at, std::nullopt);
         }
     }
     // The commands, bind, keep, pulse and log lines; the director's copies go into "enemies". Answers the ones bound
@@ -8289,15 +8312,57 @@ private:
         RogueRunEvents(session);
         std::vector<CoopRogueSpawn::Player> players;
         if (walk.link) {
-            players.push_back(*walk.link);  // (P0: our own Link; P1 adds the others')
+            players.push_back(*walk.link);
+        }
+        const bool run_on = rogue_run_.Running();
+        if (run_on && session) {
+            // build-trial-spots-0144 fix 2c (R3): the teammates drawn here are players too (never near, their floor,
+            // no cone: their facing is not read), and where they stand steady is floor.
+            for (std::uint8_t p = 1; p <= coop::protocol::kMaxPlayers; ++p) {
+                if (p == sync_.Self()) {
+                    continue;
+                }
+                if (const auto at = CoopPuppet::ShownPlace(p)) {
+                    CoopRogueSpawn::Player mate;
+                    mate.at = {(*at)[0], (*at)[1], (*at)[2]};
+                    players.push_back(mate);
+                    if (rogue_spots_.Watch(scene, u64{p} << 56, mate.at, now)) {
+                        LOG_INFO(Core, "coop: rogue: spot learned at {:.1f} {:.1f} {:.1f} from player {} ({} learned)",
+                                 mate.at[0], mate.at[1], mate.at[2], p, rogue_spots_.Learned());
+                    }
+                }
+            }
+        }
+        if (run_on) {
+            for (const auto& [id, at, from] : walk.floor) {
+                if (rogue_spots_.Watch(scene, id, at, now, from)) {  // fix 2: steady places are learned floor
+                    LOG_INFO(Core, "coop: rogue: spot learned at {:.1f} {:.1f} {:.1f} from {} {:#x} ({} learned)", at[0],
+                             at[1], at[2], from ? "ours" : "a roll", id, rogue_spots_.Learned());
+                }
+            }
         }
         // P1: in a run the arena's floor markers first, then the learned points (design appendix C).
-        const std::vector<CoopRogueSpawn::Marker> candidates = rogue_spots_.Candidates(
-            rogue_run_.Running() ? CoopRogueSpawn::ArenaSpots(scene) : std::span<const CoopRogueSpawn::Marker>{});
-        rogue_.Pulse(now, candidates, players, walk.enemies);
+        const std::span<const CoopRogueSpawn::Marker> table =
+            run_on ? CoopRogueSpawn::ArenaSpots(scene) : std::span<const CoopRogueSpawn::Marker>{};
+        const std::vector<CoopRogueSpawn::Marker> candidates = rogue_spots_.Candidates(table);
+        // build-trial-spots-0144 fix 1: a run picks on the ladder (the dev command keeps today's rules).
+        CoopRogueSpawn::SpotRules rules;
+        rules.run = run_on;
+        const CoopRogueArena::Row& arena_row = CoopRogueArena::RowOf(CoopRogueDirector::Current().arena);
+        rules.circle = arena_row.Circle();
+        rules.table = table.size();
+        rules.centre_x = arena_row.centre_x;
+        rules.centre_z = arena_row.centre_z;
+        rules.r_m = arena_row.r_m;
+        rogue_.Pulse(now, candidates, players, walk.enemies, rules, walk.enemy_ids);
         if (const auto ring = rogue_.TakeRingFill();
             ring && CoopRogueSpawn::IsFieldScene(scene) && ring->asked + ring->made + ring->waited > 0) {
-            LOG_INFO(Core, "coop: {}", CoopRogueSpawn::RingLine(*ring));  // field arena F0 (F3), per pulse
+            // field arena F0 (F3), per pulse; build-trial-spots-0144 (order 05:31): only when it changes (a still
+            // 'asked 0 made 0 waited 15' flooded twice a second).
+            if (std::string line = CoopRogueSpawn::RingLine(*ring); line != rogue_ring_said_) {
+                LOG_INFO(Core, "coop: {}", line);
+                rogue_ring_said_ = std::move(line);
+            }
         }
         for (const std::string& line : rogue_.Says(now, rogue_frames_)) {
             LOG_INFO(Core, "coop: {}", line);
@@ -8479,6 +8544,7 @@ private:
             facts.link = walk.link->at;
         }
         facts.candidates = CoopRogueSpawn::ArenaSpots(scene).size() + rogue_spots_.Learned();
+        facts.refusals = rogue_.LastRefusals();  // (build-trial-spots-0144 fix 6)
         facts.waiting = waiting;
         facts.counts = counts;
         facts.caps = caps;
@@ -8557,8 +8623,10 @@ private:
                 break;
             case Ev::Kind::lost:
                 // (left our walk alive: no kill.) Field arena F2 ("gone"): in a circle arena the game deleted a far
-                // one of ours itself: recycle = the re-queue only.
-                if (CoopRogueArena::RowOf(CoopRogueDirector::Current().arena).Circle() && rogue_run_.Recycle(e.tag)) {
+                // one of ours itself: recycle = the re-queue only. build-trial-spots-0144 fix 4 (R1): in a sealed
+                // room too (the game sank it), at most kRogueLostMost times an entry, then dropped with its line.
+                if (const bool circle = CoopRogueArena::RowOf(CoopRogueDirector::Current().arena).Circle();
+                    rogue_run_.Recycle(e.tag, circle ? 0u : kRogueLostMost)) {
                     LOG_INFO(Core, "coop: rogue: recycle: ours left our walk alive (deleted by the game): back in "
                                    "front of our share (recycled {})",
                              rogue_run_.Recycled());
@@ -8708,6 +8776,9 @@ private:
                 continue;
             }
             walk.enemies.push_back({s.position[0], s.position[1], s.position[2]});
+            walk.enemy_ids.push_back(s.address);
+            RogueFloor(walk, s.address, s.name, walk.enemies.back(),
+                       CoopRogueArena::RollIsRogue(run.on, run.arena, s.name) && !rogue_.Ours(s.address));
         }
         RogueLink(r, scene, our_link_, walk);
         const auto made = RogueStep(system, r, scene, walk, "player " + std::to_string(self), enemies, true);
@@ -8760,6 +8831,7 @@ private:
     }
     // Solo (no session: Share's early return): our own walk every kRogueWalkMs, the director's enemy list ours alone.
     static constexpr u64 kRogueWalkMs = 100;
+    static constexpr unsigned kRogueLostMost = 2;  // build-trial-spots-0144 fix 4: a sealed room's lost entry, asked again
     void RogueSolo(Core::System& system, const std::optional<std::string>& scene) {
         const u64 now = SteadyNowMs();
         if (!scene || scene->empty() || now - rogue_walk_ms_ < kRogueWalkMs || !Ready(system)) {
@@ -8802,6 +8874,8 @@ private:
                     }
                 } else if (at) {
                     walk.enemies.push_back({(*at)[0], (*at)[1], (*at)[2]});
+                    walk.enemy_ids.push_back(a);
+                    RogueFloor(walk, a, name, walk.enemies.back(), roll);  // (build-trial-spots-0144 fix 2)
                     walk.others_awake +=
                         roll && r.Get<u32>(a + kActorState).value_or(kStateAlive) != kStateAsleep ? 1 : 0;
                 }
@@ -10479,6 +10553,7 @@ private:
     std::string rogue_field_scene_;
     CoopRogueSpawn::FieldWatch rogue_field_;
     CoopRogueSpawn::FarCheck rogue_far_;
+    std::string rogue_ring_said_;  // build-trial-spots-0144: the last ring fill line said (said again only changed)
     CoopRogueBoss::Watch rogue_boss_watch_;  // design-rogue-bosses B0
     CoopRogueSpawn::InWatch rogue_in_;            // field arena F6: samples in/s
     CoopRogueArena::AsleepWatch rogue_asleep_;    // field arena F2 rule 3: our own asleep run enemies
