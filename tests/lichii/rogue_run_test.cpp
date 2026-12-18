@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "coop_game_clock.h"     // fix-trial-clock-in-hold-0145: the run's clock is the game's (hookshot/src)
+#include "coop_rogue_director.h"  // (WaveAt)
 #include "coop_rogue_records.h"
 #include "coop_rogue_run.h"
 
@@ -677,4 +679,129 @@ TEST_CASE("rca-trial-stale-run-rejoin-0144: an owner whose session names another
     CHECK(OwnerUnderHost(true, RunState::idle, true, 2, 1, other, 0, 0) == UnderHost::none);
     CHECK(OwnerUnderHost(true, RunState::leaving, true, 2, 1, none, 41, 99999) == UnderHost::none);
     CHECK(OwnerUnderHost(true, RunState::leaving, true, 2, 1, other, 41, 0) == UnderHost::none);
+}
+
+
+// ---- fix-trial-clock-in-hold-0145: the run's clock is the owner's game clock (CoopGameClock: one step per game frame,
+// at most kMostPerFrameMs), so a stall of the owner (a load, a frozen window, a held game) pauses the run for everyone;
+// a guest mirrors the owner's value; the link's watches (the 10 s rule) stay on the wall. ----
+namespace {
+
+using CoopRogueDirector::WaveAt;
+constexpr std::uint64_t kFrameMs = 33;   // (the game's 30 frames a second, lichii/hook/coop_frame_clock.h)
+
+// One game: its wall and its game clock (as hookshot's CoopGameClock::NoteFrame steps it at each calc frame).
+struct Game {
+    std::uint64_t wall = T0;
+    CoopGameClock::Clock clock;
+    Game() { clock.Frame(wall); }
+    std::uint64_t Run() const { return clock.Now(wall); }   // the module's RunMs()
+    void Frame(std::uint64_t gap_ms) {
+        wall += gap_ms;
+        clock.Frame(wall);
+    }
+    void Play(std::uint64_t ms, std::uint64_t frame_ms = kFrameMs) {
+        for (const std::uint64_t end = wall + ms; wall < end;) Frame(frame_ms);
+    }
+};
+
+// An owner's run brought into its waves on the game's clock; the wall when wave 1 began.
+std::uint64_t ToWaves(Game& g, Run& r) {
+    REQUIRE(r.Start(g.Run(), 7, 99, 0, 0));
+    REQUIRE(r.Tick(g.Run(), Party{1, 1}));
+    while (r.State() == S::countdown) {
+        g.Frame(kFrameMs);
+        r.Tick(g.Run(), Party{1, 1});
+    }
+    REQUIRE(r.State() == S::waves);
+    return g.wall;
+}
+
+}  // namespace
+
+TEST_CASE("fix-trial-clock-in-hold-0145: a 3-min stall of the owner between two frames does not jump the wave") {
+    Game host;
+    Run r;
+    ToWaves(host, r);
+    host.Play(20000);   // 20 s of wave 1
+    const std::uint32_t before = r.Now(host.Run()).elapsed_ms;
+    CHECK(WaveAt(before) == 1);
+    host.Frame(180000);   // run 18: the game held ~3 min (a long load, a frozen window: the same gap)
+    const std::uint32_t after = r.Now(host.Run()).elapsed_ms;
+    CHECK(after - before <= CoopGameClock::kMostPerFrameMs);   // (the stall counts as one frame)
+    CHECK(WaveAt(after) == 1);                                 // was wave 7 on the wall clock
+    // Its state times stand too: a countdown or the over's 3 s are not used up by a stall.
+    Game h2;
+    Run c;
+    REQUIRE(c.Start(h2.Run(), 8, 1, 0, 0));
+    REQUIRE(c.Tick(h2.Run(), Party{1, 1}));   // countdown
+    h2.Frame(180000);
+    CHECK_FALSE(c.Tick(h2.Run(), Party{1, 1}));
+    CHECK(c.Now(h2.Run()).state_left_ms >= kCountdownMs - CoopGameClock::kMostPerFrameMs);
+    // The run's time a stall leaves out: the summary's time is the game's time of the run.
+    host.Play(10000);
+    CHECK(r.Now(host.Run()).elapsed_ms <= 30000 + 2 * CoopGameClock::kMostPerFrameMs);
+}
+
+TEST_CASE("fix-trial-clock-in-hold-0145: a guest's stall changes nothing, it mirrors the owner's value") {
+    Game host, guest;
+    guest.wall = host.wall + 777777;   // (another PC: any base)
+    guest.clock = CoopGameClock::Clock{};
+    guest.clock.Frame(guest.wall);
+    Run h, g;
+    ToWaves(host, h);
+    host.Play(15000);
+    g.Mirror(*UnpackRun(PackRun(h.Now(host.Run()))), guest.Run(), guest.wall);
+    CHECK(g.Now(guest.Run()).elapsed_ms == h.Now(host.Run()).elapsed_ms);
+    // The guest's game is held 3 min while the owner plays on.
+    host.Play(180000);
+    guest.Frame(180000);
+    // Its own view ran on one frame at most: the owner's run did not move for it.
+    CHECK(g.Now(guest.Run()).elapsed_ms <= 15000 + CoopGameClock::kMostPerFrameMs + kFrameMs);
+    // The owner's run is the owner's: 3 min of play went by in it (wave 7), the guest's stall changed nothing there.
+    CHECK(WaveAt(h.Now(host.Run()).elapsed_ms) == WaveAt(195000));
+    // Back, the guest takes the owner's value as it is (the next 1 s send).
+    g.Mirror(*UnpackRun(PackRun(h.Now(host.Run()))), guest.Run(), guest.wall);
+    CHECK(g.Now(guest.Run()).elapsed_ms == h.Now(host.Run()).elapsed_ms);
+}
+
+TEST_CASE("fix-trial-clock-in-hold-0145: normal play: the waves come at the same times as on the wall clock") {
+    for (const std::uint64_t frame : {std::uint64_t{33}, std::uint64_t{17}, std::uint64_t{50}, std::uint64_t{100}}) {
+        Game host;
+        Run r;
+        const std::uint64_t w0 = ToWaves(host, r);
+        std::uint16_t wave = 1;
+        for (int i = 0; i < 6000; ++i) {   // (at 33 ms: 200 s, waves 1-7)
+            host.Frame(frame);
+            const std::uint32_t e = r.Now(host.Run()).elapsed_ms;
+            const std::uint64_t wall_e = host.wall - w0;
+            CHECK(wall_e - e <= CoopGameClock::kMostPerFrameMs);   // (within one frame cap of the wall's count)
+            if (WaveAt(e) != wave) {
+                wave = WaveAt(e);
+                CHECK(WaveAt(static_cast<std::uint32_t>(wall_e)) == wave);
+            }
+        }
+        CHECK(wave >= 3);
+    }
+    // A host under 10 fps (200 ms frames): its run goes at its game's pace (100 ms a frame: half the wall's).
+    Game slow;
+    Run r;
+    ToWaves(slow, r);
+    slow.Play(60000, 200);
+    CHECK(r.Now(slow.Run()).elapsed_ms == 30000);
+}
+
+TEST_CASE("fix-trial-clock-in-hold-0145: the 10 s rule watches the link on the wall, not the run's clock") {
+    RunInfo host;
+    host.state = S::waves;
+    host.run_id = 5;
+    host.wave = 2;
+    Run g;
+    g.Mirror(host, 400, 1000);   // (run clock 400, wall 1000)
+    CHECK_FALSE(g.HostLost(1000 + kNoHostMs - 1));
+    CHECK(g.HostLost(1000 + kNoHostMs));   // (the guest's game held: its run clock stood, the wall did not)
+    g.Mirror(host, 450, 20000);   // heard again
+    CHECK_FALSE(g.HostLost(20000 + kNoHostMs - 1));
+    CHECK(g.Now(450).elapsed_ms == 0);
+    CHECK(g.Now(450 + 2000).elapsed_ms == 2000);   // (runs on by the run clock)
 }
