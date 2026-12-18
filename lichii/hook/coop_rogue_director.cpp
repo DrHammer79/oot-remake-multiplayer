@@ -297,9 +297,14 @@ void Director::Bound(std::uint64_t tag) {
     }
     // design-rogue-bosses B1: a boss says so at its bind (the B-N lines follow it: coop_rogue_boss.h Watch).
     if (CoopRogueWaves::IsBossIndex(it->second.kind)) {
-        const auto pct = CoopRogueElite::PercentsOf(it->second.wave, false);
-        lines_.push_back("rogue: boss " + Short(it->second.kind) + " of wave " + std::to_string(it->second.wave) +
-                         " up: life " + std::to_string(pct.life) + "% damage " + std::to_string(pct.damage) + "%");
+        const CoopRogueWaves::BossRow* boss = CoopRogueWaves::BossAt(it->second.kind);
+        const bool pair = boss != nullptr && boss->pair;
+        if (!pair || pair_up_.insert({it->second.wave, it->second.kind}).second) {
+            const auto pct = CoopRogueElite::PercentsOf(it->second.wave, false);
+            lines_.push_back("rogue: boss " + Short(it->second.kind) + " of wave " + std::to_string(it->second.wave) +
+                             " up: life " + std::to_string(pct.life) + "% damage " + std::to_string(pct.damage) + "%" +
+                             (pair ? " (a pair: one boss)" : ""));
+        }
     }
     if (const auto c = waves_.find(it->second.wave); c != waves_.end()) {
         ++c->second.made;
@@ -331,6 +336,13 @@ std::optional<Kill> Director::KillOf(const Entry& e) {
         return std::nullopt;
     }
     Kill k{e.kind, e.elite, e.wave, CoopRogueWaves::XpOf(*row, e.elite)};
+    if (const CoopRogueWaves::BossRow* boss = CoopRogueWaves::IsBossIndex(e.kind) ? CoopRogueWaves::BossAt(e.kind)
+                                                                                    : nullptr;
+        boss != nullptr && boss->pair && ++pair_downs_[{e.wave, e.kind}] < 2) {
+        k.xp = 0;  // (the pair is one boss: its xp at the second down; this down still reaches the wave clock)
+        lines_.push_back("rogue: boss " + Short(e.kind) + " of wave " + std::to_string(e.wave) +
+                         ": one of its pair down (its xp at the second)");
+    }
     ++kills_;
     xp_ += k.xp;
     return k;

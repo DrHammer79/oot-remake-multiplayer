@@ -729,3 +729,39 @@ TEST_CASE("build-trial-spots-0144 fix 6: the no-spot line names the refusals") {
     CHECK(out->line.ends_with(" made: no spot (4 candidates, our Link at 42.4 102.0 -98.1; near 1, floor 0, facing 0, "
                               "held 3 (0x10 0x20 0x0), far 0)"));
 }
+
+TEST_CASE("build-trial-spots-0144: a pair boss is one boss: one 'up' line, its xp once (at the second down)") {
+    Director d;
+    d.Start(1, kSeed, 1);
+    d.SetPlanOptions(W::PlanOptions{true, 0, false}, true);
+    // A boss wave whose boss is the pair (Lizalfos): find one by seed.
+    std::uint64_t now = 0;
+    std::uint16_t wave = 0;
+    std::vector<Ask> bosses;
+    for (std::uint16_t w = 10; w <= 40 && bosses.empty(); ++w) {
+        const auto asks = Drain(d, now, w, 1);
+        for (const Ask& a : asks) {
+            const W::BossRow* b = W::IsBossIndex(a.kind) ? W::BossAt(a.kind) : nullptr;
+            if (b != nullptr && b->pair) {
+                bosses.push_back(a);
+                wave = w;
+            }
+        }
+    }
+    REQUIRE(bosses.size() == 2);
+    d.TakeLines();
+    d.Bound(bosses[0].tag);
+    d.Bound(bosses[1].tag);
+    auto lines = d.TakeLines();
+    CHECK(std::count_if(lines.begin(), lines.end(),
+                        [](const std::string& l) { return l.find(" up: life ") != std::string::npos; }) == 1);
+    CHECK(Has(lines, " (a pair: one boss)"));
+    const auto first = d.Died(bosses[0].tag);
+    const auto second = d.Died(bosses[1].tag);
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK(first->xp == 0);
+    CHECK(second->xp > 0);
+    CHECK(first->wave == wave);
+    CHECK(Has(d.TakeLines(), ": one of its pair down (its xp at the second)"));
+}

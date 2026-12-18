@@ -241,6 +241,10 @@ private:
     std::map<std::uint64_t, Entry> asked_;   // tag -> entry, until it dies, goes or the run ends
     std::map<std::uint16_t, WaveCount> waves_;
     std::set<std::uint64_t> counted_;        // keys whose death was counted
+    // build-trial-spots-0144 (owner order 05:21): a pair kind's two (wave, kind) are ONE boss: its 'up' said once,
+    // its xp at the pair's second down (both downs still reach the wave clock, which holds for both).
+    std::set<std::pair<std::uint16_t, std::uint8_t>> pair_up_;
+    std::map<std::pair<std::uint16_t, std::uint8_t>, unsigned> pair_downs_;
     std::uint64_t next_tag_ = 1;
     std::uint64_t pulse_ms_ = 0;
     bool pulsed_ = false;
