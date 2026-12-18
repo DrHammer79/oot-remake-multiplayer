@@ -137,6 +137,10 @@ struct WaveFacts {
     std::size_t waiting = 0;                    // asks with no spot yet (Spawner::Waiting)
     Counts counts{};
     Caps caps{};
+    // build-trial-counts-0144 (6c): ours alive (bound, not gone, + our unbound asks) and the ids the own count holds
+    // (Sync::RogueOwnIdsText); the cap line names them when own is above ours alive.
+    std::size_t ours_alive = 0;
+    std::string own_ids;
 };
 struct BarrenWave {
     std::string line;

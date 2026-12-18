@@ -12073,6 +12073,80 @@ TEST_CASE("rca-trial-no-enemies F13: an elite's id says so to every game, its de
     }
 }
 
+TEST_CASE("build-trial-counts-0144 6b: a rogue id counts only while its object lives here, whatever removed it") {
+    const std::string kind = "Enemy_Moblin";
+    Sync guest;
+    guest.SetRogueRun(true, 3);   // (the field arena: each game makes its share)
+    const std::uint64_t none = 0;
+    Tick(guest, 0, {}, 2);
+    guest.ShareMade(0x100, kind);
+    guest.ShareMade(0x200, kind);
+    guest.ShareMade(0x300, kind);
+    const auto spawns = All<proto::ObjectSpawn>(Tick(guest, 5 * kMs, {Enemy(0x100, none, 3, 0.0f, kind),
+                                                                     Enemy(0x200, none, 3, 9.0f, kind),
+                                                                     Enemy(0x300, none, 3, 18.0f, kind)}, 2));
+    REQUIRE(spawns.size() == 3);
+    CHECK(guest.RogueCounts().own == 3);
+    CHECK(guest.RogueCounts().total == 3);
+    // 0x100 dies in our walk (OBJECT_REMOVE dead), 0x200 is deleted by the game itself (the left path: no remove yet),
+    // 0x300 is handed over to player 1.
+    Tick(guest, 10 * kMs, {Enemy(0x100, none, 0, 0.0f, kind), Enemy(0x200, none, 3, 9.0f, kind),
+                           Enemy(0x300, none, 3, 18.0f, kind)}, 2);
+    guest.GameDeleted(0x200, 15 * kMs, false);
+    Own(guest, spawns[2].id, 1);
+    Tick(guest, 20 * kMs, {Enemy(0x300, none, 3, 18.0f, kind)}, 2);
+    Tick(guest, 30 * kMs, {Enemy(0x300, none, 3, 18.0f, kind)}, 2);
+    CHECK(guest.RogueCounts().own == 0);     // was 1: the game's own delete never ended 0x200's id ('own 12/8')
+    CHECK(guest.RogueCounts().total == 1);   // 0x300, player 1's now, still lives here
+    CHECK(guest.RogueOwnIdsText().empty());
+    // The host heard the three spawns and made none of them here (a twin refused, the spawn guard, far): no object,
+    // no count (it counted all three for ever before).
+    Sync host;
+    host.SetRogueRun(true, 3);
+    Tick(host, 0, {}, 1);
+    for (const auto& s : spawns) {
+        auto heard = s;
+        heard.player_number = 2;
+        host.Receive(heard);
+    }
+    Tick(host, 10 * kMs, {}, 1);
+    CHECK(host.RogueCounts().total == 0);
+    CHECK(host.RogueCounts().own == 0);
+    // A remote remove of each (dead and gone) leaves it at 0 too.
+    for (std::size_t i = 0; i < spawns.size(); ++i) {
+        proto::ObjectRemove r;
+        r.id = spawns[i].id;
+        r.reason = i == 0 ? proto::RemoveReason::dead : proto::RemoveReason::gone;
+        r.player_number = 2;
+        host.Receive(r);
+    }
+    Tick(host, 20 * kMs, {}, 1);
+    CHECK(host.RogueCounts().total == 0);
+}
+
+TEST_CASE("build-trial-counts-0144: no run on: no rogue id, the counts 0, the same spawns as before") {
+    Sync sync;
+    Tick(sync, 0, {Enemy(0x100, 0x11, 3, 0.0f, "Enemy_Wolfos"), Enemy(0x200, 0, 3, 5.0f, "Enemy_Stalchild")});
+    const auto step = Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 3, 0.0f, "Enemy_Wolfos"),
+                                            Enemy(0x200, 0, 3, 5.0f, "Enemy_Stalchild")});
+    CHECK(sync.RogueCounts().total == 0);
+    CHECK(sync.RogueCounts().own == 0);
+    CHECK(sync.RogueOwnIdsText().empty());
+    CHECK_FALSE(sync.IsRogueAt(0x100));
+    CHECK_FALSE(sync.IsRogueAt(0x200));
+}
+
+TEST_CASE("build-trial-counts-0144 6c: the own count's ids, for the cap line") {
+    const std::string kind = "Enemy_Moblin";
+    Sync guest;
+    guest.SetRogueRun(true, 3);
+    Tick(guest, 0, {}, 2);
+    guest.ShareMade(0x100, kind);
+    const auto spawns = All<proto::ObjectSpawn>(Tick(guest, 5 * kMs, {Enemy(0x100, 0, 3, 0.0f, kind)}, 2));
+    REQUIRE(spawns.size() == 1);
+    CHECK(guest.RogueOwnIdsText() == CoopDigest::IdText(spawns[0].id));
+}
+
 TEST_CASE("kill credit 2b: a kept-dead boss killed by P: one credit per player in the scene, P once, us by ourselves") {
     const std::string boss = "Enemy_MiddleBoss_IronKnuckle_Nabooru";
     Sync sync;

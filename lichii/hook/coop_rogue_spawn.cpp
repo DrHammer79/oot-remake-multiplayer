@@ -323,12 +323,23 @@ std::optional<std::string> OnChat(std::string_view text) {
     case Command::Kind::boss:
         answer = "rogue: making boss " + std::string(Short(*command->row));
         break;
+    case Command::Kind::test_kill:
+        return std::nullopt;  // (never parsed: the play-test bridge's step only, QueueTestKill)
     }
     Inbox& inbox = TheInbox();
     std::lock_guard lock(inbox.mutex);
     inbox.commands.push_back(std::move(*command));
     inbox.waiting.store(true, std::memory_order_release);
     return answer;
+}
+
+void QueueTestKill() {
+    Command c;
+    c.kind = Command::Kind::test_kill;
+    Inbox& inbox = TheInbox();
+    std::lock_guard lock(inbox.mutex);
+    inbox.commands.push_back(std::move(c));
+    inbox.waiting.store(true, std::memory_order_release);
 }
 
 std::vector<Command> TakeCommands() {

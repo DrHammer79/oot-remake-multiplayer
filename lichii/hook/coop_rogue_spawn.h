@@ -104,7 +104,8 @@ private:
 
 // The dev command (P0 step 4).
 struct Command {
-    enum class Kind : std::uint8_t { make, clear, bad, boss };  // boss: design-rogue-bosses B0
+    // boss: design-rogue-bosses B0; test_kill: build-trial-counts-0144 (7), never parsed from chat (QueueTestKill)
+    enum class Kind : std::uint8_t { make, clear, bad, boss, test_kill };
     Kind kind = Kind::bad;
     unsigned count = 0;
     const CoopRogueWaves::KindRow* row = nullptr;
@@ -118,6 +119,10 @@ std::string Usage();
 
 // Any thread (the chat box): a parsed command, queued for the objects' frame. Answers the chat line; nothing: not ours.
 std::optional<std::string> OnChat(std::string_view text);
+// Test only (build-trial-counts-0144, fix 7): the play-test bridge's "trialkill" step queues a test_kill command: the
+// objects' frame kills the nearest bound run enemy of ours as the run counts a kill ('rogue: kill'), then deletes it.
+// No chat line makes one (Parse never answers test_kill).
+void QueueTestKill();
 // Present thread: the queued commands, oldest first.
 std::vector<Command> TakeCommands();
 // Whether a command waits (one atomic load).
