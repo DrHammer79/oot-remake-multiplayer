@@ -120,6 +120,8 @@ struct State {
     std::uint64_t form_ms = 0;       // formed with the menu shut
     std::uint64_t plain_ms = 0;      // plain Link in a row
     std::uint64_t end_asked_at = 0;  // the last EndForm (0: none yet)
+    std::uint64_t asked = 0;    // rca-trial-guest-again-0144 F3: a trip to the title: our last ToTitle asked again
+    bool rejoin = false;        // ... F4: back_to_title after a guest's failed Again: the host's run is joined late
 };
 
 std::mutex g_mutex;
@@ -232,7 +234,7 @@ std::optional<std::pair<std::string, fs::file_time_type>> NewSlot(const State& s
 }
 
 void Back(State& s);
-void RunHome();
+void RunHome(bool rejoin = false);
 void StartRun(State& s);
 bool BeginRun(State& s, std::uint64_t now);
 
@@ -244,6 +246,8 @@ void Abort(State& s, const std::string& why) {
     const bool run = s.run, start = s.start;
     const std::string own = s.own_dir;
     const bool to_title = s.step == Step::kit_to_title || s.step == Step::again_to_title;
+    // rca-trial-guest-again-0144 F4: a guest's Again trip failed: home, then the host's run joined late (RunHome)
+    const bool rejoin = s.step == Step::again_to_title && !g_run.Idle() && !g_run.Owner();
     s = State{};
     if (!CoopSave::TrialOn()) {
         CoopSave::DropTripHold();
@@ -260,12 +264,24 @@ void Abort(State& s, const std::string& why) {
         if (g_run.State() != CoopRogue::RunState::leaving) g_run.End(NowMs());
         Back(s);
         s.run = true;
+        s.rejoin = rejoin;
         return;
     }
     Say("the run is cancelled.");
     g_done_run_id = g_run.Now(NowMs()).run_id;   // (a guest: out of this run, not pulled into it again)
     g_run.Cancel();
     g_in_arena = false;
+}
+
+// rca-trial-guest-again-0144 F3: a trip to the title whose menu trip gave up (CoopPauseTab: 6 s, a cursor that did not
+// get there) is asked again every 2 s inside the step's own limit, while no title page is up and no menu trip runs.
+constexpr std::uint64_t kTitleAskAgainMs = 2000;
+void AskTitleAgain(State& s, std::uint64_t now) {
+    if (CoopSave::OnTitle() || CoopPauseTab::GoingToTitle()) return;
+    if (Since(now, std::max(s.t0, s.asked)) < kTitleAskAgainMs) return;
+    s.asked = now;
+    Log("trip: no title and no menu trip: the title asked again");
+    CoopPauseTab::ToTitle();
 }
 
 std::string_view Trim(std::string_view s) {
@@ -494,6 +510,7 @@ void KitSaving(State& s, std::uint64_t now) {
 void KitToTitle(State& s, std::uint64_t now) {
     if (!CoopSave::TitleUp()) {
         if (now > s.until) return Abort(s, "the game did not go to its title: no run file made");
+        AskTitleAgain(s, now);
         if (now - s.looked < kSaveLookMs) return;
         s.looked = now;
         // (the game saved once more on the way: that slot is the story now. Not looked at on the title: the title's slot
@@ -638,6 +655,7 @@ void BackFailed(State& s, const std::string& why) {
 void BackToTitle(State& s, std::uint64_t now) {
     if (!CoopSave::TitleUp()) {
         if (now > s.until) BackFailed(s, "the game did not go to its title: still on the run file");
+        else AskTitleAgain(s, now);
         return;
     }
     if (!CoopSave::SetTrial(false)) {
@@ -662,7 +680,7 @@ void BackToTitle(State& s, std::uint64_t now) {
         Log("back: no marker at " + marker.string() + ": nothing to compare");
     }
     CoopTitle::LoadHostSaveOnTitle(false, true);
-    if (s.run) RunHome();
+    if (s.run) RunHome(s.rejoin);
     s = State{};
 }
 
@@ -690,12 +708,18 @@ void TitleLoad(State& s, std::uint64_t now) {
 
 // ---- the run (P1a: solo; design 4.1) ----
 
-void RunHome() {
+void RunHome(bool rejoin) {
     CoopTeleport::DropMapChange("the trial's run is over");
-    g_done_run_id = g_run.Now(NowMs()).run_id;   // (a guest: the host's value for this run is not taken again)
+    // (a guest: the host's value for this run is not taken again; rca-trial-guest-again-0144 F4: after a failed Again
+    // it is: the mid-run join (SessionFrame) takes us in late; a second failure is Abort's cancel, which marks it)
+    g_done_run_id = rejoin ? 0 : g_run.Now(NowMs()).run_id;
     g_run.Home();
     g_in_arena = false;
     Log("run: idle");
+    if (rejoin) {
+        CoopHook::LocalNotice("Trial of Courage: you missed the start: joining the run now.");
+        Log("run: our Again trip failed: the host's run is joined late");
+    }
 }
 
 std::uint32_t NewRunId() {
@@ -1008,8 +1032,10 @@ void SessionFrame(State& s, std::uint64_t now) {
     if (in->run_id == g_done_run_id) return;   // (that run is over for us: the host is on its way back too)
     // trial-saves-trips-0144: the host's next run while we are still on the way home from the last one: taken once we are
     // home (else the way home marked the new run as done, RunHome, and we stayed out of it).
-    if (!g_run.Idle() && in->run_id != g_run.Now(now).run_id &&
-        (s.step == Step::back_to_title || (g_run.State() == RS::leaving && s.step == Step::idle))) {
+    // rca-trial-guest-again-0144 F2: on our way home (back_to_title) nothing is mirrored, whatever the run id (a failed
+    // Again: the new id was mirrored first, and its gather put over our leaving undid the way home's safe window).
+    if (!g_run.Idle() && (s.step == Step::back_to_title ||
+                          (in->run_id != g_run.Now(now).run_id && g_run.State() == RS::leaving && s.step == Step::idle))) {
         return;
     }
     const bool was_idle = g_run.Idle();
@@ -1157,6 +1183,7 @@ void AgainRun(State& s) {
 void AgainToTitle(State& s, std::uint64_t now) {
     if (!CoopSave::TitleUp() || !CoopSave::SetTrial(false)) {
         if (now > s.until) Abort(s, "Again: the title or the story folder did not come: the run ends");
+        else AskTitleAgain(s, now);
         return;
     }
     s.own_dir = g_base.own_dir;
@@ -1168,6 +1195,29 @@ void AgainToTitle(State& s, std::uint64_t now) {
     Log("again: the story folder is mounted: the run file next");
 }
 int AddXpLocked(std::uint32_t points);   // (below: the party pool, under g_mutex)
+
+// rca-trial-guest-again-0144 F1: our own trip steps out of a run, and the safe window (ReviveAll + the shield) set
+// with one line per flip.
+CoopRogue::TripStep TripStepOf(const State& s) {
+    switch (s.step) {
+    case Step::kit_to_title: return CoopRogue::TripStep::kit_to_title;
+    case Step::again_to_title: return CoopRogue::TripStep::again_to_title;
+    case Step::back_to_title: return CoopRogue::TripStep::back_to_title;
+    default: return CoopRogue::TripStep::none;
+    }
+}
+void SetSafe(bool on, const State& s, CoopRogue::RunState state) {
+    CoopRogue::SetReviveAll(on);
+    if (on == CoopRogue::TripSafe()) return;
+    CoopRogue::SetTripSafe(on);
+    if (!on) return Log("trip safe: off");
+    const auto step = TripStepOf(s);
+    const char* why = step == CoopRogue::TripStep::kit_to_title     ? "kit_to_title"
+                      : step == CoopRogue::TripStep::again_to_title ? "again_to_title"
+                      : step == CoopRogue::TripStep::back_to_title  ? "back_to_title"
+                                                                    : CoopRogue::StateName(state);
+    Log(std::string("trip safe: on (") + why + ")");
+}
 
 // Each frame with a run on (under g_mutex): the owner's timed steps, the lines, the trip home.
 void RunFrame(State& s, std::uint64_t now) {
@@ -1261,7 +1311,7 @@ void RunFrame(State& s, std::uint64_t now) {
         }
     }
     const auto r = g_run.Now(now);
-    CoopRogue::SetReviveAll(r.state == CoopRogue::RunState::result || r.state == CoopRogue::RunState::leaving);
+    SetSafe(CoopRogue::TripSafe(r.state, TripStepOf(s)), s, r.state);
     if (r.state != g_said_state) {
         Log(std::string("run: ") + CoopRogue::StateName(r.state) + " (wave " + std::to_string(r.wave) + ", " +
             std::to_string(r.elapsed_ms) + " ms)");
@@ -1462,7 +1512,7 @@ void Frame() {
     RunFrame(g_state, now);   // (idle run: returns at once)
     // design 4.6: every other mode reads the one switch (difficulty, PvP, Race, HV, pause-world, party wait, teleport)
     CoopRogue::SetRunOn(!g_run.Idle(), CoopSave::SessionLive());
-    if (g_run.Idle()) CoopRogue::SetReviveAll(false);
+    if (g_run.Idle()) SetSafe(false, g_state, CoopRogue::RunState::idle);
     Publish(now);
     PublishRun(now);   // (design-rogue-hordes P1: the objects' side's run view)
     PublishView(now);  // (design-rogue-levelup P1: RunNow's view; the frame the run goes idle clears it)
