@@ -590,13 +590,14 @@ constexpr std::int32_t HeldCut(std::int32_t own, std::int32_t before, std::int32
 // enemy-late-kill: a give tied to our replay was taken in the replay's place (Step's `withdraw`). The replay still
 // waiting in the component is withdrawn, so a damage step that takes it later cannot deal the same fall again.
 // replay-handle-0122 (review-b213-1): no game word holds an id of ours, so "still waiting" is the Replayer's own
-// table: `replayed` (ReplayedId) is that replay (no later write of ours), `taken` (TakenId) has not reached it, and
+// table: `replayed` (ReplayedId) is that replay or a later write of ours (fix-copy-asleep-hit-doubled-0144: a copy
+// asleep got the same fall re-asked as new replays, the last one still waited at the wake), `taken` (TakenId) has not reached it, and
 // the game's record waits (`present`, Life + 0x24c, set) and is the one we wrote: `waiting_print`, the Fingerprint
 // of its words +0x250.. (CoopHitReplay::ReadWaitingCopy), equal to `our_print` (the Replayer's Print; an attack id
 // alone would not do: contact damage reuses its id, review-b213-1). True: clear the present word.
 constexpr bool WithdrawReplay(std::uint32_t withdraw, std::uint32_t replayed, std::uint32_t taken,
                               std::uint32_t present, std::uint64_t waiting_print, std::uint64_t our_print) {
-    return withdraw != kNoHitId && replayed == withdraw && !HitIdReached(taken, withdraw) && present != 0 &&
+    return withdraw != kNoHitId && HitIdReached(replayed, withdraw) && !HitIdReached(taken, withdraw) && present != 0 &&
            waiting_print == our_print;
 }
 

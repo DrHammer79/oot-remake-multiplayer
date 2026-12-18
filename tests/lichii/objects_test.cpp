@@ -2378,6 +2378,178 @@ TEST_CASE("objects: a fall kept for a sleeping copy's Life step is no hit of our
     CHECK(run(false).first >= 1);  // (the double the keep would make without it)
 }
 
+TEST_CASE("objects: a kept fall taken with an own-hit read is no hit of ours (FIND copy-asleep-hit-doubled)") {
+    // fix-copy-asleep-hit-doubled-0144 (keep-ip26-skulltula-double): the owner's one hit (2 -> 1) on our sleeping
+    // copy waits as a kept change. At the wake its Life step takes it and the walk reads an own hit (a replayed
+    // record of ours still in its Life component): the fall was booked as ours, the life to reach went 1 -> 0 and
+    // DAMAGE 1 killed it in the owner's game too. Seen::kept_taken says what of the fall is the owner's.
+    struct Out {
+        std::int32_t sent = 0;
+        std::size_t kept_ours = 0;
+        std::int32_t lowest = 99;  // the lowest life written after the wake
+    };
+    // from: our copy's life, owner: the owner's, woke: the life read at the wake, kept: what its step took.
+    const auto run = [](bool events, std::int32_t from, std::int32_t owner, std::int32_t woke, std::int32_t kept,
+                        bool tell) {
+        Sync sync;
+        sync.SetHurt(true);
+        sync.SetLifeEvents(events);
+        Tick(sync, 0, {Enemy(0x100, 0x11, from)}, 2);
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, 1);
+        proto::ObjectSample s;
+        s.player_number = 1;
+        s.id = id;
+        s.state.life = proto::ObjectLife{owner, from};
+        sync.Receive(s);
+        Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, from)}, 2);
+        Out out;
+        for (std::uint64_t t = 50; t < 3000; t += 50) {
+            if (t >= 700) {
+                sync.KeepGiven(0x100, from - owner, t * kMs);  // (StaleGiven, each walk while it waits)
+            }
+            if (t % 1200 == 0) {
+                sync.Receive(s);  // (the owner's samples keep coming)
+            }
+            out.sent += DamageSent(Tick(sync, t * kMs, {Enemy(0x100, 0x11, from)}, 2));
+        }
+        Seen wake = Enemy(0x100, 0x11, woke);
+        wake.own_hit = true;
+        wake.replay_hit = false;
+        wake.kept_taken = tell ? kept : 0;
+        const auto first = Tick(sync, 3000 * kMs, {wake}, 2);
+        out.sent += DamageSent(first);
+        if (events && from - woke > kept) {
+            sync.GameHit(0x100, from - woke - kept);  // (our own hit's step event)
+        }
+        for (const auto& w : first.writes) out.lowest = std::min(out.lowest, w.life);
+        for (std::uint64_t t = 3050; t < 4500; t += 50) {
+            const auto step = Tick(sync, t * kMs, {Enemy(0x100, 0x11, woke)}, 2);
+            out.sent += DamageSent(step);
+            for (const auto& w : step.writes) out.lowest = std::min(out.lowest, w.life);
+        }
+        out.kept_ours = sync.OwnHitsKept();
+        return out;
+    };
+    for (const bool events : {false, true}) {
+        CAPTURE(events);
+        // The FIND: one owner's hit of 1, taken by the Life step at the wake with an own-hit read.
+        const Out one = run(events, 2, 1, 1, 1, true);
+        CHECK(one.sent == 0);
+        CHECK(one.kept_ours == 0);
+        CHECK(one.lowest >= 1);  // the life to reach stays the owner's (never written down to 0)
+        // A real own hit of 1 in the same walk as the kept 1 (fall 2): exactly 1 ours, sent once.
+        const Out two = run(events, 3, 2, 1, 1, true);
+        CHECK(two.sent == 1);
+        CHECK(two.lowest >= 1);
+        // Without kept_taken (the walk did not see the take): the own-hit booking, the double the fix stops.
+        if (!events) {
+            CHECK(run(events, 2, 1, 1, 1, false).sent >= 1);
+        }
+    }
+}
+
+TEST_CASE("objects: RouteLife: a hurt for a copy with a kept change goes to its Life step merged, never replayed") {
+    // fix-copy-asleep-hit-doubled-0144: a copy whose steps do not run got its owner's one fall re-asked as a new
+    // replayed hit every ~1.2 s (30 records, keep-ip26-skulltula-double). While a change is kept the hurt goes to
+    // the Life step, taking the kept one back: one change waits, no record.
+    using CoopObjects::LifeAsk;
+    using CoopObjects::LifeRoute;
+    using CoopObjects::RouteLife;
+    using CoopObjects::TakesStaleBack;
+    LifeAsk a;
+    a.native = true;
+    a.replay_on = true;
+    a.has_player = true;
+    a.step_seen = true;
+    a.has_component = true;
+    a.hurt = 1;
+    a.life = 1;
+    a.old = 2;
+    a.replay_seen = false;
+    CHECK_FALSE(TakesStaleBack(a));
+    CHECK(RouteLife(a).route == LifeRoute::replay);  // (awake: replayed, as before)
+    a.kept = true;
+    CHECK(TakesStaleBack(a));
+    a.stale = 1;  // (the kept fall, taken back)
+    auto r = RouteLife(a);
+    CHECK(r.route == LifeRoute::step);
+    CHECK(r.amount == 1);  // its read life to the owner's: the kept fall is in it, not added twice
+    CHECK(r.tied);         // (our earlier replay still waits: dropped if it lands, withdrawn if this is taken)
+    a.replay_seen = true;
+    CHECK_FALSE(RouteLife(a).tied);
+    // The owner's kill while kept (2 -> 0): the whole fall, once (the :2243 merge).
+    a.hurt = 2;
+    a.life = 0;
+    CHECK(RouteLife(a).amount == 2);
+    // A heal or raise while kept: its own route (kept is about hurts).
+    LifeAsk heal = a;
+    heal.hurt = 0;
+    heal.heal = true;
+    heal.life = 3;
+    CHECK(RouteLife(heal).route == LifeRoute::step);
+    CHECK(RouteLife(heal).amount == -1);
+    // A pot: no kept change is ever made for it (StaleGivenFate write); a hurt is written as before.
+    LifeAsk pot = a;
+    pot.native = false;
+    pot.kept = false;
+    pot.replay_on = false;
+    pot.stale = 0;
+    CHECK(RouteLife(pot).route == LifeRoute::step);
+}
+
+TEST_CASE("objects: 30 owner samples of one fall on a sleeping copy: one replay, one change waits") {
+    // fix-copy-asleep-hit-doubled-0144: as WriteLife on the copy (keep-ip26-skulltula-double, A 75243..76416):
+    // each owner sample asks the hurt again (owner 1 < copy 2), its end 400 ms later gives the fall tied, 250 ms
+    // later it is kept (StaleGivenFate).
+    using CoopActorEvents::kNoHitId;
+    using CoopObjects::GivenFate;
+    using CoopObjects::LifeAsk;
+    using CoopObjects::LifeRoute;
+    using CoopObjects::RouteLife;
+    using CoopObjects::StaleGivenFate;
+    using CoopObjects::TakesStaleBack;
+    static CoopActorEvents::LifeTable table;
+    constexpr std::uint64_t kLife = 0x980;
+    std::uint32_t replayed = kNoHitId;
+    std::uint32_t next = 0x1001;
+    std::size_t replays = 0;
+    bool kept = false;
+    const auto ask = [&](std::int32_t hurt) {
+        LifeAsk a;
+        a.native = true;
+        a.replay_on = true;
+        a.has_player = true;
+        a.step_seen = true;
+        a.has_component = true;
+        a.hurt = hurt;
+        a.life = 1;
+        a.old = 2;
+        a.replay_seen = replayed == kNoHitId;
+        a.kept = kept;
+        if (TakesStaleBack(a)) {
+            a.stale = table.Take(kLife);
+        }
+        const auto r = RouteLife(a);
+        if (r.route == LifeRoute::replay) {
+            replayed = next++;
+            ++replays;
+        } else if (r.route == LifeRoute::step) {
+            CHECK(table.Give(kLife, r.amount, hurt <= 0, r.tied ? replayed : kNoHitId));
+        }
+    };
+    for (int sample = 0; sample < 30; ++sample) {
+        ask(1);  // the owner's sample: the hurt of 1
+        ask(0);  // its end: the life to reach, to the Life step
+        if (StaleGivenFate({true, true, true, table.Pending(kLife), true}) == GivenFate::keep) {
+            kept = true;
+        }
+    }
+    CHECK(replays == 1);
+    CHECK(table.Pending(kLife) == 1);
+    table.Take(kLife);
+}
+
 TEST_CASE("objects: NativeOnlyName: enemies, bosses and unknown names are never written") {
     CHECK(CoopObjects::NativeOnlyName("Enemy_Stalchild"));
     CHECK(CoopObjects::NativeOnlyName("Enemy_DungeonBoss_Goma"));
