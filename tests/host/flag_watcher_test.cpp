@@ -5316,7 +5316,8 @@ TEST_CASE("flag watcher: in a run nothing is sent and nothing received is writte
   CHECK(w.receive(state({entry(kDoor, 1)})));
   CHECK(w.frame(store).empty());
   CHECK(store.get(kDoor) == 0);
-  CHECK(w.stats().run_dropped == 1);
+  CHECK(w.stats().run_kept == 1);  // rca-trial-outsider-flags-0144: kept for the story save
+  CHECK(w.stats().run_dropped == 0);
   // Back in the story save (its values differ from the run file's): the re-base, nothing sent.
   store.set(kChest, 0);
   store.set(kKey0, 0);
@@ -5325,9 +5326,198 @@ TEST_CASE("flag watcher: in a run nothing is sent and nothing received is writte
   CHECK_FALSE(w.run());
   CHECK(w.frame(store).empty());
   CHECK(w.frame(store).empty());
+  CHECK(store.get(kDoor) == 1);  // the group's door, given to the story save once home (nothing sent)
   // A change after it goes out as ever.
-  store.set(kDoor, 1);
-  CHECK(only<proto::FlagSet>(w.frame(store)) == std::vector{entry(kDoor, 1)});
+  store.set(kChest, 1);
+  CHECK(only<proto::FlagSet>(w.frame(store)) == std::vector{entry(kChest, 1)});
+}
+
+// ---- rca-trial-outsider-flags-0144: what others stated in a run reaches the story save at home ----
+
+TEST_CASE("rca-trial-outsider-flags-0144: a player's group value from the run is written once home, nothing sent") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  w.frame(store);
+  w.set_run(true);
+  CHECK(w.receive(state({entry(kDoor, 1)})));
+  CHECK(w.frame(store).empty());
+  CHECK(store.get(kDoor) == 0);  // never into the run file
+  w.set_run(false);
+  CHECK(w.frame(store).empty());  // the story save's baseline
+  CHECK(store.get(kDoor) == 0);
+  CHECK(w.frame(store).empty());  // the away record, through apply_state
+  CHECK(store.get(kDoor) == 1);
+  CHECK(w.stats().away_given == 1);
+  CHECK(w.stats().away_entries == 1);
+  for (int i = 0; i < 5; ++i) CHECK(w.frame(store).empty());  // given once, never sent back
+  CHECK(w.stats().away_given == 1);
+}
+
+TEST_CASE("review-0144-gl: a value that came live at home before the give is not turned back by the record") {
+  TokenStore store = token_game();
+  FlagWatcher w(token_shared(), FlagRole::player);
+  w.frame(store);
+  w.set_run(true);
+  CHECK(w.receive(state({token_total(6)})));  // the group's total while we were in the run
+  CHECK(w.frame(store).empty());
+  CHECK(store.tokens() == 5);
+  w.set_run(false);
+  CHECK(w.receive(state({token_total(4)})));  // newer, live: one spent since
+  CHECK(w.frame(store).empty());              // handled live, then the baseline
+  CHECK(store.tokens() == 4);
+  CHECK(w.frame(store).empty());              // the record: 6 is older
+  CHECK(w.stats().away_given == 1);
+  CHECK(store.tokens() == 4);
+  for (int i = 0; i < 3; ++i) CHECK(w.frame(store).empty());
+  CHECK(store.tokens() == 4);
+}
+
+TEST_CASE("review-0144-gl: a second run before the give: its newer value wins over one that came live between") {
+  TokenStore store = token_game();
+  FlagWatcher w(token_shared(), FlagRole::player);
+  w.frame(store);
+  w.set_run(true);
+  CHECK(w.receive(state({token_total(6)})));
+  CHECK(w.frame(store).empty());
+  w.set_run(false);
+  CHECK(w.receive(state({token_total(4)})));  // live at home
+  CHECK(w.frame(store).empty());
+  CHECK(store.tokens() == 4);
+  w.set_run(true);                            // a run again before the record was given
+  CHECK(w.receive(state({token_total(7)})));  // newer than both
+  CHECK(w.frame(store).empty());
+  CHECK(store.tokens() == 4);
+  w.set_run(false);
+  CHECK(w.frame(store).empty());  // baseline
+  CHECK(w.frame(store).empty());  // the record
+  CHECK(store.tokens() == 7);
+  CHECK(w.stats().away_given == 1);
+}
+
+TEST_CASE("rca-trial-outsider-flags-0144: host home from a run takes its client's value and adds a guest's count once") {
+  TokenStore store = token_game();
+  FlagWatcher w(SharedFlags({kChest, kDoor, kTokens}), FlagRole::host);
+  w.frame(store);
+  w.set_run(true);
+  CHECK(w.receive(proto::FlagState{0, {entry(kDoor, 1)}}));  // our client's answer to an outsider's FLAG_SET
+  CHECK(w.receive(proto::FlagState{2, {token_delta(1)}}));   // an outsider's count change, handed to our game
+  CHECK(w.frame(store).empty());
+  CHECK(store.get(kDoor) == 0);
+  CHECK(store.tokens() == 5);
+  w.set_run(false);
+  CHECK(w.frame(store).empty());  // baseline
+  const auto out = decode(w.frame(store));
+  REQUIRE(out.size() == 1);
+  const auto* st = std::get_if<proto::FlagState>(&out[0]);
+  REQUIRE(st);
+  CHECK(st->flags == std::vector{token_total(6)});  // the total, once; the door is the group's already
+  CHECK(store.get(kDoor) == 1);
+  CHECK(store.tokens() == 6);
+  CHECK(w.stats().away_counts == 1);
+  for (int i = 0; i < 5; ++i) CHECK(w.frame(store).empty());
+  CHECK(store.tokens() == 6);
+}
+
+TEST_CASE("rca-trial-outsider-flags-0144: the host's save load in our run is written exact at home and acked first") {
+  constexpr FlagKey kMaxLife{0xfbe01da1u, 0};  // PlayerStatus.MaxLife, max
+  FakeStore game_store;
+  game_store.values[kMaxLife] = entry(kMaxLife, 16, proto::FlagKind::int32);
+  ItemFlagStore store(game_store);
+  FlagWatcher w(SharedFlags({kMaxLife}), FlagRole::player);
+  w.receive(proto::FlagLoad{0xabcdu, 3});
+  w.frame(store);
+  w.set_run(true);
+  CHECK(w.receive(proto::FlagReset{1, {entry(kMaxLife, 12, proto::FlagKind::int32)}, 7}));
+  CHECK(w.frame(store).empty());
+  CHECK(game_store.get(kMaxLife) == 16u);
+  w.set_run(false);
+  for (const auto& m : decode(w.frame(store))) CHECK_FALSE(std::holds_alternative<proto::FlagSet>(m));  // baseline
+  const auto out = decode(w.frame(store));
+  REQUIRE_FALSE(out.empty());
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{0xabcdu, 7});  // before any FLAG_SET
+  CHECK(game_store.get(kMaxLife) == 12u);  // exact: lowered
+  CHECK(w.stats().away_exact == 1);
+  // Our game's own 16 is not progress (the reset hold): nothing sent.
+  for (int i = 0; i < 5; ++i) {
+    for (const auto& m : decode(w.frame(store))) CHECK_FALSE(std::holds_alternative<proto::FlagSet>(m));
+  }
+}
+
+TEST_CASE("rca-trial-outsider-flags-0144: the run file's flags never leave with the record") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  w.frame(store);
+  w.set_run(true);
+  store.set(kChest, 1);  // the run file's chest
+  CHECK(w.receive(state({entry(kDoor, 1)})));
+  CHECK(w.frame(store).empty());
+  store.set(kChest, 0);  // the story save
+  w.set_run(false);
+  std::vector<proto::FlagEntry> sent;
+  for (int i = 0; i < 6; ++i) {
+    const auto e = entries(w.frame(store));
+    sent.insert(sent.end(), e.begin(), e.end());
+  }
+  CHECK(sent.empty());
+  CHECK(store.get(kChest) == 0);
+  CHECK(store.get(kDoor) == 1);
+}
+
+TEST_CASE("rca-trial-outsider-flags-0144: host since a change in the run: its owed table holds the record") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  w.frame(store);
+  w.set_run(true);
+  CHECK(w.receive(state({entry(kDoor, 1)})));
+  CHECK(w.frame(store).empty());
+  w.set_role(FlagRole::host);  // the host left in our run
+  w.request_snapshot();        // the server asks for our table
+  CHECK(w.frame(store).empty());
+  w.set_run(false);
+  std::vector<proto::FlagSnapshot> tables;
+  for (int i = 0; i < 4; ++i) {
+    for (auto& m : decode(w.frame(store))) {
+      if (auto* s = std::get_if<proto::FlagSnapshot>(&m)) tables.push_back(*s);
+    }
+  }
+  REQUIRE(tables.size() == 1);
+  CHECK(has(tables[0].flags, entry(kDoor, 1)));
+}
+
+TEST_CASE("rca-trial-outsider-flags-0144: a reconnect in the run: its join snapshot is applied at home, then acked") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::player);
+  w.receive(proto::FlagLoad{0xabcdu, 2});
+  w.frame(store);
+  w.set_run(true);
+  CHECK(w.receive(state({entry(kChest, 1)})));  // before the drop: the snapshot replaces it
+  w.frame(store);
+  w.reset();  // the reconnect
+  CHECK(w.receive(proto::FlagLoad{0xabcdu, 5}));
+  CHECK(w.receive(proto::FlagSnapshot{0, 1, {entry(kDoor, 1), entry(kChest, 1)}}));
+  CHECK(w.frame(store).empty());
+  CHECK(store.get(kDoor) == 0);
+  w.set_run(false);
+  w.frame(store);  // baseline (the claim of our number goes here)
+  const auto out = decode(w.frame(store));
+  REQUIRE_FALSE(out.empty());
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{0xabcdu, 5});
+  CHECK(store.get(kDoor) == 1);
+  CHECK(store.get(kChest) == 1);
+  CHECK_FALSE(w.holding());
+}
+
+TEST_CASE("rca-trial-outsider-flags-0144: no run, no record: set_run(false) alone changes nothing") {
+  FakeStore store = game();
+  FlagWatcher w(shared(), FlagRole::host);
+  w.frame(store);
+  w.set_run(false);
+  w.request_snapshot();
+  const auto out = decode(w.frame(store));
+  REQUIRE(out.size() == 1);
+  CHECK(std::holds_alternative<proto::FlagSnapshot>(out[0]));  // not held back a frame
+  CHECK(w.stats().away_given == 0);
+  CHECK(w.stats().run_kept == 0);
 }
 
 TEST_CASE("flag watcher, host: the run file's load and the story save's load send no FLAG_RESET") {

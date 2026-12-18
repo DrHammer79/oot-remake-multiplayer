@@ -135,7 +135,7 @@ FrameReport Session::frame(const std::optional<PlayerReading>& reading, FlagStor
       queue_flags(watcher_->frame(*flags), out);
       // design-flag-heal-0142: the host's digest every 15 s and its answers to asks (a plain FLAG_STATE); a guest
       // compares the host's and asks for buckets that differ twice (probe: logs only).
-      const bool settled = !watcher_->settling() && !watcher_->holding() && !watcher_->table_owed();
+      const bool settled = !watcher_->settling() && !watcher_->holding() && !watcher_->table_owed() && !watcher_->run();
       FlagHealStep step = heal_.frame(*watcher_, *flags, watcher_->role() == FlagRole::host, settled,
                                       report.server_now_us, report.heal_lines);
       if (!step.answer.empty()) out.emplace_back(FlagChanges{std::move(step.answer)});
