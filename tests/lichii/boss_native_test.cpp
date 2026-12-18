@@ -7651,8 +7651,9 @@ TEST_CASE("build-twinrova-idle-2-0144: a sister made ours by resume or by row 17
             std::string notes;
             for (const auto& n : t.TakeNotes()) notes += n + " | ";
             CAPTURE(notes);
-            CHECK(notes.find(resume ? "made ours between moves" : "starts over as ours (row 178)") !=
-                  std::string::npos);
+            // (resume: between moves; else row 178's start-over, or Twinrova whose own AI had left the move: goes on)
+            CHECK((notes.find(resume ? "made ours between moves" : "starts over as ours (row 178)") != std::string::npos ||
+                   (!resume && notes.find("its own AI already in verb") != std::string::npos)));
             CHECK(t.TakeLockClears() == (sister ? std::vector<std::uint64_t>{kActor} : std::vector<std::uint64_t>{}));
             t.Publish({boss(Role::owner)});
             CHECK(t.TakeLockClears().empty());  // once
