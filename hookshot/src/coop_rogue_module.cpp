@@ -894,7 +894,15 @@ std::optional<CoopRogue::RunInfo> HostRun() {
     if (host == 0) return std::nullopt;
     const auto b = CoopModData::Get(host, CoopModData::kCoopModId, "trial_run");
     if (!b) return std::nullopt;
-    return CoopRogue::UnpackRun(*b);   // (empty: an idle RunInfo, the host's cleared value)
+    return CoopRogue::UnpackRun(*b);   // (a cleared value is an erased key, never an empty one: no idle RunInfo here)
+}
+
+// fix-trial-host-cancel-wait-0145: a guest: the host, still in the session, cleared its trial_run itself (its cancel or
+// its way home done), not a host gone or a value that has not come yet.
+bool HostCleared() {
+    if (!CoopSave::SessionLive() || WeHost()) return false;
+    const std::uint8_t host = HostNumber();
+    return host != 0 && CoopModData::Cleared(host, CoopModData::kCoopModId, "trial_run");
 }
 
 // A guest: the host has a run on we have not left.
@@ -1078,11 +1086,15 @@ void SessionFrame(State& s, std::uint64_t now) {
     }
     if (!live || WeHost()) return;
     const auto in = HostRun();
-    if (!in || in->state == RS::idle) {
-        // (the host cleared its value, or none has come: the 10 s rule)
-        if (!g_run.Idle() && (in || g_run.HostLost(now))) {
-            Log(in ? "run: the host's run is over (its value cleared): our trip home"
-                   : "run: no host value for 10 s: our run ends (a disconnect), the trip home");
+    if (!in) {
+        // fix-trial-host-cancel-wait-0145: the host, still here, cleared its value: its run is over, ours ends at once;
+        // none has come (a host gone, a connection of ours that is new): the 10 s rule. (A cleared value is an erased
+        // key, so no idle value ever comes: UnpackRun.)
+        if (g_run.HostCancelled(HostCleared())) {
+            Log("run: the host cancelled its run (its value cleared, the host still in the session): our trip home");
+            g_run.Drop(now);
+        } else if (g_run.HostLost(now)) {
+            Log("run: no host value for 10 s: our run ends (a disconnect), the trip home");
             g_run.Drop(now);
         }
         return;
