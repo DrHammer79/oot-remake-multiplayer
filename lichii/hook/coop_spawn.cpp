@@ -858,7 +858,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         out.position = m.made_up ? ShotPlace(m, now_us) : m.position;
         send.emplace_back(out);
         flights_.push_back({m.id, m.name, lived, m.far, m.top_speed, out.reason,
-                            m.shot_at.has_value(), m.made_up, m.bounces, m.far_at, m.turn_seen});
+                            m.shot_at.has_value(), m.made_up, m.bounces, m.far_at, m.turn_seen, m.position,
+                            link_ ? std::optional<float>(m.position[1] - (*link_)[1]) : std::nullopt});
         it = mine_.erase(it);
     }
     // Addresses the game may give to a new actor later.
@@ -3295,10 +3296,12 @@ public:
         for (const auto& f : sync_.Flights()) {
             LOG_INFO(Core,
                      "coop: shots: our {} #{:#x} gone (reason {}) after {} ms: went {:.2f} m from "
-                     "where it was made, top speed {:.1f} m/s{}, bounced {} times",
+                     "where it was made, top speed {:.1f} m/s{}, bounced {} times, last at {:.2f} {:.2f} {:.2f} ({})",
                      f.name, f.id.value, static_cast<int>(f.reason), f.lived_us / 1000, f.far,
                      f.top_speed,
-                     f.made_up ? ", shot (flight made up)" : f.shot ? ", shot" : "", f.bounces);
+                     f.made_up ? ", shot (flight made up)" : f.shot ? ", shot" : "", f.bounces, f.last_at[0],
+                     f.last_at[1], f.last_at[2],
+                     f.over_feet ? fmt::format("{:+.2f} m over our Link's feet", *f.over_feet) : "no Link read");
             // Row 164 follow-up (the audit's stun gap): the boomerang and the hookshot come back, so they never end
             // at what they hit. Their turn (the farthest point) is where they hit or held: a boss copy within reach
             // of it takes it as our hit, as a seed's end (Barinade's stem and jellyfish, Morpha's nucleus, the Flare

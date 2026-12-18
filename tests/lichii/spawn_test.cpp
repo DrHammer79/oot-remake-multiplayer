@@ -290,11 +290,39 @@ TEST_CASE("spawn: a seed's flight is summed up when it goes (issue 158)") {
     CHECK(f.top_speed == doctest::Approx(1.0f / 0.033f).epsilon(0.01));
     CHECK(f.lived_us == 6 * 33 * kMs);
     CHECK(f.reason == proto::RemoveReason::hit);
+    CHECK(f.last_at[0] == doctest::Approx(2.0f));  // fix-pvp-copy-drop-line-0144: its last place
+    CHECK_FALSE(f.over_feet.has_value());          // no Link read: no height over its feet
     REQUIRE(Of<proto::ObjectRemove>(send).size() == 1);
     CHECK(Of<proto::ObjectRemove>(send)[0].id == f.id);
     // Told once.
     sync.Tick(kScene, 1, now + 33 * kMs, {}, none, send, copies);
     CHECK(sync.Flights().empty());
+}
+
+TEST_CASE("spawn: a gone flight says its last place and its height over our Link's feet (fix-pvp-copy-drop-line-0144)") {
+    // An arrow at y 1 (Made) that came to rest on a floor 0.6 m under it, our Link standing at y 0.4: +0.6 m.
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    const std::map<std::uint64_t, std::uint64_t> none;
+    sync.SetLink(proto::Vec3{0.0f, 0.4f, 0.0f});
+    std::uint64_t now = 1'000'000;
+    sync.Tick(kScene, 1, now, {}, none, send, copies);
+    for (float x : {0.0f, 3.0f, 5.5f}) {
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {Made(0x7200, x, "NormalArrow")}, none, send, copies);
+    }
+    for (int i = 0; i < 2; ++i) {
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {}, none, send, copies);
+    }
+    REQUIRE(sync.Flights().size() == 1);
+    const auto& f = sync.Flights()[0];
+    CHECK(f.last_at[0] == doctest::Approx(5.5f));
+    CHECK(f.last_at[1] == doctest::Approx(1.0f));
+    CHECK(f.last_at[2] == doctest::Approx(2.0f));
+    REQUIRE(f.over_feet.has_value());
+    CHECK(*f.over_feet == doctest::Approx(0.6f));
 }
 
 TEST_CASE("spawn: a boomerang's flight keeps where it turned, its hit for a boss copy (row 164 follow-up)") {
