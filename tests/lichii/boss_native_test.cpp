@@ -7387,6 +7387,99 @@ TEST_CASE("design-boss-owner-model-0144 P1c: moving, hit, stunned, past the watc
     }
 }
 
+namespace {
+
+Boss KotakeAt(Role role, std::string animation, bool attacking, float x = 8.0f) {
+    Boss b{kActor, kBsa, role, "Enemy_DungeonBoss_Kotake", static_cast<std::uint8_t>(role == Role::owner ? 1 : 2)};
+    b.animation = std::move(animation);
+    b.life = 12;
+    b.attacking = attacking;
+    b.own_attack = attacking;
+    b.position = coop::protocol::Vec3{x, 147.0f, -137.0f};
+    return b;
+}
+
+// Kotake made ours in `animation` (her copy's move), its hand-over's own calls taken: the take-over watch's start.
+void KotakeMadeOurs(Table& t, FakeGuest& g, const char* animation, bool attacking) {
+    t.SetOn(true, true);
+    t.Publish({KotakeAt(Role::copy, animation, attacking)});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    while (t.Step(g, false, 0, kMain)) {
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+    }
+    // Her hand-over's own re-choice (a sister's lock cleared first: kUnlockWaitSteps), taken while she drifts.
+    for (std::uint64_t i = 0; i <= Table::kUnlockWaitSteps + 2; ++i) {
+        t.Publish({KotakeAt(Role::owner, animation, attacking, 8.0f + static_cast<float>(i))});
+        if (t.Step(g, false, 0, kMain)) {
+            (void)t.OnBrainVerb(kBsa, 4, true, true);
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+        }
+    }
+    (void)t.TakeNotes();
+}
+
+// Frames of Kotake as ours in one state, still; true when a call came (a re-choice).
+bool KotakeFor(Table& t, FakeGuest& g, std::uint64_t steps, const char* animation, bool attacking) {
+    for (std::uint64_t i = 0; i < steps; ++i) {
+        t.Publish({KotakeAt(Role::owner, animation, attacking)});
+        if (t.Step(g, false, 0, kMain)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("fix-twinrova-watch-cuts-beam-0144: a beam her own AI starts after the take-over is never cut as stuck") {
+    // ip18 (keep-ip18-twinrova-ask B:13904-14241): Kotake made ours between moves ('Stop', verb 104, no attack), her
+    // own AI asked verb 121 4 s later ("attack starts"), and the take-over watch cut her 'BeamAttack_Loop' as stuck
+    // 180 frames later, 277 frames into a beam that runs 296-325 frames natively (14 owner-side beams, same logs).
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    Table t;
+    KotakeMadeOurs(t, g, "Stop", false);
+    CHECK_FALSE(KotakeFor(t, g, 51, "Stop", false));  // (her verb-104 wait, moving in place: still, short)
+    t.Publish({KotakeAt(Role::owner, "BeamAttack_Charge_Loop", true)});
+    const auto notes = t.TakeNotes();
+    CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+        return n.find("Enemy_DungeonBoss_Kotake: its own AI started an attack as ours ") != std::string::npos &&
+               n.find("('BeamAttack_Charge_Loop'): alive, the take-over watch ends") != std::string::npos;
+    }));
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    CHECK_FALSE(KotakeFor(t, g, 60, "BeamAttack_Charge_Loop", true));
+    // Her whole native beam's loop held still with no hit (here longer than any native one): never cut.
+    CHECK_FALSE(KotakeFor(t, g, Table::kTakeoverStillSteps * 2, "BeamAttack_Loop", true));
+    CHECK(t.Totals().takeover_stuck == 0);
+    CHECK(t.Totals().idle_stuck == 0);
+    // The idle watch still stands behind it: still 20 s in one attack with no hit (an AI that lost its fight).
+    CHECK(KotakeFor(t, g, Table::kIdleStillSteps, "BeamAttack_Loop", true));
+    CHECK(t.Totals().idle_stuck == 1);
+}
+
+TEST_CASE("fix-twinrova-watch-cuts-beam-0144: the move she was taken over in, held still, is still freed") {
+    // run 18 B:14477 (rca-twinrova-first-takeover-0144): her beam taken over in 'BeamAttack_Charge_Loop', her asks
+    // since verb 104 (no attack) x182, her body never left it: 'take-over stuck: restarted ... (1 of 2)'.
+    FakeGuest g;
+    const std::int32_t brain = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    for (const bool asks_attack : {false, true}) {
+        CAPTURE(asks_attack);
+        Table t;
+        KotakeMadeOurs(t, g, "BeamAttack_Charge_Loop", true);
+        // (attacking on from the copy: no attack of hers starts as ours, the copied state is judged)
+        CHECK_FALSE(KotakeFor(t, g, Table::kTakeoverStillSteps - 2, "BeamAttack_Charge_Loop", asks_attack));
+        CHECK(KotakeFor(t, g, 4, "BeamAttack_Charge_Loop", asks_attack));
+        CHECK(t.Totals().takeover_stuck == 1);
+        const auto notes = t.TakeNotes();
+        CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+            return n.find("Enemy_DungeonBoss_Kotake: take-over stuck: restarted ('BeamAttack_Charge_Loop'") !=
+                   std::string::npos;
+        }));
+    }
+}
+
 TEST_CASE("design-boss-owner-model-0144 P1c: a boss of ours idle 20 s in one place with no hit chooses again (Ganondorf)") {
     // bubba000 12-15: Ganondorf in 'Wait' for ~3 min hitting nobody; only a ground pound under him woke his AI.
     FakeGuest g;

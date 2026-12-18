@@ -573,6 +573,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.made_ours_at = b.role == Role::owner && e.role == Role::copy ? steps_ : 0;
                 e.still_since = 0;  // (design-boss-owner-model-0144 P1c: its take-over watch starts anew)
                 e.takeover_rechoices = 0;
+                e.takeover_alive = false;
                 // (own asks kept across a role change: all learnt as a copy, the owner learns none; a brain
                 // change puts them away under its verb, as an owner too (SwitchOwnAsks). NEXT29 and NEXT36b: a copy that had them forgotten put
                 // its attacks in through another move's node, no bullet.)
@@ -752,6 +753,17 @@ void Table::Publish(const std::vector<Boss>& bosses) {
         if (b.role == Role::owner && b.attacking == true && e.seen_attacking != true && IsTwinrovaSister(b.name)) {
             ++sister_attacks_;  // build-twinrova-idle-2-0144 B: a sister of ours starts an attack (TakeSisterAttackStarts)
         }
+        // fix-twinrova-watch-cuts-beam-0144: an attack our game's own AI starts after the take-over is no copied move:
+        // the take-over watch judges only the state it was taken over in, so it ends here (a still beam with no hit
+        // is a healthy beam: ip18 B:14241 cut Kotake's 'BeamAttack_Loop' 277 frames into a native 296-325 frame beam).
+        if (b.role == Role::owner && b.attacking == true && e.seen_attacking != true && e.made_ours_at != 0 &&
+            steps_ > e.made_ours_at && steps_ - e.made_ours_at <= kTakeoverWatchSteps && !e.takeover_alive &&
+            takeover_watch_ && !b.plain) {
+            e.takeover_alive = true;
+            e.still_since = 0;  // (judged anew by the idle watch only)
+            Note(b.name + ": its own AI started an attack as ours " + std::to_string((steps_ - e.made_ours_at) / 60) +
+                 " s after it was made ours ('" + b.animation + "'): alive, the take-over watch ends");
+        }
         e.seen_animation = b.animation;  // (boss-3p G1: EndSession's made-ours plan)
         e.seen_attacking = b.attacking;
         e.seen_position = b.position;
@@ -844,7 +856,9 @@ void Table::ThroneWatch(Entry& e, const Boss& b) {
 }
 
 void Table::StillWatch(Entry& e, const Boss& b, bool member_waits) {
-    const bool takeover = e.made_ours_at != 0 && steps_ - e.made_ours_at <= kTakeoverWatchSteps;
+    // fix-twinrova-watch-cuts-beam-0144: only the state it was taken over in; an attack of its own AI since ends it.
+    const bool takeover =
+        e.made_ours_at != 0 && steps_ - e.made_ours_at <= kTakeoverWatchSteps && !e.takeover_alive;
     const bool judged = b.position && !e.event_held && !e.dying && !(NotBegun(b.name) && !e.hit) &&
                         StallJudged(b.animation, b.life) && !coop::protocol::anim::IsStun(b.animation) &&
                         !member_waits && (takeover || b.own_attack.value_or(false) || IdleWaitJudged(b.name)) &&
