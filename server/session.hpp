@@ -1653,7 +1653,7 @@ class Session {
   // The kicks note_refused and on_mods asked for, by the server; and the votes whose time ran out.
   void run_auto_kicks(std::uint64_t now_us);
   void run_votes(std::uint64_t now_us);
-  // A line from the server to every game in (CHAT with player 0: a game before 0.14.4 drops it), and the log.
+  // A line from the server to every game in (CHAT with player 0: a game before 0.15.0 drops it), and the log.
   void say_to_all(const std::string& text);
   void say_to(ConnectionId id, const std::string& text);
   // /votekick N (or a name), a CHAT line the server takes (fix-public-automod-0144); never relayed.

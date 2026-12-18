@@ -1425,7 +1425,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_whisper(id, c, message);
     return;
   }
-  // fix-public-automod-0144: "/votekick N" is the server's, never relayed (a server before 0.14.4 relays it as a line).
+  // fix-public-automod-0144: "/votekick N" is the server's, never relayed (a server before 0.15.0 relays it as a line).
   if (const auto* chat = std::get_if<Chat>(&message)) {
     std::string head = chat->text.substr(0, 10);
     std::transform(head.begin(), head.end(), head.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
@@ -5518,7 +5518,7 @@ std::optional<LobbyResultCode> Session::apply_lobby(const LobbyAction& a, std::o
     const std::string name = t.nickname;
     remove_player(*target, LeaveReason::kicked, now_us,
                   std::string(ban ? "banned by " : "kicked by ") + by);
-    // fix-public-automod-0144: every game sees who took whom out, and why (a game before 0.14.4: only "left").
+    // fix-public-automod-0144: every game sees who took whom out, and why (a game before 0.15.0: only "left").
     say_to_all(name + (ban ? " was banned by " : " was kicked by ") + by);
     ++stats_.lobby_done;
     return answer(LobbyResultCode::done);
