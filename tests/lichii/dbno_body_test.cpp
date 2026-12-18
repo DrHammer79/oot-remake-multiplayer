@@ -3558,6 +3558,7 @@ TEST_CASE("dbno body (trial seats S2): a downed adult seat lies in the held pose
     CHECK(c.Totals().seat_plays_skipped == 2);
     CHECK(RunFrame(c, g, 1100).empty());   // (held: nothing again)
     CHECK(c.Totals().crawl_camera == 0);    // (no camera bit for a seat)
+    CHECK(c.SeatsHeld());
 
     c.WantSeats({SeatBodyOf(false, true)});
     const auto up = RunFrame(c, g, 2000);
@@ -3570,6 +3571,10 @@ TEST_CASE("dbno body (trial seats S2): a downed adult seat lies in the held pose
     CHECK(c.SeatHeldActor(1) == 0);
     CHECK_FALSE(c.SkipSlotPlay(controller, 0, "Wait"));
     CHECK(RunFrame(c, g, 2100).empty());
+    CHECK(c.SeatsHeld());          // (the stand-up still on slot 0: posed)
+    SetAs(g, "Wait", 1.0f, kSeatActor);   // (the game's next play once it stood)
+    CHECK(RunFrame(c, g, 2200).empty());
+    CHECK_FALSE(c.SeatsHeld());   // (all let go: the seats' frame may end the list after a run)
 }
 
 TEST_CASE("dbno body (trial seats S2): a downed child seat lies in the game's Crouch, again when the game plays another, gone: nothing") {
