@@ -42,7 +42,10 @@ struct Pc {
     Input::Run run{true, false, false};
 
     std::vector<LocalMember> Members() const {
-        return {{1, first_state, Vec3{0, 0, 0}}, {2, seat.Now(), Vec3{1, 0, 0}}};
+        std::vector<LocalMember> members;
+        members.push_back(LocalMember{1, first_state, Vec3{0, 0, 0}});
+        members.push_back(LocalMember{2, seat.Now(), Vec3{1, 0, 0}});
+        return members;
     }
     // The game's Life step on the seat: `sum` asked, the Seat's answer taken.
     void Hit(std::int32_t sum) { seat_life -= seat.LifeStep(seat_life, sum); }
