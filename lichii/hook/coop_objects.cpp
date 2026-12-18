@@ -8202,7 +8202,8 @@ private:
     // build-trial-spots-0144 fix 2 (a run on): a living enemy of the walk whose steady place is floor: our bound run
     // enemy (not a boss; from its make point) or a night roll of the game's own (RollIsRogue: a circle arena).
     void RogueFloor(RogueWalk& walk, u64 a, const std::string& name, const CoopRogueSpawn::Point& at, bool roll) {
-        if (!rogue_run_.Running() || CoopRogueBoss::IsTrialBoss(name)) {
+        // (review-0144-gq: ground kinds only; a blue Tektite stands on water, its steady place is no floor.)
+        if (!rogue_run_.Running() || CoopRogueBoss::IsTrialBoss(name) || name == "Enemy_Tektite_Blue") {
             return;
         }
         for (const auto& m : rogue_.All()) {
@@ -8347,8 +8348,12 @@ private:
         // build-trial-spots-0144 fix 1: a run picks on the ladder (the dev command keeps today's rules).
         CoopRogueSpawn::SpotRules rules;
         rules.run = run_on;
-        rules.circle = CoopRogueArena::RowOf(CoopRogueDirector::Current().arena).Circle();
+        const CoopRogueArena::Row& arena_row = CoopRogueArena::RowOf(CoopRogueDirector::Current().arena);
+        rules.circle = arena_row.Circle();
         rules.table = table.size();
+        rules.centre_x = arena_row.centre_x;
+        rules.centre_z = arena_row.centre_z;
+        rules.r_m = arena_row.r_m;
         rogue_.Pulse(now, candidates, players, walk.enemies, rules, walk.enemy_ids);
         if (const auto ring = rogue_.TakeRingFill();
             ring && CoopRogueSpawn::IsFieldScene(scene) && ring->asked + ring->made + ring->waited > 0) {
