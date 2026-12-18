@@ -299,7 +299,11 @@ std::string lookup_text(std::optional<LookupResult> result, const RelayJoin& joi
       return "the relay does not know this join code: it changes each time the host starts, and ends when the "
              "host stops";
     case LookupResult::kSlowDown:
-      return "the relay had too many wrong codes or room names from your address: wait 10 minutes";
+      // design-relay-lockout-shared-address-0145 (fits HosCoopStatus::message's 256): true for a relay of the new rule
+      // (a right code still gets in, wrong ones wait) and an older one (all wait).
+      return "the relay did not let this code or room name in: too many wrong ones came from your internet address "
+             "(your whole network counts) in the last 10 minutes. Check the code with the host and Join again; if it "
+             "is right and you still see this, wait 10 minutes";
     case LookupResult::kFull:
       return "that host already has the most players the relay lets in";
   }

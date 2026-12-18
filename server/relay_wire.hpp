@@ -144,7 +144,7 @@ enum class Refusal : std::uint8_t {
 enum class LookupResult : std::uint8_t {
   kOk = 0,
   kUnknown = 1,   // no host has this code (mistyped, or the host stopped)
-  kSlowDown = 2,  // too many wrong codes from this address: wait 10 minutes
+  kSlowDown = 2,  // 10 different wrong codes or rooms from this address (or 30: right ones too) in 10 minutes
   kFull = 3,      // this host already has the most guest addresses it takes
 };
 
