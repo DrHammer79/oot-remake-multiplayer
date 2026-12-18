@@ -8500,6 +8500,27 @@ TEST_CASE("native boss: copy asleep: the owner's A, B, C are not asked while it 
                              "moves wait, its move now is asked when it wakes") != std::string::npos);
 }
 
+TEST_CASE("native boss: copy asleep: the line says why the game sleeps it (build-enemy-copy-awake p0a)") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    PutIn(t, g, 233, addr::kActionTaken);
+    t.TakeNotes();
+    Boss b = SleepyCopy(false);
+    b.sleep.mask = 0x008;
+    b.sleep.range_bits = 0x308;
+    b.sleep.placement_flags = 0x40;
+    b.sleep.group_object = true;
+    t.Publish({b});
+    (void)Drive(t, g, 4);
+    const SleepNotes s = ReadSleepNotes(t);
+    CHECK(s.asleep == 1);
+    CAPTURE(s.asleep_text);
+    CHECK(s.asleep_text.find("Enemy_DungeonBoss_Gohma: asleep in our game (state 6, sleep mask 0x008 (reasons 3), "
+                             "range bits 0x308 (actor +0x4a8), placement flags 0x00000040 (+0x98), group object yes "
+                             "([+0x3d8]+0x80), 41 m from our Link): its owner's moves wait") != std::string::npos);
+}
+
 TEST_CASE("native boss: copy asleep: on its wake the owner's move now (C, 'Wander') is asked once, A and B never") {
     Table t;
     t.SetOn(true, true);

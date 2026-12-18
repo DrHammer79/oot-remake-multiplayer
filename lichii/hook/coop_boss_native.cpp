@@ -790,6 +790,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
         e.awake = b.role != Role::copy || b.awake;  // build-enemy-copy-asleep-0145 (an owner's: never consulted)
         e.actor_state = b.actor_state;
         e.apart = b.apart;
+        e.sleep = b.sleep;
         e.released = false;
         next.emplace(b.bsa, std::move(e));
     }
@@ -1471,6 +1472,39 @@ std::string UpdateText(CoopPuppet::Guest& guest, std::uint64_t bsa) {
 }
 }  // namespace
 
+std::string AsleepHow(std::optional<std::uint32_t> state, const SleepRead& sleep, std::optional<float> apart) {
+    const auto padded = [](std::uint32_t v, std::size_t digits) {
+        std::string h = Hex(v).substr(2);
+        return "0x" + std::string(h.size() < digits ? digits - h.size() : 0, '0') + h;
+    };
+    std::string how = "state " + (state ? std::to_string(*state) : std::string("not known"));
+    if (sleep.mask || sleep.range_bits || sleep.placement_flags || sleep.group_object) {
+        if (sleep.mask) {
+            std::string reasons;
+            for (std::uint32_t bit = 0; bit < 10; ++bit) {
+                if ((*sleep.mask & (1u << bit)) != 0) {
+                    reasons += (reasons.empty() ? "" : ", ") + std::to_string(bit);
+                }
+            }
+            how += ", sleep mask " + padded(*sleep.mask & kSleepReasonBits, 3) +
+                   (reasons.empty() ? std::string(" (no reason)") : " (reasons " + reasons + ")");
+        } else {
+            how += ", sleep mask not known";
+        }
+        how += ", range bits " + (sleep.range_bits ? Hex(*sleep.range_bits) : std::string("not known")) +
+               " (actor +0x4a8)";
+        how += ", placement flags " + (sleep.placement_flags ? padded(*sleep.placement_flags, 8) : std::string("not known")) +
+               " (+0x98)";
+        how += ", group object " +
+               (sleep.group_object ? std::string(*sleep.group_object ? "yes" : "no") : std::string("not known")) +
+               " ([+0x3d8]+0x80)";
+    }
+    if (apart) {
+        how += ", " + std::to_string(static_cast<int>(std::lround(*apart))) + " m from our Link";
+    }
+    return how;
+}
+
 void Table::CopyAsleep(Entry& e) {
     e.slept = true;
     counts_.asleep_skips += e.due.size();
@@ -1486,11 +1520,8 @@ void Table::CopyAsleep(Entry& e) {
         return;
     }
     asleep_kinds_.push_back(e.name);
-    std::string how = "state " + (e.actor_state ? std::to_string(*e.actor_state) : std::string("not known"));
-    if (e.apart) {
-        how += ", " + std::to_string(static_cast<int>(std::lround(*e.apart))) + " m from our Link";
-    }
-    Note(e.name + ": asleep in our game (" + how + "): its owner's moves wait, its move now is asked when it wakes " +
+    Note(e.name + ": asleep in our game (" + AsleepHow(e.actor_state, e.sleep, e.apart) +
+         "): its owner's moves wait, its move now is asked when it wakes " +
          "(said once per kind)");
 }
 

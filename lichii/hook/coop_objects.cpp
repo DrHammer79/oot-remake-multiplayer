@@ -3839,6 +3839,13 @@ public:
                         // far it is from our Link: one asleep is asked nothing until it wakes (Table::StepOne).
                         b.actor_state = r.Get<u32>(s.address + kActorState);
                         b.awake = CoopBossNative::CopyAwake(b.actor_state);
+                        if (!b.awake) {
+                            // build-enemy-copy-awake-p0a-0145 (design-enemy-copy-awake-0145 phase 0a): why the game
+                            // sleeps it, for the asleep line (read only): its reason mask, range bits, its
+                            // placement's flags and group object.
+                            b.sleep = CoopBossNative::ReadSleep(
+                                s.address, [&](u64 a) { return r.Get<u32>(a); }, [&](u64 a) { return r.Get<u64>(a); });
+                        }
                         if (player_) {
                             b.apart = Apart(*player_, s.position);
                         }
@@ -3850,6 +3857,31 @@ public:
                     }
                     list.push_back(std::move(b));
                 }
+            }
+            // build-enemy-copy-awake-p0a-0145 (design-enemy-copy-awake-0145 phase 0a): another player's form body (its
+            // Foe copy here) is no table entry: asleep in our game, it gets the same why-asleep words, once per kind
+            // (read only; solo has no Foe copy, so nothing is read).
+            for (const Seen& s : seen) {
+                const std::optional<u8> foe = CoopFormCopiesGame::FoeCopyOf(s.address);
+                if (!foe || std::any_of(list.begin(), list.end(), [&](const CoopBossNative::Boss& b) {
+                        return b.actor == s.address;
+                    })) {
+                    continue;
+                }
+                const std::optional<u32> state = r.Get<u32>(s.address + kActorState);
+                const std::string kind(s.name);
+                if (CoopBossNative::CopyAwake(state) ||
+                    std::find(form_asleep_kinds_.begin(), form_asleep_kinds_.end(), kind) != form_asleep_kinds_.end()) {
+                    continue;
+                }
+                form_asleep_kinds_.push_back(kind);
+                const CoopBossNative::SleepRead sleep = CoopBossNative::ReadSleep(
+                    s.address, [&](u64 a) { return r.Get<u32>(a); }, [&](u64 a) { return r.Get<u64>(a); });
+                LOG_INFO(Core, "coop: bosses: {}: P{}'s form body asleep in our game ({}) (said once per kind)", kind,
+                         *foe,
+                         CoopBossNative::AsleepHow(state, sleep,
+                                                   player_ ? std::optional<float>(Apart(*player_, s.position))
+                                                           : std::nullopt));
             }
             TheBossMain().store(main_);
             bosses.SetPartsDying(sync_.BossesWithPartsDying());  // fix-discord-u16-b1 (before Publish's step)
@@ -10558,6 +10590,7 @@ private:
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();
     CoopRogueSpawn::Spawner rogue_;
     u8 rock_owner_logged_ = 0;  // fix-dmt-rocks-0144: the trail rock owner last logged (0: none)
+    std::vector<std::string> form_asleep_kinds_;  // build-enemy-copy-awake-p0a-0145: form bodies said asleep (once)
     CoopRogueSpawn::Spots rogue_spots_;
     CoopRogueSpawn::FrameMeter rogue_frames_;
     CoopTeleport::Grounded rogue_grounded_;
