@@ -573,6 +573,19 @@ std::optional<std::int32_t> RaisedMaxLife(std::int32_t link_max, std::int32_t fl
     return flag;
 }
 
+WalkMaxLife WalkMaxLifeOf(std::optional<std::int32_t> flag, std::optional<std::int32_t> group, bool lowered_hold,
+                          bool run_local) {
+    WalkMaxLife out;
+    out.max = flag;
+    if (!flag || lowered_hold || !group || *group <= *flag) return out;
+    if (run_local) {
+        out.held_story = group;  // a story value: never into a run's Link
+    } else {
+        out.max = group;
+    }
+    return out;
+}
+
 std::optional<LoweredLife> LoweredMaxLife(std::int32_t link_max, std::int32_t link_life,
                                           std::optional<std::int32_t> lower_to) {
     if (!lower_to || link_max <= 0 || *lower_to < 4 || *lower_to >= link_max || *lower_to > kMostLifeQuarters) {
