@@ -17,6 +17,9 @@ and every other Player a mod named local_extra or remote.
   player_role and players_primary (state.read); the journal takes every name back when the mod stops.
 - Tests (cargo test -p host-sys players, -p game-core player::, -p api native_players): two Players, the second named
   local_extra then remote: never taken for Link, the C sees its role, the stop gives it back; 16 at most.
+  player::actor_lock: the one lock of every test that calls player::seen (ACTOR and SEEN_NS are the process's, not the
+  fake game's thread's; cargo runs tests side by side): the PR 10 test, the air peak test and actors::writes' peak_sampled
+  (Build full 50148908659: the PR 10 test read the air peak test's Link). Tests only; later patches' tests on them take it too.
 Not in this patch: the area queries (coop.areaOwnLink) still go by co-op's own seat-body list; a body -> actor read for
 any mod's extra Player needs a layout not read yet. With no mod naming a Player, nothing changes.
 
@@ -146,6 +149,18 @@ index 000000000..e29a1f978
 +        assert_eq!(players::role(p2), Role::Primary, "the stop takes the name back");
 +    }
 +}
+diff --git a/game/crates/game-core/src/actors/writes.rs b/game/crates/game-core/src/actors/writes.rs
+index d1766381e..0d0147fc0 100644
+--- a/game/crates/game-core/src/actors/writes.rs
++++ b/game/crates/game-core/src/actors/writes.rs
+@@ -1211,6 +1211,7 @@ mod tests {
+ 
+     /// His air peak as his update's site samples it (`crate::player::seen`).
+     fn peak_sampled(k: u64) -> Option<f32> {
++        let _actor = crate::player::actor_lock();
+         crate::player::seen(actor(k));
+         crate::player::air_peak(actor(k))
+     }
 diff --git a/game/crates/game-core/src/debug.rs b/game/crates/game-core/src/debug.rs
 index fe23cf03d..1f24e9ea1 100644
 --- a/game/crates/game-core/src/debug.rs
@@ -163,7 +178,7 @@ index fe23cf03d..1f24e9ea1 100644
      crate::session::note_player_seen();
      if !travel::event_playing() {
 diff --git a/game/crates/game-core/src/player.rs b/game/crates/game-core/src/player.rs
-index a54464434..8d9977511 100644
+index a54464434..21c6413ef 100644
 --- a/game/crates/game-core/src/player.rs
 +++ b/game/crates/game-core/src/player.rs
 @@ -101,7 +101,12 @@ pub fn progress(tokens: Option<u32>, pieces: Option<u32>) {
@@ -193,12 +208,29 @@ index a54464434..8d9977511 100644
  /// Link now (`game_player_read`). When he is not present, the position and velocity are not read; life, rupees and
  /// facing are read from the game's flags whenever they exist (they hold the save's values in menus and loads too).
  #[must_use]
-@@ -378,6 +390,20 @@ mod tests {
+@@ -348,6 +360,15 @@ pub fn read() -> Player {
+     p
+ }
+ 
++/// The one lock of every test that writes or reads back Link's actor and when he was seen (`ACTOR`, `SEEN_NS`): those
++/// are the process's, not the fake game's thread's, and cargo runs the tests side by side, so a test calling [`seen`]
++/// holds it while its own Link must stay the one there (later patches' tests on these globals take it too).
++#[cfg(test)]
++pub(crate) fn actor_lock() -> std::sync::MutexGuard<'static, ()> {
++    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
++    LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -378,6 +399,21 @@ mod tests {
          }
      }
  
 +    #[test]
 +    fn another_players_player_is_never_taken_for_link() {
++        let _actor = actor_lock();
 +        let other = 0x0dea_d000u64;
 +        assert!(host_sys::players::set_role(other, host_sys::players::Role::LocalExtra));
 +        seen(other);
@@ -214,6 +246,14 @@ index a54464434..8d9977511 100644
      #[test]
      fn link_is_his_vtable_and_his_movement_pointing_back() {
          link();
+@@ -435,6 +471,7 @@ mod tests {
+         const LIFE: u64 = 0x8020_0000;
+         const LIFE_CLASS: u64 = 0x8030_0000;
+         const PLAYER: u64 = 0x8040_0000;
++        let _actor = actor_lock();
+         link();
+         fake::map(LIFE, 0x2000);
+         fake::map(PLAYER, 0x2000);
 diff --git a/game/crates/host-sys/src/lib.rs b/game/crates/host-sys/src/lib.rs
 index cc8898b38..69351cfe2 100644
 --- a/game/crates/host-sys/src/lib.rs
