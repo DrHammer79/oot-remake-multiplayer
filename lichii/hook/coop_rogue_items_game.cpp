@@ -228,7 +228,9 @@ void Refresh() {
     State& s = TheState();
     g_armed.store(s.loadout.Any(), std::memory_order_release);
     g_busy.store(!s.probes.empty() || s.cond_ask.has_value(), std::memory_order_release);
-    g_zero.store(ri::AnyZeroRow(s.loadout.All()), std::memory_order_release);
+    const bool zero = ri::AnyZeroRow(s.loadout.All());
+    g_zero.store(zero, std::memory_order_release);
+    if (!zero) s.zero.Clear();   // (unwatched steps learn nothing: a print kept from before would read as a new take)
 }
 
 // (s.mutex held) The walk's reads: the living enemies (as the Runner's LivingFoes: an Enemy_* actor Difficulty counts,
@@ -708,8 +710,11 @@ void SeeTake(std::uint64_t life, std::int32_t sum, std::uint64_t print, bool rep
         h.target_enemy = true;
         h.shot_cause = z.shot_cause;
         if (const std::uint8_t cause = ro::WireCause(h, item);
-            cause != 0 && ro::HasCond(s.loadout.All(), item, ri::kWeaponNone) && s.causes.size() < kMaxStrikes) {
-            s.causes[life] = {HitCause{cause, {}}, now};
+            cause != 0 && ro::HasCond(s.loadout.All(), item, ri::kWeaponNone)) {
+            for (auto it = s.causes.begin(); it != s.causes.end();) {   // (as OnHit: stale causes go first)
+                it = now - it->second.second > kShotKeepMs ? s.causes.erase(it) : std::next(it);
+            }
+            if (s.causes.size() < kMaxStrikes) s.causes[life] = {HitCause{cause, {}}, now};
         }
     }
 }
