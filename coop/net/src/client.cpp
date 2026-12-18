@@ -1160,21 +1160,30 @@ bool Client::send(const proto::Message& message) {
 }
 
 bool Client::send_on(const proto::Message& message, std::uint8_t channel) {
-  if (state_ != State::connected) return false;
+  // fix-event-start-not-kept-0144: each false says why (last_send_refusal), so a caller can keep or explain it.
+  last_check_error_ = proto::Error::none;
+  if (state_ != State::connected) {
+    last_refusal_ = SendRefusal::not_connected;
+    return false;
+  }
   // The same check the server makes on what it receives: a client may send
   // this type, on this channel, with 0 in its player field.
-  if (proto::check_received(message, proto::Sender::client, channel) !=
-      proto::Error::none) {
+  if (const auto error = proto::check_received(message, proto::Sender::client, channel);
+      error != proto::Error::none) {
+    last_refusal_ = SendRefusal::check;
+    last_check_error_ = error;
     return false;
   }
   // build-sync-net-lanes-0144 P1: over the send cap the least needed lanes wait for the next (lanes.hpp).
   const Lane lane = lane_of(proto::type_of(message));
   if (switched_off(proto::type_of(message))) {  // P2: its sync switch is off
     lanes_.off(lane);
+    last_refusal_ = SendRefusal::switched_off;
     return false;
   }
   if (sheddable(message) && !budget_.allow(shed_tier(lane), now_us())) {
     lanes_.skipped(lane);
+    last_refusal_ = SendRefusal::over_budget;
     return false;
   }
   // rca-trial-bystander-0144 fix 5.1: the scenes as the wire has them (a run's "T~" + name); a copy only when one changes.
@@ -1184,7 +1193,11 @@ bool Client::send_on(const proto::Message& message, std::uint8_t channel) {
     proto::scenes_to_wire(*wire, run_world_);
   }
   const proto::Message& out = wire ? *wire : message;
-  if (!send_raw(out, channel)) return false;
+  if (!send_raw(out, channel)) {
+    last_refusal_ = SendRefusal::link;
+    return false;
+  }
+  last_refusal_ = SendRefusal::none;
   if (peer_links_) peer_links_->send(out);   // (Steam guest links: the three streams also by each link)
   if (const auto* sample = std::get_if<proto::PlayerSample>(&message); sample != nullptr && sample->scene) {
     rings_.scene(0, *sample->scene);

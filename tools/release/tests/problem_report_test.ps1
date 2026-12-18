@@ -841,6 +841,19 @@ $s28 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
 $log28 = New-Log 'filter28_log.txt' 'abcd2828abcd2828abcd2828abcd2828' $ctx28
 Check ($null -eq (New-ProblemReport @($log28) $s28 (Join-Path $tmp 'f28') '' 'Testuser' 'TESTPC-01')) 'filter-28: these lines alone make no report'
 
+# filter-34 (0144): a start, story end or pickup share of ours not sent with no session up is routine; the other reasons count.
+foreach ($l in @(
+    '[hos BaseProcExecutor3] coop: dungeon: our game started the event DodongoCavern_Gimmick_SwitchShutter_Room19: not sent (not in a room: stopped)',
+    '[hos BaseProcExecutor3] coop: cutscene: our story cutscene''s end not sent (not in a room: idle)',
+    '[hos BaseProcExecutor3] coop: pickup share: seq 4 not sent (not in a room: refused)'
+)) { Check ((Get-ProblemKind $l) -eq '') "filter-34 routine: $l" }
+foreach ($l in @(
+    '[hos BaseProcExecutor3] coop: dungeon: our game started the event DodongoCavern_Gimmick_SwitchShutter_Room19: not sent (joining: kept until we are in)',
+    '[hos BaseProcExecutor3] warning: coop: dungeon: our game started the event X: not sent (our own check refused it: bad value)',
+    '[hos BaseProcExecutor3] coop: dungeon: our game started the event X: not sent (link error): kept',
+    '[hos BaseProcExecutor3] coop: dungeon: our game started the event X: not sent'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-34 problem: $l" }
+
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed"; exit 1 }
 Write-Host 'problem report tests: all passed'

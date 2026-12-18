@@ -1206,6 +1206,21 @@ class Kit(unittest.TestCase):
         path = self.log("longshot_log.w29.txt", "a" * 32, ["[hos sead::MainThread] warning: coop: server refused: the host did not let you in (they said no, did not answer in time, or left): ask them, then join again","[hos host] coop: host: refused a connection, reason 5: the game speaks protocol 12, older than this server's 14 (the host runs co-op v0.14.3): that player runs Update.bat in their kit","[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; a whole new pack waits in _coop-puppet.new (made while a game ran: the next start puts it in)","[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; the kit's start said: made while a Squadala game was running","[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device (only silence): the others hear nothing"])
         self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None))
 
+    def test_filter34_not_in_a_room(self):
+        for line in [
+            "[hos BaseProcExecutor3] coop: dungeon: our game started the event DodongoCavern_Gimmick_SwitchShutter_Room19: not sent (not in a room: stopped)",
+            "[hos BaseProcExecutor3] coop: cutscene: our story cutscene's end not sent (not in a room: idle)",
+            "[hos BaseProcExecutor3] coop: pickup share: seq 4 not sent (not in a room: refused)",
+        ]:
+            self.assertEqual(pr.line_kind(line), "", line)
+        for line in [
+            "[hos BaseProcExecutor3] coop: dungeon: our game started the event DodongoCavern_Gimmick_SwitchShutter_Room19: not sent (joining: kept until we are in)",
+            "[hos BaseProcExecutor3] warning: coop: dungeon: our game started the event X: not sent (our own check refused it: bad value)",
+            "[hos BaseProcExecutor3] coop: dungeon: our game started the event X: not sent (link error): kept",
+            "[hos BaseProcExecutor3] coop: dungeon: our game started the event X: not sent",
+        ]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+
     def test_filter28_designed_notes(self):
         for line in [
             "[hos host] coop: horse hit: horse copy hit (P2's Epona, counted 4): not sent: not ours (an enemy's or another player's) (3 so far)",
