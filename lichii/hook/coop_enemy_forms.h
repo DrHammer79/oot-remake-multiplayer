@@ -208,22 +208,24 @@ private:
 // Heroes vs Villains (docs/heroes-villains.md "Leave"): in a possession one press of the forms button leaves at once,
 // no hold (hv-night row 6: a 6- or 15-frame tap did nothing under the strip's and the toggle's half-second hold). A
 // press begun before the possession is not one. The whole press is ours (never the strip's, the toggle's or the
-// game's) until let go. One Step per pad read.
+// game's) until let go. One Step per pad read. fix-form-leave-under-menu-0144: a press begun under a menu or an event
+// (`menu`: g_menu || g_event) is never a leave and never ours (the menu has the pad, as OnPad's menu branch); still
+// held when the menu closes it stays not ours until let go, so the close is no new press.
 class PossessLeave {
 public:
     struct Out {
         bool leave = false;  // this read: the press that leaves
         bool eat = false;    // this read's stick press is ours
     };
-    Out Step(bool held, bool possessing) {
+    Out Step(bool held, bool possessing, bool menu = false) {
         if (!held) {
             down_ = ours_ = false;
             return {};
         }
         if (!down_) {
             down_ = true;
-            ours_ = possessing;
-            return {possessing, possessing};
+            ours_ = possessing && !menu;
+            return {ours_, ours_};
         }
         return {false, ours_};
     }
@@ -235,7 +237,8 @@ private:
 
 // The forms button (OpenerNow: the left stick pressed in by default, design-ootrr-buttons 2.5: the D-pad is the game's
 // and OOTRR's; or the right stick, design-form-buttons-0143) while
-// the game's banner cannot show the strip. Only while `armed` (StickArmed: a form could start now, or one is on) a
+// the game's banner cannot show the strip. Only while `armed` (StickArmed: a form could start now, or one is on; never
+// under a menu or an event, fix-form-leave-under-menu-0144) a
 // hold is counted, and the toggle fires once it has lasted HoldToggle::kHoldMs; an armed hold is kept from the game
 // from its first read until let go, also when arming ends under it (no game action reads the press in free play; an
 // event reads a held press as "hide the text box", design-ootrr-buttons B0). Not armed (a menu, an event, adult Link,
