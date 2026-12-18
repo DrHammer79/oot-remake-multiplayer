@@ -26,9 +26,9 @@ try {
     Check ((Get-SteamSdkDir '') -eq '') 'Get-SteamSdkDir: none -> empty'
 
     # --- which kit must carry the library ---
-    foreach ($r in 'v0.14.4', 'v0.14.4-rc2', 'v1.0.0') { Check (Test-SteamReleaseKit $r) "release kit: $r" }
+    foreach ($r in 'v0.15.0', 'v0.15.0-rc2', 'v1.0.0') { Check (Test-SteamReleaseKit $r) "release kit: $r" }
     foreach ($r in '', 'dev-1a2b3c4d', 'ci-1a2b3c4d', 'local', 'v0.14') { Check (-not (Test-SteamReleaseKit $r)) "test kit: '$r'" }
-    Check (-not (Test-SteamReleaseKit 'v0.14.4' $true)) 'test kit: v0.14.4 with -TestKit'
+    Check (-not (Test-SteamReleaseKit 'v0.15.0' $true)) 'test kit: v0.15.0 with -TestKit'
 
     # --- the SDK's layouts: redistributable_bin itself, its parent, the SDK top, the file alone ---
     $layouts = @{ 'a' = 'win64'; 'b' = 'redistributable_bin\win64'; 'c' = 'sdk\redistributable_bin\win64'; 'd' = '' }

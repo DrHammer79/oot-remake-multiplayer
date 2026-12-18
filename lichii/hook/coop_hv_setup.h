@@ -20,7 +20,7 @@ namespace CoopHvSetup {
 
 // What the pack made, from every mod folder's coop_puppet.json text: the spirit piece when any manifest's "hv" says
 // "spirit": true; the kinds: every coop::protocol::kHvKinds name in an "hv" "kinds" list. No "hv" key anywhere (a pack
-// older than 0.14.4): neither bit, every kind missing.
+// older than 0.15.0): neither bit, every kind missing.
 coop::protocol::HvReady PackReport(const std::vector<std::string>& manifests);
 
 struct SetupFacts {
@@ -39,7 +39,7 @@ struct SetupFacts {
     std::string seed;                // the randomizer seed word, "" none
     std::size_t mods = 0;
 };
-// "hv setup: #3 kit 0.14.4 protocol 27 place world sides Link=H,Zelda=V villains auto rules Casual rounds off
+// "hv setup: #3 kit 0.15.0 protocol 27 place world sides Link=H,Zelda=V villains auto rules Casual rounds off
 // difficulty Normal seed none mods 2" (one line; "test alone" after the number with that flag, "ready to start" for a
 // staged setup).
 std::string SetupLine(const SetupFacts& f);

@@ -39,7 +39,7 @@ Bytes bytes_of(const Message& m) {
 
 Hello hello_from(const std::string& nickname) {
   Hello h;
-  h.build_id = "coop hookshot v0.14.4";  // (a release: the Heroes vs Villains preflight checks it)
+  h.build_id = "coop hookshot v0.15.0";  // (a release: the Heroes vs Villains preflight checks it)
   h.game_build_id = kGameBuild;
   h.game_version = "1.1.1";
   h.nickname = nickname;
@@ -15738,7 +15738,7 @@ TEST_CASE("fix-regress-hookshot-0144: one player moving many objects at once is 
   h.receive(1, sample_in("Graveyard"), kChannelPlayerSamples);
   h.receive(2, sample_in("Graveyard"), kChannelPlayerSamples);
   h.clear();
-  // Ten objects moving for 3 s, each at its game's 20 a second (v0.14.4's first cap refused this after 120).
+  // Ten objects moving for 3 s, each at its game's 20 a second (v0.15.0's first cap refused this after 120).
   for (int tick = 0; tick < 60; ++tick) {
     for (std::uint64_t o = 1; o <= 10; ++o) {
       h.receive(2, WorldMove{0, "Graveyard", 0x700 + o, h.now, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, 0},

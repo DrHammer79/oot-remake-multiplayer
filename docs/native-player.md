@@ -254,7 +254,7 @@ Updating from an older kit: Update.bat adds the kit's `LICHII_COOP_NATIVE_PLAYER
 update is a copy context on both runtimes (v3 patches 0089 / 0096 / 0098, patches-v4 0077-0079): its save writes are
 refused (the setter given hash 0), its rumble, camera shake and HUD notice requests are skipped with each function's
 own "nothing" answer, and its selected item read answers their item. `0` only logs (`coop: copy ctx:` lines), as
-before 0.14.4.
+before 0.15.0.
 
 `LICHII_COOP_PUPPET_ACTOR` still overrides the actor name.
 
