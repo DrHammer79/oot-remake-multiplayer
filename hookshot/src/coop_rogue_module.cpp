@@ -1560,6 +1560,8 @@ MenuTrial MenuState() {
     t.elapsed_ms = r.elapsed_ms;
     t.arena = std::string(CoopRogue::ArenaName(g_run.Idle() ? g_arena : r.arena));
     t.shown = CoopCoreSwitches::TrialSwitch();   // (LICHII_COOP_TRIAL=0: no row anywhere)
+    // rca-trial-stale-run-rejoin-0144: a run of ours on (not the way home: a guest's own end, Drop, is an owner there too)
+    t.own = !g_run.Idle() && g_run.Owner() && r.state != CoopRogue::RunState::leaving;
     t.offered = t.shown && !CoopSave::FolderNow().empty();
     if (g_run.Idle() && (g_problem_at == 0 || now - g_problem_at >= kProblemEveryMs)) {
         g_problem_at = now;

@@ -637,3 +637,44 @@ TEST_CASE("rca-trial-guest-again-0144 T3: the run's safe window: result, the way
     CoopRogue::SetTripSafe(false);
     CHECK_FALSE(CoopRogue::TripSafe());
 }
+
+TEST_CASE("rca-trial-stale-run-rejoin-0144: an owner whose session names another host (OwnerUnderHost)") {
+    using CoopRogue::OwnerUnderHost;
+    using CoopRogue::RunInfo;
+    using CoopRogue::RunState;
+    using CoopRogue::UnderHost;
+    using CoopRogue::kOtherHostMs;
+    RunInfo ours;
+    ours.state = RunState::waves;
+    ours.run_id = 41;
+    RunInfo other = ours;
+    other.run_id = 42;
+    const RunInfo cleared{};   // (the host's cleared value: idle)
+    const std::optional<RunInfo> none;
+    const RunState on[] = {RunState::gather, RunState::countdown, RunState::waves, RunState::over, RunState::result};
+    for (const RunState s : on) {
+        // reconnecting (no connection), no host known, or we host: today's rules (the run goes on)
+        CHECK(OwnerUnderHost(true, s, false, 2, 1, none, 41, 99999) == UnderHost::none);
+        CHECK(OwnerUnderHost(true, s, false, 2, 1, other, 41, 99999) == UnderHost::none);
+        CHECK(OwnerUnderHost(true, s, true, 0, 1, none, 41, 99999) == UnderHost::none);
+        CHECK(OwnerUnderHost(true, s, true, 1, 1, none, 41, 99999) == UnderHost::none);
+        CHECK(OwnerUnderHost(true, s, true, 1, 1, other, 41, 99999) == UnderHost::none);
+        // another host, no value (or its cleared one): wait, then our run ends
+        CHECK(OwnerUnderHost(true, s, true, 2, 1, none, 41, 0) == UnderHost::wait);
+        CHECK(OwnerUnderHost(true, s, true, 2, 1, none, 41, kOtherHostMs - 1) == UnderHost::wait);
+        CHECK(OwnerUnderHost(true, s, true, 2, 1, none, 41, kOtherHostMs) == UnderHost::end);
+        CHECK(OwnerUnderHost(true, s, true, 2, 1, cleared, 41, 0) == UnderHost::wait);
+        CHECK(OwnerUnderHost(true, s, true, 2, 1, cleared, 41, kOtherHostMs) == UnderHost::end);
+        // it runs our run (it took it over while we were gone): we follow; another run of its own: ours ends
+        CHECK(OwnerUnderHost(true, s, true, 2, 1, ours, 41, 0) == UnderHost::follow);
+        CHECK(OwnerUnderHost(true, s, true, 2, 1, other, 41, 0) == UnderHost::end);
+        // a mirror (a guest's run): its own rules (the 10 s rule, migration), never this one
+        CHECK(OwnerUnderHost(false, s, true, 2, 1, none, 41, 99999) == UnderHost::none);
+        CHECK(OwnerUnderHost(false, s, true, 2, 1, other, 41, 0) == UnderHost::none);
+    }
+    // no run, or our way home already under way: nothing to end
+    CHECK(OwnerUnderHost(true, RunState::idle, true, 2, 1, none, 0, 99999) == UnderHost::none);
+    CHECK(OwnerUnderHost(true, RunState::idle, true, 2, 1, other, 0, 0) == UnderHost::none);
+    CHECK(OwnerUnderHost(true, RunState::leaving, true, 2, 1, none, 41, 99999) == UnderHost::none);
+    CHECK(OwnerUnderHost(true, RunState::leaving, true, 2, 1, other, 41, 0) == UnderHost::none);
+}
