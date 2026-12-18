@@ -259,6 +259,7 @@ struct Session {
         std::string result;           // P1c, at the result: "Wave 5   3:07   14 kills"
         bool record = false;          // and it is a new record
         bool shown = true;            // false: LICHII_COOP_TRIAL=0, no Trial of Courage row/page (build-unhide-trial-0144)
+        bool own = false;             // rca-trial-stale-run-rejoin-0144: our game owns the run (End run row for any role)
         bool operator==(const Trial&) const = default;
     };
     Trial trial;

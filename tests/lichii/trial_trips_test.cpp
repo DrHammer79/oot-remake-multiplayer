@@ -472,6 +472,7 @@ struct World {
             g_state = State{}, g_run = CoopRogue::Run{}, g_in_arena = false, g_said_state = RS::idle;
             g_busy = false, g_base = Base{}, g_problem_at = 0, g_done_run_id = 0, g_me_set = false, g_poll_at = 0;
             g_view_on = false, g_view.reset(), g_local_frames = 0, g_local_since = 0;
+            g_other_host = false, g_other_host_at = 0;
         }
         CoopRogue::SetRunOn(false, false);
         CoopRogue::SetFlagsLocal(false);
@@ -570,9 +571,19 @@ void World::ResetTrip() {
 // ---- the game's side that the two files call ----
 std::filesystem::path CoopFiles::PlayerDir() { return g_game != nullptr ? g_game->root : fs::path("."); }
 std::filesystem::path CoopRuntime::GameDir() { return CoopFiles::PlayerDir(); }
+namespace {
+std::vector<std::string> g_log_lines;   // (rca-trial-stale-run-rejoin-0144: the module's lines, read by the tests)
+bool Logged(std::string_view part) {
+    for (const auto& l : g_log_lines) {
+        if (l.find(part) != std::string::npos) return true;
+    }
+    return false;
+}
+}  // namespace
 void CoopRuntime::Log(const std::string& line) {
     static const bool say = std::getenv("COOP_TRIAL_TEST_LOG") != nullptr;
     if (say) std::printf("%s\n", line.c_str());
+    g_log_lines.push_back(line);
 }
 bool CoopHook::CurrentMapView(MapView& out) {
     if (g_game == nullptr || g_game->title || g_game->link_in != 0) return false;
@@ -1694,4 +1705,91 @@ TEST_CASE("rca-trial-form-start-0144: FormLeaveStep") {
     CHECK(m::FormLeaveStep(false, true, 10001, 0, 1000, 0) == F::cap);      // (kFormLeaveCapMs)
     CHECK(m::FormLeaveStep(false, false, 10001, 450, 0, 0) == F::wait);     // (plain, not settled yet)
     CHECK(m::FormLeaveStep(false, false, 3000, 500, 0, 0) == F::ask);       // (kFormSettleMs in a row)
+}
+
+namespace {
+// rca-trial-stale-run-rejoin-0144: our game hosts the session (its first player) and owns a run in its waves.
+std::uint32_t OwnRunInWaves(World& w) {
+    g_log_lines.clear();
+    w.StartServer();
+    w.Join();
+    REQUIRE(w.WeHost());
+    w.game.mark = 160;
+    w.Frames(5);
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    REQUIRE(w.Until([&] { return World::Run() == RS::waves; }));
+    REQUIRE(CoopRogueModule::g_run.Owner());
+    return CoopRogueModule::g_run.Now(0).run_id;
+}
+// Our link lost (the server sees us leave): 'two' is named host; our run goes on alone meanwhile, no trip.
+void LoseLink(World& w, Peer& two) {
+    w.us.reset();
+    REQUIRE(w.Until([&] { return two.client->is_host(); }, 20000));
+    w.Frames(200);
+    CHECK(CoopRogueModule::g_run.Owner());
+    CHECK(World::Run() == RS::waves);
+    CHECK(World::Now() == Step::idle);
+    CHECK(CoopSave::TrialOn());
+}
+bool HomeFromRun(const World& w) {
+    return World::Run() == RS::idle && World::Now() == Step::idle && !CoopSave::TrialOn() &&
+           !save::is_trial_dir(w.game.mounted);
+}
+}  // namespace
+
+TEST_CASE("rca-trial-stale-run-rejoin-0144 T1: an owner back as a guest under a host with no run: its run ends, home") {
+    World w("coop_trial_stale_rejoin_t1");
+    Here here(w);
+    OwnRunInWaves(w);
+    Peer& two = w.AddPeer("two");
+    two.save_mark = 300;
+    LoseLink(w, two);
+    w.Join();   // welcomed again, a guest now: player 2 hosts, with no trial_run
+    REQUIRE_FALSE(w.WeHost());
+    // within kOtherHostMs (3 s = 60 frames) our run ends; then the trip home (title, story folder, 'kit restored')
+    CHECK(w.Until([&] { return World::Run() == RS::leaving; }, 100));
+    CHECK(Logged("run: our session changed"));
+    REQUIRE(w.Until([&] { return HomeFromRun(w); }));
+    CHECK(Logged("kit restored"));
+}
+
+TEST_CASE("rca-trial-stale-run-rejoin-0144 T2: the new host took our run over: we follow it, its clear takes us home") {
+    World w("coop_trial_stale_rejoin_t2");
+    Here here(w);
+    const std::uint32_t id = OwnRunInWaves(w);
+    Peer& two = w.AddPeer("two");
+    two.save_mark = 300;
+    LoseLink(w, two);
+    two.SendRun(RS::waves, id);   // (it ran our run on as its own while we were gone)
+    w.Frames(5);
+    w.Join();
+    REQUIRE_FALSE(w.WeHost());
+    CHECK(w.Until([&] { return !CoopRogueModule::g_run.Owner(); }, 100));
+    CHECK(Logged("hosts our run now: we follow it"));
+    CHECK(World::Run() == RS::waves);
+    CHECK(World::Now() == Step::idle);   // (no second trip: we are in its arena already)
+    CHECK_FALSE(Logged("run: our session changed"));
+    two.SendRun(RS::idle, 0);   // the host ends it: the guest's way home
+    REQUIRE(w.Until([&] { return HomeFromRun(w); }));
+    CHECK(Logged("kit restored"));
+}
+
+TEST_CASE("rca-trial-stale-run-rejoin-0144 T3: a short link loss, back as the host: the run goes on, nothing ends") {
+    World w("coop_trial_stale_rejoin_t3");
+    Here here(w);
+    OwnRunInWaves(w);
+    w.us.reset();
+    w.Frames(200);   // (alone meanwhile: the run goes on, as designed)
+    CHECK(CoopRogueModule::g_run.Owner());
+    CHECK(World::Run() == RS::waves);
+    w.Join();
+    REQUIRE(w.WeHost());
+    w.Frames(200);   // (past kOtherHostMs)
+    CHECK(CoopRogueModule::g_run.Owner());
+    CHECK(World::Run() == RS::waves);
+    CHECK(World::Now() == Step::idle);
+    CHECK(CoopSave::TrialOn());
+    CHECK_FALSE(Logged("run: our session changed"));
+    CHECK_FALSE(Logged("we follow it"));
 }
