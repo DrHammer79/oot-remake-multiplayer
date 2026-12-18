@@ -11,6 +11,7 @@
 
 #include "coop_form_swap_screen.h"
 #include "coop_native_icon.h"
+#include "coop_ui_heap.h"
 
 namespace fs = CoopFormSwapScreen;
 namespace nui = CoopNativeUi;
@@ -127,6 +128,30 @@ struct FakeGame final : nui::Game {
         return 0;
     }
     std::vector<std::array<std::uint64_t, 8>> wide;
+    // fault 9: the UI screens' parent heap (coop_ui_heap.h), a frame heap with 'largest' bytes free
+    static constexpr std::uint64_t kUiHeap = 0x70300000;
+    std::uint64_t ui_manager = 0;   // (the slot is the screens' manager's GOT slot: an existing chain is followed)
+    void PutUiHeap(std::uint64_t largest) {
+        std::uint64_t global = 0;
+        if (!Read(At(CoopUiHeap::kUiScreensSlot), &global, sizeof global)) {
+            global = 0x70000000;
+            Put<std::uint64_t>(At(CoopUiHeap::kUiScreensSlot), global);
+            Put<std::uint64_t>(global, 0x70100000);
+        }
+        Read(global, &ui_manager, sizeof ui_manager);
+        Put<std::uint64_t>(ui_manager + CoopUiHeap::kMakerOffset, 0x70200000);
+        Put<std::uint64_t>(0x70200000 + CoopUiHeap::kParentOffset, kUiHeap);
+        Put<std::uint64_t>(kUiHeap, At(CoopUiHeap::kVtFrame));
+        Put<std::uint64_t>(kUiHeap + 0x20, 0x70400000);
+        Write(0x70400000, "StaticScreenHeap", 17);
+        Put<std::uint64_t>(kUiHeap + 0x28, 0x60000000);
+        Put<std::uint64_t>(kUiHeap + 0x30, 29ull << 20);
+        Put<std::uint64_t>(kUiHeap + 0xb0, 0x60000000);
+        Put<std::uint64_t>(kUiHeap + 0xb8, 0x60000000 + largest);
+    }
+    void NoUiHeap() {
+        for (std::uint64_t i = 0; i < 8; ++i) mem.erase(ui_manager + CoopUiHeap::kMakerOffset + i);
+    }
     std::uint64_t Main() const override { return kMain; }
     std::vector<std::string> Sets() const {
         std::vector<std::string> out;
@@ -161,6 +186,7 @@ struct FakeGame final : nui::Game {
         Put<std::uint8_t>(kSwap + nui::addr::kScreenState, 0);
         Put<std::int8_t>(kSwap + nui::addr::kScreenRequest, 0);
         Put<std::uint32_t>(PaneOf(fs::kNamePath) + fs::addr::kPaneFlags, 2u << 22);   // (a text pane)
+        PutUiHeap(8ull << 20);
         Put<std::uint64_t>(PaneOf(fs::kNamePath) + fs::addr::kPaneMsgAttrs, 0x1234);
     }
     std::string LastName() {
@@ -278,6 +304,7 @@ TEST_CASE("fix-form-swap-screen-0144: each enemy slot shows its picture, set thr
     REQUIRE(g.wide.size() == eui::kSwapSlots);
     for (const auto& c : g.To(At(CoopNativeIcon::addr::kCtor))) CHECK(c.text == "P_ReplaceIcon_00");
     CHECK(g.wide[0][1] == kPart);
+    CHECK(g.wide[0][3] == FakeGame::kUiHeap);   // (fault 9c: the name buffer and holder from the UI heap, never 0)
     CHECK(g.wide[0][5] == 0x40);
     CHECK(g.wide[0][6] == 2);
     const std::uint64_t obj = g.wide[4][0];

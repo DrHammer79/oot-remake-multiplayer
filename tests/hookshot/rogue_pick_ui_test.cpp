@@ -17,6 +17,7 @@
 #include "coop_rogue_level.h"
 #include "coop_rogue_pick_ui.h"
 #include "coop_rogue_screens.h"
+#include "coop_ui_heap.h"
 
 namespace {
 
@@ -78,6 +79,31 @@ struct FakeGame final : nui::Game {
         Put<std::uint64_t>(kOurs + nui::addr::kScreenLayout, kLayout);
         Put<std::uint64_t>(kBanner + nui::addr::kScreenLayout, kBannerLayout);
         List();
+        PutUiHeap(8ull << 20);
+    }
+    // fault 9: the UI screens' parent heap (coop_ui_heap.h), a frame heap with 'largest' bytes free
+    static constexpr std::uint64_t kUiHeap = 0x70300000;
+    std::uint64_t ui_manager = 0;   // (the slot is the screens' manager's GOT slot: an existing chain is followed)
+    void PutUiHeap(std::uint64_t largest) {
+        std::uint64_t global = 0;
+        if (!Read(At(CoopUiHeap::kUiScreensSlot), &global, sizeof global)) {
+            global = 0x70000000;
+            Put<std::uint64_t>(At(CoopUiHeap::kUiScreensSlot), global);
+            Put<std::uint64_t>(global, 0x70100000);
+        }
+        Read(global, &ui_manager, sizeof ui_manager);
+        Put<std::uint64_t>(ui_manager + CoopUiHeap::kMakerOffset, 0x70200000);
+        Put<std::uint64_t>(0x70200000 + CoopUiHeap::kParentOffset, kUiHeap);
+        Put<std::uint64_t>(kUiHeap, At(CoopUiHeap::kVtFrame));
+        Put<std::uint64_t>(kUiHeap + 0x20, 0x70400000);
+        Write(0x70400000, "StaticScreenHeap", 17);
+        Put<std::uint64_t>(kUiHeap + 0x28, 0x60000000);
+        Put<std::uint64_t>(kUiHeap + 0x30, 29ull << 20);
+        Put<std::uint64_t>(kUiHeap + 0xb0, 0x60000000);
+        Put<std::uint64_t>(kUiHeap + 0xb8, 0x60000000 + largest);
+    }
+    void NoUiHeap() {
+        for (std::uint64_t i = 0; i < 8; ++i) mem.erase(ui_manager + CoopUiHeap::kMakerOffset + i);
     }
     void List() {   // the manager's table: the banner always, ours while made
         std::vector<std::uint64_t> s{kBanner};
@@ -381,7 +407,7 @@ TEST_CASE("rogue pick ui P4: pictures made once per slot and set by name, X rero
         std::uint64_t holder = 0;
         g.Read(m.x[0] + ru::addr::kIconLayoutAt, &holder, sizeof holder);
         CHECK(holder == kPart);
-        CHECK(m.x[1] == 0);
+        CHECK(m.x[1] == FakeGame::kUiHeap);   // (fault 9: never heap 0, the thread's current heap)
     }
     const auto sets = g.To(At(ru::addr::kIconPartSet));
     REQUIRE_FALSE(sets.empty());
@@ -426,14 +452,70 @@ TEST_CASE("rogue pick ui P4: after a load the pictures are made again, with no r
     CHECK(g.visible[PaneOf("Pa_RogueSlot_02/N_ReplaceIcon_00")]);
     screen.Step(g, kOurs, s);   // (nothing new: nothing called)
     CHECK(g.To(At(ru::addr::kIconPartSet)).size() == 2);
-    screen.DropPictures();
+    screen.DropPictures();   // (a load: the same layout keeps its objects, names set again; fault 9d)
+    screen.Step(g, kOurs, s);
+    CHECK(g.To(At(ru::addr::kIconPartMake)).size() == 3);
+    CHECK(g.To(At(ru::addr::kIconPartSet)).size() == 4);
+    screen.ForgetPictures();   // (the screen made again: made anew)
     screen.Step(g, kOurs, s);
     CHECK(g.To(At(ru::addr::kIconPartMake)).size() == 6);
-    CHECK(g.To(At(ru::addr::kIconPartSet)).size() == 4);
+    CHECK(g.To(At(ru::addr::kIconPartSet)).size() == 6);
     s.reroll.clear();
     screen.Step(g, kOurs, s);
     CHECK_FALSE(g.visible[PaneOf("A_Guide_00")]);
     CHECK(g.visible[PaneOf("Pa_RogueLine_0")]);
+}
+
+TEST_CASE("rca-trial-levelup-crash-0144 fault 9: a heap that is not StaticScreenHeap: no make, names only") {
+    FakeGame g;
+    g.IconWords();
+    g.made = true;
+    g.List();
+    g.PutUiHeap(1ull << 20);
+    g.Write(0x70400000, "OtherHeap", 10);   // (a wrong pointer chain: never handed to the game's allocator)
+    ru::Screen screen;
+    ru::Shown s;
+    s.slots = {true, true, true};
+    s.pictures = {"Item_Bomb", "", ""};
+    screen.Step(g, kOurs, s);
+    CHECK(g.To(At(ru::addr::kIconPartMake)).empty());
+    CHECK(screen.IsOpen());
+    CHECK(Has(screen.TakeLines(), "rogue: pick screen: pictures off: not the screens' heap"));
+}
+
+TEST_CASE("rca-trial-levelup-crash-0144 fault 9: no readable heap or a full one: no make, names only, the screen filled") {
+    for (const bool readable : {false, true}) {
+        FakeGame g;
+        g.IconWords();
+        g.made = true;
+        g.List();
+        if (readable) g.PutUiHeap(16 * 1024);   // (largest block 16 KB: under CoopNativeIcon::kMinBlock)
+        else g.NoUiHeap();
+        ru::Screen screen;
+        ru::Shown s;
+        s.slots = {true, true, true};
+        s.name = "Bombs";
+        s.pictures = {"Item_Bomb", "", "Weapon_Range_Bow"};
+        screen.Step(g, kOurs, s);
+        CHECK(g.To(At(ru::addr::kIconPartMake)).empty());
+        CHECK(g.To(At(ru::addr::kIconPartSet)).empty());
+        CHECK(screen.IsOpen());
+        CHECK(g.texts[PaneOf("Pa_SlideListB_00/T_Text_00")] == "Bombs");
+        CHECK_FALSE(g.visible[PaneOf("Pa_RogueSlot_00/N_ReplaceIcon_00")]);
+        const auto lines = screen.TakeLines();
+        CHECK(Has(lines, readable ? "rogue: pick screen: pictures off: heap full: ui screens' heap"
+                                  : "rogue: pick screen: pictures off: no heap"));
+    }
+    FakeGame g;   // (a readable heap with room: the line names it)
+    g.IconWords();
+    g.made = true;
+    g.List();
+    ru::Screen screen;
+    ru::Shown s;
+    s.slots = {true, true, true};
+    s.pictures = {"Item_Bomb", "", ""};
+    screen.Step(g, kOurs, s);
+    CHECK(Has(screen.TakeLines(), "rogue: pick screen: pictures on ui screens' heap 0x70300000"));
 }
 
 TEST_CASE("rogue pick ui P1b: an item upgrade shows its item's own icon") {

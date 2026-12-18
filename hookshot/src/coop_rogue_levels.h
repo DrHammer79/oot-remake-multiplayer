@@ -18,7 +18,7 @@
 //  - P2: the run HUD (coop_rogue_hud.h) lives with the pick screen; the result card (coop_rogue_result.h) is made at
 //    my run's over/result once both are unloaded, A closes it (OnPad).
 // Mode off (no run): Step, OnPad, Shield and Busy return in their first line; nothing is made, set or held.
-// Logs (coop: family): 'rogue: level L xp X/N party P' (the host's module), 'rogue: offers L a,b,c', 'rogue: level L
+// Logs (coop: family): 'rogue: level L xp X/N party P' (Owe, every game; once a level), 'rogue: offers L a,b,c', 'rogue: level L
 // pick <id> lv <n> (auto|player)', 'rogue: grant <what> (phase 3)', 'rogue: shield: <n> enemy hits held while choosing
 // level L', 'rogue: join: <n> old levels dropped'.
 #pragma once
