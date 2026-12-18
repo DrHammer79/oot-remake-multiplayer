@@ -715,10 +715,60 @@ TEST_CASE("enemy forms: the forms button is watched only while a form could star
     t = w;
     t.switch_on = false;
     CHECK_FALSE(StickArmed(t));
-    t.form_on = true;  // a form on: always watched (the hold back to Link)
-    t.menu = true;
+    t.form_on = true;  // a form on: watched (the hold back to Link) ...
     CHECK(StickArmed(t));
+    t.menu = true;     // ... but never under a menu (fix-form-leave-under-menu-0144: the hold would end the form)
+    CHECK_FALSE(StickArmed(t));
+    t.menu = false;
+    t.event = true;    // ... nor an event
+    CHECK_FALSE(StickArmed(t));
 }
+
+// fix-form-leave-under-menu-0144 (a): with no banner (can_show false, P1's hold toggle) a form on under the + / - menu
+// used to be armed, so a held forms button toggled the form off. Now unarmed: no toggle, and the hold carried over the
+// menu's close is still no toggle until let go.
+TEST_CASE("form leave under menu: the hold toggle never fires under a menu, nor from a hold carried over its close") {
+    ArmWorld w;
+    w.form_on = true;
+    w.menu = true;
+    StickButton b;
+    std::uint64_t t = 0;
+    for (int i = 0; i < 200; ++i, t += 16) {
+        const auto o = b.Step(true, t, StickArmed(w));
+        CHECK_FALSE(o.toggle);
+        CHECK(o.to_game);  // (the menu's, as it comes)
+    }
+    w.menu = false;  // the menu closes, the button still held
+    REQUIRE(StickArmed(w));
+    for (int i = 0; i < 200; ++i, t += 16) CHECK_FALSE(b.Step(true, t, StickArmed(w)).toggle);
+    CHECK_FALSE(b.Step(false, t, StickArmed(w)).toggle);  // let go
+    bool fired = false;
+    for (int i = 0; i < 200 && !fired; ++i, t += 16) fired = b.Step(true, t, StickArmed(w)).toggle;
+    CHECK(fired);  // a new hold with no menu: as before
+}
+
+// fix-form-leave-under-menu-0144 (b): the Heroes vs Villains possession's one-press leave under a menu / event.
+TEST_CASE("form leave under menu: a possession's leave press is not taken under a menu, nor over its close") {
+    PossessLeave l;
+    auto o = l.Step(true, true, true);  // pressed under the menu
+    CHECK_FALSE(o.leave);
+    CHECK_FALSE(o.eat);
+    o = l.Step(true, true, false);      // the menu closed, still held: no new press
+    CHECK_FALSE(o.leave);
+    CHECK_FALSE(o.eat);
+    o = l.Step(false, true, false);     // let go
+    o = l.Step(true, true, false);      // a new press with no menu: leaves, as before
+    CHECK(o.leave);
+    CHECK(o.eat);
+    o = l.Step(true, true, true);       // a menu opening under a press that already left: still ours, no second leave
+    CHECK_FALSE(o.leave);
+    CHECK(o.eat);
+    PossessLeave n;
+    o = n.Step(true, true);             // (no menu: byte for byte as before)
+    CHECK(o.leave);
+    CHECK(o.eat);
+}
+
 
 TEST_CASE("enemy forms: before Link is read, the player reading's age and life decide (an adult's held press stays his)") {
     ArmWorld w;
@@ -3019,6 +3069,16 @@ TEST_CASE("form menu pad: the menu branch comes before FormFrozen in OnPad (sour
     REQUIRE(branch != std::string::npos);
     CHECK(branch > on_pad);
     CHECK(game.find("ef::FormPressStep(now, s.held, false);", branch) < menu);
+}
+
+TEST_CASE("form leave under menu: OnPad gives the possession leave the menu (source)") {
+    const std::string game = Source("coop_enemy_forms_game.cpp");
+    const auto on_pad = game.find("std::uint64_t OnPad(std::uint64_t buttons");
+    REQUIRE(on_pad != std::string::npos);
+    const auto step = game.find("s.possess_leave.Step(held, ", on_pad);
+    REQUIRE(step != std::string::npos);
+    const auto end = game.find(';', step);
+    CHECK(game.substr(step, end - step).find("under_menu") != std::string::npos);
 }
 
 TEST_CASE("form move P1: no wall-clock speed, Link-drives code or form mask 0 is left in the forms path (source)") {
