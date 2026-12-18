@@ -2482,6 +2482,46 @@ TEST_CASE("dbno run phase C: the form's death downs Link (session), ends the run
     }
 }
 
+TEST_CASE("dbno run: a picked fairy saves one fall, the second is the run's rule: solo the result, with a friend downed (design-rogue-core-p2-rows A)") {
+    for (const bool session : {false, true}) {
+        CAPTURE(session);
+        Game g;
+        if (!session) {
+            g.connected = false;
+            g.team.clear();
+        }
+        g.rules = CoopDbno::RunRules(session ? On() : Rules{}, session);
+        g.run.on = true;
+        g.bottled_fairy = true;   // (the Bottled Fairy pick: BottleItem = Fairy)
+        CHECK(g.Step().guard == Guard::off);
+        g.life = 0;               // fall 1: the game's own death, its fairy
+        g.Step();
+        g.life.reset();           // (the revive event: no life to read)
+        g.bottled_fairy = false;  // (the fairy left the bottle)
+        g.Run(2 * kS);
+        g.life = 32;
+        Output out = g.Run(CoopDbno::kDyingUs + kS);
+        CHECK(out.state == State::up);
+        CHECK(out.guard == Guard::last_stand);
+        CHECK_FALSE(g.Saw(Event::died));
+        CHECK_FALSE(g.Saw(Event::went_down));
+        CHECK(g.sent.empty());
+        // Fall 2: no fairy: downed by the run's guard, never the game's death.
+        out = g.Down();
+        CHECK(out.state == State::downed);
+        CHECK(g.Saw(Event::went_down));
+        CHECK_FALSE(g.Saw(Event::died));
+        if (session) {
+            CHECK_FALSE(g.sent.empty());   // (the friend is told: a revive hold, the bleed)
+            CHECK_FALSE(g.Run(kS).all_down);
+        } else {
+            out = g.Run(CoopDbno::kWipeGraceUs + 2 * kFrame);
+            CHECK(out.all_down);          // (solo: nobody standing is the run's result)
+            CHECK(out.state == State::spectating);
+        }
+    }
+}
+
 TEST_CASE("dbno run: no run, no session: the game's own death as before") {
     Game g;
     g.connected = false;

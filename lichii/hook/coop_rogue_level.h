@@ -76,6 +76,9 @@ struct Row {
     // design-rogue-weapon-upgrades-0144 W2: an effect row's .of (the weapon row's id; 0 none). Offered only while I own
     // that row and no combo of mine replaced it; its element rule and "x2 same family" go by it.
     std::uint8_t of = 0;
+    // A grant whose level is only what my inventory holds now, never my own takes (MeOf): the Bottled Fairy, which the
+    // game's death uses up.
+    bool held_only = false;
 };
 
 // What my game knows of me (P1 fills it from the run's state).
@@ -124,6 +127,10 @@ inline constexpr std::uint8_t kGrantIceArrow = 0xEA;
 // kArmWeight until held (a new arm opens its rows). No Giant's Knife: it breaks.
 inline constexpr std::uint8_t kGrantBiggoron = 0xEB, kGrantHammer = 0xEC, kGrantSticks = 0xED, kGrantBoomerang = 0xEE;
 inline constexpr std::uint32_t kArmWeight = 20;
+// design-rogue-core-p2-rows-0145 phase A: the Bottled Fairy, the game's own revive (a bottle's BottleItem Enum "Fairy",
+// coop/host game_items.hpp kBottledFairy). Offered only while no bottle of mine holds a fairy (Row::held_only): a
+// fairy the game used up (its BottleItem back to Empty) brings the card back. Weight as Heart Container.
+inline constexpr std::uint8_t kGrantFairy = 0xEF;
 std::span<const Row> Table();
 const Row* Find(std::uint8_t id);              // in Table(); nullptr: unknown (an id of another version)
 std::string_view ArsenalId(std::uint8_t id);   // the arsenal row's id ("bomb_bloom"); "" for a filler or unknown
