@@ -259,6 +259,28 @@ TEST_CASE("rogue result F1: buttons held over the A close stay held until each i
     CHECK(stick[0] == 9);                                   // (closed: the sticks as they came)
 }
 
+TEST_CASE("rogue result F1 (review): Holding() while a button down at the close is not let go (levels keep the pad then)") {
+    constexpr std::uint64_t kB = 1ull << 1;
+    res::Pad pad;
+    std::int32_t stick[4] = {};
+    CHECK_FALSE(pad.Holding());                             // (never opened: levels off = the pad as it came)
+    pad.Open();
+    CHECK(pad.OnPad(kB, stick) == 0);
+    CHECK_FALSE(pad.Holding());                             // (open: not a hold over a close yet)
+    CHECK(pad.OnPad(kB | res::kPadA, stick) == 0);
+    CHECK(pad.Holding());                                   // B + A over the close
+    CHECK(pad.OnPad(kB, stick) == 0);
+    CHECK(pad.Holding());
+    CHECK(pad.OnPad(0, stick) == 0);
+    CHECK_FALSE(pad.Holding());                             // all let go: nothing kept, no dead button
+    pad.Open();
+    CHECK(pad.OnPad(kB, stick) == 0);
+    pad.Close();                                            // (from outside under B)
+    CHECK(pad.Holding());
+    CHECK(pad.OnPad(0, stick) == 0);
+    CHECK_FALSE(pad.Holding());
+}
+
 TEST_CASE("rogue result F1: A alone closes, that A held, a new A is Link's (today's rule)") {
     res::Pad pad;
     std::int32_t stick[4] = {};

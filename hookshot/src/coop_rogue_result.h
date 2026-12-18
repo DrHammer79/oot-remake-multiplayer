@@ -68,6 +68,7 @@ public:
         open_ = false;
     }
     bool IsOpen() const { return open_; }
+    bool Holding() const { return held_after_ != 0; }   // (a button down at the close not let go yet)
     std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]);
     bool TakeClosed() {
         const bool c = closed_;
