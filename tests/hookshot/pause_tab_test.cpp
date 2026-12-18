@@ -3017,3 +3017,19 @@ TEST_CASE("Characters hop: the player's presses wait while it runs, and are thei
     CHECK(read(false, 0, 2016) == player);          // (the next read: the player's)
     CHECK_FALSE(lock.Held(2016));
 }
+
+// fix-form-held-rearm-0144 lock-in L3: the stick click held under our - tab stays kept over the menu's close, a B
+// press does not give it back; only letting it go does.
+TEST_CASE("pause tab: a stick click held under our - tab is kept over the close until let go, B does not free it") {
+    constexpr std::uint64_t kLS = 1ull << 4;
+    std::uint64_t now = 2000;
+    Page p = MinusPageOn(now);
+    REQUIRE(p.MinusTab() == 0);
+    CHECK(p.OnPad(kLS, now + 10) == 0);                     // (ours shows: not the game's)
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode, 3), now + 20);   // the menu closes
+    CHECK(p.OnPad(kLS, now + 30) == 0);                     // still held: still kept
+    CHECK(p.OnPad(kLS | kPadB, now + 40) == kPadB);         // a B press: the game's, LS still kept
+    CHECK(p.OnPad(kLS, now + 50) == 0);
+    CHECK(p.OnPad(0, now + 60) == 0);                       // let go
+    CHECK(p.OnPad(kLS, now + 70) == kLS);                   // a new press: the game's
+}
