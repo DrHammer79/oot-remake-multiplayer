@@ -158,6 +158,10 @@ class Colours(unittest.TestCase):
         with self.assertRaises(pick_icons.PickError):
             pick_icons.looks_for(pick, bfres.Bfres(heart_model()))
 
+    def test_lift(self):
+        pick = pick_icons.Pick("CoopPick_T", "Obj_T", "Item_X", {"Mt_Body": ("lift", 2.0)})
+        self.assertEqual(pick_icons.looks_for(pick, bfres.Bfres(heart_model())).get("Mt_Body").tint, (2.0, 2.0, 2.0))
+
 
 @unittest.skipUnless(HAVE_NUMPY, "numpy")
 class Looks(unittest.TestCase):
