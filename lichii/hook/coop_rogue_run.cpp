@@ -303,6 +303,12 @@ bool Run::HostLost(std::uint64_t now) const {
     return !owner_ && info_.state != RunState::idle && info_.state != RunState::leaving && now >= heard_at_ && now - heard_at_ >= kNoHostMs;
 }
 
+UnderHost OwnerUnderHost(bool owner, RunState state, bool connected, std::uint8_t host, std::uint8_t self,
+                         const std::optional<RunInfo>& in, std::uint32_t our_id, std::uint64_t since_ms) {
+    (void)owner, (void)state, (void)connected, (void)host, (void)self, (void)in, (void)our_id, (void)since_ms;
+    return UnderHost::none;   // (fail-before skeleton)
+}
+
 void Run::Drop(std::uint64_t now) {
     if (info_.state == RunState::idle) return;
     owner_ = true;

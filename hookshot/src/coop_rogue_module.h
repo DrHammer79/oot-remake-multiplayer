@@ -60,6 +60,9 @@ struct MenuTrial {
     std::string result;           // at the result: "Wave 5   3:07   14 kills" (design 4.5)
     bool record = false;          // and it is a new record
     bool shown = true;            // false: LICHII_COOP_TRIAL=0, no row anywhere (build-unhide-trial-0144)
+    // rca-trial-stale-run-rejoin-0144: our game owns the run on (solo, host, or an owner its session now names a guest):
+    // its page keeps End run (Back at the result) whatever the role
+    bool own = false;
 };
 MenuTrial MenuState();
 // coop-options.ini's trial_arena (the menu's Options, read each time the tab shows): the arena the next Start uses.
