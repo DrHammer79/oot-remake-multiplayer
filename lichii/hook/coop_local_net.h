@@ -104,5 +104,7 @@ void Online(coop::host::GameMemory& memory, const std::optional<coop::host::Play
 // The session numbers of this game's split-screen seats in the session (none while no seat is in). Any thread:
 // a private line to one of them is refused (they share our screen; design-chat-global-private-0143).
 std::vector<std::uint8_t> SeatNumbers();
+// Seat `seat`'s session number; nothing while it is not in (design-trial-seats-0145 S1: its DBNO roster number). Any thread.
+std::optional<std::uint8_t> SeatNumber(int seat);
 
 }  // namespace CoopLocalNet
