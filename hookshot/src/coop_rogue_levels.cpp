@@ -432,6 +432,7 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     }
     g_live.store(L.on, std::memory_order_release);
     const bool pick_heap = L.life.TakeHeapAsk();
+    if (pick_heap) L.screen.ForgetPictures();   // (made again or unloaded: its pictures' layout is gone)
     const bool hud_heap = L.hud_life.TakeHeapAsk();
     const bool result_heap = L.result_life.TakeHeapAsk();
     return pick_heap || hud_heap || result_heap;

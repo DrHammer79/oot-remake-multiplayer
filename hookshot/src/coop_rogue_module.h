@@ -85,4 +85,20 @@ std::optional<RunView> RunNow();
 // Dev (until the hordes' director calls it): "/trial xp <n>" adds n.
 int AddXp(std::uint32_t points);
 
+// ---- Start run's wait for our game's save (KitSaving; rca-trial-levelup-crash-0144 fault 10) ----
+// No new save yet: give up? elapsed = since the ask, waited = menu shut with the gate not cooling, cooled = menu shut
+// while the gate refused for its cooldown alone, menu = the pause menu up (the game writes nothing under it, so none of
+// it counts against kSaveCapMs; past kSaveMenuCapMs the run is off with the menu's own line). Pure.
+inline constexpr std::uint64_t kSaveWaitMs = 10000;
+inline constexpr std::uint64_t kSaveCapMs = 60000;
+inline constexpr std::uint64_t kSaveCoolCapMs = 90000;
+inline constexpr std::uint64_t kSaveMenuCapMs = kSaveCoolCapMs;
+enum class SaveWait { wait, refused, menu };
+inline SaveWait KitSaveWait(std::uint64_t elapsed, std::uint64_t waited, std::uint64_t cooled, std::uint64_t menu) {
+    if (waited > kSaveWaitMs || waited + cooled > kSaveCoolCapMs) return SaveWait::refused;
+    if (menu > kSaveMenuCapMs) return SaveWait::menu;
+    const std::uint64_t held = cooled + menu;
+    return elapsed > held && elapsed - held > kSaveCapMs ? SaveWait::refused : SaveWait::wait;
+}
+
 }  // namespace CoopRogueModule
