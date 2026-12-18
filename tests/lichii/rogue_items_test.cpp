@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "coop_rogue_effects.h"
+#include "coop_hit_taken.h"
 #include "coop_rogue_items.h"
 
 namespace ri = CoopRogueItems;
@@ -518,4 +519,94 @@ TEST_CASE("rca-frost-real-hit-0144: our Link's arrow, seed and nut hits are told
     CHECK(ri::ShotKey(0, 1000) != ri::ShotKey(0, 1600));
     const std::uint64_t top = ri::ShotKey(0, 1000) >> 60;
     CHECK(top == 4);
+}
+
+// design-rogue-item-upgrades-0144 P4 (U2): a hit the game counts 0 is told by the Life step's copy of the record it took
+// (Life+0x1b20, a fake one here), never by the sum alone: a frame with no hit and the frame after a counted hit keep
+// the copy, so they are no zero take.
+TEST_CASE("rogue items P4: ZeroTakes tells a zero take from a frame with no hit by the step's taken copy") {
+    namespace hr = CoopHitReplay;
+    hr::TakenCopy before{};
+    before[0] = 0x00060001;   // a kind word
+    before[11] = 0xc21085f6;  // the hit place's x (record +0x27c)
+    const auto print = [](const hr::TakenCopy& c) { return hr::Fingerprint(c); };
+    constexpr std::uint64_t kEnemy = 0x7000001000, kOther = 0x7000002000;
+    ri::ZeroTakes z;
+    CHECK_FALSE(z.Took(kEnemy, print(before), 0));   // the first look only learns the copy
+    CHECK_FALSE(z.Took(kEnemy, print(before), 0));   // a frame with no hit: the same copy
+    hr::TakenCopy hook = before;
+    hook[11] ^= 0x00001234u;                         // the hook's tip bit elsewhere: a new record
+    CHECK(z.Took(kEnemy, print(hook), 0));           // ... the game counts it 0: a zero take
+    CHECK_FALSE(z.Took(kEnemy, print(hook), 0));     // the next frame keeps it: once only
+    hr::TakenCopy slash = hook;
+    slash[11] ^= 0x00100000u;
+    CHECK_FALSE(z.Took(kEnemy, print(slash), 3));    // a hit the game counts: no zero take, but learned
+    CHECK_FALSE(z.Took(kEnemy, print(slash), 0));    // the frame after it: the same copy, no zero take
+    hr::TakenCopy replay = slash;
+    replay[0] ^= 1u;
+    CHECK_FALSE(z.Took(kEnemy, print(replay), 0, true));   // a replay of ours (another player's hit): not ours
+    CHECK_FALSE(z.Took(kEnemy, print(replay), 0));          // ... and learned
+    CHECK_FALSE(z.Took(kEnemy, hr::kNoPrint, 0));           // not read: nothing learned
+    CHECK(z.Took(kEnemy, print(before), -1));               // a new copy with a negative sum counts 0 too
+    // each Life component on its own
+    CHECK_FALSE(z.Took(kOther, print(hook), 0));
+    CHECK(z.Took(kOther, print(slash), 0));
+    CHECK_FALSE(z.Took(0, print(hook), 0));
+    // bounded: past kMaxLives all are forgotten and learn again (no false take after it)
+    for (std::uint64_t i = 1; i <= ri::ZeroTakes::kMaxLives + 1; ++i) z.Took(0x100 * i, print(before), 0);
+    CHECK(z.Size() <= ri::ZeroTakes::kMaxLives);
+    CHECK_FALSE(z.Took(kEnemy, print(hook), 0));
+}
+
+TEST_CASE("rogue items P4: AttributeZero: our hook / nut on an enemy, an enemy's strike on our shield or Nayru's Love") {
+    ri::ZeroHit hook;
+    hook.target_enemy = true;
+    hook.shot_cause = 10;
+    CHECK(ri::AttributeZero(hook) == Item::hookshot);
+    ri::ZeroHit nut = hook;
+    nut.shot_cause = ri::ShotCauseOfWord(0x03000001);   // the nut's strength byte (it names our Link)
+    CHECK(ri::AttributeZero(nut) == Item::nuts);
+    ri::ZeroHit boomerang = hook;
+    boomerang.shot_cause = 9;                            // a 0 boomerang hit stays as today (U5)
+    CHECK(ri::AttributeZero(boomerang) == Item::none);
+    ri::ZeroHit not_enemy = hook;
+    not_enemy.target_enemy = false;                      // a player, a copy, a form: never
+    CHECK(ri::AttributeZero(not_enemy) == Item::none);
+    ri::ZeroHit unknown;
+    unknown.target_enemy = true;                         // no shot of ours named
+    CHECK(ri::AttributeZero(unknown) == Item::none);
+    ri::ZeroHit guard;
+    guard.on_our_link = true;
+    guard.attacker_enemy = true;
+    CHECK(ri::AttributeZero(guard) == Item::shield);
+    guard.nayru_up = true;
+    CHECK(ri::AttributeZero(guard) == Item::nayrus_love);
+    guard.attacker_enemy = false;                        // a player's or copy's strike on our Link: never
+    CHECK(ri::AttributeZero(guard) == Item::none);
+    CHECK(ri::IsZeroItem(Item::hookshot));
+    CHECK(ri::IsZeroItem(Item::shield));
+    CHECK_FALSE(ri::IsZeroItem(Item::boomerang));
+}
+
+TEST_CASE("rogue items P4: zero rows arm by the dev command, are seen by AnyZeroRow, and plan on their item") {
+    ri::Loadout l;
+    CHECK(l.Arm("razor_boomerang", 1, false) == ri::Loadout::Armed::ok);
+    CHECK_FALSE(ri::AnyZeroRow(l.All()));
+    for (const std::string_view id : {"blast_hook", "storm_hook", "frost_hook", "thunder_nut", "frost_guard",
+                                      "nayrus_rebuke"}) {
+        INFO(id);
+        CHECK(l.Arm(id, 1, false) == (ra::Find(id)->live ? ri::Loadout::Armed::ok : ri::Loadout::Armed::not_live));
+        CHECK(l.Arm(id, 3, true) == ri::Loadout::Armed::ok);
+    }
+    CHECK(ri::AnyZeroRow(l.All()));
+    // frost_guard at level 3 (100 %): a shield strike plans its freeze, on the attacker
+    const ri::Strike guard = ri::Plan(l.All(), Item::shield, ri::Blow{}, 1);
+    REQUIRE(guard.conds.size() == 1);
+    CHECK(guard.conds[0].row->id == "frost_guard");
+    CHECK(guard.conds[0].row->on_hit.on_attacker);
+    // the hook: its blast and its element's cond (one element per item in a run; the dev arms both)
+    const ri::Strike hook = ri::Plan(l.All(), Item::hookshot, ri::Blow{}, 1);
+    CHECK(hook.makes.size() == 1);
+    CHECK_FALSE(hook.conds.empty());
+    for (const auto& c : hook.conds) CHECK_FALSE(c.row->on_hit.on_attacker);
 }

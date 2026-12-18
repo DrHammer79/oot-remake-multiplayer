@@ -171,6 +171,10 @@ struct Row {
 // COND0 Burning, COND1 Frozen, COND6 stun); until then a trial row (the dev command only). Rows that also wait
 // on U2 (hookshot, nut, shield, Nayru's Love: a hit the game counts 0, P4) stay trial whatever the type.
 constexpr bool CondLive(int type) { return CoopCondProofs::Live(type); }
+// P4: a row on a hit the game counts 0 (U2) is live once PROOF ZERO passed (coop_cond_proofs.h kZeroTakeLive) and, for a
+// cond row, its type's proof too; a make row (blast_hook) passes kNoCond.
+inline constexpr int kNoCond = -1;
+constexpr bool ZeroLive(int type) { return CoopCondProofs::kZeroTakeLive && (type == kNoCond || CondLive(type)); }
 // A frost row's caption: its stun fallback (ri::CondFor: an enemy ice cannot hold is stunned) is named only once the
 // stun's own proof passed (COND6), since CondFor asks the stun only then; before that, the ice-only line.
 constexpr std::string_view FrostCaption(std::string_view with_stun, std::string_view ice_only) {
@@ -408,24 +412,24 @@ inline constexpr std::array kRows{
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{20, 35, 50}, .cond_type = 0},
         .caption = "The stick's strike may set the enemy alight"},
     Row{.id = "blast_hook", .name = "Blast Hook", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
-        .live = false, .proof = "U2 (P4)", .trial = true, .item = Item::hookshot, .element = Element::none,
+        .live = ZeroLive(kNoCond), .proof = "U2 (P4)", .trial = !ZeroLive(kNoCond), .item = Item::hookshot, .element = Element::none,
         .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{100, 100, 100}, .count = Levels{1, 1, 1}, .thing = "Item_Bomb", .set_off = true, .cooldown_ms = Levels{4000, 3000, 2000}},
         .caption = "The tip blows up where it bites"},
     Row{.id = "storm_hook", .name = "Lightning Chain", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
-        .live = false, .proof = "U2, U10, U1 (P4)", .trial = true, .item = Item::hookshot, .element = Element::storm,
+        .live = ZeroLive(6), .proof = "U2, U10, U1 (P4)", .trial = !ZeroLive(6), .item = Item::hookshot, .element = Element::storm,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{50, 75, 100}, .cond_type = 6},
         .caption = "The bitten enemy is stunned"},
     Row{.id = "frost_hook", .name = "Frost Chain", .kind = Kind::item, .max_level = 3, .ages = Ages::adult,
-        .live = false, .proof = "U2, U10 (P4)", .trial = true, .item = Item::hookshot, .element = Element::frost,
+        .live = ZeroLive(1), .proof = "U2, U10 (P4)", .trial = !ZeroLive(1), .item = Item::hookshot, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{50, 75, 100}, .cond_type = 1},
         .caption = FrostCaption("The bitten enemy freezes (or is stunned)",
                                  "The bitten enemy freezes")},
     Row{.id = "thunder_nut", .name = "Thunder Nut", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
-        .live = false, .proof = "U2, U10, U1 (P4)", .trial = true, .item = Item::nuts, .element = Element::storm,
+        .live = ZeroLive(6), .proof = "U2, U10, U1 (P4)", .trial = !ZeroLive(6), .item = Item::nuts, .element = Element::storm,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{50, 75, 100}, .cond_type = 6},
         .caption = "A nut's flash stuns again"},
     Row{.id = "frost_guard", .name = "Frost Guard", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
-        .live = false, .proof = "U2, U10 (P4)", .trial = true, .item = Item::shield, .element = Element::frost,
+        .live = ZeroLive(1), .proof = "U2, U10 (P4)", .trial = !ZeroLive(1), .item = Item::shield, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{30, 60, 100}, .cond_type = 1, .on_attacker = true},
         .caption = "An enemy striking the raised shield freezes"},
     Row{.id = "dins_inferno", .name = "Din's Inferno", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
@@ -438,7 +442,7 @@ inline constexpr std::array kRows{
         .on_hit = OnHit{.block = HitBlock::make, .chance = Levels{100, 100, 100}, .count = Levels{1, 1, 1}, .thing = "ExpandFireField", .delay_ms = 1000},
         .caption = "A second dome swells after the first"},
     Row{.id = "nayrus_rebuke", .name = "Nayru's Rebuke", .kind = Kind::item, .max_level = 3, .ages = Ages::both,
-        .live = false, .proof = "U2, U10 (P4)", .trial = true, .item = Item::nayrus_love, .element = Element::frost,
+        .live = ZeroLive(1), .proof = "U2, U10 (P4)", .trial = !ZeroLive(1), .item = Item::nayrus_love, .element = Element::frost,
         .on_hit = OnHit{.block = HitBlock::cond, .chance = Levels{50, 75, 100}, .cond_type = 1, .on_attacker = true},
         .caption = "Enemies striking Link while Nayru's Love is up freeze"},
     // design-rogue-weapon-upgrades-0144 section 4 (W1a): the held weapons' own rows, appended last. Every number is the
