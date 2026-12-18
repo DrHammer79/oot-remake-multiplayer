@@ -260,7 +260,7 @@ void Run::Cancel() {
     dirty_ = dirty_ || was_on;   // (the cleared value goes out once)
 }
 
-void Run::Mirror(const RunInfo& in, std::uint64_t now) {
+void Run::Mirror(const RunInfo& in, std::uint64_t now, std::uint64_t wall) {
     if (in.state == RunState::idle) {
         info_ = RunInfo{};
         owner_ = true;
@@ -273,7 +273,7 @@ void Run::Mirror(const RunInfo& in, std::uint64_t now) {
     left_ms_ = in.state_left_ms;
     state_at_ = now;
     clock_at_ = now;
-    heard_at_ = now;
+    heard_at_ = wall;
     dirty_ = false;
 }
 
@@ -303,8 +303,9 @@ bool Run::HostCancelled(bool cleared) const {
     return cleared && !owner_ && info_.state != RunState::idle && info_.state != RunState::leaving;
 }
 
-bool Run::HostLost(std::uint64_t now) const {
-    return !owner_ && info_.state != RunState::idle && info_.state != RunState::leaving && now >= heard_at_ && now - heard_at_ >= kNoHostMs;
+bool Run::HostLost(std::uint64_t wall) const {
+    return !owner_ && info_.state != RunState::idle && info_.state != RunState::leaving && wall >= heard_at_ &&
+           wall - heard_at_ >= kNoHostMs;
 }
 
 UnderHost OwnerUnderHost(bool owner, RunState state, bool connected, std::uint8_t host, std::uint8_t self,
