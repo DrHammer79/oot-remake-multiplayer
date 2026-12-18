@@ -547,23 +547,25 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         Note(b.name + ": its AI did not run its body as a copy: it chooses again");
                     }
                 }
+                e.event_plan = false;
                 if (e.role == Role::copy && b.role == Role::owner && e.wanted && e.event_held) {
                     // rca-twinrova-first-takeover-0144 fix 2: in our event its own AI ran it all along (OwnTime):
                     // no plan and no lock clear. Logged, so a hand-over inside our intro is seen as one.
                     Note(b.name +
                          ": made ours inside our own event: our game's AI already runs it, nothing to take over");
                 }
-                if (e.role == Role::copy && b.role == Role::owner && IsTwinrovaSister(b.name) && !OwnTime(e) &&
-                    FightRuns(e, NotBegun(b.name))) {
-                    // build-twinrova-sisters-idle-0144 P1: the move that set her lock flag does not run here any more,
-                    // so nothing would clear it, and her manager waits for that. Her next circling move sets it again.
-                    // Mid-fight only: never in an event, her death or the merge (life 0), or before her fight began.
-                    // build-twinrova-idle-2-0144 A: on EVERY take-over of hers, not only a re-choice: on 12-17 each one
-                    // took the resume or the row-178 branch (no `rechoose`) and P1 ran in no try.
-                    if (e.rechoose) {
-                        e.unlock_until = steps_ + kUnlockWaitSteps;  // (her brain verb waits for the clear)
+                // fix-boss-takeover-edges-0145 (2): inside our event or its after-time every plan above was held
+                // (OwnTime). A short event (a revive) mid-fight is planned once it is over (PlanAfterEvent).
+                if (e.role == Role::copy && b.role == Role::owner && e.wanted && !e.mirror && !e.dying &&
+                    (e.event_held || steps_ < e.event_until)) {
+                    e.event_plan = true;
+                    if (!e.event_held) {
+                        Note(b.name + ": made ours right after our own event: its own AI still runs it, nothing "
+                                      "taken over now (planned when that time is over, if the event was short)");
                     }
-                    lock_clears_.push_back(b.actor);
+                }
+                if (e.role == Role::copy && b.role == Role::owner && !OwnTime(e)) {
+                    QueueLockClear(e, b.name, b.actor);  // (a sister's; build-twinrova-sisters-idle-0144 P1)
                 }
                 EndStartHold(e, "role changed");
                 e.own_last_verb.clear();
@@ -750,6 +752,12 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.restart_action.reset();
             }
             Fall(e, b);
+        }
+        if (e.event_plan && (b.role != Role::owner || e.dying || e.mirror)) {
+            e.event_plan = false;  // (a copy again, its death, a mirror: nothing of ours to plan)
+        } else if (e.event_plan && !event_ && !OwnTime(e) && steps_ >= event_ended_ + kAfterEventSteps) {
+            e.event_plan = false;
+            PlanAfterEvent(e, b);  // fix-boss-takeover-edges-0145 (2)
         }
         ThroneWatch(e, b);  // design-boss-softlocks-0144 P3
         if (e.roll_rechoose && (b.role != Role::owner || e.dying || e.plain)) {
@@ -961,6 +969,23 @@ void Table::Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall
         e.mine.action ? std::optional<std::int32_t>(e.mine.action->verb) : std::nullopt;
     const bool same = b.animation == e.hold_animation && e.mine.brain_verb == e.hold_brain &&
                       action == e.hold_action && b.life == e.hold_life;
+    // rca-enemy-watch-pairs-0145 3.B: a body that travels (moved over kHoldTravelM since its stretch began) holds no
+    // move: its count starts anew from here (King Dodongo's 'Walk_Loop', 6 installs, "(1 of 3)" after 25 s of walk).
+    float moved_m = 0.0f;
+    if (b.position && e.hold_at) {
+        float d2 = 0.0f;
+        for (std::size_t i = 0; i < 3; ++i) {
+            const float d = (*b.position)[i] - (*e.hold_at)[i];
+            d2 += d * d;
+        }
+        moved_m = std::sqrt(d2);
+    }
+    const bool travels = moved_m > kHoldTravelM;
+    const auto metres = [moved_m] {
+        char text[32];
+        std::snprintf(text, sizeof text, "%.1f", moved_m);
+        return std::string(text);
+    };
     if (!same) {
         e.hold_animation = b.animation;
         e.hold_brain = e.mine.brain_verb;
@@ -978,8 +1003,9 @@ void Table::Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall
         e.hit = e.hit || (e.top_life && *b.life < *e.top_life);
         e.top_life = std::max(e.top_life.value_or(*b.life), *b.life);
     }
-    if (!same || e.event_held || e.dying || (NotBegun(b.name) && !e.hit) || !StallJudged(b.animation, b.life, b.own_attack) ||
-        member_waits) {
+    if (!same || travels || (b.position && !e.hold_at) || e.event_held || e.dying || (NotBegun(b.name) && !e.hit) ||
+        !StallJudged(b.animation, b.life, b.own_attack) || member_waits) {
+        e.hold_at = b.position;  // (the stretch's place: none read, none judged by it)
         // A new move, or none to judge (our event's, its death's, a cutscene's, its wait before the fight, nothing
         // read, another member of its order group acting or waiting: fix-boss-stall-waits-0143): counted from now.
         e.hold_since = steps_;
@@ -1001,7 +1027,8 @@ void Table::Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall
     ++counts_.owner_stalls;
     Note(b.name + ": ours held '" + b.animation + "' (brain " + std::to_string(e.hold_brain) + ", action " +
          (action ? std::to_string(*action) : std::string("none")) + ", life " + std::to_string(*b.life) + ") " +
-         std::to_string(stall_steps / 60) + " s with no hit: stuck, its AI chooses again (" +
+         std::to_string(stall_steps / 60) + " s with no hit" +
+         (b.position ? ", moved " + metres() + " m" : std::string()) + ": stuck, its AI chooses again (" +
          std::to_string(e.hold_rechoices) + " of " + std::to_string(max_rechoices) + ")");
 }
 
@@ -1644,7 +1671,7 @@ void Table::SetRestart(Entry& e) {
     e.restart_variant_kind = e.put_variant_kind;      // (row 222: and the places' kind)
 }
 
-void Table::EndSession() {
+std::vector<std::uint64_t> Table::EndSession() {
     std::lock_guard lock(mutex_);
     early_.clear();  // B3 (3.4): the table is emptied (its released entries aside)
     std::map<std::uint64_t, Entry> kept;
@@ -1671,6 +1698,7 @@ void Table::EndSession() {
         if (plan == MadeOurs::resume || (plan == MadeOurs::roll_on && own_ask_same)) {
             // Its own AI is in the move its body runs (or its roll goes on to its wall): nothing to do.
             Note(e.name + ": the session ended: its own AI goes on (it last asked the move its body runs)");
+            QueueLockClear(e, e.name, e.actor);  // (fix-boss-takeover-edges-0145 (1): a sister's, as in Publish)
             continue;
         }
         if (plan == MadeOurs::restart_move && IsTwinrovaSister(e.name)) {
@@ -1686,6 +1714,9 @@ void Table::EndSession() {
             e.rechoose = true;
             what = "its AI chooses again (row 149)";
         }
+        // fix-boss-takeover-edges-0145 (1): a sister's lock clear, as Publish's take-over queues it (her re-choice
+        // waits for it). No session runs Share's consumer any more: the caller delivers the returned list now.
+        QueueLockClear(e, e.name, e.actor);
         EndStartHold(e, "the session ended");
         e.role = Role::owner;
         e.released = true;
@@ -1704,6 +1735,55 @@ void Table::EndSession() {
     for (auto& slot : held_life_) {
         slot.store(0, std::memory_order_release);  // (no copies: nothing held for an owner, as Publish({}))
     }
+    return std::exchange(lock_clears_, {});  // (none left queued for the next session)
+}
+
+void Table::QueueLockClear(Entry& e, std::string_view name, std::uint64_t actor) {
+    // build-twinrova-sisters-idle-0144 P1: the move that set her lock flag does not run here any more, so nothing
+    // would clear it, and her manager waits for that. Her next circling move sets it again. Mid-fight only: never in
+    // an event, her death or the merge (life 0), or before her fight began. build-twinrova-idle-2-0144 A: on EVERY
+    // take-over of hers, not only a re-choice: on 12-17 each one took the resume or the row-178 branch (no
+    // `rechoose`) and P1 ran in no try.
+    if (!IsTwinrovaSister(name) || !FightRuns(e, NotBegun(name))) {
+        return;
+    }
+    if (e.rechoose) {
+        e.unlock_until = steps_ + kUnlockWaitSteps;  // (her brain verb waits for the clear)
+    }
+    lock_clears_.push_back(actor);
+}
+
+void Table::PlanAfterEvent(Entry& e, const Boss& b) {
+    // fix-boss-takeover-edges-0145 (2): made ours inside our own event (or its after-time), which held every plan.
+    // Its own AI ran its body all that time (OwnTime: its asks made, its skipped ones made late at the event's start),
+    // so the take-over's plan inputs (the put move, its own last asks) are stale: the plan is taken from its body now.
+    const std::string secs = std::to_string(event_steps_ / 60);
+    if (event_steps_ > kShortEventSteps) {
+        Note(b.name + ": made ours inside our own event of " + secs +
+             " s: its own AI ran its fight there, no plan after it (an intro's)");
+        return;
+    }
+    if (!FightRuns(e, NotBegun(b.name))) {
+        return;  // (its fight not begun here, its death: nothing to choose)
+    }
+    const std::string head = b.name + ": made ours inside our short event (" + secs + " s), now over: ";
+    if (b.attacking == true) {
+        // (fix-twinrova-watch-cuts-beam-0144: an attack its own AI runs as ours is never cut)
+        Note(head + "its own AI runs an attack ('" + b.animation + "'), it goes on, nothing chosen again");
+        return;
+    }
+    if (RollsOnToItsWall(b.name, b.animation)) {
+        // (row 361: a roll chosen anew from mid-arena can cross the lava pit; this one is its own AI's)
+        Note(head + "its own roll goes on to its wall ('" + b.animation + "'), nothing chosen again");
+        return;
+    }
+    // As a take-over mid-move with no attack (rows 149, 325; a sister's as rca-twinrova-first-takeover-0144 fix 1):
+    // its AI chooses again from its body, a sister's lock flag cleared first.
+    e.rechoose = true;
+    const std::size_t clears = lock_clears_.size();
+    QueueLockClear(e, b.name, b.actor);
+    Note(head + "its AI chooses again from its body ('" + b.animation + "')" +
+         (lock_clears_.size() > clears ? ", her lock flag cleared first" : ""));
 }
 
 bool Table::Dying(std::string_view name) const {
@@ -1931,6 +2011,10 @@ void Table::SetEvent(bool running, const std::function<bool(std::uint64_t actor)
     std::lock_guard lock(mutex_);
     if (running && !event_) {
         event_since_ = steps_;
+    }
+    if (!running && event_) {
+        event_steps_ = steps_ - event_since_;  // fix-boss-takeover-edges-0145 (2): PlanAfterEvent's short or long
+        event_ended_ = steps_;
     }
     event_ = running;
     event_all_ = !keeps_running;

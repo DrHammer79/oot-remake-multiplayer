@@ -741,7 +741,11 @@ public:
     // it chooses again (row 149: its own asks were skipped and answered as taken, so its brain may wait for the end of
     // a move its body never ran). Each one that needs a call is kept (released) until Step made it, then forgotten;
     // every other entry is forgotten now. Publish({}) without it dropped them with no plan: the boss stood waiting.
-    void EndSession();
+    // fix-boss-takeover-edges-0145 (1): returns the lock clears to deliver now (a sister made ours mid-fight, as
+    // Publish's take-over queues one, plus any still queued in this session), so the queue is empty for the next
+    // session; the caller hands them to the same consumer as TakeLockClears (CoopBossSisters::DeliverLockClears).
+    // A sister's re-choice waits kUnlockWaitSteps for it, as in Publish.
+    std::vector<std::uint64_t> EndSession();
 
     // The wraps, phase 0 (any game thread). own: the call is our caller's.
     // True: skip the game's function (a copy's own change). changed: the game's w2 (the verb changed), sent with
@@ -1056,6 +1060,10 @@ public:
     // state at once would put ours back on the ceiling, and its own AI would
     // ask the intro again (boss-copy-b).
     static constexpr std::uint64_t kAfterEventSteps = 120;
+    // fix-boss-takeover-edges-0145 (2): our event at most this long (a revive, 2.7-3.4 s) is a short one mid-fight: a
+    // copy made ours inside it (or in its kAfterEventSteps) is planned once kAfterEventSteps after it ends
+    // (PlanAfterEvent). A longer one (an intro, 77 s) ran the boss's own AI its whole fight so far: the note, no plan.
+    static constexpr std::uint64_t kShortEventSteps = 600;
     // Steps a boss made ours between moves counts as just resumed (about 3 s; StateChanged). design-enemy-sync
     // phase 6: no longer a new mid-boss copy's own start (issue 62, #238): its start is held from the owner's first
     // state (phase 2), the owner's 'Appear' put in as any move.
@@ -1080,6 +1088,10 @@ public:
     // The server frees the fight lock of such a boss on its own (boss_stall_us), so it can be handed over.
     static constexpr std::uint64_t kStallSteps = 1500;
     static constexpr int kMaxStallRechoices = 3;  // per held move; then left (the server's hand-over is next)
+    // rca-enemy-watch-pairs-0145 3.B: a body that moved more than this from where its held stretch began travels (King
+    // Dodongo's 'Walk_Loop' carries the Attack attribute: 25 s of walking with no bomb read as stuck): Hold counts
+    // anew from there. A move held in one place (a walk into a wall, a roll that never ends) is judged as before.
+    static constexpr float kHoldTravelM = 1.0f;
     // build-sync-enemies-0144 P1: a plain enemy (never judged by kStallSteps) is judged for this long after it was
     // made ours: its body ran its old owner's moves as a copy, so a move it was handed in may be one its own AI never
     // chose and never ends. Stuck for kPlainStallSteps there: its AI chooses again, at most once per held move.
@@ -1254,6 +1266,11 @@ private:
         std::optional<std::int32_t> hold_life;
         std::uint64_t hold_since = 0;
         std::uint64_t made_ours_at = 0;  // build-sync-enemies-0144 P1: the step a copy became ours (0: not)
+        // fix-boss-takeover-edges-0145 (2): made ours inside our own event or its after-time (OwnTime held every plan
+        // then): PlanAfterEvent decides once it is over. Cleared at every role change.
+        bool event_plan = false;
+        // rca-enemy-watch-pairs-0145 3.B: where its held stretch began (Hold: kHoldTravelM).
+        std::optional<coop::protocol::Vec3> hold_at;
         std::uint64_t hold_asks = 0;
         int hold_rechoices = 0;
         bool rechoose = false;
@@ -1391,6 +1408,11 @@ private:
     void ThroneWatch(Entry& e, const Boss& b);  // design-boss-softlocks-0144 P3 (Publish)
     void Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps = kStallSteps,
               int max_rechoices = kMaxStallRechoices);   // the owner's stall check (Publish)
+    // build-twinrova-sisters-idle-0144 P1: a sister made ours mid-fight gets her lock clear queued (lock_clears_), her
+    // re-choice waiting for it (Publish, EndSession, PlanAfterEvent: one rule).
+    void QueueLockClear(Entry& e, std::string_view name, std::uint64_t actor);
+    // fix-boss-takeover-edges-0145 (2): Entry::event_plan's plan, once, when our event and its after-time are over.
+    void PlanAfterEvent(Entry& e, const Boss& b);
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)
     bool OwnTime(const Entry& e) const;   // the copy's own changes run now
     // fix-enemy-move-not-taken-0141: the front change is an owner's move for the slot answered busy (row 211): it goes
@@ -1457,6 +1479,8 @@ private:
     std::uint32_t seq_high_ = 0;
     bool event_ = false;           // our game runs an event (SetEvent); each entry's own: Entry::event_held
     std::uint64_t event_since_ = 0;  // the step the event began (kEventSettleSteps)
+    std::uint64_t event_steps_ = 0;  // fix-boss-takeover-edges-0145 (2): how long the last event that ended ran
+    std::uint64_t event_ended_ = 0;  // ... and the step it ended
     bool event_all_ = true;          // the last SetEvent held every entry (no keeps_running)
     std::vector<std::string> dying_;  // the bodies whose death has begun (SetDying)
     bool Dying(std::string_view name) const;

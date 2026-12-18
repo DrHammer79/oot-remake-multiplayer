@@ -773,6 +773,9 @@ private:
         bool force_merge = false;        // fix-twinrova-merge-0144: ForceMerge, set at the next Step
         std::vector<Slot> locks;         // build-twinrova-sisters-idle-0144: her lock key (LockKeysOf), found as `slots`
         bool clear_lock = false;         // ... ClearLock, kept until the call is made
+        // fix-boss-takeover-edges-0145 (1): no longer listed (the session ended: Publish({})) with clear_lock still to
+        // make: kept for that write only (Step does nothing else for it), then forgotten. Listed again: a new entry.
+        bool lock_only = false;
         std::optional<bool> lock_last;   // ... the flag as last read
         std::vector<Slot> states;        // build-twinrova-idle-2-0144 B2: her state keys (SisterStateKeysOf), found as `slots`
         std::vector<std::optional<bool>> state_last;  // ... as last read (LockOf), one per key
