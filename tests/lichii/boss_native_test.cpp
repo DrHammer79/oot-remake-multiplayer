@@ -8585,6 +8585,37 @@ TEST_CASE("native boss: build-enemy-copy-awake p0c: a give-up with no state read
     CHECK(s.present == 0);
 }
 
+TEST_CASE("native boss: build-enemy-copy-awake p0c: the present line is said once per kind (a second give-up: none)") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 233, addr::kActionSlotBusy);
+    t.Publish({PresentCopy()});
+    // Every call the table makes is answered: a block for its malloc, busy for its asks (verb 40 holds slot 0).
+    const auto drive = [&](std::uint64_t given_up) {
+        bool answered = false;
+        std::uint64_t result = 0;
+        for (std::uint64_t i = 0; i < 50 * (Table::kHealHoldSteps + 10 * Table::kHealSteps) &&
+                                  t.Totals().heal_given_up < given_up;
+             ++i) {
+            const auto c = t.Step(g, answered, result, kMain);
+            answered = c.has_value();
+            result = c && c->function == kMain + addr::kMalloc ? kBlock : addr::kActionSlotBusy;
+        }
+    };
+    drive(1);
+    REQUIRE(t.Totals().heal_given_up == 1);
+    // The owner's next change of the same copy, never taken either: a second give-up, no second present line.
+    const BossAction a = PlainAction(234, true);
+    t.Receive(kActor, BossBsa{3, 3, a, {BossChange{3, a}}});
+    drive(2);
+    REQUIRE(t.Totals().heal_given_up == 2);
+    const SleepNotes s = ReadSleepNotes(t);
+    CHECK(s.not_taken == 2);
+    CHECK(s.present == 1);
+}
+
 TEST_CASE("native boss: copy asleep: on its wake the owner's move now (C, 'Wander') is asked once, A and B never") {
     Table t;
     t.SetOn(true, true);
