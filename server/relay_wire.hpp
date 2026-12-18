@@ -117,7 +117,7 @@ enum class Kind : std::uint8_t {
                            // the address. Sent with a new flow's first datagrams,
                            // so the host's server can ban or hold out that guest
                            // whatever key or name it comes back with. A link
-                           // before 0.14.4 drops it (unknown kind).
+                           // before 0.15.0 drops it (unknown kind).
   // Relay -> guest.
   kFound = 0x90,     // LookupResult u8
   kRoomList = 0x91,  // total u8, start u8, count u8, then count entries: room

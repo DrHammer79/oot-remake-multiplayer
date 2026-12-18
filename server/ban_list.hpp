@@ -8,7 +8,7 @@
 //   ok | 2026-12-17 | Riley | p:<hex>
 // p: the player id (per host); pc: a PC id part (per host); m: a Steam account the host's helper proved (hashed with the
 // host's key); k: hk of an old ban's raw player key (protocol::old_key_hk; only from coop-bans.txt, read once): it refuses
-// an old game showing that key and a new game proving it; k?: hk of a raw key an OLD game showed after 0.14.4: it refuses
+// an old game showing that key and a new game proving it; k?: hk of a raw key an OLD game showed after 0.15.0: it refuses
 // only old games showing it, a new game proving it is asked about (anyone who hosted that player before holds the raw
 // key: it must not frame the real player); net: a network (address or relay tag, hashed with the host's key), until
 // the day after "@". A "+" id was added
