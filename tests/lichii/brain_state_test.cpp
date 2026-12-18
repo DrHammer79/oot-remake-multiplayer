@@ -2117,3 +2117,37 @@ TEST_CASE("build-twinrova-idle-2-0144: SisterStateRead names a sister's four sta
     for (int i = 0; i < 3; ++i) Frame(t, g);
     CHECK(g.sets.empty());  // read only
 }
+
+
+TEST_CASE("fix-boss-takeover-edges-0145: a lock clear asked as the session ends is made once, then the entry goes") {
+    constexpr std::uint64_t kKotake = 0x1100000, kBoardK = 0x2100000;
+    constexpr char kLockKey[] = "DungeonBossKotake_IsStateChangeLockedByAnime";
+    FakeGuest g;
+    g.Blackboard(kKotake, kBoardK, {}, {{"IsRequestEvent", 1}, {kLockKey, 1}});
+    Table t;
+    const std::vector<Member> copy{{kKotake, Role::copy, 2, "Enemy_DungeonBoss_Kotake", false}};
+    t.Publish(copy);
+    Frame(t, g);
+    CHECK(t.LockRead(kKotake) == std::optional<bool>(true));
+    // The session's end: her clear asked, then nothing listed (Publish({})). Before: the entry dropped, no write.
+    CHECK(t.ClearLock(kKotake));
+    t.Publish({});
+    for (int i = 0; i < 3; ++i) Frame(t, g);
+    CHECK(g.sets == std::vector<std::string>{kLockKey});
+    CHECK_FALSE(g.Bool(kBoardK, 1));
+    CHECK_FALSE(t.LockRead(kKotake));  // (made: forgotten)
+    // Her flag set again by her own move: nothing of ours writes it any more.
+    g.sets.clear();
+    g.SetBool(kBoardK, 1, true);
+    for (int i = 0; i < 3; ++i) Frame(t, g);
+    CHECK(g.sets.empty());
+    // Not made before the next session lists her: a fresh entry there, no clear carried in.
+    CHECK(t.ClearLock(kKotake) == false);
+    t.Publish(copy);
+    CHECK(t.ClearLock(kKotake));
+    t.Publish({});
+    t.Publish(copy);  // (the next session's first listing, no frame between)
+    for (int i = 0; i < 3; ++i) Frame(t, g);
+    CHECK(g.sets.empty());
+    CHECK(t.LockRead(kKotake) == std::optional<bool>(true));
+}

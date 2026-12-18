@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "coop_boss_native.h"
 #include "coop_boss_orders.h"
@@ -27,6 +28,21 @@
 namespace CoopBossSisters {
 
 inline constexpr std::uint64_t kStaggerSteps = 240;  // try 2: Koume's re-choice after Kotake's (4 s)
+
+// fix-boss-takeover-edges-0145 (1): the one consumer of the native table's lock clears, in a session (TakeLockClears)
+// and at its end (EndSession's): each sister's flag through the board's ClearLock (its write: the game's own setter, in
+// CoopBrainState::Table::Step; at a session's end the board keeps her entry for that write only). Returns the sisters
+// not on the board (gone or loading: not cleared).
+inline std::vector<std::uint64_t> DeliverLockClears(CoopBrainState::Table& board,
+                                                    const std::vector<std::uint64_t>& sisters) {
+    std::vector<std::uint64_t> missing;
+    for (const std::uint64_t sister : sisters) {
+        if (!board.ClearLock(sister)) {
+            missing.push_back(sister);
+        }
+    }
+    return missing;
+}
 
 // Once a frame. `blocked`: an event runs, our Link is down, a Mirror Shield cycle is on, our menu is open, no session.
 // `link`: our Link's place (the line). Returns the log line when it acted.
