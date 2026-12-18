@@ -2431,6 +2431,14 @@ TEST_CASE("dbno run: a player in the arena stands (no all down), one outside it 
 }
 
 
+// rca-trial-bystander-0144 fix 5.2: a game outside the run while one is on (its run file not in) keeps the story's rules.
+TEST_CASE("dbno run: the run's rules only for a game that plays its run file") {
+    CHECK(CoopDbno::RunRulesHere(true, true));
+    CHECK_FALSE(CoopDbno::RunRulesHere(true, false));   // (an outsider: before fix 5.2 the run's rules, spectate and all)
+    CHECK_FALSE(CoopDbno::RunRulesHere(false, true));
+    CHECK_FALSE(CoopDbno::RunRulesHere(false, false));
+}
+
 // --- design-boss-owner-model-0144 P5: downed players spectate until the boss falls ---
 
 TEST_CASE("dbno boss spectate: no enemy near the one watched mid-fight: still watching until the boss falls") {

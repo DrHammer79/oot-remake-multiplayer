@@ -1515,6 +1515,13 @@ void PlaythroughLocked(bool new_game) {
 
 void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
     std::lock_guard lock(g_mutex);
+    // rca-trial-bystander-0144 fix 5.1: a game that plays its run file is in the run's world (coop/protocol/
+    // scene_world.hpp). It flips on the title (the trial folder mounts there), where no scene is sent.
+    if (client.run_world() != g_trial) {
+        client.set_run_world(g_trial);
+        LOG_INFO(Core, "coop: save: our scenes on the wire: {}", g_trial ? "the run's world (T~ + name; the story's read ~ + name)"
+                                                                           : "the story's world (a run's read ~ + name)");
+    }
     SwitchFrame(client);
     const bool connected = client.state() == coop::net::State::connected && client.host_number() != 0;
     g_race_now = client.race();
