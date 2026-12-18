@@ -1148,8 +1148,12 @@ struct SistersGame {
     Role role = Role::owner;
     bool dead = false;
     bool blocked = false;
+    bool native_copy = false;            // build-twinrova-idle-2-0144: the boss table says another game owns them
+    std::optional<bool> attacking;       // ... Boss::attacking of both
+    std::optional<coop::protocol::Vec3> link;
     int said = 0;
     int chose = 0;  // brain verbs set again
+    std::string last;  // the last line said
 
     SistersGame() {
         orders.SetOn(true);
@@ -1163,10 +1167,12 @@ struct SistersGame {
         const char* koume = "Enemy_DungeonBoss_Koume";
         orders.Publish(std::vector<Member>{Member{kKotake, role, owner, kotake}, Member{kKoume, role, owner, koume}});
         const auto boss = [&](std::uint64_t actor, std::uint64_t bsa, const char* name) {
-            CoopBossNative::Boss b{actor, bsa, ours ? CoopBossNative::Role::owner : CoopBossNative::Role::copy, name,
-                                   owner};
+            CoopBossNative::Boss b{actor, bsa,
+                                   ours && !native_copy ? CoopBossNative::Role::owner : CoopBossNative::Role::copy,
+                                   name, owner};
             b.animation = "Wait";
             b.life = 20;
+            b.attacking = attacking;
             return b;
         };
         auto first = boss(kKotake, kBsaK, kotake);
@@ -1187,20 +1193,32 @@ struct SistersGame {
                 chose += c->function == kMain + CoopBossNative::addr::kSetBrainVerb ? 1 : 0;
                 c = bosses.Step(g, true, 1, kMain);
             }
-            if (const auto line = CoopBossSisters::Step(orders, bosses, board, blocked)) {
+            if (const auto line = CoopBossSisters::Step(orders, bosses, board, blocked, link)) {
                 ++said;
-                CHECK(line->find("gave no order for 25 s: lock Kotake=? Koume=?, both choose again (" +
-                                 std::to_string(said) + " of 3)") != std::string::npos);
+                last = *line;
+                CHECK(line->find("Kotake [main=? pre=? interval=? start-anime=? lock=?; ours, brain ") !=
+                      std::string::npos);
+                CHECK(line->find("try " + std::to_string(said) + " of 3: both locks cleared, ") != std::string::npos);
             }
         }
     }
     void Order() { CHECK_FALSE(orders.OnReceive(kNodeKotake, kKotake, addr::kTypeState, PayloadOf(1), false)); }
+    // build-twinrova-idle-2-0144: both start an attack (the log's "attack starts"), then are between moves again.
+    void Attack() {
+        attacking = false;
+        Walk();
+        attacking = true;
+        Walk();
+        attacking = false;
+        Walk();
+    }
 };
 
 }  // namespace
 
-TEST_CASE("build-twinrova-sisters-idle-0144: our manager silent for 1500 frames: both choose again, 3 times until an order") {
+TEST_CASE("build-twinrova-sisters-idle-0144: our manager silent for 1500 frames: the ladder, 3 times until an attack") {
     SistersGame s;
+    s.link = coop::protocol::Vec3{1.0f, 2.0f, 3.0f};
     s.Run(10);
     s.Order();
     s.Run(1100);  // the longest gap of a fight that goes on
@@ -1208,15 +1226,58 @@ TEST_CASE("build-twinrova-sisters-idle-0144: our manager silent for 1500 frames:
     s.Run(410);
     CHECK(s.said == 1);
     CHECK(s.chose == 2);
+    CHECK(s.last.find("boss: the sisters: no order for 25 s (last order 25 s, last attack 25 s ago)") == 0);
+    CHECK(s.last.find("our Link at (1, 2, 3)") != std::string::npos);
+    CHECK(s.last.find("try 1 of 3: both locks cleared, both choose again") != std::string::npos);
+    s.Run(1500);
+    CHECK(s.said == 2);
+    CHECK(s.last.find("Kotake chooses again now, Koume in 4 s") != std::string::npos);
+    CHECK(s.chose == 3);  // Kotake now
+    s.Run(300);
+    CHECK(s.chose == 4);  // Koume 240 frames later
+    s.Run(1500);
+    CHECK(s.said == 3);
+    CHECK(s.last.find("our manager's newest orders put in again (Kotake 1, Koume 0)") != std::string::npos);
+    CHECK(s.chose == 4);  // (try 3 chooses nothing)
     s.Run(6000);
     CHECK(s.said == 3);  // no more than three
-    CHECK(s.chose == 6);
+    // build-twinrova-idle-2-0144 B: an order no longer counts the tries afresh (12-17: orders went on, no attack).
     s.Order();
+    s.Run(3000);
+    CHECK(s.said == 3);
+    s.Attack();  // an attack start does
     s.said = 0;
     s.Run(1490);
     CHECK(s.said == 0);
     s.Run(20);
-    CHECK(s.said == 1);  // an order came since: counted afresh
+    CHECK(s.said == 1);
+}
+
+TEST_CASE("build-twinrova-idle-2-0144: orders every 5 s but no attack start: the net acts at 45 s, an attack resets it") {
+    SistersGame s;
+    s.Attack();
+    for (int i = 0; i < 8; ++i) {  // 40 s of orders, no attack: a healthy gap is at most 37 s
+        s.Order();
+        s.Run(300);
+    }
+    CHECK(s.said == 0);
+    s.Order();
+    s.Run(290);
+    CHECK(s.said == 0);
+    s.Run(20);
+    REQUIRE(s.said == 1);
+    CHECK(s.last.find("boss: the sisters: no attack for 45 s (last order 5 s, last attack 45 s ago)") == 0);
+    CHECK(s.chose == 2);
+    // A healthy fight: an attack start every 37 s, orders between: never.
+    s.said = 0;
+    for (int i = 0; i < 10; ++i) {
+        s.Attack();
+        for (int j = 0; j < 7; ++j) {
+            s.Order();
+            s.Run(317);
+        }
+    }
+    CHECK(s.said == 0);
 }
 
 TEST_CASE("build-twinrova-sisters-idle-0144: the silent manager's net does nothing for a copy, a dying sister or while blocked") {
@@ -1257,6 +1318,14 @@ TEST_CASE("build-twinrova-sisters-idle-0144: the silent manager's net does nothi
         CHECK(s.said == 0);
         s.Run(20);
         CHECK(s.said == 1);
+    }
+    SUBCASE("the boss table says another game owns them (12-17: a net in a game no longer their owner)") {
+        SistersGame s;
+        s.native_copy = true;
+        s.Walk();
+        s.Run(5000);
+        CHECK(s.said == 0);
+        CHECK(s.chose == 0);
     }
     SUBCASE("only one sister listed, or none (Solo)") {
         SistersGame s;

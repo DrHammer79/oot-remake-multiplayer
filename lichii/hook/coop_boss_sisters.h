@@ -2,11 +2,21 @@
 // build-twinrova-sisters-idle-0144 P2 (rca-twinrova-sisters-idle-0144): Twinrova's sisters whose battle manager went
 // silent. The manager counts down to its next attack order only while neither sister has her lock flag set (nor an attack
 // on). A flag left on, as after an owner change in the middle of her move, stops the orders for good: both only fly, no
-// beam comes to reflect, and the fight cannot be won. Table::Publish's P1 clears it at the hand-over. This is the net for
-// every other way there: our game decides for both, both fight, and no order came for 25 s: the flags are cleared and
-// both choose again, three times at most until the next order. Solo lists no boss: nothing runs.
+// beam comes to reflect, and the fight cannot be won. Table::Publish's P1 clears it at every hand-over. This is the net for
+// every other way there.
+// build-twinrova-idle-2-0144 (rca-twinrova-idle-2-0144): the manager also gives orders while no attack can start (12-17,
+// try 3: orders went on, no attack for 374 s), so the net judges by attack starts too. It acts only while our game owns
+// and fights both (a game no longer their owner never acts), when no order came for 25 s or no attack started for 45 s
+// (healthy gaps 11-37 s), at most three times until the next attack start. The cause of the lasting idle is not proven,
+// so its line names the state (both sisters' blackboard bools, verbs and places, our Link's place, the frames since the
+// last order and attack) and each try acts differently, so the log shows which one frees them:
+//   try 1: both flags cleared, both choose again (as before);
+//   try 2: flags cleared, Kotake chooses again now, Koume kStaggerSteps later (they no longer turn in step);
+//   try 3: flags cleared, our manager's newest order of each type put into both again (the take-over's replay path).
+// Solo lists no boss: nothing runs.
 #pragma once
 
+#include <cstdio>
 #include <optional>
 #include <string>
 
@@ -16,28 +26,53 @@
 
 namespace CoopBossSisters {
 
+inline constexpr std::uint64_t kStaggerSteps = 240;  // try 2: Koume's re-choice after Kotake's (4 s)
+
 // Once a frame. `blocked`: an event runs, our Link is down, a Mirror Shield cycle is on, our menu is open, no session.
-// Returns the log line when it acted.
+// `link`: our Link's place (the line). Returns the log line when it acted.
 inline std::optional<std::string> Step(CoopBossOrders::Table& orders, CoopBossNative::Table& bosses,
-                                       CoopBrainState::Table& board, bool blocked) {
+                                       CoopBrainState::Table& board, bool blocked,
+                                       const std::optional<coop::protocol::Vec3>& link = std::nullopt) {
+    const std::uint64_t attacks = bosses.TakeSisterAttackStarts();  // (taken every frame: never kept for later)
     const auto ours = orders.OurSisters();
-    const bool fight = ours && bosses.FightRuns(ours->kotake) && bosses.FightRuns(ours->koume);
-    const auto silent = orders.ManagerSilent(blocked || !fight);
+    const bool fight = ours && bosses.OwnsFight(ours->kotake) && bosses.OwnsFight(ours->koume);
+    const auto silent = orders.ManagerSilent(blocked || !fight, attacks);
     if (!silent) {
         return std::nullopt;
     }
-    const auto lock = [&board](std::uint64_t actor) {
-        const std::optional<bool> on = board.LockRead(actor);
-        return std::string(!on ? "?" : *on ? "1" : "0");
-    };
-    std::string line = "boss: the sisters' manager gave no order for " +
-                       std::to_string(CoopBossOrders::Table::kSilentFrames / 60) + " s: lock Kotake=" +
-                       lock(silent->kotake) + " Koume=" + lock(silent->koume) + ", both choose again (" +
-                       std::to_string(silent->tries) + " of " +
-                       std::to_string(CoopBossOrders::Table::kMaxSilentTries) + ")";
+    const auto secs = [](std::uint64_t frames) { return std::to_string(frames / 60); };
+    std::string place = "?";
+    if (link) {
+        char at[64];
+        std::snprintf(at, sizeof at, "(%.0f, %.0f, %.0f)", (*link)[0], (*link)[1], (*link)[2]);
+        place = at;
+    }
+    std::string line = "boss: the sisters: " +
+                       std::string(silent->no_attack ? "no attack for " + secs(silent->since_attack) + " s"
+                                                     : "no order for " + secs(silent->since_order) + " s") +
+                       " (last order " + secs(silent->since_order) + " s, last attack " + secs(silent->since_attack) +
+                       " s ago): Kotake [" + board.SisterStateRead(silent->kotake) + "; " +
+                       bosses.StateLine(silent->kotake) + "] Koume [" + board.SisterStateRead(silent->koume) + "; " +
+                       bosses.StateLine(silent->koume) + "]; our Link at " + place + "; try " +
+                       std::to_string(silent->tries) + " of " + std::to_string(CoopBossOrders::Table::kMaxSilentTries) +
+                       ": both locks cleared, ";
     for (const std::uint64_t actor : {silent->kotake, silent->koume}) {
         board.ClearLock(actor);
-        bosses.ChooseAgain(actor);  // (a sister another player owns: her flag here only, her AI is theirs)
+    }
+    if (silent->tries == 2) {
+        const bool k = bosses.ChooseAgain(silent->kotake);
+        const bool m = bosses.ChooseAgain(silent->koume, kStaggerSteps);
+        line += std::string("Kotake chooses again now") + (k ? "" : " (refused)") + ", Koume in " +
+                secs(kStaggerSteps) + " s" + (m ? "" : " (refused)");
+    } else if (silent->tries >= 3) {
+        const std::size_t k = orders.ReplayNewest(silent->kotake);
+        const std::size_t m = orders.ReplayNewest(silent->koume);
+        line += "our manager's newest orders put in again (Kotake " + std::to_string(k) + ", Koume " +
+                std::to_string(m) + ")";
+    } else {
+        const bool k = bosses.ChooseAgain(silent->kotake);
+        const bool m = bosses.ChooseAgain(silent->koume);
+        line += std::string("both choose again") + (k && m ? "" : " (refused)");
     }
     return line;
 }

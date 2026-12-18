@@ -240,16 +240,26 @@ public:
     // decides for both of Twinrova's sisters, and its manager gave neither an order for kSilentFrames (the longest gap
     // seen in a fight that goes on is about 1050). `blocked`: no time to judge (an event, our Link down, a Mirror Shield
     // cycle, ...): counted from now. At most kMaxSilentTries until its next order.
+    // build-twinrova-idle-2-0144 B (rca-twinrova-idle-2-0144): ... or neither sister started an attack for
+    // kNoAttackFrames (`attack_starts`: CoopBossNative::Table::TakeSisterAttackStarts; healthy gaps 11-37 s). The tries
+    // are counted anew only by an attack start, never by an order.
     struct Silence {
         std::uint64_t kotake = 0;  // their actors
         std::uint64_t koume = 0;
         int tries = 0;  // this one's number, from 1
+        bool no_attack = false;          // judged by no attack start (else: no order)
+        std::uint64_t since_order = 0;   // frames since the manager's last order, or since the count began
+        std::uint64_t since_attack = 0;  // ... since the last attack start, or since the count began
     };
     static constexpr std::uint64_t kSilentFrames = 1500;
+    static constexpr std::uint64_t kNoAttackFrames = 2700;  // 45 s
     static constexpr int kMaxSilentTries = 3;
     // The sisters' actors (kotake, koume; tries 0) while our game decides for both, else nothing.
     std::optional<Silence> OurSisters() const;
-    std::optional<Silence> ManagerSilent(bool blocked);
+    std::optional<Silence> ManagerSilent(bool blocked, std::uint64_t attack_starts = 0);
+    // build-twinrova-idle-2-0144 C (the ladder's try 3): our manager's newest order of each type to this sister of
+    // ours put into her again, through the take-over's replay path (Entry::replay). Returns how many.
+    std::size_t ReplayNewest(std::uint64_t actor);
 
 private:
     enum class Kind : std::uint8_t { orders, tiles, hand };
@@ -352,6 +362,7 @@ private:
     std::uint64_t frame_ = 0;  // Step's frames (a sweep's ranks are fixed the frame after its last mark)
     std::uint64_t silent_from_ = 0;  // ManagerSilent: counted from this frame_
     int silent_tries_ = 0;
+    std::uint64_t attack_from_ = 0;  // build-twinrova-idle-2-0144 B: ManagerSilent's no-attack count, from this frame_
     std::optional<Silence> SistersLocked() const;  // (mutex_ held)
     bool noted_no_tile_entry_ = false;
 };

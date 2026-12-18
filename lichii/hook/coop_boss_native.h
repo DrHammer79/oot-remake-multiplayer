@@ -995,9 +995,17 @@ public:
     std::vector<std::uint64_t> TakeLockClears();
     // P2 (coop_boss_sisters.h): this boss is alive and fighting here (its fight begun, no event on it, not dying).
     bool FightRuns(std::uint64_t actor) const;
-    // P2: ours and fighting: its AI chooses again from its root brain verb, kUnlockWaitSteps from now. False: not so.
-    bool ChooseAgain(std::uint64_t actor);
+    // P2: ours and fighting: its AI chooses again from its root brain verb, `wait` steps from now (at least
+    // kUnlockWaitSteps). False: not so.
     static constexpr std::uint64_t kUnlockWaitSteps = 3;
+    bool ChooseAgain(std::uint64_t actor, std::uint64_t wait = kUnlockWaitSteps);
+    // build-twinrova-idle-2-0144 B (rca-twinrova-idle-2-0144; coop_boss_sisters.h): attack starts of Twinrova's
+    // sisters while ours (Boss::attacking off -> on, the log's "attack starts"), since the last call.
+    std::uint64_t TakeSisterAttackStarts();
+    // ... ours here and fighting (the net acts only in the game that owns the sisters).
+    bool OwnsFight(std::uint64_t actor) const;
+    // ... B2: its role, brain and action verb, animation and place as the last walk read them (the net's line).
+    std::string StateLine(std::uint64_t actor) const;
 
     // Lines for the log since the last call (first sightings, first applies).
     std::vector<std::string> TakeNotes();
@@ -1338,6 +1346,7 @@ private:
         // EndSession until its one re-choice or restart is made (since `released_at`), then forgotten.
         std::string seen_animation;
         std::optional<bool> seen_attacking;
+        std::optional<coop::protocol::Vec3> seen_position;  // build-twinrova-idle-2-0144 B2 (StateLine)
         bool released = false;
         std::uint64_t released_at = 0;
         // B3 (design-b3-skulltula 3.2): owner: our own game's last ask in each action slot since this entry became ours
@@ -1443,6 +1452,7 @@ private:
     bool Dying(std::string_view name) const;
     static bool FightRuns(const Entry& e, bool not_begun);
     std::vector<std::uint64_t> lock_clears_;  // (TakeLockClears)
+    std::uint64_t sister_attacks_ = 0;        // (TakeSisterAttackStarts)
     std::vector<std::string> not_begun_;  // the bodies whose fight has not begun here (SetNotBegun)
     bool NotBegun(std::string_view name) const;
     std::vector<std::uint64_t> parts_dying_;  // fix-discord-u16-b1 (SetPartsDying)

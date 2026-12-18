@@ -142,6 +142,16 @@ std::vector<Key> LockKeysOf(std::string_view boss) {
     return out;
 }
 
+std::vector<Key> SisterStateKeysOf(std::string_view boss) {
+    std::vector<Key> out;
+    for (const Key& k : kSisterStateKeys) {
+        if (k.boss == boss) {
+            out.push_back(k);
+        }
+    }
+    return out;
+}
+
 std::vector<Key> ReadKeysOf(std::string_view boss) {
     std::vector<Key> out;
     for (const Key& k : kReadKeys) {
@@ -287,6 +297,9 @@ void Table::Publish(std::span<const Member> members) {
             }
             for (const Key& k : LockKeysOf(m.name)) {
                 e.locks.push_back(Slot{k, 0, 0});  // build-twinrova-sisters-idle-0144
+            }
+            for (const Key& k : SisterStateKeysOf(m.name)) {
+                e.states.push_back(Slot{k, 0, 0});  // build-twinrova-idle-2-0144 B2
             }
         } else if (e.member.role != m.role) {
             e.todo.clear();
@@ -564,6 +577,9 @@ bool Table::FindBoard(CoopPuppet::Guest& guest, Entry& e) {
     for (Slot& s : e.locks) {
         s.name_at = 0;
     }
+    for (Slot& s : e.states) {
+        s.name_at = 0;
+    }
     for (const Kind kind : {Kind::s32, Kind::boolean}) {
         const bool is_s32 = kind == Kind::s32;
         std::int32_t names = 0;
@@ -580,8 +596,8 @@ bool Table::FindBoard(CoopPuppet::Guest& guest, Entry& e) {
         if (!guest.Read(names_at, at.data(), at.size() * sizeof(std::uint64_t))) {
             continue;
         }
-        for (std::vector<Slot>* list : {&e.slots, &e.watch, &e.reads, &e.asks, &e.merges,
-                                        &e.locks}) {  // (adult2 P0: watched; 6a: read; asks; merge; lock)
+        for (std::vector<Slot>* list : {&e.slots, &e.watch, &e.reads, &e.asks, &e.merges, &e.locks,
+                                        &e.states}) {  // (adult2 P0: watched; 6a: read; asks; merge; lock; B2 state)
             for (Slot& s : *list) {
                 if (s.key.kind != kind) {
                     continue;
@@ -1305,17 +1321,50 @@ std::uint64_t Table::ForceMerge(std::string_view name) {
 
 void Table::LockOf(CoopPuppet::Guest& guest, Entry& e) {
     e.lock_last.reset();
+    e.state_last.assign(e.states.size(), std::nullopt);
     if (e.locks.empty()) {
         return;
     }
     (void)FindBoard(guest, e);
-    if (e.blackboard == 0 || e.locks.front().name_at == 0) {
+    if (e.blackboard == 0) {
         return;
     }
-    const std::optional<BrainState> read = ReadValues(guest, e, e.locks);
-    if (const BrainValue* v = read ? ValueOf(*read, e.locks.front().key.id) : nullptr; v != nullptr) {
-        e.lock_last = v->value != 0;
+    if (e.locks.front().name_at != 0) {
+        const std::optional<BrainState> read = ReadValues(guest, e, e.locks);
+        if (const BrainValue* v = read ? ValueOf(*read, e.locks.front().key.id) : nullptr; v != nullptr) {
+            e.lock_last = v->value != 0;
+        }
     }
+    // build-twinrova-idle-2-0144 B2: her state bools, read with the flag (only keys found: one not found stays ?).
+    std::vector<Slot> found;
+    for (const Slot& s : e.states) {
+        if (s.name_at != 0) found.push_back(s);
+    }
+    if (found.empty()) {
+        return;
+    }
+    const std::optional<BrainState> read = ReadValues(guest, e, found);
+    for (std::size_t i = 0; read && i < e.states.size(); ++i) {
+        if (const BrainValue* v = e.states[i].name_at != 0 ? ValueOf(*read, e.states[i].key.id) : nullptr) {
+            e.state_last[i] = v->value != 0;
+        }
+    }
+}
+
+std::string Table::SisterStateRead(std::uint64_t actor) const {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    if (it == entries_.end()) {
+        return "not listed";
+    }
+    const Entry& e = it->second;
+    const auto bit = [](const std::optional<bool>& v) { return std::string(!v ? "?" : *v ? "1" : "0"); };
+    static constexpr std::array<const char*, 4> kNames{"main", "pre", "interval", "start-anime"};
+    std::string out;
+    for (std::size_t i = 0; i < kNames.size(); ++i) {
+        out += std::string(kNames[i]) + "=" + bit(i < e.state_last.size() ? e.state_last[i] : std::nullopt) + " ";
+    }
+    return out + "lock=" + bit(e.lock_last);
 }
 
 bool Table::ClearLock(std::uint64_t actor) {
