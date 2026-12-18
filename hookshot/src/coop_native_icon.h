@@ -52,7 +52,9 @@ inline constexpr std::size_t kScratchBytes = kNameAt + addr::kNameCap;
 // under kMinBlock (the game does not check its make's result): no make, names only. note: the heap's line for the log
 // (with its class, size and, where the class is known, free and largest block), or why there is none. Build e0f3ccfa
 // only: the callers run on that build alone (their screens are made only there).
+// Its name in every log (main+0x4bf72c8's class, whose free size is not read): another name = no make.
 inline constexpr std::uint64_t kMinBlock = 64 * 1024;
+inline constexpr std::string_view kHeapName = "StaticScreenHeap";
 struct PictureHeap {
     std::uint64_t heap = 0;
     std::string note;
