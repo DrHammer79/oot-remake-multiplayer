@@ -217,8 +217,9 @@ struct Shared {
     bool revive_said = false;                 // (pad_mutex) R4's line said for this revive hold
     // The swap strip (coop_enemy_forms_ui.h), while the game's banner can show it (`can_show`, from DrawScene).
     std::atomic<bool> can_show{false};
-    // The strip's own arming (review-a105-4 d): the frame's StickArmed without its "a form is on" pass through menus
-    // and events, so a hold in the pause menu or an event never opens the strip, in a form too.
+    // The strip's own arming (review-a105-4 d): the frame's StickArmed, never under a menu or an event, so a hold in the
+    // pause menu or an event never opens the strip, in a form too (StickArmed answers the same since
+    // fix-form-leave-under-menu-0144; kept as its own flag for the strip).
     std::atomic<bool> strip_armed{false};
     ui::Strip strip;                    // (pad_mutex)
     std::vector<ui::Entry> entries{ui::Entry{}};  // (pad_mutex) the frame's strip, Link first
