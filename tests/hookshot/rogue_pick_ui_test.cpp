@@ -651,3 +651,74 @@ TEST_CASE("rca-trial-pick-picture-0144 fault 12: every row of the table has a pi
     CHECK(ru::NoPictureLine(0, "?").empty());
     CHECK(ru::NoPictureLine(lv::kGrantHeart, "Heart Container").empty());   // (a row with a picture: no line)
 }
+
+TEST_CASE("design-trial-pictures-0145: the pack's made pictures (PackPictures, PictureFor, PackLine)") {
+    namespace lv = CoopRogueLevel;
+    namespace ar = CoopRogueArsenal;
+    // PackPictures: the "pick_icons" list, as PackMarks reads its own.
+    CHECK(ru::PackPictures(R"({"maps": 3, "pick_icons": ["CoopPick_Heart", "CoopPick_MagicJar_Large"], "x": 1})") ==
+          std::vector<std::string>{"CoopPick_Heart", "CoopPick_MagicJar_Large"});
+    CHECK(ru::PackPictures(R"({"maps": 3, "talk_marks": ["typing"]})").empty());   // (an older pack: no key)
+    CHECK(ru::PackPictures(R"({"pick_icons": []})").empty());
+    CHECK(ru::PackPictures(R"({"pick_icons": ["CoopPick_Heart", "CoopPick_Ma)").empty());   // (broken: no end)
+    CHECK(ru::PackPictures(R"({"pick_icons": ["CoopPick_Heart, "x"]})").empty());          // (broken: odd quotes)
+    CHECK(ru::PackPictures(R"({"pick_icons": "CoopPick_Heart"})").empty());               // (not a list)
+    CHECK(ru::PackPictures(R"({"pick_icons": ["CoopPick_Heart"], "other": ["CoopPick_MagicJar_Small"]})") ==
+          std::vector<std::string>{"CoopPick_Heart"});   // (only its own list)
+
+    const auto id_of = [](std::string_view row) {
+        for (std::size_t i = 0; i < ar::kRows.size(); ++i) {
+            if (ar::kRows[i].id == row) return static_cast<std::uint8_t>(i + 1);
+        }
+        return std::uint8_t{0};
+    };
+    struct Case {
+        std::uint8_t id;
+        std::string_view made;   // ("" : a KEEP row)
+    };
+    const std::vector<Case> rows{
+        {lv::kGrantHeart, "CoopPick_HeartContainer"}, {id_of("heart_vessel"), "CoopPick_HeartContainer"},
+        {lv::kFillerHeart, "CoopPick_Heart"},         {lv::kFillerMagic, "CoopPick_MagicJar_Small"},
+        {id_of("magic_font"), "CoopPick_MagicJar_Large"},
+        {lv::kFillerAmmo, ""},                        {id_of("fairys_favor"), ""},
+        {id_of("fairy_fountain"), ""},                {id_of("embrace"), ""},
+        {id_of("great_fairys_gift"), ""},             {id_of("fortitude"), ""},
+        {id_of("magnet"), ""},                        {id_of("swiftness"), ""},
+    };
+    REQUIRE(rows.size() == 13);
+    const std::vector<std::string> none;
+    const std::vector<std::string> full{"CoopPick_HeartContainer", "CoopPick_Heart", "CoopPick_MagicJar_Small",
+                                        "CoopPick_MagicJar_Large"};
+    const std::vector<std::string> heart_only{"CoopPick_Heart"};
+    int made = 0;
+    for (const auto& c : rows) {
+        CAPTURE(int(c.id));
+        REQUIRE(c.id != 0);
+        CHECK_FALSE(ru::PictureOf(c.id, 1).empty());
+        CHECK(ru::PictureFor(c.id, 1, none) == ru::PictureOf(c.id, 1));
+        CHECK(ru::PictureFor(c.id, 1, full) == (c.made.empty() ? ru::PictureOf(c.id, 1) : c.made));
+        CHECK(ru::PictureFor(c.id, 1, heart_only) ==
+              (c.made == "CoopPick_Heart" ? std::string_view("CoopPick_Heart") : ru::PictureOf(c.id, 1)));
+        made += c.made.empty() ? 0 : 1;
+    }
+    CHECK(made == 5);
+    // A listed name that is no made name of ours is ignored (here or on another row).
+    const std::vector<std::string> odd{"CoopPick_Sword", "Item_Bomb", "CoopForm_Octorok"};
+    for (const auto& c : rows) CHECK(ru::PictureFor(c.id, 1, odd) == ru::PictureOf(c.id, 1));
+    CHECK(ru::PictureFor(lv::kGrantBow, 2, full) == ru::PictureOf(lv::kGrantBow, 2));   // (a non-stand-in row)
+    CHECK(ru::PictureFor(0, 1, full).empty());
+
+    // The start line.
+    CHECK(ru::PackLine(none) == "rogue: pick screen: pack pictures 0 of 4 (older pack: stand-ins)");
+    CHECK(ru::PackLine(odd) == "rogue: pick screen: pack pictures 0 of 4 (older pack: stand-ins)");
+    CHECK(ru::PackLine(full) == "rogue: pick screen: pack pictures 4 of 4 (CoopPick_HeartContainer, CoopPick_Heart, "
+                                "CoopPick_MagicJar_Small, CoopPick_MagicJar_Large)");
+    CHECK(ru::PackLine({"CoopPick_MagicJar_Large", "x", "CoopPick_Heart"}) ==
+          "rogue: pick screen: pack pictures 2 of 4 (CoopPick_Heart, CoopPick_MagicJar_Large)");
+
+    // The module's list for this start: empty until set (the stand-ins), then what was set.
+    CHECK(ru::Pack().empty());
+    ru::SetPack(heart_only);
+    CHECK(ru::Pack() == heart_only);
+    ru::SetPack({});
+}

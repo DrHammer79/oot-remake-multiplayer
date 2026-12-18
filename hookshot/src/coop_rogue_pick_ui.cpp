@@ -74,9 +74,16 @@ std::string NameOf(std::uint8_t id) {
     return "?";
 }
 
+// (design-trial-pictures-0145: the dev rows that are a real grant or filler, by its id: their picture is PictureFor's, the
+// pack-made one when listed; the stand-in of each equals its kDevPictures entry. 0: a weapon row, kDevPictures alone.)
+constexpr std::array<std::uint8_t, kDevTable.size()> kDevRealIds{
+    0, 0, 0, 0, lv::kGrantHeart, lv::kGrantMagic, lv::kFillerHeart, lv::kFillerMagic, lv::kFillerAmmo};
+
 std::string DevPictureOf(std::uint8_t id) {
     for (std::size_t i = 0; i < kDevTable.size(); ++i) {
-        if (kDevTable[i].id == id) return kDevPictures[i];
+        if (kDevTable[i].id != id) continue;
+        if (kDevRealIds[i] != 0) return std::string(PictureFor(kDevRealIds[i], 1, Pack()));
+        return kDevPictures[i];
     }
     return {};
 }
@@ -100,32 +107,56 @@ std::string LineText(int line, int box) {
 // container, a refill or a stat, so those rows show the nearest of its own icons, the stand-ins below.
 namespace {
 
-// Stand-ins (rca-trial-pick-picture-0144): one line per row, so a later real picture (a pack-made heart) is a one-line
-// swap. Grants and fillers by id, arsenal rows by their id.
-constexpr std::array<std::pair<std::uint8_t, std::string_view>, 4> kStandInGrants{{
-    {lv::kGrantHeart, "Item_Bottle_RedPotion"},
-    {lv::kFillerHeart, "Item_Bottle_Milk"},
-    {lv::kFillerMagic, "Item_Bottle_GreenPotion"},
-    {lv::kFillerAmmo, "Item_Quiver_Small"},
+// Stand-ins (rca-trial-pick-picture-0144): one line per row. design-trial-pictures-0145 section 3.1: a row's "made" name is
+// the pack-made picture (tools/puppet_pack/pick_icons.py, UI/Tex/Icon/CoopPick_<X> from the player's own romfs) shown in
+// place of the stand-in when the pack lists it in coop_puppet.json "pick_icons" (PictureFor); "" = KEEP (the stand-in
+// already reads right). Grants and fillers by id, arsenal rows by their id.
+template <typename Row>
+struct StandIn {
+    Row row;
+    std::string_view stand_in;
+    std::string_view made;
+};
+constexpr std::array<StandIn<std::uint8_t>, 4> kStandInGrants{{
+    {lv::kGrantHeart, "Item_Bottle_RedPotion", kMadeHeartContainer},
+    {lv::kFillerHeart, "Item_Bottle_Milk", kMadeHeart},
+    {lv::kFillerMagic, "Item_Bottle_GreenPotion", kMadeMagicJarSmall},
+    {lv::kFillerAmmo, "Item_Quiver_Small", ""},
 }};
-constexpr std::array<std::pair<std::string_view, std::string_view>, 9> kStandInRows{{
-    {"heart_vessel", "Item_Bottle_RedPotion"},
-    {"magic_font", "Item_Bottle_GreenPotion"},
-    {"fairys_favor", "Item_Bottle_Fairy"},
-    {"fairy_fountain", "Item_Bottle_Fairy"},
-    {"embrace", "Item_Bottle_Fairy"},
-    {"great_fairys_gift", "Item_Bottle_BluePotion"},
-    {"fortitude", "Weapon_Shield_Hylian"},
-    {"magnet", "Weapon_Lure"},
-    {"swiftness", "Armor_Child_Mask_Bunny"},
+constexpr std::array<StandIn<std::string_view>, 9> kStandInRows{{
+    {"heart_vessel", "Item_Bottle_RedPotion", kMadeHeartContainer},
+    {"magic_font", "Item_Bottle_GreenPotion", kMadeMagicJarLarge},
+    {"fairys_favor", "Item_Bottle_Fairy", ""},
+    {"fairy_fountain", "Item_Bottle_Fairy", ""},
+    {"embrace", "Item_Bottle_Fairy", ""},
+    {"great_fairys_gift", "Item_Bottle_BluePotion", ""},
+    {"fortitude", "Weapon_Shield_Hylian", ""},
+    {"magnet", "Weapon_Lure", ""},
+    {"swiftness", "Armor_Child_Mask_Bunny", ""},
 }};
+
+// The made name of a row ("" : none, a KEEP row or not a stand-in row).
+std::string_view MadeOf(std::uint8_t id) {
+    for (const auto& s : kStandInGrants) {
+        if (s.row == id) return s.made;
+    }
+    const std::string_view a = lv::ArsenalId(id);
+    if (a.empty()) return {};
+    for (const auto& s : kStandInRows) {
+        if (s.row == a) return s.made;
+    }
+    return {};
+}
+
+std::mutex g_pack_mutex;
+std::vector<std::string> g_pack;   // (this start's "pick_icons"; empty until SetPack: the stand-ins)
 
 }  // namespace
 
 std::string_view PictureOf(std::uint8_t id, int level) {
     const int l = std::max(level, 1);
-    for (const auto& [grant, icon] : kStandInGrants) {
-        if (grant == id) return icon;
+    for (const auto& s : kStandInGrants) {
+        if (s.row == id) return s.stand_in;
     }
     switch (id) {
     case lv::kGrantMagic: return l >= 2 ? "Item_FairyBless_MPDouble" : "Item_FairyBless_MP";
@@ -223,8 +254,8 @@ std::string_view PictureOf(std::uint8_t id, int level) {
     for (const auto& [row, icon] : kArsenal) {
         if (a == row) return icon;
     }
-    for (const auto& [row, icon] : kStandInRows) {
-        if (a == row) return icon;
+    for (const auto& s : kStandInRows) {
+        if (a == s.row) return s.stand_in;
     }
     return {};
 }
@@ -236,6 +267,60 @@ std::string NoPictureLine(std::uint8_t id, std::string_view name) {
     std::lock_guard lock(mutex);
     if (std::exchange(said[id], true)) return {};
     return "rogue: pick screen: no picture for kind " + std::to_string(id) + " " + std::string(name);
+}
+
+std::vector<std::string> PackPictures(std::string_view manifest) {
+    constexpr std::string_view key = "\"pick_icons\"";
+    const auto at = manifest.find(key);
+    if (at == std::string_view::npos) return {};
+    const auto open = manifest.find_first_not_of(" \t\r\n:", at + key.size());
+    if (open == std::string_view::npos || manifest[open] != '[') return {};
+    const auto close = manifest.find(']', open);
+    if (close == std::string_view::npos) return {};
+    const std::string_view list = manifest.substr(open + 1, close - open - 1);
+    std::vector<std::string> out;
+    for (std::size_t i = 0;;) {
+        const auto q = list.find('"', i);
+        if (q == std::string_view::npos) break;
+        const auto e = list.find('"', q + 1);
+        if (e == std::string_view::npos) return {};   // (a broken list: none of it)
+        out.emplace_back(list.substr(q + 1, e - q - 1));
+        i = e + 1;
+    }
+    return out;
+}
+
+std::string_view PictureFor(std::uint8_t id, int level, const std::vector<std::string>& pack) {
+    const std::string_view made = MadeOf(id);
+    if (!made.empty() && std::find(pack.begin(), pack.end(), made) != pack.end()) return made;
+    return PictureOf(id, level);
+}
+
+std::vector<std::string> MadeIn(const std::vector<std::string>& pack) {
+    std::vector<std::string> out;
+    for (const std::string_view m : kMadeNames) {
+        if (std::find(pack.begin(), pack.end(), m) != pack.end()) out.emplace_back(m);
+    }
+    return out;
+}
+
+std::string PackLine(const std::vector<std::string>& pack) {
+    const auto made = MadeIn(pack);
+    std::string line = "rogue: pick screen: pack pictures " + std::to_string(made.size()) + " of " +
+                       std::to_string(kMadeNames.size()) + " (";
+    if (made.empty()) return line + "older pack: stand-ins)";
+    for (std::size_t i = 0; i < made.size(); ++i) line += (i ? ", " : "") + made[i];
+    return line + ")";
+}
+
+void SetPack(std::vector<std::string> pack) {
+    std::lock_guard lock(g_pack_mutex);
+    g_pack = std::move(pack);
+}
+
+std::vector<std::string> Pack() {
+    std::lock_guard lock(g_pack_mutex);
+    return g_pack;
 }
 
 namespace {

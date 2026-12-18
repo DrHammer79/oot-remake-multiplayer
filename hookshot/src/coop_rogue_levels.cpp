@@ -151,11 +151,12 @@ pk::Pick RollPick(const Levels& L, const CoopRogue::RunInfo& info, int level, st
     const lv::Me me = lv::MeOf(L.picks, age, held.hearts_low, held.levels, held.items);   // (items: item upgrades)
     const auto offers = lv::Roll(info.seed, CoopModData::MyNumber(), level, reroll, me, lv::Table());
     pk::Pick p{level, offers, {}, {}, {}};
+    const std::vector<std::string> pack = CoopRoguePickUi::Pack();   // (design-trial-pictures-0145: made pictures, local)
     for (const auto& o : offers) {
         const lv::Row* r = lv::Find(o.id);
         p.names.push_back(r != nullptr ? OfferName(me, *r) : std::string("?"));
         const int becomes = r != nullptr ? std::min(me.Owned(o.id) + 1, r->max_level) : 1;
-        p.pictures.emplace_back(CoopRoguePickUi::PictureOf(o.id, becomes));
+        p.pictures.emplace_back(CoopRoguePickUi::PictureFor(o.id, becomes, pack));
         if (p.pictures.back().empty()) {   // (fault 12: never silent)
             if (const auto line = CoopRoguePickUi::NoPictureLine(o.id, p.names.back()); !line.empty()) Log(line);
         }
