@@ -9,8 +9,8 @@
 // Game Over is not up; it shows:
 //   T_Text_00:            "Wave 7   Time 12:34   Defeated 85   Level 6"
 //   T_RogueResult_00..03: one line per player, "Saria: 5 picks" (up to 4), T_RogueResult_04: "+2 more".
-// A closes it (every other button and both sticks are held from Link while it is up; the A that closed it is held
-// until let go); then it is unloaded and my picks value (MOD_DATA coop/rogue) is cleared. The run leaving
+// A closes it (every other button and both sticks are held from Link while it is up; every button down at the close,
+// the A that closed it too, is held until let go); then it is unloaded and my picks value (MOD_DATA coop/rogue) is cleared. The run leaving
 // over/result closes it too.
 #pragma once
 
@@ -52,16 +52,23 @@ bool Want(bool over, CoopRogueScreens::State result, CoopRogueScreens::State pic
           bool game_over);
 
 // The card's pad (pure): while open every button and both sticks are held; A (pressed after the card opened) closes
-// it, and that A stays held until it is let go.
+// it. Every button down when it closes (by that A, or by Close() from outside under a hold) stays held until that
+// button is let go (fix-form-held-rearm-0144 F1, the pick screen's rule coop_rogue_pick.h held_after_): a B / Y / X /
+// ZR / stick press held over the close is no new press for the forms or Link. Never opened: the pad as it came.
 inline constexpr std::uint64_t kPadA = 1ull << 0;
 class Pad {
 public:
     void Open() {
         open_ = true;
         armed_ = false;
+        down_ = 0;
     }
-    void Close() { open_ = false; }
+    void Close() {
+        if (open_) held_after_ = down_;   // (closed from outside under a hold: that hold stays ours too)
+        open_ = false;
+    }
     bool IsOpen() const { return open_; }
+    bool Holding() const { return held_after_ != 0; }   // (a button down at the close not let go yet)
     std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]);
     bool TakeClosed() {
         const bool c = closed_;
@@ -70,7 +77,9 @@ public:
     }
 
 private:
-    bool open_ = false, armed_ = false, closed_ = false, hold_a_ = false;
+    bool open_ = false, armed_ = false, closed_ = false;
+    std::uint64_t held_after_ = 0;   // down at the close: kept from Link until let go, each button by itself
+    std::uint64_t down_ = 0;         // down at the open card's last read (Close() from outside)
 };
 
 }  // namespace CoopRogueResult
