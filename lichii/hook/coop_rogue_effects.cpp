@@ -88,8 +88,10 @@ std::optional<Fire> Runner::Step(std::uint64_t now_ms, const Hold& hold, std::si
         const Row& row = *e.row;
         const auto cooldown = static_cast<std::uint32_t>(
             static_cast<std::uint64_t>(CoopRogueArsenal::At(row, row.cooldown_ms, e.level)) * cooldown_permille_ / 1000);
-        if ((row.on_ward && !ward_) || (row.on_ward_hit && !e.poked) || (e.last && now_ms - *e.last < cooldown)) {
-            continue;  // (P2: a ward combo waits on its ward; a poke waits out the least gap, kept)
+        if ((row.on_ward && !ward_) || (row.on_ward_hit && !e.poked) || (e.last && now_ms - *e.last < cooldown) ||
+            hold.Holds(row)) {
+            continue;  // (P2: a ward combo waits on its ward; a poke waits out the least gap; phase C: a row that
+                       // rests in a form; each kept)
         }
         e.poked = false;
         Fire f;
@@ -103,6 +105,17 @@ std::optional<Fire> Runner::Step(std::uint64_t now_ms, const Hold& hold, std::si
         return f;
     }
     return std::nullopt;
+}
+
+std::optional<From> FireFrom(bool in_form, const Vec3& link, std::optional<float> link_yaw,
+                             const std::optional<Vec3>& form, std::optional<float> form_yaw) {
+    if (!in_form) {
+        return From{link, link_yaw};
+    }
+    if (!form || !std::isfinite((*form)[0]) || !std::isfinite((*form)[1]) || !std::isfinite((*form)[2])) {
+        return std::nullopt;  // (never our hidden Link's place while formed)
+    }
+    return From{*form, form_yaw};
 }
 
 namespace {
