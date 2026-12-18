@@ -1008,8 +1008,53 @@ class KillOnCloseJob:
             self.added.add(pid)
             self.skipped.pop(pid, None)
         else:
-            self.skipped[pid] = "AssignProcessToJobObject refused"
+            import ctypes
+            self.skipped[pid] = "AssignProcessToJobObject refused (error %d)" % ctypes.get_last_error()
         return ok
+
+
+class ExitWatch:
+    """A handle kept on one process from the moment it is seen (Windows: SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION),
+    so its end and its exit code can be read later, also after its pid is reused (rca-server-silent-exit-0144: a server
+    killed from outside left no exit code anywhere). ended(): None while it runs (or when it could not be opened), else
+    its exit code as text ('0x...', or 'unknown' elsewhere than Windows, where only its end is seen)."""
+
+    def __init__(self, pid):
+        self.pid, self.h, self.k = pid, None, None
+        if not WINDOWS:
+            self.watching = pid_alive(pid)
+            return
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        k.WaitForSingleObject.restype = wintypes.DWORD
+        k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        k.CloseHandle.argtypes = (wintypes.HANDLE,)
+        self.k = k
+        self.h = k.OpenProcess(0x00100000 | 0x1000, False, int(pid))
+        self.watching = bool(self.h)
+
+    def ended(self):
+        if not self.watching:
+            return None
+        if not WINDOWS:
+            return None if pid_alive(self.pid) else "unknown"
+        import ctypes
+        from ctypes import wintypes
+        if self.k.WaitForSingleObject(self.h, 0) != 0:   # (not WAIT_OBJECT_0: it runs)
+            return None
+        code = wintypes.DWORD()
+        if not self.k.GetExitCodeProcess(self.h, ctypes.byref(code)):
+            return "unknown"
+        return "0x%08X" % code.value
+
+    def close(self):
+        if self.h:
+            self.k.CloseHandle(self.h)
+        self.h, self.watching = None, False
 
 
 def _win_pid_probe(pid):
