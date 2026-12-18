@@ -42,6 +42,9 @@ GLASS_ALPHA = 30     # the heart container's outer glass: a light sheen that lea
 OWN_COLOUR = ("own colour",)
 GLASS = ("glass",)
 HIDDEN = ("hidden",)
+# ("lift", k): its colour times k. Obj_Heart's _Alb peaks at 124 of 255 (the game's light and _em0 emission make it
+# a bright red); drawn flat it reads near black at card size (review-0144-hc sheet), so it is lifted by 2 (124 -> 248).
+HEART_LIFT = 2.0
 
 
 class Pick:
@@ -56,7 +59,7 @@ PICKS = (
     Pick("CoopPick_HeartContainer", "Obj_Heart_Container", "Item_Bottle_RedPotion",
          {"Mt_Heart_Container": OWN_COLOUR, "Mt_Heart_Container_Frame": ("sampler", "_e0"),
           "Mt_Heart_Container_Glass": GLASS, "Mt_Heart_Container_Glass_Inner": HIDDEN}),
-    Pick("CoopPick_Heart", "Obj_Heart", "Item_Bottle_Milk"),
+    Pick("CoopPick_Heart", "Obj_Heart", "Item_Bottle_Milk", {"Mt_Obj_Heart": ("lift", HEART_LIFT)}),
     Pick("CoopPick_MagicJar_Small", "Obj_MagicJar_Small", "Item_Bottle_GreenPotion"),
     Pick("CoopPick_MagicJar_Large", "Obj_MagicJar_Large", "Item_Bottle_GreenPotion"),
 )
@@ -98,6 +101,8 @@ def looks_for(pick, model):
             if c is None or max(c[:3]) <= 0:
                 raise PickError(f"{pick.actor}: {mat} has no colour constant")
             out[mat] = form_icons.Look(tint=tuple(x / max(c[:3]) for x in c[:3]))
+        elif isinstance(how, tuple) and len(how) == 2 and how[0] == "lift":
+            out[mat] = form_icons.Look(tint=(float(how[1]),) * 3)
         elif isinstance(how, tuple) and len(how) == 2 and how[0] == "sampler":
             out[mat] = form_icons.Look(colour_sampler=how[1])
         else:
