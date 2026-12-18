@@ -915,10 +915,12 @@ class FlagWatcher {
     Table states;                               // FLAG_STATE values (not exact)
     Table deltas;                               // host: count deltas, summed
     std::uint8_t from = 0;                      // the sender of the last kept FLAG_STATE/FLAG_RESET
+    Table live;                                 // home, before the give: values that came live (newer: they win)
   };
   Away away_;
   void keep_away(Incoming& message);              // in a run: folds one message into away_
   void give_away(std::vector<Incoming>& queue);   // home: away_ as messages, first in the frame's queue
+  void fold_live();                               // away_.live over the record's older values, then cleared
   // The chat notices (take_received).
   void note_received(const FlagKey& key, const protocol::FlagEntry& before, const protocol::FlagEntry& after);
   std::uint8_t from_ = 0;  // who sent the message being applied

@@ -5353,6 +5353,47 @@ TEST_CASE("rca-trial-outsider-flags-0144: a player's group value from the run is
   CHECK(w.stats().away_given == 1);
 }
 
+TEST_CASE("review-0144-gl: a value that came live at home before the give is not turned back by the record") {
+  TokenStore store = token_game();
+  FlagWatcher w(token_shared(), FlagRole::player);
+  w.frame(store);
+  w.set_run(true);
+  CHECK(w.receive(state({token_total(6)})));  // the group's total while we were in the run
+  CHECK(w.frame(store).empty());
+  CHECK(store.tokens() == 5);
+  w.set_run(false);
+  CHECK(w.receive(state({token_total(4)})));  // newer, live: one spent since
+  CHECK(w.frame(store).empty());              // handled live, then the baseline
+  CHECK(store.tokens() == 4);
+  CHECK(w.frame(store).empty());              // the record: 6 is older
+  CHECK(w.stats().away_given == 1);
+  CHECK(store.tokens() == 4);
+  for (int i = 0; i < 3; ++i) CHECK(w.frame(store).empty());
+  CHECK(store.tokens() == 4);
+}
+
+TEST_CASE("review-0144-gl: a second run before the give: its newer value wins over one that came live between") {
+  TokenStore store = token_game();
+  FlagWatcher w(token_shared(), FlagRole::player);
+  w.frame(store);
+  w.set_run(true);
+  CHECK(w.receive(state({token_total(6)})));
+  CHECK(w.frame(store).empty());
+  w.set_run(false);
+  CHECK(w.receive(state({token_total(4)})));  // live at home
+  CHECK(w.frame(store).empty());
+  CHECK(store.tokens() == 4);
+  w.set_run(true);                            // a run again before the record was given
+  CHECK(w.receive(state({token_total(7)})));  // newer than both
+  CHECK(w.frame(store).empty());
+  CHECK(store.tokens() == 4);
+  w.set_run(false);
+  CHECK(w.frame(store).empty());  // baseline
+  CHECK(w.frame(store).empty());  // the record
+  CHECK(store.tokens() == 7);
+  CHECK(w.stats().away_given == 1);
+}
+
 TEST_CASE("rca-trial-outsider-flags-0144: host home from a run takes its client's value and adds a guest's count once") {
   TokenStore store = token_game();
   FlagWatcher w(SharedFlags({kChest, kDoor, kTokens}), FlagRole::host);

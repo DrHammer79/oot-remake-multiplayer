@@ -593,7 +593,10 @@ void FlagWatcher::reset() {
 void FlagWatcher::set_run(bool on) {
   if (on == run_) return;
   run_ = on;
-  if (on) return;
+  if (on) {
+    fold_live();  // a run again before the record was given: what came live since home is newer than its old values
+    return;
+  }
   // Back from a run: the story save is in again. What was held for the run's time is dropped, and what the game
   // has now is the new baseline (last_ empty: the next read takes it, sends nothing). What others stated meanwhile
   // (away_) is kept over the reset and given once the baseline is read (frame()). A snapshot still in parts never
@@ -701,15 +704,28 @@ void FlagWatcher::keep_away(Incoming& message) {
   away_.reset_load = 0;
 }
 
+void FlagWatcher::fold_live() {
+  // Values that came live at home before the record was given are newer than its: given as they came (idempotent).
+  for (const auto& [key, entry] : away_.live) {
+    if (away_.snapshot) {
+      if (const auto s = away_.snapshot->find(key); s != away_.snapshot->end()) s->second = entry;
+    }
+    if (const auto e = away_.exact.find(key); e != away_.exact.end()) e->second = entry;
+    if (const auto s = away_.states.find(key); s != away_.states.end()) s->second = entry;
+  }
+  away_.live.clear();
+}
+
 void FlagWatcher::give_away(std::vector<Incoming>& queue) {
-  Away a = std::move(away_);
-  away_ = {};
   const auto list = [](const Table& t) {
     std::vector<protocol::FlagEntry> v;
     v.reserve(t.size());
     for (const auto& [key, entry] : t) v.push_back(entry);
     return v;
   };
+  fold_live();
+  Away a = std::move(away_);
+  away_ = {};
   if (role_ == FlagRole::host) {
     // Host since a change in the run: it takes no FLAG_SNAPSHOT or FLAG_RESET (handle()); their values come as
     // the group's states, the newest last.
@@ -791,6 +807,18 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
   // frames or held snapshot: what others stated meanwhile goes first, as it would have come live.
   if (away_.due && away_.read && !window_ && !settling() && !holding_ && !native_loading_ && !native_loaded_) {
     give_away(queue);
+  } else if (away_.due) {
+    // Not given yet (the baseline frame, a load window or held snapshot): what comes live now is newer than the
+    // record; given after it, the record's older value (a count total, an exact key) would turn it back.
+    for (const auto& message : queue) {
+      const std::vector<protocol::FlagEntry>* flags = nullptr;
+      if (const auto* s = std::get_if<protocol::FlagState>(&message)) flags = &s->flags;
+      if (const auto* rs = std::get_if<protocol::FlagReset>(&message)) flags = &rs->flags;
+      if (flags == nullptr) continue;
+      for (const auto& entry : *flags) {
+        if (!is_delta(entry) && listed(key_of(entry))) away_.live[key_of(entry)] = entry;
+      }
+    }
   }
   for (auto& message : queue) handle(store, message, answers);
   if (holding_) {
