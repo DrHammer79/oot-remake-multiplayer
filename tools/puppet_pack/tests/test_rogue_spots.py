@@ -122,6 +122,37 @@ class TrialSpotsTest(unittest.TestCase):
         self.assertEqual(short["StalfosWeakStage"], (0, 0))
         self.assertIn("HyruleField_Adult", short)
 
+    def test_room_keeps_only_markers_at_the_start_floor_height(self):
+        # build-trial-arena-2-0145: GanondorfStage has two markers 13-14 m under its floor; a sealed room keeps only
+        # floor markers within HEIGHT_M of its start's height.
+        found = rs.arenas({"GanondorfStage": [
+            actor("StartPos", 0.0, 171.0, 0.0),
+            actor("Obj_InsideGanonCastle_BrokenFloor_A", 10.0, 171.0, 0.0),
+            actor("Obj_InsideGanonCastle_BrokenFloor_A", 20.0, 172.9, 0.0),  # 1.9 m up: kept
+            actor("DestinationAnchor", 0.0, 157.6, -30.0, [0.0, 0.0, 0.0]),  # 13.4 m under: dropped
+            actor("WarpSafePosAnchor", -10.0, 156.6, 0.0),                   # 14.4 m under: dropped
+        ]})
+        self.assertEqual([p for p, _ in dict(found)["GanondorfStage"]],
+                         [(0.0, 171.0, 0.0), (10.0, 171.0, 0.0), (20.0, 172.9, 0.0)])
+
+    def test_generated_table_sealed_rooms_on_their_floor(self):
+        # The committed lichii/hook/coop_rogue_spots.inc (regenerated from the game's Banc): GanondorfStage keeps
+        # 24+ points, all within HEIGHT_M of its start (coop_start_points.inc 171.05); BarinadeStage as before.
+        import re
+        hook = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
+                            "lichii", "hook")
+        with open(os.path.join(hook, "coop_rogue_spots.inc"), encoding="utf-8") as fh:
+            text = fh.read()
+        rows = re.findall(r"^    \{(-?[\d.]+)f, (-?[\d.]+)f, (-?[\d.]+)f, (-?[\d.]+)f, (-?[\d.]+)f\},", text, re.M)
+        ranges = {name: (int(a), int(b)) for name, a, b in re.findall(r'^    \{"(\w+)", (\d+), (\d+)\},', text, re.M)}
+        a, b = ranges["GanondorfStage"]
+        self.assertGreaterEqual(b - a, 24)
+        self.assertTrue(all(abs(float(y) - 171.05) <= 2.0 for _, y, _, _, _ in rows[a:b]))
+        a, b = ranges["BarinadeStage"]
+        self.assertEqual(rows[a:b], [("41.928", "102.210", "-94.742", "0.000", "-1.000"),
+                                     ("42.268", "102.017", "-112.102", "-0.000", "1.000"),
+                                     ("42.397", "102.011", "-104.222", "-0.000", "-1.000")])
+
 
 if __name__ == "__main__":
     unittest.main()
