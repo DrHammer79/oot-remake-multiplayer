@@ -432,6 +432,8 @@ foreach ($c in @(
     @{ l = '[hos host] coop: lift: our held Link''s own PreAbyss (the game''s void-out reaction) not taken: it is in P2''s hands (place not read)'; r = $true }
     @{ l = '[hos host] coop: puppet: P2 Carry_Pvp made (actor 0x2ade188, state 3) but not run by the game after 10000 ms: kept and waited for (not a failed create)'; r = $true }
     @{ l = '[hos host] coop: puppet: P1 Dm_Npc_Navi_Look1 made (actor 0x2ade190, state 5) but not run by the game after 10000 ms: kept and waited for (not a failed create)'; r = $true }
+    @{ l = '[hos host] coop: bosses: Enemy_DungeonBoss_Dodongo: aim slot 1: owner (9.2, 73.4, -77.6), ours before (0.0, 0.0, 0.0): ours: no place: not written (it aims as its own)'; r = $true }
+    @{ l = '[hos host] coop: bosses: Enemy_DungeonBoss_Dodongo: aim slot 1: owner (9.2, 73.4, -77.6), ours before (0.0, 0.0, 0.0): ours: write failed: not written (it aims as its own)'; r = $false }
     @{ l = '[hos host] coop: puppet: P1: actor 0x12 is a stray (its create timed out): deleted'; r = $false }
     @{ l = '[hos host] warning: coop: native player: P2''s real Player was made but not run by the game in 10000 ms, 3x: P2''s copy is the plain puppet until our next zone load (failure 1 of 3 this session) (the other players keep theirs)'; r = $false }
     @{ l = '[hos host] coop: lift: our held Link''s own PreAbyss (the game''s void-out reaction) not taken: something else failed'; r = $false }
