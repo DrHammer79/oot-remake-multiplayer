@@ -154,6 +154,9 @@ constexpr std::uint64_t kTitleLoadMs = 180000;   // Start on the title: the stor
 constexpr std::uint64_t kPollMs = 250;
 std::uint64_t g_poll_at = 0;      // (the emulator thread only: Frame before its lock)
 std::uint32_t g_done_run_id = 0;  // a guest: the run it has left (the host's value for it is not taken again)
+// rca-trial-stale-run-rejoin-0144: an owner its session names a guest: since when another player hosts (OwnerUnderHost)
+bool g_other_host = false;
+std::uint64_t g_other_host_at = 0;
 CoopRogue::MeInfo g_me_sent;      // trial_me as last set
 bool g_me_set = false;
 std::uint64_t g_me_at = 0;
@@ -1011,10 +1014,47 @@ void GuestAgain(State& s, std::uint64_t now) {
     Log("run: again (guest, run " + std::to_string(g_run.Now(now).run_id) + "): to the title");
 }
 
+// rca-trial-stale-run-rejoin-0144: we own a run (solo / host) and the session names another player host (we came back
+// as a guest: the server was lost and a friend rejoined first, or our link dropped long enough for a migration). The
+// host runs our run (it took it over while we were gone): we follow it as a mirror (the guest's rules from here);
+// another run of its own, or none for kOtherHostMs: our run ends, the owner's own end (RunFrame: the trip home, the
+// kit's check once, the cleared value once). 'Another host' is positive (CoopRogue::OwnerUnderHost): never while
+// reconnecting, never when we host again (the run goes on and is published again, as before).
+void OwnerUnderHostFrame(const State& s, std::uint64_t now, bool live) {
+    const CoopLobby::Seen seen = CoopLobby::Now();
+    const bool connected = live && seen.connected;
+    if (!connected || seen.host == 0 || seen.host == seen.self) {
+        g_other_host = false;
+        return;
+    }
+    if (!g_other_host) {
+        g_other_host = true;
+        g_other_host_at = now;
+    }
+    const auto in = HostRun();
+    const auto r = g_run.Now(now);
+    const std::uint64_t since = now >= g_other_host_at ? now - g_other_host_at : 0;
+    const auto u = CoopRogue::OwnerUnderHost(g_run.Owner(), r.state, connected, seen.host, seen.self, in, r.run_id, since);
+    if (s.step != Step::idle) return;   // (a trip of ours under way: acted on once it is done)
+    const std::string who = "player " + std::to_string(seen.host);
+    if (u == CoopRogue::UnderHost::follow) {
+        Log("run: " + who + " hosts our run now: we follow it (run " + std::to_string(r.run_id) + ", " +
+            CoopRogue::StateName(in->state) + ", wave " + std::to_string(in->wave) + ")");
+        g_run.Mirror(*in, now);
+        g_other_host = false;
+    } else if (u == CoopRogue::UnderHost::end) {
+        Log("run: our session changed (" + who + " hosts, run " + std::to_string(r.run_id) +
+            " is not its): our run ends, the trip home");
+        g_run.End(now);
+        g_other_host = false;
+    }
+}
+
 // Each busy frame (under g_mutex): the host's trial_run mirrored, migration, our own end, a guest's trips.
 void SessionFrame(State& s, std::uint64_t now) {
     using RS = CoopRogue::RunState;
     const bool live = CoopSave::SessionLive();
+    if (g_run.Idle() || !g_run.Owner()) g_other_host = false;
     if (!g_run.Idle() && !g_run.Owner()) {
         if (!live) {
             Log("run: our connection is gone: our run ends (a disconnect), the trip home");
@@ -1032,7 +1072,11 @@ void SessionFrame(State& s, std::uint64_t now) {
             return;
         }
     }
-    if (!live || WeHost() || (!g_run.Idle() && g_run.Owner())) return;
+    if (!g_run.Idle() && g_run.Owner()) {
+        OwnerUnderHostFrame(s, now, live);
+        return;
+    }
+    if (!live || WeHost()) return;
     const auto in = HostRun();
     if (!in || in->state == RS::idle) {
         // (the host cleared its value, or none has come: the 10 s rule)

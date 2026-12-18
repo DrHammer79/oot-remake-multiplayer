@@ -805,13 +805,18 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         out.push_back({res, Act::kTrialInfo, {}});
         if (t.record) out.push_back({Note("A new record!"), Act::kTrialInfo, {}});
     }
-    if (Guest()) {
+    // rca-trial-stale-run-rejoin-0144: whoever is in a run has a row home. A guest that owns its run (back in the
+    // session after a lost server or link, another player hosting) keeps End run (Back at the result), never Again or
+    // Start run; the guest's page is for the host's run only.
+    if (Guest() && !(TrialOn() && t.own)) {
         // (design-official-game-host-rows-0145: a server with no hosting game counts no run: nobody starts one there)
         out.push_back({Note(session_.no_host ? "Not in a game without a host." : "The host starts the run."), Act::kNone, {}});
         return;
     }
     if (session_.trial.state == 5) {
-        out.push_back({Action("Again", ""), Act::kTrialAgain, "A fresh run from wave 1, with the starter kit again."});
+        if (!Guest()) {
+            out.push_back({Action("Again", ""), Act::kTrialAgain, "A fresh run from wave 1, with the starter kit again."});
+        }
         out.push_back({Action("Back", ""), Act::kTrialBack, "Back to your story file as it was saved."});
         return;
     }
@@ -3087,7 +3092,8 @@ void Menu::Decide(Act act) {
         }
         break;
     case Act::kTrialEnd:
-        if (TrialOn() && !Guest()) request_ = Request{Request::Kind::kTrialEnd, {}};
+        // (rca-trial-stale-run-rejoin-0144: a guest that owns its run too)
+        if (TrialOn() && (!Guest() || session_.trial.own)) request_ = Request{Request::Kind::kTrialEnd, {}};
         break;
     case Act::kTrialArena: Change(act, 1); break;   // (design-rogue-field-arena F1: A turns it as Right does)
     case Act::kTrialInfo: break;   // (read only)
@@ -3095,7 +3101,9 @@ void Menu::Decide(Act act) {
         if (session_.trial.state == 5 && !Guest()) request_ = Request{Request::Kind::kTrialAgain, {}};
         break;
     case Act::kTrialBack:
-        if (session_.trial.state == 5 && !Guest()) request_ = Request{Request::Kind::kTrialEnd, {}};
+        if (session_.trial.state == 5 && (!Guest() || session_.trial.own)) {
+            request_ = Request{Request::Kind::kTrialEnd, {}};
+        }
         break;
     case Act::kPasteJoin:   // (the clipboard; Paste joins at once when it held a code or an address)
         paste_join_ = true;

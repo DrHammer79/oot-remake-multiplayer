@@ -472,6 +472,7 @@ struct World {
             g_state = State{}, g_run = CoopRogue::Run{}, g_in_arena = false, g_said_state = RS::idle;
             g_busy = false, g_base = Base{}, g_problem_at = 0, g_done_run_id = 0, g_me_set = false, g_poll_at = 0;
             g_view_on = false, g_view.reset(), g_local_frames = 0, g_local_since = 0;
+            g_other_host = false, g_other_host_at = 0;
         }
         CoopRogue::SetRunOn(false, false);
         CoopRogue::SetFlagsLocal(false);
