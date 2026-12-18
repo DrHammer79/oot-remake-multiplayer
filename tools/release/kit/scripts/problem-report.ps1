@@ -134,7 +134,7 @@ $script:ProblemRoutineRx = New-Object regex $script:ProblemRoutine, 'Compiled, I
 $script:ProblemLockRx = New-Object regex $script:ProblemLock, 'Compiled'
 # The module's own start line ("coop: build v0.14.1, protocol 25"): which module made a session. The text is the player's
 # (untrusted): only version characters and digits are taken.
-$script:ProblemModuleRx = New-Object regex 'coop: build ([A-Za-z0-9._+-]{1,40}), protocol (\d{1,4})\b'
+$script:ProblemModuleRx = New-Object regex 'coop: build (?:[A-Za-z]+ )?([A-Za-z0-9._+-]{1,40}), protocol (\d{1,4})\b'
 $script:ProblemContextRx = New-Object regex $script:ProblemContext, 'Compiled'
 $script:ProblemPairRx = New-Object regex $script:ProblemPair, 'Compiled'
 
