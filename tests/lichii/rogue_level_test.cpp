@@ -551,8 +551,10 @@ TEST_CASE("rogue level W1b: with 30 rows picked no new row is offered, my own st
     CHECK(full.rows_full);
     CHECK(lv::Weight(*lv::Find(1), full, table) > 0);
     for (const auto& r : table) {
-        if (full.Owned(r.id) == 0) CHECK(lv::Weight(r, full, table) == 0);
+        if (full.Owned(r.id) == 0 && !r.held_only) CHECK(lv::Weight(r, full, table) == 0);
     }
+    // (a held_only row, the Bottled Fairy, is given on the pick and leveled by what I hold: offered even so)
+    CHECK(lv::Weight(*lv::Find(lv::kGrantFairy), full, table) > 0);
     p.rows.pop_back();
     CHECK_FALSE(lv::MeOf(p, lv::kAgeAdult, false).rows_full);
 }
