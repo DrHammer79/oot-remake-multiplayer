@@ -5807,6 +5807,8 @@ void LocalFrameOff(Core::System& system, bool writes) {
         auto reading = full ? full : reader.read();
         if (reading) reading->event_whose = solo_whose;
         RogueSoloFrame(system, base, memory, reading);
+    } else {
+        CoopSpawn::NoTeller();  // no run: nobody tells the director our Link (a told 0 would shut its creates for good)
     }
     if (!step.Publish(CoopLocalGame::HasSeats())) return;
     if (!full) full = reader.read();   // seats came in this frame's step
