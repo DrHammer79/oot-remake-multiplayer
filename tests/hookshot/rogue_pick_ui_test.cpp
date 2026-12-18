@@ -390,6 +390,7 @@ TEST_CASE("rogue pick ui P4: the game's icon name of an offer") {
     CHECK(ru::PictureOf(lv::kGrantMagic, 2) == "Item_FairyBless_MPDouble");
     CHECK(ru::PictureOf(lv::kGrantMirrorShield, 1) == "Weapon_Shield_Mirror");
     CHECK(ru::PictureOf(lv::kGrantHeart, 1).empty());     // (the game has no heart icon: name only)
+    CHECK(ru::PictureOf(lv::kGrantFairy, 1) == "Item_Bottle_Fairy");   // (design-rogue-core-p2-rows-0145 A)
     CHECK(ru::PictureOf(lv::kFillerAmmo, 1).empty());
     CHECK(ru::PictureOf(0, 1).empty());
 }

@@ -11,7 +11,10 @@
 //    PlayerStatus.IsDefenseUP), Bow (adult) / Slingshot (child) (1: the weapon, 2/3: the medium/large quiver or bullet
 //    bag), Bomb Bag (small/medium/large), Deku (child) / Hylian / Mirror (adult) Shield; the arms (adult:
 //    Biggoron's Sword, Megaton Hammer; child: Deku Sticks with the capacity filled, Boomerang); fillers: heart refill
-//    (Life = MaxLife), magic refill (MP = MPMax), ammo refill (every owned ammo to its capacity).
+//    (Life = MaxLife), magic refill (MP = MPMax), ammo refill (every owned ammo to its capacity); Bottled Fairy
+//    (design-rogue-core-p2-rows-0145 A: the game's own bottle flags, BottleItem = Fairy in my first owned empty
+//    bottle, else in the first slot I do not own, made a bottle as the game's slot unit: StockNum + IsValid; a bottle
+//    holding anything else is never touched; held = a bottle of mine holds a fairy, coop::host::bottled_fairy).
 //  - What my game already holds counts as owned for the roll (HeldLevel): a shield the run kit gave is not offered.
 // The queue: my pick (the module's game-thread step) queues the gift; the present frame (coop_hook) writes it on the
 // next frame through the game's flag store, solo or in a session.

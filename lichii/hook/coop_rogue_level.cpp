@@ -251,6 +251,10 @@ struct Built {
         arm(kGrantHammer, kAgeAdult, "Megaton Hammer");
         arm(kGrantSticks, kAgeChild, "Deku Sticks");
         arm(kGrantBoomerang, kAgeChild, "Boomerang");
+        // design-rogue-core-p2-rows-0145 A: the Bottled Fairy (its level: a fairy in a bottle of mine now).
+        Row fairy{kGrantFairy, Kind::grant, 1, kAgesBoth, 1, 0, 0, false, "Bottled Fairy"};
+        fairy.held_only = true;
+        rows.push_back(fairy);
         rows.push_back(Row{kFillerHeart, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Heart Refill"});
         rows.push_back(Row{kFillerMagic, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Magic Refill"});
         rows.push_back(Row{kFillerAmmo, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Ammo Refill"});
@@ -337,7 +341,10 @@ Me MeOf(const Picks& p, std::uint8_t age, bool hearts_low, std::span<const std::
     me.items = items;
     me.hearts_low = hearts_low;
     me.rows_full = p.rows.size() >= kMaxPickRows;
-    for (const auto& [id, l] : p.rows) me.owned.emplace_back(id, static_cast<int>(l));
+    for (const auto& [id, l] : p.rows) {
+        if (const Row* r = Find(id); r != nullptr && r->held_only) continue;   // (the fairy: what I hold, not my takes)
+        me.owned.emplace_back(id, static_cast<int>(l));
+    }
     for (const auto& [id, l] : held) {
         if (l <= 0) continue;
         auto it = std::find_if(me.owned.begin(), me.owned.end(), [&](const auto& o) { return o.first == id; });
