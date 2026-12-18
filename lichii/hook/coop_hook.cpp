@@ -5681,6 +5681,13 @@ void RogueSoloFrame(Core::System& system, u64 base, EmulatorMemory& memory,
         LOG_INFO(Core, "coop: {}", line);  // (no chat box here)
     }
 }
+
+// rca-trial-no-enemies-0144: a solo frame with no run (none of the run's parts): nobody tells the copy director our
+// Link now, so a 0 told at the run's last load (or a session's last frame with no scene) does not shut its creates
+// for good (solo enemy forms after a run). Two atomic stores, no game read or write.
+void RogueSoloIdle() {
+    CoopSpawn::NoTeller();
+}
 }  // namespace
 
 // Split screen needs no session (docs/local-coop.md): with co-op off, the first Link is read here for local co-op's
@@ -5808,7 +5815,7 @@ void LocalFrameOff(Core::System& system, bool writes) {
         if (reading) reading->event_whose = solo_whose;
         RogueSoloFrame(system, base, memory, reading);
     } else {
-        CoopSpawn::NoTeller();  // no run: nobody tells the director our Link (a told 0 would shut its creates for good)
+        RogueSoloIdle();
     }
     if (!step.Publish(CoopLocalGame::HasSeats())) return;
     if (!full) full = reader.read();   // seats came in this frame's step
