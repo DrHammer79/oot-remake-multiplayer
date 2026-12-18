@@ -2032,6 +2032,44 @@ try {
     Remove-Item -LiteralPath $hp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# build-devlost-fault-map-0144 (patches-v4 0086): a v4 start sets RX_VK_FAULT_MAP=1 only when one of the newest 5 crash records of
+# the game folder (pending or sent) says the GPU device was lost; a value of the player's own is kept; nothing set otherwise
+$fm = Join-Path ([System.IO.Path]::GetTempPath()) ("sq-faultmap-" + [guid]::NewGuid().ToString('N'))
+$hadFm = [Environment]::GetEnvironmentVariable('RX_VK_FAULT_MAP')
+try {
+    $fmGame = Join-Path $fm 'game'
+    $fmPend = Join-Path $fmGame 'diagnostics\bug-reports\pending'
+    New-Item -ItemType Directory -Force -Path $fmPend | Out-Null
+    function New-FmRecord([string]$Name, [string]$Reason, [string]$Extra = '', [string]$Dir = $fmPend) {
+        Write-File (Join-Path $Dir $Name) "when: 2026-12-18T10:00:00Z`r`nreason: $Reason`r`nrun_id: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`r`n$Extra"
+    }
+    Remove-Item Env:\RX_VK_FAULT_MAP -ErrorAction SilentlyContinue
+    Check (-not (Set-SquadalaFaultMap @($fmGame)) -and $null -eq $env:RX_VK_FAULT_MAP) 'fault map: no record: nothing set'
+    New-FmRecord 'crash-20261218T100000Z.txt' 'exception'
+    New-FmRecord 'unclean-20261218T110000Z.txt' 'ended without a clean exit' "log_tail_device_lost: no`r`n"
+    New-FmRecord 'crash-20261218T120000Z.txt' 'exception' "note: device lost`r`n"
+    Check (-not (Set-SquadalaFaultMap @($fmGame)) -and $null -eq $env:RX_VK_FAULT_MAP) 'fault map: other reasons: nothing set'
+    New-FmRecord 'crash-20261218T130000Z.txt' 'device lost'
+    Check ((Set-SquadalaFaultMap @($fmGame)) -and $env:RX_VK_FAULT_MAP -eq '1') 'fault map: a device-lost record: RX_VK_FAULT_MAP=1'
+    $env:RX_VK_FAULT_MAP = '0'
+    Check (-not (Set-SquadalaFaultMap @($fmGame)) -and $env:RX_VK_FAULT_MAP -eq '0') 'fault map: the player''s own value is kept'
+    Remove-Item Env:\RX_VK_FAULT_MAP -ErrorAction SilentlyContinue
+    foreach ($h in 14..18) { New-FmRecord "crash-20261218T$($h)0000Z.txt" 'exception' }
+    Check (-not (Set-SquadalaFaultMap @($fmGame)) -and $null -eq $env:RX_VK_FAULT_MAP) 'fault map: only the newest 5 records count'
+    New-FmRecord 'unclean-20261218T190000Z.txt' 'ended without a clean exit' "log_tail_device_lost: yes`r`n"
+    Check ((Test-SquadalaDevLostRecent @($fmGame)) -eq $true) 'fault map: an unclean record whose log ended in a lost device counts'
+    Remove-Item -LiteralPath (Join-Path $fmPend 'unclean-20261218T190000Z.txt') -Force
+    New-FmRecord 'crash-20261218T200000Z.txt' 'device lost' '' (Join-Path $fmGame 'diagnostics\bug-reports\sent')
+    Check ((Test-SquadalaDevLostRecent @($fmGame)) -eq $true) 'fault map: a sent record counts too'
+    Check ((Test-SquadalaDevLostRecent @('', (Join-Path $fm 'none'))) -eq $false) 'fault map: no game folder: no'
+    $inst = Get-Content -LiteralPath (Join-Path $scripts 'longshot-install.ps1') -Raw
+    $at = $inst.IndexOf('Set-SquadalaFaultMap @(')
+    Check ($at -gt 0 -and $at -gt $inst.IndexOf('$env:OOT_COOP_KIT = $Kit') -and $at -lt $inst.IndexOf('Invoke-SquadalaCharacterSelect $Kit')) 'fault map: set in the v4 start, before the game is built and started'
+} finally {
+    if ($null -ne $hadFm) { $env:RX_VK_FAULT_MAP = $hadFm } else { Remove-Item Env:\RX_VK_FAULT_MAP -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $fm -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 if ($failed) { Write-Host "$failed failed"; exit 1 }
 Write-Host 'all passed'
 

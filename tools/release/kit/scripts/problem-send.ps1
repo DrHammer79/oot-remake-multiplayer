@@ -337,7 +337,7 @@ function Get-ProblemStuckLines([string[]]$Logs) {
 $script:DevLostTail = 60
 $script:DevLostGpuMax = 16
 $script:DevLostGpuFirst = @('vk: native matrix multiplies', 'vk: GPU hang watch', 'vk: RX_VK_CHECKPOINTS', 'vk: integrated GPU or AMD RDNA 3:',
-    'vk: switches set (')
+    'vk: switches set (', 'vk: fault map:')
 $script:DevLostGpuLast = @("vk: over the driver's video-memory allowance", 'mem: commit_free=', 'vk: sparse mirrors:', 'vk: imports:',
     'vk: write-backs left out', 'vk: drawn parts', 'vk: device lost: memory:', 'vk: test allowance (RX_VK_TEST_ALLOWED_FILE)')
 $script:DevLostEventMinutes = 10
