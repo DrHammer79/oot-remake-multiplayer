@@ -23,6 +23,7 @@
 #include "coop_every.h"
 #include "coop_fairy.h"
 #include "coop_hit_replay.h"
+#include "coop_link_sound.h"
 #include "coop_mod_data.h"
 #include "coop_objects.h"
 #include "coop_projectiles.h"
@@ -93,6 +94,10 @@ struct Struck {
     std::string_view of{};
     // rca-frost-real-hit-0144: a shot told by its word (its attacker is our Link): its MAKE key (ri::ShotKey); 0: none.
     std::uint64_t key = 0;
+    // P4 (U2): a hit the game counted 0 (SeeTake); 'guarded': an enemy's strike on our Link (shield / Nayru's Love):
+    // 'life' is then the STRIKING enemy's Life component and 'attacker' that enemy (the on_attacker rows' target).
+    bool zero = false;
+    bool guarded = false;
 };
 
 // The MAKE keys of a held weapon's strikes (W8), apart from each other and from a shot's address (below 2^48).
@@ -143,7 +148,11 @@ struct State {
     // The Life step's strikes and lines, said by the calc thread.
     std::deque<Struck> strikes;
     std::vector<std::string> lines;
-    std::uint64_t scale_lines = 0, blast_lines = 0, cond_lines = 0, copy_lines = 0, owner_lines = 0;
+    std::uint64_t scale_lines = 0, blast_lines = 0, cond_lines = 0, copy_lines = 0, owner_lines = 0, zero_lines = 0;
+    // P4 (U2): each Life component's last print (SeeTake), and whether our Link's Nayru's Love runs (the walk's read of
+    // the game's own timer, only while a zero row is owned).
+    ri::ZeroTakes zero;
+    bool nayru_up = false;
     // P2 (a session): a struck body's Life component -> (the item's DamageCause, when), for the objects walk's own hit
     // (TakeHitCause): it rides in our DAMAGE to the enemy's owner, or goes to our own owner path. Only for an item a
     // cond row of ours covers.
@@ -166,6 +175,7 @@ struct State {
 
 std::atomic<bool> g_armed{false};
 std::atomic<bool> g_busy{false};
+std::atomic<bool> g_zero{false};   // P4: an owned row acts on a zero take (ri::AnyZeroRow)
 
 State& TheState() {
     static State s;
@@ -218,6 +228,9 @@ void Refresh() {
     State& s = TheState();
     g_armed.store(s.loadout.Any(), std::memory_order_release);
     g_busy.store(!s.probes.empty() || s.cond_ask.has_value(), std::memory_order_release);
+    const bool zero = ri::AnyZeroRow(s.loadout.All());
+    g_zero.store(zero, std::memory_order_release);
+    if (!zero) s.zero.Clear();   // (unwatched steps learn nothing: a print kept from before would read as a new take)
 }
 
 // (s.mutex held) The walk's reads: the living enemies (as the Runner's LivingFoes: an Enemy_* actor Difficulty counts,
@@ -475,6 +488,7 @@ void Disarm() {
     s.loadout.Disarm();
     s.strikes.clear();
     s.causes.clear();
+    s.zero.Clear();
     ro::Clear();   // (the run's end: no due hit outlives it; a scene swap keeps them, Clear below)
     Refresh();
 }
@@ -575,7 +589,7 @@ std::int32_t OnHit(std::uint64_t life, std::int32_t sum, std::uint64_t attacker,
     if (ri::Strikes(s.loadout.All(), item, blow.weapon) && s.strikes.size() < kMaxStrikes) {
         const std::uint64_t now = SteadyMs();
         s.strikes.push_back(
-            Struck{life, attacker, item, now, ri::Seed(s.seed, 0, life, now), held, blow.weapon, read, {}, key});
+            Struck{life, attacker, item, now, ri::Seed(s.seed, 0, life, now), held, blow.weapon, read, {}, key, false, false});
     }
     // P2: in a session COND is the enemy owner's: the item's cause for the objects walk (TakeHitCause), only when a
     // cond row of ours covers it (none: the DAMAGE says "unknown", as before).
@@ -640,6 +654,71 @@ std::int32_t OnMadeHit(std::uint64_t life, std::int32_t sum, std::uint64_t attac
     return out;
 }
 
+bool WatchesZero() { return g_zero.load(std::memory_order_acquire); }
+
+void SeeTake(std::uint64_t life, std::int32_t sum, std::uint64_t print, bool replay,
+             const std::function<std::uint64_t()>& attacker, const std::function<std::uint32_t()>& word) {
+    if (!g_zero.load(std::memory_order_acquire) || life == 0 || print == CoopHitReplay::kNoPrint) return;
+    const bool on_link = CoopDifficulty::TheKinds().Of(life) == CoopDifficulty::Kind::our_link_life;
+    State& s = TheState();
+    std::lock_guard lock(s.mutex);
+    if (!s.zero.Took(life, print, sum, replay)) return;   // (every step learns its print: a counted hit is no zero)
+    const std::uint64_t by = attacker ? attacker() : 0;
+    if (by == 0) return;
+    ri::ZeroHit z;
+    std::uint64_t target = life;
+    if (on_link) {
+        z.on_our_link = true;
+        for (const auto& [l, a] : s.enemies) {
+            if (a == by) {
+                z.attacker_enemy = true;
+                target = l;
+                break;
+            }
+        }
+        z.nayru_up = s.nayru_up;
+    } else {
+        z.target_enemy = EnemyKind(CoopDifficulty::TheKinds().Of(life)) || s.enemies.contains(life);
+        if (!z.target_enemy) return;
+        if (const auto shot = CoopProjectiles::TheOwnShots().Find(by, CoopEvery::NowUs())) {
+            z.shot_cause = shot->cast ? std::uint8_t{12} : shot->cause;
+        } else if (const auto it = s.shots.find(by); s.solo && it != s.shots.end()) {
+            z.shot_cause = it->second.first;
+        } else if (by == s.link && s.link != 0 && word) {
+            // (a nut's flash names our Link: its strength byte 01, as OnHit; the hook's byte is in no log yet: said once)
+            const std::uint32_t w = word();
+            z.shot_cause = ri::ShotCauseOfWord(w);
+            const auto byte = static_cast<std::uint8_t>(w & 0xffu);
+            if (!z.shot_cause && s.bytes_said.size() < 16 && s.bytes_said.insert(byte).second) {
+                char b[160];
+                std::snprintf(b, sizeof b,
+                              "rogue: zero take by our Link, strength word=0x%08x (byte 0x%02x names no shot): no item",
+                              static_cast<unsigned>(w), static_cast<unsigned>(byte));
+                Line(s, b);
+            }
+        }
+    }
+    const ri::Item item = ri::AttributeZero(z);
+    if (item == ri::Item::none || s.strikes.size() >= kMaxStrikes) return;
+    const std::uint64_t now = SteadyMs();
+    s.strikes.push_back(Struck{target, by, item, now, ri::Seed(s.seed, 0, target, now), false, ri::kWeaponNone,
+                               std::nullopt, {}, 0, true, on_link});
+    // P2's session path for a hook / nut on an enemy: the item's cause rides in our DAMAGE to the enemy's owner, as
+    // OnHit's (a guarded strike has no hit of ours to carry it: its rows act in solo only, Step).
+    if (!s.solo && !on_link) {
+        ri::Hit h;
+        h.target_enemy = true;
+        h.shot_cause = z.shot_cause;
+        if (const std::uint8_t cause = ro::WireCause(h, item);
+            cause != 0 && ro::HasCond(s.loadout.All(), item, ri::kWeaponNone)) {
+            for (auto it = s.causes.begin(); it != s.causes.end();) {   // (as OnHit: stale causes go first)
+                it = now - it->second.second > kShotKeepMs ? s.causes.erase(it) : std::next(it);
+            }
+            if (s.causes.size() < kMaxStrikes) s.causes[life] = {HitCause{cause, {}}, now};
+        }
+    }
+}
+
 std::optional<std::string> OnChat(std::string_view text) {
     const auto c = ri::ParseCommand(text);
     if (!c) return std::nullopt;
@@ -690,7 +769,17 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
         }
         guest.Read(link + CoopPuppet::addr::kActorPosition, link_at.data(), sizeof link_at);
     }
+    // P4: Nayru's Love on our Link, by the game's own timer (frames left; a zero take on him then is the love's, not
+    // the shield's). Read only while a zero row is owned.
+    bool nayru_up = false;
+    if (link != 0 && WatchesZero()) {
+        float frames = 0.0f;
+        const std::uint64_t part = CoopLinkSound::PlayerPart(guest, link);
+        nayru_up = part != 0 && guest.Read(part + CoopLinkSound::addr::kNayruTimer, &frames, sizeof frames) &&
+                   std::isfinite(frames) && frames > 0.0f;
+    }
     std::lock_guard lock(s.mutex);
+    s.nayru_up = nayru_up;
     s.main = main;
     s.link = link;
     s.pieces = std::move(pieces);
@@ -748,6 +837,15 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
         const bool sword = ra::FamilyOf(k.item) == ri::Item::sword;
         const bool spin = sword && ri::IsSpin(strength);
         const bool finisher = sword && ri::IsFinisher(strength);
+        if (k.zero && Said(++s.zero_lines)) {   // (U2's check line: one per hook / nut hit, guarded strike)
+            const auto e = s.enemies.find(k.life);
+            const std::string enemy = e == s.enemies.end() ? std::string("?") : NameOf(guest, e->second);
+            if (k.guarded) {
+                LOG_INFO(Core, "coop: rogue: zero take on our Link by {} ({})", enemy, ri::NameOf(k.item));
+            } else {
+                LOG_INFO(Core, "coop: rogue: zero take {} by {}", enemy, ri::NameOf(k.item));
+            }
+        }
         const ri::Strike plan = ri::Plan(s.loadout.All(), k.item, ri::Blow{k.weapon, strength, k.of}, k.seed);
         // W8: a held weapon's MAKE key is its strike's (each kind its own Spins, renewed only by that kind of hit);
         // a shot keeps its address; a made actor's hit (W2 effect rows) its actor's: one blast per bomb.
@@ -782,8 +880,8 @@ std::vector<MakeOrder> Step(CoopPuppet::Guest& guest, std::uint64_t main, std::u
             }
         }
         for (const ri::Strike::Cond& c : plan.conds) {
-            if (c.row->on_hit.on_attacker) {
-                continue;   // (frost_guard / nayrus_rebuke: the attacker's condition waits on U2, P4)
+            if (c.row->on_hit.on_attacker != k.guarded) {
+                continue;   // (frost_guard / nayrus_rebuke: only on a guarded strike, whose 'life' is the striker's)
             }
             if (!s.solo) {   // (P2: the enemy owner's game rolls and starts it: OnHit's "sent with the hit" line)
                 continue;
@@ -821,6 +919,8 @@ void Clear() {
     std::lock_guard lock(s.mutex);
     s.strikes.clear();
     s.causes.clear();
+    s.zero.Clear();
+    s.nayru_up = false;
     s.gate.Clear();
     s.spins.Clear();
     s.finishers.Clear();

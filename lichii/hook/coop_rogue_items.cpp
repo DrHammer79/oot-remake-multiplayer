@@ -91,6 +91,36 @@ Item Attribute(const Hit& h) {
     return Item::none;
 }
 
+bool AnyZeroRow(std::span<const Owned> owned) {
+    for (const Owned& o : owned) {
+        if (o.row != nullptr && IsZeroItem(o.row->item)) return true;
+    }
+    return false;
+}
+
+bool ZeroTakes::Took(std::uint64_t life, std::uint64_t print, std::int32_t sum, bool replay) {
+    if (life == 0 || print == 0) return false;
+    const auto it = prints_.find(life);
+    if (it == prints_.end()) {
+        if (prints_.size() >= kMaxLives) prints_.clear();
+        prints_.emplace(life, print);
+        return false;
+    }
+    const bool moved = it->second != print;
+    it->second = print;
+    return moved && sum <= 0 && !replay;
+}
+
+Item AttributeZero(const ZeroHit& h) {
+    if (h.on_our_link) {
+        if (!h.attacker_enemy) return Item::none;
+        return h.nayru_up ? Item::nayrus_love : Item::shield;
+    }
+    if (!h.target_enemy || !h.shot_cause) return Item::none;
+    const Item item = ItemOfCause(*h.shot_cause);
+    return item == Item::hookshot || item == Item::nuts ? item : Item::none;
+}
+
 namespace {
 std::uint64_t Mix(std::uint64_t x) {
     x += 0x9e3779b97f4a7c15ull;

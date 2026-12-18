@@ -23,6 +23,14 @@ inline constexpr bool kFrozenLive = true;          // PROOF COND1 PASS 12-17 11:
 // over about 4.5 s; the copy played the stun too. "act1=0" was our probe reading in the start's own call (fixed there).
 inline constexpr bool kStunLive = true;
 
+// design-rogue-item-upgrades-0144 U2 (P4): a hit the game counts 0 (the hook's tip, a nut's flash, a strike on the raised
+// shield, one Nayru's Love takes) is a new take of the Life step's copy with the game's sum 0
+// (CoopRogueItems::ZeroTakes). PROOF ZERO: `rogue: zero take <enemy> by hookshot|nuts` once per hook / nut hit and
+// `rogue: zero take on our Link by <enemy> (shield|nayrus_love)` per guarded strike in the owner's log. Until it
+// passes, every row on such a hit (blast_hook, storm_hook, frost_hook, thunder_nut, frost_guard, nayrus_rebuke) stays
+// a trial row whatever its condition type (coop_rogue_arsenal.h ZeroLive).
+inline constexpr bool kZeroTakeLive = false;
+
 // Whether a type's condition rows may be live (offered) and its look synced.
 constexpr bool Live(int type) {
     return (type == kBurning && kBurningLive) || (type == kFrozen && kFrozenLive) ||

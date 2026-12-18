@@ -82,6 +82,7 @@
 #include "coop_difficulty.h"
 #include "coop_rogue_director.h"   // design-rogue-hordes P1: RunOn (the kill gate's rule rogue)
 #include "coop_rogue_effects_game.h"
+#include "coop_rogue_items_game.h"
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
 #include "coop_boss_guard.h"
@@ -4401,6 +4402,19 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         const auto taken_copy = CoopHitReplay::ReadTakenCopy(a, CoopRuntimeRead);
         if (taken_copy) {
             replay_taken = CoopObjects::ReplayStepRan(a, *taken_copy);
+        }
+        // design-rogue-item-upgrades-0144 P4 (U2): a hit the game counts 0 (our hook's tip, a nut's flash, an enemy's
+        // strike on our shield or Nayru's Love) is a new take with the game's own sum 0; the rogue Life step below never
+        // sees it (it returns at sum <= 0). Only while such an item row is owned (one load otherwise).
+        if (taken_copy && CoopRogueItemsGame::WatchesZero()) {
+            CoopRogueItemsGame::SeeTake(
+                a, *sum, CoopHitReplay::Fingerprint(*taken_copy), replay_taken != CoopHitReplay::kNoId,
+                [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); },
+                [a] {
+                    std::uint32_t word = 0;
+                    CoopRuntimeRead(a + CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecStrength, &word, sizeof word);
+                    return word;
+                });
         }
         // Row 230: our own Link's hits, read here, where its step has them (scream-diag-230, 2026-11-23). A scream
         // (no life) reaches this step too (sum 0). The walk hands them to the Sync (CoopObjects::NoteOurLinkStepHit).

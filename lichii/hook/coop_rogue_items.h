@@ -99,6 +99,39 @@ struct Hit {
 };
 Item Attribute(const Hit& h);
 
+// design-rogue-item-upgrades-0144 P4 (U2): a hit the game counts 0. The game's Life step keeps no counter of its takes,
+// only a copy of the record it took last (Life+0x1b20, CoopHitReplay::TakenCopy; its Fingerprint is the "print"). A
+// step whose print differs from the one last seen on that Life component took a new record; with the game's own sum
+// of 0 that record is a ZERO TAKE: the hook's tip, a nut's flash, a strike on the raised shield, one Nayru's Love
+// takes. Such hits never reach OnHit (the rogue Life step returns at sum <= 0).
+constexpr bool IsZeroItem(Item item) {
+    return item == Item::hookshot || item == Item::nuts || item == Item::shield || item == Item::nayrus_love;
+}
+class ZeroTakes {
+public:
+    static constexpr std::size_t kMaxLives = 256;  // more Life components seen: all forgotten (each learns again)
+    // One Life step of the component 'life': 'print' its copy's Fingerprint (0 = CoopHitReplay::kNoPrint: not read,
+    // nothing learned), 'sum' the game's own sum, 'replay' the step took a replay of ours (another player's hit). True
+    // when the step took a new record that the game counts 0 and is none of our replays. The first look at a
+    // component only learns its print.
+    bool Took(std::uint64_t life, std::uint64_t print, std::int32_t sum, bool replay = false);
+    void Clear() { prints_.clear(); }
+    std::size_t Size() const { return prints_.size(); }
+private:
+    std::map<std::uint64_t, std::uint64_t> prints_;
+};
+// One zero take as the Life step sees it.
+struct ZeroHit {
+    bool on_our_link = false;     // the struck body is our Link (a guarded strike, or one Nayru's Love takes)
+    bool attacker_enemy = false;  // ... and its attacker is a living enemy (the walk's)
+    bool nayru_up = false;        // ... while our Link's Nayru's Love runs (the game's own timer)
+    bool target_enemy = false;    // the struck body is an enemy
+    std::optional<std::uint8_t> shot_cause;  // ... and the attacker is one of our shots of this DamageCause
+};
+// The zero-take item: the hookshot / nuts of a shot of ours on an enemy; the shield (Nayru's Love when it runs) of an
+// enemy's strike on our Link. Anything else: none (a 0 hit of any other item stays as today, U5).
+Item AttributeZero(const ZeroHit& h);
+
 // A seeded roll: the same seed gives the same answer for the same hit.
 std::uint64_t Seed(std::uint64_t run_seed, std::uint32_t player, std::uint64_t life, std::uint64_t frame);
 // Percent 'chance' of 'seed' mixed with 'salt' (a row's place: each row rolls on its own). 100: always.
@@ -122,6 +155,8 @@ public:
 private:
     std::vector<Owned> owned_;
 };
+// P4: whether an owned row acts on a zero-take item (IsZeroItem; only then the Life step hands its prints to ZeroTakes).
+bool AnyZeroRow(std::span<const Owned> owned);
 
 // design-rogue-weapon-upgrades-0144: what a hit was struck with beyond its item: the held weapon (WeaponOf; a named
 // sword row covers only its own ids, CoopRogueArsenal::Covers) and the record's strength word (0: not read).
