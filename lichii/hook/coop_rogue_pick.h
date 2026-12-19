@@ -34,6 +34,12 @@ inline constexpr int kRerolls = 2;   // per run per player (design 4.0)
 inline constexpr std::uint64_t kPadA = 1ull << 0, kPadB = 1ull << 1, kPadX = 1ull << 2, kPadLeft = 1ull << 12, kPadRight = 1ull << 14,
                                kPadStickLeft = 1ull << 16, kPadStickRight = 1ull << 18;
 inline constexpr int kSlots = CoopRogueLevel::kOffers;
+// fix-trial-pick-nav-0144: the left stick's X axis turns the cursor as Left / Right do. The emulator puts no stick
+// direction bits (16-19) in the pad (hookshot/src/coop_menu_nav.h StickDirs' note: Fritchii patch 0004), so the
+// kPadStick* bits alone never moved it: neither a pad's stick nor the keyboard's move keys (they drive the stick's
+// axes). Pushed past kStickPushed is one step; held, nothing more until it is back under kStickLetGo (the lines our
+// menus use, coop_menu_nav.h kStickPushed / kStickLetGo).
+inline constexpr std::int32_t kStickPushed = 20000, kStickLetGo = 12000;
 inline constexpr int kNone = -1;
 
 struct Pick {
@@ -118,14 +124,17 @@ public:
                         std::optional<Chosen>& chosen) {
         const std::uint64_t pressed = buttons & ~last_;
         last_ = buttons;
+        const int was_dir = stick_dir_;   // (followed open or not: a stick already pushed as it opens is no step)
+        stick_dir_ = StickDir(stick_dir_, stick[0]);
+        const int stick_step = stick_dir_ != was_dir ? stick_dir_ : 0;
         if (!open_) {
             held_after_ &= buttons;             // (let go: no longer held)
             return buttons & ~held_after_;
         }
         for (int i = 0; i < 4; ++i) stick[i] = 0;
         const int n = static_cast<int>(queue_.front().offers.size());
-        if (n > 0 && (pressed & (kPadLeft | kPadStickLeft)) != 0) cursor_ = Move(cursor_, -1, n);
-        if (n > 0 && (pressed & (kPadRight | kPadStickRight)) != 0) cursor_ = Move(cursor_, +1, n);
+        if (n > 0 && ((pressed & (kPadLeft | kPadStickLeft)) != 0 || stick_step < 0)) cursor_ = Move(cursor_, -1, n);
+        if (n > 0 && ((pressed & (kPadRight | kPadStickRight)) != 0 || stick_step > 0)) cursor_ = Move(cursor_, +1, n);
         if (n > 0 && (pressed & kPadA) != 0) {
             chosen = Close(now_ms, cursor_, false);
         } else if ((pressed & kPadB) != 0) {
@@ -178,6 +187,12 @@ public:
     }
 
 private:
+    // The stick's held direction from its X axis: -1 left, +1 right, 0 centred (kept until back under kStickLetGo).
+    static int StickDir(int held, std::int32_t x) {
+        if (held > 0 && x >= kStickLetGo) return held;
+        if (held < 0 && x <= -kStickLetGo) return held;
+        return x >= kStickPushed ? 1 : x <= -kStickPushed ? -1 : 0;
+    }
     static int Move(int c, int d, int n) {
         if (n == kSlots) return (c + d + n) % n;
         const int m = c + d;
@@ -205,6 +220,32 @@ private:
     std::uint32_t reroll_asked_ = 0;
     std::uint64_t deadline_ms_ = 0, next_open_ms_ = 0, last_step_ms_ = 0;
     std::uint64_t last_ = 0, held_after_ = 0;
+    int stick_dir_ = 0;
+};
+
+// fix-trial-pick-nav-0144 (rc item 8, owner 12-19: "enemies can attack players while they pick a gift/card"): the
+// party's pause. While ANY player of the run has a pick open (mine, or another's 'choosing' flag in its MOD_DATA picks
+// value, coop_rogue_level.h Picks) every game of the party holds its world with the game's own pause hold (the glue:
+// coop_rogue_levels.cpp, CoopPauseWorld::PartyHoldStep), so no enemy moves or hits anyone and the run's clock waits,
+// until every player has picked. Another's flag counts for at most kOthersMostMs at a stretch (a value left set by a
+// game that stopped sending must not hold the world for ever; each pick ends by its own timer well before that).
+class PartyPause {
+public:
+    static constexpr std::uint64_t kOthersMostMs = 120000;   // (queued picks chain: 15 s each + kGapMs)
+    bool Step(bool mine, bool others, std::uint64_t now_ms) {
+        if (!others) {
+            others_on_ = false;
+        } else if (!others_on_) {
+            others_on_ = true;
+            others_since_ = now_ms;
+        }
+        const bool others_count = others_on_ && now_ms - others_since_ <= kOthersMostMs;
+        return mine || others_count;
+    }
+
+private:
+    bool others_on_ = false;
+    std::uint64_t others_since_ = 0;
 };
 
 }  // namespace CoopRoguePick

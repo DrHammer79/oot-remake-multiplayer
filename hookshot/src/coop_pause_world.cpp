@@ -81,6 +81,66 @@ const Hold* Releasable(const Snapshot& s, MenuGate g) {
     return nullptr;
 }
 
+PartyHoldResult PartyHoldStep(const TakeIo& io, const Snapshot& s, bool want, bool taken) {
+    PartyHoldResult r;
+    r.taken = taken;
+    if (!want && !taken) return r;
+    const auto says = [&](const std::string& why) {
+        r.line = "coop: rogue: party pause: " + why;
+        return r;
+    };
+    if (!s.ok || !io.read || !io.cas || !io.notify) return says("the pause manager cannot be read: no hold");
+    std::uint64_t vtable = 0, fn = 0, array = 0;
+    const std::uint64_t sub = s.manager + kNotify;
+    if (!io.read(sub, &vtable, sizeof vtable) || !io.read(vtable, &fn, sizeof fn) || fn == 0) {
+        return says("no notify function: no hold");
+    }
+    if (!io.read(s.manager + kHolds, &array, sizeof array) || array == 0) return says("the holds cannot be read");
+    std::uint32_t index = 0;
+    bool found = false;
+    for (std::uint32_t i = 0; i < s.holds && i < kMostHolds && !found; ++i) {
+        std::uint32_t k = 0;
+        if (!io.read(array + kHoldSize * i + kHoldKey, &k, sizeof k)) return says("the holds cannot be read");
+        if (k == kPartyHoldKey) found = true, index = i;
+    }
+    if (!found) return says("no GamePause hold");
+    const std::uint64_t at = array + kHoldSize * index;
+    std::uint32_t count = 0;
+    if (!io.read(at + kHoldCount, &count, sizeof count)) return says("the hold cannot be read");
+    count &= 0x7fffffffu;
+    char b[160];
+    if (want) {
+        if (count != 0) return r;   // (held: ours, or the game's own: the world waits either way)
+        std::uint32_t seen = 0;
+        if (!io.cas(at + kHoldCount, 0, 1, &seen)) return says("the count cannot be written");
+        if (seen != 0) return r;    // (the game took it meanwhile)
+        if (!io.notify(fn, sub, kPartyHoldKey, 1)) {
+            std::uint32_t back = 0;
+            io.cas(at + kHoldCount, 1, 0, &back);   // (no count without its notify)
+            r.taken = false;
+            return says("the notify could not be called: no hold");
+        }
+        r.taken = true;
+        std::snprintf(b, sizeof b, "hold %u key 0x%x: count 0 -> 1: the world waits%s", index, kPartyHoldKey,
+                      taken ? " (taken again: it had been let go)" : "");
+        return says(b);
+    }
+    r.taken = false;   // (not wanted: ours is given back now, or was already let go by someone)
+    if (count == 0) {
+        std::snprintf(b, sizeof b, "hold %u key 0x%x: already 0, nothing to let go", index, kPartyHoldKey);
+        return says(b);
+    }
+    std::uint32_t seen = 0;
+    if (!io.cas(at + kHoldCount, count, count - 1, &seen) || seen != count) {
+        r.taken = true;   // (moved meanwhile: the next step tries again)
+        return r;
+    }
+    const bool called = io.notify(fn, sub, kPartyHoldKey, 0);
+    std::snprintf(b, sizeof b, "hold %u key 0x%x: count %u -> %u: let go%s", index, kPartyHoldKey, count, count - 1,
+                  called ? "" : " (notify NOT called)");
+    return says(b);
+}
+
 TakeResult TakeBack(const TakeIo& io, const Snapshot& s, std::uint32_t key) {
     TakeResult r;
     char b[200];

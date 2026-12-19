@@ -1139,6 +1139,9 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
             break;
         }
         case Plan::kRelease: {
+            // fix-trial-pick-nav-0144 (rc item 8): the Trial party's pause holds the world (GamePause, a menu key):
+            // a menu opened under it lets nothing go until every player has picked (CoopPauseWorld::g_party_hold)
+            if (g_party_hold.load(std::memory_order_acquire)) break;
             // Only the menu's own keys (kMenuHolds) under the gate, one release per screen update as the menu's own:
             // an event's or Game Over's hold is never touched, and the menu's release at its next state finds 0.
             const Hold* held = Releasable(s, gate);

@@ -1339,3 +1339,75 @@ TEST_CASE("title hold: the made count is the always-on scan's, never the debug w
     CHECK(body.find("made_diff_.Scan(") != std::string::npos);
     CHECK(body.find("NoteMade()") != std::string::npos);
 }
+
+// fix-trial-pick-nav-0144 (rc item 8): the Trial party's pause takes the game's GamePause hold and lets it go.
+TEST_CASE("party pause: GamePause taken while wanted (notify 1), let go after (notify 0), never a hold of the game's") {
+    Memory m;
+    m.Manager({0, 0, 0});
+    const std::uint64_t count_at = kArray + P::kHoldSize * 1 + P::kHoldCount;
+    m.Put32(kArray + P::kHoldSize * 1 + P::kHoldKey, P::kPartyHoldKey);
+    constexpr std::uint64_t kVt = 0x87000000, kFn = 0x88000000;
+    m.Put64(kManager + P::kNotify, kVt);
+    m.Put64(kVt, kFn);
+    std::vector<std::array<std::uint64_t, 4>> calls;
+    P::TakeIo io;
+    io.read = m.Reader();
+    io.cas = [&](std::uint64_t at, std::uint32_t expected, std::uint32_t desired, std::uint32_t* seen) {
+        std::uint32_t now = 0;
+        if (!m.Reader()(at, &now, 4)) return false;
+        *seen = now;
+        if (now == expected) m.Put32(at, desired);
+        return true;
+    };
+    io.notify = [&](std::uint64_t fn, std::uint64_t sub, std::uint32_t key, std::uint32_t value) {
+        calls.push_back({fn, sub, key, value});
+        return true;
+    };
+    const auto count = [&] {
+        std::uint32_t c = 9;
+        m.Reader()(count_at, &c, 4);
+        return c;
+    };
+    const auto step = [&](bool want, bool taken) { return P::PartyHoldStep(io, P::Take(m.Reader(), kBase), want, taken); };
+    // nothing wanted, nothing taken: nothing read or written
+    CHECK(step(false, false).line.empty());
+    CHECK(calls.empty());
+    // a pick opens: taken
+    auto r = step(true, false);
+    CHECK(r.taken);
+    CHECK(count() == 1);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0] == std::array<std::uint64_t, 4>{kFn, kManager + P::kNotify, P::kPartyHoldKey, 1});
+    // still wanted: nothing more
+    r = step(true, true);
+    CHECK(r.taken);
+    CHECK(r.line.empty());
+    CHECK(count() == 1);
+    CHECK(calls.size() == 1);
+    // let go by someone meanwhile (count 0): taken again
+    m.Put32(count_at, 0);
+    r = step(true, true);
+    CHECK(r.taken);
+    CHECK(count() == 1);
+    CHECK(r.line.find("taken again") != std::string::npos);
+    // every player picked: ours let go
+    r = step(false, true);
+    CHECK_FALSE(r.taken);
+    CHECK(count() == 0);
+    REQUIRE(calls.size() == 3);
+    CHECK(calls[2] == std::array<std::uint64_t, 4>{kFn, kManager + P::kNotify, P::kPartyHoldKey, 0});
+    // the game's own hold (a + menu): wanted takes nothing, and nothing of the game's is let go after
+    m.Put32(count_at, 1);
+    r = step(true, false);
+    CHECK_FALSE(r.taken);
+    CHECK(count() == 1);
+    CHECK(step(false, r.taken).line.empty());
+    CHECK(count() == 1);
+    CHECK(calls.size() == 3);
+    // ours over the game's (count 2): let go leaves the game's 1
+    m.Put32(count_at, 0);
+    REQUIRE(step(true, false).taken);
+    m.Put32(count_at, 2);
+    CHECK_FALSE(step(false, true).taken);
+    CHECK(count() == 1);
+}
