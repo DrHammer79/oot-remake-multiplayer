@@ -70,7 +70,7 @@ unsigned Budget(unsigned wave, unsigned players) {
     const unsigned w = std::max(1u, wave);
     const unsigned p = std::max(1u, players);
     // (6 + 2 w) is even, so (6 + 2 w)(p + 1) / 2 is exact: the round() of the design's formula.
-    return (6 + 2 * w) * (p + 1) / 2;
+    return (6 + 2 * w) * (p + 1) / 2 * kWaveRules.horde_times;
 }
 
 std::uint64_t SplitMix64(std::uint64_t& state) {

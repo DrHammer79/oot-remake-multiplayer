@@ -47,16 +47,28 @@ TEST_CASE("rogue director: the wave clock is the run's clock (30 s a wave, never
 }
 
 TEST_CASE("rogue director: the caps (appendix B, field arena 8)") {
-    CHECK(kAwakeCap == 18);
-    CHECK(kOwnCap == 8);   // floor(200 / 25), the guessed per-enemy sample rate
+    // build-trial-horde-5x-0144: the spawn code's own live caps (32 a sealed room, 48 the field), own 200 / 10.
+    CHECK(kAwakeCap == 32);
+    CHECK(kAwakeCapField == 48);
+    CHECK(kOwnCap == 20);   // floor(200 / 10), rc-0144-3's measured per-enemy sample rate
     CHECK(kTotalCap == 64);
     const Caps solo = CapsFor(false);
-    CHECK(solo.awake == 18);
-    CHECK(solo.own == 18);
-    CHECK(solo.total == 18);
+    CHECK(solo.awake == 32);
+    CHECK(solo.own == 32);
+    CHECK(solo.total == 32);
+    const Caps solo_field = CapsFor(false, true);
+    CHECK(solo_field.awake == 48);
+    CHECK(solo_field.own == 48);
+    CHECK(solo_field.total == 48);
     const Caps session = CapsFor(true);
-    CHECK(session.own == 8);
+    CHECK(session.awake == 32);
+    CHECK(session.own == 20);
     CHECK(session.total == 64);
+    const Caps session_field = CapsFor(true, true);
+    CHECK(session_field.awake == 48);
+    CHECK(session_field.own == 20);
+    CHECK(session_field.total == 64);
+    CHECK(OwnSamplesMost(kOwnCap) <= kOwnSampleBudget);
 }
 
 TEST_CASE("rogue director: nothing before Start, nothing for wave 0") {
@@ -120,18 +132,18 @@ TEST_CASE("rogue director: never over a cap, asks waiting to bind count as live"
     Director d;
     d.Start(1, kSeed, 1);
     Counts live;
-    live.awake = 17;
-    live.own = 17;
-    live.total = 17;
-    CHECK(d.Tick(0, 1, 1, live, CapsFor(false)).size() == 1);   // 18 now
-    live.awake = 18;
+    live.awake = kAwakeCap - 1;
+    live.own = kAwakeCap - 1;
+    live.total = kAwakeCap - 1;
+    CHECK(d.Tick(0, 1, 1, live, CapsFor(false)).size() == 1);   // kAwakeCap now
+    live.awake = kAwakeCap;
     CHECK(d.Tick(kPulse, 1, 1, live, CapsFor(false)).empty());
-    // A session: the own cap (8) holds first.
+    // A session: the own cap (20) holds first.
     Director s;
     s.Start(1, kSeed, 4);
     Counts mine;
     mine.awake = 2;
-    mine.own = 7;
+    mine.own = kOwnCap - 1;
     mine.total = 30;
     CHECK(s.Tick(0, 5, 4, mine, CapsFor(true)).size() == 1);
     mine.own = 0;
@@ -143,7 +155,7 @@ TEST_CASE("rogue director: a new wave says the last one, carries its unasked ent
     Director d;
     d.Start(1, kSeed, 1);
     Counts full;
-    full.awake = full.own = full.total = 18;
+    full.awake = full.own = full.total = kAwakeCap;
     // Wave 1 at the cap the whole time: nothing asked.
     CHECK(d.Tick(0, 1, 1, full, CapsFor(false)).empty());
     const std::size_t w1 = d.Waiting();
@@ -153,12 +165,12 @@ TEST_CASE("rogue director: a new wave says the last one, carries its unasked ent
     REQUIRE_FALSE(asks.empty());
     CHECK(asks.front().wave == 1);
     auto lines = d.TakeLines();
-    CHECK(Has(lines, "rogue: wave 1 budget 8 made 0 of"));
+    CHECK(Has(lines, "rogue: wave 1 budget 40 made 0 of"));
     CHECK(d.Waiting() + asks.size() == w1 + W::Plan(kSeed, 2, 1).size());
     // Wave 4 straight from 2 (a skipped tick): wave 2's carried? no: only wave 3's would be; 1's and 2's dropped.
     d.Tick(2 * kPulse, 4, 1, full, CapsFor(false));
     lines = d.TakeLines();
-    CHECK(Has(lines, "rogue: wave 2 budget 10 made 0 of"));
+    CHECK(Has(lines, "rogue: wave 2 budget 50 made 0 of"));
     CHECK(Has(lines, "rogue: wave 4: dropped"));
     CHECK(d.Waiting() == W::Plan(kSeed, 4, 1).size());
     CHECK(d.Wave() == 4);
@@ -296,7 +308,7 @@ TEST_CASE("rogue director: End says the last wave and the totals, then leaves no
     CHECK(d.Asked() == 0);
     CHECK(d.Wave() == 0);
     const auto lines = d.TakeLines();
-    CHECK(Has(lines, "rogue: wave 1 budget 8 made 1 of"));
+    CHECK(Has(lines, "rogue: wave 1 budget 40 made 1 of"));
     CHECK(Has(lines, "rogue: run 9 director end: wave 1, kills 1"));
     CHECK(d.Tick(kPulse, 1, 1, {}, CapsFor(false)).empty());
     d.End();   // (twice: nothing)
@@ -525,13 +537,13 @@ TEST_CASE("rogue field F2: MayMake under each cap, and the budget after hand-ove
     CHECK_FALSE(MayMake(Counts{0, kOwnCap, 0}, c));
     CHECK_FALSE(MayMake(Counts{0, 0, kTotalCap}, c));
     CHECK(MayMake(Counts{kAwakeCap - 1, kOwnCap - 1, kTotalCap - 1}, c));
-    // Five made here and three handed over to us by the near rule: we own eight now, the own cap holds.
+    // Made here and three handed over to us by the near rule: we own kOwnCap now, the own cap holds.
     Director d;
     d.Start(1, kSeed, 2);
-    const Counts handed{6, 5 + 3, 12};
+    const Counts handed{6, (kOwnCap - 3) + 3, 12};
     CHECK(d.Tick(0, 6, 2, handed, c).empty());
     // One of them dies: one ask, and never past the cap within a pulse (asks count as they go).
-    const auto asks = d.Tick(kPulse, 6, 2, Counts{5, 7, 11}, c);
+    const auto asks = d.Tick(kPulse, 6, 2, Counts{5, kOwnCap - 1, 11}, c);
     CHECK(asks.size() == 1);
 }
 
@@ -580,9 +592,11 @@ TEST_CASE("rogue field F2: the cap by player count (section 5's table), players 
         }
         return total;
     };
-    CHECK(most(1) == kAwakeCap);    // solo: 18 (frame only)
-    CHECK(most(2) == 2 * kOwnCap);  // 2: 16-20
-    CHECK(most(4) == 4 * kOwnCap);  // 4: 32-40 spread
+    // build-trial-horde-5x-0144: solo 32 (48 in the field), 2: 40, 3: 60, 4+: the session's 64.
+    CHECK(most(1) == kAwakeCap);    // solo: the spawner's live cap (frame only)
+    CHECK(most(2) == 2 * kOwnCap);
+    CHECK(most(3) == 3 * kOwnCap);
+    CHECK(most(4) == kTotalCap);
     CHECK(most(8) == kTotalCap);    // 8+: 64 (kTotalCap)
     CHECK(most(12) == kTotalCap);
 }
@@ -706,11 +720,11 @@ TEST_CASE("build-trial-spots-0144 fix 6: an older wave's entry made in this wave
     REQUIRE(asks.size() >= 2);
     d.Bound(asks[0].tag);
     d.Tick(kPulse, 2, 1, Counts{kAwakeCap, kAwakeCap, kAwakeCap}, CapsFor(false));  // wave 1 said: 1 made
-    CHECK(Has(d.TakeLines(), "rogue: wave 1 budget 8 made 1 of "));
+    CHECK(Has(d.TakeLines(), "rogue: wave 1 budget 40 made 1 of "));
     d.Bound(asks[1].tag);  // wave 1's, made in wave 2
     d.Tick(2 * kPulse, 3, 1, Counts{kAwakeCap, kAwakeCap, kAwakeCap}, CapsFor(false));
     const auto lines = d.TakeLines();
-    CHECK(Has(lines, "rogue: wave 2 budget 10 made 0 of "));
+    CHECK(Has(lines, "rogue: wave 2 budget 50 made 0 of "));
     CHECK(Has(lines, " (+1 carried made)"));
 }
 
