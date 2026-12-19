@@ -8538,9 +8538,10 @@ TEST_CASE("native boss: copy asleep: the line says why the game sleeps it (build
 // never takes the owner's move (tester ip26: Enemy_Skulltula 'CeilingWait', 6 give-ups) gets, with its give-up line, a
 // line of what our game reads of it, once per kind; a state not read (or an owner's entry) gets the give-up line only.
 namespace {
-SleepNotes GiveUpNotes(const Boss& b) {
+SleepNotes GiveUpNotes(const Boss& b, Table::RequestsReader reader = nullptr) {
     Table t;
     t.SetOn(true, true);
+    t.SetRequestsReader(reader);  // (build-enemy-copy-awake-p2-0145)
     FakeGuest g;
     SlotVerb(g, 40);
     PutIn(t, g, 233, addr::kActionSlotBusy);
@@ -8565,8 +8566,13 @@ Boss PresentCopy() {
     b.sleep.range_bits = 0x200;
     b.sleep.placement_flags = 0x40;
     b.sleep.group_object = false;
-    b.sleep.bsa_flags = 0x0102;
+    b.sleep.lod_flags = 0x0116;  // (p2: [[+0x270]+0xb0]+0xc4: bits 1, 2 and 4, the two "far" tests)
     return b;
+}
+std::uint64_t g_requests_actor = 0;
+std::string FakeRequests(CoopPuppet::Guest&, std::uint64_t actor) {
+    g_requests_actor = actor;
+    return "248e9a85:00000201 69eb5887:0002e040";
 }
 }  // namespace
 
@@ -8579,8 +8585,22 @@ TEST_CASE("native boss: build-enemy-copy-awake p0c: a present copy's give-up nam
     CHECK(s.present_text ==
           "Enemy_DungeonBoss_Gohma: present but not updated in our game (state 4, word +0x30 0x00010000, sleep mask "
           "0x000 (no reason), range bits 0x200 (actor +0x4a8), placement flags 0x00000040 (+0x98), group object no "
-          "([+0x3d8]+0x80), BSA flags 0x0102 (+0xc4), 14 m from our Link, animation 'CeilingWait'): its slot stays "
-          "busy (said once per kind)");
+          "([+0x3d8]+0x80), LOD flags 0x0116 ([+0x270]+0xb0 +0xc4), 14 m from our Link, animation 'CeilingWait'): its "
+          "slot stays busy (said once per kind)");
+}
+
+// build-enemy-copy-awake-p2-0145: the present line reads the LOD flags from the component at table +0xb0 (ReadSleep)
+// and the actor's request tree through the walk's reader, once, when it is said (none set: no requests part).
+TEST_CASE("native boss: build-enemy-copy-awake p2: the present line names the LOD flags and the requests") {
+    g_requests_actor = 0;
+    const Boss b = PresentCopy();
+    const SleepNotes s = GiveUpNotes(b, &FakeRequests);
+    REQUIRE(s.present == 1);
+    CAPTURE(s.present_text);
+    CHECK(g_requests_actor == b.actor);
+    CHECK(s.present_text.find("LOD flags 0x0116 ([+0x270]+0xb0 +0xc4), requests 248e9a85:00000201 69eb5887:0002e040, "
+                              "14 m from our Link") != std::string::npos);
+    CHECK(s.present_text.find("BSA flags") == std::string::npos);
 }
 
 TEST_CASE("native boss: build-enemy-copy-awake p0c: a give-up with no state read gets no present line") {

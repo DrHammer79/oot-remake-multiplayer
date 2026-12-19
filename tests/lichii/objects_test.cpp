@@ -13719,8 +13719,8 @@ TEST_CASE("objects: build-enemy-copy-awake p0a: the asleep line says the sleep r
 }
 
 // build-enemy-copy-awake-p0c-0145 (design-enemy-copy-awake-0145 phase 0c): the words of a copy present (state 4) and
-// not updated, from fixed reads: the whole +0x30 word (bits above the 10 reasons kept), the BSA flags when the feeder
-// read them (the give-up line), none for the Life kept line (no BSA read there), and its animation.
+// not updated, from fixed reads: the whole +0x30 word (bits above the 10 reasons kept), the LOD flags of the component
+// at table +0xb0 (p2; p0c read the BSA's +0xc4: the wrong word), the request tree its caller read, and its animation.
 TEST_CASE("objects: build-enemy-copy-awake p0c: the present-not-updated words from fixed reads") {
     std::map<std::uint64_t, std::uint64_t> mem{{0x1000 + 0x30, 0x00010000}, {0x1000 + 0x4a8, 0x200},
                                                {0x1000 + 0x3d8, 0x9000},    {0x9000 + 0x98, 0x400040},
@@ -13736,16 +13736,29 @@ TEST_CASE("objects: build-enemy-copy-awake p0c: the present-not-updated words fr
     CoopBossNative::SleepRead s = CoopBossNative::ReadSleep(0x1000, get32, get64);
     CHECK(s.word == 0x00010000u);
     CHECK(s.mask == 0u);
-    CHECK_FALSE(s.bsa_flags);  // (the feeder's own read)
-    // The Life kept line's words (no BSA flags read there).
+    CHECK_FALSE(s.lod_flags);  // (no component table: not read)
+    CHECK_FALSE(s.requests);   // (read by the line's caller)
+    // The Life kept line's words (no component table read).
     CHECK(CoopBossNative::PresentHow(4u, s, 36.4f, "CeilingWait") ==
           "state 4, word +0x30 0x00010000, sleep mask 0x000 (no reason), range bits 0x200 (actor +0x4a8), placement "
           "flags 0x00400040 (+0x98), group object yes ([+0x3d8]+0x80), 36 m from our Link, animation 'CeilingWait'");
-    // The give-up line's (the feeder read the BSA's flags); no animation read, no Link.
-    s.bsa_flags = 0x8001;
+    // build-enemy-copy-awake-p2-0145: the LOD flags from the component at table +0xb0 (+0xc4, u16; the BSA at table
+    // +0x188 is not read), and the requests the caller read; no animation read, no Link.
+    mem[0x1000 + 0x270] = 0x5000;   // the component table
+    mem[0x5000 + 0x188] = 0x6000;   // (the BSA: its +0xc4 is not the word)
+    mem[0x6000 + 0xc4] = 0x0000;
+    mem[0x5000 + 0xb0] = 0x7000;    // the LOD component
+    mem[0x7000 + 0xc4] = 0xdead0116;  // (u16: the high half is the next field)
+    s = CoopBossNative::ReadSleep(0x1000, get32, get64);
+    REQUIRE(s.lod_flags);
+    CHECK(*s.lod_flags == 0x0116);
+    s.requests = "248e9a85:00000201 69eb5887:0002e040";
     CHECK(CoopBossNative::PresentHow(4u, s, std::nullopt, "") ==
           "state 4, word +0x30 0x00010000, sleep mask 0x000 (no reason), range bits 0x200 (actor +0x4a8), placement "
-          "flags 0x00400040 (+0x98), group object yes ([+0x3d8]+0x80), BSA flags 0x8001 (+0xc4), animation not known");
+          "flags 0x00400040 (+0x98), group object yes ([+0x3d8]+0x80), LOD flags 0x0116 ([+0x270]+0xb0 +0xc4), "
+          "requests 248e9a85:00000201 69eb5887:0002e040, animation not known");
+    s.requests = std::string();  // (an empty tree)
+    CHECK(CoopBossNative::PresentHow(4u, s, std::nullopt, "").find("requests none") != std::string::npos);
     // Nothing read: the state and the animation only.
     CHECK(CoopBossNative::PresentHow(4u, {}, std::nullopt, "Walk") == "state 4, animation 'Walk'");
 }
