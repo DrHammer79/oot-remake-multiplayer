@@ -80,8 +80,9 @@ FLAKY = {
     "api": [
         # (fix-ci-crates-aspect-ratio-v4-tree-0144: Build full 50491782448 on dev 2aaf7bf54, the only failure of 1046;
         # green on 60c24548b, the same pin, patches-v4 and skips. Its second and first loops read the stand-in renderer's
-        # capabilities, one process-wide slot (host_sys::settings_link::fake_set, no lock held across a test) that
-        # upstream's settings_host, i18n, loader and other service tests set and clear on cargo's parallel test threads;
+        # capabilities, one process-wide slot (host_sys::settings_link::fake_set) that upstream's settings_host, i18n and
+        # loader tests set and clear under settings_host::FAKE_RENDERER, a lock this and the other service tests do not take,
+        # on cargo's parallel test threads;
         # caps cleared under it read "1728x1080, ultrawide=9" as 1, not 3. No patch of patches-v4 calls fake_set.)
         ("settings::service::tests::a_saved_aspect_ratio_past_the_monitors_shape_reads_as_the_monitors_shape",
          "upstream test race: another api test sets or clears host_sys::settings_link's process-wide fake capabilities "
