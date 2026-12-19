@@ -12,7 +12,7 @@ late_fix_emit's compute dispatch. This patch changes NO behaviour (no switch, no
 - new marker kinds through checkpoint_mark, named in vk_draw.cpp checkpoint_kind: B "write-backs done, pools" after
   memory_end_submission's closing transfer barrier; F "sparse fill of pool" before sparse_grow_all's fill of each pool
   (and the captured pages' copies after it); f "late pages' fix, count" before late_fix_emit's dispatch; E "recording
-  end, part" after the closing full barrier at each of memory_end_submission's four callers in vk_replay.cpp (before
+  end, part" after the closing full barrier at each of memory_end_submission's five callers in vk_replay.cpp (before
   occ_copy_part where there is one); k "mirror make fill of pool" before mirror_make's first fill ("mmake copy").
 - one line in checkpoints_report, before the stage lines (both the NV checkpoints and the AMD buffer markers):
   "vk: device lost: memory: sparse binds signalled N, done M; recording R, GPU done D; dead blocks B, frees waiting
@@ -67,7 +67,7 @@ index 000000000..5c1445e04
 +                    (unsigned long long)m.grown, (unsigned long long)m.grown_rec, wb);
 +}
 diff --git a/gpu/vk/vk_draw.cpp b/gpu/vk/vk_draw.cpp
-index 1292f0cb2..6b3f61fb0 100644
+index 25e03bfbf..687712631 100644
 --- a/gpu/vk/vk_draw.cpp
 +++ b/gpu/vk/vk_draw.cpp
 @@ -8741,6 +8741,9 @@ const char* checkpoint_kind(char c) {
@@ -89,7 +89,7 @@ index 1292f0cb2..6b3f61fb0 100644
      const auto watched = [] {
          std::lock_guard lk(watch_mu);
 diff --git a/gpu/vk/vk_internal.h b/gpu/vk/vk_internal.h
-index 4c1213de8..50f8ad7eb 100644
+index 6f827952c..4a23b7067 100644
 --- a/gpu/vk/vk_internal.h
 +++ b/gpu/vk/vk_internal.h
 @@ -591,6 +591,8 @@ void memory_end_submission(VkCommandBuffer cmd, uint64_t part = 0);   // (part:
@@ -101,7 +101,7 @@ index 4c1213de8..50f8ad7eb 100644
  /// (Squadala) false only with RX_VK_CHECKPOINTS=ext: the extension on, no markers (vk_draw.cpp)
  bool checkpoint_markers();
  /// The device is lost: that report once, then the process ends (vk_replay.cpp). why: the FATAL line, when it is not that the
-@@ -608,7 +610,8 @@ void coopmat_init();   // vk_coopmat.cpp (once the device is made)
+@@ -610,7 +612,8 @@ bool coop_network_stubbed(uint64_t key);
  bool software_dot2_extension_wanted(VkDriverId driver, const VkPhysicalDeviceProperties& props);
  /// A marker of another kind of GPU work (m: mirror sync, b: write-back, u: texture upload, g: GPU unswizzle; key: its
  /// pool or texture; p, e, n, o: a temporal upscaler's input passes, evaluate, neural rendering and output pass, key the
@@ -282,7 +282,7 @@ index 7c1e9a376..6009bc852 100644
 +}
  } // namespace mkwvk
 diff --git a/gpu/vk/vk_replay.cpp b/gpu/vk/vk_replay.cpp
-index d84216b0f..d9e4992d9 100644
+index d84216b0f..f35ff6eac 100644
 --- a/gpu/vk/vk_replay.cpp
 +++ b/gpu/vk/vk_replay.cpp
 @@ -3741,6 +3741,7 @@ void split_part(VkCommandBuffer& cmd) {
@@ -293,7 +293,15 @@ index d84216b0f..d9e4992d9 100644
      occ_copy_part(cmd);
      submit_recording(*rec_cur, false);
      if (part_flush) ub_first_of_recording = ub_updates.size();
-@@ -3966,6 +3967,7 @@ void bench_replay(const CapturedSubmit& submit, Texture* hash_tex = nullptr) {
+@@ -3844,6 +3845,7 @@ VkCommandBuffer admission_handoff(size_t ub_end = SIZE_MAX) {
+     flush_ub_updates(cmd, upto);
+     memory_end_submission(cmd, old.part);
+     full_barrier(cmd, "barrier (recording end)");
++    checkpoint_mark(cmd, old.part, 'E');   // (Squadala: the recording's end, its own marker)
+     host_handoff_barrier(cmd, true);
+     submit_recording(old, false);
+     recording_wait(old);
+@@ -3966,6 +3968,7 @@ void bench_replay(const CapturedSubmit& submit, Texture* hash_tex = nullptr) {
      if (memory_tail_open() && !memory_tail_end()) r.in_order = true;
      memory_end_submission(r.cmd, r.part);
      full_barrier(r.cmd);
@@ -301,7 +309,7 @@ index d84216b0f..d9e4992d9 100644
      bench_hash_tex = hash_tex;   // (PerfInstr B1: the window texture after the frame, copied after the recording's end timestamp)
      submit_recording(r, false);
      rec_close();
-@@ -4552,6 +4554,7 @@ void finish_recording(uint64_t value) {
+@@ -4552,6 +4555,7 @@ void finish_recording(uint64_t value) {
      if (memory_tail_open() && !memory_tail_end()) r.in_order = true;
      memory_end_submission(r.cmd, r.part);
      full_barrier(r.cmd, "barrier (recording end)");
@@ -309,7 +317,7 @@ index d84216b0f..d9e4992d9 100644
      occ_copy_part(r.cmd);
      const uint64_t oldest = oldest_unfinished();
      const uint64_t at = oldest == UINT64_MAX ? done_max : std::min(done_max, oldest - 1);
-@@ -7985,6 +7988,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation
+@@ -7985,6 +7989,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation
          if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop}, value);
          memory_end_submission(r.cmd, r.part);
          full_barrier(r.cmd);

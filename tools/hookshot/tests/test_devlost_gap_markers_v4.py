@@ -90,8 +90,8 @@ class DevLostGapMarkers(unittest.TestCase):
         self.assertRegex(self.mem, r"\+            checkpoint_mark\(up, n, 'f'\);[^\n]*\n             vkCmdDispatch\(up,")
         # (F inside the sparse fill's span, before its copy)
         self.assertRegex(self.mem, r"sparse fill \(guest memory[^\n]*\n[^\n]*\n\+[^\n]*checkpoint_mark\(up, p\.lo, 'F'\)")
-        ends = re.findall(r"\n \s*full_barrier\((r\.)?cmd[^\n]*\n\+\s*checkpoint_mark\((r\.cmd, r\.part|cmd, rec_cur->part), 'E'\);", self.replay)
-        self.assertEqual(len(ends), 4, "a recording-end marker after each of memory_end_submission's four callers' barrier")
+        ends = re.findall(r"\n \s*full_barrier\((r\.)?cmd[^\n]*\n\+\s*checkpoint_mark\((r\.cmd, r\.part|cmd, rec_cur->part|cmd, old\.part), 'E'\);", self.replay)
+        self.assertEqual(len(ends), 5, "a recording-end marker after each of memory_end_submission's five callers' barrier")
 
     def test_report_line_before_stages(self):
         self.assertRegex(self.draw, r"RX_VK_CHECKPOINTS=1 for markers\)\"\);\n\+    memory_lost_report\(\);")
