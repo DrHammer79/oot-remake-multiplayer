@@ -86,8 +86,9 @@ inline constexpr std::uint64_t kWorldPlaceFreshUs = 3'000'000;  // a Link place 
 // many per player, until its samples reach that scene; then judged as from there. Never relayed otherwise.
 inline constexpr std::uint64_t kWorldHeldUs = 5'000'000;
 inline constexpr std::size_t kWorldHeldMax = 256;
-// A made OBJECT_SPAWN or a placed announce (review-0144-bj): at most this far from the sender's Link when its place is
-// known (an enemy's shot from across a boss arena, a run wave's ring, a minion by its boss).
+// A made OBJECT_SPAWN (review-0144-bj): at most this far from the sender's Link when its place is known (an enemy's
+// shot from across a boss arena, a run wave's ring, a minion by its boss). Not a placed announce
+// (fix-placed-announce-far-0144): its place is the map's, made far from its owner's Link in a large scene.
 inline constexpr float kSpawnReachM = 100.0f;
 
 // A placed object's first announce (OBJECT_SPAWN kind placed: a Gold Skulltula, a late encounter, a room, a boss) per
