@@ -1044,6 +1044,13 @@ enum class Phase { no_block, allocating, idle, creating, live, deleting };
 const char* PhaseText(Phase phase);
 const char* ShowText(Show show);  // "show", "hold", "hide"
 
+// fix-epona-seat-ride-command-0144: a real Player's gravity scale (Director::NativeGravity). 0 parked out of sight or
+// in the air with its player (JUMP); 1 shown, and 1 parked on the ground beside its horse copy while it waits for the
+// seat (`horse_ground`: it lands by the game's own Land -> Wait before the ride call; never with the horse seat off).
+constexpr float NativeGravityScale(bool parked, bool air, bool horse_ground) {
+    return horse_ground ? 1.0f : parked || air ? 0.0f : 1.0f;
+}
+
 class Director {
 public:
     using Log = std::function<void(const std::string&)>;
@@ -1430,6 +1437,10 @@ public:
     // 0144: only put-backs with their input and place on time count, CoopNativeKeep::PutCounts).
     static constexpr float kNativeFarM = 1.5f;
     static constexpr std::uint32_t kNativeFarPuts = 5;
+    // fix-epona-seat-ride-command-0144: a real Player waiting for its horse copy's seat stands on the ground this far
+    // to the horse copy's left, this far above its place (the side and height the game's own mount starts from).
+    static constexpr float kHorseGroundSideM = 1.0f;
+    static constexpr float kHorseGroundLiftM = 0.1f;
     // Row 381: one frame of a real Player's settle (Slot::native_settling) from its own AS command `own` (slot 0, as
     // PlayerReader::read_animation reads the sender's: nothing = not read). A command that is not one of the Player's
     // stand-and-move ones (Planner::IsNativeMoveCommand) starts or restarts it; it ends once the command has been one
@@ -1967,6 +1978,10 @@ private:
     bool HorseMounted(std::uint8_t number) const;
     // P3: it waits for its horse copy's seat: parked on its player's place, not far above it, so the ride starts there.
     static bool HorseSeatWaits(const Slot& slot);
+    // fix-epona-seat-ride-command-0144: while it waits (HorseSeatWaits, not bound), the ground spot beside its horse copy
+    // it is parked on (gravity 1: it lands by the game's own Land -> Wait before the first ride call). Nothing: not
+    // waiting, or the horse copy's place not read.
+    std::optional<Vec3> HorseGroundSpot(const Slot& slot, Guest& guest);
     // P3: one frame of a real Player whose seat is bound: no place of ours; drawn once it is on the horse.
     void HorseSeatFrame(Slot& slot, Guest& guest);
     // rca-epona-seat-rider-floats-0144: while it is mounted (only then), its player's sampled horse command on its AS
