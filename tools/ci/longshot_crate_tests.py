@@ -40,8 +40,11 @@ SKIP = {
     ],
     "api": [
         ("settings::service::tests::the_aspect_ratio_and_the_output_resolution_move_each_other_from_the_menu",
-         "stale upstream at the pin: fails on the unpatched v4.2.0 too, ('1920x1080', '1') for ('1440x1080', '3') "
-         "(Build 50438888507)"),
+         "upstream test race at the pin (fails on the unpatched v4.2.0 too, ('1920x1080', '1') for ('1440x1080', '3'), "
+         "Build 50438888507): it reads host_sys::settings_link's process-wide fake capabilities that other api tests "
+         "set and clear in parallel; alone and in a --test-threads=1 run of the whole lib it passes "
+         "(fix-ci-crates-aspect-ratio-v4-tree-0144). Left out, not FLAKY: two FLAKY tests of one crate red in one run "
+         "stay red"),
     ],
 }
 # Upstream examples whose own tests fail on the unpatched pin (v4.2.0, Build 50438888507: expressions has 6 cases with no
@@ -74,6 +77,17 @@ def restore_examples(moved):
 # Tests that fail by chance on a busy runner but also hold real checks, so they are not left out: when one is the ONLY
 # failure of its crate it runs again, alone, at most RERUNS times; still red = the job is red. Re-check at a new PIN-v4.
 FLAKY = {
+    "api": [
+        # (fix-ci-crates-aspect-ratio-v4-tree-0144: Build full 50491782448 on dev 2aaf7bf54, the only failure of 1046;
+        # green on 60c24548b, the same pin, patches-v4 and skips. Its second and first loops read the stand-in renderer's
+        # capabilities, one process-wide slot (host_sys::settings_link::fake_set) that upstream's settings_host, i18n and
+        # loader tests set and clear under settings_host::FAKE_RENDERER, a lock this and the other service tests do not take,
+        # on cargo's parallel test threads;
+        # caps cleared under it read "1728x1080, ultrawide=9" as 1, not 3. No patch of patches-v4 calls fake_set.)
+        ("settings::service::tests::a_saved_aspect_ratio_past_the_monitors_shape_reads_as_the_monitors_shape",
+         "upstream test race: another api test sets or clears host_sys::settings_link's process-wide fake capabilities "
+         "while it reads them; alone it holds"),
+    ],
     "modtool": [
         ("testing_game::tests::the_menu_passes_its_tests",
          "upstream timing: a worst-frame cost limit beside the menu's layout checks (4.49 > 4.11 ms, 3.54 ms in Build "
@@ -92,9 +106,13 @@ MEDIAN_SHARE = 0.2
 MOST_LIMITS = 3
 COST_RE = re.compile(r"every frame's script under (\d+(?:\.\d+)?) ms: (.+?)\s*$")
 MEASURE_RE = re.compile(r"^(.+?) (\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)$")
-# The menu test is a whole TypeScript suite, one "menu: " line per failed case: only its frame-cost limit, alone, is the flake
+# Each FLAKY test's one failure line (its prefix) and what that line must hold to be the flake: the menu test is a whole
+# TypeScript suite, one "menu: " line per failed case, only its frame-cost limit, alone, is the flake; the aspect-ratio
+# test's race shows only in an assertion of a "<size>, ultrawide=<line>" or "ultrawide=<line>" case (a failure of its
+# options_lines checks, "{v}", is no race and stays red)
 MENU = "testing_game::tests::the_menu_passes_its_tests"
-ONLY = {MENU: ("menu: ", "every frame's script under ")}
+ASPECT = "settings::service::tests::a_saved_aspect_ratio_past_the_monitors_shape_reads_as_the_monitors_shape"
+ONLY = {MENU: ("menu: ", "every frame's script under "), ASPECT: ("assertion `left == right` failed: ", "ultrawide=")}
 FAILED_RE = re.compile(r"^test (.+?) \.\.\. FAILED\s*$", re.M)
 RESULT_RE = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed;", re.M)
 DIR_RE = re.compile(r"^(?:---|\+\+\+) [ab]/((?:builder|game)/crates/[^/\s]+)/")
