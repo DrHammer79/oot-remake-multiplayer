@@ -1485,9 +1485,8 @@ void RunCalls(void* ctx) {
             k.s0 = call.s0;
             std::uint64_t x0 = 0;
             const OwnCall own(call.copy_game);  // (what the game asks inside it is our own asking: World())
-            // fix-crash-own-call-note-0144: a crash inside it names this call (caller, function, x0) in its record
             const CoopCallNote::InFlight note(CoopCallers::CurrentOrder(), call.function, CoopRuntime::MainBase(),
-                                              call.x[0], call.copy_game);
+                                              call.x[0], call.copy_game);  // (row 1760: named in a crash record)
             if (!g_api->call(ctx, &k, &x0)) {
                 LOG_WARNING(Core, "coop: no game function at {:#x}", call.function);
                 return std::optional<std::uint64_t>();
