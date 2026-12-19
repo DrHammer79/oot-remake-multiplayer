@@ -15957,7 +15957,7 @@ TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a placed announce never rename
   CHECK(h.session.guard_refusals(3) == 18);
 }
 
-TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a made spawn or an announce far from the sender's Link is refused") {
+TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a made spawn far from the sender's Link is refused") {
   GuardHarness h;
   PlayerSample here = sample_in("Graveyard");
   here.position = Vec3{0.0f, 0.0f, 0.0f};
@@ -15969,10 +15969,33 @@ TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a made spawn or an announce fa
   h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, 2}, "Enemy_Moblin", 0, state_at(20.0f, 1)},
             kChannelOwnership);
   CHECK(messages_to<ObjectSpawn>(h, 1).size() == 1);
+}
+
+TEST_CASE("fix-placed-announce-far-0144: a placed announce is taken far from its Link, renames and made spawns not") {
+  // Rows 1819/1820: a large scene's placed enemies (Hyrule Field's ReDead, a Death Mountain Trail wall's Skullwalltula)
+  // are made and announced by their owner well over kSpawnReachM from its Link; refused once, never sent again.
+  GuardHarness h;
+  PlayerSample here = sample_in("Graveyard");
+  here.position = Vec3{0.0f, 0.0f, 0.0f};
+  h.receive(3, here, kChannelPlayerSamples);
+  h.clear();
+  const ObjectState far = state_at(300.0f, 1);
   h.receive(3, present_in("Graveyard", {placed(5)}), kChannelOwnership);
-  h.receive(3, ObjectSpawn{0, placed(5), "Enemy_Skulltula_Gold", 0, far}, kChannelOwnership);
-  CHECK(h.session.stats().placed_announce_refused == 1);
+  h.receive(3, ObjectSpawn{0, placed(5), "Enemy_ReDead_AlwaysRespawn", 0, far}, kChannelOwnership);
+  CHECK(h.session.stats().placed_announce_refused == 0);
   CHECK(messages_to<ObjectSpawn>(h, 1).size() == 1);
+  // The same name again from far (a hand-over, a room's keyed values): relayed.
+  h.receive(3, ObjectSpawn{0, placed(5), "Enemy_ReDead_AlwaysRespawn", 0, state_at(400.0f, 1)}, kChannelOwnership);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 2);
+  // A rename (far or near) is still refused.
+  h.receive(3, ObjectSpawn{0, placed(5), "Enemy_MiddleBoss_BigOcto", 0, far}, kChannelOwnership);
+  CHECK(h.session.stats().placed_announce_refused == 1);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 2);
+  // A made spawn 300 m away is still refused.
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, 9}, "Enemy_Moblin", 0, far}, kChannelOwnership);
+  CHECK(h.session.stats().spawn_refused_far == 1);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 2);
+  CHECK(h.session.guard_refusals(3) == 2);
 }
 
 // design-boss-owner-model-0144 P3 (rule 4): a stun by a copy on any boss stays with its owner: the DAMAGE 0 goes to
