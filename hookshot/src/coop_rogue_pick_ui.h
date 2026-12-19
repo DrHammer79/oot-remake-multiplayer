@@ -173,6 +173,7 @@ class Dev {
 public:
     void Request();                                 // a pick asked (chat line or chord)
     void Notice(std::string line);                  // a line for the player
+    void Say(std::string line);                     // a line for the log and the player
     std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms);
     void Step(CoopNativeUi::Game& game, std::uint64_t now_ms, std::string_view build, bool solo);
     std::vector<std::string> TakeLines();
@@ -203,7 +204,13 @@ inline constexpr std::uint64_t kPadL = 1ull << 6, kPadR = 1ull << 7, kPadUp = 1u
 // LICHII_COOP_ROGUE_DEV=1 (read once).
 bool DevOn();
 // The chat box's line: true when it was a /rogue command (done here, not sent). Always false without the dev switch.
+// '/rogue pick' and '/rogue offer <id>' only; any other line false (the hook's /rogue commands take it).
 bool OnChat(const std::string& text);
+// '/rogue offer <id>' (tooling-test-rogue-offer-0144): <id> as a card row id, 1-255 in decimal; nullopt for anything else.
+std::optional<std::uint8_t> OfferId(std::string_view arg);
+// The card '/rogue offer' put in my NEXT pick's offer (a run's level-up pick, or the dev /rogue pick), handed over once:
+// 0 none. Only ever set with the dev switch.
+std::uint8_t TakeForced();
 // The pad chain's step (coop_hookshot.cpp hos_coop_pad, before the forms' OnPad): as it came without the dev switch.
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept;
 // NativeStep's step: nothing without the dev switch. Returns true when the screens' heap should be read now.

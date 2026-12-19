@@ -172,6 +172,9 @@ bool SendChat(const std::string& text);
 // says why (CoopChat::NotSentLine: not connected, still joining, reconnecting, co-op off, the line refused) and the
 // log names it. With no session the notice still shows (ChatLines). False when not sent.
 bool SendTypedChat(const std::string& text);
+// The module's own typed commands (coop_hookshot.cpp LocalCommands: /trial, /rogue pick, /rogue offer; each false without
+// its dev switch), tried first by SendTypedChat, so the chat box and the test act 'chat' run one chain. nullptr: none.
+void SetLocalCommands(bool (*commands)(const std::string& text));
 // A notice line in this game's chat only (nothing sent): the session's chat, or with no session the solo lines the chat
 // box shows (as SendTypedChat's "not sent" notice). Any thread.
 void LocalNotice(std::string line);

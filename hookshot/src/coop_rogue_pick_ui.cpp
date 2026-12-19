@@ -3,6 +3,7 @@
 #include "coop_rogue_pick_ui.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 
@@ -71,8 +72,12 @@ std::string NameOf(std::uint8_t id) {
     for (const lv::Row& r : kDevTable) {
         if (r.id == id) return std::string(r.name);
     }
+    if (const lv::Row* r = lv::Find(id)) return std::string(r->name);   // (a card '/rogue offer' put in: the one table's)
     return "?";
 }
+
+std::atomic<std::uint8_t> g_forced{0};   // ('/rogue offer <id>': TakeForced)
+constexpr const char* kHelp = "Trial of Courage (dev): /rogue pick, /rogue offer <card id>, or hold L + R + D-pad Up";
 
 // (design-trial-pictures-0145: the dev rows that are a real grant or filler, by its id: their picture is PictureFor's, the
 // pack-made one when listed; the stand-in of each equals its kDevPictures entry. 0: a weapon row, kDevPictures alone.)
@@ -85,7 +90,7 @@ std::string DevPictureOf(std::uint8_t id) {
         if (kDevRealIds[i] != 0) return std::string(PictureFor(kDevRealIds[i], 1, Pack()));
         return kDevPictures[i];
     }
-    return {};
+    return std::string(PictureFor(id, 1, Pack()));   // (a card '/rogue offer' put in)
 }
 
 }  // namespace
@@ -625,7 +630,12 @@ void Dev::Request() {
 
 pk::Pick Dev::DevPick(int level, std::uint32_t reroll, std::string& ids) {
     lv::Me me;
-    const auto offers = lv::Roll(seed_, 1, level, reroll, me, kDevTable);
+    auto offers = lv::Roll(seed_, 1, level, reroll, me, kDevTable);
+    if (const std::uint8_t id = reroll == 0 ? TakeForced() : 0; id != 0) {   // ('/rogue offer': the one table's rules)
+        const std::string why = lv::ForceFirst(offers, id, me, lv::Table());
+        lines_.push_back("rogue (dev): offer " + std::to_string(id) + " " + NameOf(id) +
+                         (why.empty() ? " in slot 1" : " not put in: " + why + "; the usual roll"));
+    }
     pk::Pick p{level, offers, {}, {}};
     for (const auto& o : offers) {
         p.names.push_back(NameOf(o.id));
@@ -697,6 +707,12 @@ std::vector<std::string> Dev::TakeLines() {
     return std::exchange(lines_, {});
 }
 
+void Dev::Say(std::string line) {
+    std::lock_guard lock(mutex_);
+    lines_.push_back(line);
+    notices_.push_back(std::move(line));
+}
+
 void Dev::Notice(std::string line) {
     std::lock_guard lock(mutex_);
     notices_.push_back(std::move(line));
@@ -747,10 +763,35 @@ bool OnChat(const std::string& text) {
     while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
     if (line == "pick") {
         TheDev().Request();
-    } else {
-        TheDev().Notice("Trial of Courage (dev): /rogue pick, or hold L + R + D-pad Up");
+        return true;
     }
+    if (!line.starts_with("offer") || (line.size() > 5 && line[5] != ' ' && line[5] != '\t')) return false;
+    line.remove_prefix(5);
+    while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
+    const auto id = OfferId(line);
+    const lv::Row* row = id ? lv::Find(*id) : nullptr;
+    if (row == nullptr || row->filler) {
+        TheDev().Say("rogue (dev): offer '" + std::string(line) + "': no card row with that id; " + kHelp);
+        return true;
+    }
+    g_forced.store(*id, std::memory_order_release);
+    TheDev().Say("rogue (dev): next offer forced: " + std::to_string(*id) + " " + std::string(row->name));
     return true;
+}
+
+std::optional<std::uint8_t> OfferId(std::string_view arg) {
+    if (arg.empty() || arg.size() > 3) return std::nullopt;
+    int n = 0;
+    for (const char c : arg) {
+        if (c < '0' || c > '9') return std::nullopt;
+        n = n * 10 + (c - '0');
+    }
+    if (n < 1 || n > 255) return std::nullopt;
+    return static_cast<std::uint8_t>(n);
+}
+
+std::uint8_t TakeForced() {
+    return g_forced.exchange(0, std::memory_order_acq_rel);
 }
 
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept {
