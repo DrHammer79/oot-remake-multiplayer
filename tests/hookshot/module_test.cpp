@@ -3556,14 +3556,15 @@ TEST_CASE("hookshot: the native guard (patch 0053, row 11 G1) guards the five Pl
 
 TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns false shows the backdrop's picture again") {
     const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_pause_world_module.cpp");
-    const std::size_t follow = src.find("void Follow(void* ctx, bool runs, MenuKind kind) {");
+    const std::size_t follow = src.find("void Follow(void* ctx, bool runs, MenuKind kind, bool hold_picture = false) {");
     REQUIRE(follow != std::string::npos);
     const std::size_t follow_end = src.find("\n}\n", follow);
     REQUIRE(follow_end != std::string::npos);
     const std::string body = src.substr(follow, follow_end - follow);
     // Follow sets WorldRuns and makes the picture follow it in the same update, also on its own fallback.
     CHECK(body.find("g_world_runs.store(runs);") != std::string::npos);
-    CHECK(body.find("Picture(ctx, runs, kind, why)") != std::string::npos);
+    // (fix-title-stuck-session-world-0144: held at System's question after it ran, the picture stays as it was)
+    CHECK(body.find("Picture(ctx, runs || hold_picture, kind, why)") != std::string::npos);
     CHECK(body.find("g_world_runs.store(false);\n        std::string ignored;\n        Picture(ctx, false, kind, ignored);") !=
           std::string::npos);
     // Outside Follow, g_world_runs is stored only in OnScreen's last-resort catch, after Follow(ctx, false, ...) threw.
@@ -3587,13 +3588,15 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
         ++drops;
     }
     CHECK(drops == 4);
-    CHECK(on_body.find("Follow(ctx, menu_up && g_let_go && WorldFree(s), menu);") != std::string::npos);
+    CHECK(on_body.find("const bool runs = menu_up && g_let_go && WorldFree(s);") != std::string::npos);
+    CHECK(on_body.find("Follow(ctx, runs, menu, !runs && g_title.Picture());") != std::string::npos);
     // The gate (design-pause-run Changes 2026-12-03): the plan and the release both take it; the tail follows menu_up.
     CHECK(on_body.find("const bool tail = InTail(g_last_menu_us, now_us);") != std::string::npos);
-    CHECK(on_body.find("const MenuGate gate = GateFor(menu, tail, g_event_menu);") != std::string::npos);
+    // (fix-title-stuck-session-world-0144: and the latch at System's question)
+    CHECK(on_body.find("const MenuGate gate = GateFor(menu, tail, g_event_menu || g_title.On());") != std::string::npos);
     // fix-emerald-menu-stuck-0141: the event's menu latch, read inside the turn before the gate
     CHECK(on_body.find("EventMenuNow(g_event_menu, menu, tail, menu_up && EventSessionNow())") != std::string::npos);
-    CHECK(on_body.find("PlanFor(in_force, CanCall(), g_failed, s, gate)") != std::string::npos);
+    CHECK(on_body.find("PlanFor(in_force, CanCall(), g_failed, s, gate, g_title.WantsTake(s))") != std::string::npos);
     CHECK(on_body.find("const Hold* held = Releasable(s, gate);") != std::string::npos);
     CHECK(on_body.find("MenuHeld(") == std::string::npos);
     // The picture: the layer only when it reads hidden, under its own mutex; panes only as found.
@@ -3626,7 +3629,9 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     CHECK(on_body.find("const bool menu_up = MenuLetsGo(menu);") != std::string::npos);
     CHECK(src.find("g_forms_live.store(FormsInputOff(kind, g_free));") != std::string::npos);
     // design-pause-live-world C2 / review B2: the "row hidden by us" bit comes from the atomic, never g_hidden.
-    CHECK(src.find("const bool picture_live = g_hidden_state.load(std::memory_order_relaxed) != 0 &&") != std::string::npos);
+    // (fix-title-stuck-session-world-0144: or the hold at System's question, from its atomic too)
+    CHECK(src.find("const bool picture_live = (g_hidden_state.load(std::memory_order_relaxed) != 0 || g_hold_on.load()) &&") !=
+          std::string::npos);
     // C5: per update no game call; the lookup only for screens allowed now, never under a held world.
     CHECK(src.find("now = ReadScreens(g_cache, game, UiMgr(), NowUs(), may_live ? all : ScreensOf(g_hidden));") !=
           std::string::npos);

@@ -104,10 +104,13 @@ const Hold* Releasable(const Snapshot& s, MenuGate g);
 // manager cannot be read, or a release failed earlier in this session: nothing is released, menus pause as in 0.12.0.
 // kWait: no hold may go now (none of the menu's held, or no menu in front: a load check, solo never gets here). kRelease: let
 // Releasable(s, g) go.
-enum class Plan : std::uint8_t { kIdle, kFallback, kWait, kRelease };
-inline Plan PlanFor(bool in_force, bool can_call, bool failed, const Snapshot& s, MenuGate g) {
+// kTake (fix-title-stuck-session-world-0144): System's question is up under the + menu and the hold this menu's
+// release let go reads 0: take it back (TakeBack, the mirror of the release), before anything else this update.
+enum class Plan : std::uint8_t { kIdle, kFallback, kWait, kRelease, kTake };
+inline Plan PlanFor(bool in_force, bool can_call, bool failed, const Snapshot& s, MenuGate g, bool take = false) {
     if (!in_force) return Plan::kIdle;
     if (!can_call || failed || !s.ok) return Plan::kFallback;
+    if (take) return Plan::kTake;
     return Releasable(s, g) != nullptr ? Plan::kRelease : Plan::kWait;
 }
 // The world runs under a menu now: a menu in front, one of its holds let go since it came up, nothing else holds the
@@ -171,6 +174,140 @@ inline bool EventMenuNow(bool was, MenuKind k, bool tail, bool event_running) {
 constexpr MenuGate GateFor(MenuKind k, bool tail, bool event_menu) {
     return event_menu ? MenuGate{} : GateFor(k, tail);
 }
+
+// fix-title-stuck-session-world-0144 (reports/design-title-stuck-session-world-0144.md; docs/pause-world.md "System's
+// questions hold the world"): with "World runs in menus" in force the + menu's hold is let go, so the world ran under
+// System's question (Title Screen, Load, Save, Reset). With Link on the save's load spot the game then took the Title
+// Screen answer, showed its load screen and never deleted the scene (keep-ip29-title T2/T3); with the world held (solo,
+// same spot) the title came. So while a System question is up under the + menu the module takes back the hold this
+// menu's release let go (TakeBack: count 0 -> 1 and the manager's notify with 1, Release mirrored) and lets no menu hold
+// go (the latch in the gate); the answer waits for that hold (HoldPending). Answered No: the latch goes and the normal
+// plan lets the hold go again at the next update. The state the game was made for (design-pause-run-v2 4.4: 'title:
+// pause as the game does'), begun at the question instead of at the load. Option off, solo, co-op idle: none of this
+// runs (nothing was let go).
+// Step 2, decided in the design (only if T2/T3 still hang): the latch begins when the System PAGE is in front.
+inline constexpr bool kHoldAtSystemPage = false;
+inline constexpr int kSystemPageCategory = 5;                // the + menu's System page (coop_pause_tab.h kSystemPage)
+inline constexpr std::uint64_t kQuestionUs = 400000;          // a question / the pages count as up this long after an update
+inline constexpr std::uint64_t kHoldPendingMaxUs = 1000000;   // the answer waits for the hold at most this long a question
+inline constexpr unsigned kHeldUpdates = 2;                   // the hold seen in force this many updates: the answer goes
+inline constexpr unsigned kTakenLeftUpdates = 30;             // a hold we took, still held this long after the menu: let go
+inline bool Within(std::uint64_t last_us, std::uint64_t now_us, std::uint64_t span_us) {
+    return last_us != 0 && now_us >= last_us && now_us - last_us <= span_us;
+}
+// What starts the latch: System's question up (UISystemWindowScreen updated in the last kQuestionUs); with step 2's
+// switch also the System page in front.
+constexpr bool HoldAsks(bool at_page, bool question_up, bool system_page) {
+    return question_up || (at_page && system_page);
+}
+// The latch, one condition for every System question. On: asked with the + / - menu (kMenu) in front. Stays on after
+// the question went while the menu is not open (closing, state 3: the answer was yes) and through its tail. Off: the
+// question gone with the menu still open (No / B), another kind in front, or no menu past the tail. `menu_open`: the
+// pages read open (state 2) lately. (Plan kIdle clears it: the module.)
+constexpr bool TitleHoldNow(bool was, bool asked, MenuKind k, bool tail, bool menu_open) {
+    if (k == MenuKind::kMenu) return asked || (was && !menu_open);
+    if (k == MenuKind::kNone) return was && tail;
+    return false;
+}
+// The answer (the player's A on the question, our drive's press) waits while the hold is not yet in force: `live` (in
+// force, not fallen back), the question up under the + menu, the hold not yet seen in force for kHeldUpdates updates (or
+// the world still runs), the take not failed, and at most kHoldPendingMaxUs since the question came (then it passes, as
+// before; phase 1's honest cancel stays the net).
+constexpr bool HoldPending(bool live, bool question_under_menu, bool held_seen, bool take_failed, std::uint64_t since_us) {
+    return live && question_under_menu && !held_seen && !take_failed && since_us < kHoldPendingMaxUs;
+}
+
+// The per-update state of the hold at System's question (the module's game thread, inside OnScreen's turn).
+class TitleHold {
+public:
+    // The menu came up: the key its release lets go is learned anew.
+    void MenuUp() { let_key_ = 0; }
+    // This menu's release let `key` go (only with a menu kind in front): the hold to take back.
+    void LetGo(std::uint32_t key) { let_key_ = key; }
+    // A new question (its first update): its take, its wait and its failure start again.
+    void NewQuestion() { took_ = false, failed_ = false, held_updates_ = 0, held_seen_ = false; }
+    // The latch at this update; true when it changed. `world_ran`: WorldRuns before this update (the picture stays live
+    // under the latch only if the world ran when it came on).
+    bool Latch(bool in_force, bool asked, MenuKind k, bool tail, bool menu_open, bool world_ran) {
+        const bool now = in_force && TitleHoldNow(on_, asked, k, tail, menu_open);
+        if (now == on_) return false;
+        on_ = now;
+        if (on_) took_ = false, held_updates_ = 0, held_seen_ = false, picture_ = world_ran;
+        else picture_ = false;
+        return true;
+    }
+    // kTake wanted: the latch on, a key this menu let go, not yet taken under this latch, no failure this question, the
+    // key not held now (already above 0: nothing, never 2).
+    bool WantsTake(const Snapshot& s) const {
+        if (!on_ || let_key_ == 0 || took_ || failed_ || !s.ok) return false;
+        for (const Hold& h : s.held) {
+            if (h.key == let_key_) return false;
+        }
+        return true;
+    }
+    // The take's outcome (once per latch: the game's own release at the menu's close then finds 1 and lets it go).
+    void Taken(bool yes, bool failed) {
+        took_ = true;
+        if (failed) failed_ = true;
+        if (yes) taken_key_ = let_key_, taken_updates_ = 0, taken_ever_ = true;
+    }
+    // After the plan, with this update's snapshot: the hold seen in force (no world running), and the guard's count of
+    // a hold we took that is still held with no latch and no menu. Returns the key to let go once (0: none).
+    std::uint32_t After(const Snapshot& s, bool world_runs, bool menu_up) {
+        if (on_ && s.ok && !s.held.empty() && !world_runs) {
+            if (++held_updates_ >= kHeldUpdates) held_seen_ = true;
+        } else if (on_) {
+            held_updates_ = 0;
+        }
+        if (taken_key_ == 0) return 0;
+        bool held = false;
+        for (const Hold& h : s.held) held = held || h.key == taken_key_;
+        if (!held) {   // (let go: by the game's own release at the close, or ours after No)
+            taken_key_ = 0, taken_updates_ = 0;
+            return 0;
+        }
+        if (on_ || menu_up) {
+            taken_updates_ = 0;
+            return 0;
+        }
+        if (++taken_updates_ < kTakenLeftUpdates) return 0;
+        const std::uint32_t key = taken_key_;
+        taken_key_ = 0, taken_updates_ = 0;
+        return key;
+    }
+    // Plan kIdle (the session ended, the host turned it off): everything goes.
+    void Idle() { *this = TitleHold{}; }
+    bool On() const { return on_; }
+    bool Picture() const { return on_ && picture_; }
+    bool HeldSeen() const { return held_seen_; }
+    bool Failed() const { return failed_; }
+    bool TakenEver() const { return taken_ever_; }   // (a take this question, for the phase 0 line)
+    std::uint32_t LetKey() const { return let_key_; }
+    std::uint32_t TakenKey() const { return taken_key_; }
+
+private:
+    bool on_ = false, picture_ = false, took_ = false, failed_ = false, held_seen_ = false, taken_ever_ = false;
+    std::uint32_t let_key_ = 0, taken_key_ = 0;
+    unsigned held_updates_ = 0, taken_updates_ = 0;
+};
+
+// The take (SeqOneShotReleasePause's steps mirrored, as the game's own ask does them): every read BEFORE the count
+// moves (the notify, the hold array, the hold's key and count), then cas count 0 -> 1, then the manager's sub-object at
+// +0x48, vtable slot 0, called with (sub, key, 1). A count already above 0: nothing (kHeld). The cas finding it moved:
+// kHeld (someone took it). The call failing: the count put back to 0 (no count without its notify) and kFailed.
+enum class Took : std::uint8_t { kYes, kHeld, kFailed };
+struct TakeIo {
+    ReadFn read;
+    std::function<bool(std::uint64_t at, std::uint32_t expected, std::uint32_t desired, std::uint32_t* seen)> cas;
+    std::function<bool(std::uint64_t fn, std::uint64_t sub, std::uint32_t key, std::uint32_t value)> notify;
+};
+struct TakeResult {
+    Took took = Took::kFailed;
+    std::uint32_t index = 0;
+    std::uint32_t before = 0, after = 0;
+    std::string line;   // the log line ('taken back', or why not)
+};
+TakeResult TakeBack(const TakeIo& io, const Snapshot& s, std::uint32_t key);
 // fix-tp-event (NEXT2-101): the game's map change event (Dm_SY_BancChangeGo: a loading zone, Longshot's teleport,
 // /teleport, the down-but-not-out respawn) is not started while the world runs under a menu. In solo the menu's hold
 // keeps a taken one waiting until the menu shuts. Run under the open menu, the event ended in about 1 s with no load
@@ -529,6 +666,15 @@ bool CameraInputOff() noexcept;
 bool RefuseMapChangeNow(std::string_view event_name) noexcept;
 // The menu kind in front as the screen update last saw it (OurInputOff's), for log lines (coop_scene_flow.h). Any thread.
 MenuKind RunsKind() noexcept;
+// fix-title-stuck-session-world-0144: System's question (UISystemWindowScreen) updated now, and the + menu's pages'
+// state and page: coop_pause_tab_module.cpp's own reads (g_system_window_ms, g_pages_seen_*), given here once. Any thread.
+void QuestionSeen() noexcept;
+void PagesSeen(int state, int page) noexcept;
+// The answer to System's question waits: HoldPending at this moment. Any thread.
+bool TitleHoldPending() noexcept;
+// For the phase 0 line: the latch on now, a hold taken back at the last question. Any thread.
+bool TitleHoldOn() noexcept;
+bool TitleHoldTaken() noexcept;
 // The ocarina's notes screen among `screens` (patch 0018's running screens, CoopMapPage::Menu::screens): OcarinaShows
 // on each screen's vtable and state, read from the game. Any thread.
 bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept;
