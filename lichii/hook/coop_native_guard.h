@@ -272,4 +272,24 @@ std::uint8_t CopyOfBsa(std::uint64_t bsa);
 // kCopyJudgedVerbs or a number outside 1-16: nothing. Any thread (the same short lock).
 void NoteCopyVerbSkipped(std::uint8_t number, std::int32_t main_verb);
 
+// fix-epona-seat-ride-command-0144 (sibling of row 461 HeldSkipsVerb and rows 548/828 CopySkipsVerb): a seated rider is
+// not falling. A copy seated on its horse copy by the game's ride (gravity 0, no ground under it) whose own Player code
+// took Fall never lands, and Fall's node plays 'Fall' over every riding command. While player `number`'s copy is
+// seated (the Director sets the bit at its Mounted() edge, clears it at the unbind, the ride's give-up, the slot's
+// reset; ClearAll clears all), its own Fall, SlippingDown and Slide asks are answered as taken. Off the horse the bit is
+// clear and its own fall runs as before. Never set with LICHII_COOP_HORSE_SEAT off.
+inline constexpr std::int32_t kFallVerb = 33;
+inline constexpr std::int32_t kSlippingDownVerb = 34;
+inline constexpr std::int32_t kSlideVerb = 35;
+inline constexpr std::array<std::int32_t, 3> kSeatedFallVerbs{kFallVerb, kSlippingDownVerb, kSlideVerb};
+// The bit of player `number` (1-16; others: nothing). Any thread.
+void SetSeated(std::uint8_t number, bool seated);
+bool Seated(std::uint8_t number);
+// A seated copy's own fall ask (kSeatedFallVerbs) is answered as taken; nothing else, and nothing while not seated.
+bool CopySeatedSkipsVerb(std::uint8_t number, std::int32_t main_verb);
+// One log line for a seated copy's fall verb answered as taken: the first of each player's and verb's (since the last
+// ClearAll), then every kRefusedEvery-th; taken with the refusals (TakeRefusedLines). A verb outside kSeatedFallVerbs
+// or a number outside 1-16: nothing.
+void NoteCopySeatedVerbSkipped(std::uint8_t number, std::int32_t main_verb);
+
 }  // namespace CoopNativeGuard
