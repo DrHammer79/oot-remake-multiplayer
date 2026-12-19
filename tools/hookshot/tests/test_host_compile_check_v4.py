@@ -14,7 +14,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -139,6 +139,72 @@ class HostCompileCheckV4(unittest.TestCase):
     def test_missing_folder_is_a_bad_call(self):
         rc, _ = self.run_main("--target", "windows", "--cc", self.cc, "--include", os.path.join(self.d, "nope"))
         self.assertEqual(rc, 2)
+
+    def headers(self):
+        hd = os.path.join(self.d, "headers")
+        for n in ("vulkanheaders/v1", "spirv-headers/v2", "vulkanmemoryallocator/v3"):
+            os.makedirs(os.path.join(hd, n), exist_ok=True)
+        return hd
+
+    def llvm(self, names):
+        """A fake llvm/bin holding the named programs (each this Python's fake compiler as a script)."""
+        b = os.path.join(self.d, "llvm", "bin")
+        os.makedirs(b, exist_ok=True)
+        for n in names:
+            with open(os.path.join(b, n), "w", encoding="utf-8") as f:
+                f.write(FAKE_CC)
+        return b
+
+    def test_linux_llvm_without_clangxx_uses_clang_driver_mode(self):
+        """tools.lock's llvm has bin/clang and no bin/clang++ (Squadala builder run 50482274647: 95 gpu/vk files
+        "[Errno 2] No such file ... clang++"): C++ is clang --driver-mode=g++, as Longshot's Toolchain::find()."""
+        b = self.llvm(["clang", "ld.lld"])
+        clang = os.path.join(b, "clang")
+        a = hc.argparse.Namespace(cc=clang, cxx=None, target="linux")
+        self.assertEqual(hc.cxx_driver(a), [clang, "--driver-mode=g++"])
+        self.put("gpu/vk/vk_a.cpp", "int a;\n")
+        hd = self.headers()
+        ns = hc.argparse.Namespace(tree=self.tree, target="linux", cc=clang, cxx=None, sysroot=None, include=[],
+                                   headers=hd, patches=os.path.join(self.tree, "patches"))
+        cmds = dict(hc.jobs(ns))
+        self.assertEqual(cmds["gpu/vk/vk_a.cpp"][:2], [clang, "--driver-mode=g++"])
+        self.assertEqual(cmds["host/good.c"][0], clang)
+        self.assertNotIn("--driver-mode=g++", cmds["host/good.c"])
+
+    def test_clangxx_beside_is_taken(self):
+        b = self.llvm(["clang", "clang++"])
+        for target in ("linux", "windows"):
+            a = hc.argparse.Namespace(cc=os.path.join(b, "clang"), cxx=None, target=target)
+            self.assertEqual(hc.cxx_driver(a), [os.path.join(b, "clang++")])
+
+    def test_missing_compiler_is_one_line_and_exit_1(self):
+        nope = os.path.join(self.d, "nowhere", "bin", "clang")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc, out = self.run_main("--target", "linux", "--cc", nope, "--patches", os.path.join(self.tree, "patches"))
+        self.assertEqual(rc, 1)
+        self.assertNotIn("FAIL", out)
+        self.assertEqual(len(err.getvalue().strip().splitlines()), 1, err.getvalue())
+        self.assertIn("no compiler", err.getvalue())
+
+    def test_missing_explicit_cxx_is_one_line_and_exit_1(self):
+        b = self.llvm(["clang"])
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc, out = self.run_main("--target", "linux", "--cc", os.path.join(b, "clang"),
+                                    "--cxx", os.path.join(b, "clang++"), "--patches", os.path.join(self.tree, "patches"))
+        self.assertEqual(rc, 1)
+        self.assertNotIn("FAIL", out)
+        self.assertIn("C++ driver", err.getvalue())
+
+    def test_windows_mingw_without_clangxx_is_missing(self):
+        b = self.llvm(["clang"])
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc, _ = self.run_main("--target", "windows", "--cc", os.path.join(b, "clang"),
+                                  "--patches", os.path.join(self.tree, "patches"))
+        self.assertEqual(rc, 1)
+        self.assertIn("clang++", err.getvalue())
 
     def test_real_compiler(self):
         cc = shutil.which("clang") or shutil.which("gcc")
