@@ -509,6 +509,17 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                          "), its own AI already in verb " + std::to_string(*own_other_verb) +
                          ": its AI goes on, nothing started over");
                 } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !OwnTime(e) && !from_hit &&
+                           plan == MadeOurs::resume &&
+                           PlainBrainElsewhere(e.plain, e.own_brain_want, e.wanted->brain_verb)) {
+                    // fix-enemy-frozen-until-hit-0144: its own brain was in another phase than its body (its skipped
+                    // wake): going on left it there for good. Its AI chooses again from its body (row 149's call).
+                    e.rechoose = true;
+                    ++counts_.made_ours_brain_elsewhere;
+                    Note(b.name + ": made ours between moves (verb " + std::to_string(e.put_action->verb) +
+                         "), its own brain asked phase " + std::to_string(*e.own_brain_want) + " as a copy (the owner's " +
+                         std::to_string(e.wanted->brain_verb) + "): its AI chooses again, nothing goes on from a phase "
+                         "its body never entered");
+                } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !OwnTime(e) && !from_hit &&
                     plan == MadeOurs::resume) {
                     // Boss turns, condition (1): handed to us between moves. Its body runs the owner's move (not an
                     // attack) and its own brain asked that same move, in the owner's brain verb: it goes on from here.
@@ -583,6 +594,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
                 EndStartHold(e, "role changed");
                 e.own_last_verb.clear();
+                e.own_brain_want.reset();  // (fix-enemy-frozen-until-hit-0144: judged once, at this take-over)
                 e.hold_since = steps_;
                 e.hold_asks = 0;
                 e.hold_rechoices = 0;
@@ -1277,6 +1289,10 @@ bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool o
     Keep(*e, BossBrain{verb, force});
     ++counts_.copy_skipped;
     ++e->own_skipped;
+    if (e->plain) {
+        // fix-enemy-frozen-until-hit-0144: kept for the take-over plan (PlainBrainElsewhere).
+        e->own_brain_want = verb != e->wanted->brain_verb ? std::optional<std::int32_t>(verb) : std::nullopt;
+    }
     if (e->plain && verb != e->wanted->brain_verb) {
         ++counts_.plain_wants;
         if (wants_.size() < kMaxWants && std::find(wants_.begin(), wants_.end(), e->actor) == wants_.end()) {
@@ -1906,7 +1922,9 @@ std::vector<std::uint64_t> Table::EndSession() {
                                            own_ask_same, e.own_node != 0, own_ask_other, in_ride, in_roll,
                                            coop::protocol::anim::IsStun(e.seen_animation));
         std::string what;
-        if (plan == MadeOurs::resume || (plan == MadeOurs::roll_on && own_ask_same)) {
+        const bool brain_elsewhere =
+            e.wanted && PlainBrainElsewhere(e.plain, e.own_brain_want, e.wanted->brain_verb);  // (as Publish's)
+        if ((plan == MadeOurs::resume && !brain_elsewhere) || (plan == MadeOurs::roll_on && own_ask_same)) {
             // Its own AI is in the move its body runs (or its roll goes on to its wall): nothing to do.
             Note(e.name + ": the session ended: its own AI goes on (it last asked the move its body runs)");
             QueueLockClear(e, e.name, e.actor);  // (fix-boss-takeover-edges-0145 (1): a sister's, as in Publish)

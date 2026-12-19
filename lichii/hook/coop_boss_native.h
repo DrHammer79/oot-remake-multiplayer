@@ -574,6 +574,16 @@ constexpr MadeOurs PlanMadeOurs(bool turns, std::optional<bool> attacking, bool 
     return put_action && own_node ? MadeOurs::restart_move : MadeOurs::rechoose;
 }
 
+// fix-enemy-frozen-until-hit-0144 (owner rc-0144-3, Trial of Courage: "some enemies are frozen until hit"): a plain
+// enemy's copy whose own brain asked another phase than its owner's (its wake for our Link: the ask that claims it,
+// Sync::NoteOwnBrainWant) had that ask skipped and answered as taken, so its brain counts itself in that phase while
+// its body holds the owner's. Made ours "between moves" (resume), its AI went on from a phase its body never entered
+// and asked nothing more: an Iron Knuckle kept 'Sit', a Moblin 'Wait', until a hit's reaction chose anew. Such a
+// take-over is a re-choice (the row 149 call: its brain verb set again), never a resume. A boss is never judged here.
+constexpr bool PlainBrainElsewhere(bool plain, std::optional<std::int32_t> own_brain_want, std::int32_t owner_brain) {
+    return plain && own_brain_want.has_value() && *own_brain_want != owner_brain;
+}
+
 // Row 287 (painting ride, run-probe-8bf5f256): Phantom Ganon's ride after a ride-jump is his Disappear (verb 96, AS
 // 'RideJumpAttack_End': PhantomGanon.action.disappear.module, whose OneShotPhantomGanonRequestSendDisappearNotification
 // tells his own game's paintings he rode in) and then 'Run' in the painting (PhantomGanon.action.run.module: it ends
@@ -695,6 +705,9 @@ struct Counts {
     std::uint64_t made_ours_own_other = 0;
     // Row 361: made ours mid-roll: its roll went on to its old owner's target place (PlanMadeOurs roll_on).
     std::uint64_t made_ours_mid_roll = 0;
+    // fix-enemy-frozen-until-hit-0144: a plain enemy made ours between moves whose own brain had asked another phase
+    // than its owner's as a copy (skipped, PlainBrainElsewhere): its AI chose again instead of going on.
+    std::uint64_t made_ours_brain_elsewhere = 0;
     std::uint64_t takeover_stuck = 0;  // design-boss-owner-model-0144 P1c: stuck soon after its take-over: re-chosen
     // fix-twinrova-hostquit-koume-hangs-0144 F1: a sister's after-attack verb put in before her re-choice (each put);
     // F2: her copied move still held at the cap, ended by her Fly move's own start play (each hand-out).
@@ -1382,6 +1395,9 @@ private:
         std::uint64_t hold_asks = 0;
         int hold_rechoices = 0;
         bool rechoose = false;
+        // fix-enemy-frozen-until-hit-0144: a plain copy's own brain's last ask of a phase other than its owner's (skipped
+        // and told, OnBrainVerb's plain_wants); none once it asks the owner's phase again or its role changes.
+        std::optional<std::int32_t> own_brain_want;
         std::uint64_t unlock_until = 0;  // build-twinrova-sisters-idle-0144: `rechoose` waits until this step
         // Row 149: made ours between moves (resume) at this step, its old owner's move state not yet put in (StateChanged).
         std::optional<std::uint64_t> resumed_at;
