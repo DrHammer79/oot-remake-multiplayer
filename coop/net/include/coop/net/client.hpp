@@ -569,7 +569,8 @@ class Client {
 
   std::uint64_t now_us() const;
   // The server's clock now, estimated; the client's clock before any sample. Never earlier than the last call
-  // since the last WELCOME (MonotonicTime): a new best clock sample may lower the offset, the time holds instead.
+  // since the last WELCOME by more than MonotonicTime::kMaxHoldUs: a new best clock sample may lower the offset, the
+  // time holds instead (a larger drop, after a held join's rough first sample, steps back once).
   std::uint64_t server_now_us() const;
   std::uint64_t to_server_time(std::uint64_t client_time_us) const;
   std::uint64_t to_client_time(std::uint64_t server_time_us) const;
