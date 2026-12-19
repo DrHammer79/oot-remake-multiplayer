@@ -78,6 +78,10 @@ private:
     std::array<State, coop::protocol::kMaxLocalSeats> seats_{};
 };
 
+// A seat's reading gets the game's shared state from the first Link's (one game, one screen): its scene, age, event,
+// menus and whether the world runs under them (fix-puppet-menu-stuck-0144). Its own body is its own.
+void ShareGameState(coop::host::PlayerReading& seat, const coop::host::PlayerReading& own);
+
 // One seat's own samples: the game's own sampler over a reading of its
 // Player (PlayerReader::set_actor), with the first Link's scene, age and
 // event (one game, one scene) and the seat's colour.
