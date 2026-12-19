@@ -41,7 +41,9 @@ class IgpuAstcChunkStallClock(unittest.TestCase):
         cls.draw = file_hunks(cls.text, "gpu/vk/vk_draw.cpp")
 
     def test_only_these_files_and_base(self):
-        self.assertEqual(sorted(re.findall(r"^diff --git a/(\S+)", self.text, re.M)), ["gpu/vk/vk_draw.cpp", "gpu/vk/vk_texture.cpp"])
+        self.assertEqual(sorted(re.findall(r"^diff --git a/(\S+)", self.text, re.M)),
+                         ["gpu/vk/tests/replay/async_upload_chunks.cpp", "gpu/vk/tests/texture/astc_upload_chunking.cpp",
+                          "gpu/vk/vk_draw.cpp", "gpu/vk/vk_replay.cpp", "gpu/vk/vk_texture.cpp"])
         self.assertIn("patches-v4 0001-0087", self.text.split("diff --git", 1)[0])
 
     def test_chunk_default_by_integrated(self):
@@ -59,7 +61,11 @@ class IgpuAstcChunkStallClock(unittest.TestCase):
             self.assertNotIn(bad, add, bad)
         self.assertIn("Sleep(100);", add)
         self.assertIn("marker_words[2 * ((s - 1) & 0xFFFF) + 1] == s", add, "the done word of a marker, as buffer_markers_report reads it")
-        self.assertIn("vkGetSemaphoreCounterValue(dev.device, tl, &v) == VK_ERROR_DEVICE_LOST", add)
+        self.assertIn("vkGetSemaphoreCounterValue(dev.device, tl, &v)", add)
+        self.assertIn("if (got == VK_ERROR_DEVICE_LOST) {", add)
+        # (the CPU's own recording is not a GPU stall: since when submissions waited with none finishing, from the timeline)
+        self.assertIn("if (v != seen || v >= vk_timeline_sent()) waiting = 0;", add)
+        self.assertIn("marker_waiting_ns.store(waiting, std::memory_order_relaxed);", add)
         self.assertIn("if (!marker_words || started.exchange(true)) return;", add, "only with the AMD buffer markers, once")
 
     def test_started_and_reported(self):
@@ -71,6 +77,20 @@ class IgpuAstcChunkStallClock(unittest.TestCase):
         m = re.search(r"\+    if \(marker_words\) marker_clock_line\(\);.*\n     memory_lost_report\(\);", self.text)
         self.assertIsNotNone(m)
         self.assertIn("vk: device lost: the GPU had finished no marked work for %lld ms", self.text)
+        self.assertIn("and no submission for %lld ms \"\n+         \"with submissions waiting", self.text)
+
+    def test_async_chunks_keep_their_texels(self):
+        # (4 M chunks on an integrated GPU: four times the async chunks, so the bounded-sync wait comes at the same 1024 M texels;
+        # the mutant's anchor line in tests/replay/cuts.toml stays as it is)
+        rep = file_hunks(self.text, "gpu/vk/vk_replay.cpp")
+        add = code(rep)
+        self.assertIn("const size_t max_async = kMaxAsyncUploadChunks * (dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 4 : 1);", add)
+        self.assertIn("if (r->upload_idx + 1 < max_async) {", add)
+        self.assertEqual([l.strip() for l in removed(rep)], ["if (r->upload_idx + 1 < kMaxAsyncUploadChunks) {"])
+        self.assertIn(" constexpr size_t kMaxAsyncUploadChunks = 64;", "\n".join(rep))
+        t = code(file_hunks(self.text, "gpu/vk/tests/replay/async_upload_chunks.cpp"))
+        self.assertIn("VkPhysicalDeviceProperties props{};", t)
+        self.assertIn("for (int i = 0; i < 255; i++) REQUIRE(replay_flush_upload(cmd));", t)
 
     def test_upstream_cut_blocks_untouched(self):
         # (Longshot's own tests cut these blocks out of the file: the patch leaves their bodies as they are)
