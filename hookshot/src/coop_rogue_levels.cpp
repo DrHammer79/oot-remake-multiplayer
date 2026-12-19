@@ -18,6 +18,7 @@
 #include "coop_i18n.h"
 #include "coop_mod_data.h"
 #include "coop_pause_tab.h"
+#include "coop_pause_world.h"
 #include "coop_rogue_effects_game.h"
 #include "coop_rogue_grants.h"
 #include "coop_rogue_hud.h"
@@ -43,7 +44,8 @@ constexpr std::uint64_t kWatchEveryMs = 250;   // the others' values read this o
 
 std::atomic<bool> g_live{false};     // a run's levels are on: OnPad / Busy do anything
 std::atomic<bool> g_pad_held{false}; // the result card's pad still holds a button down at its close (levels may be off)
-std::atomic<bool> g_shield{false};   // my pick is open: my Link takes 0 of an enemy's hit
+std::atomic<bool> g_shield{false};   // my pick is open (or the party's pause is on): my Link takes 0 of an enemy's hit
+std::atomic<bool> g_party{false};    // fix-trial-pick-nav-0144: the party's pause is on (a player of the run picks)
 std::atomic<std::uint64_t> g_shield_hits{0};
 
 struct Levels {
@@ -64,6 +66,12 @@ struct Levels {
     bool was_open = false;
     int open_level = 0;
     std::uint64_t hits_at_open = 0;
+    // fix-trial-pick-nav-0144 (rc item 8): the party's pause (coop_rogue_pick.h PartyPause)
+    bool others_choosing = false;      // another player's fresh picks value says it has a pick open (Watch)
+    pk::PartyPause party;
+    bool party_on = false;             // the party's pause is wanted (logged on each change)
+    bool party_taken = false;          // our count is in the game's GamePause hold
+    std::string party_line;            // the hold's last line (said once until it changes)
     // P2: the HUD (made with the pick screen) and the result card (made once both are gone)
     CoopRogueScreens::Lifetime hud_life{CoopRogueHud::kScreen, CoopRogueHud::kOwnPane};
     CoopRogueHud::TextScreen hud{"hud", CoopRogueHud::Panes(), nui::addr::kInfoOpenDirect};
@@ -230,6 +238,7 @@ void Watch(Levels& L, std::uint64_t now_ms) {
     L.watched_ms = now_ms;
     const std::uint8_t me = CoopModData::MyNumber();
     std::map<std::uint8_t, lv::Picks> now;
+    bool choosing = false;   // (fresh values only: a kept last value never holds the party's pause)
     for (const auto& [number, name] : CoopModData::Players()) {
         if (number == me) continue;
         const auto value = CoopModData::Get(number, CoopModData::kCoopModId, lv::kModKey);
@@ -250,8 +259,36 @@ void Watch(Levels& L, std::uint64_t now_ms) {
             }
         }
         now[number] = *picks;
+        choosing = choosing || picks->choosing;
     }
     L.others = std::move(now);
+    L.others_choosing = choosing;
+}
+
+// fix-trial-pick-nav-0144 (rc item 8): the game's GamePause hold taken while the party's pause is wanted, let go after
+// (CoopPauseWorld::PartyHoldStep: TakeBack's steps). Each game of the party holds its own world (every game reads the
+// same 'choosing' flags), and an extra local player shares this game's world.
+void PartyHold(Levels& L, nui::Game& game, bool want) {
+    if (!want && !L.party_taken) return;
+    namespace pw = CoopPauseWorld;
+    const pw::ReadFn read = [&game](std::uint64_t a, void* out, std::size_t n) { return game.Read(a, out, n); };
+    pw::TakeIo io;
+    io.read = read;
+    io.cas = [&game](std::uint64_t at, std::uint32_t expected, std::uint32_t desired, std::uint32_t* seen) {
+        std::uint32_t now = 0;
+        if (!game.Read(at, &now, sizeof now)) return false;
+        *seen = now;
+        return now != expected || game.Write(at, &desired, sizeof desired);
+    };
+    io.notify = [&game](std::uint64_t fn, std::uint64_t sub, std::uint32_t key, std::uint32_t value) {
+        return game.Call(fn, {sub, key, value, 0, 0}).has_value();
+    };
+    const auto r = pw::PartyHoldStep(io, pw::Take(read, game.Main()), want, L.party_taken);
+    L.party_taken = r.taken;
+    if (!r.line.empty() && r.line != L.party_line) {
+        L.party_line = r.line;
+        LOG_INFO(Core, "{}", r.line);
+    }
 }
 
 // A dev '/rogue offer <id>' not taken by this run's picks ends with the run (never into a later run).
@@ -451,7 +488,19 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
             " enemy hits held while choosing level " + std::to_string(L.open_level));
     }
     L.was_open = open;
-    g_shield.store(open, std::memory_order_release);
+    // rc item 8 (owner 12-19): while any player of the run has a pick open, the whole party's world waits
+    const bool party = playing && !down && L.party.Step(open, L.others_choosing, now_ms);
+    if (party != L.party_on) {
+        L.party_on = party;
+        L.party_line.clear();
+        Log(party ? std::string("rogue: party pause: on (") + (open ? "my pick" : "another player's pick") +
+                        "): enemies and the run's clock wait"
+                  : std::string("rogue: party pause: off (every player has picked)"));
+    }
+    CoopPauseWorld::g_party_hold.store(party, std::memory_order_release);
+    g_party.store(party, std::memory_order_release);
+    PartyHold(L, game, party);
+    g_shield.store(open || party, std::memory_order_release);
     L.picks.choosing = open;
     if (run) {
         Publish(L);
@@ -482,7 +531,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         const std::uint64_t out = L.result_pad.OnPad(L.picker.OnPad(buttons, stick, now_ms, chosen), stick);
         if (chosen) Chosen(L, *chosen);
         g_pad_held.store(L.result_pad.Holding(), std::memory_order_release);
-        g_shield.store(L.picker.Open(), std::memory_order_release);
+        g_shield.store(L.picker.Open() || g_party.load(std::memory_order_acquire), std::memory_order_release);
         return out;
     } catch (...) {
         return buttons;

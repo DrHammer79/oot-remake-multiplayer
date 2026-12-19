@@ -21,6 +21,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -530,6 +531,22 @@ struct TakeResult {
     std::string line;   // the log line ('taken back', or why not)
 };
 TakeResult TakeBack(const TakeIo& io, const Snapshot& s, std::uint32_t key);
+
+// fix-trial-pick-nav-0144 (rc item 8): the Trial of Courage party's pause (CoopRoguePick::PartyPause: any player of the
+// run has a pick open). Each game holds its own world with the game's GamePause hold, as the + menu's open state does
+// (no menu, no capture: only the hold), taken and let go with TakeBack's steps (count 0 -> 1 and the notify with 1;
+// count down by one and the notify with 0, SeqOneShotReleasePause's). g_party_hold: the party's pause is wanted now
+// (coop_rogue_levels.cpp sets it each step): the "World runs in menus" release lets no hold go meanwhile (a menu opened
+// under it would let ours go and the world run), and the run's clock waits (coop_rogue_module.cpp RunMs).
+inline constexpr std::uint32_t kPartyHoldKey = 0xba597383u;   // GamePause (kMenuHolds' second)
+inline std::atomic<bool> g_party_hold{false};
+struct PartyHoldResult {
+    bool taken = false;   // our count is in the hold now
+    std::string line;     // what changed, or why it could not ("" nothing)
+};
+// One step: wanted and not taken (or taken but the count was let go by someone): take it when its count is 0 (above 0:
+// the world is held already, nothing of ours); not wanted and taken: let ours go. taken: ours is in (the last result's).
+PartyHoldResult PartyHoldStep(const TakeIo& io, const Snapshot& s, bool want, bool taken);
 // fix-tp-event (NEXT2-101): the game's map change event (Dm_SY_BancChangeGo: a loading zone, Longshot's teleport,
 // /teleport, the down-but-not-out respawn) is not started while the world runs under a menu. In solo the menu's hold
 // keeps a taken one waiting until the menu shuts. Run under the open menu, the event ended in about 1 s with no load

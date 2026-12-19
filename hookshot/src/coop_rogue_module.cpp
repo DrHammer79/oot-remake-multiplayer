@@ -37,6 +37,7 @@
 #include "coop_dbno_seats.h"        // design-trial-seats-0145 S1: the seats in the party
 #include "coop_enemy_forms_game.h"  // rca-trial-form-start-0144: a form ends before Start's save
 #include "coop_game_clock.h"        // fix-trial-clock-in-hold-0145: the run's clock (RunMs)
+#include "coop_pause_world.h"       // fix-trial-pick-nav-0144: the party's pause holds the run's clock (RunMs)
 #include "coop_rogue_elite.h"      // P2: the champion wave's clock hold
 #include "coop_rogue_kit.h"
 #include "coop_rogue_records.h"
@@ -212,10 +213,25 @@ std::uint64_t NowMs() {
 // (the wall) stays for what watches the link or a trip: the 10 s rule (Run::HostLost, Mirror's wall stamp),
 // OwnerUnderHost's kOtherHostMs, the send rule, the trips' waits and the spawn step's watch (DriveWatch).
 // (read at the module's own wall, NowMs: the same steady clock as CoopGameClock::WallMs, and the trips test's fake)
+// fix-trial-pick-nav-0144 (rc item 8): while the party's pause holds the world (a player picks a card,
+// CoopPauseWorld::g_party_hold) the run's clock stands still too: no wave, champion or timer moves on meanwhile.
+// (under CoopGameClock::g_mutex, as the clock)
+bool g_party_held = false;
+std::uint64_t g_party_since = 0, g_party_total = 0;
 std::uint64_t RunMs() {
     const std::uint64_t wall = NowMs();
     std::lock_guard lock(CoopGameClock::g_mutex);
-    return CoopGameClock::g_clock.Now(wall);
+    const std::uint64_t raw = CoopGameClock::g_clock.Now(wall);
+    const bool hold = CoopPauseWorld::g_party_hold.load(std::memory_order_acquire);
+    if (hold && !g_party_held) {
+        g_party_held = true;
+        g_party_since = raw;
+    } else if (!hold && g_party_held) {
+        g_party_held = false;
+        g_party_total += raw > g_party_since ? raw - g_party_since : 0;
+    }
+    const std::uint64_t now = g_party_held ? g_party_since : raw;
+    return now > g_party_total ? now - g_party_total : 0;
 }
 
 // rca-trial-guest-nosave-0144 fault 3: the time from a stamp to the frame's now, 0 when the stamp is ahead (a stamp
