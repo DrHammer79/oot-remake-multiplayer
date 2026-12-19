@@ -272,6 +272,15 @@ std::uint8_t CopyOfBsa(std::uint64_t bsa);
 // kCopyJudgedVerbs or a number outside 1-16: nothing. Any thread (the same short lock).
 void NoteCopyVerbSkipped(std::uint8_t number, std::int32_t main_verb);
 
+// fix-parked-copy-preabyss-0144: player `number`'s copy's park and height as the Director last saw them (once a frame
+// while its table is listed): `parked` = put out of sight above their place (Slot::native_parked), `y` its own height,
+// `place_y` their sampled place's (a NaN: not read). The own-verb lines (NoteCopyVerbSkipped,
+// NoteCopySeatedVerbSkipped) end with "parked yes|no, y <y> (their place y <place_y>)"; before any SetPlace, or after a
+// Clear / ClearAll: "parked ?". A number outside 1-16: nothing. Any thread.
+void SetPlace(std::uint8_t number, bool parked, float y, float place_y);
+// The words the lines carry (tests): "parked no, y 152.09 (their place y 152.28)".
+std::string PlaceWords(std::uint8_t number);
+
 // fix-epona-seat-ride-command-0144 (sibling of row 461 HeldSkipsVerb and rows 548/828 CopySkipsVerb): a seated rider is
 // not falling. A copy seated on its horse copy by the game's ride (gravity 0, no ground under it) whose own Player code
 // took Fall never lands, and Fall's node plays 'Fall' over every riding command. While player `number`'s copy is
