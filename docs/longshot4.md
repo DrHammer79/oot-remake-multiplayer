@@ -38,8 +38,8 @@ with the v3 build.
 
 **Port to 4.2.0 (design-longshot-v420-port-0144, v0.15.0).** Each patch was replayed as one commit from v4.1.0 onto
 v4.2.0 and exported again; numbers and file names stay, and the module (`hookshot/src`) is unchanged. 0020 (minimap
-move) is gone: upstreamed by #3966, so patches-v4 holds 86 files (0001-0087 without 0020; 0087
-far-skip from dev replayed on 4.2.0). 0052 is reduced: v4.2.0
+move) is gone: upstreamed by #3966, so patches-v4 held 86 files (0001-0087 without 0020; 0087
+far-skip from dev replayed on 4.2.0); 0089 (widescreen side groups uncapped) came after the port. 0052 is reduced: v4.2.0
 takes the present lock itself (#3355), so the patch keeps only our own fence, the 5 s wait outside the lock, the
 step-named log line and the named device-lost. 0062 holds a whole call (4.2.0 makes a call's writes all or none,
 #3766) and refuses one that can never fit its queue. Tests moved (rule T): upstream deleted its `tests/` folder (#3754),
