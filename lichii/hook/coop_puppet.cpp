@@ -1100,6 +1100,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     if (CoopLinkSound::OwnOnly(s.name)) {
                         continue;  // the sender's own (its low-health beep): an older sender sends it (row 163)
                     }
+                    if (CoopLinkSound::BoomKey(s.name)) {
+                        continue;  // fix-throw-boom-sound-0144: an older sender sends it; here it is the default boom
+                    }
                     slot.link_sound.heard.Push(std::move(s.name), s.at_ms);
                 }
             }
@@ -1594,6 +1597,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         // "copies' own" (CoopLinkSound::OnEmit); dropped once not listed for kCopyUserStaleMs.
                         CoopLinkSound::NoteCopyUser(slot.number, CoopPuppetSound::SoundUser(guest, slot.actor),
                                                     now_ms);
+                        // fix-throw-boom-sound-0144: parked or shown, its own AS never plays the boom key.
+                        CoopLinkSound::NoteBodyUser(CoopPuppetSound::SoundUser(guest, slot.actor), now_ms);
                         std::uint64_t table = 0;
                         std::uint64_t local_table = 0;
                         ReadValue(guest, slot.actor + addr::kActorParts, table);
@@ -3959,6 +3964,8 @@ void Director::ListBlock(Slot& slot) {
 }
 
 std::optional<Call> Director::HeardCall(Slot& slot, const Target& t, Guest& guest, std::uint64_t now_ms) {
+    // fix-throw-boom-sound-0144: this shown body's sound user, so the emit wrap answers its own boom key.
+    CoopLinkSound::NoteBodyUser(CoopPuppetSound::SoundUser(guest, slot.actor), now_ms);
     const std::string who = "P" + std::to_string(slot.number);
     const auto say = [this](const std::string& line) { Say(line); };
     if (OcarinaSoundOn()) ListBlock(slot);  // design-ocarina-songs-heard: its note replays are never re-sent

@@ -453,6 +453,96 @@ void TrackOurEffects(std::string_view playing, std::uint64_t now_ms, std::uint8_
     }
 }
 
+namespace {
+std::array<std::atomic<std::uint64_t>, kBodyUsersMax> g_body_users{};
+std::array<std::atomic<std::uint64_t>, kBodyUsersMax> g_body_ms{};
+std::atomic<bool> g_body_any{false};  // some body user noted (the one read every emit makes)
+std::atomic<std::uint64_t> g_boom_answered{0};
+std::atomic<bool> g_boom_said{false};
+std::mutex g_body_mutex;  // NoteBodyUser's slot pick (the readers only load)
+std::set<std::string, std::less<>>& BodyNamesSaid() {  // under CaughtMutex: the body emits' names said so far
+    static std::set<std::string, std::less<>> said;
+    return said;
+}
+}  // namespace
+
+void NoteBodyUser(std::uint64_t user, std::uint64_t now_ms) {
+    if (user == 0) return;
+    std::lock_guard lock(g_body_mutex);
+    std::size_t pick = kBodyUsersMax;
+    std::uint64_t oldest = ~std::uint64_t{0};
+    for (std::size_t i = 0; i < kBodyUsersMax; ++i) {
+        const std::uint64_t u = g_body_users[i].load(std::memory_order_relaxed);
+        const std::uint64_t at = g_body_ms[i].load(std::memory_order_relaxed);
+        if (u == user) {
+            pick = i;
+            break;
+        }
+        const std::uint64_t age_at = u == 0 ? 0 : at;  // a free cell first, else the oldest
+        if (age_at < oldest) {
+            oldest = age_at;
+            pick = i;
+        }
+    }
+    g_body_ms[pick].store(now_ms, std::memory_order_relaxed);
+    g_body_users[pick].store(user, std::memory_order_relaxed);
+    g_body_any.store(true, std::memory_order_release);
+}
+
+bool AnswerBoomEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read, std::uint64_t now_ms) {
+    if (user == 0 || !g_body_any.load(std::memory_order_acquire) || user == OurUser()) {
+        return false;  // nearly every call (Solo and co-op idle: always): one load
+    }
+    bool body = false;
+    for (std::size_t i = 0; i < kBodyUsersMax && !body; ++i) {
+        if (g_body_users[i].load(std::memory_order_relaxed) != user) continue;
+        const std::uint64_t at = g_body_ms[i].load(std::memory_order_relaxed);
+        body = now_ms < at || now_ms - at < kBodyUserStaleMs;
+    }
+    if (!body) {
+        return false;
+    }
+    const std::string name = NameAt(asset_cell, read);
+    {
+        // review-0144-ku: each name another player's body emits on its own, said once (kBodyNamesSaidMax), so the
+        // owner's log names every key a body still sounds by itself (the one list, kBoomKeys, to extend if needed).
+        std::lock_guard lock(CaughtMutex());
+        auto& said = BodyNamesSaid();
+        if (!name.empty() && said.size() < kBodyNamesSaidMax && said.insert(name).second) {
+            ProbeLines().push_back("coop: link sound: another player's body emitted '" + name +
+                                   "' on its own (first time; " + std::to_string(said.size()) +
+                                   " names so far; fix-throw-boom-sound-0144)");
+        }
+    }
+    if (!BoomKey(name)) {
+        return false;
+    }
+    g_boom_answered.fetch_add(1, std::memory_order_relaxed);
+    if (!g_boom_said.exchange(true, std::memory_order_relaxed)) {
+        std::lock_guard lock(CaughtMutex());
+        ProbeLines().push_back("coop: link sound: the boom key '" + name + "' on body user " + Hex(user) +
+                               " answered, not played (fix-throw-boom-sound-0144; first time)");
+    }
+    return true;
+}
+
+std::uint64_t BoomEmitsAnswered() {
+    return g_boom_answered.load(std::memory_order_relaxed);
+}
+
+void ResetBodyUsers() {
+    std::lock_guard lock(g_body_mutex);
+    for (std::size_t i = 0; i < kBodyUsersMax; ++i) {
+        g_body_users[i].store(0, std::memory_order_relaxed);
+        g_body_ms[i].store(0, std::memory_order_relaxed);
+    }
+    g_body_any.store(false, std::memory_order_relaxed);
+    g_boom_answered.store(0, std::memory_order_relaxed);
+    g_boom_said.store(false, std::memory_order_relaxed);
+    std::lock_guard said_lock(CaughtMutex());
+    BodyNamesSaid().clear();
+}
+
 bool OwnOnly(std::string_view name) {
     static constexpr std::array<std::string_view, 9> kOwn{
         "HeartAlert",        "HeartRecover",     "HeartReduce",
@@ -758,8 +848,8 @@ bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read) {
             g_lens.store(*lens, std::memory_order_relaxed);
         }
     }
-    if (user != ours || name.empty() || OwnOnly(name)) {
-        return false;  // OwnOnly: only this player hears it (row 163)
+    if (user != ours || name.empty() || OwnOnly(name) || BoomKey(name)) {
+        return false;  // OwnOnly: only this player hears it (row 163); BoomKey: never sent (fix-throw-boom-sound-0144)
     }
     auto& caught = Caught();
     if (caught.size() >= kCaughtMax) {
