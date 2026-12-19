@@ -1,6 +1,6 @@
 coop: v4 host save (v3 0008 0025) and HosCoopApi.host_sym (design-longshot4-p4 G1, R1)
 
-Base: Longshot v4.1.0 + patches-v4 0001-0021. Apply with: git apply hookshot/patches-v4/0022-coop-v4-host-save.patch
+Base: Longshot v4.2.0 + patches-v4 0001-0021. Apply with: git apply hookshot/patches-v4/0022-coop-v4-host-save.patch
 
 - host/hos_coop_api.h: one new last member, host_sym(name): a host function by name (the module checks size covers it).
   v4 exports no hos_coop_* names from the exe (the Linux link lists only its own), so the module asks here first and
@@ -92,7 +92,7 @@ index 000000000..83ed8e5e6
 +unsigned hos_coop_fs_save_slot_opened(char *out, size_t cap, int *write);
 +#endif
 diff --git a/host/nn_fs.c b/host/nn_fs.c
-index 2a6a2ea5e..c0e5c960c 100644
+index e190129d8..207be2a57 100644
 --- a/host/nn_fs.c
 +++ b/host/nn_fs.c
 @@ -9,6 +9,7 @@
@@ -100,11 +100,11 @@ index 2a6a2ea5e..c0e5c960c 100644
  #include "romfs_index.h"
  #include "save_dir.h"   /* (hos_saves_root: the profile's saves/, else the user folder) */
 +#include "hos_coop_fs.h"   /* (oot-remake-multiplayer's patch-v4 0022: the module's save functions, coop_bridge.c's host_sym) */
- #include "longshot_profile.h"   /* (LONGSHOT_PROFILE: the profile's saves/) */
+ #include "longshot_profile.h"   /* (the profile or pack's saves/) */
  #include <stdio.h>
  #include <stdlib.h>
-@@ -1023,11 +1024,65 @@ void hos_saves_profile(const char *folder) {
-     hos_log("fs: the saves are kept in %s (a mod's save profile)", profile_dir);
+@@ -1320,16 +1321,75 @@ static Save *save_record(const char *committed, const char *work) {
+     return s;
  }
  
 +/* (oot-remake-multiplayer's patch 0008) the account save's last mount (name, user folder) and, once the module asks for
@@ -168,8 +168,20 @@ index 2a6a2ea5e..c0e5c960c 100644
 +    if (is_save && coop_save_dir[0] && !strcmp(sub + 5, coop_save_uid)) snprintf(root, sizeof root, "%s", coop_save_dir);
      make_dirs(root);
      CreateDirectoryA(root, NULL);
-     const int ok = mount(name, root, 1);
-@@ -1060,11 +1115,18 @@ static int save_own(Save *s) {
+-    char work[HOS_FS_PATH];
++    char work[HOS_FS_PATH], coop_uid[64];
+     Save *owner = NULL;
+-    if (is_save && snprintf(work, sizeof work, "%s\\save-work\\%s", hos_saves_root(), sub + 5) < (int)sizeof work)
++    /* (patch 0008) the module's folder's alias belongs to that folder's own work copy (coop_work_name), as save_mount's */
++    const char *work_name = sub + 5;
++    int named = 1;
++    if (is_save && coop_save_dir[0] && !strcmp(sub + 5, coop_save_uid))
++        named = coop_work_name(coop_uid, sizeof coop_uid, coop_save_dir, sub + 5), work_name = coop_uid;
++    if (is_save && named && snprintf(work, sizeof work, "%s\\save-work\\%s", hos_saves_root(), work_name) < (int)sizeof work)
+         owner = save_record(root, work);
+     const int ok = mount_entry(name, root, 1, owner, MOUNT_PLAIN);
+     if (is_save) ReleaseSRWLockExclusive(&save_lock);
+@@ -1356,11 +1416,18 @@ static int save_own(Save *s) {
  }
  
  static int save_mount(const char *name, const char *uid) {
@@ -186,13 +198,13 @@ index 2a6a2ea5e..c0e5c960c 100644
 +            return 0;
 +        }
 +    }
-     Save *s;
-     for (s = saves; s && strcmp(s->work, work); s = s->next) {}
+     Save *s = save_record(committed, work);
      int live = 0, direct = s && s->direct;
-@@ -1080,6 +1142,26 @@ static int save_mount(const char *name, const char *uid) {
+     AcquireSRWLockShared(&mount_lock);
+@@ -1375,6 +1442,26 @@ static int save_mount(const char *name, const char *uid) {
+         ReleaseSRWLockExclusive(&save_lock);
          return mounted;
      }
-     if (s && s->handles) live = 1;
 +    /* (patch 0008) the module's remount of the folder already mounted: its work copy is the live mount, so it would be
 +       kept as it is. With no file open in it and nothing staged and unpublished, it is copied again from the folder
 +       (below, as a first mount); else it is kept (said) */
@@ -213,10 +225,10 @@ index 2a6a2ea5e..c0e5c960c 100644
 +        ReleaseSRWLockExclusive(&save_lock);
 +        return 0;
 +    }
-     int ok = strlen(work) + sizeof ".journal.tmp" <= HOS_FS_PATH, pending = 0;
-     if (ok && !s) {
-         s = calloc(1, sizeof *s);
-@@ -1119,6 +1201,10 @@ static int save_mount(const char *name, const char *uid) {
+     int ok = s != NULL, pending = 0;
+     if (ok && !live) make_dirs(committed);
+     int owned = s && s->owned, busy = 0;
+@@ -1402,6 +1489,10 @@ static int save_mount(const char *name, const char *uid) {
              }
              if (pending) ok = 0;
          }
@@ -227,14 +239,16 @@ index 2a6a2ea5e..c0e5c960c 100644
          if (ok) {
              char tmp[HOS_FS_PATH];
              ok = snprintf(tmp, sizeof tmp, "%s.tmp", s->journal) < (int)sizeof tmp && save_remove(tmp);
-@@ -1156,12 +1242,106 @@ static int save_mount(const char *name, const char *uid) {
-         if (!ok && s) s->direct = 1;
-         AcquireSRWLockExclusive(&mount_lock);
-         snprintf(save_root, sizeof save_root, "%s", committed);
-+        snprintf(coop_save_name, sizeof coop_save_name, "%s", name);
-+        snprintf(coop_save_uid, sizeof coop_save_uid, "%s", uid);
+@@ -1440,10 +1531,112 @@ static int save_mount(const char *name, const char *uid) {
+         s->direct = 1;
          ReleaseSRWLockExclusive(&mount_lock);
      }
++    if (mounted) {   /* (patch 0008: the account save's last mount, for the module's remount) */
++        AcquireSRWLockExclusive(&mount_lock);
++        snprintf(coop_save_name, sizeof coop_save_name, "%s", name);
++        snprintf(coop_save_uid, sizeof coop_save_uid, "%s", uid);
++        ReleaseSRWLockExclusive(&mount_lock);
++    }
      ReleaseSRWLockExclusive(&save_lock);
      return mounted;
  }
@@ -254,10 +268,14 @@ index 2a6a2ea5e..c0e5c960c 100644
 +   the module's folder as for the stock one. */
 +int hos_coop_fs_save_root(char *out, size_t cap) {
 +    if (!out || !cap) return 0;
++    /* (the committed folder of the account save's last mount, staged or direct: active_save, mount_entry's record) */
++    AcquireSRWLockShared(&save_lock);
 +    AcquireSRWLockShared(&mount_lock);
-+    const int have = save_root[0] && strlen(save_root) < cap;
-+    if (have) snprintf(out, cap, "%s", save_root);
++    const Save *s = active_save.serial ? active_save.owner : NULL;
++    const int have = s && s->committed[0] && strlen(s->committed) < cap;
++    if (have) snprintf(out, cap, "%s", s->committed);
 +    ReleaseSRWLockShared(&mount_lock);
++    ReleaseSRWLockShared(&save_lock);
 +    return have;
 +}
 +int hos_coop_fs_save_remount(const char *root) {
@@ -334,7 +352,7 @@ index 2a6a2ea5e..c0e5c960c 100644
  /* nn::fs::IsSaveDataExisting(ApplicationId, account::Uid const&) -> bool */
  HLE(_ZN2nn2fs18IsSaveDataExistingENS_13ApplicationIdERKNS_7account3UidE) {
      char root[HOS_FS_PATH];
-@@ -1285,6 +1465,42 @@ int hos_fs_resolve_read(const char *guest, char *path, size_t cap) {
+@@ -1594,6 +1787,42 @@ int hos_fs_resolve_read(const char *guest, char *path, size_t cap) {
      fs_overlay_path(guest, path, cap);
      return 1;
  }
@@ -377,7 +395,7 @@ index 2a6a2ea5e..c0e5c960c 100644
  /* OpenFile(FileHandle*, char const* path, int mode): mode bit 0 read, bit 1 write, bit 2 append */
  HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
      char path[HOS_FS_PATH];
-@@ -1337,6 +1553,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
+@@ -1653,6 +1882,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
      if (in_romfs && !rom) {
          if (away) hos_vcore_back();
          if (hos_trace || fs_trace()) hos_log("fs: OpenFile(%s): not found", g);
@@ -385,19 +403,19 @@ index 2a6a2ea5e..c0e5c960c 100644
          RET(R_PATH_NOT_FOUND);
          return;
      }
-@@ -1346,6 +1563,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
-     if (h == INVALID_HANDLE_VALUE) {
-         if (save) { ReleaseSRWLockExclusive(&save_lock); if (away) hos_vcore_back(); }
+@@ -1665,6 +1895,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
+         if (slot_file) slot_changed(access.owner, relative);
+         if (saving) { ReleaseSRWLockExclusive(&save_lock); if (away) hos_vcore_back(); }
          if (hos_trace || fs_trace()) hos_log("fs: OpenFile(%s): not found", g);
 +        else if (!want_write && !save) coop_rom_not_found(g);   /* (patch 0008, black-01112) */
          RET(R_PATH_NOT_FOUND);
          return;
      }
-@@ -1373,6 +1591,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
+@@ -1699,6 +1930,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
+         save_slot_note(access, known ? SAVE_READ : SAVE_UNKNOWN_LOAD, relative);
      }
-     snprintf(fh->path, sizeof fh->path, "%s", g);
      G64(ARG(0)) = new_handle(fh);
 +    note_save_slot_open(g, path, want_write, save);   /* (patch 0025) */
-     if (save) { ReleaseSRWLockExclusive(&save_lock); if (away) hos_vcore_back(); }
-     if (save && !want_write) game_save_note(1, relative);   /* (a slot's progress.sav read: the mods' storage loads it) */
+     if (saving) { ReleaseSRWLockExclusive(&save_lock); if (away) hos_vcore_back(); }
      if (hos_trace || fs_trace()) hos_log("fs: OpenFile(%s)", g);
+     { const size_t n = strlen(g);   /* (game.h: the widescreen mod's movie site, told once the movie is open, so a movie
