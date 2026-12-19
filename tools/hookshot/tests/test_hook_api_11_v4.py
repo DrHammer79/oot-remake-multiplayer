@@ -54,6 +54,17 @@ class HookApi11(unittest.TestCase):
         self.assertLess(whole.index("if (is_save && save_sub[0])"), whole.index("if (is_save && coop_save_dir[0]"),
                         "the module's folder is set after, so it wins")
 
+    def test_sub_folder_gets_the_derived_id(self):
+        # (dispatch-0144-13's answer: as on v4.1, a sub-folder's mods' save data follows its name: 0022's id rule, one helper)
+        self.assertIn("static int save_sub_folder(const char *committed);", self.c)
+        self.assertIn("if (access.owner->coop_mod_uid[0] && save_sub_folder(access.owner->committed)) return "
+                      "access.owner->coop_mod_uid;", self.c)
+        self.assertIn("coop_mod_uid_fill(s, sub_uid);", self.c)
+        self.assertEqual(self.c.count("coop_mod_store_keep(committed, s);"), 1, "its 0.14.x data kept by 0022's move")
+        self.assertIn('named = snprintf(coop_uid, sizeof coop_uid, "%s-%s", sub + 5, save_sub) < (int)sizeof coop_uid, '
+                      'work_name = coop_uid;', self.c)
+        self.assertNotIn("uint64_t a = 14695981039346656037ull", self.c, "0022's helper, not a copy")
+
     def test_rust_and_api(self):
         files = added(file_part(self.text, "game/crates/host-sys/src/files.rs"))
         self.assertIn("(1..=32).contains(&sub.len()) && sub.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || "
