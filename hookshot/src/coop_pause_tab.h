@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1373,6 +1374,35 @@ void CancelToTitle(const char* why) noexcept;
 inline constexpr std::uint64_t kToTitleSteadyMs = 150;
 // Answered, the most the game's own way to the title may take (the game's clock, map-change frames not counted).
 inline constexpr std::uint64_t kAnsweredMaxMs = 20000;
+
+// fix-trial-title-answered-stuck-0144 phase 0: the game's state when an answered title never came (ToTitleStep's
+// answered_no_title), read by the module, worded here (pure; tests/hookshot/pause_tab_test.cpp).
+struct AnsweredNoTitleState {
+    bool loading = false;            // Sequence_IsLoadingBanc (CoopSceneFlow::FlowNow)
+    bool event_load_waits = false;   // Sequence_ControlInEvent == ChangeBancOnEvent (CoopSceneFlow::FlowNow)
+    bool event = false;              // an event runs in our game (EventNow)
+    std::int64_t pages_ago_ms = -1;  // the pause menu's pages last seen (-1: never)
+    int pages_state = -1, page = -1; // their state and page as last seen
+    const char* menu = "none";       // the menu kind in front (CoopPauseWorld::RunsKind)
+    bool world_runs = false;         // CoopPauseWorld::WorldRuns
+    int fade_state = -1;             // LoadingFade_00's screen state (-1: not read: the module has no read of it)
+    bool link = false;               // our Link's place read (CoopHook::CurrentMapView with a Link)
+    std::string scene;
+    float x = 0, y = 0, z = 0;
+};
+inline std::string AnsweredNoTitleLine(const AnsweredNoTitleState& s) {
+    char place[96] = "not read";
+    if (s.link) std::snprintf(place, sizeof place, "%.1f %.1f %.1f", s.x, s.y, s.z);
+    return std::string("coop: pause tab: back to the title: answered, no title: the game's state: Sequence_IsLoadingBanc ") +
+           (s.loading ? "on" : "off") + ", an event's map change waits " + (s.event_load_waits ? "yes" : "no") +
+           ", an event runs " + (s.event ? "yes" : "no") + ", pause pages " +
+           (s.pages_ago_ms < 0 ? std::string("never seen")
+                               : "seen " + std::to_string(s.pages_ago_ms) + " ms ago (state " +
+                                     std::to_string(s.pages_state) + ", page " + std::to_string(s.page) + ")") +
+           ", menu in front " + (s.menu != nullptr ? s.menu : "?") + ", world runs " + (s.world_runs ? "yes" : "no") +
+           ", LoadingFade_00 " + (s.fade_state < 0 ? std::string("not read") : "state " + std::to_string(s.fade_state)) +
+           ", our Link " + (s.link ? s.scene + " " + place : std::string("not read"));
+}
 
 // The drive's rules (ToTitle's way back to the title), pure: the module (coop_pause_tab_module.cpp ToTitleStep) reads
 // the game into In, taps the buttons Out names and logs its line; tests/hookshot/pause_tab_test.cpp drives it. Its
