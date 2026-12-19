@@ -2016,7 +2016,11 @@ public:
     std::uint64_t SamplesIn() const { return samples_in_; }
     std::uint64_t RogueSamplesIn() const { return rogue_samples_in_; }
     // F2 rule 3 (MayMake): the session's rogue ids not yet removed (no OBJECT_REMOVE sent or taken), and of those the
-    // ones we own now: made here, or handed over to us (the design's review fix: "budget after hand-overs").
+    // ones we MADE (review-0144-kw, the cap rule of fix-enemy-sync-gap-0144 Related 1): a maker's own cap counts what
+    // it made, wherever it is owned now. Counting the ones handed over to us (the old "budget after hand-overs") never
+    // bounded anyone's samples (the maker kept making and handing over) but starved the game they were handed to:
+    // rc-0144-3's guest owned 10 host-made ones ("own 14/8 ... ours alive 4") and made 0 of its share for 4 waves.
+    // Made-live per maker bounds the session at players x kOwnCap; the server's channel 4 is 1200 samples/s a player.
     struct RogueCount {
         std::size_t own = 0;
         std::size_t total = 0;
@@ -2028,19 +2032,19 @@ public:
         RogueCount c;
         for (const auto& id : LiveRogueIds()) {
             ++c.total;
-            if (OwnRogue(id)) {
+            if (MadeRogue(id)) {
                 ++c.own;
             }
         }
         return c;
     }
-    // 6c: the ids the own count holds ("m2.1f m2.20"), at most kOwnIdsShown, for the Barren cap line.
+    // 6c: the ids the own count holds (the live ones we made: "m2.1f m2.20"), at most kOwnIdsShown, for the cap line.
     static constexpr std::size_t kOwnIdsShown = 16;
     std::string RogueOwnIdsText() const {
         std::string out;
         std::size_t n = 0;
         for (const auto& id : LiveRogueIds()) {
-            if (!OwnRogue(id)) {
+            if (!MadeRogue(id)) {
                 continue;
             }
             if (n++ == kOwnIdsShown) {
@@ -2771,10 +2775,7 @@ private:
         }
         return live;
     }
-    bool OwnRogue(const coop::protocol::ObjectId& id) const {
-        const auto o = owners_.find(id);
-        return o != owners_.end() && o->second.player == self_ && self_ != 0;
-    }
+    bool MadeRogue(const coop::protocol::ObjectId& id) const { return id.maker == self_ && self_ != 0; }
     std::uint8_t decider_ = 0;
     std::set<std::uint64_t> refused_;  // our own rolls, to delete
     std::size_t refused_count_ = 0;

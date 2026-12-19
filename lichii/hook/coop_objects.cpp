@@ -8936,9 +8936,9 @@ private:
             }
         }
         // F2 rule 3 (MayMake): awake = ours awake + our asks waiting to bind + the other run enemies awake in our walk
-        // (solo: the counted rolls); own = the rogue ids we own now (made here or handed over) + our waiting asks;
-        // total = the rogue ids with a live object in our list (Sync::RogueCounts, build-trial-counts-0144 6b) + our
-        // waiting asks. Solo: all three the awake count.
+        // (solo: the counted rolls); own = the live rogue ids we made (owned here or handed over; review-0144-kw) +
+        // our waiting asks; total = the rogue ids with a live object in our list (Sync::RogueCounts,
+        // build-trial-counts-0144 6b) + our waiting asks. Solo: all three the awake count.
         const std::size_t waiting = rogue_.Waiting();
         const std::size_t unbound = rogue_.Unbound(now) + waiting;
         const std::size_t awake = ours_awake + unbound + walk.others_awake;

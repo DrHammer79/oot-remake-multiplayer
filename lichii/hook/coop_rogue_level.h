@@ -33,9 +33,11 @@ namespace CoopRogueLevel {
 inline constexpr int kMaxParty = 16;
 inline constexpr std::uint64_t kGolden = 0x9E3779B97F4A7C15ull;
 inline constexpr int kOffers = 3;
-// build-trial-horde-5x-0144: a wave brings 5x the enemies (CoopRogueWaves::kWaveRules.horde_times), so a level needs
-// 5x the XP: a level up comes after the same share of a wave's kills as before, not 5 times as often.
-inline constexpr std::uint32_t kXpNeedTimes = 5;
+// build-trial-horde-5x-0144 / review-0144-kw: a wave plans 5x the enemies, but the kills a wave can bring grow with the
+// live caps, not the budget (co-op own cap 8 -> 20 a game, solo awake 18 -> 32/48: 1.8-2.7x; past them entries wait
+// and drop). Need x 2 keeps level ups at least as frequent as before (owner: the horde, not slower upgrades) and
+// never back to back; x 5 would have halved their pace.
+inline constexpr std::uint32_t kXpNeedTimes = 2;
 inline constexpr int kDefaultWeaponSlots = 4, kDefaultAbilitySlots = 4;
 
 // XP needed to leave level `level` (1..; below 1 counts as 1) with `party` players (clamped 1..kMaxParty).

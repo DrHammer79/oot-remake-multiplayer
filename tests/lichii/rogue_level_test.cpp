@@ -44,17 +44,17 @@ std::vector<std::uint8_t> Ids(const std::vector<lv::Offer>& o) {
 }  // namespace
 
 TEST_CASE("rogue level: the curve L1..30 for 1, 2, 4 and 16 players") {
-    // build-trial-horde-5x-0144: the curve x 5 (5x the enemies a wave).
-    CHECK(lv::kXpNeedTimes == 5);
-    CHECK(lv::NeedFor(1, 1) == 6 * 5);
-    CHECK(lv::NeedFor(2, 1) == 11 * 5);
-    CHECK(lv::NeedFor(3, 1) == 18 * 5);
-    CHECK(lv::NeedFor(10, 1) == 91 * 5);
-    CHECK(lv::NeedFor(30, 1) == 571 * 5);
-    CHECK(lv::NeedFor(1, 2) == 9 * 5);
-    CHECK(lv::NeedFor(1, 4) == 16 * 5);
-    CHECK(lv::NeedFor(1, 16) == 60 * 5);
-    CHECK(lv::NeedFor(30, 16) == 5710 * 5);
+    // build-trial-horde-5x-0144 / review-0144-kw: the curve x 2 (the horde's live caps).
+    CHECK(lv::kXpNeedTimes == 2);
+    CHECK(lv::NeedFor(1, 1) == 6 * 2);
+    CHECK(lv::NeedFor(2, 1) == 11 * 2);
+    CHECK(lv::NeedFor(3, 1) == 18 * 2);
+    CHECK(lv::NeedFor(10, 1) == 91 * 2);
+    CHECK(lv::NeedFor(30, 1) == 571 * 2);
+    CHECK(lv::NeedFor(1, 2) == 9 * 2);
+    CHECK(lv::NeedFor(1, 4) == 16 * 2);
+    CHECK(lv::NeedFor(1, 16) == 60 * 2);
+    CHECK(lv::NeedFor(30, 16) == 5710 * 2);
     for (int p : {1, 2, 4, 16}) {
         for (int l = 1; l <= 30; ++l) {
             CHECK(lv::NeedFor(l, p) == Formula(l, p));
@@ -70,9 +70,9 @@ TEST_CASE("rogue level: XP carries over and several levels fall due at once") {
     CHECK(lv::AddXp(p, 5, 1) == 0);
     CHECK(p.level == 1);
     CHECK(p.xp_into == 5);
-    CHECK(lv::AddXp(p, 25 + 55 + 90 + 15, 1) == 3);    // 30, 55, 90 needed (x 5, build-trial-horde-5x-0144)
+    CHECK(lv::AddXp(p, 7 + 22 + 36 + 6, 1) == 3);      // 12, 22, 36 needed (x 2, review-0144-kw)
     CHECK(p.level == 4);
-    CHECK(p.xp_into == 15);
+    CHECK(p.xp_into == 6);
     // the party size taken when a level begins
     lv::Progress q;
     CHECK(lv::AddXp(q, lv::NeedFor(1, 1), 2) == 1);
