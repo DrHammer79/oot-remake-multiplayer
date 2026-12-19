@@ -180,6 +180,41 @@ class Rerun(unittest.TestCase):
         self.assertEqual(self.go(FLAKE, name="crash")[0], 101)
 
 
+# Build full 50491782448 (dev 2aaf7bf54), job longshot-crates: the api crate's one failure, its real panic lines
+ASPECT = "settings::service::tests::a_saved_aspect_ratio_past_the_monitors_shape_reads_as_the_monitors_shape"
+RACE = ("thread '%s' (22745) panicked at game/crates/api/src/settings/service.rs:2348:13:\n"
+        "assertion `left == right` failed: 1728x1080, ultrawide=9\n  left: Some(Number(1))\n right: Some(Number(3))\n" % ASPECT)
+WRITE = ("thread '%s' (22745) panicked at game/crates/api/src/settings/service.rs:2352:13:\n"
+         "assertion `left == right` failed: 4\n  left: true\n right: false\n" % ASPECT)
+
+
+def api_output(cases, passed=1045):
+    code, text = output(ASPECT, passed=passed, cases="")
+    return code, text.replace("test result:", cases + "test result:", 1)
+
+
+class AspectRace(unittest.TestCase):
+    go = Rerun.go
+
+    def test_the_race_alone_passes_on_a_rerun_alone(self):
+        code, calls, log = self.go(api_output(RACE), GREEN, name="api")
+        self.assertEqual(code, 0)
+        self.assertIn("--no-fail-fast", calls[0])
+        self.assertEqual(calls[1][-3:], ["--", "--exact", ASPECT])
+        self.assertIn("passed on rerun 1", log)
+
+    def test_its_write_checks_failing_is_red_at_once(self):
+        code, calls, _ = self.go(api_output(WRITE), name="api")
+        self.assertEqual((code, len(calls)), (101, 1))
+
+    def test_red_alone_too_is_red(self):
+        code, calls, _ = self.go(api_output(RACE), api_output(RACE, 0), api_output(RACE, 0), name="api")
+        self.assertEqual((code, len(calls)), (101, 3))
+
+    def test_beside_another_failure_is_red_at_once(self):
+        self.assertEqual(self.go(output(ASPECT, OTHER, cases=RACE), name="api")[0], 101)
+
+
 # Build full 50044092952 (dev 1efa9a25c), job longshot-crates: the first run and both reruns, their real case lines
 REAL = ("menu: a held scroll, an open dropdown, the pointer moving and typing cost the script almost nothing a frame "
         "(the engine's): AssertionError: every frame's script under %s ms: dropdown 0.000/0.000, held scroll "
