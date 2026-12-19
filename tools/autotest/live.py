@@ -520,6 +520,8 @@ def look(d, s, x):
     port = s["games"][x].get("playtest_port")
     if port:
         st.update(menu_of(port))
+    if (s.get("solo") or {}).get(x):
+        st["coop"] = "off (relaunch --solo)"
     st["log"] = new_lines(d, s, x)
     return st
 
@@ -882,11 +884,11 @@ def client_cmd(a, alive=None, killer=None, popen=None, sleep=time.sleep):
     return {"client": name, "pid": proc.pid, "server": "127.0.0.1:%d" % r["port"], "out": os.path.basename(so.name)}
 
 
-def relaunch_argv(r, d, x, boot=None, no_load=False, restore=False, env=()):
+def relaunch_argv(r, d, x, boot=None, no_load=False, restore=False, env=(), solo=False):
     """hookshot.py run's arguments that start game x again into session folder d (r: the session's `runner`). `env`
     (K=V) comes after the session's own --env, so it wins for this start of game x only (hookshot.py run applies
     --env in order, the last of a name wins; row 251: LICHII_COOP_SERVER=<LAN IP>:<port>, LICHII_COOP_PASSWORD=)."""
-    argv = ["run", "--only", x]
+    argv = ["run", "--only", x] + (["--solo"] if solo else [])   # (--solo: co-op off, hookshot.py join_env)
     for y in TAGS:
         if r.get("game_" + y.lower()):
             argv += ["--game-" + y.lower(), r["game_" + y.lower()]]
@@ -911,6 +913,137 @@ def relaunch_argv(r, d, x, boot=None, no_load=False, restore=False, env=()):
     if r.get("display"):
         argv += ["--display", r["display"]]
     return argv
+
+
+# --- tester-kit-reach T1.1/T1.2 (design-tester-kit-reach-0144 section 3): a relaunch with co-op off (--solo) and with a
+# kit save put in by the tool (--save). The save swap was done by hand each time (ingame-proofs-0144-31/-33/-35/-36: quit,
+# move slot_01..05 out of BOTH saves/save/<id> and save-work/<id>, copy slot_00; one miss = the wrong save booted: the
+# game boots the newest slot). It only moves (never deletes) and never leaves the session's own game folder.
+SERVER_LINE = re.compile(r"^\s*server\s*=\s*(\S.*?)\s*$", re.IGNORECASE)   # coop.ini's server line, set: co-op on at start
+SLOTS_KEPT = tuple("slot_%02d" % n for n in range(1, 6))   # moved out: the game boots the newest slot
+USER_ID = re.compile(r"^[0-9a-fA-F]{32}$")
+SAVE_KINDS = ("save", "save-work")   # <home>/profile/saves/<kind>/<user id>/slot_NN
+
+
+def coop_inis(game):
+    """The coop.ini files game's start may read: the game folder's, a Longshot 4 home's (<version>/squadala) and any
+    <home>/<dir>/squadala/coop.ini (the kit's longshot-4.x.y folder)."""
+    found = [os.path.join(game, "coop.ini")]
+    inst = hookshot.v4_install(game)
+    if inst:
+        found.append(os.path.join(inst["version"], "squadala", "coop.ini"))
+    try:
+        found += [os.path.join(game, n, "squadala", "coop.ini") for n in sorted(os.listdir(game))]
+    except OSError:
+        pass
+    out, seen = [], set()
+    for p in found:
+        k = os.path.normcase(os.path.abspath(p))
+        if k not in seen and os.path.isfile(p):
+            seen.add(k)
+            out.append(p)
+    return out
+
+
+def ini_server(game):
+    """(coop.ini path, server) of the first coop.ini of game that sets a server, else None."""
+    for p in coop_inis(game):
+        try:
+            with open(p, encoding="utf-8-sig", errors="replace") as f:
+                for ln in f:
+                    m = SERVER_LINE.match(ln)
+                    if m and not ln.lstrip().startswith(("#", ";")):
+                        return p, m.group(1)
+        except OSError:
+            continue
+    return None
+
+
+def _real(p):
+    return os.path.normcase(os.path.realpath(p))
+
+
+def _inside(p, root):
+    rp, rr = _real(p), _real(root)
+    return rp == rr or rp.startswith(rr.rstrip("\\/") + os.sep)
+
+
+def _no_link(p):
+    """No link or junction anywhere on p's way (its real path is its plain path)."""
+    return os.path.normcase(os.path.abspath(p)) == _real(p) and not os.path.islink(p) and not (
+        getattr(os.path, "isjunction", None) and os.path.isjunction(p))
+
+
+def kit_saves(game):
+    """The kit's saves/ folder beside the homes (<kit>/A/home -> <kit>/saves; offline t1 jobs)."""
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(game))), "saves")
+
+
+def test_home(game):
+    """A test home has a test save baseline: <game>/autotest-save (a lane game) or the kit's saves/ beside the homes."""
+    return os.path.isdir(os.path.join(game, "autotest-save")) or os.path.isdir(kit_saves(game))
+
+
+def save_source(game, what):
+    """--save NAME|DIR: NAME = a folder of the kit's saves/ beside the homes, DIR = any folder; it must hold slot_00."""
+    tries = [os.path.join(kit_saves(game), what)] if not (os.path.isabs(what) or "/" in what or "\\" in what) else []
+    tries.append(what)
+    for c in tries:
+        if os.path.isdir(os.path.join(c, "slot_00")):
+            return os.path.abspath(c)
+    raise ValueError("%s: no slot_00 in %s" % (what, " or ".join(tries)))
+
+
+def save_folders(game):
+    """[(kind, user id, folder)] of game's saves: every user id of profile/saves/save, in save and save-work."""
+    base = os.path.join(game, "profile", "saves")
+    try:
+        ids = [n for n in sorted(os.listdir(os.path.join(base, "save")))
+               if USER_ID.match(n) and os.path.isdir(os.path.join(base, "save", n))]
+    except OSError:
+        ids = []
+    if not ids:
+        raise ValueError("no user save folder (32 hex) in %s" % os.path.join(base, "save"))
+    return [(kind, uid, os.path.join(base, kind, uid)) for uid in ids for kind in SAVE_KINDS]
+
+
+def swap_save(d, game, src, stamp=None, move=None, copy=None):
+    """Puts src/slot_00 in as game's only save: slot_00..05 of BOTH saves/save/<id> and save-work/<id> moved (never
+    deleted) into <session d>/keep-slots-<stamp>/<kind>/<id>/, then src/slot_00 copied into both. Every path checked
+    before anything moves: the game a test home, each save folder and slot inside it, no link on the way; else
+    ValueError and nothing changed. Returns {save, kept, moved, into}."""
+    import shutil
+    move, copy = move or shutil.move, copy or shutil.copytree
+    game = os.path.abspath(game)
+    if not test_home(game):
+        raise ValueError("%s has no test save baseline (autotest-save, or the kit's saves/ beside the homes): not a "
+                         "test home, nothing moved" % game)
+    if not _no_link(game):
+        raise ValueError("%s is reached through a link: nothing moved" % game)
+    if not os.path.isdir(os.path.join(src, "slot_00")):
+        raise ValueError("%s has no slot_00" % src)
+    folders = save_folders(game)
+    for _kind, _uid, f in folders:
+        for p in [f] + [os.path.join(f, n) for n in ("slot_00",) + SLOTS_KEPT]:
+            if (os.path.lexists(p) or p == f) and (not _inside(p, game) or not _no_link(p)):
+                raise ValueError("%s is outside %s or a link: nothing moved" % (p, game))
+    keep = os.path.join(d, "keep-slots-" + (stamp or time.strftime("%Y%m%d-%H%M%S")))
+    base, n = keep, 2
+    while os.path.exists(keep):   # (two swaps in one second)
+        keep, n = "%s-%d" % (base, n), n + 1
+    moved, into = [], []
+    for kind, uid, f in folders:
+        os.makedirs(f, exist_ok=True)
+        for slot in ("slot_00",) + SLOTS_KEPT:
+            p = os.path.join(f, slot)
+            if os.path.isdir(p):
+                dst = os.path.join(keep, kind, uid, slot)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                move(p, dst)
+                moved.append("%s/%s/%s" % (kind, uid, slot))
+        copy(os.path.join(src, "slot_00"), os.path.join(f, "slot_00"))
+        into.append(f)
+    return {"save": src, "kept": keep if moved else None, "moved": moved, "into": into}
 
 
 ROTATE_HELD_S = 15.0   # how long relaunch waits for the old game-out-X.txt to be let go before it answers an error
@@ -957,6 +1090,22 @@ def relaunch(a, alive=None, runner=None, rotate=rotate_log, closer=None):
     pid = game_pids(d)[0].get(x)
     if pid and alive(pid):
         return {"error": "game %s still runs (pid %d): live.py quit first" % (x, pid)}
+    solo, save_what, game = getattr(a, "solo", False), getattr(a, "save", None), r.get("game_" + x.lower())
+    if solo:
+        if any(kv.split("=", 1)[0] in hookshot.SOLO_DROPPED for kv in (getattr(a, "env", None) or ())):
+            return {"error": "relaunch --solo with --env LICHII_COOP_SERVER/_PASSWORD: pick one; not started"}
+        hit = ini_server(game) if game else None
+        if hit:
+            return {"error": "relaunch --solo: %s sets server = %s: the game would join it at its start; not started"
+                             % hit}
+    swapped = None
+    if save_what:
+        if not game:
+            return {"error": "relaunch --save: this session keeps no game folder for %s: not started" % x}
+        try:
+            swapped = swap_save(d, game, save_source(game, save_what))
+        except (ValueError, OSError) as e:
+            return {"error": "relaunch --save: %s: not started" % e}
     # tooling-live-kit-reach-0145: the crashed (or killed) game's 'Longshot closed unexpectedly' dialog blocks this
     # start (ingame-proofs-0144-17): its crash watcher closed with the window's close, only this game's (kit_crash.py)
     import kit_crash
@@ -970,9 +1119,13 @@ def relaunch(a, alive=None, runner=None, rotate=rotate_log, closer=None):
     import contextlib
     with contextlib.redirect_stdout(sys.stderr):      # (the runner's boot lines: stdout is the ONE JSON answer, as start)
         code = (runner or hookshot.main)(relaunch_argv(r, d, x, a.boot, a.no_load, a.restore,
-                                                       getattr(a, "env", None) or ()))
+                                                       getattr(a, "env", None) or (), solo))
     s = load(d)
     s["offsets"][x] = 0
+    if solo:
+        s.setdefault("solo", {})[x] = True   # (state says it: look)
+    else:
+        (s.get("solo") or {}).pop(x, None)
     (s.get("dead_pids") or {}).pop(x, None)   # (its watcher is handled: a later pid of that number is another game's)
     save(d, s)
     if code == 0:
@@ -980,6 +1133,10 @@ def relaunch(a, alive=None, runner=None, rotate=rotate_log, closer=None):
     touch(d)
     out = {"ok": code == 0, "player": x, "pid": game_pids(d)[0].get(x),
            "boot": "played" if code == 0 else "FAILED (see steps.txt): the game stays down"}
+    if solo:
+        out["coop"] = "off (--solo: no LICHII_COOP_SERVER, no server in its coop.ini): the game plays alone"
+    if swapped:
+        out["save"] = swapped
     if crash.get("closed") or crash.get("left"):
         out["crash_dialog"] = crash
     return out
@@ -1435,6 +1592,12 @@ def main(argv=None):
     rl.add_argument("--restore", action="store_true", help="put its save baseline back first (default: keep its save)")
     rl.add_argument("--env", action="append", default=[],
                     help="K=V for this start of the game only, after the session's own --env (it wins)")
+    rl.add_argument("--solo", action="store_true",
+                    help="co-op off for this start: no server (refused when the home's coop.ini sets one); state says solo")
+    rl.add_argument("--save", metavar="NAME|DIR",
+                    help="the game quit: slot_00..05 of both saves/save/<id> and save-work/<id> moved to "
+                         "<session>/keep-slots-<time>/, then NAME's (the kit's saves/ beside the homes) or DIR's slot_00 "
+                         "copied into both; refused outside the session's own test home")
     for name in ("do", "state", "shot", "checkpoint", "stop", "watchdog"):
         q = sub.add_parser(name)
         q.add_argument("--session", required=True)
