@@ -1044,6 +1044,13 @@ enum class Phase { no_block, allocating, idle, creating, live, deleting };
 const char* PhaseText(Phase phase);
 const char* ShowText(Show show);  // "show", "hold", "hide"
 
+// fix-epona-seat-ride-command-0144: a real Player's gravity scale (Director::NativeGravity). 0 parked out of sight or
+// in the air with its player (JUMP); 1 shown, and 1 parked on the ground beside its horse copy while it waits for the
+// seat (`horse_ground`: it lands by the game's own Land -> Wait before the ride call; never with the horse seat off).
+constexpr float NativeGravityScale(bool parked, bool air, bool horse_ground) {
+    return horse_ground ? 1.0f : parked || air ? 0.0f : 1.0f;
+}
+
 class Director {
 public:
     using Log = std::function<void(const std::string&)>;

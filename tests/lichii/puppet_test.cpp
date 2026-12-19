@@ -5112,6 +5112,11 @@ TEST_CASE("native-seat P3: a rider's real Player is seated on their horse copy, 
     g.guest.Set(kAsPage + 0x200 + addr::kSlotName, kAsPage + 0x800);
     const char riding[] = "RideonWaitHorse";
     for (std::size_t i = 0; i < sizeof(riding); ++i) g.guest.Set(kAsPage + 0x800 + i, static_cast<std::uint8_t>(riding[i]));
+    // fix-epona-seat-ride-command-0144: its BSA, main verb Wait 40 (it stands beside the horse: the ride call may come).
+    constexpr std::uint64_t kBsa = 0x546000000;
+    g.guest.Map(kBsa, 0x1000);
+    g.guest.Set(kParts + 0x188, kBsa);
+    g.guest.Set(kBsa + 0x54, std::int32_t{40});
     // They ride: the Planner parks their real Player, their donor shows the ride.
     t.donor = "CoopPuppet_Adult";
     t.native_parked = true;
@@ -5137,12 +5142,13 @@ TEST_CASE("native-seat P3: a rider's real Player is seated on their horse copy, 
     CHECK(count(calls, st::kRide, kRider) == 0);
     CHECK_FALSE(d.Slots()[0].horse_seated);
     CHECK((CoopPuppet::HorseSeatPlayers() & 2u) != 0);  // (a real Player: it can be seated)
-    // Their horse copy is here: it is put on their place, then bound and ridden by ONE call, still hidden.
+    // Their horse copy is here: it is put on the ground beside it (fix-epona-seat-ride-command-0144: 0.1 m above the
+    // horse copy's place, here (0, 0, 0)), then bound and ridden by ONE call once it stands (Wait 40), still hidden.
     CoopPuppet::SetHorseRideHost(1, kHorse);
     calls.clear();
     for (int i = 0; i < 10 && count(calls, st::kRide, kRider) == 0; ++i) calls = run(1);
     REQUIRE(count(calls, st::kRide, kRider) == 1);
-    CHECK(height() == doctest::Approx(0.0f));
+    CHECK(height() == doctest::Approx(Director::kHorseGroundLiftM));
     CHECK(d.Slots()[0].horse_seated);  // (no input from here)
     CHECK(d.Slots()[0].parked);
     CHECK(said("mounted (Rider names copy") == 0);
@@ -5513,9 +5519,11 @@ TEST_CASE("ride-command: the waiting copy is put on the ground beside the horse 
     CHECK(at[0] == doctest::Approx(0.0f));
     CHECK(at[1] == doctest::Approx(2.1f));
     CHECK(at[2] == doctest::Approx(3.0f));
-    CHECK(r.Said("P1 real Player gravity scale 1 (on the ground beside their horse copy)") == 1);
-    // (before: at their sample (0, 0, 0), gravity 0)
-    CHECK(r.Said("P1 real Player gravity scale 0 (parked)") == 1);  // (the park before the ask only)
+    // (before: at their sample (0, 0, 0), gravity 0) Gravity 1 there (NativeGravity's want; the fake has no controller).
+    CHECK(CoopPuppet::NativeGravityScale(true, false, true) == 1.0f);
+    CHECK(CoopPuppet::NativeGravityScale(true, false, false) == 0.0f);  // (parked far up: as today)
+    CHECK(CoopPuppet::NativeGravityScale(false, true, false) == 0.0f);  // (JUMP: as today)
+    CHECK(CoopPuppet::NativeGravityScale(false, false, false) == 1.0f);
 }
 
 TEST_CASE("ride-command: never 40: gave up after kEndWaitFrames, the line") {
@@ -5563,8 +5571,8 @@ TEST_CASE("ride-command: switch off: no ground park, no bit, no read") {
     r.Sample("RideonWaitHorse", 0.0f, 1.0f);
     r.Run(120);
     CHECK(r.CopyAt()[1] > 3.0f);
+    CHECK(r.CopyAt()[1] == doctest::Approx(Director::kNativeParkLift));
     CHECK(r.Said("on the ground beside") == 0);
-    CHECK(r.Said("P1 real Player gravity scale 0 (parked)") == 1);
     CHECK_FALSE(CoopNativeGuard::Seated(1));
     CHECK(r.Said("horse seat") == 0);
 }

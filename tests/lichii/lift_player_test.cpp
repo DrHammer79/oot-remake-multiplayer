@@ -4454,13 +4454,19 @@ TEST_CASE("ride-command: the seated bit is cleared at the ride's give-up and the
     const std::string src = SourceOf("coop_puppet.cpp");
     const auto mounted = src.find("CoopNativeGuard::SetSeated(slot.number, true);");
     REQUIRE(mounted != std::string::npos);
-    CHECK(src.rfind("if (slot.horse_ride.Mounted()) {", mounted) != std::string::npos);
-    const auto gave = src.find("case CoopLiftPlayer::SeatRide::Do::ride_gave_up:");
+    CHECK(mounted - src.rfind("if (slot.horse_ride.Mounted()) {", mounted) < 600);
+    const auto horse = src.find("std::optional<Call> Director::HorseRideCall(");
+    REQUIRE(horse != std::string::npos);
+    const auto gave = src.find("case CoopLiftPlayer::SeatRide::Do::ride_gave_up:", horse);
     REQUIRE(gave != std::string::npos);
     CHECK(src.find("CoopNativeGuard::SetSeated(slot.number, false);", gave) < src.find("off_gave_up:", gave));
-    const auto unbind = src.find("case CoopLiftPlayer::SeatRide::Do::unbind: {");
+    const auto unbind = src.find("case CoopLiftPlayer::SeatRide::Do::unbind: {", horse);
     REQUIRE(unbind != std::string::npos);
     CHECK(src.find("CoopNativeGuard::SetSeated(slot.number, false);", unbind) < gave);
+    // The waiting copy's gravity 1 on the ground beside its horse copy, only while it waits (never with the seat off).
+    CHECK(src.find("const bool horse_ground = slot.native_parked && !slot.horse_ride.Bound() && HorseSeatWaits(slot);\n"
+                   "    const float want = NativeGravityScale(slot.native_parked, slot.native_air, horse_ground);") !=
+          std::string::npos);
     const auto reset = src.find("if (slot.horse_mounted) CoopNativeGuard::SetSeated(slot.number, false);");
     REQUIRE(reset != std::string::npos);
     CHECK(src.find("slot.horse_ride.Reset();", reset) - reset < 120);

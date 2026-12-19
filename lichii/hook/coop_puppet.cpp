@@ -5262,11 +5262,10 @@ void Director::NativeUnhide(Slot& slot, Guest& guest) {
 }
 
 std::optional<Call> Director::NativeGravity(Slot& slot, Guest& guest) {
-    float want = slot.native_parked || slot.native_air ? 0.0f : 1.0f;  // JUMP: in the air with its player
-    // fix-epona-seat-ride-command-0144: parked on the ground beside its horse copy, it stands (lands by its own Land ->
-    // Wait) before the ride call: the ride never seats a copy in its Fall.
+    // JUMP: 0 in the air with its player. fix-epona-seat-ride-command-0144: parked on the ground beside its horse copy,
+    // it stands (lands by its own Land -> Wait) before the ride call: the ride never seats a copy in its Fall.
     const bool horse_ground = slot.native_parked && !slot.horse_ride.Bound() && HorseSeatWaits(slot);
-    if (horse_ground) want = 1.0f;
+    const float want = NativeGravityScale(slot.native_parked, slot.native_air, horse_ground);
     if (slot.native_no_cct || slot.native_gravity == want || slot.vtable != input_.main_base + addr::kActorVtable) {
         return std::nullopt;
     }
