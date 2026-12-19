@@ -135,6 +135,7 @@ void CheckWrapSite(const std::string& patch, const std::string& name, unsigned i
     CHECK(s.find("at = \"wrap\"\n") != std::string::npos);
     CHECK(s.find("wrapper = \"hos_coop_wrap_" + std::to_string(id) + "\"\n") != std::string::npos);
     CHECK(SiteMain(s) == addr);
+    CHECK(s.find("\nsignature = \"") != std::string::npos);   // (v3's row words: the kit build finds the function by them)
     CHECK(patch.find("COOP_WRAPPER(" + std::to_string(id) + ")") != std::string::npos);
     CHECK(patch.find("+" + name + "\tcore\n") != std::string::npos);   // (the builder's owner list)
 }
