@@ -36,6 +36,17 @@ all 29 world-sync rows). P3: menus ([section 3](#3-ui-design-longshot4-ui)). P4:
 ([section 4](#4-phase-p4-design-longshot4-p4)). The module, `lichii/hook`, the server and the wire protocol are shared
 with the v3 build.
 
+**Port to 4.2.0 (design-longshot-v420-port-0144, v0.15.0).** Each patch was replayed as one commit from v4.1.0 onto
+v4.2.0 and exported again; numbers and file names stay, and the module (`hookshot/src`) is unchanged. 0020 (minimap
+move) is gone: upstreamed by #3966, so patches-v4 holds 85 files (0001-0086 without 0020). 0052 is reduced: v4.2.0
+takes the present lock itself (#3355), so the patch keeps only our own fence, the 5 s wait outside the lock, the
+step-named log line and the named device-lost. 0062 holds a whole call (4.2.0 makes a call's writes all or none,
+#3766) and refuses one that can never fit its queue. Tests moved (rule T): upstream deleted its `tests/` folder (#3754),
+so the hunks of 0025, 0026, 0066, 0067 and 0075 on those files are dropped; a check upstream moved next to the code is
+edited there, and our own proof stays in `tools/hookshot/tests` and the longshot-crates CI job. `hookshot/PIN-v4`
+lists v4.2.0 first, then v4.1.0 and v4.0.0, so players on any of the three update by delta. Rollback: the port lands
+on dev as one merge, so `git revert -m 1 <the port merge commit>` puts back PIN-v4, all patches, the kit and the tests.
+
 ## 2. Install (design-longshot4-install)
 
 ### Install 1: what the player gets
