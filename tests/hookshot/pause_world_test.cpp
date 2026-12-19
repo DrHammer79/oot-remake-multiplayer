@@ -919,6 +919,9 @@ TEST_CASE("title hold: a hold we took is not let go before the trip's end (no 30
     REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
     t.Taken(kGamePause, true, false);
     const P::Snapshot held = Held({{kGamePause, 1}});
+    P::TitleHold::AfterIn q = AI(false, true);
+    q.question_up = true;   // (the pad's yes to the question: a trip)
+    CHECK(t.After(held, q) == 0);
     REQUIRE(t.Latch(true, false, K::kNone, false, false, false));   // (gone with no menu, past the tail)
     constexpr std::uint64_t t0 = 5000000;
     for (unsigned i = 0; i < 200; ++i) CHECK(t.After(held, AI(false, false, 0, 0, false, t0 + i * 16000)) == 0);
@@ -926,6 +929,28 @@ TEST_CASE("title hold: a hold we took is not let go before the trip's end (no 30
     // the pad's trip with no title: kTripMaxUs after the latch and the menu went, let go once so the game is playable
     CHECK(t.After(held, AI(false, false, 0, 0, false, t0 + P::kTripMaxUs)) == kGamePause);
     CHECK(t.After(held, AI(false, false, 0, 0, false, t0 + P::kTripMaxUs + 1)) == 0);
+    CHECK(t.TakenCount() == 0);
+}
+
+// review-0144-jh: the System page's latch with no question under it (the menu shut with B): no trip, our taken keys go at
+// once (a key a question let go earlier in this menu may have no claim of the game's left: a frozen world for 20 s).
+TEST_CASE("title hold: the page's latch with no question, the menu shut: taken keys let go at once") {
+    constexpr std::uint32_t kMenuOpen = P::kMenuHolds[0];   // (hold 14, the menu's own)
+    P::TitleHold t;
+    t.MenuUp();
+    t.LetGo(kMenuOpen);
+    t.LetGo(kGamePause);   // (an earlier question's hold, its question gone: the game claims it no more)
+    REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));   // (the page asks: no question up)
+    t.Taken(kMenuOpen, true, false);
+    t.Taken(kGamePause, true, false);
+    const P::Snapshot both = Held({{kMenuOpen, 1}, {kGamePause, 1}});
+    CHECK(t.After(both, AI(false, true)) == 0);
+    // B: the game's close lets its menu hold go; the stale one stays at 1
+    const P::Snapshot stale = Held({{kMenuOpen, 0}, {kGamePause, 1}});
+    CHECK_FALSE(t.Latch(true, false, K::kNone, true, false, false));   // (the tail: on)
+    CHECK(t.After(stale, AI(false, false, 0, 0, false, 1000)) == 0);
+    REQUIRE(t.Latch(true, false, K::kNone, false, false, false));     // (past the tail: off)
+    CHECK(t.After(stale, AI(false, false, 0, 0, false, 2000)) == kGamePause);
     CHECK(t.TakenCount() == 0);
 }
 

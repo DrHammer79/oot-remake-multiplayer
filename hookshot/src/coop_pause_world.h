@@ -278,12 +278,15 @@ public:
         bool menu_up = false;        // a menu kind that lets go in front
         int made_lately = 0;         // actors made in the last kQuietMs (CoopObjects::MadeLately)
         int drive_phase = 0;         // our to-title drive (CoopPauseTab::ToTitlePhase)
+        bool question_up = false;    // System's question up (only an answer to it can start a trip to the title)
         bool title_up = false;       // the title is up
         std::uint64_t now_us = 0;
     };
     // After the plan, with this update's snapshot: held-and-quiet (item 3), and the holds we took (item 6): ours until
     // the trip is over: the title up, our drive ended (it was on during this trip), or with no drive kTripMaxUs after
-    // the latch and the menu went. Then each one still held is let go, one per update. Returns that key (0: none).
+    // the latch and the menu went; at once then when no question was up under the latch (the page's latch, the menu shut
+    // with B or by the game: no yes, no trip; a key a question let go earlier in this menu may have no claim of the
+    // game's left and would hold the world with no menu). Then each one still held is let go, one per update. Returns that key (0: none).
     std::uint32_t After(const Snapshot& s, const AfterIn& in) {
         const bool all_held = s.ok && !in.world_runs && AllHeld(s);
         if (on_ && all_held && in.made_lately == 0) {
@@ -300,17 +303,18 @@ public:
         }
         if (s.ok) taken_n_ = n;
         if (taken_n_ == 0) {
-            trip_drive_ = false, off_us_ = 0;
+            trip_drive_ = false, trip_q_ = false, off_us_ = 0;
             return 0;
         }
         if (in.drive_phase >= 1) trip_drive_ = true;
+        if (on_ && in.question_up) trip_q_ = true;
         if (on_ || in.menu_up) {
             off_us_ = 0;
             return 0;
         }
         if (off_us_ == 0) off_us_ = in.now_us != 0 ? in.now_us : 1;
         const bool over = in.title_up || (trip_drive_ ? in.drive_phase == 0
-                                                       : in.now_us >= off_us_ && in.now_us - off_us_ >= kTripMaxUs);
+                                                       : !trip_q_ || (in.now_us >= off_us_ && in.now_us - off_us_ >= kTripMaxUs));
         if (!over) return 0;
         const std::uint32_t key = taken_[0];
         for (std::size_t i = 1; i < taken_n_; ++i) taken_[i - 1] = taken_[i];
@@ -350,7 +354,8 @@ private:
         }
         return true;
     }
-    bool on_ = false, picture_ = false, failed_ = false, held_seen_ = false, taken_ever_ = false, trip_drive_ = false;
+    bool on_ = false, picture_ = false, failed_ = false, held_seen_ = false, taken_ever_ = false, trip_drive_ = false,
+         trip_q_ = false;
     std::array<std::uint32_t, kKeys> let_{}, taken_{};
     std::array<bool, kKeys> tried_{};
     std::size_t let_n_ = 0, taken_n_ = 0;
