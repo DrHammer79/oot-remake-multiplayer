@@ -208,8 +208,8 @@ inline constexpr std::uint64_t kNoAfterUs = 2000000;
 // question up) did not start a trip (a Save's yes): the latch goes as for No, so neither the open menu's world nor,
 // after the close, our takes (kTripMaxUs) stay held.
 inline constexpr std::uint64_t kYesStaysOpenUs = 3000000;
-// A trip with no drive of ours (the pad's yes) that brought no title: our taken holds are let go this long after the
-// latch and the menu went (coop_pause_tab.h kAnsweredMaxMs, 20 s: the same wait; static_assert in the pause tab module).
+// A trip with no drive of ours (the pad's yes, or an A not read) that brought no title: our taken holds are let go this
+// long after the latch and the menu went (with no yes: at once) (coop_pause_tab.h kAnsweredMaxMs, 20 s: the same wait; static_assert in the pause tab module).
 inline constexpr std::uint64_t kTripMaxUs = 20000000;
 inline bool Within(std::uint64_t last_us, std::uint64_t now_us, std::uint64_t span_us) {
     return last_us != 0 && now_us >= last_us && now_us - last_us <= span_us;
@@ -310,13 +310,14 @@ public:
         int drive_phase = 0;         // our to-title drive (CoopPauseTab::ToTitlePhase)
         bool question_up = false;    // System's question up (only an answer to it can start a trip to the title)
         bool title_up = false;       // the title is up
+        bool yes_side = false;       // a yes is possible: answered yes, or an A whose button was not read
         std::uint64_t now_us = 0;
     };
     // After the plan, with this update's snapshot: held-and-quiet (item 3), and the holds we took (item 6): ours until
     // the trip is over: the title up, our drive ended (it was on during this trip), or with no drive kTripMaxUs after
-    // the latch and the menu went; at once then when no question was up under the latch (the page's latch, the menu shut
-    // with B or by the game: no yes, no trip; a key a question let go earlier in this menu may have no claim of the
-    // game's left and would hold the world with no menu). Then each one still held is let go, one per update. Returns that key (0: none).
+    // the latch and the menu went when a yes was possible then (yes_side: its yes button, or an A whose button was not
+    // read); at once then with no yes (no answer: the menu shut by the game; No; the page's latch: no trip; a key a
+    // question let go earlier in this menu may have no claim of the game's left and would hold the world with no menu). Then each one still held is let go, one per update. Returns that key (0: none).
     std::uint32_t After(const Snapshot& s, const AfterIn& in) {
         const bool all_held = s.ok && !in.world_runs && AllHeld(s);
         // fix-title-stuck-quiet-0144: the stamp at which every let-go key last read held (none let go, our drive's
@@ -340,9 +341,8 @@ public:
             return 0;
         }
         if (in.drive_phase >= 1) trip_drive_ = true;
-        if (on_ && in.question_up) trip_q_ = true;
         if (on_ || in.menu_up) {
-            off_us_ = 0;
+            trip_q_ = in.yes_side;   // (fix-title-hold-game-closed-menu-0144: frozen once the latch and the menu went)            off_us_ = 0;
             return 0;
         }
         if (off_us_ == 0) off_us_ = in.now_us != 0 ? in.now_us : 1;

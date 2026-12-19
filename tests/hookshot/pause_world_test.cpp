@@ -927,7 +927,8 @@ TEST_CASE("title hold: a hold we took is not let go before the trip's end (no 30
     t.Taken(kGamePause, true, false);
     const P::Snapshot held = Held({{kGamePause, 1}});
     P::TitleHold::AfterIn q = AI(false, true);
-    q.question_up = true;   // (the pad's yes to the question: a trip)
+    q.question_up = true;
+    q.yes_side = true;      // (the pad's yes to the question: a trip)
     CHECK(t.After(held, q) == 0);
     REQUIRE(t.Latch(true, false, K::kNone, false, false, false));   // (gone with no menu, past the tail)
     constexpr std::uint64_t t0 = 5000000;
