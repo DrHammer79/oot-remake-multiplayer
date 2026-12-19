@@ -915,6 +915,9 @@ private:
     Hold shield_;
     Hold unseen_;
     std::map<std::uint8_t, Hold> puppets_;  // by player number: their puppet's emitter
+    // fix-puppet-menu-stuck-0144: why each puppet held unseen was said to be (its off note), so a new reason while it
+    // stays unseen is said too (one held "in a menu" for minutes then named only that first reason).
+    std::map<std::uint8_t, std::string> unseen_said_;
     // design-trial-seats-0145 S2 (WantSeats): each seat in play, by seat (the lock).
     struct SeatHold {
         SeatBody want;

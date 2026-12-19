@@ -1407,10 +1407,19 @@ std::optional<CoopPuppet::Call> Crawl::StepPuppets(CoopPuppet::Guest& guest, std
                                          [n](const Wanted::Unseen& u) { return u.number == n; });
         const bool want = wanted != want_.unseen_puppets.end();
         if (!want && h.on_at == 0 && !(pending_ == Pending::puppet && pending_number_ == n)) {
+            unseen_said_.erase(n);
             it = puppets_.erase(it);
             continue;
         }
         ++it;
+        if (want && h.on_at != 0) {
+            // fix-puppet-menu-stuck-0144: still unseen, for another reason now (a menu closed, an event begun): said.
+            if (const auto s = unseen_said_.find(n); s != unseen_said_.end() && s->second != wanted->why) {
+                Note("player " + std::to_string(n) + "'s puppet stays unseen: they are " + wanted->why + " now (were " +
+                     s->second + ")");
+                s->second = wanted->why;
+            }
+        }
         if (h.tried) {
             continue;
         }
@@ -1540,6 +1549,11 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
                 Note("the game's perception emitter on again for player " + std::to_string(pending_number_) +
                      "'s earlier body: their shown body changed");
                 break;
+            }
+            if (pending_on_) {
+                unseen_said_[pending_number_] = pending_why_;
+            } else {
+                unseen_said_.erase(pending_number_);
             }
             Note("the game's perception emitter " + std::string(pending_on_ ? "off" : "on again") + " for player " +
                  std::to_string(pending_number_) + "'s puppet: " + (pending_on_ ? "they are " + pending_why_ : "they are back"));

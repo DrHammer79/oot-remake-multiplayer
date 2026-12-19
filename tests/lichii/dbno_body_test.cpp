@@ -1432,6 +1432,27 @@ TEST_CASE("dbno body: a paused teammate's puppet is unseen until they play again
                     "the game's perception emitter on again for player 2's puppet: they are back") != off.end());
 }
 
+TEST_CASE("dbno body: a puppet that stays unseen for a new reason says it (fix-puppet-menu-stuck-0144)") {
+    Guest g;
+    Crawl c;
+    g_lists = {};
+    GivePuppet(g, kPuppet, kTable, kPuppetEmitter);
+    c.SetPuppetActor([](std::uint8_t n) { return n == 2 ? kPuppet : 0; });
+    c.Want(Teammates({2}, "in a menu"));
+    REQUIRE(Count(RunFrame(c, g, 1000), addr::kEmitterSwitch) == 1);
+    c.TakeNotes();
+    c.Want(Teammates({2}, "in their event"));
+    CHECK(RunFrame(c, g, 1100).empty());  // still unseen: no call
+    const auto now = c.TakeNotes();
+    CHECK(std::find(now.begin(), now.end(),
+                    "player 2's puppet stays unseen: they are in their event now (were in a menu)") != now.end());
+    CHECK(RunFrame(c, g, 1200).empty());
+    CHECK(c.TakeNotes().empty());  // said once
+    c.Want(Teammates({}));
+    REQUIRE(Count(RunFrame(c, g, 1300), addr::kEmitterSwitch) == 1);
+    CHECK(g_lists.emitter_off.empty());
+}
+
 TEST_CASE("dbno body (row 177): a teammate's puppet is unseen while they are in the unseen list") {
     Crawl c;
     CHECK_FALSE(c.PuppetUnseen(2));
