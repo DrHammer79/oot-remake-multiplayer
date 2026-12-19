@@ -460,6 +460,10 @@ std::atomic<bool> g_body_any{false};  // some body user noted (the one read ever
 std::atomic<std::uint64_t> g_boom_answered{0};
 std::atomic<bool> g_boom_said{false};
 std::mutex g_body_mutex;  // NoteBodyUser's slot pick (the readers only load)
+std::set<std::string, std::less<>>& BodyNamesSaid() {  // under CaughtMutex: the body emits' names said so far
+    static std::set<std::string, std::less<>> said;
+    return said;
+}
 }  // namespace
 
 void NoteBodyUser(std::uint64_t user, std::uint64_t now_ms) {
@@ -495,14 +499,29 @@ bool AnswerBoomEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& re
         const std::uint64_t at = g_body_ms[i].load(std::memory_order_relaxed);
         body = now_ms < at || now_ms - at < kBodyUserStaleMs;
     }
-    if (!body || !BoomKey(NameAt(asset_cell, read))) {
+    if (!body) {
+        return false;
+    }
+    const std::string name = NameAt(asset_cell, read);
+    {
+        // review-0144-ku: each name another player's body emits on its own, said once (kBodyNamesSaidMax), so the
+        // owner's log names every key a body still sounds by itself (the one list, kBoomKeys, to extend if needed).
+        std::lock_guard lock(CaughtMutex());
+        auto& said = BodyNamesSaid();
+        if (!name.empty() && said.size() < kBodyNamesSaidMax && said.insert(name).second) {
+            ProbeLines().push_back("coop: link sound: another player's body emitted '" + name +
+                                   "' on its own (first time; " + std::to_string(said.size()) +
+                                   " names so far; fix-throw-boom-sound-0144)");
+        }
+    }
+    if (!BoomKey(name)) {
         return false;
     }
     g_boom_answered.fetch_add(1, std::memory_order_relaxed);
     if (!g_boom_said.exchange(true, std::memory_order_relaxed)) {
         std::lock_guard lock(CaughtMutex());
-        ProbeLines().push_back("coop: link sound: the boom key '" + NameAt(asset_cell, read) + "' on body user " +
-                               Hex(user) + " answered, not played (fix-throw-boom-sound-0144; first time)");
+        ProbeLines().push_back("coop: link sound: the boom key '" + name + "' on body user " + Hex(user) +
+                               " answered, not played (fix-throw-boom-sound-0144; first time)");
     }
     return true;
 }
@@ -520,6 +539,8 @@ void ResetBodyUsers() {
     g_body_any.store(false, std::memory_order_relaxed);
     g_boom_answered.store(0, std::memory_order_relaxed);
     g_boom_said.store(false, std::memory_order_relaxed);
+    std::lock_guard said_lock(CaughtMutex());
+    BodyNamesSaid().clear();
 }
 
 bool OwnOnly(std::string_view name) {

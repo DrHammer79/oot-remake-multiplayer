@@ -221,13 +221,21 @@ TEST_CASE("fix-throw-boom-sound-0144: the boom key on another player's body is a
     CHECK_FALSE(AnswerBoomEmit(0, kCell, g.AsRead(), 1300));
     CHECK(BoomEmitsAnswered() == 2);
     const auto lines = TakeProbeLines();
-    REQUIRE(lines.size() == 1);  // said once
-    CHECK(lines[0].find("boom key 'SleepParalysis_Mashing'") != std::string::npos);
-    // Its other sounds run: the swing, the step.
+    REQUIRE(lines.size() == 2);  // the body's name, then the answer: each said once
+    CHECK(lines[0].find("body emitted 'SleepParalysis_Mashing' on its own (first time; 1 names") != std::string::npos);
+    CHECK(lines[1].find("boom key 'SleepParalysis_Mashing'") != std::string::npos);
+    // Its other sounds run: the swing, the step (each name said once; our Link's and an enemy's never).
     PutAsset(g, "Throw_02");
     CHECK_FALSE(AnswerBoomEmit(kBody, kCell, g.AsRead(), 1300));
+    CHECK_FALSE(AnswerBoomEmit(kBody, kCell, g.AsRead(), 1300));
+    CHECK_FALSE(AnswerBoomEmit(kEnemy, kCell, g.AsRead(), 1300));
     PutAsset(g, "FootStep");
     CHECK_FALSE(AnswerBoomEmit(kBody, kCell, g.AsRead(), 1300));
+    CHECK_FALSE(AnswerBoomEmit(kOurUser, kCell, g.AsRead(), 1300));
+    const auto names = TakeProbeLines();
+    REQUIRE(names.size() == 2);
+    CHECK(names[0].find("'Throw_02' on its own (first time; 2 names") != std::string::npos);
+    CHECK(names[1].find("'FootStep' on its own (first time; 3 names") != std::string::npos);
     // A body gone (not noted for kBodyUserStaleMs): its address is no longer taken for a body.
     PutAsset(g, "SleepParalysis_Mashing");
     CHECK_FALSE(AnswerBoomEmit(kBody, kCell, g.AsRead(), 1100 + kBodyUserStaleMs));
