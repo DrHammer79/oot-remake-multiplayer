@@ -57,10 +57,11 @@ std::string Text(const Line& line) {
         if (line.real) {
             std::snprintf(buf, sizeof buf,
                           "coop: awake: held now %zu (cap %zu), holds %zu, cap skips %zu, refused skip asks %llu calc, "
-                          "%llu level",
+                          "%llu level, %llu tier",
                           line.held_now, kHoldCap, line.holds, line.cap_skips,
                           static_cast<unsigned long long>(line.refused_calc),
-                          static_cast<unsigned long long>(line.refused_level));
+                          static_cast<unsigned long long>(line.refused_level),
+                          static_cast<unsigned long long>(line.refused_tier));
         } else {
             std::snprintf(buf, sizeof buf, "coop: awake: held now %zu (cap %zu), holds %zu, cap skips %zu",
                           line.held_now, kHoldCap, line.holds, line.cap_skips);
@@ -348,6 +349,9 @@ void Table::Publish(const std::vector<std::uint64_t>& held) {
     for (std::size_t i = 0; i < slots_.size(); ++i) {
         if (slots_[i].load(std::memory_order_relaxed) != now[i]) slots_[i].store(now[i], std::memory_order_relaxed);
     }
+    if (want.empty()) {
+        for (auto& l : lods_) l.store(0, std::memory_order_relaxed);  // (nothing held: no component judged near)
+    }
     std::atomic_ref<std::uint32_t>(count_).store(static_cast<std::uint32_t>(want.size()), std::memory_order_release);
 }
 
@@ -372,12 +376,34 @@ bool Table::Ask(std::uint64_t actor, std::uint32_t site) {
     return false;
 }
 
+void Table::PublishLods(const std::vector<std::uint64_t>& lods) {
+    std::size_t n = 0;
+    if (On() && Count() != 0) {
+        for (const std::uint64_t l : lods) {
+            if (l != 0 && n < lods_.size()) lods_[n++].store(l, std::memory_order_relaxed);
+        }
+    }
+    for (; n < lods_.size(); ++n) lods_[n].store(0, std::memory_order_relaxed);
+}
+
+std::uint32_t Table::Near(std::uint64_t component, std::uint32_t bits) {
+    if ((bits & kTierBits) == 0 || component == 0 || Count() == 0) return bits;  // (solo: one load)
+    for (const auto& l : lods_) {
+        if (l.load(std::memory_order_relaxed) == component) {
+            refused_tier_.fetch_add(1, std::memory_order_relaxed);
+            return bits & ~kTierBits;
+        }
+    }
+    return bits;
+}
+
 std::uint32_t Table::Count() const {
     return std::atomic_ref<std::uint32_t>(count_).load(std::memory_order_acquire);
 }
 
 Table::Refused Table::TakeRefused() {
-    return {refused_calc_.exchange(0, std::memory_order_relaxed), refused_level_.exchange(0, std::memory_order_relaxed)};
+    return {refused_calc_.exchange(0, std::memory_order_relaxed), refused_level_.exchange(0, std::memory_order_relaxed),
+            refused_tier_.exchange(0, std::memory_order_relaxed)};
 }
 
 Table& TheTable() {
