@@ -5158,7 +5158,7 @@ TEST_CASE("objects: fix-owner-bounce-0144, our enemy attacking near our Link sta
         float x = 3.0f;
         std::string name = "Enemy_Dekubaba";
         std::uint8_t owner = 1;  // 1 = ours (Tick's self)
-        std::optional<bool> aims_at_other;  // fix-owner-bounce-guard-0144: nullopt = slot 0 not read
+        std::optional<bool> aims_at_other = std::nullopt;  // fix-owner-bounce-guard-0144: nullopt = slot 0 not read
     };
     auto run = [](const Opt& opt) {
         Sync sync;
