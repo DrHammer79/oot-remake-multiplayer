@@ -3482,8 +3482,7 @@ bool TypeKey(std::uint32_t vk, bool repeat) {
         if (peer != 0 && (*text)[0] != '/') {
             g_box.Sent(CoopHook::SendWhisper(peer, *text));   // (not sent: the notice says why)
         } else {
-            g_box.Sent(CoopRogueModule::OnChat(*text) || CoopRoguePickUi::OnChat(*text) ||
-                       CoopHook::SendTypedChat(*text));   // (not sent: the notice says why)
+            g_box.Sent(CoopHook::SendTypedChat(*text));   // (LocalCommands first; not sent: the notice says why)
         }
     }
     return taken;
@@ -7065,10 +7064,25 @@ static std::string DiscordLine() {
     const CoopLobby::Seen seen = CoopLobby::Now();
     return CoopLobbyTab::DiscordState(seen.connected, seen.players.size());
 }
+namespace {
+// The module's typed commands (CoopHook::SetLocalCommands: SendTypedChat tries them first, for the chat box and the test
+// act 'chat' alike): /trial (LICHII_COOP_TRIAL_DEV=1), /rogue pick and /rogue offer (LICHII_COOP_ROGUE_DEV=1). Both
+// say false without their switch: a player's line goes on as before. The pick's lines are said at once (its Step drains
+// them only while no run is on).
+bool LocalCommands(const std::string& text) {
+    if (CoopRogueModule::OnChat(text)) return true;
+    if (!CoopRoguePickUi::OnChat(text)) return false;
+    for (const auto& l : CoopRoguePickUi::TheDev().TakeLines()) LOG_INFO(Core, "coop: {}", l);
+    for (auto& n : CoopRoguePickUi::TheDev().TakeNotices()) CoopHook::LocalNotice(std::move(n));
+    return true;
+}
+} // namespace
+
 COOP_HOOKSHOT_EXPORT int hos_coop_start(const HosCoopApi* api) {
     static CoopBoundary::Site site{"hos_coop_start"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         if (!CoopHookshot::Start(api)) return 0;
+        CoopHook::SetLocalCommands(&LocalCommands);
         UseSaveSwitch();
         UseSlotOpens();
         CoopSave::SetSaveRequests(true);   // (RequestHostAutoSave, on the calc thread's call site)

@@ -122,6 +122,32 @@ TEST_CASE("rogue level: slot, age, cap and max-level rules") {
     for (int i = 6; i < 9; ++i) CHECK(lv::Weight(kTable[i], low, kTable) == 0);   // fillers never drawn
 }
 
+TEST_CASE("rogue level: dev '/rogue offer' puts a row in slot 1 only where the roll's rules allow it") {
+    lv::Me child;
+    auto offers = lv::Roll(7, 1, 2, 0, child, lv::Table());
+    REQUIRE(offers.size() == 3);
+    const auto rolled = offers;
+    CHECK(lv::ForceFirst(offers, lv::kGrantFairy, child, lv::Table()).empty());   // (no fairy held: offered)
+    REQUIRE(offers.size() == 3);
+    CHECK(offers[0].id == lv::kGrantFairy);
+    CHECK(offers[0].weight == 10);
+    CHECK(offers[1] == rolled[0]);   // (the rolled others after it, the last dropped)
+    CHECK(offers[2] == rolled[1]);
+    std::vector<lv::Offer> has{{lv::kGrantFairy, 10}, {1, 10}, {2, 10}};   // (rolled already: moved, not twice)
+    std::vector<lv::Offer> two{{1, 10}, {lv::kGrantFairy, 10}, {2, 10}};
+    CHECK(lv::ForceFirst(two, lv::kGrantFairy, child, lv::Table()).empty());
+    CHECK(two == has);
+    lv::Me held;   // (a fairy in a bottle now: the roll offers none, nor does the dev command)
+    held.owned = {{lv::kGrantFairy, 1}};
+    auto keep = rolled;
+    CHECK(lv::ForceFirst(keep, lv::kGrantFairy, held, lv::Table()).find("held now") != std::string::npos);
+    CHECK(keep == rolled);
+    CHECK(lv::ForceFirst(keep, lv::kGrantBow, child, lv::Table()) == "not for this age");   // (Bow: adult only)
+    CHECK(lv::ForceFirst(keep, lv::kFillerHeart, child, lv::Table()).find("no card row") == 0);
+    CHECK(lv::ForceFirst(keep, 0, child, lv::Table()).find("no card row") == 0);
+    CHECK(keep == rolled);
+}
+
 TEST_CASE("rogue level: combo weight and the combo row itself") {
     lv::Me me;
     me.owned = {{1, 1}};
