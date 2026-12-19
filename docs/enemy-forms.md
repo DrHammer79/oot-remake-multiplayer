@@ -154,6 +154,10 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   line says `enemy <name> ... Link half-way to it`). Doors, loading zones and areas see Link by his Player-layer sensor,
   which takes no hit the whole time he is hidden, also while he stands out; the line's `area sensors no-hit <set>/<all>`
   checks it on the frames he stood out.
+  A swap with ZL held keeps a lock the game already holds (newer than 0.15.0 rc 3): turning from Link into a form, or
+  from one form into another, while ZL stays down and something is locked no longer lets go of ZL for the lead-in, so
+  the lock, Navi's mark and the camera stay on that target (`swap with ZL held: the game's lock-on kept` in the log).
+  With nothing locked (or a lock on our own body) the swap is a new press for the new form, as before.
 - **Navi** follows the form (her wait place is taken from the form's root, not the hidden Link's). Her wait place's
   mode and facing still come from the hidden Link, so newer than 0.14.3 a form that runs over 2 m/s records 90 frames
   in a row (at most 2 a form, 6 a session; `navi chop:` lines, ten frames a line) and ends with one verdict line
