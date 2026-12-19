@@ -1485,6 +1485,9 @@ void RunCalls(void* ctx) {
             k.s0 = call.s0;
             std::uint64_t x0 = 0;
             const OwnCall own(call.copy_game);  // (what the game asks inside it is our own asking: World())
+            // fix-crash-own-call-note-0144: a crash inside it names this call (caller, function, x0) in its record
+            const CoopCallNote::InFlight note(CoopCallers::CurrentOrder(), call.function, CoopRuntime::MainBase(),
+                                              call.x[0], call.copy_game);
             if (!g_api->call(ctx, &k, &x0)) {
                 LOG_WARNING(Core, "coop: no game function at {:#x}", call.function);
                 return std::optional<std::uint64_t>();
@@ -1631,7 +1634,12 @@ void RequestHostAutoSave(void* ctx) {
     k.x[0] = system;
     k.x[1] = kAutoSaveMgrIndex;
     std::uint64_t mgr = 0;
-    const std::uint64_t state = g_api->call(ctx, &k, &mgr) && mgr != 0 ? read64(mgr + kAutoSaveMgrState) : 0;
+    bool got_mgr = false;
+    {
+        const CoopCallNote::InFlight note(CoopCallNote::kHostAutoSave, k.function, base, k.x[0], false);
+        got_mgr = g_api->call(ctx, &k, &mgr) != 0;
+    }
+    const std::uint64_t state = got_mgr && mgr != 0 ? read64(mgr + kAutoSaveMgrState) : 0;
     if (state == 0) return end("our game's autosave manager is not there");
     const bool before = marked(state);
     k = HosCoopCall{};
@@ -1640,7 +1648,12 @@ void RequestHostAutoSave(void* ctx) {
     k.x[1] = kAutoSaveKindEvent;
     k.x[2] = 0;
     std::uint64_t x0 = 0;
-    if (!g_api->call(ctx, &k, &x0)) {
+    bool called = false;
+    {
+        const CoopCallNote::InFlight note(CoopCallNote::kHostAutoSave, k.function, base, k.x[0], false);
+        called = g_api->call(ctx, &k, &x0) != 0;
+    }
+    if (!called) {
         LOG_WARNING(Core, "coop: no game function at {:#x}", k.function);
         return end("the autosave call is not there");
     }
