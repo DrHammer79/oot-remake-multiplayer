@@ -628,7 +628,7 @@ index 4c94c1680..0d4c03e78 100644
                      main,
                      cx.mod_id,
 diff --git a/game/crates/api/src/services/writes.rs b/game/crates/api/src/services/writes.rs
-index 5b5991163..d135ae6a3 100644
+index 5b5991163..1950235f7 100644
 --- a/game/crates/api/src/services/writes.rs
 +++ b/game/crates/api/src/services/writes.rs
 @@ -43,7 +43,7 @@ use game_sites::MainThread;
@@ -730,12 +730,15 @@ index 5b5991163..d135ae6a3 100644
  }
  
  /// One attempt, for the trace.
-@@ -145,12 +228,18 @@ struct Pending {
+@@ -145,12 +228,21 @@ struct Pending {
      first: bool,
      /// The call it was made by: a `player.set`'s writes are all made or none.
      batch: u32,
 +    /// Held for room at least once (the trace said so once).
 +    held: bool,
++    /// Brought by the call, not asked by its mod: the life that hearts lowered below it bring (`apply_pending`). Traced
++    /// only (no outcome), and never held: a retry brings it again from the life then.
++    brought: bool,
  }
  
  /// The writes' state: the frame's queue, the trace, Link's life hold, each mod's count of writes taken.
@@ -749,7 +752,7 @@ index 5b5991163..d135ae6a3 100644
      trace: VecDeque<WriteAttempt>,
      taken: std::collections::BTreeMap<ModId, u64>,
      pub(super) life: LifeHold,
-@@ -200,7 +289,7 @@ impl LifeHold {
+@@ -200,7 +292,7 @@ impl LifeHold {
          let was = flag_now(hash, FlagKind::Int);
          let comp = game_core::player::actor().and_then(now);
          let set = matches!((was, comp), (Some(f), Some(c)) if i64::from(c) == self.value && f != i64::from(c))
@@ -758,7 +761,7 @@ index 5b5991163..d135ae6a3 100644
          let line = format!(
              "mod runtime: Link's {what} written {}, frame +{}: {flag} {}, {home} {}{}",
              self.value,
-@@ -232,19 +321,63 @@ impl Writes {
+@@ -232,19 +324,65 @@ impl Writes {
                  a.value,
                  c.name()
              )),
@@ -785,10 +788,12 @@ index 5b5991163..d135ae6a3 100644
 +        kept.push_back(WriteOutcome { hash: p.hash, kind: p.kind, value: p.attempt.value, status: p.attempt.status });
 +    }
 +
-+    /// A write ended (made, refused or dropped): traced and its outcome kept.
++    /// A write ended (made, refused or dropped): traced, and its outcome kept when its mod asked it (not brought).
 +    fn ended(&mut self, p: &Pending, why: &str) {
 +        self.record(&p.attempt, why);
-+        self.outcome(p);
++        if !p.brought {
++            self.outcome(p);
++        }
 +    }
 +
 +    /// A stopped mod's queued and held writes dropped; its outcomes not taken go with it.
@@ -826,7 +831,7 @@ index 5b5991163..d135ae6a3 100644
      }
  }
  
-@@ -258,6 +391,9 @@ fn find(hash: u32) -> Result<Option<(&'static str, i64)>, ()> {
+@@ -258,6 +396,9 @@ fn find(hash: u32) -> Result<Option<(&'static str, i64)>, ()> {
      if let Some(v) = mgr.number(K::Int, hash) {
          return Ok(Some(("int", v)));
      }
@@ -836,7 +841,7 @@ index 5b5991163..d135ae6a3 100644
      // (the kinds no mod writes, named for the refusal's message)
      for (k, name) in [(K::Enum, "enum"), (K::UInt, "uint"), (K::Float, "float"), (K::Text, "text")] {
          if mgr.entry(k, hash).is_some() {
-@@ -268,9 +404,15 @@ fn find(hash: u32) -> Result<Option<(&'static str, i64)>, ()> {
+@@ -268,9 +409,15 @@ fn find(hash: u32) -> Result<Option<(&'static str, i64)>, ()> {
  }
  
  fn kind_bounds(kind: &str) -> Option<(FlagKind, i64, i64)> {
@@ -852,7 +857,7 @@ index 5b5991163..d135ae6a3 100644
          _ => None,
      }
  }
-@@ -281,14 +423,17 @@ pub(crate) fn flag_now(hash: u32, kind: FlagKind) -> Option<i64> {
+@@ -281,14 +428,17 @@ pub(crate) fn flag_now(hash: u32, kind: FlagKind) -> Option<i64> {
      match kind {
          FlagKind::Bool => mgr.bool(hash).map(i64::from),
          FlagKind::Int => mgr.number(game_core::flags::FlagKind::Int, hash),
@@ -872,7 +877,7 @@ index 5b5991163..d135ae6a3 100644
      flag_write_in(hash, kind, value, &mut Counters::new())
  }
  
-@@ -314,37 +459,65 @@ fn int_adder_present() -> bool {
+@@ -314,37 +464,65 @@ fn int_adder_present() -> bool {
  /// [`flag_write`] within a frame's writes: a counter's difference taken from its value in `counters` (what a write or
  /// undo earlier this frame queued for it), and the value it is given recorded there. A difference beyond the adder's 32
  /// bits (any i32 to any i32: up to 2^32 - 1) is given in parts, each within them, every value between in the range.
@@ -948,7 +953,7 @@ index 5b5991163..d135ae6a3 100644
  /// A flag's range, by its hash: the one a write is made by, whatever name it was asked by.
  fn range_of(hash: u32) -> Option<&'static Range> {
      RANGES.iter().find(|r| flag_hash(r.flag) == hash)
-@@ -369,6 +542,37 @@ fn bound_now(r: &Range) -> Option<i64> {
+@@ -369,6 +547,44 @@ fn bound_now(r: &Range) -> Option<i64> {
      }
  }
  
@@ -972,6 +977,13 @@ index 5b5991163..d135ae6a3 100644
 +    })
 +}
 +
++/// A call given back for room at its write `p`: the asked writes made before it (put back), `p` and the rest, in
++/// order. A brought write is left out: held, it would be made again with its old value (a life that hearts lowered
++/// below it brought, raising Link's life after damage taken meanwhile); the retry brings it again from the life then.
++fn held_again(made: Vec<Pending>, p: Pending, rest: impl Iterator<Item = Pending>) -> Vec<Pending> {
++    made.into_iter().filter(|m| !m.brought).chain(std::iter::once(p)).chain(rest).collect()
++}
++
 +/// Whether `call` has more queued writes of one kind than that game queue ever has room for (more than half its size:
 +/// the half the game's own sets keep), read now. Held, such a call would wait for ever and hold its kind for every mod;
 +/// a queue that cannot be read is no room now, not never (held, as on 4.1).
@@ -986,7 +998,7 @@ index 5b5991163..d135ae6a3 100644
  enum Checked {
      Take(Pending),
      Later(WriteAttempt),
-@@ -381,12 +585,14 @@ impl Services {
+@@ -381,12 +597,14 @@ impl Services {
          &self,
          cx: &CallCx<'_>,
          call: &'static str,
@@ -1003,7 +1015,7 @@ index 5b5991163..d135ae6a3 100644
          let mut a = WriteAttempt { mod_id: cx.mod_id.clone(), call, flag, value, before: 0, status: WriteStatus::Ok };
          let fail = |mut a: WriteAttempt, e: ApiError| {
              a.status = WriteStatus::Refused(e.class);
-@@ -399,7 +605,7 @@ impl Services {
+@@ -399,7 +617,7 @@ impl Services {
                  ApiError::context("writes are made at the frame's acquire phase on the game's main thread only"),
              );
          }
@@ -1012,7 +1024,7 @@ index 5b5991163..d135ae6a3 100644
          if let Some(d) = DENY.iter().find(|d| flag_hash(d) == hash) {
              let e = ApiError::new(
                  ErrorClass::WriteRefused,
-@@ -430,7 +636,7 @@ impl Services {
+@@ -430,7 +648,7 @@ impl Services {
                  );
              }
          };
@@ -1021,16 +1033,16 @@ index 5b5991163..d135ae6a3 100644
              let e = ApiError::new(
                  ErrorClass::WriteRefused,
                  format!("{name:?} is a flag of a kind no mod writes ({kind}; only a switch or a counter)"),
-@@ -475,7 +681,7 @@ impl Services {
+@@ -475,7 +693,7 @@ impl Services {
                  format!("{value} is not a whole number of hearts: {MAX_LIFE_FLAG} is a multiple of 4 (quarter hearts)");
              return fail(a, ApiError::argument(m));
          }
 -        Ok(Checked::Take(Pending { attempt: a, hash, kind: k, first: false, batch: 0 }))
-+        Ok(Checked::Take(Pending { attempt: a, hash, kind: k, first: false, batch: 0, held: false }))
++        Ok(Checked::Take(Pending { attempt: a, hash, kind: k, first: false, batch: 0, held: false, brought: false }))
      }
  
      /// A bounding flag's value as this frame's queue leaves it: its last queued write (made before the write checked
-@@ -488,7 +694,8 @@ impl Services {
+@@ -488,7 +706,8 @@ impl Services {
  
      fn enqueue(&self, cx: &CallCx<'_>, ps: Vec<Pending>) -> ApiResult<bool> {
          let mut w = self.writes.borrow_mut();
@@ -1040,7 +1052,7 @@ index 5b5991163..d135ae6a3 100644
              for mut p in ps {
                  p.attempt.status = WriteStatus::Refused(ErrorClass::Limit);
                  w.record(&p.attempt, "the frame's queue is full");
-@@ -511,7 +718,13 @@ impl Services {
+@@ -511,7 +730,13 @@ impl Services {
  
      /// `game.flags.set`.
      pub(crate) fn flag_set(&self, cx: &CallCx<'_>, name: &str, value: i64) -> ApiResult<bool> {
@@ -1055,7 +1067,7 @@ index 5b5991163..d135ae6a3 100644
              Ok(Checked::Later(a)) => {
                  self.writes.borrow_mut().record(&a, "");
                  Ok(false)
-@@ -533,7 +746,7 @@ impl Services {
+@@ -533,7 +758,7 @@ impl Services {
              let Some(v) = v else { continue };
              let flag = RANGES.iter().find(|r| r.field == field).map_or("", |r| r.flag);
              let bound = if field == "life" { changes.max_life } else { None };
@@ -1064,7 +1076,7 @@ index 5b5991163..d135ae6a3 100644
                  Ok(Checked::Later(a)) => {
                      self.writes.borrow_mut().record(&a, "");
                      return Ok(false);
-@@ -560,6 +773,28 @@ impl Services {
+@@ -560,6 +785,28 @@ impl Services {
          self.writes.borrow().trace.iter().cloned().collect()
      }
  
@@ -1093,7 +1105,7 @@ index 5b5991163..d135ae6a3 100644
      /// At the start of the acquire phase, before any script runs: Link's life and heart containers held to a write of
      /// them.
      pub(crate) fn writes_frame_step(&mut self, _main: &MainThread) {
-@@ -576,10 +811,20 @@ impl Services {
+@@ -576,10 +823,20 @@ impl Services {
  
      /// After the frame's `update` listeners: the queued writes made, in the order asked, each journaled. Link's heart
      /// gauge is told once, when his heart containers changed.
@@ -1115,7 +1127,7 @@ index 5b5991163..d135ae6a3 100644
          if self.running.get_mut().is_empty() {
              // (never a write with no mod running: what was queued goes with them)
              return;
-@@ -592,8 +837,18 @@ impl Services {
+@@ -592,8 +849,18 @@ impl Services {
              }
          }
          let mut hearts = false;
@@ -1135,7 +1147,7 @@ index 5b5991163..d135ae6a3 100644
          }
          if hearts {
              hud_hearts_refresh();
-@@ -639,15 +894,31 @@ impl Services {
+@@ -639,15 +906,31 @@ impl Services {
      /// One call's writes made, all or none: each applied in order (a lowering of his hearts below his life brings a
      /// write of his life with it); when one is not taken, those before it are put back and none is journaled. Then
      /// each is journaled and logged, with what mirrors it. Whether Link's heart containers changed.
@@ -1165,12 +1177,12 @@ index 5b5991163..d135ae6a3 100644
 +                    for m in made.iter().rev() {
 +                        put_back(m, &mut self.writes.get_mut().counters);
 +                    }
-+                    return CallMade::NoRoom(made.into_iter().chain(std::iter::once(p)).chain(rest).collect());
++                    return CallMade::NoRoom(held_again(made, p, rest));
 +                }
                  host_sys::log::warn(&format!(
                      "mod runtime: {}: the game did not take the write of {} {} {} (its flag moved, or its setter is \
                       missing): none of its call made",
-@@ -658,10 +929,28 @@ impl Services {
+@@ -658,10 +941,28 @@ impl Services {
                  }
                  let refused = made.into_iter().chain(std::iter::once(p)).chain(rest);
                  self.refuse_call(refused.collect(), "the game did not take it");
@@ -1201,7 +1213,7 @@ index 5b5991163..d135ae6a3 100644
      }
  
      /// A call's writes refused at the frame's end, each traced with `why`.
-@@ -672,7 +961,7 @@ impl Services {
+@@ -672,7 +973,7 @@ impl Services {
                  p.attempt.mod_id, p.attempt.call, p.attempt.flag, p.attempt.value
              ));
              p.attempt.status = WriteStatus::Refused(ErrorClass::WriteRefused);
@@ -1210,7 +1222,7 @@ index 5b5991163..d135ae6a3 100644
          }
      }
  
-@@ -680,18 +969,18 @@ impl Services {
+@@ -680,18 +981,26 @@ impl Services {
      /// neither); `before` is what it replaced, the game as the earlier writes left it. Hearts lowered below his life
      /// bring a write of his life down to them, applied before them: a write of its own, journaled before the hearts, so
      /// an undo (newest first) puts the hearts back before the life they held, and his life is never above his hearts.
@@ -1230,11 +1242,19 @@ index 5b5991163..d135ae6a3 100644
 +                return Err((p, why));
              }
 -            made.push(Pending { attempt: a, hash: life_hash, kind: FlagKind::Int, first: false, batch: p.batch });
-+            made.push(Pending { attempt: a, hash: life_hash, kind: FlagKind::Int, first: false, batch: p.batch, held: p.held });
++            made.push(Pending {
++                attempt: a,
++                hash: life_hash,
++                kind: FlagKind::Int,
++                first: false,
++                batch: p.batch,
++                held: p.held,
++                brought: true,
++            });
          }
          let counters = &mut self.writes.get_mut().counters;
          // (a counter's value before is the one its difference is taken from: what this frame queued, else live)
-@@ -702,8 +991,8 @@ impl Services {
+@@ -702,8 +1011,8 @@ impl Services {
          } else {
              flag_write_in(p.hash, p.kind, p.attempt.value, counters)
          };
@@ -1245,7 +1265,7 @@ index 5b5991163..d135ae6a3 100644
          }
          made.push(p);
          Ok(())
-@@ -711,11 +1000,12 @@ impl Services {
+@@ -711,11 +1020,12 @@ impl Services {
  
      /// One applied write committed: traced, journaled, its mirrors written (Link's magic record, his life component
      /// through the actors' queue, or his defeat for a life of 0) and logged. Whether Link's heart containers changed.
@@ -1260,7 +1280,7 @@ index 5b5991163..d135ae6a3 100644
          if !defeat {
              // (a defeat is not undone, as `player.kill`'s is not: putting his life back would stand a fallen Link up)
              self.journal.get_mut().write(
-@@ -792,7 +1082,7 @@ fn put_back(p: &Pending, counters: &mut Counters) {
+@@ -792,7 +1102,7 @@ fn put_back(p: &Pending, counters: &mut Counters) {
      } else {
          flag_write_in(p.hash, p.kind, back, counters)
      };
@@ -1269,7 +1289,7 @@ index 5b5991163..d135ae6a3 100644
          host_sys::log::warn(&format!(
              "mod runtime: {}: {} {} could not be put back from {value} to {back}",
              p.attempt.mod_id, p.attempt.call, p.attempt.flag
-@@ -823,17 +1113,25 @@ impl UndoGame for GameUndo<'_> {
+@@ -823,17 +1133,25 @@ impl UndoGame for GameUndo<'_> {
              && ((hash != flag_hash(MAX_LIFE_FLAG) && hash != flag_hash(LIFE_FLAG))
                  || game_core::player::actor().is_some())
      }
@@ -1299,7 +1319,7 @@ index 5b5991163..d135ae6a3 100644
                      flag_hash(LIFE_FLAG),
                      FlagKind::Int,
                      value,
-@@ -842,29 +1140,29 @@ impl UndoGame for GameUndo<'_> {
+@@ -842,29 +1160,29 @@ impl UndoGame for GameUndo<'_> {
                  )
              {
                  host_sys::log::warn(&format!("mod runtime: Link's life {l} could not be taken down to {value} hearts"));
@@ -1337,7 +1357,7 @@ index 5b5991163..d135ae6a3 100644
      }
      fn undo_native(&mut self, write: &NativeWrite) -> Undone {
          use game_core::{gear, magic, quick_select};
-@@ -904,6 +1202,7 @@ impl UndoGame for GameUndo<'_> {
+@@ -904,6 +1222,7 @@ impl UndoGame for GameUndo<'_> {
              Ok(_) => Ask::Asked,
              Err(GiveError::NotNow) => Ask::NotNow,
              Err(GiveError::Refused) => Ask::No,
@@ -1345,7 +1365,7 @@ index 5b5991163..d135ae6a3 100644
          }
      }
      fn items_give(&mut self, item: &str, count: u32) -> Ask {
-@@ -915,14 +1214,19 @@ impl UndoGame for GameUndo<'_> {
+@@ -915,14 +1234,19 @@ impl UndoGame for GameUndo<'_> {
              Ok(Given::Taken(_)) => Ask::Asked,
              Ok(Given::Full { .. }) | Err(GiveError::Refused) => Ask::No,
              Err(GiveError::NotNow) => Ask::NotNow,
@@ -1367,7 +1387,7 @@ index 5b5991163..d135ae6a3 100644
      }
      fn memory_read(&mut self, addr: u64, len: usize) -> Option<Vec<u8>> {
          let mut buf = vec![0; len];
-@@ -1004,21 +1308,20 @@ fn heart_pair_write(
+@@ -1004,21 +1328,20 @@ fn heart_pair_write(
      value: i64,
      home: fn(u64, i32) -> bool,
      counters: &mut Counters,
@@ -1395,7 +1415,7 @@ index 5b5991163..d135ae6a3 100644
  }
  
  /// Writes Link's magic to his record ([`magic_home`]) as the game keeps it, an i32, in one store (a reader on another
-@@ -1053,6 +1356,8 @@ mod tests {
+@@ -1053,6 +1376,8 @@ mod tests {
          fake::write_u64(HOLDER, HOLDER + 0x100);
          fake::write_u64(HOLDER + 0x100, MGR);
          places::set(Location::flags_manager, HOLDER);
@@ -1404,7 +1424,7 @@ index 5b5991163..d135ae6a3 100644
          let c = game_core::flags::FlagKind::Int.container();
          fake::write_u32(MGR + c.at + 8, 1);
          fake::write_u64(MGR + c.at + 16, ENTRIES);
-@@ -1082,15 +1387,15 @@ mod tests {
+@@ -1082,15 +1407,15 @@ mod tests {
          // queues the change for the live value and the save's copy, as the Bool setter does for a switch.)
          let added = fake_counter(1);
          assert!(int_adder_present());
@@ -1424,7 +1444,7 @@ index 5b5991163..d135ae6a3 100644
          assert!(added.take().is_empty(), "the value it has: nothing added");
      }
  
-@@ -1098,14 +1403,14 @@ mod tests {
+@@ -1098,14 +1423,14 @@ mod tests {
      fn a_counter_takes_any_i32_from_any_i32() {
          // (the review of #3766, F3: -1 -> i32::MAX is a difference of 2^31, past the adder's 32 bits: given in parts)
          let added = fake_counter(-1);
@@ -1442,15 +1462,16 @@ index 5b5991163..d135ae6a3 100644
      }
  
      #[test]
-@@ -1132,6 +1437,7 @@ mod tests {
+@@ -1132,6 +1457,8 @@ mod tests {
                  kind: FlagKind::Int,
                  first: false,
                  batch: 0,
 +                held: false,
++                brought: false,
              });
          }
          services.writes_apply_step(&main);
-@@ -1155,7 +1461,7 @@ mod tests {
+@@ -1155,7 +1482,7 @@ mod tests {
          let (mut life, mut hearts) = (LifeHold::default(), LifeHold::default());
          let mut undo = GameUndo { main: &main, counters: &mut counters, life: &mut life, hearts: &mut hearts };
          assert_eq!(undo.flag_value(COUNTER, FlagKind::Int), Some(5));
@@ -1459,7 +1480,7 @@ index 5b5991163..d135ae6a3 100644
          assert_eq!(added.take(), [-4], "5 -> 1");
          assert_eq!(counters[&COUNTER], 1);
      }
-@@ -1258,6 +1564,188 @@ mod tests {
+@@ -1258,6 +1585,210 @@ mod tests {
          assert!(kind_bounds("float").is_none());
      }
  
@@ -1491,7 +1512,8 @@ index 5b5991163..d135ae6a3 100644
 +            before: 0,
 +            status: WriteStatus::Ok,
 +        };
-+        services.writes.get_mut().queue.push(Pending { attempt, hash, kind, first: false, batch, held: false });
++        let p = Pending { attempt, hash, kind, first: false, batch, held: false, brought: false };
++        services.writes.get_mut().queue.push(p);
 +    }
 +
 +    fn held_traced(services: &mut Services) -> usize {
@@ -1594,7 +1616,28 @@ index 5b5991163..d135ae6a3 100644
 +            before: 0,
 +            status: WriteStatus::Ok,
 +        };
-+        Pending { attempt, hash, kind: FlagKind::Bool, first: false, batch: 0, held: false }
++        Pending { attempt, hash, kind: FlagKind::Bool, first: false, batch: 0, held: false, brought: false }
++    }
++
++    #[test]
++    fn a_brought_life_write_is_never_held_and_has_no_outcome() {
++        // (review jf: the life that hearts lowered below it bring is the call's, not the mod's: a held call leaves it
++        //  out, so the retry brings it again from the life then, and it is traced with no outcome)
++        let a = ModId::new("a/x");
++        let hearts = pending(&a, flag_hash(MAX_LIFE_FLAG), 8);
++        let mut life = pending(&a, flag_hash(LIFE_FLAG), 8);
++        life.brought = true;
++        let rest = vec![pending(&a, 0x20, 1)].into_iter();
++        let held = held_again(vec![life.clone(), hearts], pending(&a, 0x10, 1), rest);
++        assert_eq!(held.iter().map(|p| p.hash).collect::<Vec<_>>(), [flag_hash(MAX_LIFE_FLAG), 0x10, 0x20]);
++        let mut w = Writes::default();
++        life.attempt.status = WriteStatus::Ok;
++        w.ended(&life, "");
++        assert_eq!(w.trace.len(), 1, "traced");
++        assert!(w.outcomes.get(&a).is_none(), "no outcome the mod never asked");
++        w.held.push(life);
++        w.drop_held();
++        assert!(w.outcomes.get(&a).is_none());
 +    }
 +
 +    #[test]
@@ -1648,12 +1691,14 @@ index 5b5991163..d135ae6a3 100644
      #[test]
      fn a_stopped_mods_queued_writes_are_dropped_and_traced() {
          let mut w = Writes::default();
-@@ -1270,7 +1758,7 @@ mod tests {
+@@ -1270,7 +1801,9 @@ mod tests {
              before: 0,
              status: WriteStatus::Ok,
          };
 -        w.queue.push(Pending { attempt: a, hash: 1, kind: FlagKind::Bool, first: true, batch: 0 });
-+        w.queue.push(Pending { attempt: a, hash: 1, kind: FlagKind::Bool, first: true, batch: 0, held: false });
++        let p =
++            Pending { attempt: a, hash: 1, kind: FlagKind::Bool, first: true, batch: 0, held: false, brought: false };
++        w.queue.push(p);
          w.gone(&id);
          assert!(w.queue.is_empty());
          assert_eq!(w.trace[0].status, WriteStatus::Refused(ErrorClass::WriteRefused));
