@@ -132,7 +132,8 @@ def jobs(a):
 def run(job, tree):
     src, cmd = job
     try:
-        r = subprocess.run(cmd, cwd=tree, capture_output=True, text=True, errors="replace")
+        r = subprocess.run(cmd, cwd=tree, capture_output=True, text=True, errors="replace",
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))   # (standalone: no hs import)
     except OSError as e:
         return src, 1, str(e)
     return src, r.returncode, r.stdout + r.stderr
