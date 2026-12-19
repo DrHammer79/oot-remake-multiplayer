@@ -6732,7 +6732,20 @@ std::uint8_t LastWhisperer() {
     return coop ? coop->LastWhisperer() : 0;
 }
 
+namespace {
+std::atomic<bool (*)(const std::string&)> g_local_commands{nullptr};   // (SetLocalCommands)
+} // namespace
+
+void SetLocalCommands(bool (*commands)(const std::string& text)) {
+    g_local_commands.store(commands, std::memory_order_release);
+}
+
 bool SendTypedChat(const std::string& text) {
+    // tooling-test-rogue-offer-0144: the module's commands first (what the chat box tried before calling here), so every
+    // caller (chat box, test act 'chat') runs the same chain; without the dev switches they say false, as before.
+    if (auto* commands = g_local_commands.load(std::memory_order_acquire); commands != nullptr && commands(text)) {
+        return true;
+    }
     // Trial of Courage P0a: /rogue with LICHII_COOP_ROGUE_DEV=1 (solo too: no session needed); otherwise chat as ever.
     // P0 spawn first: its /rogue make and /rogue clear (coop_rogue_spawn.h); any other /rogue line is the Runner's.
     std::optional<std::string> answer;

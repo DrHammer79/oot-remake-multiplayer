@@ -172,6 +172,24 @@ std::vector<Offer> Roll(std::uint64_t run_seed, std::uint32_t player, int level,
     return out;
 }
 
+std::string ForceFirst(std::vector<Offer>& offers, std::uint8_t id, const Me& me, std::span<const Row> table) {
+    const Row* row = RowOf(table, id);
+    if (row == nullptr || row->filler) return "no card row of the roll with that id";
+    const std::uint32_t w = Weight(*row, me, table);
+    if (w == 0) {
+        if ((row->ages & me.age) == 0) return "not for this age";
+        const int have = me.Owned(id);
+        if (row->kind == Kind::grant ? (row->cap > 0 && have >= row->cap) : have >= row->max_level) {
+            return row->held_only ? "held now (the roll offers it only while none is held)" : "at its most";
+        }
+        return "the roll leaves it out now (slots, items or combos)";
+    }
+    std::erase_if(offers, [id](const Offer& o) { return o.id == id; });
+    offers.insert(offers.begin(), Offer{id, w});
+    if (static_cast<int>(offers.size()) > kOffers) offers.resize(kOffers);
+    return {};
+}
+
 int AutoPick(std::span<const Offer> offers) {
     int best = -1;
     for (int i = 0; i < static_cast<int>(offers.size()); ++i) {
