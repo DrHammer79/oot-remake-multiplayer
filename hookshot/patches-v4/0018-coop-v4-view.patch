@@ -55,7 +55,7 @@ index 6a9d4af3b..d5022445d 100644
      } else {
          fc.step(if free_camera() { view } else { 0 }, out);
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 4ad312c1f..f7cd54885 100644
+index a6a4b0ebc..8ad529c50 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -185,6 +185,9 @@ unsafe extern "C" {
@@ -68,6 +68,13 @@ index 4ad312c1f..f7cd54885 100644
      /// host/coop_bridge.c: `coop.world.counterStart` (patches-v4 0015, world sync).
      pub fn hos_coop_site_counter_start(c: *mut Ctx) -> c_int;
      /// host/coop_bridge.c: `coop.actor.createRequest` (patches-v4 0015, world sync).
+@@ -1149,4 +1152,6 @@ pub(crate) mod stub {
+     pub unsafe extern "C" fn hos_coop_game_screen_now(_: *mut Ctx, _: u64) {}
+     pub unsafe extern "C" fn hos_coop_game_pause_page_now() -> c_int { 0 }
+     pub unsafe extern "C" fn hos_coop_menu_mouse_held_now() -> c_int { 0 }
++    // co-op (patches-v4 0018): its host functions
++    pub unsafe extern "C" fn hos_coop_view_hook(_: *mut f64, _: *mut f64) -> c_int { 0 }
+ }
 diff --git a/game/crates/host-sys/src/sites.rs b/game/crates/host-sys/src/sites.rs
 index 4ffca540f..7392965c2 100644
 --- a/game/crates/host-sys/src/sites.rs

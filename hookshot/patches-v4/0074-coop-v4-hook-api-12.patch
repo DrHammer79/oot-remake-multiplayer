@@ -393,7 +393,7 @@ index 000000000..809670c18
 +    }
 +}
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 72c729596..8cd5265ec 100644
+index f067e8d59..f4dc29fed 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -409,6 +409,13 @@ unsafe extern "C" {
@@ -410,6 +410,15 @@ index 72c729596..8cd5265ec 100644
      /// host/zs.c: the size a host `.zs` file decodes to, as its frame says (4 times its bytes when the frame does not
      /// say, its bytes when it is no frame); 0 when there is no such file.
      pub fn hos_zs_content_size(path: *const c_char) -> u64;
+@@ -1259,4 +1266,8 @@ pub(crate) mod stub {
+     pub unsafe extern "C" fn hos_coop_site_music_group_volume(_: *mut Ctx) -> c_int { 0 }
+     // co-op (patches-v4 0073): its host functions
+     pub unsafe extern "C" fn hos_fs_save_subroot(_: *const c_char) -> c_int { 0 }
++    // co-op (patches-v4 0074): its host functions
++    pub unsafe extern "C" fn hos_voice_mic_start() -> c_int { 0 }
++    pub unsafe extern "C" fn hos_voice_mic_read(_: *mut i16, _: c_int) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_voice_mic_stop() {}
+ }
 diff --git a/game/crates/host-sys/src/lib.rs b/game/crates/host-sys/src/lib.rs
 index 550cc5789..dbcec6aba 100644
 --- a/game/crates/host-sys/src/lib.rs

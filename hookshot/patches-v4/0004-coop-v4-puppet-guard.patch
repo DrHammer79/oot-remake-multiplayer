@@ -30,7 +30,7 @@ index f0ce45bca..4be8048d3 100644
          rust("camera.lens", on_camera_lens),
          // (heart protection, the Debug tab's, whichever mod set it: the Damage taken mod's handler scales before it)
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 9b01df1c0..bd0651b44 100644
+index 8b5654427..cc6d4774f 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -149,6 +149,10 @@ unsafe extern "C" {
@@ -44,6 +44,14 @@ index 9b01df1c0..bd0651b44 100644
  
      // ---- waits, virtual cores and the scheduling trace (host/hos_thread.c, host/hos_chain.c: hos.h) ----
      /// 1 when this system has a wait on a word (WaitOnAddress); 0: [`hos_wait_on`] returns at once.
+@@ -957,4 +961,7 @@ pub(crate) mod stub {
+     pub unsafe extern "C" fn hos_coop_site_frame_rare(_: *mut Ctx) -> c_int { 0 }
+     pub unsafe extern "C" fn hos_coop_site_frame(_: *mut Ctx) -> c_int { 0 }
+     pub unsafe extern "C" fn hos_coop_site_hold(_: *mut Ctx) -> c_int { 0 }
++    // co-op (patches-v4 0004): its host functions
++    pub unsafe extern "C" fn hos_coop_site_puppet_hair(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_puppet_hair_part(_: *mut Ctx) -> c_int { 0 }
+ }
 diff --git a/game/crates/host-sys/src/sites.rs b/game/crates/host-sys/src/sites.rs
 index d0e31a16d..6c9ab18d8 100644
 --- a/game/crates/host-sys/src/sites.rs

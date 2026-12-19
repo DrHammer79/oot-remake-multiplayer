@@ -36,7 +36,7 @@ index 646a53dfd..e8e2ce6c7 100644
          EngineCallback { site: "coop.padButtons", handler: Handler::C(host_sys::sites::coop_pad_buttons()) },
          EngineCallback { site: "coop.padOffSticks", handler: Handler::C(host_sys::sites::coop_pad_off_sticks()) },
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index d337b0937..d5c7f0a96 100644
+index fd297ff59..2a70cecf8 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -210,6 +210,11 @@ unsafe extern "C" {
@@ -51,6 +51,14 @@ index d337b0937..d5c7f0a96 100644
      /// host/coop_bridge.c: `coop.padOffButtons`, the Player's pad read handed to the co-op module (pad site 22); 0.
      pub fn hos_coop_site_pad_off_buttons(c: *mut Ctx) -> c_int;
      /// host/coop_bridge.c: `coop.padButtons`, the Player's pad read handed to the co-op module (pad site 20); 0.
+@@ -1246,4 +1251,7 @@ pub(crate) mod stub {
+     pub unsafe extern "C" fn hos_coop_site_jellyfish_unstick(_: *mut Ctx) -> c_int { 0 }
+     // co-op (patches-v4 0051): its host functions
+     pub unsafe extern "C" fn hos_coop_site_load_scene_no_map(_: *mut Ctx) -> c_int { 0 }
++    // co-op (patches-v4 0064): its host functions
++    pub unsafe extern "C" fn hos_coop_site_music_group_name(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_music_group_volume(_: *mut Ctx) -> c_int { 0 }
+ }
 diff --git a/game/crates/host-sys/src/sites.rs b/game/crates/host-sys/src/sites.rs
 index 20ad6039c..c8e5c77f2 100644
 --- a/game/crates/host-sys/src/sites.rs

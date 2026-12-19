@@ -46,7 +46,7 @@ index 2c7052250..9ae0ae81f 100644
          EngineCallback { site: "coop.actor.createRequest", handler: Handler::C(host_sys::sites::create_request()) },
          EngineCallback { site: "coop.actor.deleteRequest", handler: Handler::C(host_sys::sites::delete_request()) },
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index d1d42828a..65f706f74 100644
+index 0254eac67..f35e22773 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -189,6 +189,16 @@ unsafe extern "C" {
@@ -66,6 +66,17 @@ index d1d42828a..65f706f74 100644
      /// host/coop_bridge.c: camera zero's gameplay view (`camera.view`), the game's eye and target (metres, y up), to
      /// the co-op module's camera (hos_coop_view.h); 1 when it replaced them.
      pub fn hos_coop_view_hook(eye: *mut f64, target: *mut f64) -> c_int;
+@@ -1171,4 +1181,10 @@ pub(crate) mod stub {
+     pub unsafe extern "C" fn hos_zs_write_shared(_: *mut c_char, _: usize, _: *const u8, _: usize) -> c_int { 0 }
+     // co-op (patches-v4 0030): its host functions
+     pub unsafe extern "C" fn hos_coop_site_area_own_link(_: *mut Ctx) -> c_int { 0 }
++    // co-op (patches-v4 0033): its host functions
++    pub unsafe extern "C" fn hos_coop_site_pose_world1(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_pose_world2(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_pose_world3(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_pose_world4(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_pose_world5(_: *mut Ctx) -> c_int { 0 }
+ }
 diff --git a/game/crates/host-sys/src/sites.rs b/game/crates/host-sys/src/sites.rs
 index 0414fa685..58fb60aab 100644
 --- a/game/crates/host-sys/src/sites.rs

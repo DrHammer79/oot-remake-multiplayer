@@ -31,7 +31,7 @@ index bb37d9557..156159f4b 100644
          EngineCallback { site: "coop.padButtons", handler: Handler::C(host_sys::sites::coop_pad_buttons()) },
          EngineCallback { site: "coop.padOffSticks", handler: Handler::C(host_sys::sites::coop_pad_off_sticks()) },
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index c893a9032..9c557b38d 100644
+index d2355bb89..cdff5de05 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -198,6 +198,9 @@ unsafe extern "C" {
@@ -44,6 +44,13 @@ index c893a9032..9c557b38d 100644
      /// host/coop_bridge.c: `coop.padOffButtons`, the Player's pad read handed to the co-op module (pad site 22); 0.
      pub fn hos_coop_site_pad_off_buttons(c: *mut Ctx) -> c_int;
      /// host/coop_bridge.c: `coop.padButtons`, the Player's pad read handed to the co-op module (pad site 20); 0.
+@@ -1226,4 +1229,6 @@ pub(crate) mod stub {
+     pub unsafe extern "C" fn hos_coop_site_status_tick_req_clear(_: *mut Ctx) -> c_int { 0 }
+     pub unsafe extern "C" fn hos_coop_site_status_make_zero(_: *mut Ctx) -> c_int { 0 }
+     pub unsafe extern "C" fn hos_coop_site_status_part_flag(_: *mut Ctx) -> c_int { 0 }
++    // co-op (patches-v4 0043): its host functions
++    pub unsafe extern "C" fn hos_coop_site_charsel_free(_: *mut Ctx) -> c_int { 0 }
+ }
 diff --git a/game/crates/host-sys/src/sites.rs b/game/crates/host-sys/src/sites.rs
 index c8eb179ef..a718d0a07 100644
 --- a/game/crates/host-sys/src/sites.rs
