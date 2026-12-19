@@ -1731,31 +1731,76 @@ def v4_env(inst, env):
     return env
 
 
-# The builder's first start runs "longshot-game --prepare-shaders" (a short child that only fills the shader cache)
-# before the game itself; it is the builder's child too, so it is never taken for the game (ingame-proofs-0144-2:
-# v4c1 "closed before its renderer started" was that process).
+# The builder's first start runs the shader preparation, a short longshot-game child of the builder too (it fills the
+# shader cache and ends, exit 0), before the game itself; it is never taken for the game. Longshot's builder
+# (build-driver shaders.rs run_once) starts it as "<exe> --prepare-shaders --compile-shaders <level>", and from v4.2.0
+# that exe is its own link in a folder named prepare (build-compile lib.rs link_prepare: <work>\build\prepare\
+# longshot-game.exe). A process that has ended while its builder still holds its handle stays listed with no path and
+# no command line: not the game either (ingame-proofs-0144-2: v4c1 "closed before its renderer started";
+# ingame-proofs-0144-37: v4.2.0 first start, live.py took the preparation for game A and quit the real one).
+# The kit has the same rule: kit-paths.ps1 Test-KitV4GameProgram, local-coop.sh local_coop_game_pid, local_place.py.
 V4_SHADER_FLAG = "--prepare-shaders"
+V4_PREPARE_DIR = "prepare"
+
+
+def v4_is_game(exe, cmdline):
+    """Whether a longshot-game process (its exe path and command line, "" or None when not known) is the game itself,
+    not the builder's shader preparation (V4_SHADER_FLAG in its command line, or its exe in a V4_PREPARE_DIR folder)
+    nor a process that has ended (neither known)."""
+    exe = (exe or "").strip().replace("\\", "/").rstrip("/")
+    cmd = (cmdline or "").strip()
+    if not exe and not cmd:
+        return False
+    if exe.lower().split("/")[-2:-1] == [V4_PREPARE_DIR]:
+        return False
+    return V4_SHADER_FLAG not in cmd.split()
 
 
 def parse_v4_children(text):
-    """[(pid, parent pid, exe path)] of v4_children's lines '<pid>|<parent>|<exe>|<command line>', without the
-    shader-preparing process (its command line holds V4_SHADER_FLAG)."""
+    """[(pid, parent pid, exe path)] of v4_children's lines '<pid>|<parent>|<exe>|<command line>' that are a game
+    (v4_is_game: never the shader preparation)."""
     out = []
     for ln in (text or "").splitlines():
         f = ln.strip().split("|", 3)
         if len(f) < 2 or not f[0].isdigit() or not f[1].isdigit():
             continue
-        if len(f) > 3 and V4_SHADER_FLAG in f[3].split():
+        exe = f[2] if len(f) > 2 else ""
+        if not v4_is_game(exe, f[3] if len(f) > 3 else ""):
             continue
-        out.append((int(f[0]), int(f[1]), f[2] if len(f) > 2 else ""))
+        out.append((int(f[0]), int(f[1]), exe))
     return out
 
 
-def v4_children():
-    """[(pid, parent pid, exe path)] of every running longshot-game but the shader-preparing one (Windows; elsewhere
-    none known)."""
+def proc_v4_children(proc="/proc"):
+    """parse_v4_children's lines from a /proc tree (Linux): every process whose program is V4_GAME_EXE."""
+    lines = []
+    try:
+        names = os.listdir(proc)
+    except OSError:
+        return ""
+    for d in names:
+        if not d.isdigit():
+            continue
+        try:
+            exe = os.readlink(os.path.join(proc, d, "exe"))
+            if os.path.basename(exe) != V4_GAME_EXE:
+                continue
+            with open(os.path.join(proc, d, "stat")) as f:
+                st = f.read()
+            ppid = int(st[st.rindex(")") + 2:].split()[1])
+            with open(os.path.join(proc, d, "cmdline"), "rb") as f:
+                cmd = " ".join(a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a)
+        except (OSError, ValueError, IndexError):
+            continue   # (ended, or not ours to read)
+        lines.append("%s|%d|%s|%s" % (d, ppid, exe, cmd.replace("\n", " ")))
+    return "\n".join(lines)
+
+
+def v4_children(proc="/proc"):
+    """[(pid, parent pid, exe path)] of every running longshot-game that is a game (v4_is_game), on Windows from
+    Win32_Process, elsewhere from /proc."""
     if not WINDOWS:
-        return []
+        return parse_v4_children(proc_v4_children(proc))
     r = lanes.hs.run_quiet(["powershell", "-NoProfile", "-Command",
                             "Get-CimInstance Win32_Process -Filter \"Name = '%s'\" | ForEach-Object { '{0}|{1}|{2}|{3}' -f "
                             "$_.ProcessId, $_.ParentProcessId, $_.ExecutablePath, $_.CommandLine }" % V4_GAME_EXE],
