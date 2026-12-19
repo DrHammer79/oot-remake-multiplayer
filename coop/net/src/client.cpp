@@ -248,7 +248,7 @@ std::uint64_t Client::now_us() const {
   return config_.now_us ? config_.now_us() : steady_now_us();
 }
 
-std::uint64_t Client::server_now_us() const { return to_server_time(now_us()); }
+std::uint64_t Client::server_now_us() const { return server_now_floor_.read(to_server_time(now_us())); }
 
 std::uint64_t Client::to_server_time(std::uint64_t client_time_us) const {
   return apply_offset(client_time_us, clock_.offset_us().value_or(0));
@@ -1126,6 +1126,7 @@ void Client::on_welcome(const proto::Welcome& welcome) {
   // HELLO out and WELCOME back are a first round trip: a rough first sample
   // until the PINGs give better ones.
   clock_.reset();
+  server_now_floor_.reset();  // a new estimate: maybe another server's clock, earlier than the last read
   if (auto sample = clock_sample(hello_sent_us_, welcome.server_time_us, now)) {
     clock_.add(*sample);
   }
