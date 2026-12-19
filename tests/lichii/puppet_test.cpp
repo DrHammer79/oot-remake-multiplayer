@@ -5467,6 +5467,108 @@ TEST_CASE("rider-floats: switch off: no play call, no line") {
     CHECK(r.Said("at the seat") == 0);
 }
 
+// fix-epona-seat-ride-command-0144: the game's ride keeps the copy's main verb of the call for the whole ride. Called
+// while it was in its Fall (33, nudged up to saddle height), it never landed (gravity 0) and played 'Fall' over every
+// riding command. Ground first: parked on the ground beside the horse copy with gravity 1, no ride call before Wait 40.
+namespace {
+struct RideCommand : RiderFloats {
+    RideCommand() { CoopNativeGuard::ClearAll(); }
+    ~RideCommand() { CoopNativeGuard::ClearAll(); }
+    void Verb(std::int32_t v) { g.guest.Set(kBsa + 0x54, v); }
+    long Rides(const std::vector<Call>& calls) const { return Count(calls, CoopLiftPlayer::seat::kRide, kRider); }
+    CoopPuppet::Vec3 CopyAt() { return g.guest.Get<CoopPuppet::Vec3>(kActor + addr::kActorPosition); }
+};
+}  // namespace
+
+TEST_CASE("ride-command: no ride call while the copy's main verb is Fall") {
+    RideCommand r;
+    r.Run(10);
+    r.Verb(33);
+    CoopPuppet::SetHorseRideHost(1, RiderFloats::kHorse);
+    CHECK(r.Rides(r.Run(60)) == 0);  // (before: 1 ride call at verb 33)
+    CHECK(r.Said("rides their horse copy") == 0);
+}
+
+TEST_CASE("ride-command: ride call the frame its verb reads 40") {
+    RideCommand r;
+    r.Run(10);
+    r.Verb(33);
+    CoopPuppet::SetHorseRideHost(1, RiderFloats::kHorse);
+    REQUIRE(r.Rides(r.Run(30)) == 0);
+    r.Verb(40);  // landed: the game's own Land -> Wait
+    long rides = 0;
+    for (int i = 0; i < 4 && rides == 0; ++i) rides += r.Rides(r.Run(1));  // (the bind's frame, then the ride's)
+    CHECK(rides == 1);
+    CHECK(r.Said("rides their horse copy") == 1);
+}
+
+TEST_CASE("ride-command: the waiting copy is put on the ground beside the horse copy with gravity 1") {
+    RideCommand r;
+    r.Run(10);
+    r.Verb(33);
+    CoopPuppet::SetHorseRideHost(1, RiderFloats::kHorse);
+    r.Run(5);
+    // The horse copy at (1, 2, 3), its rotation not read (facing +z): 1.0 m to its left, 0.1 m above its place.
+    const auto at = r.CopyAt();
+    CHECK(at[0] == doctest::Approx(0.0f));
+    CHECK(at[1] == doctest::Approx(2.1f));
+    CHECK(at[2] == doctest::Approx(3.0f));
+    CHECK(r.Said("P1 real Player gravity scale 1 (on the ground beside their horse copy)") == 1);
+    // (before: at their sample (0, 0, 0), gravity 0)
+    CHECK(r.Said("P1 real Player gravity scale 0 (parked)") == 1);  // (the park before the ask only)
+}
+
+TEST_CASE("ride-command: never 40: gave up after kEndWaitFrames, the line") {
+    RideCommand r;
+    r.Run(10);
+    r.Verb(33);
+    CoopPuppet::SetHorseRideHost(1, RiderFloats::kHorse);
+    const auto calls = r.Run(CoopLiftPlayer::seat::kEndWaitFrames + 30);
+    CHECK(r.Rides(calls) == 0);
+    CHECK(r.Said("horse seat: P1's copy never stood beside their horse copy (main verb 33, own 'Wait')") == 1);
+    // Given up: parked far up again, gravity 0 (their donor shows the ride).
+    CHECK(r.CopyAt()[1] > 3.0f);
+    CHECK(r.Rides(r.Run(60)) == 0);
+    CHECK(r.Said("never stood beside") == 1);
+}
+
+TEST_CASE("ride-command: the seated bit is set at the mount, cleared at the get-off, give-up and reset") {
+    {
+        RideCommand r;
+        CHECK_FALSE(CoopNativeGuard::Seated(1));
+        r.Mount();
+        CHECK(CoopNativeGuard::Seated(1));
+        // Their get-off: the host asked no more, the Rider idle: the game's get-off, then the unbind.
+        CoopPuppet::SetHorseRideHost(1, 0);
+        r.g.guest.Set(RiderFloats::kRider + CoopLiftPlayer::seat::kRiderState, std::uint32_t{0});
+        r.Run(10);
+        CHECK(r.Said("is off their horse copy") + r.Said("not seated") >= 1);
+        CHECK_FALSE(CoopNativeGuard::Seated(1));
+    }
+    {
+        RideCommand r;
+        r.Mount();
+        REQUIRE(CoopNativeGuard::Seated(1));
+        CoopNativeGuard::ClearAll();
+        CHECK_FALSE(CoopNativeGuard::Seated(1));
+    }
+    // (the ride's give-up and the slot's reset: lift_player_test.cpp 'ride-command: the seated bit')
+}
+
+TEST_CASE("ride-command: switch off: no ground park, no bit, no read") {
+    // LICHII_COOP_HORSE_SEAT off: no host is ever asked for. The copy, mid-fall, is parked far above their place with
+    // gravity 0, as today; no ground spot, no seated bit, no 'horse seat' line.
+    RideCommand r;
+    r.Verb(33);
+    r.Sample("RideonWaitHorse", 0.0f, 1.0f);
+    r.Run(120);
+    CHECK(r.CopyAt()[1] > 3.0f);
+    CHECK(r.Said("on the ground beside") == 0);
+    CHECK(r.Said("P1 real Player gravity scale 0 (parked)") == 1);
+    CHECK_FALSE(CoopNativeGuard::Seated(1));
+    CHECK(r.Said("horse seat") == 0);
+}
+
 // fix-epona-seat-p3-drop-0144: the one Rider reader (seat, grab and horse rides, the two forms readers): a Link on a
 // horse rides by the game's rule (state 1 + the link at rider+0x20), whatever +0x190 holds; the forms readers then
 // read the ridden actor's name (a horse: no hold, CoopFormGrab::HeldRiding).
