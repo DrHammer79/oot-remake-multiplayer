@@ -8499,6 +8499,9 @@ private:
         std::optional<CoopRogueSpawn::Player> link;    // our Link
         // Field arena F2 (the awake cap): run enemies awake in our walk that are not on our made list: solo the game's
         // own rolls that count (F1 rule 4), a session every rogue id of another owner's or a roll (any owner's).
+        // design-enemy-copy-awake-0145 phase 3: a copy held awake (coop_copy_awake.h) counts as it does unheld. Its
+        // hold refuses only its game's far-skip; its actor state stays 4, as an unheld far copy's does, and a sleeper
+        // (state 6) is never held: so the Trial's pacing with holds is the pacing without (copy_awake_test p3).
         std::size_t others_awake = 0;
         // design-rogue-bosses B0: the run's mini-bosses in our walk (ours and copies; dead ones too), and ours.
         std::vector<CoopRogueBoss::Live> bosses;
