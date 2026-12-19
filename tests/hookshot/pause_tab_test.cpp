@@ -3098,6 +3098,24 @@ TEST_CASE("build-trial-again-reask-0144 T4: an answer not taken walks again, an 
     CHECK(d.End() == CoopPauseTab::ToTitleEnd::gave_up);
 }
 
+// fix-trial-title-answered-stuck-0144 phase 0: the line of the game's state when an answered title never came.
+TEST_CASE("fix-trial-title-answered-stuck-0144 phase 0: the answered-no-title line names the game's state") {
+    CoopPauseTab::AnsweredNoTitleState s;
+    const std::string none = CoopPauseTab::AnsweredNoTitleLine(s);
+    CHECK(none.find("Sequence_IsLoadingBanc off") != std::string::npos);
+    CHECK(none.find("pause pages never seen") != std::string::npos);
+    CHECK(none.find("LoadingFade_00 not read") != std::string::npos);
+    CHECK(none.find("our Link not read") != std::string::npos);
+    s.loading = true, s.event_load_waits = true, s.event = true;
+    s.pages_ago_ms = 120, s.pages_state = 3, s.page = 4;
+    s.menu = "menu", s.world_runs = true;
+    s.link = true, s.scene = "KokiriForest_Child", s.x = -46.2f, s.y = 118.4f, s.z = 15.4f;
+    CHECK(CoopPauseTab::AnsweredNoTitleLine(s) ==
+          "coop: pause tab: back to the title: answered, no title: the game's state: Sequence_IsLoadingBanc on, an "
+          "event's map change waits yes, an event runs yes, pause pages seen 120 ms ago (state 3, page 4), menu in front "
+          "menu, world runs yes, LoadingFade_00 not read, our Link KokiriForest_Child -46.2 118.4 15.4");
+}
+
 // The Characters hop under CoopNavLock (coop_pause_tab_module.cpp OnPad): its L taps only while it runs; the player's
 // L, B, Minus and A reach the page again the read after it arrives or gives up.
 #include "coop_nav_lock.h"
