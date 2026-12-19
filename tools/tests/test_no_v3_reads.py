@@ -110,10 +110,12 @@ ALLOWED = {
     "tools/tests/test_ci_scope.py",
     "tools/tests/test_log_families.py",
 }
+# The v3 names in the ALLOWED files on the day the guard was written (counted, not files): only goes down.
+MAX_NAMES = 248
 
 
-def readers(repo=REPO):
-    """{path: first matching name} of every tracked file naming a v3 name"""
+def readers(repo=REPO, counts=None):
+    """{path: first matching name} of every tracked file naming a v3 name; counts (a dict) gets {path: number of v3 names}"""
     files = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, check=True).stdout
     out = {}
     for rel in files.decode("utf-8").split("\0"):
@@ -126,12 +128,15 @@ def readers(repo=REPO):
         m = V3.search(text)
         if m:
             out[rel] = m.group(0)
+            if counts is not None:
+                counts[rel] = len(V3.findall(text))
     return out
 
 
 class NoNewV3Readers(unittest.TestCase):
     def test_no_new_reader(self):
-        found = readers()
+        counts = {}
+        found = readers(counts=counts)
         new = sorted(set(found) - ALLOWED)
         gone = sorted(ALLOWED - set(found))
         if gone:
@@ -139,6 +144,12 @@ class NoNewV3Readers(unittest.TestCase):
         print("\ntest_no_v3_reads: %d v3 readers (allow-list %d files)" % (len(found), len(ALLOWED)))
         self.assertEqual(new, [], "new readers of the Longshot 3 series (read hookshot/PIN-v4 + hookshot/patches-v4 "
                                   "instead): " + ", ".join("%s (%s)" % (f, found[f]) for f in new))
+        # The design counts v3 reads: a new one inside a file already on ALLOWED (a build.yml step, a tool) fails too.
+        # When a phase takes v3 reads out, lower MAX_NAMES to the printed number (it only goes down).
+        total = sum(n for f, n in counts.items() if f in ALLOWED)
+        print("test_no_v3_reads: %d v3 names in allowed files (at most %d)" % (total, MAX_NAMES))
+        self.assertLessEqual(total, MAX_NAMES, "more v3 names in the allowed files than MAX_NAMES: a new read of the "
+                                               "Longshot 3 series (read hookshot/PIN-v4 + hookshot/patches-v4 instead)")
 
     def test_the_names(self):
         for hit in ("hookshot/PIN", "hookshot\\PIN", "hookshot/patches/0039-x.patch", "scripts/apply_patch.py",
