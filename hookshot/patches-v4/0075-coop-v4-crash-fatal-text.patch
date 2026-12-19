@@ -168,6 +168,19 @@ index 79bf197f7..1de176736 100644
 +        assert!(!old.contains("fatal: ") && !old.contains("guest_pc"), "{old}");
 +    }
  }
+diff --git a/gpu/vk/tests/framelog/log_levels.cpp b/gpu/vk/tests/framelog/log_levels.cpp
+index 74b9cbbf5..eecdd4c97 100644
+--- a/gpu/vk/tests/framelog/log_levels.cpp
++++ b/gpu/vk/tests/framelog/log_levels.cpp
+@@ -14,7 +14,7 @@ std::string queued;
+ static int log_queue(const char* line) { queued = line; return 1; }
+ std::string fatal_reason;
+ int fatal_calls;
+-void hos_crash_record_fatal(const uint64_t*, int reason) {
++void hos_crash_record_fatal(const uint64_t*, int reason, const char*, const uint64_t*) {
+     fatal_reason = reason == HOS_CRASH_REASON_DEVICE_LOST ? "device lost" : reason == HOS_CRASH_REASON_VULKAN ? "Vulkan fatal" : "?";
+     fatal_calls++;
+ }
 diff --git a/host/hos_crash_record.c b/host/hos_crash_record.c
 index a38301f67..954e6df91 100644
 --- a/host/hos_crash_record.c
@@ -299,6 +312,27 @@ index 4b94b8a3c..03e910698 100644
      context.thread = thread ? hos_thread_name(thread) : "host";
      context.guest_base = (uintptr_t)A64_MEM;
      context.guest_size = HOS_GUEST_SPACE;
+diff --git a/host/tests/crash/record.cpp b/host/tests/crash/record.cpp
+index f77fd9f16..dbcadf461 100644
+--- a/host/tests/crash/record.cpp
++++ b/host/tests/crash/record.cpp
+@@ -19,14 +19,14 @@ TEST_CASE("the report, fatal errors and the start keep their order") {
+                          "CRASH: thread %s, sp %#llx", "CRASH: guest backtrace: lr %#llx",
+                          "CRASH: [x%d+%#05x] %016llx %016llx %016llx %016llx"});
+     const std::string fatal = src_block(threads, "void hos_fatal(");
+-    src_in_order(fatal, {"hos_crash_record_fatal(", "vsnprintf("});
++    src_in_order(fatal, {"vsnprintf(", "hos_crash_record_fatal("});
+     src_has_all(fatal, {"log_flush();"});
+     const std::string record = read_repo_file("host/hos_crash_record.c");   // (numbers and a wait: nothing that allocates)
+     src_lacks(src_block(record, "int hos_crash_record_write("), {"hos_log(", "printf(", "malloc(", "fopen(", "open("});
+     src_lacks(record, {"process_vm_readv"});   // (the seccomp filter refuses it)
+     src_in_order(src_block(read_repo_file("gpu/vk/vk_replay.cpp"), "[[noreturn]] void replay_fatal(const char* why) {"),
+                  {"logf(\"vk: FATAL:", "std::_Exit(3)"});
+-    const std::string logger = src_block(threads, "static void hos_vlog(");
++    const std::string logger = src_block(threads, "static void hos_vlog_src(");
+     src_in_order(logger, {"hos_crash_record_fatal(", "snprintf(line,"});
+     src_lacks(logger, {"redact"});   // (the builder redacts each line)
+     for (const char* m : {"void hos_log(", "void hos_log_at("}) {
 diff --git a/host/tests/crash/record_child.c b/host/tests/crash/record_child.c
 index b40281883..a4c66d5ad 100644
 --- a/host/tests/crash/record_child.c
