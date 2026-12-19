@@ -9,6 +9,7 @@
 #include "hos_coop_seat_bodies.h"
 
 #include <cstring>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -499,9 +500,9 @@ TEST_CASE("ride-command: CopySeatedSkipsVerb: 33/34/35 only while seated, 32/40/
     CoopNativeGuard::NoteCopySeatedVerbSkipped(0, 33);
     std::vector<std::string> lines = CoopNativeGuard::TakeRefusedLines();
     REQUIRE(lines.size() == 3);
-    CHECK(lines[0] == "P2's copy's own Fall not taken: it is seated on their horse copy (1 time)");
-    CHECK(lines[1] == "P2's copy's own Fall not taken: it is seated on their horse copy (600 times)");
-    CHECK(lines[2] == "P2's copy's own Slide not taken: it is seated on their horse copy (1 time)");
+    CHECK(lines[0] == "P2's copy's own Fall not taken: it is seated on their horse copy (1 time; parked ?)");
+    CHECK(lines[1] == "P2's copy's own Fall not taken: it is seated on their horse copy (600 times; parked ?)");
+    CHECK(lines[2] == "P2's copy's own Slide not taken: it is seated on their horse copy (1 time; parked ?)");
     // Cleared at the get-off and by ClearAll.
     CoopNativeGuard::SetSeated(2, false);
     CHECK_FALSE(CoopNativeGuard::CopySeatedSkipsVerb(2, 33));
@@ -554,15 +555,15 @@ TEST_CASE("rows 548/828: a listed copy's PreAbyss and PreDie (its own end judges
     std::vector<std::string> lines = CoopNativeGuard::TakeRefusedLines();
     REQUIRE(lines.size() == 2);
     CHECK(lines[0] == "P3's copy's own PreAbyss (the game's void-out reaction) not taken: its player's game judges its "
-                      "fall (1 time)");
-    CHECK(lines[1].find("(600 times)") != std::string::npos);
+                      "fall (1 time; parked ?)");
+    CHECK(lines[1].find("(600 times; parked ?)") != std::string::npos);
     // Row 828: PreDie counted on its own (its first line though P3's PreAbyss already has 600).
     CoopNativeGuard::NoteCopyVerbSkipped(3, 141);
     CoopNativeGuard::NoteCopyVerbSkipped(3, 141);
     lines = CoopNativeGuard::TakeRefusedLines();
     REQUIRE(lines.size() == 1);
     CHECK(lines[0] == "P3's copy's own PreDie (the game's death reaction, it would ask Delayed_GameOver) not taken: its "
-                      "player's game judges its death (1 time)");
+                      "player's game judges its death (1 time; parked ?)");
     // ClearAll starts both counts again.
     CoopNativeGuard::ClearAll();
     CoopNativeGuard::NoteCopyVerbSkipped(3, 156);
@@ -570,8 +571,41 @@ TEST_CASE("rows 548/828: a listed copy's PreAbyss and PreDie (its own end judges
     lines = CoopNativeGuard::TakeRefusedLines();
     REQUIRE(lines.size() == 2);
     CHECK(lines[0].find("PreAbyss") != std::string::npos);
-    CHECK(lines[0].find("(1 time)") != std::string::npos);
+    CHECK(lines[0].find("(1 time; parked ?)") != std::string::npos);
     CHECK(lines[1].find("PreDie") != std::string::npos);
+}
+
+TEST_CASE("fix-parked-copy-preabyss-0144: the own-verb lines say whether the copy is parked and its height") {
+    CoopNativeGuard::ClearAll();
+    CoopNativeGuard::TakeRefusedLines();
+    CHECK(CoopNativeGuard::PlaceWords(3) == "parked ?");
+    CHECK(CoopNativeGuard::PlaceWords(0) == "parked ?");
+    CHECK(CoopNativeGuard::PlaceWords(17) == "parked ?");
+    CoopNativeGuard::SetPlace(17, true, 1.0f, 2.0f);  // outside 1-16: nothing
+    CoopNativeGuard::SetPlace(3, false, 152.091f, 152.284f);
+    CHECK(CoopNativeGuard::PlaceWords(3) == "parked no, y 152.09 (their place y 152.28)");
+    CoopNativeGuard::NoteCopyVerbSkipped(3, 156);
+    CoopNativeGuard::SetPlace(3, true, 652.28f, 152.28f);
+    CoopNativeGuard::NoteCopyVerbSkipped(3, 141);
+    CoopNativeGuard::SetPlace(3, true, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN());
+    CoopNativeGuard::SetSeated(3, true);
+    CoopNativeGuard::NoteCopySeatedVerbSkipped(3, 33);
+    std::vector<std::string> lines = CoopNativeGuard::TakeRefusedLines();
+    REQUIRE(lines.size() == 3);
+    CHECK(lines[0] == "P3's copy's own PreAbyss (the game's void-out reaction) not taken: its player's game judges its "
+                      "fall (1 time; parked no, y 152.09 (their place y 152.28))");
+    CHECK(lines[1].find("(1 time; parked yes, y 652.28 (their place y 152.28))") != std::string::npos);
+    CHECK(lines[2] == "P3's copy's own Fall not taken: it is seated on their horse copy (1 time; parked yes, y ? "
+                      "(their place y ?))");
+    // Cleared with the copy's table (Clear, a Set that lists nothing, ClearAll).
+    CoopNativeGuard::Clear(3);
+    CHECK(CoopNativeGuard::PlaceWords(3) == "parked ?");
+    CoopNativeGuard::SetPlace(3, false, 1.0f, 1.0f);
+    CHECK_FALSE(CoopNativeGuard::Set(3, 0, 0x7777770));
+    CHECK(CoopNativeGuard::PlaceWords(3) == "parked ?");
+    CoopNativeGuard::SetPlace(3, false, 1.0f, 1.0f);
+    CoopNativeGuard::ClearAll();
+    CHECK(CoopNativeGuard::PlaceWords(3) == "parked ?");
 }
 
 TEST_CASE("native guard: design-fix-coop-sfx-dropout: the refused event asks per window, the most asked named") {

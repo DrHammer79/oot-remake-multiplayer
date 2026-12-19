@@ -3,6 +3,8 @@
 #include "coop_native_guard.h"
 
 #include <atomic>
+#include <cmath>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -38,10 +40,13 @@ std::atomic<std::uint32_t> g_ids[kSlots] = {};
 
 std::atomic<std::uint64_t> g_bsas[kSlots] = {};  // row 548: each listed copy's BSA (0 = none)
 
+void ClearPlace(std::size_t i);  // fix-parked-copy-preabyss-0144 (below)
+
 void ClearStarter(std::size_t i) {
     g_units[i].store(0, std::memory_order_relaxed);
     g_ids[i].store(0, std::memory_order_relaxed);
     g_bsas[i].store(0, std::memory_order_relaxed);  // row 548
+    ClearPlace(i);                                   // fix-parked-copy-preabyss-0144
 }
 
 std::mutex g_refused_mutex;
@@ -55,6 +60,23 @@ std::uint64_t g_judged_skipped[kSlots][kCopyJudgedVerbs.size()] = {};
 // fix-epona-seat-ride-command-0144: bit n-1 = player n's copy is seated on its horse copy; and the skips' counts.
 std::atomic<std::uint32_t> g_seated{0};
 std::uint64_t g_seated_skipped[kSlots][kSeatedFallVerbs.size()] = {};  // (under g_refused_mutex)
+// fix-parked-copy-preabyss-0144: bit n-1 = player n's place known / parked; their heights (SetPlace).
+std::atomic<std::uint32_t> g_place_known{0};
+std::atomic<std::uint32_t> g_place_parked{0};
+std::atomic<float> g_copy_y[kSlots] = {};
+std::atomic<float> g_place_y[kSlots] = {};
+
+void ClearPlace(std::size_t i) {
+    g_place_known.fetch_and(~(1u << i), std::memory_order_relaxed);
+    g_place_parked.fetch_and(~(1u << i), std::memory_order_relaxed);
+}
+
+std::string Height(float y) {
+    if (std::isnan(y)) return "?";
+    char text[32];
+    std::snprintf(text, sizeof text, "%.2f", static_cast<double>(y));
+    return text;
+}
 
 
 }  // namespace
@@ -128,7 +150,30 @@ void NoteCopyVerbSkipped(std::uint8_t number, std::int32_t main_verb) {
                            : "'s copy's own PreAbyss (the game's void-out reaction) not taken: its player's game "
                              "judges its fall (";
     g_refused_lines.push_back("P" + std::to_string(number) + what + std::to_string(n) +
-                              (n == 1 ? " time)" : " times)"));
+                              (n == 1 ? " time; " : " times; ") + PlaceWords(number) + ")");
+}
+
+void SetPlace(std::uint8_t number, bool parked, float y, float place_y) {
+    if (number < 1 || number > kSlots) return;
+    const std::uint32_t bit = 1u << (number - 1u);
+    g_copy_y[number - 1u].store(y, std::memory_order_relaxed);
+    g_place_y[number - 1u].store(place_y, std::memory_order_relaxed);
+    if (parked) {
+        g_place_parked.fetch_or(bit, std::memory_order_relaxed);
+    } else {
+        g_place_parked.fetch_and(~bit, std::memory_order_relaxed);
+    }
+    g_place_known.fetch_or(bit, std::memory_order_relaxed);
+}
+
+std::string PlaceWords(std::uint8_t number) {
+    if (number < 1 || number > kSlots) return "parked ?";
+    const std::uint32_t bit = 1u << (number - 1u);
+    if ((g_place_known.load(std::memory_order_relaxed) & bit) == 0) return "parked ?";
+    const bool parked = (g_place_parked.load(std::memory_order_relaxed) & bit) != 0;
+    return std::string(parked ? "parked yes" : "parked no") + ", y " +
+           Height(g_copy_y[number - 1u].load(std::memory_order_relaxed)) + " (their place y " +
+           Height(g_place_y[number - 1u].load(std::memory_order_relaxed)) + ")";
 }
 
 void SetSeated(std::uint8_t number, bool seated) {
@@ -165,7 +210,7 @@ void NoteCopySeatedVerbSkipped(std::uint8_t number, std::int32_t main_verb) {
     const char* name = main_verb == kFallVerb ? "Fall" : main_verb == kSlippingDownVerb ? "SlippingDown" : "Slide";
     g_refused_lines.push_back("P" + std::to_string(number) + "'s copy's own " + name +
                               " not taken: it is seated on their horse copy (" + std::to_string(n) +
-                              (n == 1 ? " time)" : " times)"));
+                              (n == 1 ? " time; " : " times; ") + PlaceWords(number) + ")");
 }
 
 bool SetSeat(std::uint8_t number, std::uint64_t table, std::uint64_t local_table) {
