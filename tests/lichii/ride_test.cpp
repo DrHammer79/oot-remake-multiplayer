@@ -1303,7 +1303,7 @@ TEST_CASE("epona B0 probe: the five values read from the Player's table, work an
     m.Put(table + 0x3a8, rider);
     m.Put(rider + 0x38, std::uint32_t{1});
     auto read = [&m](std::uint64_t a, void* o, std::size_t n) { return m(a, o, n); };
-    const p::Values v = p::ReadValues(read, actor);
+    const p::ProbeValues v = p::ReadValues(read, actor);
     CHECK(v.verb == 24);
     CHECK(v.link_a == 0x1234u);
     CHECK(v.link_b == p::kNoId);
@@ -1316,13 +1316,13 @@ TEST_CASE("epona B0 probe: the five values read from the Player's table, work an
     CHECK(p::LinkFields(v) == ", link 6d8 id 0x1234, link 710 id -1, flag b0 1");
     // No actor, or an unread table: nothing read past it, every field '?'.
     m.reads = 0;
-    const p::Values none = p::ReadValues(read, 0);
+    const p::ProbeValues none = p::ReadValues(read, 0);
     CHECK(m.reads == 0);
-    CHECK(none == p::Values{});
+    CHECK(none == p::ProbeValues{});
     CHECK(p::OursLine(none, std::nullopt) ==
           "probe ours: main verb ?, link 6d8 id ?, link 710 id ?, flag b0 ?, rider state ?, horse none");
     m.cells.erase(table + 0x358);  // no work: the links and flag unread, the verb and Rider still read
-    const p::Values part = p::ReadValues(read, actor);
+    const p::ProbeValues part = p::ReadValues(read, actor);
     CHECK(part.verb == 24);
     CHECK_FALSE(part.link_a);
     CHECK_FALSE(part.flags);
@@ -1332,7 +1332,7 @@ TEST_CASE("epona B0 probe: the five values read from the Player's table, work an
 TEST_CASE("epona B0 probe: ours said on a change, else every 60 frames, only while near or riding, one a frame") {
     namespace p = CoopRideProbe;
     p::OursGate g;
-    p::Values a;
+    p::ProbeValues a;
     a.verb = 40;
     a.link_a = p::kNoId;
     CHECK(g.Due(1, true, a));        // first active frame
@@ -1340,7 +1340,7 @@ TEST_CASE("epona B0 probe: ours said on a change, else every 60 frames, only whi
     CHECK_FALSE(g.Due(2, true, a));
     CHECK_FALSE(g.Due(60, true, a));
     CHECK(g.Due(61, true, a));       // 60 frames on
-    p::Values b = a;
+    p::ProbeValues b = a;
     b.link_a = 7u;
     CHECK(g.Due(62, true, b));       // link 6d8 turned valid: at once
     b.verb = 24;

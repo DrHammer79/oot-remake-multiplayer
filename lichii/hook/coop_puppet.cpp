@@ -7643,7 +7643,7 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
     if (slot.horse_mounted && slot.horse_pose_frames >= 0) {
         if (slot.horse_pose_frames % kHorseSeatEvery == 0) {
             // build-epona-seat-ride-verb-b0-0144 (B0 probe): the main verb with the links and the riding flag (Q1).
-            const CoopRideProbe::Values probe = CoopRideProbe::ReadValues(
+            const CoopRideProbe::ProbeValues probe = CoopRideProbe::ReadValues(
                 [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, slot.actor);
             const std::int32_t main_verb = probe.verb.value_or(-1);
             const Target* t = Wanted(slot.number);

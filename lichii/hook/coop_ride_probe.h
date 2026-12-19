@@ -40,19 +40,19 @@ inline constexpr int kOursEvery = 60;  // ours: a line at least this often while
 inline constexpr int kWaitEvery = 30;  // watcher: a wait line every this many frames of the ground-first wait
 
 // The five values, each unset when its read failed.
-struct Values {
+struct ProbeValues {
     std::optional<std::int32_t> verb;
     std::optional<std::uint32_t> link_a;
     std::optional<std::uint32_t> link_b;
     std::optional<std::uint32_t> flags;
     std::optional<std::uint32_t> rider_state;
-    bool operator==(const Values&) const = default;
+    bool operator==(const ProbeValues&) const = default;
 };
 
 // Reads only (read(address, out, size) -> bool); an actor of 0 or an unread table reads nothing.
 template <class Read>
-Values ReadValues(Read&& read, std::uint64_t actor) {
-    Values v;
+ProbeValues ReadValues(Read&& read, std::uint64_t actor) {
+    ProbeValues v;
     auto get = [&read](std::uint64_t at, auto& out) { return at >= 0x1000 && read(at, &out, sizeof out); };
     std::uint64_t table = 0;
     if (actor == 0 || !get(actor + kActorComponents, table) || table == 0) return v;
@@ -82,18 +82,18 @@ inline std::string Id(const std::optional<std::uint32_t>& id) {
 inline std::string Num(const std::optional<std::int64_t>& n) { return n ? std::to_string(*n) : std::string("?"); }
 
 // ", link 6d8 id X, link 710 id Y, flag b0 Z" (added to the watcher's seat and ride-call lines).
-inline std::string LinkFields(const Values& v) {
+inline std::string LinkFields(const ProbeValues& v) {
     return ", link 6d8 id " + Id(v.link_a) + ", link 710 id " + Id(v.link_b) + ", flag b0 " +
            (v.flags ? std::to_string(*v.flags & 1u) : std::string("?"));
 }
 
 // "main verb V, link 6d8 id X, link 710 id Y, flag b0 Z"
-inline std::string Fields(const Values& v) {
+inline std::string Fields(const ProbeValues& v) {
     return "main verb " + Num(v.verb ? std::optional<std::int64_t>(*v.verb) : std::nullopt) + LinkFields(v);
 }
 
 // The rider's own game, after 'coop: ride: ': horse_m is the nearest Animal_Epona_Adult (not a copy), none: no horse.
-inline std::string OursLine(const Values& v, const std::optional<float>& horse_m) {
+inline std::string OursLine(const ProbeValues& v, const std::optional<float>& horse_m) {
     char m[24] = "none";
     if (horse_m) std::snprintf(m, sizeof m, "%.1f m", static_cast<double>(*horse_m));
     return "probe ours: " + Fields(v) + ", rider state " +
@@ -101,7 +101,7 @@ inline std::string OursLine(const Values& v, const std::optional<float>& horse_m
 }
 
 // The watcher's game: its copy in the ground-first wait (who = "P<n>").
-inline std::string WaitLine(const std::string& who, const Values& v) {
+inline std::string WaitLine(const std::string& who, const ProbeValues& v) {
     return "horse seat: " + who + "'s copy waits beside their horse copy: " + Fields(v);
 }
 
@@ -109,7 +109,7 @@ inline std::string WaitLine(const std::string& who, const Values& v) {
 // horse within kNearM or we ride), at most one a frame. Not active: nothing said, and the next active frame says.
 class OursGate {
 public:
-    bool Due(std::uint64_t frame, bool active, const Values& v) {
+    bool Due(std::uint64_t frame, bool active, const ProbeValues& v) {
         if (!active) {
             have_ = false;
             return false;
@@ -126,7 +126,7 @@ public:
 
 private:
     bool have_ = false;
-    Values last_{};
+    ProbeValues last_{};
     std::uint64_t said_ = 0;
 };
 
