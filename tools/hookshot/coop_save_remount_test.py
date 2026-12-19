@@ -163,6 +163,13 @@ def v4_text():
     assert not any(k in keep for k in ("DeleteFileA", "RemoveDirectoryA", "save_remove")), "never deleted"
     assert text.index("+        coop_mod_store_keep(committed, s);") < text.index(" int live = 0, direct = s && s->direct;"), \
         "the move before the mount"
+    # (review-0144-jb 1) the store is the run's base's (<base>\modstore), never a mod's save profile folder
+    assert "hos_saves_root()" not in keep, "the store's base, not hos_saves_root() (profile_dir under a save profile)"
+    assert "*chosen = hos_save_dir_chosen(), *store = chosen ? chosen : hos_user_dir;" in keep, "the store's base"
+    assert keep.count('"%s\\\\modstore\\\\save\\\\%s", store,') == 2, "old and new in the store's base"
+    # (review-0144-jb 2) a folder named as a uid (32 hex) is never moved: that account's own Solo store
+    hexskip = keep.index('if (strlen(base) == 32 && strspn(base, "0123456789abcdef") == 32) {')
+    assert hexskip < keep.index("MoveFileExA(old, now, 0)") and "is named as an account" in keep, "no move for a 32-hex name"
     # (review-0144-iy) the save root as mounted (v4.1's save_root), under mount_lock alone
     post = "\n".join(l[1:] for l in text.split("\n") if l[:1] in "+ " and not l.startswith("+++"))
     root = post[post.index("int hos_coop_fs_save_root(char *out, size_t cap) {"):]
