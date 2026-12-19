@@ -2,6 +2,7 @@ coop: v4 native screens (v3 0004 0030 0018): the title menu's three sites and th
 
 Base: Longshot v4.2.0 + patches-v4 0001-0016. Apply with: git apply hookshot/patches-v4/0017-coop-v4-native-screens.patch
 v4.1.0 port: Longshot #3428 (tab spread, tab boxes measured again) and #3501 (screens tracked on Linux with the pointing off, MAP_PAGE only where the menus point): the five-tab strip takes the spread and the new boxes; our every-platform tracking goes into #3501's branch; MAP_SHOWN (every platform) is the module's map_page.
+v4.2.0 port: Longshot #3977/#4213 moved the pause tab strip into menus/pause_pages (header::hit, registered tabs, turn_tabs): with co-op's fifth tab (strip_tabs 5) a click goes through tab_at_strip and coop_tabs (L or R one at a time toward it, the module's page counted 4); the four-tab strip is upstream's. Upstream tracks the screens on every platform now: only hud_refresh_at is added to tick. TAB_L 8 (past the fifth tab). nn_hid.c: the module's pad filter after upstream's page_arrows.
 
 diff --git a/builder/crates/build-compile/src/lib.rs b/builder/crates/build-compile/src/lib.rs
 index 737b494df..73afc6b10 100644

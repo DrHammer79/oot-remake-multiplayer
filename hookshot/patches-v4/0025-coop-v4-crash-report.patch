@@ -21,6 +21,7 @@ files nothing with Longshot and never says it is a Longshot release (design-long
   always-true hideWhen (the row stays the anchor of the 11 rows placed after it).
 - tests/test_coop_crash_report.py: no data-services.magicbean.dev outside docs and tests, and every site above;
   tests/test_bug_report.py and test_pipeline_share.py re-pointed.
+v4.2.0 port: tests/test_bug_report.py and tests/test_pipeline_share.py are gone (#3754): their checks are edited where they moved, gpu/vk/tests/menu/bug_report.cpp, gpu/vk/tests/menu/wiring.toml and gpu/vk/tests/pipeline/pipeline_share.cpp.
 
 diff --git a/assets/addresses.ini b/assets/addresses.ini
 index a9048d683..471d69a90 100644

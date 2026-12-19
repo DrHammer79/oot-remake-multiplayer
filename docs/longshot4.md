@@ -346,3 +346,5 @@ Not proven by P1: a Linux game build and boot (the host C was only syntax-checke
 A row in `game/sites/sites.toml`, a function in `game/crates/host-sys/src/ffi.rs` and its line in `sites.rs`, an engine
 callback in `game/crates/game-core/src/engine.rs`, a declaration in `host/game_host.h`, and the owner line in
 `builder/crates/sites/tests/site_owners.txt`.
+
+patch 0020 upstreamed in Longshot 4.2.0 (#3966)

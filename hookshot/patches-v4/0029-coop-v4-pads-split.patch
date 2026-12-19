@@ -19,6 +19,7 @@ a number; hos_main.c HOS_ASPECT) and hos_output_size_valid_split (1:2 to 5:4, at
 nn_applet.c only for a run's output_res (LONGSHOT_SET) with HOS_ASPECT; the widescreen mod's wide.rs
 wide_clamp_split and Picture::for_screen(.., split) (the 16:9 band still None), split = HOS_ASPECT set
 (sysmods.rs game_wide_picture). Tests: picture.rs/wide.rs rows, settings_now.rs run output_res 960x1080.
+v4.2.0 port: #4031 moved the picture's sizes into game/crates/wide-size (whole-number shapes; HOS_ASPECT read by Ratio::parse, "8:9" a shape): the split shapes are Ratio::clamp_split and picture_split there (within_shapes from 1:2), Picture::for_screen(.., headset, split); hos_aspect_parse and wide.rs wide_clamp_split are gone. pad_sdl.c's per-pad state on the new poll (vib_now, pad_used, HOS_PAD_TRIGGER_PRESSED); nn_hid.c: keyboard mode 2 after upstream's touchpad buttons.
 
 diff --git a/game/crates/longshot-game/src/settings_now.rs b/game/crates/longshot-game/src/settings_now.rs
 index 143c2d74c..76c5add63 100644

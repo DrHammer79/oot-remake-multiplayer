@@ -22,6 +22,7 @@ For oot-remake-multiplayer (reports/design-longshot4-p4.md 2.9, G7, P-B and P-C)
   counts as written when the move or the zs write fails, and the sweep keeps a ".new" younger than 60 s (Rom::age_secs).
 - Tests: content (layers: a held merged table is served from this game's copy; merge: the sweep keeps a fresh ".new",
   a same-named made file counts as written); ours: tools/hookshot/zs_shared_test.py (host/zs.c compiled as is).
+v4.2.0 port: tests/test_zs_write_same.py is gone (#3754): host/tests/fs zs_keep.c, zs_keep.cpp and cuts.toml [zs_c] test hos_zs_keep_shared (another process's stopped .new is no damage).
 
 diff --git a/game/crates/content/src/layers.rs b/game/crates/content/src/layers.rs
 index ce325f9c9..715a574c2 100644
