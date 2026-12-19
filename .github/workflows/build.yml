@@ -460,6 +460,7 @@ jobs:
           python tools/autotest/tests/test_kit_pack.py -v
           python tools/autotest/tests/test_kit_crash.py -v
           python tools/autotest/tests/test_kit_chest.py -v
+          python tools/autotest/tests/test_tester_kit_reach.py -v
       - name: Play-test screens tests (boot, type_text)
         run: python tools/autotest/tests/test_kit_screens.py -v
       - name: Play-test songs tests (play_song)

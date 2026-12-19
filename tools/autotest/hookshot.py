@@ -1533,6 +1533,44 @@ def host_in_game_env(port, password):
     return {"LICHII_COOP_TEST_HOST": "%d:%s" % (port, password), "LICHII_COOP_NAME": "A"}
 
 
+# tester-kit-reach T1.1: `live.py relaunch --solo` starts one game of a session with co-op off: no
+# LICHII_COOP_SERVER / LICHII_COOP_PASSWORD (from the session, an --env, a script switch or this process's own
+# environment); its name is kept. A game with no server in its env and none in its coop.ini starts co-op off.
+SOLO_DROPPED = ("LICHII_COOP_SERVER", "LICHII_COOP_PASSWORD",
+                # (review: the other ways a start goes co-op: the in-game test host and local co-op host
+                # (coop_host_menu.h kTestHostEnv, hos_coop_restart.h), a test relay room, a kit join's password)
+                "LICHII_COOP_TEST_HOST", "OOT_COOP_LOCAL_HOST", "LICHII_COOP_TEST_RELAY", "LICHII_COOP_TEST_RELAY_ROOM",
+                "OOT_COOP_JOIN_PASSWORD")
+
+
+def solo_env(env):
+    for k in SOLO_DROPPED:
+        env.pop(k, None)
+    return env
+
+
+def join_env(a, x, env):
+    """Game x's co-op start in env: the session's server (--server, or --only: a live.py relaunch joins the session's
+    server), the in-game host (--host-in-game), co-op off for a menu join (--b-joins-in-game) or --solo."""
+    b_pastes = a.host_in_game and x == "B" and getattr(a, "b_joins_in_game", False)
+    if getattr(a, "solo", False):
+        solo_env(env)
+        env["LICHII_COOP_NAME"] = x
+    elif b_pastes:
+        # private-lobby-fix: B also starts with co-op off and joins through its own Multiplayer page (its
+        # script's `menu paste`: the code A's host put on this PC's clipboard), as a friend's paste does.
+        env["LICHII_COOP_NAME"] = x
+    elif a.server or getattr(a, "only", None) or (a.host_in_game and x != "A"):   # (--only: the session's server)
+        env["LICHII_COOP_SERVER"] = "127.0.0.1:%d" % a.port
+        env["LICHII_COOP_NAME"] = x   # "A", "B": the scripts type /teleport A, /teleport B
+        env["LICHII_COOP_PASSWORD"] = a.password
+    elif a.host_in_game:
+        # Row 260: A starts with co-op off and hosts through its own Multiplayer > Host (its script's
+        # `menu host`), the in-process server players use; B joins it (it retries until A hosts).
+        env.update(host_in_game_env(a.port, a.password))
+    return env
+
+
 # (HOS_LOG_ALL: Longshot patch 0084 / v4 0039 write every log line, the digest's included, as before: a release game's
 # log holds back repeated statistics)
 TEST_GAME_DEFAULTS = (("LICHII_COOP_TEST_OWN_SAVE", "1"), ("LICHII_COOP_PROBLEM_ASK", "0"), ("HOS_LOG_ALL", "1"))
@@ -2175,19 +2213,7 @@ def run(a):
             open(commands[x], "w").close()
             env = dict(os.environ, OOT_COOP_KIT_START="1", HOS_CONTROL=sock, HOS_CONTROL_MEM="ro", LICHII_COOP_TEST_COMMANDS=commands[x])
             test_game_defaults(env)   # its own save, no crash ask on the title (TEST_GAME_DEFAULTS): a switch can undo it
-            b_pastes = a.host_in_game and x == "B" and getattr(a, "b_joins_in_game", False)
-            if b_pastes:
-                # private-lobby-fix: B also starts with co-op off and joins through its own Multiplayer page (its
-                # script's `menu paste`: the code A's host put on this PC's clipboard), as a friend's paste does.
-                env["LICHII_COOP_NAME"] = x
-            elif a.server or getattr(a, "only", None) or (a.host_in_game and x != "A"):   # (--only: the session's server)
-                env["LICHII_COOP_SERVER"] = "127.0.0.1:%d" % a.port
-                env["LICHII_COOP_NAME"] = x   # "A", "B": the scripts type /teleport A, /teleport B
-                env["LICHII_COOP_PASSWORD"] = a.password
-            elif a.host_in_game:
-                # Row 260: A starts with co-op off and hosts through its own Multiplayer > Host (its script's
-                # `menu host`), the in-process server players use; B joins it (it retries until A hosts).
-                env.update(host_in_game_env(a.port, a.password))
+            join_env(a, x, env)   # (co-op on or off at its start: the session's server, the in-game host, or --solo)
             if a.playtest_ports:
                 # the play-test bridge (docs/playtest.md "Bridge protocol"): off unless its port is given
                 env["LICHII_COOP_PLAYTEST_PORT"] = str(a.playtest_ports + "AB".index(x) + 1)   # (A p1, B p2, also alone or --only)
@@ -2202,6 +2228,8 @@ def run(a):
                         continue
                     k = k[2:]
                 env[k] = v
+            if getattr(a, "solo", False):
+                solo_env(env)   # (no switch, --env or caller's environment turns co-op back on for a --solo start)
             exe = os.path.join(exe_dir(g), "longshot.exe" if WINDOWS else "longshot")
             started[x] = time.time()
             seed_layout(g, env, lambda line, x=x: say("%s: %s" % (x, line)))   # (row 288's test seed, or none: kit and v4 too)
@@ -2481,6 +2509,9 @@ def main(argv=None):
     r.add_argument("--only", choices=["A", "B"],
                    help="start only this game, into a live session's folder (--out; live.py relaunch): its pids are "
                         "added to the folder's pids.json")
+    r.add_argument("--solo", action="store_true",
+                   help="with --only: the game starts with co-op off (no LICHII_COOP_SERVER / _PASSWORD; live.py "
+                        "relaunch --solo)")
     r.add_argument("--display", help="the monitor the game windows go to, by device name (default $%s, else %s): "
                                      "tools/autotest/placement.py" % (placement.ENV, placement.DEFAULT_DISPLAY))
     r.add_argument("--env", action="append", default=[], help="NAME=VALUE (or A:NAME=VALUE) for the games")
@@ -2532,6 +2563,8 @@ def main(argv=None):
             p.error("--env NAME=VALUE")
     if a.what == "run" and not a.script_a and not a.only:
         p.error("--script-a (or --only B)")
+    if a.what == "run" and getattr(a, "solo", False) and not a.only:
+        p.error("--solo is for one game started into a live session: give --only A|B")
     if getattr(a, "host_in_game", False):
         if a.server:
             p.error("--host-in-game hosts in game A: no --server")
