@@ -375,6 +375,15 @@ TEST_CASE("copy awake p2: the table refuses the far-skip only for held actors, a
     CHECK_FALSE(table.Ask(7, kSiteCalc));
 }
 
+TEST_CASE("copy awake p2: linked only once Hookshot looked the word up (an older game: never)") {
+    Table table;
+    CHECK_FALSE(table.Linked());
+    table.Publish({0x1000});
+    CHECK_FALSE(table.Linked());  // (publishing is not a link: an unpatched game never reads the word)
+    table.MarkLinked();
+    CHECK(table.Linked());
+}
+
 TEST_CASE("copy awake p2: a release answers 0 on the next ask, a copy still held keeps its slot") {
     Table table;
     table.Publish({0x1000, 0x2000, 0x3000});

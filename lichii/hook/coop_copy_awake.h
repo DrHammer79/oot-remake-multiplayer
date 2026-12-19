@@ -200,6 +200,10 @@ public:
     bool Ask(std::uint64_t actor, std::uint32_t site);
     std::uint32_t Count() const;
     const std::uint32_t* Word() const { return &count_; }  // for Hookshot (hos_coop_far_skip_words); module's life
+    // Hookshot looked the word up (hos_coop_far_skip_words was called): its game has the far-skip ask (patch 0101 /
+    // patches-v4 0087). Not yet (an older game, the emulator): holds are not real, phase 1's "would" lines.
+    void MarkLinked() { linked_.store(true, std::memory_order_relaxed); }
+    bool Linked() const { return linked_.load(std::memory_order_relaxed); }
     struct Refused {
         std::uint64_t calc = 0;
         std::uint64_t level = 0;
@@ -210,6 +214,7 @@ private:
     std::array<std::atomic<std::uint64_t>, kHoldCap> slots_{};
     alignas(4) mutable std::uint32_t count_ = 0;  // a plain word (Hookshot's C loads it); written via std::atomic_ref
     std::atomic<bool> on_{true};
+    std::atomic<bool> linked_{false};
     std::atomic<std::uint64_t> refused_calc_{0};
     std::atomic<std::uint64_t> refused_level_{0};
 };
