@@ -1,6 +1,6 @@
 coop: v4 horse guard (v3 0095): another player's horse copy is never last ridden or owned (coop.wrap.horseLastRidden 56, horseCopyOwned 57, horseRegister 58)
 
-Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0068. Apply with: git apply hookshot/patches-v4/0069-coop-v4-horse-guard.patch
+Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0068. Apply with: git apply hookshot/patches-v4/0069-coop-v4-horse-guard.patch
 
 port-horse-guard-v4-0144 (design-epona-native-seat-0144 phase 2): with LICHII_COOP_HORSE_SEAT another player's horse is drawn
 as the game's own Animal_Epona_Adult, its brain held. Three game functions would make a horse ours; each is a wrap site
@@ -14,10 +14,10 @@ co-op with no copy or the switch off: every function runs as shipped. Bits 56-58
 three words, unique in build e0f3ccfa's main (checked on its flat image; no relative words). Rebuilds the game.
 
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
-index 7fe59b51f..80d483ef7 100644
+index 5012d8d11..3dda666a5 100644
 --- a/builder/crates/sites/tests/site_owners.txt
 +++ b/builder/crates/sites/tests/site_owners.txt
-@@ -378,6 +378,9 @@ coop.wrap.tempLoadStart	core
+@@ -446,6 +446,9 @@ coop.wrap.tempLoadStart	core
  coop.wrap.gameOverSave	core
  coop.wrap.bossOrder	core
  coop.wrap.bossShield	core
@@ -28,10 +28,10 @@ index 7fe59b51f..80d483ef7 100644
  coop.wrap.paneBody	core
  coop.wrap.paneAlias	core
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index 3f5944c18..039a6109f 100644
+index 7ed9478eb..d070e42bb 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
-@@ -5049,6 +5049,44 @@ signature_offset = 0x18
+@@ -5895,6 +5895,44 @@ signature_offset = 0x18
  signature = "b9400028 2a0303f5 aa0203f3"   # (ldr w8, [x1]; mov w21, w3; mov x19, x2: the category read, n kept)
  builds.e0f3ccfa = { fn = "f_800dc3e0" }
  
@@ -77,10 +77,10 @@ index 3f5944c18..039a6109f 100644
  # lift's C hooks). Each v3 `Lifter.after` text is an `after` site here, a v3 goto out of one is a `jump` site, a v3
  # `Lifter.unless` is a `replace` (its instruction made in C when the guard does not hold). The handlers are in
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index feb8a6689..3fe38170e 100644
+index 05be7e77b..40b74ca27 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
-@@ -1055,6 +1055,8 @@ COOP_WRAPPER(11)
+@@ -1058,6 +1058,8 @@ COOP_WRAPPER(11)
  COOP_WRAPPER(13)
  /* coop.wrap.naviPick (patches-v4 0042 = v3 0086): Navi's own pick of our Link's lock-on list. */
  COOP_WRAPPER(48)

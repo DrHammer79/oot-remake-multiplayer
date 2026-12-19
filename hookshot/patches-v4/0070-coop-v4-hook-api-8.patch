@@ -1,6 +1,6 @@
 coop: v4 PR 8: named hooks for built-in Rust mods (game.frame, game.present, actor.*, world.time_set, event.*, save.*, sound.emit)
 
-Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0069. Apply with: git apply hookshot/patches-v4/0070-coop-v4-hook-api-8.patch
+Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0069. Apply with: git apply hookshot/patches-v4/0070-coop-v4-hook-api-8.patch
 
 design-longshot-hook-api r15, section 8 row 8 (built by build-hook-api-prs-0144-2). The upstream PR 8 as one patch on our v4
 tree: stable names over the core's sites, so a built-in Rust mod hears and changes the game by a hook's name and its
@@ -26,10 +26,10 @@ arguments' names, never a register, an address or a site of this build's.
 No co-op behaviour changes: the module's own sites and wraps run as before, and nothing listens until a built-in mod does.
 
 diff --git a/game/crates/api/src/services/mod.rs b/game/crates/api/src/services/mod.rs
-index e5cdbb58c..aa83dd4af 100644
+index 82db08c7a..0f5b1cc75 100644
 --- a/game/crates/api/src/services/mod.rs
 +++ b/game/crates/api/src/services/mod.rs
-@@ -70,6 +70,7 @@ pub mod menu_input;
+@@ -75,6 +75,7 @@ pub mod menu_input;
  pub mod models;
  pub mod mods_host;
  pub mod native;
@@ -171,10 +171,10 @@ index 000000000..67996a9d9
 +    }
 +}
 diff --git a/game/crates/game-sites/src/chain.rs b/game/crates/game-sites/src/chain.rs
-index 8fddb1666..04f1b1138 100644
+index 8bd4d0d60..6a9044f5c 100644
 --- a/game/crates/game-sites/src/chain.rs
 +++ b/game/crates/game-sites/src/chain.rs
-@@ -579,6 +579,17 @@ pub fn add(site: SiteId, priority: i32, handler: Handler) -> Result<HandlerHandl
+@@ -506,6 +506,17 @@ pub fn add(site: SiteId, priority: i32, handler: Handler) -> Result<HandlerHandl
      if SITES[site.0].outcome {
          return Err(SiteError::Outcome(site.name()));
      }
@@ -192,7 +192,7 @@ index 8fddb1666..04f1b1138 100644
      let mut g = registry();
      let reg = g.as_mut().expect("made by registry()");
      if reg.sites[site.0].handlers.len() >= HANDLERS {
-@@ -683,6 +694,12 @@ pub fn answerer(site: SiteId) -> Option<String> {
+@@ -604,6 +615,12 @@ pub fn answerer(site: SiteId) -> Option<String> {
      registry().as_ref().and_then(|r| r.sites[site.0].answerer.clone())
  }
  
@@ -206,7 +206,7 @@ index 8fddb1666..04f1b1138 100644
  #[must_use]
  pub fn owner_is_engine(site: SiteId) -> bool {
 diff --git a/game/crates/game-sites/src/lib.rs b/game/crates/game-sites/src/lib.rs
-index a7c9e7415..9b977f7d3 100644
+index d9bfd0fc0..25403fde0 100644
 --- a/game/crates/game-sites/src/lib.rs
 +++ b/game/crates/game-sites/src/lib.rs
 @@ -37,6 +37,7 @@ pub mod cost;
