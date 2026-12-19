@@ -3633,7 +3633,8 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     }
     CHECK(drops == 4);
     CHECK(on_body.find("const bool runs = menu_up && g_let_go && WorldFree(s);") != std::string::npos);
-    CHECK(on_body.find("Follow(ctx, runs, menu, !runs && g_title.Picture());") != std::string::npos);
+    // (fix-title-stuck-black-0144 item 5: a held picture that failed while the menu closed is not kept until MenuUp)
+    CHECK(on_body.find("Follow(ctx, runs, menu, !runs && g_title.Picture() && !g_hold_picture_off);") != std::string::npos);
     // The gate (design-pause-run Changes 2026-12-03): the plan and the release both take it; the tail follows menu_up.
     CHECK(on_body.find("const bool tail = InTail(g_last_menu_us, now_us);") != std::string::npos);
     // (fix-title-stuck-session-world-0144: and the latch at System's question)

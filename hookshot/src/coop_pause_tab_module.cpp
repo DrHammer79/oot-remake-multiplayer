@@ -1120,6 +1120,7 @@ ToTitleDrive g_drive;
 std::uint64_t g_tap = 0, g_tap_until = 0, g_tap_next = 0;   // (a button held for a tap, then let go; g_mutex)
 // The last time the screen update saw System's question (UISystemWindowScreen) up (NowMs; rows 860 890's gate, OnPad).
 std::atomic<std::uint64_t> g_system_window_ms{0};
+std::atomic<int> g_question_focus{0};   // fix-title-stuck-black-0144: the question's focused button (1 yes, 2 other, 0 not read)
 std::atomic<std::uint64_t> g_pages_seen_ms{0};
 std::atomic<std::uint64_t> g_pages_seen_game_ms{0};   // (the same, on the game's clock: ToTitle)
 std::atomic<std::uint64_t> g_pages_seen_present{0};   // (the same, at which present: CoopFresh::Presents, PagesUpFrom)
@@ -3565,6 +3566,11 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         if (f.kind == Kind::kBlocker && vtable - base == kSystemWindowVtable) {
             g_system_window_ms = NowMs();
             CoopPauseWorld::QuestionSeen();   // (fix-title-stuck-session-world-0144: the same read, given once)
+            // fix-title-stuck-black-0144 item 1: the question's focused button now (the pad's A answers it): its yes
+            // (Pa_Button_00, Title Screen) or the other one; 0: not read (no single focused button)
+            const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+            const std::uint64_t focused = CoopModScreens::FocusedButton(read, screen);
+            g_question_focus = focused == 0 ? 0 : CoopModScreens::ButtonName(read, focused) == "Pa_Button_00" ? 1 : 2;
         }
         // (fix-title-stuck-session-world-0144: nor before the world's hold is in force under the question, 1 s at most)
         if (f.kind == Kind::kBlocker && vtable - base == kSystemWindowVtable && f.state == 2 && g_drive.Phase() == 2 &&
@@ -3586,6 +3592,7 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
                            "chosen{}",
                      names, called && (took & 1) != 0 ? "" : " (it did not take it)");
             g_drive.Answered(CoopGameClock::NowMs(), called && (took & 1) != 0);
+            if (called && (took & 1) != 0) CoopPauseWorld::AnswerSeen(CoopPauseWorld::Answer::kYes);   // (item 1)
         }
         std::vector<std::string> lines;
         Page::Do d;
@@ -3853,6 +3860,20 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                                    "running world (it goes through once the load has run)",
                              question ? "System's question" : "System's page");
                 }
+            }
+        }
+        // fix-title-stuck-black-0144 item 1: the pad's answer as given to the game (a press of A or B, after the keep
+        // above), while System's question is up: A on its yes button / the other one / not read; B: No
+        {
+            static std::atomic<std::uint64_t> given_before{0};
+            const std::uint64_t given = in & (kPadA | kPadB);
+            const std::uint64_t pressed = given & ~given_before.exchange(given);
+            if (pressed != 0 && g_drive.Phase() == 0 && NowMs() - g_system_window_ms.load() < 400) {
+                const int focus = g_question_focus.load();
+                CoopPauseWorld::AnswerSeen((pressed & kPadA) == 0 ? CoopPauseWorld::Answer::kNo
+                                           : focus == 1           ? CoopPauseWorld::Answer::kYes
+                                           : focus == 2           ? CoopPauseWorld::Answer::kNo
+                                                                  : CoopPauseWorld::Answer::kUnread);
             }
         }
         // fix-title-stuck-root-0144 item 7: the pad's answer to System's question (its A given to the game), once a question
