@@ -4,7 +4,7 @@
 #
 #   . scripts\longshot-delta.ps1
 #   $m = Read-SquadalaBuilders <kit>\scripts\squadala-builders.json
-#   $r = Install-SquadalaBuilder -Manifest $m -OutDir <Squadala home>\longshot-4.1.0 -Zstd <kit>\scripts\zstd.exe `
+#   $r = Install-SquadalaBuilder -Manifest $m -OutDir <Squadala home>\longshot-4.2.0 -Zstd <kit>\scripts\zstd.exe `
 #           [-Base <their Longshot.exe> -BaseSha256 <longshot_release.json's full.sha256>]
 #   $r: Via (present | delta | full), Sha256 (the file AS RELEASED, what install.json keeps), Windowed, BaseTag,
 #       Downloaded (bytes). Throws when not even the full file could be had; nothing old is replaced before the new
@@ -85,7 +85,7 @@ function Find-SquadalaOwnBase($Manifest, [string]$Platform, [string]$Path) {
     return [pscustomobject]@{ Delta = $d; Bytes = $b }
 }
 
-# What a delta's base is called to the player: 'your Squadala 0.14.3' or 'your Longshot v4.1.0'.
+# What a delta's base is called to the player: 'your Squadala 0.14.3' or 'your Longshot v4.1.0' (any base of PIN-v4).
 function Get-SquadalaBaseWords([string]$Base) {
     if ($Base -like 'squadala-*') { return "your Squadala $($Base.Substring(9))" }
     return "your Longshot $Base"
