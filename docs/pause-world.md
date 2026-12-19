@@ -470,6 +470,8 @@ the game's re-make loop (Npc_Kokiri_006_Child, Npc_Fairy, Npc_Equipment_001 on t
   state 3 under the latch, or the latch gone with the menu; no title, drive or trip end since; within kTripMaxUs) is the
   SAME menu and game pause, however long kind read none (a Save keeps one pause over close, save screen, reopen; it takes
   no hold at the reopen): page spent, latch off, our takes back, the let-go state and keys kept (Reopened, not MenuUp).
+  A "no menu" read in the close fade, the + menu read again while its pages still close (state 3, fresh), is the closing
+  menu, never a reopen: a Title Screen yes keeps its latch and takes through it.
 - Gate: with the latch on (or our drive on) no menu hold goes, PostGamePause's tail included.
 - Take (Plan::kTake): EVERY key this menu let go is kept (LetGo adds, never replaces: the + menu's open hold and the
   question's) and each one that reads 0 is taken back, one per screen update: count 0 -> 1, then the manager's notify

@@ -1221,3 +1221,77 @@ TEST_CASE("title hold: after No, the fade over, a new question waits before its 
     CHECK(HoldCount() == 1);
     std::this_thread::sleep_for(std::chrono::milliseconds(450));
 }
+
+// ---- review-0144-js: the close fade's flicker (keep-ip34-title g 24655: kind none ~266 ms after pages state 3, the +
+// menu read again, then none for good) is the closing menu, never the game's reopen ----
+TEST_CASE("title hold: a yes, the close fade reads no menu then the menu again: still latched, held for the trip") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();
+    UpToTheQuestion();
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kYes);
+    Update();
+    REQUIRE(LinesWith("answered yes (its yes button)") == 1);
+    REQUIRE(HoldCount() == 1);
+    P::PagesSeen(3, P::kSystemPageCategory);    // (the game closes the menu for the title)
+    Update();
+    g_kind = P::MenuKind::kNone;                // (the flicker: none for one read ...)
+    Update();
+    g_kind = P::MenuKind::kMenu;                // (... the closing + menu again, its pages still closing)
+    P::PagesSeen(3, P::kSystemPageCategory);
+    Update();
+    CHECK(LinesWith("the + menu back within 20 s") == 0);
+    CHECK(P::TitleHoldOn());
+    CHECK(HoldCount() == 1);
+    P::PagesSeen(3, P::kSystemPageCategory);
+    Update();
+    g_kind = P::MenuKind::kNone;                // (the menu gone for good)
+    Update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Update();
+    CHECK(LinesWith("the + menu back within 20 s") == 0);
+    CHECK(P::TitleHoldTaken());                 // (held for the trip)
+    CHECK(HoldCount() == 1);
+    g_title_up = true;
+    Update();
+    g_title_up = false;
+    CHECK_FALSE(P::TitleHoldTaken());
+    CHECK(HoldCount() == 0);
+}
+
+TEST_CASE("title hold: a Save whose close fade flickers, then the game's reopen: one reopen, the world free") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();                             // (as SaveThenReopen: an event's hold too)
+    g_notify_restores = false;
+    g_kind = P::MenuKind::kMenu;
+    P::PagesSeen(2, 1);
+    Update();
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    REQUIRE(P::TitleHoldOn());
+    REQUIRE(HoldCount() == 1);
+    P::PagesSeen(3, P::kSystemPageCategory);    // (the game closes the menu for its save screen)
+    Update();
+    g_kind = P::MenuKind::kNone;
+    Update();
+    g_kind = P::MenuKind::kMenu;                // (the flicker, pages still closing)
+    P::PagesSeen(3, P::kSystemPageCategory);
+    Update();
+    CHECK(LinesWith("the + menu back within 20 s") == 0);
+    g_kind = P::MenuKind::kNone;
+    Update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));   // (the save screen: the menu gone)
+    Update();
+    CHECK_FALSE(P::TitleHoldOn());
+    g_kind = P::MenuKind::kMenu;                // (the game's reopen, holding nothing)
+    P::PagesSeen(0, P::kSystemPageCategory);
+    Update();
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(LinesWith("the + menu back within 20 s") == 1);
+    CHECK_FALSE(P::TitleHoldOn());
+    CHECK(HoldCount() == 0);
+    CHECK(P::MenuLetGo());
+}
