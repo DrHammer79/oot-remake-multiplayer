@@ -171,21 +171,6 @@ std::string NewFile(const std::string& patch, const std::string& path) {
     return out;
 }
 
-// `text` without the lines `patch` adds to `path` (each once, the first match): what it was before that patch.
-std::string WithoutAddedLines(std::string text, const std::string& patch, const std::string& path) {
-    const std::size_t from = patch.find("diff --git a/" + path + " ");
-    if (from == std::string::npos) return text;
-    const std::size_t to = patch.find("\ndiff --git a/", from + 1);
-    std::istringstream in(patch.substr(from, to == std::string::npos ? std::string::npos : to - from));
-    for (std::string line; std::getline(in, line);) {
-        if (line.size() < 1 || line[0] != '+' || line.rfind("+++", 0) == 0) continue;
-        const std::string whole = line.substr(1) + "\n";
-        const std::size_t at = text.find(whole);
-        if (at != std::string::npos) text.erase(at, whole.size());
-    }
-    return text;
-}
-
 // `text` with a later patch's hunks for `path` applied (unified diff: context
 // ' ', removed '-', added '+' lines; each hunk at its "@@ -line" in the text
 // as the earlier hunks left it). Empty when a hunk does not match.
