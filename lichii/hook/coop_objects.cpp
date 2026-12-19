@@ -956,6 +956,16 @@ public:
 
     using Hit = CoopHitReplay::Hit;
 
+    // fix-twinrova-hostquit-koume-hangs-0144 F2 (CoopBossNative::Table::TakeStartPlays): a boss of ours whose copied move
+    // outlived every re-choice plays its own move's start command once, through the wake path below (the game's play
+    // call, its request's skip-if-same byte +0x20 left 0; skipped when its slot already plays that command).
+    void PlayStart(u64 actor, std::string name) {
+        std::lock_guard lock(mutex_);
+        if (wakes_.size() < 64) {
+            wakes_.emplace_back(actor, std::move(name));
+        }
+    }
+
     // Test only (`aim X Y Z`, row 173): our next arrow is watched; the first frame it flies it may be nudged (AimStep).
     void ArmAim(const std::array<float, 3>& target, u64 until_ms) {
         std::lock_guard lock(mutex_);
@@ -1352,7 +1362,7 @@ public:
                 }
             }
             if (block_ == 0 && main_ != 0 && !allocating_ &&
-                (!plays_.empty() || !node_starts_.empty() || floor_.has_value() ||
+                (!plays_.empty() || !node_starts_.empty() || floor_.has_value() || !wakes_.empty() ||
                  std::any_of(poses_.begin(), poses_.end(), [](const Pose& p) { return p.still; })) &&
                 !alloc_tried_) {
                 allocating_ = true;
@@ -4025,6 +4035,12 @@ public:
                 for (const std::uint64_t sister : CoopBossSisters::DeliverLockClears(board, bosses.TakeLockClears())) {
                     LOG_INFO(Core, "coop: boss: sister {:#x} not on our boss brain list (gone or loading): lock flag not cleared",
                              sister);
+                }
+                // fix-twinrova-hostquit-koume-hangs-0144 F2: a take-over's copied move ended by its own start play.
+                for (auto& [actor, command] : bosses.TakeStartPlays()) {
+                    LOG_INFO(Core, "coop: boss: {:#x} take-over stuck: its start play '{}' handed to the wake path",
+                             actor, command);
+                    TheMover().PlayStart(actor, std::move(command));
                 }
                 for (const auto& [address, state] : sync_.BrainStateIn()) {
                     board.Receive(address, CoopBrainState::FromKeyed(state));
