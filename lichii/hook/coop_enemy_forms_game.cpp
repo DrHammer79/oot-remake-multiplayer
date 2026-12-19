@@ -668,6 +668,7 @@ private:
             CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
             ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
             CoopNaviPos::TheOwnForm().Clear();  // owner8 form control P2
+            s.game_lock.store(false, std::memory_order_release);  // (review-0144-kt: no lock kept past a load)
             return;
         }
         // Our Link (solo too: a walk of the actor list of our own, no session's object walk needed).
@@ -697,6 +698,7 @@ private:
             CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
             ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
             CoopNaviPos::TheOwnForm().Clear();  // owner8 form control P2
+            s.game_lock.store(false, std::memory_order_release);  // (review-0144-kt: no lock kept past a load)
             return;
         }
         std::array<float, 3> at{};
@@ -3517,9 +3519,9 @@ std::uint64_t LeadIn(Shared& s, std::uint64_t link_buttons, std::uint64_t now_ms
     const std::uint8_t hold = CoopFormAnchor::TheHoldShare().Get();
     in.hold_player = hold != 0;
     in.override_frames = CoopFormAnchor::TheHoldShare().OverrideFrames(hold);
-    const bool kept_before = s.zl_lead.KeptLock();
+    const std::uint32_t kept_before = s.zl_lead.KeptCount();
     const auto o = s.zl_lead.Step(in);
-    if (!kept_before && s.zl_lead.KeptLock()) {
+    if (s.zl_lead.KeptCount() > kept_before) {
         // fix-form-swap-lockon-0144: one line per kept swap (the owner's log shows the lock went through it)
         LOG_INFO(Core, "coop: enemy form: swap with ZL held: the game's lock-on kept (no new press; hold {})", in.hold_id);
     }

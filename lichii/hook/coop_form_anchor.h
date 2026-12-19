@@ -484,6 +484,7 @@ private:
                 id_ = 0;
                 since_ms_ = in.now_ms;
                 kept_ = true;
+                ++kept_count_;
                 return {true, true};
             }
             Lead(in, in.hold_id);
@@ -519,6 +520,7 @@ private:
                     // hold is ours with no new press)
                     id_ = in.hold_id;
                     kept_ = true;
+                    ++kept_count_;
                     return {true, true};
                 }
                 Lead(in, id_);  // (a form swap ended our hold and began another, no lock held: a new press for the new form)
@@ -552,6 +554,8 @@ public:
     int OverrideAtPass() const { return override_at_pass_; }  // the override's frames at the last pass (0: not on)
     // fix-form-swap-lockon-0144: the last swap kept the game's lock (KeepsLock), until the next press or reset.
     bool KeptLock() const { return kept_; }
+    // (review-0144-kt: one more each kept swap, so two kept swaps in a row are each seen; reset with the lead)
+    std::uint32_t KeptCount() const { return kept_count_; }
 
 private:
     enum class St : std::uint8_t { idle, lead, pass, tap };
@@ -569,6 +573,7 @@ private:
     bool tap_ = false, by_ms_ = false;
     bool down_ = false;  // fix-form-swap-lockon-0144: ZL on the last read (Step / Off)
     bool kept_ = false;  // fix-form-swap-lockon-0144: KeptLock
+    std::uint32_t kept_count_ = 0;  // review-0144-kt: KeptCount
     std::uint64_t since_ms_ = 0;
     std::uint32_t stale_id_ = 0, id_ = 0;
     int pass_frames_ = 0, lead_frames_ = 0, override_at_pass_ = 0;
