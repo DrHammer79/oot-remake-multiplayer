@@ -7577,9 +7577,14 @@ bool Session::placed_announce_allowed(ConnectionId id, Connection& c, const Obje
                                       std::uint64_t now_us) {
   namespace guard = protocol::spawn_guard;
   const std::string actor = spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...";
-  if (spawn_far(c, spawn, now_us)) {
+  // fix-placed-announce-far-0144: not judged by distance to its Link. A placed actor's place is the map's: a large
+  // scene's (Hyrule Field, a Death Mountain Trail wall) are made and announced by their owner well over kSpawnReachM
+  // from its Link, and refused once, never sent again: unshared for the whole visit. What a lying game cannot fake
+  // cheaply judges it instead: listed in its scene's OBJECT_PRESENT and owned (caller), no rename, the live cap + rate.
+  if (const auto& at = spawn.state.position;
+      at && (!std::isfinite((*at)[0]) || !std::isfinite((*at)[1]) || !std::isfinite((*at)[2]))) {
     ++stats_.placed_announce_refused;
-    guard_refused(c, "placed announce " + actor + ": far from its Link", now_us);
+    guard_refused(c, "placed announce " + actor + ": no finite place", now_us);
     return false;
   }
   if (!o.actor.empty()) {
