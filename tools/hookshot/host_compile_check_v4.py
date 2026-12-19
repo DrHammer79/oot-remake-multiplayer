@@ -12,9 +12,11 @@ What it compiles, by the rules of Longshot's builder (builder/crates/build-compi
     headers; the builder writes them to gen/rt from there), -Wno-everything -O2 -mcx16 -DA64_RUNTIME, opus and zstd's
     include folders, and --include (ffmpeg's headers).
   - with --headers (the tools' headers folder: vulkanheaders/, spirv-headers/, vulkanmemoryallocator/, one version
-    folder each): the gpu/vk C++ the patches touch, among vk_sources() (gpu/vk/*.cpp but vk_ngx_msvc_rt.cpp,
-    gpu/vk/{settings,texdecode}/*.cpp, eden/, sirit/src/; never tests/), with plan_renderer()'s flags. They include the
-    compiled shaders (gpu/vk/shaders, gpu/vk/host_shaders *_spv.h): run it after they are in the tree.
+    folder each): the renderer's own files of vk_sources() (gpu/vk/*.cpp but vk_ngx_msvc_rt.cpp,
+    gpu/vk/{settings,texdecode}/*.cpp), all of them since the patches change headers they share (vk_internal.h,
+    switches.def, ...), and of eden/, sirit/src/ the ones a patch touches; never tests/; with plan_renderer()'s flags
+    (vk_shader.cpp's LONGSHOT_SHADER_STAMP too). They include the compiled shaders (gpu/vk/shaders, gpu/vk/host_shaders
+    *_spv.h): run it after they are in the tree.
 
     host_compile_check_v4.py <tree> --target windows|linux --cc <clang> [--cxx <clang++>] [--sysroot DIR]
         [--include DIR ...] [--headers DIR] [--patches hookshot/patches-v4] [--jobs N]
@@ -58,6 +60,15 @@ def host_sources(tree, target):
     out += ["game/" + f for f in files(os.path.join(tree, "game"), ".c") + files(os.path.join(tree, "game"), ".cpp")]
     if linux:
         out += ["host/posix/" + f for f in LINUX_POSIX if os.path.isfile(os.path.join(tree, "host", "posix", f))]
+    return out
+
+
+def vk_own(tree):
+    """vk_sources()' own files: gpu/vk/*.cpp but the NGX runtime shim, gpu/vk/settings/*.cpp, gpu/vk/texdecode/*.cpp."""
+    vk = os.path.join(tree, "gpu", "vk")
+    out = ["gpu/vk/" + f for f in files(vk, ".cpp") if f != "vk_ngx_msvc_rt.cpp"]
+    for sub in ("settings", "texdecode"):
+        out += ["gpu/vk/%s/%s" % (sub, f) for f in files(os.path.join(vk, sub), ".cpp")]
     return out
 
 
@@ -112,8 +123,9 @@ def jobs(a):
                   os.path.join(spv, "include"), os.path.join(spv, "include", "spirv", "unified1"),
                   os.path.join(vkh, "include"), os.path.join(vma, "include"), "gpu/vk", "third_party/zbic"):
             vf += ["-I", d]
-        for src in touched_vk(tree, a.patches):
-            out.append((src, (cxx or cc) + vf + ["-fsyntax-only", src]))
+        for src in sorted(set(vk_own(tree)) | set(touched_vk(tree, a.patches))):
+            own = ["-DLONGSHOT_SHADER_STAMP=0x0ull"] if src == "gpu/vk/vk_shader.cpp" else []
+            out.append((src, (cxx or cc) + vf + own + ["-fsyntax-only", src]))
     return out
 
 

@@ -382,9 +382,9 @@ jobs:
           echo "TOOLS=$d" >> "$GITHUB_ENV"
           python3 -I "$GITHUB_WORKSPACE/tools/release/squadala_builder.py" shaders --from "$W/stock-tree" --to "$W/longshot"
 
-      # (fix-v420-game-build-nvn-native-0144: the host C a player's first start compiles, and the gpu/vk C++ patches-v4
-      # touches, syntax only, on the patched tree with the release's compiler and flags (Longshot's plan.rs): a patch
-      # that no longer compiles on this pin stops here, not at a player's first start. Host ~5 s, gpu/vk ~10 s.)
+      # (fix-v420-game-build-nvn-native-0144: the host C a player's first start compiles, and the renderer's own gpu/vk
+      # C++ (patches-v4 changes headers they share), syntax only, on the patched tree with the release's compiler and flags (Longshot's plan.rs): a patch
+      # that no longer compiles on this pin stops here, not at a player's first start. Host ~5 s, gpu/vk ~1 min.)
       - name: The patched host and renderer compile (syntax only)
         run: |
           set -eu

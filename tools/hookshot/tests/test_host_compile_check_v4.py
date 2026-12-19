@@ -1,5 +1,5 @@
 """Tests for tools/hookshot/host_compile_check_v4.py (fix-v420-game-build-nvn-native-0144): the syntax-only compile of a
-patched Longshot tree's host C (and the gpu/vk C++ patches-v4 touches) that the Squadala builder workflow runs before a
+patched Longshot tree's host C (and the renderer's own gpu/vk C++) that the Squadala builder workflow runs before a
 player's first start would.
 
 A tiny fake tree (host/good.c, host/bad.c, ...) and a fake compiler (this Python, failing a file that holds "#error"):
@@ -95,6 +95,33 @@ class HostCompileCheckV4(unittest.TestCase):
         self.put("patches/0001-x.patch", body)
         self.assertEqual(hc.touched_vk(self.tree, os.path.join(self.tree, "patches")),
                          ["gpu/vk/settings/caps.cpp", "gpu/vk/vk_draw.cpp"])
+
+    def test_vk_own_files_all(self):
+        for rel in ("gpu/vk/vk_draw.cpp", "gpu/vk/vk_shader.cpp", "gpu/vk/settings/caps.cpp", "gpu/vk/texdecode/astc.cpp",
+                    "gpu/vk/tests/t.cpp", "gpu/vk/vk_ngx_msvc_rt.cpp", "gpu/vk/eden/e.cpp", "gpu/vk/vk_internal.h"):
+            self.put(rel, "\n")
+        self.assertEqual(hc.vk_own(self.tree), ["gpu/vk/vk_draw.cpp", "gpu/vk/vk_shader.cpp", "gpu/vk/settings/caps.cpp",
+                                                "gpu/vk/texdecode/astc.cpp"])
+
+    def test_untouched_vk_file_compiled(self):
+        # (a patch changes only a shared header: a file no patch names still breaks, and is still compiled)
+        self.put("gpu/vk/vk_other.cpp", "#error broken by a patched header\n")
+        self.put("gpu/vk/vk_shader.cpp", "\n")
+        self.put("patches/0001-x.patch", "+++ b/gpu/vk/vk_internal.h\n")
+        hd = os.path.join(self.d, "headers")
+        for n in ("vulkanheaders/v1", "spirv-headers/v2", "vulkanmemoryallocator/v3"):
+            os.makedirs(os.path.join(hd, n))
+        os.remove(os.path.join(self.tree, "host", "bad.c"))
+        a = type("A", (), {"tree": self.tree, "target": "windows", "sysroot": None, "include": [], "cc": self.cc,
+                           "cxx": None, "headers": hd, "patches": os.path.join(self.tree, "patches")})
+        cmds = dict(hc.jobs(a))
+        self.assertIn("-DLONGSHOT_SHADER_STAMP=0x0ull", cmds["gpu/vk/vk_shader.cpp"])
+        self.assertNotIn("-DLONGSHOT_SHADER_STAMP=0x0ull", cmds["gpu/vk/vk_other.cpp"])
+        rc, out = self.run_main("--target", "windows", "--cc", self.cc, "--headers", hd,
+                                "--patches", os.path.join(self.tree, "patches"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL gpu/vk/vk_other.cpp", out)
+        self.assertIn("3 files (1 host, 2 gpu/vk), 1 failed", out)
 
     def test_vk_compiled_with_headers(self):
         self.put("gpu/vk/vk_draw.cpp", "#error broken\n")
