@@ -223,7 +223,7 @@ constexpr bool HoldAsks(bool at_page, bool question_live, bool system_page, bool
 // fix-title-cancel-hold-flaps-0144 (reports/rca-title-cancel-hold-flaps-0144.md): a question answered No (or a yes whose
 // menu stayed open) is SPENT: its window's close fade keeps updating it (question_live) for ~0.5 s, and it must not
 // latch again. `no_q` / `no_answers`: the question (its first update's time) and the answer count when it was spent.
-// Only a new question (another first update) or a new answer press (AnswerSeen stored one) un-spends it; no timer.
+// Only a new question (another first update) or a new A press (AnswerSeen stored one; a B never) un-spends it; no timer.
 constexpr bool QuestionSpent(std::uint64_t q_start, std::uint32_t answers, std::uint64_t no_q, std::uint32_t no_answers) {
     return no_q != 0 && q_start == no_q && answers == no_answers;
 }
@@ -864,7 +864,7 @@ void QuestionSeen() noexcept;
 void PagesSeen(int state, int page) noexcept;
 // fix-title-stuck-black-0144 item 1: the answer given to System's question now (the pad's A on the focused button or
 // B, our drive's decide on Pa_Button_00), for the question up now. Any thread.
-void AnswerSeen(Answer a) noexcept;
+void AnswerSeen(Answer a, bool a_press = true) noexcept;   // (a_press: an A, not a B)
 // fix-title-stuck-black-0144 item 4: the title screen was made (CoopTitle::OnTitle, a game thread with ctx): every
 // hold we took back at System's question and still held is let go now, the trip over. Safe with no session.
 void TripOver(void* ctx) noexcept;

@@ -73,7 +73,7 @@ std::atomic<std::uint8_t> g_answer{0};
 std::atomic<std::uint64_t> g_answer_q{0};
 // fix-title-cancel-hold-flaps-0144: answers AnswerSeen stored (any thread); the question spent by a No (or a yes whose
 // menu stayed open) and the answer count then (the game's thread): QuestionSpent
-std::atomic<std::uint32_t> g_answer_n{0};
+std::atomic<std::uint32_t> g_answer_n{0};   // (A presses only, review-0144-jq: a B never opens a question again)
 std::uint64_t g_no_q = 0;
 std::uint32_t g_no_answers = 0;
 // fix-title-save-yes-world-stopped-0144: the latch went off because the + menu was gone (no No, no page left): when;
@@ -954,6 +954,13 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         // (item 1: yes / No from the answer itself, AnswerSeen; a button not read: yes-side until the menu closes, No
         // after kNoAfterUs of state-2 pages past the question's last update)
         const std::uint32_t answers = g_answer_n.load();   // (before the answer: a press after it reads as new)
+        // (review-0144-jq: an A on the spent question, Title Screen again inside its close fade, asks it anew as a NEW
+        // question: its hold fresh, the answer waits until held and quiet, the 8 s cap from now (NewQuestion, start now);
+        // that A's own answer, read off the fading window's focus (Cancel's: a No at once), is the reopen, not an answer:
+        // it was stored for the old start, so the new one reads none)
+        if (g_no_q != 0 && g_q_start_seen == g_no_q && answers != g_no_answers) {
+            g_no_q = 0, g_q_start_us = now_us, g_q_start_seen = now_us, g_title.NewQuestion();
+        }
         const Answer answer = g_q_start_seen != 0 && g_answer_q.load() == g_q_start_seen
                                   ? static_cast<Answer>(g_answer.load())
                                   : Answer::kNone;
@@ -1225,14 +1232,14 @@ void PagesSeen(int state, int page) noexcept {
     g_pages_us = NowUs();
 }
 
-void AnswerSeen(Answer a) noexcept {
+void AnswerSeen(Answer a, bool a_press) noexcept {
     const std::uint64_t q = g_q_start_us.load();
     if (q == 0 || a == Answer::kNone) return;
     // (a yes is final for its question: a B in the question's closing tail does not undo it)
     if (g_answer_q.load() == q && static_cast<Answer>(g_answer.load()) == Answer::kYes) return;
     g_answer = static_cast<std::uint8_t>(a);
     g_answer_q = q;
-    g_answer_n.fetch_add(1);   // (fix-title-cancel-hold-flaps-0144: a new press un-spends its question)
+    if (a_press) g_answer_n.fetch_add(1);   // (fix-title-cancel-hold-flaps-0144: a new A press un-spends its question)
 }
 
 void TripOver(void* ctx) noexcept {

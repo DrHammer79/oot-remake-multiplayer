@@ -966,3 +966,100 @@ TEST_CASE("title hold: the title seen while the menu was gone: the next menu on 
     CHECK(P::TitleHoldOn());                    // (the page latch one update later, world ran yes)
     CHECK(HoldCount() == 1);
 }
+
+// ---- review-0144-jq: an A on Title Screen inside the No's close fade, the fading window's focus still on Cancel ----
+TEST_CASE("title hold: No, a B in the fade stays spent, an A read as Cancel asks a fresh question: held, its yes kept") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();
+    UpToTheQuestion();
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kNo);              // (Cancel, its button by A)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    REQUIRE_FALSE(P::TitleHoldOn());
+    for (int i = 0; i < 3; ++i) {
+        P::QuestionSeen();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+    }
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kNo, false);       // (a second B in the fade: no question opens, still spent)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK_FALSE(P::TitleHoldOn());
+    CHECK(HoldCount() == 0);
+    ClearLines();
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kNo);              // (A on Title Screen: the fading window's focus says Cancel)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldOn());
+    CHECK(HoldCount() == 1);
+    CHECK(P::TitleHoldPending());               // (the reopened question's answer waits: a fresh 8 s from now)
+    for (int i = 0; i < 5; ++i) {               // (before: 'answered No' in the next update, the question unheld)
+        P::QuestionSeen();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(P::TitleHoldOn());
+    }
+    CHECK(LinesWith("answered No") == 0);
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kYes);             // (the reopened question's yes)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(LinesWith("answered yes (its yes button)") == 1);
+    P::PagesSeen(3, P::kSystemPageCategory);
+    Update();
+    g_kind = P::MenuKind::kNone;
+    Update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Update();
+    CHECK(P::TitleHoldTaken());                 // (held for the trip)
+    CHECK(HoldCount() == 1);
+    g_title_up = true;
+    Update();
+    g_title_up = false;
+    CHECK_FALSE(P::TitleHoldTaken());           // (given back once, the title up)
+    CHECK(HoldCount() == 0);
+}
+
+// ---- review-0144-jq: the menu back (a Save's yes, or a plain close), then System -> Title Screen -> yes on it ----
+TEST_CASE("title hold: the reopened menu's page spent, its Title Screen question still latches and holds the yes") {
+    for (const bool question : {false, true}) {   // (false: a plain close + reopen, as the Save's unseen question)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        const Session session = Fresh();
+        ClearLines();
+        SaveThenReopen(question, false);
+        REQUIRE_FALSE(P::TitleHoldOn());
+        REQUIRE(HoldCount() == 0);
+        ClearLines();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK_FALSE(P::TitleHoldOn());          // (the page spent)
+        P::QuestionSeen();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(P::TitleHoldOn());                // (the question's own latch takes the hold)
+        CHECK(HoldCount() == 1);
+        CHECK(P::TitleHoldPending());
+        P::QuestionSeen();
+        P::AnswerSeen(P::Answer::kYes);
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(LinesWith("answered yes (its yes button)") == 1);
+        P::PagesSeen(3, P::kSystemPageCategory);
+        Update();
+        g_kind = P::MenuKind::kNone;
+        Update();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        Update();
+        CHECK(P::TitleHoldTaken());             // (held for the trip)
+        CHECK(HoldCount() == 1);
+        g_title_up = true;
+        Update();
+        g_title_up = false;
+        CHECK_FALSE(P::TitleHoldTaken());
+        CHECK(HoldCount() == 0);
+    }
+}
