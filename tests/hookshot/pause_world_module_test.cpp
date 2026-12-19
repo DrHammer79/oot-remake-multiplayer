@@ -547,6 +547,76 @@ TEST_CASE("title hold: the title screen made ends the trip: our take still held 
     CHECK_FALSE(P::TitleHoldOn());
 }
 
+// fix-title-hold-game-closed-menu-0144: after the menu is gone our takes stay for the trip only after a yes (its
+// button, or an A not read); no answer (the game shut the menu) or No gives them back at the first update past the tail.
+namespace {
+void UpToTheMenuGone(P::Answer a) {
+    AddOtherHold();
+    UpToTheQuestion();
+    P::QuestionSeen();
+    P::AnswerSeen(a);                           // (kNone: no answer at all)
+    Update();
+    if (a == P::Answer::kUnread) {
+        P::PagesSeen(3, P::kSystemPageCategory);   // (the menu closing after the A)
+        Update();
+    }
+    REQUIRE(HoldCount() == 1);                  // (our take, the game evened nothing)
+    REQUIRE(P::TitleHoldTaken());
+    g_kind = P::MenuKind::kNone;                // (the menu gone)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));   // (past kTailUs)
+}
+}  // namespace
+
+TEST_CASE("title hold: the game shuts the menu under the question, no answer: our take given back at once") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    UpToTheMenuGone(P::Answer::kNone);
+    for (int i = 0; i < 4; ++i) Update();
+    CHECK_FALSE(P::TitleHoldTaken());           // (before the fix: kept 20 s, kTripMaxUs)
+    CHECK(HoldCount() == 0);
+}
+
+TEST_CASE("title hold: an A not read, the menu gone: our take kept for the trip, TripOver lets it go") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    UpToTheMenuGone(P::Answer::kUnread);
+    for (int i = 0; i < 4; ++i) Update();
+    CHECK(P::TitleHoldTaken());
+    CHECK(HoldCount() == 1);
+    P::TripOver(nullptr);
+    CHECK(HoldCount() == 0);
+    CHECK_FALSE(P::TitleHoldTaken());
+}
+
+TEST_CASE("title hold: a yes, the menu gone: our take kept for the trip, TripOver lets it go") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    UpToTheMenuGone(P::Answer::kYes);
+    for (int i = 0; i < 4; ++i) Update();
+    CHECK(P::TitleHoldTaken());
+    CHECK(HoldCount() == 1);
+    P::TripOver(nullptr);
+    CHECK(HoldCount() == 0);
+    CHECK_FALSE(P::TitleHoldTaken());
+}
+
+TEST_CASE("title hold: No under the open menu, then the menu gone: nothing of ours kept") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();
+    UpToTheQuestion();
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kNo);
+    Update();
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    g_kind = P::MenuKind::kNone;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Update();
+    CHECK_FALSE(P::TitleHoldTaken());
+    CHECK(HoldCount() == 0);
+}
+
 // item 1: No (the other button or B): the latch off in that update, the plan lets the hold go, no retake while the
 // page is spent.
 TEST_CASE("title hold: No passed: latch off at once, the hold let go, no retake on the spent page") {

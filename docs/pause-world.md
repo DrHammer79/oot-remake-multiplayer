@@ -485,7 +485,9 @@ the game's re-make loop (Npc_Kokiri_006_Child, Npc_Fairy, Npc_Equipment_001 on t
   `(the 8 s cap passed: ...)` when it passed unheld).
 - Holds we took are ours until the trip is over (no 30-update guard): the title up (then each one still held is let go),
   our drive ended with no title (gave up, left with no title, dropped), or, with no drive, 20 s (`kTripMaxUs` = the
-  drive's kAnsweredMaxMs) after the latch and the menu went with no title, so a cancelled game is playable. Line: `coop:
+  drive's kAnsweredMaxMs) after the latch and the menu went with no title, only after a yes (its button, or an A whose
+  button was not read), so a cancelled game is playable; with no answer (the game shut the menu) or No: at once when the
+  menu is gone. Line: `coop:
   pause world: the hold taken back at System's question (key 0x..) is still held, the trip over (...): let go`.
 - Picture and input: under the latch the picture stays as while the world ran (panes hidden, the layer on: a still,
   sharp world behind the dialog, no blur, no pop); our Link's input stays off. The restore at the menu's close is unchanged.
