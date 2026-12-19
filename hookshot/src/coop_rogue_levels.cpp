@@ -254,8 +254,16 @@ void Watch(Levels& L, std::uint64_t now_ms) {
     L.others = std::move(now);
 }
 
+// A dev '/rogue offer <id>' not taken by this run's picks ends with the run (never into a later run).
+void DropForced() {
+    if (const std::uint8_t id = CoopRoguePickUi::TakeForced(); id != 0) {
+        Log("rogue (dev): offer " + std::to_string(id) + " dropped: the run ended before a pick");
+    }
+}
+
 // No run any more and the screen gone: the value cleared, everything forgotten.
 void Finish(Levels& L) {
+    DropForced();
     if (L.set) CoopModData::Set(CoopModData::kCoopModId, lv::kModKey, {});
     L.set.reset();
     L.result_pad.Close();
@@ -374,7 +382,10 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     Levels& L = The();
     std::lock_guard lock(L.mutex);
     if (run && (!L.on || run->info.run_id != L.run_id)) {
-        if (L.on) Stop(L, RS::idle);   // (another run: the last one's picks end)
+        if (L.on) {
+            Stop(L, RS::idle);   // (another run: the last one's picks end)
+            DropForced();
+        }
         Begin(L, *run);
     }
     const RS state = run ? run->info.state : RS::idle;
