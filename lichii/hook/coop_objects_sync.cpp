@@ -4884,6 +4884,17 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 if (wake_ && d <= wake_m && o.woke_at != 0 && now_us - o.woke_at < kWakeOwnUs) {
                     ChaseStep(o, now_us);
                 }
+                // fix-owner-bounce-0144: our enemy attacking (its game's Attack attribute, Seen::attacking) with our
+                // Link within wake_m is a fight too, for as long as it attacks. A rooted one (a Deku Baba biting our
+                // Link) never moves at kChaseSpeed and is out of its rest past kWakeOwnUs, so it went "out of a
+                // fight" and another game's copy claim (put back / brain ask) took it each time the server's
+                // handover_back_us hold ended: owner every 18-38 s, its bite restarted, turned to the other Link.
+                // The server marks a fight for an owner's targeting (fight_lock_us) and hears a chase only out of
+                // one, so this keeps it ours while it bites; it moves once our enemy stops attacking near our Link.
+                // Not a fish or a boss (their own rules); no ChaseStep hold (a bite is short).
+                if (o.reacts && !o.fish && !IsBossOrPart(o.name) && d <= wake_m && o.attacking.value_or(false)) {
+                    o.chase_until = std::max(o.chase_until, now_us + kChaseKeepUs);
+                }
             } else if (wake_ && owner != owners_.end() && owner->second.player != 0 &&
                        !OwnerEventKeeps(o, now_us) &&  // S2: our copy's own logic runs; the owner keeps it
                        // fix-forest-painting-enemies-0144: a painting's Poe is never woken to us by our own picture
