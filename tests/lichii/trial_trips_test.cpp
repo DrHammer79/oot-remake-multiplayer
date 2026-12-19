@@ -618,6 +618,7 @@ void CoopPauseTab::ToTitle() noexcept {
     if (g_game->drive.Ask(static_cast<std::uint64_t>(g_fake_ms.load()))) g_game->refused = false;
 }
 bool CoopPauseTab::GoingToTitle() noexcept { return g_game->drive.Phase() != 0; }
+int CoopPauseTab::ToTitlePhase() noexcept { return g_game->drive.Phase(); }
 CoopPauseTab::ToTitleEnd CoopPauseTab::LastToTitleEnd() noexcept {
     return g_game->refused ? ToTitleEnd::gave_up : g_game->drive.End();
 }
@@ -930,10 +931,10 @@ TEST_CASE("trial trips: the title cannot be reached at the end: tried again, nev
     CoopRogueModule::MenuStart();
     REQUIRE(w.Until([&] { return World::InArena(); }));
     CoopRogueModule::MenuEnd();
-    for (int i = 0; i < 1000; ++i) {   // 50 s: the game never gets there
-        g.to_title = 0;
-        w.Frame();
-    }
+    // 50 s: the game never gets there (the menu trip gives up; an answered title that never comes is title_stuck:
+    // fix-trial-title-answered-stuck-0144's tests)
+    g.refuse = 1000;
+    for (int i = 0; i < 1000; ++i) w.Frame();
     CHECK(World::Now() == Step::back_to_title);
     CHECK(World::Run() == RS::leaving);
     REQUIRE(w.Until([&] { return w.Home(); }));
@@ -946,13 +947,14 @@ TEST_CASE("trial trips: the title is not reached at Start: the trip stops and th
     Game& g = w.game;
     w.Frames(3);
     g.mark = 160;
+    // the game never gets there (the menu trip gives up; an answered title that never comes is title_stuck:
+    // fix-trial-title-answered-stuck-0144's tests)
+    g.refuse = 1000;
     CoopRogueModule::MenuStart();
     REQUIRE(w.Until([&] { return World::Now() == Step::kit_to_title; }));
-    for (int i = 0; i < 1000 && World::Now() != Step::idle; ++i) {   // the game never gets there
-        g.to_title = 0;
-        w.Frame();
-    }
+    for (int i = 0; i < 1000 && World::Now() != Step::idle; ++i) w.Frame();
     REQUIRE(World::Now() == Step::idle);
+    g.refuse = 0;
     CHECK(World::Run() == RS::idle);
     CHECK(g.mounts.empty());
     CHECK_FALSE(g.title);
