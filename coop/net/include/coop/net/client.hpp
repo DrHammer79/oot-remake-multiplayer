@@ -568,7 +568,9 @@ class Client {
   std::optional<std::int64_t> clock_offset_us() const { return clock_.offset_us(); }
 
   std::uint64_t now_us() const;
-  // The server's clock now, estimated; the client's clock before any sample.
+  // The server's clock now, estimated; the client's clock before any sample. Never earlier than the last call
+  // since the last WELCOME by more than MonotonicTime::kMaxHoldUs: a new best clock sample may lower the offset, the
+  // time holds instead (a larger drop, after a held join's rough first sample, steps back once).
   std::uint64_t server_now_us() const;
   std::uint64_t to_server_time(std::uint64_t client_time_us) const;
   std::uint64_t to_client_time(std::uint64_t server_time_us) const;
@@ -721,6 +723,7 @@ class Client {
   PathMark path_mark_;  // enet_path.hpp
 
   ClockEstimator clock_;
+  mutable MonotonicTime server_now_floor_;  // server_now_us(); reset with clock_ at a WELCOME
   std::vector<Player> players_;  // sorted by number
   std::string hello_name_;              // the nickname the last HELLO carried
   std::deque<std::string> names_asked_;  // PLAYER_NAMEs sent and not yet answered
