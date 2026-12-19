@@ -55,6 +55,18 @@ inline constexpr std::uint64_t kActorRequests = 0x464;     // u32: the OR of the
 inline constexpr int kRefusedWalks = 2;                    // the held line's second word: this many walks after a hold
 inline constexpr std::uint32_t kSiteCalc = 1;              // the far-skip ask's sites (= HOS_COOP_FAR_SKIP_CALC)
 inline constexpr std::uint32_t kSiteLevel = 2;             // (= HOS_COOP_FAR_SKIP_LEVEL)
+// fix-copy-lod-area-0144: the LOD judge's answer for a BSA component (w0 after main+0x369df8, the value hos_coop_hold
+// sees) bits 6 and 8 become the LOD flags' bits 6 and 8 (main+0x369e94..0x369edc, each kept per the manager's mask
+// +0x930), and those become actor +0x464 bits 15 and 17 through the level request (main+0x12c2b8..0x12c2e4: built from
+// the flags as stored, also after site 2's held exit, so the far-skip refusal never removed them). They are the kind's
+// area tiers (LODParam AreaNear* x Middle0 scale: Enemy_TorchSlug 15 m, Enemy_BabyDodongo 20 m, Moblin and the 10/5
+// default 50 m), measured from OUR Link: a held copy fighting a teammate past its tier is judged middle/far on our
+// screen, not as on its owner's. +0x464 bit 17's one reader (main+0x3ad318c) sets bit 3 of every anim slot of the
+// model before its pose step. For a held copy's LOD component the answer loses these bits (Table::Near): judged near.
+inline constexpr std::uint32_t kTierBits = 0x140u;
+inline constexpr std::uint64_t kLodJudgeCall = 0x369df8;      // main+: blr x8, the judge (hos_coop_hold right after)
+inline constexpr std::uint64_t kTierRequestBuild = 0x12c2b8;  // main+: ldrh w8,[x21,#0xc4]: flags 6, 8 -> request 15, 17
+inline constexpr std::uint64_t kAnimTierReader = 0x3ad318c;   // main+: ldr w10,[x20,#0x464]; tbnz w10,#17: slots' bit 3
 
 // ---- The game's places this design names (phase 3: docs/objects.md "States seen" and "Why a present actor stands
 // still"; design-enemy-copy-awake-0145 section 2). Named for the docs only: the module calls NONE of them and writes
@@ -182,6 +194,7 @@ struct Line {
     std::size_t cap_skips = 0;      // count: ready copies refused a seat since the last count
     std::uint64_t refused_calc = 0;   // count (real): far-skip asks refused since the last count, site 1 (the walk fills)
     std::uint64_t refused_level = 0;  // ... site 2
+    std::uint64_t refused_tier = 0;   // ... LOD judge answers made near (fix-copy-lod-area-0144, Table::Near)
     std::optional<std::uint32_t> requests_before;  // refused: actor +0x464 when it was held
     std::optional<std::uint32_t> requests_after;   // ... kRefusedWalks walks later
 };
@@ -291,16 +304,24 @@ public:
     struct Refused {
         std::uint64_t calc = 0;
         std::uint64_t level = 0;
+        std::uint64_t tier = 0;  // judge answers made near (Near)
     };
     Refused TakeRefused();  // asks refused since the last take
+    // fix-copy-lod-area-0144: the held copies' LOD components ([[actor+0x270]+0xb0]), the walk's, right after Publish
+    // (a release empties them too). Near: the judge's answer for that component (hos_coop_hold, any game thread)
+    // without kTierBits when it is a held copy's, else as judged. Nothing held (solo, idle): one load, bits unchanged.
+    void PublishLods(const std::vector<std::uint64_t>& lods);
+    std::uint32_t Near(std::uint64_t component, std::uint32_t bits);
 
 private:
     std::array<std::atomic<std::uint64_t>, kHoldCap> slots_{};
+    std::array<std::atomic<std::uint64_t>, kHoldCap> lods_{};  // (fix-copy-lod-area-0144)
     alignas(4) mutable std::uint32_t count_ = 0;  // a plain word (Hookshot's C loads it); written via std::atomic_ref
     std::atomic<bool> on_{true};
     std::atomic<bool> linked_{false};
     std::atomic<std::uint64_t> refused_calc_{0};
     std::atomic<std::uint64_t> refused_level_{0};
+    std::atomic<std::uint64_t> refused_tier_{0};
 };
 Table& TheTable();
 
