@@ -1225,6 +1225,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             if (slot.horse_ride.Bound() && PlayerOf(slot.number) < 32) {  // design-epona-native-seat-0144 P3 (the same)
                 g_horse_seated.fetch_and(~(1u << PlayerOf(slot.number)), std::memory_order_relaxed);
             }
+            if (slot.horse_mounted) CoopNativeGuard::SetSeated(slot.number, false);  // (never set with the seat off)
             slot.horse_ride.Reset();
             slot.horse_host = 0;
             slot.horse_watch = CoopLiftPlayer::FallbackWatch{};
@@ -1684,7 +1685,11 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         // it has moved off it (once a park, then as rarely as a stray). Row 353: above, not under
                         // (kNativeParkLift): under the scene its own fall-out code asked for the void-out scene.
                         Vec3 parked = t->position;
-                        if (!HorseSeatWaits(slot)) parked[1] += kNativeParkLift;
+                        if (const auto ground = HorseGroundSpot(slot, guest)) {
+                            parked = *ground;  // fix-epona-seat-ride-command-0144: on the ground beside the horse
+                        } else if (!HorseSeatWaits(slot)) {
+                            parked[1] += kNativeParkLift;
+                        }
                         Vec3 at{};
                         if (!slot.native_parked || !ReadValue(guest, slot.actor + addr::kActorPosition, at) ||
                             CoopNativePlayer::Distance(at, parked) > kNativeFarM) {
@@ -5257,7 +5262,10 @@ void Director::NativeUnhide(Slot& slot, Guest& guest) {
 }
 
 std::optional<Call> Director::NativeGravity(Slot& slot, Guest& guest) {
-    const float want = slot.native_parked || slot.native_air ? 0.0f : 1.0f;  // JUMP: in the air with its player
+    // JUMP: 0 in the air with its player. fix-epona-seat-ride-command-0144: parked on the ground beside its horse copy,
+    // it stands (lands by its own Land -> Wait) before the ride call: the ride never seats a copy in its Fall.
+    const bool horse_ground = slot.native_parked && !slot.horse_ride.Bound() && HorseSeatWaits(slot);
+    const float want = NativeGravityScale(slot.native_parked, slot.native_air, horse_ground);
     if (slot.native_no_cct || slot.native_gravity == want || slot.vtable != input_.main_base + addr::kActorVtable) {
         return std::nullopt;
     }
@@ -5297,7 +5305,9 @@ std::optional<Call> Director::NativeGravity(Slot& slot, Guest& guest) {
     if (!again) slot.native_gravity_again = 0;
     if (!again || ++slot.native_gravity_again % kSayEvery == 0) {
         Say("P" + std::to_string(slot.number) + " real Player gravity scale " +
-            (want == 0.0f ? (slot.native_parked ? "0 (parked)" : "0 (in the air with its player)") : "1 (shown)") +
+            (want == 0.0f   ? (slot.native_parked ? "0 (parked)" : "0 (in the air with its player)")
+             : horse_ground ? "1 (on the ground beside their horse copy)"
+                            : "1 (shown)") +
             (again ? " again (" + std::to_string(slot.native_gravity_again) + " times since said)" : std::string()));
     }
     return c;
@@ -7482,6 +7492,31 @@ Call HorseRideArgs(std::uint64_t main_base, std::uint64_t rider, std::uint64_t c
     return c;
 }
 
+// fix-epona-seat-ride-command-0144: the copy's main verb (its BSA's slot 0; -1 not read), as the seat line reads it.
+static std::int32_t CopyMainVerb(Guest& guest, std::uint64_t actor) {
+    namespace ba = CoopBossNative::addr;
+    std::uint64_t parts = 0, bsa = 0;
+    std::int32_t main_verb = -1;
+    if (ReadValue(guest, actor + ba::kActorComponents, parts) && parts != 0 &&
+        ReadValue(guest, parts + ba::kComponentBsa, bsa) && bsa != 0) {
+        ReadValue(guest, ba::ActionVerbAt(bsa, CoopLiftPlayer::kMainSlot), main_verb);
+    }
+    return main_verb;
+}
+
+std::optional<Vec3> Director::HorseGroundSpot(const Slot& slot, Guest& guest) {
+    if (slot.horse_ride.Bound() || !HorseSeatWaits(slot)) return std::nullopt;  // (seat off: no read at all)
+    const std::uint64_t horse = HorseRideHost(PlayerOf(slot.number));
+    Vec3 at{};
+    if (horse == 0 || !ReadValue(guest, horse + addr::kActorPosition, at)) return std::nullopt;
+    Vec3 facing{0.0f, 0.0f, 1.0f};
+    if (Mat3 rows{}; ReadValue(guest, horse + addr::kActorRotation, rows)) {
+        if (const auto f = CoopLiftPlayer::FlatFacingOfRows(rows)) facing = *f;
+    }
+    const Vec3 right = CoopLiftPlayer::RightOf(facing);
+    return Vec3{at[0] - right[0] * kHorseGroundSideM, at[1] + kHorseGroundLiftM, at[2] - right[2] * kHorseGroundSideM};
+}
+
 std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool ending) {
     namespace st = CoopLiftPlayer::seat;
     namespace th = CoopLiftPlayer::third_hold;
@@ -7511,7 +7546,7 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
         Vec3 at{};
         if (t == nullptr || !slot.native_parked || slot.body_move || !NativeReady(slot.number) ||
             !ReadValue(guest, slot.actor + addr::kActorPosition, at) ||
-            CoopNativePlayer::Distance(at, t->position) > 2.0f * kNativeFarM) {
+            CoopNativePlayer::Distance(at, HorseGroundSpot(slot, guest).value_or(t->position)) > 2.0f * kNativeFarM) {
             return std::nullopt;
         }
     }
@@ -7519,6 +7554,20 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
     // call, and a second call at state 1 is what crashed the game (CoopLiftPlayer::SeatRide, P0).
     if (std::exchange(slot.horse_stepped, true)) return std::nullopt;
     const std::string who = "P" + std::to_string(player);
+    // fix-epona-seat-ride-command-0144: ground first. No first ride call until the copy's main verb reads Wait (it
+    // stands beside the horse copy: HorseGroundSpot, gravity 1). The ride keeps the verb it had at the call for the whole
+    // ride; seated in its Fall (gravity 0) it never landed and Fall's node played 'Fall' over every riding command.
+    if (!slot.horse_ride.Bound() && asked != 0) {
+        const std::int32_t main_verb = CopyMainVerb(guest, slot.actor);
+        if (main_verb != CoopLiftPlayer::verb::kWait) {
+            if (++slot.horse_wait_frames > st::kEndWaitFrames) {
+                slot.horse_gave_up = true;  // (their donor in its riding pose; parked far up again)
+                Say("horse seat: " + who + "'s copy never stood beside their horse copy (main verb " +
+                    std::to_string(main_verb) + ", own '" + OwnCommand(guest, slot.actor).value_or("unread") + "')");
+            }
+            return std::nullopt;
+        }
+    }
     const std::uint64_t host = slot.horse_ride.Bound() ? slot.horse_host : asked;
     // fix-epona-seat-p3-drop-0144: the game's own "is riding" (ReadRider: state 1 + the link at rider+0x20).
     const RiderNow now = ReadRider(guest, slot.actor, host);
@@ -7573,6 +7622,7 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
         slot.horse_wait_frames = 0;
         slot.horse_pose_frames = 0;
         ForgetHorsePose(slot);  // (rider-floats: a new ride plays its first riding command again)
+        CoopNativeGuard::SetSeated(slot.number, true);  // fix-epona-seat-ride-command-0144: not falling while seated
         slot.native_settling = false;
         slot.native_settle_frames = 0;
         Say("horse seat: " + who + " mounted (Rider names copy " + Hex(host) + ", rider state " +
@@ -7653,6 +7703,7 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
         slot.horse_gave_up = false;
         slot.horse_pose_frames = -1;
         ForgetHorsePose(slot);
+        CoopNativeGuard::SetSeated(slot.number, false);
         g_horse_seated.fetch_and(~bit, std::memory_order_relaxed);
         if (vt_read) WriteValue(guest, cell, base_vt + th::kVtableOffset);
         Call c;
@@ -7663,6 +7714,7 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
     case CoopLiftPlayer::SeatRide::Do::ride_gave_up:
         slot.horse_mounted = false;                // their donor is the body shown again
         ForgetHorsePose(slot);
+        CoopNativeGuard::SetSeated(slot.number, false);
         slot.horse_gave_up = rider_state == 0;     // (idle: parked far up again; on another ride: left alone)
         Say("horse seat: " + who + "'s copy is not seated: " +
             (rider_state == 0 ? "the game refused the ride (" + std::to_string(slot.horse_ride.RideTries()) + " calls"

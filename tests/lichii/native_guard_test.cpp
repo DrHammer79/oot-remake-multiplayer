@@ -473,6 +473,43 @@ TEST_CASE("native guard: row 521 seat case (patch-v4 0030): seat body words per 
     for (std::size_t i = 0; i < CoopNativeGuard::kSeatSlots * CoopNativeGuard::kSeatBodySlots; ++i) CHECK(w[i] == 0);
 }
 
+TEST_CASE("ride-command: CopySeatedSkipsVerb: 33/34/35 only while seated, 32/40/156 unchanged") {
+    CoopNativeGuard::ClearAll();
+    CHECK(CoopNativeGuard::kSeatedFallVerbs.size() == 3);
+    for (const std::int32_t v : {33, 34, 35, 32, 40, 156, 141}) CHECK_FALSE(CoopNativeGuard::CopySeatedSkipsVerb(2, v));
+    CoopNativeGuard::SetSeated(2, true);
+    CHECK(CoopNativeGuard::Seated(2));
+    CHECK_FALSE(CoopNativeGuard::Seated(3));
+    for (const std::int32_t v : {33, 34, 35}) CHECK(CoopNativeGuard::CopySeatedSkipsVerb(2, v));
+    for (const std::int32_t v : {32, 40, 156, 141, 24, 0}) CHECK_FALSE(CoopNativeGuard::CopySeatedSkipsVerb(2, v));
+    CHECK_FALSE(CoopNativeGuard::CopySeatedSkipsVerb(3, 33));  // another player's copy: its own fall runs
+    // Its judged verbs keep their own rule.
+    CHECK(CoopNativeGuard::CopySkipsVerb(156));
+    CHECK_FALSE(CoopNativeGuard::CopySkipsVerb(33));
+    // Outside 1-16: nothing.
+    CoopNativeGuard::SetSeated(0, true);
+    CoopNativeGuard::SetSeated(17, true);
+    CHECK_FALSE(CoopNativeGuard::Seated(0));
+    CHECK_FALSE(CoopNativeGuard::Seated(17));
+    // The lines: first, then every 600th, per verb.
+    CoopNativeGuard::TakeRefusedLines();
+    for (int i = 0; i < 600; ++i) CoopNativeGuard::NoteCopySeatedVerbSkipped(2, 33);
+    CoopNativeGuard::NoteCopySeatedVerbSkipped(2, 35);
+    CoopNativeGuard::NoteCopySeatedVerbSkipped(2, 40);  // not a fall verb: nothing
+    CoopNativeGuard::NoteCopySeatedVerbSkipped(0, 33);
+    std::vector<std::string> lines = CoopNativeGuard::TakeRefusedLines();
+    REQUIRE(lines.size() == 3);
+    CHECK(lines[0] == "P2's copy's own Fall not taken: it is seated on their horse copy (1 time)");
+    CHECK(lines[1] == "P2's copy's own Fall not taken: it is seated on their horse copy (600 times)");
+    CHECK(lines[2] == "P2's copy's own Slide not taken: it is seated on their horse copy (1 time)");
+    // Cleared at the get-off and by ClearAll.
+    CoopNativeGuard::SetSeated(2, false);
+    CHECK_FALSE(CoopNativeGuard::CopySeatedSkipsVerb(2, 33));
+    CoopNativeGuard::SetSeated(2, true);
+    CoopNativeGuard::ClearAll();
+    CHECK_FALSE(CoopNativeGuard::Seated(2));
+}
+
 TEST_CASE("rows 548/828: a listed copy's PreAbyss and PreDie (its own end judges) are answered as taken, nothing else") {
     CHECK(CoopNativeGuard::kPreAbyssVerb == 156);  // coop_dbno_body.h:199 verb::kPreAbyss
     CHECK(CoopNativeGuard::kPreDieVerb == 141);    // coop_dbno_body.h:198 verb::kPreDie (the game's InterruptDie)
