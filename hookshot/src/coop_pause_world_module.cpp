@@ -82,6 +82,7 @@ std::atomic<bool> g_let_go_pub{false};     // g_let_go at the last update (MenuL
 // a fresh + menu within kTripMaxUs with no title / drive / trip end since is the game's reopen (a Save's yes): its page
 // is spent at once (the game's thread)
 std::uint64_t g_gone_held_us = 0;
+std::atomic<std::uint64_t> g_pages_open_us{0};   // (review-0144-ki: the last pages read in state 0 / 1, any thread)
 std::uint64_t g_prev_update_us = 0;        // our last update (the question live = updated since)
 std::atomic<bool> g_trip_over_pending{false};   // TripOver could not take the turn: the next update does it
 bool g_forgot_now = false;                 // a picture row was forgotten (a new pane: the menu made anew / closing)
@@ -831,6 +832,7 @@ void GiveBackAll(void* ctx, const std::string& why) {
 
 // item 4, inside the turn: the title screen is made, the trip is over.
 void TripOverInTurn(void* ctx) {
+    g_gone_held_us = 0;   // (fix-title-save-yes-world-stopped-3-0144: the trip over: the next + menu is a new one)
     if (g_title.TakenCount() == 0 && !g_title.On()) return;
     const bool was_on = g_title.On();
     GiveBackAll(ctx, "the trip over (the title is up)");
@@ -983,20 +985,21 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         const bool page_left = menu_open && !system_page && !question_up && !g_title.YesGiven();
         if ((menu_open && !system_page) || (!menu_up && !tail)) g_page_spent = false;
         if (answered_no) g_page_spent = true, g_q_in_latch = false, g_no_q = g_q_start_seen, g_no_answers = answers;
-        // (fix-title-save-yes-world-stopped-0144, fix-title-save-and-fade-0144 item 1: a + menu the game brings back after
-        // closing it itself under System's hold is the SAME menu and the same game pause, however long kind read none: the
-        // game's Save keeps one pause over close -> save screen -> reopen, releases nothing at that close and takes no hold
-        // at the reopen. Stamp: the pages closing (state 3) under the latch, or the latch gone with the menu; no title, no
-        // drive, no trip end since. Reopen: within kTripMaxUs, the + menu back by a rising edge (after a long or a short
-        // "no menu" read) or, kind never none, the pages opening again (state 0 / 1) after the stamp)
-        if (reads.title_up || reads.drive_phase >= 1) g_gone_held_us = 0;
-        if (pages_closing && g_title.On() && !reads.title_up && reads.drive_phase == 0) g_gone_held_us = now_us;
-        // (review-0144-js: the game's own close fade can read "no menu" for a moment and the + menu again while its pages
-        // still close (keep-ip34-title g 24655: 266 ms after pages state 3, then none for good): that is the closing menu,
-        // never a reopen (a Title Screen yes would lose its latch and takes mid-trip); a real reopen comes after the pages
-        // went quiet (a Save's screen in between) or opens the pages again (state 0 / 1))
-        const bool menu_rose = menu_up && !g_was_up && !pages_closing;
-        const bool reopen = ReopenSeen(g_gone_held_us, now_us, menu, menu_rose, pages_fresh, pages_state);
+        // (fix-title-save-yes-world-stopped-0144, fix-title-save-and-fade-0144 item 1, -3: a + menu the game brings back
+        // after closing it itself is the SAME menu and the same game pause, however long kind read none: the game's Save
+        // keeps one pause over close -> save screen -> reopen, releases nothing at that close and takes no hold at the
+        // reopen. Stamp: the + menu's pages closing (state 3), latch on or off, or the latch gone with the menu; no title,
+        // no drive, no trip end since. Reopen: ONLY the pages opening again (state 0 / 1) within kTripMaxUs (ReopenSeen);
+        // a kind edge never spends the stamp: the close fade's late kMenu read is not the reopen, keep-ip38-title 25169)
+        if (reads.title_up || reads.drive_phase >= 1 || !TripPending(g_gone_held_us, now_us)) g_gone_held_us = 0;
+        if (pages_closing && !reads.title_up && reads.drive_phase == 0) g_gone_held_us = now_us;
+        // (review-0144-js, -3: the game's own close fade can read "no menu" for a moment and the + menu again, while its
+        // pages still close (keep-ip34-title g 24655) or after they went quiet (keep-ip38-title 25169): that is the
+        // closing menu, never a reopen (a Title Screen yes would lose its latch and takes mid-trip); the real reopen opens
+        // the pages again (state 0 / 1))
+        // (-3: while the stamp stands, a fresh + menu's edge changes nothing: keys and let-go state wait for the pages)
+        const bool trip_pending = TripPending(g_gone_held_us, now_us);
+        const bool reopen = ReopenSeen(g_gone_held_us, now_us, menu, pages_fresh, pages_state, g_pages_open_us.load());
         if (reopen) {
             g_page_spent = true;
             Log("coop: pause world: the + menu back within 20 s of its close under System's hold, no title: the game "
@@ -1005,7 +1008,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
             GiveBackAll(ctx, "the game reopened the menu (no trip)");
             g_hold_taken = g_title.TakenCount() != 0;
         }
-        if (menu_rose || reopen) g_gone_held_us = 0;
+        if (reopen) g_gone_held_us = 0;
         // (fix-title-cancel-hold-flaps-0144: the spent question's close fade asks nothing; a new question or press does)
         const bool question_asks = question_live && !QuestionSpent(g_q_start_seen, answers, g_no_q, g_no_answers);
         const bool open_for_ask = menu_open || (question_asks && menu == MenuKind::kMenu && pages_state == 2);
@@ -1057,8 +1060,9 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         if (menu_up != g_was_up) {
             g_was_up = menu_up;
             if (fresh_up) {
-                // (a reopen keeps the let-go state: the same menu; a new menu learns it anew)
-                if (!reopen) g_let_go = false, g_title.MenuUp();
+                // (a reopen keeps the let-go state: the same menu; a new menu learns it anew; while a trip's stamp stands
+                // the pages decide which one it is, fix-title-save-yes-world-stopped-3-0144)
+                if (!reopen && !trip_pending) g_let_go = false, g_title.MenuUp();
                 g_none_said = false;
                 g_hold_picture_off = false, g_closing_fail_said = false;   // (a hold taken before the menu read as up waits for it)
             } else if (menu_up) {
@@ -1080,11 +1084,13 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
                                              : static_cast<std::int64_t>((now_us - pages_us) / 1000)};
             }
         }
-        if (reopen) {
-            g_title.Reopened();
-            if (g_title.LetCount() != 0) g_let_go = true;   // (the release this menu had still stands: nothing took it back)
-        }
+        if (reopen) g_title.Reopened();
         Snapshot s = in_force ? Take(Read, Base()) : Snapshot{};
+        if (reopen) {
+            // (-3: the game took no hold at its reopen (its Save): the release this menu had still stands; it took one (a
+            // player's new + within 20 s): that hold's own release sets it, never one update of 'runs' before it)
+            g_let_go = g_title.LetCount() != 0 && s.ok && Releasable(s, gate) == nullptr;
+        }
         if (in_force && s.ok) SayOtherHolds(s);
         const std::uint32_t take_key = g_title.WantsTake(s, asks);
         switch (PlanFor(in_force, CanCall(), g_failed, s, gate, take_key != 0)) {
@@ -1250,6 +1256,7 @@ void QuestionSeen() noexcept {
 void PagesSeen(int state, int page) noexcept {
     g_pages_state = state, g_pages_page = page;
     g_pages_us = NowUs();
+    if (state == 0 || state == 1) g_pages_open_us = g_pages_us.load();   // (review-0144-ki: a 0 -> 2 between two reads)
 }
 
 void AnswerSeen(Answer a, bool a_press) noexcept {

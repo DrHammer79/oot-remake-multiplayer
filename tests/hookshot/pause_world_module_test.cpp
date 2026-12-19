@@ -911,8 +911,10 @@ void SaveThenReopen(bool question, bool title, bool game_holds = false) {
     // (fix-title-save-and-fade-0144: the game's own reopen after a Save holds NOTHING (keep-ip35-title g 1394-1445); a
     // player's + within 20 s of a close may hold the world again: `game_holds`)
     if (game_holds) SetHoldCount(question ? 2 : 1);   // (on top of a take of ours)
-    g_kind = P::MenuKind::kMenu;
-    P::PagesSeen(2, P::kSystemPageCategory);
+    g_kind = P::MenuKind::kMenu;                // (the + menu's pages opening: 0 -> 1, -3: the pages decide the reopen)
+    P::PagesSeen(0, P::kSystemPageCategory);
+    Update();
+    P::PagesSeen(1, P::kSystemPageCategory);
     Update();
 }
 }  // namespace
@@ -1295,4 +1297,235 @@ TEST_CASE("title hold: a Save whose close fade flickers, then the game's reopen:
     CHECK_FALSE(P::TitleHoldOn());
     CHECK(HoldCount() == 0);
     CHECK(P::MenuLetGo());
+}
+
+// ---- fix-title-save-yes-world-stopped-3-0144 (reports/rca-title-save-yes-world-stopped-4-0144.md; keep-ip38-title
+// save-game-out-B 25025-25665): the Save's real order: pages 3, kind none < 1 s, the close fade's kMenu AFTER the pages
+// went quiet (25169), the save screen's long none, then the game's reopen: pages 0 -> 1 -> 2 ----
+namespace {
+void Kind(P::MenuKind k) { g_kind = k; }
+// From an open menu on System: A on Save. `rise_first`: kind back one update before the pages open (stale pages 3).
+void LoggedSaveFromSystem(bool rise_first, bool open_between = false) {
+    const int before = LinesWith("the + menu back within 20 s");
+    P::PagesSeen(3, P::kSystemPageCategory);    // (A on Save: the game closes the menu)
+    Update();
+    Kind(P::MenuKind::kNone);
+    Update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(450));   // (the pages quiet: kQuestionUs past)
+    Kind(P::MenuKind::kMenu);                   // (the close fade's kMenu, pages stale)
+    Update();
+    Update();
+    CHECK(LinesWith("the + menu back within 20 s") == before);
+    Kind(P::MenuKind::kNone);                   // (the save screen)
+    Update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Update();
+    Update();
+    CHECK(LinesWith("the + menu back within 20 s") == before);
+    Kind(P::MenuKind::kMenu);                   // (the game's reopen, holding nothing)
+    if (rise_first) {
+        Update();
+        CHECK(LinesWith("the + menu back within 20 s") == before);
+    }
+    if (open_between) {   // (the pages' worker-thread updates 0 -> 1 -> 2 all between two module reads)
+        P::PagesSeen(0, P::kSystemPageCategory);
+        P::PagesSeen(1, P::kSystemPageCategory);
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        return;
+    }
+    P::PagesSeen(0, P::kSystemPageCategory);
+    Update();
+    P::PagesSeen(1, P::kSystemPageCategory);
+    Update();
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+}
+void UpToSystemLatched() {
+    AddOtherHold();                             // (an event's hold too: the fake's world never runs, its picture not faked)
+    g_notify_restores = false;
+    Kind(P::MenuKind::kMenu);
+    P::PagesSeen(2, 1);
+    Update();
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    REQUIRE(P::TitleHoldOn());
+    REQUIRE(HoldCount() == 1);                  // (14 + 16 in the log: the fake's one menu key)
+}
+}  // namespace
+
+TEST_CASE("title hold: a Save: the fade's kMenu after the pages went quiet, the save screen's long none, the pages reopen") {
+    for (const bool rise_first : {false, true}) {
+        CAPTURE(rise_first);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        const Session session = Fresh();
+        UpToSystemLatched();
+        ClearLines();
+        LoggedSaveFromSystem(rise_first);
+        CHECK(LinesWith("the + menu back within 20 s") == 1);
+        CHECK_FALSE(P::TitleHoldOn());
+        CHECK(HoldCount() == 0);
+        CHECK_FALSE(P::TitleHoldTaken());
+        CHECK(P::MenuLetGo());                  // (before: false: WorldRuns false, the dark capture)
+        CHECK(P::TitleAnswerLine(0).find("keys let go 0xb584333e,") != std::string::npos);
+        for (int i = 0; i < 8; ++i) {
+            P::PagesSeen(2, P::kSystemPageCategory);
+            Update();
+            CHECK_FALSE(P::TitleHoldOn());
+            CHECK(HoldCount() == 0);
+            CHECK(P::MenuLetGo());
+        }
+        CHECK(LinesWith("title hold on") == 0);
+        CHECK(LinesWith("the + menu back within 20 s") == 1);
+        // the save 2 order: the page spent (no latch), Save again, the same fade and save screen: the pages reopen
+        LoggedSaveFromSystem(false);
+        CHECK(LinesWith("the + menu back within 20 s") == 2);
+        CHECK(P::MenuLetGo());                  // (before: false after the second save)
+        CHECK(HoldCount() == 0);
+        CHECK(LinesWith("title hold on") == 0);
+        // Title Screen on the reopened page: the question latches, takes the hold back, the yes held to the title
+        P::QuestionSeen();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(P::TitleHoldOn());
+        CHECK(HoldCount() == 1);
+        CHECK(LinesWith("holds to take 0xb584333e") == 1);
+        P::QuestionSeen();
+        P::AnswerSeen(P::Answer::kYes);
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(LinesWith("answered yes (its yes button)") == 1);
+        P::PagesSeen(3, P::kSystemPageCategory);
+        Update();
+        Kind(P::MenuKind::kNone);
+        Update();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        Update();
+        CHECK(P::TitleHoldTaken());             // (held for the trip)
+        CHECK(HoldCount() == 1);
+        g_title_up = true;
+        Update();
+        g_title_up = false;
+        CHECK_FALSE(P::TitleHoldTaken());
+        CHECK(HoldCount() == 0);
+    }
+}
+
+TEST_CASE("title hold: a Save whose reopen's pages 0 -> 2 land between two module reads: still the reopen, the world free") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    UpToSystemLatched();
+    ClearLines();
+    LoggedSaveFromSystem(false, true);
+    CHECK(LinesWith("the + menu back within 20 s") == 1);
+    CHECK_FALSE(P::TitleHoldOn());
+    CHECK(HoldCount() == 0);
+    CHECK(P::MenuLetGo());
+    for (int i = 0; i < 4; ++i) {
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(P::MenuLetGo());
+        CHECK(HoldCount() == 0);
+    }
+    CHECK(LinesWith("the + menu back within 20 s") == 1);
+}
+
+TEST_CASE("title hold: a Title Screen yes whose close fade reads the + menu after the pages went quiet: no reopen, held to the title") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();
+    UpToTheQuestion();
+    ClearLines();
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kYes);
+    Update();
+    REQUIRE(LinesWith("answered yes (its yes button)") == 1);
+    P::PagesSeen(3, P::kSystemPageCategory);
+    Update();
+    Kind(P::MenuKind::kNone);
+    Update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(450));
+    Kind(P::MenuKind::kMenu);                   // (the late flicker: pages stale)
+    Update();
+    Update();
+    CHECK(LinesWith("the + menu back within 20 s") == 0);
+    CHECK(P::TitleHoldOn());                    // (before: latch off, our take given back mid-trip)
+    CHECK(HoldCount() == 1);
+    Kind(P::MenuKind::kNone);
+    Update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Update();
+    CHECK(LinesWith("the + menu back within 20 s") == 0);
+    CHECK(P::TitleHoldTaken());
+    CHECK(HoldCount() == 1);
+    g_title_up = true;
+    Update();
+    g_title_up = false;
+    CHECK_FALSE(P::TitleHoldTaken());
+    CHECK(HoldCount() == 0);
+}
+
+TEST_CASE("title hold: a player's B close, then a new + within 20 s the game holds: its hold released first, one reopen") {
+    for (const bool rise_first : {false, true}) {
+        CAPTURE(rise_first);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        const Session session = Fresh();
+        AddOtherHold();
+        g_notify_restores = false;
+        Kind(P::MenuKind::kMenu);
+        P::PagesSeen(2, 1);
+        Update();
+        REQUIRE(HoldCount() == 0);              // (the menu's hold let go)
+        REQUIRE(P::MenuLetGo());
+        REQUIRE_FALSE(P::TitleHoldOn());
+        ClearLines();
+        P::PagesSeen(3, 1);                     // (B: the menu closes; the game's release finds 0)
+        Update();
+        Kind(P::MenuKind::kNone);
+        Update();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        Update();
+        SetHoldCount(1);                        // (a new +: the game takes its hold)
+        Kind(P::MenuKind::kMenu);
+        if (rise_first) {
+            Update();
+            CHECK(HoldCount() == 0);            // (released at once, the menu's own way)
+            CHECK(P::MenuLetGo());
+        }
+        P::PagesSeen(0, 1);
+        Update();
+        CHECK(HoldCount() == 0);                // (released once: the release came before any 'let go')
+        CHECK(P::MenuLetGo());
+        CHECK(LinesWith("the + menu back within 20 s") == 1);
+        P::PagesSeen(1, 1);
+        Update();
+        P::PagesSeen(2, 1);
+        Update();
+        CHECK(HoldCount() == 0);
+        CHECK(P::MenuLetGo());
+        CHECK(LinesWith("title hold on") == 0);
+    }
+}
+
+TEST_CASE("title hold: TripOver after a Save's close: the stamp gone, the next + is a new menu") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    UpToSystemLatched();
+    ClearLines();
+    P::PagesSeen(3, P::kSystemPageCategory);
+    Update();
+    Kind(P::MenuKind::kNone);
+    Update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Update();
+    P::TripOver(nullptr);                       // (a load)
+    Update();
+    Kind(P::MenuKind::kMenu);
+    P::PagesSeen(0, P::kSystemPageCategory);
+    Update();
+    P::PagesSeen(1, P::kSystemPageCategory);
+    Update();
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(LinesWith("the + menu back within 20 s") == 0);
 }
