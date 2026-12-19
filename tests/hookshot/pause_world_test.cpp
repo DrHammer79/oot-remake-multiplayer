@@ -927,7 +927,8 @@ TEST_CASE("title hold: a hold we took is not let go before the trip's end (no 30
     t.Taken(kGamePause, true, false);
     const P::Snapshot held = Held({{kGamePause, 1}});
     P::TitleHold::AfterIn q = AI(false, true);
-    q.question_up = true;   // (the pad's yes to the question: a trip)
+    q.question_up = true;
+    q.yes_side = true;      // (the pad's yes to the question: a trip)
     CHECK(t.After(held, q) == 0);
     REQUIRE(t.Latch(true, false, K::kNone, false, false, false));   // (gone with no menu, past the tail)
     constexpr std::uint64_t t0 = 5000000;
@@ -937,6 +938,27 @@ TEST_CASE("title hold: a hold we took is not let go before the trip's end (no 30
     CHECK(t.After(held, AI(false, false, 0, 0, false, t0 + P::kTripMaxUs)) == kGamePause);
     CHECK(t.After(held, AI(false, false, 0, 0, false, t0 + P::kTripMaxUs + 1)) == 0);
     CHECK(t.TakenCount() == 0);
+}
+
+// review-0144-jn: a yes trip whose menu comes back and goes again: kTripMaxUs counts from the last close, not the first.
+TEST_CASE("title hold: a yes trip, the menu back and gone again: the 20 s count from the last close") {
+    P::TitleHold t;
+    t.MenuUp();
+    t.LetGo(kGamePause);
+    REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
+    t.Taken(kGamePause, true, false);
+    const P::Snapshot held = Held({{kGamePause, 1}});
+    P::TitleHold::AfterIn q = AI(false, true, 0, 0, false, 1000);
+    q.yes_side = true;
+    CHECK(t.After(held, q) == 0);
+    REQUIRE(t.Latch(true, false, K::kNone, false, false, false));
+    constexpr std::uint64_t t0 = 1000000, t1 = 3000000;
+    CHECK(t.After(held, AI(false, false, 0, 0, false, t0)) == 0);   // (the first close)
+    q.now_us = 2000000;
+    CHECK(t.After(held, q) == 0);                                    // (a menu in front again)
+    CHECK(t.After(held, AI(false, false, 0, 0, false, t1)) == 0);   // (gone again)
+    CHECK(t.After(held, AI(false, false, 0, 0, false, t0 + P::kTripMaxUs)) == 0);
+    CHECK(t.After(held, AI(false, false, 0, 0, false, t1 + P::kTripMaxUs)) == kGamePause);
 }
 
 // review-0144-jh: the System page's latch with no question under it (the menu shut with B): no trip, our taken keys go at
@@ -1065,18 +1087,91 @@ TEST_CASE("title hold: held-and-quiet: another key held is not enough, actors ma
     CHECK(d.HeldSeen());
 }
 
-// item 5: a yes stays latched; No = 2 pages state-2 updates newer than the question's last.
-TEST_CASE("title hold: a yes stays latched, No unlatches") {
-    CHECK_FALSE(P::PagesSayNo(0));
-    CHECK_FALSE(P::PagesSayNo(1));
-    CHECK(P::PagesSayNo(2));
+// fix-title-stuck-black-0144 item 1: yes / No from the answer itself, not from counting page updates.
+TEST_CASE("title hold: the answer decides: yes stays latched through any number of state-2 pages, No unlatches") {
+    using A = P::Answer;
+    // a yes is never No, however long the menu's pages stay in state 2 (the fade after a yes: 22379 -> 22417)
+    CHECK_FALSE(P::AnswerSaysNo(A::kYes, true, 0));
+    CHECK_FALSE(P::AnswerSaysNo(A::kYes, true, 10 * P::kNoAfterUs));
+    CHECK(P::AnswerSaysNo(A::kNo, true, 0));       // (the other button / B: at once)
+    CHECK(P::AnswerSaysNo(A::kNo, false, 0));
+    // the button not read (or no answer seen): yes-side for 1 s of state-2 pages, then No; never with the menu closing
+    CHECK_FALSE(P::AnswerSaysNo(A::kUnread, true, P::kNoAfterUs - 1));
+    CHECK(P::AnswerSaysNo(A::kUnread, true, P::kNoAfterUs));
+    CHECK_FALSE(P::AnswerSaysNo(A::kUnread, false, 5 * P::kNoAfterUs));
+    CHECK_FALSE(P::AnswerSaysNo(A::kNone, true, P::kNoAfterUs - 1));
+    CHECK(P::AnswerSaysNo(A::kNone, true, P::kNoAfterUs));
+    CHECK(P::AnswerSaysYes(A::kYes, false));
+    CHECK(P::AnswerSaysYes(A::kUnread, true));      // (an A, then the menu closing: a yes)
+    CHECK_FALSE(P::AnswerSaysYes(A::kUnread, false));
+    CHECK_FALSE(P::AnswerSaysYes(A::kNone, true));   // (no answer: the menu shut with B, not a yes)
+    CHECK_FALSE(P::AnswerSaysYes(A::kNo, true));
     P::TitleHold t;
     REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
-    CHECK_FALSE(t.Latch(true, false, K::kMenu, false, P::PagesSayNo(0), false));   // (state 3 / no pages update: yes)
-    CHECK_FALSE(t.Latch(true, false, K::kMenu, false, P::PagesSayNo(1), false));
+    t.AnsweredYes();
+    for (int i = 0; i < 12; ++i) {   // (10+ state-2 page updates after the yes: still on)
+        CHECK_FALSE(t.Latch(true, false, K::kMenu, false, P::AnswerSaysNo(A::kYes, true, i * 100000u), false));
+    }
     CHECK(t.On());
-    CHECK(t.Latch(true, false, K::kMenu, false, P::PagesSayNo(2), false));         // (No: the menu open again)
+    CHECK_FALSE(t.Latch(true, false, K::kNone, true, false, false));   // (the menu gone, inside the tail)
+    CHECK(t.Latch(true, false, K::kNone, false, false, false));        // (past the tail: off)
+    CHECK_FALSE(t.Latch(true, true, K::kMenu, false, false, false));   // (after a yes: no new latch until MenuUp)
     CHECK_FALSE(t.On());
+    t.MenuUp();
+    CHECK(t.Latch(true, true, K::kMenu, false, false, false));         // (a new menu: asks again)
+    P::TitleHold n;
+    REQUIRE(n.Latch(true, true, K::kMenu, false, false, true));
+    CHECK(n.Latch(true, false, K::kMenu, false, P::AnswerSaysNo(A::kNo, true, 0), false));   // (No: off in that update)
+    CHECK_FALSE(n.On());
+}
+
+// item 2: a closing menu asks nothing; the question's tail alone asks nothing; no take after a yes or while not asking.
+TEST_CASE("title hold: no latch and no take on a closing menu, none after a yes") {
+    CHECK_FALSE(P::HoldAsks(true, true, true, false));    // (pages state 3: nothing asks)
+    CHECK_FALSE(P::HoldAsks(true, false, false, true));   // (the question's tail only, not live)
+    CHECK(P::HoldAsks(false, true, false, true));         // (the question live, the menu open)
+    P::TitleHold t;
+    t.MenuUp();
+    t.LetGo(P::kMenuHolds[0]);
+    t.LetGo(kGamePause);
+    REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
+    const P::Snapshot none = Held({{P::kMenuHolds[0], 0}, {kGamePause, 0}});
+    CHECK(t.WantsTake(none, false) == 0);                 // (not asking this update: no take)
+    CHECK(t.WantsTake(none, true) == P::kMenuHolds[0]);
+    t.AnsweredYes();
+    CHECK(t.WantsTake(none, true) == 0);                  // (after the yes: the closing menu's holds are the game's)
+    CHECK(t.YesGiven());
+    t.MenuUp();
+    CHECK_FALSE(t.YesGiven());
+}
+
+// item 3: a take is never forgotten while held: GiveBack returns each, Idle keeps what is not yet given back.
+TEST_CASE("title hold: kFallback / kIdle with two keys taken: both given back before the state is forgotten") {
+    constexpr std::uint32_t kMenuOpen = P::kMenuHolds[0];
+    P::TitleHold t;
+    t.MenuUp();
+    t.LetGo(kMenuOpen);
+    t.LetGo(kGamePause);
+    REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
+    t.Taken(kMenuOpen, true, false);
+    t.Taken(kGamePause, true, false);
+    REQUIRE(t.TakenCount() == 2);
+    t.Idle();                       // (kIdle before the give-back: the takes are kept)
+    CHECK_FALSE(t.On());
+    CHECK(t.TakenCount() == 2);
+    const P::Snapshot both = Held({{kMenuOpen, 1}, {kGamePause, 1}});
+    CHECK(t.GiveBack(both) == kMenuOpen);
+    CHECK(t.GiveBack(Held({{kMenuOpen, 0}, {kGamePause, 1}})) == kGamePause);
+    CHECK(t.GiveBack(Held({{kMenuOpen, 0}, {kGamePause, 0}})) == 0);
+    CHECK(t.TakenCount() == 0);
+    // a key the game already let go is dropped, not released
+    P::TitleHold u;
+    u.MenuUp();
+    u.LetGo(kGamePause);
+    REQUIRE(u.Latch(true, true, K::kMenu, false, false, true));
+    u.Taken(kGamePause, true, false);
+    CHECK(u.GiveBack(Held({{kGamePause, 0}})) == 0);
+    CHECK(u.TakenCount() == 0);
 }
 
 TEST_CASE("title hold: the phase 0 answer line") {
@@ -1097,14 +1192,14 @@ TEST_CASE("title hold: the phase 0 answer line") {
 
 TEST_CASE("title hold: step 2's switch: the latch at the System page") {
     CHECK(P::kHoldAtSystemPage);   // (fix-title-stuck-root-0144: step 2 ships: the page)
-    CHECK(P::HoldAsks(P::kHoldAtSystemPage, true, false));
-    CHECK(P::HoldAsks(P::kHoldAtSystemPage, false, true));
-    CHECK_FALSE(P::HoldAsks(false, false, true));   // (the page answered No: asks no more until left)
-    CHECK(P::HoldAsks(true, false, true));   // (kHoldAtSystemPage true: latch on at page 5)
+    CHECK(P::HoldAsks(P::kHoldAtSystemPage, true, false, true));
+    CHECK(P::HoldAsks(P::kHoldAtSystemPage, false, true, true));
+    CHECK_FALSE(P::HoldAsks(false, false, true, true));   // (the page answered No: asks no more until left)
+    CHECK(P::HoldAsks(true, false, true, true));   // (kHoldAtSystemPage true: latch on at page 5)
     P::TitleHold t;
-    CHECK(t.Latch(true, P::HoldAsks(true, false, true), K::kMenu, false, true, true));
-    CHECK_FALSE(t.Latch(true, P::HoldAsks(true, false, true), K::kMenu, false, true, true));   // (stays on page 5)
-    CHECK(t.Latch(true, P::HoldAsks(true, false, false), K::kMenu, false, true, true));        // (another page: off)
+    CHECK(t.Latch(true, P::HoldAsks(true, false, true, true), K::kMenu, false, true, true));
+    CHECK_FALSE(t.Latch(true, P::HoldAsks(true, false, true, true), K::kMenu, false, true, true));   // (stays on page 5)
+    CHECK(t.Latch(true, P::HoldAsks(true, false, false, true), K::kMenu, false, true, true));        // (another page: off)
 }
 
 // ---- fix-title-stuck-quiet-0144: the HELD FLOOR (1 s) decides; the made count (always on) only catches a busy world ----
