@@ -1,12 +1,13 @@
-"""hookshot/patches-v4/0088: integrated GPUs upload GPU ASTC in 4 M-texel submissions (16 on a dedicated card, the setting
-still decides when set), and with the AMD buffer markers a lost device's report says how long the GPU had finished no marked
-work (fix-devlost-amd-760m-0144, rows 1777 and 1782: a Radeon 760M, 'device lost' in an upload and in a mesh draw)."""
+"""hookshot/patches-v4/0088: with the AMD buffer markers a lost device's report says how long the GPU had finished no marked
+work, and the fault info (device_fault_report, 0086's map lines with it) is written after the marker report too
+(fix-devlost-amd-760m-0144, rca-devlost-amd-760m-2-0144: a Radeon 760M and a Steam Deck lost their device with 0055's
+markers on, and nothing said whether it was a fault or Windows' timeout). Upload chunk sizes are as v4.2.0."""
 import os
 import re
 import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-PATCH = os.path.join(ROOT, "hookshot", "patches-v4", "0088-coop-v4-igpu-astc-chunk-stall-clock.patch")
+PATCH = os.path.join(ROOT, "hookshot", "patches-v4", "0088-coop-v4-devlost-amd-clock-fault-info.patch")
 README = os.path.join(ROOT, "hookshot", "README.md")
 
 
@@ -32,28 +33,32 @@ def code(lines):
     return "\n".join(out)
 
 
-class IgpuAstcChunkStallClock(unittest.TestCase):
+class DevlostAmdClockFaultInfo(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with open(PATCH, encoding="utf-8") as f:
             cls.text = f.read()
-        cls.tex = file_hunks(cls.text, "gpu/vk/vk_texture.cpp")
         cls.draw = file_hunks(cls.text, "gpu/vk/vk_draw.cpp")
 
     def test_only_these_files_and_base(self):
-        self.assertEqual(sorted(re.findall(r"^diff --git a/(\S+)", self.text, re.M)),
-                         ["gpu/vk/tests/replay/async_upload_chunks.cpp", "gpu/vk/tests/texture/astc_upload_chunking.cpp",
-                          "gpu/vk/vk_draw.cpp", "gpu/vk/vk_replay.cpp", "gpu/vk/vk_texture.cpp"])
+        self.assertEqual(re.findall(r"^diff --git a/(\S+)", self.text, re.M), ["gpu/vk/vk_draw.cpp"],
+                         "the chunk part (vk_texture.cpp, vk_replay.cpp, Longshot's stubs) is dropped")
+        head = self.text.split("diff --git", 1)[0]
+        self.assertIn("Renderer only: rebuilds the exe, no game site.", head)
         self.assertIn("patches-v4 0001-0087", self.text.split("diff --git", 1)[0])
 
-    def test_chunk_default_by_integrated(self):
-        add = code(self.tex)
-        self.assertRegex(add, r"dev\.props\.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU \? 4ull : 16ull\) \* 1000000ull")
-        self.assertEqual([l.strip() for l in removed(self.tex) if l.strip() and not l.strip().startswith("///")],
-                         ["constexpr uint64_t kDefault = 16ull * 1000000ull;"], "only the default changes")
-        ctx = "\n".join(l for l in self.tex if not l.startswith("-"))
-        self.assertIn("if (set <= 0) return kDefault;", ctx, "Auto takes the default; a set value still decides")
-        self.assertIn("return (uint64_t)(set - 1) * 1000000ull;", ctx)
+    def test_fault_info_after_amd_markers(self):
+        add = code(self.draw)
+        rem = [l.strip() for l in removed(self.draw)]
+        self.assertEqual(rem, ['struct FaultLast { ~FaultLast() { if ((!dev.checkpoints && !marker_words) || env_on("RX_VK_FAULT_INFO")) device_fault_report(); } } fault_last;'],
+                         "only the FaultLast condition is replaced")
+        self.assertIn('struct FaultLast { ~FaultLast() { if (!dev.checkpoints || env_on("")) device_fault_report(); } } fault_last;', add)
+        self.assertNotIn("!marker_words) ||", add, "the AMD markers no longer skip the fault report")
+        # (it stays the last thing written: the destructor runs after buffer_markers_report and the watch ring)
+        ctx = "\n".join(self.draw)
+        i = ctx.index("struct FaultLast")
+        self.assertIn("     const auto watched = [] {", ctx[i:], "declared before the marker report it follows (a destructor: written last)")
+        self.assertIn("rca-devlost-amd-760m-2-0144", "\n".join(added(self.draw)))
 
     def test_clock_reads_only(self):
         add = code(self.draw)
@@ -79,19 +84,6 @@ class IgpuAstcChunkStallClock(unittest.TestCase):
         self.assertIn("vk: device lost: the GPU had finished no marked work for %lld ms", self.text)
         self.assertIn("and no submission for %lld ms \"\n+         \"with submissions waiting", self.text)
 
-    def test_async_chunks_keep_their_texels(self):
-        # (4 M chunks on an integrated GPU: four times the async chunks, so the bounded-sync wait comes at the same 1024 M texels;
-        # the mutant's anchor line in tests/replay/cuts.toml stays as it is)
-        rep = file_hunks(self.text, "gpu/vk/vk_replay.cpp")
-        add = code(rep)
-        self.assertIn("const size_t max_async = kMaxAsyncUploadChunks * (dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 4 : 1);", add)
-        self.assertIn("if (r->upload_idx + 1 < max_async) {", add)
-        self.assertEqual([l.strip() for l in removed(rep)], ["if (r->upload_idx + 1 < kMaxAsyncUploadChunks) {"])
-        self.assertIn(" constexpr size_t kMaxAsyncUploadChunks = 64;", "\n".join(rep))
-        t = code(file_hunks(self.text, "gpu/vk/tests/replay/async_upload_chunks.cpp"))
-        self.assertIn("VkPhysicalDeviceProperties props{};", t)
-        self.assertIn("for (int i = 0; i < 255; i++) REQUIRE(replay_flush_upload(cmd));", t)
-
     def test_upstream_cut_blocks_untouched(self):
         # (Longshot's own tests cut these blocks out of the file: the patch leaves their bodies as they are)
         for name in ("void buffer_markers_report() {", "void checkpoint_mark(", "void gpu_hang_watch_start() {"):
@@ -99,7 +91,7 @@ class IgpuAstcChunkStallClock(unittest.TestCase):
 
     def test_readme_row(self):
         with open(README, encoding="utf-8") as f:
-            self.assertIn("patches-v4/0088-coop-v4-igpu-astc-chunk-stall-clock.patch", f.read())
+            self.assertIn("patches-v4/0088-coop-v4-devlost-amd-clock-fault-info.patch", f.read())
 
 
 if __name__ == "__main__":
