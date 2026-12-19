@@ -690,6 +690,10 @@ struct Counts {
     // Row 361: made ours mid-roll: its roll went on to its old owner's target place (PlanMadeOurs roll_on).
     std::uint64_t made_ours_mid_roll = 0;
     std::uint64_t takeover_stuck = 0;  // design-boss-owner-model-0144 P1c: stuck soon after its take-over: re-chosen
+    // fix-twinrova-hostquit-koume-hangs-0144 F1: a sister's after-attack verb put in before her re-choice (each put);
+    // F2: her copied move still held at the cap, ended by her Fly move's own start play (each hand-out).
+    std::uint64_t after_attack_puts = 0;
+    std::uint64_t takeover_start_plays = 0;
     std::uint64_t idle_stuck = 0;      // design-boss-owner-model-0144 P1c: still kIdleStillSteps with no hit: re-chosen
     std::uint64_t throne_stood = 0;    // design-boss-softlocks-0144 P3: a knuckle of ours seated past its partner's death: stood up
     std::uint64_t made_ours_mid_stun = 0;  // fix-kd-down-stall-0144: made ours in its old owner's stun: re-chosen
@@ -1076,6 +1080,9 @@ public:
     // chooses again (since the last call): their lock flag is to be cleared (CoopBrainState::Table::ClearLock). The
     // brain verb waits kUnlockWaitSteps for it, so the flag goes in first.
     std::vector<std::uint64_t> TakeLockClears();
+    // fix-twinrova-hostquit-koume-hangs-0144 F2: (actor, command) start plays handed out since the last call, for the
+    // objects' wake path (coop_objects.cpp Mover::PlayStart: the game's own play call, skip-if-same 0).
+    std::vector<std::pair<std::uint64_t, std::string>> TakeStartPlays();
     // P2 (coop_boss_sisters.h): this boss is alive and fighting here (its fight begun, no event on it, not dying).
     bool FightRuns(std::uint64_t actor) const;
     // P2: ours and fighting: its AI chooses again from its root brain verb, `wait` steps from now (at least
@@ -1197,6 +1204,19 @@ public:
     static constexpr int kMaxThroneStands = 5;
     static constexpr float kTakeoverStillM = 0.15f;
     static constexpr int kMaxTakeoverRechoices = 2;
+    // fix-twinrova-hostquit-koume-hangs-0144 F1 (rca-twinrova-hostquit-koume-hangs-0144): a sister's attack ends
+    // natively in her sequence's after-attack verb (Enemy_DungeonBoss_Kotake_LandBattle.actionseq [13], verb 40, both
+    // sisters share it); her Fly move (Kotake.action.run [30] <- [29] QueryLastFrameActionVerb) plays 'Fly_Start' only
+    // when the last frame's verb was not Fly. A copied attack never got that step: before her re-choice it is put into
+    // slot 0 (the put path SetRestart uses), until her animation leaves the copied move, at most kAfterAttackSteps
+    // puts (hostquit-game-out-B.txt:17750-17751: Kotake asked verb 40 in 2 frames, then 'Wait', verb 4, 'Fly_Start').
+    static constexpr std::int32_t kSisterAfterAttackVerb = 40;
+    static constexpr std::uint64_t kAfterAttackSteps = 2;
+    // F2: her Fly move's own start command (Kotake.action.run [15] 'Fly_Start'), played once per round through the
+    // objects' wake path (the game's play call, skip-if-same 0) when her copied move outlived every re-choice; the
+    // watch then arms one more round, so at most kMaxTakeoverStartPlays per take-over (the round and one more).
+    static constexpr std::string_view kSisterFlyStartPlay = "Fly_Start";
+    static constexpr int kMaxTakeoverStartPlays = 2;
     // Out of a take-over's window (the whole fight): kIdleStillSteps (20 s) still with no hit is an AI that lost its
     // fight (Ganondorf in 'Wait' for minutes, bubba000 12-15); at most kMaxIdleRechoices per still stretch.
     static constexpr std::uint64_t kIdleStillSteps = 1200;
@@ -1381,6 +1401,17 @@ private:
         // (empty: none, or over for this take-over), and the step its count of frames held in it runs from.
         std::string copied_move;
         std::uint64_t copied_since = 0;
+        // fix-twinrova-hostquit-koume-hangs-0144 F1: a sister's after-attack verb due before her re-choice ('rechoose'
+        // waits): armed at that step (0: none), the copied animation it ends, the take-over's attack verb (-1: none:
+        // a watch's restart; her own AI asking it = her own attack, nothing put), her own AI's first slot-0 ask since
+        // it was armed, and the steps of its first and last put (one a frame). F2: start plays in this take-over.
+        std::uint64_t after_attack_at = 0;
+        std::string after_attack_anim;
+        std::int32_t after_attack_beam = -1;
+        std::optional<std::int32_t> after_attack_own;
+        std::uint64_t after_attack_first = 0;
+        std::uint64_t after_attack_last = 0;
+        int takeover_start_plays = 0;
         // design-boss-softlocks-0144 P3 (ThroneWatch): the step its 'Sit' began (none: not in it), its proof line said
         // for this Sit, the step of its last stand-up and how many, and one due (Step sets brain verb 12).
         std::optional<std::uint64_t> sit_since;
@@ -1492,6 +1523,11 @@ private:
     void CopyAsleep(Entry& e);  // build-enemy-copy-asleep-0145: a copy our game does not update: nothing asked (StepOne)
     void StillWatch(Entry& e, const Boss& b, bool member_waits);  // P1c: the take-over and idle stuck watch (Publish)
     void CopiedMoveWatch(Entry& e, const Boss& b);  // build-twinrova-midbeam-0144: a sister's copied move (Publish)
+    // fix-twinrova-hostquit-koume-hangs-0144 F1: a sister's after-attack verb armed before her re-choice ('beam': the
+    // take-over's attack verb, -1 none), ended when her animation leaves 'animation' (Publish), due this frame (Step).
+    void ArmAfterAttack(Entry& e, std::string_view animation, std::int32_t beam);
+    void AfterAttackWatch(Entry& e, const Boss& b);
+    bool AfterAttackDue(Entry& e);
     void ThroneWatch(Entry& e, const Boss& b);  // design-boss-softlocks-0144 P3 (Publish)
     void Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps = kStallSteps,
               int max_rechoices = kMaxStallRechoices);   // the owner's stall check (Publish)
@@ -1576,6 +1612,7 @@ private:
     bool Dying(std::string_view name) const;
     static bool FightRuns(const Entry& e, bool not_begun);
     std::vector<std::uint64_t> lock_clears_;  // (TakeLockClears)
+    std::vector<std::pair<std::uint64_t, std::string>> start_plays_;  // (TakeStartPlays)
     std::uint64_t sister_attacks_ = 0;        // (TakeSisterAttackStarts)
     std::vector<std::string> not_begun_;  // the bodies whose fight has not begun here (SetNotBegun)
     bool NotBegun(std::string_view name) const;
@@ -1633,7 +1670,7 @@ private:
     std::uint64_t block_ = 0;      // our request in guest memory (kRequestSize)
     std::uint64_t main_base_ = 0;  // the game the block belongs to
     bool allocating_ = false;
-    enum class Pending : std::uint8_t { none, malloc, pool, brain, action, late, rechoose, restart } pending_ = Pending::none;
+    enum class Pending : std::uint8_t { none, malloc, pool, brain, action, late, rechoose, restart, after_attack } pending_ = Pending::none;
     // Row 190: the game's answer to an action request of ours (counted; the first few said).
     void NoteAnswer(const char* what, std::uint64_t result, bool is_action);
     std::uint64_t pending_bsa_ = 0;  // the copy whose change pending_ is (brain, action, late)
