@@ -444,28 +444,52 @@ loop by the running world, or an event asked again under the menu); the fix remo
 question, the state the game was made for ('title: pause as the game does' above, begun at the question instead of at
 the load). Since v0.14.0 (the menu holds let go); a live player bug, silent in auto reports.
 
-**The rule** (`coop_pause_world.h` TitleHold, TakeBack; `coop_pause_world_module.cpp` OnScreen):
-- Latch (TitleHoldNow): on while a System question (UISystemWindowScreen updated in the last 400 ms, given by
-  `coop_pause_tab_module.cpp` through QuestionSeen) is up with the + / - menu in front. Every question counts (Title Screen,
-  Load, Save, Reset). It stays on after the question went while the menu is not open (closing: the answer was yes) and
-  through its tail; it goes off when the question went with the menu still open (No / B), or with no menu past the tail,
-  or at Plan kIdle.
-- Gate: with the latch on no menu hold goes, PostGamePause's tail included.
-- Take (Plan::kTake): the hold this menu's release let go (its key remembered at the release) reads 0: count 0 -> 1, then
-  the manager's notify (manager +0x48, vtable slot 0) with (sub, key, 1), every read first; once per latch (never 2). The
-  game's own release at the menu's close then finds 1 and lets it go: counts stay even. Line: `coop: pause world: menu
-  hold N key 0x..: count 0 -> 1 (System's question): taken back`.
-- No / B: the latch goes, the normal plan lets the hold go at the next screen update: the world runs again at once.
-- Order: the player's A on the question (CoopSceneFlow::KeepMenuPick's second reason, hold_pending) and our to-title
-  drive's answer wait until the hold is seen in force for 2 screen updates, 1 s at most per question (then A passes, as
-  before; phase 1's honest cancel and the answered-no-title line stay the net). The drive's wait does not use up its own.
+**fix-title-stuck-root-0144** (reports/rca-title-stuck-hold-fails-0144.md): the hold above is the right mechanism (engaged
+and 5 s old, the title came 3 of 3) but it failed twice: the module lost its let-go state under the open menu (one
+update that read no menu kind), so there was nothing to take; and our Trial drive answered 0.3 s after the take while
+the game's re-make loop (Npc_Kokiri_006_Child, Npc_Fairy, Npc_Equipment_001 on the start spot) still ran, then the
+30-update guard let the hold go again. Every FAIL had that loop running at the answer; every PASS had it quiet.
+
+**The rule** (`coop_pause_world.h` TitleHold, TakeBack, HoldPending, AnswerLine; `coop_pause_world_module.cpp` OnScreen;
+`coop_hookshot.cpp` gives OnScreen its Reads: our drive's phase, the title up, actors made lately, the strip's reads):
+- Our drive = solo's menu: while a to-title drive of ours is on (`CoopPauseTab::ToTitlePhase` >= 1, from before its
+  + press: Trial kit / again / back to title, a join with a file loaded) the gate lets no menu hold go, so its menu opens
+  held as in solo and nothing needs taking. A drive that gave up with the menu still open: the normal plan lets go again.
+- Latch (TitleHoldNow): on at the System PAGE (`kHoldAtSystemPage`, page 5 with the pages open) or while a System question
+  (UISystemWindowScreen updated in the last 400 ms, QuestionSeen) is up, with the + / - menu in front. Every question
+  counts (Title Screen, Load, Save, Reset). A yes stays latched (the pages in state 3, or no pages update since the
+  question) through the tail. No: the pages update in state 2 at least twice after the question's last update
+  (PagesSayNo); the latch goes and the page asks no more until it is left, so the world behind moves again at once.
+  Leaving the System page, another kind in front, no menu past the tail, or Plan kIdle: off.
+- Gate: with the latch on (or our drive on) no menu hold goes, PostGamePause's tail included.
+- Take (Plan::kTake): EVERY key this menu let go is kept (LetGo adds, never replaces: the + menu's open hold and the
+  question's) and each one that reads 0 is taken back, one per screen update: count 0 -> 1, then the manager's notify
+  (manager +0x48, vtable slot 0) with (sub, key, 1), every read first; once per latch / question (never 2). Line: `coop:
+  pause world: menu hold N key 0x..: count 0 -> 1 (System's question): taken back`.
+- A "no menu" read under the open menu shorter than the tail (1 s) keeps the let-go state, the keys and the episode;
+  only a menu up after none for longer than the tail starts again. Said once a menu: `coop: pause world: menu kind read
+  none under the open menu (strip state S seen N ms ago, menu_open M, pages state P seen N ms ago): let-go state kept`.
+- Order (fix-title-stuck-quiet-0144): the answer waits, for 2 screen updates in a row, until (1) every key this menu
+  let go reads held, (2) HELD FLOOR: they have all read held without a break for at least 1 s (`kHeldFloorUs`; a break,
+  the latch off or a new menu starts it again; with nothing let go, our drive's menu held from its open, it counts from
+  the latch's first update), and (3) no actor was made in the last 1 s (`CoopObjects::MadeLately(kQuietMs)`). The floor
+  decides (the re-make loop stops at the hold at once); the count only catches "keys held but the world still makes
+  actors". The count is always on: the share scan (`Objects::Collect`, every 2 frames in a session) diffs the live
+  actor list against its last good scan (`coop_made_diff.h`; a first scan, a scan more than 500 ms after the last or
+  in another scene only seeds), so a player's game and a test kit with `LICHII_COOP_DEBUG_OBJECTS` take the same path. Both askers wait: the player's A on System's buttons
+  and on its question (CoopSceneFlow::KeepMenuPick's second reason, hold_pending) and our drive's answer. 8 s at most
+  (`kHoldPendingMaxUs`), then it passes; phase 1's honest cancel and the answered-no-title line stay the net. The
+  drive's wait does not use up its own. Under our drive the menu is held from its open, so its wait is normally 0.
+- Phase 0 line at every answer to System's question (pad or drive), only with the latch on: `coop: pause world: title
+  answer: keys let go K.., held K.., held for N ms, actors made in the last 1 s: N, drive phase P, waited N ms` (and
+  `(the 8 s cap passed: ...)` when it passed unheld).
+- Holds we took are ours until the trip is over (no 30-update guard): the title up (then each one still held is let go),
+  our drive ended with no title (gave up, left with no title, dropped), or, with no drive, 20 s (`kTripMaxUs` = the
+  drive's kAnsweredMaxMs) after the latch and the menu went with no title, so a cancelled game is playable. Line: `coop:
+  pause world: the hold taken back at System's question (key 0x..) is still held, the trip over (...): let go`.
 - Picture and input: under the latch the picture stays as while the world ran (panes hidden, the layer on: a still,
   sharp world behind the dialog, no blur, no pop); our Link's input stays off. The restore at the menu's close is unchanged.
-- Guard: a hold we took still held with no latch and no menu for 30 updates (the game never let it go) is let go once
-  with a line.
-- Option off, solo, co-op idle, the 0.12.0 fallback: none of this runs (nothing was let go).
-- Step 2 (decided in the design, only if T2/T3 still hang): `kHoldAtSystemPage = true` starts the latch at the System
-  page (5) instead of at the question; nothing else changes.
+- Option off, solo, co-op idle, the 0.12.0 fallback: none of this runs (nothing was let go, no latch, no answer line).
 - The answered-no-title line adds 'actors made in the last 5 s: N' (the object walk's '+' lines) and 'title hold: on/off,
   taken yes/no'.
 

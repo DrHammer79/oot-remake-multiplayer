@@ -15,6 +15,7 @@
 // per open (capped 200 a session).
 #include "coop_pause_world.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -61,7 +62,30 @@ std::atomic<std::uint64_t> g_pages_us{0};  // the + menu's pages: their last upd
 std::atomic<int> g_pages_state{-1}, g_pages_page{-1};
 std::atomic<bool> g_hold_live{false};      // in force and not fallen back at the last update (HoldPending)
 std::atomic<bool> g_hold_on{false};        // the latch at the last update (OurInputOff, the phase 0 line)
-std::atomic<std::uint64_t> g_hold_held_q{0}, g_hold_failed_q{0}, g_hold_taken_q{0};   // the question each applies to
+// fix-title-stuck-root-0144: the wait's start each applies to (the question's first update, or the latch's start at the
+// System page: PendingStart), the latch's start, and what the phase 0 answer line reads (any thread)
+std::atomic<std::uint64_t> g_hold_held_for{0}, g_hold_failed_for{0};
+std::atomic<bool> g_hold_taken{false};
+std::atomic<std::uint64_t> g_latch_start_us{0};
+std::atomic<unsigned> g_pages_after_q{0};  // the pages' state-2 updates since the question's last update (PagesSayNo)
+bool g_page_spent = false;                 // the System page's question was answered No: the page asks no more until left
+bool g_q_in_latch = false;                 // a question was up under this latch
+std::array<std::atomic<std::uint32_t>, TitleHold::kKeys> g_let_pub{};
+std::atomic<std::size_t> g_let_pub_n{0};
+std::array<std::atomic<std::uint32_t>, 8> g_held_pub{};
+std::atomic<std::size_t> g_held_pub_n{0};
+std::atomic<std::uint64_t> g_held_since_pub{0};
+std::atomic<int> g_made_pub{-1};
+// item 4: the reads at the update a menu kind went away, said if the same menu comes back inside the tail (once a menu)
+struct NoneReads {
+    int strip_state = -1;
+    std::int64_t strip_ago_ms = -1;
+    bool menu_open = false;
+    int pages_state = -1;
+    std::int64_t pages_ago_ms = -1;
+};
+NoneReads g_none_reads;
+bool g_none_said = false;
 bool g_failed = false;                     // a release failed in this session: menus pause as in 0.12.0
 bool g_fallback_logged = false;            // the fallback's line, once per session
 bool g_release_logged = false;             // the first menu release's line, once per session
@@ -777,7 +801,14 @@ bool TestRelease(const std::string& index) {
     return true;
 }
 
-void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
+namespace {
+// The wait's start (HoldPending): the question's first update while it is up, else the latch's start (the System page).
+std::uint64_t PendingStart(bool question_up) {
+    return question_up ? g_q_start_us.load() : g_latch_start_us.load();
+}
+}  // namespace
+
+void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept {
     if (t_in_turn) return;   // (nested on this thread, from one of our game calls: the turn is already ours)
     std::unique_lock turn(g_turn_mutex, std::try_to_lock);
     if (!turn.owns_lock()) {
@@ -802,6 +833,12 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
     } catch (...) {
         menu = MenuKind::kNone;
     }
+    Reads reads;
+    try {
+        if (reads_now != nullptr) reads = reads_now();
+    } catch (...) {
+        reads = Reads{};
+    }
     // (design-pause-run phase 2: the forms swap strip lets nothing go and keeps no tail: MenuLetsGo)
     const bool menu_up = MenuLetsGo(menu);
     g_front_kind.store(menu, std::memory_order_relaxed);   // (fix-quickswitch-camera-0144: whatever the setting)
@@ -816,10 +853,13 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
         const std::uint64_t now_us = NowUs();
         g_menu_up.store(menu_up, std::memory_order_relaxed);
         g_last_us.store(now_us, std::memory_order_relaxed);
+        const std::uint64_t last_menu_was = g_last_menu_us;   // (fix-title-stuck-root-0144 item 4: before this update)
         if (menu_up) g_last_menu_us = now_us;
         // (the gate: no menu kind in front, no hold goes but PostGamePause in its tail: LoadCheck once its load starts
         // pauses; the ocarina's notes are a menu kind, design-pause-run-v2 phase 1a)
         const bool tail = InTail(g_last_menu_us, now_us);
+        // (item 4: a menu up after none for longer than the tail is a new menu; a shorter "no menu" read is the same one)
+        const bool fresh_up = menu_up && !g_was_up && !InTail(last_menu_was, now_us);
         // (fix-emerald-menu-stuck-0141: a menu an event opened keeps the game's pause: EventMenuNow)
         if (const bool event_menu = EventMenuNow(g_event_menu, menu, tail, menu_up && EventSessionNow());
             event_menu != g_event_menu) {
@@ -837,18 +877,36 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
         const bool question_up = Within(g_q_last_us.load(), now_us, kQuestionUs);
         const bool menu_open = Within(g_pages_us.load(), now_us, kQuestionUs) && g_pages_state.load() == 2;
         const bool system_page = menu_open && g_pages_page.load() == kSystemPageCategory;
-        if (g_title.Latch(in_force && !g_failed && CanCall(), HoldAsks(kHoldAtSystemPage, question_up, system_page), menu,
-                          tail, menu_open, g_world_runs.load())) {
-            Log(g_title.On() ? std::string("coop: pause world: System's question under the + menu: the world is held "
-                                           "until it is answered (title hold on; world ran ") +
-                                   (g_title.Picture() ? "yes" : "no") + ", hold to take 0x" + Hex32(g_title.LetKey()) + ")"
+        // (fix-title-stuck-root-0144 item 5: No = the pages' state-2 updates after the question's last; a yes stays on.
+        // Item 2: the latch at the System page, which asks no more once its question was answered No, until it is left.)
+        const bool said_no = menu_open && PagesSayNo(g_pages_after_q.load());
+        if (!system_page) g_page_spent = false;
+        if (g_title.On() && question_up) g_q_in_latch = true;
+        if (said_no && g_q_in_latch) g_page_spent = true, g_q_in_latch = false;
+        if (g_title.Latch(in_force && !g_failed && CanCall(),
+                          HoldAsks(kHoldAtSystemPage && !g_page_spent, question_up && !said_no, system_page), menu, tail,
+                          said_no, g_world_runs.load())) {
+            std::string keys;
+            for (std::size_t i = 0; i < g_title.LetCount(); ++i) keys += " 0x" + Hex32(g_title.LetKey(i));
+            g_latch_start_us = g_title.On() ? now_us : 0;
+            if (!g_title.On()) g_q_in_latch = false;
+            Log(g_title.On() ? std::string("coop: pause world: System's ") + (question_up ? "question" : "page") +
+                                   " under the + menu: the world is held until it is answered (title hold on; world ran " +
+                                   (g_title.Picture() ? "yes" : "no") + ", holds to take" + (keys.empty() ? " none" : keys) +
+                                   ")"
                              : std::string("coop: pause world: title hold off (") +
-                                   (menu == MenuKind::kMenu ? "the question gone, the menu open: its holds go again"
+                                   (menu == MenuKind::kMenu ? (said_no ? "answered No, the menu open: its holds go again"
+                                                                       : "the System page left: its holds go again")
                                                             : "the menu gone") + ")");
         }
         g_hold_on.store(g_title.On());
-        const MenuGate gate = GateFor(menu, tail, g_event_menu || g_title.On());
-        if (menu != g_kind) {
+        // (fix-title-stuck-root-0144 item 1: our to-title drive is solo's menu: from before its + press until it ends, no
+        // menu hold is let go; it ended with the menu still open (gave up): the normal plan lets go again)
+        const bool drive_on = reads.drive_phase >= 1;
+        const MenuGate gate = GateFor(menu, tail, g_event_menu || g_title.On() || drive_on);
+        // (item 4: the episode is kept through a "no menu" read shorter than the tail)
+        const bool short_none = menu == MenuKind::kNone && tail && g_kind != MenuKind::kNone;
+        if ((menu != g_kind && !short_none) || (fresh_up && menu == g_kind && g_kind != MenuKind::kNone)) {
             // (the menu shut or changed: its line, if the world never ran under it; a new menu looks its layer up anew)
             if (in_force && g_kind != MenuKind::kNone) SayEpisode(ctx, g_kind, false);
             g_kind = menu;
@@ -857,16 +915,37 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
         }
         if (menu_up != g_was_up) {
             g_was_up = menu_up;
-            if (menu_up) g_let_go = false, g_title.MenuUp();   // (a hold taken before the menu read as up waits for it)
+            if (fresh_up) {
+                g_let_go = false, g_title.MenuUp(), g_none_said = false;   // (a hold taken before the menu read as up waits for it)
+            } else if (menu_up) {
+                // fix-title-stuck-root-0144 item 4: the same menu after a "no menu" read shorter than the tail: g_let_go, the
+                // keys and the episode kept (one read named, once a menu: coop_hookshot.cpp's kind read)
+                if ((g_let_go || g_title.LetCount() != 0) && !g_none_said) {
+                    g_none_said = true;
+                    const NoneReads& r = g_none_reads;
+                    Log("coop: pause world: menu kind read none under the open menu (strip state " +
+                        std::to_string(r.strip_state) + " seen " + std::to_string(r.strip_ago_ms) + " ms ago, menu_open " +
+                        (r.menu_open ? "1" : "0") + ", pages state " + std::to_string(r.pages_state) + " seen " +
+                        std::to_string(r.pages_ago_ms) + " ms ago): let-go state kept");
+                }
+            } else {
+                const std::uint64_t pages_us = g_pages_us.load();
+                g_none_reads = NoneReads{reads.strip_state, reads.strip_ago_ms, reads.menu_open, g_pages_state.load(),
+                                         pages_us == 0 || pages_us > now_us
+                                             ? std::int64_t{-1}
+                                             : static_cast<std::int64_t>((now_us - pages_us) / 1000)};
+            }
         }
         Snapshot s = in_force ? Take(Read, Base()) : Snapshot{};
         if (in_force && s.ok) SayOtherHolds(s);
-        switch (PlanFor(in_force, CanCall(), g_failed, s, gate, g_title.WantsTake(s))) {
+        const std::uint32_t take_key = g_title.WantsTake(s);
+        switch (PlanFor(in_force, CanCall(), g_failed, s, gate, take_key != 0)) {
         case Plan::kIdle:
             // (the session ended or the host turned it off: the next session tries again and says its fallback again)
             g_let_go = false, g_failed = false, g_fallback_logged = false, g_release_logged = false;
             g_other = {};
-            g_title.Idle(), g_hold_on = false, g_hold_live = false;
+            g_title.Idle(), g_hold_on = false, g_hold_live = false, g_hold_taken = false;
+            g_latch_start_us = 0, g_page_spent = false, g_q_in_latch = false, g_let_pub_n = 0, g_held_since_pub = 0;
             Follow(ctx, false, menu);
             if (g_hidden == 0) ResetPictureSession();   // (after the restore: the next session resolves anew)
             return;
@@ -894,11 +973,9 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
                 std::uint64_t r = 0;
                 return g_api->call(ctx, &k, &r) != 0;
             };
-            const TakeResult t = TakeBack(io, s, g_title.LetKey());
-            g_title.Taken(t.took == Took::kYes, t.took == Took::kFailed);
+            const TakeResult t = TakeBack(io, s, take_key);
+            g_title.Taken(take_key, t.took == Took::kYes, t.took == Took::kFailed);
             if (!t.line.empty()) Log(t.line);
-            if (t.took == Took::kYes) g_hold_taken_q = g_q_start_seen;
-            if (t.took == Took::kFailed) g_hold_failed_q = g_q_start_seen;
             s = Take(Read, Base());
             break;
         }
@@ -932,26 +1009,43 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
         }
         // (order inside one update, design phase 1: release -> WorldRuns again -> the picture; design-pause-live-world:
         // a screen with no menu kind follows WorldFree, the world free after the release)
-        // (fix-title-stuck-session-world-0144: the hold seen in force under the latch; a hold we took that the game never
-        // let go, with no latch and no menu for kTakenLeftUpdates updates: let go once)
-        if (const std::uint32_t left = g_title.After(s, menu_up && g_let_go && WorldFree(s), menu_up); left != 0) {
+        // (fix-title-stuck-root-0144 items 3 and 6: held and quiet under the latch; a hold we took stays ours until the
+        // trip is over: the title up, our drive ended, or no drive and no title kTripMaxUs after the menu went)
+        TitleHold::AfterIn after;
+        after.world_runs = menu_up && g_let_go && WorldFree(s), after.menu_up = menu_up;
+        after.made_lately = reads.made_lately, after.drive_phase = reads.drive_phase, after.title_up = reads.title_up;
+        after.question_up = question_up, after.now_us = now_us;
+        if (const std::uint32_t left = g_title.After(s, after); left != 0) {
             for (const Hold& h : s.held) {
                 if (h.key != left) continue;
                 Log("coop: pause world: the hold taken back at System's question (key 0x" + Hex32(left) +
-                    ") is still held with no menu: let go once");
+                    ") is still held, the trip over (" +
+                    (reads.title_up ? "the title is up" : reads.drive_phase == 0 ? "no title came" : "?") + "): let go");
                 Release(ctx, s, h.index, "taken hold", false);
                 break;
             }
             s = Take(Read, Base());
         }
         g_hold_live = true;
-        if (g_title.HeldSeen()) g_hold_held_q = g_q_start_seen;
+        {
+            const std::uint64_t start = PendingStart(question_up);
+            g_hold_held_for = g_title.HeldSeen() ? start : 0;
+            g_hold_failed_for = g_title.Failed() ? start : 0;
+            g_hold_taken = g_title.TakenCount() != 0;
+            // (fixed-size loops: gcc 13 -O3 read past the arrays in the counted ones, -Werror=stringop-overflow)
+            for (std::size_t i = 0; i < g_let_pub.size(); ++i) g_let_pub[i] = g_title.LetKey(i);
+            g_let_pub_n = g_title.LetCount();
+            g_held_since_pub = g_title.HeldSinceUs();
+            g_made_pub = reads.made_lately;
+        }
         g_free = !g_failed && WorldFree(s);
         g_watch = s.ok;
         g_held_n = 0;
         for (const Hold& h : s.held) {
             if (g_held_n < g_held_keys.size()) g_held_keys[g_held_n++] = h.key;
         }
+        for (std::size_t i = 0; i < g_held_n; ++i) g_held_pub[i] = g_held_keys[i];
+        g_held_pub_n = g_held_n;
         const bool runs = menu_up && g_let_go && WorldFree(s);
         Follow(ctx, runs, menu, !runs && g_title.Picture());
     } catch (...) {
@@ -995,21 +1089,27 @@ MenuKind RunsKind() noexcept {
 void QuestionSeen() noexcept {
     const std::uint64_t now = NowUs();
     if (!Within(g_q_last_us.exchange(now), now, kQuestionUs)) g_q_start_us = now;   // (a new question)
+    g_pages_after_q = 0;   // (fix-title-stuck-root-0144 item 5: the pages' count for No starts again)
 }
 
 void PagesSeen(int state, int page) noexcept {
     g_pages_state = state, g_pages_page = page;
     g_pages_us = NowUs();
+    if (state == 2) g_pages_after_q.fetch_add(1);
+    else g_pages_after_q = 0;   // (closing, state 3: a yes)
 }
 
 bool TitleHoldPending() noexcept {
     const std::uint64_t now = NowUs();
-    const std::uint64_t start = g_q_start_us.load();
-    const bool under_menu = Within(g_q_last_us.load(), now, kQuestionUs) &&
-                            g_front_kind.load(std::memory_order_relaxed) == MenuKind::kMenu &&
+    const bool question_up = Within(g_q_last_us.load(), now, kQuestionUs);
+    // (fix-title-stuck-root-0144: System's buttons wait too, under the latch the page started)
+    const bool page_up = g_hold_on.load() && Within(g_pages_us.load(), now, kQuestionUs) && g_pages_state.load() == 2 &&
+                         g_pages_page.load() == kSystemPageCategory;
+    const bool under_menu = (question_up || page_up) && g_front_kind.load(std::memory_order_relaxed) == MenuKind::kMenu &&
                             Fresh(g_last_us.load(std::memory_order_relaxed), now);
-    return HoldPending(g_hold_live.load(), under_menu, g_hold_held_q.load() == start, g_hold_failed_q.load() == start,
-                       now >= start ? now - start : 0);
+    const std::uint64_t start = PendingStart(question_up);
+    return HoldPending(g_hold_live.load(), under_menu, start != 0 && g_hold_held_for.load() == start,
+                       start != 0 && g_hold_failed_for.load() == start, start != 0 && now >= start ? now - start : 0);
 }
 
 bool TitleHoldOn() noexcept {
@@ -1017,7 +1117,35 @@ bool TitleHoldOn() noexcept {
 }
 
 bool TitleHoldTaken() noexcept {
-    return g_hold_taken_q.load() != 0 && g_hold_taken_q.load() == g_q_start_us.load();
+    return g_hold_taken.load();
+}
+
+std::string TitleAnswerLine(int drive_phase) noexcept {
+    try {
+        const std::uint64_t now = NowUs();
+        AnswerState a;
+        a.let_n = std::min(g_let_pub_n.load(), a.let.size());
+        static_assert(std::tuple_size_v<decltype(a.let)> == std::tuple_size_v<decltype(g_let_pub)>);
+        static_assert(std::tuple_size_v<decltype(a.held)> == std::tuple_size_v<decltype(g_held_pub)>);
+        for (std::size_t i = 0; i < a.let.size(); ++i) a.let[i] = i < a.let_n ? g_let_pub[i].load() : 0;
+        a.held_n = std::min(g_held_pub_n.load(), a.held.size());
+        for (std::size_t i = 0; i < a.held.size(); ++i) a.held[i] = i < a.held_n ? g_held_pub[i].load() : 0;
+        const std::uint64_t since = g_held_since_pub.load();
+        a.held_ms = since == 0 || since > now ? -1 : static_cast<std::int64_t>((now - since) / 1000);
+        a.made = g_made_pub.load();
+        a.drive_phase = drive_phase;
+        const std::uint64_t start = PendingStart(Within(g_q_last_us.load(), now, kQuestionUs));
+        const std::uint64_t waited = start != 0 && now >= start ? now - start : 0;
+        a.waited_ms = waited / 1000;
+        a.cap = waited >= kHoldPendingMaxUs && g_hold_held_for.load() != start;
+        return AnswerLine(a);
+    } catch (...) {
+        return {};
+    }
+}
+
+std::uint64_t QuestionStartUs() noexcept {
+    return g_q_start_us.load();
 }
 
 bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept {

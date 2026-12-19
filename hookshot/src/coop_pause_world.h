@@ -23,6 +23,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -185,13 +186,23 @@ constexpr MenuGate GateFor(MenuKind k, bool tail, bool event_menu) {
 // plan lets the hold go again at the next update. The state the game was made for (design-pause-run-v2 4.4: 'title:
 // pause as the game does'), begun at the question instead of at the load. Option off, solo, co-op idle: none of this
 // runs (nothing was let go).
-// Step 2, decided in the design (only if T2/T3 still hang): the latch begins when the System PAGE is in front.
-inline constexpr bool kHoldAtSystemPage = false;
+// fix-title-stuck-root-0144 (reports/rca-title-stuck-hold-fails-0144.md): step 2 ships. The latch begins when the System
+// PAGE is in front (the pad's way: the menu's holds are taken back before Title Screen is pressed), and once the page's
+// question was answered No the page asks no more until it is left (the world behind moves again at once).
+inline constexpr bool kHoldAtSystemPage = true;
 inline constexpr int kSystemPageCategory = 5;                // the + menu's System page (coop_pause_tab.h kSystemPage)
 inline constexpr std::uint64_t kQuestionUs = 400000;          // a question / the pages count as up this long after an update
-inline constexpr std::uint64_t kHoldPendingMaxUs = 1000000;   // the answer waits for the hold at most this long a question
-inline constexpr unsigned kHeldUpdates = 2;                   // the hold seen in force this many updates: the answer goes
-inline constexpr unsigned kTakenLeftUpdates = 30;             // a hold we took, still held this long after the menu: let go
+inline constexpr std::uint64_t kHoldPendingMaxUs = 8000000;   // the answer waits for held-and-quiet at most this long
+inline constexpr unsigned kHeldUpdates = 2;                   // held and quiet this many updates: the answer goes
+inline constexpr std::uint64_t kQuietMs = 1000;               // quiet: no actor made in this window (CoopObjects::MadeLately)
+// fix-title-stuck-quiet-0144: HELD FLOOR: every let-go key held without a break at least this long (the re-make loop
+// stops at the hold at once, 4 of 4 runs; design-title-stuck-quiet-0144). The rule that decides; the made count (always
+// on, from the share scan) only catches "keys held but the world still makes actors".
+inline constexpr std::uint64_t kHeldFloorUs = 1000000;
+inline constexpr unsigned kNoPagesUpdates = 2;                // the pages' state-2 updates after the question's last: No
+// A trip with no drive of ours (the pad's yes) that brought no title: our taken holds are let go this long after the
+// latch and the menu went (coop_pause_tab.h kAnsweredMaxMs, 20 s: the same wait; static_assert in the pause tab module).
+inline constexpr std::uint64_t kTripMaxUs = 20000000;
 inline bool Within(std::uint64_t last_us, std::uint64_t now_us, std::uint64_t span_us) {
     return last_us != 0 && now_us >= last_us && now_us - last_us <= span_us;
 }
@@ -200,19 +211,27 @@ inline bool Within(std::uint64_t last_us, std::uint64_t now_us, std::uint64_t sp
 constexpr bool HoldAsks(bool at_page, bool question_up, bool system_page) {
     return question_up || (at_page && system_page);
 }
+// fix-title-stuck-root-0144 item 5: the question answered No: the pages updated in state 2 at least kNoPagesUpdates
+// times since the question's last update (QuestionSeen counts from 0). A yes shuts the menu (state 3: the count starts
+// again) or no pages update comes: never No.
+constexpr bool PagesSayNo(unsigned state2_after_question) {
+    return state2_after_question >= kNoPagesUpdates;
+}
 // The latch, one condition for every System question. On: asked with the + / - menu (kMenu) in front. Stays on after
-// the question went while the menu is not open (closing, state 3: the answer was yes) and through its tail. Off: the
-// question gone with the menu still open (No / B), another kind in front, or no menu past the tail. `menu_open`: the
-// pages read open (state 2) lately. (Plan kIdle clears it: the module.)
-constexpr bool TitleHoldNow(bool was, bool asked, MenuKind k, bool tail, bool menu_open) {
-    if (k == MenuKind::kMenu) return asked || (was && !menu_open);
+// the question went while the pages do not say No (a yes: closing, state 3, or no pages update) and through its tail.
+// Off: the pages say No with the menu still open, another kind in front, or no menu past the tail. `said_no`:
+// PagesSayNo. (Plan kIdle clears it: the module.)
+constexpr bool TitleHoldNow(bool was, bool asked, MenuKind k, bool tail, bool said_no) {
+    if (k == MenuKind::kMenu) return asked || (was && !said_no);
     if (k == MenuKind::kNone) return was && tail;
     return false;
 }
-// The answer (the player's A on the question, our drive's press) waits while the hold is not yet in force: `live` (in
-// force, not fallen back), the question up under the + menu, the hold not yet seen in force for kHeldUpdates updates (or
-// the world still runs), the take not failed, and at most kHoldPendingMaxUs since the question came (then it passes, as
-// before; phase 1's honest cancel stays the net).
+// The answer (the player's A on System's buttons or its question, our drive's press) waits while the world is not yet
+// held and quiet: `live` (in force, not fallen back), System's page or question up under the + menu, not `held_seen`
+// (TitleHold::After: every key this menu let go held again, all of them without a break for kHeldFloorUs, and no
+// actor made in kQuietMs, for kHeldUpdates updates),
+// the take not failed, and less than kHoldPendingMaxUs since the wait began (then it passes; the phase 0 line says so,
+// and phase 1's honest cancel stays the net).
 constexpr bool HoldPending(bool live, bool question_under_menu, bool held_seen, bool take_failed, std::uint64_t since_us) {
     return live && question_under_menu && !held_seen && !take_failed && since_us < kHoldPendingMaxUs;
 }
@@ -220,59 +239,94 @@ constexpr bool HoldPending(bool live, bool question_under_menu, bool held_seen, 
 // The per-update state of the hold at System's question (the module's game thread, inside OnScreen's turn).
 class TitleHold {
 public:
-    // The menu came up: the key its release lets go is learned anew.
-    void MenuUp() { let_key_ = 0; }
-    // This menu's release let `key` go (only with a menu kind in front): the hold to take back.
-    void LetGo(std::uint32_t key) { let_key_ = key; }
-    // A new question (its first update): its take, its wait and its failure start again.
-    void NewQuestion() { took_ = false, failed_ = false, held_updates_ = 0, held_seen_ = false; }
+    static constexpr std::size_t kKeys = kMenuHolds.size();
+    // A menu came up after none for longer than the tail (fix-title-stuck-root-0144 item 4): the keys its release lets
+    // go are learned anew.
+    void MenuUp() { let_ = {}, let_n_ = 0, held_since_us_ = 0; }
+    // This menu's release let `key` go (only with a menu kind in front): every such key is kept (item 2), never replaced.
+    void LetGo(std::uint32_t key) {
+        if (key == 0 || Has(let_, let_n_, key) || let_n_ >= kKeys) return;
+        let_[let_n_++] = key;
+    }
+    // A new question (its first update): its takes, its wait and its failure start again.
+    void NewQuestion() { tried_ = {}, failed_ = false, held_updates_ = 0, held_seen_ = false; }
     // The latch at this update; true when it changed. `world_ran`: WorldRuns before this update (the picture stays live
     // under the latch only if the world ran when it came on).
-    bool Latch(bool in_force, bool asked, MenuKind k, bool tail, bool menu_open, bool world_ran) {
-        const bool now = in_force && TitleHoldNow(on_, asked, k, tail, menu_open);
+    bool Latch(bool in_force, bool asked, MenuKind k, bool tail, bool said_no, bool world_ran) {
+        const bool now = in_force && TitleHoldNow(on_, asked, k, tail, said_no);
         if (now == on_) return false;
         on_ = now;
-        if (on_) took_ = false, held_updates_ = 0, held_seen_ = false, picture_ = world_ran;
-        else picture_ = false;
+        if (on_) tried_ = {}, held_updates_ = 0, held_seen_ = false, picture_ = world_ran;
+        else picture_ = false, held_seen_ = false, held_updates_ = 0;
         return true;
     }
-    // kTake wanted: the latch on, a key this menu let go, not yet taken under this latch, no failure this question, the
-    // key not held now (already above 0: nothing, never 2).
-    bool WantsTake(const Snapshot& s) const {
-        if (!on_ || let_key_ == 0 || took_ || failed_ || !s.ok) return false;
-        for (const Hold& h : s.held) {
-            if (h.key == let_key_) return false;
+    // kTake wanted: the next key this menu let go that reads 0 and is not yet tried under this latch / question (0:
+    // none); the latch on, no failure. One key per update (already above 0: nothing, never 2).
+    std::uint32_t WantsTake(const Snapshot& s) const {
+        if (!on_ || failed_ || !s.ok) return 0;
+        for (std::size_t i = 0; i < let_n_; ++i) {
+            if (!tried_[i] && !HeldIn(s, let_[i])) return let_[i];
         }
-        return true;
+        return 0;
     }
-    // The take's outcome (once per latch: the game's own release at the menu's close then finds 1 and lets it go).
-    void Taken(bool yes, bool failed) {
-        took_ = true;
+    // The take's outcome for `key` (once per latch / question each).
+    void Taken(std::uint32_t key, bool yes, bool failed) {
+        for (std::size_t i = 0; i < let_n_; ++i) {
+            if (let_[i] == key) tried_[i] = true;
+        }
         if (failed) failed_ = true;
-        if (yes) taken_key_ = let_key_, taken_updates_ = 0, taken_ever_ = true;
+        if (yes && !Has(taken_, taken_n_, key) && taken_n_ < kKeys) taken_[taken_n_++] = key, taken_ever_ = true;
     }
-    // After the plan, with this update's snapshot: the hold seen in force (no world running), and the guard's count of
-    // a hold we took that is still held with no latch and no menu. Returns the key to let go once (0: none).
-    std::uint32_t After(const Snapshot& s, bool world_runs, bool menu_up) {
-        if (on_ && s.ok && !s.held.empty() && !world_runs) {
+    // What After reads besides the snapshot (the module: OnScreen's update and its Reads).
+    struct AfterIn {
+        bool world_runs = false;     // menu up, a hold let go, nothing holding the world
+        bool menu_up = false;        // a menu kind that lets go in front
+        int made_lately = 0;         // actors made in the last kQuietMs (CoopObjects::MadeLately)
+        int drive_phase = 0;         // our to-title drive (CoopPauseTab::ToTitlePhase)
+        bool question_up = false;    // System's question up (only an answer to it can start a trip to the title)
+        bool title_up = false;       // the title is up
+        std::uint64_t now_us = 0;
+    };
+    // After the plan, with this update's snapshot: held-and-quiet (item 3), and the holds we took (item 6): ours until
+    // the trip is over: the title up, our drive ended (it was on during this trip), or with no drive kTripMaxUs after
+    // the latch and the menu went; at once then when no question was up under the latch (the page's latch, the menu shut
+    // with B or by the game: no yes, no trip; a key a question let go earlier in this menu may have no claim of the
+    // game's left and would hold the world with no menu). Then each one still held is let go, one per update. Returns that key (0: none).
+    std::uint32_t After(const Snapshot& s, const AfterIn& in) {
+        const bool all_held = s.ok && !in.world_runs && AllHeld(s);
+        // fix-title-stuck-quiet-0144: the stamp at which every let-go key last read held (none let go, our drive's
+        // menu held from its open: from the latch's first update); reset by a break, the latch off, MenuUp.
+        if (!(on_ && all_held)) held_since_us_ = 0;
+        else if (held_since_us_ == 0) held_since_us_ = in.now_us != 0 ? in.now_us : 1;
+        const bool floor = held_since_us_ != 0 && in.now_us >= held_since_us_ && in.now_us - held_since_us_ >= kHeldFloorUs;
+        if (on_ && all_held && floor && in.made_lately == 0) {
             if (++held_updates_ >= kHeldUpdates) held_seen_ = true;
         } else if (on_) {
-            held_updates_ = 0;
+            held_updates_ = 0, held_seen_ = false;
         }
-        if (taken_key_ == 0) return 0;
-        bool held = false;
-        for (const Hold& h : s.held) held = held || h.key == taken_key_;
-        if (!held) {   // (let go: by the game's own release at the close, or ours after No)
-            taken_key_ = 0, taken_updates_ = 0;
+        // (a key the manager no longer holds: let go by the game's own release at the close, or ours after No)
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < taken_n_; ++i) {
+            if (s.ok && HeldIn(s, taken_[i])) taken_[n++] = taken_[i];
+        }
+        if (s.ok) taken_n_ = n;
+        if (taken_n_ == 0) {
+            trip_drive_ = false, trip_q_ = false, off_us_ = 0;
             return 0;
         }
-        if (on_ || menu_up) {
-            taken_updates_ = 0;
+        if (in.drive_phase >= 1) trip_drive_ = true;
+        if (on_ && in.question_up) trip_q_ = true;
+        if (on_ || in.menu_up) {
+            off_us_ = 0;
             return 0;
         }
-        if (++taken_updates_ < kTakenLeftUpdates) return 0;
-        const std::uint32_t key = taken_key_;
-        taken_key_ = 0, taken_updates_ = 0;
+        if (off_us_ == 0) off_us_ = in.now_us != 0 ? in.now_us : 1;
+        const bool over = in.title_up || (trip_drive_ ? in.drive_phase == 0
+                                                       : !trip_q_ || (in.now_us >= off_us_ && in.now_us - off_us_ >= kTripMaxUs));
+        if (!over) return 0;
+        const std::uint32_t key = taken_[0];
+        for (std::size_t i = 1; i < taken_n_; ++i) taken_[i - 1] = taken_[i];
+        --taken_n_;
         return key;
     }
     // Plan kIdle (the session ended, the host turned it off): everything goes.
@@ -282,14 +336,70 @@ public:
     bool HeldSeen() const { return held_seen_; }
     bool Failed() const { return failed_; }
     bool TakenEver() const { return taken_ever_; }   // (a take this question, for the phase 0 line)
-    std::uint32_t LetKey() const { return let_key_; }
-    std::uint32_t TakenKey() const { return taken_key_; }
+    std::size_t LetCount() const { return let_n_; }
+    std::uint32_t LetKey(std::size_t i = 0) const { return i < let_n_ ? let_[i] : 0; }
+    std::size_t TakenCount() const { return taken_n_; }
+    std::uint32_t TakenKey(std::size_t i = 0) const { return i < taken_n_ ? taken_[i] : 0; }
+    std::uint64_t HeldSinceUs() const { return held_since_us_; }   // (every let-go key held since: the phase 0 line)
 
 private:
-    bool on_ = false, picture_ = false, took_ = false, failed_ = false, held_seen_ = false, taken_ever_ = false;
-    std::uint32_t let_key_ = 0, taken_key_ = 0;
-    unsigned held_updates_ = 0, taken_updates_ = 0;
+    static bool Has(const std::array<std::uint32_t, kKeys>& a, std::size_t n, std::uint32_t key) {
+        for (std::size_t i = 0; i < n; ++i) {
+            if (a[i] == key) return true;
+        }
+        return false;
+    }
+    static bool HeldIn(const Snapshot& s, std::uint32_t key) {
+        for (const Hold& h : s.held) {
+            if (h.key == key) return true;
+        }
+        return false;
+    }
+    // Every key this menu let go reads held (none let go: the menu held from its open, as in solo).
+    bool AllHeld(const Snapshot& s) const {
+        for (std::size_t i = 0; i < let_n_; ++i) {
+            if (!HeldIn(s, let_[i])) return false;
+        }
+        return true;
+    }
+    bool on_ = false, picture_ = false, failed_ = false, held_seen_ = false, taken_ever_ = false, trip_drive_ = false,
+         trip_q_ = false;
+    std::array<std::uint32_t, kKeys> let_{}, taken_{};
+    std::array<bool, kKeys> tried_{};
+    std::size_t let_n_ = 0, taken_n_ = 0;
+    unsigned held_updates_ = 0;
+    std::uint64_t held_since_us_ = 0, off_us_ = 0;
 };
+
+// fix-title-stuck-root-0144 item 7: the phase 0 line at every answer to System's question (the pad's A or our drive's).
+struct AnswerState {
+    std::array<std::uint32_t, TitleHold::kKeys> let{};
+    std::size_t let_n = 0;
+    std::array<std::uint32_t, 8> held{};
+    std::size_t held_n = 0;
+    std::int64_t held_ms = -1;   // every let-go key held this long (-1: not held)
+    int made = -1;               // actors made in the last kQuietMs (-1: not read)
+    int drive_phase = 0;
+    std::uint64_t waited_ms = 0;
+    bool cap = false;            // passed at kHoldPendingMaxUs, not held and quiet
+};
+inline std::string AnswerLine(const AnswerState& a) {
+    const auto keys = [](const std::uint32_t* k, std::size_t n) {
+        std::string out;
+        char one[16];
+        for (std::size_t i = 0; i < n; ++i) {
+            std::snprintf(one, sizeof one, "0x%x", k[i]);
+            out += (out.empty() ? "" : " ") + std::string(one);
+        }
+        return out.empty() ? std::string("none") : out;
+    };
+    return "coop: pause world: title answer: keys let go " + keys(a.let.data(), a.let_n) + ", held " +
+           keys(a.held.data(), a.held_n) + ", held for " +
+           (a.held_ms < 0 ? std::string("no") : std::to_string(a.held_ms)) + " ms, actors made in the last 1 s: " +
+           (a.made < 0 ? std::string("not read") : std::to_string(a.made)) + ", drive phase " +
+           std::to_string(a.drive_phase) + ", waited " + std::to_string(a.waited_ms) + " ms" +
+           (a.cap ? " (the 8 s cap passed: answered without held-and-quiet)" : "");
+}
 
 // The take (SeqOneShotReleasePause's steps mirrored, as the game's own ask does them): every read BEFORE the count
 // moves (the notify, the hold array, the hold's key and count), then cas count 0 -> 1, then the manager's sub-object at
@@ -652,7 +762,19 @@ bool TestRelease(const std::string& index);
 // `kind_now`: which game menu is in front (row 199's test, and the quick-switch item menu), kNone when none; asked
 // inside the turn. Row 462: one turn at a time (the calls come on several of the game's threads at once): a call while
 // another thread has the turn, or nested in one on the same thread, skips (the next screen update is the retry).
-void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept;
+// fix-title-stuck-root-0144: `reads_now` (may be null: nothing read) gives what the module reads from outside it, once a
+// screen update, inside the turn: our to-title drive's phase (item 1: while it is on, no menu hold is let go), the title
+// up, actors made lately (held-and-quiet), and the strip's reads (the line when a "no menu" read under the open menu is
+// kept, item 4).
+struct Reads {
+    int drive_phase = 0;
+    bool title_up = false;
+    int made_lately = 0;
+    int strip_state = -1;
+    std::int64_t strip_ago_ms = -1;
+    bool menu_open = false;   // the menu manager's own menu_open (coop_hookshot.cpp's kind read)
+};
+void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)() = nullptr) noexcept;
 // A game menu is in front and the world runs under it (this menu's hold let go, nothing else holds the world): our
 // Link's input is held off (the input-off wrap) and PLAYER_STATUS sends neither in_menu nor paused. Any thread.
 bool WorldRuns() noexcept;
@@ -675,6 +797,11 @@ bool TitleHoldPending() noexcept;
 // For the phase 0 line: the latch on now, a hold taken back at the last question. Any thread.
 bool TitleHoldOn() noexcept;
 bool TitleHoldTaken() noexcept;
+// fix-title-stuck-root-0144 item 7: the phase 0 line for an answer given now (`drive_phase`: our drive's, 0 the pad's).
+// Any thread.
+std::string TitleAnswerLine(int drive_phase) noexcept;
+// The question's first update (0: none yet), to say the pad's answer once a question. Any thread.
+std::uint64_t QuestionStartUs() noexcept;
 // The ocarina's notes screen among `screens` (patch 0018's running screens, CoopMapPage::Menu::screens): OcarinaShows
 // on each screen's vtable and state, read from the game. Any thread.
 bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept;

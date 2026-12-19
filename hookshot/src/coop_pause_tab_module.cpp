@@ -3578,6 +3578,8 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
                 names += (names.empty() ? "" : ", ") + name;
                 if (name == "Pa_Button_00") yes = b;
             }
+            // fix-title-stuck-root-0144 item 7: the phase 0 line at the drive's answer
+            if (CoopPauseWorld::TitleHoldOn()) LOG_INFO(Core, "{}", CoopPauseWorld::TitleAnswerLine(g_drive.Phase()));
             std::uint64_t took = 0;
             const bool called = yes != 0 && Call(ctx, CoopModScreens::kButtonDecide, yes, 0, 0, 0, 0, &took);
             LOG_INFO(Core, "coop: pause tab: back to the title: the question's buttons {}: Title Screen (Pa_Button_00) "
@@ -3723,7 +3725,7 @@ std::uint64_t ToTitleStep() {
         LOG_INFO(Core, "coop: pause tab: back to the title: {}",
                  !out.hold       ? "on: the event or the map change ended"
                  : in.map_change ? "held: a map change is underway (the game's scene load or an event's map change)"
-                 : in.hold_pending ? "held: System's question waits for the world's hold (at most 1 s)"
+                 : in.hold_pending ? "held: System's question waits for the world held and quiet (at most 8 s)"
                                    : "held: an event runs (the pause menu opens after it)");
     }
     switch (out.line) {
@@ -3828,7 +3830,9 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         // kept from the game until that load has run (it deleted the map in the middle of the load). Solo: WorldRuns is
         // false, nothing is kept.
         // fix-title-stuck-session-world-0144: and in a session with the option in force, A on System's question waits
-        // until the world's hold under it is in force (hold_pending, at most 1 s a question; solo: never).
+        // until the world's hold under it is in force (hold_pending; solo: never).
+        // fix-title-stuck-root-0144 item 3: A on System's buttons too (the latch begins at the page), until every key the
+        // menu let go is held again and no actor was made in the last 1 s (at most 8 s).
         const bool world_runs = CoopPauseWorld::WorldRuns(), underway = CoopSceneFlow::Underway();
         const bool hold_pending = (in & kPadA) != 0 && CoopPauseWorld::TitleHoldPending();
         if ((in & kPadA) != 0 && ((underway && world_runs) || hold_pending)) {
@@ -3836,13 +3840,13 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             const bool system = g_pages_seen_page.load() == kSystemPage &&
                                 PagesUpFrom(g_pages_seen_ms.load(), now, g_pages_seen_present.load(), CoopFresh::Presents());
             const bool question = now - g_system_window_ms.load() < 400;
-            if (CoopSceneFlow::KeepMenuPick(world_runs, underway, system || question, hold_pending, question)) {
+            if (CoopSceneFlow::KeepMenuPick(world_runs, underway, system || question, hold_pending, system || question)) {
                 in &= ~kPadA;
                 static std::atomic<int> said{0}, said_hold{0};
                 if (!(world_runs && underway)) {
                     if (said_hold.fetch_add(1) % 600 == 0) {
                         LOG_INFO(Core, "coop: scene flow: A on System's question kept from the game: hold_pending (the "
-                                       "world's hold is not yet in force; at most 1 s)");
+                                       "world is not yet held and quiet; at most 8 s)");
                     }
                 } else if (said.fetch_add(1) == 0 || said.load() % 600 == 0) {
                     LOG_INFO(Core, "coop: scene flow: A on {} kept from the game: a map change is underway under the "
@@ -3850,6 +3854,13 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                              question ? "System's question" : "System's page");
                 }
             }
+        }
+        // fix-title-stuck-root-0144 item 7: the pad's answer to System's question (its A given to the game), once a question
+        if ((in & kPadA) != 0 && g_drive.Phase() == 0 && CoopPauseWorld::TitleHoldOn() &&
+            NowMs() - g_system_window_ms.load() < 400) {
+            static std::atomic<std::uint64_t> said_q{0};
+            const std::uint64_t q = CoopPauseWorld::QuestionStartUs();
+            if (q != 0 && said_q.exchange(q) != q) LOG_INFO(Core, "{}", CoopPauseWorld::TitleAnswerLine(0));
         }
         {
             std::uint64_t steps = kNoStep;
@@ -4364,6 +4375,14 @@ void CensusFromMenuState() noexcept {
 bool CharacterCustomizeOpen() noexcept { return g_snail_driven.load(); }
 
 int StripState() noexcept { return g_strip_state.load(); }
+
+// (the pause world's trip wait for a yes with no drive is the drive's own answered wait)
+static_assert(CoopPauseWorld::kTripMaxUs == kAnsweredMaxMs * 1000);
+
+std::int64_t StripAgoMs() noexcept {
+    const std::uint64_t seen = g_strip_seen_ms.load(), now = NowMs();
+    return seen == 0 ? -1 : seen >= now ? 0 : static_cast<std::int64_t>(now - seen);
+}
 
 bool GameMenuUp() noexcept {
     return MenuUpFrom(g_strip_state.load(), g_strip_seen_ms.load(), NowMs(), g_strip_seen_present.load(),
