@@ -38,7 +38,8 @@ with the v3 build.
 
 **Port to 4.2.0 (design-longshot-v420-port-0144, v0.15.0).** Each patch was replayed as one commit from v4.1.0 onto
 v4.2.0 and exported again; numbers and file names stay, and the module (`hookshot/src`) is unchanged. 0020 (minimap
-move) is gone: upstreamed by #3966, so patches-v4 holds 85 files (0001-0086 without 0020). 0052 is reduced: v4.2.0
+move) is gone: upstreamed by #3966, so patches-v4 holds 86 files (0001-0087 without 0020; 0087
+far-skip from dev replayed on 4.2.0). 0052 is reduced: v4.2.0
 takes the present lock itself (#3355), so the patch keeps only our own fence, the 5 s wait outside the lock, the
 step-named log line and the named device-lost. 0062 holds a whole call (4.2.0 makes a call's writes all or none,
 #3766) and refuses one that can never fit its queue. Tests moved (rule T): upstream deleted its `tests/` folder (#3754),
@@ -46,6 +47,11 @@ so the hunks of 0025, 0026, 0066, 0067 and 0075 on those files are dropped; a ch
 edited there, and our own proof stays in `tools/hookshot/tests` and the longshot-crates CI job. `hookshot/PIN-v4`
 lists v4.2.0 first, then v4.1.0 and v4.0.0, so players on any of the three update by delta. Rollback: the port lands
 on dev as one merge, so `git revert -m 1 <the port merge commit>` puts back PIN-v4, all patches, the kit and the tests.
+The longshot-crates job leaves out by exact name (`SKIP` in `tools/ci/longshot_crate_tests.py`) 4 upstream tests red
+on the unpatched v4.2.0 (Build 50438888507): api `the_aspect_ratio_and_the_output_resolution_move_each_other_from_the_menu`,
+longshot-game `a_benchmark_preset_fixes_the_graphics_tab` (no glslang: no crt row), modtool `every_example_passes_its_tests_5`
+(the whole shard, for expressions and statues) and `the_fps_counter_passes_its_tests_2`. At the next pin bump run them
+again and drop each that passes.
 
 ## 2. Install (design-longshot4-install)
 
