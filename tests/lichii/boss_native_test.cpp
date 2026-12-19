@@ -7489,6 +7489,35 @@ TEST_CASE("fix-twinrova-watch-cuts-beam-0144: the move she was taken over in, he
 
 namespace {
 
+// fix-twinrova-hostquit-koume-hangs-0144: the first call that is no sister's after-attack put (each put answered
+// taken), with the frames stepped and the puts made before it; nothing in 10 frames: no call.
+struct AfterPuts {
+    int frames = 0;
+    int puts = 0;
+    std::optional<CoopPuppet::Call> call;
+};
+AfterPuts FirstCallAfterPuts(Table& t, FakeGuest& g) {
+    AfterPuts r;
+    while (r.frames < 10) {
+        ++r.frames;
+        r.call = t.Step(g, false, 0, kMain);
+        if (!r.call) {
+            continue;
+        }
+        std::int32_t verb = 0;
+        g.Read(kBlock + addr::kReqVerb, &verb, 4);
+        if (r.call->function == kMain + addr::kRequestActionVerb && verb == Table::kSisterAfterAttackVerb) {
+            ++r.puts;
+            CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+            g.bytes.erase(kBlock + addr::kReqVerb);
+            r.call.reset();
+            continue;
+        }
+        break;
+    }
+    return r;
+}
+
 // build-twinrova-midbeam-0144: a sister (Koume by default) as the ip20 A excerpt shows her.
 Boss SisterAt(Role role, const char* animation, bool attacking, float x, const char* name = "Enemy_DungeonBoss_Koume",
               std::uint64_t actor = kActor, std::uint64_t bsa = kBsa) {
@@ -7578,15 +7607,19 @@ TEST_CASE("build-twinrova-midbeam-0144: a sister made ours mid-beam, flying unde
     KoumeMadeOursMidBeam(t, g);
     float x = 15.0f;
     int frame = 0;
-    std::vector<int> stuck_at, call_at, clear_at;
+    std::vector<int> stuck_at, call_at, clear_at, put_at;
     std::vector<std::string> stuck_notes;
     std::uint64_t last_stuck = 0;
     for (; frame < 2700; ++frame) {
         x += 0.05f;  // (her Fly move carries her)
         const auto f = MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", false, x)});
-        if (!f.calls.empty()) {
-            call_at.push_back(frame);
-            CHECK(f.functions == std::vector<std::uint64_t>{kMain + addr::kSetBrainVerb});
+        for (const std::uint64_t fn : f.functions) {
+            if (fn == kMain + addr::kSetBrainVerb) {
+                call_at.push_back(frame);
+            } else {
+                CHECK(fn == kMain + addr::kRequestActionVerb);  // (fix-twinrova-hostquit-koume-hangs-0144: verb 40 first)
+                put_at.push_back(frame);
+            }
         }
         if (!f.clears.empty()) {
             CHECK(f.clears == std::vector<std::uint64_t>{kActor});
@@ -7601,22 +7634,27 @@ TEST_CASE("build-twinrova-midbeam-0144: a sister made ours mid-beam, flying unde
     CAPTURE(stuck_at);
     CAPTURE(call_at);
     // Her take-over's own re-choice waits kUnlockWaitSteps for its lock clear (taken at the take-over).
-    REQUIRE(call_at.size() == 3);
+    // (fix-twinrova-hostquit-koume-hangs-0144: each re-choice after kAfterAttackSteps puts of verb 40; after the cap
+    // her start play and one more round: a 4th re-choice, a 3rd restart.)
+    REQUIRE(call_at.size() == 4);
+    CHECK(put_at.size() == 4 * Table::kAfterAttackSteps);
     CHECK(call_at[0] < static_cast<int>(Table::kUnlockWaitSteps));
     // kTakeoverStillSteps frames in the copied loop with no attack of hers, counted from her re-choice's answer.
-    REQUIRE(stuck_at.size() == 2);
+    REQUIRE(stuck_at.size() == 3);
     CHECK(stuck_at[0] - call_at[0] == static_cast<int>(Table::kTakeoverStillSteps));
-    CHECK(clear_at == std::vector<int>{stuck_at[0], stuck_at[1]});
-    // (her brain verb waits kUnlockWaitSteps Steps for the clear; the stuck frame's own Step is the first of them)
-    CHECK(call_at[1] - stuck_at[0] == static_cast<int>(Table::kUnlockWaitSteps) - 1);
+    CHECK(clear_at == std::vector<int>{stuck_at[0], stuck_at[1], stuck_at[2]});
+    // (her brain verb waits for the clear and her after-attack puts: the stuck frame's own Step reads her own ask,
+    // then kAfterAttackSteps frames of puts)
+    CHECK(call_at[1] - stuck_at[0] == static_cast<int>(Table::kAfterAttackSteps) + 1);
     CHECK(stuck_at[1] - call_at[1] == static_cast<int>(Table::kTakeoverStillSteps));
-    CHECK(call_at[2] - stuck_at[1] == static_cast<int>(Table::kUnlockWaitSteps) - 1);
-    CHECK(t.Totals().takeover_stuck == 2);  // (the cap: the sisters' 45-s net is next)
+    CHECK(call_at[2] - stuck_at[1] == static_cast<int>(Table::kAfterAttackSteps) + 1);
+    CHECK(t.Totals().takeover_stuck == 3);  // (the cap, a start play, one more round; then the sisters' 45-s net)
+    CHECK(t.Totals().takeover_start_plays == 2);
     CHECK(t.Totals().idle_stuck == 0);
     CHECK(HasNote(stuck_notes, "Enemy_DungeonBoss_Koume: take-over stuck: restarted ('BeamAttack_Loop' held 180 "
                                "frames since it was made ours mid-attack, no attack of her own, "));
-    CHECK(HasNote(stuck_notes, "lock cleared, its AI chooses again (1 of 2)"));
-    CHECK(HasNote(stuck_notes, "lock cleared, its AI chooses again (2 of 2)"));
+    CHECK(HasNote(stuck_notes, "lock cleared, its after-attack verb 40 goes in first, its AI chooses again (1 of 2)"));
+    CHECK(HasNote(stuck_notes, "lock cleared, its after-attack verb 40 goes in first, its AI chooses again (2 of 2)"));
 }
 
 TEST_CASE("build-twinrova-midbeam-0144: her own beam in the copied loop is never cut, still or moving") {
@@ -7685,8 +7723,8 @@ TEST_CASE("build-twinrova-midbeam-0144: handed away and back mid-beam: counted a
     for (int frame = 0; frame < 2700 && first < 0; ++frame) {
         x += 0.05f;
         const auto f = MidBeamStep(t, g, {SisterAt(Role::owner, "BeamAttack_Loop", false, x)});
-        if (!f.calls.empty() && answered < 0) {
-            answered = frame;
+        if (answered < 0 && std::count(f.functions.begin(), f.functions.end(), kMain + addr::kSetBrainVerb) > 0) {
+            answered = frame;  // (her re-choice; fix-twinrova-hostquit-koume-hangs-0144: after her verb-40 puts)
         }
         if (t.Totals().takeover_stuck == 1) {
             first = frame;
@@ -7769,6 +7807,8 @@ TEST_CASE("build-twinrova-midbeam-0144: merged Twinrova, Phantom Ganon, Gohma ke
         CHECK(HasNote(notes, "starts over as ours (row 178)"));
         CHECK(t.Totals().takeover_stuck == 0);
         CHECK_FALSE(HasNote(notes, "take-over stuck"));
+        CHECK(t.Totals().after_attack_puts == 0);  // (fix-twinrova-hostquit-koume-hangs-0144: sisters only)
+        CHECK(t.TakeStartPlays().empty());
     }
 }
 
@@ -8117,23 +8157,20 @@ TEST_CASE("build-twinrova-sister-rechoose-0144: a sister made ours mid-attack ch
             for (const auto& n : t.TakeNotes()) notes += n + " | ";
             CAPTURE(notes);
             CHECK((notes.find("starts over as ours (row 178)") != std::string::npos) == !sister);
-            CHECK((notes.find("made ours mid-attack (verb 121): her attack was her old manager's order, its AI "
-                              "chooses again, nothing started over") != std::string::npos) == sister);
+            CHECK((notes.find("made ours mid-attack (verb 121): her attack was her old manager's order, its after-attack "
+                              "verb 40 goes in first, then its AI chooses again") != std::string::npos) == sister);
             CHECK(t.TakeLockClears() ==
                   (sister && !session_end ? std::vector<std::uint64_t>{kActor} : std::vector<std::uint64_t>{}));
             g.bytes.erase(kBlock + addr::kReqVerb);  // (the block is written again)
-            int frames = 0;
-            std::optional<CoopPuppet::Call> c;
-            while (!c && frames < 10) {
-                ++frames;
-                c = t.Step(g, false, 0, kMain);
-            }
+            const auto [frames, puts, c] = FirstCallAfterPuts(t, g);
             REQUIRE(c);
             CHECK(c->function == kMain + (sister ? addr::kSetBrainVerb : addr::kRequestActionVerb));
             CHECK(c->x[0] == kBsa);
             // (her brain verb waits for the lock clear, as row 325's; fix-boss-takeover-edges-0145: at a session's end
-            // too, its clear then handed out by EndSession itself, so TakeLockClears is empty above)
-            CHECK(frames == (sister ? static_cast<int>(Table::kUnlockWaitSteps) : 1));
+            // too, its clear then handed out by EndSession itself, so TakeLockClears is empty above;
+            // fix-twinrova-hostquit-koume-hangs-0144: and for her after-attack verb's kAfterAttackSteps puts)
+            CHECK(puts == (sister ? static_cast<int>(Table::kAfterAttackSteps) : 0));
+            CHECK(frames == (sister ? static_cast<int>(Table::kAfterAttackSteps) + 2 : 1));
             CHECK_FALSE(t.Step(g, true, sister ? 0 : addr::kActionTaken, kMain));
             CHECK(t.Totals().owner_rechosen == (sister ? 1u : 0u));
             CHECK(t.Totals().owner_restarted == (sister ? 0u : 1u));
@@ -8259,14 +8296,10 @@ TEST_CASE("fix-boss-takeover-edges-0145: a sister copy mid-beam at the session's
         CHECK(notes.find("the session ended mid-fight") != std::string::npos);
         // Her re-choice waits for the clear (kUnlockWaitSteps), then is made once.
         g.bytes.erase(kBlock + addr::kReqVerb);
-        int frames = 0;
-        std::optional<CoopPuppet::Call> c;
-        while (!c && frames < 10) {
-            ++frames;
-            c = t.Step(g, false, 0, kMain);
-        }
+        const auto [frames, puts, c] = FirstCallAfterPuts(t, g);
         REQUIRE(c);
-        CHECK(frames == (sister ? static_cast<int>(Table::kUnlockWaitSteps) : 1));
+        CHECK(puts == (sister ? static_cast<int>(Table::kAfterAttackSteps) : 0));  // (fix-twinrova-hostquit-koume-hangs-0144)
+        CHECK(frames == (sister ? static_cast<int>(Table::kAfterAttackSteps) + 2 : 1));
         CHECK_FALSE(t.Step(g, true, sister ? 0 : addr::kActionTaken, kMain));
         for (int i = 0; i < 5; ++i) CHECK_FALSE(t.Step(g, false, 0, kMain));
         // The next session: a fresh take-over queues its own, nothing from before.
@@ -8781,4 +8814,175 @@ TEST_CASE("native boss: copy asleep: an owner entry read as asleep runs as today
     solo.Publish({});
     CHECK(Drive(solo, g, 50).calls == 0);
     CHECK(solo.TakeNotes().empty());
+}
+
+
+// fix-twinrova-hostquit-koume-hangs-0144 (rca-twinrova-hostquit-koume-hangs-0144, logs keep-ip33-twinrova).
+namespace {
+
+struct HangFrame {
+    std::vector<std::uint64_t> functions;
+    std::vector<std::int32_t> put_verbs;  // (the verb each action request wrote)
+    std::vector<std::uint64_t> clears;
+    std::vector<std::pair<std::uint64_t, std::string>> plays;
+    std::vector<std::string> notes;
+};
+
+HangFrame HangStep(Table& t, FakeGuest& g, const Boss& b) {
+    HangFrame f;
+    t.Publish({b});
+    f.clears = t.TakeLockClears();
+    f.plays = t.TakeStartPlays();
+    for (auto c = t.Step(g, false, 0, kMain); c;) {
+        f.functions.push_back(c->function);
+        const bool brain = c->function == kMain + addr::kSetBrainVerb;
+        if (!brain) {
+            std::int32_t verb = 0;
+            g.Read(kBlock + addr::kReqVerb, &verb, 4);
+            f.put_verbs.push_back(verb);
+        }
+        c = t.Step(g, true, brain ? 0 : addr::kActionTaken, kMain);
+        REQUIRE(f.functions.size() < 4);
+    }
+    f.notes = t.TakeNotes();
+    return f;
+}
+
+// hostquit-game-out-B.txt:15795-15801: Koume's copy in 'BeamAttack_Charge_Loop', verb 121 put in, attacking on; made
+// ours, her attack ends, her own AI asks verb 4 (Fly, changed 1 by plug) in the take-over frame.
+HangFrame KoumeMadeOursFlying(Table& t, FakeGuest& g) {
+    SistersMidBeamCopies(t, g, {{"Enemy_DungeonBoss_Koume", kActor, kBsa}});
+    HangFrame f = HangStep(t, g, SisterAt(Role::owner, "BeamAttack_Charge_Loop", true, 15.0f));
+    CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(4, kNode), true, false));
+    return f;
+}
+
+}  // namespace
+
+TEST_CASE("fix-twinrova-hostquit-koume-hangs-0144: made ours mid-beam, her own AI flying: verb 40 goes in first (B:15795)") {
+    FakeGuest g;
+    Table t;
+    const HangFrame takeover = KoumeMadeOursFlying(t, g);
+    CHECK(HasNote(takeover.notes, "Enemy_DungeonBoss_Koume: made ours mid-attack (verb 121): her attack was her old "
+                                  "manager's order, its after-attack verb 40 goes in first, then its AI chooses again"));
+    CHECK(takeover.functions.empty());
+    CHECK(takeover.clears == std::vector<std::uint64_t>{kActor});
+    // (frame, call): what each frame after the take-over called, the animation left copied (B:15813 on).
+    std::vector<std::pair<int, std::int32_t>> calls;  // (verb put in; -1: the brain call)
+    for (int frame = 1; frame < 12; ++frame) {
+        const HangFrame f = HangStep(t, g, SisterAt(Role::owner, "BeamAttack_Charge_Loop", false, 15.0f));
+        std::size_t put = 0;
+        for (const std::uint64_t fn : f.functions) {
+            calls.emplace_back(frame, fn == kMain + addr::kSetBrainVerb ? -1 : f.put_verbs.at(put++));
+        }
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(4, kNode), false, false));
+    }
+    CAPTURE(calls);
+    REQUIRE(calls.size() == 3);
+    // Her after-attack verb in two frames (kAfterAttackSteps), then her re-choice (her lock clear's wait is over).
+    CHECK(calls[0].second == Table::kSisterAfterAttackVerb);
+    CHECK(calls[1].second == Table::kSisterAfterAttackVerb);
+    CHECK(calls[1].first == calls[0].first + 1);
+    CHECK(calls[2].second == -1);
+    CHECK(calls[2].first == calls[1].first + 1);
+    CHECK(calls[2].first >= static_cast<int>(Table::kUnlockWaitSteps));
+    CHECK(t.Totals().after_attack_puts == 2);
+    CHECK(t.Totals().owner_restarted == 0);
+}
+
+TEST_CASE("fix-twinrova-hostquit-koume-hangs-0144: her animation leaves the copied move: the put ends, re-choice next") {
+    FakeGuest g;
+    Table t;
+    KoumeMadeOursFlying(t, g);
+    std::vector<std::pair<int, std::int32_t>> calls;
+    for (int frame = 1; frame < 8; ++frame) {
+        // ('Wait' after the first put, as B:17752: the game took verb 40)
+        const bool waited = !calls.empty();
+        const HangFrame f = HangStep(t, g, SisterAt(Role::owner, waited ? "Wait" : "BeamAttack_Charge_Loop", false, 15.0f));
+        std::size_t put = 0;
+        for (const std::uint64_t fn : f.functions) {
+            calls.emplace_back(frame, fn == kMain + addr::kSetBrainVerb ? -1 : f.put_verbs.at(put++));
+        }
+    }
+    CAPTURE(calls);
+    REQUIRE(calls.size() == 2);
+    CHECK(calls[0].second == Table::kSisterAfterAttackVerb);
+    CHECK(calls[1] == std::pair<int, std::int32_t>{calls[0].first + 1, -1});
+    CHECK(t.Totals().after_attack_puts == 1);
+}
+
+TEST_CASE("fix-twinrova-hostquit-koume-hangs-0144: the copied move never changes: verb 40 each round, then one start play") {
+    FakeGuest g;
+    Table t;
+    KoumeMadeOursFlying(t, g);
+    std::vector<int> brain_at, put_at, play_at;
+    std::vector<std::string> notes;
+    auto run = [&](int from, int to) {
+        for (int frame = from; frame < to; ++frame) {
+            const HangFrame f = HangStep(t, g, SisterAt(Role::owner, "BeamAttack_Charge_Loop", false, 15.0f + frame * 0.05f));
+            for (const std::uint64_t fn : f.functions) {
+                (fn == kMain + addr::kSetBrainVerb ? brain_at : put_at).push_back(frame);
+            }
+            for (const std::int32_t v : f.put_verbs) {
+                CHECK(v == Table::kSisterAfterAttackVerb);
+            }
+            for (const auto& p : f.plays) {
+                CHECK(p == std::pair<std::uint64_t, std::string>{kActor, "Fly_Start"});
+                play_at.push_back(frame);
+            }
+            notes.insert(notes.end(), f.notes.begin(), f.notes.end());
+            CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(4, kNode), false, false));
+        }
+    };
+    run(1, 600);
+    CAPTURE(brain_at);
+    CAPTURE(put_at);
+    CAPTURE(play_at);
+    // The take-over's re-choice and 2 restarts, each after its two verb-40 puts; then exactly one start play.
+    REQUIRE(brain_at.size() == 3);
+    REQUIRE(put_at.size() == 6);
+    for (std::size_t i = 0; i < brain_at.size(); ++i) {
+        CHECK(put_at[2 * i] + 1 == put_at[2 * i + 1]);
+        CHECK(put_at[2 * i + 1] + 1 == brain_at[i]);
+    }
+    CHECK(t.Totals().takeover_stuck == 2);
+    REQUIRE(play_at.size() == 1);
+    CHECK(play_at[0] - brain_at[2] == static_cast<int>(Table::kTakeoverStillSteps));
+    CHECK(t.Totals().takeover_start_plays == 1);
+    CHECK(HasNote(notes, "lock cleared, its after-attack verb 40 goes in first, its AI chooses again (2 of 2)"));
+    CHECK(HasNote(notes, "Enemy_DungeonBoss_Koume: take-over stuck: its copied move ended by its start play (after 2 re-choices)"));
+    // One more round: a re-choice (verb 40 first) and one more start play, then the watch ends with a line.
+    run(600, 1400);
+    CHECK(t.Totals().takeover_stuck == 3);
+    REQUIRE(brain_at.size() == 4);
+    CHECK(put_at.size() == 8);
+    REQUIRE(play_at.size() == 2);
+    CHECK(play_at[1] - brain_at[3] == static_cast<int>(Table::kTakeoverStillSteps));
+    CHECK(HasNote(notes, "Enemy_DungeonBoss_Koume: take-over stuck: 'BeamAttack_Charge_Loop' still held after 2 "
+                         "re-choices and 2 start plays: the take-over watch ends (the sisters' net is next)"));
+}
+
+TEST_CASE("fix-twinrova-hostquit-koume-hangs-0144: her own AI asks her beam at the take-over: nothing put, never cut (A:25254)") {
+    FakeGuest g;
+    Table t;
+    SistersMidBeamCopies(t, g, {{"Enemy_DungeonBoss_Koume", kActor, kBsa}});
+    HangFrame takeover = HangStep(t, g, SisterAt(Role::owner, "BeamAttack_Charge_Loop", true, 15.0f));
+    CHECK(takeover.functions.empty());
+    CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(121, kNode), false, false));  // (A:25254: changed 0)
+    std::vector<std::string> notes;
+    std::size_t puts = 0;
+    std::size_t plays = 0;
+    for (int frame = 1; frame < 700; ++frame) {
+        // A:25260 'BeamAttack_Start' (ours), her own beam; then her Fly after her re-choice (A:25271).
+        const HangFrame f = HangStep(t, g, SisterAt(Role::owner, frame < 40 ? "BeamAttack_Start" : "Fly_Start", frame < 40, 15.0f + frame * 0.05f));
+        puts += f.put_verbs.size();
+        plays += f.plays.size();
+        notes.insert(notes.end(), f.notes.begin(), f.notes.end());
+    }
+    CHECK(puts == 0);
+    CHECK(plays == 0);
+    CHECK(HasNote(notes, "Enemy_DungeonBoss_Koume: her own AI asks her attack itself (verb 121): nothing put in first"));
+    CHECK_FALSE(HasNote(notes, "take-over stuck"));
+    CHECK(t.Totals().after_attack_puts == 0);
+    CHECK(t.Totals().takeover_start_plays == 0);
 }
