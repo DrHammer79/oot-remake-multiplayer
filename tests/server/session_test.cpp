@@ -5043,6 +5043,26 @@ TEST_CASE("fix-owner-bounce-0144: an enemy biting its owner's Link stays with it
   CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
 }
 
+TEST_CASE("fix-owner-bounce-guard-0144: the owner's enemy attacking another player's body goes to that player") {
+  // Issue 150 (docs/objects.md): 1's enemy picks 2's body in 1's game; its attack there does nothing. 1's guard holds
+  // its fight flag back (plain present), 2's copy claims: the chase rule hands it to 2 as before the bounce fix.
+  OwnerHarness h;
+  h.stand(1, 3);
+  h.stand(2, 3);
+  h.run(4 * kSecond);
+  h.clear();
+  claims_for(h, 3 * kSecond, {2}, {1});
+  REQUIRE(messages_to<HandoverAsk>(h, 1).size() == 1);
+  CHECK(messages_to<HandoverAsk>(h, 1)[0] == HandoverAsk{placed(7), 0, 2});
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  // 2's game fights its own Link and flags it; 1's copy still claims: it stays with 2.
+  h.clear();
+  claims_for(h, 120 * kSecond, {1, 2}, {});
+  CHECK(h.asks() == 0);
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+}
+
 TEST_CASE("report 37: an enemy is not handed back to the player who just gave it up for handover_back_us") {
   OwnerHarness h;
   h.stand(1, 34);

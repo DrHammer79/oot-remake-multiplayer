@@ -5158,6 +5158,7 @@ TEST_CASE("objects: fix-owner-bounce-0144, our enemy attacking near our Link sta
         float x = 3.0f;
         std::string name = "Enemy_Dekubaba";
         std::uint8_t owner = 1;  // 1 = ours (Tick's self)
+        std::optional<bool> aims_at_other;  // fix-owner-bounce-guard-0144: nullopt = slot 0 not read
     };
     auto run = [](const Opt& opt) {
         Sync sync;
@@ -5171,6 +5172,8 @@ TEST_CASE("objects: fix-owner-bounce-0144, our enemy attacking near our Link sta
             if (opt.owner != 1) sync.Receive(OwnerSample(id, opt.owner, t * kMs, opt.x, 2, "Attack"));
             Seen s = Acting(0x100, 0x11, 2, opt.x, "Attack", opt.name);
             s.attacking = opt.attacking;
+            s.aims_at_other = opt.aims_at_other;
+            if (opt.aims_at_other.value_or(false)) s.aim_player = 2;
             for (const auto& p : All<proto::ObjectPresent>(Tick(sync, t * kMs, {s}))) {
                 flags = p.objects[0].flags;
             }
@@ -5184,6 +5187,11 @@ TEST_CASE("objects: fix-owner-bounce-0144, our enemy attacking near our Link sta
     CHECK(run({.name = "Enemy_DungeonBoss_Gohma"}) == run({.attacking = false, .name = "Enemy_DungeonBoss_Gohma"}));
     // Not ours: the owner-side rule does not run.
     CHECK(run({.owner = 2}) == run({.attacking = false, .owner = 2}));
+    // fix-owner-bounce-guard-0144: its Target slot 0 names another player's body here (issue 150): no fight of ours,
+    // the chase rule must hand it on. Our Link, any other actor or no actor (false) and unread (nullopt): flagged.
+    CHECK_FALSE(run({.aims_at_other = true}));
+    CHECK(run({.aims_at_other = false}));
+    CHECK(run({.aims_at_other = std::nullopt}));
 }
 
 TEST_CASE("objects: fix-forest-painting-enemies-0144, a painting's Poe is never woken to us by our own picture manager") {

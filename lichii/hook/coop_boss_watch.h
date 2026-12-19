@@ -164,6 +164,38 @@ inline constexpr std::uint64_t kSetActorFromTargetInfo = 0x9df6c0;
 inline constexpr std::uint64_t kSetFromPerceiveData = 0x88eb10;
 }  // namespace aim_addr
 
+// The live actor an ActorLink in a Target slot names (kind, record and generation as read from the slot), read
+// through `read(at, out, size) -> bool` (the guest's Read). 0: no actor (kind not an actor, no record, generation -1
+// or stale); nullopt: a read failed. Shared by the boss aim watch (coop_boss_game.cpp) and the objects walk
+// (fix-owner-bounce-guard-0144: whom our attacking enemy goes at).
+template <class Read>
+std::optional<std::uint64_t> SlotLinkActor(std::uint8_t kind, std::uint64_t record, std::uint32_t generation,
+                                           Read&& read) {
+    if (kind != aim_addr::kKindActor || record == 0 || generation == 0xffffffffu) return 0;
+    std::uint32_t now = 0;
+    if (!read(record + aim_addr::kRecordGeneration, &now, 4)) return std::nullopt;
+    if (now != generation) return 0;
+    std::uint64_t actor = 0;
+    if (!read(record + aim_addr::kRecordActor, &actor, 8)) return std::nullopt;
+    return actor;
+}
+// The same for `actor`'s Target slot 0, from the actor itself ([[actor+0x270]+0x418]+0x28). nullopt: no Target
+// component or a read failed.
+template <class Read>
+std::optional<std::uint64_t> SlotZeroActor(std::uint64_t actor, Read&& read) {
+    namespace A = aim_addr;
+    std::uint64_t table = 0, target = 0, record = 0;
+    std::uint32_t generation = 0;
+    std::uint8_t kind = 0;
+    if (!read(actor + A::kActorComponents, &table, 8) || table == 0 || !read(table + A::kComponentTarget, &target, 8) ||
+        target == 0 || !read(target + A::kSlots + A::kSlotKind, &kind, 1) ||
+        !read(target + A::kSlots + A::kSlotLinkRecord, &record, 8) ||
+        !read(target + A::kSlots + A::kSlotLinkGeneration, &generation, 4)) {
+        return std::nullopt;
+    }
+    return SlotLinkActor(kind, record, generation, read);
+}
+
 inline constexpr std::uint64_t kAimSayEveryUs = 1'000'000;  // one line per boss per second
 inline constexpr std::uint32_t kAimContactLines = 16;       // each contact said up to this many per boss, then 2^n
 

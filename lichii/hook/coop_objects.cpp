@@ -764,6 +764,36 @@ bool ListActors(Reader& r, u64 main, std::vector<u64>& out, u64* head_out = null
 }
 
 // The walk's reads as a CoopPuppet::Guest, for CoopShotReflect's hit-list reading (no writes).
+// fix-owner-bounce-guard-0144: whom one of our attacking enemies goes at. Its Target slot 0 (the boss aim watch's read,
+// CoopBossWatch::SlotZeroActor) against the other players' bodies in our game (the list of coop_boss_game.cpp's aim
+// watch: real-Player copy, _Pvp bodies, pack puppet). Fills s.aims_at_other (nullopt: a read failed), s.aim_player and
+// s.aim_none (the slot names no actor).
+void ReadAimAtOther(Reader& r, u64 actor, u8 self, Seen& s) {
+    const auto target = CoopBossWatch::SlotZeroActor(
+        actor, [&r](std::uint64_t at, void* out, std::size_t size) { return r.Read(at, out, size); });
+    if (!target) {
+        return;
+    }
+    s.aim_none = *target == 0;
+    std::vector<CoopBossWatch::AimBody> bodies;
+    if (*target != 0) {
+        const auto& director = CoopPuppet::TheDirector();
+        for (u8 n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
+            if (n == self) {
+                continue;
+            }
+            for (const u64 body : {director.NativeDressedActor(n), director.LivePvpActor(n),
+                                   director.LivePvpParkedActor(n), director.LiveSeenActor(n)}) {
+                if (body != 0) {
+                    bodies.push_back({body, 0, n, false});
+                }
+            }
+        }
+    }
+    const auto who = CoopBossWatch::Classify(*target, OurLinkActor().value_or(0), bodies, &s.aim_player);
+    s.aims_at_other = who == CoopBossWatch::AimWho::copy || who == CoopBossWatch::AimWho::puppet;
+}
+
 class ReaderGuest final : public CoopPuppet::Guest {
 public:
     explicit ReaderGuest(Reader& r) : r_(r) {}
@@ -7231,6 +7261,12 @@ private:
                                 s.attacking = InAttackSequenceOf(a, bits, IsBossOrPart(s.name));
                                 s.own_attack = ba::IsAttack(bits);  // fix-boss-stall-waits-0143 (+ review: Interrupt now)
                                 NoteAttackEdge(a, s.name, *s.attacking, verbs, bits);
+                                // fix-owner-bounce-guard-0144: whom it attacks, only for an attacking plain enemy of
+                                // ours (Sync's owner fight flag; no read for the others: cost).
+                                if (*s.attacking && !IsBossOrPart(s.name) && sync_.Self() != 0 &&
+                                    sync_.OwnerOf(a).value_or(0) == sync_.Self()) {
+                                    ReadAimAtOther(r, a, sync_.Self(), s);
+                                }
                             }
                             if (move_probe_on_ && read && IsBossOrPart(s.name)) {  // row 287
                                 CoopMoveProbe::Seen seen;
