@@ -205,7 +205,7 @@ module owns the selection and the page wins over the window's focus.
 | 0032 settings | the game's own settings through the bridge (patch-v4 0019) |
 | 0037 Longshot Settings | the window opens Longshot's menu |
 | 0048 local co-op Field of view | none: undone 2026-12-08, every game keeps its player's own (the kit sets no `system/fov` entry) |
-| 0068 minimap on narrow pictures | patch-v4 0020 |
+| 0068 minimap on narrow pictures | upstreamed in Longshot 4.2.0 (#3966) |
 | 0072 restart | the module restarts through the kit (`coop_ui_restart.h`). Longshot's own Restart buttons go through its builder |
 
 ### UI 3: where the mod lives
@@ -247,7 +247,8 @@ attached on Linux yet.
 
 **2.3 Pads and split screen.** Per-game pad choice, extra local players and narrow pictures. A split game may be as
 narrow as 1:2: only when `HOS_ASPECT` is set, which the kit does for local games alone. v4 no longer has
-`HOS_OUTPUT_RES`; the kit adds `system/graphics:output_res` to the run's settings from the same size.
+`HOS_OUTPUT_RES`; the kit adds `system/graphics:output_res` to the run's settings from the same size. On v4.2.0
+`HOS_ASPECT` takes W:H, W/H or a number (the kit sends W:H).
 
 **2.4 Camera, 2.5 textures.** The module may turn the player camera (and keep it awake on the Customize page) and
 override live textures; the override is applied where the renderer reads guest memory.
