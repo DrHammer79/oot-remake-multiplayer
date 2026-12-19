@@ -65,6 +65,9 @@ class V4Test(unittest.TestCase):
         self.assertEqual(ENTRY + self.num("to"), EXIT)
         self.assertEqual(ENTRY + self.num("signature_offset"), 0x112B3DC)
         self.assertIn('+at = "jump"', self.text)
+        # (the row's engine name and args: the handler is only reached through them)
+        self.assertIn('+engine = "hos_coop_site_load_scene_no_map"', self.text)
+        self.assertIn('+args = ["x19:ptr:banc"]', self.text)
 
     def test_signature_and_guards_are_the_game_words(self):
         sig = re.search(r'^\+signature = "([0-9a-f ]+)"', self.text, re.M).group(1).split()
