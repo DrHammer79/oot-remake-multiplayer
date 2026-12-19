@@ -515,6 +515,8 @@ jobs:
         run: python tools/hookshot/tests/test_menu_pads_behind_v4.py -v
       - name: Patched v4 host compiles before a player's first start (host_compile_check_v4) tests
         run: python tools/hookshot/tests/test_host_compile_check_v4.py -v
+      - name: No new readers of the Longshot 3 series (design-v3-to-v4-test-move-0145) tests
+        run: python tools/tests/test_no_v3_reads.py -v
       - name: Draw jobs end their own command buffer on v4 (patches-v4 0059, row 1149) tests
         run: python tools/hookshot/tests/test_drawjob_own_cmdbuf_v4.py -v
       - name: Device-lost report names the work after the last write-back (patches-v4 0060) tests
@@ -1269,6 +1271,37 @@ jobs:
           "$z" -q -f --long=31 --patch-from=hookshot/PIN-v4 THIRD_PARTY_NOTICES.md -o "$RUNNER_TEMP/d.zst"
           "$z" -q -f -d --long=31 --patch-from=hookshot/PIN-v4 "$RUNNER_TEMP/d.zst" -o "$RUNNER_TEMP/d.out"
           cmp "$RUNNER_TEMP/d.out" THIRD_PARTY_NOTICES.md
+      # Longshot 4's source at hookshot/PIN-v4's commit with hookshot/patches-v4 (tools/ci/longshot_v4_tree.sh, the tree
+      # longshot-crates' cargo tests use too), kept in the Actions cache by PIN-v4 and the patches; the v4 twins of the
+      # Longshot 3 source tests below run on it (design-v3-to-v4-test-move-0145 P1-A; the v3 steps stay until P2-A)
+      - name: Longshot 4's source with patches-v4, from the cache
+        id: lsv4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/lsv4
+          key: lsv4-${{ hashFiles('hookshot/PIN-v4') }}-${{ hashFiles('hookshot/patches-v4/*.patch') }}
+      - name: Longshot 4's source with patches-v4
+        id: lsv4tree
+        run: bash tools/ci/longshot_v4_tree.sh "$RUNNER_TEMP/lsv4"
+      # (patches-v4 0009, from v3 0023 + 0076: the coop.null.* / coop.heapNull sites' handlers, cut out of coop_bridge.c
+      # and run; their Rust side is the sites crate's test in longshot-crates)
+      - name: patches-v4 0009's co-op guards on the patched v4 source
+        run: python3 -I -B tools/hookshot/null_guards_v4_test.py "$RUNNER_TEMP/lsv4" --cc gcc-12
+      # (patches-v4 0022, from v3 0008: the save folder switch through nn_fs.c, on Longshot's own nn_fs harness)
+      - name: patches-v4 0022's save folder switch on the patched v4 source
+        run: python3 -I -B tools/hookshot/save_remount_v4_test.py "$RUNNER_TEMP/lsv4" --cc gcc-12 --cxx g++-12
+      # (patches-v4 0023, from v3 0033: the microphones start SDL's audio once; hos_sdl.c with a stand-in SDL)
+      - name: patches-v4 0023's microphones start SDL's audio once on the patched v4 source
+        run: python3 -I -B tools/hookshot/sdl_audio_once_v4_test.py "$RUNNER_TEMP/lsv4" --cc gcc-12
+      # (patches-v4 0036, from v3 0061: the drawn write-back on both write histories; tools/hookshot/drawn_writeback/)
+      - name: patches-v4 0036's drawn write-back on the patched v4 source
+        run: python3 -I -B tools/hookshot/drawn_parts_v4_test.py "$RUNNER_TEMP/lsv4" --cxx g++-12
+      - name: Longshot 4's source with patches-v4, to the cache
+        if: ${{ !cancelled() && steps.lsv4tree.outcome == 'success' && steps.lsv4.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/lsv4
+          key: ${{ steps.lsv4.outputs.cache-primary-key }}
       # The kit's own puppet pack tool, run from the kit alone (python -I): every module build.py imports, every path a
       # module names (charsel/data, coopmenu/data, strings) and the data they read (as kit_pack_test.ps1 for Windows;
       # build.sh runs build.py from data/tools on the players' PCs).
@@ -1384,19 +1417,7 @@ jobs:
             sqb-dl-linux-x64-${{ steps.lsc.outputs.pin }}
             sqb-dl-linux-x64-
       - name: Longshot's source at PIN-v4's commit, with patches-v4
-        run: |
-          set -eu
-          commit=$(sed -n 's/^commit=//p' hookshot/PIN-v4)
-          mkdir -p "$W"
-          git init -q "$W/longshot"
-          cd "$W/longshot"
-          git remote add origin https://git.magicbean.dev/MagicBeanDev/Longshot.git
-          git fetch -q --filter=blob:none origin "$commit" || git fetch -q --filter=blob:none origin
-          git checkout -q "$commit"
-          for p in "$GITHUB_WORKSPACE"/hookshot/patches-v4/*.patch; do
-            echo "apply $(basename "$p")"
-            git apply --index --whitespace=nowarn "$p"
-          done
+        run: bash tools/ci/longshot_v4_tree.sh "$W/longshot"
       - name: Which crates
         run: python3 -I -B tools/ci/longshot_crate_tests.py "$W/longshot" --patches hookshot/patches-v4 --list
       - name: cargo test on each (a failure of any crate fails the job)
