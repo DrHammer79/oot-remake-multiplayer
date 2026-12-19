@@ -288,6 +288,16 @@ class Masking(unittest.TestCase):
                 ("[hos host] coop: bosses: Gohma: its own move made late was not taken by the game (3: its slot had taken a request this frame)", False),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
 
+    def test_teleport_stopped_connection_lost_filter36(self):
+        line = "[hos Presentation Thread] coop: teleport: stopped: the connection was lost"
+        self.assertEqual(pr.line_kind(line), "context")
+        self.assertFalse(pr.is_problem(line))
+        for other in ["coop: teleport: stopped: the new scene did not settle",
+                      "coop: teleport: stopped: your game got busy"]:
+            # (no problem word in them: they were never counted; the point is the new context rule leaves them alone)
+            self.assertNotEqual(pr.line_kind("[hos host] " + other), "context", other)
+        self.assertEqual(pr.line_kind("[hos host] warning: coop: teleport: stopped: the new scene did not settle: failed"), "problem")
+
     def test_refused_sends_lines_0144(self):
         head = "[hos host] coop: host: messages the server could not send: "
         for tail, routine in [
