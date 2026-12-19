@@ -164,6 +164,7 @@
 #include "coop_objects.h"
 #include "coop_brain_state.h"  // fix-528 phase 1: LogBossFight
 #include "coop_copy_gate.h"
+#include "coop_copy_awake.h"   // design-enemy-copy-awake-0145 phase 2 (patch 0101: the far-skip table)
 #include "coop_local_game.h"
 #include "coop_native_guard.h"
 #include "coop_native_player_game.h"
@@ -253,6 +254,7 @@
 #include "hos_coop_native_guard.h"
 #include "hos_coop_stance.h"
 #include "hos_coop_lift_prompt.h"
+#include "hos_coop_far_skip.h"   // design-enemy-copy-awake-0145 phase 2 (patch 0101 / patches-v4 0087)
 #include "hos_coop_seat_links.h"
 #include "hos_coop_copy_ctx.h"   // design-copy-context-0142 (patch 0089)
 #include "coop_copy_ctx.h"
@@ -4888,6 +4890,18 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         }
         return 1;
     }
+    case HOS_COOP_WORLD_CALC_SKIP_ASK:
+    case HOS_COOP_WORLD_LEVEL_SKIP_ASK: {  // (b: our C's uint32, in hookshot.exe's memory)
+        // design-enemy-copy-awake-0145 phase 2: the pre-calc's far test, asked only while we hold a copy (the held
+        // count the patch reads first). 1 = a copy we hold: its game takes the test's own "not far" exit.
+        auto* refuse = reinterpret_cast<std::uint32_t*>(static_cast<std::uintptr_t>(b));
+        const std::uint32_t site = event == HOS_COOP_WORLD_CALC_SKIP_ASK ? CoopCopyAwake::kSiteCalc
+                                                                         : CoopCopyAwake::kSiteLevel;
+        if (refuse != nullptr && CoopCopyAwake::TheTable().Ask(a, site)) {
+            *refuse = 1;
+        }
+        return 1;
+    }
     default:
         return 0;  // (a newer Hookshot's event this module does not know)
     }
@@ -7241,6 +7255,14 @@ COOP_HOOKSHOT_EXPORT const uint32_t* hos_coop_lift_prompt_word(void) {
 }
 static_assert(static_cast<uint32_t>(CoopLiftPrompt::Mode::none) == HOS_COOP_LIFT_PROMPT_NONE &&
               static_cast<uint32_t>(CoopLiftPrompt::Mode::carried) == HOS_COOP_LIFT_PROMPT_CARRIED);
+// design-enemy-copy-awake-0145 phase 2 (patch 0101 / patches-v4 0087, hos_coop_far_skip.h): the held count Hookshot
+// reads before it asks the far-skip events (0: never asked).
+COOP_HOOKSHOT_EXPORT const uint32_t* hos_coop_far_skip_words(void) {
+    CoopCopyAwake::TheTable().MarkLinked();  // (its game has the ask: holds are real from now on)
+    return CoopCopyAwake::TheTable().Word();
+}
+static_assert(CoopCopyAwake::kSiteCalc == HOS_COOP_FAR_SKIP_CALC && CoopCopyAwake::kSiteLevel == HOS_COOP_FAR_SKIP_LEVEL &&
+              HOS_COOP_FAR_SKIP_WORDS == 1);
 COOP_HOOKSHOT_EXPORT void hos_coop_stop(void) {
     static CoopBoundary::Site site{"hos_coop_stop"};
     CoopExportGuard::Guard(site, [&] {

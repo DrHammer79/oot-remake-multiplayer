@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// design-enemy-copy-awake-0145 phase 1: the hold rule (lichii/hook/coop_copy_awake.h), tests (a)-(k) of the design.
+// design-enemy-copy-awake-0145 phase 1: the hold rule (lichii/hook/coop_copy_awake.h), tests (a)-(k) of the design;
+// phase 2 (2026-12-19 a): only a present copy (state 4, no sleep reason) is held, and the far-skip table.
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -16,7 +17,7 @@ constexpr std::uint8_t kSelf = 1;
 constexpr std::uint64_t kWalkUs = 100'000;
 constexpr std::string_view kScene = "Field";
 
-// A copy of player 2's Tektite, 35 m away, asleep by the range reason only, in view.
+// A copy of player 2's Tektite, 35 m away, present (state 4) and far-skipped by its game, in view.
 Copy Tektite(std::uint64_t address = 0x1000, float metres = 35.0f) {
     Copy c;
     c.address = address;
@@ -27,8 +28,9 @@ Copy Tektite(std::uint64_t address = 0x1000, float metres = 35.0f) {
     c.move = "Wait";
     c.owner_place = Vec3{0.0f, 0.0f, metres};
     c.place = Vec3{0.0f, 0.0f, metres};
-    c.state = kStateAsleep;
-    c.mask = 1u << kRangeReason;
+    c.state = kStateAwake;
+    c.mask = 0;
+    c.requests = 0x2e241u;  // (the tester's 'gated (requests 0x2e241)')
     c.in_view = true;
     c.metres = metres;
     return c;
@@ -231,25 +233,45 @@ TEST_CASE("copy awake (g): owner rests or its LOD animation: never held") {
     CHECK_FALSE(r.Held(0x1000));
 }
 
-TEST_CASE("copy awake (h): another sleep reason in the mask: never held") {
-    Rule r;
-    std::uint64_t t = 1'000'000;
-    const auto lines = Walks(r, t, 3'000'000, [](std::uint64_t at) {
+TEST_CASE("copy awake (h): a sleep reason in the mask, or asleep (state 6): never held (phase 2)") {
+    for (const std::uint32_t mask : {1u << 7, 1u << kRangeReason, (1u << kRangeReason) | (1u << 7), 1u << 9}) {
+        Rule r;
+        std::uint64_t t = 1'000'000;
+        const auto lines = Walks(r, t, 3'000'000, [mask](std::uint64_t at) {
+            Copy c = Fought(at);
+            c.mask = mask;
+            return std::vector<Copy>{c};
+        });
+        CHECK(lines.empty());
+        CHECK_FALSE(r.Held(0x1000));
+    }
+    // A sleeper: state 6, whatever its mask (the range reason alone too: phase 1 held it, phase 2 never).
+    for (const std::uint32_t mask : {0u, 1u << kRangeReason}) {
+        Rule r;
+        std::uint64_t t = 1'000'000;
+        const auto lines = Walks(r, t, 3'000'000, [mask](std::uint64_t at) {
+            Copy c = Fought(at);
+            c.state = kStateAsleep;
+            c.mask = mask;
+            return std::vector<Copy>{c};
+        });
+        CHECK(lines.empty());
+        CHECK_FALSE(r.Held(0x1000));
+    }
+    // A held copy that the game puts to sleep is let go (2 s later, as any other reason).
+    Rule held;
+    std::uint64_t t = HoldOne(held);
+    const auto lines = Walks(held, t, t + kHoldOutUs + kWalkUs, [](std::uint64_t at) {
         Copy c = Fought(at);
-        c.mask = (1u << kRangeReason) | (1u << 7);
+        c.state = kStateAsleep;
         return std::vector<Copy>{c};
     });
-    CHECK(lines.empty());
-    CHECK_FALSE(r.Held(0x1000));
-    // Awake (mask 0) is a candidate: held.
+    CHECK(Has(lines, Line::Kind::let_go, Why::asleep));
+    CHECK_FALSE(held.Held(0x1000));
+    // Present with no reason (mask 0): a candidate, held.
     Rule awake;
     t = 1'000'000;
-    Walks(awake, t, 1'600'000, [](std::uint64_t at) {
-        Copy c = Fought(at);
-        c.state = kStateAwake;
-        c.mask = 0;
-        return std::vector<Copy>{c};
-    });
+    Walks(awake, t, 1'600'000, [](std::uint64_t at) { return std::vector<Copy>{Fought(at)}; });
     CHECK(awake.Held(0x1000));
 }
 
@@ -325,4 +347,158 @@ TEST_CASE("copy awake (k): 61 m from our Link: never held, and the view test") {
     CHECK(InView(m, {11.4f, 0.0f, 10.0f}));
     CHECK_FALSE(InView(m, {11.6f, 0.0f, 10.0f}));
     CHECK_FALSE(InView(m, {0.0f, 0.0f, -10.0f}));
+}
+
+// ---- Phase 2 (design 2026-12-19 a): the far-skip table and the real lines. ----
+
+TEST_CASE("copy awake p2: the table refuses the far-skip only for held actors, at both sites, counted") {
+    Table table;
+    CHECK(table.Count() == 0);
+    CHECK(*table.Word() == 0u);  // (the word Hookshot reads before it asks: 0 = never asked)
+    CHECK_FALSE(table.Ask(0x1000, kSiteCalc));
+    table.Publish({0x1000, 0x2000});
+    CHECK(table.Count() == 2);
+    CHECK(*table.Word() == 2u);
+    CHECK(table.Ask(0x1000, kSiteCalc));
+    CHECK(table.Ask(0x1000, kSiteLevel));
+    CHECK(table.Ask(0x2000, kSiteLevel));
+    CHECK_FALSE(table.Ask(0x3000, kSiteCalc));   // not held: its game's own test
+    CHECK_FALSE(table.Ask(0x3000, kSiteLevel));
+    CHECK_FALSE(table.Ask(0, kSiteCalc));
+    const Table::Refused refused = table.TakeRefused();
+    CHECK(refused.calc == 1);
+    CHECK(refused.level == 2);
+    CHECK(table.TakeRefused().calc == 0);  // (since the last take)
+    // At most kHoldCap kept; zeros and repeats left out.
+    table.Publish({1, 2, 3, 4, 5, 6, 7, 0, 1});
+    CHECK(table.Count() == kHoldCap);
+    CHECK_FALSE(table.Ask(7, kSiteCalc));
+}
+
+TEST_CASE("copy awake p2: linked only once Hookshot looked the word up (an older game: never)") {
+    Table table;
+    CHECK_FALSE(table.Linked());
+    table.Publish({0x1000});
+    CHECK_FALSE(table.Linked());  // (publishing is not a link: an unpatched game never reads the word)
+    table.MarkLinked();
+    CHECK(table.Linked());
+}
+
+TEST_CASE("copy awake p2: a release answers 0 on the next ask, a copy still held keeps its slot") {
+    Table table;
+    table.Publish({0x1000, 0x2000, 0x3000});
+    table.Publish({0x3000, 0x4000});  // 0x1000, 0x2000 let go; 0x4000 new
+    CHECK_FALSE(table.Ask(0x1000, kSiteCalc));
+    CHECK_FALSE(table.Ask(0x2000, kSiteLevel));
+    CHECK(table.Ask(0x3000, kSiteCalc));
+    CHECK(table.Ask(0x4000, kSiteCalc));
+    CHECK(table.Count() == 2);
+    table.Clear();
+    CHECK(table.Count() == 0);
+    CHECK_FALSE(table.Ask(0x3000, kSiteCalc));
+}
+
+TEST_CASE("copy awake p2: LICHII_COOP_COPY_AWAKE=0 (SetOn false): the count stays 0, nothing refused") {
+    Table table;
+    table.Publish({0x1000});
+    table.SetOn(false);  // (off empties it)
+    CHECK(table.Count() == 0);
+    table.Publish({0x1000, 0x2000});
+    CHECK(table.Count() == 0);
+    CHECK(*table.Word() == 0u);
+    CHECK_FALSE(table.Ask(0x1000, kSiteCalc));
+    table.SetOn(true);
+    table.Publish({0x1000});
+    CHECK(table.Ask(0x1000, kSiteCalc));
+}
+
+TEST_CASE("copy awake p2: the rule's held set feeds the table, a hold and a release are lines only") {
+    Rule r;
+    r.SetReal(true);
+    Table table;
+    std::uint64_t t = 1'000'000;
+    std::vector<Line> lines = Walks(r, t, 1'500'000, [&](std::uint64_t at) { return std::vector<Copy>{Fought(at)}; });
+    table.Publish(r.HeldAddresses());
+    REQUIRE(r.Held(0x1000));
+    CHECK(table.Ask(0x1000, kSiteCalc));
+    for (const Line& l : lines) {
+        CHECK((l.kind == Line::Kind::hold || l.kind == Line::Kind::refused));  // (no other output: no game call)
+    }
+    // The owner's enemy becomes ours: let go the same step, the next ask answers 0.
+    Copy c = Fought(t);
+    c.owner = kSelf;
+    lines = r.Step({c}, kSelf, kScene, t);
+    table.Publish(r.HeldAddresses());
+    CHECK(Has(lines, Line::Kind::let_go, Why::owner_now_us));
+    CHECK_FALSE(table.Ask(0x1000, kSiteCalc));
+    CHECK(table.Count() == 0);
+}
+
+TEST_CASE("copy awake p2: the three line texts (real hold and let go, the held line 2 walks later, the count)") {
+    Rule r;
+    r.SetReal(true);
+    std::uint64_t t = 1'000'000;
+    CHECK(r.Step({Tektite()}, kSelf, kScene, t).empty());
+    Copy hit = Tektite();
+    hit.life = 9;
+    t += kWalkUs;
+    CHECK(r.Step({hit}, kSelf, kScene, t).empty());
+    t += kHoldInUs;
+    std::vector<Line> lines = r.Step({hit}, kSelf, kScene, t);
+    REQUIRE(lines.size() == 1);
+    CHECK(Text(lines[0]) == "coop: awake: hold 'Enemy_Tektite_Blue' of player 2 (life 0.3 s ago, 35 m, in view)");
+    // Two walks later: the +0x464 word before (0x2e241) and now (its game took the "not far" exits: 0x20000).
+    hit.requests = 0x20000u;
+    t += kWalkUs;
+    CHECK(r.Step({hit}, kSelf, kScene, t).empty());
+    t += kWalkUs;
+    lines = r.Step({hit}, kSelf, kScene, t);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].kind == Line::Kind::refused);
+    CHECK(Text(lines[0]) == "coop: awake: held Enemy_Tektite_Blue of player 2: its game's far-skip is refused "
+                            "(requests 0x2e241 -> 0x20000)");
+    t += kWalkUs;
+    CHECK(r.Step({hit}, kSelf, kScene, t).empty());  // (once per hold)
+    // The let go line has no "would".
+    Line go;
+    go.kind = Line::Kind::let_go;
+    go.real = true;
+    go.name = "Enemy_Dekubaba";
+    go.owner = 1;
+    go.why = Why::fight_over;
+    go.held_us = 12'300'000;
+    CHECK(Text(go) == "coop: awake: let go 'Enemy_Dekubaba' of player 1 (fight over) after 12.3 s");
+    go.real = false;
+    CHECK(Text(go) == "coop: awake: would let go 'Enemy_Dekubaba' of player 1 (fight over) after 12.3 s");
+    // The 60 s line, real: the refused asks of the two sites (filled by the walk from Table::TakeRefused).
+    Line count;
+    count.kind = Line::Kind::count;
+    count.real = true;
+    count.held_now = 2;
+    count.holds = 14;
+    count.cap_skips = 3;
+    count.refused_calc = 120;
+    count.refused_level = 118;
+    CHECK(Text(count) == "coop: awake: held now 2 (cap 6), holds 14, cap skips 3, refused skip asks 120 calc, 118 level");
+    count.real = false;
+    CHECK(Text(count) == "coop: awake: held now 2 (cap 6), holds 14, cap skips 3");
+    // A word not read.
+    Line held;
+    held.kind = Line::Kind::refused;
+    held.name = "Enemy_Skulltula";
+    held.owner = 2;
+    held.requests_before = 0x2e241u;
+    CHECK(Text(held) == "coop: awake: held Enemy_Skulltula of player 2: its game's far-skip is refused (requests 0x2e241 "
+                        "-> not read)");
+}
+
+TEST_CASE("copy awake p2: not real (env 0, the emulator): phase 1's would lines, no held line") {
+    Rule r;  // (SetReal not called: false)
+    std::uint64_t t = 1'000'000;
+    const auto lines = Walks(r, t, 2'500'000, [](std::uint64_t at) { return std::vector<Copy>{Fought(at)}; });
+    REQUIRE(Has(lines, Line::Kind::hold));
+    CHECK_FALSE(Has(lines, Line::Kind::refused));
+    for (const Line& l : lines) {
+        if (l.kind == Line::Kind::hold) CHECK(Text(l).find("coop: awake: would hold '") == 0);
+    }
 }

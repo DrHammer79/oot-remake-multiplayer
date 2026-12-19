@@ -1478,7 +1478,8 @@ std::string AsleepHow(std::optional<std::uint32_t> state, const SleepRead& sleep
         return "0x" + std::string(h.size() < digits ? digits - h.size() : 0, '0') + h;
     };
     std::string how = "state " + (state ? std::to_string(*state) : std::string("not known"));
-    if (sleep.mask || sleep.word || sleep.range_bits || sleep.placement_flags || sleep.group_object || sleep.bsa_flags) {
+    if (sleep.mask || sleep.word || sleep.range_bits || sleep.placement_flags || sleep.group_object || sleep.lod_flags ||
+        sleep.requests) {
         if (sleep.word) {
             how += ", word +0x30 " + padded(*sleep.word, 8);  // build-enemy-copy-awake-p0c-0145 (bits above the reasons)
         }
@@ -1501,8 +1502,11 @@ std::string AsleepHow(std::optional<std::uint32_t> state, const SleepRead& sleep
         how += ", group object " +
                (sleep.group_object ? std::string(*sleep.group_object ? "yes" : "no") : std::string("not known")) +
                " ([+0x3d8]+0x80)";
-        if (sleep.bsa_flags) {
-            how += ", BSA flags " + padded(*sleep.bsa_flags, 4) + " (+0xc4)";  // (p0c: read by the feeder only)
+        if (sleep.lod_flags) {  // build-enemy-copy-awake-p2-0145: the component at table +0xb0 (p0c read +0x188's)
+            how += ", LOD flags " + padded(*sleep.lod_flags, 4) + " ([+0x270]+0xb0 +0xc4)";
+        }
+        if (sleep.requests) {
+            how += ", requests " + (sleep.requests->empty() ? std::string("none") : *sleep.requests);
         }
     }
     if (apart) {
@@ -3098,8 +3102,12 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             if (e.role == Role::copy && e.actor_state && *e.actor_state == 4 &&
                 std::find(present_kinds_.begin(), present_kinds_.end(), e.name) == present_kinds_.end()) {
                 present_kinds_.push_back(e.name);
+                SleepRead sleep = e.sleep;  // build-enemy-copy-awake-p2-0145: + its request tree, read now (once)
+                if (requests_reader_ != nullptr && e.actor != 0) {
+                    sleep.requests = requests_reader_(guest, e.actor);
+                }
                 Note(e.name + ": present but not updated in our game (" +
-                     PresentHow(e.actor_state, e.sleep, e.apart, e.seen_animation) +
+                     PresentHow(e.actor_state, sleep, e.apart, e.seen_animation) +
                      "): its slot stays busy (said once per kind)");
             }
         } else if (e.heal_tries < kHealTries && steps_ >= e.heal_step) {
