@@ -384,7 +384,45 @@ class Fairy(unittest.TestCase):
         self.assertEqual(sum(w.startswith("setflag ") and w.endswith(" 1") for w in s), 5)
         self.assertEqual(sum(w.startswith("setenum 0x") and w.endswith(" Letter") for w in s), 5)
         self.assertIn("chat /rogue offer 239", s)
-        self.assertIn("chat /rogue pick", s)
+        self.assertNotIn("chat /rogue pick", s)   # Dev::DevPick never reads the bottles: a real level-up (trialkill) instead
+        self.assertFalse(any("trialkill" in w for w in s))   # a commands file refuses it: the bridge sends it
+
+    def test_kill_until_roll_stops_at_the_roll(self):
+        log, acts = [], []
+        def act(line):
+            acts.append(line)
+            if len(acts) == 3:
+                log.extend(self.lines("coop: rogue (dev): offer 239 Bottled Fairy not put in: held now; the usual roll"))
+        n = kit_fairy.kill_until_roll(act, lambda: log, kills=10, sleep=lambda s: None)
+        self.assertEqual((n, acts), (3, ["trialkill"] * 3))
+        self.assertEqual(kit_fairy.verdict(kit_fairy.check(log)), "PASS")
+
+    def test_kill_until_roll_gives_up(self):
+        acts = []
+        n = kit_fairy.kill_until_roll(acts.append, lambda: self.lines(), kills=4, sleep=lambda s: None)
+        self.assertEqual((n, len(acts)), (4, 4))
+
+    def test_full_sends_kills_on_the_bridge(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        log = os.path.join(t.name, "g.txt")
+        with open(log, "w", encoding="utf-8") as f:
+            f.write("\n".join(self.lines()) + "\n")
+        with open(os.path.join(t.name, "session.json"), "w", encoding="utf-8") as f:
+            json.dump({"games": {"A": {"log": log, "playtest_port": 5001}}}, f)
+        acts = []
+        def act(line):
+            acts.append(line)
+            if len(acts) == 2:
+                with open(log, "a", encoding="utf-8") as f:
+                    f.write("coop: rogue (dev): offer 239 Bottled Fairy not put in: held now; the usual roll\n")
+        class R:
+            returncode, stdout = 0, "ok"
+        rc = kit_fairy.main(["full", "--session", t.name, "A"], run=lambda *a, **k: R(),
+                            bridge_act=lambda s, x: act, sleep=lambda s: None)
+        self.assertEqual((rc, acts), (0, ["trialkill", "trialkill"]))
+        rc = kit_fairy.main(["check", "--session", t.name, "A"])
+        self.assertEqual(rc, 0)
 
     def lines(self, *after):
         return ["coop: rogue: offers 2 239,12,55",   # (before the fill: never counted)
