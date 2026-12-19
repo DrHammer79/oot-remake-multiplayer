@@ -3341,6 +3341,7 @@ public:
             CoopActorEvents::TheKeptDeaths().Clear();  // (deaths kept past their revive: the scene before's)
             CoopDifficulty::TheKinds().Clear();  // difficulty: the kinds of the scene before
             life_given_.clear();
+            kept_took_.clear();
             step_hits_.clear();
             boss_hit_ids_.clear();  // (actors of the scene before; an address reused here starts fresh)
             status_probe_.Forget();  // design-enemy-status-looks P0a (the same)
@@ -5992,6 +5993,9 @@ private:
                 }
                 return true;
             case GivenFate::taken:
+                if (g.kept && g.pending > 0) {
+                    kept_took_[g.address] += g.pending;  // (the walk has not read it yet: KeptTaken)
+                }
                 if (g.kept) {
                     LOG_INFO(Core, "coop: objects: {:#x} '{}': its Life step took the kept change {} ms after it "
                                    "was given",
@@ -6029,6 +6033,7 @@ private:
                                    "{} kept for its next step ({} kept so far){}",
                              g.address, kind, ask.pending, lives_kept_, how);
                 }
+                g.pending = ask.pending;  // (KeptTaken)
                 sync_.KeepGiven(g.address, ask.pending, now_us);
                 return false;
             case GivenFate::write:
@@ -6054,7 +6059,48 @@ private:
         u64 at_us = 0;
         bool kept = false;  // an enemy's, kept for its next Life step (GivenFate::keep)
         ActorStamp stamp;   // the actor's when given: another stamp at the address is another actor (GivenAsk)
+        // fix-copy-asleep-hit-doubled-0144: while kept, its Pending as last seen (StaleGiven, WriteLife, the walk):
+        // what its Life step took when Pending reads 0 (KeptTaken).
+        s32 pending = 0;
     };
+    // fix-copy-asleep-hit-doubled-0144: what a Life step took of a kept change, found by StaleGiven ('taken') before
+    // the actor's walk read it: the walk drains it (KeptTaken).
+    std::map<u64, s32> kept_took_;
+    // fix-copy-asleep-hit-doubled-0144: what the actor's Life step took of a change kept for it since the last walk
+    // (its kept give's Pending went to 0), read before its life: Seen::kept_taken, its owner's fall, no hit of ours.
+    s32 KeptTaken(Reader& r, u64 a) {
+        s32 took = 0;
+        if (const auto stashed = kept_took_.find(a); stashed != kept_took_.end()) {
+            took = stashed->second;
+            kept_took_.erase(stashed);
+        }
+#ifdef COOP_HOOKSHOT
+        const auto g = std::find_if(life_given_.begin(), life_given_.end(),
+                                    [&](const LifeGiven& x) { return x.address == a && x.kept && x.pending > 0; });
+        if (g != life_given_.end()) {
+            const auto stamp = stamps_.find(a);
+            const auto table = r.Ptr(a + kActorComponents);
+            const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt;
+            if (stamp != stamps_.end() && stamp->second == g->stamp && life && *life == g->component) {
+                const s32 now = CoopActorEvents::TheLifeTable().Pending(g->component);
+                if (now > 0) {
+                    g->pending = now;
+                } else if (now == 0) {
+                    took += g->pending;
+                    g->pending = 0;  // (StaleGiven erases it as taken)
+                }
+            }
+        }
+#else
+        (void)r;
+#endif
+        if (took > 0) {
+            LOG_INFO(Core, "coop: objects: {:#x} '{}': its Life step took the kept change ({}): its owner's fall, not a "
+                           "hit of ours",
+                     a, NameOf(a), took);
+        }
+        return took;
+    }
     // Has the enemy's own damage step seen the hit we replayed last on this Life component? (The Replayer's own
     // table: the replay its LIFE_STEP hook saw the step take reached our last write; our ids only grow. No game
     // word holds an id of ours, replay-handle-0122.) True when we never replayed one.
@@ -7104,6 +7150,8 @@ private:
                         s.guard = hg.TakesNoHit();
                     }
                 }
+                // fix-copy-asleep-hit-doubled-0144: what its Life step took of a kept change, read before its life.
+                s.kept_taken = KeptTaken(r, a);
                 // Its life, read between two reads of its hit id (NewHits).
                 const auto life_value = LifeValue(r, a);
                 std::optional<s32> life_read;
@@ -7137,7 +7185,7 @@ private:
                     own_hit_took_life = own_hit_life.has_value() &&
                                         CoopBossNative::OwnHitTookLife(
                                             last != hit_lives_.end() ? std::optional<s32>(last->second) : std::nullopt,
-                                            life_read);
+                                            life_read, s.kept_taken);
                     if (life_read) {
                         hit_lives_[a] = *life_read;
                     } else if (last != hit_lives_.end()) {
@@ -9319,10 +9367,13 @@ private:
             ask.has_component = life.has_value();
             if (life) {
                 ask.replay_seen = ReplaySeen(r, *life);
+                // fix-copy-asleep-hit-doubled-0144: a change kept for its Life step waits (its steps do not run).
+                ask.kept = std::any_of(life_given_.begin(), life_given_.end(), [&](const LifeGiven& g) {
+                    return g.component == *life && g.address == w.address && g.kept;
+                });
             }
         }
-        const bool steppable = ask.step_seen && life && old >= 0 && (w.hurt > 0 || w.life < old || (w.heal && w.life > old)) &&
-                               !(w.hurt > 0 && replay_ && !w.direct && player != 0 && !ask.out_of_reach);
+        const bool steppable = life.has_value() && TakesStaleBack(ask);
         if (steppable) {
             ask.stale = steps.Take(*life);
         }
@@ -9398,7 +9449,16 @@ private:
             // the Life step drops it if the replay lands first and withdraws the replay if it takes the fall.
             const u32 tied_to = routed.tied ? TheMover().ReplayedId(*life) : CoopActorEvents::kNoHitId;
             CoopActorEvents::GiveRefused why = CoopActorEvents::GiveRefused::none;
-            if (steps.Give(*life, routed.amount, (w.hurt <= 0 && !w.heal) || w.test_kill, tied_to, &why)) {
+            const bool given = steps.Give(*life, routed.amount, (w.hurt <= 0 && !w.heal) || w.test_kill, tied_to, &why);
+            if (ask.kept) {
+                // fix-copy-asleep-hit-doubled-0144: the kept change was taken back and merged (or refused): what waits now.
+                for (LifeGiven& g : life_given_) {
+                    if (g.component == *life && g.kept) {
+                        g.pending = steps.Pending(*life);
+                    }
+                }
+            }
+            if (given) {
                 LOG_INFO(Core, "coop: objects: share {} {:#x}: {} through the game's Life step at life {} (to {}){}",
                          w.hurt > 0 ? "hurt" : "life", w.address, routed.amount, old, w.life,
                          tied_to != CoopActorEvents::kNoHitId
@@ -9408,10 +9468,13 @@ private:
                     // (a hurt's fall the Sync already expects, and writes itself when not taken)
                     sync_.Stepped(w.address, routed.amount, share_now_us_);
                     // (this give holds any earlier one, taken back above: one entry per component)
+                    // fix-copy-asleep-hit-doubled-0144: still kept when the one it holds was (one 'kept' per fall).
+                    const bool was_kept = ask.kept;
                     std::erase_if(life_given_, [&](const LifeGiven& g) { return g.component == *life; });
                     const auto stamp = stamps_.find(w.address);
-                    life_given_.push_back({*life, w.address, w.life, share_now_us_, false,
-                                           stamp != stamps_.end() ? stamp->second : ActorStamp{}});
+                    life_given_.push_back({*life, w.address, w.life, share_now_us_, was_kept,
+                                           stamp != stamps_.end() ? stamp->second : ActorStamp{},
+                                           was_kept ? steps.Pending(*life) : 0});
                 }
                 return;
             }
@@ -10176,12 +10239,13 @@ private:
                          "avg {:.3f} max {:.3f} over {}; game calls: {} moves, {} deletes, {} "
                          "plays, {} frame sets; hurts taken {} missed {} (boss hits to its Life step {}, boss part kills to "
                          "its Life step {} ({} held until the owner's death), dying copies finished {}); own hits "
-                         "kept while a replay waited {}; boss copies kept in the room {}",
+                         "kept while a replay waited {}; kept changes taken as the owner's {}; boss copies kept in the "
+                         "room {}",
                          placed_.size(), drift_count_ ? drift_sum_ / drift_count_ : 0.0f,
                          drift_max_, drift_count_, moved, deleted, played, framed, sync_.HurtsTaken(),
                          sync_.HurtsMissed(), sync_.BossHitsStepped(), sync_.PartKillsStepped(),
                          sync_.PartKillsHeld(), sync_.DyingFinished(),
-                         sync_.OwnHitsKept(), sync_.BossCopiesKept());
+                         sync_.OwnHitsKept(), sync_.KeptTaken(), sync_.BossCopiesKept());
             }
             if (const auto [eased, longest] = rejoin_.TakeCounts(); eased > 0) {
                 LOG_INFO(Core, "coop: objects: share {} boss copy put(s) eased back to the owner's place (longest "

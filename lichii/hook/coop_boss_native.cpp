@@ -1671,8 +1671,10 @@ void Table::EndStartHold(Entry& e, const char* why) {
     e.start_hold.reset();
 }
 
-bool OwnHitTookLife(std::optional<std::int32_t> before, std::optional<std::int32_t> after) {
-    return before && after && *after < *before;
+bool OwnHitTookLife(std::optional<std::int32_t> before, std::optional<std::int32_t> after, std::int32_t kept) {
+    // fix-copy-asleep-hit-doubled-0144: a fall no larger than what its Life step took of a kept change (its owner's
+    // fall, Seen::kept_taken) is no hit of ours taking life.
+    return before && after && *before - *after > std::max(kept, 0);
 }
 
 bool PlainDeath(std::optional<std::int32_t> life, bool owner_dead) {
