@@ -2,7 +2,8 @@
 
 // design-enemy-copy-awake-0145 phase 1 (reports/design-enemy-copy-awake-0145.md, section 4.2): the hold rule.
 //
-// A copy of another player's enemy that its owner fights, in our camera's view within kHoldFarM of our Link, is
+// A copy of another player's enemy that its owner fights, in our camera's view within kHoldFarM of our Link (or, down
+// and spectating, of the player we watch: WatchMetres), is
 // HELD: the game's range sleep is not to put it to sleep, so a watcher 25-60 m away sees the fight. Phase 1 is the
 // rule only: pure, fed by the Objects walk (coop_objects.cpp, after the boss feeder) from what the walk already read,
 // and it says "would hold" / "would let go" in the log. It writes nothing into the game and calls no game function.
@@ -21,6 +22,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -37,7 +39,7 @@ using Vec3 = std::array<float, 3>;  // x, y (up), z
 inline constexpr std::uint64_t kFightKeepUs = 4'000'000;   // fight evidence counts this long
 inline constexpr std::uint64_t kHoldInUs = 300'000;        // a candidate this long is held
 inline constexpr std::uint64_t kHoldOutUs = 2'000'000;     // a held copy not a candidate this long is let go
-inline constexpr float kHoldFarM = 60.0f;                  // the owner's place of it within this of our Link
+inline constexpr float kHoldFarM = 60.0f;                  // the owner's place of it within this (WatchMetres)
 inline constexpr std::size_t kHoldCap = 6;                 // held at once in one game
 inline constexpr float kViewMargin = 0.15f;                // in view: |ndc x|, |ndc y| <= 1 + this, in front
 inline constexpr float kFallM = 3.0f;                      // fall guard: our read place this far under the owner's
@@ -135,7 +137,7 @@ struct Copy {
     std::uint32_t state = 0;         // actor +0x2c
     std::uint32_t mask = 0;          // actor +0x30
     bool in_view = false;            // owner_place inside our camera's view (InView)
-    float metres = 0.0f;             // owner_place to our Link
+    float metres = 0.0f;             // owner_place to where we watch from (WatchMetres)
     bool refused = false;            // the event gate refuses it now
     std::optional<std::uint32_t> requests;  // actor +0x464 as the walk read it (phase 2's held line)
 };
@@ -186,6 +188,23 @@ struct Line {
 // "coop: awake: would hold 'Enemy_Tektite_Blue' of player 2 (life 1.2 s ago, 34 m, in view)" (real: "hold ..."), ...;
 // refused: "coop: awake: held Enemy_Dekubaba of player 1: its game's far-skip is refused (requests 0x2e241 -> 0x20000)"
 std::string Text(const Line& line);
+
+// fix-enemy-sync-gap-0144-2: how far `place` is from where we watch the world: our Link, or, while we are down and
+// spectating (CoopDbno::SpectateOffset: the watched player's feet less our Link's), the player we watch, the nearer.
+// Spectating moves the game's camera onto the watched player (hos_coop_view; the game then places its camera object
+// from that view, main+0x4c50f8), so a fight beside them is the one on our screen; measured from our lying Link
+// alone, a fight over kHoldFarM from it was never held and stood still far-skipped while we watched it. Pure.
+inline float WatchMetres(const Vec3& place, const Vec3& link, const std::optional<Vec3>& spectate_offset) {
+    const auto apart = [&place](float x, float y, float z) {
+        const float dx = place[0] - x, dy = place[1] - y, dz = place[2] - z;
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    };
+    const float from_link = apart(link[0], link[1], link[2]);
+    if (!spectate_offset) return from_link;
+    const Vec3& o = *spectate_offset;
+    const float from_watched = apart(link[0] + o[0], link[1] + o[1], link[2] + o[2]);
+    return std::isfinite(from_watched) && from_watched < from_link ? from_watched : from_link;
+}
 
 // Whether `place` is inside the camera `clip_from_world` (row-major, clip = m * p) with kViewMargin, in front.
 bool InView(const std::array<float, 16>& clip_from_world, const Vec3& place, float margin = kViewMargin);

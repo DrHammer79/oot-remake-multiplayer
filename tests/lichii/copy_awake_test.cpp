@@ -354,6 +354,32 @@ TEST_CASE("copy awake (k): 61 m from our Link: never held, and the view test") {
     CHECK_FALSE(InView(m, {0.0f, 0.0f, -10.0f}));
 }
 
+TEST_CASE("fix-enemy-sync-gap-0144-2: down and spectating, a fight 80 m from our Link beside the watched player is held") {
+    // Our Link lies at the origin; the player we watch stands 80 m away (SpectateOffset), fought 3 m from them.
+    const Vec3 link{0.0f, 0.0f, 0.0f};
+    const Vec3 fight{0.0f, 0.0f, 83.0f};
+    const std::optional<Vec3> watching = Vec3{0.0f, 0.0f, 80.0f};
+    CHECK(WatchMetres(fight, link, std::nullopt) == doctest::Approx(83.0f));  // not spectating: from our Link
+    CHECK(WatchMetres(fight, link, watching) == doctest::Approx(3.0f));        // spectating: from the watched player
+    CHECK(WatchMetres(Vec3{0.0f, 0.0f, 5.0f}, link, watching) == doctest::Approx(5.0f));  // nearer our Link: that
+    const std::optional<Vec3> bad = Vec3{std::nanf(""), 0.0f, 0.0f};
+    CHECK(WatchMetres(fight, link, bad) == doctest::Approx(83.0f));  // a broken offset: our Link
+    Rule spectating, standing;
+    std::uint64_t t = 1'000'000, u = 1'000'000;
+    Walks(spectating, t, 1'500'000, [&](std::uint64_t at) {
+        Copy c = Fought(at, 0x1000, 83.0f);
+        c.metres = WatchMetres(*c.owner_place, link, watching);
+        return std::vector<Copy>{c};
+    });
+    Walks(standing, u, 1'500'000, [&](std::uint64_t at) {
+        Copy c = Fought(at, 0x1000, 83.0f);
+        c.metres = WatchMetres(*c.owner_place, link, std::nullopt);
+        return std::vector<Copy>{c};
+    });
+    CHECK(spectating.Held(0x1000));
+    CHECK_FALSE(standing.Held(0x1000));
+}
+
 // ---- Phase 2 (design 2026-12-19 a): the far-skip table and the real lines. ----
 
 TEST_CASE("copy awake p2: the table refuses the far-skip only for held actors, at both sites, counted") {
