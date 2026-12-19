@@ -980,9 +980,20 @@ def _inside(p, root):
 
 
 def _no_link(p):
-    """No link or junction anywhere on p's way (its real path is its plain path)."""
-    return os.path.normcase(os.path.abspath(p)) == _real(p) and not os.path.islink(p) and not (
-        getattr(os.path, "isjunction", None) and os.path.isjunction(p))
+    """No link or junction anywhere on p's way: p and each folder above it checked. (Not real path == plain path: on
+    Windows realpath also spells out 8.3 short names, e.g. a TEMP of C:\\Users\\RUNNER~1, which is no link.)"""
+    p = os.path.abspath(p)
+    while True:
+        try:
+            tag = getattr(os.lstat(p), "st_reparse_tag", 0)   # (Windows: 0xA0000003 junction, 0xA000000C symlink)
+        except OSError:
+            tag = 0
+        if os.path.islink(p) or tag in (0xA0000003, 0xA000000C):
+            return False
+        up = os.path.dirname(p)
+        if up == p:
+            return True
+        p = up
 
 
 def kit_saves(game):
