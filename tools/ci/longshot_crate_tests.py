@@ -28,6 +28,23 @@ SKIP = {
          "stale upstream at the pin: Longshot 5d1c896db raised script::limits::MOD_FRAME_FAULT_NS from 8 to 50 ms and "
          "left this test's budgetUsed at 0.25 (2 ms of 8; 0.04 of 50); no patch touches game/crates/script or "
          "services/inspect.rs"),
+        # (Longshot v4.2.0: both fail on the unpatched pin too, Build 50438888507 on stock v4.2.0, the same cases)
+        ("testing_game::tests::every_example_passes_its_tests_5",
+         "stale upstream at the pin: v4.2.0's examples expressions (6 cases: no slots, no Roll, no half speed) and "
+         "statues (his head not tilted) fail on the fake game unpatched too (the shard's other examples go with it)"),
+        ("testing_game::tests::the_fps_counter_passes_its_tests_2",
+         "stale upstream at the pin: v4.2.0's fps-counter 'Off by default' finds the renderer asked to measure on the "
+         "fake game unpatched too; no patch touches game/mods/fps-counter or the testing game's renderer"),
+    ],
+    "longshot-game": [
+        ("run_set::tests::a_benchmark_preset_fixes_the_graphics_tab",
+         "the job's build has no glslang 16.6.0, so v4.2.0's api leaves system/crt out of the table (its warning) and "
+         "the preset has no crt_filter row; fails on the unpatched pin too (Build 50438888507)"),
+    ],
+    "api": [
+        ("settings::service::tests::the_aspect_ratio_and_the_output_resolution_move_each_other_from_the_menu",
+         "stale upstream at the pin: fails on the unpatched v4.2.0 too, ('1920x1080', '1') for ('1440x1080', '3') "
+         "(Build 50438888507)"),
     ],
 }
 # Tests that fail by chance on a busy runner but also hold real checks, so they are not left out: when one is the ONLY
