@@ -7507,6 +7507,18 @@ COOP_HOOKSHOT_EXPORT void hos_coop_game_screen(void* ctx, uint64_t screen) noexc
                        : menu    ? CoopPauseWorld::MenuKind::kMenu
                        : forms   ? CoopPauseWorld::MenuKind::kForms
                                  : CoopPauseWorld::MenuKind::kNone;
+            }, +[]() -> CoopPauseWorld::Reads {
+                // fix-title-stuck-root-0144: our to-title drive (no menu hold let go while it is on), the title up (our
+                // taken holds' trip is over), actors made lately (held-and-quiet), and the reads a "no menu" line names
+                CoopPauseWorld::Reads r;
+                r.drive_phase = CoopPauseTab::ToTitlePhase();
+                r.title_up = CoopTitle::Up() || CoopSave::TitleScreen();
+                r.made_lately = CoopObjects::MadeLately(CoopPauseWorld::kQuietMs);
+                r.strip_state = CoopPauseTab::StripState();
+                r.strip_ago_ms = CoopPauseTab::StripAgoMs();
+                const auto menu_state = CoopMapPage::MenuState();
+                r.menu_open = menu_state && menu_state->menu_open;
+                return r;
             });
             try {
                 // (not while our Multiplayer page is in front: the screen behind it is not the player's, and a mod's
