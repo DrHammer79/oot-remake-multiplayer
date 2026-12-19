@@ -420,6 +420,9 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             e = std::move(it->second);
             if (e.role != b.role || (b.role == Role::copy && e.owner != b.owner)) {
                 bool copied_arm = false;  // (build-twinrova-midbeam-0144: armed below, after the take-over resets)
+                // (fix-twinrova-hostquit-koume-hangs-0144 F1: her after-attack verb, armed below too; her attack verb)
+                bool after_attack_arm = false;
+                std::int32_t after_attack_beam = -1;
                 if (e.mirror) {
                     // design-150-darklink-mirror-0141 (NP5): only the life judge moves; every game keeps its own AI
                     // (OwnTime held for the old copy: no made-ours branch below; StateChanged returns for it).
@@ -522,10 +525,15 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         // rca-twinrova-first-takeover-0144 fix 1: a sister's attack is her old owner's manager's
                         // order, which ours never gave: started over, it was cut the next frame and left her in
                         // 'BeamAttack_Charge_Loop' (0 beams of 5 tries). She chooses again (the lock clear below).
+                        // fix-twinrova-hostquit-koume-hangs-0144 F1: her copied attack is ended the game's way first
+                        // (her after-attack verb), so her re-choice's Fly starts from it (ArmAfterAttack).
                         e.rechoose = true;
                         copied_arm = true;
+                        after_attack_arm = true;
+                        after_attack_beam = e.put_action->verb;
                         Note(b.name + ": made ours mid-attack (verb " + std::to_string(e.put_action->verb) +
-                             "): her attack was her old manager's order, its AI chooses again, nothing started over");
+                             "): her attack was her old manager's order, its after-attack verb " +
+                             std::to_string(kSisterAfterAttackVerb) + " goes in first, then its AI chooses again");
                     } else if (plan == MadeOurs::restart_move) {
                         // Row 178: made ours in the middle of the owner's move (Phantom Ganon handed over mid
                         // RushAttack when his owner went down): that move starts over as ours (SetRestart).
@@ -539,7 +547,10 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                              "'): its AI chooses again, so the ride starts in our game (row 287)");
                     } else if (turns_ && e.put_action && b.attacking.has_value() && !*b.attacking) {
                         // Row 325: mid-move, but no attack: its own cycle goes on from its body, nothing started over.
+                        // fix-twinrova-hostquit-koume-hangs-0144: the copied move it holds is watched as a sister's
+                        // mid-attack one (CopiedMoveWatch), any boss: a re-choice that leaves it in it is seen.
                         e.rechoose = true;
+                        copied_arm = true;
                         Note(b.name + ": made ours mid-move (verb " + std::to_string(e.put_action->verb) +
                              ", no attack): its AI chooses again from its body, nothing started over (row 325)");
                     } else {
@@ -580,10 +591,15 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.takeover_alive = false;
                 e.copied_move.clear();
                 e.copied_since = 0;
+                e.after_attack_at = 0;  // (fix-twinrova-hostquit-koume-hangs-0144: judged anew per take-over)
+                e.takeover_start_plays = 0;
                 if (copied_arm) {
                     // build-twinrova-midbeam-0144: the copied move she holds is watched by frames (CopiedMoveWatch).
                     e.copied_move = b.animation;
                     e.copied_since = steps_;
+                }
+                if (after_attack_arm) {
+                    ArmAfterAttack(e, b.animation, after_attack_beam);
                 }
                 // (own asks kept across a role change: all learnt as a copy, the owner learns none; a brain
                 // change puts them away under its verb, as an owner too (SwitchOwnAsks). NEXT29 and NEXT36b: a copy that had them forgotten put
@@ -740,6 +756,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.own_until = std::max(e.own_until, steps_ + kAfterEventSteps);
             }
             if (b.role == Role::owner) {
+                AfterAttackWatch(e, b);  // fix-twinrova-hostquit-koume-hangs-0144 F1 (before the watch: its put ended)
                 Hold(e, b, member_waits(b));
                 if (takeover_watch_ && !e.rechoose) {
                     StillWatch(e, b, member_waits(b));  // design-boss-owner-model-0144 P1c
@@ -952,20 +969,93 @@ void Table::CopiedMoveWatch(Entry& e, const Boss& b) {
         e.copied_since = steps_;
         return;
     }
-    if (e.takeover_rechoices >= kMaxTakeoverRechoices || steps_ - e.copied_since < kTakeoverStillSteps) {
+    if (steps_ - e.copied_since < kTakeoverStillSteps) {
+        return;
+    }
+    const bool sister = IsTwinrovaSister(b.name);
+    if (e.takeover_rechoices >= kMaxTakeoverRechoices) {
+        // fix-twinrova-hostquit-koume-hangs-0144 F2: no silent end. A sister still in the copied move after every
+        // re-choice: her Fly move's own start command is played once (the objects' wake path, the game's play call,
+        // skip-if-same 0), and one more round is armed (kMaxTakeoverStartPlays per take-over).
+        if (!sister || e.takeover_start_plays >= kMaxTakeoverStartPlays) {
+            Note(b.name + ": take-over stuck: '" + b.animation + "' still held after " +
+                 std::to_string(e.takeover_rechoices) + " re-choices" +
+                 (sister ? " and " + std::to_string(e.takeover_start_plays) + " start plays" : std::string{}) +
+                 ": the take-over watch ends" + (sister ? " (the sisters' net is next)" : ""));
+            e.copied_move.clear();
+            return;
+        }
+        e.copied_since = steps_;
+        ++e.takeover_start_plays;
+        ++counts_.takeover_start_plays;
+        start_plays_.emplace_back(b.actor, std::string{kSisterFlyStartPlay});
+        Note(b.name + ": take-over stuck: its copied move ended by its start play (after " +
+             std::to_string(e.takeover_rechoices) + " re-choices)");
+        if (e.takeover_start_plays < kMaxTakeoverStartPlays) {
+            e.takeover_rechoices = kMaxTakeoverRechoices - 1;  // (one more round: a re-choice, then this again)
+        }
         return;
     }
     e.copied_since = steps_;
     ++e.takeover_rechoices;
     ++counts_.takeover_stuck;
     e.rechoose = true;
-    e.unlock_until = steps_ + kUnlockWaitSteps;  // (her brain verb waits for the clear)
-    lock_clears_.push_back(b.actor);
+    if (sister) {
+        e.unlock_until = steps_ + kUnlockWaitSteps;  // (her brain verb waits for the clear)
+        lock_clears_.push_back(b.actor);
+        ArmAfterAttack(e, b.animation, -1);  // fix-twinrova-hostquit-koume-hangs-0144 F1: verb 40 first
+    }
     e.still_since = 0;
     Note(b.name + ": take-over stuck: restarted ('" + b.animation + "' held " + std::to_string(kTakeoverStillSteps) +
          " frames since it was made ours mid-attack, no attack of her own, " +
-         std::to_string((steps_ - e.made_ours_at) / 60) +
-         " s after it was made ours): lock cleared, its AI chooses again (" + std::to_string(e.takeover_rechoices) + " of " + std::to_string(kMaxTakeoverRechoices) + ")");
+         std::to_string((steps_ - e.made_ours_at) / 60) + " s after it was made ours): " +
+         (sister ? "lock cleared, its after-attack verb " + std::to_string(kSisterAfterAttackVerb) + " goes in first, "
+                 : std::string{}) +
+         "its AI chooses again (" + std::to_string(e.takeover_rechoices) + " of " +
+         std::to_string(kMaxTakeoverRechoices) + ")");
+}
+
+void Table::ArmAfterAttack(Entry& e, std::string_view animation, std::int32_t beam) {
+    e.after_attack_at = steps_;
+    e.after_attack_anim = std::string{animation};
+    e.after_attack_beam = beam;
+    e.after_attack_own.reset();
+    e.after_attack_first = 0;
+    e.after_attack_last = 0;
+}
+
+void Table::AfterAttackWatch(Entry& e, const Boss& b) {
+    // F1: over once her animation left the copied move (the game took it: 'Wait' natively), or her death; and before
+    // any put when her own AI asked the take-over's attack itself (AfterAttackDue: her own beam, never cut).
+    if (e.after_attack_at != 0 && e.after_attack_first == 0 && e.after_attack_beam >= 0 &&
+        e.after_attack_own == e.after_attack_beam) {
+        (void)AfterAttackDue(e);
+    }
+    if (e.after_attack_at != 0 && (b.animation != e.after_attack_anim || e.dying || e.death_on)) {
+        e.after_attack_at = 0;
+    }
+}
+
+bool Table::AfterAttackDue(Entry& e) {
+    if (e.after_attack_at == 0 || e.after_attack_last == steps_) {
+        return false;
+    }
+    if (e.after_attack_first == 0) {
+        if (e.after_attack_beam >= 0 && e.after_attack_own == e.after_attack_beam) {
+            // try2-game-out-A.txt:25254-25260: her own AI asks her attack itself: her own beam runs, never cut.
+            e.after_attack_at = 0;
+            Note(e.name + ": her own AI asks her attack itself (verb " + std::to_string(e.after_attack_beam) +
+                 "): nothing put in first");
+            return false;
+        }
+        if (!e.after_attack_own && steps_ <= e.after_attack_at + 1) {
+            return false;  // (the frame it was armed in: her own AI's first ask in it is read first)
+        }
+    } else if (steps_ - e.after_attack_first >= kAfterAttackSteps) {
+        e.after_attack_at = 0;  // (kAfterAttackSteps puts made: her re-choice now)
+        return false;
+    }
+    return true;
 }
 
 void Table::Hold(Entry& e, const Boss& b, bool member_waits, std::uint64_t stall_steps, int max_rechoices) {
@@ -1253,6 +1343,9 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
             // after our own game asked once as the owner: before that mine.action is the old owner's.
             // fix-boss-change-window-0144: against our last ask in the same slot (Entry::mine_slot_asks), so a boss
             // asking its main and sub moves every frame records each once, not every frame.
+            if (!own && a->slot == 0 && e->after_attack_at != 0 && !e->after_attack_own) {
+                e->after_attack_own = a->verb;  // fix-twinrova-hostquit-koume-hangs-0144 F1 (AfterAttackDue)
+            }
             const auto last = e->mine_slot_asks.find(a->slot);
             const bool repeat = last != e->mine_slot_asks.end() &&
                                 IsRepeat(last->second.action, last->second.variant, *a, variant);
@@ -1783,10 +1876,13 @@ std::vector<std::uint64_t> Table::EndSession() {
             continue;
         }
         if (plan == MadeOurs::restart_move && IsTwinrovaSister(e.name)) {
-            // rca-twinrova-first-takeover-0144 fix 1, as in Publish: her attack was her old manager's order.
+            // rca-twinrova-first-takeover-0144 fix 1, as in Publish: her attack was her old manager's order
+            // (fix-twinrova-hostquit-koume-hangs-0144 F1: her after-attack verb first).
             e.rechoose = true;
+            ArmAfterAttack(e, e.seen_animation, e.put_action->verb);
             what = "made ours mid-attack (verb " + std::to_string(e.put_action->verb) +
-                   "): her attack was her old manager's order, its AI chooses again, nothing started over";
+                   "): her attack was her old manager's order, its after-attack verb " +
+                   std::to_string(kSisterAfterAttackVerb) + " goes in first, then its AI chooses again";
         } else if (plan == MadeOurs::restart_move) {
             SetRestart(e);
             what = "its move (verb " + std::to_string(e.put_action->verb) + ") starts over as ours (row 178)";
@@ -1863,8 +1959,15 @@ void Table::PlanAfterEvent(Entry& e, const Boss& b) {
     e.rechoose = true;
     const std::size_t clears = lock_clears_.size();
     QueueLockClear(e, b.name, b.actor);
+    const bool sister = IsTwinrovaSister(b.name);
+    if (sister) {
+        // fix-twinrova-hostquit-koume-hangs-0144 F1, as Publish's mid-attack plan: her after-attack verb first (none
+        // when her own AI asks the put attack itself).
+        ArmAfterAttack(e, b.animation, e.put_action ? e.put_action->verb : -1);
+    }
     Note(head + "its AI chooses again from its body ('" + b.animation + "')" +
-         (lock_clears_.size() > clears ? ", her lock flag cleared first" : ""));
+         (lock_clears_.size() > clears ? ", her lock flag cleared first" : "") +
+         (sister ? ", its after-attack verb " + std::to_string(kSisterAfterAttackVerb) + " goes in first" : ""));
 }
 
 bool Table::Dying(std::string_view name) const {
@@ -2735,6 +2838,41 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                     return true;
                 }
             }
+            if (!e.dying && AfterAttackDue(e)) {
+                // fix-twinrova-hostquit-koume-hangs-0144 F1: her after-attack verb in slot 0 (row 178's put path,
+                // our caller's call: every copy follows), changed 1 first and 0 after, as her own sequence asks it.
+                if (block_ == 0) {
+                    if (allocating_) {
+                        call.reset();
+                        return true;
+                    }
+                    CoopPuppet::Call c;
+                    c.function = main_base + addr::kMalloc;
+                    c.x[0] = addr::kBlockSize;
+                    allocating_ = true;
+                    pending_ = Pending::malloc;
+                    call = std::move(c);
+                    return true;
+                }
+                BossAction put;
+                put.slot = 0;
+                put.verb = kSisterAfterAttackVerb;
+                put.changed = e.after_attack_first == 0;
+                const OwnAsk ask = AskFor(e.own_asks, e.own_slot_asks, e.own_node, put).value_or(OwnAsk{e.own_node});
+                const Request r = RequestFromAction(put, ask, KindFor(std::nullopt, e.own_asks, put));
+                if (guest.Write(block_, r.data(), r.size())) {
+                    CoopPuppet::Call c;
+                    c.function = main_base + addr::kRequestActionVerb;
+                    c.x[0] = bsa;
+                    c.x[1] = block_;
+                    c.x[2] = put.changed ? 1 : 0;
+                    pending_ = Pending::after_attack;
+                    pending_bsa_ = bsa;
+                    call = std::move(c);
+                    return true;
+                }
+                e.after_attack_at = 0;  // (a block it cannot write: her re-choice as before)
+            }
             if (e.restart_action && !e.dying) {
                 // Row 178: the move it was in as a copy, started over as ours (Publish). Our caller's call: the
                 // wrap keeps it as any ask of ours (kReqStartOver with it), so every copy starts it over too.
@@ -2793,7 +2931,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 call = std::move(c);
                 return true;
             }
-            if (e.rechoose && !e.dying && steps_ >= e.unlock_until) {
+            if (e.rechoose && !e.dying && steps_ >= e.unlock_until && e.after_attack_at == 0) {
                 // Row 149: the brain verb it is in, set again (force) through the game's own function. Our
                 // caller's call: the wrap keeps it as any change of ours, so every copy does the same.
                 CoopPuppet::Call c;
@@ -3170,7 +3308,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         // frame's calls ran out): its change stays queued and is asked again.
         if (pending_ == Pending::malloc || pending_ == Pending::pool) {
             allocating_ = false;
-        } else if (pending_ == Pending::rechoose || pending_ == Pending::restart) {
+        } else if (pending_ == Pending::rechoose || pending_ == Pending::restart || pending_ == Pending::after_attack) {
             pending_bsa_ = 0;  // (still asked: the next frame calls it again)
             pending_stand_ = false;  // (a stand-up too: stand_due stays)
         } else {
@@ -3316,6 +3454,16 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             }
             pending_stand_ = false;
             break;
+        case Pending::after_attack:
+            NoteAnswer("her after-attack verb put in", result, true);
+            if (Entry* e = Find(std::exchange(pending_bsa_, 0)); e != nullptr && e->role == Role::owner) {
+                if (e->after_attack_first == 0) {
+                    e->after_attack_first = steps_;
+                }
+                e->after_attack_last = steps_;
+                ++counts_.after_attack_puts;
+            }
+            break;
         case Pending::restart:
             NoteAnswer("its move started over as ours", result, true);
             if (Entry* e = Find(std::exchange(pending_bsa_, 0)); e != nullptr && e->role == Role::owner) {
@@ -3343,7 +3491,8 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     for (auto it = by_bsa_.begin(); it != by_bsa_.end();) {
         const Entry& e = it->second;
         if (e.released && (pending_ == Pending::none || it->first != pending_bsa_) &&
-            ((!e.rechoose && !e.restart_action) || e.dying || steps_ > e.released_at + kReleasedSteps)) {
+            ((!e.rechoose && !e.restart_action && e.after_attack_at == 0) || e.dying ||
+             steps_ > e.released_at + kReleasedSteps)) {
             it = by_bsa_.erase(it);
         } else {
             ++it;
@@ -3543,6 +3692,11 @@ void Table::StateChanged(std::uint64_t actor) {
     e->rechoose = true;
     Note(e->name + ": its old owner's move state differed from ours: the move its AI goes on with was chosen from "
                    "our stale state, its AI chooses again (row 149)");
+}
+
+std::vector<std::pair<std::uint64_t, std::string>> Table::TakeStartPlays() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(start_plays_, {});
 }
 
 std::vector<std::uint64_t> Table::TakeLockClears() {
