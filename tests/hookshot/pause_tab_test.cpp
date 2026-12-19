@@ -3148,7 +3148,43 @@ TEST_CASE("fix-trial-title-answered-stuck-0144 phase 0: the answered-no-title li
     CHECK(CoopPauseTab::AnsweredNoTitleLine(s) ==
           "coop: pause tab: back to the title: answered, no title: the game's state: Sequence_IsLoadingBanc on, an "
           "event's map change waits yes, an event runs yes, pause pages seen 120 ms ago (state 3, page 4), menu in front "
-          "menu, world runs yes, LoadingFade_00 not read, our Link KokiriForest_Child -46.2 118.4 15.4");
+          "menu, world runs yes, LoadingFade_00 not read, our Link KokiriForest_Child -46.2 118.4 15.4, actors made in "
+          "the last 5 s: not read, title hold: off, taken no");
+    s.made_5s = 163, s.title_hold = true, s.title_taken = true;   // (fix-title-stuck-session-world-0144)
+    CHECK(CoopPauseTab::AnsweredNoTitleLine(s).find(", actors made in the last 5 s: 163, title hold: on, taken yes") !=
+          std::string::npos);
+}
+
+TEST_CASE("ToTitleDrive: no answer while the hold is pending, give-up time not spent (fix-title-stuck-session-world-0144)") {
+    Drive d;
+    REQUIRE(d.Ask(1000));
+    d.Step(Quiet(1000));
+    // the drive got to the question (phase 2) as the module does: A on System's Title Screen
+    std::uint64_t now = 1000;
+    for (int i = 0; i < 400 && d.Phase() != 2; ++i) {
+        now += 16;
+        Drive::In in = Quiet(now);
+        in.seen = in.open = in.on_system = in.on_title_button = true;
+        d.Step(in);
+    }
+    REQUIRE(d.Phase() == 2);
+    // the hold pending for 5 s of the game's clock: held, no tap, the question's 3 s wait and the give-up not spent
+    for (int i = 0; i < 300; ++i) {
+        now += 16;
+        Drive::In in = Quiet(now);
+        in.hold_pending = true;
+        const Drive::Out o = d.Step(in);
+        CHECK(o.tap == Drive::Tap::hold);
+        CHECK(o.hold);
+        CHECK(o.line == Drive::Line::none);
+    }
+    CHECK(d.Phase() == 2);
+    // in force: the question still awaited (phase 2), nothing given up
+    now += 16;
+    const Drive::Out o = d.Step(Quiet(now));
+    CHECK_FALSE(o.hold);
+    CHECK(o.line == Drive::Line::none);
+    CHECK(d.Phase() == 2);
 }
 
 // The Characters hop under CoopNavLock (coop_pause_tab_module.cpp OnPad): its L taps only while it runs; the player's

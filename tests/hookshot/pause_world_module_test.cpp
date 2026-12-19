@@ -295,3 +295,42 @@ TEST_CASE("pause world module: the camera's input is off while the R item choice
     P::OnScreen(nullptr, &KindNow);
     CHECK_FALSE(P::CameraInputOff());
 }
+
+// fix-title-stuck-session-world-0144: in a session, System's question under the + menu holds the world: A waits until the
+// hold is seen in force for 2 screen updates; solo / co-op idle (the option not in force): no latch, A never kept.
+TEST_CASE("title hold: the module keeps A only in a session, until the hold is in force, solo never") {
+    {
+        const Session session = Fresh();   // (in force; the fake's one menu hold is held: an event's menu, say)
+        g_kind = P::MenuKind::kMenu;
+        P::QuestionSeen();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        P::OnScreen(nullptr, &KindNow);
+        CHECK(P::TitleHoldOn());
+        CHECK(P::TitleHoldPending());       // (1 update seen: not yet)
+        const long calls = g_calls.load();
+        P::QuestionSeen();
+        P::OnScreen(nullptr, &KindNow);
+        CHECK(P::TitleHoldOn());
+        CHECK_FALSE(P::TitleHoldPending()); // (seen in force for 2 updates: the answer goes)
+        CHECK(g_calls.load() == calls);     // (nothing let go under the latch: no notify)
+        std::uint32_t count = 0;
+        {
+            const std::lock_guard lock(g_mem_mutex);
+            Get(kHoldAt + P::kHoldCount, &count, 4);
+        }
+        CHECK(count == 1);
+        CHECK(P::OurInputOff());            // (our Link's input off under the hold)
+    }
+    CHECK_FALSE(P::TitleHoldOn());          // (kIdle: the latch cleared)
+    {
+        const Session session = Fresh();
+        CoopPauseWorldMode::TestSet(false);   // (solo, co-op idle)
+        g_kind = P::MenuKind::kMenu;
+        P::QuestionSeen();
+        P::OnScreen(nullptr, &KindNow);
+        CHECK_FALSE(P::TitleHoldOn());
+        CHECK_FALSE(P::TitleHoldPending());
+        CHECK_FALSE(P::TitleHoldTaken());
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(450));   // (the question gone for any later test)
+}
