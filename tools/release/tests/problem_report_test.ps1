@@ -499,6 +499,9 @@ foreach ($c in @(
     @{ l = '[hos host] warning: coop: no packets from the server for 5003 ms (round trip 40 ms, loss 0%, datagram 1392 bytes): a firewall or VPN may be dropping them'; k = 'context' }
     @{ l = '[hos host] warning: coop: connection lost; reconnecting (nothing from the server for 10000 ms, round trip 40 ms)'; k = 'context' }
     @{ l = '[hos host] warning: coop: host: player 2 left: Ann (timed out: no packets for 10 s)'; k = 'context' }
+    @{ l = '[hos Presentation Thread] coop: teleport: stopped: the connection was lost'; k = 'context' }
+    @{ l = '[hos host] coop: teleport: stopped: the new scene did not settle'; k = '' }
+    @{ l = '[hos host] warning: coop: teleport: stopped: the new scene did not settle: failed'; k = 'problem' }
     @{ l = '[hos host] coop: bosses: En_Goma: the owner''s move (verb 4) was asked again 3 times, not taken'; k = 'problem' }
     @{ l = '[hos host] coop: pvp native: the client refused to send message type 542'; k = 'problem' }
     @{ l = '[hos host] warning: coop: flags: a load window open for 12 s'; k = 'problem' }
