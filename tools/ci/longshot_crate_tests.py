@@ -40,8 +40,11 @@ SKIP = {
     ],
     "api": [
         ("settings::service::tests::the_aspect_ratio_and_the_output_resolution_move_each_other_from_the_menu",
-         "stale upstream at the pin: fails on the unpatched v4.2.0 too, ('1920x1080', '1') for ('1440x1080', '3') "
-         "(Build 50438888507)"),
+         "upstream test race at the pin (fails on the unpatched v4.2.0 too, ('1920x1080', '1') for ('1440x1080', '3'), "
+         "Build 50438888507): it reads host_sys::settings_link's process-wide fake capabilities that other api tests "
+         "set and clear in parallel; alone and in a --test-threads=1 run of the whole lib it passes "
+         "(fix-ci-crates-aspect-ratio-v4-tree-0144). Left out, not FLAKY: two FLAKY tests of one crate red in one run "
+         "stay red"),
     ],
 }
 # Upstream examples whose own tests fail on the unpatched pin (v4.2.0, Build 50438888507: expressions has 6 cases with no
