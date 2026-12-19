@@ -133,7 +133,7 @@ index 1af3d2315..43e31ace5 100644
      if (done) return;
      done = 1;
 diff --git a/host/nvn_native.c b/host/nvn_native.c
-index b2a8939ce..f2fa0ec3b 100644
+index 0396f539b..a80d190f6 100644
 --- a/host/nvn_native.c
 +++ b/host/nvn_native.c
 @@ -4790,9 +4790,10 @@ static void cmdbuf_null_log(Ctx *c, const char *name, uint64_t answer) {
