@@ -1,7 +1,7 @@
 """Tests for hookshot/patches-v4 0077-0079 (build-native-copies-default-0144-p2, design-native-copies-default-0144 P2):
-v3 patches 0089 (copy context), 0092 + 0096 (copy feel, refused) and 0098 (item read) on Longshot v4.
+(copy context, copy feel refused, item read) on Longshot v4.
 
-Checked on the patches' text against the v3 patches they port: every v3 row (wrap id, main offset) is exactly one v4
+Checked on the patches' text against the rows pinned here (wrap id, main offset of the game's function): every row is exactly one v4
 wrap site on f_<0x80020000 + offset> under hos_coop_wrap_<id>, each id has its COOP_WRAPPER and its bit in
 hos_coop_wrap_mask, each site has one owner line, each signature is three words near the function's head, the headers
 are the module's own files, host/coop_world.c sends the ids to the filter before the module, and the filter takes the
@@ -17,12 +17,14 @@ import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 V4 = os.path.join(REPO, "hookshot", "patches-v4")
-V3 = os.path.join(REPO, "hookshot", "patches")
 MAIN = 0x80020000
-PORTS = (   # (v4 patch, v3 patches, wrap ids)
-    ("0077-coop-v4-copy-context.patch", ("0089-coop-copy-context.patch",), (49, 50, 51, 52)),
-    ("0078-coop-v4-copy-feel.patch", ("0092-coop-copy-feel-count.patch",), (53, 54, 55)),
-    ("0079-coop-v4-item-read.patch", ("0098-coop-item-read.patch",), (59,)),
+PORTS = (   # (v4 patch, wrap ids, the (wrap id, main offset) rows the game's functions give)
+    ("0077-coop-v4-copy-context.patch", (49, 50, 51, 52),
+     [(49, 0x2C1D740), (49, 0x2C1FAB0), (50, 0x1116890), (50, 0x3748350), (50, 0x375F320), (50, 0x608850), (50, 0x608A10),
+     (50, 0x9B39E0), (50, 0x9B3BA0), (50, 0xBF8DC0), (50, 0xD5E860), (51, 0x163B70), (51, 0x3E0980), (51, 0x44C5D0),
+     (51, 0x57AF30), (51, 0x57BCC0), (51, 0xFC42D0), (52, 0xBA6F80)]),
+    ("0078-coop-v4-copy-feel.patch", (53, 54, 55), [(53, 0xA44760), (54, 0x2B8D190), (55, 0x4B4180)]),
+    ("0079-coop-v4-item-read.patch", (59,), [(59, 0x17B6E0)]),
 )
 
 
@@ -64,26 +66,15 @@ def sites(text):
     return out
 
 
-def v3_rows(text):
-    """{(id, main offset)} of the v3 patch's nx2 ROWS (names resolved through its NAME = id lines)."""
-    py = "\n".join(added(file_part(text, p)) for p in re.findall(r"^diff --git a/(nx2/\S+\.py) ", text, re.M))
-    ids = {k: int(v) for k, v in re.findall(r"^(\w+) = (\d+)\b", py, re.M)}
-    rows = set()
-    for name, off in re.findall(r"^\s*\((\w+), (0x[0-9a-f]+), (?:\(|STRUCT_HEAD)", py, re.M):
-        rows.add((int(name) if name.isdigit() else ids[name], int(off, 16)))
-    return rows
-
-
 class CopyCtxV4(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.v4 = {p: read(os.path.join(V4, p)) for p, _, _ in PORTS}
-        cls.v3 = {p: read(os.path.join(V3, p)) for _, ps, _ in PORTS for p in ps}
 
-    def test_every_v3_row_is_one_v4_wrap_site_on_the_same_function(self):
-        for patch, olds, ids in PORTS:
-            want = set().union(*(v3_rows(self.v3[p]) for p in olds))
-            self.assertTrue(want, patch)
+    def test_every_row_is_one_v4_wrap_site_on_the_same_function(self):
+        for patch, ids, rows in PORTS:
+            want = set(rows)
+            self.assertEqual(len(want), len(rows), patch)
             got = set()
             for s in sites(self.v4[patch]):
                 self.assertEqual(s["at"], "wrap", s["name"])
@@ -107,7 +98,7 @@ class CopyCtxV4(unittest.TestCase):
         self.assertEqual(len(names), 18 + 3 + 1)
 
     def test_each_id_has_its_wrapper_and_its_mask_bit(self):
-        for patch, _, ids in PORTS:
+        for patch, ids, _ in PORTS:
             bridge = added(file_part(self.v4[patch], "host/coop_bridge.c"))
             world = added(file_part(self.v4[patch], "host/coop_world.c"))
             for i in ids:
@@ -130,7 +121,7 @@ class CopyCtxV4(unittest.TestCase):
                       "hos_coop_copy_ctx_wrap(id, phase, c);", world)
         self.assertIn("if (id == HOS_COOP_WRAP_ITEM_READ && !hos_coop_item_read_open()) return 0;", world)
 
-    def test_the_filter_is_v3_s_and_takes_an_answer_for_the_feel_ids_only(self):
+    def test_the_filter_takes_an_answer_for_the_feel_ids_only(self):
         ctx = added(file_part(self.v4["0077-coop-v4-copy-context.patch"], "host/coop_native_guard.c"))
         self.assertIn("unsigned hos_coop_other_kind(uint64_t actor) {", ctx)
         self.assertIn("if (k) m->enter(k, c->x[0], c, c->x[31]);", ctx)
