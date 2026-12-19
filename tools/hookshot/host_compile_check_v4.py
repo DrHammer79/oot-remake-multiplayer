@@ -18,6 +18,10 @@ What it compiles, by the rules of Longshot's builder (builder/crates/build-compi
     (vk_shader.cpp's LONGSHOT_SHADER_STAMP too). They include the compiled shaders (gpu/vk/shaders, gpu/vk/host_shaders
     *_spv.h): run it after they are in the tree.
 
+  - the C++ driver as Toolchain::find() picks it (toolchain.rs): --cxx when given; else the clang++ beside --cc; else, on
+    Linux, --cc itself with --driver-mode=g++ (tools.lock's llvm has no clang++: a player's first start runs bin/clang so).
+    A compiler that is not there is one error line and exit 1, before anything is compiled.
+
     host_compile_check_v4.py <tree> --target windows|linux --cc <clang> [--cxx <clang++>] [--sysroot DIR]
         [--include DIR ...] [--headers DIR] [--patches hookshot/patches-v4] [--jobs N]
 
@@ -27,6 +31,7 @@ import argparse
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +52,31 @@ VK_DIRS = ("settings/", "texdecode/", "eden/", "sirit/src/")
 def tool(cmd):
     """A compiler: a path as is (spaces and all), else a command line (a test's fake compiler)."""
     return [cmd] if os.path.isfile(cmd) else shlex.split(cmd)
+
+
+def cxx_driver(a):
+    """The C++ compiler command, as Longshot's Toolchain::find() (toolchain.rs at the pin): an explicit --cxx; else the
+    clang++ beside clang (llvm-mingw has one, and the Windows game always takes it); else, for Linux, clang itself with
+    --driver-mode=g++ (tools.lock's llvm bundle has no aliases: no bin/clang++). A command-line --cc (a test's fake
+    compiler) or a non-clang one is its own C++ driver, as before."""
+    if a.cxx:
+        return tool(a.cxx)
+    cc = tool(a.cc)
+    if not os.path.isfile(a.cc) or not os.path.basename(a.cc).lower().startswith("clang"):
+        return cc
+    exe = ".exe" if a.cc.lower().endswith(".exe") else ""
+    beside = os.path.join(os.path.dirname(a.cc), "clang++" + exe)
+    if os.path.isfile(beside):
+        return [beside]
+    if a.target == "windows":
+        return [beside]   # (llvm-mingw's clang++ is required: missing() reports it)
+    return cc + ["--driver-mode=g++"]
+
+
+def missing(cmd):
+    """The program a compiler command starts, when it is neither a file nor on PATH; else None."""
+    prog = cmd[0] if cmd else ""
+    return None if prog and (os.path.isfile(prog) or shutil.which(prog)) else (prog or "(empty)")
 
 
 def files(d, ext):
@@ -104,11 +134,11 @@ def jobs(a):
     inc = [x for d in a.include for x in ("-I", d)]
     host = tgt + CPU + posix + ["-I", "host", "-I", "builder/rt", "-Wno-everything", "-O2", "-mcx16", "-DA64_RUNTIME",
                                 "-I", "third_party/opus/include", "-I", "third_party/zstd/lib"] + inc
-    cc, cxx = tool(a.cc), tool(a.cxx) if a.cxx else None
+    cc, cxx = tool(a.cc), cxx_driver(a)
     out = []
     for src in host_sources(tree, a.target):
         if src.endswith(".cpp"):
-            out.append((src, (cxx or cc) + host + GAME_CXX + ["-fsyntax-only", src]))
+            out.append((src, cxx + host + GAME_CXX + ["-fsyntax-only", src]))
         else:
             out.append((src, cc + host + ["-fsyntax-only", src]))
     if a.headers:
@@ -125,7 +155,7 @@ def jobs(a):
             vf += ["-I", d]
         for src in sorted(set(vk_own(tree)) | set(touched_vk(tree, a.patches))):
             own = ["-DLONGSHOT_SHADER_STAMP=0x0ull"] if src == "gpu/vk/vk_shader.cpp" else []
-            out.append((src, (cxx or cc) + vf + own + ["-fsyntax-only", src]))
+            out.append((src, cxx + vf + own + ["-fsyntax-only", src]))
     return out
 
 
@@ -158,6 +188,11 @@ def main(argv=None):
     if gone:
         print(f"host_compile_check_v4: no such folder: {', '.join(gone)}", file=sys.stderr)
         return 2
+    for what, cmd in (("--cc", tool(a.cc)), ("C++ driver", cxx_driver(a))):
+        prog = missing(cmd)
+        if prog:
+            print(f"host_compile_check_v4: no compiler: {what} {prog} does not exist (nothing compiled)", file=sys.stderr)
+            return 1
     todo = jobs(a)
     with ThreadPoolExecutor(max(1, a.jobs)) as ex:
         done = list(ex.map(lambda j: run(j, a.tree), todo))

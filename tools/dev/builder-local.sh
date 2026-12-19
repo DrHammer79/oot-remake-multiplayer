@@ -248,7 +248,7 @@ build_one() {
   # (the workflow's "The patched host and renderer compile (syntax only)": fix-v420-game-build-nvn-native-0144)
   local hcc
   if [ "$PLATFORM" = windows-x64 ]; then hcc=(--target windows --cc "$LONGSHOT_MINGW/bin/clang" --cxx "$LONGSHOT_MINGW/bin/clang++")
-  else hcc=(--target linux --cc "$LONGSHOT_LLVM/bin/clang" --cxx "$LONGSHOT_LLVM/bin/clang++" --sysroot "$LONGSHOT_SYSROOT"); fi
+  else hcc=(--target linux --cc "$LONGSHOT_LLVM/bin/clang" --sysroot "$LONGSHOT_SYSROOT"); fi   # (no clang++ in tools.lock's llvm: the script takes clang --driver-mode=g++)
   step "$PLATFORM" host-compile-check python3 -I -B tools/hookshot/host_compile_check_v4.py "$W/longshot" "${hcc[@]}" \
     --include "$TOOLS/ffmpeg/include" --headers "$TOOLS/headers" --patches hookshot/patches-v4
 
