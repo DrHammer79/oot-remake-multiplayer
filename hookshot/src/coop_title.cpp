@@ -32,6 +32,7 @@
 #include "coop_mods_runtime.h"
 #include "coop_pause.h"
 #include "coop_pause_files.h"
+#include "coop_pause_world.h"
 #include "coop_pause_tab.h"
 #include "coop_problem_ask.h"
 #include "coop_profile_mods.h"
@@ -1668,6 +1669,9 @@ void OnTitle(void* ctx, std::uint64_t screen, int event) {
     if (g_screen.exchange(screen) != screen) CoopSave::NoteTitleScreen(true);
     if (event == HOS_COOP_TITLE_SETUP) {
         g_title_set_up = true;
+        // fix-title-stuck-black-0144 item 4: the trip to the title is over once its screen is made: the + menu's holds
+        // taken back at System's question and still ours are let go here, not at a menu update that may never come
+        CoopPauseWorld::TripOver(ctx);
         LogButtons(screen);
         const std::int32_t count = ButtonCount(screen);
         const std::uint64_t layout = Read64(screen + kTitleLayout);
