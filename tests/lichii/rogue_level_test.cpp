@@ -32,7 +32,7 @@ constexpr std::array<lv::Row, 9> kTable{{
 
 std::uint32_t Formula(int l, int p) {
     const int b = 6 + 5 * (l - 1) + ((l - 1) * (l - 1)) / 2;
-    return static_cast<std::uint32_t>(b * (10 + 6 * (p - 1)) / 10);
+    return static_cast<std::uint32_t>(b * (10 + 6 * (p - 1)) / 10) * lv::kXpNeedTimes;
 }
 
 std::vector<std::uint8_t> Ids(const std::vector<lv::Offer>& o) {
@@ -44,15 +44,17 @@ std::vector<std::uint8_t> Ids(const std::vector<lv::Offer>& o) {
 }  // namespace
 
 TEST_CASE("rogue level: the curve L1..30 for 1, 2, 4 and 16 players") {
-    CHECK(lv::NeedFor(1, 1) == 6);
-    CHECK(lv::NeedFor(2, 1) == 11);
-    CHECK(lv::NeedFor(3, 1) == 18);
-    CHECK(lv::NeedFor(10, 1) == 91);
-    CHECK(lv::NeedFor(30, 1) == 571);
-    CHECK(lv::NeedFor(1, 2) == 9);
-    CHECK(lv::NeedFor(1, 4) == 16);
-    CHECK(lv::NeedFor(1, 16) == 60);
-    CHECK(lv::NeedFor(30, 16) == 5710);
+    // build-trial-horde-5x-0144 / review-0144-kw: the curve x 2 (the horde's live caps).
+    CHECK(lv::kXpNeedTimes == 2);
+    CHECK(lv::NeedFor(1, 1) == 6 * 2);
+    CHECK(lv::NeedFor(2, 1) == 11 * 2);
+    CHECK(lv::NeedFor(3, 1) == 18 * 2);
+    CHECK(lv::NeedFor(10, 1) == 91 * 2);
+    CHECK(lv::NeedFor(30, 1) == 571 * 2);
+    CHECK(lv::NeedFor(1, 2) == 9 * 2);
+    CHECK(lv::NeedFor(1, 4) == 16 * 2);
+    CHECK(lv::NeedFor(1, 16) == 60 * 2);
+    CHECK(lv::NeedFor(30, 16) == 5710 * 2);
     for (int p : {1, 2, 4, 16}) {
         for (int l = 1; l <= 30; ++l) {
             CHECK(lv::NeedFor(l, p) == Formula(l, p));
@@ -68,12 +70,12 @@ TEST_CASE("rogue level: XP carries over and several levels fall due at once") {
     CHECK(lv::AddXp(p, 5, 1) == 0);
     CHECK(p.level == 1);
     CHECK(p.xp_into == 5);
-    CHECK(lv::AddXp(p, 1 + 11 + 18 + 3, 1) == 3);      // 6, 11, 18 needed
+    CHECK(lv::AddXp(p, 7 + 22 + 36 + 6, 1) == 3);      // 12, 22, 36 needed (x 2, review-0144-kw)
     CHECK(p.level == 4);
-    CHECK(p.xp_into == 3);
+    CHECK(p.xp_into == 6);
     // the party size taken when a level begins
     lv::Progress q;
-    CHECK(lv::AddXp(q, 6, 2) == 1);
+    CHECK(lv::AddXp(q, lv::NeedFor(1, 1), 2) == 1);
     CHECK(q.party == 2);
     CHECK(lv::AddXp(q, lv::NeedFor(2, 2) - 1, 1) == 0);   // (level 2 began with 2 players: its need is the 2-player one)
     CHECK(lv::AddXp(q, 1, 1) == 1);

@@ -3,7 +3,8 @@
 // Trial of Courage (code prefix rogue), the wave rules (coord reports/design-rogue-hordes.md section 3 and appendix
 // A + B; P0 build-rogue-p0-spawn). Pure: no game, no emulator, no clock. One table of kinds (kKinds) and one of the
 // wave numbers (kWaveRules); everything else is worked out from those two, the same in every game:
-// - Budget(w, p) = round((6 + 2 w) x (1 + 0.5 (p - 1))).
+// - Budget(w, p) = round((6 + 2 w) x (1 + 0.5 (p - 1))) x horde_times (build-trial-horde-5x-0144: 5, the owner's
+//   "about 5x the enemies" of rc-0144-3).
 // - Plan(seed, w, p): the make list of wave w, a splitmix64 stream of (seed ^ w x golden): pick uniformly among the
 //   kinds whose first wave is <= w and whose cost fits what is left, until nothing fits. The list's order is the make
 //   order (made_index counts into it).
@@ -107,9 +108,15 @@ inline constexpr bool BossWave(unsigned wave) { return wave >= kBossEvery && wav
 // Appendix B, the design numbers (tuned only here).
 struct WaveRules {
     std::uint64_t wave_ms = 30'000;      // a wave's length; the clock never waits for kills (but a champion wave)
-    std::uint64_t pulse_ms = 3'000;      // a run's pulse (P1; P0's dev command pulses every 500 ms)
+    // build-trial-horde-5x-0144: 1.5 s (was 3 s): 5x the entries are asked over the same 30 s wave, still at most
+    // per_pulse a pulse (so never more creates a frame), up to 80 a wave a game.
+    std::uint64_t pulse_ms = 1'500;      // a run's pulse (P1; P0's dev command pulses every 500 ms)
     unsigned per_pulse = 4;              // asks a pulse (CoopSpawn::Director::kMaxCallsPerFrame)
-    std::size_t live_cap = 18;           // kLiveCap until P0's table says more (Horde::kMostAlive)
+    // build-trial-horde-5x-0144: the awake caps are the spawn code's own live caps (CoopRogueSpawn::Spawner::kMostLive
+    // 32 in a sealed room, kMostLiveField 48 in Hyrule Field, F1), not the night horde's 18 (Horde::kMostAlive).
+    std::size_t live_cap = 32;           // a sealed room
+    std::size_t live_cap_field = 48;     // a field (circle) arena
+    unsigned horde_times = 5;            // Budget x 5 (build-trial-horde-5x-0144)
     unsigned life_step_pct = 10;         // LifePct: +10 a wave
     unsigned life_most_pct = 500;        // protocol kMaxHpPct
     unsigned damage_step_pct = 5;        // DamagePct: +5 a wave
@@ -125,7 +132,7 @@ inline constexpr bool InPlan(const KindRow& k) { return k.phase == 1 || k.phase 
 // The row of an actor name ("Enemy_Moblin"), or of a P0 command's kind without the prefix ("Moblin"); any case.
 const KindRow* FindKind(std::string_view name);
 
-// Appendix B: round((6 + 2 w) x (1 + 0.5 (p - 1))); w and p below 1 count as 1.
+// Appendix B: round((6 + 2 w) x (1 + 0.5 (p - 1))) x horde_times; w and p below 1 count as 1.
 unsigned Budget(unsigned wave, unsigned players);
 
 struct Make {

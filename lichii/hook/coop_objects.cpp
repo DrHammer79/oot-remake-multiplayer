@@ -8897,7 +8897,7 @@ private:
             return;
         }
         CoopRogueDirector::NoteDriven(run.run_id, now);
-        const CoopRogueDirector::Caps caps = CoopRogueDirector::CapsFor(session);
+        const CoopRogueDirector::Caps caps = CoopRogueDirector::CapsFor(session, CoopRogueSpawn::IsFieldScene(scene));
         const CoopRogueArena::Share share = shares ? run.share : CoopRogueArena::Share{};
         if (!rogue_run_.Running()) {
             rogue_run_.Start(run.run_id, run.seed, run.players);
@@ -8905,7 +8905,7 @@ private:
                            "arena table {} markers + learned points{}{})",
                      run.run_id, scene, run.players, caps.awake, caps.own, caps.total,
                      CoopRogueSpawn::ArenaSpots(scene).size(),
-                     session ? "; guess: own cap = 200 / 25 samples a second per enemy, N6 not measured" : "",
+                     session ? "; own cap = 200 / 10 samples a second per enemy (rc-0144-3 field lines)" : "",
                      shares ? "; shares: rank " + std::to_string(share.rank) + " of " + std::to_string(share.n) : "");
         }
         // F2 rule 3, recycle (a circle arena, solo too): a bound one of ours that we own now, asleep 10 s (far from
@@ -8936,9 +8936,9 @@ private:
             }
         }
         // F2 rule 3 (MayMake): awake = ours awake + our asks waiting to bind + the other run enemies awake in our walk
-        // (solo: the counted rolls); own = the rogue ids we own now (made here or handed over) + our waiting asks;
-        // total = the rogue ids with a live object in our list (Sync::RogueCounts, build-trial-counts-0144 6b) + our
-        // waiting asks. Solo: all three the awake count.
+        // (solo: the counted rolls); own = the live rogue ids we made (owned here or handed over; review-0144-kw) +
+        // our waiting asks; total = the rogue ids with a live object in our list (Sync::RogueCounts,
+        // build-trial-counts-0144 6b) + our waiting asks. Solo: all three the awake count.
         const std::size_t waiting = rogue_.Waiting();
         const std::size_t unbound = rogue_.Unbound(now) + waiting;
         const std::size_t awake = ours_awake + unbound + walk.others_awake;
