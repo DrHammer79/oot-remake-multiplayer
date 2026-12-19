@@ -247,6 +247,20 @@ static_assert(!PageAsks(false, false, false, false), "nothing let go yet: no pag
 static_assert(PageAsks(false, false, true, false), "a menu that let its hold go: the page latches (world ran yes)");
 static_assert(PageAsks(false, true, false, true), "our drive / an event's menu: as before");
 static_assert(!PageAsks(true, false, true, true), "spent: never");
+// fix-title-save-and-fade-0144 item 1 (reports/rca-title-save-yes-world-stopped-2-0144.md): the game's reopen of the +
+// menu it closed under System's hold (a Save's yes), one rule for every way in: `gone_us` the stamp (the pages closing
+// under the latch, or the latch gone with the menu; module), within kTripMaxUs, the + menu in front, and back by a rising
+// edge (`menu_rose`: after a "no menu" read, long or short) or, kind never none, the pages opening again (state 0 / 1).
+constexpr bool ReopenSeen(std::uint64_t gone_us, std::uint64_t now_us, MenuKind k, bool menu_rose, bool pages_fresh,
+                          int pages_state) {
+    return k == MenuKind::kMenu && gone_us != 0 && now_us >= gone_us && now_us - gone_us <= kTripMaxUs &&
+           (menu_rose || (pages_fresh && (pages_state == 0 || pages_state == 1)));
+}
+static_assert(ReopenSeen(100, 200, MenuKind::kMenu, true, false, -1), "back after a 'no menu' read");
+static_assert(ReopenSeen(100, 200, MenuKind::kMenu, false, true, 0), "kind never none: the pages open again");
+static_assert(!ReopenSeen(100, 200, MenuKind::kMenu, false, true, 2), "still open: no reopen");
+static_assert(!ReopenSeen(0, 200, MenuKind::kMenu, true, true, 0), "no stamp: a new menu");
+static_assert(!ReopenSeen(100, 100 + kTripMaxUs + 1, MenuKind::kMenu, true, false, -1), "too late: a new menu");
 // fix-title-stuck-black-0144 item 1: the answer to System's question as the pad / our drive gave it (AnswerSeen):
 // kYes the yes button (Pa_Button_00, Title Screen) decided, kNo the other one or B, kUnread an A with no button read.
 enum class Answer : std::uint8_t { kNone, kYes, kNo, kUnread };
@@ -279,6 +293,18 @@ constexpr bool TitleHoldNow(bool was, bool asked, MenuKind k, bool tail, bool sa
 constexpr bool HoldPending(bool live, bool question_under_menu, bool held_seen, bool take_failed, std::uint64_t since_us) {
     return live && question_under_menu && !held_seen && !take_failed && since_us < kHoldPendingMaxUs;
 }
+// fix-title-save-and-fade-0144 item 2: a question up makes the answer wait only while it is live for the hold: the latch
+// on, or a question not spent (a new one before its first latch update). A question answered No, its latch off, in its
+// close fade waits for nothing: an A there (Title Screen again) goes to the game, which opens the question anew (the
+// A, stored by AnswerSeen, un-spends it: the module re-asks it, latched and held, and its yes waits as usual). Kept, it
+// was never given to the game nor counted: the question never opened and the press was lost.
+constexpr bool QuestionWaits(bool question_up, bool spent, bool latch_on) {
+    return question_up && (latch_on || !spent);
+}
+static_assert(!QuestionWaits(true, true, false), "the No's question fading, latch off: an A goes to the game");
+static_assert(QuestionWaits(true, false, false), "a new question before its latch: the A waits");
+static_assert(QuestionWaits(true, true, true), "under the latch: waits");
+static_assert(!QuestionWaits(false, false, true), "no question: the page decides");
 
 // The per-update state of the hold at System's question (the module's game thread, inside OnScreen's turn).
 class TitleHold {
@@ -287,6 +313,10 @@ public:
     // A menu came up after none for longer than the tail (fix-title-stuck-root-0144 item 4): the keys its release lets
     // go are learned anew.
     void MenuUp() { let_ = {}, let_n_ = 0, held_since_us_ = 0, answered_yes_ = false; }
+    // fix-title-save-and-fade-0144 item 1: the game brought back the menu it closed under System's hold (a Save's yes):
+    // the same menu and the same game pause, so the keys it let go stay known (a question there takes them back); only
+    // the yes and the held stamp go.
+    void Reopened() { held_since_us_ = 0, answered_yes_ = false; }
     // fix-title-stuck-black-0144 item 1: the question answered yes: the latch stays until the menu is gone, and no new
     // latch and no take until a new menu (MenuUp).
     void AnsweredYes() { answered_yes_ = true; }
@@ -873,6 +903,8 @@ bool TitleHoldPending() noexcept;
 // For the phase 0 line: the latch on now, a hold taken back at the last question. Any thread.
 bool TitleHoldOn() noexcept;
 bool TitleHoldTaken() noexcept;
+// fix-title-save-and-fade-0144: the menu in front let a hold go (WorldRuns' let-go term) at the last update. Any thread.
+bool MenuLetGo() noexcept;
 // fix-title-stuck-root-0144 item 7: the phase 0 line for an answer given now (`drive_phase`: our drive's, 0 the pad's).
 // Any thread.
 std::string TitleAnswerLine(int drive_phase) noexcept;
