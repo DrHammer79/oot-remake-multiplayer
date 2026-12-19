@@ -1718,6 +1718,11 @@ TEST_CASE("form swap lock-on 0144: a form-to-form swap with ZL held keeps the ga
     CHECK(o.hold);
     CHECK(o.game_zl);  // kept (before: ZL up, the lock dropped)
     CHECK(l.z.KeptLock());
+    // review-0144-kt: a second kept swap in a row is counted too (its own log line)
+    const std::uint32_t kept = l.z.KeptCount();
+    l.id = 4;
+    CHECK(l.Step(true).game_zl);
+    CHECK(l.z.KeptCount() == kept + 1);
     l.lock = false;
     l.id = 3;  // a later swap with no lock held: a new press for the new form (0143 P1)
     CHECK_FALSE(l.Step(true).game_zl);
