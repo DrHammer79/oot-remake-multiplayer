@@ -7258,6 +7258,7 @@ static_assert(static_cast<uint32_t>(CoopLiftPrompt::Mode::none) == HOS_COOP_LIFT
 // design-enemy-copy-awake-0145 phase 2 (patch 0101 / patches-v4 0087, hos_coop_far_skip.h): the held count Hookshot
 // reads before it asks the far-skip events (0: never asked).
 COOP_HOOKSHOT_EXPORT const uint32_t* hos_coop_far_skip_words(void) {
+    CoopCopyAwake::TheTable().MarkLinked();  // (its game has the ask: holds are real from now on)
     return CoopCopyAwake::TheTable().Word();
 }
 static_assert(CoopCopyAwake::kSiteCalc == HOS_COOP_FAR_SKIP_CALC && CoopCopyAwake::kSiteLevel == HOS_COOP_FAR_SKIP_LEVEL &&

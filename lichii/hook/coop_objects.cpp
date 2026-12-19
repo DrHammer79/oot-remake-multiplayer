@@ -4106,7 +4106,9 @@ public:
             if (awake_table.On() != awake_on) {
                 awake_table.SetOn(awake_on);  // (off: its held count stays 0, nothing is ever asked)
             }
-            awake.SetReal(awake_on);
+            // Real only once Hookshot looked the table's word up: a game without patch 0101 / v4 0087 (not rebuilt)
+            // never asks, so its lines stay phase 1's "would" ones.
+            awake.SetReal(awake_on && awake_table.Linked());
             constexpr u64 kSleepMask = 0x30;  // actor +0x30: sleep reasons (bits 0-9), delete asked (bit 16)
             struct Pick {
                 const Seen* s;
