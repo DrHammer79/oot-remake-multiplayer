@@ -158,6 +158,12 @@ struct Seen {
     // Boss turns (0.11.8): an enemy's attack as its own game says (CoopBossNative::AttackFlagsAt: its BSA's current
     // action verb attribute Attack). nullopt: not read (no BSA, not an enemy).
     std::optional<bool> attacking;
+    // fix-owner-bounce-guard-0144: for one of ours that attacks (not a boss), whether its Target slot 0 names a live
+    // actor that is another player's body in our game (CoopBossWatch::SlotZeroActor + Classify): its attack there is
+    // no fight of ours (docs/objects.md). nullopt: not read (not ours, not attacking, a boss) or a read failed.
+    std::optional<bool> aims_at_other;
+    std::uint8_t aim_player = 0;  // with aims_at_other: whose body
+    bool aim_none = false;        // slot 0 was read and names no actor (log only: which kinds keep no target there)
     // fix-boss-stall-waits-0143: its current action verbs' own Attack or Interrupt attribute this frame (addr::IsAttack),
     // no reaction memory
     // (CoopBossNative::Boss::own_attack, the stall check). nullopt: not read.
@@ -1633,7 +1639,10 @@ public:
     // the server takes as a fight, so it stays ours; so is one attacking (its
     // game's Attack attribute) within wake_m of our Link, for kChaseKeepUs
     // after each such walk, which a rooted enemy biting our Link (a Deku
-    // Baba) needs, as it never moves (fix-owner-bounce-0144).
+    // Baba) needs, as it never moves (fix-owner-bounce-0144). Not while its
+    // Target slot 0 names another player's body here (Seen::aims_at_other,
+    // fix-owner-bounce-guard-0144): that attack is no fight of ours, and the
+    // chase rule must hand it to that player (docs/objects.md, issue 150).
     // A life write this Sync asked for earlier, made in the game only now (it waited
     // while our Link was in an event, coop_guard.h, issue 144). The drop to `life` that the
     // next walks see is that write landing, not a hit of our Link's: not sent as DAMAGE.
@@ -1646,6 +1655,8 @@ public:
     static constexpr std::uint64_t kChaseHoldUs = 1'000'000;
     static constexpr std::uint64_t kChaseGapUs = 400'000;
     static constexpr std::uint64_t kChaseKeepUs = 2'000'000;
+    // fix-owner-bounce-guard-0144: its "attacks player n's body" line at most this often per enemy.
+    static constexpr std::uint64_t kAimOtherSayUs = 10'000'000;
 
     // Issue 132: an enemy that does not move to fight (a Deku Baba rising
     // out of the ground, a big Skulltula dropping) shows no drift. Its copy
@@ -2132,6 +2143,10 @@ private:
         std::vector<coop::protocol::SlotAnimation> slots;  // issue 150: a boss's, as last read
         std::optional<coop::protocol::BossBsa> bsa;         // native boss sync: ours, as last read
         std::optional<bool> attacking;                       // boss turns: its game's Attack attribute (Seen)
+        std::optional<bool> aims_at_other;                   // fix-owner-bounce-guard-0144 (Seen)
+        std::uint8_t aim_player = 0;                         // (Seen)
+        bool aim_none = false;                               // (Seen)
+        std::uint64_t aim_other_said_at = 0;                 // its "attacks player n's body" line, last said
         bool parts_join = false;                             // 6a: its joined order is out (Seen)
         bool rally_held = false;                             // row 211: attacking only for its rally ball (said once)
         std::optional<coop::protocol::BossBsa> bsa_in;      // native boss sync: a copy's, the owner's latest
@@ -2632,6 +2647,7 @@ private:
     // chest-late-b: why a chest read the open idle when another's flag came (log only).
     std::string ChestAlreadyOpenWhy(const Seen& s, std::uint64_t now_us) const;
     std::vector<std::string> notes_;
+    std::set<std::string, std::less<>> aim_none_said_;  // fix-owner-bounce-guard-0144: kinds said once a session
     std::vector<std::string_view> rally_makers_;  // row 211 (SetRallyMakers)
     std::map<std::uint64_t, Object> objects_;  // by actor address
     // design-boss-softlocks-0144 P3: the throne colours (ThroneColour) whose knuckle died in this scene visit (NoteThrones,
