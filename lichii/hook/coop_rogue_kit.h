@@ -70,12 +70,24 @@ std::optional<Place> ReadPlace(std::span<const std::uint8_t> progress);
 // no banc or no SavePos in the save, or a banc over 63 bytes: nothing written. Returns how many values were written.
 int PutPlace(std::vector<std::uint8_t>& progress, const Place& place);
 
+// build-trial-child-start-0144 (owner rc-0144-3: "Trial runs should start as CHILD Link"): the run file is the kit's
+// age. The game keeps Link's age in the Bool Sequence_IsChildhood (the flag its own age change flips; the area load
+// after it makes Player_Child or Player_Adult) and what Link wears in the String64s PlayerStatus.EquipWeapon /
+// EquipShield (what the game equips at a save load). WearOf: the age's kit sword and shield (DefaultKit's).
+struct Wear {
+    std::string_view weapon, shield;
+};
+Wear WearOf(Age age);
+// 'age' written where that save has its values: Sequence_IsChildhood (child 1, adult 0) and each Equip String64 it
+// has (WearOf). Returns how many values were written (0: not a save, or none of them in it).
+int PutAge(std::vector<std::uint8_t>& progress, Age age);
+
 // The values kit() writes for 'age': every kit-scope item flag, in item_flags() order, at its row or NotOwned.
 std::vector<coop::host::save::OwnValue> KitValues(Age age, const KitTable& table);
 // The run file's progress.sav: 'progress' with KitValues written where that save has each value
 // (save::put_values: no own-limit clamp). Story flags and everything not an item flag are untouched; idempotent.
 // 'written' (optional): how many item values were written. 'place' (phase D): also written (PutPlace); nothing: the
-// save's own place stays (a dev /trial kit, today's trip by map change).
+// save's own place stays (a dev /trial kit, today's trip by map change). The age is always written (PutAge).
 std::vector<std::uint8_t> kit(std::span<const std::uint8_t> progress, Age age, const KitTable& table,
                               int* written = nullptr, const std::optional<Place>& place = std::nullopt);
 // The same on a whole slot (progress.sav kitted; caption.sav as it is). Nothing when the slot has no progress.sav.

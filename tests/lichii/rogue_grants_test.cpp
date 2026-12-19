@@ -674,3 +674,44 @@ TEST_CASE("rogue grants: the game's store does not read a bottle's contents: Fra
     CHECK(last.find("NOT given after") != std::string::npos);
     gr::SetOn(false);
 }
+
+TEST_CASE("build-trial-child-start-0144: Adult Link gives the adult kit's sword and shield, then the age change once") {
+    // the row: a child-only grant, taken once, with the Master Sword's picture (coop_rogue_pick_ui)
+    const lv::Row* row = lv::Find(lv::kGrantAdult);
+    REQUIRE(row != nullptr);
+    CHECK(row->kind == lv::Kind::grant);
+    CHECK(row->ages == lv::kAgeChild);
+    CHECK(row->cap == 1);
+    CHECK(row->max_level == 1);
+    CHECK_FALSE(row->caption.empty());
+    for (const auto name : gr::FlagsOf(lv::kGrantAdult, 1)) {
+        CHECK_MESSAGE(coop::host::find_item(coop::host::flag_hash(name)) != nullptr, std::string(name));
+    }
+    CHECK(gr::FlagsOf(lv::kGrantAdult, 2).empty());
+    // the gift
+    Game g;
+    CHECK(g.give(lv::kGrantAdult, 1).ok);
+    CHECK(g.flags.at("PouchData.Weapon_Sword_Master.StockNum") == 1);
+    CHECK(g.flags.at("IsGet.Weapon_Sword_Master") == 1);
+    CHECK(g.flags.at("PouchData.Weapon_Shield_Hylian.StockNum") == 1);
+    // the queue: the age change is asked once, after the gift, and never while no run is on
+    gr::SetOn(false);
+    gr::SetOn(true);
+    FakeFlags flags;
+    FakeLink link;
+    EnumGame game(flags);
+    CHECK_FALSE(gr::TakeAgeUp());
+    gr::Queue(lv::kGrantAdult, 1);
+    const auto lines = gr::Frame(game.store, &link);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].rfind("rogue: grant Adult Link lv 1: ", 0) == 0);
+    CHECK(gr::TakeAgeUp());
+    CHECK_FALSE(gr::TakeAgeUp());   // (once)
+    gr::Queue(lv::kGrantHeart, 1);
+    gr::Frame(game.store, &link);
+    CHECK_FALSE(gr::TakeAgeUp());   // (another grant: no age change)
+    gr::Queue(lv::kGrantAdult, 1);
+    gr::Frame(game.store, &link);
+    gr::SetOn(false);               // (the run ended before the present frame took it: dropped)
+    CHECK_FALSE(gr::TakeAgeUp());
+}
