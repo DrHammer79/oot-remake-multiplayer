@@ -3729,9 +3729,24 @@ std::uint64_t ToTitleStep() {
     case ToTitleDrive::Line::cursor_never:
         LOG_INFO(Core, "coop: pause tab: back to the title: the cursor never reached Title Screen (on {})", FocusedShownName());
         break;
-    case ToTitleDrive::Line::answered_no_title:
+    case ToTitleDrive::Line::answered_no_title: {
         LOG_INFO(Core, "coop: pause tab: back to the title: answered: the title did not come");
+        // fix-trial-title-answered-stuck-0144 phase 0: the game's state at that moment, so the next case names its cause
+        AnsweredNoTitleState st;
+        const CoopSceneFlow::Flow flow = CoopSceneFlow::FlowNow();
+        st.loading = flow.loading, st.event_load_waits = flow.event_load_waits;
+        st.event = EventNow();
+        st.pages_ago_ms = pages_at == 0 ? -1 : static_cast<std::int64_t>(pages_at >= now ? 0 : now - pages_at);
+        st.pages_state = g_pages_seen_state.load(), st.page = g_pages_seen_page.load();
+        st.menu = CoopPauseWorld::MenuName(CoopPauseWorld::RunsKind());
+        st.world_runs = CoopPauseWorld::WorldRuns();
+        CoopHook::MapView v;
+        if (CoopHook::CurrentMapView(v) && v.link) {
+            st.link = true, st.scene = v.scene, st.x = v.self[0], st.y = v.self[1], st.z = v.self[2];
+        }
+        LOG_INFO(Core, "{}", AnsweredNoTitleLine(st));
         break;
+    }
     }
     const auto tap = [&](std::uint64_t b, std::uint64_t hold_ms, std::uint64_t gap) {
         g_tap = b, g_tap_until = now + hold_ms, g_tap_next = now + hold_ms + gap;

@@ -3095,7 +3095,60 @@ TEST_CASE("build-trial-again-reask-0144 T4: an answer not taken walks again, an 
     for (int i = 0; i < 40 && d.Phase() == 3; ++i, now += 50) out = d.Step(Quiet(now));
     CHECK(d.Phase() == 0);
     CHECK(out.line == Drive::Line::answered_no_title);
-    CHECK(d.End() == CoopPauseTab::ToTitleEnd::gave_up);
+    CHECK(d.End() == CoopPauseTab::ToTitleEnd::left_no_title);
+}
+
+// fix-trial-title-answered-stuck-0144: gave_up means the game is still in play (a new ask walks the menu again);
+// an answer the game took whose title never comes is left_no_title (the game is leaving: never asked again).
+TEST_CASE("fix-trial-title-answered-stuck-0144: phase 3 over kAnsweredMaxMs ends left_no_title, phases 1-2 end gave_up") {
+    Drive::Out out;
+    {   // phase 1: the menu never comes
+        Drive d;
+        std::uint64_t now = 5000;
+        REQUIRE(d.Ask(now));
+        for (int i = 0; i < 2000 && d.Phase() != 0; ++i, now += 50) out = d.Step(Quiet(now));
+        CHECK(out.line == Drive::Line::given_up);
+        CHECK(d.End() == CoopPauseTab::ToTitleEnd::gave_up);
+    }
+    {   // phase 2: Title Screen pressed, the question never comes
+        Drive d;
+        std::uint64_t now = 5000;
+        REQUIRE(d.Ask(now));
+        for (int i = 0; i < 10 && d.Phase() == 1; ++i, now += 50) d.Step(Walk(now));
+        REQUIRE(d.Phase() == 2);
+        for (int i = 0; i < 2000 && d.Phase() != 0; ++i, now += 50) out = d.Step(Quiet(now));
+        CHECK(out.line == Drive::Line::given_up);
+        CHECK(d.End() == CoopPauseTab::ToTitleEnd::gave_up);
+    }
+    {   // phase 3: answered, the game's own way never ends
+        Drive d;
+        std::uint64_t now = 5000;
+        REQUIRE(d.Ask(now));
+        now = Answer(d, now);
+        const std::uint64_t answered = now;
+        for (int i = 0; i < 2000 && d.Phase() != 0; ++i, now += 50) out = d.Step(Quiet(now));
+        CHECK(out.line == Drive::Line::answered_no_title);
+        CHECK(d.End() == CoopPauseTab::ToTitleEnd::left_no_title);
+        CHECK(now - answered > CoopPauseTab::kAnsweredMaxMs);
+        CHECK(now - answered < CoopPauseTab::kAnsweredMaxMs + 200);
+    }
+}
+
+TEST_CASE("fix-trial-title-answered-stuck-0144 phase 0: the answered-no-title line names the game's state") {
+    CoopPauseTab::AnsweredNoTitleState s;
+    const std::string none = CoopPauseTab::AnsweredNoTitleLine(s);
+    CHECK(none.find("Sequence_IsLoadingBanc off") != std::string::npos);
+    CHECK(none.find("pause pages never seen") != std::string::npos);
+    CHECK(none.find("LoadingFade_00 not read") != std::string::npos);
+    CHECK(none.find("our Link not read") != std::string::npos);
+    s.loading = true, s.event_load_waits = true, s.event = true;
+    s.pages_ago_ms = 120, s.pages_state = 3, s.page = 4;
+    s.menu = "menu", s.world_runs = true;
+    s.link = true, s.scene = "KokiriForest_Child", s.x = -46.2f, s.y = 118.4f, s.z = 15.4f;
+    CHECK(CoopPauseTab::AnsweredNoTitleLine(s) ==
+          "coop: pause tab: back to the title: answered, no title: the game's state: Sequence_IsLoadingBanc on, an "
+          "event's map change waits yes, an event runs yes, pause pages seen 120 ms ago (state 3, page 4), menu in front "
+          "menu, world runs yes, LoadingFade_00 not read, our Link KokiriForest_Child -46.2 118.4 15.4");
 }
 
 // The Characters hop under CoopNavLock (coop_pause_tab_module.cpp OnPad): its L taps only while it runs; the player's
