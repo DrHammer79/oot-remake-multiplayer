@@ -71,7 +71,13 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $okh 'hookshot\work\build\obj.o'), 'compiled')
     [System.IO.File]::WriteAllText((Join-Path $okh 'logs\coop.log'), 'a log')
     # The game as the old kit built it: its stamp, as hookshot-build.ps1 writes it.
+    # A 0.15+ kit has no game build and so writes no stamp (hookshot\PIN and patches\ are gone; Longshot is the player's
+    # own, installed by longshot-install.ps1): its identity is the program it installs, named by scripts\squadala-builders.json.
     function Get-Stamp([string]$K) {
+        if (-not (Test-Path -LiteralPath (Join-Path $K 'hookshot\PIN'))) {
+            $bj = Join-Path $K 'scripts\squadala-builders.json'
+            if (Test-Path -LiteralPath $bj) { return "v4 builders=$(Sha $bj)" }
+        }
         $kv = @{}
         foreach ($f in 'PIN', 'TOOLS.txt') {
             Get-Content -LiteralPath (Join-Path $K "hookshot\$f") | ForEach-Object { if ($_ -match '^(\w+)=(.*)$') { $kv["$f.$($Matches[1])"] = $Matches[2].Trim() } }
