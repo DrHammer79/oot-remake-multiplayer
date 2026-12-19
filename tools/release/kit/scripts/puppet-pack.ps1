@@ -86,12 +86,11 @@ function Get-SquadalaPackPython([string]$Kit, [string]$SqHome) {
             return ''
         }
         New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-        $tarArgs = @('-x', '-f', $zip, '-C', $tmp)
-        $member = if ($f[7] -eq '-') { '' } else { $f[7].TrimEnd('/') }
-        if ($member) { $tarArgs += @("--strip-components=$(@($member -split '/').Count)", "$member/") }
-        & "$env:SystemRoot\System32\tar.exe" @tarArgs
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $tmp 'python.exe'))) {
-            Write-Host "  The puppet pack's Python could not be unpacked (tar $LASTEXITCODE). Is the disk full?" -ForegroundColor Yellow
+        # (kit-paths.ps1 Expand-KitZip, .NET only: a PC without System32\tar.exe got no pack, row 1790)
+        $member = if ($f[7] -eq '-') { '' } else { $f[7].Trim('/') }
+        $uz = Expand-KitZip $zip $tmp $member $(if ($member) { @($member -split '/').Count } else { 0 })
+        if ($uz -or -not (Test-Path -LiteralPath (Join-Path $tmp 'python.exe'))) {
+            Write-Host "  The puppet pack's Python could not be unpacked ($(if ($uz) { $uz } else { 'no python.exe in it' })). Is the disk full?" -ForegroundColor Yellow
             Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
             return ''
         }
