@@ -4219,11 +4219,26 @@ function Start-KitV4Play($Layout, [string[]]$Set = @()) {
     }
 }
 
-# The game program a builder process started (longshot-game.exe, its child), waited for up to $Seconds; $null if none.
+# Whether a longshot-game.exe process (its program's path, its command line; '' when not known) is the game itself and
+# not its builder's shader preparation, a short child of the builder too that fills the shader cache and ends (exit 0)
+# at a profile's first start: Longshot starts it as "<exe> --prepare-shaders ...", and from v4.2.0 that exe is its own
+# link in a folder named prepare (<builder cache>\work\<build>\build\prepare\longshot-game.exe). A process that has
+# ended while its builder still holds it is listed with neither: not the game either. (Taken for game 1, its end read
+# as "game 1 closed at its start": no other seat started. The test tools have the same rule: hookshot.py v4_is_game.)
+function Test-KitV4GameProgram([string]$Path, [string]$CommandLine) {
+    if (-not $Path -and -not $CommandLine) { return $false }
+    $parts = @(($Path -replace '/', '\').TrimEnd('\').Split('\'))
+    if ($parts.Count -ge 2 -and $parts[$parts.Count - 2] -ieq 'prepare') { return $false }
+    return -not (@(-split $CommandLine) -contains '--prepare-shaders')
+}
+
+# The game program a builder process started (longshot-game.exe, its child, never its shader preparation:
+# Test-KitV4GameProgram), waited for up to $Seconds; $null if none.
 function Get-KitV4GameProcess($Builder, [int]$Seconds = 120) {
     $until = (Get-Date).AddSeconds($Seconds)
     while ($true) {
-        $c = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($Builder.Id) AND Name = 'longshot-game.exe'" -ErrorAction SilentlyContinue)
+        $c = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($Builder.Id) AND Name = 'longshot-game.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { Test-KitV4GameProgram "$($_.ExecutablePath)" "$($_.CommandLine)" })
         if ($c) { try { return (Get-Process -Id $c[0].ProcessId -ErrorAction Stop) } catch { } }
         if ($Builder.HasExited -or (Get-Date) -ge $until) { return $null }
         Start-Sleep -Milliseconds 500
@@ -4233,7 +4248,7 @@ function Get-KitV4GameProcess($Builder, [int]$Seconds = 120) {
 # Games (longshot-game.exe) running from $GameDir.
 function Get-KitV4RunningGames([string]$GameDir) {
     if (-not $GameDir) { return @() }
-    @(Get-Process longshot-game -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith(($GameDir.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase) })
+    @(Get-Process longshot-game -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith(($GameDir.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase) -and (Test-KitV4GameProgram $_.Path '') })
 }
 
 # ---- v3 places local-coop.ps1 still needs for the v3 start (until I6) ----

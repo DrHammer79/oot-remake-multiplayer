@@ -10,6 +10,7 @@ LONGSHOT_KEEP_BASE. Runs anywhere (no X needed).
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -628,6 +629,36 @@ class GamePid(unittest.TestCase):
             self.assertEqual(lp.game_pid(100, os.path.join(d, 'proc')), 101)
             self.assertEqual(lp.game_pid(102, os.path.join(d, 'proc')), 102)
             self.assertEqual(lp.game_pid(103, os.path.join(d, 'proc')), 0)
+
+    def test_never_the_shader_preparation(self):
+        # fix-live-v420-prepare-child-0144: v4.1.0 "longshot-game --prepare-shaders", v4.2.0 prepare/longshot-game
+        with tempfile.TemporaryDirectory() as d:
+            proc = os.path.join(d, 'proc')
+            os.makedirs(os.path.join(d, 'prepare'))
+            game, prep = os.path.join(d, 'longshot-game'), os.path.join(d, 'prepare', 'longshot-game')
+            for f in (game, prep):
+                open(f, 'w').close()
+
+            def add(pid, ppid, exe, *args):
+                os.makedirs(os.path.join(proc, str(pid)))
+                os.symlink(exe, os.path.join(proc, str(pid), 'exe'))
+                with open(os.path.join(proc, str(pid), 'stat'), 'w') as f:
+                    f.write('%d (x) S %d 1 1\n' % (pid, ppid))
+                with open(os.path.join(proc, str(pid), 'cmdline'), 'wb') as f:
+                    f.write(b''.join(a.encode() + b'\0' for a in (exe,) + args))
+            try:
+                add(201, 200, prep, '--prepare-shaders', '--compile-shaders', 'most')
+                add(202, 200, game, '--prepare-shaders', '--compile-shaders', 'most')
+            except (OSError, NotImplementedError):
+                self.skipTest('no symlinks here')
+            self.assertEqual(lp.game_pid(200, proc), 0, 'only the preparation: no game yet')
+            add(203, 200, game)
+            self.assertEqual(lp.game_pid(200, proc), 203, 'preparation alive + game alive')
+            for p in ('201', '202'):
+                shutil.rmtree(os.path.join(proc, p))
+            self.assertEqual(lp.game_pid(200, proc), 203, 'preparation ended + game alive')
+            shutil.rmtree(os.path.join(proc, '203'))
+            self.assertEqual(lp.game_pid(200, proc), 0, 'the game ended')
 
 
 class KeepBase(unittest.TestCase):

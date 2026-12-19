@@ -342,13 +342,20 @@ local_coop_set_add() {
 
 # --- the games --------------------------------------------------------------------------------------------------------
 # The game process a builder (play) started: the builder itself once it became the game, else its child, whose
-# program is longshot-game. Prints its pid; fails when there is none (yet).
+# program is longshot-game. Never the builder's shader preparation, a short longshot-game child too that ends at a
+# profile's first start (its first argument --prepare-shaders; from Longshot v4.2.0 its program is prepare/longshot-game):
+# taken for game 1, its end read as "game 1 closed at its start". The same rule as the Windows kit's
+# Test-KitV4GameProgram and local_place.py game_pid. Prints its pid; fails when there is none (yet).
 local_coop_game_pid() {
-    local proc=${KIT_LOCAL_PROC:-/proc} d pid exe st ppid
+    local proc=${KIT_LOCAL_PROC:-/proc} d pid exe st ppid a1
     for d in "$proc"/[0-9]*; do
         pid=${d##*/}
         exe=$(readlink -- "$d/exe" 2>/dev/null) || continue
         [[ ${exe##*/} == longshot-game* ]] || continue
+        [[ ${exe%/*} == */prepare ]] && continue
+        a1=
+        { IFS= read -r -d '' _ && IFS= read -r -d '' a1; } 2>/dev/null <"$d/cmdline" || true
+        [[ $a1 == --prepare-shaders ]] && continue
         if [[ $pid != "$1" ]]; then
             st=$(cat -- "$d/stat" 2>/dev/null) || continue
             st=${st##*) }
