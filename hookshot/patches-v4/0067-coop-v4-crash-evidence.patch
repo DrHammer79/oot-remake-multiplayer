@@ -1,6 +1,6 @@
 coop: crash evidence: 0x200 bytes at the heap registers, and a crash record for abort() and std::terminate on Windows
 
-Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0065. Apply with: git apply hookshot/patches-v4/0067-coop-v4-crash-evidence.patch
+Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0065. Apply with: git apply hookshot/patches-v4/0067-coop-v4-crash-evidence.patch
 
 fix-crash-evidence-0144 (coord reports/rca-crash-create-80692278-0144-2.md). Two gaps the owner's crashes of 12-14/12-15 hit:
 - Row 1362: an actor delete read a delegate at Ridable+0x180 whose high word was overwritten; the record held 48 bytes at
@@ -14,9 +14,10 @@ fix-crash-evidence-0144 (coord reports/rca-crash-create-80692278-0144-2.md). Two
   _TERMINATE 7, the thread, the host backtrace from the abort's own frame, the guest registers and backtrace) and the
   CRASH lines through report_crash, then exit code 3 as hos_fatal. HOS_CRASH_TEST=abort calls abort() at the start.
 A game rebuild (host/) and a builder change; no renderer (gpu/) change.
+On Longshot 4.2.0: the tests/test_crash_record.py hunk is dropped (upstream's tests/ folder is gone).
 
 diff --git a/builder/crates/build-core/src/crash_block.rs b/builder/crates/build-core/src/crash_block.rs
-index cab861e65..1d610bfa0 100644
+index 03f823e29..934f02fe2 100644
 --- a/builder/crates/build-core/src/crash_block.rs
 +++ b/builder/crates/build-core/src/crash_block.rs
 @@ -273,6 +273,16 @@ impl Seen {
@@ -36,7 +37,7 @@ index cab861e65..1d610bfa0 100644
  /// The guest stack's 8-byte slots looked at for pointers, from x31 up.
  pub const POINTER_SLOTS: u64 = 128;
  /// The most pointers a record follows.
-@@ -500,7 +510,7 @@ fn look(pid: u32, block: Vec<u8>, h: &Head) -> Seen {
+@@ -524,7 +534,7 @@ fn look(pid: u32, block: Vec<u8>, h: &Head) -> Seen {
      if source == Source::Process {
          for (_, g) in guest_pointers(h, &memory) {
              let at = h.guest_base.wrapping_add(g);
@@ -45,7 +46,7 @@ index cab861e65..1d610bfa0 100644
              if n == 0 {
                  continue;
              }
-@@ -776,7 +786,7 @@ mod win {
+@@ -800,7 +810,7 @@ mod win {
          let source = if frames.is_some() || !memory.is_empty() { Source::Process } else { Source::None };
          for (_, g) in guest_pointers(&h, &memory) {
              let at = h.guest_base.wrapping_add(g);
@@ -150,7 +151,7 @@ index c8090ab63..8c27e4707 100644
      if (seconds <= 0) return;
  #ifdef _WIN32
 diff --git a/host/mkw_glue.c b/host/mkw_glue.c
-index e4c3f1a9f..b77aa0739 100644
+index 18a3b7790..4b94b8a3c 100644
 --- a/host/mkw_glue.c
 +++ b/host/mkw_glue.c
 @@ -10,6 +10,7 @@
@@ -161,7 +162,7 @@ index e4c3f1a9f..b77aa0739 100644
  #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
-@@ -279,6 +280,11 @@ static uint64_t peek_guest(uint64_t a) {
+@@ -325,6 +326,11 @@ static uint64_t peek_guest(uint64_t a) {
      return G64(a);
  }
  
@@ -173,7 +174,7 @@ index e4c3f1a9f..b77aa0739 100644
  /* The builder's record first (host/hos_crash_record.h: the numbers into its block, then the builder reads them), before the
     CRASH lines below: those are the log's, still useful when they can run. */
  static void record_exception(EXCEPTION_POINTERS *info) {
-@@ -286,7 +292,7 @@ static void record_exception(EXCEPTION_POINTERS *info) {
+@@ -332,7 +338,7 @@ static void record_exception(EXCEPTION_POINTERS *info) {
      HosThread *thread = hos_self();
      const EXCEPTION_RECORD *rec = info->ExceptionRecord;
      HosCrashContext context = {0};
@@ -182,7 +183,7 @@ index e4c3f1a9f..b77aa0739 100644
      context.thread = thread ? hos_thread_name(thread) : "host";
      context.code = rec->ExceptionCode;
      context.pc = (uintptr_t)info->ContextRecord->Rip;
-@@ -407,6 +413,11 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
+@@ -453,6 +459,11 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
          GetModuleFileNameA(mod, name, MAX_PATH);
      const char *base = strrchr(name, '\\');
      const uint64_t addr = rec->NumberParameters > 1 ? rec->ExceptionInformation[1] : 0;
@@ -194,7 +195,7 @@ index e4c3f1a9f..b77aa0739 100644
      hos_log("CRASH: exception %#lx (%s %#llx, guest %#llx) at %s+%#llx", rec->ExceptionCode,
              rec->NumberParameters > 1 && rec->ExceptionInformation[0] == 1 ? "write" : "read",
              (unsigned long long)addr, (unsigned long long)(addr - (uint64_t)A64_MEM), base ? base + 1 : name,
-@@ -520,8 +531,53 @@ static LONG CALLBACK report_fatal(EXCEPTION_POINTERS *info) {
+@@ -566,8 +577,53 @@ static LONG CALLBACK report_fatal(EXCEPTION_POINTERS *info) {
      return EXCEPTION_CONTINUE_SEARCH;
  }
  
@@ -248,22 +249,3 @@ index e4c3f1a9f..b77aa0739 100644
      AddVectoredExceptionHandler(1, commit_on_touch);
  #ifdef _WIN32
      stack_spare = VirtualAlloc(NULL, STACK_SPARE, MEM_COMMIT, PAGE_READWRITE);
-diff --git a/tests/test_crash_record.py b/tests/test_crash_record.py
-index ffd82e335..5bfae8fff 100644
---- a/tests/test_crash_record.py
-+++ b/tests/test_crash_record.py
-@@ -38,6 +38,14 @@ def source_contract():
-     assert report.index("record_exception(info);") < report.index("const int log_report = hos_log_crash_begin();") < report.index("hos_log(")
-     assert 'if (code == 0xC0000374 || code == 0xC0000409) report_crash(info);' in glue
-     assert 'SetUnhandledExceptionFilter(report_crash);' in glue
-+    # (coop-crash-evidence: Windows' abort() and std::terminate write the record too, then end with exit code 3)
-+    init = block(glue, "void hos_commit_init(")
-+    for line in ("_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);", "signal(SIGABRT, on_abort_signal);",
-+                 "hos_set_terminate(on_terminate);"):
-+        assert line in init, line
-+    aborts = block(glue, "static void report_abort(")
-+    assert aborts.index("abort_reason = reason;") < aborts.index("report_crash(&info);") < aborts.rindex("TerminateProcess(")
-+    assert "context.reason = abort_reason ? abort_reason : HOS_CRASH_REASON_EXCEPTION;" in glue
-     assert 'AddVectoredExceptionHandler(1, commit_on_touch);' in glue
-     for line in ('CRASH: exception %#lx (%s %#llx, guest %#llx) at %s+%#llx',
-                  'CRASH: host backtrace:', 'CRASH: thread %s, sp %#llx',

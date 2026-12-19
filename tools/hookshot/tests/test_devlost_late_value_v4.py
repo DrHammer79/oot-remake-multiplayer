@@ -122,7 +122,8 @@ class LateValueFree(unittest.TestCase):
         for name, text in self.both():
             part = file_part(text, "gpu/vk/vk_texture.cpp")
             added, removed = lines(part, "+"), lines(part, "-")
-            self.assertIn("    compact.in_pass = true, compact.value = rec_value;", removed, name)
+            # (Longshot 4.2.0's line also marks the recorder ring: compact.ring = rec::ring_mark())
+            self.assertTrue(any(l.startswith("    compact.in_pass = true, compact.value = rec_value") for l in removed), name)
             self.assertFalse([l for l in added if "compact.value = rec_value" in l], name)
             joined = "\n".join(added)
             self.assertRegex(joined, r"pass_last = std::max\(pass_last, t->last_value\);[^\n]*\n {8}t->last_value = "

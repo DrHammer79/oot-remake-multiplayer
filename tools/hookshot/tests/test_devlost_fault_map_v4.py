@@ -154,7 +154,7 @@ class FaultMapV4(unittest.TestCase):
         self.assertEqual(sorted(files(self.text)), sorted([
             "gpu/vk/fault_map.h", "gpu/vk/vk_draw.cpp", "gpu/vk/vk_main.cpp", "gpu/vk/vk_memory.cpp", "gpu/vk/vk_texture.cpp",
             "gpu/vk/vk_vma.cpp"]))
-        self.assertIn("Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0085.", self.text)
+        self.assertIn("Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0085.", self.text)
 
     def test_switch_unset_lists_as_today(self):
         main = added(self.text, "gpu/vk/vk_main.cpp")

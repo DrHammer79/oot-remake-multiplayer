@@ -1751,13 +1751,14 @@ $script:KitLocalVramAtLoad = $env:RX_VK_TEST_VRAM_MB
 # (fix-local-games-vram-over-allowance-0144: game 1's Start the games runs this script in game 1's environment, which holds
 # the share its own start set: OOT_COOP_VRAM_SHARE names it, so it is not taken for the player's own value)
 if ($script:KitLocalVramAtLoad -and $script:KitLocalVramAtLoad -eq $env:OOT_COOP_VRAM_SHARE) { $script:KitLocalVramAtLoad = $null }
-$script:KitLocalVramFloorMB = 4096   # (Longshot's own floor: 4 GB of video memory, its docs/user/requirements.md:26)
+$script:KitLocalVramFloorMB = 4096   # (Longshot's own floor: 4 GB of video memory, its docs/user/requirements.md:30)
 # REFUSE vs WARN under the floor (an open owner point of the RCA): $true = no game is started; $false = a yellow line and
 # the games start with their share. Test-KitLocalVramRefused is the one place that reads it.
 $script:KitLocalVramRefuse = $true
 # The hookshot/PIN-v4 commit whose gpu/vk/vk_memory.cpp test_vram_bytes was checked to read RX_VK_TEST_VRAM_MB (local_coop_test
-# goes red on a bump until it is checked again: the switch is a diag one, switches.def:729).
-$script:KitLocalVramPin = '73526462ec8e38f7a9a5abdb7300331e9cf8d5dc'
+# goes red on a bump until it is checked again: the switch is a diag one, gpu/vk/switches.def:812; v4.2.0: vk_memory.cpp:5867, its
+# callers vk_main.cpp:1097, :2531 and vk_vma.cpp:45, :1185, the same ones as v4.1.0's).
+$script:KitLocalVramPin = '2843429fdafdd77a169afefc09841704d680a788'
 
 # The card the games share: the largest adapter of Get-KitGpuMemory with 1 GB or more, $null when none (integrated only,
 # unreadable).

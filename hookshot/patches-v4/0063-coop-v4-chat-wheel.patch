@@ -1,6 +1,6 @@
 coop: v4 chat wheel (fix-chat-scroll-0144, OWNER rc-0143-3 "chat scrolling doesn't work"): the window offers the mouse wheel to the module's open chat box
 
-Base: Longshot v4.1.0 + patches-v4 0001-0062. Apply with: git apply hookshot/patches-v4/0063-coop-v4-chat-wheel.patch
+Base: Longshot v4.2.0 + patches-v4 0001-0062. Apply with: git apply hookshot/patches-v4/0063-coop-v4-chat-wheel.patch
 (0060 is another worker's; this patch touches none of its lines that 0001-0059 leave.)
 
 The open chat box (T) has the game's scroll bar, but on v4 nothing called the module's hos_coop_mouse: 0002 declared its
@@ -13,7 +13,7 @@ Longshot's own UI does not own the point (never while the Insert menu is open), 
 wheel, the menus, the Insert menu). Moves and clicks are not forwarded.
 
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 8c1a2e076..be371afb8 100644
+index 8c1a2e076..ac6034b04 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
 @@ -63,6 +63,9 @@ static hos_coop_turn_fn coop_turn;   /* (optional, patch-v4 0024: the player cam
@@ -56,10 +56,10 @@ index 8c1a2e076..be371afb8 100644
     zero's gameplay view each time the game builds it, before a mod's camera and the free camera. The module may frame it
     (hos_coop_view.h: the Multiplayer tab's Customize page around your own Link, a downed player spectating, a form's
 diff --git a/host/display.c b/host/display.c
-index b4571fd3b..f5dc23a0a 100644
+index c54fdaf78..50e5c3f62 100644
 --- a/host/display.c
 +++ b/host/display.c
-@@ -953,6 +953,26 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+@@ -960,6 +960,26 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
          POINT at = {(short)LOWORD(lp), (short)HIWORD(lp)};   /* (the screen's point the wheel turned at, not the cursor's now) */
          const int known = ScreenToClient(w, &at);
          const int ui = menu_open || (known && ui_owns_at(w, at, NULL));
@@ -87,10 +87,10 @@ index b4571fd3b..f5dc23a0a 100644
          else if (ui || game_menu_open) pointer_update_to(w, 0, 0, GET_WHEEL_DELTA_WPARAM(wp), ui);
          else if ((LONG64)hos_now_ns() - InterlockedCompareExchange64(&play_wheel_ns, 0, 0) < 200000000LL)
 diff --git a/host/posix/display_sdl.c b/host/posix/display_sdl.c
-index 12f355639..9f08c59ff 100644
+index dfc68a8d7..354eada49 100644
 --- a/host/posix/display_sdl.c
 +++ b/host/posix/display_sdl.c
-@@ -158,6 +158,23 @@ int hos_mouse_pointer(MkwVkPointer *out) {
+@@ -168,6 +168,23 @@ int hos_mouse_pointer(MkwVkPointer *out) {
      ReleaseSRWLockExclusive(&ui_hits_lock);
      return active;
  }
@@ -114,7 +114,7 @@ index 12f355639..9f08c59ff 100644
  /* the UI owns a press or the wheel at the window's point (x, y) (SDL's window coordinates): the Insert menu is open, or it is
     over one of its windows with the mouse free; `due`, when asked: a left click there that misses is still its, its answer
     to a press it was given to come (as on Windows, host/display.c's ui_hit). One snapshot of both */
-@@ -1370,6 +1387,7 @@ void hos_display_loop(void) {
+@@ -1531,6 +1548,7 @@ void hos_display_loop(void) {
                      game_menu_take();
                      if (e.at) ptr_ev_x = e.x, ptr_ev_y = e.y;
                      if (ui_owns(ptr_ev_x, ptr_ev_y, NULL)) pointer_publish_at(ptr_ev_x, ptr_ev_y, 0, (int)(e.wheel * 120));

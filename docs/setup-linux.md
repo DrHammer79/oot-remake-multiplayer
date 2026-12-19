@@ -62,7 +62,8 @@ your own Longshot 4. Kits up to 0.14.3 could still build an older game in the ki
 builder; that build is gone (where this page still names `data/game`, it is that older kit's). **Your Longshot is only
 read, never changed.**
 
-- It looks for your Longshot (its launcher install first; from a terminal it can ask you for the folder). With none, or
+- It looks for your Longshot (its launcher install first; from a terminal it can ask you for the folder). Longshot
+  4.2.0, 4.1.0 and 4.0.0 are made into Squadala's program by a small download (0.15.0 is built on 4.2.0); with none, or
   another version, Squadala downloads its own copy of the program.
 - Squadala lives in `~/.local/share/squadala` (or `$SQUADALA_HOME`; from 0.14.1 on another file system, such as an SD card, when your Longshot or the kit is there: then `squadala-data` beside it, named by `~/.local/share/squadala-home.txt`): the program and the co-op files in
   `longshot-<version>/`, its own profile and saves in `profile/`. It uses Longshot's build cache, so a game you already
