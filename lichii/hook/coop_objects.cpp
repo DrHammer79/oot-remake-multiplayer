@@ -4291,10 +4291,23 @@ public:
                         const auto refused = awake_table.TakeRefused();
                         line.refused_calc = refused.calc;
                         line.refused_level = refused.level;
+                        line.refused_tier = refused.tier;
                     }
                     LOG_INFO(Core, "{}", CoopCopyAwake::Text(line));
                 }
                 awake_table.Publish(awake.HeldAddresses());  // (a release: the next ask answers 0)
+                {   // fix-copy-lod-area-0144: the held copies' LOD components, so the judge's answer for them keeps no
+                    // area tier (Table::Near through hos_coop_hold): judged near, as on its owner's screen.
+                    std::vector<u64> lods;
+                    for (const u64 a : awake.HeldAddresses()) {
+                        if (const auto holder = r.Get<u64>(a + kActorComponents); holder && *holder != 0) {
+                            if (const auto lod = r.Get<u64>(*holder + CoopCopyLook::kHolderLod); lod && *lod != 0) {
+                                lods.push_back(*lod);
+                            }
+                        }
+                    }
+                    awake_table.PublishLods(lods);
+                }
                 // rca-copy-hidden-torchslug-0144 (coop_copy_look.h): what the game has for a held copy, while we
                 // spectate or when it has +0x464 bit 17 (its LOD tier), so the next "not seen" names the gate.
                 const auto spectate = CoopDbno::SpectateOffset();
