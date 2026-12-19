@@ -1014,7 +1014,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         TitleHold::AfterIn after;
         after.world_runs = menu_up && g_let_go && WorldFree(s), after.menu_up = menu_up;
         after.made_lately = reads.made_lately, after.drive_phase = reads.drive_phase, after.title_up = reads.title_up;
-        after.now_us = now_us;
+        after.question_up = question_up, after.now_us = now_us;
         if (const std::uint32_t left = g_title.After(s, after); left != 0) {
             for (const Hold& h : s.held) {
                 if (h.key != left) continue;
