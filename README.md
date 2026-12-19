@@ -33,7 +33,7 @@ What you need:
 - 64-bit Windows (Linux and Steam Deck are experimental: [docs/setup-linux.md](docs/setup-linux.md)), 16 GB of RAM and a graphics card with mesh shaders (NVIDIA RTX 20 or newer, AMD RX 6000 or newer).
 - Every player needs the same co-op build (0.14.0 is protocol 21 and does not play with 0.13.x; a game or server of another protocol is refused at join) and their own copy of the game.
 
-Releases run on [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) v4.1.0 (Team MagicBean), a native PC version of the game that the kit builds on your PC from your own copy. From 0.14.0 Squadala sits beside your own Longshot 4 in `%LOCALAPPDATA%\Squadala`; your Longshot, its launcher and its saves are not changed ([setup.md](docs/setup.md#from-0140-squadala-on-your-longshot-4)). What changed in each version: the [release notes](https://github.com/daurosk/oot-remake-multiplayer/releases).
+Releases run on [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) v4.2.0 (Team MagicBean), a native PC version of the game that the kit builds on your PC from your own copy. From 0.14.0 Squadala sits beside your own Longshot 4 in `%LOCALAPPDATA%\Squadala`; your Longshot, its launcher and its saves are not changed ([setup.md](docs/setup.md#from-0140-squadala-on-your-longshot-4)). What changed in each version: the [release notes](https://github.com/daurosk/oot-remake-multiplayer/releases).
 
 ## Emulator support
 
