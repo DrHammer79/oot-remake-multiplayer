@@ -28,10 +28,7 @@ SKIP = {
          "stale upstream at the pin: Longshot 5d1c896db raised script::limits::MOD_FRAME_FAULT_NS from 8 to 50 ms and "
          "left this test's budgetUsed at 0.25 (2 ms of 8; 0.04 of 50); no patch touches game/crates/script or "
          "services/inspect.rs"),
-        # (Longshot v4.2.0: both fail on the unpatched pin too, Build 50438888507 on stock v4.2.0, the same cases)
-        ("testing_game::tests::every_example_passes_its_tests_5",
-         "stale upstream at the pin: v4.2.0's examples expressions (6 cases: no slots, no Roll, no half speed) and "
-         "statues (his head not tilted) fail on the fake game unpatched too (the shard's other examples go with it)"),
+        # (Longshot v4.2.0: the fps-counter case fails on the unpatched pin too, Build 50438888507 on stock v4.2.0)
         ("testing_game::tests::the_fps_counter_passes_its_tests_2",
          "stale upstream at the pin: v4.2.0's fps-counter 'Off by default' finds the renderer asked to measure on the "
          "fake game unpatched too; no patch touches game/mods/fps-counter or the testing game's renderer"),
@@ -47,6 +44,32 @@ SKIP = {
          "(Build 50438888507)"),
     ],
 }
+# Upstream examples whose own tests fail on the unpatched pin (v4.2.0, Build 50438888507: expressions has 6 cases with no
+# slots, no Roll, no half speed; statues his head not tilted). The shard test of every example (every_example_passes_its_tests_N)
+# takes the folders that have a test/ folder, so while cargo runs these two are left out by moving their test/ aside
+# (restored after, no upstream file changed); the other examples of their shard run. Re-check at a new PIN-v4.
+BROKEN_EXAMPLES = ("expressions", "statues")
+EXAMPLES_DIR = os.path.join("docs", "modding", "examples")
+ASIDE = "test.ci-skipped"
+
+
+def hide_examples(source, names=BROKEN_EXAMPLES):
+    """Move each of names' test/ folder aside; the list of the ones moved"""
+    moved = []
+    for n in names:
+        d = os.path.join(source, EXAMPLES_DIR, n)
+        if os.path.isdir(os.path.join(d, "test")) and not os.path.exists(os.path.join(d, ASIDE)):
+            os.rename(os.path.join(d, "test"), os.path.join(d, ASIDE))
+            moved.append(d)
+    return moved
+
+
+def restore_examples(moved):
+    for d in moved:
+        if os.path.isdir(os.path.join(d, ASIDE)) and not os.path.exists(os.path.join(d, "test")):
+            os.rename(os.path.join(d, ASIDE), os.path.join(d, "test"))
+
+
 # Tests that fail by chance on a busy runner but also hold real checks, so they are not left out: when one is the ONLY
 # failure of its crate it runs again, alone, at most RERUNS times; still red = the job is red. Re-check at a new PIN-v4.
 FLAKY = {
@@ -293,18 +316,30 @@ def main(argv=None):
         return proc.returncode, "".join(lines)
 
     failed = []
+    moved = hide_examples(source) if "modtool" in names else []
+    for d in moved:
+        print("longshot_crate_tests: example %s left out (its tests fail on the unpatched pin too)" % os.path.basename(d))
+    try:
+        failed = run_all(names, run, cargo, triple, a.jobs)
+    finally:
+        restore_examples(moved)
+    print("longshot_crate_tests: %d of %d crates passed%s" % (
+        len(names) - len(failed), len(names), "; FAILED: " + " ".join(failed) if failed else ""))
+    return 1 if failed else 0
+
+
+def run_all(names, run, cargo, triple, jobs):
+    failed = []
     for name in names:
         for test, why in SKIP.get(name, []):
             print("longshot_crate_tests: %s: %s left out: %s" % (name, test, why))
         print("::group::cargo test -p %s" % name, flush=True)
-        code = run_crate(name, cargo, triple, a.jobs, run)
+        code = run_crate(name, cargo, triple, jobs, run)
         print("::endgroup::", flush=True)
         if code:
             failed.append(name)
             print("::error::cargo test -p %s failed (exit %d)" % (name, code), flush=True)
-    print("longshot_crate_tests: %d of %d crates passed%s" % (
-        len(names) - len(failed), len(names), "; FAILED: " + " ".join(failed) if failed else ""))
-    return 1 if failed else 0
+    return failed
 
 
 if __name__ == "__main__":
