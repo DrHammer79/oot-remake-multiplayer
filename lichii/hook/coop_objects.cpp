@@ -3307,6 +3307,9 @@ public:
             }
             if (session == nullptr || server_now_us == 0) {
                 DropTestKills();
+#ifdef COOP_HOOKSHOT
+                test_hits_.Clear();  // fix-owner-hit-not-taken-0144: no session, nothing watched (none left armed)
+#endif
             }
             // fix-boss-takeover-edges-0145 (1): a session's end leaves boss calls to make with no session (EndSession's
             // released entries, a sister's lock clear): their lines are said now, not at the next session's start.
@@ -3341,6 +3344,7 @@ public:
             CoopActorEvents::TheKeptDeaths().Clear();  // (deaths kept past their revive: the scene before's)
             CoopDifficulty::TheKinds().Clear();  // difficulty: the kinds of the scene before
             life_given_.clear();
+            test_hits_.Clear();  // fix-owner-hit-not-taken-0144
             kept_took_.clear();
             step_hits_.clear();
             boss_hit_ids_.clear();  // (actors of the scene before; an address reused here starts fresh)
@@ -4704,6 +4708,7 @@ public:
         }
 #ifdef COOP_HOOKSHOT
         StaleGiven(system.ApplicationMemory(), r, server_now_us);
+        TestHitsWalk(r, server_now_us);
 #endif
         for (const LifeWrite& w : writes) {
             WriteLife(system.ApplicationMemory(), r, w);
@@ -6014,20 +6019,7 @@ private:
                     if (ask.on_walk &&
                         std::find(kept_how_kinds_.begin(), kept_how_kinds_.end(), kind) == kept_how_kinds_.end()) {
                         kept_how_kinds_.push_back(kind);
-                        coop::protocol::Vec3 at{};
-                        for (std::size_t i = 0; i < 3; ++i) {
-                            at[i] = r.Get<float>(g.address + kActorPosition + 4 * i).value_or(0.0f);
-                        }
-                        const auto anim = AnimationAt(r, g.address, 0, false, CoopNpcAnim::kSlotPlayFrame);
-                        how = "; " +
-                              CoopBossNative::PresentHow(
-                                  r.Get<u32>(g.address + kActorState),
-                                  CoopBossNative::ReadSleep(
-                                      g.address, [&](u64 a) { return r.Get<u32>(a); },
-                                      [&](u64 a) { return r.Get<u64>(a); }),
-                                  player_ ? std::optional<float>(Apart(*player_, at)) : std::nullopt,
-                                  anim ? std::string_view(anim->name) : std::string_view{}) +
-                              " (said once per kind)";
+                        how = "; " + HowNow(r, g.address) + " (said once per kind)";
                     }
                     LOG_INFO(Core, "coop: objects: {:#x} '{}': its Life step did not take the change yet (asleep): "
                                    "{} kept for its next step ({} kept so far){}",
@@ -6052,6 +6044,53 @@ private:
             return true;
         });
     }
+    // What our game reads of an actor on the walk (state, +0x30 word, range bits, placement, distance, animation):
+    // CoopBossNative::PresentHow's words. Read only, and only while the actor is on the walk.
+    std::string HowNow(Reader& r, u64 address) {
+        coop::protocol::Vec3 at{};
+        for (std::size_t i = 0; i < 3; ++i) {
+            at[i] = r.Get<float>(address + kActorPosition + 4 * i).value_or(0.0f);
+        }
+        const auto anim = AnimationAt(r, address, 0, false, CoopNpcAnim::kSlotPlayFrame);
+        return CoopBossNative::PresentHow(
+            r.Get<u32>(address + kActorState),
+            CoopBossNative::ReadSleep(
+                address, [&](u64 a) { return r.Get<u32>(a); }, [&](u64 a) { return r.Get<u64>(a); }),
+            player_ ? std::optional<float>(Apart(*player_, at)) : std::nullopt,
+            anim ? std::string_view(anim->name) : std::string_view{});
+    }
+    // fix-owner-hit-not-taken-0144: a test hit's direct hurt given to the Life step (WriteLife) that its step has
+    // not run for in kGivenWaitUs says so once, and says when it is taken (TestHitWatch; log only).
+    void TestHitsWalk(Reader& r, u64 now_us) {
+        auto& steps = CoopActorEvents::TheLifeTable();
+        const auto said = test_hits_.Walk(
+            now_us,
+            [&](const TestHitEntry& e) {
+                const auto stamp = stamps_.find(e.address);
+                if (!names_.contains(e.address) || stamp == stamps_.end() ||
+                    StampWords(stamp->second) != e.stamp) {
+                    return false;  // (off the walk: its memory may be another's; not read)
+                }
+                const auto table = r.Ptr(e.address + kActorComponents);
+                const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt;
+                return life && *life == e.component;
+            },
+            [&](u64 component) { return steps.Pending(component); });
+        for (const auto& s : said) {
+            const auto& e = s.entry;
+            if (s.say == TestHitSay::not_run) {
+                LOG_INFO(Core, "coop: test {} {} {:#x}: its Life step has not run in {} ms: the game does not update "
+                               "it now ({}); {} waits for its next step",
+                         e.kill ? "kill" : "hit", NameOf(e.address), e.address, s.waited_us / 1000,
+                         HowNow(r, e.address), e.amount);
+            } else if (s.say == TestHitSay::taken) {
+                LOG_INFO(Core, "coop: test {} {} {:#x}: taken after {} ms", e.kill ? "kill" : "hit", NameOf(e.address),
+                         e.address, s.waited_us / 1000);
+            }
+        }
+    }
+    static std::array<u64, 3> StampWords(const ActorStamp& s) { return {s.name, s.head, s.placement}; }
+    TestHitWatch test_hits_;
     struct LifeGiven {
         u64 component = 0;
         u64 address = 0;
@@ -6164,6 +6203,7 @@ private:
                 ring_count_seen_ = CoopCounters::TheHostRing().Count();
                 LifeRefusedEnd("the game's heap was made again");
                 CoopActorEvents::TheLifeTable().Clear();  // (another heap's components)
+                test_hits_.Clear();  // fix-owner-hit-not-taken-0144 (what waited there is gone with them)
                 CoopDifficulty::TheKinds().Clear();
                 CoopActorEvents::TheRing().Forget();
                 CoopWorld::TheNodeStarts().Clear();  // (patch 0029: another heap's nodes)
@@ -9450,6 +9490,17 @@ private:
             const u32 tied_to = routed.tied ? TheMover().ReplayedId(*life) : CoopActorEvents::kNoHitId;
             CoopActorEvents::GiveRefused why = CoopActorEvents::GiveRefused::none;
             const bool given = steps.Give(*life, routed.amount, (w.hurt <= 0 && !w.heal) || w.test_kill, tied_to, &why);
+            if (w.direct) {
+                // fix-owner-hit-not-taken-0144: a test hook's hurt, watched until its Life step takes it (log only).
+                if (given) {
+                    const auto stamp = stamps_.find(w.address);
+                    test_hits_.Given(*life, w.address,
+                                     stamp != stamps_.end() ? StampWords(stamp->second) : std::array<u64, 3>{},
+                                     share_now_us_, steps.Pending(*life), w.test_kill);
+                } else {
+                    test_hits_.Forget(*life);
+                }
+            }
             if (ask.kept) {
                 // fix-copy-asleep-hit-doubled-0144: the kept change was taken back and merged (or refused): what waits now.
                 for (LifeGiven& g : life_given_) {
