@@ -135,10 +135,10 @@ index 656ed9fa8..e15e8356c 100644
  /// the width a whole multiple of 8, the nearest.
  #[must_use]
 diff --git a/game/crates/wide-size/src/tests.rs b/game/crates/wide-size/src/tests.rs
-index 13398f1a5..c9aefe001 100644
+index 13398f1a5..f894058eb 100644
 --- a/game/crates/wide-size/src/tests.rs
 +++ b/game/crates/wide-size/src/tests.rs
-@@ -268,3 +268,20 @@ fn only_a_headsets_picture_is_narrower_than_5_4() {
+@@ -268,3 +268,40 @@ fn only_a_headsets_picture_is_narrower_than_5_4() {
      assert_eq!(picture(Ratio::new(9, 10), (2560, 1440), WIDE_MAX_PX, false, true), Some((1296, 1440)));
      assert_eq!(picture(Ratio::new(9, 10), (2560, 1440), WIDE_MAX_PX, false, false), None, "a screen: the game's own");
  }
@@ -158,6 +158,26 @@ index 13398f1a5..c9aefe001 100644
 +    assert_eq!(picture_split(Ratio::new(2, 5), (2560, 1440), WIDE_MAX_PX, false), Some((720, 1440)), "2:5 is 1:2");
 +    assert_eq!(picture_split(Ratio::GAME, (2560, 1440), WIDE_MAX_PX, false), None, "16:9: the game's own");
 +    assert_eq!(picture(Ratio::new(8, 9), (2560, 1440), WIDE_MAX_PX, false, false), None, "not split: as before");
++    // (three and four players: the kit's 16:9 quarter is the game's own; its wider parts take picture's shapes)
++    let o = (2560, 1440);
++    assert_eq!(picture_split(Ratio::new(960, 540), o, WIDE_MAX_PX, false), None, "a 16:9 part: the game's own");
++    for r in [Ratio::new(944, 481), Ratio::new(960, 460)] {
++        assert_eq!(picture_split(r, o, WIDE_MAX_PX, false), picture(r, o, WIDE_MAX_PX, false, false), "{r:?}");
++    }
++}
++
++#[test]
++fn the_split_screen_kits_hos_aspect_is_read_as_a_shape() {
++    // (co-op, oot-remake-multiplayer patch-v4 0029: the local co-op kit sends HOS_ASPECT as the window's W:H)
++    assert_eq!(Ratio::parse("960:1080"), Some(Ratio::new(960, 1080)));
++    assert_eq!(Ratio::parse("1904:2048"), Some(Ratio::new(1904, 2048)));
++    assert_eq!(Ratio::parse("8/9"), Some(Ratio::new(8, 9)));
++    assert_eq!(Ratio::parse("0.8889"), Some(Ratio::new(8889, 10000)));
++    for text in ["960:1080", "1904:2048", "8/9", "0.8889"] {
++        assert!(Ratio::parse(text).is_some_and(Ratio::is_known), "{text}");
++    }
++    assert_eq!(Ratio::parse(""), None);
++    assert_eq!(Ratio::parse("0:9"), None);
 +}
 diff --git a/game/mods/widescreen/src/picture.rs b/game/mods/widescreen/src/picture.rs
 index 61b8635e1..b0851d525 100644
