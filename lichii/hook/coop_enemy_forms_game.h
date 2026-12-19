@@ -306,5 +306,8 @@ bool CameraLock() noexcept;
 // design-form-move P1 (6): the live form's actor and our Link's while a form is live (the view hook reads both places
 // and moves the game's view onto the body, CoopFormCamera::ShiftOnto); none: no form.
 std::optional<std::pair<std::uint64_t, std::uint64_t>> ViewActors() noexcept;
+// fix-form-lockon-camera-0144: our form's live lock-on target's actor this frame (0: none, no form); the view hook reads
+// its place and turns the game's lock-on view onto the body's bearing to it (CoopFormCamera::TurnOnto).
+std::uint64_t ViewLock() noexcept;
 
 }  // namespace CoopEnemyFormsGame
