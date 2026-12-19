@@ -137,6 +137,12 @@ inline constexpr std::uint32_t kArmWeight = 20;
 // coop/host game_items.hpp kBottledFairy). Offered only while no bottle of mine holds a fairy (Row::held_only): a
 // fairy the game used up (its BottleItem back to Empty) brings the card back. Weight as Heart Container.
 inline constexpr std::uint8_t kGrantFairy = 0xEF;
+// build-trial-child-start-0144 (owner rc-0144-3: "Trial runs should start as CHILD Link; becoming adult Link should be
+// an upgrade card"): Adult Link, a child-only grant taken once (cap 1). Its gift is the adult kit's Master Sword and
+// Hylian Shield, then the game's own age change (coop_rogue_grants TakeAgeUp: Sequence_IsChildhood off, the area loaded
+// again). The adult rows (ages kAgeAdult: Bow, Mirror Shield, Biggoron, Hammer, the adult arsenal rows) come up only
+// once our Link is adult; the child rows (Slingshot, Deku Shield, Sticks, Boomerang) only while he is a child.
+inline constexpr std::uint8_t kGrantAdult = 0xF0;
 std::span<const Row> Table();
 const Row* Find(std::uint8_t id);              // in Table(); nullptr: unknown (an id of another version)
 std::string_view ArsenalId(std::uint8_t id);   // the arsenal row's id ("bomb_bloom"); "" for a filler or unknown

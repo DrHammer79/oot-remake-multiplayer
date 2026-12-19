@@ -198,7 +198,8 @@ TEST_CASE("rogue level P1: the one table is the arsenal's live rows by index + 1
     const auto table = lv::Table();
     std::size_t live = 0;
     for (const auto& a : CoopRogueArsenal::kRows) live += a.live && !a.trial ? 1 : 0;   // (P1b: item rows too)
-    REQUIRE(table.size() == live + 14 + 3);   // (P3's nine grant rows, the weapon upgrades' four arms, P2's fairy)
+    REQUIRE(table.size() == live + 15 + 3);   // (P3's nine grant rows, the weapon upgrades' four arms, P2's fairy,
+                                              // build-trial-child-start-0144's Adult Link)
     std::set<std::uint8_t> ids;
     for (const auto& r : table) {
         CHECK(ids.insert(r.id).second);   // (unique)
@@ -588,7 +589,8 @@ TEST_CASE("rogue level W1b: with 30 rows picked no new row is offered, my own st
 TEST_CASE("rogue level W1b: an arsenal row's caption is the table row's") {
     for (const auto& r : lv::Table()) {
         const auto* a = CoopRogueArsenal::Find(lv::ArsenalId(r.id));
-        CHECK(r.caption == (a != nullptr ? a->caption : std::string_view{}));
+        // (a grant row has none, but Adult Link: its card says what it does, build-trial-child-start-0144)
+        CHECK(r.caption == (a != nullptr ? a->caption : r.id == lv::kGrantAdult ? r.caption : std::string_view{}));
         if (r.kind == lv::Kind::item) CHECK_FALSE(r.caption.empty());
     }
 }
@@ -636,4 +638,41 @@ TEST_CASE("rogue level W2: an effect row is offered only while I own its .of row
     bare.age = lv::kAgeAdult;
     bare.owned = {{bomb.id, 3}};
     CHECK(lv::Weight(echo, bare, table) == 10);
+}
+
+TEST_CASE("build-trial-child-start-0144: Adult Link is offered to a child once, the adult rows wait for it") {
+    const auto weight = [](std::uint8_t id, const lv::Me& me) {
+        const lv::Row* r = lv::Find(id);
+        REQUIRE(r != nullptr);
+        return lv::Weight(*r, me, lv::Table());
+    };
+    lv::Me child;   // (a run starts as a child)
+    REQUIRE(child.age == lv::kAgeChild);
+    CHECK(weight(lv::kGrantAdult, child) == lv::kArmWeight);
+    // the adult-only rows are not offered to a child, the child-only rows are
+    for (const std::uint8_t id : {lv::kGrantBow, lv::kGrantMirrorShield, lv::kGrantBiggoron, lv::kGrantHammer}) {
+        CHECK_MESSAGE(weight(id, child) == 0, int(id));
+    }
+    for (const std::uint8_t id : {lv::kGrantSlingshot, lv::kGrantDekuShield, lv::kGrantSticks, lv::kGrantBoomerang}) {
+        CHECK_MESSAGE(weight(id, child) > 0, int(id));
+    }
+    // taken: never again (cap 1), also while the age change is still on its way
+    lv::Picks picks;
+    CHECK(lv::Take(picks, lv::kGrantAdult, 0) == 1);
+    const lv::Me took = lv::MeOf(picks, lv::kAgeChild, false, {}, 0);
+    CHECK(weight(lv::kGrantAdult, took) == 0);
+    // adult now: the card never, the adult rows open, the child rows closed
+    const lv::Me adult = lv::MeOf(picks, lv::kAgeAdult, false, {}, 0);
+    CHECK(weight(lv::kGrantAdult, adult) == 0);
+    for (const std::uint8_t id : {lv::kGrantBow, lv::kGrantMirrorShield, lv::kGrantBiggoron, lv::kGrantHammer}) {
+        CHECK_MESSAGE(weight(id, adult) > 0, int(id));
+    }
+    for (const std::uint8_t id : {lv::kGrantSlingshot, lv::kGrantDekuShield, lv::kGrantSticks, lv::kGrantBoomerang}) {
+        CHECK_MESSAGE(weight(id, adult) == 0, int(id));
+    }
+    // the arsenal's adult-only rows follow the same age rule
+    for (const lv::Row& r : lv::Table()) {
+        if (r.ages != lv::kAgeAdult) continue;
+        CHECK_MESSAGE(lv::Weight(r, child, lv::Table()) == 0, std::string(r.name));
+    }
 }

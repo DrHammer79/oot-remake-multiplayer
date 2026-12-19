@@ -6,6 +6,7 @@
 #include <deque>
 #include <iterator>
 #include <mutex>
+#include <utility>
 
 #include "coop/host/game_items.hpp"
 #include "coop_cheat_give.h"
@@ -214,6 +215,7 @@ struct State {
     std::deque<Queued> queue;
     Held held;
     int frames = 0;
+    bool age_up = false;   // build-trial-child-start-0144: Adult Link given, the age change not taken yet (TakeAgeUp)
 };
 State& The() {
     static State s;
@@ -294,6 +296,9 @@ std::vector<std::string_view> FlagsOf(std::uint8_t id, int level) {
         return {};
     case lv::kGrantBoomerang:
         return {"PouchData.Item_Boomerang.StockNum"};
+    case lv::kGrantAdult:   // (build-trial-child-start-0144: the adult kit's sword and shield; the age: TakeAgeUp)
+        if (level == 1) return {"PouchData.Weapon_Sword_Master.StockNum", "PouchData.Weapon_Shield_Hylian.StockNum"};
+        return {};
     default:
         return {};
     }
@@ -436,6 +441,7 @@ void SetOn(bool on) {
     s.queue.clear();
     s.held = Held{};
     s.frames = 0;
+    s.age_up = false;
 }
 
 void Queue(std::uint8_t id, int level) {
@@ -469,6 +475,7 @@ std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkL
     }
     CoopCheatGive::LinkBackedFlags store(game, link);
     std::deque<Queued> again;
+    bool age_up = false;
     for (Queued q : todo) {
         const Result r = Apply(store, q.id, q.level);
         const std::string what = "rogue: grant " + NameOf(q.id) + " lv " + std::to_string(q.level);
@@ -476,6 +483,7 @@ std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkL
         const bool retry = !r.ok && (!r.changed || q.id == lv::kGrantFairy);
         if (!retry) {
             lines.push_back(what + ": " + (r.ok ? "" : "PARTLY given: ") + (r.text.empty() ? "no change" : r.text));
+            if (q.id == lv::kGrantAdult) age_up = true;   // (the sword and shield in: the age change next)
         } else if (++q.tries < kTries) {
             again.push_back(q);   // (nothing written: no Link yet, a load; a later frame)
         } else {
@@ -496,7 +504,14 @@ std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkL
     if (!s.on) return lines;   // (the run ended meanwhile: nothing kept)
     for (auto it = again.rbegin(); it != again.rend(); ++it) s.queue.push_front(*it);
     if (refresh) s.held = std::move(held);
+    if (age_up) s.age_up = true;
     return lines;
+}
+
+bool TakeAgeUp() {
+    State& s = The();
+    std::lock_guard lock(s.mutex);
+    return std::exchange(s.age_up, false);
 }
 
 }  // namespace CoopRogueGrants
