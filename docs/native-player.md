@@ -382,6 +382,12 @@ code picks its animation every frame from its own state, so a played command wou
   for the whole ride: `horse seat: P<n>'s copy at the seat: copy (x,y,z), their sample (x,y,z), apart D m, horse
   copy (x,y,z), own AS 'A', theirs 'B', main verb V, rider state S`. No place or turn of ours while mounted (the game's
   attach carries it). Not run in a game yet.
+- Riding probe (build-epona-seat-ride-verb-b0-0144, design-epona-seat-ride-verb-0144 B0, same switch; reads only,
+  `coop_ride_probe.h`): the rider's own game logs `coop: ride: probe ours: main verb V, link 6d8 id X, link 710 id Y,
+  flag b0 Z, rider state S, horse D m` while an Animal_Epona_Adult is within 6 m or it rides, on any change, else every
+  60 frames. The watcher's seat line and its ride-call line gain `link 6d8 id X, link 710 id Y, flag b0 Z`, and its
+  copy's ground-first wait says `horse seat: P<n>'s copy waits beside their horse copy: ...` every 30 frames. Links
+  are Player work +0x6d8 / +0x710 (id at +0x10, -1 empty), the flag work +0xe58 bit 0. For Q1 + Q2 only.
 - To the puppet at once (the action is never missed); back to the real Player once they have moved for
   `kNativeBackMs` (0.5 s) without another action.
 - Show/hide only, never a delete or a create (review-c123-27 on df80c980e: deleting the real Player on each action

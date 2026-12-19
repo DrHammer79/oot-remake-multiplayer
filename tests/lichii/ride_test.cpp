@@ -13,6 +13,9 @@
 #include "coop_horse_guard.h"
 #include "coop_lift_player.h"
 #include "coop_ride.h"
+#include "coop_ride_probe.h"
+#include "coop_boss_native.h"
+#include "coop_dbno_body.h"
 #include "coop_test_paths.hpp"
 #include <cstdio>
 #include <cstring>
@@ -1255,4 +1258,131 @@ TEST_CASE("native-seat P3: a player shown by a pack puppet keeps the stand-in, c
     REQUIRE(back.size() == 1);
     CHECK_FALSE(back[0].real);
     CHECK(back[0].key > real[0].key);
+}
+
+
+// build-epona-seat-ride-verb-b0-0144 (design-epona-seat-ride-verb-0144 B0): the read-only probe.
+static_assert(CoopRideProbe::kActorComponents == CoopBossNative::addr::kActorComponents);
+static_assert(CoopRideProbe::kComponentBsa == CoopBossNative::addr::kComponentBsa);
+static_assert(CoopRideProbe::kBsaActionVerbs == CoopBossNative::addr::kBsaActionVerbs);
+static_assert(CoopRideProbe::kComponentWork == CoopDbno::Body::addr::kComponentWork);
+static_assert(CoopRideProbe::kComponentRider == CoopLiftPlayer::seat::kComponentRider);
+static_assert(CoopRideProbe::kRiderState == CoopLiftPlayer::seat::kRiderState);
+
+namespace {
+struct ProbeMemory {
+    std::map<std::uint64_t, std::vector<std::uint8_t>> cells;
+    int reads = 0;
+    template <class T>
+    void Put(std::uint64_t at, T v) {
+        std::vector<std::uint8_t> b(sizeof v);
+        std::memcpy(b.data(), &v, sizeof v);
+        cells[at] = b;
+    }
+    bool operator()(std::uint64_t at, void* out, std::size_t n) {
+        ++reads;
+        const auto it = cells.find(at);
+        if (it == cells.end() || it->second.size() != n) return false;
+        std::memcpy(out, it->second.data(), n);
+        return true;
+    }
+};
+}  // namespace
+
+TEST_CASE("epona B0 probe: the five values read from the Player's table, work and Rider, nothing else") {
+    namespace p = CoopRideProbe;
+    ProbeMemory m;
+    const std::uint64_t actor = 0x10000, table = 0x20000, bsa = 0x30000, work = 0x40000, rider = 0x50000;
+    m.Put(actor + 0x270, table);
+    m.Put(table + 0x188, bsa);
+    m.Put(bsa + 0x54, std::int32_t{24});
+    m.Put(table + 0x358, work);
+    m.Put(work + 0x6d8 + 0x10, std::uint32_t{0x1234});
+    m.Put(work + 0x710 + 0x10, p::kNoId);
+    m.Put(work + 0xe58, std::uint32_t{0x81});
+    m.Put(table + 0x3a8, rider);
+    m.Put(rider + 0x38, std::uint32_t{1});
+    auto read = [&m](std::uint64_t a, void* o, std::size_t n) { return m(a, o, n); };
+    const p::Values v = p::ReadValues(read, actor);
+    CHECK(v.verb == 24);
+    CHECK(v.link_a == 0x1234u);
+    CHECK(v.link_b == p::kNoId);
+    CHECK(v.flags == 0x81u);
+    CHECK(v.rider_state == 1u);
+    CHECK(p::OursLine(v, 3.3f) ==
+          "probe ours: main verb 24, link 6d8 id 0x1234, link 710 id -1, flag b0 1, rider state 1, horse 3.3 m");
+    CHECK(p::WaitLine("P2", v) ==
+          "horse seat: P2's copy waits beside their horse copy: main verb 24, link 6d8 id 0x1234, link 710 id -1, flag b0 1");
+    CHECK(p::LinkFields(v) == ", link 6d8 id 0x1234, link 710 id -1, flag b0 1");
+    // No actor, or an unread table: nothing read past it, every field '?'.
+    m.reads = 0;
+    const p::Values none = p::ReadValues(read, 0);
+    CHECK(m.reads == 0);
+    CHECK(none == p::Values{});
+    CHECK(p::OursLine(none, std::nullopt) ==
+          "probe ours: main verb ?, link 6d8 id ?, link 710 id ?, flag b0 ?, rider state ?, horse none");
+    m.cells.erase(table + 0x358);  // no work: the links and flag unread, the verb and Rider still read
+    const p::Values part = p::ReadValues(read, actor);
+    CHECK(part.verb == 24);
+    CHECK_FALSE(part.link_a);
+    CHECK_FALSE(part.flags);
+    CHECK(part.rider_state == 1u);
+}
+
+TEST_CASE("epona B0 probe: ours said on a change, else every 60 frames, only while near or riding, one a frame") {
+    namespace p = CoopRideProbe;
+    p::OursGate g;
+    p::Values a;
+    a.verb = 40;
+    a.link_a = p::kNoId;
+    CHECK(g.Due(1, true, a));        // first active frame
+    CHECK_FALSE(g.Due(1, true, a));  // the same frame: never twice
+    CHECK_FALSE(g.Due(2, true, a));
+    CHECK_FALSE(g.Due(60, true, a));
+    CHECK(g.Due(61, true, a));       // 60 frames on
+    p::Values b = a;
+    b.link_a = 7u;
+    CHECK(g.Due(62, true, b));       // link 6d8 turned valid: at once
+    b.verb = 24;
+    CHECK_FALSE(g.Due(62, true, b)); // (the same frame: next one)
+    CHECK(g.Due(63, true, b));
+    CHECK_FALSE(g.Due(64, false, b));  // away and on foot: nothing
+    CHECK(g.Due(65, true, b));         // back near: said again at once
+}
+
+TEST_CASE("epona B0 probe: switch off: neither line, no read (source)") {
+    auto read = [](const char* rel) {
+        std::string path = std::string(COOP_TEST_SOURCE_DIR) + rel;
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        REQUIRE(f != nullptr);
+        std::string s;
+        char buf[4096];
+        for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) s.append(buf, n);
+        std::fclose(f);
+        return s;
+    };
+    // Ours: the probe runs only inside rides_.Native() (HorseSeatOn), from one place.
+    const std::string ride = read("/../lichii/hook/coop_ride.cpp");
+    const std::string call = "if (rides_.Native()) {\n            ProbeOurs(system.ApplicationMemory(), main_base, own_position, riding);\n        }";
+    const auto at = ride.find(call);
+    REQUIRE(at != std::string::npos);
+    CHECK(ride.find("ProbeOurs(system", at + call.size()) == std::string::npos);
+    CHECK(ride.find("rides_.SetNative(HorseSeatOn());") < at);
+    // Theirs: every probe read sits in HorseRideCall after its switch-off return (no host asked and none bound).
+    const std::string src = read("/../lichii/hook/coop_puppet.cpp");
+    const auto fn = src.find("std::optional<Call> Director::HorseRideCall(");
+    REQUIRE(fn != std::string::npos);
+    const auto off = src.find("if (asked == 0 && !slot.horse_ride.Bound()) {", fn);
+    REQUIRE(off != std::string::npos);
+    const auto end = src.find("\n}\n", fn);
+    std::size_t first = std::string::npos, count = 0;
+    for (auto p = src.find("CoopRideProbe::ReadValues(", 0); p != std::string::npos;
+         p = src.find("CoopRideProbe::ReadValues(", p + 1)) {
+        ++count;
+        if (first == std::string::npos) first = p;
+        CHECK(p > off);
+        CHECK(p < end);
+    }
+    CHECK(count == 3);  // the wait line, the ride-call line, the seat line
+    CHECK(src.find("if (slot.horse_wait_frames % CoopRideProbe::kWaitEvery == 0) {", off) < first + 1);
 }
