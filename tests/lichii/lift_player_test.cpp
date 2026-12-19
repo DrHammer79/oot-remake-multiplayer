@@ -4439,6 +4439,31 @@ TEST_CASE("row 461: our Link in another player's hands does not take its own Pre
     CHECK(src.rfind("HOS_COOP_WRAP_ACTION_VERB", k) == src.rfind("HOS_COOP_WRAP_ACTION_VERB", a));
     CHECK(src.find("!CoopFormCopiesGame::IsCopy(x[0]) && CoopNativeGuard::CopyOfBsa(x[0]) == 0)) {") < k);
     CHECK(puppet.find("CoopNativeGuard::SetBsa(slot.number, bsa, local_bsa)") != std::string::npos);
+    // fix-epona-seat-ride-command-0144: a seated copy's own Fall / SlippingDown / Slide, in the same CopyOfBsa block,
+    // after the judged verbs, read only while seated.
+    const auto s = src.find("seat_ask && CoopNativeGuard::CopySeatedSkipsVerb(copy, seat_ask->verb)");
+    REQUIRE(s != std::string::npos);
+    CHECK(s > k);
+    CHECK(s < c);
+    CHECK(src.rfind("if (const std::uint8_t copy = CoopNativeGuard::CopyOfBsa(x[0])) {", s) ==
+          src.rfind("if (const std::uint8_t copy = CoopNativeGuard::CopyOfBsa(x[0])) {", k));
+    CHECK(src.find("CoopNativeGuard::Seated(copy) ? CoopBossNative::ActionFromRequest(r)", k) < s);
+}
+
+TEST_CASE("ride-command: the seated bit is cleared at the ride's give-up and the slot's reset (source)") {
+    const std::string src = SourceOf("coop_puppet.cpp");
+    const auto mounted = src.find("CoopNativeGuard::SetSeated(slot.number, true);");
+    REQUIRE(mounted != std::string::npos);
+    CHECK(src.rfind("if (slot.horse_ride.Mounted()) {", mounted) != std::string::npos);
+    const auto gave = src.find("case CoopLiftPlayer::SeatRide::Do::ride_gave_up:");
+    REQUIRE(gave != std::string::npos);
+    CHECK(src.find("CoopNativeGuard::SetSeated(slot.number, false);", gave) < src.find("off_gave_up:", gave));
+    const auto unbind = src.find("case CoopLiftPlayer::SeatRide::Do::unbind: {");
+    REQUIRE(unbind != std::string::npos);
+    CHECK(src.find("CoopNativeGuard::SetSeated(slot.number, false);", unbind) < gave);
+    const auto reset = src.find("if (slot.horse_mounted) CoopNativeGuard::SetSeated(slot.number, false);");
+    REQUIRE(reset != std::string::npos);
+    CHECK(src.find("slot.horse_ride.Reset();", reset) - reset < 120);
 }
 
 
