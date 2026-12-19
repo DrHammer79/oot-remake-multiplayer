@@ -5271,6 +5271,16 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 x[0] = 0;
                 return 1;
             }
+            // fix-throw-boom-sound-0144: the boom key on another player's body here (puppet, donor, twin, real Player
+            // copy: their XLink properties at the defaults) is answered, never played.
+            if (CoopLinkSound::AnswerBoomEmit(
+                    x[0], x[1], read,
+                    static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                   std::chrono::steady_clock::now().time_since_epoch())
+                                                   .count()))) {
+                x[0] = 0;
+                return 1;
+            }
             CoopLinkSound::OnFormEmit(x[0], x[1], read);  // counts our form body's / the copies' emits only
             // build-sync-net-lanes-0144 P3: our shared enemies' starts are kept for the others; a copy's own start
             // of a name the owner's replay just started on it is answered (one sound, not two).
