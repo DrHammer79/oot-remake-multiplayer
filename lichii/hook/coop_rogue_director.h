@@ -92,32 +92,39 @@ private:
 // so a stalled owner never skips waves): 1 + elapsed / wave_ms.
 std::uint16_t WaveAt(std::uint32_t elapsed_ms);
 
-// The caps (appendix B as amended by design-rogue-field-arena 8). A game makes only while all three are under.
-// kAwakeCap: rogue enemies awake in a game's walk (the frame cap N2: 18 until measured, Horde::kMostAlive).
-// kOwnCap: an owner's own moving rogue enemies (the sample cap N6: floor(200 / per-enemy samples a second); the
-// per-enemy rate is not measured yet: 25 a second taken (docs/objects.md :452 says 20-30) -> 8; logged as a guess).
-// kTotalCap: a session's rogue ids, 64. Solo has no server: only the awake cap holds there.
+// The caps (appendix B as amended by design-rogue-field-arena 8 and build-trial-horde-5x-0144). A game makes only
+// while all three are under.
+// kAwakeCap / kAwakeCapField: rogue enemies awake in a game's walk: the spawn code's own live caps (32 in a sealed
+// room, F1's 48 in Hyrule Field; the static_asserts in coop_rogue_director.cpp keep them the same).
+// kOwnCap: an owner's own moving rogue enemies (the sample cap N6: floor(200 / per-enemy samples a second). rc-0144-3's
+// field lines (owner logs 12-19: "field live 5 ... samples/s 48.0", "live 13 ... 46.2", all our samples counted) put
+// one enemy at 10 a second at most, not the 20-30 guessed from docs/objects.md :452 -> 20; 200 stays under the
+// server's 240 a second (kServerSamplesPerS) with room for the player's own objects.
+// kTotalCap: a session's rogue ids, 64 (the server's live made enemies per maker in a Trial run, spawn_guard 64).
+// Solo has no server: only the awake cap holds there.
 inline constexpr std::size_t kAwakeCap = CoopRogueWaves::kWaveRules.live_cap;
+inline constexpr std::size_t kAwakeCapField = CoopRogueWaves::kWaveRules.live_cap_field;
 inline constexpr unsigned kOwnSampleBudget = 200;
-inline constexpr unsigned kSamplesPerEnemyGuess = 25;
-inline constexpr std::size_t kOwnCap = kOwnSampleBudget / kSamplesPerEnemyGuess;
+inline constexpr unsigned kSamplesPerEnemy = 10;
+inline constexpr std::size_t kOwnCap = kOwnSampleBudget / kSamplesPerEnemy;
 inline constexpr std::size_t kTotalCap = 64;
 struct Caps {
     std::size_t awake = kAwakeCap;
     std::size_t own = kAwakeCap;
     std::size_t total = kAwakeCap;
 };
-Caps CapsFor(bool session);
+// 'field': the run's arena is a Hyrule Field scene (CoopRogueSpawn::IsFieldScene).
+Caps CapsFor(bool session, bool field = false);
 struct Counts {
     std::size_t awake = 0;  // rogue enemies awake in our walk (any owner's, the counted rolls too), our unbound asks
-    std::size_t own = 0;    // rogue ids we own now: made here or handed over to us (F2 review fix), our unbound asks
+    std::size_t own = 0;    // rogue ids we made, live in our list (owned anywhere; review-0144-kw), our unbound asks
     std::size_t total = 0;  // the session's rogue ids not yet removed, our unbound asks (solo: = awake)
 };
 // design rule 3: a game makes only while every count is under its cap.
 inline bool MayMake(const Counts& n, const Caps& c) { return n.awake < c.awake && n.own < c.own && n.total < c.total; }
 // The samples a second an owner sends at most for its own cap (sample budget per owner, N6): every own one moving.
 inline constexpr unsigned OwnSamplesMost(std::size_t own_cap) {
-    return static_cast<unsigned>(own_cap) * kSamplesPerEnemyGuess;
+    return static_cast<unsigned>(own_cap) * kSamplesPerEnemy;
 }
 static_assert(OwnSamplesMost(kOwnCap) <= kOwnSampleBudget, "the own cap keeps an owner under its sample budget");
 

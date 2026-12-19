@@ -3,7 +3,8 @@
 // Trial of Courage (code prefix rogue): the level rules (reports/design-rogue-levelup.md section 4.0; phase P0).
 // Pure: no game memory, no emulator code; tests/lichii/rogue_level_test.cpp.
 //  - The curve: to leave level L (from 1) a party needs base(L) = 6 + 5(L-1) + (L-1)(L-1)/2 XP (integer division),
-//    times the party: need = base x (10 + 6(p-1)) / 10, p = the players in the run when the level began (1..16).
+//    times the party: need = base x (10 + 6(p-1)) / 10 x kXpNeedTimes, p = the players in the run when the level
+//    began (1..16).
 //    Overflow XP carries; several levels can fall due at once (the pick queue takes one pick per level).
 //  - The roll: MY game rolls MY offers: rng = SplitMix64(run_seed ^ player x 0x9E3779B97F4A7C15 ^ level << 8 ^ reroll).
 //    Eligible rows: level below max; a NEW weapon/ability needs a free slot of its kind; my age in the row's ages; a
@@ -32,6 +33,11 @@ namespace CoopRogueLevel {
 inline constexpr int kMaxParty = 16;
 inline constexpr std::uint64_t kGolden = 0x9E3779B97F4A7C15ull;
 inline constexpr int kOffers = 3;
+// build-trial-horde-5x-0144 / review-0144-kw: a wave plans 5x the enemies, but the kills a wave can bring grow with the
+// live caps, not the budget (co-op own cap 8 -> 20 a game, solo awake 18 -> 32/48: 1.8-2.7x; past them entries wait
+// and drop). Need x 2 keeps level ups at least as frequent as before (owner: the horde, not slower upgrades) and
+// never back to back; x 5 would have halved their pace.
+inline constexpr std::uint32_t kXpNeedTimes = 2;
 inline constexpr int kDefaultWeaponSlots = 4, kDefaultAbilitySlots = 4;
 
 // XP needed to leave level `level` (1..; below 1 counts as 1) with `party` players (clamped 1..kMaxParty).
