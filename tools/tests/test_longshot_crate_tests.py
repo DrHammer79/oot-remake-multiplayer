@@ -46,6 +46,22 @@ class CrateList(unittest.TestCase):
             self.assertEqual(names, ["crash", "longshot-sites", "host-sys"])
             self.assertEqual(missing, ["game/crates/gone"])
 
+    def test_only_the_two_broken_examples_are_left_out(self):
+        import tempfile
+        self.assertNotIn("testing_game::tests::every_example_passes_its_tests_5", [n for n, _ in t.SKIP["modtool"]])
+        with tempfile.TemporaryDirectory() as root:
+            for n in ("expressions", "statues", "other"):
+                os.makedirs(os.path.join(root, t.EXAMPLES_DIR, n, "test"))
+            moved = t.hide_examples(root)
+            ex = os.path.join(root, t.EXAMPLES_DIR)
+            self.assertEqual(sorted(os.path.basename(d) for d in moved), ["expressions", "statues"])
+            self.assertTrue(os.path.isdir(os.path.join(ex, "other", "test")))
+            self.assertFalse(os.path.exists(os.path.join(ex, "statues", "test")))
+            self.assertEqual(len(t.hide_examples(root)), 2)  # a second run after a killed one still works
+            t.restore_examples(moved)
+            self.assertTrue(os.path.isdir(os.path.join(ex, "statues", "test")))
+            self.assertTrue(os.path.isdir(os.path.join(ex, "expressions", "test")))
+
     def test_skips_are_exact_names_with_reasons(self):
         cmd = t.cargo_cmd("cargo", "modtool", "x86_64-unknown-linux-gnu", 4)
         self.assertEqual(cmd[:9], ["cargo", "test", "--locked", "--offline", "-p", "modtool", "--target",
