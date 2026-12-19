@@ -1836,7 +1836,17 @@ private:
         bool horse_gave_up = false;
         int horse_wait_frames = 0;  // frames its horse was asked for and not ready
         bool horse_stepped = false;  // its SeatRide step of this game frame is made (NewFrame clears it)
-        int horse_pose_frames = -1;  // frames since it mounted, for the pose lines (-1: none said now)
+        int horse_pose_frames = -1;  // frames since it mounted, for the seat line (-1: none said now)
+        // rca-epona-seat-rider-floats-0144 (HorsePoseCall): the last riding command its player sampled (CoopDbnoBody::
+        // Riding; "" none yet this ride) and that sample's serial; the director frame its slot 0 was last read; the
+        // times its own command was found played over it; whether its slot 0 has played a riding command since the
+        // mount (HorseSeatFrame: shown only from then).
+        Anim horse_command;
+        std::uint32_t horse_serial = 0;
+        std::uint64_t horse_read_frame = 0;
+        int horse_replays = 0;
+        bool horse_seen = false;
+        bool horse_pose_gave_up = false;  // review-0144-is: none taken in kHorseSeenWait frames: no more plays this ride
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool third_event_said = false;  // row 448: 'no let-go until our event ends' logged for this hold
         bool third_hold_event_said = false;  // row 448: 'no carrier call until it ends' logged (ThirdHoldCall)
@@ -1959,6 +1969,10 @@ private:
     static bool HorseSeatWaits(const Slot& slot);
     // P3: one frame of a real Player whose seat is bound: no place of ours; drawn once it is on the horse.
     void HorseSeatFrame(Slot& slot, Guest& guest);
+    // rca-epona-seat-rider-floats-0144: while it is mounted (only then), its player's sampled horse command on its AS
+    // slot 0 with Animate's own steps (PlayFollow); its own command played over it is played again the next frame.
+    std::optional<Call> HorsePoseCall(Slot& slot, const Target* target, Guest& guest, std::uint64_t now_ms);
+    static void ForgetHorsePose(Slot& slot);
     // Row 381: player `number`'s real Player settles (Slot::native_settling).
     bool NativeSettling(std::uint8_t number) const;
     // Row 353: a parked real Player is not drawn (500 m up it was a speck in the sky and its shadow on open
@@ -2102,6 +2116,10 @@ private:
     // Whether the game still has a teleport queued for this actor (kSetQueueWord); false when not readable.
     bool TeleportQueued(Guest& guest, std::uint64_t actor) const;
     std::optional<Call> SetFrame(Slot& slot, std::uint64_t controller, float frame);
+    // Animate's show steps for `anim` (sample `serial`) on the slot's AS slot 0: the game's play call when the name
+    // is new, then its frame, the partial slots, and the frame again when a new sample finds it kFrameSlack off.
+    std::optional<Call> PlayFollow(Slot& slot, const Anim& anim, std::uint32_t serial, Guest& guest,
+                                   std::uint64_t controller, const std::string& who);
     static std::uint64_t Controller(Guest& guest, std::uint64_t actor);
     // Row 381: the AS command an actor plays in its slot 0 (its controller by kControllerPath, the chain
     // PlayerReader::read_animation reads our own Link by); nothing when the chain or the name is not there.

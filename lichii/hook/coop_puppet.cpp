@@ -21,6 +21,7 @@
 #include "coop_pose.h"
 #include "coop_lift_player.h"
 #include "coop_carried_pose.h"
+#include "coop_dbno_body.h"  // rca-epona-seat-rider-floats-0144: CoopDbnoBody::Riding (the horse commands)
 #include "coop_boss_shield.h"  // fix-twinrova-0140: each player's Mirror Shield state
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
@@ -451,7 +452,9 @@ bool Director::NativeParked(const Target& t) const {
 
 bool Director::HorseMounted(std::uint8_t number) const {
     for (const auto& s : slots_) {
-        if (s.number == number) return s.native && s.horse_mounted && s.horse_ride.Bound();
+        // (rca-epona-seat-rider-floats-0144: and its own slot 0 has played a riding command: until then it is parked
+        // for its donor, which stays drawn at the same place: no standing frame on the seat is ever seen)
+        if (s.number == number) return s.native && s.horse_mounted && s.horse_seen && s.horse_ride.Bound();
     }
     return false;
 }
@@ -465,7 +468,13 @@ void Director::HorseSeatFrame(Slot& slot, Guest& guest) {
     const Target* t = Wanted(slot.number);
     slot.body_move = false;  // (the ride carries it: no setter of ours)
     if (t == nullptr) return;
-    const bool shown = slot.horse_mounted && NativeShown(*t) && t->show != Show::hide;
+    // rca-epona-seat-rider-floats-0144 step 3: shown only once its own slot 0 plays a riding command (HorsePoseCall
+    // asks it); from then on for the whole ride (a frame of its own Wait before the replay is no swap of bodies).
+    if (slot.horse_mounted && !slot.horse_seen) {
+        const auto own = OwnCommand(guest, slot.actor);
+        slot.horse_seen = own && CoopDbno::Body::Riding(*own);
+    }
+    const bool shown = slot.horse_mounted && slot.horse_seen && NativeShown(*t) && t->show != Show::hide;
     if (slot.horse_mounted) {
         slot.native_parked = false;
         slot.native_air = true;  // (its gravity stays 0 on the horse; NativeKeep gives it back once it is off)
@@ -1222,6 +1231,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             slot.horse_mounted = false;
             slot.horse_gave_up = false;
             slot.horse_wait_frames = 0;
+            slot.horse_seen = false;
+            slot.horse_command = Anim{};
             // Row 414: the same for its object hold (the link cell is ours; the game's let-go was asked on the way).
             if (slot.object_actor != 0 && slot.number < kDonorBase && PlayerOf(slot.number) < g_object_native.size()) {
                 g_object_native[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
@@ -3196,6 +3207,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (auto c = CarrierPoseCall(slot, t, guest)) return c;     // lift-anim-0131 order 2
             if (auto c = NativeGravity(slot, guest)) return c;
             if (auto c = NativeStill(slot, guest)) return c;  // sweep-fix-a A2: after gravity 0, before the setter
+            if (auto c = HorsePoseCall(slot, t, guest, now_ms)) return c;  // rca-epona-seat-rider-floats-0144
             if (slot.body_move) return Move(slot, guest);
             if (!RemoteNative(slot) || t == nullptr) return std::nullopt;  // a local co-op player's: its own game's
             if (auto c = Equip(slot, *t, guest, now_ms)) return c;
@@ -5614,6 +5626,11 @@ std::optional<Call> Director::Animate(Slot& slot, const Target& target, Guest& g
             slot.backstop_misses = 0;
         }
     }
+    return PlayFollow(slot, anim, target.anim_serial, guest, controller, who);
+}
+
+std::optional<Call> Director::PlayFollow(Slot& slot, const Anim& anim, std::uint32_t serial, Guest& guest,
+                                         std::uint64_t controller, const std::string& who) {
     if (anim.name != slot.anim_name) {
         const std::uint64_t text =
             slot.block + block::kAnimText + block::kAnimCapacity * slot.anim_buffer;
@@ -5643,7 +5660,7 @@ std::optional<Call> Director::Animate(Slot& slot, const Target& target, Guest& g
         }
         slot.play_name = anim.name;
         slot.play_frame = std::isfinite(anim.frame) ? anim.frame : 0.0f;
-        slot.play_serial = target.anim_serial;
+        slot.play_serial = serial;
         slot.cut_verify_frame = frames_ + 1;  // a hold reads it back from the next frame
         Call c;
         c.function = input_.main_base + addr::kPlayAs;
@@ -5668,8 +5685,8 @@ std::optional<Call> Director::Animate(Slot& slot, const Target& target, Guest& g
         }
         slot.sync_next = 0;
     }
-    if (target.anim_serial != slot.anim_serial) {
-        slot.anim_serial = target.anim_serial;
+    if (serial != slot.anim_serial) {
+        slot.anim_serial = serial;
         // A still frame on a playing pose is not followed (FrameFollowed): the copy plays on, no snap back.
         const bool followed = FrameFollowed(slot.sample_name, slot.sample_frame, anim);
         slot.sample_name = anim.name;
@@ -7386,9 +7403,71 @@ std::optional<Call> Director::GrabRideCall(Slot& slot, Guest& guest, bool ending
 // has it). While the cell is bound the copy is the seat's (no place of ours, the 'left' rule) and the ride module keeps
 // the horse copy (HorseSeated), so neither goes from under a Rider that is pending or riding.
 namespace {
-constexpr int kHorsePoseEvery = 60;   // a pose line every this many frames from the mount ...
-constexpr int kHorsePoseFrames = 300; // ... up to this frame (6 lines)
+constexpr int kHorseSeatEvery = 60;     // rca-epona-seat-rider-floats-0144: a seat line every this many frames, whole ride
+constexpr int kHorseReplaySay = 60;     // its own command played over the riding one: said once per this many replays
+constexpr int kHorseSeenWait = 180;     // review-0144-is: frames from the mount for its slot 0 to take a riding command
 }  // namespace
+
+// rca-epona-seat-rider-floats-0144 steps 1-2: the game's ride seats their copy (its Rider, state 1) but leaves its Player
+// in the on-foot Wait (main verb 40), so it stood on the seat point. While it is mounted (only then: slot.horse_mounted is
+// never true with LICHII_COOP_HORSE_SEAT off, in Solo or idle co-op, HorseRideCall returning before any read), its
+// player's sampled riding command (CoopDbnoBody::Riding: Horse*, AimHorse*, Rideon*, RideOn*, DismountHorse) is played
+// on its AS slot 0 with Animate's own steps (PlayFollow: the game's play call kPlayAs, SetFrame, the partial slots). A
+// sample that is no riding name (lag, the frame before 'off') keeps the last one; none yet: nothing is played. Its own
+// Wait node may play 'Wait*' over it: its slot 0 is read once a frame (from the frame after a play) and the riding
+// command is played again at once (a backstop of 1), said once per kHorseReplaySay replays. No place or turn of ours.
+std::optional<Call> Director::HorsePoseCall(Slot& slot, const Target* target, Guest& guest, std::uint64_t now_ms) {
+    (void)now_ms;
+    if (!slot.horse_mounted) return std::nullopt;
+    // review-0144-is: its slot 0 never took a riding command (a name its AS set lacks, a hidden copy's AS not run, no
+    // riding sample): no more play calls this ride, said once; their donor stays the body drawn (HorseMounted needs
+    // horse_seen), so the copy is never left hidden with nothing drawn in its place.
+    if (slot.horse_pose_gave_up) return std::nullopt;
+    if (!slot.horse_seen && slot.horse_pose_frames > kHorseSeenWait) {
+        slot.horse_pose_gave_up = true;
+        const auto own = OwnCommand(guest, slot.actor);
+        Say("horse seat: P" + std::to_string(PlayerOf(slot.number)) + "'s copy gave up its riding command: none taken in " +
+            std::to_string(kHorseSeenWait) + " frames (own '" + own.value_or("unread") + "', theirs '" +
+            slot.horse_command.name + "'): their donor stays the body drawn this ride");
+        return std::nullopt;
+    }
+    if (target != nullptr && target->anim && CoopDbno::Body::Riding(target->anim->name) &&
+        target->anim->name.size() < block::kAnimCapacity) {
+        slot.horse_command = *target->anim;
+        slot.horse_serial = target->anim_serial;
+    }
+    if (slot.horse_command.name.empty()) return std::nullopt;
+    const std::uint64_t controller = Controller(guest, slot.actor);
+    if (controller == 0) return std::nullopt;
+    const std::string who = "P" + std::to_string(PlayerOf(slot.number));
+    if (slot.anim_name == slot.horse_command.name && !slot.frame_to_set && slot.sync_next == 0 &&
+        frames_ >= slot.cut_verify_frame && slot.horse_read_frame != frames_) {
+        slot.horse_read_frame = frames_;
+        const std::optional<std::string> own = Playing(guest, controller);
+        if (own && *own != slot.anim_name) {
+            if (++slot.horse_replays % kHorseReplaySay == 1) {
+                Say("horse seat: " + who + "'s copy plays its own '" + *own + "': '" + slot.anim_name +
+                    "' played again (" + std::to_string(slot.horse_replays) + " so far)");
+            }
+            slot.anim_name.clear();  // played again just below
+        }
+    }
+    return PlayFollow(slot, slot.horse_command, slot.horse_serial, guest, controller, who);
+}
+
+// rca-epona-seat-rider-floats-0144: a mount, get-off or given-up ride starts its horse pose afresh (the next mount plays
+// its first riding command, and their donor is drawn until its slot 0 plays one).
+void Director::ForgetHorsePose(Slot& slot) {
+    slot.horse_command = Anim{};
+    slot.horse_serial = 0;
+    slot.horse_read_frame = 0;
+    slot.horse_replays = 0;
+    slot.horse_seen = false;
+    slot.horse_pose_gave_up = false;
+    slot.anim_name.clear();
+    slot.frame_to_set.reset();
+    slot.sync_next = 0;
+}
 
 Call HorseRideArgs(std::uint64_t main_base, std::uint64_t rider, std::uint64_t cell, bool off, std::uint64_t arg) {
     namespace st = CoopLiftPlayer::seat;
@@ -7493,27 +7572,42 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
         slot.horse_gave_up = false;
         slot.horse_wait_frames = 0;
         slot.horse_pose_frames = 0;
+        ForgetHorsePose(slot);  // (rider-floats: a new ride plays its first riding command again)
         slot.native_settling = false;
         slot.native_settle_frames = 0;
         Say("horse seat: " + who + " mounted (Rider names copy " + Hex(host) + ", rider state " +
             std::to_string(rider_state) + ", " + std::to_string(slot.horse_ride.RideTries()) +
             " ride call(s)): seated by the game's ride (NP1)");
     }
-    // The pose check (rca-epona-seat-p3-drop-0144 NOT proven: how the seated copy looks): from the mount, every
-    // kHorsePoseEvery frames up to kHorsePoseFrames, its main verb and its AS command.
-    if (slot.horse_mounted && slot.horse_pose_frames >= 0 && slot.horse_pose_frames <= kHorsePoseFrames) {
-        if (slot.horse_pose_frames % kHorsePoseEvery == 0) {
+    // rca-epona-seat-rider-floats-0144 step 4: one seat line every kHorseSeatEvery frames for the whole ride: where the
+    // game's attach has the copy against their sample and the horse copy, and what its slot 0 plays against theirs.
+    if (slot.horse_mounted && slot.horse_pose_frames >= 0) {
+        if (slot.horse_pose_frames % kHorseSeatEvery == 0) {
             std::uint64_t parts = 0, bsa = 0;
             std::int32_t main_verb = -1;
             if (ReadValue(guest, slot.actor + ba::kActorComponents, parts) && parts != 0 &&
                 ReadValue(guest, parts + ba::kComponentBsa, bsa) && bsa != 0) {
                 ReadValue(guest, ba::ActionVerbAt(bsa, CoopLiftPlayer::kMainSlot), main_verb);
             }
-            const auto command = OwnCommand(guest, slot.actor);
-            Say("horse seat: " + who + "'s copy pose on their horse copy: frame " +
-                std::to_string(slot.horse_pose_frames) + ", main verb " + std::to_string(main_verb) +
-                ", AS command " + (command ? *command : std::string("unread")) + ", rider state " +
-                std::to_string(rider_state));
+            const Target* t = Wanted(slot.number);
+            Vec3 copy{}, horse{};
+            const Vec3 sample = t != nullptr ? t->position : Vec3{};
+            const bool copy_read = ReadValue(guest, slot.actor + addr::kActorPosition, copy);
+            ReadValue(guest, host + addr::kActorPosition, horse);
+            const auto own = OwnCommand(guest, slot.actor);
+            char apart[24] = "?";
+            if (copy_read && t != nullptr) {
+                std::snprintf(apart, sizeof(apart), "%.2f", CoopNativePlayer::Distance(copy, sample));
+            }
+            char buf[224];
+            std::snprintf(buf, sizeof(buf),
+                          "copy (%.2f, %.2f, %.2f), their sample (%.2f, %.2f, %.2f), apart %s m, horse copy (%.2f, "
+                          "%.2f, %.2f)",
+                          copy[0], copy[1], copy[2], sample[0], sample[1], sample[2], apart, horse[0], horse[1],
+                          horse[2]);
+            Say("horse seat: " + who + "'s copy at the seat: " + buf + ", own AS '" + own.value_or("unread") +
+                "', theirs '" + (t != nullptr && t->anim ? t->anim->name : std::string()) + "', main verb " +
+                std::to_string(main_verb) + ", rider state " + std::to_string(rider_state));
         }
         ++slot.horse_pose_frames;
     }
@@ -7558,6 +7652,7 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
         slot.horse_mounted = false;
         slot.horse_gave_up = false;
         slot.horse_pose_frames = -1;
+        ForgetHorsePose(slot);
         g_horse_seated.fetch_and(~bit, std::memory_order_relaxed);
         if (vt_read) WriteValue(guest, cell, base_vt + th::kVtableOffset);
         Call c;
@@ -7567,6 +7662,7 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
     }
     case CoopLiftPlayer::SeatRide::Do::ride_gave_up:
         slot.horse_mounted = false;                // their donor is the body shown again
+        ForgetHorsePose(slot);
         slot.horse_gave_up = rider_state == 0;     // (idle: parked far up again; on another ride: left alone)
         Say("horse seat: " + who + "'s copy is not seated: " +
             (rider_state == 0 ? "the game refused the ride (" + std::to_string(slot.horse_ride.RideTries()) + " calls"
