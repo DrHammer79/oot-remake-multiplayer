@@ -76,7 +76,19 @@ PROBLEM_ROUTINE = re.compile(
     # filter-32 (0144): a held Link's own void-out not taken, a made actor the game has not run yet
     r"coop: lift: our held Link's own PreAbyss \(the game's void-out reaction\) not taken(?:: it is in P\d+'s hands| \d+ times in this hold)|: kept and waited for \(not a failed create\)\s*$|coop: bosses: .*: aim slot \d+: owner \(.*\), ours before \(.*\): ours: no place: not written \(it aims as its own\)\s*$|"
     # filter-34 (0144): our start, story end or pickup share not sent as no session is up (co-op idle, stopped, refused)
-    r"coop: (?:dungeon|cutscene|pickup share): .*not sent \(not in a room: [^)]*\)", re.I)
+    r"coop: (?:dungeon|cutscene|pickup share): .*not sent \(not in a room: [^)]*\)|"
+    # filter-39 (0144): v0.15.0 diagnostics: lift probe, copy ctx 60 s counters and start-up config, live use, all-zero host summaries, awake hold
+    r"coop: puppet: P\d+ lift probe(?: \(changed\))?: held (?!.*\brefus)|"
+    r"lift probe: \S+ no longer held|"
+    r"coop: copy ctx: 60 s: .*; refused copy 0 seat 0(?: \(refuse off\))?; .*leaks 0, stale 0, full 0, |"
+    r"coop: live use: copy shot guard (?:on|off) |"
+    r"coop: copy ctx: refuse (?:on|off) \(LICHII_COOP_COPY_CTX_REFUSE=0 turns it off\)|"
+    r"coop: copy ctx guess: |"
+    r"coop: copy ctx: feel requests \([^)]*\) wrapped: refused inside another player's copy's update \(counted\)|"
+    r"coop: puppet: live use: P\d+ given \d+ edges \(.*copy feel refused 0 \(family off: |"
+    r"spawns refused \(fix-spawn-grief-0144\): (?!.*\b[1-9]\d*\b)|"
+    r"save load fence: refused 0, acks \d+, acks refused 0, timed out 0\s*$|"
+    r"coop: awake: held \S+ of player \d+: its game's far-skip is refused \(requests ", re.I)
 # CONTEXT lines (filter-13): a notice the player already reads in the game. Never a report by itself and not counted, but
 # kept in the text of a report sent for other lines (it explains stale-pack lines). PAIR lines: a problem only when the
 # same report also has PAIR_NEEDS (the create's abandon line); alone they are routine.
