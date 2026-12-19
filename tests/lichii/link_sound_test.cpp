@@ -106,6 +106,7 @@ void Reset() {
     }
     TakeCaughtEffects();
     TakeProbeLines();
+    ResetBodyUsers();
     SetFormBody(0, {});
     SetFormCopies({});
     TakeFormLines();
@@ -166,14 +167,14 @@ TEST_CASE("fix-random-sfx-0144: a sound our game's emit made no event for is not
     PutEvents(g, kOurUser, {});
     OnEmitDone(g.AsRead());  // the host's first phase 1: the check is on
     CHECK(EmitCheckNow().on);
-    PutAsset(g, "SleepParalysis_Mashing");
+    PutAsset(g, "TurfTrack");
     CHECK(WrappedEmit(g, {}));  // asked, nothing started on our Link
     CHECK(TakeCaught().empty());
     CHECK(WrappedEmit(g, {}));
     CHECK(TakeCaught().empty());
     const auto lines = TakeProbeLines();
     REQUIRE(lines.size() == 1);  // said once per name
-    CHECK(lines[0].find("'SleepParalysis_Mashing' not sent") != std::string::npos);
+    CHECK(lines[0].find("'TurfTrack' not sent") != std::string::npos);
     PutAsset(g, "Throw_02");
     CHECK(WrappedEmit(g, {{0x30000, kAsset}}));  // the game started it
     CHECK(TakeCaught() == std::vector<std::string>{"Throw_02"});
@@ -182,6 +183,58 @@ TEST_CASE("fix-random-sfx-0144: a sound our game's emit made no event for is not
     CHECK(c.made == 1);
     CHECK(c.unmade == 2);
     CHECK_FALSE(c.aside);
+}
+
+TEST_CASE("fix-throw-boom-sound-0144: the boom key is never sent, even when our game's emit made its event") {
+    Clean clean;
+    FakeGuest g;
+    SetOurUser(kOurUser);
+    CHECK(BoomKey("SleepParalysis_Mashing"));
+    CHECK_FALSE(BoomKey("Throw_02"));
+    CHECK_FALSE(BoomKey("FootStep"));
+    PutAsset(g, "SleepParalysis_Mashing");
+    CHECK_FALSE(OnEmit(kOurUser, kCell, g.AsRead()));  // check off (no phase 1 yet): still not kept
+    OnEmitDone(g.AsRead());                             // the check on
+    CHECK_FALSE(WrappedEmit(g, {{0x30000, kAsset}}));   // made on our Link: still never sent
+    CHECK(TakeCaught().empty());
+    PutAsset(g, "Throw_02");
+    CHECK(WrappedEmit(g, {{0x30000, kAsset}, {0x31000, kAsset}}));
+    CHECK(TakeCaught() == std::vector<std::string>{"Throw_02"});
+}
+
+TEST_CASE("fix-throw-boom-sound-0144: the boom key on another player's body is answered, our Link's and others' run") {
+    Clean clean;
+    FakeGuest g;
+    SetOurUser(kOurUser);
+    constexpr std::uint64_t kBody = 0x50000, kEnemy = 0x51000;
+    PutAsset(g, "SleepParalysis_Mashing");
+    CHECK_FALSE(AnswerBoomEmit(kBody, kCell, g.AsRead(), 1000));  // no body noted (Solo, co-op idle)
+    NoteBodyUser(0, 1000);
+    CHECK_FALSE(AnswerBoomEmit(kBody, kCell, g.AsRead(), 1000));
+    NoteBodyUser(kBody, 1000);
+    NoteBodyUser(kBody, 1100);  // the same body again: one cell
+    NoteBodyUser(kOurUser, 1100);  // (never happens; our Link's own emit still runs)
+    CHECK(AnswerBoomEmit(kBody, kCell, g.AsRead(), 1200));
+    CHECK(AnswerBoomEmit(kBody, kCell, g.AsRead(), 1300));
+    CHECK_FALSE(AnswerBoomEmit(kOurUser, kCell, g.AsRead(), 1300));  // our real properties: kept
+    CHECK_FALSE(AnswerBoomEmit(kEnemy, kCell, g.AsRead(), 1300));    // not a player's body
+    CHECK_FALSE(AnswerBoomEmit(0, kCell, g.AsRead(), 1300));
+    CHECK(BoomEmitsAnswered() == 2);
+    const auto lines = TakeProbeLines();
+    REQUIRE(lines.size() == 1);  // said once
+    CHECK(lines[0].find("boom key 'SleepParalysis_Mashing'") != std::string::npos);
+    // Its other sounds run: the swing, the step.
+    PutAsset(g, "Throw_02");
+    CHECK_FALSE(AnswerBoomEmit(kBody, kCell, g.AsRead(), 1300));
+    PutAsset(g, "FootStep");
+    CHECK_FALSE(AnswerBoomEmit(kBody, kCell, g.AsRead(), 1300));
+    // A body gone (not noted for kBodyUserStaleMs): its address is no longer taken for a body.
+    PutAsset(g, "SleepParalysis_Mashing");
+    CHECK_FALSE(AnswerBoomEmit(kBody, kCell, g.AsRead(), 1100 + kBodyUserStaleMs));
+    // More bodies than cells: the oldest goes, the newest is answered.
+    for (std::uint64_t i = 0; i < kBodyUsersMax + 1; ++i) NoteBodyUser(0x60000 + i * 0x100, 20000 + i);
+    CHECK(AnswerBoomEmit(0x60000 + kBodyUsersMax * 0x100, kCell, g.AsRead(), 20100));
+    CHECK_FALSE(AnswerBoomEmit(0x60000, kCell, g.AsRead(), 20100));
 }
 
 TEST_CASE("fix-random-sfx-0144: an event of the same asset already running is not this emit's, a new one is") {

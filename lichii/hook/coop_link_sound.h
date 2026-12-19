@@ -178,6 +178,28 @@ using Read = std::function<bool(std::uint64_t address, void* out, std::size_t si
 // x1 the asset cell. Keeps the name when the user is ours and the name is one
 // the protocol takes. Returns whether it kept one.
 bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read);
+// fix-throw-boom-sound-0144 (owner rc-0144-3: "that sound that plays when you throw someone ... like a boom ... when I
+// run near another player or when they are running. Get rid of this sound entirely"): a Link key whose sound the
+// player's XLink properties pick, and that only a real paralysis (InterruptSleepParalysis 239) should sound. Every
+// body here that shows another player (puppet, look donor, twin, their real Player copy) has those properties at
+// their defaults (docs/puppet.md "Sound"), so there it plays the default: the boom (heard at throws, lifts, jumps
+// and runs: owner 0140-14 log.4 3317 'lifting_02,SleepParalysis_Mashing,Throw_02,LiftThrow'). fix-random-sfx-0144
+// stopped only the relayed copy of it; the bodies' own AS events still emitted it. So it is never sent, never
+// started from a relayed name, and the game's own emit of it on such a body is answered (x0 = 0, not run). Our own
+// Link keeps its emit (its properties are real: silent unless it really is paralysed).
+inline constexpr std::array<std::string_view, 1> kBoomKeys{"SleepParalysis_Mashing"};
+inline bool BoomKey(std::string_view name) {
+    return std::find(kBoomKeys.begin(), kBoomKeys.end(), name) != kBoomKeys.end();
+}
+inline constexpr std::size_t kBodyUsersMax = 48;          // shown bodies at once (players, donors, twins)
+inline constexpr std::uint64_t kBodyUserStaleMs = 5000;  // a body user not noted again for this long is gone
+// The Director, each pass over a shown body of another player: its sound user (0: nothing). Any thread.
+void NoteBodyUser(std::uint64_t user, std::uint64_t now_ms);
+// The emit wrap's phase 0: true when `user` is a noted body's (not our Link's) and the asset is a BoomKey; the
+// caller then answers the call (x0 = 0). Reads the name only for a noted body's user. The first answer is said once.
+bool AnswerBoomEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read, std::uint64_t now_ms);
+std::uint64_t BoomEmitsAnswered();
+void ResetBodyUsers();  // tests, and nothing else
 // fix-random-sfx-0144 (owner 12-14: a random "boom" like the throw sound while players only run): our Link's sound
 // user is asked for keys whose sound is chosen by the player's XLink properties (docs/puppet.md "Sound": the puppet
 // has no such table, so there they take the user's default). 'SleepParalysis_Mashing' was ~1 in 10 of all sent
