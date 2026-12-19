@@ -14,13 +14,16 @@
 //    (Life = MaxLife), magic refill (MP = MPMax), ammo refill (every owned ammo to its capacity); Bottled Fairy
 //    (design-rogue-core-p2-rows-0145 A: the game's own bottle flags, BottleItem = Fairy in my first owned empty
 //    bottle, else in the first slot I do not own, made a bottle as the game's slot unit: StockNum + IsValid; a bottle
-//    holding anything else is never touched; held = a bottle of mine holds a fairy, coop::host::bottled_fairy).
+//    holding anything else is never touched; held = a bottle of mine holds a fairy, coop::host::bottled_fairy). The
+//    bottles' contents are game Enums: the present frame reads and writes them through EnumBackedFlags.
 //  - What my game already holds counts as owned for the roll (HeldLevel): a shield the run kit gave is not offered.
 // The queue: my pick (the module's game-thread step) queues the gift; the present frame (coop_hook) writes it on the
 // next frame through the game's flag store, solo or in a session.
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -33,6 +36,36 @@ class LinkLife;
 }
 
 namespace CoopRogueGrants {
+
+// rca-fairy-grant-not-readable-0144: a bottle's contents (PlayerStatus.AssignableItem.BottleInfo.Bottle<X>.BottleItem,
+// game_items letters::kBottles[i].item) is a game Enum flag, which the game's flag store (GameFlagStore: Bool, Int and
+// shared UInt items only, on purpose) neither reads nor writes. This store serves those five keys from the game's own
+// Enum port (GameFlags get_enum / set_enum, as the quests and the letter bottles use it) as kind uint32, and passes
+// every other key and question to `inner`. The present frame wraps the game's store in it for the grants.
+class EnumBackedFlags final : public coop::host::FlagStore {
+public:
+    using Get = std::function<std::optional<std::uint32_t>(std::uint32_t)>;
+    using Set = std::function<bool(std::uint32_t, std::uint32_t)>;
+    EnumBackedFlags(coop::host::FlagStore& inner, Get get, Set set)
+        : inner_(inner), get_(std::move(get)), set_(std::move(set)) {}
+    std::optional<coop::protocol::FlagEntry> read(coop::host::FlagKey key) override;
+    bool write(const coop::protocol::FlagEntry& entry) override;
+    bool write_exact(const coop::protocol::FlagEntry& entry) override;
+    bool write_load_back(const coop::protocol::FlagEntry& entry) override;
+    bool is_count(coop::host::FlagKey key) override { return inner_.is_count(key); }
+    bool is_max(coop::host::FlagKey key) override { return inner_.is_max(key); }
+    bool holds(coop::host::FlagKey key) override { return inner_.holds(key); }
+    bool busy(coop::host::FlagKey key) override { return inner_.busy(key); }
+    Known known(coop::host::FlagKey key) override { return inner_.known(key); }
+    bool is_one_way(coop::host::FlagKey key) override { return inner_.is_one_way(key); }
+    // One of the five bottles' contents keys (named, element 0).
+    static bool IsBottleItem(coop::host::FlagKey key);
+
+private:
+    coop::host::FlagStore& inner_;
+    Get get_;
+    Set set_;
+};
 
 struct Result {
     bool ok = false;        // every write done (or already at its value)
@@ -49,6 +82,7 @@ std::vector<std::string_view> FlagsOf(std::uint8_t id, int level);
 Result Apply(coop::host::FlagStore& store, std::uint8_t id, int level);
 
 // The level my inventory already has of a grant row (0: none). Heart Container: its cap at the game's most hearts.
+// Bottled Fairy: 0 only while FairyRoom finds room for one (the grant's own test), else 1 (held, full, unreadable).
 int HeldLevel(coop::host::FlagStore& game, std::uint8_t id);
 // My hearts at or below half (PlayerStatus.Life * 2 <= PlayerStatus.MaxLife; the flags mirror the Life component).
 bool HeartsLow(coop::host::FlagStore& game);
