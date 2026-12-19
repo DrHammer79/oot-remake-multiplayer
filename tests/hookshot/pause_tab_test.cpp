@@ -3095,10 +3095,45 @@ TEST_CASE("build-trial-again-reask-0144 T4: an answer not taken walks again, an 
     for (int i = 0; i < 40 && d.Phase() == 3; ++i, now += 50) out = d.Step(Quiet(now));
     CHECK(d.Phase() == 0);
     CHECK(out.line == Drive::Line::answered_no_title);
-    CHECK(d.End() == CoopPauseTab::ToTitleEnd::gave_up);
+    CHECK(d.End() == CoopPauseTab::ToTitleEnd::left_no_title);
 }
 
-// fix-trial-title-answered-stuck-0144 phase 0: the line of the game's state when an answered title never came.
+// fix-trial-title-answered-stuck-0144: gave_up means the game is still in play (a new ask walks the menu again);
+// an answer the game took whose title never comes is left_no_title (the game is leaving: never asked again).
+TEST_CASE("fix-trial-title-answered-stuck-0144: phase 3 over kAnsweredMaxMs ends left_no_title, phases 1-2 end gave_up") {
+    Drive::Out out;
+    {   // phase 1: the menu never comes
+        Drive d;
+        std::uint64_t now = 5000;
+        REQUIRE(d.Ask(now));
+        for (int i = 0; i < 2000 && d.Phase() != 0; ++i, now += 50) out = d.Step(Quiet(now));
+        CHECK(out.line == Drive::Line::given_up);
+        CHECK(d.End() == CoopPauseTab::ToTitleEnd::gave_up);
+    }
+    {   // phase 2: Title Screen pressed, the question never comes
+        Drive d;
+        std::uint64_t now = 5000;
+        REQUIRE(d.Ask(now));
+        for (int i = 0; i < 10 && d.Phase() == 1; ++i, now += 50) d.Step(Walk(now));
+        REQUIRE(d.Phase() == 2);
+        for (int i = 0; i < 2000 && d.Phase() != 0; ++i, now += 50) out = d.Step(Quiet(now));
+        CHECK(out.line == Drive::Line::given_up);
+        CHECK(d.End() == CoopPauseTab::ToTitleEnd::gave_up);
+    }
+    {   // phase 3: answered, the game's own way never ends
+        Drive d;
+        std::uint64_t now = 5000;
+        REQUIRE(d.Ask(now));
+        now = Answer(d, now);
+        const std::uint64_t answered = now;
+        for (int i = 0; i < 2000 && d.Phase() != 0; ++i, now += 50) out = d.Step(Quiet(now));
+        CHECK(out.line == Drive::Line::answered_no_title);
+        CHECK(d.End() == CoopPauseTab::ToTitleEnd::left_no_title);
+        CHECK(now - answered > CoopPauseTab::kAnsweredMaxMs);
+        CHECK(now - answered < CoopPauseTab::kAnsweredMaxMs + 200);
+    }
+}
+
 TEST_CASE("fix-trial-title-answered-stuck-0144 phase 0: the answered-no-title line names the game's state") {
     CoopPauseTab::AnsweredNoTitleState s;
     const std::string none = CoopPauseTab::AnsweredNoTitleLine(s);
