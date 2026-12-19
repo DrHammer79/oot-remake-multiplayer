@@ -1175,6 +1175,41 @@ TEST_CASE("native-seat P3: the director seats only with the switch, writes no pl
     CHECK(src.find("const auto step = slot.horse_ride.Frame(want, riding_host, riding_any, rider_state == 0, input_.local_event);") != std::string::npos);
 }
 
+// rca-epona-seat-rider-floats-0144: the seated copy plays its player's horse command with Animate's own steps (one
+// shared helper), from Next's native branch after NativeStill, only while it is mounted (switch off: never).
+TEST_CASE("rider-floats: the horse command is played from Next's native branch only while mounted, with Animate's steps (source)") {
+    auto read = [](const char* rel) {
+        std::string path = std::string(COOP_TEST_SOURCE_DIR) + rel;
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        REQUIRE(f != nullptr);
+        std::string s;
+        char buf[4096];
+        for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) s.append(buf, n);
+        std::fclose(f);
+        return s;
+    };
+    const std::string src = read("/../lichii/hook/coop_puppet.cpp");
+    const auto still = src.find("if (auto c = NativeStill(slot, guest)) return c;");
+    const auto pose = src.find("if (auto c = HorsePoseCall(slot, t, guest, now_ms)) return c;");
+    const auto move = src.find("if (slot.body_move) return Move(slot, guest);", still);
+    REQUIRE(still != std::string::npos);
+    REQUIRE(pose != std::string::npos);
+    CHECK(still < pose);
+    CHECK(pose < move);
+    // Mounted only (slot.horse_mounted is never true with the switch off, in Solo or idle co-op).
+    const auto def = src.find("std::optional<Call> Director::HorsePoseCall(");
+    REQUIRE(def != std::string::npos);
+    CHECK(src.find("if (!slot.horse_mounted) return std::nullopt;", def) < src.find("\n}\n", def));
+    // One play path: Animate and HorsePoseCall both end in PlayFollow (no copy of the play request).
+    std::size_t n = 0;
+    for (auto at = src.find("return PlayFollow(slot, "); at != std::string::npos; at = src.find("return PlayFollow(slot, ", at + 1)) ++n;
+    CHECK(n == 2);
+    std::size_t requests = 0;
+    for (auto at = src.find("c.function = input_.main_base + addr::kPlayAs;"); at != std::string::npos;
+         at = src.find("c.function = input_.main_base + addr::kPlayAs;", at + 1)) ++requests;
+    CHECK(requests == 2);  // (Animate's and the carrier's lift-up: no third)
+}
+
 // design-epona-p4-fail-0144 P3 (c): the game's own horse only under a player shown by their real Player.
 TEST_CASE("native-seat P3: a player shown by a pack puppet keeps the stand-in, chosen per player") {
     CoopRide::Rider rider;

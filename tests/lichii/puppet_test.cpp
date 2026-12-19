@@ -5211,6 +5211,235 @@ TEST_CASE("native-seat P3: a rider's real Player is seated on their horse copy, 
     CHECK(g_native_fails.empty());
 }
 
+// rca-epona-seat-rider-floats-0144: a rider's real Player seated on their horse copy (as 'native-seat P3' mounts it) stood on
+// the seat in its own on-foot Wait (main verb 40): nothing played its player's horse command on it. The fixture mounts it
+// with an AS chain whose slot 0 names the copy's own command (Own) and a BSA whose main verb is 40.
+namespace {
+struct RiderFloats {
+    static constexpr std::uint64_t kParts = 0x500000000;  // (GiveComponents' table)
+    static constexpr std::uint64_t kRider = 0x530000000, kHorse = 0x531000000, kHorseParts = 0x532000000;
+    static constexpr std::uint64_t kRecord = 0x533000000;
+    static constexpr std::uint64_t kAsPage = 0x540000000, kCtrl = kAsPage + 0x100, kSlot = kAsPage + 0x200;
+    static constexpr std::uint64_t kText = kAsPage + 0x800, kBsa = 0x541000000;
+    struct HostReset {
+        ~HostReset() { CoopPuppet::SetHorseRideHost(1, 0); }
+    };
+    NativeReset reset;
+    HostReset host_reset;
+    Game g;
+    std::vector<std::string> lines;
+    Director d{[this](const std::string& line) { lines.push_back(line); }};
+    Target t = At(1, 0, 0, 0, "CoopNative_Adult");
+    std::uint64_t now = 300;
+    int own_buffer = 0;
+    RiderFloats() {
+        namespace st = CoopLiftPlayer::seat;
+        namespace th = CoopLiftPlayer::third_hold;
+        g_native_fails.clear();
+        CoopPuppet::SetNativeAllowed(0xffffu);
+        CoopPuppet::SetNativeFail(&RecordNativeFail);
+        MakeNativeLive(d, g, t, kBase + addr::kActorVtable, true);
+        for (const std::uint64_t page : {kRider, kHorse, kHorseParts, kRecord, kAsPage, kBsa}) g.guest.Map(page, 0x1000);
+        for (const std::uint64_t cell : {th::kLinkVtableGot, th::kLinkBaseVtableGot, st::kRideArgGot}) {
+            g.guest.Map(kBase + cell, 8);
+            g.guest.Set(kBase + cell, std::uint64_t{0x534000000});
+        }
+        g.guest.Set(kParts + st::kComponentRider, kRider);
+        g.guest.Set(kRider + 0x190, st::kNoGeneration);
+        g.guest.Set(kRider + 0x30, st::kNoGeneration);
+        g.guest.Set(kHorse + addr::kActorParts, kHorseParts);
+        g.guest.Set(kHorseParts + st::kComponentRidable, std::uint64_t{0x535000000});
+        g.guest.Set(kHorse + th::kActorRecord, kRecord);
+        g.guest.Set(kHorse + th::kActorGeneration, std::uint32_t{7});
+        g.guest.Set(kRecord + th::kRecordActor, kHorse);
+        g.guest.Set(kRecord + th::kRecordGeneration, std::uint32_t{7});
+        g.guest.Set(kHorse + addr::kActorPosition, CoopPuppet::Vec3{1.0f, 2.0f, 3.0f});
+        // The copy's AS chain ([[[actor+0x270]+0x40]+0x18]+0x18) with one slot, and its BSA (main verb 40, Wait).
+        g.guest.Set(kParts + 0x40, kAsPage);
+        g.guest.Set(kAsPage + 0x18, kAsPage + 0x80);
+        g.guest.Set(kAsPage + 0x80 + 0x18, kCtrl);
+        g.guest.Set(kCtrl + addr::kSlotCount, std::int32_t{1});
+        g.guest.Set(kCtrl + addr::kSlots, kAsPage + 0x300);
+        g.guest.Set(kAsPage + 0x300, kSlot);
+        g.guest.Set(kParts + 0x188, kBsa);                    // (CoopBossNative::addr::kComponentBsa)
+        g.guest.Set(kBsa + 0x54, std::int32_t{40});            // (ActionVerbAt(bsa, main slot 0): Wait)
+        Own("Wait");
+        // They ride: the Planner parks their real Player, their donor shows the ride.
+        t.donor = "CoopPuppet_Adult";
+        t.native_parked = true;
+        t.why = "riding";
+        d.SetNativeDressed(1, kActor);
+        Sample("Wait", 0.0f, 1.0f);
+    }
+    // The copy's own slot 0 command (what the game plays on it).
+    void Own(const std::string& name) {
+        const std::uint64_t text = kText + 0x80 * static_cast<std::uint64_t>(own_buffer ^= 1);
+        for (std::size_t i = 0; i <= name.size(); ++i) {
+            g.guest.Set(text + i, static_cast<std::uint8_t>(i < name.size() ? name[i] : 0));
+        }
+        g.guest.Set(kSlot + addr::kSlotName, text);
+    }
+    // Their sampled command.
+    void Sample(const std::string& name, float frame, float rate) {
+        t.anim = CoopPuppet::Anim{name, frame, rate};
+        ++t.anim_serial;
+        d.SetInput(Wants({t}));
+    }
+    std::vector<Call> Run(int frames) {
+        std::vector<Call> calls;
+        for (int i = 0; i < frames; ++i, now += 33) {
+            for (const Call& c : Frame(d, g, now)) calls.push_back(c);
+        }
+        return calls;
+    }
+    // Mounted by the game's ride (state 1, the link naming the horse), as in 'native-seat P3'.
+    void Mount() {
+        namespace st = CoopLiftPlayer::seat;
+        Run(10);
+        CoopPuppet::SetHorseRideHost(1, kHorse);
+        for (int i = 0; i < 10 && Count(Run(1), st::kRide, kRider) == 0; ++i) {
+        }
+        g.guest.Set(kRider + st::kRiderState, std::uint32_t{1});
+        g.guest.Set(kRider + 0x28, kRecord);
+        g.guest.Set(kRider + 0x30, std::uint32_t{7});
+        Run(3);
+        REQUIRE(Said("horse seat: P1 mounted (Rider names copy") == 1);
+    }
+    static long Count(const std::vector<Call>& calls, std::uint64_t at, std::uint64_t x0) {
+        return std::count_if(calls.begin(), calls.end(),
+                             [&](const Call& c) { return c.function == kBase + at && c.x[0] == x0; });
+    }
+    // The play requests of these calls that ask for a command on the copy's slot 0 (as they stand after the run).
+    std::vector<std::string> Plays(const std::vector<Call>& calls) {
+        std::vector<std::string> out;
+        for (const Call& c : calls) {
+            if (c.function != kBase + addr::kPlayAs) continue;
+            if (g.guest.Get<std::uint64_t>(c.x[0]) != kActor || g.guest.Get<std::int32_t>(c.x[0] + 0x10) != 0) continue;
+            std::string name;
+            const std::uint64_t text = g.guest.Get<std::uint64_t>(c.x[0] + 0x08);
+            for (std::uint64_t i = 0; i < 64; ++i) {
+                const auto ch = g.guest.Get<std::uint8_t>(text + i);
+                if (ch == 0) break;
+                name += static_cast<char>(ch);
+            }
+            out.push_back(name);
+        }
+        return out;
+    }
+    long Said(const char* text) const {
+        return std::count_if(lines.begin(), lines.end(),
+                             [text](const std::string& l) { return l.find(text) != std::string::npos; });
+    }
+};
+}  // namespace
+
+TEST_CASE("rider-floats: a mounted real Player plays its player's sampled horse command") {
+    RiderFloats r;
+    r.Mount();
+    r.Sample("RideonWaitHorse", 12.0f, 0.5f);
+    const auto calls = r.Run(1);
+    const auto plays = r.Plays(calls);
+    REQUIRE(plays.size() == 1);  // (before: no play call on the real Player at all)
+    CHECK(plays[0] == "RideonWaitHorse");
+    std::uint64_t request = 0;
+    for (const Call& c : calls) {
+        if (c.function == kBase + addr::kPlayAs) request = c.x[0];
+    }
+    CHECK(r.g.guest.Get<float>(request + 0x14) == doctest::Approx(0.5f));  // their rate
+    // Then its frame, by the game's own setter on the copy's controller (Animate's steps).
+    bool frame_set = false;
+    for (const Call& c : calls) {
+        frame_set = frame_set || (c.function == kBase + addr::kSetAsFrame && c.x[0] == RiderFloats::kCtrl &&
+                                  c.x[1] == 0 && c.s0 == doctest::Approx(12.0f));
+    }
+    CHECK(frame_set);
+}
+
+TEST_CASE("rider-floats: shown only once its own command is a riding one") {
+    RiderFloats r;
+    r.Mount();
+    r.Sample("RideonWaitHorse", 0.0f, 1.0f);
+    // Its own slot 0 still plays the on-foot Wait: hidden, their donor drawn (no standing frame is ever seen).
+    r.Run(10);
+    CHECK(r.Said("P1 real Player shown on their horse copy") == 0);
+    // The game took the riding command: shown from then on.
+    r.Own("RideonWaitHorse");
+    r.Run(3);
+    CHECK(r.Said("P1 real Player shown on their horse copy") == 1);
+    // A frame of its own Wait after that does not hide it again (no flicker between the two bodies).
+    r.Own("Wait");
+    r.Run(1);
+    r.Own("RideonWaitHorse");
+    r.Run(3);
+    CHECK(r.Said("P1 real Player shown on their horse copy") == 1);
+}
+
+TEST_CASE("rider-floats: its own Wait is played over the next frame") {
+    RiderFloats r;
+    r.Mount();
+    r.Sample("HorseRun", 3.0f, 1.0f);
+    REQUIRE(r.Plays(r.Run(1)).size() == 1);
+    r.Own("HorseRun");  // the game took it
+    CHECK(r.Plays(r.Run(5)).empty());
+    // The copy's own Wait node plays 'Wait' over it: played again the very next frame (a backstop of 1).
+    r.Own("Wait");
+    const auto plays = r.Plays(r.Run(1));
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0] == "HorseRun");
+    CHECK(r.Said("horse seat: P1's copy plays its own 'Wait': 'HorseRun' played again (1 so far)") == 1);
+    // Said once per 60 replays (the game keeps playing its Wait over it here: one replay a frame).
+    r.Run(119);
+    CHECK(r.Said("'HorseRun' played again") == 2);
+}
+
+TEST_CASE("rider-floats: a sample that is no riding name keeps the last one") {
+    RiderFloats r;
+    r.Mount();
+    r.Sample("HorseWalk", 5.0f, 1.0f);
+    REQUIRE(r.Plays(r.Run(1)).size() == 1);
+    r.Own("HorseWalk");
+    // A lagged sample (the frame before 'off'): their Wait is not played on the seated copy, nor its frame set.
+    r.Sample("Wait", 40.0f, 1.0f);
+    const auto calls = r.Run(3);
+    CHECK(r.Plays(calls).empty());
+    CHECK(RiderFloats::Count(calls, addr::kSetAsFrame, RiderFloats::kCtrl) == 0);
+    // The next riding name is played.
+    r.Sample("HorseGallop", 2.0f, 1.0f);
+    const auto plays = r.Plays(r.Run(1));
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0] == "HorseGallop");
+}
+
+TEST_CASE("rider-floats: the seat line every 60 frames for the whole ride") {
+    RiderFloats r;
+    r.Mount();
+    r.Sample("RideonWaitHorse", 0.0f, 1.0f);
+    r.Run(1);
+    r.Own("RideonWaitHorse");
+    r.Run(600);
+    const long seat = r.Said("horse seat: P1's copy at the seat: copy (");
+    CHECK(seat >= 10);
+    CHECK(seat <= 11);
+    CHECK(r.Said("copy pose on their horse copy") == 0);  // (the 6 pose lines are gone)
+    CHECK(r.Said(", horse copy (1.00, 2.00, 3.00), own AS 'RideonWaitHorse', theirs 'RideonWaitHorse', main verb 40, "
+                 "rider state 1") >= 10);
+    CHECK(r.Said("their sample (0.00, 0.00, 0.00), apart ") >= 10);
+}
+
+TEST_CASE("rider-floats: switch off: no play call, no line") {
+    // No horse copy is ever asked for (LICHII_COOP_HORSE_SEAT off: no host): the copy is parked as today, and no play
+    // call of a riding command and no seat line ever comes, whatever their samples say.
+    RiderFloats r;
+    r.Sample("RideonWaitHorse", 0.0f, 1.0f);
+    auto calls = r.Run(30);
+    r.Sample("HorseRun", 3.0f, 1.0f);
+    for (const Call& c : r.Run(90)) calls.push_back(c);
+    CHECK(r.Plays(calls).empty());
+    CHECK(RiderFloats::Count(calls, addr::kSetAsFrame, RiderFloats::kCtrl) == 0);
+    CHECK(r.Said("horse seat") == 0);
+    CHECK(r.Said("at the seat") == 0);
+}
+
 // fix-epona-seat-p3-drop-0144: the one Rider reader (seat, grab and horse rides, the two forms readers): a Link on a
 // horse rides by the game's rule (state 1 + the link at rider+0x20), whatever +0x190 holds; the forms readers then
 // read the ridden actor's name (a horse: no hold, CoopFormGrab::HeldRiding).
