@@ -1216,6 +1216,9 @@ public:
     // objects' wake path (the game's play call, skip-if-same 0) when her copied move outlived every re-choice; the
     // watch then arms one more round, so at most kMaxTakeoverStartPlays per take-over (the round and one more).
     static constexpr std::string_view kSisterFlyStartPlay = "Fly_Start";
+    // fix-twinrova-takeover-wait-idle-0144 R3: her Fly move's action verb (Kotake.action.run, the log's 'asks slot 0
+    // verb 4'), entered from another verb with 'Fly_Start' (BusyUntilFinished).
+    static constexpr std::int32_t kSisterFlyVerb = 4;
     static constexpr int kMaxTakeoverStartPlays = 2;
     // Out of a take-over's window (the whole fight): kIdleStillSteps (20 s) still with no hit is an AI that lost its
     // fight (Ganondorf in 'Wait' for minutes, bubba000 12-15); at most kMaxIdleRechoices per still stretch.
@@ -1401,6 +1404,12 @@ private:
         // (empty: none, or over for this take-over), and the step its count of frames held in it runs from.
         std::string copied_move;
         std::uint64_t copied_since = 0;
+        // fix-twinrova-takeover-wait-idle-0144 R3: a sister made ours in a move of her cycle (row 325, between moves):
+        // the animation she was made ours in (empty once she leaves it), whether her own AI asked her Fly since, the
+        // step it was armed, and the copied move above is judged from that ask only.
+        std::string fly_wait_anim;
+        bool fly_wait_asked = false;
+        bool copied_fly = false;
         // fix-twinrova-hostquit-koume-hangs-0144 F1: a sister's after-attack verb due before her re-choice ('rechoose'
         // waits): armed at that step (0: none), the copied animation it ends, the take-over's attack verb (-1: none:
         // a watch's restart; her own AI asking it = her own attack, nothing put), her own AI's first slot-0 ask since
