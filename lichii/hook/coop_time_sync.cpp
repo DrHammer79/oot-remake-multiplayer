@@ -83,6 +83,7 @@ void Sync::Reset() {
     nudge_at_ = 0;
     nudge_tries_ = 0;
     nudges_off_ = false;
+    nudge_from_.reset();
     paused_ = false;
     catch_up_dropped_ = 0;
     pause_from_moving_ = false;
@@ -105,6 +106,7 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
                                         std::vector<proto::Message>& send) {
     if (!now) {
         last_.reset();  // a load: the next read is no jump
+        nudge_from_.reset();
         running_since_.reset();
         stood_since_.reset();
         // Issue 385: a jump waits for the next read (it is sent once). Only the newest jump is kept: plain words come
@@ -123,6 +125,12 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
     {
         std::lock_guard lock(inbox_mutex_);
         inbox.swap(inbox_);
+    }
+    // fix-ff-guest-clock-drift-0144: the first read after a nudge says whether the game kept it (nearer the written
+    // value than the clock before the write). A kept nudge is no failed try: a clock that runs fast (fast-forward)
+    // needs a nudge every second and must not turn nudges off for the session after kNudgeTries of them.
+    if (const auto from = std::exchange(nudge_from_, std::nullopt); from && last_) {
+        if (std::abs(Ahead(*last_, *now)) < std::abs(Ahead(*from, *now))) nudge_tries_ = 0;
     }
     const bool quiet = set_once_ && now_us - set_at_ < kQuietAfterSetUs;
     // A guest just loaded a save: its clock is the save's now. Not the
@@ -287,6 +295,7 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
                     nudge_ = static_cast<std::uint32_t>(to);
                     nudge_at_ = now_us;
                     ++nudge_tries_;
+                    nudge_from_ = *now;
                     last_ = nudge_;  // our own move is no jump and does not stop "running"
                 }
             }
@@ -364,6 +373,7 @@ bool ClockGateMayHold(const GameTimeLocks& locks) {
 
 void Sync::NudgeNotWritten() {
     if (nudge_tries_ > 0) --nudge_tries_;
+    nudge_from_.reset();
     nudge_at_ = 0;
     last_.reset();  // re-read our clock as it is
     running_since_.reset();
