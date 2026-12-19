@@ -3307,6 +3307,9 @@ public:
             }
             if (session == nullptr || server_now_us == 0) {
                 DropTestKills();
+#ifdef COOP_HOOKSHOT
+                test_hits_.Clear();  // fix-owner-hit-not-taken-0144: no session, nothing watched (none left armed)
+#endif
             }
             // fix-boss-takeover-edges-0145 (1): a session's end leaves boss calls to make with no session (EndSession's
             // released entries, a sister's lock clear): their lines are said now, not at the next session's start.
