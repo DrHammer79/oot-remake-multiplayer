@@ -220,6 +220,33 @@ inline bool Within(std::uint64_t last_us, std::uint64_t now_us, std::uint64_t sp
 constexpr bool HoldAsks(bool at_page, bool question_live, bool system_page, bool menu_open) {
     return menu_open && (question_live || (at_page && system_page));
 }
+// fix-title-cancel-hold-flaps-0144 (reports/rca-title-cancel-hold-flaps-0144.md): a question answered No (or a yes whose
+// menu stayed open) is SPENT: its window's close fade keeps updating it (question_live) for ~0.5 s, and it must not
+// latch again. `no_q` / `no_answers`: the question (its first update's time) and the answer count when it was spent.
+// Only a new question (another first update) or a new A press (AnswerSeen stored one; a B never) un-spends it; no timer.
+constexpr bool QuestionSpent(std::uint64_t q_start, std::uint32_t answers, std::uint64_t no_q, std::uint32_t no_answers) {
+    return no_q != 0 && q_start == no_q && answers == no_answers;
+}
+static_assert(QuestionSpent(100, 3, 100, 3), "the No's question, no new press: spent");
+static_assert(!QuestionSpent(200, 3, 100, 3), "a new question: asks again");
+static_assert(!QuestionSpent(100, 4, 100, 3), "a new answer press on the same question: asks again");
+static_assert(!QuestionSpent(100, 3, 0, 3), "nothing spent yet");
+static_assert(!HoldAsks(false, true && !QuestionSpent(100, 3, 100, 3), true, true),
+              "the No's question in its fade, the page spent: the latch is not asked");
+static_assert(HoldAsks(false, true && !QuestionSpent(200, 3, 100, 3), true, true), "a new question: asked");
+// fix-title-save-yes-world-stopped-0144 (reports/rca-title-save-yes-world-stopped-0144.md): the System PAGE asks only once
+// this menu had its release: not in the update a menu is first seen (`fresh_up`: the game reopening the + menu straight
+// on System after a Save reads kind and pages state 2 in one update; the latch there held the world before anything was
+// let go: no 'menu up ... world_runs 1', the dark capture), and only after it let a hold go (`let_go`); a menu that lets
+// nothing go anyway (`lets_none`: an event's menu, our drive) asks as before. `spent`: answered No / carried (module).
+constexpr bool PageAsks(bool spent, bool fresh_up, bool let_go, bool lets_none) {
+    return !spent && (lets_none || (!fresh_up && let_go));
+}
+static_assert(!PageAsks(false, true, true, false), "the reopened menu's first update: its release goes first");
+static_assert(!PageAsks(false, false, false, false), "nothing let go yet: no page latch");
+static_assert(PageAsks(false, false, true, false), "a menu that let its hold go: the page latches (world ran yes)");
+static_assert(PageAsks(false, true, false, true), "our drive / an event's menu: as before");
+static_assert(!PageAsks(true, false, true, true), "spent: never");
 // fix-title-stuck-black-0144 item 1: the answer to System's question as the pad / our drive gave it (AnswerSeen):
 // kYes the yes button (Pa_Button_00, Title Screen) decided, kNo the other one or B, kUnread an A with no button read.
 enum class Answer : std::uint8_t { kNone, kYes, kNo, kUnread };
@@ -837,7 +864,7 @@ void QuestionSeen() noexcept;
 void PagesSeen(int state, int page) noexcept;
 // fix-title-stuck-black-0144 item 1: the answer given to System's question now (the pad's A on the focused button or
 // B, our drive's decide on Pa_Button_00), for the question up now. Any thread.
-void AnswerSeen(Answer a) noexcept;
+void AnswerSeen(Answer a, bool a_press = true) noexcept;   // (a_press: an A, not a B)
 // fix-title-stuck-black-0144 item 4: the title screen was made (CoopTitle::OnTitle, a game thread with ctx): every
 // hold we took back at System's question and still held is let go now, the trip over. Safe with no session.
 void TripOver(void* ctx) noexcept;

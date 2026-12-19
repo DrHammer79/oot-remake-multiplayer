@@ -80,9 +80,10 @@ thread_local int t_depth = 0;
 // module's Reads give (our drive's phase, actors made lately).
 std::atomic<bool> g_notify_restores{true};
 std::atomic<int> g_drive_phase{0}, g_made{0};
+std::atomic<bool> g_title_up{false};
 P::Reads ReadsNow() {
     P::Reads r;
-    r.drive_phase = g_drive_phase.load(), r.made_lately = g_made.load();
+    r.drive_phase = g_drive_phase.load(), r.made_lately = g_made.load(), r.title_up = g_title_up.load();
     return r;
 }
 // The threads that call OnScreen (the game's screen updates); the bridge's reader thread reads game memory with no
@@ -150,12 +151,29 @@ int FakeCall(void* ctx, const HosCoopCall* k, std::uint64_t* x0) {
     --t_depth;
     return ok;
 }
+// fix-title-latch-edges-0144: the module's lines, to count them (any thread)
+std::mutex g_lines_mutex;
+std::vector<std::string> g_lines;
 void FakeLog(const char* line) {
     if (line != nullptr && std::strstr(line, "came on another thread at the same time: skipped") != nullptr) {
         g_skip_lines.fetch_add(1);
         return;   // (review N3: only a body line throws, never the skip's)
     }
     if (g_log_throws.exchange(false)) throw std::runtime_error("log");
+    if (line != nullptr) {
+        const std::lock_guard lock(g_lines_mutex);
+        g_lines.emplace_back(line);
+    }
+}
+void ClearLines() {
+    const std::lock_guard lock(g_lines_mutex);
+    g_lines.clear();
+}
+int LinesWith(const char* part) {
+    const std::lock_guard lock(g_lines_mutex);
+    int n = 0;
+    for (const std::string& l : g_lines) n += l.find(part) != std::string::npos ? 1 : 0;
+    return n;
 }
 std::uint64_t FakeScratch(void*, const void*, std::size_t) { return 0; }
 
@@ -187,7 +205,7 @@ struct Session {
         CoopPauseWorldMode::TestSet(false);
         g_kind = P::MenuKind::kNone;
         P::OnScreen(nullptr, &KindNow);
-        g_notify_restores = true, g_drive_phase = 0, g_made = 0;
+        g_notify_restores = true, g_drive_phase = 0, g_made = 0, g_title_up = false;
         CoopPauseWorldMode::SetChoice(true);
         CoopPauseWorldMode::OnLeft();
     }
@@ -311,6 +329,9 @@ TEST_CASE("pause world module: the camera's input is off while the R item choice
 TEST_CASE("title hold: the module keeps A only in a session, until the hold is in force, solo never") {
     {
         const Session session = Fresh();   // (in force; the fake's one menu hold is held: an event's menu, say)
+        // (fix-title-latch-edges-0144: the question's update after Fresh's, never in the same microsecond: live = updated
+        // since our last update; here nothing was let go, so the page does not latch and the question must)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
         g_kind = P::MenuKind::kMenu;
         P::QuestionSeen();
         P::PagesSeen(2, P::kSystemPageCategory);
@@ -762,4 +783,283 @@ TEST_CASE("title hold: kFallback with a take held gives it back") {
     }
     CHECK(HoldCount() == 0);
     CHECK_FALSE(P::TitleHoldTaken());
+}
+
+// ---- fix-title-cancel-hold-flaps-0144 (reports/rca-title-cancel-hold-flaps-0144.md) ----
+// After No the question window keeps updating while it fades (~0.5 s, every update): the spent question latches no
+// more (before: on / off every 2nd update, hold 14 taken back each time, keep-ip34-title c-game-out-B 17933-18016).
+TEST_CASE("title hold: No, then the question's close fade: no new latch, no take, exactly one 'answered No'") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();
+    UpToTheQuestion();
+    ClearLines();
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kNo);              // (Cancel)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK_FALSE(P::TitleHoldOn());
+    for (int i = 0; i < 30; ++i) {              // (the fade: the same question updated before every update of ours)
+        P::QuestionSeen();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK_FALSE(P::TitleHoldOn());
+    }
+    CHECK(LinesWith("title hold off (answered No") == 1);
+    CHECK(LinesWith("title hold on") == 0);
+    CHECK(LinesWith("(System's question): taken back") == 0);
+    CHECK(HoldCount() == 0);                    // (let go once after the No, never taken again)
+    // a new press on the same question (an A on Title Screen inside the fade): asks again, the safe (held) side
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kUnread);
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldOn());
+    CHECK(HoldCount() == 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(450));   // (the question and pages gone quiet)
+}
+
+TEST_CASE("title hold: a spent question's page stays spent, a new question latches again") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();
+    UpToTheQuestion();
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kNo);
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    for (int i = 0; i < 5; ++i) {
+        P::QuestionSeen();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+    }
+    CHECK_FALSE(P::TitleHoldOn());
+    std::this_thread::sleep_for(std::chrono::milliseconds(450));   // (the fade over: past kQuestionUs)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK_FALSE(P::TitleHoldOn());              // (the page spent until left)
+    CHECK(HoldCount() == 0);
+    ClearLines();
+    P::QuestionSeen();                          // (Title Screen pressed again: a new question)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldOn());
+    CHECK(HoldCount() == 1);
+    CHECK(LinesWith("System's question under the + menu") == 1);
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kYes);             // (yes: unchanged, held until the menu is gone)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldOn());
+    CHECK(LinesWith("answered yes (its yes button)") == 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(450));
+}
+
+// ---- fix-title-save-yes-world-stopped-0144 (reports/rca-title-save-yes-world-stopped-0144.md) ----
+// The game reopens the + menu straight on System: kind and pages state 2 read in ONE update after no menu past the
+// tail. That update releases (the world runs), no latch in it; the page latches one update later ('world ran yes').
+TEST_CASE("title hold: a menu first seen already on System releases first, the page latches after") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();
+    g_notify_restores = false;
+    ClearLines();
+    g_kind = P::MenuKind::kMenu;
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK_FALSE(P::TitleHoldOn());              // (before the fix: latched here, world ran no, nothing let go)
+    CHECK(HoldCount() == 0);                    // (the menu's hold let go in this update)
+    CHECK(P::TitleAnswerLine(0).find("keys let go 0xb584333e,") != std::string::npos);
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldOn());                    // (as a player-opened menu: the page latch after the release)
+    CHECK(HoldCount() == 1);
+    CHECK(LinesWith("System's page under the + menu") == 1);
+}
+
+namespace {
+// The Save's way: the menu's hold let go on another page, the System page latches and takes it back, (`question`: a
+// question answered yes) the game closes the menu (pages state 3, then no menu past the tail: the latch off, our take
+// given back), then reopens it on System holding the world again. `title`: the title screen seen while it was gone.
+void SaveThenReopen(bool question, bool title) {
+    AddOtherHold();                             // (an event's hold too: the fake's world never runs, its picture not faked)
+    g_notify_restores = false;
+    g_kind = P::MenuKind::kMenu;
+    P::PagesSeen(2, 1);
+    Update();
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    REQUIRE(P::TitleHoldOn());
+    REQUIRE(HoldCount() == 1);
+    if (question) {
+        P::QuestionSeen();
+        P::AnswerSeen(P::Answer::kYes);
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        REQUIRE(LinesWith("answered yes (its yes button)") == 1);
+    }
+    P::PagesSeen(3, P::kSystemPageCategory);    // (the game closes the menu)
+    Update();
+    g_kind = P::MenuKind::kNone;
+    Update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));   // (past the tail: the menu gone)
+    g_title_up = title;
+    Update();
+    g_title_up = false;
+    REQUIRE_FALSE(P::TitleHoldOn());
+    REQUIRE(HoldCount() == (question ? 1u : 0u));   // (no answer: our take given back; a yes: kept for the trip)
+    SetHoldCount(question ? 2 : 1);             // (the reopened menu holds the world, on top of a take of ours)
+    g_kind = P::MenuKind::kMenu;
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+}
+}  // namespace
+
+TEST_CASE("title hold: Save's yes, the game reopens the menu on System: its page spent, the world runs under it") {
+    for (const bool question : {false, true}) {   // (the Save's question not seen, as in keep-ip34-title g-game-out-B; seen)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        const Session session = Fresh();
+        ClearLines();
+        SaveThenReopen(question, false);
+        CHECK(LinesWith("reopened the menu (no trip; a Save") == 1);
+        CHECK_FALSE(P::TitleHoldOn());
+        CHECK(HoldCount() == 0);                // (ours given back, the menu's own let go: the world free)
+        CHECK_FALSE(P::TitleHoldTaken());
+        for (int i = 0; i < 8; ++i) {
+            P::PagesSeen(2, P::kSystemPageCategory);
+            Update();
+            CHECK_FALSE(P::TitleHoldOn());      // (before the fix: held under the whole reopened menu)
+            CHECK(HoldCount() == 0);
+            CHECK(P::TitleAnswerLine(0).find("keys let go 0xb584333e,") != std::string::npos);
+        }
+        // a question on the reopened page still latches and takes the hold back; No lets it go
+        P::QuestionSeen();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(P::TitleHoldOn());
+        CHECK(HoldCount() == 1);
+        P::QuestionSeen();
+        P::AnswerSeen(P::Answer::kNo);
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK_FALSE(P::TitleHoldOn());
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(HoldCount() == 0);
+        g_kind = P::MenuKind::kNone;
+        Update();
+        CHECK_FALSE(P::TitleHoldTaken());
+        std::this_thread::sleep_for(std::chrono::milliseconds(450));
+    }
+}
+
+TEST_CASE("title hold: the title seen while the menu was gone: the next menu on System is not spent") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    ClearLines();
+    SaveThenReopen(false, true);
+    CHECK(LinesWith("reopened the menu (no trip") == 0);
+    CHECK_FALSE(P::TitleHoldOn());              // (the release first)
+    CHECK(HoldCount() == 0);
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldOn());                    // (the page latch one update later, world ran yes)
+    CHECK(HoldCount() == 1);
+}
+
+// ---- review-0144-jq: an A on Title Screen inside the No's close fade, the fading window's focus still on Cancel ----
+TEST_CASE("title hold: No, a B in the fade stays spent, an A read as Cancel asks a fresh question: held, its yes kept") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();
+    UpToTheQuestion();
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kNo);              // (Cancel, its button by A)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    REQUIRE_FALSE(P::TitleHoldOn());
+    for (int i = 0; i < 3; ++i) {
+        P::QuestionSeen();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+    }
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kNo, false);       // (a second B in the fade: no question opens, still spent)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK_FALSE(P::TitleHoldOn());
+    CHECK(HoldCount() == 0);
+    ClearLines();
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kNo);              // (A on Title Screen: the fading window's focus says Cancel)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldOn());
+    CHECK(HoldCount() == 1);
+    CHECK(P::TitleHoldPending());               // (the reopened question's answer waits: a fresh 8 s from now)
+    for (int i = 0; i < 5; ++i) {               // (before: 'answered No' in the next update, the question unheld)
+        P::QuestionSeen();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(P::TitleHoldOn());
+    }
+    CHECK(LinesWith("answered No") == 0);
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kYes);             // (the reopened question's yes)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(LinesWith("answered yes (its yes button)") == 1);
+    P::PagesSeen(3, P::kSystemPageCategory);
+    Update();
+    g_kind = P::MenuKind::kNone;
+    Update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Update();
+    CHECK(P::TitleHoldTaken());                 // (held for the trip)
+    CHECK(HoldCount() == 1);
+    g_title_up = true;
+    Update();
+    g_title_up = false;
+    CHECK_FALSE(P::TitleHoldTaken());           // (given back once, the title up)
+    CHECK(HoldCount() == 0);
+}
+
+// ---- review-0144-jq: the menu back (a Save's yes, or a plain close), then System -> Title Screen -> yes on it ----
+TEST_CASE("title hold: the reopened menu's page spent, its Title Screen question still latches and holds the yes") {
+    for (const bool question : {false, true}) {   // (false: a plain close + reopen, as the Save's unseen question)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        const Session session = Fresh();
+        ClearLines();
+        SaveThenReopen(question, false);
+        REQUIRE_FALSE(P::TitleHoldOn());
+        REQUIRE(HoldCount() == 0);
+        ClearLines();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK_FALSE(P::TitleHoldOn());          // (the page spent)
+        P::QuestionSeen();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(P::TitleHoldOn());                // (the question's own latch takes the hold)
+        CHECK(HoldCount() == 1);
+        CHECK(P::TitleHoldPending());
+        P::QuestionSeen();
+        P::AnswerSeen(P::Answer::kYes);
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(LinesWith("answered yes (its yes button)") == 1);
+        P::PagesSeen(3, P::kSystemPageCategory);
+        Update();
+        g_kind = P::MenuKind::kNone;
+        Update();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        Update();
+        CHECK(P::TitleHoldTaken());             // (held for the trip)
+        CHECK(HoldCount() == 1);
+        g_title_up = true;
+        Update();
+        g_title_up = false;
+        CHECK_FALSE(P::TitleHoldTaken());
+        CHECK(HoldCount() == 0);
+    }
 }

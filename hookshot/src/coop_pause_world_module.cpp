@@ -71,6 +71,15 @@ std::atomic<std::uint64_t> g_latch_start_us{0};
 // fix-title-stuck-black-0144: the answer to the question g_answer_q (its first update's time) as AnswerSeen gave it
 std::atomic<std::uint8_t> g_answer{0};
 std::atomic<std::uint64_t> g_answer_q{0};
+// fix-title-cancel-hold-flaps-0144: answers AnswerSeen stored (any thread); the question spent by a No (or a yes whose
+// menu stayed open) and the answer count then (the game's thread): QuestionSpent
+std::atomic<std::uint32_t> g_answer_n{0};   // (A presses only, review-0144-jq: a B never opens a question again)
+std::uint64_t g_no_q = 0;
+std::uint32_t g_no_answers = 0;
+// fix-title-save-yes-world-stopped-0144: the latch went off because the + menu was gone (no No, no page left): when;
+// a fresh + menu within kTripMaxUs with no title / drive / trip end since is the game's reopen (a Save's yes): its page
+// is spent at once (the game's thread)
+std::uint64_t g_gone_held_us = 0;
 std::uint64_t g_prev_update_us = 0;        // our last update (the question live = updated since)
 std::atomic<bool> g_trip_over_pending{false};   // TripOver could not take the turn: the next update does it
 bool g_forgot_now = false;                 // a picture row was forgotten (a new pane: the menu made anew / closing)
@@ -825,7 +834,7 @@ void TripOverInTurn(void* ctx) {
     GiveBackAll(ctx, "the trip over (the title is up)");
     g_title.Idle();
     g_hold_on = false, g_hold_taken = g_title.TakenCount() != 0;
-    g_latch_start_us = 0, g_page_spent = false, g_q_in_latch = false;
+    g_latch_start_us = 0, g_page_spent = false, g_q_in_latch = false, g_no_q = 0, g_gone_held_us = 0;
     if (was_on) Log("coop: pause world: title hold off (the trip over: the title screen is made)");
 }
 
@@ -944,13 +953,21 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         const bool system_page = menu_open && g_pages_page.load() == kSystemPageCategory;
         // (item 1: yes / No from the answer itself, AnswerSeen; a button not read: yes-side until the menu closes, No
         // after kNoAfterUs of state-2 pages past the question's last update)
+        const std::uint32_t answers = g_answer_n.load();   // (before the answer: a press after it reads as new)
+        // (review-0144-jq: an A on the spent question, Title Screen again inside its close fade, asks it anew as a NEW
+        // question: its hold fresh, the answer waits until held and quiet, the 8 s cap from now (NewQuestion, start now);
+        // that A's own answer, read off the fading window's focus (Cancel's: a No at once), is the reopen, not an answer:
+        // it was stored for the old start, so the new one reads none)
+        if (g_no_q != 0 && g_q_start_seen == g_no_q && answers != g_no_answers) {
+            g_no_q = 0, g_q_start_us = now_us, g_q_start_seen = now_us, g_title.NewQuestion();
+        }
         const Answer answer = g_q_start_seen != 0 && g_answer_q.load() == g_q_start_seen
                                   ? static_cast<Answer>(g_answer.load())
                                   : Answer::kNone;
         // (review-0144-jl: a yes whose menu stays open, no question up, is no trip (a Save): the latch goes as for No)
         const bool yes_stayed = g_title.On() && g_title.YesGiven() && menu_open && !question_up && q_last != 0 &&
                                 now_us >= q_last && now_us - q_last >= kYesStaysOpenUs;
-        if (yes_stayed) g_title.YesUndone(), g_page_spent = true, g_q_in_latch = false;
+        if (yes_stayed) g_title.YesUndone(), g_page_spent = true, g_q_in_latch = false, g_no_q = g_q_start_seen, g_no_answers = answers;
         if (g_title.On() && question_up) g_q_in_latch = true;
         if (g_title.On() && g_q_in_latch && !g_title.YesGiven() && AnswerSaysYes(answer, pages_closing)) {
             g_title.AnsweredYes();
@@ -963,15 +980,37 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         // (the System page left with no question open: the page's latch goes; never after a yes)
         const bool page_left = menu_open && !system_page && !question_up && !g_title.YesGiven();
         if ((menu_open && !system_page) || (!menu_up && !tail)) g_page_spent = false;
-        if (answered_no) g_page_spent = true, g_q_in_latch = false;
-        const bool open_for_ask = menu_open || (question_live && menu == MenuKind::kMenu && pages_state == 2);
-        const bool asks = HoldAsks(kHoldAtSystemPage && !g_page_spent, question_live, system_page, open_for_ask);
+        if (answered_no) g_page_spent = true, g_q_in_latch = false, g_no_q = g_q_start_seen, g_no_answers = answers;
+        // (fix-title-save-yes-world-stopped-0144: the + menu back within kTripMaxUs of its close under the hold, no title,
+        // no drive, no trip end since: the game reopened it (a Save's yes): its page spent before it asks)
+        if (reads.title_up || reads.drive_phase >= 1) g_gone_held_us = 0;
+        if (fresh_up) {
+            if (menu == MenuKind::kMenu && Within(g_gone_held_us, now_us, kTripMaxUs)) {
+                g_page_spent = true;
+                Log("coop: pause world: the + menu back within 20 s of its close under System's hold, no title: the game "
+                    "reopened the menu (no trip; a Save's yes): its holds go again");
+                // (a yes seen kept our takes for the trip: the reopen says there is none, they go now, not at kTripMaxUs)
+                GiveBackAll(ctx, "the game reopened the menu (no trip)");
+                g_hold_taken = g_title.TakenCount() != 0;
+            }
+            g_gone_held_us = 0;
+        }
+        // (fix-title-cancel-hold-flaps-0144: the spent question's close fade asks nothing; a new question or press does)
+        const bool question_asks = question_live && !QuestionSpent(g_q_start_seen, answers, g_no_q, g_no_answers);
+        const bool open_for_ask = menu_open || (question_asks && menu == MenuKind::kMenu && pages_state == 2);
+        // (one rule for both: a question asks while not spent; the page while not spent, once this menu had its release)
+        const bool page_asks = kHoldAtSystemPage &&
+                               PageAsks(g_page_spent, fresh_up, g_let_go, g_event_menu || reads.drive_phase >= 1);
+        const bool asks = HoldAsks(page_asks, question_asks, system_page, open_for_ask);
         const bool live = in_force && !g_failed && CanCall();
         if (g_title.Latch(live, asks, menu, tail, answered_no || page_left || yes_stayed, g_world_runs.load())) {
             std::string keys;
             for (std::size_t i = 0; i < g_title.LetCount(); ++i) keys += " 0x" + Hex32(g_title.LetKey(i));
             g_latch_start_us = g_title.On() ? now_us : 0;
             if (!g_title.On()) g_q_in_latch = false;
+            if (!g_title.On() && live && menu == MenuKind::kNone && !reads.title_up && reads.drive_phase == 0) {
+                g_gone_held_us = now_us;   // (the menu gone under it, no title, no drive of ours)
+            }
             // (item 6: the real reason)
             const std::string off_why =
                 !in_force         ? std::string("the setting not in force")
@@ -982,7 +1021,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
                 : menu == MenuKind::kMenu ? std::string("the System page left: its holds go again")
                 : menu == MenuKind::kNone ? std::string("the menu gone")
                                           : std::string("another menu in front");
-            Log(g_title.On() ? std::string("coop: pause world: System's ") + (question_live ? "question" : "page") +
+            Log(g_title.On() ? std::string("coop: pause world: System's ") + (question_asks ? "question" : "page") +
                                    " under the + menu: the world is held until it is answered (title hold on; world ran " +
                                    (g_title.Picture() ? "yes" : "no") + ", holds to take" + (keys.empty() ? " none" : keys) +
                                    ")"
@@ -1038,6 +1077,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
             g_title.Idle(), g_hold_on = false, g_hold_live = false, g_hold_taken = g_title.TakenCount() != 0;
             g_hold_picture_off = false, g_closing_fail_said = false;
             g_latch_start_us = 0, g_page_spent = false, g_q_in_latch = false, g_let_pub_n = 0, g_held_since_pub = 0;
+            g_no_q = 0, g_gone_held_us = 0;
             Follow(ctx, false, menu);
             if (g_hidden == 0) ResetPictureSession();   // (after the restore: the next session resolves anew)
             return;
@@ -1192,13 +1232,14 @@ void PagesSeen(int state, int page) noexcept {
     g_pages_us = NowUs();
 }
 
-void AnswerSeen(Answer a) noexcept {
+void AnswerSeen(Answer a, bool a_press) noexcept {
     const std::uint64_t q = g_q_start_us.load();
     if (q == 0 || a == Answer::kNone) return;
     // (a yes is final for its question: a B in the question's closing tail does not undo it)
     if (g_answer_q.load() == q && static_cast<Answer>(g_answer.load()) == Answer::kYes) return;
     g_answer = static_cast<std::uint8_t>(a);
     g_answer_q = q;
+    if (a_press) g_answer_n.fetch_add(1);   // (fix-title-cancel-hold-flaps-0144: a new A press un-spends its question)
 }
 
 void TripOver(void* ctx) noexcept {
