@@ -5,10 +5,14 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "coop_copy_awake.h"
+#include "coop_test_paths.hpp"
 
 using namespace CoopCopyAwake;
 
@@ -566,4 +570,32 @@ TEST_CASE("copy awake p3: the Trial's awake count is the same with holds (a hold
     Rule none;  // the same walk with no rule at all (holds off)
     CHECK(count(now) == 2);
     CHECK(none.HeldCount() == 0);
+}
+
+TEST_CASE("copy awake p3: the Trial's awake count never asks the hold (coop_objects.cpp, both sites)") {
+    // The pin: the two places that add to walk.others_awake read the actor state only. A count that leaves held copies
+    // out has to ask the rule or the table (Held / HeldAddresses / TheRule / TheTable) there: this test then fails.
+    std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / "coop_objects.cpp",
+                    std::ios::binary);
+    std::stringstream s;
+    s << f.rdbuf();
+    const std::string text = s.str();
+    REQUIRE_FALSE(text.empty());
+    int adds = 0;
+    for (std::size_t at = text.find("others_awake"); at != std::string::npos; at = text.find("others_awake", at + 1)) {
+        const std::string after = text.substr(at + 12, 4);
+        CHECK(after.rfind(" -=", 0) == std::string::npos);
+        const std::string before = text.substr(at >= 7 ? at - 7 : 0, 7);  // "++walk." / "--walk."
+        CHECK(before != "--walk.");
+        if (before != "++walk." && after.rfind(" +=", 0) != 0) continue;
+        ++adds;
+        const std::size_t from = text.rfind("if (", at);  // the condition (site 1) or the branch (site 2) it sits in
+        REQUIRE(from != std::string::npos);
+        const std::string site = text.substr(from, text.find(';', at) - from);
+        for (const char* word : {"CoopCopyAwake", "Held", "TheRule", "TheTable", "awake_table"}) {
+            INFO(word, " in: ", site);
+            CHECK(site.find(word) == std::string::npos);
+        }
+    }
+    CHECK(adds == 2);
 }
