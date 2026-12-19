@@ -368,6 +368,24 @@ local_coop_game_pid() {
     return 1
 }
 
+# Whether builder BUILDER's shader preparation (local_coop_game_pid's rule) runs: minutes on some cards before the game
+# starts, not counted in KIT_LOCAL_WAIT (Get-KitV4GameProcess the same). An ended one (no exe link) does not.
+local_coop_preparing() {
+    local proc=${KIT_LOCAL_PROC:-/proc} d exe st ppid a1
+    for d in "$proc"/[0-9]*; do
+        exe=$(readlink -- "$d/exe" 2>/dev/null) || continue
+        [[ ${exe##*/} == longshot-game* ]] || continue
+        a1=
+        { IFS= read -r -d '' _ && IFS= read -r -d '' a1; } 2>/dev/null <"$d/cmdline" || true
+        [[ ${exe%/*} == */prepare || $a1 == --prepare-shaders ]] || continue
+        st=$(cat -- "$d/stat" 2>/dev/null) || continue
+        st=${st##*) }
+        read -r _ ppid _ <<<"$st"
+        [[ $ppid == "$1" ]] && return 0
+    done
+    return 1
+}
+
 # Row 508: game 1 (the host, builder BUILDER) is up for the others to join: its game shows within KIT_LOCAL_WAIT s and
 # still runs KIT_LOCAL_SETTLE s later (a game that dies at its start does so within seconds).
 local_coop_wait_host() {
@@ -375,7 +393,8 @@ local_coop_wait_host() {
     while ((t < wait)); do
         g=$(local_coop_game_pid "$b") && break
         kill -0 "$b" 2>/dev/null || return 1
-        sleep 1; t=$((t + 1))
+        sleep 1
+        local_coop_preparing "$b" || t=$((t + 1))
     done
     [[ -n $g ]] || return 1
     for ((t = 0; t < settle; t++)); do
@@ -1169,6 +1188,7 @@ local_coop_add() {
             g=
             kill -0 "${pids[p]}" 2>/dev/null || break
             sleep 1
+            local_coop_preparing "${pids[p]}" && t=$((t - 1))
         done
         if [[ -n $g ]]; then
             started+=("$p")

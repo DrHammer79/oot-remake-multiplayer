@@ -4233,13 +4233,18 @@ function Test-KitV4GameProgram([string]$Path, [string]$CommandLine) {
 }
 
 # The game program a builder process started (longshot-game.exe, its child, never its shader preparation:
-# Test-KitV4GameProgram), waited for up to $Seconds; $null if none.
+# Test-KitV4GameProgram), waited for up to $Seconds after its preparation (if any) ended; $null if none.
 function Get-KitV4GameProcess($Builder, [int]$Seconds = 120) {
     $until = (Get-Date).AddSeconds($Seconds)
     while ($true) {
-        $c = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($Builder.Id) AND Name = 'longshot-game.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { Test-KitV4GameProgram "$($_.ExecutablePath)" "$($_.CommandLine)" })
+        $all = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($Builder.Id) AND Name = 'longshot-game.exe'" -ErrorAction SilentlyContinue)
+        $c = @($all | Where-Object { Test-KitV4GameProgram "$($_.ExecutablePath)" "$($_.CommandLine)" })
         if ($c) { try { return (Get-Process -Id $c[0].ProcessId -ErrorAction Stop) } catch { } }
+        # (its shader preparation still running (path or command line known): minutes on some cards, 126 s on a test PC,
+        # before the game starts; that time is not the game's, so the wait counts again from its end)
+        if (@($all | Where-Object { ($_.ExecutablePath -or $_.CommandLine) -and -not (Test-KitV4GameProgram "$($_.ExecutablePath)" "$($_.CommandLine)") }).Count) {
+            $until = (Get-Date).AddSeconds($Seconds)
+        }
         if ($Builder.HasExited -or (Get-Date) -ge $until) { return $null }
         Start-Sleep -Milliseconds 500
     }

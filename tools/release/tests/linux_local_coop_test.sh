@@ -548,9 +548,15 @@ fake_proc 502 500 "$tmp/fakebuild/longshot-game" --prepare-shaders --compile-sha
 check 'game pid: only the preparation runs (both forms): no game yet' lc "! KIT_LOCAL_PROC='$fp' local_coop_game_pid 500"
 fake_proc 503 500 "$tmp/fakebuild/longshot-game"
 check 'game pid: preparation alive + game alive: the game' lc "[ \"\$(KIT_LOCAL_PROC='$fp' local_coop_game_pid 500)\" = 503 ]"
+check 'preparing: a live preparation of builder 500 (not counted in the wait)' lc "KIT_LOCAL_PROC='$fp' local_coop_preparing 500"
+check 'preparing: none of another builder' lc "! KIT_LOCAL_PROC='$fp' local_coop_preparing 499"
 rm -rf "$fp/501" "$fp/502"
+check 'preparing: the preparation ended: no' lc "! KIT_LOCAL_PROC='$fp' local_coop_preparing 500"
 check 'game pid: preparation ended + game alive: the game' lc "[ \"\$(KIT_LOCAL_PROC='$fp' local_coop_game_pid 500)\" = 503 ]"
 rm -rf "$fp/503"
+fake_proc 504 500 "$tmp/prepare-home/prepare.x/builds/710d/longshot-game"
+check 'game pid: a home whose folder names hold prepare: the game' lc "[ \"\$(KIT_LOCAL_PROC='$fp' local_coop_game_pid 500)\" = 504 ]"
+rm -rf "$fp/504"
 check 'game pid: the game ended: none' lc "! KIT_LOCAL_PROC='$fp' local_coop_game_pid 500"
 
 echo
