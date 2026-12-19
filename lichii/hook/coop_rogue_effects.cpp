@@ -369,7 +369,7 @@ std::optional<Command> ParseCommand(std::string_view text) {
 }
 
 std::string Usage() {
-    return "rogue (dev): /rogue effect <id> [level 1-5], /rogue effect off, /rogue wave; ids: " + [] {
+    return "rogue (dev): /rogue effect <id> [level 1-5], /rogue effect off, /rogue wave, /rogue pick, /rogue offer <card id>; ids: " + [] {
         std::string ids;
         for (const Row& r : CoopRogueArsenal::kRows) {
             if (r.live || r.trial) ids += (ids.empty() ? "" : ", ") + std::string(r.id) + (r.trial ? " (P0b trial)" : "");

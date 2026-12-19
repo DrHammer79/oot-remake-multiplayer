@@ -262,6 +262,21 @@ TEST_CASE("rogue pick ui: the view's slots, arrows, name and lines") {
     CHECK(ru::LineText(1, 1) == "Pa_RogueLine_1/T_Text_01");
 }
 
+TEST_CASE("rogue pick ui: '/rogue offer <id>' takes a card id 1-255 in decimal, and nothing is forced unless set") {
+    CHECK(ru::OfferId("239") == std::optional<std::uint8_t>(239));
+    CHECK(ru::OfferId("1") == std::optional<std::uint8_t>(1));
+    CHECK(ru::OfferId("255") == std::optional<std::uint8_t>(255));
+    CHECK_FALSE(ru::OfferId(""));
+    CHECK_FALSE(ru::OfferId("0"));
+    CHECK_FALSE(ru::OfferId("256"));
+    CHECK_FALSE(ru::OfferId("0xEF"));
+    CHECK_FALSE(ru::OfferId("-1"));
+    CHECK_FALSE(ru::OfferId("2390"));
+    CHECK(ru::TakeForced() == 0);   // (no dev switch in the tests: OnChat says false, so nothing is ever set)
+    CHECK_FALSE(ru::OnChat("/rogue offer 239"));
+    CHECK(ru::TakeForced() == 0);
+}
+
 TEST_CASE("rogue pick ui: mode off (no trigger): nothing is made, nothing called") {
     FakeGame g;
     ru::Dev dev;

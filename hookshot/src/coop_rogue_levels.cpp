@@ -145,12 +145,20 @@ void Chosen(Levels& L, const pk::Chosen& c) {
 }
 
 // My offers for `level` (`reroll`: the run's rerolls so far, P4), with their names, pictures and card lines.
-pk::Pick RollPick(const Levels& L, const CoopRogue::RunInfo& info, int level, std::uint32_t reroll, std::string& ids) {
+// (`first`: the level's first roll, which a dev '/rogue offer <id>' puts its card in: CoopRoguePickUi::TakeForced.)
+pk::Pick RollPick(const Levels& L, const CoopRogue::RunInfo& info, int level, std::uint32_t reroll, std::string& ids,
+                 bool first) {
     CoopHook::MapView v;
     const std::uint8_t age = CoopHook::CurrentMapView(v) && v.adult ? lv::kAgeAdult : lv::kAgeChild;
     const auto held = CoopRogueGrants::Snapshot();   // (P3: my inventory's grant levels, my hearts)
     const lv::Me me = lv::MeOf(L.picks, age, held.hearts_low, held.levels, held.items);   // (items: item upgrades)
-    const auto offers = lv::Roll(info.seed, CoopModData::MyNumber(), level, reroll, me, lv::Table());
+    auto offers = lv::Roll(info.seed, CoopModData::MyNumber(), level, reroll, me, lv::Table());
+    if (const std::uint8_t id = first && CoopRoguePickUi::DevOn() ? CoopRoguePickUi::TakeForced() : 0; id != 0) {
+        const lv::Row* r = lv::Find(id);   // (the roll's own rules for me now: lv::ForceFirst)
+        const std::string why = lv::ForceFirst(offers, id, me, lv::Table());
+        Log("rogue (dev): offer " + std::to_string(id) + " " + (r != nullptr ? std::string(r->name) : "?") +
+            (why.empty() ? " in slot 1" : " not put in: " + why + "; the usual roll"));
+    }
     pk::Pick p{level, offers, {}, {}, {}};
     const std::vector<std::string> pack = CoopRoguePickUi::Pack();   // (design-trial-pictures-0145: made pictures, local)
     for (const auto& o : offers) {
@@ -187,7 +195,7 @@ void Owe(Levels& L, const CoopRogue::RunInfo& info) {
     const int level = L.owed.front();
     L.owed.pop_front();
     std::string ids;
-    pk::Pick p = RollPick(L, info, level, 0, ids);
+    pk::Pick p = RollPick(L, info, level, 0, ids, true);
     Log("rogue: offers " + std::to_string(level) + " " + ids);
     L.picker.Queue(std::move(p));
 }
@@ -394,7 +402,7 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     if (const auto r = L.picker.TakeReroll(); r && run) {   // (P4: X; the run's reroll count goes into the seed)
         std::string ids;
         const int level = L.picker.OpenLevel();
-        L.picker.Reroll(RollPick(L, run->info, level, *r, ids));
+        L.picker.Reroll(RollPick(L, run->info, level, *r, ids, false));
         Log("rogue: reroll " + std::to_string(*r) + " level " + std::to_string(level) + " offers " + ids + " (" +
             std::to_string(L.picker.RerollsLeft()) + " left)");
     }

@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -106,6 +107,11 @@ std::vector<Offer> Roll(std::uint64_t run_seed, std::uint32_t player, int level,
                         std::span<const Row> table);
 // The auto-pick at timer 0: index of the highest weight, ties the first; -1 for none.
 int AutoPick(std::span<const Offer> offers);
+// Dev only (LICHII_COOP_ROGUE_DEV=1 '/rogue offer <id>', tooling-test-rogue-offer-0144): row `id` put in slot 1 of a
+// rolled `offers`, the rolled others after it (a rolled copy of it dropped; the count kept, at most kOffers). The roll's
+// own rules still hold: a row Weight() gives 0 for me now (age, cap or max level, a fairy held, slots, items, combos)
+// is not put in. Returns "" when put in, else why not (`offers` unchanged).
+std::string ForceFirst(std::vector<Offer>& offers, std::uint8_t id, const Me& me, std::span<const Row> table);
 
 // ---- P1 (build-rogue-levelup-p1): the one table, my picks' value, what I owe, the shield ----
 
