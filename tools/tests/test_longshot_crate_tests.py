@@ -57,6 +57,7 @@ class CrateList(unittest.TestCase):
             self.assertEqual(sorted(os.path.basename(d) for d in moved), ["expressions", "statues"])
             self.assertTrue(os.path.isdir(os.path.join(ex, "other", "test")))
             self.assertFalse(os.path.exists(os.path.join(ex, "statues", "test")))
+            self.assertEqual(len(t.hide_examples(root)), 2)  # a second run after a killed one still works
             t.restore_examples(moved)
             self.assertTrue(os.path.isdir(os.path.join(ex, "statues", "test")))
             self.assertTrue(os.path.isdir(os.path.join(ex, "expressions", "test")))

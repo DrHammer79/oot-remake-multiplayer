@@ -58,7 +58,8 @@ def hide_examples(source, names=BROKEN_EXAMPLES):
     moved = []
     for n in names:
         d = os.path.join(source, EXAMPLES_DIR, n)
-        if os.path.isdir(os.path.join(d, "test")) and not os.path.exists(os.path.join(d, ASIDE)):
+        restore_examples([d])  # a killed earlier local run left its test/ aside: put it back first
+        if os.path.isdir(os.path.join(d, "test")):
             os.rename(os.path.join(d, "test"), os.path.join(d, ASIDE))
             moved.append(d)
     return moved
