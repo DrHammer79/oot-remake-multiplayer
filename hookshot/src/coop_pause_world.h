@@ -293,6 +293,18 @@ constexpr bool TitleHoldNow(bool was, bool asked, MenuKind k, bool tail, bool sa
 constexpr bool HoldPending(bool live, bool question_under_menu, bool held_seen, bool take_failed, std::uint64_t since_us) {
     return live && question_under_menu && !held_seen && !take_failed && since_us < kHoldPendingMaxUs;
 }
+// fix-title-save-and-fade-0144 item 2: a question up makes the answer wait only while it is live for the hold: the latch
+// on, or a question not spent (a new one before its first latch update). A question answered No, its latch off, in its
+// close fade waits for nothing: an A there (Title Screen again) goes to the game, which opens the question anew (the
+// A, stored by AnswerSeen, un-spends it: the module re-asks it, latched and held, and its yes waits as usual). Kept, it
+// was never given to the game nor counted: the question never opened and the press was lost.
+constexpr bool QuestionWaits(bool question_up, bool spent, bool latch_on) {
+    return question_up && (latch_on || !spent);
+}
+static_assert(!QuestionWaits(true, true, false), "the No's question fading, latch off: an A goes to the game");
+static_assert(QuestionWaits(true, false, false), "a new question before its latch: the A waits");
+static_assert(QuestionWaits(true, true, true), "under the latch: waits");
+static_assert(!QuestionWaits(false, false, true), "no question: the page decides");
 
 // The per-update state of the hold at System's question (the module's game thread, inside OnScreen's turn).
 class TitleHold {

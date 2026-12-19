@@ -74,8 +74,9 @@ std::atomic<std::uint64_t> g_answer_q{0};
 // fix-title-cancel-hold-flaps-0144: answers AnswerSeen stored (any thread); the question spent by a No (or a yes whose
 // menu stayed open) and the answer count then (the game's thread): QuestionSpent
 std::atomic<std::uint32_t> g_answer_n{0};   // (A presses only, review-0144-jq: a B never opens a question again)
-std::uint64_t g_no_q = 0;
-std::uint32_t g_no_answers = 0;
+// (atomic: TitleHoldPending reads them on the pad's thread, fix-title-save-and-fade-0144 item 2)
+std::atomic<std::uint64_t> g_no_q{0};
+std::atomic<std::uint32_t> g_no_answers{0};
 std::atomic<bool> g_let_go_pub{false};     // g_let_go at the last update (MenuLetGo)
 // fix-title-save-yes-world-stopped-0144: the latch went off because the + menu was gone (no No, no page left): when;
 // a fresh + menu within kTripMaxUs with no title / drive / trip end since is the game's reopen (a Save's yes): its page
@@ -1285,7 +1286,10 @@ bool TitleHoldPending() noexcept {
     // (fix-title-stuck-root-0144: System's buttons wait too, under the latch the page started)
     const bool page_up = g_hold_on.load() && Within(g_pages_us.load(), now, kQuestionUs) && g_pages_state.load() == 2 &&
                          g_pages_page.load() == kSystemPageCategory;
-    const bool under_menu = (question_up || page_up) && g_front_kind.load(std::memory_order_relaxed) == MenuKind::kMenu &&
+    // (fix-title-save-and-fade-0144 item 2: a spent question with the latch off waits for nothing: QuestionWaits)
+    const bool spent = QuestionSpent(g_q_start_us.load(), g_answer_n.load(), g_no_q.load(), g_no_answers.load());
+    const bool q_waits = QuestionWaits(question_up, spent, g_hold_on.load());
+    const bool under_menu = (q_waits || page_up) && g_front_kind.load(std::memory_order_relaxed) == MenuKind::kMenu &&
                             Fresh(g_last_us.load(std::memory_order_relaxed), now);
     const std::uint64_t start = PendingStart(question_up);
     return HoldPending(g_hold_live.load(), under_menu, start != 0 && g_hold_held_for.load() == start,
