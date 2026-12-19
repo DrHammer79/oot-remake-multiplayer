@@ -1630,7 +1630,10 @@ public:
     // kChaseHoldUs is chasing us: OBJECT_PRESENT then flags it targeting for
     // kChaseKeepUs, and the server gives it to us. An enemy we own that comes
     // towards our Link at kChaseSpeed or more is flagged the same way, which
-    // the server takes as a fight, so it stays ours.
+    // the server takes as a fight, so it stays ours; so is one attacking (its
+    // game's Attack attribute) within wake_m of our Link, for kChaseKeepUs
+    // after each such walk, which a rooted enemy biting our Link (a Deku
+    // Baba) needs, as it never moves (fix-owner-bounce-0144).
     // A life write this Sync asked for earlier, made in the game only now (it waited
     // while our Link was in an event, coop_guard.h, issue 144). The drop to `life` that the
     // next walks see is that write landing, not a hit of our Link's: not sent as DAMAGE.
