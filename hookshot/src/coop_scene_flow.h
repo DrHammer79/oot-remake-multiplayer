@@ -40,7 +40,8 @@ constexpr bool ToTitleWaits(bool underway) { return underway; }
 // world runs under the menu and a map change is underway.
 // Second reason (fix-title-stuck-session-world-0144): `hold_pending` (CoopPauseWorld::TitleHoldPending: System's question
 // up in a session with the option in force, the world's hold not yet seen in force, at most 1 s a question): the A on
-// the question (`on_question`) waits, so the answer never reaches a running world.
+// the question (`on_question`) waits, so the answer never reaches a running world. fix-title-stuck-root-0144: the module
+// passes System's buttons too as `on_question` (the latch begins at the page), and the wait is held-and-quiet, 8 s at most.
 constexpr bool KeepMenuPick(bool world_runs, bool underway, bool on_pick, bool hold_pending = false, bool on_question = false) {
     return (world_runs && underway && on_pick) || (hold_pending && on_question);
 }

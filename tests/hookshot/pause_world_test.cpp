@@ -702,6 +702,13 @@ P::Snapshot Held(std::initializer_list<std::pair<std::uint32_t, std::uint32_t>> 
     }
     return s;
 }
+// What TitleHold::After reads besides the snapshot.
+P::TitleHold::AfterIn AI(bool runs, bool menu_up, int made = 0, int phase = 0, bool title = false, std::uint64_t now = 1) {
+    P::TitleHold::AfterIn in;
+    in.world_runs = runs, in.menu_up = menu_up, in.made_lately = made, in.drive_phase = phase, in.title_up = title;
+    in.now_us = now;
+    return in;
+}
 }  // namespace
 
 TEST_CASE("title hold: a System question under the + menu: latch on, gate lets nothing go, plan kTake when the menu hold reads 0") {
@@ -785,10 +792,10 @@ TEST_CASE("title hold: answer No (question gone, menu open): latch off, next upd
     t.MenuUp();
     t.LetGo(kGamePause);
     REQUIRE(t.Latch(true, true, K::kMenu, false, true, true));
-    t.Taken(true, false);
+    t.Taken(kGamePause, true, false);
     CHECK(t.TakenKey() == kGamePause);
     const P::Snapshot held = Held({{kGamePause, 1}});
-    CHECK(t.After(held, false, true) == 0);
+    CHECK(t.After(held, AI(false, true)) == 0);
     CHECK_FALSE(t.Latch(true, true, K::kMenu, false, true, true));   // (still up: stays)
     CHECK(t.Latch(true, false, K::kMenu, false, true, true));        // (No: gone, the menu open)
     CHECK_FALSE(t.On());
@@ -798,7 +805,7 @@ TEST_CASE("title hold: answer No (question gone, menu open): latch off, next upd
     CHECK(P::Releasable(held, gate)->key == kGamePause);
     const P::Snapshot free = Held({{kGamePause, 0}});
     CHECK(P::WorldFree(free));   // (released: the module's WorldRuns = menu up, let go, nothing held)
-    CHECK(t.After(free, true, true) == 0);
+    CHECK(t.After(free, AI(true, true)) == 0);
     CHECK(t.TakenKey() == 0);    // (let go: nothing of ours left)
 }
 
@@ -807,7 +814,7 @@ TEST_CASE("title hold: answered yes: latch through state 3 and the tail, PostGam
     t.MenuUp();
     t.LetGo(kGamePause);
     REQUIRE(t.Latch(true, true, K::kMenu, false, true, true));
-    t.Taken(true, false);
+    t.Taken(kGamePause, true, false);
     // yes: the question goes, the menu shuts (pages not open): the latch stays
     CHECK_FALSE(t.Latch(true, false, K::kMenu, false, false, false));
     CHECK(t.On());
@@ -816,7 +823,7 @@ TEST_CASE("title hold: answered yes: latch through state 3 and the tail, PostGam
     CHECK_FALSE(t.WantsTake(closing));   // (once per latch: never a second take)
     CHECK(P::PlanFor(true, true, false, closing, P::GateFor(K::kMenu, false, t.On()), t.WantsTake(closing)) ==
           P::Plan::kWait);
-    CHECK(t.After(closing, false, true) == 0);
+    CHECK(t.After(closing, AI(false, true)) == 0);
     CHECK(t.TakenKey() == 0);
     // the tail: no menu kind, PostGamePause held: not let go (the game's own)
     CHECK_FALSE(t.Latch(true, false, K::kNone, true, false, false));
@@ -852,7 +859,7 @@ TEST_CASE("title hold: take failed: logged once, A not kept, no retry") {
     t.MenuUp();
     t.LetGo(kGamePause);
     REQUIRE(t.Latch(true, true, K::kMenu, false, true, true));
-    t.Taken(false, true);
+    t.Taken(kGamePause, false, true);
     CHECK(t.Failed());
     CHECK(t.On());   // (the latch stays: nothing is let go under it)
     CHECK_FALSE(t.WantsTake(Held({{kGamePause, 0}})));
@@ -861,17 +868,17 @@ TEST_CASE("title hold: take failed: logged once, A not kept, no retry") {
     CHECK_FALSE(t.Failed());
 }
 
-TEST_CASE("title hold: the answer waits until the hold is seen in force for 2 updates, 1000 ms at most") {
+TEST_CASE("title hold: the answer waits until the hold is seen in force for 2 updates, 8 s at most") {
     P::TitleHold t;
     t.MenuUp();
     t.LetGo(kGamePause);
     REQUIRE(t.Latch(true, true, K::kMenu, false, true, true));
     CHECK(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), 0));
-    t.Taken(true, false);
+    t.Taken(kGamePause, true, false);
     const P::Snapshot held = Held({{kGamePause, 1}});
-    t.After(held, false, true);
+    t.After(held, AI(false, true));
     CHECK(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), 100000));   // (1 update)
-    t.After(held, false, true);
+    t.After(held, AI(false, true));
     CHECK(t.HeldSeen());
     CHECK_FALSE(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), 100000));
     CHECK(P::HoldPending(true, true, false, false, P::kHoldPendingMaxUs - 1));
@@ -881,8 +888,8 @@ TEST_CASE("title hold: the answer waits until the hold is seen in force for 2 up
     P::TitleHold w;
     w.MenuUp();
     REQUIRE(w.Latch(true, true, K::kMenu, false, true, true));
-    w.After(Held({{kGamePause, 0}}), true, true);
-    w.After(Held({{kGamePause, 0}}), true, true);
+    w.After(Held({{kGamePause, 0}}), AI(true, true));
+    w.After(Held({{kGamePause, 0}}), AI(true, true));
     CHECK_FALSE(w.HeldSeen());
 }
 
@@ -904,23 +911,155 @@ TEST_CASE("title hold: picture: panes stay hidden under the title hold, restored
     CHECK(P::InputOff(false, K::kMenu, true));
 }
 
-TEST_CASE("title hold: a hold we took that the game never let go is let go once after the menu") {
+// fix-title-stuck-root-0144 item 6: no guard of 30 updates; a hold we took is ours until the trip is over.
+TEST_CASE("title hold: a hold we took is not let go before the trip's end (no 30-update guard)") {
     P::TitleHold t;
     t.MenuUp();
     t.LetGo(kGamePause);
-    REQUIRE(t.Latch(true, true, K::kMenu, false, true, true));
-    t.Taken(true, false);
+    REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
+    t.Taken(kGamePause, true, false);
     const P::Snapshot held = Held({{kGamePause, 1}});
     REQUIRE(t.Latch(true, false, K::kNone, false, false, false));   // (gone with no menu, past the tail)
-    for (unsigned i = 1; i < P::kTakenLeftUpdates; ++i) CHECK(t.After(held, false, false) == 0);
-    CHECK(t.After(held, false, false) == kGamePause);   // (once)
-    CHECK(t.After(held, false, false) == 0);
+    constexpr std::uint64_t t0 = 5000000;
+    for (unsigned i = 0; i < 200; ++i) CHECK(t.After(held, AI(false, false, 0, 0, false, t0 + i * 16000)) == 0);
+    CHECK(t.After(held, AI(false, false, 0, 0, false, t0 + P::kTripMaxUs - 1)) == 0);
+    // the pad's trip with no title: kTripMaxUs after the latch and the menu went, let go once so the game is playable
+    CHECK(t.After(held, AI(false, false, 0, 0, false, t0 + P::kTripMaxUs)) == kGamePause);
+    CHECK(t.After(held, AI(false, false, 0, 0, false, t0 + P::kTripMaxUs + 1)) == 0);
+    CHECK(t.TakenCount() == 0);
+}
+
+TEST_CASE("title hold: our drive's trip: kept while the drive runs, let go when it ends with no title") {
+    P::TitleHold t;
+    t.MenuUp();
+    t.LetGo(kGamePause);
+    REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
+    t.Taken(kGamePause, true, false);
+    const P::Snapshot held = Held({{kGamePause, 1}});
+    CHECK(t.After(held, AI(false, true, 0, 3, false, 1000)) == 0);   // (the menu up, answered)
+    REQUIRE(t.Latch(true, false, K::kNone, false, false, false));
+    for (unsigned i = 0; i < 100; ++i) CHECK(t.After(held, AI(false, false, 0, 3, false, 2000 + i * P::kTripMaxUs)) == 0);
+    CHECK(t.After(held, AI(false, false, 0, 0, false, 3000)) == kGamePause);   // (gave up / left with no title)
+    CHECK(t.TakenCount() == 0);
+}
+
+TEST_CASE("title hold: the title up lets go only a taken key the manager still holds") {
+    P::TitleHold t;
+    t.MenuUp();
+    t.LetGo(kGamePause);
+    t.LetGo(P::kMenuHolds[0]);
+    REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
+    t.Taken(kGamePause, true, false);
+    t.Taken(P::kMenuHolds[0], true, false);
+    REQUIRE(t.TakenCount() == 2);
+    REQUIRE(t.Latch(true, false, K::kNone, false, false, false));
+    // the game's own release took GamePause down; the other one still held
+    const P::Snapshot one = Held({{P::kMenuHolds[0], 1}, {kGamePause, 0}});
+    CHECK(t.After(one, AI(false, false, 0, 0, true, 10)) == P::kMenuHolds[0]);
+    CHECK(t.TakenCount() == 0);
+    CHECK(t.After(Held({{P::kMenuHolds[0], 0}}), AI(false, false, 0, 0, true, 11)) == 0);
+    // the title up with nothing of ours held: nothing
+    P::TitleHold u;
+    u.MenuUp();
+    u.LetGo(kGamePause);
+    REQUIRE(u.Latch(true, true, K::kMenu, false, false, true));
+    u.Taken(kGamePause, true, false);
+    REQUIRE(u.Latch(true, false, K::kNone, false, false, false));
+    CHECK(u.After(Held({{kGamePause, 0}}), AI(false, false, 0, 0, true, 10)) == 0);
+    CHECK(u.TakenCount() == 0);
+}
+
+// item 2: every key this menu let go is kept and taken back, one per update.
+TEST_CASE("title hold: two keys let go -> both taken back, one per update") {
+    constexpr std::uint32_t kMenuOpen = P::kMenuHolds[0];   // (hold 14, let go at the open)
+    P::TitleHold t;
+    t.MenuUp();
+    t.LetGo(kMenuOpen);
+    t.LetGo(kGamePause);
+    t.LetGo(kMenuOpen);   // (again: kept once)
+    CHECK(t.LetCount() == 2);
+    REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
+    CHECK(t.WantsTake(Held({{kMenuOpen, 0}, {kGamePause, 0}})) == kMenuOpen);
+    t.Taken(kMenuOpen, true, false);
+    CHECK(t.WantsTake(Held({{kMenuOpen, 1}, {kGamePause, 0}})) == kGamePause);
+    t.Taken(kGamePause, true, false);
+    CHECK(t.WantsTake(Held({{kMenuOpen, 1}, {kGamePause, 1}})) == 0);
+    CHECK(t.TakenCount() == 2);
+    // a tried key that reads 0 again is not taken twice under this latch
+    CHECK(t.WantsTake(Held({{kMenuOpen, 0}, {kGamePause, 1}})) == 0);
+    // MenuUp (a new menu past the tail) learns the keys anew
+    t.MenuUp();
+    CHECK(t.LetCount() == 0);
+}
+
+// item 3: held_seen = every let-go key held AND quiet (no actor made lately), kHeldUpdates updates.
+TEST_CASE("title hold: held-and-quiet: another key held is not enough, actors made lately wait, the cap passes") {
+    constexpr std::uint32_t kMenuOpen = P::kMenuHolds[0];
+    P::TitleHold t;
+    t.MenuUp();
+    t.LetGo(kGamePause);
+    REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
+    const P::Snapshot other = Held({{kMenuOpen, 1}, {kGamePause, 0}});   // (the boot's or the open's other hold only)
+    for (int i = 0; i < 4; ++i) t.After(other, AI(false, true));
+    CHECK_FALSE(t.HeldSeen());
+    const P::Snapshot held = Held({{kMenuOpen, 1}, {kGamePause, 1}});
+    for (int i = 0; i < 4; ++i) t.After(held, AI(false, true, 3));   // (the re-make loop: 3 actors in the last 1 s)
+    CHECK_FALSE(t.HeldSeen());
+    CHECK(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), 0));
+    t.After(held, AI(false, true, 0));
+    CHECK_FALSE(t.HeldSeen());   // (1 update)
+    t.After(held, AI(false, true, 0));
+    CHECK(t.HeldSeen());
+    CHECK_FALSE(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), 0));
+    t.After(held, AI(false, true, 1));   // (quiet no more: waits again)
+    CHECK_FALSE(t.HeldSeen());
+    CHECK(P::kHoldPendingMaxUs == 8000000);
+    CHECK(P::HoldPending(true, true, false, false, P::kHoldPendingMaxUs - 1));
+    CHECK_FALSE(P::HoldPending(true, true, false, false, P::kHoldPendingMaxUs));   // (the cap: the answer passes)
+    // nothing let go (our drive: the menu held from its open, as in solo): held as soon as it is quiet
+    P::TitleHold d;
+    d.MenuUp();
+    REQUIRE(d.Latch(true, true, K::kMenu, false, false, false));
+    d.After(other, AI(false, true));
+    d.After(other, AI(false, true));
+    CHECK(d.HeldSeen());
+}
+
+// item 5: a yes stays latched; No = 2 pages state-2 updates newer than the question's last.
+TEST_CASE("title hold: a yes stays latched, No unlatches") {
+    CHECK_FALSE(P::PagesSayNo(0));
+    CHECK_FALSE(P::PagesSayNo(1));
+    CHECK(P::PagesSayNo(2));
+    P::TitleHold t;
+    REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
+    CHECK_FALSE(t.Latch(true, false, K::kMenu, false, P::PagesSayNo(0), false));   // (state 3 / no pages update: yes)
+    CHECK_FALSE(t.Latch(true, false, K::kMenu, false, P::PagesSayNo(1), false));
+    CHECK(t.On());
+    CHECK(t.Latch(true, false, K::kMenu, false, P::PagesSayNo(2), false));         // (No: the menu open again)
+    CHECK_FALSE(t.On());
+}
+
+TEST_CASE("title hold: the phase 0 answer line") {
+    P::AnswerState a;
+    a.let = {0xb584333eu, 0xba597383u, 0};
+    a.let_n = 2;
+    a.held = {0xb584333eu, 0xba597383u};
+    a.held_n = 2;
+    a.held_ms = 1200, a.made = 0, a.drive_phase = 2, a.waited_ms = 340;
+    CHECK(P::AnswerLine(a) == "coop: pause world: title answer: keys let go 0xb584333e 0xba597383, held 0xb584333e "
+                              "0xba597383, held for 1200 ms, actors made in the last 1 s: 0, drive phase 2, waited 340 ms");
+    P::AnswerState none;
+    none.cap = true, none.waited_ms = 8000;
+    CHECK(P::AnswerLine(none) == "coop: pause world: title answer: keys let go none, held none, held for no ms, actors "
+                                 "made in the last 1 s: not read, drive phase 0, waited 8000 ms (the 8 s cap passed: "
+                                 "answered without held-and-quiet)");
 }
 
 TEST_CASE("title hold: step 2's switch: the latch at the System page") {
-    CHECK_FALSE(P::kHoldAtSystemPage);   // (step 1 ships: the question)
+    CHECK(P::kHoldAtSystemPage);   // (fix-title-stuck-root-0144: step 2 ships: the page)
     CHECK(P::HoldAsks(P::kHoldAtSystemPage, true, false));
-    CHECK_FALSE(P::HoldAsks(P::kHoldAtSystemPage, false, true));
+    CHECK(P::HoldAsks(P::kHoldAtSystemPage, false, true));
+    CHECK_FALSE(P::HoldAsks(false, false, true));   // (the page answered No: asks no more until left)
     CHECK(P::HoldAsks(true, false, true));   // (kHoldAtSystemPage true: latch on at page 5)
     P::TitleHold t;
     CHECK(t.Latch(true, P::HoldAsks(true, false, true), K::kMenu, false, true, true));

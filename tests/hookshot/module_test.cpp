@@ -3623,7 +3623,7 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     }
     CHECK(outside == 1);
     // OnScreen: kIdle, kFallback, a failed release and the catch each Follow(false); the normal end Follows WorldRuns.
-    const std::size_t on = src.find("void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {");
+    const std::size_t on = src.find("void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept {");
     REQUIRE(on != std::string::npos);
     const std::string on_body = src.substr(on, src.find("\nbool WorldRuns() noexcept", on) - on);
     std::size_t drops = 0;
@@ -3637,10 +3637,13 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     // The gate (design-pause-run Changes 2026-12-03): the plan and the release both take it; the tail follows menu_up.
     CHECK(on_body.find("const bool tail = InTail(g_last_menu_us, now_us);") != std::string::npos);
     // (fix-title-stuck-session-world-0144: and the latch at System's question)
-    CHECK(on_body.find("const MenuGate gate = GateFor(menu, tail, g_event_menu || g_title.On());") != std::string::npos);
+    // (fix-title-stuck-root-0144: and our to-title drive: no menu hold goes while it is on)
+    CHECK(on_body.find("const MenuGate gate = GateFor(menu, tail, g_event_menu || g_title.On() || drive_on);") !=
+          std::string::npos);
+    CHECK(on_body.find("const bool drive_on = reads.drive_phase >= 1;") != std::string::npos);
     // fix-emerald-menu-stuck-0141: the event's menu latch, read inside the turn before the gate
     CHECK(on_body.find("EventMenuNow(g_event_menu, menu, tail, menu_up && EventSessionNow())") != std::string::npos);
-    CHECK(on_body.find("PlanFor(in_force, CanCall(), g_failed, s, gate, g_title.WantsTake(s))") != std::string::npos);
+    CHECK(on_body.find("PlanFor(in_force, CanCall(), g_failed, s, gate, take_key != 0)") != std::string::npos);
     CHECK(on_body.find("const Hold* held = Releasable(s, gate);") != std::string::npos);
     CHECK(on_body.find("MenuHeld(") == std::string::npos);
     // The picture: the layer only when it reads hidden, under its own mutex; panes only as found.

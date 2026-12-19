@@ -76,6 +76,15 @@ std::atomic<int> g_skip_lines{0};
 std::atomic<bool> g_log_throws{false};
 std::atomic<P::MenuKind> g_kind{P::MenuKind::kNone};
 thread_local int t_depth = 0;
+// fix-title-stuck-root-0144: the notify puts the hold back (row 462's storm) unless a test turns it off; what the
+// module's Reads give (our drive's phase, actors made lately).
+std::atomic<bool> g_notify_restores{true};
+std::atomic<int> g_drive_phase{0}, g_made{0};
+P::Reads ReadsNow() {
+    P::Reads r;
+    r.drive_phase = g_drive_phase.load(), r.made_lately = g_made.load();
+    return r;
+}
 // The threads that call OnScreen (the game's screen updates); the bridge's reader thread reads game memory with no
 // turn by design (StateJson), so its reads are not counted as the module's work.
 thread_local bool t_screen_thread = false;
@@ -134,7 +143,7 @@ int FakeCall(void* ctx, const HosCoopCall* k, std::uint64_t* x0) {
     int ok = 0;
     if (k != nullptr && k->function == kNotifyFn) {
         const std::lock_guard lock(g_mem_mutex);
-        Put32(kHoldAt + P::kHoldCount, 1);
+        if (g_notify_restores.load()) Put32(kHoldAt + P::kHoldCount, 1);
         ok = 1;
     }
     if (x0 != nullptr) *x0 = 0;
@@ -178,6 +187,7 @@ struct Session {
         CoopPauseWorldMode::TestSet(false);
         g_kind = P::MenuKind::kNone;
         P::OnScreen(nullptr, &KindNow);
+        g_notify_restores = true, g_drive_phase = 0, g_made = 0;
         CoopPauseWorldMode::SetChoice(true);
         CoopPauseWorldMode::OnLeft();
     }
@@ -333,4 +343,96 @@ TEST_CASE("title hold: the module keeps A only in a session, until the hold is i
         CHECK_FALSE(P::TitleHoldTaken());
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(450));   // (the question gone for any later test)
+}
+
+// ---- fix-title-stuck-root-0144 (reports/rca-title-stuck-hold-fails-0144.md) ----
+namespace {
+std::uint32_t HoldCount() {
+    std::uint32_t count = 0;
+    const std::lock_guard lock(g_mem_mutex);
+    Get(kHoldAt + P::kHoldCount, &count, 4);
+    return count;
+}
+void Update() { P::OnScreen(nullptr, &KindNow, &ReadsNow); }
+}  // namespace
+
+// item 4: one update that reads no menu kind under the open menu keeps the let-go state; a menu up after the tail is
+// new. (The fake's notify puts the hold back, so the world never runs here: the picture's game calls are not faked. The
+// kept keys show in the answer line; the re-opened menu's update has our drive on, so it lets nothing go itself.)
+TEST_CASE("title hold: a short 'no menu' read under the open menu keeps the let-go keys, after the tail they reset") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));   // (no earlier test's menu inside the tail)
+    const Session session = Fresh();
+    g_kind = P::MenuKind::kMenu;
+    Update();                      // (the menu's hold let go: the key learned)
+    const std::string let = "title answer: keys let go 0xb584333e,";
+    REQUIRE(P::TitleAnswerLine(0).find(let) != std::string::npos);
+    g_kind = P::MenuKind::kNone;   // (one read of no menu)
+    Update();
+    g_drive_phase = 1;
+    g_kind = P::MenuKind::kMenu;
+    Update();
+    CHECK(P::TitleAnswerLine(0).find(let) != std::string::npos);   // (kept: before the fix 'none')
+    // no menu for longer than the tail: the next menu is a new one
+    g_kind = P::MenuKind::kNone;
+    Update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Update();
+    g_kind = P::MenuKind::kMenu;
+    Update();
+    CHECK(P::TitleAnswerLine(0).find("title answer: keys let go none,") != std::string::npos);
+}
+
+// item 1: our to-title drive is solo's menu: the gate closed from phase 1, nothing let go; the drive ended: let go again.
+TEST_CASE("title hold: while our drive to the title is on, no menu hold is let go (PlanFor never kRelease)") {
+    const Session session = Fresh();
+    g_drive_phase = 1;
+    g_kind = P::MenuKind::kMenu;
+    const long calls = g_calls.load();
+    for (int i = 0; i < 3; ++i) Update();
+    CHECK(HoldCount() == 1);
+    CHECK(g_calls.load() == calls);   // (no release: no notify)
+    CHECK_FALSE(P::WorldRuns());
+    g_drive_phase = 0;                // (gave up with the menu still open: the normal plan lets go again)
+    Update();
+    CHECK(g_calls.load() > calls);
+    // option off (solo, co-op idle): the drive changes nothing (kIdle)
+    CoopPauseWorldMode::TestSet(false);
+    g_drive_phase = 1;
+    Update();
+    CHECK_FALSE(P::WorldRuns());
+    CHECK_FALSE(P::TitleHoldOn());
+}
+
+// item 3: both askers wait on held-and-quiet; the System page starts the latch (item 2).
+TEST_CASE("title hold: the answer waits while actors are made, passes once held and quiet, the answer line") {
+    const Session session = Fresh();
+    g_notify_restores = false;
+    g_drive_phase = 1;             // (the drive: the menu held from its open)
+    g_made = 4;                    // (the re-make loop)
+    g_kind = P::MenuKind::kMenu;
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldOn());       // (the System page latches)
+    for (int i = 0; i < 3; ++i) {
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(P::TitleHoldPending());
+    }
+    g_made = 0;
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldPending());  // (1 update quiet)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK_FALSE(P::TitleHoldPending());
+    const std::string line = P::TitleAnswerLine(2);
+    CHECK(line.find("coop: pause world: title answer: keys let go none, held 0xb584333e, held for ") == 0);
+    CHECK(line.find("actors made in the last 1 s: 0, drive phase 2, waited ") != std::string::npos);
+    CHECK(line.find("cap passed") == std::string::npos);
+    // option off: never pending, never latched
+    CoopPauseWorldMode::TestSet(false);
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK_FALSE(P::TitleHoldPending());
+    CHECK_FALSE(P::TitleHoldOn());
 }
