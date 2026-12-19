@@ -399,6 +399,17 @@ inline bool SelfLock(std::uint32_t lock_id, std::uint32_t form_id) {
     return lock_id != addr::kNoLock && lock_id == form_id;
 }
 
+// fix-form-swap-lockon-0144: the game's live lock (LiveLock) is one a swap keeps (ZlLead::In::game_lock): set, and naming
+// neither our hidden Link nor our own form (ids unread: not compared). A lock on our own body is no target to keep: the
+// swap's new press looks again from outside the new form.
+inline bool GameLockKept(std::optional<std::uint32_t> live, std::optional<std::uint32_t> link_id,
+                         std::optional<std::uint32_t> form_id) {
+    if (!live) return false;
+    if (link_id && SelfLock(*live, *link_id)) return false;
+    if (form_id && SelfLock(*live, *form_id)) return false;
+    return true;
+}
+
 // design-fix-493-2 phase 1 (section 2): a lock is live this frame only when our own Navi's "locking on" XLink property
 // (CoopNaviState::kLockingOn, read with no session check: CoopFairy::OwnLockingOn) is 1 AND her manager's target id
 // (CoopNaviState::NaviTarget navi_id, Navi manager + 0xa78) is set; the target is that id. Unread LockingOn (no Navi,
@@ -428,6 +439,10 @@ public:
         bool hold_player = false;
         int override_frames = 0;
         bool through = false;   // a menu or an event: no lead-in
+        // fix-form-swap-lockon-0144: the game holds a live lock (LiveLock) on a target that is neither our own form nor
+        // our hidden Link, as the frame last read it (GameLockKept). With ZL already down on the last read, a swap in
+        // (Link to a form) or a form-to-form swap keeps the game's ZL: the lock it holds stays (no new press).
+        bool game_lock = false;
         int out_frames = 0;     // Anchor::OutFrames, as last published
         std::uint32_t hold_id = 0;  // Anchor::HoldId (0: no hold)
         std::uint64_t now_ms = 0;
@@ -437,6 +452,22 @@ public:
         bool game_zl = false;  // the game gets ZL this read
     };
     Out Step(const In& in) {
+        const bool was = down_;
+        const Out o = StepIn(in, was);
+        down_ = in.zl;
+        return o;
+    }
+    // fix-form-swap-lockon-0144: no form (the pad hook's LeadOff): everything reset, ZL as the game got it remembered,
+    // so the first read in a form knows ZL was already down (and the game's lock with it).
+    void Off(bool zl) {
+        *this = ZlLead{};
+        down_ = zl;
+    }
+    // fix-form-swap-lockon-0144: a swap meets ZL held since the last read and a live lock of the game's: kept.
+    static bool KeepsLock(const In& in, bool was) { return in.zl && was && in.game_lock; }
+
+private:
+    Out StepIn(const In& in, bool was) {
         if (in.through) {
             // (a ZL still down when the menu goes is the game's already: kept, the next hold is adopted)
             *this = ZlLead{};
@@ -446,6 +477,16 @@ public:
         switch (st_) {
         case St::idle:
             if (!in.zl) return {};
+            if (KeepsLock(in, was)) {
+                // (fix-form-swap-lockon-0144: a swap in with ZL down and a live lock: the game keeps ZL and its lock;
+                // the hold that begins now is adopted as after a pass)
+                st_ = St::pass;
+                id_ = 0;
+                since_ms_ = in.now_ms;
+                kept_ = true;
+                ++kept_count_;
+                return {true, true};
+            }
             Lead(in, in.hold_id);
             [[fallthrough]];
         case St::lead: {
@@ -474,14 +515,22 @@ public:
             if (in.hold_id != 0 && id_ == 0) {
                 id_ = in.hold_id;  // (passed by time or through a menu before the hold began: this hold is ours)
             } else if (in.hold_id != 0 && in.hold_id != id_) {
-                Lead(in, id_);  // (a form swap ended our hold and began another: a new press for the new form)
+                if (KeepsLock(in, was)) {
+                    // (fix-form-swap-lockon-0144: a form-to-form swap while the game holds a live lock: kept, the new
+                    // hold is ours with no new press)
+                    id_ = in.hold_id;
+                    kept_ = true;
+                    ++kept_count_;
+                    return {true, true};
+                }
+                Lead(in, id_);  // (a form swap ended our hold and began another, no lock held: a new press for the new form)
                 return {true, false};
             }
             return {true, true};
         case St::tap:
             if (in.zl) {
                 st_ = St::pass;
-                return Step(in);
+                return StepIn(in, was);
             }
             if (id_ == 0 && in.hold_id != 0) {
                 id_ = in.hold_id;
@@ -496,16 +545,23 @@ public:
         }
         return {};
     }
+
+public:
     void Reset() { *this = ZlLead{}; }
     bool Passed() const { return st_ == St::pass || st_ == St::tap; }
     bool ByMs() const { return by_ms_; }        // the last pass came by kZlLeadMaxMs, not by frames
     int LeadFrames() const { return lead_frames_; }
     int OverrideAtPass() const { return override_at_pass_; }  // the override's frames at the last pass (0: not on)
+    // fix-form-swap-lockon-0144: the last swap kept the game's lock (KeepsLock), until the next press or reset.
+    bool KeptLock() const { return kept_; }
+    // (review-0144-kt: one more each kept swap, so two kept swaps in a row are each seen; reset with the lead)
+    std::uint32_t KeptCount() const { return kept_count_; }
 
 private:
     enum class St : std::uint8_t { idle, lead, pass, tap };
     void Lead(const In& in, std::uint32_t stale) {
         st_ = St::lead;
+        kept_ = false;
         tap_ = false;
         since_ms_ = in.now_ms;
         stale_id_ = stale;
@@ -515,6 +571,9 @@ private:
     }
     St st_ = St::idle;
     bool tap_ = false, by_ms_ = false;
+    bool down_ = false;  // fix-form-swap-lockon-0144: ZL on the last read (Step / Off)
+    bool kept_ = false;  // fix-form-swap-lockon-0144: KeptLock
+    std::uint32_t kept_count_ = 0;  // review-0144-kt: KeptCount
     std::uint64_t since_ms_ = 0;
     std::uint32_t stale_id_ = 0, id_ = 0;
     int pass_frames_ = 0, lead_frames_ = 0, override_at_pass_ = 0;

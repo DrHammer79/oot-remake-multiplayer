@@ -241,6 +241,9 @@ struct Shared {
     std::atomic<bool> keeping{false};
     // design-forms-camera-458 Phase 2: our form's live lock-on (the caller, each frame; CameraLock).
     std::atomic<bool> form_lock{false};
+    // fix-form-swap-lockon-0144: the game's live lock on a target that is not our own form or hidden Link, each frame
+    // (form or not: CoopFormAnchor::GameLockKept), for the pad hook's ZL lead-in (ZlLead::In::game_lock).
+    std::atomic<bool> game_lock{false};
     // (the caller, each frame: our Link's controller move state, Anchor::LinkState; -1 not read; the end facts line)
     std::atomic<std::int32_t> link_state{-1};
     std::optional<ui::Entry> pick;      // (pad_mutex) the strip's pick, taken by the frame
@@ -665,6 +668,7 @@ private:
             CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
             ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
             CoopNaviPos::TheOwnForm().Clear();  // owner8 form control P2
+            s.game_lock.store(false, std::memory_order_release);  // (review-0144-kt: no lock kept past a load)
             return;
         }
         // Our Link (solo too: a walk of the actor list of our own, no session's object walk needed).
@@ -694,6 +698,7 @@ private:
             CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
             ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
             CoopNaviPos::TheOwnForm().Clear();  // owner8 form control P2
+            s.game_lock.store(false, std::memory_order_release);  // (review-0144-kt: no lock kept past a load)
             return;
         }
         std::array<float, 3> at{};
@@ -958,15 +963,27 @@ private:
         const bool keep_hidden = s.switching.load(std::memory_order_acquire) || keeping;
         std::optional<std::uint32_t> live_lock;
         std::optional<std::array<float, 3>> live_at;  // the live lock's target place (read once, before Begin)
+        // design-fix-493-2 phase 1: the live lock = our Navi's LockingOn 1 (read by ShareNavi earlier this frame,
+        // no session needed) AND the Navi manager's target id; never the cursor link (our own Link by default).
+        // fix-form-swap-lockon-0144: read every frame (form or not) so a swap in, or a form-to-form swap, knows the
+        // game holds a lock it must keep (s.game_lock, ZlLead); a lock on our own body is none to keep.
+        const auto lock_read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
+        const std::optional<std::uint32_t> lock_now =
+            CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(), CoopNaviState::NaviTarget(lock_read, main, {}).navi_id);
+        {
+            std::optional<std::uint32_t> link_id, form_id;
+            if (std::uint32_t id = 0; lock_now && guest.Read(link_ + CoopPvpNative::kActorId, &id, sizeof id)) link_id = id;
+            if (std::uint32_t id = 0; lock_now && form != 0 && guest.Read(form + CoopPvpNative::kActorId, &id, sizeof id)) {
+                form_id = id;
+            }
+            s.game_lock.store(CoopFormAnchor::GameLockKept(lock_now, link_id, form_id), std::memory_order_release);
+        }
         if (form == 0) {
             s.form_lock.store(false, std::memory_order_release);  // (one store a frame: the view hook reads it mid-frame)
         }
         if (form != 0) {
-            // design-fix-493-2 phase 1: the live lock = our Navi's LockingOn 1 (read by ShareNavi earlier this frame,
-            // no session needed) AND the Navi manager's target id; never the cursor link (our own Link by default).
-            const auto read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
-            const std::uint32_t navi_id = CoopNaviState::NaviTarget(read, main, {}).navi_id;
-            live_lock = CoopFormAnchor::LiveLock(CoopFairy::OwnLockingOn(), navi_id);
+            const auto& read = lock_read;
+            live_lock = lock_now;  // (design-fix-493-2 phase 1, read above)
             anchor_.SetLiveLock(live_lock);
             s.form_lock.store(live_lock.has_value(), std::memory_order_release);  // (camera-458 P2: CameraLock)
             // design-forms-known-issues-0141 phase 1: while ZL is held our hidden Link stands outside the form's body
@@ -3479,8 +3496,8 @@ void SayStrip(const ui::Strip::Out& o) {
 }
 
 // design-form-lockon-enemies-0143 phase 1 (pad_mutex held): no form: no lead-in, nothing of ours on ZL.
-void LeadOff(Shared& s) {
-    s.zl_lead.Reset();
+void LeadOff(Shared& s, bool zl) {
+    s.zl_lead.Off(zl);  // (fix-form-swap-lockon-0144: ZL as the game gets it, for the first read in a form)
     s.zl_held.store(false, std::memory_order_release);  // (design-forms-known-issues-0141)
     s.lead_passed.store(false, std::memory_order_release);
     s.lead_by_ms.store(false, std::memory_order_release);
@@ -3497,11 +3514,17 @@ std::uint64_t LeadIn(Shared& s, std::uint64_t link_buttons, std::uint64_t now_ms
     in.out_frames = s.out_frames.load(std::memory_order_acquire);
     in.hold_id = s.hold_id.load(std::memory_order_acquire);
     in.now_ms = now_ms;
+    in.game_lock = s.game_lock.load(std::memory_order_acquire);  // fix-form-swap-lockon-0144
     // fix-form-player-lockon-0144: with a hold player the press waits for the Navi override (ZlLead).
     const std::uint8_t hold = CoopFormAnchor::TheHoldShare().Get();
     in.hold_player = hold != 0;
     in.override_frames = CoopFormAnchor::TheHoldShare().OverrideFrames(hold);
+    const std::uint32_t kept_before = s.zl_lead.KeptCount();
     const auto o = s.zl_lead.Step(in);
+    if (s.zl_lead.KeptCount() > kept_before) {
+        // fix-form-swap-lockon-0144: one line per kept swap (the owner's log shows the lock went through it)
+        LOG_INFO(Core, "coop: enemy form: swap with ZL held: the game's lock-on kept (no new press; hold {})", in.hold_id);
+    }
     s.zl_held.store(o.hold, std::memory_order_release);
     s.lead_passed.store(s.zl_lead.Passed(), std::memory_order_release);
     s.lead_by_ms.store(s.zl_lead.ByMs(), std::memory_order_release);
@@ -3513,7 +3536,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     if (!SwitchOnNow() || stick == nullptr) {
         Shared& off = TheShared();
         std::lock_guard lock(off.pad_mutex);
-        LeadOff(off);
+        LeadOff(off, (buttons & pad::zl) != 0);
         return buttons;
     }
     Shared& s = TheShared();
@@ -3632,7 +3655,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         s.attack = s.attack2 = s.special = s.sink = s.evade = s.pose = false;
         s.dir = ef::Dir::none;
         s.held = now;
-        LeadOff(s);  // (no form: the game's own lock-on, nothing of ours)
+        LeadOff(s, (buttons & pad::zl) != 0);  // (no form: the game's own lock-on, nothing of ours)
         return buttons;
     }
     // A form is on (design-form-move P1 (2)): the left stick steers the form (the Driver), Link keeps the camera stick,
