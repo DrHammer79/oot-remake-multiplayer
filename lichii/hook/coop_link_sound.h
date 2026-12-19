@@ -193,6 +193,7 @@ inline bool BoomKey(std::string_view name) {
 }
 inline constexpr std::size_t kBodyUsersMax = 48;          // shown bodies at once (players, donors, twins)
 inline constexpr std::uint64_t kBodyUserStaleMs = 5000;  // a body user not noted again for this long is gone
+inline constexpr std::size_t kBodyNamesSaidMax = 64;     // a body's own emit names said once each, at most
 // The Director, each pass over a shown body of another player: its sound user (0: nothing). Any thread.
 void NoteBodyUser(std::uint64_t user, std::uint64_t now_ms);
 // The emit wrap's phase 0: true when `user` is a noted body's (not our Link's) and the asset is a BoomKey; the
