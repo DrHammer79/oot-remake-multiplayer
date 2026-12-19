@@ -22,7 +22,7 @@ still share slot 0's fields that frame, so one pass can be missing for one frame
 the exe.
 
 diff --git a/host/nvn_native.c b/host/nvn_native.c
-index a5ba7b08a..b2a8939ce 100644
+index a5ba7b08a..0396f539b 100644
 --- a/host/nvn_native.c
 +++ b/host/nvn_native.c
 @@ -4748,6 +4748,63 @@ static void unimplemented(Ctx *c, void *name) {
@@ -48,7 +48,7 @@ index a5ba7b08a..b2a8939ce 100644
 +        uint8_t two[16];
 +        put_hdr(two, NOP_BEGIN, 8);
 +        put_hdr(two + 8, NOP_END, 8);
-+        h = (uint64_t)(uintptr_t)flatten(two, sizeof two);
++        h = (uint64_t)(uintptr_t)flatten(two, sizeof two, NULL, 0);   /* (binds no program: no serials) */
 +        AcquireSRWLockExclusive(&copy_lock);
 +        live_handle_add(h);
 +        ReleaseSRWLockExclusive(&copy_lock);

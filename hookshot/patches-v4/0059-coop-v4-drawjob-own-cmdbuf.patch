@@ -31,7 +31,7 @@ On Longshot 4.2.0: cmd_release also lets go of the record's program list (4.2.0'
 the let-go under cmd_lock with the owner check (plock inside cmd_lock, the order recording_lists takes), the free after.
 
 diff --git a/host/nvn_native.c b/host/nvn_native.c
-index f2fa0ec3b..f0e0279de 100644
+index a80d190f6..a5ccc992c 100644
 --- a/host/nvn_native.c
 +++ b/host/nvn_native.c
 @@ -1697,18 +1697,39 @@ static unsigned pool_class(size_t n) {
