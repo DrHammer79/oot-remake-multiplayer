@@ -9838,6 +9838,9 @@ private:
     // every kEventStillUs while it runs, how long and which shared copies near our
     // Link still get their owner's motion; and how long it ran when it ends.
     static constexpr u64 kEventStillUs = 30'000'000;
+    // fix-event-wait-log-underflow-0144: a stamp later than now gives 0, never a wrapped ~1.8e19 us (now_us is the
+    // server clock, Client::server_now_us; it no longer steps back, this keeps the log right if a caller's does).
+    static constexpr u64 SinceUs(u64 now, u64 then) { return now > then ? now - then : 0; }
     void EventLog(Reader& r, u64 now_us) {
         const bool running = TheLocalEvent().load();
         if (running && event_began_us_ == 0) {
@@ -9856,7 +9859,7 @@ private:
                      names.empty() ? std::string("none") : names);
         } else if (!running && event_began_us_ != 0) {
             LOG_INFO(Core, "coop: event: our Link's event ended after {:.1f} s",
-                     static_cast<double>(now_us - event_began_us_) / 1e6);
+                     static_cast<double>(SinceUs(now_us, event_began_us_)) / 1e6);
             event_began_us_ = 0;
             event_partners_.clear();
         }
@@ -9878,13 +9881,13 @@ private:
             LOG_INFO(Core, "coop: event: the actors our event is with: {}", text.empty() ? std::string("none") : text);
             event_partners_ = std::move(now_partners);
         }
-        if (now_us - event_still_us_ >= kEventStillUs) {
+        if (SinceUs(now_us, event_still_us_) >= kEventStillUs) {
             event_still_us_ = now_us;
             // Row 483 (design-fix-483-3 s5 item 2): the event's start gate and its cast entries; read only.
             const CoopEventMember::ReadWord word = [&r](std::uint64_t at) { return r.Get<u64>(at); };
             const auto ev = CoopEventMember::ReadRunning(word, main_);
             LOG_INFO(Core, "coop: event: our Link is still in its event after {:.0f} s ({} actors claimed); event {:#x} {}",
-                     static_cast<double>(now_us - event_began_us_) / 1e6, list.size(), ev.event,
+                     static_cast<double>(SinceUs(now_us, event_began_us_)) / 1e6, list.size(), ev.event,
                      CoopEventMember::EventGateText(word, ev.event));
         }
     }
