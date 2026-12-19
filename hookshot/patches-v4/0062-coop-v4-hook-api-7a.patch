@@ -42,7 +42,7 @@ undoes every stopped mod's entries together, newest first: an entry that answere
 across them. A small key's give or take (two Int adds) asks the Int queue for room for both first.
 
 diff --git a/game/crates/api/src/journal.rs b/game/crates/api/src/journal.rs
-index bb277e0fe..93497f2ef 100644
+index bb277e0fe..fd8ec152f 100644
 --- a/game/crates/api/src/journal.rs
 +++ b/game/crates/api/src/journal.rs
 @@ -40,6 +40,8 @@ pub enum FlagKind {
@@ -274,8 +274,8 @@ index bb277e0fe..93497f2ef 100644
          /// Flags whose undo must wait (Link's magic while his record is not there).
          not_ready: Vec<u32>,
          meter: Option<game_core::magic::Meter>,
-+        /// Writes made through a queue the game applies later ([`Game::apply`]), as its queued setters are.
-+        queued: bool,
++        /// Writes made through a queue the game applies later ([`Game::apply_queue`]), as its queued setters are.
++        writes_queued: bool,
 +        queue: Vec<(u32, i64)>,
 +        /// The placements' flags, and whether their setter's queue has no room now.
 +        placements: HashMap<u64, bool>,
@@ -300,7 +300,7 @@ index bb277e0fe..93497f2ef 100644
 -            self.flags.insert(hash, value);
 -            true
 +        fn flag_write(&mut self, hash: u32, _: FlagKind, value: i64) -> Made {
-+            if self.queued {
++            if self.writes_queued {
 +                self.queue.push((hash, value));
 +            } else {
 +                self.flags.insert(hash, value);
@@ -363,7 +363,7 @@ index bb277e0fe..93497f2ef 100644
 +        let main = MainThread::for_tests();
 +        let (a, b) = (ModId::new("a/mod"), ModId::new("b/mod"));
 +        let mut j = Journal::new();
-+        let mut g = Game { queued: true, ..Game::default() };
++        let mut g = Game { writes_queued: true, ..Game::default() };
 +        j.write(&main, &a, bool_flag(1, 0, 1));
 +        j.write(&main, &b, bool_flag(1, 1, 0));
 +        g.flags.insert(1, 0);

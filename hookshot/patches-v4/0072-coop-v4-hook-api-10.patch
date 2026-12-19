@@ -178,7 +178,7 @@ index 277937a5b..ca367aee4 100644
      crate::session::note_player_seen();
      if !travel::event_playing() {
 diff --git a/game/crates/game-core/src/player.rs b/game/crates/game-core/src/player.rs
-index df46cef42..35f9b45dd 100644
+index df46cef42..c891fd254 100644
 --- a/game/crates/game-core/src/player.rs
 +++ b/game/crates/game-core/src/player.rs
 @@ -147,7 +147,12 @@ pub fn progress(tokens: Option<u32>, pieces: Option<u32>) {
@@ -224,7 +224,7 @@ index df46cef42..35f9b45dd 100644
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -882,6 +903,21 @@ mod tests {
+@@ -882,6 +903,22 @@ mod tests {
          }
      }
  
@@ -234,19 +234,20 @@ index df46cef42..35f9b45dd 100644
 +        let other = 0x0dea_d000u64;
 +        assert!(host_sys::players::set_role(other, host_sys::players::Role::LocalExtra));
 +        seen(other);
-+        assert_ne!(ACTOR.load(Ordering::Relaxed), other, "a local extra player's update is not the primary Link's");
++        let last = || with_seen(|l| l.actor.load(Ordering::Relaxed));
++        assert_ne!(last(), other, "a local extra player's update is not the primary Link's");
 +        assert!(host_sys::players::set_role(other, host_sys::players::Role::Remote));
 +        seen(other);
-+        assert_ne!(ACTOR.load(Ordering::Relaxed), other);
++        assert_ne!(last(), other);
 +        assert!(host_sys::players::set_role(other, host_sys::players::Role::Primary));
 +        seen(other);
-+        assert_eq!(ACTOR.load(Ordering::Relaxed), other, "unnamed: the game's own again");
++        assert_eq!(last(), other, "unnamed: the game's own again");
 +    }
 +
      #[test]
      fn link_is_his_vtable_and_his_movement_pointing_back() {
          link();
-@@ -939,6 +975,7 @@ mod tests {
+@@ -939,6 +976,7 @@ mod tests {
          const LIFE: u64 = 0x8020_0000;
          const LIFE_CLASS: u64 = 0x8030_0000;
          const PLAYER: u64 = 0x8040_0000;
