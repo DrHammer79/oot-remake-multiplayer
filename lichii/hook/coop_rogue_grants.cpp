@@ -128,52 +128,65 @@ constexpr std::string_view kBottleStock[] = {"PouchData.BottleA.StockNum", "Pouc
                                              "PouchData.BottleE.StockNum"};
 static_assert(std::size(kBottleStock) == coop::host::letters::kBottles.size());
 
-bool GiveFairy(coop::host::FlagStore& store, Result& out) {
+std::string SlotName(std::size_t i) { return "Bottle" + std::string(1, static_cast<char>('A' + i)); }
+
+// Where a fairy can go (rca-fairy-grant-not-readable-0144): the ONLY reader of the bottles for the Bottled Fairy row, so
+// the offer (HeldLevel) and the grant (GiveFairy) answer the same. held: an owned bottle holds a fairy. room: my first
+// owned empty bottle, else my first slot not owned (new_bottle). full: every slot owned, none empty. unreadable: a
+// bottle's IsValid or contents could not be read (then nothing is offered and nothing written).
+struct Room {
+    enum class Is { held, room, full, unreadable } is = Is::unreadable;
+    std::size_t slot = 0;
+    bool new_bottle = false;
+    std::string why;   // (unreadable: which; held: which)
+};
+Room FairyRoom(coop::host::FlagStore& store) {
     namespace lt = coop::host::letters;
     int empty = -1, free_slot = -1;
     for (std::size_t i = 0; i < lt::kBottles.size(); ++i) {
-        const std::string slot = "Bottle" + std::string(1, static_cast<char>('A' + i));
         const auto valid = store.read(FlagKey(lt::kBottles[i].valid, 0));
         const auto item = store.read(FlagKey(lt::kBottles[i].item, 0));
-        if (!valid || !item) {
-            out.text = Add(out.text, slot + ": not readable");
-            return false;
+        if (!valid || valid->kind != FlagKind::boolean || !item || item->kind != FlagKind::uint32) {
+            return {Room::Is::unreadable, i, false, SlotName(i) + ": not readable"};
         }
         const bool owned = valid->value != 0;
         if (owned && item->value == coop::host::kBottledFairy) {
-            out.text = Add(out.text, slot + " already holds a fairy");
-            return true;
+            return {Room::Is::held, i, false, SlotName(i) + " already holds a fairy"};
         }
         if (owned && item->value == lt::kEmpty && empty < 0) empty = static_cast<int>(i);
         if (!owned && free_slot < 0) free_slot = static_cast<int>(i);
     }
-    const int slot = empty >= 0 ? empty : free_slot;
-    if (slot < 0) {
-        out.text = Add(out.text, "every bottle holds something: no room for a fairy");
-        return false;
-    }
-    const auto& b = lt::kBottles[static_cast<std::size_t>(slot)];
-    const std::string at = "Bottle" + std::string(1, static_cast<char>('A' + slot));
-    if (empty < 0) {   // (a new bottle: the slot unit, as the game's own bottle get)
-        Gift(store, kBottleStock[static_cast<std::size_t>(slot)], out);
-        if (!out.ok) return false;
-        if (!SetKind(store, at + ".IsValid", b.valid, FlagKind::boolean, 1, out)) return false;
-    }
-    return SetKind(store, at + ".BottleItem = Fairy", b.item, FlagKind::uint32, coop::host::kBottledFairy, out);
+    if (empty >= 0) return {Room::Is::room, static_cast<std::size_t>(empty), false, {}};
+    if (free_slot >= 0) return {Room::Is::room, static_cast<std::size_t>(free_slot), true, {}};
+    return {Room::Is::full, 0, false, "every bottle holds something: no room for a fairy"};
 }
 
-bool HoldsFairy(coop::host::FlagStore& game) {
-    return coop::host::bottled_fairy(
-        [&](std::uint32_t h) -> std::optional<bool> {
-            const auto e = game.read(FlagKey(h, 0));
-            if (!e) return std::nullopt;
-            return e->value != 0;
-        },
-        [&](std::uint32_t h) -> std::optional<std::uint32_t> {
-            const auto e = game.read(FlagKey(h, 0));
-            if (!e) return std::nullopt;
-            return e->value;
-        });
+// The write order of a new bottle: its contents first (an unowned slot's contents is seen by nobody: the game and
+// bottled_fairy need IsValid), then the slot unit's StockNum, then IsValid. A step that fails leaves no empty bottle the
+// next try would skip: FairyRoom finds the same slot again and the done writes are already at their values.
+bool GiveFairy(coop::host::FlagStore& store, Result& out) {
+    namespace lt = coop::host::letters;
+    const Room room = FairyRoom(store);
+    switch (room.is) {
+    case Room::Is::held:
+        out.text = Add(out.text, room.why);
+        return true;
+    case Room::Is::full:
+    case Room::Is::unreadable:
+        out.text = Add(out.text, room.why);
+        return false;
+    case Room::Is::room:
+        break;
+    }
+    const auto& b = lt::kBottles[room.slot];
+    const std::string at = SlotName(room.slot);
+    if (!SetKind(store, at + ".BottleItem = Fairy", b.item, FlagKind::uint32, coop::host::kBottledFairy, out)) {
+        return false;
+    }
+    if (!room.new_bottle) return true;   // (an owned empty bottle: its contents only)
+    Gift(store, kBottleStock[room.slot], out);   // (the slot unit, as the game's own bottle get)
+    if (!out.ok) return false;
+    return SetKind(store, at + ".IsValid", b.valid, FlagKind::boolean, 1, out);
 }
 
 void Gift(coop::host::FlagStore& store, std::string_view name, Result& out) {
@@ -208,6 +221,36 @@ State& The() {
 }
 
 }  // namespace
+
+bool EnumBackedFlags::IsBottleItem(FlagKey key) {
+    if (key.kind != coop::protocol::FlagKeyKind::named || key.index != 0) return false;
+    for (const auto& b : coop::host::letters::kBottles) {
+        if (b.item == key.hash) return true;
+    }
+    return false;
+}
+
+std::optional<FlagEntry> EnumBackedFlags::read(FlagKey key) {
+    if (!IsBottleItem(key)) return inner_.read(key);
+    const auto v = get_ ? get_(key.hash) : std::nullopt;
+    if (!v) return std::nullopt;
+    return FlagEntry(key, FlagKind::uint32, *v);
+}
+
+bool EnumBackedFlags::write(const FlagEntry& entry) {
+    if (!IsBottleItem(entry.key)) return inner_.write(entry);
+    if (entry.kind != FlagKind::uint32 || !set_) return false;
+    if (get_ && get_(entry.key.hash) == std::optional<std::uint32_t>{entry.value}) return true;
+    return set_(entry.key.hash, entry.value);
+}
+
+bool EnumBackedFlags::write_exact(const FlagEntry& entry) {
+    return IsBottleItem(entry.key) ? write(entry) : inner_.write_exact(entry);
+}
+
+bool EnumBackedFlags::write_load_back(const FlagEntry& entry) {
+    return IsBottleItem(entry.key) ? write(entry) : inner_.write_load_back(entry);
+}
 
 std::vector<std::string_view> FlagsOf(std::uint8_t id, int level) {
     switch (id) {
@@ -321,8 +364,8 @@ int HeldLevel(coop::host::FlagStore& game, std::uint8_t id) {
             if (!f.empty() && Has(game, f.front())) return level;
         }
         return 0;
-    case lv::kGrantFairy:   // (held while a bottle of mine holds a fairy; the game's death empties it)
-        return HoldsFairy(game) ? 1 : 0;
+    case lv::kGrantFairy:   // (offered only while the grant has room: held, full or unreadable is not offered)
+        return FairyRoom(game).is == Room::Is::room ? 0 : 1;
     case lv::kGrantDekuShield:
     case lv::kGrantHylianShield:
     case lv::kGrantMirrorShield:
@@ -429,7 +472,9 @@ std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkL
     for (Queued q : todo) {
         const Result r = Apply(store, q.id, q.level);
         const std::string what = "rogue: grant " + NameOf(q.id) + " lv " + std::to_string(q.level);
-        if (r.ok || r.changed) {
+        // (a fairy part given is asked again: FairyRoom finds the same slot, the done writes stand)
+        const bool retry = !r.ok && (!r.changed || q.id == lv::kGrantFairy);
+        if (!retry) {
             lines.push_back(what + ": " + (r.ok ? "" : "PARTLY given: ") + (r.text.empty() ? "no change" : r.text));
         } else if (++q.tries < kTries) {
             again.push_back(q);   // (nothing written: no Link yet, a load; a later frame)

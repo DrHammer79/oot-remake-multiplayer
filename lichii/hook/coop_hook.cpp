@@ -6365,8 +6365,21 @@ void RogueGrantsFrame(Core::System& system) {
     }
     EmulatorMemory memory(system.ApplicationMemory(), base);
     coop::host::GameFlagStore flags(memory);
+    // rca-fairy-grant-not-readable-0144: a bottle's contents is a game Enum, which GameFlagStore does not read or write;
+    // the grants (and the held view the roll reads) see it through the game's own Enum port.
+    CoopRogueGrants::EnumBackedFlags game(
+        flags, [&memory](std::uint32_t hash) { return coop::host::GameFlags(memory).get_enum(hash); },
+        [&memory](std::uint32_t hash, std::uint32_t value) {
+            return coop::host::GameFlags::set_enum(memory, hash, value);
+        });
     CoopLinkLife::GameLinkLife link(system, base);
-    for (const auto& line : CoopRogueGrants::Frame(flags, &link)) LOG_INFO(Core, "coop: {}", line);
+    for (const auto& line : CoopRogueGrants::Frame(game, &link)) {
+        if (line.find("NOT given") != std::string::npos) {
+            LOG_WARNING(Core, "coop: {}", line);
+        } else {
+            LOG_INFO(Core, "coop: {}", line);
+        }
+    }
 }
 
 void OnFrameBody(Core::System& system) {

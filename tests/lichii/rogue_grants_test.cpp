@@ -7,6 +7,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "coop/host/game_items.hpp"
 #include "coop_cheat_give.h"
@@ -22,14 +23,43 @@ using coop::host::FlagKey;
 using coop::protocol::FlagEntry;
 using coop::protocol::FlagKind;
 
+// rca-fairy-grant-not-readable-0144: the game's store (coop/host GameFlagStore::read/write) answers Bool, Int and a
+// shared UInt item only; a per-player uint32 item flag (a bottle's contents: a game Enum) it neither reads nor writes.
+// The fake refuses the same, so it can never do more than the game. The bottles' contents live in the fake Enum table
+// (enums, the game's GameFlags get_enum / set_enum).
+bool GameStoreRefuses(std::uint32_t hash, FlagKind kind) {
+    return kind == FlagKind::uint32 && !coop::host::is_shared_uint_item(hash);
+}
+
 class FakeFlags final : public coop::host::FlagStore {
 public:
     std::map<std::uint32_t, FlagEntry> flags;
+    std::map<std::uint32_t, std::uint32_t> enums;   // the game's Enum table: the bottles' contents
+    bool fail_next_set = false;                       // the next set_enum fails (once)
+    std::set<std::uint32_t> refuse_writes;            // writes of these hashes fail (a partial gift)
+    std::vector<std::uint32_t> writes;                // every write that landed, in order (store and Enum)
     FakeFlags() {   // a save: every item flag and every granted flag, at 0; 3 hearts, full
         for (const auto& f : coop::host::item_flags()) flags[f.hash] = FlagEntry(FlagKey(f.hash, 0), f.kind, 0);
         for (const auto& g : coop::host::all_item_grants()) flags[g.hash] = FlagEntry(FlagKey(g.hash, 0), g.kind, 0);
+        for (const auto& b : coop::host::letters::kBottles) enums[b.item] = coop::host::letters::kEmpty;
         set("PlayerStatus.MaxLife", 12);
         set("PlayerStatus.Life", 12);
+    }
+    std::optional<std::uint32_t> get_enum(std::uint32_t h) const {
+        const auto it = enums.find(h);
+        if (it == enums.end()) return std::nullopt;
+        return it->second;
+    }
+    bool set_enum(std::uint32_t h, std::uint32_t v) {
+        if (fail_next_set) {
+            fail_next_set = false;
+            return false;
+        }
+        const auto it = enums.find(h);
+        if (it == enums.end()) return false;
+        it->second = v;
+        writes.push_back(h);
+        return true;
     }
     void set(std::string_view name, std::int32_t v) {
         flags.at(coop::host::flag_hash(name)).value = static_cast<std::uint32_t>(v);
@@ -40,13 +70,15 @@ public:
     std::int32_t at_hash(std::uint32_t h) const { return static_cast<std::int32_t>(flags.at(h).value); }
     std::optional<FlagEntry> read(FlagKey key) override {
         const auto it = flags.find(key.hash);
-        if (it == flags.end()) return std::nullopt;
+        if (it == flags.end() || GameStoreRefuses(key.hash, it->second.kind)) return std::nullopt;
         return it->second;
     }
     bool write(const FlagEntry& e) override {
         const auto it = flags.find(e.key.hash);
-        if (it == flags.end() || it->second.kind != e.kind) return false;
+        if (it == flags.end() || it->second.kind != e.kind || GameStoreRefuses(e.key.hash, e.kind)) return false;
+        if (refuse_writes.count(e.key.hash) != 0) return false;
         it->second.value = e.value;
+        writes.push_back(e.key.hash);
         return true;
     }
 };
@@ -60,10 +92,21 @@ public:
     bool set_mp(std::int32_t v) override { mp = v; return true; }
 };
 
+// The present frame's store: the game's flags, the bottles' contents through the game's Enum port (coop_hook
+// RogueGrantsFrame), Life / MaxLife / MP through our Link (Frame's LinkBackedFlags).
+struct EnumGame {
+    FakeFlags& flags;
+    gr::EnumBackedFlags store{flags, [this](std::uint32_t h) { return flags.get_enum(h); },
+                              [this](std::uint32_t h, std::uint32_t v) { return flags.set_enum(h, v); }};
+    explicit EnumGame(FakeFlags& f) : flags(f) {}
+};
+
 struct Game {
     FakeFlags flags;
     FakeLink link;
-    CoopCheatGive::LinkBackedFlags store{flags, &link};
+    EnumGame enums{flags};
+    gr::EnumBackedFlags& game = enums.store;
+    CoopCheatGive::LinkBackedFlags store{game, &link};
     gr::Result give(std::uint8_t id, int level) { return gr::Apply(store, id, level); }
 };
 
@@ -258,26 +301,27 @@ TEST_CASE("rogue grants: the queue gives on the frame, waits for a Link, drops e
     gr::Queue(lv::kGrantHeart, 1);   // (off: dropped)
     FakeFlags flags;
     FakeLink link;
-    CHECK(gr::Frame(flags, &link).empty());
+    EnumGame game(flags);   // (the present frame's store, coop_hook RogueGrantsFrame)
+    CHECK(gr::Frame(game.store, &link).empty());
     CHECK_FALSE(gr::Wanted());
 
     gr::SetOn(true);
     CHECK(gr::Wanted());
     gr::Queue(lv::kGrantHeart, 1);
-    auto lines = gr::Frame(flags, nullptr);   // (no Link: nothing written, kept)
+    auto lines = gr::Frame(game.store, nullptr);   // (no Link: nothing written, kept)
     CHECK(lines.empty());
     CHECK(flags.at("PlayerStatus.MaxLife") == 12);
-    lines = gr::Frame(flags, &link);
+    lines = gr::Frame(game.store, &link);
     REQUIRE(lines.size() == 1);
     CHECK(lines[0].rfind("rogue: grant Heart Container lv 1: PlayerStatus.MaxLife 12 -> 16", 0) == 0);
     CHECK(flags.at("PlayerStatus.MaxLife") == 16);
-    CHECK(gr::Frame(flags, &link).empty());   // (given once)
+    CHECK(gr::Frame(game.store, &link).empty());   // (given once)
 
     // The held view: the kit's shield, my hearts.
     flags.set("PouchData.Weapon_Shield_Hylian.StockNum", 1);
     gr::SetOn(false);
     gr::SetOn(true);
-    gr::Frame(flags, &link);
+    gr::Frame(game.store, &link);
     const auto held = gr::Snapshot();
     CHECK(held.known);
     CHECK_FALSE(held.hearts_low);
@@ -287,7 +331,7 @@ TEST_CASE("rogue grants: the queue gives on the frame, waits for a Link, drops e
     // A gift that never finds a Link: given up after kTries frames, one line.
     gr::Queue(lv::kGrantHeart, 2);
     std::size_t said = 0;
-    for (int i = 0; i < gr::kTries; ++i) said += gr::Frame(flags, nullptr).size();
+    for (int i = 0; i < gr::kTries; ++i) said += gr::Frame(game.store, nullptr).size();
     CHECK(said == 1);
     gr::SetOn(false);
     CHECK(gr::Snapshot().levels.empty());
@@ -352,14 +396,12 @@ namespace {
 void KitBottles(FakeFlags& f) {
     for (const auto& b : coop::host::letters::kBottles) {
         f.flags.at(b.valid).value = 0;
-        f.flags.at(b.item).value = coop::host::letters::kEmpty;
+        f.enums.at(b.item) = coop::host::letters::kEmpty;
     }
 }
 bool GameSeesFairy(FakeFlags& f) {   // (the hook's own read for down but not out, coop_hook NoteBottledFairy)
     return coop::host::bottled_fairy([&](std::uint32_t h) -> std::optional<bool> { return f.at_hash(h) != 0; },
-                                     [&](std::uint32_t h) -> std::optional<std::uint32_t> {
-                                         return static_cast<std::uint32_t>(f.at_hash(h));
-                                     });
+                                     [&](std::uint32_t h) { return f.get_enum(h); });
 }
 }  // namespace
 
@@ -386,28 +428,28 @@ TEST_CASE("rogue grants P2 A: Bottled Fairy: the first slot becomes a bottle wit
     Game g;
     KitBottles(g.flags);
     const auto& a = coop::host::letters::kBottles[0];
-    CHECK(gr::HeldLevel(g.flags, lv::kGrantFairy) == 0);
+    CHECK(gr::HeldLevel(g.game, lv::kGrantFairy) == 0);
     CHECK_FALSE(GameSeesFairy(g.flags));
     const gr::Result r = g.give(lv::kGrantFairy, 1);
     CHECK(r.ok);
     CHECK(r.changed);
     CHECK(g.flags.at("PouchData.BottleA.StockNum") == 1);
     CHECK(g.flags.at_hash(a.valid) == 1);
-    CHECK(static_cast<std::uint32_t>(g.flags.at_hash(a.item)) == coop::host::kBottledFairy);
+    CHECK(g.flags.enums.at(a.item) == coop::host::kBottledFairy);
     for (std::size_t i = 1; i < coop::host::letters::kBottles.size(); ++i) {   // (one bottle only)
         CHECK(g.flags.at_hash(coop::host::letters::kBottles[i].valid) == 0);
     }
-    CHECK(gr::HeldLevel(g.flags, lv::kGrantFairy) == 1);
+    CHECK(gr::HeldLevel(g.game, lv::kGrantFairy) == 1);
     CHECK(GameSeesFairy(g.flags));
     const gr::Result again = g.give(lv::kGrantFairy, 1);   // (one held: nothing more)
     CHECK(again.ok);
     CHECK_FALSE(again.changed);
     // The game's death used it: the bottle stays, empty; the next fairy goes into it, no new bottle.
-    g.flags.flags.at(a.item).value = coop::host::letters::kEmpty;
-    CHECK(gr::HeldLevel(g.flags, lv::kGrantFairy) == 0);
+    g.flags.enums.at(a.item) = coop::host::letters::kEmpty;
+    CHECK(gr::HeldLevel(g.game, lv::kGrantFairy) == 0);
     CHECK_FALSE(GameSeesFairy(g.flags));
     CHECK(g.give(lv::kGrantFairy, 1).changed);
-    CHECK(static_cast<std::uint32_t>(g.flags.at_hash(a.item)) == coop::host::kBottledFairy);
+    CHECK(g.flags.enums.at(a.item) == coop::host::kBottledFairy);
     CHECK(g.flags.at_hash(coop::host::letters::kBottles[1].valid) == 0);
 }
 
@@ -416,22 +458,22 @@ TEST_CASE("rogue grants P2 A: Bottled Fairy never touches a bottle holding somet
     Game g;
     KitBottles(g.flags);
     g.flags.flags.at(lt::kBottles[0].valid).value = 1;
-    g.flags.flags.at(lt::kBottles[0].item).value = lt::kLetter;   // (Ruto's Letter)
+    g.flags.enums.at(lt::kBottles[0].item) = lt::kLetter;   // (Ruto's Letter)
     g.flags.flags.at(lt::kBottles[2].valid).value = 1;            // (an owned empty bottle, after a slot not owned)
     CHECK(g.give(lv::kGrantFairy, 1).ok);
-    CHECK(static_cast<std::uint32_t>(g.flags.at_hash(lt::kBottles[0].item)) == lt::kLetter);
+    CHECK(g.flags.enums.at(lt::kBottles[0].item) == lt::kLetter);
     CHECK(g.flags.at_hash(lt::kBottles[1].valid) == 0);   // (an owned empty bottle first, no new one)
-    CHECK(static_cast<std::uint32_t>(g.flags.at_hash(lt::kBottles[2].item)) == coop::host::kBottledFairy);
+    CHECK(g.flags.enums.at(lt::kBottles[2].item) == coop::host::kBottledFairy);
     // Every slot owned and full: not given, nothing written.
     Game full;
     for (const auto& b : lt::kBottles) {
         full.flags.flags.at(b.valid).value = 1;
-        full.flags.flags.at(b.item).value = lt::kLetter;
+        full.flags.enums.at(b.item) = lt::kLetter;
     }
     const gr::Result r = full.give(lv::kGrantFairy, 1);
     CHECK_FALSE(r.ok);
     CHECK_FALSE(r.changed);
-    for (const auto& b : lt::kBottles) CHECK(static_cast<std::uint32_t>(full.flags.at_hash(b.item)) == lt::kLetter);
+    for (const auto& b : lt::kBottles) CHECK(full.flags.enums.at(b.item) == lt::kLetter);
 }
 
 TEST_CASE("rogue grants P2 A: Bottled Fairy is offered only while no bottle holds one, again after the game used it") {
@@ -467,13 +509,168 @@ TEST_CASE("rogue grants P2 A: the queue gives the fairy on the frame and the hel
     gr::SetOn(true);
     FakeFlags flags;
     KitBottles(flags);
+    EnumGame game(flags);
     FakeLink link;
     gr::Queue(lv::kGrantFairy, 1);
-    const auto lines = gr::Frame(flags, &link);
+    const auto lines = gr::Frame(game.store, &link);
     REQUIRE(lines.size() == 1);
     CHECK(lines[0].rfind("rogue: grant Bottled Fairy lv 1: ", 0) == 0);
     const auto held = gr::Snapshot();
     CHECK(std::find(held.levels.begin(), held.levels.end(), std::pair<std::uint8_t, int>{lv::kGrantFairy, 1}) !=
           held.levels.end());
+    gr::SetOn(false);
+}
+
+// rca-fairy-grant-not-readable-0144: the game's store does not hold a bottle's contents; the grants go through the Enum
+// port, offer and grant use one room test, a part gift is asked again.
+namespace {
+bool Offered(const lv::Me& me) {
+    for (std::uint64_t seed = 0; seed < 200; ++seed) {
+        for (const auto& o : lv::Roll(seed, 1, 2, 0, me, lv::Table())) {
+            if (o.id == lv::kGrantFairy) return true;
+        }
+    }
+    return false;
+}
+// The roll's view of me after one present frame on `store` (the held view the module reads).
+lv::Me MeAfterFrame(coop::host::FlagStore& store, FakeLink& link) {
+    gr::SetOn(false);
+    gr::SetOn(true);
+    gr::Frame(store, &link);
+    const auto held = gr::Snapshot();
+    gr::SetOn(false);
+    lv::Picks p;
+    return lv::MeOf(p, lv::kAgeChild, false, held.levels);
+}
+}  // namespace
+
+TEST_CASE("rogue grants: the game's store does not read a bottle's contents: the fairy goes through the Enum port") {
+    namespace lt = coop::host::letters;
+    Game g;
+    KitBottles(g.flags);
+    CHECK_FALSE(g.flags.read(FlagKey(lt::kBottles[0].item, 0)).has_value());   // (as GameFlagStore)
+    CHECK_FALSE(g.flags.write(FlagEntry(FlagKey(lt::kBottles[0].item, 0), FlagKind::uint32, coop::host::kBottledFairy)));
+    // Through the game's store alone: not readable, nothing written.
+    CoopCheatGive::LinkBackedFlags plain(g.flags, &g.link);
+    const gr::Result no = gr::Apply(plain, lv::kGrantFairy, 1);
+    CHECK_FALSE(no.ok);
+    CHECK(no.text.find("BottleA: not readable") != std::string::npos);
+    CHECK(g.flags.writes.empty());
+    // Through the Enum port: given.
+    const auto r = g.give(lv::kGrantFairy, 1);
+    CHECK(r.ok);
+    CHECK(g.flags.enums.at(lt::kBottles[0].item) == coop::host::kBottledFairy);
+    CHECK(g.flags.at_hash(lt::kBottles[0].valid) == 1);
+    CHECK(g.flags.at("PouchData.BottleA.StockNum") == 1);
+    // The write order: the contents first, then the slot unit, IsValid last.
+    REQUIRE(g.flags.writes.size() >= 3);
+    CHECK(g.flags.writes.front() == lt::kBottles[0].item);
+    CHECK(g.flags.writes.back() == lt::kBottles[0].valid);
+    CHECK(GameSeesFairy(g.flags));
+    CHECK(gr::HeldLevel(g.game, lv::kGrantFairy) == 1);
+    // The held view the roll reads: no Bottled Fairy card while it is held.
+    CHECK_FALSE(Offered(MeAfterFrame(g.game, g.link)));
+    // Kit bottles, nothing held: offered.
+    Game fresh;
+    KitBottles(fresh.flags);
+    CHECK(Offered(MeAfterFrame(fresh.game, fresh.link)));
+}
+
+TEST_CASE("rogue grants: the game's store does not read a bottle's contents: five full bottles: not offered and not given") {
+    namespace lt = coop::host::letters;
+    Game g;
+    for (const auto& b : lt::kBottles) {
+        g.flags.flags.at(b.valid).value = 1;
+        g.flags.enums.at(b.item) = lt::kLetter;
+    }
+    CHECK(gr::HeldLevel(g.game, lv::kGrantFairy) == 1);
+    CHECK_FALSE(Offered(MeAfterFrame(g.game, g.link)));   // (200 seeds)
+    g.flags.writes.clear();
+    const auto r = g.give(lv::kGrantFairy, 1);
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(r.changed);
+    CHECK(g.flags.writes.empty());
+    for (const auto& b : lt::kBottles) CHECK(g.flags.enums.at(b.item) == lt::kLetter);
+}
+
+TEST_CASE("rogue grants: the game's store does not read a bottle's contents: contents unreadable: not offered, not given, nothing written") {
+    namespace lt = coop::host::letters;
+    Game g;
+    KitBottles(g.flags);
+    g.flags.enums.erase(lt::kBottles[3].item);   // (BottleD's contents not in the Enum table now)
+    CHECK(gr::HeldLevel(g.game, lv::kGrantFairy) == 1);
+    CHECK_FALSE(Offered(MeAfterFrame(g.game, g.link)));
+    g.flags.writes.clear();
+    const auto r = g.give(lv::kGrantFairy, 1);
+    CHECK_FALSE(r.ok);
+    CHECK_FALSE(r.changed);
+    CHECK(r.text.find("BottleD: not readable") != std::string::npos);
+    CHECK(g.flags.writes.empty());
+    CHECK(g.flags.at("PouchData.BottleA.StockNum") == 0);
+    CHECK(g.flags.at_hash(lt::kBottles[0].valid) == 0);
+}
+
+TEST_CASE("rogue grants: the game's store does not read a bottle's contents: the Enum write fails once: no bottle made, given on the next frame") {
+    namespace lt = coop::host::letters;
+    gr::SetOn(false);
+    gr::SetOn(true);
+    FakeFlags flags;
+    KitBottles(flags);
+    EnumGame game(flags);
+    FakeLink link;
+    flags.fail_next_set = true;
+    gr::Queue(lv::kGrantFairy, 1);
+    CHECK(gr::Frame(game.store, &link).empty());   // (not given: kept for the next frame)
+    CHECK(flags.at_hash(lt::kBottles[0].valid) == 0);   // (no empty bottle made)
+    CHECK(flags.at("PouchData.BottleA.StockNum") == 0);
+    CHECK(flags.enums.at(lt::kBottles[0].item) == lt::kEmpty);
+    const auto lines = gr::Frame(game.store, &link);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].rfind("rogue: grant Bottled Fairy lv 1: ", 0) == 0);
+    CHECK(lines[0].find("PARTLY") == std::string::npos);
+    CHECK(flags.enums.at(lt::kBottles[0].item) == coop::host::kBottledFairy);
+    CHECK(flags.at_hash(lt::kBottles[0].valid) == 1);
+    CHECK(flags.at("PouchData.BottleA.StockNum") == 1);
+    CHECK(gr::Frame(game.store, &link).empty());   // (given once)
+    gr::SetOn(false);
+}
+
+TEST_CASE("rogue grants: the game's store does not read a bottle's contents: Frame asks a part-given fairy again") {
+    namespace lt = coop::host::letters;
+    gr::SetOn(false);
+    gr::SetOn(true);
+    FakeFlags flags;
+    KitBottles(flags);
+    EnumGame game(flags);
+    FakeLink link;
+    flags.refuse_writes.insert(lt::kBottles[0].valid);   // (the contents and the slot unit land, IsValid does not)
+    gr::Queue(lv::kGrantFairy, 1);
+    CHECK(gr::Frame(game.store, &link).empty());   // (part given: asked again, no line yet)
+    CHECK(flags.enums.at(lt::kBottles[0].item) == coop::host::kBottledFairy);
+    CHECK(flags.at_hash(lt::kBottles[0].valid) == 0);
+    CHECK_FALSE(GameSeesFairy(flags));
+    flags.refuse_writes.clear();
+    const auto lines = gr::Frame(game.store, &link);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].rfind("rogue: grant Bottled Fairy lv 1: ", 0) == 0);
+    CHECK(lines[0].find("PARTLY") == std::string::npos);
+    CHECK(flags.at_hash(lt::kBottles[0].valid) == 1);
+    CHECK(flags.at("PouchData.BottleA.StockNum") == 1);   // (the slot unit once, not twice)
+    for (std::size_t i = 1; i < lt::kBottles.size(); ++i) CHECK(flags.at_hash(lt::kBottles[i].valid) == 0);
+    CHECK(GameSeesFairy(flags));
+    // Never given: one 'NOT given' line after kTries frames.
+    flags.refuse_writes.insert(lt::kBottles[1].valid);
+    flags.enums.at(lt::kBottles[0].item) = lt::kLetter;   // (BottleA now holds something else: the next slot)
+    gr::Queue(lv::kGrantFairy, 1);
+    std::size_t said = 0;
+    std::string last;
+    for (int i = 0; i < gr::kTries; ++i) {
+        for (const auto& l : gr::Frame(game.store, &link)) {
+            ++said;
+            last = l;
+        }
+    }
+    CHECK(said == 1);
+    CHECK(last.find("NOT given after") != std::string::npos);
     gr::SetOn(false);
 }
