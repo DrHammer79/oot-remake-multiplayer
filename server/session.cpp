@@ -812,9 +812,10 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   if (const std::uint8_t flags = lobby_mutes_of(c); flags != 0) {
     send_to_others(id, kChannelSession, LobbyMutes{c.number, flags});
   }
-  // What each player in is doing now (paused, loading, in a cutscene, typing, dead): a game sends PLAYER_STATUS only
-  // when its bits change, so a joiner (or a game back after a drop, or after a server restart) saw everyone as
-  // "here" until each changed. Split-screen players too (their status comes through their game's envelope). The
+  // What each player in is doing now (paused, loading, in a cutscene, typing, dead): a game sends PLAYER_STATUS on
+  // every change and again once a second (fix-puppet-menu-stuck-0144; a v0.14.3 game only on a change), so without
+  // this a joiner (or a game back after a drop, or after a server restart) saw everyone as "here" for up to a second,
+  // or until an old game's bits changed. Split-screen players too (their status comes through their game's envelope). The
   // bits as last relayed; 0 is every game's start for a player and is not sent.
   for (const auto& [other, oc] : connections_) {
     if (other == id || oc.state != State::joined || oc.status == 0) continue;
