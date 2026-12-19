@@ -1051,10 +1051,12 @@ public:
             // A pose wished before it became ours would set the bit again
             // in the same frame: it is no copy any more.
             std::erase_if(poses_, [a](const Pose& p) { return p.actor == a; });
-            // enemy-sync phase 1: its gate goes at the next game frame (its own AI decides again).
-            if (ungate_.size() < 64) {
-                ungate_.push_back(a);
-            }
+            // enemy-sync phase 1: its gate goes now (fix-twinrova-takeover-wait-idle-0144 R1: its own AI's first play
+            // as ours runs in this frame: a sister's busy 'Fly_Start' refused here waited for ever), and no wish list
+            // made before this release gates it again (the next one handed in was made before it too: Plays runs
+            // before Release in the walk).
+            CoopCopyGate::TheTable().Lift(a);
+            handover_.Released(a, want_seq_ + 1, SteadyMs());
             // Issue 157 (peahat autotest 2026-11-12): the Peahat's own AI
             // started 'TakeOffAnticipation' for our Link, the copy was put
             // back to 'GroundWait', and once it became ours it never tried
@@ -1096,6 +1098,7 @@ public:
         poses_ = std::move(poses);
         removes_ = std::move(removes);
         plays_ = std::move(plays);
+        ++want_seq_;  // (fix-twinrova-takeover-wait-idle-0144: wish lists made before a release gate nothing, Handover)
         // jitter-b: the time the wishes are for (Share was given that game frame's time).
         want_ms_ = CoopFrameClock::PresentAgeUs() != 0 ? CoopFrameClock::PresentAtMs() : SteadyMs();
     }
@@ -1904,7 +1907,20 @@ public:
     // the table written (its one writer).
     void GateFrame(CoopPuppet::Guest& guest, u64 now_ms) {
         CoopCopyGate::Table& gate = CoopCopyGate::TheTable();
-        for (CoopCopyGate::RefusedAsk& r : gate.Take()) {
+        std::vector<CoopCopyGate::RefusedAsk> asks = gate.Take();
+        // fix-twinrova-takeover-wait-idle-0144 R2: an ask its own AI made in the frame it became ours, refused before
+        // the lift: the new owner's stream never plays it, its AI waits for it. Played once now (issue 157's wake
+        // path, the game's play call), bosses on the brain path too.
+        for (CoopCopyGate::RefusedAsk& r : handover_.TakeFresh(asks)) {
+            wanted_.erase(r.address);
+            if (wakes_.size() < 64) {
+                ++gate_fresh_played_;
+                LOG_INFO(Core, "coop: objects: {:#x}: its own play '{}' was refused in the frame it became ours: "
+                               "played now", r.address, r.name);
+                wakes_.emplace_back(r.address, std::move(r.name));
+            }
+        }
+        for (CoopCopyGate::RefusedAsk& r : asks) {
             if (wanted_.size() < 256 || wanted_.contains(r.address)) {
                 wanted_[r.address] = {r.name, now_ms};  // issue 157: played once again if it becomes ours
             }
@@ -1922,7 +1938,7 @@ public:
         if (main_ != 0 && block_ != 0 && fresh) {  // (no block: no owner play either)
             for (const PlayWish& p : work_plays_) {
                 if (!p.gate || p.slot != 0 || gated_now_.contains(p.address) ||
-                    std::find(ungate_.begin(), ungate_.end(), p.address) != ungate_.end() ||
+                    !handover_.MayGate(p.address, want_seq_) ||
                     !Alive(guest, p.address)) {
                     continue;
                 }
@@ -1948,18 +1964,21 @@ public:
                 }
             }
         }
-        ungate_.clear();
+        handover_.Frame(now_ms);
         gate.Update(entries);
         std::erase_if(refused_name_, [this](const auto& e) { return !gated_now_.contains(e.first); });
         const u64 refused = gate.RefusedTotal();
         if (now_ms - gate_log_ms_ >= kGateLogMs &&
-            (refused != gate_refused_said_ || gate_put_back_ != gate_put_back_said_)) {
+            (refused != gate_refused_said_ || gate_put_back_ != gate_put_back_said_ ||
+             gate_fresh_played_ != gate_fresh_played_said_)) {
             gate_log_ms_ = now_ms;
             LOG_INFO(Core, "coop: objects: copies: {} own plays refused at the game's play, {} put back after "
-                           "({} gated now)",
-                     refused - gate_refused_said_, gate_put_back_ - gate_put_back_said_, gated_now_.size());
+                           "({} gated now; {} refused in the frame they became ours, played)",
+                     refused - gate_refused_said_, gate_put_back_ - gate_put_back_said_, gated_now_.size(),
+                     gate_fresh_played_ - gate_fresh_played_said_);
             gate_refused_said_ = refused;
             gate_put_back_said_ = gate_put_back_;
+            gate_fresh_played_said_ = gate_fresh_played_;
         }
     }
 
@@ -2320,13 +2339,16 @@ private:
     static constexpr u64 kGateStaleMs = 2500;  // no wish list this long (Sync::kPoseStaleUs): nothing gated
     static constexpr u64 kGateLogMs = 5000;
     std::unordered_set<u64> gated_now_;                   // the copies gated this frame
-    std::vector<u64> ungate_;                             // made ours since the last frame (Release)
     std::vector<u64> idle_gate_;       // design-150-darklink-mirror-0141 phase 2 (WantIdleGate)
     std::vector<u64> work_idle_gate_;  // ... this frame's copy (GateFrame)
     std::unordered_map<u64, std::string> refused_name_;   // the last own ask refused per copy (one note per change)
     u64 gate_put_back_ = 0;
     u64 gate_refused_said_ = 0;
     u64 gate_put_back_said_ = 0;
+    u64 gate_fresh_played_ = 0;  // fix-twinrova-takeover-wait-idle-0144 R2
+    u64 gate_fresh_played_said_ = 0;
+    CoopCopyGate::Handover handover_;  // (R1/R2) copies made ours: Release, GateFrame
+    u64 want_seq_ = 0;                 // wish lists handed in (Want)
     u64 gate_log_ms_ = 0;
     std::vector<std::pair<u64, std::string>> own_deaths_;  // row 175: copies whose own death was not covered
     std::unordered_set<u64> kept_own_;  // row 175: copies showing their own death/stun now (logged once)

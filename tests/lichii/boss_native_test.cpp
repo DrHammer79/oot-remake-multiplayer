@@ -8986,3 +8986,159 @@ TEST_CASE("fix-twinrova-hostquit-koume-hangs-0144: her own AI asks her beam at t
     CHECK(t.Totals().after_attack_puts == 0);
     CHECK(t.Totals().takeover_start_plays == 0);
 }
+
+
+// fix-twinrova-takeover-wait-idle-0144 R3 (rca-twinrova-takeover-wait-idle-0144, keep-ip36-twinrova).
+namespace {
+
+// A:12573-12583: a sister's copy after her beam: the owner's after-attack verb 40 put in, 'Wait', no attack; her
+// copy's own AI asked `own` (a copy's: skipped).
+void SisterCopyAfterBeam(Table& t, FakeGuest& g, std::int32_t own, const char* name) {
+    auto after = ActionFromRequest(GameRequest(Table::kSisterAfterAttackVerb, 0));
+    REQUIRE(after);
+    after->flags = 0;
+    t.SetOn(true, true);
+    t.SetTurns(true);
+    t.Publish({SisterAt(Role::copy, "Wait", false, 15.0f, name)});
+    const std::int32_t brain = 6;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    (void)t.OnActionVerb(kBsa, GameRequest(own, kNode), true, false);
+    t.Receive(kActor, BossBsa{3, 6, after, {}});
+    REQUIRE(t.Step(g, false, 0, kMain));
+    if (t.Step(g, true, kBlock, kMain)) {
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+    }
+    g.bytes.erase(kBlock + addr::kReqVerb);
+    (void)t.TakeNotes();
+}
+
+struct WaitRun {
+    std::vector<int> brain_at, put_at, play_at;
+    std::vector<std::string> notes;
+};
+
+// Frames [from, to) of her as ours in `anim` (`anim_after` from frame `change` on), her own AI asking `ask` each
+// frame (changed at `from` only; none when < 0).
+void WaitFrames(Table& t, FakeGuest& g, WaitRun& r, int from, int to, std::int32_t ask, const char* name,
+                const char* anim = "Wait", int change = 1 << 30, const char* anim_after = "Fly_Start") {
+    for (int frame = from; frame < to; ++frame) {
+        const HangFrame f = HangStep(t, g, SisterAt(Role::owner, frame >= change ? anim_after : anim, false, 15.0f, name));
+        std::size_t put = 0;
+        for (const std::uint64_t fn : f.functions) {
+            if (fn == kMain + addr::kSetBrainVerb) {
+                r.brain_at.push_back(frame);
+            } else {
+                CHECK(f.put_verbs.at(put++) == Table::kSisterAfterAttackVerb);
+                r.put_at.push_back(frame);
+            }
+        }
+        for (const auto& p : f.plays) {
+            CHECK(p.second == "Fly_Start");
+            r.play_at.push_back(frame);
+        }
+        r.notes.insert(r.notes.end(), f.notes.begin(), f.notes.end());
+        if (ask >= 0) {
+            (void)t.OnActionVerb(kBsa, GameRequest(ask, kNode), frame == from, false);
+        }
+    }
+}
+
+}  // namespace
+
+TEST_CASE("fix-twinrova-takeover-wait-idle-0144 R3: made ours in 'Wait' after her beam, her AI flies, her body never moves") {
+    for (const std::int32_t copy_own : {Table::kSisterFlyVerb, Table::kSisterAfterAttackVerb}) {
+        for (const char* name : {"Enemy_DungeonBoss_Koume", "Enemy_DungeonBoss_Kotake"}) {
+            CAPTURE(copy_own);
+            CAPTURE(name);
+            FakeGuest g;
+            Table t;
+            SisterCopyAfterBeam(t, g, copy_own, name);
+            WaitRun r;
+            WaitFrames(t, g, r, 0, 600, Table::kSisterFlyVerb, name);
+            CAPTURE(r.brain_at);
+            CAPTURE(r.put_at);
+            CAPTURE(r.play_at);
+            CAPTURE(r.notes);
+            // Made ours (row 325 from A:12585; 'between moves' when her copy's own AI asked verb 40, B:12909).
+            CHECK((HasNote(r.notes, "made ours mid-move (verb 40, no attack)") ||
+                   HasNote(r.notes, "made ours between moves (verb 40, no attack)")));
+            // Two F1 rounds, each two verb-40 puts then the brain call, kTakeoverStillSteps after the last call;
+            // then F2's start play at the cap, as for a mid-attack take-over.
+            REQUIRE(r.put_at.size() == 4);
+            REQUIRE(r.brain_at.size() >= 2);
+            const std::size_t first = r.brain_at.size() - 2;  // (row 325's own re-choice before them, if any)
+            for (std::size_t i = 0; i < 2; ++i) {
+                CHECK(r.put_at[2 * i] + 1 == r.put_at[2 * i + 1]);
+                CHECK(r.put_at[2 * i + 1] + 1 == r.brain_at[first + i]);
+            }
+            CHECK(r.put_at[0] >= static_cast<int>(Table::kTakeoverStillSteps));
+            CHECK(HasNote(r.notes, std::string(name) + ": made ours 3 s ago and still in 'Wait' while its AI flies: "
+                                   "its after-attack verb 40 goes in first, its AI chooses again (1 of 2)"));
+            CHECK(HasNote(r.notes, "while its AI flies: its after-attack verb 40 goes in first, its AI chooses again (2 of 2)"));
+            REQUIRE(r.play_at.size() == 1);
+            CHECK(r.play_at[0] - r.brain_at.back() == static_cast<int>(Table::kTakeoverStillSteps));
+            CHECK(t.Totals().after_attack_puts == 4);
+            CHECK(t.Totals().takeover_start_plays == 1);
+        }
+    }
+}
+
+TEST_CASE("fix-twinrova-takeover-wait-idle-0144 R3: unchanged: she leaves 'Wait', no Fly ask, a non-sister, her own beam") {
+    const auto run = [](const char* name, std::int32_t ask, int change, const char* anim_after = "Fly_Start") {
+        FakeGuest g;
+        Table t;
+        SisterCopyAfterBeam(t, g, Table::kSisterFlyVerb, name);
+        WaitRun r;
+        WaitFrames(t, g, r, 0, 600, ask, name, "Wait", change, anim_after);
+        CAPTURE(r.notes);
+        CHECK_FALSE(HasNote(r.notes, "while its AI flies"));
+        return r;
+    };
+    // Her Fly starts within 180 frames: no round, no verb 40.
+    CHECK(run("Enemy_DungeonBoss_Koume", Table::kSisterFlyVerb, 170).put_at.empty());
+    // Her own AI never asks Fly (a wait of her cycle): no round.
+    CHECK(run("Enemy_DungeonBoss_Koume", 104, 1 << 30).put_at.empty());
+    // Her own AI asks her beam itself (the pass path, A:25254): nothing put in.
+    CHECK(run("Enemy_DungeonBoss_Koume", 121, 100, "BeamAttack_Start").put_at.empty());
+    // Not a sister: no watch, no verb 40 (row 325 as before).
+    CHECK(run("Enemy_DungeonBoss_Twinrova", Table::kSisterFlyVerb, 1 << 30).put_at.empty());
+}
+
+TEST_CASE("fix-twinrova-takeover-wait-idle-0144 R3: the sisters' net: her 'choose again' in that state is the F1 form") {
+    for (const bool stuck : {true, false}) {
+        CAPTURE(stuck);
+        FakeGuest g;
+        Table t;
+        SisterCopyAfterBeam(t, g, Table::kSisterFlyVerb, "Enemy_DungeonBoss_Koume");
+        WaitRun r;
+        WaitFrames(t, g, r, 0, 20, Table::kSisterFlyVerb, "Enemy_DungeonBoss_Koume", "Wait", stuck ? 1 << 30 : 10);
+        const std::size_t puts = r.put_at.size();
+        REQUIRE(t.ChooseAgain(kActor));
+        WaitFrames(t, g, r, 20, 30, Table::kSisterFlyVerb, "Enemy_DungeonBoss_Koume", stuck ? "Wait" : "Fly_Start");
+        CAPTURE(r.notes);
+        CHECK(r.put_at.size() - puts == (stuck ? 2u : 0u));
+        CHECK(HasNote(r.notes, "while its AI flies: its after-attack verb 40 goes in first, its AI chooses again (the "
+                               "sisters' net)") == stuck);
+    }
+}
+
+TEST_CASE("review-0144-jt R3: made ours while she flies (her Fly move's own animation, A:12330): no watch, no verb 40") {
+    for (const char* anim : {"Fly", "Fly_OneTime", "Move_Attack_Charge", "Fly_Start"}) {
+        for (const std::int32_t copy_own : {Table::kSisterFlyVerb, Table::kSisterAfterAttackVerb}) {
+            CAPTURE(anim);
+            CAPTURE(copy_own);
+            FakeGuest g;
+            Table t;
+            SisterCopyAfterBeam(t, g, copy_own, "Enemy_DungeonBoss_Kotake");
+            WaitRun r;
+            WaitFrames(t, g, r, 0, 900, Table::kSisterFlyVerb, "Enemy_DungeonBoss_Kotake", anim);
+            CAPTURE(r.notes);
+            CHECK(HasNote(r.notes, "made ours"));
+            CHECK_FALSE(HasNote(r.notes, "while its AI flies"));
+            CHECK(r.put_at.empty());
+            CHECK(r.play_at.empty());
+            CHECK(t.Totals().after_attack_puts == 0);
+            CHECK(t.Totals().takeover_start_plays == 0);
+        }
+    }
+}
