@@ -5438,6 +5438,21 @@ TEST_CASE("rider-floats: the seat line every 60 frames for the whole ride") {
     CHECK(r.Said("their sample (0.00, 0.00, 0.00), apart ") >= 10);
 }
 
+TEST_CASE("rider-floats: a riding command its slot 0 never takes: given up once, their donor stays drawn") {
+    // review-0144-is: e.g. a name its AS set lacks: the game keeps its own Wait. After kHorseSeenWait (180) frames no
+    // more play calls this ride, one line, and the copy is never shown (their donor stays the body drawn).
+    RiderFloats r;
+    r.Mount();
+    r.Sample("HorseRun", 3.0f, 1.0f);
+    REQUIRE(r.Plays(r.Run(1)).size() == 1);
+    r.Run(200);
+    CHECK(r.Said("horse seat: P1's copy gave up its riding command: none taken in 180 frames (own 'Wait', theirs "
+                 "'HorseRun')") == 1);
+    CHECK(r.Plays(r.Run(120)).empty());
+    CHECK(r.Said("gave up its riding command") == 1);
+    CHECK(r.Said("P1 real Player shown on their horse copy") == 0);
+}
+
 TEST_CASE("rider-floats: switch off: no play call, no line") {
     // No horse copy is ever asked for (LICHII_COOP_HORSE_SEAT off: no host): the copy is parked as today, and no play
     // call of a riding command and no seat line ever comes, whatever their samples say.

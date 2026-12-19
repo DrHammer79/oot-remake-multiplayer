@@ -7405,6 +7405,7 @@ std::optional<Call> Director::GrabRideCall(Slot& slot, Guest& guest, bool ending
 namespace {
 constexpr int kHorseSeatEvery = 60;     // rca-epona-seat-rider-floats-0144: a seat line every this many frames, whole ride
 constexpr int kHorseReplaySay = 60;     // its own command played over the riding one: said once per this many replays
+constexpr int kHorseSeenWait = 180;     // review-0144-is: frames from the mount for its slot 0 to take a riding command
 }  // namespace
 
 // rca-epona-seat-rider-floats-0144 steps 1-2: the game's ride seats their copy (its Rider, state 1) but leaves its Player
@@ -7418,6 +7419,18 @@ constexpr int kHorseReplaySay = 60;     // its own command played over the ridin
 std::optional<Call> Director::HorsePoseCall(Slot& slot, const Target* target, Guest& guest, std::uint64_t now_ms) {
     (void)now_ms;
     if (!slot.horse_mounted) return std::nullopt;
+    // review-0144-is: its slot 0 never took a riding command (a name its AS set lacks, a hidden copy's AS not run, no
+    // riding sample): no more play calls this ride, said once; their donor stays the body drawn (HorseMounted needs
+    // horse_seen), so the copy is never left hidden with nothing drawn in its place.
+    if (slot.horse_pose_gave_up) return std::nullopt;
+    if (!slot.horse_seen && slot.horse_pose_frames > kHorseSeenWait) {
+        slot.horse_pose_gave_up = true;
+        const auto own = OwnCommand(guest, slot.actor);
+        Say("horse seat: P" + std::to_string(PlayerOf(slot.number)) + "'s copy gave up its riding command: none taken in " +
+            std::to_string(kHorseSeenWait) + " frames (own '" + own.value_or("unread") + "', theirs '" +
+            slot.horse_command.name + "'): their donor stays the body drawn this ride");
+        return std::nullopt;
+    }
     if (target != nullptr && target->anim && CoopDbno::Body::Riding(target->anim->name) &&
         target->anim->name.size() < block::kAnimCapacity) {
         slot.horse_command = *target->anim;
@@ -7450,6 +7463,7 @@ void Director::ForgetHorsePose(Slot& slot) {
     slot.horse_read_frame = 0;
     slot.horse_replays = 0;
     slot.horse_seen = false;
+    slot.horse_pose_gave_up = false;
     slot.anim_name.clear();
     slot.frame_to_set.reset();
     slot.sync_next = 0;
