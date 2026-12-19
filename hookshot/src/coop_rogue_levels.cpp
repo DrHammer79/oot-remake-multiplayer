@@ -307,6 +307,10 @@ void Finish(Levels& L) {
     L.on = false;
     L.picks = lv::Picks{};
     L.others.clear();
+    L.others_choosing = false;   // (fix-trial-pick-nav-0144: no last run's flag holds the next run's first steps)
+    L.party = pk::PartyPause{};
+    L.party_on = false;
+    L.party_line.clear();
     Log("rogue: levels off");
 }
 
@@ -489,7 +493,9 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     }
     L.was_open = open;
     // rc item 8 (owner 12-19): while any player of the run has a pick open, the whole party's world waits
-    const bool party = playing && !down && L.party.Step(open, L.others_choosing, now_ms);
+    // (my picks still queued count too: the next opens kGapMs after the last, and the party must not run between)
+    const bool picking = open || L.picker.Waiting() > 0;
+    const bool party = playing && !down && L.party.Step(picking, L.others_choosing, now_ms);
     if (party != L.party_on) {
         L.party_on = party;
         L.party_line.clear();
@@ -501,11 +507,11 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     g_party.store(party, std::memory_order_release);
     PartyHold(L, game, party);
     g_shield.store(open || party, std::memory_order_release);
-    L.picks.choosing = open;
+    L.picks.choosing = picking;
     if (run) {
         Publish(L);
         Watch(L, now_ms);
-    } else if (L.life.Now() == CoopRogueScreens::State::none && !L.screen.IsOpen() &&
+    } else if (!L.party_taken && L.life.Now() == CoopRogueScreens::State::none && !L.screen.IsOpen() &&
                L.hud_life.Now() == CoopRogueScreens::State::none && !L.hud.IsOpen() &&
                L.result_life.Now() == CoopRogueScreens::State::none && !L.result.IsOpen()) {
         Finish(L);
