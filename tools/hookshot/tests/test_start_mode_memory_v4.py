@@ -35,8 +35,8 @@ class StartModeMemory(unittest.TestCase):
 
     def test_files_and_base(self):
         self.assertEqual(sorted(re.findall(r"^diff --git a/(\S+)", self.text, re.M)),
-                         ["gpu/vk/load_default.h", "gpu/vk/vk_programs.cpp", "tests/load_default_test.cpp",
-                          "tests/test_load_marker_small_ram.py", "tests/test_saveload_warm_cache.py"])
+                         # (Longshot 4.2.0: tests/ is gone; the warm cache's check is beside the code)
+                         ["gpu/vk/load_default.h", "gpu/vk/tests/pipeline/saveload_warm_cache.cpp", "gpu/vk/vk_programs.cpp"])
         self.assertIn("patches-v4 0001-0065", self.text.split("diff --git", 1)[0])
 
     def test_old_waits_marker_not_followed(self):
@@ -54,7 +54,7 @@ class StartModeMemory(unittest.TestCase):
 
     def test_read_ahead_once_with_the_workers(self):
         raw = file_part(self.text, "gpu/vk/vk_programs.cpp")
-        self.assertRegex(raw, r"std::thread\(load_worker, i\)\.detach\(\);\n\+\s*programs_read_ahead\(\);")
+        self.assertRegex(raw, r"(?:std::thread|thread_stack::thread)\(load_worker, i\)\.detach\(\);\n\+\s*programs_read_ahead\(\);")
         self.assertIn("program_cache_path(), notes = pipe_notes_file()", self.vp)
         self.assertIn(".detach();", self.vp)
         self.assertIn("THREAD_PRIORITY_BELOW_NORMAL", self.vp)
