@@ -367,6 +367,10 @@ factors and the game's own distance). The view is also moved onto the form's bod
 same for every kind. A ZL lock-on keeps the stretch (phase 2, a guess until the owner's check: the game's own lock
 framing, scaled); `LICHII_COOP_FORM_CAMERA_LOCK_EASE=1` glides the factors back to 1 while a lock is on. Each lock's
 start and end logs `form camera: lock-on on/off` with the factors used.
+While a form holds a lock-on, the game's lock-on view (which looks from the hidden Link, who stands out toward the
+target) is also turned to the body's own bearing to the target before it is moved onto the body, so the camera no
+longer wobbles while the form moves (newer than 0.14.3); the move onto the body allows 4.5 m (was 3 m, which a capped
+ZL hold on the run passed). The form's `form view:` line ends with `lock turn mean/max deg` when it turned.
 
 ## The kill gate (P2, `lichii/hook/coop_enemy_forms_unlock.h`)
 

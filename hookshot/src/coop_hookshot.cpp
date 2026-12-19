@@ -7735,20 +7735,38 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
             // design-form-move P1 (6): while a form is live (no event), the game's view moved onto the body by
             // d = body place - Link place, both read here (Link is carried on the body a frame at a time).
             std::uint64_t shift_form = 0;
-            std::optional<double> shifted;
+            std::optional<double> shifted, turned;
             if (const auto on = CoopEnemyFormsGame::ViewActors()) {
                 shift_form = on->first;
                 BridgeGuest guest;
                 std::array<float, 3> body{}, link{};
                 double moved = 0;
                 if (guest.Read(on->first + CoopPuppet::addr::kActorPosition, body.data(), sizeof body) &&
-                    guest.Read(on->second + CoopPuppet::addr::kActorPosition, link.data(), sizeof link) &&
-                    CoopFormCamera::ShiftOnto(eye, target, body, link, CoopEnemyFormsGame::CameraEvent(), &moved)) {
-                    shifted = moved;
-                    framed = 1;
+                    guest.Read(on->second + CoopPuppet::addr::kActorPosition, link.data(), sizeof link)) {
+                    // fix-form-lockon-camera-0144: with a live lock the game's lock-on view turns with hidden Link's
+                    // bearing to the target: first turned to the body's bearing (TurnOnto), then shifted, both on a
+                    // copy, kept only when the shift is taken.
+                    const bool event = CoopEnemyFormsGame::CameraEvent();
+                    double e[3] = {eye[0], eye[1], eye[2]}, t[3] = {target[0], target[1], target[2]};
+                    double deg = 0;
+                    bool turn = false;
+                    if (const std::uint64_t lock_actor = CoopEnemyFormsGame::ViewLock(); lock_actor != 0) {
+                        std::array<float, 3> lock{};
+                        turn = guest.Read(lock_actor + CoopPuppet::addr::kActorPosition, lock.data(), sizeof lock) &&
+                               CoopFormCamera::TurnOnto(e, t, body, link, lock, event, &deg);
+                    }
+                    if (CoopFormCamera::ShiftOnto(e, t, body, link, event, &moved)) {
+                        for (int i = 0; i < 3; ++i) {
+                            eye[i] = e[i];
+                            target[i] = t[i];
+                        }
+                        shifted = moved;
+                        if (turn) turned = deg;
+                        framed = 1;
+                    }
                 }
             }
-            if (const auto line = CoopFormCamera::TheShiftLog().Step(shift_form, shifted)) {
+            if (const auto line = CoopFormCamera::TheShiftLog().Step(shift_form, shifted, turned)) {
                 LOG_INFO(Core, "coop: enemy form: {}", *line);
             }
             // Row 458 (coop_form_camera.h): a big form's camera, the game's own view stretched back and up, gliding on

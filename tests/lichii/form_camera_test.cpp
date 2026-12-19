@@ -1,6 +1,7 @@
 // Tests for the form camera's pure part (lichii/hook/coop_form_camera.cpp, row 458, design-forms-camera-458 phase 1).
 #include <doctest/doctest.h>
 
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <limits>
@@ -249,7 +250,7 @@ TEST_CASE("form camera: the glide's leaf lock (design-thread-audit U2): 4 thread
 }
 
 // design-form-move P1 (6): the game's view moved onto the body by d = body - Link (E and T both), before the stretch.
-TEST_CASE("form move P1: the view shift moves E and T by body - Link, not with an event, not over 3 m") {
+TEST_CASE("form move P1: the view shift moves E and T by body - Link, not with an event, not over 4.5 m") {
     double eye[3] = {0, 3, -5}, target[3] = {0, 1, 0};
     double moved = 0;
     REQUIRE(CoopFormCamera::ShiftOnto(eye, target, {1.0f, 0.0f, 2.0f}, {0.0f, 0.0f, 0.0f}, false, &moved));
@@ -261,10 +262,85 @@ TEST_CASE("form move P1: the view shift moves E and T by body - Link, not with a
     CHECK(moved == doctest::Approx(std::sqrt(5.0)));
     double e2[3] = {0, 3, -5}, t2[3] = {0, 1, 0};
     CHECK_FALSE(CoopFormCamera::ShiftOnto(e2, t2, {1.0f, 0.0f, 2.0f}, {0.0f, 0.0f, 0.0f}, true));  // an event
-    CHECK_FALSE(CoopFormCamera::ShiftOnto(e2, t2, {3.1f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, false));  // over 3 m
+    CHECK_FALSE(CoopFormCamera::ShiftOnto(e2, t2, {4.6f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, false));  // over 4.5 m
     CHECK_FALSE(CoopFormCamera::ShiftOnto(e2, t2, {std::nanf(""), 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, false));
     CHECK(e2[0] == 0.0);  // (untouched)
     CHECK(t2[2] == 0.0);
+}
+
+// fix-form-lockon-camera-0144: a ZL hold stands Link up to 2.5 m out (kLockCapM), height on the line, a frame behind the
+// body: 3.2 m (a capped hold, a run's frame and a slope) is still shifted (3.0 dropped it: the view jumped onto Link).
+TEST_CASE("form lock-on camera: a capped hold's Link a run's frame behind is still shifted onto the body") {
+    double eye[3] = {0, 3, -5}, target[3] = {0, 1, 0};
+    double moved = 0;
+    REQUIRE(CoopFormCamera::ShiftOnto(eye, target, {0.0f, 0.0f, 0.0f}, {0.0f, 0.8f, 3.1f}, false, &moved));
+    CHECK(moved == doctest::Approx(std::sqrt(0.64 + 3.1 * 3.1)).epsilon(1e-5));
+    CHECK(target[2] == doctest::Approx(-3.1));
+}
+
+namespace {
+// The game's lock-on view of a Link at `link` locked on `lock`: the eye 4 m behind him on the line from the target,
+// 2 m up, looking at his place 1 m up (only its yaw matters here: the bearing Link -> target).
+void LockView(const std::array<float, 3>& link, const std::array<float, 3>& lock, double eye[3], double target[3]) {
+    const double dx = lock[0] - link[0], dz = lock[2] - link[2];
+    const double l = std::hypot(dx, dz);
+    eye[0] = link[0] - dx / l * 4.0;
+    eye[1] = link[1] + 2.0;
+    eye[2] = link[2] - dz / l * 4.0;
+    target[0] = link[0];
+    target[1] = link[1] + 1.0;
+    target[2] = link[2];
+}
+}  // namespace
+
+// fix-form-lockon-camera-0144 (owner rc-0144-3): the game's lock-on view turns with hidden Link's bearing to the
+// target; Link is r out toward it from the body's place a frame old, so moving, that bearing wobbles. Turned + shifted,
+// the view is the one of a Link ON the body: its yaw is the body's bearing to the target, wherever Link stood.
+TEST_CASE("form lock-on camera: the lock-on view turned to the body's bearing, the same for every Link place") {
+    const std::array<float, 3> body{0.0f, 0.0f, 0.0f}, lock{0.0f, 0.0f, 10.0f};
+    // Link 2.5 m out toward the target, as LockPlace puts him, but from the body's place a frame ago (two wobbles).
+    const std::array<std::array<float, 3>, 3> links{{{0.0f, 0.0f, 2.5f}, {0.6f, 0.0f, 2.3f}, {-0.7f, 0.0f, 2.6f}}};
+    for (const auto& link : links) {
+        double eye[3], target[3];
+        LockView(link, lock, eye, target);
+        double deg = -1, moved = 0;
+        REQUIRE(CoopFormCamera::TurnOnto(eye, target, body, link, lock, false, &deg));
+        REQUIRE(CoopFormCamera::ShiftOnto(eye, target, body, link, false, &moved));
+        const auto yaw = CoopFormCamera::ViewYaw(eye, target);
+        REQUIRE(yaw);
+        CHECK(*yaw == doctest::Approx(0.0f).epsilon(1e-4));  // (bearing body -> lock: straight +z)
+        CHECK(target[0] == doctest::Approx(0.0).epsilon(1e-5));  // (T on the body, 1 m up)
+        CHECK(target[1] == doctest::Approx(1.0));
+        CHECK(target[2] == doctest::Approx(0.0).epsilon(1e-5));
+        CHECK(std::hypot(eye[0] - target[0], eye[2] - target[2]) == doctest::Approx(4.0));  // (the game's distance)
+        const double expect = std::fabs(std::atan2(-link[0], lock[2] - link[2])) * 180.0 / 3.14159265358979323846;
+        CHECK(deg == doctest::Approx(expect).epsilon(1e-4));
+    }
+    // Without the turn (the old view): the wobbling Link's yaw went through (the revert's picture).
+    double eye[3], target[3];
+    LockView(links[1], lock, eye, target);
+    REQUIRE(CoopFormCamera::ShiftOnto(eye, target, body, links[1], false));
+    CHECK(std::fabs(*CoopFormCamera::ViewYaw(eye, target)) > 0.05f);
+}
+
+TEST_CASE("form lock-on camera: no turn with an event, a target too close or too far, or bad input") {
+    const std::array<float, 3> body{0.0f, 0.0f, 0.0f}, link{0.5f, 0.0f, 2.5f};
+    double eye[3] = {0, 3, -5}, target[3] = {0, 1, 0};
+    CHECK_FALSE(CoopFormCamera::TurnOnto(eye, target, body, link, {0.0f, 0.0f, 10.0f}, true));    // an event
+    CHECK_FALSE(CoopFormCamera::TurnOnto(eye, target, body, link, {0.2f, 0.0f, 0.3f}, false));    // on the body
+    CHECK_FALSE(CoopFormCamera::TurnOnto(eye, target, body, link, {0.6f, 0.0f, 2.7f}, false));    // on Link
+    CHECK_FALSE(CoopFormCamera::TurnOnto(eye, target, body, link, {0.0f, 0.0f, 41.0f}, false));   // a stale read
+    CHECK_FALSE(CoopFormCamera::TurnOnto(eye, target, body, link, {std::nanf(""), 0.0f, 9.0f}, false));
+    CHECK_FALSE(CoopFormCamera::TurnOnto(nullptr, target, body, link, {0.0f, 0.0f, 10.0f}, false));
+    CHECK(eye[0] == 0.0);  // (untouched)
+    CHECK(eye[2] == -5.0);
+    CHECK(target[2] == 0.0);
+    // Link already on the body's line: a turn of 0, the view as the game placed it.
+    double e2[3] = {0, 3, -5}, t2[3] = {0, 1, 0}, deg = -1;
+    REQUIRE(CoopFormCamera::TurnOnto(e2, t2, body, {0.0f, 0.0f, 2.5f}, {0.0f, 0.0f, 10.0f}, false, &deg));
+    CHECK(deg == doctest::Approx(0.0));
+    CHECK(e2[0] == doctest::Approx(0.0));
+    CHECK(e2[2] == doctest::Approx(-5.0));
 }
 
 TEST_CASE("form move P1: the camera's yaw is the flat direction of T - E, published as an atomic") {
@@ -291,6 +367,13 @@ TEST_CASE("form move P1: one 'form view' line per form, with the shift's mean an
     REQUIRE(line);
     CHECK(*line == "form view: shift mean 0.30 max 0.40 m over 2 frames");
     CHECK_FALSE(log.Step(0, std::nullopt));
+    // fix-form-lockon-camera-0144: the lock turns, counted apart, said at the end of the line.
+    CHECK_FALSE(log.Step(0x20, 1.0, 2.0));
+    CHECK_FALSE(log.Step(0x20, 2.0, 6.0));
+    CHECK_FALSE(log.Step(0x20, 1.5));
+    const auto turned = log.Step(0, std::nullopt);
+    REQUIRE(turned);
+    CHECK(*turned == "form view: shift mean 1.50 max 2.00 m over 3 frames; lock turn mean 4.0 max 6.0 deg over 2 frames");
 }
 
 // design-forms-camera-458 phase 2 (N2 guess): the stretch stays on a lock-on; the fallback eases it to rest.
