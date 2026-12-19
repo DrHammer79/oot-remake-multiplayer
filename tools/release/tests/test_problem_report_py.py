@@ -1107,6 +1107,9 @@ class Kit(unittest.TestCase):
                 ("[hos host] warning: coop: no packets from the server for 5003 ms (round trip 40 ms, loss 0%, datagram 1392 bytes): a firewall or VPN may be dropping them", "context"),
                 ("[hos host] warning: coop: connection lost; reconnecting (nothing from the server for 10000 ms, round trip 40 ms)", "context"),
                 ("[hos host] warning: coop: host: player 2 left: Ann (timed out: no packets for 10 s)", "context"),
+                ("[hos Presentation Thread] coop: dungeon: our game started the event SpritTemple_Room12_OpenShutter: not sent (reconnecting): kept until we are back", "context"),
+                ("[hos Presentation Thread] coop: dungeon: our event SpritTemple_Room12_OpenShutter begun while not connected: not sent (its event is over)", "context"),
+                ("[hos host] coop: dungeon: our event SpritTemple_Room12_OpenShutter begun while not connected: not sent (older than 20 s)", "problem"),
                 ("[hos host] coop: bosses: En_Goma: the owner's move (verb 4) was asked again 3 times, not taken", "problem"),
                 ("[hos host] coop: pvp native: the client refused to send message type 542", "problem"),
                 ("[hos host] warning: coop: flags: a load window open for 12 s", "problem"),):
