@@ -181,7 +181,8 @@ TEST_CASE("actor events: a fall given in place of a replay its damage step never
     CHECK(WithdrawReplay(0x101e, 0x101f, kNoHitId, 1, kRec, kRec));
     CHECK_FALSE(WithdrawReplay(0x1002, 0x1000, kNoHitId, 1, kRec, kRec));  // our last write older than the tied id
     CHECK_FALSE(WithdrawReplay(0x101e, 0x101f, 0x101e, 1, kRec, kRec));    // the tied one taken
-    CHECK_FALSE(WithdrawReplay(0x101e, 0x101f, kNoHitId, 1, kRec ^ 1, kRec));  // the game's own record waits    CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, 0x1000, 1, kRec, kRec));    // taken
+    CHECK_FALSE(WithdrawReplay(0x101e, 0x101f, kNoHitId, 1, kRec ^ 1, kRec));  // the game's own record waits
+    CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, 0x1000, 1, kRec, kRec));    // taken
     CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, kNoHitId, 0, kRec, kRec));  // nothing waits
     CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, kNoHitId, 1, kRec ^ 1, kRec));  // the game's own record waits
     CHECK_FALSE(WithdrawReplay(kNoHitId, kNoHitId, kNoHitId, 1, kRec, kRec));
