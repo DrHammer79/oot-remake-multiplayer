@@ -4313,7 +4313,7 @@ public:
                 }
                 // rca-copy-hidden-torchslug-0144 (coop_copy_look.h): what the game has for a held copy, while we
                 // spectate or when it has +0x464 bit 17 (its LOD tier), so the next "not seen" names the gate.
-                const auto spectate = CoopDbno::SpectateOffset();
+                // (spectate: the watched player's offset read above for the hold, this same frame)
                 for (const CoopCopyAwake::Copy& c : copies) {
                     if (!awake.Held(c.address) ||
                         !copy_look_gate_.Want(c.address, spectate.has_value(), c.requests, *scene, server_now_us)) {
