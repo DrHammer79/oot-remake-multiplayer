@@ -1,6 +1,6 @@
 coop: v4 names the address a lost device faulted on, with RX_VK_FAULT_MAP=1 (the kit's after a device-lost crash record)
 
-Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0085. Apply with: git apply hookshot/patches-v4/0086-coop-v4-fault-map.patch
+Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0085. Apply with: git apply hookshot/patches-v4/0086-coop-v4-fault-map.patch
 
 Rows 1716 and 1618 (one install, RX 5600 XT) and 1542 (W5700): 'device lost', the GPU's fault 'read invalid at 0x42d2ce000',
 and no record says what lay at that address. reports/rca-devlost-one-game-0144.md, Diagnostic P2 (build-devlost-fault-map-0144):
@@ -25,10 +25,13 @@ and no record says what lay at that address. reports/rca-devlost-one-game-0144.m
 Cost: one callback per bind and unbind (allocation time); nothing per draw or frame; the tags are a thread-local pointer.
 NOT verified: which drivers offer VK_EXT_device_address_binding_report (AMD's Windows driver included); the start line says.
 Tests: oot-remake-multiplayer tools/hookshot/tests/test_devlost_fault_map_v4.py. Renderer only: rebuilds the exe, no game site.
+On Longshot 4.2.0: the map lines go in 42f7fa63's device_fault_report (after the address lines, VK_INCOMPLETE too);
+4.2's new give-back sites carry a tag too: pool_put's cap free (target pool), cap_free_trim (capture arena), bg_drain and
+admit_apply's dropped imports (imports), mirrors_trim's failed parts (mirrors).
 
 diff --git a/gpu/vk/fault_map.h b/gpu/vk/fault_map.h
 new file mode 100644
-index 000000000..561069c14
+index 000000000..e92742011
 --- /dev/null
 +++ b/gpu/vk/fault_map.h
 @@ -0,0 +1,188 @@
@@ -221,18 +224,18 @@ index 000000000..561069c14
 +
 +}  // namespace fault_map
 diff --git a/gpu/vk/vk_draw.cpp b/gpu/vk/vk_draw.cpp
-index b685269d9..220d89846 100644
+index b43697489..ec8f27d01 100644
 --- a/gpu/vk/vk_draw.cpp
 +++ b/gpu/vk/vk_draw.cpp
-@@ -133,6 +133,7 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
- #include "vk_dlssg.h"        // (dlssg_loaded for temporal scene gating)
- #include "xess_rules.h"      // (xess_rules::env_mode for temporal scene gating)
- #include "draw_overhead_lean.h"   // (RX_VK_DRAW_OVERHEAD_LEAN: inline draw/descriptor/pass lean guards)
+@@ -171,6 +171,7 @@ extern std::atomic<uint32_t> g_table_check_unchecked;
+ #include "vk_draw_quirks.h"   // (the draw-side driver workarounds, vk_draw_quirks.cpp)
+ #include "vk_draw_mesh_batch.h"   // (MeshBatch's switch and tally, vk_draw_mesh_batch.cpp)
+ #include "vk_draw_resolver.h"   // (the operation's resolver: draw_demands and the rest, vk_draw_resolver.cpp)
 +#include "fault_map.h"   // (Squadala: the fault-address map, RX_VK_FAULT_MAP=1 only)
  #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
  
  namespace mkwvk {
-@@ -7140,6 +7141,23 @@ void device_fault_report() {
+@@ -8829,6 +8830,23 @@ void device_fault_report() {
      for (const auto& a : addrs)
          logf("vk:   %s at %#llx (precision %#llx)", (unsigned)a.addressType < 7 ? kinds[a.addressType] : "?",
               (unsigned long long)a.reportedAddress, (unsigned long long)a.addressPrecision);
@@ -254,13 +257,13 @@ index b685269d9..220d89846 100644
 +        }
 +    }
      for (const auto& v : vendor)
-         logf("vk:   vendor: %s (code %#llx, data %#llx)", v.description, (unsigned long long)v.vendorFaultCode,
-              (unsigned long long)v.vendorFaultData);
+         logf("vk:   vendor: %.*s (code %#llx, data %#llx)", (int)sizeof v.description, v.description,
+              (unsigned long long)v.vendorFaultCode, (unsigned long long)v.vendorFaultData);
 diff --git a/gpu/vk/vk_main.cpp b/gpu/vk/vk_main.cpp
-index ef204fe5d..f17810be8 100644
+index d2d062009..e26d893ab 100644
 --- a/gpu/vk/vk_main.cpp
 +++ b/gpu/vk/vk_main.cpp
-@@ -45,6 +45,7 @@
+@@ -47,6 +47,7 @@
  #include "vk_xess.h"
  #include "vk_headset.h"
  #include "vk_reflex.h"
@@ -268,9 +271,9 @@ index ef204fe5d..f17810be8 100644
  #include "vk_antilag.h"
  #include "vk_gpu_clock.h"
  #include "pcie_link.h"   // (pcie_link_probe: the link measured once the device is made)
-@@ -278,6 +279,64 @@ bool has_extension(const std::vector<VkExtensionProperties>& all, const char* na
-     return false;
+@@ -374,6 +375,64 @@ static const char* darwin_required_feature(const VkPhysicalDeviceVulkan12Feature
  }
+ #endif
  
 +// ---- (Squadala, build-devlost-fault-map-0144; reports/rca-devlost-one-game-0144.md Diagnostic P2) The fault-address map:
 +// with RX_VK_FAULT_MAP=1 only (the kit's, after a crash record whose reason is 'device lost'), VK_EXT_debug_utils on the
@@ -333,7 +336,7 @@ index ef204fe5d..f17810be8 100644
  bool create_instance() {
      uint32_t version = VK_API_VERSION_1_0;
      if (vkEnumerateInstanceVersion) vkEnumerateInstanceVersion(&version);
-@@ -337,6 +396,10 @@ bool create_instance() {
+@@ -469,6 +528,10 @@ bool create_instance() {
          if (has_extension(all, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME))
              ext_list.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME), fse_instance = true;
  #endif
@@ -344,7 +347,7 @@ index ef204fe5d..f17810be8 100644
          without_layer = ext_list.size();
          if (dlssg_layer) dlssg_layer_instance_extensions(ext_list, all);
      }
-@@ -547,6 +610,8 @@ bool create_device() {
+@@ -712,6 +775,8 @@ bool create_device() {
      if (has_extension(exts, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME))
          logf("vk: NVIDIA draw markers: %s", dev.checkpoints ? (checkpoint_markers() ? "on (RX_VK_CHECKPOINTS=0: off)" : "extension only (ext)") : "off (RX_VK_CHECKPOINTS=0)");
      optional(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, dev.device_fault);
@@ -353,7 +356,7 @@ index ef204fe5d..f17810be8 100644
      optional(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, dev.coop_matrix);
      // (longshot) f16 pair dot products into f32 (v_dot2_f32_f16 on RADV): the software multiplies' Dot2 form, vk_coopmat.cpp
      // choose_software_form. Asked for only where that form can be tried, by its own rules (software_dot2_extension_wanted:
-@@ -680,6 +745,8 @@ bool create_device() {
+@@ -852,6 +917,8 @@ bool create_device() {
      if (dev.graphics_pipeline_library) *tail = &gpl, tail = &gpl.pNext;
      VkPhysicalDeviceFaultFeaturesEXT fault{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
      if (dev.device_fault) *tail = &fault, tail = &fault.pNext;
@@ -362,7 +365,7 @@ index ef204fe5d..f17810be8 100644
      VkPhysicalDeviceImage2DViewOf3DFeaturesEXT v2d3d{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_2D_VIEW_OF_3D_FEATURES_EXT};
      if (dev.view_2d_of_3d) *tail = &v2d3d, tail = &v2d3d.pNext;
      VkPhysicalDeviceMemoryPriorityFeaturesEXT mem_priority{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT};
-@@ -1131,6 +1198,7 @@ bool create_device() {
+@@ -1381,6 +1448,7 @@ bool create_device() {
          logf("vk: vkCreateDevice failed");
          return false;
      }
@@ -371,18 +374,34 @@ index ef204fe5d..f17810be8 100644
      // keeps the level it was made with, and frame generation keeps the kind it started with until then (framegen_hold).
      // With no room left in the menu for the row, each change runs at once, as without the level
 diff --git a/gpu/vk/vk_memory.cpp b/gpu/vk/vk_memory.cpp
-index d2f3720eb..fb83f7bb4 100644
+index d61f7400b..0e4b5a4d5 100644
 --- a/gpu/vk/vk_memory.cpp
 +++ b/gpu/vk/vk_memory.cpp
-@@ -44,6 +44,7 @@
- #include "mirror_trim.h"
+@@ -47,6 +47,7 @@
+ #include "span_segments.h"   // (longshot: SegMem's cuts, below with the admission)
  #include "lost_memory.h"   // (Squadala: the device-lost report's memory line)
  #include "free_fence.h"   // (Squadala: and its late-value line)
 +#include "fault_map.h"    // (Squadala: the fault map's give-back sites, fault_map::Scope)
  #include "wb_learn.h"
  #include "wb_cpu_words_fast.h"
  #include "mem_check.h"   // (RX_VK_MEM_CHECK: the memory sync's rules, counted)
-@@ -6634,6 +6635,7 @@ std::deque<DeadMirror> dead_mirrors;
+@@ -2182,6 +2183,7 @@ bool cap_trim_async_on() {
+     return on;
+ }
+ void cap_free_trim(uint64_t keep_bytes) {
++    const fault_map::Scope site("capture arena");   // (Squadala: the fault map's tag, 4.2's capture trim)
+     const bool async = cap_trim_async_on() && cap_free_async_on() && !cap_shutting_down.load();
+     for (;;) {
+         FreeBuf victims[16];
+@@ -5311,6 +5313,7 @@ void bg_main() {
+ 
+ /// The imports the thread made, into the table (pools_mu held); one already there makes the new one redundant
+ void bg_drain() {
++    const fault_map::Scope site("imports");   // (Squadala: the fault map's tag: imports made ahead and dropped, 4.2's)
+     std::vector<std::pair<uint64_t, Pool>> ready;
+     {
+         std::lock_guard lk(bg_mu);
+@@ -7780,6 +7783,7 @@ std::deque<DeadMirror> dead_mirrors;
  uint64_t st_retired_imports_freed = 0, st_retired_import_bytes_freed = 0;
  uint64_t dead_import_bytes = 0;   // (queued in dead_imports: still in the heap's use until the GPU is past them)
  void reap_mirrors() {   // (pools_mu held)
@@ -390,15 +409,15 @@ index d2f3720eb..fb83f7bb4 100644
      while (!dead_mirrors.empty() && dead_mirrors.front().value <= mem_completed) {
          if (env_on("RX_VK_LOG_ADDR")) {
              VkBufferDeviceAddressInfo da{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
-@@ -6644,6 +6646,7 @@ void reap_mirrors() {   // (pools_mu held)
+@@ -7790,6 +7794,7 @@ void reap_mirrors() {   // (pools_mu held)
          destroy_buffer(dead_mirrors.front().buffer, dead_mirrors.front().alloc);
          dead_mirrors.pop_front();
      }
 +    const fault_map::Scope imports_site("dead imports");   // (Squadala: the fault map's tag)
      while (!dead_imports.empty() && dead_imports.front().value <= mem_completed) {
-         destroy_import_buffer(dead_imports.front().buffer);
-         vkFreeMemory(dev.device, dead_imports.front().memory, nullptr);
-@@ -6789,6 +6792,7 @@ void memory_account_sample(uint64_t known[2]) {
+         destroy_import(dead_imports.front());   // (one release: its buffer, then its memory; its view's backing last)
+         st_retired_imports_freed++, st_retired_import_bytes_freed += dead_imports.front().bytes;
+@@ -7949,6 +7954,7 @@ void memory_account_sample(uint64_t known[2]) {
  // back where they wait (pools_mu)
  static bool import_heap_pressed = false;
  void retired_imports_give_back() {   // (pools_mu held)
@@ -406,7 +425,7 @@ index d2f3720eb..fb83f7bb4 100644
      using retired_give_back::Mode;
      const Mode mode = retired_mode();
      // (longshot) The wait (Windows AMD and Intel, retired_mode): a retired pool's import is given back once the GPU is
-@@ -7021,6 +7025,7 @@ uint64_t st_dead_import_bytes = 0;
+@@ -8188,6 +8194,7 @@ uint64_t st_dead_import_bytes = 0;
  /// (pools_mu held)
  bool imports_pressed() { return import_heap_pressed || linux_pressure_shortfall() != 0; }
  void imports_dead_give_back() {   // (pools_mu held)
@@ -414,7 +433,7 @@ index d2f3720eb..fb83f7bb4 100644
      static const bool on = env_on_or("RX_VK_DEAD_IMPORTS", 1);
      static uint64_t calls = 0;
      const retired_give_back::Mode mode = retired_mode();
-@@ -7057,6 +7062,7 @@ void imports_dead_give_back() {   // (pools_mu held)
+@@ -8224,6 +8231,7 @@ void imports_dead_give_back() {   // (pools_mu held)
               (unsigned long long)(st_dead_import_bytes >> 20));
  }
  void imports_give_back() {   // (pools_mu held)
@@ -422,7 +441,23 @@ index d2f3720eb..fb83f7bb4 100644
      while (!evicted_pools.empty() && evicted_pools.front().mapped().retired_value <= mem_completed) {
          Pool& p = evicted_pools.front().mapped();
          evicted_import_bytes -= std::min(evicted_import_bytes, p.hi - p.lo);
-@@ -7905,6 +7911,7 @@ void sparse_release() {
+@@ -8843,6 +8851,7 @@ void admit_apply(const std::vector<AdmitPlan>& plans) {
+             if (rest.size() != a.rest.size() && failures++ < 16)
+                 logf("vk: pool %#llx+%#llx: the bytes it would retire past it not imported again: not made", (unsigned long long)a.ask_lo,
+                      (unsigned long long)(a.ask_hi - a.ask_lo));
++            const fault_map::Scope site("imports");   // (Squadala: the fault map's tag, 4.2's admission)
+             for (Pool& m : rest) destroy_import(m);
+             keeps(a, true);
+             continue;
+@@ -9117,6 +9126,7 @@ bool mirrors_trim() {   // (pools_mu held; true when one was trimmed: its parts
+     for (const mirror_trim::Range& r : pick_parts) {   // (all of them first: one that fails leaves everything as it was)
+         Pool np;
+         if (!import_pool(r.lo, r.hi, np)) {
++            const fault_map::Scope site("mirrors");   // (Squadala: the fault map's tag, 4.2's mirror trim)
+             for (Pool& m : made) destroy_import(m);
+             pick->dead_since = mirror_epoch;   // (not again for a while)
+             return false;
+@@ -9773,6 +9783,7 @@ void sparse_release() {
  /// Released blocks the GPU is past: unbound from their mirror (if it is still alive and the block got no new memory since)
  /// and their memory freed. pools_mu held
  void sparse_reap() {
@@ -430,7 +465,7 @@ index d2f3720eb..fb83f7bb4 100644
      std::map<VkBuffer, std::vector<VkSparseMemoryBind>> unbind;
      std::vector<VmaAllocation> frees;
      while (!dead_blocks.empty() && dead_blocks.front().value <= mem_completed) {
-@@ -8044,6 +8051,7 @@ void shadow_free(Pool& p) {   // (pools_mu held: destroyed once the submissions
+@@ -9912,6 +9923,7 @@ void shadow_free(Pool& p) {   // (pools_mu held: destroyed once the submissions
      p.shadow_blocks.clear(), p.shadow_sparse = false, p.shadow_held = 0;
  }
  void shadows_reap() {
@@ -439,10 +474,10 @@ index d2f3720eb..fb83f7bb4 100644
          DeadShadow& d = dead_shadows.front();
          if (d.sparse) {
 diff --git a/gpu/vk/vk_texture.cpp b/gpu/vk/vk_texture.cpp
-index 56cf54bbf..9609f15d1 100644
+index 13667eca2..7a36f9afe 100644
 --- a/gpu/vk/vk_texture.cpp
 +++ b/gpu/vk/vk_texture.cpp
-@@ -58,6 +58,7 @@
+@@ -60,6 +60,7 @@
  #include "texture_tiles.h"
  #include "vk_paths.h"
  #include "free_fence.h"   // (Squadala: the late-value free fence and its device-lost line)
@@ -450,15 +485,15 @@ index 56cf54bbf..9609f15d1 100644
  
  #include <span>
  
-@@ -313,6 +314,7 @@ struct Dead {
-     uint64_t pool_key = 0;                // (a render target's image: to the pool below, with its views, not destroyed)
+@@ -334,6 +335,7 @@ struct Dead {
      std::unordered_map<uint64_t, VkImageView> view_map;
      uint64_t bytes = 0;
+     uint64_t ring = rec::ring_mark();     // (every packet that names it was written before: rec::RetiredCompleted)
 +    const char* site = fault_map::tag();   // (Squadala: the give-back site it was handed over in, for the fault map)
  };
  std::deque<Dead> dead;
  
-@@ -502,6 +504,7 @@ bool pool_take(uint64_t key, VkImage& image, VmaAllocation& allocation, std::uno
+@@ -560,6 +562,7 @@ bool pool_take(uint64_t key, VkImage& image, VmaAllocation& allocation, std::uno
      return true;
  }
  void pool_destroy(Pooled& p) {
@@ -466,7 +501,15 @@ index 56cf54bbf..9609f15d1 100644
      std::vector<VkImageView> views;
      for (auto& kv : p.views)
          if (kv.second) views.push_back(kv.second);
-@@ -1414,6 +1417,7 @@ bool bc_scratch_layout(VkCommandBuffer cmd, bool resized = false) {
+@@ -574,6 +577,7 @@ void pool_put(Dead& d) {
+     const uint64_t cap = target_pool::pressure_cap(pool_cap(), pool_pressure, pool_linux_cap, pool_floor_bytes(), pool_emergency);
+     const bool pressed = pool_emergency || pool_pressure > 0 || pool_linux_cap;
+     if (!cap || (pressed && d.bytes > cap)) {
++        const fault_map::Scope site("target pool");   // (Squadala: the fault map's tag, 4.2's pool cap)
+         std::vector<VkImageView> views;
+         for (auto& kv : d.view_map)
+             if (kv.second) views.push_back(kv.second);
+@@ -1544,6 +1548,7 @@ bool bc_scratch_layout(VkCommandBuffer cmd, bool resized = false) {
  }
  /// (every present: the scratch unused for bc_idle_seconds seconds goes with the images the GPU is done with)
  void bc_scratch_idle() {
@@ -474,7 +517,7 @@ index 56cf54bbf..9609f15d1 100644
      if (!bc_have.load(std::memory_order_relaxed) || !bc_idle_s()) return;
      std::lock_guard lk(bc_mu);
      if (!bc_have || std::chrono::steady_clock::now() - bc_used_at < std::chrono::seconds(bc_idle_s())) return;
-@@ -5150,6 +5154,7 @@ void texture_begin_recording(VkCommandBuffer upload, uint64_t value) {
+@@ -5462,6 +5467,7 @@ void texture_begin_recording(VkCommandBuffer upload, uint64_t value) {
      rec_value = value;
      // (Squadala, rows 1716 1618 1542: a recording replayed late, its value done already: what it reads goes after the next signal)
      rec_fence = free_fence(value, vk_retirement_value());
@@ -482,43 +525,43 @@ index 56cf54bbf..9609f15d1 100644
      if (rec_fence != value && new_value) late_free_late(up_rec_id, value, rec_fence - 1);
      up_used = false;
      up_astc_texels = 0;
-@@ -7368,6 +7373,7 @@ struct Compact {
+@@ -8235,6 +8241,7 @@ struct Compact {
  const Texture* present_source = nullptr;   // (what the present shows this frame: do_present holds its image and view)
  void compact_step(uint64_t completed) {
      if (!compact_on()) return;
 +    const fault_map::Scope site("compaction");   // (Squadala: the fault map's tag: its old images, the blocks its pass ends free)
      if (compact.in_pass) {
          if (compact.value > completed) return;   // (the GPU has not run the copies yet)
-         for (VkImageView v : compact.old_views) vkDestroyImageView(dev.device, v, nullptr);
-@@ -8080,6 +8086,7 @@ void texture_frame(uint64_t completed) {
-     pack_frame();   // (longshot: texture packs' decoded images, and the unused ones past the budget)
-     if (memory_refused.exchange(false, std::memory_order_relaxed)) {   // (#1879: a submit refused for want of memory since the last)
+         {
+@@ -8963,6 +8970,7 @@ void texture_frame(uint64_t completed) {
+         submit_refused = true;
          linux_entered_pressure = true;   // (every idle arena below)
+         pool_emergency = true;
 +        const fault_map::Scope site("staging arenas");   // (Squadala: the fault map's tag; the reaper's own keep theirs)
          const uint64_t freed = reap_now(UINT64_MAX, true) + reap_now(UINT64_MAX, false);
          static int told;
          if (told++ < 16)
-@@ -8097,6 +8104,7 @@ void texture_frame(uint64_t completed) {
-             return policy_rule::staging_keep(vram_usage(&used, &allowed) ? allowed : 0);
-         }();
+@@ -8994,6 +9002,7 @@ void texture_frame(uint64_t completed) {
+         const uint64_t keep_now = keep;
+ #endif
          uint64_t kept = 0;
 +        const fault_map::Scope site("staging arenas");   // (Squadala: the fault map's tag)
          const int arena_mode = tex_btree_fast_cur_mode();
          const auto arena_now = (arena_mode != 0 && !arenas.empty()) ? std::chrono::steady_clock::now()
                                                                      : std::chrono::steady_clock::time_point{};
-@@ -8208,6 +8216,7 @@ void texture_frame(uint64_t completed) {
+@@ -9108,6 +9117,7 @@ void texture_frame(uint64_t completed) {
          }
          // (longshot: on the reaper's thread, vk_vma.cpp; a vmaDestroyImage is a millisecond and more on NVIDIA's Windows
          // driver, and a turn of the camera let go of many in one present)
 +        const fault_map::Scope site(it->site ? it->site : "textures");   // (Squadala: the fault map's tag, to the reaper)
-         destroy_image_later(it->image, it->allocation, std::move(it->views), it->buffer, it->buffer_alloc, std::move(it->memory));
+         destroy_image_later(it->image, it->allocation, std::move(it->views), it->buffer, it->buffer_alloc, std::move(it->memory), it->ring);
          it = dead.erase(it);
      }
 diff --git a/gpu/vk/vk_vma.cpp b/gpu/vk/vk_vma.cpp
-index 6dcc69527..9612a18fe 100644
+index 67ebeb847..7c488ee79 100644
 --- a/gpu/vk/vk_vma.cpp
 +++ b/gpu/vk/vk_vma.cpp
-@@ -24,6 +24,7 @@
+@@ -25,6 +25,7 @@
  #endif
  #include "vram_compact.h"
  #include "free_fence.h"   // (Squadala: the device-lost report's late-value line reads the last look)
@@ -526,23 +569,23 @@ index 6dcc69527..9612a18fe 100644
  #include "vram_size_class.h"
  #include "memory_priority.h"
  #include "target_pool.h"
-@@ -427,6 +428,7 @@ struct Reaped {
-     // (by ledger, what its free gives back to the driver: its dedicated allocations' bytes. A share of a block leaves the block
+@@ -464,6 +465,7 @@ struct Reaped {
      // with VMA, and the sparse chunks' sizes are not known here: 0, so the arbiter goes on asking the other pools)
      uint64_t returns[2]{};
+     uint64_t ring = UINT64_MAX;   // (write-position rec::ring_mark at retirement/hand-over: RetiredCompleted)
 +    const char* site = fault_map::tag();   // (Squadala: the give-back site it was handed over in, for the fault map)
      /// Something of it in that ledger: its image, its buffer, or (VRAM) a sparse texture's chunks
      bool in(int l) const { return (image_bytes && ledger == l) || (buffer_bytes && buffer_ledger == l) || (l == 0 && !memory.empty()); }
  };
-@@ -436,6 +438,7 @@ uint64_t reap_image_bytes[2]{}, reap_buffer_bytes[2]{};
- uint64_t reap_peak_bytes = 0, reap_peak_count = 0, reaped_n = 0, reaped_bytes = 0, reaped_in_place = 0;
+@@ -474,6 +476,7 @@ uint64_t reap_peak_bytes = 0, reap_peak_count = 0, reaped_n = 0, reaped_bytes =
  uint64_t reap_held() { return reap_image_bytes[0] + reap_image_bytes[1] + reap_buffer_bytes[0] + reap_buffer_bytes[1]; }
  void reap(Reaped& r) {   // (destroy_image and destroy_buffer: their counts, mem_account.h, go down with them)
+     rec::RetiredCompleted retired(r.ring);
 +    const fault_map::Scope site(r.site ? r.site : "the reaper's queue");   // (Squadala: the fault map's tag)
      for (VkImageView v : r.views) vkDestroyImageView(dev.device, v, nullptr);
      if (r.image) destroy_image(r.image, r.allocation);
      if (r.buffer) destroy_buffer(r.buffer, r.buffer_alloc);
-@@ -851,6 +854,7 @@ void cap_arena_usage(uint64_t* bytes, uint64_t* used, int* blocks) {
+@@ -894,6 +897,7 @@ void cap_arena_usage(uint64_t* bytes, uint64_t* used, int* blocks) {
  /// given back is not made again: the captures past what is left take spares or buffers of their own, as before. The bytes given
  /// back
  uint64_t cap_arena_give_back() {

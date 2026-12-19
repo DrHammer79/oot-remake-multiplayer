@@ -64,11 +64,15 @@ class Patch0081(unittest.TestCase):
         i = [h for h in hunks if "+            checkpoint_grid(s.grid, first_dispatch);" in h]
         self.assertEqual(len(c), 1)
         self.assertEqual(len(i), 1)
-        self.assertRegex(c[0], r" {4}push_constants\(cmd, p, nullptr\);\n\+    checkpoint_grid")
+        # (Longshot 4.2.0 has its perf line right after push_constants)
+        self.assertRegex(c[0], r" {4}push_constants\(cmd, p, nullptr\);\n(?: [^\n]*\n)?\+    checkpoint_grid")
         self.assertRegex(i[0], r"checkpoint\(cmd, p, 'i'\);[^\n]*\n\+            checkpoint_grid")
-        self.assertIn("    const bool first_dispatch = !p.dispatched.exchange(true, std::memory_order_relaxed);"
-                      "   // (Squadala: also checkpoint_grid's)", self.added)
-        self.assertIn("    if (first_dispatch) compute_note(p.key), state_record_compute(p.key);", self.added)
+        # (Longshot 4.2.0 notes a first dispatch only for an unsegmented variant, if (p.seg.hash == 0): a segmented one is
+        # never first)
+        self.assertIn("    bool first_dispatch = false;   // (Squadala: also checkpoint_grid's; a segmented variant is never counted, "
+                      "so never first)", self.added)
+        self.assertIn("        first_dispatch = !p.dispatched.exchange(true, std::memory_order_relaxed);", self.added)
+        self.assertIn("        if (first_dispatch) compute_note(p.key), state_record_compute(p.key);", self.added)
 
     def test_report_lines_in_order(self):
         hunks = [h for h in self.text.split("\n@@") if "void checkpoints_report()" in h or "memory_lost_report();" in h]
@@ -83,7 +87,8 @@ class Patch0081(unittest.TestCase):
     def test_no_behaviour_change(self):
         self.assertEqual(sorted(self.removed), sorted([
             "struct Checkpoint { uint64_t prog; uint64_t frame; uint32_t seq; char kind; };",
-            "    if (!p.dispatched.exchange(true, std::memory_order_relaxed)) compute_note(p.key), state_record_compute(p.key);",
+            # (Longshot 4.2.0: inside its if (p.seg.hash == 0) block)
+            "        if (!p.dispatched.exchange(true, std::memory_order_relaxed)) compute_note(p.key), state_record_compute(p.key);",
         ]))
         code = "\n".join(l.split("//")[0] for l in self.added)
         for bad in ("vkCmd", "wait", "sleep", "lock_guard", "mutex", "env_on", "getenv", "std::min", "std::max", "Barrier",

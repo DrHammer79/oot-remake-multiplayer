@@ -85,7 +85,7 @@ class PatchText(unittest.TestCase):
         self.text = patch_text()
 
     def test_base_and_only_the_host_file(self):
-        self.assertIn("Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0058.", self.text)
+        self.assertIn("Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0058.", self.text)
         self.assertEqual(re.findall(r"^diff --git a/(\S+)", self.text, re.M), ["host/nvn_native.c"])
 
     def test_table_holds_the_24_end_calls_sorted(self):
@@ -156,7 +156,9 @@ static void pool_put(void *b, unsigned cls) {
     if (reenter) { void *o = reenter; reenter = NULL; cmd_release(o); }
 }
 /* the command buffer table */
-typedef struct { uint64_t owner; uint8_t *seg, *cur, *end; } cmd_rec;
+typedef struct { uint64_t owner; uint8_t *seg, *cur, *end; uint64_t *progs; } cmd_rec;   /* (progs: Longshot 4.2.0's program list, none here) */
+#define PSEEN 1
+static void rec_progs_let_go(cmd_rec *r) { (void)r; }
 static cmd_rec recs[8];
 static SRWLOCK cmd_lock = SRWLOCK_INIT;
 static uint32_t *cmd_free; static size_t ncmd_free, cap_cmd_free;

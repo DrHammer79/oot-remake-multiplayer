@@ -1,6 +1,6 @@
 coop: v4 the renderer's version line is its own sources' alone, so our updates keep the prepared shaders (bs-16)
 
-Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0060. Apply with: git apply hookshot/patches-v4/0061-coop-v4-renderer-version-own-sources.patch
+Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0060. Apply with: git apply hookshot/patches-v4/0061-coop-v4-renderer-version-own-sources.patch
 
 Row bs-16 (reports/design-build-seconds-0144.md 3.14, M30): 3 of the 4 rc first starts on the dev PC prepared all the
 shaders again (97.9 / 105.5 / 249.0 s), the fourth kept them. build-driver shaders.rs keys a preparation by the SHA-1
@@ -25,9 +25,11 @@ Still prepared again when the release text changes: the Squadala version is in L
 the shaders across every update whose renderer sources did not change.
 Tests: build-compile tests/version.rs the_renderer_fingerprint_is_its_own_sources_alone. Builder only: no game site,
 no hook, no module change. Undo: drop this patch.
+On Longshot 4.2.0: 4.2.0 (#4115) adds plan::Inputs.api_version (MKWVK_API_VERSION from the API headers, for vk_main.cpp and
+host/rx_backend.c): kept beside renderer_version; vk_version.cpp still takes renderer_version alone.
 
 diff --git a/builder/crates/build-compile/src/generated/version.rs b/builder/crates/build-compile/src/generated/version.rs
-index 26f502d7b..fb6ce7d4a 100644
+index a1f15629e..8da49515b 100644
 --- a/builder/crates/build-compile/src/generated/version.rs
 +++ b/builder/crates/build-compile/src/generated/version.rs
 @@ -44,10 +44,24 @@ pub fn release(root: &Path, env: Option<&str>) -> String {
@@ -54,7 +56,7 @@ index 26f502d7b..fb6ce7d4a 100644
 -    for top in SOURCES {
 +    for &top in tops {
          let base = root.join(top);
-         let Ok(files) = build_core::fsx::files_under(&base) else { continue };
+         let Ok(files) = build_base::fsx::files_under(&base) else { continue };
          for rel in files {
 @@ -84,7 +98,18 @@ pub fn crlf_to_lf(data: &[u8]) -> Vec<u8> {
  
@@ -77,32 +79,22 @@ index 26f502d7b..fb6ce7d4a 100644
  }
  
 diff --git a/builder/crates/build-compile/src/host_sources_tests.rs b/builder/crates/build-compile/src/host_sources_tests.rs
-index ea0524ea2..8e4cc7fc5 100644
+index e283d87f2..714ec5e4b 100644
 --- a/builder/crates/build-compile/src/host_sources_tests.rs
 +++ b/builder/crates/build-compile/src/host_sources_tests.rs
-@@ -112,8 +112,15 @@ fn the_game_s_cpp_is_compiled_as_cpp_and_only_from_game() {
-             native_cpu: None,
-             nm: None,
-         };
--        let i =
--            Inputs { options: &o, tc: &tc, layout: &l, version: "-DV".into(), shader_stamp: None, vk_pgo: Pgo::Off };
-+        let i = Inputs {
-+            options: &o,
-+            tc: &tc,
-+            layout: &l,
-+            version: "-DV".into(),
+@@ -132,6 +132,7 @@ fn the_game_s_cpp_is_compiled_as_cpp_and_only_from_game() {
+             layout: &l,
+             version: "-DV".into(),
+             api_version: "-DA".into(),
 +            renderer_version: "-DR".into(),
-+            shader_stamp: None,
-+            vk_pgo: Pgo::Off,
-+        };
-         let mut p = Plan::default();
-         plan_host(&i, &mut p, &host, &posix, &[], &[]).unwrap();
-         let unit = |rel: &str| p.units.iter().find(|u| u.source == root.join(rel)).unwrap_or_else(|| panic!("{rel}"));
+             shader_stamp: None,
+             vk_pgo: Pgo::Off,
+         };
 diff --git a/builder/crates/build-compile/src/lib.rs b/builder/crates/build-compile/src/lib.rs
-index b1f9d3b67..973bdf055 100644
+index 73afc6b10..e664c7986 100644
 --- a/builder/crates/build-compile/src/lib.rs
 +++ b/builder/crates/build-compile/src/lib.rs
-@@ -453,6 +453,12 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
+@@ -525,6 +525,12 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
      let describe = generated::version::describe(&o.root, o.settings.version.as_deref());
      r.log(format!("version: {describe}"));
      let version = generated::version::define(&describe);
@@ -115,59 +107,53 @@ index b1f9d3b67..973bdf055 100644
      let renderer = !matches!(o.mode, Mode::GameOnly);
      let shader_stamp = if renderer {
          generated::gen_shaders::check(&o.root)?;
-@@ -478,7 +484,7 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
-     } else {
+@@ -551,7 +557,8 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
          o.settings.vk_pgo.clone()
      };
--    let inputs = plan::Inputs { options: o, tc: &tc, layout: &l, version, shader_stamp, vk_pgo };
-+    let inputs = plan::Inputs { options: o, tc: &tc, layout: &l, version, renderer_version, shader_stamp, vk_pgo };
+     let api_version = generated::version::api_define(&o.root).at(o.root.join("gpu/vk/vk_api.h"))?;
+-    let inputs = plan::Inputs { options: o, tc: &tc, layout: &l, version, api_version, shader_stamp, vk_pgo };
++    let inputs =
++        plan::Inputs { options: o, tc: &tc, layout: &l, version, api_version, renderer_version, shader_stamp, vk_pgo };
      let p = plan::plan(&inputs)?;
      for n in &p.notes {
          r.log(n.as_str());
 diff --git a/builder/crates/build-compile/src/plan.rs b/builder/crates/build-compile/src/plan.rs
-index 2a0a961fc..15f477213 100644
+index f12bdcc17..9b87fbad0 100644
 --- a/builder/crates/build-compile/src/plan.rs
 +++ b/builder/crates/build-compile/src/plan.rs
-@@ -198,8 +198,10 @@ pub struct Inputs<'a> {
+@@ -205,10 +205,12 @@ pub struct Inputs<'a> {
      pub tc: &'a Toolchain,
      /// The folders.
      pub layout: &'a Layout,
 -    /// The version line's define.
 +    /// The version line's define (`host/version.c`).
      pub version: String,
+     /// The renderer interface's version's define (`MKWVK_API_VERSION`), for the two files that compare it.
+     pub api_version: String,
 +    /// The renderer's version line's define (`gpu/vk/vk_version.cpp`: its own sources' fingerprint, patch 0061).
 +    pub renderer_version: String,
      /// The shader translator's stamp (when the renderer is built).
      pub shader_stamp: Option<String>,
      /// The renderer's profile: `RX_VK_PGO`'s, else the committed one this compiler reads (vk_profile.rs).
-@@ -777,7 +779,7 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
+@@ -834,7 +836,7 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
          let mut f = [vf.clone(), pgo_flags.clone()].concat();
          match base.as_str() {
              "vk_shader.cpp" => f.push(shader_stamp.clone()),
 -            "vk_version.cpp" => f.push(i.version.clone()),
 +            "vk_version.cpp" => f.push(i.renderer_version.clone()),
+             "vk_main.cpp" => f.push(i.api_version.clone()),
              "vk_dlss.cpp" => f.extend(ngx_flags.iter().cloned()),
              "vk_fsr4.cpp" => f.extend(fsr_flags.iter().cloned()),
-             "vk_xess.cpp" => f.extend(xess_flags.iter().cloned()),
-@@ -1107,7 +1109,15 @@ mod tests {
-             nm: None,
-         };
-         let l = Layout::of(&o);
--        plan(&Inputs { options: &o, tc: &tc, layout: &l, version: "-DV".into(), shader_stamp: None, vk_pgo: Pgo::Off })
-+        plan(&Inputs {
-+            options: &o,
-+            tc: &tc,
-+            layout: &l,
-+            version: "-DV".into(),
+@@ -1223,6 +1225,7 @@ mod tests {
+             tc: &tc,
+             layout: &l,
+             version: "-DV".into(),
 +            renderer_version: "-DR".into(),
-+            shader_stamp: None,
-+            vk_pgo: Pgo::Off,
-+        })
-     }
- 
-     #[test]
+             api_version: "-DA".into(),
+             shader_stamp: None,
+             vk_pgo: Pgo::Off,
 diff --git a/builder/crates/build-compile/tests/version.rs b/builder/crates/build-compile/tests/version.rs
-index ab0cc7eb5..c22f2800d 100644
+index ab0cc7eb5..8a54378cd 100644
 --- a/builder/crates/build-compile/tests/version.rs
 +++ b/builder/crates/build-compile/tests/version.rs
 @@ -2,7 +2,7 @@
@@ -204,7 +190,7 @@ index ab0cc7eb5..c22f2800d 100644
 +    assert!(describe_renderer(&d, Some(&"v".repeat(200))).len() <= 80);
 +}
 diff --git a/docs/dev/developing.md b/docs/dev/developing.md
-index 7012b3f7b..922255de8 100644
+index 6f9ac1027..c736fd243 100644
 --- a/docs/dev/developing.md
 +++ b/docs/dev/developing.md
 @@ -42,8 +42,9 @@ Each stage is cached by exactly what makes it, and no key holds a path, the buil
@@ -220,7 +206,7 @@ index 7012b3f7b..922255de8 100644
    units of the functions it changes; a change to the lifter lifts every unit, and only the units whose text changed
    are written, so only those compile.
 diff --git a/gpu/vk/vk_version.cpp b/gpu/vk/vk_version.cpp
-index 87d1b080c..8f51e1732 100644
+index 87d1b080c..e3dd71d50 100644
 --- a/gpu/vk/vk_version.cpp
 +++ b/gpu/vk/vk_version.cpp
 @@ -1,6 +1,7 @@

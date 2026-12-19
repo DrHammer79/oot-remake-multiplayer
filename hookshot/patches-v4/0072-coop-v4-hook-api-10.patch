@@ -1,6 +1,6 @@
 coop: v4 PR 10: players.primary / player.role in the engine
 
-Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0071. Apply with: git apply hookshot/patches-v4/0072-coop-v4-hook-api-10.patch
+Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0071. Apply with: git apply hookshot/patches-v4/0072-coop-v4-hook-api-10.patch
 
 design-longshot-hook-api r15, section 8 row 10 and section 3.3 (built by build-hook-api-prs-0144-2). One engine concept
 instead of co-op's 11 one-Link sites: the primary Link (who owns PlayerStatus, the saved place, the HUD and the id slot)
@@ -24,10 +24,10 @@ Not in this patch: the area queries (coop.areaOwnLink) still go by co-op's own s
 any mod's extra Player needs a layout not read yet. With no mod naming a Player, nothing changes.
 
 diff --git a/game/crates/api/src/services/mod.rs b/game/crates/api/src/services/mod.rs
-index c9d1ea757..ca9e33791 100644
+index 38a671a67..fb08c3a6b 100644
 --- a/game/crates/api/src/services/mod.rs
 +++ b/game/crates/api/src/services/mod.rs
-@@ -72,6 +72,7 @@ pub mod mods_host;
+@@ -77,6 +77,7 @@ pub mod mods_host;
  pub mod native;
  pub mod native_hooks;
  pub mod native_input;
@@ -150,10 +150,10 @@ index 000000000..e29a1f978
 +    }
 +}
 diff --git a/game/crates/game-core/src/actors/writes.rs b/game/crates/game-core/src/actors/writes.rs
-index d1766381e..0d0147fc0 100644
+index 4d4fa6ae1..0ddcfeb87 100644
 --- a/game/crates/game-core/src/actors/writes.rs
 +++ b/game/crates/game-core/src/actors/writes.rs
-@@ -1211,6 +1211,7 @@ mod tests {
+@@ -1295,6 +1295,7 @@ mod tests {
  
      /// His air peak as his update's site samples it (`crate::player::seen`).
      fn peak_sampled(k: u64) -> Option<f32> {
@@ -162,10 +162,10 @@ index d1766381e..0d0147fc0 100644
          crate::player::air_peak(actor(k))
      }
 diff --git a/game/crates/game-core/src/debug.rs b/game/crates/game-core/src/debug.rs
-index fe23cf03d..1f24e9ea1 100644
+index 277937a5b..ca367aee4 100644
 --- a/game/crates/game-core/src/debug.rs
 +++ b/game/crates/game-core/src/debug.rs
-@@ -508,6 +508,11 @@ pub fn player_update(g: &mut GuestCtx<'_>, actor: u64) {
+@@ -608,6 +608,11 @@ pub fn player_update(g: &mut GuestCtx<'_>, actor: u64) {
      if !is_link(actor, components) {
          return;
      }
@@ -178,10 +178,10 @@ index fe23cf03d..1f24e9ea1 100644
      crate::session::note_player_seen();
      if !travel::event_playing() {
 diff --git a/game/crates/game-core/src/player.rs b/game/crates/game-core/src/player.rs
-index a54464434..21c6413ef 100644
+index df46cef42..c891fd254 100644
 --- a/game/crates/game-core/src/player.rs
 +++ b/game/crates/game-core/src/player.rs
-@@ -101,7 +101,12 @@ pub fn progress(tokens: Option<u32>, pieces: Option<u32>) {
+@@ -147,7 +147,12 @@ pub fn progress(tokens: Option<u32>, pieces: Option<u32>) {
  }
  
  /// Link's update, after its checks (`game_player_seen`): his actor, his air peak as his own thread has it, and now.
@@ -191,24 +191,24 @@ index a54464434..21c6413ef 100644
 +    if host_sys::players::role(actor) != host_sys::players::Role::Primary {
 +        return;
 +    }
-     ACTOR.store(actor, Ordering::Relaxed);
+     with_seen(|l| l.actor.store(actor, Ordering::Relaxed));
      sample_air_peak(actor);
-     SEEN_NS.store(host_sys::time::now_ns(), Ordering::Release);
-@@ -323,6 +328,13 @@ pub fn actor() -> Option<u64> {
-     now_actor()
+     with_seen(|l| l.ns.store(host_sys::time::now_ns(), Ordering::Release));
+@@ -820,6 +825,13 @@ pub fn attention() -> Option<Attention> {
+     Some(Attention { target, kind })
  }
  
++
 +/// `players.primary()` (PR 10): the Link that owns PlayerStatus, the saved place, the HUD and the id slot, while he
 +/// is present: [`actor`], which another player's Player never becomes ([`seen`]).
 +#[must_use]
 +pub fn primary() -> Option<u64> {
 +    now_actor()
 +}
-+
  /// Link now (`game_player_read`). When he is not present, the position and velocity are not read; life, rupees and
  /// facing are read from the game's flags whenever they exist (they hold the save's values in menus and loads too).
  #[must_use]
-@@ -348,6 +360,15 @@ pub fn read() -> Player {
+@@ -845,6 +857,15 @@ pub fn read() -> Player {
      p
  }
  
@@ -224,7 +224,7 @@ index a54464434..21c6413ef 100644
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -378,6 +399,21 @@ mod tests {
+@@ -882,6 +903,22 @@ mod tests {
          }
      }
  
@@ -234,19 +234,20 @@ index a54464434..21c6413ef 100644
 +        let other = 0x0dea_d000u64;
 +        assert!(host_sys::players::set_role(other, host_sys::players::Role::LocalExtra));
 +        seen(other);
-+        assert_ne!(ACTOR.load(Ordering::Relaxed), other, "a local extra player's update is not the primary Link's");
++        let last = || with_seen(|l| l.actor.load(Ordering::Relaxed));
++        assert_ne!(last(), other, "a local extra player's update is not the primary Link's");
 +        assert!(host_sys::players::set_role(other, host_sys::players::Role::Remote));
 +        seen(other);
-+        assert_ne!(ACTOR.load(Ordering::Relaxed), other);
++        assert_ne!(last(), other);
 +        assert!(host_sys::players::set_role(other, host_sys::players::Role::Primary));
 +        seen(other);
-+        assert_eq!(ACTOR.load(Ordering::Relaxed), other, "unnamed: the game's own again");
++        assert_eq!(last(), other, "unnamed: the game's own again");
 +    }
 +
      #[test]
      fn link_is_his_vtable_and_his_movement_pointing_back() {
          link();
-@@ -435,6 +471,7 @@ mod tests {
+@@ -939,6 +976,7 @@ mod tests {
          const LIFE: u64 = 0x8020_0000;
          const LIFE_CLASS: u64 = 0x8030_0000;
          const PLAYER: u64 = 0x8040_0000;
@@ -255,10 +256,10 @@ index a54464434..21c6413ef 100644
          fake::map(LIFE, 0x2000);
          fake::map(PLAYER, 0x2000);
 diff --git a/game/crates/host-sys/src/lib.rs b/game/crates/host-sys/src/lib.rs
-index cc8898b38..69351cfe2 100644
+index cb365e356..550cc5789 100644
 --- a/game/crates/host-sys/src/lib.rs
 +++ b/game/crates/host-sys/src/lib.rs
-@@ -136,6 +136,8 @@ pub mod options;
+@@ -144,6 +144,8 @@ pub mod options;
  pub mod input;
  /// Keys and pads a built-in mod claims (PR 9).
  pub mod input_claim;

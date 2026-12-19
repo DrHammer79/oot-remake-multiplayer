@@ -1,6 +1,6 @@
 coop: v4 boss hands wrap (v3 0099): Bongo Bongo's hand and body message handlers to the module (coop.wrap.bossHand 60, bossBody 61)
 
-Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0069. Apply with: git apply hookshot/patches-v4/0076-coop-v4-boss-hands-wrap.patch
+Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0069. Apply with: git apply hookshot/patches-v4/0076-coop-v4-boss-hands-wrap.patch
 
 build-boss-rooms-0144-3 (design-boss-part-targets P6b on v4): the body's owner's game decides Bongo Bongo's hand orders and
 each hand's owner's game its answers. Two game functions carry them; each is a wrap site (patches-v4 0014's shape,
@@ -15,10 +15,10 @@ kit without this patch keeps the body's owner for both hands. Each signature is 
 main (checked on its flat image; no relative words). Rebuilds the game.
 
 diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
-index 80d483ef7..9d7010df0 100644
+index 3dda666a5..b40a1a386 100644
 --- a/builder/crates/sites/tests/site_owners.txt
 +++ b/builder/crates/sites/tests/site_owners.txt
-@@ -381,6 +381,8 @@ coop.wrap.bossShield	core
+@@ -449,6 +449,8 @@ coop.wrap.bossShield	core
  coop.wrap.horseLastRidden	core
  coop.wrap.horseCopyOwned	core
  coop.wrap.horseRegister	core
@@ -28,10 +28,10 @@ index 80d483ef7..9d7010df0 100644
  coop.wrap.paneBody	core
  coop.wrap.paneAlias	core
 diff --git a/game/sites/sites.toml b/game/sites/sites.toml
-index 039a6109f..400d9d667 100644
+index d070e42bb..bd2e00ca8 100644
 --- a/game/sites/sites.toml
 +++ b/game/sites/sites.toml
-@@ -5087,6 +5087,34 @@ signature_offset = 0x34
+@@ -5933,6 +5933,34 @@ signature_offset = 0x34
  signature = "aa0003f3 910023e1 910043e2"   # (three words, unique in build e0f3ccfa)
  builds.e0f3ccfa = { fn = "f_82e5d170" }
  
@@ -67,10 +67,10 @@ index 039a6109f..400d9d667 100644
  # lift's C hooks). Each v3 `Lifter.after` text is an `after` site here, a v3 goto out of one is a `jump` site, a v3
  # `Lifter.unless` is a `replace` (its instruction made in C when the guard does not hold). The handlers are in
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
-index 40b74ca27..a662f0589 100644
+index 576f9af68..5ab75952b 100644
 --- a/host/coop_bridge.c
 +++ b/host/coop_bridge.c
-@@ -1060,6 +1060,8 @@ COOP_WRAPPER(13)
+@@ -1085,6 +1085,8 @@ COOP_WRAPPER(13)
  COOP_WRAPPER(48)
  /* coop.wrap.horse* (patches-v4 0069 = v3 0095): the horse guard, the game's last-ridden link, owned copy and owned register. */
  COOP_WRAPPER(56) COOP_WRAPPER(57) COOP_WRAPPER(58)

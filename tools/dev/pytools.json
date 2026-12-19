@@ -114,6 +114,7 @@
   {"name": "This PC's pad numbers (Longshot patch 0050, patches-v4 0029) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_pad_numbers.py", "-v"], "cost": 9.5},
   {"name": "Release logs hold back repeated stats (Longshot patch 0084, patches-v4 0039) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_log_quiet.py", "-v"], "cost": 5.8},
   {"name": "Split screen shapes on v4 (patches-v4 0029, from 0047) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_split_shapes_v4.py", "-v"], "cost": 5.7},
+  {"name": "Host save on v4 (patches-v4 0022) text checks", "area": "hookshot", "run": ["python", "tools/hookshot/coop_save_remount_test.py", "--v4-text"], "cost": 0.3},
   {"name": "Window place over Longshot's own restart (patches-v4 0032) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_coop_window_rect_v4.py", "-v"], "cost": 1.8},
   {"name": "Insert menu pads behind other windows on v4 (patches-v4 0058, from v3 0039) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_menu_pads_behind_v4.py", "-v"], "cost": 1.0},
   {"name": "Chat box mouse wheel on v4 (patches-v4 0063) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_chat_wheel_v4.py", "-v"], "cost": 1.0},
