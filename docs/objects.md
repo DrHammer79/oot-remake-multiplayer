@@ -66,7 +66,25 @@ Watching the list stands in for hooking 0x372a70: an actor made by a create show
 
 ### States seen
 
-4 for every awake actor. The Gold Skulltula went to **6** while Link was about 25 m away and left the list later, with life still 1 before that; whether 6 is asleep or out of range, and why it was then removed, is not known.
+Read by disassembly (design-enemy-copy-awake-0145, 2026-12-18 and 2026-12-19) and the tester pairs of 2026-12-18 / 12-19. The addresses are named in `lichii/hook/coop_copy_awake.h` (docs only: co-op calls none of them).
+
+- **4: present.** Every awake actor, and also one the game far-skips (below, "Why a present actor stands still"): its state stays 4 and its +0x30 stays 0.
+- **6: asleep, for a set of reasons.** The u32 at actor +0x30 bits 0-9 is a sleep reason mask; the actor is in state 6 while any bit is set, and each reason is cancelled on its own. RequestSleep main+0x99230 `(actor, reason)` sets bit `reason` (`lsl w10,1,reason`, cas on +0x30, then vtable +0xf0); main+0x9f550 is the deferred ask (it writes +0x4ac).
+- **The reasons seen in code: 3, 7 and 9.** Reason 3 is the range sleep: the placement range pass main+0x1a7710 asks RequestSleep(actor, 3) at main+0x1a7b44 on every frame while actor +0x4a8 bit 9 ("out of range") is set. Reasons 7 and 9 are asked at main+0x1a8228 in the pass's pre-check main+0x1a7d30 (9 needs placement +0x98 bit 6 set and bit 22 clear). The range is the placement's own (main+0x1aaba0), not a fixed 25 m: tester pairs at 16 to 125 m saw no range sleeper at all.
+- **The wake.** main+0x94f30 `(actor, reason mask, context*)` clears the bits (cas), refuses an actor whose delete was asked, tells the manager (main+0xb3db0) and calls vtable +0xf8 for each cleared reason; main+0xc0fbb0 `(actor, context*, reason)` is `b 0x94f30` with the mask `1 << reason`.
+- **Bit 16 of +0x30: delete asked.** main+0xa6490 `(actor, reason)` is the game's DELETE request, not a wake; reason 3 is the range unload (main+0x1a4c6c `mov w1,#3; bl 0xa6490`). Co-op calls it only with reason 0, to remove an actor on purpose (taken pickups, rolls, drops), and watches the game's own ones through patch 0007's DELETE_REQUEST event.
+- The first note here (a Gold Skulltula went to 6 at about 25 m and later left the list with life 1) fits a range sleep (reason 3) and a range unload (delete reason 3); it was not read again.
+
+### Why a present actor stands still
+
+A copy 20 to 60 m away that its owner fights can stand still in our game while it is present (state 4, +0x30 0): its Life step does not take a change and its slot stays busy. That is not a sleep. It is the game's own level of detail for the actor (design-enemy-copy-awake-0145, 2026-12-19 a; tester line `gated (requests 0x2e241)`):
+
+- **The LOD flags.** u16 at `[[actor+0x270]+0xb0]+0xc4`, written each frame by the LOD pass (main+0x369b0c, and its copy main+0x3b54d30): bits 0-3 are the result of the judge's virtual +0x48 (judge = [pass manager+0x950]); bits 4 and 12 come from the same result. The judge works for OUR game; the actor reads no Player or camera itself.
+- **Two tests, two requests.** The actor's own pre-calc (actor vtable 0x4b25e18 +0x190 = main+0x2c1bbb0) reads the flags at two tests, each adding a request to the actor's request tree (+0x468; add main+0x12e210 `(actor, key, mask)`, remove main+0x20f7b0 `(actor, key)`; +0x464 is the OR of all masks, rebuilt at main+0x12ca24):
+  1. main+0x2c1bc10 `ldrh w9,[x20,#0xc4]; bics wzr,#6,w9; b.ne 0x2c1bd14`: flag bits 1 AND 2 set -> request key **0x248e9a85** (the calc skip), mask 0x1 or 0x201 (added at 0x2c1be18 / 0x2c1bf28 / 0x2c1c00c; "is on" = actor +0x6a4 bits 16-17). Not set -> the exit 0x2c1bd14, which removes the request when it is on.
+  2. main+0x12bac8 `ldrh w8,[x21,#0xc4]; tbz w8,#4,0x12c3e0` (in main+0x12ba80, called at 0x2c1c044): flag bit 4 set -> request key **0x69eb5887**, mask 0xe040 plus flag bits (0x12c298-0x12c2e4; kept at component +0xc0). Clear -> the exit 0x12c3e0 (base mask 0: the request is removed at 0x12d6b0 when nothing else is set).
+- **What the masks do.** +0x464 bits 0-1 send the actor's calc (vtable +0x198 = main+0x2c1d740; test at 0x2c1d77c) down its short path at main+0x2c1d780, which holds neither the Life step (its only call: main+0x2c1ddbc) nor the BSA update (its only call: main+0x2c1e33c); bits 0xC4 gate the BSA update itself. So 0x2e241 = 0x201 (the calc skip) | 0x2e040 (the level request, with 0x20000 from flag bit 8).
+- **The two event sites (Hookshot patch 0101, patches-v4 0087).** At test 1 (world event 10 CALC_SKIP_ASK) and test 2 (world event 11 LEVEL_SKIP_ASK), only while the module's held count is not 0: `a` = the actor, `b` = a u32 holding 0. Set to 1 (a copy held awake, `coop_copy_awake.h`): the pre-calc takes that test's own "not far" exit (0x2c1bd14 / 0x12c3e0) with w9 / w8 = the flags as read. Nothing is written into the game and no wake is called: the game's own exits remove a request that is on, and a release is the module no longer answering (the next frame's tests add the requests again). The emulator has no events: there far copies stand still as the game says.
 
 ## The projectile actors
 
