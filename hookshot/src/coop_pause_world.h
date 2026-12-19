@@ -247,20 +247,32 @@ static_assert(!PageAsks(false, false, false, false), "nothing let go yet: no pag
 static_assert(PageAsks(false, false, true, false), "a menu that let its hold go: the page latches (world ran yes)");
 static_assert(PageAsks(false, true, false, true), "our drive / an event's menu: as before");
 static_assert(!PageAsks(true, false, true, true), "spent: never");
-// fix-title-save-and-fade-0144 item 1 (reports/rca-title-save-yes-world-stopped-2-0144.md): the game's reopen of the +
-// menu it closed under System's hold (a Save's yes), one rule for every way in: `gone_us` the stamp (the pages closing
-// under the latch, or the latch gone with the menu; module), within kTripMaxUs, the + menu in front, and back by a rising
-// edge (`menu_rose`: after a "no menu" read, long or short) or, kind never none, the pages opening again (state 0 / 1).
-constexpr bool ReopenSeen(std::uint64_t gone_us, std::uint64_t now_us, MenuKind k, bool menu_rose, bool pages_fresh,
-                          int pages_state) {
-    return k == MenuKind::kMenu && gone_us != 0 && now_us >= gone_us && now_us - gone_us <= kTripMaxUs &&
-           (menu_rose || (pages_fresh && (pages_state == 0 || pages_state == 1)));
+// fix-title-save-and-fade-0144 item 1, fix-title-save-yes-world-stopped-3-0144 (reports/rca-title-save-yes-world-stopped-4-0144.md):
+// the game's reopen of the + menu it closed (a Save's yes), ONE way: `gone_us` the stamp (the + menu's pages closing,
+// state 3, no title, no drive; or the latch gone with the menu; module), within kTripMaxUs (TripPending), the + menu in
+// front and its pages opening again (state 0 / 1). A kind edge alone never is: the close fade's kMenu read can come after
+// the pages went quiet and BEFORE the save screen (keep-ip38-title save-game-out-B 25169), the real reopen after it.
+constexpr bool TripPending(std::uint64_t gone_us, std::uint64_t now_us) {
+    return gone_us != 0 && now_us >= gone_us && now_us - gone_us <= kTripMaxUs;
 }
-static_assert(ReopenSeen(100, 200, MenuKind::kMenu, true, false, -1), "back after a 'no menu' read");
-static_assert(ReopenSeen(100, 200, MenuKind::kMenu, false, true, 0), "kind never none: the pages open again");
-static_assert(!ReopenSeen(100, 200, MenuKind::kMenu, false, true, 2), "still open: no reopen");
-static_assert(!ReopenSeen(0, 200, MenuKind::kMenu, true, true, 0), "no stamp: a new menu");
-static_assert(!ReopenSeen(100, 100 + kTripMaxUs + 1, MenuKind::kMenu, true, false, -1), "too late: a new menu");
+// (review-0144-ki: the pages' screen updates on the game's worker threads, the module reads once a frame: a 0 -> 2 between
+// two reads is still the reopen. `opened_us` the last pages read in state 0 / 1 (PagesSeen); after the stamp = opened again)
+constexpr bool ReopenSeen(std::uint64_t gone_us, std::uint64_t now_us, MenuKind k, bool pages_fresh, int pages_state,
+                          std::uint64_t opened_us = 0) {
+    return k == MenuKind::kMenu && TripPending(gone_us, now_us) &&
+           ((pages_fresh && (pages_state == 0 || pages_state == 1)) || opened_us > gone_us);
+}
+static_assert(ReopenSeen(100, 200, MenuKind::kMenu, true, 2, 150), "opened after the stamp, read already open: the reopen");
+static_assert(!ReopenSeen(100, 200, MenuKind::kMenu, true, 2, 90), "opened before the stamp (the menu's first open): no reopen");
+static_assert(ReopenSeen(100, 200, MenuKind::kMenu, true, 0), "the pages open again: the reopen");
+static_assert(ReopenSeen(100, 200, MenuKind::kMenu, true, 1), "the pages open again: the reopen");
+static_assert(!ReopenSeen(100, 200, MenuKind::kMenu, false, 3), "the + menu risen alone, pages stale: no reopen");
+static_assert(!ReopenSeen(100, 200, MenuKind::kMenu, false, 0), "stale pages: no reopen");
+static_assert(!ReopenSeen(100, 200, MenuKind::kMenu, true, 2), "still open: no reopen");
+static_assert(!ReopenSeen(100, 200, MenuKind::kNone, true, 0), "no + menu in front: no reopen");
+static_assert(!ReopenSeen(0, 200, MenuKind::kMenu, true, 0), "no stamp: a new menu");
+static_assert(!ReopenSeen(100, 100 + kTripMaxUs + 1, MenuKind::kMenu, true, 0), "too late: a new menu");
+static_assert(!TripPending(100, 100 + kTripMaxUs + 1) && TripPending(100, 100 + kTripMaxUs), "the bound: kTripMaxUs");
 // fix-title-stuck-black-0144 item 1: the answer to System's question as the pad / our drive gave it (AnswerSeen):
 // kYes the yes button (Pa_Button_00, Title Screen) decided, kNo the other one or B, kUnread an A with no button read.
 enum class Answer : std::uint8_t { kNone, kYes, kNo, kUnread };
