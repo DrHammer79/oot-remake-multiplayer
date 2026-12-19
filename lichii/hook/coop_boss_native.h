@@ -396,11 +396,16 @@ inline constexpr std::uint32_t kSleepReasonBits = 0x3ff;
 inline constexpr std::uint64_t kActorRangeBits = 0x4a8;         // u32: bits 8-9 out of range (main+0x1a7710)
 inline constexpr std::uint64_t kPlacementSleepFlags = 0x98;     // u32 at [actor +0x3d8] +0x98 (bit 6: reason 9)
 inline constexpr std::uint64_t kPlacementGroupObject = 0x80;    // u64 at [actor +0x3d8] +0x80 (0: no range sleep ask)
-inline constexpr std::uint64_t kSleepBsaFlags = 0xc4;           // u16 at BSA +0xc4 (coop_objects.cpp kBsaFlags; p0c line)
+// build-enemy-copy-awake-p2-0145: the game's level-of-detail flags, u16 [[actor+0x270]+0xb0]+0xc4 (the component at
+// table +0xb0, not the BSA at +0x188: p0c read that one's +0xc4, 0x0000); its bits 1+2 and 4 are the pre-calc's two
+// "far" tests (Hookshot patch 0101). And the actor's request tree (+0x468) as "key:mask" text, read when said.
+inline constexpr std::uint64_t kSleepLodComponent = 0xb0;      // table -> the LOD component
+inline constexpr std::uint64_t kSleepLodFlags = 0xc4;          // u16 there
 struct SleepRead {
     std::optional<std::uint32_t> mask;             // +0x30 & kSleepReasonBits
     std::optional<std::uint32_t> word;             // +0x30 whole (build-enemy-copy-awake-p0c-0145)
-    std::optional<std::uint16_t> bsa_flags;        // BSA +0xc4 (p0c; the feeder's, kSleepBsaFlags; not read: left out)
+    std::optional<std::uint16_t> lod_flags;        // [[+0x270]+0xb0]+0xc4 (p2; ReadSleep; not read: left out)
+    std::optional<std::string> requests;           // the request tree, "key:mask ..." (p2; read when the line is said)
     std::optional<std::uint32_t> range_bits;       // +0x4a8
     std::optional<std::uint32_t> placement_flags;  // [+0x3d8]+0x98
     std::optional<bool> group_object;              // [+0x3d8]+0x80 != 0
@@ -478,6 +483,13 @@ SleepRead ReadSleep(std::uint64_t actor, Get32&& get32, Get64&& get64) {
         s.mask = *word & kSleepReasonBits;
     }
     s.range_bits = get32(actor + kActorRangeBits);
+    if (const std::optional<std::uint64_t> table = get64(actor + addr::kActorComponents); table && *table != 0) {
+        if (const std::optional<std::uint64_t> lod = get64(*table + kSleepLodComponent); lod && *lod != 0) {
+            if (const std::optional<std::uint32_t> flags = get32(*lod + kSleepLodFlags)) {
+                s.lod_flags = static_cast<std::uint16_t>(*flags & 0xffffu);
+            }
+        }
+    }
     const std::optional<std::uint64_t> placement = get64(actor + 0x3d8);  // (coop_boss_orders.h kActorPlacement)
     if (placement && *placement != 0) {
         s.placement_flags = get32(*placement + kPlacementSleepFlags);
@@ -748,6 +760,10 @@ public:
     static constexpr std::uint64_t kOwnStartLapseSteps = 2 * kOwnStartHoldSteps;
     // Switches (LICHII_COOP_BOSS_NATIVE, LICHII_COOP_BOSS_ACTIONS): off -> no
     // skip, no apply, nothing kept (the old gohma-sync path alone).
+    // build-enemy-copy-awake-p2-0145: how the present-not-updated line reads an actor's request tree (the walk gives
+    // CoopFormAnchor::RequestList; none: the line has no requests part). Read only when the line is said.
+    using RequestsReader = std::string (*)(CoopPuppet::Guest& guest, std::uint64_t actor);
+    void SetRequestsReader(RequestsReader reader) { requests_reader_ = reader; }
     void SetOn(bool brain, bool actions);
     // Boss turns (LICHII_COOP_BOSS_TURNS, TurnsSwitch): a copy made ours between moves resumes (PlanMadeOurs), and
     // every boss fights the Player only (PlayerOnlyBoss names any boss of ours or a copy: every puppet unseen while
@@ -1534,6 +1550,7 @@ private:
     std::uint64_t hold_notes_ = 0;  // the start holds' lines (at most kMaxStreamNotes)
     std::vector<std::string> asleep_kinds_;  // build-enemy-copy-asleep-0145: kinds said asleep once (per session)
     std::vector<std::string> present_kinds_;  // build-enemy-copy-awake-p0c-0145: kinds said present, not updated (same)
+    RequestsReader requests_reader_ = nullptr;  // build-enemy-copy-awake-p2-0145 (SetRequestsReader)
     std::vector<std::string> update_held_kinds_;  // fix-enemy-heal-hold-verb40-0144: kinds said once
 
     mutable std::mutex mutex_;
