@@ -207,6 +207,9 @@ struct Seen {
     std::optional<bool> sensor_in_area;
     // design-child-ids-0142 phase 1: a made child of a holder kind, found in a live maker's holder (no placement hash).
     std::optional<ChildSlotSeen> child_slot;
+    // fix-copy-asleep-hit-doubled-0144: what its game's Life step took of a change kept for it (GivenFate::keep)
+    // since the last walk (the kept give's Pending went to 0). That part of a fall is its owner's, never our hit.
+    std::int32_t kept_taken = 0;
 };
 
 // An animation a copy should play (the owner's AS slot 0 command). The
@@ -1012,6 +1015,8 @@ struct LifeAsk {
     bool out_of_reach = false; // row 178: our boss is in a move its own game takes no hit in
                                // (CoopBossNative::Table::OutOfReach): another player's hit goes to its Life step
     bool stun = false;         // LifeWrite::stun: a hit with no life, replayed (design-enemy-sync phase 4)
+    bool kept = false;         // fix-copy-asleep-hit-doubled-0144: a change kept for its Life step waits (its steps
+                               // do not run): a hurt goes there too, merged, never as a new replay
 };
 struct LifeRouted {
     LifeRoute route = LifeRoute::lost;
@@ -1020,6 +1025,14 @@ struct LifeRouted {
                               // given tied to the replay (LifeTable::Give's tied_to), dropped if the replay lands
 };
 LifeRouted RouteLife(const LifeAsk& a);
+// WriteLife: does this change go to the Life step, so a change still waiting there from an earlier give is taken
+// back first (and merged by RouteLife)? A hurt goes there only past the replay (direct, no Link, out of reach) or,
+// fix-copy-asleep-hit-doubled-0144, while a kept change waits (LifeAsk::kept).
+inline bool TakesStaleBack(const LifeAsk& a) {
+    return a.step_seen && a.has_component && a.old >= 0 &&
+           (a.hurt > 0 || a.life < a.old || (a.heal && a.life > a.old)) &&
+           !(a.hurt > 0 && a.replay_on && !a.direct && a.has_player && !a.out_of_reach && !a.kept);
+}
 // fix-false-lost-lines-0143 (row 990): a change no game step took is lost only when our life (read) differs from
 // the one to reach: equal (an actor already dead here, 0 and 0) there was nothing to take. Unread (-1): lost.
 inline bool LifeChangeLost(const LifeAsk& a) { return a.old < 0 || a.old != a.life; }
@@ -2085,6 +2098,9 @@ public:
     std::size_t MostKept() const { return most_kept_; }
     std::size_t MostPutBack() const { return most_put_back_; }
     std::size_t HurtsLate() const { return hurt_late_; }
+    // fix-copy-asleep-hit-doubled-0144: falls (or parts) its Life step took from a change kept for it, booked as
+    // its owner's (Seen::kept_taken), never as our hit.
+    std::size_t KeptTaken() const { return kept_taken_; }
 
 private:
     struct Owner {
@@ -2254,6 +2270,7 @@ private:
         std::int32_t step_given = 0;
         std::uint64_t step_given_until = 0;
         std::int32_t step_rest = 0;
+        std::int32_t step_given_took = 0;  // fix-copy-asleep-hit-doubled-0144: this Tick's part of the fall step_given took
         // fix-boss-refill-hits: of step_wait, what came while a boss copy stood below its owner's life (StepHits).
         std::int32_t step_behind = 0;
         // fix-boss-held-hit-0144: what the held Life step cut (GameHeld), not yet paid (waits for own_hit_at).
@@ -2820,6 +2837,7 @@ private:
     std::size_t own_hits_kept_ = 0;  // OwnHitsKept
     std::size_t stuns_replayed_ = 0;  // StunsReplayed
     std::size_t hurt_late_ = 0;    // late falls put back
+    std::size_t kept_taken_ = 0;   // KeptTaken
     std::size_t hurt_missed_ = 0;  // hurts not taken after the wait (given to the Life step, or lost: never written)
     std::size_t boss_hits_stepped_ = 0;  // of those, another player's hits on our boss given to its Life step
     std::size_t part_kills_stepped_ = 0;  // of those, another game's kills of a boss part copy (rows 257/258)
