@@ -466,12 +466,14 @@ the game's re-make loop (Npc_Kokiri_006_Child, Npc_Fairy, Npc_Equipment_001 on t
   A question answered No (or a yes whose menu stayed open) is spent (QuestionSpent) through its close fade: only a new
   question or a new answer press asks again; in its close fade (latch off) an A is not kept (QuestionWaits): it goes to
   the game, which opens the question anew, and the module re-asks it latched and held.
-  The game's reopen (ReopenSeen): a + menu the game brings back after closing it itself under System's hold (pages
-  state 3 under the latch, or the latch gone with the menu; no title, drive or trip end since; within kTripMaxUs) is the
+  The game's reopen (ReopenSeen): a + menu the game brings back after closing it itself (the stamp: its pages in state
+  3, latch on or off, or the latch gone with the menu; no title, drive or trip end since; within kTripMaxUs) is the
   SAME menu and game pause, however long kind read none (a Save keeps one pause over close, save screen, reopen; it takes
   no hold at the reopen): page spent, latch off, our takes back, the let-go state and keys kept (Reopened, not MenuUp).
-  A "no menu" read in the close fade, the + menu read again while its pages still close (state 3, fresh), is the closing
-  menu, never a reopen: a Title Screen yes keeps its latch and takes through it.
+  Only the + menu's own pages opening again (state 0 / 1) are the reopen; a kind edge never is: the close fade's kMenu
+  read, early or after the pages went quiet, is the closing menu (a Title Screen yes keeps its latch and takes through
+  it), and while the stamp stands a fresh + menu waits for its pages (no MenuUp). At the reopen the menu counts as let
+  go only if the game took no hold (its Save); a player's new + within 20 s has its hold released first, as usual.
 - Gate: with the latch on (or our drive on) no menu hold goes, PostGamePause's tail included.
 - Take (Plan::kTake): EVERY key this menu let go is kept (LetGo adds, never replaces: the + menu's open hold and the
   question's) and each one that reads 0 is taken back, one per screen update: count 0 -> 1, then the manager's notify
