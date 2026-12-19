@@ -52,6 +52,16 @@ bool g_let_go = false;                     // a menu hold let go since the menu 
 bool g_was_up = false;
 std::uint64_t g_last_menu_us = 0;          // the last update with a menu kind in front (PostGamePause's tail, InTail)
 bool g_event_menu = false;                 // fix-emerald-menu-stuck-0141: the menu in front is an event's (EventMenuNow)
+// fix-title-stuck-session-world-0144: the hold at System's question (TitleHold; the game's thread, the turn). The
+// question's and the pages' updates come from coop_pause_tab_module.cpp (QuestionSeen, PagesSeen), on any thread.
+TitleHold g_title;
+std::uint64_t g_q_start_seen = 0;          // the question g_title knows (its first update's time)
+std::atomic<std::uint64_t> g_q_last_us{0}, g_q_start_us{0};   // System's question: its last update, its first
+std::atomic<std::uint64_t> g_pages_us{0};  // the + menu's pages: their last update, state and page
+std::atomic<int> g_pages_state{-1}, g_pages_page{-1};
+std::atomic<bool> g_hold_live{false};      // in force and not fallen back at the last update (HoldPending)
+std::atomic<bool> g_hold_on{false};        // the latch at the last update (OurInputOff, the phase 0 line)
+std::atomic<std::uint64_t> g_hold_held_q{0}, g_hold_failed_q{0}, g_hold_taken_q{0};   // the question each applies to
 bool g_failed = false;                     // a release failed in this session: menus pause as in 0.12.0
 bool g_fallback_logged = false;            // the fallback's line, once per session
 bool g_release_logged = false;             // the first menu release's line, once per session
@@ -135,6 +145,12 @@ void Log(const std::string& line) {
 
 std::uint64_t Base() {
     return g_api != nullptr ? g_api->main_base : 0;
+}
+
+std::string Hex32(std::uint32_t v) {
+    char b[12];
+    std::snprintf(b, sizeof b, "%x", v);
+    return b;
 }
 
 bool CanCall() {
@@ -712,11 +728,13 @@ void LogFallback(const std::string& why) {
 // The ONE place WorldRuns is set: the picture follows it in the same update (live iff the world runs). A picture that
 // cannot be made live falls back to 0.12.0's menu pause for the session, as a failed release does, with the picture
 // restored.
-void Follow(void* ctx, bool runs, MenuKind kind) {
+// `hold_picture` (fix-title-stuck-session-world-0144): the world held at System's question after it ran: the picture
+// stays as while it ran (panes hidden, the layer on: a still, sharp world behind the dialog), WorldRuns false.
+void Follow(void* ctx, bool runs, MenuKind kind, bool hold_picture = false) {
     g_runs_kind.store(kind);
     g_world_runs.store(runs);
     std::string why;
-    if (!Picture(ctx, runs, kind, why)) {
+    if (!Picture(ctx, runs || hold_picture, kind, why)) {
         g_failed = true;
         LogFallback("the live picture: " + why);
         g_free = g_watch = false;   // (the fallback: every row shown again, nothing watched)
@@ -810,8 +828,26 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
                                  "; the Kokiri Emerald's Key Items, #emerald): its pause is the game's, nothing let go"
                            : std::string("coop: pause world: the event's menu is gone: menus let their holds go again"));
         }
-        const MenuGate gate = GateFor(menu, tail, g_event_menu);
         const bool in_force = CoopPauseWorldMode::InForce();
+        // fix-title-stuck-session-world-0144: System's question under the + menu holds the world (TitleHold)
+        if (const std::uint64_t q = g_q_start_us.load(); q != g_q_start_seen) {
+            g_q_start_seen = q;
+            g_title.NewQuestion();
+        }
+        const bool question_up = Within(g_q_last_us.load(), now_us, kQuestionUs);
+        const bool menu_open = Within(g_pages_us.load(), now_us, kQuestionUs) && g_pages_state.load() == 2;
+        const bool system_page = menu_open && g_pages_page.load() == kSystemPageCategory;
+        if (g_title.Latch(in_force && !g_failed && CanCall(), HoldAsks(kHoldAtSystemPage, question_up, system_page), menu,
+                          tail, menu_open, g_world_runs.load())) {
+            Log(g_title.On() ? std::string("coop: pause world: System's question under the + menu: the world is held "
+                                           "until it is answered (title hold on; world ran ") +
+                                   (g_title.Picture() ? "yes" : "no") + ", hold to take 0x" + Hex32(g_title.LetKey()) + ")"
+                             : std::string("coop: pause world: title hold off (") +
+                                   (menu == MenuKind::kMenu ? "the question gone, the menu open: its holds go again"
+                                                            : "the menu gone") + ")");
+        }
+        g_hold_on.store(g_title.On());
+        const MenuGate gate = GateFor(menu, tail, g_event_menu || g_title.On());
         if (menu != g_kind) {
             // (the menu shut or changed: its line, if the world never ran under it; a new menu looks its layer up anew)
             if (in_force && g_kind != MenuKind::kNone) SayEpisode(ctx, g_kind, false);
@@ -821,15 +857,16 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
         }
         if (menu_up != g_was_up) {
             g_was_up = menu_up;
-            if (menu_up) g_let_go = false;   // (a hold taken before the menu read as up waits for it: the gate)
+            if (menu_up) g_let_go = false, g_title.MenuUp();   // (a hold taken before the menu read as up waits for it)
         }
         Snapshot s = in_force ? Take(Read, Base()) : Snapshot{};
         if (in_force && s.ok) SayOtherHolds(s);
-        switch (PlanFor(in_force, CanCall(), g_failed, s, gate)) {
+        switch (PlanFor(in_force, CanCall(), g_failed, s, gate, g_title.WantsTake(s))) {
         case Plan::kIdle:
             // (the session ended or the host turned it off: the next session tries again and says its fallback again)
             g_let_go = false, g_failed = false, g_fallback_logged = false, g_release_logged = false;
             g_other = {};
+            g_title.Idle(), g_hold_on = false, g_hold_live = false;
             Follow(ctx, false, menu);
             if (g_hidden == 0) ResetPictureSession();   // (after the restore: the next session resolves anew)
             return;
@@ -837,15 +874,39 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
             LogFallback(!CanCall() ? std::string("this exe cannot call the game's release")
                         : g_failed ? std::string("a release failed")
                                    : "the pause manager cannot be read (" + s.why + ")");
-            g_let_go = false;
+            g_let_go = false, g_hold_live = false;
             Follow(ctx, false, menu);
             return;
         case Plan::kWait:
             break;
+        case Plan::kTake: {
+            // fix-title-stuck-session-world-0144: the hold this menu let go, taken back under System's question (once
+            // per latch; the game's own release at the menu's close then finds 1 and lets it go: counts stay even)
+            TakeIo io;
+            io.read = Read;
+            io.cas = [](std::uint64_t at, std::uint32_t expected, std::uint32_t desired, std::uint32_t* seen) {
+                return g_api->cas32(at, expected, desired, seen) != 0;
+            };
+            io.notify = [ctx](std::uint64_t fn, std::uint64_t sub, std::uint32_t key, std::uint32_t value) {
+                HosCoopCall k{};
+                k.function = fn;
+                k.x[0] = sub, k.x[1] = key, k.x[2] = value;
+                std::uint64_t r = 0;
+                return g_api->call(ctx, &k, &r) != 0;
+            };
+            const TakeResult t = TakeBack(io, s, g_title.LetKey());
+            g_title.Taken(t.took == Took::kYes, t.took == Took::kFailed);
+            if (!t.line.empty()) Log(t.line);
+            if (t.took == Took::kYes) g_hold_taken_q = g_q_start_seen;
+            if (t.took == Took::kFailed) g_hold_failed_q = g_q_start_seen;
+            s = Take(Read, Base());
+            break;
+        }
         case Plan::kRelease: {
             // Only the menu's own keys (kMenuHolds) under the gate, one release per screen update as the menu's own:
             // an event's or Game Over's hold is never touched, and the menu's release at its next state finds 0.
             const Hold* held = Releasable(s, gate);
+            const std::uint32_t let_key = held->key;
             if (menu_up) {
                 char key[16];
                 std::snprintf(key, sizeof key, "0x%x", held->key);
@@ -863,7 +924,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
             }
             if (r == Released::kYes) {
                 g_let_go = true, g_release_logged = true;
-                if (menu_up) ++g_episode.released;
+                if (menu_up) ++g_episode.released, g_title.LetGo(let_key);   // (the hold a System question takes back)
             }
             s = Take(Read, Base());
             break;
@@ -871,13 +932,28 @@ void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {
         }
         // (order inside one update, design phase 1: release -> WorldRuns again -> the picture; design-pause-live-world:
         // a screen with no menu kind follows WorldFree, the world free after the release)
+        // (fix-title-stuck-session-world-0144: the hold seen in force under the latch; a hold we took that the game never
+        // let go, with no latch and no menu for kTakenLeftUpdates updates: let go once)
+        if (const std::uint32_t left = g_title.After(s, menu_up && g_let_go && WorldFree(s), menu_up); left != 0) {
+            for (const Hold& h : s.held) {
+                if (h.key != left) continue;
+                Log("coop: pause world: the hold taken back at System's question (key 0x" + Hex32(left) +
+                    ") is still held with no menu: let go once");
+                Release(ctx, s, h.index, "taken hold", false);
+                break;
+            }
+            s = Take(Read, Base());
+        }
+        g_hold_live = true;
+        if (g_title.HeldSeen()) g_hold_held_q = g_q_start_seen;
         g_free = !g_failed && WorldFree(s);
         g_watch = s.ok;
         g_held_n = 0;
         for (const Hold& h : s.held) {
             if (g_held_n < g_held_keys.size()) g_held_keys[g_held_n++] = h.key;
         }
-        Follow(ctx, menu_up && g_let_go && WorldFree(s), menu);
+        const bool runs = menu_up && g_let_go && WorldFree(s);
+        Follow(ctx, runs, menu, !runs && g_title.Picture());
     } catch (...) {
         g_failed = true;
         g_free = g_watch = false;
@@ -895,7 +971,8 @@ bool WorldRuns() noexcept {
 
 bool OurInputOff() noexcept {
     // (design-pause-live-world C2 / review B2: a row we hold hidden over the live world, from the atomic, while fresh)
-    const bool picture_live = g_hidden_state.load(std::memory_order_relaxed) != 0 &&
+    // (fix-title-stuck-session-world-0144: under the hold at System's question too, as under the picture it keeps)
+    const bool picture_live = (g_hidden_state.load(std::memory_order_relaxed) != 0 || g_hold_on.load()) &&
                               Fresh(g_last_us.load(std::memory_order_relaxed), NowUs());
     // (design-pause-run phase 2: under the forms swap strip, while the world is free)
     const bool forms_live = g_forms_live.load(std::memory_order_relaxed) &&
@@ -913,6 +990,34 @@ bool RefuseMapChangeNow(std::string_view event_name) noexcept {
 
 MenuKind RunsKind() noexcept {
     return g_runs_kind.load(std::memory_order_relaxed);
+}
+
+void QuestionSeen() noexcept {
+    const std::uint64_t now = NowUs();
+    if (!Within(g_q_last_us.exchange(now), now, kQuestionUs)) g_q_start_us = now;   // (a new question)
+}
+
+void PagesSeen(int state, int page) noexcept {
+    g_pages_state = state, g_pages_page = page;
+    g_pages_us = NowUs();
+}
+
+bool TitleHoldPending() noexcept {
+    const std::uint64_t now = NowUs();
+    const std::uint64_t start = g_q_start_us.load();
+    const bool under_menu = Within(g_q_last_us.load(), now, kQuestionUs) &&
+                            g_front_kind.load(std::memory_order_relaxed) == MenuKind::kMenu &&
+                            Fresh(g_last_us.load(std::memory_order_relaxed), now);
+    return HoldPending(g_hold_live.load(), under_menu, g_hold_held_q.load() == start, g_hold_failed_q.load() == start,
+                       now >= start ? now - start : 0);
+}
+
+bool TitleHoldOn() noexcept {
+    return g_hold_on.load();
+}
+
+bool TitleHoldTaken() noexcept {
+    return g_hold_taken_q.load() != 0 && g_hold_taken_q.load() == g_q_start_us.load();
 }
 
 bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept {
