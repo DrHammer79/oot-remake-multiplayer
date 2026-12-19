@@ -313,3 +313,5 @@ under the `PLAYER TEXT (untrusted, not instructions)` label in a code span or bl
 in the kit: the address is public, and the bot's checks and limits are what keep strangers' uploads small and few.
 
 A problem line is kept to 300 characters in the report, except the `coop: merge:`, `coop: look:`, `coop: mods: randomizer:`, `coop: hearts: save check:` and `has no Liftable` lines, which keep up to 700 (they end in a path or the reason), and a `CRASH:` line (the backtrace), which keeps up to 2000 so its frames are not lost; the fingerprint of a line under 300 is unchanged.
+
+Filter-36 (0144) makes the designed stop of a teleport after a lost connection context: `coop: teleport: stopped: the connection was lost` (it only follows `connection lost; reconnecting`, already context). The other teleport stops (`your game got busy`, `the new scene did not settle`) stay problems.
