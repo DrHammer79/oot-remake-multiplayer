@@ -143,6 +143,11 @@ def main(argv=None, run=subprocess.run, bridge_act=_bridge_act, sleep=time.sleep
     if a.cmd == "full":
         if not a.session or a.target not in ("A", "B"):
             p.error("full: --session S A|B")
+        try:   # (loud and early: no play-test port = nothing sent)
+            act = bridge_act(a.session, a.target)
+        except Exception as e:
+            print("FAIRY-FULL: %s: %s" % (e.__class__.__name__, e))
+            return 1
         r = run([sys.executable, "-I", os.path.join(HERE, "live.py"), "do", "--session", a.session, a.target,
                  full_script()], capture_output=True, text=True)
         print(r.stdout.strip()[-2000:])
@@ -150,7 +155,6 @@ def main(argv=None, run=subprocess.run, bridge_act=_bridge_act, sleep=time.sleep
             print("FAIRY-FULL: the fill script failed (exit %s): no kills sent" % r.returncode)
             return r.returncode
         try:
-            act = bridge_act(a.session, a.target)
             n = kill_until_roll(act, lambda: _read(_log_of(a.session, a.target)), a.kills, sleep=sleep)
         except Exception as e:   # (no port, a refused trialkill, a closed bridge: said, the check still reads the log)
             print("FAIRY-FULL: trialkill failed: %s: %s" % (e.__class__.__name__, e))
