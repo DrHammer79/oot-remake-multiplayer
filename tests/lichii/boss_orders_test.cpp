@@ -1158,6 +1158,11 @@ struct SistersGame {
     SistersGame() {
         orders.SetOn(true);
         bosses.SetOn(true, true);
+        // rca-brain-root-null-c9a58-0144: the sisters are in a brain verb (their Fly), as in the game: a re-choice
+        // sets the verb they are in again, never 0 (no node).
+        const std::int32_t fly = 4;
+        g.Write(kBsaK + CoopBossNative::addr::kBsaBrainVerb, &fly, sizeof fly);
+        g.Write(kBsaM + CoopBossNative::addr::kBsaBrainVerb, &fly, sizeof fly);
         Walk();
     }
     void Walk() {

@@ -1849,6 +1849,12 @@ TEST_CASE("fix-boss-stall-waits-0143: an order group's member waiting on another
     CHECK(OrderGroupOf("Enemy_DungeonBoss_Dodongo").empty());
     CHECK(OrderGroupOf("Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo").empty());
     FakeGuest g;
+    for (std::uint64_t n = 0; n < 3; ++n) {
+        // rca-brain-root-null-c9a58-0144: each member in a brain verb (LandBattle), as in the game: a re-choice sets it
+        // again, never 0.
+        const std::int32_t battle = 12;
+        g.Write(kBsa + n * 0x1000 + addr::kBsaBrainVerb, &battle, sizeof battle);
+    }
     SUBCASE("row 1008: the left hand's drum wait in its attack verb (112) while the right hand is stunned") {
         Table t;
         t.SetOn(true, true);
@@ -5803,6 +5809,31 @@ TEST_CASE("native boss: row 523 no zero put for an owner's verb 0, a dying copy 
         }
         CHECK(t.Totals().zero_fixes == 0);
     }
+}
+
+TEST_CASE("native boss: rca-brain-root-null-c9a58 a set of ours with no node (verb 0 or below) is refused") {
+    Table t;
+    FakeGuest g;
+    HeldCopy523(t, g);
+    // A re-made owner entry (a reconnect) whose state and change say 0: never put (the root would walk a null node).
+    t.Receive(kActor, BossBsa{4, 0, std::nullopt, {BossChange{4, BossBrain{0, true}}}});
+    for (int i = 0; i < 3; ++i) {
+        CHECK(Frame523(t, g).empty());
+    }
+    CHECK(t.Totals().brain_refused >= 1);
+    auto notes = t.TakeNotes();
+    CHECK(NotesWith523(notes, "brain verb 0 set refused: no node") == 1);
+    // Another refused one: said once per entry.
+    t.Receive(kActor, BossBsa{5, -1, std::nullopt, {BossChange{5, BossBrain{-1, true}}}});
+    CHECK(Frame523(t, g).empty());
+    CHECK(NotesWith523(t.TakeNotes(), "set refused") == 0);
+    // The owner's next real verb: put as before.
+    t.Receive(kActor, BossBsa{6, 12, std::nullopt, {BossChange{6, BossBrain{12, true}}}});
+    CHECK(Frame523(t, g) == std::vector<std::uint64_t>{12});
+    CHECK(addr::BrainVerbSettable(1));
+    CHECK(addr::BrainVerbSettable(62));
+    CHECK_FALSE(addr::BrainVerbSettable(0));
+    CHECK_FALSE(addr::BrainVerbSettable(-1));
 }
 
 TEST_CASE("native boss: row 523 a copy's verb that is not the owner's is said once per verb") {

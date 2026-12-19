@@ -157,6 +157,11 @@ constexpr bool InAttackSequence(AttackSequence& s, std::uint64_t bits, bool latc
     return s.cut;
 }
 inline constexpr std::uint64_t kSetBrainVerb = 0x6733b0;       // main+
+// rca-brain-root-null-c9a58-0144: the brain verbs a set of OURS may put. 0 is None (no verb yet: a root's selector
+// in it takes its "any other verb" child, a node the game never builds, and the walker writes through null at
+// main+0xc9a58, rows 523/1821). Every set we make (a copy's owner verb, a resync, a put-back, a re-choice, a form
+// copy's restore) of a verb below 1 is refused; the game's own sets are never touched.
+inline constexpr bool BrainVerbSettable(std::int32_t verb) { return verb > 0; }
 inline constexpr std::uint64_t kRequestActionVerb = 0xc08f0;   // main+
 inline constexpr std::uint64_t kMalloc = 0x14c6c90;            // main+, as coop_puppet.h
 // What kRequestActionVerb returns for a request it took (its main path,
@@ -738,6 +743,7 @@ struct Counts {
     // first state after kSeqBackStates lower states in a row.
     std::uint64_t copy_own_start = 0;
     std::uint64_t zero_fixes = 0;
+    std::uint64_t brain_refused = 0;  // rca-brain-root-null-c9a58-0144: a set of ours with no node (addr::BrainVerbSettable)
     std::uint64_t seq_restarts = 0;
 };
 
@@ -1288,6 +1294,7 @@ private:
         std::uint64_t own_skipped = 0;
         std::uint64_t own_starts = 0;
         bool start_noted = false;  // (3.1's line, once per entry)
+        bool refuse_noted = false;  // (rca-brain-root-null-c9a58-0144: its refused set, said once per entry)
         std::vector<std::int32_t> verbs_noted;
         // Row 524 (3.3): owner's states in a row with a seq lower than wanted's (its game started again?)
         int seq_back = 0;
@@ -1648,6 +1655,8 @@ private:
     std::vector<std::uint64_t> wants_;  // (TakeOwnWants)
     std::vector<std::uint64_t> finds_;  // (TakeOwnFinds)
     void NoteFind(const Entry& e);
+    // rca-brain-root-null-c9a58-0144: true (counted, said once per entry) when `verb` is no verb a set of ours may put.
+    bool RefuseBrain(Entry& e, std::int32_t verb, const char* what);
     std::vector<std::pair<std::uint64_t, coop::protocol::Vec3>> returns_;  // (TakeReturns)
     // One entry's turn in Step. True: Step ends with `call` (a call, or none while the block is asked).
     bool StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::uint64_t main_base,
