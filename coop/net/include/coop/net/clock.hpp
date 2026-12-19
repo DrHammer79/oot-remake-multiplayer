@@ -58,10 +58,15 @@ class ClockEstimator {
 // reads wrapped to ~1.8e19 us (fix-event-wait-log-underflow-0144: "still in its event after 18446744073710 s", and
 // each "now - then >= period" check fired at once). After a drop the time is held until the clock catches up (at
 // most the drop). reset() when a new estimate starts (a WELCOME: maybe another server's clock).
+// A drop over kMaxHoldUs is not a better sample but a wrong first one (review-0144-kq: a join the host approved, or
+// one held for the seed check, stamps WELCOME at the let-in, so the HELLO/WELCOME sample is half the wait ahead and
+// the first PONG lowers the offset by seconds): the time steps back once instead of standing still that long
+// (puppets, sample stamps and timers would all freeze). Same bound as the sampler's own floor (kFrameAgeMaxUs).
 class MonotonicTime {
  public:
+  static constexpr std::uint64_t kMaxHoldUs = 250'000;
   std::uint64_t read(std::uint64_t time_us) {
-    if (time_us > last_) last_ = time_us;
+    if (time_us > last_ || last_ - time_us > kMaxHoldUs) last_ = time_us;
     return last_;
   }
   void reset() { last_ = 0; }
