@@ -329,6 +329,9 @@ TEST_CASE("pause world module: the camera's input is off while the R item choice
 TEST_CASE("title hold: the module keeps A only in a session, until the hold is in force, solo never") {
     {
         const Session session = Fresh();   // (in force; the fake's one menu hold is held: an event's menu, say)
+        // (fix-title-latch-edges-0144: the question's update after Fresh's, never in the same microsecond: live = updated
+        // since our last update; here nothing was let go, so the page does not latch and the question must)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
         g_kind = P::MenuKind::kMenu;
         P::QuestionSeen();
         P::PagesSeen(2, P::kSystemPageCategory);
