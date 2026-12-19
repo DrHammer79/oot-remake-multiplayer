@@ -5440,7 +5440,9 @@ TEST_CASE("rider-floats: the seat line every 60 frames for the whole ride") {
     CHECK(seat <= 11);
     CHECK(r.Said("copy pose on their horse copy") == 0);  // (the 6 pose lines are gone)
     CHECK(r.Said(", horse copy (1.00, 2.00, 3.00), own AS 'RideonWaitHorse', theirs 'RideonWaitHorse', main verb 40, "
-                 "rider state 1") >= 10);
+                 "link 6d8 id ") >= 10);  // build-epona-seat-ride-verb-b0-0144: the probe's links + flag (coop_ride_probe.h)
+    CHECK(r.Said(", flag b0 ") >= 10);
+    CHECK(r.Said(", rider state 1") >= 10);
     CHECK(r.Said("their sample (0.00, 0.00, 0.00), apart ") >= 10);
 }
 

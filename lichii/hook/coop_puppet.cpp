@@ -27,6 +27,7 @@
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
 #include "coop_show_delay.h"
+#include "coop_ride_probe.h"  // build-epona-seat-ride-verb-b0-0144: the B0 probe's reads + fields
 #include "coop_ride.h"   // anim-sync-all P1: PoseTargets (their horse copies take their horse poses)
 #include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
 #include "coop_platform_carry.h"
@@ -7560,6 +7561,14 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
     if (!slot.horse_ride.Bound() && asked != 0) {
         const std::int32_t main_verb = CopyMainVerb(guest, slot.actor);
         if (main_verb != CoopLiftPlayer::verb::kWait) {
+            // build-epona-seat-ride-verb-b0-0144 (B0 probe): what the waiting copy holds (Q2: its link 6d8).
+            if (slot.horse_wait_frames % CoopRideProbe::kWaitEvery == 0) {
+                Say(CoopRideProbe::WaitLine(who, CoopRideProbe::ReadValues(
+                                                     [&guest](std::uint64_t a, void* out, std::size_t n) {
+                                                         return guest.Read(a, out, n);
+                                                     },
+                                                     slot.actor)));
+            }
             if (++slot.horse_wait_frames > st::kEndWaitFrames) {
                 slot.horse_gave_up = true;  // (their donor in its riding pose; parked far up again)
                 Say("horse seat: " + who + "'s copy never stood beside their horse copy (main verb " +
@@ -7633,12 +7642,10 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
     // game's attach has the copy against their sample and the horse copy, and what its slot 0 plays against theirs.
     if (slot.horse_mounted && slot.horse_pose_frames >= 0) {
         if (slot.horse_pose_frames % kHorseSeatEvery == 0) {
-            std::uint64_t parts = 0, bsa = 0;
-            std::int32_t main_verb = -1;
-            if (ReadValue(guest, slot.actor + ba::kActorComponents, parts) && parts != 0 &&
-                ReadValue(guest, parts + ba::kComponentBsa, bsa) && bsa != 0) {
-                ReadValue(guest, ba::ActionVerbAt(bsa, CoopLiftPlayer::kMainSlot), main_verb);
-            }
+            // build-epona-seat-ride-verb-b0-0144 (B0 probe): the main verb with the links and the riding flag (Q1).
+            const CoopRideProbe::Values probe = CoopRideProbe::ReadValues(
+                [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, slot.actor);
+            const std::int32_t main_verb = probe.verb.value_or(-1);
             const Target* t = Wanted(slot.number);
             Vec3 copy{}, horse{};
             const Vec3 sample = t != nullptr ? t->position : Vec3{};
@@ -7657,7 +7664,8 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
                           horse[2]);
             Say("horse seat: " + who + "'s copy at the seat: " + buf + ", own AS '" + own.value_or("unread") +
                 "', theirs '" + (t != nullptr && t->anim ? t->anim->name : std::string()) + "', main verb " +
-                std::to_string(main_verb) + ", rider state " + std::to_string(rider_state));
+                std::to_string(main_verb) + CoopRideProbe::LinkFields(probe) + ", rider state " +
+                std::to_string(rider_state));
         }
         ++slot.horse_pose_frames;
     }
@@ -7690,7 +7698,11 @@ std::optional<Call> Director::HorseRideCall(Slot& slot, Guest& guest, bool endin
                           Hex(st::kGetOff) + ")"
                     : "horse seat: " + who + "'s copy " + slot.actor_name + " rides their horse copy " + Hex(host) +
                           " (the game's own ride, main+" + Hex(st::kRide) + " seat " + std::to_string(st::kSeat) +
-                          ", rider state " + std::to_string(rider_state) + ")");
+                          ", rider state " + std::to_string(rider_state) + ")" +
+                          // build-epona-seat-ride-verb-b0-0144 (B0 probe): the copy beside its horse copy at the call (Q2)
+                          CoopRideProbe::LinkFields(CoopRideProbe::ReadValues(
+                              [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); },
+                              slot.actor)));
         }
         return HorseRideArgs(input_.main_base, rider, cell, off, arg);
     }
