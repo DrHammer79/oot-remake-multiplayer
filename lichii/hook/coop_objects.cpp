@@ -774,6 +774,15 @@ private:
     Reader& r_;
 };
 
+// build-enemy-copy-awake-p2-0145: an actor's request tree (+0x468) as "248e9a85:00000201 69eb5887:0002e040" (none:
+// empty), for the present-not-updated lines (CoopFormAnchor::RequestList's walk; read only).
+std::string RequestsText(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::string s = CoopFormAnchor::RequestList(guest, actor);
+    const std::size_t first = s.find_first_not_of(' ');
+    s = first == std::string::npos ? std::string() : s.substr(first);
+    return s == "none" ? std::string() : s;
+}
+
 // The actor in `actor`'s slot-0 equipment piece (its sword) while present, as Director::PieceIn reads it; else 0.
 // A sword hit's attacker (CoopHitReplay::ResolveAttacker) may be the sword or its wielder: both are the wielder's.
 u64 SlotPiece(CoopPuppet::Guest& guest, u64 actor, u32 slot);
@@ -3277,6 +3286,8 @@ public:
                 CoopBrainState::TheTable().Publish({});   // row 149: nothing to hand over
                 CoopShooterProbe::TheProbe().Publish({});
                 CoopStance::TheStance().Publish({}, SteadyNowMs());  // (design-battle-stance P1: the answer word 0)
+                CoopCopyAwake::TheRule().Clear();   // design-enemy-copy-awake-0145 phase 2: nothing held (no session,
+                CoopCopyAwake::TheTable().Clear();  // no scene): the far-skip is never refused, its count 0
                 TheMover().EndStuns();  // row 344: no copy shows another game's stun look any more
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
@@ -3345,6 +3356,7 @@ public:
             CoopDifficulty::TheKinds().Clear();  // difficulty: the kinds of the scene before
             life_given_.clear();
             test_hits_.Clear();  // fix-owner-hit-not-taken-0144
+            CoopCopyAwake::TheTable().Clear();  // design-enemy-copy-awake-0145 phase 2: the scene before's actors
             kept_took_.clear();
             step_hits_.clear();
             boss_hit_ids_.clear();  // (actors of the scene before; an address reused here starts fresh)
@@ -3800,6 +3812,7 @@ public:
             rock_owner_logged_ = rock_owner;
         }
         if (CoopBossNative::Table& bosses = CoopBossNative::TheTable(); bosses.BrainOn()) {
+            bosses.SetRequestsReader(&RequestsText);  // build-enemy-copy-awake-p2-0145: the present line's requests
             // Native boss sync (coop_boss_native.h): which bosses are
             // ours (our game runs them and sends their verbs) and which are
             // copies (they take the owner's verbs, put in by its caller).
@@ -3848,12 +3861,10 @@ public:
                         // build-enemy-copy-awake-p0a-0145 (design-enemy-copy-awake-0145 phase 0a): why the game
                         // sleeps it, for the asleep line (read only): its reason mask, range bits, its placement's
                         // flags and group object. p0c: read for every copy (an awake one's give-up line names its
-                        // gate), with the whole +0x30 word and its BSA flags.
+                        // gate), with the whole +0x30 word; p2: and the LOD flags ([[+0x270]+0xb0]+0xc4, ReadSleep;
+                        // the request tree is read by the line itself, RequestsText).
                         b.sleep = CoopBossNative::ReadSleep(
                             s.address, [&](u64 a) { return r.Get<u32>(a); }, [&](u64 a) { return r.Get<u64>(a); });
-                        if (s.bsa_component != 0) {
-                            b.sleep.bsa_flags = r.Get<u16>(s.bsa_component + kBsaFlags);
-                        }
                         if (player_) {
                             b.apart = Apart(*player_, s.position);
                         }
@@ -4075,8 +4086,27 @@ public:
             }
         }
         {  // design-enemy-copy-awake-0145 phase 1 (coop_copy_awake.h): the hold rule on the walk's copies of other
-           // players' plain enemies and form bodies. LOG ONLY ("would hold"): nothing is written, no game call.
+           // players' plain enemies and form bodies. Phase 2 (2026-12-19 a): a held copy's far-skip is refused at its
+           // pre-calc's two LOD tests (Hookshot patch 0101 / patches-v4 0087 ask CoopCopyAwake::TheTable()); no game
+           // call, nothing written. LICHII_COOP_COPY_AWAKE=0, or the emulator (no events): phase 1's "would" lines.
             CoopCopyAwake::Rule& awake = CoopCopyAwake::TheRule();
+            CoopCopyAwake::Table& awake_table = CoopCopyAwake::TheTable();
+#ifdef COOP_HOOKSHOT
+            static const bool awake_on = [] {
+                const bool on = EnvOnUnlessZero("LICHII_COOP_COPY_AWAKE");
+                if (!on) {
+                    LOG_INFO(Core, "coop: awake: off (LICHII_COOP_COPY_AWAKE=0): far copies stand still as the game "
+                                   "says; the rule only says what it would hold");
+                }
+                return on;
+            }();
+#else
+            constexpr bool awake_on = false;  // (the emulator: no far-skip event)
+#endif
+            if (awake_table.On() != awake_on) {
+                awake_table.SetOn(awake_on);  // (off: its held count stays 0, nothing is ever asked)
+            }
+            awake.SetReal(awake_on);
             constexpr u64 kSleepMask = 0x30;  // actor +0x30: sleep reasons (bits 0-9), delete asked (bit 16)
             struct Pick {
                 const Seen* s;
@@ -4144,6 +4174,7 @@ public:
                     c.state = r.Get<u32>(s.address + kActorState).value_or(0);
                     c.mask = r.Get<u32>(s.address + kSleepMask).value_or(0);
                     c.refused = s.refused;
+                    c.requests = r.Get<u32>(s.address + CoopCopyAwake::kActorRequests);  // (phase 2's held line)
                     if (c.owner_place) {
                         c.in_view = camera && CoopCopyAwake::InView(camera->clip_from_world, *c.owner_place);
                         c.metres = player_ ? Apart(*player_, *c.owner_place) : CoopCopyAwake::kHoldFarM + 1.0f;
@@ -4152,9 +4183,22 @@ public:
                     }
                     copies.push_back(std::move(c));
                 }
-                for (const CoopCopyAwake::Line& line : awake.Step(copies, self, *scene, server_now_us)) {
+#ifndef COOP_HOOKSHOT
+                if (!picks.empty() && !awake_said_no_event_) {
+                    awake_said_no_event_ = true;
+                    LOG_INFO(Core, "coop: awake: no far-skip event in this build: far copies stand still as the game "
+                                   "says");
+                }
+#endif
+                for (CoopCopyAwake::Line& line : awake.Step(copies, self, *scene, server_now_us)) {
+                    if (line.kind == CoopCopyAwake::Line::Kind::count && line.real) {
+                        const auto refused = awake_table.TakeRefused();
+                        line.refused_calc = refused.calc;
+                        line.refused_level = refused.level;
+                    }
                     LOG_INFO(Core, "{}", CoopCopyAwake::Text(line));
                 }
+                awake_table.Publish(awake.HeldAddresses());  // (a release: the next ask answers 0)
             }
         }
         if (sync_.BlastDrops() != blast_drops_logged_) {
@@ -5453,6 +5497,8 @@ private:
             rejoin_.ForgetAll();  // enemy-sync phase 2: another game's actors
             rejoin_scene_.clear();
             TheMover().ForgetReplayed();
+            CoopCopyAwake::TheRule().Clear();   // design-enemy-copy-awake-0145 phase 2: another game's actors
+            CoopCopyAwake::TheTable().Clear();
 #ifdef COOP_HOOKSHOT
             CoopActorEvents::TheKeptDeaths().Clear();
 #endif
@@ -6052,10 +6098,12 @@ private:
             at[i] = r.Get<float>(address + kActorPosition + 4 * i).value_or(0.0f);
         }
         const auto anim = AnimationAt(r, address, 0, false, CoopNpcAnim::kSlotPlayFrame);
+        CoopBossNative::SleepRead sleep = CoopBossNative::ReadSleep(
+            address, [&](u64 a) { return r.Get<u32>(a); }, [&](u64 a) { return r.Get<u64>(a); });
+        ReaderGuest guest(r);
+        sleep.requests = RequestsText(guest, address);  // build-enemy-copy-awake-p2-0145 (the calc skip's key)
         return CoopBossNative::PresentHow(
-            r.Get<u32>(address + kActorState),
-            CoopBossNative::ReadSleep(
-                address, [&](u64 a) { return r.Get<u32>(a); }, [&](u64 a) { return r.Get<u64>(a); }),
+            r.Get<u32>(address + kActorState), sleep,
             player_ ? std::optional<float>(Apart(*player_, at)) : std::nullopt,
             anim ? std::string_view(anim->name) : std::string_view{});
     }
@@ -10798,6 +10846,7 @@ private:
     CoopCheatItems::State cheat_state_;
     CoopEvery::Every share_every_{CoopEvery::kTwoFramesUs};
     bool sharing_ = false;
+    [[maybe_unused]] bool awake_said_no_event_ = false;  // design-enemy-copy-awake-0145 phase 2: the emulator's line, once
     std::size_t blast_drops_logged_ = 0;
     unsigned chests_twice_seen_ = 0;  // sync_.ChestsOpenedTwice() passed on (issue 195)
     std::size_t present_logged_ = ~std::size_t{0};

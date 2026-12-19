@@ -3335,6 +3335,50 @@ TEST_CASE("hookshot: patch 0078 (row 509): the seat Links' header is the module'
           std::string::npos);
 }
 
+TEST_CASE("hookshot: patch 0101 / patches-v4 0087 (far-skip ask): the module's header, numbers and export, no write") {
+    // design-enemy-copy-awake-0145 phase 2: both lanes carry the module's header and the same host C.
+    const std::string v3 = ReadFile(kRepo / "hookshot" / "patches" / "0101-coop-far-skip.patch");
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0087-coop-v4-far-skip.patch");
+    const std::string header = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_far_skip.h");
+    CHECK(NewFile(v3, "host/hos_coop_far_skip.h") == header);
+    CHECK(NewFile(v4, "host/hos_coop_far_skip.h") == header);
+    CHECK(NewFile(v3, "host/coop_far_skip.c") == NewFile(v4, "host/coop_far_skip.c"));
+    const std::string c = NewFile(v3, "host/coop_far_skip.c");
+    // One load of the held count before any ask; the two event numbers the module knows.
+    CHECK(c.find("return w && __atomic_load_n(&w[0], __ATOMIC_RELAXED) != 0;") != std::string::npos);
+    char ask[96];
+    std::snprintf(ask, sizeof ask, "site == HOS_COOP_FAR_SKIP_LEVEL ? %uu : %uu", HOS_COOP_WORLD_LEVEL_SKIP_ASK,
+                  HOS_COOP_WORLD_CALC_SKIP_ASK);
+    CHECK(c.find(ask) != std::string::npos);
+    CHECK(HOS_COOP_WORLD_CALC_SKIP_ASK > HOS_COOP_WORLD_LIFE_REVIVE);
+    CHECK(HOS_COOP_WORLD_LEVEL_SKIP_ASK <= HOS_COOP_WORLD_ACTOR_LAST);
+    // v3: the guards on the two loads, each goto the test's own exit (labels of the same function); v4: jump sites.
+    const std::string lift = NewFile(v3, "nx2/coop_far_skip.py");
+    CHECK(lift.find("(0x2c1bc10, 0x79418a89),   # ldrh w9, [x20, #0xc4]") != std::string::npos);
+    CHECK(lift.find("(0x12bac8, 0x79418aa8),    # ldrh w8, [x21, #0xc4]") != std::string::npos);
+    CHECK(lift.find("goto L_%08x") != std::string::npos);
+    CHECK(v3.find("+    coop_far_skip.install(lifter, img, build_id)") != std::string::npos);
+    CHECK(v4.find("+signature = \"79418a89 6a29015f 540007e1\"") != std::string::npos);
+    CHECK(v4.find("+signature = \"79418aa8 362048a8 f9400aa9\"") != std::string::npos);
+    CHECK(v4.find("+builds.e0f3ccfa = { fn = \"f_82c3bbb0\" }") != std::string::npos);
+    CHECK(v4.find("+builds.e0f3ccfa = { fn = \"f_8014ba80\" }") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("COOP_HOOKSHOT_EXPORT const uint32_t* hos_coop_far_skip_words(void) {") != std::string::npos);
+    CHECK(module.find("case HOS_COOP_WORLD_CALC_SKIP_ASK:") != std::string::npos);
+    // The walk's awake block reads only: no write, no game call, no request add or remove, no wake (main+0xa6490 is
+    // the game's delete request: never).
+    const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
+    const std::size_t at = objects.find("design-enemy-copy-awake-0145 phase 1 (coop_copy_awake.h): the hold rule");
+    REQUIRE(at != std::string::npos);
+    const std::string block = objects.substr(at, objects.find("blast_drops_logged_", at) - at);
+    for (const char* never : {".Write(", "Write<", "CoopPuppet::Call", "0xa6490", "0x20f7b0", "0x12e210", "0x94f30"}) {
+        CAPTURE(never);
+        CHECK(block.find(never) == std::string::npos);
+    }
+    CHECK(block.find("awake_table.Publish(awake.HeldAddresses());") != std::string::npos);
+    CHECK(block.find("EnvOnUnlessZero(\"LICHII_COOP_COPY_AWAKE\")") != std::string::npos);
+}
+
 TEST_CASE("hookshot: patch 0089 (copy context): the header is the module's, the wraps, the filter and one test home") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0089-coop-copy-context.patch");
     CHECK(NewFile(patch, "host/hos_coop_copy_ctx.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_copy_ctx.h"));
