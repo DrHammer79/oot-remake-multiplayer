@@ -200,8 +200,14 @@ inline constexpr std::uint64_t kQuietMs = 1000;               // quiet: no actor
 // on, from the share scan) only catches "keys held but the world still makes actors".
 inline constexpr std::uint64_t kHeldFloorUs = 1000000;
 // fix-title-stuck-black-0144: an answer not read from its button (or none seen) reads No once the pages have updated
-// in state 2 this long after the question's last update; before that it is yes-side (the latch stays).
-inline constexpr std::uint64_t kNoAfterUs = 1000000;
+// in state 2 this long after the question's last update; before that it is yes-side (the latch stays). 2 s: the + menu
+// fades in state 2 for ~0.85 s after a title yes (keep-ip32-title B 22379 -> 22418, ~50 presents at 60/s); a world
+// held 1 s longer under an open menu is harmless, a hold let go during the fade is the old fault (review-0144-jl).
+inline constexpr std::uint64_t kNoAfterUs = 2000000;
+// review-0144-jl: a yes whose + menu stays open (pages in state 2 this long after the question's last update, no
+// question up) did not start a trip (a Save's yes): the latch goes as for No, so neither the open menu's world nor,
+// after the close, our takes (kTripMaxUs) stay held.
+inline constexpr std::uint64_t kYesStaysOpenUs = 3000000;
 // A trip with no drive of ours (the pad's yes) that brought no title: our taken holds are let go this long after the
 // latch and the menu went (coop_pause_tab.h kAnsweredMaxMs, 20 s: the same wait; static_assert in the pause tab module).
 inline constexpr std::uint64_t kTripMaxUs = 20000000;
@@ -257,6 +263,8 @@ public:
     // fix-title-stuck-black-0144 item 1: the question answered yes: the latch stays until the menu is gone, and no new
     // latch and no take until a new menu (MenuUp).
     void AnsweredYes() { answered_yes_ = true; }
+    // review-0144-jl: the yes did not close the menu (kYesStaysOpenUs): a question in this menu latches again.
+    void YesUndone() { answered_yes_ = false; }
     bool YesGiven() const { return answered_yes_; }
     // This menu's release let `key` go (only with a menu kind in front): every such key is kept (item 2), never replaced.
     void LetGo(std::uint32_t key) {

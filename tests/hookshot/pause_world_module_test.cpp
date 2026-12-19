@@ -582,7 +582,7 @@ TEST_CASE("title hold: kIdle with a take held gives it back first") {
 }
 
 // the button not read: yes-side until 1 s of state-2 pages after the question's last update, then No.
-TEST_CASE("title hold: the answer's button not read: yes-side for 1 s, then No, the menu closing reads yes") {
+TEST_CASE("title hold: the answer's button not read: yes-side for 2 s, then No, the menu closing reads yes") {
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     {
         const Session session = Fresh();
@@ -594,12 +594,16 @@ TEST_CASE("title hold: the answer's button not read: yes-side for 1 s, then No, 
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         P::PagesSeen(2, P::kSystemPageCategory);
         Update();
-        CHECK(P::TitleHoldOn());                // (under 1 s: yes-side)
+        CHECK(P::TitleHoldOn());                // (under 2 s: yes-side)
         CHECK(HoldCount() == 1);
         std::this_thread::sleep_for(std::chrono::milliseconds(550));
         P::PagesSeen(2, P::kSystemPageCategory);
         Update();
-        CHECK_FALSE(P::TitleHoldOn());          // (1 s of state-2 pages: No)
+        CHECK(P::TitleHoldOn());                // (review-0144-jl: 1.05 s, past the yes fade's ~0.85 s: still yes-side)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK_FALSE(P::TitleHoldOn());          // (2 s of state-2 pages: No)
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     {
@@ -621,4 +625,58 @@ TEST_CASE("title hold: the answer's button not read: yes-side for 1 s, then No, 
         CHECK(P::TitleHoldOn());                // (a yes: held until the menu is gone)
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(450));
+}
+
+// review-0144-jl: a yes whose + menu stays open (a Save's question: no trip) holds the world at most kYesStaysOpenUs;
+// then the latch goes as for No, the plan lets the hold go, the page asks no more, and nothing of ours is held once the
+// menu is gone (before: held under the whole menu, then kTripMaxUs in play).
+TEST_CASE("title hold: a yes whose menu stays open lets the holds go after 3 s, nothing of ours left") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();
+    UpToTheQuestion();
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kYes);
+    Update();
+    CHECK(P::TitleHoldOn());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldOn());                    // (under 3 s: a yes)
+    CHECK(HoldCount() == 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1600));
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK_FALSE(P::TitleHoldOn());              // (the menu stayed open: no trip)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();                                   // (the plan lets it go again)
+    CHECK(HoldCount() == 0);
+    for (int i = 0; i < 3; ++i) {
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK_FALSE(P::TitleHoldOn());          // (the page spent: no new latch, no retake)
+        CHECK(HoldCount() == 0);
+    }
+    g_kind = P::MenuKind::kNone;
+    Update();
+    CHECK(HoldCount() == 0);
+    CHECK_FALSE(P::TitleHoldTaken());
+}
+
+// review-0144-jl: kFallback (a failure inside the turn sets g_failed) with our take held: given back on that path.
+TEST_CASE("title hold: kFallback with a take held gives it back") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();
+    UpToTheQuestion();
+    REQUIRE(HoldCount() == 1);
+    g_log_throws = true;                        // (the next line throws: the turn's catch sets g_failed)
+    P::AnswerSeen(P::Answer::kNo);
+    Update();
+    for (int i = 0; i < 3; ++i) {
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();                               // (kFallback: GiveBackAll before its return)
+    }
+    CHECK(HoldCount() == 0);
+    CHECK_FALSE(P::TitleHoldTaken());
 }
