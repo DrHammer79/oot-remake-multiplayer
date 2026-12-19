@@ -1846,6 +1846,7 @@ private:
         std::uint64_t horse_read_frame = 0;
         int horse_replays = 0;
         bool horse_seen = false;
+        bool horse_pose_gave_up = false;  // review-0144-is: none taken in kHorseSeenWait frames: no more plays this ride
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool third_event_said = false;  // row 448: 'no let-go until our event ends' logged for this hold
         bool third_hold_event_said = false;  // row 448: 'no carrier call until it ends' logged (ThirdHoldCall)
