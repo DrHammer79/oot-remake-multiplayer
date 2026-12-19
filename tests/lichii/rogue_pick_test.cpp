@@ -264,3 +264,83 @@ TEST_CASE("rogue pick W1b: what the offer under the cursor does, by the cursor, 
     p.Reroll(Three(2));   // (none given: none shown)
     CHECK(p.ViewNow(30)->about.empty());
 }
+
+// fix-trial-pick-nav-0144 (owner rc-0144-3: "card selection cannot be navigated"): the emulator gives no stick direction
+// bits, only the axes; the keyboard's move keys drive the same axes. Each source turns the cursor on its own.
+TEST_CASE("rogue pick: the left stick's axis alone turns the cursor, one step per push (no stick bits)") {
+    pk::Picker p;
+    p.Queue(Three(2));
+    p.Step(0, true);
+    REQUIRE(p.Open());
+    std::optional<pk::Chosen> c;
+    const auto stick = [&](std::int32_t x, std::uint64_t now) {
+        std::int32_t s[4] = {x, 0, 0, 0};
+        const std::uint64_t out = p.OnPad(0, s, now, c);
+        CHECK(out == 0);
+        CHECK(s[0] == 0);   // (the stick held from Link while open)
+    };
+    stick(30000, 10);                  // pushed right: one step
+    CHECK(p.Cursor() == 1);
+    stick(32767, 20);                  // still held: no more
+    stick(15000, 30);                  // eased back but past the let-go line: still the same push
+    CHECK(p.Cursor() == 1);
+    stick(0, 40);                      // centred
+    stick(25000, 50);                  // a new push
+    CHECK(p.Cursor() == 2);
+    stick(0, 60);
+    stick(-25000, 70);                 // left
+    CHECK(p.Cursor() == 1);
+    stick(-5000, 80);
+    stick(-21000, 90);
+    CHECK(p.Cursor() == 0);
+    stick(0, 100);
+    stick(-21000, 110);                // wraps over 3 offers
+    CHECK(p.Cursor() == 2);
+    CHECK(p.ViewNow(110)->caption == "Three");
+    stick(0, 120);
+    stick(19999, 130);                 // under the push line: nothing
+    CHECK(p.Cursor() == 2);
+    REQUIRE_FALSE(c.has_value());
+}
+
+TEST_CASE("rogue pick: the D-pad and the stick bits still turn it, a stick pushed as it opens is no step") {
+    pk::Picker p;
+    std::optional<pk::Chosen> c;
+    std::int32_t s[4] = {30000, 0, 0, 0};
+    p.OnPad(0, s, 0, c);               // (closed: the push is Link's)
+    p.Queue(Three(2));
+    p.Step(10, true);
+    REQUIRE(p.Open());
+    std::int32_t s2[4] = {30000, 0, 0, 0};
+    p.OnPad(0, s2, 20, c);             // the same push, now open: no step
+    CHECK(p.Cursor() == 0);
+    CHECK(Pad(p, pk::kPadRight, 30, c) == 0);
+    CHECK(p.Cursor() == 1);
+    Pad(p, 0, 40, c);
+    Pad(p, pk::kPadStickLeft, 50, c);
+    CHECK(p.Cursor() == 0);
+    Pad(p, 0, 60, c);
+    Pad(p, pk::kPadLeft, 70, c);
+    CHECK(p.Cursor() == 2);
+    Pad(p, 0, 80, c);
+    Pad(p, pk::kPadA, 90, c);
+    REQUIRE(c.has_value());
+    CHECK(c->index == 2);
+    CHECK(c->id == 3);
+}
+
+// rc item 8 (owner 12-19: "enemies can attack players while they pick a gift/card")
+TEST_CASE("rogue pick: the party's pause is on while any player picks, off once all have picked") {
+    pk::PartyPause pp;
+    CHECK_FALSE(pp.Step(false, false, 0));
+    CHECK(pp.Step(true, false, 100));         // my pick
+    CHECK(pp.Step(true, true, 200));          // mine and another's
+    CHECK(pp.Step(false, true, 300));         // I picked, another still picks: still on
+    CHECK_FALSE(pp.Step(false, false, 400));  // every player has picked
+    CHECK(pp.Step(false, true, 1000));        // another's, alone
+    CHECK(pp.Step(false, true, 1000 + pk::PartyPause::kOthersMostMs));
+    CHECK_FALSE(pp.Step(false, true, 1001 + pk::PartyPause::kOthersMostMs));   // a flag left set: never for ever
+    CHECK(pp.Step(true, true, 2000 + pk::PartyPause::kOthersMostMs));          // mine still counts
+    CHECK_FALSE(pp.Step(false, false, 3000 + pk::PartyPause::kOthersMostMs));
+    CHECK(pp.Step(false, true, 4000 + pk::PartyPause::kOthersMostMs));         // a new stretch counts again
+}
