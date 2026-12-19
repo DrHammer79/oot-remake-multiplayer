@@ -12516,9 +12516,11 @@ TEST_CASE("build-trial-counts-0144 6b: a rogue id counts only while its object l
     Own(guest, spawns[2].id, 1);
     Tick(guest, 20 * kMs, {Enemy(0x300, none, 3, 18.0f, kind)}, 2);
     Tick(guest, 30 * kMs, {Enemy(0x300, none, 3, 18.0f, kind)}, 2);
-    CHECK(guest.RogueCounts().own == 0);     // was 1: the game's own delete never ended 0x200's id ('own 12/8')
+    // 0x200 no longer counts (was: the game's own delete never ended its id, 'own 12/8'); 0x300 still does: we made it
+    // and it lives here, handed over or not (review-0144-kw: the own cap counts what a maker made).
+    CHECK(guest.RogueCounts().own == 1);
     CHECK(guest.RogueCounts().total == 1);   // 0x300, player 1's now, still lives here
-    CHECK(guest.RogueOwnIdsText().empty());
+    CHECK(guest.RogueOwnIdsText() == CoopDigest::IdText(spawns[2].id));
     // The host heard the three spawns and made none of them here (a twin refused, the spawn guard, far): no object,
     // no count (it counted all three for ever before).
     Sync host;

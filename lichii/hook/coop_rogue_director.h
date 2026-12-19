@@ -117,7 +117,7 @@ struct Caps {
 Caps CapsFor(bool session, bool field = false);
 struct Counts {
     std::size_t awake = 0;  // rogue enemies awake in our walk (any owner's, the counted rolls too), our unbound asks
-    std::size_t own = 0;    // rogue ids we own now: made here or handed over to us (F2 review fix), our unbound asks
+    std::size_t own = 0;    // rogue ids we made, live in our list (owned anywhere; review-0144-kw), our unbound asks
     std::size_t total = 0;  // the session's rogue ids not yet removed, our unbound asks (solo: = awake)
 };
 // design rule 3: a game makes only while every count is under its cap.
