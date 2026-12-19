@@ -545,8 +545,6 @@ function New-KitFromDelta([string]$KitDir, [string]$Delta, [string]$From, [strin
     return @{ Kit = $new; Same = [string[]]$same.ToArray() }
 }
 
-# Downloads and checks the changed-files zip ($Delta, Get-KitReleaseDelta: SHA-256, then the signature as for the whole
-# zip) and makes the whole new kit from it under $Work (New-KitFromDelta). Throws why it cannot.
 # A zip unpacked into $Dest with .NET's ZipFile only (fix-kit-no-tar-exe-0144: a PC without System32\tar.exe, removed or
 # an edition without it, threw 'not recognized' at the start and made no puppet pack; .NET's zip is on every PC, so every
 # PC gets the same result). -Member: only the entries under that folder ('a/b'); -Strip: the first n parts of each name
@@ -592,6 +590,8 @@ function Expand-KitZip([string]$Zip, [string]$Dest, [string]$Member = '', [int]$
     } finally { $z.Dispose() }
 }
 
+# Downloads and checks the changed-files zip ($Delta, Get-KitReleaseDelta: SHA-256, then the signature as for the whole
+# zip) and makes the whole new kit from it under $Work (New-KitFromDelta). Throws why it cannot.
 function Get-KitDeltaKit([string]$KitDir, $Delta, [string]$From, [string]$To, [string]$Work) {
     $zip = Join-Path $Work "changed-$To.zip"
     Get-KitDownload $Delta.Sum "$zip.sha256"
