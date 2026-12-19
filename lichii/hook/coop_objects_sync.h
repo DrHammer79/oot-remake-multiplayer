@@ -1057,6 +1057,71 @@ struct GivenAsk {
 };
 GivenFate StaleGivenFate(const GivenAsk& a);
 
+// fix-owner-hit-not-taken-0144: a test hook's direct hurt ('test hit', 'test kill' on a living actor) given to the
+// game's Life step is watched, test-only: when the game does not step that actor (owner ip28: a hanging Skulltula in
+// 'CeilingWait' 17.5 m above its owner's Link) the give waits, silently, and a repeated hit sums into it. The walk
+// says once that its Life step has not run, and when it is taken. Log only: nothing given, taken or written here.
+struct TestHitEntry {
+    std::uint64_t component = 0;
+    std::uint64_t address = 0;
+    std::array<std::uint64_t, 3> stamp{};  // the actor's (CoopObjects' ActorStamp): another stamp is another actor
+    std::uint64_t given_us = 0;            // the first give's time (a hit while it waits keeps it)
+    std::int32_t amount = 0;               // LifeTable::Pending for it, as last seen
+    bool kill = false;                     // a test kill (else a test hit)
+    bool said = false;                     // its 'not run' line was said
+};
+enum class TestHitSay {
+    none,
+    not_run,  // its wait (TestHitWatch::kWaitUs) is over and the change still waits: said once per entry
+    taken,    // nothing waits any more: its Life step took it (entry dropped)
+};
+struct TestHitStep {
+    bool drop = false;
+    TestHitSay say = TestHitSay::none;
+};
+// here: the actor is still on the walk with the same stamp and the same Life component (else dropped silently).
+TestHitStep TestHitFate(const TestHitEntry& e, bool here, std::int32_t pending, std::uint64_t now_us);
+class TestHitWatch {
+public:
+    static constexpr std::uint64_t kWaitUs = 250'000;  // (CoopObjects' kGivenWaitUs)
+    struct Said {
+        TestHitSay say = TestHitSay::none;
+        TestHitEntry entry;
+        std::uint64_t waited_us = 0;
+    };
+    // A direct give was made: one entry per component; a hit while one waits updates its amount (no new line).
+    void Given(std::uint64_t component, std::uint64_t address, const std::array<std::uint64_t, 3>& stamp,
+               std::uint64_t now_us, std::int32_t pending, bool kill);
+    // A direct give refused: nothing of it waits.
+    void Forget(std::uint64_t component);
+    // One walk. here(entry) -> bool, pending(component) -> int32 (LifeTable::Pending).
+    template <class Here, class Pending>
+    std::vector<Said> Walk(std::uint64_t now_us, Here&& here, Pending&& pending) {
+        std::vector<Said> out;
+        std::erase_if(entries_, [&](TestHitEntry& e) {
+            const bool is_here = here(static_cast<const TestHitEntry&>(e));
+            const std::int32_t p = is_here ? static_cast<std::int32_t>(pending(e.component)) : 0;
+            const TestHitStep s = TestHitFate(e, is_here, p, now_us);
+            if (is_here && p != 0) {
+                e.amount = p;
+            }
+            if (s.say == TestHitSay::not_run) {
+                e.said = true;
+            }
+            if (s.say != TestHitSay::none) {
+                out.push_back({s.say, e, now_us >= e.given_us ? now_us - e.given_us : 0});
+            }
+            return s.drop;
+        });
+        return out;
+    }
+    void Clear() { entries_.clear(); }
+    const std::vector<TestHitEntry>& Entries() const { return entries_; }
+
+private:
+    std::vector<TestHitEntry> entries_;
+};
+
 // Issue 88: the hearts the game draws come from our Link's Life component,
 // not from the shared PlayerStatus.MaxLife flag. The max (quarter hearts) to
 // write into the component: the flag when another player raised it above

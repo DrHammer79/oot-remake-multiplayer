@@ -2550,6 +2550,78 @@ TEST_CASE("objects: 30 owner samples of one fall on a sleeping copy: one replay,
     table.Take(kLife);
 }
 
+TEST_CASE("objects: a test hit its Life step does not run for says so once, and when taken (fix-owner-hit-not-taken-0144)") {
+    // ip28 B 11139-11141 + 16256-16259: 'test hit' on A's hanging Skulltula ('CeilingWait', 17.5 m above B's Link),
+    // given to the Life step, never taken; a second hit summed into it (1, then 2). ip26 B 46401-46404: taken in a walk.
+    using CoopObjects::TestHitSay;
+    using CoopObjects::TestHitWatch;
+    static CoopActorEvents::LifeTable table;
+    constexpr std::uint64_t kLife = 0xa00;
+    constexpr std::uint64_t kActor = 0x1050d5ff00;
+    constexpr std::uint64_t kMs = 1000;
+    const std::array<std::uint64_t, 3> stamp{1, 2, 3};
+    bool here = true;
+    TestHitWatch watch;
+    const auto walk = [&](std::uint64_t t_ms) {
+        return watch.Walk(t_ms * kMs, [&](const CoopObjects::TestHitEntry&) { return here; },
+                          [&](std::uint64_t c) { return table.Pending(c); });
+    };
+    const auto hit = [&](std::uint64_t t_ms, std::int32_t amount) {
+        const std::int32_t stale = table.Take(kLife);  // (as WriteLife: the waiting give taken back and summed)
+        REQUIRE(table.Give(kLife, amount + stale, false, CoopActorEvents::kNoHitId));
+        watch.Given(kLife, kActor, stamp, t_ms * kMs, table.Pending(kLife), false);
+    };
+    // ip28: give 1 at t0, no step.
+    hit(0, 1);
+    CHECK(walk(100).empty());
+    auto said = walk(250);
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].say == TestHitSay::not_run);
+    CHECK(said[0].entry.amount == 1);
+    CHECK(said[0].waited_us == 250 * kMs);
+    CHECK(walk(300).empty());
+    CHECK(walk(60'000).empty());  // (once per entry)
+    // The second hit while it waits: one entry, amount 2, no second line.
+    hit(134'000, 1);
+    REQUIRE(watch.Entries().size() == 1);
+    CHECK(watch.Entries()[0].amount == 2);
+    CHECK(walk(134'300).empty());
+    // Its step runs at last: taken (once), entry dropped.
+    CHECK(table.Take(kLife) == 2);
+    said = walk(140'000);
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].say == TestHitSay::taken);
+    CHECK(said[0].waited_us == 140'000 * kMs);
+    CHECK(watch.Entries().empty());
+    CHECK(walk(141'000).empty());
+
+    // ip26: given, taken before its wait ends: only 'taken'.
+    hit(0, 1);
+    CHECK(walk(16).empty());
+    table.Take(kLife);
+    said = walk(33);
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].say == TestHitSay::taken);
+    CHECK(walk(400).empty());
+
+    // Actor gone (off the walk, another stamp or component): dropped, nothing said.
+    hit(0, 1);
+    here = false;
+    CHECK(walk(300).empty());
+    CHECK(watch.Entries().empty());
+    here = true;
+    table.Take(kLife);
+
+    // A refused give is forgotten; a new scene clears all.
+    hit(0, 1);
+    watch.Forget(kLife);
+    CHECK(watch.Entries().empty());
+    hit(0, 1);
+    watch.Clear();
+    CHECK(walk(300).empty());
+    table.Take(kLife);
+}
+
 TEST_CASE("objects: NativeOnlyName: enemies, bosses and unknown names are never written") {
     CHECK(CoopObjects::NativeOnlyName("Enemy_Stalchild"));
     CHECK(CoopObjects::NativeOnlyName("Enemy_DungeonBoss_Goma"));
