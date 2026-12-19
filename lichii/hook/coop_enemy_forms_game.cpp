@@ -334,6 +334,9 @@ struct Shared {
     // design-form-move P1 (6): the caller to the view hook (ViewActors): the live form's actor and our Link's (0 none).
     std::atomic<std::uint64_t> view_form{0};
     std::atomic<std::uint64_t> view_link{0};
+    // fix-form-lockon-camera-0144: our form's live lock-on target's actor (LockPlace's; 0: no live lock), for the view
+    // hook's lock turn (ViewLock, CoopFormCamera::TurnOnto).
+    std::atomic<std::uint64_t> view_lock{0};
     // design-form-damage D1 (the caller to the frame and the PvP glue): the live form's actor (0 none), its own life and
     // max as the caller read them (-1 / 0: not read), its death (life 0 seen) and the death's end (ef::FormLife).
     std::atomic<std::uint64_t> form_actor{0};
@@ -980,6 +983,7 @@ private:
         }
         if (form == 0) {
             s.form_lock.store(false, std::memory_order_release);  // (one store a frame: the view hook reads it mid-frame)
+            s.view_lock.store(0, std::memory_order_release);      // (fix-form-lockon-camera-0144)
         }
         if (form != 0) {
             const auto& read = lock_read;
@@ -1037,6 +1041,8 @@ private:
                 live_at = LockPlace(guest, main, *live_lock);
                 anchor_.SetLockTarget(live_at);
             }
+            // fix-form-lockon-camera-0144: the live lock's actor (read this frame) for the view hook's lock turn.
+            s.view_lock.store(live_at ? lock_find_.Actor() : 0, std::memory_order_release);
         } else {
             hold_player_ = 0;  // (fix-form-player-lockon-0144: no form, no hold player)
             CoopFormAnchor::TheHoldShare().Publish(0);
@@ -1578,6 +1584,7 @@ private:
         Shared& s = TheShared();
         s.view_link.store(form != 0 ? link_ : 0, std::memory_order_release);
         s.view_form.store(form, std::memory_order_release);
+        if (form == 0) s.view_lock.store(0, std::memory_order_release);  // (fix-form-lockon-camera-0144)
     }
 
     // design-form-actions-all P1 step 4 (N1): while an ability plays, slot 0's record result word (u32 at record +0x78,
@@ -4368,6 +4375,13 @@ std::optional<std::pair<std::uint64_t, std::uint64_t>> ViewActors() noexcept {
         return std::nullopt;
     }
     return std::make_pair(form, link);
+}
+
+std::uint64_t ViewLock() noexcept {
+    const Shared& s = TheShared();
+    return SwitchOnNow() && s.view_form.load(std::memory_order_acquire) != 0
+               ? s.view_lock.load(std::memory_order_acquire)
+               : 0;
 }
 
 }  // namespace CoopEnemyFormsGame

@@ -108,9 +108,28 @@ Glide& TheGlide();
 // d = body place - Link place (both read there, the same moment), E += d, T += d, so the view is the one of a Link
 // standing exactly on the body (design (c)). d over kMaxShiftM or not finite, an event, or a null pointer: no shift.
 // `moved` gets |d| when shifted. Pure.
-inline constexpr double kMaxShiftM = 3.0;
+// fix-form-lockon-camera-0144: 3.0 -> 4.5. While ZL is held Link stands up to kLockCapM (2.5 m) flat out on the line to
+// the target, height included (CoopFormAnchor::LockPlace), and is carried from the body's place of the forms caller's
+// read, a frame before the view: a big form running away from its target or over a slope passed 3 m, and on those
+// frames the view jumped ~3 m onto hidden Link and back (only while locked: Link is 0.35 m out otherwise).
+inline constexpr double kMaxShiftM = 4.5;
 bool ShiftOnto(double eye[3], double target[3], const std::array<float, 3>& body, const std::array<float, 3>& link,
                bool event, double* moved = nullptr);
+
+// fix-form-lockon-camera-0144 (owner rc-0144-3: "When I lock on as a form and move, the camera glitches a lot like it
+// keeps resetting"): the shift above is enough for the game's follow camera, whose direction does not depend on where
+// Link stands. The game's LOCK-ON camera turns with Link's bearing to the target (it looks from behind him at it), and
+// hidden Link is not on the body: he stands r out toward the target (LockPlace) from the body's place as the forms
+// caller read it a frame earlier, so while the form moves his bearing to the target wobbles against the body's, and the
+// view turned with every wobble. With a live lock, BEFORE ShiftOnto, E and T are turned about Link's flat place by
+// bearing(body -> lock) - bearing(Link -> lock) (yaw atan2(x, z), about the vertical axis): after the shift the view is
+// the game's lock-on view of a Link standing on the body. Not turned (false): an event, a null pointer, a value not
+// finite, the body or Link within kTurnMinM flat of the lock target (its bearing unread), or the target over kTurnMaxM
+// flat from the body (not a lock this frame: a stale actor read). `turned_deg` gets the turn's size (0..180). Pure.
+inline constexpr double kTurnMinM = 0.5;
+inline constexpr double kTurnMaxM = 40.0;
+bool TurnOnto(double eye[3], double target[3], const std::array<float, 3>& body, const std::array<float, 3>& link,
+              const std::array<float, 3>& lock, bool event, double* turned_deg = nullptr);
 
 // design-form-move P1 (3), fact 10: the camera's yaw = the flat direction of T - E (world yaw atan2(x, z), as the
 // Driver's places). None: not finite, or the eye straight above / below the target.
@@ -122,15 +141,21 @@ std::optional<float> LatestViewYaw();
 // The "form view: shift mean M max X m over F frames" line, one per form (design-form-move P1 (7)): Step once a view
 // with the form actor now (0: none) and the shift used (none: not shifted). A line when the form it counted ends or
 // changes. Game thread only.
+// fix-form-lockon-camera-0144: `turned` = TurnOnto's turn this view (none: no lock turn); the line then ends with
+// "; lock turn mean A max B deg over N frames" when any frame of the form was turned.
 class ShiftLog {
 public:
-    std::optional<std::string> Step(std::uint64_t form, std::optional<double> moved);
+    std::optional<std::string> Step(std::uint64_t form, std::optional<double> moved,
+                                    std::optional<double> turned = std::nullopt);
 
 private:
     std::uint64_t form_ = 0;
     std::uint64_t frames_ = 0;
     double sum_ = 0;
     double max_ = 0;
+    std::uint64_t turn_frames_ = 0;
+    double turn_sum_ = 0;
+    double turn_max_ = 0;
 };
 ShiftLog& TheShiftLog();
 

@@ -182,6 +182,39 @@ bool ShiftOnto(double eye[3], double target[3], const std::array<float, 3>& body
     return true;
 }
 
+bool TurnOnto(double eye[3], double target[3], const std::array<float, 3>& body, const std::array<float, 3>& link,
+              const std::array<float, 3>& lock, bool event, double* turned_deg) {
+    if (event || eye == nullptr || target == nullptr) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(body[i]) || !std::isfinite(link[i]) || !std::isfinite(lock[i]) || !std::isfinite(eye[i]) ||
+            !std::isfinite(target[i])) {
+            return false;
+        }
+    }
+    const double bx = static_cast<double>(lock[0]) - body[0], bz = static_cast<double>(lock[2]) - body[2];
+    const double lx = static_cast<double>(lock[0]) - link[0], lz = static_cast<double>(lock[2]) - link[2];
+    const double body_m = std::hypot(bx, bz), link_m = std::hypot(lx, lz);
+    if (!(body_m >= kTurnMinM) || !(link_m >= kTurnMinM) || !(body_m <= kTurnMaxM)) {
+        return false;
+    }
+    // (yaw = atan2(x, z), as ViewYaw: a turn by a takes yaw y to y + a)
+    double a = std::atan2(bx, bz) - std::atan2(lx, lz);
+    a = std::remainder(a, 2.0 * 3.14159265358979323846);
+    const double c = std::cos(a), s = std::sin(a);
+    const double px = link[0], pz = link[2];
+    for (double* p : {eye, target}) {
+        const double x = p[0] - px, z = p[2] - pz;
+        p[0] = px + x * c + z * s;
+        p[2] = pz - x * s + z * c;
+    }
+    if (turned_deg != nullptr) {
+        *turned_deg = std::fabs(a) * (180.0 / 3.14159265358979323846);
+    }
+    return true;
+}
+
 std::optional<float> ViewYaw(const double eye[3], const double target[3]) {
     if (eye == nullptr || target == nullptr) {
         return std::nullopt;
@@ -206,7 +239,8 @@ std::optional<float> LatestViewYaw() {
     return std::isfinite(v) ? std::optional<float>(v) : std::nullopt;
 }
 
-std::optional<std::string> ShiftLog::Step(std::uint64_t form, std::optional<double> moved) {
+std::optional<std::string> ShiftLog::Step(std::uint64_t form, std::optional<double> moved,
+                                          std::optional<double> turned) {
     std::optional<std::string> line;
     if (form != form_) {
         if (form_ != 0) {
@@ -215,15 +249,28 @@ std::optional<std::string> ShiftLog::Step(std::uint64_t form, std::optional<doub
                           frames_ != 0 ? sum_ / static_cast<double>(frames_) : 0.0, max_,
                           static_cast<unsigned long long>(frames_));
             line = text;
+            if (turn_frames_ != 0) {
+                std::snprintf(text, sizeof text, "; lock turn mean %.1f max %.1f deg over %llu frames",
+                              turn_sum_ / static_cast<double>(turn_frames_), turn_max_,
+                              static_cast<unsigned long long>(turn_frames_));
+                *line += text;
+            }
         }
         form_ = form;
         frames_ = 0;
         sum_ = max_ = 0;
+        turn_frames_ = 0;
+        turn_sum_ = turn_max_ = 0;
     }
     if (form_ != 0 && moved && std::isfinite(*moved)) {
         ++frames_;
         sum_ += *moved;
         max_ = std::max(max_, *moved);
+    }
+    if (form_ != 0 && turned && std::isfinite(*turned)) {
+        ++turn_frames_;
+        turn_sum_ += *turned;
+        turn_max_ = std::max(turn_max_, *turned);
     }
     return line;
 }
