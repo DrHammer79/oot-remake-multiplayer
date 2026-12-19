@@ -20,7 +20,7 @@ game_upscale_policy::taau_keys_effective now, and integrated_wmma_taau goes in a
 A game rebuild.
 
 diff --git a/gpu/vk/vk_draw.cpp b/gpu/vk/vk_draw.cpp
-index e5565df1d..591785f3b 100644
+index e5565df1d..1292f0cb2 100644
 --- a/gpu/vk/vk_draw.cpp
 +++ b/gpu/vk/vk_draw.cpp
 @@ -17410,6 +17410,28 @@ static bool movie_keep_all_networks() {
@@ -65,11 +65,11 @@ index e5565df1d..591785f3b 100644
  bool taau_key(uint64_t key) {
      // (the real network where the card runs it as the console does; on the software multiplies it cost most of a frame on AMD's cards, and a
      // locked 60 with this in its place: Longshot issue 52)
-+    // (patch 0055: integrated_wmma_taau, asked only when no RX_VK_TAAU_KEYS and no RX_VK_NO_F16 decide it, as before)
++    // (patch 0055: integrated_wmma_taau, asked only when RX_VK_TAAU_KEYS does not decide it, as before)
      static const char* keys = game_upscale_policy::taau_keys_effective(
 -        getenv("RX_VK_TAAU_KEYS"), Shader::Backend::SPIRV::mma_software, env_on("RX_VK_NO_F16"));   // (RX_VK_NO_F16: vk_shader.cpp leaves the network out)
 +        getenv("RX_VK_TAAU_KEYS"),
-+        Shader::Backend::SPIRV::mma_software || (!getenv("RX_VK_TAAU_KEYS") && !env_on("RX_VK_NO_F16") && integrated_wmma_taau()),
++        !getenv("RX_VK_TAAU_KEYS") && (Shader::Backend::SPIRV::mma_software || env_on("RX_VK_NO_F16") || integrated_wmma_taau()),
 +        env_on("RX_VK_NO_F16"));   // (RX_VK_NO_F16: vk_shader.cpp leaves the network out)
      return game_upscale_policy::key_matches_uint64(keys, key);
  }
