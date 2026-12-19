@@ -947,6 +947,10 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         const Answer answer = g_q_start_seen != 0 && g_answer_q.load() == g_q_start_seen
                                   ? static_cast<Answer>(g_answer.load())
                                   : Answer::kNone;
+        // (review-0144-jl: a yes whose menu stays open, no question up, is no trip (a Save): the latch goes as for No)
+        const bool yes_stayed = g_title.On() && g_title.YesGiven() && menu_open && !question_up && q_last != 0 &&
+                                now_us >= q_last && now_us - q_last >= kYesStaysOpenUs;
+        if (yes_stayed) g_title.YesUndone(), g_page_spent = true, g_q_in_latch = false;
         if (g_title.On() && question_up) g_q_in_latch = true;
         if (g_title.On() && g_q_in_latch && !g_title.YesGiven() && AnswerSaysYes(answer, pages_closing)) {
             g_title.AnsweredYes();
@@ -963,7 +967,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         const bool open_for_ask = menu_open || (question_live && menu == MenuKind::kMenu && pages_state == 2);
         const bool asks = HoldAsks(kHoldAtSystemPage && !g_page_spent, question_live, system_page, open_for_ask);
         const bool live = in_force && !g_failed && CanCall();
-        if (g_title.Latch(live, asks, menu, tail, answered_no || page_left, g_world_runs.load())) {
+        if (g_title.Latch(live, asks, menu, tail, answered_no || page_left || yes_stayed, g_world_runs.load())) {
             std::string keys;
             for (std::size_t i = 0; i < g_title.LetCount(); ++i) keys += " 0x" + Hex32(g_title.LetKey(i));
             g_latch_start_us = g_title.On() ? now_us : 0;
@@ -972,6 +976,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
             const std::string off_why =
                 !in_force         ? std::string("the setting not in force")
                 : !live           ? std::string("fallback: ") + (g_failed ? "a release failed" : "this exe cannot call the game's release")
+                : yes_stayed      ? std::string("answered yes, but the menu stayed open (no trip): its holds go again")
                 : answered_no     ? std::string("answered No, the menu open: its holds go again")
                 : g_title.YesGiven() ? std::string("answered yes: held until the menu is gone; the menu is gone")
                 : menu == MenuKind::kMenu ? std::string("the System page left: its holds go again")
@@ -1196,7 +1201,10 @@ void AnswerSeen(Answer a) noexcept {
 
 void TripOver(void* ctx) noexcept {
     try {
-        if (t_in_turn) return;   // (nested in one of our own calls: the turn's update does it)
+        if (t_in_turn) {   // (nested in one of our own calls: the turn's next update does it)
+            g_trip_over_pending = true;
+            return;
+        }
         std::unique_lock turn(g_turn_mutex, std::defer_lock);
         for (int i = 0; i < 50 && !turn.try_lock(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         if (!turn.owns_lock()) {
