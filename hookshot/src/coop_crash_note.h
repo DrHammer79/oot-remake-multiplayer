@@ -9,9 +9,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 
 #include "coop_boss_native.h"
+#include "coop_call_note.h"   // fix-crash-own-call-note-0144: the game call in flight (RunCalls)
 #include "coop_host_sym.h"
 
 namespace CoopCrashNote {
@@ -20,29 +20,23 @@ inline constexpr std::size_t kCap = 1536;       // (host/hos_crash_record.h HOS_
 inline constexpr std::uint32_t kFrames = 10;
 inline constexpr std::uint32_t kRetry = 600;
 
+// fix-crash-own-call-note-0144: the note is kept by CoopCallNote::The() (the boss text as its rest, our game call in
+// flight as its last line); this finds the sink and refreshes the rest.
 inline void Frame(bool on) {
-    using NoteFn = void (*)(const char*, std::uint32_t);
-    static NoteFn note = nullptr;
+    CoopCallNote::Note& note = CoopCallNote::The();
     static std::uint32_t frame = 0;
-    static std::string last;
     ++frame;
-    if (note == nullptr) {
+    if (note.sink() == nullptr) {
         if (!on || frame % kRetry != 1) return;
-        note = reinterpret_cast<NoteFn>(CoopHostSym::Find("hos_crash_note"));
-        if (note == nullptr) return;
+        note.SetSink(reinterpret_cast<CoopCallNote::Sink>(CoopHostSym::Find("hos_crash_note")));
+        if (note.sink() == nullptr) return;
     }
     if (!on) {
-        if (!last.empty()) {
-            note("", 0);
-            last.clear();
-        }
+        note.Clear();
         return;
     }
     if (frame % kFrames != 0) return;
-    std::string text = CoopBossNative::TheTable().CrashNote(kCap);
-    if (text == last) return;
-    note(text.data(), static_cast<std::uint32_t>(text.size()));
-    last = std::move(text);
+    note.SetRest(CoopBossNative::TheTable().CrashNote(kCap - CoopCallNote::kLineCap));
 }
 
 } // namespace CoopCrashNote
