@@ -62,6 +62,8 @@ PROBLEM_LINE = re.compile(
     r"\bmem: commit of .* failed \(error \d+\)|\bmem: Windows is out of memory|\bstill refused after \d+ s at the commit limit"
     r"|\bboss end: .*: missing |\bboss watch: .* end .*: drifts (?!anim=0 verb=0 life=0 parts=0)")
 PROBLEM_ROUTINE = re.compile(
+    # filter-38 (0144): the Mods start list line and the "changes at the next start" line carry a mod's own name
+    r'coop: mods: .+ \([^()\s]+ [^()]*\): (?:on|off)(?:, game files)?(?:, code)?\s*$|coop: mods: .+: "[^"]*" changes at the next start\.\s*$|'
     r"coop: enemy form: form gauge: the containers are stuck \([^)]*\): the game's refresh asked|"
     r"coop: host: boss fight: .* owner changes \d+ \(|coop: pose: |coop: actors: in \d+ s|invite code is made|camera lost, markers off|"
     r"coop: flags: (by the game's events|native)|so far; |coop: objects: list head|/s.*/s|"

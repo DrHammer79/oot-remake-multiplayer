@@ -69,6 +69,13 @@ class Masking(unittest.TestCase):
         self.assertFalse(pr.is_problem(PROBLEMS[1]))
         self.assertFalse(pr.is_problem("[hos host] coop: scene: Lost Woods, entrance 3"))
         self.assertFalse(pr.is_problem("[hos host] coop: guard: crash handler is on"))
+        # filter-38: a mod's own name in the Mods start list line
+        self.assertFalse(pr.is_problem("[hos sead::MainThread] coop: mods: 03-Lost Woods Ensemble Carry-over (03-lost-woods-ensemble-carry-over 0): off, game files"))
+        self.assertFalse(pr.is_problem("[hos host] coop: mods: stuck fix (stuck-fix 1.2): on, code"))
+        self.assertFalse(pr.is_problem("[hos host] coop: mods: lost (x): y (a-b 1): on"))
+        self.assertFalse(pr.is_problem('[hos host] coop: mods: lost mod: "wrong" changes at the next start.'))
+        self.assertTrue(pr.is_problem("[hos sead::MainThread] coop: mods: 03-Lost Woods Ensemble Carry-over (03-lost-woods-ensemble-carry-over 0): off, game files; its mod.json is not valid"))
+        self.assertTrue(pr.is_problem("[hos host] coop: mods: lost mod: Its code crashed or hung the game at the last start, so it was not loaded this time."))
         self.assertFalse(pr.is_problem("[hos host] coop: actors: unfailing wrongness"))
         # (row 1113, patches-v4 0057) the exe's row 502 guard line, its H1/H2 verdict inside the 300-character cut
         guard = ("[hos GraphicsWorker] nvn: nvnCommandBufferEndRecording with no command buffer (lr 0x8007bc58, 0 more since the last line): answered 0x1c0000a1b2c3d4, "
