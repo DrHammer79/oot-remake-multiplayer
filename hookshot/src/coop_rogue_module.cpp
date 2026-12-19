@@ -88,7 +88,11 @@ constexpr const char* kSaveHeldLine =
 
 // title_load (P1b): Start run on the title: Continue pressed for the story file, then the trip from the game.
 // again_to_title (P1c): Again from the result: the title, the story folder mounted again, then kit_to_title's run file.
-enum class Step { idle, kit_saving, kit_to_title, kit_loading, kit_in, arena, back_to_title, title_load, again_to_title };
+// title_stuck (fix-trial-title-answered-stuck-0144): a trip's answered title never came (ToTitleEnd::left_no_title): the
+// game is leaving on its own and opens no menu; the run is cancelled for the session, no new Start from here, and a
+// title that comes late goes home to the story folder (TitleStuckStep).
+enum class Step { idle, kit_saving, kit_to_title, kit_loading, kit_in, arena, back_to_title, title_load, again_to_title,
+                  title_stuck };
 
 // Each slot_NN of a save folder with a progress.sav, and when that was written.
 using SlotTimes = std::map<std::string, fs::file_time_type>;
@@ -337,6 +341,58 @@ void AskTitleAgain(State& s, std::uint64_t now) {
     AskTitle();
 }
 
+// fix-trial-title-answered-stuck-0144: the game took the question's answer and never reached the title (left_no_title):
+// asking again opens no menu, and 'your story goes on' would be untrue (the game's own load screen stays up). The run is
+// cancelled for the session at once (the host's value cleared as Abort does: the guests leave; a guest's left_no_title
+// tells the host nothing new: it is out as a cancelled trip), the trip's holds released, one notice, step title_stuck.
+constexpr const char* kTitleStuckLine =
+    "the game did not reach the title. Your story is saved: restart the game.";
+bool LeftNoTitle() {
+    return !CoopPauseTab::GoingToTitle() && CoopPauseTab::LastToTitleEnd() == CoopPauseTab::ToTitleEnd::left_no_title;
+}
+void TitleStuck(State& s, std::uint64_t now) {
+    Log(std::string("trip: answered, no title (") + (s.step == Step::kit_to_title     ? "kit_to_title"
+                                                     : s.step == Step::again_to_title ? "again_to_title"
+                                                                                      : "back_to_title") +
+        "): the game is leaving on its own: run cancelled, title_stuck");
+    Say(kTitleStuckLine);
+    CoopTeleport::DropMapChange("the trial's trip stopped");
+    const std::string own = s.own_dir;
+    if (!CoopSave::TrialOn()) {   // (nothing mounted: the story never left, as Abort)
+        CoopSave::DropTripHold();
+        std::error_code ec;
+        if (!own.empty()) fs::remove(CoopRogue::MarkerPath(own), ec);
+    }
+    if (!g_run.Idle()) {
+        g_done_run_id = g_run.Now(RunMs()).run_id;   // (a guest: out of this run, not pulled into it again)
+        g_run.Cancel();
+        g_in_arena = false;
+        g_left = false;
+    }
+    s = State{};
+    s.step = Step::title_stuck;
+    s.t0 = now;
+}
+// title_stuck: the title comes late (the game's own way there ended after all): home to the story folder, never a
+// trial folder (with the run file mounted, Back's way: the story folder mounted again, the marker compared); otherwise
+// nothing (the player restarts the game).
+void TitleStuckStep(State& s) {
+    if (!CoopSave::TitleUp()) return;
+    Log("title_stuck: the title came: the story file");
+    if (CoopSave::TrialOn()) {
+        Back(s);
+        return;
+    }
+    s = State{};
+    if (CoopSave::SetTrial(false)) CoopTitle::LoadHostSaveOnTitle(false, true);
+}
+// A guest's trip to the title whose run the host cancelled (GuestDrop: leaving) while its drive is still on the way to
+// the question (phases 1-2, or between asks): the trip stops (Abort: the step left, so Frame drops the drive with
+// CancelToTitle) and the game stays playable. An answered drive (3) is the game's own way: the title step handles it.
+bool TripRunGone(const State& s) {
+    return s.run && (g_run.Idle() || g_run.State() == CoopRogue::RunState::leaving) && CoopPauseTab::ToTitlePhase() != 3;
+}
+
 std::string_view Trim(std::string_view s) {
     while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
     while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
@@ -562,6 +618,8 @@ void KitSaving(State& s, std::uint64_t now) {
 
 void KitToTitle(State& s, std::uint64_t now) {
     if (!CoopSave::TitleUp()) {
+        if (LeftNoTitle()) return TitleStuck(s, now);
+        if (TripRunGone(s)) return Abort(s, "the host cancelled the run: your story goes on.");
         if (now > s.until) return Abort(s, "the game did not go to its title: no run file made");
         AskTitleAgain(s, now);
         if (now - s.looked < kSaveLookMs) return;
@@ -736,6 +794,7 @@ void BackFailed(State& s, const std::string& why) {
 
 void BackToTitle(State& s, std::uint64_t now) {
     if (!CoopSave::TitleUp()) {
+        if (LeftNoTitle()) return TitleStuck(s, now);
         if (now > s.until) BackFailed(s, "the game did not go to its title: still on the run file");
         else AskTitleAgain(s, now);
         return;
@@ -1380,6 +1439,7 @@ void AgainRun(State& s) {
 // is not mounted, design 3's REVIEW FIX), then kit_to_title writes it and mounts it.
 void AgainToTitle(State& s, std::uint64_t now) {
     if (!CoopSave::TitleUp() || !CoopSave::SetTrial(false)) {
+        if (!CoopSave::TitleUp() && LeftNoTitle()) return TitleStuck(s, now);
         if (now > s.until) Abort(s, "Again: the title or the story folder did not come: the run ends");
         else AskTitleAgain(s, now);
         return;
@@ -1743,6 +1803,7 @@ void Frame() {
     case Step::back_to_title: BackToTitle(g_state, now); break;
     case Step::title_load: TitleLoad(g_state, now); break;
     case Step::again_to_title: AgainToTitle(g_state, now); break;
+    case Step::title_stuck: TitleStuckStep(g_state); break;
     }
     RunFrame(g_state, now);   // (idle run: returns at once)
     // design 4.6: every other mode reads the one switch (difficulty, PvP, Race, HV, pause-world, party wait, teleport)
@@ -1815,6 +1876,7 @@ void MenuStart() {
     if (!CoopCoreSwitches::TrialSwitch()) return;   // (LICHII_COOP_TRIAL=0: no row asks it; refused all the same)
     std::lock_guard lock(g_mutex);
     Log("menu: Start run");
+    if (g_state.step == Step::title_stuck) return Say(kTitleStuckLine);
     if (g_state.step != Step::idle) {
         Say("busy: the last trip is still under way.");
         return;

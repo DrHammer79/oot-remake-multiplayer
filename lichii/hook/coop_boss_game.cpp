@@ -1557,13 +1557,11 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
         std::memcpy(&r.since_set, &slot[A::kSlotSinceSet], 4);
         r.kind = slot[A::kSlotKind];
         r.affiliation = slot[A::kSlotAffiliation];
-        std::uint64_t actor = 0;
-        std::uint32_t generation = 0;
-        if (r.kind == A::kKindActor && r.record != 0 && r.generation != 0xffffffffu &&
-            guest.Read(r.record + A::kRecordGeneration, &generation, 4) && generation == r.generation &&
-            guest.Read(r.record + A::kRecordActor, &actor, 8)) {
-            r.target = actor;
-        }
+        r.target = CoopBossWatch::SlotLinkActor(r.kind, r.record, r.generation,
+                                                [&guest](std::uint64_t at, void* out, std::size_t size) {
+                                                    return guest.Read(at, out, size);
+                                                })
+                       .value_or(0);
         r.who = CoopBossWatch::Classify(r.target, link, bodies, &r.player);
         return r;
     };
