@@ -11,19 +11,67 @@ of work (its 2 s timeout, TDR) or the GPU faulted.
 - gpu/vk/vk_texture.cpp astc_chunk_texels: with the setting on Auto, an integrated GPU's GPU ASTC upload submissions hold 4 M
   decoded texels (a dedicated card keeps 16; RX_VK_ASTC_CHUNK_MPX / astc_chunk_mpx still decides when set). An integrated
   GPU shares the RAM's bandwidth with the CPU decoding beside it: four times the margin under the 2 s timeout, more
-  submissions in an area load's frame (64 a recording before a flush waits, 256 M texels), nothing else.
+  submissions in an area load's frame, nothing else.
+- gpu/vk/vk_replay.cpp replay_flush_upload: an integrated GPU's recording keeps 256 async upload chunks (64 on others), so
+  the bounded-sync fence wait still comes at the same 1024 M texels as before, not at 256 M: no new mid-frame wait.
+  Longshot's own checks: tests/replay/async_upload_chunks.cpp (its dev stub gains props, a 256-chunk case) and
+  tests/texture/astc_upload_chunking.cpp (its props stub gains deviceType, a dedicated card).
 - gpu/vk/vk_draw.cpp marker clock (with the AMD buffer markers only: 0055 turns them on for integrated AMD and RDNA 3/3.5):
   a thread started by buffer_markers_init reads every 100 ms the newest marker whose earlier work all finished and the
-  timeline (a lost device seen there is kept, nothing else done), and checkpoints_report writes after its 'reading' line:
-  'vk: device lost: the GPU had finished no marked work for N ms (...)': 2000 ms or more is the timeout on one long piece of
-  work, far less a fault. Reads only: no lock, no wait, no Vulkan call but vkGetSemaphoreCounterValue.
+  timeline (a lost device seen there is kept, nothing else done; since when submissions waited with none finishing), and
+  checkpoints_report writes after its 'reading' line: 'vk: device lost: the GPU had finished no marked work for N ms (...)
+  and no submission for K ms with submissions waiting': K at 2000 ms or more is the timeout on one long piece of work; N alone
+  also counts the CPU's own recording (markers are counted when recorded) and upload chunks; both far under 2000 ms a fault. Reads only: no lock, no wait, no Vulkan call but vkGetSemaphoreCounterValue.
 Renderer only (gpu/vk), Solo and co-op alike. A game rebuild.
 
+diff --git a/gpu/vk/tests/replay/async_upload_chunks.cpp b/gpu/vk/tests/replay/async_upload_chunks.cpp
+index 78408eb..f72e995 100644
+--- a/gpu/vk/tests/replay/async_upload_chunks.cpp
++++ b/gpu/vk/tests/replay/async_upload_chunks.cpp
+@@ -18,6 +18,7 @@ struct {
+     VkDevice device = reinterpret_cast<VkDevice>(0x1);
+     VkQueue queue = reinterpret_cast<VkQueue>(0x2);
+     std::mutex present_mu;
++    VkPhysicalDeviceProperties props{};   // (Squadala, patch 0088: deviceType, the async chunks' count)
+ } dev;
+ 
+ struct Recording {
+@@ -163,6 +164,18 @@ TEST_CASE("ASTC upload chunks are submitted without a fence wait, and errors abo
+     REQUIRE(cmd == r.upload_bufs[0]);
+     REQUIRE(g_gprof_upload_cb == r.upload_bufs[0]);
+ 
++    // 3b. (Squadala, patch 0088) An integrated GPU keeps four times the async chunks (its GPU ASTC chunks are a quarter).
++    dev.props.deviceType = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
++    for (int i = 0; i < 255; i++) REQUIRE(replay_flush_upload(cmd));
++    REQUIRE(g_waits == 1);
++    REQUIRE(r.upload_idx == 255);
++    REQUIRE(replay_flush_upload(cmd));
++    REQUIRE(g_waits == 2);
++    REQUIRE(g_fence_submits == 2);
++    REQUIRE(r.upload_idx == 0);
++    REQUIRE(cmd == r.upload_bufs[0]);
++    dev.props.deviceType = VK_PHYSICAL_DEVICE_TYPE_OTHER;
++
+     // 4. Non-DEVICE_LOST submit error after prior async chunks (upload_idx > 0) must vkQueueWaitIdle BEFORE pool reset.
+     REQUIRE(replay_flush_upload(cmd));
+     REQUIRE(replay_flush_upload(cmd));
+diff --git a/gpu/vk/tests/texture/astc_upload_chunking.cpp b/gpu/vk/tests/texture/astc_upload_chunking.cpp
+index f266d70..788c536 100644
+--- a/gpu/vk/tests/texture/astc_upload_chunking.cpp
++++ b/gpu/vk/tests/texture/astc_upload_chunking.cpp
+@@ -65,6 +65,7 @@ struct {
+             uint64_t maxStorageBufferRange = 128ull << 20;
+             uint32_t maxComputeWorkGroupCount[3] = {65535, 65535, 65535};
+         } limits;
++        VkPhysicalDeviceType deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;   // (Squadala, patch 0088: 4 M chunks on an integrated GPU)
+     } props;
+     struct {
+         bool bc_copy_per_layer = false;
 diff --git a/gpu/vk/vk_draw.cpp b/gpu/vk/vk_draw.cpp
-index ec8f27d0..32374425 100644
+index ec8f27d..e4d3c40 100644
 --- a/gpu/vk/vk_draw.cpp
 +++ b/gpu/vk/vk_draw.cpp
-@@ -8869,6 +8869,58 @@ void checkpoint_present_mark(VkCommandBuffer cmd, const char* name) {
+@@ -8869,6 +8869,72 @@ void checkpoint_present_mark(VkCommandBuffer cmd, const char* name) {
      checkpoint_mark(cmd, checkpoint_name_index(name), 'P');
  }
  
@@ -35,7 +83,7 @@ index ec8f27d0..32374425 100644
 +// the GPU last finished marked work (or had none left to run) and when it first saw the device lost. The loss report says
 +// how long the GPU had finished nothing then: about 2000 ms or more is a timeout on one long piece of work, far less a fault.
 +// Reads only: no lock, no wait, nothing the GPU sees; the marker ring is read from the newest marker down to the last done one
-+std::atomic<int64_t> marker_progress_ns{0}, marker_lost_ns{0};
++std::atomic<int64_t> marker_progress_ns{0}, marker_lost_ns{0}, marker_waiting_ns{0};
 +std::atomic<uint32_t> marker_progress_seq{0};
 +void marker_clock_start() {
 +    static std::atomic<bool> started{false};
@@ -44,6 +92,8 @@ index ec8f27d0..32374425 100644
 +    thread_stack::thread([] {
 +        ub_thread_off();   // (a background thread: see ub_thread_off)
 +        uint32_t done = 0;
++        uint64_t seen = 0;
++        int64_t waiting = 0;
 +        for (;;) {
 +            Sleep(100);
 +            const uint32_t n = checkpoint_n.load(std::memory_order_relaxed);
@@ -59,9 +109,18 @@ index ec8f27d0..32374425 100644
 +            }
 +            const VkSemaphore tl = vk_timeline();
 +            uint64_t v = 0;
-+            if (tl && vkGetSemaphoreCounterValue(dev.device, tl, &v) == VK_ERROR_DEVICE_LOST) {
++            const VkResult got = tl ? vkGetSemaphoreCounterValue(dev.device, tl, &v) : VK_NOT_READY;
++            if (got == VK_ERROR_DEVICE_LOST) {
 +                marker_lost_ns.store(now, std::memory_order_relaxed);
 +                return;   // (the loss itself is handled where it is met, as before)
++            }
++            // (markers are counted when recorded, not when sent: a slow recording on the CPU leaves the GPU idle with markers
++            // not done. The timeline tells that apart: since when submissions were waiting with none finishing, 0 none waiting)
++            if (got == VK_SUCCESS) {
++                if (v != seen || v >= vk_timeline_sent()) waiting = 0;
++                else if (!waiting) waiting = now;
++                seen = v;
++                marker_waiting_ns.store(waiting, std::memory_order_relaxed);
 +            }
 +        }
 +    }).detach();
@@ -71,10 +130,13 @@ index ec8f27d0..32374425 100644
 +    const int64_t at = marker_progress_ns.load(std::memory_order_relaxed);
 +    if (!at) return;
 +    const int64_t lost = marker_lost_ns.load(std::memory_order_relaxed), now = steady_ns();
-+    const int64_t stall = ((lost ? lost : now) - at) / 1000000;
-+    logf("vk: device lost: the GPU had finished no marked work for %lld ms (the last at marker %u, read every 100 ms; %s): "
-+         "2000 ms or more is Windows' 2 s timeout on one long piece of work (TDR), far less a fault",
-+         (long long)stall, marker_progress_seq.load(std::memory_order_relaxed),
++    const int64_t end = lost ? lost : now, stall = (end - at) / 1000000;
++    const int64_t w = marker_waiting_ns.load(std::memory_order_relaxed), waited = w ? (end - w) / 1000000 : 0;
++    logf("vk: device lost: the GPU had finished no marked work for %lld ms (the last at marker %u) and no submission for %lld ms "
++         "with submissions waiting (read every 100 ms; %s): the second at 2000 ms or more is Windows' 2 s timeout on one long "
++         "piece of work (TDR); the first alone also counts the CPU's recording (the 'slow submit' lines) and upload chunks, "
++         "which the timeline does not see; both far under 2000 ms a fault",
++         (long long)stall, marker_progress_seq.load(std::memory_order_relaxed), (long long)waited,
 +         lost ? "until the loss was seen on the timeline" : "until this report: the loss not seen on the timeline first");
 +}
 +} // namespace
@@ -82,7 +144,7 @@ index ec8f27d0..32374425 100644
  void buffer_markers_init() {
      if (!vkCmdWriteBufferMarkerAMD) return;
      const VkDeviceSize size = 8ull << 16;
-@@ -8907,6 +8959,7 @@ void buffer_markers_init() {
+@@ -8907,6 +8973,7 @@ void buffer_markers_init() {
      marker_buffer = buffer;
      marker_words = (volatile uint32_t*)words;
      logf("vk: RX_VK_CHECKPOINTS: VK_AMD_buffer_marker, a marker before each draw and dispatch (memory type %u)", type);
@@ -90,7 +152,7 @@ index ec8f27d0..32374425 100644
  }
  
  namespace {
-@@ -8954,6 +9007,7 @@ void checkpoints_report() {
+@@ -8954,6 +9021,7 @@ void checkpoints_report() {
      logf("vk: device lost: reading %s", dev.checkpoints ? "the checkpoints"
                                          : marker_words ? "the buffer markers"
                                                         : "the fault info (RX_VK_CHECKPOINTS=1 for markers)");
@@ -98,8 +160,25 @@ index ec8f27d0..32374425 100644
      memory_lost_report();   // (Squadala: the memory side, before the stage lines)
      {   // (Squadala, fix-devlost-nvidia-dispatch-0144: the driver's budget at the loss: a 4 GB card allowed its whole VRAM, rows
          // 1553 and 1556; asked of the physical device, which a lost device still answers)
+diff --git a/gpu/vk/vk_replay.cpp b/gpu/vk/vk_replay.cpp
+index 46ebb6b..957101b 100644
+--- a/gpu/vk/vk_replay.cpp
++++ b/gpu/vk/vk_replay.cpp
+@@ -11938,8 +11938,11 @@ bool replay_flush_upload(VkCommandBuffer& cur) {
+         // WDDM DMA packets to prevent TDR, FIFO queue order + full_barrier serialize GPU access to bc_scratch/bc_out,
+         // and recording_wait(r) + vkResetCommandPool(r->upload_pool) retire all chunks on slot reuse.
+         constexpr size_t kMaxAsyncUploadChunks = 64;
++        // (Squadala, patch 0088: an integrated GPU's GPU ASTC submissions hold a quarter of 16 M texels (astc_chunk_texels), so a
++        // recording keeps four times the async chunks there: the same 1024 M texels before the bounded-sync wait, no new wait)
++        const size_t max_async = kMaxAsyncUploadChunks * (dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 4 : 1);
+         VkCommandBuffer next = VK_NULL_HANDLE;
+-        if (r->upload_idx + 1 < kMaxAsyncUploadChunks) {
++        if (r->upload_idx + 1 < max_async) {
+             if (r->upload_idx + 1 < r->upload_bufs.size()) {
+                 next = r->upload_bufs[r->upload_idx + 1];
+             } else {
 diff --git a/gpu/vk/vk_texture.cpp b/gpu/vk/vk_texture.cpp
-index 7a36f9af..5c942d0d 100644
+index 7a36f9a..5c942d0 100644
 --- a/gpu/vk/vk_texture.cpp
 +++ b/gpu/vk/vk_texture.cpp
 @@ -1841,10 +1841,16 @@ bool upload_never_put_off(const Texture& tex) {
