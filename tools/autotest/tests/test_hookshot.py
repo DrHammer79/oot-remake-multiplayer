@@ -512,6 +512,7 @@ class ConnectGameTest(unittest.TestCase):
         self.assertGreaterEqual(t[0], 5)
 
 
+@unittest.skipUnless(os.name == "nt", "named pipes are Windows only")
 class PipeTest(unittest.TestCase):
     def test_write_while_a_reply_waits(self):
         """A request sent while another waits for its reply (the reader is in the pipe) still goes out at once."""
