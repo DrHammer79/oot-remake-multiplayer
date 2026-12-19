@@ -60,11 +60,16 @@ static uint64_t bound_pad_buttons(uint64_t raw) { return raw; }
 static void pads_stick_in(int32_t stick[4], const int32_t ps[4]) { for (int i = 0; i < 4; i++) if (ps[i]) stick[i] = ps[i]; }
 static int pad_sprint_down(void) { return 0; }
 static void player_used(void) { used++; }
+enum { PAD_PLAYER_NONE, PAD_PLAYER_PADS, PAD_PLAYER_GIVEN };   /* (4.2.0 host/nn_hid.c: the mods' chords' source) */
+static uint64_t raw_player;
+static void pad_raw_player_set(uint64_t v, int kind) { raw_player = kind == PAD_PLAYER_PADS ? v : 0; }
 @@FN@@
 static uint64_t game(int front, int32_t s[4]) {
     uint64_t b = 0;
     memset(s, 0, 4 * sizeof *s);
+    raw_player = 0xdead;
     pads_to_game(&b, s, NULL, front);
+    CHECK(raw_player == (uint32_t)pad_raw_now);   /* (the pads are the chords' source, front and behind) */
     return b;
 }
 int main(void) {
