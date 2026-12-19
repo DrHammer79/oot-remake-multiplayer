@@ -547,10 +547,10 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                              "'): its AI chooses again, so the ride starts in our game (row 287)");
                     } else if (turns_ && e.put_action && b.attacking.has_value() && !*b.attacking) {
                         // Row 325: mid-move, but no attack: its own cycle goes on from its body, nothing started over.
-                        // fix-twinrova-hostquit-koume-hangs-0144: the copied move it holds is watched as a sister's
-                        // mid-attack one (CopiedMoveWatch), any boss: a re-choice that leaves it in it is seen.
+                        // (Not watched as a copied move: its body runs a move of its own cycle, no attack's to end;
+                        // review-0144-jo: arming it re-chose any boss after 3 s of one walk/wait and put a sister's
+                        // after-attack verb in with no attack.)
                         e.rechoose = true;
-                        copied_arm = true;
                         Note(b.name + ": made ours mid-move (verb " + std::to_string(e.put_action->verb) +
                              ", no attack): its AI chooses again from its body, nothing started over (row 325)");
                     } else {
@@ -1959,10 +1959,10 @@ void Table::PlanAfterEvent(Entry& e, const Boss& b) {
     e.rechoose = true;
     const std::size_t clears = lock_clears_.size();
     QueueLockClear(e, b.name, b.actor);
-    const bool sister = IsTwinrovaSister(b.name);
+    // fix-twinrova-hostquit-koume-hangs-0144 F1, as Publish's mid-attack plan: her after-attack verb first (none when
+    // her own AI asks the put attack itself), only when her copy was in an attack (never asked outside one).
+    const bool sister = IsTwinrovaSister(b.name) && e.seen_attacking == true;
     if (sister) {
-        // fix-twinrova-hostquit-koume-hangs-0144 F1, as Publish's mid-attack plan: her after-attack verb first (none
-        // when her own AI asks the put attack itself).
         ArmAfterAttack(e, b.animation, e.put_action ? e.put_action->verb : -1);
     }
     Note(head + "its AI chooses again from its body ('" + b.animation + "')" +
