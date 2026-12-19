@@ -1160,3 +1160,64 @@ TEST_CASE("title hold: the game's reopen after a Save, short none, long none or 
     }
 }
 
+// ---- fix-title-save-and-fade-0144 item 2: Cancel, then A on Title Screen inside the close fade (keep-ip35-title
+// jq-fade-game-out-B 195-197: the A kept as 'hold_pending' and never given nor counted: no question, the press lost) ----
+TEST_CASE("title hold: No, then an A in the close fade goes to the game, the question it opens latches and its yes waits") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();
+    UpToTheQuestion();
+    CHECK(P::TitleHoldPending());               // (the live question under the latch: the yes waits)
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kNo);              // (Cancel)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    REQUIRE_FALSE(P::TitleHoldOn());
+    ClearLines();
+    for (int i = 0; i < 3; ++i) {               // (the fade: the spent question still updating)
+        P::QuestionSeen();
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK_FALSE(P::TitleHoldOn());
+        CHECK_FALSE(P::TitleHoldPending());     // (before: true: the pad block kept the A before AnswerSeen counted it)
+    }
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kNo);              // (the A given to the game: the fading window's focus says Cancel)
+    CHECK(P::TitleHoldPending());               // (counted: the question no longer spent, its next A waits)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldOn());                    // (re-asked: the question the A opened is held)
+    CHECK(HoldCount() == 1);
+    CHECK(P::TitleHoldPending());
+    CHECK(LinesWith("System's question under the + menu") == 1);
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kYes);
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(LinesWith("answered yes (its yes button)") == 1);
+    CHECK(LinesWith("answered No") == 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(450));
+}
+
+TEST_CASE("title hold: after No, the fade over, a new question waits before its first latch update") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    AddOtherHold();
+    UpToTheQuestion();
+    P::QuestionSeen();
+    P::AnswerSeen(P::Answer::kNo);
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    REQUIRE_FALSE(P::TitleHoldOn());
+    std::this_thread::sleep_for(std::chrono::milliseconds(450));   // (the fade over)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK_FALSE(P::TitleHoldPending());         // (no question, the page spent, the latch off: an A goes)
+    P::QuestionSeen();                          // (a new question: its first update, before ours)
+    CHECK(P::TitleHoldPending());               // (an A on it waits: never an unheld yes)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldOn());
+    CHECK(HoldCount() == 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(450));
+}

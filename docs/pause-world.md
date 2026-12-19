@@ -464,7 +464,8 @@ the game's re-make loop (Npc_Kokiri_006_Child, Npc_Fairy, Npc_Equipment_001 on t
   The page asks only once the menu had its release (PageAsks: not in the update a menu is first seen, and after a hold
   was let go; an event's menu or our drive as before), so a menu the game reopens straight on System releases first.
   A question answered No (or a yes whose menu stayed open) is spent (QuestionSpent) through its close fade: only a new
-  question or a new answer press asks again.
+  question or a new answer press asks again; in its close fade (latch off) an A is not kept (QuestionWaits): it goes to
+  the game, which opens the question anew, and the module re-asks it latched and held.
   The game's reopen (ReopenSeen): a + menu the game brings back after closing it itself under System's hold (pages
   state 3 under the latch, or the latch gone with the menu; no title, drive or trip end since; within kTripMaxUs) is the
   SAME menu and game pause, however long kind read none (a Save keeps one pause over close, save screen, reopen; it takes
