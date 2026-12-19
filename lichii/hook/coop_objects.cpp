@@ -4230,6 +4230,8 @@ public:
                     sync_.Plays(server_now_us, plays);  // the owner's newest animations
                 }
                 const auto camera = CoopCamera::Now();
+                // fix-enemy-sync-gap-0144-2: down and spectating, the hold's distance is from the watched player too
+                const auto spectate = CoopDbno::SpectateOffset();
                 std::vector<CoopCopyAwake::Copy> copies;
                 copies.reserve(picks.size());
                 for (const Pick& p : picks) {
@@ -4272,7 +4274,8 @@ public:
                     c.requests = r.Get<u32>(s.address + CoopCopyAwake::kActorRequests);  // (phase 2's held line)
                     if (c.owner_place) {
                         c.in_view = camera && CoopCopyAwake::InView(camera->clip_from_world, *c.owner_place);
-                        c.metres = player_ ? Apart(*player_, *c.owner_place) : CoopCopyAwake::kHoldFarM + 1.0f;
+                        c.metres = player_ ? CoopCopyAwake::WatchMetres(*c.owner_place, *player_, spectate)
+                                           : CoopCopyAwake::kHoldFarM + 1.0f;
                     } else {
                         c.metres = CoopCopyAwake::kHoldFarM + 1.0f;
                     }
