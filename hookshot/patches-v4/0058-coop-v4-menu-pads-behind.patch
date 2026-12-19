@@ -27,7 +27,7 @@ read_input keeps 4.2.0's input_source (HS_SOURCE_BEHIND / FRONT) and pads_touch_
 Host and api crate only: rebuilds the exe, no game site.
 
 diff --git a/game/crates/api/src/services/menu_input.rs b/game/crates/api/src/services/menu_input.rs
-index 45a247859..172776d01 100644
+index 45a247859..e91dc4702 100644
 --- a/game/crates/api/src/services/menu_input.rs
 +++ b/game/crates/api/src/services/menu_input.rs
 @@ -634,7 +634,11 @@ impl Menu {
@@ -43,11 +43,27 @@ index 45a247859..172776d01 100644
          let pressed = pads & !self.pad_begin;
          let chord = 1u32 << pad::BACK | 1 << pad::START;
          // (not while a pad Keybind listens: Minus with Plus, a paddle, are buttons it takes)
+@@ -654,11 +658,12 @@ impl Menu {
+             self.pad_alone = (one, HeldAlone { held: begin_was & one != 0, alone: false });
+         }
+         // (another button pressed meanwhile, the press that made Select with Start or the palette's chord, or a chord
+-        //  that took it (pad_taken): a stick turning is no button. A present behind, or the first back in front, drops
+-        //  the press: leaving is no let-go, and a press made or held behind is no tap)
++        //  that took it (pad_taken): a stick turning is no button. A present that changed front drops the press:
++        //  leaving is no let-go. Behind, as in front, a tap is one: the host gives only the pads that are this game's
++        //  (oot-remake-multiplayer, patch-v4 0058))
+         let taken = std::mem::take(&mut self.pad_taken);
+         let other = pressed & !one & binds::chord::INPUTS != 0 || chord_now || palette || taken;
+-        let one_let_go = self.pad_alone.1.tick(pads & one != 0, pad_free && i.front && was_front, other);
++        let one_let_go = self.pad_alone.1.tick(pads & one != 0, pad_free && i.front == was_front, other);
+         let mut toggle = f1 || insert || (one == 0 && chord_hit(menu_pad)) || one_let_go || chord_now || palette;
+         let (confirm_button, back_button) = confirm_back(i.bound.0, i.bound.1);
+         let mut back = self.open && hit(back_button);
 diff --git a/game/crates/api/src/services/menu_input/tests.rs b/game/crates/api/src/services/menu_input/tests.rs
-index 34ad9fe99..998db27cb 100644
+index 34ad9fe99..2f7355b2d 100644
 --- a/game/crates/api/src/services/menu_input/tests.rs
 +++ b/game/crates/api/src/services/menu_input/tests.rs
-@@ -162,6 +162,41 @@ fn the_controller_s_button_the_chord_and_the_touchpad() {
+@@ -162,6 +162,55 @@ fn the_controller_s_button_the_chord_and_the_touchpad() {
      assert!(r.tick(), "then R3: pressed");
  }
  
@@ -55,17 +71,31 @@ index 34ad9fe99..998db27cb 100644
 +fn the_pads_work_the_menu_with_the_window_behind() {
 +    // (oot-remake-multiplayer, patch-v4 0058: in local co-op one game is always behind the other and its picked pad
 +    // plays it; the host gives the pads only while they are this game's, so the menu takes them with no focus test)
-+    for (row, held) in [(0, 1u32 << pad::BACK | 1 << pad::START), (1, 1 << pad::GUIDE)] {
++    // (Longshot v4.2.0, #4153: a one-button Open menu shortcut acts as it is let go alone, a chord as it is pressed;
++    // Select with Start always opens it)
++    for (menu_pad, held) in [(0, 1u32 << pad::BACK | 1 << pad::START), (1u32 << pad::GUIDE, 1 << pad::GUIDE)] {
++        let one = menu_pad.count_ones() == 1;
 +        let mut r = Rig::new();
 +        r.at.front = false;
-+        r.at.menu_button = row;
++        r.at.menu_pad = menu_pad;
++        assert!(!r.tick(), "behind, nothing held");
 +        r.at.pad = held;
-+        assert!(r.tick(), "behind: row {row} held {held:#x} opens it");
++        assert_eq!(r.tick(), !one, "behind: {held:#x} pressed");
 +        r.at.pad = 0;
-+        assert!(r.tick());
++        assert!(r.tick(), "behind: {held:#x} opens it");
 +        r.at.pad = held;
-+        assert!(!r.tick(), "behind: row {row} held {held:#x} closes it");
++        assert_eq!(r.tick(), one, "behind: {held:#x} pressed again");
++        r.at.pad = 0;
++        assert!(!r.tick(), "behind: {held:#x} closes it");
 +    }
++    // (a press held as the window went behind is no tap: leaving is no let-go)
++    let mut r = Rig::new();
++    r.at.menu_pad = 1 << pad::GUIDE;
++    r.at.pad = 1 << pad::GUIDE;
++    assert!(!r.tick());
++    r.at.front = false;
++    r.at.pad = 0;
++    assert!(!r.tick(), "let go behind after a press in front: nothing");
 +    let mut r = Rig::new();
 +    r.at.front = false;
 +    r.at.pad = 1 << pad::BACK | 1 << pad::START;
