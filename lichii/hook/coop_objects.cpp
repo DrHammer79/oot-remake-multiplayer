@@ -8897,7 +8897,7 @@ private:
             return;
         }
         CoopRogueDirector::NoteDriven(run.run_id, now);
-        const CoopRogueDirector::Caps caps = CoopRogueDirector::CapsFor(session);
+        const CoopRogueDirector::Caps caps = CoopRogueDirector::CapsFor(session, CoopRogueSpawn::IsFieldScene(scene));
         const CoopRogueArena::Share share = shares ? run.share : CoopRogueArena::Share{};
         if (!rogue_run_.Running()) {
             rogue_run_.Start(run.run_id, run.seed, run.players);
@@ -8905,7 +8905,7 @@ private:
                            "arena table {} markers + learned points{}{})",
                      run.run_id, scene, run.players, caps.awake, caps.own, caps.total,
                      CoopRogueSpawn::ArenaSpots(scene).size(),
-                     session ? "; guess: own cap = 200 / 25 samples a second per enemy, N6 not measured" : "",
+                     session ? "; own cap = 200 / 10 samples a second per enemy (rc-0144-3 field lines)" : "",
                      shares ? "; shares: rank " + std::to_string(share.rank) + " of " + std::to_string(share.n) : "");
         }
         // F2 rule 3, recycle (a circle arena, solo too): a bound one of ours that we own now, asleep 10 s (far from

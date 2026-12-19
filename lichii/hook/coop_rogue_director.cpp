@@ -4,6 +4,7 @@
 #include "coop_rogue_director.h"
 
 #include "coop_rogue_elite.h"
+#include "coop_rogue_spawn.h"
 
 #include <algorithm>
 #include <atomic>
@@ -113,11 +114,18 @@ std::uint16_t WaveAt(std::uint32_t elapsed_ms) {
     return static_cast<std::uint16_t>(std::min<std::uint64_t>(w, 0xffff));
 }
 
-Caps CapsFor(bool session) {
+// build-trial-horde-5x-0144: the awake caps are the spawn code's own (one actor budget for the run and the dev command).
+static_assert(kAwakeCap == CoopRogueSpawn::Spawner::kMostLive, "a sealed room's awake cap is the spawner's live cap");
+static_assert(kAwakeCapField == CoopRogueSpawn::kMostLiveField, "the field's awake cap is the spawner's field cap");
+static_assert(kOwnCap <= kTotalCap && kAwakeCapField <= kTotalCap, "no one game's cap is over the session's");
+static_assert(OwnSamplesMost(kOwnCap) < CoopRogueSpawn::kServerSamplesPerS, "an owner stays under the server's rate");
+
+Caps CapsFor(bool session, bool field) {
+    const std::size_t awake = field ? kAwakeCapField : kAwakeCap;
     if (!session) {
-        return {kAwakeCap, kAwakeCap, kAwakeCap};
+        return {awake, awake, awake};
     }
-    return {kAwakeCap, kOwnCap, kTotalCap};
+    return {awake, kOwnCap, kTotalCap};
 }
 
 void Director::Start(std::uint32_t run_id, std::uint64_t seed, unsigned players) {
