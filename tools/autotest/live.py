@@ -979,13 +979,32 @@ def kit_saves(game):
     return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(game))), "saves")
 
 
+OWNER_PARTS = re.compile(r"^(rc-|scratch-owner|owner-)", re.IGNORECASE)   # coop-kit/rc-*, scratch-owner*, owner-*-save
+
+
+def owner_home(game):
+    """Why game is an owner's or a release kit's home (never a test home), else None: a folder on its real path named
+    rc-*, scratch-owner* or owner-*, or Longshot's own profile (%APPDATA%/Longshot)."""
+    real = _real(game)
+    for part in re.split(r"[\\/]+", real):
+        if OWNER_PARTS.match(part):
+            return "%s is under %s (an rc kit or the owner's games)" % (game, part)
+    for v in ("APPDATA", "LOCALAPPDATA"):
+        if os.environ.get(v) and _inside(game, os.path.join(os.environ[v], "Longshot")):
+            return "%s is Longshot's own profile" % game
+    return None
+
+
 def test_home(game):
-    """A test home has a test save baseline: <game>/autotest-save (a lane game) or the kit's saves/ beside the homes."""
-    return os.path.isdir(os.path.join(game, "autotest-save")) or os.path.isdir(kit_saves(game))
+    """A test home has a test save baseline: <game>/autotest-save (a lane game) or the kit's saves/ beside the homes;
+    never an rc kit's or the owner's home (owner_home)."""
+    return not owner_home(game) and (os.path.isdir(os.path.join(game, "autotest-save")) or os.path.isdir(kit_saves(game)))
 
 
 def save_source(game, what):
     """--save NAME|DIR: NAME = a folder of the kit's saves/ beside the homes, DIR = any folder; it must hold slot_00."""
+    if ":" in what and not os.path.isabs(what):
+        raise ValueError("%s: a drive without a folder (give NAME or a full DIR)" % what)
     tries = [os.path.join(kit_saves(game), what)] if not (os.path.isabs(what) or "/" in what or "\\" in what) else []
     tries.append(what)
     for c in tries:
@@ -1022,6 +1041,9 @@ def swap_save(d, game, src, stamp=None, move=None, copy=None):
         raise ValueError("%s is reached through a link: nothing moved" % game)
     if not os.path.isdir(os.path.join(src, "slot_00")):
         raise ValueError("%s has no slot_00" % src)
+    if _inside(src, os.path.join(game, "profile")):
+        raise ValueError("%s is one of the game's own save folders (it would be moved away first): copy it out, "
+                         "nothing moved" % src)
     folders = save_folders(game)
     for _kind, _uid, f in folders:
         for p in [f] + [os.path.join(f, n) for n in ("slot_00",) + SLOTS_KEPT]:
@@ -1031,18 +1053,41 @@ def swap_save(d, game, src, stamp=None, move=None, copy=None):
     base, n = keep, 2
     while os.path.exists(keep):   # (two swaps in one second)
         keep, n = "%s-%d" % (base, n), n + 1
-    moved, into = [], []
-    for kind, uid, f in folders:
-        os.makedirs(f, exist_ok=True)
-        for slot in ("slot_00",) + SLOTS_KEPT:
-            p = os.path.join(f, slot)
-            if os.path.isdir(p):
-                dst = os.path.join(keep, kind, uid, slot)
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                move(p, dst)
-                moved.append("%s/%s/%s" % (kind, uid, slot))
-        copy(os.path.join(src, "slot_00"), os.path.join(f, "slot_00"))
-        into.append(f)
+    moved, into, done = [], [], []   # done: (from, to) of each move, for the way back
+    try:
+        for kind, uid, f in folders:
+            os.makedirs(f, exist_ok=True)
+            for slot in ("slot_00",) + SLOTS_KEPT:
+                p = os.path.join(f, slot)
+                if os.path.isdir(p):
+                    dst = os.path.join(keep, kind, uid, slot)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    move(p, dst)
+                    done.append((p, dst))
+                    moved.append("%s/%s/%s" % (kind, uid, slot))
+            into.append(f)   # (its slot_00 is now ours: the copy of src)
+            copy(os.path.join(src, "slot_00"), os.path.join(f, "slot_00"))
+    except OSError as e:
+        # (review: both folders or neither) the way back: our copies of src out, every moved slot back in place
+        left = []
+        for f in into:
+            ours = os.path.join(f, "slot_00")
+            if os.path.isdir(ours):
+                try:
+                    shutil.rmtree(ours)   # (only the copy of src this swap made; the game's own slot_00 is in keep)
+                except OSError:
+                    pass
+        for p, dst in reversed(done):
+            try:
+                if os.path.lexists(p):
+                    raise OSError("%s is in the way" % p)
+                move(dst, p)
+            except OSError:
+                left.append(p)
+        if left:
+            raise ValueError("%s; NOT put back (they are in %s, move them back by hand): %s"
+                             % (e, keep, ", ".join(left)))
+        raise ValueError("%s; every moved slot put back, nothing changed" % e)
     return {"save": src, "kept": keep if moved else None, "moved": moved, "into": into}
 
 
@@ -1092,8 +1137,8 @@ def relaunch(a, alive=None, runner=None, rotate=rotate_log, closer=None):
         return {"error": "game %s still runs (pid %d): live.py quit first" % (x, pid)}
     solo, save_what, game = getattr(a, "solo", False), getattr(a, "save", None), r.get("game_" + x.lower())
     if solo:
-        if any(kv.split("=", 1)[0] in hookshot.SOLO_DROPPED for kv in (getattr(a, "env", None) or ())):
-            return {"error": "relaunch --solo with --env LICHII_COOP_SERVER/_PASSWORD: pick one; not started"}
+        if any(re.sub(r"^[AB]:", "", kv.split("=", 1)[0]) in hookshot.SOLO_DROPPED for kv in (getattr(a, "env", None) or ())):
+            return {"error": "relaunch --solo with an --env of %s: pick one; not started" % "/".join(hookshot.SOLO_DROPPED)}
         hit = ini_server(game) if game else None
         if hit:
             return {"error": "relaunch --solo: %s sets server = %s: the game would join it at its start; not started"

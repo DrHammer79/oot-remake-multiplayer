@@ -1536,7 +1536,11 @@ def host_in_game_env(port, password):
 # tester-kit-reach T1.1: `live.py relaunch --solo` starts one game of a session with co-op off: no
 # LICHII_COOP_SERVER / LICHII_COOP_PASSWORD (from the session, an --env, a script switch or this process's own
 # environment); its name is kept. A game with no server in its env and none in its coop.ini starts co-op off.
-SOLO_DROPPED = ("LICHII_COOP_SERVER", "LICHII_COOP_PASSWORD")
+SOLO_DROPPED = ("LICHII_COOP_SERVER", "LICHII_COOP_PASSWORD",
+                # (review: the other ways a start goes co-op: the in-game test host and local co-op host
+                # (coop_host_menu.h kTestHostEnv, hos_coop_restart.h), a test relay room, a kit join's password)
+                "LICHII_COOP_TEST_HOST", "OOT_COOP_LOCAL_HOST", "LICHII_COOP_TEST_RELAY", "LICHII_COOP_TEST_RELAY_ROOM",
+                "OOT_COOP_JOIN_PASSWORD")
 
 
 def solo_env(env):

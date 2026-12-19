@@ -116,6 +116,14 @@ class HookshotSolo(unittest.TestCase):
         self.assertEqual(env["LICHII_COOP_SERVER"], "127.0.0.1:27520")
         self.assertEqual(env["LICHII_COOP_PASSWORD"], "pw")
 
+    def test_solo_drops_every_host_and_join_way_from_the_callers_env(self):
+        env = dict((k, "127.0.0.1:1:pw") for k in hookshot.SOLO_DROPPED)
+        env["OTHER"] = "1"
+        hookshot.join_env(self.ns(solo=True), "A", env)
+        self.assertEqual(env, {"OTHER": "1", "LICHII_COOP_NAME": "A"})
+        for k in ("LICHII_COOP_TEST_HOST", "OOT_COOP_LOCAL_HOST", "LICHII_COOP_TEST_RELAY"):
+            self.assertIn(k, hookshot.SOLO_DROPPED)
+
     def test_an_env_switch_cannot_turn_a_solo_start_back_on(self):
         env = {"LICHII_COOP_SERVER": "127.0.0.1:1", "LICHII_COOP_NAME": "A"}
         self.assertEqual(hookshot.solo_env(env), {"LICHII_COOP_NAME": "A"})
@@ -155,6 +163,9 @@ class RelaunchSolo(unittest.TestCase):
     def test_solo_and_a_server_env_is_refused(self):
         out = self.k.relaunch(solo=True, env=["LICHII_COOP_SERVER=1.2.3.4:5"])
         self.assertIn("pick one", out["error"])
+        out = self.k.relaunch(solo=True, env=["A:LICHII_COOP_TEST_HOST=1:pw"])
+        self.assertIn("pick one", out["error"])
+        self.assertEqual(self.k.argvs, [])
 
 
 class SaveSwap(unittest.TestCase):
@@ -221,6 +232,61 @@ class SaveSwap(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(outside)), ["slot_01"])
         self.assertEqual(self.k.slots("A", "save"), ["slot_00", "slot_01", "slot_02", "slot_03"])   # nothing moved
         self.assertEqual(self.k.argvs, [])
+
+
+class SaveSwapEdges(unittest.TestCase):
+    """review-0144-jx: a failure after the first move, owner / rc homes, a source inside the game's own saves."""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.root = t.name
+        self.k = Kit(t.name)
+        self.src = os.path.join(self.k.kit, "saves", "child-dekutree-ip31")
+        self.before = self.tree()
+
+    def tree(self):
+        return {kind: self.k.slots("A", kind) for kind in live.SAVE_KINDS}
+
+    def test_a_failed_move_puts_every_slot_back(self):
+        import shutil
+        calls = []
+
+        def move(a, b):
+            calls.append(a)
+            if len(calls) == 5:   # (save/ done and copied, then save-work/'s second slot fails)
+                raise OSError("locked")
+            return shutil.move(a, b)
+
+        with self.assertRaises(ValueError) as e:
+            live.swap_save(self.k.d, self.k.home["A"], self.src, stamp="t", move=move)
+        self.assertIn("every moved slot put back", str(e.exception))
+        self.assertEqual(self.tree(), self.before)
+        self.assertEqual(get(os.path.join(self.k.home["A"], "profile", "saves", "save", UID, "slot_00", "data.sav")),
+                         "old 0")   # (the game's own slot_00, not the copy)
+
+    def test_a_failed_copy_puts_every_slot_back(self):
+        def copy(a, b):
+            raise OSError("disk full")
+
+        with self.assertRaises(ValueError):
+            live.swap_save(self.k.d, self.k.home["A"], self.src, stamp="t", copy=copy)
+        self.assertEqual(self.tree(), self.before)
+
+    def test_rc_kit_and_owner_homes_are_never_test_homes(self):
+        for name in ("rc-0144-2", "scratch-owner5", "owner-0140b-save"):
+            k = Kit(os.path.join(self.root, name))   # (with the kit's saves/ beside its homes)
+            out = k.relaunch(save="child-dekutree-ip31")
+            self.assertIn("no test save baseline", out["error"])
+            self.assertEqual(k.slots("A", "save"), ["slot_00", "slot_01", "slot_02", "slot_03"])
+            self.assertEqual(k.argvs, [])
+
+    def test_a_source_inside_the_games_own_saves_is_refused(self):
+        own = os.path.join(self.k.home["A"], "profile", "saves", "save", UID)
+        out = self.k.relaunch(save=own)
+        self.assertIn("own save folders", out["error"])
+        self.assertEqual(self.tree(), self.before)
+        self.assertIn("drive", self.k.relaunch(save="C:x")["error"])
 
 
 class SavePlace(unittest.TestCase):
