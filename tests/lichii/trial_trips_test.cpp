@@ -226,6 +226,7 @@ struct Game {
     // the game's own trip, trip_frames long. An event holds it on the title, in a load and on the game's own trip.
     CoopPauseTab::ToTitleDrive drive;
     int trip_frames = 4, answer_in = 0;
+    bool menu_never = false;           // fix-trial-title-answered-stuck-0144: the pause menu cannot open (held in phase 1)
     bool refused = false;              // the last ask refused (refuse): the menu trip gave up
     int dropped = 0;                   // drives dropped by the trial (CancelToTitle)
     bool auto_load = false;
@@ -317,7 +318,8 @@ struct Game {
         CoopPauseTab::ToTitleDrive::In in;
         in.now = static_cast<std::uint64_t>(g_fake_ms.load());
         in.title = title;
-        const bool busy = title || link_in > 0 || to_title > 0;   // (the title's event, a load, the game's own trip)
+        // (the title's event, a load, the game's own trip; menu_never: an event that keeps the menu shut)
+        const bool busy = title || link_in > 0 || to_title > 0 || menu_never;
         in.event = busy;
         in.underway = link_in > 0;
         in.seen = in.open = in.on_system = in.on_title_button = !busy;
@@ -1901,4 +1903,135 @@ TEST_CASE("rca-trial-stale-run-rejoin-0144 T3: a short link loss, back as the ho
     CHECK(CoopSave::TrialOn());
     CHECK_FALSE(Logged("run: our session changed"));
     CHECK_FALSE(Logged("we follow it"));
+}
+
+
+// fix-trial-title-answered-stuck-0144: Start run on the save's load spot (ip28): the game takes the title question's
+// answer, shuts its menu, puts up its own load screen and never changes the scene. The drive ends left_no_title.
+namespace {
+// Start run whose answered title never comes: until the trip step leaves kit_to_title.
+void StartStuck(World& w) {
+    Game& g = w.game;
+    g.trip_frames = 1000000;   // (the game's own way to the title never ends)
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::Now() == Step::kit_to_title; }));
+    REQUIRE(w.Until([&] { return g.drive.Phase() == 3; }, 200));
+    REQUIRE(w.Until([&] { return World::Now() != Step::kit_to_title; }, 600));   // (kAnsweredMaxMs: 400 frames)
+}
+int SaidCount(const Game& g, std::string_view part) {
+    return static_cast<int>(std::count_if(g.notices.begin(), g.notices.end(),
+                                          [&](const std::string& n) { return n.find(part) != std::string::npos; }));
+}
+}  // namespace
+
+TEST_CASE("fix-trial-title-answered-stuck-0144: kit_to_title: answered, no title: no second ask") {
+    World w("coop_trial_trips_stuck_noask");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    const std::size_t from = g_log_lines.size();
+    StartStuck(w);
+    CHECK(g.drive.End() == CoopPauseTab::ToTitleEnd::left_no_title);
+    const int presses = g.presses;
+    w.Frames(1000);   // 50 s: past the step's own 35 s
+    CHECK(g.title_asks == 1);
+    CHECK(g.presses == presses);
+    CHECK(CountSince(from, "the title asked again") == 0);
+    CHECK_FALSE(g.Said("no run file made"));
+    CHECK_FALSE(g.Said("your story goes on"));
+}
+
+TEST_CASE("fix-trial-title-answered-stuck-0144: answered, no title: run cancelled for the session, local step title_stuck, one notice") {
+    World w("coop_trial_trips_stuck_cancel");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    w.Join();
+    REQUIRE(w.WeHost());
+    Peer& guest = w.AddPeer("guest");
+    guest.SendMe();
+    w.Frames(5);
+    g.trip_frames = 1000000;
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return g.drive.Phase() == 3; }));
+    REQUIRE(CoopModData::Get(CoopModData::MyNumber(), CoopModData::kCoopModId, "trial_run"));   // (the guests see it)
+    REQUIRE(w.Until([&] { return World::Now() != Step::kit_to_title; }, 600));
+    CHECK(World::Now() == Step::title_stuck);
+    CHECK(World::Run() == RS::idle);
+    w.Frames(10);
+    CHECK_FALSE(CoopModData::Get(CoopModData::MyNumber(), CoopModData::kCoopModId, "trial_run"));   // cleared: they leave
+    CHECK_FALSE(CoopRogue::TripSafe());
+    CHECK_FALSE(CoopRogue::ReviveAll());
+    CHECK(SaidCount(g, "did not reach the title") == 1);
+    CHECK_FALSE(g.Said("your story goes on"));
+    CHECK_FALSE(g.Said("the run is cancelled"));
+    w.Frames(600);   // 30 s: nothing more said, nothing asked
+    CHECK(SaidCount(g, "did not reach the title") == 1);
+    CHECK(g.title_asks == 1);
+    CoopRogueModule::MenuStart();   // no new Start from this game: the same notice
+    CHECK(World::Now() == Step::title_stuck);
+    CHECK(SaidCount(g, "did not reach the title") == 2);
+    CHECK(g.title_asks == 1);
+    CHECK(World::Run() == RS::idle);
+}
+
+TEST_CASE("fix-trial-title-answered-stuck-0144: title_stuck: the title comes late: story folder, no trial folder") {
+    World w("coop_trial_trips_stuck_late");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.mark = 180;
+    StartStuck(w);
+    REQUIRE(World::Now() == Step::title_stuck);
+    w.Frames(100);
+    CHECK(World::Now() == Step::title_stuck);
+    const int loads = g.loads;
+    g.to_title = 0;
+    g.GoTitle();   // the game's own way ends after all
+    REQUIRE(w.Until([&] { return w.Home(); }));
+    CHECK(std::none_of(g.mounts.begin(), g.mounts.end(), [](const fs::path& p) { return save::is_trial_dir(p); }));
+    CHECK(g.mounted == g.own);
+    CHECK(g.loads == loads + 1);
+    CHECK(g.loaded_mark == 180);
+    CHECK_FALSE(CoopSave::TrialOn());
+    g.trip_frames = 4;   // and a new Start goes all the way
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return World::InArena(); }));
+    CHECK(g.loaded_mark == 180);
+}
+
+TEST_CASE("fix-trial-title-answered-stuck-0144: guest in phase 1-2 at the host's cancel: dropped, playable") {
+    World w("coop_trial_trips_stuck_guest");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+    g.Load();
+    w.Frames(5);
+    g.menu_never = true;   // (the pause menu cannot open: our drive waits on the way to the question)
+    host.SendRun(RS::gather, 7);
+    REQUIRE(w.Until([&] { return World::Now() == Step::kit_to_title; }));
+    w.Frames(20);
+    REQUIRE(g.drive.Phase() == 1);
+    const std::size_t from = g_log_lines.size();
+    host.SetValue("trial_run", {});   // the host's cancel (its title_stuck): its value cleared
+    REQUIRE(w.Until([&] { return World::Now() == Step::idle; }, 40));
+    w.Frames(2);
+    CHECK(g.drive.Phase() == 0);
+    CHECK(g.drive.End() == CoopPauseTab::ToTitleEnd::dropped);
+    CHECK(g.dropped == 1);
+    CHECK(World::Run() == RS::idle);
+    CHECK(CountSince(from, "the host cancelled its run") == 1);
+    g.menu_never = false;
+    const int presses = g.presses;
+    w.Frames(400);   // 20 s: playable, no title, nothing pressed for us
+    CHECK(w.Home());
+    CHECK_FALSE(g.title);
+    CHECK(g.presses == presses);
+    CHECK(save::is_coop_dir(g.mounted));
+    CHECK_FALSE(g.Said("did not reach the title"));
 }

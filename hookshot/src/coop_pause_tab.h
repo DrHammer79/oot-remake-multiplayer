@@ -1363,9 +1363,12 @@ bool GoingToTitle() noexcept;
 // a map change is underway (CoopSceneFlow::Underway) the drive holds, as for an event (rows 860 890). Any thread.
 int ToTitlePhase() noexcept;
 // How the last drive to the title ended (LastToTitleEnd): none asked yet, running, the title came (arrived), it gave
-// up (the menu did not get there, the cursor never reached Title Screen, or the answered title never came), or it was
-// dropped by its asker (CancelToTitle).
-enum class ToTitleEnd { none, running, arrived, gave_up, dropped };
+// up on the way to the question (gave_up: the menu did not get there or the cursor never reached Title Screen; the game
+// is still in play, a new ask can walk the menu again), the game took the answer and is leaving but the title never
+// came in kAnsweredMaxMs (left_no_title, fix-trial-title-answered-stuck-0144: the game shut its menu, put up its own load
+// screen and never changed the scene; no menu opens there, so nothing is asked again), or it was dropped by its asker
+// (CancelToTitle).
+enum class ToTitleEnd { none, running, arrived, gave_up, left_no_title, dropped };
 ToTitleEnd LastToTitleEnd() noexcept;
 // The asker drops its drive (its trip is over): on the way to the question (phases 1, 2) it ends at once, its taps
 // cleared, with the line 'back to the title: dropped (<why>)'; answered (3) or none: nothing (the game is leaving).
@@ -1489,12 +1492,13 @@ public:
             return o;   // (the phase kept: the player's pad this read)
         }
         // Answered: the game's own way to the title, alive until the title comes (no timer of ours ends it while the
-        // game leaves); kAnsweredMaxMs of the game's clock with no title, map-change frames not counted: given up.
+        // game leaves); kAnsweredMaxMs of the game's clock with no title, map-change frames not counted: ended as
+        // left_no_title (the game took the answer: never asked again; fix-trial-title-answered-stuck-0144).
         if (phase == 3) {
             if (!in.underway && now > look) answered_ms_ += now - look;
             if (answered_ms_.load() > kAnsweredMaxMs) {
                 o.line = Line::answered_no_title;
-                return Stop(o, ToTitleEnd::gave_up);
+                return Stop(o, ToTitleEnd::left_no_title);
             }
         } else if (CoopGameClock::Counted(t0_.load(), held_ms_.load(), now) > kToTitleMs) {
             o.line = Line::given_up;
