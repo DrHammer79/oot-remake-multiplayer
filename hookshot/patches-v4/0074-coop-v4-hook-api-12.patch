@@ -1,6 +1,6 @@
 coop: v4 PR 12: audio.mix_tap / audio.mic_open / audio.play_pcm for a built-in mod
 
-Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0073. Apply with: git apply hookshot/patches-v4/0074-coop-v4-hook-api-12.patch
+Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0073. Apply with: git apply hookshot/patches-v4/0074-coop-v4-hook-api-12.patch
 
 design-longshot-hook-api r15, section 8 row 12 (built by build-hook-api-prs-0144-2): what co-op's 0023/0009 give the
 module (the final mix, the microphone, its voices mixed in), as a generic API any built-in Rust mod may use.
@@ -24,10 +24,10 @@ Not in this patch: the Mods-tab row that sets the consent (design PR 6, not buil
 The microphone stream is the one co-op's voice reads (one host stream); a mod and co-op's voice do not share it.
 
 diff --git a/game/crates/api/src/services/mod.rs b/game/crates/api/src/services/mod.rs
-index 4c7c7a696..cdb2bbf1e 100644
+index 529f5eb39..d88caf3bc 100644
 --- a/game/crates/api/src/services/mod.rs
 +++ b/game/crates/api/src/services/mod.rs
-@@ -70,6 +70,7 @@ pub mod menu_input;
+@@ -75,6 +75,7 @@ pub mod menu_input;
  pub mod models;
  pub mod mods_host;
  pub mod native;
@@ -393,10 +393,10 @@ index 000000000..809670c18
 +    }
 +}
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index c30bf1a49..97fd6b90a 100644
+index 72c729596..8cd5265ec 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
-@@ -379,6 +379,13 @@ unsafe extern "C" {
+@@ -409,6 +409,13 @@ unsafe extern "C" {
      /// host/nn_fs.c (patches-v4 0073): the account save in `<saves>/save/<uid>-<sub>` from now on, before the game
      /// mounts it; 1 set, 0 refused (a bad name, or the save already mounted).
      pub fn hos_fs_save_subroot(sub: *const c_char) -> c_int;
@@ -411,10 +411,10 @@ index c30bf1a49..97fd6b90a 100644
      /// say, its bytes when it is no frame); 0 when there is no such file.
      pub fn hos_zs_content_size(path: *const c_char) -> u64;
 diff --git a/game/crates/host-sys/src/lib.rs b/game/crates/host-sys/src/lib.rs
-index 69351cfe2..5c256e3e9 100644
+index 550cc5789..dbcec6aba 100644
 --- a/game/crates/host-sys/src/lib.rs
 +++ b/game/crates/host-sys/src/lib.rs
-@@ -138,6 +138,7 @@ pub mod input;
+@@ -146,6 +146,7 @@ pub mod input;
  pub mod input_claim;
  /// Player roles: the game's own Link and a mod's other players (PR 10).
  pub mod players;
@@ -525,10 +525,10 @@ index 000000000..2caf9f912
 +    }
 +}
 diff --git a/game/crates/longshot-game/src/hosts.rs b/game/crates/longshot-game/src/hosts.rs
-index 06d3054e4..85fe6e26a 100644
+index bab864e6b..607902464 100644
 --- a/game/crates/longshot-game/src/hosts.rs
 +++ b/game/crates/longshot-game/src/hosts.rs
-@@ -198,22 +198,27 @@ pub fn set_mixer(m: Arc<Mixer>) {
+@@ -200,22 +200,27 @@ pub fn set_mixer(m: Arc<Mixer>) {
  }
  
  /// The mods' sounds mixed into the game's output: `frames` frames of `channels` interleaved 16-bit samples (the bus

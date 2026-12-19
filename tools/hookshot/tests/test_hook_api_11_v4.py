@@ -36,13 +36,14 @@ class HookApi11(unittest.TestCase):
         cls.c = added(file_part(cls.text, "host/nn_fs.c"))
 
     def test_base_is_named(self):
-        self.assertIn("Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0072", self.text)
+        self.assertIn("Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0072", self.text)
 
     def test_only_a_plain_name_before_the_mount(self):
         self.assertIn("int ok = n >= 1 && n <= 32;", self.c)
         self.assertIn("ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || "
                       "ch == '_' || ch == '-';", self.c)
-        self.assertIn("const int opened = saves != NULL || save_root[0];", self.c)
+        # (Longshot 4.2.0 keeps every mounted save in saves: hos_saves_profile's test alone)
+        self.assertIn("const int opened = saves != NULL;", self.c)
         self.assertIn("if (!opened) snprintf(save_sub, sizeof save_sub, \"%s\", sub);", self.c)
 
     def test_both_mounts_use_it_and_the_modules_folder_wins(self):

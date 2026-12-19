@@ -43,7 +43,7 @@ class HookApi7a(unittest.TestCase):
         return added(file_part(self.text, path))
 
     def test_base_is_named(self):
-        self.assertIn("Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0061", self.text)
+        self.assertIn("Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0061", self.text)
 
     def test_each_setter_wrapper_asks_for_room_first(self):
         flags = after(file_part(self.text, "game/crates/game-core/src/flags.rs"))
@@ -62,7 +62,11 @@ class HookApi7a(unittest.TestCase):
 
     def test_the_apply_step_holds_a_write_with_no_room(self):
         writes = self.part("game/crates/api/src/services/writes.rs")
-        self.assertIn("Err(Written::NoRoom) => {", writes)
+        # (Longshot 4.2.0 makes a call's writes all or none, #3766: a call with no room is held whole, and its kinds
+        # hold the later calls that write one of them)
+        self.assertIn("if why == Written::NoRoom {", writes)
+        self.assertIn("CallMade::NoRoom(call) => self.hold_call(call, &mut held_kinds),", writes)
+        self.assertIn("if !call_has_room(&call) {", writes)
         self.assertIn("held_kinds.push(p.kind);", writes)
         self.assertIn("w.queue.len() + w.held.len() + ps.len() > WRITES_A_FRAME", writes, "held writes count")
         self.assertIn("WriteStatus::Dropped", writes)
