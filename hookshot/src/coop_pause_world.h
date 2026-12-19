@@ -255,9 +255,15 @@ static_assert(!PageAsks(true, false, true, true), "spent: never");
 constexpr bool TripPending(std::uint64_t gone_us, std::uint64_t now_us) {
     return gone_us != 0 && now_us >= gone_us && now_us - gone_us <= kTripMaxUs;
 }
-constexpr bool ReopenSeen(std::uint64_t gone_us, std::uint64_t now_us, MenuKind k, bool pages_fresh, int pages_state) {
-    return k == MenuKind::kMenu && TripPending(gone_us, now_us) && pages_fresh && (pages_state == 0 || pages_state == 1);
+// (review-0144-ki: the pages' screen updates on the game's worker threads, the module reads once a frame: a 0 -> 2 between
+// two reads is still the reopen. `opened_us` the last pages read in state 0 / 1 (PagesSeen); after the stamp = opened again)
+constexpr bool ReopenSeen(std::uint64_t gone_us, std::uint64_t now_us, MenuKind k, bool pages_fresh, int pages_state,
+                          std::uint64_t opened_us = 0) {
+    return k == MenuKind::kMenu && TripPending(gone_us, now_us) &&
+           ((pages_fresh && (pages_state == 0 || pages_state == 1)) || opened_us > gone_us);
 }
+static_assert(ReopenSeen(100, 200, MenuKind::kMenu, true, 2, 150), "opened after the stamp, read already open: the reopen");
+static_assert(!ReopenSeen(100, 200, MenuKind::kMenu, true, 2, 90), "opened before the stamp (the menu's first open): no reopen");
 static_assert(ReopenSeen(100, 200, MenuKind::kMenu, true, 0), "the pages open again: the reopen");
 static_assert(ReopenSeen(100, 200, MenuKind::kMenu, true, 1), "the pages open again: the reopen");
 static_assert(!ReopenSeen(100, 200, MenuKind::kMenu, false, 3), "the + menu risen alone, pages stale: no reopen");

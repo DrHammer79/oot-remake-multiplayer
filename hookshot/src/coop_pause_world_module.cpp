@@ -82,6 +82,7 @@ std::atomic<bool> g_let_go_pub{false};     // g_let_go at the last update (MenuL
 // a fresh + menu within kTripMaxUs with no title / drive / trip end since is the game's reopen (a Save's yes): its page
 // is spent at once (the game's thread)
 std::uint64_t g_gone_held_us = 0;
+std::atomic<std::uint64_t> g_pages_open_us{0};   // (review-0144-ki: the last pages read in state 0 / 1, any thread)
 std::uint64_t g_prev_update_us = 0;        // our last update (the question live = updated since)
 std::atomic<bool> g_trip_over_pending{false};   // TripOver could not take the turn: the next update does it
 bool g_forgot_now = false;                 // a picture row was forgotten (a new pane: the menu made anew / closing)
@@ -998,7 +999,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         // the pages again (state 0 / 1))
         // (-3: while the stamp stands, a fresh + menu's edge changes nothing: keys and let-go state wait for the pages)
         const bool trip_pending = TripPending(g_gone_held_us, now_us);
-        const bool reopen = ReopenSeen(g_gone_held_us, now_us, menu, pages_fresh, pages_state);
+        const bool reopen = ReopenSeen(g_gone_held_us, now_us, menu, pages_fresh, pages_state, g_pages_open_us.load());
         if (reopen) {
             g_page_spent = true;
             Log("coop: pause world: the + menu back within 20 s of its close under System's hold, no title: the game "
@@ -1255,6 +1256,7 @@ void QuestionSeen() noexcept {
 void PagesSeen(int state, int page) noexcept {
     g_pages_state = state, g_pages_page = page;
     g_pages_us = NowUs();
+    if (state == 0 || state == 1) g_pages_open_us = g_pages_us.load();   // (review-0144-ki: a 0 -> 2 between two reads)
 }
 
 void AnswerSeen(Answer a, bool a_press) noexcept {

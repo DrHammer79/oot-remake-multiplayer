@@ -1305,7 +1305,7 @@ TEST_CASE("title hold: a Save whose close fade flickers, then the game's reopen:
 namespace {
 void Kind(P::MenuKind k) { g_kind = k; }
 // From an open menu on System: A on Save. `rise_first`: kind back one update before the pages open (stale pages 3).
-void LoggedSaveFromSystem(bool rise_first) {
+void LoggedSaveFromSystem(bool rise_first, bool open_between = false) {
     const int before = LinesWith("the + menu back within 20 s");
     P::PagesSeen(3, P::kSystemPageCategory);    // (A on Save: the game closes the menu)
     Update();
@@ -1326,6 +1326,13 @@ void LoggedSaveFromSystem(bool rise_first) {
     if (rise_first) {
         Update();
         CHECK(LinesWith("the + menu back within 20 s") == before);
+    }
+    if (open_between) {   // (the pages' worker-thread updates 0 -> 1 -> 2 all between two module reads)
+        P::PagesSeen(0, P::kSystemPageCategory);
+        P::PagesSeen(1, P::kSystemPageCategory);
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        return;
     }
     P::PagesSeen(0, P::kSystemPageCategory);
     Update();
@@ -1402,6 +1409,25 @@ TEST_CASE("title hold: a Save: the fade's kMenu after the pages went quiet, the 
         CHECK_FALSE(P::TitleHoldTaken());
         CHECK(HoldCount() == 0);
     }
+}
+
+TEST_CASE("title hold: a Save whose reopen's pages 0 -> 2 land between two module reads: still the reopen, the world free") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    UpToSystemLatched();
+    ClearLines();
+    LoggedSaveFromSystem(false, true);
+    CHECK(LinesWith("the + menu back within 20 s") == 1);
+    CHECK_FALSE(P::TitleHoldOn());
+    CHECK(HoldCount() == 0);
+    CHECK(P::MenuLetGo());
+    for (int i = 0; i < 4; ++i) {
+        P::PagesSeen(2, P::kSystemPageCategory);
+        Update();
+        CHECK(P::MenuLetGo());
+        CHECK(HoldCount() == 0);
+    }
+    CHECK(LinesWith("the + menu back within 20 s") == 1);
 }
 
 TEST_CASE("title hold: a Title Screen yes whose close fade reads the + menu after the pages went quiet: no reopen, held to the title") {
