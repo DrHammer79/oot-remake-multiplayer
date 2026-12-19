@@ -300,9 +300,9 @@ struct Glue {
 
     // Issue 192: write our clock's seconds word directly (no time change, so
     // the world is not made again). Only when no time change or override
-    // runs (flags 0), and only if the word still holds what Tick read.
+    // runs (ClockQuiet), and only if the word still holds what Tick read.
     // Our clock's seconds word (record + 8), only while no time change or
-    // override runs (flags 0); 0 otherwise.
+    // override runs (ClockQuiet: flags 0, or 0x4 that the game's first set leaves); 0 otherwise.
     static std::uint64_t QuietSecondsWord(Core::Memory::Memory& memory, std::uint64_t main) {
         const auto world = Get<std::uint64_t>(memory, main + kWorldMgrPtr);
         const auto time =
@@ -311,7 +311,7 @@ struct Glue {
             return 0;
         }
         const auto flags = Get<std::uint32_t>(memory, *time + kTimeFlags);
-        return flags && *flags == 0 ? *time + kTimeNow + 8 : 0;
+        return flags && ClockQuiet(*flags) ? *time + kTimeNow + 8 : 0;
     }
 
     void Nudge(Core::System& system, std::uint64_t main, std::uint32_t was, std::uint32_t to) {
