@@ -431,7 +431,10 @@ void Kit(State& s, bool run = false, std::uint64_t now = 0) {   // (now: the fra
     const std::string slot = CoopSave::PlayedSlotDir();
     if (slot.empty()) return Say("no saved slot to start from: save your story file once");
     s = State{};
-    s.age = v.adult ? CoopRogue::Age::adult : CoopRogue::Age::child;
+    // build-trial-child-start-0144 (owner rc-0144-3: "Trial runs should start as CHILD Link; becoming adult Link should
+    // be an upgrade card"): a run's Link is a child whatever the story's age (the run file says so: CoopRogue::PutAge;
+    // the Adult Link card grows him up mid-run). A dev /trial kit keeps the story's age (its place is the story's).
+    s.age = run || !v.adult ? CoopRogue::Age::child : CoopRogue::Age::adult;
     s.own_dir = own;
     s.slot_dir = slot;
     s.saves = SlotsOf(own);

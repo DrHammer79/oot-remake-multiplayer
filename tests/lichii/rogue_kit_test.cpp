@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "coop/host/flags.hpp"
@@ -480,4 +481,42 @@ TEST_CASE("rogue kit: phase D: all or nothing, and a save with no place values i
     Bytes junk(40, 7);
     CHECK(CoopRogue::PutPlace(junk, *place) == 0);
     CHECK_FALSE(CoopRogue::ReadPlace(junk));
+}
+
+TEST_CASE("build-trial-child-start-0144: the run file is the kit's age, wearing the age's sword and shield") {
+    // an adult story save (the owner's rc-0144-3 file): adult, the Master Sword and Hylian Shield worn
+    Story s = FullStory();
+    s.bools[H("Sequence_IsChildhood")] = 0;
+    s.strings[H("PlayerStatus.EquipWeapon")] = "Weapon_Sword_Master";
+    s.strings[H("PlayerStatus.EquipShield")] = "Weapon_Shield_Hylian";
+    s.strings[H("PlayerStatus.EquipArmor")] = "Armor_Adult_Normal";
+    const Bytes story = FakeSave(s);
+    // (the String64s sit in the pool: a name is there when its bytes are)
+    const auto has = [](const Bytes& p, std::string_view text) {
+        return std::search(p.begin(), p.end(), text.begin(), text.end()) != p.end();
+    };
+    const Bytes child = CoopRogue::kit(story, Age::child, CoopRogue::DefaultKit());
+    CHECK(At(child, "Sequence_IsChildhood", true) == 1u);
+    CHECK(At(child, "IsGet.Weapon_Sword_Kokiri", true) == 1u);
+    CHECK(At(child, "PouchData.Weapon_Sword_Master.StockNum") == 0u);
+    CHECK(has(child, "Weapon_Sword_Kokiri"));
+    CHECK(has(child, "Weapon_Shield_Deku"));
+    CHECK_FALSE(has(child, "Weapon_Sword_Master"));
+    CHECK_FALSE(has(child, "Weapon_Shield_Hylian"));
+    CHECK(has(child, "Armor_Adult_Normal"));   // (the armor: the game's own, not the kit's to name)
+    CHECK(CoopRogue::kit(child, Age::child, CoopRogue::DefaultKit()) == child);   // (idempotent)
+    const Bytes adult = CoopRogue::kit(story, Age::adult, CoopRogue::DefaultKit());
+    CHECK(At(adult, "Sequence_IsChildhood", true) == 0u);
+    CHECK(has(adult, "Weapon_Sword_Master"));
+    CHECK_FALSE(has(adult, "Weapon_Sword_Kokiri"));
+    CHECK(CoopRogue::WearOf(Age::child).weapon == "Weapon_Sword_Kokiri");
+    CHECK(CoopRogue::WearOf(Age::child).shield == "Weapon_Shield_Deku");
+    CHECK(CoopRogue::WearOf(Age::adult).weapon == "Weapon_Sword_Master");
+    CHECK(CoopRogue::WearOf(Age::adult).shield == "Weapon_Shield_Hylian");
+    // a save with none of them: nothing written, no harm
+    Bytes bare = FakeSave(Story{});
+    CHECK(CoopRogue::PutAge(bare, Age::child) == 0);
+    CHECK(bare == FakeSave(Story{}));
+    Bytes p = story;
+    CHECK(CoopRogue::PutAge(p, Age::child) == 3);
 }
