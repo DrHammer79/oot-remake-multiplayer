@@ -40,6 +40,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string_view>
 
@@ -1624,6 +1625,17 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                               ReadValue(guest, local_table + CoopNativeGuard::kTableBsa, local_bsa) &&
                               CoopNativeGuard::SetBsa(slot.number, bsa, local_bsa))) {
                             CoopNativeGuard::SetBsa(slot.number, 0, 0);
+                        }
+                        // fix-parked-copy-preabyss-0144: its park and height for the guard's own-verb lines (the
+                        // PreAbyss / PreDie / seated Fall lines say "parked yes|no, y ..."); last frame's park.
+                        if (listed) {
+                            Vec3 copy_at{};
+                            const Target* place = Wanted(slot.number);
+                            const float nan = std::numeric_limits<float>::quiet_NaN();
+                            CoopNativeGuard::SetPlace(
+                                slot.number, slot.native_parked,
+                                ReadValue(guest, slot.actor + addr::kActorPosition, copy_at) ? copy_at[1] : nan,
+                                place != nullptr ? place->position[1] : nan);
                         }
                         static std::uint32_t s_key_said = 0;  // bit n: player n's line logged (once a session)
                         const std::uint32_t bit = slot.number < 32 ? 1u << slot.number : 0u;
