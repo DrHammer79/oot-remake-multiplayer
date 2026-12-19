@@ -638,6 +638,22 @@ def open_transport(path, timeout=10.0):
             time.sleep(0.2)
 
 
+def connect_game(sock, proc, x="", timeout=120.0, step=2.0, clock=time.monotonic):
+    """The bridge of a game this run started (proc: its Popen / PidProcess), waited for only while that game lives: a
+    game that ended (a quit, a crash at boot) fails at once, not after the whole wait (fix-v420-relaunch-boot-stuck-0144:
+    a relaunched game gone 3 s in still cost 150 s at its pipe)."""
+    end = clock() + timeout
+    while True:
+        try:
+            return Bridge.connect(sock, timeout=max(0.0, min(step, end - clock())))
+        except OSError:
+            code = proc.poll()
+            if code is not None:
+                raise RuntimeError("game %s ended (exit code %s) before its bridge %s answered" % (x, code, sock))
+            if clock() >= end:
+                raise
+
+
 class Bridge:
     """One connection to a game's bridge. `transport` is a connected socket or an open pipe (binary, unbuffered).
     A reader thread hands each reply to the request with its id; events (subscribe) are dropped."""
@@ -2249,7 +2265,7 @@ def run(a):
             say("%s: started pid %d, bridge %s" % (x, procs[x].pid, sock))
             place_games({x: procs[x].pid}, a.display, say, wait=30.0)   # (its window as soon as it is there)
             keep_pids()
-            bridges[x] = (sock, Bridge.connect(sock, timeout=120))
+            bridges[x] = (sock, connect_game(sock, procs[x], x))
             if i == 0:
                 time.sleep(3)
         def game_log(x):
