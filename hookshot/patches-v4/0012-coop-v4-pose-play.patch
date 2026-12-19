@@ -28,7 +28,7 @@ index 0f9c87af5..53cc85690 100644
          rust("camera.lens", on_camera_lens),
          // (heart protection, the Debug tab's, whichever mod set it: the Damage taken mod's handler scales before it)
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 885586a6e..b3069c9c0 100644
+index 550c0988f..04d61cd49 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -173,6 +173,12 @@ unsafe extern "C" {
@@ -44,6 +44,15 @@ index 885586a6e..b3069c9c0 100644
      /// host/coop_bridge.c: a co-op guard site (patches 0023/0076); 0, or 1 for the jump.
      pub fn hos_coop_site_null_b8_x0_23(c: *mut Ctx) -> c_int;
      /// host/coop_bridge.c: a co-op guard site (patches 0023/0076); 0, or 1 for the jump.
+@@ -1065,4 +1071,8 @@ pub(crate) mod stub {
+     pub unsafe extern "C" fn hos_coop_site_null_x8_x8_50(_: *mut Ctx) -> c_int { 0 }
+     // co-op (patches-v4 0011): its host functions
+     pub unsafe extern "C" fn hos_coop_site_bow_guard(_: *mut Ctx) -> c_int { 0 }
++    // co-op (patches-v4 0012): its host functions
++    pub unsafe extern "C" fn hos_coop_site_pose_play(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_pose_play2(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_pose_slot(_: *mut Ctx) -> c_int { 0 }
+ }
 diff --git a/game/crates/host-sys/src/sites.rs b/game/crates/host-sys/src/sites.rs
 index c8a1c7b58..02d5d8a59 100644
 --- a/game/crates/host-sys/src/sites.rs

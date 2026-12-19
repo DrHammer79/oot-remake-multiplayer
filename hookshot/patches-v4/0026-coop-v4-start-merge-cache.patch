@@ -265,7 +265,7 @@ index 7a025d94a..fd34f3150 100644
  
  pub(crate) const GAME_TABLE: &str = "System/Resource/ResourceSizeTable.Product.111.Nin_Ounce_NVN2.rsizetable.zs";
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 250f5dd2a..94c0ceb50 100644
+index f1295b8b5..59c9df1a1 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -357,6 +357,10 @@ unsafe extern "C" {
@@ -279,6 +279,13 @@ index 250f5dd2a..94c0ceb50 100644
      /// host/nn_fs.c: the save folder's host path into `out`, held until `hos_fs_save_end`: 1, or 0 before the game
      /// mounted it.
      pub fn hos_fs_save_root(out: *mut c_char, cap: usize) -> c_int;
+@@ -1161,4 +1165,6 @@ pub(crate) mod stub {
+     // co-op (patches-v4 0024): its host functions
+     pub unsafe extern "C" fn hos_coop_camera_turn(_: u64) -> c_int { 0 }
+     pub unsafe extern "C" fn hos_coop_camera_wake() {}
++    // co-op (patches-v4 0026): its host functions
++    pub unsafe extern "C" fn hos_zs_write_shared(_: *mut c_char, _: usize, _: *const u8, _: usize) -> c_int { 0 }
+ }
 diff --git a/game/crates/host-sys/src/files.rs b/game/crates/host-sys/src/files.rs
 index 70ba7317d..f1e58d57f 100644
 --- a/game/crates/host-sys/src/files.rs

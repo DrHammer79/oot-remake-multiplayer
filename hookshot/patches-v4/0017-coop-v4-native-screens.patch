@@ -652,7 +652,7 @@ index 000000000..c5c5c13f4
 +    }
 +}
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index aed2af53c..4ad312c1f 100644
+index b0a9ef01b..a6a4b0ebc 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -215,6 +215,18 @@ unsafe extern "C" {
@@ -674,6 +674,18 @@ index aed2af53c..4ad312c1f 100644
      /// host/coop_bridge.c: a co-op guard site (patches 0023/0076); 0, or 1 for the jump.
      pub fn hos_coop_site_null_b8_x0_23(c: *mut Ctx) -> c_int;
      /// host/coop_bridge.c: a co-op guard site (patches 0023/0076); 0, or 1 for the jump.
+@@ -1130,4 +1142,11 @@ pub(crate) mod stub {
+     // co-op (patches-v4 0016): its host functions
+     pub unsafe extern "C" fn hos_coop_site_player_life_slot(_: *mut Ctx) -> c_int { 0 }
+     pub unsafe extern "C" fn hos_coop_site_player_id_slot(_: *mut Ctx) -> c_int { 0 }
++    // co-op (patches-v4 0017): its host functions
++    pub unsafe extern "C" fn hos_coop_site_title_setup(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_title_step(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_title_gone(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_game_screen_now(_: *mut Ctx, _: u64) {}
++    pub unsafe extern "C" fn hos_coop_game_pause_page_now() -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_menu_mouse_held_now() -> c_int { 0 }
+ }
 diff --git a/game/crates/host-sys/src/lib.rs b/game/crates/host-sys/src/lib.rs
 index 2bc4b34d9..b09aa36b1 100644
 --- a/game/crates/host-sys/src/lib.rs

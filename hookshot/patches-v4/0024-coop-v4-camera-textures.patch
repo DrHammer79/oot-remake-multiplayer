@@ -170,7 +170,7 @@ index d5022445d..60d7651f8 100644
      let out = view + layout::VIEW_MATRIX;
      if coop_view(view) || mod_view(view) {
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index f7cd54885..250f5dd2a 100644
+index 8ad529c50..f1295b8b5 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -118,6 +118,10 @@ unsafe extern "C" {
@@ -184,6 +184,14 @@ index f7cd54885..250f5dd2a 100644
      /// host/rx_backend.c: the temporal upscalers' camera jitter for the projection at guest address `projection`, in
      /// clip space: 1 with it in `out` (two floats), 0 when none is added this frame.
      pub fn hos_dlss_jitter_clip(projection: u64, out: *mut f32) -> c_int;
+@@ -1154,4 +1158,7 @@ pub(crate) mod stub {
+     pub unsafe extern "C" fn hos_coop_menu_mouse_held_now() -> c_int { 0 }
+     // co-op (patches-v4 0018): its host functions
+     pub unsafe extern "C" fn hos_coop_view_hook(_: *mut f64, _: *mut f64) -> c_int { 0 }
++    // co-op (patches-v4 0024): its host functions
++    pub unsafe extern "C" fn hos_coop_camera_turn(_: u64) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_camera_wake() {}
+ }
 diff --git a/game/crates/host-sys/src/mouse.rs b/game/crates/host-sys/src/mouse.rs
 index 5849d6c31..bc11d9f36 100644
 --- a/game/crates/host-sys/src/mouse.rs

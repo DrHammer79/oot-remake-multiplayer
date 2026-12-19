@@ -72,7 +72,7 @@ index c8cfc36be..bb37d9557 100644
          EngineCallback { site: "coop.padButtons", handler: Handler::C(host_sys::sites::coop_pad_buttons()) },
          EngineCallback { site: "coop.padOffSticks", handler: Handler::C(host_sys::sites::coop_pad_off_sticks()) },
 diff --git a/game/crates/host-sys/src/ffi.rs b/game/crates/host-sys/src/ffi.rs
-index 6c04c9b7c..c893a9032 100644
+index 00cdb8917..d2355bb89 100644
 --- a/game/crates/host-sys/src/ffi.rs
 +++ b/game/crates/host-sys/src/ffi.rs
 @@ -176,6 +176,28 @@ unsafe extern "C" {
@@ -104,6 +104,23 @@ index 6c04c9b7c..c893a9032 100644
      /// host/coop_bridge.c: `coop.padOffButtons`, the Player's pad read handed to the co-op module (pad site 22); 0.
      pub fn hos_coop_site_pad_off_buttons(c: *mut Ctx) -> c_int;
      /// host/coop_bridge.c: `coop.padButtons`, the Player's pad read handed to the co-op module (pad site 20); 0.
+@@ -1192,4 +1214,16 @@ pub(crate) mod stub {
+     pub unsafe extern "C" fn hos_coop_site_pose_world5(_: *mut Ctx) -> c_int { 0 }
+     // co-op (patches-v4 0038): its host functions
+     pub unsafe extern "C" fn hos_coop_site_player_id_clear(_: *mut Ctx) -> c_int { 0 }
++    // co-op (patches-v4 0040): its host functions
++    pub unsafe extern "C" fn hos_coop_site_status_tick_nayru(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_status_start_nayru(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_status_stop_nayru(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_status_make_nayru(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_status_step_flag(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_status_step_decay(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_status_step_water(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_status_tick_req(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_status_tick_req_clear(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_status_make_zero(_: *mut Ctx) -> c_int { 0 }
++    pub unsafe extern "C" fn hos_coop_site_status_part_flag(_: *mut Ctx) -> c_int { 0 }
+ }
 diff --git a/game/crates/host-sys/src/sites.rs b/game/crates/host-sys/src/sites.rs
 index 9f39178b1..c8eb179ef 100644
 --- a/game/crates/host-sys/src/sites.rs
