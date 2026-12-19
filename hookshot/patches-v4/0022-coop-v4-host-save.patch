@@ -13,6 +13,7 @@ Base: Longshot v4.2.0 + patches-v4 0001-0021. Apply with: git apply hookshot/pat
   the save root is hos_saves_root() (the launcher profile's saves/, or a mod's save profile) everywhere v3 had
   hos_user_dir; a folder mounted direct is never staged (save_mount's direct rule, as the stock mount); never calls
   hos_saves_profile. Not exported: rows of host_sym (host/hos_coop_fs.h).
+v4.2.0 port: Longshot #4100 replaced save_root with mount_entry's active_save and added save_record (user_mount's read-only alias has an owner): hos_coop_fs_save_root reads active_save's committed folder; the module's folder's alias belongs to its own work copy (coop_work_name); the last mount's name and uid are kept once mounted; note_save_slot_open beside upstream's save_slot_note.
 
 diff --git a/host/coop_bridge.c b/host/coop_bridge.c
 index c38a974fc..c81951511 100644

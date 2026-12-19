@@ -36,6 +36,7 @@ Linux link exports only hos_posix_*).
  host/hos_coop_turn_rules.h                      |  41 +++++
  host/nvn_native.c                               |  17 ++
  13 files changed, 722 insertions(+), 7 deletions(-)
+v4.2.0 port: upload_unswizzle_gpu takes moved (#282); the override check stays before it.
 
 diff --git a/game/crates/game-core/src/camera/mouse.rs b/game/crates/game-core/src/camera/mouse.rs
 index 2229e6693..174f7c4ca 100644
