@@ -669,6 +669,39 @@ GivenFate StaleGivenFate(const GivenAsk& a) {
     return a.native ? GivenFate::keep : GivenFate::write;
 }
 
+TestHitStep TestHitFate(const TestHitEntry& e, bool here, std::int32_t pending, std::uint64_t now_us) {
+    if (!here) {
+        return {true, TestHitSay::none};  // (removed, another actor there, another component: nothing to say)
+    }
+    if (pending == 0) {
+        return {true, TestHitSay::taken};
+    }
+    if (!e.said && now_us >= e.given_us + TestHitWatch::kWaitUs) {
+        return {false, TestHitSay::not_run};
+    }
+    return {};
+}
+
+void TestHitWatch::Given(std::uint64_t component, std::uint64_t address, const std::array<std::uint64_t, 3>& stamp,
+                         std::uint64_t now_us, std::int32_t pending, bool kill) {
+    for (TestHitEntry& e : entries_) {
+        if (e.component == component) {
+            if (e.address == address && e.stamp == stamp) {
+                e.amount = pending;  // (summed into the one that waits: its first give's time and line kept)
+                e.kill = e.kill || kill;
+                return;
+            }
+            e = {component, address, stamp, now_us, pending, kill, false};  // (another actor's: starts afresh)
+            return;
+        }
+    }
+    entries_.push_back({component, address, stamp, now_us, pending, kill, false});
+}
+
+void TestHitWatch::Forget(std::uint64_t component) {
+    std::erase_if(entries_, [&](const TestHitEntry& e) { return e.component == component; });
+}
+
 bool PlaysByFrame(std::string_view name) {
     // Row 386: shared animals too (a Cucco, the pond's fish). By slot +0xe8 a copy's 'Lifted' started 8 to 15
     // frames in (owner rc4 game-out-A: 'plays 'Lifted' at frame 8.4 .. 15.2'), as enemies' did before enemy-anim-b.
