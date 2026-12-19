@@ -333,6 +333,12 @@ enum class Role : std::uint8_t { owner, copy };
 bool HoldsOwnStarts(std::string_view name);
 // build-twinrova-sisters-idle-0144: Kotake or Koume, the two her battle manager orders (not merged Twinrova).
 bool IsTwinrovaSister(std::string_view name);
+// review-0144-jt (fix-twinrova-takeover-wait-idle-0144 R3): an animation a sister's own Fly move plays (verb 4:
+// 'Fly_Start', 'Fly', 'Fly_OneTime', 'Fly_Smile', 'Fly_Provoke', 'Fly_Turn', 'Move_Attack_Charge'; keep-ip36 B:12351,
+// A:12330-12581). Made ours in one of them she flies already: no fly-wait watch (natively 'Fly' runs up to 41 s).
+inline bool IsSisterFlyMoveAnimation(std::string_view animation) {
+    return animation.starts_with("Fly") || animation == "Move_Attack_Charge";
+}
 
 // Whether a plain enemy's death runs here now: its life is 0 in our game, or its owner's died.
 bool PlainDeath(std::optional<std::int32_t> life, bool owner_dead);

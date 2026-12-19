@@ -9121,3 +9121,24 @@ TEST_CASE("fix-twinrova-takeover-wait-idle-0144 R3: the sisters' net: her 'choos
                                "sisters' net)") == stuck);
     }
 }
+
+TEST_CASE("review-0144-jt R3: made ours while she flies (her Fly move's own animation, A:12330): no watch, no verb 40") {
+    for (const char* anim : {"Fly", "Fly_OneTime", "Move_Attack_Charge", "Fly_Start"}) {
+        for (const std::int32_t copy_own : {Table::kSisterFlyVerb, Table::kSisterAfterAttackVerb}) {
+            CAPTURE(anim);
+            CAPTURE(copy_own);
+            FakeGuest g;
+            Table t;
+            SisterCopyAfterBeam(t, g, copy_own, "Enemy_DungeonBoss_Kotake");
+            WaitRun r;
+            WaitFrames(t, g, r, 0, 900, Table::kSisterFlyVerb, "Enemy_DungeonBoss_Kotake", anim);
+            CAPTURE(r.notes);
+            CHECK(HasNote(r.notes, "made ours"));
+            CHECK_FALSE(HasNote(r.notes, "while its AI flies"));
+            CHECK(r.put_at.empty());
+            CHECK(r.play_at.empty());
+            CHECK(t.Totals().after_attack_puts == 0);
+            CHECK(t.Totals().takeover_start_plays == 0);
+        }
+    }
+}
