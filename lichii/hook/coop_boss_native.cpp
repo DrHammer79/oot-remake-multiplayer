@@ -2577,6 +2577,18 @@ std::vector<std::uint64_t> Table::TakeOwnFinds() {
     return std::exchange(finds_, {});
 }
 
+bool Table::RefuseBrain(Entry& e, std::int32_t verb, const char* what) {
+    if (addr::BrainVerbSettable(verb)) {
+        return false;
+    }
+    ++counts_.brain_refused;
+    if (!std::exchange(e.refuse_noted, true)) {
+        Note(e.name + ": brain verb " + std::to_string(verb) + " set refused: no node (" + what +
+             "; its brain root would walk a node the game never built)");
+    }
+    return true;
+}
+
 void Table::NoteFind(const Entry& e) {
     // (mutex_ held by the wrap)
     if (finds_.size() < kMaxWants && std::find(finds_.begin(), finds_.end(), e.actor) == finds_.end()) {
@@ -2986,7 +2998,14 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 call = std::move(c);
                 return true;
             }
-            if (e.rechoose && !e.dying && steps_ >= e.unlock_until && e.after_attack_at == 0) {
+            if (e.rechoose && !e.dying && steps_ >= e.unlock_until && e.after_attack_at == 0 &&
+                (!read || RefuseBrain(e, own, "set again when made ours"))) {
+                // rca-brain-root-null-c9a58-0144: the verb it is in, unread or with no node (0: its brain not started),
+                // is not set again: an unread one waits a frame, one with no node is left to its own AI.
+                if (read) {
+                    e.rechoose = false;
+                }
+            } else if (e.rechoose && !e.dying && steps_ >= e.unlock_until && e.after_attack_at == 0) {
                 // Row 149: the brain verb it is in, set again (force) through the game's own function. Our
                 // caller's call: the wrap keeps it as any change of ours, so every copy does the same.
                 CoopPuppet::Call c;
@@ -3110,6 +3129,10 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                     ++counts_.part_held_already;
                 }
                 e.due.pop_front();  // already so
+                continue;
+            }
+            if (RefuseBrain(e, brain->verb, d.resync ? "the owner's state" : "the owner's change")) {
+                e.due.pop_front();  // (its verb stays; the owner's next one is put)
                 continue;
             }
             CoopPuppet::Call c;
@@ -3685,6 +3708,10 @@ std::optional<CoopPuppet::Call> Table::Ask(CoopPuppet::Guest& guest, Entry& e, s
     // change (else nothing, or the request block's allocation first).
     *made = false;
     if (const auto* brain = std::get_if<BossBrain>(&what)) {
+        if (RefuseBrain(e, brain->verb, "a late change of its own")) {
+            *made = true;  // (no call: dropped)
+            return std::nullopt;
+        }
         CoopPuppet::Call c;
         c.function = main_base + addr::kSetBrainVerb;
         c.x[0] = bsa;
