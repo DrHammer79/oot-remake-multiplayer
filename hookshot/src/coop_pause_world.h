@@ -220,6 +220,20 @@ inline bool Within(std::uint64_t last_us, std::uint64_t now_us, std::uint64_t sp
 constexpr bool HoldAsks(bool at_page, bool question_live, bool system_page, bool menu_open) {
     return menu_open && (question_live || (at_page && system_page));
 }
+// fix-title-cancel-hold-flaps-0144 (reports/rca-title-cancel-hold-flaps-0144.md): a question answered No (or a yes whose
+// menu stayed open) is SPENT: its window's close fade keeps updating it (question_live) for ~0.5 s, and it must not
+// latch again. `no_q` / `no_answers`: the question (its first update's time) and the answer count when it was spent.
+// Only a new question (another first update) or a new answer press (AnswerSeen stored one) un-spends it; no timer.
+constexpr bool QuestionSpent(std::uint64_t q_start, std::uint32_t answers, std::uint64_t no_q, std::uint32_t no_answers) {
+    return no_q != 0 && q_start == no_q && answers == no_answers;
+}
+static_assert(QuestionSpent(100, 3, 100, 3), "the No's question, no new press: spent");
+static_assert(!QuestionSpent(200, 3, 100, 3), "a new question: asks again");
+static_assert(!QuestionSpent(100, 4, 100, 3), "a new answer press on the same question: asks again");
+static_assert(!QuestionSpent(100, 3, 0, 3), "nothing spent yet");
+static_assert(!HoldAsks(false, true && !QuestionSpent(100, 3, 100, 3), true, true),
+              "the No's question in its fade, the page spent: the latch is not asked");
+static_assert(HoldAsks(false, true && !QuestionSpent(200, 3, 100, 3), true, true), "a new question: asked");
 // fix-title-stuck-black-0144 item 1: the answer to System's question as the pad / our drive gave it (AnswerSeen):
 // kYes the yes button (Pa_Button_00, Title Screen) decided, kNo the other one or B, kUnread an A with no button read.
 enum class Answer : std::uint8_t { kNone, kYes, kNo, kUnread };
