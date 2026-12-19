@@ -129,8 +129,11 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
     // fix-ff-guest-clock-drift-0144: the first read after a nudge says whether the game kept it (nearer the written
     // value than the clock before the write). A kept nudge is no failed try: a clock that runs fast (fast-forward)
     // needs a nudge every second and must not turn nudges off for the session after kNudgeTries of them.
+    // Both sides less our clock's own step per tick before the nudge: a fast clock's step is as large as a nudge.
     if (const auto from = std::exchange(nudge_from_, std::nullopt); from && last_) {
-        if (std::abs(Ahead(*last_, *now)) < std::abs(Ahead(*from, *now))) nudge_tries_ = 0;
+        const std::int64_t kept = std::abs(static_cast<std::int64_t>(Ahead(*last_, *now)) - nudge_step_);
+        const std::int64_t lost = std::abs(static_cast<std::int64_t>(Ahead(*from, *now)) - nudge_step_);
+        if (kept < lost) nudge_tries_ = 0;
     }
     const bool quiet = set_once_ && now_us - set_at_ < kQuietAfterSetUs;
     // A guest just loaded a save: its clock is the save's now. Not the
@@ -226,6 +229,7 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
     } else if (!paused_) {
         moving_ = false;
     }
+    const std::int32_t our_step = last_ ? Ahead(*last_, *now) : 0;  // for a nudge's check on the next read
     last_ = now;
     last_at_ = now_us;
 
@@ -296,6 +300,7 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
                     nudge_at_ = now_us;
                     ++nudge_tries_;
                     nudge_from_ = *now;
+                    nudge_step_ = our_step;
                     last_ = nudge_;  // our own move is no jump and does not stop "running"
                 }
             }

@@ -212,6 +212,7 @@ private:
     double rate_ = 0;  // our clock's in-game seconds a real second while it runs (0: not measured yet)
     int nudge_tries_ = 0;  // nudges in a row the game did not keep (and not within kNudgeSeconds since)
     std::optional<std::uint32_t> nudge_from_;  // our clock when the last nudge was made, until the next read judges it
+    std::int32_t nudge_step_ = 0;              // our clock's step in the tick before that nudge
     bool nudges_off_ = false;
 
     std::optional<std::uint32_t> game_set_;  // GameSet, until a Tick with a clock
