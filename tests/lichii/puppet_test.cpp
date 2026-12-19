@@ -5100,6 +5100,18 @@ TEST_CASE("native-seat P3: a rider's real Player is seated on their horse copy, 
     g.guest.Set(kHorse + th::kActorGeneration, std::uint32_t{7});
     g.guest.Set(kRecord + th::kRecordActor, kHorse);
     g.guest.Set(kRecord + th::kRecordGeneration, std::uint32_t{7});
+    // rca-epona-seat-rider-floats-0144: its own AS slot 0 plays a riding command (it is shown only once it does).
+    constexpr std::uint64_t kAsPage = 0x540000000;
+    g.guest.Map(kAsPage, 0x1000);
+    g.guest.Set(kParts + 0x40, kAsPage);
+    g.guest.Set(kAsPage + 0x18, kAsPage + 0x80);
+    g.guest.Set(kAsPage + 0x80 + 0x18, kAsPage + 0x100);
+    g.guest.Set(kAsPage + 0x100 + addr::kSlotCount, std::int32_t{1});
+    g.guest.Set(kAsPage + 0x100 + addr::kSlots, kAsPage + 0x300);
+    g.guest.Set(kAsPage + 0x300, kAsPage + 0x200);
+    g.guest.Set(kAsPage + 0x200 + addr::kSlotName, kAsPage + 0x800);
+    const char riding[] = "RideonWaitHorse";
+    for (std::size_t i = 0; i < sizeof(riding); ++i) g.guest.Set(kAsPage + 0x800 + i, static_cast<std::uint8_t>(riding[i]));
     // They ride: the Planner parks their real Player, their donor shows the ride.
     t.donor = "CoopPuppet_Adult";
     t.native_parked = true;
@@ -5142,10 +5154,10 @@ TEST_CASE("native-seat P3: a rider's real Player is seated on their horse copy, 
     calls = run(3);
     CHECK(said("horse seat: P1 mounted (Rider names copy") == 1);  // within 3 frames
     CHECK(count(calls, st::kRide, kRider) == 0);                  // never a ride call at state 1
-    // On her: shown, its donor gone, no place of ours; its pose is said (main verb + AS command).
+    // On her: shown, its donor gone, no place of ours; the seat line is said (main verb + AS command).
     calls = run(10);
     CHECK(said("P1 real Player shown on their horse copy") == 1);
-    CHECK(said("horse seat: P1's copy pose on their horse copy") >= 1);
+    CHECK(said("horse seat: P1's copy at the seat: copy (") >= 1);
     CHECK_FALSE(d.Slots()[0].parked);
     CHECK(d.Slots()[0].horse_seated);
     CHECK((CoopPuppet::HorseSeated() & 2u) != 0);
