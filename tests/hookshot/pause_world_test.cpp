@@ -940,6 +940,27 @@ TEST_CASE("title hold: a hold we took is not let go before the trip's end (no 30
     CHECK(t.TakenCount() == 0);
 }
 
+// review-0144-jn: a yes trip whose menu comes back and goes again: kTripMaxUs counts from the last close, not the first.
+TEST_CASE("title hold: a yes trip, the menu back and gone again: the 20 s count from the last close") {
+    P::TitleHold t;
+    t.MenuUp();
+    t.LetGo(kGamePause);
+    REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
+    t.Taken(kGamePause, true, false);
+    const P::Snapshot held = Held({{kGamePause, 1}});
+    P::TitleHold::AfterIn q = AI(false, true, 0, 0, false, 1000);
+    q.yes_side = true;
+    CHECK(t.After(held, q) == 0);
+    REQUIRE(t.Latch(true, false, K::kNone, false, false, false));
+    constexpr std::uint64_t t0 = 1000000, t1 = 3000000;
+    CHECK(t.After(held, AI(false, false, 0, 0, false, t0)) == 0);   // (the first close)
+    q.now_us = 2000000;
+    CHECK(t.After(held, q) == 0);                                    // (a menu in front again)
+    CHECK(t.After(held, AI(false, false, 0, 0, false, t1)) == 0);   // (gone again)
+    CHECK(t.After(held, AI(false, false, 0, 0, false, t0 + P::kTripMaxUs)) == 0);
+    CHECK(t.After(held, AI(false, false, 0, 0, false, t1 + P::kTripMaxUs)) == kGamePause);
+}
+
 // review-0144-jh: the System page's latch with no question under it (the menu shut with B): no trip, our taken keys go at
 // once (a key a question let go earlier in this menu may have no claim of the game's left: a frozen world for 20 s).
 TEST_CASE("title hold: the page's latch with no question, the menu shut: taken keys let go at once") {

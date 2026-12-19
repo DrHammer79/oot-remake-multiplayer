@@ -550,13 +550,13 @@ TEST_CASE("title hold: the title screen made ends the trip: our take still held 
 // fix-title-hold-game-closed-menu-0144: after the menu is gone our takes stay for the trip only after a yes (its
 // button, or an A not read); no answer (the game shut the menu) or No gives them back at the first update past the tail.
 namespace {
-void UpToTheMenuGone(P::Answer a) {
+void UpToTheMenuGone(P::Answer a, bool closing = true) {
     AddOtherHold();
     UpToTheQuestion();
     P::QuestionSeen();
     P::AnswerSeen(a);                           // (kNone: no answer at all)
     Update();
-    if (a == P::Answer::kUnread) {
+    if (a == P::Answer::kUnread && closing) {
         P::PagesSeen(3, P::kSystemPageCategory);   // (the menu closing after the A)
         Update();
     }
@@ -580,6 +580,19 @@ TEST_CASE("title hold: an A not read, the menu gone: our take kept for the trip,
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     const Session session = Fresh();
     UpToTheMenuGone(P::Answer::kUnread);
+    for (int i = 0; i < 4; ++i) Update();
+    CHECK(P::TitleHoldTaken());
+    CHECK(HoldCount() == 1);
+    P::TripOver(nullptr);
+    CHECK(HoldCount() == 0);
+    CHECK_FALSE(P::TitleHoldTaken());
+}
+
+// review-0144-jn: an A not read and no closing pages seen (the menu simply gone): still the yes side, kept.
+TEST_CASE("title hold: an A not read, the menu gone with no closing pages: our take kept for the trip") {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    const Session session = Fresh();
+    UpToTheMenuGone(P::Answer::kUnread, false);
     for (int i = 0; i < 4; ++i) Update();
     CHECK(P::TitleHoldTaken());
     CHECK(HoldCount() == 1);

@@ -342,7 +342,8 @@ public:
         }
         if (in.drive_phase >= 1) trip_drive_ = true;
         if (on_ || in.menu_up) {
-            trip_q_ = in.yes_side;   // (fix-title-hold-game-closed-menu-0144: frozen once the latch and the menu went)            off_us_ = 0;
+            trip_q_ = in.yes_side;   // (fix-title-hold-game-closed-menu-0144: frozen once the latch and the menu went)
+            off_us_ = 0;
             return 0;
         }
         if (off_us_ == 0) off_us_ = in.now_us != 0 ? in.now_us : 1;
