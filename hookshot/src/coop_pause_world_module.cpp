@@ -991,7 +991,11 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         // "no menu" read) or, kind never none, the pages opening again (state 0 / 1) after the stamp)
         if (reads.title_up || reads.drive_phase >= 1) g_gone_held_us = 0;
         if (pages_closing && g_title.On() && !reads.title_up && reads.drive_phase == 0) g_gone_held_us = now_us;
-        const bool menu_rose = menu_up && !g_was_up;
+        // (review-0144-js: the game's own close fade can read "no menu" for a moment and the + menu again while its pages
+        // still close (keep-ip34-title g 24655: 266 ms after pages state 3, then none for good): that is the closing menu,
+        // never a reopen (a Title Screen yes would lose its latch and takes mid-trip); a real reopen comes after the pages
+        // went quiet (a Save's screen in between) or opens the pages again (state 0 / 1))
+        const bool menu_rose = menu_up && !g_was_up && !pages_closing;
         const bool reopen = ReopenSeen(g_gone_held_us, now_us, menu, menu_rose, pages_fresh, pages_state);
         if (reopen) {
             g_page_spent = true;
