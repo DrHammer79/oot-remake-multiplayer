@@ -5221,6 +5221,51 @@ TEST_CASE("objects: a copy whose own AI acts near our Link is flagged targeting 
     CHECK_FALSE(flags.has_value());
 }
 
+TEST_CASE("objects: fix-owner-bounce-0144, our enemy attacking near our Link stays flagged targeting past kWakeOwnUs") {
+    // Owner log keep-ip28-owner-bounce: a Deku Baba two players stood at changed owner every 18-38 s. It never moves,
+    // so the owner flagged a fight only kWakeOwnUs after its wake; the copy's claim won each time the server's hold
+    // ended. Its game's Attack attribute (Seen::attacking) near our Link now keeps the owner's targeting on.
+    struct Opt {
+        bool attacking = true;
+        float x = 3.0f;
+        std::string name = "Enemy_Dekubaba";
+        std::uint8_t owner = 1;  // 1 = ours (Tick's self)
+        std::optional<bool> aims_at_other = std::nullopt;  // fix-owner-bounce-guard-0144: nullopt = slot 0 not read
+    };
+    auto run = [](const Opt& opt) {
+        Sync sync;
+        sync.SetWake(true);
+        sync.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+        Tick(sync, 0, {Acting(0x100, 0x11, 2, opt.x, "Wait", opt.name)});
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, opt.owner);
+        std::optional<std::uint8_t> flags;
+        for (std::uint64_t t = 10; t < 10'500; t += 66) {  // still, out of its rest, 10 s after its wake
+            if (opt.owner != 1) sync.Receive(OwnerSample(id, opt.owner, t * kMs, opt.x, 2, "Attack"));
+            Seen s = Acting(0x100, 0x11, 2, opt.x, "Attack", opt.name);
+            s.attacking = opt.attacking;
+            s.aims_at_other = opt.aims_at_other;
+            if (opt.aims_at_other.value_or(false)) s.aim_player = 2;
+            for (const auto& p : All<proto::ObjectPresent>(Tick(sync, t * kMs, {s}))) {
+                flags = p.objects[0].flags;
+            }
+        }
+        return flags && (*flags & kTargeting) != 0;
+    };
+    CHECK(run({}));                                    // biting our Link: a fight to the server, it stays ours
+    CHECK_FALSE(run({.attacking = false}));            // out of its attack: only the kWakeOwnUs after its wake
+    CHECK_FALSE(run({.x = 2 * Sync::kWakeM}));         // our Link beyond wake_m: not our Link it bites
+    // A boss keeps its own rules: the same with or without the attack.
+    CHECK(run({.name = "Enemy_DungeonBoss_Gohma"}) == run({.attacking = false, .name = "Enemy_DungeonBoss_Gohma"}));
+    // Not ours: the owner-side rule does not run.
+    CHECK(run({.owner = 2}) == run({.attacking = false, .owner = 2}));
+    // fix-owner-bounce-guard-0144: its Target slot 0 names another player's body here (issue 150): no fight of ours,
+    // the chase rule must hand it on. Our Link, any other actor or no actor (false) and unread (nullopt): flagged.
+    CHECK_FALSE(run({.aims_at_other = true}));
+    CHECK(run({.aims_at_other = false}));
+    CHECK(run({.aims_at_other = std::nullopt}));
+}
+
 TEST_CASE("objects: fix-forest-painting-enemies-0144, a painting's Poe is never woken to us by our own picture manager") {
     // Owner log 12-14: each game's manager shows her in the painting away from ITS Link, so her copy near ours plays
     // another animation than the owner's; issue 132's wake handed her to that player, and she jumped painting.

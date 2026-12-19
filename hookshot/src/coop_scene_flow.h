@@ -70,6 +70,8 @@ inline std::string GuardLine(const Report& r) {
 // The frame site (coop_hookshot.cpp), each frame: the flow read off the game's flags.
 void SetFlow(Flow f) noexcept;
 bool Underway() noexcept;
+// The flow as last set (SetFlow), raw (the event wait's cap not applied), for log lines. Any thread.
+Flow FlowNow() noexcept;
 // The game patch's count (the host function hos_coop_scene_guard_hits; 0 on a game without patch 0090 / patches-v4 0051).
 int GuardHits() noexcept;
 // After SetFlow: one line (GuardLine) the first time the count is above 0 in this run, with the to-title drive's phase

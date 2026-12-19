@@ -3458,6 +3458,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         o.shots = s.shots;
         o.attacking = AttackWithRally(s, rally_makers);
+        o.aims_at_other = s.aims_at_other;  // fix-owner-bounce-guard-0144
+        o.aim_player = s.aim_player;
+        o.aim_none = s.aim_none;
         o.parts_join = s.parts_join;  // 6a
         const bool rally_held = o.attacking.value_or(false) && !s.attacking.value_or(true);
         if (rally_held && !o.rally_held) {
@@ -4016,6 +4019,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         o.shots = s->shots;
         o.attacking = AttackWithRally(*s, rally_makers);
+        o.aims_at_other = s->aims_at_other;  // fix-owner-bounce-guard-0144
+        o.aim_player = s->aim_player;
+        o.aim_none = s->aim_none;
         o.parts_join = s->parts_join;  // 6a
         o.seen_at = now_us;
         o.name = s->name;
@@ -4916,6 +4922,32 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 }
                 if (wake_ && d <= wake_m && o.woke_at != 0 && now_us - o.woke_at < kWakeOwnUs) {
                     ChaseStep(o, now_us);
+                }
+                // fix-owner-bounce-0144: our enemy attacking (its game's Attack attribute, Seen::attacking) with our
+                // Link within wake_m is a fight too, for as long as it attacks. A rooted one (a Deku Baba biting our
+                // Link) never moves at kChaseSpeed and is out of its rest past kWakeOwnUs, so it went "out of a
+                // fight" and another game's copy claim (put back / brain ask) took it each time the server's
+                // handover_back_us hold ended: owner every 18-38 s, its bite restarted, turned to the other Link.
+                // The server marks a fight for an owner's targeting (fight_lock_us) and hears a chase only out of
+                // one, so this keeps it ours while it bites; it moves once our enemy stops attacking near our Link.
+                // Not a fish or a boss (their own rules); no ChaseStep hold (a bite is short).
+                // fix-owner-bounce-guard-0144: unless its Target slot 0 names another player's body here
+                // (aims_at_other): our enemy may pick another player's body (perception, issue 150); its attack on it
+                // does nothing (no life), and the chase rule must hand the enemy to that player, whose game then fights
+                // its own Link (docs/objects.md). Unread, empty, our Link or any other actor: flagged as before.
+                if (o.reacts && !o.fish && !IsBossOrPart(o.name) && d <= wake_m && o.attacking.value_or(false)) {
+                    if (!o.aims_at_other.value_or(false)) {
+                        o.chase_until = std::max(o.chase_until, now_us + kChaseKeepUs);
+                        if (o.aim_none && aim_none_said_.insert(o.name).second) {
+                            notes_.emplace_back(o.name + " " + CoopDigest::IdText(o.id) +
+                                                " attacking with no actor in Target slot 0: held as our fight");
+                        }
+                    } else if (o.aim_other_said_at == 0 || now_us - o.aim_other_said_at >= kAimOtherSayUs) {
+                        o.aim_other_said_at = now_us;
+                        notes_.emplace_back(o.name + " " + CoopDigest::IdText(o.id) + " attacks player " +
+                                            std::to_string(o.aim_player) +
+                                            "'s body near our Link: not held as our fight (the chase rule hands it on)");
+                    }
                 }
             } else if (wake_ && owner != owners_.end() && owner->second.player != 0 &&
                        !OwnerEventKeeps(o, now_us) &&  // S2: our copy's own logic runs; the owner keeps it
