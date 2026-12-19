@@ -4,9 +4,11 @@ Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0083. Apply with: git apply 
 
 Tests only; no builder or game code changes. Build full 50019955075 (dev d38bf3923, Linux):
 runtimes::tests::the_builder_s_own_dll_of_an_earlier_pin_is_replaced_and_the_player_s_kept failed with left 0, right 1, and
-folder::tests::an_install_with_a_base_links_the_files_that_are_the_bases was left out for the same cause (2, 2) for (2, 1).
+folder::tests::an_install_with_a_base_links_the_files_that_are_the_bases was left out for the same cause (2, 2) for (2, 1);
+Build full 50515815571 (Linux): folder::tests::an_install_copies_what_changed_and_keeps_what_did_not failed with left 0,
+right 1 (its "two" / "twO" rewrite of the installed bin/b, same cause).
 Each test rewrites a file in place with bytes of the same size ("an earlier pin's" / "the player's own", 16 bytes; "two" /
-"twO") right after folder::install noted its stat (size, mtime, inode). On Linux the mtime moves only on the kernel's
+"twO" twice) right after folder::install noted its stat (size, mtime, inode). On Linux the mtime moves only on the kernel's
 coarse clock, so a rewrite inside the same tick keeps all three, folder::still_noted takes it for the builder's file, and
 the player's DLL (or the base's changed file) is not seen. A player cannot hit it: their file comes later than the
 install, and a different version of a DLL is a different size. Each test now dates its rewrite 2 s past the file's own
@@ -14,10 +16,22 @@ mtime, as a later write is; every assertion is kept. Forced order (the rewrite s
 old tests with CI's exact assertions.
 
 diff --git a/builder/crates/build-driver/src/folder.rs b/builder/crates/build-driver/src/folder.rs
-index 75e6f12f5..22dbc0c46 100644
+index 75e6f12f5..9ee6c7abe 100644
 --- a/builder/crates/build-driver/src/folder.rs
 +++ b/builder/crates/build-driver/src/folder.rs
-@@ -1384,6 +1384,11 @@ mod tests {
+@@ -1313,6 +1313,11 @@ mod tests {
+         assert_eq!(std::fs::read(out.join("a")).unwrap(), b"three");
+         // (a file changed in the folder since is copied again)
+         std::fs::write(out.join("bin/b"), b"twO").unwrap();
++        // (dated past its install: a same-size write inside one mtime tick of it (Linux's coarse clock) keeps the note's
++        // stat, and the change would be kept by chance)
++        let f = std::fs::File::options().write(true).open(out.join("bin/b")).unwrap();
++        f.set_modified(f.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(2)).unwrap();
++        drop(f);
+         assert_eq!(install(&out, &files, &[], &[], None).unwrap().copied, 1);
+         assert_eq!(std::fs::read(out.join("bin/b")).unwrap(), b"two");
+         assert!(!out.join("a.new").exists());
+@@ -1384,6 +1389,11 @@ mod tests {
          std::fs::write(out.join("cache/seeded.bin"), b"seed").unwrap();
          // (a file the base has changed since its note: copied, not linked)
          std::fs::write(base.join("data/b"), b"twO").unwrap();
