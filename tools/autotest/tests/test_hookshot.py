@@ -462,6 +462,56 @@ class BridgeTest(unittest.TestCase):
 
 
 @unittest.skipUnless(os.name == "nt", "named pipes are Windows only")
+class ConnectGameTest(unittest.TestCase):
+    """(fix-v420-relaunch-boot-stuck-0144) the run's wait for a game's bridge ends when that game ends."""
+
+    def _with(self, fake, fn):
+        orig = hs.Bridge.connect
+        hs.Bridge.connect = classmethod(fake)
+        try:
+            return fn()
+        finally:
+            hs.Bridge.connect = orig
+
+    def test_a_game_that_ended_fails_at_once(self):
+        class Gone:
+            def poll(self):
+                return 3
+        tries = []
+        def fake(cls, path, timeout=10.0):
+            tries.append(timeout)
+            raise OSError("no pipe")
+        with self.assertRaisesRegex(RuntimeError, "game A ended \\(exit code 3\\)"):
+            self._with(fake, lambda: hs.connect_game("coop-x", Gone(), "A", timeout=120))
+        self.assertEqual(len(tries), 1)
+        self.assertLessEqual(tries[0], 2.0)
+
+    def test_a_live_game_is_waited_for_until_it_answers(self):
+        class Live:
+            def poll(self):
+                return None
+        tries = []
+        def fake(cls, path, timeout=10.0):
+            tries.append(timeout)
+            if len(tries) < 3:
+                raise OSError("not yet")
+            return "bridge"
+        self.assertEqual(self._with(fake, lambda: hs.connect_game("coop-x", Live(), "A", timeout=120)), "bridge")
+        self.assertEqual(len(tries), 3)
+
+    def test_the_whole_wait_still_ends(self):
+        class Live:
+            def poll(self):
+                return None
+        t = [0.0]
+        def fake(cls, path, timeout=10.0):
+            t[0] += timeout
+            raise OSError("no pipe")
+        with self.assertRaises(OSError):
+            self._with(fake, lambda: hs.connect_game("coop-x", Live(), "A", timeout=5, clock=lambda: t[0]))
+        self.assertGreaterEqual(t[0], 5)
+
+
 class PipeTest(unittest.TestCase):
     def test_write_while_a_reply_waits(self):
         """A request sent while another waits for its reply (the reader is in the pipe) still goes out at once."""

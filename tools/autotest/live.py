@@ -168,6 +168,10 @@ def open_session(d):
     why = ended(d)
     if why:
         raise SystemExit("the session ended (%s): start a new one" % why)
+    if os.path.exists(stop_file(d)):
+        # (fix-v420-relaunch-boot-stuck-0144: watchdog.json says 'ended' only once its close is over; a relaunch let in
+        # meanwhile started a game at the bridge name the close was still quitting, and that game quit at once)
+        raise SystemExit("the session is closing (stop asked): start a new one")
     touch(d)
     return s
 
@@ -434,8 +438,8 @@ def start(a):
     return out
 
 
-def bridge(s, x):
-    return hookshot.Bridge.connect(s["games"][x]["pipe"], timeout=15)
+def bridge(s, x, timeout=15):
+    return hookshot.Bridge.connect(s["games"][x]["pipe"], timeout=timeout)
 
 
 def new_lines(d, s, x, match=None):
@@ -633,8 +637,14 @@ def checkpoint(a):
 
 # --- the watchdog ------------------------------------------------------------------------------------------------
 
+QUIT_CONNECT_S = 2.0   # a live game's pipe exists already (Longshot 4.1: control on; 4.2: from the builder's start)
+STILL_BOOTING = "the session is still booting (live.py start has not answered): wait for it"
+
+
 def quit_game(s, x):
-    b = bridge(s, x)
+    """Asks game x to quit. Callers check its pid is alive first: a quit asked by NAME retried the open, and on Longshot
+    4.2.0 (the builder listens at the name from its first moment) it reached the NEXT game started there (relaunch)."""
+    b = bridge(s, x, timeout=QUIT_CONNECT_S)
     try:
         b.request("quit", reply_timeout=10.0, check=False)
     finally:
@@ -704,7 +714,8 @@ def quit_one(a, alive=None, quit=None, killer=None, wait=QUIT_WAIT, clock=time.m
     alive = alive or lanes.hs.pid_alive
     quit, killer = quit or quit_game, killer or kill
     d = os.path.abspath(a.session)
-    open_session(d)
+    if open_session(d).get("booted") is False:   # (a quit now fails start's boot script and closes the session)
+        return {"error": STILL_BOOTING}
     if a.player not in session_tags(load(d)):
         return {"error": "game %s is not in this session" % a.player}
     s = plan(d, a.player, "killed" if a.kill else "quit")
@@ -1122,6 +1133,8 @@ def relaunch(a, alive=None, runner=None, rotate=rotate_log, closer=None):
     alive = alive or lanes.hs.pid_alive
     d = os.path.abspath(a.session)
     s = open_session(d)
+    if s.get("booted") is False:
+        return {"error": STILL_BOOTING}
     r = s.get("runner")
     if not r:
         raise SystemExit("this session was started by an older live.py: no runner settings kept")
@@ -1306,6 +1319,10 @@ def close(d, s, alive=None, quit=quit_game, killer=kill, release=release_lock, w
 def _close_games(d, s, out, alive, quit, killer, wait, clock, sleep):
     games, server = game_pids(d)
     for x in session_tags(s):
+        p = games.get(x)
+        if not p or not alive(p):   # (never by name alone: a relaunch may have started another game at that name)
+            out[x] = "was not running"
+            continue
         try:
             quit(s, x)
             out[x] = "quit asked"
