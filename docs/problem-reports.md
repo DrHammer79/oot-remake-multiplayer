@@ -316,4 +316,6 @@ A problem line is kept to 300 characters in the report, except the `coop: merge:
 
 Filter-36 (0144) makes the designed stop of a teleport after a lost connection context: `coop: teleport: stopped: the connection was lost` (it only follows `connection lost; reconnecting`, already context). The other teleport stops (`your game got busy`, `the new scene did not settle`) stay problems.
 
+Filter-38 (0144) makes the Mods start list line routine when only the mod's own name holds a problem word: `coop: mods: <name> (<id> <version>): on|off[, game files][, code]` with no `; <problem>` tail, and `coop: mods: <name>: "<setting>" changes at the next start.` The same line with a `; <problem>` tail, the crash-skip line (`Its code crashed or hung ...`) and every other mods problem stay problems.
+
 Filter-37 (0144) makes the two designed dungeon-event lines after a lost connection context: `coop: dungeon: our game started the event <name>: not sent (reconnecting): kept until we are back` and `coop: dungeon: our event <name> begun while not connected: not sent (its event is over)` (they only follow `connection lost; reconnecting`, already context). The other drop reasons (`older than 20 s`, `we left its scene`), `not sent (joining: ...)`, refusals and every other `dungeon:` line stay problems. The `cutscene:` twin has different text and is unchanged.

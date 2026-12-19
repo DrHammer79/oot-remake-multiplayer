@@ -23,7 +23,7 @@ $script:ProblemLine = '(?i:warning|error): coop|coop: .*\b(?:fail\w*|could not|c
 # Routine status lines that only contain such words (counters a second or every 10 s, notes of normal states; 0.14.1: the
 # traffic, relay, boss-shot, copy and end-of-session notes, a load window with the title menu up, a crash's register and
 # stack dump lines; the lock line is read apart, ProblemLockRx)
-$script:ProblemRoutine = 'coop: enemy form: form gauge: the containers are stuck \([^)]*\): the game''s refresh asked|coop: host: boss fight: .* owner changes \d+ \(|coop: pose: |coop: actors: in \d+ s|invite code is made|camera lost, markers off|' +
+$script:ProblemRoutine = 'coop: mods: .+ \([^()\s]+ [^()]*\): (?:on|off)(?:, game files)?(?:, code)?\s*$|coop: mods: .+: "[^"]*" changes at the next start\.\s*$|coop: enemy form: form gauge: the containers are stuck \([^)]*\): the game''s refresh asked|coop: host: boss fight: .* owner changes \d+ \(|coop: pose: |coop: actors: in \d+ s|invite code is made|camera lost, markers off|' +
     'coop: flags: (by the game''s events|native)|so far; |coop: objects: list head|/s.*/s|' +
     'local co-op: launcher: \d+ started, \d+ ran already, [1-9]\d* did not start; [^:]*\blost \[\], [^:]*: Local co-op: \d+ games need about 4 GB of video memory each; this PC''s .* has [\d.,]+ GB\. Play with fewer players on this PC, or online with a second PC\.\s*$|' +
     'local co-op: launcher: \d+ started, \d+ ran already, [1-9]\d* did not start; [^:]*\blost \[\], [^:]*: Local co-op on one Steam Deck needs Desktop Mode \(or a docked screen in Desktop Mode\): Game Mode shows one game window at a time\.\s*$|' +
