@@ -195,6 +195,10 @@ inline constexpr std::uint64_t kQuestionUs = 400000;          // a question / th
 inline constexpr std::uint64_t kHoldPendingMaxUs = 8000000;   // the answer waits for held-and-quiet at most this long
 inline constexpr unsigned kHeldUpdates = 2;                   // held and quiet this many updates: the answer goes
 inline constexpr std::uint64_t kQuietMs = 1000;               // quiet: no actor made in this window (CoopObjects::MadeLately)
+// fix-title-stuck-quiet-0144: HELD FLOOR: every let-go key held without a break at least this long (the re-make loop
+// stops at the hold at once, 4 of 4 runs; design-title-stuck-quiet-0144). The rule that decides; the made count (always
+// on, from the share scan) only catches "keys held but the world still makes actors".
+inline constexpr std::uint64_t kHeldFloorUs = 1000000;
 inline constexpr unsigned kNoPagesUpdates = 2;                // the pages' state-2 updates after the question's last: No
 // A trip with no drive of ours (the pad's yes) that brought no title: our taken holds are let go this long after the
 // latch and the menu went (coop_pause_tab.h kAnsweredMaxMs, 20 s: the same wait; static_assert in the pause tab module).
@@ -224,7 +228,8 @@ constexpr bool TitleHoldNow(bool was, bool asked, MenuKind k, bool tail, bool sa
 }
 // The answer (the player's A on System's buttons or its question, our drive's press) waits while the world is not yet
 // held and quiet: `live` (in force, not fallen back), System's page or question up under the + menu, not `held_seen`
-// (TitleHold::After: every key this menu let go held again and no actor made in kQuietMs, for kHeldUpdates updates),
+// (TitleHold::After: every key this menu let go held again, all of them without a break for kHeldFloorUs, and no
+// actor made in kQuietMs, for kHeldUpdates updates),
 // the take not failed, and less than kHoldPendingMaxUs since the wait began (then it passes; the phase 0 line says so,
 // and phase 1's honest cancel stays the net).
 constexpr bool HoldPending(bool live, bool question_under_menu, bool held_seen, bool take_failed, std::uint64_t since_us) {
@@ -237,7 +242,7 @@ public:
     static constexpr std::size_t kKeys = kMenuHolds.size();
     // A menu came up after none for longer than the tail (fix-title-stuck-root-0144 item 4): the keys its release lets
     // go are learned anew.
-    void MenuUp() { let_ = {}, let_n_ = 0; }
+    void MenuUp() { let_ = {}, let_n_ = 0, held_since_us_ = 0; }
     // This menu's release let `key` go (only with a menu kind in front): every such key is kept (item 2), never replaced.
     void LetGo(std::uint32_t key) {
         if (key == 0 || Has(let_, let_n_, key) || let_n_ >= kKeys) return;
@@ -289,13 +294,16 @@ public:
     // game's left and would hold the world with no menu). Then each one still held is let go, one per update. Returns that key (0: none).
     std::uint32_t After(const Snapshot& s, const AfterIn& in) {
         const bool all_held = s.ok && !in.world_runs && AllHeld(s);
-        if (on_ && all_held && in.made_lately == 0) {
+        // fix-title-stuck-quiet-0144: the stamp at which every let-go key last read held (none let go, our drive's
+        // menu held from its open: from the latch's first update); reset by a break, the latch off, MenuUp.
+        if (!(on_ && all_held)) held_since_us_ = 0;
+        else if (held_since_us_ == 0) held_since_us_ = in.now_us != 0 ? in.now_us : 1;
+        const bool floor = held_since_us_ != 0 && in.now_us >= held_since_us_ && in.now_us - held_since_us_ >= kHeldFloorUs;
+        if (on_ && all_held && floor && in.made_lately == 0) {
             if (++held_updates_ >= kHeldUpdates) held_seen_ = true;
         } else if (on_) {
             held_updates_ = 0, held_seen_ = false;
         }
-        if (!(on_ && all_held)) held_since_us_ = 0;
-        else if (held_since_us_ == 0) held_since_us_ = in.now_us != 0 ? in.now_us : 1;
         // (a key the manager no longer holds: let go by the game's own release at the close, or ours after No)
         std::size_t n = 0;
         for (std::size_t i = 0; i < taken_n_; ++i) {

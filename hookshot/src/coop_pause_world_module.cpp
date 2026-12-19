@@ -1032,7 +1032,8 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
             g_hold_held_for = g_title.HeldSeen() ? start : 0;
             g_hold_failed_for = g_title.Failed() ? start : 0;
             g_hold_taken = g_title.TakenCount() != 0;
-            for (std::size_t i = 0; i < g_title.LetCount(); ++i) g_let_pub[i] = g_title.LetKey(i);
+            // (fixed-size loops: gcc 13 -O3 read past the arrays in the counted ones, -Werror=stringop-overflow)
+            for (std::size_t i = 0; i < g_let_pub.size(); ++i) g_let_pub[i] = g_title.LetKey(i);
             g_let_pub_n = g_title.LetCount();
             g_held_since_pub = g_title.HeldSinceUs();
             g_made_pub = reads.made_lately;
@@ -1124,9 +1125,11 @@ std::string TitleAnswerLine(int drive_phase) noexcept {
         const std::uint64_t now = NowUs();
         AnswerState a;
         a.let_n = std::min(g_let_pub_n.load(), a.let.size());
-        for (std::size_t i = 0; i < a.let_n; ++i) a.let[i] = g_let_pub[i].load();
+        static_assert(std::tuple_size_v<decltype(a.let)> == std::tuple_size_v<decltype(g_let_pub)>);
+        static_assert(std::tuple_size_v<decltype(a.held)> == std::tuple_size_v<decltype(g_held_pub)>);
+        for (std::size_t i = 0; i < a.let.size(); ++i) a.let[i] = i < a.let_n ? g_let_pub[i].load() : 0;
         a.held_n = std::min(g_held_pub_n.load(), a.held.size());
-        for (std::size_t i = 0; i < a.held_n; ++i) a.held[i] = g_held_pub[i].load();
+        for (std::size_t i = 0; i < a.held.size(); ++i) a.held[i] = i < a.held_n ? g_held_pub[i].load() : 0;
         const std::uint64_t since = g_held_since_pub.load();
         a.held_ms = since == 0 || since > now ? -1 : static_cast<std::int64_t>((now - since) / 1000);
         a.made = g_made_pub.load();

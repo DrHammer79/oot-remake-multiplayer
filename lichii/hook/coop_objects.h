@@ -37,8 +37,9 @@ namespace CoopObjects {
 
 // Called once per presented frame, before the co-op session's frame.
 void OnFrame(Core::System& system);
-// fix-title-stuck-session-world-0144 (the answered-no-title line): the actors the walk saw made (its 'coop: objects: +'
-// lines) in the last `window_ms`, at most kMadeKept counted. Any thread.
+// fix-title-stuck-session-world-0144 (the answered-no-title line, the title answer's quiet): the actors made in the last
+// `window_ms`, at most kMadeKept counted. Any thread. fix-title-stuck-quiet-0144: counted by the share scan (Collect,
+// every 2 frames in a session, with or without LICHII_COOP_DEBUG_OBJECTS: CoopMadeDiff), not the debug walk.
 inline constexpr int kMadeKept = 256;
 int MadeLately(std::uint64_t window_ms) noexcept;
 

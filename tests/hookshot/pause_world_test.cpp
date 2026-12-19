@@ -6,12 +6,15 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <utility>
 #include <map>
 #include <string>
 #include <vector>
 
 #include "coop_pause_world.h"
+#include "coop_test_paths.hpp"
 
 namespace {
 
@@ -876,9 +879,13 @@ TEST_CASE("title hold: the answer waits until the hold is seen in force for 2 up
     CHECK(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), 0));
     t.Taken(kGamePause, true, false);
     const P::Snapshot held = Held({{kGamePause, 1}});
-    t.After(held, AI(false, true));
+    t.After(held, AI(false, true, 0, 0, false, 1));
     CHECK(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), 100000));   // (1 update)
-    t.After(held, AI(false, true));
+    t.After(held, AI(false, true, 0, 0, false, 16701));
+    CHECK_FALSE(t.HeldSeen());   // (fix-title-stuck-quiet-0144: 2 updates under the 1 s floor wait)
+    t.After(held, AI(false, true, 0, 0, false, 1000001));
+    CHECK_FALSE(t.HeldSeen());   // (1 update past the floor)
+    t.After(held, AI(false, true, 0, 0, false, 1016701));
     CHECK(t.HeldSeen());
     CHECK_FALSE(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), 100000));
     CHECK(P::HoldPending(true, true, false, false, P::kHoldPendingMaxUs - 1));
@@ -1025,18 +1032,23 @@ TEST_CASE("title hold: held-and-quiet: another key held is not enough, actors ma
     t.LetGo(kGamePause);
     REQUIRE(t.Latch(true, true, K::kMenu, false, false, true));
     const P::Snapshot other = Held({{kMenuOpen, 1}, {kGamePause, 0}});   // (the boot's or the open's other hold only)
-    for (int i = 0; i < 4; ++i) t.After(other, AI(false, true));
+    std::uint64_t now = 1;
+    const auto step = [&](P::TitleHold& h, const P::Snapshot& s, int made) {
+        h.After(s, AI(false, true, made, 0, false, now));
+        now += 16700;
+    };
+    for (int i = 0; i < 4; ++i) step(t, other, 0);
     CHECK_FALSE(t.HeldSeen());
     const P::Snapshot held = Held({{kMenuOpen, 1}, {kGamePause, 1}});
-    for (int i = 0; i < 4; ++i) t.After(held, AI(false, true, 3));   // (the re-make loop: 3 actors in the last 1 s)
+    for (int i = 0; i < 70; ++i) step(t, held, 3);   // (the re-make loop: 3 actors in the last 1 s, past the floor)
     CHECK_FALSE(t.HeldSeen());
     CHECK(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), 0));
-    t.After(held, AI(false, true, 0));
+    step(t, held, 0);
     CHECK_FALSE(t.HeldSeen());   // (1 update)
-    t.After(held, AI(false, true, 0));
+    step(t, held, 0);
     CHECK(t.HeldSeen());
     CHECK_FALSE(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), 0));
-    t.After(held, AI(false, true, 1));   // (quiet no more: waits again)
+    step(t, held, 1);   // (quiet no more: waits again)
     CHECK_FALSE(t.HeldSeen());
     CHECK(P::kHoldPendingMaxUs == 8000000);
     CHECK(P::HoldPending(true, true, false, false, P::kHoldPendingMaxUs - 1));
@@ -1045,8 +1057,11 @@ TEST_CASE("title hold: held-and-quiet: another key held is not enough, actors ma
     P::TitleHold d;
     d.MenuUp();
     REQUIRE(d.Latch(true, true, K::kMenu, false, false, false));
-    d.After(other, AI(false, true));
-    d.After(other, AI(false, true));
+    d.After(other, AI(false, true, 0, 0, false, 1));         // (the latch's first update: the floor counts from here)
+    d.After(other, AI(false, true, 0, 0, false, 500000));
+    CHECK_FALSE(d.HeldSeen());
+    d.After(other, AI(false, true, 0, 0, false, 1000001));
+    d.After(other, AI(false, true, 0, 0, false, 1016701));
     CHECK(d.HeldSeen());
 }
 
@@ -1090,4 +1105,142 @@ TEST_CASE("title hold: step 2's switch: the latch at the System page") {
     CHECK(t.Latch(true, P::HoldAsks(true, false, true), K::kMenu, false, true, true));
     CHECK_FALSE(t.Latch(true, P::HoldAsks(true, false, true), K::kMenu, false, true, true));   // (stays on page 5)
     CHECK(t.Latch(true, P::HoldAsks(true, false, false), K::kMenu, false, true, true));        // (another page: off)
+}
+
+// ---- fix-title-stuck-quiet-0144: the HELD FLOOR (1 s) decides; the made count (always on) only catches a busy world ----
+namespace {
+// Updates of 16.7 ms from `now`: every one After(s, made) at its time.
+struct Clock {
+    std::uint64_t now = 1;
+    void Step(P::TitleHold& h, const P::Snapshot& s, int made = 0) {
+        h.After(s, AI(false, true, made, 0, false, now));
+        now += 16700;
+    }
+};
+}  // namespace
+
+TEST_CASE("title hold: a release game: made_lately always 0: the 1 s floor decides, not 2 updates") {
+    CHECK(P::kHeldFloorUs == 1000000);
+    CHECK(P::kHeldUpdates == 2);
+    P::TitleHold t;
+    t.MenuUp();
+    t.LetGo(kGamePause);
+    REQUIRE(t.Latch(true, true, K::kMenu, false, true, true));
+    const P::Snapshot held = Held({{kGamePause, 1}});
+    Clock c;
+    const std::uint64_t start = c.now;
+    c.Step(t, held);
+    c.Step(t, held);
+    CHECK_FALSE(t.HeldSeen());   // (cef2f6b75: true here = review-0144-jh's finding)
+    CHECK(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), c.now - start));
+    while (c.now - start < 900000) c.Step(t, held);
+    CHECK_FALSE(t.HeldSeen());   // (900 ms)
+    CHECK(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), c.now - start));
+    while (c.now - start < P::kHeldFloorUs) {
+        c.Step(t, held);
+        CHECK_FALSE(t.HeldSeen());
+    }
+    c.Step(t, held);   // (the first update at >= 1 s: 1 of 2)
+    CHECK_FALSE(t.HeldSeen());
+    c.Step(t, held);
+    CHECK(t.HeldSeen());
+    CHECK_FALSE(P::HoldPending(true, true, t.HeldSeen(), t.Failed(), c.now - start));
+    CHECK(t.HeldSinceUs() == start);   // (the phase 0 line's 'held for' reads the same stamp)
+}
+
+TEST_CASE("title hold: the floor restarts at a break, a busy world waits past it, the cap, the drive's old latch") {
+    // a key drops at 600 ms then holds again: the floor counts from the re-hold
+    P::TitleHold t;
+    t.MenuUp();
+    t.LetGo(kGamePause);
+    REQUIRE(t.Latch(true, true, K::kMenu, false, true, true));
+    const P::Snapshot held = Held({{kGamePause, 1}}), let = Held({{kGamePause, 0}});
+    Clock c;
+    const std::uint64_t start = c.now;
+    while (c.now - start < 600000) c.Step(t, held);
+    c.Step(t, let);
+    CHECK(t.HeldSinceUs() == 0);
+    const std::uint64_t rehold = c.now;
+    while (c.now - start < 1100000) c.Step(t, held);
+    CHECK_FALSE(t.HeldSeen());   // (1.1 s from the first hold: the old floor would have passed)
+    CHECK(t.HeldSinceUs() == rehold);
+    while (c.now - rehold < P::kHeldFloorUs) {
+        c.Step(t, held);
+        CHECK_FALSE(t.HeldSeen());
+    }
+    c.Step(t, held);
+    c.Step(t, held);
+    CHECK(t.HeldSeen());
+    // held from the start, but actors made in the last 1 s at 1.5 s: waits; quiet: 2 updates and it passes
+    P::TitleHold b;
+    b.MenuUp();
+    b.LetGo(kGamePause);
+    REQUIRE(b.Latch(true, true, K::kMenu, false, true, true));
+    Clock cb;
+    while (cb.now < 1500000) cb.Step(b, held, 2);
+    CHECK_FALSE(b.HeldSeen());
+    CHECK(P::HoldPending(true, true, b.HeldSeen(), b.Failed(), cb.now));
+    cb.Step(b, held, 0);
+    CHECK_FALSE(b.HeldSeen());
+    cb.Step(b, held, 0);
+    CHECK(b.HeldSeen());
+    // never held: the 8 s cap passes (the module's phase 0 line says cap)
+    CHECK(P::HoldPending(true, true, false, false, P::kHoldPendingMaxUs - 1));
+    CHECK_FALSE(P::HoldPending(true, true, false, false, P::kHoldPendingMaxUs));
+    P::AnswerState capped;
+    capped.cap = true;
+    CHECK(P::AnswerLine(capped).find("the 8 s cap passed") != std::string::npos);
+    // the drive: nothing let go, the latch already 1 s old: passes at once (2 updates)
+    P::TitleHold d;
+    d.MenuUp();
+    REQUIRE(d.Latch(true, true, K::kMenu, false, false, false));
+    const P::Snapshot other = Held({{P::kMenuHolds[0], 1}});
+    d.After(other, AI(false, true, 0, 0, false, 1));
+    d.After(other, AI(false, true, 0, 0, false, 1200000));
+    CHECK_FALSE(d.HeldSeen());
+    d.After(other, AI(false, true, 0, 0, false, 1216700));
+    CHECK(d.HeldSeen());
+    // MenuUp (a new menu) starts the floor again
+    d.MenuUp();
+    CHECK(d.HeldSinceUs() == 0);
+}
+
+namespace {
+std::string ReadRepo(const char* rel) {
+    std::ifstream in(std::string(COOP_TEST_SOURCE_DIR) + "/../" + rel, std::ios::binary);
+    REQUIRE(in.good());
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+// The block that opens at the first '{' at or after `from`, to its matching '}'.
+std::string BlockAt(const std::string& s, std::size_t from) {
+    const std::size_t open = s.find('{', from);
+    if (open == std::string::npos) return {};
+    int depth = 0;
+    for (std::size_t i = open; i < s.size(); ++i) {
+        if (s[i] == '{') ++depth;
+        if (s[i] == '}' && --depth == 0) return s.substr(open, i - open + 1);
+    }
+    return s.substr(open);
+}
+}  // namespace
+
+TEST_CASE("title hold: the made count is the always-on scan's, never the debug walk's (source)") {
+    const std::string src = ReadRepo("lichii/hook/coop_objects.cpp");
+    int calls = 0;
+    for (std::size_t at = src.find("NoteMade("); at != std::string::npos; at = src.find("NoteMade(", at + 1)) {
+        if (at >= 5 && src.compare(at - 5, 5, "void ") == 0) continue;   // (its definition)
+        ++calls;
+    }
+    CHECK(calls == 1);
+    const std::size_t walk = src.find("void Walk(");
+    REQUIRE(walk != std::string::npos);
+    CHECK(BlockAt(src, walk).find("NoteMade") == std::string::npos);
+    for (std::size_t at = src.find("if (debug_)"); at != std::string::npos; at = src.find("if (debug_)", at + 1)) {
+        CHECK(BlockAt(src, at).find("NoteMade") == std::string::npos);
+    }
+    const std::size_t collect = src.find("bool Collect(Reader& r");
+    REQUIRE(collect != std::string::npos);
+    const std::string body = BlockAt(src, collect);
+    CHECK(body.find("made_diff_.Scan(") != std::string::npos);
+    CHECK(body.find("NoteMade()") != std::string::npos);
 }

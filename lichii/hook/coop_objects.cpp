@@ -49,6 +49,7 @@
 // dropped, and an actor counts as gone only when two walks in a row miss it.
 
 #include "coop_objects.h"
+#include "coop_made_diff.h"  // fix-title-stuck-quiet-0144: the always-on made count (Collect)
 #include "coop_child_probe.h"
 #include "coop_mirror_bodies_game.h"  // design-boss-darklink-morpha-0144 B2: our Dark Link for the others
 #include "coop_drops.h"  // design-drop-owner-roll-0142 P1: the verdict table (CoopDrops::Makers)
@@ -226,7 +227,8 @@ std::vector<std::string> g_dying;  // SetDyingBosses (same mutex)
 // bsc-watch: the newest walk's boss reads, not taken yet (TakeBossWatch).
 std::mutex g_watch_mutex;
 std::optional<BossWatchWalk> g_watch;
-// fix-title-stuck-session-world-0144: when the walk's last kMadeKept '+' lines came (steady ms; MadeLately).
+// fix-title-stuck-session-world-0144: when the last kMadeKept actors were made (steady ms; MadeLately). From
+// fix-title-stuck-quiet-0144 the share scan counts them (Objects::Collect, always on in a session), not the debug walk.
 std::array<std::atomic<std::uint64_t>, kMadeKept> g_made_ms{};
 std::atomic<std::uint32_t> g_made_next{0};
 std::uint64_t MadeNowMs() {
@@ -3441,7 +3443,10 @@ public:
         memory_ = &system.ApplicationMemory();
         std::vector<Seen> seen;
         CoopFrameTop::Here("objects-share-start");  // fix-283: the part that just ran (coop_frame_top.h)
-        if (!Collect(r, seen)) {
+        collect_scene_ = &*scene;  // (fix-title-stuck-quiet-0144: the made count's scene, Collect)
+        const bool collected = Collect(r, seen);
+        collect_scene_ = nullptr;
+        if (!collected) {
             return;
         }
         CoopFrameTop::Here("objects-collect-walk");  // fix-283: the part that just ran (coop_frame_top.h)
@@ -6717,6 +6722,15 @@ private:
         std::vector<u64> actors;
         if (!List(r, actors)) {
             return false;
+        }
+        {
+            // fix-title-stuck-quiet-0144: the made count (MadeLately) from this always-on scan, not the debug walk: each
+            // address not in the last good scan is one actor made (a first scan, a gap, another scene: seeded).
+            const bool same_scene = collect_scene_ != nullptr && made_have_scene_ && *collect_scene_ == made_scene_;
+            for (int n = made_diff_.Scan(actors, MadeNowMs(), same_scene); n > 0; --n) {
+                NoteMade();
+            }
+            if (collect_scene_ != nullptr && !same_scene) made_scene_ = *collect_scene_, made_have_scene_ = true;
         }
         // Row 97 / G1: our own Link's EventMember, read with the game's own test
         // (CoopEventMember::ReadMember): an actor is in our event when a member slot of its own holds
@@ -10493,7 +10507,6 @@ private:
                 actor.hash = placement ? r.Get<u64>(*placement + kPlacementHash).value_or(0) : 0;
                 if (!first_) {
                     LogPose(r, "+", a, actor);
-                    NoteMade();   // (fix-title-stuck-session-world-0144: counted for the answered-no-title line)
                 }
             }
             if (IsShared(actor.name)) {  // enemies and breakables
@@ -10904,6 +10917,11 @@ private:
     CoopEvery::Every cheat_every_{CoopEvery::kSecondUs};
     CoopCheatItems::State cheat_state_;
     CoopEvery::Every share_every_{CoopEvery::kTwoFramesUs};
+    // fix-title-stuck-quiet-0144: the always-on made count (Collect): the last good scan's addresses and scene.
+    CoopMadeDiff::Tracker made_diff_;
+    const std::string* collect_scene_ = nullptr;
+    std::string made_scene_;
+    bool made_have_scene_ = false;
     bool sharing_ = false;
     [[maybe_unused]] bool awake_said_no_event_ = false;  // design-enemy-copy-awake-0145 phase 2: the emulator's line, once
     std::size_t blast_drops_logged_ = 0;
