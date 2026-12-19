@@ -370,6 +370,18 @@ code picks its animation every frame from its own state, so a played command wou
   while drawn (`PoseNumberOf`, `Director::PoseFrame`), as their plain puppet does: the pose tracks are kept per
   player number, and looked up by the donor's own number it found none and played the bare "Move" command, a blend
   on the Player's own speed variables that a puppet with no input leaves at 0 (it slid with no walk cycle).
+- Riding (rca-epona-seat-rider-floats-0144, `LICHII_COOP_HORSE_SEAT=1` only, default off): a real Player the game's
+  ride seats on their horse copy (`Director::HorseRideCall`) is the one exception to "only the move stick": the bare
+  ride call seats its Rider, but its Player stays in the on-foot Wait (main verb 40), so it stood on the seat point.
+  While it is mounted, `Director::HorsePoseCall` plays its player's sampled horse command (`CoopDbno::Body::Riding`:
+  `Horse*`, `AimHorse*`, `Rideon*`, `RideOn*`, `DismountHorse`) on its AS slot 0 with Animate's own steps
+  (`Director::PlayFollow`: the game's play call main+0x2022a0, then the frame). A sample that is no riding name keeps
+  the last one. Its own Wait played over it is played again the next frame (line `horse seat: P<n>'s copy plays its
+  own '<A>': '<B>' played again (n so far)`, once per 60). It is drawn only once its own slot 0 has played a riding
+  command (`Director::HorseSeatFrame`); until then their donor stays drawn at the same place. One line every 60 frames
+  for the whole ride: `horse seat: P<n>'s copy at the seat: copy (x,y,z), their sample (x,y,z), apart D m, horse
+  copy (x,y,z), own AS 'A', theirs 'B', main verb V, rider state S`. No place or turn of ours while mounted (the game's
+  attach carries it). Not run in a game yet.
 - To the puppet at once (the action is never missed); back to the real Player once they have moved for
   `kNativeBackMs` (0.5 s) without another action.
 - Show/hide only, never a delete or a create (review-c123-27 on df80c980e: deleting the real Player on each action
