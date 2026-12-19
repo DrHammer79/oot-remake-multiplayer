@@ -464,8 +464,11 @@ the game's re-make loop (Npc_Kokiri_006_Child, Npc_Fairy, Npc_Equipment_001 on t
   The page asks only once the menu had its release (PageAsks: not in the update a menu is first seen, and after a hold
   was let go; an event's menu or our drive as before), so a menu the game reopens straight on System releases first.
   A question answered No (or a yes whose menu stayed open) is spent (QuestionSpent) through its close fade: only a new
-  question or a new answer press asks again. The latch gone with the menu (no No, no page left) and a + menu back within
-  kTripMaxUs with no title, drive or trip end since: the game's reopen after a Save's yes, its page spent at once.
+  question or a new answer press asks again.
+  The game's reopen (ReopenSeen): a + menu the game brings back after closing it itself under System's hold (pages
+  state 3 under the latch, or the latch gone with the menu; no title, drive or trip end since; within kTripMaxUs) is the
+  SAME menu and game pause, however long kind read none (a Save keeps one pause over close, save screen, reopen; it takes
+  no hold at the reopen): page spent, latch off, our takes back, the let-go state and keys kept (Reopened, not MenuUp).
 - Gate: with the latch on (or our drive on) no menu hold goes, PostGamePause's tail included.
 - Take (Plan::kTake): EVERY key this menu let go is kept (LetGo adds, never replaces: the + menu's open hold and the
   question's) and each one that reads 0 is taken back, one per screen update: count 0 -> 1, then the manager's notify

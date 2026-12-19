@@ -76,6 +76,7 @@ std::atomic<std::uint64_t> g_answer_q{0};
 std::atomic<std::uint32_t> g_answer_n{0};   // (A presses only, review-0144-jq: a B never opens a question again)
 std::uint64_t g_no_q = 0;
 std::uint32_t g_no_answers = 0;
+std::atomic<bool> g_let_go_pub{false};     // g_let_go at the last update (MenuLetGo)
 // fix-title-save-yes-world-stopped-0144: the latch went off because the + menu was gone (no No, no page left): when;
 // a fresh + menu within kTripMaxUs with no title / drive / trip end since is the game's reopen (a Save's yes): its page
 // is spent at once (the game's thread)
@@ -981,20 +982,25 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         const bool page_left = menu_open && !system_page && !question_up && !g_title.YesGiven();
         if ((menu_open && !system_page) || (!menu_up && !tail)) g_page_spent = false;
         if (answered_no) g_page_spent = true, g_q_in_latch = false, g_no_q = g_q_start_seen, g_no_answers = answers;
-        // (fix-title-save-yes-world-stopped-0144: the + menu back within kTripMaxUs of its close under the hold, no title,
-        // no drive, no trip end since: the game reopened it (a Save's yes): its page spent before it asks)
+        // (fix-title-save-yes-world-stopped-0144, fix-title-save-and-fade-0144 item 1: a + menu the game brings back after
+        // closing it itself under System's hold is the SAME menu and the same game pause, however long kind read none: the
+        // game's Save keeps one pause over close -> save screen -> reopen, releases nothing at that close and takes no hold
+        // at the reopen. Stamp: the pages closing (state 3) under the latch, or the latch gone with the menu; no title, no
+        // drive, no trip end since. Reopen: within kTripMaxUs, the + menu back by a rising edge (after a long or a short
+        // "no menu" read) or, kind never none, the pages opening again (state 0 / 1) after the stamp)
         if (reads.title_up || reads.drive_phase >= 1) g_gone_held_us = 0;
-        if (fresh_up) {
-            if (menu == MenuKind::kMenu && Within(g_gone_held_us, now_us, kTripMaxUs)) {
-                g_page_spent = true;
-                Log("coop: pause world: the + menu back within 20 s of its close under System's hold, no title: the game "
-                    "reopened the menu (no trip; a Save's yes): its holds go again");
-                // (a yes seen kept our takes for the trip: the reopen says there is none, they go now, not at kTripMaxUs)
-                GiveBackAll(ctx, "the game reopened the menu (no trip)");
-                g_hold_taken = g_title.TakenCount() != 0;
-            }
-            g_gone_held_us = 0;
+        if (pages_closing && g_title.On() && !reads.title_up && reads.drive_phase == 0) g_gone_held_us = now_us;
+        const bool menu_rose = menu_up && !g_was_up;
+        const bool reopen = ReopenSeen(g_gone_held_us, now_us, menu, menu_rose, pages_fresh, pages_state);
+        if (reopen) {
+            g_page_spent = true;
+            Log("coop: pause world: the + menu back within 20 s of its close under System's hold, no title: the game "
+                "reopened the menu (no trip; a Save's yes): its holds go again");
+            // (our takes go now: the game holds nothing for this menu; a yes seen kept them for a trip there is not)
+            GiveBackAll(ctx, "the game reopened the menu (no trip)");
+            g_hold_taken = g_title.TakenCount() != 0;
         }
+        if (menu_rose || reopen) g_gone_held_us = 0;
         // (fix-title-cancel-hold-flaps-0144: the spent question's close fade asks nothing; a new question or press does)
         const bool question_asks = question_live && !QuestionSpent(g_q_start_seen, answers, g_no_q, g_no_answers);
         const bool open_for_ask = menu_open || (question_asks && menu == MenuKind::kMenu && pages_state == 2);
@@ -1003,7 +1009,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
                                PageAsks(g_page_spent, fresh_up, g_let_go, g_event_menu || reads.drive_phase >= 1);
         const bool asks = HoldAsks(page_asks, question_asks, system_page, open_for_ask);
         const bool live = in_force && !g_failed && CanCall();
-        if (g_title.Latch(live, asks, menu, tail, answered_no || page_left || yes_stayed, g_world_runs.load())) {
+        if (g_title.Latch(live, asks, menu, tail, answered_no || page_left || yes_stayed || reopen, g_world_runs.load())) {
             std::string keys;
             for (std::size_t i = 0; i < g_title.LetCount(); ++i) keys += " 0x" + Hex32(g_title.LetKey(i));
             g_latch_start_us = g_title.On() ? now_us : 0;
@@ -1015,6 +1021,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
             const std::string off_why =
                 !in_force         ? std::string("the setting not in force")
                 : !live           ? std::string("fallback: ") + (g_failed ? "a release failed" : "this exe cannot call the game's release")
+                : reopen          ? std::string("the game reopened the menu (no trip; a Save's yes): its holds go again")
                 : yes_stayed      ? std::string("answered yes, but the menu stayed open (no trip): its holds go again")
                 : answered_no     ? std::string("answered No, the menu open: its holds go again")
                 : g_title.YesGiven() ? std::string("answered yes: held until the menu is gone; the menu is gone")
@@ -1034,7 +1041,8 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         const MenuGate gate = GateFor(menu, tail, g_event_menu || g_title.On() || drive_on);
         // (item 4: the episode is kept through a "no menu" read shorter than the tail)
         const bool short_none = menu == MenuKind::kNone && tail && g_kind != MenuKind::kNone;
-        if ((menu != g_kind && !short_none) || (fresh_up && menu == g_kind && g_kind != MenuKind::kNone)) {
+        // (a reopen: a new episode, so its 'menu up: ... world_runs 1' line is said, on the short-none way too)
+        if ((menu != g_kind && !short_none) || (fresh_up && menu == g_kind && g_kind != MenuKind::kNone) || reopen) {
             // (the menu shut or changed: its line, if the world never ran under it; a new menu looks its layer up anew)
             if (in_force && g_kind != MenuKind::kNone) SayEpisode(ctx, g_kind, false);
             g_kind = menu;
@@ -1044,7 +1052,9 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         if (menu_up != g_was_up) {
             g_was_up = menu_up;
             if (fresh_up) {
-                g_let_go = false, g_title.MenuUp(), g_none_said = false;
+                // (a reopen keeps the let-go state: the same menu; a new menu learns it anew)
+                if (!reopen) g_let_go = false, g_title.MenuUp();
+                g_none_said = false;
                 g_hold_picture_off = false, g_closing_fail_said = false;   // (a hold taken before the menu read as up waits for it)
             } else if (menu_up) {
                 // fix-title-stuck-root-0144 item 4: the same menu after a "no menu" read shorter than the tail: g_let_go, the
@@ -1065,13 +1075,17 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
                                              : static_cast<std::int64_t>((now_us - pages_us) / 1000)};
             }
         }
+        if (reopen) {
+            g_title.Reopened();
+            if (g_title.LetCount() != 0) g_let_go = true;   // (the release this menu had still stands: nothing took it back)
+        }
         Snapshot s = in_force ? Take(Read, Base()) : Snapshot{};
         if (in_force && s.ok) SayOtherHolds(s);
         const std::uint32_t take_key = g_title.WantsTake(s, asks);
         switch (PlanFor(in_force, CanCall(), g_failed, s, gate, take_key != 0)) {
         case Plan::kIdle:
             // (the session ended or the host turned it off: the next session tries again and says its fallback again)
-            g_let_go = false, g_failed = false, g_fallback_logged = false, g_release_logged = false;
+            g_let_go = false, g_failed = false, g_fallback_logged = false, g_release_logged = false, g_let_go_pub = false;
             g_other = {};
             GiveBackAll(ctx, "the session's setting off");   // (item 3: before anything of ours is forgotten)
             g_title.Idle(), g_hold_on = false, g_hold_live = false, g_hold_taken = g_title.TakenCount() != 0;
@@ -1085,7 +1099,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
             LogFallback(!CanCall() ? std::string("this exe cannot call the game's release")
                         : g_failed ? std::string("a release failed")
                                    : "the pause manager cannot be read (" + s.why + ")");
-            g_let_go = false, g_hold_live = false;
+            g_let_go = false, g_hold_live = false, g_let_go_pub = false;
             GiveBackAll(ctx, "fallback");   // (item 3: what we took is given back on this path too)
             g_hold_taken = g_title.TakenCount() != 0;
             Follow(ctx, false, menu);
@@ -1183,6 +1197,7 @@ void OnScreen(void* ctx, MenuKind (*kind_now)(), Reads (*reads_now)()) noexcept 
         for (std::size_t i = 0; i < g_held_n; ++i) g_held_pub[i] = g_held_keys[i];
         g_held_pub_n = g_held_n;
         const bool runs = menu_up && g_let_go && WorldFree(s);
+        g_let_go_pub = g_let_go;
         Follow(ctx, runs, menu, !runs && g_title.Picture() && !g_hold_picture_off);
     } catch (...) {
         g_failed = true;
@@ -1279,6 +1294,10 @@ bool TitleHoldPending() noexcept {
 
 bool TitleHoldOn() noexcept {
     return g_hold_on.load();
+}
+
+bool MenuLetGo() noexcept {
+    return g_let_go_pub.load();
 }
 
 bool TitleHoldTaken() noexcept {
