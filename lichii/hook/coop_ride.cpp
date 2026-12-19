@@ -694,6 +694,8 @@ Vec3 Rides::Seat() {
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop_horse_hit.h"
+#include "coop_pose.h"        // build-epona-seat-ride-verb-b0-0144: FindPlayer (our Link, for the probe's reads)
+#include "coop_ride_probe.h"  // build-epona-seat-ride-verb-b0-0144: the read-only probe (Q1 + Q2)
 
 namespace CoopRide {
 namespace {
@@ -773,6 +775,23 @@ std::optional<proto::Animation> Slot0(Core::Memory::Memory& memory, u64 actor) {
     a.rate = *rate;
     return a;
 }
+
+// build-epona-seat-ride-verb-b0-0144: the application memory as a CoopPuppet::Guest, read only (the probe's reads).
+class ProbeGuest final : public CoopPuppet::Guest {
+public:
+    explicit ProbeGuest(Core::Memory::Memory& memory) : memory_(memory) {}
+    bool Read(u64 address, void* out, std::size_t size) override {
+        if (address < 0x1000 || !memory_.IsValidVirtualAddressRange(address, size)) {
+            return false;
+        }
+        memory_.ReadBlockUnsafe(address, out, size);
+        return true;
+    }
+    bool Write(u64, const void*, std::size_t) override { return false; }
+
+private:
+    Core::Memory::Memory& memory_;
+};
 
 // WeRide: -1 not known, 0 on foot, 1 riding (set by Glue::Frame in a session, read by any thread).
 std::atomic<int> g_we_ride{-1};
@@ -894,6 +913,11 @@ public:
                 logged_none_ = false;
             }
         }
+        // build-epona-seat-ride-verb-b0-0144 (B0 probe, LICHII_COOP_HORSE_SEAT only): what our own Link holds near and
+        // on Epona (main verb, links work+0x6d8 / +0x710, flag work+0xe58 bit 0, Rider state). Reads only.
+        if (rides_.Native()) {
+            ProbeOurs(system.ApplicationMemory(), main_base, own_position, riding);
+        }
         // build-sync-epona-0144 P3: our own Epona on our list (riding her, or sent free), for the horse rescue.
         g_epona_out.store(owns_ ? ((rider_.Riding() || rider_.Free()) ? 1 : 0) : -1, std::memory_order_relaxed);
         // anim-sync-all P1: the horse we send PLAYER_RIDE for is a pose source too (every bone: her gears, head,
@@ -950,6 +974,34 @@ public:
     }
 
 private:
+    // build-epona-seat-ride-verb-b0-0144: 'probe ours' while an Animal_Epona_Adult (not a copy of another player's) is
+    // within CoopRideProbe::kNearM of our Link or we ride; on a change of any value, else every kOursEvery frames.
+    void ProbeOurs(Core::Memory::Memory& memory, u64 main_base, const std::optional<Vec3>& own_position, bool riding) {
+        ++probe_frame_;
+        std::optional<float> nearest;
+        if (own_position) {
+            std::vector<HorseSeen> horses;
+            Walk(memory, horses);
+            DropCopies(horses, CopyHorseActors());
+            for (const HorseSeen& h : horses) {
+                const float d = Distance(h.position, *own_position);
+                if (!nearest || d < *nearest) nearest = d;
+            }
+        }
+        const bool active = riding || (nearest && *nearest <= CoopRideProbe::kNearM);
+        if (!active) {
+            probe_.Due(probe_frame_, false, {});
+            return;
+        }
+        ProbeGuest guest(memory);
+        const u64 link = CoopPose::FindPlayer(guest, main_base);
+        const auto values = CoopRideProbe::ReadValues(
+            [&guest](u64 a, void* out, std::size_t n) { return guest.Read(a, out, n); }, link);
+        if (probe_.Due(probe_frame_, true, values)) {
+            LOG_INFO(Core, "coop: ride: {}", CoopRideProbe::OursLine(values, nearest));
+        }
+    }
+
     // The horses on our actor list. Each actor's name is read anew on every walk (fix-epona-ride-sync-0144): kept by
     // address it went stale when an area's load put Epona at an address another actor had at the last walk (row 172,
     // coop_objects.cpp), and then she was never found: no PLAYER_RIDE, riding or free, for as long as she was out.
@@ -1034,6 +1086,8 @@ private:
     u64 mounted_us_ = 0;  // for the log: how long the ride was
     bool owns_ = false;   // Epona in our OwnedHorseList, as last asked
     u64 owns_at_us_ = 0;
+    CoopRideProbe::OursGate probe_;  // build-epona-seat-ride-verb-b0-0144
+    u64 probe_frame_ = 0;
 };
 
 Glue& TheGlue() {
