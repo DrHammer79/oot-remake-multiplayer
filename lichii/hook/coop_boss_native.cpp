@@ -422,6 +422,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 bool copied_arm = false;  // (build-twinrova-midbeam-0144: armed below, after the take-over resets)
                 // (fix-twinrova-hostquit-koume-hangs-0144 F1: her after-attack verb, armed below too; her attack verb)
                 bool after_attack_arm = false;
+                bool fly_arm = false;  // (fix-twinrova-takeover-wait-idle-0144 R3: a sister made ours between attacks)
                 std::int32_t after_attack_beam = -1;
                 if (e.mirror) {
                     // design-150-darklink-mirror-0141 (NP5): only the life judge moves; every game keeps its own AI
@@ -513,6 +514,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     // attack) and its own brain asked that same move, in the owner's brain verb: it goes on from here.
                     Note(b.name + ": made ours between moves (verb " + std::to_string(e.put_action->verb) +
                          ", no attack): its own AI goes on, nothing started over (boss turns)");
+                    fly_arm = IsTwinrovaSister(b.name);  // (R3: B:12909)
                     e.resumed_at = steps_;  // (row 149: its AI chooses again if the old owner's move state differs)
                 } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !OwnTime(e) && !from_hit) {
                     if (in_stun) {
@@ -551,6 +553,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         // review-0144-jo: arming it re-chose any boss after 3 s of one walk/wait and put a sister's
                         // after-attack verb in with no attack.)
                         e.rechoose = true;
+                        fly_arm = IsTwinrovaSister(b.name);  // (R3: A:12585, sisters only; no verb 40 unless she flies)
                         Note(b.name + ": made ours mid-move (verb " + std::to_string(e.put_action->verb) +
                              ", no attack): its AI chooses again from its body, nothing started over (row 325)");
                     } else {
@@ -600,6 +603,18 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
                 if (after_attack_arm) {
                     ArmAfterAttack(e, b.animation, after_attack_beam);
+                }
+                // fix-twinrova-hostquit-koume-hangs-0144 follow-up (fix-twinrova-takeover-wait-idle-0144 R3): a sister
+                // made ours in a move of her cycle is watched as a copied move only once her own AI asks her Fly
+                // (kSisterFlyVerb) while her body stays in the animation she was made ours in (FlyWaitAsk).
+                e.fly_wait_anim.clear();
+                e.fly_wait_asked = false;
+                e.copied_fly = false;
+                if (fly_arm && b.role == Role::owner && !copied_arm && !IsSisterFlyMoveAnimation(b.animation)) {
+                    e.fly_wait_anim = b.animation;
+                    e.copied_fly = true;
+                    e.copied_move = b.animation;
+                    e.copied_since = steps_;
                 }
                 // (own asks kept across a role change: all learnt as a copy, the owner learns none; a brain
                 // change puts them away under its verb, as an owner too (SwitchOwnAsks). NEXT29 and NEXT36b: a copy that had them forgotten put
@@ -755,10 +770,16 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 // (a part back from life 0: its death's end)
                 e.own_until = std::max(e.own_until, steps_ + kAfterEventSteps);
             }
+            if (!e.fly_wait_anim.empty() &&
+                (b.role != Role::owner || b.animation != e.fly_wait_anim || e.dying || e.death_on)) {
+                e.fly_wait_anim.clear();  // (R3: she left the animation she was made ours in, or her death)
+            }
             if (b.role == Role::owner) {
                 AfterAttackWatch(e, b);  // fix-twinrova-hostquit-koume-hangs-0144 F1 (before the watch: its put ended)
                 Hold(e, b, member_waits(b));
-                if (takeover_watch_ && !e.rechoose) {
+                // (fix-twinrova-takeover-wait-idle-0144 R3: a sister whose AI flies while her body holds the animation she
+                // was made ours in is judged by CopiedMoveWatch, whose re-choice puts her after-attack verb in first.)
+                if (takeover_watch_ && !e.rechoose && !(e.copied_fly && e.fly_wait_asked && !e.copied_move.empty())) {
                     StillWatch(e, b, member_waits(b));  // design-boss-owner-model-0144 P1c
                 }
                 if (takeover_watch_) {
@@ -960,6 +981,10 @@ void Table::CopiedMoveWatch(Entry& e, const Boss& b) {
         e.copied_move.clear();  // (she left the copied move, or her death or the merge)
         return;
     }
+    if (e.copied_fly && !e.fly_wait_asked) {
+        e.copied_since = steps_;  // (R3: counted from her own AI's Fly ask only: a still move of hers is no hang)
+        return;
+    }
     if (b.attacking == true && e.seen_attacking != true && steps_ > e.made_ours_at) {
         e.copied_move.clear();  // (an attack of hers starts as ours: her own, never cut)
         return;
@@ -1006,6 +1031,15 @@ void Table::CopiedMoveWatch(Entry& e, const Boss& b) {
         ArmAfterAttack(e, b.animation, -1);  // fix-twinrova-hostquit-koume-hangs-0144 F1: verb 40 first
     }
     e.still_since = 0;
+    if (e.copied_fly) {
+        // fix-twinrova-takeover-wait-idle-0144 R3 (A:12592-14121): her Fly move entered in the hand-over frame waits
+        // for a busy start play that never ran; a re-choice into the same verb cannot restart it, a different verb can.
+        Note(b.name + ": made ours " + std::to_string((steps_ - e.made_ours_at) / 60) + " s ago and still in '" +
+             b.animation + "' while its AI flies: its after-attack verb " + std::to_string(kSisterAfterAttackVerb) +
+             " goes in first, its AI chooses again (" + std::to_string(e.takeover_rechoices) + " of " +
+             std::to_string(kMaxTakeoverRechoices) + ")");
+        return;
+    }
     Note(b.name + ": take-over stuck: restarted ('" + b.animation + "' held " + std::to_string(kTakeoverStillSteps) +
          " frames since it was made ours mid-attack, no attack of her own, " +
          std::to_string((steps_ - e.made_ours_at) / 60) + " s after it was made ours): " +
@@ -1345,6 +1379,9 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
             // asking its main and sub moves every frame records each once, not every frame.
             if (!own && a->slot == 0 && e->after_attack_at != 0 && !e->after_attack_own) {
                 e->after_attack_own = a->verb;  // fix-twinrova-hostquit-koume-hangs-0144 F1 (AfterAttackDue)
+            }
+            if (!own && a->slot == 0 && a->verb == kSisterFlyVerb && !e->fly_wait_anim.empty()) {
+                e->fly_wait_asked = true;  // fix-twinrova-takeover-wait-idle-0144 R3 (CopiedMoveWatch, ChooseAgain)
             }
             const auto last = e->mine_slot_asks.find(a->slot);
             const bool repeat = last != e->mine_slot_asks.end() &&
@@ -3722,6 +3759,15 @@ bool Table::ChooseAgain(std::uint64_t actor, std::uint64_t wait) {
     }
     e->rechoose = true;
     e->unlock_until = steps_ + std::max(wait, kUnlockWaitSteps);
+    if (IsTwinrovaSister(e->name) && e->fly_wait_asked && !e->fly_wait_anim.empty() &&
+        e->seen_animation == e->fly_wait_anim) {
+        // fix-twinrova-takeover-wait-idle-0144 R3: still in the animation she was made ours in while her AI flies:
+        // the net's re-choice is the F1 form (her after-attack verb first), as a same-verb re-choice restarts nothing.
+        ArmAfterAttack(*e, e->fly_wait_anim, -1);
+        Note(e->name + ": made ours " + std::to_string((steps_ - e->made_ours_at) / 60) + " s ago and still in '" +
+             e->fly_wait_anim + "' while its AI flies: its after-attack verb " +
+             std::to_string(kSisterAfterAttackVerb) + " goes in first, its AI chooses again (the sisters' net)");
+    }
     return true;
 }
 

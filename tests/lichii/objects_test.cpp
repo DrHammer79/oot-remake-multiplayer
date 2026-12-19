@@ -5784,6 +5784,79 @@ TEST_CASE("objects: enemy-sync phase 1: one takeover note per change of the copy
     CHECK(CoopCopyGate::NewAsk(last, 0x100, "Walk", base));
 }
 
+// fix-twinrova-takeover-wait-idle-0144 (rca-twinrova-takeover-wait-idle-0144, keep-ip36-twinrova A:12585-12608).
+TEST_CASE("fix-twinrova-takeover-wait-idle-0144 R1: a copy made ours is out of the gate in the same frame") {
+    CoopCopyGate::Table t;
+    const auto never = [](std::string_view) { return false; };
+    REQUIRE(t.Update({{0x2000, 0x100, {}}, {0x3000, 0x200, {}}}) == 2);
+    CHECK(t.Refuse(0x2000, 0, false, "Wait", never));  // (a copy: its own play refused, as before)
+    // Released (Mover::Release): her own AI's 'Fly_Start' in the same frame runs, before any Update.
+    CHECK(t.Lift(0x100));
+    CHECK_FALSE(t.Gated(0x2000));
+    CHECK_FALSE(t.Refuse(0x2000, 0, false, "Fly_Start", never));
+    // The other copy stays gated.
+    CHECK(t.Gated(0x3000));
+    CHECK(t.Refuse(0x3000, 0, false, "Walk", never));
+    // The next Update with no wish for it keeps it out (and drops the lift).
+    CHECK(t.Update({{0x3000, 0x200, {}}}) == 1);
+    CHECK_FALSE(t.Gated(0x2000));
+    CHECK_FALSE(t.Refuse(0x2000, 0, false, "Fly", never));
+    // A wish newer than the release gates it again (a copy again).
+    CHECK(t.Update({{0x2000, 0x100, {}}, {0x3000, 0x200, {}}}) == 2);
+    CHECK(t.Gated(0x2000));
+    CHECK(t.Refuse(0x2000, 0, false, "Fly", never));
+    // A lift with the entry gated again in the same Update: the lift made before it goes with it.
+    CHECK(t.Lift(0x100));
+    CHECK(t.Update({{0x2000, 0x100, {}}, {0x3000, 0x200, {}}}) == 2);
+    CHECK(t.Gated(0x2000));
+    CHECK_FALSE(t.Lift(0));
+}
+
+TEST_CASE("fix-twinrova-takeover-wait-idle-0144 R1: wish lists made before the release never gate it again") {
+    CoopCopyGate::Handover h;
+    CHECK(h.MayGate(0x100, 3));  // (no release: as before)
+    h.Released(0x100, 6, 1000);  // (lists up to 6 made before it: Plays runs before Release in the walk)
+    CHECK(h.MayGate(0x200, 5));
+    CHECK_FALSE(h.MayGate(0x100, 5));
+    CHECK_FALSE(h.MayGate(0x100, 6));
+    h.Frame(1500);
+    CHECK_FALSE(h.MayGate(0x100, 6));
+    CHECK(h.MayGate(0x100, 7));  // a newer wish: gated as any copy, the record ends
+    CHECK(h.Size() == 0);
+    h.Released(0x100, 6, 1000);
+    h.Frame(1000 + CoopCopyGate::Handover::kKeepMs + 1);
+    CHECK(h.MayGate(0x100, 6));  // (kept 2 s at most)
+}
+
+TEST_CASE("fix-twinrova-takeover-wait-idle-0144 R2: an own play refused in the frame it became ours is played once") {
+    CoopCopyGate::Table t;
+    CoopCopyGate::Handover h;
+    const auto never = [](std::string_view) { return false; };
+    REQUIRE(t.Update({{0x2000, 0x100, {}}, {0x3000, 0x200, {}}}) == 2);
+    // A:12591-12592: her own AI enters its Fly move in the hand-over frame before the lift (forced here: the window
+    // R1 closes), asked twice; a plain copy's own play refused too.
+    CHECK(t.Refuse(0x2000, 0, false, "Wait", never));
+    CHECK(t.Refuse(0x2000, 0, false, "Fly_Start", never));
+    CHECK(t.Refuse(0x3000, 0, false, "Walk", never));
+    h.Released(0x100, 1, 1000);  // (a brain-path boss alike: the Handover does not ask)
+    CHECK(t.Lift(0x100));
+    // The next GateFrame.
+    auto asks = t.Take();
+    const auto fresh = h.TakeFresh(asks);
+    REQUIRE(fresh.size() == 1);  // once, its newest ask
+    CHECK(fresh[0].address == 0x100);
+    CHECK(fresh[0].name == "Fly_Start");
+    REQUIRE(asks.size() == 1);  // (the plain copy's: issue 157's note, no wake)
+    CHECK(asks[0].address == 0x200);
+    h.Frame(1016);
+    REQUIRE(t.Update({{0x3000, 0x200, {}}}) == 1);
+    // The frame after: no wake again; a copy's refused ask is none.
+    CHECK(t.Refuse(0x3000, 0, false, "Attack", never));
+    asks = t.Take();
+    CHECK(h.TakeFresh(asks).empty());
+    CHECK(asks.size() == 1);
+}
+
 TEST_CASE("objects: enemy-sync phase 3: resting owner -> copy gated -> own play refused -> takeover -> targeting at once") {
     // The chain on top of phase 1 (review-0121-b): the owner's Gold Skulltula rests 3 s or more; its copy's wish is
     // gated (GatesCopy no longer spares a resting owner's copy), so the copy's own 'Move_L' is refused at the game's
