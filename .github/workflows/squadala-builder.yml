@@ -330,6 +330,15 @@ jobs:
           cd "$W/longshot"
           python3 -I scripts/longshot_builder.py packager --cache "$W/rust" --out "$W/bin/longshot-packager"
 
+      # (fix-builder-program-system-mods-0144: the stock tree and its compiled shaders BEFORE the program, so Longshot's
+      # api/build.rs finds the system mods' effects (crt, colour-vision, colour-adjust) and keeps them in the program's
+      # manifest table; with them missing it leaves them out with one warning. No glslang: the stock release's copies.)
+      - name: The stock tree and the compiled shaders
+        run: |
+          set -eu
+          "$W/bin/longshot-packager" release unpack "$W/stock.pack" "$W/stock-tree"
+          python3 -I "$GITHUB_WORKSPACE/tools/release/squadala_builder.py" shaders --from "$W/stock-tree" --to "$W/longshot"
+
       - name: llvm-mingw
         if: matrix.platform == 'windows-x64'
         run: |
@@ -350,29 +359,37 @@ jobs:
 
       - name: The program (dist profile, stripped; Linux)
         if: matrix.platform == 'linux-x64'
+        env:
+          LONGSHOT_REQUIRE_SHADERS: '1'
         run: |
-          set -eu
+          set -euo pipefail
           cd "$W/longshot"
           python3 -I scripts/longshot_builder.py build --target linux --linker "$LONGSHOT_LLVM/bin/clang" \
             --sysroot "$LONGSHOT_SYSROOT" --cache "$W/rust" --out "$W/bin/longshot-builder" \
-            --symbols "$W/out/longshot-builder.debug"
+            --symbols "$W/out/longshot-builder.debug" 2>&1 | tee "$W/program-build.log"
+          if grep -q "left out of the table" "$W/program-build.log"; then
+            echo "::error::The program (Linux): a system mod was left out of the program's manifest table"; exit 1; fi
           python3 -I scripts/longshot_builder.py check "$W/bin/longshot-builder" --target linux
           echo "PROGRAM=$W/bin/longshot-builder" >> "$GITHUB_ENV"
 
       - name: The program (dist profile, cross-built for Windows, stripped)
         if: matrix.platform == 'windows-x64'
+        env:
+          LONGSHOT_REQUIRE_SHADERS: '1'
         run: |
-          set -eu
+          set -euo pipefail
           cd "$W/longshot"
           python3 -I scripts/longshot_builder.py build --target windows --llvm-mingw "$LONGSHOT_MINGW" \
-            --cache "$W/rust" --out "$W/bin/longshot-builder.exe" --symbols "$W/out/longshot-builder.exe.debug"
+            --cache "$W/rust" --out "$W/bin/longshot-builder.exe" --symbols "$W/out/longshot-builder.exe.debug" \
+            2>&1 | tee "$W/program-build.log"
+          if grep -q "left out of the table" "$W/program-build.log"; then
+            echo "::error::The program (Windows): a system mod was left out of the program's manifest table"; exit 1; fi
           python3 -I scripts/longshot_builder.py check "$W/bin/longshot-builder.exe" --target windows
           echo "PROGRAM=$W/bin/longshot-builder.exe" >> "$GITHUB_ENV"
 
-      - name: The stock tree, the tools, the compiled shaders
+      - name: The tools
         run: |
           set -eu
-          "$W/bin/longshot-packager" release unpack "$W/stock.pack" "$W/stock-tree"
           if [ "$PLATFORM" = windows-x64 ]; then compiler=llvm-mingw; only="llvm-mingw ffmpeg sdl headers"
           else compiler=llvm; only="llvm sysroot ffmpeg sdl headers"; fi
           "$W/bin/longshot-packager" tools install "$W/tools" --lock "$W/longshot/tools.lock" --system "$PLATFORM" \
@@ -380,7 +397,6 @@ jobs:
           d=$(dirname "$(find "$W/tools" -maxdepth 3 -type d -name "$compiler" | head -1)")
           ls "$d"
           echo "TOOLS=$d" >> "$GITHUB_ENV"
-          python3 -I "$GITHUB_WORKSPACE/tools/release/squadala_builder.py" shaders --from "$W/stock-tree" --to "$W/longshot"
 
       # (fix-v420-game-build-nvn-native-0144: the host C a player's first start compiles, and the renderer's own gpu/vk
       # C++ (patches-v4 changes headers they share), syntax only, on the patched tree with the release's compiler and flags (Longshot's plan.rs): a patch
