@@ -42,6 +42,7 @@
 #include "common/logging.h"
 #include "coop_hook.h"
 #include "coop_hookshot.h"
+#include "coop_objects.h"   // fix-title-stuck-session-world-0144: MadeLately (the answered-no-title line)
 #include "coop_menu_tint.h"
 #include "coop_puppet.h"
 #include "coop/protocol/join_password.hpp"
@@ -3557,12 +3558,18 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
             g_pages_seen_ms = NowMs(), g_pages_seen_state = f.state, g_pages_seen_page = f.page;
             g_pages_seen_game_ms = CoopGameClock::NowMs();
             g_pages_seen_present = CoopFresh::Presents();
+            CoopPauseWorld::PagesSeen(f.state, f.page);   // (fix-title-stuck-session-world-0144: the same read, given once)
         }
         // (back to the title: the question "Return to the title screen?" open, its first button, Title Screen, chosen
         // as the player's A on it would)
-        if (f.kind == Kind::kBlocker && vtable - base == kSystemWindowVtable) g_system_window_ms = NowMs();
+        if (f.kind == Kind::kBlocker && vtable - base == kSystemWindowVtable) {
+            g_system_window_ms = NowMs();
+            CoopPauseWorld::QuestionSeen();   // (fix-title-stuck-session-world-0144: the same read, given once)
+        }
+        // (fix-title-stuck-session-world-0144: nor before the world's hold is in force under the question, 1 s at most)
         if (f.kind == Kind::kBlocker && vtable - base == kSystemWindowVtable && f.state == 2 && g_drive.Phase() == 2 &&
-            !CoopSceneFlow::Underway() && ctx != nullptr && CanCall()) {   // (rows 860 890: not in a map change)
+            !CoopSceneFlow::Underway() && !CoopPauseWorld::TitleHoldPending() && ctx != nullptr &&
+            CanCall()) {   // (rows 860 890: not in a map change)
             const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
             std::string names;
             std::uint64_t yes = 0;
@@ -3701,6 +3708,7 @@ std::uint64_t ToTitleStep() {
     // change waiting for its load), menu up or not: the question's Title Screen answered then had the game delete the
     // map in the middle of the load. Held the same way (no tap, the wait not counted) until it has run.
     in.map_change = phase != 3 && CoopSceneFlow::ToTitleWaits(CoopSceneFlow::Underway());
+    in.hold_pending = phase == 2 && CoopPauseWorld::TitleHoldPending();   // (fix-title-stuck-session-world-0144)
     in.event = phase == 1 && !in.seen && EventNow();
     in.underway = CoopSceneFlow::Underway();
     in.title = CoopTitle::Up() || CoopSave::TitleScreen();
@@ -3715,7 +3723,8 @@ std::uint64_t ToTitleStep() {
         LOG_INFO(Core, "coop: pause tab: back to the title: {}",
                  !out.hold       ? "on: the event or the map change ended"
                  : in.map_change ? "held: a map change is underway (the game's scene load or an event's map change)"
-                                 : "held: an event runs (the pause menu opens after it)");
+                 : in.hold_pending ? "held: System's question waits for the world's hold (at most 1 s)"
+                                   : "held: an event runs (the pause menu opens after it)");
     }
     switch (out.line) {
     case ToTitleDrive::Line::none: break;
@@ -3744,6 +3753,8 @@ std::uint64_t ToTitleStep() {
         if (CoopHook::CurrentMapView(v) && v.link) {
             st.link = true, st.scene = v.scene, st.x = v.self[0], st.y = v.self[1], st.z = v.self[2];
         }
+        st.made_5s = CoopObjects::MadeLately(5000);
+        st.title_hold = CoopPauseWorld::TitleHoldOn(), st.title_taken = CoopPauseWorld::TitleHoldTaken();
         LOG_INFO(Core, "{}", AnsweredNoTitleLine(st));
         break;
     }
@@ -3816,15 +3827,24 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
         // can be waiting under it; the player's A on System's buttons (Title Screen, Load, ...) or on its question is
         // kept from the game until that load has run (it deleted the map in the middle of the load). Solo: WorldRuns is
         // false, nothing is kept.
-        if ((in & kPadA) != 0 && CoopSceneFlow::Underway() && CoopPauseWorld::WorldRuns()) {
+        // fix-title-stuck-session-world-0144: and in a session with the option in force, A on System's question waits
+        // until the world's hold under it is in force (hold_pending, at most 1 s a question; solo: never).
+        const bool world_runs = CoopPauseWorld::WorldRuns(), underway = CoopSceneFlow::Underway();
+        const bool hold_pending = (in & kPadA) != 0 && CoopPauseWorld::TitleHoldPending();
+        if ((in & kPadA) != 0 && ((underway && world_runs) || hold_pending)) {
             const std::uint64_t now = NowMs();
             const bool system = g_pages_seen_page.load() == kSystemPage &&
                                 PagesUpFrom(g_pages_seen_ms.load(), now, g_pages_seen_present.load(), CoopFresh::Presents());
             const bool question = now - g_system_window_ms.load() < 400;
-            if (CoopSceneFlow::KeepMenuPick(true, true, system || question)) {
+            if (CoopSceneFlow::KeepMenuPick(world_runs, underway, system || question, hold_pending, question)) {
                 in &= ~kPadA;
-                static std::atomic<int> said{0};
-                if (said.fetch_add(1) == 0 || said.load() % 600 == 0) {
+                static std::atomic<int> said{0}, said_hold{0};
+                if (!(world_runs && underway)) {
+                    if (said_hold.fetch_add(1) % 600 == 0) {
+                        LOG_INFO(Core, "coop: scene flow: A on System's question kept from the game: hold_pending (the "
+                                       "world's hold is not yet in force; at most 1 s)");
+                    }
+                } else if (said.fetch_add(1) == 0 || said.load() % 600 == 0) {
                     LOG_INFO(Core, "coop: scene flow: A on {} kept from the game: a map change is underway under the "
                                    "running world (it goes through once the load has run)",
                              question ? "System's question" : "System's page");

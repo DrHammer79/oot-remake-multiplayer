@@ -226,6 +226,26 @@ std::vector<std::string> g_dying;  // SetDyingBosses (same mutex)
 // bsc-watch: the newest walk's boss reads, not taken yet (TakeBossWatch).
 std::mutex g_watch_mutex;
 std::optional<BossWatchWalk> g_watch;
+// fix-title-stuck-session-world-0144: when the walk's last kMadeKept '+' lines came (steady ms; MadeLately).
+std::array<std::atomic<std::uint64_t>, kMadeKept> g_made_ms{};
+std::atomic<std::uint32_t> g_made_next{0};
+std::uint64_t MadeNowMs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count());
+}
+void NoteMade() {
+    g_made_ms[g_made_next.fetch_add(1) % kMadeKept].store(MadeNowMs());
+}
+int MadeLately(std::uint64_t window_ms) noexcept {
+    const std::uint64_t now = MadeNowMs();
+    int n = 0;
+    for (const auto& at : g_made_ms) {
+        const std::uint64_t t = at.load();
+        if (t != 0 && t <= now && now - t <= window_ms) ++n;
+    }
+    return n;
+}
 namespace {
 
 constexpr u64 kOcarinaProgramId = 0x0400486024DEC000ULL;
@@ -10423,6 +10443,7 @@ private:
                 actor.hash = placement ? r.Get<u64>(*placement + kPlacementHash).value_or(0) : 0;
                 if (!first_) {
                     LogPose(r, "+", a, actor);
+                    NoteMade();   // (fix-title-stuck-session-world-0144: counted for the answered-no-title line)
                 }
             }
             if (IsShared(actor.name)) {  // enemies and breakables

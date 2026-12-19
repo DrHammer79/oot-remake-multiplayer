@@ -1392,6 +1392,10 @@ struct AnsweredNoTitleState {
     bool link = false;               // our Link's place read (CoopHook::CurrentMapView with a Link)
     std::string scene;
     float x = 0, y = 0, z = 0;
+    // fix-title-stuck-session-world-0144: actors made in the last 5 s (the walk's 'coop: objects: +'; -1 not read), and
+    // the hold at System's question (CoopPauseWorld::TitleHoldOn / TitleHoldTaken)
+    int made_5s = -1;
+    bool title_hold = false, title_taken = false;
 };
 inline std::string AnsweredNoTitleLine(const AnsweredNoTitleState& s) {
     char place[96] = "not read";
@@ -1404,7 +1408,9 @@ inline std::string AnsweredNoTitleLine(const AnsweredNoTitleState& s) {
                                      std::to_string(s.pages_state) + ", page " + std::to_string(s.page) + ")") +
            ", menu in front " + (s.menu != nullptr ? s.menu : "?") + ", world runs " + (s.world_runs ? "yes" : "no") +
            ", LoadingFade_00 " + (s.fade_state < 0 ? std::string("not read") : "state " + std::to_string(s.fade_state)) +
-           ", our Link " + (s.link ? s.scene + " " + place : std::string("not read"));
+           ", our Link " + (s.link ? s.scene + " " + place : std::string("not read")) +
+           ", actors made in the last 5 s: " + (s.made_5s < 0 ? std::string("not read") : std::to_string(s.made_5s)) +
+           ", title hold: " + (s.title_hold ? "on" : "off") + ", taken " + (s.title_taken ? "yes" : "no");
 }
 
 // The drive's rules (ToTitle's way back to the title), pure: the module (coop_pause_tab_module.cpp ToTitleStep) reads
@@ -1421,6 +1427,7 @@ public:
         bool title = false;            // the title is up
         bool event = false;            // an event runs in our game (the module reads it only in phase 1, menu unseen)
         bool map_change = false;       // a map change holds the drive (CoopSceneFlow::ToTitleWaits; never in phase 3)
+        bool hold_pending = false;     // System's question waits for the world's hold (CoopPauseWorld::TitleHoldPending)
         bool underway = false;         // a map change is underway (CoopSceneFlow::Underway)
         bool seen = false, open = false;   // the pause menu's pages seen lately / open
         bool on_system = false;        // its page is System
@@ -1481,7 +1488,9 @@ public:
         }
         // An event in our game with the pause menu shut, or a map change underway (rows 860 890): held (no tap, the
         // wait not counted) until it has run.
-        const bool hold = (phase == 1 && !in.seen && in.event) || (phase != 3 && in.map_change);
+        // (fix-title-stuck-session-world-0144: and while System's question waits for the world's hold, held the same way:
+        // no answer, the question's wait not used up)
+        const bool hold = (phase == 1 && !in.seen && in.event) || (phase != 3 && (in.map_change || in.hold_pending));
         o.hold = hold;
         o.hold_changed = hold != holding_.exchange(hold);
         if (hold) {
