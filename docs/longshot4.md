@@ -1,6 +1,6 @@
 # Co-op on Longshot 4 (0.14.0)
 
-How Squadala gets onto a player's Longshot 4.1.0, where its menus live, how the engine patches were carried over, and
+How Squadala gets onto a player's Longshot 4, where its menus live, how the engine patches were carried over, and
 what the first two porting phases showed. The code comments cite the designs behind this page by name; this is the
 cleaned copy of them. Where the code and a design differ, this page follows the code and says so.
 
