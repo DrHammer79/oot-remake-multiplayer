@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1362,9 +1363,12 @@ bool GoingToTitle() noexcept;
 // a map change is underway (CoopSceneFlow::Underway) the drive holds, as for an event (rows 860 890). Any thread.
 int ToTitlePhase() noexcept;
 // How the last drive to the title ended (LastToTitleEnd): none asked yet, running, the title came (arrived), it gave
-// up (the menu did not get there, the cursor never reached Title Screen, or the answered title never came), or it was
-// dropped by its asker (CancelToTitle).
-enum class ToTitleEnd { none, running, arrived, gave_up, dropped };
+// up on the way to the question (gave_up: the menu did not get there or the cursor never reached Title Screen; the game
+// is still in play, a new ask can walk the menu again), the game took the answer and is leaving but the title never
+// came in kAnsweredMaxMs (left_no_title, fix-trial-title-answered-stuck-0144: the game shut its menu, put up its own load
+// screen and never changed the scene; no menu opens there, so nothing is asked again), or it was dropped by its asker
+// (CancelToTitle).
+enum class ToTitleEnd { none, running, arrived, gave_up, left_no_title, dropped };
 ToTitleEnd LastToTitleEnd() noexcept;
 // The asker drops its drive (its trip is over): on the way to the question (phases 1, 2) it ends at once, its taps
 // cleared, with the line 'back to the title: dropped (<why>)'; answered (3) or none: nothing (the game is leaving).
@@ -1373,6 +1377,35 @@ void CancelToTitle(const char* why) noexcept;
 inline constexpr std::uint64_t kToTitleSteadyMs = 150;
 // Answered, the most the game's own way to the title may take (the game's clock, map-change frames not counted).
 inline constexpr std::uint64_t kAnsweredMaxMs = 20000;
+
+// fix-trial-title-answered-stuck-0144 phase 0: the game's state when an answered title never came (ToTitleStep's
+// answered_no_title), read by the module, worded here (pure; tests/hookshot/pause_tab_test.cpp).
+struct AnsweredNoTitleState {
+    bool loading = false;            // Sequence_IsLoadingBanc (CoopSceneFlow::FlowNow)
+    bool event_load_waits = false;   // Sequence_ControlInEvent == ChangeBancOnEvent (CoopSceneFlow::FlowNow)
+    bool event = false;              // an event runs in our game (EventNow)
+    std::int64_t pages_ago_ms = -1;  // the pause menu's pages last seen (-1: never)
+    int pages_state = -1, page = -1; // their state and page as last seen
+    const char* menu = "none";       // the menu kind in front (CoopPauseWorld::RunsKind)
+    bool world_runs = false;         // CoopPauseWorld::WorldRuns
+    int fade_state = -1;             // LoadingFade_00's screen state (-1: not read: the module has no read of it)
+    bool link = false;               // our Link's place read (CoopHook::CurrentMapView with a Link)
+    std::string scene;
+    float x = 0, y = 0, z = 0;
+};
+inline std::string AnsweredNoTitleLine(const AnsweredNoTitleState& s) {
+    char place[96] = "not read";
+    if (s.link) std::snprintf(place, sizeof place, "%.1f %.1f %.1f", s.x, s.y, s.z);
+    return std::string("coop: pause tab: back to the title: answered, no title: the game's state: Sequence_IsLoadingBanc ") +
+           (s.loading ? "on" : "off") + ", an event's map change waits " + (s.event_load_waits ? "yes" : "no") +
+           ", an event runs " + (s.event ? "yes" : "no") + ", pause pages " +
+           (s.pages_ago_ms < 0 ? std::string("never seen")
+                               : "seen " + std::to_string(s.pages_ago_ms) + " ms ago (state " +
+                                     std::to_string(s.pages_state) + ", page " + std::to_string(s.page) + ")") +
+           ", menu in front " + (s.menu != nullptr ? s.menu : "?") + ", world runs " + (s.world_runs ? "yes" : "no") +
+           ", LoadingFade_00 " + (s.fade_state < 0 ? std::string("not read") : "state " + std::to_string(s.fade_state)) +
+           ", our Link " + (s.link ? s.scene + " " + place : std::string("not read"));
+}
 
 // The drive's rules (ToTitle's way back to the title), pure: the module (coop_pause_tab_module.cpp ToTitleStep) reads
 // the game into In, taps the buttons Out names and logs its line; tests/hookshot/pause_tab_test.cpp drives it. Its
@@ -1459,12 +1492,13 @@ public:
             return o;   // (the phase kept: the player's pad this read)
         }
         // Answered: the game's own way to the title, alive until the title comes (no timer of ours ends it while the
-        // game leaves); kAnsweredMaxMs of the game's clock with no title, map-change frames not counted: given up.
+        // game leaves); kAnsweredMaxMs of the game's clock with no title, map-change frames not counted: ended as
+        // left_no_title (the game took the answer: never asked again; fix-trial-title-answered-stuck-0144).
         if (phase == 3) {
             if (!in.underway && now > look) answered_ms_ += now - look;
             if (answered_ms_.load() > kAnsweredMaxMs) {
                 o.line = Line::answered_no_title;
-                return Stop(o, ToTitleEnd::gave_up);
+                return Stop(o, ToTitleEnd::left_no_title);
             }
         } else if (CoopGameClock::Counted(t0_.load(), held_ms_.load(), now) > kToTitleMs) {
             o.line = Line::given_up;
