@@ -54,6 +54,71 @@ inline constexpr int kRefusedWalks = 2;                    // the held line's se
 inline constexpr std::uint32_t kSiteCalc = 1;              // the far-skip ask's sites (= HOS_COOP_FAR_SKIP_CALC)
 inline constexpr std::uint32_t kSiteLevel = 2;             // (= HOS_COOP_FAR_SKIP_LEVEL)
 
+// ---- The game's places this design names (phase 3: docs/objects.md "States seen" and "Why a present actor stands
+// still"; design-enemy-copy-awake-0145 section 2). Named for the docs only: the module calls NONE of them and writes
+// none of the words; patch 0101 / patches-v4 0087 sit at the two far tests. ----
+
+// main+: RequestSleep (actor, reason): sets bit reason of +0x30 (cas), state 6
+inline constexpr std::uint64_t kRequestSleep = 0x99230;
+// main+: the deferred sleep ask (writes actor +0x4ac)
+inline constexpr std::uint64_t kRequestSleepLater = 0x9f550;
+// main+: the game's wake (actor, reason mask, context*): clears the bits, vtable+0xf8 each
+inline constexpr std::uint64_t kWakeMask = 0x94f30;
+// main+: wrapper (actor, context*, reason) = b 0x94f30 with mask 1 << reason
+inline constexpr std::uint64_t kWakeReason = 0xc0fbb0;
+// main+: the game's DELETE request (actor, reason); reason 3 = the range unload. Never a wake
+inline constexpr std::uint64_t kDeleteRequest = 0xa6490;
+// main+: `mov w1,#3; bl 0xa6490` (the range unload)
+inline constexpr std::uint64_t kRangeUnloadAsk = 0x1a4c6c;
+// main+: the placement range pass (RequestSleep reason 3 at 0x1a7b44 while +0x4a8 bit 9)
+inline constexpr std::uint64_t kRangePass = 0x1a7710;
+// main+: RequestSleep (actor, 3)
+inline constexpr std::uint64_t kRangeSleepAsk = 0x1a7b44;
+// main+: RequestSleep (actor, 7 or 9), in the pre-check 0x1a7d30
+inline constexpr std::uint64_t kPlacementSleepAsk = 0x1a8228;
+// actor +0x270 table -> the component whose u16 +0xc4 holds the LOD flags
+inline constexpr std::uint64_t kComponentFar = 0xb0;
+// u16 LOD flags: bits 1+2 -> calc skip request, bit 4 -> level request
+inline constexpr std::uint64_t kLodFlags = 0xc4;
+// main+: the LOD pass that writes the flags each frame (judge [manager+0x950] virtual +0x48)
+inline constexpr std::uint64_t kLodPass = 0x369b0c;
+// main+: the LOD pass's second copy
+inline constexpr std::uint64_t kLodPass2 = 0x3b54d30;
+// main+: the actor's pre-calc (vtable 0x4b25e18 +0x190): reads the flags at two tests
+inline constexpr std::uint64_t kPreCalc = 0x2c1bbb0;
+// main+: test 1 `ldrh w9,[x20,#0xc4]; bics wzr,#6,w9; b.ne` (event site 1)
+inline constexpr std::uint64_t kFarCalcTest = 0x2c1bc10;
+// main+: test 1's "not far" exit (removes the request when on)
+inline constexpr std::uint64_t kFarCalcExit = 0x2c1bd14;
+// main+: called at 0x2c1c044, holds test 2
+inline constexpr std::uint64_t kLevelStep = 0x12ba80;
+// main+: test 2 `ldrh w8,[x21,#0xc4]; tbz w8,#4` (event site 2)
+inline constexpr std::uint64_t kFarLevelTest = 0x12bac8;
+// main+: test 2's "not far" exit (base mask 0: removed at 0x12d6b0)
+inline constexpr std::uint64_t kFarLevelExit = 0x12c3e0;
+// request key of test 1, mask 0x1 or 0x201 (adds 0x2c1be18 / 0x2c1bf28 / 0x2c1c00c)
+inline constexpr std::uint64_t kCalcSkipKey = 0x248e9a85;
+// request key of test 2, mask 0xe040 + flag bits (kept at component +0xc0)
+inline constexpr std::uint64_t kLevelKey = 0x69eb5887;
+// actor: the request tree (key, mask); +0x464 is its OR
+inline constexpr std::uint64_t kActorRequestTree = 0x468;
+// main+: add a request (actor, key, mask)
+inline constexpr std::uint64_t kRequestAdd = 0x12e210;
+// main+: remove a request (actor, key)
+inline constexpr std::uint64_t kRequestRemove = 0x20f7b0;
+// main+: where +0x464 (the OR) is rebuilt
+inline constexpr std::uint64_t kRequestOr = 0x12ca24;
+// actor: bits 16-17 "the calc skip request is on"
+inline constexpr std::uint64_t kActorRequestOn = 0x6a4;
+// main+: the actor's calc (vtable +0x198); +0x464 bits 0-1 -> short path
+inline constexpr std::uint64_t kCalc = 0x2c1d740;
+// main+: the short path (test at 0x2c1d77c): no Life step, no BSA update
+inline constexpr std::uint64_t kCalcShortPath = 0x2c1d780;
+// main+: the calc's only call of the Life step
+inline constexpr std::uint64_t kLifeStepCall = 0x2c1ddbc;
+// main+: the calc's only call of the BSA update (+0x464 bits 0xC4 gate it)
+inline constexpr std::uint64_t kBsaUpdateCall = 0x2c1e33c;
+
 // One copy as the walk read it this walk.
 struct Copy {
     std::uint64_t address = 0;

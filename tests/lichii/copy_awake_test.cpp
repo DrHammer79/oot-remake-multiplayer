@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // design-enemy-copy-awake-0145 phase 1: the hold rule (lichii/hook/coop_copy_awake.h), tests (a)-(k) of the design;
-// phase 2 (2026-12-19 a): only a present copy (state 4, no sleep reason) is held, and the far-skip table.
+// phase 2 (2026-12-19 a): only a present copy (state 4, no sleep reason) is held, and the far-skip table; phase 3:
+// the fall guard through the table, the Trial count with holds.
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "coop_copy_awake.h"
+#include "coop_test_paths.hpp"
 
 using namespace CoopCopyAwake;
 
@@ -501,4 +506,96 @@ TEST_CASE("copy awake p2: not real (env 0, the emulator): phase 1's would lines,
     for (const Line& l : lines) {
         if (l.kind == Line::Kind::hold) CHECK(Text(l).find("coop: awake: would hold '") == 0);
     }
+}
+
+TEST_CASE("copy awake p3: the fall guard on the walk's read place: 3 m under on 10 walks, the table lets it go") {
+    // The walk hands in our game's own read of the copy (actor +0x31c, coop_objects.cpp Seen::position) as place and
+    // the Mover's owner place: under by less than kFallM never counts; kFallM on kFallWalks walks: a real 'fell'
+    // line, the next Publish leaves the copy out, so its next far-skip ask is the game's own again.
+    Rule r;
+    r.SetReal(true);
+    Table table;
+    std::uint64_t t = HoldOne(r);
+    table.Publish(r.HeldAddresses());
+    REQUIRE(table.Ask(0x1000, kSiteCalc));
+    const auto under = [](float metres) {
+        return [metres](std::uint64_t at) {
+            Copy c = Fought(at);
+            c.place[1] = (*c.owner_place)[1] - metres;
+            return std::vector<Copy>{c};
+        };
+    };
+    std::uint64_t until = t + 3 * static_cast<std::uint64_t>(kFallWalks) * kWalkUs;
+    auto lines = Walks(r, t, until, under(kFallM - 0.1f));
+    CHECK_FALSE(Has(lines, Line::Kind::let_go, Why::fell));
+    CHECK(r.Held(0x1000));
+    until = t + static_cast<std::uint64_t>(kFallWalks - 1) * kWalkUs;
+    lines = Walks(r, t, until, under(kFallM));
+    REQUIRE(Has(lines, Line::Kind::let_go, Why::fell));
+    const auto fell = std::find_if(lines.begin(), lines.end(), [](const Line& l) { return l.why == Why::fell; });
+    const std::string text = Text(*fell);
+    CHECK(text.find("let go") != std::string::npos);
+    CHECK(text.find("(fell)") != std::string::npos);
+    CHECK(text.find("would") == std::string::npos);
+    table.Publish(r.HeldAddresses());
+    CHECK_FALSE(table.Ask(0x1000, kSiteCalc));
+    CHECK_FALSE(table.Ask(0x1000, kSiteLevel));
+    CHECK(table.Count() == 0);
+}
+
+TEST_CASE("copy awake p3: the Trial's awake count is the same with holds (a hold keeps actor state 4)") {
+    // walk.others_awake (coop_objects.cpp PlanRogue / the solo walk) counts a run enemy whose actor state is not 6.
+    // A far copy its game far-skips stays in state 4 (design 2026-12-19 a), held or not: a hold refuses only the
+    // far-skip and never changes the state, and a sleeper (state 6) is never held. So the count reads the same.
+    const auto count = [](const std::vector<Copy>& walk) {
+        return std::count_if(walk.begin(), walk.end(), [](const Copy& c) { return c.state != kStateAsleep; });
+    };
+    Rule r;
+    std::uint64_t t = HoldOne(r);
+    const auto walk = [&](std::uint64_t at) {
+        Copy sleeper = Fought(at, 0x3000);
+        sleeper.state = kStateAsleep;
+        return std::vector<Copy>{Fought(at, 0x1000), Tektite(0x2000, 50.0f), sleeper};
+    };
+    Walks(r, t, t + 10 * kWalkUs, walk);
+    const std::vector<Copy> now = walk(t);
+    CHECK(r.Held(0x1000));
+    CHECK_FALSE(r.Held(0x2000));  // no fight evidence: the game's far-skip as always
+    CHECK_FALSE(r.Held(0x3000));  // asleep: never held
+    for (const std::uint64_t held : r.HeldAddresses()) {
+        const auto c = std::find_if(now.begin(), now.end(), [held](const Copy& x) { return x.address == held; });
+        REQUIRE(c != now.end());
+        CHECK(c->state == kStateAwake);
+    }
+    Rule none;  // the same walk with no rule at all (holds off)
+    CHECK(count(now) == 2);
+    CHECK(none.HeldCount() == 0);
+}
+
+TEST_CASE("copy awake p3: the Trial's awake count never asks the hold (coop_objects.cpp, both sites)") {
+    // The pin: the two places that add to walk.others_awake read the actor state only. A count that leaves held copies
+    // out has to ask the rule or the table (Held / HeldAddresses / TheRule / TheTable) there: this test then fails.
+    std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / "coop_objects.cpp",
+                    std::ios::binary);
+    std::stringstream s;
+    s << f.rdbuf();
+    const std::string text = s.str();
+    REQUIRE_FALSE(text.empty());
+    int adds = 0;
+    for (std::size_t at = text.find("others_awake"); at != std::string::npos; at = text.find("others_awake", at + 1)) {
+        const std::string after = text.substr(at + 12, 4);
+        CHECK(after.rfind(" -=", 0) == std::string::npos);
+        const std::string before = text.substr(at >= 7 ? at - 7 : 0, 7);  // "++walk." / "--walk."
+        CHECK(before != "--walk.");
+        if (before != "++walk." && after.rfind(" +=", 0) != 0) continue;
+        ++adds;
+        const std::size_t from = text.rfind("if (", at);  // the condition (site 1) or the branch (site 2) it sits in
+        REQUIRE(from != std::string::npos);
+        const std::string site = text.substr(from, text.find(';', at) - from);
+        for (const char* word : {"CoopCopyAwake", "Held", "TheRule", "TheTable", "awake_table"}) {
+            INFO(word, " in: ", site);
+            CHECK(site.find(word) == std::string::npos);
+        }
+    }
+    CHECK(adds == 2);
 }
