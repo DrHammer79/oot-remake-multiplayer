@@ -17,6 +17,51 @@ function Get-KitTop([string]$Kit) {
     return (Resolve-KitTop $Kit)
 }
 
+# A zip unpacked into $Dest with .NET's ZipFile only (fix-kit-no-tar-exe-0144: a PC without System32\tar.exe, removed or
+# an edition without it, threw 'not recognized' at the start and made no puppet pack; .NET's zip is on every PC, so every
+# PC gets the same result). -Member: only the entries under that folder ('a/b'); -Strip: the first n parts of each name
+# dropped (tar's --strip-components). '/' and '\' names alike (Compress-Archive writes '\'). An entry that would land
+# outside $Dest ('..', a drive, a rooted name) fails the whole unpack before anything is written. $Dest must be a fresh
+# folder (absent or empty): files of the zip overwrite only each other there. Returns '' or why.
+# (update.ps1 has a copy of these two functions, as it runs alone: kit_zip_test.ps1 keeps the two the same)
+function Get-KitZipError($Err) {
+    $x = $Err.Exception
+    while ($x.InnerException) { $x = $x.InnerException }
+    return "$($x.Message)".Trim()
+}
+
+function Expand-KitZip([string]$Zip, [string]$Dest, [string]$Member = '', [int]$Strip = 0) {
+    try { Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem -ErrorAction Stop } catch { return "this PC has no .NET zip ($($_.Exception.Message))" }
+    if ((Test-Path -LiteralPath $Dest) -and @(Get-ChildItem -LiteralPath $Dest -Force -ErrorAction SilentlyContinue).Count) { return "$Dest is not empty" }
+    $root = [System.IO.Path]::GetFullPath($Dest).TrimEnd('\') + '\'
+    $m = $Member.Replace('\', '/').Trim('/')
+    try { $z = [System.IO.Compression.ZipFile]::OpenRead($Zip) } catch { return "$(Split-Path -Leaf $Zip) is not a readable zip ($(Get-KitZipError $_))" }
+    try {
+        $todo = New-Object System.Collections.Generic.List[object]
+        foreach ($e in $z.Entries) {
+            $name = $e.FullName.Replace('\', '/')
+            if ($m -and $name -ne $m -and -not $name.StartsWith("$m/", [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($name.StartsWith('/') -or $name -match '(^|/)\.\.(/|$)|:') { return "$(Split-Path -Leaf $Zip) has an entry outside its folder ($($e.FullName))" }
+            $parts = @($name.Split('/') | Where-Object { $_ -ne '' -and $_ -ne '.' })
+            if ($parts.Count -le $Strip) { continue }
+            $rel = ($parts[$Strip..($parts.Count - 1)]) -join '\'
+            $full = [System.IO.Path]::GetFullPath((Join-Path $root $rel))
+            if (-not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { return "$(Split-Path -Leaf $Zip) has an entry outside its folder ($($e.FullName))" }
+            $todo.Add(@($e, $full, $name.EndsWith('/')))
+        }
+        if ($m -and -not $todo.Count) { return "$(Split-Path -Leaf $Zip) has no $m/" }
+        New-Item -ItemType Directory -Force -Path $root | Out-Null
+        foreach ($t in $todo) {
+            if ($t[2]) { [void][System.IO.Directory]::CreateDirectory($t[1]); continue }
+            [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($t[1]))
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($t[0], $t[1], $true)
+        }
+        return ''
+    } catch {
+        return "unpacking $(Split-Path -Leaf $Zip) failed ($(Get-KitZipError $_))"
+    } finally { $z.Dispose() }
+}
+
 function Repair-KitPaths([string]$User) {
     $ini = Join-Path $User 'config\qt-config.ini'
     if (-not (Test-Path -LiteralPath $ini)) { return @() }
@@ -1406,8 +1451,8 @@ function Install-KitOotrr([string]$Kit, [string]$ExeDir, [string]$Downloads = ''
             if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction Stop }
             New-Item -ItemType Directory -Force -Path $new | Out-Null
             # (the zip holds one folder, OOTRR-<version>-windows-x64\, since 0.8.1 ...-windows-x64-portable\: ootrr.exe, LICENSE, NOTICE, README.md)
-            & "$env:SystemRoot\System32\tar.exe" -x -f $zip -C $new --strip-components=1 2>&1 | Out-Null
-            if ($LASTEXITCODE -ne 0) { $why = "unpacking $($op.windows) failed (tar $LASTEXITCODE)" }
+            $why = Expand-KitZip $zip $new '' 1
+            if ($why) { $why = "unpacking $($op.windows) failed ($why)" }
             else { $why = Test-KitOotrrRuns (Join-Path $new 'ootrr.exe') }
         }
         if (-not $why) {
@@ -1979,8 +2024,8 @@ function Invoke-KitCharacterSelectTool([string]$Kit, [string]$Zip, $Op, [string]
     if (Test-Path -LiteralPath $tool) { Remove-Item -LiteralPath $tool -Recurse -Force -ErrorAction Stop }
     New-Item -ItemType Directory -Force -Path $tool | Out-Null
     $depth = @($Op.tool_folder -split '/').Count
-    & "$env:SystemRoot\System32\tar.exe" -x -f $Zip -C $tool "--strip-components=$depth" "$($Op.tool_folder)" 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $tool 'player.py'))) { return "$($Op.zip) has no $($Op.tool_folder)/player.py" }
+    $uz = Expand-KitZip $Zip $tool $Op.tool_folder $depth
+    if ($uz -or -not (Test-Path -LiteralPath (Join-Path $tool 'player.py'))) { return "$($Op.zip) has no $($Op.tool_folder)/player.py$(if ($uz) { " ($uz)" })" }
     # (-I drops PYTHON* variables and the current folder; player.py puts its own folder and lib\ on sys.path itself (checked: it runs under -I
     # from another folder), so nothing else is needed)
     # (-u: each line reaches the output file at once, so the idle limit sees the tool's progress)
@@ -2086,8 +2131,8 @@ function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Dow
                 New-Item -ItemType Directory -Force -Path $new | Out-Null
                 # (the zip: <release>/mods/OoT Character Select/{romfs,exefs}, INSTALL.txt, SHA256SUMS.txt, patch-listings)
                 $depth = @($op.zip_folder -split '/').Count
-                & "$env:SystemRoot\System32\tar.exe" -x -f $zip -C $new "--strip-components=$depth" "$($op.zip_folder)" 2>&1 | Out-Null
-                if ($LASTEXITCODE -ne 0) { $why = "unpacking $($op.zip) failed (tar $LASTEXITCODE)" }
+                $why = Expand-KitZip $zip $new $op.zip_folder $depth
+                if ($why) { $why = "unpacking $($op.zip) failed ($why)" }
                 elseif (-not (Test-Path -LiteralPath (Join-Path $new 'romfs'))) { $why = "$($op.zip) has no $($op.zip_folder)/romfs" }
                 elseif ($op.tool_folder) { $why = Invoke-KitCharacterSelectTool $Kit $zip $op $new $ModsDir $Downloads $Part $Tools }
                 else { [void](Invoke-KitPartCheck $Kit 'list' $new @() $Tools) }
