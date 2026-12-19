@@ -119,6 +119,7 @@
   {"name": "Insert menu pads behind other windows on v4 (patches-v4 0058, from v3 0039) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_menu_pads_behind_v4.py", "-v"], "cost": 1.0},
   {"name": "Chat box mouse wheel on v4 (patches-v4 0063) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_chat_wheel_v4.py", "-v"], "cost": 1.0},
   {"name": "Start mode memory on v4 (patches-v4 0066) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_start_mode_memory_v4.py", "-v"], "cost": 1.0},
+  {"name": "Patched v4 host compiles before a player's first start (host_compile_check_v4) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_host_compile_check_v4.py", "-v"], "cost": 1.0},
   {"name": "Draw jobs end their own command buffer on v4 (patches-v4 0059, row 1149) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_drawjob_own_cmdbuf_v4.py", "-v"], "cost": 1.5},
   {"name": "Device-lost report names the work after the last write-back (patches-v4 0060) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_devlost_gap_markers_v4.py", "-v"], "cost": 1.0},
   {"name": "Device-lost report written whole, present copy markers (patches-v4 0080) tests", "area": "hookshot", "run": ["python", "tools/hookshot/tests/test_devlost_present_markers_v4.py", "-v"], "cost": 1.0},

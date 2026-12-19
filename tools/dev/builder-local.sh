@@ -67,7 +67,7 @@ OUT="${OUT:-$(cd "$REPO/.." && pwd)/store}"
 TRAIN_PATHS=(hookshot/PIN-v4 hookshot/patches-v4 tools/squadala_ui_mod.py mods/squadala-ui tools/release/squadala_builder.py
              .github/workflows/squadala-builder.yml tools/dev/builder-local.sh)
 # Everything the build job reads from the repo (the train + the scripts its steps call).
-EXPORT_PATHS=("${TRAIN_PATHS[@]}" tools/release tools/hookshot/zs_shared_test.py)
+EXPORT_PATHS=("${TRAIN_PATHS[@]}" tools/release tools/hookshot/zs_shared_test.py tools/hookshot/host_compile_check_v4.py)
 [ "$PRINT_INPUTS" = 1 ] && { printf '%s\n' "${EXPORT_PATHS[@]}"; exit 0; }
 
 # The inputs: a tar of the repo's files (--inputs, what builder-local.ps1 hands over: Windows git reads the repo in a
@@ -245,6 +245,12 @@ build_one() {
     # (first run of this PIN: the stage tree had no shaders yet; copy them in now, as the workflow does)
     step "$PLATFORM" shaders python3 -I tools/release/squadala_builder.py shaders --from "$W/stock-tree" --to "$W/longshot"
   fi
+  # (the workflow's "The patched host and renderer compile (syntax only)": fix-v420-game-build-nvn-native-0144)
+  local hcc
+  if [ "$PLATFORM" = windows-x64 ]; then hcc=(--target windows --cc "$LONGSHOT_MINGW/bin/clang" --cxx "$LONGSHOT_MINGW/bin/clang++")
+  else hcc=(--target linux --cc "$LONGSHOT_LLVM/bin/clang" --cxx "$LONGSHOT_LLVM/bin/clang++" --sysroot "$LONGSHOT_SYSROOT"); fi
+  step "$PLATFORM" host-compile-check python3 -I -B tools/hookshot/host_compile_check_v4.py "$W/longshot" "${hcc[@]}" \
+    --include "$TOOLS/ffmpeg/include" --headers "$TOOLS/headers" --patches hookshot/patches-v4
 
   step "$PLATFORM" third-party-objects env LONGSHOT_HEADERS="$TOOLS/headers" LONGSHOT_FFMPEG="$TOOLS/ffmpeg" \
     LONGSHOT_THIRD_PARTY_OBJECTS="$W/stock-tree/third_party_objects" RX_TARGET="$([ "$PLATFORM" = windows-x64 ] && echo windows || true)" \
