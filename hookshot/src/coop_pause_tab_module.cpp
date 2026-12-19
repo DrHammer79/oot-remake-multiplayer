@@ -3873,7 +3873,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                 CoopPauseWorld::AnswerSeen((pressed & kPadA) == 0 ? CoopPauseWorld::Answer::kNo
                                            : focus == 1           ? CoopPauseWorld::Answer::kYes
                                            : focus == 2           ? CoopPauseWorld::Answer::kNo
-                                                                  : CoopPauseWorld::Answer::kUnread);
+                                                                  : CoopPauseWorld::Answer::kUnread,
+                                           (pressed & kPadA) != 0);
             }
         }
         // fix-title-stuck-root-0144 item 7: the pad's answer to System's question (its A given to the game), once a question
