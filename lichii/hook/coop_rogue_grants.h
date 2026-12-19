@@ -112,5 +112,8 @@ bool Wanted();
 // load) waits for a later frame, at most kTries frames.
 inline constexpr int kTries = 300;
 std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkLife* link);
+// build-trial-child-start-0144: true once after Frame gave Adult Link (kGrantAdult): the present frame then does the
+// game's own age change (Sequence_IsChildhood off, the adult kit worn, the area loaded again). Any thread.
+bool TakeAgeUp();
 
 }  // namespace CoopRogueGrants

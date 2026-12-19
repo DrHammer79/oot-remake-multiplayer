@@ -274,6 +274,11 @@ struct Built {
         Row fairy{kGrantFairy, Kind::grant, 1, kAgesBoth, 1, 0, 0, false, "Bottled Fairy"};
         fairy.held_only = true;
         rows.push_back(fairy);
+        // build-trial-child-start-0144: Adult Link (child only, once; weight as an arm so it comes up in a run).
+        Row adult{kGrantAdult, Kind::grant, 1, kAgeChild, 1, 0, 0, false, "Adult Link"};
+        adult.base_weight = kArmWeight;
+        adult.caption = "Grow up: adult Link with the Master Sword and the Hylian Shield";
+        rows.push_back(adult);
         rows.push_back(Row{kFillerHeart, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Heart Refill"});
         rows.push_back(Row{kFillerMagic, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Magic Refill"});
         rows.push_back(Row{kFillerAmmo, Kind::grant, 1, kAgesBoth, 0, 0, 0, true, "Ammo Refill"});

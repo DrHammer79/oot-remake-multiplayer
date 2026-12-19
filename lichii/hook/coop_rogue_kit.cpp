@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cstdio>
 #include <set>
+#include <utility>
 
 #include "coop/host/flags.hpp"
 #include "coop_rogue_arena.h"
@@ -186,12 +187,39 @@ int PutPlace(std::vector<std::uint8_t>& progress, const Place& place) {
     return n;
 }
 
+Wear WearOf(Age age) {
+    return age == Age::adult ? Wear{"Weapon_Sword_Master", "Weapon_Shield_Hylian"}
+                             : Wear{"Weapon_Sword_Kokiri", "Weapon_Shield_Deku"};
+}
+
+int PutAge(std::vector<std::uint8_t>& progress, Age age) {
+    static const std::uint32_t childhood = flag_hash("Sequence_IsChildhood");
+    static const std::uint32_t weapon = flag_hash("PlayerStatus.EquipWeapon");
+    static const std::uint32_t shield = flag_hash("PlayerStatus.EquipShield");
+    int n = 0;
+    if (const auto at = save::save_value_at(progress, childhood, save::kSaveTypeBool)) {
+        PutU32(progress, at->offset, age == Age::child ? 1u : 0u);
+        ++n;
+    }
+    const Wear wear = WearOf(age);
+    for (const auto& [hash, name] : {std::pair{weapon, wear.weapon}, std::pair{shield, wear.shield}}) {
+        const auto at = PoolAt(progress, kSaveTypeString64, hash, kString64Bytes);
+        if (!at) continue;
+        for (std::size_t i = 0; i < kString64Bytes; ++i) {
+            progress[*at + i] = i < name.size() ? static_cast<std::uint8_t>(name[i]) : 0;
+        }
+        ++n;
+    }
+    return n;
+}
+
 std::vector<std::uint8_t> kit(std::span<const std::uint8_t> progress, Age age, const KitTable& table, int* written,
                               const std::optional<Place>& place) {
     std::vector<std::uint8_t> out(progress.begin(), progress.end());
     const auto values = KitValues(age, table);
     const int n = save::put_values(out, values);
     if (written != nullptr) *written = n;
+    PutAge(out, age);   // (build-trial-child-start-0144: the run's Link is the kit's age)
     if (place) PutPlace(out, *place);
     return out;
 }

@@ -105,6 +105,8 @@
 #include "coop_cheat_give.h"
 #include "coop_link_life.h"
 #include "coop_rogue_grants.h"  // Trial of Courage P3: a pick's grant given on the present frame
+#include "coop_rogue_arena.h"   // build-trial-child-start-0144: Adult Link's area load (the arena row's adult scene)
+#include "coop_rogue_kit.h"     // ... and the adult kit's wear (CoopRogue::WearOf)
 #include "coop_chests.h"
 #include "coop_flags.h"
 #ifdef COOP_HOOKSHOT
@@ -6350,6 +6352,44 @@ void StuckLoadFrame(Core::System& system) {
 // into our Link's Life component first (LinkBackedFlags, as the cheats' gift and the shared pickups), solo or in a
 // session (a run's flags are not shared: FlagWatcher::set_run); my inventory's grant levels read for the roll.
 // Nothing while no run's levels are on (CoopRogueGrants::Wanted).
+// build-trial-child-start-0144: Adult Link's age change, the game's own way (as the Master Sword's pedestal and the
+// Song of Time do it): the adult kit's sword and shield named in PlayerStatus.EquipWeapon / EquipShield and
+// Sequence_IsChildhood off, both through the game's setter queue (they last through the load and the run's saves),
+// then the area loaded again by the game's map change event (CoopTeleport::MapChange, held until our Link stands free):
+// the load makes Player_Adult. The scene is the arena row's adult scene (a sealed room: the same room; Hyrule Field:
+// HyruleField_Adult) at the row's start point; elsewhere (not an arena row's scene) our scene's adult name when it has
+// one, else our scene again.
+namespace {
+void RogueAgeUp(EmulatorMemory& memory) {
+    static const std::uint32_t weapon = coop::host::flag_hash("PlayerStatus.EquipWeapon");
+    static const std::uint32_t shield = coop::host::flag_hash("PlayerStatus.EquipShield");
+    const CoopRogue::Wear wear = CoopRogue::WearOf(CoopRogue::Age::adult);
+    const bool worn = coop::host::GameFlags::set_string64(memory, weapon, wear.weapon) &&
+                      coop::host::GameFlags::set_string64(memory, shield, wear.shield);
+    const bool aged = coop::host::GameFlags::set_bool(memory, kChildhoodHash, false);
+    const std::string now = coop::host::GameFlags(memory).get_string64(CoopRogue::kSaveBanc).value_or("");
+    std::string scene, start;
+    for (const auto& row : CoopRogueArena::kRows) {
+        if (!CoopRogueArena::InScene(row, now)) continue;
+        scene = std::string(CoopRogueArena::SceneOf(row, true));
+        start = std::string(row.start);
+        break;
+    }
+    if (scene.empty() && now.ends_with("_Child")) scene = now.substr(0, now.size() - 6) + "_Adult";
+    if (scene.empty()) scene = now;
+    const bool asked = !scene.empty() && CoopTeleport::MapChange(scene, start);
+    const bool ok = worn && aged && asked;
+    const std::string line = fmt::format("rogue: Adult Link: wear {} {}, age {}, area load {} ({}{})", wear.weapon,
+                                         wear.shield, aged ? "adult" : "NOT set", asked ? "asked" : "NOT asked",
+                                         scene.empty() ? "no scene" : scene, start.empty() ? "" : " at " + start);
+    if (ok) {
+        LOG_INFO(Core, "coop: {}", line);
+    } else {
+        LOG_WARNING(Core, "coop: {}{}", line, worn ? "" : " (the wear NOT queued)");
+    }
+}
+}  // namespace
+
 void RogueGrantsFrame(Core::System& system) {
     if (!CoopRogueGrants::Wanted()) return;
     static Kernel::KProcess* seen = nullptr;
@@ -6380,6 +6420,7 @@ void RogueGrantsFrame(Core::System& system) {
             LOG_INFO(Core, "coop: {}", line);
         }
     }
+    if (CoopRogueGrants::TakeAgeUp()) RogueAgeUp(memory);
 }
 
 void OnFrameBody(Core::System& system) {

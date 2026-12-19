@@ -178,6 +178,7 @@ std::string_view PictureOf(std::uint8_t id, int level) {
     case lv::kGrantSticks: return "Item_DekuStick";
     case lv::kGrantBoomerang: return "Item_Boomerang";
     case lv::kGrantFairy: return "Item_Bottle_Fairy";   // (romfs UI/Tex/Icon/Item_Bottle_Fairy.bntx.zs)
+    case lv::kGrantAdult: return "Weapon_Sword_Master";   // (build-trial-child-start-0144: the sword of the age change)
     default: break;
     }
     // (P2 combos: a partner's picture; fairy_fountain and embrace: the stand-ins above)
