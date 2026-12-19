@@ -582,6 +582,9 @@ TEST_CASE("hookshot: every game call goes through CoopCallers::Invoke, directly 
     CHECK(refused < invoke);
     CHECK(invoke < call);
     CHECK(call - invoke < 700);   // in that lambda
+    // fix-crash-own-call-note-0144 (row 1760): the crash note names the call while it runs, in that lambda too
+    const auto note = src.find("const CoopCallNote::InFlight note(CoopCallers::CurrentOrder()", invoke);
+    CHECK(note < call);
 }
 
 TEST_CASE("hookshot: the module builds every hook file the emulator builds, but the cave") {
