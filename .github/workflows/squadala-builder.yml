@@ -382,6 +382,17 @@ jobs:
           echo "TOOLS=$d" >> "$GITHUB_ENV"
           python3 -I "$GITHUB_WORKSPACE/tools/release/squadala_builder.py" shaders --from "$W/stock-tree" --to "$W/longshot"
 
+      # (fix-v420-game-build-nvn-native-0144: the host C a player's first start compiles, and the renderer's own gpu/vk
+      # C++ (patches-v4 changes headers they share), syntax only, on the patched tree with the release's compiler and flags (Longshot's plan.rs): a patch
+      # that no longer compiles on this pin stops here, not at a player's first start. Host ~5 s, gpu/vk ~1 min.)
+      - name: The patched host and renderer compile (syntax only)
+        run: |
+          set -eu
+          if [ "$PLATFORM" = windows-x64 ]; then cc=(--target windows --cc "$LONGSHOT_MINGW/bin/clang" --cxx "$LONGSHOT_MINGW/bin/clang++")
+          else cc=(--target linux --cc "$LONGSHOT_LLVM/bin/clang" --cxx "$LONGSHOT_LLVM/bin/clang++" --sysroot "$LONGSHOT_SYSROOT"); fi
+          python3 -I -B tools/hookshot/host_compile_check_v4.py "$W/longshot" "${cc[@]}" \
+            --include "$TOOLS/ffmpeg/include" --headers "$TOOLS/headers" --patches hookshot/patches-v4
+
       - name: Third-party objects (the stock set's objects taken by their keys)
         env:
           RX_TARGET: ${{ matrix.platform == 'windows-x64' && 'windows' || '' }}
