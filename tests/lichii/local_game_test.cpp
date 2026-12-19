@@ -797,3 +797,24 @@ TEST_CASE("local game: a seat's held word gives the revive's B (and A), read fro
     CHECK(game.HeldButtons(2) == 0);   // (another seat's controller: not there)
     CHECK(game.HeldButtons(0) == 0);   // (player 1's pad is the pad hook's)
 }
+
+TEST_CASE("local net: a seat's reading shares the game's menu and whether the world runs under it (fix-puppet-menu-stuck-0144)") {
+    coop::host::PlayerReading own;
+    own.scene = "spot00";
+    own.in_menu = true;
+    own.menu_world_runs = true;   // the host's "World never pauses": the menu is up, the world runs
+    own.world_still = false;
+    coop::host::PlayerReading seat;
+    seat.in_menu = false;
+    CoopLocalNet::ShareGameState(seat, own);
+    CHECK(seat.scene == own.scene);
+    CHECK(seat.in_menu == std::optional<bool>(true));
+    CHECK(seat.menu_world_runs);
+    // So the seat's PLAYER_STATUS has no away bit, as the first Link's has none.
+    namespace st = coop::protocol::status;
+    const std::uint8_t bits = coop::host::status_bits(0, seat, false);
+    CHECK((bits & st::away) == 0);
+    own.world_still = true;
+    CoopLocalNet::ShareGameState(seat, own);
+    CHECK(seat.world_still);
+}
