@@ -1571,11 +1571,13 @@ struct Lead {
     int out = 0;
     std::uint32_t id = 0;
     std::uint64_t ms = 1000;
+    bool lock = false;  // fix-form-swap-lockon-0144: the game's live lock (In::game_lock)
     ZlLead::Out Step(bool zl, bool through = false) {
         ms += 16;
         ZlLead::In in;
         in.zl = zl;
         in.through = through;
+        in.game_lock = lock;
         in.out_frames = out;
         in.hold_id = id;
         in.now_ms = ms;
@@ -1662,6 +1664,76 @@ TEST_CASE("form lock-on 0143 P1: ZlLead, a form swap with ZL held is a new press
     CHECK_FALSE(o.game_zl);  // ZL up for the game
     l.out = 2;
     CHECK(l.Step(true).game_zl);  // the lead-in again
+}
+
+TEST_CASE("form swap lock-on 0144: a swap in with ZL down and the game's live lock keeps the game's ZL (no new press)") {
+    Lead l;
+    l.z.Off(true);  // as Link: ZL down, the game locked on (LeadOff each read)
+    l.lock = true;
+    auto o = l.Step(true);  // the form's first read
+    CHECK(o.hold);
+    CHECK(o.game_zl);  // (before: ZL up for the game, its lock dropped)
+    CHECK(l.z.Passed());
+    CHECK(l.z.KeptLock());
+    l.id = 1;  // the hold that begins now is adopted
+    l.out = 1;
+    CHECK(l.Step(true).game_zl);
+    l.lock = false;  // the target dies: the game's own matter, ZL still the game's
+    CHECK(l.Step(true).game_zl);
+    o = l.Step(false);  // ZL up: off on the same read
+    CHECK_FALSE(o.game_zl);
+    CHECK_FALSE(l.z.KeptLock());
+}
+
+TEST_CASE("form swap lock-on 0144: a swap in without a lock, or on a fresh press, still leads in") {
+    {
+        Lead l;
+        l.z.Off(true);  // ZL down as Link but no lock (LockOnWait, nothing in reach)
+        CHECK_FALSE(l.Step(true).game_zl);
+        CHECK_FALSE(l.z.KeptLock());
+    }
+    {
+        Lead l;
+        l.z.Off(false);  // ZL up as Link; a lock read from the last frame is not this press's
+        l.lock = true;
+        CHECK_FALSE(l.Step(true).game_zl);
+        l.id = 1;
+        l.out = 2;
+        CHECK(l.Step(true).game_zl);  // the lead-in as before
+        CHECK_FALSE(l.z.KeptLock());
+    }
+}
+
+TEST_CASE("form swap lock-on 0144: a form-to-form swap with ZL held keeps the game's live lock, none: a new press") {
+    Lead l;
+    l.Step(true);
+    l.id = 1;
+    l.out = 2;
+    REQUIRE(l.Step(true).game_zl);  // passed: the game locks on
+    l.lock = true;
+    CHECK(l.Step(true).game_zl);
+    l.id = 2;  // the swap ended hold 1, hold 2 began
+    l.out = 1;
+    auto o = l.Step(true);
+    CHECK(o.hold);
+    CHECK(o.game_zl);  // kept (before: ZL up, the lock dropped)
+    CHECK(l.z.KeptLock());
+    l.lock = false;
+    l.id = 3;  // a later swap with no lock held: a new press for the new form (0143 P1)
+    CHECK_FALSE(l.Step(true).game_zl);
+    CHECK_FALSE(l.z.KeptLock());
+    l.out = 2;
+    CHECK(l.Step(true).game_zl);
+}
+
+TEST_CASE("form swap lock-on 0144: GameLockKept, a live lock not on our own body") {
+    using CoopFormAnchor::GameLockKept;
+    CHECK_FALSE(GameLockKept(std::nullopt, 0x10u, 0x20u));
+    CHECK(GameLockKept(0x30u, 0x10u, 0x20u));
+    CHECK_FALSE(GameLockKept(0x10u, 0x10u, 0x20u));  // our hidden Link
+    CHECK_FALSE(GameLockKept(0x20u, 0x10u, 0x20u));  // our own form
+    CHECK(GameLockKept(0x20u, 0x10u, std::nullopt));  // no form (as Link): only Link's id compared
+    CHECK(GameLockKept(0x30u, std::nullopt, std::nullopt));
 }
 
 TEST_CASE("form lock-on 0143 P1: ZlLead, under a menu or an event ZL goes straight through, no hold") {
