@@ -201,19 +201,31 @@ build_one() {
   # The compilers first (cheap, kept), then the game's Rust in the background: it has its own target folder
   # (rust-game-work), so it builds beside the packager -> program chain, which shares one (rust-work) and stays serial.
   # Same commands as the workflow's steps; only the order differs (outputs are the same files).
+  # (fix-builder-program-system-mods-0144: the stock tree's compiled shaders must be in the tree before the program and the
+  # game's Rust start, as in the workflow: api/build.rs leaves the system mods crt, colour-vision and colour-adjust out of the
+  # program's manifest table when their effects are missing, and the game build stops. The stage tree already has them when
+  # stock-tree is kept from an earlier run of this PIN; on its first run they are copied in right after the packager.)
   local LONGSHOT_MINGW="" LONGSHOT_LLVM="" LONGSHOT_SYSROOT="" PROGRAM
   if [ "$PLATFORM" = windows-x64 ]; then
     step "$PLATFORM" llvm-mingw bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py llvm-mingw "$1/mingw" | tail -1 > "$1/mingw.path"' _ "$W"
     LONGSHOT_MINGW=$(cat "$W/mingw.path")
     PROGRAM="$W/bin/longshot-builder.exe"; export LONGSHOT_MINGW PROGRAM
-    step "$PLATFORM" game-rust bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py game-rust --target windows --llvm-mingw "$2" --cache "$1/rust" --out "$1/rs" --symbols "$3" ${4:+--jobs "$4"}' _ "$W" "$LONGSHOT_MINGW" "$O/liblongshot_rs.a.debug" "$JOBS" &
   else
     step "$PLATFORM" link-tools bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py link-tools "$1/linktools" > "$1/linktools.txt"' _ "$W"
     LONGSHOT_LLVM=$(sed -n 's/^llvm=//p' "$W/linktools.txt"); LONGSHOT_SYSROOT=$(sed -n 's/^sysroot=//p' "$W/linktools.txt")
     PROGRAM="$W/bin/longshot-builder"; export LONGSHOT_LLVM LONGSHOT_SYSROOT PROGRAM
-    step "$PLATFORM" game-rust bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py game-rust --target linux --cache "$1/rust" --out "$1/rs" --symbols "$2" ${3:+--jobs "$3"}' _ "$W" "$O/liblongshot_rs.a.debug" "$JOBS" &
   fi
-  local game_rust=$!
+  local game_rust=""
+  start_game_rust() {
+    if [ "$PLATFORM" = windows-x64 ]; then
+      step "$PLATFORM" game-rust bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py game-rust --target windows --llvm-mingw "$2" --cache "$1/rust" --out "$1/rs" --symbols "$3" ${4:+--jobs "$4"}' _ "$W" "$LONGSHOT_MINGW" "$O/liblongshot_rs.a.debug" "$JOBS" &
+    else
+      step "$PLATFORM" game-rust bash -c 'cd "$1/longshot" && python3 -I scripts/longshot_builder.py game-rust --target linux --cache "$1/rust" --out "$1/rs" --symbols "$2" ${3:+--jobs "$3"}' _ "$W" "$O/liblongshot_rs.a.debug" "$JOBS" &
+    fi
+    game_rust=$!
+  }
+  local fresh_tree=0
+  if [ -d "$W/stock-tree" ]; then start_game_rust; else fresh_tree=1; fi
 
   # longshot-packager: kept per train key (the workflow's sqb-packager cache)
   if [ ! -x "$W/bin/longshot-packager" ] || [ "$(cat "$W/bin/longshot-packager.key" 2>/dev/null)" != "$KEY" ]; then
@@ -221,30 +233,33 @@ build_one() {
     echo "$KEY" > "$W/bin/longshot-packager.key"
   fi
 
+  # The stock tree (kept per PIN, so the shaders copied from it keep their mtimes) and the compiled shaders: the workflow's
+  # "The stock tree and the compiled shaders", right after the packager
+  if [ "$fresh_tree" = 1 ]; then
+    step "$PLATFORM" stock-tree "$W/bin/longshot-packager" release unpack "$W/stock.pack" "$W/stock-tree"
+    step "$PLATFORM" shaders python3 -I tools/release/squadala_builder.py shaders --from "$W/stock-tree" --to "$W/longshot"
+    start_game_rust
+  fi
+
+  # (LONGSHOT_REQUIRE_SHADERS=1 and no "left out of the table" line: the workflow's program steps)
   if [ "$PLATFORM" = windows-x64 ]; then
-    step "$PLATFORM" program bash -c 'set -eu; cd "$1/longshot"
-      python3 -I scripts/longshot_builder.py build --target windows --llvm-mingw "$2" --cache "$1/rust" --out "$3" --symbols "$4" ${5:+--jobs "$5"}
+    step "$PLATFORM" program env LONGSHOT_REQUIRE_SHADERS=1 bash -c 'set -euo pipefail; cd "$1/longshot"
+      python3 -I scripts/longshot_builder.py build --target windows --llvm-mingw "$2" --cache "$1/rust" --out "$3" --symbols "$4" ${5:+--jobs "$5"} 2>&1 | tee "$1/program-build.log"
+      if grep -q "left out of the table" "$1/program-build.log"; then echo "a system mod was left out of the program'"'"'s manifest table"; exit 1; fi
       python3 -I scripts/longshot_builder.py check "$3" --target windows' _ "$W" "$LONGSHOT_MINGW" "$PROGRAM" "$O/longshot-builder.exe.debug" "$JOBS"
   else
-    step "$PLATFORM" program bash -c 'set -eu; cd "$1/longshot"
-      python3 -I scripts/longshot_builder.py build --target linux --linker "$2/bin/clang" --sysroot "$3" --cache "$1/rust" --out "$4" --symbols "$5" ${6:+--jobs "$6"}
+    step "$PLATFORM" program env LONGSHOT_REQUIRE_SHADERS=1 bash -c 'set -euo pipefail; cd "$1/longshot"
+      python3 -I scripts/longshot_builder.py build --target linux --linker "$2/bin/clang" --sysroot "$3" --cache "$1/rust" --out "$4" --symbols "$5" ${6:+--jobs "$6"} 2>&1 | tee "$1/program-build.log"
+      if grep -q "left out of the table" "$1/program-build.log"; then echo "a system mod was left out of the program'"'"'s manifest table"; exit 1; fi
       python3 -I scripts/longshot_builder.py check "$4" --target linux' _ "$W" "$LONGSHOT_LLVM" "$LONGSHOT_SYSROOT" "$PROGRAM" "$O/longshot-builder.debug" "$JOBS"
   fi
 
-  # The stock tree (kept per PIN, so the shaders copied from it keep their mtimes), the tools, the shaders
+  # The tools
   local compiler only
   if [ "$PLATFORM" = windows-x64 ]; then compiler=llvm-mingw; only="llvm-mingw ffmpeg sdl headers"
   else compiler=llvm; only="llvm sysroot ffmpeg sdl headers"; fi
-  local fresh_tree=0
-  if [ ! -d "$W/stock-tree" ]; then
-    step "$PLATFORM" stock-tree "$W/bin/longshot-packager" release unpack "$W/stock.pack" "$W/stock-tree"; fresh_tree=1
-  fi
   step "$PLATFORM" tools "$W/bin/longshot-packager" tools install "$W/tools" --lock "$W/longshot/tools.lock" --system "$PLATFORM" --cache "$W/tools-cache" --only $only
   local TOOLS; TOOLS=$(dirname "$(find "$W/tools" -maxdepth 3 -type d -name "$compiler" | head -1)"); export TOOLS
-  if [ "$fresh_tree" = 1 ]; then
-    # (first run of this PIN: the stage tree had no shaders yet; copy them in now, as the workflow does)
-    step "$PLATFORM" shaders python3 -I tools/release/squadala_builder.py shaders --from "$W/stock-tree" --to "$W/longshot"
-  fi
   # (the workflow's "The patched host and renderer compile (syntax only)": fix-v420-game-build-nvn-native-0144)
   local hcc
   if [ "$PLATFORM" = windows-x64 ]; then hcc=(--target windows --cc "$LONGSHOT_MINGW/bin/clang" --cxx "$LONGSHOT_MINGW/bin/clang++")
