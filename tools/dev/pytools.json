@@ -91,6 +91,7 @@
   {"name": "Play-test kit moves tests (shoot, climb, push, jump)", "area": "autotest", "run": ["python", "tools/autotest/tests/test_kit_move.py", "-v"], "cost": 4.5},
   {"name": "Play-test kit swim and Epona tests (swim, dive, mount, ride, dismount)", "area": "autotest", "run": ["python", "tools/autotest/tests/test_kit_swim.py", "-v"], "cost": 1.6},
   {"name": "Session folder writer lock + Longshot 4 builder ending tests", "area": "autotest", "run": ["python", "tools/autotest/tests/test_live_session.py", "-v"], "cost": 5.0},
+  {"name": "Tester kit reach (T1) tests", "area": "autotest", "run": ["python", "tools/autotest/tests/test_tester_kit_reach.py", "-v"], "cost": 5.0},
   {"name": "Play-test kit doctor tests", "area": "autotest", "run": ["python", "tools/autotest/tests/test_kit_doctor.py", "-v"], "cost": 6.7},
   {"name": "Play-test screens tests (boot, type_text)", "area": "autotest", "run": ["python", "tools/autotest/tests/test_kit_screens.py", "-v"], "cost": 1.5},
   {"name": "Play-test songs tests (play_song)", "area": "autotest", "run": ["python", "tools/autotest/tests/test_kit_songs.py", "-v"], "cost": 1.4},

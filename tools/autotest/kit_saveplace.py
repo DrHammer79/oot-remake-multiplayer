@@ -22,18 +22,19 @@ import json
 import math
 import os
 import shutil
-import subprocess
 import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "hookshot"))
+import hs  # noqa: E402  (run_quiet: no console window flashes, test_no_window)
 SAME_M = 3.0   # a place within this many metres (same map) is the same place (a load spot, not a walk)
 SAVE_KINDS = ("save", "save-work")
 
 
 def live_cli(argv):
     """live.py's JSON answer to argv (its own process: as a tester types it)."""
-    p = subprocess.run([sys.executable, "-I", os.path.join(HERE, "live.py")] + argv, capture_output=True, text=True)
+    p = hs.run_quiet([sys.executable, "-I", os.path.join(HERE, "live.py")] + argv, capture_output=True, text=True)
     try:
         return json.loads(p.stdout)
     except ValueError:
