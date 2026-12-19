@@ -610,7 +610,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.fly_wait_anim.clear();
                 e.fly_wait_asked = false;
                 e.copied_fly = false;
-                if (fly_arm && b.role == Role::owner && !copied_arm) {
+                if (fly_arm && b.role == Role::owner && !copied_arm && !IsSisterFlyMoveAnimation(b.animation)) {
                     e.fly_wait_anim = b.animation;
                     e.copied_fly = true;
                     e.copied_move = b.animation;
