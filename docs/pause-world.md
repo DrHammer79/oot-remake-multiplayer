@@ -434,6 +434,44 @@ section 4's `kBackdropPanes`: the blur belongs to a screen, not to the menu that
 - **Default:** the host's row "World never pauses" stays on by default (`lichii/hook/coop_pause_world_mode.h`, owner
   2026-11-29); nothing new to switch.
 
+### System's questions hold the world (fix-title-stuck-session-world-0144, 0.15.0)
+
+**Why.** In a session with "World runs in menus" in force the + menu's hold is let go, so the world ran under System's
+question too. With Link still on the save's load spot, Title Screen -> Title Screen showed the game's load screen and the
+scene was never deleted: black for good (keep-ip29-title T2/T3; the Trial's Start run with both players unmoved). With
+the world held (solo, the same spot) the title came. Which game wait it is is not proven (an actor made and deleted in a
+loop by the running world, or an event asked again under the menu); the fix removes the running world from under the
+question, the state the game was made for ('title: pause as the game does' above, begun at the question instead of at
+the load). Since v0.14.0 (the menu holds let go); a live player bug, silent in auto reports.
+
+**The rule** (`coop_pause_world.h` TitleHold, TakeBack; `coop_pause_world_module.cpp` OnScreen):
+- Latch (TitleHoldNow): on while a System question (UISystemWindowScreen updated in the last 400 ms, given by
+  `coop_pause_tab_module.cpp` through QuestionSeen) is up with the + / - menu in front. Every question counts (Title Screen,
+  Load, Save, Reset). It stays on after the question went while the menu is not open (closing: the answer was yes) and
+  through its tail; it goes off when the question went with the menu still open (No / B), or with no menu past the tail,
+  or at Plan kIdle.
+- Gate: with the latch on no menu hold goes, PostGamePause's tail included.
+- Take (Plan::kTake): the hold this menu's release let go (its key remembered at the release) reads 0: count 0 -> 1, then
+  the manager's notify (manager +0x48, vtable slot 0) with (sub, key, 1), every read first; once per latch (never 2). The
+  game's own release at the menu's close then finds 1 and lets it go: counts stay even. Line: `coop: pause world: menu
+  hold N key 0x..: count 0 -> 1 (System's question): taken back`.
+- No / B: the latch goes, the normal plan lets the hold go at the next screen update: the world runs again at once.
+- Order: the player's A on the question (CoopSceneFlow::KeepMenuPick's second reason, hold_pending) and our to-title
+  drive's answer wait until the hold is seen in force for 2 screen updates, 1 s at most per question (then A passes, as
+  before; phase 1's honest cancel and the answered-no-title line stay the net). The drive's wait does not use up its own.
+- Picture and input: under the latch the picture stays as while the world ran (panes hidden, the layer on: a still,
+  sharp world behind the dialog, no blur, no pop); our Link's input stays off. The restore at the menu's close is unchanged.
+- Guard: a hold we took still held with no latch and no menu for 30 updates (the game never let it go) is let go once
+  with a line.
+- Option off, solo, co-op idle, the 0.12.0 fallback: none of this runs (nothing was let go).
+- Step 2 (decided in the design, only if T2/T3 still hang): `kHoldAtSystemPage = true` starts the latch at the System
+  page (5) instead of at the question; nothing else changes.
+- The answered-no-title line adds 'actors made in the last 5 s: N' (the object walk's '+' lines) and 'title hold: on/off,
+  taken yes/no'.
+
+**Tester's result:** not yet run (T2, T3, T4 No, T5 solo; keep-title-hold/).
+
+
 ## Events stop only their own cast (design-pause-run-v2, 0.13.2)
 
 The owner (2026-12-03): "I actually want the game to not pause at all in multiplayer", and "Navi hint should not pause

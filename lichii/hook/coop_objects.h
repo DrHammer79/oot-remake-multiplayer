@@ -37,6 +37,10 @@ namespace CoopObjects {
 
 // Called once per presented frame, before the co-op session's frame.
 void OnFrame(Core::System& system);
+// fix-title-stuck-session-world-0144 (the answered-no-title line): the actors the walk saw made (its 'coop: objects: +'
+// lines) in the last `window_ms`, at most kMadeKept counted. Any thread.
+inline constexpr int kMadeKept = 256;
+int MadeLately(std::uint64_t window_ms) noexcept;
 
 // LICHII_COOP_OBJECTS (on unless =0, coop_core_switches.h): shares the enemies. Present thread, once per frame
 // after the session's frame; `session` is null when not connected.
