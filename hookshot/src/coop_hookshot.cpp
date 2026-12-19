@@ -6319,6 +6319,9 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
 // (bits & and) | or, from the set the Objects step published in our own
 // memory (CoopHold::TheHostTable; no guest table at main+0x3c46400).
 std::uint32_t Hold(std::uint64_t component, std::uint32_t bits) {
+    // fix-copy-lod-area-0144: a held copy's LOD judge answer keeps no area tier (CoopCopyAwake::kTierBits); nothing
+    // held: one load, the bits as judged.
+    bits = CoopCopyAwake::TheTable().Near(component, bits);
     if (!g_hold || component == 0) {
         return bits;
     }

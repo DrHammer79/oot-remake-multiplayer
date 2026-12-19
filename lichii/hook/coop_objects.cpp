@@ -205,6 +205,7 @@
 #include "coop_world_snapshot.h"
 #include "coop_core_switches.h"
 #include "coop_copy_awake.h"  // design-enemy-copy-awake-0145 phase 1: the hold rule (log only)
+#include "coop_copy_look.h"   // rca-copy-hidden-torchslug-0144: the look line of a held copy
 #include "coop_copy_gate.h"
 #include "coop_frame_top.h"
 #include <set>
@@ -4293,10 +4294,73 @@ public:
                         const auto refused = awake_table.TakeRefused();
                         line.refused_calc = refused.calc;
                         line.refused_level = refused.level;
+                        line.refused_tier = refused.tier;
                     }
                     LOG_INFO(Core, "{}", CoopCopyAwake::Text(line));
                 }
                 awake_table.Publish(awake.HeldAddresses());  // (a release: the next ask answers 0)
+                {   // fix-copy-lod-area-0144: the held copies' LOD components, so the judge's answer for them keeps no
+                    // area tier (Table::Near through hos_coop_hold): judged near, as on its owner's screen.
+                    std::vector<u64> lods;
+                    for (const u64 a : awake.HeldAddresses()) {
+                        if (const auto holder = r.Get<u64>(a + kActorComponents); holder && *holder != 0) {
+                            if (const auto lod = r.Get<u64>(*holder + CoopCopyLook::kHolderLod); lod && *lod != 0) {
+                                lods.push_back(*lod);
+                            }
+                        }
+                    }
+                    awake_table.PublishLods(lods);
+                }
+                // rca-copy-hidden-torchslug-0144 (coop_copy_look.h): what the game has for a held copy, while we
+                // spectate or when it has +0x464 bit 17 (its LOD tier), so the next "not seen" names the gate.
+                const auto spectate = CoopDbno::SpectateOffset();
+                for (const CoopCopyAwake::Copy& c : copies) {
+                    if (!awake.Held(c.address) ||
+                        !copy_look_gate_.Want(c.address, spectate.has_value(), c.requests, *scene, server_now_us)) {
+                        continue;
+                    }
+                    CoopCopyLook::Look l;
+                    l.name = c.name;
+                    l.owner = c.owner;
+                    l.state = c.state;
+                    l.requests = c.requests;
+                    l.flags4a8 = r.Get<u32>(c.address + CoopCopyLook::kActorFlags4a8);
+                    l.owner_place = c.owner_place;
+                    l.place = c.place;
+                    l.in_view = c.in_view;
+                    if (player_) {
+                        l.link = CoopCopyLook::Vec3{(*player_)[0], (*player_)[1], (*player_)[2]};
+                    }
+                    if (spectate) {
+                        l.spectate_offset = CoopCopyLook::Vec3{(*spectate)[0], (*spectate)[1], (*spectate)[2]};
+                    }
+                    if (const auto holder = r.Get<u64>(c.address + kActorComponents); holder && *holder != 0) {
+                        if (const auto lod = r.Get<u64>(*holder + CoopCopyLook::kHolderLod); lod && *lod != 0) {
+                            l.lod = r.Get<u16>(*lod + CoopCopyLook::kLodFlags);
+                        }
+                        std::optional<u64> anim = r.Get<u64>(*holder + CoopCopyLook::kHolderAnim);
+                        for (int hop = 0; hop < 2 && anim && *anim != 0; ++hop) {
+                            anim = r.Get<u64>(*anim + CoopCopyLook::kAnimLink);
+                        }
+                        if (anim && *anim != 0) {
+                            if (const auto list = r.Get<u64>(*anim + CoopCopyLook::kAnimSlots); list && *list != 0) {
+                                l.slot_count = r.Get<s32>(*list + CoopCopyLook::kSlotCount);
+                                const auto slots = r.Get<u64>(*list + CoopCopyLook::kSlotArray);
+                                if (l.slot_count && slots && *slots != 0) {
+                                    const auto n = std::min<std::size_t>(
+                                        static_cast<std::size_t>(std::max(*l.slot_count, 0)), CoopCopyLook::kSlotsShown);
+                                    for (std::size_t i = 0; i < n; ++i) {
+                                        if (const auto f = r.Get<u8>(*slots + i * CoopCopyLook::kSlotStride +
+                                                                     CoopCopyLook::kSlotFlags)) {
+                                            l.slot_flags.push_back(*f);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    LOG_INFO(Core, "{}", CoopCopyLook::Text(l));
+                }
             }
         }
         if (sync_.BlastDrops() != blast_drops_logged_) {
@@ -10970,6 +11034,7 @@ private:
     std::string made_scene_;
     bool made_have_scene_ = false;
     bool sharing_ = false;
+    CoopCopyLook::Gate copy_look_gate_;  // rca-copy-hidden-torchslug-0144: the look line
     [[maybe_unused]] bool awake_said_no_event_ = false;  // design-enemy-copy-awake-0145 phase 2: the emulator's line, once
     std::size_t blast_drops_logged_ = 0;
     unsigned chests_twice_seen_ = 0;  // sync_.ChestsOpenedTwice() passed on (issue 195)

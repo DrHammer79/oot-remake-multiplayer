@@ -510,7 +510,7 @@ TEST_CASE("copy awake p2: the three line texts (real hold and let go, the held l
     count.cap_skips = 3;
     count.refused_calc = 120;
     count.refused_level = 118;
-    CHECK(Text(count) == "coop: awake: held now 2 (cap 6), holds 14, cap skips 3, refused skip asks 120 calc, 118 level");
+    CHECK(Text(count) == "coop: awake: held now 2 (cap 6), holds 14, cap skips 3, refused skip asks 120 calc, 118 level, 0 tier");
     count.real = false;
     CHECK(Text(count) == "coop: awake: held now 2 (cap 6), holds 14, cap skips 3");
     // A word not read.
@@ -624,4 +624,56 @@ TEST_CASE("copy awake p3: the Trial's awake count never asks the hold (coop_obje
         }
     }
     CHECK(adds == 2);
+}
+
+// fix-copy-lod-area-0144: a held copy's LOD judge answer (hos_coop_hold after main+0x369df8) loses its area tiers,
+// flag bits 6 and 8 (+0x464 bits 15 and 17: the owner's TorchSlug copy had requests 0x28000 at 38 m); everything else,
+// and every component not a held copy's, stays as the game judged it.
+TEST_CASE("fix-copy-lod-area-0144: a held copy's LOD answer is judged near (bits 6, 8 off), nothing else changes") {
+    using namespace CoopCopyAwake;
+    CHECK(kTierBits == 0x140u);
+    Table t;
+    constexpr std::uint64_t kActor = 0x8100'0000, kLod = 0x8200'0000, kOtherLod = 0x8300'0000;
+    CHECK(t.Near(kLod, 0x1ffu) == 0x1ffu);  // nothing held (solo, idle): as judged
+    t.PublishLods({kLod});                  // (before any hold: not taken)
+    CHECK(t.Near(kLod, 0x1ffu) == 0x1ffu);
+    t.Publish({kActor});
+    t.PublishLods({kLod});
+    CHECK(t.Near(kLod, 0x1ffu) == 0x0bfu);       // the area tiers off: judged near, as on its owner's screen
+    CHECK(t.Near(kLod, 0x100u) == 0x000u);       // the owner's case: tier bit 8 only
+    CHECK(t.Near(kLod, 0x013u) == 0x013u);       // no tier bit: the far bits are the far-skip ask's, untouched here
+    CHECK(t.Near(kOtherLod, 0x1ffu) == 0x1ffu);  // our own enemy (near nobody): as judged, no frame cost
+    CHECK(t.Near(0, 0x1ffu) == 0x1ffu);
+    CHECK(t.TakeRefused().tier == 2);
+    CHECK(t.TakeRefused().tier == 0);
+    t.Publish({});  // let go (the walk's next Publish without it): judged as the game says again
+    CHECK(t.Near(kLod, 0x1ffu) == 0x1ffu);
+    t.Publish({kActor});  // held again: its component comes with the walk's next PublishLods, not from before
+    CHECK(t.Near(kLod, 0x1ffu) == 0x1ffu);
+    t.PublishLods({kLod});
+    t.SetOn(false);  // LICHII_COOP_COPY_AWAKE=0: nothing held, nothing near
+    CHECK(t.Near(kLod, 0x1ffu) == 0x1ffu);
+}
+
+TEST_CASE("fix-copy-lod-area-0144: Hookshot's hold answer asks Near first, the walk publishes the held LOD components") {
+    const auto read = [](const char* dir, const char* name) {
+        std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / dir / name, std::ios::binary);
+        std::stringstream s;
+        s << f.rdbuf();
+        return s.str();
+    };
+    const std::string hook = read("hookshot/src", "coop_hookshot.cpp");
+    REQUIRE_FALSE(hook.empty());
+    const std::size_t hold = hook.find("std::uint32_t Hold(std::uint64_t component, std::uint32_t bits) {");
+    REQUIRE(hold != std::string::npos);
+    const std::size_t near = hook.find("bits = CoopCopyAwake::TheTable().Near(component, bits);", hold);
+    const std::size_t gate = hook.find("if (!g_hold", hold);
+    REQUIRE(near != std::string::npos);
+    CHECK(near < gate);  // (not behind LICHII_COOP_OBJECTS_AI_HOLD: on in every co-op game)
+    const std::string walk = read("lichii/hook", "coop_objects.cpp");
+    const std::size_t pub = walk.find("awake_table.Publish(awake.HeldAddresses());");
+    REQUIRE(pub != std::string::npos);
+    const std::size_t lods = walk.find("awake_table.PublishLods(lods);", pub);
+    REQUIRE(lods != std::string::npos);
+    CHECK(walk.substr(pub, lods - pub).find("CoopCopyLook::kHolderLod") != std::string::npos);
 }
