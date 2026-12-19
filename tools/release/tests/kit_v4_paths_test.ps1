@@ -207,6 +207,39 @@ try {
         Check ($ids.Count -eq 1 -and $ids[3] -eq 1103) "running ids: player 3 -> the game of profileC's builder"
     }
 
+    # --- fix-live-v420-prepare-child-0144: a builder's game is never its shader preparation (v4.1.0 "--prepare-shaders",
+    # v4.2.0 build\prepare\longshot-game.exe), nor a child that has ended while its builder holds it (nothing known)
+    Check (-not (Test-KitV4GameProgram 'C:\w\build\prepare\longshot-game.exe' '')) 'game program: v4.2.0 preparation by its folder'
+    Check (-not (Test-KitV4GameProgram 'C:/w/build/Prepare/longshot-game.exe' '"C:/w/build/Prepare/longshot-game.exe" --compile-shaders most')) 'game program: folder, / and case'
+    Check (-not (Test-KitV4GameProgram 'C:\b\longshot-game.exe' '"C:\b\longshot-game.exe" --prepare-shaders --compile-shaders most')) 'game program: v4.1.0 preparation by its flag'
+    Check (-not (Test-KitV4GameProgram '' '')) 'game program: nothing known (ended) is not the game'
+    Check (Test-KitV4GameProgram 'C:\h\builds\710d\longshot-game.exe' '"C:\h\builds\710d\longshot-game.exe"') 'game program: the game'
+    Check (Test-KitV4GameProgram 'C:\prepared\longshot-game.exe' '') 'game program: a folder only named like it is the game'
+    & {
+        $prepFlag = @{ ProcessId = 50; ExecutablePath = 'C:\b\longshot-game.exe'; CommandLine = '"C:\b\longshot-game.exe" --prepare-shaders' }
+        $prepPath = @{ ProcessId = 51; ExecutablePath = 'C:\w\build\prepare\longshot-game.exe'; CommandLine = '"C:\w\build\prepare\longshot-game.exe" --compile-shaders most' }
+        $ended = @{ ProcessId = 53; ExecutablePath = $null; CommandLine = $null }
+        $game = @{ ProcessId = 52; ExecutablePath = 'C:\h\builds\710d\longshot-game.exe'; CommandLine = '"C:\h\builds\710d\longshot-game.exe"' }
+        $script:cim = @()
+        function Get-CimInstance { return $script:cim }
+        function Get-Process { param($Id) return [pscustomobject]@{ Id = $Id } }
+        function Start-Sleep { }
+        $b = [pscustomobject]@{ Id = 40; HasExited = $false }
+        $script:cim = @($prepFlag, $prepPath, $ended, $game)
+        Check ((Get-KitV4GameProcess $b 0).Id -eq 52) 'game process: preparation alive + game alive -> the game'
+        $script:cim = @($game)
+        Check ((Get-KitV4GameProcess $b 0).Id -eq 52) 'game process: preparation ended + game alive -> the game'
+        $script:cim = @($prepFlag, $prepPath, $ended)
+        Check ($null -eq (Get-KitV4GameProcess $b 0)) 'game process: only the preparation -> none (game 1 not taken as closed)'
+        $script:cim = @()
+        Check ($null -eq (Get-KitV4GameProcess $b 0)) 'game process: the game ended -> none'
+        # (a preparation longer than the wait: its time is not counted, the game after it is taken)
+        $script:polls = 0
+        function Get-CimInstance { $script:polls++; if ($script:polls -le 4) { return @($prepPath) } return @($game) }
+        function Start-Sleep { [System.Threading.Thread]::Sleep(400) }
+        Check ((Get-KitV4GameProcess $b 1).Id -eq 52) 'game process: a preparation longer than the wait -> the game after it'
+    }
+
     # --- row 446 on v4: game 1 closed and played again with player 1's host variables; kept when the close is not taken
     $ping = Join-Path $env:SystemRoot 'System32\PING.EXE'
     $lr = @{ GameExe = $ping; GameDir = (Split-Path -Parent $ping); Profile = (Join-Path $tmp 'mirror\profile'); RunLog = 'run.log' }

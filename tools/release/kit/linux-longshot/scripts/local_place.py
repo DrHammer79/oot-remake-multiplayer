@@ -601,9 +601,22 @@ def fake_monitors(text):
 
 
 # ---- the game's window ------------------------------------------------------------------------------------------------
+def is_prepare(proc_dir, exe):
+    """Whether a longshot-game process is its builder's shader preparation (first argument --prepare-shaders; from
+    Longshot v4.2.0 its program is prepare/longshot-game), never the game: local-coop.sh local_coop_game_pid."""
+    if os.path.basename(os.path.dirname(exe)) == 'prepare':
+        return True
+    try:
+        with open(os.path.join(proc_dir, 'cmdline'), 'rb') as f:
+            args = f.read().split(b'\0')
+    except OSError:
+        return False
+    return len(args) > 1 and args[1] == b'--prepare-shaders'
+
+
 def game_pid(builder, proc=None):
     """local-coop.sh local_coop_game_pid: the builder once it became the game, else its child whose program is
-    longshot-game*; 0 for none (yet)."""
+    longshot-game* and not its shader preparation (is_prepare); 0 for none (yet)."""
     proc = proc or os.environ.get('KIT_LOCAL_PROC', '/proc')
     try:
         names = os.listdir(proc)
@@ -616,7 +629,7 @@ def game_pid(builder, proc=None):
             exe = os.readlink(os.path.join(proc, d, 'exe'))
         except OSError:
             continue
-        if not os.path.basename(exe).startswith('longshot-game'):
+        if not os.path.basename(exe).startswith('longshot-game') or is_prepare(os.path.join(proc, d), exe):
             continue
         if int(d) != builder:
             try:
