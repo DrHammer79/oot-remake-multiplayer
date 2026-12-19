@@ -421,6 +421,28 @@ TEST_CASE("time: a guest on fast-forward is nudged back every second and nudges 
     CHECK_FALSE(ahead.guest.NudgesOff());
 }
 
+TEST_CASE("time: a guest held to a held host whose game drops every nudge still turns nudges off (b3-ff-guest-clock-drift)") {
+    // A held host's word nudges on every tick. A dropped nudge must not make the next tick's step look like the clock
+    // moved back to the written value, or the next dropped nudge reads as kept and nudges never turn off.
+    Sync guest;
+    std::vector<proto::Message> send;
+    proto::TimeOfDay held_word = From(1, 6 * 3600);
+    held_word.flags = proto::time_of_day::held;
+    std::uint32_t ours = 6 * 3600;
+    guest.Tick(ours, false, 0, send);
+    guest.Receive(held_word);
+    guest.Tick(ours, false, 250 * kMs, send);  // joined: in step
+    int nudges = 0;
+    for (std::uint64_t t = 500 * kMs; t <= 60'000 * kMs; t += 250 * kMs) {
+        ours = (ours + 25) % proto::kSecondsPerDay;  // ours runs (gate open); the game keeps none of our writes
+        if (t % (1000 * kMs) == 0) guest.Receive(held_word);
+        guest.Tick(ours, false, t, send);
+        if (guest.TakeNudge()) ++nudges;
+    }
+    CHECK(guest.NudgesOff());
+    CHECK(nudges == Sync::kNudgeTries);
+}
+
 TEST_CASE("time: no nudge during an event, it runs once the event ends") {
     Run r(10 * 60);
     r.guest.SetEvent(true);  // a cutscene or a talk
