@@ -231,7 +231,7 @@ private:
 // game that stopped sending must not hold the world for ever; each pick ends by its own timer well before that).
 class PartyPause {
 public:
-    static constexpr std::uint64_t kOthersMostMs = 60000;
+    static constexpr std::uint64_t kOthersMostMs = 120000;   // (queued picks chain: 15 s each + kGapMs)
     bool Step(bool mine, bool others, std::uint64_t now_ms) {
         if (!others) {
             others_on_ = false;
