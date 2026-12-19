@@ -100,7 +100,7 @@ class MenuPadsBehindV4(unittest.TestCase):
         cls.menu = file_part(cls.text, "game/crates/api/src/services/menu_input.rs")
 
     def test_header(self):
-        self.assertIn("Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0057.", self.text)
+        self.assertIn("Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0057.", self.text)
 
     def test_read_input_one_pad_path(self):
         added = "\n".join(lines(self.hid, "+"))
@@ -111,7 +111,7 @@ class MenuPadsBehindV4(unittest.TestCase):
         # (npad_states' read for a recorded frame: the picked pad counts there too, and no stale pads behind)
         self.assertIn("|| hos_input_pad_pick() > 0) {", added)
         removed = "\n".join(lines(self.hid, "-"))
-        self.assertIn("*buttons |= pb;", removed, "the behind branch no longer gives the pads to the game directly")
+        self.assertIn("*buttons |= pb | pads_touch_buttons();", removed, "the behind branch no longer gives the pads to the game directly")
 
     def test_menu_reads_the_pads_with_no_front_test(self):
         self.assertIn("        let pads = if i.front { i.pad } else { 0 };", lines(self.menu, "-"))
