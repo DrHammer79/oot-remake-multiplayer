@@ -2876,6 +2876,75 @@ TEST_CASE("native boss: boss turns: handed to us between moves, its own brain go
     }
 }
 
+TEST_CASE("native boss: fix-enemy-frozen-until-hit-0144: a plain copy whose own brain asked another phase is never resumed") {
+    // Owner rc-0144-3 (Trial of Courage): a Moblin and an Iron Knuckle made ours "between moves" kept 'Wait' / 'Sit'
+    // until a hit. As copies their own brains had asked another phase (their wake for our Link, skipped and told);
+    // going on left each brain in a phase its body never entered. Its AI chooses again (the row 149 call) instead.
+    FakeGuest g;
+    const std::int32_t brain = 6;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    auto wait = ActionFromRequest(GameRequest(40, 0));
+    REQUIRE(wait);
+    wait->flags = 0;
+    const auto copy_waiting = [&](Table& t, bool asked_other_phase) {
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({Baba(Role::copy)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(40, kNode), true, false));  // its own AI asks the same move
+        t.Receive(kActor, BossBsa{3, 6, wait, {}});
+        REQUIRE(t.Step(g, false, 0, kMain));
+        REQUIRE(t.Step(g, true, kBlock, kMain));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        if (asked_other_phase) {
+            CHECK(t.OnBrainVerb(kBsa, 9, false, false));  // its wake for our Link: skipped and told
+            CHECK(t.TakeOwnWants().size() == 1);
+        }
+    };
+    {
+        Table t;
+        copy_waiting(t, true);
+        Boss ours = Baba(Role::owner);
+        ours.attacking = false;
+        t.Publish({ours});
+        const auto c = t.Step(g, false, 0, kMain);
+        REQUIRE(c);  // (before the fix: nothing asked, its brain stayed in the skipped phase)
+        CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK(c->x[0] == kBsa);
+        CHECK(c->x[1] == 6u);
+        CHECK(t.Totals().made_ours_brain_elsewhere == 1);
+        bool said = false;
+        for (const std::string& note : t.TakeNotes()) {
+            said = said || note.find("its own brain asked phase 9 as a copy") != std::string::npos;
+        }
+        CHECK(said);
+    }
+    {
+        // Its brain asked the owner's phase again since: it is where its body is, it goes on (resume, as before).
+        Table t;
+        copy_waiting(t, true);
+        CHECK(t.OnBrainVerb(kBsa, 6, false, false));
+        Boss ours = Baba(Role::owner);
+        ours.attacking = false;
+        t.Publish({ours});
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        CHECK(t.Totals().made_ours_brain_elsewhere == 0);
+    }
+    {
+        // No other phase asked (the near rule handed it over): it goes on, as before.
+        Table t;
+        copy_waiting(t, false);
+        Boss ours = Baba(Role::owner);
+        ours.attacking = false;
+        t.Publish({ours});
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        CHECK(t.Totals().made_ours_brain_elsewhere == 0);
+    }
+    CHECK(PlainBrainElsewhere(true, 9, 6));
+    CHECK_FALSE(PlainBrainElsewhere(true, 6, 6));
+    CHECK_FALSE(PlainBrainElsewhere(true, std::nullopt, 6));
+    CHECK_FALSE(PlainBrainElsewhere(false, 9, 6));  // a boss: never judged here
+}
+
 TEST_CASE("native boss: row 361: resumed between moves only when its own AI's LAST ask is the owner's move") {
     // Row 361 (3-player Phantom Ganon hovering in his phase-2 Fly, no light ball, no turn on): a copy's own asks of
     // other moves are skipped and answered as taken. Its AI had asked Fly once (learnt), then his spear (116) or ball
