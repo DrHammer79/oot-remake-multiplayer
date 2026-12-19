@@ -321,7 +321,15 @@ TEST_CASE("title hold: the module keeps A only in a session, until the hold is i
         P::QuestionSeen();
         P::OnScreen(nullptr, &KindNow);
         CHECK(P::TitleHoldOn());
-        CHECK_FALSE(P::TitleHoldPending()); // (seen in force for 2 updates: the answer goes)
+        CHECK(P::TitleHoldPending());       // (fix-title-stuck-quiet-0144: 2 updates under the 1 s floor: not yet)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1050));
+        P::QuestionSeen();
+        P::OnScreen(nullptr, &KindNow);
+        CHECK(P::TitleHoldPending());       // (1 update past the floor)
+        P::QuestionSeen();
+        P::OnScreen(nullptr, &KindNow);
+        CHECK(P::TitleHoldOn());
+        CHECK_FALSE(P::TitleHoldPending()); // (held 1 s and seen in force for 2 updates: the answer goes)
         CHECK(g_calls.load() == calls);     // (nothing let go under the latch: no notify)
         std::uint32_t count = 0;
         {
@@ -422,6 +430,13 @@ TEST_CASE("title hold: the answer waits while actors are made, passes once held 
     P::PagesSeen(2, P::kSystemPageCategory);
     Update();
     CHECK(P::TitleHoldPending());  // (1 update quiet)
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldPending());  // (fix-title-stuck-quiet-0144: quiet, but held under the 1 s floor)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1050));
+    P::PagesSeen(2, P::kSystemPageCategory);
+    Update();
+    CHECK(P::TitleHoldPending());  // (1 update past the floor)
     P::PagesSeen(2, P::kSystemPageCategory);
     Update();
     CHECK_FALSE(P::TitleHoldPending());

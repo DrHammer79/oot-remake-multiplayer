@@ -469,8 +469,14 @@ the game's re-make loop (Npc_Kokiri_006_Child, Npc_Fairy, Npc_Equipment_001 on t
 - A "no menu" read under the open menu shorter than the tail (1 s) keeps the let-go state, the keys and the episode;
   only a menu up after none for longer than the tail starts again. Said once a menu: `coop: pause world: menu kind read
   none under the open menu (strip state S seen N ms ago, menu_open M, pages state P seen N ms ago): let-go state kept`.
-- Order: the answer waits for held-and-quiet: every key this menu let go reads held, and no actor was made in the last
-  1 s (`CoopObjects::MadeLately(kQuietMs)`), for 2 screen updates. Both askers wait: the player's A on System's buttons
+- Order (fix-title-stuck-quiet-0144): the answer waits, for 2 screen updates in a row, until (1) every key this menu
+  let go reads held, (2) HELD FLOOR: they have all read held without a break for at least 1 s (`kHeldFloorUs`; a break,
+  the latch off or a new menu starts it again; with nothing let go, our drive's menu held from its open, it counts from
+  the latch's first update), and (3) no actor was made in the last 1 s (`CoopObjects::MadeLately(kQuietMs)`). The floor
+  decides (the re-make loop stops at the hold at once); the count only catches "keys held but the world still makes
+  actors". The count is always on: the share scan (`Objects::Collect`, every 2 frames in a session) diffs the live
+  actor list against its last good scan (`coop_made_diff.h`; a first scan, a scan more than 500 ms after the last or
+  in another scene only seeds), so a player's game and a test kit with `LICHII_COOP_DEBUG_OBJECTS` take the same path. Both askers wait: the player's A on System's buttons
   and on its question (CoopSceneFlow::KeepMenuPick's second reason, hold_pending) and our drive's answer. 8 s at most
   (`kHoldPendingMaxUs`), then it passes; phase 1's honest cancel and the answered-no-title line stay the net. The
   drive's wait does not use up its own. Under our drive the menu is held from its open, so its wait is normally 0.
