@@ -547,6 +547,51 @@ function New-KitFromDelta([string]$KitDir, [string]$Delta, [string]$From, [strin
 
 # Downloads and checks the changed-files zip ($Delta, Get-KitReleaseDelta: SHA-256, then the signature as for the whole
 # zip) and makes the whole new kit from it under $Work (New-KitFromDelta). Throws why it cannot.
+# A zip unpacked into $Dest with .NET's ZipFile only (fix-kit-no-tar-exe-0144: a PC without System32\tar.exe, removed or
+# an edition without it, threw 'not recognized' at the start and made no puppet pack; .NET's zip is on every PC, so every
+# PC gets the same result). -Member: only the entries under that folder ('a/b'); -Strip: the first n parts of each name
+# dropped (tar's --strip-components). '/' and '\' names alike (Compress-Archive writes '\'). An entry that would land
+# outside $Dest ('..', a drive, a rooted name) fails the whole unpack before anything is written. $Dest must be a fresh
+# folder (absent or empty): files of the zip overwrite only each other there. Returns '' or why.
+# (kit-paths.ps1's own, copied: this file runs alone; kit_zip_test.ps1 keeps the two the same)
+function Get-KitZipError($Err) {
+    $x = $Err.Exception
+    while ($x.InnerException) { $x = $x.InnerException }
+    return "$($x.Message)".Trim()
+}
+
+function Expand-KitZip([string]$Zip, [string]$Dest, [string]$Member = '', [int]$Strip = 0) {
+    try { Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem -ErrorAction Stop } catch { return "this PC has no .NET zip ($($_.Exception.Message))" }
+    if ((Test-Path -LiteralPath $Dest) -and @(Get-ChildItem -LiteralPath $Dest -Force -ErrorAction SilentlyContinue).Count) { return "$Dest is not empty" }
+    $root = [System.IO.Path]::GetFullPath($Dest).TrimEnd('\') + '\'
+    $m = $Member.Replace('\', '/').Trim('/')
+    try { $z = [System.IO.Compression.ZipFile]::OpenRead($Zip) } catch { return "$(Split-Path -Leaf $Zip) is not a readable zip ($(Get-KitZipError $_))" }
+    try {
+        $todo = New-Object System.Collections.Generic.List[object]
+        foreach ($e in $z.Entries) {
+            $name = $e.FullName.Replace('\', '/')
+            if ($m -and $name -ne $m -and -not $name.StartsWith("$m/", [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($name.StartsWith('/') -or $name -match '(^|/)\.\.(/|$)|:') { return "$(Split-Path -Leaf $Zip) has an entry outside its folder ($($e.FullName))" }
+            $parts = @($name.Split('/') | Where-Object { $_ -ne '' -and $_ -ne '.' })
+            if ($parts.Count -le $Strip) { continue }
+            $rel = ($parts[$Strip..($parts.Count - 1)]) -join '\'
+            $full = [System.IO.Path]::GetFullPath((Join-Path $root $rel))
+            if (-not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { return "$(Split-Path -Leaf $Zip) has an entry outside its folder ($($e.FullName))" }
+            $todo.Add(@($e, $full, $name.EndsWith('/')))
+        }
+        if ($m -and -not $todo.Count) { return "$(Split-Path -Leaf $Zip) has no $m/" }
+        New-Item -ItemType Directory -Force -Path $root | Out-Null
+        foreach ($t in $todo) {
+            if ($t[2]) { [void][System.IO.Directory]::CreateDirectory($t[1]); continue }
+            [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($t[1]))
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($t[0], $t[1], $true)
+        }
+        return ''
+    } catch {
+        return "unpacking $(Split-Path -Leaf $Zip) failed ($(Get-KitZipError $_))"
+    } finally { $z.Dispose() }
+}
+
 function Get-KitDeltaKit([string]$KitDir, $Delta, [string]$From, [string]$To, [string]$Work) {
     $zip = Join-Path $Work "changed-$To.zip"
     Get-KitDownload $Delta.Sum "$zip.sha256"
@@ -560,13 +605,8 @@ function Get-KitDeltaKit([string]$KitDir, $Delta, [string]$From, [string]$To, [s
     try {
         $d = Join-Path $Work 'changed'
         New-Item -ItemType Directory -Force -Path $d | Out-Null
-        $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-        if (Test-Path -LiteralPath $tar) {
-            & $tar -x -f $zip -C $d
-            if ($LASTEXITCODE -ne 0) { throw "it does not unpack (tar $LASTEXITCODE)" }
-        } else {
-            Expand-Archive -LiteralPath $zip -DestinationPath $d
-        }
+        $uz = Expand-KitZip $zip $d
+        if ($uz) { throw "it does not unpack ($uz)" }
         $k = Join-Path $Work 'changed-kit'
         New-Item -ItemType Directory -Force -Path $k | Out-Null
         $made = New-KitFromDelta $KitDir $d $From $To $k
@@ -2109,13 +2149,8 @@ function Invoke-KitUpdate {
             try {
                 $unpacked = Join-Path $work 'kit'
                 New-Item -ItemType Directory -Force -Path $unpacked | Out-Null
-                $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-                if (Test-Path -LiteralPath $tar) {
-                    & $tar -x -f $zip -C $unpacked
-                    if ($LASTEXITCODE -ne 0) { throw "Unpacking failed (tar $LASTEXITCODE). Nothing changed." }
-                } else {
-                    Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
-                }
+                $uz = Expand-KitZip $zip $unpacked
+                if ($uz) { throw "Unpacking failed ($uz). Nothing changed." }
                 $newKit = Get-KitUnpackedRoot $unpacked
                 if (-not (Test-KitFolder $newKit)) { throw 'The release zip holds no kit. Nothing changed.' }
                 $why = Test-KitNewKit $newKit

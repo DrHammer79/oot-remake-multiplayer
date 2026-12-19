@@ -900,6 +900,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Kit batch module path tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_psmodulepath_test.ps1
+      - name: Kit zip unpack tests (.NET only, no tar.exe)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_zip_test.ps1
       - name: Kit updater tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/update_test.ps1
       - name: Kit changed-files update tests
