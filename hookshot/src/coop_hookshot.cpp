@@ -6143,6 +6143,15 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                     x[0] = CoopBossNative::addr::kActionTaken;
                     return 1;
                 }
+                // fix-epona-seat-ride-command-0144: a copy seated on its horse copy is not falling (its own Fall,
+                // SlippingDown, Slide answered as taken while seated; the bit is never set with the horse seat off).
+                if (const auto seat_ask = CoopNativeGuard::Seated(copy) ? CoopBossNative::ActionFromRequest(r)
+                                                                         : std::nullopt;
+                    seat_ask && CoopNativeGuard::CopySeatedSkipsVerb(copy, seat_ask->verb)) {
+                    CoopNativeGuard::NoteCopySeatedVerbSkipped(copy, seat_ask->verb);
+                    x[0] = CoopBossNative::addr::kActionTaken;
+                    return 1;
+                }
             }
         }
         // Row 461 (design-fix-460-461; owner: "When I first lifted the other player the player voided out."): our Link
