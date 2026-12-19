@@ -1,6 +1,6 @@
 coop: v4 PR 9: player.input, pad ownership and the key claim for built-in Rust mods
 
-Base: Longshot v4.1.0 (73526462e) + patches-v4 0001-0070. Apply with: git apply hookshot/patches-v4/0071-coop-v4-hook-api-9.patch
+Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0070. Apply with: git apply hookshot/patches-v4/0071-coop-v4-hook-api-9.patch
 
 design-longshot-hook-api r15, section 8 row 9 (built by build-hook-api-prs-0144-2), on PR 8's named hooks (0070).
 - game-sites named.rs: the named hook player.input (a filter at the Player component's pad read, its four sites
@@ -23,10 +23,10 @@ No co-op behaviour changes while no built-in mod claims: the byte is 0 and the m
 pad split run as before.
 
 diff --git a/game/crates/api/src/services/mod.rs b/game/crates/api/src/services/mod.rs
-index aa83dd4af..c9d1ea757 100644
+index 0f5b1cc75..38a671a67 100644
 --- a/game/crates/api/src/services/mod.rs
 +++ b/game/crates/api/src/services/mod.rs
-@@ -71,6 +71,7 @@ pub mod models;
+@@ -76,6 +76,7 @@ pub mod models;
  pub mod mods_host;
  pub mod native;
  pub mod native_hooks;
@@ -485,10 +485,10 @@ index 000000000..e3ad45d23
 +    }
 +}
 diff --git a/game/crates/host-sys/src/lib.rs b/game/crates/host-sys/src/lib.rs
-index 9daf74035..cc8898b38 100644
+index b09aa36b1..cb365e356 100644
 --- a/game/crates/host-sys/src/lib.rs
 +++ b/game/crates/host-sys/src/lib.rs
-@@ -134,6 +134,8 @@ pub mod options;
+@@ -142,6 +142,8 @@ pub mod options;
  /// host/pad_sdl.c). The host has buttons by the HID's bits and sticks of -32767 to 32767; [`Pad`] is the API's: its
  /// buttons in the API's order ([`HID_BITS`] maps them) and its sticks -1 to 1.
  pub mod input;
