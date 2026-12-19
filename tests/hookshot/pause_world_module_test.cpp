@@ -1229,6 +1229,7 @@ TEST_CASE("title hold: a yes, the close fade reads no menu then the menu again: 
     const Session session = Fresh();
     AddOtherHold();
     UpToTheQuestion();
+    ClearLines();                               // (an earlier test's 'answered yes' lines in this process)
     P::QuestionSeen();
     P::AnswerSeen(P::Answer::kYes);
     Update();
