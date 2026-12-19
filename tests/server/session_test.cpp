@@ -4992,6 +4992,77 @@ TEST_CASE("row 138(8): an area claim by two players stays with the owner, and wh
   CHECK(messages_to<HandoverAsk>(h, 1)[0] == HandoverAsk{placed(7), 0, 2});
 }
 
+// fix-owner-bounce-0144 (log keep-ip28-owner-bounce): a Deku Baba both players stand 3 m from. Each game's own
+// copy wants to bite its own Link and flags targeting (put-back / brain ask -> ChaseStep) every tick.
+namespace {
+// Runs the session `span` in 1 s steps; each step the players in `flagging` say targeting, the others plain present.
+void claims_for(OwnerHarness& h, std::uint64_t span, const std::vector<std::uint8_t>& flagging,
+                const std::vector<std::uint8_t>& plain) {
+  for (std::uint64_t done = 0; done < span; done += kSecond) {
+    for (const auto p : flagging) h.receive(p, chasing_in("Field", {placed(7)}), kChannelOwnership);
+    for (const auto p : plain) h.receive(p, present_in("Field", {placed(7)}), kChannelOwnership);
+    h.run(kSecond);
+  }
+}
+}  // namespace
+
+TEST_CASE("fix-owner-bounce-0144: an enemy biting its owner's Link stays with it while the owner flags it") {
+  // (a) The owner's game says it plain (the old client: no flag for a rooted enemy past its wake): 2's claim moves it.
+  {
+    OwnerHarness h;
+    h.stand(1, 3);
+    h.stand(2, 3);
+    h.run(4 * kSecond);
+    h.clear();
+    claims_for(h, 3 * kSecond, {2}, {1});
+    REQUIRE(messages_to<HandoverAsk>(h, 1).size() == 1);
+    CHECK(messages_to<HandoverAsk>(h, 1)[0] == HandoverAsk{placed(7), 0, 2});
+  }
+  // (b) The owner flags it every tick (its enemy attacks its Link): no change over 120 s.
+  OwnerHarness h;
+  h.stand(1, 3);
+  h.stand(2, 3);
+  h.run(4 * kSecond);
+  h.clear();
+  claims_for(h, 120 * kSecond, {1, 2}, {});
+  CHECK(h.asks() == 0);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+
+  // (c) The owner stops (its Link walked off): one change once its fight lock ran out, not before.
+  claims_for(h, quiet_config().fight_lock_us - 2 * kSecond, {2}, {1});
+  CHECK(h.asks() == 0);
+  claims_for(h, 4 * kSecond, {2}, {1});
+  REQUIRE(messages_to<HandoverAsk>(h, 1).size() == 1);
+  CHECK(messages_to<HandoverAsk>(h, 1)[0] == HandoverAsk{placed(7), 0, 2});
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  // The new owner flags its enemy biting its Link; 1's copy still claims: it stays with 2.
+  h.clear();
+  claims_for(h, 120 * kSecond, {1, 2}, {});
+  CHECK(h.asks() == 0);
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+}
+
+TEST_CASE("fix-owner-bounce-guard-0144: the owner's enemy attacking another player's body goes to that player") {
+  // Issue 150 (docs/objects.md): 1's enemy picks 2's body in 1's game; its attack there does nothing. 1's guard holds
+  // its fight flag back (plain present), 2's copy claims: the chase rule hands it to 2 as before the bounce fix.
+  OwnerHarness h;
+  h.stand(1, 3);
+  h.stand(2, 3);
+  h.run(4 * kSecond);
+  h.clear();
+  claims_for(h, 3 * kSecond, {2}, {1});
+  REQUIRE(messages_to<HandoverAsk>(h, 1).size() == 1);
+  CHECK(messages_to<HandoverAsk>(h, 1)[0] == HandoverAsk{placed(7), 0, 2});
+  h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
+  REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+  // 2's game fights its own Link and flags it; 1's copy still claims: it stays with 2.
+  h.clear();
+  claims_for(h, 120 * kSecond, {1, 2}, {});
+  CHECK(h.asks() == 0);
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+}
+
 TEST_CASE("report 37: an enemy is not handed back to the player who just gave it up for handover_back_us") {
   OwnerHarness h;
   h.stand(1, 34);

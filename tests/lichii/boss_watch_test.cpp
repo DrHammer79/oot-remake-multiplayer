@@ -2,6 +2,8 @@
 // bsc-watch (design-boss-sync-complete phase 1): the boss watch's rules (coop_boss_watch.h).
 #include <doctest/doctest.h>
 
+#include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -590,4 +592,48 @@ TEST_CASE("boss ask: a rise with its requests, one line") {
         CHECK(a.Pending() == 0);
         CHECK(a.Step(kT + kAskWindowUs * 2).empty());
     }
+}
+
+TEST_CASE("boss watch: fix-owner-bounce-guard-0144, SlotZeroActor reads slot 0's live actor, 0 for none, nullopt on a failed read") {
+    namespace A = CoopBossWatch::aim_addr;
+    constexpr std::uint64_t actor = 0x1000, table = 0x2000, target = 0x3000, record = 0x4000;
+    constexpr std::uint64_t link = 0x5000, body = 0x6000;
+    std::map<std::uint64_t, std::uint64_t> mem{{actor + A::kActorComponents, table},
+                                               {table + A::kComponentTarget, target},
+                                               {target + A::kSlots + A::kSlotKind, A::kKindActor},
+                                               {target + A::kSlots + A::kSlotLinkRecord, record},
+                                               {target + A::kSlots + A::kSlotLinkGeneration, 7},
+                                               {record + A::kRecordGeneration, 7},
+                                               {record + A::kRecordActor, body}};
+    const auto read = [&mem](std::uint64_t at, void* out, std::size_t size) {
+        const auto it = mem.find(at);
+        if (it == mem.end()) return false;
+        std::memcpy(out, &it->second, size);  // little-endian: the low bytes
+        return true;
+    };
+    const std::vector<CoopBossWatch::AimBody> bodies{{body, 0, 2, false}};
+    std::uint8_t player = 0;
+    // Kind 2, live: player 2's body (a puppet), or our Link.
+    REQUIRE(CoopBossWatch::SlotZeroActor(actor, read) == body);
+    CHECK(CoopBossWatch::Classify(body, link, bodies, &player) == CoopBossWatch::AimWho::puppet);
+    CHECK(player == 2);
+    mem[record + A::kRecordActor] = link;
+    REQUIRE(CoopBossWatch::SlotZeroActor(actor, read) == link);
+    CHECK(CoopBossWatch::Classify(link, link, bodies, &player) == CoopBossWatch::AimWho::ours);
+    // Kind 2, stale generation: no actor.
+    mem[record + A::kRecordGeneration] = 8;
+    CHECK(CoopBossWatch::SlotZeroActor(actor, read) == std::uint64_t{0});
+    mem[record + A::kRecordGeneration] = 7;
+    mem[target + A::kSlots + A::kSlotLinkGeneration] = 0xffffffffu;
+    CHECK(CoopBossWatch::SlotZeroActor(actor, read) == std::uint64_t{0});
+    mem[target + A::kSlots + A::kSlotLinkGeneration] = 7;
+    // Kind 1 (a place): no actor.
+    mem[target + A::kSlots + A::kSlotKind] = 1;
+    CHECK(CoopBossWatch::SlotZeroActor(actor, read) == std::uint64_t{0});
+    mem[target + A::kSlots + A::kSlotKind] = A::kKindActor;
+    // A read that fails: nullopt (unread), for the slot and for the record.
+    mem.erase(record + A::kRecordActor);
+    CHECK_FALSE(CoopBossWatch::SlotZeroActor(actor, read).has_value());
+    mem.erase(actor + A::kActorComponents);
+    CHECK_FALSE(CoopBossWatch::SlotZeroActor(actor, read).has_value());
 }
