@@ -1354,9 +1354,13 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         if (const auto at = PlaceOf(guest, link)) candidates.push_back({0, *at, true});
         for (const auto& b : bodies) {
             // Only a real-Player copy wearing their look (NativeDressedActor): never a pack puppet, a _Pvp donor or a
-            // parked body (design 4.4).
-            if (!b.real || (b.player < 32 && (unfightable >> b.player & 1u) != 0)) continue;
-            if (const auto at = PlaceOf(guest, b.actor)) candidates.push_back({b.player, *at, true});
+            // body parked away (design 4.4). design-boss-target-all-0151 T1: placed by their sampled place while it is
+            // shown or kept in place for the fight (FIGHT KEEP), so their action frames no longer drop them.
+            if (!b.real) continue;
+            const bool away = b.player < 32 && (unfightable >> b.player & 1u) != 0;
+            if (const auto c = CoopBossAim::FromPlace(b.player, away, CoopPuppet::FightCandidatePlace(b.player))) {
+                candidates.push_back(*c);
+            }
         }
         // design-boss-darklink-morpha-0144 C1: a land-only boss (Morpha): swimmers are no candidates; her attack keys
         // hold her pick through an attack and keep our Link in the Spin (grab).
@@ -1547,6 +1551,18 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
         signs = aim_signs;
         attacks = aim_attacks;
         copies = aim_copies;
+    }
+    {
+        // design-boss-target-all-0151 T1 (FIGHT KEEP): where steered bosses fight here, ours and copies of others', for
+        // the puppet side's park (a remote player in that area keeps their real Player at their place).
+        std::vector<CoopPuppet::Vec3> fight;
+        for (const auto* list : {&bosses, &copies}) {
+            for (const auto& [key, name] : *list) {
+                if (!CoopBossAim::Steered(name)) continue;
+                if (const auto at = PlaceOf(guest, key)) fight.push_back(*at);
+            }
+        }
+        CoopPuppet::SetFightPlaces(std::move(fight));
     }
     // Phase 1, copy side: the owner's boss hit our Link's real-Player copy in its game: our own game takes that hit
     // (its shield, i-frames and fairy are its own: HurtOurLink, as a PvP hit).
