@@ -1284,6 +1284,12 @@ class Kit(unittest.TestCase):
         ]:
             self.assertEqual(pr.line_kind(line), "problem", line)
 
+    def test_filter40_solo_chat_note(self):
+        for line in ["[hos host] coop: chat not sent (no session: Solo); the box stays open","[hos host] coop: chat not sent (co-op off: a code mod); the box stays open"]:
+            self.assertEqual(pr.line_kind(line), "", line)
+        for line in ["[hos host] coop: chat not sent (client reconnecting); the box stays open","[hos host] coop: chat not sent (the line was refused); the box stays open"]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+
     def test_filter28_designed_notes(self):
         for line in [
             "[hos host] coop: horse hit: horse copy hit (P2's Epona, counted 4): not sent: not ours (an enemy's or another player's) (3 so far)",
