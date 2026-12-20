@@ -133,6 +133,8 @@ struct Seen {
     // Issue 150: a boss's other AS slots (Gohma's eye guard, eyelids),
     // read only for bosses (IsBoss); empty otherwise.
     std::vector<coop::protocol::SlotAnimation> slots;
+    // design-boss-copy-smooth-0151 S1: a boss's play count per slot (slot 0, then one per `slots`); empty otherwise.
+    std::vector<std::uint8_t> anim_plays;
     // Native boss sync (coop_boss_native.h): a boss's BSA component
     // (0 when not read) and, for one of ours, its brain and action verbs as
     // our game last set them (sent in its samples).
@@ -273,11 +275,39 @@ struct PlayWish {
     // enemy-sync phase 6: a boss's or its part's copy. Gated as a plain one (GatesCopy); its own stun plays through
     // the gate and is not covered (keep_own_stun) until Sync::BossStunPasses's bound, then neither (Pass::none).
     bool boss = false;
+    // design-boss-copy-smooth-0151 S1: the owner's play count of this slot (-1: not sent) and the owner it is
+    // counted by (a new owner's count starts its own: never a replay by itself).
+    std::int32_t play_count = -1;
+    std::uint8_t owner = 0;
 };
 
 // The frame of an animation `age_us` after it showed `frame` at `rate`
 // (30 game frames a second); never below 0.
 float FrameAfter(float frame, float rate, std::int64_t age_us);
+
+// design-boss-copy-smooth-0151 S1: whether the Mover plays `p` again on a copy whose slot already shows its name:
+// the owner's play count of that slot moved since `seen` (the owner and count last played or seen; updated here),
+// counted by the same owner, and the copy's own slot did not just start it (`slot_started`: its playing frame,
+// within kFreshPlayFrames: no second start). A count seen first, or a new owner's, is only noted.
+inline constexpr float kFreshPlayFrames = 2.0f;
+bool OwnerPlayedAgain(std::pair<std::uint8_t, std::int32_t>& seen, const PlayWish& p,
+                      std::optional<float> slot_started);
+
+// The frame a copy is shown at for wish `p`, `since_us` after the Mover's wish list was made.
+float WishFrame(const PlayWish& p, std::int64_t since_us);
+
+// The Mover's frame check for a copy whose slot already shows `p.name` (coop_objects.cpp): the frame to set now,
+// if any. `frame`: WishFrame's; `copy_frame`: the copy's slot frame (+0x10c for a play_frame wish, +0xe8 else;
+// none: unreadable). A play_frame wish (townspeople, enemies, and since design-boss-copy-smooth-0151 P1 bosses and
+// their parts, every slot) is set at most once a second per `key` (copy and slot) through `resync` (jitter-b);
+// any other (chests, doors) whenever it is more than kFrameSlack off.
+struct CopyFrameCheck {
+    std::optional<float> set;
+    float gap = 0.0f;
+    bool gave_up = false;  // its sets did not take: left to its own playback (log once)
+};
+CopyFrameCheck CheckCopyFrame(const PlayWish& p, std::uint64_t key, float frame, std::optional<float> copy_frame,
+                              std::uint64_t now_ms, CoopNpcAnim::Resync& resync);
 
 // deku-visuals-b: a chest's own opening command, the lid opening (read from
 // the romfs: AS/Obj_TBox_A_01 has "FrontOpenSmall", AS/Obj_TBox_A_02
@@ -321,6 +351,9 @@ Mat3 MatOf(const coop::protocol::Quat& q);
 // A pose to write into a copy (+0x31c and +0x328).
 struct PoseWrite {
     std::uint64_t address = 0;
+    // design-boss-copy-smooth-0151 S5: drawn past its newest sample (extrapolated), and so while it moves (starved).
+    bool past_newest = false;
+    bool starved = false;
     coop::protocol::Vec3 position{};
     // jitter-b (coop_follow.h): how fast `position` moves, metres a second (unset: still).
     std::optional<coop::protocol::Vec3> velocity;
@@ -989,10 +1022,11 @@ bool OnBrainPath(std::string_view name);
 
 // enemy-anim-b: an actor whose slot 0 is sent and set by its playing frame
 // (AS slot +0x10c, what the game's getter 0x37b5e70 reads): townspeople
-// (Npc_), shared animals (Animal_, row 386) and enemies (Enemy_) other than bosses. Slot +0xe8 is not the
+// (Npc_), shared animals (Animal_, row 386) and enemies (Enemy_). Slot +0xe8 is not the
 // playing frame: enemy copies started each animation 8 to 15 frames in and
 // their frame was never corrected (owner's Deku Tree run, 2026-11-14).
-// Bosses keep +0xe8 for all their slots (issue 150, tested that way).
+// design-boss-copy-smooth-0151 P1: bosses, their parts and mini-bosses (IsBossOrPart) too, for all their slots
+// (issue 150's other slots: their own loops, Sync::Plays); LICHII_COOP_BOSS_PLAY_FRAME=0 keeps them on +0xe8.
 bool PlaysByFrame(std::string_view name);
 // jitter-b / issue 239: a copy whose place the Mover follows each game frame (coop_follow.h) by the
 // velocity it came with: townspeople (Npc_) and every enemy (Enemy_: plain, mid-boss, boss and their parts),
@@ -2210,6 +2244,7 @@ private:
         std::vector<coop::protocol::SlotAnimation> slots;  // issue 150
         std::optional<coop::protocol::ObjectLook> look;     // row 344: none: the owner's model shows no stun
         std::optional<coop::protocol::StatusLook> status;   // design-enemy-status-looks P1: none: no condition
+        std::vector<std::uint8_t> anim_plays;               // design-boss-copy-smooth-0151 S1 (component 41)
     };
     struct Object {
         coop::protocol::ObjectId id;
@@ -2221,6 +2256,7 @@ private:
         std::optional<Mat3> rotation;
         std::optional<coop::protocol::Animation> animation;
         std::vector<coop::protocol::SlotAnimation> slots;  // issue 150: a boss's, as last read
+        std::vector<std::uint8_t> anim_plays;              // design-boss-copy-smooth-0151 S1: ours, as last read
         std::optional<coop::protocol::BossBsa> bsa;         // native boss sync: ours, as last read
         std::optional<bool> attacking;                       // boss turns: its game's Attack attribute (Seen)
         std::optional<bool> aims_at_other;                   // fix-owner-bounce-guard-0144 (Seen)
@@ -2391,6 +2427,8 @@ private:
         bool npc = false;                       // Npc_: claimed by our event (issue 200)
         bool play_frame = false;                // PlaysByFrame
         CoopNpcAnim::Loop frame_loop;           // its owner's animation loop, from the samples (play_frame)
+        // design-boss-copy-smooth-0151 P1: a boss's other slots' loops (slot index, loop), from the samples.
+        std::vector<std::pair<std::uint8_t, CoopNpcAnim::Loop>> slot_loops;
         std::uint64_t event_until = 0;          // flagged by our event until then
         std::uint64_t own_event_until = 0;      // ... by our own Link's event (S2: sent as object_state::in_event)
         std::uint64_t owner_event_until = 0;    // a copy: its owner's samples say its owner's event binds it (S2)

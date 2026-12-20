@@ -1169,6 +1169,9 @@ Error check_object_state(const ObjectState& s) {
   }
   if (s.shooter_body) COOP_TRY(check_shooter_bodies(*s.shooter_body));  // design-ganon-copy-shots-0144
   if (s.shot_look && *s.shot_look > 0x0f) return Error::bad_value;    // design-trial-weapon-looks-0144 P5
+  if (s.anim_plays && (s.anim_plays->empty() || s.anim_plays->size() > 1 + kMaxObjectSlots)) {
+    return Error::bad_value;  // design-boss-copy-smooth-0151 S1
+  }
   if (s.shooter) {
     if (s.shooter->recent.size() > kMaxBossShooterCalls) return Error::bad_value;
     std::uint32_t before = 0;
@@ -1387,6 +1390,12 @@ void write_object_state(const ObjectState& s, Writer& w) {
     });
   }
   if (s.shot_look) component(ObjectComponent::shot_look, [&] { w.u8(*s.shot_look); });  // weapon looks P5
+  if (s.anim_plays) {  // design-boss-copy-smooth-0151 S1
+    component(ObjectComponent::anim_plays, [&] {
+      w.u8(static_cast<std::uint8_t>(s.anim_plays->size()));
+      for (const std::uint8_t n : *s.anim_plays) w.u8(n);
+    });
+  }
   if (s.shooter_body) {
     component(ObjectComponent::shooter_body, [&] {  // design-ganon-copy-shots-0144
       w.u8(static_cast<std::uint8_t>(s.shooter_body->recent.size()));
@@ -2650,6 +2659,14 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
         o.index = static_cast<std::int32_t>(index);
         for (std::size_t k = 0; k < BossShooterTailOnWire(o.kind); ++k) COOP_READ(c.u8(o.tail[k]));
       }
+      return Error::none;
+    }
+    case ObjectComponent::anim_plays: {  // design-boss-copy-smooth-0151 S1
+      std::uint8_t count = 0;
+      COOP_READ(c.u8(count));
+      if (count == 0 || count > 1 + kMaxObjectSlots) return Error::bad_value;
+      auto& plays = s.anim_plays.emplace(count);
+      for (std::uint8_t& n : plays) COOP_READ(c.u8(n));
       return Error::none;
     }
     case ObjectComponent::shot_look:  // design-trial-weapon-looks-0144 P5

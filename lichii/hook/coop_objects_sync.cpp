@@ -26,6 +26,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>  // std::getenv (BossPlaysByFrame)
+#include <limits>
 #include <tuple>
 #include <type_traits>
 
@@ -702,11 +704,67 @@ void TestHitWatch::Forget(std::uint64_t component) {
     std::erase_if(entries_, [&](const TestHitEntry& e) { return e.component == component; });
 }
 
+static bool BossPlaysByFrame() {
+    // design-boss-copy-smooth-0151 P1 fallback for one release: LICHII_COOP_BOSS_PLAY_FRAME=0 is the old +0xe8 path.
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_BOSS_PLAY_FRAME");
+        return v == nullptr || std::string_view(v) != "0";
+    }();
+    return on;
+}
+
 bool PlaysByFrame(std::string_view name) {
     // Row 386: shared animals too (a Cucco, the pond's fish). By slot +0xe8 a copy's 'Lifted' started 8 to 15
     // frames in (owner rc4 game-out-A: 'plays 'Lifted' at frame 8.4 .. 15.2'), as enemies' did before enemy-anim-b.
-    return name.starts_with("Npc_") || name.starts_with("Animal_") ||
-           (name.starts_with("Enemy_") && !IsBossOrPart(name));
+    // design-boss-copy-smooth-0151 P1: bosses, their parts and mini-bosses too (IsBossOrPart), every slot. On +0xe8
+    // (not the playing frame) their copies were seeked on every sample (host Barinade copy: 603 frame sets in one
+    // summary; the guest's King Dodongo replayed at frames 3-7 each move): a pose sliding along or snapping back to
+    // its start ("gliding and spazzing out"), and the AS events that open their weak points never reached.
+    if (IsBossOrPart(name)) {
+        return BossPlaysByFrame();
+    }
+    return name.starts_with("Npc_") || name.starts_with("Animal_") || name.starts_with("Enemy_");
+}
+
+bool OwnerPlayedAgain(std::pair<std::uint8_t, std::int32_t>& seen, const PlayWish& p,
+                      std::optional<float> slot_started) {
+    if (p.play_count < 0) {
+        return false;
+    }
+    const bool moved = seen.first == p.owner && seen.second >= 0 && seen.second != p.play_count;
+    seen = {p.owner, p.play_count};
+    return moved && !(slot_started && *slot_started <= kFreshPlayFrames);
+}
+
+float WishFrame(const PlayWish& p, std::int64_t since_us) {
+    return p.play_frame ? CoopNpcAnim::Wrapped(FrameAfter(p.frame, p.run < 0.0f ? p.rate : p.run, since_us), p.loop)
+                        : FrameAfter(p.frame, p.rate, since_us);
+}
+
+CopyFrameCheck CheckCopyFrame(const PlayWish& p, std::uint64_t key, float frame, std::optional<float> copy_frame,
+                              std::uint64_t now_ms, CoopNpcAnim::Resync& resync) {
+    CopyFrameCheck out;
+    if (!p.play_frame) {
+        // Chests and doors (one-shot wishes): set whenever more than the slack off, as before.
+        if (copy_frame && std::fabs(*copy_frame - frame) <= CoopNpcAnim::kFrameSlack) {
+            return out;
+        }
+        out.set = frame;
+        return out;
+    }
+    // Row 413: put only where it is a place in the animation; else its own playback runs.
+    const std::optional<float> to_set = CoopNpcAnim::FrameToSet(frame, p.loop);
+    if (!to_set) {
+        return out;
+    }
+    out.gap = copy_frame ? CoopNpcAnim::CopyGap(*copy_frame, *to_set, p.loop) : std::numeric_limits<float>::infinity();
+    // jitter-b: at most once a second per copy and slot, and not again while sets do not take.
+    const auto verdict = resync.Check(key, p.name, out.gap, now_ms);
+    out.gave_up = verdict == CoopNpcAnim::Resync::Verdict::give_up;
+    if (verdict == CoopNpcAnim::Resync::Verdict::set) {
+        out.set = to_set;
+    }
+    return out;
 }
 
 // Row 392 (review): a copy is shown up to ShowDelay::kMaxUs (+ its owner's copy extra, coop_copy_delay.h) late; the samples kept (sent at most every
@@ -2649,6 +2707,9 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     if (!o.slots.empty()) {
         state.slots = o.slots;  // issue 150: a boss's eye guard and the like
     }
+    if (!o.anim_plays.empty()) {
+        state.anim_plays = o.anim_plays;  // design-boss-copy-smooth-0151 S1
+    }
     if (o.bsa) {
         state.bsa = o.bsa;  // native boss sync: a boss's brain and action verbs
     }
@@ -3444,6 +3505,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             o.own_hit_at = now_us;  // design-deku-scrubs-231-0144 (OwnHitWithin)
         }
         o.slots = s.slots;
+        o.anim_plays = s.anim_plays;  // design-boss-copy-smooth-0151 S1
         o.bsa = s.bsa;
         o.variants = s.variants;
         o.orders = s.orders;
@@ -4014,6 +4076,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.rotation = s->rotation;
         o.animation = s->animation;
         o.slots = s->slots;
+        o.anim_plays = s->anim_plays;  // design-boss-copy-smooth-0151 S1
         o.bsa = s->bsa;
         o.variants = s->variants;
         o.orders = s->orders;
@@ -5936,6 +5999,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // new owner's first state is the one the copy starts from.
             o->received.clear();
             o->received_seed = false;
+            // design-boss-copy-smooth-0151 S4: the new owner's animation loops are learned anew from its samples.
+            o->frame_loop = {};
+            o->slot_loops.clear();
             if (owner->owner != self && owner->owner != 0 && before != 0) {
                 // Row 392: a copy of the new owner's starts where it stands here now (as last read: where it is
                 // drawn), stamped as late as the new owner's copies are shown, so it is still held there and
@@ -6099,12 +6165,28 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                                            sample->state.velocity, sample->state.animation,
                                            sample->state.slots.value_or(
                                                std::vector<proto::SlotAnimation>{}),
-                                           sample->state.look, sample->state.status});
+                                           sample->state.look, sample->state.status,
+                                           sample->state.anim_plays.value_or(std::vector<std::uint8_t>{})});
                     while (o->received.size() > kKeepSamples) {
                         o->received.pop_front();
                     }
                     if (const auto& a = o->received.back().animation; o->play_frame && a) {
                         o->frame_loop.See(a->name, a->frame);  // coop_npc_anim.h
+                    }
+                    // design-boss-copy-smooth-0151 P1: a boss's other slots, each with its own loop.
+                    for (const proto::SlotAnimation& s : o->received.back().slots) {
+                        if (!o->play_frame || s.animation.name.empty()) {
+                            continue;
+                        }
+                        auto it = std::find_if(o->slot_loops.begin(), o->slot_loops.end(),
+                                               [&s](const auto& l) { return l.first == s.slot; });
+                        if (it == o->slot_loops.end()) {
+                            if (o->slot_loops.size() >= proto::kMaxObjectSlots) {
+                                continue;
+                            }
+                            it = o->slot_loops.insert(o->slot_loops.end(), {s.slot, CoopNpcAnim::Loop{}});
+                        }
+                        it->second.See(s.animation.name, s.animation.frame);
                     }
                 }
             }
@@ -7024,7 +7106,9 @@ void Sync::Poses(std::uint64_t now_us, std::vector<PoseWrite>& out) const {
             (*last.velocity)[0] * (*last.velocity)[0] + (*last.velocity)[1] * (*last.velocity)[1] +
                     (*last.velocity)[2] * (*last.velocity)[2] > kCopyMovingSq) {
             CoopCopyDelay::Instance().Show(owner->second.player, t > last.time, now_us);
+            w.starved = t > last.time;  // design-boss-copy-smooth-0151 S5
         }
+        w.past_newest = t > last.time;
         if (t >= last.time) {
             const float ahead =
                 static_cast<float>(std::min(t - last.time, kExtrapolateUs)) / 1e6f;
@@ -7282,6 +7366,10 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
                                                           -behind, static_cast<std::int64_t>(kExtrapolateUs));
         out.push_back({address, wanted->name, rate, FrameAfter(wanted->frame, rate, age),
                        last.time, 0, {}});
+        if (!last.anim_plays.empty()) {  // design-boss-copy-smooth-0151 S1
+            out.back().play_count = last.anim_plays[0];
+            out.back().owner = owner->second.player;
+        }
         if (o.play_frame) {
             // Townspeople and enemies (coop_npc_anim.h): the playing frame,
             // run on as fast as the owner's last two samples show it running.
@@ -7329,6 +7417,32 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
                                 : 1.0f;
             out.push_back({address, s.animation.name, r, FrameAfter(s.animation.frame, r, age),
                            last.time, s.slot, {}});
+            if (const auto index = static_cast<std::size_t>(&s - last.slots.data()) + 1;
+                index < last.anim_plays.size()) {  // design-boss-copy-smooth-0151 S1
+                out.back().play_count = last.anim_plays[index];
+                out.back().owner = owner->second.player;
+            }
+            if (o.play_frame) {
+                // design-boss-copy-smooth-0151 P1: every other slot by its playing frame too (the owner sends +0x10c
+                // for them), inside its own loop, run as fast as its last two samples show it running.
+                PlayWish& wish = out.back();
+                wish.play_frame = true;
+                wish.boss = true;
+                const auto loop = std::find_if(o.slot_loops.begin(), o.slot_loops.end(),
+                                               [&s](const auto& l) { return l.first == s.slot; });
+                wish.loop = loop == o.slot_loops.end() ? 0.0f : loop->second.Length();
+                wish.run = r;
+                if (o.received.size() >= 2) {
+                    const Received& before = o.received[o.received.size() - 2];
+                    for (const proto::SlotAnimation& b : before.slots) {
+                        if (b.slot == s.slot && b.animation.name == s.animation.name) {
+                            wish.run = CoopNpcAnim::SeenRate(b.animation.frame, before.time, s.animation.frame,
+                                                             last.time, r);
+                        }
+                    }
+                }
+                wish.frame = CoopNpcAnim::Wrapped(FrameAfter(s.animation.frame, wish.run, age), wish.loop);
+            }
         }
     }
 }

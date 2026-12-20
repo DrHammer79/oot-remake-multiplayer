@@ -6087,7 +6087,8 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // inside our own game call (RunCalls' OwnCall, synchronous on this thread: t_own_call) and goes on. Its own
         // plain stun still plays (the N4 fallback; phase 4 keeps it uncovered: CoversOwnReaction). Fast: `slot`
         // first, then one load with no copies.
-        if (slot == 0 && x[0] != 0 && CoopCopyGate::TheTable().Count() != 0) {
+        // design-boss-copy-smooth-0151 S2: every slot (a boss copy's other slots are refused too; Refuse says which).
+        if (x[0] != 0 && CoopCopyGate::TheTable().Count() != 0) {
             std::uint64_t text = 0;
             char name[CoopCopyGate::Table::kName] = {};
             const auto read_name = [&] {
