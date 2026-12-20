@@ -5,6 +5,7 @@ byte and the weapon-look keys are added and read again (every other key of every
 """
 import glob
 import os
+import re
 import struct
 import sys
 import unittest
@@ -224,18 +225,66 @@ class FixtureTest(unittest.TestCase):
         self.assertAlmostEqual(e2.decode_asset(e2.keys("Item_Hammer")[1][4])["PositionZ"], 0.123, places=6)
 
 
+ARSENAL = os.path.join(os.path.dirname(__file__), "..", "..", "..", "lichii", "hook", "coop_rogue_arsenal.h")
+
+
+def arsenal_item_rows():
+    """[(id, item, element, on-hit block)] of every Kind::item row of the arsenal (coop_rogue_arsenal.h kRows)."""
+    with open(ARSENAL, encoding="utf-8") as f:
+        text = f.read()
+    out = []
+    for m in re.finditer(r"Row\{(.*?)\}\s*,\s*\n", text, re.S):
+        body = m.group(1)
+        if "Kind::item" not in body:
+            continue
+        get = lambda p: (re.search(p, body) or [None, None])[1]  # noqa: E731
+        out.append((get(r'\.id = "(\w+)"'), get(r"\.item = Item::(\w+)"), get(r"\.element = Element::(\w+)"),
+                    get(r"HitBlock::(\w+)")))
+    return out
+
+
 class WeaponLooksTest(unittest.TestCase):
-    def test_table_has_three_elements_on_five_swords_within_budget(self):
+    def test_table_every_piece_within_budget(self):
         t = weapon_looks.table()
-        self.assertEqual(sorted(t), sorted(weapon_looks.SWORDS))
-        self.assertEqual(len(t), 5)
+        self.assertEqual(sorted(t), sorted(weapon_looks.PIECES))
+        self.assertEqual(len(weapon_looks.SWORDS), 5)
         for user, keys in t.items():
-            self.assertEqual(sorted(keys), ["Coop_Look_Flame", "Coop_Look_Frost", "Coop_Look_Storm"])
-            for leaves in keys.values():
+            self.assertTrue(keys, user)
+            for key, leaves in keys.items():
+                self.assertIn(key, [weapon_looks.KEY % k for k in weapon_looks.KINDS])
                 self.assertTrue(1 <= len(leaves) <= 3)
                 for leaf in leaves:
-                    self.assertEqual(leaf["Bone"], "Skl_Root")
-                    self.assertGreater(leaf["PositionZ"], 0)
+                    self.assertGreaterEqual(leaf["PositionZ"], 0)
+                    self.assertGreater(leaf["Scale"], 0)
+            if user in weapon_looks.SWORDS:
+                self.assertEqual(sorted(keys), sorted(weapon_looks.KEY % k for k in weapon_looks.KINDS))
+                for leaves in keys.values():
+                    for leaf in leaves:
+                        self.assertEqual(leaf["Bone"], "Skl_Root")
+                        self.assertGreater(leaf["PositionZ"], 0)
+        self.assertNotIn("Bone", t["Weapon_Range_Hookshot"]["Coop_Look_Frost"][0])   # (its own assets name none)
+
+    def test_every_item_row_has_a_piece_or_a_named_none(self):
+        # (design-trial-weapon-looks-noelem-0144 A3 table test: each Kind::item row maps to one key kind by its
+        # HitBlock, and to a piece user wearing that key, or to a named "none")
+        rows = arsenal_item_rows()
+        self.assertGreater(len(rows), 40)
+        used = {}
+        for rid, item, element, block in rows:
+            kind = weapon_looks.kind_of(element, block)
+            self.assertIsNotNone(kind, rid)
+            if item in weapon_looks.NO_PIECE:
+                continue
+            self.assertIn(item, weapon_looks.ITEM_USERS, f"{rid}: item {item} has no piece and no named none")
+            if (item, kind) in weapon_looks.OWN_KEYS:
+                continue
+            for user in weapon_looks.ITEM_USERS[item]:
+                self.assertIn(kind, weapon_looks.PIECES[user].kinds, f"{rid}: {user} lacks {kind}")
+                used.setdefault(user, set()).add(kind)
+        # (and no key a row never asks for: the module's PackKeys is the same rows' set, weapon_look_test)
+        for user, piece in weapon_looks.PIECES.items():
+            self.assertEqual(set(piece.kinds), used.get(user, set()), user)
+        self.assertFalse(set(weapon_looks.NO_PIECE) & set(weapon_looks.ITEM_USERS))
 
     def test_unknown_set_is_refused(self):
         e = elink.ELink(fixture())
@@ -245,8 +294,9 @@ class WeaponLooksTest(unittest.TestCase):
     def test_missing_user_is_skipped(self):
         e = elink.ELink(fixture())
         said = []
-        self.assertEqual(weapon_looks.apply(e, static_sets=None, log=said.append), [])
-        self.assertEqual(len(said), 5)
+        added = weapon_looks.apply(e, static_sets=None, log=said.append)   # (the fixture's one user: Item_Hammer)
+        self.assertEqual(added, [("Item_Hammer", weapon_looks.KEY % k) for k in weapon_looks.PIECES["Item_Hammer"].kinds])
+        self.assertEqual(len(said), len(weapon_looks.PIECES) - 1)
 
 
 @unittest.skipUnless(GAME and os.path.isdir(os.path.join(GAME, "ELink2")), "COOP_TEST_ROMFS: the game's romfs (read only)")
@@ -269,13 +319,13 @@ class GameFileTest(unittest.TestCase):
         e0 = elink.ELink(self.data)
         e = elink.ELink(self.data)
         added = weapon_looks.apply(e, static, log=lambda *_: None)
-        self.assertEqual(len(added), 15)
+        self.assertEqual(len(added), sum(len(p.kinds) for p in weapon_looks.PIECES.values()))
         out = e.write()
-        self.assertLess(len(out) - len(self.data), 8192)   # (design 3: under 8 KB)
+        self.assertLess(len(out) - len(self.data), 14 * 1024)   # (addendum A2: under 14 KB)
         e2 = elink.ELink(out)
         e2.check()
         self.assertEqual(e2.write(), out)
-        changed = {e0.hashes.index(zlib.crc32(u.encode())) for u in weapon_looks.SWORDS}
+        changed = {e0.hashes.index(zlib.crc32(u.encode())): u for u in weapon_looks.PIECES}
         for ui in range(len(e0.users)):
             if ui not in changed:
                 self.assertEqual(e2.users[ui].write(), e0.users[ui].write())
@@ -284,9 +334,8 @@ class GameFileTest(unittest.TestCase):
             old_rows, old_trig = e0.tree(ui)
             self.assertEqual(trig, old_trig)
             self.assertEqual([r for r in rows if not r[0].startswith("Coop_Look_")], old_rows)
-            self.assertEqual(sorted(r[0] for r in rows if r[0] in ("Coop_Look_Frost", "Coop_Look_Flame",
-                                                                    "Coop_Look_Storm")),
-                             ["Coop_Look_Flame", "Coop_Look_Frost", "Coop_Look_Storm"])
+            want = sorted(weapon_looks.KEY % k for k in weapon_looks.PIECES[changed[ui]].kinds)
+            self.assertEqual(sorted(r[0] for r in rows if r[0] in want), want)
 
     def test_player_users_take_a_key_grid_cells_follow(self):
         # (design-trial-upgrade-aura-0144 P4 adds its keys to Player / Player_Adult; Player_Adult has the file's one
@@ -325,7 +374,9 @@ class GameFileTest(unittest.TestCase):
         self.assertEqual(elink.ELink(new).write(), new)
         grew = len(new) - len(self.data)
         self.assertEqual(table.get(key), game_table.get(key) + 2 * grew + build.PACK_SIZE_MARGIN)
-        self.assertTrue(any("15 weapon-look keys on 5 weapon users" in s for s in said), said)
+        keys = sum(len(p.kinds) for p in weapon_looks.PIECES.values())
+        self.assertTrue(any(f"{keys} weapon-look keys on {len(weapon_looks.PIECES)} weapon users" in s for s in said),
+                        said)
         with open(path, "rb") as f:
             packed = build.recompress(self.dicts, f.read(), new)
         self.assertEqual(self.dicts.decompress(packed), new)
