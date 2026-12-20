@@ -168,8 +168,9 @@ void Link::meet(const std::vector<std::string>& words) {
   log("Steam way: waiting for the host's Steam id");
 }
 
-// Guest links with no host to dial (design-direct-connection-0144 Addendum 0151, the official game): a server with no
-// hosting game has no host's helper, so no DIAL and no OPEN. LINK, after MEET, opens the guest link port at once and
+// Guest links (design-direct-connection-0144 Addendum 0151; fix-steam-host-no-steam-0151: asked by every game right after
+// ME, so its Steam id reaches the server only where a link can come up). With no host to dial (the official game, a
+// host without Steam) there is no DIAL and no OPEN. LINK, after MEET, opens the guest link port at once and
 // says "LINK <port>" ("NO LINK <why>" without one); links then come up as under OPEN (link_step, a named member's
 // session accepted). A later DIAL's OPEN names this same port.
 void Link::link_ask() {

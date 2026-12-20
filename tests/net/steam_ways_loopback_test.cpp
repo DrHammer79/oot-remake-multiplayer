@@ -194,6 +194,7 @@ struct Ways {
   void open_steam_way() {
     server.session().set_steam_member(steam.inner_port(), kGuestMember);
     server.session().set_steam_host(kHostMember);
+    guest.set_steam_link_port(27996);   // (the helper's LINK: STEAM_HERE waits for it, fix-steam-host-no-steam-0151)
     guest.set_steam_here(kGuestMember);
     REQUIRE(pump([&] { return guest.take_steam_host().has_value(); }));
     guest.set_steam_way(steam.port(), 0);
@@ -248,6 +249,7 @@ TEST_CASE("steam ways: a guest's probes cross its first way and its Steam way, a
   REQUIRE(w.guest.start());
   REQUIRE(w.pump([&] { return w.guest.state() == State::connected; }));
   w.server.session().set_steam_host(kHostMember);
+  w.guest.set_steam_link_port(27996);   // (the helper's LINK: STEAM_HERE waits for it, fix-steam-host-no-steam-0151)
   w.guest.set_steam_here(kGuestMember);
   std::optional<std::uint64_t> host_member;
   REQUIRE(w.pump([&] { return (host_member = w.guest.take_steam_host()).has_value(); }));

@@ -17,16 +17,15 @@
 
 namespace CoopSteamLink {
 
-// The running client's side (CoopHook::SetSteamHere, TakeSteamHost, SetSteamWay, SteamNoHost, SetSteamLinkPort), from
+// The running client's side (CoopHook::SetSteamHere, TakeSteamHost, SetSteamWay, SetSteamLinkPort), from
 // the way's own thread.
 struct WayHooks {
     std::function<void(std::uint64_t member)> here;
     std::function<std::optional<std::uint64_t>()> host;   // the newest STEAM_PATH's host member (0: withdrawn)
     std::function<void(std::uint16_t game_port, std::uint16_t link_port)> way;
     std::function<void(const std::string&)> log;
-    // Addendum 0151 (the official game): true once the server said it has no hosting game (LOBBY_BANS no_host). Nobody
-    // can be dialled there, so the Way asks its helper for a guest link port alone (LINK) and hands it to link (0: gone).
-    std::function<bool()> no_host;
+    // Addendum 0151 + fix-steam-host-no-steam-0151: the helper's guest link port (LINK, asked right after ME in every
+    // game, so the game says STEAM_HERE only where a guest link can come up; 0: gone).
     std::function<void(std::uint16_t link_port)> link;
 };
 
