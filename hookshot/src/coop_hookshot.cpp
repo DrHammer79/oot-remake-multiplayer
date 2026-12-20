@@ -1831,6 +1831,8 @@ void StartSteamWay() {
     hooks.here = [](std::uint64_t member) { CoopHook::SetSteamHere(member); };
     hooks.host = [] { return CoopHook::TakeSteamHost(); };
     hooks.way = [](std::uint16_t game_port, std::uint16_t link_port) { CoopHook::SetSteamWay(game_port, link_port); };
+    hooks.no_host = [] { return CoopHook::SteamNoHost(); };
+    hooks.link = [](std::uint16_t link_port) { CoopHook::SetSteamLinkPort(link_port); };
     hooks.log = [](const std::string& line) { LOG_INFO(Core, "{}", line); };
     auto way = std::make_unique<CoopSteamLink::Way>(std::move(program), coop::protocol::kProtocolVersion, std::move(hooks));
     way->Start();

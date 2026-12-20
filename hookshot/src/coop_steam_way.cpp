@@ -22,6 +22,18 @@ std::uint64_t MeLine(const std::string& line) {
     }
     return v;
 }
+
+// "LINK <port>" from the helper: its guest link port, 0 for any other line.
+std::uint16_t LinkLine(const std::string& line) {
+    if (line.rfind("LINK ", 0) != 0 || line.size() > 5 + 5) return 0;
+    std::uint32_t v = 0;
+    for (std::size_t i = 5; i < line.size(); ++i) {
+        const char c = line[i];
+        if (c < '0' || c > '9') return 0;
+        v = v * 10 + static_cast<std::uint32_t>(c - '0');
+    }
+    return v <= 65535 ? static_cast<std::uint16_t>(v) : 0;
+}
 }  // namespace
 
 bool WayForGame(const char* steam_switch) { return SteamOn(steam_switch); }
@@ -62,7 +74,8 @@ void Way::Run() {
     }
     helper.Send("MEET " + std::to_string(protocol_));
     enum class State { kIdle, kDialing, kOpen } state = State::kIdle;
-    bool met = false, redial = false;
+    bool met = false, redial = false, link_asked = false;
+    std::uint16_t linked = 0;   // (LINK's port, handed to the client)
     std::uint64_t host = 0;
     const auto dial = [&] {
         helper.Send("DIAL " + std::to_string(host));
@@ -78,6 +91,12 @@ void Way::Run() {
                 if (hooks_.here) hooks_.here(me);
                 log("Steam is open; the host's server is told (no address is shared)");
                 if (host != 0 && state == State::kIdle) dial();
+            } else if (const std::uint16_t port = LinkLine(line); port != 0) {
+                linked = port;
+                if (hooks_.link) hooks_.link(port);
+                log("guest links over Steam ready (no host in this game)");
+            } else if (line.rfind("NO LINK", 0) == 0) {
+                log("no guest links (" + (line.size() > 8 ? line.substr(8) : std::string("no port")) + ")");
             } else if (ParseOpenLine(line, game_port, link_port)) {
                 state = State::kOpen;
                 if (hooks_.way) hooks_.way(game_port, link_port);
@@ -89,12 +108,19 @@ void Way::Run() {
             } else if (line.rfind("FAIL", 0) == 0 || line == "BYE") {
                 if (state == State::kOpen && hooks_.way) hooks_.way(0, 0);
                 if (met && hooks_.here) hooks_.here(0);
+                if (linked != 0 && hooks_.link) hooks_.link(0);
                 log("off (" + (line == "BYE" ? std::string("the Steam link ended") : line.substr(line.size() > 5 ? 5 : 4)) + ")");
                 helper.Stop();
                 return;
             } else if (line.rfind("PING host ", 0) == 0) {
                 log("round trip to the host " + line.substr(10) + " ms");
             }
+        }
+        // Addendum 0151: a server with no hosting game (the official one) has nobody to dial; guest links alone.
+        if (met && !link_asked && host == 0 && hooks_.no_host && hooks_.no_host()) {
+            link_asked = true;
+            helper.Send("LINK");
+            log("no host in this game: asking Steam for guest links only");
         }
         if (const auto news = hooks_.host ? hooks_.host() : std::nullopt) {
             host = *news;
