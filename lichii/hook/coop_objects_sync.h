@@ -2069,6 +2069,12 @@ public:
         const auto id = IdOf(address);
         return id && rogue_ids_.contains(*id);
     }
+    // fix-trial-p2-kills-count-0144: whether the actor at 'address' is a run enemy whose death the sync said (its
+    // owner's life 0, a kill given by a hand-over or a hit), whatever its life reads in our walk.
+    bool RogueDeathSaidAt(std::uint64_t address) const {
+        const auto it = objects_.find(address);
+        return it != objects_.end() && it->second.rogue_death_said;
+    }
     // Difficulty's night horde (coop_difficulty.h Horde): how many players'
     // Links stand within kRollNearM of `at`, we among them: the others in our
     // scene whose last place (under kSceneStaleUs old) is that near.
@@ -2465,6 +2471,9 @@ private:
         // enemy-sync-3 (issue 133): our enemy, killed by another game's hit
         // that our game did not take, already said dead (OBJECT_REMOVE).
         bool dead_said = false;
+        // fix-trial-p2-kills-count-0144: a run enemy (a rogue id) whose death is counted (NoteRogueDeath): the walk's
+        // made list takes it as died, not lost (no re-queue of a killed enemy).
+        bool rogue_death_said = false;
         // An egg we own that a hatchling came out of: when it leaves the
         // walk, OBJECT_REMOVE reason gone goes out for it.
         bool hatched = false;
@@ -2533,6 +2542,8 @@ private:
     void MarkOwnDeath(Object& o, std::string_view own, std::uint64_t now_us, std::uint8_t self);
     // fix-forest-painting-enemies-0144: a painting's Poe killed in another game dies here by its own death.
     void StartPictureDeath(Object& o, std::uint64_t now_us, const char* why);
+    // fix-trial-p2-kills-count-0144: a rogue id's death, said by any game: one kill of the run (once per id).
+    void NoteRogueDeath(Object& o);
     void DeadByWrite(Object& o, std::uint16_t epoch, std::uint64_t now_us,
                      std::vector<coop::protocol::Message>& send, const char* why);
     // Row 342 P3: another player's DAMAGE took our enemy `o` to 0 (its death runs here, so only our kill record goes

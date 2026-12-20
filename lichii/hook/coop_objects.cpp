@@ -9258,7 +9258,10 @@ private:
                 r.Get<u32>(s.address + kActorState).value_or(kStateAlive) != kStateAsleep) {
                 ++walk.others_awake;  // (F2: another owner's run enemy or a roll; deaths by TakeRogueDeaths below)
             }
-            if (s.life && s.life->life <= 0) {
+            // fix-trial-p2-kills-count-0144: a run enemy of ours whose death the sync said (another owner killed it,
+            // or a hand-over gave it at life 0) is dead here too, whatever our game's life read: died, never 'lost'
+            // (a lost one is re-queued: the kill came back as a new enemy).
+            if ((s.life && s.life->life <= 0) || sync_.RogueDeathSaidAt(s.address)) {
                 if (rogue_.Ours(s.address)) {
                     walk.dead.insert(s.address);
                 }
