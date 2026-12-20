@@ -11,7 +11,7 @@
 // handle only. A leaf the body's user does not have (search fails: N1 false, or an adult-only leaf on a child) is said
 // once and not asked again on that body. A new body (a load, a room, an age change) starts everything again.
 //
-// Phase 1: the Power (Goron's Might) and Tide (Zora's Haste) kinds. Phase 3 fills the rest of the table (data only).
+// Phase 1: the Keeper and the Power / Tide kinds. Phase 3: all 8 kinds, the combo rule and the grants (data only).
 #pragma once
 
 #include <array>
@@ -22,6 +22,9 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "coop_rogue_arsenal.h"  // kRows: the combo rule (partner_a / partner_b)
+#include "coop_rogue_level.h"    // kGrant*: the grant rows that light a kind
 
 namespace CoopRogueAura {
 
@@ -48,17 +51,30 @@ struct Leaf {
     std::uint32_t pulse_ms = 0;  // 0: lasting; else a one-shot started again at most this often (kinds 5-7 until P4)
 };
 
-// Design 4.5 (CHOICES, tuned on the owner's look: N3). Phase 1: Power and Tide.
+// Design 4.5 (CHOICES, tuned on the owner's look: N3). Every key is ONE row of Player and of Player_Adult (au.py
+// `leaf Player,Player_Adult`: x1 each), except the heel steam (x4: the walk / run rows of the same steam, N4) and the
+// ice (Player_Adult only). Kinds 5-7 have no lasting leaf: one-shots started again every pulse_ms until P4's pack keys.
 inline constexpr std::array kLeaves{
-    Leaf{Kind::power, "右前腕"},          // Chemical_Fire: right forearm
-    Leaf{Kind::power, "左前腕"},          // Chemical_Fire: left forearm
-    Leaf{Kind::tide, "水ポタ_肩_左"},     // Wet_Shoulder: water off the left shoulder
-    Leaf{Kind::tide, "水ポタ_肩_右"},     // Wet_Shoulder: water off the right shoulder
+    Leaf{Kind::power, "右前腕"},                  // Chemical_Fire: right forearm
+    Leaf{Kind::power, "左前腕"},                  // Chemical_Fire: left forearm
+    Leaf{Kind::tide, "水ポタ_肩_左"},             // Wet_Shoulder: water off the left shoulder
+    Leaf{Kind::tide, "水ポタ_肩_右"},             // Wet_Shoulder: water off the right shoulder
+    Leaf{Kind::stride, "蒸気_右足_立ち止まり"},   // ScorchingDamage: wisps at the right heel
+    Leaf{Kind::stride, "蒸気_左足_立ち止まり"},   // ScorchingDamage: wisps at the left heel
+    Leaf{Kind::arsenal, "腰"},                    // Chemical_Fire: a small flame at the belt (a lit fuse)
+    Leaf{Kind::frost, "右手氷", true},            // Condition_Frozen > 簡易凍結: ice on the right hand (adult)
+    Leaf{Kind::frost, "左手氷", true},            // Condition_Frozen > 簡易凍結: ice on the left hand (adult)
+    Leaf{Kind::guard, "NayruTrigger_01_L", false, 6000},   // NayruTrigger: a blue glint, left hand, pulsed
+    Leaf{Kind::guard, "NayruTrigger_01_R", false, 6000},   // NayruTrigger: a blue glint, right hand, pulsed
+    Leaf{Kind::life, "Healing_HP_Full_01", false, 8000},   // Healing_HP_Full: a pink veil, pulsed
+    Leaf{Kind::magic, "Healing_MP_Full_01", false, 8000},  // Healing_MP_Full: a green veil, pulsed
 };
 inline constexpr std::size_t kLeavesMax = 16;  // the game block's handles (8 kinds x 2 leaves)
 static_assert(kLeaves.size() <= kLeavesMax);
 
-// Which upgrade row lights which kinds. Phase 1: might, haste.
+// Which upgrade row lights which kinds (design 4.5). The rows below are the arsenal's non-combo, non-item rows; a combo
+// is not listed: it wears the kinds of BOTH partners it replaced (KindsOf, from its partner_a / partner_b in kRows),
+// so a look never vanishes when two rows merge. NO AURA (named): Kind::item rows (their piece wears the weapon look).
 struct RowKinds {
     std::string_view id;
     Kinds kinds;
@@ -66,9 +82,24 @@ struct RowKinds {
 inline constexpr std::array kRowKinds{
     RowKinds{"might", Bit(Kind::power)},
     RowKinds{"haste", Bit(Kind::tide)},
+    RowKinds{"swiftness", Bit(Kind::stride)},
+    RowKinds{"magnet", Bit(Kind::stride)},
+    RowKinds{"bomb_bloom", Bit(Kind::arsenal)},
+    RowKinds{"megaton_tremor", Bit(Kind::arsenal)},
+    RowKinds{"dins_ember", Bit(Kind::arsenal)},
+    RowKinds{"nut_burst", Bit(Kind::arsenal)},
+    RowKinds{"chu_pack", Bit(Kind::arsenal)},
+    RowKinds{"bloom", Bit(Kind::arsenal)},
+    RowKinds{"ice_arrow", Bit(Kind::frost)},
+    RowKinds{"fortitude", Bit(Kind::guard)},
+    RowKinds{"nayrus_ward", Bit(Kind::guard)},
+    RowKinds{"heart_vessel", Bit(Kind::life)},
+    RowKinds{"fairys_favor", Bit(Kind::life)},
+    RowKinds{"magic_font", Bit(Kind::magic)},
+    RowKinds{"great_fairys_gift", Bit(Kind::magic)},
 };
 
-constexpr Kinds KindsOf(std::string_view row_id) {
+constexpr Kinds KindsOfBase(std::string_view row_id) {
     for (const RowKinds& r : kRowKinds) {
         if (r.id == row_id) {
             return r.kinds;
@@ -77,13 +108,68 @@ constexpr Kinds KindsOf(std::string_view row_id) {
     return 0;
 }
 
-// The kinds of every row owned: `level(id)` > 0 = owned.
+// A row's kinds; a combo: its two partners' kinds (design 4.5 combo rule). 0: no aura (an item row, unknown).
+constexpr Kinds KindsOf(std::string_view row_id) {
+    if (const Kinds k = KindsOfBase(row_id); k != 0) {
+        return k;
+    }
+    for (const CoopRogueArsenal::Row& r : CoopRogueArsenal::kRows) {
+        if (r.id == row_id && r.kind == CoopRogueArsenal::Kind::combo) {
+            return static_cast<Kinds>(KindsOfBase(r.partner_a) | KindsOfBase(r.partner_b));
+        }
+    }
+    return 0;
+}
+
+// The kinds of every arsenal row owned: `level(id)` > 0 = owned (combos included).
 template <class LevelOf>
 Kinds KindsOwned(const LevelOf& level) {
     Kinds k = 0;
-    for (const RowKinds& r : kRowKinds) {
+    for (const CoopRogueArsenal::Row& r : CoopRogueArsenal::kRows) {
         if (level(r.id) > 0) {
-            k |= r.kinds;
+            k |= KindsOf(r.id);
+        }
+    }
+    return k;
+}
+
+// Grant rows of the level-up table (coop_rogue_level.h kGrant*) that light a kind (design 4.5 "grant:").
+struct GrantKinds {
+    std::uint8_t id;
+    Kinds kinds;
+};
+inline constexpr std::array kGrantKinds{
+    GrantKinds{CoopRogueLevel::kGrantDefence, Bit(Kind::guard)},  // Great Fairy's defence
+    GrantKinds{CoopRogueLevel::kGrantHeart, Bit(Kind::life)},     // Heart Container
+    GrantKinds{CoopRogueLevel::kGrantMagic, Bit(Kind::magic)},    // Great Fairy's magic
+};
+// NO AURA (named): grants that ARE a thing you see (arms, shields, Adult Link, Bottled Fairy, the Ice Arrow item the
+// ice_arrow row gives: that row lights Frost) and the refill fillers (nothing held).
+inline constexpr std::array kGrantsNone{
+    CoopRogueLevel::kGrantBow,          CoopRogueLevel::kGrantSlingshot,    CoopRogueLevel::kGrantBombs,
+    CoopRogueLevel::kGrantDekuShield,   CoopRogueLevel::kGrantHylianShield, CoopRogueLevel::kGrantMirrorShield,
+    CoopRogueLevel::kGrantIceArrow,     CoopRogueLevel::kGrantBiggoron,     CoopRogueLevel::kGrantHammer,
+    CoopRogueLevel::kGrantSticks,       CoopRogueLevel::kGrantBoomerang,    CoopRogueLevel::kGrantFairy,
+    CoopRogueLevel::kGrantAdult,        CoopRogueLevel::kFillerHeart,       CoopRogueLevel::kFillerMagic,
+    CoopRogueLevel::kFillerAmmo,
+};
+
+constexpr Kinds KindsOfGrant(std::uint8_t id) {
+    for (const GrantKinds& g : kGrantKinds) {
+        if (g.id == id) {
+            return g.kinds;
+        }
+    }
+    return 0;
+}
+
+// The kinds of every grant row held: `level(id)` > 0 = held.
+template <class LevelOf>
+Kinds KindsOwnedGrants(const LevelOf& level) {
+    Kinds k = 0;
+    for (const GrantKinds& g : kGrantKinds) {
+        if (level(g.id) > 0) {
+            k |= g.kinds;
         }
     }
     return k;
