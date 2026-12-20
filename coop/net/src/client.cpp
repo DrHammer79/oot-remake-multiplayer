@@ -364,7 +364,10 @@ void Client::on_steam_path(const proto::SteamPath& path) {
     return;
   }
   const std::uint64_t now = now_us();
-  path_pair_ = std::make_unique<PathPair>(path.path, path.key, config_.first_way, now);
+  // Steam first (Addendum 0151) for a relay join; not when this attempt joined over the Steam way itself.
+  const bool joined_over_steam = first_host_ == kLoopback && steam_way_port_ != 0 && first_port_ == steam_way_port_;
+  path_pair_ = std::make_unique<PathPair>(path.path, path.key, config_.first_way, now,
+                                          PathPair::steam_first_for(config_.first_way) && !joined_over_steam);
   path_pair_->set_steam(steam_way_port_ != 0, now);
   if (config_.log) config_.log("coop: net: the host's server offered a Steam way");
 }
@@ -401,7 +404,13 @@ void Client::follow_way() {
   if (peer_->address.host == want.host && peer_->address.port == want.port) return;
   peer_->address = want;
   resend_in_flight(*peer_, host_->serviceTime);   // (what the old way held goes at once, not after its backoff)
-  if (config_.log) config_.log(path_pair_ ? path_pair_->text() : "coop: net: ways: back on the " + config_.first_way + " way");
+  if (!config_.log) return;
+  if (!path_pair_) {
+    config_.log("coop: net: ways: back on the " + config_.first_way + " way");
+    return;
+  }
+  const auto news = path_pair_->take_news();
+  config_.log(news ? *news : path_pair_->text());
 }
 
 void Client::take_other_way(std::uint32_t& from_host, std::uint16_t& from_port, std::span<const std::uint8_t> data) const {
@@ -506,10 +515,13 @@ void Client::end_attempt(DropReason reason) {
     peer_ = nullptr;
   }
   if (peer_links_) peer_links_->clear();   // (Steam guest links: none outside the session)
+  // Reconnect order (Addendum 0151): the way in use at the drop first, then the other, in turn.
+  const bool on_steam = steam_way_port_ != 0 && ((path_pair_ && path_pair_->using_way() == PathPair::Way::steam) ||
+                                                 (first_host_ == kLoopback && first_port_ == steam_way_port_));
   path_pair_.reset();   // (Steam ways: the server forgot this connection's path; a rejoin's STEAM_HERE gets a new one)
   const bool was_connected = state_ == State::connected;
-  // Steam ways: after a drop the first way first, then the two in turn while the Steam way is open.
-  steam_attempt_ = !was_connected && steam_way_port_ != 0 && !steam_attempt_;
+  // Steam ways: after a drop the way in use first, then the two in turn while the Steam way is open.
+  steam_attempt_ = steam_way_port_ != 0 && (was_connected ? on_steam : !steam_attempt_);
   // Only a REFUSED name taken keeps the retry window going; any other end
   // of an attempt closes it, so a later name taken gets its full window.
   name_taken_since_us_ = 0;
