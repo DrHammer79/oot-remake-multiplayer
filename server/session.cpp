@@ -1353,12 +1353,13 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     if (!c.room_event_rate.Take(now_us, protocol::spawn_guard::kRoomEventBurst,
                                 protocol::spawn_guard::kRoomEventRefillUs)) {
       ++stats_.room_event_flood;
+          // fix-autokick-honest-world-changes-0151: over its rate is no proof of a lying game (refused, never toward the kick).
       guard_refused(c,
                     std::string(std::holds_alternative<DungeonEvent>(message)  ? "DUNGEON_EVENT"
                                 : std::holds_alternative<SwitchState>(message) ? "SWITCH_STATE"
                                                                                : "STORY_END") +
                         ": too fast",
-                    now_us);
+                    now_us, /*toward_kick=*/false);
       return;
     }
   }
@@ -1506,15 +1507,17 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   // game deletes its own when the roller's arrives.
   if (const auto* drop = std::get_if<DropSpawn>(&message)) {
     // fix-spawn-grief-0144 item 3: a pickup the games share, in the sender's own scene, at a game's rate.
+    bool fast = false;
     const char* why = !protocol::spawn_guard::IsDropActor(drop->actor) ? "no shared pickup"
                       : drop->scene != c.scene                         ? "another scene"
-                      : !c.drop_rate.Take(now_us, protocol::spawn_guard::kDropBurst,
-                                          protocol::spawn_guard::kDropRefillUs)
+                      : (fast = !c.drop_rate.Take(now_us, protocol::spawn_guard::kDropBurst,
+                                                  protocol::spawn_guard::kDropRefillUs))
                           ? "too fast"
                           : nullptr;
     if (why != nullptr) {
       ++stats_.drop_refused;
-      guard_refused(c, "drop " + drop->actor.substr(0, 64) + ": " + why, now_us);
+      // fix-autokick-honest-world-changes-0151: a rate refusal is not toward the auto-kick (a boss's drop shower).
+      guard_refused(c, "drop " + drop->actor.substr(0, 64) + ": " + why, now_us, /*toward_kick=*/!fast);
       return;
     }
   }
@@ -7561,11 +7564,13 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
   if (v == guard::Verdict::actor) ++stats_.spawn_refused_actor;
   if (v == guard::Verdict::many) ++stats_.spawn_refused_many;
   if (v == guard::Verdict::fast) ++stats_.spawn_refused_fast;
+  // fix-autokick-honest-world-changes-0151: only an actor no game makes counts toward the auto-kick; too many alive or
+  // too fast is volume an honest game reaches (a form copy's wave, a Trial room) and is only refused.
   guard_refused(c,
                 (spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...") + ": " +
                     std::string(guard::Text(v)) + " (live " + std::to_string(live) + (trial ? ", trial run on" : "") +
                     ")",
-                now_us);
+                now_us, /*toward_kick=*/v == guard::Verdict::actor);
   return false;
 }
 
@@ -7624,7 +7629,8 @@ bool Session::placed_announce_allowed(ConnectionId id, Connection& c, const Obje
                                                                                                   : nullptr;
   if (why == nullptr) return true;
   ++stats_.placed_announce_refused;
-  guard_refused(c, "placed announce " + actor + ": " + why + " (live " + std::to_string(live) + ")", now_us);
+  guard_refused(c, "placed announce " + actor + ": " + why + " (live " + std::to_string(live) + ")", now_us,
+                /*toward_kick=*/false);  // fix-autokick-honest-world-changes-0151: volume, not proof
   return false;
 }
 
@@ -7668,7 +7674,11 @@ bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3*
     why = "too fast";
   }
   ++stats_.world_change_refused;
-  guard_refused(c, std::string(what) + " in " + scene + ": " + why, now_us);
+  // fix-autokick-honest-world-changes-0151: over its rate is refused (never relayed) but is no proof of a lying game: a
+  // fast honest grass cut, a bulk pot break or a form copy's moves pass it (v0.15.0: an honest guest kicked and held out
+  // of a public game for cutting Bottom of the Well's grass). Only an impossible change (far from its Link) counts.
+  const bool fast = std::strcmp(why, "too fast") == 0;
+  guard_refused(c, std::string(what) + " in " + scene + ": " + why, now_us, /*toward_kick=*/!fast);
   return false;
 }
 
