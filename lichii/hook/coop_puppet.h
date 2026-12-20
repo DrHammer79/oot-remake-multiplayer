@@ -43,6 +43,7 @@
 #include "coop_snap.h"
 #include "coop_link_sound.h"
 #include "coop_puppet_flame.h"
+#include "coop_rogue_aura.h"
 #include "coop_puppet_sound.h"
 #include "coop_puppet_standin.h"
 #include "coop_seen.h"
@@ -460,7 +461,7 @@ void SetFairyOf(FairyOf of);
 // A puppet's memory block, from the game's malloc, kept for the whole run.
 
 namespace block {
-inline constexpr std::uint64_t kSize = 0xca0;  // (0xc60 to 0xca0: CoopPuppetFlame::block::kLook*, design-trial-weapon-looks-0144 P3; 0xbe0 to 0xc60: CoopLinkSound::block::kNaviVoice*, build-sync-net-lanes-0144; 0xb88 to 0xbe0: CoopPuppetSound::block::kLong*, design-ocarina-songs-heard; 0xab0 to 0xb88: kWalkRequest; 0xaa0 to 0xab0: kThrowFlyDir; 0xa90 to 0xaa0: kNativeStill) to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316); 0xa10 to 0xa60: her Navi's red (CoopLinkSound::block::kNaviRed*); 0xa60 to 0xa80: the third-game hold's link and name (kThirdLink, kThirdName)
+inline constexpr std::uint64_t kSize = 0xe00;  // (0xca0 to 0xe00: kAura, design-trial-upgrade-aura-0144 P2; 0xc60 to 0xca0: CoopPuppetFlame::block::kLook*, design-trial-weapon-looks-0144 P3; 0xbe0 to 0xc60: CoopLinkSound::block::kNaviVoice*, build-sync-net-lanes-0144; 0xb88 to 0xbe0: CoopPuppetSound::block::kLong*, design-ocarina-songs-heard; 0xab0 to 0xb88: kWalkRequest; 0xaa0 to 0xab0: kThrowFlyDir; 0xa90 to 0xaa0: kNativeStill) to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316); 0xa10 to 0xa60: her Navi's red (CoopLinkSound::block::kNaviRed*); 0xa60 to 0xa80: the third-game hold's link and name (kThirdLink, kThirdName)
 // Character Select's colours on the puppet (coop_char_colours.h: names and arguments of its calls).
 inline constexpr std::uint64_t kDress = 0x780;      // CoopCharColours::kCellBytes
 // Row 11 looks: a real Player's texture copier's argument (CoopNativeLook::kCellBytes).
@@ -479,6 +480,9 @@ inline constexpr std::uint64_t kThrowFlyDir = 0xaa0;
 // hold-c (a real Player's slot): the game's own animation request a carrier's real Player is given (0xd8 bytes,
 // CoopCarriedPose::WalkRequest).
 inline constexpr std::uint64_t kWalkRequest = 0xab0;
+// design-trial-upgrade-aura-0144 P2: the upgrade looks' cells (CoopRogueAura::Cells from here, kCellsBytes), after
+// the weapon looks' room (CoopPuppetFlame::block::kLookEnd, 0xc98, design-trial-weapon-looks-0144 P3), 16-aligned.
+inline constexpr std::uint64_t kAura = 0xca0;
 inline constexpr std::uint64_t kCreateArg = 0x000;  // 0x100 bytes
 inline constexpr std::uint64_t kName = 0x100;       // {char*, u32 capacity}
 inline constexpr std::uint64_t kHandles = 0x110;    // kHandleCount slots of 8 bytes
@@ -903,6 +907,9 @@ struct Target {
     std::optional<std::uint32_t> look;
     // design-carry-slot P3a: PLAYER_EQUIP's item, their own Link's current item number (-1 none). Unset: not known.
     std::optional<std::int32_t> item;
+    // design-trial-upgrade-aura-0144 P2: PLAYER_EQUIP's aura, the upgrade looks their Link wears (0: none, or an older
+    // sender). Kept playing on the body shown while it is heard (effects_heard).
+    CoopRogueAura::Kinds aura = 0;
     // The player's colour, 0xRRGGBB (coop_colors.h): the puppet is tinted
     // with it while live. Unset: no tint.
     std::optional<std::uint32_t> color;
@@ -1935,6 +1942,7 @@ private:
         CoopLinkSound::NaviRed navi_red;  // row 316: their Navi's red (Status_Red), on their fairy
         CoopPuppetFlame::State flame;       // their lit Deku stick's flame on it (issue 248)
         CoopPuppetFlame::Looks looks;       // design-trial-weapon-looks-0144 P3: their pieces' Trial weapon looks
+        CoopRogueAura::Keeper aura;         // their upgrade looks on it (design-trial-upgrade-aura-0144 P2)
         CoopAsVars::Writer as_vars;         // row 307: the player's AS variables on a character's AS
         coop::host::AsVarsMemo as_vars_memo;  // the probe's 'vars' line: its AS's handles (reads only)
         // Character Select: what the colour routine was last given for this actor (Target::custom), when,
@@ -2005,7 +2013,7 @@ private:
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold, gravity,
         hold_check, move, sound, link_sound, link_effect, link_piece, link_navi, link_navi_voice, navi_red, stray, own_state, head_show, head_hair, flame, look, dress, as_var,
-        late_take, late_drop, carrier_pose, throw_kind, nayru, our_nayru, long_sound
+        late_take, late_drop, carrier_pose, throw_kind, nayru, our_nayru, long_sound, aura
     };
     // design-ocarina-songs-heard: the player's long Ocarina sounds on their own slot (CoopPuppetSound::NextLong).
     std::optional<Call> OcarinaLongCall(Slot& slot, const Target* t, Guest& guest, std::uint64_t now_ms);
@@ -2063,6 +2071,9 @@ private:
     // and their Navi's keys on their fairy (their own slot only).
     std::optional<Call> HeardCall(Slot& slot, const Target& t, Guest& guest, std::uint64_t now_ms);
     std::optional<Call> NaviKeysCall(Slot& slot, Guest& guest, std::uint64_t now_ms);
+    // design-trial-upgrade-aura-0144 P2: their upgrade looks on this body (CoopRogueAura::BodyNext), shown and heard.
+    std::optional<Call> AuraCall(Slot& slot, const Target& t, Guest& guest, std::uint64_t now_ms);
+    void SayAura(Slot& slot);
     static constexpr std::uint64_t kDressAgainMs = 3000;
     std::optional<Call> Hold(Slot& slot, const Target& target, Guest& guest,
                              std::uint64_t now_ms);
@@ -2465,6 +2476,7 @@ struct Remote {
     std::optional<std::uint8_t> lit;                 // as Target::lit
     std::optional<std::uint32_t> look;               // as Target::look
     std::optional<std::int32_t> item;                // as Target::item
+    CoopRogueAura::Kinds aura = 0;                   // as Target::aura
     // PLAYER_EQUIP's colour; unset: the player chose none, and Plan gives the
     // player's slot colour (coop::protocol::slot_color).
     std::optional<std::uint32_t> color;
