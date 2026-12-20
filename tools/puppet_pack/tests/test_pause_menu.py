@@ -270,7 +270,7 @@ class RowsTest(unittest.TestCase):
             prec = next(p for p in parts if p.name == name)
             self.assertEqual(ui_pack._cstr(n, struct.unpack_from("<Q", n, prec.record)[0]), pm.HEART_LAYOUT)
             self.assertEqual(struct.unpack_from("<ff", n, rec.record + 0x2c), pm.HEART_SIZE)
-            self.assertEqual(struct.unpack_from("<I", n, rec.record + 0x38)[0] & 1, 1)   # (stored visible, row 434)
+            self.assertEqual(struct.unpack_from("<I", n, rec.record + 0x38)[0] & 1, 0)   # (stored hidden: screen heap)
             self.assertEqual(ui_pack.pane_alpha(n, rec.record), 0.0)                    # (at its own alpha 0)
         for p in ui_pack.read_layout(d)[0]:
             self.assertEqual(pane(n, p.name)[:3], pane(d, p.name)[:3], p.name)   # (nothing of the page's moved)
