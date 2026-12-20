@@ -508,6 +508,7 @@ struct Glue {
                 // a hand-over then (a turn at the owner's attack end) took it as it was: the fight went on from
                 // there on every screen. Only a copy's: our own boss in our event is the cutscene rule's (server).
                 const bool copy_in_event = CoopBossNative::TheTable().CopyInOwnEvent(Bodies(*room));
+                readiness.Visit(sync.Visits());  // fix-boss-gohma-intro-0151: per visit, not per scene
                 const bool ready =
                     readiness.Step(room->index, intro, CoopObjects::LastBossPreBattle(Bodies(*room)), in_intro,
                                    CoopObjects::LastBossHurt(Bodies(*room))) &&

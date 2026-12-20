@@ -209,7 +209,7 @@ class Presets(unittest.TestCase):
                      "InsideTheDekuTree_BossArea_ShutIn", "InsideTheDekuTree_BossArea_ChangeENVForBoss",
                      "Gohma_IsLightingForBattle", "Gohma_DefeatBoss", "HavePlayedEvent.InsideTheDekuTree_BossDie"):
             self.assertEqual(flags.get(name), 0, name)
-        self.assertEqual(flags.get("0x7d776b61"), "DefeatBoss")
+        self.assertEqual(flags.get("0x7d776b61"), "GoToBossRoom")   # fix-boss-gohma-intro-0151: before her fight's step
 
     def test_time_is_the_last_call_and_the_field_night_presets_open_on_the_grass(self):
         # field-night: the time is set after the warp and the place; the field presets name the open-grass start
@@ -301,6 +301,37 @@ class Presets(unittest.TestCase):
             flags = {c[1]: c[2] for c in calls if c[0] == "flag"}
             for f in cleared:
                 self.assertEqual(flags.get(f), 0, (name, f))
+
+    def test_no_boss_preset_sets_its_quest_to_the_fight_step(self):
+        # fix-boss-gohma-intro-0151 (row 1949): a quest step the game holds only during a boss fight (CoopQuests' own
+        # steps in lichii/hook/coop_quests.cpp, e.g. Get_StoneOfForest DefeatBoss) arms the game's NoEscape box with
+        # Link outside the room: it warped the owner's host into Gohma's room in the boss tour. A preset puts the
+        # step before it (CoopQuests::OutOfFight); the boss's own appear event sets the fight step itself.
+        import re
+        src = open(os.path.join(REPO, "lichii/hook/coop_quests.cpp"), encoding="utf-8").read()
+        own = {}
+        for m in re.finditer(r'\{0x([0-9a-f]{8})u, "(\w+)",\s*\{([^}]*)\}([^{}]*)(?:\{([^}]*)\})?\}', src):
+            own[int(m.group(1), 16)] = (m.group(2), re.findall(r'"(\w+)"', m.group(5) or ""))
+        self.assertIn(0x7d776b61, own)
+        self.assertEqual(own[0x7d776b61], ("Get_StoneOfForest", ["DefeatBoss"]))
+        # Row 1949's NoEscape steps (its comment in coop_quests.cpp): the five older dungeon quests' fights. The other
+        # own steps (SageOfShadow, SageOfWater, SageOfSpirit) are kept from sharing, no box named: not this rule.
+        boxed = {"Get_StoneOfFire", "Get_StoneOfForest", "Get_StoneOfWater", "SageOfFire", "SageOfForest"}
+        own = {k: v for k, v in own.items() if v[0] in boxed}
+        self.assertEqual(len(own), 5)
+        seen = 0
+        for name in ks.presets():
+            for c in ks.plan(ks.load_preset(name)):
+                if c[0] != "flag" or not str(c[1]).startswith("0x"):
+                    continue
+                quest = own.get(int(c[1], 16))
+                if quest is None:
+                    continue
+                seen += 1
+                self.assertNotIn(c[2], quest[1], (name, quest[0], c[2]))
+        self.assertGreaterEqual(seen, 5)
+        flags = {c[1]: c[2] for c in ks.plan(ks.load_preset("deku-before-gohma")) if c[0] == "flag"}
+        self.assertEqual(flags.get("0x7d776b61"), "GoToBossRoom")
 
     def test_a_bad_preset_name_is_refused_with_the_list(self):
         for bad in ("nope", "../x", "", None, "A"):
