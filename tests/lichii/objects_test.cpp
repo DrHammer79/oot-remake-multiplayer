@@ -5829,7 +5829,7 @@ TEST_CASE("objects: boss-copy-smooth S1: a boss copy plays the owner's repeat of
     CHECK_FALSE(CoopObjects::OwnerPlayedAgain(seen, p, 40.0f));
 }
 
-TEST_CASE("objects: boss-copy-smooth S1/S4: Sync hands the owner's play counts to each slot's wish; a new owner's loops start anew") {
+TEST_CASE("objects: boss-copy-smooth S1/S4: Sync hands the owner's play counts to each slot's wish, a new owner's loops start anew") {
     const std::string name = "Enemy_DungeonBoss_Gohma";
     Sync owner;
     Tick(owner, 0, {Enemy(0x100, 0x11, 2, 0.0f, name)});
