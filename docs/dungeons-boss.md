@@ -1661,3 +1661,32 @@ actor; that the selector [1]'s input key is the hand's `ActionState` (a blackboa
 `ActionEnd`; how the selector picks `SendIdRight`/`SendIdLeft` (native, attack list in `BongoBongoParam`, not dumped)
 and whether it still picks the clap with one hand dead; HandIndex 1's branch (main+0x28bc5c0, read as RightHand); who writes
 `IsInterruptLeftHand`/`IsInterruptRightHand` (native main+0x264c728, owner class not named). Not seen in a game.
+
+## Gohma's intro skipped and her AI restarted on a second visit (fix-boss-gohma-intro-0151, 0.15.1)
+
+**Seen.** Owner, rc-0151-2 boss tour (local co-op): "after the entering cutscene the Gohma introduction never plays";
+she stayed on the ceiling, then walked into a wall for good. The host had fought her once before the tour's second
+run; the run put her flags back and warped both games to the Deku Tree's entrance (the same scene).
+
+**Why (root cause, co-op).** `CoopBoss::Readiness` kept "fought" (her body seen out of the pre-battle pose) until our
+Link left the boss's *scene*. The host's first fight left it set; on the next visit, her intro not played, the host
+read ready in her ceiling wait, the server gave her to it (the guest unready: `hand-over ... unready`), and the
+take-over watch (`Table::StillWatch`) judged `Pre_Battle_Ceiling_Wait` stuck and restarted her AI from its root
+twice (`take-over stuck: restarted ('Pre_Battle_Ceiling_Wait' ...)`): she left the wait with no intro.
+
+**Why (tour).** Every boss preset set its quest to the fight's own step (Gohma `Get_StoneOfForest` DefeatBoss), the
+step row 1949 found arms the game's NoEscape box outside the room: the host's game asked `OutOfNoEscapeArea` right
+after the tour's place and was warped in.
+
+**Now.**
+- `Readiness::Visit(Sync::Visits())`: what one visit learnt starts over at each room change of our Link, also in the
+  same scene (a warp to the entrance, a continue, a walk out and in).
+- `StillWatch` never judges a pre-battle wait (`anim::IsPreBattle`): a wait her own AI chose; row 303's finder rule
+  moves her to the Link who finds her.
+- Presets put the step before the fight (`CoopQuests::OutOfFight`): Gohma GoToBossRoom, King Dodongo DungeonStart,
+  Barinade Step13, Volvagia MeetBoss, Phantom Ganon Step07. Morpha, Bongo Bongo and Twinrova keep theirs (no NoEscape
+  box named for them); Ganondorf and Ganon's quest has no fight step.
+- Solo: no session, no readiness, no take-over: nothing changes.
+
+**Tests.** `boss_test` (readiness per visit), `boss_native_test` (no take-over restart in her three ceiling waits),
+`test_kit_setup.py` (no preset sets a row-1949 fight step). **Not proven in game.**

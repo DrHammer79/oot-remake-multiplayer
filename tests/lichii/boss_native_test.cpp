@@ -7474,6 +7474,45 @@ TEST_CASE("design-boss-owner-model-0144 P1c: a boss made ours held still in one 
     CHECK(t.Totals().takeover_stuck == 2);
 }
 
+TEST_CASE("fix-boss-gohma-intro-0151: a boss made ours in its pre-battle wait is never restarted as stuck") {
+    // rc-0151-2, the owner's game: Gohma made ours in 'Pre_Battle_Ceiling_Wait' (the intro not played anywhere),
+    // 'take-over stuck: restarted' twice, then she left the ceiling with no intro and walked into a wall.
+    FakeGuest g;
+    const std::int32_t brain = 8;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    const auto at = [](Role role, const char* animation, std::uint8_t player) {
+        Boss b{kActor, kBsa, role, "Enemy_DungeonBoss_Gohma", player};
+        b.animation = animation;
+        b.life = 21;
+        b.position = coop::protocol::Vec3{17.0f, 30.0f, 67.8f};
+        return b;
+    };
+    for (const char* wait : {"Pre_Battle_Ceiling_Wait", "Pre_Battle_Ceiling_Turn", "Pre_Battle_Ceiling_Find"}) {
+        Table t;
+        t.SetOn(true, true);
+        t.Publish({at(Role::copy, wait, 2)});
+        t.Receive(kActor, BossBsa{3, brain, std::nullopt, {}});
+        while (t.Step(g, false, 0, kMain)) {
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+        }
+        t.Publish({at(Role::owner, wait, 1)});
+        if (t.Step(g, false, 0, kMain)) {
+            CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+        }
+        (void)t.TakeNotes();
+        for (std::uint64_t i = 0; i < Table::kTakeoverStillSteps * 3; ++i) {
+            t.Publish({at(Role::owner, wait, 1)});
+            CHECK_FALSE(t.Step(g, false, 0, kMain));
+        }
+        CHECK(t.Totals().takeover_stuck == 0);
+        const auto notes = t.TakeNotes();
+        CHECK_FALSE(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+            return n.find("take-over stuck: restarted") != std::string::npos;
+        }));
+    }
+}
+
 TEST_CASE("design-boss-owner-model-0144 P1c: moving, hit, stunned, past the watch or switched off: never judged") {
     FakeGuest g;
     const std::int32_t brain = 4;
