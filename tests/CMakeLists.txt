@@ -330,6 +330,7 @@ add_executable(coop_tests
   lichii/puppet_flame_test.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_burn_look.cpp
   lichii/burn_look_test.cpp
+  lichii/weapon_look_test.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pickups.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_testinput.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_teleport.cpp
