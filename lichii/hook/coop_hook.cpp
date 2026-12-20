@@ -147,6 +147,7 @@
 #include "coop_boss_native.h"
 #include "coop_objects.h"
 #include "coop_status.h"  // design-enemy-status-looks P2
+#include "coop_rogue_aura_game.h"  // design-trial-upgrade-aura-0144 P2: our upgrade looks, PLAYER_EQUIP 20
 #include "coop_link_sound.h"
 #include "coop_char_colours.h"
 #include "coop_charsel_tidy.h"
@@ -3917,6 +3918,9 @@ private:
             }
             // design-enemy-status-looks P2: our shown body's bad condition (the objects walk's read), component 13.
             reading->status = CoopStatus::TheOurStatus().Get();
+            // design-trial-upgrade-aura-0144 P2: the upgrade looks our Link wears (0: none), PLAYER_EQUIP component 20.
+            // Always set, 0 too, so a look that goes is cleared on the others (an unset field is kept by the merge).
+            if (reading->equipment) reading->equipment->aura = CoopRogueAuraGame::Shown();
         }
         return reading;
     }

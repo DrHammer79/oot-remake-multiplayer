@@ -14,6 +14,7 @@
 #include "coop_link_sound.h"
 #include "coop_puppet.h"
 #include "coop_puppet_flame.h"
+#include "coop_rogue_aura_call.h"
 
 namespace CoopRogueAuraGame {
 namespace {
@@ -24,14 +25,9 @@ namespace bn = CoopBossNative;
 constexpr std::uint64_t kLinkXLink = 0x68;   // [actor + 0x270] + 0x68: the xlink holder (coop_link_sound.h)
 constexpr std::uint64_t kEffectUser = 0x70;  // ... + 0x70: its ELink user
 // Our own block (the game's malloc, once; named to the emit wrap): the asset cell, find's handle, the key, a handle
-// for each leaf of au::kLeaves.
-constexpr std::uint64_t kAssetAt = 0x00;
-constexpr std::uint64_t kFindAt = 0x10;      // 0x10 bytes
-constexpr std::uint64_t kTextAt = 0x20;
-constexpr std::size_t kTextMax = 0x3f;       // (the longest leaf name, 蒸気_右足_立ち止まり, is 31 bytes)
-constexpr std::uint64_t kHandlesAt = 0x60;   // au::kLeavesMax handles of 0x10 bytes
-constexpr std::uint64_t kHandleSize = 0x10;
-constexpr std::size_t kBlockSize = kHandlesAt + au::kLeavesMax * kHandleSize;
+// for each leaf of au::kLeaves (coop_rogue_aura_body.h Cells, from the block's start).
+constexpr au::Cells kCells{};
+constexpr std::size_t kBlockSize = au::kCellsBytes;
 
 struct State {
     std::mutex mutex;
@@ -74,59 +70,9 @@ void Publish(State& s) {
 
 // (lock held) The game call for `op`; none (the op dropped) when the block cannot be written or the user went.
 std::optional<CoopPuppet::Call> Make(State& s, CoopPuppet::Guest& guest, const au::Op& op) {
-    CoopPuppet::Call c;
-    const std::uint64_t handle = s.block + kHandlesAt + kHandleSize * op.leaf;
-    bool ok = s.block != 0 && s.user != 0 && s.main != 0;
-    if (ok && (op.type == au::Op::Type::find || op.type == au::Op::Type::search)) {
-        std::array<char, kTextMax + 1> text{};
-        const std::string_view key = op.Key();
-        std::copy_n(key.begin(), std::min(key.size(), kTextMax), text.begin());
-        ok = guest.Write(s.block + kTextAt, text.data(), text.size());
-    }
-    switch (op.type) {
-    case au::Op::Type::find: {
-        // As the AI nodes start theirs: u8 0xff, u16 0xffff at +2, the rest 0 (coop_puppet_flame.cpp).
-        std::array<std::uint8_t, kHandleSize> h{};
-        h[0] = 0xff;
-        h[2] = 0xff;
-        h[3] = 0xff;
-        ok = ok && guest.Write(s.block + kFindAt, h.data(), h.size());
-        c.function = s.main + CoopPuppetFlame::addr::kFindPlaying;
-        c.x[0] = s.user;
-        c.x[1] = s.block + kFindAt;
-        c.x[2] = s.block + kTextAt;
-        break;
-    }
-    case au::Op::Type::search: {
-        const std::uint64_t resource = Pointer(guest, s.user != 0 ? s.user + CoopLinkSound::addr::kUserResource : 0);
-        const std::uint64_t accessor =
-            Pointer(guest, resource != 0 ? resource + CoopLinkSound::addr::kResourceAccessor : 0);
-        const std::uint64_t zero = 0;
-        ok = ok && accessor != 0 && guest.Write(s.block + kAssetAt, &zero, sizeof zero);
-        c.function = s.main + CoopLinkSound::addr::kSearchAsset;
-        c.x[0] = accessor;
-        c.x[1] = s.block + kAssetAt;
-        c.x[2] = s.block + kTextAt;
-        break;
-    }
-    case au::Op::Type::emit: {
-        const std::array<std::uint8_t, kHandleSize> clean{};
-        ok = ok && guest.Write(handle, clean.data(), clean.size());
-        c.function = s.main + CoopLinkSound::addr::kEmit;
-        c.x[0] = s.user;
-        c.x[1] = s.block + kAssetAt;
-        c.x[2] = handle;
-        c.x[3] = 0;
-        break;
-    }
-    case au::Op::Type::kill:
-        c.function = s.main + CoopPuppetFlame::addr::kKill;
-        c.x[0] = handle;
-        break;
-    }
-    if (!ok) {
+    auto c = au::MakeCall(guest, s.main, s.user, s.block, kCells, op);
+    if (!c) {
         s.keeper.Dropped();
-        return std::nullopt;
     }
     return c;
 }
