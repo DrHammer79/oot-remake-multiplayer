@@ -66,6 +66,10 @@ enum class EquipComponent : std::uint16_t {
   // design-carry-slot P3a: the sender's own Link's current item (its item object +0x10: what its game derived from
   // its save's selected item), s32, -1 none. Another player's real Player on a receiver keeps it (not ours).
   item = 18,
+  // 19 is kept for `look` (design-trial-weapon-looks-0144 P3: the weapon pieces' looks, u32).
+  // design-trial-upgrade-aura-0144 P2: the upgrade looks the sender's own Link wears, u16, bit k = kind k
+  // (CoopRogueAura::Kind). Others keep the same leaves playing on that player's body.
+  aura = 20,
 };
 
 // Longest equipped actor name: the game keeps each in a String64 flag.
@@ -383,6 +387,9 @@ struct Equipment {
   // design-carry-slot P3a: the player's own Link's current item number, as its game holds it (the item object
   // +0x10 of its Player component); -1 none. Unset: not known (an older sender).
   std::optional<std::int32_t> item;
+  // design-trial-upgrade-aura-0144 P2: the upgrade looks (kinds) the player's own Link wears now, a bit a kind; 0 with
+  // no Trial run or in an enemy form. Unset: not known (an older sender), as 0.
+  std::optional<std::uint16_t> aura;
   bool operator==(const Equipment&) const = default;
 };
 
@@ -412,6 +419,7 @@ inline Equipment merge_equipment(const Equipment& before, const Equipment& now) 
   keep(e.color, before.color);
   keep(e.lit, before.lit);
   keep(e.item, before.item);
+  keep(e.aura, before.aura);
   return e;
 }
 

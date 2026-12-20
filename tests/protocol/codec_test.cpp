@@ -1136,6 +1136,25 @@ TEST_CASE("player equip: unknown components are skipped, bad ones refused") {
   item.equipment.item = 0x2e;
   REQUIRE(decode(must_encode(item), back) == Error::none);
   CHECK(std::get<PlayerEquip>(back) == item);
+  // Aura (20, design-trial-upgrade-aura-0144 P2): a u16 of upgrade-look kinds, length 2 only.
+  CHECK(decode(Bytes{17, 0, 7, 0, 0, 20, 0, 2, 0, 0x03, 0x01}, back) == Error::none);
+  CHECK(std::get<PlayerEquip>(back).equipment.aura == 0x0103);
+  CHECK_FALSE(std::get<PlayerEquip>(back).equipment.item);
+  CHECK(decode_bytes(Bytes{17, 0, 6, 0, 0, 20, 0, 1, 0, 3}) == Error::bad_length);
+  CHECK(decode_bytes(Bytes{17, 0, 8, 0, 0, 20, 0, 3, 0, 3, 0, 0}) == Error::bad_length);
+  CHECK(decode_bytes(Bytes{17, 0, 13, 0, 0, 20, 0, 2, 0, 1, 0, 20, 0, 2, 0, 1, 0}) == Error::duplicate_component);
+  PlayerEquip aura;
+  aura.equipment.lit = 0;
+  aura.equipment.aura = 0x83;
+  CHECK(must_encode(aura) == Bytes{17, 0, 12, 0, 0, 17, 0, 1, 0, 0, 20, 0, 2, 0, 0x83, 0});
+  REQUIRE(decode(must_encode(aura), back) == Error::none);
+  CHECK(std::get<PlayerEquip>(back) == aura);
+  aura.equipment.aura = 0;  // (sent as 0 once the looks go: never left out by a new sender)
+  REQUIRE(decode(must_encode(aura), back) == Error::none);
+  CHECK(std::get<PlayerEquip>(back).equipment.aura == 0);
+  // An older sender leaves it out: unset (read as none).
+  REQUIRE(decode(must_encode(item), back) == Error::none);
+  CHECK_FALSE(std::get<PlayerEquip>(back).equipment.aura);
   // A reader that does not know a component skips it by its length (as an older build skips 18).
   CHECK(decode(Bytes{17, 0, 14, 0, 0, 30, 0, 4, 0, 1, 2, 3, 4, 17, 0, 1, 0, 0x01}, back) == Error::none);
   CHECK(std::get<PlayerEquip>(back).equipment.lit == 1);
@@ -1201,6 +1220,11 @@ TEST_CASE("merge_equipment keeps what a message leaves out") {
   CHECK(merge_equipment(before, now).item == 5);
   now.item = -1;
   CHECK(merge_equipment(before, now).item == -1);
+  // Aura too (design-trial-upgrade-aura-0144 P2).
+  before.aura = 3;
+  CHECK(merge_equipment(before, now).aura == 3);
+  now.aura = 0;
+  CHECK(merge_equipment(before, now).aura == 0);
 }
 
 TEST_CASE("slot_color gives each player number its own colour") {
