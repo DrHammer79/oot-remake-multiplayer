@@ -103,6 +103,8 @@ void Way::Run() {
                 if (hooks_.link) hooks_.link(port);
                 log("guest links over Steam ready");
             } else if (line.rfind("NO LINK", 0) == 0) {
+                if (linked != 0 && hooks_.link) hooks_.link(0);   // (a re-ask after NO WAY that failed: no port left)
+                linked = 0;
                 log("no guest links (" + (line.size() > 8 ? line.substr(8) : std::string("no port")) +
                     "); the server is not told, play stays on the first way");
             } else if (ParseOpenLine(line, game_port, link_port)) {
@@ -110,7 +112,12 @@ void Way::Run() {
                 if (hooks_.way) hooks_.way(game_port, link_port);
             } else if (line.rfind("NO WAY", 0) == 0) {
                 if (state == State::kOpen && hooks_.way) hooks_.way(0, 0);
-                if (state == State::kOpen && linked != 0 && hooks_.link) hooks_.link(linked);   // (LINK's port lives on)
+                // The helper's way_lost closes its guest link port too (steam_link/link.cpp), dialled way open or
+                // not: ask LINK again, and its answer hands the new port to the client (NO LINK: 0).
+                if (linked != 0) {
+                    helper.Send("LINK");
+                    linked = 0;
+                }
                 state = State::kIdle;
                 log(line.size() > 7 ? line.substr(7) : std::string("the way ended"));
                 if (redial && host != 0) dial();

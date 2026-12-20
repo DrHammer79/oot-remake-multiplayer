@@ -1246,6 +1246,10 @@ struct FakeSteamLink {
         }
         return {};
     }
+    std::size_t count(const std::string& exact) {
+        std::lock_guard lock(mutex);
+        return static_cast<std::size_t>(std::count(heard.begin(), heard.end(), exact));
+    }
 };
 
 }  // namespace
@@ -1655,8 +1659,9 @@ TEST_CASE("host menu: Steam ways: the helper says ME, dials only the host the se
 
 // fix-steam-host-no-steam-0151: one rule for every game (official, hosted with or without a Steam host, private): the Way
 // asks its helper for the guest link port (LINK) right after ME, so the game says STEAM_HERE only where a guest link can
-// come up; a host's member (STEAM_PATH) is dialled on top, and that way's end leaves the link port in place.
-TEST_CASE("host menu: Steam ways: the Way asks LINK after ME in every game, DIALs only a named host, keeps the link port when that way ends") {
+// come up; a host's member (STEAM_PATH) is dialled on top. That way's end closes the helper's link port too (link.cpp
+// way_lost), so the Way asks LINK again and hands the client the new port.
+TEST_CASE("host menu: Steam ways: the Way asks LINK after ME in every game, DIALs only a named host, asks LINK again when that way ends") {
     EnetLife enet;
     for (const bool host_steam : {false, true}) {
         CAPTURE(host_steam);
@@ -1675,8 +1680,9 @@ TEST_CASE("host menu: Steam ways: the Way asks LINK after ME in every game, DIAL
             probe.with([&] { probe.news = 100; return 0; });
             REQUIRE(wait_for([&] { return probe.with([&] { return !probe.ways.empty(); }); }, 5000));
             CHECK(fake.line("DIAL ") == "DIAL 100");
-            fake.tell("NO WAY the host left");   // (the host way ends: guest links stay)
+            fake.tell("NO WAY the host left");   // (the host way ends: the helper's link port is opened again)
             REQUIRE(wait_for([&] { return probe.with([&] { return probe.links.size() == 2; }); }, 5000));
+            CHECK(fake.count("LINK") == 2u);
             CHECK(probe.with([&] { return probe.ways.back(); }) == std::pair<std::uint16_t, std::uint16_t>{0, 0});
             CHECK(probe.with([&] { return probe.links[1]; }) == 27996);
         }
