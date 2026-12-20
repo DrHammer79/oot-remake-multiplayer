@@ -23,10 +23,12 @@ BITFLAG = 0x05000004   # (the BitFlag ResParam 9,992 of the game's 10,366 assets
 class Piece:
     """A held piece's ELink user: the bone its looks sit on (None: the actor's root, as the game's own Hookshot
     assets), the length of its blade / shaft along +Z from that bone (0: every leaf on the bone), a scale on every
-    leaf, and the kinds of look it wears (exactly those an item row of the arsenal gives it: test_elink.py)."""
+    leaf, and the kinds of look it wears (exactly those an item row of the arsenal gives it: test_elink.py).
+    looks: this user's own sets for a kind, in place of LOOKS (phase 5: a bomb already shows its fuse)."""
 
-    def __init__(self, bone, length, scale, kinds):
+    def __init__(self, bone, length, scale, kinds, looks=None):
         self.bone, self.length, self.scale, self.kinds = bone, length, scale, tuple(kinds)
+        self.looks = dict(looks or {})
 
 
 ALL = KINDS
@@ -50,6 +52,24 @@ PIECES = {
     "Weapon_Range_Hookshot": Piece(None, 0.0, 0.6, ("Frost", "Storm", "Powder")),
     "Weapon_Range_SlingShot": Piece(BONE, 0.0, 0.6, ("Frost", "Storm", "Edge", "Powder")),
 }
+# Phase 5 (design 4.5 + addendum A3): the things thrown or shot, on their OWN users (ActorInfo ELinkUserName, romfs
+# lane1-A): NormalArrow (every arrow), Shootable_DekuSeed, Item_Bomb, Item_Bombchu, ExpandLightField (Link's
+# Item_DekuNut: design N5), Shootable_Hook (the hookshot's and the longshot's tip: not the held piece, N4; the thrown
+# boomerang is Weapon_Boomerang, user Item_Boomerang, above: its keys fly with it). Their assets name no bone of
+# ours: every leaf on the actor's root (None), small. A thing is dressed once as it is made (coop_weapon_look.h
+# ShotLooks); the bomb's fuse is already there, so its Powder is the bombchu's trail sparks (addendum A2), and the
+# bombchu's Powder the fuse's first set.
+SHOTS = {
+    "NormalArrow": Piece(None, 0.0, 0.5, ("Frost", "Storm", "Edge", "Powder")),
+    "Shootable_DekuSeed": Piece(None, 0.0, 0.4, ("Frost", "Storm", "Edge", "Powder")),
+    "Item_Bomb": Piece(None, 0.0, 0.8, ("Frost", "Flame", "Edge", "Powder"),
+                       looks={"Powder": [("Wpn_Trail_Bombchu_00", 0.0, 1.0)]}),
+    "Item_Bombchu": Piece(None, 0.0, 0.8, ("Frost", "Edge", "Powder"),
+                          looks={"Powder": [("Wpn_Bomb_Lit_Start_01", 0.0, 1.0)]}),
+    "ExpandLightField": Piece(None, 0.0, 0.5, ("Storm",)),
+    "Shootable_Hook": Piece(None, 0.0, 0.6, ("Frost", "Storm", "Powder")),
+}
+PIECES.update(SHOTS)
 SWORDS = {u: p.length for u, p in PIECES.items() if u.startswith("Weapon_Sword_")}
 
 # The arsenal's item (coop_rogue_arsenal.h Item) -> the users of its held piece (a named sword: only its own).
@@ -62,17 +82,23 @@ ITEM_USERS = {
     "stick": ("Item_DekuStick",),
     "shield": ("Weapon_Shield_Deku", "Weapon_Shield_Hylian", "Weapon_Shield_Mirror"),
     "boomerang": ("Item_Boomerang",),
-    "hookshot": ("Weapon_Range_Hookshot",),
-    "slingshot": ("Weapon_Range_SlingShot",),
+    "hookshot": ("Weapon_Range_Hookshot", "Shootable_Hook"),   # (phase 5: and its flying tip)
+    "slingshot": ("Weapon_Range_SlingShot", "Shootable_DekuSeed"),
+    # phase 5: no held piece, the thing itself
+    "bow": ("NormalArrow",),
+    "bombs": ("Item_Bomb", "Item_Bombchu"),
+    "nuts": ("ExpandLightField",),
+}
+# Phase 5: an effect row (item "effect") dresses what its parent (.of) row makes (the Effect Runner's made actors).
+MADE_USERS = {"bomb_bloom": ("Item_Bomb",), "chu_pack": ("Item_Bombchu",)}
+NO_MADE = {
+    "dins_ember": "none: its dome is the caster's cast field (ExpandFireField, row 343), no thing of ours",
+    "megaton_tremor": "none: its tremor (PlayerShockWave) has no effect keys (addendum G6)",
 }
 # A look the piece's user already ships (no pack key): (item, kind) -> its key.
 OWN_KEYS = {("stick", "Flame"): "Chemical_Fire"}
 # The items with no held piece wearing a look here, and why (coop_weapon_look.h NoPiece says the same).
 NO_PIECE = {
-    "bow": "phase 5: on the arrow itself (NormalArrow; the bow has no effect user)",
-    "bombs": "phase 5: on the bomb / bombchu itself",
-    "nuts": "phase 5: on the thrown nut",
-    "effect": "phase 5: on the actors its .of row makes",
     "dins_fire": "none: a spell has no held piece (owner question 2)",
     "nayrus_love": "none: a spell has no held piece (owner question 2)",
 }
@@ -95,7 +121,7 @@ def leaves(piece, kind):
     if not isinstance(piece, Piece):
         piece = Piece(BONE, piece, 1.0, ALL)
     out = []
-    for eset, share, scale in LOOKS[kind]:
+    for eset, share, scale in piece.looks.get(kind, LOOKS[kind]):
         leaf = {"RuntimeAssetName": eset}
         if piece.bone:
             leaf["Bone"] = piece.bone
@@ -113,7 +139,8 @@ def table():
 
 
 def sets():
-    return sorted({s for looks in LOOKS.values() for s, _, _ in looks})
+    own = [s for p in PIECES.values() for looks in p.looks.values() for s, _, _ in looks]
+    return sorted({s for looks in LOOKS.values() for s, _, _ in looks} | set(own))
 
 
 def kind_of(element, block):

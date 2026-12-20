@@ -235,11 +235,13 @@ def arsenal_item_rows():
     out = []
     for m in re.finditer(r"Row\{(.*?)\}\s*,\s*\n", text, re.S):
         body = m.group(1)
+        end = text.find("Row{", m.end())
+        body += text[m.end(): end if end >= 0 else len(text)]   # (fields after an inner {...}, like .of)
         if "Kind::item" not in body:
             continue
         get = lambda p: (re.search(p, body) or [None, None])[1]  # noqa: E731
         out.append((get(r'\.id = "(\w+)"'), get(r"\.item = Item::(\w+)"), get(r"\.element = Element::(\w+)"),
-                    get(r"HitBlock::(\w+)")))
+                    get(r"HitBlock::(\w+)"), get(r'\.of = "(\w+)"')))
     return out
 
 
@@ -270,15 +272,23 @@ class WeaponLooksTest(unittest.TestCase):
         rows = arsenal_item_rows()
         self.assertGreater(len(rows), 40)
         used = {}
-        for rid, item, element, block in rows:
+        for rid, item, element, block, of in rows:
             kind = weapon_looks.kind_of(element, block)
             self.assertIsNotNone(kind, rid)
             if item in weapon_looks.NO_PIECE:
                 continue
-            self.assertIn(item, weapon_looks.ITEM_USERS, f"{rid}: item {item} has no piece and no named none")
-            if (item, kind) in weapon_looks.OWN_KEYS:
-                continue
-            for user in weapon_looks.ITEM_USERS[item]:
+            if item == "effect":   # (phase 5: on what its parent row makes, or a named none)
+                self.assertTrue(of, rid)
+                if of in weapon_looks.NO_MADE:
+                    continue
+                self.assertIn(of, weapon_looks.MADE_USERS, f"{rid}: parent {of} has no made user and no named none")
+                users = weapon_looks.MADE_USERS[of]
+            else:
+                self.assertIn(item, weapon_looks.ITEM_USERS, f"{rid}: item {item} has no piece and no named none")
+                if (item, kind) in weapon_looks.OWN_KEYS:
+                    continue
+                users = weapon_looks.ITEM_USERS[item]
+            for user in users:
                 self.assertIn(kind, weapon_looks.PIECES[user].kinds, f"{rid}: {user} lacks {kind}")
                 used.setdefault(user, set()).add(kind)
         # (and no key a row never asks for: the module's PackKeys is the same rows' set, weapon_look_test)
@@ -321,7 +331,7 @@ class GameFileTest(unittest.TestCase):
         added = weapon_looks.apply(e, static, log=lambda *_: None)
         self.assertEqual(len(added), sum(len(p.kinds) for p in weapon_looks.PIECES.values()))
         out = e.write()
-        self.assertLess(len(out) - len(self.data), 14 * 1024)   # (addendum A2: under 14 KB)
+        self.assertLess(len(out) - len(self.data), 20 * 1024)   # (A2's 14 KB for the held pieces + phase 5's things)
         e2 = elink.ELink(out)
         e2.check()
         self.assertEqual(e2.write(), out)

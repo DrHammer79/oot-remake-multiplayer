@@ -1608,7 +1608,20 @@ class BuildPackTest(unittest.TestCase):
             "Component/SLink/Seed.engine__component__SLinkParam.bgyml": byml.dumps({"UserName": "Shootable_DekuSeed"}),
             "Component/XLink/Seed.engine__component__XLinkParam.bgyml": byml.dumps({}),
         }
-        self.assertEqual(build.STAND_IN_XLINK, ("CoopShotFx_Seed", "CoopShotFx_Arrow", "CoopShotTrail_Seed"))
+        self.assertEqual(build.STAND_IN_XLINK, ("CoopShotFx_Seed", "CoopShotFx_Arrow", "CoopShotTrail_Seed",
+                                                "CoopShot_Hook", "CoopShot_HookLong", "CoopShot_Boomerang"))
+        # design-trial-weapon-looks-0144 P5: the tip and boomerang stand-ins keep the shootable's own effect user
+        # (a copy wears its thrower's Coop_Look_* keys), still nothing that can hit or move by itself.
+        for src, name in (("Shootable_Hook", "CoopShot_Hook"), ("Weapon_Boomerang", "CoopShot_Boomerang")):
+            _, tip_ap, _ = build.build_stand_in(
+                {f"Actor/{src}.engine__actor__ActorParam.bgyml": byml.dumps(seed)}, src, name)
+            tip = byml.loads(tip_ap)["Components"]
+            self.assertEqual(tip["ELinkRef"], seed["Components"]["ELinkRef"])
+            for k in ("PhysicsRef", "AIInfoRef", "AttackRef", "ShootableRef", "SensorRef", "LifeRef"):
+                self.assertNotIn(k, tip)
+            tip_row = build.stand_in_row({"__RowId": src, "ActorName": src, "ELinkUserName": "U"}, name)
+            self.assertEqual(tip_row["ELinkUserName"], "U")
+            self.assertNotIn("ActorName", tip_row)
         pack, ap, names = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShotFx_Seed")
         comps = byml.loads(ap)["Components"]
         for k in ("ModelInfoRef", "ELinkRef", "XLinkRef"):
