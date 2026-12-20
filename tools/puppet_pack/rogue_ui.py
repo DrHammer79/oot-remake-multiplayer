@@ -42,7 +42,8 @@ others are still made; the module then finds none of it and says so):
       screenshot capture behind (C_CaptureBG_00 / P_CaptureBG_00) and the blur layers stored hidden. Row: SortKey from
       the game's UIGameOverScreen row. LayoutMsg/CoopRogueResult_00.msbt = GameOver_00.msbt as it is.
   P5 (the party level bar): CoopRogueHud_00 also gets HUD_BAR, a part of the game's magic gauge PaMpGauge_00, under
-      the lines, centred on the frame, of the HUD's own magic gauge's size; its pane record is PlayerStatus_00's
+      the lines, its gauge body (HUD_BAR_BODY, drawn right of the part's origin) centred on the frame, of the HUD's own
+      magic gauge's size; its pane record is PlayerStatus_00's
       Pa_MpGauge_00 (a part with no override or property lists) under our name, STORED HIDDEN: the module shows it only
       once it found the gauge's fill animation FunctionalAnimGaugeRatio in it (coop_rogue_hud.h Bar), so without that
       the HUD looks as P2 made it (the design's fallback: the numbers only). No PlayerStatus_00 / PaMpGauge_00 or a
@@ -88,6 +89,7 @@ HUD_BAR_LAYOUT = "PaMpGauge_00"        # the game's magic gauge part
 HUD_BAR_HOST = "PlayerStatus_00"       # the HUD layout whose Pa_MpGauge_00 is the bar's pane record
 HUD_BAR_TEMPLATE = "Pa_MpGauge_00"
 HUD_BAR_GAP = 8.0                      # between the last line and the bar
+HUD_BAR_BODY = "W_GaugeSh_00"          # PaMpGauge_00's frame: the gauge's widest body piece (centred on the HUD)
 PART_TYPE = 6                          # a part pane's kind (snail_uiedit.TYPE_DICT: its records in dict 0xC0)
 RESULT = "CoopRogueResult_00"          # hookshot/src/coop_rogue_result.h kScreen
 RESULT_SOURCE = "GameOver_00"
@@ -230,17 +232,39 @@ def hud_places(timer):
     return [(fx, top - h / 2 - i * (h + HUD_LINE_GAP)) for i in range(HUD_LINES)]
 
 
-def bar_place(timer, bar_size):
-    """(x, y) of the level bar: centred on the frame, under the last HUD line."""
+def bar_body_x(gauge):
+    """x of the middle of PaMpGauge_00's body (HUD_BAR_BODY) from the part's origin, at the gauge's full length.
+    The magic gauge is drawn RIGHT of its part's origin (its pieces sit on N_Gauge_01 at x 194 and grow rightwards
+    from their left edge; 1.1.1: frame -218 .. 614, middle +198), so a part placed at the frame's x shows the gauge
+    that far right of centre. Its stored records are GaugeMax's last frame (the full length the module stops it at)."""
+    from . import snail_layout, snail_uiedit
+    try:
+        rects = snail_uiedit.pane_rects(snail_layout.Layout(bytes(gauge)), hidden=True)
+    except _EDITOR_ERRORS as e:
+        raise RogueUiError("%s: a layout the pane editor cannot read (%s: %s)" %
+                           (HUD_BAR_LAYOUT, type(e).__name__, e)) from e
+    if HUD_BAR_BODY not in rects:
+        raise RogueUiError("%s has no %s" % (HUD_BAR_LAYOUT, HUD_BAR_BODY))
+    x0, _, x1, _ = rects[HUD_BAR_BODY][:4]
+    if not x1 > x0:
+        raise RogueUiError("%s's %s has no width" % (HUD_BAR_LAYOUT, HUD_BAR_BODY))
+    return (x0 + x1) / 2
+
+
+def bar_place(timer, bar_size, body_x=0.0):
+    """(x, y) of the level bar part: the gauge's body (body_x right of the part's origin, bar_body_x) centred on the
+    frame, under the last HUD line."""
     x, y = hud_places(timer)[-1]
     _, h = HUD_LINE_SIZE
-    return x, y - h / 2 - HUD_BAR_GAP - bar_size[1] / 2
+    return x - body_x, y - h / 2 - HUD_BAR_GAP - bar_size[1] / 2
 
 
-def bar_pane(status, timer):
+def bar_pane(status, timer, gauge):
     """P5: the level bar's pane (a snail_uiedit.NewPane): PlayerStatus_00's Pa_MpGauge_00 part under our name, showing
-    PaMpGauge_00, at bar_place, its own size, scale 1, stored hidden (the module shows it; see the notes)."""
+    PaMpGauge_00 (gauge: its bytes), at bar_place with its body centred, its own size, scale 1, stored hidden (the
+    module shows it; see the notes)."""
     _need(status, (HUD_BAR_TEMPLATE,), HUD_BAR_HOST)
+    body_x = bar_body_x(gauge)
     try:
         parts = {p.name: p for p in ui_pack.read_layout(status)[1]}
     except ui_pack.UiPackError as e:
@@ -258,18 +282,18 @@ def bar_pane(status, timer):
                                (HUD_BAR_HOST, HUD_BAR_TEMPLATE))
         new = host.new_part(HUD_BAR_TEMPLATE, HUD_BAR, HUD_BAR_LAYOUT, size=size)
         nv = new.view
-        nv.pos, nv.scale, nv.visible = bar_place(timer, size), (1.0, 1.0), False
+        nv.pos, nv.scale, nv.visible = bar_place(timer, size, body_x), (1.0, 1.0), False
         return new
     except _EDITOR_ERRORS as e:
         raise RogueUiError("%s: %s: %s" % (HUD_BAR_HOST, type(e).__name__, e)) from e
 
 
-def make_hud_layout(timer, status=None):
+def make_hud_layout(timer, status=None, gauge=None):
     """CoopRogueHud_00.buil from the mini-game timer's layout (see the notes); with status (PlayerStatus_00's bytes)
-    the P5 level bar too."""
+    and gauge (PaMpGauge_00's) the P5 level bar too."""
     _need(timer, (HUD_TIME, HUD_FRAME, HUD_LINE_SOURCE) + HUD_HIDE, HUD_SOURCE)
     places = hud_places(timer)
-    bar = bar_pane(status, timer) if status is not None else None
+    bar = bar_pane(status, timer, gauge) if status is not None else None
     ed = _editor(timer, HUD_SOURCE)
     try:
         _text_copies(ed, HUD_LINE_SOURCE, [HUD_LINE % i for i in range(HUD_LINES)], places, HUD_LINE_SIZE, HUD_SOURCE)
@@ -292,7 +316,7 @@ def make_hud_with_bar(timer, have):
         why = "%s has no %s" % (fs.COMMON_ARCHIVE, HUD_BAR_HOST + ".buil")
     else:
         try:
-            return make_hud_layout(timer, have[HUD_BAR_HOST + ".buil"]), None
+            return make_hud_layout(timer, have[HUD_BAR_HOST + ".buil"], have[HUD_BAR_LAYOUT + ".buil"]), None
         except (RogueUiError, ui_pack.UiPackError) as e:
             why = str(e)
     return make_hud_layout(timer), why
