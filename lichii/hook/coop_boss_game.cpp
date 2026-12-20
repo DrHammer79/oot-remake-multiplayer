@@ -925,6 +925,8 @@ std::vector<std::pair<std::uint64_t, std::string>> aim_bosses;  // (actor, name)
 std::vector<std::pair<std::uint64_t, std::string>> aim_copies;  // phase 1: (actor, name) of the copies of others' bosses
 // design-boss-owner-model-0144 phase 1b: each boss of ours, its animation + brain verb + life as one sign (Keeper::Seen).
 std::map<std::uint64_t, std::uint64_t> aim_signs;
+// fix-boss-owner-fight-0151: each boss of ours, its own attack sequence (CoopBossWatch::Read::attacking; TargetGate).
+std::map<std::uint64_t, std::optional<bool>> aim_attacks;
 bool aim_event = false;  // design-boss-twinrova-ganondorf-0144 G1: an event runs (no refill in it)
 CoopBossWatch::AimWatch& TheAimWatch() {
     static CoopBossWatch::AimWatch watch;
@@ -950,6 +952,13 @@ CoopBossAim::Refiller& TheRefiller() {
 CoopBossAim::AttackHold& TheAimHold() {
     static CoopBossAim::AttackHold hold;
     return hold;
+}
+
+// fix-boss-owner-fight-0151: slot 0 is written only between a boss's attacks and never against the game's own
+// choice of the moment (calc thread only).
+CoopBossAim::TargetGate& TheAimGate() {
+    static CoopBossAim::TargetGate gate;
+    return gate;
 }
 
 // bsc-scenes-ledger: the fight of our scene, as BOSS_SCENE's boss index: its dungeon boss room's, else Ganondorf's or
@@ -1002,9 +1011,11 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
         // design-boss-target-steer-0142 phase 0: the bosses (and own-owner parts) this game owns, alive: AimFrame's.
         std::vector<std::pair<std::uint64_t, std::string>> ours, theirs;
         std::map<std::uint64_t, std::uint64_t> signs;
+        std::map<std::uint64_t, std::optional<bool>> attacks;
         for (const auto& r : walk->reads) {
             if (!r.copy && r.owner != 0 && !r.dead) {
                 ours.emplace_back(r.key, r.actor);
+                attacks[r.key] = r.attacking;
                 // phase 1b: any change of these is the boss acting (Keeper's idle test).
                 signs[r.key] = std::hash<std::string>{}(r.anim_ours.value_or("") + "|" +
                                                         std::to_string(r.verb_ours.value_or(-1)) + "|" +
@@ -1016,6 +1027,7 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
         aim_bosses = std::move(ours);
         aim_copies = std::move(theirs);
         aim_signs = std::move(signs);
+        aim_attacks = std::move(attacks);
         aim_event = event_running;  // G1
     }
     if (CoopBossAsk::On()) {
@@ -1230,7 +1242,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                                       const std::vector<CoopBossWatch::AimBody>& bodies,
                                       const std::vector<CoopBossWatch::AimContact>& contacts,
                                       const std::map<std::uint64_t, std::uint64_t>& slot_links,
-                                      const std::map<std::uint64_t, std::uint64_t>& signs) {
+                                      const std::map<std::uint64_t, std::uint64_t>& signs,
+                                      const std::map<std::uint64_t, std::optional<bool>>& attacks) {
     const std::uint64_t now_us = CoopEvery::NowUs();
     const auto& director = CoopPuppet::TheDirector();
     std::optional<CoopPuppet::Call> call;
@@ -1245,6 +1258,25 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         // Only while the AI already goes at an actor (kind 2: its fight, not an intro or a place), and never two
         // Sets in one frame (the next frame sets the next boss). force (phase 1b, an idle boss with nobody else to
         // go at): the same actor is set again.
+        // fix-boss-owner-fight-0151: and only when the gate lets it: not in the boss's attack, not within
+        // kGateDwellUs of the last change of slot 0 (ours or the game's own choice, which is never fought).
+        const auto at = attacks.find(r.key);
+        CoopBossAim::TargetGate::Frame gf;
+        gf.want = want;
+        gf.current = r.kind == CoopBossWatch::aim_addr::kKindActor ? r.target : 0;
+        gf.attacking = at == attacks.end() ? std::nullopt : at->second;
+        gf.force = force;
+        const auto verdict = TheAimGate().Judge(r.key, now_us, gf);
+        if (verdict == CoopBossAim::TargetGate::Verdict::held_attack ||
+            verdict == CoopBossAim::TargetGate::Verdict::held_dwell) {
+            static std::uint32_t held_said = 0;
+            if (++held_said <= 16 || held_said % 500 == 0) {
+                LOG_INFO(Core, "coop: boss aim: {} goes at {} later ({}; the game's own choices so far {}): its AI "
+                         "keeps its target until it is between moves", r.actor, whom,
+                         CoopBossAim::VerdictName(verdict), TheAimGate().GameChoices());
+            }
+            return;
+        }
         if (call || main_base == 0 || want == 0 || r.kind != CoopBossWatch::aim_addr::kKindActor ||
             (r.target == want && !force)) {
             return;
@@ -1263,6 +1295,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         if (n.sets >= CoopBossAim::kSetsPerSecond) return;
         ++n.sets;
         n.last_put = want;
+        TheAimGate().Did(r.key, want, now_us);  // fix-boss-owner-fight-0151
         SayGuesses();
         CoopPuppet::Call c;
         c.function = main_base + CoopBossAim::kActorLinkSet;
@@ -1481,6 +1514,12 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         const std::uint64_t want = *p == self ? link : director.NativeDressedActor(*p);
         want_set(r, want, *p == self ? std::string("our Link") : "P" + std::to_string(*p) + "'s copy");
     }
+    {
+        // fix-boss-owner-fight-0151: the gate keeps the bosses read this frame, ours and copies.
+        std::vector<std::uint64_t> gated(steered);
+        for (const auto& r : copy_reads) gated.push_back(r.key);
+        TheAimGate().Keep(gated);
+    }
     std::erase_if(SetCounts(), [&](const auto& e) {
         const auto same = [&e](const CoopBossWatch::AimRead& r) { return r.key == e.first; };
         return std::none_of(reads.begin(), reads.end(), same) && std::none_of(copy_reads.begin(), copy_reads.end(), same);
@@ -1501,10 +1540,12 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
     namespace A = CoopBossWatch::aim_addr;
     std::vector<std::pair<std::uint64_t, std::string>> bosses, copies;
     std::map<std::uint64_t, std::uint64_t> signs;
+    std::map<std::uint64_t, std::optional<bool>> attacks;
     {
         std::lock_guard lock(aim_mutex);
         bosses = aim_bosses;
         signs = aim_signs;
+        attacks = aim_attacks;
         copies = aim_copies;
     }
     // Phase 1, copy side: the owner's boss hit our Link's real-Player copy in its game: our own game takes that hit
@@ -1589,7 +1630,7 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
     CoopBossWatch::TheAimContacts().Publish(bodies, keys);
     const auto contacts = CoopBossWatch::TheAimContacts().Take();
     std::optional<CoopPuppet::Call> call;
-    if (AimOn()) call = Steer(guest, main_base, link, reads, copy_reads, bodies, contacts, slot_links, signs);
+    if (AimOn()) call = Steer(guest, main_base, link, reads, copy_reads, bodies, contacts, slot_links, signs, attacks);
     if (lone) reads.clear();  // G1: the keeper's only
     std::vector<std::string> lines;
     {
@@ -1712,6 +1753,7 @@ void ForgetFights(bool guest) {
         TheAimPolicy().Forget();  // phase 1
         TheAimKeeper().Forget();  // design-boss-owner-model-0144 phase 1b
         TheAimHold().Forget();    // design-boss-darklink-morpha-0144 C1
+        TheAimGate().Forget();    // fix-boss-owner-fight-0151
         CoopBossAim::TheBoard().Forget();
         CoopBossAsk::TheBook().Forget();  // design-boss-event-flag-0142 P1
     }
