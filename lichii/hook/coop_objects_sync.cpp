@@ -5724,7 +5724,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (remove->reason == proto::RemoveReason::dead && rogue_ids_.contains(remove->id) &&
                 rogue_dead_.insert(remove->id).second) {
                 // Trial of Courage P1: one of ours died where another game owned it (a hand-over): a kill of the run.
-                const Object* dead = find(remove->id);
+                Object* dead = find(remove->id);
+                if (dead != nullptr) {
+                    dead->rogue_death_said = true;  // (fix-trial-p2-kills-count-0144: died, not lost)
+                }
                 rogue_deaths_.push_back({remove->id, dead != nullptr ? dead->name : std::string()});
             }
             for (auto& [key, d] : decided_) {
@@ -6128,6 +6131,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     notes_.emplace_back("boss: the owner's " + o->name + " stayed at life 0 for " +
                                         std::to_string((sent - o->owner_zero_since_us) / 1000) + " ms: its death");
                 }
+            }
+            // fix-trial-p2-kills-count-0144: a run enemy another game owns (the chase rule handed it on) died there:
+            // its owner's life 0 is the kill. That owner sends no OBJECT_REMOVE for an id it did not make, and the
+            // maker's copy may never take the killing replay (owner5c 12-20: 9 'dead in the hand-over', 7 recycled).
+            if (o->owner_life_zero && ZeroIsDeath(*o)) {
+                NoteRogueDeath(*o);
             }
             if (o->owner_life && life > *o->owner_life) {
                 // The owner's life went back up (a boss's refill for its next phase, Ganondorf's or Twinrova's; a
@@ -6873,12 +6882,25 @@ void Sync::ShareKill(Object& o, std::uint8_t self, std::uint64_t now_us, std::ve
                         (theirs ? " and to us" : "") + ": " + o.name);
 }
 
+void Sync::NoteRogueDeath(Object& o) {
+    if (!rogue_ids_.contains(o.id)) {
+        return;
+    }
+    o.rogue_death_said = true;
+    if (rogue_dead_.insert(o.id).second) {
+        rogue_deaths_.push_back({o.id, o.name});
+        notes_.emplace_back("rogue: a run enemy's death said here (" + std::to_string(o.id.maker) + "." +
+                            std::to_string(o.id.value) + "): a kill of the run: " + o.name);
+    }
+}
+
 void Sync::DeadByWrite(Object& o, std::uint16_t epoch, std::uint64_t now_us,
                        std::vector<proto::Message>& send, const char* why) {
     if (!o.reacts || o.dead_at != 0 || o.dead_said) {
         return;
     }
     o.dead_at = now_us;  // deleted kDeadGraceUs later if still here (Removes)
+    NoteRogueDeath(o);  // fix-trial-p2-kills-count-0144: a kill given by a hand-over or a hit is the run's kill
     if (o.id.kind == proto::ObjectKind::placed) {
         proto::ObjectRemove r;
         r.id = o.id;
