@@ -79,6 +79,10 @@ enum class ObjectComponent : std::uint16_t {
   // design-ganon-copy-shots-0144: what a copy needs to build the params of the shooter calls (30) itself
   // (BossShooterBodies below). Older builds skip it by its length (no version change).
   shooter_body = 39,
+  // design-trial-weapon-looks-0144 P5: a player's shot or thrown thing (or an effect row's made actor) wears its
+  // owner's Trial weapon look: u8, bits 0-1 element (0 none, 1 frost, 2 flame, 3 storm), bit 2 Edge, bit 3 Powder
+  // (as PLAYER_EQUIP 19's 4 bits a slot); others refused. Older builds skip it by its length (no version change).
+  shot_look = 40,
 };
 
 struct ObjectLife {
@@ -497,6 +501,7 @@ struct ObjectState {
   std::optional<ObjectSlot> slot{};                 // design-child-ids-0142 P1: a made child's maker slot (37)
   std::optional<std::uint8_t> guard{};              // design-boss-owner-model-0144 P2: object_guard bits (38)
   std::optional<BossShooterBodies> shooter_body{};  // design-ganon-copy-shots-0144: the shooter calls' bodies (39)
+  std::optional<std::uint8_t> shot_look{};          // design-trial-weapon-looks-0144 P5: its Trial look bits (40)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s

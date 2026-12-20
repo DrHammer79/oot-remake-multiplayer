@@ -21,6 +21,8 @@
 // No emulator code in the pure part: coop_weapon_look_game.cpp reads the piece and runs the calls.
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -28,7 +30,9 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include "coop_projectiles.h"
 #include "coop_rogue_arsenal.h"
 
 namespace CoopPuppet {
@@ -141,10 +145,8 @@ constexpr std::uint8_t PackKeys(Item family) {
 // a piece or one of these). {}: it has a piece.
 constexpr std::string_view NoPiece(Item family) {
     switch (family) {
-    case Item::bow: return "phase 5: on the arrow itself (NormalArrow; the bow has no effect user)";
-    case Item::bombs: return "phase 5: on the bomb / bombchu itself";
-    case Item::nuts: return "phase 5: on the thrown nut";
-    case Item::effect: return "phase 5: on the actors its .of row makes";
+    // (phase 5: the bow, bombs, nuts and effect rows have no held piece but wear their look on the thing itself:
+    // ShotKeys / MadeKind below)
     case Item::dins_fire:
     case Item::nayrus_love: return "none: a spell has no held piece (owner question 2: the struck enemy's look)";
     default: return {};
@@ -344,6 +346,9 @@ public:
     bool Busy() const { return on_ || step_ != Step::idle || pending_ != Step::idle; }
     bool On() const { return on_; }
     std::uint64_t Actor() const { return actor_; }
+    // A search found the key and its emit is next: that emit goes before any other look's call (the asset sits in the
+    // one shared room, kAsset, until it is emitted).
+    bool Emitting() const { return step_ == Step::start_emit || step_ == Step::loop_emit; }
 
 private:
     enum class Step : std::uint8_t { idle, find, start_search, start_emit, loop_search, loop_emit, kill };
@@ -372,6 +377,255 @@ private:
     unsigned lines_ = 0;
 };
 
+// ---------------------------------------------------------------- phase 5: thrown and shot things
+// design-trial-weapon-looks-0144 4.5 + addendum A3, phase 5: an arrow, a seed, a bomb, a bombchu, a nut, the thrown
+// boomerang and the hookshot's tip wear their item's look on THEIR OWN ELink user (pack keys, as the held pieces),
+// and so do the Effect Runner's made actors of an effect row's parent (bomb_bloom's bombs). Step 1 (N4, N5) from the
+// game's own tables (ActorInfo ELinkUserName, ELink2 users; lane1-A romfs):
+// - N4: the thrown boomerang is a Weapon_Boomerang, the hand's piece too, user Item_Boomerang: the same keys fly.
+//   The hookshot's tip is NOT the held piece (Shootable_Hook / _HookLong, user Shootable_Hook, the hand's is
+//   Weapon_Range_Hookshot): the tip gets keys of its own.
+// - N5: Link's own nut is Item_DekuNut, user ExpandLightField (only Chemical_Light; ScrubDeku_DekuNut is the
+//   scrub's); bombs Item_Bomb / Item_Bombchu (own users); arrows NormalArrow, seeds Shootable_DekuSeed (own users).
+// A thing is dressed ONCE when it is made (its keys started; no kill: the effect goes with the actor). Its copies on
+// other screens get the same keys from the object's spawn (component 40 shot_look, coop_spawn.cpp).
+using ShotKind = CoopProjectiles::Kind;
+// The arsenal item whose rows a thing of 'kind' of our Link wears.
+constexpr Item ShotItem(ShotKind kind) {
+    switch (kind) {
+    case ShotKind::bomb:
+    case ShotKind::bombchu: return Item::bombs;
+    case ShotKind::nut: return Item::nuts;
+    case ShotKind::seed: return Item::slingshot;
+    case ShotKind::arrow: return Item::bow;
+    case ShotKind::boomerang: return Item::boomerang;
+    case ShotKind::hook:
+    case ShotKind::hook_long: return Item::hookshot;
+    }
+    return Item::none;
+}
+// The keys the pack puts on the thing's own ELink user (tools/puppet_pack/weapon_looks.py PIECES): exactly the kinds
+// some row gives it (its item's rows; the bomb also bomb_bloom's effect rows, Frost Bloom's flame among them).
+constexpr std::uint8_t ShotKeys(ShotKind kind) {
+    switch (kind) {
+    case ShotKind::arrow:  // NormalArrow
+    case ShotKind::seed: return kKeyFrost | kKeyStorm | kKeyEdge | kKeyPowder;  // Shootable_DekuSeed
+    case ShotKind::bomb: return kKeyFrost | kKeyFlame | kKeyEdge | kKeyPowder;  // Item_Bomb
+    case ShotKind::bombchu: return kKeyFrost | kKeyEdge | kKeyPowder;            // Item_Bombchu
+    case ShotKind::nut: return kKeyStorm;                                       // ExpandLightField
+    case ShotKind::boomerang: return PackKeys(Item::boomerang);                 // Item_Boomerang (the hand's user)
+    case ShotKind::hook:
+    case ShotKind::hook_long: return kKeyFrost | kKeyStorm | kKeyPowder;        // Shootable_Hook
+    }
+    return 0;
+}
+constexpr std::string_view ShotName(ShotKind kind) {
+    switch (kind) {
+    case ShotKind::bomb: return "bomb";
+    case ShotKind::bombchu: return "bombchu";
+    case ShotKind::nut: return "nut";
+    case ShotKind::seed: return "seed";
+    case ShotKind::arrow: return "arrow";
+    case ShotKind::boomerang: return "boomerang";
+    case ShotKind::hook: return "hookshot tip";
+    case ShotKind::hook_long: return "longshot tip";
+    }
+    return "thing";
+}
+// The key bits a thing of 'kind' with look bits 'bits' plays: one a lane, only keys its user has.
+constexpr std::uint8_t ShotKeyBits(ShotKind kind, std::uint8_t bits) {
+    return static_cast<std::uint8_t>((KeyBit(Lane::element, bits) | KeyBit(Lane::edge, bits) |
+                                      KeyBit(Lane::powder, bits)) &
+                                     ShotKeys(kind));
+}
+// An effect row (Item::effect) dresses what its parent (.of) row makes, the made actor's kind; a parent whose made
+// actor has no user of these is a named none.
+constexpr std::optional<ShotKind> MadeKind(std::string_view parent) {
+    if (parent == "bomb_bloom") return ShotKind::bomb;     // (its thing: Item_Bomb)
+    if (parent == "chu_pack") return ShotKind::bombchu;    // (Item_Bombchu)
+    return std::nullopt;
+}
+constexpr std::string_view NoMade(std::string_view parent) {
+    if (parent == "dins_ember") return "none: its dome is the caster's cast field (ExpandFireField, row 343), no thing of ours";
+    if (parent == "megaton_tremor") return "none: its tremor (PlayerShockWave) has no effect keys (addendum G6)";
+    return {};
+}
+
+// The thing's keys started once each (the calc thread): a queue of our things seen lately and the keys still to
+// start. Calls: find (the boomerang only: the hand's look may already play on it, N4) -> search -> emit; one key at a
+// time, its asset in the shared room until emitted. A thing in our Link's hand is the hand's look's (skipped; asked
+// again once it leaves the hand); one not seen for kForgetMs is forgotten (it is gone; its effect went with it).
+class ShotLooks {
+public:
+    static constexpr std::uint64_t kForgetMs = 1500;
+    static constexpr std::uint64_t kFreshMs = 250;   // a key is started only on a thing seen this recently
+    static constexpr std::size_t kMax = 24;     // things kept (the oldest goes first)
+    static constexpr unsigned kMaxLines = 48;   // lines a session
+
+    // A thing of ours seen this walk with its look bits (0: none, kept so a late bit is still seen).
+    void Note(std::uint64_t actor, ShotKind kind, std::uint8_t bits, std::uint64_t now_ms) {
+        if (actor == 0) return;
+        for (Entry& e : entries_) {
+            if (e.actor != actor) continue;
+            if (e.kind != kind) e = Entry{actor, kind};  // (another thing at the old one's place)
+            e.bits = bits;
+            e.seen_ms = now_ms;
+            return;
+        }
+        if (entries_.size() >= kMax) {
+            auto oldest = entries_.begin();
+            for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+                if (it->actor != actor_ && it->seen_ms < oldest->seen_ms) oldest = it;
+            }
+            entries_.erase(oldest);
+        }
+        Entry e{actor, kind};
+        e.bits = bits;
+        e.seen_ms = now_ms;
+        entries_.push_back(e);
+    }
+
+    // The next call ('hands': the actors in our Link's hand slots now), or none.
+    template <std::size_t N>
+    std::optional<Ask> Next(std::uint64_t now_ms, const std::array<std::uint64_t, N>& hands, const Say& say) {
+        if (pending_ != Step::idle) return std::nullopt;
+        for (auto it = entries_.begin(); it != entries_.end();) {
+            const bool gone = now_ms > it->seen_ms + kForgetMs;
+            if (gone && it->actor == actor_) Reset();
+            it = gone ? entries_.erase(it) : std::next(it);
+        }
+        for (Entry& e : entries_) {
+            const bool held = std::find(hands.begin(), hands.end(), e.actor) != hands.end();
+            if (held) {
+                e.done = 0;  // (the hand's look owns it; out of the hand it is looked at again: N4)
+                if (e.actor == actor_) Reset();
+            }
+            e.held = held;
+        }
+        if (step_ == Step::idle) {
+            for (const Entry& e : entries_) {
+                const std::uint8_t todo = static_cast<std::uint8_t>(ShotKeyBits(e.kind, e.bits) & ~e.done);
+                if (e.held || todo == 0 || now_ms > e.seen_ms + kFreshMs) continue;
+                actor_ = e.actor;
+                key_ = static_cast<std::uint8_t>(todo & (~todo + 1));  // (the lowest key first)
+                step_ = e.kind == ShotKind::boomerang ? Step::find : Step::search;
+                break;
+            }
+            if (step_ == Step::idle) return std::nullopt;
+        }
+        Ask a;
+        switch (step_) {
+        case Step::find: a = Ask{Op::find, KeyName(key_), kLoopHandle, actor_}; break;
+        case Step::search: a = Ask{Op::search, KeyName(key_), kLoopHandle, actor_}; break;
+        case Step::emit: a = Ask{Op::emit, KeyName(key_), kLoopHandle, actor_}; break;
+        case Step::idle: return std::nullopt;
+        }
+        (void)say;
+        pending_ = step_;
+        step_ = Step::idle;
+        return a;
+    }
+
+    // The call Next gave was made; 'found': its result's bit 0 (find / search).
+    void Finish(bool found, const Say& say) {
+        const Step done = std::exchange(pending_, Step::idle);
+        Entry* e = Find(actor_);
+        if (e == nullptr) {
+            Reset();
+            return;
+        }
+        const std::string name(ShotName(e->kind));
+        switch (done) {
+        case Step::find:
+            if (found) {
+                e->done |= key_;  // (already plays: the hand's look started it and it flew with the piece)
+                Line(say, "weapon-look: thrown " + name + " already wears " + std::string(KeyName(key_)) +
+                              " (the hand's look flew with it)");
+                Reset();
+            } else {
+                step_ = Step::search;
+            }
+            break;
+        case Step::search:
+            if (found) {
+                step_ = Step::emit;
+            } else {
+                e->done |= key_;
+                Line(say, "weapon-look: " + name + " refused: its effect user has no '" + std::string(KeyName(key_)) +
+                              "' (an old pack, or a mod replaced ELink2): no look, nothing else changes");
+                Reset();
+            }
+            break;
+        case Step::emit:
+            e->done |= key_;
+            Line(say, "weapon-look: " + name + " wears " + std::string(KeyName(key_)) +
+                          " (on its own effect user, once as it is made; a picture only)");
+            Reset();
+            break;
+        case Step::idle: break;
+        }
+    }
+    // The call Next gave was not made: asked again (a thing gone meanwhile is forgotten by Next).
+    void Dropped() {
+        if (pending_ != Step::idle) step_ = std::exchange(pending_, Step::idle);
+    }
+    // A thing could not be read (no effect user now): its key is dropped for this thing.
+    void Unreadable() {
+        if (Entry* e = Find(actor_)) e->done |= key_;
+        pending_ = Step::idle;
+        Reset();
+    }
+    bool Busy() const {
+        if (step_ != Step::idle || pending_ != Step::idle) return true;
+        for (const Entry& e : entries_) {
+            if (!e.held && (ShotKeyBits(e.kind, e.bits) & ~e.done) != 0) return true;
+        }
+        return false;
+    }
+    bool Emitting() const { return step_ == Step::emit; }
+    bool Any() const { return !entries_.empty(); }
+    std::optional<ShotKind> KindOf(std::uint64_t actor) const {
+        for (const Entry& e : entries_) {
+            if (e.actor == actor) return e.kind;
+        }
+        return std::nullopt;
+    }
+
+private:
+    enum class Step : std::uint8_t { idle, find, search, emit };
+    struct Entry {
+        std::uint64_t actor = 0;
+        ShotKind kind = ShotKind::bomb;
+        std::uint8_t bits = 0;
+        std::uint8_t done = 0;   // key bits started (or refused) on it
+        std::uint64_t seen_ms = 0;
+        bool held = false;       // in our Link's hand now (the hand's look's)
+    };
+    Entry* Find(std::uint64_t actor) {
+        for (Entry& e : entries_) {
+            if (e.actor == actor) return &e;
+        }
+        return nullptr;
+    }
+    void Reset() {
+        step_ = Step::idle;
+        actor_ = 0;
+        key_ = 0;
+    }
+    void Line(const Say& say, const std::string& line) {
+        if (lines_ < kMaxLines && say) {
+            ++lines_;
+            say(line);
+        }
+    }
+    std::vector<Entry> entries_;
+    Step step_ = Step::idle;
+    Step pending_ = Step::idle;
+    std::uint64_t actor_ = 0;
+    std::uint8_t key_ = 0;
+    unsigned lines_ = 0;
+};
+
 }  // namespace CoopWeaponLook
 
 // The game side (coop_weapon_look_game.cpp): our own Link's pieces, inside the Link-side rows' caller
@@ -387,7 +641,9 @@ inline constexpr std::uint64_t kTextMax = 0x20;
 inline constexpr std::uint64_t kAsset = 0x20;
 inline constexpr std::uint64_t kHandles = 0x28;
 inline constexpr std::uint64_t kHandleSize = 0x10;
-inline constexpr std::uint64_t kSize = kHandles + 2 * kHandleSize * kLooks;
+// Phase 5: one more handle the things' emits fill (a thing's look is never put out by us: its own end takes it).
+inline constexpr std::uint64_t kShotHandle = kHandles + 2 * kHandleSize * kLooks;
+inline constexpr std::uint64_t kSize = kShotHandle + kHandleSize;
 
 // Any thread: a look plays or a step is under way.
 bool Busy();
@@ -398,5 +654,12 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, std::uint64_t mai
                                      const CoopWeaponLook::Wants& wants, std::uint64_t now_ms);
 void Finish(std::uint64_t result);
 void Dropped();
+
+// Phase 5, any thread: a thing of ours seen this walk with its look bits: our Link's shot or thrown thing
+// (CoopRogueItemsGame's walk) or one the Effect Runner made for a row (made: kept for the spawn sync, MadeBits).
+void NoteShot(std::uint64_t actor, CoopProjectiles::Kind kind, std::uint8_t bits, std::uint64_t now_ms,
+              bool made = false);
+// Any thread: the look bits of the Runner's made actors seen lately, by actor (the spawn sync sends them along).
+std::vector<std::pair<std::uint64_t, std::uint8_t>> MadeBits();
 
 }  // namespace CoopWeaponLookGame

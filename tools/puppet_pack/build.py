@@ -226,7 +226,11 @@ STAND_IN_COMPONENTS = ("ModelInfoRef", "LODRef")
 # ActorBasic XLink param) and its ELinkUserName / SLinkUserName in the ActorInfo row, as the puppet
 # keeps the player's for its sounds. Still no physics, sensor, attack or AI: nothing plays by
 # itself; the hook's CoopSpawn::EffectStandIn has the same names.
-STAND_IN_XLINK = ("CoopShotFx_Seed", "CoopShotFx_Arrow", "CoopShotTrail_Seed")
+# design-trial-weapon-looks-0144 P5: the hookshot / longshot tip and the boomerang stand-ins too, so a copy can wear
+# its thrower's Trial weapon look (the pack's Coop_Look_* keys on Shootable_Hook / Item_Boomerang); they keep the
+# shootable's own sound user (no landing sound is played on them).
+STAND_IN_XLINK = ("CoopShotFx_Seed", "CoopShotFx_Arrow", "CoopShotTrail_Seed", "CoopShot_Hook", "CoopShot_HookLong",
+                  "CoopShot_Boomerang")
 STAND_IN_XLINK_COMPONENTS = ("ELinkRef", "SLinkRef", "XLinkRef")
 # Issue 166: their sound user is the shared `ReactionHit` (not the shootable's, which has only
 # `Shoot` for the seed): its `Hit_SlingShot_Bullet` / `Hit_Bow_Arrow` are the sounds the shootable's
@@ -240,8 +244,9 @@ STAND_IN_SLINK_USER = {"CoopShotFx_Seed": "ReactionHit", "CoopShotFx_Arrow": "Re
 STAND_IN_EXTRA_COMPONENTS = {
     "CoopShot_Bomb": ("ASRef", "ASInfoRef", "AnimationRef"),
     "CoopShot_Bombchu": ("ASRef", "ASInfoRef", "AnimationRef"),
-    "CoopShot_Hook": ("ASRef", "ASInfoRef", "AnimationRef"),
-    "CoopShot_HookLong": ("ASRef", "ASInfoRef", "AnimationRef"),
+    "CoopShot_Hook": ("ASRef", "ASInfoRef", "AnimationRef") + STAND_IN_XLINK_COMPONENTS,
+    "CoopShot_HookLong": ("ASRef", "ASInfoRef", "AnimationRef") + STAND_IN_XLINK_COMPONENTS,
+    "CoopShot_Boomerang": STAND_IN_XLINK_COMPONENTS,
     "CoopRide_Epona": ("ASRef", "ASInfoRef", "AnimationRef"),
     "CoopShotFx_Seed": STAND_IN_XLINK_COMPONENTS,
     "CoopShotFx_Arrow": STAND_IN_XLINK_COMPONENTS,
