@@ -2352,6 +2352,7 @@ std::vector<CoopBossWatch::Read> Sync::BossWatchReads(std::uint64_t now_us) cons
         }
         r.life_ours = o.life;
         r.life_owner = r.copy ? o.owner_life : o.life;
+        if (!r.copy) r.attacking = o.attacking;  // fix-boss-owner-fight-0151: the aim gate's attack read
         // Its parts (PartRules parts naming it as a root): alive here (life read above 0), and alive by their
         // owners' word (a copy part: not said dead, its owner's last life above 0; a part of ours: as read here).
         std::int32_t parts = 0, alive_here = 0, alive_owner = 0;
