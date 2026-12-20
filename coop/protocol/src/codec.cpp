@@ -1168,6 +1168,7 @@ Error check_object_state(const ObjectState& s) {
     }
   }
   if (s.shooter_body) COOP_TRY(check_shooter_bodies(*s.shooter_body));  // design-ganon-copy-shots-0144
+  if (s.shot_look && *s.shot_look > 0x0f) return Error::bad_value;    // design-trial-weapon-looks-0144 P5
   if (s.shooter) {
     if (s.shooter->recent.size() > kMaxBossShooterCalls) return Error::bad_value;
     std::uint32_t before = 0;
@@ -1385,6 +1386,7 @@ void write_object_state(const ObjectState& s, Writer& w) {
       }
     });
   }
+  if (s.shot_look) component(ObjectComponent::shot_look, [&] { w.u8(*s.shot_look); });  // weapon looks P5
   if (s.shooter_body) {
     component(ObjectComponent::shooter_body, [&] {  // design-ganon-copy-shots-0144
       w.u8(static_cast<std::uint8_t>(s.shooter_body->recent.size()));
@@ -2650,6 +2652,9 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       }
       return Error::none;
     }
+    case ObjectComponent::shot_look:  // design-trial-weapon-looks-0144 P5
+      COOP_READ(c.u8(s.shot_look.emplace()));
+      return *s.shot_look <= 0x0f ? Error::none : Error::bad_value;
     case ObjectComponent::shooter_body: {  // design-ganon-copy-shots-0144
       BossShooterBodies& b = s.shooter_body.emplace();
       std::uint8_t count = 0;
