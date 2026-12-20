@@ -118,8 +118,7 @@ struct SessionConfig {
   // Steam guest links (design-steam-relay-0144 phase 5, design-direct-links-0142 r4): two guests who both joined
   // through the host's Steam link (set_steam_member named their 127.0.0.1 ports) and are in one place are offered a
   // link of their own for PLAYER_SAMPLE, PLAYER_POSE and NAVI_SAMPLE (PEER_OFFER: a Steam member id, never an
-  // address). Nobody else is ever offered one; public games too (Addendum 0151), the official one not yet (no guest link port
-  // there: on_steam_here). Off: no offer.
+  // address). Nobody else is ever offered one; public and official games too (Addendum 0151). Off: no offer.
   bool steam_links = true;
   // Steam ways phase 2 (design-direct-connection-0144 4.4 "Reconnect"): a player with a Steam way whose connection was
   // LOST (timed out, not left, kicked or banned) stays EXPECTed by the host's helper this long, so its game can join
