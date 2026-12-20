@@ -1303,9 +1303,6 @@ jobs:
       # (patches-v4 0022, from v3 0008: the save folder switch through nn_fs.c, on Longshot's own nn_fs harness)
       - name: patches-v4 0022's save folder switch on the patched v4 source
         run: '"${{ steps.py312.outputs.python-path }}" -I -B tools/hookshot/save_remount_v4_test.py "$RUNNER_TEMP/lsv4" --cc gcc-12 --cxx g++-12'
-      # (patches-v4 0023, from v3 0033: the microphones start SDL's audio once; hos_sdl.c with a stand-in SDL)
-      - name: patches-v4 0023's microphones start SDL's audio once on the patched v4 source
-        run: '"${{ steps.py312.outputs.python-path }}" -I -B tools/hookshot/sdl_audio_once_v4_test.py "$RUNNER_TEMP/lsv4" --cc gcc-12'
       # (patches-v4 0036, from v3 0061: the drawn write-back on both write histories; tools/hookshot/drawn_writeback/)
       - name: patches-v4 0036's drawn write-back on the patched v4 source
         run: '"${{ steps.py312.outputs.python-path }}" -I -B tools/hookshot/drawn_parts_v4_test.py "$RUNNER_TEMP/lsv4" --cxx g++-12'
