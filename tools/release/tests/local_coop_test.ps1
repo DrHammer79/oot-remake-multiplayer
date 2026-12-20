@@ -1647,6 +1647,8 @@ try {
     Check ($mg2.Count -eq 1 -and $mg2[0].Key -eq 'other') 'memory [note 2]: a window at its slot''s place (WM_CLOSE writes always; a few px off) forgets the slot''s entry'
     Check ((Merge-KitLocalPlace @() (& $nowAt @(960, 0, 960, 1040) $true) $seat).Count -eq 1) 'memory: full screen by hand on a window slot is remembered'
     Check ((Merge-KitLocalPlace @() (& $nowAt @(0, 0, 1920, 1040) $true) @{ slot = 'f'; slot_rect = '0,0,1920,1040'; slot_full = '1' }).Count -eq 0) 'memory: a full-screen slot still full screen: nothing to remember'
+    Check ((Merge-KitLocalPlace @() (& $nowAt @(2, 1, 1918, 1040) $false) @{ slot = 'f'; slot_rect = '0,0,1920,1040'; slot_full = '1' }).Count -eq 0) 'memory (rc-0144-4): a full-screen slot whose window was left at its own place (full screen not taken, closed or crashed first): nothing to remember'
+    Check ((Merge-KitLocalPlace @() (& $nowAt @(200, 100, 800, 600) $false) @{ slot = 'f'; slot_rect = '0,0,1920,1040'; slot_full = '1' }).Count -eq 1) 'memory: a full-screen slot made a smaller window by hand is remembered'
     $nowM2 = @{ Rect = @(2100, 200, 1280, 760); Full = $true; MonitorRect = @(1920, 0, 2560, 1440); Dpi = 144; MonitorId = 'id2' }
     $mgF = Merge-KitLocalPlace @() $nowM2 @{ slot = 'f'; slot_rect = '0,0,1920,1040'; slot_full = '1' }
     Check ($mgF.Count -eq 1 -and $mgF[0].Full -and ($mgF[0].MonitorRect -join ',') -eq '1920,0,2560,1440') 'memory: a full-screen slot put full screen on another monitor by hand is remembered there'
@@ -1684,6 +1686,23 @@ try {
     Write-File $nowF "rect=5,5,700,500`nfull=0`nmonitor_rect=0,0,1920,1080`n"
     $lay6 = Get-KitLocalLayout 2 -Monitors $memMon -Profiles @('', $profM) -Forget
     Check (-not $lay6.Plan.Slots[1].Own -and ($lay6.Rects[1] -join ',') -eq '960,0,960,1040' -and -not (Test-Path -LiteralPath $nowF) -and (Read-KitLocalPlaces $profM).Count -eq 0) 'memory: Place the windows (-Forget): the setup''s place, window-now.txt removed unread, the slot''s entry gone'
+    # (rc-0144-4, 12-20: the monitors the setup names (local_monitors) win over a place left on another monitor; an entry
+    # an older kit kept for a full-screen slot (a window at the slot's own place) is forgotten)
+    $kitN = Join-Path $root 'memnamed'
+    Write-File (Join-Path $kitN 'coop-options.ini') "local_layout = monitors`r`nlocal_monitors = \\.\DISPLAY1, \\.\DISPLAY2`r`n"
+    $layN = Get-KitLocalLayout 2 -Kit $kitN -Monitors $memMon
+    $sN = $layN.Plan.Slots[1]
+    Check ($sN.Named -and $sN.Full -and $sN.Monitor -eq 2 -and -not (Get-KitLocalLayout 2 -Monitors $memMon).Plan.Slots[1].Named) "named: a slot on the monitor local_monitors names is Named; none named without the key [$($sN.Key)]"
+    Save-KitLocalPlaces $profM @(@{ Key = $sN.Key; Rect = @($sN.Rect); Full = $false; MonitorRect = @(1920, 0, 2560, 1440); Dpi = 144; MonitorId = '' })
+    $layS = Get-KitLocalLayout 2 -Kit $kitN -Monitors $memMon -Profiles @('', $profM)
+    Check (-not $layS.Plan.Slots[1].Own -and $layS.Full[1] -and (Read-KitLocalPlaces $profM).Count -eq 0) 'memory (rc-0144-4): an old entry of a full-screen slot (a window at its own place): forgotten, full screen again'
+    Save-KitLocalPlaces $profM @(@{ Key = $sN.Key; Rect = @(100, 100, 876, 736); Full = $false; MonitorRect = @(0, 0, 1920, 1080); Dpi = 96; MonitorId = '' })
+    $layO = Get-KitLocalLayout 2 -Kit $kitN -Monitors $memMon -Profiles @('', $profM)
+    Check (-not $layO.Plan.Slots[1].Own -and $layO.Plan.Slots[1].Monitor -eq 2 -and $layO.Full[1] -and @($layO.OwnNotes)[0] -match 'another monitor than the setup' -and (Read-KitLocalPlaces $profM).Count -eq 0) "memory (rc-0144-4): a place on another monitor than local_monitors names: not used, said, forgotten [$(@($layO.OwnNotes) -join ' | ')]"
+    Save-KitLocalPlaces $profM @(@{ Key = $sN.Key; Rect = @(2000, 100, 1280, 760); Full = $false; MonitorRect = @(1920, 0, 2560, 1440); Dpi = 144; MonitorId = '' })
+    $layM = Get-KitLocalLayout 2 -Kit $kitN -Monitors $memMon -Profiles @('', $profM)
+    Check ($layM.Plan.Slots[1].Own -and ($layM.Rects[1] -join ',') -eq '2000,100,1280,760' -and -not $layM.Full[1]) 'memory: a place moved on the named monitor is still the player''s own'
+    Save-KitLocalPlaces $profM @()
     Set-KitLocalSeatPlaced $profM @(0, 0, 960, 1040) (Get-KitLocalLayout 3 -Monitors $memMon).Plan.Slots[0]
     $rsM = Read-File (Join-Path $profM 'squadala\run-shape.txt')
     Check ($rsM -match '(?m)^slot=3\|tile\|' -and ([regex]::Matches($rsM, '(?m)^slot=')).Count -eq 1 -and $rsM -match '(?m)^placed=0,0,960,1040\r?$') 'memory: a seat the mover put in another slot is folded under that slot'

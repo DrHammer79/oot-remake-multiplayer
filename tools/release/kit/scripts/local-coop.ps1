@@ -1126,7 +1126,7 @@ function Get-KitLocalPlan([object[]]$Monitors, [int]$Players, [hashtable]$Choice
         if ($v -and $v -notin @('full', 'window')) { $notes += "local_full = $v for player $p is not known (full, window or empty): auto."; $v = '' }
         $v
     })
-    $on = @()
+    $on = @(); $named = @()   # ($named: the setup names this player's monitor (local_monitors) and it is connected)
     for ($p = 1; $p -le $Players; $p++) {
         $spec = if ($specs.Count -ge $p) { "$($specs[$p - 1])" } else { '' }
         $m = $null
@@ -1134,6 +1134,7 @@ function Get-KitLocalPlan([object[]]$Monitors, [int]$Players, [hashtable]$Choice
             $m = Find-KitLocalMonitor $Monitors $spec $(if ($specIds.Count -ge $p) { "$($specIds[$p - 1])" } else { '' })
             if (-not $m) { $problems += "Player $p's monitor $spec (local_monitors) is not connected: player $p is on another monitor." }
         }
+        $named += [bool]$m
         if (-not $m) { $m = if ($own) { $Monitors[($p - 1) % $count] } elseif ($p -gt 1) { $on[0] } else { $primary } }
         $on += , $m
     }
@@ -1169,7 +1170,7 @@ function Get-KitLocalPlan([object[]]$Monitors, [int]$Players, [hashtable]$Choice
         for ($j = 0; $j -lt $ps.Count; $j++) {
             $w = $want[$ps[$j] - 1]
             $full = $layout -ne 'free' -and $alone -and (($w -eq 'full') -or ($w -eq '' -and $own))
-            $slots[$ps[$j] - 1] = @{ Player = $ps[$j]; Monitor = $m.Index; Name = $m.Name; Rect = $rects[$j]; Full = $full; Dpi = $m.Dpi; Screen = $scr }
+            $slots[$ps[$j] - 1] = @{ Player = $ps[$j]; Monitor = $m.Index; Name = $m.Name; Rect = $rects[$j]; Full = $full; Dpi = $m.Dpi; Screen = $scr; Named = $named[$ps[$j] - 1] }
         }
     }
     if ($shared) {
@@ -1321,6 +1322,11 @@ function Merge-KitLocalPlace([object[]]$Places, $Now, $Seat) {
         $onSlotMonitor = $cx -ge $mr[0] -and $cx -lt ($mr[0] + $mr[2]) -and $cy -ge $mr[1] -and $cy -lt ($mr[1] + $mr[3])
     }
     $same = ($Now.Full -eq $slotFull) -and ($(if ($slotFull) { $onSlotMonitor } else { Test-KitLocalPlaceNear $Now.Rect $slotRect }))
+    # (a full-screen slot whose window is not full screen but still at the slot's own place: the game's full screen was
+    # not taken (Set-KitLocalFullScreen's "fills the monitor as a window"), or the game closed or crashed before it was:
+    # the launcher's place, not the player's. Remembered, it turned the slot into a framed window at every later start,
+    # and the moves of that window then won over local_monitors (rc-0144-4, 12-20))
+    if (-not $same -and $slotFull -and -not $Now.Full -and $slotRect -and (Test-KitLocalPlaceNear $Now.Rect $slotRect)) { $same = $true }
     $rest = @($Places | Where-Object { $_.Key -ne $key })
     if ($same) { return , $rest }
     return , @(@(@{ Key = $key; Rect = $Now.Rect; Full = $Now.Full; MonitorRect = $Now.MonitorRect; Dpi = $Now.Dpi; MonitorId = $Now.MonitorId }) + $rest)
@@ -1406,9 +1412,18 @@ function Set-KitLocalOwnPlaces([hashtable]$Layout, [string[]]$Profiles, [switch]
             }
         }
         if (-not $e) { continue }
-        if ($Forget) { Save-KitLocalPlaces $prof @($places | Where-Object { $_.Key -ne $s.Key }); continue }
+        # (an entry an older kit kept for a full-screen slot: a window at the slot's own place (Merge-KitLocalPlace's rule
+        # now) is no place of the player's: forgotten, the slot full screen again)
+        $stale = $s.Full -and -not $e.Full -and $s.Rect -and (Test-KitLocalPlaceNear $e.Rect @($s.Rect))
+        if ($Forget -or $stale) { Save-KitLocalPlaces $prof @($places | Where-Object { $_.Key -ne $s.Key }); continue }
         $use = Resolve-KitLocalOwnPlace $e $Layout.Monitors
         if ($use.Why) { $Layout.OwnNotes += "player $($i + 1)'s own window place is not used: $($use.Why)."; continue }
+        if ($s.Named -and $use.Monitor.Index -ne $s.Monitor) {
+            # (the setup names this player's monitor (local_monitors): a place left on another monitor (a move, or a
+            # window that ended up there) does not move the player off it; forgotten, said once)
+            $Layout.OwnNotes += "player $($i + 1)'s own window place is not used: it is on another monitor than the setup's (local_monitors)."
+            Save-KitLocalPlaces $prof @($places | Where-Object { $_.Key -ne $s.Key }); continue
+        }
         # (log only, design N3: the game's monitor_id and the launcher's id for one monitor should be the same string)
         if ($use.By -eq 'place' -and "$($e.MonitorId)" -and "$($use.Monitor.Id)") { $Layout.OwnLog += "  Log: player $($i + 1)'s own place found by its monitor's place, not its id (game: $($e.MonitorId); launcher: $($use.Monitor.Id))." }
         $um = $use.Monitor
