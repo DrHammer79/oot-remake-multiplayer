@@ -15944,17 +15944,81 @@ TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a placed announce never rename
   CHECK(h.session.stats().placed_announce_refused == 1);
   h.receive(3, ObjectSpawn{0, placed(1), "Enemy_Skulltula_Gold", 0, state_at(3, 1)}, kChannelOwnership);
   CHECK(messages_to<ObjectSpawn>(h, 1).size() == 2);
-  // Made-up placements: 24 first announces at once, then 2 a second.
-  std::vector<ObjectId> fake;
+  // fix-placed-announce-burst-0151: first announces are capped by what it lists in its scene (40 here, with the
+  // Gold Skulltula 41: all taken), never one it does not list and own; what those names make in another game is
+  // capped there (Sync::AnnouncedCopies).
+  std::vector<ObjectId> fake{placed(1)};
   for (std::uint64_t i = 100; i < 140; ++i) fake.push_back(placed(i));
   h.receive(3, present_in("Graveyard", fake), kChannelOwnership);
   h.clear();
-  for (const ObjectId& oid : fake) {
-    h.receive(3, ObjectSpawn{0, oid, "Enemy_Moblin", 0, state_at(3, 1)}, kChannelOwnership);
+  for (std::size_t i = 1; i < fake.size(); ++i) {
+    h.receive(3, ObjectSpawn{0, fake[i], "Enemy_Moblin", 0, state_at(3, 1)}, kChannelOwnership);
   }
-  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 23);  // (one of the 24 was the Gold Skulltula's)
-  CHECK(h.session.stats().placed_announce_refused == 1 + 17);
-  CHECK(h.session.guard_refusals(3) == 18);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 40);
+  CHECK(h.session.stats().placed_announce_refused == 1);
+  h.receive(3, ObjectSpawn{0, placed(500), "Enemy_Moblin", 0, state_at(3, 1)}, kChannelOwnership);  // not listed
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 40);
+  CHECK(h.session.guard_refusals(3) == 1);
+}
+
+TEST_CASE("fix-placed-announce-burst-0151: a scene load's 60 placed announces are all taken, again at the next load") {
+  // Row 1912: Kokiri Forest (adult) names 55+ placed scrubs and enemies as it loads (IsLateEncounter, once each, never
+  // again); the 25th on were refused 'too fast (live 24)' and stayed unnamed for the visit.
+  GuardHarness h;
+  std::vector<ObjectId> here;
+  for (std::uint64_t i = 1; i <= 60; ++i) here.push_back(placed(i));
+  h.receive(3, present_in("Graveyard", here), kChannelOwnership);
+  h.clear();
+  for (const ObjectId& oid : here) {
+    h.receive(3, ObjectSpawn{0, oid, "Enemy_Scrub_Mad", 0, state_at(3, 1)}, kChannelOwnership);
+  }
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 60);
+  CHECK(messages_to<ObjectSpawn>(h, 2).size() == 60);
+  CHECK(h.session.stats().placed_announce_refused == 0);
+  // A rename is still refused.
+  h.receive(3, ObjectSpawn{0, placed(7), "Enemy_MiddleBoss_BigOcto", 0, state_at(3, 1)}, kChannelOwnership);
+  CHECK(h.session.stats().placed_announce_refused == 1);
+  CHECK(h.said("placed announce Enemy_MiddleBoss_BigOcto: renames Enemy_Scrub_Mad") == 1);
+  // The next scene at once (a door): its 60 are a whole burst again, then back, and they are replayed to a comer.
+  std::vector<ObjectId> next;
+  for (std::uint64_t i = 1001; i <= 1060; ++i) next.push_back(placed(i));
+  h.receive(3, sample_in("Market"), kChannelPlayerSamples);
+  h.receive(3, present_in("Market", next), kChannelOwnership);
+  h.receive(1, sample_in("Market"), kChannelPlayerSamples);
+  h.receive(1, present_in("Market", {}), kChannelOwnership);
+  h.clear();
+  for (const ObjectId& oid : next) {
+    h.receive(3, ObjectSpawn{0, oid, "Enemy_Scrub_Deku_Brothers", 0, state_at(3, 1)}, kChannelOwnership);
+  }
+  CHECK(h.session.stats().placed_announce_refused == 1);
+  CHECK(h.said("too fast") == 0);
+  CHECK(h.said("too many alive") == 0);
+}
+
+TEST_CASE("fix-placed-announce-burst-0151: a game-made enemy or enemy shot far from its Link is taken, a player shot not") {
+  // Row 1912: 'Enemy_Guay_Boss: far from its Link' (Hyrule Field at night), 'Enemy_Stalchild', 'Octorok_Bullet' (an
+  // Octorok's shot across Zora's Fountain, 26 in one line): made where its spawner or shooter is, refused once and
+  // never sent again (unseen by the others).
+  GuardHarness h;
+  PlayerSample at = sample_in("Graveyard");
+  at.position = Vec3{0.0f, 0.0f, 0.0f};
+  h.receive(3, at, kChannelPlayerSamples);
+  h.clear();
+  std::uint64_t n = 0;
+  for (const char* actor : {"Enemy_Guay_Boss", "Enemy_Stalchild", "Octorok_Bullet", "ScrubDeku_DekuNut"}) {
+    CAPTURE(std::string(actor));
+    h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, actor, 0, state_at(150.0f, 1)}, kChannelOwnership);
+    CHECK(messages_to<ObjectSpawn>(h, 1).size() == n);
+  }
+  CHECK(h.session.stats().spawn_refused_far == 0);
+  // A player's shot is made at its own Link: 150 m away it is still refused; a boss body anywhere (its kind).
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Item_Bomb", 0, state_at(150.0f, 1)},
+            kChannelOwnership);
+  CHECK(h.session.stats().spawn_refused_far == 1);
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_DungeonBoss_Ganon", 0, state_at(150.0f, 1)},
+            kChannelOwnership);
+  CHECK(h.session.stats().spawn_refused_actor == 1);
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 4);
 }
 
 TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a made spawn far from the sender's Link is refused") {
@@ -15963,10 +16027,11 @@ TEST_CASE("fix-spawn-grief-0144 (review-0144-bj): a made spawn far from the send
   here.position = Vec3{0.0f, 0.0f, 0.0f};
   h.receive(3, here, kChannelPlayerSamples);
   h.clear();
+  // (fix-placed-announce-burst-0151: a player's shot; a made enemy is not judged by its Link)
   ObjectState far = state_at(500.0f, 1);
-  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, 1}, "Enemy_Moblin", 0, far}, kChannelOwnership);
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, 1}, "Item_Bomb", 0, far}, kChannelOwnership);
   CHECK(h.session.stats().spawn_refused_far == 1);
-  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, 2}, "Enemy_Moblin", 0, state_at(20.0f, 1)},
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, 2}, "Item_Bomb", 0, state_at(20.0f, 1)},
             kChannelOwnership);
   CHECK(messages_to<ObjectSpawn>(h, 1).size() == 1);
 }
@@ -15991,8 +16056,8 @@ TEST_CASE("fix-placed-announce-far-0144: a placed announce is taken far from its
   h.receive(3, ObjectSpawn{0, placed(5), "Enemy_MiddleBoss_BigOcto", 0, far}, kChannelOwnership);
   CHECK(h.session.stats().placed_announce_refused == 1);
   CHECK(messages_to<ObjectSpawn>(h, 1).size() == 2);
-  // A made spawn 300 m away is still refused.
-  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, 9}, "Enemy_Moblin", 0, far}, kChannelOwnership);
+  // A player's made shot 300 m away is still refused (fix-placed-announce-burst-0151: a made enemy is not).
+  h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, 9}, "Item_Bomb", 0, far}, kChannelOwnership);
   CHECK(h.session.stats().spawn_refused_far == 1);
   CHECK(messages_to<ObjectSpawn>(h, 1).size() == 2);
   CHECK(h.session.guard_refusals(3) == 2);

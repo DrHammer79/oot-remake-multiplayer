@@ -86,14 +86,25 @@ inline constexpr std::uint64_t kWorldPlaceFreshUs = 3'000'000;  // a Link place 
 // many per player, until its samples reach that scene; then judged as from there. Never relayed otherwise.
 inline constexpr std::uint64_t kWorldHeldUs = 5'000'000;
 inline constexpr std::size_t kWorldHeldMax = 256;
-// A made OBJECT_SPAWN (review-0144-bj): at most this far from the sender's Link when its place is known (an enemy's
-// shot from across a boss arena, a run wave's ring, a minion by its boss). Not a placed announce
-// (fix-placed-announce-far-0144): its place is the map's, made far from its owner's Link in a large scene.
+// A made OBJECT_SPAWN (review-0144-bj): at most this far from the sender's Link when its place is known, for the kinds
+// a game makes only at its own Link (ReachJudged: a player's shot or thrown item, a Trial run's boss pair). Not a placed
+// announce (fix-placed-announce-far-0144): its place is the map's, made far from its owner's Link in a large scene.
+// fix-placed-announce-burst-0151: not a game-made enemy or an enemy's shot either: its game makes it where its own
+// enemy or spawner is (a Guay flock and the Stalchildren of Hyrule Field at night, an Octorok's shot across Zora's
+// Fountain), well over kSpawnReachM from its Link, and a refused one is never sent again (one game's enemy or shot
+// unseen by the others). Those are judged by their kind's live cap and rate (LimitsFor) only.
 inline constexpr float kSpawnReachM = 100.0f;
+bool ReachJudged(Kind kind, std::string_view actor);
 
 // A placed object's first announce (OBJECT_SPAWN kind placed: a Gold Skulltula, a late encounter, a room, a boss) per
 // owner: at most kPlacedAnnounceLive announced and owned in its scene, 24 first announces at once then 2 a second. An
 // announce never renames an object already named (review-0144-bj: a lying game's made-up placements).
+// fix-placed-announce-burst-0151: a game names every placed enemy of its scene once as it loads (IsLateEncounter) and
+// never again, and a scene holds more than 24 (Kokiri Forest's scrubs, 55+): the 25th on were refused once and stayed
+// unnamed for the visit (no copy for a game that lacks them, none replayed to a later comer). So both the cap and the
+// burst are the larger of these and the placed objects the owner lists present in its scene (an announce is only ever
+// taken for one it lists and owns), and the burst is whole again at each scene load (Session::set_scene). What a lying
+// game's names can make in another game stays bounded there (Sync: kPlacedAnnounceLive + 8 copies per announcer).
 inline constexpr std::size_t kPlacedAnnounceLive = 48;
 inline constexpr std::uint32_t kPlacedAnnounceBurst = 24;
 inline constexpr std::uint64_t kPlacedAnnounceRefillUs = 500'000;

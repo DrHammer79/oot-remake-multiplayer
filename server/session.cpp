@@ -2726,6 +2726,8 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   tell_boss_difficulty();
   c.replay_due = true;
   c.owners_told_at = now_us;
+  // fix-placed-announce-burst-0151: its game names the new scene's placed enemies as it loads: a whole burst again.
+  c.placed_announce_rate = {};
   drop_all_objects(id, c.number, present, now_us);
   // Its game unloads the scene and loads it anew if it comes back, so on
   // return it is no witness: while another player stays there the kill
@@ -7545,7 +7547,10 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
     }
   }
   const bool trial = (kind == guard::Kind::enemy || kind == guard::Kind::trial_boss) && trial_run_on();
-  if (kind != guard::Kind::refused && spawn_far(c, spawn, now_us)) {
+  // fix-placed-announce-burst-0151: Link distance only for what a game makes at its own Link (ReachJudged); a place
+  // that is not finite is refused for every kind.
+  if (kind != guard::Kind::refused && spawn_far(c, spawn, now_us) &&
+      (guard::ReachJudged(kind, spawn.actor) || !spawn_place_finite(spawn))) {
     ++stats_.spawn_refused_far;
     guard_refused(c, (spawn.actor.size() <= 64 ? spawn.actor : spawn.actor.substr(0, 64) + "...") +
                          ": far from its Link", now_us);
@@ -7562,6 +7567,12 @@ bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::s
                     ")",
                 now_us);
   return false;
+}
+
+bool Session::spawn_place_finite(const ObjectSpawn& spawn) {
+  if (!spawn.state.position) return true;
+  const Vec3& at = *spawn.state.position;
+  return std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(at[2]);
 }
 
 bool Session::spawn_far(const Connection& c, const ObjectSpawn& spawn, std::uint64_t now_us) const {
@@ -7601,10 +7612,16 @@ bool Session::placed_announce_allowed(ConnectionId id, Connection& c, const Obje
       ++live;
     }
   }
-  const char* why = live >= guard::kPlacedAnnounceLive ? "too many alive"
-                    : !c.placed_announce_rate.Take(now_us, guard::kPlacedAnnounceBurst, guard::kPlacedAnnounceRefillUs)
-                        ? "too fast"
-                        : nullptr;
+  // fix-placed-announce-burst-0151: sized to the scene (spawn_guard.hpp): the placed objects it lists here.
+  std::size_t listed = 0;
+  for (const ObjectId& p : c.present) {
+    if (p.kind == ObjectKind::placed) ++listed;
+  }
+  const std::size_t cap = std::max(guard::kPlacedAnnounceLive, listed);
+  const auto burst = static_cast<std::uint32_t>(std::max<std::size_t>(guard::kPlacedAnnounceBurst, listed));
+  const char* why = live >= cap ? "too many alive"
+                    : !c.placed_announce_rate.Take(now_us, burst, guard::kPlacedAnnounceRefillUs) ? "too fast"
+                                                                                                  : nullptr;
   if (why == nullptr) return true;
   ++stats_.placed_announce_refused;
   guard_refused(c, "placed announce " + actor + ": " + why + " (live " + std::to_string(live) + ")", now_us);
