@@ -200,6 +200,10 @@ struct Seen {
     // Issue 133 (whose hit): a new hit in its game's own hit record (not our replay of the owner's), and whether
     // its attacker was our Link or one of our own projectiles (CoopProjectiles::HitIsOurs). Not set: no new hit.
     std::optional<bool> hit_ours{};
+    // fix-boss-guest-hit-kd-0151: a boss's or part's whose-hit (hit_ours is reset for bosses: issue 133's kill rules
+    // are for plain enemies). N4 reads it: our no-life hit on a boss copy (King Dodongo's bomb in his mouth, a seed in
+    // Gohma's eye) goes to its owner as a DAMAGE 0 with its hit record, which the owner's game replays (ReplayStuns).
+    std::optional<bool> boss_hit_ours{};
     // Its Life component (0: none read); a copy boss's is held at life 1 by its own Life step
     // (CoopBossNative::Table::HeldLifeStep) until its owner's dies.
     std::uint64_t life_component = 0;
