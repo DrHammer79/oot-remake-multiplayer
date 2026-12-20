@@ -380,6 +380,14 @@ struct SessionConfig {
   // stun hand-over, so nothing to retry (boss_stun_retry_us unused). False: the way back (the stunner gets the boss,
   // except rows with TurnRule::stun_stays).
   bool boss_stun_to_owner = true;
+  // design-boss-sync-plus-0151 E1 (one fight owner, hits replayed): a steered boss (TurnRule::steered: Gohma, King
+  // Dodongo, Barinade, Volvagia, Ganon) stays with the player who fights it first also for a stun by a copy WITHOUT a
+  // hit record (an older game, a weak-point hit that moved no hit id). Its DAMAGE 0 still goes to the owner; there is
+  // nothing to replay, so that one stun is lost, but the hand-over it used to make gave the stunner a boss mid-move in
+  // another game's state (the owner's 'broken boss' of rc-0151-2). The leave, pause, down and death hand-overs and
+  // Twinrova's and Bongo Bongo's turns are untouched. false (LICHII_COOP_BOSS_STUN_HANDOVER=1 in the host's
+  // environment): the way back (review-0144-ca: such a stun hands the boss to the stunner).
+  bool boss_steered_stun_stays = true;
   // Issue 101: a game that is not the owner says its copy chases its own
   // Link (OBJECT_PRESENT flag targeting). Its game is the only one whose
   // enemy moves right, so out of a fight the object goes to that player once
@@ -840,6 +848,7 @@ struct Stats {
   std::uint64_t boss_kept_for_finder = 0;  // design-boss-softlocks-0144 4a: ticks a row 303 finder kept her through its intro
   std::uint64_t boss_kept_after_event = 0;  // issue 150 (NEXT2-54): ticks a boss just out of its owner's event was kept (boss_after_event_hold_us)
   std::uint64_t boss_kept_in_event = 0;  // issue 150: ticks a boss playing its owner's event (its intro) was not asked away by a near player or a chase
+  std::uint64_t boss_stun_kept_unreplayed = 0;  // design-boss-sync-plus-0151 E1: of those, with no hit record
   std::uint64_t boss_stun_kept = 0;   // fix-dodongo-roll-0144: a stun by a copy kept with the owner (stun_stays)
   std::uint64_t boss_stalled = 0;       // row 149: a boss held one move boss_stall_us: its fight lock freed
   std::uint64_t parts_to_root = 0;      // row 149: a fresh group member given its root's owner at the link
