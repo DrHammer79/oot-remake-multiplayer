@@ -31,8 +31,9 @@
 // one of the pack-added keys Coop_Look_Frost / _Flame / _Storm on the piece's
 // own ELink user (the pack writes them, coop_weapon_look starts them on our
 // own Link's pieces). The sender reads which plays on each drawn piece
-// (PlayerReader::read_look) and PLAYER_EQUIP component 19 (`look`, 2 bits a
-// slot) says so; here every slot gets a State of its own (Looks), all sharing
+// (PlayerReader::read_look) and PLAYER_EQUIP component 19 (`look`, u32, 4 bits
+// a slot: element 2 + Edge + Powder, design-trial-weapon-looks-noelem-0144)
+// says so; here every slot and kind gets a State of its own (Looks), all sharing
 // one room of the block (kLook*), so only one of them is between a search and
 // its emit, or a find and its kill, at a time. A piece whose user has no such
 // key (an old pack, another mod's ELink2) is refused once with one line.
@@ -61,16 +62,28 @@ inline constexpr std::uint64_t kEmit = 0x440630;          // (user, &asset, &han
 inline constexpr char kStartKey[] = "Chemical_FireStart";
 inline constexpr char kFireKey[] = "Chemical_Fire";
 // design-trial-weapon-looks-0144: the weapon look keys the pack adds to each weapon's ELink user. PLAYER_EQUIP
-// `look` names them by 2 bits a slot: 0 none, 1 frost, 2 flame, 3 storm (kLookKeys[bits]).
+// `look` names them by 4 bits a slot (design-trial-weapon-looks-noelem-0144; coop_weapon_look.h's bits): bits 0-1
+// the element, 0 none, 1 frost, 2 flame, 3 storm (kLookKeys[bits]); bit 2 Edge; bit 3 Powder. They stack: a piece
+// wears up to one key of each kind.
 inline constexpr char kLookFrost[] = "Coop_Look_Frost";
 inline constexpr char kLookFlame[] = "Coop_Look_Flame";
 inline constexpr char kLookStorm[] = "Coop_Look_Storm";
+inline constexpr char kLookEdge[] = "Coop_Look_Edge";
+inline constexpr char kLookPowder[] = "Coop_Look_Powder";
 inline constexpr std::array<const char*, 4> kLookKeys = {nullptr, kLookFrost, kLookFlame, kLookStorm};
-inline constexpr int kLookSlots = 8;  // u16: 2 bits for each of the 8 equipment slots
-// The key slot `slot`'s 2 bits of `look` name; nullptr for none (or a slot out of range).
-inline const char* LookKey(std::uint16_t look, int slot) {
-    if (slot < 0 || slot >= kLookSlots) return nullptr;
-    return kLookKeys[(look >> (2 * slot)) & 3u];
+inline constexpr int kLookSlots = 8;  // u32: 4 bits for each of the 8 equipment slots
+inline constexpr int kLookKinds = 3;  // 0 the element, 1 Edge, 2 Powder
+// The key of kind `kind` that slot `slot`'s 4 bits of `look` name; nullptr for none (or out of range).
+inline const char* LookKey(std::uint32_t look, int slot, int kind = 0) {
+    if (slot < 0 || slot >= kLookSlots || kind < 0 || kind >= kLookKinds) return nullptr;
+    const std::uint32_t bits = (look >> (4 * slot)) & 0xfu;
+    if (kind == 1) return (bits & 0x4u) != 0 ? kLookEdge : nullptr;
+    if (kind == 2) return (bits & 0x8u) != 0 ? kLookPowder : nullptr;
+    return kLookKeys[bits & 0x3u];
+}
+// Looks::slots index of slot `slot`'s state of kind `kind`.
+inline constexpr std::size_t LookIndex(int slot, int kind) {
+    return static_cast<std::size_t>(slot * kLookKinds + kind);
 }
 
 // Room in the puppet's block (CoopPuppet::block, after coop_link_sound.h's handles).
@@ -102,10 +115,10 @@ struct State {
     bool look = false;  // a weapon look's state (Looks): its own block room, its lines say "look"
 };
 
-// design-trial-weapon-looks-0144 P3: one State per equipment slot for the weapon looks (a sword and a shield
-// can each wear one).
+// design-trial-weapon-looks-0144 P3: one State per equipment slot and look kind (LookIndex) for the weapon looks
+// (a sword and a shield can each wear an element, Edge and Powder at once).
 struct Looks {
-    std::array<State, kLookSlots> slots{};
+    std::array<State, kLookSlots * kLookKinds> slots{};
     Looks() {
         for (State& s : slots) s.look = true;
     }
@@ -124,7 +137,7 @@ std::optional<CoopPuppet::Call> Next(State& s, std::uint8_t lit, std::uint8_t dr
                                      const std::function<void(const std::string&)>& say);
 // design-trial-weapon-looks-0144 P3: the same for the weapon looks. `look` is the player's PLAYER_EQUIP look
 // (unknown, an older sender: 0, so none is started and any playing is put away), `drawn` and `shown` as Next.
-std::optional<CoopPuppet::Call> NextLooks(Looks& l, std::uint16_t look, std::uint8_t drawn, bool shown,
+std::optional<CoopPuppet::Call> NextLooks(Looks& l, std::uint32_t look, std::uint8_t drawn, bool shown,
                                           CoopPuppet::Guest& guest, std::uint64_t main_base,
                                           std::uint64_t puppet, std::uint64_t block, const std::string& who,
                                           const std::function<void(const std::string&)>& say);

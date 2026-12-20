@@ -321,7 +321,7 @@ struct LookRun {
     FakeGuest g = PuppetWithTwo();
     Looks l;
     std::vector<std::string> said;
-    std::optional<CoopPuppet::Call> Next(std::uint16_t look, std::uint8_t drawn = 3, bool shown = true) {
+    std::optional<CoopPuppet::Call> Next(std::uint32_t look, std::uint8_t drawn = 3, bool shown = true) {
         return NextLooks(l, look, drawn, shown, g, kMain, kPuppet, kBlock, "P2",
                          [this](const std::string& line) { said.push_back(line); });
     }
@@ -329,7 +329,7 @@ struct LookRun {
         FinishLooks(l, result, "P2", [this](const std::string& line) { said.push_back(line); });
     }
     // Starts the look on slot `slot`: its key found, then played.
-    void Wear(std::uint16_t look, int slot) {
+    void Wear(std::uint32_t look, int slot, int kind = 0) {
         auto c = Next(look);
         REQUIRE(c);
         REQUIRE(c->function == kMain + sa::kSearchAsset);
@@ -338,7 +338,7 @@ struct LookRun {
         REQUIRE(c);
         REQUIRE(c->function == kMain + sa::kEmit);
         Finish(0);
-        REQUIRE(l.slots[static_cast<std::size_t>(slot)].on);
+        REQUIRE(l.slots[LookIndex(slot, kind)].on);
     }
 };
 
@@ -350,15 +350,24 @@ TEST_CASE("puppet look: its room after her Navi's voice, inside the block, apart
     CHECK((block::kLookText >= block::kEnd || block::kLookEnd <= block::kText));
 }
 
-TEST_CASE("puppet look: the 2 bits of a slot name the key (0 none, 1 frost, 2 flame, 3 storm)") {
+TEST_CASE("puppet look: the 4 bits of a slot name the keys (element 0 none, 1 frost, 2 flame, 3 storm, then Edge, Powder)") {
     CHECK(LookKey(0x0000, 0) == nullptr);
     CHECK(std::string(LookKey(0x0001, 0)) == "Coop_Look_Frost");
     CHECK(std::string(LookKey(0x0002, 0)) == "Coop_Look_Flame");
     CHECK(std::string(LookKey(0x0003, 0)) == "Coop_Look_Storm");
-    CHECK(std::string(LookKey(0x000c, 1)) == "Coop_Look_Storm");
-    CHECK(LookKey(0x000c, 0) == nullptr);
-    CHECK(std::string(LookKey(0x8000, 7)) == "Coop_Look_Flame");
-    CHECK(LookKey(0xffff, 8) == nullptr);
+    CHECK(std::string(LookKey(0x0030, 1)) == "Coop_Look_Storm");
+    CHECK(LookKey(0x0030, 0) == nullptr);
+    CHECK(std::string(LookKey(0x20000000u, 7)) == "Coop_Look_Flame");
+    CHECK(LookKey(0xffffffffu, 8) == nullptr);
+    // Edge (bit 2) and Powder (bit 3) stack with the element (design-trial-weapon-looks-noelem-0144).
+    CHECK(std::string(LookKey(0x00d0, 1, 0)) == "Coop_Look_Frost");
+    CHECK(std::string(LookKey(0x00d0, 1, 1)) == "Coop_Look_Edge");
+    CHECK(std::string(LookKey(0x00d0, 1, 2)) == "Coop_Look_Powder");
+    CHECK(LookKey(0x0003, 0, 1) == nullptr);
+    CHECK(LookKey(0x0003, 0, 2) == nullptr);
+    CHECK(std::string(LookKey(0x0004, 0, 1)) == "Coop_Look_Edge");
+    CHECK(LookKey(0x0004, 0, 0) == nullptr);
+    CHECK(LookKey(0x000f, 0, 3) == nullptr);
 }
 
 TEST_CASE("puppet look: an older sender (no look) or none worn: nothing is asked") {
@@ -366,7 +375,7 @@ TEST_CASE("puppet look: an older sender (no look) or none worn: nothing is asked
     CHECK_FALSE(r.Next(0));
     CHECK_FALSE(r.Next(0x0001, 0));         // worn but put away
     CHECK_FALSE(r.Next(0x0001, 1, false));  // the puppet is hidden
-    CHECK_FALSE(r.Next(0x0100, 0xff));      // slot 4 wears one, but the puppet has no piece there
+    CHECK_FALSE(r.Next(0x10000, 0xff));     // slot 4 wears one, but the puppet has no piece there
     CHECK(r.said.empty());
 }
 
@@ -423,12 +432,12 @@ TEST_CASE("puppet look: a slot whose bits change takes the old key off, then wea
 
 TEST_CASE("puppet look: put away, hidden, or the look gone (an older sender now: 0): taken off") {
     struct Case {
-        std::uint16_t look;
+        std::uint32_t look;
         std::uint8_t drawn;
         bool shown;
     };
     for (const Case k : {Case{0, 3, true}, Case{1, 2, true}, Case{1, 3, false}}) {
-        const std::uint16_t look = k.look;
+        const std::uint32_t look = k.look;
         const std::uint8_t drawn = k.drawn;
         CAPTURE(look);
         CAPTURE(drawn);
@@ -461,7 +470,7 @@ TEST_CASE("puppet look: a piece whose user has no such key (an old pack) is refu
 
 TEST_CASE("puppet look: two pieces (sword and shield) each wear their own, one sequence in the room at a time") {
     LookRun r;
-    const std::uint16_t look = 0x0001 | (0x0002 << 2);  // slot 0 frost, slot 1 flame
+    const std::uint32_t look = 0x0001 | (0x0002 << 4);  // slot 0 frost, slot 1 flame
     auto c = r.Next(look);
     REQUIRE(c);
     CHECK(r.g.TextAt(kBlock + block::kLookText) == "Coop_Look_Frost");
@@ -482,7 +491,7 @@ TEST_CASE("puppet look: two pieces (sword and shield) each wear their own, one s
     CHECK(c->x[0] == kShieldUser);
     r.Finish(0);
     CHECK(r.l.slots[0].on);
-    CHECK(r.l.slots[1].on);
+    CHECK(r.l.slots[LookIndex(1, 0)].on);
     CHECK_FALSE(r.Next(look));
     // The shield put away (drawn 1): only its look is taken off.
     c = r.Next(look, 1);
@@ -516,4 +525,39 @@ TEST_CASE("puppet look: beside a burning stick, the flame keeps its own room and
     r.Wear(0x0001, 0);
     CHECK(r.g.TextAt(kBlock + block::kText) == "Chemical_Fire");
     CHECK(r.g.TextAt(kBlock + block::kLookText) == "Coop_Look_Frost");
+}
+
+TEST_CASE("puppet look: element, Edge and Powder stack on one piece, a lost row takes off only its key") {
+    LookRun r;
+    const std::uint32_t all = 0x1 | 0x4 | 0x8;  // slot 0: frost + Edge + Powder
+    r.Wear(all, 0, 0);
+    CHECK(r.g.TextAt(kBlock + block::kLookText) == "Coop_Look_Frost");
+    r.Wear(all, 0, 1);
+    CHECK(r.g.TextAt(kBlock + block::kLookText) == "Coop_Look_Edge");
+    r.Wear(all, 0, 2);
+    CHECK(r.g.TextAt(kBlock + block::kLookText) == "Coop_Look_Powder");
+    CHECK(r.l.slots[LookIndex(0, 0)].on);
+    CHECK(r.l.slots[LookIndex(0, 1)].on);
+    CHECK(r.l.slots[LookIndex(0, 2)].on);
+    CHECK_FALSE(r.Next(all));  // all three worn as wanted
+    // The Edge row lost: only Coop_Look_Edge is found and killed.
+    const std::uint32_t no_edge = 0x1 | 0x8;
+    auto c = r.Next(no_edge);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kFindPlaying);
+    CHECK(r.g.TextAt(kBlock + block::kLookText) == "Coop_Look_Edge");
+    r.Finish(1);
+    c = r.Next(no_edge);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kKill);
+    r.Finish(0);
+    CHECK(r.l.slots[LookIndex(0, 0)].on);
+    CHECK_FALSE(r.l.slots[LookIndex(0, 1)].on);
+    CHECK(r.l.slots[LookIndex(0, 2)].on);
+    CHECK_FALSE(r.Next(no_edge));
+    // Edge alone on a piece with no element (a "hits harder" row only).
+    LookRun e;
+    e.Wear(0x4, 0, 1);
+    CHECK_FALSE(e.l.slots[LookIndex(0, 0)].on);
+    CHECK(e.g.TextAt(kBlock + block::kLookText) == "Coop_Look_Edge");
 }

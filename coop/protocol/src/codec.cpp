@@ -957,8 +957,8 @@ Error encode_body(const PlayerEquip& m, Writer& w) {
   }
   if (m.equipment.look) {
     w.u16(static_cast<std::uint16_t>(EquipComponent::look));
-    w.u16(2);
-    w.u16(*m.equipment.look);
+    w.u16(4);
+    w.u32(*m.equipment.look);
   }
   if (m.equipment.item) {
     w.u16(static_cast<std::uint16_t>(EquipComponent::item));
@@ -2388,8 +2388,8 @@ Error decode_body(Reader& r, PlayerEquip& m) {
       e = c.u32(item) ? Error::none : Error::truncated;
       m.equipment.item = static_cast<std::int32_t>(item);
     } else if (is_look) {
-      std::uint16_t look = 0;
-      e = c.u16(look) ? Error::none : Error::truncated;
+      std::uint32_t look = 0;
+      e = c.u32(look) ? Error::none : Error::truncated;
       m.equipment.look = look;
     } else {
       std::uint8_t bits = 0;

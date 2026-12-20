@@ -607,7 +607,7 @@ TEST_CASE("host reader: what the player wears") {
       CHECK(reader.read_equipment()->lit == 0x00);
       CHECK(reader.read_equipment()->look == 0x0000);
     }
-    SUBCASE("a Trial weapon look (design-trial-weapon-looks-0144 P3): the pack's Coop_Look_* key, 2 bits a slot") {
+    SUBCASE("a Trial weapon look (design-trial-weapon-looks-0144 P3): the pack's Coop_Look_* key, 4 bits a slot") {
       m.put_u64(user + 0x30, event + back);
       m.put(key, "Coop_Look_Frost", 16);
       CHECK(reader.read_equipment()->look == 0x0001);
@@ -616,8 +616,12 @@ TEST_CASE("host reader: what the player wears") {
       CHECK(reader.read_equipment()->look == 0x0002);
       m.put(key, "Coop_Look_Storm", 16);
       CHECK(reader.read_equipment()->look == 0x0003);
-      m.put(key, "Coop_Look_Stor", 15);  // not one of the three
+      m.put(key, "Coop_Look_Stor", 15);  // not one of the five
       CHECK(reader.read_equipment()->look == 0x0000);
+      m.put(key, "Coop_Look_Edge", 15);  // noelem: bit 2
+      CHECK(reader.read_equipment()->look == 0x0004);
+      m.put(key, "Coop_Look_Powder", 17);  // noelem: bit 3
+      CHECK(reader.read_equipment()->look == 0x0008);
       m.put(key, "Coop_Look_Storm", 16);
       m.put_u8(kUser + 0x13bc, 0x4);  // put away: not looked at
       CHECK(reader.read_equipment()->look == 0x0000);

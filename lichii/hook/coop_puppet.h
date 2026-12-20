@@ -897,9 +897,10 @@ struct Target {
     // PLAYER_EQUIP's lit bits (issue 248): bit i set when the piece in their
     // slot i burns. Unset: not known (an older build), as 0.
     std::optional<std::uint8_t> lit;
-    // design-trial-weapon-looks-0144 P3: PLAYER_EQUIP's look, 2 bits per slot i (0 none, 1 frost, 2 flame, 3 storm:
-    // CoopPuppetFlame::kLookKeys) the piece in their slot i wears. Unset: not known (an older build), as 0.
-    std::optional<std::uint16_t> look;
+    // design-trial-weapon-looks-0144 P3: PLAYER_EQUIP's look, 4 bits per slot i (bits 0-1 element: 0 none, 1 frost,
+    // 2 flame, 3 storm; bit 2 Edge; bit 3 Powder: CoopPuppetFlame::LookKey) the piece in their slot i wears. Unset:
+    // not known (an older build), as 0.
+    std::optional<std::uint32_t> look;
     // design-carry-slot P3a: PLAYER_EQUIP's item, their own Link's current item number (-1 none). Unset: not known.
     std::optional<std::int32_t> item;
     // The player's colour, 0xRRGGBB (coop_colors.h): the puppet is tinted
@@ -2462,7 +2463,7 @@ struct Remote {
     Gear gear;  // as Target::gear
     std::optional<std::uint8_t> drawn;               // as Target::drawn
     std::optional<std::uint8_t> lit;                 // as Target::lit
-    std::optional<std::uint16_t> look;               // as Target::look
+    std::optional<std::uint32_t> look;               // as Target::look
     std::optional<std::int32_t> item;                // as Target::item
     // PLAYER_EQUIP's colour; unset: the player chose none, and Plan gives the
     // player's slot colour (coop::protocol::slot_color).
