@@ -2269,6 +2269,12 @@ struct Native {
     CoopRogueScreens::Lifetime talk_life{"CoopTalk_00", "T_Message_00"};
     bool talk_on_demand = false, talk_probe_done = false;
     std::uint64_t talk_used_ms = 0;
+    // (review-0144-lr: a probe make that fails is tried again, kTalkProbeTries in all kTalkProbeGapMs apart, so one
+    // transient miss, no screen manager yet or a load in the make's 3 s, does not leave chat on the banner all run)
+    unsigned talk_probe_tries = 0;
+    std::uint64_t talk_probe_again_ms = 0;
+    static constexpr unsigned kTalkProbeTries = 3;
+    static constexpr std::uint64_t kTalkProbeGapMs = 5000;
     static constexpr std::uint64_t kTalkLingerMs = 10000;   // (kept made this long after its last line: no make per line)
     std::size_t missed = 0;   // chat lines that waited through a cutscene / talk / menu and went to the history only
     bool typing = false;          // the typed line is on the game's banner (or the chat window: typing_window)
@@ -2809,16 +2815,24 @@ void NativeStep(void* ctx) {
         if (g_native.talk_life.Now() == TalkState::none && CoopNativeUi::TalkScreen(game) != 0) {
             g_native.talk_found = true;
             LOG_INFO(Core, "coop: native ui: chat in the chat window (CoopTalk_00), notices on the banner");
-        } else if (g_native.talk_life.Now() != TalkState::none || !TalkBlocked(game)) {
+        } else if (g_native.talk_life.Now() != TalkState::none ||
+                   (now >= g_native.talk_probe_again_ms && !TalkBlocked(game))) {
             const TalkState st = g_native.talk_life.Step(game, true, CoopRuntime::MainBuildHex(), now);
             if (st == TalkState::made) {
                 g_native.talk_found = g_native.talk_on_demand = true;
                 g_native.talk_used_ms = now;
                 LOG_INFO(Core, "coop: native ui: chat in the chat window (CoopTalk_00, made when a line is due), notices "
                                "on the banner");
-            } else if (st == TalkState::failed) {
-                g_native.talk_probe_done = true;
-                if (!std::exchange(g_native.said_no_talk, true)) {
+            } else if (st == TalkState::failed && !CoopNativeUi::PlayUiDown()) {   // (a load: after it)
+                g_native.talk_life.Step(game, false, CoopRuntime::MainBuildHex(), now);   // (failed -> none: asked again)
+                g_native.talk_probe_again_ms = now + Native::kTalkProbeGapMs;
+                if (++g_native.talk_probe_tries < Native::kTalkProbeTries) {
+                    LOG_INFO(Core, "coop: native ui: chat window: CoopTalk_00 not made (try {}), tried again in 5 s",
+                             g_native.talk_probe_tries);
+                } else {
+                    g_native.talk_probe_done = true;
+                }
+                if (g_native.talk_probe_done && !std::exchange(g_native.said_no_talk, true)) {
                     LOG_INFO(Core, "coop: native ui: chat window: none (no CoopTalk_00 in the pack), chat on the banner");
                 }
             }
