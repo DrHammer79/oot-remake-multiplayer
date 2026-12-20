@@ -12296,6 +12296,31 @@ TEST_CASE("objects: fix-boss-guest-hit-kd-0151: our no-life hit on a boss copy i
     }
 }
 
+// review-fix-boss-guest-hit-kd-0151: our hit on a boss copy held at 1 (its Life step cut it: no fall shows) took
+// life: it goes whole as its DAMAGE (OwedHeld), never as a DAMAGE 0 too (the owner would replay its record twice).
+TEST_CASE("objects: fix-boss-guest-hit-kd-0151: a held hit on a boss copy is its DAMAGE, no stun too") {
+    const proto::HitRecord rec = StunRecord();
+    for (const bool events : {false, true}) {
+        CAPTURE(events);
+        HeldCopy c(1, 12, events, "Enemy_DungeonBoss_Dodongo");
+        c.Hit(20, 1, 3);
+        std::int32_t hurt = 0;
+        int zero = 0;
+        for (std::uint64_t t = 20; t <= 900; t += 50) {
+            Seen seen = Enemy(0x100, 0x11, 1, 0.0f, c.name);
+            seen.own_hit = t == 20;
+            seen.boss_hit_ours = t == 20;
+            if (t == 20) seen.hit_record = rec;
+            for (const auto& d : All<proto::Damage>(Tick(c.sync, kRefillT0 + t * kMs, {seen}))) {
+                hurt += d.amount;
+                zero += d.amount == 0 ? 1 : 0;
+            }
+        }
+        CHECK(hurt == 3);
+        CHECK(zero == 0);
+    }
+}
+
 TEST_CASE("objects: phase 4: the owner replays a stun not handed over in 300 ms, never with a hand-over pending") {
     const proto::HitRecord rec = StunRecord();
     const auto setup = [](Sync& owner) {
