@@ -1704,9 +1704,10 @@ TEST_CASE("client flags: count deltas go to the host's game, never into the tabl
   }
 }
 
-// Addendum 0151: STEAM_HERE after the connection's HOST; on a server with no hosting game (the official one) only once
-// the Steam helper has a guest link port (no Steam id given where no link can come up).
-TEST_CASE("client: STEAM_HERE goes after HOST, and with no hosting game only once the helper's link port is known") {
+// Addendum 0151 + fix-steam-host-no-steam-0151: STEAM_HERE after the connection's HOST and only once the Steam helper has a
+// guest link port, in every game: the official one (no hosting game) and a hosted one alike, whether its host has Steam
+// or not (the server cannot tell; no Steam id is given where no link can come up).
+TEST_CASE("client: STEAM_HERE goes after HOST and only once the helper's link port is known, hosted or not") {
   constexpr std::uint64_t kMember = 0x0110000100000a0aull;
   for (const bool no_host : {false, true}) {
     CAPTURE(no_host);
@@ -1731,11 +1732,6 @@ TEST_CASE("client: STEAM_HERE goes after HOST, and with no hosting game only onc
       return client.state() == State::connected && client.host_number() == 1 && client.no_host() == no_host;
     }));
     settle(client, server, events, 200);
-    if (!no_host) {
-      const std::size_t at = wait_received<proto::SteamHere>(client, server, from);
-      CHECK(std::get<proto::SteamHere>(server.received[at].message).member == kMember);
-      continue;
-    }
     CHECK_FALSE(server.find<proto::SteamHere>(from).has_value());   // (no link port: nothing to gain, nothing told)
     const std::size_t linked = server.received.size();
     client.set_steam_link_port(27996);   // (the helper's LINK)

@@ -1246,6 +1246,10 @@ struct FakeSteamLink {
         }
         return {};
     }
+    std::size_t count(const std::string& exact) {
+        std::lock_guard lock(mutex);
+        return static_cast<std::size_t>(std::count(heard.begin(), heard.end(), exact));
+    }
 };
 
 }  // namespace
@@ -1614,7 +1618,6 @@ struct WayProbe {
     std::vector<std::pair<std::uint16_t, std::uint16_t>> ways;
     std::optional<std::uint64_t> news;
     std::vector<std::string> logs;
-    bool no_host = false;                 // (Addendum 0151: the official game)
     std::vector<std::uint16_t> links;
     CoopSteamLink::WayHooks hooks() {
         CoopSteamLink::WayHooks h;
@@ -1622,7 +1625,6 @@ struct WayProbe {
         h.host = [this] { std::lock_guard l(mutex); return std::exchange(news, std::nullopt); };
         h.way = [this](std::uint16_t g, std::uint16_t k) { std::lock_guard l(mutex); ways.emplace_back(g, k); };
         h.log = [this](const std::string& s) { std::lock_guard l(mutex); logs.push_back(s); };
-        h.no_host = [this] { std::lock_guard l(mutex); return no_host; };
         h.link = [this](std::uint16_t p) { std::lock_guard l(mutex); links.push_back(p); };
         return h;
     }
@@ -1655,32 +1657,39 @@ TEST_CASE("host menu: Steam ways: the helper says ME, dials only the host the se
     }
 }
 
-TEST_CASE("host menu: Steam ways (Addendum 0151): no hosting game: the Way asks LINK, never DIAL, hands the link port, the helper gone: 0") {
+// fix-steam-host-no-steam-0151: one rule for every game (official, hosted with or without a Steam host, private): the Way
+// asks its helper for the guest link port (LINK) right after ME, so the game says STEAM_HERE only where a guest link can
+// come up; a host's member (STEAM_PATH) is dialled on top. That way's end closes the helper's link port too (link.cpp
+// way_lost), so the Way asks LINK again and hands the client the new port.
+TEST_CASE("host menu: Steam ways: the Way asks LINK after ME in every game, DIALs only a named host, asks LINK again when that way ends") {
     EnetLife enet;
-    for (const bool no_host : {false, true}) {
-        CAPTURE(no_host);
+    for (const bool host_steam : {false, true}) {
+        CAPTURE(host_steam);
         FakeSteamLink fake;
         WayProbe probe;
-        probe.no_host = no_host;
         const CoopHostMenu::Hooks h = fake.add({});
         CoopSteamLink::Way way("squadala-steam-link", coop::protocol::kProtocolVersion, probe.hooks(), h.steam_spawn);
         way.Start();
-        REQUIRE(wait_for([&] { return probe.with([&] { return !probe.here.empty(); }); }, 5000));
-        if (!no_host) {   // (a game with a host: as before, the link port comes with DIAL's OPEN only)
-            std::this_thread::sleep_for(std::chrono::milliseconds(300));
-            CHECK(fake.line("LINK").empty());
-            CHECK(probe.with([&] { return probe.links.empty(); }));
-            way.Stop();
-            continue;
-        }
         REQUIRE(wait_for([&] { return probe.with([&] { return !probe.links.empty(); }); }, 5000));
+        CHECK(probe.with([&] { return probe.here.size(); }) == 1u);
         CHECK(fake.line("LINK") == "LINK");
-        CHECK(fake.line("DIAL ").empty());
         CHECK(probe.with([&] { return probe.links[0]; }) == 27996);
-        CHECK(probe.with([&] { return probe.ways.empty(); }));   // (no host way: nothing to probe or move to)
+        CHECK(fake.line("DIAL ").empty());   // (no STEAM_PATH: nobody to dial, guest links alone)
+        CHECK(probe.with([&] { return probe.ways.empty(); }));
+        if (host_steam) {   // (the server's STEAM_PATH names the host's member: dialled on top of the link port)
+            probe.with([&] { probe.news = 100; return 0; });
+            REQUIRE(wait_for([&] { return probe.with([&] { return !probe.ways.empty(); }); }, 5000));
+            CHECK(fake.line("DIAL ") == "DIAL 100");
+            fake.tell("NO WAY the host left");   // (the host way ends: the helper's link port is opened again)
+            REQUIRE(wait_for([&] { return probe.with([&] { return probe.links.size() == 2; }); }, 5000));
+            CHECK(fake.count("LINK") == 2u);
+            CHECK(probe.with([&] { return probe.ways.back(); }) == std::pair<std::uint16_t, std::uint16_t>{0, 0});
+            CHECK(probe.with([&] { return probe.links[1]; }) == 27996);
+        }
+        const std::size_t before = probe.with([&] { return probe.links.size(); });
         fake.tell("BYE");   // (the helper ends: Steam closed)
-        REQUIRE(wait_for([&] { return probe.with([&] { return probe.links.size() == 2; }); }, 5000));
-        CHECK(probe.with([&] { return probe.links[1]; }) == 0);
+        REQUIRE(wait_for([&] { return probe.with([&] { return probe.links.size() == before + 1; }); }, 5000));
+        CHECK(probe.with([&] { return probe.links.back(); }) == 0);
         CHECK(probe.with([&] { return probe.here.back(); }) == 0);
         way.Stop();
         for (const std::string& line : probe.logs) {
