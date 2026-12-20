@@ -1072,48 +1072,6 @@ TEST_CASE("hookshot: every export's guard site has a name of its own (a crash lo
                       "    static CoopBoundary::Site site{\"hos_coop_camera\"};") != std::string::npos);
 }
 
-namespace {
-
-// s without spaces, tabs and line ends.
-std::string Squashed(const std::string& s) {
-    std::string out;
-    for (const char c : s) {
-        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
-            out += c;
-        }
-    }
-    return out;
-}
-
-// A patched file's code as the patch leaves it (its hunks' '+' and ' ' lines, without the diff's first column),
-// with every space, tab and line end taken out: a search matches the code, not the diff's layout, so a refreshed
-// patch (other context, a statement that moved from '+' to context) still matches while the code is the same.
-std::string PatchedCode(const std::string& patch, const std::string& path) {
-    std::string code;
-    auto at = patch.find("+++ b/" + path + "\n");
-    if (at == std::string::npos) {
-        return code;
-    }
-    at = patch.find('\n', at) + 1;
-    while (at < patch.size()) {
-        const auto end = patch.find('\n', at);
-        const std::string line = patch.substr(at, end == std::string::npos ? std::string::npos : end - at);
-        if (line.rfind("diff --git ", 0) == 0 || line == "-- ") {
-            break;   // (the next file, or the patch's end)
-        }
-        if (!line.empty() && (line[0] == '+' || line[0] == ' ')) {
-            code += line.substr(1);
-        }
-        if (end == std::string::npos) {
-            break;
-        }
-        at = end + 1;
-    }
-    return Squashed(code);
-}
-
-}  // namespace
-
 TEST_CASE("hookshot: the Discord status header in patch 0026 is hookshot/src's, and the module gives its line") {
     // Owner's rule: a co-op build's Discord status is always Squadala!'s. Longshot 4 (patches-v4 0021, v3 0026's rule):
     // Longshot's own Discord system mod is never looked at in a Squadala build, before any switch; the co-op module sends
