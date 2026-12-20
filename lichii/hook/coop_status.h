@@ -66,7 +66,8 @@ struct TypeKind {
 // Types 6, 7, 9, 10, 11, 15, 16 seen in those logs are stuns and short world states (Floormaster Stun_Start 240,
 // Torch Slug HammerStun_St 300, Stalfos 240; a 1-frame Player word): the stun look is StunLooks' (row 344), not ours.
 // design-rogue-item-upgrades-0144 P3: Burning 0 is mapped once its in-game proof passed (coop_cond_proofs.h PROOF
-// COND0, the same switch that turns its item rows on); until then its entry maps to none (not sent, as before). Its
+// COND0, the same switch that turns its item rows on; PASS 12-20, ingame-proofs-0144-44); before that its entry mapped
+// to none (not sent). Its
 // copies' looks then run as frozen's: the owner's left + kGuardMs, ended with the owner's off or kSilentMs after it went
 // silent (StatusLooks). design-rogue-conditions-0144: ElectricShock 2 has no entry (no enemy takes it; only Link has its
 // look) and the stun 6 none either (its look on copies is StunLooks', row 344).
