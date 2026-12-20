@@ -1901,3 +1901,28 @@ TEST_CASE("title options: Show others' custom models, on unless 0 (design-custom
     o.Write(coop, opt);
     CHECK_FALSE(IniGet(opt, "LICHII_COOP_OTHERS_MODELS").has_value());
 }
+
+TEST_CASE("title menu: Use Steam (steam-opt-in-0151): no line is not asked, the answer is kept and survives a reread") {
+    using CoopTitleMenu::Options;
+    CHECK(Options::Read("", "").steam == 0);
+    CHECK(Options::Read("", "LICHII_COOP_STEAM =\n").steam == 0);
+    CHECK(Options::Read("", "# LICHII_COOP_STEAM = off\n").steam == 0);   // (the kit's commented line: not asked)
+    CHECK(Options::Read("", "LICHII_COOP_STEAM = on\n").steam == 1);
+    CHECK(Options::Read("", "LICHII_COOP_STEAM = off\n").steam == 2);
+    CHECK(Options::Read("", "LICHII_COOP_STEAM = 0\n").steam == 2);   // (an older install's off: asked no more)
+    std::string coop, options = "relay_room = forest\n";
+    const Options base = Options::Read(coop, options);
+    {   // not asked: no line written
+        std::string c = coop, o = options;
+        base.Write(c, o);
+        CHECK(o.find("LICHII_COOP_STEAM") == std::string::npos);
+    }
+    for (const int answer : {2, 1, 2}) {   // (No, then Settings' Use Steam on, then off again)
+        Options now = Options::Read(coop, options);
+        const Options shown = now;
+        now.steam = answer;
+        now.WriteChanges(shown, coop, options);
+        CHECK(Options::Read(coop, options).steam == answer);
+        CHECK(options.find("relay_room = forest") != std::string::npos);
+    }
+}
