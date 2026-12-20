@@ -772,3 +772,34 @@ TEST_CASE("boss aim gate: the game's own node choosing again is never fought (th
     g2.Keep({});
     CHECK(g2.Judge(kBoss, 33'000, {kLink, kP2, std::nullopt, false}) == V::set);  // forgotten: a new fight
 }
+
+TEST_CASE("boss aim T1: candidates from sampled places keep a swinging player picked (profileB 11793-12014)") {
+    // Barinade 13.5 m from P1, 15.4 m from our Link. Today P1's real-Player copy is parked 500 m up on 5 frames in 6
+    // (their actions): read from the copy, P1 drops out and the pick flips to our Link (20 flips in ~20 s).
+    const proto::Vec3 boss{0, 0, 0};
+    const proto::Vec3 p1{13.5f, 0, 0};
+    const auto run = [&](bool from_place) {
+        Policy p;
+        int back_to_ours = 0;
+        std::optional<std::uint8_t> was;
+        for (int frame = 0; frame < 120; ++frame) {
+            std::vector<Candidate> c{At(0, 15.4f)};
+            const bool copy_here = frame % 6 == 0;
+            if (from_place) {
+                if (const auto k = CoopBossAim::FromPlace(1, false, p1)) c.push_back(*k);
+            } else if (copy_here) {
+                c.push_back(Candidate{1, p1, true});
+            }
+            const auto pick = p.Choose(kBoss, boss, c);
+            REQUIRE(pick);
+            if (was && *was == 1 && pick->player == 0) ++back_to_ours;
+            was = pick->player;
+        }
+        return back_to_ours;
+    };
+    CHECK(run(false) > 0);   // today's read of the copy
+    CHECK(run(true) == 0);   // T1: never back to our Link
+    // Unfightable (downed, away) or no body to aim at: no candidate.
+    CHECK_FALSE(CoopBossAim::FromPlace(1, true, p1).has_value());
+    CHECK_FALSE(CoopBossAim::FromPlace(1, false, std::nullopt).has_value());
+}
