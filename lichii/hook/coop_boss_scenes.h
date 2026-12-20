@@ -316,6 +316,7 @@ private:
         bool late = false;
         CoopBossDoor::Entry door;  // design-boss-door-entry-0142: our door entry in this fight (one at most)
         bool door_said = false;    // its fallback chat line was said (once per fight)
+        bool past_door_said = false;  // fix-boss-sync-entry-0151: "past its door: no door entry" logged (once a fight)
         // build-boss-morpha-room-0144 (A1): our Link was in the room (InRoom) in this scene and has not left it
         // through its door since (CoopBoss::StillInside): a corner outside the circle is no reason to move him.
         bool was_in = false;

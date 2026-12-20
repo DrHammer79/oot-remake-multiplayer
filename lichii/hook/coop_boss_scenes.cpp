@@ -959,7 +959,19 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
                 // design-boss-door-entry-0142: in a door-entry room our Link is stood at the door and the door's
                 // own event is asked (DoorStep), once per fight; it failing falls back to the line below.
                 const CoopLiveEvents::BossDoor* door = DoorFor(*room);
-                if (door != nullptr && !f.door.Started() && !local.event) {
+                // fix-boss-sync-entry-0151: the door entry is for a Link still OUTSIDE the boss door. One on the
+                // room's side of it (in the room, was in, or past the door's plane: CoopBoss::StillInside) came in
+                // through the door himself, and his own game makes the boss (Jabu-Jabu's door event, the other rooms'
+                // asker inside); standing him back outside the door undid his entry (Twinrova: shut out, a softlock)
+                // and asking the door's appear a second time broke the fight (Barinade: camera, a second appear).
+                const bool past_door = in_room || f.was_in || CoopBoss::StillInside(*room, *local.position);
+                if (past_door) {
+                    if (!std::exchange(f.past_door_said, true)) {
+                        out.log.push_back(std::string(kBosses[b].name) +
+                                          ": our game has not made the boss yet, but our Link is past its door: no "
+                                          "door entry, no move (our own game's event in the room makes it)");
+                    }
+                } else if (door != nullptr && !f.door.Started() && !local.event) {
                     out.move_to = f.door.Start(*door, local.self, now_us).stand;
                     if (const std::string_view guess = CoopBossDoor::GuessOf(room->index); !guess.empty()) {
                         out.door_log.push_back("guess: " + std::string(guess));
