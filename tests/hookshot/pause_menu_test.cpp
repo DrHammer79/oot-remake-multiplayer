@@ -6379,6 +6379,68 @@ TEST_CASE("pause tab: Friends: a friend's public game joins at once with its roo
     CHECK_FALSE(m.TakeRequest().has_value());
 }
 
+// fix-steam-password-paste-0151: the host's copied Steam line ("S-<code> <password>") pasted into a Steam friend's
+// game's Password row: its password is taken (it was refused for its space), and a Ctrl+V on the row before it is
+// opened goes into the password, not in place of the Steam code.
+TEST_CASE("pause tab: Friends: the host's copied Steam line pastes into a private game's Password") {
+    const auto pick = [](Menu& m) {
+        m.Show(CoopTitleMenu::Options{});
+        Session s;
+        s.steam_link = true;
+        m.SetSession(s);
+        m.Open(Page::kJoin);
+        SelectRow(m, "Friends");
+        m.Press(Input::kDecide);
+        Menu::Found mido{"Mido's game", "Steam", "S-01G00000ABCDF", 0, true, "Mido", 0, 0, true, false, false, {}};   // (private)
+        mido.steam = true;
+        m.SetFound({mido}, "");
+        SelectRow(m, "Mido's game");
+        m.Press(Input::kDecide);
+        REQUIRE(Selected(m) == "Password");
+        REQUIRE(m.join_ip() == "S-01G00000ABCDF");
+    };
+    // Ctrl+V on the Password row (not opened): the copied line, with the newline a chat copy brings
+    Menu a;
+    pick(a);
+    CHECK_FALSE(a.typing());
+    a.Press(Input::kPaste);
+    const auto r = a.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kPaste);
+    CHECK(a.Paste("S-01G00000ABCDF Forest7\r\n"));
+    CHECK_FALSE(a.typing());
+    CHECK(a.join_ip() == "S-01G00000ABCDF");
+    CHECK(a.join_text() == "S-01G00000ABCDF Forest7");
+    // the password alone, Ctrl+V on the row: into the password, the Steam code above it stays
+    SelectRow(a, "Password");
+    a.Press(Input::kPaste);
+    REQUIRE(a.TakeRequest().has_value());
+    CHECK(a.Paste("Forest6\n"));
+    CHECK(a.join_ip() == "S-01G00000ABCDF");
+    CHECK(a.join_text() == "S-01G00000ABCDF Forest6");
+    // typing in the field, then Ctrl+V: the same line, spaces around it
+    Menu b;
+    pick(b);
+    b.Press(Input::kDecide);
+    REQUIRE(b.typing());
+    b.Press(Input::kPaste);
+    CHECK(b.Paste("  S-01G00000ABCDF Forest8 \n"));
+    CHECK_FALSE(b.typing());
+    CHECK(b.view().help.find("no spaces") == std::string::npos);
+    CHECK(b.join_text() == "S-01G00000ABCDF Forest8");
+    // the password alone still pastes as it is
+    SelectRow(b, "Password");
+    b.Press(Input::kDecide);
+    CHECK(b.Paste("Forest9\n"));
+    CHECK(b.join_text() == "S-01G00000ABCDF Forest9");
+    // a line for another game: its address with its password, as Type a room or address takes it
+    SelectRow(b, "Password");
+    b.Press(Input::kDecide);
+    CHECK(b.Paste("kokiri@relay.example.net Deku4"));
+    CHECK(b.join_ip() == "kokiri@relay.example.net");
+    CHECK(b.join_text() == "kokiri@relay.example.net Deku4");
+}
+
 TEST_CASE("pause tab: hosting with the Steam link: the Steam code row comes first and copies the Steam code") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
