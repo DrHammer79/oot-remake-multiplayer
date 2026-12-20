@@ -17,6 +17,7 @@
 #include "coop/protocol/difficulty.hpp"
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
+#include "coop_steam_link.h"
 
 namespace CoopPauseMenu {
 
@@ -4161,9 +4162,14 @@ bool Menu::PasteText(std::string_view text) {
         // into Type a room or address does. A bare password stays as it is.
         std::string password = line;
         const auto target = CoopTitleMenu::ReadJoin(line, {});
-        if (const auto* addr = std::get_if<CoopTitleMenu::JoinAddress>(&target); addr != nullptr && !addr->password.empty()) {
+        // (only a line naming a game as Join reads one: a Steam code, an address or room@relay, or the game above;
+        // other words with a space are no join line: refused as a password, the game above stays)
+        const auto* addr = std::get_if<CoopTitleMenu::JoinAddress>(&target);
+        const std::string shown = join_ip_ + (join_port_.empty() ? std::string() : ":" + join_port_);
+        if (addr != nullptr && !addr->password.empty() &&
+            (addr->server == shown || addr->server.find_first_of(".:@") != std::string::npos ||
+             CoopSteamLink::IsSteamCode(addr->server))) {
             password = addr->password;
-            const std::string shown = join_ip_ + (join_port_.empty() ? std::string() : ":" + join_port_);
             if (addr->server != shown) {
                 EndTyping(false);
                 ip_before_ = join_ip_;

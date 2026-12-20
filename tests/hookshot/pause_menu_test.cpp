@@ -6439,6 +6439,15 @@ TEST_CASE("pause tab: Friends: the host's copied Steam line pastes into a privat
     CHECK(b.Paste("kokiri@relay.example.net Deku4"));
     CHECK(b.join_ip() == "kokiri@relay.example.net");
     CHECK(b.join_text() == "kokiri@relay.example.net Deku4");
+    // two words that name no game: no join line, refused as a password as before; the Steam code above stays
+    Menu c;
+    pick(c);
+    c.Press(Input::kDecide);
+    REQUIRE(c.typing());
+    CHECK(c.Paste("hello world"));
+    CHECK(c.join_ip() == "S-01G00000ABCDF");
+    CHECK(c.view().help.find("no spaces") != std::string::npos);
+    CHECK(c.join_text() == "S-01G00000ABCDF");
 }
 
 TEST_CASE("pause tab: hosting with the Steam link: the Steam code row comes first and copies the Steam code") {
