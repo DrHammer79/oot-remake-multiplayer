@@ -13,7 +13,8 @@ static_assert(block::kText >= CoopPuppet::block::kHeadOwnerEu + 8);
 static_assert(block::kEnd <= CoopPuppet::block::kSize);
 static_assert(sizeof(kStartKey) <= block::kTextCapacity && sizeof(kFireKey) <= block::kTextCapacity);
 static_assert(sizeof(kLookFrost) <= block::kTextCapacity && sizeof(kLookFlame) <= block::kTextCapacity &&
-              sizeof(kLookStorm) <= block::kTextCapacity);
+              sizeof(kLookStorm) <= block::kTextCapacity && sizeof(kLookEdge) <= block::kTextCapacity &&
+              sizeof(kLookPowder) <= block::kTextCapacity);
 static_assert(block::kLookText + block::kTextCapacity == block::kLookAsset && block::kLookAsset + 8 == block::kLookHandle &&
               block::kLookHandle + 0x10 == block::kLookEnd);
 static_assert(block::kLookEnd <= CoopPuppet::block::kSize);
@@ -218,9 +219,9 @@ bool HoldsRoom(const State& s) {
     return s.next == State::Step::start_emit || s.next == State::Step::fire_emit || s.next == State::Step::kill;
 }
 
-int LookWanted(std::uint16_t look, std::uint8_t drawn, bool shown, int slot, CoopPuppet::Guest& guest,
+int LookWanted(const char* key, std::uint8_t drawn, bool shown, int slot, CoopPuppet::Guest& guest,
                std::uint64_t puppet) {
-    if (!shown || (drawn & (1u << slot)) == 0 || LookKey(look, slot) == nullptr) return -1;
+    if (!shown || (drawn & (1u << slot)) == 0 || key == nullptr) return -1;
     return PieceIn(guest, puppet, slot) != 0 ? slot : -1;
 }
 
@@ -244,25 +245,29 @@ std::optional<CoopPuppet::Call> Next(State& s, std::uint8_t lit, std::uint8_t dr
     return Advance(s, want, kStartKey, kFireKey, guest, main_base, puppet, block, who, say);
 }
 
-std::optional<CoopPuppet::Call> NextLooks(Looks& l, std::uint16_t look, std::uint8_t drawn, bool shown,
+std::optional<CoopPuppet::Call> NextLooks(Looks& l, std::uint32_t look, std::uint8_t drawn, bool shown,
                                           CoopPuppet::Guest& guest, std::uint64_t main_base,
                                           std::uint64_t puppet, std::uint64_t block, const std::string& who,
                                           const std::function<void(const std::string&)>& say) {
     if (PendingLook(l) != nullptr || puppet == 0 || block == 0) {
         return std::nullopt;
     }
-    for (int i = 0; i < kLookSlots; ++i) {
-        State& s = l.slots[static_cast<std::size_t>(i)];
+    // (each slot's element, Edge and Powder keys stack: a state of its own per kind, started / killed alone)
+    for (int j = 0; j < kLookSlots * kLookKinds; ++j) {
+        State& s = l.slots[static_cast<std::size_t>(j)];
         if (HoldsRoom(s)) {
-            return Advance(s, LookWanted(look, drawn, shown, i, guest, puppet), nullptr, LookKey(look, i), guest,
-                           main_base, puppet, block, who, say);
+            const int i = j / kLookKinds;
+            const char* key = LookKey(look, i, j % kLookKinds);
+            return Advance(s, LookWanted(key, drawn, shown, i, guest, puppet), nullptr, key, guest, main_base, puppet,
+                           block, who, say);
         }
     }
-    for (int i = 0; i < kLookSlots; ++i) {
-        State& s = l.slots[static_cast<std::size_t>(i)];
-        const char* key = LookKey(look, i);
+    for (int j = 0; j < kLookSlots * kLookKinds; ++j) {
+        State& s = l.slots[static_cast<std::size_t>(j)];
+        const int i = j / kLookKinds;
+        const char* key = LookKey(look, i, j % kLookKinds);
         if (key == nullptr && !s.on && s.next == State::Step::none) continue;  // nothing there, nothing to do
-        if (auto c = Advance(s, LookWanted(look, drawn, shown, i, guest, puppet), nullptr, key, guest, main_base,
+        if (auto c = Advance(s, LookWanted(key, drawn, shown, i, guest, puppet), nullptr, key, guest, main_base,
                              puppet, block, who, say)) {
             return c;
         }

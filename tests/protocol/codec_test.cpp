@@ -1136,16 +1136,19 @@ TEST_CASE("player equip: unknown components are skipped, bad ones refused") {
   item.equipment.item = 0x2e;
   REQUIRE(decode(must_encode(item), back) == Error::none);
   CHECK(std::get<PlayerEquip>(back) == item);
-  // Look (19, design-trial-weapon-looks-0144 P3): a u16, 2 bits per slot (slot 0 frost, slot 2 storm here).
-  CHECK(decode(Bytes{17, 0, 7, 0, 0, 19, 0, 2, 0, 0x31, 0x00}, back) == Error::none);
-  CHECK(std::get<PlayerEquip>(back).equipment.look == 0x0031);
+  // Look (19, design-trial-weapon-looks-0144 P3 + noelem): a u32, 4 bits per slot (slot 0 frost, slot 2 storm +
+  // Edge + Powder, slot 7 Edge here).
+  CHECK(decode(Bytes{17, 0, 9, 0, 0, 19, 0, 4, 0, 0x01, 0x0f, 0x00, 0x40}, back) == Error::none);
+  CHECK(std::get<PlayerEquip>(back).equipment.look == 0x40000f01u);
   CHECK_FALSE(std::get<PlayerEquip>(back).equipment.lit);
   CHECK(decode_bytes(Bytes{17, 0, 6, 0, 0, 19, 0, 1, 0, 1}) == Error::bad_length);
-  CHECK(decode_bytes(Bytes{17, 0, 13, 0, 0, 19, 0, 2, 0, 1, 0, 19, 0, 2, 0, 1, 0}) == Error::duplicate_component);
+  CHECK(decode_bytes(Bytes{17, 0, 7, 0, 0, 19, 0, 2, 0, 1, 0}) == Error::bad_length);
+  CHECK(decode_bytes(Bytes{17, 0, 17, 0, 0, 19, 0, 4, 0, 1, 0, 0, 0, 19, 0, 4, 0, 1, 0, 0, 0}) ==
+        Error::duplicate_component);
   PlayerEquip look;
   look.equipment.drawn = 1;
   look.equipment.look = 0x0002;  // slot 0: flame
-  CHECK(must_encode(look) == Bytes{17, 0, 12, 0, 0, 9, 0, 1, 0, 1, 19, 0, 2, 0, 2, 0});
+  CHECK(must_encode(look) == Bytes{17, 0, 14, 0, 0, 9, 0, 1, 0, 1, 19, 0, 4, 0, 2, 0, 0, 0});
   REQUIRE(decode(must_encode(look), back) == Error::none);
   CHECK(std::get<PlayerEquip>(back) == look);
   // An older sender (no 19): no look, so a receiver starts none.

@@ -10745,7 +10745,7 @@ std::array<std::uint32_t, kNumbers> g_anim_serials{};         // the same; guard
 std::array<Gear, kNumbers> g_gear;                         // the same; guarded
 std::array<std::optional<std::uint8_t>, kNumbers> g_drawn;  // the same; guarded
 std::array<std::optional<std::uint8_t>, kNumbers> g_lit;    // the same; guarded (issue 248)
-std::array<std::optional<std::uint16_t>, kNumbers> g_look;  // the same; guarded (design-trial-weapon-looks-0144 P3)
+std::array<std::optional<std::uint32_t>, kNumbers> g_look;  // the same; guarded (design-trial-weapon-looks-0144 P3)
 std::array<std::optional<std::int32_t>, kNumbers> g_item;   // the same; guarded (design-carry-slot P3a)
 std::array<std::optional<std::uint32_t>, kNumbers> g_color; // the same; guarded
 std::array<bool, kNumbers> g_equip_heard{};   // their PLAYER_EQUIP came (g_color says their colour); guarded

@@ -407,7 +407,7 @@ std::uint8_t PlayerReader::read_lit(std::uint8_t drawn) {
 
 // design-trial-weapon-looks-0144 P3: our game starts a Trial weapon look (the pack's Coop_Look_* key) on our own
 // piece's ELink user (coop_weapon_look); others are sent which plays and start the same key on their copy's piece.
-std::uint16_t PlayerReader::read_look(std::uint8_t drawn) {
+std::uint32_t PlayerReader::read_look(std::uint8_t drawn) {
   if (drawn == 0) return 0;
   const auto actor = find_player_actor();
   if (!actor) return 0;
@@ -415,19 +415,23 @@ std::uint16_t PlayerReader::read_look(std::uint8_t drawn) {
   if (!components) return 0;
   const auto user = read_ptr(memory_, *components + addr::kComponentsEquipmentUser);
   if (!user) return 0;
-  static_assert(addr::kEquipSlotCount * 2 <= 16);
-  std::uint16_t look = 0;
+  static_assert(addr::kEquipSlotCount * 4 <= 32);
+  std::uint32_t look = 0;
   for (std::uint32_t i = 0; i < addr::kEquipSlotCount; ++i) {
     if ((drawn & (1u << i)) == 0) continue;
     const auto piece = drawn_piece(*user, i);
     if (!piece) continue;
     const std::uint32_t playing = plays_effects(*piece, addr::kLookKeys);
-    for (std::uint32_t k = 0; k < addr::kLookKeys.size(); ++k) {
+    std::uint32_t bits = 0;
+    for (std::uint32_t k = 0; k < 3; ++k) {
       if (playing & (1u << k)) {  // (one element an item: the lowest if ever more than one)
-        look = static_cast<std::uint16_t>(look | ((k + 1) << (2 * i)));
+        bits = k + 1;
         break;
       }
     }
+    if (playing & (1u << 3)) bits |= 0x4;  // Edge (noelem addendum)
+    if (playing & (1u << 4)) bits |= 0x8;  // Powder
+    look |= bits << (4 * i);
   }
   return look;
 }
@@ -481,18 +485,19 @@ std::uint32_t PlayerReader::plays_effects(std::uint64_t actor, std::span<const s
     const std::uint64_t event = *link - static_cast<std::uint64_t>(back);
     if (const auto call = read_ptr(memory_, event + addr::kEventCall)) {
       if (const auto text = read_ptr(memory_, *call)) {
+        // Read no more than a key and its 0 need (a short name may end its readable memory): a longer key widens the
+        // read, a failed wider read leaves what was read for the shorter keys.
         std::array<std::uint8_t, 32> bytes{};
-        std::size_t longest = 0;
-        for (const std::string_view key : keys) longest = std::max(longest, key.size() + 1);
-        const auto want = std::span(bytes).first(std::min(longest, bytes.size()));
-        if (memory_.read(*text, want)) {
-          for (std::size_t k = 0; k < keys.size() && k < 32; ++k) {
-            const std::string_view key = keys[k];
-            if (key.size() < bytes.size() && std::equal(key.begin(), key.end(), bytes.begin()) &&
-                bytes[key.size()] == 0) {
-              found |= 1u << k;
-            }
+        std::size_t have = 0;
+        for (std::size_t k = 0; k < keys.size() && k < 32; ++k) {
+          const std::string_view key = keys[k];
+          const std::size_t need = key.size() + 1;
+          if (need > bytes.size()) continue;
+          if (need > have) {
+            if (!memory_.read(*text, std::span(bytes).first(need))) continue;
+            have = need;
           }
+          if (std::equal(key.begin(), key.end(), bytes.begin()) && bytes[key.size()] == 0) found |= 1u << k;
         }
       }
     }
