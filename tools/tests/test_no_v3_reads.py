@@ -20,7 +20,6 @@ V3 = re.compile(r"hookshot[/\\]+PIN(?!-v4)|hookshot[/\\]+patches(?!-v4)|apply_pa
 
 ALLOWED = {
     ".github/workflows/build.yml",
-    ".github/workflows/msvc-hook.yml",
     "AGENTS.md",
     "THIRD_PARTY_NOTICES.md",
     "docs/hookshot.md",
@@ -58,27 +57,10 @@ ALLOWED = {
     "tools/hookshot/host_compile_check.sh",
     "tools/hookshot/hs.py",
     "tools/hookshot/sdl_audio_once_test.py",
-    "tools/hookshot/tests/test_charsel_screens_free.py",
-    "tools/hookshot/tests/test_cmdbuf_slot_guard.py",
-    "tools/hookshot/tests/test_copy_guide.py",
-    "tools/hookshot/tests/test_copy_prompt.py",
     "tools/hookshot/tests/test_create_oom_guard.py",
     "tools/hookshot/tests/test_devlost_late_value_v4.py",
     "tools/hookshot/tests/test_exefs_patches.py",
     "tools/hookshot/tests/test_far_skip.py",
-    "tools/hookshot/tests/test_gauge_intake.py",
-    "tools/hookshot/tests/test_heap_null_guard.py",
-    "tools/hookshot/tests/test_lift_prompt.py",
-    "tools/hookshot/tests/test_load_scene_no_map.py",
-    "tools/hookshot/tests/test_loading_fade_keep.py",
-    "tools/hookshot/tests/test_log_quiet.py",
-    "tools/hookshot/tests/test_native_guard.py",
-    "tools/hookshot/tests/test_pad_numbers.py",
-    "tools/hookshot/tests/test_player_pos.py",
-    "tools/hookshot/tests/test_player_slot.py",
-    "tools/hookshot/tests/test_player_status.py",
-    "tools/hookshot/tests/test_puppet_bow_guard.py",
-    "tools/hookshot/tests/test_save_picture_guard.py",
     "tools/hookshot/tests/test_stance_answer.py",
     "tools/release/kit/hookshot/TOOLS.txt",
     "tools/release/kit/linux-longshot/scripts/build.sh",
@@ -89,7 +71,6 @@ ALLOWED = {
     "tools/release/kit/scripts/puppet-pack.ps1",
     "tools/release/kit/scripts/update.ps1",
     "tools/release/make_kit_linux.sh",
-    "tools/release/mirror_longshot.ps1",
     "tools/release/rebuild_plan.py",
     "tools/release/tests/fixtures/linux-longshot-v0.11.2/scripts/lib.sh",
     "tools/release/tests/fixtures/linux-longshot-v0.13.7/scripts/lib.sh",
@@ -111,7 +92,7 @@ ALLOWED = {
     "tools/tests/test_log_families.py",
 }
 # The v3 names in the ALLOWED files on the day the guard was written (counted, not files): only goes down.
-MAX_NAMES = 248
+MAX_NAMES = 216
 
 
 def readers(repo=REPO, counts=None):
