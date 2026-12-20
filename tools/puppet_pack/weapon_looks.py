@@ -1,6 +1,7 @@
 """Trial of Courage weapon looks (design-trial-weapon-looks-0144, phase 1): the keys the pack adds to the weapons' own
 ELink users, so a weapon with an element upgrade can wear it (the module starts `Coop_Look_<Element>` on the drawn
-piece's user, as the game starts the Deku Stick's own `Chemical_Fire`).
+piece's user, as the game starts the Deku Stick's own `Chemical_Fire`). Phase 4 (+ addendum noelem): every held
+piece of design 4.5, and Coop_Look_Edge / Coop_Look_Powder for the rows with no element.
 
 Every set named here is in the game's always-loaded effect file (Effect/static.*.vsetb.byml: EffectFileInfo
 StaticEsetb), so no effect file, model or texture is added or loaded. A key is a blend container (every leaf plays
@@ -12,42 +13,115 @@ from . import elink
 
 KEY = "Coop_Look_%s"
 ELEMENTS = ("Frost", "Flame", "Storm")
+# design-trial-weapon-looks-noelem-0144 A2: a piece with a SCALE row (hits harder) wears Edge, a MAKE row (sets off a
+# blast) Powder; one shared look per kind (owner Q4 yes).
+KINDS = ELEMENTS + ("Edge", "Powder")
 BONE = "Skl_Root"
 BITFLAG = 0x05000004   # (the BitFlag ResParam 9,992 of the game's 10,366 assets carry)
 
-# Weapon user -> blade length (m, along +Z from Skl_Root).
-SWORDS = {
-    "Weapon_Sword_Kokiri": 0.45,
-    "Weapon_Sword_Master": 0.8,
-    "Weapon_Sword_Biggoron": 1.1,
-    "Weapon_Sword_Giant": 1.1,
-    "Weapon_Sword_BrokenGiant": 0.45,
+
+class Piece:
+    """A held piece's ELink user: the bone its looks sit on (None: the actor's root, as the game's own Hookshot
+    assets), the length of its blade / shaft along +Z from that bone (0: every leaf on the bone), a scale on every
+    leaf, and the kinds of look it wears (exactly those an item row of the arsenal gives it: test_elink.py)."""
+
+    def __init__(self, bone, length, scale, kinds):
+        self.bone, self.length, self.scale, self.kinds = bone, length, scale, tuple(kinds)
+
+
+ALL = KINDS
+# Weapon user -> Piece. Bones and lengths read from the game's models (Model/<project>.bfres.zs skeletons) and the
+# users' own assets (ELink2): swords, stick, hammer and shields have Skl_Root (the stick's tip Effect_0 is +0.48 Z
+# from it, where its own fire sits); the hammer's Skl_Root is its head (+0.555 Z from Root); the boomerang's own trail
+# sits on Bind_A, the slingshot has Skl_Root (its seed point Ph_DekuSeed_1 is the game's Shoot bone); the Hookshot's
+# assets name no bone. First values, tuned on the owner's shots (design N3, P4 "a model's root sits badly").
+PIECES = {
+    "Weapon_Sword_Kokiri": Piece(BONE, 0.45, 1.0, ALL),
+    "Weapon_Sword_Master": Piece(BONE, 0.8, 1.0, ALL),
+    "Weapon_Sword_Biggoron": Piece(BONE, 1.1, 1.0, ALL),
+    "Weapon_Sword_Giant": Piece(BONE, 1.1, 1.0, ALL),
+    "Weapon_Sword_BrokenGiant": Piece(BONE, 0.45, 1.0, ALL),
+    "Item_Hammer": Piece(BONE, 0.0, 1.0, ALL),
+    "Item_DekuStick": Piece(BONE, 0.48, 0.8, ("Frost", "Edge", "Powder")),   # (its flame: its own Chemical_Fire)
+    "Weapon_Shield_Deku": Piece(BONE, 0.0, 1.0, ("Frost",)),
+    "Weapon_Shield_Hylian": Piece(BONE, 0.0, 1.0, ("Frost",)),
+    "Weapon_Shield_Mirror": Piece(BONE, 0.0, 1.0, ("Frost",)),
+    "Item_Boomerang": Piece("Bind_A", 0.0, 0.6, ("Frost", "Flame", "Storm", "Edge")),
+    "Weapon_Range_Hookshot": Piece(None, 0.0, 0.6, ("Frost", "Storm", "Powder")),
+    "Weapon_Range_SlingShot": Piece(BONE, 0.0, 0.6, ("Frost", "Storm", "Edge", "Powder")),
+}
+SWORDS = {u: p.length for u, p in PIECES.items() if u.startswith("Weapon_Sword_")}
+
+# The arsenal's item (coop_rogue_arsenal.h Item) -> the users of its held piece (a named sword: only its own).
+ITEM_USERS = {
+    "sword": tuple(SWORDS),
+    "kokiri_sword": ("Weapon_Sword_Kokiri",),
+    "master_sword": ("Weapon_Sword_Master",),
+    "great_sword": ("Weapon_Sword_Biggoron", "Weapon_Sword_Giant"),
+    "hammer": ("Item_Hammer",),
+    "stick": ("Item_DekuStick",),
+    "shield": ("Weapon_Shield_Deku", "Weapon_Shield_Hylian", "Weapon_Shield_Mirror"),
+    "boomerang": ("Item_Boomerang",),
+    "hookshot": ("Weapon_Range_Hookshot",),
+    "slingshot": ("Weapon_Range_SlingShot",),
+}
+# A look the piece's user already ships (no pack key): (item, kind) -> its key.
+OWN_KEYS = {("stick", "Flame"): "Chemical_Fire"}
+# The items with no held piece wearing a look here, and why (coop_weapon_look.h NoPiece says the same).
+NO_PIECE = {
+    "bow": "phase 5: on the arrow itself (NormalArrow; the bow has no effect user)",
+    "bombs": "phase 5: on the bomb / bombchu itself",
+    "nuts": "phase 5: on the thrown nut",
+    "effect": "phase 5: on the actors its .of row makes",
+    "dins_fire": "none: a spell has no held piece (owner question 2)",
+    "nayrus_love": "none: a spell has no held piece (owner question 2)",
 }
 
-# Element -> [(static set, share of the blade where it sits, scale)]: at most 3 sets a look (design 3, budget).
+# Kind -> [(static set, share of the length where it sits, scale)]: at most 3 sets a look (design 3, budget). The
+# element sits along the blade, Edge at the guard / grip end, Powder at the tip (addendum A2). Edge = the sword's own
+# charge glow kept small (a real spin charge still reads); Powder = the bomb's own fuse sparks + thin smoke.
 LOOKS = {
     "Frost": [("Ply_Frozen_Adult_13", 0.55, 0.35), ("Wpn_ItemArrowIce_ChargeLoop_01", 0.6, 1.0)],
     "Flame": [("Wpn_NormalArrow_Burn_Loop_00", 0.55, 1.0), ("Ply_Fire_Burn_S_00", 0.5, 0.5)],
     "Storm": [("Ply_ElectricShock_00", 0.55, 0.45), ("Wpn_ItemArrowLight_ChargeLoop_01", 0.6, 1.0)],
+    "Edge": [("Ply_ChargeLv2_Loop_00", 0.15, 0.5), ("Ply_ChargeLv2_Loop_01", 0.15, 0.5)],
+    "Powder": [("Wpn_Bomb_Lit_Start_01", 0.95, 1.0), ("Wpn_Bomb_Lit_Start_02", 0.95, 1.0)],
 }
 
 
-def leaves(length, element):
-    """The leaf asset params of one key: {param define name: value}."""
+def leaves(piece, kind):
+    """The leaf asset params of one key: {param define name: value}. piece: a Piece, or a blade length (m) for a
+    sword-like piece on Skl_Root."""
+    if not isinstance(piece, Piece):
+        piece = Piece(BONE, piece, 1.0, ALL)
     out = []
-    for eset, share, scale in LOOKS[element]:
-        out.append({"RuntimeAssetName": eset, "Bone": BONE, "Scale": scale, "PositionZ": round(length * share, 4),
-                    "BitFlag": elink.Raw(BITFLAG), "ModelAlphaLink": 1})
+    for eset, share, scale in LOOKS[kind]:
+        leaf = {"RuntimeAssetName": eset}
+        if piece.bone:
+            leaf["Bone"] = piece.bone
+        leaf["Scale"] = round(scale * piece.scale, 4)
+        leaf["PositionZ"] = round(piece.length * share, 4)
+        leaf["BitFlag"] = elink.Raw(BITFLAG)
+        leaf["ModelAlphaLink"] = 1
+        out.append(leaf)
     return out
 
 
 def table():
     """{weapon user: {key: [leaf params]}}."""
-    return {u: {KEY % el: leaves(length, el) for el in ELEMENTS} for u, length in SWORDS.items()}
+    return {u: {KEY % k: leaves(p, k) for k in p.kinds} for u, p in PIECES.items()}
 
 
 def sets():
     return sorted({s for looks in LOOKS.values() for s, _, _ in looks})
+
+
+def kind_of(element, block):
+    """The look kind of an arsenal item row (addendum G1): its element, else Edge for a scale row, Powder for a make
+    row; None for anything else."""
+    if element and element != "none":
+        return element.capitalize()
+    return {"scale": "Edge", "make": "Powder"}.get(block)
 
 
 def apply(e, static_sets=None, log=print):
