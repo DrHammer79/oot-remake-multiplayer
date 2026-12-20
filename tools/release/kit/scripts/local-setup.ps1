@@ -103,26 +103,12 @@ function Show-KitLocalSetup([string]$Kit, [hashtable]$Start, [string[]]$Problems
     # (Longshot 4: the keys as its builder hands the pads to each game, no path: local-pads.ps1 KitPads.BuilderBase)
     $pads = Get-KitLocalPads $Kit
     $padState = @{ Pads = $pads; Values = @(); Held = @{}; Count = $(if ($null -ne $pads) { @($pads).Count } else { -1 }); Tick = 0 }
-    $padItems = {
-        param([int]$p)
-        $items = @('Press A or B on your controller'); $vals = @('')
-        if ($p -eq 1) { $items += 'Keyboard + mouse'; $vals += 'keyboard' }
-        if ($null -ne $padState.Pads) {
-            $k = 0
-            foreach ($pd in @($padState.Pads)) { $k++; $items += "Controller ${k}: $(if ($pd.Name) { $pd.Name } else { 'controller' })"; $vals += "$($pd.Key)" }
-        } else {
-            foreach ($k in 1..4) { $items += "Controller $k (as plugged in)"; $vals += "$k" }
-        }
-        @{ Items = $items; Values = $vals }
-    }
     $fillPad = {
         param($row, [int]$p, [string]$want)
-        $pi = & $padItems $p
+        $pi = Get-KitLocalPadItems $p $padState.Pads $want   # (local-pads.ps1: a saved controller not listed now stays chosen)
         $row.Pad.Items.Clear(); foreach ($i in $pi.Items) { [void]$row.Pad.Items.Add($i) }
         $row.PadValues = $pi.Values
-        $at = [Array]::IndexOf([string[]]$pi.Values, "$want".ToLowerInvariant())
-        if ($at -lt 0 -and "$want" -match '^[1-8]$' -and $null -ne $padState.Pads -and [int]$want -le @($padState.Pads).Count) { $at = [Array]::IndexOf([string[]]$pi.Values, "$(@($padState.Pads)[[int]$want - 1].Key)") }
-        $row.Pad.SelectedIndex = [Math]::Max(0, $at)
+        $row.Pad.SelectedIndex = $pi.Index
     }
     $screenValues = @('', 'full', 'window')
     $rows = @()
