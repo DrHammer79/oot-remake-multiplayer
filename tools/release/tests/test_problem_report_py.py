@@ -1269,6 +1269,10 @@ class Kit(unittest.TestCase):
         path = self.log("longshot_log.w29.txt", "a" * 32, ["[hos sead::MainThread] warning: coop: server refused: the host did not let you in (they said no, did not answer in time, or left): ask them, then join again","[hos host] coop: host: refused a connection, reason 5: the game speaks protocol 12, older than this server's 14 (the host runs co-op v0.14.3): that player runs Update.bat in their kit","[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; a whole new pack waits in _coop-puppet.new (made while a game ran: the next start puts it in)","[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; the kit's start said: made while a Squadala game was running","[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device (only silence): the others hear nothing"])
         self.assertIsNone(pr.new_report([path], state, self.kit.logs, "kit: Squadala-v0.14.3", USER, PC, None, None))
 
+    def test_filter41_mic_off_in_longshot(self):
+        self.assertEqual(pr.line_kind("[hos Presentation Thread] warning: coop: voice: microphone (Off in Longshot): the others hear nothing"), "context")
+        self.assertEqual(pr.line_kind("[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device (did not start): the others hear nothing"), "problem")
+
     def test_filter34_not_in_a_room(self):
         for line in [
             "[hos BaseProcExecutor3] coop: dungeon: our game started the event DodongoCavern_Gimmick_SwitchShutter_Room19: not sent (not in a room: stopped)",
