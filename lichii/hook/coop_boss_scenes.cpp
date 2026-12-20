@@ -200,6 +200,29 @@ bool InRoom(const Boss& b, std::string_view boss_scene, const std::optional<Vec>
     return InArea(b, boss_scene, starter, scene, p);
 }
 
+bool AtBossDoor(const Boss& b, std::string_view scene, const Vec& p) {
+    const CoopBoss::Room* room = RoomOf(b);
+    if (room == nullptr || scene != room->scene || !InArea(b, room->scene, std::nullopt, scene, p)) {
+        return false;
+    }
+    // The boss door's plane decides (CoopBoss::StillInside's plane: the placement's forward, turned into the room):
+    // the room's circle and band do not. Jabu-Jabu's door stands inside Barinade's circle (17.6 of 21), and the floor
+    // just past Phantom Ganon's and Bongo Bongo's doors is below their room's band (the area's band reaches the door).
+    const CoopLiveEvents::BossDoor* door = CoopLiveEvents::BossDoorOf(room->index);
+    float fx = door != nullptr ? door->forward_x : 0.0f, fz = door != nullptr ? door->forward_z : 0.0f;
+    const float len = std::sqrt(fx * fx + fz * fz);
+    if (door == nullptr || !std::isfinite(len) || len < 0.1f) {
+        return !CoopBoss::Inside(*room, p);  // no plane to judge by: the circle
+    }
+    fx /= len;
+    fz /= len;
+    if ((room->centre_x - door->x) * fx + (room->centre_z - door->z) * fz < 0.0f) {
+        fx = -fx;
+        fz = -fz;
+    }
+    return (p.x - door->x) * fx + (p.z - door->z) * fz < -CoopBoss::kDoorSlack;
+}
+
 const char* PhaseName(Director::Phase phase) {
     switch (phase) {
     case Director::Phase::none: return "none";

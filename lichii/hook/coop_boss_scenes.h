@@ -99,6 +99,10 @@ bool InArea(const Boss& b, std::string_view boss_scene, const std::optional<Vec>
 // Whether `p` is inside the boss room itself (no room in the table: InArea).
 bool InRoom(const Boss& b, std::string_view boss_scene, const std::optional<Vec>& starter, std::string_view scene,
             const Vec& p);
+// fix-party-wait-boss-room-0151: whether `p` is at the boss door of `b`'s room: in its area (InArea) but not past its
+// door's plane (CoopBoss::StillInside's plane; a room with no door row: out of its circle). False for a boss with no
+// room. InRoom alone is not "past the door": Phantom Ganon's arena floor by the door is below his band.
+bool AtBossDoor(const Boss& b, std::string_view scene, const Vec& p);
 
 // Our game, this tick.
 struct Local {
