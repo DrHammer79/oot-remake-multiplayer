@@ -16316,6 +16316,48 @@ TEST_CASE("steam ways (Addendum 0151): a public game offers STEAM_PATH and guest
   CHECK_FALSE(is_same_network(0x7f00002au));
 }
 
+// Addendum 0151 (phase C): the official game's two guests with Steam (their helpers' LINK ports, no host way) link up;
+// one helper gone (STEAM_HERE 0): the link ends in both games and that pair is relayed by the server again.
+TEST_CASE("steam ways (Addendum 0151): official game guests link over Steam, a helper gone puts the pair back on the relay") {
+  SessionConfig c;
+  c.dedicated = true;
+  WaysRoom r(c);
+  r.h.receive(2, SteamHere{kMemberA}, kChannelSession);
+  r.h.receive(3, SteamHere{kMemberB}, kChannelSession);
+  for (ConnectionId id = 2; id <= 3; ++id) r.h.receive(id, sample_at("Field", 0.0f), kChannelPlayerSamples);
+  r.h.run(250'000);
+  const auto to_a = messages_to<PeerOffer>(r.h, 2);
+  REQUIRE(to_a.size() == 1);
+  REQUIRE(messages_to<PeerOffer>(r.h, 3).size() == 1);
+  CHECK(messages_to<SteamPath>(r.h, 2).empty());   // (no host way in the official game)
+  const std::uint16_t link = to_a[0].link;
+  r.h.receive(2, PeerLink{3, link, true}, kChannelSession);
+  r.h.receive(3, PeerLink{2, link, true}, kChannelSession);
+  r.h.clear();
+  for (int i = 0; i < 3; ++i) {
+    r.h.now += 33'000;
+    r.h.receive(2, sample_at("Field", 1.0f), kChannelPlayerSamples);
+    r.h.receive(3, sample_at("Field", 1.0f), kChannelPlayerSamples);
+  }
+  CHECK(samples_from(r.h, 3, 2) == 0);   // (over Steam)
+  CHECK(samples_from(r.h, 2, 3) == 0);
+  CHECK(samples_from(r.h, 1, 2) == 3);   // (everyone else by the server)
+  // Ann's helper ends (Steam closed): her game says STEAM_HERE 0.
+  r.h.clear();
+  r.h.receive(2, SteamHere{0}, kChannelSession);
+  r.h.run(250'000);
+  CHECK(messages_to<PeerEnd>(r.h, 2).size() == 1);
+  CHECK(messages_to<PeerEnd>(r.h, 3).size() == 1);
+  r.h.clear();
+  r.h.now += 33'000;
+  r.h.receive(2, sample_at("Field", 2.0f), kChannelPlayerSamples);
+  r.h.receive(3, sample_at("Field", 2.0f), kChannelPlayerSamples);
+  CHECK(samples_from(r.h, 3, 2) == 1);   // (back on the relay)
+  CHECK(samples_from(r.h, 2, 3) == 1);
+  r.h.run(250'000);
+  CHECK(messages_to<PeerOffer>(r.h, 2).empty());   // (no new offer without her Steam)
+}
+
 TEST_CASE("a mirror body goes to the sender's place only (design-boss-darklink-morpha-0144 B2)") {
   ObjectHarness h;
   h.receive(1, sample_in("WaterTemple"), kChannelPlayerSamples);
