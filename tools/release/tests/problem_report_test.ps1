@@ -847,6 +847,9 @@ $ctx29 = @(
     '[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; the kit''s start said: made while a Squadala game was running',
     '[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device (only silence): the others hear nothing'
 )
+# filter-41 (0144): the player's own Longshot microphone Off is context; other microphone forms stay problems
+Check ((Get-ProblemKind '[hos Presentation Thread] warning: coop: voice: microphone (Off in Longshot): the others hear nothing') -eq 'context') 'filter-41 context: mic Off in Longshot'
+Check ((Get-ProblemKind '[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device (did not start): the others hear nothing') -eq 'problem') 'filter-41 problem: mic did not start'
 foreach ($l in $ctx29) { Check ((Get-ProblemKind $l) -eq 'context') "filter-29 context: $l" }
 foreach ($l in @('[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder', '[hos host] warning: coop: server refused: wrong game build')) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-29 problem: $l" }
 $s29 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
