@@ -36,10 +36,10 @@ std::uint16_t LinkLine(const std::string& line) {
 }
 }  // namespace
 
-bool WayForGame(const char* steam_switch) { return SteamOn(steam_switch); }
+bool WayForGame(Choice choice) { return choice == Choice::kYes; }
 
-bool WayForStart(std::string_view server, bool join_helper, const char* steam_switch) {
-    if (server.empty() || !WayForGame(steam_switch)) return false;
+bool WayForStart(std::string_view server, bool join_helper, Choice choice) {
+    if (server.empty() || !WayForGame(choice)) return false;
     std::string host(server);
     for (char& c : host) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
     const bool this_pc = host == "localhost" || host.rfind("127.", 0) == 0;

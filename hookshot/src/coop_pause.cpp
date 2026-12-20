@@ -445,8 +445,10 @@ CoopPauseMenu::Session SessionNow() {
     s.by_launcher = launcher;
     // (design-steam-relay-0144 phase 2: Join a game's Steam friends row; the program and the switch do not change
     // while the game runs)
-    static const bool steam_link = !CoopSteamLink::HelperFile().empty();
-    s.steam_link = steam_link;
+    // steam-opt-in-0151: the program is looked for once; whether it may run is the player's Use Steam answer, now
+    static const bool steam_here = !CoopSteamLink::HelperProgram().empty();
+    s.steam_here = steam_here;
+    s.steam_link = steam_here && CoopSteamLink::SteamAllowed();
     if (s.state == State::kJoined) s.resync_held = CoopSave::ResyncHeld();   // (row 620: the save's own answer)
     {   // design-rogue-core P1b: Game modes > Trial of Courage (also with no session: solo)
         CoopRogueModule::SetArena(g_menu.options().trial_arena);
@@ -1174,6 +1176,12 @@ bool Join(const std::string& text_in, bool keeps_game, const std::string& asker)
         g_menu.SetNote({"Co-op is on already in this game: stop it first, or start the game again."});
         return false;
     }
+    // steam-opt-in-0151: a Steam code while Use Steam is not on: asked first (the player's own join only)
+    if (const std::string code(CoopTitleMenu::Trim(text_in));
+        !g_auto_join && CoopSteamLink::IsSteamCode(code) && !CoopSteamLink::SteamAllowed() && g_menu.AskSteam(code)) {
+        LOG_INFO(Core, "coop: steam: a Steam code join asks Use Steam first");
+        return false;
+    }
     namespace nat = coop::server::nat;
     // A bare name ("mypc", "forest-gang"): a PC on the home network first, then a room on the relay.
     std::string text = text_in;
@@ -1802,8 +1810,20 @@ void SeedGateWork() {
     g_seed_repaint = true;
 }
 
+// steam-opt-in-0151: the player's Use Steam answer (g_menu.options().steam is set already): kept in coop-options.ini
+// and in force at once; "on\n<code>": the Steam code join that asked goes on.
+void SteamAnswer(const std::string& text) {
+    const std::size_t nl = text.find('\n');
+    const bool yes = text.substr(0, nl) == "on";
+    CoopSteamLink::SetSteamChoice(yes ? CoopSteamLink::Choice::kYes : CoopSteamLink::Choice::kNo);
+    LOG_INFO(Core, "coop: steam: Use Steam {}", yes ? "on" : "off (nothing of Steam starts)");
+    Save();
+    if (yes && nl != std::string::npos) Join(text.substr(nl + 1));
+}
+
 void Act(const Request& r) {
     switch (r.kind) {
+    case Request::Kind::kSteam: SteamAnswer(r.text); break;
     case Request::Kind::kHost: Host(); break;
     case Request::Kind::kJoin: Join(r.text); break;
     case Request::Kind::kLeave: Leave(); break;
@@ -2532,7 +2552,8 @@ void RefreshFound(std::uint64_t now) {
         static bool steam_looking = false;
         const bool look = steam || (want && all);
         if (look || steam_looking) {   // (no Steam friends list ever shown: nothing of it is touched)
-            static const std::string program = CoopSteamLink::HelperFile();
+            static const std::string found = CoopSteamLink::HelperProgram();
+            const std::string program = CoopSteamLink::SteamAllowed() ? found : std::string();   // (steam-opt-in-0151)
             friends_shown = look && !program.empty();
             SteamFriends().Look(program, friends_shown);
             steam_looking = friends_shown;
