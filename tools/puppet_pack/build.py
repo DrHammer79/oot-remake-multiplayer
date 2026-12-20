@@ -1618,7 +1618,7 @@ def weapon_look_elink(romfs, dicts, table, log):
         log(f"note: the size table has no {key}: the weapons show no element look")
         return None
     table.set(key, size + 2 * max(0, len(new) - len(old)) + PACK_SIZE_MARGIN)
-    log(f"{rel(romfs, path)}: {len(added)} weapon-look keys on {len({u for u, _ in added})} weapon users "
+    log(f"{rel(romfs, path)}: {len(added)} look keys on {len({u for u, _ in added})} users (weapon looks + upgrade aura) "
         f"(+{len(new) - len(old)} bytes)")
     return path, new
 
