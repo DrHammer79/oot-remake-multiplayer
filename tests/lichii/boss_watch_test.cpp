@@ -403,6 +403,47 @@ TEST_CASE("bsc-scenes-fix-close-0144: the hook's watch prints no drift line, its
                     "4900 ms (ours=Wait owner=Attack_Claw)");
 }
 
+TEST_CASE("rca-lizalfos-end-died-verb-drift-0144: a pair's verb drift names the partner's owner verb and the put-backs") {
+    // The Dodongo's Cavern Lizalfos: two copies of the same actor name, one owner for both (MiddleBossPair).
+    Watch w;
+    Read a = Same();
+    a.actor = "Enemy_MiddleBoss_Lizalfos";
+    a.verb_put_backs = 0;
+    Read b = a;
+    b.key = kAddr + 0x100;
+    b.verb_ours = b.verb_owner = 12;
+    std::uint64_t t = kStart;
+    for (; t < kWatching; t += kStepUs) w.Step(t, false, std::vector<Read>{a, b});
+    // Copy a takes its partner's verb (12) where the owner's a is in 3; the native table puts it back once (2.2 s).
+    Read off = a;
+    off.verb_ours = 12;
+    const std::uint64_t from = t;
+    for (; t < from + 2'200'000; t += kStepUs) {
+        off.verb_put_backs = t >= from + 2'000'000 ? 1u : 0u;
+        CHECK(w.Step(t, false, std::vector<Read>{off, b}).empty());
+    }
+    Read dead_a = a, dead_b = b;
+    dead_a.dead = dead_b.dead = true;
+    const auto end = w.Step(t, false, std::vector<Read>{dead_a, dead_b});
+    REQUIRE(end.size() == 2);
+    CHECK(Count(end, "boss watch: Enemy_MiddleBoss_Lizalfos end died: drifts anim=0 verb=1 life=0 parts=0 worst=verb "
+                     "2100 ms (ours=12 owner=3 partner owner=12 put back 1)") == 1);
+    CHECK(Count(end, "drifts anim=0 verb=0 life=0 parts=0 worst=none") == 1);
+}
+
+TEST_CASE("rca-lizalfos-end-died-verb-drift-0144: a lone boss's verb drift names no partner, put back 0 when none came") {
+    Watch w;
+    Read r = Same();
+    r.verb_put_backs = 4;  // put-backs before this run are not its own
+    Run(w, kStart, kWatching, r);
+    Read off = r;
+    off.verb_ours = 7;
+    Run(w, kWatching, kWatching + 2'000'000, off);
+    const auto end = w.Step(kWatching + 2'000'000, false, {});
+    REQUIRE(end.size() == 1);
+    CHECK(end[0].find("worst=verb 1900 ms (ours=7 owner=3 put back 0)") != std::string::npos);
+}
+
 // ---- design-boss-target-steer-0142 phase 0: the boss aim watch ----
 
 namespace {

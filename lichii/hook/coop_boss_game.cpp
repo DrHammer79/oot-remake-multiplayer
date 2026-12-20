@@ -977,6 +977,7 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
                 if (r.key == v.actor) {
                     r.verb_ours = v.ours;
                     r.verb_owner = v.owner;
+                    r.verb_put_backs = v.put_backs;
                 }
             }
         }

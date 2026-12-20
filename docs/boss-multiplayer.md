@@ -89,7 +89,10 @@ except the split shots below.
 - **How to check a fight** (two players or more, then `/bugreport` from each game): a guest's log has one
   `boss watch: <boss> end died: drifts anim=N verb=N life=N parts=N worst=<kind> <ms> ms (ours=<a> owner=<b>)
   intro=yes outro=yes beaten=yes` line. All counts 0: the fight was the same on both screens; a count names what
-  differed. From 0.15.0 only this end line is written (no line per drift). `intro=late`: that game came into the
+  differed. A verb drift's values also say ` partner owner=<c>` when another copy of the same name is in the fight
+  (a pair: the Lizalfos; ours = c means the copy took its partner's verb) and ` put back <n>` (how often our game
+  put its verb back to the owner's: 0 = the owner's change came late, 1+ = the copy changed on its own). From 0.15.0
+  only this end line is written (no line per drift). `intro=late`: that game came into the
   fight after its start (joined or reconnected mid-fight). A mini-boss's line has no intro/outro/beaten fields (no
   events of its own). The host's log has `boss end: <dungeon> (boss N): players N intro N outro N beaten N`, with
   ` away N` for players out of the room at the death (walked out, died out of it, passed through): they are never
