@@ -873,6 +873,23 @@ inline std::string ParkReasonText(bool throw_clear, const char* why, const char*
     return "waiting to wear their look";
 }
 
+// design-boss-target-all-0151 T1 (FIGHT KEEP): while a steered boss (ours or a copy of another's) is in its fight in our
+// scene and a remote player is within kFightKeepAreaM of it, their real-Player copy (the only body a boss may aim at)
+// is never parked 500 m up for an action: it is hidden IN PLACE at their sampled place (draw off, input off, not a
+// lock-on target, gravity 0 as any park), so the boss's slot 0 always names a body standing where the player is.
+// N1 fallback: within kFightKeepNearM of our Link it parks as before (our Link's place stands for theirs there).
+inline constexpr float kFightKeepAreaM = 40.0f;  // = CoopBossAim::kAreaM
+inline constexpr float kFightKeepNearM = 3.0f;
+inline bool FightKeep(bool in_fight, float area_m, float our_link_m) {
+    return in_fight && area_m <= kFightKeepAreaM && our_link_m > kFightKeepNearM;
+}
+// Where a parked real Player is put: 'lift' above its place, or at its place when kept for a fight.
+inline Vec3 ParkSpot(const Vec3& place, bool fight_keep, float lift) {
+    Vec3 spot = place;
+    if (!fight_keep) spot[1] += lift;
+    return spot;
+}
+
 struct Target {
     std::uint8_t number = 0;  // the player; 0 is the debug puppet
     std::string actor;        // the actor pack name
@@ -940,6 +957,8 @@ struct Target {
     // swing, a roll, an item...): their real Player is kept, parked out of sight with no input, and the donor is
     // drawn as their puppet. Back to the real Player = show/hide only: the real Player is never deleted for it.
     bool native_parked = false;
+    // design-boss-target-all-0151 T1: with native_parked, kept at their place (FightKeep), not lifted.
+    bool fight_keep = false;
     // fix-native-player-far-fallback-0144: Remote::sample_age_ms (CoopNativeKeep::PutCounts); unset: not known.
     std::optional<std::uint64_t> sample_age_ms;
 };
@@ -2526,6 +2545,9 @@ struct PlannerSettings {
     // a player in plain move (Planner::PlainMove) is shown by their real Player also while their poses come. Off: the
     // row-431 rule (their look donor whenever their poses come). A kill switch for one release (P5 removes it).
     bool native_body = true;
+    // design-boss-target-all-0151 T1: LICHII_COOP_FIGHT_KEEP (on unless 0/off): FightKeep. Off: today's park, for
+    // comparison only.
+    bool fight_keep = true;
     // design-native-copies-uses-0144 U1: LICHII_COOP_LIVE_USES (on unless 0/off; CoopNativeInput::LiveUsesSwitch): a
     // use their own game confirmed (roll, guard, sword with its harmless twin) is played by their real Player itself
     // (Planner::LiveUse). Off: every use is their look donor's, as before. Removed in U5.
@@ -3211,6 +3233,18 @@ void SetDownedPlayers(std::uint32_t bits);
 // design-boss-target-steer-0142 (design 4.4): the players no steered boss may go at (bit n: player n): downed (DBNO
 // not up) or away (paused, loading, a cutscene, a menu, dead), as of the last Publish. Any thread.
 std::uint32_t UnfightablePlayers();
+// design-boss-target-all-0151 T1: the places of the steered bosses in their fight in our scene (ours and copies), from
+// the boss aim walk once a frame (CoopBoss::AimFrame); an old word (kFightPlacesMs) counts as no fight. Any thread.
+void SetFightPlaces(std::vector<Vec3> places);
+// The nearest fight place to 'at' in metres; none: no fight here.
+std::optional<float> FightAreaM(const Vec3& at);
+// Player 'number''s sampled place while their real Player is a body a boss may aim at (shown, or kept in place for a
+// fight: FightKeep), as of the last plan; none while it is parked away (a cutscene, lift reach, a carry...). Any thread.
+std::optional<Vec3> FightCandidatePlace(std::uint8_t number);
+// The put's word: how far a kept real Player stood from its put spot (the 'fight keep' line's max). Any thread.
+void NoteFightKeepOff(std::uint8_t number, float metres);
+// The put's word (review B1): the plan kept player 'number' but the put parked it away (a throw, a horse): no candidate.
+void NoteFightKeepPut(std::uint8_t number, bool not_put);
 // Collect from a presence the caller holds (its lock taken); the same list.
 std::vector<Remote> CollectFrom(coop::presence::Presence& presence, std::uint64_t server_now_us);
 // Publish only (the one owner of the hand-out): moves each remote's received sounds (LINK_SOUND / LINK_EFFECT, kept

@@ -122,6 +122,15 @@ struct Candidate {
     coop::protocol::Vec3 at{};
     bool ok = false;  // shown as a real-Player copy (not parked, not a pack look), not downed
 };
+// design-boss-target-all-0151 T1: a remote player's candidate is placed by their own sampled place while their real
+// Player is a body a boss may aim at (shown, or kept in place for a fight: CoopPuppet::FightCandidatePlace), not by
+// reading that copy: a swap frame between their two bodies never drops them from the pick. None: unfightable (downed,
+// away) or no such body (parked away for a cutscene, lift reach, a carry).
+inline std::optional<Candidate> FromPlace(std::uint8_t player, bool unfightable,
+                                          const std::optional<coop::protocol::Vec3>& place) {
+    if (unfightable || !place) return std::nullopt;
+    return Candidate{player, *place, true};
+}
 // Phase 2: what the owner's game knows of the boss this frame besides places (Board::MoodOf).
 struct Mood {
     std::optional<std::uint8_t> hitter;  // who hit it within kHitterUs (0 = our Link)
