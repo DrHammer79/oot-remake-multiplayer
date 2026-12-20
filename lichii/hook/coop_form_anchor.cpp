@@ -447,7 +447,8 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
         if (hold_.on && !lock_) {
             // (design-form-lockon-enemies-0143 phase 3: one list for players and enemies, the nearest wins)
             near_players.insert(near_players.end(), hold_.enemies.begin(), hold_.enemies.end());
-            near_ = NearPlayerAhead(form_at_, form_rows_, reach_.r, near_players);
+            // (fix-form-swap-camera-again-0144: "ahead" of the hold's first facing, the way the view looks)
+            near_ = NearPlayerAhead(form_at_, HoldPlaceRows(hold_.rows0, form_rows_), reach_.r, near_players);
             if (near_ && (!hold_.near || near_->flat_m < hold_.near->flat_m)) hold_.near = near_;
         }
         place_at_ = PlaceNow(aim);
@@ -601,9 +602,11 @@ std::optional<CoopPuppet::Call> Anchor::Next(CoopPuppet::Guest& guest) {
         if (guest.Write(link_ + kActorPosition, place_at_.data(), sizeof place_at_)) {
             // The form's rotation rows as read (no maths of ours): Link faces as the form does, so the camera's
             // re-centre (a ZL tap with no target) goes behind the form. fix-form-player-lockon-0144: while the hold is
-            // on, the game's lock camera stays behind Link's facing, so he faces the hold's target (the live lock's,
-            // else the hold player's / ZL foe's), else keeps the form's rows of the hold's first frame (HoldRows).
-            if (const auto rows = HoldRows(hold_.on, form_at_, form_rows_, hold_.rows0, lock_ ? target_at_ : face_at_)) {
+            // on, the game's lock camera stays behind Link's facing, so he faces the live lock's target, else keeps the
+            // form's rows of the hold's first frame (HoldRows; fix-form-swap-camera-again-0144: never the hold
+            // player's bearing with no live lock, which flipped the view as the form ran past them).
+            if (const auto rows = HoldRows(hold_.on, form_at_, form_rows_, hold_.rows0,
+                                           HoldFaceTarget(lock_.has_value(), target_at_))) {
                 guest.Write(link_ + CoopPuppet::addr::kActorRotation, rows->data(), sizeof *rows);
             }
             CoopPuppet::Call c;
@@ -676,8 +679,11 @@ std::optional<NearPick> NearPlayerAhead(const std::array<float, 3>& at, const st
 std::array<float, 3> Anchor::PlaceNow(std::optional<float> aim) const {
     if (hold_.on) {
         // fix-form-target-player-0142: no live lock yet: the nearest player up close ahead (NearPlayerAhead), if any.
-        return LockPlace(form_at_, form_rows_, reach_.r,
-                         lock_ ? target_at_ : near_ ? std::optional<std::array<float, 3>>(near_->at) : std::nullopt);
+        // fix-form-swap-camera-again-0144: else the hold player / ZL foe; no target: along the hold's first facing.
+        return LockPlace(form_at_, HoldPlaceRows(hold_.rows0, form_rows_), reach_.r,
+                         HoldPlaceTarget(lock_.has_value(), target_at_,
+                                         near_ ? std::optional<std::array<float, 3>>(near_->at) : std::nullopt,
+                                         face_at_));
     }
     return aim && std::isfinite(*aim) ? AimPlace(form_at_, *aim) : LeadPlace(form_at_, form_rows_);
 }

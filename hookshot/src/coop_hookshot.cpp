@@ -7756,6 +7756,9 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
                 double moved = 0;
                 if (guest.Read(on->first + CoopPuppet::addr::kActorPosition, body.data(), sizeof body) &&
                     guest.Read(on->second + CoopPuppet::addr::kActorPosition, link.data(), sizeof link)) {
+                    // fix-form-swap-camera-again-0144: the follow view shifts from the body place Link was put from
+                    // (his place less his lead), so his lead's swing on turns never reaches the view raw.
+                    const std::array<float, 3> link_ref = CoopFormCamera::FollowRef(link, CoopEnemyFormsGame::ViewLead());
                     // fix-form-lockon-camera-0144: with a live lock the game's lock-on view turns with hidden Link's
                     // bearing to the target: first turned to the body's bearing (TurnOnto), then shifted, both on a
                     // copy, kept only when the shift is taken.
@@ -7768,7 +7771,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
                         turn = guest.Read(lock_actor + CoopPuppet::addr::kActorPosition, lock.data(), sizeof lock) &&
                                CoopFormCamera::TurnOnto(e, t, body, link, lock, event, &deg);
                     }
-                    if (CoopFormCamera::ShiftOnto(e, t, body, link, event, &moved)) {
+                    if (CoopFormCamera::ShiftOnto(e, t, body, link_ref, event, &moved)) {
                         for (int i = 0; i < 3; ++i) {
                             eye[i] = e[i];
                             target[i] = t[i];

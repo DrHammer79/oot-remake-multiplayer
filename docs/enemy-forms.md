@@ -375,6 +375,8 @@ While a form holds a lock-on, the game's lock-on view (which looks from the hidd
 target) is also turned to the body's own bearing to the target before it is moved onto the body, so the camera no
 longer wobbles while the form moves (newer than 0.14.3); the move onto the body allows 4.5 m (was 3 m, which a capped
 ZL hold on the run passed). The form's `form view:` line ends with `lock turn mean/max deg` when it turned.
+With no ZL hold the view moves by the body's own step from the place hidden Link was put from, not by his 0.35 m lead,
+which turns with the form: the camera follows a moving form as smoothly as it follows Link (newer than 0.15.0 rc 7).
 
 ## The kill gate (P2, `lichii/hook/coop_enemy_forms_unlock.h`)
 
@@ -438,8 +440,10 @@ run with the forms on, whether the gate is on or not.
   instead, as he does on a live lock (newer than 0.14.2). The hold's `anchor lock: zl` line says which player was offered.
   Since Navi's own pick stays empty in a form, the hold names the player itself: their body in our Link's lock-on list
   turns the Navi override on for them, and ZL reaches the game only after that (at most 150 ms after the press), so the
-  game's lock meets them as a target. While ZL is held our hidden Link faces the target (else the way the form faced at
-  the press), so the lock camera stays steady instead of following the form's turns. The hold line adds `hold player`,
+  game's lock meets them as a target. While ZL is held our hidden Link faces a live lock's target, else the way the form
+  faced at the press, and stands on the line to the target (else along that press facing), so the camera stays steady
+  instead of following the form's turns; with no live lock he never turns to the player, whose bearing flips as the form
+  runs past them (newer than 0.15.0 rc 7). The hold line adds `hold player`,
   `override ... frames before pass`, `aim` and `view max` (newer than 0.14.3).
 - **Their form, shown.** Every other game makes the pack's `CoopFormCopy_<X>` (made beside each form by
   `build.py --enemy-forms`: the form's own files without `SensorHitRef`, so it neither gives nor takes a hit: the
