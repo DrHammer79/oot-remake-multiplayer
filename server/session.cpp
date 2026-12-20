@@ -7729,14 +7729,16 @@ std::uint64_t Session::steam_member_of(const Connection& c) const {
   if (c.address && ipv4_of(*c.address) == 0x7f000001u && c.port && *c.port != 0) {
     if (const auto it = steam_members_.find(*c.port); it != steam_members_.end()) return it->second;
   }
-  return c.steam_claim;   // (0 until its game said STEAM_HERE, or with that game's Steam switch off)
+  return c.steam_claim;   // (0 until its game said STEAM_HERE, with that game's Steam switch off, or in an official game)
 }
 
 // Steam ways (design-direct-connection-0144). No message, log line or stat holds an address or a member id.
 // Addendum 0151 (owner 12-20, "steam relay the default"): in every game, public and official ones too. The one switch
 // is the game's LICHII_COOP_STEAM (off: it never says STEAM_HERE, nor does its host's helper say ME). The cost, said in
 // docs/play-online.md: two linked players' games learn each other's Steam id, strangers' in a public game too. An
-// official (dedicated) game has no host helper (steam_host_ 0): no STEAM_PATH, only guest links between two claims.
+// official (dedicated) game has no host helper (steam_host_ 0): no STEAM_PATH, and its guests' helpers get a link port
+// only with OPEN after a DIAL, so no guest link could come up there yet: it takes no STEAM_HERE (no claim, no PEER_OFFER,
+// nobody learns a Steam id for nothing) until build-steam-relay-default-0151-c gives a guest's helper a link port.
 
 void Session::set_steam_host(std::uint64_t member) {
   if (member == steam_host_) return;
@@ -7760,7 +7762,7 @@ void Session::set_steam_host(std::uint64_t member) {
 }
 
 void Session::on_steam_here(ConnectionId id, Connection& c, const SteamHere& m) {
-  if (c.parent) {
+  if (c.parent || config_.dedicated) {
     ++stats_.steam_here_ignored;
     return;
   }
