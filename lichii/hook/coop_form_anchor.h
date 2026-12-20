@@ -368,6 +368,31 @@ inline std::optional<std::array<float, 9>> HoldRows(bool hold_on, const std::arr
     }
     return first_rows ? first_rows : form_rows;
 }
+// fix-form-swap-camera-again-0144 (owner rc-0144-7: "Form swap camera still sucks"; log: a ZL hold with the game holding
+// no lock, `hold player P1 ... game lock: ... LockingOn 0 ... view max 177.34 deg/frame`). With ZL held and no live lock
+// the game's camera stays behind our hidden Link's facing. Facing him to the hold player from the form flipped the view
+// when the form ran past them (that bearing turns 180 deg there), and standing him r out along the form's TURNING facing
+// swung him round the body (navi follow lines: Link 2.1 m off, on the far side from P1). So with no live lock Link keeps
+// the rows of the hold's first frame (as Link's own ZL with nothing to lock: the view holds still) and stands on a
+// direction that turns only with the target: HoldFaceTarget for his rows, HoldPlaceTarget + HoldPlaceRows for his place.
+inline std::optional<std::array<float, 3>> HoldFaceTarget(bool live_lock,
+                                                          const std::optional<std::array<float, 3>>& lock_target) {
+    return live_lock ? lock_target : std::nullopt;
+}
+// Link's place target while ZL is held: the live lock's, else the player/enemy up close ahead (the lead-in), else the
+// hold player / ZL foe (the attacks run at him, so they go at that player), else none (HoldPlaceRows' facing).
+inline std::optional<std::array<float, 3>> HoldPlaceTarget(bool live_lock,
+                                                           const std::optional<std::array<float, 3>>& lock_target,
+                                                           const std::optional<std::array<float, 3>>& near_at,
+                                                           const std::optional<std::array<float, 3>>& face_at) {
+    if (live_lock) return lock_target;
+    return near_at ? near_at : face_at;
+}
+// The rows Link's hold place (and the up-close-ahead pick) go by: the hold's first frame's, else the form's.
+inline const std::optional<std::array<float, 9>>& HoldPlaceRows(const std::optional<std::array<float, 9>>& first_rows,
+                                                                const std::optional<std::array<float, 9>>& form_rows) {
+    return first_rows ? first_rows : form_rows;
+}
 // The view's turn between two yaws (radians), in degrees, 0..180.
 inline float ViewTurnDeg(float from, float to) {
     float d = std::fmod(std::fabs(to - from), 6.2831853f);
@@ -823,6 +848,13 @@ public:
     // fix-navi-form-choppy-0141: where Begin puts our Link this frame (LeadPlace of the form's place; while ZL is held
     // LockPlace, design-forms-known-issues-0141; after a PlaceAim, that set's place).
     const std::array<float, 3>& PlaceAt() const { return place_at_; }
+    // fix-form-swap-camera-again-0144: Link's lead off the form's place he was put from (place - form place), for the
+    // view hook (CoopFormCamera::FollowRef); none with no form, or while ZL holds (the lock-on view looks
+    // from Link where he stands).
+    std::optional<std::array<float, 3>> FollowLead() const {
+        if (form_ == 0 || hold_.on) return std::nullopt;  // (place_at_: set by Begin / PlaceAim, put by Next)
+        return std::array<float, 3>{place_at_[0] - form_at_[0], place_at_[1] - form_at_[1], place_at_[2] - form_at_[2]};
+    }
     // Our lock-on target this frame (set in Begin while a form is on, from the live lock SetLiveLock gave): the target
     // actor's id; none when no live lock, or it names our own form or our own hidden Link (logged).
     // design-forms-control-452 P3, design-fix-493-2 phase 1.

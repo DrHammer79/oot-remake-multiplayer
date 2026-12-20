@@ -337,6 +337,9 @@ struct Shared {
     // fix-form-lockon-camera-0144: our form's live lock-on target's actor (LockPlace's; 0: no live lock), for the view
     // hook's lock turn (ViewLock, CoopFormCamera::TurnOnto).
     std::atomic<std::uint64_t> view_lock{0};
+    // fix-form-swap-camera-again-0144: Link's lead off the body place he was put from (ViewLead; lead_on false: none).
+    std::atomic<bool> lead_on{false};
+    std::atomic<float> lead_x{0}, lead_y{0}, lead_z{0};
     // design-form-damage D1 (the caller to the frame and the PvP glue): the live form's actor (0 none), its own life and
     // max as the caller read them (-1 / 0: not read), its death (life 0 seen) and the death's end (ef::FormLife).
     std::atomic<std::uint64_t> form_actor{0};
@@ -1063,6 +1066,7 @@ private:
         } else {
             anchor_.Begin(guest, main, link_, form, form_at_, rows, keep_hidden);
         }
+        PublishLead(form != 0 ? anchor_.FollowLead() : std::nullopt);  // (fix-form-swap-camera-again-0144)
         s.link_state.store(anchor_.LinkState(guest).value_or(-1), std::memory_order_release);
         {  // fix-hv-kinds-0143 (L1): the slope under the form, for OurFormSlope
             const auto slope = anchor_.Slope();
@@ -1577,6 +1581,17 @@ private:
             CoopLifeGauge::TheRefresher().Want(now_ms);
             Say("form died: Link down (life " + std::to_string(hearts) + " -> 0, by the life word: no walk, solo)");
         }
+    }
+
+    // fix-form-swap-camera-again-0144: the view hook's lead (ViewLead), after each put of our Link (Begin, PlaceAim).
+    static void PublishLead(const std::optional<std::array<float, 3>>& lead) {
+        Shared& s = TheShared();
+        if (lead) {
+            s.lead_x.store((*lead)[0], std::memory_order_relaxed);
+            s.lead_y.store((*lead)[1], std::memory_order_relaxed);
+            s.lead_z.store((*lead)[2], std::memory_order_relaxed);
+        }
+        s.lead_on.store(lead.has_value(), std::memory_order_release);
     }
 
     // design-form-move P1 (6): the view hook's actors (ViewActors): the live form and our Link, else none.
@@ -2660,6 +2675,7 @@ private:
         }
         if (!asked_loco_ && !asked_carry_ && driver_.AimYaw()) {
             if (auto set = anchor_.PlaceAim(guest, *driver_.AimYaw())) {
+                PublishLead(anchor_.FollowLead());  // (fix-form-swap-camera-again-0144: the aim's lead)
                 aim_ask_ = c;
                 pending_ = Pending::aim;
                 return set;
@@ -4375,6 +4391,16 @@ std::optional<std::pair<std::uint64_t, std::uint64_t>> ViewActors() noexcept {
         return std::nullopt;
     }
     return std::make_pair(form, link);
+}
+
+std::optional<std::array<float, 3>> ViewLead() noexcept {
+    const Shared& s = TheShared();
+    if (!SwitchOnNow() || s.view_form.load(std::memory_order_acquire) == 0 ||
+        !s.lead_on.load(std::memory_order_acquire)) {
+        return std::nullopt;
+    }
+    return std::array<float, 3>{s.lead_x.load(std::memory_order_relaxed), s.lead_y.load(std::memory_order_relaxed),
+                                s.lead_z.load(std::memory_order_relaxed)};
 }
 
 std::uint64_t ViewLock() noexcept {
