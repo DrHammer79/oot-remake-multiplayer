@@ -50,10 +50,16 @@ def frame_content_size(b):
 
 
 def _decompress(dctx, raw, did):
+    """fix-merge-damaged-zs-0144: a frame cut short is a ZsError too (decompressobj gives what it got without one, so
+    a cut file read as a shorter archive or table, the error coming later from its parser, naming nothing)."""
+    obj = dctx.decompressobj()
     try:
-        return dctx.decompressobj().decompress(raw)
+        out = obj.decompress(raw)
     except _zstd().ZstdError as e:
         raise ZsError(f"damaged zstd frame (dictionary id {did}): {e}") from e
+    if not getattr(obj, "eof", True):
+        raise ZsError(f"damaged zstd frame (dictionary id {did}): cut short ({len(raw)} bytes, {len(out)} unpacked)")
+    return out
 
 
 def decompress_plain(raw):
