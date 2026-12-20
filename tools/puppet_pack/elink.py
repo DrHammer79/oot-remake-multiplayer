@@ -19,7 +19,9 @@ Layout (every count and position is read from the file; nothing is guessed when 
     container params (from the end of the calls; a container's param pos is its offset there); the trigger table:
     slots 16, actions 16, action triggers 40, properties 24, property triggers 32, always triggers 24 bytes. A trigger
     names its call by offset from the start of the calls (index * 48).
-Containers: 0 switch (32 bytes), 1 / 3 / 6 (16 bytes: type, first child, last child, 0), 5 (grid, variable).
+Containers: 0 switch (32 bytes), 1 / 3 / 6 (16 bytes: type, first child, last child, 0), 5 (grid: 40-byte head
+(type, first child, last child, ..., u8 counts a, b at bytes 38 / 39), a + b axis values (i32, not call indices), then
+a * b cells (i32: the call each cell plays, one of the grid's children); Player_Adult's Condition_Frozen is the only one).
 Asset param bit k is param define entry (user params count + k): 0 AssetName, 2 Eset, 12 Bone, 13 Scale,
 14-16 PositionX..Z, 17-19 RotationX..Z. ResParam: type in the top byte (0 direct value index, 1 name offset), value
 in the low 24 bits.
@@ -38,6 +40,15 @@ TRIG_SIZES = (16, 16, 40, 24, 32, 24)
 
 class ELinkError(ValueError):
     pass
+
+
+def _grid_cells(blob):
+    """(first cell byte, cell count) of a grid (type 5) container's param; ELinkError when its size does not add up."""
+    a, b = blob[38], blob[39]
+    at = 40 + 4 * (a + b)
+    if len(blob) != at + 4 * a * b:
+        raise ELinkError('grid container of %d bytes, counts %d x %d' % (len(blob), a, b))
+    return at, a * b
 
 
 class Raw:
@@ -311,8 +322,10 @@ class ELink:
             raise ELinkError('%s already has key %s' % (uname, key))
         for o, blob in u.containers.items():
             t = struct.unpack_from('<I', blob, 0)[0]
-            if t not in (0, 1, 3, 6):
+            if t not in (0, 1, 3, 5, 6):
                 raise ELinkError('%s has a container of type %d; not edited' % (uname, t))
+            if t == 5:
+                _grid_cells(blob)
         if not leaves:
             raise ELinkError('a key needs at least one leaf')
         roots = [j for j, c in enumerate(u.calls) if c[4] < 0]
@@ -333,6 +346,10 @@ class ELink:
             if e >= 0:
                 e = mv(e)
             struct.pack_into('<ii', b, 4, s, e)
+            if b[0] == 5:   # (a grid's cells name its children by call index)
+                at, n = _grid_cells(b)
+                cells = struct.unpack_from('<%di' % n, b, at)
+                struct.pack_into('<%di' % n, b, at, *[mv(x) if x >= 0 else x for x in cells])
             u.containers[o] = bytes(b)
         u.sid = [mv(j) for j in u.sid]
         for rec, at in u.call_off_fields():
@@ -391,6 +408,12 @@ class ELink:
                     t, s, e = struct.unpack_from('<3i', u.containers[p[8]], 0)
                     if t in (1, 3) and not s <= j <= e:
                         raise ELinkError(where + ': key %d is outside its parent\'s child range' % j)
+                if c[1] == CONTAINER and c[8] in u.containers and u.containers[c[8]][0] == 5:
+                    blob = u.containers[c[8]]
+                    s, e = struct.unpack_from('<2i', blob, 4)
+                    at, n = _grid_cells(blob)
+                    if any(x >= 0 and not s <= x <= e for x in struct.unpack_from('<%di' % n, blob, at)):
+                        raise ELinkError(where + ': grid %d has a cell outside its child range' % j)
                 if c[1] == CONTAINER and c[8] not in u.containers:
                     raise ELinkError(where + ': container %d has no param' % j)
                 if c[6] != zlib.crc32(nm[j]) & 0xffffffff:
@@ -410,7 +433,12 @@ class ELink:
             if c[1] == CONTAINER:
                 blob = u.containers[c[8]]
                 t, s, e = struct.unpack_from('<3i', blob, 0)
-                what = ('container', t, tuple(nm[s:e + 1]) if t != 5 and s >= 0 else (s, e), blob[12:])
+                if t == 5:
+                    at, n = _grid_cells(blob)
+                    cells = struct.unpack_from('<%di' % n, blob, at)
+                    what = ('grid', tuple(nm[s:e + 1]), blob[12:at], tuple(nm[x] if x >= 0 else x for x in cells))
+                else:
+                    what = ('container', t, tuple(nm[s:e + 1]) if s >= 0 else (s, e), blob[12:])
             else:
                 what = ('asset', tuple(sorted((k, repr(v)) for k, v in self.decode_asset(c[8]).items())))
             out.append((self.name(c[0]), nm[c[4]] if c[4] >= 0 else None, what,
