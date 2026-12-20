@@ -679,7 +679,7 @@ private:
     Act question_act_ = Act::kNone;   // the question page asks before this (kLeave)
     Page question_from_ = Page::kMain;   // and No goes back here
     Page rules_from_ = Page::kHost;   // Game rules was opened from here (Host a game or Your game)
-    Page trial_from_ = Page::kGameModes;   // Trial of Courage was opened from here (Game modes, or the title's first page)
+    Page trial_from_ = Page::kGameModes;   // Trial of Courage was opened from here (Game modes, the title's first page or Host page)
     bool paste_join_ = false;   // Paste code and join: the paste that comes joins at once
     bool show_password_ = false;   // the Host page shows the join password (A on its row; hidden on another page)
     std::string new_password_;     // Change join password, while typed (handed to the host on Enter, then cleared)

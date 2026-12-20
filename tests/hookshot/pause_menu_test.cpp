@@ -2598,7 +2598,7 @@ TEST_CASE("pause tab: the title's Host opens on its choices, hosts on Start host
     m.SetTitle(true);
     m.Open(Page::kHost);
     CHECK_FALSE(m.TakeRequest().has_value());   // (not hosted on opening)
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Approve joins", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Approve joins", "Level", "Scale with players", "Heroes vs Villains", "Trial of Courage", "Start hosting"});
     // (the cursor on Start hosting: one A hosts with the choices as they are, as most hosts want; Up to change them)
     CHECK(Selected(m) == "Start hosting");
     SelectRow(m, "Who can join");
@@ -2610,13 +2610,13 @@ TEST_CASE("pause tab: the title's Host opens on its choices, hosts on Start host
     CHECK(m.view().rows[2].cell == -1);
     m.Press(Input::kRight);   // (Anyone: the room name row)
     (void)m.TakeRequest();
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Room name", "Approve joins", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Room name", "Approve joins", "Level", "Scale with players", "Heroes vs Villains", "Trial of Courage", "Start hosting"});
     CHECK(m.view().rows[0].cell == 1);
     CHECK(SelectedValue(m) == "Public");
     m.Press(Input::kDecide);   // (A flips it back, as the left and right do)
     (void)m.TakeRequest();
     CHECK(m.view().rows[0].cell == 0);
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Approve joins", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Approve joins", "Level", "Scale with players", "Heroes vs Villains", "Trial of Courage", "Start hosting"});
     m.Press(Input::kRight);
     (void)m.TakeRequest();
     CHECK(m.view().rows[0].cell == 1);
@@ -4897,8 +4897,9 @@ const MapLine kMapMultiplayer[] = {
     {"Customize Link > Kokiri Tunic", MapSet::kNone, "D3 A", "D3 A", "D2 A"},
     {"Customize Link > All parts to the game's own", MapSet::kNone, "D3 A D31", "D3 A D31", "D2 A D31"},
     // The title's Host and Join (their pages open straight from the title's buttons)
-    {"Who can join", MapSet::kTitleHost, "U6", nullptr, nullptr},   // (Approve joins under Players: fix-public-join-guard-0144)
-    {"Heroes vs Villains", MapSet::kTitleHost, "U", nullptr, nullptr},   // (design-hv-setup-menu-0144)
+    {"Who can join", MapSet::kTitleHost, "U7", nullptr, nullptr},   // (Approve joins under Players: fix-public-join-guard-0144)
+    {"Heroes vs Villains", MapSet::kTitleHost, "U2", nullptr, nullptr},   // (design-hv-setup-menu-0144)
+    {"Trial of Courage", MapSet::kTitleHost, "U", nullptr, nullptr},   // (fix-host-page-trial-row-0144)
     {"Start hosting", MapSet::kTitleHost, "", nullptr, nullptr},
     {"Enter a code or address", MapSet::kTitleJoin, "D2", nullptr, nullptr},   // (past the games and the title's Search, ntr-p6b)
     {"Saria's game", MapSet::kTitleJoin, "U", nullptr, nullptr},
@@ -6490,7 +6491,7 @@ TEST_CASE("pause tab: the title's Host with the Steam link: Who can join is a pl
     m.Press(Input::kRight);
     (void)m.TakeRequest();
     CHECK(SelectedValue(m) == "Steam friends only");
-    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Approve joins", "Level", "Scale with players", "Heroes vs Villains", "Start hosting"});
+    CHECK(Names(m) == std::vector<std::string>{"Who can join", "Players", "Approve joins", "Level", "Scale with players", "Heroes vs Villains", "Trial of Courage", "Start hosting"});
     m.Press(Input::kRight);
     (void)m.TakeRequest();
     CHECK(SelectedValue(m) == "Public");
@@ -6571,4 +6572,56 @@ TEST_CASE("pause tab: custom models: the Model row, its Restart and Show others'
     bare.Show(CoopTitleMenu::Options{});
     bare.Open(Page::kSetYou);
     CHECK_FALSE(Has(bare, "Show others' custom models"));
+}
+
+// fix-host-page-trial-row-0144 (owner 12-20: "Trial of courage should be there"): the title's Host page has the
+// Trial of Courage row beside Heroes vs Villains, before hosting and while hosting; Back comes back to the Host page.
+TEST_CASE("pause tab: the title's Host page has Trial of Courage beside Heroes vs Villains, and Back returns there") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    m.SetSession(TrialShown(Session{}));
+    m.Open(Page::kHost);
+    REQUIRE(Index(m, "Trial of Courage") == Index(m, "Heroes vs Villains") + 1);
+    CHECK(RowNamed(m.view(), "Trial of Courage")->value == "Off");
+    SelectRow(m, "Trial of Courage");
+    CHECK(m.view().help.find("Waves of enemies") != std::string::npos);
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kTrial);
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kHost);
+    CHECK(Selected(m) == "Trial of Courage");
+    m.Open(Page::kTrial);   // (a page word: back through the Host page it came from)
+    CHECK(m.page() == Page::kTrial);
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kHost);
+
+    m.SetSession(TrialShown(Hosting(2)));   // (once hosting: after Heroes vs Villains, before Stop hosting)
+    REQUIRE(Index(m, "Trial of Courage") >= 0);
+    CHECK(Index(m, "Trial of Courage") == Index(m, "Heroes vs Villains") + 1);
+    CHECK(Index(m, "Stop hosting") == Index(m, "Trial of Courage") + 1);
+    SelectRow(m, "Trial of Courage");
+    m.Press(Input::kDecide);
+    CHECK(m.page() == Page::kTrial);
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kHost);
+
+    Menu g;   // (Game modes keeps its own Back)
+    g.Show(CoopTitleMenu::Options{});
+    g.SetSession(TrialShown(Session{}));
+    g.Open(Page::kGameModes);
+    SelectRow(g, "Trial of Courage");
+    g.Press(Input::kDecide);
+    CHECK(g.page() == Page::kTrial);
+    g.Press(Input::kBack);
+    CHECK(g.page() == Page::kGameModes);
+
+    Menu off;   // (LICHII_COOP_TRIAL=0: no row on the Host page either)
+    off.Show(CoopTitleMenu::Options{});
+    off.SetTitle(true);
+    off.SetSession(TrialHidden(Session{}));
+    off.Open(Page::kHost);
+    CHECK(Index(off, "Trial of Courage") < 0);
+    off.SetSession(TrialHidden(Hosting(2)));
+    CHECK(Index(off, "Trial of Courage") < 0);
 }
