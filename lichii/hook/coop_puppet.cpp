@@ -32,6 +32,7 @@
 #include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
 #include "coop_platform_carry.h"
 #include "coop_status.h"  // design-enemy-status-looks P0c: the bodies line
+#include "coop_rogue_aura_call.h"  // design-trial-upgrade-aura-0144 P2: their upgrade looks on their body
 
 #include <algorithm>
 #include <atomic>
@@ -169,7 +170,12 @@ static_assert(block::kHeadOwnerEu >= block::kGearPtr + 8 * kGearCount);
 static_assert(block::kHeadOwnerEu + 8 <= CoopPuppetSound::block::kHandle);
 static_assert(CoopPuppetSound::block::kLongEnd == CoopLinkSound::block::kNaviVoiceAsset);  // design-ocarina-songs-heard
 static_assert(CoopLinkSound::block::kNaviVoiceEnd == CoopPuppetFlame::block::kLookText);  // design-trial-weapon-looks-0144 P3: the looks' room after her Navi's voice
-static_assert(CoopPuppetFlame::block::kLookEnd <= block::kSize);
+static_assert(CoopPuppetFlame::block::kLookEnd <= block::kAura);  // design-trial-upgrade-aura-0144 P2: the aura cells after the looks' room
+static_assert(block::kAura + CoopRogueAura::kCellsBytes == block::kSize);  // design-trial-upgrade-aura-0144 P2: ends it
+namespace {
+// design-trial-upgrade-aura-0144 P2: a body's upgrade-look cells (CoopRogueAura::Cells) in its block.
+constexpr CoopRogueAura::Cells kAuraCells{block::kAura, block::kAura + 0x10, block::kAura + 0x20, block::kAura + 0x60};
+}  // namespace
 namespace {
 // The head show call (#91, addr::kShowHeadArmor). LICHII_COOP_MASK_SHOW=0
 // leaves it out (a mask is then worn and not drawn, as before 0.11.6).
@@ -972,6 +978,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             CoopPuppetFlame::Dropped(slot.flame);
         } else if (pending_ == Pending::look) {
             CoopPuppetFlame::DroppedLooks(slot.looks);
+        } else if (pending_ == Pending::aura) {
+            slot.aura.Dropped();
         } else if (pending_ == Pending::nayru) {
             CoopLinkSound::NayruTimerDropped(slot.nayru_timer);
         }
@@ -2888,6 +2896,9 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         break;
     case Pending::look:
         CoopPuppetFlame::FinishLooks(slot.looks, result, who, [this](const std::string& line) { Say(line); });
+    case Pending::aura:
+        slot.aura.Done((result & 1) != 0);  // (a chained search / emit is made on the next frame: AuraCall)
+        SayAura(slot);
         break;
     case Pending::dress:
         dress_not_made_ = 0;
@@ -3272,6 +3283,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 }
             }
             if (auto c = OcarinaLongCall(slot, t, guest, now_ms)) return c;  // design-ocarina-songs-heard
+            if (auto c = AuraCall(slot, *t, guest, now_ms)) return c;  // design-trial-upgrade-aura-0144 P2
             // Row 510: their sounds and effects on their real Player while it is shown, as on a puppet (HeardCall); a
             // parked one plays none (their donor stands in and is heard), and their Navi's keys stay on this, their
             // own slot, either way (NaviKeysCall).
@@ -3324,6 +3336,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         }
         // design-ocarina-songs-heard: their songs played back (stopped while hidden or far, so before the show test).
         if (auto c = OcarinaLongCall(slot, t, guest, now_ms)) return c;
+        if (auto c = AuraCall(slot, *t, guest, now_ms)) return c;  // design-trial-upgrade-aura-0144 P2 (hidden: killed)
         if (t->show != Show::hide) {
             if (auto c = HeardCall(slot, *t, guest, now_ms)) return c;
             if (auto c = NaviKeysCall(slot, guest, now_ms)) return c;
@@ -3747,6 +3760,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.dress_ms = 0;
     CoopPuppetFlame::Forget(slot.flame);  // its pieces go with the old actor
     CoopPuppetFlame::ForgetLooks(slot.looks);
+    slot.aura.Forget();                   // (its leaves too: started again on the new body)
     pending_ = Pending::create;
     return c;
 }
@@ -3994,6 +4008,37 @@ void Director::ListBlock(Slot& slot) {
         Say("P" + std::to_string(slot.number) + ": the puppet block list is full (" +
             std::to_string(CoopPuppetSound::kBlocksMax) + "): block " + Hex(slot.block) +
             " not listed, so an Ocarina replay from it could be sent again (said once)");
+    }
+}
+
+// design-trial-upgrade-aura-0144 P2: their upgrade looks on this body: the same Keeper as our own Link's, fed with
+// their PLAYER_EQUIP aura bits while the body is shown and heard (within 30 m; a parked real Player: none, its donor
+// stands in), its starts within effect_budget_ (they wait for it, never dropped), its cells in the slot's block.
+std::optional<Call> Director::AuraCall(Slot& slot, const Target& t, Guest& guest, std::uint64_t now_ms) {
+    const bool shown = t.effects_heard && !slot.native_parked;
+    const CoopRogueAura::Kinds want = shown ? CoopRogueAura::OthersShown(t.aura) : 0;
+    if (want == 0 && !slot.aura.Busy()) {
+        return std::nullopt;  // (idle: no read, no call)
+    }
+    const std::uint64_t user = CoopPuppetSound::EffectUser(guest, slot.actor);
+    const auto op = CoopRogueAura::BodyNext(slot.aura, now_ms, want, user,
+                                            [this](std::uint64_t now) { return effect_budget_.Take(now); });
+    SayAura(slot);
+    if (!op) {
+        return std::nullopt;
+    }
+    auto c = CoopRogueAura::MakeCall(guest, input_.main_base, user, slot.block, kAuraCells, *op);
+    if (!c) {
+        slot.aura.Dropped();
+        return std::nullopt;
+    }
+    pending_ = Pending::aura;
+    return c;
+}
+
+void Director::SayAura(Slot& slot) {
+    for (const std::string& line : slot.aura.TakeLines()) {
+        Say("rogue: P" + std::to_string(PlayerOf(slot.number)) + " on P" + std::to_string(slot.number) + ": " + line);
     }
 }
 
@@ -9545,6 +9590,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         t.lit = r.lit;
         t.look = r.look;
         t.item = r.item;
+        t.aura = r.aura;  // design-trial-upgrade-aura-0144 P2
         t.ocarina = r.ocarina;
         t.effects_heard = show != Show::hide && CoopLinkSound::InHearing(position, r.position);
         // design-ocarina-songs-heard: their songs start under the Link-sound rule, and stop when hidden or past 40 m.
@@ -10747,6 +10793,7 @@ std::array<std::optional<std::uint8_t>, kNumbers> g_drawn;  // the same; guarded
 std::array<std::optional<std::uint8_t>, kNumbers> g_lit;    // the same; guarded (issue 248)
 std::array<std::optional<std::uint32_t>, kNumbers> g_look;  // the same; guarded (design-trial-weapon-looks-0144 P3)
 std::array<std::optional<std::int32_t>, kNumbers> g_item;   // the same; guarded (design-carry-slot P3a)
+std::array<CoopRogueAura::Kinds, kNumbers> g_aura{};         // the same; guarded (design-trial-upgrade-aura-0144 P2)
 std::array<std::optional<std::uint32_t>, kNumbers> g_color; // the same; guarded
 std::array<bool, kNumbers> g_equip_heard{};   // their PLAYER_EQUIP came (g_color says their colour); guarded
 std::optional<std::uint32_t> g_own_color;                    // ours; guarded
@@ -10826,6 +10873,7 @@ void OnEvent(const coop::net::Event& event) {
         g_lit = {};
         g_look = {};
         g_item = {};
+        g_aura = {};
         g_color = {};
         g_equip_heard = {};
         g_ocarina = {};
@@ -10842,6 +10890,7 @@ void OnEvent(const coop::net::Event& event) {
         g_lit[event.player].reset();
         g_look[event.player].reset();
         g_item[event.player].reset();
+        g_aura[event.player] = 0;
         g_color[event.player].reset();
         g_equip_heard[event.player] = false;
         g_ocarina[event.player] = {};
@@ -10859,13 +10908,15 @@ void OnEvent(const coop::net::Event& event) {
                          e.sub_tool.value_or("?") + "', hand '" + e.hand.value_or("?") + "'" +
                          (e.lit ? ", lit " + std::to_string(*e.lit) : std::string()) +
                          (e.look ? ", look " + std::to_string(*e.look) : std::string()) +
-                         (e.item ? ", item " + std::to_string(*e.item) : std::string()));
+                         (e.item ? ", item " + std::to_string(*e.item) : std::string()) +
+                         (e.aura.value_or(0) != 0 ? ", aura " + std::to_string(*e.aura) : std::string()));
         std::lock_guard lock(g_anim_mutex);
         g_gear[event.player] = GearOf(e);
         g_drawn[event.player] = e.drawn;
         g_lit[event.player] = e.lit;
         g_look[event.player] = e.look;
         if (e.item) g_item[event.player] = e.item;   // (left out: an older sender, or not read: kept)
+        g_aura[event.player] = e.aura.value_or(0);   // (left out: an older sender: none)
         g_color[event.player] = e.color;
         g_equip_heard[event.player] = true;
     } else if (const auto* note = std::get_if<coop::protocol::OcarinaNote>(&event.message);
@@ -11683,6 +11734,7 @@ void CollectDressed(std::vector<Remote>& remotes, const ShowTimes& show_us) {
             r.lit = g_lit[r.number];
             r.look = g_look[r.number];
             r.item = g_item[r.number];
+            r.aura = g_aura[r.number];
             r.color = g_color[r.number];
             r.tunic_copy = TunicCopyOf(r.number);
             r.ocarina = g_ocarina[r.number];

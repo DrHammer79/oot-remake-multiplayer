@@ -965,6 +965,11 @@ Error encode_body(const PlayerEquip& m, Writer& w) {
     w.u16(4);
     w.u32(static_cast<std::uint32_t>(*m.equipment.item));
   }
+  if (m.equipment.aura) {
+    w.u16(static_cast<std::uint16_t>(EquipComponent::aura));
+    w.u16(2);
+    w.u16(*m.equipment.aura);
+  }
   if (m.equipment.color) {
     const std::uint32_t rgb = *m.equipment.color;
     w.u16(static_cast<std::uint16_t>(EquipComponent::color));
@@ -2372,7 +2377,8 @@ Error decode_body(Reader& r, PlayerEquip& m) {
     const bool is_lit = id == static_cast<std::uint16_t>(EquipComponent::lit);
     const bool is_item = id == static_cast<std::uint16_t>(EquipComponent::item);
     const bool is_look = id == static_cast<std::uint16_t>(EquipComponent::look);
-    if (name == nullptr && !is_drawn && !is_color && !is_lit && !is_item && !is_look) continue;  // unknown: skipped by its length
+    const bool is_aura = id == static_cast<std::uint16_t>(EquipComponent::aura);
+    if (name == nullptr && !is_drawn && !is_color && !is_lit && !is_item && !is_look && !is_aura) continue;  // unknown: skipped by its length
     if (seen & (1u << id)) return Error::duplicate_component;
     seen |= 1u << id;
 
@@ -2391,6 +2397,10 @@ Error decode_body(Reader& r, PlayerEquip& m) {
       std::uint32_t look = 0;
       e = c.u32(look) ? Error::none : Error::truncated;
       m.equipment.look = look;
+    } else if (is_aura) {
+      std::uint16_t aura = 0;
+      e = c.u16(aura) ? Error::none : Error::truncated;
+      m.equipment.aura = aura;
     } else {
       std::uint8_t bits = 0;
       e = c.u8(bits) ? Error::none : Error::truncated;
