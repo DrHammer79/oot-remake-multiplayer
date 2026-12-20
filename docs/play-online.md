@@ -166,16 +166,23 @@ in, your game opens a second way to the host through Steam and plays over it; th
 beside it. If Steam gets worse or stops (Steam closed, a lost line), play goes on over the relay by itself, and back
 over Steam once it is good again. Joined with an invite code, an address or on the same home network, your game keeps
 that straight way first and uses Steam only when it is quicker. Two guests with Steam in the same place also send their
-movements straight to each other through Steam instead of through the host. Nothing to turn on, and no address is
-shared. The official public game has no host with Steam, so your way to its server stays on the relay; but two
+movements straight to each other through Steam instead of through the host. No address is shared. The official public game has no host with Steam, so your way to its server stays on the relay; but two
 players there who both have Steam open, in the same place, send their movements straight to each other over Steam (and
 back through the relay by themselves if Steam stops). Your game tells the server your Steam id there only once it can
 link this way. Without Steam everything works as before.
 
 **What it costs**: in any game, public ones too, the games of players who both have Steam open learn each other's Steam
 id (the number of your public Steam profile, not your address). The game never shows it, but a changed program could
-read it, so a stranger in a public game could find your Steam profile. To avoid that, set `LICHII_COOP_STEAM = off`:
-you then play over the relay as before (and have no Steam code).
+read it, so a stranger in a public game could find your Steam profile. To avoid that, answer **No** to "Use Steam?" (or
+turn off **Settings > Use Steam**): you then play over the relay as before (and have no Steam code).
+
+**Use Steam?** Nothing of Steam starts until you say yes. The first time you open **Host a game** or **Join a game** (or
+join a Steam code), the game asks once: **No** (also B) or **Yes**. The answer is kept in the kit's `coop-options.ini`
+(`LICHII_COOP_STEAM = on` or `off`) and survives updates; **Settings > Use Steam** changes it at any time. With No
+(and before you answer): no Steam link starts, Join a game has no Friends section, Who can join has no Steam friends
+only, and your game never offers a Steam way, so other players' Steam falls back to the relay or direct way for you.
+Passwords, rooms, invite codes, addresses and LAN all work as before. Kits that used Steam before 0.15.1 ask once too;
+a kit that already had `LICHII_COOP_STEAM = off` counts as No.
 
 What you need:
 
@@ -188,7 +195,7 @@ What you need:
 - Your Steam friends see you "Playing Spacewar" while you host, while you are in a game (however you joined it, public
   ones too), and while you look at the Friends list (or the title's Browse games). It ends with the
   session, or about 15 seconds after the list closes.
-- `LICHII_COOP_STEAM = off` in the kit's `coop-options.ini` turns it all off: no Steam rows, nothing of Steam starts.
+- Your yes to "Use Steam?" (**Settings > Use Steam**). Off: no Steam rows, nothing of Steam starts.
 
 **Steam Deck**: in Game Mode, Steam may not let the game's Steam link in as Spacewar (the Steam code row says **Off**).
 Then switch to Desktop Mode, open Steam there, and start Squadala from Desktop Mode: the Steam code works there.

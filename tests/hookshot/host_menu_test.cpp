@@ -1700,30 +1700,54 @@ TEST_CASE("host menu: Steam ways: the Way asks LINK after ME in every game, DIAL
     }
 }
 
-TEST_CASE("host menu: Steam ways: every game (public ones too) unless steam = off, never at the start toward this PC's own server") {
+TEST_CASE("host menu: Steam ways: every game (public ones too) once Use Steam is yes, never at the start toward this PC's own server") {
+    using CoopSteamLink::Choice;
+    using CoopSteamLink::ChoiceOf;
     using CoopSteamLink::SteamOn;
     using CoopSteamLink::WayForGame;
     using CoopSteamLink::WayForStart;
-    // Addendum 0151: no password decides it any more (a public game's room password included); the switch alone does.
-    CHECK(WayForGame(nullptr));   // (not set)
-    CHECK(WayForGame("on"));
-    CHECK(WayForGame(""));
+    // steam-opt-in-0151 (owner 12-20): no answer yet counts as no; only a yes starts anything of Steam.
+    CHECK(ChoiceOf(nullptr) == Choice::kUnasked);   // (no line: not asked)
+    CHECK(ChoiceOf("") == Choice::kUnasked);
+    CHECK(ChoiceOf("on") == Choice::kYes);
+    CHECK(ChoiceOf("1") == Choice::kYes);
+    CHECK(WayForGame(Choice::kYes));
+    CHECK_FALSE(WayForGame(Choice::kUnasked));
+    CHECK_FALSE(WayForGame(Choice::kNo));
     for (const char* off : {"off", "OFF", "0", "no", "False"}) {
         CAPTURE(off);
-        CHECK_FALSE(WayForGame(off));
+        CHECK(ChoiceOf(off) == Choice::kNo);
         CHECK_FALSE(SteamOn(off));
-        CHECK_FALSE(WayForStart("relay.example.net", false, off));
-        CHECK_FALSE(WayForStart("127.0.0.1", true, off));
+    }
+    for (const Choice no : {Choice::kUnasked, Choice::kNo}) {
+        CHECK_FALSE(WayForStart("relay.example.net", false, no));
+        CHECK_FALSE(WayForStart("192.168.1.20", false, no));
+        CHECK_FALSE(WayForStart("127.0.0.1", true, no));
     }
     // coop.ini's session at the game's start: a friend's address, a relay's (a public room's too), an invite code's
     // join helper on this PC
-    CHECK(WayForStart("192.168.1.20", false, nullptr));
-    CHECK(WayForStart("relay.example.net", false, nullptr));
-    CHECK(WayForStart("127.0.0.1", true, nullptr));
-    CHECK(WayForStart("127.0.0.1", true, "on"));
-    CHECK_FALSE(WayForStart("127.0.0.1", false, nullptr));   // (Host.bat's own server, player 1's local game)
-    CHECK_FALSE(WayForStart("LocalHost", false, nullptr));
-    CHECK_FALSE(WayForStart("", false, nullptr));            // (solo)
+    CHECK(WayForStart("192.168.1.20", false, Choice::kYes));
+    CHECK(WayForStart("relay.example.net", false, Choice::kYes));
+    CHECK(WayForStart("127.0.0.1", true, Choice::kYes));
+    CHECK_FALSE(WayForStart("127.0.0.1", false, Choice::kYes));   // (Host.bat's own server, player 1's local game)
+    CHECK_FALSE(WayForStart("LocalHost", false, Choice::kYes));
+    CHECK_FALSE(WayForStart("", false, Choice::kYes));            // (solo)
+}
+
+TEST_CASE("host menu: Use Steam: the answer gates the Steam link program, and the menu's answer counts at once") {
+    using CoopSteamLink::Choice;
+    // (whatever LICHII_COOP_STEAM was, the answer set last is the one in force; no answer: no program)
+    CoopSteamLink::SetSteamChoice(Choice::kNo);
+    CHECK(CoopSteamLink::SteamChoice() == Choice::kNo);
+    CHECK_FALSE(CoopSteamLink::SteamAllowed());
+    CHECK(CoopSteamLink::HelperFile().empty());
+    CoopSteamLink::SetSteamChoice(Choice::kUnasked);
+    CHECK_FALSE(CoopSteamLink::SteamAllowed());
+    CHECK(CoopSteamLink::HelperFile().empty());
+    CoopSteamLink::SetSteamChoice(Choice::kYes);
+    CHECK(CoopSteamLink::SteamAllowed());
+    CHECK(CoopSteamLink::HelperFile() == CoopSteamLink::HelperProgram());   // (yes: the program, when the kit has it)
+    CoopSteamLink::SetSteamChoice(Choice::kUnasked);
 }
 
 TEST_CASE("host menu: Steam ways: Steam not running is one log line, and the client is never told anything") {

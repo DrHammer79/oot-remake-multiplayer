@@ -6696,3 +6696,101 @@ TEST_CASE("pause tab: the title's Host page has Trial of Courage beside Heroes v
     off.SetSession(TrialHidden(Hosting(2)));
     CHECK(Index(off, "Trial of Courage") < 0);
 }
+
+// steam-opt-in-0151 (owner 12-20): asked once before anything of Steam can start; no answer and No keep it all off.
+TEST_CASE("pause tab: Use Steam: asked before Join a game, B is No, No keeps every Steam row off, Settings turns it on") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s;
+    s.steam_here = true;   // (the kit has the Steam link; not asked yet, so steam_link stays off)
+    m.SetSession(s);
+    m.Open(Page::kJoin);
+    REQUIRE(m.page() == Page::kQuestion);
+    CHECK(Names(m) == std::vector<std::string>{"Use Steam?", "Steam finds your Steam friends' games and links players. They can see you play.", "No", "Yes"});
+    CHECK(Selected(m) == "No");
+    CHECK_FALSE(m.TakeRequest().has_value());   // (nothing kept, nothing started before the answer)
+    m.Press(Input::kBack);   // (B: No)
+    CHECK(m.page() == Page::kJoin);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kSteam);
+    CHECK(r->text == "off");
+    CHECK(m.options().steam == 2);
+    CHECK(Index(m, "Friends") < 0);   // (No: no Friends section)
+    m.Open(Page::kHost);
+    CHECK(m.page() == Page::kHost);   // (asked once)
+    m.Open(Page::kSettings);
+    REQUIRE(Index(m, "Use Steam") >= 0);
+    CHECK(m.view().rows.size() <= 7u);
+    SelectRow(m, "Use Steam");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kSteam);
+    CHECK(r->text == "on");
+    CHECK(m.options().steam == 1);
+    s.steam_link = true;   // (the module: the Steam link may run now)
+    m.SetSession(s);
+    m.Open(Page::kJoin);
+    CHECK(Index(m, "Friends") >= 0);
+    m.Open(Page::kSettings);
+    SelectRow(m, "Use Steam");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->text == "off");
+    CHECK(m.options().steam == 2);
+}
+
+TEST_CASE("pause tab: Use Steam: Yes before Host a game goes on to it, no Steam link in the kit: never asked, no row") {
+    {
+        Menu m;
+        m.Show(CoopTitleMenu::Options{});
+        Session s;
+        s.steam_here = true;
+        m.SetSession(s);
+        m.Open(Page::kHost);
+        REQUIRE(m.page() == Page::kQuestion);
+        SelectRow(m, "Yes");
+        m.Press(Input::kDecide);
+        CHECK(m.page() == Page::kHost);
+        const auto r = m.TakeRequest();
+        REQUIRE(r.has_value());
+        CHECK(r->kind == Request::Kind::kSteam);
+        CHECK(r->text == "on");
+        CHECK(m.options().steam == 1);
+    }
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kJoin);
+    CHECK(m.page() == Page::kJoin);
+    CHECK_FALSE(m.AskSteam("S-01G00000ABCDE"));
+    m.Open(Page::kSettings);
+    CHECK(Index(m, "Use Steam") < 0);
+    m.SetSkipTitle(true);
+    CHECK(Names(m)[0] == CoopPauseMenu::kSkipTitleNotes[1]);
+}
+
+TEST_CASE("pause tab: Use Steam: a Steam code join with Steam off asks, Yes joins it, No stays") {
+    CoopTitleMenu::Options off;
+    off.steam = 2;
+    for (const bool yes : {true, false}) {
+        CAPTURE(yes);
+        Menu m;
+        m.Show(off);
+        Session s;
+        s.steam_here = true;
+        m.SetSession(s);
+        m.Open(Page::kJoin);
+        CHECK(m.page() == Page::kJoin);   // (answered before: not asked on the way in)
+        REQUIRE(m.AskSteam("S-01G00000ABCDE"));
+        REQUIRE(m.page() == Page::kQuestion);
+        SelectRow(m, yes ? "Yes" : "No");
+        m.Press(Input::kDecide);
+        CHECK(m.page() == Page::kJoin);
+        const auto r = m.TakeRequest();
+        REQUIRE(r.has_value());
+        CHECK(r->kind == Request::Kind::kSteam);
+        CHECK(r->text == (yes ? std::string("on\nS-01G00000ABCDE") : std::string("off")));
+    }
+}

@@ -1632,7 +1632,9 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         break;
     case Page::kSettings:   // (6 groups, each a page: design-menu-ux 3.1)
-        if (skip_title_) {   // (0028: the title is passed by, so its Host and Join are not seen: say where they are)
+        // (0028: the title is passed by, so its Host and Join are not seen: say where they are; P2: <= 7 rows, so not
+        // beside Use Steam, steam-opt-in-0151)
+        if (skip_title_ && !session_.steam_here) {
             out.push_back({Note(kSkipTitleNotes[1]), Act::kNone, {}});   // (P2: one note, so the page is <= 7 rows)
         }
         out.push_back({PageRow("You", options_.name.size() > 12 ? options_.name.substr(0, Utf8Start(options_.name, 9)) + "..." : options_.name),
@@ -1646,6 +1648,10 @@ std::vector<Menu::Line> Menu::Lines() const {
         out.push_back({PageRow("Hosting", std::to_string(options_.max_players) + " players"), Act::kOpenSetHosting,
                        "What your next hosted game uses: players, room name, port, relay, password."});
         out.push_back({PageRow("Game", ""), Act::kOpenSetGame, "Saves, New Game+, the original game, Auto-rejoin and Damage taken."});
+        if (session_.steam_here) {   // (steam-opt-in-0151: the answer's one home; only where the Steam link is)
+            out.push_back({Toggle("Use Steam", options_.steam == 1), Act::kSteam,
+                           "On: Steam friends' games, Steam codes and Steam's relays. Off: nothing of Steam starts."});
+        }
         break;
     case Page::kYourGame:
         YourGameLines(out, host || (session_.by_launcher && (session_.hosting || host_now)));
@@ -1779,6 +1785,13 @@ std::vector<Menu::Line> Menu::Lines() const {
         Row title = Note(QuestionTitle());
         title.kind = RowKind::kHeading;
         out.push_back({title, Act::kNone, {}});
+        if (question_act_ == Act::kSteam) {   // (steam-opt-in-0151)
+            out.push_back({Note("Steam finds your Steam friends' games and links players. They can see you play."),
+                           Act::kNone, {}});
+            out.push_back({Action("No"), Act::kNo, "Nothing of Steam starts. Settings > Use Steam changes it later."});
+            out.push_back({Action("Yes"), Act::kYes, "Uses your Steam account when Steam is open."});
+            break;
+        }
         if (question_act_ == Act::kLocalStart) {   // (P2: Local co-op's Start / Place asks here; no note row)
             const char* help = LocalAllRun() ? kLocalPlaceHelp : kLocalRestartHelp;
             out.push_back({Action("No, stay"), Act::kNo, help});
@@ -2174,6 +2187,15 @@ bool Menu::Selectable(const Line& line) const {
 }
 
 void Menu::Go(Page page, Act select) {
+    // steam-opt-in-0151: before the first page that could touch Steam, Use Steam is asked once (No first; no answer:
+    // nothing of Steam starts)
+    if (page != page_ && SteamAsks() && (page == Page::kHost || page == Page::kJoin || page == Page::kFind)) {
+        steam_to_ = page;
+        steam_select_ = select;
+        steam_join_.clear();
+        Ask(Act::kSteam);
+        return;
+    }
     if (page != page_) {
         show_password_ = false;   // (another page: the join password hidden again)
     }
@@ -2317,7 +2339,8 @@ void Menu::SetSession(Session session) {
     }
     Clamp();
     const bool in_game_page = page_ == Page::kYourGame || page_ == Page::kInvite || page_ == Page::kConnection ||
-                              (page_ == Page::kQuestion && question_act_ != Act::kLocalStart) ||
+                              (page_ == Page::kQuestion && question_act_ != Act::kLocalStart &&
+                               question_act_ != Act::kSteam) ||
                               (page_ == Page::kWhoCanJoin && !session_.hosting);
     if (in_game_page && !InSession()) {   // (the game ended under it: back to the top page, button 1; design 4.4)
         question_act_ = Act::kNone;
@@ -3056,6 +3079,10 @@ void Menu::Decide(Act act) {
         break;
     case Act::kYes: {
         const Act asked = std::exchange(question_act_, Act::kNone);
+        if (asked == Act::kSteam) {
+            SteamAnswer(true);
+            break;
+        }
         if (asked == Act::kLocalStart) {
             Go(Page::kLocal, Act::kLocalStart);
             LocalStartNow();
@@ -3067,6 +3094,10 @@ void Menu::Decide(Act act) {
     }
     case Act::kNo: {
         const Act asked = std::exchange(question_act_, Act::kNone);
+        if (asked == Act::kSteam) {
+            SteamAnswer(false);
+            break;
+        }
         if (asked == Act::kLocalStart) local_reshape_ = false;   // (row R2: No forgets the ask; the kit asks again)
         Go(question_from_, asked);
         break;
@@ -3421,6 +3452,7 @@ void Menu::Decide(Act act) {
     case Act::kAutoRejoin:
     case Act::kComeBack:
     case Act::kOriginal:
+    case Act::kSteam:
     case Act::kGameKind:
     case Act::kApproveJoins:
     case Act::kAskNewPlayers:
@@ -3704,6 +3736,12 @@ void Menu::Change(Act act, int step) {
         options_.original_game = step > 0 ? true : step < 0 ? false : !options_.original_game;
         request_ = Request{Request::Kind::kSave, {}};
         break;
+    case Act::kSteam: {   // (steam-opt-in-0151: Settings' Use Steam)
+        const bool on = step > 0 ? true : step < 0 ? false : options_.steam != 1;
+        options_.steam = on ? 1 : 2;
+        request_ = Request{Request::Kind::kSteam, on ? "on" : "off"};
+        break;
+    }
     case Act::kApproveJoins:
     {   // (a public game's own choice, public_approve_joins: on unless turned off; a private game's approve_joins)
         bool& approve = options_.public_game ? options_.public_approve_joins : options_.approve_joins;
@@ -4822,6 +4860,7 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
 
 const char* Menu::QuestionTitle() const {
     if (question_act_ == Act::kLocalStart) return "Start the games?";
+    if (question_act_ == Act::kSteam) return "Use Steam?";
     return session_.hosting ? "Stop hosting?" : "Leave the game?";
 }
 
@@ -4834,6 +4873,24 @@ void Menu::LocalStartNow() {
     request_ = Request{Request::Kind::kLocalStart,
                        std::to_string(local_count_) + (std::exchange(local_reshape_, false) ? " " + Commas(local_.confirm)
                                                                                                 : std::string())};
+}
+
+bool Menu::AskSteam(std::string code) {
+    if (!session_.steam_here) return false;
+    steam_to_ = page_;
+    steam_select_ = selected_ < Lines().size() ? Lines()[selected_].act : Act::kNone;
+    Ask(Act::kSteam);
+    steam_join_ = std::move(code);
+    return true;
+}
+
+void Menu::SteamAnswer(bool yes) {
+    options_.steam = yes ? 1 : 2;
+    std::string text = yes ? "on" : "off";
+    const std::string join = std::exchange(steam_join_, {});
+    if (yes && !join.empty()) text += "\n" + join;
+    request_ = Request{Request::Kind::kSteam, text};
+    Go(steam_to_, steam_select_);
 }
 
 void Menu::Ask(Act act) {

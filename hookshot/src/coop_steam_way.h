@@ -30,13 +30,14 @@ struct WayHooks {
 };
 
 // Where a Way may run (design-direct-connection-0144 Addendum 0151, owner 12-20: Steam first, our relay the fallback):
-// any game, public and official ones too, unless LICHII_COOP_STEAM (steam_switch, null: not set) is off. The cost, in
-// docs/play-online.md: linked players' games learn each other's Steam id, a public game's strangers too.
-bool WayForGame(const char* steam_switch);
+// any game, public and official ones too, once the player said yes to Use Steam (choice: SteamChoice();
+// steam-opt-in-0151: not asked yet counts as no). The cost, in docs/play-online.md: linked players' games learn each
+// other's Steam id, a public game's strangers too.
+bool WayForGame(Choice choice);
 // The same for a session that came with the game's start (coop.ini's server line, the kit's Join.bat or a line typed
 // there): also never toward this PC, which is Host.bat's own server or player 1's local co-op game. The one real host
 // behind 127.0.0.1 is an invite code's, through the kit's join helper (join_helper).
-bool WayForStart(std::string_view server, bool join_helper, const char* steam_switch);
+bool WayForStart(std::string_view server, bool join_helper, Choice choice);
 
 class Way {
 public:

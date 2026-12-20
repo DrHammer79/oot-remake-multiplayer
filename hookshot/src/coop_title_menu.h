@@ -161,6 +161,9 @@ struct Options {
     // friends only (only the host's Steam friends see and join it; HosCoopHostOptions::friends_only); off, the default.
     // Wins over public_game.
     bool friends_only = false;
+    // LICHII_COOP_STEAM (steam-opt-in-0151, Use Steam: the player's answer, CoopSteamLink::Choice): 0 not asked (no
+    // line: nothing of Steam starts until the player says yes), 1 on, 2 off.
+    int steam = 0;
     bool upnp = true;              // upnp (the host's router forward)
     std::string password;          // server_password ("": a made one, kept with the room name: PasswordRoom)
     bool debug_panel = false;      // LICHII_COOP_DEBUG_PANEL
