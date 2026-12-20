@@ -3286,8 +3286,12 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
       // DAMAGE 0 carries the stun's hit record: that record is what the owner's game replays (ReplayStuns skips a stun
       // without one). A stun with none (an older game, a weak-point hit that moved no hit id) would be lost there, so
       // it takes the way back below (the stunner gets the boss, where the stun already is).
-      if ((config_.boss_stun_to_owner && d.hit_record) ||
-          turn_rule(root->actor, config_.boss_turn_us, config_.boss_turn_table).stun_stays) {
+      // design-boss-sync-plus-0151 E1: a steered boss keeps its one fight owner for a stun with no record too
+      // (boss_steered_stun_stays): the stun hand-over is off for it; leave/pause/down/death hand-overs are kept.
+      const TurnRule row = turn_rule(root->actor, config_.boss_turn_us, config_.boss_turn_table);
+      if ((config_.boss_stun_to_owner && d.hit_record) || row.stun_stays ||
+          (config_.boss_steered_stun_stays && row.steered)) {
+        if (!d.hit_record) ++stats_.boss_stun_kept_unreplayed;
         ++f.kept_one_owner;
         ++stats_.boss_stun_kept;
         root->stun_retry.reset();

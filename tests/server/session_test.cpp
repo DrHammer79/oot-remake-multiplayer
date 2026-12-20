@@ -3308,6 +3308,7 @@ SessionConfig quiet_config() {
 // stunner, as before P3. The tests of that hand-over run with it.
 SessionConfig stun_handover(SessionConfig config) {
   config.boss_stun_to_owner = false;
+  config.boss_steered_stun_stays = false;  // design-boss-sync-plus-0151 E1: its way back too
   return config;
 }
 
@@ -16122,6 +16123,67 @@ TEST_CASE("design-boss-owner-model-0144 P3: a stun without its hit record is han
     h.run(5 * kSecond);
     h.clear();
     h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1).empty());
+    CHECK(h.session.stats().boss_stun_kept == 1);
+  }
+}
+
+// design-boss-sync-plus-0151 E1 (one fight owner, hits replayed): a steered boss stays with the player who fights it
+// first for every stun by a copy, also one without its hit record (on 1beebb00b: handed to the stunner, review-0144-ca).
+// The DAMAGE 0 still goes to the owner's game (one replay order); no hand-over is asked, also not later. A boss that is
+// not steered (Phantom Ganon) keeps review-0144-ca's way; LICHII_COOP_BOSS_STUN_HANDOVER=1 (the key off) is the old path.
+TEST_CASE("design-boss-sync-plus-0151 E1: a stun by a copy keeps a steered boss with its first fighter, record or not") {
+  for (const char* boss : {"Enemy_DungeonBoss_Gohma", "Enemy_DungeonBoss_Dodongo", "Enemy_DungeonBoss_Barinade",
+                           "Enemy_DungeonBoss_Volvagia", "Enemy_DungeonBoss_Ganon"}) {
+    for (const bool record : {false, true}) {
+      CAPTURE(std::string(boss));
+      CAPTURE(record);
+      TableHarness h(boss, quiet_config());
+      REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
+      h.run(5 * kSecond);
+      h.clear();
+      Damage d{0, placed(7), 0, 0, 0, {}, {}};
+      if (record) d.hit_record = HitRecord{};
+      h.receive(2, d, kChannelOwnership);
+      CHECK(h.root_asks(1).empty());
+      CHECK(messages_to<Damage>(h, 1).size() == 1);  // the one replay order, to the owner's game
+      CHECK(h.session.stats().boss_stun_kept == 1);
+      CHECK(h.session.stats().boss_stun_kept_unreplayed == (record ? 0u : 1u));
+      CHECK(h.session.stats().boss_to_hitter == 0);
+      h.run(3 * kSecond);  // (past boss_stun_retry_us: nothing asked again)
+      h.receive(2, d, kChannelOwnership);  // the next stun: the same
+      h.run(kSecond);
+      CHECK(h.root_asks(1).empty());
+      CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+    }
+  }
+}
+
+TEST_CASE("design-boss-sync-plus-0151 E1: an unsteered boss and the fallback key hand a stun without record over") {
+  {
+    TableHarness h("Enemy_DungeonBoss_PhantomGanon", quiet_config());  // (not steered: review-0144-ca's way)
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+  {
+    SessionConfig config = quiet_config();
+    config.boss_steered_stun_stays = false;  // LICHII_COOP_BOSS_STUN_HANDOVER=1
+    TableHarness h("Enemy_DungeonBoss_Gohma", config);
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().boss_stun_kept == 0);
+  }
+  {
+    SessionConfig config = quiet_config();
+    config.boss_steered_stun_stays = false;  // the key off: a stun WITH its record still stays (P3)
+    TableHarness h("Enemy_DungeonBoss_Gohma", config);
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}, HitRecord{}}, kChannelOwnership);
     CHECK(h.root_asks(1).empty());
     CHECK(h.session.stats().boss_stun_kept == 1);
   }

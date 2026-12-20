@@ -484,6 +484,10 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
                                                    job.difficulty_enemies, job.difficulty_no_scale,
                                                    job.difficulty_boss_life, job.difficulty_boss_damage);
         config.session.approve_joins = job.approve_joins;
+        // design-boss-sync-plus-0151 E1 fallback (as coop_server's): the stun hand-over of a steered boss back on.
+        if (const char* v = std::getenv("LICHII_COOP_BOSS_STUN_HANDOVER"); v != nullptr && std::strcmp(v, "1") == 0) {
+            config.session.boss_steered_stun_stays = false;
+        }
         config.session.seed_gate = hooks_.seed_gate;
         config.session.same_network_open = job.same_network_open;
         config.session.max_players = job.max_players;
