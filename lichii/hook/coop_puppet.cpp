@@ -1790,6 +1790,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         slot.native_settle_frames = 0;
                         NativeHide(slot, guest);  // row 353: not drawn up there (no speck, no shadow)
                     } else if (t != nullptr && slot.native_parked) {
+                        NoteFightKeepPut(slot.number, false);  // (T1: a throw's or horse's park is over)
                         // Back: on their place at once (a show, not a stray), its input and gravity live again,
                         // but still not drawn (their donor drew this frame: NativeShown, settling since the park).
                         // Row 381: it comes out of the game's fall, so it lands; its landing (a roll with the stick
@@ -1810,6 +1811,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         NativeSettle(slot.native_settling, slot.native_settle_frames,
                                      LiveOwn(slot, OwnCommand(guest, slot.actor)));  // (U1: a live use is shown)
                     } else if (t != nullptr) {
+                        NoteFightKeepPut(slot.number, false);  // (T1: shown live, never 'parked away')
                         // Its input is its player's, its place is put back when it strays (a lost frame, a
                         // different floor): with the game's own setter, as a copy with a body.
                         native_live();
