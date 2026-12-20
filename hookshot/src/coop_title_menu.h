@@ -264,7 +264,8 @@ JoinTarget ReadJoin(std::string_view typed, const CodeResult& code);
 bool AddressOk(std::string_view typed);
 // A Join line ("<address>[ <password>]") whose address is a bare name: no '.', ':' or '@', and a room name's letters
 // (RoomNameOk, 3 to 24). Such a name is a PC on the home network ("mypc") or a room on the relay ("forest-gang"):
-// Join tries it as a PC first, then as a room (CoopPause's Join). Nothing for any other line.
+// Join tries it as a PC first, then as a room (CoopPause's Join). Nothing for any other line, nor for a Steam code
+// ("S-<code>": the Steam join, CoopSteamLink::IsSteamCode).
 std::optional<std::string> BareJoinName(std::string_view join_line);
 // Whether a join's address ("host[:port]", ReadJoin's JoinAddress server) has a name in it that the OS must look up
 // (blocks, ~2.7 s for a name no PC has: CoopPause's Join does it off the game's threads). Not for an IPv4 address,
