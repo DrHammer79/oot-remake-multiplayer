@@ -168,7 +168,8 @@ std::atomic<bool> g_our_throw{false};  // lift-throw-0131: main verb Throw on th
 static_assert(block::kHeadOwnerEu >= block::kGearPtr + 8 * kGearCount);
 static_assert(block::kHeadOwnerEu + 8 <= CoopPuppetSound::block::kHandle);
 static_assert(CoopPuppetSound::block::kLongEnd == CoopLinkSound::block::kNaviVoiceAsset);  // design-ocarina-songs-heard
-static_assert(CoopLinkSound::block::kNaviVoiceEnd == block::kSize);  // build-sync-net-lanes-0144: her Navi's voice ends it
+static_assert(CoopLinkSound::block::kNaviVoiceEnd == CoopPuppetFlame::block::kLookText);  // design-trial-weapon-looks-0144 P3: the looks' room after her Navi's voice
+static_assert(CoopPuppetFlame::block::kLookEnd <= block::kSize);
 namespace {
 // The head show call (#91, addr::kShowHeadArmor). LICHII_COOP_MASK_SHOW=0
 // leaves it out (a mask is then worn and not drawn, as before 0.11.6).
@@ -969,6 +970,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             CoopLinkSound::NaviRedDropped(slot.navi_red);
         } else if (pending_ == Pending::flame) {
             CoopPuppetFlame::Dropped(slot.flame);
+        } else if (pending_ == Pending::look) {
+            CoopPuppetFlame::DroppedLooks(slot.looks);
         } else if (pending_ == Pending::nayru) {
             CoopLinkSound::NayruTimerDropped(slot.nayru_timer);
         }
@@ -2883,6 +2886,9 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
     case Pending::flame:
         CoopPuppetFlame::Finish(slot.flame, result, who, [this](const std::string& line) { Say(line); });
         break;
+    case Pending::look:
+        CoopPuppetFlame::FinishLooks(slot.looks, result, who, [this](const std::string& line) { Say(line); });
+        break;
     case Pending::dress:
         dress_not_made_ = 0;
         slot.dressed = slot.dress_asked;
@@ -3254,6 +3260,17 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                     return c;
                 }
             }
+            // design-trial-weapon-looks-0144 P3: their Trial weapon looks, the pack's key on the piece's own effect user
+            // (a picture only; coop_puppet_flame.h). An older sender (no look) wears none.
+            if (t->look || CoopPuppetFlame::LooksBusy(slot.looks)) {
+                if (auto c = CoopPuppetFlame::NextLooks(slot.looks, t->look.value_or(0), t->drawn.value_or(0),
+                                                        TargetDrawn(*t) && !slot.native_parked, guest, input_.main_base, slot.actor,
+                                                        slot.block, "P" + std::to_string(slot.number),
+                                                        [this](const std::string& line) { Say(line); })) {
+                    pending_ = Pending::look;
+                    return c;
+                }
+            }
             if (auto c = OcarinaLongCall(slot, t, guest, now_ms)) return c;  // design-ocarina-songs-heard
             // Row 510: their sounds and effects on their real Player while it is shown, as on a puppet (HeardCall); a
             // parked one plays none (their donor stands in and is heard), and their Navi's keys stay on this, their
@@ -3336,6 +3353,17 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                                                slot.block, "P" + std::to_string(slot.number),
                                                [this](const std::string& line) { Say(line); })) {
                 pending_ = Pending::flame;
+                return c;
+            }
+        }
+        // design-trial-weapon-looks-0144 P3: their Trial weapon looks, the pack's key on the piece's own effect user
+        // (a picture only; coop_puppet_flame.h). An older sender (no look) wears none.
+        if (t->look || CoopPuppetFlame::LooksBusy(slot.looks)) {
+            if (auto c = CoopPuppetFlame::NextLooks(slot.looks, t->look.value_or(0), t->drawn.value_or(0),
+                                                    TargetDrawn(*t), guest, input_.main_base, slot.actor,
+                                                    slot.block, "P" + std::to_string(slot.number),
+                                                    [this](const std::string& line) { Say(line); })) {
+                pending_ = Pending::look;
                 return c;
             }
         }
@@ -3718,6 +3746,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.dressed.reset();   // (a new actor's model has its own colours)
     slot.dress_ms = 0;
     CoopPuppetFlame::Forget(slot.flame);  // its pieces go with the old actor
+    CoopPuppetFlame::ForgetLooks(slot.looks);
     pending_ = Pending::create;
     return c;
 }
@@ -9514,6 +9543,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         DressInTwins(t.gear, settings_.look_twins, settings_.blade_twins);   // (row 320; the Director may undo it)
         t.drawn = r.drawn;
         t.lit = r.lit;
+        t.look = r.look;
         t.item = r.item;
         t.ocarina = r.ocarina;
         t.effects_heard = show != Show::hide && CoopLinkSound::InHearing(position, r.position);
@@ -10715,6 +10745,7 @@ std::array<std::uint32_t, kNumbers> g_anim_serials{};         // the same; guard
 std::array<Gear, kNumbers> g_gear;                         // the same; guarded
 std::array<std::optional<std::uint8_t>, kNumbers> g_drawn;  // the same; guarded
 std::array<std::optional<std::uint8_t>, kNumbers> g_lit;    // the same; guarded (issue 248)
+std::array<std::optional<std::uint16_t>, kNumbers> g_look;  // the same; guarded (design-trial-weapon-looks-0144 P3)
 std::array<std::optional<std::int32_t>, kNumbers> g_item;   // the same; guarded (design-carry-slot P3a)
 std::array<std::optional<std::uint32_t>, kNumbers> g_color; // the same; guarded
 std::array<bool, kNumbers> g_equip_heard{};   // their PLAYER_EQUIP came (g_color says their colour); guarded
@@ -10793,6 +10824,7 @@ void OnEvent(const coop::net::Event& event) {
         g_gear = {};
         g_drawn = {};
         g_lit = {};
+        g_look = {};
         g_item = {};
         g_color = {};
         g_equip_heard = {};
@@ -10808,6 +10840,7 @@ void OnEvent(const coop::net::Event& event) {
         g_gear[event.player] = {};
         g_drawn[event.player].reset();
         g_lit[event.player].reset();
+        g_look[event.player].reset();
         g_item[event.player].reset();
         g_color[event.player].reset();
         g_equip_heard[event.player] = false;
@@ -10825,11 +10858,13 @@ void OnEvent(const coop::net::Event& event) {
                          e.third_weapon.value_or("?") + "' 5 '" + e.tool.value_or("?") + "' 6 '" +
                          e.sub_tool.value_or("?") + "', hand '" + e.hand.value_or("?") + "'" +
                          (e.lit ? ", lit " + std::to_string(*e.lit) : std::string()) +
+                         (e.look ? ", look " + std::to_string(*e.look) : std::string()) +
                          (e.item ? ", item " + std::to_string(*e.item) : std::string()));
         std::lock_guard lock(g_anim_mutex);
         g_gear[event.player] = GearOf(e);
         g_drawn[event.player] = e.drawn;
         g_lit[event.player] = e.lit;
+        g_look[event.player] = e.look;
         if (e.item) g_item[event.player] = e.item;   // (left out: an older sender, or not read: kept)
         g_color[event.player] = e.color;
         g_equip_heard[event.player] = true;
@@ -11646,6 +11681,7 @@ void CollectDressed(std::vector<Remote>& remotes, const ShowTimes& show_us) {
             r.gear = g_gear[r.number];
             r.drawn = g_drawn[r.number];
             r.lit = g_lit[r.number];
+            r.look = g_look[r.number];
             r.item = g_item[r.number];
             r.color = g_color[r.number];
             r.tunic_copy = TunicCopyOf(r.number);

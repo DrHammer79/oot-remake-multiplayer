@@ -66,6 +66,11 @@ enum class EquipComponent : std::uint16_t {
   // design-carry-slot P3a: the sender's own Link's current item (its item object +0x10: what its game derived from
   // its save's selected item), s32, -1 none. Another player's real Player on a receiver keeps it (not ours).
   item = 18,
+  // design-trial-weapon-looks-0144 P3: u16, 2 bits per slot i (bits 2i, 2i+1): the Trial weapon look the piece in
+  // drawn slot i wears, 0 none, 1 frost, 2 flame, 3 storm (the pack's Coop_Look_Frost / _Flame / _Storm key playing
+  // on its ELink user). Others start the same key on their copy's piece, as a picture only. (The design named it
+  // 18; 18 was already item.)
+  look = 19,
 };
 
 // Longest equipped actor name: the game keeps each in a String64 flag.
@@ -383,6 +388,9 @@ struct Equipment {
   // design-carry-slot P3a: the player's own Link's current item number, as its game holds it (the item object
   // +0x10 of its Player component); -1 none. Unset: not known (an older sender).
   std::optional<std::int32_t> item;
+  // design-trial-weapon-looks-0144 P3: 2 bits per slot, the weapon look its piece wears (EquipComponent::look).
+  // Unset: not known (an older sender), as none.
+  std::optional<std::uint16_t> look;
   bool operator==(const Equipment&) const = default;
 };
 
@@ -412,6 +420,7 @@ inline Equipment merge_equipment(const Equipment& before, const Equipment& now) 
   keep(e.color, before.color);
   keep(e.lit, before.lit);
   keep(e.item, before.item);
+  keep(e.look, before.look);
   return e;
 }
 

@@ -291,7 +291,10 @@ std::optional<protocol::Equipment> PlayerReader::read_equipment() {
   e.third_weapon = read_slot_name(addr::kEquipSlotThirdWeapon);
   e.tool = read_slot_name(addr::kEquipSlotTool);
   e.sub_tool = read_slot_name(addr::kEquipSlotSubTool);
-  if (e.drawn) e.lit = read_lit(*e.drawn);
+  if (e.drawn) {
+    e.lit = read_lit(*e.drawn);
+    e.look = read_look(*e.drawn);
+  }
   e.item = read_item();
   if (e == protocol::Equipment{}) return std::nullopt;
   return e;
@@ -396,17 +399,50 @@ std::uint8_t PlayerReader::read_lit(std::uint8_t drawn) {
   std::uint8_t lit = 0;
   for (std::uint32_t i = 0; i < addr::kEquipSlotCount; ++i) {
     if ((drawn & (1u << i)) == 0) continue;
-    const std::uint64_t slot = *user + addr::kEquipSlots + addr::kEquipSlotStride * i;
-    const auto id = read_u32(memory_, slot + addr::kEquipSlotId);
-    if (!id || *id == addr::kEmptyId) continue;
-    const auto holder = read_ptr(memory_, slot + addr::kEquipSlotHolder);
-    if (!holder) continue;
-    const auto holder_id = read_u32(memory_, *holder + addr::kHolderId);
-    if (!holder_id || *holder_id != *id) continue;
-    const auto piece = read_ptr(memory_, *holder + addr::kHolderActor);
+    const auto piece = drawn_piece(*user, i);
     if (piece && plays_effect(*piece, addr::kBurnKey)) lit = static_cast<std::uint8_t>(lit | (1u << i));
   }
   return lit;
+}
+
+// design-trial-weapon-looks-0144 P3: our game starts a Trial weapon look (the pack's Coop_Look_* key) on our own
+// piece's ELink user (coop_weapon_look); others are sent which plays and start the same key on their copy's piece.
+std::uint16_t PlayerReader::read_look(std::uint8_t drawn) {
+  if (drawn == 0) return 0;
+  const auto actor = find_player_actor();
+  if (!actor) return 0;
+  const auto components = read_ptr(memory_, *actor + addr::kActorComponents);
+  if (!components) return 0;
+  const auto user = read_ptr(memory_, *components + addr::kComponentsEquipmentUser);
+  if (!user) return 0;
+  static_assert(addr::kEquipSlotCount * 2 <= 16);
+  std::uint16_t look = 0;
+  for (std::uint32_t i = 0; i < addr::kEquipSlotCount; ++i) {
+    if ((drawn & (1u << i)) == 0) continue;
+    const auto piece = drawn_piece(*user, i);
+    if (!piece) continue;
+    const std::uint32_t playing = plays_effects(*piece, addr::kLookKeys);
+    for (std::uint32_t k = 0; k < addr::kLookKeys.size(); ++k) {
+      if (playing & (1u << k)) {  // (one element an item: the lowest if ever more than one)
+        look = static_cast<std::uint16_t>(look | ((k + 1) << (2 * i)));
+        break;
+      }
+    }
+  }
+  return look;
+}
+
+std::optional<std::uint64_t> PlayerReader::drawn_piece(std::uint64_t equipment_user, std::uint32_t i) {
+  const std::uint64_t slot = equipment_user + addr::kEquipSlots + addr::kEquipSlotStride * i;
+  const auto id = read_u32(memory_, slot + addr::kEquipSlotId);
+  if (!id || *id == addr::kEmptyId) return std::nullopt;
+  const auto holder = read_ptr(memory_, slot + addr::kEquipSlotHolder);
+  if (!holder) return std::nullopt;
+  const auto holder_id = read_u32(memory_, *holder + addr::kHolderId);
+  if (!holder_id || *holder_id != *id) return std::nullopt;
+  const auto piece = read_ptr(memory_, *holder + addr::kHolderActor);
+  if (!piece || *piece == 0) return std::nullopt;
+  return piece;
 }
 
 // design-carry-slot P3a: what our game derived from our save's selected item, sent so another player's game keeps it
@@ -424,16 +460,21 @@ std::optional<std::int32_t> PlayerReader::read_item() {
 }
 
 bool PlayerReader::plays_effect(std::uint64_t actor, std::string_view key) {
+  return plays_effects(actor, std::span<const std::string_view>(&key, 1)) != 0;
+}
+
+std::uint32_t PlayerReader::plays_effects(std::uint64_t actor, std::span<const std::string_view> keys) {
+  std::uint32_t found = 0;
   const auto components = read_ptr(memory_, actor + addr::kActorComponents);
-  if (!components) return false;
+  if (!components) return found;
   const auto xlink = read_ptr(memory_, *components + addr::kComponentsXLink);
-  if (!xlink) return false;
+  if (!xlink) return found;
   const auto user = read_ptr(memory_, *xlink + addr::kXLinkEffectUser);
-  if (!user) return false;
+  if (!user) return found;
   const auto offset = read_u32(memory_, *user + addr::kUserLinkOffset);
   auto link = read_ptr(memory_, *user + addr::kUserFirstLink);
   // (as CoopPuppetSound's walk: a link offset past 0x400 is not a user's)
-  if (!offset || *offset > 0x400 || !link) return false;
+  if (!offset || *offset > 0x400 || !link) return found;
   const std::uint64_t head = *user + addr::kUserEvents;
   const auto back = static_cast<std::int64_t>(static_cast<std::int32_t>(*offset));
   for (std::uint32_t n = 0; link && *link != head && n < addr::kMaxUserEvents; ++n) {
@@ -441,16 +482,23 @@ bool PlayerReader::plays_effect(std::uint64_t actor, std::string_view key) {
     if (const auto call = read_ptr(memory_, event + addr::kEventCall)) {
       if (const auto text = read_ptr(memory_, *call)) {
         std::array<std::uint8_t, 32> bytes{};
-        const auto want = std::span(bytes).first(std::min(key.size() + 1, bytes.size()));
-        if (key.size() < bytes.size() && memory_.read(*text, want) &&
-            std::equal(key.begin(), key.end(), bytes.begin()) && bytes[key.size()] == 0) {
-          return true;
+        std::size_t longest = 0;
+        for (const std::string_view key : keys) longest = std::max(longest, key.size() + 1);
+        const auto want = std::span(bytes).first(std::min(longest, bytes.size()));
+        if (memory_.read(*text, want)) {
+          for (std::size_t k = 0; k < keys.size() && k < 32; ++k) {
+            const std::string_view key = keys[k];
+            if (key.size() < bytes.size() && std::equal(key.begin(), key.end(), bytes.begin()) &&
+                bytes[key.size()] == 0) {
+              found |= 1u << k;
+            }
+          }
         }
       }
     }
     link = read_ptr(memory_, *link + addr::kLinkNext);
   }
-  return false;
+  return found;
 }
 
 std::optional<std::string> PlayerReader::read_slot_name(std::uint32_t slot_index) {
