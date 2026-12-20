@@ -1816,8 +1816,8 @@ namespace CoopHookshot {
 
 // Host and Join from the game's menu (hos_coop_host.h, coop_host_menu.h).
 // Steam ways (design-direct-connection-0144): the Steam helper beside a join that is not a Steam code join, from the
-// menu or at the game's start (never our own server's first player, a Steam code guest, a public or official game, solo
-// or local co-op; none with LICHII_COOP_STEAM off).
+// menu or at the game's start (never our own server's first player, a Steam code guest, solo or local co-op; none with
+// LICHII_COOP_STEAM off). Public and official games too (design-direct-connection-0144 Addendum 0151).
 std::mutex g_steam_way_mutex;
 std::unique_ptr<CoopSteamLink::Way> g_steam_way;
 
@@ -1868,10 +1868,10 @@ CoopHostMenu::Menu& HostMenu() {
             StopSteamWay();
             const bool ok = CoopHook::Begin(std::move(s));
             if (ok && !t.own && !t.by_steam && !LocalCoopSeat()) {   // (Steam ways)
-                if (CoopSteamLink::WayForGame(t.password)) {
+                if (CoopSteamLink::WayForGame(std::getenv("LICHII_COOP_STEAM"))) {
                     StartSteamWay();
                 } else {
-                    LOG_INFO(Core, "coop: net: Steam way: off (a public game: nobody in it is told this game's Steam id)");
+                    LOG_INFO(Core, "coop: net: Steam way: off (steam = off)");
                 }
             }
             return ok;
@@ -3825,7 +3825,8 @@ bool Start(const HosCoopApi* api) {
     // A session that came with the start (coop.ini's server: Join.bat) gets the Steam way as the menu's joins do. The
     // kit's Join.bat with an invite code goes through its join helper on 127.0.0.1 and leaves this variable set.
     if (server && !LocalCoopSeat() &&
-        CoopSteamLink::WayForStart(at_start.server, at_start.password, !Env("OOT_COOP_JOIN_PASSWORD").empty())) {
+        CoopSteamLink::WayForStart(at_start.server, !Env("OOT_COOP_JOIN_PASSWORD").empty(),
+                                   std::getenv("LICHII_COOP_STEAM"))) {
         StartSteamWay();
     }
     // (mod API v2: the menu screens' calls) A code mod's button choice waits while co-op is busy at the title, unless

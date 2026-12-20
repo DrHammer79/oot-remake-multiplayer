@@ -162,12 +162,15 @@ bool IsSteamCode(std::string_view text) {
     return count == 13;
 }
 
+bool SteamOn(const char* steam_switch) {
+    if (steam_switch == nullptr) return true;
+    std::string s = steam_switch;
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return !(s == "0" || s == "no" || s == "off" || s == "false");
+}
+
 std::string HelperFile() {
-    if (const char* v = std::getenv("LICHII_COOP_STEAM")) {
-        std::string s = v;
-        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (s == "0" || s == "no" || s == "off" || s == "false") return {};
-    }
+    if (!SteamOn(std::getenv("LICHII_COOP_STEAM"))) return {};
     const std::filesystem::path folder = ThisModuleFolder();
     if (folder.empty()) return {};
 #ifdef _WIN32

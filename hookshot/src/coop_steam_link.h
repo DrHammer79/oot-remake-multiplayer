@@ -27,6 +27,9 @@ bool ParsePeerLine(const std::string& line, std::uint16_t& port, std::uint64_t& 
 // an older helper without one). False for any other line.
 bool ParseOpenLine(const std::string& line, std::uint16_t& game_port, std::uint16_t& link_port);
 
+// LICHII_COOP_STEAM's value (null: not set): false for 0/no/off/false, any case. The one Steam switch (coop-options.ini).
+bool SteamOn(const char* steam_switch);
+
 // squadala-steam-link(.exe) next to this module; "" when it is not there or LICHII_COOP_STEAM is 0/no/off/false
 // (coop-options.ini steam = off, as the kit's launcher sets the switches).
 std::string HelperFile();
