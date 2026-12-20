@@ -1750,6 +1750,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             slot.body_move = true;
                         }
                         slot.native_parked = true;
+                        // fix-boom-sound-again-0144: up there it is in the game's fall; its landing once put back
+                        // (Falling_Wind, FallDamage: the boom) is answered in the emit wrap (CoopLinkSound).
+                        CoopLinkSound::NoteParkFall(CoopPuppetSound::SoundUser(guest, slot.actor), now_ms);
                         slot.native_live_frames = 0;
                         slot.native_far = 0;
                         slot.native_keep_ms = 0;  // row 405: no nudge from the frame before the swap
@@ -1768,6 +1771,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         native_live();
                         Say("P" + std::to_string(slot.number) + " real Player back on their place");
                         Pose(slot, guest, t->position, &t->rotation, now_ms);
+                        // fix-boom-sound-again-0144: its landing from the park's fall is not their player's.
+                        CoopLinkSound::NoteParkFall(CoopPuppetSound::SoundUser(guest, slot.actor), now_ms);
                         slot.body_move = true;
                         slot.native_parked = false;
                         slot.native_live_frames = 0;

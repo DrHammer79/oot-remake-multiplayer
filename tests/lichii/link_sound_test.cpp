@@ -245,6 +245,53 @@ TEST_CASE("fix-throw-boom-sound-0144: the boom key on another player's body is a
     CHECK_FALSE(AnswerBoomEmit(0x60000, kCell, g.AsRead(), 20100));
 }
 
+TEST_CASE("fix-boom-sound-again-0144: a parked copy's landing once put back is answered, a real fall is not") {
+    Clean clean;
+    FakeGuest g;
+    SetOurUser(kOurUser);
+    constexpr std::uint64_t kCopy = 0x70000, kDonor = 0x71000;
+    CHECK(ParkFallKey("FallDamage"));
+    CHECK(ParkFallKey("Falling_Wind"));
+    CHECK_FALSE(ParkFallKey("FootStep_Land"));
+    PutAsset(g, "FallDamage");
+    NoteBodyUser(kCopy, 1000);
+    NoteBodyUser(kDonor, 1000);
+    CHECK_FALSE(AnswerBoomEmit(kCopy, kCell, g.AsRead(), 1000));  // never parked: its own fall runs
+    NoteParkFall(0, 1000);                                        // no user: nothing
+    NoteParkFall(kCopy, 2000);                                    // parked frames
+    NoteParkFall(kCopy, 3000);                                    // the put-back
+    CHECK(AnswerBoomEmit(kCopy, kCell, g.AsRead(), 3016));
+    PutAsset(g, "Falling_Wind");
+    CHECK(AnswerBoomEmit(kCopy, kCell, g.AsRead(), 3000 + kParkFallMs));
+    CHECK(ParkFallsAnswered() == 2);
+    CHECK_FALSE(AnswerBoomEmit(kDonor, kCell, g.AsRead(), 3100));        // the donor shown: a relayed real fall runs
+    CHECK_FALSE(AnswerBoomEmit(kOurUser, kCell, g.AsRead(), 3100));      // our Link's own fall runs
+    PutAsset(g, "FootStep_Land");
+    CHECK_FALSE(AnswerBoomEmit(kCopy, kCell, g.AsRead(), 3100));         // its other landing keys run
+    PutAsset(g, "FallDamage");
+    NoteBodyUser(kCopy, 3000 + kParkFallMs + 1);
+    CHECK_FALSE(AnswerBoomEmit(kCopy, kCell, g.AsRead(), 3000 + kParkFallMs + 1));  // later: a real fall of it runs
+    CHECK(ParkFallsAnswered() == 2);
+    const auto lines = TakeProbeLines();
+    CHECK(std::count_if(lines.begin(), lines.end(), [](const std::string& l) {
+              return l.find("put back from its park") != std::string::npos;
+          }) == 1);  // said once
+}
+
+TEST_CASE("fix-boom-sound-again-0144: the boom key on our Link is answered only in a co-op lift") {
+    Clean clean;
+    FakeGuest g;
+    SetOurUser(kOurUser);
+    PutAsset(g, "SleepParalysis_Mashing");
+    CHECK_FALSE(AnswerBoomEmit(kOurUser, kCell, g.AsRead(), 1000));              // Solo / no lift: runs
+    CHECK_FALSE(AnswerBoomEmit(kOurUser, kCell, g.AsRead(), 1000, false));
+    CHECK(AnswerBoomEmit(kOurUser, kCell, g.AsRead(), 1000, true));              // lifting or lifted: answered
+    CHECK_FALSE(AnswerBoomEmit(0x52000, kCell, g.AsRead(), 1000, true));         // not ours, no body noted
+    PutAsset(g, "Throw_02");
+    CHECK_FALSE(AnswerBoomEmit(kOurUser, kCell, g.AsRead(), 1000, true));        // the throw's own sound runs
+    CHECK(BoomEmitsAnswered() == 1);
+}
+
 TEST_CASE("fix-random-sfx-0144: an event of the same asset already running is not this emit's, a new one is") {
     Clean clean;
     FakeGuest g;
