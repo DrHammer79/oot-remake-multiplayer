@@ -2236,7 +2236,7 @@ std::vector<Table::CopyVerb> Table::CopyBrainVerbs() const {
     std::vector<CopyVerb> out;
     for (const auto& [bsa, e] : by_bsa_) {
         if (e.actor != 0 && e.role == Role::copy && e.wanted && e.read_brain) {
-            out.push_back({e.actor, *e.read_brain, e.wanted->brain_verb});
+            out.push_back({e.actor, *e.read_brain, e.wanted->brain_verb, e.put_backs});
         }
     }
     return out;
@@ -3108,6 +3108,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         e.drift = 0;
         ++counts_.zero_fixes;
         ++counts_.drift_fixes;
+        ++e.put_backs;
         if (++e.drift_fixes == kMaxDriftFixes) {
             Note(e.name + ": brain verb " + std::to_string(e.wanted->brain_verb) +
                  " put back " + std::to_string(kMaxDriftFixes) + " times, refused: left until the owner's next state");
@@ -3369,6 +3370,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                  " put back " + std::to_string(kMaxDriftFixes) + " times, refused: left until the owner's next state");
         }
         ++counts_.drift_fixes;
+        ++e.put_backs;
         e.due.push_back({BossChange{e.wanted->seq, BossBrain{e.wanted->brain_verb, true}}, true});
     }
     return false;
