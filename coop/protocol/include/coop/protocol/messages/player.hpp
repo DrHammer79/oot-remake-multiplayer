@@ -71,6 +71,9 @@ enum class EquipComponent : std::uint16_t {
   // bit 3 Powder (the pack's Coop_Look_Frost / _Flame / _Storm / _Edge / _Powder key playing on its ELink user). Others start the same key on their copy's piece, as a picture only. (The design named it
   // 18; 18 was already item.)
   look = 19,
+  // design-trial-upgrade-aura-0144 P2: the upgrade looks the sender's own Link wears, u16, bit k = kind k
+  // (CoopRogueAura::Kind). Others keep the same leaves playing on that player's body.
+  aura = 20,
 };
 
 // Longest equipped actor name: the game keeps each in a String64 flag.
@@ -391,6 +394,9 @@ struct Equipment {
   // design-trial-weapon-looks-0144 P3: 4 bits per slot, the weapon looks its piece wears (EquipComponent::look).
   // Unset: not known (an older sender), as none.
   std::optional<std::uint32_t> look;
+  // design-trial-upgrade-aura-0144 P2: the upgrade looks (kinds) the player's own Link wears now, a bit a kind; 0 with
+  // no Trial run or in an enemy form. Unset: not known (an older sender), as 0.
+  std::optional<std::uint16_t> aura;
   bool operator==(const Equipment&) const = default;
 };
 
@@ -421,6 +427,7 @@ inline Equipment merge_equipment(const Equipment& before, const Equipment& now) 
   keep(e.lit, before.lit);
   keep(e.item, before.item);
   keep(e.look, before.look);
+  keep(e.aura, before.aura);
   return e;
 }
 

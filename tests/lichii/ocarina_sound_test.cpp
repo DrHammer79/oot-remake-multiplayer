@@ -874,6 +874,7 @@ TEST_CASE("the puppet blocks: a cell inside one is a replay, the edges, a cleare
     CHECK(snd::block::kLongEnd == CoopLinkSound::block::kNaviVoiceAsset);  // build-sync-net-lanes-0144: her voice follows
     CHECK(CoopLinkSound::block::kNaviVoiceEnd == CoopPuppetFlame::block::kLookText);  // the weapon looks' room after it
     CHECK(CoopPuppetFlame::block::kLookEnd <= CoopPuppet::block::kSize);
+    CHECK(CoopPuppetFlame::block::kLookEnd <= CoopPuppet::block::kAura);  // (the aura cells follow)
     snd::ClearBlocks();
 }
 
