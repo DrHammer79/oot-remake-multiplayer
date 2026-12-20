@@ -12238,7 +12238,13 @@ TEST_CASE("objects: fix-boss-guest-hit-kd-0151: our no-life hit on a boss copy i
         bool boss_field;
     };
     for (const Case k : {Case{"Enemy_DungeonBoss_Dodongo", true}, Case{"Enemy_DungeonBoss_Gohma", true},
-                         Case{"Enemy_DungeonBoss_Barinade_Jellyfish", true}, Case{"Enemy_DungeonBoss_Dodongo", false}}) {
+                         Case{"Enemy_DungeonBoss_Barinade_Jellyfish", true}, Case{"Enemy_DungeonBoss_Dodongo", false},
+                         // design-boss-sync-plus-0151 E1/H1: the other zero-life hits the design names (Barinade's arms,
+                         // Bongo Bongo's hands, Twinrova's sisters and her fused self), and the other steered bosses.
+                         Case{"Enemy_DungeonBoss_Barinade", true}, Case{"Enemy_DungeonBoss_BongoBongo_LeftHand", true},
+                         Case{"Enemy_DungeonBoss_BongoBongo_RightHand", true}, Case{"Enemy_DungeonBoss_Koume", true},
+                         Case{"Enemy_DungeonBoss_Kotake", true}, Case{"Enemy_DungeonBoss_Twinrova", true},
+                         Case{"Enemy_DungeonBoss_Volvagia", true}, Case{"Enemy_DungeonBoss_Ganon", true}}) {
         CAPTURE(k.name);
         CAPTURE(k.boss_field);
         Sync copy;
