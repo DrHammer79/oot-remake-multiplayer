@@ -116,6 +116,18 @@ inline constexpr double kMaxShiftM = 4.5;
 bool ShiftOnto(double eye[3], double target[3], const std::array<float, 3>& body, const std::array<float, 3>& link,
                bool event, double* moved = nullptr);
 
+// fix-form-swap-camera-again-0144 (owner rc-0144-7: "When I move as the form it doesn't follow smoothly"): with no ZL
+// hold, hidden Link stands kLeadM (0.35 m) ahead of the body along its CURRENT facing (or the aim), put from the body's
+// place a frame old. d = body - Link then carried that lead's swing on every turn and one frame's step on every start or
+// stop (owner log, navi chop frames: Link's offset turned by up to 0.14 m a frame on turns and went 0.18 -> 0.35 m at a
+// stop), and the shift put it into the view raw, past the game camera's own smoothing of Link's path. The forms caller
+// publishes the lead it put him at (CoopEnemyFormsGame::ViewLead: Link's place - the body place he was put from), and
+// the view is shifted from Link's place less that lead: d = the body's own step since the put, so the view follows the
+// body as the game's camera follows Link. None (a ZL hold: the lock-on view looks from Link where he stands), not
+// finite, or longer than kMaxLeadM (a stale value): Link's own place. Pure.
+inline constexpr float kMaxLeadM = 0.6f;
+std::array<float, 3> FollowRef(const std::array<float, 3>& link, const std::optional<std::array<float, 3>>& lead);
+
 // fix-form-lockon-camera-0144 (owner rc-0144-3: "When I lock on as a form and move, the camera glitches a lot like it
 // keeps resetting"): the shift above is enough for the game's follow camera, whose direction does not depend on where
 // Link stands. The game's LOCK-ON camera turns with Link's bearing to the target (it looks from behind him at it), and

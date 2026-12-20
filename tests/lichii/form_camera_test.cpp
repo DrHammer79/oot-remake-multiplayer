@@ -394,3 +394,22 @@ TEST_CASE("form camera P2: a lock-on keeps the stretch unless the ease fallback 
     g.Step(RadiusFor(big, false, true), false, 2 * kGlideMs + 4);
     CHECK(g.Step(RadiusFor(big, false, true), false, 3 * kGlideMs + 5).k == doctest::Approx(full.k));
 }
+
+TEST_CASE("form follow camera 0144: the view shifts by the body's own step, never Link's lead swing") {
+    const std::array<float, 3> link{10.35f, 0, 20};
+    // no lead (a ZL hold, no form): Link's own place
+    CHECK(FollowRef(link, std::nullopt) == link);
+    // lead 0.35 m +x: the place he was put from
+    const auto ref = FollowRef(link, std::array<float, 3>{0.35f, 0, 0});
+    CHECK(ref[0] == doctest::Approx(10.0f));
+    CHECK(ref[2] == doctest::Approx(20.0f));
+    // the facing turns 90 deg between two frames, the body still: the old shift moved the view 0.49 m, the new one 0
+    const std::array<float, 3> body{10, 0, 20};
+    double e1[3] = {0, 2, 0}, t1[3] = {0, 1, 5}, e2[3] = {0, 2, 0}, t2[3] = {0, 1, 5};
+    REQUIRE(ShiftOnto(e1, t1, body, FollowRef({10.35f, 0, 20}, std::array<float, 3>{0.35f, 0, 0}), false));
+    REQUIRE(ShiftOnto(e2, t2, body, FollowRef({10, 0, 20.35f}, std::array<float, 3>{0, 0, 0.35f}), false));
+    for (int i = 0; i < 3; ++i) CHECK(e1[i] == doctest::Approx(e2[i]));
+    // a stale or bad lead: Link's own place
+    CHECK(FollowRef(link, std::array<float, 3>{2.25f, 0, 0}) == link);
+    CHECK(FollowRef(link, std::array<float, 3>{std::numeric_limits<float>::quiet_NaN(), 0, 0}) == link);
+}

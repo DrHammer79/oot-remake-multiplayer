@@ -182,6 +182,14 @@ bool ShiftOnto(double eye[3], double target[3], const std::array<float, 3>& body
     return true;
 }
 
+std::array<float, 3> FollowRef(const std::array<float, 3>& link, const std::optional<std::array<float, 3>>& lead) {
+    if (!lead) return link;
+    const auto& l = *lead;
+    if (!std::isfinite(l[0]) || !std::isfinite(l[1]) || !std::isfinite(l[2])) return link;
+    if (!(std::sqrt(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]) <= kMaxLeadM)) return link;
+    return {link[0] - l[0], link[1] - l[1], link[2] - l[2]};
+}
+
 bool TurnOnto(double eye[3], double target[3], const std::array<float, 3>& body, const std::array<float, 3>& link,
               const std::array<float, 3>& lock, bool event, double* turned_deg) {
     if (event || eye == nullptr || target == nullptr) {

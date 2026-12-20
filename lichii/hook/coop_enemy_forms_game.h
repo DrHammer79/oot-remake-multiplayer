@@ -309,5 +309,9 @@ std::optional<std::pair<std::uint64_t, std::uint64_t>> ViewActors() noexcept;
 // fix-form-lockon-camera-0144: our form's live lock-on target's actor this frame (0: none, no form); the view hook reads
 // its place and turns the game's lock-on view onto the body's bearing to it (CoopFormCamera::TurnOnto).
 std::uint64_t ViewLock() noexcept;
+// fix-form-swap-camera-again-0144: the lead our hidden Link was put at from the form's place this frame (his place - the
+// body place he was put from), with no ZL hold; none in a hold, with no form, or before a put. The view hook shifts from
+// Link's place less this (CoopFormCamera::FollowRef).
+std::optional<std::array<float, 3>> ViewLead() noexcept;
 
 }  // namespace CoopEnemyFormsGame
