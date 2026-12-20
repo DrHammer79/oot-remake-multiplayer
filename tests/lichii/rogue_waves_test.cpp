@@ -82,6 +82,23 @@ TEST_CASE("rogue waves: life and damage percents, capped") {
     CHECK(rw::DamagePct(200) == 400);
 }
 
+TEST_CASE("rogue waves: fix-trial-guards-idle-0144: the rail guard Moblin is never in a wave") {
+    const auto* moblin = rw::FindKind("Moblin");
+    REQUIRE(moblin != nullptr);
+    CHECK_FALSE(rw::InPlan(*moblin));
+    const auto index = rw::IndexOf("Enemy_Moblin");
+    REQUIRE(index.has_value());
+    for (std::uint64_t seed = 0; seed < 40; ++seed) {
+        for (unsigned w = 1; w <= 30; ++w) {
+            for (unsigned p = 1; p <= 4; ++p) {
+                for (const auto& m : rw::Plan(seed, w, p)) {
+                    CHECK(m.kind != *index);
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("rogue waves: experience and kind names") {
     const auto* moblin = rw::FindKind("Moblin");
     REQUIRE(moblin != nullptr);
