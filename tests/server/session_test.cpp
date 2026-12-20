@@ -16248,24 +16248,52 @@ TEST_CASE("steam ways: a probe with the path's key and a fresh serial is answere
   CHECK_FALSE(r.h.session.answer_probe(ask(p, 20)).has_value());
 }
 
-TEST_CASE("steam ways: a public or official game takes no STEAM_HERE and names no Steam guest, loopback is never the same network") {
+TEST_CASE("steam ways (Addendum 0151): a public game offers STEAM_PATH and guest links, an official one takes no claim yet, loopback is never the same network") {
   for (const bool dedicated : {false, true}) {
     CAPTURE(dedicated);
     SessionConfig c;
     c.dedicated = dedicated;
     WaysRoom r(c);
-    if (!dedicated) r.h.session.set_join_password(public_join_password("room-1"));   // (a public game)
-    r.h.session.set_steam_host(kMemberHost);
+    if (!dedicated) {
+      r.h.session.set_join_password(public_join_password("room-1"));   // (a public game with a hosting player)
+      r.h.session.set_steam_host(kMemberHost);                         // (its host's helper said ME)
+    }   // (the official game: no host helper, so no host member ever)
     r.h.receive(2, SteamHere{kMemberA}, kChannelSession);
     r.h.receive(3, SteamHere{kMemberB}, kChannelSession);
     for (ConnectionId id = 2; id <= 3; ++id) r.h.receive(id, sample_at("Field", 0.0f), kChannelPlayerSamples);
     r.h.run(250'000);
-    CHECK(messages_to<SteamPath>(r.h, 2).empty());
-    CHECK(messages_to<PeerOffer>(r.h, 2).empty());
-    CHECK(r.h.session.take_steam_orders().empty());
-    CHECK(r.h.session.stats().steam_here_ignored == 2);
-    // Two guests who both came in through the host's Steam link (friends of the host, strangers to each other): no
-    // offer names them to each other either. The same two in a private game are offered a link.
+    // The official game: no guest's helper can have a link port there yet, so it takes no claim (no Steam id for nothing).
+    CHECK(r.h.session.stats().steam_here_ignored == (dedicated ? 2u : 0u));
+    if (dedicated) {
+      CHECK(messages_to<SteamPath>(r.h, 2).empty());
+      CHECK(messages_to<SteamPath>(r.h, 3).empty());
+      CHECK(r.h.session.take_steam_orders().empty());
+      CHECK(r.h.session.stats().steam_paths == 0);
+    } else {
+      REQUIRE(messages_to<SteamPath>(r.h, 2).size() == 1);
+      CHECK(messages_to<SteamPath>(r.h, 2)[0].member == kMemberHost);
+      REQUIRE(messages_to<SteamPath>(r.h, 3).size() == 1);
+      CHECK(r.h.session.take_steam_orders() ==
+            std::vector<Session::SteamOrder>{{true, kMemberA}, {true, kMemberB}});
+    }
+    // Two guests with Steam in one place: a guest link by their claims, in both (none in the official game yet).
+    const auto to_a = messages_to<PeerOffer>(r.h, 2), to_b = messages_to<PeerOffer>(r.h, 3);
+    if (dedicated) {
+      CHECK(to_a.empty());
+      CHECK(to_b.empty());
+    } else {
+      REQUIRE(to_a.size() == 1);
+      REQUIRE(to_b.size() == 1);
+      CHECK(to_a[0].member == kMemberB);
+      CHECK(to_b[0].member == kMemberA);
+    }
+    CHECK(messages_to<PeerOffer>(r.h, 1).empty());
+    for (const std::string& line : r.logs) {   // (no address or member id in any log line)
+      CAPTURE(line);
+      for (const std::uint64_t m : {kMemberA, kMemberB, kMemberHost}) CHECK(line.find(std::to_string(m)) == std::string::npos);
+      for (const char* bad : {"127.0.0.1", "25.1.2.3", "40404", "52003"}) CHECK(line.find(bad) == std::string::npos);
+    }
+    // Two guests who both came in through the host's Steam link: offered a link in a private, public or official game.
     for (const bool open : {true, false}) {
       CAPTURE(open);
       SessionConfig k;
@@ -16279,8 +16307,8 @@ TEST_CASE("steam ways: a public or official game takes no STEAM_HERE and names n
       h.session.set_steam_member(52002, kMemberB);
       for (ConnectionId id = 2; id <= 3; ++id) h.receive(id, sample_at("Field", 0.0f), kChannelPlayerSamples);
       h.run(250'000);
-      CHECK(messages_to<PeerOffer>(h, 2).size() == (open ? 0u : 1u));
-      CHECK(messages_to<PeerOffer>(h, 3).size() == (open ? 0u : 1u));
+      CHECK(messages_to<PeerOffer>(h, 2).size() == 1u);
+      CHECK(messages_to<PeerOffer>(h, 3).size() == 1u);
     }
   }
   // A Steam helper's port is 127.0.0.1: never a "same network" address (no join without the password through it).

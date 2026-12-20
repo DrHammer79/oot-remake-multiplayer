@@ -118,7 +118,8 @@ struct SessionConfig {
   // Steam guest links (design-steam-relay-0144 phase 5, design-direct-links-0142 r4): two guests who both joined
   // through the host's Steam link (set_steam_member named their 127.0.0.1 ports) and are in one place are offered a
   // link of their own for PLAYER_SAMPLE, PLAYER_POSE and NAVI_SAMPLE (PEER_OFFER: a Steam member id, never an
-  // address). Nobody else is ever offered one, and nobody in a public or official game (steam_ways_allowed). Off: no offer.
+  // address). Nobody else is ever offered one; public games too (Addendum 0151), the official one not yet (no guest link port
+  // there: on_steam_here). Off: no offer.
   bool steam_links = true;
   // Steam ways phase 2 (design-direct-connection-0144 4.4 "Reconnect"): a player with a Steam way whose connection was
   // LOST (timed out, not left, kicked or banned) stays EXPECTed by the host's helper this long, so its game can join
@@ -788,7 +789,7 @@ struct Stats {
   std::uint64_t peer_ends = 0;
   std::uint64_t peer_link_skipped = 0;
   std::uint64_t peer_link_dropped = 0;
-  // Steam ways (design-direct-connection-0144): STEAM_PATHs sent, STEAM_HEREs not taken (a public game, a seat, an id
+  // Steam ways (design-direct-connection-0144): STEAM_PATHs sent, STEAM_HEREs not taken (a seat, an id
   // another player or the host has), way probes answered and probes that got nothing (unknown path, bad MAC, old).
   std::uint64_t steam_paths = 0;
   std::uint64_t steam_here_ignored = 0;
@@ -2056,7 +2057,6 @@ class Session {
   std::vector<SteamOrder> steam_orders_;
   std::map<std::uint64_t, std::uint64_t> steam_holds_;   // member -> until (steam_rejoin_hold_us)
   std::optional<std::uint16_t> steam_way_port_of(const Connection& c) const;
-  bool steam_ways_allowed() const;
   void on_steam_here(ConnectionId id, Connection& c, const protocol::SteamHere& m);
   void offer_steam_path(ConnectionId id, Connection& c);
   void review_peer_links();

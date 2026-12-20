@@ -3,7 +3,6 @@
 #include <utility>
 #include <vector>
 
-#include "coop/protocol/join_password.hpp"
 
 namespace CoopSteamLink {
 
@@ -25,10 +24,10 @@ std::uint64_t MeLine(const std::string& line) {
 }
 }  // namespace
 
-bool WayForGame(std::string_view password) { return !coop::protocol::is_public_join_password(password); }
+bool WayForGame(const char* steam_switch) { return SteamOn(steam_switch); }
 
-bool WayForStart(std::string_view server, std::string_view password, bool join_helper) {
-    if (server.empty() || !WayForGame(password)) return false;
+bool WayForStart(std::string_view server, bool join_helper, const char* steam_switch) {
+    if (server.empty() || !WayForGame(steam_switch)) return false;
     std::string host(server);
     for (char& c : host) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
     const bool this_pc = host == "localhost" || host.rfind("127.", 0) == 0;

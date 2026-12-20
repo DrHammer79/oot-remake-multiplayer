@@ -161,16 +161,19 @@ reaches anyone: Valve's relays carry the game between the PCs.
   but nobody new gets in until you host again. A friend who is Invisible on Steam, or has Steam closed, does not see it.
   Host.bat does not host it (`friends_only = on` in `coop-options.ini`): host from the game's Multiplayer menu.
 
-**The quicker way, by itself** (private games): joined with an invite code, a room name or an address, and both of you
-have Steam open? Your game then measures the way through Steam beside the one you joined by, and uses the quicker one. If
-one of them drops, the game goes on over the other. Two guests with Steam in the same place also send their movements
-straight to each other through Steam instead of through the host. Nothing to turn on, and no address is shared; the
-programs of players linked this way know each other's Steam id (the public profile number), which the game never shows.
-Without Steam everything works as before.
+**Steam first, by itself**: joined by a room name or from Public games, and both of you have Steam open? Once you are
+in, your game opens a second way to the host through Steam and plays over it; the room on the relay stays connected
+beside it. If Steam gets worse or stops (Steam closed, a lost line), play goes on over the relay by itself, and back
+over Steam once it is good again. Joined with an invite code, an address or on the same home network, your game keeps
+that straight way first and uses Steam only when it is quicker. Two guests with Steam in the same place also send their
+movements straight to each other through Steam instead of through the host. Nothing to turn on, and no address is
+shared. The official public game has no host with Steam: play there stays on the relay. Without Steam everything works
+as before.
 
-**Public games and the official public game** never do this, and no setting turns it on there: your game tells nobody in
-them your Steam id, so strangers never learn it. Only if you join a friend's public game through Steam yourself (Friends,
-or their Steam code) does Steam show you to that friend and to their other friends who came in the same way.
+**What it costs**: in any game, public ones too, the games of players who both have Steam open learn each other's Steam
+id (the number of your public Steam profile, not your address). The game never shows it, but a changed program could
+read it, so a stranger in a public game could find your Steam profile. To avoid that, set `LICHII_COOP_STEAM = off`:
+you then play over the relay as before (and have no Steam code).
 
 What you need:
 
@@ -180,8 +183,8 @@ What you need:
   when the library is missing, as in a test kit: install Spacewar once from Steam, `steam://install/480`.)
 - Steam's library in the kit (`steam_api64.dll`; Linux: `libsteam_api.so`) is Valve's, shipped under the Steamworks SDK
   agreement; only the separate Steam link (MIT) loads it, never the co-op module.
-- Your Steam friends see you "Playing Spacewar" while you host, while you are in a private game (however you joined it) or
-  in one you joined through Steam, and while you look at the Friends list (or the title's Browse games). It ends with the
+- Your Steam friends see you "Playing Spacewar" while you host, while you are in a game (however you joined it, public
+  ones too), and while you look at the Friends list (or the title's Browse games). It ends with the
   session, or about 15 seconds after the list closes.
 - `LICHII_COOP_STEAM = off` in the kit's `coop-options.ini` turns it all off: no Steam rows, nothing of Steam starts.
 
