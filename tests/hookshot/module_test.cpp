@@ -308,7 +308,7 @@ void FakeMicChoose(const char*) {}
 }  // namespace
 
 TEST_CASE("hookshot: the voice header in patch 0009 is hookshot/src's") {
-    const std::string patch = V4("0023-coop-v4-voice.patch");   // (v3 0009 + 0033 on v4)
+    const std::string patch = V4("0023-coop-v4-voice.patch");   // (v3 0009 on v4)
     CHECK(NewFile(patch, "host/hos_coop_voice.h") == VoiceHeaderBefore0044());   // (key_held: v4 0044 only)
     // The mixer's hunk and the module's exports it looks for.
     CHECK(patch.find("hos_coop_voice_mix(ch, vn, FRAME);") != std::string::npos);
@@ -2698,39 +2698,23 @@ TEST_CASE("hookshot: every switch of the save folder marks the game's save list 
 }
 
 // Row 156 (three crashes, 0xc0000005 in SDL_GetAudioStreamAvailable on the thread reading the co-op voice's microphone):
-// Longshot's rec_ready (host/hos_sdl.c) called SDL_InitSubSystem(SDL_INIT_AUDIO) for every microphone list and open and
-// never quit it. SDL3 counts those calls in 8 bits: the 256th wrapped the count to 0 and the next call restarted SDL's
-// audio, destroying every SDL_AudioStream (the open microphones' too), which nn_audio_in.c then read freed. Patch 0033
-// starts SDL's audio once, under a lock of its own; a failed start (SDL leaves it uncounted) is tried again.
-TEST_CASE("hookshot: SDL's audio is started once for the microphones, not at every list and open (patch 0033)") {
-    const std::string patch = V4("0023-coop-v4-voice.patch");   // (v3 0033 on Longshot 4, with the voice)
+// Longshot's rec_ready (host/hos_sdl.c) started SDL's audio for every microphone list and open; SDL3 counts those starts
+// in 8 bits, so the 256th wrapped to 0 and the next restarted SDL's audio, destroying the open microphones' streams.
+// v3 patch 0033 started it once. Longshot v4.2.0's own hos_sdl_init starts each subsystem once under its lock (its
+// `started` mask), so patches-v4 0023 no longer carries 0033 (patch-0023-dead-on-v420-0144): no patch may change that.
+TEST_CASE("hookshot: SDL's audio is started once by Longshot 4.2's own hos_sdl_init, no patch starts it again") {
+    const std::string patch = V4("0023-coop-v4-voice.patch");
     REQUIRE_FALSE(patch.empty());
-    const std::string sdl = PatchedCode(patch, "host/hos_sdl.c");
-    REQUIRE_FALSE(sdl.empty());
-    const auto has = [&sdl](const char* code) { return sdl.find(Squashed(code)) != std::string::npos; };
-    // The old line, which counted one more start at every call, is gone.
-    CHECK(patch.find("\n-    return rec.ok && hos_sdl_init(HOS_SDL_AUDIO);\n") != std::string::npos);
-    CHECK_FALSE(has("return rec.ok && hos_sdl_init(HOS_SDL_AUDIO);"));
-    // Once, remembered, and under the lock (the lists come from the menu's and the module's threads).
-    CHECK(has("int audio_on;"));
-    CHECK(has("static SRWLOCK rec_lock = SRWLOCK_INIT;"));
-    const auto lock = sdl.find(Squashed("AcquireSRWLockExclusive(&rec_lock); if (!rec.tried) {"));
-    const auto start = sdl.find(Squashed("if (rec.ok && !rec.audio_on) rec.audio_on = hos_sdl_init(HOS_SDL_AUDIO);"));
-    const auto unlock = sdl.find(Squashed("const int ready = rec.ok && rec.audio_on; ReleaseSRWLockExclusive(&rec_lock); return ready;"));
-    REQUIRE(lock != std::string::npos);
-    REQUIRE(start != std::string::npos);
-    REQUIRE(unlock != std::string::npos);
-    CHECK(lock < start);
-    CHECK(start < unlock);
-    // No other patch starts SDL's audio from the host's code: one counted start for the microphones.
+    CHECK(patch.find("diff --git a/host/hos_sdl.c") == std::string::npos);
     for (const auto& entry : std::filesystem::directory_iterator(kRepo / "hookshot" / "patches-v4")) {
         const std::string text = ReadFile(entry.path());
-        for (auto at = text.find("\n+"); at != std::string::npos; at = text.find("\n+", at + 1)) {
+        for (auto at = text.find('\n'); at != std::string::npos; at = text.find('\n', at + 1)) {
             const std::string line = text.substr(at + 1, text.find('\n', at + 1) - at - 1);
-            if (line.find("hos_sdl_init(HOS_SDL_AUDIO)") != std::string::npos) {
-                CHECK(entry.path().filename().string() == "0023-coop-v4-voice.patch");
-                CHECK(line.find("!rec.audio_on") != std::string::npos);
-            }
+            if (line.empty() || (line[0] != '+' && line[0] != '-') || line.rfind("+++", 0) == 0 || line.rfind("---", 0) == 0)
+                continue;
+            INFO(entry.path().filename().string() << ": " << line);
+            CHECK(line.find("hos_sdl_init(") == std::string::npos);
+            CHECK(line.find("SDL_InitSubSystem") == std::string::npos);
         }
     }
 }
