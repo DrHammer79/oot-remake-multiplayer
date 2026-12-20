@@ -16248,7 +16248,7 @@ TEST_CASE("steam ways: a probe with the path's key and a fresh serial is answere
   CHECK_FALSE(r.h.session.answer_probe(ask(p, 20)).has_value());
 }
 
-TEST_CASE("steam ways (Addendum 0151): a public game offers STEAM_PATH and guest links, an official one takes no claim yet, loopback is never the same network") {
+TEST_CASE("steam ways (Addendum 0151): a public game offers STEAM_PATH and guest links, an official one guest links only, loopback is never the same network") {
   for (const bool dedicated : {false, true}) {
     CAPTURE(dedicated);
     SessionConfig c;
@@ -16262,8 +16262,7 @@ TEST_CASE("steam ways (Addendum 0151): a public game offers STEAM_PATH and guest
     r.h.receive(3, SteamHere{kMemberB}, kChannelSession);
     for (ConnectionId id = 2; id <= 3; ++id) r.h.receive(id, sample_at("Field", 0.0f), kChannelPlayerSamples);
     r.h.run(250'000);
-    // The official game: no guest's helper can have a link port there yet, so it takes no claim (no Steam id for nothing).
-    CHECK(r.h.session.stats().steam_here_ignored == (dedicated ? 2u : 0u));
+    CHECK(r.h.session.stats().steam_here_ignored == 0);
     if (dedicated) {
       CHECK(messages_to<SteamPath>(r.h, 2).empty());
       CHECK(messages_to<SteamPath>(r.h, 3).empty());
@@ -16276,17 +16275,12 @@ TEST_CASE("steam ways (Addendum 0151): a public game offers STEAM_PATH and guest
       CHECK(r.h.session.take_steam_orders() ==
             std::vector<Session::SteamOrder>{{true, kMemberA}, {true, kMemberB}});
     }
-    // Two guests with Steam in one place: a guest link by their claims, in both (none in the official game yet).
+    // Two guests with Steam in one place: a guest link by their claims, in both.
     const auto to_a = messages_to<PeerOffer>(r.h, 2), to_b = messages_to<PeerOffer>(r.h, 3);
-    if (dedicated) {
-      CHECK(to_a.empty());
-      CHECK(to_b.empty());
-    } else {
-      REQUIRE(to_a.size() == 1);
-      REQUIRE(to_b.size() == 1);
-      CHECK(to_a[0].member == kMemberB);
-      CHECK(to_b[0].member == kMemberA);
-    }
+    REQUIRE(to_a.size() == 1);
+    REQUIRE(to_b.size() == 1);
+    CHECK(to_a[0].member == kMemberB);
+    CHECK(to_b[0].member == kMemberA);
     CHECK(messages_to<PeerOffer>(r.h, 1).empty());
     for (const std::string& line : r.logs) {   // (no address or member id in any log line)
       CAPTURE(line);
