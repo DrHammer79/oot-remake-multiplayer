@@ -334,14 +334,6 @@ std::optional<CoopPuppet::Call> WeaponLook(State& s, CoopPuppet::Guest& guest) {
     return c;
 }
 
-// (lock held) No Link-side call: the weapon look's next call, else the upgrade looks' (aura P1).
-std::optional<CoopPuppet::Call> LookOrAura(State& s, CoopPuppet::Guest& guest, const Here& here) {
-    if (auto c = WeaponLook(s, guest)) {
-        return c;
-    }
-    return AuraStep(s, guest, here);
-}
-
 // (lock held) The Link-side rows' next call, else the weapon look's.
 std::optional<CoopPuppet::Call> WorkOrLook(State& s, CoopPuppet::Guest& guest) {
     if (auto c = Work(s, guest)) {
@@ -455,7 +447,10 @@ std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here)
     }
     if (!s.loadout.Busy() && s.jobs.empty() && !s.doing) {
         PublishMods(s.loadout);
-        return LookOrAura(s, guest, here);  // (no Link-side row: weapon look, else upgrade looks / kill ours)
+        if (auto c = WeaponLook(s, guest)) {  // (no Link-side row: the weapon look, when wanted)
+            return c;
+        }
+        return AuraStep(s, guest, here);  // (rows gone: what still plays of ours is killed)
     }
     std::optional<rl::Vitals> vitals;
     if (s.link != 0 && !here.hold.loading) {
@@ -502,7 +497,10 @@ std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here)
     }
     if (s.block == 0) {
         if (s.jobs.empty() && !s.doing) {
-            return LookOrAura(s, guest, here);  // nothing to show: no memory asked (unless the weapon look wants it)
+            if (auto c = WeaponLook(s, guest)) {  // nothing to show: no memory asked (unless the weapon look wants it)
+                return c;
+            }
+            return AuraStep(s, guest, here);
         }
         CoopPuppet::Call c;
         c.function = s.main + CoopPuppet::addr::kMalloc;
