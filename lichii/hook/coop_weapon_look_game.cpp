@@ -4,12 +4,18 @@
 // users and states read here, the calls run by the Link-side rows' caller (coop_rogue_effects_link_game.cpp) in its block.
 // Phase 2: the drawn sword (any of the five sword actors) plays one key a lane (element, Edge, Powder) on its own user.
 // Phase 4: every held piece of design 4.5 (hammer, shield, boomerang, hookshot, slingshot, the stick's pack keys).
+// Phase 5: our thrown and shot things and the Effect Runner's made actors (NoteShot): each key started once on the
+// thing's own user as it is made (wl::ShotLooks), in the same block (one more handle, kShotHandle).
 #include "coop_weapon_look.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <tuple>
+#include <vector>
 
 #include "common/logging.h"
 #include "coop_burn_look.h"
@@ -91,6 +97,9 @@ struct Held {
 
 struct State {
     std::array<wl::Look, kLooks> looks;
+    wl::ShotLooks shots;         // phase 5
+    bool shot = false;           // the pending call is the things' (else looks[at]'s)
+    std::uint64_t shot_user = 0;  // the thing's user its search was made on (its emit checks it is still that one)
     std::size_t at = 0;          // the look of the pending call
     std::uint64_t base = 0;
     std::uint64_t main = 0;
@@ -98,6 +107,18 @@ struct State {
 };
 State g_state;  // (the calc thread only, under the Link-side caller's lock)
 std::atomic<bool> g_busy{false};
+
+// Phase 5: the things noted by any thread, taken in by Next; the Runner's made ones kept for the spawn sync.
+struct Noted {
+    std::uint64_t actor = 0;
+    CoopProjectiles::Kind kind = CoopProjectiles::Kind::bomb;
+    std::uint8_t bits = 0;
+    std::uint64_t now_ms = 0;
+};
+std::mutex g_noted_mutex;
+std::vector<Noted> g_noted;                                          // (g_noted_mutex)
+std::map<std::uint64_t, std::pair<std::uint8_t, std::uint64_t>> g_made;  // actor -> bits, seen (g_noted_mutex)
+std::atomic<bool> g_shots_wanted{false};  // a thing noted or a key of one still to start
 
 void Say(const std::string& line) { LOG_INFO(Core, "coop: rogue: {}", line); }
 
@@ -135,6 +156,18 @@ wl::Item FamilyOfPiece(std::string_view name, std::uint32_t weapon) {
     return wl::Item::none;
 }
 
+// An actor's ELink user and its resource accessor (0, 0: none now).
+std::pair<std::uint64_t, std::uint64_t> UserOf(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::uint64_t parts = 0, xlink = 0, user = 0, resource = 0, accessor = 0;
+    if (Read(guest, actor + sa::kActorParts, parts) && parts != 0 && Read(guest, parts + sa::kPartsXLink, xlink) &&
+        xlink != 0 && Read(guest, xlink + sa::kXLinkEffectUser, user) && user != 0 &&
+        Read(guest, user + sa::kUserResource, resource) && resource != 0 &&
+        Read(guest, resource + sa::kResourceAccessor, accessor) && accessor != 0) {
+        return {user, accessor};
+    }
+    return {0, 0};
+}
+
 // Our Link's piece 'actor': drawn, its effect user, a real fire on it (the stick's chemistry only).
 void ReadPiece(CoopPuppet::Guest& guest, std::uint64_t main, Held& r, bool stick) {
     wl::Piece& p = r.piece;
@@ -153,10 +186,14 @@ void ReadPiece(CoopPuppet::Guest& guest, std::uint64_t main, Held& r, bool stick
 // Our Link's held pieces (by name, as the item rows' read: CoopPvpNative::WeaponOf), in whichever hand slot; only
 // the pieces 'wanted' (bit per kPieces index) are read further.
 using Pieces = std::array<Held, kPieces.size()>;
-void ReadPieces(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link, unsigned wanted, Pieces& out) {
+using Hands = std::array<std::uint64_t, kHandSlots>;
+void ReadPieces(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link, unsigned wanted, Pieces& out,
+                Hands& hands) {
     out = Pieces{};
+    hands = Hands{};
     for (std::uint32_t slot = 0; slot < kHandSlots; ++slot) {
         const std::uint64_t piece = CoopObjects::HeldPiece(guest, link, slot);
+        hands[slot] = piece;
         if (piece == 0) continue;
         const std::string name = NameOf(guest, piece);
         const std::uint32_t weapon = CoopPvpNative::WeaponOf(name);
@@ -192,13 +229,35 @@ bool FreshHandle(CoopPuppet::Guest& guest, std::uint64_t at) {
 
 }  // namespace
 
-bool Busy() { return g_busy.load(std::memory_order_acquire); }
+bool Busy() { return g_busy.load(std::memory_order_acquire) || g_shots_wanted.load(std::memory_order_acquire); }
+
+void NoteShot(std::uint64_t actor, CoopProjectiles::Kind kind, std::uint8_t bits, std::uint64_t now_ms, bool made) {
+    if (actor == 0) return;
+    std::lock_guard lock(g_noted_mutex);
+    if (made) {
+        g_made[actor] = {bits, now_ms};
+        for (auto it = g_made.begin(); it != g_made.end();) {
+            it = now_ms > it->second.second + wl::ShotLooks::kForgetMs ? g_made.erase(it) : std::next(it);
+        }
+    }
+    if (bits == 0 && !g_shots_wanted.load(std::memory_order_acquire)) return;  // (nothing to dress, none under way)
+    if (g_noted.size() < 4 * wl::ShotLooks::kMax) g_noted.push_back({actor, kind, bits, now_ms});
+    g_shots_wanted.store(true, std::memory_order_release);
+}
+
+std::vector<std::pair<std::uint64_t, std::uint8_t>> MadeBits() {
+    std::lock_guard lock(g_noted_mutex);
+    std::vector<std::pair<std::uint64_t, std::uint8_t>> out;
+    out.reserve(g_made.size());
+    for (const auto& [actor, m] : g_made) out.emplace_back(actor, m.first);
+    return out;
+}
 
 bool Wanted(const wl::Wants& w) {
     for (const Slot& slot : kSlots) {
         if (!wl::KeysFor(slot.item, slot.lane, wl::PieceBits(w, slot.item, 0)).loop.empty()) return true;
     }
-    return Busy();
+    return Busy();  // (also a thing noted: phase 5)
 }
 
 namespace {
@@ -221,21 +280,65 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, std::uint64_t mai
         }
     }
     Pieces pieces;
-    ReadPieces(guest, main, link, wanted, pieces);
+    Hands hands;
+    ReadPieces(guest, main, link, wanted, pieces, hands);
+    {
+        std::vector<Noted> noted;
+        {
+            std::lock_guard lock(g_noted_mutex);
+            noted.swap(g_noted);
+        }
+        for (const Noted& n : noted) s.shots.Note(n.actor, n.kind, n.bits, n.now_ms);
+    }
     std::optional<wl::Ask> ask;
     const Held* r = nullptr;
-    for (std::size_t i = 0; i < kLooks && !ask; ++i) {
+    // A search's asset waits in the one room (kAsset) for its emit: that emit goes first, a look's or a thing's.
+    for (std::size_t i = 0; i < kLooks && !ask && !s.shots.Emitting(); ++i) {
+        if (!s.looks[i].Emitting()) continue;
+        const Slot& slot = kSlots[i];
+        r = &pieces[PieceIndex(slot.item)];
+        ask = s.looks[i].Next(slot.item, slot.lane, wl::PieceBits(wants, slot.item, r->weapon), r->piece, now_ms, Say);
+        if (ask) s.at = i;
+    }
+    for (std::size_t i = 0; i < kLooks && !ask && !s.shots.Emitting(); ++i) {
         const Slot& slot = kSlots[i];
         r = &pieces[PieceIndex(slot.item)];
         const std::uint8_t bits = wl::PieceBits(wants, slot.item, r->weapon);
         ask = s.looks[i].Next(slot.item, slot.lane, bits, r->piece, now_ms, Say);
         if (ask) s.at = i;
     }
+    s.shot = false;
+    std::uint64_t user = 0, accessor = 0;
+    if (ask) {
+        user = r->user;
+        accessor = r->accessor;
+    } else if ((ask = s.shots.Next(now_ms, hands, Say))) {
+        s.shot = true;
+        // Still that thing: present (state 4) and of its kind by name (a gone one's place may hold another actor).
+        std::uint32_t state = 0;
+        const auto* info = CoopProjectiles::Find(NameOf(guest, ask->actor));
+        const bool same = Read(guest, ask->actor + CoopPuppet::addr::kActorState, state) &&
+                          state == kActorStatePresent && info != nullptr &&
+                          s.shots.KindOf(ask->actor) == std::optional<wl::ShotKind>(info->kind);
+        if (same) std::tie(user, accessor) = UserOf(guest, ask->actor);
+        if (ask->op == wl::Op::emit && user != s.shot_user) user = 0;  // (gone or made again since its search)
+        if (user == 0) {
+            s.shots.Unreadable();  // (no user now: this key is not asked again for it)
+            ask.reset();
+        } else {
+            s.shot_user = user;
+        }
+    }
+    {
+        std::lock_guard lock(g_noted_mutex);
+        g_shots_wanted.store(s.shots.Busy() || !g_noted.empty(), std::memory_order_release);
+    }
     g_busy.store(AnyBusy(s), std::memory_order_release);
     if (!ask) return std::nullopt;
-    const std::uint64_t user = r->user, accessor = r->accessor;
     const std::uint64_t handle =
-        base + kHandles + kHandleSize * (2 * static_cast<std::uint64_t>(s.at) + static_cast<std::uint64_t>(ask->handle));
+        s.shot ? base + kShotHandle
+               : base + kHandles +
+                     kHandleSize * (2 * static_cast<std::uint64_t>(s.at) + static_cast<std::uint64_t>(ask->handle));
     CoopPuppet::Call c;
     switch (ask->op) {
     case wl::Op::find:
@@ -269,7 +372,11 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, std::uint64_t mai
     case wl::Op::none: break;
     }
     if (c.function == 0 || (ask->op != wl::Op::kill && user == 0)) {
-        s.looks[s.at].Dropped();  // (a write failed or no user now: asked again next frame)
+        if (s.shot) {
+            s.shots.Dropped();
+        } else {
+            s.looks[s.at].Dropped();  // (a write failed or no user now: asked again next frame)
+        }
         return std::nullopt;
     }
     s.pending = true;
@@ -280,7 +387,12 @@ void Finish(std::uint64_t result) {
     State& s = g_state;
     if (!s.pending) return;
     s.pending = false;
-    s.looks[s.at].Finish((result & 1) != 0, kSlots[s.at].item, Say);
+    if (s.shot) {
+        s.shots.Finish((result & 1) != 0, Say);
+        g_shots_wanted.store(true, std::memory_order_release);  // (Next settles it)
+    } else {
+        s.looks[s.at].Finish((result & 1) != 0, kSlots[s.at].item, Say);
+    }
     g_busy.store(AnyBusy(s), std::memory_order_release);
 }
 
@@ -288,7 +400,11 @@ void Dropped() {
     State& s = g_state;
     if (!s.pending) return;
     s.pending = false;
-    s.looks[s.at].Dropped();
+    if (s.shot) {
+        s.shots.Dropped();
+    } else {
+        s.looks[s.at].Dropped();
+    }
 }
 
 }  // namespace CoopWeaponLookGame

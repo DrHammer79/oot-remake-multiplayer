@@ -1580,7 +1580,7 @@ TEST_CASE("object samples carry the owner's boss action variations, component 24
     // The component header: u16 id 24 (little-endian) then u16 length; the one that is not in `without`.
     if (raw[i] == 24 && raw[i + 1] == 0 && raw.size() > without.size()) {
       Bytes probe = raw;
-      probe[i] = 40;  // an id no build knows yet (30 is the boss shooter's, 31 the model look's)
+      probe[i] = 200;  // an id no build knows yet (30 is the boss shooter's, 31 the model look's, 40 a shot's look)
       Message m;
       if (decode(probe, m) == Error::none && std::get<ObjectSample>(m) == older) {
         patched = true;
@@ -1836,8 +1836,8 @@ TEST_CASE("row 349: the look component carries the owner's hit flash and damage 
 
 TEST_CASE("an object sample needs its time component, and skips unknown ones") {
   Bytes b = must_encode(ObjectSample{0, test::kMadeId, 1, {}});
-  // Unknown component 40 with 2 bytes: skipped (30 is the boss shooter's, 31 the model look's).
-  put_u16(b, 40);
+  // Unknown component 200 with 2 bytes: skipped (30 is the boss shooter's, 31 the model look's, 40 a shot's look).
+  put_u16(b, 200);
   put_u16(b, 2);
   b.push_back(0xaa);
   b.push_back(0xbb);
@@ -5422,4 +5422,32 @@ TEST_CASE("mirror body: type 670, samples channel (off on the session one too), 
   bad = off;
   bad.place = {1.0f, 0.0f, 0.0f};
   CHECK(encode(Message{bad}, out) == Error::bad_value);  // and is nowhere
+}
+
+TEST_CASE("object spawns and samples carry a thing's Trial weapon look, component 40 (design-trial-weapon-looks-0144 P5)") {
+  CHECK(static_cast<int>(ObjectComponent::shot_look) == 40);
+  ObjectSpawn s{0, test::kMadeId, "NormalArrow", 0, {}};
+  s.state.time = {100, 1};
+  s.state.position = Vec3{1.0f, 2.0f, 3.0f};
+  const Bytes none = must_encode(s);
+  s.state.shot_look = std::uint8_t{0x1 | 0x4};  // frost + Edge
+  const Bytes bytes = must_encode(s);
+  CHECK(bytes.size() == none.size() + 4 + 1);
+  Message back;
+  REQUIRE(decode(bytes, back) == Error::none);
+  CHECK(std::get<ObjectSpawn>(back) == s);
+  REQUIRE(decode(none, back) == Error::none);  // (an older sender: none)
+  CHECK_FALSE(std::get<ObjectSpawn>(back).state.shot_look);
+  ObjectSample m{0, test::kMadeId, 2, {}};
+  m.state.time = {120, 2};
+  m.state.shot_look = std::uint8_t{0xb};  // storm + Powder
+  REQUIRE(decode(must_encode(m), back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == m);
+  // Only the four look bits.
+  Bytes raw = must_encode(m);
+  raw.back() = 0x10;
+  CHECK(decode_bytes(raw) == Error::bad_value);
+  m.state.shot_look = std::uint8_t{0x10};
+  Bytes out;
+  CHECK(encode(Message{m}, out) == Error::bad_value);
 }

@@ -377,6 +377,7 @@ TEST_CASE("weapon look P4: every item row has a piece or a named none, and every
     using CoopRogueArsenal::Kind;
     using CoopRogueArsenal::kRows;
     std::array<std::uint8_t, static_cast<std::size_t>(Item::effect) + 1> used{};
+    std::array<std::uint8_t, 8> shot_used{};  // by ShotKind
     int rows = 0;
     for (const auto& row : kRows) {
         if (row.kind != Kind::item) continue;
@@ -394,9 +395,38 @@ TEST_CASE("weapon look P4: every item row has a piece or a named none, and every
             CHECK(KeysFor(row.item, lane, bits).loop.empty());
             continue;
         }
+        // Phase 5: the things of its item wear the key too (an effect row: what its parent makes, or a named none).
+        if (family == Item::effect) {
+            const auto made = MadeKind(row.of);
+            CHECK((made.has_value() || !NoMade(row.of).empty()));
+            if (made) {
+                CHECK((ShotKeys(*made) & KeyBit(lane, bits)) != 0);
+                shot_used[static_cast<std::size_t>(*made)] |= KeyBit(lane, bits);
+            }
+            continue;
+        }
+        bool thing = false;
+        for (std::size_t k = 0; k < shot_used.size(); ++k) {
+            if (ShotItem(static_cast<ShotKind>(k)) != family) continue;
+            thing = true;
+            CHECK((ShotKeys(static_cast<ShotKind>(k)) & KeyBit(lane, bits)) != 0);
+            shot_used[k] |= KeyBit(lane, bits);
+        }
+        if (PackKeys(family) == 0) {  // (no held piece: the bow, bombs, nuts wear it on the thing only)
+            CHECK(thing);
+            continue;
+        }
         const Keys keys = KeysFor(row.item, lane, bits);
         CHECK_FALSE(keys.loop.empty());
         used[static_cast<std::size_t>(family)] |= KeyBit(lane, bits);
+    }
+    // Every thing's pack key is one some row asks for (the boomerang's user is the held piece's: its keys).
+    for (std::size_t k = 0; k < shot_used.size(); ++k) {
+        const auto kind = static_cast<ShotKind>(k);
+        CAPTURE(k);
+        CHECK(ShotKeys(kind) == (kind == ShotKind::boomerang ? PackKeys(Item::boomerang)
+                                 : kind == ShotKind::hook_long ? shot_used[static_cast<std::size_t>(ShotKind::hook)]
+                                                               : shot_used[k]));
     }
     CHECK(rows > 40);
     for (const Item family : {Item::sword, Item::hammer, Item::stick, Item::shield, Item::boomerang, Item::hookshot,
@@ -461,4 +491,139 @@ TEST_CASE("weapon look P4: Glacier Hammer drawn: search + emit Coop_Look_Frost o
     look.Finish(true, Item::hammer, say);
     CHECK_FALSE(look.On());
     CHECK(lines.back().find("hammer frost off (put away)") != std::string::npos);
+}
+
+// ---------------------------------------------------------------- phase 5: thrown and shot things
+namespace {
+struct ShotRun {
+    ShotLooks shots;
+    std::vector<std::string> lines;
+    std::uint64_t now = 5000;
+    std::array<std::uint64_t, 8> hands{};
+    Say say = [this](const std::string& l) { lines.push_back(l); };
+    std::optional<Ask> Next() { return shots.Next(now, hands, say); }
+};
+}  // namespace
+
+TEST_CASE("weapon look P5: N4 / N5 settled in the table: each thing's own user, the tip apart from the hand") {
+    CHECK(ShotItem(ShotKind::arrow) == Item::bow);
+    CHECK(ShotItem(ShotKind::seed) == Item::slingshot);
+    CHECK(ShotItem(ShotKind::bombchu) == Item::bombs);
+    CHECK(ShotItem(ShotKind::nut) == Item::nuts);
+    CHECK(ShotItem(ShotKind::hook_long) == Item::hookshot);
+    CHECK(ShotKeys(ShotKind::boomerang) == PackKeys(Item::boomerang));  // (one user: the hand's keys fly)
+    CHECK(ShotKeys(ShotKind::nut) == kKeyStorm);                       // (Thunder Nut only)
+    CHECK(ShotKeyBits(ShotKind::nut, BitsOf(Element::frost)) == 0);
+    CHECK(ShotKeyBits(ShotKind::arrow, BitsOf(Element::storm) | kPowderBit) == (kKeyStorm | kKeyPowder));
+    CHECK(MadeKind("bomb_bloom") == std::optional<ShotKind>(ShotKind::bomb));
+    CHECK_FALSE(MadeKind("megaton_tremor"));
+    CHECK_FALSE(NoMade("megaton_tremor").empty());
+    for (const Item i : {Item::bow, Item::bombs, Item::nuts, Item::effect}) CHECK(NoPiece(i).empty());
+}
+
+TEST_CASE("weapon look P5: a frost arrow made: search + emit Coop_Look_Frost once, then nothing") {
+    ShotRun r;
+    r.shots.Note(0x700, ShotKind::arrow, BitsOf(Element::frost), r.now);
+    auto a = r.Next();
+    REQUIRE(a);
+    CHECK(a->op == Op::search);
+    CHECK(a->key == "Coop_Look_Frost");
+    CHECK(a->actor == 0x700);
+    r.shots.Finish(true, r.say);
+    CHECK(r.shots.Emitting());
+    a = r.Next();
+    REQUIRE(a);
+    CHECK(a->op == Op::emit);
+    r.shots.Finish(false, r.say);
+    CHECK_FALSE(r.shots.Busy());
+    for (int i = 0; i < 5; ++i) {  // seen again each walk: started once
+        r.now += 33;
+        r.shots.Note(0x700, ShotKind::arrow, BitsOf(Element::frost), r.now);
+        CHECK_FALSE(r.Next());
+    }
+    CHECK(r.lines.size() == 1);
+    CHECK(r.lines[0].find("arrow wears Coop_Look_Frost") != std::string::npos);
+}
+
+TEST_CASE("weapon look P5: a bomb with frost + Edge + Powder: three keys, one at a time, no row: nothing") {
+    ShotRun r;
+    r.shots.Note(0x800, ShotKind::bomb, 0, r.now);
+    CHECK_FALSE(r.Next());
+    CHECK_FALSE(r.shots.Busy());
+    r.shots.Note(0x800, ShotKind::bomb, BitsOf(Element::frost) | kEdgeBit | kPowderBit, r.now);  // (bits came late)
+    std::vector<std::string> keys;
+    for (int i = 0; i < 3; ++i) {
+        auto a = r.Next();
+        REQUIRE(a);
+        REQUIRE(a->op == Op::search);
+        keys.emplace_back(a->key);
+        r.shots.Finish(true, r.say);
+        a = r.Next();
+        REQUIRE(a);
+        CHECK(a->op == Op::emit);
+        r.shots.Finish(false, r.say);
+    }
+    CHECK(keys == std::vector<std::string>{"Coop_Look_Frost", "Coop_Look_Edge", "Coop_Look_Powder"});
+    CHECK_FALSE(r.Next());
+}
+
+TEST_CASE("weapon look P5: an old pack's user without the key is refused once for that thing") {
+    ShotRun r;
+    r.shots.Note(0x900, ShotKind::seed, kEdgeBit, r.now);
+    auto a = r.Next();
+    REQUIRE(a);
+    r.shots.Finish(false, r.say);
+    CHECK_FALSE(r.Next());
+    CHECK(r.lines.size() == 1);
+    CHECK(r.lines[0].find("refused") != std::string::npos);
+}
+
+TEST_CASE("weapon look P5: the boomerang: in the hand it is the hand's look's, thrown: find first (N4)") {
+    ShotRun r;
+    r.hands[2] = 0xa00;
+    r.shots.Note(0xa00, ShotKind::boomerang, BitsOf(Element::frost), r.now);
+    CHECK_FALSE(r.Next());  // (in the hand: the hand's look)
+    CHECK_FALSE(r.shots.Busy());
+    r.hands[2] = 0;  // thrown
+    auto a = r.Next();
+    REQUIRE(a);
+    CHECK(a->op == Op::find);
+    CHECK(a->key == "Coop_Look_Frost");
+    r.shots.Finish(true, r.say);  // the hand's key flew with it
+    CHECK_FALSE(r.Next());
+    // Caught and thrown again: looked at again; this time nothing plays: started.
+    r.hands[0] = 0xa00;
+    r.now += 33;
+    r.shots.Note(0xa00, ShotKind::boomerang, BitsOf(Element::frost), r.now);
+    CHECK_FALSE(r.Next());
+    r.hands[0] = 0;
+    a = r.Next();
+    REQUIRE(a);
+    CHECK(a->op == Op::find);
+    r.shots.Finish(false, r.say);
+    a = r.Next();
+    REQUIRE(a);
+    CHECK(a->op == Op::search);
+    r.shots.Finish(true, r.say);
+    a = r.Next();
+    REQUIRE(a);
+    CHECK(a->op == Op::emit);
+}
+
+TEST_CASE("weapon look P5: a thing gone is forgotten, one seen long ago gets no new start, a dropped call is asked again") {
+    ShotRun r;
+    r.shots.Note(0xb00, ShotKind::arrow, kEdgeBit, r.now);
+    auto a = r.Next();
+    REQUIRE(a);
+    r.shots.Dropped();  // (the call was not made)
+    a = r.Next();
+    REQUIRE(a);
+    CHECK(a->op == Op::search);
+    r.shots.Finish(true, r.say);
+    r.now += ShotLooks::kForgetMs + 1;  // gone before its emit
+    CHECK_FALSE(r.Next());
+    CHECK_FALSE(r.shots.Any());
+    r.shots.Note(0xc00, ShotKind::arrow, kEdgeBit, r.now);
+    r.now += ShotLooks::kFreshMs + 1;  // not seen since: no start on what may be gone
+    CHECK_FALSE(r.Next());
 }
