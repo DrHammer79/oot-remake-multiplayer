@@ -2534,3 +2534,26 @@ TEST_CASE("form player lock-on 0144: RowsForYaw is ef::FacingDeg's inverse, Hold
     CHECK(ViewTurnDeg(0.1f, 0.5f) == doctest::Approx(22.918f).epsilon(0.001));
     CHECK(ViewTurnDeg(3.1f, -3.1f) == doctest::Approx(4.738f).epsilon(0.01));  // across the wrap
 }
+
+TEST_CASE("form swap camera 0144: with no live lock the hold faces nobody and stands Link on a steady line") {
+    const std::array<float, 3> lock{1, 0, 9}, near{2, 0, 2}, face{-4, 0, 0};
+    // rows: the live lock's target only
+    CHECK(HoldFaceTarget(true, lock) == std::optional(lock));
+    CHECK(HoldFaceTarget(false, lock) == std::nullopt);
+    // place: live lock, else the one up close ahead, else the hold player, else none
+    CHECK(HoldPlaceTarget(true, lock, near, face) == std::optional(lock));
+    CHECK(HoldPlaceTarget(false, lock, near, face) == std::optional(near));
+    CHECK(HoldPlaceTarget(false, lock, std::nullopt, face) == std::optional(face));
+    CHECK(HoldPlaceTarget(false, lock, std::nullopt, std::nullopt) == std::nullopt);
+    // the place's rows: the hold's first frame's, whatever the form turns to
+    const std::optional<std::array<float, 9>> first = RowsForYaw(0.0f), turning = RowsForYaw(3.0f);
+    CHECK(HoldPlaceRows(first, turning) == first);
+    CHECK(HoldPlaceRows(std::nullopt, turning) == turning);
+    // the form turns half round with no target: Link's place does not move (the old rule swung him 2 x r across)
+    const std::array<float, 3> at{0, 0, 0};
+    const auto a = LockPlace(at, HoldPlaceRows(first, RowsForYaw(0.0f)), 2.25f, std::nullopt);
+    const auto b = LockPlace(at, HoldPlaceRows(first, RowsForYaw(3.14159265f)), 2.25f, std::nullopt);
+    CHECK(a == b);
+    // the form runs past the hold player: Link's rows stay the first ones (no live lock), so the view holds still
+    CHECK(HoldRows(true, at, turning, first, HoldFaceTarget(false, std::array<float, 3>{0, 0, -0.1f})) == first);
+}
