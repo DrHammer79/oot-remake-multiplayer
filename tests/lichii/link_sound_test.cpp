@@ -1236,7 +1236,8 @@ TEST_CASE("navi voice: its Player has its own cells at the end of the puppet's b
     CHECK(p.cells.handle == block::kNaviVoiceHandle);
     CHECK(p.cells.longest_ms == kLongestMs);
     CHECK(block::kNaviVoiceAsset >= block::kNaviRedEnd);
-    CHECK(block::kNaviVoiceEnd == CoopPuppet::block::kSize);
+    CHECK(block::kNaviVoiceEnd == CoopPuppetFlame::block::kLookText);  // the weapon looks' room after it
+    CHECK(CoopPuppetFlame::block::kLookEnd <= CoopPuppet::block::kSize);
 }
 
 TEST_CASE("navi red: its cells sit after the Navi's effect cells, inside the puppet's block") {
