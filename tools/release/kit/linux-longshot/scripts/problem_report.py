@@ -77,6 +77,8 @@ PROBLEM_ROUTINE = re.compile(
     r"coop: lift: our held Link's own PreAbyss \(the game's void-out reaction\) not taken(?:: it is in P\d+'s hands| \d+ times in this hold)|: kept and waited for \(not a failed create\)\s*$|coop: bosses: .*: aim slot \d+: owner \(.*\), ours before \(.*\): ours: no place: not written \(it aims as its own\)\s*$|"
     # filter-34 (0144): our start, story end or pickup share not sent as no session is up (co-op idle, stopped, refused)
     r"coop: (?:dungeon|cutscene|pickup share): .*not sent \(not in a room: [^)]*\)|"
+    # filter-40 (0144): the designed Solo chat note (the box says Host or Join first)
+    r"coop: chat not sent \((?:no session: Solo|co-op off: a code mod)\)|"
     # filter-39 (0144): v0.15.0 diagnostics: lift probe, copy ctx 60 s counters and start-up config, live use, all-zero host summaries, awake hold
     r"coop: puppet: P\d+ lift probe(?: \(changed\))?: held (?!.*\brefus)|"
     r"lift probe: \S+ no longer held|"

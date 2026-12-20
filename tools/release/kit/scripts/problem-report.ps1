@@ -31,6 +31,7 @@ $script:ProblemRoutine = 'coop: mods: .+ \([^()\s]+ [^()]*\): (?:on|off)(?:, gam
     'coop: horse hit: horse copy hit \(P\d+''s Epona, counted \d+\): not sent: not ours \(an enemy''s or another player''s\)|coop: native player: P\d+''s copy''s own PreDie \(.*\) not taken: its player''s game judges its death|' +
     'coop: cutscene: our game started \S+: not sent \(it changes the player''s own things\)|coop: bosses: .*: its move started over as ours was not taken by the game \(3: its slot had taken a request this frame\)|coop: lift: our held Link''s own PreAbyss \(the game''s void-out reaction\) not taken(?:: it is in P\d+''s hands| \d+ times in this hold)|: kept and waited for \(not a failed create\)\s*$|coop: bosses: .*: aim slot \d+: owner \(.*\), ours before \(.*\): ours: no place: not written \(it aims as its own\)\s*$|' +
     'coop: (?:dungeon|cutscene|pickup share): .*not sent \(not in a room: [^)]*\)|' +
+    'coop: chat not sent \((?:no session: Solo|co-op off: a code mod)\)|' +
     # filter-39 (0144): v0.15.0 diagnostics: lift probe, copy ctx 60 s counters and start-up config, live use, all-zero host summaries, awake hold
     'coop: puppet: P\d+ lift probe(?: \(changed\))?: held (?!.*\brefus)|' +
     'lift probe: \S+ no longer held|' +
