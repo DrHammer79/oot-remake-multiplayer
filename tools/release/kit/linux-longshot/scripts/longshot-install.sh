@@ -628,6 +628,24 @@ squadala_builder_python_here() {
     return 0
 }
 squadala_builder_python() {
+    # (fix-kit-download-part-race-0151, as Get-SquadalaPackPython's 'Python' mutex: one window per Squadala home gets and
+    # unpacks it (shared python.new/python.old); a second one waits up to 10 min, then takes the Python the first put in)
+    local lk='' rc=0 dl
+    dl=$(squadala_home)/downloads
+    if command -v flock >/dev/null 2>&1 && mkdir -p "$dl" 2>/dev/null && exec {lk}>"$dl/.python.lock"; then
+        if ! flock -n "$lk"; then
+            say "  Another Squadala window is getting Longshot's builder Python: waiting for it ..."
+            if ! flock -w "${SQUADALA_PY_WAIT:-600}" "$lk"; then
+                exec {lk}>&-
+                SQUADALA_BUILDER_PY='' SQUADALA_BUILDER_PY_WHY='another Squadala window is still getting it: the next start uses it'; return 1
+            fi
+        fi
+    else lk=''; fi
+    squadala_builder_python_get "$@" || rc=$?
+    [[ -z $lk ]] || exec {lk}>&-
+    return $rc
+}
+squadala_builder_python_get() {
     local kit=$1 pin=$1/data/longshot/LINUX.txt sq to py name url want mirror dl new old
     SQUADALA_BUILDER_PY='' SQUADALA_BUILDER_PY_WHY=''
     sq=$(squadala_home) to=$sq/python
