@@ -17,6 +17,7 @@
 #include "coop/protocol/difficulty.hpp"
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
+#include "coop_steam_link.h"
 
 namespace CoopPauseMenu {
 
@@ -4139,11 +4140,49 @@ bool Menu::PasteText(std::string_view text) {
         }
         return true;
     }
+    if (!typing_ && (page_ == Page::kJoin || page_ == Page::kAddress)) {
+        // (Ctrl+V on the Password row, not opened yet: into the password, as a paste into that field; the room,
+        // address or Steam code above it stays. A Steam friend's game lands here: it took the code's place)
+        const auto lines = Lines();
+        if (selected_ < lines.size() && lines[selected_].act == Act::kJoinPassword && !lines[selected_].row.fixed &&
+            !CodeShaped(line)) {   // (an invite code holds its password: it fills the page, below)
+            password_before_ = join_password_;
+            typing_ = true;
+            typing_act_ = Act::kJoinPassword;
+            typing_fresh_ = false;
+        }
+    }
     if (typing_ && typing_act_ == Act::kJoinPassword) {
         if (line.empty()) {
             return true;
         }
-        join_password_ = line.substr(0, Utf8Start(line, std::min(line.size(), CoopTitleMenu::kMaxPasswordBytes)));
+        // The host's copied line, "<Steam code, room or address> <password>" (HostShareCode, RelayShareLine), read as
+        // Join reads it (ReadJoin): its password goes in the field. Taken whole, its space had the password refused,
+        // so it could only be typed. A line for another game than the one above fills its address too, as a paste
+        // into Type a room or address does. A bare password stays as it is.
+        std::string password = line;
+        const auto target = CoopTitleMenu::ReadJoin(line, {});
+        // (only a line naming a game as Join reads one: a Steam code, an address or room@relay, or the game above;
+        // other words with a space are no join line: refused as a password, the game above stays)
+        const auto* addr = std::get_if<CoopTitleMenu::JoinAddress>(&target);
+        const std::string shown = join_ip_ + (join_port_.empty() ? std::string() : ":" + join_port_);
+        if (addr != nullptr && !addr->password.empty() &&
+            (addr->server == shown || addr->server.find_first_of(".:@") != std::string::npos ||
+             CoopSteamLink::IsSteamCode(addr->server))) {
+            password = addr->password;
+            if (addr->server != shown) {
+                EndTyping(false);
+                ip_before_ = join_ip_;
+                join_ip_ = addr->server;
+                typing_ = true;
+                typing_act_ = Act::kJoinIp;
+                EndTyping(true);   // (its port split off, the old password dropped: as typed there)
+                password_before_ = join_password_;
+                typing_ = true;
+                typing_act_ = Act::kJoinPassword;
+            }
+        }
+        join_password_ = password.substr(0, Utf8Start(password, std::min(password.size(), CoopTitleMenu::kMaxPasswordBytes)));
         EndTyping(true);
         if (note_.empty() && !Trim(join_).empty()) {
             Go(JoinForm(), Act::kJoinNow);
