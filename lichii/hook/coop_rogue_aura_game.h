@@ -29,11 +29,9 @@ struct Here {
     std::uint64_t now_ms = 0;
 };
 
-// The calc thread (the rogue caller): once a frame, then After for each call made while Mine().
+// The calc thread (the rogue caller): once a frame, then After for the call it or After gave (the caller routes it).
 std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here);
 std::optional<CoopPuppet::Call> After(CoopPuppet::Guest& guest, std::uint64_t result);
-// A call of ours waits for its result.
-bool Mine();
 // Something wanted or still playing (the rogue caller keeps stepping).
 bool Busy();
 // The kinds shown on our Link now (phase 2 sends them as PLAYER_EQUIP component 20).
