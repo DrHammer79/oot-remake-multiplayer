@@ -48,7 +48,6 @@ State& TheState() {
     return s;
 }
 
-std::atomic<bool> g_mine{false};
 std::atomic<bool> g_busy{false};
 std::atomic<au::Kinds> g_shown{0};
 
@@ -70,7 +69,6 @@ void Say(State& s) {
 }
 
 void Publish(State& s) {
-    g_mine.store(s.malloc_pending || s.keeper.Pending().has_value(), std::memory_order_release);
     g_busy.store(s.malloc_pending || s.keeper.Busy(), std::memory_order_release);
 }
 
@@ -138,6 +136,9 @@ std::optional<CoopPuppet::Call> Make(State& s, CoopPuppet::Guest& guest, const a
 std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here) {
     State& s = TheState();
     std::lock_guard lock(s.mutex);
+    // A new frame: a call of ours still unanswered was never made (the cave could not hand it over): asked again.
+    s.malloc_pending = false;
+    s.keeper.Dropped();
     s.main = here.main;
     if (here.link != 0 && here.link != s.link) {
         s.keeper.Forget();  // (another Link: the old one's leaves went with it)
@@ -189,10 +190,6 @@ std::optional<CoopPuppet::Call> After(CoopPuppet::Guest& guest, std::uint64_t re
     Say(s);
     Publish(s);
     return call;
-}
-
-bool Mine() {
-    return g_mine.load(std::memory_order_acquire);
 }
 
 bool Busy() {
