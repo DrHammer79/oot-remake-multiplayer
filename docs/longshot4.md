@@ -248,7 +248,7 @@ connects logs "Squadala window: no client after 30 s" once.
 | Group | Items | v3 patches | patches-v4 |
 |---|---|---|---|
 | G1 host functions and host save | R1, 2.1 | 0008, 0025 | 0022 |
-| G2 voice | 2.2 | 0009, 0033 | 0023 |
+| G2 voice | 2.2 | 0009, 0033 (upstream in v4.2.0: hos_sdl_init starts each subsystem once) | 0023 |
 | G3 pads, local co-op, split screen | 2.3 | 0015, 0016, 0050, 0047 | 0029 |
 | G4 camera and textures | 2.4, 2.5 | 0040, 0043, 0020, 0001 (scene camera) | 0024, 0034 |
 | G5 crash report | 2.7 | 0027 | 0025 |
