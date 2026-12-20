@@ -459,6 +459,11 @@ std::array<std::atomic<std::uint64_t>, kBodyUsersMax> g_body_ms{};
 std::atomic<bool> g_body_any{false};  // some body user noted (the one read every emit makes)
 std::atomic<std::uint64_t> g_boom_answered{0};
 std::atomic<bool> g_boom_said{false};
+std::array<std::atomic<std::uint64_t>, kBodyUsersMax> g_fall_users{};  // fix-boom-sound-again-0144: parked copies
+std::array<std::atomic<std::uint64_t>, kBodyUsersMax> g_fall_ms{};     // ... and when each was last parked / put back
+std::atomic<std::uint64_t> g_fall_answered{0};
+std::atomic<bool> g_fall_said{false};
+std::atomic<bool> g_carry_boom_said{false};
 std::mutex g_body_mutex;  // NoteBodyUser's slot pick (the readers only load)
 std::set<std::string, std::less<>>& BodyNamesSaid() {  // under CaughtMutex: the body emits' names said so far
     static std::set<std::string, std::less<>> said;
@@ -489,7 +494,56 @@ void NoteBodyUser(std::uint64_t user, std::uint64_t now_ms) {
     g_body_any.store(true, std::memory_order_release);
 }
 
-bool AnswerBoomEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read, std::uint64_t now_ms) {
+void NoteParkFall(std::uint64_t user, std::uint64_t now_ms) {
+    if (user == 0) return;
+    NoteBodyUser(user, now_ms);
+    std::lock_guard lock(g_body_mutex);
+    std::size_t pick = kBodyUsersMax;
+    std::uint64_t oldest = ~std::uint64_t{0};
+    for (std::size_t i = 0; i < kBodyUsersMax; ++i) {
+        const std::uint64_t u = g_fall_users[i].load(std::memory_order_relaxed);
+        const std::uint64_t at = g_fall_ms[i].load(std::memory_order_relaxed);
+        if (u == user) {
+            pick = i;
+            break;
+        }
+        const std::uint64_t age_at = u == 0 ? 0 : at;
+        if (age_at < oldest) {
+            oldest = age_at;
+            pick = i;
+        }
+    }
+    g_fall_ms[pick].store(now_ms, std::memory_order_relaxed);
+    g_fall_users[pick].store(user, std::memory_order_relaxed);
+}
+
+namespace {
+bool ParkFalling(std::uint64_t user, std::uint64_t now_ms) {
+    for (std::size_t i = 0; i < kBodyUsersMax; ++i) {
+        if (g_fall_users[i].load(std::memory_order_relaxed) != user) continue;
+        const std::uint64_t at = g_fall_ms[i].load(std::memory_order_relaxed);
+        return now_ms < at || now_ms - at <= kParkFallMs;
+    }
+    return false;
+}
+}  // namespace
+
+std::uint64_t ParkFallsAnswered() {
+    return g_fall_answered.load(std::memory_order_relaxed);
+}
+
+bool AnswerBoomEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read, std::uint64_t now_ms,
+                    bool our_carry) {
+    if (our_carry && user != 0 && user == OurUser()) {
+        if (!BoomKey(NameAt(asset_cell, read))) return false;
+        g_boom_answered.fetch_add(1, std::memory_order_relaxed);
+        if (!g_carry_boom_said.exchange(true, std::memory_order_relaxed)) {
+            std::lock_guard lock(CaughtMutex());
+            ProbeLines().push_back("coop: link sound: the boom key on our Link in a co-op lift answered, not played "
+                                   "(fix-boom-sound-again-0144; first time)");
+        }
+        return true;
+    }
     if (user == 0 || !g_body_any.load(std::memory_order_acquire) || user == OurUser()) {
         return false;  // nearly every call (Solo and co-op idle: always): one load
     }
@@ -513,6 +567,17 @@ bool AnswerBoomEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& re
                                    "' on its own (first time; " + std::to_string(said.size()) +
                                    " names so far; fix-throw-boom-sound-0144)");
         }
+    }
+    if (ParkFallKey(name) && ParkFalling(user, now_ms)) {
+        // fix-boom-sound-again-0144: the landing of a copy just put back from its park, not their player's fall.
+        g_fall_answered.fetch_add(1, std::memory_order_relaxed);
+        if (!g_fall_said.exchange(true, std::memory_order_relaxed)) {
+            std::lock_guard lock(CaughtMutex());
+            ProbeLines().push_back("coop: link sound: '" + name + "' of a real Player copy put back from its park on " +
+                                   "body user " + Hex(user) + " answered, not played (fix-boom-sound-again-0144; " +
+                                   "first time)");
+        }
+        return true;
     }
     if (!BoomKey(name)) {
         return false;
@@ -539,6 +604,13 @@ void ResetBodyUsers() {
     g_body_any.store(false, std::memory_order_relaxed);
     g_boom_answered.store(0, std::memory_order_relaxed);
     g_boom_said.store(false, std::memory_order_relaxed);
+    for (std::size_t i = 0; i < kBodyUsersMax; ++i) {
+        g_fall_users[i].store(0, std::memory_order_relaxed);
+        g_fall_ms[i].store(0, std::memory_order_relaxed);
+    }
+    g_fall_answered.store(0, std::memory_order_relaxed);
+    g_fall_said.store(false, std::memory_order_relaxed);
+    g_carry_boom_said.store(false, std::memory_order_relaxed);
     std::lock_guard said_lock(CaughtMutex());
     BodyNamesSaid().clear();
 }

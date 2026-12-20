@@ -198,9 +198,29 @@ inline constexpr std::size_t kBodyNamesSaidMax = 64;     // a body's own emit na
 void NoteBodyUser(std::uint64_t user, std::uint64_t now_ms);
 // The emit wrap's phase 0: true when `user` is a noted body's (not our Link's) and the asset is a BoomKey; the
 // caller then answers the call (x0 = 0). Reads the name only for a noted body's user. The first answer is said once.
-bool AnswerBoomEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read, std::uint64_t now_ms);
+// fix-boom-sound-again-0144: our_carry = our Link lifts or is lifted by another player now (CoopLiftPlayerGame):
+// then the boom key on our own Link is answered too (no real paralysis in a co-op carry; owner: "when I lift or
+// throw a player"). Off (Solo, co-op idle): our Link's own emit runs as before.
+bool AnswerBoomEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read, std::uint64_t now_ms,
+                    bool our_carry = false);
 std::uint64_t BoomEmitsAnswered();
 void ResetBodyUsers();  // tests, and nothing else
+// fix-boom-sound-again-0144 (owner rc-0144-7: "Boom sound still happens"): another player's real Player copy is
+// parked kNativeParkLift (500 m) above their place while their look donor stands in (within lift reach of our Link,
+// a throw, an action), and put back on their place when it is shown again (Director, coop_puppet.cpp). Up there it is
+// in the game's fall, so once back it lands as from 500 m and its own AS emits the hard-landing keys: rc-0144-7
+// A 2082 'P2 real Player back on their place' -> 2084 'Falling_Wind', 2085 'FallDamage'; B 2097 -> 2111/2112 (the
+// boom heard at throws and when running beside another player: each lift-reach park ends in a put-back). Their
+// player never fell; a real fall of theirs is relayed from their own Link onto the body shown then. So these keys,
+// emitted on such a copy's own user while it is parked or for kParkFallMs after its put-back, are answered too.
+inline constexpr std::array<std::string_view, 2> kParkFallKeys{"Falling_Wind", "FallDamage"};
+inline bool ParkFallKey(std::string_view name) {
+    return std::find(kParkFallKeys.begin(), kParkFallKeys.end(), name) != kParkFallKeys.end();
+}
+inline constexpr std::uint64_t kParkFallMs = 2000;  // after the put-back: it lands at once (one frame on the ground)
+// The Director: a real Player copy's sound user each frame it is parked, and at its put-back (also notes the body).
+void NoteParkFall(std::uint64_t user, std::uint64_t now_ms);
+std::uint64_t ParkFallsAnswered();
 // fix-random-sfx-0144 (owner 12-14: a random "boom" like the throw sound while players only run): our Link's sound
 // user is asked for keys whose sound is chosen by the player's XLink properties (docs/puppet.md "Sound": the puppet
 // has no such table, so there they take the user's default). 'SleepParalysis_Mashing' was ~1 in 10 of all sent
