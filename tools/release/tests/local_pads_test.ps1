@@ -130,6 +130,12 @@ try {
     $p1old = $env:LICHII_COOP_PAD
     foreach ($k in $keep.Keys) { [Environment]::SetEnvironmentVariable($k, $keep[$k]) }
     Check ($p1pad -eq 'none' -and $p1old -eq '1') "player 1's start: keyboard = LICHII_COOP_PAD none ($p1pad); nothing claimed = 1 as before ($p1old)"
+    # (the real shared table, as a start opens it: Join and both Takes must land in the same table, two numbers)
+    $script:KitLocalPadTable = $null; $script:KitLocalPadHeld = $null
+    $null = Save-KitLocalSetup $kit @{ Players = 2; Layout = 'auto'; Monitors = @(); Share = 'side'; Fit = 'fill'; Looks = @(); Pads = @('bbbbbbbbbbbbbbbb', 'aaaaaaaaaaaaaaaa') }
+    $real = @(Lock-KitLocalPads $kit 2)
+    Unlock-KitLocalPads $kit 0
+    Check ($real.Count -eq 2 -and $real[0] -ge 1 -and $real[1] -ge 1 -and $real[0] -ne $real[1]) "the shared table: two players' controllers get two numbers ($($real -join ','))"
     $script:KitLocalPadTable = $null; $script:KitLocalPadHeld = $null
     [System.IO.File]::WriteAllText((Join-Path $kit 'coop-options.ini'), "local_layout = auto`r`n")
     Check (((Lock-KitLocalPads $kit 2) -join ',') -eq '-1,-1') 'nothing saved: no claim, every game numbers its controllers as before'
