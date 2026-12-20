@@ -15812,18 +15812,19 @@ TEST_CASE("fix-spawn-grief-0144: world changes only in the sender's scene, near 
   h.receive(3, WorldBreak{0, "Kakariko", 0x97, {10.0f, 0.0f, 0.0f}, 0}, kChannelSession);
   CHECK(messages_to<WorldBreak>(h, 1).size() == 1);
   CHECK(h.session.stats().world_change_refused == 1);
-  // A flood: 64 at once, then 20 a second.
+  // 80 at once (a fast grass field: each tuft's break): all relayed (fix-autokick-honest-world-changes-0151: 160 at
+  // once, then 40 a second; the rate itself is checked in that fix's test below).
   for (std::uint64_t i = 0; i < 80; ++i) {
     h.receive(3, WorldBreak{0, "Kakariko", 0x1000 + i, {10.0f, 0.0f, 0.0f}, 0}, kChannelSession);
   }
-  CHECK(messages_to<WorldBreak>(h, 1).size() == 64);
-  CHECK(h.session.stats().world_change_refused == 18);
-  CHECK(h.session.guard_refusals(3) == 18);
+  CHECK(messages_to<WorldBreak>(h, 1).size() == 81);
+  CHECK(h.session.stats().world_change_refused == 1);
+  CHECK(h.session.guard_refusals(3) == 1);
   // Its samples go on in Kakariko and reach the Market: the Graveyard break it held is dropped, never relayed.
   h.receive(3, at_home, kChannelPlayerSamples);
   h.receive(3, sample_in("Market"), kChannelPlayerSamples);
   CHECK(messages_to<WorldBreak>(h, 2).empty());
-  CHECK(h.session.stats().world_change_refused == 19);
+  CHECK(h.session.stats().world_change_refused == 2);
 }
 
 TEST_CASE("fix-regress-hookshot-0144: world changes made just after a scene load are held until the first sample there") {
@@ -16137,6 +16138,42 @@ TEST_CASE("automod: a flood of spawns the spawn guard refuses gets the game kick
     h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, n}, "Npc_Malon", 0, state_at(1, 1)}, kChannelOwnership);
   }
   CHECK(h.session.guard_refusals(3) == 20);
+  h.run(250'000);
+  CHECK(h.session.player_count() == 2);
+  CHECK(h.session.stats().auto_kicks == 1);
+  CHECK(said(h, 1, "Grief was kicked by the server (too many refused spawns or world changes)"));
+}
+
+// fix-autokick-honest-world-changes-0151 (v0.15.0 report 1963): an honest guest cutting a big grass field fast went over
+// the world-change rate; each refusal counted toward the auto-kick, so it was kicked and held out of the public game.
+// Over the rate is refused, never toward the kick; far from its Link (impossible for an honest game) still is.
+TEST_CASE("fix-autokick-honest-world-changes-0151: world changes over the rate are refused, not kicked, far ones kick") {
+  SessionConfig config = public_config();
+  config.reliable_per_second = 100'000;  // the guard sees each flood whole (not paced by the reliable budget first)
+  Harness h(config);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2));
+  REQUIRE_FALSE(join_keyed(h, 3, "Grief", 3));
+  PlayerSample at_well = sample_in("BottomOfTheWell");
+  at_well.position = Vec3{0.0f, 0.0f, 0.0f};
+  for (ConnectionId id : {1u, 2u, 3u}) h.receive(id, at_well, kChannelPlayerSamples);
+  h.clear();
+  // Zelda cuts the grass well past the rate, burst after burst: refused over it, never kicked.
+  std::uint64_t hash = 0x1000;
+  for (int burst = 0; burst < 4; ++burst) {
+    for (int i = 0; i < 100; ++i) {
+      h.receive(2, WorldBreak{0, "BottomOfTheWell", hash++, {5.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+      h.receive(2, cut_at("BottomOfTheWell", 5), kChannelSession);
+    }
+    h.run(250'000);
+  }
+  CHECK(h.session.guard_refusals(2) > 20);
+  CHECK(h.session.player_count() == 3);
+  CHECK(h.session.stats().auto_kicks == 0);
+  // Grief's breaks far from its Link: impossible for an honest game, so 20 of them kick it.
+  for (std::uint64_t i = 0; i < 20; ++i) {
+    h.receive(3, WorldBreak{0, "BottomOfTheWell", 0x9000 + i, {500.0f, 0.0f, 0.0f}, 0}, kChannelSession);
+  }
   h.run(250'000);
   CHECK(h.session.player_count() == 2);
   CHECK(h.session.stats().auto_kicks == 1);

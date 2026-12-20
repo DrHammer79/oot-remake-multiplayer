@@ -168,7 +168,8 @@ struct SessionConfig {
   std::uint64_t kick_hold_us = 600'000'000;
   // fix-public-automod-0144, public and dedicated games only (nobody may be there to kick): a player whose game sends
   // auto_kick_refusals messages the server refuses as no honest game sends them (Session::note_refused: a spawn the
-  // spawn guard refuses, a host-only message from a guest) within auto_kick_window_us, or that changes its MOD_LIST
+  // spawn guard refuses as impossible, a host-only message from a guest; never one only over its rate or live cap,
+  // fix-autokick-honest-world-changes-0151) within auto_kick_window_us, or that changes its MOD_LIST
   // mid-game, is kicked by the server (held out as any public kick). 0: off.
   std::uint32_t auto_kick_refusals = 20;
   std::uint64_t auto_kick_window_us = 60'000'000;
@@ -2004,7 +2005,8 @@ class Session {
   bool spawn_allowed(Connection& c, const protocol::ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
                      std::uint64_t now_us);
   // One refusal of the guard: counted on the player (guard_refusals) and logged once a minute per player.
-  // toward_kick false: logged and counted, never toward the auto-kick (note_refused).
+  // toward_kick false: logged and counted, never toward the auto-kick (note_refused). fix-autokick-honest-world-changes-0151:
+  // every refusal over a rate or a live cap (too fast, too many alive) passes false: an honest game reaches them.
   void guard_refused(Connection& c, const std::string& what, std::uint64_t now_us, bool toward_kick = true);
   // fix-spawn-grief-0144 (coordinator 19:40): a change to the world of the sender's scene, from that scene (or the one
   // it just left), near its Link (at: the place it names, none: not judged), at a game's rate. False = refused, or
