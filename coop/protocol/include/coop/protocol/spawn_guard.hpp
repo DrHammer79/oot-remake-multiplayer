@@ -66,15 +66,17 @@ inline constexpr std::uint64_t kDropRefillUs = 100'000;
 inline constexpr std::uint32_t kRoomEventBurst = 40;
 inline constexpr std::uint64_t kRoomEventRefillUs = 50'000;
 
-// WORLD_BREAK/PLACE/HIT, SIGN_CUT, GRASS_CUT per player: 64 at once, then 20 a second. WORLD_MOVE is judged per
+// WORLD_BREAK/PLACE/HIT, SIGN_CUT, GRASS_CUT per player: 160 at once, then 40 a second (fix-autokick-honest-world-
+// changes-0151: 64 then 20 refused an honest host cutting Bottom of the Well's grass, each tuft a WORLD_BREAK besides
+// its swing's GRASS_CUT; a refusal over this rate is never toward the auto-kick). WORLD_MOVE is judged per
 // moving object (MoveBudget, fix-regress-hookshot-0144: one cap for all of a player's moves refused honest play with
 // more than 5 objects moving): its game sends one each 50 ms per object (coop_world.h kMoveEveryUs), so each object
 // 20 at once then 25 a second, and at most kWorldMovers objects moving at once per player (a game sends moves only for
 // objects within 3 m of its own Link, kPusherM); one silent kWorldMoverIdleUs frees its place. Each only in the
 // sender's scene (or the one it just left: a late one) and, with its Link's place known there, within kWorldReachM of
 // it (an arrow's or a bomb's reach).
-inline constexpr std::uint32_t kWorldBurst = 64;
-inline constexpr std::uint64_t kWorldRefillUs = 50'000;
+inline constexpr std::uint32_t kWorldBurst = 160;
+inline constexpr std::uint64_t kWorldRefillUs = 25'000;
 inline constexpr std::uint32_t kWorldMoveBurst = 20;
 inline constexpr std::uint64_t kWorldMoveRefillUs = 40'000;
 inline constexpr std::size_t kWorldMovers = 24;
