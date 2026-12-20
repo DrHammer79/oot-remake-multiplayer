@@ -44,10 +44,6 @@ ALLOWED = {
     "hookshot/src/hos_coop_api.h",
     "lichii/hook/coop_horse_guard.h",
     "tests/hookshot/module_test.cpp",
-    "tools/autotest/ingame/pair.py",
-    "tools/autotest/ingame/test_dropin_longshot.py",
-    "tools/autotest/proven.py",
-    "tools/autotest/tests/test_ingame_dropin_pin.py",
     "tools/check_content.py",
     "tools/ci_scope.py",
     "tools/dev/patch-owner.ps1",
@@ -56,7 +52,6 @@ ALLOWED = {
     "tools/hookshot/host_compile_check.ps1",
     "tools/hookshot/host_compile_check.py",
     "tools/hookshot/host_compile_check.sh",
-    "tools/hookshot/hs.py",
     "tools/hookshot/sdl_audio_once_test.py",
     "tools/hookshot/tests/test_charsel_screens_free.py",
     "tools/hookshot/tests/test_cmdbuf_slot_guard.py",
@@ -90,7 +85,6 @@ ALLOWED = {
     "tools/release/kit/scripts/update.ps1",
     "tools/release/make_kit_linux.sh",
     "tools/release/mirror_longshot.ps1",
-    "tools/release/rebuild_plan.py",
     "tools/release/tests/fixtures/linux-longshot-v0.11.2/scripts/lib.sh",
     "tools/release/tests/fixtures/linux-longshot-v0.13.7/scripts/lib.sh",
     "tools/release/tests/fixtures/update-v0.11.2-select.ps1",
@@ -102,7 +96,6 @@ ALLOWED = {
     "tools/release/tests/longshot_install_test.ps1",
     "tools/release/tests/old_kit_update_test.ps1",
     "tools/release/tests/test_apply_patch.py",
-    "tools/release/tests/test_rebuild_plan.py",
     "tools/release/tests/update_delta_test.ps1",
     "tools/release/tests/update_layout_test.ps1",
     "tools/release/tests/update_test.ps1",
@@ -111,7 +104,7 @@ ALLOWED = {
     "tools/tests/test_log_families.py",
 }
 # The v3 names in the ALLOWED files on the day the guard was written (counted, not files): only goes down.
-MAX_NAMES = 248
+MAX_NAMES = 210
 
 
 def readers(repo=REPO, counts=None):
