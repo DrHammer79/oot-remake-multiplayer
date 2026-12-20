@@ -2363,6 +2363,67 @@ class MergeMembersTest(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.mod, "romfs", *MALS.split("/"))), self.mod_raw)
         self.assertFalse(os.path.isdir(os.path.join(self.mod, mt.MEMBERS_KEEP)))
 
+    # fix-merge-damaged-zs-0144 (row 1832): a damaged zstd frame names its file; our own kept copy is taken again.
+    @staticmethod
+    def damaged(raw):
+        return raw[:len(raw) // 2]
+
+    def test_a_damaged_kept_copy_is_taken_again_from_the_merged_file_and_said(self):
+        self.merge()
+        kept = os.path.join(self.mod, mt.MEMBERS_KEEP, *MALS.split("/"))
+        merged = read(os.path.join(self.mod, "romfs", *MALS.split("/")))
+        self.put(kept, self.damaged(read(kept)))
+        # the pack changes (a new kit): merged again from the kept copy
+        self.put(os.path.join(self.pack, "romfs", *MALS.split("/")), self.archive(
+            dict(self.game, **{"A.msbt": b"pack A", "Hdr.msbt": b"pack header", "Coop.msbt": b"pack only",
+                               "New.msbt": b"pack new"})))
+        failed, _ = self.merge()
+        self.assertEqual(failed, 0, self.lines)
+        said = [l for l in self.lines if "damaged on this PC" in l]
+        self.assertEqual(len(said), 1, self.lines)
+        self.assertIn("taken again", said[0])
+        self.assertIn(f"{self.MOD}/{mt.MEMBERS_KEEP}/{MALS}", said[0])
+        self.assertFalse(any("their changes are missing" in l.lower() for l in self.lines), self.lines)
+        self.assertEqual(read(kept), merged)
+        got = self.served()
+        self.assertEqual(got["New.msbt"], b"pack new")
+        self.assertEqual(got["Char.msbt"], b"mod only")
+        self.merge()   # (healed: the next start has it already)
+        self.assertIn("already", self.lines[0])
+
+    def test_a_damaged_frame_of_another_copy_is_named_with_whose_it_is(self):
+        pack_file = os.path.join(self.pack, "romfs", *MALS.split("/"))
+        self.put(pack_file, self.damaged(read(pack_file)))
+        failed, _ = self.merge()
+        self.assertEqual(failed, 1)
+        line = next(l for l in self.lines if "damaged on this PC" in l)
+        self.assertIn(f"the puppet pack's {PACK}/romfs/{MALS} is damaged", line)
+        self.assertEqual(read(os.path.join(self.mod, "romfs", *MALS.split("/"))), self.mod_raw)   # (left as it was)
+
+    def test_a_damaged_game_copy_is_named_as_the_dumps(self):
+        game_file = os.path.join(self.romfs, *MALS.split("/"))
+        raw = bytearray(read(game_file))
+        self.put(game_file, self.damaged(bytes(raw)))
+        self.merge()
+        line = next(l for l in self.lines if "damaged on this PC" in l)
+        self.assertIn("the game's own " + "/".join(MALS.split("/")[-2:]) + " (in the dumped game files)", line)
+
+    def test_the_winners_own_damaged_file_is_named_and_no_kept_copy_of_it_stays(self):
+        mod_file = os.path.join(self.mod, "romfs", *MALS.split("/"))
+        self.put(mod_file, self.damaged(self.mod_raw))
+        self.merge()
+        line = next(l for l in self.lines if "damaged on this PC" in l)
+        self.assertIn(f"{self.MOD}'s own {self.MOD}/romfs/{MALS}", line)
+        self.assertFalse(os.path.isfile(os.path.join(self.mod, mt.MEMBERS_KEEP, *MALS.split("/"))))
+
+    def test_english_stand_in_names_a_damaged_mod_file(self):
+        mod_file = os.path.join(self.mod, "romfs", *MALS.split("/"))
+        self.put(mod_file, self.damaged(self.mod_raw))
+        game_file = os.path.join(self.romfs, *MALS.split("/"))
+        with self.assertRaises(mt.DamagedFile) as cm:
+            mt.english_stand_in(mt.Codec(self.romfs), mod_file, game_file, game_file, self.mods, self.MOD)
+        self.assertIn(f"{self.MOD}'s {self.MOD}/romfs/{MALS} is damaged on this PC", str(cm.exception))
+
     def test_the_winners_player_pack_gets_the_packs_liftable_ref(self):
         # Row 419: Character Select ships its own Pack/Actor/Player_Child.pack.zs and wins it; the pack's liftable
         # ActorParam and its LiftableParam go into his copy, his cloth/controller changes stay.
@@ -4630,7 +4691,9 @@ class MergeTexturesTest(unittest.TestCase):
         self.assertEqual(read(self.path(self.SEED)), self.seed_raw)   # (the seed's own, not the earlier merge)
         self.put(self.path(self.CS), b"\x28\xb5\x2f\xfd damaged")
         self.merge()
-        self.assertTrue(self.said("could not be merged"), self.lines)
+        # fix-merge-damaged-zs-0144: a damaged frame names its file
+        self.assertTrue(self.said("not merged") and self.said(f"{self.CS}/romfs/{COMMON_TEX} is damaged on this PC"),
+                        self.lines)
         self.assertEqual(read(self.path(self.SEED)), self.seed_raw)
 
     def test_the_merged_file_gets_a_size_that_fits_the_larger_copy(self):
@@ -4656,6 +4719,25 @@ class MergeTexturesTest(unittest.TestCase):
         self.assertEqual(mt.unpack_large(mt.Codec(self.romfs), raw), data)
         with self.assertRaises(mt.MergeError):
             mt.unpack_large(mt.Codec(self.romfs), raw[:100])
+
+
+class CutFrameTest(unittest.TestCase):
+    """fix-merge-damaged-zs-0144: a zstd frame cut short is a ZsError (decompressobj gave the start without one)."""
+
+    def test_a_cut_or_changed_frame_is_refused_and_a_whole_one_reads(self):
+        decompress_plain, ZsError = mt.zs.decompress_plain, mt.zs.ZsError
+        data = os.urandom(1 << 12) * 16
+        raw = zstandard.ZstdCompressor(write_content_size=True).compress(data)
+        self.assertEqual(decompress_plain(raw), data)
+        with self.assertRaises(ZsError):
+            decompress_plain(raw[:len(raw) // 2])
+        flipped = bytearray(raw)
+        flipped[len(raw) // 2] ^= 0xFF
+        try:
+            out = decompress_plain(bytes(flipped))
+        except ZsError:
+            out = None
+        self.assertNotEqual(out, data)
 
 
 class MergeTexturesUnderContentsTest(MergeTexturesTest):

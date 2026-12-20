@@ -1097,14 +1097,12 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
         os.makedirs(keep, exist_ok=True)
         shutil.copyfile(table_path, orig_path + ".tmp")
         replace_settled(orig_path + ".tmp", orig_path)
-    with open(orig_path, "rb") as f:
-        orig_raw = f.read()
+    orig_raw, orig_data = read_kept(codec, root, "Actor tables", win_name, table_path, orig_path, stamp_path, ours, say)
     pack_raw = pack_data = b""
     if pack_table:
         with open(pack_table, "rb") as f:
             pack_raw = f.read()
-        pack_data = codec.unpack(pack_raw)
-    orig_data = codec.unpack(orig_raw)
+        pack_data = unpack_named(codec, pack_raw, mod_label(root, pack_table, "the puppet pack's"))
     # pvp-cursor: the tag table (Tag.Product: the _Pvp actors' LockOnCursorAsEnemy, tag_table.py) is no list of rows;
     # as rows keyed by their full path it merges as the others, and is written back as a tag table.
     tags = tag_table.is_tag_table(fname)
@@ -1122,7 +1120,7 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
     games = {}
     if os.path.isfile(game):
         with open(game, "rb") as f:
-            games = {row_id(r): r for r in parse(codec.unpack(f.read()))}
+            games = {row_id(r): r for r in parse(unpack_named(codec, f.read(), game_label(game)))}
     # The pack's changed rows of the game's own (UIScreen's Title_00 with Common added to its archives): taken where
     # the winner's row is still the game's own, as another mod's changed row is.
     mine = {row_id(r): r for r in rows}
@@ -1142,9 +1140,8 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
         taken.update(take)
     # The other mods' rows (SHARED_NOTE): the mod nearer the winner first, so its row is taken where two changed one.
     if others:
-        for (_, p), t in reversed(list(zip(others, more))):
-            with open(t, "rb") as f:
-                their_data = codec.unpack(f.read())
+        for (n, p), t in reversed(list(zip(others, more))):
+            their_data = read_named(codec, t, mod_label(root, t, f"{n}'s"))
             if tags:
                 tag_lists.append(tag_table.tag_list(their_data))
             lengths.append((p, len(their_data)))
@@ -1479,8 +1476,12 @@ def _merge_members(root, romfs, say=print):
                         f"{lost_with(rel)}")
                     failed += 1
                 else:
-                    tell(f"{area_of(rel)}: {win_name}'s {rel} could not be merged with what {names} changed ({e}): their changes "
-                        "are missing.")
+                    if isinstance(e, DamagedFile):   # (fix-merge-damaged-zs-0144: the line names the damaged file)
+                        tell(f"{area_of(rel)}: {win_name}'s {rel} not merged with what {names} changed: {e}. Their changes "
+                            "are missing until that file is whole again (a new copy of it: the mod's or the game dump's).")
+                    else:
+                        tell(f"{area_of(rel)}: {win_name}'s {rel} could not be merged with what {names} changed ({e}): their "
+                            "changes are missing.")
                 continue
             if need:
                 k = rel[:-3] if rel.endswith(".zs") else rel
@@ -1827,11 +1828,94 @@ def unpack_large(codec, raw):
             if size != z.CONTENTSIZE_UNKNOWN:
                 out = z.ZstdDecompressor().decompress(raw)
                 if len(out) != size:
-                    raise MergeError(f"a zstd frame of {size} bytes gave {len(out)}")
+                    raise DamagedFrame(f"a zstd frame of {size} bytes gave {len(out)}")
                 return out
         except z.ZstdError as e:
-            raise MergeError(f"a damaged zstd frame ({e})") from e
+            raise DamagedFrame(f"a damaged zstd frame ({e})") from e
     return codec.unpack(raw)
+
+
+class DamagedFrame(MergeError, zs.ZsError):
+    """unpack_large: a zstd frame that does not decompress (cut short or changed on disk)."""
+
+
+class DamagedFile(MergeError):
+    """fix-merge-damaged-zs-0144 (row 1832): a file whose zstd frame does not decompress, named with whose it is (the
+    line says which of the four or so copies a merge reads, and that it is damaged on this PC)."""
+
+    def __init__(self, label, err):
+        super().__init__(f"{label} is damaged on this PC ({err})")
+        self.label = label
+
+
+def is_damaged_frame(e):
+    """Whether an error from codec.unpack / unpack_large is a frame that does not decompress (not a missing dictionary
+    file, MemoryError or a parse error after it)."""
+    if isinstance(e, zs.ZsError):
+        return True
+    try:
+        return isinstance(e, zs._zstd().ZstdError)
+    except Exception:
+        return False
+
+
+def unpack_named(codec, raw, label, large=False):
+    """codec.unpack (unpack_large when large) of a file's bytes; a damaged frame is a DamagedFile naming `label`."""
+    try:
+        return unpack_large(codec, raw) if large else codec.unpack(raw)
+    except DamagedFile:
+        raise
+    except Exception as e:
+        if is_damaged_frame(e):
+            raise DamagedFile(label, e) from e
+        raise
+
+
+def read_named(codec, path, label, large=False):
+    with open(path, "rb") as f:
+        return unpack_named(codec, f.read(), label, large)
+
+
+def game_label(path):
+    """A DamagedFile label for one of the game's own files (the player's dump): its folder and name."""
+    return "the game's own " + "/".join(os.path.normpath(path).split(os.sep)[-2:]) + " (in the dumped game files)"
+
+
+def mod_label(root, path, whose):
+    """'<whose> <path under the mods root>' (or the full path off the root) for a DamagedFile."""
+    try:
+        shown = os.path.relpath(path, root).replace(os.sep, "/")
+    except ValueError:
+        shown = path
+    return f"{whose} {shown}"
+
+
+def read_kept(codec, root, area, win_name, path, orig_path, stamp_path, ours, say, large=False, raw=None):
+    """fix-merge-damaged-zs-0144: (orig_raw, its data) of the winner's kept copy `orig_path` of `path`. A kept copy
+    that does not decompress: when it was copied from the file in the mod at this start (not `ours`), that file is
+    damaged itself: the copy and its stamp go and a DamagedFile names the mod's file. When the file in the mod is this
+    tool's earlier output (`ours`), the kept copy is taken again from it, once, and said (its merge then stays in an
+    --undo; the mod's own file comes back with a new copy of the mod); a damaged output too is a DamagedFile."""
+    orig_raw = raw
+    if orig_raw is None:
+        with open(orig_path, "rb") as f:
+            orig_raw = f.read()
+    try:
+        return orig_raw, unpack_named(codec, orig_raw, "", large)
+    except DamagedFile as e:
+        err = e.__cause__
+    if not ours:
+        for f in (orig_path, stamp_path):
+            if os.path.isfile(f):
+                os.remove(f)
+        raise DamagedFile(mod_label(root, path, f"{win_name}'s own"), err)
+    with open(path, "rb") as f:
+        live_raw = f.read()
+    data = unpack_named(codec, live_raw, mod_label(root, path, f"{win_name}'s") + " and its kept copy", large)
+    write_atomic(orig_path, live_raw)
+    say(f"{area}: {win_name}'s kept copy {mod_label(root, orig_path, '')[1:]} was damaged on this PC ({err}): taken "
+        f"again from the file in the mod (an earlier start's merge: --undo leaves that merge in), merged again.")
+    return live_raw, data
 
 
 def bntx_layout(data):
@@ -1963,21 +2047,25 @@ def merge_textures_one(root, codec, rel, win_name, win_path, game, say, others=(
     with open(orig_path, "rb") as f:
         orig_raw = f.read()
 
-    def own_back():   # (nothing of this merge stays: the winner's own file, no kept copy, no stamp, as undo leaves it)
-        if ours:
+    def own_back(put=True):   # (nothing of this merge stays: the winner's own file, no kept copy, no stamp, as undo leaves it)
+        if ours and put:   # (not a damaged kept copy over the file: fix-merge-damaged-zs-0144)
             write_atomic(path, orig_raw)
         for f in (stamp_path, orig_path):
             if os.path.isfile(f):
                 os.remove(f)
 
+    kept_bad = False
     try:
-        with open(game, "rb") as f:
-            game_data = unpack_large(codec, f.read())
-        win_data = unpack_large(codec, orig_raw)
+        game_data = read_named(codec, game, game_label(game), large=True)
+        try:
+            orig_raw, win_data = read_kept(codec, root, "Textures", win_name, path, orig_path, stamp_path, ours, say,
+                                           large=True, raw=orig_raw)
+        except DamagedFile:
+            kept_bad = True
+            raise
         copies, lengths = [(win_name, win_data)], []
         for (n, p), t in reversed(list(zip(others, more))):   # (the mod nearer the winner first)
-            with open(t, "rb") as f:
-                their_data = unpack_large(codec, f.read())
+            their_data = read_named(codec, t, mod_label(root, t, f"{n}'s"), large=True)
             copies.append((n, their_data))
             lengths.append((p, len(their_data)))
         made, on, put, both, lost, reshaped = merge_textures(game_data, copies)
@@ -1988,7 +2076,7 @@ def merge_textures_one(root, codec, rel, win_name, win_path, game, say, others=(
             new_length, data = len(win_data), orig_raw
         del made
     except Exception as e:
-        own_back()   # (an earlier start's merge must not stay)
+        own_back(put=not kept_bad)   # (an earlier start's merge must not stay)
         if isinstance(e, MemoryError):
             raise MergeError("not enough memory to read the copies") from None
         if isinstance(e, zs._zstd().ZstdError):
@@ -2112,16 +2200,15 @@ def merge_msbt(base, game, theirs, only_new=False):
     return ui_pack.write_msbt(header, sects, have, texts), clash
 
 
-def english_stand_in(codec, mod_file, game_en_file, game_file):
+def english_stand_in(codec, mod_file, game_en_file, game_file, root="", name="the mod"):
     """The archive (bytes) a mod with English messages only (stand_in) gives for another language: the game's own
     archive of that language, with every message file the mod adds and every label it adds to one of the game's, in
     the mod's English words (the game's labels keep their words in that language)."""
-    def members(path):
-        with open(path, "rb") as f:
-            return _members(codec.unpack(f.read()))
-    mine, _ = members(mod_file)
-    en, _ = members(game_en_file)
-    games, entries = members(game_file)
+    def members(path, label):   # (fix-merge-damaged-zs-0144: a damaged frame names its file)
+        return _members(read_named(codec, path, label))
+    mine, _ = members(mod_file, mod_label(root, mod_file, f"{name}'s") if root else f"{name}'s {mod_file}")
+    en, _ = members(game_en_file, game_label(game_en_file))
+    games, entries = members(game_file, game_label(game_file))
     out, added = [], {}
     for name, datas in mine.items():
         if datas == en.get(name):
@@ -2210,17 +2297,16 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
         os.makedirs(os.path.dirname(orig_path), exist_ok=True)
         shutil.copyfile(path, orig_path + ".tmp")
         replace_settled(orig_path + ".tmp", orig_path)
-    with open(orig_path, "rb") as f:
-        orig_raw = f.read()
-    with open(game, "rb") as f:
-        game_raw = f.read()
-    win_data, game_data = codec.unpack(orig_raw), codec.unpack(game_raw)
+    orig_raw, win_data = read_kept(codec, root, area_of(rel), win_name, path, orig_path, stamp_path, ours, say)
+    game_data = read_named(codec, game, game_label(game))
+    who = {p: f"{n}'s" for n, p in others}
+    if pack_path:
+        who[pack_path] = "the puppet pack's"
     if rel == CATEGORY_FILE:   # (row 356: a byml table of names, not an archive)
         datas, lengths = [], []
         for mod_path, file in list(reversed([(p, t) for (_, p), t in zip(others, more)])) + (
                 [(pack_path, pack_file)] if pack_file else []):
-            with open(file, "rb") as f:
-                d = codec.unpack(f.read())
+            d = read_named(codec, file, mod_label(root, file, who.get(mod_path, "a mod's")))
             datas.append(d)
             lengths.append((mod_path, len(d)))
         new_data, added = merge_category(win_data, game_data, datas)
@@ -2240,8 +2326,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
         datas, lengths = [], []
         for mod_path, file in list(reversed([(p, t) for (_, p), t in zip(others, more)])) + (
                 [(pack_path, pack_file)] if pack_file else []):
-            with open(file, "rb") as f:
-                d = codec.unpack(f.read())
+            d = read_named(codec, file, mod_label(root, file, who.get(mod_path, "a mod's")))
             datas.append(d)
             lengths.append((mod_path, len(d)))
         new_data, put = merge_barslist(win_data, game_data, datas, pack_last=bool(pack_file))
@@ -2277,10 +2362,10 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     for mod_path, file in list(reversed([(p, t) for (_, p), t in zip(others, more)])) + (
             [(pack_path, pack_file)] if pack_file else []):
         if file in english:   # (its size table sized its English copy, not this one: no length of it)
-            their_data = english_stand_in(codec, source[file], english[file], game)
+            their_data = english_stand_in(codec, source[file], english[file], game, root,
+                                          who.get(mod_path, "a mod's")[:-2])
         else:
-            with open(file, "rb") as f:
-                their_data = codec.unpack(f.read())
+            their_data = read_named(codec, file, mod_label(root, file, who.get(mod_path, "a mod's")))
             lengths.append((mod_path, len(their_data)))
         for name, datas in _members(their_data)[0].items():
             if datas == games.get(name) or datas == theirs.get(name):
