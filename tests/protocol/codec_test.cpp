@@ -2824,7 +2824,7 @@ TEST_CASE("flag reset: type 135, progress channel, both ways, the same entries a
 
 TEST_CASE("flag load: type 136, progress channel, both ways, room and load number") {
   CHECK(static_cast<int>(MessageType::flag_load) == 136);
-  CHECK(kProtocolVersion == 27);
+  CHECK(kProtocolVersion >= 27);
   CHECK(channel_of(MessageType::flag_load) == kChannelProgress);
   CHECK(allowed_on_channel(MessageType::flag_load, kChannelProgress));
   CHECK_FALSE(allowed_on_channel(MessageType::flag_load, kChannelSession));
@@ -4559,7 +4559,7 @@ TEST_CASE("object components 25-28 carry keyed values (protocol 18, sync plan S1
     const std::uint16_t id = static_cast<std::uint16_t>(probe[at] | (probe[at + 1] << 8));
     const std::uint16_t length = static_cast<std::uint16_t>(probe[at + 2] | (probe[at + 3] << 8));
     if (id >= 25 && id <= 28) {
-      probe[at] = static_cast<std::uint8_t>(id + 16);  // 41-44: ids no build knows (30 shooter, 31 model look)
+      probe[at] = static_cast<std::uint8_t>(id + 32);  // 57-60: ids no build knows (41 is anim_plays since protocol 28)
       ++patched;
     }
     at += 4 + length;
@@ -5422,6 +5422,26 @@ TEST_CASE("mirror body: type 670, samples channel (off on the session one too), 
   bad = off;
   bad.place = {1.0f, 0.0f, 0.0f};
   CHECK(encode(Message{bad}, out) == Error::bad_value);  // and is nowhere
+}
+
+TEST_CASE("object samples carry a boss's play count per slot, component 41 (design-boss-copy-smooth-0151 S1)") {
+  CHECK(static_cast<int>(ObjectComponent::anim_plays) == 41);
+  ObjectSample m{0, test::kMadeId, 2, {}};
+  m.state.time = {120, 2};
+  const Bytes none = must_encode(m);
+  m.state.anim_plays = std::vector<std::uint8_t>{3, 0, 255};
+  const Bytes bytes = must_encode(m);
+  CHECK(bytes.size() == none.size() + 4 + 1 + 3);
+  Message back;
+  REQUIRE(decode(bytes, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == m);
+  REQUIRE(decode(none, back) == Error::none);  // (an older sender: none)
+  CHECK_FALSE(std::get<ObjectSample>(back).state.anim_plays);
+  Bytes out;
+  m.state.anim_plays = std::vector<std::uint8_t>{};
+  CHECK(encode(Message{m}, out) == Error::bad_value);
+  m.state.anim_plays = std::vector<std::uint8_t>(1 + kMaxObjectSlots + 1, 1);
+  CHECK(encode(Message{m}, out) == Error::bad_value);
 }
 
 TEST_CASE("object spawns and samples carry a thing's Trial weapon look, component 40 (design-trial-weapon-looks-0144 P5)") {

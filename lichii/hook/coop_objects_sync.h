@@ -133,6 +133,8 @@ struct Seen {
     // Issue 150: a boss's other AS slots (Gohma's eye guard, eyelids),
     // read only for bosses (IsBoss); empty otherwise.
     std::vector<coop::protocol::SlotAnimation> slots;
+    // design-boss-copy-smooth-0151 S1: a boss's play count per slot (slot 0, then one per `slots`); empty otherwise.
+    std::vector<std::uint8_t> anim_plays;
     // Native boss sync (coop_boss_native.h): a boss's BSA component
     // (0 when not read) and, for one of ours, its brain and action verbs as
     // our game last set them (sent in its samples).
@@ -269,11 +271,23 @@ struct PlayWish {
     // enemy-sync phase 6: a boss's or its part's copy. Gated as a plain one (GatesCopy); its own stun plays through
     // the gate and is not covered (keep_own_stun) until Sync::BossStunPasses's bound, then neither (Pass::none).
     bool boss = false;
+    // design-boss-copy-smooth-0151 S1: the owner's play count of this slot (-1: not sent) and the owner it is
+    // counted by (a new owner's count starts its own: never a replay by itself).
+    std::int32_t play_count = -1;
+    std::uint8_t owner = 0;
 };
 
 // The frame of an animation `age_us` after it showed `frame` at `rate`
 // (30 game frames a second); never below 0.
 float FrameAfter(float frame, float rate, std::int64_t age_us);
+
+// design-boss-copy-smooth-0151 S1: whether the Mover plays `p` again on a copy whose slot already shows its name:
+// the owner's play count of that slot moved since `seen` (the owner and count last played or seen; updated here),
+// counted by the same owner, and the copy's own slot did not just start it (`slot_started`: its playing frame,
+// within kFreshPlayFrames: no second start). A count seen first, or a new owner's, is only noted.
+inline constexpr float kFreshPlayFrames = 2.0f;
+bool OwnerPlayedAgain(std::pair<std::uint8_t, std::int32_t>& seen, const PlayWish& p,
+                      std::optional<float> slot_started);
 
 // The frame a copy is shown at for wish `p`, `since_us` after the Mover's wish list was made.
 float WishFrame(const PlayWish& p, std::int64_t since_us);
@@ -333,6 +347,9 @@ Mat3 MatOf(const coop::protocol::Quat& q);
 // A pose to write into a copy (+0x31c and +0x328).
 struct PoseWrite {
     std::uint64_t address = 0;
+    // design-boss-copy-smooth-0151 S5: drawn past its newest sample (extrapolated), and so while it moves (starved).
+    bool past_newest = false;
+    bool starved = false;
     coop::protocol::Vec3 position{};
     // jitter-b (coop_follow.h): how fast `position` moves, metres a second (unset: still).
     std::optional<coop::protocol::Vec3> velocity;
@@ -2223,6 +2240,7 @@ private:
         std::vector<coop::protocol::SlotAnimation> slots;  // issue 150
         std::optional<coop::protocol::ObjectLook> look;     // row 344: none: the owner's model shows no stun
         std::optional<coop::protocol::StatusLook> status;   // design-enemy-status-looks P1: none: no condition
+        std::vector<std::uint8_t> anim_plays;               // design-boss-copy-smooth-0151 S1 (component 41)
     };
     struct Object {
         coop::protocol::ObjectId id;
@@ -2234,6 +2252,7 @@ private:
         std::optional<Mat3> rotation;
         std::optional<coop::protocol::Animation> animation;
         std::vector<coop::protocol::SlotAnimation> slots;  // issue 150: a boss's, as last read
+        std::vector<std::uint8_t> anim_plays;              // design-boss-copy-smooth-0151 S1: ours, as last read
         std::optional<coop::protocol::BossBsa> bsa;         // native boss sync: ours, as last read
         std::optional<bool> attacking;                       // boss turns: its game's Attack attribute (Seen)
         std::optional<bool> aims_at_other;                   // fix-owner-bounce-guard-0144 (Seen)
