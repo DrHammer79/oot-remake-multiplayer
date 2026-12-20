@@ -63,6 +63,10 @@ void SetJoinPassword(const std::string& password);
 void SetSteamHere(std::uint64_t member);
 std::optional<std::uint64_t> TakeSteamHost();
 void SetSteamWay(std::uint16_t game_port, std::uint16_t link_port);
+// Addendum 0151 (the official game): whether the server said it has no hosting game, and the guest helper's "LINK"
+// port (guest links with no host to dial; 0: gone). Any thread; false / nothing with co-op off.
+bool SteamNoHost();
+void SetSteamLinkPort(std::uint16_t link_port);
 
 // The player saved a new nickname: the running client tells the session (PLAYER_NAME) and joins with it from now
 // on, however co-op was started. Any thread; nothing with co-op off (the next start reads coop.ini).

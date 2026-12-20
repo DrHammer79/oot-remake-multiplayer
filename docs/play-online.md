@@ -167,8 +167,10 @@ beside it. If Steam gets worse or stops (Steam closed, a lost line), play goes o
 over Steam once it is good again. Joined with an invite code, an address or on the same home network, your game keeps
 that straight way first and uses Steam only when it is quicker. Two guests with Steam in the same place also send their
 movements straight to each other through Steam instead of through the host. Nothing to turn on, and no address is
-shared. The official public game has no host with Steam: play there stays on the relay. Without Steam everything works
-as before.
+shared. The official public game has no host with Steam, so your way to its server stays on the relay; but two
+players there who both have Steam open, in the same place, send their movements straight to each other over Steam (and
+back through the relay by themselves if Steam stops). Your game tells the server your Steam id there only once it can
+link this way. Without Steam everything works as before.
 
 **What it costs**: in any game, public ones too, the games of players who both have Steam open learn each other's Steam
 id (the number of your public Steam profile, not your address). The game never shows it, but a changed program could
