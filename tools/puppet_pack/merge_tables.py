@@ -1881,11 +1881,6 @@ def game_label(path):
     return "the game's own " + "/".join(os.path.normpath(path).split(os.sep)[-2:]) + " (in the dumped game files)"
 
 
-def game_label(path):
-    """A DamagedFile label for one of the game's own files (the player's dump): its folder and name."""
-    return "the game's own " + "/".join(os.path.normpath(path).split(os.sep)[-2:]) + " (in the dumped game files)"
-
-
 def mod_label(root, path, whose):
     """'<whose> <path under the mods root>' (or the full path off the root) for a DamagedFile."""
     try:
