@@ -35,8 +35,9 @@ bool Busy();    // a dev cond or a condition's proof lines are still to come
 std::string Arm(std::string_view id, int level, bool dev);
 void Disarm();
 std::string Show();  // "razor_boomerang 2, bomb_arrows 1" (none: empty)
-// design-trial-weapon-looks-0144 Q: the element our owned rows give 'item''s family (one per item; none: no row).
-CoopRogueArsenal::Element ElementOf(CoopRogueArsenal::Item item);
+// design-trial-weapon-looks-0144 Q + P2: the look bits our owned rows give exactly 'item' (CoopWeaponLook: bits 0-1
+// the element, bit 2 Edge, bit 3 Powder; 0: no row). A named sword's rows sit on its own item (worn only by that sword).
+std::uint8_t LookBits(CoopRogueArsenal::Item item);
 
 // The Life step (any game thread). 'life': the struck body's Life component; 'sum' after Difficulty; 'attacker' the
 // record's attacker (0: none); 'word()' reads the record's strength word (Life + 0x2d0), called only when an owned row
