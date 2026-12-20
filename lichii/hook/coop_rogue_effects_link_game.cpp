@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <set>
 #include <utility>
@@ -88,6 +89,7 @@ enum class Pending : std::uint8_t { none, malloc, search, emit, kill, nayru_star
 struct State {
     std::mutex mutex;
     rl::Loadout loadout;
+    std::map<std::uint8_t, int> grants;  // aura P3: the grant rows a run's picks own (id, level); the Loadout holds rows
     std::uint64_t block = 0;
     Pending pending = Pending::none;
     bool aura_call = false;  // the call in flight is the upgrade looks' (After routes it there)
@@ -213,8 +215,14 @@ void SayCounts(State& s) {
 // of the rows owned (none in an enemy form: F8, his Link is hidden and his emits answered), held while the rows are.
 std::optional<CoopPuppet::Call> AuraStep(State& s, CoopPuppet::Guest& guest, const Here& here) {
     namespace au = CoopRogueAura;
+    const auto grant = [&s](std::uint8_t id) {
+        const auto it = s.grants.find(id);
+        return it == s.grants.end() ? 0 : it->second;
+    };
     const au::Kinds want =
-        here.hold.in_form ? 0 : au::KindsOwned([&s](std::string_view id) { return s.loadout.Level(id); });
+        here.hold.in_form ? 0
+                          : static_cast<au::Kinds>(au::KindsOwned([&s](std::string_view id) { return s.loadout.Level(id); }) |
+                                                   au::KindsOwnedGrants(grant));  // (P3: a grant pick's kinds too)
     if (want == 0 && !CoopRogueAuraGame::Busy()) {
         return std::nullopt;  // (idle: no run, no kind, nothing of ours playing: no call)
     }
@@ -356,7 +364,16 @@ void Disarm() {
     State& s = TheState();
     std::lock_guard lock(s.mutex);
     s.loadout.Disarm();
+    s.grants.clear();  // (aura P3: the run's grant picks go with its rows)
     PublishMods(s.loadout);
+}
+
+void OwnGrant(std::uint8_t id, int level) {
+    State& s = TheState();
+    std::lock_guard lock(s.mutex);
+    if (level > 0) {
+        s.grants[id] = level;
+    }
 }
 
 void Disarm(std::string_view id) {
