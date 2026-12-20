@@ -2500,6 +2500,26 @@ TEST_CASE("native boss: row 178: the game's own no-hit state (invincible or ever
     CHECK_FALSE(g.TakesNoHit());
 }
 
+TEST_CASE("native boss: fix-boss-copy-nonleader-0151: component 38 says an invincibility apart from no contact") {
+    using CoopBossNative::HitGuard;
+    namespace og = coop::protocol::object_guard;
+    HitGuard g;
+    CHECK(g.GuardBits() == 0);  // (unread)
+    g.read = true;
+    g.bodies = 54;
+    CHECK(g.GuardBits() == 0);
+    g.invincible_names = 1;  // a sister in her invincible flight: refuses the life, keeps contact
+    CHECK(g.TakesNoHit());
+    CHECK_FALSE(g.NoContact());
+    CHECK(g.GuardBits() == og::takes_no_hit);
+    g.invincible_names = 0;
+    g.no_hit_bodies = 53;
+    CHECK(g.GuardBits() == 0);
+    g.no_hit_bodies = 54;  // OneshotChangeForceNoHitMode on every body: no contact
+    CHECK(g.NoContact());
+    CHECK(g.GuardBits() == (og::takes_no_hit | og::bodies_no_hit));
+}
+
 TEST_CASE("native boss: row 178: a boss of ours whose game takes no hit now is out of reach of another's hit") {
     HitGuard refused;
     refused.read = true;

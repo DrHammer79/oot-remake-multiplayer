@@ -7406,7 +7406,7 @@ private:
                 // (component 38) for its copies' weak point (CoopBossGuard).
                 if (CoopObjects::IsBossOrPart(s.name)) {
                     if (const CoopBossNative::HitGuard hg = ReadHitGuard(r, a); hg.read) {
-                        s.guard = hg.TakesNoHit();
+                        s.guard = hg.GuardBits();  // fix-boss-copy-nonleader-0151: both bits
                     }
                 }
                 // fix-copy-asleep-hit-doubled-0144: what its Life step took of a kept change, read before its life.
