@@ -77,7 +77,8 @@ bool JoinLineShaped(std::string_view line) {
     if (addr == nullptr) {
         return false;
     }
-    return addr->server.find_first_of(".:@") != std::string::npos ||
+    // (a Steam code, alone or with its password: no bare name any more, CoopTitleMenu::BareJoinName; still a join line)
+    return addr->server.find_first_of(".:@") != std::string::npos || CoopSteamLink::IsSteamCode(addr->server) ||
            (addr->password.empty() && CoopTitleMenu::BareJoinName(line).has_value());
 }
 
