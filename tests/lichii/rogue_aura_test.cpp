@@ -214,6 +214,71 @@ TEST_CASE("upgrade aura keeper: a new body starts again, a refused key is asked 
     CHECK(op->type == Type::find);
 }
 
+TEST_CASE("upgrade aura P4: Guard / Life / Magic wear the pack key, the game's pulse only when it is missing") {
+    constexpr au::Kinds kGuard = au::Bit(au::Kind::guard);
+    constexpr au::Kinds kLife = au::Bit(au::Kind::life);
+    constexpr au::Kinds kMagic = au::Bit(au::Kind::magic);
+    for (const char* key : {"Coop_Aura_Guard", "Coop_Aura_Life", "Coop_Aura_Magic"}) {
+        REQUIRE(LeafOf(key) < au::kLeaves.size());
+        CHECK(au::kLeaves[LeafOf(key)].pulse_ms == 0);  // (lasting)
+        CHECK_FALSE(au::kLeaves[LeafOf(key)].fallback);
+    }
+    for (const au::Leaf& l : au::kLeaves) {
+        CHECK(l.fallback == (l.pulse_ms != 0));  // (every pulsed leaf is a fallback of a lasting key of its kind)
+        if (l.fallback) {
+            CHECK(std::any_of(au::kLeaves.begin(), au::kLeaves.end(),
+                              [&](const au::Leaf& o) { return o.kind == l.kind && !o.fallback; }));
+        }
+    }
+    CHECK(au::kLeaves.size() <= au::kLeavesMax);
+    // The pack is in: one lasting key a kind, started once, never the game's pulse.
+    {
+        au::Keeper k;
+        std::uint64_t now = 1000;
+        std::set<std::string_view> started;
+        for (int round = 0; round < 40; ++round, now += au::kCheckMs) {
+            while (auto op = k.Step(now, kGuard | kLife | kMagic, kBody, false)) {
+                if (op->type == Type::find && !k.Started(op->leaf)) {
+                    started.insert(op->Key());
+                    Chain(k, op, {false, true, true});
+                } else {
+                    Chain(k, op, {true});  // (still playing)
+                }
+            }
+        }
+        CHECK(started == std::set<std::string_view>{"Coop_Aura_Guard", "Coop_Aura_Life", "Coop_Aura_Magic"});
+        // Guard goes: its own key killed, nothing else.
+        auto op = k.Step(now, kLife | kMagic, kBody, false);
+        REQUIRE(op);
+        CHECK(op->type == Type::kill);
+        CHECK(op->Key() == "Coop_Aura_Guard");
+        k.Done(true);
+    }
+    // No pack (an old pack): the key is refused once, the game's leaves pulse instead, on their period.
+    {
+        au::Keeper k;
+        std::uint64_t now = 1000;
+        auto op = k.Step(now, kGuard, kBody, false);
+        REQUIRE(op);
+        CHECK(op->Key() == "Coop_Aura_Guard");
+        CHECK(Chain(k, op, {false, false}) == std::vector<Type>{Type::find, Type::search});
+        std::vector<std::string_view> emitted;
+        for (int round = 0; round < 30; ++round, now += au::kCheckMs) {  // 15 s
+            while (auto next = k.Step(now, kGuard, kBody, false)) {
+                CHECK(next->Key() != "Coop_Aura_Guard");  // (asked once per body)
+                const auto made = Chain(k, next, {false, true, true});  // (a one-shot: ended by the next check)
+                if (made.back() == Type::emit) {
+                    emitted.push_back(next->Key());
+                }
+            }
+        }
+        CHECK(std::count(emitted.begin(), emitted.end(), "NayruTrigger_01_L") == 3);  // (0, 6, 12 s)
+        CHECK(std::count(emitted.begin(), emitted.end(), "NayruTrigger_01_R") == 3);
+        const auto lines = k.TakeLines();
+        CHECK(std::count(lines.begin(), lines.end(), "aura guard Coop_Aura_Guard: not in this body's user") == 1);
+    }
+}
+
 TEST_CASE("upgrade aura keeper: a dropped call is asked again, no body -> no call") {
     au::Keeper k;
     std::uint64_t now = 1000;
