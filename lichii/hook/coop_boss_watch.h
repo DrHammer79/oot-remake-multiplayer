@@ -55,6 +55,10 @@ struct Read {
     bool dead = false;       // its death is said (the owner's life 0, or its owner's remove "dead")
     std::optional<std::string> anim_ours, anim_owner;
     std::optional<std::int32_t> verb_ours, verb_owner;
+    // rca-lizalfos-end-died-verb-drift-0144: every time the native table put this copy's brain verb back to its
+    // owner's (CoopBossNative's drift rule, kDriftSteps; nothing: not known). A verb drift ended by a put-back is the
+    // copy's own change no wrap held; one with none is the owner's change arriving late.
+    std::optional<std::uint32_t> verb_put_backs;
     std::optional<std::int32_t> life_ours, life_owner;
     std::optional<std::int32_t> parts_ours, parts_owner;
     // bsc-scenes-ledger: the fight it belongs to, as BOSS_SCENE's boss index (nothing: not known; no scene fields).
@@ -97,6 +101,7 @@ private:
     struct Run {
         std::uint64_t since = 0;  // the difference began (0: none now)
         bool counted = false;     // this run was counted as a drift
+        std::uint32_t put_backs_at = 0;  // the read's verb_put_backs when it began (rca-lizalfos-end-died-verb-drift-0144)
     };
     struct Tally {
         std::string actor;
@@ -109,7 +114,9 @@ private:
         std::array<std::uint64_t, kKinds> said_at{};  // last drift line (0: none)
         std::optional<Kind> worst;
         std::uint64_t worst_us = 0;
-        std::string worst_values;  // " (ours=<a> owner=<b>)" of the worst drift (bsc-scenes-fix-close-0144)
+        std::string worst_values;  // " (ours=<a> owner=<b>)" of the worst drift (bsc-scenes-fix-close-0144); a verb
+                                   // drift adds " partner owner=<c>" (another copy of the same actor name in the walk:
+                                   // a pair, the Lizalfos) and " put back <n>" (rca-lizalfos-end-died-verb-drift-0144)
         std::optional<std::uint8_t> fight;  // bsc-scenes-ledger
         Scenes scenes{};                   // as seen so far (each stays true)
         std::uint64_t died_at = 0;         // its death seen; its end line waits (0: alive)

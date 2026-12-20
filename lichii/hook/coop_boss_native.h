@@ -913,6 +913,7 @@ public:
         std::uint64_t actor = 0;
         std::int32_t ours = 0;
         std::int32_t owner = 0;
+        std::uint32_t put_backs = 0;  // its drift rule's put-backs so far (rca-lizalfos-end-died-verb-drift-0144)
     };
     std::vector<CopyVerb> CopyBrainVerbs() const;
     // Our game took a hit of its own on this copy that took no life (the Objects walk: its Life's last hit id
@@ -1300,6 +1301,7 @@ private:
         std::uint32_t queued_seq = 0;  // the owner's newest change queued (or made)
         int drift = 0;                 // steps the brain verb has differed with nothing queued
         int drift_fixes = 0;           // put-backs since the owner's last new state
+        std::uint32_t put_backs = 0;   // every put-back (drift or zero rule) of this entry (CopyBrainVerbs)
         // Row 523 (3.2): steps in a row its brain verb was read as 0 (owner's not 0, nothing queued); its own brain
         // sets skipped and its own starts run (3.1, for the discriminator line); the verbs that line named.
         int zero_steps = 0;
