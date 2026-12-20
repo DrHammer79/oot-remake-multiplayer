@@ -1649,6 +1649,13 @@ public:
                 }
             }
             if (loads.loads != 0) {
+                // Row 1949: a fight step this save holds (shared into it by an older build) is put right once
+                // its quests read (CatchUpQuests). Not Game Over's Try Again: the game's own retry.
+                if (!loads.retry) {
+                    saved_fight_tries_ = kSavedFightTries;
+                    saved_fight_read_ = false;
+                    saved_fight_wants_.clear();
+                }
                 // Row 360: the host's own load of a save of its playthrough keeps the group's progress.
                 // (A guest's answer is not used: FlagWatcher::decide_keep is the host's.)
                 session_->note_save_loaded(loads.retry,
@@ -5119,6 +5126,43 @@ private:
     // our Link is in an event.
     CoopEvery::Every quest_catch_up_{CoopEvery::kSecondUs};
     CoopQuest::Challenges challenges_;
+    // Row 1949: after our own save load, the lists (one a second, outside events) that still check and ask the
+    // save's fight steps put right (CoopBossBeaten::SavedFightStep); the manager's move is asked on each.
+    static constexpr int kSavedFightTries = 30;
+    // The save's steps are read once, at the first list that reads a quest: a fight step GameData holds later is a
+    // fight our Link started after the load (a real one), never mended. An event after that read (a boss's intro)
+    // ends the manager's asks too (CatchUpQuests), so a fight started within the tries is not asked out of.
+    int saved_fight_tries_ = 0;
+    bool saved_fight_read_ = false;
+    std::vector<CoopQuest::StepWant> saved_fight_wants_;
+    void MendSavedFights(EmulatorMemory& memory, coop::host::GameFlags& flags, std::vector<CoopQuest::StepWant>& wants) {
+        if (saved_fight_tries_ <= 0) return;
+        if (!saved_fight_read_) {
+            bool read_any = false;
+            for (const auto& quest : CoopQuests::Quests()) {
+                const auto read = [&](std::uint32_t h) -> std::optional<std::uint32_t> {
+                    if (h == quest.hash) return flags.get_enum(h);
+                    const auto b = flags.get_bool(h);
+                    return b ? std::optional<std::uint32_t>(*b ? 1u : 0u) : std::nullopt;
+                };
+                const auto was = flags.get_enum(quest.hash);
+                read_any = read_any || was.has_value();
+                const auto put = CoopBossBeaten::SavedFightStep(quest.hash, read);
+                if (!put || !coop::host::GameFlags::set_enum(memory, quest.hash, *put)) continue;
+                LOG_INFO(Core, "coop: story: quest {} {:#x} -> {:#x}: this save held a boss fight's step with no fight "
+                               "here (shared by an older build): the game's no-escape box warped Link into the boss "
+                               "room at every load (row 1949)", quest.name, was.value_or(0), *put);
+                CoopQuest::StepWant w{coop::host::flag_hash(quest.name), *put, {}, quest.name, true};
+                for (const char* step : quest.steps) w.steps.push_back(coop::host::flag_hash(step));
+                saved_fight_wants_.push_back(std::move(w));
+            }
+            if (!read_any) return;  // no quest read yet (the load still going): the next list
+            saved_fight_read_ = true;
+        }
+        --saved_fight_tries_;
+        for (const auto& w : saved_fight_wants_) wants.push_back(w);  // the manager: only while still in the fight
+        if (saved_fight_tries_ == 0) saved_fight_wants_.clear();
+    }
     void CatchUpQuests(EmulatorMemory& memory, bool in_event) {
         coop::host::GameFlags flags(memory);
         const CoopQuest::ReadBool flag = [&](std::uint32_t h) { return flags.get_bool(h); };
@@ -5135,6 +5179,10 @@ private:
             LOG_INFO(Core, "coop: story: {}", line);
         }
         if (in_event) {
+            if (saved_fight_read_ && saved_fight_tries_ > 0) {  // row 1949: an event after the read (a boss intro)
+                saved_fight_tries_ = 0;
+                saved_fight_wants_.clear();
+            }
             return;
         }
         // Row 294: a save at Get_Epona Complete with no owned horse (the end shared without her before 0.12.0:
@@ -5143,6 +5191,7 @@ private:
             EnsureEpona(memory, "Get_Epona was Complete here with no owned horse (mended)");
         }
         std::vector<CoopQuest::StepWant> wants;
+        MendSavedFights(memory, flags, wants);  // row 1949: first, so its ask comes before the raises
         for (const auto& quest : CoopQuest::Quests()) {
             if (auto w = CoopQuest::LiveWant(quest, value)) wants.push_back(std::move(*w));
         }
