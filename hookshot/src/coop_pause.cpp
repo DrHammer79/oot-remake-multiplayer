@@ -2169,6 +2169,7 @@ struct LocalOutside {
 // What LocalStep decided, carried out by LocalAct after g_mutex.
 struct LocalOrder {
     bool pad = false;      // this game reads controller 1 and the keyboard
+    std::optional<int> pad1;   // fix-local-pad-assign-0151: player 1's claimed controller (ParsePlayer1Pad), this run
     bool launch = false;   // the launcher runs, for `games` into `session`
     bool restart = false;  // row 446: -Restart (this game is closed and started again first, with its part's shape)
     std::vector<int> reshape;   // row R2: -Reshape (Place's confirmed restarts)
@@ -2365,6 +2366,9 @@ void LocalStep(std::uint64_t now, const LocalOutside& o) {
         }
     }
     if ((g_local.waiting || g_local.late) && o.result) {
+        // fix-local-pad-assign-0151: the controller the launcher claimed for player 1 (in its working lines and its
+        // answer): this game reads it, not the "controller 1" it took at the ask, which may be another player's pad
+        if (const auto p1 = CoopLocalStart::ParsePlayer1Pad(*o.result)) g_local_order.pad1 = *p1;
         if (const auto r = CoopLocalStart::ParseResult(*o.result)) {
             if (g_local.late) {
                 LOG_INFO(Core, "coop: multiplayer tab: local co-op: the launcher answered late, {} s after it was asked",
@@ -2466,6 +2470,18 @@ void LocalAct(const LocalOrder& order) {
     if (order.pad && CoopInput::Current().pad == CoopInput::kAuto) {
         CoopInput::Apply({1, CoopInput::Keyboard::Focus});
         LOG_INFO(Core, "coop: multiplayer tab: local co-op: this game reads controller 1 and the keyboard (this run)");
+    }
+    // fix-local-pad-assign-0151: the setup window's controller for player 1, as the launcher claimed it on this PC's
+    // shared pad numbers (local-coop.ps1 Lock-KitLocalPads): the other games were given the other numbers, so this game
+    // reads its own, and the keyboard with the window in front (player 1's). For this run; nothing saved.
+    if (order.pad1 && CoopInput::Current().pad != *order.pad1) {
+        CoopInput::Setting s = CoopInput::Current();
+        s.pad = *order.pad1;
+        if (s.keyboard == CoopInput::Keyboard::Off) s.keyboard = CoopInput::Keyboard::Focus;
+        CoopInput::Apply(s);
+        LOG_INFO(Core, "coop: multiplayer tab: local co-op: this game reads {} (player 1's in the setup window, this run)",
+                 s.pad == CoopInput::kNone ? std::string("no controller, the keyboard and mouse")
+                                           : "controller " + std::to_string(s.pad));
     }
     if (!order.launch) return;
     const auto kit = CoopFiles::FindKit();
