@@ -13576,7 +13576,7 @@ TEST_CASE("objects: design-boss-owner-model-0144 P2: the owner's boss guard goes
     Sync owner;
     const auto seen = [&](bool closed) {
         Seen s = Enemy(0x200, 0x11, 21, 0.0f, kBoss);
-        s.guard = closed;
+        s.guard = closed ? static_cast<std::uint8_t>(proto::object_guard::takes_no_hit | proto::object_guard::bodies_no_hit) : std::uint8_t{0};
         return s;
     };
     Tick(owner, 0, {seen(false)});
@@ -13587,7 +13587,7 @@ TEST_CASE("objects: design-boss-owner-model-0144 P2: the owner's boss guard goes
     const auto out = All<proto::ObjectSample>(Tick(owner, 110 * kMs, {seen(true)}));
     REQUIRE(out.size() == 1);
     REQUIRE(out[0].state.guard);
-    CHECK(*out[0].state.guard == proto::object_guard::takes_no_hit);
+    CHECK(*out[0].state.guard == static_cast<std::uint8_t>(proto::object_guard::takes_no_hit | proto::object_guard::bodies_no_hit));
     // A copy: the owner's guard as late as its pose; ours: never held.
     Sync copy;
     Tick(copy, 0, {Enemy(0x300, 0x11, 21, 0.0f, kBoss)});
@@ -13600,7 +13600,7 @@ TEST_CASE("objects: design-boss-owner-model-0144 P2: the owner's boss guard goes
         s.epoch = 0;
         s.state.time = {t, 0};
         s.state.position = proto::Vec3{0.0f, 0.0f, 0.0f};
-        s.state.guard = closed ? proto::object_guard::takes_no_hit : std::uint8_t{0};
+        s.state.guard = closed ? static_cast<std::uint8_t>(proto::object_guard::takes_no_hit | proto::object_guard::bodies_no_hit) : std::uint8_t{0};
         copy.Receive(s);
     };
     sample(1000 * kMs, false);
@@ -13624,6 +13624,48 @@ TEST_CASE("objects: design-boss-owner-model-0144 P2: the owner's boss guard goes
     std::vector<Sync::GuardWant> w;
     plain.Guards(0, w);
     CHECK(w.empty());
+}
+
+TEST_CASE("objects: fix-boss-copy-nonleader-0151: an owner's boss that is only invincible never holds its copy without contact") {
+    // 0.15.0 (de1f8241b) held a copy no-hit (contact off, every body) whenever its owner's boss took no hit, an
+    // invincibility included: Twinrova's sisters, Gohma, King Dodongo, Barinade, Phantom Ganon are invincible for most
+    // of their fight and opened only by a contact (a reflected beam or ball, a seed, a bomb, a boomerang), so a
+    // non-leader's game could not open any of them; only the leader could. Held only for the owner's bodies_no_hit.
+    const std::string kBoss = "Enemy_DungeonBoss_Kotake";
+    Sync copy;
+    Tick(copy, 0, {Enemy(0x300, 0x11, 21, 0.0f, kBoss)});
+    const proto::ObjectId cid = *copy.IdOf(0x300);
+    Own(copy, cid, 2);
+    const auto sample = [&](std::uint64_t t, std::uint8_t bits) {
+        proto::ObjectSample s;
+        s.player_number = 2;
+        s.id = cid;
+        s.epoch = 0;
+        s.state.time = {t, 0};
+        s.state.position = proto::Vec3{0.0f, 0.0f, 0.0f};
+        s.state.guard = bits;
+        copy.Receive(s);
+    };
+    const auto at = [&](std::uint64_t now) {
+        std::vector<Sync::GuardWant> w;
+        copy.Guards(now, w);
+        REQUIRE(w.size() == 1);
+        return w[0].closed;
+    };
+    sample(1000 * kMs, 0);
+    // The owner's sister is invincible (her damage step refuses), her bodies keep contact: the copy is not held.
+    sample(1100 * kMs, proto::object_guard::takes_no_hit);
+    Tick(copy, 1110 * kMs, {Enemy(0x300, 0x11, 21, 0.0f, kBoss)});
+    CHECK_FALSE(at(1100 * kMs + Sync::BehindUs(2) + 1));
+    CHECK_FALSE(at(3000 * kMs));
+    // Her own game turned every body's contact off: the copy follows.
+    sample(3100 * kMs, static_cast<std::uint8_t>(proto::object_guard::takes_no_hit | proto::object_guard::bodies_no_hit));
+    Tick(copy, 3110 * kMs, {Enemy(0x300, 0x11, 21, 0.0f, kBoss)});
+    CHECK(at(3100 * kMs + Sync::BehindUs(2) + 1));
+    // Contact back on, still invincible: let go.
+    sample(3200 * kMs, proto::object_guard::takes_no_hit);
+    Tick(copy, 3210 * kMs, {Enemy(0x300, 0x11, 21, 0.0f, kBoss)});
+    CHECK_FALSE(at(3200 * kMs + Sync::BehindUs(2) + 1));
 }
 
 TEST_CASE("objects: T1: Twinrova's sisters at life 0 before the merge are no death, only the fused one's is") {
