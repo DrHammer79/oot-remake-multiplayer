@@ -288,6 +288,28 @@ class GameFileTest(unittest.TestCase):
                                                                     "Coop_Look_Storm")),
                              ["Coop_Look_Flame", "Coop_Look_Frost", "Coop_Look_Storm"])
 
+    def test_player_users_take_a_key_grid_cells_follow(self):
+        # (design-trial-upgrade-aura-0144 P4 adds its keys to Player / Player_Adult; Player_Adult has the file's one
+        # grid container, Condition_Frozen, whose cells name its children by call index)
+        e0 = elink.ELink(self.data)
+        e = elink.ELink(self.data)
+        leaf = {"RuntimeAssetName": weapon_looks.LOOKS["Frost"][0][0], "Bone": "Root", "Scale": 1.0}
+        for user in ("Player", "Player_Adult"):
+            e.add_blend_key(user, "Coop_Test_Key", [leaf, leaf])
+        out = e.write()
+        e2 = elink.ELink(out)
+        e2.check()
+        self.assertEqual(e2.write(), out)
+        for user in ("Player", "Player_Adult"):
+            ui = e0.hashes.index(zlib.crc32(user.encode()))
+            rows, trig = e2.tree(ui)
+            old_rows, old_trig = e0.tree(ui)
+            self.assertEqual(trig, old_trig)
+            self.assertEqual([r for r in rows if not r[0].startswith("Coop_Test_Key")], old_rows)
+        grids = [r for r in e2.tree(e0.hashes.index(zlib.crc32(b"Player_Adult")))[0] if r[2][0] == "grid"]
+        self.assertEqual(len(grids), 1)
+        self.assertEqual(set(grids[0][2][3]), set(grids[0][2][1]))   # (every cell one of its children, both used)
+
 
     def test_build_hook_writes_the_file_and_its_entry(self):
         import tempfile
@@ -313,6 +335,14 @@ class GameFileTest(unittest.TestCase):
                 f.write(packed)
             self.assertEqual(size_guard.grown_files(self.dicts, GAME, game_table, mod, table), [])
             self.assertEqual(len(size_guard.grown_files(self.dicts, GAME, game_table, mod, game_table)), 1)
+
+
+class GridTest(unittest.TestCase):
+    def test_grid_cells_found_and_wrong_size_refused(self):
+        head = struct.pack("<10i", 5, 0, 1, 0, 0, 0, 0, 0, 0, 0x01020000)   # (counts 2 x 1)
+        self.assertEqual(elink._grid_cells(head + struct.pack("<5i", 7, 8, 9, 0, 1)), (52, 2))
+        with self.assertRaises(elink.ELinkError):
+            elink._grid_cells(head)
 
 
 class SizeGuardTest(unittest.TestCase):
