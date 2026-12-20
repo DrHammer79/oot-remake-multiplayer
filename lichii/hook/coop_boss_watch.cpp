@@ -65,6 +65,15 @@ std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::
     now_us = last_us_ = std::max(now_us, last_us_);
     std::vector<std::string> lines;
     std::set<std::uint64_t> seen;
+    // rca-lizalfos-end-died-verb-drift-0144: another copy of the same actor name in this walk (a pair: the Lizalfos)
+    // and its owner's verb, for a verb drift's values: ours = the partner's owner verb means the copy followed the
+    // other half of the pair.
+    const auto partner_owner_verb = [&reads](const Read& r) -> std::optional<std::int32_t> {
+        for (const Read& o : reads) {
+            if (o.key != r.key && o.copy && !o.dead && o.actor == r.actor && o.verb_owner) return o.verb_owner;
+        }
+        return std::nullopt;
+    };
     const auto known = [&scenes](const std::optional<std::uint8_t>& fight) {
         return fight && *fight < scenes.size();
     };
@@ -124,6 +133,7 @@ std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::
             }
             if (run.since == 0) {
                 run.since = now_us;
+                run.put_backs_at = r.verb_put_backs.value_or(0);
                 continue;
             }
             const std::uint64_t long_us = now_us - run.since;
@@ -133,7 +143,14 @@ std::vector<std::string> Watch::Step(std::uint64_t now_us, bool our_event, std::
             if (long_us > t.worst_us) {
                 t.worst_us = long_us;
                 t.worst = static_cast<Kind>(k);
-                t.worst_values = " (ours=" + shown[k].first + " owner=" + shown[k].second + ")";
+                t.worst_values = " (ours=" + shown[k].first + " owner=" + shown[k].second;
+                if (static_cast<Kind>(k) == Kind::verb) {
+                    if (const auto p = partner_owner_verb(r)) t.worst_values += " partner owner=" + std::to_string(*p);
+                    if (r.verb_put_backs) {
+                        t.worst_values += " put back " + std::to_string(*r.verb_put_backs - std::min(*r.verb_put_backs, run.put_backs_at));
+                    }
+                }
+                t.worst_values += ")";
             }
             if (run.counted) {
                 continue;

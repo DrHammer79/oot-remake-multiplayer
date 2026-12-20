@@ -583,6 +583,10 @@ TEST_CASE("native boss: a copy's phase that differs for long is put back to the 
     REQUIRE(c);
     CHECK(c->x[1] == 4);
     CHECK(t.Totals().drift_fixes == 1);
+    // rca-lizalfos-end-died-verb-drift-0144: the watch's put-back count of this copy.
+    REQUIRE(t.CopyBrainVerbs().size() == 1);
+    CHECK(t.CopyBrainVerbs()[0].put_backs == 1);
+    CHECK(t.CopyBrainVerbs()[0].owner == 4);
     // Back to the owner's: no more.
     g.Write(kBsa + addr::kBsaBrainVerb, &owner, 4);
     for (int i = 0; i < 2 * Table::kDriftSteps; ++i) {
@@ -601,6 +605,8 @@ TEST_CASE("native boss: a copy's phase that differs for long is put back to the 
         t.Step(g, true, 0, kMain);
     }
     CHECK(t.Totals().drift_fixes > Table::kMaxDriftFixes);
+    REQUIRE(t.CopyBrainVerbs().size() == 1);
+    CHECK(t.CopyBrainVerbs()[0].put_backs == t.Totals().drift_fixes);  // every put-back counted, none reset
 }
 
 TEST_CASE("native boss: a new owner sends the phase its own game's boss is in, not one it had not made") {
