@@ -1817,14 +1817,14 @@ namespace CoopHookshot {
 // Host and Join from the game's menu (hos_coop_host.h, coop_host_menu.h).
 // Steam ways (design-direct-connection-0144): the Steam helper beside a join that is not a Steam code join, from the
 // menu or at the game's start (never our own server's first player, a Steam code guest, solo or local co-op; none with
-// LICHII_COOP_STEAM off). Public and official games too (design-direct-connection-0144 Addendum 0151).
+// Use Steam not on: steam-opt-in-0151). Public and official games too (design-direct-connection-0144 Addendum 0151).
 std::mutex g_steam_way_mutex;
 std::unique_ptr<CoopSteamLink::Way> g_steam_way;
 
 void StartSteamWay() {
     std::string program = CoopSteamLink::HelperFile();
     if (program.empty()) {
-        LOG_INFO(Core, "coop: net: Steam way: off (no Steam link, or steam = off)");
+        LOG_INFO(Core, "coop: net: Steam way: off (no Steam link, or Use Steam is not on)");
         return;
     }
     CoopSteamLink::WayHooks hooks;
@@ -1869,10 +1869,10 @@ CoopHostMenu::Menu& HostMenu() {
             StopSteamWay();
             const bool ok = CoopHook::Begin(std::move(s));
             if (ok && !t.own && !t.by_steam && !LocalCoopSeat()) {   // (Steam ways)
-                if (CoopSteamLink::WayForGame(std::getenv("LICHII_COOP_STEAM"))) {
+                if (CoopSteamLink::WayForGame(CoopSteamLink::SteamChoice())) {
                     StartSteamWay();
                 } else {
-                    LOG_INFO(Core, "coop: net: Steam way: off (steam = off)");
+                    LOG_INFO(Core, "coop: net: Steam way: off (Use Steam is not on)");
                 }
             }
             return ok;
@@ -3827,7 +3827,7 @@ bool Start(const HosCoopApi* api) {
     // kit's Join.bat with an invite code goes through its join helper on 127.0.0.1 and leaves this variable set.
     if (server && !LocalCoopSeat() &&
         CoopSteamLink::WayForStart(at_start.server, !Env("OOT_COOP_JOIN_PASSWORD").empty(),
-                                   std::getenv("LICHII_COOP_STEAM"))) {
+                                   CoopSteamLink::SteamChoice())) {
         StartSteamWay();
     }
     // (mod API v2: the menu screens' calls) A code mod's button choice waits while co-op is busy at the title, unless

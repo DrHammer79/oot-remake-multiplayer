@@ -755,7 +755,7 @@ int Menu::Join(const HosCoopJoinOptions* o, const std::string& asker) {
         }
         std::string program = hooks_.steam_helper ? hooks_.steam_helper() : std::string();
         if (program.empty()) {
-            Fail("a Steam code needs the Steam link (squadala-steam-link next to the co-op module, steam = on)",
+            Fail("a Steam code needs Steam: turn on Settings > Use Steam (and the Steam link next to the co-op module)",
                  HOS_COOP_PROBLEM_STEAM);
             return 0;
         }
