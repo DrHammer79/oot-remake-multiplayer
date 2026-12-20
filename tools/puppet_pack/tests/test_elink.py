@@ -237,6 +237,18 @@ class WeaponLooksTest(unittest.TestCase):
                     self.assertEqual(leaf["Bone"], "Skl_Root")
                     self.assertGreater(leaf["PositionZ"], 0)
 
+    def test_aura_keys_on_both_link_users_one_lasting_leaf_each(self):
+        # (design-trial-upgrade-aura-0144 P4: the names coop_rogue_aura.h starts for Guard / Life / Magic)
+        t = weapon_looks.aura_table()
+        self.assertEqual(sorted(t), ["Player", "Player_Adult"])
+        for user, keys in t.items():
+            self.assertEqual(sorted(keys), ["Coop_Aura_Guard", "Coop_Aura_Life", "Coop_Aura_Magic"])
+            for key, leaves in keys.items():
+                self.assertEqual(len(leaves), 1)
+                self.assertIn(leaves[0]["RuntimeAssetName"], weapon_looks.sets())
+                self.assertTrue(0 < leaves[0]["Scale"] < 1)
+        self.assertEqual(sorted(weapon_looks.AURAS), ["Guard", "Life", "Magic"])
+
     def test_unknown_set_is_refused(self):
         e = elink.ELink(fixture())
         with self.assertRaises(elink.ELinkError):
@@ -246,7 +258,7 @@ class WeaponLooksTest(unittest.TestCase):
         e = elink.ELink(fixture())
         said = []
         self.assertEqual(weapon_looks.apply(e, static_sets=None, log=said.append), [])
-        self.assertEqual(len(said), 5)
+        self.assertEqual(len(said), 7)   # (5 swords + Player + Player_Adult)
 
 
 @unittest.skipUnless(GAME and os.path.isdir(os.path.join(GAME, "ELink2")), "COOP_TEST_ROMFS: the game's romfs (read only)")
@@ -269,13 +281,13 @@ class GameFileTest(unittest.TestCase):
         e0 = elink.ELink(self.data)
         e = elink.ELink(self.data)
         added = weapon_looks.apply(e, static, log=lambda *_: None)
-        self.assertEqual(len(added), 15)
+        self.assertEqual(len(added), 21)   # (15 weapon looks + 3 aura keys on 2 Link users)
         out = e.write()
         self.assertLess(len(out) - len(self.data), 8192)   # (design 3: under 8 KB)
         e2 = elink.ELink(out)
         e2.check()
         self.assertEqual(e2.write(), out)
-        changed = {e0.hashes.index(zlib.crc32(u.encode())) for u in weapon_looks.SWORDS}
+        changed = {e0.hashes.index(zlib.crc32(u.encode())) for u in (*weapon_looks.SWORDS, *weapon_looks.AURA_USERS)}
         for ui in range(len(e0.users)):
             if ui not in changed:
                 self.assertEqual(e2.users[ui].write(), e0.users[ui].write())
@@ -283,10 +295,12 @@ class GameFileTest(unittest.TestCase):
             rows, trig = e2.tree(ui)
             old_rows, old_trig = e0.tree(ui)
             self.assertEqual(trig, old_trig)
-            self.assertEqual([r for r in rows if not r[0].startswith("Coop_Look_")], old_rows)
-            self.assertEqual(sorted(r[0] for r in rows if r[0] in ("Coop_Look_Frost", "Coop_Look_Flame",
-                                                                    "Coop_Look_Storm")),
-                             ["Coop_Look_Flame", "Coop_Look_Frost", "Coop_Look_Storm"])
+            self.assertEqual([r for r in rows if not r[0].startswith(("Coop_Look_", "Coop_Aura_"))], old_rows)
+            ours = sorted(r[0] for r in rows if r[0].startswith(("Coop_Look_", "Coop_Aura_")) and r[1] is None)
+            if e0.users[ui] is e0.user("Player") or e0.users[ui] is e0.user("Player_Adult"):
+                self.assertEqual(ours, ["Coop_Aura_Guard", "Coop_Aura_Life", "Coop_Aura_Magic"])
+            else:
+                self.assertEqual(ours, ["Coop_Look_Flame", "Coop_Look_Frost", "Coop_Look_Storm"])
 
     def test_player_users_take_a_key_grid_cells_follow(self):
         # (design-trial-upgrade-aura-0144 P4 adds its keys to Player / Player_Adult; Player_Adult has the file's one
@@ -325,7 +339,7 @@ class GameFileTest(unittest.TestCase):
         self.assertEqual(elink.ELink(new).write(), new)
         grew = len(new) - len(self.data)
         self.assertEqual(table.get(key), game_table.get(key) + 2 * grew + build.PACK_SIZE_MARGIN)
-        self.assertTrue(any("15 weapon-look keys on 5 weapon users" in s for s in said), said)
+        self.assertTrue(any("21 look keys on 7 users" in s for s in said), said)
         with open(path, "rb") as f:
             packed = build.recompress(self.dicts, f.read(), new)
         self.assertEqual(self.dicts.decompress(packed), new)
