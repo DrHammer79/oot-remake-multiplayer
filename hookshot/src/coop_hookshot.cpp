@@ -5277,7 +5277,8 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                     x[0], x[1], read,
                     static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                    std::chrono::steady_clock::now().time_since_epoch())
-                                                   .count()))) {
+                                                   .count()),
+                    CoopLiftPlayerGame::Carried() || CoopLiftPlayerGame::Lifting())) {
                 x[0] = 0;
                 return 1;
             }
