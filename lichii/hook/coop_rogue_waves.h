@@ -25,6 +25,7 @@ enum class Tier : std::uint8_t { small, medium, heavy, champion, boss };
 
 // One row of appendix A. phase 1: a v1 kind; phase 2: added by P2 (build-rogue-elites-0144: the three medium kinds
 // and the three champions). Plan uses both from first_wave on (InPlan); champions only as a champion wave's first.
+// phase 0: a kind kept for its index and the dev command only, never planned (no wave, no DayKind swap).
 struct KindRow {
     std::string_view actor;  // the game's actor name (Pack/Actor/<actor>.pack)
     std::uint16_t cost = 1;
@@ -41,7 +42,12 @@ inline constexpr std::array<KindRow, 18> kKinds{{
     {"Enemy_Tektite_Red", 1, 2, Tier::small, 2.5f, 1},
     {"Enemy_Tektite_Blue", 2, 4, Tier::small, 2.5f, 1},
     {"Enemy_TorchSlug", 2, 3, Tier::medium, 2.5f, 1},
-    {"Enemy_Moblin", 3, 3, Tier::medium, 3.5f, 1},
+    // fix-trial-guards-idle-0144: phase 0, never planned. The spear Moblin is the game's rail guard (Sacred Forest
+    // Meadow): its brain (Moblin.brain.Patrol.module) starts its only attack, the rush, when the player is within
+    // MoblinParam TargetOnRailDistance (2 m) of its patrol rail (QueryActorGetNearestPointOnRail /
+    // QueryMathCalcSquaredDistancePointToLine). One made by name has no rail, so it stood in Wait for the whole wave.
+    // The row stays (indices are on the wire; "/rogue make Moblin" still makes one).
+    {"Enemy_Moblin", 3, 3, Tier::medium, 3.5f, 0},
     {"Enemy_Wolfos", 3, 4, Tier::medium, 3.5f, 1},
     {"Enemy_Dodongo", 3, 5, Tier::medium, 3.5f, 1},
     {"Enemy_Gibdo", 3, 6, Tier::medium, 3.5f, 1},
