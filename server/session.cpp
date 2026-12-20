@@ -3301,7 +3301,9 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
           log("boss stun: " + (root->actor.empty() ? std::string("a boss") : root->actor) + " in " + root->scene +
               ": player " + std::to_string(c.number) + "'s stun stays with its owner player " +
               std::to_string(owner != connections_.end() ? owner->second.number : 0) +
-              " (one owner for the fight): the owner's game replays it");
+              " (one owner for the fight): " +
+              (d.hit_record ? std::string("the owner's game replays it")
+                            : std::string("no hit record, nothing to replay (that stun is lost)")));
         }
         return;
       }
