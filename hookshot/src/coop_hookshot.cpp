@@ -112,6 +112,7 @@
 #include "coop_rogue_levels.h"
 #include "coop_rogue_module.h"
 #include "coop_rogue_pick_ui.h"
+#include "coop_rogue_screens.h"   // fix-charsel-tab-crash-2-0144: CoopTalk_00 made on demand (its Lifetime)
 #include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
@@ -2259,6 +2260,16 @@ struct Native {
     std::optional<CoopNativeUi::Shown> talk_page;   // the chat page the window shows (not the typed line)
     bool talk_found = false, said_no_talk = false, talk_blocked = false;
     std::uint64_t talk_failed_ms = 0;
+    // fix-charsel-tab-crash-2-0144: the pack's CoopTalk_00 row is no longer Resident (its 1293 KB screen heap sat in the
+    // fixed StaticScreenHeap from boot on and left Character Select's CharacterMenu_00 too small a top block: the
+    // layout build's NULL write at 0x80790acc). The window is made through the game's own make when a line is due and
+    // nothing blocks it, kept kTalkLingerMs after its last use and unloaded at once when a menu, event or talk blocks
+    // it, so it never holds the heap while the pause menu (and the Characters page) is up. An older pack's Resident
+    // CoopTalk_00 is found as before (talk_on_demand false).
+    CoopRogueScreens::Lifetime talk_life{"CoopTalk_00", "T_Message_00"};
+    bool talk_on_demand = false, talk_probe_done = false;
+    std::uint64_t talk_used_ms = 0;
+    static constexpr std::uint64_t kTalkLingerMs = 10000;   // (kept made this long after its last line: no make per line)
     std::size_t missed = 0;   // chat lines that waited through a cutscene / talk / menu and went to the history only
     bool typing = false;          // the typed line is on the game's banner (or the chat window: typing_window)
     bool typing_window = false;
@@ -2790,13 +2801,29 @@ void NativeStep(void* ctx) {
     }
     // chat-box-340: chat goes to the chat window once its screen is found (it is Resident: there from the first play
     // frame on); a pack without it keeps everything on the banner (said once).
-    if (!g_native.talk_found && CoopNativeUi::GameUiUp()) {
-        if (CoopNativeUi::TalkScreen(game) != 0) {
+    // fix-charsel-tab-crash-2-0144: a pack's CoopTalk_00 is made on demand (not Resident): found by one make of it
+    // while nothing blocks the window (then unloaded below once it is not wanted); an older pack's Resident one is found
+    // as before; a make that fails (no such row: a pack without it) leaves chat on the banner, said once.
+    if (!g_native.talk_found && !g_native.talk_probe_done && CoopNativeUi::GameUiUp()) {
+        using TalkState = CoopRogueScreens::State;
+        if (g_native.talk_life.Now() == TalkState::none && CoopNativeUi::TalkScreen(game) != 0) {
             g_native.talk_found = true;
             LOG_INFO(Core, "coop: native ui: chat in the chat window (CoopTalk_00), notices on the banner");
-        } else if (!std::exchange(g_native.said_no_talk, true)) {
-            LOG_INFO(Core, "coop: native ui: chat window: none (no CoopTalk_00 in the pack), chat on the banner");
+        } else if (g_native.talk_life.Now() != TalkState::none || !TalkBlocked(game)) {
+            const TalkState st = g_native.talk_life.Step(game, true, CoopRuntime::MainBuildHex(), now);
+            if (st == TalkState::made) {
+                g_native.talk_found = g_native.talk_on_demand = true;
+                g_native.talk_used_ms = now;
+                LOG_INFO(Core, "coop: native ui: chat in the chat window (CoopTalk_00, made when a line is due), notices "
+                               "on the banner");
+            } else if (st == TalkState::failed) {
+                g_native.talk_probe_done = true;
+                if (!std::exchange(g_native.said_no_talk, true)) {
+                    LOG_INFO(Core, "coop: native ui: chat window: none (no CoopTalk_00 in the pack), chat on the banner");
+                }
+            }
         }
+        for (const auto& l : g_native.talk_life.TakeLines()) LOG_INFO(Core, "coop: native ui: chat window: {}", l);
     }
     // design-chat-global-private-0143, the FLAG RULE: chat lines go to the bottom left log only while CoopChat_00 is
     // found (ON by default from P5; LICHII_COOP_CHAT_LOG=0 keeps 0.14.2's) and we are in a session (a player number:
@@ -3052,9 +3079,21 @@ void NativeStep(void* ctx) {
     // (P3, log_mode: the typed line is the log's typing line, never in the chat window or on the banner)
     const bool box_here = box_open && !log_mode;
     const bool want = talk_mode && (box_here || g_native.talk.showing() || g_native.talk_feed.waiting() > 0);
-    const bool blocked = want && TalkBlocked(game);
-    const bool window = talk_mode && !blocked;   // (the typed line and chat in the window; else the banner)
-    if (talk_mode) NativeTalk(game, now, blocked, box_here && window);
+    // fix-charsel-tab-crash-2-0144: an on-demand CoopTalk_00 that is made is checked every step too, so a menu, event
+    // or talk that comes while it lingers unloads it at once (the pause menu never opens with it in the screens' heap).
+    const bool talk_made = g_native.talk_on_demand && g_native.talk_life.Now() != CoopRogueScreens::State::none;
+    const bool blocked = (want || talk_made) && TalkBlocked(game);
+    if (talk_mode && blocked) NativeTalk(game, now, true, false);   // (ours closes first; the unload below follows)
+    bool talk_ready = true;
+    if (g_native.talk_on_demand) {
+        if (want && !blocked) g_native.talk_used_ms = now;
+        const bool keep = !blocked && (want || now < g_native.talk_used_ms + Native::kTalkLingerMs);
+        const auto st = g_native.talk_life.Step(game, keep, CoopRuntime::MainBuildHex(), now);
+        talk_ready = st == CoopRogueScreens::State::made && g_native.talk_life.Screen() != 0;
+        for (const auto& l : g_native.talk_life.TakeLines()) LOG_DEBUG(Core, "coop: native ui: chat window: {}", l);
+    }
+    const bool window = talk_mode && !blocked && talk_ready;   // (the typed line and chat in the window; else the banner)
+    if (window) NativeTalk(game, now, false, box_here);
     // Lines that waited and went to the history only: one banner notice once the window is free again, so nothing
     // is missed silently ("2 new messages (H)").
     g_native.missed += g_native.talk_feed.TakeDropped();
