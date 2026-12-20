@@ -379,7 +379,6 @@ constexpr u64 kAsSlotRate = 0xd4;
 constexpr u64 kAsSlotFrame = 0xe8;
 constexpr u64 kPlayAs = 0x2022a0;
 constexpr u64 kSetAsFrame = 0x37b5d70;  // (controller, slot, s0 = frame), as the puppet
-constexpr float kFrameSlack = 3.0f;     // frames off before a copy's frame is set
 constexpr u64 kMalloc = 0x14c6c90;
 // The mover's block from the game's malloc: the play request, then one
 // fixed cell per animation name (a slot may keep the name's pointer).
@@ -1253,6 +1252,24 @@ public:
         return out;
     }
 
+    // design-boss-copy-smooth-0151 P1: each boss copy's plays, frame sets, sets given up and owner sample spacing
+    // (slot 0) since the last ask; its 10 s log line.
+    struct BossAnim {
+        std::size_t plays = 0;
+        std::size_t sets = 0;
+        std::size_t gave_up = 0;
+        u64 last_sample = 0;
+        u64 spacing_sum_ms = 0;
+        u64 spacing_max_ms = 0;
+        std::size_t spacings = 0;
+    };
+    std::vector<std::pair<u64, BossAnim>> TakeBossAnim() {
+        std::lock_guard lock(mutex_);
+        std::vector<std::pair<u64, BossAnim>> out(boss_anim_.begin(), boss_anim_.end());
+        boss_anim_.clear();
+        return out;
+    }
+
     // Townspeople, since the last ask: plays put under the copy's own AI's
     // name, names given back, frames set.
     std::array<std::size_t, 3> TakeNpc() {
@@ -1550,11 +1567,18 @@ public:
             const float rate = p.rate;
             const u64 since = now_ms >= want_ms_ ? std::min<u64>(now_ms - want_ms_, 100) : 0;
             const std::int64_t since_us = static_cast<std::int64_t>(since) * 1000;
-            // A townsperson's (coop_npc_anim.h): the playing frame, inside its loop.
-            const float frame =
-                p.play_frame ? CoopNpcAnim::Wrapped(
-                            FrameAfter(p.frame, p.run < 0.0f ? rate : p.run, since_us), p.loop)
-                      : FrameAfter(p.frame, rate, since_us);
+            // A townsperson's, enemy's or boss's (coop_npc_anim.h): the playing frame, inside its loop.
+            const float frame = WishFrame(p, since_us);
+            BossAnim* const boss_anim = BossAnimOf(p);  // design-boss-copy-smooth-0151 P1: its 10 s line
+            if (boss_anim != nullptr && p.slot == 0 && p.sample != boss_anim->last_sample) {
+                if (boss_anim->last_sample != 0 && p.sample > boss_anim->last_sample) {
+                    const u64 spacing_ms = (p.sample - boss_anim->last_sample) / 1000;
+                    boss_anim->spacing_sum_ms += spacing_ms;
+                    boss_anim->spacing_max_ms = std::max(boss_anim->spacing_max_ms, spacing_ms);
+                    ++boss_anim->spacings;
+                }
+                boss_anim->last_sample = p.sample;
+            }
             // Row 413: a frame-sent copy's frame is put only where it is a place in the animation (FrameToSet);
             // else it plays from its start and runs on its own (never seeked past its end: a frozen pose).
             const std::optional<float> to_set =
@@ -1568,31 +1592,33 @@ public:
                     continue;
                 }
                 checked = p.sample;
+                // jitter-b + design-boss-copy-smooth-0151 P1: a play_frame copy (a boss's every slot too) compares
+                // its slot's playing frame and is set at most once a second (CheckCopyFrame).
                 float now_frame = 0.0f;
-                if (p.play_frame) {
-                    if (!to_set) {
-                        continue;  // row 413: no place in its animation to set (its own playback runs)
+                const bool read = p.play_frame ? PlayFrame(guest, controller, now_frame, p.slot)
+                                               : SlotFrame(guest, controller, now_frame, p.slot);
+                const CopyFrameCheck check = CheckCopyFrame(
+                    p, key, frame, read ? std::optional<float>(now_frame) : std::nullopt, now_ms, resync_);
+                if (check.gave_up) {
+                    LOG_INFO(Core, "coop: npc-anim: copy {:#x} '{}'{}: its frame sets do not take "
+                                   "({:.1f} frames off): left to its own playback",
+                             p.address, p.name, p.slot == 0 ? std::string() : fmt::format(" on slot {}", p.slot),
+                             check.gap);
+                    if (boss_anim != nullptr) {
+                        ++boss_anim->gave_up;
                     }
-                    const float gap = PlayFrame(guest, controller, now_frame)
-                                          ? CoopNpcAnim::CopyGap(now_frame, *to_set, p.loop)
-                                          : std::numeric_limits<float>::infinity();
-                    // jitter-b: at most once a second, and not again while sets do not take.
-                    const auto verdict = resync_.Check(key, p.name, gap, now_ms);
-                    if (verdict == CoopNpcAnim::Resync::Verdict::give_up) {
-                        LOG_INFO(Core, "coop: npc-anim: copy {:#x} '{}': its frame sets do not take "
-                                       "({:.1f} frames off): left to its own playback",
-                                 p.address, p.name, gap);
-                    }
-                    if (verdict != CoopNpcAnim::Resync::Verdict::set) {
-                        continue;
-                    }
-                    ++npc_framed_;
-                } else if (SlotFrame(guest, controller, now_frame, p.slot) &&
-                           std::fabs(now_frame - frame) <= kFrameSlack) {
+                }
+                if (!check.set) {
                     continue;
                 }
+                if (p.play_frame) {
+                    ++npc_framed_;
+                }
+                if (boss_anim != nullptr) {
+                    ++boss_anim->sets;
+                }
                 ++framed_;
-                return SetFrame(controller, *to_set, p.slot);
+                return SetFrame(controller, *check.set, p.slot);
             }
             // Issue 195: a chest shown open is played again only over its
             // closed idle, never over its own opening (our Link opens it).
@@ -1672,6 +1698,9 @@ public:
                 continue;
             }
             ++played_;
+            if (boss_anim != nullptr) {
+                ++boss_anim->plays;
+            }
             auto& last = played_at_[key];
             if (last.first != p.name || now_ms - last.second >= kPlayLogMs) {
                 LOG_INFO(Core, "coop: objects: copy {:#x} plays '{}' at frame {:.1f}{}{}{}{}",
@@ -2119,9 +2148,9 @@ private:
         return slot != 0 && guest.Read(slot + kAsSlotName, &at, 8) ? at : 0;
     }
 
-    // Slot 0's playing frame (coop_npc_anim.h).
-    bool PlayFrame(CoopPuppet::Guest& guest, u64 controller, float& frame) {
-        const u64 slot = Slot0(guest, controller);
+    // A slot's playing frame (coop_npc_anim.h; slot 0 unless `index`: a boss's other slots, design-boss-copy-smooth-0151).
+    bool PlayFrame(CoopPuppet::Guest& guest, u64 controller, float& frame, std::int32_t index = 0) {
+        const u64 slot = Slot0(guest, controller, index);
         return slot != 0 && guest.Read(slot + CoopNpcAnim::kSlotPlayFrame, &frame, 4) &&
                std::isfinite(frame);
     }
@@ -2317,6 +2346,16 @@ private:
     std::size_t aliased_ = 0;
     std::size_t unaliased_ = 0;
     std::size_t npc_framed_ = 0;
+    std::unordered_map<u64, BossAnim> boss_anim_;  // design-boss-copy-smooth-0151 P1, by copy (TakeBossAnim)
+    BossAnim* BossAnimOf(const PlayWish& p) {
+        if (!p.boss) {
+            return nullptr;
+        }
+        if (const auto it = boss_anim_.find(p.address); it != boss_anim_.end()) {
+            return &it->second;
+        }
+        return boss_anim_.size() < 64 ? &boss_anim_[p.address] : nullptr;
+    }
     std::unordered_map<u64, std::uint64_t> checked_sample_;  // actor: sample time checked
     std::unordered_map<u64, std::pair<std::string, u64>> played_at_;  // actor: name, ms
     // Issue #242: checked_sample_ and played_at_ were never trimmed (every copy address a session played stayed);
@@ -7522,7 +7561,8 @@ private:
                 s.parts_join = CoopBrainState::TheTable().PartsJoin(a);  // design-boss-part-targets 6a
                 if (IsBossOrPart(s.name)) {
                     s.hit_ours.reset();  // issue 133: whose hit is for plain enemies (bosses: NewOwnHitAt, their sync)
-                    s.slots = OtherSlots(r, a);  // issue 150
+                    // issue 150; design-boss-copy-smooth-0151 P1: their playing frames (+0x10c), as slot 0's.
+                    s.slots = OtherSlots(r, a, PlaysByFrame(s.name) ? CoopNpcAnim::kSlotPlayFrame : kAsSlotFrame);
                     // Native boss sync (coop_boss_native.h): its BSA
                     // component, and our game's verbs for it when it is ours.
                     if (const auto table = r.Ptr(a + kActorComponents)) {
@@ -7705,7 +7745,7 @@ private:
     // Issue 150: a boss's AS slots after slot 0 (Gohma's eye guard and
     // eyelids), up to kMaxObjectSlots. A slot that plays nothing is sent with
     // an empty name (the copy leaves its own slot alone then).
-    std::vector<coop::protocol::SlotAnimation> OtherSlots(Reader& r, u64 a) {
+    std::vector<coop::protocol::SlotAnimation> OtherSlots(Reader& r, u64 a, u64 frame_at) {
         std::vector<coop::protocol::SlotAnimation> out;
         const auto c = AsController(r, a);
         if (!c) {
@@ -7713,7 +7753,7 @@ private:
         }
         const s32 last = std::min<s32>(c->second - 1, static_cast<s32>(coop::protocol::kMaxObjectSlots));
         for (s32 i = 1; i <= last && i <= coop::protocol::kMaxSlotIndex; ++i) {
-            if (auto anim = AnimationAt(r, a, i, true)) {
+            if (auto anim = AnimationAt(r, a, i, true, frame_at)) {
                 out.push_back({static_cast<std::uint8_t>(i), std::move(*anim)});
             }
         }
@@ -10072,6 +10112,19 @@ private:
         // Walking townspeople (coop_npc_anim.h). Every 5 s: how often an
         // owner's animation had to be played on a copy (once for each change,
         // not once a frame), and how often a copy's frame was put right.
+        // design-boss-copy-smooth-0151 P1: every 10 s, each boss copy's plays and frame sets (single digits when its
+        // own playback runs in step with its owner) and its owner's sample spacing.
+        if (now_us - boss_anim_at_ >= 10'000'000) {
+            boss_anim_at_ = now_us;
+            for (const auto& [address, b] : TheMover().TakeBossAnim()) {
+                const auto name = names_.find(address);
+                LOG_INFO(Core,
+                         "coop: objects: boss copy anim {} {:#x}: plays {}, frame sets {}, gave up {}, sample "
+                         "spacing avg {} max {} ms",
+                         name != names_.end() ? name->second.first : std::string("?"), address, b.plays, b.sets,
+                         b.gave_up, b.spacings != 0 ? b.spacing_sum_ms / b.spacings : 0, b.spacing_max_ms);
+            }
+        }
         if (now_us - npc_calls_at_ >= 5'000'000) {
             npc_calls_at_ = now_us;
             const auto [aliased, unaliased, framed] = TheMover().TakeNpc();
@@ -10938,6 +10991,7 @@ private:
     std::size_t npc_ours_ = 0;     // how many of them the server gave us (log)
     u64 npc_log_at_ = 0;
     u64 npc_calls_at_ = 0;  // the 5 s line of the walking townspeople
+    u64 boss_anim_at_ = 0;  // design-boss-copy-smooth-0151 P1: the 10 s boss copy anim lines
     std::unordered_map<u64, u8> npc_owner_;  // the owner each NPC copy was last logged with
     u64 drive_enemy_ = 0;
     u64 drive_log_at_ = 0;

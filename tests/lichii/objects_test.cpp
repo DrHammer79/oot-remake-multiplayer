@@ -3277,13 +3277,21 @@ TEST_CASE("objects: a copy's animation frame follows the owner's, shown 100 ms l
     CHECK(plays[0].frame == doctest::Approx(19.0f));
 }
 
-TEST_CASE("objects: enemies and townspeople go by the playing frame, bosses do not (enemy-anim-b)") {
+TEST_CASE("objects: enemies, townspeople, bosses and their parts go by the playing frame (enemy-anim-b, boss-copy-smooth)") {
     using CoopObjects::PlaysByFrame;
     CHECK(PlaysByFrame("Enemy_Scrub_Deku_Leaf"));
     CHECK(PlaysByFrame("Enemy_Skulltula"));
     CHECK(PlaysByFrame("Npc_Hylia_030_Child"));
-    CHECK_FALSE(PlaysByFrame("Enemy_DungeonBoss_Gohma"));
-    CHECK_FALSE(PlaysByFrame("Enemy_MiddleBoss_Dodongo"));
+    // design-boss-copy-smooth-0151 P1: every boss, part and mini-boss (before: +0xe8, seeked on every sample).
+    for (const char* boss : {"Enemy_DungeonBoss_Gohma", "Enemy_DungeonBoss_Dodongo",
+                             "Enemy_DungeonBoss_Dodongo_Attention_RollingCenter", "Enemy_DungeonBoss_Barinade",
+                             "Enemy_DungeonBoss_Barinade_Arm", "Enemy_DungeonBoss_Barinade_Jellyfish",
+                             "Enemy_DungeonBoss_Morpha", "Enemy_DungeonBoss_Morpha_Tentacle",
+                             "Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_LeftHand",
+                             "Enemy_DungeonBoss_BongoBongo_RightHand", "Enemy_MiddleBoss_Dodongo", "Enemy_DeadHand"}) {
+        CHECK_MESSAGE(CoopObjects::IsBossOrPart(boss), boss);
+        CHECK_MESSAGE(PlaysByFrame(boss), boss);
+    }
     CHECK_FALSE(PlaysByFrame("Obj_Plant_Grass_A_01"));
     CHECK(PlaysByFrame("Animal_Cucco_CatchCucco"));  // row 386
 }
@@ -3405,7 +3413,9 @@ TEST_CASE("objects: no enemy, townsperson or animal copy is given its owner's LO
     }
 }
 
-TEST_CASE("objects: a boss copy keeps the slot frame it had (issue 150)") {
+TEST_CASE("objects: a boss copy plays every slot by its owner's playing frame, each slot in its own loop (boss-copy-smooth P1)") {
+    // design-boss-copy-smooth-0151 P1. Before: slot 0 and the eye guard's slot 1 went by +0xe8 (play_frame false),
+    // so the Mover set their frame whenever a new sample found it 3 frames off: 603 sets in one summary window.
     const std::string name = "Enemy_DungeonBoss_Gohma";
     Sync owner;
     Tick(owner, 0, {Enemy(0x100, 0x11, 2, 0.0f, name)});
@@ -3413,11 +3423,76 @@ TEST_CASE("objects: a boss copy keeps the slot frame it had (issue 150)") {
     Sync copy;
     Tick(copy, 0, {Enemy(0x200, 0x11, 2, 0.0f, name)}, 2);
     Own(copy, id, 1);
-    copy.Receive(EnemySample(id, 1000 * kMs, "Wait", 10.0f));
-    const auto plays = EnemyPlays(copy, 1100 * kMs, name);
-    REQUIRE(plays.size() == 1);
-    CHECK_FALSE(plays[0].play_frame);
-    CHECK_FALSE(plays[0].alias);
+    const auto sample = [&](std::uint64_t at, float walk, float eye) {
+        proto::ObjectSample s = EnemySample(id, at, "Walk", walk);
+        s.state.slots = std::vector<proto::SlotAnimation>{{1, proto::Animation{"EyeGuard", eye, 1.0f}}};
+        return s;
+    };
+    // Walk loops at 30 frames, the eye guard at 12; both run 2 frames a game frame (66 ms = 2 game frames: 4).
+    copy.Receive(sample(1000 * kMs, 24.0f, 8.0f));
+    copy.Receive(sample(1066 * kMs, 28.0f, 12.0f));
+    copy.Receive(sample(1132 * kMs, 2.0f, 4.0f));   // both wrapped: loops 28+ and 12 learned
+    copy.Receive(sample(1198 * kMs, 6.0f, 8.0f));
+    const auto plays = EnemyPlays(copy, 1198 * kMs, name);
+    REQUIRE(plays.size() == 2);
+    const auto& body = plays[0].slot == 0 ? plays[0] : plays[1];
+    const auto& eye = plays[0].slot == 0 ? plays[1] : plays[0];
+    CHECK(body.name == "Walk");
+    CHECK(body.play_frame);
+    CHECK_FALSE(body.alias);  // a boss's own wake/stun stays visible (issue 157)
+    CHECK(body.boss);
+    CHECK(body.loop == doctest::Approx(28.0f));
+    CHECK(body.run == doctest::Approx(2.0f).epsilon(0.05));
+    CHECK(eye.slot == 1);
+    CHECK(eye.name == "EyeGuard");
+    CHECK(eye.play_frame);
+    CHECK(eye.loop == doctest::Approx(12.0f));
+    CHECK(eye.run == doctest::Approx(2.0f).epsilon(0.05));
+    CHECK(eye.frame >= 0.0f);
+    CHECK(eye.frame < 12.0f);
+    CHECK(body.frame < 28.0f);
+}
+
+TEST_CASE("objects: a boss copy in step with its owner gets no frame set, a drift one a second (boss-copy-smooth P1)") {
+    // The Mover's arithmetic (CheckCopyFrame) over Sync's own wishes: 20 samples of a looping boss walk with the
+    // copy's own playback in step, then a 10-frame drift its game keeps for a second (the set lands a frame late).
+    const std::string name = "Enemy_DungeonBoss_Dodongo";
+    Sync owner;
+    Tick(owner, 0, {Enemy(0x100, 0x11, 2, 0.0f, name)});
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Sync copy;
+    Tick(copy, 0, {Enemy(0x200, 0x11, 2, 0.0f, name)}, 2);
+    Own(copy, id, 1);
+    CoopNpcAnim::Resync resync;
+    CoopNpcAnim::Resync old_rule;  // unused by a +0xe8 wish (the old path sets on every sample)
+    int sets = 0;
+    int old_sets = 0;
+    const auto run = [&](int from, int to, float drift) {
+        for (int i = from; i < to; ++i) {
+            const std::uint64_t at = 1000 * kMs + static_cast<std::uint64_t>(i) * 66 * kMs;
+            const float owner_frame = std::fmod(static_cast<float>(i) * 2.0f, 40.0f);
+            copy.Receive(EnemySample(id, at, "Roll", owner_frame));
+            const auto plays = EnemyPlays(copy, at + 100 * kMs, name);
+            REQUIRE(plays.size() == 1);
+            CoopObjects::PlayWish p = plays[0];
+            const float want = CoopObjects::WishFrame(p, 0);
+            const float copy_frame = CoopNpcAnim::Wrapped(want + drift, 40.0f);
+            if (CoopObjects::CheckCopyFrame(p, 0x200, want, copy_frame, at / 1000, resync).set) {
+                ++sets;
+            }
+            p.play_frame = false;  // 1beebb00b: a boss wish was not a play_frame one
+            if (CoopObjects::CheckCopyFrame(p, 0x200, want, copy_frame, at / 1000, old_rule).set) {
+                ++old_sets;
+            }
+        }
+    };
+    run(0, 25, 0.0f);  // loop of 40 learned at sample 20 (frame 40 -> 0)
+    CHECK(sets == 0);
+    sets = 0;
+    old_sets = 0;
+    run(25, 40, 10.0f);  // 15 samples (~1 s) 10 frames off
+    CHECK(sets == 1);
+    CHECK(old_sets == 15);
 }
 
 TEST_CASE("objects: an enemy copy plays its owner's hide animation too (enemy-sync phase 3, was issue 35's exception)") {
