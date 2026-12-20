@@ -497,3 +497,45 @@ TEST_CASE("boss door phase 2: a room switched off keeps the walk-in rule, each g
     CHECK(CoopBossDoor::GuessOf(0).empty());
     CHECK(CoopBossDoor::GuessOf(kBarinade).empty());
 }
+
+// fix-party-wait-boss-room-0151 (owner 12-20, rc-0151-2, Phantom Ganon): the party wait's boss door moment is
+// AtBossDoor: before the door, never past it. Both players stood in the arena by the door (P1 9.3 71.3 -72.3, P2
+// 9.7 68.9 -71.4) and were told to wait at the boss door: P2's floor is below the room's band (InRoom false).
+TEST_CASE("party wait: at the boss door only before it, every room, Phantom Ganon's arena by the door is past it") {
+    const CoopBossScenes::Boss* pg = nullptr;
+    int rooms = 0;
+    for (const CoopBossScenes::Boss& b : CoopBossScenes::Bosses()) {
+        if (b.room < 0) {
+            CHECK_FALSE(CoopBossScenes::AtBossDoor(b, "ForestTemple", Vec{0.0f, 70.0f, -60.0f}));
+            continue;
+        }
+        const auto index = static_cast<std::uint8_t>(b.room);
+        const CoopBoss::Room* room = CoopBoss::RoomByIndex(index);
+        const CoopLiveEvents::BossDoor* row = CoopLiveEvents::BossDoorOf(index);
+        REQUIRE(room != nullptr);
+        REQUIRE(row != nullptr);
+        if (index == 3) pg = &b;
+        ++rooms;
+        CAPTURE(b.name);
+        // The door entry's stand spot (outside the door): at the door.
+        const Vec stand = CoopBossDoor::StandFor(*row, 1);
+        CHECK(CoopBossScenes::AtBossDoor(b, room->scene, stand));
+        // Past the door's plane, on the room's side, at the door's height: not at the door (in).
+        float fx = room->centre_x - row->x, fz = room->centre_z - row->z;
+        const float len = std::sqrt(fx * fx + fz * fz);
+        const Vec past{row->x + fx / len * 2.0f, row->y, row->z + fz / len * 2.0f};
+        CHECK_FALSE(CoopBossScenes::AtBossDoor(b, room->scene, past));
+        // The room's start (where the boss rush starts the fight): in.
+        CHECK_FALSE(CoopBossScenes::AtBossDoor(b, room->scene, room->arrive));
+        // Another scene: never.
+        CHECK_FALSE(CoopBossScenes::AtBossDoor(b, "HyruleField", stand));
+    }
+    CHECK(rooms == 8);
+    REQUIRE(pg != nullptr);
+    const Vec p1{9.3f, 71.3f, -72.3f}, p2{9.7f, 68.9f, -71.4f};
+    CHECK_FALSE(CoopBossScenes::InRoom(*pg, "ForestTemple", std::nullopt, "ForestTemple", p2));  // the old rule's miss
+    CHECK_FALSE(CoopBossScenes::AtBossDoor(*pg, "ForestTemple", p1));
+    CHECK_FALSE(CoopBossScenes::AtBossDoor(*pg, "ForestTemple", p2));
+    // And the owner's later spots in room 27, just outside the door (P1 0.96 59.5 -38.5): at the door.
+    CHECK(CoopBossScenes::AtBossDoor(*pg, "ForestTemple", Vec{0.96f, 59.5f, -38.5f}));
+}

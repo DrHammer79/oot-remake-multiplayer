@@ -18,6 +18,7 @@
     "flags": {
       "0xeea87aec": "MeetBoss",
       "Volvagia_TemporaryDelete": 0,
+      "Enemy_DungeonBoss_Volvagia_BossAppear": 0,
       "HavePlayedEvent.SageOfFire_DefeatBoss": 0,
       "HavePlayedEvent.Dm_FireTemple_BossOut": 0,
       "HavePlayedEvent.Dm_FireTemple_BossIn": 0
