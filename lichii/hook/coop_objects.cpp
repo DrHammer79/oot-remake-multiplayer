@@ -1258,6 +1258,8 @@ public:
         std::size_t plays = 0;
         std::size_t sets = 0;
         std::size_t gave_up = 0;
+        std::size_t replays = 0;      // S1: the owner played the same name again (its play count moved)
+        std::size_t own_refused = 0;  // S2: its own AI's asks refused (every slot)
         u64 last_sample = 0;
         u64 spacing_sum_ms = 0;
         u64 spacing_max_ms = 0;
@@ -1585,8 +1587,21 @@ public:
                 p.play_frame ? CoopNpcAnim::FrameToSet(frame, p.loop) : std::optional<float>(frame);
             const std::string slot_name = SlotName(guest, controller, p.slot);
             const u64 slot_name_at = p.alias ? SlotNameAt(guest, controller) : 0;
-            if (p.alias ? aliases_.Shows(p.address, p.name, slot_name_at, slot_name)
-                        : slot_name == p.name) {
+            const bool shows = p.alias ? aliases_.Shows(p.address, p.name, slot_name_at, slot_name)
+                                       : slot_name == p.name;
+            // design-boss-copy-smooth-0151 S1: the owner played the same name again (its play count moved): played
+            // again here once, unless the copy's own slot just started it (no second start).
+            bool replay = false;
+            if (shows && p.play_count >= 0) {
+                float started = 0.0f;
+                replay = OwnerPlayedAgain(play_counts_[key], p,
+                                          PlayFrame(guest, controller, started, p.slot) ? std::optional(started)
+                                                                                         : std::nullopt);
+                if (replay && boss_anim != nullptr) {
+                    ++boss_anim->replays;
+                }
+            }
+            if (shows && !replay) {
                 auto& checked = checked_sample_[key];
                 if (checked == p.sample) {
                     continue;
@@ -1698,6 +1713,9 @@ public:
                 continue;
             }
             ++played_;
+            if (p.play_count >= 0) {
+                play_counts_[key] = {p.owner, p.play_count};  // S1: this play is the owner's count's
+            }
             if (boss_anim != nullptr) {
                 ++boss_anim->plays;
             }
@@ -1938,6 +1956,11 @@ public:
     void GateFrame(CoopPuppet::Guest& guest, u64 now_ms) {
         CoopCopyGate::Table& gate = CoopCopyGate::TheTable();
         std::vector<CoopCopyGate::RefusedAsk> asks = gate.Take();
+        for (const CoopCopyGate::RefusedAsk& r : asks) {  // design-boss-copy-smooth-0151 S2: the 10 s line
+            if (const auto b = boss_anim_.find(r.address); b != boss_anim_.end()) {
+                ++b->second.own_refused;
+            }
+        }
         // fix-twinrova-takeover-wait-idle-0144 R2: an ask its own AI made in the frame it became ours, refused before
         // the lift: the new owner's stream never plays it, its AI waits for it. Played once now (issue 157's wake
         // path, the game's play call), bosses on the brain path too.
@@ -1980,8 +2003,13 @@ public:
                 const CoopCopyGate::Pass pass = !p.boss           ? CoopCopyGate::Pass::plain_stun
                                                 : p.keep_own_stun ? CoopCopyGate::Pass::boss_stun
                                                                   : CoopCopyGate::Pass::none;
-                entries.push_back({controller, p.address, pass});
+                entries.push_back({controller, p.address, pass, p.boss});  // S2: a boss's every slot
                 gated_now_.insert(p.address);
+                if (p.boss) {
+                    if (BossAnim* const b = BossAnimOf(p); b != nullptr) {
+                        b->own_refused += gate.TakeSlotRefused(controller);
+                    }
+                }
             }
             // design-150-darklink-mirror-0141 phase 2: an unfit Link's own Dark Link plays none of its own swings.
             for (const u64 a : work_idle_gate_) {
@@ -2347,6 +2375,8 @@ private:
     std::size_t unaliased_ = 0;
     std::size_t npc_framed_ = 0;
     std::unordered_map<u64, BossAnim> boss_anim_;  // design-boss-copy-smooth-0151 P1, by copy (TakeBossAnim)
+    // design-boss-copy-smooth-0151 S1: by copy and slot (the resync key), the owner and play count last played.
+    std::unordered_map<u64, std::pair<std::uint8_t, std::int32_t>> play_counts_;
     BossAnim* BossAnimOf(const PlayWish& p) {
         if (!p.boss) {
             return nullptr;
@@ -2369,6 +2399,13 @@ private:
             const auto is_live = [&live](u64 key) { return live.contains(key); };
             CoopMemProbe::TrimToLive(checked_sample_, CoopMemProbe::kNoteCap, is_live);
             CoopMemProbe::TrimToLive(played_at_, CoopMemProbe::kNoteCap, is_live);
+        }
+        if (play_counts_.size() > CoopMemProbe::kNoteCap) {  // design-boss-copy-smooth-0151 S1
+            std::unordered_set<u64> live;
+            for (const PlayWish& w : plays_) {
+                live.insert(w.slot == 0 ? w.address : w.address ^ (static_cast<u64>(w.slot) << 56));
+            }
+            std::erase_if(play_counts_, [&live](const auto& e) { return !live.contains(e.first); });
         }
         CoopMemProbe::Note(CoopMemProbe::Source::plays,
                            {0, checked_sample_.size() + played_at_.size(),
@@ -7563,6 +7600,20 @@ private:
                     s.hit_ours.reset();  // issue 133: whose hit is for plain enemies (bosses: NewOwnHitAt, their sync)
                     // issue 150; design-boss-copy-smooth-0151 P1: their playing frames (+0x10c), as slot 0's.
                     s.slots = OtherSlots(r, a, PlaysByFrame(s.name) ? CoopNpcAnim::kSlotPlayFrame : kAsSlotFrame);
+                    if (PlaysByFrame(s.name)) {
+                        // design-boss-copy-smooth-0151 S1: each slot's play count (component 41).
+                        if (anim_play_counts_.size() > 256 && !anim_play_counts_.contains(a)) {
+                            anim_play_counts_.clear();
+                        }
+                        auto& counts = anim_play_counts_[a];
+                        counts.resize(1 + s.slots.size());
+                        s.anim_plays.push_back(s.animation ? counts[0].See(s.animation->name, s.animation->frame)
+                                                           : counts[0].Count());
+                        for (std::size_t i = 0; i < s.slots.size(); ++i) {
+                            s.anim_plays.push_back(
+                                counts[i + 1].See(s.slots[i].animation.name, s.slots[i].animation.frame));
+                        }
+                    }
                     // Native boss sync (coop_boss_native.h): its BSA
                     // component, and our game's verbs for it when it is ours.
                     if (const auto table = r.Ptr(a + kActorComponents)) {
@@ -10118,12 +10169,21 @@ private:
             boss_anim_at_ = now_us;
             for (const auto& [address, b] : TheMover().TakeBossAnim()) {
                 const auto name = names_.find(address);
+                BossPose pose;
+                if (const auto bp = boss_pose_.find(address); bp != boss_pose_.end()) {
+                    pose = bp->second;
+                }
+                const auto pct = [&pose](std::size_t n) { return pose.draws != 0 ? 100 * n / pose.draws : 0; };
                 LOG_INFO(Core,
-                         "coop: objects: boss copy anim {} {:#x}: plays {}, frame sets {}, gave up {}, sample "
-                         "spacing avg {} max {} ms",
-                         name != names_.end() ? name->second.first : std::string("?"), address, b.plays, b.sets,
-                         b.gave_up, b.spacings != 0 ? b.spacing_sum_ms / b.spacings : 0, b.spacing_max_ms);
+                         "coop: objects: boss copy anim {} {:#x}: plays {} (owner replays {}), frame sets {}, gave up "
+                         "{}, own asks refused {}; sample spacing avg {} max {} ms; draws {}: extrapolated {}%, "
+                         "starved {}%; moved by itself between our puts avg {:.3f} max {:.3f} m",
+                         name != names_.end() ? name->second.first : std::string("?"), address, b.plays, b.replays,
+                         b.sets, b.gave_up, b.own_refused, b.spacings != 0 ? b.spacing_sum_ms / b.spacings : 0,
+                         b.spacing_max_ms, pose.draws, pct(pose.past), pct(pose.starved),
+                         pose.self_n != 0 ? pose.self_sum / static_cast<float>(pose.self_n) : 0.0f, pose.self_max);
             }
+            boss_pose_.clear();
         }
         if (now_us - npc_calls_at_ >= 5'000'000) {
             npc_calls_at_ = now_us;
@@ -10195,6 +10255,17 @@ private:
         // A placed world object goes where coop_world says, or stays where
         // this game has it: the enemy sharing does not place those.
         std::erase_if(poses, [this](const PoseWrite& w) { return world_.Places(w.address); });
+        for (const PoseWrite& w : poses) {  // design-boss-copy-smooth-0151 S5
+            const auto name = names_.find(w.address);
+            if (name == names_.end() || !IsBossOrPart(name->second.first) ||
+                (boss_pose_.size() >= 64 && !boss_pose_.contains(w.address))) {
+                continue;
+            }
+            BossPose& b = boss_pose_[w.address];
+            ++b.draws;
+            b.past += w.past_newest ? 1 : 0;
+            b.starved += w.starved ? 1 : 0;
+        }
         world_.Poses(now_us, poses);
         sync_.TakeTakeoverPlaces(now_us, poses);  // design-boss-owner-model-0144 P1c: a boss handed to us, at its old owner's place
         {
@@ -10294,6 +10365,11 @@ private:
                 const float d = std::sqrt(d2);
                 // A copy whose own AI pulls it at our Link (issue 101), from what it was last written at.
                 sync_.NoteDrift(w.address, before, now, now_us);
+                if (const auto bp = boss_pose_.find(w.address); bp != boss_pose_.end() && std::isfinite(d)) {
+                    bp->second.self_sum += d;  // design-boss-copy-smooth-0151 S3 (N1): moved by itself
+                    bp->second.self_max = std::max(bp->second.self_max, d);
+                    ++bp->second.self_n;
+                }
                 drift_sum_ += d;
                 if (d > drift_max_) {
                     drift_max_ = d;
@@ -10992,6 +11068,18 @@ private:
     u64 npc_log_at_ = 0;
     u64 npc_calls_at_ = 0;  // the 5 s line of the walking townspeople
     u64 boss_anim_at_ = 0;  // design-boss-copy-smooth-0151 P1: the 10 s boss copy anim lines
+    std::unordered_map<u64, std::vector<CoopNpcAnim::PlayCount>> anim_play_counts_;  // S1: our bosses' slots
+    // S3/S5: each boss copy's draws since the last 10 s line: past its newest sample, starved, and how far it moved
+    // by itself between our puts (its root motion or physics against the place we write).
+    struct BossPose {
+        std::size_t draws = 0;
+        std::size_t past = 0;
+        std::size_t starved = 0;
+        float self_sum = 0.0f;
+        float self_max = 0.0f;
+        std::size_t self_n = 0;
+    };
+    std::unordered_map<u64, BossPose> boss_pose_;
     std::unordered_map<u64, u8> npc_owner_;  // the owner each NPC copy was last logged with
     u64 drive_enemy_ = 0;
     u64 drive_log_at_ = 0;

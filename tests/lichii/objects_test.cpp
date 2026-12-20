@@ -5780,6 +5780,96 @@ TEST_CASE("objects: enemy-sync phase 1 + 6: GatesCopy gates an acting enemy's or
     CHECK_FALSE(CoopObjects::GatesCopy("Enemy_Stalchild", true, false, false, false, other));
 }
 
+TEST_CASE("objects: boss-copy-smooth S2: a boss copy's own asks on its other slots are refused too, a plain enemy's not") {
+    using CoopCopyGate::Pass;
+    CoopCopyGate::Table t;
+    const auto none = [](std::string_view, Pass) { return false; };
+    CHECK(t.Update({{0x2000, 0x100, Pass::boss_stun, true}, {0x3010, 0x200, {}}}) == 2);
+    // Before: slot != 0 was never refused (Gohma's own eye guard played over the owner's).
+    CHECK(t.Refuse(0x2000, 1, false, "EyeGuard", none));
+    CHECK(t.Refuse(0x2000, 3, false, "Hand", none));
+    CHECK_FALSE(t.Refuse(0x2000, 1, true, "EyeGuard", none));  // the Mover's own play of the owner's slot
+    CHECK_FALSE(t.Refuse(0x3010, 1, false, "Blink", none));    // a plain enemy: slot 0 only, as before
+    CHECK(t.TakeSlotRefused(0x2000) == 2);
+    CHECK(t.TakeSlotRefused(0x2000) == 0);
+    CHECK(t.RefusedSlotsTotal() == 2);
+    CHECK(t.Take().empty());  // never a slot-0 takeover note
+    // Made ours: its own plays run on every slot.
+    CHECK(t.Update({{0x3010, 0x200, {}}}) == 1);
+    CHECK_FALSE(t.Refuse(0x2000, 1, false, "EyeGuard", none));
+}
+
+TEST_CASE("objects: boss-copy-smooth S1: a boss copy plays the owner's repeat of the same animation once, never its own") {
+    CoopObjects::PlayWish p;
+    p.name = "Inhale";
+    p.owner = 1;
+    std::pair<std::uint8_t, std::int32_t> seen{0, -1};
+    // 20 samples of the same (name, count): no play (the first is only noted).
+    int plays = 0;
+    for (int i = 0; i < 20; ++i) {
+        p.play_count = 4;
+        plays += CoopObjects::OwnerPlayedAgain(seen, p, 30.0f + static_cast<float>(i)) ? 1 : 0;
+    }
+    CHECK(plays == 0);
+    // The owner plays Inhale again (count 4 -> 5): one play, then none.
+    p.play_count = 5;
+    CHECK(CoopObjects::OwnerPlayedAgain(seen, p, 40.0f));
+    CHECK_FALSE(CoopObjects::OwnerPlayedAgain(seen, p, 1.0f));
+    // The copy's own slot just started it this frame: no second start.
+    p.play_count = 6;
+    CHECK_FALSE(CoopObjects::OwnerPlayedAgain(seen, p, 0.5f));
+    // A new owner's count is only noted (S4: a hand-over is no replay).
+    p.owner = 2;
+    p.play_count = 1;
+    CHECK_FALSE(CoopObjects::OwnerPlayedAgain(seen, p, 40.0f));
+    p.play_count = 2;
+    CHECK(CoopObjects::OwnerPlayedAgain(seen, p, std::nullopt));
+    // Not sent (an older owner): never.
+    p.play_count = -1;
+    CHECK_FALSE(CoopObjects::OwnerPlayedAgain(seen, p, 40.0f));
+}
+
+TEST_CASE("objects: boss-copy-smooth S1/S4: Sync hands the owner's play counts to each slot's wish; a new owner's loops start anew") {
+    const std::string name = "Enemy_DungeonBoss_Gohma";
+    Sync owner;
+    Tick(owner, 0, {Enemy(0x100, 0x11, 2, 0.0f, name)});
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Sync copy;
+    Tick(copy, 0, {Enemy(0x200, 0x11, 2, 0.0f, name)}, 2);
+    Own(copy, id, 1);
+    const auto sample = [&](std::uint64_t at, float walk, std::uint16_t epoch) {
+        proto::ObjectSample s = EnemySample(id, at, "Walk", walk);
+        s.epoch = epoch;
+        s.state.slots = std::vector<proto::SlotAnimation>{{1, proto::Animation{"EyeGuard", 3.0f, 1.0f}}};
+        s.state.anim_plays = std::vector<std::uint8_t>{7, 9};
+        return s;
+    };
+    copy.Receive(sample(1000 * kMs, 26.0f, 0));
+    copy.Receive(sample(1066 * kMs, 30.0f, 0));
+    copy.Receive(sample(1132 * kMs, 2.0f, 0));  // loop learned
+    auto plays = EnemyPlays(copy, 1132 * kMs, name);
+    REQUIRE(plays.size() == 2);
+    const auto& body = plays[0].slot == 0 ? plays[0] : plays[1];
+    const auto& eye = plays[0].slot == 0 ? plays[1] : plays[0];
+    CHECK(body.play_count == 7);
+    CHECK(eye.play_count == 9);
+    CHECK(body.owner == 1);
+    CHECK(body.loop > 0.0f);
+    // S4: player 3 takes it over; an old owner's sample still on its way is not shown, and the old loop is gone.
+    Own(copy, id, 3, 1);
+    copy.Receive(sample(1150 * kMs, 4.0f, 0));  // (the old owner's: epoch 0)
+    CHECK(EnemyPlays(copy, 1160 * kMs, name).empty());
+    proto::ObjectSample n = sample(1200 * kMs, 12.0f, 1);
+    n.player_number = 3;
+    copy.Receive(n);
+    plays = EnemyPlays(copy, 1200 * kMs, name);
+    REQUIRE(plays.size() == 2);
+    const auto& body2 = plays[0].slot == 0 ? plays[0] : plays[1];
+    CHECK(body2.owner == 3);
+    CHECK(body2.loop == 0.0f);  // learned anew from the new owner's samples
+    CHECK(body2.sample == 1200 * kMs);
+}
+
 TEST_CASE("objects: enemy-sync phase 6: a gated boss copy's own stun passes until its bound, then nothing does") {
     using CoopCopyGate::Pass;
     CoopCopyGate::Table t;
