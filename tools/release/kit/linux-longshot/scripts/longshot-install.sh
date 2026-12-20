@@ -872,7 +872,7 @@ squadala_pack_make() {
         say "  puppet pack: $gap is missing from it, so it is made again."
     fi
     squadala_pack_python "$kit" || {
-        say "  No puppet pack this time ($SQUADALA_PACK_PY_WHY): the title has no Multiplayer row (press - on the title, View on a Steam Deck, for the Multiplayer tab) and the other players show as names only. Install it (pip install --user zstandard, or your distro's python3-zstandard), or start again to retry."
+        say "  No puppet pack this time ($SQUADALA_PACK_PY_WHY): the title has no Multiplayer row (press - on the title, View on a Steam Deck, for the Multiplayer tab) and the other players show as names only. Install it (your distro's python3-zstandard package: a pip install --user one is not seen, the pack runs its Python isolated), or start again to retry."
         SQUADALA_PACK_WHY="$SQUADALA_PACK_PY_WHY (the pack tool needs zstandard)"
         return 0
     }
