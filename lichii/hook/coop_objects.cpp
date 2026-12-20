@@ -7521,6 +7521,7 @@ private:
                 }
                 s.parts_join = CoopBrainState::TheTable().PartsJoin(a);  // design-boss-part-targets 6a
                 if (IsBossOrPart(s.name)) {
+                    s.boss_hit_ours = s.hit_ours;  // fix-boss-guest-hit-kd-0151: N4's whose-hit for a boss
                     s.hit_ours.reset();  // issue 133: whose hit is for plain enemies (bosses: NewOwnHitAt, their sync)
                     s.slots = OtherSlots(r, a);  // issue 150
                     // Native boss sync (coop_boss_native.h): its BSA
