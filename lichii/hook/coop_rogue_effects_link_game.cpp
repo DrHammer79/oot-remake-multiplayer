@@ -23,6 +23,8 @@
 #include "coop_puppet.h"
 #include "coop_puppet_sound.h"
 #include "coop_pvp_game.h"
+#include "coop_rogue_items_game.h"
+#include "coop_weapon_look.h"
 
 namespace CoopRogueEffectsLinkGame {
 namespace {
@@ -40,7 +42,9 @@ constexpr std::uint64_t kHandlesAt = 0x08;    // kHandles handles of 8 bytes: 0 
 constexpr std::size_t kHandles = 8;
 constexpr std::uint64_t kTextAt = 0x50;
 constexpr std::size_t kTextMax = 63;
-constexpr std::size_t kBlockSize = 0x100;
+constexpr std::uint64_t kWeaponLookAt = 0xa0;   // CoopWeaponLookGame's room (design-trial-weapon-looks-0144 Q)
+constexpr std::size_t kBlockSize = 0x180;   // (P2: the weapon look's four looks, two handles each)
+static_assert(kTextAt + kTextMax + 1 <= kWeaponLookAt && kWeaponLookAt + CoopWeaponLookGame::kSize <= kBlockSize);
 constexpr std::size_t kJobsMax = 16;          // looks waiting (more: the oldest go)
 constexpr std::uint64_t kSayEveryHits = 25;   // the Life step's counts said this often
 
@@ -78,7 +82,7 @@ struct Job {
     std::string key;
 };
 
-enum class Pending : std::uint8_t { none, malloc, search, emit, kill, nayru_start, nayru_stop };
+enum class Pending : std::uint8_t { none, malloc, search, emit, kill, nayru_start, nayru_stop, weapon_look };
 
 struct State {
     std::mutex mutex;
@@ -100,6 +104,7 @@ struct State {
     std::uint64_t magic_at = 0;     // our Link's magic record value (0: not found)
     std::uint64_t magic_link = 0;   // ... found on this actor
     std::set<std::string> missing;  // keys our user does not have (said once)
+    CoopWeaponLook::Wants looks{};  // the weapon look's wanted bits a piece (Step)
     std::uint64_t said_warded = 0, said_fortified = 0, said_mighty = 0, said_frosted = 0;
 };
 
@@ -287,6 +292,34 @@ std::optional<CoopPuppet::Call> Work(State& s, CoopPuppet::Guest& guest) {
     return std::nullopt;
 }
 
+// (lock held) design-trial-weapon-looks-0144 Q: when the Link-side rows have no call, our weapon's look (the Ember
+// Stick's own flame on our drawn stick) gets its step, in our block (made here when only it needs one).
+std::optional<CoopPuppet::Call> WeaponLook(State& s, CoopPuppet::Guest& guest) {
+    if (s.main == 0 || s.link == 0 || !CoopWeaponLookGame::Wanted(s.looks)) {
+        return std::nullopt;  // (no element row and nothing to put out: no read; a load: next frame)
+    }
+    if (s.block == 0) {
+        CoopPuppet::Call c;
+        c.function = s.main + CoopPuppet::addr::kMalloc;
+        c.x[0] = kBlockSize;
+        s.pending = Pending::malloc;
+        return c;
+    }
+    auto c = CoopWeaponLookGame::Next(guest, s.main, s.link, s.block + kWeaponLookAt, s.looks, s.now_ms);
+    if (c) {
+        s.pending = Pending::weapon_look;
+    }
+    return c;
+}
+
+// (lock held) The Link-side rows' next call, else the weapon look's.
+std::optional<CoopPuppet::Call> WorkOrLook(State& s, CoopPuppet::Guest& guest) {
+    if (auto c = Work(s, guest)) {
+        return c;
+    }
+    return WeaponLook(s, guest);
+}
+
 }  // namespace
 
 Armed Arm(std::string_view id, int level) {
@@ -340,7 +373,7 @@ std::string Show() {
 }
 
 bool Busy() {
-    return g_busy.load(std::memory_order_acquire);
+    return g_busy.load(std::memory_order_acquire) || CoopWeaponLookGame::Busy();
 }
 
 rl::Mods Mods() {
@@ -354,10 +387,23 @@ void SetMagicMost(std::optional<std::int32_t> most) {
 }
 
 std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here) {
+    // (read before our lock: the item rows' own atomics)
+    using It = CoopRogueArsenal::Item;
+    const CoopWeaponLook::Wants looks{
+        .stick = CoopRogueItemsGame::LookBits(It::stick),
+        .sword = CoopRogueItemsGame::LookBits(It::sword),
+        .kokiri = CoopRogueItemsGame::LookBits(It::kokiri_sword),
+        .master = CoopRogueItemsGame::LookBits(It::master_sword),
+        .great = CoopRogueItemsGame::LookBits(It::great_sword),
+    };
     State& s = TheState();
     std::lock_guard lock(s.mutex);
     s.main = here.main;
     s.now_ms = here.now_ms;
+    s.looks = here.hold.in_form ? CoopWeaponLook::Wants{} : looks;  // (phase C: no look on our hidden Link)
+    if (s.pending == Pending::weapon_look) {
+        CoopWeaponLookGame::Dropped();  // (its call was not made: asked again)
+    }
     s.pending = Pending::none;
     if (here.link != s.link) {
         // Another Link (made again, a load): our ward's look and timer went with the old one.
@@ -373,7 +419,7 @@ std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here)
     }
     if (!s.loadout.Busy() && s.jobs.empty() && !s.doing) {
         PublishMods(s.loadout);
-        return std::nullopt;
+        return WeaponLook(s, guest);  // (no Link-side row: only the weapon look, when wanted)
     }
     std::optional<rl::Vitals> vitals;
     if (s.link != 0 && !here.hold.loading) {
@@ -420,7 +466,7 @@ std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here)
     }
     if (s.block == 0) {
         if (s.jobs.empty() && !s.doing) {
-            return std::nullopt;  // nothing to show: no memory asked
+            return WeaponLook(s, guest);  // nothing to show: no memory asked (unless the weapon look wants it)
         }
         CoopPuppet::Call c;
         c.function = s.main + CoopPuppet::addr::kMalloc;
@@ -428,7 +474,7 @@ std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here)
         s.pending = Pending::malloc;
         return c;
     }
-    return Work(s, guest);
+    return WorkOrLook(s, guest);
 }
 
 std::optional<CoopPuppet::Call> After(CoopPuppet::Guest& guest, std::uint64_t result) {
@@ -497,8 +543,11 @@ std::optional<CoopPuppet::Call> After(CoopPuppet::Guest& guest, std::uint64_t re
     case Pending::kill:
         s.doing.reset();
         break;
+    case Pending::weapon_look:
+        CoopWeaponLookGame::Finish(result);
+        break;
     }
-    return Work(s, guest);
+    return WorkOrLook(s, guest);
 }
 
 std::int32_t OnOurLink(std::int32_t sum, std::uint64_t attacker, bool ours) {

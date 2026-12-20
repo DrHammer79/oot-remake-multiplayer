@@ -27,6 +27,7 @@
 #include "coop_mod_data.h"
 #include "coop_objects.h"
 #include "coop_projectiles.h"
+#include "coop_weapon_look.h"
 #include "coop_puppet.h"
 #include "coop_pvp_native.h"
 #include "coop_rogue_effects_game.h"
@@ -175,6 +176,9 @@ struct State {
 };
 
 std::atomic<bool> g_armed{false};
+// design-trial-weapon-looks-0144 Q + P2: the look bits our owned rows give each item (LookBits), set by Refresh.
+constexpr std::size_t kItems = static_cast<std::size_t>(ra::Item::effect) + 1;
+std::array<std::atomic<std::uint8_t>, kItems> g_looks{};
 std::atomic<bool> g_busy{false};
 std::atomic<bool> g_zero{false};   // P4: an owned row acts on a zero take (ri::AnyZeroRow)
 
@@ -228,6 +232,12 @@ bool EnemyKind(CoopDifficulty::Kind k) {
 void Refresh() {
     State& s = TheState();
     g_armed.store(s.loadout.Any(), std::memory_order_release);
+    std::array<std::uint8_t, kItems> looks{};
+    for (const ri::Owned& o : s.loadout.All()) {
+        const auto at = o.row != nullptr ? static_cast<std::size_t>(o.row->item) : kItems;
+        if (at < kItems) looks[at] = CoopWeaponLook::Merge(looks[at], CoopWeaponLook::BitsOf(*o.row));
+    }
+    for (std::size_t i = 0; i < kItems; ++i) g_looks[i].store(looks[i], std::memory_order_release);
     g_busy.store(!s.probes.empty() || s.cond_ask.has_value(), std::memory_order_release);
     const bool zero = ri::AnyZeroRow(s.loadout.All());
     g_zero.store(zero, std::memory_order_release);
@@ -457,6 +467,11 @@ void OwnerCond(State& s, CoopPuppet::Guest& guest, const ro::Due& d, std::uint64
 }  // namespace
 
 bool Armed() { return g_armed.load(std::memory_order_acquire); }
+
+std::uint8_t LookBits(ra::Item item) {
+    const auto at = static_cast<std::size_t>(item);
+    return at < kItems ? g_looks[at].load(std::memory_order_acquire) : 0;
+}
 bool Busy() { return g_busy.load(std::memory_order_acquire) || ro::Pending(); }
 
 std::string Arm(std::string_view id, int level, bool dev) {
