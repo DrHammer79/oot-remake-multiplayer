@@ -3730,7 +3730,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 CoopBossAim::TheBoard().HitBy(o.address, 0, now_us);  // design-boss-target-steer-0142 P2: our Link
             }
             const bool ours_hit = (s.hit_ours && *s.hit_ours) || (s.boss_hit_ours && *s.boss_hit_ours);
-            if (s.own_hit && ours_hit && fell == 0 && stepped.value_or(0) == 0 && o.zero_hit_at == 0) {
+            if (s.own_hit && ours_hit && fell == 0 && stepped.value_or(0) == 0 && held == 0 && o.zero_hit_at == 0) {
                 // design-enemy-sync phase 4 (step 1, N4): our game's own hit on a copy of another player's plain
                 // enemy (its Life's record id moved, our Link or one of our shots its attacker) and no fall: a stun
                 // (a nut, the boomerang, the hookshot). Its own reaction is refused or put back (the gate, the
@@ -3742,6 +3742,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // part reached nobody (rc-0151-2 guest: 4 bombs eaten, 0 stuns said). Now its hit record goes to
                 // the owner (the server keeps the stun there: boss_stun_to_owner, stun_stays), whose game replays it
                 // in its own AI (ReplayStuns): the weak-point interrupt and chance time run there, every copy follows.
+                // review-fix-boss-guest-hit-kd-0151: a hit its Life step held (a copy at 1: OwedHeld above) took life
+                // and went as that DAMAGE: no stun too (its owner would run the same record twice).
                 const auto own = owners_.find(o.id);
                 // fix-ironknuckle-sit-0144: a knuckle on its throne ('Sit', and its 'StandUp' off it) takes no life
                 // from any hit; that is no stun. Said as one, every sword hit of every player on the seated one
