@@ -1,0 +1,350 @@
+// Tests for the weapon look (lichii/hook/coop_weapon_look.h, design-trial-weapon-looks-0144 phases Q + 2): the Ember
+// Stick's own flame on our drawn Deku Stick, and (P2, addendum noelem A2) the drawn sword's key SET (element + Coop_Look_Edge
+// + Coop_Look_Powder), each started with the game's search + emit and killed on our own handle.
+#include <doctest/doctest.h>
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "coop_weapon_look.h"
+
+namespace {
+
+using namespace CoopWeaponLook;
+
+struct Run {
+    Look look;
+    std::vector<std::string> lines;
+    std::uint64_t now = 1000;
+    Say say = [this](const std::string& l) { lines.push_back(l); };
+    std::optional<Ask> Next(Element want, const Piece& p) { return look.Next(Item::stick, want, p, now, say); }
+    void Finish(bool found) { look.Finish(found, Item::stick, say); }
+    bool Said(const std::string& part) const {
+        for (const auto& l : lines) {
+            if (l.find(part) != std::string::npos) return true;
+        }
+        return false;
+    }
+};
+
+Piece Drawn(std::uint64_t actor = 0x100) { return Piece{actor, true, true, false}; }
+
+// Runs the whole start on 'p' (nothing plays yet, both keys in the user).
+void Start(Run& r, const Piece& p) {
+    auto a = r.Next(Element::flame, p);
+    REQUIRE(a);
+    CHECK(a->op == Op::find);
+    CHECK(a->key == "Chemical_Fire");
+    r.Finish(false);
+    a = r.Next(Element::flame, p);
+    REQUIRE(a);
+    CHECK(a->op == Op::search);
+    CHECK(a->key == "Chemical_FireStart");
+    r.Finish(true);
+    a = r.Next(Element::flame, p);
+    REQUIRE(a);
+    CHECK(a->op == Op::emit);
+    CHECK(a->handle == kStartHandle);
+    r.Finish(false);
+    a = r.Next(Element::flame, p);
+    REQUIRE(a);
+    CHECK(a->op == Op::search);
+    CHECK(a->key == "Chemical_Fire");
+    r.Finish(true);
+    a = r.Next(Element::flame, p);
+    REQUIRE(a);
+    CHECK(a->op == Op::emit);
+    CHECK(a->handle == kLoopHandle);
+    CHECK(a->actor == p.actor);
+    r.Finish(false);
+}
+
+}  // namespace
+
+TEST_CASE("weapon look: the stick's flame (Q) and the sword's Coop_Look_* keys (P2)") {
+    CHECK(KeysFor(Item::stick, Element::flame).loop == "Chemical_Fire");
+    CHECK(KeysFor(Item::stick, Element::flame).start == "Chemical_FireStart");
+    CHECK(KeysFor(Item::stick, Element::frost).loop.empty());  // (frost_stick: P4)
+    CHECK(KeysFor(Item::stick, Element::none).loop.empty());
+    CHECK(KeysFor(Item::sword, Element::frost).loop == "Coop_Look_Frost");
+    CHECK(KeysFor(Item::sword, Element::flame).loop == "Coop_Look_Flame");
+    CHECK(KeysFor(Item::sword, Element::storm).loop == "Coop_Look_Storm");
+    CHECK(KeysFor(Item::sword, Element::flame).start.empty());
+    CHECK(KeysFor(Item::kokiri_sword, Element::frost).loop == "Coop_Look_Frost");  // a named sword is a sword
+    CHECK(KeysFor(Item::sword, Element::none).loop.empty());
+    CHECK(KeysFor(Item::sword, Lane::edge, kEdgeBit).loop == "Coop_Look_Edge");
+    CHECK(KeysFor(Item::sword, Lane::powder, kPowderBit).loop == "Coop_Look_Powder");
+    CHECK(KeysFor(Item::sword, Lane::edge, kPowderBit).loop.empty());
+    CHECK(KeysFor(Item::sword, Lane::powder, kEdgeBit | BitsOf(Element::frost)).loop.empty());
+    CHECK(KeysFor(Item::hammer, Lane::element, BitsOf(Element::frost)).loop.empty());  // (P4)
+    CHECK(KeysFor(Item::stick, Lane::edge, kEdgeBit).loop.empty());                    // (P4)
+}
+
+TEST_CASE("weapon look: no row, nothing asked (solo and co-op idle)") {
+    Run r;
+    CHECK_FALSE(r.Next(Element::none, Drawn()));
+    CHECK_FALSE(r.Next(Element::frost, Drawn()));
+    CHECK_FALSE(r.look.Busy());
+    CHECK(r.lines.empty());
+}
+
+TEST_CASE("weapon look: Ember Stick owned and the stick drawn: search, emit, put away: kill on our handle") {
+    Run r;
+    Start(r, Drawn());
+    CHECK(r.look.On());
+    CHECK(r.Said("weapon-look: stick flame on"));
+    CHECK_FALSE(r.Next(Element::flame, Drawn()));  // burning as wanted: no call
+    Piece away = Drawn();
+    away.drawn = false;
+    auto a = r.Next(Element::flame, away);
+    REQUIRE(a);
+    CHECK(a->op == Op::kill);
+    CHECK(a->handle == kLoopHandle);
+    r.Finish(false);
+    CHECK_FALSE(r.look.On());
+    CHECK_FALSE(r.look.Busy());
+    CHECK(r.Said("off (put away)"));
+    CHECK_FALSE(r.Next(Element::flame, away));
+    // Drawn again: started again.
+    Start(r, Drawn());
+    CHECK(r.look.On());
+}
+
+TEST_CASE("weapon look: the row gone puts it out") {
+    Run r;
+    Start(r, Drawn());
+    auto a = r.Next(Element::none, Drawn());
+    REQUIRE(a);
+    CHECK(a->op == Op::kill);
+    r.Finish(false);
+    CHECK(r.Said("off (the row is gone)"));
+    CHECK_FALSE(r.look.Busy());
+}
+
+TEST_CASE("weapon look: a real fire already playing: ours is not started, asked again later") {
+    Run r;
+    auto a = r.Next(Element::flame, Drawn());
+    REQUIRE(a);
+    CHECK(a->op == Op::find);
+    r.Finish(true);  // the game's own Chemical_Fire plays
+    CHECK(r.Said("ours not started"));
+    CHECK_FALSE(r.look.On());
+    CHECK_FALSE(r.Next(Element::flame, Drawn()));
+    r.now += Look::kRealWaitMs;
+    a = r.Next(Element::flame, Drawn());
+    REQUIRE(a);
+    CHECK(a->op == Op::find);
+}
+
+TEST_CASE("weapon look: the chemistry's fire seen: never two flames") {
+    Run r;
+    Piece real = Drawn();
+    real.real_fire = true;
+    CHECK_FALSE(r.Next(Element::flame, real));  // not started on a burning stick
+    Start(r, Drawn());
+    auto a = r.Next(Element::flame, real);       // ours plays, then the stick catches at a torch
+    REQUIRE(a);
+    CHECK(a->op == Op::kill);
+    r.Finish(false);
+    CHECK(r.Said("off (a real fire caught it)"));
+}
+
+TEST_CASE("weapon look: a piece made again took its effect along, the new one starts unlit") {
+    Run r;
+    Start(r, Drawn(0x100));
+    auto a = r.Next(Element::flame, Drawn(0x200));
+    REQUIRE(a);
+    CHECK(a->op == Op::find);  // no kill of the old one: it went with its actor
+    CHECK(a->actor == 0x200);
+    CHECK(r.Said("gone or made again"));
+    // No stick at all (a load, the stick broke): nothing asked.
+    Run q;
+    Start(q, Drawn(0x100));
+    CHECK_FALSE(q.Next(Element::flame, Piece{}));
+    CHECK_FALSE(q.look.Busy());
+}
+
+TEST_CASE("weapon look: a user without the key is refused once") {
+    Run r;
+    r.Next(Element::flame, Drawn());
+    r.Finish(false);
+    r.Next(Element::flame, Drawn());
+    r.Finish(false);  // no flash key: straight to the flame's search
+    auto a = r.Next(Element::flame, Drawn());
+    REQUIRE(a);
+    CHECK(a->op == Op::search);
+    CHECK(a->key == "Chemical_Fire");
+    r.Finish(false);
+    CHECK(r.Said("refused"));
+    CHECK_FALSE(r.Next(Element::flame, Drawn()));
+    CHECK_FALSE(r.look.Busy());
+}
+
+TEST_CASE("weapon look: a call not made is asked again, a start no longer wanted is dropped") {
+    Run r;
+    auto a = r.Next(Element::flame, Drawn());
+    REQUIRE(a);
+    CHECK_FALSE(r.Next(Element::flame, Drawn()));  // pending: nothing new
+    r.look.Dropped();
+    auto b = r.Next(Element::flame, Drawn());
+    REQUIRE(b);
+    CHECK(b->op == Op::find);
+    r.Finish(false);
+    Piece away = Drawn();
+    away.drawn = false;
+    CHECK_FALSE(r.Next(Element::flame, away));
+    CHECK_FALSE(r.look.Busy());
+}
+
+namespace {
+const CoopRogueArsenal::Row* RowOf(std::string_view id) {
+    for (const auto& r : CoopRogueArsenal::kRows) {
+        if (r.id == id) return &r;
+    }
+    return nullptr;
+}
+}  // namespace
+
+TEST_CASE("weapon look P2: a row's look kind follows its own on-hit block (addendum G1)") {
+    REQUIRE(RowOf("frost_blade"));
+    CHECK(BitsOf(*RowOf("frost_blade")) == BitsOf(Element::frost));
+    CHECK(BitsOf(*RowOf("flame_blade")) == BitsOf(Element::flame));
+    CHECK(BitsOf(*RowOf("storm_blade")) == BitsOf(Element::storm));
+    CHECK(BitsOf(*RowOf("finisher_edge")) == kEdgeBit);
+    CHECK(BitsOf(*RowOf("spin_edge")) == kEdgeBit);
+    CHECK(BitsOf(*RowOf("kokiri_edge")) == kEdgeBit);
+    CHECK(BitsOf(*RowOf("spin_burst")) == kPowderBit);
+    CHECK(BitsOf(*RowOf("finish_blast")) == kPowderBit);
+    REQUIRE(RowOf("might"));
+    CHECK(BitsOf(*RowOf("might")) == 0);  // not an item row: no piece wears it
+    // Every sword-family item row has exactly one look kind.
+    int swords = 0;
+    for (const auto& r : CoopRogueArsenal::kRows) {
+        if (r.kind != CoopRogueArsenal::Kind::item || CoopRogueArsenal::FamilyOf(r.item) != Item::sword) continue;
+        ++swords;
+        const std::uint8_t b = BitsOf(r);
+        const int kinds = ((b & kElementBits) != 0) + ((b & kEdgeBit) != 0) + ((b & kPowderBit) != 0);
+        CHECK_MESSAGE(kinds == 1, r.id);
+    }
+    CHECK(swords >= 10);
+}
+
+TEST_CASE("weapon look P2: a piece's set stacks, a named sword's rows only on that sword") {
+    const std::uint8_t frost = BitsOf(Element::frost);
+    CHECK(Merge(frost, kEdgeBit) == (frost | kEdgeBit));
+    CHECK(Merge(kEdgeBit, kEdgeBit) == kEdgeBit);  // one look per kind
+    CHECK(Merge(frost, BitsOf(Element::flame)) == frost);  // one element a piece
+    Wants w;
+    w.sword = frost;
+    w.kokiri = kEdgeBit;
+    w.great = kPowderBit;
+    CHECK(SwordBits(w, CoopRogueArsenal::kHeldKokiri) == (frost | kEdgeBit));
+    CHECK(SwordBits(w, CoopRogueArsenal::kHeldMaster) == frost);
+    CHECK(SwordBits(w, CoopRogueArsenal::kHeldBiggoron) == (frost | kPowderBit));
+    CHECK(SwordBits(w, CoopRogueArsenal::kHeldGiant) == (frost | kPowderBit));
+    CHECK(SwordBits(w, CoopRogueArsenal::kHeldBroken) == frost);  // a broken knife is only "sword"
+    CHECK(AnySwordBits(w) == (frost | kEdgeBit | kPowderBit));
+    CHECK(AnySwordBits(Wants{}) == 0);
+    CHECK(LaneName(Lane::element, frost) == "frost");
+    CHECK(LaneName(Lane::edge, kEdgeBit) == "edge");
+}
+
+namespace {
+// One sword lane: find, search, emit (no start key), as phase 2 runs it.
+void StartSword(Look& l, Lane lane, std::uint8_t bits, const Piece& p, std::uint64_t now, const Say& say,
+                std::string_view key) {
+    auto a = l.Next(Item::sword, lane, bits, p, now, say);
+    REQUIRE(a);
+    CHECK(a->op == Op::find);
+    CHECK(a->key == key);
+    l.Finish(false, Item::sword, say);
+    a = l.Next(Item::sword, lane, bits, p, now, say);
+    REQUIRE(a);
+    CHECK(a->op == Op::search);
+    CHECK(a->key == key);
+    l.Finish(true, Item::sword, say);
+    a = l.Next(Item::sword, lane, bits, p, now, say);
+    REQUIRE(a);
+    CHECK(a->op == Op::emit);
+    CHECK(a->handle == kLoopHandle);
+    l.Finish(false, Item::sword, say);
+    CHECK(l.On());
+}
+}  // namespace
+
+TEST_CASE("weapon look P2: Frost Blade + an Edge row: two keys on the drawn sword, sheath kills both, row loss only its own") {
+    std::vector<std::string> lines;
+    Say say = [&](const std::string& l) { lines.push_back(l); };
+    auto said = [&](const std::string& part) {
+        for (const auto& l : lines) {
+            if (l.find(part) != std::string::npos) return true;
+        }
+        return false;
+    };
+    Look element, edge, powder;
+    const std::uint8_t bits = BitsOf(Element::frost) | kEdgeBit;
+    const Piece sword = Drawn(0x300);
+    StartSword(element, Lane::element, bits, sword, 1000, say, "Coop_Look_Frost");
+    StartSword(edge, Lane::edge, bits, sword, 1000, say, "Coop_Look_Edge");
+    CHECK_FALSE(powder.Next(Item::sword, Lane::powder, bits, sword, 1000, say));  // no Powder row: nothing asked
+    CHECK(said("weapon-look: sword frost on (Coop_Look_Frost"));
+    CHECK(said("weapon-look: sword edge on (Coop_Look_Edge"));
+    // The Edge row is gone (a lost row): only its key is put out.
+    const std::uint8_t frost_only = BitsOf(Element::frost);
+    CHECK_FALSE(element.Next(Item::sword, Lane::element, frost_only, sword, 1001, say));
+    auto a = edge.Next(Item::sword, Lane::edge, frost_only, sword, 1001, say);
+    REQUIRE(a);
+    CHECK(a->op == Op::kill);
+    edge.Finish(false, Item::sword, say);
+    CHECK(said("weapon-look: sword edge off (the row is gone)"));
+    CHECK(element.On());
+    // Sheathed: the frost goes too.
+    Piece away = sword;
+    away.drawn = false;
+    a = element.Next(Item::sword, Lane::element, frost_only, away, 1002, say);
+    REQUIRE(a);
+    CHECK(a->op == Op::kill);
+    element.Finish(false, Item::sword, say);
+    CHECK(said("weapon-look: sword frost off (put away)"));
+    // Drawn again: started again.
+    StartSword(element, Lane::element, frost_only, sword, 1003, say, "Coop_Look_Frost");
+}
+
+TEST_CASE("weapon look P2: the element changes (Frost -> Flame): the old key put out, the new one started") {
+    std::vector<std::string> lines;
+    Say say = [&](const std::string& l) { lines.push_back(l); };
+    Look l;
+    StartSword(l, Lane::element, BitsOf(Element::frost), Drawn(0x300), 1000, say, "Coop_Look_Frost");
+    auto a = l.Next(Item::sword, Lane::element, BitsOf(Element::flame), Drawn(0x300), 1001, say);
+    REQUIRE(a);
+    CHECK(a->op == Op::kill);
+    l.Finish(false, Item::sword, say);
+    StartSword(l, Lane::element, BitsOf(Element::flame), Drawn(0x300), 1002, say, "Coop_Look_Flame");
+}
+
+TEST_CASE("weapon look P2: an old pack without Coop_Look_Edge: Edge refused once, the element still plays") {
+    std::vector<std::string> lines;
+    Say say = [&](const std::string& l) { lines.push_back(l); };
+    Look element, edge;
+    const std::uint8_t bits = BitsOf(Element::storm) | kEdgeBit;
+    const Piece sword = Drawn(0x300);
+    StartSword(element, Lane::element, bits, sword, 1000, say, "Coop_Look_Storm");
+    auto a = edge.Next(Item::sword, Lane::edge, bits, sword, 1000, say);
+    REQUIRE(a);
+    edge.Finish(false, Item::sword, say);  // find: not playing
+    a = edge.Next(Item::sword, Lane::edge, bits, sword, 1000, say);
+    REQUIRE(a);
+    CHECK(a->op == Op::search);
+    edge.Finish(false, Item::sword, say);  // the user has no such key
+    CHECK_FALSE(edge.Next(Item::sword, Lane::edge, bits, sword, 1001, say));
+    CHECK_FALSE(edge.Busy());
+    int refused = 0;
+    for (const auto& line : lines) refused += line.find("refused") != std::string::npos;
+    CHECK(refused == 1);
+    CHECK(element.On());
+    // The sword made again (a scene change): asked again once on the new actor.
+    a = edge.Next(Item::sword, Lane::edge, bits, Drawn(0x400), 1002, say);
+    REQUIRE(a);
+    CHECK(a->op == Op::find);
+}
