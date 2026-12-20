@@ -120,12 +120,14 @@ class P2LayoutTest(unittest.TestCase):
     def test_bar_place(self):
         # (P5) under the last line (677, 60 high), HUD_BAR_GAP below it, centred on the frame.
         self.assertEqual(ru.bar_place(timer(), (1256.0, 155.0)), (0.0, 677.0 - 30.0 - ru.HUD_BAR_GAP - 77.5))
+        # the gauge's body 198 right of the part's origin (1.1.1 PaMpGauge_00): the part goes 198 left of centre.
+        self.assertEqual(ru.bar_place(timer(), (1256.0, 155.0), 198.0), (-198.0, 677.0 - 30.0 - ru.HUD_BAR_GAP - 77.5))
 
     def test_bar_refused(self):
         with self.assertRaises(ru.RogueUiError):   # (a host with no Pa_MpGauge_00)
-            ru.bar_pane(build(LINE, {}, ru.HUD_BAR_HOST), timer())
+            ru.bar_pane(build(LINE, {}, ru.HUD_BAR_HOST), timer(), b"")
         with self.assertRaises(ru.RogueUiError):   # (not PlayerStatus_00)
-            ru.bar_pane(build(LINE, {}, "SimpleInfo_00"), timer())
+            ru.bar_pane(build(LINE, {}, "SimpleInfo_00"), timer(), b"")
 
     def test_refused_before_editing(self):
         with self.assertRaises(ru.RogueUiError):   # (another layout)
@@ -322,8 +324,13 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual([p.name for p in ui_pack.read_layout(hud)[1]], [ru.HUD_BAR])
         self.assertTrue(hidden(hud, ru.HUD_BAR))
         bar_size = fs.pane(hud, ru.HUD_BAR)[2:]
-        for got, want in zip(fs.origin(hud, ru.HUD_BAR), ru.bar_place(hud, bar_size)):
+        gauge = next(x for n, x in entries if n == ru.HUD_BAR_LAYOUT + ".buil")
+        body_x = ru.bar_body_x(gauge)
+        self.assertAlmostEqual(body_x, 198.0, places=3)   # (1.1.1: W_GaugeSh_00 -218 .. 614 from the part's origin)
+        for got, want in zip(fs.origin(hud, ru.HUD_BAR), ru.bar_place(hud, bar_size, body_x)):
             self.assertAlmostEqual(got, want, places=3)   # (float32 in the file)
+        # the gauge's body exactly centred on the HUD frame (x 0) in the built layout
+        self.assertAlmostEqual(fs.origin(hud, ru.HUD_BAR)[0] + body_x, ru.hud_places(hud)[-1][0], places=3)
         ui_pack.check_own_parts(entries, entries, fs.COMMON_ARCHIVE)
         print("CoopRogueHud_00 level bar %s at %s" % (bar_size, fs.origin(hud, ru.HUD_BAR)))
         for n in ru.RESULT_HIDE:
