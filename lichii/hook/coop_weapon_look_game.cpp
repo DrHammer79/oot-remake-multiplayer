@@ -3,6 +3,7 @@
 // design-trial-weapon-looks-0144 phases Q + 2 in the game (coop_weapon_look.h): our own Link's Deku Stick and sword, their
 // users and states read here, the calls run by the Link-side rows' caller (coop_rogue_effects_link_game.cpp) in its block.
 // Phase 2: the drawn sword (any of the five sword actors) plays one key a lane (element, Edge, Powder) on its own user.
+// Phase 4: every held piece of design 4.5 (hammer, shield, boomerang, hookshot, slingshot, the stick's pack keys).
 #include "coop_weapon_look.h"
 
 #include <algorithm>
@@ -33,11 +34,52 @@ struct Slot {
     wl::Lane lane;
 };
 constexpr std::array<Slot, kLooks> kSlots{{
-    {wl::Item::stick, wl::Lane::element},
+    {wl::Item::stick, wl::Lane::element},  // (Q's flame or P4's frost)
     {wl::Item::sword, wl::Lane::element},
     {wl::Item::sword, wl::Lane::edge},
     {wl::Item::sword, wl::Lane::powder},
+    {wl::Item::stick, wl::Lane::edge},
+    {wl::Item::stick, wl::Lane::powder},
+    {wl::Item::hammer, wl::Lane::element},
+    {wl::Item::hammer, wl::Lane::edge},
+    {wl::Item::hammer, wl::Lane::powder},
+    {wl::Item::shield, wl::Lane::element},
+    {wl::Item::boomerang, wl::Lane::element},
+    {wl::Item::boomerang, wl::Lane::edge},
+    {wl::Item::hookshot, wl::Lane::element},
+    {wl::Item::hookshot, wl::Lane::powder},
+    {wl::Item::slingshot, wl::Lane::element},
+    {wl::Item::slingshot, wl::Lane::edge},
+    {wl::Item::slingshot, wl::Lane::powder},
 }};
+// Every (piece, lane) a pack key can fill has its look (weapon_look_test checks PackKeys the same way).
+constexpr bool SlotsCover() {
+    for (const wl::Item family : {wl::Item::stick, wl::Item::sword, wl::Item::hammer, wl::Item::shield,
+                                  wl::Item::boomerang, wl::Item::hookshot, wl::Item::slingshot}) {
+        const std::uint8_t keys = wl::PackKeys(family);
+        for (const wl::Lane lane : {wl::Lane::element, wl::Lane::edge, wl::Lane::powder}) {
+            const std::uint8_t lane_keys = lane == wl::Lane::element ? (wl::kKeyFrost | wl::kKeyFlame | wl::kKeyStorm)
+                                           : lane == wl::Lane::edge  ? wl::kKeyEdge
+                                                                     : wl::kKeyPowder;
+            const bool needed = (keys & lane_keys) != 0 || (family == wl::Item::stick && lane == wl::Lane::element);
+            bool found = false;
+            for (const Slot& s : kSlots) found = found || (s.item == family && s.lane == lane);
+            if (needed != found) return false;
+        }
+    }
+    return true;
+}
+static_assert(SlotsCover(), "kSlots: one look for each (piece, lane) a key can fill, and no other");
+
+// The held pieces, in kPieces order.
+constexpr std::array<wl::Item, 7> kPieces{wl::Item::stick,     wl::Item::sword,    wl::Item::hammer,   wl::Item::shield,
+                                          wl::Item::boomerang, wl::Item::hookshot, wl::Item::slingshot};
+constexpr std::size_t PieceIndex(wl::Item family) {
+    for (std::size_t i = 0; i < kPieces.size(); ++i) {
+        if (kPieces[i] == family) return i;
+    }
+    return kPieces.size();
+}
 
 // A piece read this frame with its effect user.
 struct Held {
@@ -79,6 +121,20 @@ bool IsSword(std::uint32_t weapon) {
     return weapon >= CoopPvpNative::kWeaponKokiri && weapon <= CoopPvpNative::kWeaponBroken;
 }
 
+// The item family of a hand-slot piece by its actor name (the game's names, docs/puppet.md "The other hand slots";
+// their ELink users from ActorInfo: Weapon_Hammer -> Item_Hammer, Weapon_Boomerang -> Item_Boomerang,
+// Weapon_Range_Longshot -> Weapon_Range_Hookshot). Our own copies keep the name in front (_Look, _Skin_, _Blade).
+wl::Item FamilyOfPiece(std::string_view name, std::uint32_t weapon) {
+    if (weapon == CoopPvpNative::kWeaponStick) return wl::Item::stick;
+    if (IsSword(weapon)) return wl::Item::sword;
+    if (weapon == CoopPvpNative::kWeaponHammer) return wl::Item::hammer;
+    if (name.starts_with("Weapon_Shield_")) return wl::Item::shield;
+    if (name.starts_with("Weapon_Boomerang")) return wl::Item::boomerang;
+    if (name.starts_with("Weapon_Range_Hookshot") || name.starts_with("Weapon_Range_Longshot")) return wl::Item::hookshot;
+    if (name.starts_with("Weapon_Range_SlingShot")) return wl::Item::slingshot;
+    return wl::Item::none;
+}
+
 // Our Link's piece 'actor': drawn, its effect user, a real fire on it (the stick's chemistry only).
 void ReadPiece(CoopPuppet::Guest& guest, std::uint64_t main, Held& r, bool stick) {
     wl::Piece& p = r.piece;
@@ -94,24 +150,29 @@ void ReadPiece(CoopPuppet::Guest& guest, std::uint64_t main, Held& r, bool stick
     p.real_fire = stick && CoopBurnLook::RealFire(guest, p.actor, main);
 }
 
-// Our Link's Deku Stick and sword (by name, as the item rows' read: CoopPvpNative::WeaponOf), in whichever hand slot.
-void ReadPieces(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link, Held& stick, Held& sword) {
-    stick = Held{};
-    sword = Held{};
-    for (std::uint32_t slot = 0; slot < kHandSlots && (stick.piece.actor == 0 || sword.piece.actor == 0); ++slot) {
+// Our Link's held pieces (by name, as the item rows' read: CoopPvpNative::WeaponOf), in whichever hand slot; only
+// the pieces 'wanted' (bit per kPieces index) are read further.
+using Pieces = std::array<Held, kPieces.size()>;
+void ReadPieces(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link, unsigned wanted, Pieces& out) {
+    out = Pieces{};
+    for (std::uint32_t slot = 0; slot < kHandSlots; ++slot) {
         const std::uint64_t piece = CoopObjects::HeldPiece(guest, link, slot);
         if (piece == 0) continue;
-        const std::uint32_t weapon = CoopPvpNative::WeaponOf(NameOf(guest, piece));
-        if (weapon == CoopPvpNative::kWeaponStick && stick.piece.actor == 0) {
-            stick.piece.actor = piece;
-            stick.weapon = weapon;
-        } else if (IsSword(weapon) && sword.piece.actor == 0) {
-            sword.piece.actor = piece;
-            sword.weapon = weapon;
-        }
+        const std::string name = NameOf(guest, piece);
+        const std::uint32_t weapon = CoopPvpNative::WeaponOf(name);
+        const std::size_t i = PieceIndex(FamilyOfPiece(name, weapon));
+        if (i >= out.size() || out[i].piece.actor != 0) continue;
+        out[i].piece.actor = piece;
+        out[i].weapon = weapon;
     }
-    if (stick.piece.actor != 0) ReadPiece(guest, main, stick, true);
-    if (sword.piece.actor != 0) ReadPiece(guest, main, sword, false);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if (out[i].piece.actor == 0) continue;
+        if ((wanted >> i & 1u) == 0) {
+            out[i] = Held{};  // (nothing wanted or playing on it: not read; a look left on it sees the piece gone)
+            continue;
+        }
+        ReadPiece(guest, main, out[i], kPieces[i] == wl::Item::stick);
+    }
 }
 
 bool PutKey(CoopPuppet::Guest& guest, std::uint64_t base, std::string_view key) {
@@ -134,10 +195,8 @@ bool FreshHandle(CoopPuppet::Guest& guest, std::uint64_t at) {
 bool Busy() { return g_busy.load(std::memory_order_acquire); }
 
 bool Wanted(const wl::Wants& w) {
-    const std::uint8_t sword = wl::AnySwordBits(w);
     for (const Slot& slot : kSlots) {
-        const std::uint8_t bits = slot.item == wl::Item::stick ? w.stick : sword;
-        if (!wl::KeysFor(slot.item, slot.lane, bits).loop.empty()) return true;
+        if (!wl::KeysFor(slot.item, slot.lane, wl::PieceBits(w, slot.item, 0)).loop.empty()) return true;
     }
     return Busy();
 }
@@ -154,14 +213,21 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, std::uint64_t mai
     if (main == 0 || link == 0 || base == 0 || s.pending) return std::nullopt;
     s.main = main;
     s.base = base;
-    Held stick, sword;
-    ReadPieces(guest, main, link, stick, sword);
+    unsigned wanted = 0;  // the pieces a look may want or still plays on (the others are not read)
+    for (std::size_t i = 0; i < kLooks; ++i) {
+        const Slot& slot = kSlots[i];
+        if (s.looks[i].Busy() || !wl::KeysFor(slot.item, slot.lane, wl::PieceBits(wants, slot.item, 0)).loop.empty()) {
+            wanted |= 1u << PieceIndex(slot.item);
+        }
+    }
+    Pieces pieces;
+    ReadPieces(guest, main, link, wanted, pieces);
     std::optional<wl::Ask> ask;
     const Held* r = nullptr;
     for (std::size_t i = 0; i < kLooks && !ask; ++i) {
         const Slot& slot = kSlots[i];
-        r = slot.item == wl::Item::stick ? &stick : &sword;
-        const std::uint8_t bits = slot.item == wl::Item::stick ? wants.stick : wl::SwordBits(wants, sword.weapon);
+        r = &pieces[PieceIndex(slot.item)];
+        const std::uint8_t bits = wl::PieceBits(wants, slot.item, r->weapon);
         ask = s.looks[i].Next(slot.item, slot.lane, bits, r->piece, now_ms, Say);
         if (ask) s.at = i;
     }

@@ -3,6 +3,7 @@
 // + Coop_Look_Powder), each started with the game's search + emit and killed on our own handle.
 #include <doctest/doctest.h>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -65,7 +66,7 @@ void Start(Run& r, const Piece& p) {
 TEST_CASE("weapon look: the stick's flame (Q) and the sword's Coop_Look_* keys (P2)") {
     CHECK(KeysFor(Item::stick, Element::flame).loop == "Chemical_Fire");
     CHECK(KeysFor(Item::stick, Element::flame).start == "Chemical_FireStart");
-    CHECK(KeysFor(Item::stick, Element::frost).loop.empty());  // (frost_stick: P4)
+    CHECK(KeysFor(Item::stick, Element::frost).loop == "Coop_Look_Frost");  // (frost_stick: P4)
     CHECK(KeysFor(Item::stick, Element::none).loop.empty());
     CHECK(KeysFor(Item::sword, Element::frost).loop == "Coop_Look_Frost");
     CHECK(KeysFor(Item::sword, Element::flame).loop == "Coop_Look_Flame");
@@ -77,14 +78,16 @@ TEST_CASE("weapon look: the stick's flame (Q) and the sword's Coop_Look_* keys (
     CHECK(KeysFor(Item::sword, Lane::powder, kPowderBit).loop == "Coop_Look_Powder");
     CHECK(KeysFor(Item::sword, Lane::edge, kPowderBit).loop.empty());
     CHECK(KeysFor(Item::sword, Lane::powder, kEdgeBit | BitsOf(Element::frost)).loop.empty());
-    CHECK(KeysFor(Item::hammer, Lane::element, BitsOf(Element::frost)).loop.empty());  // (P4)
-    CHECK(KeysFor(Item::stick, Lane::edge, kEdgeBit).loop.empty());                    // (P4)
+    CHECK(KeysFor(Item::hammer, Lane::element, BitsOf(Element::frost)).loop == "Coop_Look_Frost");  // (P4)
+    CHECK(KeysFor(Item::stick, Lane::edge, kEdgeBit).loop == "Coop_Look_Edge");                    // (P4)
+    CHECK(KeysFor(Item::shield, Lane::element, BitsOf(Element::flame)).loop.empty());  // (no flame row on a shield)
+    CHECK(KeysFor(Item::bow, Lane::element, BitsOf(Element::frost)).loop.empty());     // (P5: the arrow)
 }
 
 TEST_CASE("weapon look: no row, nothing asked (solo and co-op idle)") {
     Run r;
     CHECK_FALSE(r.Next(Element::none, Drawn()));
-    CHECK_FALSE(r.Next(Element::frost, Drawn()));
+    CHECK_FALSE(r.Next(Element::storm, Drawn()));  // (no stick key for storm: no storm_stick row)
     CHECK_FALSE(r.look.Busy());
     CHECK(r.lines.empty());
 }
@@ -347,4 +350,99 @@ TEST_CASE("weapon look P2: an old pack without Coop_Look_Edge: Edge refused once
     a = edge.Next(Item::sword, Lane::edge, bits, Drawn(0x400), 1002, say);
     REQUIRE(a);
     CHECK(a->op == Op::find);
+}
+
+// design-trial-weapon-looks-0144 P4 + addendum A3: the table test. Every Kind::item row of the arsenal maps by its
+// on-hit block to one key kind, and its item's held piece wears that key (PackKeys, or the stick's own flame), or the
+// item is a named "none" (NoPiece). And no pack key is one no row asks for (the pack's table, weapon_looks.py PIECES,
+// is checked against the same rows in tools/puppet_pack/tests/test_elink.py).
+TEST_CASE("weapon look P4: every item row has a piece or a named none, and every pack key a row") {
+    using CoopRogueArsenal::FamilyOf;
+    using CoopRogueArsenal::Kind;
+    using CoopRogueArsenal::kRows;
+    std::array<std::uint8_t, static_cast<std::size_t>(Item::effect) + 1> used{};
+    int rows = 0;
+    for (const auto& row : kRows) {
+        if (row.kind != Kind::item) continue;
+        ++rows;
+        const std::string id(row.id);
+        CAPTURE(id);
+        const std::uint8_t bits = BitsOf(row);
+        REQUIRE(bits != 0);  // (G1: an element, a scale or a make row)
+        const Lane lane = row.element != Element::none ? Lane::element
+                          : (bits & kEdgeBit) != 0    ? Lane::edge
+                                                      : Lane::powder;
+        const Item family = FamilyOf(row.item);
+        if (!NoPiece(family).empty()) {
+            CHECK(PackKeys(family) == 0);
+            CHECK(KeysFor(row.item, lane, bits).loop.empty());
+            continue;
+        }
+        const Keys keys = KeysFor(row.item, lane, bits);
+        CHECK_FALSE(keys.loop.empty());
+        used[static_cast<std::size_t>(family)] |= KeyBit(lane, bits);
+    }
+    CHECK(rows > 40);
+    for (const Item family : {Item::sword, Item::hammer, Item::stick, Item::shield, Item::boomerang, Item::hookshot,
+                              Item::slingshot}) {
+        CAPTURE(static_cast<int>(family));
+        std::uint8_t want = used[static_cast<std::size_t>(family)];
+        if (family == Item::stick) want &= static_cast<std::uint8_t>(~kKeyFlame);  // (its own Chemical_Fire)
+        CHECK(PackKeys(family) == want);
+        CHECK(NoPiece(family).empty());
+    }
+}
+
+TEST_CASE("weapon look P4: each held piece's bits, a named sword's only on that sword") {
+    Wants w{};
+    w.hammer = BitsOf(Element::storm) | kPowderBit;
+    w.shield = BitsOf(Element::frost);
+    w.boomerang = kEdgeBit;
+    w.hookshot = kPowderBit;
+    w.slingshot = BitsOf(Element::frost) | kEdgeBit;
+    w.kokiri = kEdgeBit;
+    CHECK(PieceBits(w, Item::hammer, 0) == (BitsOf(Element::storm) | kPowderBit));
+    CHECK(KeysFor(Item::hammer, Lane::element, PieceBits(w, Item::hammer, 0)).loop == "Coop_Look_Storm");
+    CHECK(KeysFor(Item::hammer, Lane::powder, PieceBits(w, Item::hammer, 0)).loop == "Coop_Look_Powder");
+    CHECK(KeysFor(Item::shield, Lane::element, PieceBits(w, Item::shield, 0)).loop == "Coop_Look_Frost");
+    CHECK(KeysFor(Item::boomerang, Lane::edge, PieceBits(w, Item::boomerang, 0)).loop == "Coop_Look_Edge");
+    CHECK(KeysFor(Item::hookshot, Lane::powder, PieceBits(w, Item::hookshot, 0)).loop == "Coop_Look_Powder");
+    CHECK(KeysFor(Item::slingshot, Lane::edge, PieceBits(w, Item::slingshot, 0)).loop == "Coop_Look_Edge");
+    CHECK(PieceBits(w, Item::sword, CoopRogueArsenal::kHeldKokiri) == kEdgeBit);
+    CHECK(PieceBits(w, Item::sword, CoopRogueArsenal::kHeldMaster) == 0);
+    CHECK(PieceBits(w, Item::sword, 0) == kEdgeBit);  // (any sword: Wanted)
+    CHECK(PieceBits(w, Item::bow, 0) == 0);
+}
+
+TEST_CASE("weapon look P4: Glacier Hammer drawn: search + emit Coop_Look_Frost on the hammer, put away: kill") {
+    Look look;
+    std::vector<std::string> lines;
+    const Say say = [&](const std::string& l) { lines.push_back(l); };
+    const Piece hammer{0x200, true, true, false};
+    const std::uint8_t bits = BitsOf(Element::frost);
+    auto a = look.Next(Item::hammer, Lane::element, bits, hammer, 1000, say);
+    REQUIRE(a);
+    CHECK(a->op == Op::find);
+    CHECK(a->key == "Coop_Look_Frost");
+    look.Finish(false, Item::hammer, say);
+    a = look.Next(Item::hammer, Lane::element, bits, hammer, 1000, say);
+    REQUIRE(a);
+    CHECK(a->op == Op::search);
+    look.Finish(true, Item::hammer, say);
+    a = look.Next(Item::hammer, Lane::element, bits, hammer, 1000, say);
+    REQUIRE(a);
+    CHECK(a->op == Op::emit);
+    CHECK(a->actor == 0x200);
+    look.Finish(true, Item::hammer, say);
+    CHECK(look.On());
+    REQUIRE_FALSE(lines.empty());
+    CHECK(lines.back().find("weapon-look: hammer frost on") != std::string::npos);
+    Piece away = hammer;
+    away.drawn = false;
+    a = look.Next(Item::hammer, Lane::element, bits, away, 1000, say);
+    REQUIRE(a);
+    CHECK(a->op == Op::kill);
+    look.Finish(true, Item::hammer, say);
+    CHECK_FALSE(look.On());
+    CHECK(lines.back().find("hammer frost off (put away)") != std::string::npos);
 }

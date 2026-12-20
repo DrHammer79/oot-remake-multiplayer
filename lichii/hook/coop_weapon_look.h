@@ -88,6 +88,12 @@ struct Wants {
     std::uint8_t kokiri = 0;  // named swords (Covers): only that sword's own hits, so only that sword wears them
     std::uint8_t master = 0;
     std::uint8_t great = 0;   // the Biggoron's Sword and the Giant's Knife (a broken knife is only "sword")
+    // Phase 4: the other held pieces (design 4.5), each its own item's rows.
+    std::uint8_t hammer = 0;
+    std::uint8_t shield = 0;
+    std::uint8_t boomerang = 0;
+    std::uint8_t hookshot = 0;
+    std::uint8_t slingshot = 0;
 };
 // The bits the drawn sword 'weapon' (CoopPvpNative weapon id, kHeld* numbers) wears.
 constexpr std::uint8_t SwordBits(const Wants& w, std::uint32_t weapon) {
@@ -100,36 +106,97 @@ constexpr std::uint8_t SwordBits(const Wants& w, std::uint32_t weapon) {
 }
 // The bits any sword could wear (Wanted: a sword row of any kind owned).
 constexpr std::uint8_t AnySwordBits(const Wants& w) { return Merge(Merge(w.sword, w.kokiri), Merge(w.master, w.great)); }
+// The bits the piece of item family 'family' wears ('weapon': the drawn sword's id; kHeld* numbers, 0: any sword).
+constexpr std::uint8_t PieceBits(const Wants& w, Item family, std::uint32_t weapon) {
+    switch (family) {
+    case Item::stick: return w.stick;
+    case Item::sword: return weapon == 0 ? AnySwordBits(w) : SwordBits(w, weapon);
+    case Item::hammer: return w.hammer;
+    case Item::shield: return w.shield;
+    case Item::boomerang: return w.boomerang;
+    case Item::hookshot: return w.hookshot;
+    case Item::slingshot: return w.slingshot;
+    default: return 0;
+    }
+}
 
-// The key 'item''s piece plays on 'lane' for look bits 'bits'. Phase Q: the stick's own flame. Phase 2: the five swords
-// wear the pack's Coop_Look_* keys (P1 adds them to each sword's own ELink user; a pack without them: refused once).
-// P4 adds the other held pieces (design 4.5, addendum A3).
-constexpr Keys KeysFor(Item item, Lane lane, std::uint8_t bits) {
-    const Item family = CoopRogueArsenal::FamilyOf(item);
+// Phase 4 (design 4.5 + addendum A3): the keys the pack puts on each held piece's own ELink user
+// (tools/puppet_pack/weapon_looks.py PIECES), one bit a key. Exactly the keys some item row of kRows gives that item
+// family: weapon_look_test checks it both ways, tools/puppet_pack/tests/test_elink.py checks the pack's table against
+// the same rows. The stick's flame is its own Chemical_Fire (phase Q), not a pack key.
+inline constexpr std::uint8_t kKeyFrost = 0x01, kKeyFlame = 0x02, kKeyStorm = 0x04, kKeyEdge = 0x08, kKeyPowder = 0x10;
+constexpr std::uint8_t PackKeys(Item family) {
+    switch (family) {
+    case Item::sword:
+    case Item::hammer: return kKeyFrost | kKeyFlame | kKeyStorm | kKeyEdge | kKeyPowder;
+    case Item::stick: return kKeyFrost | kKeyEdge | kKeyPowder;
+    case Item::shield: return kKeyFrost;
+    case Item::boomerang: return kKeyFrost | kKeyFlame | kKeyStorm | kKeyEdge;
+    case Item::hookshot: return kKeyFrost | kKeyStorm | kKeyPowder;
+    case Item::slingshot: return kKeyFrost | kKeyStorm | kKeyEdge | kKeyPowder;
+    default: return 0;
+    }
+}
+// The item families with no held piece wearing a look in phase 4, each with why (the table test: every item row has
+// a piece or one of these). {}: it has a piece.
+constexpr std::string_view NoPiece(Item family) {
+    switch (family) {
+    case Item::bow: return "phase 5: on the arrow itself (NormalArrow; the bow has no effect user)";
+    case Item::bombs: return "phase 5: on the bomb / bombchu itself";
+    case Item::nuts: return "phase 5: on the thrown nut";
+    case Item::effect: return "phase 5: on the actors its .of row makes";
+    case Item::dins_fire:
+    case Item::nayrus_love: return "none: a spell has no held piece (owner question 2: the struck enemy's look)";
+    default: return {};
+    }
+}
+// The key bit lane 'lane' of look bits 'bits' asks for (0: none).
+constexpr std::uint8_t KeyBit(Lane lane, std::uint8_t bits) {
     switch (lane) {
     case Lane::element:
-        if (family == Item::stick && ElementOfBits(bits) == Element::flame) {
-            return Keys{"Chemical_FireStart", "Chemical_Fire"};
+        switch (ElementOfBits(bits)) {
+        case Element::frost: return kKeyFrost;
+        case Element::flame: return kKeyFlame;
+        case Element::storm: return kKeyStorm;
+        case Element::none: break;
         }
-        if (family == Item::sword) {
-            switch (ElementOfBits(bits)) {
-            case Element::frost: return Keys{{}, "Coop_Look_Frost"};
-            case Element::flame: return Keys{{}, "Coop_Look_Flame"};
-            case Element::storm: return Keys{{}, "Coop_Look_Storm"};
-            case Element::none: break;
-            }
-        }
-        return {};
-    case Lane::edge: return family == Item::sword && (bits & kEdgeBit) != 0 ? Keys{{}, "Coop_Look_Edge"} : Keys{};
-    case Lane::powder: return family == Item::sword && (bits & kPowderBit) != 0 ? Keys{{}, "Coop_Look_Powder"} : Keys{};
+        return 0;
+    case Lane::edge: return (bits & kEdgeBit) != 0 ? kKeyEdge : 0;
+    case Lane::powder: return (bits & kPowderBit) != 0 ? kKeyPowder : 0;
     }
-    return {};
+    return 0;
+}
+constexpr std::string_view KeyName(std::uint8_t key) {
+    switch (key) {
+    case kKeyFrost: return "Coop_Look_Frost";
+    case kKeyFlame: return "Coop_Look_Flame";
+    case kKeyStorm: return "Coop_Look_Storm";
+    case kKeyEdge: return "Coop_Look_Edge";
+    case kKeyPowder: return "Coop_Look_Powder";
+    default: return {};
+    }
+}
+
+// The key 'item''s piece plays on 'lane' for look bits 'bits'. Phase Q: the stick's own flame. Phase 2: the five swords.
+// Phase 4: every held piece of design 4.5 (PackKeys); a pack without the key: refused once.
+constexpr Keys KeysFor(Item item, Lane lane, std::uint8_t bits) {
+    const Item family = CoopRogueArsenal::FamilyOf(item);
+    if (family == Item::stick && lane == Lane::element && ElementOfBits(bits) == Element::flame) {
+        return Keys{"Chemical_FireStart", "Chemical_Fire"};
+    }
+    const std::uint8_t key = KeyBit(lane, bits);
+    return (PackKeys(family) & key) != 0 ? Keys{{}, KeyName(key)} : Keys{};
 }
 constexpr Keys KeysFor(Item item, Element element) { return KeysFor(item, Lane::element, BitsOf(element)); }
 constexpr std::string_view PieceName(Item item) {
     switch (CoopRogueArsenal::FamilyOf(item)) {
     case Item::stick: return "stick";
     case Item::sword: return "sword";
+    case Item::hammer: return "hammer";
+    case Item::shield: return "shield";
+    case Item::boomerang: return "boomerang";
+    case Item::hookshot: return "hookshot";
+    case Item::slingshot: return "slingshot";
     default: return "piece";
     }
 }
@@ -308,8 +375,9 @@ private:
 // (coop_rogue_effects_link_game.cpp, its lock held, its block). Idle (no element row owned, nothing playing): no read.
 namespace CoopWeaponLookGame {
 
-// The looks the game side runs (phase 2): the stick's element lane (Q) and the drawn sword's three lanes.
-inline constexpr std::size_t kLooks = 4;
+// The looks the game side runs, one a (piece, lane) a pack key or the stick's flame can fill (phase 4: every held
+// piece of design 4.5; coop_weapon_look_game.cpp kSlots).
+inline constexpr std::size_t kLooks = 17;
 // Our look's room in the caller's block, from 'base': the key's text, the search's asset, two 16-byte handles a look.
 inline constexpr std::uint64_t kText = 0x00;
 inline constexpr std::uint64_t kTextMax = 0x20;
