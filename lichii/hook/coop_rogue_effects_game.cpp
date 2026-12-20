@@ -28,6 +28,7 @@
 #include "coop_fairy.h"
 #include "coop_puppet.h"
 #include "coop_pvp_game.h"
+#include "coop_rogue_aura.h"
 #include "coop_rogue_effects.h"
 #include "coop_rogue_effects_link_game.h"
 #include "coop_rogue_items_game.h"
@@ -806,6 +807,15 @@ std::string ArmPicked(std::string_view id, int level) {
     Calc& c = TheCalc();
     std::lock_guard lock(c.mutex);
     return ArmRow(c, std::string(id), level);
+}
+
+void OwnPickedGrant(std::uint8_t id, int level) {
+    if (CoopRogueAura::KindsOfGrant(id) == 0 || level <= 0) {
+        return;  // (no look: the grant is a thing you see, or a filler)
+    }
+    CoopRogueEffectsLinkGame::OwnGrant(id, level);
+    UseCaller();
+    g_active.store(true, std::memory_order_release);
 }
 
 void DisarmPicked() {
