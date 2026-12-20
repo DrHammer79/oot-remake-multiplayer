@@ -1619,6 +1619,33 @@ TEST_CASE("objects: fix-527-boss K2: a plain delete (no event, room the same or 
     }
 }
 
+// fix-placed-announce-burst-0151: a game names every placed enemy of its scene once as it loads (70 here); our own
+// ones that stream in a moment later take theirs, and the ones our game lacks are copied. Before, the receiving twin
+// capped the announces held (kPlacedAnnounceLive + 8): the 57th on were dropped and never sent again.
+TEST_CASE("objects: fix-placed-announce-burst-0151, a scene load's 70 announces are held, only copies are capped") {
+    constexpr const char* kScrub = "Enemy_Scrub_Mad";
+    Sync b;
+    b.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+    Tick(b, 0, {}, 2);
+    for (std::uint64_t i = 1; i <= 70; ++i) {
+        proto::ObjectSpawn s;
+        s.player_number = 1;
+        s.id = proto::ObjectId{proto::ObjectKind::placed, 0, 0x5c0b000000000000ULL + i};
+        s.actor = kScrub;
+        s.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
+        b.Receive(s);
+    }
+    // Our own first 60 stream in: they take their ids (no copy); the last 10 are ours to copy.
+    std::vector<Seen> ours;
+    for (std::uint64_t i = 1; i <= 60; ++i) {
+        ours.push_back(Enemy(0x1000 + i, 0x5c0b000000000000ULL + i, 4, 1.0f, kScrub));
+    }
+    Tick(b, 100 * kMs, ours, 2);
+    Tick(b, 100 * kMs + kEncounterWaitUs, ours, 2);
+    Tick(b, 100 * kMs + 2 * kEncounterWaitUs, ours, 2);
+    CHECK(b.Creates().size() == 10);
+}
+
 // skulltula-0118 follow-up (review-geno): a director's copy of another game's
 // late enemy (here a Wolfos only the host's game made: a late encounter) that the server
 // handed to us (its maker's one left) and that our game then deletes with no

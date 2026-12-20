@@ -5381,6 +5381,16 @@ void Sync::Flush(std::uint8_t self, std::uint64_t now_us, std::vector<Object>& g
     }
 }
 
+std::size_t Sync::AnnouncedCopies(std::uint8_t player) const {
+    std::size_t live = 0;
+    for (const auto& [key, d] : decided_) {
+        if (d.removed || !d.announced) continue;
+        const auto owner = owners_.find(d.id);
+        if (owner != owners_.end() && owner->second.player == player) ++live;
+    }
+    return live;
+}
+
 void Sync::HoldEncounters(std::uint64_t now_us) {
     // Report 99: an encounter another game's logic made, which ours did not.
     // Made here once our Link has been within kEncounterNearM of it for
@@ -5413,11 +5423,26 @@ void Sync::HoldEncounters(std::uint64_t now_us) {
             ++it;
             continue;
         }
+        // fix-spawn-grief-0144 / fix-placed-announce-burst-0151: at most kPlacedAnnounceLive + 8 live copies made from
+        // one player's announces (a lying game's made-up placements); past that it stays held until one goes.
+        if (const std::size_t live = AnnouncedCopies(h.owner);
+            live >= coop::protocol::spawn_guard::kPlacedAnnounceLive + 8) {
+            std::uint64_t& noted = spawn_guard_noted_[h.owner];
+            if (noted == 0 || now_us - noted >= 60'000'000) {
+                noted = now_us == 0 ? 1 : now_us;
+                notes_.emplace_back("spawn guard: player " + std::to_string(h.owner) + "'s announce of " +
+                                    h.name.substr(0, 64) + " held, no copy: too many copies (" +
+                                    std::to_string(live) + ")");
+            }
+            ++it;
+            continue;
+        }
         Decided d;
         d.id = it->first;
         d.name = h.name;
         d.position = h.position;
         d.got_us = now_us;
+        d.announced = true;  // (its owner's copy cap counts it: AnnouncedCopies)
         decided_.emplace(next_key_++, std::move(d));
         if (!owners_.contains(it->first)) {
             owners_[it->first] = {h.owner, 0};  // OBJECT_OWNER corrects the epoch
@@ -5620,24 +5645,22 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // (The names stay IsAnnounced/IsLateEncounter's: a fortress cell's Enemy_MiddleBoss_GerudoThief is
                 // a late encounter; the server refuses renames and far announces.)
                 namespace guard = coop::protocol::spawn_guard;
-                // Only copies made from that player's announces (and ones held for it), not every placed object it
-                // owns (a host owns a whole room's pots and enemies).
+                // fix-placed-announce-burst-0151: what is capped is the copies made here (HoldEncounters:
+                // AnnouncedCopies), not the announces held. A game names every placed enemy of its scene once as
+                // it loads, 55+ in Kokiri Forest, and held here they make nothing (most are our own ones not yet
+                // streamed in); one refused here was never sent again. Held ones are bounded only by what one
+                // game can list in a scene (kMaxPresentObjects).
                 std::size_t live = 0;
-                for (const auto& [key, d] : decided_) {
-                    if (d.removed || !d.announced || d.id == spawn->id) continue;
-                    const auto owner = owners_.find(d.id);
-                    if (owner != owners_.end() && owner->second.player == spawn->player_number) ++live;
-                }
                 for (const auto& [hid, h] : held_) {
                     if (h.owner == spawn->player_number && hid != spawn->id) ++live;
                 }
-                if (live >= guard::kPlacedAnnounceLive + 8) {
+                if (live >= proto::kMaxPresentObjects) {
                     std::uint64_t& noted = spawn_guard_noted_[spawn->player_number];
                     if (noted == 0 || now_us - noted >= 60'000'000) {
                         noted = now_us == 0 ? 1 : now_us;
                         notes_.emplace_back("spawn guard: player " + std::to_string(spawn->player_number) +
                                             "'s announce of " + spawn->actor.substr(0, 64) +
-                                            " refused: too many (" + std::to_string(live) + ")");
+                                            " refused: too many held (" + std::to_string(live) + ")");
                     }
                     continue;
                 }

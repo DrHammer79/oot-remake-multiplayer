@@ -2020,6 +2020,7 @@ class Session {
                                std::uint64_t now_us);
   // review-0144-bj: whether a spawn's place is too far from the sender's fresh Link place (kSpawnReachM) or not finite.
   bool spawn_far(const Connection& c, const protocol::ObjectSpawn& spawn, std::uint64_t now_us) const;
+  static bool spawn_place_finite(const protocol::ObjectSpawn& spawn);
  public:
   // The client a joiner runs, for the server's log (docs/crossplay.md): its HELLO's build_id, printable ASCII only, at
   // most 48 characters; "unnamed" when none.
