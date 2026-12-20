@@ -2896,6 +2896,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         break;
     case Pending::look:
         CoopPuppetFlame::FinishLooks(slot.looks, result, who, [this](const std::string& line) { Say(line); });
+        break;
     case Pending::aura:
         slot.aura.Done((result & 1) != 0);  // (a chained search / emit is made on the next frame: AuraCall)
         SayAura(slot);
