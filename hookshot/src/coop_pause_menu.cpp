@@ -2060,6 +2060,8 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
         // design-hv-setup-menu-0144: the Heroes vs Villains setup, ready before hosting.
         out.push_back({Action("Heroes vs Villains", options_.hv.on ? "Ready" : "Off"), Act::kOpenHvSetup,
                        "Get Heroes vs Villains ready: sides, rules, then Start once everyone is in."});
+        // fix-host-page-trial-row-0144: the other game mode beside it (owner 12-20); Back comes here (trial_from_)
+        if (session_.trial.shown) out.push_back(TrialRow());
         out.push_back({Action("Start hosting", "", guest), Act::kStartHost,
                        guest ? "You are in a friend's game: leave it first (Join a game)."
                              : "Starts your game on this PC. They play on your save."});
@@ -2100,6 +2102,7 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
         out.push_back({Action("Heroes vs Villains", !options_.hv.on ? "Off" : running ? "Running" : "Ready"),
                        Act::kOpenHvSetup, "Sides, rules, every player's check, and Start for everyone."});
     }
+    if (session_.trial.shown) out.push_back(TrialRow());   // (fix-host-page-trial-row-0144: once hosting too)
     out.push_back({Action("Stop hosting", ""), Act::kLeave,
                    "Ends your game for everyone in it. Back keeps it going."});
 }
@@ -2272,7 +2275,7 @@ void Menu::Open(Page page) {
     case Page::kSharedItems: Open(Page::kRules); Decide(Act::kOpenSharedItems); return;
     case Page::kDifficulty: Open(Page::kRules); Decide(Act::kOpenDifficulty); return;
     case Page::kGameModes: Open(Page::kRules); Decide(Act::kOpenGameModes); return;
-    case Page::kTrial: Open(Page::kGameModes); Decide(Act::kOpenTrial); return;
+    case Page::kTrial: Open(trial_from_ == Page::kHost ? Page::kHost : Page::kGameModes); Decide(Act::kOpenTrial); return;
     case Page::kHvSetup: Open(hv_setup_from_); Decide(Act::kOpenHvSetup); return;
     case Page::kHvRules: Open(Page::kHvSetup); Decide(Act::kOpenHvRules); return;
     case Page::kCustomDifficulty: Open(Page::kDifficulty); Decide(Act::kOpenCustomDifficulty); return;
@@ -3120,7 +3123,7 @@ void Menu::Decide(Act act) {
     case Act::kUnstuck: request_ = Request{Request::Kind::kUnstuck, {}}; break;
     case Act::kOpenTrial:
         if (!session_.trial.shown) break;   // (LICHII_COOP_TRIAL=0: an old page word lands on Game modes)
-        trial_from_ = page_ == Page::kMain ? Page::kMain : Page::kGameModes;
+        trial_from_ = page_ == Page::kMain || page_ == Page::kHost ? page_ : Page::kGameModes;   // (Host: fix-host-page-trial-row-0144)
         Go(Page::kTrial);
         break;
     case Act::kTrialStart:   // (design-rogue-core P1b: solo or host; the row is fixed with its reason otherwise)
