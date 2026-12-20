@@ -1176,9 +1176,13 @@ bool Join(const std::string& text_in, bool keeps_game, const std::string& asker)
         g_menu.SetNote({"Co-op is on already in this game: stop it first, or start the game again."});
         return false;
     }
-    // steam-opt-in-0151: a Steam code while Use Steam is not on: asked first (the player's own join only)
-    if (const std::string code(CoopTitleMenu::Trim(text_in));
-        !g_auto_join && CoopSteamLink::IsSteamCode(code) && !CoopSteamLink::SteamAllowed() && g_menu.AskSteam(code)) {
+    // steam-opt-in-0151: a Steam code while Use Steam is not on: asked first (the player's own join only). The code is
+    // the line's first word: the host's copied line and a Friends row are "S-<code> <password>" (review of
+    // fix-steam-code-tab-join-0151: those got HostMenu's "turn on Use Steam" refusal, not the question); Yes joins
+    // the whole line, its password with it.
+    if (const std::string line(CoopTitleMenu::Trim(text_in));
+        !g_auto_join && CoopSteamLink::IsSteamCode(line.substr(0, line.find_first_of(" \t"))) &&
+        !CoopSteamLink::SteamAllowed() && g_menu.AskSteam(line)) {
         LOG_INFO(Core, "coop: steam: a Steam code join asks Use Steam first");
         return false;
     }
