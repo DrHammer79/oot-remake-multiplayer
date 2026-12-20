@@ -12167,7 +12167,7 @@ TEST_CASE("objects: phase 4 (N4): our hit with no fall on a copy is a stun: DAMA
     CHECK(All<proto::Damage>(Tick(copy, 2450 * kMs, {c})).size() == 1);
 }
 
-TEST_CASE("objects: phase 4 (N4): a fall read after the hit id, another's hit, our own enemy, a boss: no stun") {
+TEST_CASE("objects: phase 4 (N4): a fall read after the hit id, another's hit, our own enemy: no stun") {
     const proto::HitRecord rec = StunRecord();
     // The fall a walk late: a hit that took life (summed as usual), no DAMAGE 0.
     {
@@ -12192,14 +12192,15 @@ TEST_CASE("objects: phase 4 (N4): a fall read after the hit id, another's hit, o
         REQUIRE(sent.size() == 1);
         CHECK(sent[0].amount == 1);
     }
-    // Not ours (another player's shot copy hit it), our own enemy, a boss: nothing said.
+    // Not ours (another player's shot copy hit it), our own enemy, another's hit on a boss: nothing said.
+    // (fix-boss-guest-hit-kd-0151: OUR no-life hit on a boss copy is a stun now, the test below.)
     struct Case {
         const char* name;
         bool ours;
         std::uint8_t owner;
     };
     for (const Case k : {Case{"Enemy_Dekubaba", false, 2}, Case{"Enemy_Dekubaba", true, 1},
-                         Case{"Enemy_DungeonBoss_Gohma", true, 2}}) {
+                         Case{"Enemy_DungeonBoss_Gohma", false, 2}}) {
         CAPTURE(k.name);
         CAPTURE(k.owner);
         Sync sync;
@@ -12222,6 +12223,101 @@ TEST_CASE("objects: phase 4 (N4): a fall read after the hit id, another's hit, o
         }
         CHECK_FALSE(zero);
         CHECK_FALSE(Said(sync, "N4:"));
+    }
+}
+
+// fix-boss-guest-hit-kd-0151 (owner 12-20, rc-0151-2: "can't throw bombs into its mouth as player 2"): our game's own
+// hit that took no life on a copy of another player's boss or part (the guest's bomb in King Dodongo's mouth moved his
+// Life's hit id, life kept) goes to the boss's owner as a DAMAGE 0 with its hit record, as a plain enemy's (N4). On
+// 1beebb00b a boss was left out of N4 and phase 6 had removed the copy's own stun that sent it: nothing went out.
+// CoopObjects hands a boss's whose-hit in boss_hit_ours (its hit_ours is reset for bosses); either field counts.
+TEST_CASE("objects: fix-boss-guest-hit-kd-0151: our no-life hit on a boss copy is said to its owner with its record") {
+    const proto::HitRecord rec = StunRecord();
+    struct Case {
+        const char* name;
+        bool boss_field;
+    };
+    for (const Case k : {Case{"Enemy_DungeonBoss_Dodongo", true}, Case{"Enemy_DungeonBoss_Gohma", true},
+                         Case{"Enemy_DungeonBoss_Barinade_Jellyfish", true}, Case{"Enemy_DungeonBoss_Dodongo", false}}) {
+        CAPTURE(k.name);
+        CAPTURE(k.boss_field);
+        Sync copy;
+        copy.SetHurt(true);
+        const Seen c = Enemy(0x200, 0x11, 2, 0.0f, k.name);
+        Tick(copy, 0, {c}, 1);
+        const proto::ObjectId id = *copy.IdOf(0x200);
+        Own(copy, id, 2, 4);
+        Tick(copy, 50 * kMs, {c}, 1);  // (the owner news is applied after this walk)
+        Seen hit = c;
+        hit.own_hit = true;
+        if (k.boss_field) {
+            hit.boss_hit_ours = true;  // (as CoopObjects hands it: hit_ours reset for a boss)
+        } else {
+            hit.hit_ours = true;
+        }
+        hit.hit_record = rec;
+        CHECK(All<proto::Damage>(Tick(copy, 100 * kMs, {hit})).empty());  // waits kZeroHitWaitUs for a late fall
+        CHECK(All<proto::Damage>(Tick(copy, 150 * kMs, {c})).empty());
+        copy.TakeNotes();
+        const auto damage = All<proto::Damage>(Tick(copy, 210 * kMs, {c}));
+        REQUIRE(damage.size() == 1);
+        CHECK(damage[0].id == id);
+        CHECK(damage[0].epoch == 4);
+        CHECK(damage[0].amount == 0);
+        REQUIRE(damage[0].hit_record);
+        CHECK(*damage[0].hit_record == rec);
+        CHECK(Said(copy, "a stun, said to its owner (DAMAGE 0)"));
+        // KD's next bomb within 2 s (kStunEveryUs): not sent again; after it, a new one.
+        Tick(copy, 500 * kMs, {hit});
+        CHECK(All<proto::Damage>(Tick(copy, 700 * kMs, {c})).empty());
+        Tick(copy, 2300 * kMs, {hit});
+        CHECK(All<proto::Damage>(Tick(copy, 2450 * kMs, {c})).size() == 1);
+    }
+    // Another player's bomb copy going off in his mouth here (not ours), and our own boss: nothing said.
+    for (const std::uint8_t owner : {std::uint8_t{2}, std::uint8_t{1}}) {
+        Sync sync;
+        sync.SetHurt(true);
+        const Seen c = Enemy(0x200, 0x11, 2, 0.0f, "Enemy_DungeonBoss_Dodongo");
+        Tick(sync, 0, {c}, 1);
+        Own(sync, *sync.IdOf(0x200), owner, 4);
+        Tick(sync, 50 * kMs, {c}, 1);
+        Seen hit = c;
+        hit.own_hit = true;
+        hit.boss_hit_ours = owner == 1;  // (owner 2: not ours; owner 1: ours, but the boss is ours too)
+        hit.hit_record = rec;
+        Tick(sync, 100 * kMs, {hit});
+        bool zero = false;
+        for (const std::uint64_t t : {150, 260, 400}) {
+            for (const auto& d : All<proto::Damage>(Tick(sync, t * kMs, {c}))) {
+                zero = zero || d.amount == 0;
+            }
+        }
+        CHECK_FALSE(zero);
+    }
+}
+
+// review-fix-boss-guest-hit-kd-0151: our hit on a boss copy held at 1 (its Life step cut it: no fall shows) took
+// life: it goes whole as its DAMAGE (OwedHeld), never as a DAMAGE 0 too (the owner would replay its record twice).
+TEST_CASE("objects: fix-boss-guest-hit-kd-0151: a held hit on a boss copy is its DAMAGE, no stun too") {
+    const proto::HitRecord rec = StunRecord();
+    for (const bool events : {false, true}) {
+        CAPTURE(events);
+        HeldCopy c(1, 12, events, "Enemy_DungeonBoss_Dodongo");
+        c.Hit(20, 1, 3);
+        std::int32_t hurt = 0;
+        int zero = 0;
+        for (std::uint64_t t = 20; t <= 900; t += 50) {
+            Seen seen = Enemy(0x100, 0x11, 1, 0.0f, c.name);
+            seen.own_hit = t == 20;
+            seen.boss_hit_ours = t == 20;
+            if (t == 20) seen.hit_record = rec;
+            for (const auto& d : All<proto::Damage>(Tick(c.sync, kRefillT0 + t * kMs, {seen}))) {
+                hurt += d.amount;
+                zero += d.amount == 0 ? 1 : 0;
+            }
+        }
+        CHECK(hurt == 3);
+        CHECK(zero == 0);
     }
 }
 
