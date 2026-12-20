@@ -100,13 +100,13 @@ std::uint64_t PieceIn(CoopPuppet::Guest& guest, std::uint64_t puppet, int slot) 
 
 namespace {
 
-struct Room {
+struct KeyRoom {
     std::uint64_t text, asset, handle;
 };
 
-Room RoomOf(const State& s) {
-    return s.look ? Room{block::kLookText, block::kLookAsset, block::kLookHandle}
-                  : Room{block::kText, block::kAsset, block::kHandle};
+KeyRoom RoomOf(const State& s) {
+    return s.look ? KeyRoom{block::kLookText, block::kLookAsset, block::kLookHandle}
+                  : KeyRoom{block::kText, block::kAsset, block::kHandle};
 }
 
 const char* What(const State& s) {
@@ -123,7 +123,7 @@ std::optional<CoopPuppet::Call> Advance(State& s, int want, const char* start_ke
     if (s.pending != State::Step::none || puppet == 0 || block == 0) {
         return std::nullopt;
     }
-    const Room room = RoomOf(s);
+    const KeyRoom room = RoomOf(s);
     // The piece it burns on (or was starting on) still there? A piece made
     // again (an age change, the gear re-worn) or taken off took its effects
     // with it; the new one starts unlit.
