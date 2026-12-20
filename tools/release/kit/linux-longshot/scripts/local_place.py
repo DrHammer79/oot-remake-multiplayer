@@ -179,7 +179,7 @@ def plan(mons, players, choice=None):
             notes.append('local_full = %s for player %d is not known (full, window or empty): auto.' % (v, p))
             v = ''
         want.append(v)
-    on = []
+    on, named = [], []   # (named: the setup names this player's monitor (local_monitors) and it is connected)
     for p in range(1, players + 1):
         spec = specs[p - 1] if len(specs) >= p else ''
         m = None
@@ -187,6 +187,7 @@ def plan(mons, players, choice=None):
             m = find_monitor(mons, spec)
             if not m:
                 problems.append("Player %d's monitor %s (local_monitors) is not connected: player %d is on another monitor." % (p, spec, p))
+        named.append(bool(m))
         if not m:
             m = mons[(p - 1) % count] if own else (on[0] if p > 1 else primary)
         on.append(m)
@@ -220,7 +221,8 @@ def plan(mons, players, choice=None):
         for j, q in enumerate(ps):
             w = want[q - 1]
             full = layout != 'free' and alone and (w == 'full' or (w == '' and own))
-            slots[q - 1] = {'Player': q, 'Monitor': m['Index'], 'Name': m['Name'], 'Rect': rs[j], 'Full': full, 'Dpi': m['Dpi'], 'Screen': scr}
+            slots[q - 1] = {'Player': q, 'Monitor': m['Index'], 'Name': m['Name'], 'Rect': rs[j], 'Full': full, 'Dpi': m['Dpi'], 'Screen': scr,
+                            'Named': named[q - 1]}
     if shared:
         line = '%d monitor%s for %d players: %s.' % (count, '' if count == 1 else 's', players, '; '.join(shared))
         (problems if layout == 'monitors' and count < players else notes).append(line)
@@ -921,6 +923,10 @@ def merge_place(places, now, seat):
         cx, cy = slot_rect[0] + slot_rect[2] // 2, slot_rect[1] + slot_rect[3] // 2
         on_slot_monitor = mr[0] <= cx < mr[0] + mr[2] and mr[1] <= cy < mr[1] + mr[3]
     same = now['Full'] == slot_full and (on_slot_monitor if slot_full else place_near(now['Rect'], slot_rect))
+    # (a full-screen slot whose window is not full screen but still at the slot's own place: full screen not taken, or the
+    # game closed or crashed before it was: the launcher's place, not the player's (rc-0144-4, 12-20; Merge-KitLocalPlace))
+    if not same and slot_full and not now['Full'] and slot_rect and place_near(now['Rect'], slot_rect):
+        same = True
     rest = [e for e in places if e['Key'] != key]
     if same:
         return rest
@@ -990,12 +996,24 @@ def set_own_places(mons, pl, shapes, profiles, frame=FRAME_DEFAULT):
             continue
         update_places(prof, mons, frame)
         save_seat(prof, s)
-        e = next((x for x in read_places(prof) if x['Key'] == s['Key']), None)
+        places = read_places(prof)
+        e = next((x for x in places if x['Key'] == s['Key']), None)
         if not e:
+            continue
+        rest = [x for x in places if x['Key'] != s['Key']]
+        # (an entry an older kit kept for a full-screen slot: a window at the slot's own place: forgotten, full screen again)
+        if s['Full'] and not e['Full'] and s['Rect'] and place_near(e['Rect'], s['Rect']):
+            save_places(prof, rest)
             continue
         use = resolve_own_place(e, mons)
         if use.get('Why'):
             pl['OwnNotes'].append("player %d's own window place is not used: %s." % (i + 1, use['Why']))
+            continue
+        if s.get('Named') and use['Monitor']['Index'] != s['Monitor']:
+            # (the setup names this player's monitor (local_monitors): a place left on another monitor does not move the
+            # player off it; forgotten, said once (Set-KitLocalOwnPlaces))
+            pl['OwnNotes'].append("player %d's own window place is not used: it is on another monitor than the setup's (local_monitors)." % (i + 1))
+            save_places(prof, rest)
             continue
         um = use['Monitor']
         s.update(Rect=use['Rect'], Full=bool(e['Full']), Screen=mon_rect(um), Monitor=um['Index'], Name=um['Name'], Dpi=um['Dpi'], Own=True)

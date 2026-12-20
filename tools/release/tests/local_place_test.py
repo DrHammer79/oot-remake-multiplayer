@@ -539,6 +539,37 @@ class WindowMemory(unittest.TestCase):   # local_coop_test.ps1 "memory:" / "iden
             self.assertIn('env:2:HOS_ASPECT=2560:1440', lines)
             self.assertIn('say:  player 2: monitor 2 (2560x1440, HDMI-1), your own place, full screen', lines)
 
+    def test_named_monitors_and_full_slot_left_at_its_place(self):   # (rc-0144-4, 12-20; local_coop_test.ps1 'named')
+        ini = 'local_layout = monitors\nlocal_monitors = DP-1, HDMI-1\n'
+        with tempfile.TemporaryDirectory() as d:
+            a, b = self.seat(d, 'profile'), self.seat(d)
+            lines, pl = self.plan(d, self.TWO, profiles=[a, b], ini=ini)
+            s = pl['Slots'][1]
+            self.assertTrue(s['Named'] and s['Full'] and s['Monitor'] == 2)
+            self.assertFalse(self.plan(d, self.TWO, profiles=[a, b])[1]['Slots'][1]['Named'])
+            lines, pl = self.plan(d, self.TWO, profiles=[a, b], ini=ini)
+            key, r = lp.read_seat(b)['slot'], pl['Slots'][1]['Rect']
+            # (closed as a window at the full slot's own place: nothing remembered)
+            self.now(b, 'rect=%d,%d,%d,%d\nfull=0\n' % (r[0] + 2, r[1] + 1, r[2] - 2, r[3]))
+            lines, pl = self.plan(d, self.TWO, profiles=[a, b], ini=ini)
+            self.assertEqual(lp.read_places(b), [])
+            self.assertTrue(pl['Slots'][1]['Full'] and not pl['Slots'][1].get('Own'))
+            # (an older kit's entry of the same kind: forgotten, full screen again)
+            lp.save_places(b, [{'Key': key, 'Rect': list(r), 'Full': False, 'MonitorRect': [1920, 0, 2560, 1440], 'MonitorName': 'HDMI-1'}])
+            lines, pl = self.plan(d, self.TWO, profiles=[a, b], ini=ini)
+            self.assertEqual(lp.read_places(b), [])
+            self.assertTrue(pl['Slots'][1]['Full'] and not pl['Slots'][1].get('Own'))
+            # (a place left on another monitor than local_monitors names: not used, said, forgotten)
+            lp.save_places(b, [{'Key': key, 'Rect': [100, 100, 876, 736], 'Full': False, 'MonitorRect': [0, 0, 1920, 1080], 'MonitorName': 'DP-1'}])
+            lines, pl = self.plan(d, self.TWO, profiles=[a, b], ini=ini)
+            self.assertIn("say:  Note: player 2's own window place is not used: it is on another monitor than the setup's (local_monitors).", lines)
+            self.assertEqual((pl['Slots'][1]['Monitor'], pl['Slots'][1]['Full'], lp.read_places(b)), (2, True, []))
+            # (moved on purpose on the named monitor: still the player's own)
+            lp.save_places(b, [{'Key': key, 'Rect': [2000, 100, 1280, 760], 'Full': False, 'MonitorRect': [1920, 0, 2560, 1440], 'MonitorName': 'HDMI-1'}])
+            lines, pl = self.plan(d, self.TWO, profiles=[a, b], ini=ini)
+            s = pl['Slots'][1]
+            self.assertEqual((s.get('Own'), s['Rect'], s['Full'], s['Monitor']), (True, [2000, 100, 1280, 760], False, 2))
+
     def test_monitor_moved_resized_unplugged_and_back(self):
         with tempfile.TemporaryDirectory() as d:
             a, b = self.seat(d, 'profile'), self.seat(d)
