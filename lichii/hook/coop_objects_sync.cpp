@@ -2669,7 +2669,7 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     }
     if (o.no_hit) {
         // design-boss-owner-model-0144 P2: closed and open both (a copy opens with its owner; an older build skips it)
-        state.guard = *o.no_hit ? proto::object_guard::takes_no_hit : std::uint8_t{0};
+        state.guard = *o.no_hit;  // (both bits: fix-boss-copy-nonleader-0151)
     }
     if (o.status) {
         state.status = o.status;  // design-enemy-status-looks P1: its bad condition (component 34)
@@ -6049,7 +6049,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
             if (sample->state.guard) {
                 // design-boss-owner-model-0144 P2: the owner's weak point, shown as late as its pose (Guards).
-                const bool closed = (*sample->state.guard & proto::object_guard::takes_no_hit) != 0;
+                // fix-boss-copy-nonleader-0151: held only while the owner's has no contact at all (bodies_no_hit), never
+                // for an invincibility alone (takes_no_hit): that copy must still meet a reflected beam, a seed, a bomb.
+                const bool closed = (*sample->state.guard & proto::object_guard::bodies_no_hit) != 0;
                 const std::uint64_t t = sample->state.time.server_time_us;
                 if ((o->no_hit_in.empty() || o->no_hit_in.back().second != closed) &&
                     (o->no_hit_in.empty() || t >= o->no_hit_in.back().first)) {

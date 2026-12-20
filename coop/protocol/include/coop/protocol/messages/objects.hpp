@@ -94,7 +94,15 @@ struct ObjectLife {
 // design-boss-owner-model-0144 P2 (component 38): the owner's boss as its own game judges hits on it now.
 namespace object_guard {
 // Its game takes no hit on it now: an invincibility, or every rigid body in no-hit mode (CoopBossNative::HitGuard).
+// Said only: a copy never acts on it (fix-boss-copy-nonleader-0151, below).
 inline constexpr std::uint8_t takes_no_hit = 1u << 0;
+// fix-boss-copy-nonleader-0151: every rigid body of it in no-hit mode (its game turned its contact off:
+// CoopBossNative::HitGuard::NoContact). The one bit a copy follows (CoopBossGuard). An invincibility alone is not
+// it: that game's damage step refuses the life, but its bodies still meet a reflected beam or ball, a boomerang, a
+// seed in an eye, a bomb in a mouth, and that contact is what opens a boss. Copies held without contact for every
+// invincibility (0.15.0) left a non-leader unable to open any boss but Dark Link. An older owner sends bit 0 only:
+// its copies are then never held (as before P2).
+inline constexpr std::uint8_t bodies_no_hit = 1u << 1;
 }  // namespace object_guard
 
 namespace object_state {
