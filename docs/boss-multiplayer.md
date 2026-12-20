@@ -91,7 +91,8 @@ except the split shots below.
   intro=yes outro=yes beaten=yes` line. All counts 0: the fight was the same on both screens; a count names what
   differed. A verb drift's values also say ` partner owner=<c>` when another copy of the same name is in the fight
   (a pair: the Lizalfos; ours = c means the copy took its partner's verb) and ` put back <n>` (how often our game
-  put its verb back to the owner's: 0 = the owner's change came late, 1+ = the copy changed on its own). From 0.15.0
+  put its verb back to the owner's: 0 = the owner's change came late, or the 5 put-backs per owner state were
+  already used up; 1+ = the copy changed on its own). From 0.15.0
   only this end line is written (no line per drift). `intro=late`: that game came into the
   fight after its start (joined or reconnected mid-fight). A mini-boss's line has no intro/outro/beaten fields (no
   events of its own). The host's log has `boss end: <dungeon> (boss N): players N intro N outro N beaten N`, with
