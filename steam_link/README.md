@@ -44,6 +44,8 @@ and the game hands it to the server, sealed. The server answers with the host's 
 HELLO to the host as a Steam code guest does, then `OPEN <game port> <link port>` as today. The host's helper takes HELLO and
 sessions from members its game said `EXPECT` (the server's word: that player is in, password passed) as from its lobby's
 members; `FORGET` ends that and that player's tunnel. A dialled way that ends says `NO WAY <why>` and the helper waits.
+Ways run in every game, public and official ones too (design-direct-connection-0144 Addendum 0151); they need no lobby,
+so a public game's lobby stays a friends lobby and Steam's lobby search never lists its host.
 
 ## Self test (phase 0 owner check)
 On PC 1 with Steam open: `squadala-steam-link --selftest` prints a code. On PC 2: `squadala-steam-link --selftest <code>`.
