@@ -99,7 +99,23 @@ try {
     Check (($nums -join ',') -eq '0,1' -and [KitPads]::HeldByOthers($fake, [Convert]::ToUInt64('bbbbbbbbbbbbbbbb', 16), 1) -eq 1) "the start: player 1 keyboard (0), player 2's pad held in the table as number 1 ($($nums -join ','))"
     $script:KitLocalPadHeld = $null
     $skip = @(Lock-KitLocalPads $kit 2 -Skip1)
-    Check (($skip -join ',') -eq '-1,1') "v3 adding games: player 1 (game 1 already running) not claimed, player 2 is ($($skip -join ','))"
+    Check (($skip -join ',') -eq '-1,1') "-Skip1: player 1 not claimed, player 2 is ($($skip -join ','))"
+    # (fix-local-pad-assign-0151: a running game 1 is told player 1's claimed controller, on v3 and Longshot 4: with player 1
+    # on the keyboard here player 2's pad is number 1, the "controller 1" game 1 took when it asked for the start)
+    Check ((ConvertTo-KitLocalPad1 $nums[0]) -eq 'none' -and (ConvertTo-KitLocalPad1 2) -eq '2' -and (ConvertTo-KitLocalPad1 -1) -eq '' -and (ConvertTo-KitLocalPad1 9) -eq '') 'pad1: 0 = none (keyboard), N, nothing claimed = no line'
+    foreach ($f in 'Add-KitLocalCoopV4', 'Add-KitLocalCoop') {
+        $src = (Get-Command $f).Definition
+        Check ($src -notmatch 'Lock-KitLocalPads[^\r\n]*-Skip1' -and $src -match '\$script:KitLocalPad1 = ConvertTo-KitLocalPad1 @\(\$script:KitLocalPadNumbers\)\[0\]' -and
+            $src -match '\$script:KitLocalPad1 = ''''' -and $src -match 'Get-KitLocalPad1Line') "${f}: player 1 claimed, its number in the result file"
+    }
+    $rf = Join-Path $root 'start-result.txt'
+    $script:KitLocalPad1 = 'none'
+    Write-KitLocalWorking $rf 'Starting game 2...'
+    $w = [System.IO.File]::ReadAllText($rf)
+    Check ($w -eq "working=Starting game 2...`r`npad1=none`r`n") 'the working line carries pad1'
+    $script:KitLocalPad1 = ''
+    Write-KitLocalWorking $rf 'Starting game 2...'
+    Check ([System.IO.File]::ReadAllText($rf) -eq "working=Starting game 2...`r`n") 'nothing claimed: the working line alone, as before'
     # (Longshot 4 claims as Longshot 0.13 does, with the builder's keys; game 1 lost at a start: the launcher lets go at once)
     foreach ($f in 'Start-KitLocalCoopV4', 'Add-KitLocalCoopV4') {
         $src = (Get-Command $f).Definition
