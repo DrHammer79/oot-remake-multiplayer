@@ -43,7 +43,7 @@ constexpr std::size_t kHandles = 8;
 constexpr std::uint64_t kTextAt = 0x50;
 constexpr std::size_t kTextMax = 63;
 constexpr std::uint64_t kWeaponLookAt = 0xa0;   // CoopWeaponLookGame's room (design-trial-weapon-looks-0144 Q)
-constexpr std::size_t kBlockSize = 0x100;
+constexpr std::size_t kBlockSize = 0x180;   // (P2: the weapon look's four looks, two handles each)
 static_assert(kTextAt + kTextMax + 1 <= kWeaponLookAt && kWeaponLookAt + CoopWeaponLookGame::kSize <= kBlockSize);
 constexpr std::size_t kJobsMax = 16;          // looks waiting (more: the oldest go)
 constexpr std::uint64_t kSayEveryHits = 25;   // the Life step's counts said this often
@@ -104,7 +104,7 @@ struct State {
     std::uint64_t magic_at = 0;     // our Link's magic record value (0: not found)
     std::uint64_t magic_link = 0;   // ... found on this actor
     std::set<std::string> missing;  // keys our user does not have (said once)
-    CoopRogueArsenal::Element stick = CoopRogueArsenal::Element::none;  // the weapon look's wanted element (Step)
+    CoopWeaponLook::Wants looks{};  // the weapon look's wanted bits a piece (Step)
     std::uint64_t said_warded = 0, said_fortified = 0, said_mighty = 0, said_frosted = 0;
 };
 
@@ -295,7 +295,7 @@ std::optional<CoopPuppet::Call> Work(State& s, CoopPuppet::Guest& guest) {
 // (lock held) design-trial-weapon-looks-0144 Q: when the Link-side rows have no call, our weapon's look (the Ember
 // Stick's own flame on our drawn stick) gets its step, in our block (made here when only it needs one).
 std::optional<CoopPuppet::Call> WeaponLook(State& s, CoopPuppet::Guest& guest) {
-    if (s.main == 0 || s.link == 0 || !CoopWeaponLookGame::Wanted(s.stick)) {
+    if (s.main == 0 || s.link == 0 || !CoopWeaponLookGame::Wanted(s.looks)) {
         return std::nullopt;  // (no element row and nothing to put out: no read; a load: next frame)
     }
     if (s.block == 0) {
@@ -305,7 +305,7 @@ std::optional<CoopPuppet::Call> WeaponLook(State& s, CoopPuppet::Guest& guest) {
         s.pending = Pending::malloc;
         return c;
     }
-    auto c = CoopWeaponLookGame::Next(guest, s.main, s.link, s.block + kWeaponLookAt, s.stick, s.now_ms);
+    auto c = CoopWeaponLookGame::Next(guest, s.main, s.link, s.block + kWeaponLookAt, s.looks, s.now_ms);
     if (c) {
         s.pending = Pending::weapon_look;
     }
@@ -388,12 +388,19 @@ void SetMagicMost(std::optional<std::int32_t> most) {
 
 std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here) {
     // (read before our lock: the item rows' own atomics)
-    const CoopRogueArsenal::Element stick = CoopRogueItemsGame::ElementOf(CoopRogueArsenal::Item::stick);
+    using It = CoopRogueArsenal::Item;
+    const CoopWeaponLook::Wants looks{
+        .stick = CoopRogueItemsGame::LookBits(It::stick),
+        .sword = CoopRogueItemsGame::LookBits(It::sword),
+        .kokiri = CoopRogueItemsGame::LookBits(It::kokiri_sword),
+        .master = CoopRogueItemsGame::LookBits(It::master_sword),
+        .great = CoopRogueItemsGame::LookBits(It::great_sword),
+    };
     State& s = TheState();
     std::lock_guard lock(s.mutex);
     s.main = here.main;
     s.now_ms = here.now_ms;
-    s.stick = here.hold.in_form ? CoopRogueArsenal::Element::none : stick;  // (phase C: no look on our hidden Link)
+    s.looks = here.hold.in_form ? CoopWeaponLook::Wants{} : looks;  // (phase C: no look on our hidden Link)
     if (s.pending == Pending::weapon_look) {
         CoopWeaponLookGame::Dropped();  // (its call was not made: asked again)
     }
