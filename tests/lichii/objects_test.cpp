@@ -13882,3 +13882,63 @@ TEST_CASE("objects: build-enemy-copy-awake p0c: the present-not-updated words fr
     // Nothing read: the state and the animation only.
     CHECK(CoopBossNative::PresentHow(4u, {}, std::nullopt, "Walk") == "state 4, animation 'Walk'");
 }
+
+TEST_CASE("fix-trial-p2-kills-count-0144: a run enemy another game owns and kills is the run's kill, once, and dead here") {
+    const std::string kind = "Enemy_BabyDodongo";
+    Sync host;
+    host.SetRogueRun(true, 0);
+    const std::uint64_t none = 0;
+    Tick(host, 0, {}, 1);
+    host.ShareMade(0x100, kind);
+    Tick(host, 5 * kMs, {Enemy(0x100, none, 3, 0.0f, kind)}, 1);
+    const auto id = host.IdOf(0x100);
+    REQUIRE(id);
+    CHECK(host.TakeRogueDeaths().empty());
+    Own(host, *id, 2);  // (the chase rule handed it to player 2)
+    host.Receive(OwnerSample(*id, 2, 10 * kMs, 0.0f, 0, "Die"));
+    Tick(host, 15 * kMs, {Enemy(0x100, none, 3, 0.0f, kind)}, 1);  // (our copy has not taken the kill yet)
+    const auto deaths = host.TakeRogueDeaths();
+    REQUIRE(deaths.size() == 1);
+    CHECK(deaths[0].id == *id);
+    CHECK(host.RogueDeathSaidAt(0x100));
+    host.Receive(Dead(*id, 2));  // (its word again, or a later remove: never a second kill)
+    Tick(host, 20 * kMs, {}, 1);
+    Tick(host, 25 * kMs, {}, 1);
+    Tick(host, 30 * kMs, {}, 1);
+    CHECK(host.TakeRogueDeaths().empty());
+}
+
+TEST_CASE("fix-trial-p2-kills-count-0144: a run enemy handed back at life 0 is the run's kill though our game reads it alive") {
+    const std::string kind = "Enemy_BabyDodongo";
+    Sync host;
+    host.SetRogueRun(true, 0);
+    const std::uint64_t none = 0;
+    Tick(host, 0, {}, 1);
+    host.ShareMade(0x100, kind);
+    Tick(host, 5 * kMs, {Enemy(0x100, none, 3, 0.0f, kind)}, 1);
+    const auto id = host.IdOf(0x100);
+    REQUIRE(id);
+    Own(host, *id, 2, 1);
+    Own(host, *id, 1, 2);  // (back to us)
+    host.Receive(Handed(*id, 0, 3, 2));  // (killed in player 2's game as it came back)
+    Tick(host, 10 * kMs, {Enemy(0x100, none, 3, 0.0f, kind)}, 1);
+    const auto deaths = host.TakeRogueDeaths();
+    REQUIRE(deaths.size() == 1);
+    CHECK(deaths[0].id == *id);
+    CHECK(host.RogueDeathSaidAt(0x100));
+}
+
+TEST_CASE("fix-trial-p2-kills-count-0144: no run, no rogue id: an owner's life 0 counts nothing") {
+    const std::string kind = "Enemy_BabyDodongo";
+    Sync host;
+    const std::uint64_t none = 0;
+    Tick(host, 0, {}, 1);
+    Tick(host, 5 * kMs, {Enemy(0x100, 0x11, 3, 0.0f, kind)}, 1);
+    const auto id = host.IdOf(0x100);
+    REQUIRE(id);
+    Own(host, *id, 2);
+    host.Receive(OwnerSample(*id, 2, 10 * kMs, 0.0f, 0, "Die"));
+    Tick(host, 15 * kMs, {Enemy(0x100, none, 3, 0.0f, kind)}, 1);
+    CHECK(host.TakeRogueDeaths().empty());
+    CHECK_FALSE(host.RogueDeathSaidAt(0x100));
+}
