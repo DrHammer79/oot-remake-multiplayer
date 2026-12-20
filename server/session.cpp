@@ -7638,6 +7638,7 @@ bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3*
                             std::uint64_t now_us, const Message& message, std::uint8_t channel) {
   namespace guard = protocol::spawn_guard;
   const char* why = nullptr;
+  bool fast = false;  // over its rate (never toward the kick), not an impossible change
   if (scene != c.scene && scene != c.named_before) {
     // fix-regress-hookshot-0144: the samples (another, unreliable channel) may not have reached the scene this reliable
     // change was made in yet: just after a scene load, or a joiner before its first sample (v0.14.3 took them all).
@@ -7672,12 +7673,12 @@ bool Session::world_allowed(Connection& c, const std::string& scene, const Vec3*
                                      : c.world_rate.Take(now_us, guard::kWorldBurst, guard::kWorldRefillUs);
     if (ok) return true;
     why = "too fast";
+    fast = true;
   }
   ++stats_.world_change_refused;
   // fix-autokick-honest-world-changes-0151: over its rate is refused (never relayed) but is no proof of a lying game: a
   // fast honest grass cut, a bulk pot break or a form copy's moves pass it (v0.15.0: an honest guest kicked and held out
   // of a public game for cutting Bottom of the Well's grass). Only an impossible change (far from its Link) counts.
-  const bool fast = std::strcmp(why, "too fast") == 0;
   guard_refused(c, std::string(what) + " in " + scene + ": " + why, now_us, /*toward_kick=*/!fast);
   return false;
 }
