@@ -86,6 +86,7 @@ struct State {
     rl::Loadout loadout;
     std::uint64_t block = 0;
     Pending pending = Pending::none;
+    bool aura_call = false;  // the call in flight is the upgrade looks' (After routes it there)
     std::deque<Job> jobs;
     std::optional<Job> doing;
     std::uint64_t user = 0;         // the effect user the job's key goes to
@@ -218,7 +219,9 @@ std::optional<CoopPuppet::Call> AuraStep(State& s, CoopPuppet::Guest& guest, con
     a.want = want;
     a.held = here.hold.Any();
     a.now_ms = here.now_ms;
-    return CoopRogueAuraGame::Step(guest, a);
+    auto call = CoopRogueAuraGame::Step(guest, a);
+    s.aura_call = call.has_value();
+    return call;
 }
 
 // (lock held) The next call of the job being done, or of the next job.
@@ -378,6 +381,7 @@ std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here)
     s.main = here.main;
     s.now_ms = here.now_ms;
     s.pending = Pending::none;
+    s.aura_call = false;
     if (here.link != s.link) {
         // Another Link (made again, a load): our ward's look and timer went with the old one.
         s.ward_look = false;
@@ -454,11 +458,13 @@ std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here)
 }
 
 std::optional<CoopPuppet::Call> After(CoopPuppet::Guest& guest, std::uint64_t result) {
-    if (CoopRogueAuraGame::Mine()) {
-        return CoopRogueAuraGame::After(guest, result);  // (the upgrade looks' call)
-    }
     State& s = TheState();
     std::lock_guard lock(s.mutex);
+    if (s.aura_call) {
+        auto call = CoopRogueAuraGame::After(guest, result);  // (the upgrade looks' call)
+        s.aura_call = call.has_value();
+        return call;
+    }
     const Pending was = std::exchange(s.pending, Pending::none);
     switch (was) {
     case Pending::none:
