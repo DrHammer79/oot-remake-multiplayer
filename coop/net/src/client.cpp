@@ -338,12 +338,12 @@ void Client::set_steam_here(std::uint64_t member) {
   flush_steam_here();
 }
 
-// STEAM_HERE goes after this connection's HOST (which comes after WELCOME and a no-host server's LOBBY_BANS), so the
-// game knows by then whether anyone can be dialled. A server with no hosting game (the official one) has no host's
-// helper: the id is useful there only for guest links, so it goes once the helper has a link port (Addendum 0151).
+// STEAM_HERE goes after this connection's HOST, and only once the helper has a guest link port (LINK), in every game:
+// official, hosted and private alike (fix-steam-host-no-steam-0151). The server counts a claim for PEER_OFFER whether
+// or not the host has Steam, so no Steam id is given where no guest link can come up. A withdrawal (0) goes at once.
 void Client::flush_steam_here() {
   if (state_ != State::connected || steam_here_ == steam_here_sent_) return;
-  if (steam_here_ != 0 && (host_number_ == 0 || (no_host_ && config_.steam_link_port == 0))) return;
+  if (steam_here_ != 0 && (host_number_ == 0 || config_.steam_link_port == 0)) return;
   send_raw(proto::SteamHere{steam_here_}, proto::kChannelSession);
   steam_here_sent_ = steam_here_;
 }
@@ -353,7 +353,7 @@ void Client::set_steam_link_port(std::uint16_t link_port) {
   config_.steam_link_port = link_port;
   if (link_port != 0 && link_socket_ == -1) open_peer_links();
   flush_steam_here();
-  if (config_.log) config_.log(link_port != 0 ? "coop: net: Steam guest links ready (no host way in this game)"
+  if (config_.log) config_.log(link_port != 0 ? "coop: net: Steam guest links ready"
                                               : "coop: net: Steam guest links closed; players' movements come by the server");
 }
 

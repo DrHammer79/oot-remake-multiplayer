@@ -16417,6 +16417,52 @@ TEST_CASE("steam ways (Addendum 0151): official game guests link over Steam, a h
   CHECK(messages_to<PeerOffer>(r.h, 2).empty());   // (no new offer without her Steam)
 }
 
+// fix-steam-host-no-steam-0151: one rule in every game kind. A guest's STEAM_HERE (sent only once its helper's guest
+// link port exists) counts for PEER_OFFER whether a host has Steam or not; STEAM_PATH comes only from a host's member.
+// A hosted (public or private) game whose host has no Steam behaves as the official one: its Steam guests link up.
+TEST_CASE("steam ways: official, hosted and private games, host with or without Steam: guests link, STEAM_PATH only from a Steam host") {
+  enum class Kind { official, public_host_steam, public_host_no_steam, private_host_steam, private_host_no_steam };
+  for (const Kind kind : {Kind::official, Kind::public_host_steam, Kind::public_host_no_steam, Kind::private_host_steam,
+                          Kind::private_host_no_steam}) {
+    CAPTURE(static_cast<int>(kind));
+    SessionConfig c;
+    c.dedicated = kind == Kind::official;
+    WaysRoom r(c);
+    if (kind == Kind::public_host_steam || kind == Kind::public_host_no_steam) {
+      r.h.session.set_join_password(public_join_password("room-1"));
+    }
+    const bool host_steam = kind == Kind::public_host_steam || kind == Kind::private_host_steam;
+    if (host_steam) r.h.session.set_steam_host(kMemberHost);
+    r.h.receive(2, SteamHere{kMemberA}, kChannelSession);
+    r.h.receive(3, SteamHere{kMemberB}, kChannelSession);
+    for (ConnectionId id = 1; id <= 3; ++id) r.h.receive(id, sample_at("Field", 0.0f), kChannelPlayerSamples);
+    r.h.run(250'000);
+    CHECK(r.h.session.stats().steam_here_ignored == 0);
+    CHECK(messages_to<SteamPath>(r.h, 2).size() == (host_steam ? 1u : 0u));
+    CHECK(messages_to<SteamPath>(r.h, 3).size() == (host_steam ? 1u : 0u));
+    CHECK(r.h.session.stats().steam_paths == (host_steam ? 2u : 0u));
+    const auto to_a = messages_to<PeerOffer>(r.h, 2), to_b = messages_to<PeerOffer>(r.h, 3);
+    REQUIRE(to_a.size() == 1);
+    REQUIRE(to_b.size() == 1);
+    CHECK(to_a[0].member == kMemberB);
+    CHECK(to_b[0].member == kMemberA);
+    CHECK(messages_to<PeerOffer>(r.h, 1).empty());
+    if (kind == Kind::public_host_no_steam || kind == Kind::private_host_no_steam) {
+      // The host opens Steam later: both claims get their host way then, the guest link stays.
+      r.h.clear();
+      r.h.session.set_steam_host(kMemberHost);
+      r.h.run(1000);
+      CHECK(messages_to<SteamPath>(r.h, 2).size() == 1u);
+      CHECK(messages_to<SteamPath>(r.h, 3).size() == 1u);
+      CHECK(messages_to<PeerEnd>(r.h, 2).empty());
+    }
+    for (const std::string& line : r.logs) {
+      CAPTURE(line);
+      for (const std::uint64_t m : {kMemberA, kMemberB, kMemberHost}) CHECK(line.find(std::to_string(m)) == std::string::npos);
+    }
+  }
+}
+
 TEST_CASE("a mirror body goes to the sender's place only (design-boss-darklink-morpha-0144 B2)") {
   ObjectHarness h;
   h.receive(1, sample_in("WaterTemple"), kChannelPlayerSamples);
