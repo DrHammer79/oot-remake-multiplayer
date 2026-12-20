@@ -175,9 +175,10 @@ struct Seen {
     std::optional<coop::protocol::ObjectLook> look;
     // design-enemy-status-looks P1: its bad condition as its game has it (CoopStatus::ReadStatus), only when mapped.
     std::optional<coop::protocol::StatusLook> status;
-    // design-boss-owner-model-0144 P2: a boss or part's own "takes no hit now" (CoopBossNative::HitGuard::TakesNoHit),
-    // when its Life component was read.
-    std::optional<bool> guard;
+    // design-boss-owner-model-0144 P2: a boss or part's own "takes no hit now" as component 38's bits
+    // (CoopBossNative::HitGuard::GuardBits: takes_no_hit, bodies_no_hit; fix-boss-copy-nonleader-0151), when its Life
+    // component was read.
+    std::optional<std::uint8_t> guard;
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
     // checked near the boss): sent with our DAMAGE so the owner's replay lands there (boss-intro).
     std::optional<coop::protocol::Vec3> hit_at{};
@@ -2320,8 +2321,8 @@ private:
         std::uint64_t take_place_at = 0;
         // design-boss-owner-model-0144 P2: ours as last read (sent on a change), and its owner's changes in (its
         // sample time, closed), the newest kGuardKeep.
-        std::optional<bool> no_hit;
-        std::optional<bool> sent_no_hit;
+        std::optional<std::uint8_t> no_hit;       // (component 38's bits, Seen::guard)
+        std::optional<std::uint8_t> sent_no_hit;
         std::deque<std::pair<std::uint64_t, bool>> no_hit_in;
         std::uint64_t react_at = 0;  // a copy: our last hit on it, or the owner's replayed, or its own stun (kHitNoWakeUs)
         // design-enemy-sync phase 4 (step 1): a copy's new hit id of our own game's with no fall (a stun), when seen
