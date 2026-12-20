@@ -250,13 +250,14 @@ class Presets(unittest.TestCase):
         self.assertEqual(fake.log, [("flag", "Sequence_IsChildhood", 0), ("step", 30), ("warp", "ForestTemple", "ForestTemple")])
 
     def test_the_adult_boss_presets_set_the_age_and_go_through_their_dungeon(self):
-        # name: (scene, start, the intro played flag, the room's arrival point from docs/dungeons-boss.md / the start list)
+        # name: (scene, start, the intro played flag, the place: before the boss door for an event-appear boss (BossDoorPlace
+        # below), the arrival point for the two Ganon stages, which have no boss door row)
         want = {
-            "before-phantom-ganon": ("ForestTemple", "ForestTemple", "HavePlayedEvent.Dm_ForestTemple_BossIn", (-5.6, 74.67, -65.83)),
-            "before-volvagia": ("FireTemple", "FireTemple", "HavePlayedEvent.Dm_FireTemple_BossIn", (-64.51, 102.58, -0.01)),
-            "before-morpha": ("WaterTemple", "WaterTemple_FromLakeHylia", "HavePlayedEvent.Dm_WaterTemple_BossIn", (0.17, 131.36, -87.12)),
-            "before-bongo-bongo": ("ShadowTemple", "Entrance", "HavePlayedEvent.Dm_ShadowTemple_BossIn", (-138.26, -11.46, 22.01)),
-            "before-twinrova": ("SpiritTemple", "SpiritTemple_Entrance", "HavePlayedEvent.Dm_SpiritTemple_BossIn", (-0.73, 142.17, -158.59)),
+            "before-phantom-ganon": ("ForestTemple", "ForestTemple", "HavePlayedEvent.Dm_ForestTemple_BossIn", (0.0, 59.5, -39.4)),
+            "before-volvagia": ("FireTemple", "FireTemple", "HavePlayedEvent.Dm_FireTemple_BossIn", (-37.5, 105.0, 0.0)),
+            "before-morpha": ("WaterTemple", "WaterTemple_FromLakeHylia", "HavePlayedEvent.Dm_WaterTemple_BossIn", (-4.5, 131.4, -69.7)),
+            "before-bongo-bongo": ("ShadowTemple", "Entrance", "HavePlayedEvent.Dm_ShadowTemple_BossIn", (-138.5, 42.0, 17.6)),
+            "before-twinrova": ("SpiritTemple", "SpiritTemple_Entrance", "HavePlayedEvent.Dm_SpiritTemple_BossIn", (0.0, 135.0, -117.8)),
             "before-ganondorf": ("InsideGanonCastle", "Entrance", "HavePlayedEvent.Dm_InsideGanonCastle_BossIn", (0.01, 171.05, -11.31)),
             "before-ganon": ("FinalBattleField", "FinalBattleField_Entrance", "HavePlayedEvent.Dm_FinalBattle_BossIn", (11.79, 100.05, -1.07)),
         }
@@ -271,8 +272,8 @@ class Presets(unittest.TestCase):
             self.assertEqual(flags.get(intro), 0, name)
             self.assertNotIn("Stage", scene, name)
 
-    def test_the_child_boss_presets_set_the_age_and_place_link_at_the_rooms_arrival(self):
-        for name, xyz in (("before-dodongo", (24.0, 73.41, -77.5)), ("before-barinade", (42.41, 102.01, -98.14))):
+    def test_the_child_boss_presets_set_the_age_and_place_link_before_the_boss_door(self):
+        for name, xyz in (("before-dodongo", (8.8, 92.4, -77.9)), ("before-barinade", (41.9, 104.1, -91.2))):
             calls = ks.plan(ks.load_preset(name))
             w = [c[0] for c in calls].index("warp")
             self.assertEqual(calls[w - 1], ("flag", "Sequence_IsChildhood", 1), name)
@@ -475,6 +476,65 @@ class Points(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):
             ks.load_point(self.C(), d, "p1", "nope")
 
+
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+# fix-boss-guest-unseen-0151: the event-appear bosses' presets, by CoopBoss::Rooms() index (Gohma's room 0 is placed).
+DOOR_PRESETS = {1: "before-dodongo", 2: "before-barinade", 3: "before-phantom-ganon", 4: "before-volvagia",
+                5: "before-morpha", 6: "before-bongo-bongo", 7: "before-twinrova"}
+STAND_M = 1.5  # lichii/hook/coop_boss_door.h kStandM
+
+
+def _hook(name):
+    with open(os.path.join(REPO, "lichii", "hook", name), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _floats(text):
+    return [float(v.rstrip("f")) for v in text]
+
+
+def boss_doors():
+    """kBossDoors of coop_live_places.cpp: room index -> (x, y, z, forward_x, forward_z)."""
+    import re
+    row = re.compile(r'\{(\d), "\w+", \d+ull, (-?[\d.]+f), (-?[\d.]+f), (-?[\d.]+f), (-?[\d.]+f), (-?[\d.]+f),')
+    return {int(m.group(1)): tuple(_floats(m.groups()[1:])) for m in row.finditer(_hook("coop_live_places.cpp"))}
+
+
+def boss_rooms():
+    """kRooms of coop_boss.cpp: room index -> (centre_x, centre_z, radius)."""
+    import re
+    row = re.compile(r'\{(\d), "\w+", "\w+", Era::\w+, \d+, (-?[\d.]+f), (-?[\d.]+f), (-?[\d.]+f),')
+    return {int(m.group(1)): tuple(_floats(m.groups()[1:])) for m in row.finditer(_hook("coop_boss.cpp"))}
+
+
+class BossDoorPlace(unittest.TestCase):
+    # fix-boss-guest-unseen-0151 (owner hand test of rc-0151-2, King Dodongo): the presets put Link at the boss room's
+    # arrival point, past its door. An event-appear boss is made only by the game's own door walk-through or room
+    # asker (CoopBoss::MayMoveIn), so a placed game had no boss and no intro while the other game fought it (the guest
+    # log: "our game has not made the boss yet, but our Link is past its door"). Each such preset now stands Link
+    # where the co-op door entry does (CoopBossDoor::StandFor, player 1): outside, in front of the door.
+
+    def test_the_tables_are_read(self):
+        self.assertEqual(sorted(boss_doors()), list(range(8)))
+        self.assertEqual(sorted(boss_rooms()), list(range(8)))
+
+    def test_every_event_appear_preset_stands_link_before_its_boss_door(self):
+        doors, rooms = boss_doors(), boss_rooms()
+        for index, name in DOOR_PRESETS.items():
+            x, y, z, fx, fz = doors[index]
+            cx, cz, _ = rooms[index]
+            length = (fx * fx + fz * fz) ** 0.5
+            fx, fz = fx / length, fz / length
+            if (cx - x) * fx + (cz - z) * fz < 0:  # "through" is into the room (StandFor)
+                fx, fz = -fx, -fz
+            place = ks.load_preset(name)["place"]
+            want = (x - fx * STAND_M, y, z - fz * STAND_M)
+            got = (place["x"], place["y"], place["z"])
+            for g, w in zip(got, want):
+                self.assertAlmostEqual(g, w, places=3, msg=name)
+            # on the side of the door's plane away from the room's centre: not past the door
+            self.assertLess((got[0] - x) * fx + (got[2] - z) * fz, 0.0, name)
 
 if __name__ == "__main__":
     unittest.main()
