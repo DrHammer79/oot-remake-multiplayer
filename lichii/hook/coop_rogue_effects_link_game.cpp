@@ -3,6 +3,7 @@
 // The Link-side rows in the game (coop_rogue_effects_link_game.h).
 #include "coop_rogue_effects_link_game.h"
 
+#include "coop_rogue_aura_game.h"
 #include "coop_rogue_combos.h"
 
 #include <algorithm>
@@ -202,6 +203,24 @@ void SayCounts(State& s) {
     say(g_frosted.load(std::memory_order_relaxed), s.said_frosted, "ice_arrow: our hits on frozen enemies raised so far");
 }
 
+// (lock held) design-trial-upgrade-aura-0144 P1: the upgrade looks on our Link, after this side's own calls: the kinds
+// of the rows owned (none in an enemy form: F8, his Link is hidden and his emits answered), held while the rows are.
+std::optional<CoopPuppet::Call> AuraStep(State& s, CoopPuppet::Guest& guest, const Here& here) {
+    namespace au = CoopRogueAura;
+    const au::Kinds want =
+        here.hold.in_form ? 0 : au::KindsOwned([&s](std::string_view id) { return s.loadout.Level(id); });
+    if (want == 0 && !CoopRogueAuraGame::Busy()) {
+        return std::nullopt;  // (idle: no run, no kind, nothing of ours playing: no call)
+    }
+    CoopRogueAuraGame::Here a;
+    a.main = here.main;
+    a.link = here.link;
+    a.want = want;
+    a.held = here.hold.Any();
+    a.now_ms = here.now_ms;
+    return CoopRogueAuraGame::Step(guest, a);
+}
+
 // (lock held) The next call of the job being done, or of the next job.
 std::optional<CoopPuppet::Call> Work(State& s, CoopPuppet::Guest& guest) {
     while (s.main != 0) {
@@ -340,7 +359,7 @@ std::string Show() {
 }
 
 bool Busy() {
-    return g_busy.load(std::memory_order_acquire);
+    return g_busy.load(std::memory_order_acquire) || CoopRogueAuraGame::Busy();
 }
 
 rl::Mods Mods() {
@@ -373,7 +392,7 @@ std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here)
     }
     if (!s.loadout.Busy() && s.jobs.empty() && !s.doing) {
         PublishMods(s.loadout);
-        return std::nullopt;
+        return AuraStep(s, guest, here);  // (rows gone: what still plays of ours is killed)
     }
     std::optional<rl::Vitals> vitals;
     if (s.link != 0 && !here.hold.loading) {
@@ -420,7 +439,7 @@ std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here)
     }
     if (s.block == 0) {
         if (s.jobs.empty() && !s.doing) {
-            return std::nullopt;  // nothing to show: no memory asked
+            return AuraStep(s, guest, here);  // nothing to show: no memory asked
         }
         CoopPuppet::Call c;
         c.function = s.main + CoopPuppet::addr::kMalloc;
@@ -428,10 +447,16 @@ std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here)
         s.pending = Pending::malloc;
         return c;
     }
-    return Work(s, guest);
+    if (auto c = Work(s, guest)) {
+        return c;
+    }
+    return AuraStep(s, guest, here);
 }
 
 std::optional<CoopPuppet::Call> After(CoopPuppet::Guest& guest, std::uint64_t result) {
+    if (CoopRogueAuraGame::Mine()) {
+        return CoopRogueAuraGame::After(guest, result);  // (the upgrade looks' call)
+    }
     State& s = TheState();
     std::lock_guard lock(s.mutex);
     const Pending was = std::exchange(s.pending, Pending::none);
