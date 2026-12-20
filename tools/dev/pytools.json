@@ -196,6 +196,7 @@
   {"name": "Longshot v4 patch 0052 (prewarm submit under the queue's lock) content tests", "area": "tests", "run": ["python", "tools/tests/test_v4_prewarm_queue_lock.py", "-v"]},
   {"name": "Longshot v4 patch 0041 + module (one typing fact, every key reader) content tests", "area": "tests", "run": ["python", "tools/tests/test_v4_typing_keys.py", "-v"]},
   {"name": "Longshot v4 patch 0055 (integrated GPU: fixed-share networks take the plain upscale) content tests", "area": "tests", "run": ["python", "tools/tests/test_v4_igpu_fixed_share_stub.py", "-v"]},
+  {"name": "Longshot v4 patch 0092 (renderer symbol check reads the module's version table, not nm) content tests", "area": "tests", "run": ["python", "tools/tests/test_v4_vk_symbol_check.py", "-v"]},
   {"name": "Longshot v4 patch 0088 (device-lost markers clock, fault info after the AMD markers) content tests", "area": "tests", "run": ["python", "tools/tests/test_v4_devlost_amd_clock_fault_info.py", "-v"]},
   {"name": "Game-file tests are counted (romfs_tests.py)", "area": "tests", "run": ["python", "tools/romfs_tests.py"]},
   {"name": "Squadala window mod copy (squadala_ui_mod.py) tests", "area": "tests", "run": ["python", "tools/tests/test_squadala_ui_mod.py", "-v"], "cost": 1.4},
