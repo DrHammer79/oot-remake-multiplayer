@@ -44,9 +44,10 @@ and the game hands it to the server, sealed. The server answers with the host's 
 HELLO to the host as a Steam code guest does, then `OPEN <game port> <link port>` as today. The host's helper takes HELLO and
 sessions from members its game said `EXPECT` (the server's word: that player is in, password passed) as from its lobby's
 members; `FORGET` ends that and that player's tunnel. A dialled way that ends says `NO WAY <why>` and the helper waits.
-A game with no host to dial (the official game: a server with no hosting game) says `LINK` after MEET: the helper opens
-its guest link port at once and says `LINK <port>` (`NO LINK <why>` without one), so two such guests link up with no
-DIAL (Addendum 0151); a later OPEN names the same port.
+Every MEET game says `LINK` right after `ME` (Addendum 0151, fix-steam-host-no-steam-0151): the helper opens its guest
+link port at once and says `LINK <port>` (`NO LINK <why>` without one). The game tells the server its Steam id only once
+that port is known, so two guests link up with no DIAL where nobody can be dialled (the official game, a host without
+Steam); a later OPEN names the same port.
 Ways run in every game, public and official ones too (design-direct-connection-0144 Addendum 0151); they need no lobby,
 so a public game's lobby stays a friends lobby and Steam's lobby search never lists its host.
 

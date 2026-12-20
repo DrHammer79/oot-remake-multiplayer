@@ -7753,7 +7753,10 @@ std::uint64_t Session::steam_member_of(const Connection& c) const {
 // Addendum 0151 (owner 12-20, "steam relay the default"): in every game, public and official ones too. The one switch
 // is the game's LICHII_COOP_STEAM (off: it never says STEAM_HERE, nor does its host's helper say ME). The cost, said in
 // docs/play-online.md: two linked players' games learn each other's Steam id, strangers' in a public game too. An
-// official (dedicated) game has no host helper (steam_host_ 0): no STEAM_PATH, only guest links between two claims.
+// official (dedicated) game has no host helper (steam_host_ 0): no STEAM_PATH, only guest links between two claims; so
+// has a hosted or private game whose host has no Steam (fix-steam-host-no-steam-0151). A claim counts for PEER_OFFER in
+// every game: the game says STEAM_HERE only once its helper's guest link port exists (coop/net client.cpp
+// flush_steam_here), so no Steam id is given where no link can come up.
 
 void Session::set_steam_host(std::uint64_t member) {
   if (member == steam_host_) return;

@@ -3138,9 +3138,6 @@ public:
     void SetSteamWay(std::uint16_t game_port, std::uint16_t link_port) {
         session_->with_client([&](coop::net::Client& c) { c.set_steam_way(game_port, link_port); });
     }
-    bool SteamNoHost() {
-        return session_->with_client([&](coop::net::Client& c) { return c.no_host(); });
-    }
     void SetSteamLinkPort(std::uint16_t link_port) {
         session_->with_client([&](coop::net::Client& c) { c.set_steam_link_port(link_port); });
     }
@@ -6618,11 +6615,6 @@ void SetSteamWay(std::uint16_t game_port, std::uint16_t link_port) {
     if (g_coop) {
         g_coop->SetSteamWay(game_port, link_port);
     }
-}
-
-bool SteamNoHost() {
-    std::lock_guard lock(g_mutex);
-    return g_coop && g_coop->SteamNoHost();
 }
 
 void SetSteamLinkPort(std::uint16_t link_port) {

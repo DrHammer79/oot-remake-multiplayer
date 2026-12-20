@@ -89,19 +89,35 @@ void Way::Run() {
             if (const std::uint64_t me = MeLine(line); me != 0) {
                 met = true;
                 if (hooks_.here) hooks_.here(me);
-                log("Steam is open; the host's server is told (no address is shared)");
+                // fix-steam-host-no-steam-0151: the guest link port first, in every game (official, hosted, private):
+                // the game tells the server its Steam id only once a link can come up (whether a host has Steam
+                // or not). A later DIAL's OPEN names this same port.
+                if (!link_asked) {
+                    link_asked = true;
+                    helper.Send("LINK");
+                }
+                log("Steam is open; the host's server is told once guest links are ready (no address is shared)");
                 if (host != 0 && state == State::kIdle) dial();
             } else if (const std::uint16_t port = LinkLine(line); port != 0) {
                 linked = port;
                 if (hooks_.link) hooks_.link(port);
-                log("guest links over Steam ready (no host in this game)");
+                log("guest links over Steam ready");
             } else if (line.rfind("NO LINK", 0) == 0) {
-                log("no guest links (" + (line.size() > 8 ? line.substr(8) : std::string("no port")) + ")");
+                if (linked != 0 && hooks_.link) hooks_.link(0);   // (a re-ask after NO WAY that failed: no port left)
+                linked = 0;
+                log("no guest links (" + (line.size() > 8 ? line.substr(8) : std::string("no port")) +
+                    "); the server is not told, play stays on the first way");
             } else if (ParseOpenLine(line, game_port, link_port)) {
                 state = State::kOpen;
                 if (hooks_.way) hooks_.way(game_port, link_port);
             } else if (line.rfind("NO WAY", 0) == 0) {
                 if (state == State::kOpen && hooks_.way) hooks_.way(0, 0);
+                // The helper's way_lost closes its guest link port too (steam_link/link.cpp), dialled way open or
+                // not: ask LINK again, and its answer hands the new port to the client (NO LINK: 0).
+                if (linked != 0) {
+                    helper.Send("LINK");
+                    linked = 0;
+                }
                 state = State::kIdle;
                 log(line.size() > 7 ? line.substr(7) : std::string("the way ended"));
                 if (redial && host != 0) dial();
@@ -115,12 +131,6 @@ void Way::Run() {
             } else if (line.rfind("PING host ", 0) == 0) {
                 log("round trip to the host " + line.substr(10) + " ms");
             }
-        }
-        // Addendum 0151: a server with no hosting game (the official one) has nobody to dial; guest links alone.
-        if (met && !link_asked && host == 0 && hooks_.no_host && hooks_.no_host()) {
-            link_asked = true;
-            helper.Send("LINK");
-            log("no host in this game: asking Steam for guest links only");
         }
         if (const auto news = hooks_.host ? hooks_.host() : std::nullopt) {
             host = *news;
