@@ -553,6 +553,22 @@ reload brought the fight back with no container to win (#241, row 52).
   | Ganon (9) | Defeat_Ganon -> Complete | FinalBattleField_DefeatGanonStart; `HavePlayedEvent` of the sage, ending and credits events it plays |
 
   Every row also has the three `HavePlayedEvent` flags (the setting, BossIn, BossOut).
+- **Before the appearance** (the before-boss presets, `tools/playtest/data/presets`; fix-party-wait-boss-room-0151).
+  Each event-appear boss's appearance setting moves its quest INTO the boss step (its flow's
+  `EventExecuteProgressChallengeStep`, romfs RSDB EventSetting) and sets its own Bools; a room whose quest already
+  reads that step has had its appearance: the room's asker is gone and no fight starts (owner 12-20, Phantom Ganon at
+  Step08). A boss "alive and not met" is the step just before, with the appearance's Bools at their before values:
+
+  | Boss | Appearance | Moves the quest to | Before it | Its Bools (before) |
+  |---|---|---|---|---|
+  | Queen Gohma | InsideTheDekuTree_BossAppear | Get_StoneOfForest DefeatBoss | GoToBossRoom | Gohma_IsLightingForBattle = 0 |
+  | King Dodongo | Get_StoneOfFire_AppearBoss | Get_StoneOfFire BossBattle | DungeonStart | Enemy_DungeonBoss_Dodongo_BossAppear = 0 |
+  | Barinade | Get_StoneOfWater_BossAppear | Get_StoneOfWater Step13_01 | Step13 | Barrinade_ChageEnvPallet = 0 |
+  | Phantom Ganon | ForestTemple_SageOfForest_PhantomGanonAppearance | SageOfForest Step08 | Step07 | ForestTemple_SageOfForest_BossAppearance = 0, SageOfForest_IsBefore_Step08 = 1 |
+  | Volvagia | SageOfFire_BossAppear | (no step) | SageOfFire DefeatBoss | Enemy_DungeonBoss_Volvagia_BossAppear = 0 |
+  | Morpha | Demo_SageOfWater_BossAppears | SageOfWater Step07_2 | Step07_1_Safety | |
+  | Bongo Bongo | ShadowTemple_BossAppear | SageOfShadow DefeatBoss | BeforeBossRoom | ShadowTemple_Level_StartBossBattle = 0 |
+  | Twinrova | SageOfSpirit_BossStart | SageOfSpirit Step09_01 | Step09 | SageOfSpirit_BossIn = 0 |
 - **Ganondorf and Ganon** (bosses-next-a-2, 2026-11-17). Root: the record, the proof and the "never in its own scene"
   rule all went through `CoopBoss::Rooms()`, which has the eight dungeon rooms only, so the final fights were never
   kept and `Defeat_Ganon` (each game's own: `coop_quests.cpp` leaves the final battle out) stayed where it was for a

@@ -209,7 +209,7 @@ class Presets(unittest.TestCase):
                      "InsideTheDekuTree_BossArea_ShutIn", "InsideTheDekuTree_BossArea_ChangeENVForBoss",
                      "Gohma_IsLightingForBattle", "Gohma_DefeatBoss", "HavePlayedEvent.InsideTheDekuTree_BossDie"):
             self.assertEqual(flags.get(name), 0, name)
-        self.assertEqual(flags.get("0x7d776b61"), "DefeatBoss")
+        self.assertEqual(flags.get("0x7d776b61"), "GoToBossRoom")   # before her appearance's DefeatBoss (fix-party-wait-boss-room-0151)
 
     def test_time_is_the_last_call_and_the_field_night_presets_open_on_the_grass(self):
         # field-night: the time is set after the warp and the place; the field presets name the open-grass start
@@ -270,6 +270,34 @@ class Presets(unittest.TestCase):
             flags = {c[1]: c[2] for c in calls if c[0] == "flag"}
             self.assertEqual(flags.get(intro), 0, name)
             self.assertNotIn("Stage", scene, name)
+
+    def test_the_boss_presets_put_each_quest_before_the_appearance_not_at_it(self):
+        # fix-party-wait-boss-room-0151 (owner 12-20, rc-0151-2): before-phantom-ganon put SageOfForest at Step08, the
+        # step ForestTemple_SageOfForest_PhantomGanonAppearance moves it TO; at Step08 the room's asker never asks and
+        # Phantom Ganon never came (set to Step07 by hand in both games: his intro at once). Each event-appear boss's
+        # appearance (romfs RSDB EventSetting, its flow's EventExecuteProgressChallengeStep) and its quest's steps (RSDB
+        # Challenge) give the step a preset must hold: the one just before. Its Bools the appearance sets: before values.
+        # preset: (quest enum, the appearance's step, the step before it, {Bool: before value})
+        want = {
+            "deku-before-gohma": ("0x7d776b61", "DefeatBoss", "GoToBossRoom", {"Gohma_IsLightingForBattle": 0}),
+            "before-dodongo": ("0x1002b466", "BossBattle", "DungeonStart", {"Enemy_DungeonBoss_Dodongo_BossAppear": 0}),
+            "before-barinade": ("0x5bca02a6", "Step13_01", "Step13", {"Barrinade_ChageEnvPallet": 0}),
+            "before-phantom-ganon": ("0xa9632cca", "Step08", "Step07", {"ForestTemple_SageOfForest_BossAppearance": 0,
+                                                                         "SageOfForest_IsBefore_Step08": 1}),
+            "before-morpha": ("0x560a64af", "Step07_2", "Step07_1_Safety", {}),
+            "before-bongo-bongo": ("0x7a91dbd5", "DefeatBoss", "BeforeBossRoom", {"ShadowTemple_Level_StartBossBattle": 0}),
+            "before-twinrova": ("0x19189e9d", "Step09_01", "Step09", {"SageOfSpirit_BossIn": 0}),
+        }
+        for name, (quest, appear_step, before, bools) in want.items():
+            flags = {c[1]: c[2] for c in ks.plan(ks.load_preset(name)) if c[0] == "flag"}
+            self.assertNotEqual(flags.get(quest), appear_step, name)
+            self.assertEqual(flags.get(quest), before, name)
+            for flag, value in bools.items():
+                self.assertEqual(flags.get(flag), value, (name, flag))
+        # Volvagia's appearance (SageOfFire_BossAppear) moves no step: SageOfFire stays at DefeatBoss, its Bool before.
+        flags = {c[1]: c[2] for c in ks.plan(ks.load_preset("before-volvagia")) if c[0] == "flag"}
+        self.assertEqual(flags.get("0xeea87aec"), "DefeatBoss")
+        self.assertEqual(flags.get("Enemy_DungeonBoss_Volvagia_BossAppear"), 0)
 
     def test_the_child_boss_presets_set_the_age_and_place_link_at_the_rooms_arrival(self):
         for name, xyz in (("before-dodongo", (24.0, 73.41, -77.5)), ("before-barinade", (42.41, 102.01, -98.14))):
