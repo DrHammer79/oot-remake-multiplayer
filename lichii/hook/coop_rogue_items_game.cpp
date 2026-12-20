@@ -175,6 +175,9 @@ struct State {
 };
 
 std::atomic<bool> g_armed{false};
+// design-trial-weapon-looks-0144 Q: the element our owned rows give each item family (ElementOf), set by Refresh.
+constexpr std::size_t kFamilies = static_cast<std::size_t>(ra::Item::effect) + 1;
+std::array<std::atomic<std::uint8_t>, kFamilies> g_elements{};
 std::atomic<bool> g_busy{false};
 std::atomic<bool> g_zero{false};   // P4: an owned row acts on a zero take (ri::AnyZeroRow)
 
@@ -228,6 +231,13 @@ bool EnemyKind(CoopDifficulty::Kind k) {
 void Refresh() {
     State& s = TheState();
     g_armed.store(s.loadout.Any(), std::memory_order_release);
+    std::array<std::uint8_t, kFamilies> elements{};
+    for (const ri::Owned& o : s.loadout.All()) {
+        if (o.row != nullptr && o.row->element != ra::Element::none) {
+            elements[static_cast<std::size_t>(ra::FamilyOf(o.row->item))] = static_cast<std::uint8_t>(o.row->element);
+        }
+    }
+    for (std::size_t i = 0; i < kFamilies; ++i) g_elements[i].store(elements[i], std::memory_order_release);
     g_busy.store(!s.probes.empty() || s.cond_ask.has_value(), std::memory_order_release);
     const bool zero = ri::AnyZeroRow(s.loadout.All());
     g_zero.store(zero, std::memory_order_release);
@@ -457,6 +467,11 @@ void OwnerCond(State& s, CoopPuppet::Guest& guest, const ro::Due& d, std::uint64
 }  // namespace
 
 bool Armed() { return g_armed.load(std::memory_order_acquire); }
+
+ra::Element ElementOf(ra::Item item) {
+    const auto at = static_cast<std::size_t>(ra::FamilyOf(item));
+    return at < kFamilies ? static_cast<ra::Element>(g_elements[at].load(std::memory_order_acquire)) : ra::Element::none;
+}
 bool Busy() { return g_busy.load(std::memory_order_acquire) || ro::Pending(); }
 
 std::string Arm(std::string_view id, int level, bool dev) {
