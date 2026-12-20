@@ -1587,7 +1587,8 @@ def static_effect_sets(romfs, dicts):
 
 def weapon_look_elink(romfs, dicts, table, log):
     """(the ELink2 file's path, its new bytes) with the weapon-look keys (weapon_looks.py: Coop_Look_Frost / _Flame /
-    _Storm on each sword's own ELink user, design-trial-weapon-looks-0144 P1), its size-table entry raised by twice
+    _Storm / _Edge / _Powder on each held piece's own ELink user, design-trial-weapon-looks-0144 P1 + P4), its
+    size-table entry raised by twice
     what it grew and the margin; None (the game's own file is used, the weapons show no look) when the file, the
     static effect file or its entry is missing, or the file is one this reader does not give back byte for byte."""
     hits = sorted(glob.glob(os.path.join(romfs, *ELINK_GLOB)))

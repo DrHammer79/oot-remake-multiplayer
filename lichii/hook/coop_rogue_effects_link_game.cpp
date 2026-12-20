@@ -43,7 +43,7 @@ constexpr std::size_t kHandles = 8;
 constexpr std::uint64_t kTextAt = 0x50;
 constexpr std::size_t kTextMax = 63;
 constexpr std::uint64_t kWeaponLookAt = 0xa0;   // CoopWeaponLookGame's room (design-trial-weapon-looks-0144 Q)
-constexpr std::size_t kBlockSize = 0x180;   // (P2: the weapon look's four looks, two handles each)
+constexpr std::size_t kBlockSize = 0x300;   // (P4: the weapon look's 17 looks, two handles each)
 static_assert(kTextAt + kTextMax + 1 <= kWeaponLookAt && kWeaponLookAt + CoopWeaponLookGame::kSize <= kBlockSize);
 constexpr std::size_t kJobsMax = 16;          // looks waiting (more: the oldest go)
 constexpr std::uint64_t kSayEveryHits = 25;   // the Life step's counts said this often
@@ -395,6 +395,11 @@ std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, const Here& here)
         .kokiri = CoopRogueItemsGame::LookBits(It::kokiri_sword),
         .master = CoopRogueItemsGame::LookBits(It::master_sword),
         .great = CoopRogueItemsGame::LookBits(It::great_sword),
+        .hammer = CoopRogueItemsGame::LookBits(It::hammer),
+        .shield = CoopRogueItemsGame::LookBits(It::shield),
+        .boomerang = CoopRogueItemsGame::LookBits(It::boomerang),
+        .hookshot = CoopRogueItemsGame::LookBits(It::hookshot),
+        .slingshot = CoopRogueItemsGame::LookBits(It::slingshot),
     };
     State& s = TheState();
     std::lock_guard lock(s.mutex);
