@@ -262,6 +262,103 @@ TEST_CASE("boss door: already in the room, or the boss made here: no door entry"
     CHECK_FALSE(c.Tick(made, {}, 3'500'000).door_ask);
 }
 
+namespace {
+// A's game started the fight and its intro still runs: B's director knows the intro is on.
+void IntroOn(Director& b) {
+    Director a;
+    proto::BossScene start = a.Tick(At(kInRoom, 1, true), {Request{"Dm_InsideJabu_Jabu_BossIn", true}}, 1'000'000)
+                                 .send.at(0);
+    start.player_number = 1;
+    b.Receive(start);
+    b.Tick(Local{}, {}, 1'100'000);
+    REQUIRE(b.phase(kBarinade) == Phase::intro);
+}
+} // namespace
+
+// fix-boss-sync-entry-0151 (tester 12-20: Twinrova's other players shut outside the door in a softlock; Barinade:
+// camera, teleported in, the fight broken): a Link who came through the door himself while another game's intro
+// runs, his own boss not made yet, is never stood back outside the door nor asked the door's event again.
+TEST_CASE("boss door: during another game's intro, a Link past the door is never put back outside it") {
+    const CoopLiveEvents::BossDoor* row = CoopBossDoor::RowFor(kBarinade);
+    REQUIRE(row != nullptr);
+    const CoopBoss::Room* room = CoopBoss::RoomByIndex(kBarinade);
+    REQUIRE(room != nullptr);
+    // Just past the door's plane, on the room's side.
+    float fx = room->centre_x - row->x, fz = room->centre_z - row->z;
+    const float len = std::sqrt(fx * fx + fz * fz);
+    const Vec past{row->x + fx / len * 0.5f, row->y, row->z + fz / len * 0.5f};
+    REQUIRE(CoopBoss::StillInside(*room, past));
+    for (const Vec& p : {past, kInRoom}) {
+        Director b;
+        IntroOn(b);
+        int lines = 0;
+        for (std::uint64_t t = 2'000'000; t <= 9'000'000; t += 250'000) {
+            Actions o = b.Tick(Waiting(p), {}, t);
+            CHECK_FALSE(o.move_to);
+            CHECK_FALSE(o.door_ask);
+            CHECK(o.door_log.empty());
+            lines += Has(o.log, "past its door: no door entry") ? 1 : 0;
+        }
+        CHECK(lines <= 1);  // said once a fight (none where no move was wanted: at the room's start)
+    }
+    // The designed case is kept: before the door during the intro, stood at it.
+    Director c;
+    IntroOn(c);
+    Actions o = c.Tick(Waiting(), {}, 2'000'000);
+    REQUIRE(o.move_to);
+    CHECK(o.move_to->z == doctest::Approx(CoopBossDoor::StandFor(*row, 2).z));
+}
+
+// fix-boss-sync-entry-0151, every boss: in each door-entry room (all event-appear bosses, Twinrova included), a Link
+// on the room's side of the door during another game's intro, his own boss not made yet, stays where he is.
+TEST_CASE("boss door: every door-entry room: a Link past the door during another's intro is not put outside") {
+    int rooms = 0;
+    const auto bosses = CoopBossScenes::Bosses();
+    for (std::size_t bi = 0; bi < bosses.size(); ++bi) {
+        const auto& boss = bosses[bi];
+        if (boss.room < 0) continue;
+        const auto ri = static_cast<std::uint8_t>(boss.room);
+        const CoopLiveEvents::BossDoor* row = CoopBossDoor::RowFor(ri);
+        const CoopBoss::Room* room = CoopBoss::RoomByIndex(ri);
+        if (row == nullptr || room == nullptr || boss.intro.empty()) continue;
+        CAPTURE(boss.name);
+        ++rooms;
+        const std::string scene(room->scene);
+        auto at = [&](const Vec& p, std::uint8_t self, bool event) {
+            Local l;
+            l.scene = scene;
+            l.position = p;
+            l.self = self;
+            l.event = event;
+            return l;
+        };
+        const Vec centre{room->centre_x, (room->y_low + room->y_high) / 2.0f, room->centre_z};
+        float fx = room->centre_x - row->x, fz = room->centre_z - row->z;
+        const float len = std::sqrt(fx * fx + fz * fz);
+        const Vec past{row->x + fx / len * 0.5f, row->y, row->z + fz / len * 0.5f};
+        for (const Vec& p : {past, centre}) {
+            if (!CoopBoss::StillInside(*room, p)) continue;  // (a door whose plane is not the room's side: none here)
+            Director a, b;
+            const auto sent = a.Tick(at(centre, 1, true), {Request{std::string(boss.intro), true}}, 1'000'000).send;
+            REQUIRE_FALSE(sent.empty());
+            proto::BossScene start = sent.at(0);
+            start.player_number = 1;
+            b.Receive(start);
+            b.Tick(Local{}, {}, 1'100'000);
+            REQUIRE(b.phase(static_cast<std::uint8_t>(bi)) == Phase::intro);
+            for (std::uint64_t t = 2'000'000; t <= 9'000'000; t += 250'000) {
+                Local l = at(p, 2, false);
+                l.boss_made = false;
+                l.boss_door = true;
+                const Actions o = b.Tick(l, {}, t);
+                CHECK_FALSE(o.move_to);
+                CHECK_FALSE(o.door_ask);
+            }
+        }
+    }
+    CHECK(rooms == 7);
+}
+
 TEST_CASE("boss door: refused every time: today's walk-in line after the asks, once") {
     Director b;
     FightOn(b);
