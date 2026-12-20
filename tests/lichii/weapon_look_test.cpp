@@ -153,6 +153,22 @@ TEST_CASE("weapon look: the chemistry's fire seen: never two flames") {
     CHECK(r.Said("off (a real fire caught it)"));
 }
 
+TEST_CASE("weapon look P4: a stick lit at a torch keeps its pack keys (only our flame gives way)") {
+    Look edge;
+    Piece lit = Drawn();
+    lit.real_fire = true;
+    auto a = edge.Next(Item::stick, Lane::edge, kEdgeBit, lit, 1000, {});
+    REQUIRE(a);
+    CHECK(a->op == Op::find);
+    CHECK(a->key == "Coop_Look_Edge");
+    Look frost;
+    a = frost.Next(Item::stick, Lane::element, BitsOf(Element::frost), lit, 1000, {});
+    REQUIRE(a);
+    CHECK(a->key == "Coop_Look_Frost");
+    Look flame;
+    CHECK_FALSE(flame.Next(Item::stick, Lane::element, BitsOf(Element::flame), lit, 1000, {}));
+}
+
 TEST_CASE("weapon look: a piece made again took its effect along, the new one starts unlit") {
     Run r;
     Start(r, Drawn(0x100));

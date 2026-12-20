@@ -252,12 +252,15 @@ public:
             Reset();
         }
         const Keys keys = KeysFor(item, lane, bits);
-        const bool wanted = !keys.loop.empty() && p.actor != 0 && p.drawn && p.user && !p.real_fire;
+        // The chemistry's own flame only stops our flame (never two Chemical_Fire); the stick's pack keys (Frost, Edge,
+        // Powder) are independent of it (addendum A2) and keep playing on a stick lit at a torch.
+        const bool fire = p.real_fire && keys.loop == KeysFor(Item::stick, Element::flame).loop;
+        const bool wanted = !keys.loop.empty() && p.actor != 0 && p.drawn && p.user && !fire;
         if (step_ == Step::idle) {
             if (on_ && (!wanted || keys.loop != keys_.loop)) {  // (another key wanted: this one out first)
                 why_ = keys.loop.empty()                            ? "the row is gone"
                        : keys.loop != keys_.loop                    ? "the row changed"
-                       : p.real_fire                                ? "a real fire caught it"
+                       : fire                                       ? "a real fire caught it"
                        : !p.drawn                                   ? "put away"
                                                                     : "no effect user";
                 step_ = Step::kill;
