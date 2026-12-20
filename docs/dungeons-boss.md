@@ -565,7 +565,7 @@ reload brought the fight back with no container to win (#241, row 52).
   | King Dodongo | Get_StoneOfFire_AppearBoss | Get_StoneOfFire BossBattle | DungeonStart | Enemy_DungeonBoss_Dodongo_BossAppear = 0 |
   | Barinade | Get_StoneOfWater_BossAppear | Get_StoneOfWater Step13_01 | Step13 | Barrinade_ChageEnvPallet = 0 |
   | Phantom Ganon | ForestTemple_SageOfForest_PhantomGanonAppearance | SageOfForest Step08 | Step07 | ForestTemple_SageOfForest_BossAppearance = 0, SageOfForest_IsBefore_Step08 = 1 |
-  | Volvagia | SageOfFire_BossAppear | (no step) | SageOfFire DefeatBoss | Enemy_DungeonBoss_Volvagia_BossAppear = 0 |
+  | Volvagia | SageOfFire_BossAppear | (no step: room 26's logic moves MeetBoss -> DefeatBoss as Link walks in; DefeatBoss arms the NoEscape box, row 1949) | SageOfFire MeetBoss | Enemy_DungeonBoss_Volvagia_BossAppear = 0 |
   | Morpha | Demo_SageOfWater_BossAppears | SageOfWater Step07_2 | Step07_1_Safety | |
   | Bongo Bongo | ShadowTemple_BossAppear | SageOfShadow DefeatBoss | BeforeBossRoom | ShadowTemple_Level_StartBossBattle = 0 |
   | Twinrova | SageOfSpirit_BossStart | SageOfSpirit Step09_01 | Step09 | SageOfSpirit_BossIn = 0 |
