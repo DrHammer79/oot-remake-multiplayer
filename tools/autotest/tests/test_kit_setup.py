@@ -294,9 +294,11 @@ class Presets(unittest.TestCase):
             self.assertEqual(flags.get(quest), before, name)
             for flag, value in bools.items():
                 self.assertEqual(flags.get(flag), value, (name, flag))
-        # Volvagia's appearance (SageOfFire_BossAppear) moves no step: SageOfFire stays at DefeatBoss, its Bool before.
+        # Volvagia's appearance (SageOfFire_BossAppear) moves no step: her room's logic (FireTemple_Level_Room_26,
+        # TriggerChallengeSetStepNoEventPause) moves SageOfFire MeetBoss -> DefeatBoss as Link walks in, and DefeatBoss
+        # arms the NoEscape box (row 1949): the preset holds MeetBoss, her appear Bool at its before value.
         flags = {c[1]: c[2] for c in ks.plan(ks.load_preset("before-volvagia")) if c[0] == "flag"}
-        self.assertEqual(flags.get("0xeea87aec"), "DefeatBoss")
+        self.assertEqual(flags.get("0xeea87aec"), "MeetBoss")
         self.assertEqual(flags.get("Enemy_DungeonBoss_Volvagia_BossAppear"), 0)
 
     def test_the_child_boss_presets_set_the_age_and_place_link_at_the_rooms_arrival(self):
