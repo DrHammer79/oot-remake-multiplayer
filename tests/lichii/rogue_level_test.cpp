@@ -11,6 +11,7 @@
 #include "coop_rogue_arsenal.h"
 #include "coop_rogue_grants.h"
 #include "coop_rogue_level.h"
+#include "coop_rogue_waves.h"
 
 namespace {
 
@@ -44,17 +45,17 @@ std::vector<std::uint8_t> Ids(const std::vector<lv::Offer>& o) {
 }  // namespace
 
 TEST_CASE("rogue level: the curve L1..30 for 1, 2, 4 and 16 players") {
-    // build-trial-horde-5x-0144 / review-0144-kw: the curve x 2 (the horde's live caps).
-    CHECK(lv::kXpNeedTimes == 2);
-    CHECK(lv::NeedFor(1, 1) == 6 * 2);
-    CHECK(lv::NeedFor(2, 1) == 11 * 2);
-    CHECK(lv::NeedFor(3, 1) == 18 * 2);
-    CHECK(lv::NeedFor(10, 1) == 91 * 2);
-    CHECK(lv::NeedFor(30, 1) == 571 * 2);
-    CHECK(lv::NeedFor(1, 2) == 9 * 2);
-    CHECK(lv::NeedFor(1, 4) == 16 * 2);
-    CHECK(lv::NeedFor(1, 16) == 60 * 2);
-    CHECK(lv::NeedFor(30, 16) == 5710 * 2);
+    // build-trial-xp-strength-0152: the curve x 7 (was x 2, review-0144-kw): kills give cost x tier x LifePct.
+    CHECK(lv::kXpNeedTimes == 7);
+    CHECK(lv::NeedFor(1, 1) == 6 * 7);
+    CHECK(lv::NeedFor(2, 1) == 11 * 7);
+    CHECK(lv::NeedFor(3, 1) == 18 * 7);
+    CHECK(lv::NeedFor(10, 1) == 91 * 7);
+    CHECK(lv::NeedFor(30, 1) == 571 * 7);
+    CHECK(lv::NeedFor(1, 2) == 9 * 7);
+    CHECK(lv::NeedFor(1, 4) == 16 * 7);
+    CHECK(lv::NeedFor(1, 16) == 60 * 7);
+    CHECK(lv::NeedFor(30, 16) == 5710 * 7);
     for (int p : {1, 2, 4, 16}) {
         for (int l = 1; l <= 30; ++l) {
             CHECK(lv::NeedFor(l, p) == Formula(l, p));
@@ -70,7 +71,7 @@ TEST_CASE("rogue level: XP carries over and several levels fall due at once") {
     CHECK(lv::AddXp(p, 5, 1) == 0);
     CHECK(p.level == 1);
     CHECK(p.xp_into == 5);
-    CHECK(lv::AddXp(p, 7 + 22 + 36 + 6, 1) == 3);      // 12, 22, 36 needed (x 2, review-0144-kw)
+    CHECK(lv::AddXp(p, 37 + 77 + 126 + 6, 1) == 3);    // 42, 77, 126 needed (x 7, build-trial-xp-strength-0152)
     CHECK(p.level == 4);
     CHECK(p.xp_into == 6);
     // the party size taken when a level begins
@@ -676,5 +677,49 @@ TEST_CASE("build-trial-child-start-0144: Adult Link is offered to a child once, 
     for (const lv::Row& r : lv::Table()) {
         if (r.ages != lv::kAgeAdult) continue;
         CHECK_MESSAGE(lv::Weight(r, child, lv::Table()) == 0, std::string(r.name));
+    }
+}
+
+// build-trial-xp-strength-0152 (owner trial-plus 12-20: no slower level ups): the scripted waves 1-10 mix (every
+// planned entry of each wave, bosses on, at most 20 or 40 kills a player a wave as the live caps allow) reaches within
+// 15 % of the levels the old rule (cost only; elite x 5, champion / boss x 3; need x 2) reached, for 1, 2 and 4 players.
+TEST_CASE("build-trial-xp-strength-0152: the pace: the waves 1-10 mix levels as before") {
+    namespace rw = CoopRogueWaves;
+    const auto old_xp = [](const rw::KindRow& k, bool elite) -> std::uint64_t {
+        if (k.tier == rw::Tier::boss || k.tier == rw::Tier::champion) return k.cost * 3u;
+        return k.cost * (elite ? 5u : 1u);
+    };
+    const auto old_levels = [](std::uint64_t xp, int party) {
+        int l = 1;
+        for (;;) {
+            const std::uint64_t need = static_cast<std::uint64_t>(lv::BaseFor(l)) * (10 + 6 * (party - 1)) / 10 * 2;
+            if (xp < need) return l;
+            xp -= need;
+            ++l;
+        }
+    };
+    for (int party : {1, 2, 4}) {
+        for (unsigned cap : {20u, 40u}) {
+            double before = 0, after = 0;
+            constexpr int kSeeds = 100;
+            for (std::uint64_t seed = 1; seed <= kSeeds; ++seed) {
+                std::uint64_t old_total = 0;
+                lv::Progress now;
+                for (unsigned w = 1; w <= 10; ++w) {
+                    const auto plan = rw::Plan(seed, w, static_cast<unsigned>(party), rw::PlanOptions{true, 0});
+                    for (std::size_t i = 0; i < plan.size() && i < cap * static_cast<unsigned>(party); ++i) {
+                        const rw::KindRow* row = rw::RowAt(plan[i].kind);
+                        REQUIRE(row != nullptr);
+                        old_total += old_xp(*row, plan[i].elite);
+                        lv::AddXp(now, rw::XpOf(*row, plan[i].elite, w), party);
+                    }
+                }
+                before += old_levels(old_total, party);
+                after += now.level;
+            }
+            INFO("party " << party << " cap " << cap << " before " << before / kSeeds << " after " << after / kSeeds);
+            CHECK(after >= before * 0.85);
+            CHECK(after <= before * 1.15);
+        }
     }
 }
