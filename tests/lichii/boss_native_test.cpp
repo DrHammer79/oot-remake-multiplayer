@@ -6601,7 +6601,7 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: given up, the line says what
         if (n.find("asked again 3 times, not taken") != std::string::npos) {
             said = true;
             CHECK(n.find("(its slot runs verb 40, its AI's own run of it: none, its AI's last ask there: "
-                         "verb 12 old, the owner's variation: not known)") != std::string::npos);
+                         "verb 12 old, the owner's variation: not known, the last try let go: ") != std::string::npos);
         }
     }
     CHECK(said);
@@ -6851,6 +6851,51 @@ TEST_CASE("native boss: fix-enemy-heal-hold-verb40: a free slot record (updated,
     CHECK(t.Totals().heal_update_held == 0);
 }
 
+// fix-enemy-verb233-residual-0152 (rows 2056-2099): the give-up line carries why the last try was let go, its slot's
+// record, its update and our Link's distance band, so the next player log tells which HealHeld exit spent the tries.
+namespace {
+std::string GiveUpLine(Table& t, FakeGuest& g) {
+    for (std::uint64_t i = 0; i < Table::kHealHoldSteps + 10 * Table::kHealSteps; ++i) {
+        if (t.Step(g, false, 0, kMain)) {
+            CHECK_FALSE(t.Step(g, true, addr::kActionSlotBusy, kMain));
+        }
+    }
+    std::string line;
+    for (const std::string& n : t.TakeNotes()) {
+        if (n.find("asked again 3 times, not taken") != std::string::npos) {
+            line = n;
+        }
+    }
+    return line;
+}
+}  // namespace
+
+TEST_CASE("native boss: fix-enemy-verb233-residual: a free record answered busy: the give-up says so") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    Row822(t, g);
+    RecordTook(g, false);
+    const std::string line = GiveUpLine(t, g);
+    INFO(line);
+    CHECK(t.Totals().heal_given_up == 1);
+    CHECK(line.find("(its slot runs verb 40,") != std::string::npos);
+    CHECK(line.find(", the owner's variation: not known, the last try let go: its record free (it updated, took nothing "
+                    "since), its record: free, its update: ") != std::string::npos);
+    CHECK(line.find(", from our Link: not known)") != std::string::npos);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-residual: a hold past its end with no record read: the give-up says so") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    Row822(t, g);
+    const std::string line = GiveUpLine(t, g);
+    CHECK(t.Totals().heal_given_up == 1);
+    CHECK(line.find("the last try let go: held past the hold's end, its record not known, its record: not known, "
+                    "its update: ") != std::string::npos);
+}
+
 TEST_CASE("native boss: fix-enemy-heal-hold-verb40: a new session (Reset) says the update wait again") {
     Table t;
     t.SetOn(true, true);
@@ -6885,7 +6930,7 @@ TEST_CASE("native boss: fix-enemy-move-same-verb: a same-verb hold past kHealHol
         if (n.find("asked again 3 times, not taken") != std::string::npos) {
             said = true;
             CHECK(n.find("(its slot runs verb 40, ") != std::string::npos);
-            CHECK(n.find(", the owner's variation: Jump)") != std::string::npos);
+            CHECK(n.find(", the owner's variation: Jump, the last try let go: ") != std::string::npos);
         }
     }
     CHECK(said);
