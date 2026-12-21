@@ -745,7 +745,7 @@ TEST_CASE("rogue run P1: AddXp fills the party level (design-rogue-levelup 4.0),
     CHECK(f.party_level == 4);
     CHECK(f.xp == 6);
     CHECK(f.party_size == 2);             // (the players when level 4 began)
-    CHECK(f.xp_need == 128);              // NeedFor(4, 2) = 25 x 16 / 10 x 32 / 10
+    CHECK(f.xp_need == 104);              // NeedFor(4, 2) = 25 x 16 / 10 x 26 / 10
     CHECK(r.SendDue(T0 + kCountdownMs + kSendGapMs));   // (a level change goes out at once)
     Run g = At(S::gather);
     CHECK(g.AddXp(1000, 1) == 0);

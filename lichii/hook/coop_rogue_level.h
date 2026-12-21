@@ -40,10 +40,11 @@ inline constexpr int kOffers = 3;
 // build-trial-xp-strength-0152: a kill gives cost x tier (1/2/4/6, boss 10) x LifePct(wave) (CoopRogueWaves::XpOf).
 // Early waves give what they gave before (small kinds, LifePct ~100), later waves several times more (wave 10 ~5x), so
 // one flat factor either slows the early level ups or speeds the late ones. The factor ramps with the level instead:
-// x 2 (as before) to leave L1-L2, then up to x 11 from L11 on. Per wave 1-20 the levels reached stay within one level
-// of the old rule for parties 1/2/4 and live caps 20/40, the first level up still comes in wave 1 (tests/lichii/
+// x 2 (as before) to leave L1-L2, then up to x 10.9 from L11 on. Fitted so no wave is really slower (owner: no slower level
+// ups): per wave 1-20, parties 1/2/3/4/8 and live caps 20/30/40, the average level is at most 0.5 (from wave 11 0.75) under
+// the old rule's and about 1 over it; the first level up still comes in wave 1 (tests/lichii/
 // rogue_level_test.cpp "the pace"): who gives the XP changes, not how fast a party levels.
-inline constexpr std::array<std::uint32_t, 11> kXpNeedTenths{20, 20, 24, 32, 42, 54, 66, 78, 90, 100, 110};
+inline constexpr std::array<std::uint32_t, 11> kXpNeedTenths{20, 20, 24, 26, 32, 44, 64, 78, 80, 96, 109};
 // The need factor (in tenths) to leave level `level` (below 1 counts as 1; past the table its last value).
 std::uint32_t NeedTenthsFor(int level);
 inline constexpr int kDefaultWeaponSlots = 4, kDefaultAbilitySlots = 4;
