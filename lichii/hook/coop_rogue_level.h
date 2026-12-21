@@ -3,7 +3,7 @@
 // Trial of Courage (code prefix rogue): the level rules (reports/design-rogue-levelup.md section 4.0; phase P0).
 // Pure: no game memory, no emulator code; tests/lichii/rogue_level_test.cpp.
 //  - The curve: to leave level L (from 1) a party needs base(L) = 6 + 5(L-1) + (L-1)(L-1)/2 XP (integer division),
-//    times the party: need = base x (10 + 6(p-1)) / 10 x kXpNeedTimes, p = the players in the run when the level
+//    times the party: need = base x (10 + 6(p-1)) / 10 x kXpNeedTenths[L] / 10, p = the players in the run when the level
 //    began (1..16).
 //    Overflow XP carries; several levels can fall due at once (the pick queue takes one pick per level).
 //  - The roll: MY game rolls MY offers: rng = SplitMix64(run_seed ^ player x 0x9E3779B97F4A7C15 ^ level << 8 ^ reroll).
@@ -37,10 +37,15 @@ inline constexpr int kOffers = 3;
 // live caps, not the budget (co-op own cap 8 -> 20 a game, solo awake 18 -> 32/48: 1.8-2.7x; past them entries wait
 // and drop). Need x 2 keeps level ups at least as frequent as before (owner: the horde, not slower upgrades) and
 // never back to back; x 5 would have halved their pace.
-// build-trial-xp-strength-0152: a kill gives cost x tier (1/2/4/6, boss 10) x LifePct(wave) (CoopRogueWaves::XpOf),
-// about 3.3x the old cost-only XP over the waves 1-10 mix; need x 7 (was x 2) keeps the levels reached there within
-// a few percent of before (tests/lichii/rogue_level_test.cpp "the pace"): who gives the XP changes, not how fast a party levels.
-inline constexpr std::uint32_t kXpNeedTimes = 7;
+// build-trial-xp-strength-0152: a kill gives cost x tier (1/2/4/6, boss 10) x LifePct(wave) (CoopRogueWaves::XpOf).
+// Early waves give what they gave before (small kinds, LifePct ~100), later waves several times more (wave 10 ~5x), so
+// one flat factor either slows the early level ups or speeds the late ones. The factor ramps with the level instead:
+// x 2 (as before) to leave L1-L2, then up to x 11 from L11 on. Per wave 1-20 the levels reached stay within one level
+// of the old rule for parties 1/2/4 and live caps 20/40, the first level up still comes in wave 1 (tests/lichii/
+// rogue_level_test.cpp "the pace"): who gives the XP changes, not how fast a party levels.
+inline constexpr std::array<std::uint32_t, 11> kXpNeedTenths{20, 20, 24, 32, 42, 54, 66, 78, 90, 100, 110};
+// The need factor (in tenths) to leave level `level` (below 1 counts as 1; past the table its last value).
+std::uint32_t NeedTenthsFor(int level);
 inline constexpr int kDefaultWeaponSlots = 4, kDefaultAbilitySlots = 4;
 
 // XP needed to leave level `level` (1..; below 1 counts as 1) with `party` players (clamped 1..kMaxParty).
