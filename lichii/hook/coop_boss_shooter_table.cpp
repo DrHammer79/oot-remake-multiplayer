@@ -17,7 +17,9 @@ std::string Hex(std::uint64_t v) {
     return text;
 }
 
-const char* Name(Kind k) { return k == Kind::prepare ? "prepare" : k == Kind::shoot ? "shoot" : "sleep"; }
+const char* Name(Kind k) {
+    return k == Kind::prepare ? "prepare" : k == Kind::shoot ? "shoot" : k == Kind::sleep ? "sleep" : "reflect";
+}
 
 bool Took(Kind kind, std::uint64_t x0) {
     return kind == Kind::prepare ? static_cast<std::int32_t>(x0) >= 0 : (x0 & 0xff) != 0;
@@ -724,6 +726,12 @@ void Table::Receive(std::uint64_t actor, const Shots& shots) {
         counts_.open_made += plan.open;
     }
     for (const Shot& s : plan.make) {
+        if (s.kind == Kind::reflect) {
+            // design-boss-rally-0151 P-A: an owner's reflect is not made on a copy yet (its RequestChangeStateReflected
+            // call is the next step); never run as another kind.
+            ++counts_.reflect_unmade;
+            continue;
+        }
         Todo t;
         t.shot = s;
         e.queue.push_back(t);
