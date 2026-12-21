@@ -2701,14 +2701,10 @@ void Session::on_status(Connection& c, std::uint8_t flags, std::uint64_t now_us)
     c.loading_seen = true;
     c.load_scene = c.scene;
   } else if (!loading && c.loading_seen) {
+    // Judged at the first scene its game names after the load (set_scene): this status is sent just before the
+    // first sample of a new scene, so the scene the server holds here is still the one the load began in.
     c.loading_seen = false;
-    if (!c.scene.empty() && c.load_scene == c.scene && !c.replay_due) {
-      c.replay_due = true;  // at its next OBJECT_PRESENT (the copies it already has are known there: never made twice)
-      ++stats_.same_scene_reloads;
-      log("player " + std::to_string(c.number) + " loaded " + c.scene +
-          " again (no scene change): its spawns are sent again at its next list");
-    }
-    c.load_scene.clear();
+    c.reload_pending = true;
   }
   c.status = flags;
   hv_.status(c.number, flags, now_us);
@@ -2728,6 +2724,16 @@ bool Session::stale_scene(std::string& said, const Connection& c, const std::str
 
 bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene,
                         std::uint64_t now_us) {
+  if (c.reload_pending) {  // fix-trial-down-adult-0152: the first scene named after a load (on_status)
+    c.reload_pending = false;
+    if (scene == c.scene && scene == c.load_scene && !scene.empty() && !c.replay_due) {
+      c.replay_due = true;  // at its next OBJECT_PRESENT (the copies it already has are known there: never made twice)
+      ++stats_.same_scene_reloads;
+      log("player " + std::to_string(c.number) + " loaded " + scene +
+          " again (no scene change): its spawns are sent again at its next list");
+    }
+    c.load_scene.clear();
+  }
   if (c.scene == scene) return true;
   const std::set<ObjectId> present = std::exchange(c.present, {});
   const std::string left = std::exchange(c.scene, scene);
