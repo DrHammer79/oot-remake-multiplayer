@@ -3306,7 +3306,8 @@ public:
                 }
             }
             LOG_INFO(Core, "coop: shots: P{} sent our {} {:#x} back in its game: asking ours ({} of our enemies)",
-                     ask.player, ask.name, ask.address, makers.size());            CoopShotReflect::TheQueue().Ask(ask.address, ask.name, std::move(makers), main_);
+                     ask.player, ask.name, ask.address, makers.size());
+            CoopShotReflect::TheQueue().Ask(ask.address, ask.name, std::move(makers), main_);
         }
         for (const auto& note : CoopShotReflect::TheQueue().TakeNotes()) {
             LOG_INFO(Core, "coop: shots: {}", note);

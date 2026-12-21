@@ -43,6 +43,9 @@ std::vector<Shot> OpenPrepares(const std::vector<Shot>& recent) {
     std::vector<Shot> open;
     for (std::size_t i = WholeFrom(recent); i < recent.size(); ++i) {
         const Shot& s = recent[i];
+        if (s.kind == Kind::reflect) {
+            continue;  // design-boss-rally-0151 P-A: the ball is sent back, still in flight: its record stays open
+        }
         // A prepare's record is its answer (index); a shoot's or sleep's is what was asked (< 0: the first of the key).
         const std::int32_t record = s.kind == Kind::prepare ? s.index : s.asked;
         auto same = open.end();
