@@ -74,7 +74,7 @@ TEST_CASE("rogue arsenal: RowOk refuses broken rows") {
     CHECK(ra::RowOk(r));
 }
 
-TEST_CASE("rogue arsenal: P0b's make rows are trial rows (armable for their proof, never live), appendix A2 / sheet values") {
+TEST_CASE("rogue arsenal: P0b's make rows are live by the area carrier (design-trial-cool-abilities-0152 P1), appendix A2 / sheet values") {
     struct Want {
         const char* id;
         const char* thing;
@@ -88,9 +88,9 @@ TEST_CASE("rogue arsenal: P0b's make rows are trial rows (armable for their proo
         CAPTURE(w.id);
         const ra::Row* r = ra::Find(w.id);
         REQUIRE(r != nullptr);
-        CHECK(r->trial);
-        CHECK_FALSE(r->live);
-        CHECK_FALSE(r->set_off);  // each runs and ends by itself (design N1 / N2)
+        CHECK_FALSE(r->trial);   // (P1: rewritten from "trial": the carrier makes what the game drives, F2-F5)
+        CHECK(r->live);
+        CHECK_FALSE(r->set_off);  // the table keeps the row's own actor; the carrier sets off what it carries
         CHECK(r->block == ra::Block::make);
         CHECK(r->thing == w.thing);
         CHECK(r->aim == w.aim);
@@ -281,8 +281,9 @@ TEST_CASE("rogue arsenal: rows of every phase read back by field name (P0a, P0b,
     CHECK(tremor.aim == ra::Aim::at_link);
     CHECK(tremor.stagger_ms == 400);
     CHECK(tremor.lift_dm == 0);
-    CHECK(tremor.trial);
-    CHECK_FALSE(tremor.live);
+    CHECK_FALSE(tremor.trial);   // (design-trial-cool-abilities-0152 P1: live by the area carrier)
+    CHECK(tremor.live);
+    CHECK(tremor.area_cond == -1);   // (a make row: its area is its carrier's)
     CHECK(tremor.pct[4] == 200);
     const ra::Row& nut = *ra::Find("nut_burst");  // P0b
     CHECK(nut.aim == ra::Aim::ring);
@@ -291,7 +292,7 @@ TEST_CASE("rogue arsenal: rows of every phase read back by field name (P0a, P0b,
     const ra::Row& ember = *ra::Find("dins_ember");  // P0b row, P1c sheet levels
     CHECK(ember.cooldown_ms[4] == 5500);
     CHECK(ember.pct[0] == 67);
-    CHECK(ember.trial);
+    CHECK(ember.live);
     const ra::Row& chu = *ra::Find("chu_pack");  // P0b row, P1c sheet levels
     CHECK(chu.aim == ra::Aim::toward_foe);
     CHECK(chu.pct[1] == 350);
@@ -427,13 +428,15 @@ TEST_CASE("rogue arsenal W2: an effect row names a weapon row (.of), is live onl
     CHECK(ra::Find("bloom_echo")->live);
     for (const std::string_view id : {"ember_heart", "chu_powder", "aftershock"}) {
         INFO(id);
-        CHECK(ra::Find(id)->trial);   // (their weapons' proofs are open: arsenal N1 / N2)
+        CHECK(ra::Find(id)->live);   // (design-trial-cool-abilities-0152 P1: their weapons are live by the carrier)
     }
     ra::Row r = *ra::Find("bloom_powder");
     r.of = "might";                    // an upgrade row makes no actors
     CHECK_FALSE(ra::RowOk(r));
-    r.of = "dins_ember";               // a trial weapon: the effect row cannot be live
+    r.of = "magnet_weapon_stand_in";   // (no such weapon row)
     CHECK_FALSE(ra::RowOk(r));
+    r.of = "dins_ember";               // a live weapon (P1): the effect row may be live
+    CHECK(ra::RowOk(r));
     r.live = false;
     r.trial = true;
     CHECK(ra::RowOk(r));
@@ -443,4 +446,100 @@ TEST_CASE("rogue arsenal W2: an effect row names a weapon row (.of), is live onl
     r = *ra::Find("heavy_bombs");
     r.of = "bomb_bloom";               // .of only on an effect row
     CHECK_FALSE(ra::RowOk(r));
+}
+
+// ---- design-trial-cool-abilities-0152 P1: the AREA carrier ----
+
+TEST_CASE("rogue arsenal P1: N1 rows are live through the area carrier (16 live, the 8 owner-list rows stay trial)") {
+    for (const std::string_view id :
+         {"megaton_tremor", "mountain_roar", "ward_breaker", "shatter", "quake_hammer", "aftershock", "dins_ember",
+          "goddess_wrath", "dins_echo", "ember_heart", "nut_burst", "sunburst", "forest_ambush", "chu_pack",
+          "chu_stampede", "chu_powder"}) {
+        INFO(id);
+        const ra::Row* r = ra::Find(id);
+        REQUIRE(r != nullptr);
+        CHECK(r->live);
+        CHECK_FALSE(r->trial);
+        CHECK(ra::RowOk(*r));
+    }
+    // design 3: NOT cut, one owner hand list (P3): N5 guesses and the PROOF ZERO rows keep their switch.
+    for (const std::string_view id : {"magnet", "swiftness", "blast_hook", "storm_hook", "frost_hook", "thunder_nut",
+                                      "frost_guard", "nayrus_rebuke"}) {
+        INFO(id);
+        REQUIRE(ra::Find(id) != nullptr);
+        CHECK(ra::Find(id)->trial);
+        CHECK_FALSE(ra::Find(id)->live);
+    }
+    int trial = 0;
+    for (const ra::Row& r : ra::kRows) {
+        INFO(r.id);
+        CHECK_FALSE((r.live && r.trial));
+        trial += r.trial ? 1 : 0;
+    }
+    CHECK(trial == 8);   // (was 24: design F1)
+}
+
+TEST_CASE("rogue arsenal P1: Carrier swaps PlayerShockWave to Item_Bomb + cond 6 while kBareShootableLive false") {
+    static_assert(!CoopCondProofs::kBareShootableLive);   // (true only after the owner's N1 hand check)
+    constexpr ra::Carried wave = ra::CarrierOf("PlayerShockWave", false);
+    static_assert(wave.thing == "Item_Bomb" && wave.set_off && wave.at_foes);
+    CHECK(wave.cond == CoopCondProofs::kStun);
+    CHECK(wave.radius_dm == ra::kShockAreaDm);
+    const ra::Carried dome = ra::CarrierOf("ExpandFireField", false);
+    CHECK(dome.thing.empty());   // (nothing made: the burn on the area)
+    CHECK(dome.cond == CoopCondProofs::kBurning);
+    CHECK(dome.radius_dm == ra::kFireAreaDm);
+    const ra::Carried nut = ra::CarrierOf("Item_DekuNut", false);
+    CHECK(nut.thing == "Item_DekuNut");   // (the nut as before, F3) ...
+    CHECK_FALSE(nut.at_foes);
+    CHECK(nut.cond == CoopCondProofs::kStun);   // ... plus the area's stun
+    const ra::Carried chu = ra::CarrierOf("Item_Bombchu", false);
+    CHECK(chu.thing == "Item_Bombchu");
+    CHECK(chu.fuse);
+    CHECK(chu.cond == -1);
+    const ra::Carried bomb = ra::CarrierOf("Item_Bomb", true);   // anything else: as it is
+    CHECK(bomb.thing == "Item_Bomb");
+    CHECK(bomb.set_off);
+    CHECK(bomb.cond == -1);
+    CHECK(bomb.radius_dm == 0);
+    CHECK_FALSE(bomb.fuse);
+    // a row: its own thing through CarrierOf; no row is renamed
+    const ra::Row& tremor = *ra::Find("megaton_tremor");
+    CHECK(tremor.thing == "PlayerShockWave");
+    CHECK(ra::Carrier(tremor, 1).thing == "Item_Bomb");
+    CHECK(ra::Carrier(*ra::Find("dins_ember"), 3).cond == CoopCondProofs::kBurning);
+    CHECK(ra::Carrier(*ra::Find("bomb_bloom"), 1).cond == -1);
+    CHECK(ra::AreaMost(tremor, 4, 2) == 2 * ra::kAreaFoesPerActor);
+    // an item row's ON-HIT make goes through the same carrier
+    CHECK(ra::CarrierOf(ra::Find("quake_hammer")->on_hit.thing, false).thing == "Item_Bomb");
+    CHECK(ra::CarrierOf(ra::Find("dins_echo")->on_hit.thing, false).cond == CoopCondProofs::kBurning);
+}
+
+TEST_CASE("rogue arsenal P1: a Block::area row's rules (its reach, its cond or thing, area_cond only there)") {
+    ra::Row r{.id = "area_probe", .name = "Area Probe", .kind = ra::Kind::ability, .block = ra::Block::area,
+              .cooldown_ms = ra::Levels{6000, 5500, 5000, 4500, 4000}, .count = ra::Levels{2, 3, 4, 5, 6},
+              .radius_dm = ra::Levels{40, 45, 50, 55, 60}, .live = true, .look = "ChargeAttack_Splash",
+              .area_cond = 6};
+    CHECK(ra::RowOk(r));
+    const ra::Carried c = ra::Carrier(r, 3);
+    CHECK(c.cond == 6);
+    CHECK(c.radius_dm == 50);
+    CHECK(c.thing.empty());
+    CHECK(ra::AreaMost(r, 3, 99) == 4);   // (an area row: its own count)
+    ra::Row bad = r;
+    bad.radius_dm = ra::Levels{40, 45, 0, 55, 60};
+    CHECK_FALSE(ra::RowOk(bad));   // (no reach at a level)
+    bad = r;
+    bad.area_cond = -1;
+    CHECK_FALSE(ra::RowOk(bad));   // (neither a cond nor a thing)
+    bad.thing = "Item_Bomb";
+    bad.set_off = true;
+    CHECK(ra::RowOk(bad));         // (a thing alone: made at the foes)
+    CHECK(ra::Carrier(bad, 1).at_foes);
+    bad = r;
+    bad.area_cond = 17;
+    CHECK_FALSE(ra::RowOk(bad));
+    bad = *ra::Find("bomb_bloom");
+    bad.area_cond = 6;
+    CHECK_FALSE(ra::RowOk(bad));   // (area_cond only on an area row)
 }

@@ -113,7 +113,9 @@ public:
         extra_ = extra;
     }
     // The fire due at `now_ms`, if any (one a Step: the rows take turns, so one row never starves another under the
-    // cap). `live`: our made actors still live; `cap`: LiveCap.
+    // cap). `live`: our made actors still live; `cap`: LiveCap. design-trial-cool-abilities-0152 4.4: at the cap a row
+    // whose carrier starts a condition (CoopRogueArsenal::Carrier) still fires, count 0 (the make skipped, the condition
+    // started: a row never fires nothing); any other row is skipped, its timer kept ready.
     std::optional<Fire> Step(std::uint64_t now_ms, const Hold& hold, std::size_t live, std::size_t cap);
 
 private:
@@ -136,6 +138,18 @@ std::vector<Vec3> Places(const Vec3& link, std::optional<float> facing_yaw, cons
                          std::uint32_t count);
 // The index in `foes` of each place's enemy (-1: ahead of Link), same order as Places.
 std::vector<int> Targets(const Vec3& link, const std::vector<Vec3>& foes, std::uint32_t count);
+// design-trial-cool-abilities-0152 P1 (the AREA carrier, CoopRogueArsenal::Carrier): the enemies of a fire's area:
+// their indices in `foes` within `radius_m` of `at` (the fire's centre: our Link, our form, or an item's hit place),
+// nearest first (ties: list order), at most `most`; each once.
+std::vector<int> AreaTargets(const Vec3& at, const std::vector<Vec3>& foes, float radius_m, std::uint32_t most);
+// P1 the chu fuse (design F4: the chu's blast is proven whether it runs or not): a made Bombchu is set off (life 0) once
+// it is within kChuFuseM of an enemy, or kChuFuseMs after it was made. `nearest_m`: the nearest living enemy (none: no
+// enemy).
+inline constexpr float kChuFuseM = 1.0f;
+inline constexpr std::uint64_t kChuFuseMs = 3000;
+constexpr bool ChuFuse(std::uint64_t made_ms_ago, std::optional<float> nearest_m) {
+    return made_ms_ago >= kChuFuseMs || (nearest_m && *nearest_m <= kChuFuseM);
+}
 
 // One actor of a fire (P0b): where it is made, which way it faces (none: the create's own unturned), how long after
 // the fire, and the index in `foes` it is aimed at (-1: none).

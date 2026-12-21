@@ -86,6 +86,7 @@ struct Bomb {
     std::string_view row;         // the row's id (the table's own text)
     std::string_view thing;       // the actor's name (the table's own text)
     bool set_off = false;
+    bool fuse = false;            // design-trial-cool-abilities-0152 P1: a chu the fuse sets off (re::ChuFuse)
     Vec3 at{};
     std::optional<std::array<float, 9>> rotation;
     std::uint64_t asked_ms = 0;   // when it is asked of the director (a staggered one: later than its fire)
@@ -186,8 +187,13 @@ std::optional<std::pair<std::uint64_t, std::int32_t>> LifeOf(CoopPuppet::Guest& 
 
 // The game's live actor list: each present, living real enemy's place (as coop_form_scream_game.cpp Living: an
 // Enemy_* actor CoopDifficulty::IsEnemy counts, life above 0); our own enemy form is left out.
-std::vector<Vec3> LivingFoes(CoopPuppet::Guest& guest, std::uint64_t main_base) {
-    std::vector<Vec3> out;
+// design-trial-cool-abilities-0152 P1: with their actors (the area's conditions), same order.
+struct Foes {
+    std::vector<Vec3> at;
+    std::vector<std::uint64_t> actor;
+};
+Foes LivingFoes(CoopPuppet::Guest& guest, std::uint64_t main_base) {
+    Foes out;
     const std::uint64_t form = CoopEnemyFormsGame::OurFormActor();
     CoopFairy::WalkActors(guest, main_base, [&](std::uint64_t a) {
         if (a == form || !CoopFairy::ActorPresent(guest, a)) {
@@ -202,10 +208,40 @@ std::vector<Vec3> LivingFoes(CoopPuppet::Guest& guest, std::uint64_t main_base) 
         if (!life || life->second <= 0 || !guest.Read(a + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) {
             return false;
         }
-        out.push_back(at);
+        out.at.push_back(at);
+        out.actor.push_back(a);
         return false;
     });
     return out;
+}
+
+// P1 the chu fuse (design F4): each made chu not yet set off is set off (its act explode from here: the director sets
+// its life to 0) within re::kChuFuseM of a living enemy or re::kChuFuseMs after it was made.
+void Fuses(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t now_ms) {
+    if (std::none_of(c.bombs.begin(), c.bombs.end(), [](const Bomb& b) { return b.fuse && !b.set_off && b.actor != 0; })) {
+        return;
+    }
+    const Foes foes = LivingFoes(guest, main);
+    for (Bomb& b : c.bombs) {
+        if (!b.fuse || b.set_off || b.actor == 0) continue;
+        Vec3 at{};
+        std::optional<float> nearest;
+        if (guest.Read(b.actor + CoopPuppet::addr::kActorPosition, at.data(), sizeof at)) {
+            for (const Vec3& f : foes.at) {
+                const float dx = f[0] - at[0], dy = f[1] - at[1], dz = f[2] - at[2];
+                const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                if (!nearest || d < *nearest) nearest = d;
+            }
+        }
+        if (re::ChuFuse(now_ms - b.made_ms, nearest)) {
+            b.set_off = true;
+            if (b.fire <= 20 || b.fire % 20 == 0) {
+                LOG_INFO(Core, "coop: rogue: effect {} {} {} of fire {}: fuse ({} ms, nearest enemy {})", b.row, b.thing,
+                         b.key & 0xffffffffu, b.fire, now_ms - b.made_ms,
+                         nearest ? std::to_string(*nearest) + " m" : std::string("none"));
+            }
+        }
+    }
 }
 
 // P2c shatter (appendix A4): the Life components of the living enemies frozen now, read every kFrozenEveryFrames
@@ -552,6 +588,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
         }
     }
     const auto from = re::FireFrom(hold.in_form, link_at, facing, form_at, form_facing);
+    Fuses(c, guest, main, now_ms);
     Finish(c, now_ms);
     SayHits(c, guest);
     {  // P1a: Zora's Haste and Kokiri Bloom on the make rows (1000 / 0 while not owned)
@@ -604,12 +641,17 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
             c.bombs.push_back(b);
         }
     }
-    if (const auto fire = from ? c.runner.Step(now_ms, hold, c.bombs.size(), cap) : std::nullopt;
-        fire && fire->count != 0) {
-        const auto foes = LivingFoes(guest, main);
-        const auto orders = CoopRogueCombos::Orders(*fire->row, from->at, from->yaw, foes, fire->count);  // (P2: parts)
+    if (const auto fire = from ? c.runner.Step(now_ms, hold, c.bombs.size(), cap) : std::nullopt; fire) {
+        const Foes foes = LivingFoes(guest, main);
+        // (P2: parts; P1: each through its carrier. count 0: over LiveCap, the make skipped, the area's condition on)
+        auto orders = fire->count != 0
+                          ? CoopRogueCombos::Orders(*fire->row, from->at, from->yaw, foes.at, fire->count, fire->level)
+                          : std::vector<CoopRogueCombos::PartOrder>{};
+        if (const std::size_t room = cap > c.bombs.size() ? cap - c.bombs.size() : 0; orders.size() > room) {
+            orders.resize(room);  // (P1: the area's things at the foes, cut to the room under LiveCap)
+        }
         const std::uint64_t id = ++c.fires;
-        {
+        if (!orders.empty()) {
             Hits& h = TheHits();
             std::lock_guard hl(h.mutex);
             FireLog& f = h.fires[id];
@@ -627,6 +669,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
             b.row = fire->row->id;
             b.thing = po.thing;
             b.set_off = po.set_off;
+            b.fuse = po.fuse;
             b.at = o.at;
             if (o.yaw) {
                 b.rotation = re::YawMatrix(*o.yaw);
@@ -641,9 +684,26 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
         if (!fire->row->look.empty() && !hold.in_form) {  // (phase C: no look on our hidden Link)
             CoopRogueEffectsLinkGame::Look(fire->row->look);  // P1b: the row's look on our Link (LINK_EFFECT to others)
         }
+        // design-trial-cool-abilities-0152 P1: the AREA carrier's conditions on the enemies round the fire's centre
+        // (our Link, or our form), nearest first, at most its count (CoopRogueCombos::Areas); none in reach: nothing.
+        std::string area;
+        for (const CoopRogueCombos::Area& a : CoopRogueCombos::Areas(*fire->row, fire->level)) {
+            std::vector<std::uint64_t> actors;
+            for (const int t : re::AreaTargets(from->at, foes.at, static_cast<float>(a.radius_dm) / 10.0f, a.most)) {
+                actors.push_back(foes.actor[static_cast<std::size_t>(t)]);
+            }
+            const std::size_t started =
+                actors.empty() ? 0
+                               : CoopRogueItemsGame::AreaCond(guest, main, hold.loading ? 0 : c.link, actors, a.cond,
+                                                              fire->row->id,
+                                                              g_players.load(std::memory_order_acquire), now_ms);
+            area += "; cond " + std::to_string(a.cond) + " within " + std::to_string(a.radius_dm / 10.0f) +
+                    " m: started on " + std::to_string(started) + " of " + std::to_string(actors.size());
+        }
         if (id <= 20 || id % 20 == 0) {
-            LOG_INFO(Core, "coop: rogue: effect {} fire {} (level {}, {} enemies within {} m): {} {} {}{}", fire->row->id,
-                     id, fire->level, foes.size(), re::kAimRangeM, orders.size(), fire->row->thing, where,
+            LOG_INFO(Core, "coop: rogue: effect {} fire {} (level {}, {} enemies within {} m): {} {} {}{}{}",
+                     fire->row->id, id, fire->level, foes.at.size(), re::kAimRangeM, orders.size(),
+                     orders.empty() ? std::string_view("made") : orders.front().thing, where, area,
                      hold.in_form ? " (from our form)" : "");
         }
     }

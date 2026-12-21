@@ -19,8 +19,9 @@ Runner::Armed Runner::Arm(std::string_view id, int level) {
     if (row == nullptr) {
         return Armed::unknown;
     }
-    if (!(row->live || row->trial) || row->block != CoopRogueArsenal::Block::make) {
-        return Armed::not_live;  // (P0a / P0b: only make rows the table marks live, or trial for their proof)
+    if (!(row->live || row->trial) ||
+        (row->block != CoopRogueArsenal::Block::make && row->block != CoopRogueArsenal::Block::area)) {
+        return Armed::not_live;  // (P0a / P0b: only make (P1: and area) rows the table marks live, or trial for their proof)
     }
     for (Entry& e : armed_) {
         if (e.row == row) {
@@ -79,9 +80,10 @@ void Runner::Rearm(std::uint64_t now_ms) {
 }
 
 std::optional<Fire> Runner::Step(std::uint64_t now_ms, const Hold& hold, std::size_t live, std::size_t cap) {
-    if (armed_.empty() || hold.Any() || live >= cap) {
-        return std::nullopt;  // (over the cap: skipped, every timer kept ready)
+    if (armed_.empty() || hold.Any()) {
+        return std::nullopt;
     }
+    const bool room = live < cap;
     for (std::size_t n = 0; n < armed_.size(); ++n) {
         const std::size_t i = (next_ + n) % armed_.size();
         Entry& e = armed_[i];
@@ -93,12 +95,16 @@ std::optional<Fire> Runner::Step(std::uint64_t now_ms, const Hold& hold, std::si
             continue;  // (P2: a ward combo waits on its ward; a poke waits out the least gap; phase C: a row that
                        // rests in a form; each kept)
         }
+        if (!room && CoopRogueArsenal::Carrier(row, e.level).cond < 0) {
+            continue;  // (over the cap: skipped, its timer kept ready; P1: a condition row fires, its make skipped)
+        }
         e.poked = false;
         Fire f;
         f.row = e.row;
         f.level = e.level;
-        f.count = std::min<std::uint32_t>(CoopRogueArsenal::At(row, row.count, e.level) + extra_,
-                                          static_cast<std::uint32_t>(cap - live));
+        f.count = room ? std::min<std::uint32_t>(CoopRogueArsenal::At(row, row.count, e.level) + extra_,
+                                                 static_cast<std::uint32_t>(cap - live))
+                       : 0;
         f.pct = CoopRogueArsenal::At(row, row.pct, e.level);
         e.last = now_ms;
         next_ = (i + 1) % armed_.size();
@@ -166,6 +172,28 @@ std::vector<int> Targets(const Vec3& link, const std::vector<Vec3>& foes, std::u
     std::vector<int> out;
     for (std::uint32_t k = 0; k < count; ++k) {
         out.push_back(near.empty() ? -1 : near[k % near.size()]);
+    }
+    return out;
+}
+
+std::vector<int> AreaTargets(const Vec3& at, const std::vector<Vec3>& foes, float radius_m, std::uint32_t most) {
+    std::vector<std::pair<float, int>> in;
+    for (std::size_t i = 0; i < foes.size(); ++i) {
+        if (!Finite(foes[i]) || !Finite(at)) {
+            continue;
+        }
+        const float d = Dist(at, foes[i]);
+        if (d <= radius_m) {
+            in.emplace_back(d, static_cast<int>(i));
+        }
+    }
+    std::stable_sort(in.begin(), in.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<int> out;
+    for (const auto& p : in) {
+        if (out.size() >= most) {
+            break;
+        }
+        out.push_back(p.second);
     }
     return out;
 }
