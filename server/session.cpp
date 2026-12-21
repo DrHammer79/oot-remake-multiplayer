@@ -2727,11 +2727,18 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
                         std::uint64_t now_us) {
   if (c.reload_pending) {  // fix-trial-down-adult-0152: the first scene named after a load (on_status)
     c.reload_pending = false;
-    if (scene == c.scene && scene == c.load_scene && !scene.empty() && !c.replay_due) {
-      c.replay_due = true;  // at its next OBJECT_PRESENT (the copies it already has are known there: never made twice)
-      ++stats_.same_scene_reloads;
-      log("player " + std::to_string(c.number) + " loaded " + scene +
-          " again (no scene change): its spawns are sent again at its next list");
+    if (scene == c.scene && scene == c.load_scene && !scene.empty()) {
+      if (!c.replay_due) {
+        c.replay_due = true;  // at its next OBJECT_PRESENT (the copies it already has are known there: never made twice)
+        ++stats_.same_scene_reloads;
+      }
+      // fix-deku-blocks-0152 (3.3): its game forgot the scene's breaks and rest places at the title screen too
+      // (CoopObjects::Share resets WorldSync), so they are sent again here, with the grass cut, whether or not
+      // its spawn replay is still due.
+      const std::size_t world = replay_world(id, scene);
+      log("coop: player " + std::to_string(c.number) + " loaded " + scene +
+          " again (no scene change): its spawns are sent again at its next list, " + std::to_string(world) +
+          " breaks, rest places and grass cuts now");
     }
     c.load_scene.clear();
   }
@@ -2767,18 +2774,8 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   forget_empty_grass(left);
   forget_empty_world(left);
   forget_empty_dead(left);
-  // What was broken and moved here before this player came (docs/world.md).
-  for (const Message& m : world_.replay(scene)) {
-    send(id, kChannelSession, m);
-    ++stats_.world_replayed;
-  }
-  // The grass the others cut here before this player came.
-  if (auto it = grass_.find(scene); it != grass_.end()) {
-    for (const GrassCut& cut : it->second) {
-      send(id, kChannelSession, cut);
-      ++stats_.grass_replayed;
-    }
-  }
+  // What was broken, moved and cut here before this player came (docs/world.md).
+  replay_world(id, scene);
   // The switches and gimmicks the others set off here while this game was still loading the scene.
   replay_scene_relays(id, scene, now_us);
   // fix-regress-hookshot-0144: world changes held for another scene than this one will never be judged.
@@ -2793,6 +2790,23 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
     ++stats_.navi_replayed;
   }
   return true;
+}
+
+std::size_t Session::replay_world(ConnectionId id, const std::string& scene) {
+  std::size_t sent = 0;
+  for (const Message& m : world_.replay(scene)) {
+    send(id, kChannelSession, m);
+    ++stats_.world_replayed;
+    ++sent;
+  }
+  if (auto it = grass_.find(scene); it != grass_.end()) {
+    for (const GrassCut& cut : it->second) {
+      send(id, kChannelSession, cut);
+      ++stats_.grass_replayed;
+      ++sent;
+    }
+  }
+  return sent;
 }
 
 bool Session::name_scene(Connection& c, const std::string& scene) {

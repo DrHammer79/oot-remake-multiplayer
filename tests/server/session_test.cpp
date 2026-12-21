@@ -2983,6 +2983,29 @@ T by(std::uint8_t player, T m) {
 
 }  // namespace
 
+TEST_CASE("fix-deku-blocks-0152: a reload in the same scene gets the scene's breaks and rest places again") {
+  // Handout 3.3: the player out of sync loads the save again (title screen, load) in the scene it was in. Its game
+  // forgot every web and block with the load; its scene name never changed, so the entry replay never came.
+  ObjectHarness h;
+  h.receive(1, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.receive(2, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.receive(1, broke("InsideTheDekuTree", 0x11), kChannelSession);
+  h.receive(1, rested("InsideTheDekuTree", 0x50, 4.0f), kChannelSession);
+  h.clear();
+  const auto replayed = h.session.stats().world_replayed;
+  h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+  h.receive(2, PlayerStatus{0, 0}, kChannelSession);
+  h.receive(2, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 2) == std::vector<WorldBreak>{by(1, broke("InsideTheDekuTree", 0x11))});
+  CHECK(messages_to<WorldPlace>(h, 2).size() == 1);
+  CHECK(h.session.stats().world_replayed == replayed + 2);
+  CHECK(messages_to<WorldBreak>(h, 1).empty());
+  h.clear();
+  h.receive(2, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldBreak>(h, 2).empty());  // once
+  CHECK(messages_to<WorldPlace>(h, 2).empty());
+}
+
 TEST_CASE("a break goes to the players in its scene once and to those who come later") {
   ObjectHarness h;
   h.receive(1, sample_in("Kakariko"), kChannelPlayerSamples);  // fix-spawn-grief-0144: from the sender's own scene

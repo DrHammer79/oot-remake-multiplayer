@@ -1592,6 +1592,8 @@ class Session {
                       std::uint64_t now_us);
   // A player who has just come into scene gets the kept relays it missed.
   void replay_scene_relays(ConnectionId id, const std::string& scene, std::uint64_t now_us);
+  // fix-deku-blocks-0152: the scene's breaks, rest places and grass cuts to this player; how many were sent.
+  std::size_t replay_world(ConnectionId id, const std::string& scene);
   // Handles a player's deferred reliable messages while its budget allows (tick).
   void run_deferred(std::uint64_t now_us);
   void on_player_message(ConnectionId id, Connection& c, std::uint8_t channel,
