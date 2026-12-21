@@ -534,6 +534,15 @@ only while the slot already holds an actor (kind 2), at most 4 sets a second. Hi
 player in the boss's samples (object component 35, `aim`), taken there by HurtOurLink; copies face the same pick.
 `LICHII_COOP_BOSS_AIM=0` turns steering off. The guesses are logged once as `coop: boss aim guess:` lines.
 
+Close and reassert (fix-boss-target-t1b-0151): a fit player (a candidate: in the area, not downed or away) within 3 m
+of the boss (`kCloseM`) takes the pick at once while the current pick is farther than 3 m, before the attack hold, the
+hitter and the hysteresis; the gate lets that new pick in mid-attack and within its 4 s dwell. Two players both within
+3 m keep the one picked. When the game's own perception writes another body over our pick in slot 0 (it puts our own
+Link back), the gate sets our pick again on the next frame between attacks, at most once a second (`kReassertUs`; the
+old put-back fought it 4 times a second). Lines: `boss aim: <boss>: the game wrote ... over our pick: <who> set again
+(n this fight)`, and `reasserts=n` on the fight's end line. Tests: `boss_aim_test.cpp` (T1b). **Not proven in a
+game:** that the boss keeps going at the close player after the re-set.
+
 Refill (design-boss-twinrova-ganondorf-0144 phase G1, with `boss_steer_all`): a steered boss whose slot 0 held an actor
 this fight and holds none for 3 s gets a player put back, again every 3 s while it lasts (never in an event or its
 stun; judged by the slot, never by stillness), also with nobody else here. Our own Link first when it is up (its attack

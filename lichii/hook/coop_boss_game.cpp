@@ -1255,7 +1255,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         event = aim_event;
     }
     const auto want_set = [&](const CoopBossWatch::AimRead& r, std::uint64_t want, std::string_view whom,
-                              bool force = false) {
+                              bool force = false, bool close = false) {
         // Only while the AI already goes at an actor (kind 2: its fight, not an intro or a place), and never two
         // Sets in one frame (the next frame sets the next boss). force (phase 1b, an idle boss with nobody else to
         // go at): the same actor is set again.
@@ -1267,6 +1267,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         gf.current = r.kind == CoopBossWatch::aim_addr::kKindActor ? r.target : 0;
         gf.attacking = at == attacks.end() ? std::nullopt : at->second;
         gf.force = force;
+        gf.close = close;  // fix-boss-target-t1b-0151: a new close pick goes in at once
         const auto verdict = TheAimGate().Judge(r.key, now_us, gf);
         if (verdict == CoopBossAim::TargetGate::Verdict::held_attack ||
             verdict == CoopBossAim::TargetGate::Verdict::held_dwell) {
@@ -1297,6 +1298,13 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         ++n.sets;
         n.last_put = want;
         TheAimGate().Did(r.key, want, now_us);  // fix-boss-owner-fight-0151
+        if (verdict == CoopBossAim::TargetGate::Verdict::reassert) {
+            static std::uint32_t again_said = 0;
+            if (++again_said <= 16 || again_said % 200 == 0) {
+                LOG_INFO(Core, "coop: boss aim: {}: the game wrote {:#x} over our pick: {} set again ({} this fight)",
+                         r.actor, r.target, whom, TheAimGate().Reasserts(r.key));
+            }
+        }
         SayGuesses();
         CoopPuppet::Call c;
         c.function = main_base + CoopBossAim::kActorLinkSet;
@@ -1479,7 +1487,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         }
         const std::uint64_t want = pick->player == 0 ? link : director.NativeDressedActor(pick->player);
         want_set(r, want, pick->player == 0 ? std::string("our Link") : "P" + std::to_string(pick->player) + "'s copy",
-                 force);
+                 force, pick->close);
     }
     // Her hits on a real-Player copy: to that player's game (the boss's samples, ObjectComponent::aim).
     for (const auto& c : contacts) {
@@ -1649,6 +1657,7 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
     std::optional<CoopPuppet::Call> call;
     if (AimOn()) call = Steer(guest, main_base, link, reads, copy_reads, bodies, contacts, slot_links, signs, attacks);
     if (lone) reads.clear();  // G1: the keeper's only
+    for (auto& r : reads) r.reasserts = TheAimGate().Reasserts(r.key);  // fix-boss-target-t1b-0151: the end line's
     std::vector<std::string> lines;
     {
         std::lock_guard lock(aim_mutex);
