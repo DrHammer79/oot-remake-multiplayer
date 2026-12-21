@@ -143,6 +143,12 @@ export default {
     const sb2 = game.ui.layout(game.ui.find({ kind: "Scroll" }));
     const hb = game.ui.layout(game.ui.find("Your name"));
     assert.ok(hb.y + hb.height <= sb2.y + sb2.height + 1, `a short page's rows all shown: ${JSON.stringify(hb)} ${JSON.stringify(sb2)}`);
+    // (review: a flat picture on a long page keeps its square; only the rows' Scroll gives way)
+    fake.send({ t: "picture", tab: 0, rev: 1, live: 0, shapes: [[0xff0000ff, 0, 0, 0, 1, 0, 1, 1]] });
+    fake.send({ ...long, rev: 5 });
+    await game.frames(6);
+    const pic = game.ui.layout(game.ui.find({ kind: "Canvas" }));
+    assert.ok(Math.abs(pic.height - 320) < 1 && pic.y + pic.height <= screenH, `the picture whole on a long page: ${JSON.stringify(pic)}`);
   },
 
   "is a system mod: ipc, its window and its key granted": async (game, assert) => {
