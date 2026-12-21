@@ -11342,6 +11342,11 @@ bool LocalEvent() {
     return TheLocalEvent().load();
 }
 
+bool NativeHitsOn() {
+    const Objects& objects = Instance();
+    return objects.replay_ && objects.pvp_replay_;
+}
+
 std::optional<LinkHearts> OurLife() {
     const u64 at = TheLife().at_us.load();
     if (at == 0 || CoopEvery::NowUs() - at > 2'000'000) {

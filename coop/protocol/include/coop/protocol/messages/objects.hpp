@@ -88,6 +88,11 @@ enum class ObjectComponent : std::uint16_t {
   // count moves when its owner's slot plays (a new name, or the same name again), so a copy plays the owner's
   // repeat of the same animation once and never one the owner did not make. Older builds skip it by its length.
   anim_plays = 41,
+  // fix-boss-target-t2-0151 (protocol 28): the game's own kind of each `aim` hit (35) that has one: u8 count (1 to
+  // kMaxBossAimHits), then per hit u32 seq (one of component 35's, rising) and kStrikeKindWords x u32, the hit
+  // record's kind words (as `strike`). Sent only with `aim`; a hit without an entry has no kind (its game's plain
+  // hurt). Older builds skip it by its length.
+  aim_kinds = 42,
 };
 
 struct ObjectLife {
@@ -453,6 +458,8 @@ struct BossAimHit {
   std::uint8_t player = 0;     // 1 to kMaxPlayers
   std::int32_t quarters = 0;   // 0 to kMaxBossAimQuarters
   Vec3 at{};                   // the copy's place when it was hit (finite)
+  // fix-boss-target-t2-0151: the hit record's kind words (component 42, aim_kinds); none: an older owner, or no record.
+  std::optional<std::array<std::uint32_t, kStrikeKindWords>> kind;
   bool operator==(const BossAimHit&) const = default;
 };
 struct BossAim {

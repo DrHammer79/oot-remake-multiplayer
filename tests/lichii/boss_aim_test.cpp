@@ -134,6 +134,34 @@ TEST_CASE("boss aim: the board carries the pick and each hit once, to its player
     CHECK_FALSE(owner.Out(kBoss, 0, &fresh));
 }
 
+TEST_CASE("boss aim T2: a hit's kind words ride to its player, who takes the game's own hit of that kind") {
+    Board owner;
+    owner.SetSelf(1);
+    owner.Own(kBoss, std::uint8_t{2});
+    std::array<std::uint32_t, coop::protocol::kStrikeKindWords> kind{};
+    kind[0] = 0x8;  // an attack kind (the record's first words)
+    kind[5] = 0x1234;
+    owner.Hit(kBoss, 2, 4, {0, 0, 0}, 0, kind);
+    owner.Hit(kBoss, 2, 8, {0, 0, 0}, 1);  // no kind read: the plain hurt
+    bool fresh = false;
+    const auto out = owner.Out(kBoss, 2, &fresh);
+    REQUIRE(out);
+    REQUIRE(out->hits.size() == 2);
+    CHECK(out->hits[0].kind == kind);
+    CHECK_FALSE(out->hits[1].kind);
+    Board two;
+    two.In(0x2000, *out, 2, {0, 0, 0});
+    const auto given = two.TakeOurs();
+    REQUIRE(given.size() == 2);
+    CHECK(Board::NativeKind(given[0]) == kind);  // HurtOurLinkNative with the owner's words
+    CHECK_FALSE(Board::NativeKind(given[1]));     // HurtOurLink
+    // Kind words whose attack words are zero: the plain hurt too.
+    Board::Given zero = given[0];
+    zero.kind->at(0) = 0;
+    zero.kind->at(1) = 0;
+    CHECK_FALSE(Board::NativeKind(zero));
+}
+
 TEST_CASE("boss aim P4: a copy keeps the owner's pick for Barinade's slot 0 (her beam's aim)") {
     // The owner's game picks P3 for Barinade; P2's copy of her goes at P3's copy, P3's own copy at P3's Link.
     REQUIRE(CoopBossAim::Steered("Enemy_DungeonBoss_Barinade"));
