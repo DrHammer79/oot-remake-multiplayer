@@ -4717,8 +4717,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             CoopPvpNative::CopyRecord rec{};
             if (CoopRuntime::Read(a + CoopHitReplay::kHitRecord, rec.data(), sizeof rec) &&
                 CoopPvpNative::RecordHasAttack(rec)) {
+                std::array<std::uint32_t, CoopBossWatch::kAimKindWords> kind{};
+                for (std::size_t i = 0; i < kind.size(); ++i) kind[i] = rec[CoopHitReplay::kRecKind + i];
                 CoopBossWatch::TheAimContacts().Note(a, CoopHitReplay::Fingerprint(*taken_copy),
-                                                     CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead), *sum);
+                                                     CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead), *sum, kind);
             }
         }
         // Difficulty (coop_difficulty.h): what the game takes of the frame's own damage. What another

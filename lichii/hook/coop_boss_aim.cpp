@@ -414,7 +414,8 @@ void Board::Own(std::uint64_t boss, std::optional<std::uint8_t> player) {
 }
 
 std::uint32_t Board::Hit(std::uint64_t boss, std::uint8_t player, std::int32_t quarters, const proto::Vec3& at,
-                         std::uint64_t now_us) {
+                         std::uint64_t now_us,
+                         const std::optional<std::array<std::uint32_t, proto::kStrikeKindWords>>& kind) {
     std::lock_guard lock(mutex_);
     Owned& o = owned_[boss];
     proto::BossAimHit h;
@@ -423,6 +424,7 @@ std::uint32_t Board::Hit(std::uint64_t boss, std::uint8_t player, std::int32_t q
     h.player = player;
     h.quarters = std::clamp<std::int32_t>(quarters, 0, proto::kMaxBossAimQuarters);
     h.at = at;
+    h.kind = kind;
     o.hits.emplace_back(now_us + kHitShowUs, h);
     while (o.hits.size() > proto::kMaxBossAimHits) o.hits.erase(o.hits.begin());
     return h.seq;
@@ -481,6 +483,11 @@ Mood Board::MoodOf(std::uint64_t boss, std::uint64_t now_us) const {
     return mood;
 }
 
+std::optional<std::array<std::uint32_t, proto::kStrikeKindWords>> Board::NativeKind(const Given& given) {
+    if (!given.kind || ((*given.kind)[0] == 0 && (*given.kind)[1] == 0)) return std::nullopt;
+    return given.kind;
+}
+
 void Board::In(std::uint64_t copy, const proto::BossAim& aim, std::uint8_t self, const proto::Vec3& from,
               std::uint8_t owner) {
     std::lock_guard lock(mutex_);
@@ -495,7 +502,7 @@ void Board::In(std::uint64_t copy, const proto::BossAim& aim, std::uint8_t self,
         if (h.seq <= c.seq_in) continue;
         c.seq_in = h.seq;
         if (self != 0 && h.player == self && h.quarters > 0 && ours_.size() < 16) {
-            ours_.push_back(Given{h.seq, h.quarters, h.at, from});
+            ours_.push_back(Given{h.seq, h.quarters, h.at, from, h.kind});
         }
     }
 }

@@ -402,13 +402,20 @@ public:
         std::int32_t quarters = 0;
         coop::protocol::Vec3 at{};
         coop::protocol::Vec3 from{};  // the boss's place in the owner's game
+        // The owner's hit record kind words (ObjectComponent::aim_kinds); none: an older owner, the plain hurt.
+        std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>> kind;
     };
+    // Copy side: the kind words to hurt our Link with the game's own hit (HurtOurLinkNative), or none for the plain
+    // hurt (HurtOurLink): no kind sent, or its attack words are zero.
+    static std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>> NativeKind(const Given& given);
     // Owner side. player 0 = our own Link (sent as our number, SetSelf).
     void SetSelf(std::uint8_t self);
     std::uint8_t Self() const;
     void Own(std::uint64_t boss, std::optional<std::uint8_t> player);
     std::uint32_t Hit(std::uint64_t boss, std::uint8_t player, std::int32_t quarters, const coop::protocol::Vec3& at,
-                      std::uint64_t now_us);
+                      std::uint64_t now_us,
+                      const std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>>& kind =
+                          std::nullopt);
     // The component for the boss's next sample (none: not steered); fresh: another pick or hit than the last asked
     // (the walk then sends at once).
     std::optional<coop::protocol::BossAim> Out(std::uint64_t boss, std::uint64_t now_us, bool* fresh);

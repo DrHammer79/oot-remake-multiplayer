@@ -1496,9 +1496,13 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         for (const auto& b : bodies) {
             if (b.real && b.player == c.player) at = PlaceOf(guest, b.actor).value_or(at);
         }
-        const std::uint32_t seq = CoopBossAim::TheBoard().Hit(c.boss, c.player, c.sum, at, now_us);
-        LOG_INFO(Core, "coop: boss aim: our boss hit P{}'s real-Player copy: sent as hit {} ({} quarters) to their game",
-                 c.player, seq, c.sum);
+        const std::uint32_t seq = CoopBossAim::TheBoard().Hit(c.boss, c.player, c.sum, at, now_us, c.kind);
+        std::string words;
+        if (c.kind) {
+            for (std::size_t i = 0; i < c.kind->size(); ++i) words += fmt::format("{}{:08x}", i ? " " : "", (*c.kind)[i]);
+        }
+        LOG_INFO(Core, "coop: boss aim: our boss hit P{}'s real-Player copy: sent as hit {} ({} quarters, kind [{}]) to "
+                 "their game", c.player, seq, c.sum, words);
     }
     // G1: the refill's step of this frame (a malloc once, then ActorLink::Set, then SetTargetInfo), when no Set is.
     if (!call) {
@@ -1574,11 +1578,18 @@ std::optional<CoopPuppet::Call> AimFrame(CoopPuppet::Guest& guest, std::uint64_t
         CoopPuppet::SetFightPlaces(std::move(fight));
     }
     // Phase 1, copy side: the owner's boss hit our Link's real-Player copy in its game: our own game takes that hit
-    // (its shield, i-frames and fairy are its own: HurtOurLink, as a PvP hit).
+    // (its shield, i-frames and fairy are its own, as a PvP hit). With the owner's kind words (aim_kinds) the game's
+    // own hit of that kind (HurtOurLinkNative: its knockback, burn, freeze or shock); else the plain hurt.
     for (const auto& given : CoopBossAim::TheBoard().TakeOurs()) {
-        CoopObjects::HurtOurLink(given.quarters, given.at, given.from);
+        // The native ask is dropped while the hit replay is off (LICHII_COOP_OBJECTS_HIT_REPLAY / _PVP_REPLAY 0).
+        const auto kind = CoopObjects::NativeHitsOn() ? CoopBossAim::Board::NativeKind(given) : std::nullopt;
+        if (kind) {
+            CoopObjects::HurtOurLinkNative(given.quarters, given.at, given.from, *kind);
+        } else {
+            CoopObjects::HurtOurLink(given.quarters, given.at, given.from);
+        }
         LOG_INFO(Core, "coop: boss aim: the owner's boss hit our real-Player copy in its game (hit {}): we take {} "
-                 "quarters (HurtOurLink)", given.seq, given.quarters);
+                 "quarters ({})", given.seq, given.quarters, kind ? "HurtOurLinkNative" : "HurtOurLink");
     }
     // Other players' bodies here: their real Player wearing their look (the real-Player copy), else their pack
     // puppet seen by enemies and their live _Pvp bodies (a twin is the real Player too when it is the dressed one).
