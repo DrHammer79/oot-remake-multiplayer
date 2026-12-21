@@ -532,6 +532,11 @@ the policy picks, per boss and frame: while stunned the nearest; else whoever hi
 in 40 m, kept until another is 2 m nearer. The pick goes into slot 0 by the game's ActorLink::Set (main+0x2bc440),
 only while the slot already holds an actor (kind 2), at most 4 sets a second. Hits on a real-Player copy go to that
 player in the boss's samples (object component 35, `aim`), taken there by HurtOurLink; copies face the same pick.
+Since fix-boss-target-t2-0151 the owner also sends each such hit's record kind words (component 42, `aim_kinds`), and
+the hurt player's game takes the game's own hit of that kind (HurtOurLinkNative: its knockback, burn, freeze or
+shock); a hit with no kind words, or with zero attack words, keeps the plain HurtOurLink. Lines: the owner's
+`boss aim: our boss hit P<n>'s real-Player copy: sent as hit <seq> (<q> quarters, kind [<words>])`, the hurt
+player's `... we take <q> quarters (HurtOurLinkNative)`.
 `LICHII_COOP_BOSS_AIM=0` turns steering off. The guesses are logged once as `coop: boss aim guess:` lines.
 
 Refill (design-boss-twinrova-ganondorf-0144 phase G1, with `boss_steer_all`): a steered boss whose slot 0 held an actor
