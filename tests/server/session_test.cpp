@@ -16700,3 +16700,26 @@ TEST_CASE("steam ways: a lost player stays EXPECTed for its rejoin over the Stea
   r.h.run(3'000'000);
   CHECK(r.h.session.take_steam_orders().empty());
 }
+
+TEST_CASE("fix-owner-deku-blocks-resync-0152: a player back from the title in the scene it left gets its world again") {
+  ObjectHarness h;
+  h.receive(1, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.receive(2, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.receive(1, rested("InsideTheDekuTree", 0x83, 4.0f), kChannelSession);
+  h.receive(1, broke("InsideTheDekuTree", 0x0181), kChannelSession);
+  h.clear();
+  // The same scene again with no title between is no entry: nothing replayed.
+  h.receive(2, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldPlace>(h, 2).empty());
+  // Player 2's game goes to the title (an empty listing, no scene) and its save loads back into the Deku Tree: the
+  // first sample there is an entry, also before its first listing, and the block's rest and the web's break come.
+  h.receive(2, ObjectPresent{}, kChannelOwnership);
+  h.clear();
+  h.receive(2, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  CHECK(messages_to<WorldPlace>(h, 2) == std::vector<WorldPlace>{by(1, rested("InsideTheDekuTree", 0x83, 4.0f))});
+  CHECK(messages_to<WorldBreak>(h, 2) == std::vector<WorldBreak>{by(1, broke("InsideTheDekuTree", 0x0181))});
+  // Its first listing of the scene right after is no second entry.
+  h.clear();
+  h.receive(2, present_in("InsideTheDekuTree", {}), kChannelOwnership);
+  CHECK(messages_to<WorldPlace>(h, 2).empty());
+}
