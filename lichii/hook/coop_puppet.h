@@ -1937,6 +1937,7 @@ private:
         std::uint8_t body_settle = 0;       // shown again after a park: setter calls still owed (kBodySettleFrames)
         std::uint32_t body_queued = 0;      // frames in a row the game still had a teleport queued at our setter call
         bool lift_carried = false;          // N5: last frame's place was carried by one of our lifts
+        bool lift_floor_held = false;       // fix-owner-dodongo-entry-pillar-0152: the body kept on our lift's floor
         float body_moved_max = 0.0f;        // the furthest the game had the body from our last place
         std::optional<Vec3> body_last;      // the place last written
         std::optional<Vec3> body_parked;    // where the body was last parked (hidden); unset: shown

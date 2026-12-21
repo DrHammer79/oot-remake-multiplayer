@@ -356,6 +356,39 @@ TEST_CASE("platform carry: the lift the copy stood on THEN decides, and a gone l
     CHECK_FALSE(s.Carried({0.0f, 10.0f, 0.0f}, 100, 1150).has_value());
 }
 
+TEST_CASE("platform carry: Carried tells how far the lift went up over the delay") {
+    CoopPlatformCarry::Store s;
+    s.Feed({{0xc0, {0.0f, 1.0f, 0.0f}}}, 1000);
+    s.Feed({{0xc0, {0.0f, 1.2f, 0.0f}}}, 1100);
+    float rise = -9.0f;
+    REQUIRE(s.Carried({0.0f, 1.1f, 0.0f}, 100, 1100, &rise).has_value());
+    CHECK(rise == doctest::Approx(0.2f));
+    // Not on it: rise is left as it was.
+    rise = -9.0f;
+    CHECK_FALSE(s.Carried({5.0f, 1.1f, 0.0f}, 100, 1100, &rise).has_value());
+    CHECK(rise == -9.0f);
+}
+
+TEST_CASE("platform carry: on our rising lift the copy's body keeps the height our floor pushed it to (0152)") {
+    using CoopPlatformCarry::FloorHolds;
+    // Our lift rises; we wrote the body at y 1.0 (their place, their lift 0.3 m lower); the floor pushed it to 1.3.
+    CHECK(FloorHolds(true, 0.05f, 1.3f, 1.0f, 1.0f, false));
+    // Resting where we held it (pushed ~0) while the lift goes on: still held.
+    CHECK(FloorHolds(true, 0.05f, 1.3f, 1.3f, 1.0f, true));
+    // The same rest, never held before: not a floor's push.
+    CHECK_FALSE(FloorHolds(true, 0.05f, 1.3f, 1.3f, 1.0f, false));
+    // Lift going down: let go (the body follows their place down).
+    CHECK_FALSE(FloorHolds(true, -0.05f, 1.3f, 1.0f, 1.0f, true));
+    // Not on our lift (off its footprint, or no lift): never.
+    CHECK_FALSE(FloorHolds(false, 0.05f, 1.3f, 1.0f, 1.0f, true));
+    // Their own jump: their place over the game's height: theirs.
+    CHECK_FALSE(FloorHolds(true, 0.05f, 1.3f, 1.0f, 1.5f, true));
+    // Over their place by more than kFloorHoldM: no lift's floor.
+    CHECK_FALSE(FloorHolds(true, 0.05f, 1.0f + CoopPlatformCarry::kFloorHoldM + 0.1f, 1.0f, 1.0f, true));
+    // Falling away from the held height (the game moved it down): let go.
+    CHECK_FALSE(FloorHolds(true, 0.0f, 1.2f, 1.3f, 1.0f, true));
+}
+
 TEST_CASE("platform carry: the footprint is CoopLiftRide's rider footprint") {
     CHECK(CoopPlatformCarry::kRadiusM == 1.8f);
     CHECK(CoopPlatformCarry::kBelowM == 0.5f);

@@ -73,7 +73,9 @@ public:
     }
     // The drawn place of a copy shown `delay_ms` late, carried by the lift it stood on then; unset when it
     // stood on none of ours (or the lift's record does not reach that far back).
-    std::optional<Vec3> Carried(const Vec3& place, std::uint64_t delay_ms, std::uint64_t now_ms) const {
+    // `rise` (when given): how far that lift went up over the delay (negative: down).
+    std::optional<Vec3> Carried(const Vec3& place, std::uint64_t delay_ms, std::uint64_t now_ms,
+                                float* rise = nullptr) const {
         if (delay_ms == 0 || delay_ms > now_ms) {
             return std::nullopt;
         }
@@ -87,6 +89,9 @@ public:
             const Vec3 out = CoopPuppetBody::Carry(*then, *at, place);
             if (!CoopPuppetBody::Finite(out) || CoopPuppetBody::Length(CoopPuppetBody::Sub(out, place)) > kMaxCarryM) {
                 return std::nullopt;
+            }
+            if (rise != nullptr) {
+                *rise = at->at[1] - then->at[1];
             }
             return out;
         }
@@ -105,6 +110,29 @@ private:
     mutable std::mutex mutex_;
     std::map<std::uint64_t, Kept> kept_;
 };
+
+// fix-owner-dodongo-entry-pillar-0152 (owner 12-21: Dodongo's Cavern's rising pillar stopped moving with both players
+// on it). The lifts are put in step pause by pause (coop_counters.h), not height by height: a physics lift (Dodongo's
+// up/down pillars: a motor slider) with riders moves at its own speed in each game, so the other player's place on
+// THEIR lift can be lower than our lift's floor. The copy's body is moved by the game's setter, a teleport: each frame
+// it went back into our lift's floor, the physics pushed it out again, and the slider, pushing an immovable body
+// every frame, stalled. Now the body stands where OUR lift's floor put it: while the copy stands on our lift and that
+// lift is not going down, a body the game raised over the place we wrote last (our floor pushed it up), or that rests
+// where we held it, keeps the game's height, if it is over their place by at most kFloorHoldM. Their own jump (their
+// place over ours), a step off the footprint or a lift going down lets go. The body only: the picture stays theirs.
+inline constexpr float kFloorPushM = 0.005f;  // the game raised the body this much over our last write: a floor
+inline constexpr float kFloorHoldM = 0.6f;    // at most this far over their place (more is no floor of a lift)
+inline bool FloorHolds(bool on_lift, float lift_rise, float game_y, float last_y, float place_y, bool was_held) {
+    if (!on_lift || lift_rise < 0.0f) {
+        return false;
+    }
+    const float over = game_y - place_y;
+    if (!(over > 0.0f) || over > kFloorHoldM) {
+        return false;
+    }
+    const float pushed = game_y - last_y;
+    return pushed >= kFloorPushM || (was_held && pushed > -kFloorPushM);
+}
 
 inline Store& TheStore() {
     static Store store;
