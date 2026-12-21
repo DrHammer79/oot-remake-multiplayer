@@ -167,6 +167,10 @@ std::uint8_t PvpCopyOfLife(CoopPuppet::Guest& guest, std::uint64_t life);
 // `attacker_at` (the record's +0x2a0) is our game's own: our Link or a piece it holds, one of our shots (OwnShots), or,
 // as the walk's row 388 rule, no other player's body or piece and the place at our Link (CoopPvpNative::OursByPlace).
 bool OurHitOnCopy(CoopPuppet::Guest& guest, std::uint64_t attacker, const std::array<float, 3>& attacker_at);
+// design-trial-cool-abilities-0152 P1 (any thread): whether the enemy actor at `address` is one our game owns (the
+// objects walk's last Sync::Owned). In a session a Trial area condition is started only on those: the enemy owner's
+// game starts conditions (design-rogue-item-upgrades-0144 4.1); solo never asks.
+bool OwnsEnemy(std::uint64_t address);
 // design-form-damage D1 step 2 (coop_pvp_native_game.cpp): a PvP strike on our enemy form `form` (its live actor,
 // CoopEnemyFormsGame::OurFormActor) is the game's own hit on the form's Life, as the enemy copies' hits are given
 // (Mover::Hit, D10): `amount` (the hitter's game applied the enemy's defence; the form takes it as it is, N6), at `at`

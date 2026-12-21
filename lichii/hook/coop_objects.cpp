@@ -251,6 +251,16 @@ int MadeLately(std::uint64_t window_ms) noexcept {
 }
 namespace {
 
+// design-trial-cool-abilities-0152 P1: the enemies our game owns at the last collect walk (Sync::Owned), for OwnsEnemy.
+struct OwnedEnemies {
+    std::mutex mutex;
+    std::set<u64> actors;
+};
+OwnedEnemies& TheOwnedEnemies() {
+    static OwnedEnemies o;
+    return o;
+}
+
 constexpr u64 kOcarinaProgramId = 0x0400486024DEC000ULL;
 constexpr std::array<u8, 8> kGameBuildId{0xe0, 0xf3, 0xcc, 0xfa, 0xf5, 0x00, 0x65, 0xae};
 
@@ -3567,7 +3577,15 @@ public:
         sync_.SetEvent(TheLocalEvent().load(), server_now_us, TheOwnEvent().load());
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
-        NoteBosses(seen, sync_.Owned(), *scene);
+        const auto owned_now = sync_.Owned();
+        NoteBosses(seen, owned_now, *scene);
+        {  // design-trial-cool-abilities-0152 P1: published for OwnsEnemy (the Runner's area condition, any thread)
+            std::set<u64> owned_set;
+            for (const auto& [address, name] : owned_now) owned_set.insert(address);
+            OwnedEnemies& oe = TheOwnedEnemies();
+            std::lock_guard lock(oe.mutex);
+            oe.actors = std::move(owned_set);
+        }
         {  // design-battle-stance-per-player-0142 P1 (coop_stance.h): the walk's enemies, whose they are and whether
            // they are on us, for our Link's answer to the game's "in battle" state.
             std::vector<CoopStance::Fight> fights;
@@ -11864,6 +11882,13 @@ std::uint8_t PvpCopyOfLife(CoopPuppet::Guest& guest, std::uint64_t life) {
         }
     }
     return 0;
+}
+
+bool OwnsEnemy(std::uint64_t address) {
+    if (address == 0) return false;
+    OwnedEnemies& oe = TheOwnedEnemies();
+    std::lock_guard lock(oe.mutex);
+    return oe.actors.contains(address);
 }
 
 bool OurHitOnCopy(CoopPuppet::Guest& guest, std::uint64_t attacker, const std::array<float, 3>& attacker_at) {
