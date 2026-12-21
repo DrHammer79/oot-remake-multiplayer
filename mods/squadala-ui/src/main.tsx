@@ -368,7 +368,7 @@ function QuestionView({ text }: { text: string }): UiNode {
 function PictureView({ picture }: { picture: Picture | undefined }): UiNode {
   if (!picture || picture.live || picture.shapes.length === 0) return null;
   return (
-    <Canvas style={s.picture} onDraw={(d) => {
+    <Canvas style={[s.picture, s.keep]} onDraw={(d) => {
       for (const shape of picture.shapes) {
         const points = shapePoints(shape, PICTURE_SIZE);
         if (!points) continue;
