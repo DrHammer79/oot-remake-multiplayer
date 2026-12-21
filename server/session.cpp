@@ -673,6 +673,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
       const std::string name = connections_.at(*idle).nickname;
       const std::uint64_t minutes = (now_us - game_active_at(*idle)) / 60'000'000;
       ++stats_.idle_taken_out;
+      say_to(*idle, "you were taken out: idle for " + std::to_string(minutes) + " minutes, and the game is full");
       send(*idle, kChannelSession, Refused{RefuseReason::kicked});
       actions_.push_back(DisconnectAction{*idle});
       remove_player(*idle, LeaveReason::kicked, now_us, "idle in a full game: " + hello.nickname + " gets the seat");
@@ -1891,6 +1892,8 @@ void Session::mods_gate_check(std::uint64_t now_us) {
     const auto it = connections_.find(cid);
     if (it == connections_.end()) continue;
     ++stats_.mods_differ;
+    say_to(cid, "your mods still differ from the host's after " + std::to_string(config_.mods_grace_us / 1'000'000) +
+                    " s (public game)");
     send(cid, kChannelSession, Refused{RefuseReason::mods_differ});
     actions_.push_back(DisconnectAction{cid});
     remove_player(cid, LeaveReason::kicked, now_us,
@@ -5557,8 +5560,10 @@ std::optional<LobbyResultCode> Session::apply_lobby(const LobbyAction& a, std::o
       // others get PLAYER_LEFT from remove_player).
       send(*t.parent, kChannelSession, PlayerLeft{t.number, LeaveReason::kicked});
     } else {
-      // REFUSED first, so the game knows not to join again, then the close;
-      // the others get PLAYER_LEFT, kicked.
+      // fix-kick-loop-0152: the game taken out is told by whom and why first (its log and chat line name the cause;
+      // before, only the others were told, after it was out). Then REFUSED, so the game knows not to join again,
+      // then the close; the others get PLAYER_LEFT, kicked.
+      say_to(*target, std::string(ban ? "you were banned by " : "you were kicked by ") + by);
       send(*target, kChannelSession, Refused{ban ? RefuseReason::banned : RefuseReason::kicked});
       actions_.push_back(DisconnectAction{*target});
     }

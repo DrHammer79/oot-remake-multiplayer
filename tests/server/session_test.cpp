@@ -8374,7 +8374,10 @@ TEST_CASE("lobby: a kicked player is told, closed, reported as kicked, and may j
   h.join(3, "Saria");
   h.clear();
   h.receive(1, LobbyAction{LobbyActionKind::kick, 2}, kChannelSession);
-  CHECK(only_message_to<Refused>(h, 2) == Refused{RefuseReason::kicked});
+  const std::vector<Chat> told = all_to<Chat>(h, 2);  // fix-kick-loop-0152: the line comes first
+  REQUIRE(told.size() == 1);
+  CHECK(told.front().text.rfind("you were kicked by ", 0) == 0);
+  CHECK(all_to<Refused>(h, 2) == std::vector<Refused>{Refused{RefuseReason::kicked}});
   CHECK(was_dropped(h, 2));
   CHECK(all_to<PlayerLeft>(h, 3) == std::vector<PlayerLeft>{PlayerLeft{2, LeaveReason::kicked}});
   CHECK(all_to<LobbyResult>(h, 1) ==
@@ -8398,7 +8401,10 @@ TEST_CASE("lobby: a banned player's name and address are refused until the sessi
   h.join(2, "Zelda", kHome);
   h.clear();
   h.receive(1, LobbyAction{LobbyActionKind::ban, 2}, kChannelSession);
-  CHECK(only_message_to<Refused>(h, 2) == Refused{RefuseReason::banned});
+  const std::vector<Chat> told = all_to<Chat>(h, 2);  // fix-kick-loop-0152: the line comes first
+  REQUIRE(told.size() == 1);
+  CHECK(told.front().text.rfind("you were banned by ", 0) == 0);
+  CHECK(all_to<Refused>(h, 2) == std::vector<Refused>{Refused{RefuseReason::banned}});
   CHECK(was_dropped(h, 2));
   CHECK(h.session.player_count() == 1);
   // The same name from elsewhere, any case: refused.
@@ -14572,6 +14578,20 @@ TEST_CASE("automod: a flood of refused host-only messages gets the game kicked b
   CHECK(all_to<Refused>(h, 2).front().reason == RefuseReason::kicked);
   h.clear();
   CHECK(join_relayed(h, 4, "Grief2", 4, 40002) == Refused{RefuseReason::kicked});  // held out
+}
+
+TEST_CASE("fix-kick-loop-0152: the game the server kicks is told why, not only the others") {
+  Harness h(public_config());
+  fake_relay(h);
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));
+  REQUIRE_FALSE(join_relayed(h, 2, "Grief", 2, 40001));
+  h.clear();
+  for (int i = 0; i < 20; ++i) h.receive(2, BossAlive{0, 0x0020, 0x0020}, kChannelProgress);
+  h.run(250'000);
+  REQUIRE(h.session.player_count() == 1);
+  CHECK(said(h, 2, "you were kicked by the server (too many refused host-only messages)"));
+  REQUIRE_FALSE(all_to<Refused>(h, 2).empty());
+  CHECK(all_to<Refused>(h, 2).front().reason == RefuseReason::kicked);
 }
 
 TEST_CASE("automod: refusals spread out over minutes, or in a private game, kick nobody") {

@@ -4242,15 +4242,20 @@ private:
             // Issue 143: what the link looked like, so a report tells a
             // firewall or VPN (nothing heard for seconds) from a slow line.
             LOG_WARNING(Core,
-                        "coop: connection lost; reconnecting (nothing from the server for {} ms, "
+                        "coop: connection lost; reconnecting (drop reason {}, nothing from the server for {} ms, "
                         "round trip {} ms, loss {}%, datagram {} bytes, largest message sent {} "
                         "bytes, ENet waiting {} bytes, lost fragment bytes taken off its count {})",
-                        event.link.quiet_ms, event.link.round_trip_ms, event.link.loss_percent,
+                        static_cast<int>(event.drop_reason), event.link.quiet_ms, event.link.round_trip_ms, event.link.loss_percent,
                         event.link.mtu, event.link.largest_sent, event.link.waiting_bytes,
                         event.link.mended_bytes);
             break;
         case EventKind::player_joined:
             LOG_INFO(Core, "coop: player {} '{}' joined", event.player, event.nickname);
+            break;
+        case EventKind::chat:
+            // fix-kick-loop-0152: the server's own lines (a kick and its reason, a vote, the mods gate) in the log too,
+            // so a report of "kicked over and over" shows who took the game out and why.
+            if (event.player == 0) LOG_INFO(Core, "coop: server said: {}", event.text);
             break;
         case EventKind::player_left:
             LOG_INFO(Core, "coop: player {} '{}' left", event.player, event.nickname);

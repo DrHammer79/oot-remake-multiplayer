@@ -974,9 +974,13 @@ void Client::on_connected_message(proto::Message message, std::uint8_t channel) 
 
   // The Lobby (protocol 11): the host took us out. The server closes the
   // connection next; we stop here and do not join again by ourselves.
+  // fix-kick-loop-0152: the mods gate's REFUSED mods_differ also comes after WELCOME (a public game, at the end of
+  // the grace). Ignored before, the close that follows started a rejoin, let in again, refused again 20 s later:
+  // kicked and joining over and over. It stops too; the game matches the host's mods at the title (coop_mod_share).
   if (const auto* refused = std::get_if<proto::Refused>(&message);
       refused && (refused->reason == proto::RefuseReason::kicked ||
-                  refused->reason == proto::RefuseReason::banned)) {
+                  refused->reason == proto::RefuseReason::banned ||
+                  refused->reason == proto::RefuseReason::mods_differ)) {
     if (peer_ != nullptr) {
       enet_peer_disconnect_now(peer_, 0);
       peer_ = nullptr;

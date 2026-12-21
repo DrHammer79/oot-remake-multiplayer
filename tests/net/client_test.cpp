@@ -835,6 +835,23 @@ TEST_CASE("client: kicked or banned by the host after WELCOME, it stops and does
   }
 }
 
+TEST_CASE("fix-kick-loop-0152: the mods gate's REFUSED after WELCOME stops the client: no rejoin loop") {
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  welcome_client(client, server);
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+  server.send(proto::Refused{proto::RefuseReason::mods_differ}, proto::kChannelSession);
+  REQUIRE(wait_event(client, server, events, EventKind::refused));
+  CHECK(events.all[*events.find(EventKind::refused)].refuse_reason == proto::RefuseReason::mods_differ);
+  CHECK(client.state() == State::refused);
+  // Well past the first retry delay: no second attempt (before: let in again, refused again, over and over).
+  pump(client, server, [] { return false; }, 400);
+  CHECK(server.connects == 1);
+  CHECK(events.count(EventKind::disconnected) == 0);
+}
+
 TEST_CASE("client: another REFUSED after WELCOME is still ignored") {
   FakeServer server;
   Client client(config_for(server));
