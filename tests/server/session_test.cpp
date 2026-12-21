@@ -5643,6 +5643,16 @@ TEST_CASE("fix-trial-down-adult-0152: a load that ends in the scene it began in 
     CHECK(messages_to<ObjectSpawn>(h, 2).empty());  // nothing alive in Field
     CHECK(h.session.stats().same_scene_reloads == 0);
   }
+  SUBCASE("a load into another scene whose status ends before the new scene is named: no reload counted") {
+    // The sampler sends the cleared status just before the first sample of the new scene.
+    h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+    h.receive(2, PlayerStatus{0, 0}, kChannelSession);
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    CHECK(messages_to<ObjectSpawn>(h, 2).empty());  // nothing alive in Field
+    CHECK(h.session.stats().same_scene_reloads == 0);
+    h.receive(2, present_in("BarinadeStage", {}), kChannelOwnership);  // back: the entry's replay, once
+    CHECK(messages_to<ObjectSpawn>(h, 2).size() == 1);
+  }
   SUBCASE("other status bits (a pause) are no load") {
     h.receive(2, PlayerStatus{0, status::paused}, kChannelSession);
     h.receive(2, PlayerStatus{0, 0}, kChannelSession);

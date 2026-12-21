@@ -1350,6 +1350,7 @@ class Session {
     // its game forget every copy, but no scene change tells the server: its spawns are replayed as for an entry.
     std::string load_scene;
     bool loading_seen = false;
+    bool reload_pending = false;  // its load ended; set_scene judges the first scene it names after it
     std::uint64_t owners_told_at = 0;
     // Its latest FISH_LURE (issue 151): each fish it has loaded and how near
     // its own lure is; lures_at 0: none yet.
