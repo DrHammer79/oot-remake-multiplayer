@@ -645,9 +645,9 @@ TEST_CASE("boss aim C1: the pick is kept through an attack, chosen anew between 
     auto pick = p.Choose(kBoss, boss, c, {}, hold.Held(kBoss, t, kSlam));
     REQUIRE(pick);
     CHECK(pick->player == 2);
-    // In the attack: our Link walks right up to her, and hits her: she stays on P2.
+    // In the attack: our Link walks up to 4 m (nearer, but past kCloseM), and hits her: she stays on P2.
     t += CoopBossAim::kAttackWindowUs;
-    c[0].at[0] = 1.0f;
+    c[0].at[0] = 4.0f;
     CoopBossAim::Mood hit;
     hit.hitter = 0;
     REQUIRE(hold.Held(kBoss, t, kSlam));
@@ -662,7 +662,7 @@ TEST_CASE("boss aim C1: the pick is kept through an attack, chosen anew between 
         pick = p.Choose(kBoss, boss, w, {}, true);
         REQUIRE(pick);
         CHECK(pick->player == 0);
-        pick = p.Choose(kBoss, boss, c, {}, false);  // back on land, nearer rule again: our Link (1 m)
+        pick = p.Choose(kBoss, boss, c, {}, false);  // back on land, nearer rule again: our Link (4 m)
         REQUIRE(pick);
         CHECK(pick->player == 0);
         c[0].at[0] = 10.0f;
@@ -720,7 +720,7 @@ TEST_CASE("boss aim gate: no new target mid-attack, none against the game's own 
     CHECK(gate.Judge(kBoss, t, {kP2, kP2, false, false}) == V::none);
 }
 
-TEST_CASE("boss aim gate: the game's own node choosing again is never fought (the old put-back wrote 4 a second)") {
+TEST_CASE("boss aim gate: the game's own node choosing again is put back once, never 4 a second") {
     using CoopBossAim::TargetGate;
     using V = TargetGate::Verdict;
     constexpr std::uint64_t kLink = 0xA0, kP2 = 0xB0;
@@ -752,15 +752,21 @@ TEST_CASE("boss aim gate: the game's own node choosing again is never fought (th
         t += 16'666;
         if (f == 2) current = kLink;  // the game's own node chooses our Link
         const auto v = gate.Judge(kBoss, t, {kP2, current, false, false});
-        if (v == V::set) {
+        if (v == V::set || v == V::reassert) {
             gate.Did(kBoss, kP2, t);
             ++sets;
             current = kP2;
         }
     }
-    CHECK(sets == 1);
+    // fix-boss-target-t1b-0151: the first Set, then one re-set the frame after the game's write (f == 3).
+    CHECK(sets == 2);
     CHECK(gate.GameChoices() == 1);
-    // The idle keeper's same-actor re-set waits for the gate too (never mid-attack).
+    CHECK(gate.Reasserts(kBoss) == 1);
+    // The idle keeper's same-actor re-set waits for the gate too (never mid-attack). The game chooses our Link again
+    // and the policy now wants our Link too: no reassert, the dwell from that write holds first.
+    t += 16'666;
+    CHECK(gate.Judge(kBoss, t, {kLink, kLink, false, false}) == V::none);
+    CHECK(gate.Judge(kBoss, t, {kLink, kLink, false, true}) == V::held_dwell);
     t += CoopBossAim::kGateDwellUs;
     CHECK(gate.Judge(kBoss, t, {kLink, kLink, true, true}) == V::held_attack);
     CHECK(gate.Judge(kBoss, t, {kLink, kLink, false, true}) == V::set);
@@ -802,4 +808,105 @@ TEST_CASE("boss aim T1: candidates from sampled places keep a swinging player pi
     // Unfightable (downed, away) or no body to aim at: no candidate.
     CHECK_FALSE(CoopBossAim::FromPlace(1, true, p1).has_value());
     CHECK_FALSE(CoopBossAim::FromPlace(1, false, std::nullopt).has_value());
+}
+
+TEST_CASE("boss aim T1b: a player who comes within 3 m takes the pick at once, held or hit") {
+    const proto::Vec3 boss{0, 0, 0};
+    // P1 picked at 12 m; P2 enters at 2.5 m in an attack (hold) and while P1 is the hitter: P2 is the pick now.
+    for (const bool hold : {false, true}) {
+        Policy p;
+        std::vector<Candidate> c{At(1, 12.0f)};
+        auto pick = p.Choose(kBoss, boss, c);
+        REQUIRE(pick);
+        CHECK(pick->player == 1);
+        CHECK_FALSE(pick->close);
+        c.push_back(At(2, 2.5f));
+        CoopBossAim::Mood mood;
+        mood.hitter = std::uint8_t{1};
+        pick = p.Choose(kBoss, boss, c, mood, hold);
+        REQUIRE(pick);
+        CHECK(pick->player == 2);
+        CHECK(pick->changed);
+        CHECK(pick->close);
+        // A third player nearer still, also within 3 m: P2 stays (no swapping between two close players).
+        c.push_back(At(3, 1.0f));
+        pick = p.Choose(kBoss, boss, c, {}, hold);
+        REQUIRE(pick);
+        CHECK(pick->player == 2);
+        CHECK_FALSE(pick->changed);
+        CHECK_FALSE(pick->close);  // a kept pick waits for the gate (only the close rule's new pick skips it)
+    }
+    // Not fit (downed, away: not ok) or past 3 m: no override, the hold keeps P1.
+    Policy p;
+    std::vector<Candidate> c{At(1, 12.0f)};
+    REQUIRE(p.Choose(kBoss, boss, c));
+    c.push_back(At(2, 2.5f, false));
+    c.push_back(At(3, 3.5f));
+    const auto pick = p.Choose(kBoss, boss, c, {}, true);
+    REQUIRE(pick);
+    CHECK(pick->player == 1);
+    // The gate lets a new close pick in mid-attack and within the dwell; a far one waits.
+    using CoopBossAim::TargetGate;
+    using V = TargetGate::Verdict;
+    constexpr std::uint64_t kP1 = 0xA0, kP2 = 0xB0;
+    TargetGate gate;
+    REQUIRE(gate.Judge(kBoss, 1'000, {kP1, 0xC0, false, false}) == V::set);
+    gate.Did(kBoss, kP1, 1'000);
+    CHECK(gate.Judge(kBoss, 17'000, {kP2, kP1, true, false, false}) == V::held_attack);
+    CHECK(gate.Judge(kBoss, 33'000, {kP2, kP1, true, false, true}) == V::set);
+    gate.Did(kBoss, kP2, 33'000);
+    CHECK(gate.Judge(kBoss, 49'000, {kP2, kP2, true, false, true}) == V::none);
+}
+
+TEST_CASE("boss aim T1b: slot 0 overwritten by the game -> exactly one re-set the next frame, none when it matches") {
+    using CoopBossAim::TargetGate;
+    using V = TargetGate::Verdict;
+    constexpr std::uint64_t kLink = 0xA0, kP2 = 0xB0;
+    TargetGate gate;
+    std::uint64_t t = 1'000'000;
+    REQUIRE(gate.Judge(kBoss, t, {kP2, kLink, false, false}) == V::set);
+    gate.Did(kBoss, kP2, t);
+    // It matches: nothing to do, frame after frame.
+    for (int f = 0; f < 30; ++f) {
+        t += 16'666;
+        CHECK(gate.Judge(kBoss, t, {kP2, kP2, false, false}) == V::none);
+    }
+    CHECK(gate.Reasserts(kBoss) == 0);
+    // The game's perception puts our Link back: one re-set, then it matches again.
+    int resets = 0;
+    std::uint64_t current = kLink;
+    for (int f = 0; f < 30; ++f) {
+        t += 16'666;
+        if (gate.Judge(kBoss, t, {kP2, current, false, false}) == V::reassert) {
+            gate.Did(kBoss, kP2, t);
+            ++resets;
+            current = kP2;
+        }
+    }
+    CHECK(resets == 1);
+    CHECK(gate.Reasserts(kBoss) == 1);
+    // The game writing back every frame (the old put-back fought it 4 times a second): at most one re-set a second,
+    // and none mid-attack.
+    resets = 0;
+    t += CoopBossAim::kReassertUs;
+    bool landed = false;  // our Set shows in slot 0 for one frame, then the game writes our Link back
+    for (int f = 0; f < 60; ++f) {
+        t += 16'666;
+        const auto v = gate.Judge(kBoss, t, {kP2, landed ? kP2 : kLink, f < 10, false});
+        landed = false;
+        if (f < 10) CHECK(v == V::held_attack);
+        if (v == V::reassert) {
+            gate.Did(kBoss, kP2, t);
+            ++resets;
+            landed = true;
+        }
+    }
+    CHECK(resets == 1);
+    CHECK(gate.Reasserts(kBoss) == 2);
+    // A pick of the game's own body: no reassert (the game's choice is our pick too).
+    TargetGate g2;
+    REQUIRE(g2.Judge(kBoss, 1'000, {kP2, kLink, false, false}) == V::set);
+    g2.Did(kBoss, kP2, 1'000);
+    CHECK(g2.Judge(kBoss, 17'000, {kLink, kLink, false, false}) == V::none);
+    CHECK(g2.Reasserts(kBoss) == 0);
 }
