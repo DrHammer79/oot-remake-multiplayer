@@ -300,7 +300,7 @@ inline constexpr std::array kRows{
         .partner_a = "nayrus_ward", .partner_b = "megaton_tremor", .proof = "A4, N1", .aim = Aim::at_link,
         .trial = true, .ward_ms = Levels{3000}, .look = "ShockWave_Ground", .on_ward_hit = true,
         .ward_every_ms = Levels{12000},
-        .caption = "A {ward} ward every {every} that quakes when hit"},
+        .caption = "A {ward} ward every {every}, quakes when hit"},
     Row{.id = "forest_ambush", .name = "Forest Ambush", .kind = Kind::combo, .max_level = 1, .block = Block::make,
         .thing = "Item_DekuNut", .cooldown_ms = Levels{5000}, .count = Levels{10}, .pct = Levels{200},
         .partner_a = "nut_burst", .partner_b = "bomb_bloom", .proof = "A4, N2", .aim = Aim::ring, .trial = true,
@@ -347,7 +347,7 @@ inline constexpr std::array kRows{
         .thing = "PlayerShockWave", .cooldown_ms = Levels{2400}, .count = Levels{2}, .pct = Levels{200},
         .partner_a = "megaton_tremor", .partner_b = "ice_arrow", .proof = "A4, N1 + the frozen read",
         .aim = Aim::at_link, .stagger_ms = 400, .trial = true, .look = "ShockWave_Ground", .frozen_pct = 400,
-        .caption = "{n} ground waves every {cd}; frozen foes take {frozen}"},
+        .caption = "{n} waves every {cd}; {frozen} to frozen foes"},
     // design-rogue-item-upgrades-0144 (appendix A2): the item rows, appended last (no id above moves). Every number is
     // the appendix's CHOICE (balance). LIVE: the on-hit blocks P1a proves by code (scale, make); TRIAL: a row whose
     // proof is open (U10 / U1: a condition started by its request bit; U2: a hit the game counts 0; N1: the arsenal's
