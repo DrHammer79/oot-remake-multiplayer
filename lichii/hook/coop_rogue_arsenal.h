@@ -163,8 +163,8 @@ struct Row {
     // is not 1), {pct} pct as "150%", {+pct} pct - 100 as "+50%", {amt} amount, {amt_s} amount ms in s, {+amt} amount -
     // 100 as "+5%", {less} 100 - amount as "10%", {cut} 1000 - amount thousandths as "8%" ({cut_opt}: ", their timers
     // -N%" or nothing), {qh} amount quarter hearts, {hearts} amount hearts, {reach} amount dm in m, {ward} ward_ms in s
-    // ({ward_opt}: ", then a N s ward" or nothing), {every} ward_every_ms in s, {frozen} frozen_pct as "400%". An item
-    // row's caption is plain words: AboutOf adds its on-hit numbers.
+    // ({ward_opt}: ", then a N s ward" or nothing), {every} ward_every_ms in s, {frozen} frozen_pct as "400%", {nth}
+    // every_nth as "10". An item row's caption is plain words: AboutOf adds its on-hit numbers.
     std::string_view caption{};
     // design-rogue-weapon-upgrades-0144 W2: an effect row (item Item::effect) names the weapon row of this table whose
     // made actors' hits it acts on (OnMadeHit). Never on any other row; an item row's own bomb is never a weapon row's
@@ -314,11 +314,11 @@ inline constexpr std::array kRows{
         .block = Block::vitals, .thing = "Healing_HP", .cooldown_ms = Levels{4000}, .partner_a = "fairys_favor",
         .partner_b = "great_fairys_gift", .live = true, .proof = "A4 (facts 6, 7, 10)", .amount = Levels{1},
         .ward_ms = Levels{500},
-        .caption = "Heals {qh} every {cd}"},
+        .caption = "Heals {qh} every {cd}, {ward} ward"},
     Row{.id = "embrace", .name = "Great Fairy's Embrace", .kind = Kind::combo, .max_level = 1,
         .block = Block::vitals, .thing = "Healing_HP_Full", .partner_a = "fairys_favor", .partner_b = "heart_vessel",
         .live = true, .proof = "A4 (facts 6-8, 10)", .amount = Levels{6}, .ward_ms = Levels{3000},
-        .caption = "A killing blow leaves Link at 3 hearts"},
+        .caption = "Once a wave a killing blow leaves 3 hearts"},
     // P2c: goddess_wrath, iron_hide (shatter and its partner ice_arrow: at the end of the table, so no id above moves).
     Row{.id = "goddess_wrath", .name = "Wrath of the Three", .kind = Kind::combo, .max_level = 1,
         .block = Block::make, .thing = "ExpandFireField", .cooldown_ms = Levels{1500}, .count = Levels{1},
@@ -329,7 +329,7 @@ inline constexpr std::array kRows{
     Row{.id = "iron_hide", .name = "Iron Knuckle's Hide", .kind = Kind::combo, .max_level = 1, .block = Block::scale,
         .pct = Levels{230}, .partner_a = "fortitude", .partner_b = "might", .live = true, .proof = "A4 (fact 8)",
         .amount = Levels{40}, .every_nth = 10,
-        .caption = "Hits {+pct}, Link takes {less} less"},
+        .caption = "Hits {+pct}, hurt -{less}, 1 in {nth} blocked"},
     // P2c shatter (DESIGN QUESTION rogue-arsenal answered 08:17 UTC 12-16, build-rogue-arsenal-a4-0144). Appended last:
     // the levelup ids are the index + 1, so every row above keeps its id.
     //   ice_arrow: the granted Ice Arrow item as a row of this table (design fact 15: elemental arrows stay REAL ITEMS
