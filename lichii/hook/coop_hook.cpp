@@ -1456,6 +1456,15 @@ public:
             if (view.scene) {
                 hold_scene_ = *view.scene;
             }
+#ifdef COOP_HOOKSHOT
+            if (CoopSave::OnTitle()) {
+                // fix-owner-deku-blocks-resync-0152: on the title the visit ends, also when the save loads back into
+                // the same scene (the room loads again): another player's room results are asked and set anew there.
+                // Before, the visit went on through the load, so a result not set before it was never tried again.
+                event_result_.Leave();
+                live_decider_.Leave();
+            }
+#endif
             const bool link = !no_link_since_ || view.at - *no_link_since_ < kHoldRelease;
             const std::optional<std::string> scene =
                 hold_scene_.empty() ? std::nullopt : std::optional<std::string>(hold_scene_);
@@ -1759,6 +1768,12 @@ public:
                                "goes back into our game, nothing of it is reset (row 360)");
             }
             CoopTime::SaveLoaded(report.server_now_us);  // issue 159
+            if (report.save_load_retry) {
+                // fix-owner-deku-blocks-resync-0152: Game Over's Try Again reloads the room with no title between: a
+                // new visit too (the title's own is ended above, on the title).
+                event_result_.Leave();
+                live_decider_.Leave();
+            }
             if (report.hosting) heart_check_.Arm();  // rows 514/515: our own load (Try Again too): check again
             // Row 63: a loaded race save gets our race back, then keeps it. Another save (the player's own, still
             // in the game at the title) is never read into the race.
