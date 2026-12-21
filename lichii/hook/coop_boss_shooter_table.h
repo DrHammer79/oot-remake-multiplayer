@@ -135,6 +135,7 @@ struct Counts {
     std::uint64_t before_list_kept = 0;  // a copy's own record from before the owner's list, kept awake as an orphan
     std::uint64_t body_made = 0;      // of `made`: built from the owner's body (component 39)
     std::uint64_t body_carried = 0;   // of `own_carried`: with the owner's plain words (its way)
+    std::uint64_t reflect_unmade = 0;  // design-boss-rally-0151 P-A: an owner's reflect call not made here yet
 };
 
 // A game's own call as phase 0 saw it, for phase 1 (same thread).

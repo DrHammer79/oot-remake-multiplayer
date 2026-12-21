@@ -3235,6 +3235,14 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
     }
     return;
   }
+  if (d.cause == static_cast<std::uint8_t>(protocol::DamageCause::rally_return)) {
+    // design-boss-rally-0151 P-A: a rally ball sent back on a copy. Only a notice to the fight owner, whose game decides
+    // it: no hit, no stun, no hand-over, no fight mark.
+    send(*o.owner, kChannelOwnership, d);
+    ++stats_.relayed;
+    ++stats_.damage_relayed;
+    return;
+  }
   send(*o.owner, kChannelOwnership, d);
   ++stats_.relayed;
   ++stats_.damage_relayed;
