@@ -2282,6 +2282,8 @@ def carry_in_place(game, mod, target):
         for ctx in CARRY_CONTEXT:
             lo, hi = max(0, a - ctx), min(len(game), b + ctx)
             needle = game[lo:hi]
+            if game.find(needle) != lo or game.find(needle, lo + 1) >= 0:
+                continue   # (not one place in the game's own either: a wider context, never the wrong twin)
             at = src.find(needle)
             if at < 0:
                 return None
