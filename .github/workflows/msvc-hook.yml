@@ -99,6 +99,16 @@ jobs:
             -DFETCHCONTENT_SOURCE_DIR_MONOCYPHER="$(pwd -W)/.deps/monocypher" \
             -DFETCHCONTENT_SOURCE_DIR_SPEEXDSP="$(pwd -W)/.deps/speexdsp"
           cmake --build build --target hookshot_coop coop_server --parallel
+      # test-all-boss-0151 only (never for a PR): keep the module for a lane run
+      - name: Upload the module (test branch)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: hookshot-coop-windows-x64
+          path: |
+            build/**/hookshot_coop.dll
+            build/**/hookshot_coop.pdb
+            build/**/coop_server.exe
+          retention-days: 3
       - name: sccache stats
         if: always()
         run: sccache --show-stats
