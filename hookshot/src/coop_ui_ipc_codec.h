@@ -92,6 +92,9 @@ struct PageExtra {
     std::vector<std::uint8_t> tint;              // each row's colour (coop_menu_tint.h); a row past the end: 0
     std::array<std::uint32_t, 16> player_rgb{};  // tint 1..16's colour, 0xRRGGBB (the player's name colour)
     bool end = false;                            // open at the rows' end and follow it (the chat)
+    // The typing row's whole text (CoopPauseMenu::View::field): the page's `field`. nullopt: the row's value less
+    // its "_" cursor.
+    std::optional<std::string> field;
 };
 // A page with `end` over this many bytes loses its OLDEST history first (design-menu-ux 3.3): its leading HEADING and
 // NOTE rows, a message at a time (a name row and the untinted text rows under it), never a row that can be selected.
