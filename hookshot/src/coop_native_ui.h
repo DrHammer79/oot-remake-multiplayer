@@ -511,6 +511,10 @@ private:
     };
     std::array<WidePane, 2> wide_{};     // T_Text_00, W_Bg_00
     std::uint64_t wide_screen_ = 0;      // the screen they were looked for on (0: not yet)
+    // Kept across screens (review on top): the sizes the game gave them first, and the wide sizes we set. A banner
+    // found again (after a load: no screen, then the same object back) still at our wide size takes its own size from
+    // here, never the wide one, so it is not widened twice and the game's own line gets its real size back.
+    std::array<float, 2> own_w_{}, set_w_{};
     bool wide_found_ = false, widened_ = false, wide_failed_ = false;
     bool up_ = false, page_ = false;
     bool closed_ = false;      // our close asked since the last open (a shut after it is ours, not the game's)

@@ -985,25 +985,35 @@ bool Banner::FindWide(Game& game, std::uint64_t screen) {
     // (the text pane first: no game memory taken for a banner whose line has no size of its own)
     if (!text || *text == 0 || !game.Read(*text + addr::kPaneSizeAt, t, sizeof t) || !(t[0] > 100.0f) ||
         !(t[0] < kPicture) || !(t[1] > 0.0f)) {
+        g_banner_wide = false;   // (this banner's line: the game's width)
         std::lock_guard lock(g_stats_mutex);
         AddLine("wide line: T_Text_00 not found with a size (the line stays " + std::to_string(kBannerWidth) + ")");
         return false;
     }
     if (g_wide_block == 0) {
         const auto block = game.Call(game.At(addr::kMalloc), {32, 0, 0, 0, 0});
-        if (!block || *block == 0 || !game.Write(*block, kFrameName, sizeof kFrameName)) return false;
+        if (!block || *block == 0 || !game.Write(*block, kFrameName, sizeof kFrameName)) {
+            g_banner_wide = false;
+            return false;
+        }
         g_wide_block = *block;
     }
     const auto frame = game.Call(game.At(addr::kPaneByName), {layout, g_wide_block, 0, 0, 0});
     float f[2] = {};
     if (!frame || *frame == 0 || *frame == *text || !game.Read(*frame + addr::kPaneSizeAt, f, sizeof f) ||
         !(f[0] > 100.0f) || !(f[0] < kPicture) || !(f[1] > 0.0f)) {
+        g_banner_wide = false;
         std::lock_guard lock(g_stats_mutex);
         AddLine("wide line: W_Bg_00 not found with a size (the line stays " + std::to_string(kBannerWidth) + ")");
         return false;
     }
-    wide_[0] = {*text, t[0], t[1]};
-    wide_[1] = {*frame, f[0], f[1]};
+    // Still at the wide size we set (the same banner object back after a load): its own size is the one seen first.
+    const float own_t = (set_w_[0] > 0.0f && t[0] == set_w_[0]) ? own_w_[0] : t[0];
+    const float own_f = (set_w_[1] > 0.0f && f[0] == set_w_[1]) ? own_w_[1] : f[0];
+    widened_ = own_t != t[0] || own_f != f[0];   // (so Narrow gives it back for the game's own line)
+    wide_[0] = {*text, own_t, t[1]};
+    wide_[1] = {*frame, own_f, f[1]};
+    own_w_ = {own_t, own_f};
     wide_found_ = true;
     g_banner_wide = true;
     return true;
@@ -1015,6 +1025,7 @@ void Banner::Widen(Game& game, std::uint64_t screen) {
                                   kPicture);
     const float frame_w = std::min(wide_[1].w + (text_w - wide_[0].w), 0.95f * kPicture);
     const std::array<float, 2> want{text_w, frame_w};
+    set_w_ = want;
     bool changed = false;
     for (std::size_t k = 0; k < wide_.size(); ++k) {
         float now = 0.0f;

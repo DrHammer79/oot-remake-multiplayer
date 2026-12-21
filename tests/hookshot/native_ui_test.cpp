@@ -1184,6 +1184,12 @@ TEST_CASE("native ui: a line of ours goes across the screen on the widened banne
             CHECK(w.g.Get<float>(kFrame + ui::addr::kPaneSizeAt) == doctest::Approx(1880.0f + tw - 2100.0f));
             CHECK(w.g.Get<float>(kFrame + ui::addr::kPaneSizeAt) <= 0.95f * 3840.0f);
             CHECK(w.g.Get<float>(kFrame + ui::addr::kPaneSizeAt + 4) == 136.0f);   // (the height its own)
+            // A load while ours is wide (no banner screen), then the same banner object back: the panes still at our
+            // wide size are not taken as their own (review on top): the game's own line still gets 2100 / 1880 back.
+            const auto vt = w.g.Get<std::uint64_t>(kBanner);
+            w.g.Put<std::uint64_t>(kBanner, 0);
+            b.Step(w.g, w.ring, std::nullopt, 1050);
+            w.g.Put<std::uint64_t>(kBanner, vt);
             // The game's own line takes the banner: its own sizes back.
             w.g.Put<std::uint64_t>(kBox + ui::addr::kBoxText, 0x12345678);
             b.Step(w.g, w.ring, std::nullopt, 1100);
