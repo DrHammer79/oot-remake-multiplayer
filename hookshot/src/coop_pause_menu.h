@@ -375,6 +375,11 @@ struct View {
     // design-menu-ux 3.4.3: open at the END of the rows and stay there while rows are added, unless the player scrolled
     // (the chat). The v4 window's `page` field `end` (G6); the native list windows the rows itself (CoopLobbyTab).
     bool end = false;
+    // The typing row's whole text, for a real text field (the v4 window's TextInput, which sends back all it holds):
+    // the row's value is what the native list draws (the text's end, "..." before it, and a "_" cursor), so a field
+    // filled from it would send that back as the text (owner-rando-settings-string-too-long-0152). nullopt: the
+    // window takes the row's value less its "_".
+    std::optional<std::string> field;
 };
 
 class Menu {
