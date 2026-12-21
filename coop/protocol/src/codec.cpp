@@ -1318,6 +1318,17 @@ void write_object_state(const ObjectState& s, Writer& w) {
       }
     });
   }
+  const auto has_kind = [](const BossAimHit& h) { return h.kind.has_value(); };
+  if (s.aim && std::any_of(s.aim->hits.begin(), s.aim->hits.end(), has_kind)) {
+    component(ObjectComponent::aim_kinds, [&] {  // fix-boss-target-t2-0151
+      w.u8(static_cast<std::uint8_t>(std::count_if(s.aim->hits.begin(), s.aim->hits.end(), has_kind)));
+      for (const BossAimHit& h : s.aim->hits) {
+        if (!h.kind) continue;
+        w.u32(h.seq);
+        for (const std::uint32_t word : *h.kind) w.u32(word);
+      }
+    });
+  }
   if (s.ask) {
     component(ObjectComponent::ask, [&] { w.u32(s.ask->seq); });  // design-boss-event-flag-0142 P1
   }
@@ -2661,6 +2672,9 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       }
       return Error::none;
     }
+    case ObjectComponent::aim_kinds:  // read_object_state reads it (it needs component 35's hits)
+      known = false;
+      return Error::none;
     case ObjectComponent::anim_plays: {  // design-boss-copy-smooth-0151 S1
       std::uint8_t count = 0;
       COOP_READ(c.u8(count));
@@ -2805,6 +2819,8 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
 Error read_object_state(Reader& r, ObjectState& s) {
   s = ObjectState{};
   std::uint64_t seen = 0;  // bit per known component id (32, part_orders, is the first over 31)
+  // fix-boss-target-t2-0151: component 42's kinds, put on component 35's hits once both are read (any order).
+  std::vector<std::pair<std::uint32_t, std::array<std::uint32_t, kStrikeKindWords>>> aim_kinds;
   while (r.left() > 0) {
     std::uint16_t id = 0;
     std::uint16_t length = 0;
@@ -2815,6 +2831,24 @@ Error read_object_state(Reader& r, ObjectState& s) {
     const bool may_be_known = id >= 1 && id <= 63;
     if (may_be_known && (seen & (std::uint64_t{1} << id))) return Error::duplicate_component;
     Reader c(data);
+    if (id == static_cast<std::uint16_t>(ObjectComponent::aim_kinds)) {
+      std::uint8_t count = 0;
+      if (!c.u8(count)) return Error::bad_length;
+      if (count == 0 || count > kMaxBossAimHits) return Error::bad_value;
+      std::uint32_t before = 0;
+      for (std::uint8_t i = 0; i < count; ++i) {
+        auto& [seq, kind] = aim_kinds.emplace_back();
+        if (!c.u32(seq)) return Error::bad_length;
+        for (std::uint32_t& word : kind) {
+          if (!c.u32(word)) return Error::bad_length;
+        }
+        if (seq == 0 || seq <= before) return Error::bad_value;
+        before = seq;
+      }
+      if (c.left() != 0) return Error::bad_length;
+      seen |= std::uint64_t{1} << id;
+      continue;
+    }
     bool known = false;
     const Error e = decode_component(static_cast<ObjectComponent>(id), c, s, known);
     if (!known) continue;  // unknown component: skipped by its length
@@ -2825,6 +2859,15 @@ Error read_object_state(Reader& r, ObjectState& s) {
   }
   if (!(seen & (std::uint64_t{1} << static_cast<unsigned>(ObjectComponent::time)))) {
     return Error::missing_component;
+  }
+  if (!aim_kinds.empty()) {  // a kind for a hit not in `aim` (or no `aim`) is refused
+    if (!s.aim) return Error::bad_value;
+    for (const auto& [seq, kind] : aim_kinds) {
+      const auto it =
+          std::find_if(s.aim->hits.begin(), s.aim->hits.end(), [seq](const BossAimHit& h) { return h.seq == seq; });
+      if (it == s.aim->hits.end()) return Error::bad_value;
+      it->kind = kind;
+    }
   }
   return Error::none;
 }
