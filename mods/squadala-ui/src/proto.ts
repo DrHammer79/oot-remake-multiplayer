@@ -39,6 +39,12 @@ export function fieldText(page: Page, row: Row): string {
   return row.value.endsWith("_") ? row.value.slice(0, -1) : row.value;
 }
 
+/** The typing row's hint while its field is empty: what the row draws (a password's stars, the end of a text too long
+ *  for a field), less the cursor. What is typed replaces it; Enter alone keeps it. */
+export function fieldHint(row: Row): string {
+  return row.value.endsWith("_") ? row.value.slice(0, -1) : row.value;
+}
+
 /** coop_menu_tint.h's numbers */
 export const TINT_DIM = 17, TINT_GOLD = 18;
 /** kGold's colour (coop_menu_tint.h kGoldRgb) and kDim's alpha (kDimAlpha 150/255) */
