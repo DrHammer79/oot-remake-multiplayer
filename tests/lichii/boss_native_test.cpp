@@ -6600,8 +6600,7 @@ TEST_CASE("native boss: fix-enemy-move-heal-giveup: given up, the line says what
     for (const std::string& n : t.TakeNotes()) {
         if (n.find("asked again 3 times, not taken") != std::string::npos) {
             said = true;
-            CHECK(n.find("(its slot runs verb 40, its AI's own run of it: none, its AI's last ask there: "
-                         "verb 12 old, the owner's variation: not known, the last try let go: ") != std::string::npos);
+            CHECK(n.find("; slot runs verb 40, own run none, its AI's last ask verb 12 old, variation not known)") != std::string::npos);
         }
     }
     CHECK(said);
@@ -6879,10 +6878,8 @@ TEST_CASE("native boss: fix-enemy-verb233-residual: a free record answered busy:
     const std::string line = GiveUpLine(t, g);
     INFO(line);
     CHECK(t.Totals().heal_given_up == 1);
-    CHECK(line.find("(its slot runs verb 40,") != std::string::npos);
-    CHECK(line.find(", the owner's variation: not known, the last try let go: its record free (it updated, took nothing "
-                    "since), its record: free, its update: ") != std::string::npos);
-    CHECK(line.find(", from our Link: not known)") != std::string::npos);
+    CHECK(line.find("not taken (let go: record free; record free; update ") != std::string::npos);
+    CHECK(line.find("; our Link not known; slot runs verb 40, ") != std::string::npos);
 }
 
 TEST_CASE("native boss: fix-enemy-verb233-residual: a hold past its end with no record read: the give-up says so") {
@@ -6892,8 +6889,24 @@ TEST_CASE("native boss: fix-enemy-verb233-residual: a hold past its end with no 
     Row822(t, g);
     const std::string line = GiveUpLine(t, g);
     CHECK(t.Totals().heal_given_up == 1);
-    CHECK(line.find("the last try let go: held past the hold's end, its record not known, its record: not known, "
-                    "its update: ") != std::string::npos);
+    CHECK(line.find("not taken (let go: hold ended; record not known; update ") != std::string::npos);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-residual: the problem report's 300-char cut keeps the give-up's facts") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    Row822(t, g);
+    const std::string note = GiveUpLine(t, g);
+    REQUIRE(!note.empty());
+    // As the report cuts it (problem-report.ps1 Get-ProblemLineCut: 300), behind the longest thread name seen there: the
+    // new facts with room for longer values, and all but the owner's variation, said last, even with nothing known.
+    const std::string line = "[hos Presentation Thread] coop: bosses: " + note;
+    const std::size_t facts = line.find("; slot runs verb ");
+    REQUIRE(facts != std::string::npos);
+    INFO(line);
+    CHECK(facts + 60 <= 300);
+    CHECK(line.find(", variation ") <= 300);
 }
 
 TEST_CASE("native boss: fix-enemy-heal-hold-verb40: a new session (Reset) says the update wait again") {
@@ -6929,8 +6942,8 @@ TEST_CASE("native boss: fix-enemy-move-same-verb: a same-verb hold past kHealHol
     for (const std::string& n : t.TakeNotes()) {
         if (n.find("asked again 3 times, not taken") != std::string::npos) {
             said = true;
-            CHECK(n.find("(its slot runs verb 40, ") != std::string::npos);
-            CHECK(n.find(", the owner's variation: Jump, the last try let go: ") != std::string::npos);
+            CHECK(n.find("; slot runs verb 40, ") != std::string::npos);
+            CHECK(n.find(", variation Jump)") != std::string::npos);
         }
     }
     CHECK(said);
