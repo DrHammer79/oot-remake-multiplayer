@@ -37,7 +37,10 @@ inline constexpr int kOffers = 3;
 // live caps, not the budget (co-op own cap 8 -> 20 a game, solo awake 18 -> 32/48: 1.8-2.7x; past them entries wait
 // and drop). Need x 2 keeps level ups at least as frequent as before (owner: the horde, not slower upgrades) and
 // never back to back; x 5 would have halved their pace.
-inline constexpr std::uint32_t kXpNeedTimes = 2;
+// build-trial-xp-strength-0152: a kill gives cost x tier (1/2/4/6, boss 10) x LifePct(wave) (CoopRogueWaves::XpOf),
+// about 3.3x the old cost-only XP over the waves 1-10 mix; need x 7 (was x 2) keeps the levels reached there within
+// a few percent of before (tests/lichii/rogue_level_test.cpp "the pace"): who gives the XP changes, not how fast a party levels.
+inline constexpr std::uint32_t kXpNeedTimes = 7;
 inline constexpr int kDefaultWeaponSlots = 4, kDefaultAbilitySlots = 4;
 
 // XP needed to leave level `level` (1..; below 1 counts as 1) with `party` players (clamped 1..kMaxParty).
