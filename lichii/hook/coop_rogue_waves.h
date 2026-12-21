@@ -146,7 +146,7 @@ unsigned Budget(unsigned wave, unsigned players);
 
 struct Make {
     std::uint8_t kind = 0;  // index into kKinds (or a boss index, RowAt)
-    bool elite = false;     // P2 (coop_rogue_elite.h): life x 3, damage x 1.5, cost x 3 of the budget, xp cost x 5
+    bool elite = false;     // P2 (coop_rogue_elite.h): life x 3, damage x 1.5, cost x 3 of the budget, xp x 3 (XpOf)
 };
 // design-rogue-bosses B1: the host's run (trial_run flags kFlagBosses) and its arena; every game plans with the same.
 struct PlanOptions {
