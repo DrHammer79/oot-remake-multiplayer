@@ -5188,7 +5188,7 @@ TEST_CASE("object samples carry a steered boss's pick and hits, component 35 (de
   CHECK(kProtocolVersion >= 27);
   ObjectSample s{0, test::kPlacedId, 3, {}};
   s.state.time = {100, 1};
-  s.state.aim = BossAim{2, {BossAimHit{1, 2, 4, Vec3{1.0f, 2.0f, 3.0f}}, BossAimHit{3, 3, 8, Vec3{4.0f, 5.0f, 6.0f}}}};
+  s.state.aim = BossAim{2, {BossAimHit{1, 2, 4, Vec3{1.0f, 2.0f, 3.0f}, std::nullopt}, BossAimHit{3, 3, 8, Vec3{4.0f, 5.0f, 6.0f}, std::nullopt}}};
   Message back;
   REQUIRE(decode(must_encode(s), back) == Error::none);
   CHECK(std::get<ObjectSample>(back) == s);
@@ -5207,11 +5207,40 @@ TEST_CASE("object samples carry a steered boss's pick and hits, component 35 (de
   s.state.aim->hits[0].quarters = kMaxBossAimQuarters + 1;
   CHECK(encode(s, out) == Error::bad_value);
   s.state.aim->hits[0].quarters = 4;
-  for (std::uint32_t i = 0; i < kMaxBossAimHits; ++i) s.state.aim->hits.push_back(BossAimHit{10 + i, 2, 1, Vec3{}});
+  for (std::uint32_t i = 0; i < kMaxBossAimHits; ++i) s.state.aim->hits.push_back(BossAimHit{10 + i, 2, 1, Vec3{}, std::nullopt});
   CHECK(encode(s, out) == Error::bad_value);
   s.state.aim->hits.resize(2);
   s.state.aim->player = static_cast<std::uint8_t>(kMaxPlayers + 1);
   CHECK(encode(s, out) == Error::bad_value);
+}
+
+TEST_CASE("object samples carry a boss hit's kind words, component 42 (fix-boss-target-t2-0151)") {
+  CHECK(static_cast<int>(ObjectComponent::aim_kinds) == 42);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  s.state.aim = BossAim{2, {BossAimHit{1, 2, 4, Vec3{1.0f, 2.0f, 3.0f}, std::nullopt}, BossAimHit{3, 3, 8, Vec3{4.0f, 5.0f, 6.0f}, std::nullopt}}};
+  std::array<std::uint32_t, kStrikeKindWords> kind{};
+  for (std::size_t i = 0; i < kind.size(); ++i) kind[i] = 0x100 + static_cast<std::uint32_t>(i);
+  s.state.aim->hits[1].kind = kind;  // one hit with its kind, one without (an older owner's hit looks like it)
+  Message back;
+  const Bytes with = must_encode(s);
+  REQUIRE(decode(with, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.aim->hits[0].kind);
+  // Without kinds the sample is the plain component 35 one (no component 42 written).
+  ObjectSample plain = s;
+  plain.state.aim->hits[1].kind.reset();
+  const Bytes without = must_encode(plain);
+  CHECK(without.size() + 4 + 1 + 4 * (1 + kStrikeKindWords) == with.size());
+  REQUIRE(decode(without, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == plain);
+  // A kind for a hit `aim` does not carry is refused: component 42's seq (3) changed to 5.
+  Bytes bad = with;
+  const std::uint8_t head[] = {42, 0, static_cast<std::uint8_t>(1 + 4 * (1 + kStrikeKindWords)), 0, 1, 3, 0, 0, 0};
+  const auto at = std::search(bad.begin(), bad.end(), std::begin(head), std::end(head));
+  REQUIRE(at != bad.end());
+  *(at + 5) = 5;
+  CHECK(decode(bad, back) == Error::bad_value);
 }
 
 TEST_CASE("object samples carry the owner's scene ask, component 36 (design-boss-event-flag-0142 P1)") {
