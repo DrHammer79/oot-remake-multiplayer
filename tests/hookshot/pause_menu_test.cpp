@@ -6368,6 +6368,7 @@ TEST_CASE("pause tab: Friends: a friend's public game joins at once with its roo
     REQUIRE(r.has_value());
     CHECK(r->kind == Request::Kind::kJoin);
     CHECK(r->text == "S-01G00000ABCDE " + coop::protocol::public_join_password("forest-4821"));
+    CHECK_FALSE(CoopTitleMenu::BareJoinName(r->text).has_value());   // (fix-steam-code-tab-join-0151: the Steam join)
     m.Open(Page::kJoin);
     SelectRow(m, "Friends");
     m.Press(Input::kDecide);
@@ -6411,6 +6412,8 @@ TEST_CASE("pause tab: Friends: the host's copied Steam line pastes into a privat
     CHECK_FALSE(a.typing());
     CHECK(a.join_ip() == "S-01G00000ABCDF");
     CHECK(a.join_text() == "S-01G00000ABCDF Forest7");
+    // fix-steam-code-tab-join-0151: the Friends row's Join line goes to the Steam join, never "S-<code>@relay"
+    CHECK_FALSE(CoopTitleMenu::BareJoinName(a.join_text()).has_value());
     // the password alone, Ctrl+V on the row: into the password, the Steam code above it stays
     SelectRow(a, "Password");
     a.Press(Input::kPaste);
@@ -6793,4 +6796,29 @@ TEST_CASE("pause tab: Use Steam: a Steam code join with Steam off asks, Yes join
         CHECK(r->kind == Request::Kind::kSteam);
         CHECK(r->text == (yes ? std::string("on\nS-01G00000ABCDE") : std::string("off")));
     }
+}
+
+// fix-steam-code-tab-join-0151: a friend's Steam code pasted on Type a room or address (alone, or the host's copied
+// "S-<code> <password>" line) is a join line: taken whole, and its Join is the Steam join, no bare room name.
+TEST_CASE("pause tab: a pasted Steam code joins by Steam, never as a room on the relay") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.Open(Page::kAddress);
+    SelectRow(m, "Type a room or address");
+    m.Press(Input::kDecide);
+    m.Paste("S-031G002RERX1F");
+    CHECK_FALSE(m.typing());
+    CHECK(m.join_ip() == "S-031G002RERX1F");
+    CHECK(m.join_text() == "S-031G002RERX1F");
+    CHECK_FALSE(CoopTitleMenu::BareJoinName(m.join_text()).has_value());
+    Menu p;
+    p.Show(CoopTitleMenu::Options{});
+    p.Open(Page::kAddress);
+    SelectRow(p, "Type a room or address");
+    p.Press(Input::kDecide);
+    p.Paste("S-031G002RERX1F Forest7\r\n");
+    CHECK_FALSE(p.typing());
+    CHECK(p.join_ip() == "S-031G002RERX1F");
+    CHECK(p.join_text() == "S-031G002RERX1F Forest7");
+    CHECK_FALSE(CoopTitleMenu::BareJoinName(p.join_text()).has_value());
 }
