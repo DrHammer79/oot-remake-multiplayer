@@ -845,7 +845,11 @@ bool NeedsNameLookup(std::string_view server) {
 std::optional<std::string> BareJoinName(std::string_view join_line) {
     const std::string_view t = Trim(join_line);
     const std::string_view address = t.substr(0, t.find_first_of(" \t"));
-    if (address.empty() || address.find_first_of(".:@") != std::string_view::npos || !RoomNameOk(address)) {
+    // fix-steam-code-tab-join-0151: a Steam code ("S-<code>", with or without its password) is never a PC or a room
+    // name: it goes to the Steam join as it is (NeedsNameLookup no, HostMenu's IsSteamCode), as the title menu's
+    // Join takes it. Read as a bare name, the Multiplayer tab joined "S-<code>@relay" and the relay had no room.
+    if (address.empty() || address.find_first_of(".:@") != std::string_view::npos || !RoomNameOk(address) ||
+        CoopSteamLink::IsSteamCode(address)) {
         return std::nullopt;
     }
     return std::string(address);
