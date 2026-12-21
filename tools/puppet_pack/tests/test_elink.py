@@ -323,14 +323,14 @@ class WeaponLooksTest(unittest.TestCase):
     def test_aura_leaves_written_and_read_back(self):
         # (pack writer round trip: every fixed value decodes as written)
         e = elink.ELink(fixture())
-        for leaf in weapon_looks.aura_table()["Player_Adult"]["Coop_Aura_Tide"] + \
-                weapon_looks.aura_table()["Player_Adult"]["Coop_Aura_Guard"]:
+        leaves = [lf for keys in weapon_looks.aura_table().values() for lv in keys.values() for lf in lv]
+        for leaf in leaves:
             got = e.decode_asset(e.add_asset_param(leaf))
             for k, v in leaf.items():
                 if isinstance(v, float):
                     self.assertAlmostEqual(got[k], v, places=5)
-                elif isinstance(v, str):
-                    self.assertEqual(got[k], v)
+                elif isinstance(v, (str, int)):
+                    self.assertEqual(got[k], v, (leaf["RuntimeAssetName"], k))
 
     def test_unknown_set_is_refused(self):
         e = elink.ELink(fixture())
