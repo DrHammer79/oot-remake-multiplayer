@@ -21,7 +21,7 @@
       "HavePlayedEvent.SageOfSpirit_BossEnd": 0,
       "HavePlayedEvent.Dm_SpiritTemple_BossOut": 0,
       "HavePlayedEvent.Dm_SpiritTemple_BossIn": 0,
-      "0x285a8443": 1
+      "IsChainLockDoorOpen.16853997340662105473": 1
     },
     "warp": {
       "scene": "SpiritTemple",
@@ -38,7 +38,7 @@
     "Link is put before the boss door, outside the room: 1.5 units in front of the door placement on the side away from the room's centre (CoopBossDoor::StandFor, the spot the co-op door entry stands Link at; door rows in lichii/hook/coop_live_places.cpp kBossDoors). Walk through the door: the game's own door event or room asker makes the boss and asks its intro, in every game. (fix-boss-guest-unseen-0151: a place at the room's arrival point skipped that, so a game could have no boss and no intro while another fought it.)",
     "The age is set before the warp (Sequence_IsChildhood, then 30 frames), so a save of either age works.",
     "The boss is made alive as docs/dungeons-boss.md (the boss set table) has it: the shared quest SageOfSpirit is put back to its step Step09 (the step before the one their appearance, SageOfSpirit_BossStart, moves it to), and the boss room's played flags (the intro and the death among them) and Bools to their before values.",
-    "The boss door's lock is open (its IsChainLockDoorOpen Bool, 0x285a8443, set to 1: lichii/hook/coop_dungeon.cpp kLockDoorFlags, the boss row of this dungeon). The lock reads it when its room loads and removes itself, so Link walks through the door with no key press (the bridge's A press did not open the lock).",
+    "The boss door's lock is open (its Bool IsChainLockDoorOpen.16853997340662105473, hash 0x285a8443, set to 1 by its full name: the test setflag line hashes the name, it does not read a 0x hash; lichii/hook/coop_dungeon.cpp kLockDoorFlags, the boss row of this dungeon). The lock reads it when its room loads and removes itself, so Link walks through the door with no key press (the bridge's A press did not open the lock).",
     "16 hearts: with 3 the walk in from the door ended in Game Over before the fight (Dodongo's lava)."
   ]
 }
