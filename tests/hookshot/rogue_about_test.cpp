@@ -64,3 +64,15 @@ TEST_CASE("rogue about: the level's numbers are filled in") {
     CHECK(lv::ArsenalAbout(bomb, 4) == "Lv 4: 2 bomb blasts at the nearest enemy every 3.75 s, 150% power");
     CHECK(lv::ArsenalAbout(bomb, 99) == lv::ArsenalAbout(bomb, ar::kRows[bomb].max_level));   // clamped
 }
+
+TEST_CASE("rogue about: combos say every part of their effect") {
+    const auto about = [](std::string_view id) {
+        for (std::size_t i = 0; i < ar::kRows.size(); ++i) {
+            if (ar::kRows[i].id == id) return lv::ArsenalAbout(i, 1);
+        }
+        return std::string();
+    };
+    CHECK(about("embrace").find("Once a wave a killing blow leaves 3 hearts") == 0);
+    CHECK(about("iron_hide").find("Hits +130%, hurt -60%, 1 in 10 blocked") == 0);
+    CHECK(about("fairy_fountain").find("Heals 1/4 heart every 4 s, 0.5 s ward") == 0);
+}
