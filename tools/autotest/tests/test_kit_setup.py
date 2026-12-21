@@ -597,5 +597,31 @@ class BossDoorPlace(unittest.TestCase):
             # on the side of the door's plane away from the room's centre: not past the door
             self.assertLess((got[0] - x) * fx + (got[2] - z) * fz, 0.0, name)
 
+    def test_every_boss_preset_opens_its_boss_lock_and_gives_enough_hearts(self):
+        # kit-boss-door-presets (test-all-boss-0151 pass 2): the bridge's A press did not open Phantom Ganon's boss
+        # lock, and 3 hearts ended Dodongo's walk in with a Game Over. Each preset whose dungeon has a boss lock sets
+        # that door's IsChainLockDoorOpen Bool (kLockDoorFlags, boss rows) before its warp, so the lock removes itself
+        # when its room loads; every boss preset gives 16 hearts.
+        import re
+        bools = {}
+        table = _hook("coop_dungeon.cpp").split("kLockDoorFlags = ", 1)[1].split("});", 1)[0]
+        for m in re.finditer(r'\{(0x[0-9a-f]{8}), "(\w+)", \d+ull, true\}', table):
+            bools.setdefault(m.group(2), []).append(m.group(1))
+        scenes = {"before-phantom-ganon": "ForestTemple", "before-volvagia": "FireTemple", "before-morpha": "WaterTemple",
+                  "before-bongo-bongo": "ShadowTemple", "before-twinrova": "SpiritTemple"}
+        for name in list(DOOR_PRESETS.values()) + ["before-ganondorf", "before-ganon"]:
+            calls = ks.plan(ks.load_preset(name))
+            flags = {c[1]: c[2] for c in calls if c[0] == "flag"}
+            self.assertGreaterEqual(flags["PlayerStatus.MaxLife"], 40, name)
+            self.assertEqual(flags["PlayerStatus.Life"], flags["PlayerStatus.MaxLife"], name)
+            scene = scenes.get(name)
+            if scene is None:
+                continue
+            warp = [c[0] for c in calls].index("warp")
+            for h in bools[scene]:
+                self.assertEqual(flags.get(h), 1, (name, h))
+                self.assertLess(calls.index(("flag", h, 1)), warp, (name, h))
+
+
 if __name__ == "__main__":
     unittest.main()
