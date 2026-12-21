@@ -1329,6 +1329,55 @@ TEST_CASE("damage carries the hit record, optional, alone or after the hit place
   CHECK(decode_bytes(cut) == Error::trailing_bytes);
 }
 
+TEST_CASE("boss rally P-A: DAMAGE rally_return carries its ball, a reflect call rides component 30 (protocol 28)") {
+  // The sender's Link sent a rally ball back on its copy: the owner learns which shooter record and shot it was.
+  Damage d{0, test::kPlacedId, 1, 0, static_cast<std::uint8_t>(DamageCause::rally_return), {1.0f, 2.0f, 3.0f}, {}};
+  d.rally = RallyReturn{0x1234u, 2, 7, 1.5f};
+  Damage plain{0, test::kPlacedId, 1, 0, 1, {1.0f, 2.0f, 3.0f}, {}};
+  const Bytes with = must_encode(d);
+  CHECK(with.size() == must_encode(plain).size() + 16);
+  Message back;
+  REQUIRE(decode(with, back) == Error::none);
+  CHECK(std::get<Damage>(back) == d);
+  d.hit_at = Vec3{18.5f, 61.0f, 67.8f};  // the hit place and the ball together (tail 28)
+  REQUIRE(decode(must_encode(d), back) == Error::none);
+  CHECK(std::get<Damage>(back) == d);
+  d.hit_at.reset();
+  Bytes out;
+  Damage no_tail = d;  // the cause without the ball: refused
+  no_tail.rally.reset();
+  CHECK(encode(no_tail, out) == Error::bad_value);
+  Damage no_cause = plain;  // a ball without the cause: refused
+  no_cause.rally = RallyReturn{0x1234u, 2, 7, 1.5f};
+  CHECK(encode(no_cause, out) == Error::bad_value);
+  Damage negative = d;  // a negative distance: refused, on both sides
+  negative.rally->link_distance = -1.0f;
+  CHECK(encode(negative, out) == Error::bad_value);
+  Bytes raw = with;
+  const float minus = -1.0f;
+  std::memcpy(raw.data() + raw.size() - 4, &minus, 4);
+  CHECK(decode_bytes(raw) == Error::bad_value);
+  Bytes cut = with;  // the cause with a short tail: refused
+  cut.resize(cut.size() - 16);
+  fix_length(cut);
+  CHECK(decode_bytes(cut) == Error::bad_value);
+  Bytes extra = must_encode(plain);  // another cause with 16 more bytes: not read as a ball
+  extra.insert(extra.end(), with.end() - 16, with.end());
+  fix_length(extra);
+  CHECK(decode_bytes(extra) != Error::none);
+
+  // Component 30 kind 4: the owner sent shot (key, asked) back; no tail.
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  BossShooterCall f{6, BossShooterKind::shoot, 0x1234u, 2, 2, {}};
+  BossShooterCall r{7, BossShooterKind::reflect, 0x1234u, 2, 2, {}};
+  s.state.shooter = BossShooterCalls{7, {f, r}};
+  REQUIRE(decode(must_encode(s), back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  s.state.shooter->recent[1].tail[0] = 1;  // no bytes past its (empty) tail
+  CHECK(encode(s, out) == Error::bad_value);
+}
+
 TEST_CASE("object samples carry the owner's newest hit, component 21 (protocol 14)") {
   ObjectSample s{0, test::kPlacedId, 3, {}};
   s.state.time = {100, 1};
@@ -1389,7 +1438,7 @@ TEST_CASE("object samples carry a boss Shooter's calls, component 30 (rows 222, 
   s.state.shooter = BossShooterCalls{0, {}};
   REQUIRE(decode(must_encode(s), back) == Error::none);
   CHECK(std::get<ObjectSample>(back) == s);
-  // Refused: seqs from 1, rising, none above seq; a kind 1 to 3; no bytes past the kind's tail; at most 8.
+  // Refused: seqs from 1, rising, none above seq; a kind 1 to 4; no bytes past the kind's tail; at most 8.
   Bytes out;
   s.state.shooter = BossShooterCalls{5, {p, f, z}};
   s.state.shooter->recent[0].seq = 0;
@@ -1400,8 +1449,9 @@ TEST_CASE("object samples carry a boss Shooter's calls, component 30 (rows 222, 
   s.state.shooter->seq = 4;
   CHECK(encode(s, out) == Error::bad_value);
   s.state.shooter->seq = 5;
-  s.state.shooter->recent[1].kind = static_cast<BossShooterKind>(4);
+  s.state.shooter->recent[2].kind = static_cast<BossShooterKind>(5);  // kinds 1 to 4 (4: reflect, P-A)
   CHECK(encode(s, out) == Error::bad_value);
+  s.state.shooter->recent[2].kind = BossShooterKind::sleep;
   s.state.shooter->recent[1].kind = BossShooterKind::shoot;
   s.state.shooter->recent[1].tail[kBossShooterShootTail] = 1;
   CHECK(encode(s, out) == Error::bad_value);

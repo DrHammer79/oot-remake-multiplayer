@@ -7750,7 +7750,8 @@ private:
         sync_.SetRallyMakers(RallyMakers(rally_balls));  // row 211: for this walk's Tick (AttackWithRally)
         // Rows 177/211, design-boss-rally-0151 P-A: a rally ball is one shared ball (never a split shot), so the one
         // our Link sent back is the owner's: in the owner's game its boss's own AI answers it; in a copy's game the
-        // swing goes to the owner as DAMAGE reflected (CoopSpawn). No copy runs an answer of its own (NoteOwnRally gone).
+        // swing is to go to the owner as DAMAGE rally_return (cause 15; not sent yet: the next P-A step). No copy runs
+        // an answer of its own (NoteOwnRally gone).
         for (std::size_t i = 0; i < rally_returned_at.size(); ++i) {
             if (std::find(rally_said_.begin(), rally_said_.end(), rally_returned_at[i]) == rally_said_.end()) {
                 LOG_INFO(Core, "coop: objects: {} {:#x} sent back by our Link: its owner's boss answers it (one "
