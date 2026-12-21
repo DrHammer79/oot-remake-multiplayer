@@ -821,6 +821,11 @@ TEST_CASE("ui ipc codec: a typing page carries its field's whole text") {
     REQUIRE(v);
     CHECK(v->Text("field") == whole);
     CHECK(v->Get("rows")->array[1].Text("value") == std::string("...QQQQ_"));   // (the drawn value as it was)
+    // Over the window's own limit (Longshot refuses a longer value): "", the row's value is the hint.
+    x.field = std::string(CoopUiIpc::kFieldMax, 'Q');
+    CHECK(CoopModJson::Parse(PageJson(4, 1, p, &x))->Text("field") == *x.field);
+    x.field = std::string(CoopUiIpc::kFieldMax + 1, 'Q');
+    CHECK(CoopModJson::Parse(PageJson(4, 1, p, &x))->Text("field") == std::string());
     x.field.reset();
     v = CoopModJson::Parse(PageJson(4, 1, p, &x));
     REQUIRE(v);

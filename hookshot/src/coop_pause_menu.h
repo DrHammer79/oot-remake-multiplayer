@@ -563,6 +563,8 @@ public:
     const std::string& join_port() const { return join_port_; }
     const Session& session() const { return session_; }
     View view() const;
+    // The typing row's text for the window's text field (View::field); nullopt when not typing.
+    std::optional<std::string> Field() const;
     // Co-op settings' first host row (Game): where the pause tab's Host settings row opens the page (0 elsewhere).
     std::size_t HostRulesRow() const;
     // The page a row of this page opens, as it would show (read only: nothing changes, nothing is asked); an empty

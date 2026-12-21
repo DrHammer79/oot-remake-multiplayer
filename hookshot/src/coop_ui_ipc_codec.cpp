@@ -263,6 +263,7 @@ static std::string PageBody(int tab, const HosCoopMenuPage& p, const PageExtra* 
             field = p.rows[p.selected].value != nullptr ? p.rows[p.selected].value : "";
             if (!field.empty() && field.back() == '_') field.pop_back();   // (the cursor the native list draws)
         }
+        if (field.size() > kFieldMax) field.clear();
         s += ",\"field\":" + Str(field.c_str());
     }
     if (first > 0) s += ",\"cut\":" + std::to_string(first);
