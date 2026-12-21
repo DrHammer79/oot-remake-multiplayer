@@ -236,6 +236,7 @@ struct AimRead {
     float since_set = 0.0f;
     AimWho who = AimWho::none;
     std::uint8_t player = 0;  // who copy/puppet: their number
+    std::uint32_t reasserts = 0;  // fix-boss-target-t1b-0151: our re-sets over the game's own write this fight
 };
 // A hit of an owned boss (or own-owner part) on another player's body in our game (the Life step's record).
 struct AimContact {
@@ -265,6 +266,7 @@ private:
         std::uint32_t frames = 0;
         std::array<std::uint32_t, kAimWhos> by_who{};
         std::uint32_t changes = 0, sets = 0, contacts = 0;
+        std::uint32_t reasserts = 0;  // T1b: the last read's count
         std::uint32_t changes_s = 0, sets_s = 0, contacts_s = 0;  // since the last line
         std::map<std::uint8_t, std::uint32_t> real_hits, puppet_hits;
     };

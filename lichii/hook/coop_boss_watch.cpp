@@ -266,7 +266,7 @@ std::string AimWatch::EndLine(const Tally& t, std::uint64_t now_us) {
         s += std::string(" ") + AimWhoName(static_cast<AimWho>(i)) + "=" + std::to_string(t.by_who[i]);
     }
     s += "; actor changes=" + std::to_string(t.changes) + " sets=" + std::to_string(t.sets) +
-         "; hits on real-Player copies " + Hits(t.real_hits) + ", on puppets " + Hits(t.puppet_hits) + " (N1-N3)";
+         " reasserts=" + std::to_string(t.reasserts) + "; hits on real-Player copies " + Hits(t.real_hits) + ", on puppets " + Hits(t.puppet_hits) + " (N1-N3)";
     return s;
 }
 
@@ -291,6 +291,7 @@ std::vector<std::string> AimWatch::Step(std::uint64_t now_us, std::span<const Ai
             t.next_say = now_us + kAimSayEveryUs;
         }
         ++t.frames;
+        t.reasserts = r.reasserts;
         ++t.by_who[static_cast<std::size_t>(r.who)];
         if (t.seen && r.target != t.target) {
             ++t.changes;
