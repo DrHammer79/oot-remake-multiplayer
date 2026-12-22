@@ -3,6 +3,7 @@
 #include "coop_boss_aim.h"
 
 #include "coop_core_switches.h"
+#include "coop_enemy_base.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +15,8 @@ namespace proto = coop::protocol;
 
 bool Steered(std::string_view actor, bool all) {
     // docs/boss-multiplayer.md "Boss target steer", N4 per boss: only the clean rows (phase 1b: kSteeredAllBosses
-    // too; the failed ones are kNotSteered).
+    // too; the failed ones are kNotSteered). A custom enemy: its base's row.
+    actor = CoopEnemyBase::Of(actor);
     for (const std::string_view steered : kSteeredBosses) {
         if (actor == steered) return true;
     }
@@ -31,6 +33,7 @@ bool Steered(std::string_view actor) {
 }
 
 std::optional<std::string_view> NotSteeredWhy(std::string_view actor) {
+    actor = CoopEnemyBase::Of(actor);
     for (const NotSteered& n : kNotSteered) {
         if (actor == n.actor) return n.why;
     }

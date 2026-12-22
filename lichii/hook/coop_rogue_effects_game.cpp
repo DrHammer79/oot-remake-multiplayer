@@ -767,7 +767,8 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     hold.event = g_event.load(std::memory_order_acquire);
     hold.menu = g_menu.load(std::memory_order_acquire);
     hold.in_form = CoopEnemyFormsGame::OurFormOn();
-    hold.no_hearts = CoopDbno::OurState() != CoopDbno::State::up;
+    const bool up = CoopDbno::OurLinkState() == CoopDbno::State::up;  // (split-screen seats with no session too)
+    hold.downed = re::LinkDowned(up, std::nullopt);
     Vec3 link_at{};
     std::optional<float> facing;
     std::optional<Vec3> form_at;          // phase C: in a form, the form actor's place and forward
@@ -797,7 +798,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
         }
         const auto life = LifeOf(guest, c.link);
         g_link_life.store(life ? life->first : 0, std::memory_order_release);
-        hold.downed = life && life->second <= 0;  // (no life left: downed or dying, solo or not)
+        hold.downed = re::LinkDowned(up, life ? std::optional<std::int32_t>(life->second) : std::nullopt);
         if (hold.in_form) {
             const std::uint64_t form = CoopEnemyFormsGame::OurFormActor();
             Vec3 at{};
