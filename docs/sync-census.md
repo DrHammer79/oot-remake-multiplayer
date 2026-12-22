@@ -994,18 +994,77 @@ on the way needs another object's state too.
 
 ## Inputs the room reads only when it loads
 
-Behind a gate with UpdateOnce: a flag from another game shows here after a reload.
+Behind a gate with UpdateOnce, or negated behind a FixInputTrue gate (it keeps its first true): a change from
+another game shows here after a reload, unless a carrier acts on the object itself.
 
-| Family | Input | Source | Family verdict |
-|---|---|---|---|
-| `BrokenBox` | `Logic_Create` | `FireTemple_FlameWallGimmick_Clear` | carried |
-| `BrokenBox` | `Logic_Create` | `Insidejabujabu_Room1_Cleared` | carried |
-| `Fairy_HidingHole_FairyFountain` | `Logic_Create` | `HidingHole_DisappearFairy` | per player |
-| `InsideTheDekuTree_FallingLadder` | `IsOn` | `InsideTheDekuTree_RoomC_Cleared` | carried |
-| `ShadowTemple_FallingFloor` | `Logic_Create` | `ShadowTemple_Level_Room_26_FloorFalled` | carried |
-| `ShadowTemple_FallingFloor` | `Logic_Delete` | `ShadowTemple_Level_Room_26_FloorFalled` | carried |
-| `Tree` | `Logic_Create` | `HrlField_IsGetRupeeFromTree` | undecided |
-| `Tree` | `Logic_Delete` | `HrlField_IsGetRupeeFromTree` | undecided |
+| Family | Input | Source | Gate | Family verdict |
+|---|---|---|---|---|
+| `BrokenBox` | `Logic_Create` | `FireTemple_ClearFlameWllGimmick_01` | FixInputTrue | carried |
+| `BrokenBox` | `Logic_Create` | `FireTemple_FlameWallGimmick_Clear` | UpdateOnce | carried |
+| `BrokenBox` | `Logic_Create` | `Insidejabujabu_Room1_Cleared` | UpdateOnce | carried |
+| `BrokenBox` | `Logic_Delete` | `FireTemple_ClearFlameWllGimmick_01` | FixInputTrue | carried |
+| `DodongoCave_BrokenStair` | `Logic_Create` | `HavePlayedEvent.Dm_DodongoCave_0010` | FixInputTrue | carried |
+| `DodongoCave_BrokenStair` | `Logic_Delete` | `HavePlayedEvent.Dm_DodongoCave_0010` | FixInputTrue | carried |
+| `Dungeon_SmallKey_GerudoFortress_01` | `Logic_Create` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_013_Adult` | FixInputTrue | carried |
+| `Dungeon_SmallKey_GerudoFortress_02` | `Logic_Create` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_014_Adult` | FixInputTrue | carried |
+| `Dungeon_SmallKey_GerudoFortress_03` | `Logic_Create` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_015_Adult` | FixInputTrue | carried |
+| `Dungeon_SmallKey_GerudoFortress_04` | `Logic_Create` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_016_Adult` | FixInputTrue | carried |
+| `EnemyCounter` | `Finish` | `Gimmick_DefeatEnemy_Open_FireTemple_01` | FixInputTrue | carried |
+| `EnemyCounter` | `Finish` | `Gimmick_DefeatEnemy_Open_FireTemple_03` | FixInputTrue | carried |
+| `EnemyCounter` | `Finish` | `IceCavern_Room04_Unlocked` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `DodongoCave_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `FireTemple_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `ForestTemple_SwitchShutter.LockMinusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `ForestTemple_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `Gerudo_SwitchShutter.LockMinusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `Gimmick_DefeatEnemy_Open_FireTemple_01` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `Gimmick_DefeatEnemy_Open_FireTemple_03` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `IceCave_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `IceCavern_Room04_Unlocked` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `InsideGanonCastle_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `ShadowTemple_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `SpiritTemple_SwitchShutter.LockMinusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `SpiritTemple_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `UnderTheGrave_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `WaterTemple_DarkLinkRoom_Locked` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `WaterTemple_SwitchShutter.LockMinusZ` | FixInputTrue | carried |
+| `EnemyCounter` | `Logic_Create` | `WaterTemple_SwitchShutter.LockPlusZ` | FixInputTrue | carried |
+| `Fairy_HidingHole_FairyFountain` | `Logic_Create` | `HidingHole_DisappearFairy` | UpdateOnce | per player |
+| `Fairy_HidingHole_FairyFountain` | `Logic_Create` | `HidingHole_EnteredFairySpring` | FixInputTrue | per player |
+| `FireTemple_HammerDropFloor` | `Logic_Create` | `FireTemple_HammerDropFloor.Buried` | FixInputTrue | carried |
+| `FireTemple_HammerDropPillar` | `Logic_Create` | `FireTemple_HammerDropPillar.Buried` | FixInputTrue | carried |
+| `FireTemple_SwitchShutter` | `LockMinusZ` | `Gimmick_DefeatEnemy_Open_FireTemple_01` | FixInputTrue | carried |
+| `FireTemple_SwitchShutter` | `LockPlusZ` | `Gimmick_DefeatEnemy_Open_FireTemple_03` | FixInputTrue | carried |
+| `ForestTemple_MovableBox` | `Movable` | `ForestTemple_AmyPuzzleBoxCleard` | FixInputTrue | carried |
+| `Gerudo_SwitchShutter` | `Open` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_013_Adult` | FixInputTrue | derived |
+| `Gerudo_SwitchShutter` | `Open` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_014_Adult` | FixInputTrue | derived |
+| `Gerudo_SwitchShutter` | `Open` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_015_Adult` | FixInputTrue | derived |
+| `Gerudo_SwitchShutter` | `Open` | `GerudoFortress_DestroyGerudoThief_Npc_Hylia_016_Adult` | FixInputTrue | derived |
+| `Goron_SwitchShutter` | `Logic_Delete` | `IsZeldaLullabyPlayed_DaruniaEntrance` | FixInputTrue | derived |
+| `GrouondControlActor_DiffentSpeedMoveTo` | `Logic_Delete` | `TBox.OpenState` | FixInputTrue | carried |
+| `IceCave_SwitchShutter` | `LockPlusZ` | `IceCavern_Room04_Unlocked` | FixInputTrue | derived |
+| `InsideJabu_Jabu_StepSwitch` | `BootUp` | `Gimmick_Insidejabujabu_Updown_MoveWater` | FixInputTrue | carried |
+| `InsideTheDekuTree_FallingLadder` | `IsOn` | `InsideTheDekuTree_RoomC_Cleared` | UpdateOnce | carried |
+| `Kokiri_Door` | `Logic_Delete` | `Kokiri_Door.Dead` | FixInputTrue | carried |
+| `Plant_Grass` | `Logic_Create` | `Plant_Grass.Dead` | FixInputTrue | carried |
+| `Plant_Grass` | `Logic_Create` | `Plant_Grass.Logic_Alive` | FixInputTrue | carried |
+| `Pot` | `Logic_Create` | `GerudoTrainingGround_Room07__BeamosDead` | FixInputTrue | carried |
+| `Pot` | `Logic_Create` | `Pot.Dead` | FixInputTrue | carried |
+| `Pot` | `Logic_Create` | `Pot.Logic_Alive` | FixInputTrue | carried |
+| `Pot` | `Logic_Create` | `SpiritTemple_Room22_BeamosDead` | FixInputTrue | carried |
+| `ShadowTemple_FallingFloor` | `Logic_Create` | `ShadowTemple_Level_Room_26_FloorFalled` | UpdateOnce | carried |
+| `ShadowTemple_FallingFloor` | `Logic_Delete` | `ShadowTemple_Level_Room_26_FloorFalled` | UpdateOnce | carried |
+| `SliderBox` | `Logic_Create` | `InsideGanonCastle_Dungeon_Room06_IceBlock` | FixInputTrue | carried |
+| `SliderBox` | `Logic_Delete` | `InsideGanonCastle_Dungeon_Room06_IceBlock` | FixInputTrue | carried |
+| `Stepswitch` | `FirstOn` | `SpiritTemple_Room23_StepSwitchOnAmos` | FixInputTrue | carried |
+| `SwitchShutter` | `IsDisableBlend` | `Gimmick_DefeatEnemy_Open_FireTemple_01` | FixInputTrue | carried |
+| `SwitchShutter` | `IsDisableBlend` | `Gimmick_DefeatEnemy_Open_FireTemple_03` | FixInputTrue | carried |
+| `SwitchShutter` | `IsDisableBlend` | `IceCavern_Room04_Unlocked` | FixInputTrue | carried |
+| `SwitchShutter` | `Open` | `Gimmick_DefeatEnemy_Open_FireTemple_01` | FixInputTrue | carried |
+| `SwitchShutter` | `Open` | `Gimmick_DefeatEnemy_Open_FireTemple_03` | FixInputTrue | carried |
+| `SwitchShutter` | `Open` | `IceCavern_Room04_Unlocked` | FixInputTrue | carried |
+| `Tree` | `Logic_Create` | `HrlField_IsGetRupeeFromTree` | UpdateOnce | undecided |
+| `Tree` | `Logic_Delete` | `HrlField_IsGetRupeeFromTree` | UpdateOnce | undecided |
 
 ## Saved flags read or set by room graphs, not named by a shared list
 
