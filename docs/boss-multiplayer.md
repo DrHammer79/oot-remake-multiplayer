@@ -169,6 +169,17 @@ except the split shots below.
     - Every game follows his downs, so a new owner goes on with the share of the down under way. A game that joined in
       the middle of one takes the next multiple of 14 above his life as its start. Nothing is sent for it.
     - Alone or with co-op idle there is no limit. A save the host loads forgets the downs. Not proven in game yet.
+  - **The other main bosses** have the same limit (`kRest` in `coop_boss_down.h`), so a big group no longer skips half
+    the fight. Life / most a down takes / downs: Gohma 21 / 7 / 3, King Dodongo 24 / 8 / 3, Barinade 15 / 4 / 4, Volvagia
+    60 / 12 / 5, Morpha 48 / 10 / 5, Bongo Bongo 56 / 14 / 4, Twinrova 48 / 14 / 4, Ganon 36 / 14 / 3 and his second half
+    18 / 14 / 2. The share is the damage that uses up the extra time of an opening
+    (`AdditionalChanceTimeUnuseDamage`) and one sword hit; Gohma and King Dodongo name none, theirs is chosen. Koume and
+    Kotake have no limit.
+    - They have no volley: a hit outside a down is the game's own (from 2 s after it), a down that begins at its share or
+      less may kill, and a boss whose down is not read has no limit. So none can become unkillable.
+    - A hit reaction (`Damage`) keeps a down going and starts none.
+    - Only with the session's option for multiplayer fights on (`CoopEnhance::ForFight`, asked at the first down: Gohma
+      is in her room before anyone is) and another player up within 40 m of the boss. Not proven in game yet.
   - **On or off:** `CoopBossDown::TheFights()` says for each fight, read once at its start, whether it has the
     multiplayer changes (this limit, the random target of the balls, the final volley at everyone; Ganondorf's too).
     Off: the ball goes back at whoever returned it, no return is held and a down has no limit. The session's option

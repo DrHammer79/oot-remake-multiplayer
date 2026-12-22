@@ -11,6 +11,11 @@ const Limit* LimitOf(std::string_view boss) {
             return l;
         }
     }
+    for (const Limit& l : kRest) {
+        if (l.boss == boss) {
+            return &l;
+        }
+    }
     return nullptr;
 }
 
@@ -35,6 +40,7 @@ bool Budget::See(std::string_view boss, const Look& look, std::uint64_t now_ms) 
         s.actor = look.actor;
     }
     const auto lowest = [limit](std::int32_t from) { return std::max(1, from - limit->down_life); };
+    const bool passed = look.passed || !limit->rally;  // (no volley to complete: his last down kills)
     bool over = false;
     if (look.down) {
         if (!s.down) {
@@ -43,26 +49,30 @@ bool Budget::See(std::string_view boss, const Look& look, std::uint64_t now_ms) 
             s.others = look.others;
             s.start = look.life;
             if (joined) {
-                // What this down began with is not known: the next whole step above his life.
-                const std::int32_t steps = (look.life + limit->down_life - 1) / limit->down_life;
-                s.start = std::max(look.life, steps * limit->down_life);
+                // What this down began with is not known: the next whole step from his full life that is not under it.
+                const std::int32_t gone = std::max(0, look.max - look.life) / limit->down_life;
+                s.start = std::max(look.life, look.max - gone * limit->down_life);
             }
             s.floor = lowest(s.start);
             // A copy cannot tell whether the owner's final volley was completed: it was, if he is down this low.
-            s.killable = s.start <= limit->down_life && (look.passed || !look.ours);
-        } else if (look.passed && s.start <= limit->down_life) {
+            s.killable = s.start <= limit->down_life && (passed || !look.ours);
+        } else if (passed && s.start <= limit->down_life) {
             s.killable = true;  // (the last return was counted a moment after the down was seen)
         }
         s.began = true;
         s.down_ms = now_ms;
         s.others = s.others || look.others;
+    } else if (s.down && look.reaction && now_ms - s.down_ms <= kDownGapMs) {
+        s.down_ms = now_ms;  // (hit after hit: his down's own animation does not show between them)
+        s.others = s.others || look.others;
     } else {
         if (s.down && now_ms - s.down_ms > kDownGapMs) {
-            over = s.killable && look.life > 0;
+            over = limit->rally && s.killable && look.life > 0;
             s.down = false;
             s.killable = false;
+            s.began = limit->rally;  // (the others: the game's own until the next down)
         }
-        if (!s.began && look.ball) {
+        if (!s.began && look.ball && limit->rally) {
             s.began = true;
             s.start = look.life;
             s.floor = std::max(1, look.life);  // before his first down nothing takes life
