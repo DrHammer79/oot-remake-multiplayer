@@ -1244,6 +1244,99 @@ TEST_CASE("flag watcher: a short drop with no title keeps the game's own change 
   CHECK(w.stats().offline_loads == 0);
 }
 
+// ---- fix-host-away-key-short-0152: what a host stated on a dead link ----
+
+namespace {
+const FlagKey kOpened = FlagKey::key64_flag(0x7700ull);  // a key's chest, a one-time pickup
+
+struct ExHost {
+  FakeStore store = game();
+  FlagWatcher w{SharedFlags({kDoor, kKey0, kKey1}), FlagRole::host};
+  ExHost() {
+    store.set(kOpened, 0);
+    CHECK(w.share_pickup(kOpened));
+    w.receive(proto::FlagLoad{7, 0});
+    frames(3);
+    store.set(kDoor, 1);
+    store.set(kOpened, 1);
+    CHECK(only<proto::FlagState>(w.frame(store)).size() == 2);  // stated once, never delivered
+  }
+  void frames(int n) {
+    for (int i = 0; i < n; ++i) w.frame(store);
+  }
+  // Back as the next host's guest: the welcome, the room and the snapshot in one frame.
+  std::vector<proto::Message> rejoin(std::uint32_t room = 7, std::vector<proto::FlagEntry> flags = {entry(kDoor, 0),
+                                                                                                    entry(kKey0, 0)}) {
+    w.reset();
+    w.set_role(FlagRole::player);
+    w.receive(proto::FlagLoad{room, 2});
+    w.receive(proto::FlagSnapshot{0, 1, std::move(flags)});
+    return decode(w.frame(store));
+  }
+};
+}  // namespace
+
+TEST_CASE("flag watcher: an old host back as a guest sends what it stated on the dead link (door and chest)") {
+  ExHost h;
+  const auto out = h.rejoin();
+  REQUIRE(out.size() == 2);
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{7, 2});  // after the join's ack
+  CHECK(std::get<proto::FlagSet>(out[1]).flags == std::vector{entry(kDoor, 1), entry(kOpened, 1)});
+  CHECK(h.store.get(kDoor) == 1);
+  CHECK(h.w.pending() == 2);
+  CHECK(h.w.stats().unsure_resent == 2);
+  h.w.receive(state({entry(kDoor, 1), entry(kOpened, 1)}));
+  for (int i = 0; i < 5; ++i) CHECK(h.w.frame(h.store).empty());
+  CHECK(h.w.pending() == 0);
+}
+
+TEST_CASE("flag watcher: an old host's delivered, old, or replaced changes are not sent again") {
+  ExHost h;
+  std::vector<proto::Message> out;
+  std::uint32_t door = 0;
+  SUBCASE("the group has them") {
+    out = h.rejoin(7, {entry(kDoor, 1), entry(kOpened, 1)});
+    door = 1;
+  }
+  SUBCASE("another room") { out = h.rejoin(8); }
+  SUBCASE("stated long before the drop") {
+    h.frames(41 * 60);
+    out = h.rejoin();
+  }
+  SUBCASE("a title in the drop") {
+    h.w.set_title(true);
+    h.w.set_title(false);
+    out = h.rejoin();
+  }
+  for (const auto& m : out) CHECK_FALSE(std::holds_alternative<proto::FlagSet>(m));
+  CHECK(h.store.get(kDoor) == door);
+  CHECK(h.w.stats().unsure_resent == 0);
+}
+
+TEST_CASE("flag watcher: the next host's save load wins over what an old host stated on a dead link") {
+  ExHost h;
+  h.w.reset();
+  h.w.set_role(FlagRole::player);
+  h.w.receive(proto::FlagLoad{7, 2});
+  h.w.receive(proto::FlagSnapshot{0, 1, {entry(kDoor, 0)}});
+  h.w.receive(proto::FlagReset{2, {entry(kDoor, 0), entry(kOpened, 0)}, 2});
+  for (const auto& m : decode(h.w.frame(h.store))) CHECK_FALSE(std::holds_alternative<proto::FlagSet>(m));
+  CHECK(h.store.get(kDoor) == 0);
+  CHECK(h.store.get(kOpened) == 0);
+}
+
+TEST_CASE("flag watcher: a host that hosts again states what the server's answer to its table lacks") {
+  ExHost h;
+  h.w.reset();
+  h.w.receive(proto::FlagLoad{7, 0});
+  h.w.request_snapshot();
+  h.frames(2);
+  h.w.receive(state({entry(kDoor, 0), entry(kOpened, 0)}));  // Session::on_flag_snapshot: the server's value on a clash
+  CHECK(only<proto::FlagState>(h.w.frame(h.store)) == std::vector{entry(kDoor, 1), entry(kOpened, 1)});
+  CHECK(h.store.get(kDoor) == 1);
+  CHECK(h.w.frame(h.store).empty());
+}
+
 TEST_CASE("flag watcher: one flag back with no Link is no save load: the old rules hold for a guest") {
   FakeStore store = game();
   FlagWatcher w(shared(), FlagRole::player);
@@ -3762,8 +3855,17 @@ struct TwoGames {
   void run(int frames = 4) {
     for (int i = 0; i < frames; ++i) {
       for (const auto& o : guest.frame(guest_store)) CHECK(host.receive(o.bytes));
-      for (const auto& o : host.frame(host_store)) CHECK(guest.receive(o.bytes));
+      for (const auto& o : host.frame(host_store)) {
+        if (own_change(o)) continue;
+        CHECK(guest.receive(o.bytes));
+      }
     }
+  }
+  // The host's own count change (a FLAG_SET): for its client, which numbers it for the server; never a guest's.
+  static bool own_change(const coop::host::Outgoing& o) {
+    proto::Message m;
+    REQUIRE(proto::decode(o.bytes, m) == proto::Error::none);
+    return std::holds_alternative<proto::FlagSet>(m);
   }
 };
 
@@ -6076,6 +6178,97 @@ TEST_CASE("dungeon items: a kept watcher that gets no join snapshot judges its c
   CHECK(t.keys(t.host_game) == 3);
 }
 
+// fix-trial-home-count-wait-0152: home from a Trial of Courage run is no reconnect: no join snapshot comes, so no wait.
+TEST_CASE("dungeon items: a key used just after a run is sent at once (fix-trial-home-count-wait-0152)") {
+  for (const DungeonRow& r : dungeon_rows()) {
+    CAPTURE(r.name);
+    TwoGames t(r);
+    t.keys(t.host_game, 4);
+    t.run();
+    Joiner j(r, 4);
+    run3(t, j, FlagWatcher::kSettleFrames + 4);
+    j.w.set_run(true);
+    j.keys(0);  // the run file's
+    run3(t, j, 3);
+    j.keys(4);  // the story save
+    j.w.set_run(false);
+    run3(t, j, 1);  // the baseline
+    CHECK(t.keys(t.host_game) == 4);
+    j.keys(3);
+    const auto sent = entries(j.w.frame(j.store));
+    CHECK(std::ranges::count_if(sent, [&](const proto::FlagEntry& e) { return e.key == r.keys; }) == 1);
+  }
+}
+
+TEST_CASE("dungeon items: a reconnect in a run: the room's keys are taken at home, then our play counts at once (fix-trial-home-count-wait-0152)") {
+  for (const std::uint32_t room : {1u, 2u}) {  // the same room; one hosted again
+    for (const bool in_run : {true, false}) {  // the join snapshot in the run; live at home
+      CAPTURE(room);
+      CAPTURE(in_run);
+      const DungeonRow r = dungeon_rows()[0];
+      TwoGames t(r);
+      t.keys(t.host_game, 4);
+      t.run();
+      Joiner j(r, 4);
+      j.w.receive(proto::FlagLoad{1, 0});
+      j.w.receive(proto::FlagSnapshot{0, 1, j.table(4)});
+      run3(t, j, FlagWatcher::kSettleFrames + 4);
+      REQUIRE(j.keys() == 4);
+      j.w.set_run(true);
+      j.keys(0);
+      run3(t, j, 2);
+      j.w.reset();
+      t.keys(t.host_game, 3);  // meanwhile the group used one
+      t.run();
+      j.w.receive(proto::FlagLoad{room, 0});
+      if (in_run) j.w.receive(proto::FlagSnapshot{0, 1, j.table(3)});
+      run3(t, j, 2);
+      j.keys(4);  // the story save
+      j.w.set_run(false);
+      run3(t, j, 1);
+      if (!in_run) j.w.receive(proto::FlagSnapshot{0, 1, j.table(3)});
+      run3(t, j, 3);
+      CHECK(t.keys(t.host_game) == 3);
+      CHECK(j.keys() == 3);
+      j.keys(2);
+      run3(t, j, 2);
+      CHECK(t.keys(t.host_game) == 2);
+      CHECK(t.keys(t.guest_game) == 2);
+      CHECK(j.keys() == 2);
+    }
+  }
+}
+
+TEST_CASE("dungeon items: a load in a drop before a run is not judged at a later drop (fix-trial-home-count-wait-0152)") {
+  const DungeonRow r = dungeon_rows()[0];
+  TwoGames t(r);
+  t.keys(t.host_game, 4);
+  t.run();
+  Joiner j(r, 4);
+  j.w.receive(proto::FlagLoad{1, 0});
+  j.w.receive(proto::FlagSnapshot{0, 1, j.table(4)});
+  run3(t, j, FlagWatcher::kSettleFrames + 4);
+  j.w.frame_away(j.store, false);
+  j.w.frame_away(j.store, true);  // a load began in the drop
+  j.w.reset();
+  j.w.set_run(true);  // the run starts before the join snapshot
+  run3(t, j, 2);
+  j.keys(2);  // the story save
+  t.keys(t.host_game, 2);
+  t.run();
+  j.w.set_run(false);
+  run3(t, j, 4);
+  REQUIRE(t.keys(t.host_game) == 2);
+  j.w.reset();  // a short drop, a key used in it
+  j.keys(1);
+  run3(t, j, 1);
+  j.w.receive(proto::FlagLoad{1, 0});
+  j.w.receive(proto::FlagSnapshot{0, 1, j.table(2)});
+  run3(t, j, 4);
+  CHECK(t.keys(t.host_game) == 1);
+  CHECK(j.keys() == 1);
+}
+
 TEST_CASE("dungeon items: the group's keys refused at the end of a guest's save load wait, the save's are not sent (fix-rehost-small-keys-0152)") {
   for (const DungeonRow& r : dungeon_rows()) {
     CAPTURE(r.name);
@@ -6259,7 +6452,10 @@ struct KeyInLoad {
           CHECK(t.host.receive(m));
         }
       }
-      for (const auto& o : t.host.frame(t.host_store)) CHECK(t.guest.receive(o.bytes));
+      for (const auto& o : t.host.frame(t.host_store)) {
+        if (TwoGames::own_change(o)) continue;
+        CHECK(t.guest.receive(o.bytes));
+      }
     }
   }
   void guest_finds() { t.keys(t.guest_game, t.keys(t.guest_game) + 1); }
@@ -6484,6 +6680,120 @@ TEST_CASE("flag watcher, host: the whole-table reset takes back a pickup the gro
   CHECK(theirs.get(saved) == 1);
 }
 
+// ---- design-progress-loss-0152 phase 3: the host acks a count change once its game has it (FLAG_DELTA) ----
+
+namespace {
+proto::FlagDelta token_change(std::uint32_t seq, std::int32_t by) { return {2, 0xabcdu, seq, 0, token_delta(by)}; }
+
+// The acks and the tokens' totals of one frame's messages, in order: an ack as {seq, total}, a total as {0, total}.
+std::vector<std::pair<std::uint32_t, std::int32_t>> settled(const std::vector<Outgoing>& out) {
+  std::vector<std::pair<std::uint32_t, std::int32_t>> list;
+  for (const auto& m : decode(out)) {
+    if (const auto* ack = std::get_if<proto::FlagDeltaAck>(&m)) {
+      CHECK(ack->to_player == 2);
+      CHECK(ack->stream == 0xabcdu);
+      CHECK(ack->entry.kind == proto::FlagKind::int32);
+      list.emplace_back(ack->seq, static_cast<std::int32_t>(ack->entry.value));
+    } else if (const auto* state = std::get_if<proto::FlagState>(&m)) {
+      for (const auto& e : state->flags) {
+        if (e.key == kTokens) list.emplace_back(0, static_cast<std::int32_t>(e.value));
+      }
+    }
+  }
+  return list;
+}
+using Settled = std::vector<std::pair<std::uint32_t, std::int32_t>>;
+}  // namespace
+
+TEST_CASE("count acks: with the new total, before the FLAG_STATE of it") {
+  TokenStore store = token_game();
+  FlagWatcher w(token_shared(), FlagRole::host);
+  w.frame(store);
+  CHECK(w.receive(token_change(1, 1)));
+  CHECK(settled(w.frame(store)) == Settled{{1, 6}, {0, 6}});
+  store.tokens(5);  // our game used one as another came: the total does not move, the answer still goes
+  CHECK(w.receive(token_change(2, 1)));
+  CHECK(settled(w.frame(store)) == Settled{{2, 6}, {0, 6}});
+  CHECK(w.frame(store).empty());
+  FlagWatcher player(token_shared(), FlagRole::player);
+  CHECK_FALSE(player.receive(token_change(3, 1)));
+}
+
+TEST_CASE("count acks: not while the change waits for a held write, a load or a run") {
+  TokenStore store = token_game();
+  FlagWatcher w(token_shared(), FlagRole::host);
+  w.frame(store);
+  Settled got;
+  const auto frames = [&](int n) {
+    for (int i = 0; i < n; ++i) {
+      for (const auto& s : settled(w.frame(store))) got.push_back(s);
+    }
+  };
+  SUBCASE("a held write") {
+    store.no_room.insert(kTokens);
+    CHECK(w.receive(token_change(1, 1)));
+    frames(5);
+    CHECK(got.empty());
+    store.no_room.clear();
+    frames(2);
+  }
+  SUBCASE("a load") {
+    w.set_loading(true);
+    frames(2);
+    CHECK(w.receive(token_change(1, 1)));
+    frames(5);
+    CHECK(got.empty());
+    w.set_loading(false);
+    frames(FlagWatcher::kSettleFrames + 4);
+  }
+  SUBCASE("a run") {
+    w.set_run(true);
+    CHECK(w.receive(token_change(1, 1)));
+    frames(5);
+    CHECK(got.empty());
+    w.set_run(false);
+    frames(FlagWatcher::kSettleFrames + 4);
+  }
+  CHECK(store.tokens() == 6);
+  CHECK(got == Settled{{1, 6}, {0, 6}});
+}
+
+TEST_CASE("count acks: a change not added at a reconnect is forgotten, as its player sends it again") {
+  TokenStore store = token_game();
+  FlagWatcher w(token_shared(), FlagRole::host);
+  w.frame(store);
+  w.set_loading(true);
+  w.frame(store);
+  CHECK(w.receive(token_change(1, 1)));
+  w.frame(store);
+  w.reset();
+  w.set_loading(false);
+  for (int i = 0; i < FlagWatcher::kSettleFrames + 4; ++i) CHECK(settled(w.frame(store)).empty());
+  CHECK(store.tokens() == 5);
+  CHECK(w.receive(token_change(1, 1)));
+  CHECK(settled(w.frame(store)) == Settled{{1, 6}, {0, 6}});
+}
+
+TEST_CASE("count acks: a load that decides answers what it dropped with the save's count") {
+  TokenStore store = token_game();
+  FlagWatcher w(token_shared(), FlagRole::host);
+  w.set_native_loads(true);
+  for (int i = 0; i < FlagWatcher::kSettleFrames + 4; ++i) w.frame(store);
+  w.note_save_load_start();
+  w.frame(store);
+  CHECK(w.receive(token_change(1, 1)));
+  w.frame(store);
+  store.tokens(2);
+  w.note_save_loaded(false, false);
+  Settled got;
+  for (int i = 0; i < FlagWatcher::kSettleFrames + 10; ++i) {
+    for (const auto& s : settled(w.frame(store))) got.push_back(s);
+  }
+  CHECK(store.tokens() == 2);
+  REQUIRE(!got.empty());
+  CHECK(got.front() == std::pair<std::uint32_t, std::int32_t>{1, 2});
+}
+
 TEST_CASE("dungeon items: a key found between two loads in one window goes with the first save's game (H2)") {
   // Its chest's Bool went with that game too: added to the second save, the key could be found twice.
   KeyInLoad k(true);
@@ -6523,23 +6833,69 @@ TEST_CASE("flag watcher: a token that came after the host's deciding save was in
   }
 }
 
-TEST_CASE("flag watcher: a host's waiting count change over a reconnect: added in the same room only (H2)") {
-  for (const std::uint32_t room : {7u, 8u}) {
-    CAPTURE(room);
-    TokenStore store = token_game();
-    FlagWatcher w(token_shared(), FlagRole::host);
-    CHECK(w.receive(proto::FlagLoad{7, 0}));
-    w.frame(store);
-    w.set_loading(true);
-    w.frame(store);
-    CHECK(w.receive(proto::FlagState{2, {token_delta(1)}}));
-    w.frame(store);
-    w.reset();  // a drop, or hosted again; our Link is back meanwhile
-    w.set_loading(false);
-    w.frame(store);
-    CHECK(store.tokens() == 5);
-    CHECK(w.receive(proto::FlagLoad{room, 0}));
-    for (int i = 0; i < FlagWatcher::kSettleFrames + 4; ++i) w.frame(store);
-    CHECK(store.tokens() == (room == 7 ? 6 : 5));
+TEST_CASE("flag watcher, host: a flag with no room before our deciding save was in goes with its key (H2)") {
+  TokenStore store = token_game();
+  FlagWatcher w(SharedFlags({kDoor, kTokens}), FlagRole::host);
+  const FlagKey chest = FlagKey::key64_flag(0x6161ull);
+  store.set(chest, 0);
+  w.share_pickup(chest);
+  w.set_native_loads(true);
+  for (int i = 0; i < FlagWatcher::kSettleFrames + 4; ++i) w.frame(store);
+  store.no_room = {kDoor, chest};
+  w.note_save_load_start();
+  w.frame(store);
+  bool goes = false;  // the flags and the token are gone after the load
+  bool late = false;
+  std::vector<proto::FlagEntry> reset;
+  const auto frames = [&](int n) {
+    for (int i = 0; i < n; ++i) {
+      for (const auto& m : decode(w.frame(store))) {
+        if (const auto* r = std::get_if<proto::FlagReset>(&m)) reset.insert(reset.end(), r->flags.begin(), r->flags.end());
+      }
+    }
+  };
+  const auto opens = [&] {
+    CHECK(w.receive(proto::FlagSet{2, {entry(kDoor, 1), entry(chest, 1)}}));
+    CHECK(w.receive(token_change(1, 1)));
+  };
+  SUBCASE("before it: gone, and everyone told") {
+    opens();
+    frames(2);
+    w.note_save_loaded(false, false);
+    goes = true;
   }
+  SUBCASE("before it, the table asked for") {
+    opens();
+    frames(2);
+    w.request_snapshot();
+    w.note_save_loaded(false, false);
+    goes = true;
+  }
+  SUBCASE("before it, and set again after it: the later one stays") {
+    opens();
+    frames(2);
+    w.note_save_loaded(false, false);
+    frames(1);
+    CHECK(w.receive(proto::FlagSet{3, {entry(kDoor, 1), entry(chest, 1)}}));
+    late = true;
+  }
+  SUBCASE("a kept save: they are the group's") {
+    opens();
+    frames(2);
+    w.note_save_loaded(false, true);
+  }
+  SUBCASE("Try Again") {
+    opens();
+    frames(2);
+    w.note_save_loaded(true, std::nullopt);
+  }
+  frames(2);
+  store.no_room.clear();  // room again while the window is still open
+  frames(FlagWatcher::kSettleFrames + 10);
+  CHECK(store.get(kDoor) == (goes ? 0 : 1));
+  CHECK(store.get(chest) == (goes ? 0 : 1));
+  CHECK(store.tokens() == (goes || late ? 5 : 6));
+  CHECK(has(reset, entry(kDoor, 0)) == goes);
+  CHECK(has(reset, entry(chest, 0)) == goes);
+  CHECK(w.stats().writes_dropped == (goes ? 2 : 0));
 }

@@ -1473,6 +1473,46 @@ TEST_CASE("object samples carry a boss Shooter's calls, component 30 (rows 222, 
   CHECK(decode_bytes(raw) == Error::bad_value);
 }
 
+TEST_CASE("object samples carry where a boss turns its look-IK bones, component 45 (fix-twinrova-beam)") {
+  CHECK(static_cast<int>(ObjectComponent::look_ik) == 45);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  const Bytes none = must_encode(s);
+  LookIkSlot broom{0x11111111, 0, 1, {1.5f, 2.0f, -3.0f}, {0.0f, 0.5f, 0.0f}, 0, true, 1};
+  LookIkSlot head{0x22222222, 7, 1, {4.0f, 5.0f, 6.0f}, {}, 1, false, 3};
+  s.state.look_ik = BossLookIk{{broom, head}};
+  const Bytes bytes = must_encode(s);
+  CHECK(bytes.size() == none.size() + 4 + 1 + 2 * 39);
+  Message back;
+  REQUIRE(decode(bytes, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  REQUIRE(decode(none, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.look_ik);
+  Bytes out;
+  const auto refused = [&](auto&& change) {
+    ObjectSample bad = s;
+    change(bad.state.look_ik->slots);
+    return encode(bad, out) == Error::bad_value;
+  };
+  using Slots = std::vector<LookIkSlot>;
+  CHECK(refused([](Slots& l) { l.clear(); }));
+  CHECK(refused([](Slots& l) { l.resize(5, l[0]); }));
+  CHECK(refused([](Slots& l) { l[1] = l[0]; }));
+  CHECK(refused([](Slots& l) { l[0].controller = 0; }));
+  CHECK(refused([](Slots& l) { l[0].index = 8; }));
+  CHECK(refused([](Slots& l) { l[0].at[1] = std::numeric_limits<float>::infinity(); }));
+  CHECK(refused([](Slots& l) { l[0].offset[0] = std::numeric_limits<float>::quiet_NaN(); }));
+  // The decoder refuses a count over 4 and an `active` that is no bool.
+  const std::size_t at = none.size() + 4;
+  REQUIRE(bytes[at] == 2);
+  Bytes bad = bytes;
+  bad[at] = 5;
+  CHECK(decode(bad, back) != Error::none);
+  bad = bytes;
+  bad[at + 1 + 37] = 2;
+  CHECK(decode(bad, back) != Error::none);
+}
+
 TEST_CASE("object samples carry the bodies of a boss Shooter's calls, component 39 (design-ganon-copy-shots-0144)") {
   CHECK(static_cast<int>(ObjectComponent::shooter_body) == 39);
   ObjectSample s{0, test::kPlacedId, 3, {}};
@@ -2893,6 +2933,32 @@ TEST_CASE("flag load: type 136, progress channel, both ways, room and load numbe
   CHECK(type_of(back) == MessageType::flag_load);
   out.pop_back();  // 8 bytes of body, no fewer
   CHECK(decode(out, back) != Error::none);
+}
+
+TEST_CASE("flag delta and its ack: types 137 and 138, progress channel, one count change with its numbers") {
+  CHECK(static_cast<int>(MessageType::flag_delta) == 137);
+  CHECK(static_cast<int>(MessageType::flag_delta_ack) == 138);
+  for (const MessageType t : {MessageType::flag_delta, MessageType::flag_delta_ack}) {
+    CHECK(channel_of(t) == kChannelProgress);
+    CHECK(allowed_on_channel(t, kChannelProgress));
+    CHECK_FALSE(allowed_on_channel(t, kChannelSession));
+    CHECK(may_send(Sender::client, t));
+    CHECK(may_send(Sender::server, t));
+  }
+  CHECK(type_name(137) == "FLAG_DELTA");
+  CHECK(type_name(138) == "FLAG_DELTA_ACK");
+  const FlagEntry up{7, 0, FlagKind::count_delta, 1};
+  const FlagEntry total{7, 0, FlagKind::int32, 3};
+  std::vector<std::uint8_t> out;
+  CHECK(encode(Message{FlagDelta{0, 1, 1, 0, up}}, out) == Error::none);
+  CHECK(encode(Message{FlagDelta{0, 0, 1, 0, up}}, out) != Error::none);     // no stream
+  CHECK(encode(Message{FlagDelta{0, 1, 0, 0, up}}, out) != Error::none);     // no number
+  CHECK(encode(Message{FlagDelta{0, 1, 1, 0, total}}, out) != Error::none);  // a value is no change
+  CHECK(encode(Message{FlagDelta{0, 1, 1, 0, FlagEntry{7, 0, FlagKind::count_delta, 0}}}, out) != Error::none);
+  CHECK(encode(Message{FlagDeltaAck{1, 1, 1, total}}, out) == Error::none);
+  CHECK(encode(Message{FlagDeltaAck{0, 1, 1, total}}, out) != Error::none);  // for nobody
+  CHECK(encode(Message{FlagDeltaAck{1, 1, 1, up}}, out) != Error::none);     // a change is no total
+  CHECK(encode(Message{FlagDeltaAck{1, 1, 1, FlagEntry{7, 0, FlagKind::boolean, 1}}}, out) != Error::none);
 }
 
 TEST_CASE("save ask and save part: types 206 and 207, session channel, both ways, parts checked") {

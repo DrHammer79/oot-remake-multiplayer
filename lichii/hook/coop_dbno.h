@@ -688,6 +688,25 @@ public:
 private:
     bool held_ = false;
 };
+// owner-trial-pick-while-downed-0152: one button (B, the revive) while a page of a run (its pick, its result card) may
+// be open: one pressed under the page is the page's until let go (B skips the pick, never a revive). One held from
+// before it opened goes on (the revive under way is not cut off). With no page: the button as it is held. Pad thread.
+class PagePress {
+public:
+    bool Step(bool pressed, bool page) {
+        if (!pressed) {
+            page_ = false;
+        } else if (page && !was_) {
+            page_ = true;
+        }
+        was_ = pressed;
+        return pressed && !page_;
+    }
+
+private:
+    bool was_ = false;
+    bool page_ = false;
+};
 // What it gets from a player beside a downed one: everything but the revive button (pad::revive); A goes to the
 // game (its Lift of a downed young teammate, row 317).
 Pad ReviverPad(const Pad& in);

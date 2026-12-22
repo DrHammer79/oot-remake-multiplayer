@@ -21,6 +21,7 @@
 #include "coop_boss_native.h"
 #include "coop_caller_orders.h"
 #include "coop_colors.h"
+#include "coop_dbno_game.h"
 #include "coop_difficulty.h"
 #include "coop_drops.h"
 #include "coop_rogue_combos.h"
@@ -680,6 +681,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     hold.event = g_event.load(std::memory_order_acquire);
     hold.menu = g_menu.load(std::memory_order_acquire);
     hold.in_form = CoopEnemyFormsGame::OurFormOn();
+    hold.no_hearts = CoopDbno::OurState() != CoopDbno::State::up;
     Vec3 link_at{};
     std::optional<float> facing;
     std::optional<Vec3> form_at;          // phase C: in a form, the form actor's place and forward
