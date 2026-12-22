@@ -100,6 +100,17 @@ std::string version_note(std::uint16_t theirs, const std::string& host_release =
          ": run Update.bat in this kit (the host's)";
 }
 
+// The host's game id (docs/protocol.md, "Mods": coop / game, 16 lowercase hex digits), "" with none.
+std::string game_id_of(const std::vector<ModSetting>& settings) {
+  for (const ModSetting& s : settings) {
+    if (s.mod_id == kRaceModId && s.key == "game" && s.value.size() == 16 &&
+        s.value.find_first_not_of("0123456789abcdef") == std::string::npos) {
+      return s.value;
+    }
+  }
+  return {};
+}
+
 }  // namespace
 
 std::uint64_t Stats::dropped() const {
@@ -836,8 +847,10 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   // refused and answered, and a fresh joiner's first changes wait for its snapshot (count changes never wait).
   c.load_acked = 0;
   c.joined_us = now_us;
-  if (!c.parent) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
-  send_snapshot(id);
+  // fix-owed-counts-next-group-0152: after an emptied session a guest hears of the room, and gets the snapshot after it,
+  // once this host's game id says whether it is still the last session's room (judge_game).
+  c.room_wait = game_wait_ && host_ && !same_game(id, *host_);
+  if (!c.room_wait) send_room(id);
   // A host's load this rejoiner missed first (fix-rejoin-stale-save-0143 round 2): its FLAG_RESET comes before the
   // deaths below, so its game keeps them through that reset's clear (CoopBossBeaten::Record::MarkReset).
   if (away_since) resync_rejoiner(id, c, *away_since);
@@ -1953,6 +1966,7 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
     log("player " + std::to_string(c.number) + " runs " + std::to_string(list->mods.size()) + " shared mods");
   } else {
     mod_settings_ = std::get<ModSettings>(message);
+    judge_game(game_id_of(mod_settings_->settings));
     // Race mode: on from the host's first "on" until the session empties. An "off" later does not bring
     // sharing back: what each game did alone is never pushed or pulled (docs/world.md, "Race mode").
     if (race_of(mod_settings_->settings).value_or(false) && !race_) {
@@ -2744,6 +2758,44 @@ void Session::on_flag_snapshot(ConnectionId id, Connection& c, const FlagSnapsho
   if (part.part + 1 == part.part_count) host_table_in_ = true;
 }
 
+void Session::send_room(ConnectionId id) {
+  if (!connections_.at(id).parent) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
+  send_snapshot(id);
+}
+
+// fix-owed-counts-next-group-0152 (docs/protocol.md, "Counts"): the room outlives an emptied session, so that a group
+// dropped all at once finds its owed count changes still good. The next group on the same server must not get them: the
+// first host's game id tells the two apart. No id (an older host, or none in time): the room is kept.
+void Session::judge_game(const std::string& game) {
+  if (std::exchange(game_wait_, false)) {
+    if (!game.empty() && game != last_game_) new_room();
+    if (game.empty()) last_game_.clear();
+    for (auto& [id, c] : connections_) {
+      if (std::exchange(c.room_wait, false)) send_room(id);
+    }
+  }
+  if (!game.empty()) last_game_ = game;
+}
+
+// Everything numbered by the room goes with it, as one: a load number, a fence or a settled change of the last group
+// means nothing to this one.
+void Session::new_room() {
+  const std::uint32_t old = room_id_;
+  while (room_id_ == old || room_id_ == 0) room_id_ = protocol::os_random_u32();
+  load_seq_ = 0;
+  reset_fence_.clear();
+  reset_fence_logged_.clear();
+  reset_fence_timeout_logged_.clear();
+  count_seen_.clear();
+  count_order_.clear();
+  for (auto& [id, c] : connections_) {
+    c.load_acked = 0;
+    // The host heard of the old room at its join; the guests hear of the new one after this (judge_game).
+    if (host_ == id) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
+  }
+  log("another game than the last session's: a new room, nothing owed to the last one is taken");
+}
+
 void Session::set_host(std::optional<ConnectionId> id) {
   host_ = id;
   host_table_in_ = false;
@@ -2810,7 +2862,7 @@ void Session::on_flag_delta(ConnectionId id, Connection& c, FlagDelta delta) {
     answer();
     return;
   }
-  if (!host_table_in_) {
+  if (!host_table_in_ || c.room_wait) {
     ++stats_.count_early;
     return;
   }
@@ -7108,6 +7160,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     last_host_load_us_ = 0;
     last_host_save_us_ = 0;
     last_boss_alive_.reset();
+    game_wait_ = !last_game_.empty();   // (the room is kept for the same playthrough only: judge_game)
   } else if (host_ == id) {
     // The remaining player in the session longest takes over. Everyone is
     // told on the progress channel, so the new host learns it hosts before
@@ -7123,6 +7176,8 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     set_host(next);
     const std::uint8_t number = connections_.at(*host_).number;
     send_to_others(id, kChannelProgress, Host{number});
+    // (it hosts only once it has the room, and names its game after that)
+    if (std::exchange(connections_.at(*host_).room_wait, false)) send_room(*host_);
     log("player " + std::to_string(number) + " hosts now");
   }
   // Host approval: the host who was asked left, so nobody answers them.
@@ -7197,6 +7252,11 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
     }
     if (!back) steam_orders_.push_back(SteamOrder{false, it->first});
     it = steam_holds_.erase(it);
+  }
+  if (game_wait_ && std::any_of(connections_.begin(), connections_.end(), [&](const auto& e) {
+        return e.second.room_wait && now_us - e.second.joined_us >= kRoomWaitUs;
+      })) {
+    judge_game({});   // the host's settings never came
   }
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
