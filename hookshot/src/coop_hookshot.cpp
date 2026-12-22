@@ -212,6 +212,7 @@
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
 #include "coop_scene_flow.h"
+#include "coop_joint_log.h"
 #include "coop_ui_heap.h"
 #include "coop_event_run.h"
 #include "coop_longshot_settings.h"
@@ -4029,6 +4030,26 @@ static void UiHeapLog(bool at_load) {
     last = std::move(now);
 }
 
+// design-joint-budget-0153 phase 0 (coop_joint_log.h): `coop: physics: constraints N of 3584, most M (world 0); ...`, how
+// full the game's physics joint tables are; once a run each a line when a world passed 2500 and 3200. Called off the
+// frame only, as UiHeapLog. Plain guest reads; build e0f3ccfa only; a failed read = no line. Solo too.
+static void JointLog(std::string_view when) {
+    if (g_api == nullptr || CoopRuntime::MainBuildHex().rfind("e0f3ccfaf50065ae", 0) != 0) {
+        return;
+    }
+    static std::mutex mutex;
+    static CoopJointLog::Marks marks;
+    std::lock_guard lock(mutex);
+    const CoopJointLog::Reading r = CoopJointLog::Read(
+        [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); }, CoopRuntime::MainBase());
+    if (const std::string line = CoopJointLog::Line(r); !line.empty()) {
+        LOG_INFO(Core, "coop: physics: {}{}", when, line);
+    }
+    for (const std::string& line : marks.Passed(r)) {
+        LOG_INFO(Core, "coop: physics: {}", line);
+    }
+}
+
 // Rows 436 + 83 (coop_local_pace.h): this game is in play for the local pace's log line: past the title and not in a scene
 // load (Sequence_IsLoadingBanc, as the native UI's scene load below keeps it each frame: no second guest read). Once a
 // second, solo too.
@@ -4083,6 +4104,7 @@ void Frame(void* ctx, int site) {
                     }
                 }
                 UiHeapLog(false);   // row 500 Part B: the UI screens' heap, on this same off-frame thread
+                JointLog("");       // design-joint-budget-0153: the physics joint tables' fill, same thread
             });
         }
     }
@@ -4154,7 +4176,13 @@ void Frame(void* ctx, int site) {
                                  : "screens handed out once the game's HUD screen has run");
                 if (loading) {   // row 500 Part B: the UI screens' heap as the load starts, read off the frame
                     static CoopOffFrame::Slot ui_heap_read;
-                    ui_heap_read.Start([] { UiHeapLog(true); });
+                    ui_heap_read.Start([] {
+                        UiHeapLog(true);
+                        JointLog("at a scene load's start: ");   // (the scene left: its fill at the end)
+                    });
+                } else {
+                    static CoopOffFrame::Slot joint_read;
+                    joint_read.Start([] { JointLog("at a scene load's end: "); });
                 }
             }
             CoopNativeUi::SetSceneLoading(loading);
