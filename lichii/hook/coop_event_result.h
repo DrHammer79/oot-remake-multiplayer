@@ -34,8 +34,9 @@
 //   only at load because the graph node between the played flag and the performer is fixed after the room's first
 //   frames: OperateORFixInputTrue (main+0x31eec20) keeps a state at node+0x60 (0 open, 1 seen, 2 fixed) and, fixed,
 //   never writes its outputs again (Dodongo's stair: #3 = ORFix(NOT played), pillar Logic_Delete <- #3.False, down
-//   stair Logic_Create <- #3.False); HoldGameDataGetBoolSimple holds the same way (the Forest Temple boxes' and Ganon's
-//   Castle lift rock's Logic_Delete <- #N.Bool; run hs-dc-break: its live flag deleted nothing). That fixed output is
+//   stair Logic_Create <- #3.False); HoldGameDataGetBoolSimple has no such latch (main+0x831a80 looks the flag up each time it
+//   runs), but the live flag alone still deleted nothing (the Forest Temple boxes' and Ganon's Castle lift rock's
+//   Logic_Delete <- #N.Bool; run hs-dc-break). That fixed output is
 //   one byte: the node writes it through one pointer and every reader's input plug points at it (their value address);
 //   the game's placement check (vtable main+0x4c5b0c8 slots 4/5, main+0x3acceb0/0x3accf40) reads Logic_Create and
 //   Logic_Delete through it each time it asks (main+0x3ace170). So once the AS is done (slot 0 no longer shows it, or

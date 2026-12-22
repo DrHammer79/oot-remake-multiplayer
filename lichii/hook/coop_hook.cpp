@@ -1700,8 +1700,13 @@ public:
                                         .value_or(false);
                 }
             }
+            const std::optional<int> our_room = OurDungeonRoom(view);
+            const std::function<bool(std::uint32_t)> own_flag = [&memory](std::uint32_t h) {
+                return coop::host::GameFlags(*memory).get_bool(h).value_or(false);
+            };
             hold.emplace(*shop_view, [link, scene, talk, near, sale_here, sale_scene, sale_on, shop_on, gift_on,
-                                   seed_on, seed_here, seed_unready, rewards_on, result_hold, gifts_held, quest_held](coop::protocol::FlagKey key) {
+                                   seed_on, seed_here, seed_unready, rewards_on, result_hold, gifts_held, quest_held,
+                                   our_room, own_flag](coop::protocol::FlagKey key) {
                 if (key.kind == coop::protocol::FlagKeyKind::key64) {
                     // Row 98(2) trigger guards: a shared key that would raise our asker's trigger (a silver rupee
                     // counter's key, its last token, an ice block) waits until our game has played the event.
@@ -1754,8 +1759,7 @@ public:
                 if (result_hold.Waits(key.hash)) {
                     return true;  // row 98(2): it would delete our asker before our result is set
                 }
-                const auto in = CoopDungeon::HeldIn(key.hash);
-                return in && (in->empty() ? CoopDungeon::IsDungeonScene(*scene) : *scene == *in);
+                return CoopDungeon::HoldsHere(key.hash, *scene, our_room, own_flag);
             });
         }
         session_->set_typing(g_typing.load(std::memory_order_relaxed));  // SetTyping (row 341)
