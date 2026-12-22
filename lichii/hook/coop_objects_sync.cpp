@@ -8,6 +8,7 @@
 #include "coop/protocol/spawn_guard.hpp"  // fix-spawn-grief-0144
 #include "coop_core_switches.h"
 #include "coop_seen.h"
+#include "coop_stun_start.h"  // fix-boss-guest-stun-0152
 #include "coop_sensor_claim.h"
 #include "coop_bomb_share.h"
 #include "coop_boss.h"
@@ -3560,10 +3561,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                         // the enemy is not handed to us): this walk's own hit, else the one waiting for its fall.
                         if (s.own_hit && s.hit_record) {
                             o.stun_record = s.hit_record;
+                            o.stun_cause = s.stun_cause;
                             o.stun_place = s.hit_at;  // fix-owner-boss-guest-stun-0152: where it landed
                         } else if (o.zero_hit_at != 0) {
                             o.stun_record = o.zero_hit_record;
                             o.stun_place = o.zero_hit_place;
+                            o.stun_cause = o.zero_hit_cause;
                         }
                         o.zero_hit_at = 0;
                         o.zero_hit_record.reset();
@@ -3579,6 +3582,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         o.own_stun = own_stun;
         o.animation = s.animation;
+        if (s.animation && CoopStunStart::IsKingDodongo(s.name) && CoopStunStart::IsInhale(s.animation->name)) {
+            o.inhale_at = std::max<std::uint64_t>(now_us, 1);
+        }
         StunGuessNotes(o, s, self, now_us);
         if (o.picture_die_at == 0 && s.animation) {
             MarkOwnDeath(o, s.animation->name, now_us, self);
@@ -3927,6 +3933,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     // fix-owner-boss-guest-stun-0152: and where it landed (a boss's or part's: Seen::hit_at, read
                     // by NewOwnHitAt for a hit that took no life too), so the owner's replay hits the weak point.
                     o.zero_hit_place = s.hit_at;
+                    o.zero_hit_cause = s.stun_cause;
                 }
             } else if (s.own_hit && !ours_hit && fell == 0 && held == 0 && IsBossOrPart(o.name) && !o.stun_due &&
                        !(shot_hit_near_ && shot_hit_near_(s.position, now_us)) &&
@@ -4766,6 +4773,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 o.stun_due = true;
                 o.stun_record = o.zero_hit_record;
                 o.stun_place = o.zero_hit_place;
+                o.stun_cause = o.zero_hit_cause;
             }
             notes_.emplace_back("N4: a hit of ours took no life on the copy of " + o.name + " (new hit id" +
                                 (o.zero_hit_record ? ", its hit record read" : ", no hit record") + "): " +
@@ -4789,7 +4797,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 d.id = o.id;
                 d.epoch = owner->second.epoch;
                 d.amount = 0;
-                d.cause = static_cast<std::uint8_t>(proto::DamageCause::unknown);
+                // fix-boss-guest-stun-0152: the item that stunned: its owner's game starts the item's own condition.
+                d.cause = o.stun_cause;
                 d.position = o.position;
                 // fix-owner-boss-guest-stun-0152: where the stun's hit landed, as a life hit's DAMAGE carries it
                 // (protocol 12 hit_at; no new field): the owner's replay lands on the weak point (King Dodongo's
@@ -4807,6 +4816,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
             o.stun_record.reset();
             o.stun_place.reset();
+            o.stun_cause = 0;
         }
         // A Gold Skulltula that came out of a tree here, or an encounter
         // our logic made (report 99): name it for the games that do not have it.
@@ -6578,6 +6588,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->stun_in_at = std::max<std::uint64_t>(now_us, 1);
                     o->stun_in_record = damage->hit_record;
                     o->stun_in_from = damage->player_number;
+                    o->stun_in_cause = CoopStunStart::CauseOf(damage->cause, damage->hit_record);
                     o->stun_in_place = damage->hit_at;  // fix-owner-boss-guest-stun-0152 (ReplayStuns lands it there)
                 }
                 continue;
@@ -6898,6 +6909,7 @@ void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<Life
         const std::optional<proto::Vec3> place = std::exchange(o.stun_in_place, std::nullopt);
         o.stun_in_at = 0;
         o.stun_in_from = 0;
+        const std::uint8_t cause = std::exchange(o.stun_in_cause, std::uint8_t{0});
         const auto owner = owners_.find(o.id);
         const std::string who = "P" + std::to_string(from);
         if (owner == owners_.end() || owner->second.player != self) {
@@ -6939,6 +6951,17 @@ void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<Life
             const std::uint64_t at = place != places_.end() ? place->second.second : 0;
             if (place != places_.end() && (at <= now_us ? now_us - at : at - now_us) < kPlaceStaleUs) {
                 w.from = place->second.first;
+            }
+        }
+        // fix-boss-guest-stun-0152: what the record does not bring: the item's own condition, or King Dodongo's
+        // swallowed bomb. Once: not while ours shows a stun, nor again within kStunEveryUs (a record said twice, two
+        // players' stuns).
+        if (StunShownBy(o).empty() && (o.stun_started_at == 0 || now_us - o.stun_started_at >= kStunEveryUs)) {
+            w.condition = CoopStunStart::ConditionOfCause(cause);
+            w.eaten_bomb = cause == static_cast<std::uint8_t>(proto::DamageCause::bomb) && o.inhale_at != 0 &&
+                           now_us - o.inhale_at < kInhaleKeepUs;
+            if (w.condition || w.eaten_bomb) {
+                o.stun_started_at = std::max<std::uint64_t>(now_us, 1);
             }
         }
         if (IsBossOrPart(o.name) && StunShownBy(o).empty()) {

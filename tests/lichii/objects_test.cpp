@@ -29,6 +29,7 @@
 #include "coop_kill_gate.h"
 #include "coop_hold.h"
 #include "coop_objects_sync.h"
+#include "coop_stun_start.h"  // (kRecKind, the boomerang words)
 #include "coop_sensor_claim.h"
 
 namespace proto = coop::protocol;
@@ -12862,6 +12863,84 @@ TEST_CASE("objects: fix-owner-boss-guest-stun-0152: a boss copy's stun carries i
                 CHECK(*writes[0].hit_at == mouth);
             }
         }
+    }
+}
+
+// fix-boss-guest-stun-0152 (lane 12-21: a guest's boomerang on Big Octo, 2 of 2, no stun in the owner's game; the owner's
+// own stuns it at once): the item's stun is a bad condition the weapon starts, which the replayed record does not bring.
+TEST_CASE("objects: fix-boss-guest-stun-0152: a stun's DAMAGE names its item") {
+    Sync copy;
+    copy.SetHurt(true);
+    const Seen c = Enemy(0x200, 0x11, 2, 0.0f, "Enemy_MiddleBoss_BigOcto");
+    Tick(copy, 0, {c}, 1);
+    Own(copy, *copy.IdOf(0x200), 2, 4);
+    Tick(copy, 50 * kMs, {c}, 1);
+    Seen hit = c;
+    hit.own_hit = true;
+    hit.boss_hit_ours = true;
+    hit.hit_record = StunRecord();
+    hit.stun_cause = static_cast<std::uint8_t>(proto::DamageCause::boomerang);
+    Tick(copy, 100 * kMs, {hit});
+    Tick(copy, 150 * kMs, {c});
+    const auto damage = All<proto::Damage>(Tick(copy, 210 * kMs, {c}));
+    REQUIRE(damage.size() == 1);
+    CHECK(damage[0].amount == 0);
+    CHECK(damage[0].cause == static_cast<std::uint8_t>(proto::DamageCause::boomerang));
+}
+
+TEST_CASE("objects: fix-boss-guest-stun-0152: the owner starts the item's condition once, for two players' stuns too") {
+    using C = proto::DamageCause;
+    struct Row {
+        const char* name;
+        C cause;
+        bool words;  // an older game's: cause unknown, the boomerang's kind words in the record
+        const char* anim;
+        std::optional<int> condition;
+        bool eaten;
+    };
+    for (const Row& row : {Row{"Enemy_MiddleBoss_BigOcto", C::boomerang, false, "", 7, false},
+                           Row{"Enemy_MiddleBoss_BigOcto", C::unknown, true, "", 7, false},
+                           Row{"Enemy_MiddleBoss_GerudoThief", C::hookshot, false, "", 8, false},
+                           Row{"Enemy_DungeonBoss_Gohma", C::nut, false, "", 6, false},
+                           Row{"Enemy_DungeonBoss_Gohma", C::seed, false, "", std::nullopt, false},
+                           Row{"Enemy_DungeonBoss_Dodongo", C::bomb, false, "Inhale_Loop", std::nullopt, true},
+                           Row{"Enemy_DungeonBoss_Dodongo", C::bomb, false, "", std::nullopt, false}}) {
+        CAPTURE(row.name);
+        CAPTURE(static_cast<int>(row.cause));
+        CAPTURE(row.anim);
+        Sync owner;
+        owner.SetHurt(true);
+        Seen e = Enemy(0x100, 0x11, 2, 0.0f, row.name);
+        if (*row.anim != 0) e.animation = proto::Animation{row.anim, 0.0f, 1.0f};
+        Tick(owner, 0, {e}, 1);
+        const proto::ObjectId id = *owner.IdOf(0x100);
+        Own(owner, id, 1, 4);
+        proto::Damage d;
+        d.id = id;
+        d.epoch = 4;
+        d.amount = 0;
+        d.player_number = 2;
+        d.cause = static_cast<std::uint8_t>(row.cause);
+        d.hit_record = StunRecord();
+        if (row.words) {
+            (*d.hit_record)[CoopHitReplay::kRecKind] = CoopPvpNative::kBoomerangKind0;
+            (*d.hit_record)[CoopHitReplay::kRecKind + 1] = CoopPvpNative::kBoomerangKind1;
+        }
+        owner.Receive(d);
+        Tick(owner, 100 * kMs, {e});
+        auto writes = StunWrites(Tick(owner, 410 * kMs, {e}));
+        REQUIRE(writes.size() == 1);
+        CHECK(writes[0].record);
+        CHECK(writes[0].condition == row.condition);
+        CHECK(writes[0].eaten_bomb == row.eaten);
+        // A third player's stun right after: its record is replayed as before, nothing is started twice.
+        d.player_number = 3;
+        owner.Receive(d);
+        Tick(owner, 500 * kMs, {e});
+        writes = StunWrites(Tick(owner, 910 * kMs, {e}));
+        REQUIRE(writes.size() == 1);
+        CHECK_FALSE(writes[0].condition);
+        CHECK_FALSE(writes[0].eaten_bomb);
     }
 }
 
