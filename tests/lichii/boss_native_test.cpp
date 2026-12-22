@@ -9602,6 +9602,61 @@ TEST_CASE("native boss: fix-enemy-verb233-cause: the owner's move goes in again 
     CHECK(LodNotes(t.TakeNotes()) == 1);  // (said once per kind)
 }
 
+TEST_CASE("native boss: fix-enemy-verb233-cause: no owner's move to put over it: its AI's own next ask runs, then none") {
+    // (review: a copy walked up to with nothing to ask again stayed in the far stand-in, its AI's asks all answered)
+    BossAction sub = PlainAction(7, true);
+    sub.slot = 1;
+    for (const bool other_slot : {false, true}) {
+        CAPTURE(other_slot);
+        Table t;
+        t.SetOn(true, true);
+        FakeGuest g;
+        t.Publish({Gohma(Role::copy)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(12, kNode), true, false));  // its node
+        const std::int32_t brain = 2;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        SlotVerb(g, 40);
+        RecordTook(g, false);
+        if (other_slot) {
+            t.Receive(kActor, BossBsa{3, 2, sub, {BossChange{3, sub}}});
+        } else {
+            t.Receive(kActor, BossBsa{0, 2, std::nullopt, {}});  // (the owner's state now, no change of its yet)
+        }
+        Drive(t, g, 5);
+        CHECK(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));  // (held as any copy's)
+        CHECK_FALSE(GameAsksLod(t));
+        RecordTook(g, true);
+        Drive(t, g, 100);
+        RecordTook(g, false);
+        SlotVerb(g, kLod);
+        Drive(t, g, 5);
+        CHECK(t.Totals().wake_lod_asks == 0);
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));  // the game runs it
+        SlotVerb(g, 40);
+        Drive(t, g, 1);
+        CHECK(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));  // held again
+    }
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause: ours in the far-distance move given to another player: not left in it") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    const std::int32_t brain = 2;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    t.Publish({Gohma(Role::owner)});
+    CHECK_FALSE(GameAsksLod(t));
+    RecordTook(g, false);
+    SlotVerb(g, kLod);
+    t.Publish({Gohma(Role::copy)});
+    t.Receive(kActor, BossBsa{5, 2, std::nullopt, {}});
+    Drive(t, g, 5);
+    CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));  // the game runs it
+    SlotVerb(g, 40);
+    Drive(t, g, 1);
+    CHECK(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));
+}
+
 TEST_CASE("native boss: fix-enemy-verb233-cause: another move in its slot after the far-distance one: not asked again") {
     Table t;
     t.SetOn(true, true);

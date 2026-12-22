@@ -1834,7 +1834,8 @@ player is, not what the enemy does, and sending it to the others was the bug.
 **The rule.** Each game runs its own 233 and nobody else's: an owner's is not recorded or sent, a copy's own reaches
 the game, and one that an older version still sends is dropped (the owner's last real move stays the copy's move).
 Nothing in the game ends 233 except the AI's next move, and a copy's AI is answered by us, so after a copy's slot ran
-its own 233 the owner's move is asked again, once (`Table::LodRan`).
+its own 233 the owner's move is asked again, once (`Table::LodRan`). With no owner's move of that slot to ask (its
+owner's enemy has asked none yet), the copy's own AI's next ask runs instead, until the slot is past 233.
 
 **Log.** Once per kind: `coop: bosses: <kind>: its far-distance move (ModelOnlyLOD, verb 233) is each game's own: not
 synced`. The `ours sent` line ends with the counts: ours not sent, those of copies, an owner's not put in, and the
