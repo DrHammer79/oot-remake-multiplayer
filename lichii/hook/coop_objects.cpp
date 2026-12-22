@@ -60,6 +60,7 @@
 #include "coop_life_gauge.h"
 #include "coop_strike.h"
 #include "coop_enhance_game.h"
+#include "coop_bongo_hands.h"
 #include "coop_gohma_brood.h"
 #include "coop_gold_mode.h"
 #include "coop_gs_item.h"
@@ -372,6 +373,13 @@ constexpr bool IsBroodEnemyKey(u64 key) { return (key >> 54) == (kBroodEnemyKey 
 static_assert(IsRogueEnemyKey(kBroodEnemyKey | 5) && !IsRaiseEnemyKey(kBroodEnemyKey | 5) &&
                   !IsBroodEnemyKey(kRaiseEnemyKey | 5) && !IsBroodEnemyKey(kRogueEnemyKey | 5),
               "a brood key is out of the others' tests, theirs are no brood's");
+// Bongo Bongo's small hands (coop_bongo_hands.h): bit 53 under a rogue key, out of the others' tests in the same way.
+constexpr u64 kHandEnemyKey = kRogueEnemyKey | u64{1} << 53;
+constexpr bool IsHandEnemyKey(u64 key) { return (key >> 53) == (kHandEnemyKey >> 53); }
+static_assert(IsRogueEnemyKey(kHandEnemyKey | 5) && !IsRaiseEnemyKey(kHandEnemyKey | 5) &&
+                  !IsBroodEnemyKey(kHandEnemyKey | 5) && !IsHandEnemyKey(kRaiseEnemyKey | 5) &&
+                  !IsHandEnemyKey(kBroodEnemyKey | 5) && !IsHandEnemyKey(kRogueEnemyKey | 5),
+              "a small hand's key is out of the others' tests, theirs are no hand's");
 static_assert((CoopSpawn::Director::kRogueKeyBit & kRogueEnemyBit) == 0 &&
                   (CoopSpawn::Director::kFormKeyBit & kRogueEnemyBit) == 0 &&
                   (CoopSpawn::Director::kFormCopyKeyBit & kRogueEnemyBit) == 0,
@@ -4765,6 +4773,7 @@ public:
             PlanTokens(enemies);
             PlanRaised(enemies);
             PlanBrood(r, self, server_now_us, seen, enemies);
+            PlanHands(r, self, server_now_us, seen, enemies);
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
         for (const auto& note : sync_.TakeNotes()) {
@@ -4849,6 +4858,8 @@ public:
             }
             writes.insert(writes.end(), world.lives.begin(), world.lives.end());
             TestKills(r, seen, writes, self);
+            writes.insert(writes.end(), hands_go_.begin(), hands_go_.end());
+            hands_go_.clear();
             if (!world.key_lends.empty() || !world.lend_returns.empty()) {
                 std::lock_guard lock(KeyRefundMutex());
                 auto& lends = KeyLendQueue();
@@ -6127,6 +6138,9 @@ private:
             horde_.Reset();
             brood_.Reset();
             brood_params_.Forget();
+            hands_.Reset();
+            hands_go_.clear();
+            hands_fight_ = hands_over_ = false;
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopHvGame::ForgetRaised();
             rogue_spots_.Reset();
@@ -7548,6 +7562,7 @@ private:
         std::unordered_map<u64, std::pair<std::string, u64>> names;
         std::unordered_map<u64, ActorStamp> stamps;
         std::unordered_map<u64, u64> life_components;
+        std::vector<u64> hands_now;  // coop_bongo_hands.h: bound in this walk
         std::vector<std::string> raises_waiting;  // coop_heroes_villains_game.h RaiseWalk
         std::vector<u64> raised_now;
         {
@@ -7576,6 +7591,17 @@ private:
             }
             brood_.Bind(brood);
             brood_.Keep(actors);
+            std::map<u64, u64> hands;
+            for (const auto& [key, actor] : CoopSpawn::TheDirector().Live()) {
+                if (IsHandEnemyKey(key)) {
+                    hands[key & ~kHandEnemyKey] = actor;
+                }
+            }
+            for (const u64 a : hands_.Bind(hands)) {
+                sync_.ShareFight(a, std::string(CoopBongoHands::kHand));  // shared as ours in this walk
+                hands_now.push_back(a);
+            }
+            hands_.Keep(actors);
             if (RogueOn()) {
                 rogue_actors_ = actors;  // Trial of Courage P0: the whole walk, for PlanRogue's Keep
             }
@@ -7658,6 +7684,10 @@ private:
             const bool extra_unbound = (known.second == 0 || known.second == ~u64{0}) &&
                                        (extras_.Holds(known.first, now_ms) ||
                                         (RogueOn() && !rogue_.Ours(a) && rogue_.Holds(known.first, now_ms)) ||
+                                        // (a small hand of Bongo Bongo's fight still being made)
+                                        (known.first == CoopBongoHands::kHand && hands_.Waiting() &&
+                                         !sync_.IdOf(a) &&
+                                         std::ranges::find(hands_now, a) == hands_now.end()) ||
                                         // (a Malice raise still being made: not one already shared, nor one known now)
                                         (!raises_waiting.empty() && !sync_.IdOf(a) &&
                                          std::ranges::find(raised_now, a) == raised_now.end() &&
@@ -9366,6 +9396,99 @@ private:
             }
         }
     }
+    // Bongo Bongo's small hands in a multiplayer fight (coop_bongo_hands.h): the game that runs him makes them; every
+    // game takes off those it runs that held a player too long, and all it runs once he is dead or gone.
+    void PlanHands(Reader& r, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
+                   std::vector<CoopSpawn::Copy>& enemies) {
+        namespace H = CoopBongoHands;
+        const CoopBoss::Room& room = CoopBoss::Rooms()[H::kRoom];
+        const auto inside = [&room](const H::Point& p) {
+            return std::hypot(p[0] - room.centre_x, p[2] - room.centre_z) <= room.radius && p[1] >= room.y_low &&
+                   p[1] <= room.y_high;
+        };
+        const Seen* bongo = nullptr;
+        for (const Seen& s : seen) {
+            if (s.name == H::kBongo && !(s.life && s.life->life <= 0)) {
+                bongo = &s;
+            }
+        }
+        const CoopEnhance::Key fight{CoopEnhance::Kind::boss_room, H::kRoom};
+        H::Rules rules;
+        if (bongo != nullptr) {
+            const CoopEnhance::Fight f = CoopEnhance::ForFight(fight);
+            rules = H::For(f.on, f.players);
+            hands_fight_ = rules.wave != 0;
+            hands_seen_boss_ = true;
+            hands_over_ = false;
+        } else if (std::exchange(hands_seen_boss_, false)) {
+            CoopEnhance::End(fight);
+            hands_over_ = std::exchange(hands_fight_, false);
+            hands_.Reset();
+        }
+        if (!hands_fight_ && !hands_over_) {
+            return;
+        }
+        std::vector<H::Hands::Seen> small;
+        std::map<u64, s32> life;
+        for (const Seen& s : seen) {
+            const H::Point at{s.position[0], s.position[1], s.position[2]};
+            if (s.name != H::kHand || !inside(at)) {
+                continue;
+            }
+            const bool ours = sync_.OwnerOf(s.address) == self;
+            const CoopBossNative::HitGuard guard = ours ? ReadHitGuard(r, s.address) : CoopBossNative::HitGuard{};
+            small.push_back({s.address, at, s.life && s.life->life <= 0, ours, guard.read && guard.TakesNoHit()});
+            life[s.address] = s.life ? s.life->life : 0;
+        }
+        const u64 now = SteadyNowMs();
+        for (const u64 a : hands_.LetGo(small, hands_over_, now)) {
+            if (life[a] <= 0) {
+                continue;
+            }
+            LifeWrite w;
+            w.address = a;
+            w.life = 0;
+            w.hurt = life[a];
+            w.through = true;
+            hands_go_.push_back(std::move(w));
+            LOG_INFO(Core, "coop: bongo: small hand {:#x} goes ({})", a, hands_over_ ? "he is gone" : "held too long");
+        }
+        if (bongo == nullptr) {
+            return;
+        }
+        std::vector<H::Point> players;
+        if (player_) {
+            players.push_back({(*player_)[0], (*player_)[1], (*player_)[2]});
+        }
+        for (const auto& p : sync_.OthersHere(server_now_us)) {
+            players.push_back({p[0], p[1], p[2]});
+        }
+        std::erase_if(players, [&inside](const H::Point& p) { return !inside(p); });
+        const bool ours = sync_.OwnerOf(bongo->address) == self;
+        // (not read yet, right after a hand-over: taken as open, so none is made on a guess)
+        const bool open = ours && CoopBrainState::TheTable()
+                                          .Watched(bongo->address, "Enemy_DungeonBoss_BongoBongo_IsWeakpointEnable")
+                                          .value_or(1) != 0;
+        if (const unsigned added = hands_.Plan(rules, ours, open, small, players,
+                                               {room.centre_x, room.arrive[1], room.centre_z}, now)) {
+            LOG_INFO(Core, "coop: bongo: {} small hands sent out ({} there, at most {})", added, small.size(),
+                     rules.most_alive);
+        }
+        for (const auto& m : hands_.All()) {
+            if (m.gone) {
+                continue;
+            }
+            CoopSpawn::Copy c;
+            c.key = kHandEnemyKey | m.key;
+            c.actor = std::string(H::kHand);
+            c.position = {m.at[0], m.at[1], m.at[2]};
+            c.act = m.address != 0 ? CoopSpawn::Act::release : CoopSpawn::Act::show;
+            c.place = false;
+            c.remakes = 0;
+            c.real = true;
+            enemies.push_back(std::move(c));
+        }
+    }
     void BroodRestore(Core::System& system) {
         if (!brood_params_.Any()) {
             return;
@@ -10515,6 +10638,13 @@ private:
                 guard = ReadHitGuard(r, w.address);  // only a boss keeps a guard history: no read for the rest
                 through_guard = guard.read && guard.TakesNoHit();
             }
+        }
+        // Bongo Bongo's small hands: one that holds a player takes no hit in the game; a friend's hit frees them.
+        if (w.hurt > 0 && !w.direct &&
+            (w.through || (w.hitter != 0 && hands_fight_ && guard.read && guard.TakesNoHit() &&
+                           NameOf(w.address) == CoopBongoHands::kHand))) {
+            ask.out_of_reach = false;
+            through_guard = true;
         }
         std::optional<u64> life;
 #ifdef COOP_HOOKSHOT
@@ -12022,6 +12152,11 @@ private:
     CoopDifficulty::Extras extras_{CoopDifficulty::AreaOf, SpecialForExtras};
     CoopGohmaBrood::Brood brood_;           // Queen Gohma's extra eggs in a multiplayer fight
     bool brood_fight_ = false;
+    CoopBongoHands::Hands hands_;           // Bongo Bongo's small hands in a multiplayer fight
+    std::vector<LifeWrite> hands_go_;       // those to take off, for this walk's life writes
+    bool hands_seen_boss_ = false;
+    bool hands_fight_ = false;              // the fight has them
+    bool hands_over_ = false;               // he is dead or gone: those left go
     CoopGohmaBrood::Scaler brood_params_;   // her larvae's speeds and rests, put back after the fight
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.

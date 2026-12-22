@@ -4416,12 +4416,13 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // at once (not the run-time spawn rule's late wait or SpawnTwin: it is no spawn of the game's).
             // design-hv-open-options-0152 M2 (ShareRaised): or the one our Malice raised.
             const bool raised = made->second.raised;
+            const bool fight = made->second.fight;
             const std::uint64_t bits = (made->second.elite ? kRogueEliteBit : 0) | (raised ? kRaisedBit : 0);
             share_made_.erase(made);
             o.id = {proto::ObjectKind::made, self, ++made_counter_ | bits};
             o.spawned_us = now_us;
             owners_[o.id] = {self, 0};
-            if (!raised) {
+            if (!raised && !fight) {
                 rogue_ids_.insert(o.id);
             }
             proto::ObjectSpawn spawn;
@@ -4429,7 +4430,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             spawn.actor = o.name;
             spawn.state = StateOf(o, now_us);
             send.emplace_back(std::move(spawn));
-            notes_.emplace_back((raised ? "hv raise: shared " : "rogue: made here: shared ") + s->name);
+            notes_.emplace_back((raised  ? "hv raise: shared "
+                                 : fight ? "boss fight: made here: shared "
+                                         : "rogue: made here: shared ") + s->name);
         } else if (s->hash != 0 && s->hash != kNoHash) {
             o.id = {proto::ObjectKind::placed, 0, s->hash};
             o.late = (IsAnnounced(s->name) && now_us - scene_since_ >= kLateUs) || IsLateEncounter(s->name);

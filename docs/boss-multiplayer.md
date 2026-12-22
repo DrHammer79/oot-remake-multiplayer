@@ -205,6 +205,24 @@ except the split shots below.
 ### Bongo Bongo (Shadow Temple, adult)
 - **Two hands, the eye:** both hands must be stunned, then the eye shot. Built for two players already: one takes
   the left hand, one the right.
+- **Change (Multiplayer fights on, two or more players; not yet seen in a game):** now and then small hands come at
+  different players. By the players the fight started with (`lichii/hook/coop_bongo_hands.h`):
+
+  | Players | New hands a wave | Most alive |
+  |---|---|---|
+  | 2 | 1 | 1 |
+  | 4 | 2 | 3 |
+  | 8 | 4 | 5 |
+  | 16 | 8 | 8 |
+
+  A wave is one hand per two players, rounded up; the most alive is a straight line between the rows. The first wave
+  comes 20 s into the fight, the next 30 s after the last; none while his eye is open, nor in the 5 s after. A hand is
+  the game's own `Enemy_Floormaster_Little` (life 2), made by the spawn director in the game that runs him (key bit 53
+  under a rogue key) about 5 m from its player and shared as an ordinary enemy (`Sync::ShareFight`), so the game of the
+  player nearest to it runs it. It has no Floormaster, so there is nothing for it to grow back into. The game takes no
+  hit on a hand that holds a player: here a friend's hit goes through, and a hold of 4 s ends the same way. When he dies
+  or is gone, each game takes off the hands it runs. Difficulty makes no copies in a boss room. Test:
+  `tests/lichii/bongo_hands_test.cpp`.
 - **Change:** part targets: the left hand goes for one player, the right for another (today both go for the
   owner). Turns between slams.
 

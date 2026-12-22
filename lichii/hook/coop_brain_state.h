@@ -751,6 +751,8 @@ public:
     bool ClearLock(std::uint64_t actor);
     // ... and the flag as the last Step read it (nothing: not read).
     std::optional<bool> LockRead(std::uint64_t actor) const;
+    // Ours: a watched key (kWatchKeys) as the last Step read it. Nothing: a copy, not listed or not read.
+    std::optional<std::int32_t> Watched(std::uint64_t actor, std::string_view key) const;
     // build-twinrova-idle-2-0144 B2: "main=1 pre=0 interval=? start-anime=0 lock=1" as the last Step read them (?: not
     // read or not found); "not listed" for an actor not on the list.
     std::string SisterStateRead(std::uint64_t actor) const;
@@ -790,6 +792,7 @@ private:
         std::optional<bool> lock_last;   // ... the flag as last read
         std::vector<Slot> states;        // build-twinrova-idle-2-0144 B2: her state keys (SisterStateKeysOf), found as `slots`
         std::vector<std::optional<bool>> state_last;  // ... as last read (LockOf), one per key
+        std::optional<BrainState> watch_mine;  // ours: its watched keys' values as last read (Watched)
         std::optional<BrainState> read_mine;  // 6a: ours: their values as last read
         std::uint32_t put = 0;           // this hand-over's counts, for its note
         std::uint32_t same = 0;

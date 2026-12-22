@@ -13613,6 +13613,28 @@ TEST_CASE("build-rogue-p2-elites-0145 N4: another game's elite comes to our dire
     CHECK(elites == 1);
 }
 
+TEST_CASE("Bongo's small hands: one made here is shared as an ordinary enemy and made in the other game") {
+    const std::string hand = "Enemy_Floormaster_Little";
+    const std::uint64_t none = 0;
+    Sync a;  // player 3
+    Tick(a, 0, {}, 3);
+    a.ShareFight(0x100, hand);
+    const auto spawns = All<proto::ObjectSpawn>(Tick(a, 5 * kMs, {Enemy(0x100, none, 2, 0.0f, hand)}, 3));
+    REQUIRE(spawns.size() == 1);
+    CHECK_FALSE(a.IsRogue(spawns[0].id));
+    CHECK_FALSE(Sync::IsRaised(spawns[0].id));
+    Sync b;  // player 1
+    b.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+    Tick(b, 0, {}, 1);
+    auto heard = spawns[0];
+    heard.player_number = 3;
+    b.Receive(heard);
+    std::uint64_t t = 10 * kMs;
+    for (int i = 0; i < 4 && b.Creates().empty(); ++i, t += kEncounterWaitUs) Tick(b, t, {}, 1);
+    REQUIRE(b.Creates().size() == 1);
+    CHECK(b.Creates()[0].name == hand);
+}
+
 TEST_CASE("hv raise: every raised kind is made in the other games, and is no twin of a spawn of theirs") {
     const std::uint64_t none = 0;
     for (const std::string_view kind : proto::kHvKinds) {
