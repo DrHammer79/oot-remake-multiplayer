@@ -747,6 +747,24 @@ TEST_CASE("title menu: name tags (player-markers-toggle-0144) are on unless turn
     CHECK(Options::Read("", "LICHII_COOP_NAME_TAGS=off\r\n").name_tags == false);
 }
 
+TEST_CASE("title menu: party health is hearts unless set to bar: bar writes 1, hearts takes the line away") {
+    Options o = Options::Read("", "");
+    CHECK_FALSE(o.party_bar);
+    std::string c, opt;
+    o.party_bar = true;
+    o.Write(c, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_PARTY_BAR") == "1");
+    CHECK(Options::Read("", opt).party_bar);
+    bool seen = false;
+    for (const auto& [k, v] : o.Environment()) {
+        if (std::string(k) == "LICHII_COOP_PARTY_BAR") seen = std::string(v) == "1";
+    }
+    CHECK(seen);
+    o.party_bar = false;
+    o.Write(c, opt);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_PARTY_BAR").has_value());
+}
+
 TEST_CASE("title menu: enemy hearts are off unless turned on: on writes 1, off takes the line away") {
     Options o;
     CHECK_FALSE(o.enemy_hearts);   // (design-enemy-health-display question 1: off by default)

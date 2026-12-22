@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "coop_party_hud.h"
+#include "coop_rogue_hud.h"
 
 namespace party = CoopPartyHud;
 namespace ui = CoopNativeUi;
@@ -59,6 +60,8 @@ struct FakeGame final : party::Game {
     bool pack = true;
     int pack_slots = 3;                                  // party_hud.py SLOTS
     bool foe_pack = true;                                // the enemy hearts' set (party_hud.py foe_names, phase 3)
+    bool bar_pack = true;                                // the health bars (party_hud.py bar_names)
+    bool functional_listed = true;                       // the game's lookup lists the gauge's code-made animations
     std::int32_t gauge_last = 100;
     int calls = 0;
     // The game's own heart part (Pa_HeartGauge_00 under N_ScaleL_00): run-time gauges can be made from it (R2/R3).
@@ -155,7 +158,8 @@ struct FakeGame final : party::Game {
             }
             if (!pack || name.rfind("Pa_Coop", 0) != 0) return 0;
             if (!foe_pack && name.rfind("Pa_CoopFoe", 0) == 0) return 0;
-            for (const char* slotted : {"Pa_CoopHeart_", "Pa_CoopGauge_", "Pa_CoopName_"}) {
+            if (!bar_pack && name.rfind("Pa_CoopBar_", 0) == 0) return 0;
+            for (const char* slotted : {"Pa_CoopHeart_", "Pa_CoopGauge_", "Pa_CoopName_", "Pa_CoopBar_"}) {
                 const std::size_t n = std::string(slotted).size();
                 if (name.rfind(slotted, 0) == 0 && std::stoi(name.substr(n)) >= pack_slots) return 0;
             }
@@ -174,6 +178,7 @@ struct FakeGame final : party::Game {
         }
         if (f == At(party::addr::kAnimFind)) {
             const std::string name = Str(x[1]);
+            if (!functional_listed && name.find("/FunctionalAnim") != std::string::npos) return 0;
             // (as the game's layouts, the owner's rc4 log: no IsDoubleDefense; a whole heart has no gauge anims)
             const bool whole = name.rfind("Pa_CoopHeart_", 0) == 0 || name.rfind("Pa_CoopFoeHeart_", 0) == 0;
             if (!pack || name.find("IsDoubleDefense") != std::string::npos ||
@@ -1635,4 +1640,98 @@ TEST_CASE("party hud: no foe given, the HUD makes exactly the calls it made befo
     CHECK(game.Frame("Pa_CoopFoeGauge_0/GlowState") == 0.0f);
     CHECK(party::FoeText(1).empty());
     CHECK(party::FoeText(20) == "x20");
+}
+
+TEST_CASE("party health bar: the fill is life over most life, full at 0 and empty at the last frame") {
+    CHECK(party::BarFrame(Quarters(20, 20), 100) == doctest::Approx(0.0f));
+    CHECK(party::BarFrame(Quarters(0, 20), 100) == doctest::Approx(100.0f));   // down
+    CHECK(party::BarFrame(Quarters(11, 20), 100) == doctest::Approx(45.0f));   // quarters count
+    CHECK(party::BarFrame(Quarters(12, 16), 100) == doctest::Approx(25.0f));   // a new heart, not filled yet
+    CHECK(party::BarFrame({}, 100) == doctest::Approx(100.0f));                // no life known yet
+    CHECK(party::BarFrame(Quarters(12, 12), 0) == 0.0f);
+    CHECK(party::BarBlockHeight() < party::BlockHeight(1));                    // closer together than hearts
+}
+
+TEST_CASE("party health bar: switched at once both ways, dimmed, and gone with its player") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    std::vector<std::string> log;
+    std::vector<party::Block> blocks = {{"Saria", Quarters(11, 20)}, {"Ruto", Quarters(48, 48), true}};
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.Shown(HeartName(0, 0)));
+    CHECK_FALSE(game.Shown("Pa_CoopBar_0"));
+
+    hud.ShowBars(true);
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    const float top = party::TopFrom(0.15);
+    CHECK(game.Shown("Pa_CoopName_0"));
+    CHECK(game.Shown("Pa_CoopBar_0"));
+    CHECK_FALSE(game.Shown(HeartName(0, 0)));
+    CHECK_FALSE(game.Shown("Pa_CoopGauge_0"));
+    CHECK_FALSE(game.Shown(HeartName(1, 11)));
+    CHECK(game.Where("Pa_CoopBar_0") == party::BarAt(top));
+    CHECK(game.Where("Pa_CoopBar_1") == party::BarAt(top - party::BarBlockHeight()));
+    CHECK(game.Frame("Pa_CoopBar_0/FunctionalAnimGaugeRatio") == doctest::Approx(45.0f));
+    CHECK(game.Frame("Pa_CoopBar_0/FunctionalAnimTraceRatio") == doctest::Approx(45.0f));
+    CHECK(game.Frame("Pa_CoopBar_0/GaugeMax") == 100.0f);
+    CHECK(game.Alpha("Pa_CoopBar_1") == party::kDimAlpha);
+    CHECK_FALSE(game.Shown("Pa_CoopBar_2"));
+
+    blocks[0].hearts = Quarters(0, 24);   // down, with a new heart
+    blocks.pop_back();                    // and the other player leaves
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.Frame("Pa_CoopBar_0/FunctionalAnimGaugeRatio") == 100.0f);
+    CHECK(game.Shown("Pa_CoopBar_0"));
+    CHECK_FALSE(game.Shown("Pa_CoopBar_1"));
+
+    hud.ShowBars(false);
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK_FALSE(game.Shown("Pa_CoopBar_0"));
+    CHECK(game.Shown(HeartName(0, 5)));
+}
+
+TEST_CASE("party health bar: a pack without the bars, or without their fill, keeps the hearts and says so once") {
+    for (const bool pack : {false, true}) {
+        FakeGame game;
+        game.Hud();
+        game.bar_pack = pack;
+        game.functional_listed = false;
+        party::Hud hud;
+        hud.ShowBars(true);
+        std::vector<std::string> log;
+        for (int i = 0; i < 3; ++i) REQUIRE(hud.Step(game, {{"Saria", Quarters(11, 20)}}, 0.15, &log));
+        CHECK(game.Shown(HeartName(0, 0)));
+        CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+                  return l.find("the hearts stay") != std::string::npos;
+              }) == 1);
+        if (pack) CHECK_FALSE(game.Shown("Pa_CoopBar_0"));
+    }
+}
+
+TEST_CASE("party health bar: a fill the lookup does not list comes from the bar's TraceGauge") {
+    namespace rogue = CoopRogueHud::addr;
+    FakeGame game;
+    game.Hud();
+    game.functional_listed = false;
+    constexpr std::uint64_t kList = 0xb0000000;   // the HUD layout's screen, then a part and its fill for each slot
+    game.Put(kLayout + rogue::kLayoutScreen, kList);
+    const std::uint64_t head = kList + rogue::kScreenParts;
+    const auto part = [&](int s) { return kList + 0x1000 * static_cast<std::uint64_t>(s + 1); };
+    game.Put(head + 8, part(0) + rogue::kPartLink);
+    for (int s = 0; s < party::kSlots; ++s) {
+        const std::string name = "Pa_CoopBar_" + std::to_string(s);
+        game.Put(part(s), game.At(rogue::kTraceGaugeVtable));
+        game.Put(part(s) + rogue::kPartName, part(s) + 0x100);
+        game.Write(part(s) + 0x100, name.c_str(), name.size() + 1);
+        game.Put(part(s) + rogue::kGaugeFill, part(s) + 0x200);
+        game.Put(part(s) + 0x200 + party::addr::kAnimPlayer, part(s) + 0x300);
+        game.Put(part(s) + rogue::kPartLink + 8, s + 1 < party::kSlots ? part(s + 1) + rogue::kPartLink : head);
+    }
+    party::Hud hud;
+    hud.ShowBars(true);
+    REQUIRE(hud.Step(game, {{"Saria", Quarters(20, 20)}, {"Ruto", Quarters(3, 12)}}, 0.15));
+    CHECK(game.Shown("Pa_CoopBar_1"));
+    CHECK(game.frames[part(1) + 0x200] == doctest::Approx(75.0f));
+    CHECK_FALSE(game.Shown(HeartName(1, 0)));
 }

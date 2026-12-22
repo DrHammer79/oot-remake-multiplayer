@@ -180,6 +180,7 @@ struct Options {
     // LICHII_COOP_OTHERS_MODELS (design-custom-models-0145 phase 2, "Show others' custom models"; 0: every other player as
     // without a model, ours still worn and sent; from the next start). On by default: it shows only files this PC has.
     bool others_models = true;
+    bool party_bar = false;        // LICHII_COOP_PARTY_BAR (1: the other players' health as a bar instead of hearts)
     bool enemy_hearts = false;     // LICHII_COOP_ENEMY_HEARTS (1: the Z-targeted enemy's hearts at the top middle of the
                                    // HUD, design-enemy-health-display; off by default)
     std::string relay = kDefaultRelay;   // relay (host and join rooms through it, Host.bat's too; kDefaultRelay without a

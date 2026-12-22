@@ -218,6 +218,9 @@ of its text (`PaEnemyLocation_00`) under `N_ScaleL_00` (`tools/puppet_pack/party
 `Pa_CoopHeart_*`, `Pa_CoopGauge_*`, `Pa_CoopName_*`, the lines `Pa_CoopMore_0` and `Pa_CoopSelf_0`, and the enemy
 hearts' own set `Pa_CoopFoeName_0`, `Pa_CoopFoeHeart_00..19`, `Pa_CoopFoeGauge_0` (Settings > Game > Enemy hearts,
 the top middle; `hookshot/src/coop_party_hud.h`). A pack without the enemy set shows no enemy hearts.
+Three more copies, `Pa_CoopBar_0..2`, are the game's magic gauge `PaMpGauge_00`: the players' health as a bar (Settings >
+Map > Party health), its fill `FunctionalAnimGaugeRatio` stopped at life / most life (full at frame 0). A pack without
+them keeps the hearts.
 
 ## Layouts and panes
 
