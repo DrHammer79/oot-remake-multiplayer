@@ -1523,6 +1523,163 @@ TEST_CASE("count changes: a player that becomes host: the server adds what no ho
   CHECK(messages_of<FlagState>(h, 3).size() == 1);
 }
 
+// fix-owed-counts-next-group-0152: the room is kept over an emptied session for the same playthrough only.
+namespace {
+constexpr const char* kGameA = "00112233445566aa";
+constexpr const char* kGameC = "00112233445566cc";
+ModSettings plays(const std::string& game) {
+  return ModSettings{0, {{"coop", "gold_skulltula", "shared"}, {"coop", "game", game}}};
+}
+std::vector<FlagLoad> loads_of(const Harness& h, ConnectionId id) {
+  std::vector<FlagLoad> out;
+  for (const auto& l : h.loads) {
+    if (l.to == id) out.push_back(l.load);
+  }
+  return out;
+}
+// A game's client: a change goes out only in the room it was made in (Client::on_room).
+bool owed_goes(const Harness& h, ConnectionId id, std::uint32_t room) {
+  const auto told = loads_of(h, id);
+  return !told.empty() && told.back().room == room;
+}
+// Player 1 hosts kGameA, player 2 is in, a save load was made; then everyone is gone.
+void first_group(Harness& h) {
+  h.join(1, "Link");
+  h.receive(1, plays(kGameA), kChannelSession);
+  h.join(2, "Zelda");
+  h.receive(1, FlagSnapshot{0, 1, {count_total(8, 2), flag(5, 1)}}, kChannelProgress);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+  h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);
+  h.session.disconnected(2, h.now);
+  h.session.disconnected(1, h.now);
+  h.collect();
+  REQUIRE(h.session.player_count() == 0);
+}
+}  // namespace
+
+TEST_CASE("owed counts: the next group on the server, another save hosted: a new room, nothing of the last one's") {
+  for (const bool guest_first : {false, true}) {  // the guest is back before the host's settings are in, or after
+    CAPTURE(guest_first);
+    Harness h;
+    first_group(h);
+    const std::uint32_t old = h.room();
+    h.join(11, "Saria");
+    if (guest_first) {
+      h.join(12, "Zelda");
+      CHECK(loads_of(h, 12).empty());  // not told a room that may be the last group's
+    }
+    h.receive(11, plays(kGameC), kChannelSession);
+    if (!guest_first) h.join(12, "Zelda");
+    h.receive(11, FlagSnapshot{0, 1, {count_total(8, 5), flag(5, 0)}}, kChannelProgress);
+    REQUIRE(loads_of(h, 12).size() == 1);
+    CHECK_FALSE(owed_goes(h, 12, old));
+    CHECK(loads_of(h, 12).back().load == 0);
+    CHECK(loads_of(h, 11).back() == loads_of(h, 12).back());  // the host is in the same room
+    // Not fenced by the last group's save load, and its numbers start again.
+    h.clear();
+    h.receive(12, FlagSet{0, {flag(5, 1)}}, kChannelProgress);
+    CHECK(messages_of<FlagSet>(h, 11).size() == 1);
+    CHECK(h.session.stats().reset_fenced == 0);
+    h.receive(12, count_change(0xbbu, 1, 1), kChannelProgress);
+    CHECK(messages_of<FlagDelta>(h, 11).size() == 1);
+  }
+}
+
+TEST_CASE("owed counts: the same playthrough, everyone dropped: the room is kept, whoever hosts and in any order") {
+  for (const bool guest_hosts : {false, true}) {
+    CAPTURE(guest_hosts);
+    Harness h;
+    first_group(h);
+    const std::uint32_t old = h.room();
+    const ConnectionId host = guest_hosts ? 12 : 11;
+    const ConnectionId other = guest_hosts ? 11 : 12;
+    h.join(host, guest_hosts ? "Zelda" : "Link");
+    REQUIRE(loads_of(h, host).size() == 1);
+    CHECK(owed_goes(h, host, old));
+    CHECK(loads_of(h, host).back().load == 1);
+    h.join(other, guest_hosts ? "Link" : "Zelda");
+    // A game that was a guest names the id its old host told it (CoopGoldMode::OnHosting, a rejoin keeps it).
+    h.receive(host, plays(kGameA), kChannelSession);
+    h.receive(host, FlagSnapshot{0, 1, {count_total(8, 2)}}, kChannelProgress);
+    REQUIRE(loads_of(h, other).size() == 1);
+    CHECK(owed_goes(h, other, old));
+    h.clear();
+    const FlagDelta d = count_change(0xaau, 1, 1, 1);
+    h.receive(other, d, kChannelProgress);
+    CHECK(messages_of<FlagDelta>(h, host).size() == 1);
+    const std::uint8_t number = messages_of<FlagDelta>(h, host).at(0).player_number;
+    h.receive(host, FlagDeltaAck{number, d.stream, d.seq, count_total(8, 3)}, kChannelProgress);
+    h.clear();
+    h.receive(other, d, kChannelProgress);  // its ack was lost: once only
+    CHECK(messages_of<FlagDelta>(h, host).empty());
+    // Everyone gone again and back: still settled.
+    h.session.disconnected(11, h.now);
+    h.session.disconnected(12, h.now);
+    h.join(21, "Link");
+    h.receive(21, plays(kGameA), kChannelSession);
+    h.join(22, "Zelda");
+    h.receive(21, FlagSnapshot{0, 1, {count_total(8, 3)}}, kChannelProgress);
+    h.clear();
+    h.receive(22, d, kChannelProgress);
+    CHECK(messages_of<FlagDelta>(h, 21).empty());
+    CHECK(messages_of<FlagDeltaAck>(h, 22).size() == 1);
+  }
+}
+
+TEST_CASE("owed counts: a host that names no game keeps the room, one that never does holds a guest 5 s at most") {
+  Harness h;
+  first_group(h);
+  const std::uint32_t old = h.room();
+  SUBCASE("settings with no id") {
+    h.join(11, "Link");
+    h.join(12, "Zelda");
+    h.receive(11, ModSettings{0, {{"coop", "gold_skulltula", "shared"}}}, kChannelSession);
+    CHECK(owed_goes(h, 12, old));
+  }
+  SUBCASE("no settings") {
+    h.join(11, "Link");
+    h.join(12, "Zelda");
+    h.now += 4'900'000;
+    h.session.tick(h.now);
+    h.collect();
+    CHECK(loads_of(h, 12).empty());
+    h.now += 100'000;
+    h.session.tick(h.now);
+    h.collect();
+    CHECK(owed_goes(h, 12, old));
+  }
+  SUBCASE("the host leaves first: the waiting guest hosts, has its room and names the game") {
+    h.join(11, "Saria");
+    h.join(12, "Zelda");
+    h.join(13, "Link");
+    h.session.disconnected(11, h.now);
+    h.collect();
+    CHECK(owed_goes(h, 12, old));
+    CHECK(loads_of(h, 13).empty());
+    h.receive(12, plays(kGameA), kChannelSession);
+    CHECK(owed_goes(h, 13, old));
+    CHECK(loads_of(h, 12).size() == 1);
+  }
+}
+
+TEST_CASE("owed counts: the host's id changing in a session (another save loaded) is no new room") {
+  Harness h;
+  h.join(1, "Link");
+  h.receive(1, plays(kGameA), kChannelSession);
+  h.join(2, "Zelda");
+  const std::uint32_t old = h.room();
+  h.receive(1, plays(kGameC), kChannelSession);
+  h.join(3, "Saria");
+  CHECK(owed_goes(h, 3, old));
+  CHECK(loads_of(h, 2).size() == 1);
+  // The last id named is the session's.
+  for (ConnectionId id : {1, 2, 3}) h.session.disconnected(id, h.now);
+  h.join(4, "Link");
+  h.receive(4, plays(kGameC), kChannelSession);
+  h.join(5, "Zelda");
+  CHECK(owed_goes(h, 5, old));
+}
+
 TEST_CASE("report 138 (4): the host's own changes are never fenced, a guest's that waited over its rate are") {
   Harness h;
   h.join(1, "Link");
