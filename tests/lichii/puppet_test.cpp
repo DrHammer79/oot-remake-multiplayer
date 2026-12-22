@@ -7,12 +7,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -6056,6 +6058,62 @@ std::uint64_t LeakStray(Director& d, Game& g, std::uint64_t t) {
     return t;
 }
 }  // namespace
+
+// fix-director-slots-cross-thread-0153: the present thread's copy of the slots.
+TEST_CASE("slots seen: the slots as of the start of the last frame") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    CHECK(d.SlotsSeen().empty());
+    d.SetInput(Wants({}));
+    Frame(d, g, 0);
+    CHECK(d.SlotsSeen().empty());  // nobody: nothing kept
+    std::uint64_t t = LeakStray(d, g, 100);
+    Frame(d, g, t += 33);
+    const auto live = d.Slots();
+    const auto seen = d.SlotsSeen();
+    REQUIRE(seen.size() == live.size());
+    CHECK(seen[0].number == live[0].number);
+    CHECK(seen[0].phase == live[0].phase);
+    CHECK(seen[0].actor == live[0].actor);
+    CHECK(seen[0].actor_name == live[0].actor_name);
+    CHECK(seen[0].stray_players == std::vector<std::uint64_t>{kActor});  // still in the game: a still pad
+    d.SetScene("HyruleField");  // a load ends it: the copy says so in the same frame
+    Frame(d, g, t += 33);
+    CHECK(d.SlotsSeen()[0].stray_players.empty());
+}
+
+TEST_CASE("slots seen: read from another thread while the slots change") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    const std::string plain = At(1, 0, 0, 0).actor;
+    const std::string native = CoopNativePlayer::RemoteActorFor(false);
+    std::atomic<bool> stop{false};
+    std::atomic<int> reads{0}, wrong{0};
+    std::thread present([&] {
+        while (!stop.load()) {
+            for (const auto& s : d.SlotsSeen()) {
+                if (s.number < 1 || s.number > 8) ++wrong;
+                if (!s.actor_name.empty() && s.actor_name != plain && s.actor_name != native) ++wrong;
+            }
+            ++reads;
+        }
+    });
+    std::uint64_t t = 0;
+    for (int i = 0; i < 400 || reads.load() < 50; ++i) {
+        std::vector<Target> targets;
+        for (int n = 1; n <= 1 + i / 40 % 8; ++n) {
+            targets.push_back(At(static_cast<std::uint8_t>(n), 0, 0, 0, i / 20 % 2 == 0 ? plain : native));
+        }
+        d.SetInput(Wants(std::move(targets)));
+        Frame(d, g, t += 500);
+    }
+    stop.store(true);
+    present.join();
+    CHECK(wrong.load() == 0);
+    CHECK(d.SlotsSeen().size() == 8);
+}
 
 TEST_CASE("leaked copy: a real Player given up on stays still until the game lets it go, each time") {
     NativeReset reset;
