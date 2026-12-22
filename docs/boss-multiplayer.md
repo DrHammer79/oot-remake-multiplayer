@@ -169,10 +169,14 @@ except the split shots below.
     - Every game follows his downs, so a new owner goes on with the share of the down under way. A game that joined in
       the middle of one takes the next multiple of 14 above his life as its start. Nothing is sent for it.
     - Alone or with co-op idle there is no limit. A save the host loads forgets the downs. Not proven in game yet.
-  - **On or off:** `CoopBossDown::TheFights()` says for each fight, read once at its start, whether it has the
-    multiplayer changes (this limit, the random target of the balls, the final volley at everyone; Ganondorf's too).
-    Off: the ball goes back at whoever returned it, no return is held and a down has no limit. The session's option
-    for it follows (`ChangesWanted`); until then it is on.
+  - **On or off:** the host's **Multiplayer fights** option ([play-online.md](play-online.md); protocol.md,
+    "Multiplayer fights"). `CoopBossDown::TheFights()` says for each fight whether it has the multiplayer changes (this
+    limit, the random target of the balls, the final volley at everyone; Ganondorf's too). It asks
+    `CoopEnhance::ForFight` when the fight starts, not when the body is first seen: Phantom Ganon's at the fight phase
+    after his intro, Ganondorf's (no room in the table) when our Link is within 40 m of him. The server gives every game
+    the same answer and keeps it to the fight's end, so a new owner has it too. Off, and until the answer is here: the
+    ball goes back at whoever returned it, no return is held and a down has no limit. The shared ball does not depend
+    on it.
   - **How he is held:** his own knockdown is not touched. He goes down only when a returned ball reaches him, so his
     owner's game counts each return and, while another player who is up has not sent one back, ends that ball with the
     game's sleep before it reaches him (`Rally::Hold`), on every screen. The last missing player's return goes through,

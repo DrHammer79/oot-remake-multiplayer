@@ -100,36 +100,54 @@ void Budget::Forget() {
     guarded_.store(0, std::memory_order_release);
 }
 
-bool ChangesWanted() { return true; }
-
-void Fights::Walk(std::span<const Body> here, bool wanted) {
+std::vector<std::string> Fights::Walk(std::span<const Body> here) {
     std::lock_guard lock(mutex_);
-    std::erase_if(fights_, [here](const auto& fight) {
-        return std::none_of(here.begin(), here.end(), [&fight](const Body& b) {
+    std::vector<std::string> over;
+    std::erase_if(fights_, [here, &over](const auto& fight) {
+        const bool gone = std::none_of(here.begin(), here.end(), [&fight](const Body& b) {
             return b.boss == fight.first && b.actor == fight.second.actor;
         });
+        if (gone && fight.second.begun) {
+            over.push_back(fight.first);
+        }
+        return gone;
     });
     for (const Body& b : here) {
-        fights_.try_emplace(std::string(b.boss), Fight{b.actor, wanted});
+        Fight& fight = fights_.try_emplace(std::string(b.boss), Fight{b.actor}).first->second;
+        fight.begun = fight.begun || b.begun;
+    }
+    return over;
+}
+
+bool Fights::Begun(std::string_view boss) const {
+    std::lock_guard lock(mutex_);
+    const auto it = fights_.find(boss);
+    return it != fights_.end() && it->second.begun;
+}
+
+void Fights::Told(std::string_view boss, bool on) {
+    std::lock_guard lock(mutex_);
+    if (const auto it = fights_.find(boss); it != fights_.end() && it->second.begun) {
+        it->second.on = on;
     }
 }
 
 bool Fights::On(std::string_view boss) const {
     std::lock_guard lock(mutex_);
     const auto it = fights_.find(boss);
-    return it == fights_.end() ? ChangesWanted() : it->second.on;
+    return it != fights_.end() && it->second.on;
 }
 
-void Fights::Told(std::string_view boss, bool on) {
+std::vector<std::string> Fights::Forget() {
     std::lock_guard lock(mutex_);
-    if (const auto it = fights_.find(boss); it != fights_.end()) {
-        it->second.on = on;
+    std::vector<std::string> over;
+    for (const auto& [boss, fight] : fights_) {
+        if (fight.begun) {
+            over.push_back(boss);
+        }
     }
-}
-
-void Fights::Forget() {
-    std::lock_guard lock(mutex_);
     fights_.clear();
+    return over;
 }
 
 Fights& TheFights() {

@@ -120,23 +120,29 @@ TEST_CASE("boss down: alone he is the game's own, the other player down in a dow
     CHECK(two.look.life == 28);
 }
 
-TEST_CASE("a fight's multiplayer changes are read once at its start and kept until its body is gone") {
+TEST_CASE("a fight's multiplayer changes are asked from its start on and end with its body") {
     using CoopBossDown::Fights;
     constexpr auto kDorf = CoopBossDown::kGanondorf.boss;
-    const Fights::Body body[] = {{kDorf, 0x1000}};
-    const Fights::Body next[] = {{kDorf, 0x2000}};
+    const Fights::Body seen[] = {{kDorf, 0x1000, false}};
+    const Fights::Body begun[] = {{kDorf, 0x1000, true}};
+    const Fights::Body next[] = {{kDorf, 0x2000, false}};
     Fights fights;
-    CHECK(fights.On(kDorf));  // (not seen yet: what the option says)
-    fights.Walk(body, false);
     CHECK_FALSE(fights.On(kDorf));
-    fights.Walk(body, true);  // changed in the middle of the fight: from the next one on
+    CHECK(fights.Walk(seen).empty());
+    CHECK_FALSE(fights.Begun(kDorf));  // in the room, his fight not started: not asked yet
+    fights.Told(kDorf, true);
     CHECK_FALSE(fights.On(kDorf));
-    fights.Walk(next, true);
+    fights.Walk(begun);
+    CHECK(fights.Begun(kDorf));
+    CHECK_FALSE(fights.On(kDorf));  // the answer is not here yet: the original fight
+    fights.Told(kDorf, true);
+    CHECK(fights.Walk(seen).empty());  // begun once is enough
+    CHECK(fights.Begun(kDorf));
     CHECK(fights.On(kDorf));
-    fights.Told(kDorf, false);  // the owner's word
-    fights.Walk(next, true);
+    CHECK(fights.Walk(next) == std::vector<std::string>{std::string(kDorf)});  // another body: that fight is over
+    CHECK_FALSE(fights.Begun(kDorf));
     CHECK_FALSE(fights.On(kDorf));
-    fights.Walk({}, true);
-    fights.Walk(next, true);
-    CHECK(fights.On(kDorf));
+    CHECK(fights.Forget().empty());  // (never begun)
+    fights.Walk(begun);
+    CHECK(fights.Forget().size() == 1);
 }
