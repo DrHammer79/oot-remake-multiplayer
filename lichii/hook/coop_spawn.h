@@ -239,6 +239,9 @@ public:
     // of them is removed as exploded however young (it is set off on its first live frame, and GoneReason's
     // kExplodeMinUs would say gone: every copy deleted with no blast). Empty (the default, no run): as before.
     void SetRunnerMade(std::set<std::uint64_t> addresses) { runner_made_ = std::move(addresses); }
+    // The same for our exploding Keese's bombs (Director::BlastAddresses), but with no effect bit: each copy is an
+    // ordinary bomb, which hurts its own game's Link.
+    void SetBlastMade(std::set<std::uint64_t> addresses) { blast_made_ = std::move(addresses); }
     // design-trial-weapon-looks-0144 P5: the look bits (CoopWeaponLook: bits 0-1 element, 2 Edge, 3 Powder) our item
     // rows give each kind of our own shots (CoopProjectiles::Kind order), and the Runner's made actors' by address.
     // Sent with the object (component 40 shot_look) so its copies wear the same keys. All 0 (no run): nothing sent.
@@ -447,7 +450,8 @@ private:
         bool blown = false;
         std::uint64_t vtable = 0;
         bool flower = false;  // row 332: a lifted bomb flower fruit (placed: never handed on, never deleted)
-        bool touched = false;  // fix-owner5b-u4: our bombchu touched a puppet and was blown (`blown` too)
+        bool touched = false;  // fix-owner5b-u4: our bombchu touched a puppet and was blown (`blown` too); or a
+                               // Keese's bomb (SetBlastMade)
         bool rogue_effect = false;  // Trial of Courage P1b: made by our Effect Runner (SetRunnerMade)
         std::uint8_t look = 0;      // weapon looks P5: its look bits as last sent (component 40)
     };
@@ -609,6 +613,7 @@ private:
     CoopBombShare::PouchWatch chu_pouch_;  // fix-owner5b-u4: SetChuPouch
     std::vector<std::pair<std::uint8_t, Vec3>> puppet_places_;  // fix-owner5b-u4: SetPuppetPlaces
     std::set<std::uint64_t> runner_made_;  // Trial of Courage P1b: SetRunnerMade
+    std::set<std::uint64_t> blast_made_;   // SetBlastMade
     std::array<std::uint8_t, 8> shot_looks_{};       // P5: SetShotLooks
     std::map<std::uint64_t, std::uint8_t> made_looks_;
     std::uint8_t LookOf(std::uint64_t address, const Own& m) const;
@@ -766,6 +771,11 @@ public:
     // P1b: the actors of `live` (Live()) whose key has kRogueKeyBit: the Runner's own made ones (Sync::SetRunnerMade).
     static std::set<std::uint64_t> RogueAddresses(const std::map<std::uint64_t, std::uint64_t>& live);
     void SetRogue(std::uint64_t main_base, std::vector<Copy> copies);
+    // Present thread (coop_blast_keese.h): the bombs of our exploding Keese, the game's own Item_Bomb (Copy::real).
+    // Keys: bit 56 the highest set. BlastAddresses: their actors in `live` (Sync::SetBlastMade).
+    static constexpr std::uint64_t kBlastKeyBit = 1ull << 56;
+    static std::set<std::uint64_t> BlastAddresses(const std::map<std::uint64_t, std::uint64_t>& live);
+    void SetBlasts(std::uint64_t main_base, std::vector<Copy> copies);
     // Present thread (row 342 P3, coop_form_copies_game.h): the copies of the other players' forms, the pack's
     // CoopFormCopy_* (Copy::real). Keys have bit 58 set (kFormCopyKeyBit).
     static constexpr std::uint64_t kFormCopyKeyBit = 1ull << 58;
@@ -929,6 +939,8 @@ private:
     std::vector<Copy> next_form_copies_;     // guarded
     std::uint64_t next_rogue_base_ = 0;      // guarded
     std::vector<Copy> next_rogue_;           // guarded
+    std::uint64_t next_blast_base_ = 0;      // guarded
+    std::vector<Copy> next_blasts_;          // guarded
     std::map<std::uint64_t, std::uint64_t> live_;  // guarded
     std::map<std::uint64_t, std::uint8_t> pose_of_;  // guarded: anim-sync-all P2, Copy::pose_of by key (SetInput)
 

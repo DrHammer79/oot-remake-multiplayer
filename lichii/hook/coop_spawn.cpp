@@ -704,9 +704,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // A copy the director made but has not reported yet: the nearest
         // unclaimed copy of that name. Trial of Courage P1b: never one our Effect Runner made (ours, below).
         const bool runner = runner_made_.count(s.address) != 0;
+        const bool blast = blast_made_.count(s.address) != 0;  // (an exploding Keese's bomb: ours too)
         bool claimed = false;
         for (auto& [id, r] : copies_) {
-            if (enemy_shot || rock || s.flower || runner) {
+            if (enemy_shot || rock || s.flower || runner || blast) {
                 break;  // (row 332: a lifted bomb flower is ours, never another player's copy)
             }
             if (r.address == 0 && r.actor == s.name && Distance(r.Position(), s.position) < kClaimDistance) {
@@ -717,7 +718,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
         }
         for (Carrier& c : carriers_) {  // issue 166: made, not reported yet
-            if (!claimed && !runner && !enemy_shot && !s.flower && c.address == 0 && c.actor == s.name &&
+            if (!claimed && !runner && !blast && !enemy_shot && !s.flower && c.address == 0 && c.actor == s.name &&
                 Distance(c.position, s.position) < kClaimDistance) {
                 c.address = s.address;
                 copy_addresses_.insert(s.address);
@@ -745,7 +746,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         m.flower = s.flower;
         m.actor_id = s.actor_id;  // row 390
         m.rogue_effect = runner;  // Trial of Courage P1b
-        if (bomb_share_ && CoopBombShare::IsBomb(s.name) && !s.flower) {
+        m.touched = blast;        // (set off on its first live frame: removed as exploded however young)
+        if (!blast && bomb_share_ && CoopBombShare::IsBomb(s.name) && !s.flower) {
             CoopBombShare::TheOwnBombs().Note(m.id, true);  // its HANDOVER_ASK is ours to answer
         }
         Hands(m, true);
@@ -1557,6 +1559,12 @@ void Director::SetRogue(std::uint64_t main_base, std::vector<Copy> copies) {
     next_rogue_ = std::move(copies);
 }
 
+void Director::SetBlasts(std::uint64_t main_base, std::vector<Copy> copies) {
+    std::lock_guard lock(mutex_);
+    next_blast_base_ = main_base;
+    next_blasts_ = std::move(copies);
+}
+
 void Director::SetFormCopies(std::uint64_t main_base, std::vector<Copy> copies) {
     std::lock_guard lock(mutex_);
     next_form_copy_base_ = main_base;
@@ -1657,6 +1665,16 @@ std::set<std::uint64_t> Director::RogueAddresses(const std::map<std::uint64_t, s
     std::set<std::uint64_t> out;
     for (const auto& [key, actor] : live) {
         if ((key & kRogueKeyBit) != 0 && actor != 0) {
+            out.insert(actor);
+        }
+    }
+    return out;
+}
+
+std::set<std::uint64_t> Director::BlastAddresses(const std::map<std::uint64_t, std::uint64_t>& live) {
+    std::set<std::uint64_t> out;
+    for (const auto& [key, actor] : live) {
+        if (key / kBlastKeyBit == 1 && actor != 0) {
             out.insert(actor);
         }
     }
@@ -2409,7 +2427,8 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                : next_ride_base_ != 0  ? next_ride_base_
                : next_form_base_ != 0  ? next_form_base_
                : next_form_copy_base_ != 0 ? next_form_copy_base_
-                                           : next_rogue_base_;
+               : next_rogue_base_ != 0 ? next_rogue_base_
+                                       : next_blast_base_;
         copies_ = next_;
         copies_ms_ = next_ms_;
         copies_.insert(copies_.end(), next_enemies_.begin(), next_enemies_.end());
@@ -2418,6 +2437,7 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         copies_.insert(copies_.end(), next_forms_.begin(), next_forms_.end());
         copies_.insert(copies_.end(), next_form_copies_.begin(), next_form_copies_.end());
         copies_.insert(copies_.end(), next_rogue_.begin(), next_rogue_.end());
+        copies_.insert(copies_.end(), next_blasts_.begin(), next_blasts_.end());
     }
     // Row 479 (design-forms-0433 F3): a list emptied with base 0 (the last form, form copy, ride, drop or puppet
     // list gone) is not a new game. While a slot is in use the base is kept, so every live copy goes through the
@@ -3316,6 +3336,7 @@ public:
                                 },
                                 main_, CoopBombShare::kBowling)));
         const auto live = TheDirector().Live();
+        sync_.SetBlastMade(Director::BlastAddresses(live));
         sync_.SetRunnerMade(Director::RogueAddresses(live));  // Trial of Courage P1b: the Runner's own (empty: no run)
         {
             // design-trial-weapon-looks-0144 P5: our things' look bits, sent with them (component 40).

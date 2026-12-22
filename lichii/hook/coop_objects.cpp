@@ -63,6 +63,7 @@
 #include "coop_gs_item.h"
 #include "coop_caller_orders.h"
 #include "coop_boss.h"
+#include "coop_blast_keese.h"
 #include "coop_hit_replay.h"
 #include "coop_presence_gates.h"
 #include "coop_digest.h"
@@ -3598,6 +3599,7 @@ public:
                 block_retry_.clear();
                 ForgetBosses();  // (not connected, or no scene: the title)
                 heavy_fights_.clear();
+                ForgetBlasts();
                 // No owner or copy any more: our game runs every boss of its own again (a copy held at life 1
                 // for its owner could not die after a leave or a drop).
                 if (CoopBossNative::Table& bosses = CoopBossNative::TheTable(); bosses.BrainOn()) {
@@ -3825,6 +3827,14 @@ public:
                                       std::uint64_t result, std::uint64_t) {
                                        return CoopBossGuard::TheTable().Step(guest, after_call, result,
                                                                              TheBossMain().load());
+                                   });
+                // The exploding Keese's flashes (coop_blast_keese.h).
+                CoopSvc::AddCaller(CoopBlastKeese::Table::kCallerOrder,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t, std::uint64_t) {
+                                       if (!after_call) {
+                                           CoopBlastKeese::TheTable().Step(guest);
+                                       }
+                                       return std::optional<CoopPuppet::Call>{};
                                    });
                 // fix-twinrova-beam: boss copies' bones turned where their owner's are (coop_boss_look.h).
                 CoopSvc::AddCaller(CoopBossLook::Table::kCallerOrder,
@@ -4194,6 +4204,7 @@ public:
             }
             rock_owner_logged_ = rock_owner;
         }
+        BlastKeese(seen, self, server_now_us);
         if (CoopBossNative::Table& bosses = CoopBossNative::TheTable(); bosses.BrainOn()) {
             bosses.SetRequestsReader(&RequestsText);  // build-enemy-copy-awake-p2-0145: the present line's requests
             // Native boss sync (coop_boss_native.h): which bosses are
@@ -10955,6 +10966,80 @@ private:
         }
     }
 
+    // Every walk: the exploding Keese (coop_blast_keese.h), their fights, fuses and our bombs.
+    void BlastKeese(const std::vector<Seen>& seen, u8 self, u64 now_us) {
+        // The fuse stands still while our game does (a pause, a menu): its warning is always seen whole.
+        if (blast_last_us_ != 0 && now_us > blast_last_us_ && !counter_away_.contains(self)) {
+            blast_clock_us_ += std::min<u64>(now_us - blast_last_us_, 200'000);
+        }
+        blast_last_us_ = now_us;
+        std::vector<CoopBlastKeese::Keese> keese;
+        std::set<u64> fights;
+        std::optional<std::vector<coop::protocol::Vec3>> others;
+        for (const Seen& s : seen) {
+            const auto owner = sync_.OwnerOf(s.address);
+            if (!CoopBlastKeese::Takes(s.name, s.hash) || !s.life || s.life->life <= 0 || !owner) {
+                continue;
+            }
+            const auto id = sync_.IdOf(s.address);
+            if (!id) {
+                continue;
+            }
+            if (!others) {
+                others = sync_.OthersHere(now_us);
+            }
+            float nearest = player_ ? Apart(*player_, s.position) : 1e9f;
+            for (const auto& at : *others) {
+                nearest = std::min(nearest, Apart(at, s.position));
+            }
+            CoopBlastKeese::Keese k{id->value, s.address, s.position, nearest, false, *owner == self};
+            if (CoopBlastKeese::InFight(blast_fights_.contains(id->value), nearest)) {
+                fights.insert(id->value);
+                k.on = CoopEnhance::ForFight({coop::protocol::EnhanceKind::enemy, id->value},
+                                             static_cast<unsigned>(sync_.PlayersNear(s.position, now_us))).on;
+            }
+            keese.push_back(k);
+        }
+        for (const u64 id : blast_fights_) {
+            if (!fights.contains(id)) {
+                CoopEnhance::End({coop::protocol::EnhanceKind::enemy, id});
+            }
+        }
+        blast_fights_ = std::move(fights);
+        CoopBlastKeese::Table& table = CoopBlastKeese::TheTable();
+        std::vector<CoopSpawn::Copy> bombs;
+        for (const CoopBlastKeese::Blast& b : table.Walk(keese, CoopSpawn::TheDirector().Live(),
+                                                         CoopSpawn::Director::kBlastKeyBit, blast_clock_us_ / 1000)) {
+            CoopSpawn::Copy copy;
+            copy.key = b.key;
+            copy.actor = "Item_Bomb";
+            copy.position = b.at;
+            copy.place = false;
+            copy.real = true;  // the game's own bomb: its blast, its sound, its damage
+            copy.act = b.explode ? CoopSpawn::Act::explode : CoopSpawn::Act::show;
+            bombs.push_back(std::move(copy));
+        }
+        if (!bombs.empty() || blasts_listed_) {
+            if (!bombs.empty()) {
+                CoopSpawn::UseDirector();
+            }
+            blasts_listed_ = !bombs.empty();
+            CoopSpawn::TheDirector().SetBlasts(blasts_listed_ ? main_ : 0, std::move(bombs));
+        }
+        for (const std::string& line : table.TakeNotes()) {
+            LOG_INFO(Core, "coop: exploding Keese: {}", line);
+        }
+    }
+    void ForgetBlasts() {
+        CoopBlastKeese::TheTable().Reset();
+        blast_fights_.clear();
+        blast_last_us_ = 0;
+        if (blasts_listed_) {
+            blasts_listed_ = false;
+            CoopSpawn::TheDirector().SetBlasts(0, {});
+        }
+    }
+
     // Every frame: each copy we do not own goes where the owner's enemy was.
     // How far the game moved it since our last write is logged every 5 s: if
     // its AI or physics fight the write, that shows here.
@@ -11918,6 +12003,10 @@ private:
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();
     CoopRogueSpawn::Spawner rogue_;
     u8 rock_owner_logged_ = 0;  // fix-dmt-rocks-0144: the trail rock owner last logged (0: none)
+    std::set<u64> blast_fights_;  // exploding Keese whose fight is on, by shared id
+    u64 blast_clock_us_ = 1;      // the fuses' clock
+    u64 blast_last_us_ = 0;
+    bool blasts_listed_ = false;  // the director holds a bomb of theirs
     std::set<u64> heavy_fights_;  // Iron Knuckles of ours whose fight has begun (coop_heavy_finish.h), by shared id
     std::vector<std::string> form_asleep_kinds_;  // build-enemy-copy-awake-p0a-0145: form bodies said asleep (once)
     std::vector<std::string> kept_how_kinds_;     // build-enemy-copy-awake-p0c-0145: kinds the Life kept line read (once)

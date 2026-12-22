@@ -475,6 +475,12 @@ Its own enemies have other actor names, so a seed that has them gets nothing twi
   steps. His action root has 113 and his fight AI never asks it. It is asked through the game's request function, so
   the native boss sync sends it as any move of his. A hit, stun or death ends it.
 
+- **Exploding Keese** (`coop_blast_keese.h`: 7 of the game's 42 plain Keese, by placement). A player within 3 m lights
+  it; it flashes red for 25 frames, then one of the game's own bombs goes off there and kills it the game's way, so a
+  room's enemy counter counts it. The bomb is shared as a thrown one: each game's bomb hurts that game's Link once.
+  Beaten before that, it never goes off. Its fuse stands still while its owner's game is paused. Every
+  game flashes its own (it knows where all players stand).
+
 ## Mini-bosses (bsc-miniboss-read, phase 3 read gate, 2026-12-10)
 
 Read from the romfs (Pack/Actor + AINB dump; tools and raw dumps: coord-multiplayer reports/bsc-miniboss-read-tools/:
