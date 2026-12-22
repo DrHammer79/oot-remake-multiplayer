@@ -942,7 +942,8 @@ TEST_CASE("event result: a shared trigger flag waits until our game played the e
     REQUIRE(CoopEventResult::IsEnemyClear("ForestTemple_Room25_CandleLight_ShutterOpen"));
     CHECK_FALSE(CoopEventResult::HoldFor("ForestTemple", {}, [](const std::string&) { return false; })
                     .Waits(coop::protocol::flag_hash("ForestTemple_DefeatAmy")));
-    // the solved flag of the Forest Temple's box puzzle, which its trigger reads negated: lands at once
+    // the solved flag of the Forest Temple's box puzzle, which its trigger reads negated: not held for the trigger (in
+    // the temple it still waits as its event's played mark: PlayedMarkers, CoopDungeon::HeldIn)
     CHECK_FALSE(CoopEventResult::HoldFor("ForestTemple", {}, [](const std::string&) { return false; })
                     .Waits(coop::protocol::flag_hash("ForestTemple_AmyPuzzleBoxCleard")));
     // a class-asker event's counter: our result set this visit but the played flag not landed yet: still waits

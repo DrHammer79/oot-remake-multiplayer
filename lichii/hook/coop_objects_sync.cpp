@@ -283,6 +283,22 @@ bool BossReadDead(const std::vector<Seen>& walk, std::span<const std::string_vie
     return false;
 }
 
+bool BossOnWalk(const std::vector<Seen>& walk, std::span<const std::string_view> bodies) {
+    return std::any_of(walk.begin(), walk.end(), [&](const Seen& s) {
+        return std::find(bodies.begin(), bodies.end(), s.name) != bodies.end();
+    });
+}
+
+bool BossLaterIsBoss(const std::vector<Seen>& walk, std::span<const std::string_view> first,
+                     std::span<const std::string_view> later, const BossLives& last) {
+    if (BossOnWalk(walk, later)) return true;
+    if (BossOnWalk(walk, first)) return false;
+    return std::any_of(later.begin(), later.end(), [&](std::string_view body) {
+        const auto it = last.find(body);
+        return it != last.end() && !it->second.empty();
+    });
+}
+
 bool BossGone(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last) {
     for (const Seen& s : walk) {
         if (std::find(bodies.begin(), bodies.end(), s.name) != bodies.end()) return false;
