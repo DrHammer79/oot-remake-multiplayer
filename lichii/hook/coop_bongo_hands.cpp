@@ -18,35 +18,33 @@ float Nearest(const Point& at, const std::vector<Point>& to) {
     return best;
 }
 
-// Round the player, clear of everyone; of those the one nearest the room's middle. None is clear: the clearest.
-Point Spot(const Point& player, const std::vector<Point>& players, const std::vector<Point>& hands,
-           const Point& centre) {
+// Always on the drum's skin. Round the player, clear of everyone: of those the one nearest the drum's middle. None is
+// clear (a full drum, or the player is off it): the clearest place on the drum.
+Point Spot(const Point& player, const std::vector<Point>& players, const std::vector<Point>& hands, const Point& drum) {
     constexpr int kTurns = 12;
-    Point best{}, clearest{};
-    float best_d = std::numeric_limits<float>::max();
-    float most = -1.0f;
-    for (int i = 0; i < kTurns; ++i) {
+    const auto round = [&drum](const Point& about, float r, int i) {
         const float turn = 6.2831853f * static_cast<float>(i) / static_cast<float>(kTurns);
-        const Point at{player[0] + Hands::kFromPlayerM * std::cos(turn), player[1],
-                       player[2] + Hands::kFromPlayerM * std::sin(turn)};
-        const float from_players = Nearest(at, players);
-        const float from_hands = Nearest(at, hands);
-        const float middle = Flat(at, centre);
-        if (from_players >= Hands::kClearM && from_hands >= Hands::kApartM && middle < best_d) {
+        return Point{about[0] + r * std::cos(turn), drum[1], about[2] + r * std::sin(turn)};
+    };
+    Point best = drum, clearest = drum;
+    float best_d = std::numeric_limits<float>::max();
+    float most = std::min(Nearest(drum, players), Nearest(drum, hands));
+    for (int i = 0; i < kTurns; ++i) {
+        const Point near = round(player, Hands::kFromPlayerM, i);
+        const float middle = Flat(near, drum);
+        if (middle <= Hands::kDrumM && middle < best_d && Nearest(near, players) >= Hands::kClearM &&
+            Nearest(near, hands) >= Hands::kApartM) {
             best_d = middle;
-            best = at;
+            best = near;
         }
-        // (inside the player's own ring only: never further out than the player stands)
-        if (middle <= std::max(Flat(player, centre), Hands::kFromPlayerM) &&
-            std::min(from_players, from_hands) > most) {
-            most = std::min(from_players, from_hands);
-            clearest = at;
+        for (const Point& at : {round(drum, Hands::kDrumM * 0.5f, i), round(drum, Hands::kDrumM * 0.99f, i)}) {
+            if (const float clear = std::min(Nearest(at, players), Nearest(at, hands)); clear > most) {
+                most = clear;
+                clearest = at;
+            }
         }
     }
-    if (best_d != std::numeric_limits<float>::max()) {
-        return best;
-    }
-    return most >= 0.0f ? clearest : centre;
+    return best_d != std::numeric_limits<float>::max() ? best : clearest;
 }
 }  // namespace
 
@@ -71,8 +69,12 @@ Rules For(bool on, unsigned players) {
     return {wave, std::max(wave, static_cast<unsigned>(std::lround(most)))};
 }
 
+bool Near(const Point& at, const Point& drum) {
+    return Flat(at, drum) <= kRoomM && at[1] >= drum[1] - 4.5f && at[1] <= drum[1] + 17.5f;
+}
+
 unsigned Hands::Plan(const Rules& rules, bool ours, bool open, const std::vector<Seen>& seen,
-                     const std::vector<Point>& players, const Point& centre, std::uint64_t now_ms) {
+                     const std::vector<Point>& players, const Point& drum, std::uint64_t now_ms) {
     if (!started_) {
         started_ = true;
         next_ms_ = now_ms + kFirstMs;
@@ -118,7 +120,7 @@ unsigned Hands::Plan(const Rules& rules, bool ours, bool open, const std::vector
         const auto next = std::max_element(left.begin(), left.end(), [&](const Point& a, const Point& b) {
             return Nearest(a, hands) < Nearest(b, hands);
         });
-        const Point at = Spot(*next, players, hands, centre);
+        const Point at = Spot(*next, players, hands, drum);
         left.erase(next);
         hands.push_back(at);
         made_.push_back({next_key_++, at, now_ms, 0, false});

@@ -9401,11 +9401,10 @@ private:
     void PlanHands(Reader& r, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
                    std::vector<CoopSpawn::Copy>& enemies) {
         namespace H = CoopBongoHands;
-        const CoopBoss::Room& room = CoopBoss::Rooms()[H::kRoom];
-        const auto inside = [&room](const H::Point& p) {
-            return std::hypot(p[0] - room.centre_x, p[2] - room.centre_z) <= room.radius && p[1] >= room.y_low &&
-                   p[1] <= room.y_high;
-        };
+        // (the game's start place is the drum's middle; the room table's centre is 15 m off it, towards him)
+        const CoopBoss::Vec& start = CoopBoss::Rooms()[H::kRoom].arrive;
+        const H::Point drum{start.x, start.y, start.z};
+        const auto inside = [&drum](const H::Point& p) { return H::Near(p, drum); };
         const Seen* bongo = nullptr;
         for (const Seen& s : seen) {
             if (s.name == H::kBongo && !(s.life && s.life->life <= 0)) {
@@ -9471,8 +9470,7 @@ private:
         const bool open = ours && CoopBrainState::TheTable()
                                           .Watched(bongo->address, "Enemy_DungeonBoss_BongoBongo_IsWeakpointEnable")
                                           .value_or(1) != 0;
-        if (const unsigned added = hands_.Plan(rules, ours, open, small, players,
-                                               {room.centre_x, room.arrive[1], room.centre_z}, now)) {
+        if (const unsigned added = hands_.Plan(rules, ours, open, small, players, drum, now)) {
             LOG_INFO(Core, "coop: bongo: {} small hands sent out ({} there, at most {})", added, small.size(),
                      rules.most_alive);
         }

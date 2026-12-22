@@ -205,6 +205,10 @@ except the split shots below.
 ### Bongo Bongo (Shadow Temple, adult)
 - **Two hands, the eye:** both hands must be stunned, then the eye shot. Built for two players already: one takes
   the left hand, one the right.
+- **His big hands go at his owner only** (two-game run, 2026-12-22: six timed attacks, six on the owner, three of them
+  while his body's pick was the other player). Cause: the server keeps his hands in his owner's game
+  (`boss_parts_follow_root`), and there only his body is steered. The hands are in `kNotSteered` for their grab, so
+  their own search finds the owner's Link. Open. An attack takes about 7 s, the pause after it about 4 s.
 - **Change (Multiplayer fights on, two or more players; not yet seen in a game):** now and then small hands come at
   different players. By the players standing in his room now, those down, out or gone not counted
   (`lichii/hook/coop_bongo_hands.h`; one left standing: none):
@@ -219,7 +223,8 @@ except the split shots below.
   A wave is one hand per two players, rounded up; the most alive is a straight line between the rows. The first wave
   comes 20 s into the fight, the next 30 s after the last; none while his eye is open, nor in the 5 s after. A hand is
   the game's own `Enemy_Floormaster_Little` (life 2), made by the spawn director in the game that runs him (key bit 53
-  under a rogue key) about 5 m from its player and shared as an ordinary enemy (`Sync::ShareFight`), so the game of the
+  under a rogue key) about 5 m from its player, always on the drum's skin (within 8.5 m of its middle, x -138.3 z 22; a
+  player stands safely to 9.4 m), and shared as an ordinary enemy (`Sync::ShareFight`), so the game of the
   player nearest to it runs it. It has no Floormaster, so there is nothing for it to grow back into. The game takes no
   hit on a hand that holds a player: here a friend's hit goes through, and a hold of 4 s ends the same way. When he dies
   or is gone, each game takes off the hands it runs. Difficulty makes no copies in a boss room. Test:

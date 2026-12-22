@@ -34,6 +34,9 @@ struct Rules {
 };
 // `on` false or one player: none.
 Rules For(bool on, unsigned players);
+// In his room: by the drum's middle `drum` (its skin's height), at most kRoomM off and in the room's height.
+inline constexpr float kRoomM = 22.0f;
+bool Near(const Point& at, const Point& drum);
 
 class Hands {
 public:
@@ -46,6 +49,8 @@ public:
     static constexpr float kFromPlayerM = 5.0f;          // where one starts, from its player
     static constexpr float kClearM = 3.5f;               // ... and at least this far from every player
     static constexpr float kApartM = 2.0f;               // ... and from every other hand
+
+    static constexpr float kDrumM = 8.5f;                // ... on the drum: a player is safe to 9.4 m, off it at 10.9
 
     struct Seen {
         std::uint64_t address = 0;
@@ -63,10 +68,10 @@ public:
     };
 
     // One walk while he is alive, in every game of the fight; only the one that runs him (`ours`) makes any. `open`: his
-    // eye is open. `players`: those in his room. Every game keeps the time of the last wave by the hands it sees, so a
+    // eye is open. `players`: those in his room; `drum` its middle. Every game keeps the time of the last wave by the hands it sees, so a
     // hand-over makes no wave twice (with no rules too: a wave due while one player stands is let pass). Answers how many were added.
     unsigned Plan(const Rules& rules, bool ours, bool open, const std::vector<Seen>& seen,
-                  const std::vector<Point>& players, const Point& centre, std::uint64_t now_ms);
+                  const std::vector<Point>& players, const Point& drum, std::uint64_t now_ms);
     // The hands of ours that are to go now: all when he is dead or gone (`over`), else those holding too long.
     std::vector<std::uint64_t> LetGo(const std::vector<Seen>& seen, bool over, std::uint64_t now_ms);
     // The director's actors, key to actor: answers those bound just now, to be shared.
