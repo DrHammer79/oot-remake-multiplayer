@@ -39,6 +39,12 @@ char ascii_lower(char ch) {
   return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch;
 }
 
+// Whether a rejoin's claim shows the token of a player whose newest is `token` and whose game may still hold `shown`.
+bool shows_token_of(const protocol::RejoinTokenBytes& claim, const protocol::RejoinTokenBytes& token,
+                    const std::optional<protocol::RejoinTokenBytes>& shown) {
+  return same_proof(claim, token) || (shown && same_proof(claim, *shown));
+}
+
 // Nicknames are compared without ASCII case, so "Link" and "link" clash.
 bool same_name(const std::string& a, const std::string& b) {
   return a.size() == b.size() &&
@@ -364,13 +370,13 @@ void Session::on_join_proof(ConnectionId id, Connection& c, const JoinProof& pro
   // it (its rejoin token shown), the one its game still knows.
   std::string password = config_.join_password;
   bool right = proves(password);
-  std::optional<protocol::RejoinTokenBytes> old_token;
+  bool old_password = false;
   if (!right && c.rejoin_claim) {
     for (const OldPassword& o : old_passwords_) {
       if (same_proof(o.token, *c.rejoin_claim) && proves(o.password)) {
         right = true;
         password = o.password;
-        old_token = o.token;
+        old_password = true;
         break;
       }
     }
@@ -451,15 +457,11 @@ void Session::on_join_proof(ConnectionId id, Connection& c, const JoinProof& pro
   // (a same-network join knew no password: none is kept for its rejoin claim, so
   // the key never becomes an "old password" that works from anywhere)
   c.proved_password = same_network ? std::string() : password;
-  admit(id, c, hello, now_us, player_key);
-  if (old_token) {
-    // Back in with the old password: the token it showed is used up, its new
-    // one keeps that way back for the next drop.
+  admit(id, c, hello, now_us, player_key);   // (in: its new token keeps the old password too)
+  if (old_password) {
     ++stats_.rejoin_old_password;
     const auto it = connections_.find(id);
-    if (it != connections_.end() && it->second.state == State::joined) {  // (held or refused: the token stays)
-      forget_old_password(*old_token);
-      old_passwords_.push_back(OldPassword{it->second.rejoin_token, password});
+    if (it != connections_.end() && it->second.state == State::joined) {
       log("player " + std::to_string(it->second.number) +
           " rejoined with the join password from before the host changed it");
     }
@@ -588,10 +590,14 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   std::optional<std::uint64_t> away_since;
   std::optional<std::uint64_t> in_since;   // a rejoin that proved its old place: since when that player is in
   std::uint32_t load_acked = 0;            // the last host load that old connection had
+  // The other token of that place: its game never got it, or shows a newer one. Forgotten once in.
+  std::optional<protocol::RejoinTokenBytes> unused_token;
   if (c.rejoin_claim) {
-    const auto gone = std::find_if(departed_.begin(), departed_.end(),
-                                   [&](const Departed& d) { return same_proof(d.token, *c.rejoin_claim); });
+    const auto gone = std::find_if(departed_.begin(), departed_.end(), [&](const Departed& d) {
+      return shows_token_of(*c.rejoin_claim, d.token, d.shown_token);
+    });
     if (gone != departed_.end()) {
+      unused_token = same_proof(*c.rejoin_claim, gone->token) ? gone->shown_token : gone->token;
       away_since = gone->last_heard;   // (forgotten once in: resync_rejoiner)
       in_since = gone->in_since;
       load_acked = gone->load_acked;
@@ -605,7 +611,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     }
     const bool quiet = config_.rejoin_stale_us != 0 && c.address && old.address == c.address &&
                        now_us - old.last_heard >= config_.rejoin_stale_us;
-    const bool token = c.rejoin_claim && same_proof(*c.rejoin_claim, old.rejoin_token);
+    const bool token = c.rejoin_claim && shows_token_of(*c.rejoin_claim, old.rejoin_token, old.shown_token);
     // A copied kit on another PC has the key too, so the address test stays; the same-PC twin (a second game with
     // the same coop.ini) shares key and address but is never quiet that long, while a restart takes far longer.
     const bool own_key = quiet && player_key && old.player_key == player_key && config_.rejoin_key_stale_us != 0 &&
@@ -618,8 +624,10 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     preferred = old.number;
     in_since = old.in_since;
     if (token) {
-      away_since = old.last_heard;
-      load_acked = old.load_resent ? 0 : old.load_acked;
+      // (half in: as long as before that rejoin, which gave its game nothing)
+      away_since = old.shown_token ? old.missing_since : old.last_heard;
+      load_acked = old.load_resent ? 0 : std::max(old.load_acked, old.missing_acked);
+      unused_token = same_proof(*c.rejoin_claim, old.rejoin_token) ? old.shown_token : old.rejoin_token;
     }
     ++stats_.rejoined;
     if (!token) ++stats_.rejoined_by_key;
@@ -759,12 +767,21 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   }
 
   send(id, kChannelSession, welcome);
-  if (c.rejoin_claim) {   // (in: its old place's token is spent, the new one below)
-    std::erase_if(departed_, [&](const Departed& d) { return same_proof(d.token, *c.rejoin_claim); });
+  if (c.rejoin_claim) {   // (in: what its old place left is this connection's now)
+    std::erase_if(departed_, [&](const Departed& d) {
+      return shows_token_of(*c.rejoin_claim, d.token, d.shown_token);
+    });
+    c.missing_since = away_since.value_or(now_us);
+    c.missing_acked = load_acked;
   }
-  c.rejoin_claim.reset();
+  if (unused_token) forget_old_password(*unused_token);
+  c.shown_token = std::exchange(c.rejoin_claim, std::nullopt);   // (spent once its game has the new one: note_got_in)
   c.rejoin_token = random_nonce();
   send(id, kChannelSession, RejoinToken{c.rejoin_token});
+  // In with a password from before the host changed it: its new token keeps that way back for the next drop.
+  if (!c.proved_password.empty() && c.proved_password != config_.join_password) {
+    keep_old_password(c.rejoin_token, c.proved_password);
+  }
   // design-official-game-host-rows-0145: a server with no hosting game tells every game so, at once (before
   // DIFFICULTY and the rules below): the player the HOST number names holds no host's powers (hosts_rules). An
   // admin's page goes here too (rules|admin|no_host); push_bans then finds it sent.
@@ -1000,7 +1017,11 @@ std::string Session::client_label(const std::string& build_id) {
 void Session::on_player_message(ConnectionId id, Connection& c, std::uint8_t channel,
                                 Message& message, std::size_t bytes, std::uint64_t now_us) {
   const std::size_t raw_bytes = bytes;  // its size as it came (the rate's bytes may leave some out)
-  if (std::holds_alternative<Pong>(message)) return;  // our PING answered
+  if (std::holds_alternative<Pong>(message)) {  // our PING answered
+    c.pong_seen = true;
+    note_got_in(c);
+    return;
+  }
   if (std::holds_alternative<FlagSnapshot>(message)) bytes = 0;  // see bytes_per_second
   // The host's save: a few hundred KB at once, paced by the host's game (one
   // part a frame, its outbox capped, each guest answered once) and taken from
@@ -1083,6 +1104,8 @@ void Session::run_deferred(std::uint64_t now_us) {
 void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8_t channel, Message& message,
                                       std::uint64_t now_us, std::uint64_t received_us, bool scene_ok) {
   if (const auto* ping = std::get_if<Ping>(&message)) {
+    c.ping_seen = true;
+    note_got_in(c);
     send(id, kChannelSession, Pong{ping->sender_time_us, now_us});
     return;
   }
@@ -1708,16 +1731,32 @@ Difficulty Session::difficulty() const {
 
 // (Navi) New Game+: the host's level, told to everyone in the session at once.
 void Session::set_join_password(std::string password) {
-  // Each player in keeps the password its game knows, for its rejoin claim only.
+  // Each player keeps the password its game knows, for its rejoin claim only: those who dropped and may still be trying
+  // (a leave or a kick is not in departed_), then those in, so with too many the players in keep theirs.
+  const auto keep = [&](const auto& player, const protocol::RejoinTokenBytes& token) {
+    if (player.proved_password.empty() || player.proved_password == password) return;
+    if (player.shown_token) keep_old_password(*player.shown_token, player.proved_password);
+    keep_old_password(token, player.proved_password);
+  };
+  for (const Departed& d : departed_) keep(d, d.token);
   for (const auto& [id, c] : connections_) {
-    if (c.state != State::joined || c.parent || c.proved_password.empty() || c.proved_password == password) continue;
-    forget_old_password(c.rejoin_token);
-    old_passwords_.push_back(OldPassword{c.rejoin_token, c.proved_password});
+    if (c.state == State::joined && !c.parent) keep(c, c.rejoin_token);
   }
   // (an old password that is the session's again is no old one)
   std::erase_if(old_passwords_, [&](const OldPassword& o) { return o.password == password; });
-  while (old_passwords_.size() > kMaxOldPasswords) old_passwords_.erase(old_passwords_.begin());
   config_.join_password = std::move(password);
+}
+
+void Session::keep_old_password(const protocol::RejoinTokenBytes& token, const std::string& password) {
+  forget_old_password(token);
+  while (old_passwords_.size() >= kMaxOldPasswords) old_passwords_.erase(old_passwords_.begin());
+  old_passwords_.push_back(OldPassword{token, password});
+}
+
+void Session::note_got_in(Connection& c) {
+  if (!c.shown_token || !c.ping_seen || !c.pong_seen) return;
+  forget_old_password(*c.shown_token);
+  c.shown_token.reset();
 }
 
 void Session::forget_old_password(const protocol::RejoinTokenBytes& token) {
@@ -6952,7 +6991,10 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   for (auto& [boss, ledger] : boss_ledger_) ledger.players.erase(c.number);
   // Left or kicked: no way back with an old password (the host may have changed
   // it to keep that player out). A lost connection keeps it, for its rejoin.
-  if (c.state == State::joined && !c.parent && reason != LeaveReason::timed_out) forget_old_password(c.rejoin_token);
+  if (c.state == State::joined && !c.parent && reason != LeaveReason::timed_out) {
+    forget_old_password(c.rejoin_token);
+    if (c.shown_token) forget_old_password(*c.shown_token);
+  }
   if (c.state == State::held) {
     // Host approval: it stopped waiting; the host's question is over.
     knock_over(c);
@@ -6971,9 +7013,11 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     }
     Departed gone;
     gone.token = c.rejoin_token;
-    gone.last_heard = c.last_heard;
+    gone.shown_token = c.shown_token;
+    gone.proved_password = c.proved_password;
+    gone.last_heard = c.shown_token ? c.missing_since : c.last_heard;
     gone.in_since = c.in_since;
-    gone.load_acked = c.load_resent ? 0 : c.load_acked;
+    gone.load_acked = c.load_resent ? 0 : std::max(c.load_acked, c.missing_acked);
     if (config_.seat_hold_us != 0) {
       seat_kept = true;
       gone.number = c.number;
@@ -7534,7 +7578,7 @@ std::uint8_t Session::take_seat(const Connection& c, const std::string& nickname
   auto mine = departed_.end();
   if (c.rejoin_claim) {
     mine = std::find_if(departed_.begin(), departed_.end(), [&](const Departed& d) {
-      return d.number != 0 && same_proof(d.token, *c.rejoin_claim);
+      return d.number != 0 && shows_token_of(*c.rejoin_claim, d.token, d.shown_token);
     });
   }
   if (mine == departed_.end() && player_key && c.address && config_.rejoin_key_stale_us != 0) {

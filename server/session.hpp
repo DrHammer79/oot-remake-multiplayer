@@ -1247,6 +1247,17 @@ class Session {
     // HELLO: the token its REJOIN_CLAIM showed, if any.
     protocol::RejoinTokenBytes rejoin_token{};
     std::optional<protocol::RejoinTokenBytes> rejoin_claim;
+    // fix-rejoin-token-half-join-0153: the token this rejoin showed. Its game may never get the WELCOME and REJOIN_TOKEN
+    // sent to it and then shows this one again, so both stand for this player until the game is known to have them
+    // (note_got_in): its own PING (sent only after its WELCOME) and a PONG (our PINGs start after the token, on the same
+    // ordered channel). Either alone is no proof. None: a first join, or known.
+    std::optional<protocol::RejoinTokenBytes> shown_token;
+    bool ping_seen = false;
+    bool pong_seen = false;
+    // While shown_token is set: since when its game may have missed the group's state, and the last host load it had
+    // then (what the rejoin before this one, or this one, found).
+    std::uint64_t missing_since = 0;
+    std::uint32_t missing_acked = 0;
     // Once joined: the join password its game proved (the session's, or an old
     // one on a rejoin): what that game tries again when it drops.
     std::string proved_password;
@@ -2383,7 +2394,8 @@ class Session {
   };
   std::map<std::string, WrongGuesses> wrong_guesses_;  // by guess_key
   // The host changed the join password (set_join_password): for each player in
-  // then (by its rejoin token), the password its game knows. Taken only with
+  // then, or dropped and not back yet (departed_), by its rejoin token (both,
+  // Connection::shown_token), the password its game knows. Taken only with
   // that token; a player that left or was kicked loses it; at most
   // kMaxOldPasswords, the oldest go first.
   struct OldPassword {
@@ -2400,7 +2412,9 @@ class Session {
   // when it was last heard; at most kMaxDeparted, the oldest go first; forgotten when the session empties.
   struct Departed {
     protocol::RejoinTokenBytes token{};
-    std::uint64_t last_heard = 0;
+    std::optional<protocol::RejoinTokenBytes> shown_token{};  // as Connection's: its game may still hold this one
+    std::string proved_password{};                            // as Connection's, for set_join_password
+    std::uint64_t last_heard = 0;   // (dropped with shown_token set: its missing_since)
     std::uint64_t in_since = 0;
     std::uint32_t load_acked = 0;  // the last host load its game said it has; 0: not known
     // design-player-left-hold-0153: its seat waits for it until then. number 0: no more (back, given away, time over);
@@ -2433,6 +2447,8 @@ class Session {
   // count changes its game still owes), the rest of it is still sent.
   void resync_rejoiner(ConnectionId id, Connection& c, std::uint64_t away_since, std::uint32_t acked);
   void forget_old_password(const protocol::RejoinTokenBytes& token);
+  void keep_old_password(const protocol::RejoinTokenBytes& token, const std::string& password);
+  void note_got_in(Connection& c);  // its PING or PONG came: with both, the token it showed is spent
   static constexpr std::size_t kMaxWrongGuessAddresses = 4096;
   // Counts a wrong proof from `address`; blocks it at the limit.
   void note_wrong_password(const Connection& c, std::uint64_t now_us);
