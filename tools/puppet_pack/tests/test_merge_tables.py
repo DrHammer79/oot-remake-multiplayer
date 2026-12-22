@@ -3379,6 +3379,13 @@ class MergeMembersTest(unittest.TestCase):
         want2[48 + 12:48 + 16] = struct.pack("<f", 3.0)
         self.assertEqual(mt.carry_in_place(game2, bytes(mod2), target2), bytes(want2))
 
+    def test_the_hud_layout_a_seed_changed_gets_the_party_too(self):
+        # (the seed's own counters on PlayerStatus_00: kept, with the other players' hearts made on each of its copies)
+        n = mt.party_hud.LAYOUT
+        with mock.patch.object(mt.party_hud, "add_party", lambda d: d + b" + party"):
+            got = mt.pack_edit(mt.pause_menu.COMMON_ARCHIVE, n, {n: [b"seed 1", b"seed 2"]}, [b"pack"])
+        self.assertEqual(got, [b"seed 1 + party", b"seed 2 + party"])
+
     def test_a_layout_the_archive_holds_four_times_is_carried_too(self):
         # (the game's Common has each layout four times: the carry left those out, and Character Select's header was lost)
         game = bytes(range(200))
