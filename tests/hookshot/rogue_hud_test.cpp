@@ -223,23 +223,26 @@ TEST_CASE("rogue result: made only after the pick screen and the HUD are gone, n
     CHECK_FALSE(res::Want(false, St::made, St::none, St::none, false));    // (the run left over/result: unloaded)
 }
 
+// The card opened at 0 and its guard over (fix-trial-pick-press-guard-0153).
+constexpr std::uint64_t kLater = CoopRoguePick::kGuardMs;
+
 TEST_CASE("rogue result: the card's pad holds everything, A closes it, that A stays held until let go") {
     res::Pad pad;
     std::int32_t stick[4] = {5, 6, 7, 8};
-    CHECK(pad.OnPad(0x3, stick) == 0x3);   // (closed: as it came)
+    CHECK(pad.OnPad(0x3, stick, kLater) == 0x3);   // (closed: as it came)
     CHECK(stick[0] == 5);
-    pad.Open();
-    CHECK(pad.OnPad(res::kPadA, stick) == 0);   // (an A held from before: does not close)
+    pad.Open(0);
+    CHECK(pad.OnPad(res::kPadA, stick, kLater) == 0);   // (an A held from before: does not close)
     CHECK(pad.IsOpen());
     CHECK(stick[0] == 0);
-    CHECK(pad.OnPad(1ull << 12, stick) == 0);
-    CHECK(pad.OnPad(res::kPadA, stick) == 0);   // (pressed now: closes)
+    CHECK(pad.OnPad(1ull << 12, stick, kLater) == 0);
+    CHECK(pad.OnPad(res::kPadA, stick, kLater) == 0);   // (pressed now: closes)
     CHECK_FALSE(pad.IsOpen());
     CHECK(pad.TakeClosed());
     CHECK_FALSE(pad.TakeClosed());
-    CHECK(pad.OnPad(res::kPadA | 0x2, stick) == 0x2);   // (the closing A held)
-    CHECK(pad.OnPad(0, stick) == 0);
-    CHECK(pad.OnPad(res::kPadA, stick) == res::kPadA);   // (a new A is Link's)
+    CHECK(pad.OnPad(res::kPadA | 0x2, stick, kLater) == 0x2);   // (the closing A held)
+    CHECK(pad.OnPad(0, stick, kLater) == 0);
+    CHECK(pad.OnPad(res::kPadA, stick, kLater) == res::kPadA);   // (a new A is Link's)
 }
 
 // fix-form-held-rearm-0144 F1: a button held over the card's close (the stick click, B, ...) is no new press.
@@ -247,17 +250,17 @@ TEST_CASE("rogue result F1: buttons held over the A close stay held until each i
     constexpr std::uint64_t kB = 1ull << 1, kLS = 1ull << 4;
     res::Pad pad;
     std::int32_t stick[4] = {1, 2, 3, 4};
-    pad.Open();
-    CHECK(pad.OnPad(kLS | kB, stick) == 0);                 // (open: everything held)
-    CHECK(pad.OnPad(kLS | kB | res::kPadA, stick) == 0);    // A closes it
+    pad.Open(0);
+    CHECK(pad.OnPad(kLS | kB, stick, kLater) == 0);                 // (open: everything held)
+    CHECK(pad.OnPad(kLS | kB | res::kPadA, stick, kLater) == 0);    // A closes it
     CHECK(pad.TakeClosed());
     CHECK_FALSE(pad.IsOpen());
-    CHECK(pad.OnPad(kLS | kB, stick) == 0);                 // (before F1: LS | B reached the forms and Link)
-    CHECK(pad.OnPad(kLS, stick) == 0);                      // B let go, LS still held: still ours
-    CHECK(pad.OnPad(kLS | kB, stick) == kB);                // a NEW B is Link's; LS still ours
-    CHECK(pad.OnPad(0, stick) == 0);                        // all let go
+    CHECK(pad.OnPad(kLS | kB, stick, kLater) == 0);                 // (before F1: LS | B reached the forms and Link)
+    CHECK(pad.OnPad(kLS, stick, kLater) == 0);                      // B let go, LS still held: still ours
+    CHECK(pad.OnPad(kLS | kB, stick, kLater) == kB);                // a NEW B is Link's; LS still ours
+    CHECK(pad.OnPad(0, stick, kLater) == 0);                        // all let go
     stick[0] = 9;
-    CHECK(pad.OnPad(kLS, stick) == kLS);                    // a new LS: the game's
+    CHECK(pad.OnPad(kLS, stick, kLater) == kLS);                    // a new LS: the game's
     CHECK(stick[0] == 9);                                   // (closed: the sticks as they came)
 }
 
@@ -266,58 +269,58 @@ TEST_CASE("rogue result F1 (review): Holding() while a button down at the close 
     res::Pad pad;
     std::int32_t stick[4] = {};
     CHECK_FALSE(pad.Holding());                             // (never opened: levels off = the pad as it came)
-    pad.Open();
-    CHECK(pad.OnPad(kB, stick) == 0);
+    pad.Open(0);
+    CHECK(pad.OnPad(kB, stick, kLater) == 0);
     CHECK_FALSE(pad.Holding());                             // (open: not a hold over a close yet)
-    CHECK(pad.OnPad(kB | res::kPadA, stick) == 0);
+    CHECK(pad.OnPad(kB | res::kPadA, stick, kLater) == 0);
     CHECK(pad.Holding());                                   // B + A over the close
-    CHECK(pad.OnPad(kB, stick) == 0);
+    CHECK(pad.OnPad(kB, stick, kLater) == 0);
     CHECK(pad.Holding());
-    CHECK(pad.OnPad(0, stick) == 0);
+    CHECK(pad.OnPad(0, stick, kLater) == 0);
     CHECK_FALSE(pad.Holding());                             // all let go: nothing kept, no dead button
-    pad.Open();
-    CHECK(pad.OnPad(kB, stick) == 0);
+    pad.Open(0);
+    CHECK(pad.OnPad(kB, stick, kLater) == 0);
     pad.Close();                                            // (from outside under B)
     CHECK(pad.Holding());
-    CHECK(pad.OnPad(0, stick) == 0);
+    CHECK(pad.OnPad(0, stick, kLater) == 0);
     CHECK_FALSE(pad.Holding());
 }
 
 TEST_CASE("rogue result F1: A alone closes, that A held, a new A is Link's (today's rule)") {
     res::Pad pad;
     std::int32_t stick[4] = {};
-    pad.Open();
-    CHECK(pad.OnPad(0, stick) == 0);
-    CHECK(pad.OnPad(res::kPadA, stick) == 0);
+    pad.Open(0);
+    CHECK(pad.OnPad(0, stick, kLater) == 0);
+    CHECK(pad.OnPad(res::kPadA, stick, kLater) == 0);
     CHECK(pad.TakeClosed());
-    CHECK(pad.OnPad(res::kPadA, stick) == 0);
-    CHECK(pad.OnPad(0, stick) == 0);
-    CHECK(pad.OnPad(res::kPadA, stick) == res::kPadA);
+    CHECK(pad.OnPad(res::kPadA, stick, kLater) == 0);
+    CHECK(pad.OnPad(0, stick, kLater) == 0);
+    CHECK(pad.OnPad(res::kPadA, stick, kLater) == res::kPadA);
 }
 
 TEST_CASE("rogue result F1: never opened, every button and the sticks as they came") {
     res::Pad pad;
     for (const std::uint64_t b : std::array<std::uint64_t, 6>{0, res::kPadA, 0x2, 0x10, 0x3FFFFF, ~std::uint64_t{0}}) {
         std::int32_t stick[4] = {-7, 8, -9, 10};
-        CHECK(pad.OnPad(b, stick) == b);
+        CHECK(pad.OnPad(b, stick, kLater) == b);
         CHECK(stick[0] == -7);
         CHECK(stick[3] == 10);
     }
     CHECK_FALSE(pad.TakeClosed());
     pad.Close();   // (closed when not open: nothing held)
     std::int32_t stick[4] = {};
-    CHECK(pad.OnPad(0x12, stick) == 0x12);
+    CHECK(pad.OnPad(0x12, stick, kLater) == 0x12);
 }
 
 TEST_CASE("rogue result F1: an A held from before the card does not close it, nor is it Link's until let go") {
     res::Pad pad;
     std::int32_t stick[4] = {};
-    pad.Open();
-    for (int i = 0; i < 10; ++i) CHECK(pad.OnPad(res::kPadA, stick) == 0);
+    pad.Open(0);
+    for (int i = 0; i < 10; ++i) CHECK(pad.OnPad(res::kPadA, stick, kLater) == 0);
     CHECK(pad.IsOpen());
     CHECK_FALSE(pad.TakeClosed());
-    CHECK(pad.OnPad(0, stick) == 0);
-    CHECK(pad.OnPad(res::kPadA, stick) == 0);
+    CHECK(pad.OnPad(0, stick, kLater) == 0);
+    CHECK(pad.OnPad(res::kPadA, stick, kLater) == 0);
     CHECK(pad.TakeClosed());
 }
 
@@ -325,17 +328,17 @@ TEST_CASE("rogue result F1: closed from outside (the run left the result) under 
     constexpr std::uint64_t kB = 1ull << 1, kLS = 1ull << 4;
     res::Pad pad;
     std::int32_t stick[4] = {};
-    pad.Open();
-    CHECK(pad.OnPad(kB | kLS, stick) == 0);
+    pad.Open(0);
+    CHECK(pad.OnPad(kB | kLS, stick, kLater) == 0);
     pad.Close();
     CHECK_FALSE(pad.TakeClosed());                          // (not by A: the result is not taken)
-    CHECK(pad.OnPad(kB | kLS, stick) == 0);
-    CHECK(pad.OnPad(kLS, stick) == 0);
-    CHECK(pad.OnPad(0, stick) == 0);
-    CHECK(pad.OnPad(kB | kLS, stick) == (kB | kLS));
-    pad.Open();                                             // (opened and closed with no read: nothing held)
+    CHECK(pad.OnPad(kB | kLS, stick, kLater) == 0);
+    CHECK(pad.OnPad(kLS, stick, kLater) == 0);
+    CHECK(pad.OnPad(0, stick, kLater) == 0);
+    CHECK(pad.OnPad(kB | kLS, stick, kLater) == (kB | kLS));
+    pad.Open(0);                                             // (opened and closed with no read: nothing held)
     pad.Close();
-    CHECK(pad.OnPad(kB, stick) == kB);
+    CHECK(pad.OnPad(kB, stick, kLater) == kB);
 }
 
 TEST_CASE("rogue hud: the text screen made, opened direct, written, never into a shown slot, closed, unloaded") {
@@ -926,12 +929,32 @@ TEST_CASE("rogue hud icons: an older pack (no buttons) or no picture heap: no sl
 TEST_CASE("owner-trial-pick-while-downed-0152: the card closes by the player's own A though down but not out keeps it back") {
     res::Pad pad;
     std::int32_t stick[4] = {};
-    pad.Open();
-    CHECK(pad.OnPad(0, stick, std::uint64_t{0}) == 0);
-    CHECK(pad.OnPad(0, stick, std::uint64_t{res::kPadA}) == 0);   // (downed: the game's read has no A)
+    pad.Open(0);
+    CHECK(pad.OnPad(0, stick, kLater, std::uint64_t{0}) == 0);
+    CHECK(pad.OnPad(0, stick, kLater, std::uint64_t{res::kPadA}) == 0);   // (downed: the game's read has no A)
     CHECK_FALSE(pad.IsOpen());
     CHECK(pad.TakeClosed());
-    CHECK(pad.OnPad(res::kPadA, stick, std::uint64_t{res::kPadA}) == 0);   // (up again, that A still down: held)
-    CHECK(pad.OnPad(0, stick, std::uint64_t{0}) == 0);
-    CHECK(pad.OnPad(res::kPadA, stick, std::uint64_t{res::kPadA}) == res::kPadA);
+    CHECK(pad.OnPad(res::kPadA, stick, kLater, std::uint64_t{res::kPadA}) == 0);   // (up again, that A still down: held)
+    CHECK(pad.OnPad(0, stick, kLater, std::uint64_t{0}) == 0);
+    CHECK(pad.OnPad(res::kPadA, stick, kLater, std::uint64_t{res::kPadA}) == res::kPadA);
+}
+
+// fix-trial-pick-press-guard-0153: everybody is still pressing as the run ends.
+TEST_CASE("rogue result guard: an A tapped as the card opens does not close it, held past the guard neither, a fresh one does") {
+    res::Pad pad;
+    std::int32_t stick[4] = {};
+    pad.Open(1000);
+    for (std::uint64_t at = 1016; at < 1000 + kLater; at += 100) {
+        CHECK(pad.OnPad(0, stick, at) == 0);
+        CHECK(pad.OnPad(res::kPadA, stick, at + 50) == 0);
+    }
+    CHECK(pad.IsOpen());
+    CHECK(pad.OnPad(res::kPadA, stick, 1000 + kLater) == 0);   // (the last tap still down as the guard ends)
+    CHECK(pad.OnPad(res::kPadA, stick, 3000) == 0);
+    CHECK(pad.IsOpen());
+    CHECK_FALSE(pad.TakeClosed());
+    CHECK(pad.OnPad(0, stick, 3016) == 0);
+    CHECK(pad.OnPad(res::kPadA, stick, 3032) == 0);
+    CHECK_FALSE(pad.IsOpen());
+    CHECK(pad.TakeClosed());
 }
