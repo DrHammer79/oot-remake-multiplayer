@@ -77,7 +77,7 @@ Sizes are in the pixels of the game's 720-line picture and scale with it: blocks
 
 0.11.8 had a Co-op settings row **Player list** (`LICHII_COOP_HUD_SIZE`: Auto, Full, Compact, Off) whose compact rows were drawn shapes (a square in the player's colour, a coloured bar for the hearts, "N/M" text). The owner found them looking bad and they break the rule that co-op UI uses only the game's own assets, so they, the row and the key are gone (hud-native-0119); the menu's next save takes an old `LICHII_COOP_HUD_SIZE` line out of coop-options.ini. The blocks above (the game's font, its heart pictures and its place names) are what shows, and every player's name and hearts are also on the - menu's Players page.
 
-A smaller list is back as **Settings > Map > Party health** (Hearts by default; Bar, `LICHII_COOP_PARTY_BAR=1`), made of the game's own panes: under each name one bar, a copy of the game's magic gauge `PaMpGauge_00`, in place of the hearts ([game-ui.md](game-ui.md)).
+A smaller list is back as **Settings > Map > Party health** (Hearts by default; Bar, `LICHII_COOP_PARTY_BAR=1`), made of the game's own panes: under each name one red bar, a red copy of the game's magic gauge `PaMpGauge_00`, in place of the hearts ([game-ui.md](game-ui.md)).
 
 ## Players on the map
 

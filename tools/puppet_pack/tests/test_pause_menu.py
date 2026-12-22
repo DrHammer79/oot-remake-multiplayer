@@ -14,7 +14,8 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from puppet_pack import msbt, sarc, ui_pack, pause_menu as pm, tab_layout as tl  # noqa: E402
+from puppet_pack import msbt, party_hud, sarc, ui_pack, pause_menu as pm, tab_layout as tl  # noqa: E402
+import test_party_hud  # noqa: E402
 from test_ui_pack import make_layout, make_msbt  # noqa: E402
 from test_title_menu import make_layout as title_layout  # noqa: E402
 from puppet_pack import title_menu  # noqa: E402
@@ -390,12 +391,12 @@ class BuildTest(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def romfs(self, root, broken=None):
+    def romfs(self, root, broken=None, extra=()):
         files = {pm.COMMON_ARCHIVE: sarc.write([(pm.OVERLAY_LAYOUT, overlay()), (pm.PAGES_LAYOUT, pages()),
                                                 (pm.SYSTEM_LAYOUT, system()), ("Other_00.buil", b"other"),
                                                 (pm.HELP_LAYOUT + ".buil", b"caption"),   # (the parts' layouts
                                                 (pm.DECO_LAYOUT + ".buil", b"deco"), (pm.TITLE_LAYOUT + ".buil", b"title"), (pm.HEART_LAYOUT + ".buil", b"heart"),
-                                                (pm.ROW_LAYOUT + ".buil", b"row")],       # ours add: Common's)
+                                                (pm.ROW_LAYOUT + ".buil", b"row")] + list(extra),       # ours add: Common's)
                                                data_align=16)}
         for lang in LANGS:
             page = make_msbt([("Pa_System_00-Pa_Button_00-T_Btn_00", "Save")])
@@ -413,12 +414,12 @@ class BuildTest(unittest.TestCase):
                 f.write(data)
         return files
 
-    def run_build(self, broken=None, strings=ui_pack.STRINGS):
+    def run_build(self, broken=None, strings=ui_pack.STRINGS, extra=()):
         with tempfile.TemporaryDirectory() as root:
             src = os.path.join(root, "romfs")
-            self.romfs(src, broken)
+            self.romfs(src, broken, extra)
             table = _Table({pm.COMMON_ARCHIVE[:-3]: 100000, pm.OVERLAY_LAYOUT: 500, pm.PAGES_LAYOUT: 500,
-                            pm.SYSTEM_LAYOUT: 500})
+                            pm.SYSTEM_LAYOUT: 500, **{n: 500 for n, _ in extra if n == party_hud.LAYOUT}})
             for lang in LANGS:
                 table.set("Mals/%s.Product.110.sarc" % lang, 2000)
             before = dict(table.sizes)
@@ -433,6 +434,22 @@ class BuildTest(unittest.TestCase):
             except (pm.PauseMenuError, struct.error, IndexError, ValueError) as e:
                 return None, written, table.sizes, before, e
             return made, written, table.sizes, before, None
+
+    def test_the_health_bars_red_layout_is_in_the_archive(self):
+        hud = [(party_hud.LAYOUT, test_party_hud.status())] + [
+            (n + ".buil", b"x") for n in (party_hud.WHOLE, party_hud.PART, party_hud.LABEL)]
+        green = test_party_hud.gauge()
+        red = party_hud.RED_BAR + ".buil"
+        for gauge, bars in (([(party_hud.BAR + ".buil", green)] * 4, True), ([(party_hud.BAR + ".buil", b"x")], False)):
+            _, written, _, _, err = self.run_build(extra=hud + gauge)
+            self.assertIsNone(err)
+            entries = sarc.read_entries(written[pm.COMMON_ARCHIVE])
+            common = dict(entries)
+            shows = dict(ui_pack.part_layouts(common[party_hud.LAYOUT]))
+            self.assertIn(party_hud.heart(0, 0), shows)
+            self.assertEqual(shows.get(party_hud.bar(0)), party_hud.RED_BAR if bars else None)   # (else the hearts alone)
+            self.assertEqual([n for n, _ in entries].count(red), 4 if bars else 0)
+            self.assertEqual(common[party_hud.BAR + ".buil"], gauge[0][1])   # (Link's own gauge as it was)
 
     def test_every_file_when_all_can_be_made(self):
         made, written, sizes, before, err = self.run_build()

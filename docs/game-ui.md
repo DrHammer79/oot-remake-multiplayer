@@ -218,8 +218,11 @@ of its text (`PaEnemyLocation_00`) under `N_ScaleL_00` (`tools/puppet_pack/party
 `Pa_CoopHeart_*`, `Pa_CoopGauge_*`, `Pa_CoopName_*`, the lines `Pa_CoopMore_0` and `Pa_CoopSelf_0`, and the enemy
 hearts' own set `Pa_CoopFoeName_0`, `Pa_CoopFoeHeart_00..19`, `Pa_CoopFoeGauge_0` (Settings > Game > Enemy hearts,
 the top middle; `hookshot/src/coop_party_hud.h`). A pack without the enemy set shows no enemy hearts.
-Three more copies, `Pa_CoopBar_0..2`, are the game's magic gauge `PaMpGauge_00`: the players' health as a bar (Settings >
-Map > Party health), its fill `FunctionalAnimGaugeRatio` stopped at life / most life (full at frame 0). A pack without
+Three more copies, `Pa_CoopBar_0..2`, show `PaCoopBar_00`, the pack's copy of the game's magic gauge layout
+`PaMpGauge_00` made red: the players' health as a bar (Settings > Map > Party health). The gauge's pictures are green
+themselves, so the copy's materials get a red white colour and a red black colour (a multiply would only darken them);
+Link's own magic gauge keeps its layout. The bar's fill `FunctionalAnimGaugeRatio` is stopped at life / most life (full
+at frame 0). A pack without
 them keeps the hearts.
 
 ## Layouts and panes
