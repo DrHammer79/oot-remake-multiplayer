@@ -310,17 +310,49 @@ void Director::Say(Actions& out, std::uint8_t b, proto::BossSceneKind kind, cons
     }
 }
 
-void Director::ForgetStages(std::uint8_t boss, bool ours_again) {
+void Director::ForgetStages(std::uint8_t boss) {
     for (std::size_t st = 0; st < fights_.size(); ++st) {
-        if (StageParent(st) != boss) continue;
-        Fight& sf = fights_[st];
-        // ours_again: our game made the boss again (its door event, the fight on): a stage it ran before is gone here
-        // (a wipe, a reload), and whether the others are still past it is not known: forgotten until told anew. A
-        // stage only heard of (we were away) is kept: ours still has to catch up on it.
-        if (!ours_again || sf.stage_here) {
-            sf = Fight{};
+        if (StageParent(st) == boss) fights_[st] = Fight{};
+    }
+}
+
+// Whether our game is past stage row `st` now: the body its flow makes stands here (Local::boss_later), or its event
+// is starting or playing here. Never from what our game ran before, nor from the body before it being gone: after a
+// party wipe both are so in a game that is back in the temple with nothing made yet.
+bool Director::PastStage(std::size_t st, const Local& local) const {
+    const Fight& sf = fights_[st];
+    return local.boss_later == true || (playing_ && playing_->boss == st) || (!sf.held.empty() && !sf.held_done);
+}
+
+void Director::TellStagesPast(const proto::BossScene& s, const Local& local, Actions& out) const {
+    for (std::size_t st = 0; st < fights_.size(); ++st) {
+        if (StageParent(st) != s.boss || !PastStage(st, local)) {
+            continue;
+        }
+        Say(out, static_cast<std::uint8_t>(st), proto::BossSceneKind::intro_end, local);
+        out.log.push_back(std::string(kBosses[st].intro) + ": we are past it here: told player " +
+                          std::to_string(s.player_number) + " too");
+    }
+}
+
+// fix-twinrova-wipe-catch-up-0153: our game made the boss again (its door event) in a fight that is on: the stages it
+// ran or heard of before may be of a try that is over (a party wipe): forgotten, and the others asked which they are
+// past now. No answer: nobody is, our game fights its own first stage.
+void Director::AskStages(std::uint8_t b, const Local& local, Actions& out) {
+    bool any = false;
+    for (std::size_t st = 0; st < fights_.size(); ++st) {
+        if (StageParent(st) == b) {
+            any = true;
+            played_at_[st][0] = 0;  // (C4: asked again in this fight, it is no replay)
         }
     }
+    if (!any) {
+        return;
+    }
+    ForgetStages(b);
+    Say(out, b, proto::BossSceneKind::intro_start, local, proto::kBossSceneAskStages);
+    out.log.push_back(std::string(kBosses[b].intro) +
+                      ": our game made the boss again: asking the others which stages they are past");
 }
 
 void Director::CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t now_us, Actions& out) {
@@ -330,8 +362,9 @@ void Director::CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t no
     const auto p = static_cast<std::uint8_t>(parent);
     if ((f.phase != Phase::intro && f.phase != Phase::fight) || f.stage_here ||
         (fights_[p].phase != Phase::fight && !fights_[p].death_due) || out.play || playing_ || local.event ||
-        local.boss_made != true || !Here(p, local)) {
-        return;  // (boss_made: the stage before lives in our game: Koume and Kotake, made by our own door event)
+        local.boss_made != true || local.boss_gone || !Here(p, local)) {
+        return;  // (boss_made: the stage before lives in our game: Koume and Kotake, made by our own door event;
+                 // boss_gone: they were deleted alive as our Link walked out, and still read as made)
     }
     if (kBosses[p].own_intro) {
         // Ganon's first half still stands at the sword moment itself (the sisters are dead at theirs): the shared
@@ -700,6 +733,12 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             }
             break;
         }
+        if (s->start_in_ms == proto::kBossSceneAskStages) {
+            // fix-twinrova-wipe-catch-up-0153: a question, never a start (AskStages). Answered by what stands here,
+            // also by a game that lost what it knew of the fight (Reset at a reconnect); not once the boss died.
+            if (local.scene == s->scene && f.phase < Phase::outro) TellStagesPast(*s, local, out);
+            break;
+        }
         if (kBosses[s->boss].own_intro) {
             HeardOwnIntro(*s, local, now_us, out);
             break;
@@ -734,18 +773,8 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             Say(out, s->boss, proto::BossSceneKind::intro_end, local);
             out.log.push_back(std::string(kBosses[s->boss].intro) + ": player " +
                               std::to_string(s->player_number) + " started it, but the fight is on: told them");
-            // fix-twinrova-join-stage2-0144: and of each stage change of this fight our game is past (it ran it, and
-            // the stage before is not alive here: a game whose boss was made again after a wipe tells nothing).
-            for (std::size_t st = 0; st < fights_.size() && f.phase == Phase::fight; ++st) {
-                const Fight& sf = fights_[st];
-                if (StageParent(st) != s->boss || !sf.stage_here || local.boss_made == true ||
-                    (sf.phase != Phase::intro && sf.phase != Phase::fight)) {
-                    continue;
-                }
-                Say(out, static_cast<std::uint8_t>(st), proto::BossSceneKind::intro_end, local);
-                out.log.push_back(std::string(kBosses[st].intro) + ": we are past it here: told player " +
-                                  std::to_string(s->player_number) + " too");
-            }
+            // fix-twinrova-join-stage2-0144: and of each stage change of this fight our game is past.
+            if (f.phase == Phase::fight) TellStagesPast(*s, local, out);
         }
         break;
     case proto::BossSceneKind::intro_end:
@@ -850,7 +879,7 @@ void Director::OwnIntro(std::uint8_t b, const Local& local, std::uint64_t now_us
     f.starter = local.self;
     f.scene = local.scene.value_or(std::string());
     f.starter_at = local.position;
-    ForgetStages(b, false);
+    ForgetStages(b);
     for (std::size_t st = 0; st < fights_.size(); ++st) {
         if (StageParent(st) == b) played_at_[st][0] = 0;  // (C4: asked again in this fight, it is no replay)
     }
@@ -929,7 +958,7 @@ void Director::DueStep(std::uint8_t b, const Local& local, std::uint64_t now_us,
     const std::optional<std::string_view> field = CoopBossBeaten::DeathScene(b);
     if (local.scene && *local.scene != CoopEndStage::kEscape && (!field || *local.scene != *field)) {
         f.death_due = false;
-        ForgetStages(b, false);
+        ForgetStages(b);
         out.log.push_back(std::string(kBosses[b].outro) + ": kept for our game, but we are in " + *local.scene +
                           " now: dropped, our own next fight is a new one");
         return;
@@ -979,9 +1008,7 @@ void Director::HeardOwnIntro(const proto::BossScene& s, const Local& local, std:
     // Phase 2: his death plays here now (never a death of an earlier try, or one only heard of): told after the stages.
     const bool dying = f.phase == Phase::outro && f.death_played;
     for (std::size_t st = 0; st < fights_.size() && (f.phase == Phase::fight || dying); ++st) {
-        const Fight& sf = fights_[st];
-        const bool starting = (playing_ && playing_->boss == st) || (!sf.held.empty() && !sf.held_done);
-        if (StageParent(st) != s.boss || (!later_here && !starting && !dying)) {
+        if (StageParent(st) != s.boss || (!PastStage(st, local) && !dying)) {
             continue;
         }
         Say(out, static_cast<std::uint8_t>(st), proto::BossSceneKind::intro_end, local);
@@ -1154,6 +1181,9 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
         played != 0 && now_us >= played && now_us - played <= kReplayUs && !r.searched) {
         // The design, C4: our game played it moments ago (an owner change, a reload): skipped, nobody else told.
         Skip(("played here " + std::to_string((now_us - played) / 1'000'000) + " s ago").c_str(), now_us, out);
+        if (kind == Kind::intro && f.phase == Phase::fight) {
+            AskStages(b, local, out);  // (back within the minute: the boss is made again all the same)
+        }
         return;
     }
     if (kind == Kind::intro) {
@@ -1166,13 +1196,17 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
             f.at = now_us;
             Say(out, b, proto::BossSceneKind::intro_start, local);
             out.log.push_back(label + ": our game started it: the others in the area play it too");
-            ForgetStages(b, false);  // a new fight: none of its stages is past
+            ForgetStages(b);  // a new fight: none of its stages is past
         } else if (f.phase == Phase::intro) {
             out.log.push_back(label + (asked ? ": playing with player " : ": ours started with player ") +
                               std::to_string(f.starter) + "'s");
         } else {
             Skip("the fight is on already (we came in late)", now_us, out);
-            ForgetStages(b, true);
+            if (f.phase == Phase::fight) {
+                AskStages(b, local, out);
+            } else {
+                ForgetStages(b);
+            }
         }
         fights_[b].stage_here = true;  // (a stage change row: our game runs it)
         return;
@@ -1251,7 +1285,7 @@ void Director::StartHeld(std::uint8_t b, Kind kind, const Request& r, const Loca
         f.starter = local.self;
         f.scene = local.scene.value_or(std::string());
         f.starter_at = local.position;
-        ForgetStages(b, false);  // a new fight: none of its stages is past
+        ForgetStages(b);  // a new fight: none of its stages is past
     } else {
         if (f.phase == Phase::none) f.late = true;  // (its start was never heard here)
         f.phase = Phase::outro;
