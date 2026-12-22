@@ -7654,9 +7654,8 @@ private:
                         TheLinkActorAt().store(now == 0 ? 1 : now);
                     }
                     // The U5 guard probe (TheLinkGuardWords): only while PvP is on (the glue is on by default since
-                    // row 309; with PvP off nothing of it is read), or runs with someone here by Heroes vs Villains'
-                    // sides (fix-hv-pvp-off-gates-0153: a Hero's shield never blocked a Villain's strike with PvP off).
-                    if (CoopPvpNativeGame::On() && (CoopPvp::On() || CoopPvpNativeGame::PvpWithAny())) {
+                    // row 309; with PvP off nothing of it is read).
+                    if (CoopPvpNativeGame::On() && CoopPvp::On()) {
                         u64 words = 0;
                         if (const auto table = r.Ptr(a + kActorComponents)) {
                             const auto part = r.Ptr(*table + kGuardPartPlayer);

@@ -73,9 +73,6 @@ void NoteFormSwing(std::uint8_t former, std::uint8_t victim, const coop::protoco
 // Gap 4 (native hits on the victim; reports/pvp-native-hit.md, coop_pvp_native.h "Native hits on the victim").
 // Any thread: bit n set while player n's copy's sword may hit our Link (CoopPvpNative::GateOpen), set by Frame.
 std::uint32_t BladesOpen();
-// Any thread: PvP runs with at least one player who has the glue: PVP_MODE, or Heroes vs Villains with one of the other
-// side (CoopHvSide::PvpWithAny), set by Frame. False with no session.
-bool PvpWithAny();
 // The calc thread (coop_objects.cpp PvpBladeCaller): the other players' live _Pvp bodies and their swords, and bit n
 // while one of n's swords may still be on the enemy layer (CoopPvpNative::BladeGate::Hot).
 void SetNativeBodies(std::vector<CoopPvpNative::NativeBody> bodies, std::uint32_t hot);
