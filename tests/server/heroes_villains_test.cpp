@@ -345,6 +345,22 @@ TEST_CASE("heroes villains: a Villain who leaves and rejoins is a Villain again,
   CHECK(hv.side(1) == HvSide::hero);
 }
 
+TEST_CASE("heroes villains: a Villain whose place was taken before a round started comes back a Hero") {
+  HvSettings s = on(1);
+  s.rounds = true;
+  HeroesVillains hv = with(3, s);
+  hv.pick(2, 1, 0);
+  REQUIRE(hv.side(2) == HvSide::villain);
+  hv.leave(2, 100, {"kaway"});
+  hv.pick(3, 1, 200);
+  REQUIRE(hv.side(3) == HvSide::villain);
+  HvResult r;
+  REQUIRE(hv.round_from(true, 1, 300, r));
+  hv.join(2, 400, {"kaway"});
+  CHECK(hv.side(2) == HvSide::hero);
+  CHECK(hv.side(3) == HvSide::villain);
+}
+
 TEST_CASE("heroes villains: Show Villain names, the old switch included") {
   const auto names = [](const char* v) { return hv_settings_of({{"coop", "hv_show_names", v}}).show_names; };
   CHECK(HvSettings{}.show_names == HvNames::after_hit);

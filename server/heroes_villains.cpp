@@ -281,21 +281,24 @@ std::optional<HeroesVillains::Gone> HeroesVillains::take_gone(const HvWho& who) 
   return g;
 }
 
+// The place of one who left may have gone meanwhile: to a newer Villain, or with a number the host lowered. The
+// automatic number falling as players leave puts nobody out (villain_cap). `taken`: the places in use.
+bool HeroesVillains::place_gone(const Gone& g, std::size_t taken) const {
+  if (settings_.host_sides || taken < villain_cap()) return false;
+  return settings_.villains != 0 || std::any_of(players_.begin(), players_.end(), [&](const auto& e) {
+           return e.second.side == HvSide::villain && e.second.villain_since > g.order;
+         });
+}
+
 HvResult HeroesVillains::join(std::uint8_t player, std::uint64_t now_us, const HvWho& who) {
   HvResult r;
   Player p;
   p.hero_left = hv_hero_respawns(rules());
   p.villain_left = rules().villain_lives;
   if (const auto gone = take_gone(who); gone && on()) {
-    // Its place may have gone meanwhile, in free play only (no side is picked in a round): to a newer Villain, or
-    // with a number the host lowered. The automatic number falling as players leave puts nobody out (villain_cap).
-    const bool newer = std::any_of(players_.begin(), players_.end(), [&](const auto& e) {
-      return e.second.side == HvSide::villain && e.second.villain_since > gone->order;
-    });
-    const bool full = phase_ != RoundPhase::running && !settings_.host_sides && villains() >= villain_cap() &&
-                      (newer || settings_.villains != 0);
+    // In a round no side is picked: whose place had gone was dropped as it started (round_from).
     const Player& was = gone->player;
-    if (full) {
+    if (phase_ != RoundPhase::running && place_gone(*gone, villains())) {
       p.reason = SideReason::villains_full;
     } else {
       p.side = HvSide::villain;
@@ -654,6 +657,12 @@ bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now
     if (villains() == 0) return false;  // none could join once it runs
     if (settings_.infection && villains() == players_.size()) return false;  // no Hero to take out
     if (!place_.empty() && scene != place_) return false;  // a setup's place: its rounds are played there only
+    std::size_t taken = villains();  // with those away who keep their place, the first to leave first
+    std::erase_if(gone_, [&](const Gone& g) {
+      if (place_gone(g, taken)) return true;
+      ++taken;
+      return false;
+    });
     round_settings_ = settings_;
     area_ = !place_.empty() ? place_ : settings_.round_area ? scene : std::string();
     phase_ = RoundPhase::running;
