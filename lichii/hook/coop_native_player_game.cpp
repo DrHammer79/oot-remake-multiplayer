@@ -66,7 +66,7 @@ using CopyActors = std::array<std::uint64_t, CoopPlayerInput::Wraps::kMaxPlayers
 // The pad sites' and wraps' list of the other players' real Players, from the Director's slots. Returns each player's
 // actor; `left`: any is in the game, or a stray of one. The present thread: the slots as of the last game frame
 // (SlotsSeen). A copy made since is not listed yet: an unknown Player, which never gets our pad (Wraps::WhoIs).
-CopyActors ListCopies(Glue& g, bool on, bool& left) {
+CopyActors ListCopies(Glue& g, const std::vector<CoopPuppet::Director::SlotView>& slots, bool on, bool& left) {
     // Which actor is each player's real Player here: every Player_<Age> slot of the Director that has an actor in
     // the game (creating, live or deleting), so none of them ever reads our pad (review of the first run: a copy
     // the wraps did not know got the game's own read, our buttons, and its reads went out as our Link's input).
@@ -75,7 +75,7 @@ CopyActors ListCopies(Glue& g, bool on, bool& left) {
     CopyActors actors{};
     std::array<bool, CoopPlayerInput::Wraps::kMaxPlayers + 1> parked{};  // row 11 animations: no input then
     std::vector<std::uint64_t> still;
-    for (const auto& slot : CoopPuppet::TheDirector().SlotsSeen()) {
+    for (const auto& slot : slots) {
         if (slot.number < 1 || slot.number > CoopPlayerInput::Wraps::kMaxPlayers) continue;
         still.insert(still.end(), slot.stray_players.begin(), slot.stray_players.end());
         if (slot.actor == 0 || !CoopNativePlayer::IsPlayerActor(slot.actor_name) ||
@@ -200,11 +200,13 @@ void SoloFrame(const std::function<std::uint64_t()>& link, const std::function<s
     // A create still under way or landing late may put a copy in the game that no slot lists yet. A stray the game kept
     // stays listed (ListCopies) until it is gone. Not CoopBodyCount's leak totals: those never go down.
     // (Asked before the slots and after: a create going late, or a late one landing, between the two is seen by one.)
+    // One copy for both: with two, a create that landed between them is in neither (no actor yet, then creating no more).
     const bool late = CoopPuppet::TheDirector().LatePlayerLeft();
+    const auto slots = CoopPuppet::TheDirector().SlotsSeen();
     bool left = false;
-    ListCopies(g, false, left);
+    ListCopies(g, slots, false, left);
     left = left || late;
-    for (const auto& slot : CoopPuppet::TheDirector().SlotsSeen()) {
+    for (const auto& slot : slots) {
         left = left || (slot.number >= 1 && slot.number <= CoopPlayerInput::Wraps::kMaxPlayers &&
                         slot.phase == CoopPuppet::Phase::creating);
     }
@@ -241,7 +243,7 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
     std::optional<View> view;
     if (const auto cam = CoopCamera::Latest()) view = CoopNativeInput::ViewOf(cam->clip_from_world);
     bool left = false;
-    const CopyActors actors = ListCopies(g, On(), left);
+    const CopyActors actors = ListCopies(g, CoopPuppet::TheDirector().SlotsSeen(), On(), left);
     g.solo_due = true;  // (SoloFrame, once no session is left)
     // Row 11 G1: a player with no real Player in the game here has no copy table listed (the Director lists the
     // present remote ones, coop_puppet.cpp); one still being deleted, or of a failed session, stays listed until
