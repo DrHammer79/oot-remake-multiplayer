@@ -459,6 +459,11 @@ struct Area {
 };
 // The area whose placements hold `hash` (the game's table); nullopt for one it does not have.
 std::optional<Area> AreaOf(std::uint64_t hash);
+// Every area of that table, and the one of a Banc scene (nullopt: no enemy placed there).
+std::vector<Area> Areas();
+std::optional<Area> AreaNamed(std::string_view scene);
+// The physics joints (coop_joint_costs.h) of the area's placed enemies together.
+unsigned PlacedJoints(const Area& area);
 // The extras of a whole area at `count_pct`, from its placement data only, so
 // every game decides the same whatever it has loaded: each enemy that gets
 // copies (TreatmentOf copies, not `special` by name), in placement id order,
@@ -466,6 +471,10 @@ std::optional<Area> AreaOf(std::uint64_t hash);
 // enemy placed there and every spot taken before), all of them or none: with
 // none, its weight instead (no_spot). At most `most` extras in the area, the
 // first enemies in that order first; the ones past it get their weight too.
+// The same for the physics joints: the area's placed enemies and its extras
+// together take at most CoopJoints::kJointBudget (coop_joint_costs.h); an
+// enemy whose copies would pass it gets its weight, lighter ones after it
+// may still get theirs.
 struct AreaPlan {
     std::map<std::uint64_t, std::vector<Point>> spots;
     std::set<std::uint64_t> no_spot;
