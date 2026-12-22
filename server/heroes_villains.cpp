@@ -198,6 +198,7 @@ HvResult HeroesVillains::set_settings(const HvSettings& wanted, std::uint64_t no
     }
     phase_ = RoundPhase::none;
     winner_ = RoundWinner::none;
+    won_ = stopped_ = false;
     tell_sides(r);
     tell_round(r, now_us);
     return r;
@@ -209,6 +210,7 @@ HvResult HeroesVillains::set_settings(const HvSettings& wanted, std::uint64_t no
     }
     phase_ = RoundPhase::none;
     winner_ = RoundWinner::none;
+    won_ = stopped_ = false;
     refill();
     tell_sides(r);
     tell_round(r, now_us);
@@ -219,11 +221,17 @@ HvResult HeroesVillains::set_settings(const HvSettings& wanted, std::uint64_t no
     for (auto& [n, p] : players_) p.wants.reset();
   }
   // Rounds turned off: a running round is over, no winner (nothing else could end it).
-  if (!s.rounds && phase_ == RoundPhase::running) end_round(RoundWinner::none, now_us, r);
+  if (!s.rounds && phase_ == RoundPhase::running) {
+    end_round(RoundWinner::none, now_us, r);
+  } else if (!s.rounds && phase_ == RoundPhase::ended) {  // Open world has no last round to tell a joiner
+    phase_ = RoundPhase::none;
+    winner_ = RoundWinner::none;
+    tell_round(r, now_us);
+  }
   // The host lowered the number: the newest Villains become Heroes (in a running round, at its end).
   const bool lowered = phase_ != RoundPhase::running && lower_villains(now_us, r);
   if (lowered) tell_sides(r);
-  // New counts take effect at once in free play, at the next round in a running one.
+  // New counts take effect at once in Open world, at the next round in a running one.
   const bool counts = was.villain_lives != s.villain_lives || hv_hero_respawns(was) != hv_hero_respawns(s);
   if (phase_ != RoundPhase::running && (counts || lowered)) {
     if (counts) refill();
@@ -248,6 +256,7 @@ HvResult HeroesVillains::start(std::uint8_t flags, std::uint64_t now_us) {
   }
   phase_ = RoundPhase::none;
   winner_ = RoundWinner::none;
+  won_ = stopped_ = false;
   refill();
   tell_sides(r);
   tell_round(r, now_us);
@@ -263,6 +272,7 @@ HvResult HeroesVillains::stop(std::uint64_t now_us) {
   place_.clear();
   phase_ = RoundPhase::none;
   winner_ = RoundWinner::none;
+  won_ = stopped_ = false;
   tell_sides(r);
   tell_round(r, now_us);
   return r;
@@ -298,6 +308,7 @@ HvResult HeroesVillains::leave(std::uint8_t player, std::uint64_t now_us) {
   // The last Villain left: nobody can join the Villains until the round ends, so it ends, no winner.
   if (phase_ == RoundPhase::running && villains() == 0) end_round(RoundWinner::none, now_us, r);
   if (phase_ == before) tell_round(r, now_us);  // (an end told it)
+  check_open(now_us, r);
   return r;
 }
 
@@ -419,6 +430,7 @@ HvResult HeroesVillains::dbno(std::uint8_t player, DbnoState state, std::uint64_
     }
   }
   check_end(now_us, r);
+  check_open(now_us, r);
   return r;
 }
 
@@ -597,6 +609,45 @@ void HeroesVillains::check_end(std::uint64_t now_us, HvResult& r) {
   } else if (rules().goal == RoundGoal::banish && villains_any && villains_banished) {
     end_round(RoundWinner::heroes, now_us, r);
   }
+}
+
+void HeroesVillains::tell_once(RoundWinner w, std::uint64_t now_us, HvResult& r) {
+  RoundState s = round_state(now_us);
+  s.phase = RoundPhase::ended;
+  s.winner = w;
+  r.out.push_back({0, s});
+  tell_round(r, now_us);
+}
+
+void HeroesVillains::check_open(std::uint64_t now_us, HvResult& r) {
+  if (!on() || settings_.rounds || phase_ == RoundPhase::running) return;
+  bool up = false;
+  bool game_over = false;
+  bool lost = true;
+  for (const auto& [n, p] : players_) {
+    if (p.side != HvSide::hero) continue;
+    if (p.dbno == DbnoState::up) up = true;
+    if (p.dbno == DbnoState::out) game_over = true;
+    const bool down = p.dbno == DbnoState::downed || p.dbno == DbnoState::out;
+    if (!(p.out || (down && p.hero_left == 0))) lost = false;  // (spectating and not out: on the way back)
+  }
+  if (stopped_ && up) {  // back from their save: the respawns only now, so nothing calls the Game Over off
+    stopped_ = false;
+    refill();
+    tell_round(r, now_us);
+  } else if (!stopped_ && lost && game_over) {
+    stopped_ = true;
+    tell_once(RoundWinner::villains, now_us, r);
+  }
+}
+
+bool HeroesVillains::beaten(bool host, std::uint8_t player, std::uint64_t now_us, HvResult& r) {
+  if (!on() || settings_.rounds || phase_ == RoundPhase::running) return false;
+  if (!host && (!players_.contains(player) || side(player) != HvSide::hero)) return false;
+  if (won_) return true;  // told: another game saw the same end, or the save was loaded and played again
+  won_ = true;
+  tell_once(RoundWinner::heroes, now_us, r);
+  return true;
 }
 
 bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now_us, HvResult& r,

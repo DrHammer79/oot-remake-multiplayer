@@ -125,6 +125,10 @@ bool SetLevel(int level);
 // title screen is up (CoopSave::TitleUp): the next file is another one.
 void Frame(CoopHook::EmulatorMemory& memory, bool in_game, bool may_give, bool title);
 
+// Whether Ganon was beaten since the last call (what unlocks the next level: never by a loaded save that has it
+// done). The hook's thread.
+bool TakeBeaten();
+
 // Chat lines ("New Game+ 1 unlocked ...").
 std::vector<std::string> TakeLines();
 
