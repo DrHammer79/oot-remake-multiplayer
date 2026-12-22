@@ -27,6 +27,9 @@ enum class Mode : std::uint8_t { free = 0, other = 1, ours = 2 };
 
 inline constexpr double kMovedM = 0.05;          // eye or aim farther than this from the held view: the game's view left it
 inline constexpr std::uint64_t kTailMs = 400;    // after the let go: the longest wait for the game's view to come back
+// No Step for this long (the game built no view: a load, another camera), and our hold is no longer in at the next one:
+// let go at once, with no tail (the held view may be of a scene that is gone).
+inline constexpr std::uint64_t kGapMs = 1000;
 
 enum class Line : std::uint8_t { none, on, moved, off };
 
@@ -45,6 +48,8 @@ public:
         Out out;
         bool finite = true;
         for (std::size_t i = 0; i < 3; ++i) finite = finite && std::isfinite(eye[i]) && std::isfinite(target[i]);
+        const bool gap = now_ms - last_ms_ > kGapMs;
+        last_ms_ = now_ms;
         if (!holding_) {
             if (mode != Mode::ours || !have_) {
                 if (mode == Mode::free && finite) Remember(eye, target);
@@ -67,7 +72,7 @@ public:
                 released_ = true;
                 released_ms_ = now_ms;
             }
-            if (away <= kMovedM || now_ms - released_ms_ >= kTailMs) {
+            if (gap || away <= kMovedM || now_ms - released_ms_ >= kTailMs) {
                 holding_ = false;
                 out.line = Line::off;
                 out.away_m = most_m_;
@@ -120,6 +125,7 @@ private:
     bool said_moved_ = false;
     std::uint64_t since_ms_ = 0;
     std::uint64_t released_ms_ = 0;
+    std::uint64_t last_ms_ = 0;
     double most_m_ = 0.0;
 };
 

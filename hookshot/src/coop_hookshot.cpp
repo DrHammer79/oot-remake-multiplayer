@@ -8041,10 +8041,25 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
             // No run: one load, the view remembered, nothing changed.
             const auto held = pick_view.Step(eye, target, CoopRogueLevels::ViewHold(), now);
             if (held.replaced) framed = 1;
+            // The lens under the hold (degrees; 0: not read), from the renderer's last finished frame: this hook holds
+            // the eye and the aim only, so a lens that moved while the place did not shows in the off line (guess 2).
+            static double lens_on = 0.0, lens_min = 0.0, lens_max = 0.0;   // (one game thread calls this export)
+            if (held.replaced || held.line == CoopHoldView::Line::off) {
+                const auto frame = CoopCamera::Latest();
+                const auto fov = frame ? CoopLookView::FovFromClip(frame->clip_from_world) : std::nullopt;
+                const double deg = fov ? *fov * 57.29578 : 0.0;
+                if (held.line == CoopHoldView::Line::on) {
+                    lens_on = lens_min = lens_max = deg;
+                } else if (deg > 0.0) {
+                    lens_min = lens_min > 0.0 ? std::min(lens_min, deg) : deg;
+                    lens_max = std::max(lens_max, deg);
+                }
+            }
             if (held.line == CoopHoldView::Line::on) {
                 LOG_INFO(Core, "coop: rogue: pick view: held at the last view before the party's pause: eye ({:.2f}, "
-                               "{:.2f}, {:.2f}) aim ({:.2f}, {:.2f}, {:.2f})",
-                         held.eye[0], held.eye[1], held.eye[2], held.target[0], held.target[1], held.target[2]);
+                               "{:.2f}, {:.2f}) aim ({:.2f}, {:.2f}, {:.2f}), lens {:.1f} degrees (0.0: not read)",
+                         held.eye[0], held.eye[1], held.eye[2], held.target[0], held.target[1], held.target[2],
+                         lens_on);
             } else if (held.line == CoopHoldView::Line::moved) {
                 LOG_INFO(Core, "coop: rogue: pick view: under the hold the game's camera went {:.2f} m from the held "
                                "view, to eye ({:.2f}, {:.2f}, {:.2f}) aim ({:.2f}, {:.2f}, {:.2f}) (guess 1: the game's "
@@ -8054,8 +8069,9 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
             } else if (held.line == CoopHoldView::Line::off) {
                 LOG_INFO(Core, "coop: rogue: pick view: let go after {} ms: the game's camera was at most {:.2f} m from "
                                "the held view (0.00: its place never moved; a picture that still changed is the lens "
-                               "or a layer, guess 2), {:.2f} m from it at the let go",
-                         held.held_ms, held.away_m, held.back_m);
+                               "or a layer, guess 2), {:.2f} m from it at the let go; lens {:.1f} degrees at the "
+                               "start, {:.1f} to {:.1f} under the hold (not held by this; 0.0: not read)",
+                         held.held_ms, held.away_m, held.back_m, lens_on, lens_min, lens_max);
             }
         }
         CoopFormCamera::PublishViewYaw(CoopFormCamera::ViewYaw(eye, target));  // (design-form-move P1 (3))
