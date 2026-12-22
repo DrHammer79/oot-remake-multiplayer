@@ -15443,3 +15443,60 @@ TEST_CASE("kill owed: waits grow to a minute, a rename is followed, another room
     CHECK(a.Size() == Ledger::kMost);
     CHECK(a.Due(5'000).front().seq == 2);  // the boss's (the second kill noted) is still owed
 }
+
+TEST_CASE("kill owed: with the forms off no kill is owed and nothing goes again") {
+    KillOwer a;
+    KillTaker b;
+    a.ledger.Forms(false);
+    Tick(a.sync, 0, {Enemy(0x100, 0x11, 3, 0.0f, KillTaker::kBoss)});
+    const proto::ObjectId id = *a.sync.IdOf(0x100);
+    Own(a.sync, id, 1);
+    a.sync.Receive(Hit(id, 2, 5));
+    const auto step = Tick(a.sync, 10 * kMs, {Enemy(0x100, 0x11, 3, 0.0f, KillTaker::kBoss)});
+    int credits = 0, owed = 0;
+    for (const auto& m : step.send) {
+        credits += std::holds_alternative<proto::KillCredit>(m) ? 1 : 0;
+        owed += std::holds_alternative<proto::KillOwed>(m) ? 1 : 0;
+    }
+    CHECK(credits == 1);  // as before
+    CHECK(owed == 0);
+    CHECK(a.ledger.Size() == 0);
+    CHECK(a.ledger.Due(9'000'000).empty());
+
+    a.ledger.Forms(true);  // the host turns them on: only the kills from now on are owed
+    CHECK(a.ledger.Due(9'000'000).empty());
+    CHECK(a.ledger.Note(proto::KillCredit{0, 2, KillTaker::kBoss}, true, 9'000'000));
+    a.ledger.Forms(false);  // our own rejoin: off until the host's settings are here again
+    CHECK(a.ledger.Due(9'005'000).empty());
+    a.ledger.Forms(true);
+    const auto due = a.ledger.Due(9'006'000);
+    REQUIRE(due.size() == 1);
+    CHECK(b.Get(due[0]));
+    CHECK(b.counter == 1);
+}
+
+TEST_CASE("kill owed: a kill nobody answers for is dropped after five full waits, a boss's is kept") {
+    using CoopKillOwed::Ledger;
+    Ledger a(77);
+    a.Session({{2, "Zelda"}}, 5);
+    CHECK(a.Note({0, 2, "Enemy_Stalchild"}, false, 0));
+    CHECK(a.Note({0, 2, KillTaker::kBoss}, true, 0));
+    std::vector<std::uint64_t> sent, boss;
+    for (std::uint64_t ms = 0; ms <= 500'000; ms += 1'000) {
+        for (const auto& k : a.Due(ms)) (k.seq == 1 ? sent : boss).push_back(ms);
+    }
+    CHECK(sent == std::vector<std::uint64_t>{5'000, 10'000, 20'000, 40'000, 80'000, 140'000, 200'000, 260'000, 320'000});
+    CHECK(boss.back() == 500'000);
+    CHECK(a.Size() == 1);
+
+    // A player who is away is waited for, and back again the waits start over.
+    Ledger c(78);
+    c.Session({{2, "Zelda"}, {3, "Saria"}}, 5);
+    CHECK(c.Note({0, 2, "Enemy_Stalchild"}, false, 0));
+    for (std::uint64_t ms = 0; ms <= 330'000; ms += 1'000) c.Due(ms);
+    c.Session({{3, "Saria"}}, 5);
+    CHECK(c.Due(900'000).empty());
+    CHECK(c.Size() == 1);
+    c.Session({{2, "Zelda"}, {3, "Saria"}}, 5);
+    CHECK(c.Due(900'001).size() == 1);
+}
