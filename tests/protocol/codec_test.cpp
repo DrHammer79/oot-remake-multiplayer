@@ -5565,6 +5565,7 @@ TEST_CASE("the final volley's round rides component 45, a missed ball DAMAGE ral
   REQUIRE(decode(wire, back) == Error::none);
   CHECK(std::get<ObjectSample>(back) == s);
   CHECK(std::get<ObjectSample>(back).state.rally_round->split());
+  CHECK_FALSE(std::get<ObjectSample>(back).state.rally_round->plain());
   REQUIRE(decode(plain, back) == Error::none);
   CHECK_FALSE(std::get<ObjectSample>(back).state.rally_round);
 
