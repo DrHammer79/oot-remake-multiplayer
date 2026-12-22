@@ -64,7 +64,8 @@ CoopPlayerInput::Frame GiveLive(std::uint8_t number, const CoopPlayerInput::Fram
 using CopyActors = std::array<std::uint64_t, CoopPlayerInput::Wraps::kMaxPlayers + 1>;
 
 // The pad sites' and wraps' list of the other players' real Players, from the Director's slots. Returns each player's
-// actor; `left`: any is in the game, or a stray of one.
+// actor; `left`: any is in the game, or a stray of one. The present thread: the slots as of the last game frame
+// (SlotsSeen). A copy made since is not listed yet: an unknown Player, which never gets our pad (Wraps::WhoIs).
 CopyActors ListCopies(Glue& g, bool on, bool& left) {
     // Which actor is each player's real Player here: every Player_<Age> slot of the Director that has an actor in
     // the game (creating, live or deleting), so none of them ever reads our pad (review of the first run: a copy
@@ -74,7 +75,7 @@ CopyActors ListCopies(Glue& g, bool on, bool& left) {
     CopyActors actors{};
     std::array<bool, CoopPlayerInput::Wraps::kMaxPlayers + 1> parked{};  // row 11 animations: no input then
     std::vector<std::uint64_t> still;
-    for (const auto& slot : CoopPuppet::TheDirector().Slots()) {
+    for (const auto& slot : CoopPuppet::TheDirector().SlotsSeen()) {
         if (slot.number < 1 || slot.number > CoopPlayerInput::Wraps::kMaxPlayers) continue;
         still.insert(still.end(), slot.stray_players.begin(), slot.stray_players.end());
         if (slot.actor == 0 || !CoopNativePlayer::IsPlayerActor(slot.actor_name) ||
@@ -198,9 +199,12 @@ void SoloFrame(const std::function<std::uint64_t()>& link, const std::function<s
     }
     // A create still under way or landing late may put a copy in the game that no slot lists yet. A stray the game kept
     // stays listed (ListCopies) until it is gone. Not CoopBodyCount's leak totals: those never go down.
+    // (Asked before the slots and after: a create going late, or a late one landing, between the two is seen by one.)
+    const bool late = CoopPuppet::TheDirector().LatePlayerLeft();
     bool left = false;
     ListCopies(g, false, left);
-    for (const auto& slot : CoopPuppet::TheDirector().Slots()) {
+    left = left || late;
+    for (const auto& slot : CoopPuppet::TheDirector().SlotsSeen()) {
         left = left || (slot.number >= 1 && slot.number <= CoopPlayerInput::Wraps::kMaxPlayers &&
                         slot.phase == CoopPuppet::Phase::creating);
     }
