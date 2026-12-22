@@ -486,6 +486,8 @@ struct MendClocks {
     std::array<std::uint64_t, CoopStory::kStepFloors> floors{};  // row 145
     std::uint64_t zelda = 0;     // CoopStory::ZeldaMetMend's hold
     bool zelda_mended = false;  // once per load
+    std::uint64_t ruto = 0;     // CoopStory::RutoMetMend's hold
+    bool ruto_mended = false;   // once per load
     std::uint64_t effects = 0;
     CoopStory::EffectsGiven given;  // once per flag per load (review of owl-time)
     std::array<std::uint64_t, CoopStory::kGiftsMax> gifts{};  // rows 195/204: hold clocks
@@ -499,6 +501,8 @@ struct MendClocks {
         floors = {};
         zelda = 0;
         zelda_mended = false;
+        ruto = 0;
+        ruto_mended = false;
         effects = 0;
         given.NewLoad();
     }
@@ -626,6 +630,20 @@ void MendStory(EmulatorMemory& memory, MendClocks& clocks, bool idle) {
         clocks.zelda_mended = true;
         LOG_INFO(Core, "coop: story: the meeting with Zelda was played by the group but not marked here: set to 1 "
                        "(the beds' dream world)");
+    }
+    // Only outside events too: the meeting opens the hole a while before its own flag is set at its end.
+    if (!idle || clocks.ruto_mended ||
+        !CoopStory::RutoMetMend(flags.get_bool(CoopStory::ruto::kHoleOpen), flags.get_enum(CoopStory::ruto::kQuest),
+                                flags.get_bool(CoopStory::ruto::kMet))) {
+        clocks.ruto = 0;
+    } else if (clocks.ruto == 0) {
+        clocks.ruto = now_us;
+    } else if (now_us - clocks.ruto >= kHoldUs &&
+               coop::host::GameFlags::set_bool(memory, CoopStory::ruto::kMet, true)) {
+        clocks.ruto = 0;
+        clocks.ruto_mended = true;
+        LOG_INFO(Core, "coop: story: the meeting with Ruto was played by the group but not marked here: set to 1 "
+                       "(it does not start again)");
     }
     MendGifts(memory, flags, clocks, idle, now_us, kHoldUs);
     std::array<const CoopStory::Effect*, CoopStory::kEffectsMax> due{};
