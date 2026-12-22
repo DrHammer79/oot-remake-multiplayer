@@ -29,6 +29,7 @@
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 phase 1
 #include "coop_boss_down.h"
 #include "coop_boss_group.h"
+#include "coop_boss_sisters_hold.h"
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_hv_mode.h"  // a Villain is no target of a rally ball
 #include "coop_hv_side_game.h"
@@ -1552,20 +1553,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         const auto rally = CoopBossRally::TheRally().See(r.actor, now_ms);
         CoopBossRally::TheRally().Fit(r.actor, up_and_here(), now_ms);
         if (CoopBossGroup::RuleOf(r.actor) != nullptr) {  // boss-group-hits: who is waited for
-            std::uint16_t players = 0;
-            const std::uint8_t self = CoopBossAim::TheBoard().Self();
-            const bool sides = CoopHvMode::InForce().on;
-            for (std::uint8_t p = 1; p <= 16; ++p) {
-                // (By place and not from the candidates: Morpha's leave the swimmers out.) A Villain is on his side.
-                const auto at = p == self ? PlaceOf(guest, link) : CoopPuppet::FightCandidatePlace(p);
-                const bool up = p == self ? we_are_up : (unfightable >> p & 1u) == 0;
-                const bool villain =
-                    sides && (p == self ? CoopHvSideGame::MySide() : CoopHvSideGame::SideOf(p)) ==
-                                 coop::protocol::HvSide::villain;
-                if (at && up && !villain && CoopBossAim::Distance(*at, *boss_at) <= CoopBossAim::kAreaM) {
-                    players |= static_cast<std::uint16_t>(1u << (p - 1));
-                }
-            }
+            const std::uint16_t players = CoopBossDown::PlayersUpNear(*boss_at, PlaceOf(guest, link));
             CoopBossGroup::TheCounter().Fit(r.actor, players, now_ms);
         }
         const bool changes = CoopBossDown::TheFights().On(r.actor);  // (off: back at whoever returned it)
@@ -2019,6 +2007,7 @@ void ForgetFights(bool guest) {
         CoopBossDown::TheBudget().Forget();   // the downs' starts are the old save's
         CoopBossDown::TheFights().Forget();
         CoopBossGroup::TheCounter().Forget();
+        CoopBossSistersHold::TheHold().Forget();
         CoopBossAim::TheBoard().Forget();
         CoopBossAsk::TheBook().Forget();  // design-boss-event-flag-0142 P1
     }

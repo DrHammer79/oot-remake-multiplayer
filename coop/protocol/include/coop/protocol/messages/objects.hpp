@@ -112,11 +112,13 @@ enum class ObjectComponent : std::uint16_t {
 // Component 48: who has hit a boss at this opening, from his owner (6 bytes: flags, opening, done, group).
 struct BossGroup {
   static constexpr std::uint8_t kLast = 1;   // flags: the last opening, everyone of the group must hit
+  static constexpr std::uint8_t kTurns = 2;  // flags: the server lets her go at the players of `group` not in `done`
   std::uint8_t flags = 0;                    // unknown bits are kept, not refused
   std::uint8_t opening = 0;                  // the owner's count of openings, from 1 (0: none yet)
   std::uint16_t done = 0;                    // bit n - 1: player n has hit
   std::uint16_t group = 0;                   // bit n - 1: player n was up when his down began
   bool last() const { return (flags & kLast) != 0; }
+  bool turns() const { return (flags & kTurns) != 0; }
   bool operator==(const BossGroup&) const = default;
 };
 

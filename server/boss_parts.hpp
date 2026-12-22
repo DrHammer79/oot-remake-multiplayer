@@ -34,6 +34,7 @@ struct PartPlayer {
   bool busy = false;          // (busy players are never picked; an owner is not let go for it)
   bool takes_turns = false;   // its game reads attacks (object_presence::takes_turns on the part)
   std::size_t held = 0;       // the root's own parts it holds (an asked part counts for the player it goes to)
+  bool counted = false;       // boss-group-hits: has sent a beam back already
   std::optional<double> distance;  // metres from its Link to the part; none: not known
 };
 
@@ -56,9 +57,15 @@ struct PartView {
   // design-boss-owner-model-0144 P1a (SessionConfig::boss_one_owner): one owner per part for the fight: no rotation and
   // no even out; it moves on the first pick, an unfit owner, nobody fit and a joined attack only.
   bool one_owner = false;
+  // boss-group-hits: Koume or Kotake waits for more players to send a beam back (BossGroup::kTurns). She only shoots at
+  // her owner's Link, so she goes round the players still to do it, whatever one_owner and the parts held say.
+  bool group_wait = false;
 };
 
-enum class Why { keep, first_pick, rotation, owner_unfit, even_out, nobody_fit, joined };
+// ... after one attack, and at least this long with a player.
+inline constexpr std::uint64_t kGroupWaitMinUs = 4'000'000;
+
+enum class Why { keep, first_pick, rotation, owner_unfit, even_out, nobody_fit, joined, group_wait };
 
 struct Pick {
   std::optional<PlayerKey> to;
@@ -75,6 +82,7 @@ inline const char* why_text(Why w) {
     case Why::even_out: return "even out";
     case Why::nobody_fit: return "nobody fit: the root's owner";
     case Why::joined: return "joined attack";
+    case Why::group_wait: return "to a player who has not sent a beam back";
   }
   return "?";
 }
@@ -108,6 +116,18 @@ inline Pick pick_part_owner(const PartView& v) {
   }
   if (owner && owner->fit) {
     if (v.join || v.hold) return {owner->id, Why::keep};
+    if (v.group_wait) {
+      const PartPlayer* next = nullptr;
+      const auto rank = [&](const PartPlayer& p) { return p.number > owner->number ? p.number : p.number + 256; };
+      if (v.part.attack_edge && !v.part.dying && v.part.held_us >= kGroupWaitMinUs) {
+        for (const PartPlayer& p : v.players) {
+          if (!candidate(p) || p.counted || !p.takes_turns || !p.distance || *p.distance > v.reach_m) continue;
+          if (!next || p.held < next->held || (p.held == next->held && rank(p) < rank(*next))) next = &p;
+        }
+      }
+      if (next) return {next->id, Why::group_wait};
+      return {owner->id, Why::keep};
+    }
     if (v.one_owner) return {owner->id, Why::keep};
     if (owner->held >= 2 && best && best->held == 0) return {best->id, Why::even_out};
     const PartState& part = v.part;

@@ -80,6 +80,7 @@
 #include "coop_boss_look.h"
 #include "coop_burn_look_game.h"
 #include "coop_boss_sisters.h"
+#include "coop_boss_sisters_hold.h"
 #include "coop_brain_state.h"
 #include "coop_boss_orders.h"
 #include "coop_boss_shooter_table.h"
@@ -228,7 +229,7 @@
 
 namespace CoopObjects {
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene);  // issue 109, below
+                const std::string& scene, const std::optional<std::array<float, 3>>& our_place);  // issue 109, below
 void NoteBossDeleted(std::uint64_t address);  // below: the game's delete request (row 114)
 void ForgetBosses();  // below: a new session, the title or a new game run
 void LiftGateStep(CoopPuppet::Guest& guest);  // row 419: our Link's Liftable bit 2 only during a co-op carry
@@ -3736,7 +3737,9 @@ public:
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         const auto owned_now = sync_.Owned();
-        NoteBosses(seen, owned_now, *scene);
+        const u64 our_link = TheLinkActor().load();
+        NoteBosses(seen, owned_now, *scene,
+                   our_link == 0 ? std::nullopt : r.Get<std::array<float, 3>>(our_link + kActorPosition));
         {  // design-trial-cool-abilities-0152 P1: published for IsAnothersEnemy (the Runner's area condition, any thread)
             std::set<u64> copies = sync_.Copies(server_now_us);
             AnothersEnemies& ae = TheAnothersEnemies();
@@ -8281,6 +8284,13 @@ private:
                          CoopBossNative::TheTable().OwnShotNear(s.position))) {
                         CoopBossGroup::TheCounter().Hit(s.name, CoopBossAim::TheBoard().Self(), own_hit_took_life,
                                                         CoopEvery::NowUs() / 1000);
+                    }
+                    if (CoopBossSistersHold::IndexOf(s.name)) {
+                        s.boss_group = CoopBossSistersHold::TheHold().Out(s.name);
+                        if (own_hit_life && s.boss_hit_ours.value_or(false)) {
+                            CoopBossSistersHold::TheHold().Hit(s.name, CoopBossAim::TheBoard().Self(),
+                                                               own_hit_took_life, CoopEvery::NowUs() / 1000);
+                        }
                     }
                     if (own_hit_life) {
                         s.hit_at = NewOwnHitAt(r, a, *own_hit_life, s.position, own_hit_took_life);
@@ -12921,7 +12931,7 @@ constexpr std::uint64_t kBossesFreshUs = 1'500'000;
 } // namespace
 
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene) {
+                const std::string& scene, const std::optional<std::array<float, 3>>& our_place) {
     std::vector<Seen> bosses;
     std::vector<std::uint64_t> ours;
     for (const Seen& s : seen) {
@@ -12976,6 +12986,15 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             if (CoopBossDown::TheBudget().See(s.name, look, now_ms)) {
                 rally.UsedUp(s.name);
             }
+        }
+        if (s.life && CoopBossSistersHold::IndexOf(s.name)) {  // boss-group-hits: Koume and Kotake
+            CoopBossSistersHold::TheHold().See(
+                s.name,
+                {s.address, s.life->life, s.life->max,
+                 std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end(),
+                 CoopBossDown::RestChanges("Enemy_DungeonBoss_Twinrova", true),
+                 CoopBossDown::PlayersUpNear(s.position, our_place)},
+                CoopEvery::NowUs() / 1000);
         }
         // Every boss body's death as our walk reads it (the LANE1 checks look for this line in each game).
         // Once per body: by its own last reading (row 191: several eggs share the name).

@@ -85,6 +85,7 @@
 #include "coop_rogue_items_game.h"
 #include "coop_actor_events.h"
 #include "coop_boss_down.h"
+#include "coop_boss_sisters_hold.h"
 #include "coop_boss_group.h"
 #include "coop_boss_native.h"
 #include "coop_boss_guard.h"
@@ -4994,33 +4995,45 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         }
         // boss-down-limit: one down of a rally boss of ours takes at most its share of his life, whoever hits him
         // (CoopBossDown::Budget). A test kill (`finishing`) goes through.
-        if (const std::uint64_t boss = CoopBossDown::TheBudget().Guarded(); *sum > 0 && boss != 0 && !finishing) {
+        const auto is_life_of = [a](std::uint64_t boss) {
             std::uint64_t table = 0, boss_life = 0;
-            if (CoopRuntime::Read(boss + CoopBossNative::addr::kActorComponents, &table, sizeof table) && table != 0 &&
-                CoopRuntime::Read(table + CoopBossNative::addr::kComponentLife, &boss_life, sizeof boss_life) &&
-                boss_life == a) {
-                if (const auto life = life_now()) {
-                    const std::int32_t allowed = CoopBossDown::TheBudget().Step(
-                        boss, *life, *sum,
-                        CoopBossGroup::TheCounter().Enough(CoopBossDown::TheBudget().BossOf(boss),
-                                                           CoopEvery::NowUs() / 1000));
-                    if (allowed != *sum) {
-                        // The sum stays (a 0 has no flinch, and his own down counts it): what is over the share is put
-                        // on his life before the step reads it, so the step ends at the share.
-                        const std::int32_t raised = *life + (*sum - allowed);
-                        std::uint64_t value = 0;
-                        const bool kept = CoopRuntime::Read(a + CoopDbno::kLifeValueEntry, &value, sizeof value) &&
-                                          value != 0 && CoopRuntime::Write(value + 8, &raised, sizeof raised);
-                        static std::atomic<std::uint32_t> down_said{0};
-                        if (down_said.fetch_add(1, std::memory_order_relaxed) < 64) {
-                            LOG_INFO(Core, "coop: boss down: a hit of {} at life {} takes {}: this down's share is used up{}",
-                                     *sum, *life, allowed, kept ? "" : " (not written)");
-                        }
-                        if (!kept) {
-                            *sum = allowed;
-                        }
-                    }
-                }
+            return CoopRuntime::Read(boss + CoopBossNative::addr::kActorComponents, &table, sizeof table) && table != 0 &&
+                   CoopRuntime::Read(table + CoopBossNative::addr::kComponentLife, &boss_life, sizeof boss_life) &&
+                   boss_life == a;
+        };
+        // The sum stays (a 0 has no flinch, and a boss's own down counts it): what is over `allowed` is put on his life
+        // before the step reads it, so the step ends where `allowed` would.
+        const auto take_only = [a, sum](std::int32_t life, std::int32_t allowed, const char* why) {
+            if (allowed == *sum) return;
+            const std::int32_t raised = life + (*sum - allowed);
+            std::uint64_t value = 0;
+            const bool kept = CoopRuntime::Read(a + CoopDbno::kLifeValueEntry, &value, sizeof value) && value != 0 &&
+                              CoopRuntime::Write(value + 8, &raised, sizeof raised);
+            static std::atomic<std::uint32_t> said{0};
+            if (said.fetch_add(1, std::memory_order_relaxed) < 64) {
+                LOG_INFO(Core, "coop: boss down: a hit of {} at life {} takes {}: {}{}", *sum, life, allowed, why,
+                         kept ? "" : " (not written)");
+            }
+            if (!kept) *sum = allowed;
+        };
+        if (const std::uint64_t boss = CoopBossDown::TheBudget().Guarded();
+            *sum > 0 && boss != 0 && !finishing && is_life_of(boss)) {
+            if (const auto life = life_now()) {
+                take_only(*life,
+                          CoopBossDown::TheBudget().Step(
+                              boss, *life, *sum,
+                              CoopBossGroup::TheCounter().Enough(CoopBossDown::TheBudget().BossOf(boss),
+                                                                 CoopEvery::NowUs() / 1000)),
+                          "this down's share is used up");
+            }
+        }
+        // boss-group-hits: Koume and Kotake keep 1 life until enough players have sent a beam back.
+        for (const std::size_t i : {0, 1}) {
+            const std::uint64_t sister = CoopBossSistersHold::TheHold().Guarded(i);
+            if (*sum <= 0 || sister == 0 || finishing || !is_life_of(sister)) continue;
+            if (const auto life = life_now()) {
+                take_only(*life, CoopBossSistersHold::TheHold().Step(sister, *life, *sum, CoopEvery::NowUs() / 1000),
+                          "not enough players have sent a beam back");
             }
         }
         // Down but not out (coop_dbno_game.h): our Link's last life is held back, after every other

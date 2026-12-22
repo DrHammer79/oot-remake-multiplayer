@@ -2,6 +2,7 @@
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
 #include "coop_every.h"
 #include "coop_boss_group.h"  // boss-group-hits: who hit our boss
+#include "coop_boss_sisters_hold.h"
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
 #include "coop_objects_sync.h"
 #include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
@@ -6462,6 +6463,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->rally_round_in = sample->state.rally_round.value_or(proto::RallyRound{});
             if (sample->state.boss_group) {
                 CoopBossGroup::TheCounter().In(o->name, *sample->state.boss_group);  // (kept for a hand-over)
+                CoopBossSistersHold::TheHold().In(o->name, *sample->state.boss_group);
             }
             if (sample->state.brain) {
                 // Row 149: the owner's blackboard move state (a full list replaces ours, a delta changes it).
@@ -6761,6 +6763,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (damage->player_number != self) {  // boss-group-hits: that player has hit our boss
                 CoopBossGroup::TheCounter().Hit(o->name, damage->player_number, damage->amount > 0,
                                                 CoopEvery::NowUs() / 1000);
+                CoopBossSistersHold::TheHold().Hit(o->name, damage->player_number, damage->amount > 0,
+                                                   CoopEvery::NowUs() / 1000);
             }
             if (damage->amount == 0) {
                 // design-enemy-sync phase 4 (step 3): another game's stun on its copy of our enemy. The server hands

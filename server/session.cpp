@@ -4098,6 +4098,11 @@ std::optional<ConnectionId> Session::grab_owner(const Object& o, ConnectionId ow
   return std::nullopt;
 }
 
+// boss-group-hits: the part waits for more players to hit it, and says so in its owner's samples.
+bool Session::group_wait(const Object& o) const {
+  return config_.boss_turn_us != 0 && o.last_state && o.last_state->boss_group && o.last_state->boss_group->turns();
+}
+
 boss_parts::Pick Session::part_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const {
   if (!o.root) return {};
   const auto r = objects_.find(*o.root);
@@ -4123,6 +4128,7 @@ boss_parts::Pick Session::part_owner(const Object& o, ConnectionId owner, std::u
   v.join = root.parts_join;  // 6a
   v.hold = root.join_hold;
   v.one_owner = config_.boss_one_owner;  // design-boss-owner-model-0144 P1a: first pick and owner unfit only
+  v.group_wait = group_wait(o);
   for (ConnectionId id : o.present) {
     const auto it = connections_.find(id);
     if (it == connections_.end()) continue;
@@ -4130,6 +4136,7 @@ boss_parts::Pick Session::part_owner(const Object& o, ConnectionId owner, std::u
     boss_parts::PartPlayer p;
     p.id = id;
     p.number = c.number;
+    p.counted = v.group_wait && c.number >= 1 && (o.last_state->boss_group->done >> (c.number - 1) & 1u) != 0;
     p.fit = !unfit_owner(c, now_us) && !unfit_fight_owner(c, now_us) && has_loaded(id, o) && !root.unready.contains(id);
     p.busy = busy(c);
     p.takes_turns = o.takes_turns.contains(id);
@@ -5246,7 +5253,7 @@ void Session::run_ownership(std::uint64_t now_us) {
         if (!busy_part) r->second.join_hold = false;
       }
       // design-boss-owner-model-0144 P4 (boss_parts_follow_root): the root's owner runs it, as a plain part.
-      if (config_.boss_parts_follow_root) {
+      if (config_.boss_parts_follow_root && !group_wait(o)) {
         if (auto r = objects_.find(*o.root); r != objects_.end() && r->second.owner && has_loaded(*r->second.owner, o)) {
           const ConnectionId root_owner = *r->second.owner;
           if (root_owner != owner && !r->second.ask &&

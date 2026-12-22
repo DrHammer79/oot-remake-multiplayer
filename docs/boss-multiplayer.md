@@ -194,6 +194,15 @@ except the split shots below.
     - Who is down, away, gone or kicked is not waited for; who comes in during a down counts from the next one on.
     - He cannot become unkillable: an opening that came again four times with nobody new hitting is over. (Where all
       must hit in the same down this never helps players who can all hit, only past one who never does.)
+  - **Koume and Kotake** (`coop_boss_sisters_hold.h`): they have no openings, only a beam sent back hurts them. The first
+    one does not fall before half of the players up in the room (rounded up) have each sent a beam back, the last one
+    not before everyone has. A beam at either sister counts for both.
+    - Until then a beam still hits and stuns her and she keeps 1 life. She is never frozen: she goes on attacking.
+    - She only shoots at her owner's Link, so while she waits the server hands her on after every attack (4 s at
+      least) to a player who has not done it (`boss_parts.hpp`, `group_wait`), past the one-owner rule. Then the
+      one-owner rule holds again.
+    - Who is down, away or gone is not waited for. 90 s at 1 life with nobody new sending one back: she may fall.
+    - Alone, or with the option for multiplayer fights off, nothing of this runs. Not proven in game yet.
     - His owner counts (`DAMAGE` says who hit, 0 for a stun) and sends the count in component 48, so a new owner goes on
       with it. The limit per down stays the one place that cuts life; the counter only tells it whether enough have hit.
     - Alone, with co-op idle or with the option off nothing of this runs. Not proven in game yet.
