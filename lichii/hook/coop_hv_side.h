@@ -96,19 +96,21 @@ bool MapShown(const coop::protocol::HvSettings& s, coop::protocol::HvSide viewer
 // PVP_MODE, so without this a Villain's form copy on a Hero's game is the plain one and its attack never hurts.
 bool PvpWith(const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, coop::protocol::HvSide other);
 
-// PvP with `other` on this game: the session's PVP_MODE or the mode's sides (PvpWith). Every PvP gate for one
+// PvP with `other` on this game, as the server's Session::pvp_between: with the mode on its sides alone (PvpWith),
+// off the session's PvP. `pvp_on` is CoopPvp::On, which is true all the time the mode is on, so it must not count
+// then (fix-hv-pvp-off-rest-0153: it did, and every player of our own side passed the gates). Every PvP gate for one
 // player uses this: the copy choice, our strikes on their copy, their copy's sword gate and the strike decision
 // (Row 4 R4 2026-12-09: with /pvp off a Hero's sword on a Villain's form copy was dropped as "PvP off").
 bool PvpFor(bool pvp_on, const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, coop::protocol::HvSide other);
 
-// fix-hv-pvp-off-gates-0153: PvpFor with anyone: PVP_MODE, or the mode's sides with one of the players in `players`
+// fix-hv-pvp-off-gates-0153: PvpFor with anyone: with the mode on one of the players in `players`, off the session's PvP
 // (bit n = player n; `self` never counts). For what is read for all of them at once (our Link's guard words).
 bool PvpWithAny(bool pvp_on, const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, std::uint32_t players,
                 std::uint8_t self, const std::function<coop::protocol::HvSide(std::uint8_t)>& side_of);
 
 // fix-hv-pvp-off-gates-0153: whether a stun by a player of side `by` holds one of side `on` (a nut, a hook, a boomerang,
-// a possessed enemy's scream, ice or fire; a Link or a possessed enemy held): PVP_MODE, or the mode between the sides.
-// Never inside a side with PVP_MODE off, friendly fire or not (that is for hits).
+// a possessed enemy's scream, ice or fire; a Link or a possessed enemy held): with the mode on between the sides only,
+// never inside a side, PvP on or off, friendly fire or not (that is for hits); off, the session's PvP.
 bool StunRuns(bool pvp_on, const coop::protocol::HvSettings& s, coop::protocol::HvSide by, coop::protocol::HvSide on);
 
 // Whether an enemy form played on this game (`mine`) aims its moves at `other`'s body with no lock-on (Row 4
