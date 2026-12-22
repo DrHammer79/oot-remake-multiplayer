@@ -78,6 +78,9 @@ struct Hold {
     // design-trial-cool-abilities-0152 P2: the fire's centre stood still this frame (Moved): a Row::moving_only row
     // waits (not a blanket hold).
     bool still = false;
+    // owner-trial-pick-while-downed-0152: down but not out holds our Link (downed or spectating; his life is 1 there, so
+    // `downed` is not set): Heart Vessel's hearts wait until he is up (not a blanket hold).
+    bool no_hearts = false;
     bool Any() const { return downed || event || menu || loading; }
     bool Holds(const Row& row) const {
         return Any() || (in_form && !FiresInForm(row)) || (still && row.moving_only);

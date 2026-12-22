@@ -122,6 +122,11 @@ bool FlagWatcher::receive(const protocol::Message& message) {
       queue_.emplace_back(*set);
       return true;
     }
+  } else if (const auto* delta = std::get_if<protocol::FlagDelta>(&message)) {
+    if (role_ == FlagRole::host) {
+      queue_.emplace_back(*delta);
+      return true;
+    }
   } else if (const auto* state = std::get_if<protocol::FlagState>(&message)) {
     // Both roles: a host gets FLAG_STATE for its own game too (its client's
     // answer to a FLAG_SET, the server's value on a clash).
@@ -530,8 +535,13 @@ void FlagWatcher::set_role(FlagRole role) {
     unadded_.clear();
     after_save_.clear();
     dropped_counts_.clear();
+    count_acks_.clear();
     reset_pickups_.clear();
+    dropped_writes_.clear();
+    give_before_save();
   }
+  away_counts_.clear();
+  away_load_ = false;
   holding_ = false;
   snapshot_.clear();
   held_states_.clear();
@@ -574,6 +584,12 @@ void FlagWatcher::note_group(const FlagEntry& value, const FlagEntry* before) {
 
 void FlagWatcher::reset() {
   queue_.clear();
+  // design-progress-loss-0152 phase 3: other players' count changes our game has not added were not acked: their games
+  // send them again. Kept as well, they were added twice.
+  unadded_.clear();
+  after_save_.clear();
+  dropped_counts_.clear();
+  count_acks_.clear();
   away_ = {};  // a reconnect: its join snapshot is whole (set_run keeps it over its own reset)
   reset_holds_.clear();  // rows 136/137: the old session's host's save
   window_lowered_.clear();
@@ -620,12 +636,43 @@ void FlagWatcher::reset() {
   join_counts_ = role_ == FlagRole::player && !last_.empty();
   join_new_room_ = false;
   join_since_ = frames_;
-  room_unsure_ = role_ == FlagRole::host && room_ != 0;
+  if (role_ == FlagRole::host) {
+    std::erase_if(unsure_, [this](const auto& u) { return frames_ - u.second.at > kUnsureFrames; });
+    unsure_due_ = !unsure_.empty();
+  }
+}
+
+void FlagWatcher::hold_before_save() {
+  for (const auto& [key, entry] : std::exchange(unwritten_, {})) {
+    before_save_.insert_or_assign(key, std::pair{entry, unwritten_exact_.contains(key)});
+  }
+  unwritten_exact_.clear();
+}
+
+void FlagWatcher::drop_before_save() {
+  // The old signs (the emulator) do not say when the save was in: all that waits, as the counts (H2).
+  if (!native_loads_) hold_before_save();
+  std::erase_if(before_save_, [this](const auto& held) {
+    const FlagKey& key = held.first;
+    if (one_way_.contains(key) || !shared_.contains(key)) return false;  // a room's own state: no save decides it
+    dropped_writes_.insert(key);
+    if (pickups_.contains(key)) reset_pickups_.insert(key);  // the whole table names its 0 too
+    ++stats_.writes_dropped;
+    return true;
+  });
+}
+
+void FlagWatcher::give_before_save() {
+  for (const auto& [key, held] : std::exchange(before_save_, {})) {
+    if (!unwritten_.try_emplace(key, held.first).second) continue;  // a newer one waits
+    if (held.second) unwritten_exact_.insert(key);
+  }
 }
 
 void FlagWatcher::set_run(bool on) {
   if (on == run_) return;
   run_ = on;
+  give_before_save();  // (a run's start: kept with what waits; its end clears it)
   if (on) {
     fold_live();  // a run again before the record was given: what came live since home is newer than its old values
     // design-progress-loss-0152 phase 2 (H3): what the group has and our game had not taken yet (a held or full flag, a
@@ -647,9 +694,10 @@ void FlagWatcher::set_run(bool on) {
   // (away_) is kept over the reset and given once the baseline is read (frame()). A snapshot still in parts never
   // finished: dropped, as a held one would be.
   Away away = std::move(away_);
+  std::vector<protocol::FlagDeltaAck> acks = std::move(count_acks_);  // (of the counts in it: no reconnect)
   reset();
-  room_unsure_ = false;  // (no reconnect)
   away_ = std::move(away);
+  count_acks_ = std::move(acks);
   if (away_.part_count != 0) ++stats_.bad_snapshots;
   away_.parts.clear();
   away_.next_part = 0;
@@ -657,6 +705,12 @@ void FlagWatcher::set_run(bool on) {
   away_.due = true;
   away_.read = false;
   last_.clear();
+  // fix-trial-home-count-wait-0152: no reconnect, so no join snapshot is on its way: our counts are judged from the
+  // new baseline on, as a first join's (reset() saw last_ still full and began the wait). A room joined in the run
+  // too: last_ is this save's own count, not the old room's.
+  join_counts_ = false;
+  away_counts_.clear();
+  away_load_ = false;
   unwritten_.clear();
   unwritten_exact_.clear();
   unadded_.clear();
@@ -685,6 +739,17 @@ void FlagWatcher::keep_away(Incoming& message) {
     return;
   }
   ++stats_.run_kept;
+  if (const auto* delta = std::get_if<protocol::FlagDelta>(&message)) {
+    // Acked once the story save has it (frame()): a host that leaves in the run has not taken it.
+    if (role_ != FlagRole::host) return;
+    away_.from = delta->player_number;
+    if (listed(key_of(delta->entry))) {
+      Table one{{key_of(delta->entry), delta->entry}};
+      sum_into(away_.deltas, one);
+    }
+    count_acks_.push_back({delta->player_number, delta->stream, delta->seq, delta->entry});
+    return;
+  }
   if (const auto* load = std::get_if<protocol::FlagLoad>(&message)) {
     away_.load = *load;
     return;
@@ -824,10 +889,15 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
     return out;
   }
 
+  // H4: a load that began in a drop and ended as we came back in: judged before the join snapshot reads last_.
+  if (away_load_ && join_counts_ && !loading_) frame_away(store, false);
+
   // Writes that failed before go first, so newer incoming values win. One
   // whose flag the game has changed by itself since is dropped instead: the
   // game's change is newer, and the diff below sends it.
   std::erase_if(unwritten_exact_, [this](const FlagKey& key) { return !unwritten_.contains(key); });
+  // What waited for our game as a save came in was the game's it replaces: not written until the load is judged.
+  if (native_loaded_ && role_ == FlagRole::host) hold_before_save();
   const Table retry = unwritten_;
   for (const auto& [key, entry] : retry) {
     // A count total is written on top of the game's own change (write()),
@@ -882,6 +952,16 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
       }
     }
   }
+  if (!before_save_.empty()) {
+    // Said again since the save came in: the newer one is judged as any value of the save's game.
+    for (const auto& message : queue) {
+      const std::vector<FlagEntry>* flags = nullptr;
+      if (const auto* set = std::get_if<protocol::FlagSet>(&message)) flags = &set->flags;
+      if (const auto* s = std::get_if<protocol::FlagState>(&message)) flags = &s->flags;
+      if (flags == nullptr) continue;
+      for (const auto& entry : *flags) before_save_.erase(key_of(entry));
+    }
+  }
   for (auto& message : queue) handle(store, message, answers);
   if (holding_) {
     stats_.holding_frames += step;
@@ -896,6 +976,7 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
     }
   }
 
+  if (unsure_due_ && !holding_ && frames_ - join_since_ > kHoldMaxFrames) unsure_due_ = false;
   // No snapshot came (a host change on the way in): our counts are judged again.
   if (join_counts_ && (role_ != FlagRole::player || (!holding_ && frames_ - join_since_ > kHoldMaxFrames))) {
     join_counts_done(store);
@@ -977,7 +1058,9 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
       // game, before its values go out.
       sum_into(dropped_counts_, unadded_);
       add_waited(store, std::exchange(after_save_, {}));
+      drop_before_save();
     }
+    give_before_save();
     end_window(store, resets);
     // What add_waited() put in above is in last_ and in the FLAG_RESET now: no part of a guarded count's next change.
     if (moved_) added_.clear();
@@ -1044,6 +1127,7 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
   if (!loading_ && settle_left_ > 0) settle_left_ -= (std::min)(settle_left_, static_cast<int>(step));
   restate_.clear();
   added_.clear();
+  Table own_counts = std::exchange(own_counts_, {});  // host: our game's own count changes of this frame
   stats_.pending_now = pending_.size();
 
   if (role_ == FlagRole::player) {
@@ -1067,8 +1151,11 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
       push_list<protocol::FlagSet>(out, resend, stats_.entries_unsent);
     }
   } else {
+    // Our own count changes first: the totals below have them (diff()).
+    push_list<protocol::FlagSet>(out, own_counts, stats_.entries_unsent);
     // Answers already updated last_, so the two never hold the same flag.
     answers.merge(changes);
+    ack_counts(store, answers, out);  // before the totals: a player's game adds what it is still owed to a total
     push_list<protocol::FlagState>(out, answers, stats_.entries_unsent);
     out.insert(out.end(), resets.begin(), resets.end());
     if (snapshot_requested_ && (window_ || away_.due)) {  // (also until the away record is in: it holds them)
@@ -1093,6 +1180,20 @@ void FlagWatcher::handle(FlagStore& store, Incoming& message, Table& answers) {
     std::erase_if(origin_, [&](const auto& o) { return frames_ - o.second.second > kOriginFrames; });
     if (origin_.size() > 4 * kMaxReceived) origin_.clear();
     for (const auto& entry : origin->flags) origin_[key_of(entry)] = {origin->player_number, frames_};
+    return;
+  }
+  if (auto* delta = std::get_if<protocol::FlagDelta>(&message)) {
+    if (role_ != FlagRole::host) {
+      ++stats_.ignored_messages;
+      return;
+    }
+    ++stats_.entries_in;
+    from_ = delta->player_number;
+    received_kind_ = ReceivedKind::live;
+    recording_ = true;
+    apply_state(store, {delta->entry});
+    recording_ = false;
+    count_acks_.push_back({delta->player_number, delta->stream, delta->seq, delta->entry});
     return;
   }
   if (auto* set = std::get_if<protocol::FlagSet>(&message)) {
@@ -1136,16 +1237,16 @@ void FlagWatcher::handle(FlagStore& store, Incoming& message, Table& answers) {
     // start that room at 0; the join number is ours once its snapshot is in (join_snapshot_done). Not before: a drop
     // while the snapshot is held would else claim loads our game never had. The same room (a rejoin) keeps ours
     // (phase 2 claims with it; it is never above the server's).
-    if (load->room != room_) load_ = 0;
+    if (load->room != room_) {
+      load_ = 0;
+      unsure_.clear();  // another room: its host decides
+      unsure_due_ = false;
+    }
     if (join_counts_ && room_ != 0 && load->room != room_) {
       // Hosted again: the count changes the old room still owed us or we owed it are not this room's.
       join_new_room_ = true;
       unadded_.clear();
       std::erase_if(unwritten_, [&store](const auto& u) { return store.is_count(u.first); });
-    }
-    if (std::exchange(room_unsure_, false) && load->room != room_) {
-      unadded_.clear();
-      after_save_.clear();
     }
     room_ = load->room;
     // Phase 2: the server's join number; our game has those loads once the snapshot after it is in.
@@ -1213,6 +1314,8 @@ void FlagWatcher::handle(FlagStore& store, Incoming& message, Table& answers) {
 void FlagWatcher::apply_state(FlagStore& store, const std::vector<FlagEntry>& flags) {
   for (const auto& entry : flags) {
     const FlagKey key = key_of(entry);
+    // Host again: the server's value where our table differs (on_flag_snapshot).
+    if (role_ == FlagRole::host && keep_unsure(store, entry)) continue;
     if (!takes(entry)) {
       // A 0 for a one-way key (a room's switch, an opened chest) our game still holds, answering a change of ours
       // still pending (the server's answer to one refused just after the host's save load, report 138 (4)): never
@@ -1414,6 +1517,8 @@ void FlagWatcher::join_counts_done(FlagStore& store) {
     }
   }
   join_counts_ = false;
+  away_counts_.clear();
+  away_load_ = false;
 }
 
 bool FlagWatcher::write_exact(FlagStore& store, const FlagEntry& entry) {
@@ -1498,6 +1603,11 @@ void FlagWatcher::end_window(FlagStore& store, std::vector<Outgoing>& out) {
                                                               : " (host: the save's go to everyone)"));
   // H2: only a load of ours that decides has any (frame()).
   const Table dropped = std::exchange(dropped_counts_, {});
+  const std::set<FlagKey> dropped_writes = std::exchange(dropped_writes_, {});
+  if (!dropped_writes.empty()) {
+    progress_.say("flags: " + std::to_string(dropped_writes.size()) +
+                  " that waited for our game before our save was in go with the old game");
+  }
   if (!dropped.empty()) {
     std::string text;
     for (const auto& [key, delta] : dropped) {
@@ -1600,6 +1710,16 @@ void FlagWatcher::end_window(FlagStore& store, std::vector<Outgoing>& out) {
       changed[key] = *now;
     }
   }
+  // And a flag that waited: our game never had it, so the loop above saw no change, but everyone else has it.
+  for (const FlagKey& key : dropped_writes) {
+    if (changed.contains(key)) continue;
+    if (std::optional<FlagEntry> now = store.read(key)) {
+      now->key = key;
+      last_[key] = *now;
+      if (!store.is_count(key)) note_group(*now, nullptr);
+      changed[key] = *now;
+    }
+  }
   // The same for what was put back during the window (the diff's early write-back): the window has ended, so the
   // holds made now outlive it.
   for (const auto& [key, had] : window_lowered_) {
@@ -1612,6 +1732,7 @@ void FlagWatcher::end_window(FlagStore& store, std::vector<Outgoing>& out) {
   if (!raised.empty()) push_list<protocol::FlagState>(out, raised, stats_.entries_unsent);
   if (role_ == FlagRole::host && !changed.empty()) {
     ++stats_.host_resets;
+    unsure_.clear();  // the save's values are the group's now
     reset_seen_ = true;
     map_drop_log().note("our save load: FLAG_RESET sent, " + std::to_string(changed.size()) + " flags");
     push_list<protocol::FlagReset>(out, changed, stats_.entries_unsent);
@@ -1740,6 +1861,7 @@ void FlagWatcher::send_table_reset(FlagStore& store, std::vector<Outgoing>& out,
                         std::to_string(table.size()) + " flags");
   } else {
     ++stats_.host_resets;
+    unsure_.clear();  // the save's values are the group's now
     reset_seen_ = true;
     map_drop_log().note("our save load: the whole table sent as FLAG_RESET (asked for before the save was in), " +
                         std::to_string(table.size()) + " flags");
@@ -1756,7 +1878,9 @@ void FlagWatcher::apply_snapshot(FlagStore& store) {
   progress_.say("counts: the join snapshot has " + counts_text(store, &snapshot_) + "; our game had " +
                 counts_text(store) + (join_new_room_ ? " (a new room: the host's counts as they are)" : ""));
   for (const auto& [key, entry] : snapshot_) {
-    if (!takes(entry)) {
+    if (keep_unsure(store, entry)) {
+      // stated as host on a dead link: ours, the diff sends it
+    } else if (!takes(entry)) {
       // not shared here, or a pickup's 0
     } else if (pending_.contains(key)) {
       ++stats_.kept_local;  // the host's answer to it is still to come
@@ -1768,10 +1892,15 @@ void FlagWatcher::apply_snapshot(FlagStore& store) {
       // more). There the group's count is taken as it is, as every other flag of the snapshot; out of a window a
       // change of ours not sent yet (made while the snapshot was held) is still added.
       // fix-rehost-small-keys-0152: the same for a watcher kept from another room (join_new_room_).
-      if ((window_ && (loading_ || moved_)) || join_new_room_) {
+      // (Loading with no window yet: a rejoin's first frame, as the window opens after the messages: H4.)
+      if (loading_ || (window_ && moved_) || join_new_room_) {
         if (std::optional<FlagEntry> now = store.read(key); now && now->kind == protocol::FlagKind::int32) {
           now->key = key;
-          last_[key] = *now;
+          if (!title_seen_ && !join_new_room_ && away_counts_.contains(key) && last_.contains(key)) {
+            shift_away(key, *now);  // after a drop: what our game did in it, before this load, is still ours to send
+          } else {
+            last_[key] = *now;
+          }
           ++stats_.snapshot_counts_rebased;
         }
       }
@@ -1800,12 +1929,34 @@ void FlagWatcher::apply_snapshot(FlagStore& store) {
       }
     }
   }
+  for (const auto& [key, u] : unsure_) {
+    if (!snapshot_.contains(key)) keep_unsure(store, u.before);  // the group never had it
+  }
+  unsure_.clear();
+  unsure_due_ = false;
   join_counts_done(store);
   snapshot_.clear();
   auto held = std::move(held_states_);
   held_states_.clear();
   for (const auto& state : held) apply_state(store, state.flags);
   join_snapshot_done();
+}
+
+bool FlagWatcher::keep_unsure(FlagStore& store, const FlagEntry& group) {
+  // Not over a load: what our game has then is a save's.
+  if (!unsure_due_ || title_seen_ || title_up_ || native_loading_ || native_loaded_ || (window_ && moved_)) return false;
+  const FlagKey key = key_of(group);
+  const auto u = unsure_.find(key);
+  if (u == unsure_.end()) return false;
+  std::optional<FlagEntry> now = store.read(key);
+  if (!now) return false;
+  now->key = key;
+  if (!progress_raise(store, key, u->second.before, *now) || !progress_raise(store, key, group, *now)) return false;
+  last_[key] = group;  // as if our game made the change now: the diff sends it by every rule of play
+  last_[key].key = key;
+  wrote_.insert(key);
+  ++stats_.unsure_resent;
+  return true;
 }
 
 // design-reset-fence-seq-0144 phase 2: the join snapshot is in (or dropped): our game is acked at the join number from
@@ -2020,6 +2171,55 @@ void FlagWatcher::note_received(const FlagKey& key, const FlagEntry& before, con
   received_.push_back(Received{key, before, after, from_, received_kind_});
 }
 
+void FlagWatcher::ack_counts(FlagStore& store, const Table& totals, std::vector<Outgoing>& out) {
+  if (count_acks_.empty() || holding_ || away_.due) return;  // (home from a run: once the record is given)
+  std::erase_if(count_acks_, [&](protocol::FlagDeltaAck& ack) {
+    const FlagKey key = key_of(ack.entry);
+    // Not in our game yet (a load, a held write), or dropped by a load whose reset is still to come.
+    if (unadded_.contains(key) || after_save_.contains(key) || dropped_counts_.contains(key)) return false;
+    ack.entry = FlagEntry{key, protocol::FlagKind::count_delta, 0};
+    if (const auto stated = totals.find(key); stated != totals.end()) {
+      if (stated->second.kind == protocol::FlagKind::int32) ack.entry = stated->second;
+    } else if (std::optional<FlagEntry> now = store.read(key); now && now->kind == protocol::FlagKind::int32) {
+      now->key = key;
+      if (const auto g = guards_.find(key); g != guards_.end()) now->value = as_bits(as_int(now->value) - g->second.held);
+      ack.entry = *now;
+    }
+    push(out, ack);
+    ++stats_.counts_acked;
+    return true;
+  });
+}
+
+void FlagWatcher::frame_away(FlagStore& store, bool no_link) {
+  // H4: only a player's counts are judged at the join snapshot by what our game did since the last frame. With the
+  // title seen, frame() puts back everything the loaded save changed (check_offline_).
+  if (run_ || role_ != FlagRole::player || last_.empty()) return;
+  if (no_link || title_up_) {
+    away_load_ = away_load_ || !away_counts_.empty();
+    return;
+  }
+  const bool loaded = std::exchange(away_load_, false) && !title_seen_;
+  for (const FlagKey key : shared_.keys()) {
+    if (!store.is_count(key)) continue;
+    std::optional<FlagEntry> now = store.read(key);
+    if (!now || now->kind != protocol::FlagKind::int32) continue;
+    now->key = key;
+    if (loaded) shift_away(key, *now);
+    away_counts_[key] = *now;
+  }
+}
+
+void FlagWatcher::shift_away(const FlagKey& key, const FlagEntry& now) {
+  const auto was = away_counts_.find(key);
+  const auto known = last_.find(key);
+  if (was == away_counts_.end() || known == last_.end() || known->second.kind != protocol::FlagKind::int32) return;
+  const std::int32_t by = as_int(now.value) - as_int(was->second.value);
+  if (by == 0) return;
+  known->second.value = as_bits(as_int(known->second.value) + by);
+  ++stats_.away_loads_shifted;
+}
+
 void FlagWatcher::wait_count(const FlagEntry& delta) {
   const FlagKey key = key_of(delta);
   progress_.waits(key);  // its player and cause, for add_waited
@@ -2063,7 +2263,7 @@ void FlagWatcher::add(FlagStore& store, const FlagEntry& delta) {
   ++stats_.applied;
   ++stats_.deltas_added;
   if (was) say_gain(key, as_int(was->value), as_int(was->value) + as_int(delta.value), from_);
-  if (guards_.contains(key)) {
+  {  // every count: the host's diff takes it off the change it sees, the rest is our game's own (own_counts_)
     auto [a, fresh] = added_.try_emplace(key, delta);
     if (!fresh) a->second.value = as_bits(as_int(a->second.value) + as_int(delta.value));
   }
@@ -2512,7 +2712,23 @@ void FlagWatcher::diff(FlagStore& store, Table& changes) {
       say_gain(key, as_int(before.value), as_int(now->value), 0);
       continue;
     }
+    if (role_ == FlagRole::host && store.is_count(key) && before.kind == protocol::FlagKind::int32 &&
+        now->kind == protocol::FlagKind::int32) {
+      // fix-progress-loss-count-drops-0152: our own change of a count goes as a change too, before the total it is
+      // in: numbered and kept by our client until the server has it, as a player's is. The total alone was sent
+      // once: lost with a dropped connection, the rejoin took the server's count and our key or its use was gone.
+      std::int64_t own = std::int64_t{as_int(now->value)} - as_int(before.value);
+      if (const auto a = added_.find(key); a != added_.end()) own -= as_int(a->second.value);
+      if (own != 0) {
+        own_counts_[key] = FlagEntry{key, protocol::FlagKind::count_delta, as_bits(static_cast<std::int32_t>(own))};
+      }
+    }
     changes[key] = *now;
+    if (role_ == FlagRole::host && !store.is_count(key) && progress_raise(store, key, before, *now)) {
+      const auto [u, fresh] = unsure_.try_emplace(key, Unsure{before, frames_});
+      if (!fresh && frames_ - u->second.at > kUnsureFrames) u->second.before = before;
+      u->second.at = frames_;
+    }
     if (store.is_count(key) && !restate_.contains(key)) say_gain(key, as_int(before.value), as_int(now->value), 0);
     if (!store.is_count(key)) note_group(*now, &before);  // sent: the group's value now
     // The game's own change is newer, except a max-rule value it is still
@@ -2707,6 +2923,9 @@ void FlagWatcher::settle_guards(FlagStore& store, Table& changes) {
     // The host sends its total, without a gain still held, when the group's
     // changed: our own change sent, or a player's delta added (restate_).
     if (send == 0 && !restate_.contains(key)) continue;
+    if (send != 0) {  // our own part as a change, before that total (diff())
+      own_counts_[key] = FlagEntry{key, protocol::FlagKind::count_delta, as_bits(static_cast<std::int32_t>(send))};
+    }
     std::optional<FlagEntry> now = store.read(key);
     if (!now || now->kind != protocol::FlagKind::int32) continue;
     now->key = key;

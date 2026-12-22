@@ -590,6 +590,30 @@ reload brought the fight back with no container to win (#241, row 52).
   final fight gets Step06 (then Complete) at the next load outside the castle; a Step06 save entering
   `InsideGanonCastle` finds no Ganondorf (Room_26 creates him only up to Step05) and gets on as a save made during
   the escape does.
+- **Inside the end sequence: followed, not only given** (`coop_end_stage.h`, design-final-castle-escape-0152). The
+  castle, the escape and the last field are each entered only by one game's own event, so a player who was not in it
+  was left behind. Now, on a free frame, that game asks the event's own scene change with its own arrival event:
+
+  | Our Link stands in | What the party has proven | Goes to | Arrival event (`Defeat_Ganon:`) |
+  |---|---|---|---|
+  | `InsideGanonCastle` | Ganondorf dead (the record, boss 8) | `CrumblingGanonCastle`, `CrumblingGanonCastle_StartPos` | `CrumblingGanonCastle_Arrive` |
+  | `CrumblingGanonCastle`, or `InsideGanonCastle` with Ganondorf dead | another player stands on `FinalBattleField` | `FinalBattleField`, `FinalBattleField_Entrance` | `InsideGanonCaslte_Dungeon_Escape` (sets Step07 and the restart point) |
+
+  **What the last gate's own event leaves (fix-final-follow-escape-complete-0152).** The gate is an entrance actor
+  that first plays `EscapeFromCrumblingGanonCastle:CrumblingGanonCastle_EscapeComplete`, the only setter of the
+  escape's quest to Complete, and only then changes the scene; the follow skips it. Each step of the escape's run
+  (Reset, Step01..Step13) names `Npc_Hylia_Zelda_Adult` as participant with an escape schedule, and Ganon's
+  appearance waits for the field's Zelda (`EventAIScheduleWarpToAnchor`). So a game that stands on the last field in
+  the story's end with that quest still at a step of its run gets Complete: the GameData step, and the manager's
+  entry through the game's own `ChallengeMgr::setStep` (what an NPC's schedule follows), in events too, on every
+  quest list while it stands there (a reload of the last battle's restart save is put right again). Ready (straight
+  from the castle), NotReady and Complete are left alone. Log: `coop: end stage: quest EscapeFromCrumblingGanonCastle
+  ... -> Complete` and `coop: story: quest EscapeFromCrumblingGanonCastle ... asked of the game's ChallengeMgr`.
+  From the castle, Ganondorf's set above is given with the ask. Never alone, in a race, a Trial of Courage run or a
+  Heroes vs Villains round, nor once Ganon is dead. The proof for the last field is the other player's scene, not
+  Ganon's intro: the server keeps no intro for a player who joins later or restarts the escape after a game over.
+  A game whose own last gate is just done waits 2 s first, and an ask still held when our Link leaves the scene is
+  dropped, so the field is never loaded twice.
 - **Given one way, outside the boss's scene, only at a scene load.** The bosses the record holds when a scene is
   first seen are given there, once, while our Link stands in any scene but the boss's dungeon. A boss beaten while we
   stand in a scene waits for the next load (a door, a warp, a reload), never mid-scene: some of the set is read live

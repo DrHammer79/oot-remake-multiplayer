@@ -628,7 +628,19 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     return pick_heap || hud_heap || result_heap;
 }
 
-std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept {
+bool PageOpen() noexcept {
+    if (!g_live.load(std::memory_order_acquire)) return false;
+    try {
+        Levels& L = The();
+        std::lock_guard lock(L.mutex);
+        return L.picker.Open() || L.result_pad.IsOpen();
+    } catch (...) {
+        return false;
+    }
+}
+
+std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms, std::uint64_t raw,
+                    std::int32_t raw_x) noexcept {
     // (levels off right after the card closed: what was held over the close stays held until let go)
     if ((!g_live.load(std::memory_order_acquire) && !g_pad_held.load(std::memory_order_acquire)) || stick == nullptr) {
         return buttons;
@@ -637,7 +649,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         Levels& L = The();
         std::lock_guard lock(L.mutex);
         std::optional<pk::Chosen> chosen;
-        const std::uint64_t out = L.result_pad.OnPad(L.picker.OnPad(buttons, stick, now_ms, chosen), stick);
+        const std::uint64_t out = L.result_pad.OnPad(L.picker.OnPad(buttons, stick, now_ms, chosen, pk::Raw{raw, raw_x}), stick, raw);
         if (chosen) Chosen(L, *chosen);
         g_pad_held.store(L.result_pad.Holding(), std::memory_order_release);
         g_shield.store(L.picker.Open() || g_party.load(std::memory_order_acquire), std::memory_order_release);

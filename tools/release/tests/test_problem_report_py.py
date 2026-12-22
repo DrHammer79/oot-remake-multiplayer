@@ -682,6 +682,31 @@ class Masking(unittest.TestCase):
         self.assertEqual(pr.fingerprint("[a] coop: x <lan-1> 5 tries"), pr.fingerprint("[b] coop: x <lan-2> 7 tries"))
         self.assertNotEqual(pr.fingerprint("coop: x"), pr.fingerprint("coop: y"))
 
+    def test_fingerprint_takeover_stuck(self):
+        # design-boss-takeover-stuck-0153 P0: the line's "; plan ..." is no kind of its own (nor a new one: 0.15.1's line)
+        head = ("coop: bosses: Enemy_DungeonBoss_Volvagia: take-over stuck: restarted ('DownDamage' 180 frames in one "
+                "place with no hit, 3 s after it was made ours")
+        tail = "): its AI chooses again from its root (1 of 2)"
+        old = pr.fingerprint(head + tail)
+        for proof in ("; plan hit, 0 late, handed in same, held from 0 s, brain ? owner 4, attacking ?",
+                      "; plan rechoose, 0 late, handed in 'Fly_Loop', held from 2 s, brain 7 owner 4, attacking 1"):
+            self.assertEqual(pr.fingerprint(head + proof + tail), old)
+            self.assertFalse(pr.has_address(head + proof + tail))
+        self.assertNotEqual(pr.fingerprint(head.replace("DownDamage", "Wait") + tail), old)
+
+    def test_takeover_stuck_is_one_problem(self):
+        head = ("[hos Presentation Thread] coop: bosses: Enemy_DungeonBoss_Volvagia: take-over stuck: restarted "
+                "('DownDamage' 180 frames in one place with no hit, 3 s after it was made ours")
+        tail = "): its AI chooses again from its root (1 of 2)"
+        proofs = ("; plan hit, 0 late, handed in same, held from 0 s, brain ? owner 4, attacking ?",
+                  "; plan rechoose, 0 late, handed in 'Fly_Loop', held from 2 s, brain 7 owner 4, attacking 1")
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "longshot.log"
+            log.write_text("\n".join(head + p + tail for p in proofs) + "\n", encoding="utf-8")
+            events = list(pr.read_run(str(log), pr.Mask(), USER, PC, [])[1].values())
+        self.assertEqual([(e["count"], e["kind"]) for e in events], [(2, "problem")])
+        self.assertIn(proofs[0], events[0]["line"])
+
 
 class UpdateLines(unittest.TestCase):
     """rca-old-version-installs-0152: the newest 3 lines of logs/update-starts.txt (start.sh kit_update_line) go in the
@@ -2332,6 +2357,32 @@ class CutsceneTheirsLine(unittest.TestCase):
         self.assertFalse(pr.is_problem(said + ", which player 2 started here earlier (held for us): theirs, not sent"))
         self.assertTrue(pr.is_problem(said + ", which player 2 started here earlier (held for us): could not be sent"))
         self.assertTrue(pr.is_problem(said + ", which player 2 started here earlier: theirs, not sent"))
+
+
+class GearRetryLine(unittest.TestCase):
+    def test_retry_is_routine_give_up_counts(self):
+        said = ("[hos host] coop: puppet: P2 wears ocarina holder 'ItemOcarina' (returned 0): refused, "
+                "its slot holds nothing; not worn, ")
+        self.assertFalse(pr.is_problem(said + "asked again in 500 ms (try 1 of 3)"))
+        self.assertTrue(pr.is_problem(said + "given up after 3 tries (asked anew after a park or when their gear changes)"))
+
+
+class DeniedJoinAndLiveUseLines(unittest.TestCase):
+    def test_denied_join_is_routine_live_use_off_is_context(self):
+        said = "[hos host] coop: host: refused a connection, reason 9: the host did not let Mido in"
+        for tail in ("", " (and keeps them out)"):
+            self.assertEqual(pr.line_kind(said + tail), "")
+        self.assertEqual(pr.line_kind(said + ": send failed"), "problem")
+        self.assertEqual(pr.line_kind("[hos sead::MainThread] coop: puppet: live use: P2 family bow off until the scene "
+                                      "changes (3 mismatches in 10 s): their donor shows it"), "context")
+
+
+class SteamLobbyRefusedLine(unittest.TestCase):
+    def test_refused_lobby_is_context_other_steam_failures_count(self):
+        why = "Steam did not let this game into that lobby (a wrong code, the host left, or not friends)"
+        for said in ("[hos host] coop: host: Steam: ", "[hos sead::MainThread] coop: multiplayer tab: Steam: "):
+            self.assertEqual(pr.line_kind(said + why), "context")
+            self.assertEqual(pr.line_kind(said + "Steam could not make a lobby"), "problem")
 
 
 if __name__ == "__main__":
