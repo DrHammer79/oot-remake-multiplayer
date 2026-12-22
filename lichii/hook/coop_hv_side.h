@@ -39,6 +39,12 @@ struct Command {
 // "/side ..." or "/round ..." (case and spaces as the other commands: "/sidex" is not ours, it goes as chat).
 std::optional<Command> Parse(std::string_view text);
 
+// The end of a match in Open world, as told (OnRound): banners that "Banners and fanfares" turns off.
+inline constexpr std::string_view kHeroesWon = "The Heroes beat the game!";
+inline constexpr std::string_view kVillainsWon = "The Villains stopped the Heroes!";
+// `line` is one of them.
+bool MatchLine(std::string_view line);
+
 // The session's sides and round, as the server last said. One per game (the glue keeps it under its mutex).
 class Book {
 public:

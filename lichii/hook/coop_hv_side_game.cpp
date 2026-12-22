@@ -212,6 +212,10 @@ bool RoundRunning() {
     return g.book.Running();
 }
 
+bool BannerOff(std::string_view line) {
+    return CoopHvSide::MatchLine(line) && !CoopHvMode::InForce().fanfare;
+}
+
 void GameBeaten(coop::host::Session& session) {
     const auto rules = CoopHvMode::InForce();
     if (!rules.on || rules.rounds) return;

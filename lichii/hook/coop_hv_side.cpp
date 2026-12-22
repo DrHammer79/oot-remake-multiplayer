@@ -207,6 +207,10 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
     return lines;
 }
 
+bool MatchLine(std::string_view line) {
+    return line == kHeroesWon || line == kVillainsWon;
+}
+
 std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t self, bool rounds_on) {
     std::vector<std::string> lines;
     const proto::RoundPhase was = round_.phase;
@@ -220,8 +224,7 @@ std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t 
         if (r.winner == proto::RoundWinner::none) {
             lines.push_back("The round is over.");
         } else if (!rounds_on) {
-            lines.push_back(r.winner == proto::RoundWinner::heroes ? "The Heroes beat the game!"
-                                                                   : "The Villains stopped the Heroes!");
+            lines.emplace_back(r.winner == proto::RoundWinner::heroes ? kHeroesWon : kVillainsWon);
         } else {
             const bool heroes = r.winner == proto::RoundWinner::heroes;
             const bool mine = (SideOf(self) == proto::HvSide::hero) == heroes;
