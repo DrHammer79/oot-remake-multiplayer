@@ -606,21 +606,27 @@ TEST_CASE("session: a long hold of the network lock is kept with its caller's li
 
 namespace {
 constexpr FlagKey kKeys{0x5000u, 0};
+constexpr FlagKey kBag{0x5001u, 0};  // a max rule, no container
 constexpr FlagKey kHearts{0xfbe01da1u, 0};  // PlayerStatus.MaxLife: a max rule whose rises add up (share_containers)
 
 class CountStore : public FakeStore {
  public:
   CountStore() {
     keys(0);
+    bag(0);
     hearts(12);
   }
   bool is_count(FlagKey key) override { return key == kKeys; }
-  bool is_max(FlagKey key) override { return key == kHearts; }
+  bool is_max(FlagKey key) override { return key == kHearts || key == kBag; }
   bool write_exact(const proto::FlagEntry& e) override { return FakeStore::write(e); }
   bool write(const proto::FlagEntry& e) override {
     if (key_of(e) == kHearts) {
       const int value = static_cast<int>(e.value);
       hearts(e.kind == proto::FlagKind::count_delta ? hearts() + value : std::max(hearts(), value));
+      return true;
+    }
+    if (key_of(e) == kBag) {
+      bag(std::max(bag(), static_cast<int>(e.value)));
       return true;
     }
     if (e.kind != proto::FlagKind::count_delta) return FakeStore::write(e);
@@ -629,6 +635,8 @@ class CountStore : public FakeStore {
   }
   void keys(int n) { values[kKeys] = proto::FlagEntry{kKeys, proto::FlagKind::int32, static_cast<std::uint32_t>(n)}; }
   int keys() const { return static_cast<int>(values.at(kKeys).value); }
+  void bag(int n) { values[kBag] = proto::FlagEntry{kBag, proto::FlagKind::int32, static_cast<std::uint32_t>(n)}; }
+  int bag() const { return static_cast<int>(values.at(kBag).value); }
   void hearts(int n) { values[kHearts] = proto::FlagEntry{kHearts, proto::FlagKind::int32, static_cast<std::uint32_t>(n)}; }
   int hearts() const { return static_cast<int>(values.at(kHearts).value); }
 };
@@ -636,7 +644,7 @@ class CountStore : public FakeStore {
 struct CountPeer {
   static SessionSettings settings() {
     SessionSettings s;
-    s.shared = SharedFlags({kChest, kDoor, kKey, kKeys, kHearts});
+    s.shared = SharedFlags({kChest, kDoor, kKey, kKeys, kBag, kHearts});
     return s;
   }
   CountPeer(std::uint16_t port, const std::string& name)
@@ -668,7 +676,7 @@ struct CountGame {
     for (int i = 0; i < players; ++i) {
       peers.push_back(std::make_unique<CountPeer>(server.port(), "P" + std::to_string(i + 1)));
       REQUIRE(until([&] { return peers.back()->up(); }));
-      if (i == 0) REQUIRE(until([&] { return peers[0]->last.hosting && server.session().flag_count() == 5; }));
+      if (i == 0) REQUIRE(until([&] { return peers[0]->last.hosting && server.session().flag_count() == 6; }));
     }
   }
   bool until(const std::function<bool()>& done, int ms = 6000) {
@@ -824,6 +832,35 @@ TEST_CASE("session counts: the host's own key use around its own drop is there o
     g.find(1, -1);
     g.find(2);
     CHECK(g.settled(5));
+  }
+}
+
+TEST_CASE("session: an item, a bag and a chest got in a drop reach everyone at the rejoin (fix-rejoin-undoes-drop-progress-0153)") {
+  for (const int finder : {1, 0}) {  // a guest; the host, back as a guest of the next one
+    CAPTURE(finder);
+    CountGame g(3);
+    REQUIRE(g.settled(0));
+    CountStore& own = g.peers[static_cast<std::size_t>(finder)]->store;
+    g.find(0, 3);
+    REQUIRE(g.settled(3));
+    g.cut(finder);
+    g.find(finder, -1);  // a key and the door it opened: together
+    own.set(kDoor, 1);
+    own.set(kKey, 1);
+    own.set(kChest, 1);
+    own.bag(2);
+    bool lost = false;
+    const auto all = [&] {
+      lost = lost || own.get(kKey) != 1 || own.bag() != 2;
+      return std::ranges::all_of(g.peers, [](const auto& p) {
+        return p->up() && p->store.get(kKey) == 1 && p->store.get(kChest) == 1 && p->store.bag() == 2 &&
+               p->store.get(kDoor) == 1;
+      });
+    };
+    CHECK(g.until(all));
+    CHECK_FALSE(lost);  // and never leaves the finder's game meanwhile
+    CHECK(g.settled(2));
+    CHECK_FALSE(g.until([&] { return !all(); }, 300));
   }
 }
 

@@ -1244,6 +1244,223 @@ TEST_CASE("flag watcher: a short drop with no title keeps the game's own change 
   CHECK(w.stats().offline_loads == 0);
 }
 
+// ---- fix-rejoin-undoes-drop-progress-0153: what a game gained in a drop survives the rejoin's join snapshot ----
+
+namespace {
+// A guest in room 7 with an item, a bag (max rule) and two story Bools, its connection gone after the first frames.
+struct DropGame {
+  static constexpr FlagKey kBag{0x8573d2cdu, 0};  // PouchData.Item_Hookshot.StockNum, max
+  FakeStore fake = game();
+  std::optional<ItemFlagStore> store;
+  FlagWatcher w;
+
+  explicit DropGame(FlagRole role = FlagRole::player) : w(SharedFlags({kChest, kDoor, kKey0, kKey1, kBag}), role) {
+    fake.set(kKey1, 1);
+    bag(0);
+    store.emplace(fake);
+    w.receive(proto::FlagLoad{7, 3});
+    if (role == FlagRole::player) w.receive(table());
+    for (int i = 0; i < 3; ++i) w.frame(*store);
+  }
+  void bag(int n) { fake.values[kBag] = entry(kBag, static_cast<std::uint32_t>(n), proto::FlagKind::int32); }
+  std::uint32_t bag() const { return fake.get(kBag); }
+  // The group's table as it was before the drop.
+  static proto::FlagSnapshot table(std::uint32_t door = 0, std::uint32_t bags = 0) {
+    return {0, 1, {entry(kChest, 0), entry(kDoor, door), entry(kKey0, 0), entry(kKey1, 1),
+                   entry(kBag, bags, proto::FlagKind::int32)}};
+  }
+  void away(int frames, bool no_link = false) {
+    for (int i = 0; i < frames; ++i) w.frame_away(*store, no_link);
+  }
+  void find() {
+    fake.set(kDoor, 1);
+    bag(1);
+  }
+  // The welcome, the join number and the whole snapshot reach the game in one frame, as from the server.
+  std::vector<proto::Message> rejoin(proto::FlagSnapshot snapshot = table(), std::uint32_t room = 7) {
+    w.reset();
+    if (w.role() == FlagRole::host) w.set_role(FlagRole::player);
+    w.receive(proto::FlagLoad{room, 3});
+    w.receive(std::move(snapshot));
+    return decode(w.frame(*store));
+  }
+  static std::vector<proto::FlagEntry> sent(const std::vector<proto::Message>& out) {
+    std::vector<proto::FlagEntry> all;
+    for (const auto& m : out) {
+      if (const auto* s = std::get_if<proto::FlagSet>(&m)) all.insert(all.end(), s->flags.begin(), s->flags.end());
+    }
+    return all;
+  }
+  bool has_both() const { return fake.get(kDoor) == 1 && bag() == 1; }
+  bool has_none() const { return fake.get(kDoor) == 0 && bag() == 0; }
+};
+}  // namespace
+
+TEST_CASE("flag watcher: an item and a bag got in a drop are kept over the rejoin's snapshot and sent once") {
+  DropGame g;
+  g.away(5);
+  g.find();
+  g.away(5);
+  const auto out = g.rejoin();
+  CHECK(g.has_both());
+  REQUIRE(out.size() == 3);  // the claim, both gains made before the join's number, its ack
+  CHECK(std::get<proto::FlagLoad>(out[0]) == proto::FlagLoad{7, 3});
+  CHECK(DropGame::sent(out).size() == 2);
+  CHECK(std::holds_alternative<proto::FlagSet>(out[1]));
+  CHECK(g.w.pending() == 2);
+  CHECK(g.w.stats().away_gains_kept == 2);
+  CHECK(g.w.frame(*g.store).empty());
+  // The host's answer settles them.
+  g.w.receive(state({entry(kDoor, 1), entry(DropGame::kBag, 1, proto::FlagKind::int32)}));
+  CHECK(g.w.frame(*g.store).empty());
+  CHECK(g.w.pending() == 0);
+  CHECK(g.has_both());
+}
+
+TEST_CASE("flag watcher: a gain in a drop survives a second drop, and one while the snapshot was held") {
+  DropGame g;
+  g.find();
+  g.away(3);
+  SUBCASE("before its answer came") {
+    CHECK(DropGame::sent(g.rejoin()).size() == 2);
+    g.away(3);
+    CHECK(DropGame::sent(g.rejoin()).size() == 2);
+  }
+  SUBCASE("with the first rejoin's snapshot still in parts") {
+    g.w.reset();
+    g.w.receive(proto::FlagLoad{7, 3});
+    g.w.receive(proto::FlagSnapshot{0, 2, {entry(kDoor, 0)}});
+    g.w.frame(*g.store);
+    REQUIRE(g.w.holding());
+    g.fake.set(kKey0, 1);  // play goes on
+    g.w.frame(*g.store);
+    CHECK(DropGame::sent(g.rejoin()).size() == 3);
+    CHECK(g.fake.get(kKey0) == 1);
+  }
+  CHECK(g.has_both());
+}
+
+TEST_CASE("flag watcher: only what the group lacks is kept, and a value going back in a drop is the group's") {
+  DropGame g;
+  g.find();
+  g.fake.set(kKey1, 0);
+  g.away(3);
+  const auto out = g.rejoin(DropGame::table(1, 2));  // another player's door, and a bigger bag
+  CHECK(DropGame::sent(out).empty());
+  CHECK(g.bag() == 2);
+  CHECK(g.fake.get(kDoor) == 1);
+  CHECK(g.fake.get(kKey1) == 1);
+  CHECK(g.w.pending() == 0);
+}
+
+TEST_CASE("flag watcher: another room, a room not known and a title in the drop take the snapshot exactly (#96)") {
+  DropGame g;
+  std::vector<proto::Message> out;
+  SUBCASE("another room") {
+    g.find();
+    g.away(3);
+    out = g.rejoin(DropGame::table(), 8);
+  }
+  SUBCASE("the title seen") {
+    g.w.set_title(true);
+    g.away(3, true);
+    g.w.set_title(false);
+    g.find();
+    g.away(3);
+    out = g.rejoin();
+  }
+  SUBCASE("a first join that never got its snapshot") {
+    g.w.reset();
+    g.w.receive(proto::FlagLoad{9, 0});
+    g.w.receive(proto::FlagSnapshot{0, 2, {}});
+    g.w.frame(*g.store);
+    g.find();
+    g.away(3);
+    out = g.rejoin(DropGame::table(), 9);
+  }
+  CHECK(DropGame::sent(out).empty());
+  CHECK(g.has_none());
+}
+
+TEST_CASE("flag watcher: a save the game loaded in the drop is no play, a door or a cutscene in it is") {
+  DropGame g;
+  g.fake.set(kKey0, 1);
+  g.w.frame(*g.store);
+  g.w.receive(state({entry(kKey0, 1)}));
+  g.w.frame(*g.store);
+  proto::FlagSnapshot group = DropGame::table();
+  group.flags[2].value = 1;
+  g.away(3);
+  g.fake.set(kChest, 1);  // found in play, before the load
+  g.away(20);
+  g.away(3, true);
+  SUBCASE("a save load: two flags gone back") {
+    g.fake.set(kKey0, 0);
+    g.fake.set(kKey1, 0);
+    g.find();
+    SUBCASE("over before the rejoin") { g.away(3); }
+    SUBCASE("just over at the rejoin") {}
+    CHECK(DropGame::sent(g.rejoin(group)) == std::vector{entry(kChest, 1)});
+    CHECK(g.has_none());
+    CHECK(g.fake.get(kKey0) == 1);
+    CHECK(g.fake.get(kKey1) == 1);
+  }
+  SUBCASE("a door") {
+    g.find();
+    g.away(3);
+    CHECK(DropGame::sent(g.rejoin(group)).size() == 3);
+    CHECK(g.has_both());
+  }
+  SUBCASE("the game's own load node") {
+    g.w.set_native_loads(true);
+    g.w.note_save_load_start();
+    g.w.note_save_loaded();
+    g.find();
+    g.away(3);
+    CHECK(DropGame::sent(g.rejoin(group)) == std::vector{entry(kChest, 1)});
+    CHECK(g.has_none());
+  }
+}
+
+TEST_CASE("flag watcher: the host's save load after the rejoin's snapshot wins over what was kept") {
+  DropGame g;
+  g.find();
+  g.away(3);
+  g.w.reset();
+  g.w.receive(proto::FlagLoad{7, 4});
+  g.w.receive(DropGame::table());
+  g.w.receive(proto::FlagReset{1, DropGame::table().flags, 4});
+  const auto out = decode(g.w.frame(*g.store));
+  CHECK(DropGame::sent(out).empty());
+  CHECK(g.has_none());
+  CHECK(g.w.pending() == 0);
+}
+
+TEST_CASE("flag watcher: a host back as a guest keeps what it stated on the dead link and what it got in the drop") {
+  DropGame g(FlagRole::host);
+  g.fake.set(kDoor, 1);
+  g.w.frame(*g.store);  // stated once, the link silent already
+  g.away(3);
+  g.bag(1);
+  g.away(3);
+  const auto out = g.rejoin();
+  CHECK(g.has_both());
+  CHECK(DropGame::sent(out).size() == 2);
+  // After the join's ack: it has no number of its own to claim.
+  REQUIRE(out.size() == 2);
+  CHECK(std::holds_alternative<proto::FlagLoad>(out[0]));
+  CHECK(g.w.pending() == 2);
+}
+
+TEST_CASE("flag watcher: what a host stated long before its drop is the server's: a lower group value is written") {
+  DropGame g(FlagRole::host);
+  g.find();
+  for (int i = 0; i < 41 * 60; ++i) g.w.frame(*g.store);
+  g.away(3);
+  CHECK(DropGame::sent(g.rejoin()).empty());
+  CHECK(g.has_none());
+}
+
 // ---- fix-host-away-key-short-0152: what a host stated on a dead link ----
 
 namespace {
