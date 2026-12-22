@@ -188,6 +188,59 @@ TEST_CASE("boss group: a player who never hits does not make him unkillable") {
     CHECK(downs == 1 + static_cast<int>(CoopBossGroup::kMaxStale));
 }
 
+TEST_CASE("boss group: Ganon's last opening is all in the same down, one miss and all go again") {
+    Fight f;
+    f.boss = "Enemy_DungeonBoss_Ganon_SecondHalfBattle";
+    f.up = 0x0007;
+    f.life = 14;
+    f.max = 18;
+    f.Down();
+    f.Hit(1, 30);
+    f.Hit(2, 30);
+    f.Up();
+    f.Down();
+    CHECK(f.counter.Out(f.boss)->done == 0);
+    f.Hit(3, 30);
+    CHECK(f.life == 1);
+    for (int i = 0; i < 6; ++i) {  // everyone can hit: never let through
+        f.Up();
+        f.Down();
+        f.Hit(1, 30);
+        f.Hit(2, 30);
+        CHECK(f.life == 1);
+    }
+    f.Hit(3, 30);
+    CHECK(f.life <= 0);
+}
+
+TEST_CASE("boss group: the first Ganon has no last opening, half is enough") {
+    Fight f;
+    f.boss = "Enemy_DungeonBoss_Ganon";
+    f.life = 10;
+    f.max = 36;
+    f.Down();
+    CHECK_FALSE(f.counter.Out(f.boss)->last());
+    f.Hit(1, 30);
+    CHECK(f.life == 1);
+    f.Hit(2, 30);
+    CHECK(f.life <= 0);
+}
+
+TEST_CASE("boss group: the ball sent back at Ganondorf is no hit of his opening, an arrow in it is") {
+    Fight f;
+    const char* boss = "Enemy_DungeonBoss_Ganondorf";
+    f.counter.Fit(boss, 0x0003, f.now);
+    f.counter.Hit(boss, 1, false, f.now);
+    const auto see = [&] { f.counter.See(boss, {kActor, 40, 70, true, false, false, true, true}, f.now); };
+    see();
+    f.counter.Hit(boss, 1, false, f.now + 100);
+    CHECK(f.counter.Out(boss)->done == 0);
+    f.now += CoopBossGroup::kSettleMs;
+    see();
+    f.counter.Hit(boss, 2, false, f.now);
+    CHECK(f.counter.Out(boss)->done == 0x0002);
+}
+
 TEST_CASE("boss group: the banner says how many have hit") {
     Fight f;
     f.life = 7;

@@ -181,15 +181,19 @@ except the split shots below.
     - Only with the session's option for multiplayer fights on (`CoopEnhance::ForFight`, asked at the first down: Gohma
       is in her room before anyone is) and another player up within 40 m of the boss. Not proven in game yet.
   - **Half of the group hits** (`coop_boss_group.h`; asked for): at every opening half of the players who are up in the
-    room must hit the boss, rounded up (2: 1, 3: 2, 5: 3, 16: 8), at the last one everyone. Today Queen Gohma (any hit
-    while she is down, and the one in her eye that brought her down) and King Dodongo (the bomb he ate: only hits that
-    take no life count, not the swords).
+    room must hit the boss, rounded up (2: 1, 3: 2, 5: 3, 16: 8), at the last one everyone. For Queen Gohma, Barinade, Volvagia,
+    Morpha, Bongo Bongo and Ganon any hit on the boss's main body while it is down counts, and the one that brought it
+    down (the seed in Gohma's eye). For King Dodongo only the bomb he ate (hits that take no life), not the swords. For
+    Ganondorf any hit from 0.5 s after he went down, a Light Arrow too; the ball sent back is not one.
+    - Ganondorf's and Ganon's last opening is all in the same down: one miss and everyone goes again (Ganondorf: from
+      the final volley on). The first Ganon has no last opening, the second half of the fight follows.
     - Too few: he gets up as always and the next down is the same opening again. It takes no more life than was left of
       its share, and at the last opening he stays at 1 life at least. The hits stay counted, only who missed has to
       hit; nobody can hit for someone else. Once everyone has hit at the last opening, any hit may end the fight.
     - The game's own banner says "King Dodongo: 1/2", and "(everyone must hit)" at the last one.
     - Who is down, away, gone or kicked is not waited for; who comes in during a down counts from the next one on.
-    - He cannot become unkillable: an opening that came again four times with nobody new hitting is over.
+    - He cannot become unkillable: an opening that came again four times with nobody new hitting is over. (Where all
+      must hit in the same down this never helps players who can all hit, only past one who never does.)
     - His owner counts (`DAMAGE` says who hit, 0 for a stun) and sends the count in component 48, so a new owner goes on
       with it. The limit per down stays the one place that cuts life; the counter only tells it whether enough have hit.
     - Alone, with co-op idle or with the option off nothing of this runs. Not proven in game yet.

@@ -14,6 +14,13 @@ namespace {
 constexpr Rule kRules[] = {
     {"Enemy_DungeonBoss_Gohma", "Queen Gohma", Counts::any},
     {"Enemy_DungeonBoss_Dodongo", "King Dodongo", Counts::no_life},
+    {"Enemy_DungeonBoss_Barinade", "Barinade", Counts::any},
+    {"Enemy_DungeonBoss_Volvagia", "Volvagia", Counts::any},
+    {"Enemy_DungeonBoss_Morpha", "Morpha", Counts::any},
+    {"Enemy_DungeonBoss_BongoBongo", "Bongo Bongo", Counts::any},
+    {"Enemy_DungeonBoss_Ganondorf", "Ganondorf", Counts::any, Last::round, false},
+    {"Enemy_DungeonBoss_Ganon", "Ganon", Counts::any, Last::none},
+    {"Enemy_DungeonBoss_Ganon_SecondHalfBattle", "Ganon", Counts::any, Last::round},
 };
 
 std::uint16_t Bit(std::uint8_t player) {
@@ -46,9 +53,11 @@ void Counter::Hit(std::string_view boss, std::uint8_t player, bool took_life, st
     std::lock_guard lock(mutex_);
     State& s = bosses_[std::string(boss)];
     if (s.ours && s.opening != 0 && (s.down || now_ms - s.down_ms <= kLateMs)) {
+        if (!rule->opener && now_ms - s.began_ms < kSettleMs) return;
         s.done |= bit;
+        s.ever |= bit;
         Say(*rule, s);
-    } else {
+    } else if (rule->opener) {
         s.early[player] = now_ms;
     }
 }
@@ -81,6 +90,7 @@ bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms)
         for (const auto& [player, at] : s.early) {  // (we took him over in his down: our own hit in it)
             if (now_ms - at <= kOpenerMs) s.done |= Bit(player);
         }
+        s.ever |= s.done;
     }
     s.ours = look.ours;
     s.on = s.on || look.on;  // (the same for the whole fight)
@@ -90,7 +100,8 @@ bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms)
             s.down = false;
             if (look.ours && look.life > 0 && !Met(s, now_ms)) {
                 lines_.push_back(std::string(rule->title) + ": " + std::to_string(Count(s.done)) + "/" +
-                                 std::to_string(Need(Count(s.group), s.last)) + ", whoever missed goes again");
+                                 std::to_string(Need(Count(s.group), s.last)) +
+                                 (s.last && rule->last == Last::round ? ", everyone goes again" : ", whoever missed goes again"));
             }
         }
         return s.again;
@@ -99,29 +110,34 @@ bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms)
         s.down = true;
         if (look.ours) {
             // (The last one, once everyone has hit, stays so until he dies.)
-            s.again = s.opening != 0 && (s.last || !Met(s, now_ms));
+            const bool met = Met(s, now_ms);
+            s.again = s.opening != 0 && (s.last || !met);
             if (!s.again) {
                 s.opening = static_cast<std::uint8_t>(s.opening == 255 ? 1 : s.opening + 1);
                 s.done = 0;
+                s.ever = 0;
                 s.start = look.life;
-                s.last = look.last;
+                s.last = look.last && rule->last != Last::none;
                 s.stale = 0;
-            } else if (s.done == s.down_done) {
-                ++s.stale;
+            } else if (s.ever != s.down_ever || (s.group & s.fit & ~s.ever) == 0) {
+                s.stale = 0;  // (someone new, or everyone can: only not all in the same down)
             } else {
-                s.stale = 0;
+                ++s.stale;
             }
+            if (s.again && s.last && !met && rule->last == Last::round) s.done = 0;  // one missed: all go again
             s.group = s.fit;
             for (const auto& [player, at] : s.early) {
                 if (now_ms - at <= kOpenerMs) s.done |= Bit(player);
             }
+            s.ever |= s.done;
         } else {
             // The owner's count says which opening it is (In). None came: a new one.
             s.again = s.opening != 0 && s.opening == s.down_opening;
             if (!s.again) s.start = look.life;
         }
         if (look.ours) s.early.clear();
-        s.down_done = s.done;
+        s.down_ever = s.ever;
+        s.began_ms = now_ms;
         s.down_opening = s.opening;
         Say(*rule, s);
     }
@@ -158,6 +174,7 @@ void Counter::In(std::string_view boss, const coop::protocol::BossGroup& in) {
     if (in.opening == 0) return;
     s.opening = in.opening;
     s.done = in.done;
+    s.ever |= in.done;
     s.group = in.group;
     s.last = in.last();
     Say(*rule, s);

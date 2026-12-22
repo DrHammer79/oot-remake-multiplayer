@@ -27,14 +27,22 @@ enum class Counts : std::uint8_t {
     any,       // any hit of his opening, and the one that made it (Gohma: the seed in her eye, a slash at it)
     no_life,   // only a hit that takes no life: the one that stuns him (King Dodongo: a bomb in his mouth)
 };
+enum class Last : std::uint8_t {
+    kept,   // everyone hits, the hits stay counted
+    round,  // everyone hits in the same down: one miss and all go again
+    none,   // he has another fight after this one: half, as at the other openings
+};
 struct Rule {
     std::string_view boss;
     std::string_view title;  // for the banner
     Counts counts;
+    Last last = Last::kept;
+    bool opener = true;  // the hit that made the opening counts too (Ganondorf's own ball sent back does not)
 };
 const Rule* RuleOf(std::string_view boss);  // nullptr: this boss is not counted
 
 inline constexpr std::uint64_t kOpenerMs = 1500;  // a hit this long before the down made it
+inline constexpr std::uint64_t kSettleMs = 500;   // with no `opener`: a hit counts from this long after the down began
 inline constexpr std::uint64_t kLateMs = 1000;    // another player's hit still counts this long after the down
 inline constexpr std::uint64_t kFitKeepMs = 3000;  // who is up was not said this long: nobody is waited for
 // He must never become unkillable (a player who stands idle, a hit no game reads as that player's): an opening that
@@ -87,7 +95,9 @@ private:
         bool down = false;
         bool again = false;
         unsigned stale = 0;           // downs in a row in which nobody new hit
-        std::uint16_t down_done = 0;  // `done` when this down began
+        std::uint16_t ever = 0;       // who hit at this opening in any of its downs
+        std::uint16_t down_ever = 0;  // `ever` when this down began
+        std::uint64_t began_ms = 0;   // when this down began
         bool ours = false;
         bool on = false;
         std::uint64_t down_ms = 0;    // last seen down
