@@ -269,6 +269,7 @@ def switch_events(romfs, dicts=None, wiring=None, askers=None, world=None, perfo
                 is_or = "OR" in node["type"].upper().replace("OPERATE", "")[:2] or node["type"].startswith("OperateOR")
                 once = once or node.get("bdef", {}).get("UpdateOnce") == 1
                 wired = sum(b if a <= -100 else int(a >= 0) for name, a, b in node["in"]["bool"] if name != "UpdateOnce")
+                is_or = is_or and wired > 1  # an OR with one wired input only passes it on (Jabu-Jabu room 1's asker)
                 anded = anded or (not is_or and wired > 1)
                 found = []
                 for name, a, b in node["in"]["bool"]:
