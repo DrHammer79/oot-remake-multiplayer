@@ -1007,6 +1007,129 @@ TEST_CASE("difficulty: a scene visit's extras are planned once, bound to their a
   CHECK(x.All()[0].hash == CoopDifficulty::ExtraHash(walk[0].hash, 0));
 }
 
+namespace {
+// A visit with one extra for each of four Keese, all bound to their actors (0x7000 on).
+struct ReloadedVisit {
+  World w;
+  const World::Data& keese = w.Grid("Dungeon", "Enemy_Keese", 0x5a17c0de00000001ULL, 4);
+  CoopDifficulty::Extras x{w.Lookup()};
+  std::vector<CoopDifficulty::Extras::Original> walk = At(0x100);
+
+  ReloadedVisit() {
+    REQUIRE(x.Plan("Dungeon", walk, 200, false, 1000) == 4);
+    Bind(0x7000);
+    x.Plan("Dungeon", walk, 200, false, 1100);
+  }
+  // The four Keese as they stand on a walk, their actors from base on.
+  std::vector<CoopDifficulty::Extras::Original> At(std::uint64_t base) const {
+    auto out = Walk(keese);
+    for (std::size_t i = 0; i < out.size(); ++i) out[i].address = base + i * 0x10;
+    return out;
+  }
+  void Bind(std::uint64_t base) {
+    std::map<std::uint64_t, std::uint64_t> live;
+    for (const auto& e : x.All()) live[e.key] = base + e.key * 0x10;
+    x.Bind(live);
+  }
+  void Load(bool still = false) {
+    x.Loaded([still](const auto&) { return still; });
+  }
+};
+}  // namespace
+
+TEST_CASE("difficulty: the same scene loaded again makes its extras again, the same ones") {
+  ReloadedVisit v;
+  const auto before = v.x.All();
+  SUBCASE("all gone with the load: each asked again once, same ids and spots, new keys") {
+    v.x.Keep({});
+    CHECK(v.x.Plan("Dungeon", v.At(0x900), 200, false, 1200) == 0);
+    CHECK(v.x.Remade() == 0);  // (no load: one that died is not made again)
+    v.Load();
+    CHECK(v.x.Plan("Dungeon", v.At(0xa00), 200, false, 1300) == 0);  // none new: the visit's own
+    CHECK(v.x.Remade() == 4);
+    REQUIRE(v.x.All().size() == 4);
+    for (std::size_t i = 0; i < 4; ++i) {
+      const auto& e = v.x.All()[i];
+      CHECK(e.hash == before[i].hash);
+      CHECK(e.position == before[i].position);
+      CHECK(e.key > before.back().key);
+      CHECK(e.address == 0);
+      CHECK_FALSE(e.gone);
+    }
+    CHECK(v.x.Holds("Enemy_Keese", 1400));
+    v.Bind(0x8000);
+    CHECK_FALSE(v.x.Holds("Enemy_Keese", 1400));  // all bound
+    v.x.Plan("Dungeon", v.At(0xa00), 200, false, 1500);
+    CHECK(v.x.Remade() == 0);  // once
+  }
+  SUBCASE("an address the heap gave to another actor is no extra's any more") {
+    std::vector<std::uint64_t> actors;
+    for (const auto& e : before) actors.push_back(e.address);
+    v.Load(false);
+    v.x.Keep(actors);
+    CHECK_FALSE(v.x.HashOf(actors[0], "Enemy_Keese").has_value());
+    v.x.Plan("Dungeon", v.At(0x900), 200, false, 1200);
+    CHECK(v.x.Remade() == 4);
+  }
+  SUBCASE("one still there is never made twice") {
+    v.Load(true);
+    v.x.Keep({before[1].address});
+    v.x.Plan("Dungeon", v.At(0x900), 200, false, 1200);
+    CHECK(v.x.Remade() == 3);
+    CHECK(v.x.All()[1].key == before[1].key);
+    CHECK(v.x.HashOf(before[1].address, "Enemy_Keese") == before[1].hash);
+  }
+  SUBCASE("an original not on the walk yet: its extra waits for it, also past a moment without our Link") {
+    v.Load();
+    v.x.Keep({});
+    auto later = v.At(0x900);
+    const auto last = later.back();
+    later.pop_back();
+    v.x.Plan("Dungeon", later, 200, false, 1200);
+    CHECK(v.x.Remade() == 3);
+    v.Bind(0x8000);
+    v.Load(true);  // no load: the same actors after it
+    v.x.Plan("Dungeon", later, 200, false, 1300);
+    CHECK(v.x.Remade() == 0);
+    later.push_back(last);
+    v.x.Plan("Dungeon", later, 200, false, 1400);
+    CHECK(v.x.Remade() == 1);
+  }
+  SUBCASE("only our Link was away: an extra killed before stays dead") {
+    v.x.Keep({before[0].address, before[1].address, before[2].address});  // the fourth killed
+    v.Load(true);
+    v.x.Plan("Dungeon", v.walk, 200, false, 1200);
+    CHECK(v.x.Remade() == 0);
+    v.x.Plan("Dungeon", v.At(0x900), 200, false, 1300);  // (a room later: no load of ours)
+    CHECK(v.x.Remade() == 0);
+  }
+  SUBCASE("the scene has another number since (everyone had left it): the visit is planned anew") {
+    v.Load();
+    v.x.Keep({});
+    CHECK(v.x.Plan("Dungeon", v.At(0x900), 300, false, 1200) == 8);
+    CHECK(v.x.All().size() == 8);
+    CHECK(v.x.Remade() == 0);
+    CHECK(v.x.All()[0].key > before.back().key);
+  }
+}
+
+TEST_CASE("difficulty: the originals with no ground for copies stay the same over a load of the scene") {
+  World w;
+  const World::Data& many = w.Grid("Lake", "Enemy_Tektite_Red", 0x0c70'0000'0000ULL, 100);
+  CoopDifficulty::Extras x(w.Lookup());
+  auto walk = Walk(many);
+  for (std::size_t i = 0; i < walk.size(); ++i) walk[i].address = 0x100 + i * 0x10;
+  x.Plan("Lake", walk, 200, false, 0);
+  const std::size_t folded = x.NoSpots();
+  REQUIRE(folded > 0);
+  const std::size_t extras = x.All().size();
+  x.Loaded([](const auto&) { return false; });
+  for (auto& o : walk) o.address += 0x10000;
+  CHECK(x.Plan("Lake", walk, 200, false, 100) == 0);
+  CHECK(x.NoSpots() == folded);
+  CHECK(x.All().size() == extras);
+}
+
 TEST_CASE("difficulty: a placed enemy with no ground for its copies gets their weight, and keeps it in the visit") {
   World w;
   World::Data& d = w.Add("Room");

@@ -3551,6 +3551,9 @@ public:
         if (rogue_dev_) {
             rogue_frames_.Note(SteadyNowMs());  // Trial of Courage P0: the frame cost check (design N2)
         }
+        if (!scene || scene->empty()) {
+            extras_loaded_ = true;  // no Link (the `loading` of our status): a load, in a session or not
+        }
         if (session == nullptr || !scene || scene->empty() || server_now_us == 0) {
             if (sharing_) {
                 if (scene && !scene->empty() && Ready(system)) {
@@ -7547,6 +7550,16 @@ private:
                     live[key & ~kExtraKey] = actor;
                 }
             }
+            // Our game loaded since the last walk: in the same scene its extras come back with its placed enemies
+            // (Extras::Loaded). Not with a server older than the scenes' counts: there all is as it was.
+            if (extras_loaded_ && CoopDifficulty::SceneCountsTold()) {
+                extras_loaded_ = false;
+                extras_.Loaded([&](const CoopDifficulty::Extras::Extra& e) {
+                    const auto placement = r.Ptr(e.address + kActorPlacement);
+                    const u64 hash = placement ? r.Get<u64>(*placement + kPlacementHash).value_or(0) : 0;
+                    return (hash == 0 || hash == ~u64{0}) && r.Name(e.address) == e.name;
+                });
+            }
             extras_.Keep(actors);  // (a whole walk: List) one whose actor is gone frees its address
             extras_.Bind(live);
             std::map<u64, u64> horde;
@@ -9189,7 +9202,7 @@ private:
             const bool special = SpecialForExtras(s.name) ||
                                  extras_.HashOf(s.address, s.name).has_value();  // an extra gets none of its own
             if (CoopDifficulty::GetsExtras(s.name, s.hash, s.life && s.life->max > 0, special)) {
-                originals.push_back({s.name, s.hash});
+                originals.push_back({s.name, s.hash, s.address});
             }
         }
         const std::uint16_t count = CoopDifficulty::SceneCount(scene);  // the server's, one for every game here
@@ -9197,6 +9210,9 @@ private:
         if (const std::size_t added = extras_.Plan(scene, originals, count, boss, SteadyNowMs())) {
             LOG_INFO(Core, "coop: difficulty: {} extra enemies to make in {} (the scene's enemies {}%, {} in this visit)", added,
                      scene, count, extras_.All().size());
+        }
+        if (extras_.Remade() != 0) {
+            LOG_INFO(Core, "coop: difficulty: {} extras made again in {} after a load", extras_.Remade(), scene);
         }
         if (extras_.NoSpots() > no_spot) {
             LOG_INFO(Core, "coop: difficulty: {} more placed enemies in {} with no ground for copies: weight instead",
@@ -11903,6 +11919,7 @@ private:
     std::unordered_map<u64, u64> life_components_;  // the actor by its Life component (shared actors with a life)
     // Difficulty: this scene visit's extra enemies (where from the game's placement data).
     CoopDifficulty::Extras extras_{CoopDifficulty::AreaOf, SpecialForExtras};
+    bool extras_loaded_ = false;  // our game was without its Link since the last walk (Extras::Loaded)
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();

@@ -141,6 +141,12 @@ std::uint16_t SceneCount(std::string_view scene) {
     return g.scene.Count(scene, session);
 }
 
+bool SceneCountsTold() {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return g.scene.Told();
+}
+
 void SetDamageTaken(int pct) {
     TheGlue().damage_taken.store(DamageTakenStep(pct));
 }

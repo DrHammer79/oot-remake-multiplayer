@@ -74,6 +74,8 @@ bool SetNextLobby(const Choice& choice);
 Values Now();
 // The enemy count this scene's extra enemies are planned with (SceneEnemies::Count of what the server told us).
 std::uint16_t SceneCount(std::string_view scene);
+// Whether the server tells the scenes' counts (SceneEnemies::Told): not one older than SCENE_ENEMIES.
+bool SceneCountsTold();
 // The values in one word, for Now() on any thread: all five percents (boss
 // life and boss damage too), 12 bits each (kMaxBossHpPct 1600 is the most;
 // a bigger one is kept at 4095).
@@ -489,6 +491,7 @@ public:
         scene_ = std::string(scene);
         count_pct_ = count_pct;
     }
+    bool Told() const { return told_; }
     // The count to plan `scene` with; 0: none, or not told yet (nothing is planned on a guess). `session_pct`, the
     // session's count now, is for a server that never says a scene's (older than SCENE_ENEMIES): as before it.
     std::uint16_t Count(std::string_view scene, std::uint16_t session_pct) const {
@@ -519,6 +522,7 @@ public:
     struct Original {
         std::string name;
         std::uint64_t hash = 0;
+        std::uint64_t address = 0;  // its actor (Loaded: another one than before the load is a new body)
     };
     struct Extra {
         std::uint64_t key = 0;   // the director's key (1 on, unique in this run)
@@ -541,6 +545,15 @@ public:
     // fixed while anyone is in the scene). An original the data does not have (a mod's added placement) gets none and no fold.
     std::size_t Plan(std::string_view scene, const std::vector<Original>& walk, std::uint16_t count_pct,
                      bool boss_here, std::uint64_t now_ms);
+    // Our game loaded (no Link for a while) and is back in the scene of this visit: the visit's plan stands (the same
+    // ids and spots, the scene's count is the same), but its bodies are new. From the next walks on, each extra
+    // whose actor went with the load is asked again, with a new key, once its original is on the walk. Whether the
+    // scene was really loaded again is judged by the originals: one that was there just before is another actor now.
+    // The same actor: only our Link was away (a cutscene, a missed read), and an extra killed before stays dead.
+    // `still`: whether the actor bound to an extra is still that extra (the heap may have given its address on).
+    void Loaded(const std::function<bool(const Extra&)>& still);
+    // How many extras the last Plan asked again after a load.
+    std::size_t Remade() const { return remade_; }
     // The placed enemy with `hash` gets no copies for want of ground: its life and hits are folded instead.
     bool NoSpot(std::uint64_t hash) const { return no_spot_.contains(hash); }
     std::size_t NoSpots() const { return no_spot_.size(); }
@@ -558,7 +571,7 @@ public:
     // one of ours: it is not shared until bound (or kBindWaitMs after the ask).
     bool Holds(std::string_view name, std::uint64_t now_ms) const;
     // Every extra of this visit, for the director (made once each; one that
-    // died is not made again).
+    // died is not made again until the scene is loaded again: Loaded).
     const std::vector<Extra>& All() const { return extras_; }
     void Reset();
 
@@ -570,6 +583,17 @@ private:
     std::map<std::string_view, AreaPlan> plans_;  // this visit's areas (names from the table: static)
     std::map<std::uint64_t, unsigned> planned_;  // original's hash -> extras asked for it
     std::set<std::uint64_t> no_spot_;            // originals folded for want of ground
+    // Loaded: the originals whose extras may be asked again, where the originals were on the last walk before the
+    // load, and whether one of them is known to be another actor since (the scene was loaded again).
+    // True: loaded again, and the scene has another count since: plan the visit anew.
+    bool Remake(const std::vector<Original>& walk, std::uint16_t count_pct, std::uint64_t now_ms);
+    std::map<std::uint64_t, std::uint64_t> on_walk_;  // original's hash -> its actor, on the last walk
+    std::map<std::uint64_t, std::uint64_t> before_;
+    std::set<std::uint64_t> to_remake_;
+    std::set<std::uint64_t> owed_;  // still to ask again from the load before this one
+    bool reloaded_ = false;
+    std::uint16_t planned_pct_ = 0;  // the count plans_ were made with
+    std::size_t remade_ = 0;
     struct Bound {
         std::uint64_t hash = 0;
         std::string name;
