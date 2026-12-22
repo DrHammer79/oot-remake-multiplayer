@@ -35,6 +35,9 @@ namespace CoopBossLook {
 namespace addr {
 inline constexpr std::uint64_t kActorComponents = 0x270;
 inline constexpr std::uint64_t kLookIk = 0x2d8;      // [actor+0x270]: the look-IK component
+inline constexpr std::uint64_t kModel = 0x50;        // [actor+0x270]: the model component
+inline constexpr std::uint64_t kModelBones = 0x20;   // model component: what holds the look-IK controllers (+0x1c8)
+inline constexpr std::uint64_t kOwner = 0x10;        // component: its actor
 inline constexpr std::uint64_t kEnabled = 0x138;     // component: u8, bit 0
 inline constexpr std::uint64_t kSetCount = 0x128;    // component: u32, arbiter indexes
 inline constexpr std::uint64_t kSets = 0x130;        // component: -> kSetSize each {u32 count, u64 slots}
@@ -81,6 +84,10 @@ public:
 
     // Present thread: every boss and part the walk knows; one left out is gone (never touched again).
     void Set(const std::vector<Want>& wants, std::uint64_t now_ms);
+    // Present thread: the session ended with our game still in its scene: every look held is let go by the game's own
+    // end call. Forgotten with it still on (Set of nothing), the game's activate does nothing the next time and the
+    // bone stays turned at the last place.
+    void EndSession();
     void SetOn(bool on);
     bool On() const;
     // The caller (coop_callers.h): one call at a time.

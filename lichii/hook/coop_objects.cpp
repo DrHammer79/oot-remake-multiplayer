@@ -3578,6 +3578,7 @@ public:
                     // stopped shooting); one our own AI's Prepare node holds stays for it. (Publish({}) below
                     // keeps the parts until those sleeps are made.)
                     CoopBossShooter::TheTable().EndSession();
+                    CoopBossLook::TheTable().EndSession();  // fix-twinrova-beam: our copies' bones let go, their AI aims
                     if (!keep.empty()) {
                         Reader r(system.ApplicationMemory());
                         for (const LifeWrite& w : keep) {
@@ -3602,7 +3603,9 @@ public:
                 }
                 CoopBossOrders::TheTable().Publish({});  // row 222: no owner or copy: our managers decide again
                 CoopBossShooter::TheTable().Publish({});  // rows 222, 286: our bosses' AI shoots again
-                CoopBossLook::TheTable().Set({}, SteadyNowMs());  // fix-twinrova-beam: their AI aims again
+                if (!scene || scene->empty() || !Ready(system)) {
+                    CoopBossLook::TheTable().Set({}, SteadyNowMs());  // fix-twinrova-beam: no scene: its bosses are gone
+                }
                 CoopBrainState::TheTable().Publish({});   // row 149: nothing to hand over
                 CoopCctGate::TheTable().Clear();          // design-boss-rally-0151 P-B: no copy is gated
                 CoopShooterProbe::TheProbe().Publish({});

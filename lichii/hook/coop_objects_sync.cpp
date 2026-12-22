@@ -6429,9 +6429,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->shooter_body_in.reset();  // (the owner counts from its start again)
                 }
             }
-            if (sample->state.look_ik) {
-                o->look_ik_in = sample->state.look_ik;  // fix-twinrova-beam: where the owner's look-IK bones turn
-            }
+            // fix-twinrova-beam: where the owner's look-IK bones turn (not in it: its component is off, ours lets go).
+            o->look_ik_in = sample->state.look_ik;
             if (sample->state.shooter_body) {
                 // Component 39: each sample holds only its newest, and several may come between two walks.
                 std::vector<proto::BossShooterBody>& have =

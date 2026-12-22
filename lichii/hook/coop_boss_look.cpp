@@ -17,11 +17,15 @@ constexpr std::uint32_t kMaxControllers = 16;
 constexpr std::uint64_t kBlockSize = sizeof(Params);
 
 std::uint64_t Component(CoopPuppet::Guest& guest, std::uint64_t actor) {
-    std::uint64_t table = 0, component = 0;
+    std::uint64_t table = 0, component = 0, owner = 0, model = 0, bones = 0;
     std::uint8_t enabled = 0;
     if (actor == 0 || !guest.Read(actor + addr::kActorComponents, &table, sizeof table) || table == 0 ||
         !guest.Read(table + addr::kLookIk, &component, sizeof component) || component == 0 ||
-        !guest.Read(component + addr::kEnabled, &enabled, sizeof enabled) || (enabled & 1) == 0) {
+        !guest.Read(component + addr::kEnabled, &enabled, sizeof enabled) || (enabled & 1) == 0 ||
+        // The game's three calls follow these with no check of their own: not this actor's any more, or no model.
+        !guest.Read(component + addr::kOwner, &owner, sizeof owner) || owner != actor ||
+        !guest.Read(table + addr::kModel, &model, sizeof model) || model == 0 ||
+        !guest.Read(model + addr::kModelBones, &bones, sizeof bones) || bones == 0) {
         return 0;
     }
     return component;
@@ -118,6 +122,15 @@ void Table::Set(const std::vector<Want>& wants, std::uint64_t now_ms) {
             }
             a.slot = s;
             a.wanted = s.active;
+        }
+    }
+}
+
+void Table::EndSession() {
+    std::lock_guard lock(mutex_);
+    for (auto& [actor, aims] : actors_) {
+        for (auto& [key, aim] : aims) {
+            aim.wanted = false;  // (Step makes the game's end call, then forgets it)
         }
     }
 }
