@@ -6807,6 +6807,9 @@ TEST_CASE("objects: a boss off the walk reads by its last life and its delete re
     CHECK_FALSE(CoopObjects::BossGone({}, kGanon, last));  // (away: his body is still our game's)
     CoopObjects::NoteBossRemoved(0x900, last);
     CHECK(BossAliveKept({}, kGanon, last) == std::optional<bool>(true));
+    // design-final-intro-late-0153: ... but he does not stand here (Ganon's first half, deleted at 1 % life).
+    CHECK_FALSE(CoopObjects::BossOnWalk({}, kGanon));
+    CHECK(CoopObjects::BossOnWalk({boss}, kGanon));
     CHECK(CoopObjects::BossGone({}, kGanon, last));  // (no body of him left: his room makes him again)
     // Back on the walk (a new reading): as read.
     CoopObjects::NoteBossLives({boss}, last);
@@ -6824,6 +6827,65 @@ TEST_CASE("objects: a boss off the walk reads by its last life and its delete re
     Seen unread = boss;
     unread.life.reset();
     CHECK_FALSE(BossAliveKept({unread}, kGanon, last).has_value());
+}
+
+TEST_CASE("objects: fix-ganon-first-half-bodies-0153: Ganon's second half is the boss only once it was read here") {
+    constexpr std::array<std::string_view, 1> kFirst{"Enemy_DungeonBoss_Ganon"};
+    constexpr std::array<std::string_view, 1> kSecond{"Enemy_DungeonBoss_Ganon_SecondHalfBattle"};
+    using CoopObjects::BossAliveKept;
+    using CoopObjects::BossLaterIsBoss;
+    CoopObjects::BossLives last;
+    std::map<std::string, CoopObjects::BossOwnership, std::less<>> owners;
+    Seen first = Chest(0xA00, 0);
+    first.name = "Enemy_DungeonBoss_Ganon";
+    first.life = coop::protocol::ObjectLife{80, 100};
+    Seen second = Chest(0xB00, 0);
+    second.name = "Enemy_DungeonBoss_Ganon_SecondHalfBattle";
+    second.life = coop::protocol::ObjectLife{50, 100};
+    // The readings the glue takes, of the half it picks.
+    const auto picked = [&](const std::vector<Seen>& walk) {
+        return BossLaterIsBoss(walk, kFirst, kSecond, last) ? std::span<const std::string_view>(kSecond)
+                                                            : std::span<const std::string_view>(kFirst);
+    };
+    const auto ours = [&](const std::vector<Seen>& walk, std::vector<std::uint64_t> mine, std::uint64_t now_us) {
+        return CoopObjects::BossOurs(walk, mine, picked(walk), now_us, owners);
+    };
+    // Nothing read yet.
+    CHECK_FALSE(BossLaterIsBoss({}, kFirst, kSecond, last));
+    // The first half stands, the walk is fresh, the second half was never seen. Its "alive" has a value all the same:
+    // that was the old test, and the boss read as dead with no owner for the whole first half.
+    CoopObjects::NoteBossLives({first}, last);
+    CHECK(BossAliveKept({first}, kSecond, last) == std::optional<bool>(false));
+    CHECK_FALSE(BossLaterIsBoss({first}, kFirst, kSecond, last));
+    CHECK(BossAliveKept({first}, picked({first}), last) == std::optional<bool>(true));
+    CHECK(ours({first}, {}, 1'000'000) == std::optional<bool>(false));       // a copy
+    CHECK(ours({first}, {0xA00}, 1'100'000) == std::optional<bool>(true));  // the owner's game
+    // Deleted at 1 % life in the sword scene, the second half not made yet: still the first half's.
+    CoopObjects::NoteBossRemoved(0xA00, last);
+    CHECK_FALSE(BossLaterIsBoss({}, kFirst, kSecond, last));
+    // The second half stands (also with the first one still there).
+    CoopObjects::NoteBossLives({second}, last);
+    CHECK(BossLaterIsBoss({second}, kFirst, kSecond, last));
+    CHECK(BossLaterIsBoss({first, second}, kFirst, kSecond, last));
+    CHECK(BossAliveKept({second}, picked({second}), last) == std::optional<bool>(true));
+    CHECK(ours({second}, {0xB00}, 60'000'000) == std::optional<bool>(true));
+    // Off the walk with life left (an event), or deleted alive: still the second half's, its owner kept.
+    CHECK(BossLaterIsBoss({}, kFirst, kSecond, last));
+    CHECK(ours({}, {}, 61'000'000) == std::optional<bool>(true));
+    // The end: a copy's death is read there (what WaitForCopy waits for), on the walk and once it is gone.
+    CoopObjects::BossLives dead = last;
+    second.life = coop::protocol::ObjectLife{0, 100};
+    CoopObjects::NoteBossLives({second}, dead);
+    CHECK(BossAliveKept({second}, picked({second}), dead) == std::optional<bool>(false));
+    CoopObjects::NoteBossRemoved(0xB00, dead);
+    CHECK(BossLaterIsBoss({}, kFirst, kSecond, dead));
+    CHECK(BossAliveKept({}, kSecond, dead) == std::optional<bool>(false));
+    // A wipe in the second half: it was deleted alive, and the new try's first half is the boss again.
+    CoopObjects::NoteBossRemoved(0xB00, last);
+    first.address = 0xC00;
+    CoopObjects::NoteBossLives({first}, last);
+    CHECK_FALSE(BossLaterIsBoss({first}, kFirst, kSecond, last));
+    CHECK(ours({first}, {}, 70'000'000) == std::optional<bool>(false));
 }
 
 TEST_CASE("objects: row 191: bodies of one name are read each by its own address (Gohma's eggs)") {
