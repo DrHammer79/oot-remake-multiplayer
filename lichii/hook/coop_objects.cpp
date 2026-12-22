@@ -70,8 +70,8 @@
 #include "coop_event_result.h"
 #include "coop_cheat_items.h"
 #include "coop_colors.h"
-#include "coop_status.h"
-#include "coop_stun_start.h"  // fix-boss-guest-stun-0152  // design-enemy-status-looks P0
+#include "coop_status.h"  // design-enemy-status-looks P0
+#include "coop_stun_start.h"  // fix-boss-guest-stun-0152
 #include "coop_flags.h"
 #include "coop_hold.h"
 #include "coop_horse_guard.h"
