@@ -572,7 +572,8 @@ Add them again the next time you host.
 Yes, once your game has saved. Shared progress means the items, songs, chests, keys and pickups that other players shared with you. Co-op writes them into your game the same way your own pickups are written: through the game's own flag store, into the copy the game saves. So they behave like progress you made yourself:
 
 - **What is written into your save:** shared key items and upgrades, songs, bottles (empty), maps, compasses, boss keys, small keys, Gold Skulltula tokens, heart pieces, and the chests and one-time pickups that are shared ([host.md](host.md), [items.md](items.md)). They go into the save file the next time **the game** saves (an autosave, for example after you get an item yourself, or when you save from the menu). Co-op never saves the game itself: receiving a shared item does not save by itself. If you close the game before it has saved, the newest changes are lost, as in normal play.
-- **Nothing is undone when you disconnect.** Leaving, losing the connection or the host stopping takes nothing out of your game. You keep playing alone with everything you had, and the game saves it as usual.
+- **Nothing is undone when you disconnect.** Leaving, losing the connection or the host stopping takes nothing out of your game. You keep playing alone with everything you had. The host's game saves it as usual, in the host's own save.
+- **A guest is still in the host's save.** If you joined and then keep playing after co-op stopped, the game saves into the co-op save folder, not into your own saves. The title screen does not list that folder, and your next join empties it, so what you play there alone is not kept. The note and the chat say so: `You are still in your friend's save. ...` For your own saves, go back to the title screen and load one. (In race mode, or if you joined with a file loaded and did not go to the title since, you play your own save and it is kept as usual.)
 - **What is not shared, so it is only ever yours:** rupees, ammo, life and magic right now, what is in your bottles, your equipped gear and item buttons ([items.md](items.md), "Rules").
 - **While you are away**, you get nothing from the others. When you join again while the host is still hosting, you get what they found in the meantime. You also keep what you found alone: the server merges both, and an item you have is never taken away.
 - **Shared progress is not saved by the host's server.** The server is part of the host's game. It keeps the list of shared progress in memory only and stops when the host leaves or closes the game. When the host hosts again, the list fills again from the host's running game, so progress lasts in the players' saves.
@@ -652,11 +653,11 @@ After a refusal the game says `Turned away: <reason>` (on the title screen: `You
 | What you see | What to do |
 |---|---|
 | `connection lost, reconnecting` | Wait: it tries to get back in. If co-op stops, the game tries the last game again up to 5 times (after 5 seconds, then every 15). After that, use **Join** yourself. |
-| `The connection to the host keeps dropping (...). Co-op stopped: choose Join again to retry.` | The game got in and was dropped 4 times in a row within 5 minutes, each time in under a minute, so it stopped trying. You play on alone. The words in brackets say how the last one ended. Use **Join** to try again: the same game's code, room or address keeps the game you are playing, as long as you did not go back to the title. If it keeps happening, send the logs. |
+| `The connection to the host keeps dropping (...). Co-op stopped: choose Join again to retry.` | The game got in and was dropped 4 times in a row within 5 minutes, each time in under a minute, so it stopped trying. You play on alone (as a guest still [in the host's save](#does-shared-progress-stay-in-my-save-after-i-disconnect)). The words in brackets say how the last one ended. Use **Join** to try again: the same game's code, room or address keeps the game you are playing, as long as you did not go back to the title. If it keeps happening, send the logs. |
 | `The connection was lost and could not be made again. Co-op stopped: choose Join again to retry.` | The 5 tries after a drop all failed. Check that the host still plays, then use **Join**. |
 | `connection too slow for the game's traffic, reconnecting` | Close downloads and streams. It gets you back in by itself. |
 | `the server could not send this game a message, reconnecting` | Wait: you get everything again when you are back. |
-| `The host ended the session.` | The host left or closed the game. Play on alone, or join again when they host. The game does not retry. |
+| `The host ended the session.` | The host left or closed the game. Go to the title screen for your own saves, or join again when they host. What you play on alone in the host's save is [not kept](#does-shared-progress-stay-in-my-save-after-i-disconnect). The game does not retry. |
 | `Turned away: the host took you out of the game` or `... banned you ...` | See the kick and ban rows above. |
 | High ping (over about 150 ms), others jump around | Distance or a slow line. With a VPN, try port forwarding instead. |
 | Others show as a fairy, or only as a name, not as Link | Their Link models are not in this game: close it and start it again with `Start Squadala`. If the chat says a mod is in the way, turn that mod off. |
@@ -666,6 +667,7 @@ After a refusal the game says `Turned away: <reason>` (on the title screen: `You
 | What you see | What to do |
 |---|---|
 | `Co-op stopped. You play on alone.` | Normal. **Host** or **Join** to play together again. |
+| `You are still in your friend's save. For your own saves go to the title screen: what you play here is not kept.` | You joined, and the save you play is the host's. Go to the title screen and load your own save. See [Does shared progress stay in my save after I disconnect?](#does-shared-progress-stay-in-my-save-after-i-disconnect) |
 | Shared items after leaving | See [Does shared progress stay in my save after I disconnect?](#does-shared-progress-stay-in-my-save-after-i-disconnect) |
 
 ### Still stuck
