@@ -359,6 +359,7 @@ struct Shared {
     std::atomic<bool> villain{false};
     std::atomic<bool> start_at_set{false};
     std::array<std::atomic<float>, 3> start_at{};
+    std::atomic<std::int32_t> start_life{0};  // the possessed enemy's life at the take (0: not known)
     std::atomic<bool> form_die_done{false};
     // The frame to the caller: the form left with Leave::form_dead, Link's lethal loss is due (ef::LethalLoss).
     std::atomic<bool> dead_loss{false};
@@ -380,6 +381,7 @@ void EndPossession(Shared& s) noexcept {
     s.skip_gate.store(false, std::memory_order_release);
     s.villain.store(false, std::memory_order_release);
     s.start_at_set.store(false, std::memory_order_release);
+    s.start_life.store(0, std::memory_order_release);
     s.press_held_until.store(0, std::memory_order_release);
 }
 
@@ -840,6 +842,8 @@ private:
             SayLeft(guest, now_ms);         // design-form-world-parity-0143 N3 (before the hand-back moves his word)
             HandHeartsBack(guest, now_ms);  // fix-form-hp-swap-0141: the form before (if any) gives Link his life
             hearts_.Reset();
+            possession_ = s.skip_gate.load(std::memory_order_acquire);
+            enemy_life_ = possession_ ? s.start_life.load(std::memory_order_acquire) : 0;
             taken_lost_said_ = 0;
             mirror_noted_ = 0;
             last_loss_ms_.reset();
@@ -1230,7 +1234,20 @@ private:
                 read_max = max;
             }
         }
-        if (read && read_max && !hearts_.Asked()) TakeLinkHearts(guest, value + 8, max_value + 8, read, read_max);
+        // Heroes vs Villains: a possession's life is the taken enemy's, never Link's. His hearts are not taken, so nothing
+        // is mirrored to him or handed back either (FormHearts never Asked).
+        if (possession_ && enemy_life_ > 0 && read && read_max && *read_max > 0) {
+            const std::int32_t life_now = std::min(enemy_life_, *read_max);
+            if (guest.Write(value + 8, &life_now, sizeof life_now)) {
+                Say("form life: the possessed enemy's own " + std::to_string(life_now) + " of " +
+                    std::to_string(*read_max) + " (Link's hearts are left alone)");
+                read = life_now;
+                enemy_life_ = 0;
+            }
+        }
+        if (!possession_ && read && read_max && !hearts_.Asked()) {
+            TakeLinkHearts(guest, value + 8, max_value + 8, read, read_max);
+        }
         if (read && read_max) {
             if (const auto again = hearts_.Keep(read_max, life_.Life())) {
                 guest.Write(max_value + 8, &again->max, sizeof again->max);
@@ -3058,6 +3075,8 @@ private:
     std::optional<std::array<float, 3>> made_at_;   // N3: where this form was first seen, and when
     std::uint64_t made_ms_ = 0;
     std::optional<std::int32_t> take_link_life_;    // N3: our Link's life at the take
+    bool possession_ = false;      // this form is a Heroes vs Villains possession (its life is the enemy's)
+    std::int32_t enemy_life_ = 0;  // the possessed enemy's life still to be written into the form (0: none)
     int tgt_frames_ = 0;                            // N5: frames hidden this form before the line
     bool tgt_said_ = false;
     static constexpr int kTgtWaitFrames = 30;
@@ -3388,7 +3407,7 @@ bool ChooseKind(std::string_view actor) noexcept {
     return false;
 }
 
-bool StartFor(std::string_view enemy, bool villain, const std::array<float, 3>* at) noexcept {
+bool StartFor(std::string_view enemy, bool villain, const std::array<float, 3>* at, std::int32_t life) noexcept {
     Shared& s = TheShared();
     if (s.on.load(std::memory_order_acquire)) {
         return false;
@@ -3399,6 +3418,7 @@ bool StartFor(std::string_view enemy, bool villain, const std::array<float, 3>* 
         for (std::size_t i = 0; i < 3; ++i) s.start_at[i].store((*at)[i], std::memory_order_release);
     }
     s.start_at_set.store(at != nullptr, std::memory_order_release);
+    s.start_life.store(life > 0 ? life : 0, std::memory_order_release);
     for (const ef::Kind& k : ef::kKinds) {
         if (k.enemy == enemy) {
             if (!ChooseKind(k.actor)) {
@@ -3893,6 +3913,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         w.downed = CoopDbno::OurState() != CoopDbno::State::up;
         // design-fix-496 F3: Link's lethal loss is owed: no start until it was given (dead_loss read first).
         w.dying = s.dead_loss.load() || s.loss_owed.load();
+        if (s.skip_gate.load(std::memory_order_acquire)) ef::PossessionWorld(w);
         return w;
     };
     // design-form-keep-over-load-0143 Phase 1: a kind owed again after a loading zone is taken by the start path a

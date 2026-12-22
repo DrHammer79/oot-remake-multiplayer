@@ -225,7 +225,9 @@ bool ChooseKind(std::string_view actor) noexcept;
 // Session's own start rules still apply (event, menu, downed, carried ...: it refuses with its line).
 // Step 3: `villain` makes the Villain variant (CoopFormVillain_<X>, CoopEnemyForms::VillainActor); `at` (none: our
 // Link's place) is where the form is made: the taken enemy's place.
-bool StartFor(std::string_view enemy, bool villain = false, const std::array<float, 3>* at = nullptr) noexcept;
+// `life`: the taken enemy's life, the form's from its first read on (0: the kind's own).
+bool StartFor(std::string_view enemy, bool villain = false, const std::array<float, 3>* at = nullptr,
+              std::int32_t life = 0) noexcept;
 // End the form that is on, as the forms button would; with none on, a possession's start asked by StartFor is taken
 // back (no form comes after a refused or ended take).
 void EndForm() noexcept;

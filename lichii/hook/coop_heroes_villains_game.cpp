@@ -548,7 +548,7 @@ private:
                 return Resume(main);
             }
             const std::array<float, 3> at = taken_->form_at;
-            if (!CoopEnemyFormsGame::StartFor(taken_->name, true, &at)) {
+            if (!CoopEnemyFormsGame::StartFor(taken_->name, true, &at, taken_->life)) {
                 Say("the Villain form was refused at once: " + taken_->name + " is put back");
             }
             taken_->since_ms = now;
