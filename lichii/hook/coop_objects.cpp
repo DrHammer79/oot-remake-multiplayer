@@ -8522,15 +8522,13 @@ private:
         ReaderGuest guest(r);
         s.hit_ours = CoopProjectiles::HitIsOurs(attacker, our_link_, CoopProjectiles::TheOwnShots(), CoopEvery::NowUs(),
                                                 SlotZeroPiece(guest, our_link_));
-        if (attacker == 0 && a != our_link_ && s.hit_record) {  // (its attacker went as it hit, or it had none)
+        if (attacker == 0) {
+            // An arrow goes away as it hits (lane 12-22: a guest's on Bongo Bongo's hand, 5 of 5), and HitAttacker names
+            // no actor going away. Ours only when the actor the hit still names is a shot of ours: never by its kind
+            // (another player's arrow can hit the same enemy in the same moment).
             const u64 named = CoopHitReplay::NamedLifeAttacker(
                 *life, [&r](std::uint64_t at, void* out, std::size_t size) { return r.Read(at, out, size); });
-            const std::uint64_t now_us = CoopEvery::NowUs();
-            const auto at = r.Get<std::array<float, 3>>(a + kActorPosition);
-            const bool theirs =
-                !at || CoopProjectiles::TheShotHits().Near(coop::protocol::Vec3{(*at)[0], (*at)[1], (*at)[2]}, now_us);
-            if (CoopStunStart::GoneHitIsOurs(named, (*s.hit_record)[CoopHitReplay::kRecStrength],
-                                             CoopProjectiles::TheOwnShots(), now_us, theirs)) {
+            if (CoopProjectiles::TheOwnShots().Was(named, CoopEvery::NowUs())) {
                 s.hit_ours = true;
                 attacker = named;
             }
