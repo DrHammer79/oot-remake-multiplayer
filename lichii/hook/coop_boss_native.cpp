@@ -1548,6 +1548,14 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
         EndStartHold(*e, "its own time, the game runs its asks");
         return false;
     }
+    if (e->lod_ran && node != 0 && ask_slot == addr::kLodSlot && !OwnerMainMove(*e)) {
+        // fix-enemy-verb233-cause-0153: its slot took its game's far-distance move and its owner has told no move of
+        // that slot to put over it (a state now with no change yet, or a last move of another slot): only its AI's
+        // next ask ends it, so the game runs that one, until the slot is read past it (LodRan).
+        NoteGameAsk(*e, request);
+        e->own_last_verb[ask_slot] = ask_verb;
+        return false;
+    }
     // fix-enemy-move-not-taken-0141: the owner's next move for this slot was answered busy last frame because this
     // same repeat (let through below) took the slot first; it goes in again this frame, so the repeat waits (answered
     // taken, as every other own ask of a copy) and the slot is free for it.
@@ -1664,8 +1672,8 @@ void Table::NoteLodAsk(Entry& e) {
         ++counts_.lod_asks_ours;
     } else {
         ++counts_.lod_asks_copy;
-        e.lod_ran = true;
     }
+    e.lod_ran = true;  // (an enemy of ours too: read only once it is a copy, whose slot may still run it)
     if (std::find(lod_kinds_.begin(), lod_kinds_.end(), e.name) == lod_kinds_.end()) {
         lod_kinds_.push_back(e.name);
         Note(e.name + ": its far-distance move (ModelOnlyLOD, verb " + std::to_string(addr::kVerbModelOnlyLod) +
@@ -1906,24 +1914,29 @@ void Table::QueueMoveNow(Entry& e) {
     e.due.push_back(std::move(d));
 }
 
+bool Table::OwnerMainMove(const Entry& e) {
+    return e.wanted && e.wanted->action && e.wanted->action->slot == addr::kLodSlot;
+}
+
 bool Table::LodRan(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
     // fix-enemy-verb233-cause-0153: our game showed the copy as a far model: its own request took slot 0, over the
     // owner's move put there. Nothing in the game ends that move but the AI's next one, and a copy's AI is answered by
     // us: so the owner's move goes in again, once per such request, when the slot is read running it. Until the BSA
     // update applies the request (kRecordTookRequest) the slot still shows the move before: not judged.
-    constexpr std::int32_t kSlot = 0;  // (the slot of the game's one request, main+0x4e29170)
-    if (e.put_action->slot != kSlot) {
-        e.lod_ran = false;
-        return false;
+    // With no owner's move of that slot to put, its AI's own ask ends it (OnActionVerb): only watched here.
+    const bool owners = OwnerMainMove(e);
+    if (TookRequestSinceUpdate(guest, bsa, addr::kLodSlot).value_or(false)) {
+        return owners;
     }
-    if (TookRequestSinceUpdate(guest, bsa, kSlot).value_or(false)) {
-        return true;
-    }
-    e.lod_ran = false;
     std::int32_t runs = -1;
-    if (!guest.Read(addr::ActionVerbAt(bsa, kSlot), &runs, sizeof runs) || runs != addr::kVerbModelOnlyLod) {
+    if (!guest.Read(addr::ActionVerbAt(bsa, addr::kLodSlot), &runs, sizeof runs) || runs != addr::kVerbModelOnlyLod) {
+        e.lod_ran = false;
         return false;  // (another move is in already)
     }
+    if (!owners) {
+        return false;
+    }
+    e.lod_ran = false;
     e.put_taken = false;  // (its body left it: a busy answer is the heal's, as any put move's)
     ++counts_.wake_lod_asks;
     Stream(e, "its slot ran its game's far-distance move: the owner's move (verb " +
@@ -3410,7 +3423,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
     }
     const bool put_now = e.due.empty() && actions_on_ && e.wanted->action && e.put_action &&
                          *e.put_action == *e.wanted->action;
-    if (put_now && e.lod_ran && LodRan(guest, bsa, e)) {
+    if (e.lod_ran && (put_now || !OwnerMainMove(e)) && LodRan(guest, bsa, e)) {
         // fix-enemy-verb233-cause-0153: its slot holds its game's far-distance move: nothing to judge or heal yet.
     } else if (put_now && !e.put_taken) {
         // B3 (design-b3-skulltula 3.3): the owner's move was put in but not taken (a busy slot, a refusal) and no

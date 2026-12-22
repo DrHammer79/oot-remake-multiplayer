@@ -128,6 +128,7 @@ inline constexpr std::uint32_t kActionVerbCount = 282;
 // starts to show the actor as a model only (actor +0x6a4 bit 18), for its own Link's distance and view. It clears the
 // slot-0 record's took-request bit first, so its ask always goes in. Leaving it asks nothing: the AI's next move does.
 inline constexpr std::int32_t kVerbModelOnlyLod = 233;
+inline constexpr std::int32_t kLodSlot = 0;  // that request's action slot
 inline constexpr std::uint64_t kAttributeAttack = 1u << 0;
 // Where action slot `slot`'s verb is, and where the attribute bits of action verb `verb` are. A verb outside 0..281
 // (an empty slot) maps to the first entry, exactly as main+0x507be0 does (its csel picks the table's start), so our
@@ -1616,14 +1617,16 @@ private:
         std::optional<float> apart;
         SleepRead sleep;  // build-enemy-copy-awake-p0a-0145 (the line)
         bool slept = false;
-        // fix-enemy-verb233-cause-0153: copy: its own game asked its far-distance move (addr::kVerbModelOnlyLod) and
-        // its slot has not been read past it yet: the owner's move is asked again once it runs it (LodRan).
+        // fix-enemy-verb233-cause-0153: its own game asked its far-distance move (addr::kVerbModelOnlyLod) and its slot
+        // has not been read past it yet. A copy: the owner's move is asked again once it runs it (LodRan); with no
+        // owner's move of that slot its AI's own ask runs (OnActionVerb).
         bool lod_ran = false;
     };
     void NoteLodAsk(Entry& e);  // fix-enemy-verb233-cause-0153: the game's far-distance move, its own (OnActionVerb)
     // The same, StepOne: whether the owner's put move waits for that move (its request not applied yet, or the owner's
     // move queued again because the slot runs it).
     bool LodRan(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e);
+    static bool OwnerMainMove(const Entry& e);  // the owner's move now is one of that move's slot (addr::kLodSlot)
     static void QueueMoveNow(Entry& e);  // the owner's move now, in its variation and places, at the queue's end
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
     void CopyAsleep(Entry& e);  // build-enemy-copy-asleep-0145: a copy our game does not update: nothing asked (StepOne)
