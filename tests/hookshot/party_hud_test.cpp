@@ -1735,3 +1735,56 @@ TEST_CASE("party health bar: a fill the lookup does not list comes from the bar'
     CHECK(game.frames[part(1) + 0x200] == doctest::Approx(75.0f));
     CHECK_FALSE(game.Shown(HeartName(1, 0)));
 }
+
+TEST_CASE("party health bar: a player gone while the same HUD layout was away leaves no lit bar") {
+    for (const bool bars_after : {true, false}) {
+        FakeGame game;
+        game.Hud();
+        party::Hud hud;
+        hud.ShowBars(true);
+        REQUIRE(hud.Step(game, {{"Saria", Quarters(20, 20)}, {"Ruto", Quarters(12, 12)}}, 0.15));
+        REQUIRE(game.Shown("Pa_CoopBar_1"));
+        game.Hud(0);   // (a scene load: the HUD away, then the same layout again)
+        CHECK_FALSE(hud.Step(game, {}, 0.15));
+        game.Hud();
+        hud.ShowBars(bars_after);
+        REQUIRE(hud.Step(game, {{"Saria", Quarters(20, 20)}}, 0.15));
+        CHECK(game.Shown("Pa_CoopBar_0") == bars_after);
+        CHECK_FALSE(game.Shown("Pa_CoopBar_1"));
+        game.Hud(0);
+        CHECK_FALSE(hud.Step(game, {}, 0.15));
+        game.Hud();
+        REQUIRE(hud.Step(game, {}, 0.15));   // (alone again)
+        CHECK_FALSE(game.Shown("Pa_CoopBar_0"));
+        CHECK_FALSE(game.Shown("Pa_CoopBar_1"));
+    }
+}
+
+TEST_CASE("party hud: an enemy gone while the same HUD layout was away leaves no lit enemy hearts") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    const party::Foe foe{Quarters(8, 8), 1, 7};
+    REQUIRE(hud.Step(game, {}, 0.15, nullptr, 0, {}, &foe));
+    REQUIRE(game.Shown(FoeHeartName(0)));
+    game.Hud(0);
+    CHECK_FALSE(hud.Step(game, {}, 0.15));
+    game.Hud();
+    REQUIRE(hud.Step(game, {}, 0.15));
+    CHECK_FALSE(game.Shown(FoeHeartName(0)));
+}
+
+TEST_CASE("party health bar: a player whose life is not known yet shows the name alone, not an empty bar") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    hud.ShowBars(true);
+    REQUIRE(hud.Step(game, {{"Saria", {}}, {"Ruto", Quarters(12, 12)}}, 0.15));
+    CHECK(game.Shown("Pa_CoopName_0"));
+    CHECK_FALSE(game.Shown("Pa_CoopBar_0"));
+    CHECK(game.Where("Pa_CoopBar_1") == party::BarAt(party::TopFrom(0.15) - party::BlockHeight(0)));
+    REQUIRE(hud.Step(game, {{"Saria", Quarters(4, 12)}, {"Ruto", Quarters(12, 12)}}, 0.15));   // (it came)
+    CHECK(game.Shown("Pa_CoopBar_0"));
+    REQUIRE(hud.Step(game, {{"Saria", {}}, {"Ruto", Quarters(12, 12)}}, 0.15));
+    CHECK_FALSE(game.Shown("Pa_CoopBar_0"));
+}

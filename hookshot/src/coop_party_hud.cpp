@@ -315,6 +315,9 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     gauges_ = {};
     glows_ = {};
     labels_ = {};
+    // What was lit may still be: the same layout can come back after a load. Put out by the next Step, foe or player or not.
+    foe_left_ = foe_left_ || foe_lit_;
+    bars_left_ = bars_left_ || bars_lit_;
     foe_looked_ = foe_found_ = foe_lit_ = false;   // (the enemy hearts' set: looked for at the first foe on this layout)
     bar_ = {};
     bars_looked_ = bars_found_ = bars_lit_ = false;   // (the bars: at the first player with Party health on Bar)
@@ -1195,7 +1198,11 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     } else {
         Hide(game, labels_[kSelf]);
     }
-    if (bars_ && !blocks.empty() && !bars_looked_) FindBars(game, log);
+    if (((bars_ && !blocks.empty()) || bars_left_) && !bars_looked_) FindBars(game, log);
+    if (bars_left_) {   // (lit before the layout was found again: all out, the shown ones lit again below)
+        for (Bar& bar : bar_) Light(game, bar.pane, bar.lit, bar.alpha, 0.0f);
+        bars_left_ = false;
+    }
     const bool bars = bars_ && bars_found_;
     if (!bars && bars_lit_) {   // (switched back to Hearts)
         for (Bar& bar : bar_) HideBar(game, bar);
@@ -1203,7 +1210,7 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     }
     std::vector<float> heights;
     for (const Block& b : blocks) {
-        const bool as_bar = bars && heights.size() < static_cast<std::size_t>(slots_);
+        const bool as_bar = bars && !b.hearts.empty() && heights.size() < static_cast<std::size_t>(slots_);
         heights.push_back(as_bar ? BarBlockHeight() : BlockHeight(PlanHearts(b.hearts).hearts));
     }
     // The pack's slots first, then a run-time gauge for each player past them (R2/R3).
@@ -1213,14 +1220,15 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     // blocks whatever their number; an older pack without it: not shown (foe_shown() false, the caller logs
     // `hide no-part`). No foe: nothing looked for or called, but hiding what a foe showed.
     const bool want_foe = foe != nullptr && !foe->hearts.empty();
-    if (want_foe && !foe_looked_) FindFoe(game, log);
+    if ((want_foe || foe_left_) && !foe_looked_) FindFoe(game, log);
     if (want_foe && foe_found_) {
         StepFoe(game, *foe, now_ms);
         foe_shown_ = foe_lit_ = true;
-    } else if (foe_lit_) {
+    } else if (foe_lit_ || foe_left_) {
         HideFoe(game);
         foe_lit_ = false;
     }
+    foe_left_ = false;
     for (int s = 0; s < kSlots; ++s) {
         auto& hearts = hearts_[static_cast<std::size_t>(s)];
         Pane& gauge = gauges_[static_cast<std::size_t>(s)];
@@ -1260,6 +1268,11 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
             glow = {};
             for (Pane& p : hearts) Hide(game, p);
             Hide(game, gauge);
+            if (b.hearts.empty()) {   // (life not known yet: the name alone, as with hearts; an empty bar would say down)
+                HideBar(game, bar_[static_cast<std::size_t>(s)]);
+                top -= BlockHeight(0);
+                continue;
+            }
             ShowBar(game, bar_[static_cast<std::size_t>(s)], b.hearts, top, alpha);
             bars_lit_ = true;
             cover_right_ = std::max(cover_right_, BarRight());
