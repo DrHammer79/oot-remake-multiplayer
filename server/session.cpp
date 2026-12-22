@@ -747,6 +747,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   if (c.rejoin_claim) {   // (in: its old place's token is spent, the new one below)
     std::erase_if(departed_, [&](const Departed& d) { return same_proof(d.token, *c.rejoin_claim); });
   }
+  const HvWho hv_who_joins = hv_who(c, c.rejoin_claim);
   c.rejoin_claim.reset();
   c.rejoin_token = random_nonce();
   send(id, kChannelSession, RejoinToken{c.rejoin_token});
@@ -767,8 +768,8 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   if (party_wait_) send(id, kChannelSession, PartyWaitMode{party_wait_set_by_, party_wait_});
   // Down but not out: told at join, on or off (a game starts with it off).
   send(id, kChannelSession, dbno_);
-  // Heroes vs Villains: a Hero; the sides and the round, with the mode on.
-  hv_send(hv_.join(c.number, now_us));
+  // Heroes vs Villains: a Hero, or the Villain it was when it left this match; the sides and the round, with the mode on.
+  hv_send(hv_.join(c.number, now_us, hv_who_joins));
   // The setup (design-hv-setup-menu-0144): a started one's stage, and the check with this player in.
   if (hv_.stage() == HvStage::started) {
     send(id, kChannelSession, hv_setup_message());
@@ -6692,6 +6693,14 @@ void Session::refuse(ConnectionId id, Connection& c, RefuseReason reason,
       (why.empty() ? std::string() : ": " + why));
 }
 
+HvWho Session::hv_who(const Connection& c, const std::optional<RejoinTokenBytes>& token) {
+  HvWho who;
+  if (c.parent) return who;
+  if (c.player_key) who.push_back("k" + std::string(c.player_key->begin(), c.player_key->end()));
+  if (token) who.push_back("t" + std::string(token->begin(), token->end()));
+  return who;
+}
+
 void Session::disconnected(ConnectionId id, std::uint64_t now_us, const std::string& link) {
   auto it = connections_.find(id);
   if (it == connections_.end()) return;
@@ -6746,7 +6755,8 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   // A local player's own game knows it left (it asked, or it left itself).
   send_to_others(game, kChannelSession, PlayerLeft{c.number, reason});
   // Heroes vs Villains: its possession released (the owner lock goes before its objects are handed on).
-  hv_send(hv_.leave(c.number, now_us));
+  // One the host put out keeps no side for later.
+  hv_send(hv_.leave(c.number, now_us, reason == LeaveReason::kicked ? HvWho{} : hv_who(c, c.rejoin_token)));
   hv_recheck(now_us);
   // After PLAYER_LEFT, so the others learn the owner left before the new
   // owner is announced; the leaver is out of connections_ by now.
