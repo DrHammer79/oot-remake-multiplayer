@@ -466,6 +466,7 @@ struct World {
             g_group_save = g_own_race = g_race_now = g_ended = g_live = g_over_now = g_use = false;
             g_set_read = g_set_applied = true, g_mp_saves = false, g_list_stale = g_restage_due = false;
             g_race_dir.clear(), g_playthroughs.reset(), g_playthrough_slot.reset(), g_playthrough_new = false;
+            g_tagged_now = false, g_held_tag.reset(), g_held_dir.clear();
             ResetTrip();
             NoteTitleScreen(false);
         }
@@ -2334,4 +2335,167 @@ TEST_CASE("fix-trial-title-answered-stuck-0144: guest in phase 1-2 at the host's
     CHECK(g.presses == presses);
     CHECK(save::is_coop_dir(g.mounted));
     CHECK_FALSE(g.Said("did not reach the title"));
+}
+
+// design-rehost-newer-save-0153 phase 1: a guest's played-on co-op copy is kept before a join takes it out.
+namespace {
+constexpr const char* kGroupGame = "0123456789abcdef";
+void HostTells(const char* id) {   // (the host's game id, sent before its save)
+    CoopGoldMode::OnHostSettings({proto::ModSetting{std::string(CoopGoldMode::kModId), std::string(CoopGoldMode::kGameKey), id}});
+}
+bool SaidKept() {
+    bool said = false;
+    for (std::string l = CoopSave::TakeNotice(); !l.empty(); l = CoopSave::TakeNotice()) {
+        said = said || l.find("is kept on this PC") != std::string::npos;
+    }
+    return said;
+}
+// A guest of the host's game, its file loaded in the co-op folder.
+void PlayAsGuest(World& w) {
+    w.StartServer();
+    w.AddPeer("host").save_mark = 300;
+    w.game.GoTitle();
+    w.Join();
+    HostTells(kGroupGame);
+    REQUIRE(w.Until([&] { return w.game.mounted == save::coop_dir_of(w.game.own); }));
+    w.game.Load();
+    REQUIRE(w.game.loaded_mark == 300);
+    w.Frames(5);
+}
+void HostGone(World& w) {
+    w.us.reset();
+    w.peers.clear();
+    w.server.reset();
+    w.Frames(5);
+}
+}  // namespace
+
+TEST_CASE("rehost-newer-save p1: a guest's played-on copy is kept at the next join, once, and said") {
+    World w("coop_group_saves_guest");
+    Here here(w);
+    Game& g = w.game;
+    const fs::path store = w.dir / "gold-race" / "group-saves";
+    PlayAsGuest(w);
+    const auto own_before = Tree(g.own);
+    CHECK(save::load_group_tag(g.mounted)->game == kGroupGame);
+    CHECK_FALSE(fs::exists(store));   // (the first join found nothing to keep)
+
+    SUBCASE("played on: kept at the next join") {
+        g.mark = 301;
+        g.Autosave();
+        // (the game was closed there: a new start on its own folder, nothing of the session left)
+        HostGone(w);
+        g.GoTitle();
+        w.Frames(3);
+        CHECK(g.mounted == g.own);
+        SaidKept();
+        w.StartServer();
+        w.AddPeer("host").save_mark = 300;
+        w.Join();
+        HostTells(kGroupGame);
+        REQUIRE(w.Until([&] { return g.mounted == save::coop_dir_of(g.own); }));
+        const auto kept = save::kept_saves(store, kGroupGame);
+        REQUIRE(kept.size() == 1);
+        CHECK(MarkOfSlot(kept[0].dir) == 301);
+        CHECK(MarkOfSlot(g.mounted / "slot_00") == 300);   // (the join goes on as before)
+        CHECK(SaidKept());
+    }
+    SUBCASE("not played on: nothing kept, nothing said") {
+        HostGone(w);
+        g.GoTitle();
+        w.StartServer();
+        w.AddPeer("host").save_mark = 300;
+        w.Join();
+        HostTells(kGroupGame);
+        REQUIRE(w.Until([&] { return g.mounted == save::coop_dir_of(g.own); }));
+        CHECK_FALSE(fs::exists(store));
+        CHECK_FALSE(SaidKept());
+    }
+    SUBCASE("back on the title in the session (its own Resync): kept, not said") {
+        g.mark = 301;
+        g.Autosave();
+        SaidKept();
+        g.GoTitle();
+        REQUIRE(w.Until([&] { return !save::kept_saves(store, kGroupGame).empty(); }));
+        w.Frames(10);
+        CHECK(MarkOfSlot(save::kept_saves(store, kGroupGame)[0].dir) == 301);
+        CHECK_FALSE(save::kept_saves(store, kGroupGame)[0].tag.led());
+        CHECK_FALSE(SaidKept());
+    }
+    CHECK(Tree(g.own) == own_before);
+}
+
+TEST_CASE("rehost-newer-save p1: played on without the host, then a join with that file loaded") {
+    World w("coop_group_saves_led");
+    Here here(w);
+    Game& g = w.game;
+    const fs::path store = w.dir / "gold-race" / "group-saves";
+    PlayAsGuest(w);
+    const fs::path coop = g.mounted;
+    HostGone(w);
+    REQUIRE(save::load_group_tag(coop));
+    CHECK(save::load_group_tag(coop)->led_ms.has_value());
+    g.mark = 350;
+    g.Autosave();
+    SaidKept();
+    w.StartServer();
+    w.AddPeer("host").save_mark = 300;
+    w.Join();
+    // Kept at once: the host's older state goes into the game now, and its next autosave would be the newest slot.
+    auto kept = save::kept_saves(store, kGroupGame);
+    REQUIRE(kept.size() == 1);
+    CHECK(kept[0].tag.led());
+    CHECK(MarkOfSlot(kept[0].dir) == 350);
+    CHECK(SaidKept());
+    CHECK_FALSE(save::load_group_tag(coop));   // (which game this session plays is not known yet)
+
+    SUBCASE("the same game: later copies are the group's, never in the led one's place") {
+        HostTells(kGroupGame);
+        w.Frames(3);
+        REQUIRE(save::load_group_tag(coop));
+        CHECK_FALSE(save::load_group_tag(coop)->led_ms.has_value());
+        g.mark = 310;
+        g.Autosave();
+        g.GoTitle();
+        REQUIRE(w.Until([&] { return MarkOfSlot(coop / "slot_00") == 300 && g.mounted == coop && CoopSave::HostSaveReady(); }));
+        kept = save::kept_saves(store, kGroupGame);
+        REQUIRE(kept.size() == 2);
+        CHECK(MarkOfSlot(kept[0].dir) == 310);
+        CHECK_FALSE(kept[0].tag.led());
+        CHECK(MarkOfSlot(kept[1].dir) == 350);
+    }
+    SUBCASE("another game: what is saved from now on is not this game's") {
+        HostTells("fedcba9876543210");
+        w.Frames(3);
+        CHECK_FALSE(save::load_group_tag(coop));
+        g.mark = 310;
+        g.Autosave();
+        g.GoTitle();
+        REQUIRE(w.Until([&] { return MarkOfSlot(coop / "slot_00") == 300 && g.mounted == coop && CoopSave::HostSaveReady(); }));
+        CHECK(save::kept_saves(store, kGroupGame).size() == 1);
+        CHECK(save::kept_saves(store, "fedcba9876543210").empty());
+        CHECK(save::load_group_tag(coop)->game == "fedcba9876543210");
+    }
+}
+
+TEST_CASE("rehost-newer-save p1: solo and a host of its own saves never touch the store") {
+    World w("coop_group_saves_solo");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(5);
+    g.GoTitle();
+    w.Frames(5);
+    g.Load();
+    w.Frames(5);
+    g.Autosave();
+    w.StartServer();
+    w.Join();
+    REQUIRE(w.WeHost());
+    w.Frames(5);
+    HostGone(w);
+    g.GoTitle();
+    w.Frames(5);
+    CHECK_FALSE(fs::exists(w.dir / "gold-race" / "group-saves"));
+    CHECK_FALSE(fs::exists(g.own / std::string(save::kGroupTagFile)));
+    CHECK_FALSE(fs::exists(save::coop_dir_of(g.own)));
 }

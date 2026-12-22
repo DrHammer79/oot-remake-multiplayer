@@ -31,6 +31,7 @@
 #include "coop_boundary.h"
 #include "coop_every.h"
 #include "coop_gold_mode.h"
+#include "coop_mod_share.h"
 #include "coop_own_record.h"
 #include "coop_rogue_run.h"
 
@@ -158,6 +159,15 @@ std::pair<fs::path, fs::path> g_newer_told;
 // H10, the host: it plays a file and its slot is not known, since then (the save folder's clock); no guess is sent.
 std::optional<fs::file_time_type> g_slot_unknown_since;
 bool g_guess_logged = false;
+// design-rehost-newer-save-0153 phase 1, a guest: its played-on co-op copies are kept (KeepGroupLocked).
+// g_tagged_now: this session wrote the co-op folder's slots, so a copy kept from them needs no chat line. g_held_tag: a
+// session joined with the co-op folder's file loaded: the tag is put back once the session says it plays that game
+// (HeldTagLocked); in another game the slots saved from then on are not the tag's.
+bool g_tagged_now = false;
+std::optional<save::GroupTag> g_held_tag;
+fs::path g_held_dir;
+// The chat line for a kept copy (off: the log only, for a release without the offer to the host, phases 2 to 4).
+constexpr bool kKeptSaveLine = true;
 
 // An environment variable's text ("" when unset).
 std::string EnvText(const char* name) {
@@ -210,6 +220,9 @@ void PendingFrame();
 std::string ResyncHeldLocked();   // (below, by Resync: why the Resync row is held off)
 bool SaveComingLocked();          // (below: a transfer of the host's save is on its way)
 void AskAtTitle();
+void KeepGroupLocked(const fs::path& dir);   // (below, by WriteSlotTo: a guest's co-op copy kept before it goes)
+void HoldTagLocked(const fs::path& dir);
+void LedLocked();
 
 // Under g_mutex: a Trial of Courage trip holds the save folder (TripHold).
 bool TripHeldLocked() { return g_trip != TripHold::none; }
@@ -235,6 +248,8 @@ void DecideInGame(coop::net::Client& client) {
     g_ended = false;
     g_own_race = !client.is_host() && client.race();
     g_race_dir.clear();
+    g_tagged_now = false;
+    if (g_group_save) LedLocked();
     if (client.is_host()) {
         g_use = false;
         g_guest = save::GuestSession{};   // (an earlier session's host's save, still waiting: not this game's)
@@ -256,6 +271,9 @@ void DecideInGame(coop::net::Client& client) {
         if (g_own_race) Say(std::string(save::GuestNotices::kRaceOwn));
         return;
     }
+    // (the co-op folder's file loaded: this host's state goes into the game now, so the copy as it was is kept first)
+    KeepGroupLocked(StoryDirLocked());
+    HoldTagLocked(StoryDirLocked());
     AskAtTitle();
     LOG_INFO(Core, "coop: save: a guest that joined with a file loaded: asking the host for its save; it is written "
                    "to {} and switched to on the title's menu, the game played now keeps {}",
@@ -309,6 +327,7 @@ void OverLocked() {
         g_own_race = false;
         LOG_INFO(Core, "coop: save: the session is over: the next one chooses the save folder again");
     } else if (g_decided) {
+        if (!g_ended) LedLocked();   // (what the game saves in the co-op folder from now on is played on without the host)
         g_ended = true;   // (a file is loaded: the choice is kept for the title, or for a rejoin)
     }
 }
@@ -378,6 +397,9 @@ void SwitchFrame(coop::net::Client& client) {
         g_decided_client = &client;
         g_decided_host = connected && client.is_host();
         g_group_save = g_decided_host && save::keeps_group_save(save::is_coop_dir(g_dir), OthersIn(client));
+        g_tagged_now = false;
+        g_held_tag.reset();
+        if (g_group_save) LedLocked();
         // Both sides start on the game's own folder: a guest moves to the co-op one only once the host's save is
         // whole in it (PendingFrame), never onto an empty one. A new host with others staying keeps the group's save.
         const fs::path own = save::own_dir_of(g_dir);   // (the co-op or the trial folder's own; else g_dir)
@@ -392,6 +414,7 @@ void SwitchFrame(coop::net::Client& client) {
         g_use = choice == save::FolderChoice::coop;
         if (g_use) {
             g_pending = save::coop_dir_of(own);
+            KeepGroupLocked(g_pending);
             // Empty until the host's save comes: an older host's save there must not be the one loaded.
             if (const int n = save::clear_coop_slots(g_pending); n > 0) {
                 LOG_INFO(Core, "coop: save: {} older slot(s) taken out of {}", n, g_pending.string());
@@ -430,6 +453,7 @@ void PendingFrame() {
             g_use = false;
             return;
         }
+        KeepGroupLocked(g_pending);
         if (const int n = save::clear_coop_slots(g_pending); n > 0) {
             LOG_INFO(Core, "coop: save: {} older slot(s) taken out of {}", n, g_pending.string());
         }
@@ -595,6 +619,90 @@ save::SaveSlot OwnGoldLocked(const save::SaveSlot& slot_in, bool& race_kept) {
     return slot;
 }
 
+// Under g_mutex: the co-op copies' store, beside each player's races and own values.
+fs::path GroupStoreLocked() {
+    const fs::path race_dir = CoopGoldMode::RaceDir();
+    return race_dir.empty() ? fs::path() : race_dir / "group-saves";
+}
+
+// Under g_mutex, in front of everything that takes the co-op folder's slots out or writes over them, and when a session
+// begins with its file loaded: the copy our game saved into is kept (save::keep_group_save). A failure is logged and the
+// join goes on. Said for a copy of an earlier session, or one saved while this game led the group.
+void KeepGroupLocked(const fs::path& dir) {
+    const auto kept = save::keep_group_save(dir, GroupStoreLocked());
+    switch (kept.what) {
+    case save::KeepResult::What::nothing:
+        return;
+    case save::KeepResult::What::already:
+        LOG_INFO(Core, "coop: save: our newer save of this game is kept already");
+        return;
+    case save::KeepResult::What::failed:
+        LOG_WARNING(Core, "coop: save: our newer save of this game could not be kept: {}", kept.why);
+        return;
+    case save::KeepResult::What::kept:
+        break;
+    }
+    LOG_INFO(Core, "coop: save: our newer save of this game kept (saved {} min after the host's file{})",
+             kept.after.count() / 60, kept.led ? ", without that host" : "");
+    if (kKeptSaveLine && (kept.led || !g_tagged_now)) Say(save::kept_save_line(kept));
+}
+
+// Under g_mutex: this game goes on in the co-op folder without the host it came from (it hosts the group's save, or the
+// session ended with a file loaded): what it saves there is the group's newest progress, kept before other copies.
+void LedLocked() {
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch());
+    if (save::mark_group_led(StoryDirLocked(), now.count())) {
+        LOG_INFO(Core, "coop: save: this game goes on with the group's save without its host");
+    }
+}
+
+// Under g_mutex: a session joined with the co-op folder's file loaded: its game is not known yet, so the slots go
+// without a tag until it is (HeldTagLocked). Led no more: from here the new host's state is in them.
+void HoldTagLocked(const fs::path& dir) {
+    g_held_tag.reset();
+    if (!save::is_coop_dir(dir)) return;
+    g_held_tag = save::load_group_tag(dir);
+    if (!g_held_tag) return;
+    g_held_tag->led_ms.reset();
+    g_held_dir = dir;
+    save::drop_group_tag(dir);
+}
+
+// Under g_mutex, each frame of a guest: the held tag goes back when the session plays its game, else it is gone.
+void HeldTagLocked() {
+    if (!g_held_tag) return;
+    const std::string game = CoopGoldMode::RaceId();
+    if (game.empty()) return;
+    const auto tag = *std::exchange(g_held_tag, std::nullopt);
+    if (tag.game != game) return;
+    if (!save::put_group_tag(g_held_dir, tag)) {
+        LOG_WARNING(Core, "coop: save: the co-op copy's tag could not be put back: it will not be kept");
+    }
+}
+
+// Under g_mutex: the slots just written into a co-op folder are the game `game_id`, from the host's file `host_slot`.
+void TagGroupLocked(const fs::path& dir, const save::SaveSlot& host_slot, const std::string& game_id) {
+    g_tagged_now = true;
+    if (game_id.empty()) return;   // (an older host: which game this is is not known)
+    save::GroupTag tag;
+    tag.game = game_id;
+    tag.base = save::crc32(save::pack(host_slot));
+    tag.gold_own = CoopGoldMode::NotShared();
+    const auto seeds = CoopModShare::HelloSeeds();
+    tag.seeds = !seeds ? "?" : "";
+    if (seeds) {
+        for (const auto& s : *seeds) {
+            if (!tag.seeds.empty()) tag.seeds += ',';
+            tag.seeds += s.id + ":";
+            for (const auto b : s.hash) tag.seeds += fmt::format("{:02x}", b);
+        }
+    }
+    if (!save::write_group_tag(dir, tag)) {
+        LOG_WARNING(Core, "coop: save: the co-op copy could not be tagged: it will not be kept at the next join");
+    }
+}
+
 // Under g_mutex: the host's slot written whole into the co-op folder `dir`.
 // `played_from`: the game already plays from `dir` (else Success is said once it is switched to: PendingFrame).
 save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in, bool played_from) {
@@ -608,6 +716,9 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
     const fs::path race_dir = CoopGoldMode::RaceDir();
     const save::OwnSource source{race_dir.empty() ? fs::path() : race_dir / "own-values", game_id};
     save::OwnApplied applied;
+    KeepGroupLocked(dir);   // (the emulator, and a join with a file of our own loaded, never emptied the folder before)
+    save::drop_group_tag(dir);
+    g_held_tag.reset();
     const auto result = save::write_coop_save(dir, slot, save::own_dir_of(dir), source, &applied, [](std::vector<std::uint8_t>& bytes) {
         static bool said_inline = false;   // (row 519 3.5: once a run, how many of the list a real save holds inline)
         if (const auto extras = save::extra_own_values(); !extras.empty() && !std::exchange(said_inline, true)) {
@@ -630,6 +741,7 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
         }
         g_guest.ready = true;
         LOG_INFO(Core, "coop: save: the host's save written to {}", dir.string());
+        TagGroupLocked(dir, slot_in, game_id);
         CoopOwnRecord::OnWritten(dir.string(), game_id, source.records_dir);
         // (design-join-host-items-0143: never the id in a log line)
         if (applied.adopted) {
@@ -1610,6 +1722,7 @@ void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
     }
     if (!client.is_host()) {
         g_outbox.clear();
+        HeldTagLocked();
         // A transfer that stopped part way (a part lost): said once; the guest
         // asks again (save::reask_due), and the host's next send starts again.
         if (!g_guest.said_stuck && g_guest.assembler.received() != 0 &&

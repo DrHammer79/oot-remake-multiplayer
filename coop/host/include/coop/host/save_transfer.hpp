@@ -744,7 +744,65 @@ class GuestNotices {
 // switching to it must not find an older host's save and load that). The guest's own values are kept first
 // (keep_own_values, row 249). Refuses a folder that is not a co-op one.
 // Returns the folders removed, or -1.
+// The group tag (below) goes with the slots it names.
 int clear_coop_slots(const std::filesystem::path& coop_dir);
+
+// design-rehost-newer-save-0153 phase 1: a guest's co-op copy its game saved into is never lost to the next join. Beside
+// the slots of a co-op folder lies a small tag (kGroupTagFile) that says which game they are and what they started
+// from; before the slots are taken out or written over, a copy played on since is kept whole in a store on this PC,
+// `store`/<game id>/<crc>/ (gold-race/group-saves) with its tag. Nothing is merged and no slot of a player is touched.
+inline constexpr std::string_view kGroupTagFile = "coop-group-save.txt";
+struct GroupTag {
+  std::string game;                // the session's game id (16 lower hex)
+  std::uint32_t base = 0;          // CRC-32 of the host's packed slot the copy started from
+  std::uint32_t wrote = 0;         // CRC-32 of the packed slot as written here (own values in): unchanged = not played on
+  std::int64_t written_ms = 0;     // that slot's own write time, ms since 1970 on this PC's clock
+  std::optional<std::int64_t> led_ms;  // since when this game goes on in the folder without that host; none: it did not
+  std::string seeds = "-";         // the randomizer seeds played ("-": none, "?": not known then); no spaces
+  bool gold_own = false;           // Gold Skulltulas Not shared: the copy holds this player's own race
+  std::int64_t saved_ms = 0;       // a kept copy: when the game last saved it (0 in a co-op folder)
+  bool led() const { return led_ms && saved_ms > *led_ms; }   // a kept copy: saved while this game led the group
+  bool operator==(const GroupTag&) const = default;
+};
+std::string group_tag_text(const GroupTag& tag);
+std::optional<GroupTag> parse_group_tag(std::string_view text);   // nothing for a damaged one
+std::optional<GroupTag> load_group_tag(const std::filesystem::path& dir);
+// The tag of the slots just written into a co-op folder: `tag` with wrote and written_ms read from the newest slot.
+bool write_group_tag(const std::filesystem::path& coop_dir, GroupTag tag);
+// A tag put back as it is (its slots were not written anew).
+bool put_group_tag(const std::filesystem::path& coop_dir, const GroupTag& tag);
+// The tag taken away: before other slots are written (a cut in between leaves slots with no tag, never another game's).
+void drop_group_tag(const std::filesystem::path& coop_dir);
+// This game goes on in the co-op folder without the host it came from (it hosts the group's save, or the session ended
+// with a file loaded), from `now_ms` on. True when the tag was changed (no tag, or led already: nothing).
+bool mark_group_led(const std::filesystem::path& coop_dir, std::int64_t now_ms);
+
+inline constexpr std::size_t kKeptLed = 3;     // per game: the last ones saved while this game led the group ...
+inline constexpr std::size_t kKeptOther = 1;   // ... and the newest other one, which never displaces a led one
+inline constexpr std::size_t kKeptGames = 8;   // games in the store; the one saved longest ago goes
+struct KeptSave {
+  std::filesystem::path dir;   // progress.sav, caption.sav and the tag
+  GroupTag tag;
+};
+// The kept copies of a game, newest first. One whose tag cannot be read, or is another game's, is left out (and left
+// where it is).
+std::vector<KeptSave> kept_saves(const std::filesystem::path& store, std::string_view game);
+struct KeepResult {
+  enum class What : std::uint8_t {
+    nothing,   // no tag, no slot, or our game did not save into the copy
+    kept,
+    already,   // the same save is in the store
+    failed,    // `why`; the co-op folder is as it was
+  };
+  What what = What::nothing;
+  bool led = false;
+  std::chrono::seconds after{};   // saved this long after the host's file was written here
+  std::string why;
+};
+// The copy in `coop_dir` put into the store if our game saved into it since it was written. Only reads `coop_dir`.
+KeepResult keep_group_save(const std::filesystem::path& coop_dir, const std::filesystem::path& store);
+// The guest's chat line for a copy kept (one place for the wording).
+std::string kept_save_line(const KeepResult& kept);
 
 // Row 249: a guest's own values. Every value the game keeps per player (game_items.hpp ItemRule::per_player:
 // rupees, ammo, bottle contents, life, magic) lives for a guest only in its co-op folder's slots, which each join,
