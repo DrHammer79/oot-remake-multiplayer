@@ -489,7 +489,7 @@ def _took(client, before, out):
             return dict(out, life=now.get(fell[0]), frames=out["frames"] + waited)
         if waited >= HIT_FRAMES:
             return dict(out, result="struck: the hit was made, but it took no life in %d frames (it cannot be hurt "
-                        "that way now, or it has its own way, as a Twinrova sister has the other's beam: get_world)"
+                        "that way now, or it has its own way, as a Twinrova sister has the other's beam, or a sitting Iron Knuckle, which wakes to a sword blow: attack; get_world)"
                         % waited, life=next(iter(before.values())), frames=out["frames"] + waited)
         client.step(DEATH_LOOK)
         waited += DEATH_LOOK
