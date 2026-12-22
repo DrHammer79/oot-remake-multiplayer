@@ -1198,9 +1198,9 @@ public:
     };
     std::vector<SlotView> Slots() const;  // the calc thread, or tests
     // fix-solo-frame-leaked-totals-0153: whether a real Player asked for in this scene may still land with no slot
-    // listing it: a timed-out create still watched, or one no longer watched. A load ends them all. (The calc thread,
-    // or tests.)
-    bool LatePlayerLeft() const;
+    // listing it: a timed-out create still watched, or one no longer watched. A load ends them all. Any thread (the
+    // present thread asks it; the calc thread works it out each frame, LatePlayerNow).
+    bool LatePlayerLeft() const { return late_player_left_.load(); }
     // The same: our scene with no session and no extra local players, when nothing calls SetInput any more ("" none
     // read): the last session's clean-up still sees the loads.
     void SetScene(std::string scene);
@@ -2103,6 +2103,8 @@ private:
     // Strays gone, reused or given up are dropped; the next delete call for one, if due.
     std::string StrayCheck(const Slot::Stray& s, Guest& guest) const;
     void KeepStrays(Slot& slot, Guest& guest);
+    bool LatePlayerNow() const;  // LatePlayerLeft from the slots and late_lost_ (the calc thread)
+    void WatchLate(Slot& slot, std::uint64_t now_ms);  // the slot's create timed out: watched as Slot::Late
     void LateUnwatched(const Slot::Late& late);  // counted (row 953), and a real Player's scene kept (late_lost_)
     std::optional<Call> DeleteStray(Slot& slot, Guest& guest, std::uint64_t now_ms);
 
@@ -2414,6 +2416,7 @@ private:
     std::uint64_t our_user_named_ = 0;    // debug: our Link's sound user last logged (row 319)
     Pending pending_ = Pending::none;
     std::uint8_t pending_slot_ = 0;
+    std::atomic<bool> late_player_left_{false};  // LatePlayerLeft()
     std::vector<std::string> late_lost_{};  // the scenes with a real Player's create no longer watched (LatePlayerLeft)
     std::uint64_t stray_actor_ = 0;  // the stray a Pending::stray call deletes
     std::uint64_t stray_frame_ = ~std::uint64_t{0};  // the frame of the last stray delete

@@ -401,7 +401,7 @@ std::vector<Director::SlotView> Director::Slots() const {
     return out;
 }
 
-bool Director::LatePlayerLeft() const {
+bool Director::LatePlayerNow() const {
     // (an empty name: no scene read, so it may be this one)
     const auto here = [this](const std::string& scene) { return scene.empty() || scene_.empty() || scene == scene_; };
     return std::any_of(late_lost_.begin(), late_lost_.end(), here) ||
@@ -417,8 +417,15 @@ void Director::SetScene(std::string scene) {
     next_input_.scene = std::move(scene);
 }
 
+void Director::WatchLate(Slot& slot, std::uint64_t now_ms) {
+    // (said before the slot leaves Phase::creating, so the present thread sees one or the other)
+    if (CoopNativePlayer::IsPlayerActor(slot.actor_name)) late_player_left_.store(true);
+    slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
+}
+
 void Director::LateUnwatched(const Slot::Late& late) {
     CoopBodyCount::Add(CoopBodyCount::Field::leaked_late);  // row 953: if it lands, untracked
+    if (CoopNativePlayer::IsPlayerActor(late.name)) late_player_left_.store(true);
     if (CoopNativePlayer::IsPlayerActor(late.name) &&
         std::find(late_lost_.begin(), late_lost_.end(), late.scene) == late_lost_.end()) {
         late_lost_.push_back(late.scene);
@@ -1230,6 +1237,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             EndBackOff(slot, now_ms);
         }
     }
+    late_player_left_.store(LatePlayerNow());  // (a create timing out later in this frame: WatchLate)
     std::uint32_t live = 0;  // LiveMask(): rebuilt each frame
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_actors{};  // LivePvpActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_parked{};  // LivePvpParkedActor(): the same
@@ -1507,7 +1515,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         LateUnwatched(slot.late.front());
                         slot.late.erase(slot.late.begin());
                     }
-                    slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
+                    WatchLate(slot, now_ms);
                     Say("P" + std::to_string(slot.number) + ": request " + Hex(slot.request) + " in handle slot " +
                         Hex(slot.handle) + " timed out before it gave an actor (" +
                         std::to_string(frames_ - slot.since_frame) +
@@ -9103,7 +9111,7 @@ void Director::LateTaken(Slot& slot, Guest& guest, const Slot::Late& late, std::
     const bool free = slot.taken == 0 && (slot.phase == Phase::idle || slot.phase == Phase::creating);
     if (free && t != nullptr && t->actor == late.name && input_.scene == late.scene) {
         if (slot.phase == Phase::creating && slot.handle != 0) {
-            slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
+            WatchLate(slot, now_ms);
             Say("P" + std::to_string(slot.number) + ": its newer request in handle slot " + Hex(slot.handle) +
                 " is the late one now (deleted if it lands)");
         }
@@ -9184,7 +9192,7 @@ void Director::CreateEndedByLoad(Slot& slot, Guest& guest, std::uint64_t now_ms)
             LateUnwatched(slot.late.front());
             slot.late.erase(slot.late.begin());
         }
-        slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
+        WatchLate(slot, now_ms);
     }
     slot.handle = 0;
     slot.request = 0;
