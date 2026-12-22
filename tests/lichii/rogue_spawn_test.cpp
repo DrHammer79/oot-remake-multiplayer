@@ -341,6 +341,87 @@ TEST_CASE("rogue spawn: a run's entries (P1): asked by pulse, their bind, give-u
     CHECK(s.TakeRunEvents().empty());
 }
 
+TEST_CASE("fix-rogue-lost-kinds-0152: under the party's pause nothing is asked, a bound one not listed yet is not lost") {
+    using Ev = rs::Spawner::RunEvent;
+    const auto* dodongo = rw::FindKind("BabyDodongo");
+    REQUIRE(dodongo != nullptr);
+    const std::vector<Player> players{At(0, 0)};
+    const auto spots = Ring(15.0f, 16);
+    {
+        // Before: asked just before the hold, made by the game under it, not on the walk: 'lost' at once (the owner
+        // log's "create copy ... is actor ... recycle: ours left our walk alive ... copy deleted", 33 times).
+        rs::Spawner s;
+        s.AddRun("BarinadeStage", *dodongo, 21, 0);
+        s.AddRun("BarinadeStage", *dodongo, 22, 0);
+        CHECK(s.Pulse(0, spots, players, {}) == 2);
+        s.WorldHeld(true, 100);
+        CHECK(s.Held());
+        const std::map<std::uint64_t, std::uint64_t> live{{s.All()[0].key, 0xa0}, {s.All()[1].key, 0xb0}};
+        CHECK(s.Bind(live, 100).size() == 2);
+        s.TakeRunEvents();
+        s.Keep({}, {}, 200);  // (the held game lists neither)
+        CHECK(s.TakeRunEvents().empty());
+        CHECK(s.Unseen() == 2);
+        CHECK(s.Live(200) == 2);
+        // Nothing is asked under the hold, however long.
+        s.AddRun("BarinadeStage", *dodongo, 23, 200);
+        s.WorldHeld(true, 30'000);
+        CHECK(s.Pulse(30'000, spots, players, {}) == 0);
+        CHECK(s.All().size() == 2);
+        // One whose death was said under the hold is dead, never waiting.
+        s.Keep({}, {0xb0}, 30'000);
+        auto ev = s.TakeRunEvents();
+        REQUIRE(ev.size() == 1);
+        CHECK(ev[0] == Ev{Ev::Kind::died, 22, 0xb0});
+        // Let go: for kHeldGraceMs the first frames may still list it; then it is on the walk and stays ours.
+        s.WorldHeld(false, 30'100);
+        CHECK(s.Held());
+        s.Keep({}, {}, 30'100);
+        CHECK(s.TakeRunEvents().empty());
+        s.Keep({0xa0}, {}, 30'200);
+        CHECK(s.Unseen() == 0);
+        s.WorldHeld(false, 30'000 + rs::Spawner::kHeldGraceMs);
+        CHECK_FALSE(s.Held());
+        CHECK(s.Pulse(40'000, spots, players, {}) == 1);  // (the waiting third is asked again)
+        // Once seen, leaving the walk alive is 'lost' as before, held or not.
+        s.WorldHeld(true, 41'000);
+        s.Keep({}, {}, 41'000);
+        ev = s.TakeRunEvents();
+        REQUIRE(ev.size() == 1);
+        CHECK(ev[0] == Ev{Ev::Kind::lost, 21, 0xa0});
+    }
+    {
+        // Never listed after the hold and its grace: lost, as before (no entry waits for ever).
+        rs::Spawner s;
+        s.AddRun("BarinadeStage", *dodongo, 31, 0);
+        CHECK(s.Pulse(0, spots, players, {}) == 1);
+        s.WorldHeld(true, 100);
+        const std::map<std::uint64_t, std::uint64_t> live{{s.All()[0].key, 0xc0}};
+        CHECK(s.Bind(live, 100).size() == 1);
+        s.TakeRunEvents();
+        s.Keep({}, {}, 200);
+        CHECK(s.TakeRunEvents().empty());
+        s.WorldHeld(false, 100 + rs::Spawner::kHeldGraceMs);
+        s.Keep({}, {}, 100 + rs::Spawner::kHeldGraceMs);
+        const auto ev = s.TakeRunEvents();
+        REQUIRE(ev.size() == 1);
+        CHECK(ev[0] == Ev{Ev::Kind::lost, 31, 0xc0});
+    }
+    {
+        // No hold: a bound one not on the walk is lost at once, as before.
+        rs::Spawner s;
+        s.AddRun("BarinadeStage", *dodongo, 41, 0);
+        CHECK(s.Pulse(0, spots, players, {}) == 1);
+        const std::map<std::uint64_t, std::uint64_t> live{{s.All()[0].key, 0xd0}};
+        CHECK(s.Bind(live, 100).size() == 1);
+        s.TakeRunEvents();
+        s.Keep({}, {}, 200);
+        const auto ev = s.TakeRunEvents();
+        REQUIRE(ev.size() == 1);
+        CHECK(ev[0] == Ev{Ev::Kind::lost, 41, 0xd0});
+    }
+}
+
 TEST_CASE("rogue spawn: the arena table (P1): only an arena's scene, never the filler row") {
     CHECK(rs::ArenaSpots("KokiriForest_Child").empty());
     CHECK(rs::ArenaSpots("").empty());
