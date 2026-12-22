@@ -1658,6 +1658,59 @@ TEST_CASE("fix-twinrova-join-stage2-0144: a game that comes in during Twinrova's
             CHECK(merges_asked(b, 2, t + 21'000'000, t + 25'000'000) == 0);
         }
     }
+    SUBCASE("fix-twinrova-wipe-catch-up-0153: asked while the only one past it cannot tell: told a moment later, once") {
+        for (const bool menu : {true, false}) {  // (its scene unread; the merge just over, the fused one not walked yet)
+            for (const int then : {0, 1, 2, 3}) {
+                Director a, b;
+                fought(a, 1, true);
+                fought(b, 2, true);
+                const auto asked = back_in(b, 2, 120'000'000);
+                REQUIRE(asked.size() == 1);
+                Local l = at(1, false, false);
+                l.boss_later = false;
+                if (menu) l.scene.reset();
+                a.Receive(asked[0]);
+                CHECK(a.Tick(l, {}, 120'100'000).send.empty());
+                Local up = at(1, false, false);
+                up.boss_later = true;
+                if (then == 0) {  // she stands there: told, once
+                    const Actions out = a.Tick(up, {}, 122'000'000);
+                    REQUIRE(of_merge(out.send) == 1);
+                    b.Receive(from(out.send[0], 1));
+                    CHECK(merges_asked(b, 2, 123'000'000, 123'000'000) == 1);
+                    CHECK(a.Tick(up, {}, 123'000'000).send.empty());
+                } else if (then == 1) {  // its Link died meanwhile (a wipe): nothing, also once up in the next try
+                    Local dead = up;
+                    dead.link_dead = true;
+                    CHECK(a.Tick(dead, {}, 121'000'000).send.empty());
+                    CHECK(a.Tick(up, {}, 122'000'000).send.empty());
+                } else if (then == 2) {  // its sisters are made again: nothing
+                    CHECK(a.Tick(at(1, false, true), {}, 121'000'000).send.empty());
+                    CHECK(a.Tick(up, {}, 122'000'000).send.empty());
+                } else {  // too long ago: nothing
+                    CHECK(a.Tick(up, {}, 131'000'000).send.empty());
+                }
+            }
+        }
+    }
+    SUBCASE("fix-twinrova-wipe-catch-up-0153: an answer to another's question does not drop our shared start of it") {
+        Director b;
+        fought(b, 2, false);
+        proto::BossScene start;
+        start.player_number = 1;
+        start.scene = spirit;
+        start.boss = kMerge;
+        start.kind = proto::BossSceneKind::intro_start;
+        start.position = {in_room.x, in_room.y, in_room.z};
+        start.start_in_ms = 400;
+        b.Receive(start);
+        CHECK_FALSE(b.Tick(at(2, false, false), {}, 30'000'000).play);
+        start.kind = proto::BossSceneKind::intro_end;
+        start.start_in_ms = 0;
+        b.Receive(start);
+        CHECK_FALSE(b.Tick(at(2, false, false), {}, 30'100'000).play);
+        CHECK(b.Tick(at(2, false, false), {}, 30'500'000).play == merge);
+    }
     SUBCASE("fix-twinrova-wipe-catch-up-0153: the question starts nothing in a game that knows no fight") {
         Director a, b, fresh;
         fought(a, 1, true);
