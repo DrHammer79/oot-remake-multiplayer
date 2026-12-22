@@ -1635,7 +1635,7 @@ std::string group_tag_text(const GroupTag& tag) {
   out += "\nwritten " + std::to_string(tag.written_ms);
   out += "\nled " + (tag.led_ms ? std::to_string(*tag.led_ms) : std::string("-"));
   out += "\nseeds " + tag.seeds;
-  out += std::string("\ngold ") + (tag.gold_own ? "own" : "shared");
+  out += std::string("\ngold ") + (!tag.gold_own ? "shared" : tag.gold_mixed ? "mixed" : "own");
   out += "\nsaved " + std::to_string(tag.saved_ms) + "\n";
   return out;
 }
@@ -1674,8 +1674,9 @@ std::optional<GroupTag> parse_group_tag(std::string_view text) {
     if (!whole_number(led, at)) return std::nullopt;
     tag.led_ms = at;
   }
-  if (gold != "own" && gold != "shared") return std::nullopt;
-  tag.gold_own = gold == "own";
+  if (gold != "own" && gold != "mixed" && gold != "shared") return std::nullopt;
+  tag.gold_own = gold != "shared";
+  tag.gold_mixed = gold == "mixed";
   return tag;
 }
 
@@ -1713,6 +1714,14 @@ bool mark_group_led(const fs::path& coop_dir, std::int64_t now_ms) {
   auto tag = load_group_tag(coop_dir);
   if (!tag || tag->led_ms) return false;
   tag->led_ms = now_ms;
+  return put_group_tag(coop_dir, *tag);
+}
+
+bool mark_group_gold_mixed(const fs::path& coop_dir) {
+  if (!is_coop_dir(coop_dir)) return false;
+  auto tag = load_group_tag(coop_dir);
+  if (!tag || !tag->gold_own || tag->gold_mixed) return false;
+  tag->gold_mixed = true;
   return put_group_tag(coop_dir, *tag);
 }
 

@@ -1760,7 +1760,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         if (page_ == Page::kSharedItems) {
             take({Act::kGoldSkulltulas, Act::kFloorSwitches, Act::kPickups});
-            if (session_.hosting && !guest && !host_now && session_.newer_save_down) {   // (design-rehost-newer-save-0153)
+            if ((session_.hosting || host_now) && !guest && session_.newer_save_down) {   // (design-rehost-newer-save-0153)
                 out.push_back({Action("Newer save turned down", "Ask again"), Act::kNewerSaveAsk,
                                "You kept your older save. Brings the question back: Your game, Take or Keep."});
             }
@@ -4879,7 +4879,7 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
         // the first page's Invite a friend, is always there for a host)
         // (the newer save's row takes that place too, and waits while someone asks to join)
         const bool asked = (!own || session_.state == State::kHosting) && !session_.asking.empty();
-        if (own && !asked) NewerSaveLine(out);
+        if (!asked) NewerSaveLine(out);
         const bool ask_row = asked || !session_.newer_save.empty();
         if (own && (session_.public_game || session_.friends_only || !session_.no_code) && !(ask_row && !title_)) {
             SteamCodeLine(out);

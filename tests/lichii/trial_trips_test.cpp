@@ -519,8 +519,9 @@ struct World {
         c.retry_max_ms = 400;
         return c;
     }
-    void StartServer() {
+    void StartServer(bool dedicated = false) {
         coop::server::ServerOptions o;
+        o.session.dedicated = dedicated;
         o.port = 0;
         o.bind = 0x7F000001u;
         o.session.join_password = "test-pass";
@@ -2903,6 +2904,54 @@ TEST_CASE("rehost-newer-save p4: Not shared: what a guest took after the session
     }
 }
 
+TEST_CASE("rehost-newer-save p4: Not shared: a session hosted from that copy with them Shared adds nothing to our race") {
+    World w("coop_group_gold_mixed");
+    Here here(w);
+    Game& g = w.game;
+    PlayAsGuest(w);
+    const fs::path coop = g.mounted;
+    auto tag = save::load_group_tag(coop);
+    REQUIRE(tag);
+    tag->gold_own = true;
+    REQUIRE(save::put_group_tag(coop, *tag));
+    HostGone(w);
+    g.mark = 301;
+    g.Autosave();
+    PutProgress(*save::newest_slot(coop), GoldSave(301, 1, {5}));   // (taken alone: ours)
+    bool shared = true;
+    SUBCASE("hosted Shared") {}
+    SUBCASE("hosted Not shared: all of it is ours") { shared = false; }
+    CoopGoldMode::SetChoice(shared ? CoopGoldMode::Mode::shared : CoopGoldMode::Mode::own);
+    w.StartServer();
+    w.Join();
+    REQUIRE(w.WeHost());
+    w.Frames(5);
+    CHECK(g.mounted == coop);
+    tag = save::load_group_tag(coop);
+    REQUIRE(tag);
+    CHECK(tag->gold_own);   // (at a Take still another player's)
+    CHECK(tag->gold_mixed == shared);
+    g.mark = 302;
+    g.Autosave();
+    PutProgress(*save::newest_slot(coop), GoldSave(302, 2, {5, 6}));   // (6: another player's, when Shared)
+    HostGone(w);
+    CoopGoldMode::SetChoice(CoopGoldMode::Mode::shared);
+    g.GoTitle();
+    w.Frames(3);
+    w.StartServer();
+    w.AddPeer("host").save_mark = 300;
+    w.Join();
+    HostTells(kGroupGame);
+    const fs::path store = w.dir / "gold-race" / "group-saves";
+    REQUIRE(w.Until([&] { return !save::kept_saves(store, kGroupGame).empty(); }));
+    CHECK(save::kept_saves(store, kGroupGame)[0].tag.gold_mixed == shared);
+    const auto race = CoopGoldMode::LoadRace(w.dir / "gold-race", kGroupGame);
+    REQUIRE(race);
+    CHECK(Took(*race, 5));
+    CHECK(Took(*race, 6) != shared);
+    CHECK(race->count == (shared ? 1 : 2));
+}
+
 TEST_CASE("rehost-newer-save p4: Keep holds in later sessions, and Ask again brings the row back") {
     World w("coop_group_keep_remembered");
     Here here(w);
@@ -2942,6 +2991,31 @@ TEST_CASE("rehost-newer-save p4: Keep holds in later sessions, and Ask again bri
     CHECK(CoopSave::NewerSaveOffer().turned_down);
     HostGone(w);
     CHECK_FALSE(CoopSave::NewerSaveOffer().turned_down);   // (solo: nothing)
+}
+
+TEST_CASE("rehost-newer-save p4: nothing is offered on a server with no hosting game (the official public game)") {
+    World w("coop_group_dedicated");
+    Here here(w);
+    OfferOn on;
+    Game& g = w.game;
+    const std::string game = HostAndLoad(w);
+    KeepFor(w, game, 700, std::chrono::minutes(30));
+    bool dedicated = true;
+    SUBCASE("--dedicated") {}
+    SUBCASE("another server: as a host's own") { dedicated = false; }
+    HostGone(w);
+    g.GoTitle();
+    w.Frames(5);
+    SaidNow();
+    w.StartServer(dedicated);
+    w.Join();
+    REQUIRE(w.WeHost());
+    g.Load();
+    w.Frames(10);
+    CHECK(w.us->no_host() == dedicated);
+    CHECK(CoopSave::NewerSaveOffer().id.empty() == dedicated);
+    CHECK(Has(SaidNow(), "newer save") != dedicated);
+    CHECK(CoopGoldMode::GroupSaveSetting().has_value() != dedicated);
 }
 
 TEST_CASE("rehost-newer-save p4: a copy of another randomizer seed is not offered") {

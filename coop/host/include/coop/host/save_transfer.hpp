@@ -762,6 +762,7 @@ struct GroupTag {
   std::optional<std::int64_t> led_ms;  // since when this game goes on in the folder without that host; none: it did not
   std::string seeds = "-";         // the randomizer seeds played ("-": none, "?": not known then); no spaces
   bool gold_own = false;           // Gold Skulltulas Not shared: the copy holds this player's own race
+  bool gold_mixed = false;         // gold_own, but others' are in it too: never taken into this player's race
   std::int64_t saved_ms = 0;       // a kept copy: when the game last saved it (0 in a co-op folder)
   bool led() const { return led_ms && saved_ms > *led_ms; }   // a kept copy: saved while this game led the group
   bool operator==(const GroupTag&) const = default;
@@ -778,6 +779,8 @@ void drop_group_tag(const std::filesystem::path& coop_dir);
 // This game goes on in the co-op folder without the host it came from (it hosts the group's save, or the session ended
 // with a file loaded), from `now_ms` on. True when the tag was changed (no tag, or led already: nothing).
 bool mark_group_led(const std::filesystem::path& coop_dir, std::int64_t now_ms);
+// Others' Gold Skulltulas come into a gold_own copy from now on. True when the tag was changed.
+bool mark_group_gold_mixed(const std::filesystem::path& coop_dir);
 
 inline constexpr std::size_t kKeptLed = 3;     // per game: the last ones saved while this game led the group ...
 inline constexpr std::size_t kKeptOther = 1;   // ... and the newest other one, which never displaces a led one
