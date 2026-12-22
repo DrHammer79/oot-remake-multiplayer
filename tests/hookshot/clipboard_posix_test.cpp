@@ -4,12 +4,14 @@
 // CoopFiles::ReadClipboard (the answer paste, the Join paste) is this.
 #include <doctest/doctest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <thread>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <optional>
 #include <string>
@@ -52,6 +54,22 @@ void Put(const char* name, const std::string& value) {
     }
 }
 
+// The clock a tool's time is judged by (SetClockForTest), held: a loaded PC never runs a stand-in tool out of its 3 s.
+std::atomic<long long> g_clock_ms{0};
+std::atomic<int> g_clock_looks{0};
+long long HeldClock() {
+    ++g_clock_looks;
+    return g_clock_ms;
+}
+// The module has looked at the clock `times` more times.
+void LookedAt(int times) {
+    const int from = g_clock_looks;
+    for (int i = 0; i < 120'000 && g_clock_looks - from < times; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE(g_clock_looks - from >= times);
+}
+
 // A folder of stand-in tools, and PATH only that folder (plus the few programs the stand-ins use, linked in), so
 // the runner's own wl-paste, xclip or xsel never answer; the desktop variables set as asked. Undone at the end.
 struct Desktop {
@@ -59,6 +77,7 @@ struct Desktop {
     std::string path, wayland, display;
     Desktop(const char* wayland_display, const char* x_display)
         : path(Get("PATH")), wayland(Get("WAYLAND_DISPLAY")), display(Get("DISPLAY")) {
+        CoopClipboard::SetClockForTest(HeldClock);
         dir = ModTestDir("coop-clip-test");
         fs::create_directories(dir);
         const std::string clip = (dir / "clip.txt").string(), fds = (dir / "fds.txt").string();
@@ -83,6 +102,7 @@ struct Desktop {
         Put("DISPLAY", x_display);
     }
     ~Desktop() {
+        CoopClipboard::SetClockForTest(nullptr);
         Put("PATH", path);
         Put("WAYLAND_DISPLAY", wayland);
         Put("DISPLAY", display);
@@ -223,9 +243,9 @@ TEST_CASE("Linux clipboard: without the game's SDL, SDL's thread pastes through 
 
 namespace {
 
-// Take(ticket), asked until the job is done (5 s at most).
+// Take(ticket), asked until the job is done (the limit only ends a test whose job never is).
 std::optional<CoopClipboard::Done> Wait(std::uint64_t ticket) {
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     while (std::chrono::steady_clock::now() < until) {
         if (auto d = CoopClipboard::Take(ticket)) {
             return d;
@@ -288,15 +308,25 @@ TEST_CASE("Linux clipboard: a tool that hangs (no timeout program) is killed, an
     Desktop d("wayland-0", "");
     d.Remove("timeout");   // (as a system without coreutils' timeout: only the module's own deadline is left)
     const std::string clip = (d.dir / "clip.txt").string();
-    d.Tool("wl-copy", "sleep 30\n");
-    const auto start = std::chrono::steady_clock::now();
-    CHECK_FALSE(CoopClipboard::Copy("never"));
-    const auto took = std::chrono::steady_clock::now() - start;
-    CHECK(took >= std::chrono::milliseconds(2500));
-    CHECK(took < std::chrono::seconds(6));
+    // Not stopped 1 ms before its 3 s are over, stopped when they are. (Looks 1 and 2 are the start and the first wait;
+    // after each step of the clock, a look or two may still have been under way.)
+    const auto hangs = [](const std::function<std::uint64_t()>& ask) {
+        const int before = g_clock_looks;
+        const std::uint64_t ticket = ask();
+        while (g_clock_looks - before < 2) LookedAt(1);
+        g_clock_ms += 2999;
+        LookedAt(3);
+        CHECK_FALSE(CoopClipboard::Take(ticket).has_value());
+        g_clock_ms += 1;
+        return Wait(ticket);
+    };
+    d.Tool("wl-copy", "sleep 1000\n");
+    const auto never = hangs([] { return CoopClipboard::CopyLater("never"); });
+    REQUIRE(never.has_value());
+    CHECK_FALSE(never->ok);
 
-    d.Tool("wl-paste", "sleep 30\n");
-    const auto hung = Wait(CoopClipboard::PasteLater());   // (Wait: 5 s at most; the deadline is 3 s)
+    d.Tool("wl-paste", "sleep 1000\n");
+    const auto hung = hangs([] { return CoopClipboard::PasteLater(); });
     REQUIRE(hung.has_value());
     CHECK(hung->text == "");   // (the tool ran and was stopped: believed, as a failed tool's output)
 

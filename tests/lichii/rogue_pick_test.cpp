@@ -4,6 +4,7 @@
 
 #include <optional>
 
+#include "coop_dbno.h"
 #include "coop_rogue_pick.h"
 
 namespace {
@@ -359,4 +360,126 @@ TEST_CASE("rogue pick: the party's pause is on while any player picks, off once 
     CHECK(pp.Step(true, true, 2000 + pk::PartyPause::kOthersMostMs));          // mine still counts
     CHECK_FALSE(pp.Step(false, false, 3000 + pk::PartyPause::kOthersMostMs));
     CHECK(pp.Step(false, true, 4000 + pk::PartyPause::kOthersMostMs));         // a new stretch counts again
+}
+
+// ---- owner-trial-pick-while-downed-0152: downed or watching, the pick is still mine ----
+namespace {
+
+// hos_coop_pad's order (hookshot/src/coop_hookshot.cpp): down but not out takes its part of the read, then the pick.
+struct DownPad {
+    pk::Picker p;
+    std::optional<pk::Chosen> chosen;
+    CoopDbno::State state = CoopDbno::State::downed;
+    CoopDbno::MenuPress a;   // (A as the rules read it: give up, next player)
+    CoopDbno::Pad game;      // what the game got
+    bool rules_a = false;
+
+    void Read(std::uint64_t buttons, std::int32_t x, std::uint64_t now) {
+        CoopDbno::Pad in;
+        in.buttons = buttons;
+        in.stick = {x, 0, 0, 0};
+        const bool page = p.Open();
+        const bool down = state != CoopDbno::State::up;
+        rules_a = a.Step((buttons & CoopDbno::pad::a) != 0, page && down);
+        const CoopDbno::Pad cut = CoopDbno::DownOrWatchPad(state, false, in, false, page);
+        std::int32_t s[4] = {cut.stick[0], cut.stick[1], cut.stick[2], cut.stick[3]};
+        game.buttons = p.OnPad(cut.buttons, s, now, chosen, pk::Raw{buttons, x});
+        for (int i = 0; i < 4; ++i) game.stick[i] = s[i];
+    }
+};
+
+}  // namespace
+
+TEST_CASE("rogue pick, downed or watching: the D-pad, the stick, A, B and X are the pick's, nothing reaches the rules") {
+    for (const auto state : {CoopDbno::State::downed, CoopDbno::State::spectating}) {
+        DownPad d;
+        d.state = state;
+        d.p.Queue(Three(2));
+        d.p.Queue(Three(3));
+        d.Read(0, 0, 1);
+        d.p.Step(5, false);
+        REQUIRE(d.p.Open());
+        d.Read(pk::kPadRight, 0, 10);
+        CHECK(d.p.Cursor() == 1);
+        d.Read(0, 0, 20);
+        d.Read(0, 30000, 30);   // (the whole stick, not the crawl's slow walk)
+        CHECK(d.p.Cursor() == 2);
+        CHECK(d.game.stick[0] == 0);
+        d.Read(0, 0, 40);
+        d.Read(pk::kPadX, 0, 50);
+        CHECK(d.p.RerollsLeft() == pk::kRerolls - 1);
+        d.Read(pk::kPadA, 0, 60);
+        REQUIRE(d.chosen.has_value());
+        CHECK(d.chosen->index == 2);
+        CHECK_FALSE(d.chosen->automatic);
+        CHECK_FALSE(d.rules_a);
+        for (int i = 0; i < 5; ++i) {   // held over the close: no give up, no next player, nothing to the game
+            d.Read(pk::kPadA, 0, 70 + i);
+            CHECK_FALSE(d.rules_a);
+            CHECK(d.game.buttons == 0);
+        }
+        // The next pick: B skips it.
+        d.Read(0, 0, 80);
+        d.chosen.reset();
+        d.p.Step(60 + pk::kGapMs, false);
+        REQUIRE(d.p.Open());
+        d.Read(pk::kPadB, 0, 600);
+        REQUIRE(d.chosen.has_value());
+        CHECK(d.chosen->skipped);
+        // No pick: the rules' pad and their A again.
+        d.Read(0, 0, 610);
+        d.Read(pk::kPadA | pk::kPadX, 0, 620);
+        CHECK(d.rules_a);
+        CHECK(d.game.buttons == 0);
+    }
+}
+
+TEST_CASE("rogue pick, downed: an A held (the give up) as the pick opens takes nothing until pressed again") {
+    DownPad d;
+    d.Read(pk::kPadA, 0, 1);
+    CHECK(d.rules_a);
+    d.p.Queue(Three(2));
+    d.p.Step(5, false);
+    REQUIRE(d.p.Open());
+    d.Read(pk::kPadA, 0, 10);
+    CHECK_FALSE(d.chosen.has_value());
+    CHECK_FALSE(d.rules_a);   // (the give up does not run on under the pick)
+    d.Read(0, 0, 20);
+    d.Read(pk::kPadA, 0, 30);
+    CHECK(d.chosen.has_value());
+}
+
+TEST_CASE("rogue pick, downed: a bleed-out or a revive while it is open keeps the pick, and the picking A held") {
+    DownPad d;
+    d.Read(0, 0, 1);
+    d.p.Queue(Three(2));
+    d.p.Step(5, false);
+    d.Read(pk::kPadRight, 0, 10);
+    d.state = CoopDbno::State::spectating;   // bled out
+    d.Read(0, 0, 20);
+    CHECK(d.p.Cursor() == 1);
+    d.Read(pk::kPadA, 0, 30);
+    REQUIRE(d.chosen.has_value());
+    CHECK(d.chosen->index == 1);
+    d.Read(pk::kPadA, 0, 40);
+    d.state = CoopDbno::State::up;           // brought up with that A still down: not Link's until let go
+    d.Read(pk::kPadA, 0, 50);
+    CHECK(d.game.buttons == 0);
+    d.Read(0, 0, 60);
+    d.Read(pk::kPadA, 0, 70);
+    CHECK(d.game.buttons == pk::kPadA);
+}
+
+TEST_CASE("rogue pick, up beside a downed player: B skips though the revive keeps it from the game") {
+    pk::Picker p;
+    std::optional<pk::Chosen> c;
+    std::int32_t s[4] = {0, 0, 0, 0};
+    p.OnPad(0, s, 1, c, pk::Raw{});
+    p.Queue(Three(2));
+    p.Step(5, false);
+    CoopDbno::Pad in;
+    in.buttons = pk::kPadB;
+    p.OnPad(CoopDbno::ReviverPad(in).buttons, s, 10, c, pk::Raw{in.buttons, 0});
+    REQUIRE(c.has_value());
+    CHECK(c->skipped);
 }

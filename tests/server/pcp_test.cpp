@@ -126,6 +126,7 @@ struct FakeRouter {
       out.data = answer.data();
       out.dataLength = answer.size();
       enet_socket_send(socket, &from, &out, 1);
+      ++answers;
     }
   }
   // Every request sent so far, also the ones still in the socket: a mark is sent after them and waited for.
@@ -154,6 +155,7 @@ struct FakeRouter {
   std::uint16_t port = 0;
   std::atomic<bool> stop{false};
   std::atomic<int> marks{0};
+  std::atomic<int> answers{0};  // sent
   std::thread thread;
   std::mutex mutex;
   std::vector<std::vector<std::uint8_t>> requests;
@@ -294,15 +296,21 @@ TEST_CASE("pcp router: a router that says no, and one that does not answer") {
 }
 
 TEST_CASE("pcp router: an answer that waits in the socket is read although the time is over") {
-  // Waits of 0 ms: the time is over at every look, as for a thread that stood still. The router answers during them.
+  // This thread stands still after its request until the router has answered, and then the time is over: every look at
+  // the clock waits for the router's first answer and finds a second more gone than the wait is long.
   EnetLife enet;
   FakeRouter router(FakeRouter::Mode::kPcp);
   Config c = config_for(router);
-  c.waits_ms.assign(1'000'000, 0);
-  // (the removal at the end is not waited for: it can be lost behind the many requests the router still has to read)
-  c.renew_waits_ms = {0};
+  c.waits_ms = {150, 150};
+  c.renew_waits_ms = {150};
+  std::uint64_t now = 1000;
+  c.now_ms = [&] {
+    for (int i = 0; i < 60'000 && router.answers == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    return now += 1150;
+  };
   Mapping m(c);
   REQUIRE(m.open());
+  CHECK(router.seen().size() == 1);  // (not asked again)
   CHECK_FALSE(m.natpmp());
   CHECK(m.external() == Addr{kRouterInternet, 40001});
 }

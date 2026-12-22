@@ -74,6 +74,7 @@ struct Harness {
   Session session;
   std::vector<Sent> sent;
   std::vector<ConnectionId> dropped;
+  std::vector<ConnectionId> dropped_now;   // of those: closed at once (DisconnectAction::now)
   // Connections the session switched to encrypted traffic (EncryptAction).
   std::vector<ConnectionId> encrypted;
   // The server's key share sent with each JOIN_CHALLENGE nonce.
@@ -198,6 +199,7 @@ struct Harness {
         sent.push_back({s->to, s->channel, m});
       } else if (auto* d = std::get_if<DisconnectAction>(&a)) {
         dropped.push_back(d->who);
+        if (d->now) dropped_now.push_back(d->who);
       } else {
         encrypted.push_back(std::get<EncryptAction>(a).who);
       }
@@ -1392,6 +1394,292 @@ TEST_CASE("report 138 (4): a guest's old value in flight just after the host's s
   CHECK(h.session.stats().reset_fenced == 2);
 }
 
+// design-progress-loss-0152 phase 3: a count change is added once, whatever is lost on the way.
+namespace {
+FlagEntry count_total(std::uint32_t hash, std::int32_t n) {
+  return FlagEntry{hash, 0, FlagKind::int32, static_cast<std::uint32_t>(n)};
+}
+FlagDelta count_change(std::uint64_t stream, std::uint32_t seq, std::int32_t by, std::uint32_t load = 0,
+                       std::uint32_t hash = 8) {
+  return FlagDelta{0, stream, seq, load, FlagEntry{hash, 0, FlagKind::count_delta, static_cast<std::uint32_t>(by)}};
+}
+}  // namespace
+
+TEST_CASE("count changes: passed to the host once its table is in, its ack kept with the total and passed back") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.clear();
+  const FlagDelta d = count_change(0xaau, 4, 1);
+  h.receive(2, d, kChannelProgress);
+  CHECK(messages_of<FlagDelta>(h, 1).empty());  // the host's table is not in: its value would go over the change
+  CHECK(h.session.stats().count_early == 1);
+  h.receive(1, FlagSnapshot{0, 1, {count_total(8, 2)}}, kChannelProgress);
+  h.clear();
+  h.receive(2, d, kChannelProgress);
+  FlagDelta relayed = d;
+  relayed.player_number = 2;
+  CHECK(messages_of<FlagDelta>(h, 1) == std::vector{relayed});
+  CHECK(messages_of<FlagDelta>(h, 3).empty());
+  CHECK(messages_of<FlagOrigin>(h, 3) == std::vector{FlagOrigin{2, {d.entry}}});
+  // Sent again while the host's game holds it: passed on (the host knows it), the others not told twice.
+  h.clear();
+  h.receive(2, d, kChannelProgress);
+  CHECK(messages_of<FlagDelta>(h, 1).size() == 1);
+  CHECK(messages_of<FlagOrigin>(h, 3).empty());
+  // Only the host may ack.
+  h.receive(3, FlagDeltaAck{2, d.stream, d.seq, count_total(8, 9)}, kChannelProgress);
+  CHECK(messages_of<FlagDeltaAck>(h, 2).empty());
+  h.clear();
+  h.receive(1, FlagDeltaAck{2, d.stream, d.seq, count_total(8, 3)}, kChannelProgress);
+  CHECK(messages_of<FlagDeltaAck>(h, 2) == std::vector{FlagDeltaAck{2, d.stream, d.seq, count_total(8, 3)}});
+  // The ack was lost: answered by the server with the total it has, never passed on again.
+  h.clear();
+  h.receive(2, d, kChannelProgress);
+  CHECK(messages_of<FlagDelta>(h, 1).empty());
+  CHECK(messages_of<FlagDeltaAck>(h, 2) == std::vector{FlagDeltaAck{2, d.stream, d.seq, count_total(8, 3)}});
+  CHECK(h.session.stats().count_repeats == 1);
+}
+
+TEST_CASE("count changes: a host gone before its ack: the new host gets the change, one gone after it does not") {
+  for (const bool acked : {false, true}) {
+    CAPTURE(acked);
+    Harness h;
+    h.join(1, "Link");
+    h.join(2, "Zelda");
+    h.join(3, "Saria");
+    h.receive(1, FlagSnapshot{0, 1, {count_total(8, 2)}}, kChannelProgress);
+    const FlagDelta d = count_change(0xaau, 1, 1);
+    h.receive(3, d, kChannelProgress);
+    // The ack without the FLAG_STATE after it: the host went between the two.
+    if (acked) h.receive(1, FlagDeltaAck{3, d.stream, d.seq, count_total(8, 3)}, kChannelProgress);
+    h.session.disconnected(1, h.now);
+    h.clear();
+    h.receive(3, d, kChannelProgress);  // at the HOST message: the new host's table is not in yet
+    CHECK(messages_of<FlagDelta>(h, 2).empty());
+    h.receive(2, FlagSnapshot{0, 1, {count_total(8, 2)}}, kChannelProgress);
+    h.collect();
+    CHECK(messages_of<FlagState>(h, 2).size() == (acked ? 1 : 0));  // the 3 it did not hear of
+    h.receive(3, d, kChannelProgress);
+    CHECK(messages_of<FlagDelta>(h, 2).size() == (acked ? 0 : 1));
+    CHECK(messages_of<FlagDeltaAck>(h, 3).size() == (acked ? 2 : 0));
+  }
+}
+
+TEST_CASE("count changes: made before a host save load that set the count: settled with the save's count") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.receive(1, FlagSnapshot{0, 1, {count_total(8, 2), count_total(9, 1)}}, kChannelProgress);
+  h.receive(1, FlagReset{0, {count_total(8, 0)}}, kChannelProgress);
+  h.clear();
+  h.receive(2, count_change(0xaau, 1, 1, 0), kChannelProgress);
+  CHECK(messages_of<FlagDelta>(h, 1).empty());
+  CHECK(messages_of<FlagDeltaAck>(h, 2) == std::vector{FlagDeltaAck{2, 0xaau, 1, count_total(8, 0)}});
+  CHECK(h.session.stats().count_fenced == 1);
+  // Another count, and one made after the load; each says how many of the host's resets the server had.
+  h.receive(2, count_change(0xaau, 2, 1, 0, 9), kChannelProgress);
+  h.receive(2, count_change(0xaau, 3, 1, 1), kChannelProgress);
+  const auto relayed = messages_of<FlagDelta>(h, 1);
+  REQUIRE(relayed.size() == 2);
+  CHECK(relayed[0].load == 1);
+  CHECK(relayed[1].seq == 3);
+}
+
+TEST_CASE("count changes: a player that becomes host: the server adds what no host acked to its own value, once") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, FlagSnapshot{0, 1, {count_total(8, 2)}}, kChannelProgress);
+  h.session.disconnected(1, h.now);
+  h.clear();
+  // Its changes come before its table (its client sends what it owes first): added to the server's value at once.
+  h.receive(2, count_change(0xaau, 1, 1), kChannelProgress);
+  CHECK(h.session.stats().count_early == 0);
+  CHECK(messages_of<FlagDeltaAck>(h, 2) == std::vector{FlagDeltaAck{2, 0xaau, 1, count_total(8, 3)}});
+  CHECK(messages_of<FlagState>(h, 3) == std::vector{FlagState{2, {count_total(8, 3)}}});
+  h.receive(2, count_change(0xaau, 1, 1), kChannelProgress);  // again
+  CHECK(messages_of<FlagDeltaAck>(h, 2).back().entry == count_total(8, 3));
+  // A count the server has no value for: settled, not added. The host's table brings it, the change in it.
+  h.receive(2, count_change(0xaau, 2, 1, 0, 9), kChannelProgress);
+  CHECK(messages_of<FlagDeltaAck>(h, 2).back().entry == FlagEntry{9, 0, FlagKind::count_delta, 0});
+  h.clear();
+  h.receive(2, FlagSnapshot{0, 1, {count_total(8, 3), count_total(9, 1)}}, kChannelProgress);  // its game has both
+  h.collect();
+  CHECK(messages_of<FlagState>(h, 2).empty());  // no clash: the server's 3 is the table's
+  CHECK(messages_of<FlagState>(h, 3) == std::vector{FlagState{2, {count_total(9, 1)}}});
+  h.receive(2, count_change(0xaau, 2, 1, 0, 9), kChannelProgress);  // that one again: still not added
+  CHECK(messages_of<FlagDeltaAck>(h, 2).back().entry == count_total(9, 1));
+  // fix-progress-loss-count-drops-0152: the host's own change in play (it hosts, its table is in) is added the same
+  // way, once, and everyone else is told the total: a total alone was lost with the host's connection.
+  h.clear();
+  h.receive(2, count_change(0xaau, 3, -1, 0, 9), kChannelProgress);
+  CHECK(messages_of<FlagDeltaAck>(h, 2) == std::vector{FlagDeltaAck{2, 0xaau, 3, count_total(9, 0)}});
+  CHECK(messages_of<FlagState>(h, 3) == std::vector{FlagState{2, {count_total(9, 0)}}});
+  h.receive(2, count_change(0xaau, 3, -1, 0, 9), kChannelProgress);  // its ack was lost in a drop
+  CHECK(messages_of<FlagDeltaAck>(h, 2).back().entry == count_total(9, 0));
+  CHECK(messages_of<FlagState>(h, 3).size() == 1);
+}
+
+// fix-owed-counts-next-group-0152: the room is kept over an emptied session for the same playthrough only.
+namespace {
+constexpr const char* kGameA = "00112233445566aa";
+constexpr const char* kGameC = "00112233445566cc";
+ModSettings plays(const std::string& game) {
+  return ModSettings{0, {{"coop", "gold_skulltula", "shared"}, {"coop", "game", game}}};
+}
+std::vector<FlagLoad> loads_of(const Harness& h, ConnectionId id) {
+  std::vector<FlagLoad> out;
+  for (const auto& l : h.loads) {
+    if (l.to == id) out.push_back(l.load);
+  }
+  return out;
+}
+// A game's client: a change goes out only in the room it was made in (Client::on_room).
+bool owed_goes(const Harness& h, ConnectionId id, std::uint32_t room) {
+  const auto told = loads_of(h, id);
+  return !told.empty() && told.back().room == room;
+}
+// Player 1 hosts kGameA, player 2 is in, a save load was made; then everyone is gone.
+void first_group(Harness& h) {
+  h.join(1, "Link");
+  h.receive(1, plays(kGameA), kChannelSession);
+  h.join(2, "Zelda");
+  h.receive(1, FlagSnapshot{0, 1, {count_total(8, 2), flag(5, 1)}}, kChannelProgress);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+  h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);
+  h.session.disconnected(2, h.now);
+  h.session.disconnected(1, h.now);
+  h.collect();
+  REQUIRE(h.session.player_count() == 0);
+}
+}  // namespace
+
+TEST_CASE("owed counts: the next group on the server, another save hosted: a new room, nothing of the last one's") {
+  for (const bool guest_first : {false, true}) {  // the guest is back before the host's settings are in, or after
+    CAPTURE(guest_first);
+    Harness h;
+    first_group(h);
+    const std::uint32_t old = h.room();
+    h.join(11, "Saria");
+    if (guest_first) {
+      h.join(12, "Zelda");
+      CHECK(loads_of(h, 12).empty());  // not told a room that may be the last group's
+    }
+    h.receive(11, plays(kGameC), kChannelSession);
+    if (!guest_first) h.join(12, "Zelda");
+    h.receive(11, FlagSnapshot{0, 1, {count_total(8, 5), flag(5, 0)}}, kChannelProgress);
+    REQUIRE(loads_of(h, 12).size() == 1);
+    CHECK_FALSE(owed_goes(h, 12, old));
+    CHECK(loads_of(h, 12).back().load == 0);
+    CHECK(loads_of(h, 11).back() == loads_of(h, 12).back());  // the host is in the same room
+    // Not fenced by the last group's save load, and its numbers start again.
+    h.clear();
+    h.receive(12, FlagSet{0, {flag(5, 1)}}, kChannelProgress);
+    CHECK(messages_of<FlagSet>(h, 11).size() == 1);
+    CHECK(h.session.stats().reset_fenced == 0);
+    h.receive(12, count_change(0xbbu, 1, 1), kChannelProgress);
+    CHECK(messages_of<FlagDelta>(h, 11).size() == 1);
+  }
+}
+
+TEST_CASE("owed counts: the same playthrough, everyone dropped: the room is kept, whoever hosts and in any order") {
+  for (const bool guest_hosts : {false, true}) {
+    CAPTURE(guest_hosts);
+    Harness h;
+    first_group(h);
+    const std::uint32_t old = h.room();
+    const ConnectionId host = guest_hosts ? 12 : 11;
+    const ConnectionId other = guest_hosts ? 11 : 12;
+    h.join(host, guest_hosts ? "Zelda" : "Link");
+    REQUIRE(loads_of(h, host).size() == 1);
+    CHECK(owed_goes(h, host, old));
+    CHECK(loads_of(h, host).back().load == 1);
+    h.join(other, guest_hosts ? "Link" : "Zelda");
+    // A game that was a guest names the id its old host told it (CoopGoldMode::OnHosting, a rejoin keeps it).
+    h.receive(host, plays(kGameA), kChannelSession);
+    h.receive(host, FlagSnapshot{0, 1, {count_total(8, 2)}}, kChannelProgress);
+    REQUIRE(loads_of(h, other).size() == 1);
+    CHECK(owed_goes(h, other, old));
+    h.clear();
+    const FlagDelta d = count_change(0xaau, 1, 1, 1);
+    h.receive(other, d, kChannelProgress);
+    CHECK(messages_of<FlagDelta>(h, host).size() == 1);
+    const std::uint8_t number = messages_of<FlagDelta>(h, host).at(0).player_number;
+    h.receive(host, FlagDeltaAck{number, d.stream, d.seq, count_total(8, 3)}, kChannelProgress);
+    h.clear();
+    h.receive(other, d, kChannelProgress);  // its ack was lost: once only
+    CHECK(messages_of<FlagDelta>(h, host).empty());
+    // Everyone gone again and back: still settled.
+    h.session.disconnected(11, h.now);
+    h.session.disconnected(12, h.now);
+    h.join(21, "Link");
+    h.receive(21, plays(kGameA), kChannelSession);
+    h.join(22, "Zelda");
+    h.receive(21, FlagSnapshot{0, 1, {count_total(8, 3)}}, kChannelProgress);
+    h.clear();
+    h.receive(22, d, kChannelProgress);
+    CHECK(messages_of<FlagDelta>(h, 21).empty());
+    CHECK(messages_of<FlagDeltaAck>(h, 22).size() == 1);
+  }
+}
+
+TEST_CASE("owed counts: a host that names no game keeps the room, one that never does holds a guest 5 s at most") {
+  Harness h;
+  first_group(h);
+  const std::uint32_t old = h.room();
+  SUBCASE("settings with no id") {
+    h.join(11, "Link");
+    h.join(12, "Zelda");
+    h.receive(11, ModSettings{0, {{"coop", "gold_skulltula", "shared"}}}, kChannelSession);
+    CHECK(owed_goes(h, 12, old));
+  }
+  SUBCASE("no settings") {
+    h.join(11, "Link");
+    h.join(12, "Zelda");
+    h.now += 4'900'000;
+    h.session.tick(h.now);
+    h.collect();
+    CHECK(loads_of(h, 12).empty());
+    h.now += 100'000;
+    h.session.tick(h.now);
+    h.collect();
+    CHECK(owed_goes(h, 12, old));
+  }
+  SUBCASE("the host leaves first: the waiting guest hosts, has its room and names the game") {
+    h.join(11, "Saria");
+    h.join(12, "Zelda");
+    h.join(13, "Link");
+    h.session.disconnected(11, h.now);
+    h.collect();
+    CHECK(owed_goes(h, 12, old));
+    CHECK(loads_of(h, 13).empty());
+    h.receive(12, plays(kGameA), kChannelSession);
+    CHECK(owed_goes(h, 13, old));
+    CHECK(loads_of(h, 12).size() == 1);
+  }
+}
+
+TEST_CASE("owed counts: the host's id changing in a session (another save loaded) is no new room") {
+  Harness h;
+  h.join(1, "Link");
+  h.receive(1, plays(kGameA), kChannelSession);
+  h.join(2, "Zelda");
+  const std::uint32_t old = h.room();
+  h.receive(1, plays(kGameC), kChannelSession);
+  h.join(3, "Saria");
+  CHECK(owed_goes(h, 3, old));
+  CHECK(loads_of(h, 2).size() == 1);
+  // The last id named is the session's.
+  for (ConnectionId id : {1, 2, 3}) h.session.disconnected(id, h.now);
+  h.join(4, "Link");
+  h.receive(4, plays(kGameC), kChannelSession);
+  h.join(5, "Zelda");
+  CHECK(owed_goes(h, 5, old));
+}
+
 TEST_CASE("report 138 (4): the host's own changes are never fenced, a guest's that waited over its rate are") {
   Harness h;
   h.join(1, "Link");
@@ -2239,6 +2527,10 @@ TEST_CASE("issue 163: without the rejoin token a quiet player's place is never t
   CHECK(std::get<Welcome>(msgs[0].message).player_number == 1);
   CHECK(h.session.stats().rejoined == 1);
   CHECK(h.session.player_number(2) == std::optional<std::uint8_t>{2});
+  // fix-progress-loss-count-drops-0152: the link it left is closed at once (it would send its unacked messages to the
+  // new connection's socket for as long as it stayed open); the refused ones close once their REFUSED is out.
+  CHECK(h.dropped_now == std::vector<ConnectionId>{1});
+  CHECK(std::count(h.dropped.begin(), h.dropped.end(), ConnectionId{1}) == 1);
 }
 
 TEST_CASE("issue 163: every WELCOME comes with a fresh token, an old one is spent") {
@@ -16469,6 +16761,86 @@ TEST_CASE("design-boss-sync-plus-0151 E1: an unsteered boss and the fallback key
     h.receive(2, Damage{0, placed(7), 0, 0, 0, {}, {}, HitRecord{}}, kChannelOwnership);
     CHECK(h.root_asks(1).empty());
     CHECK(h.session.stats().boss_stun_kept == 1);
+  }
+}
+
+// design-boss-takeover-stuck-0153 P1: with one owner per boss (boss_one_owner, the default) a stun by a copy without its
+// hit record moves no boss once its fight began, steered or not (on 02ed8ea15: a Lizalfos or a Flare Dancer went to
+// whoever stunned its copy, and stood in the old owner's move). The first pick before the fight, a fight that ended and
+// the key's way back still hand it over.
+TEST_CASE("design-boss-takeover-stuck-0153 P1: a stun without its record moves no boss once its fight began") {
+  for (const char* boss : {"Enemy_MiddleBoss_Lizalfos", "Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Morpha",
+                           "Enemy_DungeonBoss_BongoBongo"}) {
+    CAPTURE(std::string(boss));
+    std::vector<std::string> lines;
+    TableHarness h(boss, one_owner_config(), &lines);
+    REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
+    h.run(5 * kSecond);  // the fight began in its owner's game
+    h.clear();
+    const Damage d{0, placed(7), 0, 0, 0, {}, {}};
+    h.receive(2, d, kChannelOwnership);
+    CHECK(h.root_asks(1).empty());
+    CHECK(messages_to<Damage>(h, 1).size() == 1);  // still said to the owner's game
+    CHECK(h.session.stats().boss_stun_kept == 1);
+    CHECK(h.session.stats().boss_stun_kept_unreplayed == 1);
+    CHECK(h.session.stats().boss_to_hitter == 0);
+    h.run(3 * kSecond);  // (past boss_stun_retry_us: nothing asked again)
+    h.receive(2, d, kChannelOwnership);
+    h.run(kSecond);
+    CHECK(h.root_asks(1).empty());
+    CHECK(h.session.stats().boss_stun_kept_unreplayed == 2);
+    CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+    for (int i = 0; i < 8; ++i) {  // the owner fights on, past the fight line's 30 s
+      h.receive(1, ObjectSample{0, placed(7), 0, attack_state(10 - i % 2, false)}, kChannelObjectSamples);
+      h.run(5 * kSecond);
+    }
+    CHECK(any_line(lines, "kept with the owner 2 (no hit record, lost 2)"));
+    // Its owner unfit still hands it over.
+    h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0, 50}, kChannelSession);
+    h.run(500'000);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+}
+
+TEST_CASE("design-boss-takeover-stuck-0153 P1: before the fight, after it and with the key off the stunner still gets it") {
+  const Damage d{0, placed(7), 0, 0, 0, {}, {}};
+  {  // the key off (LICHII_COOP_BOSS_STUN_HANDOVER=1): handed over in the fight, as before
+    SessionConfig config = one_owner_config();
+    config.boss_steered_stun_stays = false;
+    TableHarness h("Enemy_MiddleBoss_Lizalfos", config);
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, d, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().boss_stun_kept == 0);
+  }
+  {  // no fight any more: free again
+    const SessionConfig config = one_owner_config();
+    TableHarness h("Enemy_MiddleBoss_Lizalfos", config);
+    h.run(config.boss_fight_lock_us + 5 * kSecond);
+    h.clear();
+    h.receive(2, d, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+  {  // its pre-battle wait: the first pick. The next stun, refused by the cooldown, is not asked again in the fight.
+    TableHarness h("Enemy_MiddleBoss_Lizalfos", one_owner_config());
+    const ObjectState wait = attack_state(11, false, "Pre_Battle_Wait");
+    h.receive(1, ObjectSample{0, placed(7), 0, wait}, kChannelObjectSamples);
+    h.run(500'000);
+    h.clear();
+    h.receive(2, d, kChannelOwnership);
+    REQUIRE(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    h.receive(1, HandoverState{0, placed(7), 0, wait}, kChannelOwnership);
+    REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+    h.receive(2, ObjectSample{0, placed(7), 1, wait}, kChannelObjectSamples);
+    h.clear();
+    h.run(250'000);
+    h.receive(1, Damage{0, placed(7), 1, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.session.stats().boss_stun_kept == 0);  // refused by the cooldown, kept to be asked again
+    h.receive(2, ObjectSample{0, placed(7), 1, attack_state(11, false, "Walk")}, kChannelObjectSamples);
+    h.run(3 * kSecond);
+    CHECK(h.root_asks(2).empty());
+    CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
   }
 }
 

@@ -9,6 +9,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -167,12 +168,18 @@ int run_clients(const Options& options, coop::server::EnetServer* server) {
   const Clock::time_point start = Clock::now();
   Clock::time_point next_report = start + std::chrono::seconds(options.report_every);
   Clock::time_point last_pass = start;
+  Clock::time_point next_stop_look = start;
   while (!g_stop) {
     step_all(true);
     const Clock::time_point now = Clock::now();
     loop_ms.add(std::chrono::duration<double, std::milli>(now - last_pass).count());
     last_pass = now;
     if (options.seconds != 0 && now - start >= std::chrono::seconds(options.seconds)) break;
+    if (!options.stop_file.empty() && now >= next_stop_look) {
+      next_stop_look = now + std::chrono::milliseconds(50);
+      std::error_code ec;
+      if (std::filesystem::exists(options.stop_file, ec)) break;
+    }
     if (options.report_every != 0 && now >= next_report) {
       next_report += std::chrono::seconds(options.report_every);
       print_report("interim", start, probes, server, false);
