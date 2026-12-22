@@ -254,6 +254,35 @@ Vec3 OrbitAt(const Vec3& centre, float phase, std::uint64_t ms) {
     return {centre[0] + std::sin(a) * kOrbitM, centre[1], centre[2] + std::cos(a) * kOrbitM};
 }
 
+std::vector<Circle> CirclesOf(std::uint8_t player, const std::vector<std::pair<const Row*, int>>& owned,
+                              std::uint32_t extra) {
+    std::vector<Circle> out;
+    for (const auto& [row, level] : owned) {
+        if (row == nullptr || level <= 0 || row->block != CoopRogueArsenal::Block::make ||
+            row->aim != CoopRogueArsenal::Aim::orbit || row->thing == "Obj_Fairy") {
+            continue;
+        }
+        const std::uint32_t count = std::min<std::uint32_t>(CoopRogueArsenal::At(*row, row->count, level) + extra,
+                                                            static_cast<std::uint32_t>(kCapAll));
+        if (count != 0) {
+            out.push_back(Circle{player, row, count});
+        }
+    }
+    return out;
+}
+
+std::vector<CircleCopy> CircleCopies(const std::vector<Circle>& circles, std::size_t most) {
+    std::vector<CircleCopy> out;
+    for (std::uint32_t k = 0; k < kCapAll; ++k) {
+        for (const Circle& c : circles) {
+            if (k < c.count && out.size() < most) {
+                out.push_back(CircleCopy{c.player, c.row, k, c.count});
+            }
+        }
+    }
+    return out;
+}
+
 bool Moved(const Vec3& before, const Vec3& now) {
     const float x = now[0] - before[0], z = now[2] - before[2];
     const float d = std::sqrt(x * x + z * z);

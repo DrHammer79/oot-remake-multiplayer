@@ -1331,6 +1331,10 @@ public:
     // their own). None: nothing.
     static void CreditOurCounter(const std::string& enemy);
     std::function<void(const std::string& enemy)> credit_self = CreditOurCounter;
+    // fix-kill-credit-sent-once-0153: every KILL_CREDIT is owed until its player's game has it (coop_kill_owed.h): the
+    // KILL_OWED to send right after it (none: a player we have no name of). The unit tests set their own ledger's.
+    static std::optional<coop::protocol::KillOwed> OweKill(const coop::protocol::KillCredit& credit);
+    std::function<std::optional<coop::protocol::KillOwed>(const coop::protocol::KillCredit& credit)> owe_kill = OweKill;
     // A hold that waits for the owner's answer to our hit (kHitHoldUs, kHitNoWakeUs) is set for a LAN; over a
     // slower line the answer is later by the extra delay both ways (report 37: at 300 ms ping it came after the
     // hold, the copy played its old animation again and the hit was sent once more).
@@ -2712,6 +2716,7 @@ private:
                      std::vector<coop::protocol::Message>& send, const char* why);
     // Row 342 P3: another player's DAMAGE took our enemy `o` to 0 (its death runs here, so only our kill record goes
     // up): KILL_CREDIT to `killer`, once per object, for an Enemy_ actor only.
+    void SendCredit(std::uint8_t player, const std::string& enemy, std::vector<coop::protocol::Message>& send) const;
     void CreditKill(Object& o, std::uint8_t killer, std::uint8_t self, std::vector<coop::protocol::Message>& send);
     // design-form-unlock-counts 2b: every Enemy_ object of the walk into the count gate's table (ours or a copy).
     void PublishKillGate(std::uint8_t self) const;
