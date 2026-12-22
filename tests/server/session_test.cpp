@@ -13871,8 +13871,10 @@ TEST_CASE("heroes villains: Open world: a guest's kill of the last boss is the w
   Harness h;
   h.join(1, "Link");
   h.join(2, "Zelda");
+  h.join(3, "Saria");
   h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
-  hv_start(h, {1, 2});
+  h.receive(3, SidePick{1}, kChannelSession);  // 3 a Villain
+  hv_start(h, {1, 2, 3});
   h.receive(1, sample_in("Field"), kChannelPlayerSamples);  // the host is outside the fight
   const auto wins = [&h](ConnectionId to) {
     int n = 0;
