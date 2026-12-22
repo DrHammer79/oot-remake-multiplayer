@@ -123,15 +123,23 @@ Agreed with the randomizer's maker. Agreed, not built yet.
 - The randomizer's enhanced enemies are never ported into this repository. One builder makes them, in the randomizer's
   repository, and co-op runs the randomizer release it ships.
 - The recipe format gets a third layer, `multiplayer`, applied last (changes, enhanced, multiplayer). Its files live in
-  one folder here and go to the builder as an extra folder. Without that folder the builder does what it does today.
+  one folder here and go to the builder as an extra folder. Without that folder the builder ignores multiplayer.
+- An extra file only adds to the enemy it names. A move name used twice, an unknown key or an unknown enemy is a
+  warning, and that entry is left out; CI fails on the same warnings. Files are read by name, in a fixed order. The
+  result carries the builder's version and one hash of the extra folder, compared when a player joins.
+- Custom enemies are the same bytes whatever the seed, and can be built with no randomized world.
+- A normal boss gets its own custom version, `Enemy_C_Gohma` for Queen Gohma.
+- One switch for all multiplayer boss changes, on by default.
+- A change to the shared foundation (recipe format, layer order, what a card means, names, merge rules, quality bar,
+  the six rules below) needs a yes from all three makers.
 - A swing and its feint are two moves, picked before the move starts. Feints stay off in sessions until a test with two
   players and one Stalfos shows the same swing on both screens.
 
 Proposed, not proven: a multiplayer move is picked by the owner at the end of an attack, never in the middle of one,
 and never for a player who is alone.
 
-Six rules for every multiplayer move. They are proposed for the foundation shared with the randomizer; reviews here
-already hold new moves to them:
+Six rules for every multiplayer move. They are part of the foundation shared with the randomizer, and reviews here
+hold new moves to them:
 
 1. Every roll or timed choice is made before the action is asked for, never inside it.
 2. Everything shows as animation, place, life or a listed projectile.
