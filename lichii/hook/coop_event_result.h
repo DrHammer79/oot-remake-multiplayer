@@ -130,6 +130,28 @@ std::vector<const Result*> AskerLines(std::string_view event, std::string_view s
                                       const std::optional<std::array<float, 3>>& link = std::nullopt);
 // Whether every asker of `event` is class live (and it has at least one line): its played flag is not held.
 bool IsLive(std::string_view event);
+// fix-forest-0013-sets-0014-played-0153: an event whose `HavePlayedEvent.<event>` flag ANOTHER event's asker also
+// sets in a room graph (a TriggerGameDataSetBoolTrue on that asker's output). Another game's 1 of that flag is then no
+// proof that the event ran there, and our game's 1 no proof that it ran here: the Forest Temple's painting scene
+// Dm_ForestTemple_0013 sets Dm_ForestTemple_0014's (room 16 graph 90d8: asker f1e7 EventFinish -> OR 39 -> node 29),
+// where it means "the box puzzle is set up" (the boxes, the puzzle manager and the picture read it), and the Ice
+// Cavern's blue fire scene sets the room 6 silver rupee unlock's (room 07 graph 73b1: asker af08 EventBool -> node
+// 7), where it makes the blue fire. Read as "played", the first game through the other scene solved the puzzle, or
+// opened the room, for everybody near it. For these the event's mark, everywhere this module or the hook asks
+// "played?" or holds "its played flag", is `flag`: what the event's OWN asker's EventFinish sets (the same graphs:
+// asker 3be8 -> node 18, asker ebe8 -> node 1). The HavePlayedEvent flag itself is a plain room flag: never held,
+// and never an event's name for the live decider. Listed by eye_switches.py --played-writers.
+struct PlayedMarker {
+    std::string_view event;
+    std::string_view scene;
+    std::string_view flag;    // the event's played mark
+    std::string_view writer;  // the other event whose asker sets HavePlayedEvent.<event>
+};
+std::span<const PlayedMarker> PlayedMarkers();
+const PlayedMarker* MarkerOf(std::string_view event);
+// The flag that says `event` was played: its marker's, else "HavePlayedEvent.<event>"; and its hash.
+std::string PlayedFlag(std::string_view event);
+std::uint32_t PlayedHash(std::string_view event);
 // Row 336: a class-asker event that is class asker ONLY for a shutter's lock (eye_switches.py lock_only; class live in
 // 0.12.0). Its set has a bounded fallback: given up (not set, or not set within kLockFallbackMs of another player's
 // played flag waiting here), its played flag and result guards land as a class-live event's did, never worse.

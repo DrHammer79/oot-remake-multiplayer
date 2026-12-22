@@ -762,10 +762,6 @@ float Dist2(const std::array<float, 3>& a, const std::array<float, 3>& b) {
     return dx * dx + dy * dy + dz * dz;
 }
 
-std::uint32_t PlayedHash(std::string_view event) {
-    return coop::protocol::flag_hash("HavePlayedEvent." + std::string(event));
-}
-
 bool Has(const std::vector<std::uint32_t>& list, std::uint32_t hash) {
     return std::find(list.begin(), list.end(), hash) != list.end();
 }
@@ -834,6 +830,31 @@ bool InFightRoom(const std::array<float, 3>& link) {
 bool IsEnemyClear(std::string_view event) {
     return std::any_of(std::begin(kClears), std::end(kClears), [&](const Lock& l) { return l.event == event; });
 }
+
+namespace {
+// fix-forest-0013-sets-0014-played-0153 (coop_event_result.h PlayedMarker; eye_switches.py --played-writers, romfs
+// 1.1.1: the only two played flags of our tables that another event's asker writes).
+constexpr PlayedMarker kPlayedMarkers[] = {
+    {"Dm_ForestTemple_0014", "ForestTemple", "ForestTemple_AmyPuzzleBoxCleard", "Dm_ForestTemple_0013"},
+    {"IceCavern_Room06_SilverToken_Unlock", "IceCavern", "IceCavern_Room06_Unlocked", "IceCavern_Gimmick_BlueFireShowup"},
+};
+}  // namespace
+
+std::span<const PlayedMarker> PlayedMarkers() { return kPlayedMarkers; }
+
+const PlayedMarker* MarkerOf(std::string_view event) {
+    for (const auto& m : kPlayedMarkers) {
+        if (m.event == event) return &m;
+    }
+    return nullptr;
+}
+
+std::string PlayedFlag(std::string_view event) {
+    if (const auto* m = MarkerOf(event)) return std::string(m->flag);
+    return "HavePlayedEvent." + std::string(event);
+}
+
+std::uint32_t PlayedHash(std::string_view event) { return coop::protocol::flag_hash(PlayedFlag(event)); }
 
 bool IsLive(std::string_view event) {
     bool any = false;
@@ -1248,8 +1269,12 @@ void Setter::Visit(const std::string& scene, const std::function<bool(const std:
             ++it;
         }
     }
-    if (!wanted_.empty() && (wanted_.front().scene != scene_ ||
-                             (!wanted_.front().repulse && played && played(wanted_.front().event)))) {
+    if (wanted_.empty()) return;
+    // A marked event's played mark is what its asker's EventFinish (its last output) sets: raised in the middle of our
+    // own set of it, it is our result, not our game's play. Frame ends that set by its own rules.
+    const Try& t = wanted_.front();
+    const bool our_mark = t.output > 0 && t.sets > 0 && MarkerOf(t.event) != nullptr;
+    if (t.scene != scene_ || (!t.repulse && !our_mark && played && played(t.event))) {
         wanted_.front().until_ms = 1;  // Frame ends it as timed out ("not set here")
     }
 }
