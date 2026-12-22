@@ -4549,18 +4549,19 @@ TEST_CASE("pause tab: audit-v4-21: Save writes only what this game changed, a ne
 TEST_CASE("pause tab: a save puts in force only what this menu changed, a start option stays") {
     using Live = CoopTitleMenu::Options::Live;
     Menu m;
-    CHECK(m.options().LiveChanges(m.shown()) == Live{});   // never shown yet (the Steam answer's save)
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{});   // never shown yet (the Steam answer's save)
     m.Show(CoopTitleMenu::Options::Read("", "pvp = on\n"));   // no Party health line: started with the variable
-    CHECK(m.options().LiveChanges(m.shown()) == Live{});   // Host's save: nothing changed, the bars stay
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{});   // Host's save: nothing changed, the bars stay
     CoopTitleMenu::Options o = m.options();
     o.relay_room = "forest-4821";
     m.Edit(o);
-    CHECK(m.options().LiveChanges(m.shown()) == Live{});   // another setting saved
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{});   // another setting saved
     o.party_bar = true;
     m.Edit(o);
-    CHECK(m.options().LiveChanges(m.shown()) == Live{.party_bar = true});   // the row itself: at once
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{.party_bar = true});   // the row itself: at once
+    m.PutInForce();
     m.Saved();
-    CHECK(m.options().LiveChanges(m.shown()) == Live{});
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{});
     o.party_bar = false;   // back to hearts, and the neighbours
     o.enemy_hearts = !o.enemy_hearts;
     o.map_names = !o.map_names;
@@ -4570,9 +4571,43 @@ TEST_CASE("pause tab: a save puts in force only what this menu changed, a start 
     o.chat_key = "Y";
     o.come_back = !o.come_back;
     m.Edit(o);
-    CHECK(m.options().LiveChanges(m.shown()) ==
+    CHECK(m.options().LiveChanges(m.in_force()) ==
           Live{.voice = true, .voice_mic = true, .chat_key = true, .map = true, .name_tags = true, .enemy_hearts = true,
                .party_bar = true, .come_back = true});
+}
+
+TEST_CASE("pause tab: a setting changed back after a failed save is put in force again") {
+    using Live = CoopTitleMenu::Options::Live;
+    Menu m;
+    const CoopTitleMenu::Options files = CoopTitleMenu::Options::Read("", "pvp = on\n");
+    m.Show(files);
+    CoopTitleMenu::Options o = files;
+    o.voice = !o.voice;
+    o.voice_mic = "Desk";
+    o.chat_key = "Y";
+    o.map_players = !o.map_players;
+    o.name_tags = !o.name_tags;
+    o.aim_stick = CoopAimStick::FromKey("on");
+    o.enemy_hearts = !o.enemy_hearts;
+    o.party_bar = !o.party_bar;
+    o.come_back = !o.come_back;
+    const Live all{.voice = true, .voice_mic = true, .chat_key = true, .map = true, .name_tags = true, .aim_stick = true,
+                   .enemy_hearts = true, .party_bar = true, .come_back = true};
+    m.Edit(o);
+    CHECK(m.options().LiveChanges(m.in_force()) == all);
+    m.PutInForce();   // (the file could not be written: no Saved)
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{});
+    m.Edit(files);
+    CHECK(m.options().LiveChanges(m.in_force()) == all);   // changed back: all nine count
+    m.Show(files);   // or the menu opened again, with what the files still say
+    CHECK(m.options().LiveChanges(m.in_force()) == all);
+    m.PutInForce();
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{});
+    // another game of this PC wrote the shared file: this game follows at its next save
+    o = files;
+    o.party_bar = !o.party_bar;
+    m.Show(o);
+    CHECK(m.options().LiveChanges(m.in_force()) == Live{.party_bar = true});
 }
 
 TEST_CASE("pause tab: Local co-op: audit-v4-21: while it works, the Start row says what was pressed") {

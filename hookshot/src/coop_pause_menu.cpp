@@ -2269,6 +2269,10 @@ void Menu::Move(int step) {
 void Menu::Show(const CoopTitleMenu::Options& options) {
     options_ = options;
     shown_ = options;
+    if (!in_force_read_) {
+        in_force_ = options;
+        in_force_read_ = true;
+    }
     typing_ = false;
     typing_act_ = Act::kNone;
     typing_fresh_ = false;
