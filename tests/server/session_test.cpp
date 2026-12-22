@@ -2012,6 +2012,12 @@ namespace {
 constexpr std::uint32_t kHomePc = 0x0100007F;
 constexpr std::uint32_t kOtherPc = 0x0200000A;
 
+// The game of `id` has its WELCOME (it sends its own PING) and all that came with it (it answers the server's PING).
+void got_in(Harness& h, ConnectionId id) {
+  h.receive(id, Ping{h.now}, kChannelSession);
+  h.receive(id, Pong{h.now, h.now}, kChannelSession);
+}
+
 // Sends a HELLO on a new connection; returns what that connection was sent.
 std::vector<Sent> hello_on(Harness& h, ConnectionId id, const std::string& nickname,
                            std::optional<std::uint32_t> address) {
@@ -2312,6 +2318,56 @@ TEST_CASE("rejoin after a second host load: having the first one does not count 
   CHECK(messages_of<FlagReset>(h, 9).size() == 1);
 }
 
+// fix-rejoin-token-half-join-0153: the rejoin given the load was lost before the game had its WELCOME.
+TEST_CASE("half join: the next rejoin with the first token is given the missed host load again, until the game has it") {
+  for (const bool dropped : {false, true}) {
+    CAPTURE(dropped);
+    Harness h;
+    zelda_drops(h);
+    const RejoinTokenBytes first = token_of(h, 2);
+    h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+    h.receive(1, BossAlive{0, 0x03e0, 0x0020}, kChannelProgress);
+    rejoin_on(h, 9, "Zelda", kHomePc, first);
+    h.now += 3'000'000;   // (heard long after the load, but only PONGs: no sign of the WELCOME)
+    h.receive(9, Pong{h.now, h.now}, kChannelSession);
+    h.now += 1'500'000;
+    h.receive(1, Ping{h.now}, kChannelSession);
+    if (dropped) h.session.disconnected(9, h.now, {}, /*drop=*/true);
+    rejoin_on(h, 10, "Zelda", kHomePc, first);
+    CHECK(h.session.player_number(10) == std::optional<std::uint8_t>{2});
+    CHECK(messages_of<FlagReset>(h, 10).size() == 1);
+    CHECK(messages_of<BossAlive>(h, 10).size() == 1);
+    CHECK(messages_of<SaveAsk>(h, 1) == std::vector<SaveAsk>{SaveAsk{2}});
+    // In now: the first token is spent, and the load is made up no more.
+    got_in(h, 10);
+    h.now += 1'500'000;
+    h.receive(1, Ping{h.now}, kChannelSession);
+    CHECK(refused_reason(rejoin_on(h, 11, "Zelda", kHomePc, first)) == RefuseReason::name_taken);
+    rejoin_on(h, 12, "Zelda", kHomePc, token_of(h, 10));
+    CHECK(h.session.player_number(12) == std::optional<std::uint8_t>{2});
+    CHECK(messages_of<FlagReset>(h, 12).empty());
+    CHECK(messages_of<SaveAsk>(h, 1).empty());
+  }
+}
+
+TEST_CASE("half join: a load the game said it has before the first drop is not reset at the second try either") {
+  Harness h;
+  h.join(1, "Link", kOtherPc);
+  h.join(2, "Zelda", kHomePc);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+  h.receive(1, BossAlive{0, 0x0003, 0x0003}, kChannelProgress);
+  h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);
+  h.session.disconnected(2, h.now, {}, /*drop=*/true);
+  for (const ConnectionId id : {9u, 10u}) {
+    CAPTURE(id);
+    h.now += 3'000'000;
+    rejoin_on(h, id, "Zelda", kHomePc, token_of(h, 2));
+    CHECK(messages_of<FlagReset>(h, id).empty());
+    CHECK(messages_of<BossAlive>(h, id).size() == 1);
+    CHECK(messages_of<SaveAsk>(h, 1).size() == 1);
+  }
+}
+
 // design-player-left-hold-0153 phase 3: a dropped player's seat waits 30 s.
 TEST_CASE("seat hold: a third player gets another number, the dropped one comes back to its own") {
   Harness h;
@@ -2585,6 +2641,8 @@ TEST_CASE("issue 163: every WELCOME comes with a fresh token, an old one is spen
   CHECK(second != first);
   // The first token no longer takes the place over.
   h.now += 1'000'000;
+  got_in(h, 9);   // (until then its game may still hold the first one: "half join" below)
+  h.now += 1'000'000;
   CHECK(refused_reason(rejoin_on(h, 10, "Link", kHomePc, first)) == RefuseReason::name_taken);
   CHECK(h.session.player_number(9) == std::optional<std::uint8_t>{1});
 }
@@ -2663,6 +2721,8 @@ TEST_CASE("a new join password: players who were in may rejoin with the old one,
   CHECK(h.session.stats().rejoin_old_password == 1);
   CHECK(h.session.stats().rejoined == 1);
   CHECK(h.session.player_number(9) == std::optional<std::uint8_t>{1});
+  CHECK(h.session.old_password_count() == 3);   // (its new token and, until its game has that one, the one it showed)
+  got_in(h, 9);
   CHECK(h.session.old_password_count() == 2);   // (its new token took the used one's place)
 
   // The old password without a token, or with another's token, is a wrong one.
@@ -2682,12 +2742,14 @@ TEST_CASE("a new join password: players who were in may rejoin with the old one,
   CHECK(h.session.player_count() == 0);
   REQUIRE(welcomed(join(23, "Link", "kokiri", token_of(h, 9))));
   CHECK(h.session.stats().rejoin_old_password == 2);
+  got_in(h, 23);
 
   // So does one the server dropped, or whose game joins again by itself, however recently it was heard.
   h.session.disconnected(23, h.now, {}, /*drop=*/true);
   CHECK(h.session.old_password_count() == 1);
   REQUIRE(welcomed(join(28, "Link", "kokiri", token_of(h, 23))));
   CHECK(h.session.stats().rejoin_old_password == 3);
+  got_in(h, 28);
 
   // The new password lets anyone in; a second change keeps what each game knows.
   REQUIRE(welcomed(join(24, "Mido", "deku-tree", std::nullopt, kOtherPc)));
@@ -2697,6 +2759,104 @@ TEST_CASE("a new join password: players who were in may rejoin with the old one,
   REQUIRE(welcomed(join(25, "Mido", "deku-tree", token_of(h, 24), kOtherPc)));
   CHECK(refused_reason(join(26, "Link", "deku-tree", token_of(h, 28))) == RefuseReason::bad_password);
   REQUIRE(welcomed(join(27, "Link", "kokiri", token_of(h, 28))));
+}
+
+// fix-rejoin-token-half-join-0153: the server let a rejoin in, but its WELCOME and REJOIN_TOKEN never reached the
+// game, which shows the token (and the password) it had once more.
+namespace {
+std::vector<Sent> password_join(Harness& h, ConnectionId id, const std::string& name, const std::string& password,
+                                std::optional<RejoinTokenBytes> token, std::uint32_t address) {
+  h.clear();
+  h.connect(id, address);
+  if (token) h.receive(id, RejoinClaim{*token}, kChannelSession);
+  h.receive(id, hello_from(name), kChannelSession);
+  const auto challenge = only_message_to<JoinChallenge>(h, id);
+  REQUIRE(challenge.has_value());
+  h.clear();
+  h.receive(id, JoinProof{h.proof(password, challenge->nonce)}, kChannelSession);
+  return h.to(id);
+}
+bool got_welcome(const std::vector<Sent>& msgs) {
+  return !msgs.empty() && std::holds_alternative<Welcome>(msgs[0].message);
+}
+SessionConfig kokiri_password() {
+  SessionConfig config;
+  config.join_password = "kokiri";
+  return config;
+}
+}  // namespace
+
+TEST_CASE("half join: a rejoin whose WELCOME was lost comes back with its first token and the old password") {
+  for (const bool dropped : {false, true}) {   // the lost connection still in, or gone already
+    CAPTURE(dropped);
+    Harness h(kokiri_password());
+    REQUIRE(got_welcome(password_join(h, 1, "Link", "kokiri", std::nullopt, kOtherPc)));
+    REQUIRE(got_welcome(password_join(h, 2, "Zelda", "kokiri", std::nullopt, kHomePc)));
+    const RejoinTokenBytes first = token_of(h, 2);
+    h.session.set_join_password("deku-tree");
+    // Two rejoins in a row are lost: nothing but a PONG comes back (a game answers PING before it has its WELCOME).
+    for (const ConnectionId id : {9u, 10u, 11u}) {
+      CAPTURE(id);
+      h.now += 1'500'000;
+      REQUIRE(got_welcome(password_join(h, id, "Zelda", "kokiri", first, kHomePc)));
+      CHECK(h.session.player_number(id) == std::optional<std::uint8_t>{2});
+      h.receive(id, Pong{h.now, h.now}, kChannelSession);
+      if (dropped && id != 11u) h.session.disconnected(id, h.now, {}, /*drop=*/true);
+    }
+    CHECK(h.session.stats().bad_password == 0);
+    CHECK(h.session.old_password_count() == 3);   // (Link's; Zelda's first token and her newest, none of the lost)
+    // A token nobody has is still refused, and so is her place to anyone who shows none.
+    RejoinTokenBytes foreign = first;
+    foreign[0] = static_cast<std::uint8_t>(foreign[0] ^ 1);
+    CHECK(refused_reason(password_join(h, 20, "Saria", "kokiri", foreign, kHomePc)) == RefuseReason::bad_password);
+    CHECK(refused_reason(password_join(h, 21, "Zelda", "kokiri", std::nullopt, kHomePc)) == RefuseReason::bad_password);
+    // Her game is in: the first token is spent.
+    got_in(h, 11);
+    CHECK(h.session.old_password_count() == 2);
+    h.now += 1'500'000;
+    CHECK(refused_reason(password_join(h, 22, "Zelda", "kokiri", first, kHomePc)) == RefuseReason::bad_password);
+    CHECK(refused_reason(password_join(h, 23, "Zelda", "deku-tree", first, kHomePc)) == RefuseReason::name_taken);
+    REQUIRE(got_welcome(password_join(h, 24, "Zelda", "kokiri", token_of(h, 11), kHomePc)));
+    // Left while half in: neither token is a way back.
+    h.session.disconnected(24, h.now);
+    CHECK(h.session.old_password_count() == 1);
+  }
+}
+
+TEST_CASE("half join: the password changed while a rejoin is half in, both its tokens keep the old one") {
+  for (const bool newest : {false, true}) {
+    CAPTURE(newest);
+    Harness h(kokiri_password());
+    REQUIRE(got_welcome(password_join(h, 1, "Link", "kokiri", std::nullopt, kOtherPc)));
+    REQUIRE(got_welcome(password_join(h, 2, "Zelda", "kokiri", std::nullopt, kHomePc)));
+    h.now += 1'500'000;
+    REQUIRE(got_welcome(password_join(h, 9, "Zelda", "kokiri", token_of(h, 2), kHomePc)));
+    h.session.set_join_password("deku-tree");
+    h.now += 1'500'000;
+    REQUIRE(got_welcome(password_join(h, 10, "Zelda", "kokiri", token_of(h, newest ? 9 : 2), kHomePc)));
+    got_in(h, 10);
+    CHECK(h.session.old_password_count() == 2);
+  }
+}
+
+TEST_CASE("half join: a player who dropped before the password changed keeps the old one, one who left does not") {
+  for (const bool drop : {true, false}) {
+    CAPTURE(drop);
+    Harness h(kokiri_password());
+    REQUIRE(got_welcome(password_join(h, 1, "Link", "kokiri", std::nullopt, kOtherPc)));
+    REQUIRE(got_welcome(password_join(h, 2, "Zelda", "kokiri", std::nullopt, kHomePc)));
+    h.session.disconnected(2, h.now, {}, drop);
+    h.session.set_join_password("deku-tree");
+    h.session.set_join_password("lost-woods");
+    CHECK(h.session.old_password_count() == (drop ? 2u : 1u));
+    const auto back = password_join(h, 9, "Zelda", "kokiri", token_of(h, 2), kHomePc);
+    if (drop) {
+      REQUIRE(got_welcome(back));
+      CHECK(h.session.player_number(9) == std::optional<std::uint8_t>{2});
+    } else {
+      CHECK(refused_reason(back) == RefuseReason::bad_password);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- objects
@@ -11425,6 +11585,29 @@ TEST_CASE("approval: a rejoin that shows its token takes its place without askin
   CHECK(std::holds_alternative<Welcome>(msgs[0].message));
   CHECK(all_to<JoinKnock>(h, 1).empty());
   CHECK(h.session.player_count() == 2);
+}
+
+// fix-rejoin-token-half-join-0153: its new token carries the old password on, also when the host was asked first.
+TEST_CASE("approval: a rejoin with the old join password that the host lets in keeps that password for the next drop") {
+  SessionConfig config = approving();
+  config.join_password = "kokiri";
+  Harness h(config);
+  REQUIRE(got_welcome(password_join(h, 1, "Link", "kokiri", std::nullopt, kHomePc)));
+  password_join(h, 2, "Zelda", "kokiri", std::nullopt, kOtherPc);
+  h.receive(1, JoinAllow{all_to<JoinKnock>(h, 1).back().knock, true, false}, kChannelSession);
+  REQUIRE(h.session.player_count() == 2);
+  h.session.set_join_password("deku-tree");
+  // Gone from the list and without a player key: the host is asked at each return.
+  for (const ConnectionId id : {2u, 9u}) {
+    CAPTURE(id);
+    got_in(h, id);
+    h.session.disconnected(id, h.now, {}, /*drop=*/true);
+    password_join(h, id + 7, "Zelda", "kokiri", token_of(h, id), kOtherPc);
+    REQUIRE(all_to<JoinKnock>(h, 1).size() == 1);
+    h.receive(1, JoinAllow{all_to<JoinKnock>(h, 1).back().knock, true, false}, kChannelSession);
+    CHECK(h.session.player_number(id + 7) == std::optional<std::uint8_t>{2});
+  }
+  CHECK(h.session.stats().bad_password == 0);
 }
 
 // Native puppets phase 2: a bomb changes hands (docs/native-puppets.md "Lift a
