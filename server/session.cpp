@@ -3552,10 +3552,15 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
       // it takes the way back below (the stunner gets the boss, where the stun already is).
       // design-boss-sync-plus-0151 E1: a steered boss keeps its one fight owner for a stun with no record too
       // (boss_steered_stun_stays): the stun hand-over is off for it; leave/pause/down/death hand-overs are kept.
+      // design-boss-takeover-stuck-0153 P1: so does every other boss once its fight began under one owner
+      // (boss_one_owner, one_owner_fight as the last tick left it). Before that the first pick may still move it.
       const TurnRule row = turn_rule(root->actor, config_.boss_turn_us, config_.boss_turn_table);
       if ((config_.boss_stun_to_owner && d.hit_record) || row.stun_stays ||
-          (config_.boss_steered_stun_stays && row.steered)) {
-        if (!d.hit_record) ++stats_.boss_stun_kept_unreplayed;
+          (config_.boss_steered_stun_stays && (row.steered || begun_fight(*root)))) {
+        if (!d.hit_record) {
+          ++stats_.boss_stun_kept_unreplayed;
+          ++f.kept_unreplayed;
+        }
         ++f.kept_one_owner;
         ++stats_.boss_stun_kept;
         root->stun_retry.reset();
@@ -4245,6 +4250,8 @@ bool Session::one_owner_fight(Object& o, ConnectionId owner, std::uint64_t now_u
   return o.one_owner_fight != 0;
 }
 
+bool Session::begun_fight(const Object& root) const { return config_.boss_one_owner && root.one_owner_fight != 0; }
+
 bool Session::unfit_owner(const Connection& c, std::uint64_t now_us) const {
   if (c.status & status::loading) return true;
   // Downed (or out): its enemies go to a player still up, whose game's AI
@@ -4597,6 +4604,11 @@ bool Session::retry_boss_stun(const ObjectId& oid, Object& o, std::uint64_t now_
     o.stun_retry.reset();
     return false;
   }
+  // design-boss-takeover-stuck-0153 P1: its fight began since: it stays with its owner, as a stun said now would.
+  if (config_.boss_steered_stun_stays && begun_fight(o)) {
+    o.stun_retry.reset();
+    return false;
+  }
   if (o.stun_since != 0) {  // the owner's boss is in a stun too (its replay of the stun, or a stun of its own)
     ++f.again_met;
     f.changed = true;
@@ -4685,7 +4697,9 @@ void Session::log_boss_fight(Object& o, std::uint64_t now_us, bool end) {
       ", stunner unfit " + std::to_string(f.refused_unfit) + ", finish " + std::to_string(f.refused_finish) +
       "; refused stuns asked again: given " + std::to_string(f.again_given) + ", owner stunned too " +
       std::to_string(f.again_met) + ", lapsed " + std::to_string(f.again_lapsed) + "; kept with the owner " +
-      std::to_string(f.kept_one_owner) + (end ? " (its end)" : "") +
+      std::to_string(f.kept_one_owner) +
+      (f.kept_unreplayed != 0 ? " (no hit record, lost " + std::to_string(f.kept_unreplayed) + ")" : std::string()) +
+      (end ? " (its end)" : "") +
       (config_.boss_one_owner ? "; one owner: hand-overs " + std::to_string(changes) + " (unfit " +
                                     std::to_string(f.unfit) + ", gone " + std::to_string(f.gone) + ", stun " +
                                     std::to_string(f.stun) + ", turns " + std::to_string(f.turn) + ")"
