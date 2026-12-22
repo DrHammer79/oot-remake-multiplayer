@@ -472,6 +472,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     o.gold_own = IniGet(options_ini, "gold_skulltulas").value_or("") == "own";
     o.race = On(IniGet(options_ini, "race"));
     o.floor_switches = IniGet(options_ini, "floor_switches").value_or("") != "off";
+    o.group_save_offer = On(IniGet(options_ini, "group_save_offer"));
     o.pickups_shared = IniGet(options_ini, "pickups").value_or("") == "shared";
     o.pause_world = !Off(IniGet(options_ini, "pause_world"));   // (on unless turned off: owner 2026-11-29)
     o.trial_arena = IniGet(options_ini, "trial_arena").value_or("");   // (design-rogue-core 3; "": BarinadeStage)

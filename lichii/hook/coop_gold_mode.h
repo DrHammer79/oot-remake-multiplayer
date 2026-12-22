@@ -165,12 +165,15 @@ public:
     std::string OnSend(const std::string& slot, const std::string& played) {
         return played.empty() ? OnSlot(slot, false) : std::string();
     }
+    // design-rehost-newer-save-0153: `slot`, not there yet, will hold a save of the playthrough in force. False: none is
+    // in force, or it could not be kept (the slot must not be written then).
+    bool Adopt(const std::string& slot);
     void OnTitle() { new_game_ = false; }
     const std::string& Current() const { return current_; }
     const std::map<std::string, std::string>& Slots() const { return slots_; }
 
 private:
-    void Save() const;
+    bool Save() const;   // false: not written (no folder: nothing to write, true)
     std::filesystem::path dir_;
     std::map<std::string, std::string> slots_;
     std::string current_;   // the playthrough in force ("" : none known yet)

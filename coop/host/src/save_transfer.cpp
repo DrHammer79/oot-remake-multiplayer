@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <iterator>
 #include <mutex>
@@ -723,6 +724,17 @@ std::vector<OwnValue> own_extras(const std::vector<OwnValue>* trusted, const fs:
   return mine;
 }
 
+// A player's own values (`record`; none: a first join's) and extras put into a progress.sav. How many were written.
+int put_player_values(std::vector<std::uint8_t>& progress, const OwnRecord* record, const fs::path& own_dir, int* filled) {
+  std::vector<OwnValue> own = record != nullptr ? rejoin_values(progress, *record, filled) : first_join_values(progress);
+  if (const auto extras = extra_own_values(); !extras.empty()) {
+    own = item_values(own, extras);
+    const auto mine = own_extras(record != nullptr && record->trusted ? &record->values : nullptr, own_dir, extras);
+    own.insert(own.end(), mine.begin(), mine.end());
+  }
+  return put_own_values(progress, own);
+}
+
 // The guards both write_coop_save forms share: a co-op folder that is not the player's own, a slot with files.
 std::optional<WriteResult> refuse_write(const fs::path& coop_dir, const SaveSlot& host_slot, const fs::path& own_dir) {
   if (!is_coop_dir(coop_dir) || is_coop_dir(own_dir) || host_slot.files.empty()) return WriteResult::not_coop;
@@ -769,19 +781,12 @@ WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot,
   const bool adopted = record.has_value();
   if (!record) record = load_own_record(source.records_dir, source.game_id);
   SaveSlot slot = host_slot;
-  const auto extras = extra_own_values();
   OwnApplied done;
   done.adopted = adopted;
   for (auto& f : slot.files) {
     if (f.name != kSlotFiles[0]) continue;
     int filled = 0;
-    std::vector<OwnValue> own = record ? rejoin_values(f.bytes, *record, &filled) : first_join_values(f.bytes);
-    if (!extras.empty()) {
-      own = item_values(own, extras);
-      const auto mine = own_extras(record && record->trusted ? &record->values : nullptr, own_dir, extras);
-      own.insert(own.end(), mine.begin(), mine.end());
-    }
-    done.values = put_own_values(f.bytes, own);
+    done.values = put_player_values(f.bytes, record ? &*record : nullptr, own_dir, &filled);
     done.kept = record ? done.values : -1;
     done.filled = record ? filled : 0;
     // Rows 239-241: the save put right (a pick with no model here -> Link) after our own values are in (3.5(3)).
@@ -1650,10 +1655,7 @@ bool write_group_tag(const fs::path& coop_dir, GroupTag tag) {
   tag.wrote = slot->crc;
   tag.written_ms = *at;
   tag.saved_ms = 0;
-  for (char& c : tag.seeds) {
-    if (c <= ' ' || c == 0x7f) c = '_';   // (one word on one line, whatever a mod's folder is called)
-  }
-  if (tag.seeds.empty()) tag.seeds = "-";
+  tag.seeds = tag_word(std::move(tag.seeds));
   return put_group_tag(coop_dir, tag);
 }
 
@@ -1728,6 +1730,196 @@ KeepResult keep_group_save(const fs::path& coop_dir, const fs::path& store) {
 
 std::string kept_save_line(const KeepResult& kept) {
   return "Your save of this game, saved " + span_words(kept.after) + " after the host's, is kept on this PC.";
+}
+
+// ---- design-rehost-newer-save-0153 phase 2: a kept copy taken as a save of our own ----
+std::optional<QuestSlot> quest_slot(std::string_view folder) {
+  const std::string name(folder);
+  if (!slot_name(name)) return std::nullopt;
+  const int n = (name[5] - '0') * 10 + (name[6] - '0');
+  if (n < 6) return QuestSlot{false, n};
+  if (n < 12) return QuestSlot{true, n - 6};
+  return QuestSlot{(n - 12) % 2 == 1, 6 + (n - 12) / 2};
+}
+
+std::string slot_folder(QuestSlot slot) {
+  if (slot.index < 0 || slot.index >= kMaxQuestSlots) return {};
+  const int n = slot.index < 6 ? slot.index + (slot.master_quest ? 6 : 0)
+                               : 12 + 2 * (slot.index - 6) + (slot.master_quest ? 1 : 0);
+  std::string name = "slot_00";
+  name[5] = static_cast<char>('0' + n / 10);
+  name[6] = static_cast<char>('0' + n % 10);
+  return name;
+}
+
+std::optional<fs::path> free_slot(const fs::path& own_dir, const fs::path& beside, SlotPlaces places) {
+  const auto played = quest_slot(beside.filename().string());
+  if (!played) return std::nullopt;
+  const int count = std::min(played->master_quest ? places.master_quest : places.normal, kMaxQuestSlots);
+  for (int i = 0; i < count; ++i) {
+    const fs::path slot = own_dir / slot_folder({played->master_quest, i});
+    std::error_code ec;
+    const auto there = fs::symlink_status(slot, ec);
+    if (there.type() == fs::file_type::not_found) return slot;   // (one that cannot be looked at is not free)
+  }
+  return std::nullopt;
+}
+
+std::optional<std::int64_t> slot_saved_ms(const fs::path& slot) { return write_time_ms(slot / std::string(kSlotFiles[0])); }
+
+std::optional<std::uint32_t> slot_crc(const fs::path& slot) {
+  const auto packed = packed_slot(slot);
+  return packed ? std::optional(packed->crc) : std::nullopt;
+}
+
+std::optional<PlayedBase> played_base(const fs::path& slot) {
+  const auto at = slot_saved_ms(slot);
+  const auto crc = at ? slot_crc(slot) : std::nullopt;
+  if (!crc) return std::nullopt;
+  return PlayedBase{slot, *at, crc};
+}
+
+std::string tag_word(std::string text) {
+  for (char& c : text) {
+    if (c <= ' ' || c == 0x7f) c = '_';   // (whatever a mod's folder is called)
+  }
+  return text.empty() ? std::string("-") : text;
+}
+
+std::vector<GroupOffer> offers_here(const fs::path& store, std::string_view game, const PlayedBase& base,
+                                    std::string_view seeds, int* left_out) {
+  std::vector<GroupOffer> out;
+  if (left_out != nullptr) *left_out = 0;
+  for (auto& k : kept_saves(store, game)) {
+    GroupOffer offer;
+    offer.continues = base.crc && *base.crc == k.tag.base;
+    offer.after = std::chrono::seconds((k.tag.saved_ms - base.saved_ms) / 1000);
+    if (!offer.continues && offer.after < kOfferNewer) continue;
+    // ("?": the seeds were not known when the copy was written, so they are not known to be these)
+    if (k.tag.gold_own || k.tag.seeds == "?" || k.tag.seeds != seeds) {
+      if (left_out != nullptr) ++*left_out;
+      continue;
+    }
+    if (out.size() >= kMaxOffers) continue;
+    offer.save = std::move(k);
+    out.push_back(std::move(offer));
+  }
+  return out;
+}
+
+bool offer_line_due(const GroupOffer& offer) { return offer.save.tag.led() || offer.after >= kOfferLine; }
+
+namespace {
+std::string offer_age(const GroupOffer& offer) {
+  return offer.after >= kOfferNewer ? "saved " + span_words(offer.after) + " after the one you loaded"
+                                    : std::string("played on from the one you loaded");
+}
+}  // namespace
+
+std::string offer_line(const GroupOffer& offer) {
+  return "A newer save of this game is kept on this PC (" + offer_age(offer) +
+         "). Multiplayer tab, Your game: Take or Keep.";
+}
+
+std::string offer_help(const GroupOffer& offer) {
+  std::string age = offer_age(offer);
+  age.front() = static_cast<char>(age.front() - 'a' + 'A');
+  return age + ". Take: it joins your Load list at the title. Keep: the group stays on yours.";
+}
+
+std::string local_time_words(std::int64_t ms) {
+  const std::time_t t = static_cast<std::time_t>(ms / 1000);
+  std::tm tm{};
+#ifdef _WIN32
+  if (localtime_s(&tm, &t) != 0) return {};
+#else
+  if (localtime_r(&t, &tm) == nullptr) return {};
+#endif
+  static constexpr const char* kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  const auto two = [](int n) { return (n < 10 ? "0" : "") + std::to_string(n); };
+  return std::string(kMonths[std::clamp(tm.tm_mon, 0, 11)]) + " " + std::to_string(tm.tm_mday) + ", " + two(tm.tm_hour) +
+         ":" + two(tm.tm_min);
+}
+
+std::string imported_line(const GroupOffer& offer) {
+  const std::string when = local_time_words(offer.save.tag.saved_ms);
+  return "The newer save is in your Load list now" + (when.empty() ? std::string() : " (saved " + when + ")") +
+         ". Load it, and the group follows.";
+}
+
+ImportResult import_group_save(const fs::path& own_dir, const KeptSave& copy, const OwnSource& source,
+                               const fs::path& played, SlotPlaces places,
+                               const std::function<bool(const std::string&)>& adopt,
+                               const std::function<void(std::vector<std::uint8_t>&)>& fix) {
+  using What = ImportResult::What;
+  ImportResult r;
+  const auto fail = [&r](std::string why) {
+    r.what = What::failed;
+    r.why = std::move(why);
+    return r;
+  };
+  std::error_code ec;
+  if (is_coop_dir(own_dir) || is_trial_dir(own_dir) || !fs::is_directory(own_dir, ec)) {
+    return fail("not a folder of the player's own saves");
+  }
+  auto packed = packed_slot(copy.dir);
+  if (!packed || hex8(packed->crc) != copy.dir.filename().string()) return fail("the kept copy is damaged");
+  if (copy.tag.gold_own) return fail("its Gold Skulltulas are not shared");
+  // Our own values: this game's record, else those of the save we loaded. Never the copy's.
+  auto record = load_own_record(source.records_dir, source.game_id);
+  if (!record) {
+    if (const auto bytes = read_file(played / std::string(kSlotFiles[0]))) record = record_of(save_reader(*bytes));
+  }
+  if (!record) return fail("our own rupees, hearts and ammo could not be read");
+  for (auto& f : packed->slot.files) {
+    if (f.name != kSlotFiles[0]) continue;
+    put_player_values(f.bytes, &*record, own_dir, nullptr);
+    if (fix) fix(f.bytes);
+  }
+  const auto bytes = pack(packed->slot);
+  if (bytes.empty()) return fail("the save could not be put together");
+  r.crc = crc32(bytes);
+  const auto to = free_slot(own_dir, played, places);
+  if (!to) {
+    r.what = What::no_place;
+    return r;
+  }
+  if (!adopt || !adopt(to->filename().string())) return fail("its playthrough could not be noted");
+  fs::path part = *to;
+  part += ".part";
+  const auto undo = [&](std::string why) {
+    std::error_code rec;
+    fs::remove_all(part, rec);
+    return fail(std::move(why));
+  };
+  fs::remove_all(part, ec);
+  ec.clear();
+  fs::create_directories(part, ec);
+  if (ec) return undo("no folder could be made: " + ec.message());
+  const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch());
+  const auto ago = now - std::chrono::milliseconds(copy.tag.saved_ms);
+  const auto saved = fs::file_time_type::clock::now() - std::chrono::duration_cast<fs::file_time_type::duration>(ago);
+  for (const auto& f : packed->slot.files) {
+    if (!write_file(part / f.name, f.bytes)) return undo(f.name + " could not be written");
+    std::error_code tec;
+    fs::last_write_time(part / f.name, saved, tec);   // (not set: it is the newest slot, which is no harm)
+  }
+  if (slot_crc(part) != std::optional(r.crc)) return undo("it did not read back the same");
+  if (fs::exists(*to, ec) || ec) return undo("the slot is taken meanwhile");
+  fs::rename(part, *to, ec);
+  if (ec) return undo("it could not be renamed: " + ec.message());
+  r.what = What::written;
+  r.slot = *to;
+  return r;
+}
+
+void forget_group_save(const KeptSave& copy, const fs::path& coop_dir) {
+  if (const auto newest = is_coop_dir(coop_dir) ? newest_slot(coop_dir) : std::nullopt) {
+    if (const auto crc = slot_crc(*newest); crc && hex8(*crc) == copy.dir.filename().string()) drop_group_tag(coop_dir);
+  }
+  std::error_code ec;
+  fs::remove_all(copy.dir, ec);
 }
 
 }  // namespace coop::host::save
