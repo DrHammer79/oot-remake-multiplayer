@@ -114,6 +114,8 @@ Fights& TheFights();
 // `begun` of a boss with a room of his own is read here (our boss fight's phase); the caller gives it for Ganondorf.
 void WalkFights(std::vector<Fights::Body> here);
 void ForgetFights();
+// This boss body has lost life (any boss, every walk): one player's fight is no group's any more (CoopEnhance::Hurt).
+void HurtFight(std::string_view boss);
 
 }  // namespace CoopBossDown
 
