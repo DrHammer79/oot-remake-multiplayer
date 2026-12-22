@@ -466,7 +466,8 @@ run with the forms on, whether the gate is on or not.
   A credit lost with a link is not lost for good (fix-kill-credit-sent-once-0153, `coop_kill_owed.h`): the enemy's
   game keeps each kill it owes, by the player's name, and sends it again as `KILL_OWED` until that player's game, back
   in its save, answers that it has it; each kill has a number, so it counts once however many messages arrive. It is
-  kept while that game runs and stays in the same session. Who gets a kill is as before: a player whose link was
+  kept while that game runs and stays in the same session (a kill that can be made again: about 6 minutes with that
+  player there and no answer, as for a split-screen player). With the forms off no kill is owed. Who gets a kill is as before: a player whose link was
   already gone (no place heard for 5 s) when a shared boss died was not in the scene and gets none.
 - With the forms off (Mods > Enemy forms, or `LICHII_COOP_ENEMY_FORMS=0`) nothing is read or written.
 - Owner kits, every form unlocked in the save itself: `tools/autotest/forms_unlock_saves.py ROOT [ROOT ...]` (games
