@@ -58,6 +58,7 @@
 #include "coop/protocol/messages/objects.hpp"
 #include "coop_boss_mirror.h"
 #include "coop_caller_orders.h"
+#include "coop_heavy_finish.h"
 #include "coop_puppet.h"
 
 namespace CoopBossNative {
@@ -479,6 +480,10 @@ struct Boss {
     std::optional<std::uint32_t> actor_state = std::nullopt;
     std::optional<float> apart = std::nullopt;
     SleepRead sleep{};  // build-enemy-copy-awake-p0a-0145: why it sleeps (the line; copies only)
+    // Iron Knuckle's heavy finish (coop_heavy_finish.h), ours only: his slot 0 animation's frame, and whether this
+    // fight's multiplayer changes are on (CoopEnhance::ForFight).
+    std::optional<float> animation_frame = std::nullopt;
+    bool fight_changes = false;
 };
 
 // build-enemy-copy-asleep-0145: whether our game updates a copy whose actor state (+0x2c) reads `state`: only state 4
@@ -740,6 +745,7 @@ struct Counts {
     // than its owner's as a copy (skipped, PlainBrainElsewhere): its AI chose again instead of going on.
     std::uint64_t made_ours_brain_elsewhere = 0;
     std::uint64_t takeover_stuck = 0;  // design-boss-owner-model-0144 P1c: stuck soon after its take-over: re-chosen
+    std::uint64_t heavy_finishes = 0;  // Iron Knuckle's heavy finish (coop_heavy_finish.h): swings the game took
     // fix-twinrova-hostquit-koume-hangs-0144 F1: a sister's after-attack verb put in before her re-choice (each put);
     // F2: her copied move still held at the cap, ended by her Fly move's own start play (each hand-out).
     std::uint64_t after_attack_puts = 0;
@@ -1477,6 +1483,10 @@ private:
         std::uint64_t after_attack_first = 0;
         std::uint64_t after_attack_last = 0;
         int takeover_start_plays = 0;
+        // Iron Knuckle's heavy finish (coop_heavy_finish.h), ours only: his attack's last ask, for the swing's place.
+        CoopHeavyFinish::Finish finish;
+        std::optional<BossAction> finish_from;
+        bool fight_changes = false;
         // design-boss-softlocks-0144 P3 (ThroneWatch): the step its 'Sit' began (none: not in it), its proof line said
         // for this Sit, the step of its last stand-up and how many, and one due (Step sets brain verb 12).
         std::optional<std::uint64_t> sit_since;
@@ -1743,7 +1753,7 @@ private:
     std::uint64_t block_ = 0;      // our request in guest memory (kRequestSize)
     std::uint64_t main_base_ = 0;  // the game the block belongs to
     bool allocating_ = false;
-    enum class Pending : std::uint8_t { none, malloc, pool, brain, action, late, rechoose, restart, after_attack } pending_ = Pending::none;
+    enum class Pending : std::uint8_t { none, malloc, pool, brain, action, late, rechoose, restart, after_attack, heavy_finish } pending_ = Pending::none;
     // Row 190: the game's answer to an action request of ours (counted; the first few said).
     void NoteAnswer(const char* what, std::uint64_t result, bool is_action);
     std::uint64_t pending_bsa_ = 0;  // the copy whose change pending_ is (brain, action, late)

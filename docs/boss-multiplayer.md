@@ -464,6 +464,17 @@ its own Life step (direct), and the game runs its own death. When that happens:
   (`refuse_deaths`, in the director's area), and an event-result kill trigger waits only while its event has not
   played.
 
+## Changed enemies (multiplayer fights)
+
+Only in a fight the **Multiplayer fights** option covers (`coop_enhance_game.h`), so never solo. The owner's game decides
+and every game shows it. The ideas and numbers are the OOTRR randomizer's (deanrather/ootrr); none of its code is used.
+Its own enemies have other actor names, so a seed that has them gets nothing twice.
+
+- **Iron Knuckle's heavy finish** (`coop_heavy_finish.h`; not Nabooru). When his attack (BasicAttack, verb 112) ended by
+  itself, his own LargeAttack (113, animation `WeaponAttack`, its own wind-up) follows, then he stands open for 36
+  steps. His action root has 113 and his fight AI never asks it. It is asked through the game's request function, so
+  the native boss sync sends it as any move of his. A hit, stun or death ends it.
+
 ## Mini-bosses (bsc-miniboss-read, phase 3 read gate, 2026-12-10)
 
 Read from the romfs (Pack/Actor + AINB dump; tools and raw dumps: coord-multiplayer reports/bsc-miniboss-read-tools/:

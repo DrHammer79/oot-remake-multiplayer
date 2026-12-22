@@ -626,6 +626,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.copied_move.clear();
                 e.copied_since = 0;
                 e.after_attack_at = 0;  // (fix-twinrova-hostquit-koume-hangs-0144: judged anew per take-over)
+                e.finish.Reset();
+                e.finish_from.reset();
                 e.takeover_start_plays = 0;
                 if (copied_arm) {
                     // build-twinrova-midbeam-0144: the copied move she holds is watched by frames (CopiedMoveWatch).
@@ -806,6 +808,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.fly_wait_anim.clear();  // (R3: she left the animation she was made ours in, or her death)
             }
             if (b.role == Role::owner) {
+                e.fight_changes = b.fight_changes;
+                e.finish.Watch(b.animation, b.animation_frame, steps_);
                 AfterAttackWatch(e, b);  // fix-twinrova-hostquit-koume-hangs-0144 F1 (before the watch: its put ended)
                 Hold(e, b, member_waits(b));
                 // (fix-twinrova-takeover-wait-idle-0144 R3: a sister whose AI flies while her body holds the animation she
@@ -1403,6 +1407,27 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
                                                                     false};
     }
     if (e->role == Role::owner) {
+        if (!own && answer != nullptr && CoopHeavyFinish::Takes(e->name) &&
+            Get<std::int32_t>(request, addr::kReqSlot) == 0) {
+            // Iron Knuckle's heavy finish (coop_heavy_finish.h): his AI waits while it runs.
+            if (e->event_held || e->dying) {
+                e->finish.Reset();
+            } else {
+                const std::int32_t verb = Get<std::int32_t>(request, addr::kReqVerb);
+                const bool holding = e->finish.Holding();
+                const bool hold = e->finish.OnAsk(verb, changed, e->fight_changes, steps_);
+                if (verb == CoopHeavyFinish::kAttackVerb && !holding) {
+                    if (auto a = ActionFromRequest(request)) {
+                        e->finish_from = std::move(a);
+                    }
+                }
+                if (hold) {
+                    ++e->hold_asks;  // (its AI is acting: the stall check, Hold)
+                    *answer = addr::kActionSlotBusy;
+                    return true;
+                }
+            }
+        }
         if (!own) {
             NoteGameAsk(*e, request);  // (every ask of its AI here reaches the game)
         }
@@ -2986,6 +3011,23 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 }
                 e.after_attack_at = 0;  // (a block it cannot write: her re-choice as before)
             }
+            if (!e.dying && !e.event_held && e.finish_from && e.finish.Due(steps_)) {
+                // Iron Knuckle's heavy finish: our caller's call, so the wrap keeps it as any ask of ours and every
+                // copy makes it too.
+                BossAction swing = *e.finish_from;
+                swing.verb = CoopHeavyFinish::kFinishVerb;
+                swing.changed = true;
+                bool made = false;
+                auto c = Ask(guest, e, bsa, swing, main_base, &made);
+                if (made && c) {
+                    pending_ = Pending::heavy_finish;
+                    pending_bsa_ = bsa;
+                }
+                if (c) {
+                    call = std::move(c);
+                    return true;
+                }
+            }
             if (e.restart_action && !e.dying) {
                 // Row 178: the move it was in as a copy, started over as ours (Publish). Our caller's call: the
                 // wrap keeps it as any ask of ours (kReqStartOver with it), so every copy starts it over too.
@@ -3434,7 +3476,8 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         // frame's calls ran out): its change stays queued and is asked again.
         if (pending_ == Pending::malloc || pending_ == Pending::pool) {
             allocating_ = false;
-        } else if (pending_ == Pending::rechoose || pending_ == Pending::restart || pending_ == Pending::after_attack) {
+        } else if (pending_ == Pending::rechoose || pending_ == Pending::restart || pending_ == Pending::after_attack ||
+                   pending_ == Pending::heavy_finish) {
             pending_bsa_ = 0;  // (still asked: the next frame calls it again)
             pending_stand_ = false;  // (a stand-up too: stand_due stays)
         } else {
@@ -3588,6 +3631,14 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 }
                 e->after_attack_last = steps_;
                 ++counts_.after_attack_puts;
+            }
+            break;
+        case Pending::heavy_finish:
+            if (Entry* e = Find(std::exchange(pending_bsa_, 0));
+                e != nullptr && e->role == Role::owner && result == addr::kActionTaken) {
+                e->finish.Taken(steps_);
+                ++counts_.heavy_finishes;
+                Note(e->name + ": heavy finish (verb " + std::to_string(CoopHeavyFinish::kFinishVerb) + ")");
             }
             break;
         case Pending::restart:

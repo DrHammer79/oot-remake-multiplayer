@@ -66,6 +66,7 @@
 #include "coop_hit_replay.h"
 #include "coop_presence_gates.h"
 #include "coop_digest.h"
+#include "coop_enhance_game.h"
 #include "coop_every.h"
 #include "coop_event_result.h"
 #include "coop_cheat_items.h"
@@ -3596,6 +3597,7 @@ public:
                 ForgetGold();  // issue 89: the next save's keys are read afresh
                 block_retry_.clear();
                 ForgetBosses();  // (not connected, or no scene: the title)
+                heavy_fights_.clear();
                 // No owner or copy any more: our game runs every boss of its own again (a copy held at life 1
                 // for its owner could not die after a leave or a drop).
                 if (CoopBossNative::Table& bosses = CoopBossNative::TheTable(); bosses.BrainOn()) {
@@ -4248,6 +4250,24 @@ public:
                             s.address, [&](u64 a) { return r.Get<u32>(a); }, [&](u64 a) { return r.Get<u64>(a); });
                         if (player_) {
                             b.apart = Apart(*player_, s.position);
+                        }
+                    }
+                    if (*owner == self && CoopHeavyFinish::Takes(s.name)) {
+                        // Iron Knuckle's heavy finish (coop_heavy_finish.h): his fight starts with his first attack.
+                        if (s.animation) {
+                            b.animation_frame = s.animation->frame;
+                        }
+                        if (const auto id = sync_.IdOf(s.address)) {
+                            const CoopEnhance::Key key{coop::protocol::EnhanceKind::enemy, id->value};
+                            if (life && *life <= 0) {
+                                CoopEnhance::End(key);
+                                heavy_fights_.erase(id->value);
+                            } else if (s.attacking.value_or(false) || heavy_fights_.contains(id->value)) {
+                                heavy_fights_.insert(id->value);
+                                b.fight_changes =
+                                    CoopEnhance::ForFight(
+                                        key, static_cast<unsigned>(sync_.PlayersNear(s.position, server_now_us))).on;
+                            }
                         }
                     }
                     if (const auto throne = sync_.ThronePartnerDead(s.address)) {  // design-boss-softlocks-0144 P3
@@ -11898,6 +11918,7 @@ private:
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();
     CoopRogueSpawn::Spawner rogue_;
     u8 rock_owner_logged_ = 0;  // fix-dmt-rocks-0144: the trail rock owner last logged (0: none)
+    std::set<u64> heavy_fights_;  // Iron Knuckles of ours whose fight has begun (coop_heavy_finish.h), by shared id
     std::vector<std::string> form_asleep_kinds_;  // build-enemy-copy-awake-p0a-0145: form bodies said asleep (once)
     std::vector<std::string> kept_how_kinds_;     // build-enemy-copy-awake-p0c-0145: kinds the Life kept line read (once)
     CoopRogueSpawn::Spots rogue_spots_;
