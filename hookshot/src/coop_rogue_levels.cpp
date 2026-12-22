@@ -458,14 +458,23 @@ CoopRogueHud::SlotList HudSlots(const Levels& L) {
 }
 
 CoopRogueHud::Words HudWords() {
-    return {CoopI18n::Tr("Wave"), CoopI18n::Tr("Level"), CoopI18n::Tr("Get ready!")};
+    return {CoopI18n::Tr("Wave"), CoopI18n::Tr("Level"), CoopI18n::Tr("Get ready!"),
+            CoopI18n::Tr("You join at the next wave")};
 }
 
 // design-trial-run-pages-0153 P1: my world stands still for another player's pick: who. (My own pick counts as the
-// party's pause has it: then I look at my card.)
-CoopRogueHud::Status HudStatus(const Levels& L) {
+// party's pause has it: then I look at my card.) P3: who the gather waits for; that I join at the next wave (my world
+// runs then, but the fight I see stands still while others choose: said too).
+CoopRogueHud::Status HudStatus(const Levels& L, const CoopRogueModule::RunView& run) {
     CoopRogueHud::Status s;
-    if (L.party_on && !L.picks.choosing) {
+    if (run.info.state == RS::gather) {
+        s.kind = CoopRogueHud::Status::Kind::gather;
+        s.names = run.gather_wait.names;
+        s.count = run.gather_wait.count;
+    } else if (!run.in_arena && run.waiting) {
+        s.kind = CoopRogueHud::Status::Kind::joining;
+        if (L.others_choosing) s.names = L.choosing_names;
+    } else if (L.party_on && !L.picks.choosing) {
         s.kind = CoopRogueHud::Status::Kind::choosing;
         s.names = L.choosing_names;
     }
@@ -520,20 +529,21 @@ void ClearValue(Levels& L) {
     L.set.reset();
 }
 
-// The HUD: made with the pick screen (from my arrival in the arena to my run's end), written each frame.
-void StepHud(Levels& L, nui::Game& game, const std::optional<CoopRogueModule::RunView>& run, bool playing,
-             bool down, std::string_view build, std::uint64_t now_ms) {
+// The HUD: from my arrival in the arena (the gather, or a joiner's wait for the next wave: `want`, CoopRogueHud::Want) to
+// my run's end, written each frame. My picks and the level bar only while I play.
+void StepHud(Levels& L, nui::Game& game, const std::optional<CoopRogueModule::RunView>& run, bool want,
+             bool playing, bool down, std::string_view build, std::uint64_t now_ms) {
     if (!down) {
         std::optional<std::vector<std::string>> texts;
         CoopRogueHud::SlotList slots;
-        if (playing && L.hud_life.Now() == CoopRogueScreens::State::made) {
-            slots = HudSlots(L);   // (the buttons the layout found last; none yet: the names line)
+        if (want && L.hud_life.Now() == CoopRogueScreens::State::made) {
+            if (playing) slots = HudSlots(L);   // (the buttons the layout found last; none yet: the names line)
             texts = CoopRogueHud::TextsFor(run->info, PickNames(L), HudWords(),
-                                           slots.text ? std::nullopt : std::optional<int>(slots.more), HudStatus(L));
+                                           slots.text ? std::nullopt : std::optional<int>(slots.more), HudStatus(L, *run));
         }
         L.hud.Step(game, L.hud_life.Screen(), texts, now_ms);
         for (auto& l : L.hud.TakeLines()) Log(l);
-        L.bar.Step(game, texts ? L.hud.Layout() : 0, texts ? run->info.xp : 0, texts ? run->info.xp_need : 0);
+        L.bar.Step(game, texts && playing ? L.hud.Layout() : 0, texts ? run->info.xp : 0, texts ? run->info.xp_need : 0);
         for (auto& l : L.bar.TakeLines()) Log(l);
         L.icons.Step(game, texts ? L.hud.Layout() : 0, slots, now_ms);
         for (auto& l : L.icons.TakeLines()) Log(l);
@@ -541,7 +551,7 @@ void StepHud(Levels& L, nui::Game& game, const std::optional<CoopRogueModule::Ru
         L.bar.Step(game, 0, 0, 0);   // (a load: what it found is forgotten, no call made)
         L.icons.Drop();              // (a load: written again after it; the picture objects kept on the same layout)
     }
-    L.hud_life.Step(game, playing, build, now_ms);
+    L.hud_life.Step(game, want, build, now_ms);
     for (auto& l : L.hud_life.TakeLines()) Log(l);
 }
 
@@ -646,7 +656,8 @@ bool StepLocked(nui::Game& game, std::uint64_t now_ms, std::string_view build, b
     const bool want = playing;
     const auto life = L.life.Step(game, want, build, now_ms);
     for (auto& l : L.life.TakeLines()) Log(l);
-    StepHud(L, game, run, playing, down, build, now_ms);
+    const bool hud = run && CoopRogueHud::Want(state, run->in_arena, run->waiting, run->left);
+    StepHud(L, game, run, hud, playing, down, build, now_ms);
     choice = L.result_pad.TakeChoice();
     StepResult(L, game, run, state, down, build, now_ms);
     if (life == CoopRogueScreens::State::failed && want && (L.picker.Waiting() > 0 || L.picker.Open())) {

@@ -195,6 +195,8 @@ std::uint64_t g_local_since = 0;
 // under its own lock (the level glue on the game's thread never waits on a trip step).
 std::mutex g_view_mutex;
 std::optional<RunView> g_view;
+GatherWait g_gather_wait;             // (under g_mutex) design-trial-run-pages-0153 P3: GatherWaits
+std::uint64_t g_gather_wait_at = 0;
 std::atomic<bool> g_view_on{false};   // g_view holds a run (mode off: RunNow is one load)
 // design-rogue-hordes P2 (coop_rogue_elite.h): the run owner's wave clock with the champion hold, and the run it is of.
 CoopRogueElite::ChampionClock g_champion_clock;
@@ -1175,7 +1177,8 @@ void SetSeats() {
 
 // The owner's party (design 4.1's gather): the players whose game sent a trial_me, and those in the arena.
 // design-trial-seats-0145 S3: each with the seats its trial_seats lists (a seat has no trial_me of its own).
-CoopRogue::Party PartyCount() {
+// `waits`: gets the name of each player counted who is not (or whose seats are not) in the arena.
+CoopRogue::Party PartyCount(std::vector<std::string>* waits = nullptr) {
     CoopRogue::Party p{1, g_in_arena ? 1 : 0};
     if (!CoopSave::SessionLive()) return p;
     const std::uint8_t me = CoopModData::MyNumber();
@@ -1200,13 +1203,14 @@ CoopRogue::Party PartyCount() {
         const CoopRogue::Party share = CoopRogue::PlayerShare(*m, seats ? seats->size() : 0);
         p.players += share.players;
         p.in_arena += share.in_arena;
+        if (waits != nullptr && share.in_arena < share.players) waits->push_back(name);
     }
     return p;
 }
 
 // design-trial-seats-0145 S1: and this PC's split-screen seats, in the arena with us (made beside our Link).
-CoopRogue::Party PartyNow() {
-    const CoopRogue::Party p = PartyCount();
+CoopRogue::Party PartyNow(std::vector<std::string>* waits = nullptr) {
+    const CoopRogue::Party p = PartyCount(waits);
     const int seats = CoopDbno::SeatsInPlay();
     const CoopDbno::PartyCount with = CoopDbno::WithSeats({p.players, p.in_arena}, seats, g_in_arena);
     static CoopDbno::PartyCount said{0, 0};
@@ -1819,11 +1823,29 @@ void PublishRun(std::uint64_t run_now) {   // (run_now: RunMs)
     CoopRogueDirector::Publish(v);
 }
 
+// (under g_mutex) design-trial-run-pages-0153 P3: who the gather waits for, counted by every game that stands in the
+// arena (not only the owner's, whose Tick decides), 4 times a second as the others' values are read.
+void GatherWaits(std::uint64_t now) {
+    if (g_run.Idle() || g_run.State() != CoopRogue::RunState::gather || !g_in_arena) {
+        g_gather_wait = GatherWait{};
+        g_gather_wait_at = 0;
+        return;
+    }
+    if (g_gather_wait_at != 0 && now - g_gather_wait_at < kPollMs) return;
+    g_gather_wait_at = now;
+    GatherWait w;
+    const CoopRogue::Party p = PartyNow(&w.names);
+    w.count = std::max(p.players - p.in_arena, 0);
+    g_gather_wait = std::move(w);
+}
+
 // (under g_mutex) The run's view for RunNow.
 void PublishView(std::uint64_t run_now) {   // (run_now: RunMs)
     std::optional<RunView> v;
     if (!g_run.Idle()) {
         v = RunView{g_run.Now(run_now), g_run.Owner(), g_in_arena, g_left};
+        v->waiting = g_waiting;
+        v->gather_wait = g_gather_wait;
         if (v->info.state == CoopRogue::RunState::result) {
             v->orphaned = g_run.Orphaned();
             v->host_guest = v->owner && CoopSave::SessionLive() && !WeHost();
@@ -1976,6 +1998,7 @@ void Frame() {
     Notices(now);      // (design-trial-guest-page-0145: the others' leave and return)
     LateLine();        // (design-trial-midrun-players-0152 P2: the banner of a run already on when we came)
     PublishRun(RunMs());   // (design-rogue-hordes P1: the objects' side's run view)
+    GatherWaits(now);
     PublishView(RunMs());  // (design-rogue-levelup P1: RunNow's view; the frame the run goes idle clears it)
     LocalFlags(g_state, now);
     g_busy.store(g_state.step != Step::idle || !g_run.Idle() || CoopRogue::FlagsLocal() ||
