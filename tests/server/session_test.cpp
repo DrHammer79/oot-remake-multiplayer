@@ -7647,6 +7647,7 @@ TEST_CASE("a story cutscene's end goes to the others in the sender's scene only,
 
 TEST_CASE("a story start said again goes to the sender's scene, also to a game coming in within the second (0153)") {
   ObjectHarness h;
+  h.join(4, "Darunia");
   h.receive(1, sample_in("SacredForestMeadow"), kChannelPlayerSamples);  // it came from there (the late one below)
   h.receive(1, sample_in("ForestTemple"), kChannelPlayerSamples);
   h.receive(2, sample_in("ForestTemple"), kChannelPlayerSamples);
