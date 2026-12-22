@@ -7121,6 +7121,10 @@ void Session::forgive_stood_still(std::uint64_t now_us, std::uint64_t stood_stil
     c.last_heard = std::min(now_us, c.last_heard + stood_still_us);
     if (was_silent && now_us - c.last_heard < limit) ++kept;
   }
+  // Nor is it a dropped player's: no rejoin could get in, so its seat waits that much longer.
+  for (Departed& d : departed_) {
+    if (d.number != 0) d.until = std::min(d.until + stood_still_us, now_us + config_.seat_hold_us);
+  }
   log("the server's round came " + std::to_string(stood_still_us / 1000) +
       " ms late (its thread stood still: a long load or a busy PC); every player's waiting packets were read before "
       "any time-out: " + std::to_string(transport_kept) + " kept by the transport, " + std::to_string(kept) +
