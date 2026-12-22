@@ -2418,6 +2418,67 @@ TEST_CASE("E2: the owner's mid-fight stage change is asked at T by every member,
     CHECK(out.send[0].start_in_ms == 0);
 }
 
+TEST_CASE("fix-stage-change-start-0152: in the fight, a stage change is asked at its shared start, not on hearing it") {
+    // The sisters' merge and Ganon's sword moment (Zelda's bind is a row of the same kind).
+    struct Row {
+        std::uint8_t fight, stage;
+        const char* scene;
+        Vec at;
+    };
+    for (const Row& row : {Row{7, 10, "TwinrovaStage", {0.0f, 140.0f, -158.0f}},
+                           Row{9, 11, "FinalBattleField", {27.2f, 100.0f, -0.3f}}}) {
+        CAPTURE(row.scene);
+        const std::string stage(CoopBossScenes::Bosses()[row.stage].intro);
+        const auto start_of = [&](std::uint8_t b, std::uint8_t player, std::uint16_t in_ms) {
+            proto::BossScene s = Scene(player, b, proto::BossSceneKind::intro_start, row.at, row.scene);
+            s.start_in_ms = in_ms;
+            return s;
+        };
+        const auto local = [&](std::uint8_t self, bool ours) {
+            Local l = At(row.at, self, false, row.scene);
+            l.others = true;
+            l.rtt_ms = 100;
+            l.boss_ours = ours;
+            l.boss_made = true;
+            return l;
+        };
+        const auto fighting = [&](Director& d, const Local& l, std::uint8_t starter) {
+            d.Receive(start_of(row.fight, starter, 0));
+            d.Tick(l, {}, 1'000'000);
+            Local in_event = l;
+            in_event.event = true;
+            d.Tick(in_event, Took(std::string(CoopBossScenes::Bosses()[row.fight].intro).c_str()), 1'100'000);
+            d.Tick(in_event, {}, 1'200'000);
+            d.Receive(Scene(starter, row.fight, proto::BossSceneKind::intro_end, row.at, row.scene));
+            d.Tick(l, {}, 20'000'000);
+            REQUIRE(d.phase(row.fight) == Phase::fight);
+        };
+        // The copy's game hears "in 272 ms": nothing before that time less its round trip, and one ask then.
+        Director copy;
+        const Local c = local(1, false);
+        fighting(copy, c, 2);
+        copy.Receive(start_of(row.stage, 2, 272));
+        CHECK_FALSE(copy.Tick(c, {}, 30'000'000).play);
+        CHECK_FALSE(copy.Tick(c, {}, 30'100'000).play);
+        CHECK(copy.Tick(c, {}, 30'172'000).play == std::optional<std::string>(stage));
+        CHECK_FALSE(copy.Tick(c, {}, 30'300'000).play);
+        // The owner's game holds its own ask: nothing before the start either; refused then, it is asked again on the
+        // next tick, not 1 s later; taken, no more.
+        Director owner;
+        const Local o = local(2, true);
+        fighting(owner, o, 3);
+        owner.Tick(o, {}, 30'000'000);
+        Actions out = owner.Tick(o, {Request{stage, false}}, 30'050'000);
+        REQUIRE(out.send.size() == 1);
+        CHECK_FALSE(out.play);
+        CHECK_FALSE(owner.Tick(o, {Request{stage, false}}, 30'200'000).play);
+        CHECK(owner.Tick(o, {}, 30'300'000).play == std::optional<std::string>(stage));
+        CHECK(owner.Tick(o, {Request{stage, false}}, 30'320'000).play == std::optional<std::string>(stage));
+        CHECK_FALSE(owner.Tick(o, {Request{stage, false}, Request{stage, true}}, 30'340'000).play);
+        CHECK(owner.HoldsOn());
+    }
+}
+
 TEST_CASE("E2: a held stage change not taken at T + 1 s is asked again at once, never dropped") {
     constexpr std::uint8_t kMerge = 10;
     const std::string merge(CoopBossScenes::Bosses()[kMerge].intro);

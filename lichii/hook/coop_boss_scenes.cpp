@@ -319,6 +319,11 @@ void Director::CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t no
         out.play || playing_ || local.event || local.boss_made != true || !Here(p, local)) {
         return;  // (boss_made: the stage before lives in our game: Koume and Kotake, made by our own door event)
     }
+    if (f.join_at != 0 || (f.start_at != 0 && now_us < f.start_at + kCatchUpEveryUs)) {
+        // fix-stage-change-start-0152: its shared start is still to come, or was asked just now (ScheduleStep, Join):
+        // nobody is past it. Asked here on hearing, a copy's game ran the sisters' merge 0.6 s before the owner's.
+        return;
+    }
     if (f.catch_asks >= kCatchUpAsks || (f.catch_at != 0 && now_us - f.catch_at < kCatchUpEveryUs)) {
         return;
     }
@@ -822,9 +827,27 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
         }
         if (!hf.held.empty() && !hf.held_done && hf.held_kind == kind) {
             if (!r.taken) {
-                return;  // our held ask (its own logic asks again each frame): asked at the shared start
+                // Our held ask (its own logic asks again each frame): asked at the shared start.
+                if (kind == Kind::intro && b >= kHeldRows && hf.reask_at == 0 && now_us - hf.start_at < kOutroAgainUs &&
+                    !out.play) {
+                    // fix-stage-change-start-0152: the start has come and our game refused its ask: asked again now,
+                    // as a joiner's is (below), not only 1 s after the start (ScheduleStep: then with no hold), when
+                    // every other game would be that far ahead.
+                    hf.asked_at = now_us;
+                    out.play = r.name;
+                    if (hf.stage_asks++ % 20 == 0) {
+                        out.log.push_back(std::string(kBosses[b].intro) + ": the shared start's ask was not taken " +
+                                          std::to_string((now_us - std::min(now_us, hf.start_at)) / 1000) +
+                                          " ms after the start: asking it again (" + std::to_string(hf.stage_asks) +
+                                          "x)");
+                    }
+                }
+                return;
             }
             hf.held_done = true;
+            if (out.play == std::optional<std::string>(r.name)) {
+                out.play.reset();  // (refused and then taken within this tick: not asked a second time)
+            }
             out.log.push_back(std::string(kind == Kind::intro ? kBosses[b].intro : kBosses[b].outro) + ": held " +
                               std::to_string((now_us - hf.at) / 1000) + " ms, re-asked: taken (" + r.name + ")");
         }
