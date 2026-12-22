@@ -197,6 +197,44 @@ TEST_CASE("rogue hud: who is choosing while my world waits, in place of the wave
     CHECK(hud::TextsFor(run, {}, {}, std::nullopt, hud::Status{})[1] == "Wave 7");
 }
 
+TEST_CASE("rogue hud: who the gather waits for") {
+    using K = hud::Status::Kind;
+    const auto run = Run(0, 0, 0, 6, 0, 0);
+    const auto of = [&](std::vector<std::string> names, int count) {
+        const auto t = hud::TextsFor(run, {}, {}, 0, {K::gather, std::move(names), count});
+        REQUIRE(t.size() == hud::Panes().size());
+        CHECK(t[0].empty());   // (no clock, no level, no picks yet)
+        CHECK(t[3].empty());
+        CHECK(nui::Width(t[2]) <= hud::kLineWidth);
+        return t[1] + "|" + t[2];
+    };
+    CHECK(of({}, 0) == "Get ready!|");
+    CHECK(of({"Saria"}, 1) == "Waiting for Saria|");
+    CHECK(of({}, 1) == "Waiting for 1 player|");             // (a seat of this PC: no name)
+    CHECK(of({"Saria", "Ruto"}, 2) == "Waiting for 2 players|Saria, Ruto");
+    CHECK(of({"Saria"}, 3) == "Waiting for 3 players|Saria");   // (with her two seats)
+    CHECK(of(std::vector<std::string>(20, std::string(20, 'W')), 20).rfind("Waiting for 20 players|", 0) == 0);
+}
+
+TEST_CASE("rogue hud: a joiner's wait for the next wave") {
+    using K = hud::Status::Kind;
+    const auto run = Run(7, 5, 34, 60, 0, 754000);
+    auto t = hud::TextsFor(run, {}, {}, 0, {K::joining});
+    CHECK(t == std::vector<std::string>{"12:34", "Wave 7", "You join at the next wave", ""});
+    t = hud::TextsFor(run, {}, {}, 0, {K::joining, {"Saria"}});
+    CHECK(t == std::vector<std::string>{"12:34", "Saria is choosing", "You join at the next wave", ""});
+}
+
+TEST_CASE("rogue hud: up from my arrival in the arena to the end of the waves") {
+    using S = CoopRogue::RunState;
+    for (const S s : {S::idle, S::gather, S::countdown, S::waves, S::over, S::result, S::leaving}) {
+        CHECK(hud::Want(s, true, false, false) == (s == S::gather || s == S::countdown || s == S::waves));
+        CHECK(hud::Want(s, false, true, false) == (s == S::waves));   // (a joiner)
+        CHECK_FALSE(hud::Want(s, false, true, true));                 // (who left)
+        CHECK_FALSE(hud::Want(s, false, false, false));               // (on my way)
+    }
+}
+
 TEST_CASE("rogue hud: a long picks line fits its width, the rest as +N") {
     std::vector<std::string> many;
     for (int i = 0; i < 30; ++i) many.push_back("Great Fairy's Defence " + std::to_string(i % 3 + 1));

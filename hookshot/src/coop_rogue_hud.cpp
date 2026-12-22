@@ -80,6 +80,21 @@ std::string Fit(const std::vector<std::string>& items, std::size_t width) {
     return line;
 }
 
+bool Want(CoopRogue::RunState state, bool in_arena, bool waiting, bool left) {
+    using RS = CoopRogue::RunState;
+    if (in_arena) return state == RS::gather || state == RS::countdown || state == RS::waves;
+    return waiting && !left && state == RS::waves;
+}
+
+std::string GatherLine(const Status& status, const Words& words) {
+    if (status.count <= 0) return words.ready;
+    if (status.count == 1) {
+        return status.names.empty() ? CoopI18n::Tr("Waiting for 1 player")
+                                    : CoopI18n::TrAround("Waiting for ", nui::Clean(status.names.front(), 64));
+    }
+    return CoopI18n::Tr("Waiting for " + std::to_string(status.count) + " players");
+}
+
 std::string ChoosingLine(const std::vector<std::string>& names) {
     if (names.empty()) return {};
     std::string joined;
@@ -94,7 +109,21 @@ std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vect
     std::vector<std::string> t;
     t.push_back(Clock(run.elapsed_ms));
     t.push_back(run.wave > 0 ? words.wave + " " + std::to_string(run.wave) : words.ready);
-    if (status.kind == Status::Kind::choosing && !status.names.empty()) t.back() = ChoosingLine(status.names);
+    using K = Status::Kind;
+    if (status.kind == K::gather) {
+        std::vector<std::string> names;
+        for (const auto& n : status.names) names.push_back(nui::Clean(n, 64));
+        return {std::string(), GatherLine(status, words), status.count > 1 ? Fit(names, kLineWidth) : std::string(),
+                std::string()};
+    }
+    if ((status.kind == K::choosing || status.kind == K::joining) && !status.names.empty()) {
+        t.back() = ChoosingLine(status.names);
+    }
+    if (status.kind == K::joining) {
+        t.push_back(words.join);
+        t.emplace_back();
+        return t;
+    }
     const int level = std::max<int>(run.party_level, 1);
     t.push_back(words.level + " " + std::to_string(level) + "   " + std::to_string(run.xp) + " / " +
                 std::to_string(run.xp_need));
