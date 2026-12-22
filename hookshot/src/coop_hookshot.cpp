@@ -7182,7 +7182,7 @@ void UseLocalPads() {
                HasWrap(CoopPlayerInput::kWrapInputOff) && HasWrap(CoopPlayerInput::kWrapControllerGet);
     };
     deps.main_base = [] { return CoopRuntime::MainBase(); };
-    deps.slots = [] { return CoopPuppet::TheDirector().Slots(); };
+    deps.slots = [] { return CoopPuppet::TheDirector().SlotsSeen(); };
     deps.read = [](std::uint64_t address, void* out, std::size_t size) { return CoopRuntime::Read(address, out, size); };
     deps.write = [](std::uint64_t address, const void* in, std::size_t size) {
         return CoopRuntime::Write(address, in, size);
