@@ -194,6 +194,56 @@ class OneInputOrTest(unittest.TestCase):
         self.assertEqual(self.guards(2), [[]])
 
 
+class InverterTest(unittest.TestCase):
+    """The Forest Temple box puzzle's asker (fix-eye-switches-invert-bool-0153): AND(plate, NOT Room_Flag), the NOT a
+    node of the game (OperateInvertBool) or a module (InvBool.module). The flag only lowers the trigger."""
+
+    def scan(self, *inverters):
+        """(guards, trigger guards, proofs) of the room whose trigger ANDs the plate with Room_Flag behind inverters."""
+        nodes = [
+            {"type": "ActorLogicEventRequestActor", "imm": {"InstanceName": "Asker"},
+             "bool": [("EventRequestTrigger", 3, 1, 0)], "out": ["Dead", "EventBool"]},
+            {"type": "ActorLogicStepSwitchSteppingOn", "imm": {"InstanceName": "Switch"}, "out": ["OffState", "OnState"]},
+            {"type": "HoldGameDataGetBoolSimple", "string": [("GameDataNameBool", "Room_Flag")], "out": ["Bool"]},
+            {"type": "OperateAND", "bool": [("BoolMulti", -100, 2, 0), ("UpdateOnce", -1, 0, 0)], "out": ["False", "True"]},
+        ]
+        last = 2
+        for type_ in inverters:
+            nodes.append({"type": type_, "bool": [("Bool", last, 0, 0)], "out": ["Bool"]})
+            last = len(nodes) - 1
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "Logic"))
+            os.makedirs(os.path.join(romfs, "Banc", "Scene"))
+            with open(os.path.join(romfs, "Logic", "Room.logic.module.ainb"), "wb") as f:
+                f.write(ainb(nodes, multi=[(1, 1), (last, 0)]))
+            actors = [{"Hash": 1, "Gyaml": "EventRequestActor", "Dynamic": {"RequestEventName": "Ev"},
+                       "Translate": [1.0, 0.0, 0.0]},
+                      {"Hash": 2, "Gyaml": "Obj_StepSwitch_A_01", "Translate": [0.0, 0.0, 0.0]}]
+            groups = [{"Logic": "Work/Logic/Room.logic.module.ain",
+                       "References": [{"Path": "Asker", "Id": "Asker", "Reference": 1},
+                                      {"Path": "Switch", "Id": "Switch", "Reference": 2}]}]
+            with open(os.path.join(romfs, "Banc", "Scene", "Room.bcett.byml.zs"), "wb") as f:
+                f.write(byml.dumps({"Actors": actors, "AiGroups": groups}))
+            askers = {}
+            _, guards, _, _ = eye_switches.switch_events(romfs, dicts=_Plain(), askers=askers)
+        held, proofs = eye_switches.trigger_guards(askers, None, {"Room_Flag"}, set(), set(), {})
+        return guards, [g[:4] for g in held if g[0] == "flag"], [p[2] for p in proofs if "Room_Flag" in p[2]]
+
+    def test_an_inverted_flag_is_read_negated(self):
+        for type_ in ("OperateInvertBool", "InvBool.module"):
+            with self.subTest(type_):
+                guards, held, proofs = self.scan(type_)
+                self.assertEqual(guards, [("Room_Flag", "Scene", "Ev", "the trigger reads it negated")])
+                self.assertEqual(held, [])  # another game's 1 cannot raise the trigger: nothing waits
+                self.assertEqual(len(proofs), 1)
+                self.assertIn("read negated", proofs[0])
+
+    def test_no_inverter_or_two_leave_the_sense(self):
+        for chain in ((), ("OperateInvertBool", "InvBool.module")):
+            with self.subTest(chain):
+                self.assertEqual(self.scan(*chain), ([], [("flag", "Scene", "Ev", "Room_Flag")], []))
+
+
 def lift_room(flag_alone):
     """A lift whose IsOn ORs the asker's EventBool with Room_Flag: alone (flag_alone) or ANDed with the switch (the
     Deku Tree compass lifts' OR(asker, AND(RoomD_StepSwitch_On_01, plate)))."""
