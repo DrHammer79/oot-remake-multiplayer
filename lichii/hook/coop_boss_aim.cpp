@@ -2,6 +2,7 @@
 // design-boss-target-steer-0142 phase 1: the boss aim rules (coop_boss_aim.h).
 #include "coop_boss_aim.h"
 
+#include "coop/protocol/animation_words.hpp"
 #include "coop_core_switches.h"
 
 #include <algorithm>
@@ -118,6 +119,13 @@ void Keeper::Keep(std::span<const std::uint64_t> bosses) {
     std::erase_if(state_, [&](const auto& e) { return std::find(bosses.begin(), bosses.end(), e.first) == bosses.end(); });
 }
 
+bool FightNotBegun(bool copy, const std::optional<std::string>& ours, const std::optional<std::string>& owner) {
+    const auto waits = [](const std::optional<std::string>& a) {
+        return a && (proto::anim::IsPreBattle(*a) || proto::anim::IsEvent(*a));
+    };
+    return waits(ours) || (copy && waits(owner));
+}
+
 TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, const Frame& f) {
     auto [it, fresh] = state_.try_emplace(boss);
     State& s = it->second;
@@ -173,6 +181,7 @@ std::string_view VerdictName(TargetGate::Verdict v) {
         case TargetGate::Verdict::held_attack: return "held: it attacks";
         case TargetGate::Verdict::held_dwell: return "held: slot 0 changed lately";
         case TargetGate::Verdict::reassert: return "reassert: the game wrote over our pick";
+        case TargetGate::Verdict::held_not_begun: return "held: its fight has not begun";
     }
     return "?";
 }

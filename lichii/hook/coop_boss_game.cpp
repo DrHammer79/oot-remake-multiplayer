@@ -53,6 +53,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <utility>
 #include <variant>
@@ -952,6 +953,8 @@ std::vector<std::pair<std::uint64_t, std::string>> aim_copies;  // phase 1: (act
 std::map<std::uint64_t, std::uint64_t> aim_signs;
 // fix-boss-owner-fight-0151: each boss of ours, its own attack sequence (CoopBossWatch::Read::attacking; TargetGate).
 std::map<std::uint64_t, std::optional<bool>> aim_attacks;
+// fix-boss-idle-handover: our bosses and the copies whose fight has not begun (CoopBossAim::FightNotBegun).
+std::set<std::uint64_t> aim_not_begun;
 std::atomic<bool> aim_forget{false};  // ForgetFights (present thread) asks Steer (calc thread) to forget its picks
 bool aim_event = false;  // design-boss-twinrova-ganondorf-0144 G1: an event runs (no refill in it)
 CoopBossWatch::AimWatch& TheAimWatch() {
@@ -1049,8 +1052,10 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
         std::vector<std::pair<std::uint64_t, std::string>> ours, theirs;
         std::map<std::uint64_t, std::uint64_t> signs;
         std::map<std::uint64_t, std::optional<bool>> attacks;
+        std::set<std::uint64_t> not_begun;
         std::uint32_t runners = 0;
         for (const auto& r : walk->reads) {
+            if (!r.dead && CoopBossAim::FightNotBegun(r.copy, r.anim_ours, r.anim_owner)) not_begun.insert(r.key);
             if (r.actor == CoopBossAim::kMorphaTentacle && !r.dead && r.owner != 0 && r.owner < 32) {
                 runners |= 1u << r.owner;
             }
@@ -1070,6 +1075,7 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
         aim_copies = std::move(theirs);
         aim_signs = std::move(signs);
         aim_attacks = std::move(attacks);
+        aim_not_begun = std::move(not_begun);
         aim_event = event_running;  // G1
     }
     if (CoopBossAsk::On()) {
@@ -1318,9 +1324,11 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     std::optional<CoopPuppet::Call> call;
     std::vector<std::uint64_t> steered;
     bool event = false;
+    std::set<std::uint64_t> not_begun;  // fix-boss-idle-handover: slot 0 is the game's own there
     {
         std::lock_guard lock(aim_mutex);
         event = aim_event;
+        not_begun = aim_not_begun;
     }
     const auto want_set = [&](const CoopBossWatch::AimRead& r, std::uint64_t want, std::string_view whom,
                               bool force = false, bool close = false) {
@@ -1336,7 +1344,16 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         gf.attacking = at == attacks.end() ? std::nullopt : at->second;
         gf.force = force;
         gf.close = close;  // fix-boss-target-t1b-0151: a new close pick goes in at once
+        gf.not_begun = not_begun.contains(r.key);
         const auto verdict = TheAimGate().Judge(r.key, now_us, gf);
+        if (verdict == CoopBossAim::TargetGate::Verdict::held_not_begun) {
+            static std::uint32_t wait_said = 0;
+            if (++wait_said <= 16 || wait_said % 500 == 0) {
+                LOG_INFO(Core, "coop: boss aim: {} not set at {} ({}): its own AI finds its Link first ({} so far)",
+                         r.actor, whom, CoopBossAim::VerdictName(verdict), wait_said);
+            }
+            return;
+        }
         if (verdict == CoopBossAim::TargetGate::Verdict::held_attack ||
             verdict == CoopBossAim::TargetGate::Verdict::held_dwell) {
             static std::uint32_t held_said = 0;
@@ -1556,7 +1573,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 const std::uint8_t next = CoopBossRally::NextPick(rally_fit(), *rally.returner, RallyRandom());
                 const std::uint64_t want = next == 0 ? link : copy_of(next);
                 const auto l = slot_links.find(r.key);
-                if (!call && (main_base == 0 || want == 0 || l == slot_links.end() ||
+                if (!call && (main_base == 0 || want == 0 || l == slot_links.end() || not_begun.contains(r.key) ||
                               r.kind != CoopBossWatch::aim_addr::kKindActor)) {
                     // Slot 0 cannot be set now: the ball stays at the one who returned it, the reflect goes at once.
                     CoopBossRally::TheRally().Aimed(r.actor, *rally.returner, now_ms);
@@ -1602,6 +1619,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             seen.kind = r.kind;
             seen.at = *boss_at;
             seen.quiet = event || mood.stunned;  // G1: no refill in an event or its stun
+            seen.not_begun = not_begun.contains(r.key);
             const auto said = TheAimKeeper().See(r.key, now_us, seen);
             const auto name = [](std::optional<std::uint8_t> p) {
                 return !p ? std::string("nobody") : *p == 0 ? std::string("our Link") : "P" + std::to_string(*p);
@@ -1991,6 +2009,7 @@ void ForgetFights(bool guest) {
         std::lock_guard lock(aim_mutex);
         aim_bosses.clear();
         aim_copies.clear();
+        aim_not_begun.clear();
         TheAimWatch().Forget();  // design-boss-target-steer-0142 phase 0: no end lines for a forgotten fight
         aim_forget.store(true, std::memory_order_release);  // the calc thread's own (Steer): policy, first pick, ...
         g_forget_refill.store(true);  // fix-crash-gohma-fight-update-0152: G1's ask of the old save's boss

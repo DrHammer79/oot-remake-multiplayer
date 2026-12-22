@@ -129,6 +129,14 @@ except the split shots below.
   part copy follows the same way (not Dark Link's mirror): with one owner per fight a non-leader's boss is never made
   ours, so its body kept its appear state (King Dodongo inside the floor, a Twinrova sister and Phantom Ganon unseen).
 - **Her look-up start in every game (fix-gohma-start-0144):** her fight starts when a Link looks up at her on the ceiling, from anywhere in the room. Her brain perceives only the Link of the game it runs in, and a copy's own asks are skipped at the wrap, so before this only her owner's look started it (row 303 claimed her only for a Link right under her, 4 m across). Now a boss copy's own AI asking another brain verb than the owner's, or starting another move, is told (`Table::TakeOwnFinds`), and while the owner's copy still waits on the ceiling (`WaitsOnCeilingForLink`) the Sync flags her targeting for 3 s (`Sync::NoteOwnFind`, `kCeilingFindKeepUs`). The server's row-303 rule gives her to that player (`chased_by`, never an unready game), whose game plays her find and intro; every other game's copy follows its verbs. Log: `bosses: Enemy_DungeonBoss_Gohma: our game's own AI found our Link while its owner's waits on the ceiling: claimed for our game, its fight starts here (fix-gohma-start-0144)`.
+- **No steering before her fight (fix-boss-idle-handover, 2026-12-22):** with two players in her room the boss aim
+  wrote the other player's copy into her target slot 0 while she still waited on the ceiling (`Pre_Battle_Ceiling_*`).
+  In the logs her AI then reported a found Link within frames, and in one fight she went from the wait to her battle
+  verb with no `Pre_Battle_Ceiling_Find` and no intro, kept her ceiling move state (2) and stood in one `CeilingMove`.
+  That the write is what her brain takes for a find is read from that order, not yet shown in a game. Now slot 0 is the
+  game's own while a boss waits for its fight or plays its event (`CoopBossAim::FightNotBegun`), in the owner's game
+  and in every copy; the keeper counts no idle and no lost target there. A game that becomes her owner judges by its own
+  animation. Log: `boss aim: ... not set at ... (held: its fight has not begun)`. Test: `tests/lichii/boss_aim_test.cpp`.
 - **No split shot (from the game's files):** Queen Gohma has no spit or other shot. Her pack's `ActorHolderParam` holds one made actor, `Enemy_DungeonBoss_Gohma_Egg` (her eggs, made by `DungeonBossGohma.action.spawn` through `OneShotActorHolderTryRequestCreateActor`, from the boss owner only, #178), and no `*_Bullet_*` actor of the game is hers. Her attacks are the claw (`action.basicattack`) and the jump off the ceiling, both on her own body.
 
 ### King Dodongo (Dodongo's Cavern, child)
@@ -553,6 +561,8 @@ shock); a hit with no kind words, or with zero attack words, keeps the plain Hur
 `boss aim: our boss hit P<n>'s real-Player copy: sent as hit <seq> (<q> quarters, kind [<words>])`, the hurt
 player's `... we take <q> quarters (HurtOurLinkNative)`.
 `LICHII_COOP_BOSS_AIM=0` turns steering off. The guesses are logged once as `coop: boss aim guess:` lines.
+Before the fight (`Pre_Battle_*`, `Sleep`) and in a boss's event animations nothing is set and no idle or lost target
+is counted (`CoopBossAim::FightNotBegun`): Queen Gohma is the only boss known to have such a wait (see her part above).
 
 Close and reassert (fix-boss-target-t1b-0151): a fit player (a candidate: in the area, not downed or away) within 3 m
 of the boss (`kCloseM`) takes the pick at once while the current pick is farther than 3 m, before the attack hold, the

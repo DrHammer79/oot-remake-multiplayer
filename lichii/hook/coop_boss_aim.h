@@ -282,6 +282,7 @@ public:
         std::uint8_t kind = 0;         // slot 0's kind byte (said with a loss)
         std::optional<coop::protocol::Vec3> at;  // its place (moved kMovedM = it acts)
         bool quiet = false;            // G1: an event runs or it is stunned: no refill (the loss clock restarts)
+        bool not_begun = false;        // fix-boss-idle-handover: FightNotBegun: its wait is no idle and no loss
     };
     struct Said {
         bool idle = false;
@@ -334,6 +335,13 @@ private:
 // pick (it puts our own Link back), our pick is set again on the next frame between attacks, at most once per
 // kReassertUs (the old put-back wrote kSetsPerSecond a second against it), and counted (the fight's end line).
 inline constexpr std::uint64_t kGateDwellUs = 4'000'000;
+
+// fix-boss-idle-handover: a boss that waits for its fight (anim::IsPreBattle: Queen Gohma on the ceiling) or plays its
+// event (anim::IsEvent: its intro) has slot 0 left to the game. Her brain takes an actor in slot 0 for a Link it has
+// found: a write in the wait sent her to her battle brain with no find and no intro, still in her ceiling move state,
+// and she stood in one ceiling move for the whole fight. Our own boss is judged by our animation alone (what its last
+// owner sent is old after a hand-over); a copy by both, so it is not set while its owner's still waits.
+bool FightNotBegun(bool copy, const std::optional<std::string>& ours, const std::optional<std::string>& owner);
 inline constexpr std::uint64_t kReassertUs = 1'000'000;
 class TargetGate {
 public:
@@ -343,9 +351,10 @@ public:
         std::optional<bool> attacking;       // the boss's own attack sequence (nothing: not read)
         bool force = false;                  // the keeper's idle: the same actor again
         bool close = false;                  // T1b: the pick is within kCloseM (Pick::close)
+        bool not_begun = false;              // FightNotBegun: nothing is written, not even a close pick
     };
     // reassert: set (b) above, our pick again over the game's own write.
-    enum class Verdict : std::uint8_t { none, set, held_attack, held_dwell, reassert };
+    enum class Verdict : std::uint8_t { none, set, held_attack, held_dwell, reassert, held_not_begun };
     // Called once a frame per steered boss whose slot was read (it also learns the game's own choices).
     Verdict Judge(std::uint64_t boss, std::uint64_t now_us, const Frame& f);
     // The Set of want was made this frame.
