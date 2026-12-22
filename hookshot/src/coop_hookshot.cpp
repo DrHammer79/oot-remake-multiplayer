@@ -1566,6 +1566,10 @@ void RunCalls(void* ctx) {
     if (CoopEnemyFormsGame::TakeHeldRefusal()) {
         if (CoopRando::Rando* r = CoopModsRuntime::Rando(); r != nullptr) r->SayHeld();
     }
+    // fix-form-refused-pick-silent-0153: ... and for any other reason (holding something, carried, held, stunned).
+    if (const std::string_view why = CoopEnemyFormsGame::TakeRefusal(); !why.empty()) {
+        CoopHook::LocalNotice(std::string(why));
+    }
     {   // design-element-fx-0152 P2: call()'s x8 is (sp - 0xb0) & ~0xf and scratch()'s place (sp - 0x1c0) & ~0xf of the
         // hook's sp (patch 0004, v4 0002: bridge_call, bridge_scratch), so always 0x110 further on.
         const bool has = g_api->size >= offsetof(HosCoopApi, scratch) + sizeof(g_api->scratch) && g_api->scratch != nullptr;
