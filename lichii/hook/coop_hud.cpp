@@ -25,6 +25,7 @@
 #include "coop_hud_hearts.h"
 #include "coop_hud_places.h"
 #include "coop_hv_spirit_game.h"  // Heroes vs Villains: a Villain in no enemy has no hearts
+#include "coop_life_gauge.h"
 #include "coop_mod_data.h"
 #include "coop_objects.h"
 
@@ -175,7 +176,8 @@ void Frame(coop::host::Session* session) {
     if (const auto form = CoopEnemyFormsGame::OurFormLifePair(); form && form->life > 0) {
         // design-form-damage D1: formed, the others' HUD shows the form's own life and max; never 0 (a dead form's
         // death plays with our Link's pair, then his lethal loss sends 0 as any death).
-        now = Life{clamp(form->life), clamp(form->max)};
+        const auto row = CoopLifeGauge::RowPair({form->life, form->max});  // (a possessed enemy's can pass 20 hearts)
+        now = Life{clamp(row.life), clamp(row.max)};
     } else if (CoopHvSpiritGame::NoHeartsShown()) {
         now = Life{0, 0};  // (most 0: the others show no hearts, docs/protocol.md "Hearts")
     }

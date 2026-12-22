@@ -357,9 +357,13 @@ struct Shared {
     // Heroes vs Villains step 3: the possession's form is the Villain variant (CoopFormVillain_<X>, one team with the
     // real enemies) made at the taken enemy's place, not at our Link's (StartFor's `at`).
     std::atomic<bool> villain{false};
+    // Its life (coop_hv_life.h): the pair StartFor gave (max 0: none) and the form's last life while it holds it (-1:
+    // not held); the caller hands the enemy its share back after the form's end (PossessedLife).
+    std::atomic<std::int32_t> possess_life{0};
+    std::atomic<std::int32_t> possess_max{0};
+    std::atomic<std::int32_t> possess_left{-1};
     std::atomic<bool> start_at_set{false};
     std::array<std::atomic<float>, 3> start_at{};
-    std::atomic<std::int32_t> start_life{0};  // the possessed enemy's life at the take (0: not known)
     std::atomic<bool> form_die_done{false};
     // The frame to the caller: the form left with Leave::form_dead, Link's lethal loss is due (ef::LethalLoss).
     std::atomic<bool> dead_loss{false};
@@ -381,7 +385,6 @@ void EndPossession(Shared& s) noexcept {
     s.skip_gate.store(false, std::memory_order_release);
     s.villain.store(false, std::memory_order_release);
     s.start_at_set.store(false, std::memory_order_release);
-    s.start_life.store(0, std::memory_order_release);
     s.press_held_until.store(0, std::memory_order_release);
 }
 
@@ -842,8 +845,7 @@ private:
             SayLeft(guest, now_ms);         // design-form-world-parity-0143 N3 (before the hand-back moves his word)
             HandHeartsBack(guest, now_ms);  // fix-form-hp-swap-0141: the form before (if any) gives Link his life
             hearts_.Reset();
-            possession_ = s.skip_gate.load(std::memory_order_acquire);
-            enemy_life_ = possession_ ? s.start_life.load(std::memory_order_acquire) : 0;
+            possessed_ = key_ != 0 && s.villain.load(std::memory_order_acquire);  // (bonus life L1: never Link's hearts)
             taken_lost_said_ = 0;
             mirror_noted_ = 0;
             last_loss_ms_.reset();
@@ -1234,34 +1236,21 @@ private:
                 read_max = max;
             }
         }
-        // Heroes vs Villains: a possession's life is the taken enemy's, never Link's. His hearts are not taken, so nothing
-        // is mirrored to him or handed back either (FormHearts never Asked).
-        if (possession_ && enemy_life_ > 0 && read && read_max && *read_max > 0) {
-            const std::int32_t life_now = std::min(enemy_life_, *read_max);
-            if (guest.Write(value + 8, &life_now, sizeof life_now)) {
-                Say("form life: the possessed enemy's own " + std::to_string(life_now) + " of " +
-                    std::to_string(*read_max) + " (Link's hearts are left alone)");
-                read = life_now;
-                enemy_life_ = 0;
-            }
-        }
-        if (!possession_ && read && read_max && !hearts_.Asked()) {
-            TakeLinkHearts(guest, value + 8, max_value + 8, read, read_max);
-        }
+        if (read && read_max && !hearts_.Asked()) TakeHearts(guest, value + 8, max_value + 8, read, read_max);
         if (read && read_max) {
             if (const auto again = hearts_.Keep(read_max, life_.Life())) {
                 guest.Write(max_value + 8, &again->max, sizeof again->max);
                 guest.Write(value + 8, &again->life, sizeof again->life);
-                Say("form hearts: the form's max went back to " + std::to_string(*read_max) + ": Link's " +
+                Say("form hearts: the form's max went back to " + std::to_string(*read_max) + ": " + Whose() + " " +
                     std::to_string(again->life) + " of " + std::to_string(again->max) + " written again");
                 read = again->life;
                 read_max = again->max;
             } else if (hearts_.Asked() && !hearts_.Taken() && taken_lost_said_++ == 0) {
-                Say("form hearts: the form keeps the enemy's own " + std::to_string(*read) + " of " +
+                Say("form hearts: the form keeps its actor's own " + std::to_string(*read) + " of " +
                     std::to_string(*read_max));
             }
         }
-        if (read && read_max && hearts_.Taken()) MirrorHearts(guest, value + 8, read, *read_max, now_ms);
+        if (read && read_max && hearts_.Taken() && !possessed_) MirrorHearts(guest, value + 8, read, *read_max, now_ms);
         const std::optional<std::int32_t> verb = slot_ ? std::optional<std::int32_t>(slot_->verb) : std::nullopt;
         const auto out = life_.Step(read, read_max, form != 0 ? verb : std::nullopt, form != 0, now_ms);
         if (out.first) {
@@ -1318,6 +1307,9 @@ private:
             Say(std::string("form died: its death is over after ") +
                 std::to_string(now_ms >= died_ms_ ? now_ms - died_ms_ : 0) + " ms (" + out.done_by + ")");
         }
+        if (possessed_ && read) {
+            s.possess_left.store(hearts_.Taken() ? life_.Life().value_or(-1) : -1, std::memory_order_release);
+        }
         s.form_life_now.store(life_.Life().value_or(-1), std::memory_order_release);
         s.form_life_max.store(life_.Max(), std::memory_order_release);
         s.form_died.store(life_.Died(), std::memory_order_release);
@@ -1327,7 +1319,10 @@ private:
     // fix-form-hp-swap-0141 (ef::FormHearts): the form takes our Link's life and max (his own hearts, owner 12-03 "Their
     // hp uses their native hp") into its Life's value and max words, read back. On a refusal or no Link pair the form
     // keeps the enemy's own life (as D1 had it). `read` / `read_max` become what the form now holds.
-    void TakeLinkHearts(CoopPuppet::Guest& guest, std::uint64_t life_at, std::uint64_t max_at,
+    // Bonus life L1 (design-hv-open-options-0152): a Heroes vs Villains possession takes the taken enemy's pair
+    // (StartFor's `life`) the same way, never Link's; no mirror and no hand-back to Link then.
+    std::string Whose() const { return possessed_ ? "the taken enemy's (hv life)" : "our Link's"; }
+    void TakeHearts(CoopPuppet::Guest& guest, std::uint64_t life_at, std::uint64_t max_at,
                         std::optional<std::int32_t>& read, std::optional<std::int32_t>& read_max) {
         std::optional<ef::FormHearts::Pair> link;
         std::int32_t life = 0, max = 0;
@@ -1335,10 +1330,15 @@ private:
             guest.Read(link_max_at_, &max, sizeof max)) {
             link = ef::FormHearts::Pair{life, max};
         }
+        if (possessed_) {
+            const Shared& s = TheShared();
+            link = ef::FormHearts::Pair{s.possess_life.load(std::memory_order_acquire),
+                                        s.possess_max.load(std::memory_order_acquire)};
+        }
         const auto want = hearts_.Take(link);
         if (!want) {
             if (hearts_.Asked()) {
-                Say("form hearts: our Link's life not read: the form keeps the enemy's own " + std::to_string(*read) +
+                Say("form hearts: " + Whose() + " life not read: the form keeps its actor's own " + std::to_string(*read) +
                     " of " + std::to_string(*read_max));
             }
             return;
@@ -1351,16 +1351,16 @@ private:
                           back_max == want->max;
         hearts_.Held(held);
         if (!held) {
-            Say("form hearts: the form's Life did not take Link's " + std::to_string(want->life) + " of " +
+            Say("form hearts: the form's Life did not take " + Whose() + " " + std::to_string(want->life) + " of " +
                 std::to_string(want->max) + " (read back " + std::to_string(back_life) + " of " +
-                std::to_string(back_max) + "): the enemy's own " + std::to_string(*read) + " of " +
+                std::to_string(back_max) + "): its actor's own " + std::to_string(*read) + " of " +
                 std::to_string(*read_max) + " kept");
             return;
         }
-        take_link_life_ = life;  // (design-form-world-parity-0143 N3)
-        Say("form hearts: the form takes our Link's " + std::to_string(want->life) + " of " +
-            std::to_string(want->max) + " (the enemy's own " + std::to_string(*read) + " of " +
-            std::to_string(*read_max) + " set aside): the hearts row keeps his");
+        if (life > 0) take_link_life_ = life;  // (design-form-world-parity-0143 N3)
+        Say("form hearts: the form takes " + Whose() + " " + std::to_string(want->life) + " of " +
+            std::to_string(want->max) + " (its actor's own " + std::to_string(*read) + " of " +
+            std::to_string(*read_max) + " set aside)" + (possessed_ ? "" : ": the hearts row keeps his"));
         read = want->life;
         read_max = want->max;
     }
@@ -1368,7 +1368,7 @@ private:
     // fix-form-hp-swap-0141: a form that ended without a death gives our Link his life moved by what it lost or gained
     // (his life word, then the game's refresh: as GiveLethalLoss's solo path). A death is his lethal loss instead.
     void HandHeartsBack(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
-        if (!hearts_.Taken()) return;
+        if (!hearts_.Taken() || possessed_) return;
         std::int32_t life = 0, max = 0;
         if (link_life_at_ == 0 || link_max_at_ == 0 || !guest.Read(link_life_at_, &life, sizeof life) ||
             !guest.Read(link_max_at_, &max, sizeof max)) {
@@ -1564,7 +1564,7 @@ private:
         std::optional<CoopLifeGauge::FormPair> pair;
         auto& gauge = CoopLifeGauge::TheFormGauge();
         if (gauge.Hooked() && key_ != 0 && form_ != 0 && life_.Life() && life_.Max() > 0) {
-            pair = CoopLifeGauge::FormPair{*life_.Life(), life_.Max()};
+            pair = CoopLifeGauge::RowPair({*life_.Life(), life_.Max()});
         }
         if (!gauge_said_ && gauge.Hooked()) {
             gauge_said_ = true;
@@ -3058,6 +3058,7 @@ private:
     std::uint64_t link_max_at_ = 0;   // his max word (this frame's read), 0 none (fix-form-hp-swap-0141)
     ef::FormHearts hearts_;           // fix-form-hp-swap-0141: the form carries his hearts
     int taken_lost_said_ = 0;
+    bool possessed_ = false;          // bonus life L1: this form is a Heroes vs Villains possession's
     // design-form-world-parity-0143 phase 1: the mirror's lines (at most kMirrorLines a form) and the probe lines.
     static constexpr int kMirrorLines = 32;
     int mirror_noted_ = 0;
@@ -3075,8 +3076,6 @@ private:
     std::optional<std::array<float, 3>> made_at_;   // N3: where this form was first seen, and when
     std::uint64_t made_ms_ = 0;
     std::optional<std::int32_t> take_link_life_;    // N3: our Link's life at the take
-    bool possession_ = false;      // this form is a Heroes vs Villains possession (its life is the enemy's)
-    std::int32_t enemy_life_ = 0;  // the possessed enemy's life still to be written into the form (0: none)
     int tgt_frames_ = 0;                            // N5: frames hidden this form before the line
     bool tgt_said_ = false;
     static constexpr int kTgtWaitFrames = 30;
@@ -3407,18 +3406,21 @@ bool ChooseKind(std::string_view actor) noexcept {
     return false;
 }
 
-bool StartFor(std::string_view enemy, bool villain, const std::array<float, 3>* at, std::int32_t life) noexcept {
+bool StartFor(std::string_view enemy, bool villain, const std::array<float, 3>* at,
+              std::optional<CoopHvLife::Pair> life) noexcept {
     Shared& s = TheShared();
     if (s.on.load(std::memory_order_acquire)) {
         return false;
     }
+    s.possess_life.store(life ? life->life : 0, std::memory_order_release);
+    s.possess_max.store(life ? life->max : 0, std::memory_order_release);
+    s.possess_left.store(-1, std::memory_order_release);
     s.villain.store(villain, std::memory_order_release);
     s.last_leave.store(static_cast<std::uint8_t>(ef::Leave::none), std::memory_order_release);
     if (at != nullptr) {
         for (std::size_t i = 0; i < 3; ++i) s.start_at[i].store((*at)[i], std::memory_order_release);
     }
     s.start_at_set.store(at != nullptr, std::memory_order_release);
-    s.start_life.store(life > 0 ? life : 0, std::memory_order_release);
     for (const ef::Kind& k : ef::kKinds) {
         if (k.enemy == enemy) {
             if (!ChooseKind(k.actor)) {
@@ -4325,6 +4327,11 @@ std::optional<FormLifePair> OurFormLifePair() noexcept {
 
 bool TakeHeldRefusal() noexcept {
     return g_held_refusal.exchange(false, std::memory_order_acq_rel);
+}
+
+std::optional<std::int32_t> PossessedLife() noexcept {
+    const std::int32_t left = TheShared().possess_left.load(std::memory_order_acquire);
+    return left < 0 ? std::nullopt : std::optional<std::int32_t>(left);
 }
 
 bool OurFormStarted() noexcept {
