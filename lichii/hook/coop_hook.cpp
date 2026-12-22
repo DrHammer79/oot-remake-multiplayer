@@ -114,6 +114,7 @@
 #include "coop_flags.h"
 #ifdef COOP_HOOKSHOT
 #include "coop_flag_native.h"
+#include "coop_dpad_game.h"  // the D-pad's own slots
 #include "coop_map_page.h"  // patch 0018's menu state: PLAYER_STATUS in_menu/paused (Read)
 #include "coop_pause_world.h"  // row 299: the world runs under the menu (CoopPauseWorld::WorldRuns)
 #include "coop_pause_files.h"   // CoopFiles::BugReports: the bug-reports folder (StuckLoadFrame's record)
@@ -3032,6 +3033,21 @@ public:
                                                                  std::chrono::steady_clock::now().time_since_epoch())
                                                                  .count()),
                                   reading && reading->equipment ? reading->equipment->armor : std::nullopt);
+#ifdef COOP_HOOKSHOT
+        {   // The D-pad's own slots, solo too: free play only (no event, menu, item choice, ocarina notes or forms strip)
+            const auto screens = CoopMapPage::MenuState();
+            const bool ocarina = screens && screens->screens_known &&
+                                 CoopPauseWorld::OcarinaOpen(screens->screens.data(), screens->screen_count);
+            CoopDpad::Frame(memory ? &*memory : nullptr,
+                            view.game && reading && !reading->event_running.value_or(false) &&
+                                !reading->in_menu.value_or(false) && !ocarina && !CoopEnemyFormsGame::StripOpen(),
+                            reading && reading->age ? std::optional<bool>(*reading->age == coop::protocol::Age::adult)
+                                                    : std::nullopt,
+                            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                           std::chrono::steady_clock::now().time_since_epoch())
+                                                           .count()));
+        }
+#endif
         // Trial of Courage P0a (coop_rogue_effects_game.h): the dev command's Effect Runner, solo too; returns at once
         // while nothing is armed (LICHII_COOP_ROGUE_DEV=1 and /rogue effect only).
         const auto rogue_magic_most = memory ? RogueMagicMost(*memory) : std::nullopt;

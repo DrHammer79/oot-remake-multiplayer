@@ -177,6 +177,7 @@
 #include "coop_local_probe.h"
 #include "coop_player_input.h"
 #include "coop_aim_stick.h"
+#include "coop_dpad_game.h"
 #include "coop_png.h"
 #include "coop_window_brand.h"
 #include "coop_local_pace.h"
@@ -3856,6 +3857,7 @@ bool Start(const HosCoopApi* api) {
     g_map_names.store(!EnvOff("LICHII_COOP_MAP_NAMES"));
     CoopHook::SetNameTags(!EnvOff("LICHII_COOP_NAME_TAGS"));   // (player-markers-toggle-0144: the same)
     CoopAimStick::Seats::SetAll(CoopAimStick::FromKey(Env("LICHII_COOP_AIM_STICK")));   // (design-n64-aim-stick-0152)
+    CoopDpad::SetChoices(CoopDpadSlots::Read(Env("LICHII_COOP_DPAD")));   // (the D-pad page)
     SetEnemyHearts(EnvOn("LICHII_COOP_ENEMY_HEARTS"));   // (design-enemy-health-display P3: off unless the line says 1)
     CoopFiles::CheckName();  // never the PC's user or PC name as the co-op name (coop_name_privacy.h), before coop.ini is read
     const auto ini = CoopFiles::CoopIni();
@@ -8151,7 +8153,8 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                               CoopRoguePickUi::kPadUp == CoopPauseTab::kPadUp);
                 pad.buttons = CoopRogueLevels::OnPad(pad.buttons, s, SteadyMs(), raw, raw_x);   // P1: a run's pick (no run: as it came)
                 pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
-                return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
+                pad.buttons = CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
+                return CoopDpad::OnPad(pad.buttons, SteadyMs());   // (the D-pad's own slots: last, on what is Link's)
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)
         if (came != 0) CoopHookshot::g_test_pad_came = came, CoopHookshot::g_test_pad_got = got;

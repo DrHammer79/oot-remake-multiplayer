@@ -29,7 +29,7 @@ from hookshot import MENU_PAGES as PAGES   # noqa: E402  (coop_testinput.h kMenu
 
 # (B one page back: a Co-op settings group goes to Settings, every other page to main; coop_pause_tab_module.cpp TreeFollow)
 PARENT = {"set-you": "settings", "set-voice": "settings", "set-controls": "settings", "set-map": "settings",
-          "set-hosting": "settings", "set-game": "settings"}
+          "set-hosting": "settings", "set-game": "settings", "dpad": "set-controls"}
 
 
 MAP_PANES = 6   # (the game's six Map content panes, coop_pause_tab_module.cpp kMapContent; as map_back_295.py)

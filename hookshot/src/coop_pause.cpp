@@ -28,6 +28,7 @@
 #include "coop_char_colours.h"
 #include "coop_colors.h"
 #include "coop_dbno_game.h"
+#include "coop_dpad_game.h"
 #include "coop_difficulty.h"
 #include "coop_gold_mode.h"
 #include "coop_race_mode.h"
@@ -1447,6 +1448,7 @@ void Save() {
     CoopHookshot::SetMapOptions(g_menu.options().map_players, g_menu.options().map_names);   // at once too
     CoopHook::SetNameTags(g_menu.options().name_tags);   // (player-markers-toggle-0144: at once, this screen only)
     CoopAimStick::Seats::SetAll(g_menu.options().aim_stick);   // (design-n64-aim-stick-0152: at once, this game only)
+    CoopDpad::SetChoices(g_menu.options().dpad);   // (the D-pad page: the same)
     CoopHookshot::SetEnemyHearts(g_menu.options().enemy_hearts);   // (design-enemy-health-display P3: at once)
     g_auto_rejoin_on = g_menu.options().auto_rejoin;   // (the Auto-rejoin row: counts at once, as the files have it now)
     CoopTeleport::SetComeBack(g_menu.options().come_back);   // design-join-load-place-0142 phase 3: at once too
@@ -1686,6 +1688,11 @@ void OpenRows(const Opening& o) {
         }
     }
     g_menu.SetAimSeats(aim_seats);
+    if (const auto seen = CoopDpad::See()) {   // (the D-pad page lists the items this save has)
+        g_menu.SetDpadSeen(seen->age, seen->owned);
+    } else {
+        g_menu.SetDpadSeen(std::nullopt, CoopDpadSlots::kAllItems);
+    }
     g_menu.SetLocalSeat(ThisLocalSeat());   // (game 1 has voice: the Voice page reads it, review note 1b)
     // design-custom-models-0145 phase 2: the custom models in the pack (the kit's LICHII_COOP_MODELS, "A,B") and the one
     // worn since this start (LICHII_COOP_SKIN), once: a choice made since stays while the game runs.
@@ -3986,7 +3993,7 @@ bool TestMenu(const std::string& page) {
             {"your-game", CoopPauseMenu::Page::kYourGame}, {"invite", CoopPauseMenu::Page::kInvite},
             {"connection", CoopPauseMenu::Page::kConnection}, {"rules", CoopPauseMenu::Page::kRules},
             {"set-you", CoopPauseMenu::Page::kSetYou}, {"set-voice", CoopPauseMenu::Page::kSetVoice},
-            {"set-controls", CoopPauseMenu::Page::kSetControls}, {"set-map", CoopPauseMenu::Page::kSetMap},
+            {"set-controls", CoopPauseMenu::Page::kSetControls}, {"dpad", CoopPauseMenu::Page::kDpad}, {"set-map", CoopPauseMenu::Page::kSetMap},
             {"set-hosting", CoopPauseMenu::Page::kSetHosting}, {"set-game", CoopPauseMenu::Page::kSetGame},
             {"who-can-join", CoopPauseMenu::Page::kWhoCanJoin}, {"down-but-not-out", CoopPauseMenu::Page::kDownButNotOut},
             {"shared-items", CoopPauseMenu::Page::kSharedItems}, {"difficulty", CoopPauseMenu::Page::kDifficulty},

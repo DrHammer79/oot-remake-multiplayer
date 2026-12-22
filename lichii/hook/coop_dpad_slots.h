@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace CoopDpadSlots {
 
@@ -45,6 +46,63 @@ struct Slot {
     bool operator==(const Slot&) const = default;
 };
 inline Slot Item(std::string_view name) { return {Kind::item, std::string(name)}; }
+
+// The items a slot can hold: the item button's value name (PlayerStatus.AssignableItem), the words shown, the ages that
+// can use it and the flag that says the player has it (coop/host game_items.cpp).
+struct ItemRow {
+    std::string_view name, words;
+    bool child, adult;
+    std::string_view flag;
+};
+inline constexpr auto kItems = std::to_array<ItemRow>({
+    {"DekuStick", "Deku Sticks", true, false, "IsGet.Item_DekuStick"},
+    {"DekuNut", "Deku Nuts", true, true, "IsGet.Item_DekuNut"},
+    {"Bomb", "Bombs", true, true, "IsGet.Item_Bomb"},
+    {"Bombchu", "Bombchus", true, true, "IsGet.Item_Bombchu"},
+    {"SlingShot", "Fairy Slingshot", true, false, "IsGet.Weapon_Range_SlingShot"},
+    {"Boomerang", "Boomerang", true, false, "IsGet.Item_Boomerang"},
+    {"Bow", "Fairy Bow", false, true, "IsGet.Weapon_Range_Bow"},
+    {"FireArrow", "Fire Arrows", false, true, "IsGet.Pouch_Range_BowAndArrow_Fire"},
+    {"IceArrow", "Ice Arrows", false, true, "IsGet.Pouch_Range_BowAndArrow_Ice"},
+    {"LightArrow", "Light Arrows", false, true, "IsGet.Pouch_Range_BowAndArrow_Light"},
+    {"Hookshot", "Hookshot", false, true, "IsGet.Item_Hookshot"},
+    {"Longshot", "Longshot", false, true, "IsGet.Item_Longshot"},
+    {"Hammer", "Megaton Hammer", false, true, "IsGet.Item_Hammer"},
+    {"GlassTruth", "Lens of Truth", true, true, "IsGet.Armor_GlassTruth"},
+    {"DinFire", "Din's Fire", true, true, "IsGet.Item_DinFire"},
+    {"FaroreWind", "Farore's Wind", true, true, "IsGet.Item_FaroreWind"},
+    {"NayruLove", "Nayru's Love", true, true, "IsGet.Item_NayruLove"},
+    {"MagicBean", "Magic Beans", true, false, "IsGet.Item_MagicBean"},
+    {"BottleA", "Bottle 1", true, true, "PlayerStatus.AssignableItem.BottleInfo.BottleA.IsValid"},
+    {"BottleB", "Bottle 2", true, true, "PlayerStatus.AssignableItem.BottleInfo.BottleB.IsValid"},
+    {"BottleC", "Bottle 3", true, true, "PlayerStatus.AssignableItem.BottleInfo.BottleC.IsValid"},
+    {"BottleD", "Bottle 4", true, true, "PlayerStatus.AssignableItem.BottleInfo.BottleD.IsValid"},
+    {"KeatonMask", "Keaton Mask", true, false, "IsGet.Armor_Child_Mask_Keaton"},
+    {"SkullMask", "Skull Mask", true, false, "IsGet.Armor_Child_Mask_Skull"},
+    {"SpookyMask", "Spooky Mask", true, false, "IsGet.Armor_Child_Mask_Spooky"},
+    {"BunnyMask", "Bunny Hood", true, false, "IsGet.Armor_Child_Mask_Bunny"},
+    {"GoronMask", "Goron Mask", true, false, "IsGet.Armor_Child_Mask_Goron"},
+    {"ZoraMask", "Zora Mask", true, false, "IsGet.Armor_Child_Mask_Zora"},
+    {"GerudoMask", "Gerudo Mask", true, false, "IsGet.Armor_Child_Mask_Gerudo"},
+    {"TruthMask", "Mask of Truth", true, false, "IsGet.Armor_Child_Mask_Truth"},
+    {"HeavyBoot", "Iron Boots", false, true, "IsGet.Armor_Adult_HeavyBoot"},
+    {"HoverBoot", "Hover Boots", false, true, "IsGet.Armor_Adult_HoverBoot"},
+});
+static_assert(kItems.size() <= 64);   // (Owned: one bit each)
+inline constexpr std::uint64_t kAllItems = (1ull << kItems.size()) - 1;
+inline constexpr std::optional<std::size_t> ItemIndex(std::string_view name) {
+    for (std::size_t i = 0; i < kItems.size(); ++i) {
+        if (kItems[i].name == name) return i;
+    }
+    return std::nullopt;
+}
+// The words for a slot on the settings page.
+inline std::string_view Words(const Slot& s) {
+    constexpr std::array<std::string_view, 5> kWords{"Mask or Lens", "Boots", "Ocarina", "Navi", "Nothing"};
+    if (s.kind != Kind::item) return kWords[static_cast<std::size_t>(s.kind)];
+    const auto i = ItemIndex(s.item);
+    return i ? kItems[*i].words : std::string_view(s.item);
+}
 
 using Layer = std::array<Slot, kDirCount>;
 inline Layer Today() { return {Slot{Kind::mask, {}}, Slot{Kind::boots, {}}, Slot{Kind::ocarina, {}}, Slot{Kind::navi, {}}}; }
@@ -85,7 +143,8 @@ struct Choices {
     }
 };
 
-// The file: one "age.direction=word" line per slot that is not the default ("adult.l+up=Bow", "child.down=@nothing").
+// The options line's value (LICHII_COOP_DPAD): one "age.direction:word" per slot that is not the default, commas between
+// ("adult.l+up:Bow,child.down:@nothing"); empty while nothing is changed.
 inline std::string Write(const Choices& c) {
     const Choices def;
     std::string out;
@@ -94,32 +153,30 @@ inline std::string Write(const Choices& c) {
             for (std::size_t d = 0; d < kDirCount; ++d) {
                 const Slot& s = c.at[a][l][d];
                 if (s == def.at[a][l][d]) continue;
-                out.append(kAgeWord[a]).append(".").append(kLayerWord[l]).append(kDirWord[d]).append("=");
+                if (!out.empty()) out.append(",");
+                out.append(kAgeWord[a]).append(".").append(kLayerWord[l]).append(kDirWord[d]).append(":");
                 out.append(s.kind == Kind::item ? std::string_view(s.item) : kKindWord[static_cast<std::size_t>(s.kind)]);
-                out.append("\n");
             }
         }
     }
     return out;
 }
 
-// Unknown lines and items (`known(name)`) are passed over: that slot keeps its default.
-template <class Known>
-Choices Read(std::string_view text, Known&& known) {
+// Unknown words and items are passed over: that slot keeps its default.
+inline Choices Read(std::string_view text) {
     Choices c;
     while (!text.empty()) {
-        const std::size_t end = text.find('\n');
+        const std::size_t end = text.find(',');
         std::string_view line = text.substr(0, end);
         text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
-        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-        const std::size_t eq = line.find('=');
+        const std::size_t eq = line.find(':');
         if (eq == std::string_view::npos) continue;
         const std::string_view key = line.substr(0, eq), word = line.substr(eq + 1);
         std::optional<Slot> slot;
         for (std::size_t k = 0; k < kKindWord.size(); ++k) {
             if (word == kKindWord[k]) slot = Slot{static_cast<Kind>(k), {}};
         }
-        if (!slot && known(word)) slot = Item(word);
+        if (!slot && ItemIndex(word)) slot = Item(word);
         if (!slot) continue;
         for (std::size_t a = 0; a < kAges; ++a) {
             for (std::size_t l = 0; l < kLayers; ++l) {
@@ -135,6 +192,21 @@ Choices Read(std::string_view text, Known&& known) {
     return c;
 }
 
+// The settings page's next choice for a slot, round at both ends: the four actions, Nothing, then the age's items the
+// player has (`owned`, a bit per kItems row). An assigned item no longer owned is passed on from as if after Nothing.
+inline Slot Next(const Slot& now, std::size_t age, std::uint64_t owned, int step) {
+    std::vector<Slot> list;
+    for (std::size_t k = 0; k < kKindWord.size(); ++k) list.push_back({static_cast<Kind>(k), {}});
+    std::size_t at = static_cast<std::size_t>(Kind::nothing);
+    for (std::size_t i = 0; i < kItems.size(); ++i) {
+        if ((owned >> i & 1) != 0 && (age == kChild ? kItems[i].child : kItems[i].adult)) list.push_back(Item(kItems[i].name));
+    }
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        if (list[i] == now) at = i;
+    }
+    return list[(at + (step < 0 ? list.size() - 1 : 1)) % list.size()];
+}
+
 // A given press lasts at least this long, so the game's own frame sees it; short of a seed's hold (15 steps, 250 ms).
 inline constexpr std::uint64_t kTapMs = 80;
 // The item button takes the item on the game's next frames; after this long without it the press is dropped.
@@ -146,6 +218,7 @@ struct In {
     bool play = false;                  // free play: no menu, event, ocarina or load
     std::optional<std::size_t> age;     // not known: everything passes
     std::string_view on_zr;             // the item on ZR now
+    std::uint64_t owned = kAllItems;    // a bit per kItems row: an item not owned does nothing, ZR keeps its own
 };
 struct Out {
     std::uint64_t buttons = 0;
@@ -169,7 +242,7 @@ public:
                 const std::size_t layer = (hidden_ & kL) != 0 ? kWithL : kPlain;
                 if (layer == kPlain && c.Untouched(*in.age, d)) continue;
                 hidden_ |= kDirBit[d];
-                if (!run_) Begin(c.at[*in.age][layer][d], d, in.now_ms);
+                if (!run_) Begin(c.at[*in.age][layer][d], d, in);
             }
         }
         Out out;
@@ -180,12 +253,16 @@ public:
     }
 
 private:
-    void Begin(const Slot& slot, std::size_t dir, std::uint64_t now_ms) {
+    void Begin(const Slot& slot, std::size_t dir, const In& in) {
         if (slot.kind == Kind::nothing) return;
+        if (slot.kind == Kind::item) {
+            const auto i = ItemIndex(slot.item);
+            if (!i || (in.owned >> *i & 1) == 0) return;
+        }
         run_ = true;
         slot_ = slot;
         from_ = kDirBit[dir];
-        since_ = now_ms;
+        since_ = in.now_ms;
         given_ = slot.kind != Kind::item;
     }
     void Run(const In& in, Out& out) {

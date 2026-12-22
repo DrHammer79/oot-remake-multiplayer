@@ -784,6 +784,12 @@ TEST_CASE("title menu: aim with the left stick (design-n64-aim-stick-0152): off 
         }
     }
     CHECK(seen == 1);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_DPAD").has_value());   // (the D-pad page: the same way)
+    REQUIRE(o.dpad.Set(CoopDpadSlots::kAdult, CoopDpadSlots::kWithL, CoopDpadSlots::kUp, CoopDpadSlots::Item("Bow")));
+    o.Write(c, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_DPAD") == "adult.l+up:Bow");
+    CHECK(Options::Read("", opt).dpad == o.dpad);
+    CHECK(PlayerKey("LICHII_COOP_DPAD"));
     CHECK(Options::Read("", "LICHII_COOP_AIM_STICK=on\r\n").aim_stick[0] == Mode::kOn);
     // Several games sharing one kit: it goes with the controller, each game's own, never another game's.
     CHECK(PlayerKey("LICHII_COOP_AIM_STICK"));

@@ -21,6 +21,7 @@
 
 #include "coop/protocol/heroes_villains.hpp"
 #include "coop_aim_stick.h"
+#include "coop_dpad_slots.h"
 
 namespace CoopTitleMenu {
 
@@ -182,6 +183,9 @@ struct Options {
     // in seat order (this game's first Link, then its extra local players); no line = every seat off (the default).
     // Never sent, and each game's own (PlayerKey).
     CoopAimStick::Modes aim_stick{};
+    // LICHII_COOP_DPAD (Settings > Controls > D-pad): what each direction does, alone and with L held, per age
+    // (coop_dpad_slots.h Write); no line = the game's own four. Never sent, and each game's own (PlayerKey).
+    CoopDpadSlots::Choices dpad{};
     // LICHII_COOP_OTHERS_MODELS (design-custom-models-0145 phase 2, "Show others' custom models"; 0: every other player as
     // without a model, ours still worn and sent; from the next start). On by default: it shows only files this PC has.
     bool others_models = true;

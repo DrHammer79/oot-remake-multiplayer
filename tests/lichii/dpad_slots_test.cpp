@@ -15,13 +15,12 @@ struct Rig {
     std::uint64_t now = 1000;
     bool play = true;
     std::string on_zr = "Bomb";
+    std::uint64_t owned = kAllItems;
     Out Step(std::uint64_t buttons, std::uint64_t ms = 16) {
         now += ms;
-        return pad.Step(c, {buttons, now, play, kAdult, on_zr});
+        return pad.Step(c, {buttons, now, play, kAdult, on_zr, owned});
     }
 };
-
-bool Known(std::string_view n) { return n == "Bow" || n == "Hookshot"; }
 
 }  // namespace
 
@@ -148,10 +147,29 @@ TEST_CASE("dpad slots: the file keeps both layers and ages, and a bad file gets 
     REQUIRE(c.Set(kAdult, kPlain, kUp, Item("Bow")));
     REQUIRE(c.Set(kAdult, kWithL, kLeft, Item("Hookshot")));
     REQUIRE(c.Set(kChild, kPlain, kDown, {Kind::nothing, {}}));
-    CHECK(Read(Write(c), Known) == c);
-    const Choices bad = Read("adult.right=Bow\r\nadult.up=NoSuchItem\nrubbish\nchild.l+up=Bow", Known);
+    CHECK(Read(Write(c)) == c);
+    const Choices bad = Read("adult.right:Bow,adult.up:NoSuchItem,rubbish,child.l+up:Bomb");
     CHECK(bad.HasNavi(kAdult));
     CHECK(bad.Untouched(kAdult, kRight));
     CHECK(bad.Untouched(kAdult, kUp));
-    CHECK(bad.at[kChild][kWithL][kUp] == Item("Bow"));
+    CHECK(bad.at[kChild][kWithL][kUp] == Item("Bomb"));
+}
+
+TEST_CASE("dpad slots: an item not owned does nothing and leaves ZR alone") {
+    Rig r;
+    REQUIRE(r.c.Set(kAdult, kPlain, kUp, Item("Bow")));
+    r.owned = 0;
+    const Out o = r.Step(kU);
+    CHECK(o.buttons == 0);
+    CHECK(o.want.empty());
+}
+
+TEST_CASE("dpad slots: the page's choices go round through the actions and the age's own items") {
+    const std::uint64_t owned = (1ull << *ItemIndex("Bow")) | (1ull << *ItemIndex("Bomb")) | (1ull << *ItemIndex("Boomerang"));
+    CHECK(Next({Kind::nothing, {}}, kAdult, owned, 1) == Item("Bomb"));
+    CHECK(Next(Item("Bomb"), kAdult, owned, 1) == Item("Bow"));
+    CHECK(Next(Item("Bow"), kAdult, owned, 1).kind == Kind::mask);
+    CHECK(Next({Kind::mask, {}}, kChild, owned, -1) == Item("Boomerang"));
+    CHECK(Next(Item("Hookshot"), kAdult, owned, -1).kind == Kind::navi);
+    CHECK(Words(Item("BunnyMask")) == "Bunny Hood");
 }
