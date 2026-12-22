@@ -9,18 +9,17 @@
 #include <enet/enet.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
 #include <ostream>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "coop/net/client.hpp"
 #include "coop/protocol/messages/session.hpp"
 #include "coop/protocol/path_probe.hpp"
+#include "enet_clock.hpp"
 #include "enet_server.hpp"
 
 namespace proto = coop::protocol;
@@ -39,7 +38,7 @@ struct EnetLife {
 // Client <-> tap <-> server; keeps a copy of every datagram, both ways.
 class Tap {
  public:
-  explicit Tap(std::uint16_t server_port) {
+  Tap(std::uint16_t server_port, const coop_test::SteppedTime& clock) : clock_(clock) {
     outer_ = open();
     inner_ = open();
     ENetAddress got{};
@@ -63,13 +62,13 @@ class Tap {
     return got.port;
   }
   // Phase 2: each datagram waits this long, each way (half a round trip); cut: every datagram is lost.
-  std::chrono::milliseconds delay{0};
+  std::uint32_t delay_ms = 0;
   bool cut = false;
 
   void service() {
     std::uint8_t data[65536];
     ENetBuffer buffer{};
-    const auto now = std::chrono::steady_clock::now();
+    const std::uint64_t now = clock_.ms();
     for (;;) {  // client to server
       ENetAddress from{};
       buffer.data = data;
@@ -78,7 +77,7 @@ class Tap {
       if (n <= 0) break;
       client_ = from;
       have_client_ = true;
-      if (!cut) queue_.push_back(Due{now + delay, true, {data, data + n}});
+      if (!cut) queue_.push_back(Due{now + delay_ms, true, {data, data + n}});
     }
     for (;;) {  // server to client
       ENetAddress from{};
@@ -86,7 +85,7 @@ class Tap {
       buffer.dataLength = sizeof data;
       const int n = enet_socket_receive(inner_, &from, &buffer, 1);
       if (n <= 0) break;
-      if (have_client_ && !cut) queue_.push_back(Due{now + delay, false, {data, data + n}});
+      if (have_client_ && !cut) queue_.push_back(Due{now + delay_ms, false, {data, data + n}});
     }
     while (!queue_.empty() && queue_.front().at <= now) {
       Due& d = queue_.front();
@@ -122,6 +121,7 @@ class Tap {
     enet_socket_send(out, &to, &b, 1);
   }
 
+  const coop_test::SteppedTime& clock_;
   ENetSocket outer_ = ENET_SOCKET_NULL;
   ENetSocket inner_ = ENET_SOCKET_NULL;
   ENetAddress server_{};
@@ -130,14 +130,14 @@ class Tap {
   std::uint16_t port_ = 0;
   std::vector<std::vector<std::uint8_t>> seen_;
   struct Due {
-    std::chrono::steady_clock::time_point at;
+    std::uint64_t at;
     bool to_server;
     std::vector<std::uint8_t> bytes;
   };
   std::vector<Due> queue_;
 };
-  ClientConfig config_to(std::uint16_t port, const std::string& name, std::vector<std::string>* log,
-                       const std::string& first_way = "straight") {
+ClientConfig config_to(const coop_test::SteppedTime& clock, std::uint16_t port, const std::string& name,
+                       std::vector<std::string>* log, const std::string& first_way = "straight") {
   ClientConfig c;
   c.host = "127.0.0.1";
   c.port = port;
@@ -149,6 +149,7 @@ class Tap {
   c.retry_first_ms = 50;
   c.retry_max_ms = 400;
   c.first_way = first_way;
+  c.now_us = [&clock] { return clock.us(); };
   if (log != nullptr) c.log = [log](const std::string& line) { log->push_back(line); };
   return c;
 }
@@ -158,6 +159,9 @@ constexpr std::uint64_t kGuestMember = 0x0110000100000a0aull;
 
 struct Ways {
   EnetLife enet;
+  // The time of the whole test: ENet's, the server's, the clients' and the taps' (enet_clock.hpp). pump steps it 1 ms a
+  // round: on the real clock a loaded PC could stand still longer than the 2.5 s a cut way may take.
+  coop_test::SteppedTime clock;
   coop::server::EnetServer server;
   Tap room;    // the guest's first way
   Tap steam;   // its Steam way
@@ -168,9 +172,9 @@ struct Ways {
   // timeout_ms: a guest whose link times out after it (phase 2: a drop in a test's time; 0: the default). first_way:
   // "straight" keeps the quicker rule (phase 2 tests), "room" is a relay join (Steam first, Addendum 0151).
   explicit Ways(std::uint32_t timeout_ms = 0, const std::string& first_way = "straight")
-      : server(options()), room(start_server()), steam(server.port()),
-        host(config_to(server.port(), "Link", nullptr)),
-        guest(quick(config_to(room.port(), "Saria", &log, first_way), timeout_ms)) {}
+      : server(options(clock)), room(start_server(), clock), steam(server.port(), clock),
+        host(config_to(clock, server.port(), "Link", nullptr)),
+        guest(quick(config_to(clock, room.port(), "Saria", &log, first_way), timeout_ms)) {}
   static ClientConfig quick(ClientConfig c, std::uint32_t timeout_ms) {
     if (timeout_ms == 0) return c;
     c.timeout_ms = timeout_ms;
@@ -181,8 +185,9 @@ struct Ways {
     REQUIRE(server.start());
     return server.port();
   }
-  static coop::server::ServerOptions options() {
+  static coop::server::ServerOptions options(const coop_test::SteppedTime& clock) {
     coop::server::ServerOptions o;
+    o.now_us = [&clock] { return clock.us(); };
     o.port = 0;
     o.bind = 0x7F000001u;
     o.session.join_password = "deku-sprout-31";
@@ -223,9 +228,8 @@ struct Ways {
     }
   }
   bool pump(const std::function<bool()>& done, int ms = 5000) {
-    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-    while (std::chrono::steady_clock::now() < until) {
-      server.service(1);
+    for (int i = 0; i < ms; ++i) {
+      server.service(0);
       host.service(0);
       room.service();
       steam.service();
@@ -234,6 +238,7 @@ struct Ways {
       steam.service();
       for (const auto& more : extra) more();
       drain();
+      clock.step();
       if (done()) return true;
     }
     return false;
@@ -288,18 +293,18 @@ TEST_CASE("steam ways: a guest's probes cross its first way and its Steam way, a
 }
 
 // Phase 2 (design-direct-connection-0144 4.1): the session moves to the quicker way and survives losing one. Real
-// client, real server, two taps; time is real (the rule's 10 s is in the first case).
+// client, real server, two taps; the times are the test clock's (the rule's 10 s is in the first case).
 TEST_CASE("steam ways: a guest moves once to the quicker Steam way, nothing reliable lost or doubled, 5 players, the others untouched") {
   Ways w;
-  w.room.delay = std::chrono::milliseconds(40);   // a room way of 80 ms
+  w.room.delay_ms = 40;   // a room way of 80 ms
   REQUIRE(w.host.start());
   REQUIRE(w.pump([&] { return w.host.state() == State::connected; }));
   REQUIRE(w.guest.start());
   REQUIRE(w.pump([&] { return w.guest.state() == State::connected; }));
   // Three more players without Steam: one through a tap of its own (its bytes are looked at), two straight.
-  Tap plain(w.server.port());
-  Client c3(config_to(plain.port(), "Malon", nullptr)), c4(config_to(w.server.port(), "Ruto", nullptr)),
-      c5(config_to(w.server.port(), "Nabooru", nullptr));
+  Tap plain(w.server.port(), w.clock);
+  Client c3(config_to(w.clock, plain.port(), "Malon", nullptr)), c4(config_to(w.clock, w.server.port(), "Ruto", nullptr)),
+      c5(config_to(w.clock, w.server.port(), "Nabooru", nullptr));
   w.extra = {[&] {
     plain.service();
     c3.service(0);
@@ -317,12 +322,12 @@ TEST_CASE("steam ways: a guest moves once to the quicker Steam way, nothing reli
   CHECK(w.guest_peer_port() == w.room.inner_port());
   // The host chats all along: each line reaches the guest once, in order, across the move.
   int said = 0;
-  auto next_chat = std::chrono::steady_clock::now();
+  std::uint64_t next_chat = w.clock.ms();
   const auto chat_and = [&](const std::function<bool()>& done) {
     return [&, done] {
-      if (std::chrono::steady_clock::now() >= next_chat && said < 20) {
+      if (w.clock.ms() >= next_chat && said < 20) {
         CHECK(w.host.send_chat("line " + std::to_string(said++)));
-        next_chat += std::chrono::milliseconds(1100);   // (the server lets 5 lines in 5 s through)
+        next_chat += 1100;   // (the server lets 5 lines in 5 s through)
       }
       return done();
     };
@@ -361,7 +366,7 @@ TEST_CASE("steam ways: a guest moves once to the quicker Steam way, nothing reli
 
 TEST_CASE("steam ways: the way in use cut, play goes on over the other within 2.5 s, no leave, Steam withdrawn: back on the first way") {
   Ways w;
-  w.steam.delay = std::chrono::milliseconds(15);   // (never quicker: only silence moves it)
+  w.steam.delay_ms = 15;   // (never quicker: only silence moves it)
   REQUIRE(w.host.start());
   REQUIRE(w.pump([&] { return w.host.state() == State::connected; }));
   REQUIRE(w.guest.start());
@@ -371,10 +376,10 @@ TEST_CASE("steam ways: the way in use cut, play goes on over the other within 2.
   REQUIRE(w.guest.way_in_use() == "straight");
   // The room way is cut (both directions).
   w.room.cut = true;
-  auto cut_at = std::chrono::steady_clock::now();
+  auto cut_at = w.clock.ms();
   REQUIRE(w.pump([&] { return w.guest.way_in_use() == "Steam"; }, 4000));
   REQUIRE(w.pump([&] { return w.guest_peer_port() == w.steam.inner_port(); }, 1000));
-  CHECK(std::chrono::steady_clock::now() - cut_at <= std::chrono::milliseconds(2500));
+  CHECK(w.clock.ms() - cut_at <= 2500);
   CHECK(w.host.send_chat("after the cut"));
   REQUIRE(w.pump([&] { return !w.chats.empty(); }, 2000));
   CHECK(w.chats.back() == "after the cut");
@@ -382,10 +387,10 @@ TEST_CASE("steam ways: the way in use cut, play goes on over the other within 2.
   w.pump([] { return false; }, 1000);
   w.room.cut = false;
   w.steam.cut = true;
-  cut_at = std::chrono::steady_clock::now();
+  cut_at = w.clock.ms();
   REQUIRE(w.pump([&] { return w.guest.way_in_use() == "straight"; }, 4000));
   REQUIRE(w.pump([&] { return w.guest_peer_port() == w.room.inner_port(); }, 1000));
-  CHECK(std::chrono::steady_clock::now() - cut_at <= std::chrono::milliseconds(2500));
+  CHECK(w.clock.ms() - cut_at <= 2500);
   CHECK(w.host.send_chat("after the second cut"));
   REQUIRE(w.pump([&] { return w.chats.size() == 2; }, 2000));
   // On Steam again (silence), then the host's helper goes: the server withdraws the way and sends on the room again,
@@ -429,7 +434,7 @@ TEST_CASE("steam ways: after a drop the guest tries its first way, then its Stea
 
 TEST_CASE("steam ways: a moved guest's Steam way re-ported by the host's helper: the server follows the new port, never back alone") {
   Ways w;
-  w.steam.delay = std::chrono::milliseconds(15);
+  w.steam.delay_ms = 15;
   REQUIRE(w.host.start());
   REQUIRE(w.pump([&] { return w.host.state() == State::connected; }));
   REQUIRE(w.guest.start());
@@ -457,8 +462,8 @@ TEST_CASE("steam ways: a moved guest's Steam way re-ported by the host's helper:
 // (fix-owner-online-kick-rejoin-loop-0152).
 TEST_CASE("steam ways: Steam first: room 20 ms, Steam 60 ms: on Steam at once, 20 chats once each in order, Steam cut: room within 2.5 s") {
   Ways w(0, "room");
-  w.room.delay = std::chrono::milliseconds(10);
-  w.steam.delay = std::chrono::milliseconds(30);
+  w.room.delay_ms = 10;
+  w.steam.delay_ms = 30;
   REQUIRE(w.host.start());
   REQUIRE(w.pump([&] { return w.host.state() == State::connected; }));
   REQUIRE(w.guest.start());
@@ -466,12 +471,12 @@ TEST_CASE("steam ways: Steam first: room 20 ms, Steam 60 ms: on Steam at once, 2
   CHECK(w.guest.way_in_use().empty());   // (the join went over the room, as today: no Steam before WELCOME)
   w.open_steam_way();
   int said = 0;
-  auto next_chat = std::chrono::steady_clock::now();
+  std::uint64_t next_chat = w.clock.ms();
   const auto chat_and = [&](const std::function<bool()>& done) {
     return [&, done] {
-      if (std::chrono::steady_clock::now() >= next_chat && said < 20) {
+      if (w.clock.ms() >= next_chat && said < 20) {
         CHECK(w.host.send_chat("line " + std::to_string(said++)));
-        next_chat += std::chrono::milliseconds(1100);
+        next_chat += 1100;
       }
       return done();
     };
@@ -490,9 +495,9 @@ TEST_CASE("steam ways: Steam first: room 20 ms, Steam 60 ms: on Steam at once, 2
   CHECK(said_first);
   // Steam cut: back on the room within 2.5 s, play goes on.
   w.steam.cut = true;
-  const auto cut_at = std::chrono::steady_clock::now();
+  const auto cut_at = w.clock.ms();
   REQUIRE(w.pump([&] { return w.guest.way_in_use() == "room" && w.guest_peer_port() == w.room.inner_port(); }, 4000));
-  CHECK(std::chrono::steady_clock::now() - cut_at <= std::chrono::milliseconds(2500));
+  CHECK(w.clock.ms() - cut_at <= 2500);
   CHECK(std::find(w.log.begin(), w.log.end(), "coop: net: Steam way lost: back on room") != w.log.end());
   CHECK(w.host.send_chat("after the cut"));
   REQUIRE(w.pump([&] { return w.chats.size() == 21; }, 2000));

@@ -193,6 +193,7 @@ public:
         bool gone = false;          // left the walk, died, or given up: never made again
         bool given_up = false;
         bool died = false;          // gone with its life at 0 in the walk (P1: a kill)
+        bool seen = false;          // its actor was on a walk once (Keep; fix-rogue-lost-kinds-0152)
         std::size_t batch = 0;
     };
     struct Batch {
@@ -246,7 +247,32 @@ public:
                                                              std::uint64_t now_ms);
     // A whole walk's actors and the dead among them: a bound one not among them, or dead, is gone; an ask not bound
     // kBindWaitMs after it was asked is given up.
+    // fix-rogue-lost-kinds-0152: a bound one that was never on a walk is not gone while the world is held (WorldHeld).
     void Keep(const std::vector<std::uint64_t>& actors, const std::set<std::uint64_t>& dead, std::uint64_t now_ms);
+    // fix-rogue-lost-kinds-0152: the game's world is held now (the party's pause while a player picks a card, or a
+    // menu that stops the world: the same GamePause holds, CoopPauseWorld::g_run_world_held). The game still makes the
+    // actor we ask for but puts it on its actor list only when the world runs again, so Keep read each new one as 'left our walk alive': recycled, deleted by our own withdrawn ask, made
+    // again every pulse, and after 3 times its entry was dropped (owner log 12-20: all 33 recycles and 7 drops of the
+    // run lie inside the two long pick pauses, none outside). While held, and kHeldGraceMs after (the first frames
+    // list them): Pulse asks nothing, and Keep waits for a bound one that was never on a walk.
+    static constexpr std::uint64_t kHeldGraceMs = 1000;
+    void WorldHeld(bool held, std::uint64_t now_ms) {
+        if (held) {
+            held_ = true;
+            held_ms_ = now_ms;
+        } else if (held_ && now_ms - held_ms_ >= kHeldGraceMs) {
+            held_ = false;
+        }
+    }
+    bool Held() const { return held_; }
+    // The bound ones not gone that no walk has shown yet (the hold's line).
+    std::size_t Unseen() const {
+        std::size_t n = 0;
+        for (const Made& m : made_) {
+            n += !m.gone && m.address != 0 && !m.seen ? 1 : 0;
+        }
+        return n;
+    }
     // Whether a made actor of this name with no actor bound yet may be one of ours (the walk keeps it out of the
     // sync until it is bound, as Extras::Holds).
     bool Holds(std::string_view name, std::uint64_t now_ms) const;
@@ -294,6 +320,8 @@ private:
     std::uint64_t pulse_ms_ = 0;
     std::vector<RunEvent> run_events_;
     unsigned bound_since_pulse_ = 0;
+    bool held_ = false;              // WorldHeld
+    std::uint64_t held_ms_ = 0;      // the last step the world was held
     std::optional<RingFill> ring_;
     std::string refusals_;
 };

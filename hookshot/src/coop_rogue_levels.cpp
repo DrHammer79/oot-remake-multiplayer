@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -334,6 +335,20 @@ void Watch(Levels& L, std::uint64_t now_ms) {
     L.others_choosing = choosing;
 }
 
+// owner-trial-pick-camera-zoom-0152: the view's mode (ViewHold) as the last Step left it, and when (a Step that stops
+// coming never leaves the view held: kViewFreshMs).
+std::atomic<std::uint8_t> g_view{0};
+std::atomic<std::uint64_t> g_view_at{0};
+constexpr std::uint64_t kViewFreshMs = 1000;
+std::uint64_t ViewClockMs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+void SetView(CoopHoldView::Mode mode) {
+    g_view_at.store(ViewClockMs(), std::memory_order_relaxed);
+    g_view.store(static_cast<std::uint8_t>(mode), std::memory_order_release);
+}
+
 // fix-trial-pick-nav-0144 (rc item 8): the game's GamePause hold taken while the party's pause is wanted, let go after
 // (CoopPauseWorld::PartyHoldStep: TakeBack's steps). Each game of the party holds its own world (every game reads the
 // same 'choosing' flags), and an extra local player shares this game's world.
@@ -360,6 +375,13 @@ void PartyHold(Levels& L, nui::Game& game, bool want) {
     }
 }
 
+// One of the game's own pause holds is in (a menu that stops the world). Not readable: no.
+bool MenuHolds(nui::Game& game) {
+    namespace pw = CoopPauseWorld;
+    const pw::ReadFn read = [&game](std::uint64_t a, void* out, std::size_t n) { return game.Read(a, out, n); };
+    return pw::MenuHeld(pw::Take(read, game.Main())) != nullptr;
+}
+
 // A dev '/rogue offer <id>' not taken by this run's picks ends with the run (never into a later run).
 void DropForced() {
     if (const std::uint8_t id = CoopRoguePickUi::TakeForced(); id != 0) {
@@ -380,6 +402,7 @@ void Finish(Levels& L) {
     L.party = pk::PartyPause{};
     L.party_on = false;
     L.party_line.clear();
+    g_view.store(0, std::memory_order_release);
     Log("rogue: levels off");
 }
 
@@ -609,6 +632,13 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     CoopPauseWorld::g_party_hold.store(party, std::memory_order_release);
     g_party.store(party, std::memory_order_release);
     PartyHold(L, game, party);
+    // fix-rogue-lost-kinds-0152: the world held by the party's pause or by a menu (the same holds): no enemy is asked
+    const bool menu_holds = playing && MenuHolds(game);
+    CoopPauseWorld::g_run_world_held.store(party || (!down && menu_holds), std::memory_order_release);
+    // owner-trial-pick-camera-zoom-0152: our hold is in: the view stays the last one before it (no capture covers the
+    // world under it); a hold that is not ours (a menu's, or ours wanted and not in): its view is never remembered
+    SetView(L.party_taken ? CoopHoldView::Mode::ours
+                          : party || menu_holds ? CoopHoldView::Mode::other : CoopHoldView::Mode::free);
     g_shield.store(open || party, std::memory_order_release);
     L.picks.choosing = picking;
     if (run) {
@@ -628,7 +658,26 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     return pick_heap || hud_heap || result_heap;
 }
 
-std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept {
+CoopHoldView::Mode ViewHold() noexcept {
+    const std::uint8_t mode = g_view.load(std::memory_order_acquire);
+    if (mode == 0) return CoopHoldView::Mode::free;
+    const std::uint64_t at = g_view_at.load(std::memory_order_relaxed), now = ViewClockMs();
+    return now >= at && now - at <= kViewFreshMs ? static_cast<CoopHoldView::Mode>(mode) : CoopHoldView::Mode::free;
+}
+
+bool PageOpen() noexcept {
+    if (!g_live.load(std::memory_order_acquire)) return false;
+    try {
+        Levels& L = The();
+        std::lock_guard lock(L.mutex);
+        return L.picker.Open() || L.result_pad.IsOpen();
+    } catch (...) {
+        return false;
+    }
+}
+
+std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms, std::uint64_t raw,
+                    std::int32_t raw_x) noexcept {
     // (levels off right after the card closed: what was held over the close stays held until let go)
     if ((!g_live.load(std::memory_order_acquire) && !g_pad_held.load(std::memory_order_acquire)) || stick == nullptr) {
         return buttons;
@@ -637,7 +686,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         Levels& L = The();
         std::lock_guard lock(L.mutex);
         std::optional<pk::Chosen> chosen;
-        const std::uint64_t out = L.result_pad.OnPad(L.picker.OnPad(buttons, stick, now_ms, chosen), stick);
+        const std::uint64_t out = L.result_pad.OnPad(L.picker.OnPad(buttons, stick, now_ms, chosen, pk::Raw{raw, raw_x}), stick, raw);
         if (chosen) Chosen(L, *chosen);
         g_pad_held.store(L.result_pad.Holding(), std::memory_order_release);
         g_shield.store(L.picker.Open() || g_party.load(std::memory_order_acquire), std::memory_order_release);
