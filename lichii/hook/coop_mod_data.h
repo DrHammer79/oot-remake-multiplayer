@@ -37,6 +37,10 @@ inline constexpr std::string_view kSkinKey = "skin";
 // One byte 1 while the player's own PlayerStatus.IsDefenseUP (the Great Fairy's double defence) is true, cleared
 // otherwise (design-race-hearts-dd): the others show the rim on that player's party hearts, also in race mode.
 inline constexpr std::string_view kDefenceKey = "defence";
+// (Navi) One byte, the player's own New Game+ level (coop_ngplus.h; 1 to 9), cleared when it is off. The server reads
+// the host's (Session::ngplus_now). The 7th of "coop"'s 8 keys (kMaxModDataKeysPerMod; with rogue, trial_me,
+// trial_seats and trial_run): one more fits.
+inline constexpr std::string_view kNgPlusKey = "ngplus";
 
 using Bytes = std::vector<std::uint8_t>;
 

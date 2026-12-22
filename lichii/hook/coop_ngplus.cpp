@@ -24,6 +24,7 @@
 #include "coop_every.h"
 #include "coop_flags.h"
 #include "coop_live_events.h"
+#include "coop_mod_data.h"
 #include "coop_save.h"
 
 namespace CoopNgPlus {
@@ -52,6 +53,7 @@ struct Glue {
     bool was_in_game = false;
     std::uint64_t link_at_us = 0;  // when our Link was last made (the end of a load)
     std::vector<std::string> lines;
+    std::uint8_t said = 0;    // our level as MOD_DATA has it (SayLevel; the hook's thread)
     // ngplus-hearts: the opening's and Ganon's played flags (kOpeningPlayed, kGanonPlayed), read a few times a second
     // while our Link is in the scene.
     Played opening[std::size(kOpeningPlayed)];
@@ -212,6 +214,12 @@ bool SetLevel(int level) {
 void Frame(CoopHook::EmulatorMemory& memory, bool in_game, bool may_give, bool title) {
     Glue& g = Ready();
     const std::uint64_t now_us = CoopEvery::NowUs();
+    // Our level for the server (alone it is only kept, and goes out with the next join).
+    if (const auto value = SayLevel(g.said, Level())) {
+        const auto result = CoopModData::Set(CoopModData::kCoopModId, CoopModData::kNgPlusKey, *value);
+        LOG_INFO(Core, "coop: New Game+: our level {} told to the session's server ({})", g.said,
+                 CoopModData::Words(result));
+    }
     bool beaten = false;
     FileMark mark;
     for (const auto& r : CoopLiveEvents::TheGameRequests().Since(g.cursor)) {

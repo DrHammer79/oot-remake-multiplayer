@@ -175,3 +175,14 @@ TEST_CASE("ngplus: a new file ends with the title or any save load the game star
   m.opening = true;  // the emulator: save loads are not seen, a loaded save cannot be told apart: nothing given
   CHECK_FALSE(NewFileNow(m));
 }
+
+TEST_CASE("ngplus: our level goes out as one byte when it changes, off clears the key") {
+  using CoopNgPlus::SayLevel;
+  std::uint8_t said = 0;
+  CHECK_FALSE(SayLevel(said, 0));  // off from the start: nothing to say
+  CHECK(SayLevel(said, 2) == std::vector<std::uint8_t>{2});
+  CHECK_FALSE(SayLevel(said, 2));
+  CHECK(SayLevel(said, 3) == std::vector<std::uint8_t>{3});
+  CHECK(SayLevel(said, 0) == std::vector<std::uint8_t>{});
+  CHECK_FALSE(SayLevel(said, 0));
+}

@@ -20,9 +20,12 @@
 //   writes its own max back into the flag (docs/items.md), so a write then
 //   would not hold alone. The same one path alone and hosting. The difficulty is
 //   ngplus_difficulty (coop/protocol/difficulty.hpp) of what is in force:
-//   alone in CoopDifficulty::Now(), in a session by the host's server (the
-//   host's level counts for everyone; a guest's own level is not used there,
-//   the host's hearts reach the guests by the shared MaxLife).
+//   alone in CoopDifficulty::Now(), in a session by the server. Every game
+//   says its own level there (MOD_DATA "coop" "ngplus"); the server reads
+//   the host's, for everyone (Session::ngplus_now), whatever server it is.
+//   A guest's own level is not used, nor anyone's on a server with no
+//   hosting game (the official public game). The host's hearts reach the
+//   guests by the shared MaxLife.
 #pragma once
 
 #include <cstdint>
@@ -112,6 +115,10 @@ bool NewFileNow(const FileMark& m);
 // The MaxLife to set, or nothing (off, a loaded save, a guest, already that high: never lowered; our Link made:
 // waits for the next load, where the game makes him from the flag).
 std::optional<std::int32_t> HeartsToGive(const Give& g);
+
+// What to set as our MOD_DATA "coop" "ngplus" when `level` is not the one said last (`said`, then moved): one byte,
+// empty (the key cleared) at 0. Nothing: no change.
+std::optional<std::vector<std::uint8_t>> SayLevel(std::uint8_t& said, std::uint8_t level);
 
 // Any thread.
 std::uint8_t Level();

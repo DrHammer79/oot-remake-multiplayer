@@ -6908,6 +6908,104 @@ TEST_CASE("difficulty: without scaling the host's choice is fixed, whoever joins
   CHECK(h.difficulty_to(6) == std::vector<Difficulty>{Difficulty{}});
 }
 
+// design-ngplus-dedicated-0153: the host's New Game+ level is its MOD_DATA "coop" "ngplus", on every server with a host.
+TEST_CASE("ngplus: the host's level counts for everyone, a guest's changes nothing") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.clear();
+  const auto say = [&](ConnectionId id, std::vector<std::uint8_t> value) {
+    h.clear();
+    h.now += 1'000'000;
+    h.receive(id, ModData{0, "coop", "ngplus", std::move(value)}, kChannelSession);
+  };
+  const Difficulty plain{0, true, DifficultyPreset::normal, auto_difficulty(2)};
+  const auto at = [](std::uint8_t level, std::size_t players) {
+    return Difficulty{0, true, DifficultyPreset::normal, ngplus_difficulty(auto_difficulty(players), level)};
+  };
+  say(2, {9});
+  CHECK(h.difficulties.empty());
+  CHECK(h.session.ngplus_now() == 0);
+  say(1, {3});
+  CHECK(h.session.ngplus_now() == 3);
+  CHECK(h.difficulty_to(1) == std::vector<Difficulty>{at(3, 2)});
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{at(3, 2)});
+  say(1, {3});  // the same again: nothing told
+  CHECK(h.difficulties.empty());
+  h.clear();
+  h.join(3, "Saria");  // a joiner's first DIFFICULTY holds it
+  CHECK(h.difficulty_to(3) == std::vector<Difficulty>{at(3, 3)});
+  h.session.disconnected(3, h.now);
+  h.collect();
+  say(1, {});  // off
+  CHECK(h.difficulty_to(1) == std::vector<Difficulty>{plain});
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{plain});
+  say(1, {200});  // past the highest: the highest
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{at(kMaxNgPlus, 2)});
+  say(1, {0});  // no level, and a value that is not one byte
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{plain});
+  say(1, {2, 2});
+  CHECK(h.difficulties.empty());
+  CHECK(h.session.ngplus_now() == 0);
+}
+
+TEST_CASE("ngplus: the next host's own level counts from the change of host, told once") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.receive(1, ModData{0, "coop", "ngplus", {1}}, kChannelSession);
+  h.receive(2, ModData{0, "coop", "ngplus", {4}}, kChannelSession);
+  CHECK(h.session.ngplus_now() == 1);
+  h.clear();
+  h.session.disconnected(1, h.now);
+  h.collect();
+  CHECK(h.session.host() == 2);
+  CHECK(h.session.ngplus_now() == 4);
+  const Difficulty now{0, true, DifficultyPreset::normal, ngplus_difficulty(auto_difficulty(2), 4)};
+  CHECK(h.difficulty_to(2) == std::vector<Difficulty>{now});
+  CHECK(h.difficulty_to(3) == std::vector<Difficulty>{now});
+  // Everyone leaves: the next group starts without it.
+  h.session.disconnected(2, h.now);
+  h.session.disconnected(3, h.now);
+  h.collect();
+  CHECK(h.session.ngplus_now() == 0);
+  h.clear();
+  h.join(4, "Darunia");
+  CHECK(h.difficulty_to(4) == std::vector<Difficulty>{Difficulty{}});
+}
+
+TEST_CASE("ngplus: on a server with no hosting game no player's level counts") {
+  SessionConfig config;
+  config.dedicated = true;
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.clear();
+  h.receive(1, ModData{0, "coop", "ngplus", {3}}, kChannelSession);
+  CHECK(h.session.ngplus_now() == 0);
+  CHECK(h.difficulties.empty());
+  CHECK(messages_to<ModData>(h, 2).size() == 1);  // kept and relayed as any value
+}
+
+TEST_CASE("ngplus: a boss fight's values hold the host's level, also changed mid-fight") {
+  Harness h;
+  h.join(1, "Link");
+  h.receive(1, ModData{0, "coop", "ngplus", {1}}, kChannelSession);
+  h.receive(1, sample_in("InsideTheDekuTree"), kChannelPlayerSamples);
+  h.receive(1, BossRoom{0, "InsideTheDekuTree", 0, BossState::in_room}, kChannelSession);
+  h.clear();
+  h.receive(1, BossDifficulty{}, kChannelSession);
+  const auto fight = [](std::uint8_t level) {
+    const DifficultyValues v = ngplus_difficulty({}, level);
+    return BossDifficulty{1, v.boss_hp_pct, v.boss_damage_pct};
+  };
+  CHECK(messages_to<BossDifficulty>(h, 1) == std::vector<BossDifficulty>{fight(1)});
+  h.clear();
+  h.receive(1, ModData{0, "coop", "ngplus", {2}}, kChannelSession);
+  CHECK(messages_to<BossDifficulty>(h, 1) == std::vector<BossDifficulty>{fight(2)});
+}
+
 TEST_CASE("difficulty: a scaled level grows with a join mid-game and shrinks with a leave, Custom kept") {
   Harness h;
   h.join(1, "Link");
