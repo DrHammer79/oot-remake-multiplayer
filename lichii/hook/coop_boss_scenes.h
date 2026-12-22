@@ -16,6 +16,7 @@
 //   intro (Boss::own_intro): every game plays its own, whose flow alone makes
 //   that game's fight. One that comes late says so with its intro_start, the
 //   others answer with the stages they are past, and it asks those itself.
+//   His death heard before that game has his second half is kept (DueStep).
 // - Intro: the first game whose own game takes the boss's intro event is its
 //   starter and sends BOSS_SCENE intro_start. Every game in the area asks its
 //   game for the same event at once, and each joiner is put at its own spot
@@ -329,9 +330,6 @@ public:
         door_starter_ = std::move(starter);
     }
     bool DoorEntry() const { return door_entry_; }
-    // design-final-intro-late-0153: whether our game asks Ganon's sword scene when it came in after it (on: the
-    // default; LICHII_COOP_GANON_CATCHUP=0 off: it plays its own first half to its own sword moment).
-    void SetGanonCatchUp(bool on) { ganon_catch_up_ = on; }
     // build-boss-rally-pd: whether our game's own asks are held for a shared start (off after a held ask failed).
     bool HoldsOn() const { return holds_on_; }
 
@@ -360,6 +358,9 @@ public:
     // bsc-scenes-fix-close-0144: whether the boss's death is under way or over as our game heard it (any game's), and
     // whether our game heard of this fight only at its death or after (Fight::late). Present thread.
     bool DeathBegun(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].phase >= Phase::outro; }
+    // design-final-intro-late-0153 phase 2: his death was heard before our game has his last stage: kept until then
+    // (DueStep). The first half here is not dying (CoopBoss::DyingBodies): the sword scene takes it. Present thread.
+    bool DeathDue(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].death_due; }
     bool Late(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].late; }
     // T1 (design-boss-twinrova-ganondorf-0144): whether our game plays a mid-fight stage change now (a kBosses row with
     // no death event: Twinrova's merge, Ganon's sword and bind). CoopBoss::Local::stage_scene. Present thread.
@@ -432,6 +433,7 @@ private:
         std::uint64_t own_wait_since = 0;
         bool flow_fallback = false;
         std::uint32_t not_taken = 0;
+        bool death_due = false;  // design-final-intro-late-0153 phase 2 (Boss::own_intro only): DeathDue
     };
     struct Playing {
         std::uint8_t boss = 0;
@@ -469,6 +471,12 @@ private:
     // design-final-intro-late-0153 (Boss::own_intro): our game took its own intro; another game took its own.
     void OwnIntro(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
     void HeardOwnIntro(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out);
+    // ... phase 2: his death heard before our second half stands: kept (DueDeath), the stages before it marked past
+    // (StagesPast), asked once they ran here (DueStep, once a Tick).
+    bool DeathComesLater(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us) const;
+    void DueDeath(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out);
+    void StagesPast(std::uint8_t b, std::uint64_t now_us);
+    void DueStep(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
     // fix-twinrova-merge-0144: the sisters' merge when both died with no hit read (MergeStep, once a Tick).
     void MergeStep(const Local& local, std::uint64_t now_us, Actions& out);
     struct MergeWait {
@@ -494,7 +502,6 @@ private:
     std::optional<std::int32_t> max_life_;  // last tick's
     std::uint64_t last_now_ = 0;
     bool door_entry_ = true;
-    bool ganon_catch_up_ = true;  // design-final-intro-late-0153
     std::string door_starter_ = "link";
     bool holds_on_ = true;  // build-boss-rally-pd: off for the session once a held ask was not taken
     std::uint32_t last_hold_ = 0;
