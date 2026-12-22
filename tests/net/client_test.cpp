@@ -2117,6 +2117,22 @@ TEST_CASE("client counts: what we owe when we become host goes to the server at 
   CHECK(t.client.counts_owed() == 0);
 }
 
+TEST_CASE("client counts, host: the server renews the room as we name our game: what we owe since goes on in it") {
+  // fix-owed-counts-next-group-0152: the first host after an emptied session, with another game than the last one's.
+  CountsClient t;
+  REQUIRE(t.client.start());
+  t.welcome(1, 1);
+  REQUIRE(wait_event(t.client, t.server, t.events, EventKind::message));
+  CHECK(t.client.set_flag(count_change(7, 1)));
+  const proto::FlagDelta first = t.next();
+  CHECK(t.client.set_flag(count_change(7, 1)));  // behind it, and our table goes without it
+  t.server.send(proto::FlagLoad{CountsClient::kRoom + 1, 0}, proto::kChannelProgress);
+  CHECK(t.next() == first);
+  t.ack(first, 1);
+  CHECK(t.next().entry == count_change(7, 1));
+  CHECK(t.client.counts_owed() == 1);
+}
+
 TEST_CASE("client counts, host: our own change is owed too, sent before the total that has it (count drops 0152)") {
   CountsClient t;
   REQUIRE(t.client.start());
