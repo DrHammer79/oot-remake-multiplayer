@@ -68,10 +68,22 @@ std::string Fit(const std::vector<std::string>& items, std::size_t width);
 struct Words {   // (the glue gives them through CoopI18n::Tr)
     std::string wave = "Wave", level = "Level", ready = "Get ready!";
 };
-// What the HUD shows: [time, wave line, level line, my picks line] (pure, tested). icons_more (Phase 1 icons): my picks
+// design-trial-run-pages-0153: what my world waits for, said on the HUD's first line. choosing: the party's pause is
+// another player's pick (their names).
+struct Status {
+    enum class Kind : std::uint8_t { none, choosing };
+    Kind kind = Kind::none;
+    std::vector<std::string> names = {};
+};
+// "Saria is choosing", "Saria, Ruto are choosing" while the line fits, else "3 players are choosing"; no name: "".
+std::string ChoosingLine(const std::vector<std::string>& names);
+
+// What the HUD shows: [time, wave line, level line, my picks line] (pure, tested). A status' line is in place of the
+// wave line. icons_more (Phase 1 icons): my picks
 // are the HUD's buttons, so the picks line is only "+k" for the rows past them ("" none); none: the names line (Fit).
 std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vector<std::string>& picks,
-                                  const Words& words, std::optional<int> icons_more = std::nullopt);
+                                  const Words& words, std::optional<int> icons_more = std::nullopt,
+                                  const Status& status = {});
 
 // ---- design-trial-hud-icons-0152 Phase 1: my picks as the game's HUD item buttons ----
 inline constexpr int kMaxIcons = 10;                                    // rogue_ui.HUD_ICON_MAX

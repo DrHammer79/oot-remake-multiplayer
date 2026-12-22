@@ -178,6 +178,25 @@ TEST_CASE("rogue hud: clock, wave, level and my picks") {
     CHECK(hud::Panes() == std::vector<std::string>{"T_NumLoop_00", "T_RogueHud_00", "T_RogueHud_01", "T_RogueHud_02"});
 }
 
+TEST_CASE("rogue hud: who is choosing while my world waits, in place of the wave") {
+    const auto run = Run(7, 5, 34, 60, 0, 754000);
+    const auto line = [&](std::vector<std::string> names) {
+        const auto t = hud::TextsFor(run, {"Bomb Bloom 2"}, {}, std::nullopt,
+                                     {hud::Status::Kind::choosing, std::move(names)});
+        CHECK(t[0] == "12:34");   // (the other lines as ever)
+        CHECK(t[2] == "Level 5   34 / 60");
+        CHECK(t[3] == "Bomb Bloom 2");
+        CHECK(nui::Width(t[1]) <= hud::kLineWidth);
+        return t[1];
+    };
+    CHECK(line({"Saria"}) == "Saria is choosing");
+    CHECK(line({"Saria", "Ruto"}) == "Saria, Ruto are choosing");
+    CHECK(line(std::vector<std::string>(3, std::string(30, 'W'))) == "3 players are choosing");
+    CHECK(line({}) == "Wave 7");
+    CHECK(line({"On"}) == "On is choosing");   // (a name is no word of a table)
+    CHECK(hud::TextsFor(run, {}, {}, std::nullopt, hud::Status{})[1] == "Wave 7");
+}
+
 TEST_CASE("rogue hud: a long picks line fits its width, the rest as +N") {
     std::vector<std::string> many;
     for (int i = 0; i < 30; ++i) many.push_back("Great Fairy's Defence " + std::to_string(i % 3 + 1));
