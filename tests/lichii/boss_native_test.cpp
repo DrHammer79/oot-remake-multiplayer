@@ -7687,8 +7687,19 @@ TEST_CASE("design-boss-takeover-stuck-0153 P2: made ours after our own hit with 
         CHECK_FALSE(t.Step(g, false, 0, kMain));
     }
     {
-        Table t;  // our own stun lies there and asks only at its end (row 169): left alone
-        hit_then_ours(t, at(Role::copy, "Down", 10), at(Role::owner, "Down", 10));
+        Table t;  // our finishing hit, its life not read yet: its death goes on
+        Boss dead = at(Role::owner, "Wait", 10);
+        dead.own_death = true;
+        hit_then_ours(t, at(Role::copy, "Wait", 10), dead);
+        CHECK(t.Totals().made_ours_late == 1);
+        CHECK(t.Totals().owner_rechosen == 0);
+    }
+    // Our own stun lies there and asks only at its end (row 169): left alone, whatever the boss's word for it.
+    for (const char* stun : {"Down", "StunA", "ShortStun_L", "LightArrowDown_Start", "LightBallDamage_Loop",
+                             "ChanceTime", "DownTimeReaction_Start"}) {
+        CAPTURE(stun);
+        Table t;
+        hit_then_ours(t, at(Role::copy, stun, 10), at(Role::owner, stun, 10));
         CHECK(t.Totals().made_ours_late == 1);
         CHECK_FALSE(t.Step(g, false, 0, kMain));
     }

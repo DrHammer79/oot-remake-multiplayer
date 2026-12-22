@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_native.h"
 #include "coop/protocol/animation_words.hpp"
+#include "coop_objects_sync.h"
 
 #include <algorithm>
 #include <cmath>
@@ -447,11 +448,13 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     MakeLateSince(e, e.own_hit_first.value_or(*e.own_hit_last));
                     // design-boss-takeover-stuck-0153 P2: with no ask of its own to make late (a guarded or repelled
                     // hit) nothing of ours ends the old owner's move: a boss is then planned as in any take-over,
-                    // below. As before for a plain enemy, for our finishing hit (life 0: a new choice would break its
-                    // death) and in a stun (row 169: our own interrupt laid it down and asks only at the stun's end).
-                    const bool finished = b.life && *b.life <= 0;
+                    // below. As before for a plain enemy, for our finishing hit (its death: a new choice would break
+                    // it) and in a stun (row 169: our own interrupt laid it down and asks only at the stun's end; the
+                    // walk's list, which has every boss's own stun words: 'StunA', 'LightBallDamage', 'ChanceTime').
+                    const bool finished = b.owner_dead || b.own_death || (b.life && *b.life <= 0) ||
+                                          coop::protocol::anim::IsDeath(b.animation);
                     from_hit = !e.own_late.empty() || b.plain || finished ||
-                               coop::protocol::anim::IsStun(b.animation);
+                               CoopObjects::IsStunAnimation(b.animation);
                     const std::string after = b.name + ": made ours " + std::to_string(steps_ - *e.own_hit_last) +
                                               " steps after our own hit or stun on it: ";
                     if (from_hit) {
