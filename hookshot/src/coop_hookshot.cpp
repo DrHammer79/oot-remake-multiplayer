@@ -230,6 +230,8 @@
 #include "hos_coop_boss_shield.h"
 #include "hos_coop_boss_tiles.h"
 #include "hos_coop_boss_hands.h"  // design-boss-part-targets P6b (patch 0099): Bongo Bongo's hands
+#include "coop_miniboss_fight.h"
+#include "hos_coop_recovery.h"    // patch 0103 / patches-v4 0098: an enemy's waits between attacks
 #include "hos_coop_cct_move.h"    // design-boss-rally-0151 P-B (patch 0102 / patches-v4 0093): a boss copy's CCT state
 #include "coop_cct_gate.h"
 #include "hos_coop_boss_shooter.h"
@@ -5906,6 +5908,73 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             } else {
                 LOG_INFO(Core, "coop: bosses: Mirror Shield query: target actor {:#x} ({}), state {}", target,
                          link ? "not a player's" : "our own Link not read just now", game);
+            }
+        }
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_ATTACK_ASK) {
+        // Mini-boss fights (coop_miniboss_fight.h): x1 the request. The ratio is ours for this one call only, as the
+        // request may be used again.
+        thread_local std::uint64_t t_ratio_at = 0;
+        thread_local float t_ratio = 0.0f;
+        if (phase != 0) {
+            if (t_ratio_at != 0) {
+                CoopRuntime::Write(t_ratio_at, &t_ratio, sizeof t_ratio);
+                t_ratio_at = 0;
+            }
+            return 0;
+        }
+        t_ratio_at = 0;
+        CoopMinibossFight::Table& t = CoopMinibossFight::TheTable();
+        std::uint64_t client = 0;
+        std::uint32_t kind = 0;
+        if (!t.Any() || x[1] == 0 || !CoopRuntime::Read(x[1], &client, sizeof client) ||
+            !CoopRuntime::Read(x[1] + HOS_COOP_ATTACK_ASK_KIND, &kind, sizeof kind) || kind != 0) {
+            return 0;
+        }
+        const unsigned percent = t.Asks(client);
+        const std::uint64_t at = x[1] + HOS_COOP_ATTACK_ASK_RATIO;
+        float own = 0.0f;
+        if (percent < 100 && CoopRuntime::Read(at, &own, sizeof own)) {
+            const float ours = CoopMinibossFight::ScaledRatio(own, percent);
+            if (ours != own && CoopRuntime::Write(at, &ours, sizeof ours)) {
+                t_ratio = own;
+                t_ratio_at = at;
+            }
+        }
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_COUNTER_SET) {
+        // The same fights: x0 the actor's counter component, x1 the counter's key. The game rolls it, then we scale it.
+        thread_local std::uint64_t t_counters = 0;
+        thread_local char t_key[CoopMinibossFight::kLongestKey] = {};
+        thread_local unsigned t_percent = 100;
+        CoopMinibossFight::Table& t = CoopMinibossFight::TheTable();
+        if (phase == 0) {
+            t_counters = 0;
+            if (!t.Any() || x[1] == 0 || (t_percent = t.OfCounters(x[0])) >= 100) {
+                return 0;
+            }
+            std::size_t n = 0;
+            while (n < sizeof t_key && CoopRuntime::Read(x[1] + n, &t_key[n], 1) && t_key[n] != 0) {
+                ++n;
+            }
+            if (n < sizeof t_key && t_key[n] == 0 && CoopMinibossFight::ScaledCounter(t_key)) {
+                t_counters = x[0];
+            }
+            return 0;
+        }
+        if (t_counters == 0) {
+            return 0;
+        }
+        const std::uint64_t entry = CoopMinibossFight::FindCounter(
+            t_counters, t_key, [](std::uint64_t at, void* out, std::size_t size) { return CoopRuntime::Read(at, out, size); });
+        t_counters = 0;
+        for (const std::uint32_t field : {HOS_COOP_COUNTER_LEFT, HOS_COOP_COUNTER_WHOLE}) {
+            float frames = 0.0f;
+            if (entry != 0 && CoopRuntime::Read(entry + field, &frames, sizeof frames)) {
+                frames = CoopMinibossFight::ScaledFrames(frames, t_percent);
+                CoopRuntime::Write(entry + field, &frames, sizeof frames);
             }
         }
         return 0;

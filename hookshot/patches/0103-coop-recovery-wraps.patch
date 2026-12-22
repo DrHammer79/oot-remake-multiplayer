@@ -1,0 +1,58 @@
+Co-op: the two functions that roll an enemy's waits between its attacks, to the module (wraps 14 and 15)
+
+Base: the pinned Longshot v3 commit (hookshot/PIN) + patches 0001-0102. Apply with: git apply hookshot/patches/0103-coop-recovery-wraps.patch
+
+Against a group some mini-bosses wait less between their attacks (oot-remake-multiplayer
+lichii/hook/coop_miniboss_fight.h). The waits are the game's own numbers, rolled in two functions; the module scales what
+they roll, for the enemies in its table only. Two more rows of 0005's wrap table:
+- 14: main+0xb32960, the attack permission (x1 the request; its AttackIntervalRatio is scaled for the call).
+- 15: main+0xc28000, an actor's named counter set (scaled after it rolled).
+Both functions always run. Solo and with the option off: one load in the module. Rebuilds the game.
+
+diff --git a/host/hos_coop_recovery.h b/host/hos_coop_recovery.h
+new file mode 100644
+index 00000000..a0742c5f
+--- /dev/null
++++ b/host/hos_coop_recovery.h
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++   An enemy's waits between its attacks on Hookshot (oot-remake-multiplayer; patch 0103, patches-v4 0098).
++
++   Against a group some mini-bosses wait less between their attacks (lichii/hook/coop_miniboss_fight.h). The game rolls
++   those waits itself in two functions; the module scales what they roll, for the enemies in its table only.
++
++   Read on main e0f3ccfa:
++   - 14 the attack permission main+0xb32960 (x0 the game balance manager, x1 the request; answers in x0). The request: +0
++     the asker's game balance client, +8 the kind (0 an attack), +0x28 AttackIntervalRatio, a float the rolled wait is
++     multiplied by. Phase 0 scales the ratio, phase 1 puts the caller's own back.
++   - 15 the counter set main+0xc28000 (x0 the actor's counter component, x1 the counter's key, x2 the number's name; void).
++     It rolls the frames and stores them as a float twice in the counter: +0x20 left, +0x24 whole. Phase 1 scales both.
++   Both always run (phase 0 answers 0). Plain C; Hookshot's host/hos_coop_recovery.h is the same file
++   (tests/hookshot/module_test.cpp checks it). */
++#ifndef HOS_COOP_RECOVERY_H
++#define HOS_COOP_RECOVERY_H
++
++#define HOS_COOP_WRAP_ATTACK_ASK 14u     /* main+0xb32960: may this enemy attack (x1 the request) */
++#define HOS_COOP_ATTACK_ASK_KIND 0x08u   /* request + 8: 0 an attack */
++#define HOS_COOP_ATTACK_ASK_RATIO 0x28u  /* request + 0x28: AttackIntervalRatio, a float */
++#define HOS_COOP_WRAP_COUNTER_SET 15u    /* main+0xc28000: an actor's named counter set (x0 the component, x1 the key) */
++#define HOS_COOP_COUNTER_LEFT 0x20u      /* counter + 0x20: frames left, a float */
++#define HOS_COOP_COUNTER_WHOLE 0x24u     /* counter + 0x24: frames it was set to, a float */
++
++#endif
+diff --git a/nx2/coop_world_wraps.py b/nx2/coop_world_wraps.py
+index 89727df3..fc9b3e2f 100644
+--- a/nx2/coop_world_wraps.py
++++ b/nx2/coop_world_wraps.py
+@@ -171,6 +171,11 @@ WRAPS = (
+     # the deciding game's in through these same functions (phase 0 answers 1: the message taken)
+     (60, 0x264ecb0, (0xd503237f, 0xd10243ff, 0xa9067bfd, 0xa90757f6)),  # pacibsp; sub sp, sp, #0x90; stp x29, x30, [sp, #0x60]; stp x22, x21, [sp, #0x70]
+     (61, 0x2650550, (0xd503237f, 0xd102c3ff, 0xa9077bfd, 0xf90043f7)),  # pacibsp; sub sp, sp, #0xb0; stp x29, x30, [sp, #0x70]; str x23, [sp, #0x80]
++    # HOS_COOP_WRAP_ATTACK_ASK, HOS_COOP_WRAP_COUNTER_SET (patch 0103, host/hos_coop_recovery.h): the attack permission
++    # (x1 the request, its AttackIntervalRatio scaled for the call) and the counter set (x0 the component, x1 the key;
++    # scaled after it rolled), for the enemies the module names. Both always run
++    (14, 0xb32960, (0xd503237f, 0xd10183ff, 0xa9037bfd, 0xf90023f5)),  # pacibsp; sub sp, sp, #0x60; stp x29, x30, [sp, #0x30]; str x21, [sp, #0x40]
++    (15, 0xc28000, (0xd503237f, 0xd10183ff, 0xa9017bfd, 0xf90013f9)),  # pacibsp; sub sp, sp, #0x60; stp x29, x30, [sp, #0x10]; str x25, [sp, #0x20]
+     # HOS_COOP_WRAP_CCT_MOVE (patch 0102, design-boss-rally-0151 P-B): OneShotPhysicsCctChangeMoveState's execute, the
+     # game's change of a CCT move state (x0 the node; void). Phase 0 answers 1 (not run; the module wrote the node's
+     # done state) for a gated boss copy's own ask of a state other than its owner's; the module's own puts pass

@@ -506,6 +506,25 @@ values, so "true/false" of a Set is not read, only where and when it runs):
 Not carried anywhere: F32 / Vec3 keys (MoveRadius, StartJumpPos, CorePos, MoveCenterPos ...: from place, or no
 carried kind), one-module triggers (WasQuickGuarded, IsWeakPointOpen, IsEscape), keys with no writer.
 
+## Mini-bosses against a group
+
+With "Multiplayer fights" on (docs/protocol.md), a mini-boss gives a group less time between its attacks. Its health,
+damage, speed and tells stay the game's. Every number is in `lichii/hook/coop_miniboss_scale.h`.
+
+- **The players** are counted once, when the enemy first asks to attack: those within 40 m of it, the downed too. The
+  server keeps the count (`CoopEnhance::ForFight`, ended by `End`), so every game and a new owner use the same one, and
+  who comes or goes later changes nothing.
+- **The waits:** 15 points less for each further player per enemy, never under 40 %. No counter is brought under 30
+  frames, the game's own time to hit back after a parry, which is not changed itself (`WaitAfterRepelledFrame`).
+- **Lizalfos and Dinolfos:** the waits are numbers the game rolls, not a part of an animation. We scale what it rolled, in
+  two functions (wraps 14 and 15, `hookshot/src/hos_coop_recovery.h`): the attack permission's `AttackIntervalRatio`, and
+  the counters `JumpAttackInterval`, `Lizalfos_AllowCoopMeleeTime`, `Lizalfos_CoopAllyStandbyTime`,
+  `Dinolfos_CoopAttackCooldown` and `Dinolfos_CoopAllyStandbyTime`. Their number stays as placed. The game's attack slots
+  are per target (1 for these), so two of them can already attack two players at the same time.
+- Solo, with the option off, or with a game built without the two wraps: the game's own waits.
+- Log: `coop: mini-boss: fight ... waits N% of the game's`. Tests: `tests/lichii/miniboss_scale_test.cpp`. Not yet seen
+  in a game.
+
 ## Boss target steer, phase 0 proof (design-boss-target-steer-0142, 2026-12-12)
 
 Read only; nothing is set. The boss owner's game logs `coop: boss aim:` lines (`CoopBoss::AimFrame`,

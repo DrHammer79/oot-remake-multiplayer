@@ -1,0 +1,131 @@
+coop: v4 enemy waits (v3 0103): the two functions that roll an enemy's waits between its attacks, to the module (coop.wrap.attackAsk 14, coop.wrap.counterSet 15)
+
+Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0097. Apply with: git apply hookshot/patches-v4/0098-coop-v4-recovery-wraps.patch
+
+Against a group some mini-bosses wait less between their attacks (oot-remake-multiplayer
+lichii/hook/coop_miniboss_fight.h). The waits are the game's own numbers, rolled in two functions; the module scales what
+they roll, for the enemies in its table only. Two more wrap sites (patches-v4 0014's shape):
+- 14 coop.wrap.attackAsk, main+0xb32960 (f_80b52960): the attack permission (x1 the request; its AttackIntervalRatio is
+  scaled for the call, the caller's own put back after it).
+- 15 coop.wrap.counterSet, main+0xc28000 (f_80c48000): an actor's named counter set (scaled after it rolled).
+Both functions always run. Bits 14 and 15 in hos_coop_wrap_mask: a game without them keeps the game's own waits. Solo and
+with the option off: one load in the module. Rebuilds the game.
+
+diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
+index 68939daa..bf389401 100644
+--- a/builder/crates/sites/tests/site_owners.txt
++++ b/builder/crates/sites/tests/site_owners.txt
+@@ -477,6 +477,8 @@ coop.feel.shake	core
+ coop.feel.notice	core
+ coop.copyCtx.shoot	core
+ coop.wrap.cctMove	core
++coop.wrap.attackAsk	core
++coop.wrap.counterSet	core
+ coop.itemRead	core
+ coop.wrap.paneText	core
+ coop.wrap.paneBody	core
+diff --git a/game/sites/sites.toml b/game/sites/sites.toml
+index b3c88532..2d4d5e1c 100644
+--- a/game/sites/sites.toml
++++ b/game/sites/sites.toml
+@@ -6299,6 +6299,32 @@ signature_offset = 0x48
+ signature = "f9401009 f9402515 927ef529"   # (ldr x9, [x0, #0x20]; ldr x21, [x8, #0x48]; and x9, x9, #~3: three words, unique in build e0f3ccfa)
+ builds.e0f3ccfa = { fn = "f_8291ff10" }
+ 
++# Co-op mini-boss waits (oot-remake-multiplayer patches-v4 0098 = v3 0103, host/hos_coop_recovery.h): the two functions
++# that roll an enemy's waits between its attacks run inside hos_coop_wrap_14 and _15. Both always run; the module scales
++# what they roll, for the enemies in its table only.
++
++[[site]]
++name = "coop.wrap.attackAsk"
++doc = "patches-v4 0098 = v3 0103, wrap 14 (main+0xb32960): HOS_COOP_WRAP_ATTACK_ASK: the attack permission (x0 the game balance manager, x1 the request: +0 the asker's client, +8 kind, +0x28 AttackIntervalRatio). Phase 0 scales the ratio, phase 1 puts the caller's own back"
++at = "wrap"
++wrapper = "hos_coop_wrap_14"
++shape = "event"
++thread = "worker"
++signature_offset = 0x28
++signature = "a9402428 5292c515 8b150260"   # (ldp x8, x9, [x1]; mov w21, #0x9628; add x0, x19, x21: three words, unique in build e0f3ccfa)
++builds.e0f3ccfa = { fn = "f_80b52960" }
++
++[[site]]
++name = "coop.wrap.counterSet"
++doc = "patches-v4 0098 = v3 0103, wrap 15 (main+0xc28000): HOS_COOP_WRAP_COUNTER_SET: an actor's named counter set (x0 its counter component, x1 the key, x2 the number's name; void). Phase 1 scales the frames it stored (counter +0x20, +0x24)"
++at = "wrap"
++wrapper = "hos_coop_wrap_15"
++shape = "event"
++thread = "worker"
++signature_offset = 0x18
++signature = "a9054ff4 910043fd f9401016"   # (stp x20, x19, [sp, #0x50]; add x29, sp, #0x10; ldr x22, [x0, #0x20]: three words, unique in build e0f3ccfa)
++builds.e0f3ccfa = { fn = "f_80c48000" }
++
+ # Co-op world sync, part 2 (oot-remake-multiplayer patches-v4 0015 = v3 0003 0007 0029 0074 0060 0062 0063 0079: the
+ # lift's C hooks). Each v3 `Lifter.after` text is an `after` site here, a v3 goto out of one is a `jump` site, a v3
+ # `Lifter.unless` is a `replace` (its instruction made in C when the guard does not hold). The handlers are in
+diff --git a/host/coop_bridge.c b/host/coop_bridge.c
+index 652df8c9..a4af40c7 100644
+--- a/host/coop_bridge.c
++++ b/host/coop_bridge.c
+@@ -1201,6 +1201,8 @@ COOP_WRAPPER(59)
+ COOP_WRAPPER(62)
+ /* coop.wrap.cctMove (patches-v4 0093 = v3 0102): the game's change of a CCT move state, a boss copy's own ask refused. */
+ COOP_WRAPPER(63)
++/* coop.wrap.attackAsk, coop.wrap.counterSet (patches-v4 0098 = v3 0103): an enemy's waits between its attacks. */
++COOP_WRAPPER(14) COOP_WRAPPER(15)
+ 
+ /* Co-op world sync, part 2 (patches-v4 0015 = v3 0003 0007 0029 0074 0060 0062 0063 0079: the lift's C hooks, the same
+    C on v4 sites). Each v3 `Lifter.after` text is an `after` site's handler; a v3 goto out of one is a `jump` site (1 =
+diff --git a/host/coop_world.c b/host/coop_world.c
+index a81bcdce..0442d9a6 100644
+--- a/host/coop_world.c
++++ b/host/coop_world.c
+@@ -46,7 +46,9 @@
+    Bit 59 = patches-v4 0079 (v3 0098): coop.itemRead, the save's selected item read.
+    Bit 62 = patches-v4 0082: coop.copyCtx.shoot, the Player's shoot node (a copy's shot refused).
+    Bit 63 = patches-v4 0093 (v3 0102): coop.wrap.cctMove, the game's change of a CCT move state (a boss copy's own ask
+-   refused). */
++   refused).
++   Bits 14-15 = patches-v4 0098 (v3 0103): coop.wrap.attackAsk, coop.wrap.counterSet, an enemy's waits between its
++   attacks. */
+ #define COOP_BITS(lo, hi) ((((1ull << ((hi) - (lo) + 1)) - 1)) << (lo))
+ const uint64_t hos_coop_wrap_mask = (1ull << 16) | (1ull << 17) | (1ull << 18) | (1ull << 19) | (1ull << 32) | (1ull << 38) |
+                                     (1ull << 40) | COOP_BITS(1, 10) | COOP_BITS(24, 31) | COOP_BITS(33, 37) |
+@@ -54,7 +56,7 @@ const uint64_t hos_coop_wrap_mask = (1ull << 16) | (1ull << 17) | (1ull << 18) |
+                                     (1ull << 13) | (1ull << 48) | COOP_BITS(56, 58) |
+                                     COOP_BITS(60, 61) | COOP_BITS(49, 52) |
+                                     COOP_BITS(53, 55) | (1ull << 59) | (1ull << 62) |
+-                                    (1ull << 63);
++                                    (1ull << 63) | COOP_BITS(14, 15);
+ 
+ static hos_coop_world_fn world;   /* (atomic) the module's exports, once it said it is on */
+ static hos_coop_wrap_fn wrap;
+diff --git a/host/hos_coop_recovery.h b/host/hos_coop_recovery.h
+new file mode 100644
+index 00000000..a0742c5f
+--- /dev/null
++++ b/host/hos_coop_recovery.h
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++   An enemy's waits between its attacks on Hookshot (oot-remake-multiplayer; patch 0103, patches-v4 0098).
++
++   Against a group some mini-bosses wait less between their attacks (lichii/hook/coop_miniboss_fight.h). The game rolls
++   those waits itself in two functions; the module scales what they roll, for the enemies in its table only.
++
++   Read on main e0f3ccfa:
++   - 14 the attack permission main+0xb32960 (x0 the game balance manager, x1 the request; answers in x0). The request: +0
++     the asker's game balance client, +8 the kind (0 an attack), +0x28 AttackIntervalRatio, a float the rolled wait is
++     multiplied by. Phase 0 scales the ratio, phase 1 puts the caller's own back.
++   - 15 the counter set main+0xc28000 (x0 the actor's counter component, x1 the counter's key, x2 the number's name; void).
++     It rolls the frames and stores them as a float twice in the counter: +0x20 left, +0x24 whole. Phase 1 scales both.
++   Both always run (phase 0 answers 0). Plain C; Hookshot's host/hos_coop_recovery.h is the same file
++   (tests/hookshot/module_test.cpp checks it). */
++#ifndef HOS_COOP_RECOVERY_H
++#define HOS_COOP_RECOVERY_H
++
++#define HOS_COOP_WRAP_ATTACK_ASK 14u     /* main+0xb32960: may this enemy attack (x1 the request) */
++#define HOS_COOP_ATTACK_ASK_KIND 0x08u   /* request + 8: 0 an attack */
++#define HOS_COOP_ATTACK_ASK_RATIO 0x28u  /* request + 0x28: AttackIntervalRatio, a float */
++#define HOS_COOP_WRAP_COUNTER_SET 15u    /* main+0xc28000: an actor's named counter set (x0 the component, x1 the key) */
++#define HOS_COOP_COUNTER_LEFT 0x20u      /* counter + 0x20: frames left, a float */
++#define HOS_COOP_COUNTER_WHOLE 0x24u     /* counter + 0x24: frames it was set to, a float */
++
++#endif
