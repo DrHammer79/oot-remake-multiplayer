@@ -48,6 +48,16 @@ RED_BLACK = (0.75, 0.02, 0.02, 0.0)
 FILL = "P_Gauge_01"                          # the gauge's fill: a copy without it is refused
 RED_PANES = (FILL, "P_Flash_00", "P_Flash_01", "W_GaugeIncrease_00", "W_GaugeIncrease_01", "W_GlassTruthGlow_00",
              "W_BeforeMpUseGlow_00")         # the fill, its flashes and glows: green pictures, both colours
+# One bar of one height: the gauge's flash (a soft light three times as high, at the fill's length) stays lit behind the
+# fill, so in red the full part looked thicker than the empty one. It is hidden, and the fill and the empty body get one
+# height (the game's 32 is 5.3 px at 1280 x 720 at BAR_SCALE; this is 8).
+HALO_PANES = ("P_Flash_00", "P_Flash_01")
+BODY_PANES = (FILL, "P_GaugeBase_00", "P_GaugeBase_01")
+BODY_HEIGHT = 48.0
+# The empty body: near black in the game, not seen on a dark picture. A warm grey (linear light): lighter than a dark
+# scene, darker than a bright one and than the fill; the game's own dark shadow stays round it.
+EMPTY_WHITE = (0.17, 0.15, 0.13, 1.0)
+EMPTY_BLACK = (0.09, 0.08, 0.07, 1.0)
 RED_TINTED = ("P_Particle_00", "P_Particle_01", "P_Particle_02", "P_Particle_03")   # (green by their white alone)
 
 
@@ -115,8 +125,9 @@ def _copy(name):
 
 
 def red_bar(gauge):
-    """RED_BAR: the game's magic gauge layout PaMpGauge_00 under our name, its fill, flashes, glows and particles red
-    (two colours added to its palette; nothing else changed: its panes, pictures and animations are the game's)."""
+    """RED_BAR: the game's magic gauge layout PaMpGauge_00 under our name, its fill, flashes, glows and particles red,
+    its empty body a grey seen on dark and bright, the halo behind the fill hidden, and the fill and the body one height
+    (four colours added to its palette; the pictures and animations are the game's, which move the panes' width only)."""
     from . import snail_layout, snail_uiedit
     try:
         lay = snail_layout.Layout(bytes(gauge))
@@ -127,11 +138,23 @@ def red_bar(gauge):
             raise ui_pack.UiPackError("%s has no %s" % (BAR, FILL))
         white = snail_uiedit.add_palette(lay, RED_WHITE)
         black = snail_uiedit.add_palette(lay, RED_BLACK)
+        empty_white = snail_uiedit.add_palette(lay, EMPTY_WHITE)
+        empty_black = snail_uiedit.add_palette(lay, EMPTY_BLACK)
         for name, material, _ in ed.dict_items(0x40):   # (each named as its pane)
             if name.text in RED_PANES:
                 material.set("<2I", 0x28, white, black)
             elif name.text in RED_TINTED:
                 material.set("<I", 0x28, white)
+            elif name.text == "P_GaugeBase_00":
+                material.set("<2I", 0x28, empty_white, empty_black)
+            elif name.text == "P_GaugeBase_01":   # (the body's thin frame: its shape is its alpha, so the white alone)
+                material.set("<I", 0x28, empty_white)
+        for i, name in enumerate(ed.names()):
+            pane = ed.pane(i)
+            if name in HALO_PANES:
+                pane.visible = False
+            elif name in BODY_PANES:
+                pane.size = (pane.size[0], BODY_HEIGHT)
         snail_uiedit.rename(lay, RED_BAR)
         ed.validate()
         return snail_layout.build(lay)

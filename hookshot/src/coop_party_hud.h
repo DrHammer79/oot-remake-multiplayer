@@ -244,9 +244,13 @@ float BlockHeight(int hearts);
 // game sets its magic with (coop_rogue_hud.h Bar). Its body W_GaugeSh_00 at full length, from the part's origin:
 inline constexpr float kBarBodyLeft = -218.0f, kBarBodyRight = 614.0f;
 inline constexpr float kBarScale = 0.5f;                  // party_hud.py BAR_SCALE
-inline constexpr float kBarRow = 40.0f, kBarGap = 24.0f;  // the bar's row, and the gap under it
+inline constexpr float kBarRow = 40.0f, kBarGap = 23.0f;  // the bar's row, and the gap under it
+// (a block is 120 units, whole pixels at 1280 x 720 (3 a px) and 1920 x 1080 (2 a px): every bar gets the same edges)
+// The body's soft end and a capital's own space before its stem are not the same: at kLabelLeft the bar was seen to start
+// 2 px right of the name's first letter at 1280 x 720 (3 units a px), so it goes this much further left.
+inline constexpr float kBarNudge = 6.0f;
 float BarBlockHeight();                       // the name line, the bar's row and the gap: less than one row of hearts
-std::array<float, 2> BarAt(float top);        // the part's place: its body starts at kLabelLeft, under the name
+std::array<float, 2> BarAt(float top);        // the part's place: under the name, its seen left end at the first letter's
 float BarRight();                             // the body's right edge
 // Where the fill stops: full at 0, empty at `last`. No hearts known: empty.
 float BarFrame(const std::vector<int>& quarters, std::int32_t last);
