@@ -21,6 +21,7 @@
 #include "coop/protocol/messages.hpp"  // DamageCause, HitRecord
 #include "coop_hit_replay.h"           // kRecKind
 #include "coop_pvp_native.h"           // StunKindOf
+#include "coop_rogue_items.h"          // kStrikeBlade
 #include "coop_status.h"
 
 namespace CoopStunStart {
@@ -50,6 +51,16 @@ inline std::uint8_t CauseOfRecord(const coop::protocol::HitRecord& record) {
     case CoopPvpNative::StunKind::nut: return static_cast<std::uint8_t>(coop::protocol::DamageCause::nut);
     default: return 0;
     }
+}
+
+// The item of our Link's own hit that neither a shot nor the record names: the hookshot while it is out (never for a
+// blade's strength byte), else the hammer when that is the piece in his hand (it is no shot and has no kind words, and
+// its strength byte is not known, so any byte will do). 0: a sword, a stick, nothing known.
+inline std::uint8_t CauseOfHeld(std::uint32_t strength, bool hook_out, std::string_view piece) {
+    using C = coop::protocol::DamageCause;
+    if (hook_out && (strength & 0xffu) != CoopRogueItems::kStrikeBlade) return static_cast<std::uint8_t>(C::hookshot);
+    if (CoopPvpNative::WeaponOf(piece) == CoopPvpNative::kWeaponHammer) return static_cast<std::uint8_t>(C::hammer);
+    return 0;
 }
 
 // The item of a stun told to us: the cause its DAMAGE carries, else (an older game: unknown) its record's words.
