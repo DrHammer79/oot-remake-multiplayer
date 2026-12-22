@@ -114,6 +114,12 @@ class HeroesVillains {
   // cooldown and Malice it left with. SIDE_STATE and ROUND_STATE to all.
   HvResult join(std::uint8_t player, std::uint64_t now_us, const HvWho& who = {});
   HvResult leave(std::uint8_t player, std::uint64_t now_us, const HvWho& who = {});
+  // design-player-left-hold-0153: a dropped player's place waits for its rejoin (the Session's seat hold). away: its
+  // possession is released, all else stays (side, lives, a downed state) and counts for the round's end; it earns no
+  // Malice, its time outside the area stands, and it is no Hero up when the time runs out. Nobody is told: the sides
+  // did not change. back: in again, answered as a join. Not back in time: leave, with its `who` for a later join.
+  HvResult away(std::uint8_t player, std::uint64_t now_us);
+  HvResult back(std::uint8_t player, std::uint64_t now_us, const HvWho& who = {});
   HvResult pick(std::uint8_t player, std::uint8_t side, std::uint64_t now_us);  // SIDE_PICK
   // SIDE_SET, the host's (the session checks that): only while the host assigns; past the Villain number and in a
   // running round too. A downed Hero switches once up.
@@ -177,6 +183,11 @@ class HeroesVillains {
     std::string scene;
     std::optional<std::uint64_t> away_since;  // a Hero outside the round's area
     bool forfeit = false;                     // stayed away: out of this round
+    std::optional<std::uint64_t> dropped_at;  // away(): its game is gone since then, its place kept
+    // back(): the downed state it dropped with. Its game tells one only when it is not up, so it counts as up until
+    // then; the same state told again is the old one, already paid for.
+    std::optional<protocol::DbnoState> dropped_as;
+    bool dropped_out = false;                 // (out, with that state)
     std::uint8_t banished = 0;                // this round's score
     std::uint8_t taken_out = 0;
   };
@@ -194,6 +205,8 @@ class HeroesVillains {
   protocol::SideState side_state() const;
   protocol::RoundState round_state(std::uint64_t now_us) const;
   void tell_sides(HvResult& r) const;
+  // What a player coming in is told: the sides, the round, the takes running.
+  void tell_in(std::uint8_t player, std::uint64_t now_us, HvResult& r);
   void tell_round(HvResult& r, std::uint64_t now_us);
   void refill();
   // Swap sides: the round's number of Villain places goes to who was a Villain least recently.
@@ -214,7 +227,8 @@ class HeroesVillains {
   bool apply_wants(std::uint64_t now_us);
   void end_round(protocol::RoundWinner w, std::uint64_t now_us, HvResult& r);
   void check_end(std::uint64_t now_us, HvResult& r);
-  std::uint8_t villains() const;
+  std::uint8_t villains() const;  // (a dropped one whose place is kept too)
+  std::size_t here(protocol::HvSide side) const;  // the players of that side whose game is in
   // How many may be Villains: the host's number, or (auto) one for every two Heroes, at least one.
   std::size_t villain_cap() const;
   std::uint16_t cooldown_tenths(const Player& p, std::uint64_t now_us) const;

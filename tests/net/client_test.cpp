@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -20,7 +19,6 @@
 #include <ostream>  // doctest prints string_view through it
 #include <span>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "coop/net/client.hpp"
@@ -30,18 +28,12 @@
 #include "coop/protocol/codec.hpp"
 #include "coop/protocol/join_password.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
+#include "enet_clock.hpp"
 
 using namespace coop::net;
 namespace proto = coop::protocol;
 
 namespace {
-
-std::uint64_t steady_us() {
-  return static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::microseconds>(
-          std::chrono::steady_clock::now().time_since_epoch())
-          .count());
-}
 
 struct Received {
   ENetPeer* peer = nullptr;
@@ -52,6 +44,8 @@ struct Received {
 
 class FakeServer {
  public:
+  // The time of the whole test: ENet's and, by config_for, the client's. pump steps it 1 ms a round.
+  coop_test::SteppedTime clock;
   // Set by send_challenge: seals what it sends, opens what it gets.
   std::unique_ptr<proto::TrafficCipher> cipher;
   // The player key the last JOIN_PROOF sealed, opened with this server's keys.
@@ -119,6 +113,7 @@ class FakeServer {
         }
         case ENET_EVENT_TYPE_DISCONNECT:
           ++disconnects;
+          disconnect_data = event.data;
           if (event.peer == last_peer) last_peer = nullptr;
           break;
         case ENET_EVENT_TYPE_NONE:
@@ -206,6 +201,7 @@ class FakeServer {
 
   int connects = 0;
   int disconnects = 0;
+  enet_uint32 disconnect_data = 0;   // the last one's: what the client's goodbye said (enet_path.hpp)
   ENetPeer* last_peer = nullptr;
   std::function<void()> also_service;  // run first on every service()
   std::vector<Received> received;
@@ -229,43 +225,26 @@ ClientConfig config_for(const FakeServer& server) {
   c.join_password = kTestPassword;  // every session has one
   c.retry_first_ms = 50;
   c.retry_max_ms = 400;
+  c.now_us = [&server] { return server.clock.us(); };
   return c;
 }
 
-// How long a wait for something that must come may take. It only ends a test whose event never comes: at 3 s a PC with
-// 30 compilers running ran out of it before both ends had their turns (fix-flaky-ctest-rest-0152).
+// How long a wait for something that must come may take, in ms of the test's clock. It only ends a test whose event
+// never comes.
 constexpr int kNeverComesMs = 120'000;
 
-// Services both ends until `done` is true or the time runs out.
+// Services both ends until `done` is true or timeout_ms of the test's clock are over. A thread that stands still between
+// two rounds costs none of that time (fix-tests-real-time-rest-0153).
 bool pump(Client& client, FakeServer& server, const std::function<bool()>& done,
           int timeout_ms = kNeverComesMs) {
-  const auto end =
-      std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-  while (std::chrono::steady_clock::now() < end) {
-    client.service(1);
+  for (int i = 0; i < timeout_ms; ++i) {
+    client.service(0);
     server.service();
+    server.clock.step();
     if (done()) return true;
   }
   return false;
 }
-
-// The client's clock, stepped by the pump: kStepMs a round. For the cases about the client's own times (a handshake
-// limit, a retry interval, how long the server is quiet): on the real clock a loaded PC let them pass between two
-// rounds, before the other end had one turn. ENet's times stay real.
-struct SteppedClock {
-  static constexpr std::uint64_t kStepMs = 2;
-  std::uint64_t us = 1'000'000'000;
-  SteppedClock(ClientConfig& config, FakeServer& server) {
-    config.now_us = [this] { return us; };
-    server.also_service = [this] { us += kStepMs * 1000; };
-  }
-  SteppedClock(const SteppedClock&) = delete;
-  SteppedClock& operator=(const SteppedClock&) = delete;
-  // A pump's end: ms of this clock from now on.
-  std::function<bool()> passed(std::uint64_t ms) const {
-    return [this, end = us + ms * 1000] { return us >= end; };
-  }
-};
 
 // What the real server does after HELLO: JOIN_CHALLENGE, then keys from the
 // client's JOIN_PROOF on. Waits until the FakeServer has its keys.
@@ -316,7 +295,7 @@ proto::Welcome welcome_client(Client& client, FakeServer& server,
   key_client(client, server);
   proto::Welcome w;
   w.player_number = 2;
-  w.server_time_us = steady_us() + server_offset_us;
+  w.server_time_us = server.clock.us() + server_offset_us;
   w.tick_rate = 30;
   w.players = {{1, "Saria"}};
   server.send(w, proto::kChannelSession);
@@ -374,7 +353,7 @@ TEST_CASE("client: handshake, ping, clock offset and messages") {
   const auto ping_at = *server.find<proto::Ping>(before_ping);
   CHECK(server.received[ping_at].channel == proto::kChannelSession);
   const auto ping = std::get<proto::Ping>(server.received[ping_at].message);
-  server.send(proto::Pong{ping.sender_time_us, steady_us() + 1'000'000'000},
+  server.send(proto::Pong{ping.sender_time_us, server.clock.us() + 1'000'000'000},
               proto::kChannelSession);
   pump(client, server, [] { return false; }, 100);
   REQUIRE(client.round_trip_us().has_value());
@@ -565,7 +544,6 @@ TEST_CASE("client: a name still taken after the retry time is reported and not a
   ClientConfig config = config_for(server);
   config.name_taken_retry_ms = 40;  // raised to the 100 ms floor
   config.name_taken_retry_for_ms = 500;
-  SteppedClock clock(config, server);
   Client client(config);
   Events events;
   REQUIRE(client.start());
@@ -624,21 +602,19 @@ TEST_CASE("client: a name taken retry interval below 100 ms is raised to 100 ms"
   ClientConfig config = config_for(server);
   config.name_taken_retry_ms = 1;
   config.name_taken_retry_for_ms = 2000;
-  SteppedClock clock(config, server);
   Client client(config);
   Events events;
   REQUIRE(client.start());
   std::size_t answered = back_after_drop(client, server, events);
   // Refuse every HELLO for 450 ms: at 1 ms that would be hundreds of tries.
-  const auto over = clock.passed(450);
   pump(client, server, [&] {
     while (auto at = server.find<proto::Hello>(answered)) {
       answered = *at + 1;
       server.send(proto::Refused{proto::RefuseReason::name_taken}, proto::kChannelSession);
     }
     events.drain(client);
-    return over();
-  });
+    return false;
+  }, 450);
   CHECK(events.count(EventKind::refused) == 0);
   CHECK(client.retrying_name_taken());
   CHECK(client.name_taken_retries() >= 1);
@@ -1098,7 +1074,6 @@ TEST_CASE("client: no answer to HELLO counts as a failed attempt and retries") {
   FakeServer server;
   ClientConfig config = config_for(server);
   config.handshake_timeout_ms = 300;
-  SteppedClock clock(config, server);
   Client client(config);
   Events events;
   REQUIRE(client.start());
@@ -1170,8 +1145,8 @@ TEST_CASE("client: one service() handles a bounded number of events") {
   for (int i = 0; i < kSent; ++i) {
     server.send(proto::Chat{1, std::to_string(i)}, proto::kChannelSession);
   }
-  // Let all of it land in the client's socket before one service().
-  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  // All of it is in the client's socket before one service().
+  server.clock.landed();
   client.service(0);
   events.drain(client);
   CHECK(events.count(EventKind::message) <= 8);
@@ -1218,7 +1193,7 @@ TEST_CASE("client: a server that welcomes and drops at once does not reset the b
   Events events;
   REQUIRE(client.start());
 
-  std::chrono::milliseconds last_gap{0};
+  std::uint64_t last_gap_ms = 0;
   std::size_t hello_from = 0;
   for (int cycle = 0; cycle < 4; ++cycle) {
     welcome_client(client, server, 0, hello_from);
@@ -1226,15 +1201,14 @@ TEST_CASE("client: a server that welcomes and drops at once does not reset the b
                        cycle == 0 ? EventKind::welcomed : EventKind::reconnected));
     server.drop();
     REQUIRE(wait_event(client, server, events, EventKind::disconnected));
-    const auto dropped_at = std::chrono::steady_clock::now();
+    const std::uint64_t dropped_at = server.clock.ms();
     const int connects = server.connects;
     hello_from = server.received.size();
     REQUIRE(pump(client, server, [&] { return server.connects > connects; }));
-    last_gap = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - dropped_at);
+    last_gap_ms = server.clock.ms() - dropped_at;
   }
   // 50, 100, 200, 400: the fourth wait is the longest, not 50 again.
-  CHECK(last_gap.count() >= 300);
+  CHECK(last_gap_ms >= 300);
 }
 
 TEST_CASE("client: an injected clock that steps back does not end the attempt") {
@@ -1481,7 +1455,7 @@ namespace {
 // Answers the client's HELLO with WELCOME: we are `self`, the others given.
 void welcome_as(Client& client, FakeServer& server, Events& events, std::uint8_t self,
                 std::vector<proto::PlayerInfo> others,
-                std::optional<std::uint8_t> host = std::nullopt) {
+                std::optional<std::uint8_t> host = std::nullopt, bool host_at_once = true) {
   // As the server does: WELCOME, then HOST (by default the lowest number
   // in, as if the players came in that order).
   std::uint8_t lowest = self;
@@ -1494,14 +1468,15 @@ void welcome_as(Client& client, FakeServer& server, Events& events, std::uint8_t
   key_client(client, server);
   proto::Welcome w;
   w.player_number = self;
-  w.server_time_us = steady_us();
+  w.server_time_us = server.clock.us();
   w.tick_rate = 30;
   w.players = std::move(others);
   server.send(w, proto::kChannelSession);
   server.send(proto::Host{hosting}, proto::kChannelProgress);
   REQUIRE(pump(client, server, [&] {
     events.drain(client);
-    return client.state() == State::connected && client.host_number() == hosting;
+    // (host_at_once false: named host while it owes count changes, it hosts once the room is in: FLAG_LOAD)
+    return client.state() == State::connected && (!host_at_once || client.host_number() == hosting);
   }));
 }
 
@@ -1865,7 +1840,7 @@ TEST_CASE("client: STEAM_HERE goes after HOST and only once the helper's link po
     key_client(client, server);
     proto::Welcome w;
     w.player_number = 2;
-    w.server_time_us = steady_us();
+    w.server_time_us = server.clock.us();
     w.tick_rate = 30;
     w.players = {{1, "Saria"}};
     server.send(w, proto::kChannelSession);
@@ -1942,9 +1917,11 @@ struct CountsClient {
     for (std::uint8_t n = 1; n <= 3; ++n) {
       if (n != self) others.push_back({n, "P" + std::to_string(n)});
     }
-    welcome_as(client, server, events, self, others, host);
+    const bool waits = self == host && client.counts_owed() != 0;  // HOST waits for the room then
+    welcome_as(client, server, events, self, others, host, !waits);
     from = server.received.size();
     server.send(proto::FlagLoad{room, load}, proto::kChannelProgress);
+    if (waits) REQUIRE(pump(client, server, [&] { return client.host_number() == host; }));
   }
   proto::FlagDelta next() {
     const std::size_t at = wait_received<proto::FlagDelta>(client, server, from);
@@ -2084,25 +2061,135 @@ TEST_CASE("client counts: a new host gets what no host acked, and the host's sav
   CHECK(t.next().load == 6);
 }
 
-TEST_CASE("client counts: what we owe when we become host goes to the server, after our table") {
+TEST_CASE("client counts: what we owe when we become host goes to the server at once, before our table") {
   CountsClient t;
   REQUIRE(t.client.start());
   t.welcome(2, 1);
   CHECK(t.client.set_flag(count_change(7, 1)));
   const proto::FlagDelta first = t.next();
+  CHECK(t.client.set_flag(count_change(7, 2)));  // behind it: not sent before its ack
   t.server.send(proto::Host{2}, proto::kChannelProgress);
   REQUIRE(wait_event(t.client, t.server, t.events, EventKind::host_changed));
-  CHECK(t.none());  // not before our table
-  CHECK(t.client.send_flag_snapshot(std::vector{s32_flag(7, 4)}));
-  CHECK(t.next() == first);
-  CHECK(t.server.find<proto::FlagSnapshot>(0).has_value());
-  // The server's value over ours, without it: our game keeps its count.
-  t.server.send(proto::FlagState{2, {s32_flag(7, 3)}}, proto::kChannelProgress);
-  CHECK(t.stated() == std::vector{s32_flag(7, 4)});
-  t.ack(first, 4);
-  CHECK(t.stated() == std::vector{s32_flag(7, 4)});
+  CHECK(t.next() == first);  // the server adds it to its value, whatever our table says
+  // Our game has 6: the table without the 2 the server has not been sent (it adds them when they come).
+  CHECK(t.client.send_flag_snapshot(std::vector{s32_flag(7, 6), s32_flag(8, 1)}));
+  const std::size_t at = wait_received<proto::FlagSnapshot>(t.client, t.server, 0);
+  CHECK(std::get<proto::FlagSnapshot>(t.server.received[at].message).flags ==
+        std::vector{s32_flag(7, 4), s32_flag(8, 1)});
+  // The server's value over ours (another player's change we had not heard of): with what we still owe.
+  t.server.send(proto::FlagState{2, {s32_flag(7, 5)}}, proto::kChannelProgress);
+  CHECK(t.stated() == std::vector{s32_flag(7, 8)});
+  // fix-progress-loss-count-drops-0152: the ack's total is not our game's as host. It is the server's from before
+  // what our game added and stated since: taken, a player's change went out of the host's game again for good.
+  const std::size_t events = t.events.all.size();
+  t.ack(first, 5);
+  const proto::FlagDelta later = t.next();
+  CHECK(later.entry == count_change(7, 2));
+  t.ack(later, 7);
+  settle(t.client, t.server, t.events, 150);
+  CHECK_FALSE(t.events.find(EventKind::flag_state, events).has_value());
   CHECK(t.client.counts_owed() == 0);
-  CHECK(t.client.find_flag(7) == s32_flag(7, 4));
+}
+
+TEST_CASE("client counts, host: the server renews the room as we name our game: what we owe since goes on in it") {
+  // fix-owed-counts-next-group-0152: the first host after an emptied session, with another game than the last one's.
+  CountsClient t;
+  REQUIRE(t.client.start());
+  t.welcome(1, 1);
+  REQUIRE(wait_event(t.client, t.server, t.events, EventKind::message));
+  CHECK(t.client.set_flag(count_change(7, 1)));
+  const proto::FlagDelta first = t.next();
+  CHECK(t.client.set_flag(count_change(7, 1)));  // behind it, and our table goes without it
+  t.server.send(proto::FlagLoad{CountsClient::kRoom + 1, 0}, proto::kChannelProgress);
+  CHECK(t.next() == first);
+  t.ack(first, 1);
+  CHECK(t.next().entry == count_change(7, 1));
+  CHECK(t.client.counts_owed() == 1);
+}
+
+TEST_CASE("client counts, host: our own change is owed too, sent before the total that has it (count drops 0152)") {
+  CountsClient t;
+  REQUIRE(t.client.start());
+  t.welcome(1, 1);
+  settle(t.client, t.server, t.events, 100);  // (the room is known: FLAG_LOAD)
+  // As the host's game gives them: its own change, and the total with it.
+  CHECK(t.client.set_flags(std::vector{count_change(7, -1), s32_flag(7, 4)}));
+  const proto::FlagDelta first = t.next();
+  CHECK(first.entry == count_change(7, -1));
+  std::size_t at = wait_received<proto::FlagState>(t.client, t.server, t.from);
+  CHECK(std::get<proto::FlagState>(t.server.received[at].message).flags == std::vector{s32_flag(7, 4)});
+  CHECK(t.client.count_owed({7u, 0}) == -1);
+
+  SUBCASE("another one behind it is not in the totals we state until it is sent") {
+    CHECK(t.client.set_flags(std::vector{count_change(7, 2), s32_flag(7, 6)}));
+    CHECK(t.none());
+    at = wait_received<proto::FlagState>(t.client, t.server, at + 1);
+    CHECK(std::get<proto::FlagState>(t.server.received[at].message).flags == std::vector{s32_flag(7, 4)});
+    // A player's change our game added: its ack's total the same way.
+    t.client.send(proto::FlagDeltaAck{2, 0xabcdu, 1, s32_flag(7, 7)});
+    const std::size_t ack = wait_received<proto::FlagDeltaAck>(t.client, t.server, 0);
+    CHECK(std::get<proto::FlagDeltaAck>(t.server.received[ack].message).entry == s32_flag(7, 5));
+    t.ack(first, 4);
+    CHECK(t.next().entry == count_change(7, 2));
+    CHECK(t.client.set_flag(s32_flag(7, 7)));  // sent now: the total as our game has it
+    at = wait_received<proto::FlagState>(t.client, t.server, at + 1);
+    CHECK(std::get<proto::FlagState>(t.server.received[at].message).flags == std::vector{s32_flag(7, 7)});
+  }
+  SUBCASE("lost with the connection, back in as a player: sent again, and on top of the snapshot") {
+    t.drop();
+    t.welcome(1, 2);
+    CHECK(t.next() == first);
+    t.server.send(proto::FlagSnapshot{0, 1, {s32_flag(7, 5)}}, proto::kChannelProgress);
+    REQUIRE(wait_event(t.client, t.server, t.events, EventKind::flag_snapshot));
+    CHECK(t.events.all[*t.events.find(EventKind::flag_snapshot)].flags == std::vector{s32_flag(7, 4)});
+  }
+  SUBCASE("made as the connection was gone already, back in as the host: sent again before the table") {
+    t.server.drop();  // the client has not seen it yet: what it sends now goes nowhere
+    CHECK(t.client.set_flags(std::vector{count_change(8, 1), s32_flag(8, 1)}));
+    REQUIRE(wait_event(t.client, t.server, t.events, EventKind::disconnected));
+    CHECK(t.client.count_owed({8u, 0}) == 1);
+    t.welcome(1, 1);
+    const proto::FlagDelta a = t.next();
+    const proto::FlagDelta b = t.next();
+    CHECK(a == first);
+    CHECK(b.entry == count_change(8, 1));
+    CHECK(t.client.send_flag_snapshot(std::vector{s32_flag(7, 4), s32_flag(8, 1)}));
+    const std::size_t table = wait_received<proto::FlagSnapshot>(t.client, t.server, t.from);
+    CHECK(std::get<proto::FlagSnapshot>(t.server.received[table].message).flags ==
+          std::vector{s32_flag(7, 4), s32_flag(8, 1)});
+  }
+}
+
+TEST_CASE("client counts, host: back in as the host, nothing is stated before what we owe has gone (count drops 0152)") {
+  // The server names the host (HOST) before the room (FLAG_LOAD), and what we owe is not sent before the room is
+  // known. A table stated between the two would be without a change the server may have already (its ack lost with
+  // the old connection): the server's value then wins, comes back, and our game would add that change a second time.
+  CountsClient t;
+  REQUIRE(t.client.start());
+  t.welcome(1, 1);
+  settle(t.client, t.server, t.events, 100);
+  CHECK(t.client.set_flags(std::vector{count_change(7, 1), s32_flag(7, 5)}));
+  const proto::FlagDelta first = t.next();  // the server has it and the total 5; its ack is lost with the link
+  t.drop();
+  std::vector<proto::PlayerInfo> others{{2, "P2"}, {3, "P3"}};
+  welcome_as(t.client, t.server, t.events, 1, others, 1, false);  // HOST is in, FLAG_LOAD is not
+  t.from = t.server.received.size();
+  settle(t.client, t.server, t.events, 100);
+  CHECK_FALSE(t.client.is_host());  // not yet: a host states totals
+  CHECK_FALSE(t.client.send_flag_snapshot(std::vector{s32_flag(7, 5)}));
+  const std::size_t seen = t.events.all.size();
+  t.server.send(proto::FlagLoad{CountsClient::kRoom, 0}, proto::kChannelProgress);
+  CHECK(t.next() == first);  // sent again first
+  settle(t.client, t.server, t.events, 100);
+  REQUIRE(t.events.find(EventKind::host_changed, seen).has_value());
+  CHECK(t.client.is_host());
+  CHECK(t.client.send_flag_snapshot(std::vector{s32_flag(7, 5)}));
+  const std::size_t table = wait_received<proto::FlagSnapshot>(t.client, t.server, t.from);
+  CHECK(std::get<proto::FlagSnapshot>(t.server.received[table].message).flags == std::vector{s32_flag(7, 5)});
+  t.ack(first, 5);  // the server had it: no table clash, nothing comes back, our game keeps 5
+  settle(t.client, t.server, t.events, 150);
+  CHECK(t.client.counts_owed() == 0);
+  CHECK_FALSE(t.events.find(EventKind::flag_state, seen).has_value());
 }
 
 TEST_CASE("client counts, host: a player's change reaches our game once, and is acked again when asked again") {
@@ -2130,8 +2217,9 @@ TEST_CASE("client counts, host: a player's change reaches our game once, and is 
     std::size_t at = wait_received<proto::FlagDeltaAck>(t.client, t.server, t.from);
     t.server.send(d, proto::kChannelProgress);
     at = wait_received<proto::FlagDeltaAck>(t.client, t.server, at + 1);
+    // No total of ours: the server puts in its own, which has every change of ours it added since we stated one.
     CHECK(std::get<proto::FlagDeltaAck>(t.server.received[at].message) ==
-          proto::FlagDeltaAck{2, d.stream, d.seq, s32_flag(7, 3)});
+          proto::FlagDeltaAck{2, d.stream, d.seq, count_change(7, 0)});
     CHECK(given() == 1);
     // The next one of that player, and another game's with the same number.
     t.server.send(proto::FlagDelta{2, 0xabcdu, 10, 0, count_change(7, 1)}, proto::kChannelProgress);
@@ -2159,7 +2247,7 @@ TEST_CASE("client counts, host: a player's change reaches our game once, and is 
     CHECK(t.client.send_flag_reset(std::vector{s32_flag(8, 5)}));
     t.server.send(proto::FlagDelta{2, 0xabcdu, 10, 0, count_change(8, 1)}, proto::kChannelProgress);
     const std::size_t at = wait_received<proto::FlagDeltaAck>(t.client, t.server, t.from);
-    CHECK(std::get<proto::FlagDeltaAck>(t.server.received[at].message).entry == s32_flag(8, 5));
+    CHECK(std::get<proto::FlagDeltaAck>(t.server.received[at].message).entry == count_change(8, 0));  // (the server's)
     CHECK(given() == 1);
     // One the server had after the reset, and one of a count the reset did not name.
     t.server.send(proto::FlagDelta{2, 0xabcdu, 11, 1, count_change(8, 1)}, proto::kChannelProgress);
@@ -2393,7 +2481,7 @@ TEST_CASE("client flags: HOST and the snapshot may come before WELCOME") {
 
   proto::Welcome w;
   w.player_number = 2;
-  w.server_time_us = steady_us();
+  w.server_time_us = server.clock.us();
   w.tick_rate = 30;
   w.players = {{1, "Saria"}};
   server.send(w, proto::kChannelSession);
@@ -2519,11 +2607,11 @@ TEST_CASE("client join: a request times out on its own") {
   welcome_as(client, server, events, 2, {{1, "Saria"}});
   CHECK(ClientConfig{}.join_timeout_ms == 5000);
 
-  const auto started = std::chrono::steady_clock::now();
+  const std::uint64_t started = server.clock.ms();
   const auto id = client.request_join(1);
   REQUIRE(id.has_value());
   REQUIRE(wait_event(client, server, events, EventKind::join_timed_out));
-  CHECK(std::chrono::steady_clock::now() - started >= std::chrono::milliseconds(200));
+  CHECK(server.clock.ms() - started >= 200);
   const Event timed_out = events.all[*events.find(EventKind::join_timed_out)];
   CHECK(timed_out.player == 1);
   CHECK(timed_out.request_id == *id);
@@ -2935,7 +3023,6 @@ TEST_CASE("client: the same path with ENet's default datagrams loses the snapsho
 TEST_CASE("client: link() counts the time since the server's last packet") {
   FakeServer server;
   ClientConfig config = config_for(server);
-  SteppedClock clock(config, server);
   Client client(config);
   Events events;
   REQUIRE(client.start());
@@ -2943,7 +3030,7 @@ TEST_CASE("client: link() counts the time since the server's last packet") {
   CHECK(client.link().quiet_ms < 200);
 
   // The server says nothing (its PINGs are lost): the quiet grows.
-  pump(client, server, clock.passed(600));
+  pump(client, server, [] { return false; }, 600);
   CHECK(client.link().quiet_ms >= 500);
 
   // A packet comes: back near 0.
@@ -2969,8 +3056,6 @@ std::function<bool(std::size_t)> lose_some_fragments() {
 
 TEST_CASE("ENet alone: lost fragments fill its waiting count until it refuses the server's reliable packets (issue 175)") {
   FakeServer server;
-  enet_uint32 enet_ms = 100'000;  // (ENet reads a time of 0 as "not set")
-  enet_time_set(enet_ms);
   SmallPath path_link(server.port(), 1500);
   server.also_service = [&] { path_link.service(); };
 
@@ -2984,12 +3069,8 @@ TEST_CASE("ENet alone: lost fragments fill its waiting count until it refuses th
   ENetPeer* peer = enet_host_connect(host, &to, proto::kChannelCount, 0);
   REQUIRE(peer != nullptr);
   std::vector<proto::Message> got;
-  // ENet's clock is stepped here, 1 ms a step (as SimClock, small_path_test.cpp): what ENet sends again when, and what
-  // it throttles, came from the wall clock (gettimeofday on Linux), so 3 s of it did not always hold the resend the
-  // last check waits for. Never back: it goes on from what it ran on to since the last step.
   auto step = [&] {
-    enet_ms = (std::max)(enet_ms, enet_time_get()) + 1;
-    enet_time_set(enet_ms);
+    server.clock.step();
     ENetEvent event;
     while (enet_host_service(host, &event, 0) > 0) {
       if (event.type == ENET_EVENT_TYPE_RECEIVE) {
@@ -3456,15 +3537,12 @@ TEST_CASE("client seed gate: no connection until the seeds are known, then HELLO
     ++asked;
     return seeds;
   };
-  // The client's clock, stepped here: it asks again every 250 ms of it, however late this thread runs.
-  std::uint64_t now_us = 1'000'000'000;
-  config.now_us = [&] { return now_us; };
   Client client(std::move(config));
   Events events;
   REQUIRE(client.start());
   const auto run = [&](int ms) {
     for (int i = 0; i < ms; ++i) {
-      now_us += 1000;
+      server.clock.step();
       client.service(0);
       server.service();
       events.drain(client);
@@ -3887,7 +3965,7 @@ TEST_CASE("client: after a held join the server time does not step back, and eve
   pump(client, server, [] { return false; }, 1200);  // the host has not answered yet
   proto::Welcome w;
   w.player_number = 2;
-  w.server_time_us = steady_us();
+  w.server_time_us = server.clock.us();
   w.tick_rate = 30;
   w.players = {{1, "Saria"}};
   server.send(w, proto::kChannelSession);
@@ -3908,7 +3986,7 @@ TEST_CASE("client: after a held join the server time does not step back, and eve
 
   REQUIRE(pump(client, server, [&] { return server.find<proto::Ping>().has_value(); }));
   const auto ping = std::get<proto::Ping>(server.received[*server.find<proto::Ping>()].message);
-  server.send(proto::Pong{ping.sender_time_us, steady_us()}, proto::kChannelSession);
+  server.send(proto::Pong{ping.sender_time_us, server.clock.us()}, proto::kChannelSession);
   pump(client, server, [] { return false; }, 100);
   CHECK(client.clock_steps() == 1u);  // the first estimate only
   CHECK(client.server_now_us() > early);
@@ -3953,4 +4031,119 @@ TEST_CASE("stamp_only: the streams told late by their stamp alone, never one wit
   proto::PlayerSample player;
   player.time = {9, 1};
   CHECK_FALSE(proto::stamp_only(proto::Message{player}).has_value());
+}
+
+TEST_CASE("client: a reliable message that does not open before WELCOME ends the attempt too (count drops 0152)") {
+  // An old connection's message can take the place of HOST or a snapshot part that beats WELCOME: let in a moment
+  // later, the game would be short of it with no sign. The attempt ends and the next one starts.
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  REQUIRE(pump(client, server, [&] { return server.find<proto::Hello>().has_value(); }));
+  SUBCASE("with our keys made: it does not open") {
+    key_client(client, server);
+    REQUIRE(client.encrypted());
+    const std::size_t from = server.received.size();
+    auto keys = std::move(server.cipher);  // (plain from here: what does not open with our keys)
+    server.send(proto::Host{1}, proto::kChannelProgress);
+    REQUIRE(wait_event(client, server, events, EventKind::connect_failed));
+    CHECK(events.all[*events.find(EventKind::connect_failed)].drop_reason == DropReason::connection_lost);
+    REQUIRE(pump(client, server, [&] { return server.find<proto::Hello>(from).has_value(); }));
+  }
+  SUBCASE("before our keys: it does not read as a message") {
+    const std::size_t from = server.received.size();
+    server.send_bytes({0xff, 0xff, 0x5a, 0xa5, 0x11, 0x22, 0x33}, proto::kChannelProgress);
+    REQUIRE(wait_event(client, server, events, EventKind::connect_failed));
+    REQUIRE(pump(client, server, [&] { return server.find<proto::Hello>(from).has_value(); }));
+  }
+  SUBCASE("on the session channel nothing changes: dropped, the handshake goes on") {
+    const std::size_t rejected = client.rejected_count();
+    server.send_bytes({0xff, 0xff, 0x00, 0x00}, proto::kChannelSession);
+    pump(client, server, [&] { return client.rejected_count() > rejected; }, 500);
+    events.drain(client);
+    CHECK(events.count(EventKind::connect_failed) == 0);
+    CHECK(client.state() == State::handshaking);
+  }
+}
+
+TEST_CASE("client: a reliable message that does not open ends the connection and the client joins again (count drops 0152)") {
+  // ENet gave it in the place of a message of the server (an old connection of ours the server still held sent it to
+  // our socket): that message is gone, so only a new join brings what it said.
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  welcome_client(client, server);
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+  REQUIRE(client.encrypted());
+
+  // On a channel without order nothing is lost with it: dropped, as before.
+  const std::size_t rejected = client.rejected_count();
+  auto keys = std::move(server.cipher);   // (plain from here: what does not open with our keys)
+  server.send_fast(remote_pose(1));
+  pump(client, server, [&] { return client.rejected_count() > rejected; }, 500);
+  events.drain(client);
+  CHECK(client.rejected_count() == rejected + 1);
+  CHECK(events.count(EventKind::disconnected) == 0);
+  CHECK(client.state() == State::connected);
+
+  // On a reliable channel: the connection ends and the next attempt starts.
+  const std::size_t from = server.received.size();
+  server.send(proto::Welcome{1, 5, 20, {}}, proto::kChannelSession);
+  REQUIRE(wait_event(client, server, events, EventKind::disconnected));
+  const Event& ended = events.all[*events.find(EventKind::disconnected)];
+  CHECK(ended.drop_reason == DropReason::connection_lost);
+  CHECK(ended.reconnecting);
+  CHECK(client.rejected_count() == rejected + 2);
+  REQUIRE(pump(client, server, [&] { return server.find<proto::Hello>(from).has_value(); }));
+}
+
+// design-player-left-hold-0153 phase 2: the goodbye of a connection the client ends to join again says so; its Leave,
+// and the end the loop rule makes the last one, say 0.
+TEST_CASE("client: its goodbye says whether it joins again by itself") {
+  FakeServer server;
+  ClientConfig config = config_for(server);
+  const auto rule = std::make_shared<coop::net::LinkLoopRule>();
+  config.link_loop = rule;
+  Client client(config);
+  Events events;
+  REQUIRE(client.start());
+  std::size_t from = 0;
+  constexpr int kDrops = static_cast<int>(coop::net::LinkLoopRule::kDrops);
+  int ends = 0;
+  SUBCASE("Leave") {}
+  SUBCASE("one drop, back in, then Leave") { ends = 1; }
+  SUBCASE("a loop of drops: the last is no retry") { ends = kDrops; }
+  for (int i = 1; i <= ends; ++i) {
+    CAPTURE(i);
+    welcome_client(client, server, 0, from);
+    REQUIRE(wait_event(client, server, events, i == 1 ? EventKind::welcomed : EventKind::reconnected));
+    from = server.received.size();
+    const auto keys = std::move(server.cipher);   // (plain from here: what does not open with our keys)
+    server.disconnect_data = 1;
+    server.send(proto::Welcome{1, 5, 20, {}}, proto::kChannelSession);
+    REQUIRE(wait_event(client, server, events, EventKind::disconnected));
+    REQUIRE(pump(client, server, [&] { return server.disconnects == i; }));
+    CHECK(server.disconnect_data == (i == kDrops ? 0u : coop::net::kDisconnectRetry));
+  }
+  if (ends == kDrops) {
+    CHECK(client.state() == State::refused);
+    return;
+  }
+  welcome_client(client, server, 0, from);
+  REQUIRE(wait_event(client, server, events, ends == 0 ? EventKind::welcomed : EventKind::reconnected));
+  server.disconnect_data = 1;
+  client.stop();
+  REQUIRE(pump(client, server, [&] { return server.disconnects == ends + 1; }));
+  CHECK(server.disconnect_data == 0);
+}
+
+TEST_CASE("disconnect codes: a retry and the server's own drops are drops, a leave and the host's end are not") {
+  CHECK(coop::net::is_drop_code(coop::net::kDisconnectRetry));
+  CHECK(coop::net::is_drop_code(coop::net::kDisconnectBacklog));
+  CHECK(coop::net::is_drop_code(coop::net::kDisconnectSendRefused));
+  CHECK(coop::net::is_drop_code(coop::net::kDisconnectSmallDatagrams));
+  CHECK_FALSE(coop::net::is_drop_code(coop::net::kDisconnectHostEnded));
+  CHECK_FALSE(coop::net::is_drop_code(0));
 }

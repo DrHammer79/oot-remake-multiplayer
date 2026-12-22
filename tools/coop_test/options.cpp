@@ -58,6 +58,8 @@ std::optional<Options> parse_options(const std::vector<std::string>& args,
         error = "--seconds must be 0 to 604800";
         return std::nullopt;
       }
+    } else if (arg == "--stop-file") {
+      if (!value(options.stop_file)) return std::nullopt;
     } else if (arg == "--port") {
       if (!value(text)) return std::nullopt;
       if (!parse_number<std::uint16_t>(text, options.port, 0, 65535)) {
@@ -145,6 +147,7 @@ const char* usage() {
          "  --connect HOST:PORT  only clients, to that server\n"
          "  --clients N          clients in this process, 1 to 4 (default 2)\n"
          "  --seconds N          how long to send, 0 for until Ctrl+C (default 10)\n"
+         "  --stop-file PATH     the clients also stop once this file is there\n"
          "  --port N             the server's port, 0 for any free one (default 27510)\n"
          "  --report-every N     also report every N seconds, 0 for never (default 10)\n"
          "  --name TEXT          nickname prefix, 1 to 15 characters (default test)\n"

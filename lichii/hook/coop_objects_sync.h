@@ -154,6 +154,8 @@ struct Seen {
     std::optional<coop::protocol::BossShooterCalls> shooter;
     // design-ganon-copy-shots-0144: the same calls' bodies (component 39).
     std::optional<coop::protocol::BossShooterBodies> shooter_body{};
+    // fix-twinrova-beam (coop_boss_look.h): for one of ours, where its look-IK bones turn (component 45).
+    std::optional<coop::protocol::BossLookIk> look_ik{};
     // Row 149 (coop_brain_state.h): for one of ours, the move state in its AI blackboard (sent in its samples,
     // component 25).
     std::optional<coop::protocol::KeyedValues> brain;
@@ -1327,6 +1329,10 @@ public:
     // their own). None: nothing.
     static void CreditOurCounter(const std::string& enemy);
     std::function<void(const std::string& enemy)> credit_self = CreditOurCounter;
+    // fix-kill-credit-sent-once-0153: every KILL_CREDIT is owed until its player's game has it (coop_kill_owed.h): the
+    // KILL_OWED to send right after it (none: a player we have no name of). The unit tests set their own ledger's.
+    static std::optional<coop::protocol::KillOwed> OweKill(const coop::protocol::KillCredit& credit);
+    std::function<std::optional<coop::protocol::KillOwed>(const coop::protocol::KillCredit& credit)> owe_kill = OweKill;
     // A hold that waits for the owner's answer to our hit (kHitHoldUs, kHitNoWakeUs) is set for a LAN; over a
     // slower line the answer is later by the extra delay both ways (report 37: at 300 ms ping it came after the
     // hold, the copy played its old animation again and the hit was sent once more).
@@ -2175,6 +2181,8 @@ public:
     std::vector<std::pair<std::uint64_t, coop::protocol::BossPartOrders>> BossPartOrdersIn() const;
     // Rows 222, 286: the owner's Shooter calls for our copies (by address), as BossOrdersIn.
     std::vector<std::pair<std::uint64_t, coop::protocol::BossShooterCalls>> BossShooterIn() const;
+    // fix-twinrova-beam: where a copy's owner's look-IK bones turn (nullopt: ours, or none came).
+    std::optional<coop::protocol::BossLookIk> BossLookIn(std::uint64_t address) const;
     // The final rally volley (component 44): for our copies (by address), who has sent a ball back by the owner's newest
     // sample (0: nobody), kept for a hand-over to us.
     std::vector<std::pair<std::uint64_t, std::uint16_t>> RallyDoneIn() const;
@@ -2346,6 +2354,9 @@ private:
         std::optional<coop::protocol::BossShooterCalls> shooter;     // rows 222, 286: ours, as last read
         std::optional<coop::protocol::BossShooterBodies> shooter_body;     // component 39: ours, as last read
         std::optional<coop::protocol::BossShooterBodies> shooter_body_in;  // component 39: a copy's, newest few
+        std::optional<coop::protocol::BossLookIk> look_ik;       // component 45: ours, as last read
+        std::optional<coop::protocol::BossLookIk> sent_look_ik;  // component 45: as last sent
+        std::optional<coop::protocol::BossLookIk> look_ik_in;    // component 45: a copy's, the owner's latest
         std::optional<coop::protocol::ObjectLook> look;              // row 344: ours, as last read (not 0)
         std::optional<coop::protocol::StatusLook> status;            // design-enemy-status-looks P1: ours, as last read
         // design-enemy-status-looks P1: a copy wearing a condition this game started (SetStatusWorn): its life drops
@@ -2697,6 +2708,7 @@ private:
                      std::vector<coop::protocol::Message>& send, const char* why);
     // Row 342 P3: another player's DAMAGE took our enemy `o` to 0 (its death runs here, so only our kill record goes
     // up): KILL_CREDIT to `killer`, once per object, for an Enemy_ actor only.
+    void SendCredit(std::uint8_t player, const std::string& enemy, std::vector<coop::protocol::Message>& send) const;
     void CreditKill(Object& o, std::uint8_t killer, std::uint8_t self, std::vector<coop::protocol::Message>& send);
     // design-form-unlock-counts 2b: every Enemy_ object of the walk into the count gate's table (ours or a copy).
     void PublishKillGate(std::uint8_t self) const;

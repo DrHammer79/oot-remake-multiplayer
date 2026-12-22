@@ -86,6 +86,7 @@
 #include "coop_actor_events.h"
 #include "coop_boss_native.h"
 #include "coop_boss_guard.h"
+#include "coop_boss_look.h"
 #include "coop_boss_orders.h"
 #include "coop_boss_shield.h"
 #include "coop_boss_shooter_table.h"
@@ -123,6 +124,7 @@
 #include "coop_form_unlock_notice.h"
 #include "coop_form_camera.h"
 #include "coop_spectate_view.h"
+#include "coop_hold_view.h"
 #include "coop_form_swap_screen.h"
 #include "coop_form_copies_game.h"
 #include "coop_enemy_shots.h"
@@ -805,6 +807,12 @@ void SetBossNative() {
     if (CoopBossGuard::TheTable().On() != board) {
         CoopBossGuard::TheTable().SetOn(board);
         LOG_INFO(Core, "coop: bosses: copy guard {} (LICHII_COOP_BOSS_COPY_BOARD)", board ? "on" : "off");
+    }
+    // fix-twinrova-beam: boss copies' bones turned where their owner's are (fallback key boss_look).
+    const bool look = CoopBossGuard::CopyBoardSwitch(Env("LICHII_COOP_BOSS_LOOK"));
+    if (CoopBossLook::TheTable().On() != look) {
+        CoopBossLook::TheTable().SetOn(look);
+        LOG_INFO(Core, "coop: bosses: look {} (LICHII_COOP_BOSS_LOOK)", look ? "on" : "off");
     }
     // enemy-sync phase 2: copies are held from their owner's first state (Table::held_from_first_, always on since
     // phase 7 removed the LICHII_COOP_COPY_BODY kill switch).
@@ -7174,7 +7182,7 @@ void UseLocalPads() {
                HasWrap(CoopPlayerInput::kWrapInputOff) && HasWrap(CoopPlayerInput::kWrapControllerGet);
     };
     deps.main_base = [] { return CoopRuntime::MainBase(); };
-    deps.slots = [] { return CoopPuppet::TheDirector().Slots(); };
+    deps.slots = [] { return CoopPuppet::TheDirector().SlotsSeen(); };
     deps.read = [](std::uint64_t address, void* out, std::size_t size) { return CoopRuntime::Read(address, out, size); };
     deps.write = [](std::uint64_t address, const void* in, std::size_t size) {
         return CoopRuntime::Write(address, in, size);
@@ -7930,9 +7938,12 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
         static CoopSpectateView::LogGate spectate_log;  // (one game thread calls this export: the patch's word)
         const auto spectate = CoopDbno::SpectatePlaces();
         if (!spectate) spectate_log.Off();
+        static CoopHoldView::Keeper pick_view;  // (owner-trial-pick-camera-zoom-0152; the same one game thread)
         if (CoopLookView::Camera(eye, target)) {
             framed = 1;
+            pick_view.Drop();
         } else if (spectate) {
+            pick_view.Drop();
             // Down but not out, spectating (coop_dbno_game.h): the game's own camera, as it follows our Link, moved
             // onto the player we watch, so it follows them the same way (the right stick still turns it), and held
             // above their ground: the game placed it against our lying Link's (coop_spectate_view.h).
@@ -8025,6 +8036,43 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
                          CoopEnemyFormsGame::CameraKind(), glide.radius.value_or(0.0f), to.k, to.h,
                          used.game_distance_m, used.k, used.h);
             }
+            // owner-trial-pick-camera-zoom-0152 (coop_hold_view.h): while the Trial party's pause has its hold in the
+            // game, the view stays the last one before it (the hold has no capture over the world as a menu has).
+            // No run: one load, the view remembered, nothing changed.
+            const auto held = pick_view.Step(eye, target, CoopRogueLevels::ViewHold(), now);
+            if (held.replaced) framed = 1;
+            // The lens under the hold (degrees; 0: not read), from the renderer's last finished frame: this hook holds
+            // the eye and the aim only, so a lens that moved while the place did not shows in the off line (guess 2).
+            static double lens_on = 0.0, lens_min = 0.0, lens_max = 0.0;   // (one game thread calls this export)
+            if (held.replaced || held.line == CoopHoldView::Line::off) {
+                const auto frame = CoopCamera::Latest();
+                const auto fov = frame ? CoopLookView::FovFromClip(frame->clip_from_world) : std::nullopt;
+                const double deg = fov ? *fov * 57.29578 : 0.0;
+                if (held.line == CoopHoldView::Line::on) {
+                    lens_on = lens_min = lens_max = deg;
+                } else if (deg > 0.0) {
+                    lens_min = lens_min > 0.0 ? std::min(lens_min, deg) : deg;
+                    lens_max = std::max(lens_max, deg);
+                }
+            }
+            if (held.line == CoopHoldView::Line::on) {
+                LOG_INFO(Core, "coop: rogue: pick view: held at the last view before the party's pause: eye ({:.2f}, "
+                               "{:.2f}, {:.2f}) aim ({:.2f}, {:.2f}, {:.2f}), lens {:.1f} degrees (0.0: not read)",
+                         held.eye[0], held.eye[1], held.eye[2], held.target[0], held.target[1], held.target[2],
+                         lens_on);
+            } else if (held.line == CoopHoldView::Line::moved) {
+                LOG_INFO(Core, "coop: rogue: pick view: under the hold the game's camera went {:.2f} m from the held "
+                               "view, to eye ({:.2f}, {:.2f}, {:.2f}) aim ({:.2f}, {:.2f}, {:.2f}) (guess 1: the game's "
+                               "camera leaves the player under GamePause); the held view is shown",
+                         held.away_m, held.eye[0], held.eye[1], held.eye[2], held.target[0], held.target[1],
+                         held.target[2]);
+            } else if (held.line == CoopHoldView::Line::off) {
+                LOG_INFO(Core, "coop: rogue: pick view: let go after {} ms: the game's camera was at most {:.2f} m from "
+                               "the held view (0.00: its place never moved; a picture that still changed is the lens "
+                               "or a layer, guess 2), {:.2f} m from it at the let go; lens {:.1f} degrees at the "
+                               "start, {:.1f} to {:.1f} under the hold (not held by this; 0.0: not read)",
+                         held.held_ms, held.away_m, held.back_m, lens_on, lens_min, lens_max);
+            }
         }
         CoopFormCamera::PublishViewYaw(CoopFormCamera::ViewYaw(eye, target));  // (design-form-move P1 (3))
         CoopCamera::NoteView(eye, target);
@@ -8083,7 +8131,10 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
             [](uint64_t b, int32_t* s) {
                 // Down but not out (coop_dbno_game.h): a downed Link crawls and uses nothing; beside one, B revives.
                 CoopDbno::Pad pad{b, {s[0], s[1], s[2], s[3]}};
-                pad = CoopDbno::OnPad(pad, CoopPauseTab::GameMenuUp());   // (fix-menu-while-down-0144: menu up)
+                // (fix-menu-while-down-0144: menu up; owner-trial-pick-while-downed-0152: a run's pick or result card)
+                const std::uint64_t raw = b;   // (the player's own read, for the pick)
+                const std::int32_t raw_x = s[0];
+                pad = CoopDbno::OnPad(pad, CoopPauseTab::GameMenuUp(), CoopRogueLevels::PageOpen());
                 if (b != 0) CoopHookshot::g_test_st_dbno = pad.buttons | (b << 32);   // (in high, out low)
                 for (int i = 0; i < 4; ++i) {
                     s[i] = pad.stick[i];
@@ -8098,7 +8149,7 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                               CoopRoguePick::kPadStickRight == CoopPauseTab::kPadStickRight &&
                               CoopRoguePickUi::kPadL == CoopPauseTab::kPadL && CoopRoguePickUi::kPadR == CoopPauseTab::kPadR &&
                               CoopRoguePickUi::kPadUp == CoopPauseTab::kPadUp);
-                pad.buttons = CoopRogueLevels::OnPad(pad.buttons, s, SteadyMs());   // P1: a run's pick (no run: as it came)
+                pad.buttons = CoopRogueLevels::OnPad(pad.buttons, s, SteadyMs(), raw, raw_x);   // P1: a run's pick (no run: as it came)
                 pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
                 return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });

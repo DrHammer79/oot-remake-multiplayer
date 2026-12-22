@@ -394,7 +394,7 @@ TEST_CASE("pivot: row 362: a turn we drove tells the floor's AI its direction wh
     // fix-pivot-dir-keys: the keys are set in the Capstan module graph's own board with its own setter.
     const std::string text = ObjectsSource();
     REQUIRE_FALSE(text.empty());
-    CHECK(text.find("floor_dir_ = FloorDir{f.actor, f.dir, 0, {}, {}, {}};") != std::string::npos);
+    CHECK(text.find("floor_dir_ = FloorDir{f.actor, f.dir, 0, {}, {}, {}, \"floor\"};") != std::string::npos);
     const std::string call = Body(text, "    std::optional<CoopPuppet::Call> FloorDirCall(CoopPuppet::Guest& guest) {",
                                   "\n    }\n");
     REQUIRE_FALSE(call.empty());
@@ -406,6 +406,66 @@ TEST_CASE("pivot: row 362: a turn we drove tells the floor's AI its direction wh
     CHECK(note.find("CoopPivot::FindAiKey") != std::string::npos);
     const std::string pivot = Body(text, "    void Pivot(Core::System& system) {", "\n    }\n");
     CHECK(pivot.find("TurnFloor(main_, pivot_actor_, *at, *t, dir.value_or(0))") != std::string::npos);
+}
+
+TEST_CASE("pivot: fix-mirror-push-after-turn: a capstan's direction from its yaw, 6 or 8 a lap") {
+    REQUIRE(CoopPivot::CapstanOf("Obj_SpiritTemple_CapstanMirror_A_01") != nullptr);
+    CHECK(CoopPivot::CapstanOf("Obj_SpiritTemple_CapstanMirror_A_01")->per_lap == 8);
+    CHECK(CoopPivot::CapstanOf("Obj_SpiritTemple_CapstanMirror_A_01")->by_int);
+    REQUIRE(CoopPivot::CapstanOf("Obj_ShadowTemple_Statue_A_01") != nullptr);
+    CHECK(CoopPivot::CapstanOf("Obj_ShadowTemple_Statue_A_01")->per_lap == 6);
+    CHECK(CoopPivot::CapstanOf(CoopPivot::kActor) == nullptr);  // the floor keeps its own path
+    CHECK(CoopPivot::DirOfYaw(0.0f, 6) == 0);
+    CHECK(CoopPivot::DirOfYaw(60.0f, 6) == 1);
+    CHECK(CoopPivot::DirOfYaw(-60.4f, 6) == 5);
+    CHECK(CoopPivot::DirOfYaw(180.0f, 6) == 3);
+    CHECK(CoopPivot::DirOfYaw(-180.0f, 6) == 3);
+    CHECK_FALSE(CoopPivot::DirOfYaw(45.0f, 6));  // part way
+    CHECK_FALSE(CoopPivot::DirOfYaw(NAN, 6));
+    for (int d = 0; d < 8; ++d) {
+        CHECK(CoopPivot::DirOfYaw(CoopPivot::YawOfDir(d), 8) == d);
+    }
+}
+
+TEST_CASE("pivot: fix-mirror-push-after-turn: the AI is told another player's turns, never during our own push") {
+    // Another player turned it twice (0 -> 2): told once it has stayed so, then our next push counts from 2.
+    CoopPivot::DirFollower f;
+    CHECK_FALSE(f.Look(1000, 0, 0, 0));
+    CHECK_FALSE(f.Look(2000, 1, 0, 0));
+    CHECK_FALSE(f.Look(2500, 2, 0, 0));  // the second turn: waits anew
+    CHECK_FALSE(f.Look(3000, 2, 0, 0));
+    CHECK(f.Look(3100, 2, 0, 0) == 2);
+    CHECK_FALSE(f.Look(3200, 2, 2, 0));
+    CHECK_FALSE(f.Look(9000, 2, 2, 0));
+    // Our push 2 -> 3: the turn, then the key a moment before the Int: never put back to 2.
+    CHECK_FALSE(f.Look(9100, 2, 2, 1));
+    CHECK_FALSE(f.Look(10400, 2, 2, 1));
+    CHECK_FALSE(f.Look(10500, 2, 3, 0));
+    CHECK_FALSE(f.Look(10600, 3, 3, 0));
+    CHECK_FALSE(f.Look(20000, 3, 3, 0));
+    // Not read: nothing.
+    CHECK_FALSE(f.Look(21000, 4, std::nullopt, 0));
+    CHECK_FALSE(f.Look(22000, std::nullopt, 3, 0));
+    CHECK_FALSE(f.Look(23000, 4, 3, std::nullopt));
+    // A key that never takes: asked kDirAsks times, not for ever.
+    int asks = 0;
+    for (std::uint64_t ms = 30000; ms < 60000; ms += 100) {
+        asks += f.Look(ms, 4, 3, 0) ? 1 : 0;
+    }
+    CHECK(asks == CoopPivot::kDirAsks);
+}
+
+TEST_CASE("pivot: fix-mirror-push-after-turn: mirrors and statue go through the floor's setter, only while co-op shares") {
+    const std::string text = ObjectsSource();
+    REQUIRE_FALSE(text.empty());
+    const std::string frame = Body(text, "    void Frame(Core::System& system) {", "\n    }\n");
+    CHECK(frame.find("Capstans(system);") != std::string::npos);
+    const std::string look = Body(text, "    void Capstans(Core::System& system) {", "\n    }\n");
+    REQUIRE_FALSE(look.empty());
+    CHECK(look.find("!sharing_") != std::string::npos);  // solo: the game's own
+    CHECK(look.find("CoopDungeon::CapstanDirs()") != std::string::npos);
+    CHECK(look.find("TheMover().TellCapstan(") != std::string::npos);
+    CHECK(text.find("floor_dir_ = std::move(capstan_dirs_.front());") != std::string::npos);  // then FloorDirCall
 }
 
 TEST_CASE("pivot: row 362: the attention ActionType names, Crawl 14 (proven by issue 337) and Grab 15") {
