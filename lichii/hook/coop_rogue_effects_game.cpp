@@ -42,6 +42,8 @@
 #include "coop_rogue_items_game.h"
 #include "coop_rogue_items_owner.h"   // rca-frost-real-hit-0144: a due item hit wakes the calc step (Frame)
 #include "coop_rogue_level.h"
+#include "coop_rogue_momentum.h"
+#include "coop_rogue_run.h"   // PartyHeld: the party's pause
 #include "coop_show_delay.h"
 #include "coop_spawn.h"
 #include "coop_status.h"
@@ -76,6 +78,9 @@ std::atomic<bool> g_event{false};
 std::atomic<bool> g_menu{false};
 std::atomic<std::size_t> g_players{1};
 std::atomic<std::uint64_t> g_last_fire_ms{0};
+// design-trial-momentum-0153: the run whose waves we play now (kMomentumRun | its id; 0: none), set each Frame.
+constexpr std::uint64_t kMomentumRun = std::uint64_t{1} << 32;
+std::atomic<std::uint64_t> g_momentum_run{0};
 // fix-trial-orbit-seen-0153: the session's clock less this game's steady one (ms; 0: no session).
 std::atomic<std::int64_t> g_clock_offset{0};
 // ... and the other players' circles (OthersFrame, the present thread; read by the calc thread). g_circling: any.
@@ -189,6 +194,12 @@ struct Calc {
     std::map<std::string_view, re::Touches> touches;
     std::uint64_t touch_lines = 0;
     std::map<std::uint64_t, std::uint64_t> others_keys;  // fix-trial-orbit-seen-0153: OthersKeys
+    // design-trial-momentum-0153: our Link's Momentum, the run it is of (0: none), its log lines' pace.
+    CoopRogueMomentum::Momentum momentum;
+    std::uint64_t momentum_run = 0;
+    int momentum_said = 0;
+    std::uint64_t momentum_said_ms = 0;
+    std::uint64_t momentum_moves = 0;
 };
 
 // Constructed at the first /rogue with the dev switch on, or a run's first pick (P1; never with the mode off).
@@ -729,6 +740,61 @@ void Guesses(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, const Vec3& 
     }
 }
 
+// design-trial-momentum-0153: our Link's Momentum this frame, handed to the Link side as his timers' factor. Outside a
+// run's waves: 0, nothing read. (The enemies are walked only in the frame a move begins.)
+void MomentumStep(Calc& c, CoopPuppet::Guest& guest, std::uint64_t main, const re::Hold& hold, const Vec3& link_at,
+                  std::uint64_t now_ms) {
+    namespace mo = CoopRogueMomentum;
+    constexpr std::uint64_t kSayMs = 500;
+    const std::uint64_t run = g_momentum_run.load(std::memory_order_acquire);
+    if (run != c.momentum_run) {
+        c.momentum_run = run;
+        c.momentum.Reset();
+        CoopRogueEffectsLinkGame::TakeHits();  // (none from before this run)
+    }
+    if (run != 0) {
+        mo::Feed f;
+        f.now_ms = now_ms;
+        f.hits = CoopRogueEffectsLinkGame::TakeHits();
+        f.off = hold.in_form || (hold.downed && !hold.loading);
+        f.frozen = hold.event || hold.menu || hold.loading || CoopRogue::PartyHeld();
+        std::optional<std::string> command;
+        if (!f.off && !f.frozen) {
+            command = CoopPuppet::Director::PlayingCommand(guest, c.link);
+            if (command) {
+                f.command = *command;
+            }
+            if (command && mo::MoveOf(*command) != mo::Move::none) {
+                f.frame = CoopPuppet::Director::PlayingFrame(guest, c.link);
+            }
+        }
+        std::optional<float> nearest;
+        c.momentum.Step(f, [&]() {
+            for (const Vec3& at : LivingFoes(guest, main).at) {
+                const float d = Apart(at, link_at);
+                if (std::isfinite(d) && (!nearest || d < *nearest)) {
+                    nearest = d;
+                }
+            }
+            return nearest;
+        });
+        if (c.momentum.Began() != mo::Move::none && (++c.momentum_moves <= 20 || c.momentum_moves % 20 == 0)) {
+            // (design N1: the names and frames as the game plays them)
+            LOG_INFO(Core, "coop: rogue: momentum move {} frame {}: {}, nearest enemy {}", *command,
+                     f.frame ? std::to_string(*f.frame) : std::string("unread"),
+                     c.momentum.Counted() ? "counted" : "not counted",
+                     nearest ? std::to_string(*nearest) + " m" : std::string("none"));
+        }
+    }
+    const int level = c.momentum.Level();
+    if (level != c.momentum_said && now_ms - c.momentum_said_ms >= kSayMs) {
+        LOG_INFO(Core, "coop: rogue: momentum {} -> {}", c.momentum_said, level);
+        c.momentum_said = level;
+        c.momentum_said_ms = now_ms;
+    }
+    CoopRogueEffectsLinkGame::SetMomentum(mo::PermilleOf(level));
+}
+
 std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                      std::uint64_t /*now_ms*/) {
     if (after_call) {
@@ -824,6 +890,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     Finish(c, now_ms);
     Orbits(c, guest, main, hold.Any(), now_ms);
     SayHits(c, guest);
+    MomentumStep(c, guest, main, hold, link_at, now_ms);  // (before Mods: its factor counts from this frame)
     {  // P1a: Zora's Haste and Kokiri Bloom on the make rows (1000 / 0 while not owned)
         const CoopRogueEffectsLink::Mods m = CoopRogueEffectsLinkGame::Mods();
         c.runner.Tune(m.MakePermille(), m.bloom_extra);
@@ -1003,6 +1070,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     here.now_ms = now_ms;
     auto call = CoopRogueEffectsLinkGame::Step(guest, here);
     if (!c.runner.On() && c.bombs.empty() && !c.listed && !g_circling.load(std::memory_order_acquire) &&
+        g_momentum_run.load(std::memory_order_acquire) == 0 && c.momentum_run == 0 &&
         !CoopRogueEffectsLinkGame::Busy() && !call &&
         !CoopRogueItemsGame::Armed() && !CoopRogueItemsGame::Busy()) {
         g_active.store(false, std::memory_order_release);  // (disarmed, the last bomb gone, the Link side done)
@@ -1249,12 +1317,20 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
            std::uint64_t shared_us, std::optional<std::int32_t> magic_most) {
     CoopRogueFxGame::Frame(main_base, scene, event, menu);
     const bool circling = OthersFrame(main_base, shared_us);
+    // design-trial-momentum-0153: a base rule, so the calc step runs through a run's waves, a pick owned or not.
+    std::uint64_t run = 0;
+    if (CoopRogueDirector::RunOn()) {
+        if (const auto view = CoopRogueDirector::Current(); view.on && view.waves && view.in_arena) {
+            run = kMomentumRun | view.run_id;
+        }
+    }
+    g_momentum_run.store(run, std::memory_order_release);
     if (!g_active.load(std::memory_order_acquire)) {
         // rca-frost-real-hit-0144 cause 2: another player's item hit on an enemy we own is due (CoopRogueItemsOwner,
         // noted by the objects sync) while nothing is armed here: wake the calc step for it (one load while idle; never
         // in solo: only a session notes). Here, not at the note: this thread holds no sync lock, and main / scene are
         // set below before the step runs. It sleeps again once nothing is due (Next's end).
-        if (!CoopRogueItemsOwner::Pending() && !circling) {
+        if (!CoopRogueItemsOwner::Pending() && !circling && run == 0) {
             return;
         }
         UseCaller();

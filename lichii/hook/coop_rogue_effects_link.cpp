@@ -19,12 +19,21 @@ std::uint32_t Permille(std::uint32_t ms, std::uint32_t permille) {
 
 }  // namespace
 
+std::uint32_t Mods::TimerPermille() const {
+    return CoopRogueMomentum::Capped(haste_permille, momentum_permille);
+}
+
 std::uint32_t Mods::Cooldown(std::uint32_t ms) const {
-    return Permille(ms, haste_permille);
+    return Permille(ms, TimerPermille());
+}
+
+std::uint32_t Mods::WardCooldown(std::uint32_t ms) const {
+    return Permille(ms, CoopRogueMomentum::Capped(haste_permille, momentum_permille,
+                                                  CoopRogueMomentum::kWardFloorPermille));
 }
 
 std::uint32_t Mods::MakePermille() const {
-    return Permille(haste_permille, bloom_permille);
+    return Permille(TimerPermille(), bloom_permille);
 }
 
 Loadout::Owned* Loadout::Find(std::string_view id) {
@@ -93,6 +102,7 @@ int Loadout::Level(std::string_view id) const {
 
 Mods Loadout::mods() const {
     Mods m;
+    m.momentum_permille = momentum_permille_;
     for (const Owned& o : owned_) {
         const Row& r = *o.row;
         if (r.id == "might") {
@@ -213,7 +223,7 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
             continue;  // (phase C: a row on Link's own body rests in a form, its timer kept)
         }
         if (r.id == "nayrus_ward") {
-            if (Due(o, now_ms, m.Cooldown(ra::At(r, r.cooldown_ms, o.level)))) {
+            if (Due(o, now_ms, m.WardCooldown(ra::At(r, r.cooldown_ms, o.level)))) {
                 o.last = now_ms;
                 StartWard(out, now_ms, ra::At(r, r.amount, o.level));
                 out.lines.push_back("nayrus_ward: up " + std::to_string(ra::At(r, r.amount, o.level)) + " ms (level " +
@@ -222,7 +232,7 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
         } else if (r.ward_every_ms[0] != 0) {
             // P2: a make combo's own ward (ward_breaker, goddess_wrath), with its looks. Phase C: a ward is Link's own
             // body, so none starts in a form (one would also take the form death's lethal loss: OnOurLink).
-            if (!hold.in_form && Due(o, now_ms, m.Cooldown(ra::At(r, r.ward_every_ms, o.level)))) {
+            if (!hold.in_form && Due(o, now_ms, m.WardCooldown(ra::At(r, r.ward_every_ms, o.level)))) {
                 o.last = now_ms;
                 StartWard(out, now_ms, ra::At(r, r.ward_ms, o.level));
                 for (const std::string_view k : r.ward_looks) {

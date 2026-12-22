@@ -34,6 +34,7 @@
 
 #include "coop_rogue_arsenal.h"
 #include "coop_rogue_effects.h"
+#include "coop_rogue_momentum.h"
 
 namespace CoopRogueEffectsLink {
 
@@ -68,9 +69,15 @@ struct Mods {
     std::uint32_t stride_pct = 100;
     // P2c shatter's partner ice_arrow: our Link's own hits on a frozen enemy (100: none; the Life step, with Might).
     std::uint32_t frost_pct = 100;
-    // A timed Link row's cooldown with Haste.
+    // design-trial-momentum-0153: every effect timer's cooldown at our Link's Momentum (CoopRogueMomentum::PermilleOf).
+    std::uint32_t momentum_permille = 1000;
+    // Haste x Momentum with the floor on the two together (CoopRogueMomentum::Capped), in thousandths.
+    std::uint32_t TimerPermille() const;
+    // A timed Link row's cooldown with Haste and Momentum.
     std::uint32_t Cooldown(std::uint32_t ms) const;
-    // The Runner's make rows: Haste x Bloom, in thousandths.
+    // The period of a ward (Nayru's Ward, a combo's own): the same with the wards' own floor.
+    std::uint32_t WardCooldown(std::uint32_t ms) const;
+    // The Runner's make rows: Haste x Momentum x Bloom, in thousandths.
     std::uint32_t MakePermille() const;
 };
 
@@ -106,6 +113,8 @@ public:
     bool Busy() const { return On() || ward_on_ || vessel_target_ != 0; }
     int Level(std::string_view id) const;  // 0: not owned
     Mods mods() const;
+    // Our Link's Momentum as every timer's factor (thousandths; 1000: none). Not a row: Disarm leaves it.
+    void SetMomentum(std::uint32_t permille) { momentum_permille_ = permille; }
     std::string Show() const;              // "nayrus_ward 2, might 1" (none: empty)
     // A new wave began (the hordes' director; the dev command /rogue wave).
     void Wave() { wave_ = true; }
@@ -148,6 +157,7 @@ private:
     bool embraced_ = false;
     bool step_ready_ = false;
     bool stepped_ = false;
+    std::uint32_t momentum_permille_ = 1000;
 };
 
 // farores_step between the two threads: the Step publishes the Loadout's StepReady, the Life step takes it for one hit.
