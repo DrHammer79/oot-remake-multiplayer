@@ -9645,3 +9645,108 @@ TEST_CASE("native boss: fix-enemy-verb233-cause: the line is said once for two e
         t.Reset();
     }
 }
+
+// fix-enemy-verb233-cause-0153 phase 2: a copy PRESENT (state 4) that our game shows as a far model (its request mask
+// skips its calc or gates its BSA update) is asked nothing, as one asleep, and gets the owner's state now once it runs.
+namespace {
+constexpr std::uint32_t kFarMask = 0x2e241;  // (the tester's Enemy_Skulltula: the calc skip 0x201 | the level's 0x2e040)
+Boss MaskedCopy(std::optional<std::uint32_t> mask) {
+    Boss b = Gohma(Role::copy);
+    b.actor_state = 4u;
+    b.apart = 21.0f;
+    b.sleep.request_mask = mask;
+    b.awake = CopyAwake(b.actor_state, b.sleep.request_mask);  // (as the feeder)
+    return b;
+}
+}  // namespace
+
+TEST_CASE("native boss: fix-enemy-verb233-cause p2: CopyAwake by the state and the request mask") {
+    CHECK(CopyAwake(4u, 0u));
+    CHECK(CopyAwake(4u, std::nullopt));  // (not read: by the state alone)
+    CHECK(CopyAwake(std::nullopt, std::nullopt));
+    CHECK(CopyAwake(4u, 0x28000u));  // (the animation and level tiers: it is updated)
+    CHECK_FALSE(CopyAwake(4u, kFarMask));
+    CHECK_FALSE(CopyAwake(4u, 0x1u));
+    CHECK_FALSE(CopyAwake(4u, 0x2e040u));  // (the level's gate alone)
+    CHECK_FALSE(CopyAwake(6u, 0u));
+    CHECK_FALSE(CopyAwake(6u, std::nullopt));
+    // A boss: the calc skip only (a gate alone may be a pause; its changes wait in order).
+    CHECK_FALSE(CopyAwake(4u, kFarMask, true));
+    CHECK(CopyAwake(4u, 0x2e040u, true));
+    CHECK_FALSE(CopyAwake(6u, 0u, true));
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause p2: ReadSleep reads the request mask") {
+    const auto get32 = [](std::uint64_t a) -> std::optional<std::uint32_t> {
+        return a == kActor + addr::kActorRequestMask ? std::optional<std::uint32_t>(kFarMask) : std::nullopt;
+    };
+    const auto get64 = [](std::uint64_t) -> std::optional<std::uint64_t> { return std::nullopt; };
+    const SleepRead s = ReadSleep(kActor, get32, get64);
+    REQUIRE(s.request_mask);
+    CHECK(*s.request_mask == kFarMask);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause p2: a far model is asked nothing, the owner's move now once it runs") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 40, addr::kActionTaken);
+    t.TakeNotes();
+    t.Publish({MaskedCopy(kFarMask)});
+    const BossAction dive = PlainAction(93, true);  // (row 2218: Scrub_Mad's own move under verb 40)
+    t.Receive(kActor, BossBsa{3, 2, dive, {BossChange{3, dive}}});
+    CHECK(Drive(t, g, 2000).calls == 0);
+    CHECK(t.Totals().asleep_skips == 1);
+    CHECK(t.Totals().heal_given_up == 0);
+    const SleepNotes s = ReadSleepNotes(t);
+    CHECK(s.not_taken == 0);
+    CHECK(s.asleep == 1);
+    CAPTURE(s.asleep_text);
+    CHECK(s.asleep_text.find("asleep in our game (state 4, requests 0x0002e241 (+0x464), 21 m from our Link)") !=
+          std::string::npos);
+    t.Publish({MaskedCopy(0u)});
+    const Drove d = Drive(t, g, Table::kHealHoldSteps + 10 * Table::kHealSteps);
+    REQUIRE(d.verbs.size() == 1);
+    CHECK(d.verbs[0] == 93);
+    CHECK(t.Totals().wake_resyncs == 1);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause p2: its wake after its own far-distance move asks the taken move once") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 40, addr::kActionTaken);
+    CHECK_FALSE(GameAsksLod(t));  // (the pre-calc: the calc skip and this ask in one frame)
+    RecordTook(g, true);
+    t.Publish({MaskedCopy(kFarMask)});
+    CHECK(Drive(t, g, 1000).calls == 0);
+    t.Publish({MaskedCopy(0u)});
+    CHECK(Drive(t, g, 1).calls == 0);  // (its request not applied yet)
+    RecordTook(g, false);
+    SlotVerb(g, kLod);
+    const Drove d = Drive(t, g, 3);
+    REQUIRE(d.verbs.size() == 1);
+    CHECK(d.verbs[0] == 40);
+    SlotVerb(g, 40);
+    CHECK(Drive(t, g, Table::kHealHoldSteps).calls == 0);
+    CHECK(t.Totals().wake_lod_asks == 1);
+    CHECK(t.Totals().wake_resyncs == 1);
+}
+
+TEST_CASE("native boss: fix-enemy-verb233-cause p2: flips at the far edge restart nothing; an unread mask is awake") {
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    SlotVerb(g, 40);
+    PutIn(t, g, 40, addr::kActionTaken);
+    int calls = 0;
+    for (int flip = 0; flip < 20; ++flip) {
+        t.Publish({MaskedCopy(flip % 2 == 0 ? std::optional<std::uint32_t>(kFarMask) : std::nullopt)});
+        calls += Drive(t, g, 3).calls;
+    }
+    CHECK(calls == 0);
+    CHECK(t.Totals().wake_resyncs == 10);
+    CHECK(t.Totals().wake_lod_asks == 0);
+}

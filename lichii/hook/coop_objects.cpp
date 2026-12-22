@@ -4238,7 +4238,6 @@ public:
                         // build-enemy-copy-asleep-0145: whether our game updates the copy (its actor state), and how
                         // far it is from our Link: one asleep is asked nothing until it wakes (Table::StepOne).
                         b.actor_state = r.Get<u32>(s.address + kActorState);
-                        b.awake = CoopBossNative::CopyAwake(b.actor_state);
                         // build-enemy-copy-awake-p0a-0145 (design-enemy-copy-awake-0145 phase 0a): why the game
                         // sleeps it, for the asleep line (read only): its reason mask, range bits, its placement's
                         // flags and group object. p0c: read for every copy (an awake one's give-up line names its
@@ -4246,6 +4245,8 @@ public:
                         // the request tree is read by the line itself, RequestsText).
                         b.sleep = CoopBossNative::ReadSleep(
                             s.address, [&](u64 a) { return r.Get<u32>(a); }, [&](u64 a) { return r.Get<u64>(a); });
+                        // fix-enemy-verb233-cause-0153: by its request mask too (a far model: present, not updated).
+                        b.awake = CoopBossNative::CopyAwake(b.actor_state, b.sleep.request_mask, !plain);
                         if (player_) {
                             b.apart = Apart(*player_, s.position);
                         }

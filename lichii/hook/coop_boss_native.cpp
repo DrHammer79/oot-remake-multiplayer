@@ -1766,6 +1766,9 @@ std::string AsleepHow(std::optional<std::uint32_t> state, const SleepRead& sleep
             how += ", requests " + (sleep.requests->empty() ? std::string("none") : *sleep.requests);
         }
     }
+    if (!sleep.requests && sleep.request_mask.value_or(0) != 0) {  // (their OR: a far model from state 6)
+        how += ", requests " + padded(*sleep.request_mask, 8) + " (+0x464)";
+    }
     if (apart) {
         how += ", " + std::to_string(static_cast<int>(std::lround(*apart))) + " m from our Link";
     }
@@ -3184,7 +3187,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
     }
     if (!e.awake) {
         // build-enemy-copy-asleep-0145 (rca-enemy-watch-pairs-0145 plan A): our game does not update it (asleep, actor
-        // state 6, ~25 m or more from our Link): its slot records keep the took-request bit, every ask is answered
+        // state 6, ~25 m or more from our Link; fix-enemy-verb233-cause-0153: or a far model, CopyAwake): its slot records keep the took-request bit, every ask is answered
         // busy. Nothing is asked (no owner's change, heal, drift or zero fix, no late own ask); the owner's changes
         // are dropped, and the owner's state now is put once when it wakes.
         CopyAsleep(e);
