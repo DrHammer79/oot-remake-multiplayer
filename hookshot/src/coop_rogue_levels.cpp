@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -16,6 +17,7 @@
 #include "coop_enemy_forms_game.h"
 #include "coop_hook.h"
 #include "coop_i18n.h"
+#include "coop_local_net.h"
 #include "coop_mod_data.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
@@ -43,7 +45,7 @@ static_assert(pk::kPadB == CoopPauseTab::kPadB && pk::kPadX == CoopPauseTab::kPa
 constexpr std::uint64_t kWatchEveryMs = 250;   // the others' values read this often (the channel's own send gap)
 
 std::atomic<bool> g_live{false};     // a run's levels are on: OnPad / Busy do anything
-std::atomic<bool> g_pad_held{false}; // the result card's pad still holds a button down at its close (levels may be off)
+std::atomic<bool> g_pad_held{false}; // the pick's or the result card's pad still holds a button down at its close (levels may be off)
 std::atomic<bool> g_shield{false};   // my pick is open (or the party's pause is on): my Link takes 0 of an enemy's hit
 std::atomic<bool> g_party{false};    // fix-trial-pick-nav-0144: the party's pause is on (a player of the run picks)
 std::atomic<std::uint64_t> g_shield_hits{0};
@@ -61,6 +63,7 @@ struct Levels {
     CoopRogueScreens::Lifetime life{CoopRoguePickUi::kScreen, CoopRoguePickUi::kOwnPane};
     CoopRoguePickUi::Screen screen;
     std::map<std::uint8_t, lv::Picks> others;
+    CoopRogueResult::InRun in_run;     // the other players seen in this run's arena (Watch), for the result card
     std::uint64_t watched_ms = 0;
     bool armed = false;                // a pick armed a row this run (disarmed at its end)
     // design-trial-midrun-players-0152 phase 4: my picks of the run I left, back at its Rejoin (Begin); then, once in
@@ -75,6 +78,7 @@ struct Levels {
     std::uint64_t hits_at_open = 0;
     // fix-trial-pick-nav-0144 (rc item 8): the party's pause (coop_rogue_pick.h PartyPause)
     bool others_choosing = false;      // another player's fresh picks value says it has a pick open (Watch)
+    std::vector<std::string> choosing_names = {};   // ... and who (the HUD's line, design-trial-run-pages-0153)
     pk::PartyPause party;
     bool party_on = false;             // the party's pause is wanted (logged on each change)
     bool party_taken = false;          // our count is in the game's GamePause hold
@@ -122,6 +126,7 @@ void Begin(Levels& L, const CoopRogueModule::RunView& run) {
     L.picks = lv::Picks{};
     L.picker.Clear();
     L.others.clear();
+    L.in_run.clear();
     L.armed = false;
     L.result_done = false;
     L.result_pad.Close();
@@ -302,14 +307,20 @@ void Publish(Levels& L) {
 }
 
 // The others' values: a banner notice for each row that gained a level (design 4.2 watching player).
-void Watch(Levels& L, std::uint64_t now_ms) {
+void Watch(Levels& L, RS state, std::uint64_t now_ms) {
     if (now_ms - L.watched_ms < kWatchEveryMs) return;
     L.watched_ms = now_ms;
     const std::uint8_t me = CoopModData::MyNumber();
     std::map<std::uint8_t, lv::Picks> now;
     bool choosing = false;   // (fresh values only: a kept last value never holds the party's pause)
+    std::vector<std::string> names;
+    std::vector<CoopRogueResult::Told> told;
     for (const auto& [number, name] : CoopModData::Players()) {
         if (number == me) continue;
+        const auto mb = CoopModData::Get(number, CoopModData::kCoopModId, "trial_me");
+        const auto sb = CoopModData::Get(number, CoopModData::kCoopModId, "trial_seats");
+        told.push_back({number, mb ? CoopRogue::UnpackMe(*mb) : std::nullopt,
+                        (sb ? CoopRogue::UnpackSeats(*sb) : std::nullopt).value_or(std::vector<std::uint8_t>{})});
         const auto value = CoopModData::Get(number, CoopModData::kCoopModId, lv::kModKey);
         const auto picks = value ? lv::UnpackPicks(*value) : std::nullopt;
         if (!picks) {   // (a value cleared at its owner's card close: the last one stays, my card still reads it)
@@ -329,9 +340,29 @@ void Watch(Levels& L, std::uint64_t now_ms) {
         }
         now[number] = *picks;
         choosing = choosing || picks->choosing;
+        if (picks->choosing) names.push_back(name);
     }
     L.others = std::move(now);
     L.others_choosing = choosing;
+    L.choosing_names = std::move(names);
+    // (not in the gather or the result: a trial_me there can still be the last run's, or has moved on)
+    if (state == RS::countdown || state == RS::waves || state == RS::over) {
+        CoopRogueResult::See(L.in_run, told, L.run_id);
+    }
+}
+
+// owner-trial-pick-camera-zoom-0152: the view's mode (ViewHold) as the last Step left it, and when (a Step that stops
+// coming never leaves the view held: kViewFreshMs).
+std::atomic<std::uint8_t> g_view{0};
+std::atomic<std::uint64_t> g_view_at{0};
+constexpr std::uint64_t kViewFreshMs = 1000;
+std::uint64_t ViewClockMs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+void SetView(CoopHoldView::Mode mode) {
+    g_view_at.store(ViewClockMs(), std::memory_order_relaxed);
+    g_view.store(static_cast<std::uint8_t>(mode), std::memory_order_release);
 }
 
 // fix-trial-pick-nav-0144 (rc item 8): the game's GamePause hold taken while the party's pause is wanted, let go after
@@ -360,6 +391,13 @@ void PartyHold(Levels& L, nui::Game& game, bool want) {
     }
 }
 
+// One of the game's own pause holds is in (a menu that stops the world). Not readable: no.
+bool MenuHolds(nui::Game& game) {
+    namespace pw = CoopPauseWorld;
+    const pw::ReadFn read = [&game](std::uint64_t a, void* out, std::size_t n) { return game.Read(a, out, n); };
+    return pw::MenuHeld(pw::Take(read, game.Main())) != nullptr;
+}
+
 // A dev '/rogue offer <id>' not taken by this run's picks ends with the run (never into a later run).
 void DropForced() {
     if (const std::uint8_t id = CoopRoguePickUi::TakeForced(); id != 0) {
@@ -376,10 +414,13 @@ void Finish(Levels& L) {
     L.on = false;
     L.picks = lv::Picks{};
     L.others.clear();
+    L.in_run.clear();
     L.others_choosing = false;   // (fix-trial-pick-nav-0144: no last run's flag holds the next run's first steps)
+    L.choosing_names.clear();
     L.party = pk::PartyPause{};
     L.party_on = false;
     L.party_line.clear();
+    g_view.store(0, std::memory_order_release);
     Log("rogue: levels off");
 }
 
@@ -417,19 +458,53 @@ CoopRogueHud::SlotList HudSlots(const Levels& L) {
 }
 
 CoopRogueHud::Words HudWords() {
-    return {CoopI18n::Tr("Wave"), CoopI18n::Tr("Level"), CoopI18n::Tr("Get ready!")};
+    return {CoopI18n::Tr("Wave"), CoopI18n::Tr("Level"), CoopI18n::Tr("Get ready!"),
+            CoopI18n::Tr("You join at the next wave")};
+}
+
+// design-trial-run-pages-0153 P1: my world stands still for another player's pick: who. (My own pick counts as the
+// party's pause has it: then I look at my card.) P3: who the gather waits for; that I join at the next wave (my world
+// runs then, but the fight I see stands still while others choose: said too).
+CoopRogueHud::Status HudStatus(const Levels& L, const CoopRogueModule::RunView& run) {
+    CoopRogueHud::Status s;
+    if (run.info.state == RS::gather) {
+        s.kind = CoopRogueHud::Status::Kind::gather;
+        s.names = run.gather_wait.names;
+        s.count = run.gather_wait.count;
+    } else if (!run.in_arena && run.waiting) {
+        s.kind = CoopRogueHud::Status::Kind::joining;
+        if (L.others_choosing) s.names = L.choosing_names;
+    } else if (L.party_on && !L.picks.choosing) {
+        s.kind = CoopRogueHud::Status::Kind::choosing;
+        s.names = L.choosing_names;
+    }
+    return s;
 }
 
 CoopRogueResult::Words ResultWords() {
     return {CoopI18n::Tr("Wave"),     CoopI18n::Tr("Time"),  CoopI18n::Tr("Defeated"),
-            CoopI18n::Tr("Level"),    CoopI18n::Tr("picks"), CoopI18n::Tr("more")};
+            CoopI18n::Tr("Level"),    CoopI18n::Tr("picks"), CoopI18n::Tr("more"),
+            CoopI18n::Tr("A: Again"), CoopI18n::Tr("B: Back"), CoopI18n::Tr("A: Close"),
+            CoopI18n::Tr("The host chooses Again or Back.")};
 }
 
-// Everyone's picks for the card: each player's answered levels (mine and the others' MOD_DATA values).
+// design-trial-run-pages-0153 P2: what this player's A and B do on the card.
+CoopRogueResult::Action ResultAction(const CoopRogueModule::RunView& run) {
+    using Role = CoopRogueResult::Role;
+    CoopRogueResult::Action a;
+    a.role = run.orphaned ? Role::orphan : run.owner ? Role::chooser : Role::guest;
+    a.ready = run.info.state == RS::result;
+    a.again = !run.host_guest;
+    return a;
+}
+
+// Everyone's picks for the card: the answered levels (mine and the others' MOD_DATA values) of each player of the run
+// (CoopRogueResult::OnCard; ours and this PC's split-screen seats always).
 std::vector<CoopRogueResult::Player> ResultPlayers(const Levels& L) {
     const std::uint8_t me = CoopModData::MyNumber();
     std::vector<CoopRogueResult::Player> out;
     bool saw_me = false;
+    const std::vector<std::uint8_t> seats = CoopLocalNet::SeatNumbers();
     for (const auto& [number, name] : CoopModData::Players()) {
         if (number == me) {
             saw_me = true;
@@ -437,7 +512,12 @@ std::vector<CoopRogueResult::Player> ResultPlayers(const Levels& L) {
             continue;
         }
         const auto it = L.others.find(number);
-        out.push_back({name, it != L.others.end() ? it->second.answered - 1 : 0});
+        const int picks = it != L.others.end() ? it->second.answered - 1 : 0;
+        if (std::find(seats.begin(), seats.end(), number) == seats.end() &&
+            !CoopRogueResult::OnCard(L.in_run, number, picks)) {
+            continue;
+        }
+        out.push_back({name, picks});
     }
     if (!saw_me) out.insert(out.begin(), CoopRogueResult::Player{CoopI18n::Tr("You"), L.picks.answered - 1});
     return out;
@@ -449,20 +529,21 @@ void ClearValue(Levels& L) {
     L.set.reset();
 }
 
-// The HUD: made with the pick screen (from my arrival in the arena to my run's end), written each frame.
-void StepHud(Levels& L, nui::Game& game, const std::optional<CoopRogueModule::RunView>& run, bool playing,
-             bool down, std::string_view build, std::uint64_t now_ms) {
+// The HUD: from my arrival in the arena (the gather, or a joiner's wait for the next wave: `want`, CoopRogueHud::Want) to
+// my run's end, written each frame. My picks and the level bar only while I play.
+void StepHud(Levels& L, nui::Game& game, const std::optional<CoopRogueModule::RunView>& run, bool want,
+             bool playing, bool down, std::string_view build, std::uint64_t now_ms) {
     if (!down) {
         std::optional<std::vector<std::string>> texts;
         CoopRogueHud::SlotList slots;
-        if (playing && L.hud_life.Now() == CoopRogueScreens::State::made) {
-            slots = HudSlots(L);   // (the buttons the layout found last; none yet: the names line)
+        if (want && L.hud_life.Now() == CoopRogueScreens::State::made) {
+            if (playing) slots = HudSlots(L);   // (the buttons the layout found last; none yet: the names line)
             texts = CoopRogueHud::TextsFor(run->info, PickNames(L), HudWords(),
-                                           slots.text ? std::nullopt : std::optional<int>(slots.more));
+                                           slots.text ? std::nullopt : std::optional<int>(slots.more), HudStatus(L, *run));
         }
         L.hud.Step(game, L.hud_life.Screen(), texts, now_ms);
         for (auto& l : L.hud.TakeLines()) Log(l);
-        L.bar.Step(game, texts ? L.hud.Layout() : 0, texts ? run->info.xp : 0, texts ? run->info.xp_need : 0);
+        L.bar.Step(game, texts && playing ? L.hud.Layout() : 0, texts ? run->info.xp : 0, texts ? run->info.xp_need : 0);
         for (auto& l : L.bar.TakeLines()) Log(l);
         L.icons.Step(game, texts ? L.hud.Layout() : 0, slots, now_ms);
         for (auto& l : L.icons.TakeLines()) Log(l);
@@ -470,12 +551,13 @@ void StepHud(Levels& L, nui::Game& game, const std::optional<CoopRogueModule::Ru
         L.bar.Step(game, 0, 0, 0);   // (a load: what it found is forgotten, no call made)
         L.icons.Drop();              // (a load: written again after it; the picture objects kept on the same layout)
     }
-    L.hud_life.Step(game, playing, build, now_ms);
+    L.hud_life.Step(game, want, build, now_ms);
     for (auto& l : L.hud_life.TakeLines()) Log(l);
 }
 
 // The result card: at my run's over/result, made only once the pick screen and the HUD are unloaded and while the
-// game's own Game Over is not up; A closes it (OnPad), then it is unloaded and my value cleared.
+// game's own Game Over is not up; a guest's A or B closes it (OnPad), then it is unloaded and my value cleared; the
+// owner's stays until his choice has the run leave the result.
 void StepResult(Levels& L, nui::Game& game, const std::optional<CoopRogueModule::RunView>& run, RS state, bool down,
                 std::string_view build, std::uint64_t now_ms) {
     using St = CoopRogueScreens::State;
@@ -490,20 +572,22 @@ void StepResult(Levels& L, nui::Game& game, const std::optional<CoopRogueModule:
     if (!down) {
         std::optional<std::vector<std::string>> texts;
         if (want && L.result_life.Now() == St::made) {
-            texts = CoopRogueResult::TextsFor(run->info, ResultPlayers(L), ResultWords());
+            texts = CoopRogueResult::TextsFor(run->info, ResultPlayers(L), ResultWords(), ResultAction(*run));
         }
         L.result.Step(game, L.result_life.Screen(), texts, now_ms);
         for (auto& l : L.result.TakeLines()) Log(l);
     }
     if (L.result.IsOpen() && !L.result_pad.IsOpen() && !L.result_done) {
-        L.result_pad.Open();
+        L.result_pad.Open(now_ms);
         Log("rogue: result shown");
     }
+    if (run) L.result_pad.SetAction(ResultAction(*run));
     if (!want || !L.result.IsOpen()) L.result_pad.Close();
     const auto life = L.result_life.Step(game, want, build, now_ms);
     for (auto& l : L.result_life.TakeLines()) Log(l);
     if (life == St::failed && want) {   // (design s2: no result screen = its lines in the banner, once)
-        const auto texts = CoopRogueResult::TextsFor(run->info, ResultPlayers(L), ResultWords());
+        auto texts = CoopRogueResult::TextsFor(run->info, ResultPlayers(L), ResultWords(), ResultAction(*run));
+        texts.pop_back();   // (no card, no buttons: the module's own line says where Again and Back are)
         for (const auto& t : texts) {
             if (!t.empty()) CoopHook::LocalNotice(t);
         }
@@ -512,9 +596,9 @@ void StepResult(Levels& L, nui::Game& game, const std::optional<CoopRogueModule:
     }
 }
 
-}  // namespace
-
-bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool solo) {
+// Step's work under the lock; `choice`: what the result card's A or B asked for, done by Step once the lock is free.
+bool StepLocked(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool solo,
+                CoopRogueResult::Choice& choice) {
     const auto run = CoopRogueModule::RunNow();
     if (!run && !g_live.load(std::memory_order_acquire)) return false;   // mode off / no run: nothing
     Levels& L = The();
@@ -572,7 +656,9 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     const bool want = playing;
     const auto life = L.life.Step(game, want, build, now_ms);
     for (auto& l : L.life.TakeLines()) Log(l);
-    StepHud(L, game, run, playing, down, build, now_ms);
+    const bool hud = run && CoopRogueHud::Want(state, run->in_arena, run->waiting, run->left);
+    StepHud(L, game, run, hud, playing, down, build, now_ms);
+    choice = L.result_pad.TakeChoice();
     StepResult(L, game, run, state, down, build, now_ms);
     if (life == CoopRogueScreens::State::failed && want && (L.picker.Waiting() > 0 || L.picker.Open())) {
         while (const auto c = L.picker.AutoNow(now_ms)) {   // (design s2: no screen = the auto-pick, a banner line)
@@ -596,8 +682,9 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     }
     L.was_open = open;
     // rc item 8 (owner 12-19): while any player of the run has a pick open, the whole party's world waits
-    // (my picks still queued count too: the next opens kGapMs after the last, and the party must not run between)
-    const bool picking = open || L.picker.Waiting() > 0;
+    // (my picks still to open count too, while this game can open them: lv::Choosing)
+    const bool picking = lv::Choosing(open, L.picker.Waiting(), L.owed.size(),
+                                      held || life == CoopRogueScreens::State::failed);
     const bool party = playing && !down && L.party.Step(picking, L.others_choosing, now_ms);
     if (party != L.party_on) {
         L.party_on = party;
@@ -607,20 +694,28 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
                   : std::string("rogue: party pause: off (every player has picked)"));
     }
     CoopPauseWorld::g_party_hold.store(party, std::memory_order_release);
+    CoopRogue::SetPartyHeld(party);   // (down but not out: no clock of a downed player runs meanwhile)
     g_party.store(party, std::memory_order_release);
     PartyHold(L, game, party);
+    // fix-rogue-lost-kinds-0152: the world held by the party's pause or by a menu (the same holds): no enemy is asked
+    const bool menu_holds = playing && MenuHolds(game);
+    CoopPauseWorld::g_run_world_held.store(party || (!down && menu_holds), std::memory_order_release);
+    // owner-trial-pick-camera-zoom-0152: our hold is in: the view stays the last one before it (no capture covers the
+    // world under it); a hold that is not ours (a menu's, or ours wanted and not in): its view is never remembered
+    SetView(L.party_taken ? CoopHoldView::Mode::ours
+                          : party || menu_holds ? CoopHoldView::Mode::other : CoopHoldView::Mode::free);
     g_shield.store(open || party, std::memory_order_release);
     L.picks.choosing = picking;
     if (run) {
         Publish(L);
-        Watch(L, now_ms);
+        Watch(L, state, now_ms);
     } else if (!L.party_taken && L.life.Now() == CoopRogueScreens::State::none && !L.screen.IsOpen() &&
                L.hud_life.Now() == CoopRogueScreens::State::none && !L.hud.IsOpen() &&
                L.result_life.Now() == CoopRogueScreens::State::none && !L.result.IsOpen()) {
         Finish(L);
     }
     g_live.store(L.on, std::memory_order_release);
-    g_pad_held.store(L.result_pad.Holding(), std::memory_order_release);
+    g_pad_held.store(L.picker.Holding() || L.result_pad.Holding(), std::memory_order_release);
     const bool pick_heap = L.life.TakeHeapAsk();
     if (pick_heap) L.screen.ForgetPictures();   // (made again or unloaded: its pictures' layout is gone)
     const bool hud_heap = L.hud_life.TakeHeapAsk();
@@ -628,8 +723,47 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     return pick_heap || hud_heap || result_heap;
 }
 
-std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept {
-    // (levels off right after the card closed: what was held over the close stays held until let go)
+}  // namespace
+
+bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool solo) {
+    using Choice = CoopRogueResult::Choice;
+    Choice choice = Choice::none;
+    const bool heap = StepLocked(game, now_ms, build, solo, choice);
+    // design-trial-run-pages-0153 P2: the menu page's own calls (they take the module's lock: never under ours)
+    if (choice == Choice::again) {
+        Log("rogue: result: again chosen on the card");
+        CoopRogueModule::MenuAgain();
+    } else if (choice == Choice::back) {
+        Log("rogue: result: back chosen on the card");
+        CoopRogueModule::MenuEnd();
+    } else if (choice == Choice::leave) {
+        Log("rogue: result: leave chosen on the card");
+        CoopRogueModule::MenuLeave();
+    }
+    return heap;
+}
+
+CoopHoldView::Mode ViewHold() noexcept {
+    const std::uint8_t mode = g_view.load(std::memory_order_acquire);
+    if (mode == 0) return CoopHoldView::Mode::free;
+    const std::uint64_t at = g_view_at.load(std::memory_order_relaxed), now = ViewClockMs();
+    return now >= at && now - at <= kViewFreshMs ? static_cast<CoopHoldView::Mode>(mode) : CoopHoldView::Mode::free;
+}
+
+bool PageOpen() noexcept {
+    if (!g_live.load(std::memory_order_acquire)) return false;
+    try {
+        Levels& L = The();
+        std::lock_guard lock(L.mutex);
+        return L.picker.Open() || L.result_pad.IsOpen();
+    } catch (...) {
+        return false;
+    }
+}
+
+std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms, std::uint64_t raw,
+                    std::int32_t raw_x) noexcept {
+    // (levels off right after the card or a pick closed: what was held over the close stays held until let go)
     if ((!g_live.load(std::memory_order_acquire) && !g_pad_held.load(std::memory_order_acquire)) || stick == nullptr) {
         return buttons;
     }
@@ -637,9 +771,10 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         Levels& L = The();
         std::lock_guard lock(L.mutex);
         std::optional<pk::Chosen> chosen;
-        const std::uint64_t out = L.result_pad.OnPad(L.picker.OnPad(buttons, stick, now_ms, chosen), stick);
+        const std::uint64_t mine = L.picker.OnPad(buttons, stick, now_ms, chosen, pk::Raw{raw, raw_x});
+        const std::uint64_t out = L.result_pad.OnPad(mine, stick, now_ms, raw);
         if (chosen) Chosen(L, *chosen);
-        g_pad_held.store(L.result_pad.Holding(), std::memory_order_release);
+        g_pad_held.store(L.picker.Holding() || L.result_pad.Holding(), std::memory_order_release);
         g_shield.store(L.picker.Open() || g_party.load(std::memory_order_acquire), std::memory_order_release);
         return out;
     } catch (...) {

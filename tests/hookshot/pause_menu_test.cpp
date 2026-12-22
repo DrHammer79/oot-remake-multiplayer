@@ -2927,6 +2927,31 @@ TEST_CASE("pause tab: Co-op settings' host rows in a friend's game: the host's r
     CHECK_FALSE(m.options().pvp);   // (a guest's file untouched)
 }
 
+// design-ngplus-dedicated-0153: the New Game+ row's help says whose level counts in the game we are in.
+TEST_CASE("pause tab: New Game+'s help: ours counts alone and hosting, not as a guest or with no host") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetNgPlus(1, 2, 20);
+    const auto help = [&m](const Session& s) {
+        m.SetSession(s);
+        m.Open(Page::kSetGame);
+        SelectRow(m, "New Game+");
+        return m.view().help;
+    };
+    const std::string ours = "In a game you host your level counts for everyone.";
+    Session s;
+    CHECK(help(s).find(ours) != std::string::npos);
+    s = Joined();
+    s.lines.clear();
+    CHECK(help(s).find("Here the host's level counts, not yours.") != std::string::npos);
+    s.no_host = true;
+    CHECK(help(s).find("This server has no host: your level does not count here.") != std::string::npos);
+    CHECK(help(s).find(ours) == std::string::npos);
+    s.no_host = false;
+    s.host_now = true;   // (the host left: this game hosts)
+    CHECK(help(s).find(ours) != std::string::npos);
+}
+
 // design-official-game-host-rows-0145: a server with no hosting game (coop_pause: host_now false, no_host true even
 // for the game HOST names): the guest's pages with the server's words; a press asks nothing and keeps the file.
 TEST_CASE("pause tab: official game host rows: no host: guest rows, the server's words, PvP asks nothing") {

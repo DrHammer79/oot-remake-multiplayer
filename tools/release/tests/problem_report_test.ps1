@@ -972,6 +972,15 @@ $s29 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
 $log29 = New-Log 'filter29_log.txt' 'abcd2929abcd2929abcd2929abcd2929' $ctx29
 Check ($null -eq (New-ProblemReport @($log29) $s29 (Join-Path $tmp 'f29') '' 'Testuser' 'TESTPC-01')) 'filter-29: these lines alone make no report'
 
+# filter-44 (0152): the autosave ask for the test commands is routine; a failed or refused save still counts
+$ask44 = '[hos host] coop: save: asked our game for its own autosave (an event''s end request), for the test commands'' autosave: the game''s own gate may refuse it'
+Check ((Get-ProblemKind $ask44) -eq '') 'filter-44 routine: the autosave ask'
+foreach ($l in @(
+    ($ask44 + ': the call failed'),
+    '[hos host] warning: coop: save: could not send our save to player 2',
+    '[hos host] warning: coop: save: our game''s own gate refused the autosave the whole window: the test''s autosave is not asked'
+)) { Check ((Get-ProblemKind $l) -eq 'problem') "filter-44 problem: $l" }
+
 $s27 = @{ choice = 'on'; runs = @(); sent = [ordered]@{} }
 $log27 = New-Log 'filter27_log.txt' 'abcd2727abcd2727abcd2727abcd2727' $ctx27
 Check ($null -eq (New-ProblemReport @($log27) $s27 (Join-Path $tmp 'f27') '' 'Testuser' 'TESTPC-01')) 'filter-27: these lines alone make no report'
