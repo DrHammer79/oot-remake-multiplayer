@@ -6858,7 +6858,8 @@ void RogueGrantsFrame(Core::System& system) {
             return coop::host::GameFlags::set_enum(memory, hash, value);
         });
     CoopLinkLife::GameLinkLife link(system, base);
-    for (const auto& line : CoopRogueGrants::Frame(game, &link, CoopDbno::OurState() != CoopDbno::State::up)) {
+    // (OurLinkState, not OurState: a split-screen run with no session has no player number, OurState says up there)
+    for (const auto& line : CoopRogueGrants::Frame(game, &link, CoopDbno::OurLinkState() != CoopDbno::State::up)) {
         if (line.find("NOT given") != std::string::npos) {
             LOG_WARNING(Core, "coop: {}", line);
         } else {
