@@ -252,6 +252,7 @@ void Director::Reset() {
     last_hold_ = 0;
     played_at_ = {};
     playing_.reset();
+    stages_asked_.clear();
     event_ = false;
     max_life_.reset();
     std::lock_guard lock(inbox_mutex_);
@@ -335,6 +336,31 @@ void Director::TellStagesPast(const proto::BossScene& s, const Local& local, Act
         out.log.push_back(std::string(kBosses[st].intro) + ": we are past it here: told player " +
                           std::to_string(s.player_number) + " too");
     }
+}
+
+void Director::StagesUnsure(const proto::BossScene& s, const Local& local, std::uint64_t now_us) {
+    bool ran = false;
+    for (std::size_t st = 0; st < fights_.size(); ++st) {
+        if (StageParent(st) != s.boss) continue;
+        if (local.scene && PastStage(st, local)) return;  // (told already)
+        ran = ran || fights_[st].stage_here;
+    }
+    if (local.link_dead || (local.scene && (*local.scene != s.scene || !ran || local.boss_made == true))) {
+        return;  // sure: a Game Over, another place, or still in the stage before
+    }
+    std::erase_if(stages_asked_, [&](const StagesAsk& a) { return a.ask.player_number == s.player_number; });
+    stages_asked_.push_back({s, now_us + kStagesWaitUs});
+}
+
+void Director::StagesAskedStep(const Local& local, std::uint64_t now_us, Actions& out) {
+    std::erase_if(stages_asked_, [&](const StagesAsk& a) {
+        if (now_us >= a.until || local.link_dead || fights_[a.ask.boss].phase >= Phase::outro) return true;
+        if (!local.scene) return false;
+        if (*local.scene != a.ask.scene || local.boss_made == true) return true;
+        if (local.boss_later != true) return false;
+        TellStagesPast(a.ask, local, out);
+        return true;
+    });
 }
 
 // fix-twinrova-wipe-catch-up-0153: our game made the boss again (its door event) in a fight that is on: the stages it
@@ -740,7 +766,10 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
         if (s->start_in_ms == proto::kBossSceneAskStages) {
             // fix-twinrova-wipe-catch-up-0153: a question, never a start (AskStages). Answered by what stands here,
             // also by a game that lost what it knew of the fight (Reset at a reconnect); not once the boss died.
-            if (local.scene == s->scene && f.phase < Phase::outro) TellStagesPast(*s, local, out);
+            if (f.phase < Phase::outro) {
+                if (local.scene == s->scene) TellStagesPast(*s, local, out);
+                StagesUnsure(*s, local, now_us);
+            }
             break;
         }
         if (kBosses[s->boss].own_intro) {
@@ -778,15 +807,25 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             out.log.push_back(std::string(kBosses[s->boss].intro) + ": player " +
                               std::to_string(s->player_number) + " started it, but the fight is on: told them");
             // fix-twinrova-join-stage2-0144: and of each stage change of this fight our game is past.
-            if (f.phase == Phase::fight) TellStagesPast(*s, local, out);
+            if (f.phase == Phase::fight) {
+                TellStagesPast(*s, local, out);
+                StagesUnsure(*s, local, now_us);
+            }
+        } else if (f.phase == Phase::fight && !local.scene) {
+            StagesUnsure(*s, local, now_us);
         }
         break;
     case proto::BossSceneKind::intro_end:
         // From the starter; or, to a starter that is us, from a game whose fight is on already: its answer to our
         // start (Take's intro_start above), so only within kJoinUs of our start. build-boss-rally-pd (host 22355): any
         // other player's end never ends the starter's intro.
-        if (f.phase == Phase::intro && s->player_number != f.starter && f.starter == local.self &&
-            now_us - f.at > kJoinUs) {
+        if (f.phase == Phase::intro && StageParent(s->boss) >= 0 && f.join_at != 0) {
+            // fix-twinrova-wipe-catch-up-0153: an answer to another game's question, not the end of a stage change whose
+            // shared start is still to come here: ours joins it at its time.
+            out.log.push_back(std::string(kBosses[s->boss].intro) + ": player " + std::to_string(s->player_number) +
+                              " is past it, our shared start of it is still to come: kept");
+        } else if (f.phase == Phase::intro && s->player_number != f.starter && f.starter == local.self &&
+                   now_us - f.at > kJoinUs) {
             out.log.push_back(std::string(kBosses[s->boss].intro) + ": player " + std::to_string(s->player_number) +
                               "'s intro is over, but we started it: ours plays on (only the starter's end ends it)");
         } else if (f.phase == Phase::intro && (s->player_number == f.starter || f.starter == local.self)) {
@@ -1525,6 +1564,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         }
         playing_.reset();
     }
+    StagesAskedStep(local, now_us, out);
     if (playing_ && local.event) {
         playing_->seen = true;
         // bsc-scenes-ledger: our game ran this boss's intro / death (the watch's end line says so).

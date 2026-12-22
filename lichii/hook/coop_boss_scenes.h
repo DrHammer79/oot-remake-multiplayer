@@ -264,6 +264,7 @@ std::string_view StarterBody(std::string_view setting);
 class Director {
 public:
     static constexpr std::uint64_t kJoinUs = 3'000'000;      // a start we could not join in time is missed
+    static constexpr std::uint64_t kStagesWaitUs = 10'000'000;  // fix-twinrova-wipe-catch-up-0153: StagesAsk
     static constexpr std::uint64_t kIntroMaxUs = 90'000'000;  // no intro end heard: nobody waits
     static constexpr std::uint64_t kSkipEveryUs = 500'000;
     static constexpr std::uint64_t kIntroUnmadeUs = 1'000'000;  // no boss read this long: gone, not a missed walk
@@ -478,6 +479,15 @@ private:
     bool PastStage(std::size_t st, const Local& local) const;
     void TellStagesPast(const coop::protocol::BossScene& s, const Local& local, Actions& out) const;
     void AskStages(std::uint8_t b, const Local& local, Actions& out);
+    // ... a question asked once that our game cannot answer this moment (no scene read: a menu, a load; or the merge just
+    // over and the fused body not walked yet): answered once that body stands here, within kStagesWaitUs.
+    struct StagesAsk {
+        coop::protocol::BossScene ask{};
+        std::uint64_t until = 0;
+    };
+    void StagesUnsure(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us);
+    void StagesAskedStep(const Local& local, std::uint64_t now_us, Actions& out);
+    std::vector<StagesAsk> stages_asked_;
     // design-final-intro-late-0153 (Boss::own_intro): our game took its own intro; another game took its own.
     void OwnIntro(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
     void HeardOwnIntro(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out);
