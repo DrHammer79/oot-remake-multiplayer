@@ -1048,7 +1048,10 @@ class Session {
   // the others as left, or as timed out when nothing was heard from them for
   // half the silence timeout or more (ENet does not say which it was).
   // `link` (the transport's view: round trip, loss) goes into the log line.
-  void disconnected(ConnectionId id, std::uint64_t now_us, const std::string& link = {});
+  // `drop` (net::is_drop_code): the transport does know that it was no leave (the server dropped it, or its game said it
+  // joins again by itself): timed out however recently it was heard, so all that waits for a lost connection's rejoin
+  // (old password, a missed host load, its room, its Steam way) waits for this one too.
+  void disconnected(ConnectionId id, std::uint64_t now_us, const std::string& link = {}, bool drop = false);
 
   // Timeouts and the server's own PINGs. Call often (every few ms).
   // stood_still_us (fix-net-stall-drop-0143): how late this round began (the server's thread stood still: a long load,

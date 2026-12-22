@@ -6899,16 +6899,17 @@ void Session::count_version_refusals(std::uint64_t now_us, bool all) {
   }
 }
 
-void Session::disconnected(ConnectionId id, std::uint64_t now_us, const std::string& link) {
+void Session::disconnected(ConnectionId id, std::uint64_t now_us, const std::string& link, bool drop) {
   auto it = connections_.find(id);
   if (it == connections_.end()) return;
   const std::uint64_t quiet_ms = (now_us - it->second.last_heard) / 1000;
   bool silent = now_us - it->second.last_heard >= config_.silence_timeout_us / 2;
   std::string why = silent ? "timed out: the connection was lost, nothing from it for "
+                    : drop ? "dropped, last packet "
                            : "the connection closed, last packet ";
   why += std::to_string(quiet_ms) + " ms" + (silent ? "" : " ago");
   if (!link.empty()) why += "; " + link;
-  remove_player(id, silent ? LeaveReason::timed_out : LeaveReason::left, now_us, why);
+  remove_player(id, silent || drop ? LeaveReason::timed_out : LeaveReason::left, now_us, why);
 }
 
 void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t now_us,
