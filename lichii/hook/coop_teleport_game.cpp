@@ -40,11 +40,13 @@
 #include "coop_dbno_game.h"
 #include "coop_hud.h"  // PlaceName: a spirit's "To <name>, <area>"
 #include "coop_enemy_forms_game.h"
+#include "coop_hv_mode.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_lift_player_game.h"
 #include "coop_objects.h"
 #include "coop_puppet.h"
+#include "coop_pvp.h"
 #include "coop_pvp_game.h"
 #include "coop_flags.h"
 #include "coop_live_events.h"
@@ -673,7 +675,8 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
     in.swim_fall = SwimFallByEnv();
     in.hv_round = CoopHvSideGame::RoundRunning();
     in.hv_spirit = CoopHvSpiritGame::Active();
-    in.pvp_on = CoopPvp::SwitchOn();
+    // fix-hv-pvp-off-rest-0153: Heroes vs Villains in free play (no round) runs hits with the switch off too.
+    in.pvp_on = CoopPvp::HitsOn(CoopPvp::SwitchOn(), CoopHvMode::InForce().on);
     in.pvp_hurt_server_us = CoopPvp::LastHurt();
     in.server_now_us = server_now_us;
     in.main_verb = verb;

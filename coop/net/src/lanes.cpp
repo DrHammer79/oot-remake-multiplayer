@@ -50,6 +50,7 @@ Lane lane_of(MessageType type) {
     case MessageType::pvp_native:
     case MessageType::horse_hit:
     case MessageType::kill_credit:
+    case MessageType::kill_owed:
       return Lane::hits;
     case MessageType::world_break:
     case MessageType::world_place:

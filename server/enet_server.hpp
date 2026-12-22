@@ -211,6 +211,7 @@ class EnetServer {
     std::vector<std::uint8_t> bytes;  // receive: plain; send: as for the wire
     std::string link;                 // leave: the drop line's link
     std::uint16_t type = 0;           // send: its message type (refused_send)
+    bool drop = false;                // leave: a drop, not a leave (net::is_drop_code)
   };
   static std::uint64_t in_lane(ConnectionId id) { return std::uint64_t{id} * 2; }
   static std::uint64_t out_lane(ConnectionId id) { return std::uint64_t{id} * 2 + 1; }
