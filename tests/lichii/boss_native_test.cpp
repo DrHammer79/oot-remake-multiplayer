@@ -9735,7 +9735,7 @@ TEST_CASE("native boss: fix-enemy-verb233-cause p2: its wake after its own far-d
     CHECK(t.Totals().wake_resyncs == 1);
 }
 
-TEST_CASE("native boss: fix-enemy-verb233-cause p2: flips at the far edge restart nothing; an unread mask is awake") {
+TEST_CASE("native boss: fix-enemy-verb233-cause p2: flips at the far edge restart nothing, an unread mask is awake") {
     Table t;
     t.SetOn(true, true);
     FakeGuest g;
