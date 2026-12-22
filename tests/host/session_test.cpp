@@ -810,6 +810,63 @@ TEST_CASE("session counts: many drops with changes on all sides lose nothing and
   CHECK(g.settled(total));
 }
 
+TEST_CASE("session counts: the host's own key use around its own drop is there once (fix-progress-loss-count-drops-0152)") {
+  for (const bool before : {true, false}) {
+    CAPTURE(before);
+    CountGame g(3);
+    g.find(0, 5);
+    REQUIRE(g.settled(5));
+    if (before) g.find(0, -1);  // stated as its connection goes: the answer is lost
+    g.cut(0);
+    if (!before) g.find(0, -1);  // in the drop
+    CHECK(g.settled(4));
+    g.find(0);  // and play goes on, whoever hosts now
+    g.find(1, -1);
+    g.find(2);
+    CHECK(g.settled(5));
+  }
+}
+
+TEST_CASE("session counts: a host's key and what it did with it on a dead link reach the group together (fix-host-away-key-short-0152)") {
+  for (const int players : {3, 1}) {  // the next host takes over; alone, it hosts again
+    for (const int by : {-1, 1}) {    // a door opened with a key; a key's chest (a one-time pickup)
+      CAPTURE(players);
+      CAPTURE(by);
+      CountGame g(players);
+      const FlagKey kTaken = FlagKey::key64_flag(0x7700ull);
+      const auto pickup = [&](CountPeer& p) {
+        p.store.set(kTaken, 0);
+        CHECK(p.session.share_pickup(kTaken));
+      };
+      for (auto& p : g.peers) pickup(*p);
+      g.find(0, 3);
+      REQUIRE(g.settled(3));
+      CountPeer& host = *g.peers[0];
+      const FlagKey what = by < 0 ? kDoor : kTaken;
+      // The link is dead and the game does not know: nothing it states now arrives.
+      g.find(0, by);
+      host.store.set(what, 1);
+      host.session.frame(PlayerReader(host.memory).read(), &host.store);
+      const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      while (host.client.state() == net::State::connected && std::chrono::steady_clock::now() < end) {
+        host.client.service(1);
+      }
+      REQUIRE(host.client.state() != net::State::connected);
+      CHECK(g.settled(3 + by));
+      const auto open = [&] {
+        return std::ranges::all_of(g.peers, [&](const auto& p) { return p->store.get(what) == 1; });
+      };
+      CHECK(g.until(open));
+      CHECK_FALSE(g.until([&] { return !open(); }, 300));
+      // Whoever joins now gets both.
+      g.peers.push_back(std::make_unique<CountPeer>(g.server.port(), "Late"));
+      pickup(*g.peers.back());
+      CHECK(g.until([&] { return g.peers.back()->up() && open(); }));
+      CHECK(g.settled(3 + by));
+    }
+  }
+}
+
 TEST_CASE("session counts: a heart container whose answer was lost in a drop is there once, for its finder too") {
   CountGame g(2);
   REQUIRE(g.settled(0));

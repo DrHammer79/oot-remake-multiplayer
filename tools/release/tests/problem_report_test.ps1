@@ -228,6 +228,10 @@ Check (Test-ProblemLine '[hos host] coop: labels: label_set refused: a slot is 0
 Check (-not (Test-ProblemLine '[hos host] coop: bosses: a boss copy''s CCT move state has one writer, its owner (wrap 63, patch 0102 / patches-v4 0093): its own asks refused')) 'cct writer: the gate on is routine'
 Check (-not $script:ProblemRoutineRx.IsMatch('[hos host] coop: bosses: a boss copy''s CCT move state wrapped, off by LICHII_COOP_CCT_GATE: its own asks run')) 'cct writer: the routine rule leaves the gate off by env alone'
 Check (-not $script:ProblemRoutineRx.IsMatch('[hos host] coop: bosses: a boss copy''s CCT move state not wrapped in this hookshot.exe: its own asks run (put back each frame)')) 'cct writer: the routine rule leaves the change not wrapped alone'
+# tooling-problem-filter-gear-retry-0152
+$gear = '[hos host] coop: puppet: P2 wears ocarina holder ''ItemOcarina'' (returned 0): refused, its slot holds nothing; not worn, '
+Check (-not (Test-ProblemLine ($gear + 'asked again in 500 ms (try 1 of 3)'))) 'gear retry is routine'
+Check (Test-ProblemLine ($gear + 'given up after 3 tries (asked anew after a park or when their gear changes)')) 'gear given up stays a problem'
 # quiet-cutscene-theirs-0152
 Check (-not (Test-ProblemLine '[hos host] coop: cutscene: our game started the story cutscene spot00_demo01, which player 2 started here earlier (held for us): theirs, not sent')) 'cutscene theirs: the designed keep is routine'
 Check (Test-ProblemLine '[hos host] coop: cutscene: our game started the story cutscene spot00_demo01, which player 2 started here earlier (held for us): could not be sent') 'cutscene theirs: near miss stays a problem'
@@ -1019,6 +1023,11 @@ foreach ($said in @('[hos host] coop: host: Steam: ','[hos sead::MainThread] coo
     Check ((Get-ProblemKind ($said + 'Steam did not let this game into that lobby (a wrong code, the host left, or not friends)')) -eq 'context') "steam lobby context: $said"
     Check ((Get-ProblemKind ($said + 'Steam could not make a lobby')) -eq 'problem') "steam lobby: another Steam failure counts: $said"
 }
+
+# tooling-problem-filter-denied-liveuse-0152 (row 2233): the host's own "no" is routine; the live use fallback is context.
+foreach ($tail in @('',' (and keeps them out)')) { Check ((Get-ProblemKind ('[hos host] coop: host: refused a connection, reason 9: the host did not let Mido in' + $tail)) -eq '') "denied join routine: $tail" }
+Check ((Get-ProblemKind '[hos host] coop: host: refused a connection, reason 9: the host did not let Mido in: send failed') -eq 'problem') 'denied join: a near miss counts'
+Check ((Get-ProblemKind '[hos sead::MainThread] coop: puppet: live use: P2 family bow off until the scene changes (3 mismatches in 10 s): their donor shows it') -eq 'context') 'live use fallback is context'
 
 # filter-40 (0144): the designed Solo chat note is routine; other not-sent reasons count.
 foreach ($l in @('[hos host] coop: chat not sent (no session: Solo); the box stays open','[hos host] coop: chat not sent (co-op off: a code mod); the box stays open')) { Check ((Get-ProblemKind $l) -eq '') "filter-40 routine: $l" }
