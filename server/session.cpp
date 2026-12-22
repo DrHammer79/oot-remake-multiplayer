@@ -1208,7 +1208,11 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   }
   if (const auto* round = std::get_if<RoundState>(&message)) {
     HvResult r;
-    if (!hv_.round_from(host_ && *host_ == id, static_cast<std::uint8_t>(round->phase), now_us, r, c.scene)) ++stats_.hv_dropped;
+    const bool host = host_ && *host_ == id;
+    const bool beaten = round->phase == RoundPhase::ended && round->winner == RoundWinner::heroes;
+    const bool taken = beaten ? hv_.beaten(host, c.number, now_us, r)
+                              : hv_.round_from(host, static_cast<std::uint8_t>(round->phase), now_us, r, c.scene);
+    if (!taken) ++stats_.hv_dropped;
     hv_send(r);
     return;
   }
