@@ -221,6 +221,15 @@ TEST_CASE("command line: --pvp on or off, on by default") {
   }
 }
 
+TEST_CASE("command line: --enhance on or off, on by default") {
+  std::string error;
+  CHECK(parse_command_line({}, error)->enhance);
+  CHECK(parse_command_line({"--enhance", "on"}, error)->enhance);
+  CHECK_FALSE(parse_command_line({"--enhance", "off"}, error)->enhance);
+  CHECK_FALSE(parse_command_line({"--enhance", "maybe"}, error).has_value());
+  CHECK_FALSE(parse_command_line({"--enhance"}, error).has_value());
+}
+
 TEST_CASE("command line: --party-wait on or off, on by default") {
   // defaults-show-0130: coop_server had no --party-wait, so Host.bat's and every bare server's session had Wait for
   // the party off while the game's own Host had it on.

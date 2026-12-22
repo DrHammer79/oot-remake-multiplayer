@@ -87,6 +87,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_party_wait_game.h"
+#include "coop_enhance_game.h"
 #include "coop_lift_player_game.h"
 #include "coop_native_player_game.h"
 #include "coop_pvp_native_game.h"
@@ -1195,6 +1196,7 @@ public:
         CoopHvSetupGame::OnEvent(event, client);  // its setup page: HV_READY, HV_PREFLIGHT, HV_SETUP (design-hv-setup-menu-0144)
         CoopHvGame::OnEvent(event, client);  // Heroes vs Villains possession (step 3)
         CoopPartyWait::OnEvent(event, client);  // wait for the party (docs/party-wait.md)
+        CoopEnhance::OnEvent(event, client);  // the fights' multiplayer changes (docs/protocol.md)
         CoopLiftPlayerGame::OnEvent(event, client);  // native puppets phase 3 (on unless LICHII_COOP_LIFT_PLAYER=0)
         CoopNativePlayerGame::OnEvent(event);  // row 11: the real second Player's input (PLAYER_INPUT)
         CoopPvpNativeGame::OnEvent(event, client);  // native puppets phase 4 (LICHII_COOP_PVP_NATIVE=1)
@@ -3149,6 +3151,11 @@ public:
             chat_.Add(std::move(line), true);
         }
         CoopFrameTop::Here("teleport");  // fix-283: the part that just ran (coop_frame_top.h)
+        // The fights' multiplayer changes: what the fights asked for goes to the server, notices to our banner.
+        CoopEnhance::Frame(view.scene, report.connected ? session_.get() : nullptr);
+        for (auto& line : CoopEnhance::TakeLines()) {
+            chat_.Add(std::move(line), true);
+        }
         // Wait for the party (docs/party-wait.md), after the boss rooms (it reads whether a fight runs): notices on
         // our banner, and one line to the others when a wait starts. Off or no session: returns before any read.
         CoopPartyWait::Frame(view.scene, view.position, report.connected ? session_.get() : nullptr,
@@ -3387,6 +3394,9 @@ public:
         }
         if (CoopHvSetupGame::OnChat(text, *session_)) {
             return true;  // /hv start, /hv stop: the setup page's Start (design-hv-setup-menu-0144)
+        }
+        if (CoopEnhance::OnChat(text, *session_)) {
+            return true;  // /enhance: the fights' multiplayer changes
         }
         if (CoopPartyWait::OnChat(text, *session_)) {
             return true;  // /wait: the same (docs/party-wait.md)
