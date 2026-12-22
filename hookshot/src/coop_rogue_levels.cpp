@@ -607,6 +607,7 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
                   : std::string("rogue: party pause: off (every player has picked)"));
     }
     CoopPauseWorld::g_party_hold.store(party, std::memory_order_release);
+    CoopRogue::SetPartyHeld(party);   // (down but not out: no clock of a downed player runs meanwhile)
     g_party.store(party, std::memory_order_release);
     PartyHold(L, game, party);
     g_shield.store(open || party, std::memory_order_release);

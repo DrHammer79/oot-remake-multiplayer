@@ -63,6 +63,7 @@ SeatOut Seat::Frame(const SeatIn& s) {
     in.team = s.team;
     in.moved = std::exchange(move_asked_, false) ? Moved::done : Moved::none;
     in.run = s.run;
+    in.world_held = s.world_held;
     r.out = machine_.Frame(in);
     if (r.out.move_beside != 0 || r.out.move_entrance) move_asked_ = true;
     guard_.Set(r.out.guard);
