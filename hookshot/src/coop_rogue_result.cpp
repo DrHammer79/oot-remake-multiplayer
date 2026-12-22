@@ -55,6 +55,27 @@ std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vect
     return t;
 }
 
+void See(InRun& in_run, const std::vector<Told>& told, std::uint32_t run_id) {
+    for (const Told& t : told) {
+        if (!t.me) continue;
+        if (t.me->phase == CoopRogue::Phase::in_arena) {
+            in_run[t.number] = true;
+            for (const std::uint8_t seat : t.seats) in_run[seat] = true;
+        } else if (CoopRogue::OutOf(*t.me, run_id)) {
+            const auto out = [&in_run](std::uint8_t n) {
+                if (const auto it = in_run.find(n); it != in_run.end()) it->second = false;
+            };
+            out(t.number);
+            for (const std::uint8_t seat : t.seats) out(seat);
+        }
+    }
+}
+
+bool OnCard(const InRun& in_run, std::uint8_t number, int picks) {
+    const auto it = in_run.find(number);
+    return it != in_run.end() && (it->second || picks > 0);
+}
+
 bool Want(bool over, CoopRogueScreens::State result, CoopRogueScreens::State pick, CoopRogueScreens::State hud,
           bool game_over) {
     using St = CoopRogueScreens::State;
