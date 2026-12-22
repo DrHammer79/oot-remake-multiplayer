@@ -27,6 +27,7 @@
 #include "coop_boss_scenes.h"
 #include "coop_boss_watch.h"
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 phase 1
+#include "coop_combos_ganon.h"
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_hv_mode.h"  // a Villain is no target of a rally ball
 #include "coop_hv_side_game.h"
@@ -1636,7 +1637,20 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 if (p < 32 && std::find(fit.begin(), fit.end(), p) == fit.end()) mood.not_close |= 1u << p;
             }
         }
-        const auto pick = TheAimPolicy().Choose(r.key, *boss_at, candidates, mood, hold);
+        auto pick = TheAimPolicy().Choose(r.key, *boss_at, candidates, mood, hold);
+        // Ganon's returning blade (coop_combos_ganon.h): its second swing goes at another player, set at once.
+        if (pick && CoopCombos::Ganon::Is(r.actor) && CoopCombos::Ganon::TheTable().Any()) {
+            auto up = candidates;
+            for (auto& c : up) c.ok = c.ok && (c.player != 0 || we_are_up);
+            std::array<float, 9> turn{};
+            guest.Read(r.key + kActorRotation, turn.data(), sizeof turn);
+            if (const auto other = CoopCombos::Ganon::TheTable().Aim(r.key, up, pick->player, *boss_at,
+                                                                     {turn[2], turn[8]})) {
+                pick->player = *other;
+                pick->close = true;
+                pick->changed = false;
+            }
+        }
         CoopBossAim::TheBoard().Own(r.key, pick ? std::optional(pick->player) : std::nullopt);
         if (pick) root.player = pick->player;
         // design-boss-rally-0151 P-C: whom slot 0 holds now (the pick may wait at the gate): the ball shot next

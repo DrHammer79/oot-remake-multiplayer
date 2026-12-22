@@ -90,6 +90,7 @@
 #include "coop_difficulty.h"
 #include "coop_enhance_game.h"
 #include "coop_miniboss_fight.h"
+#include "coop_combos_ganon.h"
 #include "coop_rogue_effects_game.h"  // Trial of Courage: DevOn (LICHII_COOP_ROGUE_DEV)
 #include "coop_rogue_items.h"         // ShotCauseOfWord: which shot of ours a hit record names (PvP's copy hits)
 #include "coop_rogue_items_game.h"    // design-rogue-item-upgrades-0144 P2: our item hit's cause (TakeHitCause)
@@ -3612,6 +3613,7 @@ public:
                 CoopBrainState::TheTable().Publish({});   // row 149: nothing to hand over
                 CoopCctGate::TheTable().Clear();          // design-boss-rally-0151 P-B: no copy is gated
                 CoopMinibossFight::TheFights().Clear(CoopMinibossFight::TheTable());  // their own waits again
+                ClearCombos();
                 CoopShooterProbe::TheProbe().Publish({});
                 CoopStance::TheStance().Publish({}, SteadyNowMs());  // (design-battle-stance P1: the answer word 0)
                 CoopCopyAwake::TheRule().Clear();   // design-enemy-copy-awake-0145 phase 2: nothing held (no session,
@@ -4757,6 +4759,7 @@ public:
                 PlanHorde(*scene, self, server_now_us, seen, enemies);
             }
             PlanMinibossFights(r, *scene, server_now_us, seen);
+            PlanCombos(r, *scene, server_now_us, seen);
             PlanRogue(system, r, *scene, self, seen, enemies);  // Trial of Courage P0: returns at once, dev switch off
             PlanTokens(enemies);
             PlanRaised(enemies);
@@ -8135,6 +8138,8 @@ private:
                             }
                             if (read) {
                                 s.attacking = InAttackSequenceOf(a, bits, IsBossOrPart(s.name));
+                                // A combo is one attack: no turn and no other target between its moves.
+                                s.attacking = *s.attacking || CoopCombos::Ganon::TheTable().Running(*bsa);
                                 s.own_attack = ba::IsAttack(bits);  // fix-boss-stall-waits-0143 (+ review: Interrupt now)
                                 NoteAttackEdge(a, s.name, *s.attacking, verbs, bits);
                                 // fix-owner-bounce-guard-0144: whom it attacks, only for an attacking plain enemy of
@@ -9356,6 +9361,88 @@ private:
                      f.id, scene, f.players, f.enemies, f.percent);
         }
     }
+
+    // Ganon's combos (coop_combos_ganon.h), while this game runs him. The fight's values are asked for at his first attack,
+    // as PlanMinibossFights does.
+    void PlanCombos(Reader& r, const std::string& scene, u64 server_now_us, const std::vector<Seen>& seen) {
+        std::vector<CoopCombos::Ganon::Table::Here> here;
+        std::map<u64, unsigned> alive;   // fight -> combos said
+        for (const Seen& s : seen) {
+            if (!CoopCombos::Ganon::Is(s.name) || (s.life && s.life->life <= 0)) {
+                continue;
+            }
+            const auto id = sync_.IdOf(s.address);
+            if (!id) {
+                continue;
+            }
+            CoopCombos::Ganon::Table::Here h;
+            h.actor = s.address;
+            h.id = id->value ^ (u64{id->maker} << 56);
+            if (const auto fight = combo_fights_.find(h.id); fight != combo_fights_.end()) {
+                alive.insert(*fight);   // (kept while another game runs it: its values are the fight's)
+            }
+            if (sync_.OwnerOf(s.address).value_or(0) != sync_.Self()) {
+                continue;
+            }
+            const auto components = r.Get<u64>(s.address + kActorComponents);
+            h.bsa = components && *components != 0
+                        ? r.Get<u64>(*components + CoopBossNative::addr::kComponentBsa).value_or(0)
+                        : 0;
+            if (h.bsa == 0) {
+                continue;
+            }
+            const auto said = CoopCombos::Ganon::TheTable().Of(h.bsa);
+            if (said.attacked) {
+                alive.emplace(h.id, 0);
+                const CoopEnhance::Fight fight =
+                    CoopEnhance::ForFight({CoopEnhance::Kind::enemy, h.id},
+                                          static_cast<unsigned>(sync_.PlayersNear(s.position, server_now_us)));
+                h.players = fight.on ? fight.players : 1;
+                if (said.played > alive[h.id]) {
+                    LOG_INFO(Core, "coop: combo: {} {:016x} in {}: combo {} ({} players): {}", s.name, h.id, scene,
+                             said.played, h.players, CoopCombos::Ganon::KindName(said.kind));
+                }
+                alive[h.id] = said.played;
+            }
+            h.last_round = GanonLastRound(s);
+            here.push_back(h);
+        }
+        for (const auto& [id, played] : combo_fights_) {
+            if (!alive.contains(id)) {
+                CoopEnhance::End({CoopEnhance::Kind::enemy, id});
+            }
+        }
+        combo_fights_ = std::move(alive);
+        CoopCombos::Ganon::TheTable().Set(here);
+    }
+    // Both hands broken (his second half); not read there: true, so no combo runs.
+    bool GanonLastRound(const Seen& s) {
+        if (s.name != CoopCombos::Ganon::kSecondHalf) {
+            return false;
+        }
+        int read = 0, broken = 0;
+        if (const auto board = CoopBrainState::TheTable().ReadBoard(s.address)) {
+            for (const auto& v : board->values) {
+                if (v.key == CoopBrainState::KeyId("DungeonBossGanon_IsBrokenRightHandWeakPoint") ||
+                    v.key == CoopBrainState::KeyId("DungeonBossGanon_IsBrokenLeftHandWeakPoint")) {
+                    ++read;
+                    broken += v.value != 0 ? 1 : 0;
+                }
+            }
+        }
+        const bool last = read != 2 || broken == 2;
+        if (const int now = read != 2 ? 2 : last ? 1 : 0; now != std::exchange(ganon_round_said_, now)) {
+            LOG_INFO(Core, "coop: combo: Ganon's hands: {}",
+                     now == 2 ? "not read: no combos" : now == 1 ? "both broken: no combos" : "combos may run");
+        }
+        return last;
+    }
+    int ganon_round_said_ = -1;
+    void ClearCombos() {
+        combo_fights_.clear();
+        CoopCombos::Ganon::TheTable().Set({});
+    }
+    std::map<u64, unsigned> combo_fights_;
 
     // Trial of Courage P0 (coop_rogue_spawn.h; coord reports/design-rogue-hordes.md "Phase 0"): "/rogue make <N>
     // <kind>" makes N of the game's own Enemy_<kind> around our Link through the spawn director, as Difficulty's

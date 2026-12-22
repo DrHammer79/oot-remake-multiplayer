@@ -110,6 +110,7 @@ inline constexpr std::size_t kBsaActionSlots = 5;
 inline constexpr std::uint64_t kBsaActor = 0x18;
 inline constexpr std::uint64_t kBsaUpdateKind = 0x44;          // u32: 1 a full update, 2 a gated one
 inline constexpr std::uint64_t kBsaActionRecords = 0x1c0;
+inline constexpr std::uint64_t kRecordResult = 0x78;           // u32: 2 or 3 the slot's move has ended by itself
 inline constexpr std::uint64_t kRecordFlags = 0x7c;            // u8
 inline constexpr std::uint8_t kRecordTookRequest = 1u << 1;
 inline constexpr std::uint64_t kActorState = 0x2c;  // u32: 3 made and kept, 4 present (updated), 6 asleep

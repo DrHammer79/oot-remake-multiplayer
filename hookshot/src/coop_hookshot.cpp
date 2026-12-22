@@ -231,6 +231,7 @@
 #include "hos_coop_boss_tiles.h"
 #include "hos_coop_boss_hands.h"  // design-boss-part-targets P6b (patch 0099): Bongo Bongo's hands
 #include "coop_miniboss_fight.h"
+#include "coop_combos_ganon.h"
 #include "hos_coop_recovery.h"    // patch 0103 / patches-v4 0098: an enemy's waits between attacks
 #include "hos_coop_cct_move.h"    // design-boss-rally-0151 P-B (patch 0102 / patches-v4 0093): a boss copy's CCT state
 #include "coop_cct_gate.h"
@@ -5206,6 +5207,66 @@ static void SetTheirItem(std::uint64_t item_object, std::int32_t theirs) {
                             item_object, theirs);
 }
 
+// Ganon's combos (coop_combos_ganon.h): his AI's ask on the main slot, in the game that runs him. For a combo's move
+// `r` becomes the ask for it and `changed` (the request function's w2) says whether it starts.
+CoopCombos::Answer::Do ComboAsk(std::uint64_t bsa, std::int32_t brain, CoopBossNative::Request& r,
+                                std::uint64_t& changed) {
+    namespace a = CoopBossNative::addr;
+    using Do = CoopCombos::Answer::Do;
+    static_assert(std::is_same_v<CoopCombos::Ganon::Table::Request, CoopBossNative::Request>);
+    if (!CoopCombos::Ganon::TheTable().Has(bsa)) {
+        return Do::pass;
+    }
+    const auto ask = CoopBossNative::ActionFromRequest(r);
+    std::int32_t running = 0;
+    std::uint64_t bits = 0, record = 0;
+    std::uint32_t result = 0;
+    if (!ask || ask->slot != 0 || !CoopRuntime::Read(a::ActionVerbAt(bsa, 0), &running, sizeof running) ||
+        !CoopRuntime::Read(a::ActionAttributesAt(bsa, ask->verb), &bits, sizeof bits) ||
+        !CoopRuntime::Read(bsa + a::kBsaActionRecords, &record, sizeof record) || record == 0 ||
+        !CoopRuntime::Read(record + a::kRecordResult, &result, sizeof result)) {
+        return Do::pass;
+    }
+    CoopCombos::Ask what{ask->verb};
+    what.attack = (bits & a::kAttributeAttack) != 0;
+    what.reaction = (bits & a::kAttributeInterrupt) != 0 || ask->verb == CoopNativeGuard::kPreDieVerb;
+    const CoopCombos::Now now{running, result == 2 || result == 3, brain};
+    const auto variation = [](const CoopBossNative::Request& q) {
+        std::uint64_t plug = 0;
+        std::memcpy(&plug, q.data() + a::kReqPlug, sizeof plug);
+        return q[a::kReqHasPlug] != 1
+                   ? std::string()
+                   : CoopBossNative::VariantName([](std::uint64_t at, void* out, std::size_t n) {
+                         return CoopRuntime::Read(at, out, n);
+                     }, plug).value_or("");
+    };
+    auto got = CoopCombos::Ganon::TheTable().On(bsa, what, variation(r), now, r, [&](const CoopBossNative::Request& q) {
+        return variation(q) == CoopCombos::Ganon::kCutBack;
+    });
+    if (got.answer.what != Do::play) {
+        return got.answer.what;
+    }
+    if (got.has_own) {
+        // (asked a while ago: the node that asks now is there for certain)
+        std::copy_n(r.data() + a::kReqNode, sizeof(std::uint64_t), got.own.data() + a::kReqNode);
+        r = got.own;   // the attack as its AI asked for it: its node, variation and places
+        float place = 0.0f;
+        std::memcpy(&place, r.data() + a::kReqPlaces, sizeof place);
+        if (got.at && !std::isnan(place)) {   // (where the one he goes at is now)
+            std::memcpy(r.data() + a::kReqPlaces, got.at->data(), sizeof *got.at);
+        }
+    } else {
+        CoopLiftPlayer::RequestToWait(r);   // (no variation, no place)
+        std::memcpy(r.data() + a::kReqVerb, &got.answer.verb, sizeof got.answer.verb);
+    }
+    std::uint16_t flags = 0;
+    std::memcpy(&flags, r.data() + a::kReqFlags, sizeof flags);
+    flags = static_cast<std::uint16_t>(got.answer.start ? flags | a::kReqStartOver : flags & ~a::kReqStartOver);
+    std::memcpy(r.data() + a::kReqFlags, &flags, sizeof flags);
+    changed = got.answer.start ? 1 : 0;
+    return Do::play;
+}
+
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
         return 0;
@@ -6506,6 +6567,18 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         }
         if (!t.ActionsOn()) {
             return 0;
+        }
+        // Ganon's combos (coop_combos_ganon.h): before the ask is read on, so the copies get what is played.
+        if (!t_own_call && brain && CoopCombos::Ganon::TheTable().Any()) {
+            switch (ComboAsk(x[0], *brain, r, x[2])) {
+            case CoopCombos::Answer::Do::pass: break;
+            case CoopCombos::Answer::Do::busy:
+                x[0] = CoopBossNative::addr::kActionSlotBusy;   // (its node asks again)
+                return 1;
+            case CoopCombos::Answer::Do::play:
+                if (!CoopRuntime::Write(x[1], r.data(), r.size())) return 0;
+                break;
+            }
         }
         // Row 222 part 2: the plug's name, the move's variation ('Ice', a feint, ...), kept by an owner to send.
         std::optional<std::string> plug_name;

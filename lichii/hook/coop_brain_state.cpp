@@ -453,6 +453,12 @@ bool Table::PartsJoin(std::uint64_t actor) const {
     return !e.due && e.mine && e.read_mine && TwoHandOrderOut(e.member.name, *e.mine, *e.read_mine);
 }
 
+std::optional<BrainState> Table::ReadBoard(std::uint64_t actor) const {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    return it == entries_.end() || it->second.member.role != Role::owner ? std::nullopt : it->second.read_mine;
+}
+
 std::optional<BrainState> Table::OwnerBoard(std::uint64_t actor) const {
     std::lock_guard lock(mutex_);
     const auto it = entries_.find(actor);

@@ -427,6 +427,9 @@ inline constexpr std::array kWatchKeys{
 // Bongo's messages").
 inline constexpr std::array kReadKeys{
     MakeKey("Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_ActionEnd", Kind::boolean),
+    // Ganon's second half: both hands broken is taken for his last round, where no combo runs (coop_combos_ganon.h).
+    MakeKey("Enemy_DungeonBoss_Ganon_SecondHalfBattle", "DungeonBossGanon_IsBrokenRightHandWeakPoint", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Ganon_SecondHalfBattle", "DungeonBossGanon_IsBrokenLeftHandWeakPoint", Kind::boolean),
 };
 
 // design-boss-event-flag-0142 phase 0: each boss's own "I ask for a scene" flag, BossCommon.StartEvent's IsRequestEvent
@@ -717,6 +720,9 @@ public:
     // last read; object_state::parts_join in its samples). A copy, one whose old owner's values are still to put in,
     // or one not read yet: false.
     bool PartsJoin(std::uint64_t actor) const;
+
+    // Ours: its read keys (kReadKeys) as last read. A copy, or not read yet: nothing.
+    std::optional<BrainState> ReadBoard(std::uint64_t actor) const;
 
     // Row 287 (fall guard, CoopBossNative::Table::Fall): our boss put back at its fight start is put in its battle
     // move state too (CoopMoveState::BattleState), through the game's own change. False: not ours, no CCT, or no

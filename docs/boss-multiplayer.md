@@ -526,6 +526,38 @@ damage, speed and tells stay the game's. Every number is in `lichii/hook/coop_mi
 - Log: `coop: mini-boss: fight ... waits N% of the game's`. Tests: `tests/lichii/miniboss_scale_test.cpp`. Not yet seen
   in a game.
 
+## Ganon's combos
+
+With "Multiplayer fights" on (docs/protocol.md) and two or more players in the fight, Ganon sometimes adds a second part to an
+attack of his own, in both halves (`lichii/hook/coop_combos_ganon.h`; the idea is deanrather/ootrr's, no code taken):
+
+| Combo | First | The warning | Then |
+|---|---|---|---|
+| Returning blade | BasicAttack | he turns to another player, then stands 1 s (Turn, Wait) | BasicAttack:CutBack at that player |
+| Rush and spin (second half: he has no rush before) | RushAttack | he stands 1 s (Wait) | SpinAttack |
+| Roar and leap | GetAngry (his roar, no hit) | the roar | the JumpAttack his AI asked for |
+
+- **How:** the action request wrap (main+0xc08f0). When the attack has ended by itself (the slot record's result word, 2 or 3)
+  and his AI asks for something calm, that ask is rewritten to the next move until the move has ended. In the opening his asks
+  for an attack are answered "slot busy" (3). Never after an attack that was cut, or when his AI goes on with an attack itself.
+- **Everyone sees the same:** only the owner's game does this, before the ask is recorded, so copies get the moves, warnings
+  too, as any other. Every roll and choice comes before the move is asked for, none inside it.
+- **Under 8 s with its opening** (the server's hold for an attacking boss): it counts as one attack to the opening's end. The
+  owner's game measures his own back swing, spin and leap; a second part is offered only once its length is known and only if the
+  first part, the warning, that length and the opening fit in 235 frames (7.8 s). After a roar that took too long: no leap.
+- After each: he stands 2 s (Wait) and asks for no attack. One combo in 20 s at most, never the same twice in a row.
+- **The other player** is the nearest one who is up, within 15 m and in front of him, never the one he is after; nobody fits:
+  the same player again. The boss aim sets him in slot 0 at once (`Pick::close`) and keeps him there to the end of the swing.
+- **CutBack** is played from his own last ask for it, so the blade is offered only once he has shown it himself, and only while
+  the ask's variation still reads "CutBack".
+- **None** while a fire ring is up (`coop_boss_one_at_a_time.h`; a ring in turn waits for a combo and its opening), in an
+  event, or in his last round. The last round is taken to be: both hands broken in the second half (its blackboard, read only);
+  not readable: no combo there, and the log says so.
+- A hit, a stun, a scene or another state of mind ends a combo at once; the second part does not come late. A new owner starts
+  with the 20 s rest.
+- Log: `coop: combo: ... : returning blade`, `coop: combo: Ganon's hands: ...`. Tests: `tests/lichii/combos_ganon_test.cpp`.
+  Not yet seen in a game.
+
 ## Boss target steer, phase 0 proof (design-boss-target-steer-0142, 2026-12-12)
 
 Read only; nothing is set. The boss owner's game logs `coop: boss aim:` lines (`CoopBoss::AimFrame`,
