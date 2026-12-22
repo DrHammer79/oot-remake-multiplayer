@@ -3378,10 +3378,11 @@ namespace {
 const fs::path kLayouts = fs::path("UI") / "Layout2Archive" / "Common.Product.100.Nin_Ounce_NVN2.blarc.zs";
 
 // The kit's merge of the winner's layout archive: its own copy kept, and the stamp naming the file as it is now.
-void MarkLayouts(const fs::path& mods, const std::string& mod) {
+void MarkLayouts(const fs::path& mods, const std::string& mod, const std::string& more = "") {
     Put(mods / mod / "_coop-archives" / kLayouts, "the mod's own copy");
     fs::path stamp = fs::path("_coop-archives") / kLayouts;
-    PutKeptStamp(mods / mod, stamp += ".txt", "coop-archive 1", kLayouts);
+    PutKeptStamp(mods / mod, stamp += ".txt", "coop-members 7", kLayouts);
+    Put(mods / mod / stamp, Get(mods / mod / stamp) + more);
 }
 }  // namespace
 
@@ -3441,6 +3442,14 @@ TEST_CASE("rando: a - menu without co-op's tabs where they should be holds the C
     using Order = std::vector<std::string>;
     using Code = CharactersCode;
     const Order pack_last{pack}, charsel_last{pack, "OoT Character Select"};
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack));   // (a pack that does not say it has the tabs)
+    Put(w.mods / kPackFolder / "coop_puppet.json", "{\"pause_menu\": [\"x\"], \"minus_tabs\": false}");
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack));   // (made without the tab)
+    Put(w.mods / kPackFolder / "coop_puppet.json", "{\n \"minus_tabs\": true,\n \"coop_screen\": false}");
+    CHECK(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack) == std::optional<std::string>(pack));
+    MarkLayouts(w.mods, kPackFolder);   // (merged by the kit over the pack, its strip edit failed: the stamp counts)
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack));
+    MarkLayouts(w.mods, kPackFolder, "fit x 1\ntabs co-op\n");
     CHECK(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack) == std::optional<std::string>(pack));
     CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::none));
     // His own copy, not merged (the game started without the kit): no tabs of ours expected, his page works.
@@ -3459,8 +3468,12 @@ TEST_CASE("rando: a - menu without co-op's tabs where they should be holds the C
         CHECK_FALSE(rando.StripWithoutOurs());   // (once)
     };
     run(false);
-    // Merged by the kit, so ours are in it; the game showing none reads some other file (a seed that loads last).
-    MarkLayouts(w.mods, "OoT Character Select");
+    // Merged by the kit without our tabs (the pack off or without the tab, or a strip edit that failed): not held.
+    MarkLayouts(w.mods, "OoT Character Select", "fit x 1\n");
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &charsel_last, Code::character_select));
+    run(false);
+    // Merged with ours in it; the game showing none reads some other file (a seed that loads last).
+    MarkLayouts(w.mods, "OoT Character Select", "fit x 1\ntabs co-op\n");
     CHECK(LayoutsWithOurs(w.mods, {}, &charsel_last, Code::character_select) ==
           std::optional<std::string>("OoT Character Select"));
     run(true);

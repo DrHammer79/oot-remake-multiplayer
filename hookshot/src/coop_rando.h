@@ -400,8 +400,10 @@ enum class CharactersCode { none, character_select, pack };  // whose Characters
 std::optional<std::string> OutsideLayouts(const std::filesystem::path& mods_root,
                                           const std::vector<CoopMods::Row>& rows,
                                           const std::vector<std::string>* indexed, CharactersCode code);
-// The mod (or the pack) whose layout archive should win with co-op's own - menu tabs in it: the pack's, or one the kit
-// merged. None when another mod's own copy wins, or no Characters code is in the game. When the - menu then opens
+// The mod (or the pack) whose layout archive should win with co-op's own - menu tabs in it: one the kit merged whose
+// stamp says so (`tabs co-op`), or the pack's own when its coop_puppet.json does ("minus_tabs"). None when another mod's
+// own copy wins, when the tabs are not known to be in it (the pack off or made without them, a strip edit that failed,
+// an older kit), or when no Characters code is in the game. When the - menu then opens
 // without those tabs, the game reads another file than this order says (Rando::StripWithoutOurs).
 std::optional<std::string> LayoutsWithOurs(const std::filesystem::path& mods_root,
                                            const std::vector<CoopMods::Row>& rows,

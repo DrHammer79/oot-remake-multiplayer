@@ -111,7 +111,7 @@ MEMBERS_KEEP = "_coop-archives"   # a mod's own copies of archives the pack's me
 # of each (carry_layouts: an OOTRR nightly seed's Flair over Character Select's strip header): a kit merged before
 # served the seed's strip without his header (the - menu's tab names gone, the Characters tab soft-locked), so it
 # re-merges once from its kept copies)
-MEMBERS_HEAD = "coop-members 6"
+MEMBERS_HEAD = "coop-members 7"
 # Row 356: the game's layout category table (which archive holds each layout). The pack adds co-op's chat window
 # (coop_talk.py: CoopTalk_00 under Common); the Character Select mod ships his own copy (his four layouts under
 # Common) and wins it, so the game never loaded CoopTalk_00 and chat stayed on the banner. merge_members merges it like
@@ -1059,10 +1059,25 @@ def rows_stamp(root, table_path, pack_table, out_line=None, more=()):
         f"in {file_line(root, t)}\n" for t in ins) + f"rule {ROWS_RULE}\n"
 
 
+# In the stamp of a merged Common layout archive: co-op's own tabs are in the - menu's strip written there (tabs_line).
+# The game holds its Characters page when the menu opens without them (coop_rando.cpp LayoutsWithOurs); a stamp without
+# this line promises none (the pack off or made without the tab, or its strip edit failed), so the page is not held.
+STAMP_TABS = "tabs co-op"
+
+
+def tabs_line(rel, entries):
+    """STAMP_TABS as a stamp's line when every copy of the strip in entries ([(member, bytes)]) has the tabs, or ""."""
+    if rel != pause_menu.COMMON_ARCHIVE:
+        return ""
+    strips = [d for n, d in entries if n == pause_menu.OVERLAY_LAYOUT]
+    return STAMP_TABS + "\n" if strips and all(pause_menu.has_tabs(d) for d in strips) else ""
+
+
 def stamp_holds(old, head):
-    """A stamp written for exactly these files: the head, then nothing but its fit line."""
+    """A stamp written for exactly these files: the head, then nothing but its fit and tabs lines."""
     old = without_prev(old)
-    return old is not None and old.startswith(head) and (old == head or old[len(head):].startswith("fit "))
+    return old is not None and old.startswith(head) and (
+        old == head or old[len(head):].startswith(("fit ", STAMP_TABS + "\n")))
 
 
 def same(a, b):
@@ -1462,8 +1477,8 @@ def _merge_members(root, romfs, say=print):
     changed from the game's own archive (romfs) where the winner left that member as the game has it; a member both
     changed gets the pack's edit made on the mod's copy (pack_edit), whichever of the two wins (fix-map-tab-missing-0142:
     the pack winning too), else stays the winner's and is named. Its own copy is kept in
-    `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 6` / `out <the file written>` / `in <the pack's
-    copy>` / `fit <size path> <size>`), so the next start merges again only when one of them changed, from the kept
+    `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 7` / `out <the file written>` / `in <the pack's
+    copy>` / `fit <size path> <size>` / STAMP_TABS), so the next start merges again only when one of them changed, from the kept
     copy; --undo puts it back. Needs the game's romfs (to tell which member changed); without it nothing is merged.
     Texture archives two mods ship go to merge_textures_one (TEXTURES_NOTE), kept and stamped in the same place.
 
@@ -1633,10 +1648,10 @@ def add_snail_keys(entries):
     return out, changed
 
 
-def pack_edit(rel, name, theirs, ours=None):
+def pack_edit(rel, name, theirs, ours=None, pack=()):
     """The pack's own change of member `name` of archive `rel` made again on the winner's copies (theirs: {name:
     [bytes]}), when both changed it: [bytes] or None (no such edit: the winner's is kept). `ours`: the pack's own
-    copies of that member ([bytes], or None). 0.11.9, lane R1: Character
+    copies of that member ([bytes], or None). `pack`: the names of all the pack's members. 0.11.9, lane R1: Character
     Select and the pack both change MenuOverlay_00.buil (the - menu's strip); keeping his alone lost co-op's tabs. The
     pause menu's layouts get pause_menu's edits on his copy (his panes kept, ours added); a message file gets co-op's
     labels (strings/<language>) added to his. Raises ui_pack.UiPackError (or the parsers' errors) when it cannot.
@@ -1680,7 +1695,10 @@ def pack_edit(rel, name, theirs, ours=None):
             edit = lambda d: pause_menu.frame_layout(d, pages[0], controllers[0])
         elif name == party_hud.LAYOUT:
             # (a seed with panes of its own on the HUD: the other players' hearts go on its copy)
-            edit = party_hud.add_party
+            # (the health bars show a layout of the pack's own, party_hud.RED_BAR: only with a pack that has it. A
+            # party_hud without RED_BAR adds no bars)
+            bar = getattr(party_hud, "RED_BAR", None)
+            edit = party_hud.add_party if bar is None else (lambda d: party_hud.add_party(d, bar + ".buil" in pack))
         else:
             return None
         return [edit(d) for d in theirs[name]]
@@ -2400,8 +2418,10 @@ def find_moved(game, lo, hi, data):
 def carry_in_place(game, mod, target):
     """target (bytes) with what `mod` changed in place from `game` (same size: every changed run of bytes) made again on
     it, each run where the game's bytes around it are found exactly once in target, as they are or with the offsets
-    among them moved (find_moved: a layout that grew has its strings further on); None when mod's size is not the
-    game's, or a run is not found exactly once (nothing guessed)."""
+    among them moved (find_moved: a layout that grew has its strings further on). Only the bytes mod changed are written: an
+    offset between two of them stays as target has it. None (nothing guessed) when mod's size is not the game's, a run is
+    not found exactly once, or mod changed an offset itself: one that moved in target, or, target another size, one now
+    naming another place."""
     if len(game) != len(mod):
         return None
     runs = []
@@ -2416,7 +2436,17 @@ def carry_in_place(game, mod, target):
         at = _place_of(game, a, b, src)
         if at is None:
             return None
-        out[at:at + b - a] = mod[a:b]
+        for w in range(a & ~7, min(b, len(game) - 7), 8):
+            (was,), (now,) = struct.unpack_from("<Q", game, w), struct.unpack_from("<Q", mod, w)
+            if now == was:
+                continue
+            if struct.unpack_from("<Q", src, at + w - a)[0] != was:
+                return None   # (moved in target: where mod's own value would be there is not known)
+            if len(src) != len(game) and all(LAYOUT_OFFSETS <= v < len(game) for v in (was, now)):
+                return None   # (what it names now may have moved)
+        for i in range(a, b):
+            if game[i] != mod[i]:
+                out[at + i - a] = mod[i]
     return bytes(out)
 
 
@@ -2627,6 +2657,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
             their_data = read_named(codec, file, mod_label(root, file, who.get(mod_path, "a mod's")))
             lengths.append((mod_path, len(their_data)))
         loaded.append((mod_path, _members(their_data)[0]))
+    pack_has = theirs if pack_wins else next((m for p, m in loaded if p == pack_path), {})
     # fix-owner-pause-tabs-invisible-softlock-0152: a layout two mods other than the pack both changed (an OOTRR
     # nightly seed's Flair panes in MenuOverlay_00 and Character Select's header there): one copy with the changes of
     # each (combine_layouts), else Character Select's when he is one of them (his code needs his strip), else as before.
@@ -2643,7 +2674,8 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                     made = None
                     if pack_wins:   # (co-op's part made on the combined copy, as on one mod's: made_under below)
                         try:
-                            made = pack_edit(rel, name, {**games, **theirs, **take, name: datas}, theirs.get(name))
+                            made = pack_edit(rel, name, {**games, **theirs, **take, name: datas}, theirs.get(name),
+                                             pack_has)
                         except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
                             say(f"Menus: co-op's {name} could not be made on the mods' ({e}).")
                         if made is not None:
@@ -2674,7 +2706,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                 # was kept: Character Select's - menu strip without co-op's tabs, even after the kit's start.
                 made = None
                 try:
-                    made = pack_edit(rel, name, {**games, **theirs, **take}, datas)
+                    made = pack_edit(rel, name, {**games, **theirs, **take}, datas, pack_has)
                 except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
                     say(f"Menus: co-op's {name} could not be made on {win_name}'s ({e}).")
                 if made is not None:
@@ -2696,7 +2728,8 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                     # Map once his Characters tab fills slot 0) lost, the pack's strip served alone. The pack's edit is
                     # made on this mod's copy, as when the mod wins (the nearer mod's first: the loop's order).
                     try:
-                        made = pack_edit(rel, name, {**games, **theirs, **take, name: datas}, theirs[name])
+                        made = pack_edit(rel, name, {**games, **theirs, **take, name: datas}, theirs[name],
+                                         pack_has)
                     except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
                         say(f"Menus: co-op's {name} could not be made on {names_of.get(mod_path, 'the other mod')}'s "
                             f"({e}).")
@@ -2706,7 +2739,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                         continue
                 if mod_path == pack_path:   # (the pack's change made again on the winner's: both kept)
                     try:
-                        made = pack_edit(rel, name, {**games, **theirs}, datas)
+                        made = pack_edit(rel, name, {**games, **theirs}, datas, pack_has)
                     except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
                         say(f"Menus: co-op's {name} could not be made on {win_name}'s ({e}).")
                 if made is not None:
@@ -2779,7 +2812,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     stamp = f"{MEMBERS_HEAD}\nout {rel_out} {len(data)} {fnv64_bytes(data)}\n{ins}"
     if need:
         stamp += f"fit {key} {need}\n"
-    stamp += prev_line(root, path, ours)
+    stamp += tabs_line(rel, out) + prev_line(root, path, ours)
     write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_rows_one)
     write_atomic(path, data)
     own_file = own_pack_file(pack_file, orig_path, pack_wins)   # (the kept copy exists now)
