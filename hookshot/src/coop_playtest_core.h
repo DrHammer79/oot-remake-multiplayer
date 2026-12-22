@@ -228,6 +228,10 @@ class EnumValues {
 // flag.
 std::string EnumHashRefusal(const EnumValues& known, std::string_view name, std::string_view value);
 
+// Why `flag` cannot write this: `kind` is what the game holds under the name (flag_read's kind), `number` whether the
+// value is a number. Empty: it can. The write itself only logs "unknown", and the reply said done.
+std::string FlagSetRefusal(std::string_view name, std::string_view kind, bool number);
+
 // The commands that change the game and reach the wire: act, warp, flag and give. state, dump, shot, input, step, pause,
 // resume and flag_read are not gated (flag_read writes nothing; it exists only where the bridge does: a play-test build
 // with LICHII_COOP_PLAYTEST_PORT set).
@@ -344,7 +348,10 @@ TeleportWait ReadTeleport(const CoopModJson::Value& reply, std::string_view scen
 // Whether Link is in `scene` now: `status`'s map is the scene (any case; a `_Child` or `_Adult` ending names the age too,
 // the map may not carry it: not seen in a game yet, so either spelling counts) and its fresh snapshot says no event and
 // no load.
-bool WarpArrived(const CoopModJson::Value* status, std::string_view scene);
+// `in_event`: Link is there and loaded but an event still runs (a boss stage opens on its intro or a talk that needs
+// presses; the warp answers then, it does not time out).
+bool WarpArrived(const CoopModJson::Value* status, std::string_view scene, bool in_event = false);
+inline constexpr int kWarpEventSteps = 60;   // that many steps of 10 frames in the event before the warp answers so
 
 // The `world` member of `state` (docs/playtest.md): the actors near our Link from the object walk's last snapshot.
 // "" (no member) when the snapshot switch is off, so the old reply stays byte for byte the same. `now_frame` is the

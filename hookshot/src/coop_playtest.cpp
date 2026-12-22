@@ -705,12 +705,21 @@ std::string Handle(const Request& r) {
                 wait_for = wait.wait_for;
             }
         }
-        // Frames run (in steps of 10, held between them) until Link is in that scene with no event or load.
+        // Frames run (in steps of 10, held between them) until Link is in that scene with no event or load. A scene
+        // that was loaded again and opens on an event of its own answers too, with `event` true.
+        const std::string from = now ? now->Text("map").value_or("") : std::string();
+        bool left = false;
+        int in_event = 0;
+        const char* via = plan.route == WarpRoute::event ? "event" : plan.route == WarpRoute::map_event ? "map_event" : "teleport";
         while (std::chrono::steady_clock::now() < until) {
             if (!gate.Step(10, kHoldWait)) return fail("timeout", "the frames did not run in time");
             auto s = LinkStatus();
-            if (s && WarpArrived(&*s, wait_for)) {
-                return ok("\"arrived\":true,\"map\":" + Quote(wait_for) + ",\"via\":" + Quote(plan.route == WarpRoute::event ? "event" : plan.route == WarpRoute::map_event ? "map_event" : "teleport") +
+            left = left || !s || (!WarpArrived(&*s, from) && !WarpArrived(&*s, from, true));   // a load, or another map
+            const bool there = s && WarpArrived(&*s, wait_for);
+            in_event = left && s && WarpArrived(&*s, wait_for, true) ? in_event + 1 : 0;
+            if (there || in_event >= kWarpEventSteps) {
+                const std::string event = there ? "" : ",\"event\":true,\"note\":\"an event runs there (a boss intro or a talk): press A or B until `event` is false\"";
+                return ok("\"arrived\":true,\"map\":" + Quote(wait_for) + ",\"via\":" + Quote(via) + event +
                           ",\"state\":" + StateObject(false, std::move(s)));
             }
         }
@@ -751,6 +760,11 @@ std::string Handle(const Request& r) {
         if (!number && r.value.size() > 1 && r.value[0] == '0' && (r.value[1] == 'x' || r.value[1] == 'X')) {
             return fail("bad_request", EnumHashRefusal(g_enum_values, r.name, r.value));
         }
+        std::string kind;
+        if (!gate.RunHeld([&] { kind = CoopTestInput::ReadFlag(*g_system, r.name).kind; }, kHoldWait)) {
+            return fail("timeout", "the game was not held in time");
+        }
+        if (const std::string why = FlagSetRefusal(r.name, kind, number); !why.empty()) return fail("failed", why);
         const auto was = CoopTestInput::FlagInt(*g_system, r.name);
         const std::string line = (number ? "setflag " : "setenum ") + r.name + " " + r.value;
         if (!played(line, error)) return fail("failed", error);

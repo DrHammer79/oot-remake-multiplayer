@@ -1288,6 +1288,8 @@ TEST_CASE("playtest: warp arrived needs the scene, no event, no load and a fresh
     CHECK_FALSE(WarpArrived(&loading, "KokiriForest"));
     const auto event = Status(Snap(999, true), 1000, "\"KokiriForest\"");
     CHECK_FALSE(WarpArrived(&event, "KokiriForest"));
+    CHECK(WarpArrived(&event, "KokiriForest", true));   // there, but on its own event (a boss intro, a talk)
+    CHECK_FALSE(WarpArrived(&loading, "KokiriForest", true));
     const auto old = Status(Snap(100), 5000, "\"KokiriForest\"");
     CHECK_FALSE(WarpArrived(&old, "KokiriForest"));        // an old snapshot's event/loading say nothing now
     CHECK_FALSE(WarpArrived(nullptr, "KokiriForest"));
@@ -1305,4 +1307,14 @@ TEST_CASE("playtest: a give or flag write the game's frames put back is said at 
     CHECK(two.find("A written 1") != std::string::npos);
     CHECK(two.find("B written") == std::string::npos);
     CHECK(two.find("; C written 6") != std::string::npos);
+}
+
+TEST_CASE("playtest: flag refuses what it cannot write instead of answering done") {
+    CHECK(FlagSetRefusal("PlayerStatus.Life", "int", true).empty());
+    CHECK(FlagSetRefusal("IsGet.Item_Hammer", "bool", true).empty());
+    CHECK(FlagSetRefusal("Q.Step", "enum", false).empty());
+    CHECK(FlagSetRefusal("Q.Step", "enum", true).find("value's name") != std::string::npos);
+    CHECK(FlagSetRefusal("PlayerStatus.EquipArmor", "unknown", false).find("`wear`") != std::string::npos);
+    CHECK(FlagSetRefusal("A.Count", "uint", true).find("cannot write") != std::string::npos);
+    CHECK_FALSE(FlagSetRefusal("A.Bool", "bool", false).empty());
 }
