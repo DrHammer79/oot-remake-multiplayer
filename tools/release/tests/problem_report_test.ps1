@@ -228,6 +228,10 @@ Check (Test-ProblemLine '[hos host] coop: labels: label_set refused: a slot is 0
 Check (-not (Test-ProblemLine '[hos host] coop: bosses: a boss copy''s CCT move state has one writer, its owner (wrap 63, patch 0102 / patches-v4 0093): its own asks refused')) 'cct writer: the gate on is routine'
 Check (-not $script:ProblemRoutineRx.IsMatch('[hos host] coop: bosses: a boss copy''s CCT move state wrapped, off by LICHII_COOP_CCT_GATE: its own asks run')) 'cct writer: the routine rule leaves the gate off by env alone'
 Check (-not $script:ProblemRoutineRx.IsMatch('[hos host] coop: bosses: a boss copy''s CCT move state not wrapped in this hookshot.exe: its own asks run (put back each frame)')) 'cct writer: the routine rule leaves the change not wrapped alone'
+# tooling-problem-filter-gear-retry-0152
+$gear = '[hos host] coop: puppet: P2 wears ocarina holder ''ItemOcarina'' (returned 0): refused, its slot holds nothing; not worn, '
+Check (-not (Test-ProblemLine ($gear + 'asked again in 500 ms (try 1 of 3)'))) 'gear retry is routine'
+Check (Test-ProblemLine ($gear + 'given up after 3 tries (asked anew after a park or when their gear changes)')) 'gear given up stays a problem'
 # quiet-cutscene-theirs-0152
 Check (-not (Test-ProblemLine '[hos host] coop: cutscene: our game started the story cutscene spot00_demo01, which player 2 started here earlier (held for us): theirs, not sent')) 'cutscene theirs: the designed keep is routine'
 Check (Test-ProblemLine '[hos host] coop: cutscene: our game started the story cutscene spot00_demo01, which player 2 started here earlier (held for us): could not be sent') 'cutscene theirs: near miss stays a problem'
@@ -306,6 +310,14 @@ $boss = @($run.Events.Values | Where-Object { $_.Line -match 'giving up' })
 Check ($boss.Count -eq 1 -and $boss[0].Count -eq 2) 'the same problem twice is one problem counted twice'
 Check ((Get-ProblemFingerprint '[a] coop: x could not load slot 3 from <lan-1> after 12 ms') -eq
        (Get-ProblemFingerprint '[b] coop: x could not load slot 5 from <lan-2> after 40 ms')) 'a fingerprint ignores numbers and which address'
+# design-boss-takeover-stuck-0153 P0: the stuck take-over line's "; plan ..." is no kind of its own
+$tsHead = "coop: bosses: Enemy_DungeonBoss_Volvagia: take-over stuck: restarted ('DownDamage' 180 frames in one place with no hit, 3 s after it was made ours"
+$tsTail = '): its AI chooses again from its root (1 of 2)'
+foreach ($p in '; plan hit, 0 late, handed in same, held from 0 s, brain ? owner 4, attacking ?',
+               "; plan rechoose, 0 late, handed in 'Fly_Loop', held from 2 s, brain 7 owner 4, attacking 1") {
+    Check ((Get-ProblemFingerprint ($tsHead + $p + $tsTail)) -eq (Get-ProblemFingerprint ($tsHead + $tsTail))) 'a stuck take-over is one kind whatever its plan'
+    Check (-not (Test-ProblemHasAddress ($tsHead + $p + $tsTail))) 'a stuck take-over line is no address'
+}
 
 # Players' names: <name> where the module writes one, and wherever a known name comes up later
 Check ($all -notmatch 'Mido|Saria|Ruto') 'no player name is left in what is reported'
