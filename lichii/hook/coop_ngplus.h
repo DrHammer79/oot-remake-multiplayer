@@ -39,6 +39,9 @@
 namespace CoopHook {
 class EmulatorMemory;
 }
+namespace coop::host {
+class Session;
+}
 
 namespace CoopNgPlus {
 
@@ -120,7 +123,28 @@ std::optional<std::int32_t> HeartsToGive(const Give& g);
 // empty (the key cleared) at 0. Nothing: no change.
 std::optional<std::vector<std::uint8_t>> SayLevel(std::uint8_t& said, std::uint8_t level);
 
+// Whose level counts where this game plays (design-ngplus-dedicated-0153).
+enum class Where : std::uint8_t {
+    alone,    // our own: the game itself applies it
+    host,     // ours, for everyone: this game holds the host's powers
+    guest,    // the host's
+    no_host,  // nobody's: a server with no hosting game (the official public game)
+};
+Where WhereNow(bool connected, bool hosts_rules, bool no_host);
+// What the chat and the Settings page's note say where our level does not count; empty when it does, and at level 0.
+std::string WhereLine(Where where, int level);
+// The line to say now, once for each connection and each change of place or level. `told`: what was said last (nothing
+// after a new connection), then moved.
+struct Told {
+    Where where = Where::alone;
+    std::uint8_t level = 0;
+    bool operator==(const Told&) const = default;
+};
+std::string LineToSay(std::optional<Told>& told, Told now);
+
 // Any thread.
+// Where this game plays, as the last frame read it.
+Where Here();
 std::uint8_t Level();
 std::uint8_t Unlocked();
 std::int32_t Hearts();
@@ -129,8 +153,8 @@ bool SetLevel(int level);
 
 // The hook's thread, each frame (alone and in a session, also during loads): Ganon's death, and the hearts while a
 // level is on. `in_game`: our Link is in the scene. `may_give`: alone, or this game hosts the session. `title`: the
-// title screen is up (CoopSave::TitleUp): the next file is another one.
-void Frame(CoopHook::EmulatorMemory& memory, bool in_game, bool may_give, bool title);
+// title screen is up (CoopSave::TitleUp): the next file is another one. `session`: null when not connected.
+void Frame(CoopHook::EmulatorMemory& memory, bool in_game, bool may_give, bool title, coop::host::Session* session);
 
 // Chat lines ("New Game+ 1 unlocked ...").
 std::vector<std::string> TakeLines();

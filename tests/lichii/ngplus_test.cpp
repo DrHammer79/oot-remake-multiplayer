@@ -186,3 +186,33 @@ TEST_CASE("ngplus: our level goes out as one byte when it changes, off clears th
   CHECK(SayLevel(said, 0) == std::vector<std::uint8_t>{});
   CHECK_FALSE(SayLevel(said, 0));
 }
+
+TEST_CASE("ngplus: whose level counts: ours alone or hosting, the host's as a guest, nobody's with no host") {
+  using CoopNgPlus::Where;
+  using CoopNgPlus::WhereLine;
+  using CoopNgPlus::WhereNow;
+  CHECK(WhereNow(false, false, false) == Where::alone);
+  CHECK(WhereNow(true, true, false) == Where::host);
+  CHECK(WhereNow(true, false, false) == Where::guest);
+  CHECK(WhereNow(true, false, true) == Where::no_host);
+  for (const Where w : {Where::alone, Where::host, Where::guest, Where::no_host}) CHECK(WhereLine(w, 0).empty());
+  CHECK(WhereLine(Where::alone, 3).empty());
+  CHECK(WhereLine(Where::host, 3).empty());
+  CHECK(WhereLine(Where::guest, 3) == "New Game+: the host's level counts here, not your 3.");
+  CHECK(WhereLine(Where::no_host, 1) ==
+        "New Game+ 1 does not count on this server (it has no host): enemies stay as the server sets them.");
+}
+
+TEST_CASE("ngplus: that our level does not count is said once a connection, and when the level changes") {
+  using CoopNgPlus::LineToSay;
+  using CoopNgPlus::Told;
+  using CoopNgPlus::Where;
+  std::optional<Told> told;
+  CHECK_FALSE(LineToSay(told, {Where::no_host, 1}).empty());
+  CHECK(LineToSay(told, {Where::no_host, 1}).empty());
+  CHECK_FALSE(LineToSay(told, {Where::no_host, 2}).empty());
+  CHECK(LineToSay(told, {Where::no_host, 0}).empty());  // off: nothing to say
+  told.reset();                                         // a new connection
+  CHECK_FALSE(LineToSay(told, {Where::guest, 2}).empty());
+  CHECK(LineToSay(told, {Where::host, 2}).empty());     // the host left and we host now: it counts
+}
