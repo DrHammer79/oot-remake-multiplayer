@@ -76,6 +76,10 @@ int GameSdlMajor();
 using SdlCopyFn = std::optional<bool> (*)(const std::string& text);
 void SetSdlCopyForTest(SdlCopyFn fn);
 
+// Tests: the clock a tool's time is judged by, in ms (nullptr: the steady clock again; the game never sets it).
+using ClockMsFn = long long (*)();
+void SetClockForTest(ClockMsFn fn);
+
 // While one lives, the calling thread is SDL's own: the game window's event loop, where Longshot hands the module
 // its keys (hos_coop_key / hos_coop_char) on Linux. SDL's clipboard is read only there (SDL wants the window's
 // thread): there Paste tries SDL first. Nested ones are fine.

@@ -288,7 +288,7 @@ void EnetServer::drop_now(ENetPeer* peer, enet_uint32 code, const std::string& w
   } else {
     enet_peer_reset(peer);
   }
-  session_.disconnected(id, now_us(), link);
+  session_.disconnected(id, now_us(), link, net::is_drop_code(code));
   apply_actions();
 }
 
@@ -358,10 +358,11 @@ void EnetServer::handle(const ENetEvent& event) {
         // After what it sent before it left; nothing more goes to it.
         held_.drop_if([id](const Held& h) { return h.id == id && h.kind >= Held::Kind::send; });
         delay_.forget(out_lane(id));
-        held_.push((std::max)(now_us(), delay_.last(in_lane(id))), Held{Held::Kind::leave, id, 0, {}, std::move(link)});
+        held_.push((std::max)(now_us(), delay_.last(in_lane(id))),
+                   Held{Held::Kind::leave, id, 0, {}, std::move(link), 0, net::is_drop_code(event.data)});
         break;
       }
-      session_.disconnected(id, now_us(), link);
+      session_.disconnected(id, now_us(), link, net::is_drop_code(event.data));
       break;
     }
     case ENET_EVENT_TYPE_NONE:
@@ -526,7 +527,7 @@ void EnetServer::release_held() {
       case Held::Kind::leave:
         delay_.forget(in_lane(h.id));
         ciphers_.erase(h.id);
-        session_.disconnected(h.id, now_us(), h.link);
+        session_.disconnected(h.id, now_us(), h.link, h.drop);
         apply_actions();
         break;
       case Held::Kind::send:

@@ -178,7 +178,8 @@ Orders Loadout::Step(std::uint64_t now_ms, const Hold& hold, const std::optional
         return out;  // (a held wave's gift waits; a Heart Vessel never fills a downed Link)
     }
     // Heart Vessel: what is in force follows the level (filled on the pick), and goes when the row goes.
-    if (v && m.vessel_quarters != vessel_target_) {
+    // (more hearts wait while down but not out holds our Link: it puts his life back; hearts taken back do not wait)
+    if (v && m.vessel_quarters != vessel_target_ && !(hold.no_hearts && m.vessel_quarters > vessel_target_)) {
         if (m.vessel_quarters > vessel_target_) {
             const std::int32_t add = std::clamp(m.vessel_quarters - vessel_target_, 0, kMostQuarters - v->max);
             v->max += add;
