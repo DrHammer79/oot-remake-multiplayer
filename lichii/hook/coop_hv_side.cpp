@@ -153,6 +153,13 @@ proto::HvSide Book::SideOf(std::uint8_t player) const {
     return Valid(player) ? sides_[player] : proto::HvSide::hero;
 }
 
+std::uint8_t Book::Left(std::uint8_t player) const {
+    for (const proto::RoundEntry& e : round_.players) {
+        if (e.player == player) return e.left;
+    }
+    return 0;
+}
+
 std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t self, const Names& name) {
     std::vector<std::string> lines;
     std::array<proto::HvSide, proto::kMaxPlayers + 1> now{};
