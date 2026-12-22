@@ -223,6 +223,12 @@ TEST_CASE("rogue make: the others' circling copies share few places, each player
     CHECK(few[3].count == 3);  // its place on the whole circle, whatever is cut
     CHECK(re::CircleCopies({}, 4).empty());
     CHECK(re::CircleCopies(circles, 0).empty());
+    // beside our own Runner's: never over kCapAll together (the wave's enemies need the director's other places)
+    CHECK(re::OthersRoom(0) == re::kOthersMost);
+    CHECK(re::OthersRoom(8) == 4);
+    CHECK(re::OthersRoom(10) == 2);
+    CHECK(re::OthersRoom(12) == 0);
+    CHECK(re::OthersRoom(99) == 0);
 }
 
 TEST_CASE("rogue make: the circles turn by the session's clock, steady against its small moves") {

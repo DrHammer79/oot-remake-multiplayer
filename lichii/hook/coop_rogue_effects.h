@@ -219,8 +219,12 @@ struct CircleCopy {
     std::uint32_t k = 0;
     std::uint32_t count = 0;
 };
-// The director's 16 long-lived places less our own Runner's kCapAll.
 inline constexpr std::size_t kOthersMost = 4;
+// How many of them may be there beside our own Runner's 'own' actors: all together within kCapAll, so the director's
+// other long-lived places stay free for the wave's enemies and the drops (a look never keeps an enemy from being made).
+constexpr std::size_t OthersRoom(std::size_t own) {
+    return std::min(kOthersMost, kCapAll - std::min(own, kCapAll));
+}
 std::vector<CircleCopy> CircleCopies(const std::vector<Circle>& circles, std::size_t most);
 // P2 moving_only: the fire's centre moved from 'before' to 'now' this frame: along the ground at least kMovedLeastM
 // (Link standing still is not), at most kMovedMostM (a warp or a load is not).
