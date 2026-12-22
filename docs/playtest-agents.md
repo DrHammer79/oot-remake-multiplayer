@@ -101,7 +101,7 @@ tool has no row here: add the row with the tool.
 | drop a player out, bring one back, stop the server, add a third player | `quit_game`, `relaunch`, `server`, `client` |
 | send one of Longshot's own control requests | `longshot` |
 
-Known faults: `push` (grab, pull, steps) is not yet run in a game, only against the fake one. Changed and not
+Known faults: changed and not
 yet run in a game: `arrive`'s boss life step, `compare` with a boss in the room, `wait` seeing a received chat
 (the log line `chat line received`) and `preset` in `oot-pair` with no `player`; if one fails, read the life or
 the actors with `look` on both, take a picture for chat, and set one player at a time.

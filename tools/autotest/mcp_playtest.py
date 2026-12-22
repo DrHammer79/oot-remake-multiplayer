@@ -452,7 +452,8 @@ MOVE_TOOLS = [
          "up": {"type": "boolean"}, "to_y": {"type": "number"}, "face_x": {"type": "number"},
          "face_z": {"type": "number"}, "max_frames": {"type": "integer", "minimum": 8, "maximum": kit_move.MAX_FRAMES}}}},
     {"name": "push", "description": "Grab a block (`id` + `name` from get_world) and push it, or `pull` it, "
-     "`distance_m` metres or `steps` (0.75 m each) along world yaw `yaw`, the way the block goes (0 = +z, 90 = +x; "
+     "`distance_m` metres or `steps` (each asks 0.75 m; the game moves a block by its own step, e.g. 1.5 m for the Deku "
+     "Tree basement block, so read `moved_m`) along world yaw `yaw`, the way the block goes (0 = +z, 90 = +x; "
      "none: the compass way nearest to Link's side of it, away from him, or toward him with `pull`; give it for a block "
      "not square to the compass). Link walks to the face, "
      "steps onto its middle line (the game offers Grab only within about 0.1 m of it, feet 0 to 0.25 m above the "
