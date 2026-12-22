@@ -163,6 +163,7 @@
 #include "coop_puppet_own.h"
 #include "coop_ride.h"
 #include "coop_ride_start.h"
+#include "coop_enemy_base.h"  // design-enhanced-enemies-shared 5
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_rogue_effects_game.h"
@@ -873,6 +874,10 @@ public:
         // reload, and a copy another game still has loaded goes (CoopPickups::IsOneTime). Row 471: + gold twins.
         CoopPickups::SetOneTime({});
         CoopChests::SetSeedOpened({});
+        // design-enhanced-enemies-shared 5: a seed's custom enemies by their bases (the kit's start lists them).
+        if (const std::size_t bases = CoopEnemyBase::Load(EnvString(CoopEnemyBase::kEnv)); bases != 0) {
+            LOG_INFO(Core, "coop: enemies: {} custom enemies known by their base", bases);
+        }
         one_time_.reset();
         heart_check_.Arm();  // rows 514/515: the host's save in the game now is checked too (host only, below)
         // fix-local-coop-profile-files-0141 (row 543): why this session has no list (with heart lines), for the
