@@ -41,6 +41,12 @@ enum class Stage : std::uint8_t { none, escape, field };
 // back into the castle takes nobody anywhere.
 Stage Follow(std::string_view scene, bool ganondorf_dead, bool ganon_dead, bool party_on_field);
 
+// Whether a party member stands on the last field by their last word: their newest sample's scene is the field and
+// their game is not loading (`loading`: PLAYER_STATUS's loading bit). A game that loads away from the field (to the
+// title, a game over's restart) still carries the scene it left until its next sample, and nobody may be pulled onto
+// a field that player is leaving. The reading the teleport list and the party wait use for "is there now".
+bool OnField(const std::optional<std::string>& scene, bool loading);
+
 // Our game, one frame.
 struct Local {
     std::optional<std::string> scene;  // nothing while loading

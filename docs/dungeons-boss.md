@@ -603,7 +603,27 @@ reload brought the fight back with no container to win (#241, row 52).
   Heroes vs Villains round, nor once Ganon is dead. The proof for the last field is the other player's scene, not
   Ganon's intro: the server keeps no intro for a player who joins later or restarts the escape after a game over.
   A game whose own last gate is just done waits 2 s first, and an ask still held when our Link leaves the scene is
-  dropped, so the field is never loaded twice.
+  dropped, so the field is never loaded twice. A party member stands on the last field only while their game is not
+  loading (`CoopEndStage::OnField`, the teleport list's reading): the last sample of a game that goes to the title or
+  restarts still names the field.
+- **Late on the last field** (audit-final-fight-late-arrival-0153; romfs 1.1.1 read, not seen in a game).
+  `FinalBattleField`'s logic (`FinalBattleField_Prefab_fc9f`, `Enemy_DungeonBoss_Ganon_Prefab_4524`) reads only that
+  game's own `Defeat_Ganon` step and `HavePlayedEvent.Dm_FinalBattle_0010`. Its asker (`EventRequestActor`, our Link in
+  the middle area) asks `InsideGanonCastle_Dungeon_BossAppear_2`, which moves the quest to Step08, makes
+  `Enemy_DungeonBoss_Ganon` and plays `Dm_FinalBattle_BossIn` as a sub-event. `coop_boss_scenes` knows the flow's name
+  only, and the request names the setting, so Ganon's intro is in no game shared, held or skipped (two players' logs:
+  the setting taken once in each, no intro line): every game starts its own Ganon when its Link walks in, the first
+  one's is the owner's, a later one's a copy. A player who comes late (a follower, a game over's restart at
+  `RestartPos_Ganondorf_BossBattle`, a joiner) plays the arrival scene and the intro alone and joins the first half.
+  Open: after the party's Master Sword moment their first half is deleted (`Delete_Ganon` from
+  `HavePlayedEvent.Dm_FinalBattle_0010`), so a later game's first half is a fight of its own until its own sword
+  moment; the stage rows of Ganon are not caught up as Twinrova's merge is (`kStageOf`), and a death heard meanwhile
+  asks `BossDie_2` in a game that has no second half (design-final-intro-late-0153). A follower's
+  `EscapeFromCrumblingGanonCastle` stays at its step (the skipped gate event `CrumblingGanonCastle_EscapeComplete` sets
+  Complete): the challenge is not in the adventure log (`IsListAdventureLog` false, no complete target) and only
+  `CrumblingGanonCastle`'s logic and flows read it, but each of its steps makes `Npc_Hylia_Zelda_Adult` a participant
+  with that step's schedule, and `BossAppear_2` waits for her `EventAIScheduleWarpToAnchor`: whether the last field's
+  Zelda then takes her place is not known.
 - **Given one way, outside the boss's scene, only at a scene load.** The bosses the record holds when a scene is
   first seen are given there, once, while our Link stands in any scene but the boss's dungeon. A boss beaten while we
   stand in a scene waits for the next load (a door, a warp, a reload), never mid-scene: some of the set is read live
