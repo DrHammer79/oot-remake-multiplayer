@@ -66,7 +66,7 @@ class EnetServer {
   void service(std::uint32_t timeout_ms);
 
   const Session& session() const { return session_; }
-  Session& session() { return session_; }  // (Navi: New Game+, HostService::set_ngplus)
+  Session& session() { return session_; }  // (HostService::set_steam_member and the like)
   // The console's moderation (Session::admin), with the server's clock; its kicks go out at once.
   std::string admin(std::string_view line);
 

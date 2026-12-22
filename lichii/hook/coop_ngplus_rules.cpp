@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "coop/protocol/difficulty.hpp"
 #include "coop_ngplus.h"
@@ -100,6 +101,14 @@ bool NewFileNow(const FileMark& m) {
         now = true;   // (its load came first: a load and the opening in one frame are a new file)
     }
     return now;
+}
+
+std::optional<std::vector<std::uint8_t>> SayLevel(std::uint8_t& said, std::uint8_t level) {
+    if (level == said) {
+        return std::nullopt;
+    }
+    said = level;
+    return level == 0 ? std::vector<std::uint8_t>{} : std::vector<std::uint8_t>{level};
 }
 
 std::optional<std::int32_t> HeartsToGive(const Give& g) {
