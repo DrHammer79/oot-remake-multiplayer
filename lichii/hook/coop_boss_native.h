@@ -115,6 +115,9 @@ inline constexpr std::uint8_t kRecordTookRequest = 1u << 1;
 inline constexpr std::uint64_t kActorState = 0x2c;  // u32: 3 made and kept, 4 present (updated), 6 asleep
 inline constexpr std::uint64_t kActorRequestMask = 0x464;      // u32
 inline constexpr std::uint32_t kActorUpdateGate = 0xC4;
+// fix-enemy-verb233-cause-0153: with either bit the actor's calc (main+0x2c1d740, test at 0x2c1d77c) takes its short
+// path, with no BSA update at all: the far-distance calc skip (request key 0x248e9a85, mask 0x1 or 0x201).
+inline constexpr std::uint32_t kActorCalcSkip = 0x3;
 inline constexpr std::uint64_t kBsaActionAttributes = 0x1a40;
 inline constexpr std::uint64_t kBsaAttributeStride = 0x10;
 inline constexpr std::uint64_t kBsaAttributeBits = 0x8;
@@ -433,6 +436,7 @@ struct SleepRead {
     std::optional<std::uint32_t> word;             // +0x30 whole (build-enemy-copy-awake-p0c-0145)
     std::optional<std::uint16_t> lod_flags;        // [[+0x270]+0xb0]+0xc4 (p2; ReadSleep; not read: left out)
     std::optional<std::string> requests;           // the request tree, "key:mask ..." (p2; read when the line is said)
+    std::optional<std::uint32_t> request_mask = std::nullopt;  // +0x464, that tree's OR (fix-enemy-verb233-cause-0153)
     std::optional<std::uint32_t> range_bits;       // +0x4a8
     std::optional<std::uint32_t> placement_flags;  // [+0x3d8]+0x98
     std::optional<bool> group_object;              // [+0x3d8]+0x80 != 0
@@ -478,7 +482,8 @@ struct Boss {
     bool throne_partner_found = false;
     std::optional<std::int32_t> throne_partner_life = std::nullopt;
     // build-enemy-copy-asleep-0145 (rca-enemy-watch-pairs-0145 plan A): a copy our game does not update now (its actor
-    // state is not 4, present: the game sleeps an actor ~25 m or more from its Link, state 6; CopyAwake) is asked
+    // state is not 4, present: the game sleeps an actor ~25 m or more from its Link, state 6; or its request mask
+    // keeps its BSA from updating, a far model: CopyAwake) is asked
     // nothing (Table::StepOne): its actor state and its distance to our Link as our walk read them, for the line
     // (nothing: not read). Read for copies only; an owner's is never consulted.
     bool awake = true;
@@ -489,7 +494,18 @@ struct Boss {
 
 // build-enemy-copy-asleep-0145: whether our game updates a copy whose actor state (+0x2c) reads `state`: only state 4
 // (present; 3 made and kept, 6 asleep are not updated, so its slots answer every ask busy). Not read: awake (as before).
-constexpr bool CopyAwake(std::optional<std::uint32_t> state) { return !state || *state == 4; }
+// fix-enemy-verb233-cause-0153: nor is one present whose request mask (+0x464) skips its calc (addr::kActorCalcSkip: our
+// game shows it as a far model) or gates its BSA update (addr::kActorUpdateGate): its slots keep what they held. A
+// boss or its part ('boss') only by the calc skip: the gate alone may be a pause of a few frames, and a boss's changes
+// are put in order, never dropped for the state now. A mask not read: by the state alone, as before.
+constexpr bool CopyAwake(std::optional<std::uint32_t> state, std::optional<std::uint32_t> request_mask = std::nullopt,
+                         bool boss = false) {
+    if (state && *state != 4) {
+        return false;
+    }
+    const std::uint32_t stops = boss ? addr::kActorCalcSkip : addr::kActorCalcSkip | addr::kActorUpdateGate;
+    return (request_mask.value_or(0) & stops) == 0;
+}
 
 // The asleep line's middle: "state 6, sleep mask 0x008 (reasons 3), range bits 0x308 (actor +0x4a8), placement flags
 // 0x00000040 (+0x98), group object yes ([+0x3d8]+0x80), 41 m from our Link". A part not read says "not known"; none
@@ -510,6 +526,7 @@ SleepRead ReadSleep(std::uint64_t actor, Get32&& get32, Get64&& get64) {
         s.mask = *word & kSleepReasonBits;
     }
     s.range_bits = get32(actor + kActorRangeBits);
+    s.request_mask = get32(actor + addr::kActorRequestMask);
     if (const std::optional<std::uint64_t> table = get64(actor + addr::kActorComponents); table && *table != 0) {
         if (const std::optional<std::uint64_t> lod = get64(*table + kSleepLodComponent); lod && *lod != 0) {
             if (const std::optional<std::uint32_t> flags = get32(*lod + kSleepLodFlags)) {

@@ -1839,3 +1839,10 @@ its own 233 the owner's move is asked again, once (`Table::LodRan`).
 **Log.** Once per kind: `coop: bosses: <kind>: its far-distance move (ModelOnlyLOD, verb 233) is each game's own: not
 synced`. The `ours sent` line ends with the counts: ours not sent, those of copies, an owner's not put in, and the
 owner's moves asked again after one.
+
+**A copy our game shows as a far model** is asked nothing (phase 2). Its actor is present (state 4), but its request
+mask (actor +0x464) skips its calc (bits 0-1) or gates its BSA update (bits 0xC4), so its slots keep what they held and
+answer every ask busy, whatever the verb. `CopyAwake` reads that mask beside the actor state; such a copy is treated as
+one asleep, and gets the owner's state now once when our game runs it again. A boss or its part counts so only by the
+calc skip: the gate alone may be a pause of a few frames, and a boss's changes are put in order, never dropped. The
+`asleep in our game` line then says `state 4, requests 0x... (+0x464)`.
