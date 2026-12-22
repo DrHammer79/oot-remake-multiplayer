@@ -16725,6 +16725,86 @@ TEST_CASE("design-boss-sync-plus-0151 E1: an unsteered boss and the fallback key
   }
 }
 
+// design-boss-takeover-stuck-0153 P1: with one owner per boss (boss_one_owner, the default) a stun by a copy without its
+// hit record moves no boss once its fight began, steered or not (on 02ed8ea15: a Lizalfos or a Flare Dancer went to
+// whoever stunned its copy, and stood in the old owner's move). The first pick before the fight, a fight that ended and
+// the key's way back still hand it over.
+TEST_CASE("design-boss-takeover-stuck-0153 P1: a stun without its record moves no boss once its fight began") {
+  for (const char* boss : {"Enemy_MiddleBoss_Lizalfos", "Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Morpha",
+                           "Enemy_DungeonBoss_BongoBongo"}) {
+    CAPTURE(std::string(boss));
+    std::vector<std::string> lines;
+    TableHarness h(boss, one_owner_config(), &lines);
+    REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
+    h.run(5 * kSecond);  // the fight began in its owner's game
+    h.clear();
+    const Damage d{0, placed(7), 0, 0, 0, {}, {}};
+    h.receive(2, d, kChannelOwnership);
+    CHECK(h.root_asks(1).empty());
+    CHECK(messages_to<Damage>(h, 1).size() == 1);  // still said to the owner's game
+    CHECK(h.session.stats().boss_stun_kept == 1);
+    CHECK(h.session.stats().boss_stun_kept_unreplayed == 1);
+    CHECK(h.session.stats().boss_to_hitter == 0);
+    h.run(3 * kSecond);  // (past boss_stun_retry_us: nothing asked again)
+    h.receive(2, d, kChannelOwnership);
+    h.run(kSecond);
+    CHECK(h.root_asks(1).empty());
+    CHECK(h.session.stats().boss_stun_kept_unreplayed == 2);
+    CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+    for (int i = 0; i < 8; ++i) {  // the owner fights on, past the fight line's 30 s
+      h.receive(1, ObjectSample{0, placed(7), 0, attack_state(10 - i % 2, false)}, kChannelObjectSamples);
+      h.run(5 * kSecond);
+    }
+    CHECK(any_line(lines, "kept with the owner 2 (no hit record, lost 2)"));
+    // Its owner unfit still hands it over.
+    h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0, 50}, kChannelSession);
+    h.run(500'000);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+}
+
+TEST_CASE("design-boss-takeover-stuck-0153 P1: before the fight, after it and with the key off the stunner still gets it") {
+  const Damage d{0, placed(7), 0, 0, 0, {}, {}};
+  {  // the key off (LICHII_COOP_BOSS_STUN_HANDOVER=1): handed over in the fight, as before
+    SessionConfig config = one_owner_config();
+    config.boss_steered_stun_stays = false;
+    TableHarness h("Enemy_MiddleBoss_Lizalfos", config);
+    h.run(5 * kSecond);
+    h.clear();
+    h.receive(2, d, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().boss_stun_kept == 0);
+  }
+  {  // no fight any more: free again
+    const SessionConfig config = one_owner_config();
+    TableHarness h("Enemy_MiddleBoss_Lizalfos", config);
+    h.run(config.boss_fight_lock_us + 5 * kSecond);
+    h.clear();
+    h.receive(2, d, kChannelOwnership);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+  {  // its pre-battle wait: the first pick. The next stun, refused by the cooldown, is not asked again in the fight.
+    TableHarness h("Enemy_MiddleBoss_Lizalfos", one_owner_config());
+    const ObjectState wait = attack_state(11, false, "Pre_Battle_Wait");
+    h.receive(1, ObjectSample{0, placed(7), 0, wait}, kChannelObjectSamples);
+    h.run(500'000);
+    h.clear();
+    h.receive(2, d, kChannelOwnership);
+    REQUIRE(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    h.receive(1, HandoverState{0, placed(7), 0, wait}, kChannelOwnership);
+    REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+    h.receive(2, ObjectSample{0, placed(7), 1, wait}, kChannelObjectSamples);
+    h.clear();
+    h.run(250'000);
+    h.receive(1, Damage{0, placed(7), 1, 0, 0, {}, {}}, kChannelOwnership);
+    CHECK(h.session.stats().boss_stun_kept == 0);  // refused by the cooldown, kept to be asked again
+    h.receive(2, ObjectSample{0, placed(7), 1, attack_state(11, false, "Walk")}, kChannelObjectSamples);
+    h.run(3 * kSecond);
+    CHECK(h.root_asks(2).empty());
+    CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  }
+}
+
 TEST_CASE("automod: a flood of spawns the spawn guard refuses gets the game kicked by the server (public game)") {
   Harness h(public_config());
   REQUIRE_FALSE(join_keyed(h, 1, "Link", 1));

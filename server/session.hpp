@@ -385,8 +385,12 @@ struct SessionConfig {
   // hit record (an older game, a weak-point hit that moved no hit id). Its DAMAGE 0 still goes to the owner; there is
   // nothing to replay, so that one stun is lost, but the hand-over it used to make gave the stunner a boss mid-move in
   // another game's state (the owner's 'broken boss' of rc-0151-2). The leave, pause, down and death hand-overs and
-  // Twinrova's and Bongo Bongo's turns are untouched. false (LICHII_COOP_BOSS_STUN_HANDOVER=1 in the host's
-  // environment): the way back (review-0144-ca: such a stun hands the boss to the stunner).
+  // Twinrova's and Bongo Bongo's turns are untouched.
+  // design-boss-takeover-stuck-0153 P1: with boss_one_owner the same holds for EVERY boss and mini-boss once its fight
+  // began (Object::one_owner_fight): a Lizalfos or a Flare Dancer no longer goes to whoever stuns its copy. Before its
+  // fight began (or once it ended or stood still for the fight's hold) such a stun still hands an unsteered one over.
+  // false (LICHII_COOP_BOSS_STUN_HANDOVER=1 in the host's environment): the way back for all of them (review-0144-ca:
+  // such a stun hands the boss to the stunner).
   bool boss_steered_stun_stays = true;
   // Issue 101: a game that is not the owner says its copy chases its own
   // Link (OBJECT_PRESENT flag targeting). Its game is the only one whose
@@ -1547,6 +1551,7 @@ class Session {
       // fix-dodongo-roll-0144: stuns by a copy kept with the owner by its row (TurnRule::stun_stays): the owner's game
       // replays them. one_owner_said: its log line said this fight.
       std::uint32_t kept_one_owner = 0;
+      std::uint32_t kept_unreplayed = 0;  // of those, with no hit record: nothing to replay, that stun is lost
       bool one_owner_said = false;
       std::uint64_t said_at = 0;
       bool changed = false;  // since its last line
@@ -1959,6 +1964,8 @@ class Session {
   bool keeps_busy(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us);
   // boss_one_owner: whether a boss root's fight began (marks Object::one_owner_fight); false with the key off.
   bool one_owner_fight(Object& o, ConnectionId owner, std::uint64_t now_us);
+  // The same as the last tick left it, marking nothing: a boss root in a begun fight keeps its owner through a stun.
+  bool begun_fight(const Object& root) const;
   // fix-boss-sync-0144: a refused boss stun asked again (Object::stun_retry, boss_stun_retry_us); true: asked now.
   bool retry_boss_stun(const protocol::ObjectId& oid, Object& o, std::uint64_t now_us);
   // The same for the owner of a boss or of an enemy in its fight, sooner (fight_owner_dead_us, fight_owner_paused_us).
