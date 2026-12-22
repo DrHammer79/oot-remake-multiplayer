@@ -119,3 +119,24 @@ TEST_CASE("boss down: alone he is the game's own, the other player down in a dow
     two.Hit(30);
     CHECK(two.look.life == 28);
 }
+
+TEST_CASE("a fight's multiplayer changes are read once at its start and kept until its body is gone") {
+    using CoopBossDown::Fights;
+    constexpr auto kDorf = CoopBossDown::kGanondorf.boss;
+    const Fights::Body body[] = {{kDorf, 0x1000}};
+    const Fights::Body next[] = {{kDorf, 0x2000}};
+    Fights fights;
+    CHECK(fights.On(kDorf));  // (not seen yet: what the option says)
+    fights.Walk(body, false);
+    CHECK_FALSE(fights.On(kDorf));
+    fights.Walk(body, true);  // changed in the middle of the fight: from the next one on
+    CHECK_FALSE(fights.On(kDorf));
+    fights.Walk(next, true);
+    CHECK(fights.On(kDorf));
+    fights.Told(kDorf, false);  // the owner's word
+    fights.Walk(next, true);
+    CHECK_FALSE(fights.On(kDorf));
+    fights.Walk({}, true);
+    fights.Walk(next, true);
+    CHECK(fights.On(kDorf));
+}

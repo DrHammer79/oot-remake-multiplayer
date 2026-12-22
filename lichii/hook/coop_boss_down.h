@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -75,6 +76,35 @@ private:
 };
 
 Budget& TheBudget();
+
+// The one place that says whether a fight has the multiplayer changes: this down limit, the random target of a volley's
+// balls and the final volley at everyone. Read once, at the fight's start (its body is new in the walk), and kept until
+// that body is gone. Off: none of them; the shared ball goes back at whoever returned it. How many players are up is
+// asked by each change itself, all the time: alone, on is the original fight too.
+bool ChangesWanted();  // the session's option (it follows; until then always on)
+class Fights {
+public:
+    struct Body {
+        std::string_view boss;
+        std::uint64_t actor = 0;
+    };
+    // The object walk, each time: the boss bodies here.
+    void Walk(std::span<const Body> here, bool wanted = ChangesWanted());
+    // A fight not seen yet: what the option says now.
+    bool On(std::string_view boss) const;
+    // The game that owns him says so (a hand-over goes on with it).
+    void Told(std::string_view boss, bool on);
+    void Forget();
+
+private:
+    struct Fight {
+        std::uint64_t actor = 0;
+        bool on = true;
+    };
+    mutable std::mutex mutex_;
+    std::map<std::string, Fight, std::less<>> fights_;
+};
+Fights& TheFights();
 
 }  // namespace CoopBossDown
 

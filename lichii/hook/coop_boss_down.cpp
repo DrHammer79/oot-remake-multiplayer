@@ -100,6 +100,43 @@ void Budget::Forget() {
     guarded_.store(0, std::memory_order_release);
 }
 
+bool ChangesWanted() { return true; }
+
+void Fights::Walk(std::span<const Body> here, bool wanted) {
+    std::lock_guard lock(mutex_);
+    std::erase_if(fights_, [here](const auto& fight) {
+        return std::none_of(here.begin(), here.end(), [&fight](const Body& b) {
+            return b.boss == fight.first && b.actor == fight.second.actor;
+        });
+    });
+    for (const Body& b : here) {
+        fights_.try_emplace(std::string(b.boss), Fight{b.actor, wanted});
+    }
+}
+
+bool Fights::On(std::string_view boss) const {
+    std::lock_guard lock(mutex_);
+    const auto it = fights_.find(boss);
+    return it == fights_.end() ? ChangesWanted() : it->second.on;
+}
+
+void Fights::Told(std::string_view boss, bool on) {
+    std::lock_guard lock(mutex_);
+    if (const auto it = fights_.find(boss); it != fights_.end()) {
+        it->second.on = on;
+    }
+}
+
+void Fights::Forget() {
+    std::lock_guard lock(mutex_);
+    fights_.clear();
+}
+
+Fights& TheFights() {
+    static Fights fights;
+    return fights;
+}
+
 Budget& TheBudget() {
     static Budget budget;
     return budget;
