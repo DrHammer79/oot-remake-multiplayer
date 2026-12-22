@@ -102,6 +102,7 @@
 #include "coop_shooter_probe.h"
 #include "coop_stance.h"
 #include "coop_puppet.h"
+#include "coop_joint_costs.h"
 #include "coop_shop_sale.h"
 #include "coop_shot_reflect.h"
 #include "coop_pvp.h"
@@ -9303,7 +9304,7 @@ private:
         }
         const std::uint16_t count = CoopDifficulty::SceneCount(scene);  // the server's, one for every game here
         const std::size_t no_spot = extras_.NoSpots();
-        if (const std::size_t added = extras_.Plan(scene, originals, count, boss, SteadyNowMs())) {
+        if (const std::size_t added = extras_.Plan(scene, originals, count, boss, SteadyNowMs(), CoopShopSale::PlaysSeed())) {
             LOG_INFO(Core, "coop: difficulty: {} extra enemies to make in {} (the scene's enemies {}%, {} in this visit)", added,
                      scene, count, extras_.All().size());
         }
@@ -9444,6 +9445,9 @@ private:
         // hold refuses only its game's far-skip; its actor state stays 4, as an unheld far copy's does, and a sleeper
         // (state 6) is never held: so the Trial's pacing with holds is the pacing without (copy_awake_test p3).
         std::size_t others_awake = 0;
+        // design-joint-budget-0153 phase 2: the physics joints of every run enemy or counted roll in our walk that is not
+        // on our made list, awake, asleep or dead and still lying: bodies of our game's world like ours.
+        unsigned others_joints = 0;
         // design-rogue-bosses B0: the run's mini-bosses in our walk (ours and copies; dead ones too), and ours.
         std::vector<CoopRogueBoss::Live> bosses;
         std::vector<CoopRogueBoss::Watch::Seen> bosses_ours;
@@ -9670,6 +9674,7 @@ private:
         rules.centre_x = arena_row.centre_x;
         rules.centre_z = arena_row.centre_z;
         rules.r_m = arena_row.r_m;
+        rogue_.SetJointRoom(CoopRogueSpawn::JointRoom(scene, rules, walk.others_joints));
         rogue_.Pulse(now, candidates, players, walk.enemies, rules, walk.enemy_ids);
         if (const auto ring = rogue_.TakeRingFill();
             ring && CoopRogueSpawn::IsFieldScene(scene) && ring->asked + ring->made + ring->waited > 0) {
@@ -10089,6 +10094,10 @@ private:
                 r.Get<u32>(s.address + kActorState).value_or(kStateAlive) != kStateAsleep) {
                 ++walk.others_awake;  // (F2: another owner's run enemy or a roll; deaths by TakeRogueDeaths below)
             }
+            if (!rogue_.Holding(s.address) &&
+                (sync_.IsRogueAt(s.address) || CoopRogueArena::RollIsRogue(run.on, run.arena, s.name))) {
+                walk.others_joints += CoopJoints::JointCost(s.name);
+            }
             // fix-trial-p2-kills-count-0144: a run enemy of ours whose death the sync said (another owner killed it,
             // or a hand-over gave it at life 0) is dead here too, whatever our game's life read: died, never 'lost'
             // (a lost one is re-queued: the kill came back as a new enemy).
@@ -10186,6 +10195,9 @@ private:
                 const auto value = LifeValue(r, a);
                 const auto life = value ? r.Get<s32>(value->first + 8) : std::nullopt;
                 const bool roll = CoopRogueArena::RollIsRogue(run.on, run.arena, name) && !rogue_.Ours(a);
+                if (roll && !rogue_.Holding(a)) {
+                    walk.others_joints += CoopJoints::JointCost(name);
+                }
                 if (rogue_.Ours(a) || rogue_boss_watch_.Tracks(a)) {
                     RogueBossSeen(r, walk, a, name, life && *life <= 0, false);  // design-rogue-bosses B0 (solo)
                 }

@@ -465,6 +465,11 @@ struct Area {
 };
 // The area whose placements hold `hash` (the game's table); nullopt for one it does not have.
 std::optional<Area> AreaOf(std::uint64_t hash);
+// Every area of that table, and the one of a Banc scene (nullopt: no enemy placed there).
+std::vector<Area> Areas();
+std::optional<Area> AreaNamed(std::string_view scene);
+// The physics joints (coop_joint_costs.h) of the area's placed enemies together.
+unsigned PlacedJoints(const Area& area);
 // The extras of a whole area at `count_pct`, from its placement data only, so
 // every game decides the same whatever it has loaded: each enemy that gets
 // copies (TreatmentOf copies, not `special` by name), in placement id order,
@@ -472,12 +477,19 @@ std::optional<Area> AreaOf(std::uint64_t hash);
 // enemy placed there and every spot taken before), all of them or none: with
 // none, its weight instead (no_spot). At most `most` extras in the area, the
 // first enemies in that order first; the ones past it get their weight too.
+// The same for the physics joints: the area's placed enemies and its extras
+// together take at most CoopJoints::kJointBudget (coop_joint_costs.h); an
+// enemy whose copies would pass it gets its weight, lighter ones after it
+// may still get theirs. `seed`: this game plays a randomizer seed (every
+// game of a session plays the same one, docs/seed-gate.md): the enemies that
+// stand there are the seed's, so at most CoopJoints::kSeedCopies extras.
 struct AreaPlan {
     std::map<std::uint64_t, std::vector<Point>> spots;
     std::set<std::uint64_t> no_spot;
 };
 using NameTest = std::function<bool(std::string_view)>;
-AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& special, std::size_t most);
+AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& special, std::size_t most,
+                  bool seed = false);
 
 // The scene's count the server tells (SCENE_ENEMIES, docs/protocol.md "Difficulty"): one number for every game in a
 // scene, kept there while anyone is in it, so all of them plan the same extras whoever joined or left since.
@@ -544,7 +556,7 @@ public:
     // scene's count (SceneCount: the server's, the same in every game and
     // fixed while anyone is in the scene). An original the data does not have (a mod's added placement) gets none and no fold.
     std::size_t Plan(std::string_view scene, const std::vector<Original>& walk, std::uint16_t count_pct,
-                     bool boss_here, std::uint64_t now_ms);
+                     bool boss_here, std::uint64_t now_ms, bool seed = false);
     // Our game loaded (no Link for a while) and is back in the scene of this visit: the visit's plan stands (the same
     // ids and spots, the scene's count is the same), but its bodies are new. From the next walks on, each extra
     // whose actor went with the load is asked again, with a new key, once its original is on the walk. Whether the

@@ -3,6 +3,7 @@
 // Difficulty, the rules (coop_difficulty.h). No emulator code.
 
 #include "coop_difficulty.h"
+#include "coop_joint_costs.h"
 
 #include <algorithm>
 #include <array>
@@ -809,6 +810,13 @@ struct SpotArea {
 
 } // namespace
 
+namespace {
+Area AreaAt(const SpotArea& a) {
+    return Area{a.name, std::span<const AreaEnemy>(kSpotEnemies).subspan(a.enemy_begin, a.enemy_end - a.enemy_begin),
+                std::span<const Marker>(kSpotGround).subspan(a.ground_begin, a.ground_end - a.ground_begin)};
+}
+} // namespace
+
 std::optional<Area> AreaOf(std::uint64_t hash) {
     static const std::map<std::uint64_t, std::size_t> kAreaOf = [] {
         std::map<std::uint64_t, std::size_t> m;
@@ -823,13 +831,40 @@ std::optional<Area> AreaOf(std::uint64_t hash) {
     if (it == kAreaOf.end()) {
         return std::nullopt;
     }
-    const SpotArea& a = kSpotAreas[it->second];
-    return Area{a.name, std::span<const AreaEnemy>(kSpotEnemies).subspan(a.enemy_begin, a.enemy_end - a.enemy_begin),
-                std::span<const Marker>(kSpotGround).subspan(a.ground_begin, a.ground_end - a.ground_begin)};
+    return AreaAt(kSpotAreas[it->second]);
 }
 
-AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& special, std::size_t most) {
+std::vector<Area> Areas() {
+    std::vector<Area> out;
+    out.reserve(std::size(kSpotAreas));
+    for (const SpotArea& a : kSpotAreas) {
+        out.push_back(AreaAt(a));
+    }
+    return out;
+}
+
+std::optional<Area> AreaNamed(std::string_view scene) {
+    for (const SpotArea& a : kSpotAreas) {
+        if (a.name == scene) {
+            return AreaAt(a);
+        }
+    }
+    return std::nullopt;
+}
+
+unsigned PlacedJoints(const Area& area) {
+    unsigned sum = 0;
+    for (const AreaEnemy& e : area.enemies) {
+        sum += CoopJoints::JointCost(e.name);
+    }
+    return sum;
+}
+
+AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& special, std::size_t most, bool seed) {
     AreaPlan plan;
+    if (seed) {
+        most = std::min<std::size_t>(most, CoopJoints::kSeedCopies);
+    }
     std::vector<Point> apart;  // every enemy placed here, then every spot taken
     apart.reserve(area.enemies.size());
     for (const AreaEnemy& e : area.enemies) {
@@ -841,6 +876,7 @@ AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& spe
     }
     std::stable_sort(sorted.begin(), sorted.end(),
                      [](const AreaEnemy* a, const AreaEnemy* b) { return a->hash < b->hash; });
+    unsigned joints = PlacedJoints(area);  // the placed enemies', then every planned copy's
     for (const AreaEnemy* e : sorted) {
         if (TreatmentOf(e->name, e->hash) != Treatment::copies || (special && special(e->name))) {
             continue;
@@ -852,6 +888,12 @@ AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& spe
         const std::size_t before = apart.size();
         if (before - area.enemies.size() + want > most) {
             plan.no_spot.insert(e->hash);  // past the area's cap (placement id order): its weight
+            continue;
+        }
+        // (a seed's: priced by kSeedCopies, the table's kinds are not the ones that stand there)
+        const unsigned cost = seed ? 0u : want * CoopJoints::JointCost(e->name);
+        if (cost > 0 && joints + cost > CoopJoints::kJointBudget) {
+            plan.no_spot.insert(e->hash);  // past the physics joints' budget: its weight
             continue;
         }
         while (apart.size() - before < want) {
@@ -866,13 +908,14 @@ AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& spe
             plan.no_spot.insert(e->hash);
             continue;
         }
+        joints += cost;
         plan.spots[e->hash].assign(apart.begin() + static_cast<std::ptrdiff_t>(before), apart.end());
     }
     return plan;
 }
 
 std::size_t Extras::Plan(std::string_view scene, const std::vector<Original>& walk, std::uint16_t count_pct,
-                         bool boss_here, std::uint64_t now_ms) {
+                         bool boss_here, std::uint64_t now_ms, bool seed) {
     if (scene != scene_) {
         Reset();
         scene_ = std::string(scene);
@@ -910,7 +953,7 @@ std::size_t Extras::Plan(std::string_view scene, const std::vector<Original>& wa
         }
         auto plan = plans_.find(area->name);
         if (plan == plans_.end()) {
-            plan = plans_.emplace(area->name, PlanArea(*area, count_pct, special_, kMost)).first;
+            plan = plans_.emplace(area->name, PlanArea(*area, count_pct, special_, kMost, seed)).first;
             planned_pct_ = count_pct;
         }
         if (plan->second.no_spot.contains(o.hash)) {
