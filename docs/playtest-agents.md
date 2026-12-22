@@ -75,6 +75,8 @@ tool has no row here: add the row with the tool.
 | talk, open a chest or door, use an A prompt | `talk`, `open`, `interact` |
 | fight | `fight`, `attack`, `shoot` |
 | use an item | `assign`, `use_item` |
+| hold the shield up at an enemy | `guard` |
+| go back to the title screen | `to_title` |
 | damage an enemy or Link | `kill`, `hit`, `hurt` |
 | change what Link wears, open co-op's menu, chat | `wear`, `dress`, `menu`, `chat` |
 | compare the shared flags of the games | `checkpoint`, `desync_check` |
@@ -93,13 +95,14 @@ tool has no row here: add the row with the tool.
 | put both players in a fight or a place in one call | `arrive` |
 | take pictures | `shot`, `shots` |
 | compare the shared flags | `checkpoint`, `desync_check` |
+| find what went wrong in both logs | `check_logs` |
 | drop a player out, bring one back, stop the server, add a third player | `quit_game`, `relaunch`, `server`, `client` |
 | send one of Longshot's own control requests | `longshot` |
 
-Known faults: `push` (grab, pull, steps) is not yet run in a game, only against the fake one; `arrive`'s boss life step failed in its run
-(read the life with `look`); `compare` can fail with a dump error when a boss is in the room (use `look` on both); the
-game does not log the chat it receives, so `wait` cannot see it (take a picture); `preset` in `oot-pair` with no
-`player` failed (set one player at a time).
+Known faults: `push` (grab, pull, steps) is not yet run in a game, only against the fake one. Changed and not
+yet run in a game: `arrive`'s boss life step, `compare` with a boss in the room, `wait` seeing a received chat
+(the log line `chat line received`) and `preset` in `oot-pair` with no `player`; if one fails, read the life or
+the actors with `look` on both, take a picture for chat, and set one player at a time.
 
 ## 3. Drive
 
