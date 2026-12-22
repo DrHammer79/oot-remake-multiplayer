@@ -3512,6 +3512,7 @@ public:
             std::none_of(CoopPivot::kCapstans.begin(), CoopPivot::kCapstans.end(),
                          [this](const CoopPivot::CapstanKind& k) { return k.scene == pivot_view_.scene; })) {
             capstans_.clear();
+            capstan_unread_.clear();
             return;
         }
         Reader r(system.ApplicationMemory());
@@ -3561,8 +3562,15 @@ public:
                 const auto found = CoopPivot::FindAiKey(read, actor, key, true);
                 return found ? CoopPivot::BoardValue(read, found->board, found->index, true) : std::nullopt;
             };
-            if (const auto dir = follower.Look(now_ms, want, value(CoopPivot::kDirKeys[0]),
-                                               value(CoopPivot::kRotateStateKey))) {
+            const auto current = value(CoopPivot::kDirKeys[0]);
+            const auto turning = value(CoopPivot::kRotateStateKey);
+            int& unread = capstan_unread_[actor];
+            unread = current && turning ? 0 : unread + 1;
+            if (unread == 50) {  // 5 s of looks: said, or a mirror that never follows leaves no trace
+                LOG_WARNING(Core, "coop: pivot: our {}'s AI gives no direction to read ({})", who,
+                            CoopPivot::GraphFiles(CoopPivot::AiGraphsOf(read, actor)));
+            }
+            if (const auto dir = follower.Look(now_ms, want, current, turning)) {
                 TheMover().TellCapstan(actor, *dir, std::move(who));
             }
         }
@@ -11923,6 +11931,7 @@ private:
     std::optional<std::array<int, 6>> pivot_grab_said_;  // row 362: its last line (PivotGrabNote)
     CoopHook::MapView pivot_view_;
     std::map<u64, CoopPivot::DirFollower> capstans_;  // Capstans: the scene's mirrors or statue
+    std::map<u64, int> capstan_unread_;               // by actor: looks in a row that read no keys
     u64 capstan_ms_ = 0;                              // its next look
     u64 capstan_look_ms_ = 0;                         // its next search of the actor list
     CoopEvery::Every cheat_every_{CoopEvery::kSecondUs};
