@@ -7,6 +7,7 @@
 #include <cstdio>
 
 #include "coop_form_swap_screen.h"   // (the game's pane calls, as the form swap and pick screens make them)
+#include "coop_i18n.h"
 #include "coop_native_icon.h"        // (Phase 1 icons: the game's own picture object)
 
 namespace CoopRogueHud {
@@ -79,11 +80,21 @@ std::string Fit(const std::vector<std::string>& items, std::size_t width) {
     return line;
 }
 
+std::string ChoosingLine(const std::vector<std::string>& names) {
+    if (names.empty()) return {};
+    std::string joined;
+    for (const auto& n : names) joined += (joined.empty() ? "" : ", ") + nui::Clean(n, 64);
+    const std::string line = CoopI18n::TrAround("", joined, names.size() == 1 ? " is choosing" : " are choosing");
+    if (names.size() == 1 || nui::Width(line) <= kLineWidth) return line;
+    return CoopI18n::Tr(std::to_string(names.size()) + " players are choosing");
+}
+
 std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vector<std::string>& picks,
-                                  const Words& words, std::optional<int> icons_more) {
+                                  const Words& words, std::optional<int> icons_more, const Status& status) {
     std::vector<std::string> t;
     t.push_back(Clock(run.elapsed_ms));
     t.push_back(run.wave > 0 ? words.wave + " " + std::to_string(run.wave) : words.ready);
+    if (status.kind == Status::Kind::choosing && !status.names.empty()) t.back() = ChoosingLine(status.names);
     const int level = std::max<int>(run.party_level, 1);
     t.push_back(words.level + " " + std::to_string(level) + "   " + std::to_string(run.xp) + " / " +
                 std::to_string(run.xp_need));

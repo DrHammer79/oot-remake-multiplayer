@@ -76,6 +76,7 @@ struct Levels {
     std::uint64_t hits_at_open = 0;
     // fix-trial-pick-nav-0144 (rc item 8): the party's pause (coop_rogue_pick.h PartyPause)
     bool others_choosing = false;      // another player's fresh picks value says it has a pick open (Watch)
+    std::vector<std::string> choosing_names = {};   // ... and who (the HUD's line, design-trial-run-pages-0153)
     pk::PartyPause party;
     bool party_on = false;             // the party's pause is wanted (logged on each change)
     bool party_taken = false;          // our count is in the game's GamePause hold
@@ -309,6 +310,7 @@ void Watch(Levels& L, std::uint64_t now_ms) {
     const std::uint8_t me = CoopModData::MyNumber();
     std::map<std::uint8_t, lv::Picks> now;
     bool choosing = false;   // (fresh values only: a kept last value never holds the party's pause)
+    std::vector<std::string> names;
     for (const auto& [number, name] : CoopModData::Players()) {
         if (number == me) continue;
         const auto value = CoopModData::Get(number, CoopModData::kCoopModId, lv::kModKey);
@@ -330,9 +332,11 @@ void Watch(Levels& L, std::uint64_t now_ms) {
         }
         now[number] = *picks;
         choosing = choosing || picks->choosing;
+        if (picks->choosing) names.push_back(name);
     }
     L.others = std::move(now);
     L.others_choosing = choosing;
+    L.choosing_names = std::move(names);
 }
 
 // owner-trial-pick-camera-zoom-0152: the view's mode (ViewHold) as the last Step left it, and when (a Step that stops
@@ -399,6 +403,7 @@ void Finish(Levels& L) {
     L.picks = lv::Picks{};
     L.others.clear();
     L.others_choosing = false;   // (fix-trial-pick-nav-0144: no last run's flag holds the next run's first steps)
+    L.choosing_names.clear();
     L.party = pk::PartyPause{};
     L.party_on = false;
     L.party_line.clear();
@@ -443,6 +448,17 @@ CoopRogueHud::Words HudWords() {
     return {CoopI18n::Tr("Wave"), CoopI18n::Tr("Level"), CoopI18n::Tr("Get ready!")};
 }
 
+// design-trial-run-pages-0153 P1: my world stands still for another player's pick: who. (My own pick counts as the
+// party's pause has it: then I look at my card.)
+CoopRogueHud::Status HudStatus(const Levels& L) {
+    CoopRogueHud::Status s;
+    if (L.party_on && !L.picks.choosing) {
+        s.kind = CoopRogueHud::Status::Kind::choosing;
+        s.names = L.choosing_names;
+    }
+    return s;
+}
+
 CoopRogueResult::Words ResultWords() {
     return {CoopI18n::Tr("Wave"),     CoopI18n::Tr("Time"),  CoopI18n::Tr("Defeated"),
             CoopI18n::Tr("Level"),    CoopI18n::Tr("picks"), CoopI18n::Tr("more")};
@@ -481,7 +497,7 @@ void StepHud(Levels& L, nui::Game& game, const std::optional<CoopRogueModule::Ru
         if (playing && L.hud_life.Now() == CoopRogueScreens::State::made) {
             slots = HudSlots(L);   // (the buttons the layout found last; none yet: the names line)
             texts = CoopRogueHud::TextsFor(run->info, PickNames(L), HudWords(),
-                                           slots.text ? std::nullopt : std::optional<int>(slots.more));
+                                           slots.text ? std::nullopt : std::optional<int>(slots.more), HudStatus(L));
         }
         L.hud.Step(game, L.hud_life.Screen(), texts, now_ms);
         for (auto& l : L.hud.TakeLines()) Log(l);
