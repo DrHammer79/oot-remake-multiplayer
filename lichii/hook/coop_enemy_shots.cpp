@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_enemy_shots.h"
 
+#include "coop_enemy_base.h"
+
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -192,11 +194,12 @@ Verdict Decide(std::string_view shot, const Vec3& at, std::span<const Shooter> s
     const Shooter* best = nullptr;
     float best_distance = range;
     for (const Shooter& s : shooters) {
+        const std::string_view name = CoopEnemyBase::Of(s.name);  // (a custom enemy shoots its base's shots)
         bool maker = false;
         for (const std::string_view m : makers) {
-            maker = maker || s.name.starts_with(m);
+            maker = maker || name.starts_with(m);
         }
-        if (!maker || IsEnemyShot(s.name)) {
+        if (!maker || IsEnemyShot(name)) {
             continue;
         }
         const float d = Distance(s.position, at);

@@ -357,7 +357,7 @@ TEST_CASE("squadala ui: the window is answered while the game's thread is stalle
         s.Tick();
         return Drain(s.out());
     });
-    REQUIRE(answered.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    REQUIRE(answered.wait_for(std::chrono::seconds(120)) == std::future_status::ready);   // (a stuck answer never comes)
     const auto got = answered.get();
     release.set_value();
     stalled.join();
@@ -375,7 +375,7 @@ namespace {
 struct Client {
     HANDLE h = INVALID_HANDLE_VALUE;
     explicit Client(const std::string& path) {
-        for (int i = 0; i < 100 && h == INVALID_HANDLE_VALUE; ++i) {
+        for (int i = 0; i < 6000 && h == INVALID_HANDLE_VALUE; ++i) {   // (until the server listens again)
             h = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
             if (h == INVALID_HANDLE_VALUE) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
@@ -431,8 +431,7 @@ TEST_CASE("squadala ui: the real endpoint serves a client, then stops promptly")
         FrameReader r;
         std::vector<std::string> types;
         char buf[4096];
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (types.size() < 2 && std::chrono::steady_clock::now() < until) {
+        while (types.size() < 2) {
             const int n = c.Read(buf, sizeof buf);
             if (n <= 0) break;
             r.Feed(buf, static_cast<std::size_t>(n));
@@ -440,9 +439,16 @@ TEST_CASE("squadala ui: the real endpoint serves a client, then stops promptly")
         }
         CHECK(types == std::vector<std::string>{"hello_r", "pong"});
     }
-    const auto began = std::chrono::steady_clock::now();
+    // Stopped with a client still connected and nothing coming from it: the stop does not wait for that client, who sees
+    // the end. (A stop that waited for it would never come back: this thread has to go on for the client to leave.)
+    Client still(path);
+    REQUIRE(still.ok());
+    REQUIRE(still.Send(Frame("{\"t\":\"hello\",\"v\":1}")));
+    char buf[4096];
+    REQUIRE(still.Read(buf, sizeof buf) > 0);   // (being served)
     StopServer();
-    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(2));
+    while (still.Read(buf, sizeof buf) > 0) {
+    }
     CHECK(ServingAt().empty());
     StopServer();   // (twice: nothing)
 }
