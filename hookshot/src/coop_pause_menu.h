@@ -556,6 +556,12 @@ public:
     // (Options::WriteChanges), then Saved takes the saved ones as the new base.
     const CoopTitleMenu::Options& shown() const { return shown_; }
     void Saved() { shown_ = options_; }
+    // The settings as last put in force in the running game: Save puts in force only what differs from them
+    // (Options::LiveChanges), then PutInForce takes the menu's. Apart from shown(), which moves on only when the file was
+    // written: after a failed write a setting changed back still counts. The first Show reads what the game started with;
+    // a later one (each opening) leaves them.
+    const CoopTitleMenu::Options& in_force() const { return in_force_; }
+    void PutInForce() { in_force_ = options_; }
     // A setting changed from outside the rows (the overlay's Relay, Room name, ...): as a row's change, saved by the next
     // Save; the base stays the one Show read.
     void Edit(const CoopTitleMenu::Options& options) { options_ = options; }
@@ -712,6 +718,8 @@ private:
     std::string new_password_;     // Change join password, while typed (handed to the host on Enter, then cleared)
     CoopTitleMenu::Options options_;
     CoopTitleMenu::Options shown_;   // options_ as Show had them (shown())
+    CoopTitleMenu::Options in_force_;   // options_ as last put in force (in_force())
+    bool in_force_read_ = false;   // a Show gave in_force_ its start
     bool local_placing_ = false;   // the Local page's Start was pressed while every game ran: Place the windows
     std::string name_before_;      // the name as it was when its typing began
     std::string port_text_;        // port buffer while typing Host / Join Port

@@ -1346,7 +1346,7 @@ void Save() {
     // them wrote since this menu read it stays; audit-v4-21 finding 2)
     g_menu.options().WriteChanges(g_menu.shown(), coop, options);
     // A new name counts at once, however co-op was started: the running client sends it and joins with it from now on.
-    const bool renamed = g_menu.options().name != g_menu.shown().name && CoopTitleMenu::NameOk(g_menu.options().name);
+    const bool renamed = g_menu.options().name != g_menu.in_force().name && CoopTitleMenu::NameOk(g_menu.options().name);
     if (renamed) {
         g_name_suffix.clear();
         g_name_tries = 0;
@@ -1360,16 +1360,22 @@ void Save() {
         failed = why.file;
     }
     if (kit) {
-        ok = CoopTitle::WriteKitOptions(options, &failed) && ok;
+        const bool written = CoopTitle::WriteKitOptions(options, &failed);
+        // The next Save writes only what changes after this one, also when something else of this save fails (coop.ini,
+        // which is written whole each time, or the mods list): a setting changed back is then written back too.
+        if (written) g_menu.Saved();
+        ok = written && ok;
     }
     const bool live = g_coop_on || g_doing == "hosting" || g_doing == "joined";
     if (!live) {
         CoopFiles::SetCoopEnvironment(g_menu.options());   // co-op has not started: they count for this run
     }
     // At once too, but only what this menu changed: a start option the files do not have (LICHII_COOP_PARTY_BAR=1) stays
-    // when something else is saved, or when Host saves (the party bars went back to hearts there).
+    // when something else is saved, or when Host saves (the party bars went back to hearts there). Against what was last
+    // put in force, not what was last written: a setting changed back after a failed write counts too.
     const CoopTitleMenu::Options& now = g_menu.options();
-    const CoopTitleMenu::Options::Live changed = now.LiveChanges(g_menu.shown());
+    const CoopTitleMenu::Options::Live changed = now.LiveChanges(g_menu.in_force());
+    g_menu.PutInForce();
     if (changed.voice) {   // voice chat and its mode
         CoopVoice::SetMode(!now.voice      ? coop::voice::Mode::off
                            : now.voice_ptt ? coop::voice::Mode::push_to_talk
@@ -1430,7 +1436,6 @@ void Save() {
     if (!note.empty()) {
         g_menu.SetNote(note);
     }
-    if (ok) g_menu.Saved();   // (the next Save writes only what changes after this one)
 }
 
 // The Settings page's Controller and Keyboard rows (coop_input.h): none without patch 0015.

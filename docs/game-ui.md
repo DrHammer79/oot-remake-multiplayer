@@ -435,6 +435,16 @@ records, and how new parts go after the string pool so nothing moves).
   length), from `f_83408970`. `f_81514740` jumps to the set-string with no pane (not followed). The message window's
   set-up `f_834091d0` uses only `f_8045b970`. Patch 0042 wraps the first two for the play-test bridge
   ([playtest.md](playtest.md#text-boxes)).
+- A text set from our frame hook is not drawn in the next frame (read from main by disassembly, 2026-12-22; not yet
+  shown by a run made for it). The set-string sets bit `0x20000` in the pane's dirty word. The draw (main+0x150bcc0)
+  skips a text box with that bit. Only the layout's calculation builds the glyphs and clears it (main+0x150aec0, from
+  0x15261e0; it skips hidden panes, but not panes at own alpha 0). Our hook runs after the calculation and before the
+  draw, so a shown line whose text changes is blank for one frame. This holds for every text we set that way: the party
+  lines (hearts and Bar), the chat log, the rogue HUD and its pick screen, menu rows. A line whose text stays the same
+  is not touched. Setting the text on a hidden or unlit line and showing it after a calculation avoids it.
+- `PaEnemyLocation_00`'s two text panes are not alike: their stored text styles differ (`T_Text_00` 0, `T_Text_01` 5,
+  probably left and centred), and the layout has an animation, `Type`, that seems to choose between them. (read from
+  the layout file) So one cannot stand in for the other.
 
 
 ## Frames for a text field
