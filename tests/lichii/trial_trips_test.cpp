@@ -370,6 +370,9 @@ struct Peer {
     std::uint32_t save_mark = 0;         // as the host: what its save holds
     save::Assembler assembler;
     std::vector<std::uint32_t> got;      // as a guest: the host's saves that came, by mark
+    std::vector<proto::SaveOffer> offers;            // as the host (design-rehost-newer-save-0153 phase 3) ...
+    std::vector<std::uint32_t> offered_got;          // ... the marks of the offered saves that came
+    std::vector<proto::SaveOfferAnswer> answers;     // as a guest: the host's answers
     void Step() {
         client->service(0);
         while (auto e = client->next_event()) {
@@ -377,10 +380,14 @@ struct Peer {
             if (const auto* ask = std::get_if<proto::SaveAsk>(&e->message); ask != nullptr && client->is_host()) {
                 SendSave(proto::SaveReason::join, ask->player_number);
             }
+            if (const auto* o = std::get_if<proto::SaveOffer>(&e->message)) offers.push_back(*o);
+            if (const auto* a = std::get_if<proto::SaveOfferAnswer>(&e->message)) answers.push_back(*a);
             if (const auto* part = std::get_if<proto::SavePart>(&e->message)) {
-                if (assembler.add(*part, client->host_number()) == save::Assembler::Result::complete) {
+                const bool offered = part->reason == proto::SaveReason::offered;
+                if (assembler.add(*part, offered ? part->player_number : client->host_number()) ==
+                    save::Assembler::Result::complete) {
                     const auto slot = save::unpack(assembler.take());
-                    got.push_back(slot ? MarkOf(slot->files.front().bytes) : 0);
+                    (offered ? offered_got : got).push_back(slot ? MarkOf(slot->files.front().bytes) : 0);
                 }
             }
         }
@@ -2827,5 +2834,201 @@ TEST_CASE("rehost-newer-save p2: a full disk at the join never costs the played-
         CHECK(Tree(coop) == before);
         CHECK(MarkOfSlot(*save::newest_slot(coop)) == 301);
         CHECK(g.mounted == g.own);
+    }
+}
+
+// design-rehost-newer-save-0153 phase 3: the newer copy is on a guest's PC.
+namespace {
+void HostTakesSaves(const char* id) {   // (its settings: the game id, and that it takes offers)
+    CoopGoldMode::OnHostSettings({proto::ModSetting{std::string(CoopGoldMode::kModId), std::string(CoopGoldMode::kGameKey), id},
+                                  proto::ModSetting{std::string(CoopGoldMode::kModId), std::string(CoopGoldMode::kGroupSaveKey), "1"}});
+}
+save::SaveSlot OfferedSlot(std::uint32_t mark) { return {{{"progress.sav", SaveWith(mark)}, {"caption.sav", Bytes(300, 9)}}}; }
+std::uint32_t Offer(Peer& p, std::uint32_t mark, std::uint32_t age_s, bool led, const std::string& game = CoopGoldMode::RaceId()) {
+    static std::uint32_t id = 40;
+    const auto bytes = save::pack(OfferedSlot(mark));
+    proto::SaveOffer o;
+    o.offer_id = ++id;
+    o.game_id = save::game_number(game);
+    o.age_s = age_s;
+    o.total_size = static_cast<std::uint32_t>(bytes.size());
+    o.crc32 = save::crc32(bytes);
+    o.base_crc32 = 1;
+    o.led = led;
+    REQUIRE(p.client->send(proto::Message{o}));
+    return o.offer_id;
+}
+void SendOffered(Peer& p, std::uint32_t mark, bool damaged = false) {
+    static std::uint32_t transfer = 900;
+    for (auto& part : save::split(save::pack(OfferedSlot(mark)), ++transfer, proto::SaveReason::offered, p.client->host_number())) {
+        if (damaged) part.data.front() ^= 1;
+        REQUIRE(p.client->send(proto::Message{part}));
+    }
+}
+}  // namespace
+
+TEST_CASE("rehost-newer-save p3: a guest's newer save: Take gets it, and it is taken as one of this PC") {
+    World w("coop_group_from_guest");
+    Here here(w);
+    OfferOn on;
+    Game& g = w.game;
+    g.stamp -= std::chrono::hours(3);   // (our save is an old one)
+    g.WriteSlotIn(g.own, "slot_00", 1);
+    g.WriteSlotIn(g.own, "slot_06", 50);
+    const std::string game = HostAndLoad(w);
+    CHECK(CoopGoldMode::GroupSaveSetting().has_value());
+    Peer& zelda = w.AddPeer("Zelda");
+    w.Frames(5);
+    SaidNow();
+    const auto before = Tree(g.own);
+
+    Offer(zelda, 700, 3600, true);
+    REQUIRE(w.Until([&] { return !CoopSave::NewerSaveOffer().id.empty(); }));
+    const auto row = CoopSave::NewerSaveOffer();
+    CHECK(row.from == "Zelda");
+    CHECK(row.id.size() == 8);
+    w.Frames(2);
+    CHECK(Has(SaidNow(), "Zelda has a newer save of this game (saved"));
+
+    SUBCASE("Keep: the guest is told, nothing is written, and the same save is not asked about again") {
+        CoopSave::AnswerNewerSave(row.id, false);
+        REQUIRE(w.Until([&] { return !zelda.answers.empty(); }));
+        CHECK(zelda.answers[0].answer == proto::SaveAnswer::keep);
+        Offer(zelda, 700, 3600, true);
+        w.Frames(10);
+        CHECK(CoopSave::NewerSaveOffer().id.empty());
+        CHECK(Tree(g.own) == before);
+    }
+    SUBCASE("Take") {
+        CoopSave::AnswerNewerSave(row.id, true);
+        CHECK(Has(SaidNow(), "Getting Zelda's save"));
+        CHECK(CoopSave::NewerSaveOffer().id.empty());
+        REQUIRE(w.Until([&] { return !zelda.answers.empty(); }));
+        CHECK(zelda.answers[0].answer == proto::SaveAnswer::take);
+        const auto kept = [&] { return save::kept_saves(w.dir / "gold-race" / "group-saves", game); };
+        SUBCASE("it comes: kept, then written on the title, and its load decides") {
+            SendOffered(zelda, 700);
+            REQUIRE(w.Until([&] { return !kept().empty(); }));
+            CHECK(Has(SaidNow(), "Go back to the title"));
+            CHECK(kept()[0].tag.led());
+            CHECK(Tree(g.own) == before);
+            CHECK(CoopSave::NewerSaveOffer().id.empty());
+            g.GoTitle();
+            TitleStep(w, {50, 50});
+            REQUIRE(MarkOfSlot(g.own / "slot_07") == 700);
+            CHECK(MarkOfSlot(g.own / "slot_06") == 50);
+            g.Load();
+            REQUIRE(g.loaded_mark == 700);
+            CoopSave::PollSlotOpens();
+            CHECK(CoopSave::LoadedSlotSamePlay() == std::optional(false));
+            CHECK(kept().empty());
+            CHECK(CoopGoldMode::RaceId() == game);
+        }
+        SUBCASE("damaged twice: asked once more, then said, nothing written") {
+            SendOffered(zelda, 700, true);
+            REQUIRE(w.Until([&] { return zelda.answers.size() == 2; }));
+            SendOffered(zelda, 700, true);
+            std::vector<std::string> said;
+            REQUIRE(w.Until([&] {
+                for (auto& l : SaidNow()) said.push_back(l);
+                return Has(said, "Zelda's save did not arrive");
+            }));
+            CHECK(kept().empty());
+            CHECK(Tree(g.own) == before);
+            CHECK(CoopSave::NewerSaveOffer().id.empty());
+        }
+        SUBCASE("the guest leaves first") {
+            w.peers.clear();
+            std::vector<std::string> said;
+            REQUIRE(w.Until([&] {
+                for (auto& l : SaidNow()) said.push_back(l);
+                return Has(said, "Zelda's save did not arrive");
+            }));
+            CHECK(kept().empty());
+        }
+    }
+    SUBCASE("the guest leaves before the answer: the row goes") {
+        w.peers.clear();
+        REQUIRE(w.Until([&] { return CoopSave::NewerSaveOffer().id.empty(); }));
+        CoopSave::AnswerNewerSave(row.id, true);
+        CHECK_FALSE(CoopSave::ImportDue());
+    }
+}
+
+TEST_CASE("rehost-newer-save p3: no row for an older save, another game's, or one saved while we host") {
+    World w("coop_group_from_guest_no");
+    Here here(w);
+    OfferOn on;
+    Game& g = w.game;
+    g.stamp -= std::chrono::hours(3);
+    g.WriteSlotIn(g.own, "slot_00", 1);
+    g.WriteSlotIn(g.own, "slot_06", 50);
+    HostAndLoad(w);
+    Peer& zelda = w.AddPeer("Zelda");
+    Peer& saria = w.AddPeer("Saria");
+    w.Frames(5);
+    SaidNow();
+    Offer(zelda, 700, 5 * 3600, true);
+    Offer(zelda, 701, 3600, true, "fedcba9876543210");
+    Offer(saria, 702, 0, true);
+    w.Frames(20);
+    CHECK(CoopSave::NewerSaveOffer().id.empty());
+    CHECK_FALSE(Has(SaidNow(), "newer save"));
+    CHECK(w.server->session().stats().save_offers == 3);
+}
+
+TEST_CASE("rehost-newer-save p3: a guest offers its kept copy to a host that takes it, and sends it when taken") {
+    World w("coop_group_guest_offers");
+    Here here(w);
+    OfferOn on;
+    Game& g = w.game;
+    KeepFor(w, kGroupGame, 700, std::chrono::minutes(-30));
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    g.GoTitle();
+    w.Join();
+    SUBCASE("a host that does not say it takes offers gets none") {
+        HostTells(kGroupGame);
+        w.Frames(30);
+        CHECK(host.offers.empty());
+    }
+    SUBCASE("another game: none") {
+        HostTakesSaves("fedcba9876543210");
+        w.Frames(30);
+        CHECK(host.offers.empty());
+    }
+    SUBCASE("offered once") {
+        HostTakesSaves(kGroupGame);
+        REQUIRE(w.Until([&] { return !host.offers.empty(); }));
+        w.Frames(20);
+        REQUIRE(host.offers.size() == 1);
+        const auto offer = host.offers[0];
+        CHECK(offer.player_number == w.us->player_number());
+        CHECK(offer.game_id == save::game_number(kGroupGame));
+        CHECK(offer.crc32 == save::crc32(save::pack(OfferedSlot(700))));
+        SaidNow();
+        const auto answer = [&](proto::SaveAnswer a) {
+            REQUIRE(host.client->send(proto::Message{proto::SaveOfferAnswer{offer.player_number, offer.offer_id, a}}));
+        };
+        std::vector<std::string> said;
+        const auto until_said = [&](const char* line) {
+            return w.Until([&] {
+                for (auto& l : SaidNow()) said.push_back(l);
+                return Has(said, line);
+            });
+        };
+        SUBCASE("taken: it goes whole, and our copy stays") {
+            answer(proto::SaveAnswer::take);
+            REQUIRE(until_said("host took your newer save"));
+            REQUIRE(w.Until([&] { return !host.offered_got.empty(); }));
+            CHECK(host.offered_got == std::vector<std::uint32_t>{700});
+            CHECK(save::kept_saves(w.dir / "gold-race" / "group-saves", kGroupGame).size() == 1);
+        }
+        SUBCASE("kept: said") {
+            answer(proto::SaveAnswer::keep);
+            REQUIRE(until_said("host keeps the older save"));
+            CHECK(host.offered_got.empty());
+        }
     }
 }

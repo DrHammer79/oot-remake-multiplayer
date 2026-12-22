@@ -26,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "coop/protocol/messages/session.hpp"
@@ -78,16 +79,17 @@ std::vector<protocol::SavePart> split(std::span<const std::uint8_t> packed,
 // A guest puts the parts of one transfer back together. A part of another
 // transfer id (a newer save from the host) starts again; a part whose header
 // differs from the transfer's first part, or from another player than the
-// host, is refused. Parts may come twice or out of order.
+// sender (the host; for an offered save the guest who has it, OfferBook), is
+// refused. Parts may come twice or out of order.
 class Assembler {
  public:
   enum class Result {
     partial,   // kept; more to come
     complete,  // take() has the packed slot, its CRC checked
-    refused,   // not from the host, or a header that does not match
+    refused,   // not from the sender, or a header that does not match
     bad_crc,   // every part in, but the CRC differs: the transfer is dropped
   };
-  Result add(const protocol::SavePart& part, std::uint8_t host_number);
+  Result add(const protocol::SavePart& part, std::uint8_t sender);
   // The packed slot after `complete`, once.
   std::vector<std::uint8_t> take();
   protocol::SaveReason reason() const { return reason_; }
@@ -844,6 +846,8 @@ struct GroupOffer {
   KeptSave save;
   bool continues = false;         // it was played on from the very file loaded (no clock needed)
   std::chrono::seconds after{};   // saved this long after it, by this PC's clock
+  // Phase 3: the guests who have it (their numbers); empty: it is on this PC. save.dir is then where it goes once it came.
+  std::vector<std::uint8_t> from = {};
   std::string id() const { return save.dir.filename().string(); }   // (its CRC: the same save is the same offer)
 };
 inline constexpr std::size_t kMaxOffers = 3;
@@ -855,7 +859,8 @@ std::vector<GroupOffer> offers_here(const std::filesystem::path& store, std::str
                                     std::string_view seeds, int* left_out = nullptr);
 std::string tag_word(std::string text);   // one word on one line, "-" for none (GroupTag::seeds)
 bool offer_line_due(const GroupOffer& offer);
-std::string offer_line(const GroupOffer& offer);   // the host's chat line
+// The host's chat line. `who`: the names of the guests who have it ("" on this PC).
+std::string offer_line(const GroupOffer& offer, const std::string& who = {});
 std::string offer_help(const GroupOffer& offer);   // the row's help (160 characters at most)
 std::string imported_line(const GroupOffer& offer);
 std::string local_time_words(std::int64_t ms);     // "Dec 21, 22:40", this PC's time
@@ -876,6 +881,75 @@ ImportResult import_group_save(const std::filesystem::path& own_dir, const KeptS
                                const std::function<bool(const std::string&)>& adopt,
                                const std::function<void(std::vector<std::uint8_t>&)>& fix = {});
 std::optional<std::uint32_t> slot_crc(const std::filesystem::path& slot);
+// design-rehost-newer-save-0153 phase 3: the same offer from a guest's PC (SAVE_OFFER, docs/protocol.md "Save transfer").
+// The guest: what it offers the host of `game`, the newest copy it saved while it led the group and the newest other one
+// (at most kMaxOffersSent). `seeds`: the session's. Whether one is newer is the host's to say.
+inline constexpr std::size_t kMaxOffersSent = 2;   // (the server takes no more from one connection)
+std::vector<KeptSave> saves_to_offer(const std::filesystem::path& store, std::string_view game, std::string_view seeds);
+// A kept copy packed for sending; empty: it is not there any more, or damaged.
+std::vector<std::uint8_t> packed_kept(const KeptSave& kept);
+std::uint64_t game_number(std::string_view game);   // a game id's 16 hex digits as SAVE_OFFER has them; 0: not one
+std::optional<protocol::SaveOffer> make_offer(const KeptSave& kept, std::uint32_t offer_id, std::int64_t now_ms);
+
+// The host: the saves its guests offered, and the one it is getting. Nothing here writes a file.
+class OfferBook {
+ public:
+  static constexpr std::size_t kMaxHeard = 32;
+  static constexpr std::uint8_t kMaxTakes = 2;   // of one offer: the server lets it be sent twice
+  static constexpr std::uint64_t kPartWaitUs = 15'000'000;
+  // An offer heard at `now_ms` by this PC's clock (its age becomes a time of this clock: two PCs' clocks never meet).
+  // The same save of the same player again (it came back in) takes the place of the older offer: false.
+  bool hear(const protocol::SaveOffer& offer, std::int64_t now_ms);
+  // The offers of `game` newer than `base` (as offers_here), newest first, the same save of two guests once. One saved
+  // since `hosting_ms`, when this game began to host, is no newer progress: this game was in that session too.
+  std::vector<GroupOffer> rows(const std::filesystem::path& store, const std::string& game, const PlayedBase& base,
+                               std::string_view seeds, std::int64_t hosting_ms) const;
+  // Take: the answer for one guest who has it, whose parts are waited for from now on (one save at a time: an earlier one
+  // is not waited for any more). Nothing: nobody has it now.
+  std::optional<protocol::SaveOfferAnswer> take(const GroupOffer& offer, std::uint64_t now_us);
+  // Keep: the answers for all who have it; their offers go.
+  std::vector<protocol::SaveOfferAnswer> keep(const GroupOffer& offer);
+  bool getting() const { return getting_.has_value(); }
+  void stop() { getting_.reset(); }   // not waited for any more; its offer stays
+  enum class Got : std::uint8_t {
+    nothing,   // still coming, or not ours to wait for
+    again,     // damaged, or no part for kPartWaitUs: `answer` asks for it once more
+    failed,    // twice so, or its player left: its offer is gone
+    whole,     // bytes() has it, its CRC the offered one; every offer of it is gone
+  };
+  Got part(const protocol::SavePart& part, std::uint64_t now_us, protocol::SaveOfferAnswer& answer);
+  Got wait(std::uint64_t now_us, protocol::SaveOfferAnswer& answer);   // each frame
+  std::vector<std::uint8_t> bytes() { return std::exchange(bytes_, {}); }
+  Got left(std::uint8_t player);   // failed or nothing
+  void clear();
+
+ private:
+  struct Heard {
+    std::uint8_t player = 0;
+    std::uint32_t id = 0;
+    std::uint64_t game = 0;
+    std::int64_t saved_ms = 0;
+    std::uint32_t size = 0;
+    std::uint32_t crc = 0;
+    std::uint32_t base = 0;
+    bool led = false;
+    std::uint8_t takes = 0;
+  };
+  struct Getting {
+    std::uint8_t player = 0;
+    std::uint32_t id = 0;
+    std::uint64_t last_us = 0;   // the take, or the last part
+    Assembler in;
+  };
+  Heard* heard(std::uint8_t player, std::uint32_t id);
+  Got once_more(std::uint64_t now_us, protocol::SaveOfferAnswer& answer);
+  std::vector<Heard> heard_;
+  std::optional<Getting> getting_;
+  std::vector<std::uint8_t> bytes_;
+};
+// A save that came whole, put into the store as `offer` says (offer.save.dir, its tag): then taken as a copy of this PC.
+// False: `why`, and nothing is there.
+bool store_offered(const GroupOffer& offer, std::span<const std::uint8_t> packed, std::string& why);
 // The host loaded it: the kept copy goes, and the tag of a co-op folder that still holds the same save (else the next
 // look would keep it again).
 void forget_group_save(const KeptSave& copy, const std::filesystem::path& coop_dir);

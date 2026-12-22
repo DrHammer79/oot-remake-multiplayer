@@ -6536,6 +6536,115 @@ TEST_CASE("join password: 4 wrong guesses, then a minute without, start the coun
   CHECK(h.session.stats().password_blocked == 0);
 }
 
+namespace {
+SavePart offered_part(std::uint8_t to, std::uint32_t transfer, std::uint16_t index, std::uint32_t crc = 0x77) {
+  SavePart p;   // of a save of 3 parts
+  p.to_player = to;
+  p.transfer_id = transfer;
+  p.reason = SaveReason::offered;
+  p.total_size = 2 * kMaxSavePart + 5;
+  p.crc32 = crc;
+  p.index = index;
+  p.count = 3;
+  p.data.assign(save_part_size(p.total_size, index), 9);
+  return p;
+}
+SaveOffer offer_of(std::uint32_t id, std::uint32_t crc = 0x77) {
+  return SaveOffer{0, id, 0xabcdefu, 60, static_cast<std::uint32_t>(2 * kMaxSavePart + 5), crc, 1, false};
+}
+}  // namespace
+
+TEST_CASE("a guest's newer save: offered to the host only, its parts pass once the host took it, and only those") {
+  Harness h;
+  h.join(1, "Link");  // the first player hosts
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.clear();
+  const auto& stats = h.session.stats();
+
+  h.receive(1, offer_of(1), kChannelSession);  // the host offers itself nothing
+  CHECK(h.sent.empty());
+  CHECK(stats.save_refused == 1);
+  h.receive(2, offer_of(5), kChannelSession);
+  const auto got = only_message_to<SaveOffer>(h, 1);
+  REQUIRE(got.has_value());
+  CHECK(got->player_number == 2);
+  CHECK(got->offer_id == 5);
+  CHECK(h.to(3).empty());
+  h.clear();
+  h.receive(2, offer_of(5), kChannelSession);      // the same number again
+  h.receive(2, offer_of(6, 0x88), kChannelSession);
+  h.receive(2, offer_of(7, 0x99), kChannelSession);  // a third one
+  CHECK(messages_to<SaveOffer>(h, 1).size() == 1);
+  CHECK(stats.save_offers == 2);
+  CHECK(stats.save_refused == 3);
+  h.clear();
+
+  h.receive(2, offered_part(1, 1, 0), kChannelSession);  // not taken
+  CHECK(h.sent.empty());
+  h.receive(3, SaveOfferAnswer{2, 5, SaveAnswer::take}, kChannelSession);  // not the host's answer
+  h.receive(1, SaveOfferAnswer{3, 5, SaveAnswer::take}, kChannelSession);  // not who offered it
+  h.receive(1, SaveOfferAnswer{2, 9, SaveAnswer::take}, kChannelSession);  // no such offer
+  CHECK(h.sent.empty());
+  h.receive(1, SaveOfferAnswer{2, 5, SaveAnswer::take}, kChannelSession);
+  const auto answer = only_message_to<SaveOfferAnswer>(h, 2);
+  REQUIRE(answer.has_value());
+  CHECK(answer->answer == SaveAnswer::take);
+  CHECK(h.to(3).empty());
+  h.clear();
+
+  SUBCASE("each part once, in order, to the host") {
+    const auto refused = stats.save_refused;
+    h.receive(3, offered_part(1, 1, 0), kChannelSession);        // another guest
+    h.receive(2, offered_part(3, 1, 0), kChannelSession);        // to another guest
+    h.receive(2, offered_part(1, 1, 0, 0x88), kChannelSession);  // the other save
+    h.receive(2, offered_part(1, 1, 1), kChannelSession);        // not the next part
+    CHECK(h.sent.empty());
+    for (std::uint16_t i = 0; i < 3; ++i) h.receive(2, offered_part(1, 1, i), kChannelSession);
+    const auto parts = messages_to<SavePart>(h, 1);
+    REQUIRE(parts.size() == 3);
+    CHECK(parts[2].player_number == 2);
+    CHECK(parts[2].index == 2);
+    CHECK(h.to(3).empty());
+    h.clear();
+    h.receive(2, offered_part(1, 2, 0), kChannelSession);  // whole: over
+    CHECK(h.sent.empty());
+    CHECK(stats.save_offer_parts == 3);
+    CHECK(stats.save_refused == refused + 5);
+    // It did not arrive whole: once more, and that was the last time.
+    h.receive(1, SaveOfferAnswer{2, 5, SaveAnswer::take}, kChannelSession);
+    h.receive(2, offered_part(1, 2, 0), kChannelSession);
+    CHECK(messages_to<SavePart>(h, 1).size() == 1);
+    h.clear();
+    h.receive(1, SaveOfferAnswer{2, 5, SaveAnswer::take}, kChannelSession);
+    CHECK(h.sent.empty());
+  }
+  SUBCASE("60 s after the take nothing passes") {
+    h.receive(2, offered_part(1, 1, 0), kChannelSession);
+    CHECK(messages_to<SavePart>(h, 1).size() == 1);
+    h.clear();
+    h.now += 60'000'000;
+    h.receive(2, offered_part(1, 1, 1), kChannelSession);
+    CHECK(messages_to<SavePart>(h, 1).empty());
+  }
+  SUBCASE("Keep closes it, and a host never sends an offered part") {
+    h.receive(1, SaveOfferAnswer{2, 5, SaveAnswer::keep}, kChannelSession);
+    CHECK(messages_to<SaveOfferAnswer>(h, 2).size() == 1);
+    h.clear();
+    h.receive(2, offered_part(1, 1, 0), kChannelSession);
+    h.receive(1, offered_part(2, 1, 0), kChannelSession);
+    CHECK(h.sent.empty());
+  }
+  SUBCASE("the host leaves: what was offered to it is over") {
+    h.session.disconnected(1, h.now);
+    h.collect();
+    h.clear();
+    h.receive(3, offered_part(2, 1, 0), kChannelSession);
+    h.receive(2, offered_part(2, 1, 0), kChannelSession);
+    CHECK(h.sent.empty());
+  }
+}
+
 TEST_CASE("the host's save: SAVE_ASK goes to the host, SAVE_PART from the host to the asker or everyone") {
   Harness h;
   h.join(1, "Link");  // the first player hosts

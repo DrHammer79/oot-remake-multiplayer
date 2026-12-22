@@ -163,7 +163,8 @@ struct SaveAsk {
 // SAVE_PART: one part of the host's save (a packed save slot, see
 // coop/host/save_transfer.hpp). Every part carries the whole transfer's
 // header, so a receiver can check each one alone. Only the host sends it; the
-// server passes it to `to_player`, or to every other player for 0.
+// server passes it to `to_player`, or to every other player for 0. The one
+// exception is reason offered, below.
 inline constexpr std::uint32_t kMaxSaveBytes = 1u << 20;  // a slot is about 170 KB
 inline constexpr std::size_t kMaxSavePart = 16384;
 inline constexpr std::uint16_t kMaxSaveParts =
@@ -171,6 +172,7 @@ inline constexpr std::uint16_t kMaxSaveParts =
 enum class SaveReason : std::uint8_t {
   join = 1,       // a guest asked (it joined)
   host_load = 2,  // the host loaded a save: every guest reloads
+  offered = 3,    // a guest's kept save the host's player took (SAVE_OFFER): from that guest to the host only
 };
 struct SavePart {
   std::uint8_t player_number = kPlayerSelf;  // 0 from the host, 1 to 4 relayed
@@ -188,6 +190,33 @@ struct SavePart {
 // a size out of range.
 std::uint16_t save_part_count(std::uint32_t total_size);
 std::size_t save_part_size(std::uint32_t total_size, std::uint16_t index);
+
+// SAVE_OFFER (208, design-rehost-newer-save-0153, no protocol bump: only to a host whose settings say coop/group_save): a
+// guest has a save of the game this session plays, played on without this host. What it is, never the save itself. The
+// server passes it to the host only, at most 2 a connection.
+struct SaveOffer {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from the guest, 1 to 4 relayed
+  std::uint32_t offer_id = 0;                // the guest's own number for it, not 0
+  std::uint64_t game_id = 0;                 // the game the save is of (the coop/game setting's 16 hex digits)
+  std::uint32_t age_s = 0;                   // saved this long ago, by the guest's own clock
+  std::uint32_t total_size = 0;              // of the packed slot, 1 to kMaxSaveBytes
+  std::uint32_t crc32 = 0;                   // of the packed slot
+  std::uint32_t base_crc32 = 0;              // of the host's packed slot it was played on from
+  bool led = false;                          // saved while the guest's game led the group (or after the session)
+  bool operator==(const SaveOffer&) const = default;
+};
+// SAVE_OFFER_ANSWER (209): the host's player answered. Take: the server lets that guest send that save to the host as
+// SAVE_PARTs with reason offered, for 60 s, once for each take (two at most). Keep: nothing follows.
+enum class SaveAnswer : std::uint8_t {
+  take = 1,
+  keep = 2,
+};
+struct SaveOfferAnswer {
+  std::uint8_t to_player = 0;  // 1 to 4: who offered it
+  std::uint32_t offer_id = 0;
+  SaveAnswer answer = SaveAnswer::keep;
+  bool operator==(const SaveOfferAnswer&) const = default;
+};
 
 // FLAG_SNAPSHOT: every shared flag, in parts 0 to part_count - 1, sent in
 // order on the progress channel. The server sends it to a player who joins;

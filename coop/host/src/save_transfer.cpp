@@ -177,8 +177,8 @@ std::vector<proto::SavePart> split(std::span<const std::uint8_t> packed, std::ui
   return parts;
 }
 
-Assembler::Result Assembler::add(const proto::SavePart& part, std::uint8_t host_number) {
-  if (host_number == 0 || part.player_number != host_number) return Result::refused;
+Assembler::Result Assembler::add(const proto::SavePart& part, std::uint8_t sender) {
+  if (sender == 0 || part.player_number != sender) return Result::refused;
   const std::uint16_t count = proto::save_part_count(part.total_size);
   if (count == 0 || part.count != count || part.index >= count ||
       part.data.size() != proto::save_part_size(part.total_size, part.index)) {
@@ -1821,15 +1821,22 @@ std::string tag_word(std::string text) {
   return text.empty() ? std::string("-") : text;
 }
 
+namespace {
+// Whether a copy played on from the file `from` and saved at `saved_ms` is newer than the save the group follows.
+bool newer_than(const PlayedBase& base, std::uint32_t from, std::int64_t saved_ms, GroupOffer& offer) {
+  offer.continues = base.crc && *base.crc == from;
+  offer.after = std::chrono::seconds((saved_ms - base.saved_ms) / 1000);
+  return offer.continues || offer.after >= kOfferNewer;
+}
+}  // namespace
+
 std::vector<GroupOffer> offers_here(const fs::path& store, std::string_view game, const PlayedBase& base,
                                     std::string_view seeds, int* left_out) {
   std::vector<GroupOffer> out;
   if (left_out != nullptr) *left_out = 0;
   for (auto& k : kept_saves(store, game)) {
     GroupOffer offer;
-    offer.continues = base.crc && *base.crc == k.tag.base;
-    offer.after = std::chrono::seconds((k.tag.saved_ms - base.saved_ms) / 1000);
-    if (!offer.continues && offer.after < kOfferNewer) continue;
+    if (!newer_than(base, k.tag.base, k.tag.saved_ms, offer)) continue;
     // ("?": the seeds were not known when the copy was written, so they are not known to be these)
     if (k.tag.gold_own || k.tag.seeds == "?" || k.tag.seeds != seeds) {
       if (left_out != nullptr) ++*left_out;
@@ -1851,9 +1858,9 @@ std::string offer_age(const GroupOffer& offer) {
 }
 }  // namespace
 
-std::string offer_line(const GroupOffer& offer) {
-  return "A newer save of this game is kept on this PC (" + offer_age(offer) +
-         "). Multiplayer tab, Your game: Take or Keep.";
+std::string offer_line(const GroupOffer& offer, const std::string& who) {
+  return (who.empty() ? std::string("A newer save of this game is kept on this PC") : who + " has a newer save of this game") +
+         " (" + offer_age(offer) + "). Multiplayer tab, Your game: Take or Keep.";
 }
 
 std::string offer_help(const GroupOffer& offer) {
@@ -1947,6 +1954,191 @@ ImportResult import_group_save(const fs::path& own_dir, const KeptSave& copy, co
   r.what = What::written;
   r.slot = *to;
   return r;
+}
+
+std::vector<KeptSave> saves_to_offer(const fs::path& store, std::string_view game, std::string_view seeds) {
+  std::vector<KeptSave> out;
+  bool led = false, other = false;
+  for (auto& k : kept_saves(store, game)) {   // (newest first)
+    if (k.tag.gold_own || k.tag.seeds == "?" || k.tag.seeds != seeds) continue;
+    if (std::exchange(k.tag.led() ? led : other, true)) continue;
+    out.push_back(std::move(k));
+  }
+  static_assert(kMaxOffersSent == 2);
+  return out;
+}
+
+std::vector<std::uint8_t> packed_kept(const KeptSave& kept) {
+  const auto slot = read_slot(kept.dir);
+  auto bytes = slot ? pack(*slot) : std::vector<std::uint8_t>{};
+  if (hex8(crc32(bytes)) != kept.dir.filename().string()) bytes.clear();
+  return bytes;
+}
+
+std::uint64_t game_number(std::string_view game) {
+  std::uint64_t v = 0;
+  return !game.empty() && valid_game_id(game) && whole_number(game, v, 16) ? v : 0;
+}
+
+std::optional<proto::SaveOffer> make_offer(const KeptSave& kept, std::uint32_t offer_id, std::int64_t now_ms) {
+  const auto bytes = packed_kept(kept);
+  proto::SaveOffer offer;
+  offer.offer_id = offer_id;
+  offer.game_id = game_number(kept.tag.game);
+  if (bytes.empty() || offer.game_id == 0) return std::nullopt;
+  offer.age_s = static_cast<std::uint32_t>(
+      std::clamp<std::int64_t>((now_ms - kept.tag.saved_ms) / 1000, 0, std::numeric_limits<std::uint32_t>::max()));
+  offer.total_size = static_cast<std::uint32_t>(bytes.size());
+  offer.crc32 = crc32(bytes);
+  offer.base_crc32 = kept.tag.base;
+  offer.led = kept.tag.led();
+  return offer;
+}
+
+bool OfferBook::hear(const proto::SaveOffer& offer, std::int64_t now_ms) {
+  Heard h;
+  h.player = offer.player_number;
+  h.id = offer.offer_id;
+  h.game = offer.game_id;
+  h.saved_ms = now_ms - static_cast<std::int64_t>(offer.age_s) * 1000;
+  h.size = offer.total_size;
+  h.crc = offer.crc32;
+  h.base = offer.base_crc32;
+  h.led = offer.led;
+  for (Heard& o : heard_) {
+    if (o.player != h.player || o.crc != h.crc || o.game != h.game) continue;
+    o = h;
+    return false;
+  }
+  if (heard_.size() >= kMaxHeard) return false;
+  heard_.push_back(h);
+  return true;
+}
+
+std::vector<GroupOffer> OfferBook::rows(const fs::path& store, const std::string& game, const PlayedBase& base,
+                                        std::string_view seeds, std::int64_t hosting_ms) const {
+  std::vector<GroupOffer> out;
+  const std::uint64_t number = game_number(game);
+  if (number == 0) return out;
+  for (const Heard& h : heard_) {
+    if (h.game != number || h.takes >= kMaxTakes || h.saved_ms >= hosting_ms) continue;
+    GroupOffer offer;
+    if (!newer_than(base, h.base, h.saved_ms, offer)) continue;
+    offer.save.dir = store / game / hex8(h.crc);
+    const auto same = std::find_if(out.begin(), out.end(), [&](const GroupOffer& o) { return o.save.dir == offer.save.dir; });
+    if (same != out.end()) {
+      same->from.push_back(h.player);
+      continue;
+    }
+    offer.from = {h.player};
+    offer.save.tag.game = game;
+    offer.save.tag.base = h.base;
+    offer.save.tag.wrote = h.base;
+    offer.save.tag.saved_ms = offer.save.tag.written_ms = h.saved_ms;
+    if (h.led) offer.save.tag.led_ms = h.saved_ms - 1;
+    offer.save.tag.seeds = std::string(seeds);   // (the guest offers only one of the session's)
+    out.push_back(std::move(offer));
+  }
+  std::stable_sort(out.begin(), out.end(), [](const GroupOffer& a, const GroupOffer& b) {
+    return a.save.tag.saved_ms > b.save.tag.saved_ms;
+  });
+  return out;
+}
+
+OfferBook::Heard* OfferBook::heard(std::uint8_t player, std::uint32_t id) {
+  for (Heard& h : heard_) {
+    if (h.player == player && h.id == id) return &h;
+  }
+  return nullptr;
+}
+
+std::optional<proto::SaveOfferAnswer> OfferBook::take(const GroupOffer& offer, std::uint64_t now_us) {
+  getting_.reset();
+  bytes_.clear();
+  for (Heard& h : heard_) {
+    if (h.takes >= kMaxTakes || h.game != game_number(offer.save.tag.game) || hex8(h.crc) != offer.id()) continue;
+    ++h.takes;
+    getting_.emplace();
+    getting_->player = h.player;
+    getting_->id = h.id;
+    getting_->last_us = now_us;
+    return proto::SaveOfferAnswer{h.player, h.id, proto::SaveAnswer::take};
+  }
+  return std::nullopt;
+}
+
+std::vector<proto::SaveOfferAnswer> OfferBook::keep(const GroupOffer& offer) {
+  std::vector<proto::SaveOfferAnswer> out;
+  const std::uint64_t game = game_number(offer.save.tag.game);
+  std::erase_if(heard_, [&](const Heard& h) {
+    if (h.game != game || hex8(h.crc) != offer.id()) return false;
+    out.push_back({h.player, h.id, proto::SaveAnswer::keep});
+    return true;
+  });
+  return out;
+}
+
+OfferBook::Got OfferBook::once_more(std::uint64_t now_us, proto::SaveOfferAnswer& answer) {
+  Heard* h = heard(getting_->player, getting_->id);
+  if (h != nullptr && h->takes < kMaxTakes) {
+    ++h->takes;
+    getting_->last_us = now_us;
+    getting_->in = Assembler{};
+    answer = {h->player, h->id, proto::SaveAnswer::take};
+    return Got::again;
+  }
+  std::erase_if(heard_, [&](const Heard& o) { return o.player == getting_->player && o.id == getting_->id; });
+  getting_.reset();
+  return Got::failed;
+}
+
+OfferBook::Got OfferBook::part(const proto::SavePart& part, std::uint64_t now_us, proto::SaveOfferAnswer& answer) {
+  if (!getting_ || part.reason != proto::SaveReason::offered || part.player_number != getting_->player) return Got::nothing;
+  const Heard* h = heard(getting_->player, getting_->id);
+  if (h == nullptr || part.crc32 != h->crc || part.total_size != h->size) return Got::nothing;   // (another one's)
+  switch (getting_->in.add(part, getting_->player)) {
+  case Assembler::Result::refused:
+    return Got::nothing;
+  case Assembler::Result::partial:
+    getting_->last_us = now_us;
+    return Got::nothing;
+  case Assembler::Result::bad_crc:
+    return once_more(now_us, answer);
+  case Assembler::Result::complete:
+    break;
+  }
+  bytes_ = getting_->in.take();
+  const std::uint32_t crc = h->crc;
+  const std::uint64_t game = h->game;
+  std::erase_if(heard_, [&](const Heard& o) { return o.crc == crc && o.game == game; });
+  getting_.reset();
+  return Got::whole;
+}
+
+OfferBook::Got OfferBook::wait(std::uint64_t now_us, proto::SaveOfferAnswer& answer) {
+  if (!getting_ || now_us < getting_->last_us + kPartWaitUs) return Got::nothing;
+  return once_more(now_us, answer);
+}
+
+OfferBook::Got OfferBook::left(std::uint8_t player) {
+  std::erase_if(heard_, [&](const Heard& h) { return h.player == player; });
+  if (!getting_ || getting_->player != player) return Got::nothing;
+  getting_.reset();
+  return Got::failed;
+}
+
+void OfferBook::clear() {
+  heard_.clear();
+  getting_.reset();
+  bytes_.clear();
+}
+
+bool store_offered(const GroupOffer& offer, std::span<const std::uint8_t> packed, std::string& why) {
+  auto slot = unpack(packed);
+  if (!slot) return why = "it is not a save slot", false;
+  const PackedSlot copy{std::move(*slot), crc32(packed)};
+  if (hex8(copy.crc) != offer.id()) return why = "it is not the save that was offered", false;
+  return store_copy(offer.save.dir, copy, offer.save.tag, why);
 }
 
 void forget_group_save(const KeptSave& copy, const fs::path& coop_dir) {

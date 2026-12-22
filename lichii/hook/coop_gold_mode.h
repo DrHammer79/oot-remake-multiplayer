@@ -196,6 +196,13 @@ bool RaceSendDue();
 // (CoopOwnRecord), so a first join has the host's values and a rejoin its own. Never in a log, chat line or lobby.
 inline constexpr std::string_view kGameKey = "game";
 std::optional<coop::protocol::ModSetting> GameSetting();   // the host's entry: any mode, with a known id
+// design-rehost-newer-save-0153 phase 3: the host takes offers of a newer save (SAVE_OFFER): its coop entry kGroupSaveKey
+// "1", only while SetGroupSave says so (CoopSave) and it hosts its own session. HostTakesGroupSave, a guest: the host's
+// last settings had it (a host from before it never does, so nothing is offered to one).
+inline constexpr std::string_view kGroupSaveKey = "group_save";
+void SetGroupSave(bool takes);
+std::optional<coop::protocol::ModSetting> GroupSaveSetting();
+bool HostTakesGroupSave();
 // A host of its own session whose game id is not sent yet: its save waits (as RaceSendDue, in every mode), so a guest
 // has the id before the save it keeps its own values in. MarkRaceSent covers both keys (one id).
 bool GameIdSendDue();

@@ -201,7 +201,8 @@ struct Session {
     // the join's; this is the save's own answer (row 620: a host migration, a reconnect, a fixed save folder, race mode).
     std::string resync_held;
     // hosting: a newer save of this game waits for the player's answer (CoopSave::NewerSaveOffer; "" none) and its help.
-    std::string newer_save, newer_save_help;
+    // newer_save_from: the guest whose PC has it ("" this PC).
+    std::string newer_save, newer_save_help, newer_save_from;
     // design-unstuck-row-0143: in a live session, why Unstuck is held off now ("" it can be pressed:
     // CoopTeleport::UnstuckHeld, the hook's last plan).
     std::string unstuck_held;

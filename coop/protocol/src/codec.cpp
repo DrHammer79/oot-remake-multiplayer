@@ -868,8 +868,9 @@ Error encode_body(const SaveAsk& m, Writer& w) {
 
 bool valid_save_part(const SavePart& m) {
   if (!valid_player_or_self(m.player_number) || !valid_player_or_self(m.to_player)) return false;
-  if (m.reason != SaveReason::join && m.reason != SaveReason::host_load) return false;
-  if (m.to_player == 0 && m.reason == SaveReason::join) return false;  // a join answer has one asker
+  if (m.reason != SaveReason::join && m.reason != SaveReason::host_load && m.reason != SaveReason::offered) return false;
+  // A join answer has one asker, an offered save one host.
+  if (m.to_player == 0 && m.reason != SaveReason::host_load) return false;
   const std::uint16_t count = save_part_count(m.total_size);
   if (count == 0 || m.count != count || m.index >= count) return false;
   return m.data.size() == save_part_size(m.total_size, m.index);
@@ -886,6 +887,35 @@ Error encode_body(const SavePart& m, Writer& w) {
   w.u16(m.index);
   w.u16(m.count);
   w.bytes(m.data.data(), m.data.size());
+  return Error::none;
+}
+
+bool valid_save_offer(const SaveOffer& m) {
+  return valid_player_or_self(m.player_number) && m.offer_id != 0 && m.game_id != 0 && save_part_count(m.total_size) != 0;
+}
+
+Error encode_body(const SaveOffer& m, Writer& w) {
+  if (!valid_save_offer(m)) return Error::bad_value;
+  w.u8(m.player_number);
+  w.u32(m.offer_id);
+  w.u64(m.game_id);
+  w.u32(m.age_s);
+  w.u32(m.total_size);
+  w.u32(m.crc32);
+  w.u32(m.base_crc32);
+  w.u8(m.led ? 1 : 0);
+  return Error::none;
+}
+
+bool valid_save_offer_answer(const SaveOfferAnswer& m) {
+  return valid_player(m.to_player) && m.offer_id != 0 && (m.answer == SaveAnswer::take || m.answer == SaveAnswer::keep);
+}
+
+Error encode_body(const SaveOfferAnswer& m, Writer& w) {
+  if (!valid_save_offer_answer(m)) return Error::bad_value;
+  w.u8(m.to_player);
+  w.u32(m.offer_id);
+  w.u8(static_cast<std::uint8_t>(m.answer));
   return Error::none;
 }
 
@@ -2368,6 +2398,30 @@ Error decode_body(Reader& r, SavePart& m) {
   r.take(r.left(), rest);
   m.data.assign(rest.begin(), rest.end());
   return valid_save_part(m) ? Error::none : Error::bad_value;
+}
+
+Error decode_body(Reader& r, SaveOffer& m) {
+  std::uint8_t led = 0;
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u32(m.offer_id));
+  COOP_READ(r.u64(m.game_id));
+  COOP_READ(r.u32(m.age_s));
+  COOP_READ(r.u32(m.total_size));
+  COOP_READ(r.u32(m.crc32));
+  COOP_READ(r.u32(m.base_crc32));
+  COOP_READ(r.u8(led));
+  if (led > 1) return Error::bad_value;
+  m.led = led != 0;
+  return valid_save_offer(m) ? Error::none : Error::bad_value;
+}
+
+Error decode_body(Reader& r, SaveOfferAnswer& m) {
+  std::uint8_t answer = 0;
+  COOP_READ(r.u8(m.to_player));
+  COOP_READ(r.u32(m.offer_id));
+  COOP_READ(r.u8(answer));
+  m.answer = static_cast<SaveAnswer>(answer);
+  return valid_save_offer_answer(m) ? Error::none : Error::bad_value;
 }
 
 Error decode_body(Reader& r, FlagOrigin& m) {
@@ -5773,6 +5827,7 @@ MessageType type_of(const Message& message) {
       MessageType::steam_here, MessageType::steam_path, MessageType::mirror_body,
       MessageType::lobby_bans, MessageType::lobby_ban_edit,
       MessageType::malice_state, MessageType::raise_ask,
+      MessageType::save_offer, MessageType::save_offer_answer,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -5830,6 +5885,8 @@ std::string type_name(std::uint16_t type) {
     case MessageType::join_proof: return "JOIN_PROOF";
     case MessageType::save_ask: return "SAVE_ASK";
     case MessageType::save_part: return "SAVE_PART";
+    case MessageType::save_offer: return "SAVE_OFFER";
+    case MessageType::save_offer_answer: return "SAVE_OFFER_ANSWER";
     case MessageType::pvp_mode: return "PVP_MODE";
     case MessageType::pvp_hit: return "PVP_HIT";
     case MessageType::pvp_hurt: return "PVP_HURT";
@@ -6049,6 +6106,8 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::story_end:
     case MessageType::save_ask:
     case MessageType::save_part:
+    case MessageType::save_offer:
+    case MessageType::save_offer_answer:
     case MessageType::pvp_mode:
     case MessageType::party_wait_mode:
     case MessageType::difficulty:
@@ -6260,6 +6319,8 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::story_end:
     case MessageType::save_ask:
     case MessageType::save_part:
+    case MessageType::save_offer:
+    case MessageType::save_offer_answer:
     case MessageType::pvp_mode:
     case MessageType::party_wait_mode:
     case MessageType::difficulty:
@@ -6354,7 +6415,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, MaliceState> || std::is_same_v<T, RaiseAsk> ||
                       std::is_same_v<T, Whisper> || std::is_same_v<T, EventRing> ||
                       std::is_same_v<T, FlagDigest> || std::is_same_v<T, FlagDigestAsk> ||
-                      std::is_same_v<T, PickupShare>) {
+                      std::is_same_v<T, PickupShare> || std::is_same_v<T, SaveOffer>) {
           field = &m.player_number;
         }
       },
@@ -6483,6 +6544,8 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::player_look: return decode_as<PlayerLook>(body, out);
     case MessageType::save_ask: return decode_as<SaveAsk>(body, out);
     case MessageType::save_part: return decode_as<SavePart>(body, out);
+    case MessageType::save_offer: return decode_as<SaveOffer>(body, out);
+    case MessageType::save_offer_answer: return decode_as<SaveOfferAnswer>(body, out);
     case MessageType::pvp_mode: return decode_as<PvpMode>(body, out);
     case MessageType::party_wait_mode: return decode_as<PartyWaitMode>(body, out);
     case MessageType::difficulty: return decode_as<Difficulty>(body, out);

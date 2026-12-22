@@ -492,6 +492,7 @@ CoopPauseMenu::Session SessionNow() {
             CoopSave::NewerSave newer = CoopSave::NewerSaveOffer();   // (design-rehost-newer-save-0153)
             s.newer_save = std::move(newer.id);
             s.newer_save_help = std::move(newer.help);
+            s.newer_save_from = std::move(newer.from);
         }
         if (st.state == HOS_COOP_HOSTING) s.password.assign(st.password, strnlen(st.password, sizeof st.password));
         s.asking = Asking();
