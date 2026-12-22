@@ -2464,6 +2464,32 @@ TEST_CASE("rehost-newer-save p1: played on without the host, then a join with th
         CHECK_FALSE(kept[0].tag.led());
         CHECK(MarkOfSlot(kept[1].dir) == 350);
     }
+    SUBCASE("the session gone before it said its game: played on without a host again, and kept") {
+        HostGone(w);
+        REQUIRE(save::load_group_tag(coop));
+        CHECK(save::load_group_tag(coop)->led_ms.has_value());
+        g.mark = 360;
+        g.Autosave();
+        w.StartServer();
+        w.AddPeer("host").save_mark = 300;
+        w.Join();
+        kept = save::kept_saves(store, kGroupGame);
+        REQUIRE(kept.size() == 2);
+        CHECK(MarkOfSlot(kept[0].dir) == 360);
+        CHECK(kept[0].tag.led());
+    }
+    SUBCASE("the host's save could not be written: the slots left as they were keep their tag") {
+        HostTells(kGroupGame);
+        w.Frames(3);
+        const auto before = save::load_group_tag(coop);
+        REQUIRE(before);
+        auto slot = save::read_slot(coop / "slot_00");
+        REQUIRE(slot);
+        slot->files.push_back({"no-such-file.sav", {1}});   // (refused at the first slot, before it is swapped in)
+        CHECK(CoopSave::WriteSlotTo(coop, *slot) == save::WriteResult::failed);
+        CHECK(MarkOfSlot(*save::newest_slot(coop)) == 350);
+        CHECK(save::load_group_tag(coop) == before);
+    }
     SUBCASE("another game: what is saved from now on is not this game's") {
         HostTells("fedcba9876543210");
         w.Frames(3);

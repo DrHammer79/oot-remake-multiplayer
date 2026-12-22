@@ -222,6 +222,7 @@ bool SaveComingLocked();          // (below: a transfer of the host's save is on
 void AskAtTitle();
 void KeepGroupLocked(const fs::path& dir);   // (below, by WriteSlotTo: a guest's co-op copy kept before it goes)
 void HoldTagLocked(const fs::path& dir);
+void HeldTagBackLocked();
 void LedLocked();
 
 // Under g_mutex: a Trial of Courage trip holds the save folder (TripHold).
@@ -312,6 +313,7 @@ void HomeFrame() {
 // switch home comes on the title's menu (remount-leave, owner 2026-11-25: a joiner is back on its own saves as soon
 // as it leaves).
 void OverLocked() {
+    HeldTagBackLocked();   // (before the led mark below, which goes into the tag)
     if (save::decide_again(g_decided, true, FolderBusyLocked())) {
         g_decided = false;   // the next session (the title menu's Host after a Join, a rejoin) decides again
         g_decided_client = nullptr;   // (its client may be gone: a new one at the same address is a new session)
@@ -669,6 +671,16 @@ void HoldTagLocked(const fs::path& dir) {
     save::drop_group_tag(dir);
 }
 
+// Under g_mutex: the session is over and never said which game it plays (a join that dropped at once): the slots are
+// still the tag's game, and what is saved in them from now on must be kept at the next join.
+void HeldTagBackLocked() {
+    if (!g_held_tag) return;
+    const auto tag = *std::exchange(g_held_tag, std::nullopt);
+    if (!save::put_group_tag(g_held_dir, tag)) {
+        LOG_WARNING(Core, "coop: save: the co-op copy's tag could not be put back: it will not be kept");
+    }
+}
+
 // Under g_mutex, each frame of a guest: the held tag goes back when the session plays its game, else it is gone.
 void HeldTagLocked() {
     if (!g_held_tag) return;
@@ -717,6 +729,8 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
     const save::OwnSource source{race_dir.empty() ? fs::path() : race_dir / "own-values", game_id};
     save::OwnApplied applied;
     KeepGroupLocked(dir);   // (the emulator, and a join with a file of our own loaded, never emptied the folder before)
+    const auto old_tag = save::load_group_tag(dir);
+    const auto old_write = save::newest_write(dir);
     save::drop_group_tag(dir);
     g_held_tag.reset();
     const auto result = save::write_coop_save(dir, slot, save::own_dir_of(dir), source, &applied, [](std::vector<std::uint8_t>& bytes) {
@@ -733,6 +747,10 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
         if (const std::string line = g_save_fix(bytes); !line.empty()) LOG_INFO(Core, "coop: save: the host's save: {}", line);
     });
     g_race_dir.clear();
+    // (a full disk: no slot was changed, so they are still the tag's game, and the next join tries to keep them again)
+    if (result != save::WriteResult::written && old_tag && save::newest_write(dir) == old_write) {
+        save::put_group_tag(dir, *old_tag);
+    }
     switch (result) {
     case save::WriteResult::written:
         if (race_kept) {
