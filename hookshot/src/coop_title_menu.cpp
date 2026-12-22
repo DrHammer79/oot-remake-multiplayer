@@ -535,6 +535,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     o.name_tags = !Off(IniGet(options_ini, "LICHII_COOP_NAME_TAGS"));   // (on unless 0: player-markers-toggle-0144)
     o.others_models = !Off(IniGet(options_ini, "LICHII_COOP_OTHERS_MODELS"));   // (on unless 0: design-custom-models-0145)
     o.enemy_hearts = On(IniGet(options_ini, "LICHII_COOP_ENEMY_HEARTS"));   // (off unless on: design-enemy-health-display)
+    o.party_bar = On(IniGet(options_ini, "LICHII_COOP_PARTY_BAR"));   // (hearts unless on)
     // The relay lines Host.bat reads too (coop-options.ini, "Advanced: relay"): the Multiplayer tab's Host uses them
     // the same way. Read only: the menu writes none of them.
     o.relay = std::string(Trim(IniGet(options_ini, "relay").value_or(kDefaultRelay)));
@@ -698,6 +699,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     o = name_tags ? IniUnset(o, "LICHII_COOP_NAME_TAGS") : IniSet(o, "LICHII_COOP_NAME_TAGS", "0", false);
     o = others_models ? IniUnset(o, "LICHII_COOP_OTHERS_MODELS") : IniSet(o, "LICHII_COOP_OTHERS_MODELS", "0", false);
     o = enemy_hearts ? IniSet(o, "LICHII_COOP_ENEMY_HEARTS", "1", false) : IniUnset(o, "LICHII_COOP_ENEMY_HEARTS");
+    o = party_bar ? IniSet(o, "LICHII_COOP_PARTY_BAR", "1", false) : IniUnset(o, "LICHII_COOP_PARTY_BAR");
     options_ini = std::move(o);
 }
 
@@ -752,6 +754,7 @@ std::vector<std::pair<std::string, std::string>> Options::Environment() const {
         {"LICHII_COOP_NAME_TAGS", name_tags ? "" : "0"},
         {"LICHII_COOP_OTHERS_MODELS", others_models ? "" : "0"},
         {"LICHII_COOP_ENEMY_HEARTS", enemy_hearts ? "1" : ""},
+        {"LICHII_COOP_PARTY_BAR", party_bar ? "1" : ""},
         {"LICHII_COOP_COME_BACK", !come_back ? "0" : come_back_start ? "start" : ""},
     };
 }

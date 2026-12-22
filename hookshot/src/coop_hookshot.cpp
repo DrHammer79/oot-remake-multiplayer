@@ -2383,6 +2383,7 @@ std::atomic<bool> g_party_native{false};     // the game's HUD showed the blocks
 // (LICHII_COOP_ENEMY_HEARTS=1 in coop-options.ini, read at the module's start; SetEnemyHearts at once); off, the
 // default, neither side touches it (no read, no call: the game as before).
 std::atomic<bool> g_enemy_hearts_on{false};
+std::atomic<bool> g_party_bars{false};   // Settings > Map > Party health: Bar (LICHII_COOP_PARTY_BAR, SetPartyBar)
 std::atomic<std::uint32_t> g_enemy_hearts_turns{0};   // (each turn on: EnemyHpFrame starts from nothing)
 bool EnemyHeartsOn() { return g_enemy_hearts_on.load(std::memory_order_relaxed); }
 struct EnemyHearts {
@@ -2513,6 +2514,7 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
     PartyGame party(game, ctx);
     static const bool no_pack = EnvOn("COOP_TEST_PARTY_HUD_NO_PACK");   // scenario hs-party-hud-probe: as without a pack
     hud.IgnorePack(no_pack);
+    hud.ShowBars(g_party_bars.load(std::memory_order_relaxed));   // (Settings > Map > Party health)
     std::vector<std::string> log;
     std::optional<CoopPartyHud::Foe> foe;
     if (EnemyHeartsOn()) {
@@ -3198,6 +3200,12 @@ void SetMapOptions(bool players, bool names) {
     g_map_names.store(names);
 }
 
+void SetPartyBar(bool on) {
+    if (g_party_bars.exchange(on) == on) return;
+    if (on) { LOG_INFO(Core, "coop: party hud: health as bars (Settings > Map > Party health)"); }
+    else { LOG_INFO(Core, "coop: party hud: health as hearts (Settings > Map > Party health)"); }
+}
+
 void SetEnemyHearts(bool on) {
     if (g_enemy_hearts_on.exchange(on) == on) return;
     if (on) {
@@ -3773,6 +3781,7 @@ bool Start(const HosCoopApi* api) {
     g_map_names.store(!EnvOff("LICHII_COOP_MAP_NAMES"));
     CoopHook::SetNameTags(!EnvOff("LICHII_COOP_NAME_TAGS"));   // (player-markers-toggle-0144: the same)
     SetEnemyHearts(EnvOn("LICHII_COOP_ENEMY_HEARTS"));   // (design-enemy-health-display P3: off unless the line says 1)
+    SetPartyBar(EnvOn("LICHII_COOP_PARTY_BAR"));   // (Party health: hearts unless the line says 1)
     CoopFiles::CheckName();  // never the PC's user or PC name as the co-op name (coop_name_privacy.h), before coop.ini is read
     const auto ini = CoopFiles::CoopIni();
     std::vector<std::string> errors;

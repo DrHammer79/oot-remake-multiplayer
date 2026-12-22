@@ -8,7 +8,9 @@ SLOTS other players: HEARTS whole hearts and one part heart each, and one line o
 for the player's name; and one more line for "+N" when more players are there than slots, and one for our own "You" and voice state.
 One more set of the same parts is the enemy hearts' own (design-enemy-health-display phase 3): HEARTS whole hearts, one
 part heart and one line (its "xN"), Pa_CoopFoe*, for the enemy the player Z-targets (the module shows it at the top
-middle). A layout that already has the players' copies (an older pack's) gets the enemy's set alone. Every copy is stored
+middle). The last set is SLOTS copies of the game's magic gauge part (PaMpGauge_00), Pa_CoopBar_*: a player's health as
+one bar in place of the hearts (Settings > Map > Party health). A layout that already has some of the sets (an older
+pack's) gets the others alone. Every copy is stored
 VISIBLE at its own alpha 0 (row 434, design-heart-ring-434 P2: the game calculates it from the layout's first frame, so
 the module lights it in place by its alpha alone; a never-calculated part draws at the canvas centre) and at the
 source's place: the co-op module (hookshot/src/coop_party_hud.h) places, shows and sets them with the
@@ -31,6 +33,9 @@ HEART_SIZE = (144.0, 144.0)                  # the two heart layouts' own size (
 LABEL_SIZE = (1000.0, 76.0)                  # PaEnemyLocation_00's text panes
 HEART_SCALE = (0.75, 0.75)                   # smaller than Link's own
 LABEL_SCALE = (0.75, 0.75)
+BAR = "PaMpGauge_00"      # the game's magic gauge: a player's health as a bar (Settings > Map > Party health)
+BAR_SIZE = (1256.0, 155.2)   # Pa_MpGauge_00's own size
+BAR_SCALE = (0.5, 0.5)
 
 
 def heart(slot, i):
@@ -72,9 +77,18 @@ def foe_names():
     return [FOE_NAME] + [foe_heart(i) for i in range(HEARTS)] + [FOE_GAUGE]
 
 
+def bar(slot):
+    return "Pa_CoopBar_%d" % slot
+
+
+def bar_names():
+    """The other players' health bars, in the order they are added."""
+    return [bar(s) for s in range(SLOTS)]
+
+
 def names():
     """Every copy's name, in the order they are added."""
-    return party_names() + foe_names()
+    return party_names() + foe_names() + bar_names()
 
 
 def _copy(name):
@@ -82,19 +96,22 @@ def _copy(name):
         return ui_pack.Copy(SOURCE, name, alpha=0.0, part_layout=WHOLE, size=HEART_SIZE, scale=HEART_SCALE)
     if name.startswith("Pa_CoopGauge_") or name == FOE_GAUGE:
         return ui_pack.Copy(SOURCE, name, alpha=0.0, part_layout=PART, size=HEART_SIZE, scale=HEART_SCALE)
+    if name.startswith("Pa_CoopBar_"):
+        return ui_pack.Copy(SOURCE, name, alpha=0.0, part_layout=BAR, size=BAR_SIZE, scale=BAR_SCALE)
     return ui_pack.Copy(SOURCE, name, alpha=0.0, part_layout=LABEL, size=LABEL_SIZE, scale=LABEL_SCALE)
 
 
 def add_party(layout):
-    """PlayerStatus_00 with the other players' hearts and name lines and the enemy hearts' set (see the module's
-    notes). A layout that has them all already is returned as it is; one with the players' set alone (an older pack's)
-    gets the enemy's set; a set there in part is refused."""
+    """PlayerStatus_00 with the other players' hearts and name lines, the enemy hearts' set and the health bars (see the
+    module's notes). A layout that has them all already is returned as it is; one with some of the sets (an older pack's)
+    gets the others; a set there in part is refused."""
     panes, _ = ui_pack.read_layout(layout)
     have = {p.name for p in panes}
     if SOURCE not in have:
         raise ui_pack.UiPackError("%s has no %s" % (LAYOUT, SOURCE))
     want = []
-    for group, what in ((party_names(), "co-op hearts"), (foe_names(), "enemy hearts")):
+    for group, what in ((party_names(), "co-op hearts"), (foe_names(), "enemy hearts"),
+                        (bar_names(), "health bars")):
         if all(n in have for n in group):
             continue
         if any(n in have for n in group):

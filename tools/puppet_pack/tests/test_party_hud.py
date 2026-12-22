@@ -28,27 +28,35 @@ def status():
 class PartyHudTest(unittest.TestCase):
     def test_names(self):
         names = ph.names()
-        self.assertEqual(len(names), ph.SLOTS * (ph.HEARTS + 2) + 2 + ph.HEARTS + 2)
+        self.assertEqual(len(names), ph.SLOTS * (ph.HEARTS + 2) + 2 + ph.HEARTS + 2 + ph.SLOTS)
         self.assertEqual(len(set(names)), len(names))
         for s in range(ph.SLOTS):   # (a slot's part heart after its whole hearts: drawn over them)
             self.assertGreater(names.index(ph.gauge(s)), names.index(ph.heart(s, ph.HEARTS - 1)))
-        # the enemy hearts' set last: its line, its 20 hearts, its part heart over them (design-enemy-health-display P3)
-        self.assertEqual(names[-(ph.HEARTS + 2):], ph.foe_names())
+        self.assertEqual(names[-ph.SLOTS:], ph.bar_names())   # (the health bars last)
+        # the enemy hearts' set before them: its line, its 20 hearts, its part heart over them (design-enemy-health-display P3)
+        self.assertEqual(names[-(ph.HEARTS + 2) - ph.SLOTS:-ph.SLOTS], ph.foe_names())
         self.assertEqual(ph.foe_names()[0], "Pa_CoopFoeName_0")
         self.assertEqual(ph.foe_names()[1], "Pa_CoopFoeHeart_00")
         self.assertEqual(ph.foe_names()[-1], "Pa_CoopFoeGauge_0")
 
-    def test_an_older_packs_layout_gets_the_enemy_set_alone(self):
+    def test_an_older_packs_layout_gets_the_other_sets_alone(self):
         older = ui_pack.clone_parts(status(), [ph._copy(n) for n in ph.party_names()], out_of_order=True)
         n = ph.add_party(older)
         before, _ = ui_pack.read_layout(older)
         panes, _ = ui_pack.read_layout(n)
-        self.assertEqual([p.name for p in panes], [p.name for p in before] + ph.foe_names())
+        self.assertEqual([p.name for p in panes], [p.name for p in before] + ph.foe_names() + ph.bar_names())
         self.assertEqual(ph.add_party(n), n)
         shows = dict(ui_pack.part_layouts(n))
         self.assertEqual(shows["Pa_CoopFoeHeart_07"], ph.WHOLE)
         self.assertEqual(shows["Pa_CoopFoeGauge_0"], ph.PART)
         self.assertEqual(shows["Pa_CoopFoeName_0"], ph.LABEL)
+        self.assertEqual(shows["Pa_CoopBar_1"], ph.BAR)
+
+    def test_a_pack_before_the_bars_gets_them_alone(self):
+        older = ui_pack.clone_parts(status(), [ph._copy(n) for n in ph.party_names() + ph.foe_names()], out_of_order=True)
+        before, _ = ui_pack.read_layout(older)
+        panes, _ = ui_pack.read_layout(ph.add_party(older))
+        self.assertEqual([p.name for p in panes], [p.name for p in before] + ph.bar_names())
 
     def test_the_copies(self):
         d = status()
@@ -59,8 +67,10 @@ class PartyHudTest(unittest.TestCase):
         self.assertEqual([(p.name, p.record) for p in panes[:len(before)]], [(p.name, p.record) for p in before])
         shows = dict(ui_pack.part_layouts(n))
         src = before[4].record
+        bar_size = struct.unpack("<2f", struct.pack("<2f", *ph.BAR_SIZE))
         for p in panes[len(before):]:
-            want = ph.WHOLE if "Heart" in p.name else ph.PART if "Gauge" in p.name else ph.LABEL
+            want = (ph.BAR if p.name in ph.bar_names() else ph.WHOLE if "Heart" in p.name else
+                    ph.PART if "Gauge" in p.name else ph.LABEL)
             self.assertEqual(shows[p.name], want)
             kind = struct.unpack_from("<I", n, p.record + 0x38)[0]
             self.assertEqual(kind & 1, 1, p.name)                                         # stored visible
@@ -69,13 +79,13 @@ class PartyHudTest(unittest.TestCase):
             self.assertEqual(n[p.record + 0x1c:p.record + 0x24], d[src + 0x1c:src + 0x24])   # at the source's place
             size = struct.unpack_from("<2f", n, p.record + 0x2c)
             scale = struct.unpack_from("<2f", n, p.record + 0x10)
-            self.assertEqual(size, ph.LABEL_SIZE if want == ph.LABEL else ph.HEART_SIZE)
-            self.assertEqual(scale, ph.LABEL_SCALE if want == ph.LABEL else ph.HEART_SCALE)
+            self.assertEqual(size, {ph.LABEL: ph.LABEL_SIZE, ph.BAR: bar_size}.get(want, ph.HEART_SIZE))
+            self.assertEqual(scale, {ph.LABEL: ph.LABEL_SCALE, ph.BAR: ph.BAR_SCALE}.get(want, ph.HEART_SCALE))
             self.assertEqual(p.id, ui_pack.part_id(p.name))
         self.assertEqual(shows["Pa_HeartGauge_00"], "PaHeartGauge_00")                    # the game's own as it was
         for p in before:
             self.assertEqual(ui_pack.pane_alpha(n, p.record), 1.0, p.name)                # (the game's own panes: as they were)
-        self.assertEqual(len(ui_pack.alpha_table(n)), len(ui_pack.alpha_table(d)) + 1)   # (one alpha-0 entry for all 68)
+        self.assertEqual(len(ui_pack.alpha_table(n)), len(ui_pack.alpha_table(d)) + 1)   # (one alpha-0 entry for them all)
         self.assertEqual(n[:8], d[:8])
 
     def test_twice_is_once(self):
@@ -93,12 +103,15 @@ class PartyHudTest(unittest.TestCase):
         some_foe = ui_pack.clone_parts(status(), [ph._copy(ph.FOE_NAME)], out_of_order=True)
         with self.assertRaises(ui_pack.UiPackError):   # (the enemy's set there in part)
             ph.add_party(some_foe)
+        some_bars = ui_pack.clone_parts(status(), [ph._copy(ph.bar(0))], out_of_order=True)
+        with self.assertRaises(ui_pack.UiPackError):   # (the bars there in part)
+            ph.add_party(some_bars)
 
     def test_the_archive_must_hold_the_part_layouts(self):
         d = status()
         n = ph.add_party(d)
         read = [(ph.LAYOUT, d), ("PaHeartGauge_00.buil", b"x")]
-        own = [(l + ".buil", b"x") for l in (ph.WHOLE, ph.PART, ph.LABEL)]
+        own = [(l + ".buil", b"x") for l in (ph.WHOLE, ph.PART, ph.LABEL, ph.BAR)]
         ui_pack.check_own_parts(read + own, [(ph.LAYOUT, n)] + read[1:] + own, "Common")
         with self.assertRaises(ui_pack.UiPackError):
             ui_pack.check_own_parts(read + own[:2], [(ph.LAYOUT, n)] + read[1:] + own[:2], "Common")
