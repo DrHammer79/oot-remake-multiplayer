@@ -144,6 +144,7 @@ struct FlagStats {
   // while not connected (H4).
   std::uint64_t counts_acked = 0;
   std::uint64_t away_loads_shifted = 0;
+  std::uint64_t away_gains_kept = 0;  // player: gained while not connected, kept over the join snapshot and sent
   std::uint64_t unsure_resent = 0;  // a host's changes lost with its connection, sent again once back in the room
 };
 
@@ -1021,6 +1022,23 @@ class FlagWatcher {
   // H4 (frame_away): our counts as last read in play while not connected; a load began since.
   Table away_counts_;
   bool away_load_ = false;
+  // fix-rejoin-undoes-drop-progress-0153: what our game gained in a drop (an item, a song, a story Bool, a bigger
+  // bag; not a count) reaches the group at the rejoin of the same room. The join snapshot wrote the group's older
+  // value over it: last_ was not moved in the drop, so nothing was pending and nobody ever got it.
+  void follow_away(FlagStore& store, bool no_link);  // frame_away: the flags that are no counts
+  void judge_away_load(FlagStore& store);            // a load in the drop: a save's (its values are no play) or a room's
+  void keep_away_gains(FlagStore& store);            // before the snapshot is written: our gains become pending
+  void forget_away();
+  static constexpr int kAwayReadEvery = 15;               // frames between two reads of the whole list in a drop
+  bool rejoining_ = false;   // reset(): our game had this room's values when the connection went
+  bool same_room_ = false;   // and the server's FLAG_LOAD named that room again
+  bool was_host_ = false;    // we hosted when it went: no load number to claim, our gains go after the join's ack
+  bool away_flags_load_ = false;  // a load began since away_flags_ was read
+  int away_read_in_ = 0;
+  Table away_flags_;   // as last read in play in the drop
+  Table away_loaded_;  // what a save load in the drop put in: a gain counts from there
+  std::map<FlagKey, std::int32_t> away_floor_;  // max-rule ints: up to this our game only got back what it had
+  Table kept_;         // to send once the snapshot is in
   // fix-host-away-key-short-0152: a host's own changes go out once, with no answer. On a link that is dead and not yet
   // known to be, they are lost, but its counts are not (its client keeps those until the server has them): a key's use
   // reached the group and the door it opened did not. So the raises of the last kUnsureFrames are kept with the value
