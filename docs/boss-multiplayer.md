@@ -120,7 +120,23 @@ except the split shots below.
 ### Queen Gohma (Deku Tree, child)
 - **Ceiling / wander:** she crawls toward her target and drops eggs. With turns she goes after each player; the
   eggs hatch in every game. Fun: yes, one player stuns the eye with the slingshot, the others slash.
-- **Change:** none needed. Later: more eggs with more players (the enemies scale says 125%).
+- **Change (Multiplayer fights on, two or more players; not yet seen in a game):** more eggs a drop, and larvae that
+  move faster and rest less between jumps. Their jump's wind-up and a bite's damage stay the game's own. By the players
+  the fight started with, a straight line between the rows (`lichii/hook/coop_gohma_brood.h`):
+
+  | Players | Eggs a drop (game: 3) | Most eggs and larvae alive | Larva speed | Rest between jumps |
+  |---|---|---|---|---|
+  | 2 | 8 | 12 | 115% | 85% |
+  | 4 | 12 | 16 | 125% | 70% |
+  | 8 | 16 | 20 | 135% | 60% |
+  | 16 | 20 | 24 | 140% | 50% |
+
+  The game that runs her makes the extra eggs beside each egg she lays, toward a different player each, through the
+  spawn director (key bit 54 under a rogue key); the minion rule shares them as hers, so there is no new message, and
+  a hand-over does not make a drop's extras twice. At the limit no extra egg is made; her own three always are.
+  Difficulty makes no copies in a boss room, so it does not multiply them. Every game in the fight scales the larva's
+  own `MovementParam` and `AttackInterval` values from what they are, and puts them back when she is dead or gone, or
+  the session ends. Test: `tests/lichii/gohma_brood_test.cpp`.
 - **Her surface on a copy (fix-gohma-walls-0144):** her CCT move state (2 ceiling, 1 climb, 0 ground) is changed by
   her brain, which a copy skips; a copy's body stayed in the ceiling state the whole fight and went through walls
   and into the ceiling, and a game made her owner ran her on it. A copy now follows its owner's move state through

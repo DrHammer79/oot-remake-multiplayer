@@ -264,7 +264,7 @@ Merged into `integrate-p11`, with unit tests and review. None of it is proven in
 | Deku Scrubs; their talk and sales | #149, #144 | deku-scrubs, scrub-talk, scrub-near, scrub-near2 |
 | Signs, rocks and more world objects | #84 #90, #146 #147 #171 | world-breakables, world-objects-2 |
 | Guards and town soldiers | #191 | guard-sync |
-| Boss targets, boss walk-in, Gohma and its larvae | #124 #150 #157, #148, #178 | boss-targets, boss-movein-2, gohma-sync |
+| Boss targets, boss walk-in, Gohma and its larvae (Multiplayer fights: her extra eggs are shared as her own, not yet seen in a game) | #124 #150 #157, #148, #178 | boss-targets, boss-movein-2, gohma-sync |
 | Dungeon events started in one game play live in the others (lifts, ladder) | #176 #196 | deku-dungeon-2 |
 | Story cutscenes play in every game near the player who started one | | shared-cutscenes |
 | Chests opened elsewhere show open | #195 | chest-sync-2 |
