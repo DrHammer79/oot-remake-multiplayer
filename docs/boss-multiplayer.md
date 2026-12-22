@@ -240,7 +240,11 @@ except the split shots below.
   owner). Turns between slams.
 
 ### Twinrova (Spirit Temple, adult)
-- **Stage 1, Koume and Kotake:** fire and ice shots, three of one kind charge the Mirror Shield.
+- **Stage 1, Koume and Kotake:** a fire beam and an ice beam (their only shots). A Mirror Shield sends a beam straight
+  back; nothing is charged. The three bullets of one kind that charge the shield are stage 2's (the fused Twinrova's
+  `_Bullet_IceBullet` and `_Bullet_FireBullet`). Read from the actors' data and main, not seen in a run. The charge is
+  in the shield's own component (`[[shield+0x270]+0x3c8]`): state u32 +0x300 (0 none, 2 one caught, 3 two, 4 fires),
+  element u32 +0x304, the newest caught +0x310, flags u8 +0x314 (1 same kind, 2 the other kind: starts over).
 - **Part targets (0.14.1, issue #150, design-boss-part-targets phase 4; not seen in a game):** Koume and Kotake are
   own_owner parts of the battle manager, so each sister runs in, aims at and shoots from her own player's game
   (two players each duel one sister). With 3-4 players a sister moves on to the player holding none at the end of
