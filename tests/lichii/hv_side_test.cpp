@@ -167,6 +167,10 @@ TEST_CASE("heroes villains: Open world tells the win and the loss once, a joiner
     r.winner = proto::RoundWinner::villains;
     CHECK(b.OnRound(r, 2, false) == std::vector<std::string>{"The Villains stopped the Heroes!"});
     CHECK(b.OnRound({}, 2, false).empty());
+    // Both are the lines "Banners and fanfares" keeps off the banner; a round's own end is not.
+    CHECK(CoopHvSide::MatchLine("The Heroes beat the game!"));
+    CHECK(CoopHvSide::MatchLine("The Villains stopped the Heroes!"));
+    CHECK_FALSE(CoopHvSide::MatchLine("The host stopped the round."));
 }
 
 TEST_CASE("heroes villains: the difficulty line counts the Heroes") {

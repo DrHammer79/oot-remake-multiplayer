@@ -372,7 +372,9 @@ type** (key `hv_rounds`) says which of two:
 - **Open world** (default): the Heroes play through the game, the Villains try to stop them. No score, no clock.
   - **The Heroes win** by beating the last boss: every player, Villains too, gets one banner, "The Heroes beat the
     game!", once per match. The sign is the one New Game+ uses (`coop_ngplus.cpp`): the last boss's death seen live, or
-    the save's played flag going up while the file is played. A save that is already finished shows nothing, nor does
+    the save's played flag going up while the file is played. The server also takes it from the boss's death itself
+    (`BOSS_SCENE` outro_start from a game in `FinalBattleField`), so a guest's kill counts at once with the host far
+    away. A save that is already finished shows nothing, nor does
     beating the boss again after a reload, nor joining later.
   - **The Villains stop the Heroes** only when the host set a number of Hero respawns: no Hero is up and none has a
     respawn left. Everyone gets the banner "The Villains stopped the Heroes!" with the Game Over. The match stays on:
@@ -407,7 +409,8 @@ type** (key `hv_rounds`) says which of two:
   - **Round score**: the server counts who beat a Villain's enemy and how often each Hero was taken out, and sends
     `HV_SCORE` after the round's end; the chat shows it under the winner.
   - **Banners and fanfares**: the game's own banner and a sound of its own for a banish and for a round's end
-    **[game, U23]**. Off: the chat lines only.
+    **[game, U23]**. Off: the chat lines only. In Open world the win and the loss go by it too: off, they are in the
+    chat's history and not on the banner (`CoopHvSideGame::BannerOff`).
 - **Infection** (rounds only, host setting, off by default; human 2026-12-08): a Hero who is taken out joins the
   Villains and starts as a spirit beside the Heroes. Taken out: spectating with no respawn left (a downed Hero with
   none left may still be revived before that); with Hero respawns 0, the downing itself. Villains win when no Hero is
