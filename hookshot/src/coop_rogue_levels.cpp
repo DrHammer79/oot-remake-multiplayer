@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -334,6 +335,20 @@ void Watch(Levels& L, std::uint64_t now_ms) {
     L.others_choosing = choosing;
 }
 
+// owner-trial-pick-camera-zoom-0152: the view's mode (ViewHold) as the last Step left it, and when (a Step that stops
+// coming never leaves the view held: kViewFreshMs).
+std::atomic<std::uint8_t> g_view{0};
+std::atomic<std::uint64_t> g_view_at{0};
+constexpr std::uint64_t kViewFreshMs = 1000;
+std::uint64_t ViewClockMs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+void SetView(CoopHoldView::Mode mode) {
+    g_view_at.store(ViewClockMs(), std::memory_order_relaxed);
+    g_view.store(static_cast<std::uint8_t>(mode), std::memory_order_release);
+}
+
 // fix-trial-pick-nav-0144 (rc item 8): the game's GamePause hold taken while the party's pause is wanted, let go after
 // (CoopPauseWorld::PartyHoldStep: TakeBack's steps). Each game of the party holds its own world (every game reads the
 // same 'choosing' flags), and an extra local player shares this game's world.
@@ -387,6 +402,7 @@ void Finish(Levels& L) {
     L.party = pk::PartyPause{};
     L.party_on = false;
     L.party_line.clear();
+    g_view.store(0, std::memory_order_release);
     Log("rogue: levels off");
 }
 
@@ -617,7 +633,12 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     g_party.store(party, std::memory_order_release);
     PartyHold(L, game, party);
     // fix-rogue-lost-kinds-0152: the world held by the party's pause or by a menu (the same holds): no enemy is asked
-    CoopPauseWorld::g_run_world_held.store(party || (playing && !down && MenuHolds(game)), std::memory_order_release);
+    const bool menu_holds = playing && MenuHolds(game);
+    CoopPauseWorld::g_run_world_held.store(party || (!down && menu_holds), std::memory_order_release);
+    // owner-trial-pick-camera-zoom-0152: our hold is in: the view stays the last one before it (no capture covers the
+    // world under it); a hold that is not ours (a menu's, or ours wanted and not in): its view is never remembered
+    SetView(L.party_taken ? CoopHoldView::Mode::ours
+                          : party || menu_holds ? CoopHoldView::Mode::other : CoopHoldView::Mode::free);
     g_shield.store(open || party, std::memory_order_release);
     L.picks.choosing = picking;
     if (run) {
@@ -635,6 +656,13 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     const bool hud_heap = L.hud_life.TakeHeapAsk();
     const bool result_heap = L.result_life.TakeHeapAsk();
     return pick_heap || hud_heap || result_heap;
+}
+
+CoopHoldView::Mode ViewHold() noexcept {
+    const std::uint8_t mode = g_view.load(std::memory_order_acquire);
+    if (mode == 0) return CoopHoldView::Mode::free;
+    const std::uint64_t at = g_view_at.load(std::memory_order_relaxed), now = ViewClockMs();
+    return now >= at && now - at <= kViewFreshMs ? static_cast<CoopHoldView::Mode>(mode) : CoopHoldView::Mode::free;
 }
 
 bool PageOpen() noexcept {
