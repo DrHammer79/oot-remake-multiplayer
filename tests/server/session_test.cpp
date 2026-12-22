@@ -732,6 +732,22 @@ TEST_CASE("an emote goes to the other players with the sender's number, and a la
   }
 }
 
+TEST_CASE("KILL_OWED and its answer are relayed with the sender's number (fix-kill-credit-sent-once-0153)") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.clear();
+  KillOwed owed{0, 2, 7, 1, false, "Enemy_MiddleBoss_BigOcta"};
+  h.receive(1, owed, kChannelSession);
+  owed.player_number = 1;
+  CHECK(only_message_to<KillOwed>(h, 2) == owed);
+  h.clear();
+  KillOwed answer{0, 1, 7, 1, true, "Enemy_MiddleBoss_BigOcta"};
+  h.receive(2, answer, kChannelSession);
+  answer.player_number = 2;
+  CHECK(only_message_to<KillOwed>(h, 1) == answer);
+}
+
 TEST_CASE("TEST_PAYLOAD is relayed unchanged on channel 0 or 3") {
   Harness h;
   h.join(1, "a");
