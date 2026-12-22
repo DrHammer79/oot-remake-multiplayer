@@ -5629,7 +5629,7 @@ public:
         CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_);
         coop::host::GameFlags flags(memory);
         return CoopEventResult::FollowKeepers(scene, [&flags](const std::string& e) {
-            return flags.get_bool(coop::host::flag_hash("HavePlayedEvent." + e)).value_or(false);
+            return flags.get_bool(CoopEventResult::PlayedHash(e)).value_or(false);
         });
     }
     void KeepTriggerKills(Core::System& system, const std::string& scene, const std::vector<Seen>& seen,
@@ -5685,7 +5685,7 @@ public:
             flags.emplace(*memory);
         }
         const auto played = [&flags](const std::string& e) {
-            return flags && flags->get_bool(coop::host::flag_hash("HavePlayedEvent." + e)).value_or(false);
+            return flags && flags->get_bool(CoopEventResult::PlayedHash(e)).value_or(false);
         };
         // The removes held for a landed kill end on the real signal: its own death deleted the actor (gone from our
         // walk), or our game played its event; the safety cap is logged (it should not be what ends one).

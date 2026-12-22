@@ -1041,7 +1041,9 @@ TEST_CASE("dungeon: which flags are held: class-asker gimmick events and the cor
         if (name.starts_with(kPlayed)) {
             // Row 98(2): a class-live event (every result by shared flags, coop_event_result.cpp) is not held.
             // Neither is Ganon's Castle's last trial's scene: its room reads the played flag itself, live.
+            // Nor one another event's asker writes too (PlayedMarkers): a room flag; its event's mark is held.
             const bool is_live = CoopEventResult::IsLive(std::string_view(name).substr(kPlayed.size())) ||
+                                 CoopEventResult::MarkerOf(std::string_view(name).substr(kPlayed.size())) != nullptr ||
                                  name == "HavePlayedEvent.Dm_InsideGanonCastle_0090";
             CHECK_MESSAGE(in.has_value() == !is_live, name);
             if (in && !in->empty()) CHECK(CoopDungeon::IsDungeonScene(*in));
@@ -1168,6 +1170,37 @@ TEST_CASE("dungeon: Ruto can be lifted in every game once one player talked to h
     wb.set_loading(false);
     wb.frame(b);
     CHECK(b.values[lift].value == 1);
+}
+
+TEST_CASE("dungeon: fix-forest-0013: a played flag another event's asker sets is no played mark") {
+    // Forest Temple room 16: the painting scene Dm_ForestTemple_0013's end sets HavePlayedEvent.Dm_ForestTemple_0014
+    // (the box puzzle is set up). Held and named as 0014, it made every game near the puzzle set 0014's result:
+    // Amy came and the puzzle was solved for everybody before anybody solved it.
+    const auto played = host::flag_hash("HavePlayedEvent.Dm_ForestTemple_0014");
+    const auto solved = host::flag_hash("ForestTemple_AmyPuzzleBoxCleard");
+    CHECK_FALSE(CoopDungeon::HeldIn(played).has_value());  // a room flag: written at once
+    CHECK(CoopDungeon::EventOf(played).empty());           // never "another player played 0014"
+    CHECK(CoopDungeon::HeldIn(solved) == std::optional<std::string_view>("ForestTemple"));
+    CHECK(CoopDungeon::EventOf(solved) == "Dm_ForestTemple_0014");
+    // Ice Cavern: the blue fire scene sets the room 6 silver rupee unlock's played flag.
+    const auto ice = host::flag_hash("HavePlayedEvent.IceCavern_Room06_SilverToken_Unlock");
+    const auto unlocked = host::flag_hash("IceCavern_Room06_Unlocked");
+    CHECK_FALSE(CoopDungeon::HeldIn(ice).has_value());
+    CHECK(CoopDungeon::EventOf(ice).empty());
+    CHECK(CoopDungeon::HeldIn(unlocked) == std::optional<std::string_view>("IceCavern"));
+    CHECK(CoopDungeon::EventOf(unlocked) == "IceCavern_Room06_SilverToken_Unlock");
+    // Every marker: both flags are shared, the mark is no played flag, the event has a result of ours to set.
+    CHECK(CoopEventResult::PlayedMarkers().size() == 2);
+    for (const auto& m : CoopEventResult::PlayedMarkers()) {
+        CHECK_MESSAGE(CoopDungeon::EventOf(host::flag_hash(std::string(m.flag))) == m.event, m.event);
+        CHECK_MESSAGE(CoopDungeon::IsDungeonScene(m.scene), m.event);
+        CHECK_FALSE(m.flag.starts_with("HavePlayedEvent."));
+        CHECK_FALSE(CoopEventResult::IsLive(m.event));
+        CHECK(m.writer != m.event);
+    }
+    // The others keep their played flag.
+    CHECK(CoopDungeon::EventOf(host::flag_hash("HavePlayedEvent.Dm_InsideGanonCastle_0035")) ==
+          "Dm_InsideGanonCastle_0035");
 }
 
 TEST_CASE("dungeon: a held flag names its event, for the live start") {
