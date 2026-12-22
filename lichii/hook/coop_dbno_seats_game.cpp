@@ -203,6 +203,7 @@ SeatsOut SeatsFrame(const SeatsFrameIn& in) {
         s.position = read.position.value_or(Vec3{});
         s.team = team;
         s.run = in.run_now;
+        s.world_held = in.world_held;
         const SeatOut o = outs[m] = g.seats[i].Frame(s);
         // design S3 (3): the seat's DBNO_STATE goes out in its envelope (in a session; an older server drops it and
         // nothing here waits on an answer).
