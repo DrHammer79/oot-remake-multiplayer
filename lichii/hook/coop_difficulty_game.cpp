@@ -41,6 +41,7 @@ struct Glue {
     std::atomic<bool> told{false};  // (Navi) the server said the values (they hold New Game+ then)
     // BOSS_DIFFICULTY: the fight's boss life (low 16 bits) and damage, 0: none (DIFFICULTY's).
     std::atomic<std::uint32_t> boss{0};
+    SceneEnemies scene;  // SCENE_ENEMIES, under mutex
     std::uint64_t boss_steps_told = 0;  // Frame: Kinds::BossSteps() as of the last hit we told
     std::chrono::steady_clock::time_point boss_told_at{};
     std::atomic<int> damage_taken{100};    // our own setting: kept through sessions
@@ -133,6 +134,13 @@ Values Now() {
     return g.told.load() ? v : proto::ngplus_difficulty(v, CoopNgPlus::Level());
 }
 
+std::uint16_t SceneCount(std::string_view scene) {
+    const std::uint16_t session = Now().count_pct;
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return g.scene.Count(scene, session);
+}
+
 void SetDamageTaken(int pct) {
     TheGlue().damage_taken.store(DamageTakenStep(pct));
 }
@@ -187,6 +195,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.now.store(PackValues(Values{}));
         g.told.store(false);
         g.boss.store(0);
+        g.scene.Reset();
         g.wish.reset();
         g.offered = false;
         return;
@@ -204,6 +213,11 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
                                         : boss->boss_hp_pct | std::uint32_t{boss->boss_damage_pct} << 16);
         LOG_INFO(Core, "coop: difficulty: boss fight: {} players, life {}%, damage {}%", boss->players,
                  boss->boss_hp_pct, boss->boss_damage_pct);
+        return;
+    }
+    if (const auto* scene = std::get_if<proto::SceneEnemies>(&event.message)) {
+        std::lock_guard lock(g.mutex);
+        g.scene.Take(scene->scene, scene->count_pct);
         return;
     }
     const auto* m = std::get_if<proto::Difficulty>(&event.message);

@@ -934,6 +934,30 @@ TEST_CASE("difficulty: every game plans the same extras whatever it has loaded a
   }
 }
 
+TEST_CASE("difficulty: a scene's extras are planned with the server's count for it, an older server's session count") {
+  CoopDifficulty::SceneEnemies s;
+  // A server that never says a scene's count: the session's now, for any scene, as before SCENE_ENEMIES.
+  CHECK(s.Count("Dungeon", 125) == 125);
+  CHECK(s.Count("Lake", 150) == 150);
+  s.Take("", 0);  // this server says them: nothing is planned before it does
+  CHECK(s.Count("Dungeon", 125) == 0);
+  s.Take("Dungeon", 125);
+  CHECK(s.Count("Dungeon", 150) == 125);  // whatever the session's is since
+  CHECK(s.Count("Lake", 150) == 0);       // another scene: not told yet
+  s.Take("Lake", 0);
+  CHECK(s.Count("Lake", 150) == 0);
+  CHECK(s.Count("Dungeon", 150) == 0);
+  s.Reset();  // connected again, to an older server
+  CHECK(s.Count("Dungeon", 125) == 125);
+  // Nothing told marks nothing: the number that comes later plans the visit.
+  World w;
+  const World::Data& keese = w.Grid("Dungeon", "Enemy_Keese", 0x5a17c0de00000001ULL, 4);
+  CoopDifficulty::Extras x(w.Lookup());
+  CHECK(x.Plan("Dungeon", Walk(keese), 0, false, 0) == 0);
+  CHECK(x.NoSpots() == 0);
+  CHECK(x.Plan("Dungeon", Walk(keese), 200, false, 100) == 4);
+}
+
 TEST_CASE("difficulty: a scene visit's extras are planned once, bound to their actors, and forgotten after it") {
   World w;
   const World::Data& keese = w.Grid("Dungeon", "Enemy_Keese", 0x5a17c0de00000001ULL, 4);

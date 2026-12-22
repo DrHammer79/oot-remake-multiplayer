@@ -9174,7 +9174,7 @@ private:
     // its whole life, through the game's damage, so it dies as from a real hit
     // (and drops what it drops: a Gold Skulltula its token).
     // Difficulty (coop_difficulty.h Extras): the extra enemies of this scene
-    // visit, planned from the walk's placed enemies at the count in force, go
+    // visit, planned from the walk's placed enemies at the scene's count, go
     // on the director's enemy list as the game's own actors, made once each.
     // The enemies the sync treats in its own way get no extras (by name, so the placement data can say too).
     static bool SpecialForExtras(std::string_view name) {
@@ -9192,10 +9192,10 @@ private:
                 originals.push_back({s.name, s.hash});
             }
         }
-        const std::uint16_t count = CoopDifficulty::Now().count_pct;
+        const std::uint16_t count = CoopDifficulty::SceneCount(scene);  // the server's, one for every game here
         const std::size_t no_spot = extras_.NoSpots();
         if (const std::size_t added = extras_.Plan(scene, originals, count, boss, SteadyNowMs())) {
-            LOG_INFO(Core, "coop: difficulty: {} extra enemies to make in {} (enemies {}%, {} in this visit)", added,
+            LOG_INFO(Core, "coop: difficulty: {} extra enemies to make in {} (the scene's enemies {}%, {} in this visit)", added,
                      scene, count, extras_.All().size());
         }
         if (extras_.NoSpots() > no_spot) {
