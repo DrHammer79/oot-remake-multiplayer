@@ -1672,6 +1672,8 @@ TEST_CASE("party health bar: switched at once both ways, dimmed, and gone with i
     CHECK_FALSE(game.Shown(HeartName(1, 11)));
     CHECK(game.Where("Pa_CoopBar_0") == party::BarAt(top));
     CHECK(game.Where("Pa_CoopBar_1") == party::BarAt(top - party::BarBlockHeight()));
+    // the body starts 6 units (2 px at 1280 x 720) left of the line's edge: its seen end is under the first letter
+    CHECK(party::BarAt(top)[0] + party::kBarBodyLeft * party::kBarScale == doctest::Approx(party::kLabelLeft - 6.0f));
     CHECK(game.Frame("Pa_CoopBar_0/FunctionalAnimGaugeRatio") == doctest::Approx(45.0f));
     CHECK(game.Frame("Pa_CoopBar_0/FunctionalAnimTraceRatio") == doctest::Approx(45.0f));
     CHECK(game.Frame("Pa_CoopBar_0/GaugeMax") == 100.0f);

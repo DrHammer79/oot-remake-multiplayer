@@ -146,10 +146,10 @@ float BlockHeight(int hearts) {
 float BarBlockHeight() { return kLabelHeight + kBarRow + kBarGap; }
 
 std::array<float, 2> BarAt(float top) {
-    return {kLabelLeft - kBarBodyLeft * kBarScale, top - kLabelHeight - kBarRow / 2.0f};
+    return {kLabelLeft - kBarNudge - kBarBodyLeft * kBarScale, top - kLabelHeight - kBarRow / 2.0f};
 }
 
-float BarRight() { return kLabelLeft + (kBarBodyRight - kBarBodyLeft) * kBarScale; }
+float BarRight() { return kLabelLeft - kBarNudge + (kBarBodyRight - kBarBodyLeft) * kBarScale; }
 
 float BarFrame(const std::vector<int>& quarters, std::int32_t last) {
     if (last <= 0) return 0.0f;
