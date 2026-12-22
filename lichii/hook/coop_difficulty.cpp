@@ -14,6 +14,7 @@
 #include <iterator>
 #include <string>
 #include <vector>
+#include <utility>
 
 namespace CoopDifficulty {
 namespace {
@@ -876,6 +877,15 @@ std::size_t Extras::Plan(std::string_view scene, const std::vector<Original>& wa
         Reset();
         scene_ = std::string(scene);
     }
+    remade_ = 0;
+    if (!boss_here && count_pct > 100 && Remake(walk, count_pct, now_ms)) {
+        Reset();  // loaded again with another number of the scene's since: a visit of its own
+        scene_ = std::string(scene);
+    }
+    on_walk_.clear();
+    for (const Original& o : walk) {
+        on_walk_[o.hash] = o.address;
+    }
     if (boss_here || count_pct <= 100) {
         return 0;
     }
@@ -901,6 +911,7 @@ std::size_t Extras::Plan(std::string_view scene, const std::vector<Original>& wa
         auto plan = plans_.find(area->name);
         if (plan == plans_.end()) {
             plan = plans_.emplace(area->name, PlanArea(*area, count_pct, special_, kMost)).first;
+            planned_pct_ = count_pct;
         }
         if (plan->second.no_spot.contains(o.hash)) {
             no_spot_.insert(o.hash);
@@ -924,6 +935,65 @@ std::size_t Extras::Plan(std::string_view scene, const std::vector<Original>& wa
         }
     }
     return added;
+}
+
+void Extras::Loaded(const std::function<bool(const Extra&)>& still) {
+    for (Extra& e : extras_) {
+        if (e.address != 0 && !e.gone && !still(e)) {
+            e.gone = true;
+            by_address_.erase(e.address);
+        }
+    }
+    // (a second load before the first one was judged: the actors before the first still count)
+    if (to_remake_.empty() || reloaded_) {
+        before_ = on_walk_;
+        owed_ = std::exchange(to_remake_, {});  // (rooms not entered since the load before: owed whatever this one is)
+        reloaded_ = false;
+    }
+    for (const auto& [hash, count] : planned_) {
+        to_remake_.insert(hash);
+    }
+}
+
+bool Extras::Remake(const std::vector<Original>& walk, std::uint16_t count_pct, std::uint64_t now_ms) {
+    if (to_remake_.empty()) {
+        return false;
+    }
+    bool same = false;
+    for (const Original& o : walk) {
+        const auto was = before_.find(o.hash);
+        if (was != before_.end() && was->second != 0) {
+            (was->second == o.address ? same : reloaded_) = true;
+        }
+    }
+    if (same && !reloaded_) {
+        to_remake_ = std::exchange(owed_, {});  // the actors of before: nothing was loaded again
+        reloaded_ = true;                       // (what is owed still is from the load before)
+    } else if (reloaded_) {
+        owed_.clear();
+        if (count_pct != planned_pct_ && by_address_.empty()) {
+            return true;
+        }
+    }
+    for (const Original& o : walk) {
+        // One that was not there before the load and is now has a new body as well (its room, or it was killed).
+        if ((!reloaded_ && before_.contains(o.hash)) || to_remake_.erase(o.hash) == 0) {
+            continue;
+        }
+        for (unsigned i = 0; i < planned_[o.hash]; ++i) {
+            const std::uint64_t hash = ExtraHash(o.hash, i);
+            const auto e = std::find_if(extras_.begin(), extras_.end(), [&](const Extra& x) { return x.hash == hash; });
+            if (e == extras_.end() || (e->address != 0 && !e->gone)) {
+                continue;  // its actor is still here: never made twice
+            }
+            e->key = next_key_++;
+            e->asked_ms = now_ms;
+            e->address = 0;
+            e->gone = false;
+            ++remade_;
+        }
+    }
+    return false;
 }
 
 void Extras::Bind(const std::map<std::uint64_t, std::uint64_t>& live) {
@@ -974,8 +1044,13 @@ void Extras::Reset() {
     planned_.clear();
     no_spot_.clear();
     by_address_.clear();
+    on_walk_.clear();
+    before_.clear();
+    to_remake_.clear();
+    owed_.clear();
+    reloaded_ = false;
+    planned_pct_ = 0;
 }
-
 
 unsigned Horde::PerRoll(std::size_t players_near, std::uint16_t count_pct) {
     if (count_pct <= 100 || players_near <= 1) {
