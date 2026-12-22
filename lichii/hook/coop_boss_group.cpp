@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "coop_boss_group.h"
+
+#include <algorithm>
+#include <bit>
+#include <utility>
+
+#include "coop_boss_down.h"
+
+namespace CoopBossGroup {
+
+namespace {
+
+constexpr Rule kRules[] = {
+    {"Enemy_DungeonBoss_Gohma", "Queen Gohma", Counts::any},
+    {"Enemy_DungeonBoss_Dodongo", "King Dodongo", Counts::no_life},
+};
+
+std::uint16_t Bit(std::uint8_t player) {
+    return player >= 1 && player <= 16 ? static_cast<std::uint16_t>(1u << (player - 1)) : std::uint16_t{0};
+}
+
+unsigned Count(std::uint16_t players) { return static_cast<unsigned>(std::popcount(players)); }
+
+}  // namespace
+
+const Rule* RuleOf(std::string_view boss) {
+    const auto it = std::find_if(std::begin(kRules), std::end(kRules), [boss](const Rule& r) { return r.boss == boss; });
+    return it != std::end(kRules) ? it : nullptr;
+}
+
+unsigned Need(unsigned group, bool last) { return last ? group : (group + 1) / 2; }
+
+void Counter::Fit(std::string_view boss, std::uint16_t players, std::uint64_t now_ms) {
+    if (RuleOf(boss) == nullptr) return;
+    std::lock_guard lock(mutex_);
+    State& s = bosses_[std::string(boss)];
+    s.fit = players;
+    s.fit_ms = now_ms;
+}
+
+void Counter::Hit(std::string_view boss, std::uint8_t player, bool took_life, std::uint64_t now_ms) {
+    const Rule* rule = RuleOf(boss);
+    const std::uint16_t bit = Bit(player);
+    if (rule == nullptr || bit == 0 || (rule->counts == Counts::no_life && took_life)) return;
+    std::lock_guard lock(mutex_);
+    State& s = bosses_[std::string(boss)];
+    if (s.ours && s.opening != 0 && (s.down || now_ms - s.down_ms <= kLateMs)) {
+        s.done |= bit;
+        Say(*rule, s);
+    } else {
+        s.early[player] = now_ms;
+    }
+}
+
+bool Counter::Met(const State& s, std::uint64_t now_ms) {
+    if (!s.on || s.opening == 0) return true;
+    if (s.ours && now_ms - s.fit_ms > kFitKeepMs) return true;
+    // Who went down, left or was kicked is not waited for. Who came up during this down is, from the next one on.
+    const std::uint16_t here = s.ours ? static_cast<std::uint16_t>(s.group & s.fit) : s.group;
+    if (Count(s.group) < 2 || here == 0 || s.stale >= kMaxStale) return true;
+    if (s.last) return (here & ~s.done) == 0;
+    return Count(s.done) >= Need(Count(here), false);  // (a hit of a player who went down since stays counted)
+}
+
+bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms) {
+    const Rule* rule = RuleOf(boss);
+    if (rule == nullptr) return false;
+    std::lock_guard lock(mutex_);
+    State& s = bosses_[std::string(boss)];
+    if (s.actor != look.actor || (s.opening != 0 && look.life > s.start) || (!look.down && look.life >= look.max)) {
+        // Another body, or the fight begins again.
+        State fresh;
+        fresh.actor = look.actor;
+        fresh.fit = s.fit;
+        fresh.fit_ms = s.fit_ms;
+        fresh.early = std::move(s.early);
+        s = std::move(fresh);
+    }
+    if (look.ours && !s.ours && s.down) {
+        for (const auto& [player, at] : s.early) {  // (we took him over in his down: our own hit in it)
+            if (now_ms - at <= kOpenerMs) s.done |= Bit(player);
+        }
+    }
+    s.ours = look.ours;
+    s.on = look.on;
+    if (!look.down) {
+        if (s.down && now_ms - s.down_ms > CoopBossDown::kDownGapMs) {
+            s.down = false;
+            if (look.ours && look.life > 0 && !Met(s, now_ms)) {
+                lines_.push_back(std::string(rule->title) + ": " + std::to_string(Count(s.done)) + "/" +
+                                 std::to_string(Need(Count(s.group), s.last)) + ", whoever missed goes again");
+            }
+        }
+        return s.again;
+    }
+    if (!s.down) {
+        s.down = true;
+        if (look.ours) {
+            // (The last one, once everyone has hit, stays so until he dies.)
+            s.again = s.opening != 0 && (s.last || !Met(s, now_ms));
+            if (!s.again) {
+                s.opening = static_cast<std::uint8_t>(s.opening == 255 ? 1 : s.opening + 1);
+                s.done = 0;
+                s.start = look.life;
+                s.last = look.last;
+                s.stale = 0;
+            } else if (s.done == s.down_done) {
+                ++s.stale;
+            } else {
+                s.stale = 0;
+            }
+            s.group = s.fit;
+            for (const auto& [player, at] : s.early) {
+                if (now_ms - at <= kOpenerMs) s.done |= Bit(player);
+            }
+        } else {
+            // The owner's count says which opening it is (In). None came: a new one.
+            s.again = s.opening != 0 && s.opening == s.down_opening;
+            if (!s.again) s.start = look.life;
+        }
+        if (look.ours) s.early.clear();
+        s.down_done = s.done;
+        s.down_opening = s.opening;
+        Say(*rule, s);
+    }
+    s.down_ms = now_ms;
+    return s.again;
+}
+
+bool Counter::OthersUp(std::string_view boss, std::uint64_t now_ms) const {
+    std::lock_guard lock(mutex_);
+    const auto it = bosses_.find(boss);
+    return it != bosses_.end() && now_ms - it->second.fit_ms <= kFitKeepMs && Count(it->second.fit) >= 2;
+}
+
+bool Counter::Enough(std::string_view boss, std::uint64_t now_ms) const {
+    std::lock_guard lock(mutex_);
+    const auto it = bosses_.find(boss);
+    return it == bosses_.end() || Met(it->second, now_ms);
+}
+
+std::optional<coop::protocol::BossGroup> Counter::Out(std::string_view boss) const {
+    std::lock_guard lock(mutex_);
+    const auto it = bosses_.find(boss);
+    if (it == bosses_.end() || !it->second.on || it->second.opening == 0 || Count(it->second.group) < 2) {
+        return std::nullopt;
+    }
+    const State& s = it->second;
+    coop::protocol::BossGroup out;
+    out.flags = s.last ? coop::protocol::BossGroup::kLast : 0;
+    out.opening = s.opening;
+    out.done = s.done;
+    out.group = s.group;
+    return out;
+}
+
+void Counter::In(std::string_view boss, const coop::protocol::BossGroup& in) {
+    const Rule* rule = RuleOf(boss);
+    if (rule == nullptr) return;
+    std::lock_guard lock(mutex_);
+    State& s = bosses_[std::string(boss)];
+    if (in.opening == 0) return;
+    s.opening = in.opening;
+    s.done = in.done;
+    s.group = in.group;
+    s.last = in.last();
+    Say(*rule, s);
+}
+
+void Counter::Say(const Rule& rule, State& s) {
+    const unsigned need = Need(Count(s.group), s.last);
+    const bool changed = s.said_opening != s.opening || s.said_done != s.done;
+    s.said_opening = s.opening;
+    s.said_done = s.done;
+    if (!changed || !s.on || s.done == 0 || need < 2) return;
+    // (hits past the half are not shown: "2/2" is the end of it)
+    if (Count(s.done) > need) return;
+    lines_.push_back(std::string(rule.title) + ": " + std::to_string(Count(s.done)) + "/" + std::to_string(need) +
+                     (s.last ? " (everyone must hit)" : ""));
+}
+
+std::vector<std::string> Counter::TakeLines() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(lines_, {});
+}
+
+void Counter::Forget() {
+    std::lock_guard lock(mutex_);
+    bosses_.clear();
+    lines_.clear();
+}
+
+Counter& TheCounter() {
+    static Counter counter;
+    return counter;
+}
+
+}  // namespace CoopBossGroup

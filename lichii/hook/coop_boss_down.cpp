@@ -6,7 +6,7 @@
 namespace CoopBossDown {
 
 const Limit* LimitOf(std::string_view boss) {
-    for (const Limit* l : {&kPhantomGanon, &kGanondorf}) {
+    for (const Limit* l : {&kPhantomGanon, &kGanondorf, &kGohma, &kKingDodongo}) {
         if (l->boss == boss) {
             return l;
         }
@@ -38,10 +38,13 @@ bool Budget::See(std::string_view boss, const Look& look, std::uint64_t now_ms) 
     bool over = false;
     if (look.down) {
         if (!s.down) {
+            const bool again = s.began && look.again;  // (his floor stays: nothing more is taken)
             const bool joined = !s.began && !look.ours;  // (we came in the middle of the fight, perhaps of this down)
             s.down = true;
             s.others = look.others;
-            s.start = look.life;
+            if (!again) {
+                s.start = look.life;
+            }
             if (joined) {
                 // What this down began with is not known: the next whole step above his life.
                 const std::int32_t steps = (look.life + limit->down_life - 1) / limit->down_life;
@@ -80,7 +83,7 @@ bool Budget::See(std::string_view boss, const Look& look, std::uint64_t now_ms) 
     return over;
 }
 
-std::int32_t Budget::Step(std::uint64_t actor, std::int32_t life, std::int32_t hurt) const {
+std::int32_t Budget::Step(std::uint64_t actor, std::int32_t life, std::int32_t hurt, bool enough) const {
     if (hurt <= 0 || actor == 0) {
         return hurt;
     }
@@ -89,9 +92,19 @@ std::int32_t Budget::Step(std::uint64_t actor, std::int32_t life, std::int32_t h
         if (s.actor != actor || !s.began || !s.ours || !s.others) {
             continue;
         }
-        return s.killable ? hurt : std::min(hurt, std::max(0, life - s.floor));
+        return s.killable && enough ? hurt : std::min(hurt, std::max(0, life - s.floor));
     }
     return hurt;
+}
+
+std::string Budget::BossOf(std::uint64_t actor) const {
+    std::lock_guard lock(mutex_);
+    for (const auto& [name, s] : bosses_) {
+        if (actor != 0 && s.actor == actor) {
+            return name;
+        }
+    }
+    return {};
 }
 
 void Budget::Forget() {

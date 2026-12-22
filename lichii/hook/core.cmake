@@ -13,6 +13,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_boss_shooter.cpp"
     "${_coop_hook}/coop_boss_shooter_table.cpp"
     "${_coop_hook}/coop_boss_down.cpp"
+    "${_coop_hook}/coop_boss_group.cpp"
     "${_coop_hook}/coop_boss_rally.cpp"
     "${_coop_hook}/coop_shooter_probe.cpp"
     "${_coop_hook}/coop_stance.cpp"

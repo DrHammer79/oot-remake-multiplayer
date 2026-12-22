@@ -5617,6 +5617,22 @@ TEST_CASE("object samples carry who has returned a ball in a boss's final volley
   CHECK_FALSE(std::get<ObjectSample>(back).state.rally_done);
 }
 
+TEST_CASE("who has hit a boss at this opening rides component 48") {
+  CHECK(static_cast<int>(ObjectComponent::boss_group) == 48);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  const Bytes plain = must_encode(s);
+  s.state.boss_group = BossGroup{BossGroup::kLast, 3, 0x8001, 0xFFFF};
+  const Bytes wire = must_encode(s);
+  CHECK(wire.size() == plain.size() + 10);
+  Message back;
+  REQUIRE(decode(wire, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  CHECK(std::get<ObjectSample>(back).state.boss_group->last());
+  REQUIRE(decode(plain, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.boss_group);
+}
+
 TEST_CASE("the final volley's round rides component 46, a missed ball DAMAGE rally_miss") {
   CHECK(static_cast<int>(ObjectComponent::rally_round) == 46);
   ObjectSample s{0, test::kPlacedId, 3, {}};

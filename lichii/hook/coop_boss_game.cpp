@@ -28,6 +28,7 @@
 #include "coop_boss_watch.h"
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 phase 1
 #include "coop_boss_down.h"
+#include "coop_boss_group.h"
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_hv_mode.h"  // a Villain is no target of a rally ball
 #include "coop_hv_side_game.h"
@@ -1550,6 +1551,14 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         if (CoopBossAim::TheBoard().MoodOf(r.key, now_us).stunned) CoopBossRally::TheRally().Down(r.actor);
         const auto rally = CoopBossRally::TheRally().See(r.actor, now_ms);
         CoopBossRally::TheRally().Fit(r.actor, up_and_here(), now_ms);
+        if (CoopBossGroup::RuleOf(r.actor) != nullptr) {  // boss-group-hits: who is waited for
+            std::uint16_t players = 0;
+            for (const std::uint8_t p : up_and_here()) {
+                const std::uint8_t number = p == 0 ? CoopBossAim::TheBoard().Self() : p;
+                if (number >= 1 && number <= 16) players |= static_cast<std::uint16_t>(1u << (number - 1));
+            }
+            CoopBossGroup::TheCounter().Fit(r.actor, players, now_ms);
+        }
         const bool changes = CoopBossDown::TheFights().On(r.actor);  // (off: back at whoever returned it)
         if (rally.locked) {
             static std::uint32_t rally_said = 0;
@@ -2000,6 +2009,7 @@ void ForgetFights(bool guest) {
         CoopBossRally::TheRally().Forget();  // design-boss-rally-0151 P-C
         CoopBossDown::TheBudget().Forget();   // the downs' starts are the old save's
         CoopBossDown::TheFights().Forget();
+        CoopBossGroup::TheCounter().Forget();
         CoopBossAim::TheBoard().Forget();
         CoopBossAsk::TheBook().Forget();  // design-boss-event-flag-0142 P1
     }

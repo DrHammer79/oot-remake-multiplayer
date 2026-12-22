@@ -190,6 +190,8 @@ struct Seen {
     std::optional<std::uint16_t> rally_done{};
     // Its volley when it is split: the round's players and count (component 46). nullopt: not split, no round yet.
     std::optional<coop::protocol::RallyRound> rally_round{};
+    // boss-group-hits: who has hit a boss of ours at this opening (component 48; CoopBossGroup::Counter::Out).
+    std::optional<coop::protocol::BossGroup> boss_group{};
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
     // checked near the boss): sent with our DAMAGE so the owner's replay lands there (boss-intro).
     std::optional<coop::protocol::Vec3> hit_at{};
@@ -2369,6 +2371,7 @@ private:
         bool status_worn = false;
         std::optional<std::uint16_t> rally_done;     // component 44: ours, as last read
         std::optional<coop::protocol::RallyRound> rally_round;  // component 46: ours, as last read
+        std::optional<coop::protocol::BossGroup> boss_group;    // component 48: ours, as last read
         coop::protocol::RallyRound rally_round_in;              // component 46: a copy's, the owner's newest
         std::optional<std::uint16_t> rally_done_in;  // component 44: a copy's, the owner's newest (none yet: nullopt)
         std::optional<coop::protocol::BossShooterCalls> shooter_in;  // rows 222, 286: a copy's, the owner's latest

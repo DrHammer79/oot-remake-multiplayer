@@ -105,6 +105,19 @@ enum class ObjectComponent : std::uint16_t {
   rally_done = 44,
   // That volley's round (ObjectState::rally_round): whether every game flies its own ball. Older builds skip it.
   rally_round = 46,
+  // Who has hit a boss at this opening (ObjectState::boss_group). (47 is taken.) Older builds skip it by its length.
+  boss_group = 48,
+};
+
+// Component 48: who has hit a boss at this opening, from his owner (6 bytes: flags, opening, done, group).
+struct BossGroup {
+  static constexpr std::uint8_t kLast = 1;   // flags: the last opening, everyone of the group must hit
+  std::uint8_t flags = 0;                    // unknown bits are kept, not refused
+  std::uint8_t opening = 0;                  // the owner's count of openings, from 1 (0: none yet)
+  std::uint16_t done = 0;                    // bit n - 1: player n has hit
+  std::uint16_t group = 0;                   // bit n - 1: player n was up when his down began
+  bool last() const { return (flags & kLast) != 0; }
+  bool operator==(const BossGroup&) const = default;
 };
 
 // Component 46: the round of a boss's final rally volley, from his owner (4 bytes: flags, players, again).
@@ -577,6 +590,7 @@ struct ObjectState {
   std::optional<BossShooterBodies> shooter_body{};  // design-ganon-copy-shots-0144: the shooter calls' bodies (39)
   std::optional<std::uint16_t> rally_done{};        // the final rally volley: bit n - 1 player n returned a ball (44)
   std::optional<RallyRound> rally_round{};          // that volley's round (46)
+  std::optional<BossGroup> boss_group{};            // who has hit him at this opening (48)
   std::optional<std::uint8_t> shot_look{};          // design-trial-weapon-looks-0144 P5: its Trial look bits (40)
   std::optional<std::vector<std::uint8_t>> anim_plays{};  // design-boss-copy-smooth-0151 S1: play count per slot (41)
   std::optional<BossLookIk> look_ik{};              // fix-twinrova-beam: where its look-IK bones turn (45)

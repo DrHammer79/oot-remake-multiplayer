@@ -87,6 +87,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_party_wait_game.h"
+#include "coop_boss_group.h"
 #include "coop_enhance_game.h"
 #include "coop_lift_player_game.h"
 #include "coop_native_player_game.h"
@@ -3154,6 +3155,9 @@ public:
         // The fights' multiplayer changes: what the fights asked for goes to the server, notices to our banner.
         CoopEnhance::Frame(view.scene, report.connected ? session_.get() : nullptr);
         for (auto& line : CoopEnhance::TakeLines()) {
+            chat_.Add(std::move(line), true);
+        }
+        for (auto& line : CoopBossGroup::TheCounter().TakeLines()) {  // "King Dodongo: 2/4"
             chat_.Add(std::move(line), true);
         }
         // Wait for the party (docs/party-wait.md), after the boss rooms (it reads whether a fight runs): notices on

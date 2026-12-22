@@ -85,6 +85,7 @@
 #include "coop_rogue_items_game.h"
 #include "coop_actor_events.h"
 #include "coop_boss_down.h"
+#include "coop_boss_group.h"
 #include "coop_boss_native.h"
 #include "coop_boss_guard.h"
 #include "coop_boss_look.h"
@@ -4999,7 +5000,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 CoopRuntime::Read(table + CoopBossNative::addr::kComponentLife, &boss_life, sizeof boss_life) &&
                 boss_life == a) {
                 if (const auto life = life_now()) {
-                    const std::int32_t allowed = CoopBossDown::TheBudget().Step(boss, *life, *sum);
+                    const std::int32_t allowed = CoopBossDown::TheBudget().Step(
+                        boss, *life, *sum,
+                        CoopBossGroup::TheCounter().Enough(CoopBossDown::TheBudget().BossOf(boss),
+                                                           CoopEvery::NowUs() / 1000));
                     if (allowed != *sum) {
                         // The sum stays (a 0 has no flinch, and his own down counts it): what is over the share is put
                         // on his life before the step reads it, so the step ends at the share.

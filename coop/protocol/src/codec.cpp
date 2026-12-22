@@ -1401,6 +1401,14 @@ void write_object_state(const ObjectState& s, Writer& w) {
       w.u8(s.rally_round->again);
     });
   }
+  if (s.boss_group) {
+    component(ObjectComponent::boss_group, [&] {  // (6 bytes)
+      w.u8(s.boss_group->flags);
+      w.u8(s.boss_group->opening);
+      w.u16(s.boss_group->done);
+      w.u16(s.boss_group->group);
+    });
+  }
   if (s.guard) {
     component(ObjectComponent::guard, [&] { w.u8(*s.guard); });  // design-boss-owner-model-0144 P2 (1 byte)
   }
@@ -2740,6 +2748,14 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       COOP_READ(c.u8(round.flags));
       COOP_READ(c.u16(round.players));
       COOP_READ(c.u8(round.again));
+      return Error::none;
+    }
+    case ObjectComponent::boss_group: {
+      BossGroup& group = s.boss_group.emplace();
+      COOP_READ(c.u8(group.flags));
+      COOP_READ(c.u8(group.opening));
+      COOP_READ(c.u16(group.done));
+      COOP_READ(c.u16(group.group));
       return Error::none;
     }
     case ObjectComponent::guard:  // design-boss-owner-model-0144 P2

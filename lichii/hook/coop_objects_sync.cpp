@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
+#include "coop_every.h"
+#include "coop_boss_group.h"  // boss-group-hits: who hit our boss
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
 #include "coop_objects_sync.h"
 #include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
@@ -2883,6 +2885,9 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     if (o.rally_round) {
         state.rally_round = o.rally_round;  // its split round (component 46)
     }
+    if (o.boss_group) {
+        state.boss_group = o.boss_group;  // who has hit him at this opening (component 48)
+    }
     if (o.no_hit) {
         // design-boss-owner-model-0144 P2: closed and open both (a copy opens with its owner; an older build skips it)
         state.guard = *o.no_hit;  // (both bits: fix-boss-copy-nonleader-0151)
@@ -3736,6 +3741,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.status = s.status;  // design-enemy-status-looks P1
         o.rally_done = s.rally_done;
         o.rally_round = s.rally_round;
+        o.boss_group = s.boss_group;
         o.no_hit = s.guard;  // design-boss-owner-model-0144 P2
         if (s.guard) {
             NoteOwnGuard(o.own_guard, now_us, (*s.guard & coop::protocol::object_guard::takes_no_hit) != 0);  // B-OPEN
@@ -4331,6 +4337,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.status = s->status;  // design-enemy-status-looks P1
         o.rally_done = s->rally_done;
         o.rally_round = s->rally_round;
+        o.boss_group = s->boss_group;
         o.no_hit = s->guard;  // design-boss-owner-model-0144 P2
         if (s->guard) {
             NoteOwnGuard(o.own_guard, now_us, (*s->guard & coop::protocol::object_guard::takes_no_hit) != 0);  // B-OPEN
@@ -6453,6 +6460,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
             o->rally_done_in = sample->state.rally_done.value_or(0);  // (not in it: nobody has)
             o->rally_round_in = sample->state.rally_round.value_or(proto::RallyRound{});
+            if (sample->state.boss_group) {
+                CoopBossGroup::TheCounter().In(o->name, *sample->state.boss_group);  // (kept for a hand-over)
+            }
             if (sample->state.brain) {
                 // Row 149: the owner's blackboard move state (a full list replaces ours, a delta changes it).
                 std::size_t dropped = 0;
@@ -6747,6 +6757,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     CoopRogueItemsOwner::NoteArea(damage->player_number, type, o->address);
                 }
                 continue;
+            }
+            if (damage->player_number != self) {  // boss-group-hits: that player has hit our boss
+                CoopBossGroup::TheCounter().Hit(o->name, damage->player_number, damage->amount > 0,
+                                                CoopEvery::NowUs() / 1000);
             }
             if (damage->amount == 0) {
                 // design-enemy-sync phase 4 (step 3): another game's stun on its copy of our enemy. The server hands

@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// boss-group-hits: half of the players hit a boss at every opening, everyone at the last (coop_boss_group.h).
+#include "../../lichii/hook/coop_boss_group.h"
+
+#include <doctest/doctest.h>
+
+#include "../../lichii/hook/coop_boss_down.h"
+
+using CoopBossGroup::Counter;
+
+namespace {
+constexpr const char* kGohma = "Enemy_DungeonBoss_Gohma";
+constexpr const char* kDodongo = "Enemy_DungeonBoss_Dodongo";
+constexpr std::uint64_t kActor = 0x1000;
+
+// One game's boss, its counter and its down limit, as the object walk runs them.
+struct Fight {
+    const char* boss = kGohma;
+    Counter counter;
+    CoopBossDown::Budget budget;
+    std::uint16_t up = 0x000F;  // players 1 to 4
+    std::int32_t life = 21;
+    std::int32_t max = 21;
+    bool down = false;
+    bool ours = true;
+    bool on = true;
+    std::uint64_t now = 100'000;
+
+    void See() {
+        now += 100;
+        if (ours) counter.Fit(boss, up, now);
+        CoopBossDown::Budget::Look look{kActor, life, max, down, ours, on && counter.OthersUp(boss, now), false, true};
+        look.again = counter.See(boss, {kActor, life, max, down, CoopBossDown::FinalAt(boss, life), ours, on}, now);
+        budget.See(boss, look, now);
+    }
+    void Down() {
+        down = true;
+        See();
+    }
+    void Up() {
+        down = false;
+        See();
+        now += CoopBossDown::kDownGapMs;
+        See();
+    }
+    void Hit(std::uint8_t player, std::int32_t hurt) {
+        counter.Hit(boss, player, hurt > 0, now);
+        life -= budget.Step(kActor, life, hurt, counter.Enough(boss, now));
+        See();
+    }
+};
+}  // namespace
+
+TEST_CASE("boss group: half rounded up, everyone at the last opening") {
+    CHECK(CoopBossGroup::Need(2, false) == 1);
+    CHECK(CoopBossGroup::Need(3, false) == 2);
+    CHECK(CoopBossGroup::Need(5, false) == 3);
+    CHECK(CoopBossGroup::Need(16, false) == 8);
+    CHECK(CoopBossGroup::Need(5, true) == 5);
+}
+
+TEST_CASE("boss group: too few hits, the opening comes again and the hits stay counted") {
+    Fight f;
+    f.See();
+    f.Down();
+    f.Hit(1, 30);
+    CHECK(f.life == 14);
+    f.Up();
+    f.Down();  // 1/2 only: nothing more is taken
+    f.Hit(1, 30);
+    CHECK(f.life == 14);
+    f.Hit(2, 1);  // 2/2
+    f.Up();
+    f.Down();  // the next share
+    f.Hit(3, 30);
+    f.Hit(4, 30);
+    CHECK(f.life == 7);
+    f.Up();
+    f.Down();  // the last one: everyone
+    for (const std::uint8_t p : {1, 2, 3}) f.Hit(p, 30);
+    CHECK(f.life == 1);
+    f.Up();
+    f.Down();
+    f.Hit(1, 30);
+    CHECK(f.life == 1);
+    f.Hit(4, 30);  // only who missed has to
+    CHECK(f.life <= 0);
+}
+
+TEST_CASE("boss group: downed and gone players are not waited for") {
+    Fight f;
+    f.life = 7;
+    f.Down();
+    for (const std::uint8_t p : {1, 2, 3}) f.Hit(p, 30);
+    CHECK(f.life == 1);
+    f.up = 0x0007;
+    f.See();
+    f.Hit(1, 30);
+    CHECK(f.life <= 0);
+}
+
+TEST_CASE("boss group: King Dodongo counts the bombs he ate, not the swords") {
+    Fight f;
+    f.boss = kDodongo;
+    f.life = f.max = 12;
+    f.up = 0x0003;
+    f.See();
+    f.counter.Hit(kDodongo, 2, false, f.now);  // the bomb that brings him down comes first
+    f.Down();
+    CHECK(f.counter.Out(kDodongo)->done == 0x0002);
+    f.life = 4;
+    f.Up();
+    f.Down();
+    f.Hit(1, 30);
+    CHECK(f.life == 1);
+    f.Up();
+    for (const std::uint8_t p : {1, 2}) {
+        f.counter.Hit(kDodongo, p, false, f.now);
+        f.Down();
+        if (p == 1) f.Up();
+    }
+    f.Hit(1, 30);
+    CHECK(f.life <= 0);
+}
+
+TEST_CASE("boss group: alone, and with the option off, he is the game's own") {
+    Fight alone;
+    alone.up = 0x0001;
+    alone.Down();
+    alone.Hit(1, 30);
+    CHECK(alone.life <= 0);
+    CHECK_FALSE(alone.counter.Out(kGohma));
+    Fight off;
+    off.on = false;
+    off.Down();
+    off.Hit(1, 30);
+    CHECK(off.life <= 0);
+    CHECK_FALSE(off.counter.Out(kGohma));
+    CHECK(off.counter.TakeLines().empty());
+}
+
+TEST_CASE("boss group: a new owner goes on with the count, a new body starts anew") {
+    Fight a, b;
+    b.ours = false;
+    a.life = b.life = 7;
+    a.Down();
+    a.Hit(1, 30);
+    a.Hit(3, 30);
+    b.counter.In(kGohma, *a.counter.Out(kGohma));
+    b.Down();
+    b.life = a.life;
+    b.counter.Hit(kGohma, 2, true, b.now);  // our own hit on the copy, just before he is ours
+    b.ours = true;
+    b.See();
+    CHECK(b.counter.Out(kGohma)->done == 0x0007);
+    b.Hit(4, 30);
+    CHECK(b.life <= 0);
+    b.down = false;
+    b.life = 21;
+    b.See();
+    CHECK_FALSE(b.counter.Out(kGohma));
+}
+
+TEST_CASE("boss group: a player who never hits does not make him unkillable") {
+    Fight f;
+    f.life = 7;
+    f.Down();
+    int downs = 1;
+    while (f.life > 0 && downs < 20) {
+        for (const std::uint8_t p : {1, 2, 3}) f.Hit(p, 30);
+        if (f.life <= 0) break;
+        f.Up();
+        f.Down();
+        ++downs;
+    }
+    CHECK(f.life <= 0);
+    CHECK(downs == 1 + static_cast<int>(CoopBossGroup::kMaxStale));
+}
+
+TEST_CASE("boss group: the banner says how many have hit") {
+    Fight f;
+    f.life = 7;
+    f.Down();
+    f.Hit(1, 1);
+    f.Hit(1, 1);
+    f.Hit(2, 1);
+    const auto lines = f.counter.TakeLines();
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0] == "Queen Gohma: 1/4 (everyone must hit)");
+    CHECK(lines[1] == "Queen Gohma: 2/4 (everyone must hit)");
+}

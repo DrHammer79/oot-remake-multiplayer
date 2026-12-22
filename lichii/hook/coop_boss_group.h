@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// boss-group-hits: who has hit a boss at this opening. Half of the players up in his room (rounded up) must hit him at
+// every opening, everyone at the last one. Hits stay counted: an opening that ends with too few comes again, and only
+// those who missed have to hit. Nobody fills in for another player.
+//
+// This file only counts. What his life does is decided in one place, CoopBossDown::Budget: while Enough is false the
+// next down keeps the last one's floor, and the last down does not finish him.
+// The owner counts (its own Link's hits, and the others' by their DAMAGE) and says it in component 48. Every other game
+// keeps the owner's newest count, so a new owner goes on with it and every screen shows the same "2/4".
+// Players here are numbers from 1; a set of them is a mask, bit n - 1: player n.
+#ifndef COOP_BOSS_GROUP_H
+#define COOP_BOSS_GROUP_H
+
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "coop/protocol/messages.hpp"
+
+namespace CoopBossGroup {
+
+enum class Counts : std::uint8_t {
+    any,       // any hit of his opening, and the one that made it (Gohma: the seed in her eye, a slash at it)
+    no_life,   // only a hit that takes no life: the one that stuns him (King Dodongo: a bomb in his mouth)
+};
+struct Rule {
+    std::string_view boss;
+    std::string_view title;  // for the banner
+    Counts counts;
+};
+const Rule* RuleOf(std::string_view boss);  // nullptr: this boss is not counted
+
+inline constexpr std::uint64_t kOpenerMs = 1500;  // a hit this long before the down made it
+inline constexpr std::uint64_t kLateMs = 1000;    // another player's hit still counts this long after the down
+inline constexpr std::uint64_t kFitKeepMs = 3000;  // who is up was not said this long: nobody is waited for
+// He must never become unkillable (a player who stands idle, a hit no game reads as that player's): an opening that
+// came again this often with nobody new hitting is over.
+inline constexpr unsigned kMaxStale = 4;
+
+// How many of `group` players must hit: half, rounded up; all of them at the last opening.
+unsigned Need(unsigned group, bool last);
+
+class Counter {
+public:
+    // Steer, each frame, our bosses: the players up in the boss's room now.
+    void Fit(std::string_view boss, std::uint16_t players, std::uint64_t now_ms);
+    // `player` hit him: in the owner's game anyone (by DAMAGE), in every game its own Link (it may be the owner next).
+    void Hit(std::string_view boss, std::uint8_t player, bool took_life, std::uint64_t now_ms);
+
+    struct Look {
+        std::uint64_t actor = 0;
+        std::int32_t life = 0;
+        std::int32_t max = 0;
+        bool down = false;
+        bool last = false;  // a down that starts at this life is the last one (CoopBossDown::FinalAt)
+        bool ours = false;
+        bool on = true;     // this fight has the multiplayer changes
+    };
+    // The object walk, each time, before Budget::See. True: this down is the last one again (too few had hit).
+    bool See(std::string_view boss, const Look& look, std::uint64_t now_ms);
+    // Another player is up in the room (our boss).
+    bool OthersUp(std::string_view boss, std::uint64_t now_ms) const;
+    // Enough players have hit at this opening. Always true for a boss without a rule, alone, or with the option off.
+    bool Enough(std::string_view boss, std::uint64_t now_ms) const;
+
+    // Component 48. nullopt: nothing to say (no opening yet, alone, off).
+    std::optional<coop::protocol::BossGroup> Out(std::string_view boss) const;
+    void In(std::string_view boss, const coop::protocol::BossGroup& in);  // the owner's newest, for our copy
+
+    std::vector<std::string> TakeLines();  // banner notices
+    void Forget();
+
+private:
+    struct State {
+        std::uint64_t actor = 0;
+        std::int32_t start = 0;       // his life when this opening began
+        std::uint16_t fit = 0;
+        std::uint64_t fit_ms = 0;
+        std::uint16_t group = 0;      // who was up when this down began
+        std::uint16_t done = 0;
+        std::uint8_t opening = 0;     // counts the openings, from 1 (0: none yet; it wraps past 0)
+        std::uint8_t down_opening = 0;  // the opening of the last down we saw
+        bool last = false;
+        bool down = false;
+        bool again = false;
+        unsigned stale = 0;           // downs in a row in which nobody new hit
+        std::uint16_t down_done = 0;  // `done` when this down began
+        bool ours = false;
+        bool on = true;
+        std::uint64_t down_ms = 0;    // last seen down
+        std::map<std::uint8_t, std::uint64_t> early;  // hits while he was not down: they may have made the next one
+        std::uint16_t said_done = 0;
+        std::uint8_t said_opening = 0;
+    };
+    static bool Met(const State& s, std::uint64_t now_ms);
+    void Say(const Rule& rule, State& s);  // (mutex_ held)
+    mutable std::mutex mutex_;
+    std::map<std::string, State, std::less<>> bosses_;
+    std::vector<std::string> lines_;
+};
+
+Counter& TheCounter();
+
+}  // namespace CoopBossGroup
+
+#endif

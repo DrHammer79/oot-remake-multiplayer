@@ -30,6 +30,9 @@ struct Limit {
 };
 inline constexpr Limit kPhantomGanon{"Enemy_DungeonBoss_PhantomGanon", 14, 3};
 inline constexpr Limit kGanondorf{"Enemy_DungeonBoss_Ganondorf", 14, 5};
+// boss-group-hits: bosses without a ball rally. Gohma has 21 life, King Dodongo 12.
+inline constexpr Limit kGohma{"Enemy_DungeonBoss_Gohma", 7, 3};
+inline constexpr Limit kKingDodongo{"Enemy_DungeonBoss_Dodongo", 4, 3};
 
 // No down animation for this long: the down is over (his own knockdown goes from one animation into the next).
 inline constexpr std::uint64_t kDownGapMs = 2000;
@@ -49,13 +52,16 @@ public:
         bool others = false;  // another player is up in his room
         bool ball = false;    // a rally ball of his flies (his stage before the rally has no limit)
         bool passed = false;  // a final volley was completed (Rally::Passed)
+        bool again = false;   // too few players hit in the last down: this one is it again (CoopBossGroup::Counter)
     };
     // The object walk, each time. True: a down that could kill him is over and he lives: a new final volley is due.
     bool See(std::string_view boss, const Look& look, std::uint64_t now_ms);
     // The boss whose Life step is limited now (0: none). Any thread.
     std::uint64_t Guarded() const { return guarded_.load(std::memory_order_acquire); }
-    // The owner's Life step: what a sum of `hurt` may take from `life`.
-    std::int32_t Step(std::uint64_t actor, std::int32_t life, std::int32_t hurt) const;
+    // The owner's Life step: what a sum of `hurt` may take from `life`. `enough`: enough players have hit in this down
+    // (CoopBossGroup::Counter::Enough); without it he is not finished.
+    std::int32_t Step(std::uint64_t actor, std::int32_t life, std::int32_t hurt, bool enough = true) const;
+    std::string BossOf(std::uint64_t actor) const;  // his name (empty: not known)
     void Forget();
 
 private:
