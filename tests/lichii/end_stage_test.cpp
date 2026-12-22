@@ -262,6 +262,16 @@ TEST_CASE("end stage: the player on the last field leaves before we go: our run 
     CHECK(Run(f, l, 5 * kS, 60 * kS).count == 0);
 }
 
+TEST_CASE("end stage: a party member counts as on the last field only while their game is in it") {
+    CHECK(OnField(std::string(kField), false));
+    // Loading away from it (to the title, a game over's restart): the last sample still names the field.
+    CHECK_FALSE(OnField(std::string(kField), true));
+    CHECK_FALSE(OnField(std::nullopt, false));          // no sample yet
+    CHECK_FALSE(OnField(std::string(), false));         // no scene (the title)
+    CHECK_FALSE(OnField(std::string(kEscape), false));
+    CHECK_FALSE(OnField(std::string(kCastle), false));
+}
+
 TEST_CASE("end stage: a game over in the escape comes back to it and follows again") {
     Follower f;
     Local l = InEscape();
