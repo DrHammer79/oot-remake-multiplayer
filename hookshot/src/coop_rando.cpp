@@ -1196,10 +1196,10 @@ std::optional<std::string> LayoutsWithOurs(const fs::path& mods_root, const std:
     if (winner.empty()) return std::nullopt;
     const fs::path folder = folder_of(winner), file = LayoutArchive(folder);
     const fs::path rel_path = fs::path("UI") / "Layout2Archive" / file.filename();
-    std::string rel = CoopMods::ToUtf8(rel_path);
-    std::replace(rel.begin(), rel.end(), '\\', '/');
-    for (char& c : rel) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    const bool merged = !KitKeptCopy(folder, file, rel_path, rel).empty();
+    // (the stamp's path is from the mods folder: the pack's own folder can be two levels down, contents/<title id>)
+    const fs::path kept = folder / "_coop-archives" / rel_path;
+    fs::path stamp = kept;
+    const bool merged = !KeptCopyUnder(mods_root, file, kept, stamp += ".txt").empty();
     const bool pack = CoopMods::NameSame(Slashed(winner), CoopProfileMods::PackName());
     if (merged ? StampHasTabs(mods_root, folder, file, rel_path) : pack && PackHasTabs(folder)) return winner;
     return std::nullopt;   // (another mod's own, or no tabs known in it: nothing is expected, the page is not held)
