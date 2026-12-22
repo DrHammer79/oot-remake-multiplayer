@@ -141,6 +141,7 @@
 #include "coop_quests.h"
 #include "coop_eye_switch.h"
 #include "coop_event_keep.h"
+#include "coop_left_hold.h"
 #include "coop_live_events.h"
 #include "coop_local_game.h"
 #include "coop_local_net.h"
@@ -4301,6 +4302,7 @@ private:
             }
             session_->with_client([](coop::net::Client& c) { CoopPose::Send(c, SteadyMs()); });
             RoomView room = session_->with_client([&](coop::net::Client& c) {
+                SayLeft(c);
                 return RoomView{c.state(), c.player_number(), c.round_trip_us(), c.players(),
                                 note_, c.encrypted()};
             });
@@ -4558,6 +4560,7 @@ private:
             const std::string line = coop::net::link_loop_text(event) + ". Co-op stopped: choose Join again to retry.";
             chat_.Add(line, true);
             SoloNotice(line);   // (the menu ends this session a moment later, and its chat with it)
+            left_hold_.Clear();
             break;
         }
         case EventKind::disconnected:
@@ -4571,10 +4574,16 @@ private:
                           : "connection lost, reconnecting",
                       true);
             break;
-        case EventKind::refused:
-            chat_.Add(event.refuse_reason == coop::protocol::RefuseReason::host_ended ? note_ : "server " + note_,
-                      true);
+        case EventKind::refused: {
+            const std::string line =
+                event.refuse_reason == coop::protocol::RefuseReason::host_ended ? note_ : "server " + note_;
+            chat_.Add(line, true);
+            // design-player-left-hold-0153: taken out of a session (kicked, banned, the host ended it): why stays
+            // readable once the menu ended it, as link_loop's line does. The server's own words name who did it.
+            if (welcomed_once_) SoloNotice(event.text.empty() ? line : event.text);
+            left_hold_.Clear();
             break;
+        }
         case EventKind::chat:
             if (event.player == 0) {  // the server's own line (a vote, a kick: fix-public-automod-0144)
                 chat_.Add("server: " + event.text, true);
@@ -4594,10 +4603,16 @@ private:
             }
             break;
         case EventKind::player_joined:
-            chat_.Add(name(event.player, event.nickname) + " joined", true);
+            if (const auto who = name(event.player, event.nickname); left_hold_.Joined(who)) {
+                chat_.Add(who + " joined", true);
+            }
             break;
         case EventKind::player_left:
-            chat_.Add(name(event.player, event.nickname) + " left", true);
+            // design-player-left-hold-0153: after a drop the line waits for their return (SayLeft).
+            if (const auto who = name(event.player, event.nickname);
+                left_hold_.Left(who, event.leave_reason, SteadyMs())) {
+                chat_.Add(who + " left", true);
+            }
             break;
         case EventKind::player_renamed:
             if (event.rename_refused) {
@@ -4610,6 +4625,18 @@ private:
             break;
         default:
             break;
+        }
+    }
+
+    // "X left" for whoever dropped and did not come back in time (coop_left_hold.h). Same thread and lock as Chat.
+    void SayLeft(const coop::net::Client& client) {
+        const auto here = [&](const std::string& who) {
+            const auto& players = client.players();
+            return std::any_of(players.begin(), players.end(), [&](const auto& p) { return p.nickname == who; });
+        };
+        for (const auto& who :
+             left_hold_.Due(SteadyMs(), client.state() == coop::net::State::connected, here)) {
+            chat_.Add(who + " left", true);
         }
     }
 
@@ -5900,6 +5927,7 @@ private:
     std::atomic<std::uint8_t> last_whisperer_ = 0;  // /r: the last player whose private line reached us
     std::atomic<int> refusal_ = -1;  // the last typed line's CoopChat::NotSent when it was refused here, else -1
     std::atomic<bool> welcomed_once_ = false;
+    CoopLeftHold::LeftHold left_hold_;      // network thread only: who dropped, their "left" not said yet
     CoopSessionEnd::LeaveTold leave_told_;  // the network thread (OnSessionEvent, Run's end)
     std::atomic<bool> sources_reset_ = false;  // deku-sync-fix: welcomed or reconnected (network thread)
     // Network thread (Run): the "no packets from the server" warning is out (issue 143).
