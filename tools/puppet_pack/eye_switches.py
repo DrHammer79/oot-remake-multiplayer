@@ -128,6 +128,8 @@ def _prefix(path):
 # A switch's inputs that put it ON through its own AI (deku-ladder, A #39): a forced, first-on or cleared input, or
 # BootUp where the room graph boots the switch from its saved flag.
 ON_INPUTS = ("ForceControl", "FirstOn", "isCleared", "IsSkipLight", "Active", "BootUp")
+# The graph's NOT nodes: the module and the game's own node.
+INVERTERS = ("InvBool", "OperateInvertBool")
 # The asker's outputs a room result can hang on (Dead and Logic_Alive are its own life).
 ASKER_OUTPUTS = ("EventBool", "EventBoolEX1", "EventBoolEX2", "EventFinish")
 # Results on the asker's outputs that change nothing kept by the room: a save prompt, Navi's balloon, the dungeon
@@ -264,8 +266,8 @@ def switch_events(romfs, dicts=None, wiring=None, askers=None, world=None, perfo
                     return [("flag-once" if once else "flag", name, plug, neg, alone)] if name else []
                 if not node["in"]["bool"]:
                     return [("node", node["type"], plug, neg, alone)]
-                # A gate, or a module call (InvBool, ...): its False output (or an inverter) negates.
-                flip = plug == "False" or "InvBool" in node["type"]
+                # A gate, or a module call: its False output, or an inverter (INVERTERS), negates.
+                flip = (plug == "False") != node["type"].startswith(INVERTERS)
                 is_or = "OR" in node["type"].upper().replace("OPERATE", "")[:2] or node["type"].startswith("OperateOR")
                 once = once or node.get("bdef", {}).get("UpdateOnce") == 1
                 wired = sum(b if a <= -100 else int(a >= 0) for name, a, b in node["in"]["bool"] if name != "UpdateOnce")
@@ -375,7 +377,7 @@ def switch_events(romfs, dicts=None, wiring=None, askers=None, world=None, perfo
                 name = str(node["sdef"].get("GameDataNameBool", ""))
                 if node["type"].startswith("HoldGameDataGetBool") and name.startswith("HavePlayedEvent."):
                     return {name[len("HavePlayedEvent."):]}
-                if not (node["type"].startswith("Operate") or "InvBool" in node["type"]):
+                if not node["type"].startswith(("Operate", *INVERTERS)):
                     return set()
                 return {e for n, a, b in node["in"]["bool"] if n != "UpdateOnce" for e in played_of(g_, a, b, depth + 1)}
 
