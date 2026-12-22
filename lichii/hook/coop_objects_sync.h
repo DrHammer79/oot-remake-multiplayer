@@ -521,6 +521,11 @@ bool BossGone(const std::vector<Seen>& walk, std::span<const std::string_view> b
 // design-final-intro-late-0153: whether a body of that name (exact) is on this walk, whatever its life: he stands here
 // now. Not BossAliveKept: Ganon's first half, deleted at 1 % life, reads alive there for the rest of the scene.
 bool BossOnWalk(const std::vector<Seen>& walk, std::span<const std::string_view> bodies);
+// fix-ganon-first-half-bodies-0153: whether the later half of a boss of two halves (Ganon's second) is the boss now:
+// it is on this walk; or neither half is and the later one was read this scene (its death, or away). False while the
+// first half stands (a second try after a wipe too) and while the later half was never read here.
+bool BossLaterIsBoss(const std::vector<Seen>& walk, std::span<const std::string_view> first,
+                     std::span<const std::string_view> later, const BossLives& last);
 
 // boss-copy-b: whether a boss is still in its pre-battle phase in one walk,
 // from its body actors' own animation (AS slot 0): Gohma's `Sleep` and
