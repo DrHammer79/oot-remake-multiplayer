@@ -56,14 +56,13 @@ public:
         std::int32_t life = 0;
         std::int32_t max = 0;
         bool down = false;
+        bool reaction = false;  // he plays a hit reaction: a down under way goes on, none starts
         bool last = false;  // a down that starts at this life is the last one (CoopBossDown::FinalAt)
         bool ours = false;
-        bool on = true;     // this fight has the multiplayer changes
+        bool on = false;    // this fight has the multiplayer changes (asked while he is down, the answer comes later)
     };
     // The object walk, each time, before Budget::See. True: this down is the last one again (too few had hit).
     bool See(std::string_view boss, const Look& look, std::uint64_t now_ms);
-    // Another player is up in the room (our boss).
-    bool OthersUp(std::string_view boss, std::uint64_t now_ms) const;
     // Enough players have hit at this opening. Always true for a boss without a rule, alone, or with the option off.
     bool Enough(std::string_view boss, std::uint64_t now_ms) const;
 
@@ -90,7 +89,7 @@ private:
         unsigned stale = 0;           // downs in a row in which nobody new hit
         std::uint16_t down_done = 0;  // `done` when this down began
         bool ours = false;
-        bool on = true;
+        bool on = false;
         std::uint64_t down_ms = 0;    // last seen down
         std::map<std::uint8_t, std::uint64_t> early;  // hits while he was not down: they may have made the next one
         std::uint16_t said_done = 0;

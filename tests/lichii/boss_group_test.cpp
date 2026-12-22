@@ -4,6 +4,8 @@
 
 #include <doctest/doctest.h>
 
+#include <bit>
+
 #include "../../lichii/hook/coop_boss_down.h"
 
 using CoopBossGroup::Counter;
@@ -29,8 +31,15 @@ struct Fight {
     void See() {
         now += 100;
         if (ours) counter.Fit(boss, up, now);
-        CoopBossDown::Budget::Look look{kActor, life, max, down, ours, on && counter.OthersUp(boss, now), false, true};
-        look.again = counter.See(boss, {kActor, life, max, down, CoopBossDown::FinalAt(boss, life), ours, on}, now);
+        CoopBossDown::Budget::Look look;
+        look.actor = kActor;
+        look.life = life;
+        look.max = max;
+        look.down = down;
+        look.ours = ours;
+        look.others = on && down && std::popcount(up) >= 2;
+        look.again =
+            counter.See(boss, {kActor, life, max, down, false, CoopBossDown::FinalAt(boss, life), ours, on && down}, now);
         budget.See(boss, look, now);
     }
     void Down() {
@@ -80,6 +89,8 @@ TEST_CASE("boss group: too few hits, the opening comes again and the hits stay c
     for (const std::uint8_t p : {1, 2, 3}) f.Hit(p, 30);
     CHECK(f.life == 1);
     f.Up();
+    f.Hit(1, 30);  // a stray hit between two downs
+    CHECK(f.life == 1);
     f.Down();
     f.Hit(1, 30);
     CHECK(f.life == 1);
@@ -102,7 +113,7 @@ TEST_CASE("boss group: downed and gone players are not waited for") {
 TEST_CASE("boss group: King Dodongo counts the bombs he ate, not the swords") {
     Fight f;
     f.boss = kDodongo;
-    f.life = f.max = 12;
+    f.life = f.max = 24;
     f.up = 0x0003;
     f.See();
     f.counter.Hit(kDodongo, 2, false, f.now);  // the bomb that brings him down comes first

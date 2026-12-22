@@ -86,7 +86,7 @@
 #include "coop_boss_aim.h"  // design-boss-rally-0151 P-C: Board().Self()
 #include "coop_boss_down.h"
 #include "coop_boss_group.h"
-#include "coop_enhance_game.h"
+#include "coop_boss_down_game.h"
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_enemy_shots.h"
 #include "coop_boss_shots.h"
@@ -12918,12 +12918,6 @@ std::string g_boss_scene;  // the scene g_boss_lives is of
 std::uint64_t g_bosses_at = 0;
 constexpr std::uint64_t kBossesFreshUs = 1'500'000;
 
-// Whether the session's Enhancement option changes the fight in this scene's boss room (CoopEnhance::ForFight).
-bool EnhancedRoom(const std::string& scene) {
-    const CoopBoss::Room* room = CoopBoss::RoomOfScene(scene);
-    return room != nullptr && CoopEnhance::ForFight({CoopEnhance::Kind::boss_room, room->index}).on;
-}
-
 } // namespace
 
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
@@ -12950,17 +12944,16 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
     }
     std::vector<CoopBossDown::Fights::Body> bodies;
     for (const Seen& s : g_bosses) {
-        if (CoopBossDown::LimitOf(s.name) != nullptr) bodies.push_back({s.name, s.address});
+        if (CoopBossRally::HasRally(s.name)) bodies.push_back({s.name, s.address});
     }
     CoopBossDown::TheFights().Walk(bodies);  // whether each fight has the multiplayer changes: read at its start
     for (const Seen& s : g_bosses) {
         if (s.life && CoopBossDown::LimitOf(s.name) != nullptr) {
-            const bool rallies = CoopBossRally::HasRally(s.name);
-            // (A boss without a ball rally: only what the session's Enhancement option allows this fight.)
-            const bool changes = CoopBossDown::TheFights().On(s.name) && (rallies || EnhancedRoom(scene));
+            const bool has_rally = CoopBossRally::HasRally(s.name);
+            const bool changes = has_rally && CoopBossDown::TheFights().On(s.name);
             CoopBossRally::Rally& rally = CoopBossRally::TheRally();
             const u64 now_ms = CoopEvery::NowUs() / 1000;
-            rally.Life(s.name, changes ? s.life->life : std::numeric_limits<std::int32_t>::max());  // (the final volley)
+            if (has_rally) rally.Life(s.name, changes ? s.life->life : std::numeric_limits<std::int32_t>::max());  // (the final volley)
             // boss-down-limit: what one down may take from him (every game follows it, the owner's Life step applies it)
             CoopBossDown::Budget::Look look;
             look.actor = s.address;
@@ -12968,13 +12961,18 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             look.max = s.life->max;
             look.down = s.animation && IsStunAnimation(s.animation->name);
             look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
-            CoopBossGroup::Counter& group = CoopBossGroup::TheCounter();
-            look.others = changes && (rally.OthersUp(s.name, now_ms) || group.OthersUp(s.name, now_ms));
+            look.reaction = s.animation && CoopBossDown::IsHitReaction(s.animation->name);
+            look.others = has_rally ? changes && rally.OthersUp(s.name, now_ms)
+                                    : CoopBossDown::RestChanges(s.name, look.down) &&
+                                          CoopBossDown::AnotherUpNear(s.position);
             look.ball = rally.Target(s.name, now_ms).has_value();
-            look.passed = !rallies || rally.Passed(s.name);
+            look.passed = rally.Passed(s.name);
             // boss-group-hits: a down after one that too few players hit in is the same one again.
-            look.again = group.See(s.name, {look.actor, look.life, look.max, look.down,
-                                            CoopBossDown::FinalAt(s.name, look.life), look.ours, changes}, now_ms);
+            look.again = CoopBossGroup::TheCounter().See(
+                s.name,
+                {look.actor, look.life, look.max, look.down, look.reaction, CoopBossDown::FinalAt(s.name, look.life),
+                 look.ours, has_rally ? changes : CoopBossDown::RestChanges(s.name, look.down)},
+                now_ms);
             if (CoopBossDown::TheBudget().See(s.name, look, now_ms)) {
                 rally.UsedUp(s.name);
             }

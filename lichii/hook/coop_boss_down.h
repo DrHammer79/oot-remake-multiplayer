@@ -10,6 +10,9 @@
 // Applied in one place, the owner's Life step (hookshot's LIFE_STEP), to every hit alike: our Link's, another player's
 // and a late one. The hit itself stays (flinch, flash, sound): only the life it takes is cut. Every game follows the
 // boss, a copy too, so a new owner knows what the down under way began with; nothing is sent for it.
+//
+// boss-down-limit-rest: the other main bosses have it too (kRest). They have no volley: a hit outside a down is the
+// game's own, and any down that begins at its share or less may kill. A boss whose down is not read has no limit.
 #ifndef COOP_BOSS_DOWN_H
 #define COOP_BOSS_DOWN_H
 
@@ -27,12 +30,26 @@ struct Limit {
     std::string_view boss;
     std::int32_t down_life;  // the most life one down takes; a volley that starts at this or less is the final one
     std::int32_t downs;      // the downs of a fight at full damage: the solo count
+    bool rally = false;      // his last down needs a final volley, and nothing outside a down takes life
 };
-inline constexpr Limit kPhantomGanon{"Enemy_DungeonBoss_PhantomGanon", 14, 3};
-inline constexpr Limit kGanondorf{"Enemy_DungeonBoss_Ganondorf", 14, 5};
-// boss-group-hits: bosses without a ball rally. Gohma has 21 life, King Dodongo 12.
-inline constexpr Limit kGohma{"Enemy_DungeonBoss_Gohma", 7, 3};
-inline constexpr Limit kKingDodongo{"Enemy_DungeonBoss_Dodongo", 4, 3};
+inline constexpr Limit kPhantomGanon{"Enemy_DungeonBoss_PhantomGanon", 14, 3, true};
+inline constexpr Limit kGanondorf{"Enemy_DungeonBoss_Ganondorf", 14, 5, true};
+
+// The others, from the game's files too: the damage that uses up the extra time of one opening and one sword hit (2), as
+// 12 and 14 above. Barinade 15 life (2), Volvagia 60 (10), Morpha 48 (8), Bongo Bongo 56, Twinrova 48 and Ganon 36,
+// then 18 (12 each). Gohma (21) and King Dodongo (24) name no such damage: three downs each (chosen; King Dodongo also
+// changes at 70 % and 40 % of his life). Not here: Koume and Kotake, whom only a beam sent back hurts.
+inline constexpr Limit kRest[] = {
+    {"Enemy_DungeonBoss_Gohma", 7, 3},
+    {"Enemy_DungeonBoss_Dodongo", 8, 3},
+    {"Enemy_DungeonBoss_Barinade", 4, 4},
+    {"Enemy_DungeonBoss_Volvagia", 12, 5},
+    {"Enemy_DungeonBoss_Morpha", 10, 5},
+    {"Enemy_DungeonBoss_BongoBongo", 14, 4},
+    {"Enemy_DungeonBoss_Twinrova", 14, 4},
+    {"Enemy_DungeonBoss_Ganon", 14, 3},
+    {"Enemy_DungeonBoss_Ganon_SecondHalfBattle", 14, 2},
+};
 
 // No down animation for this long: the down is over (his own knockdown goes from one animation into the next).
 inline constexpr std::uint64_t kDownGapMs = 2000;
@@ -53,6 +70,7 @@ public:
         bool ball = false;    // a rally ball of his flies (his stage before the rally has no limit)
         bool passed = false;  // a final volley was completed (Rally::Passed)
         bool again = false;   // too few players hit in the last down: this one is it again (CoopBossGroup::Counter)
+        bool reaction = false;  // he plays a hit reaction: a down under way goes on, none starts
     };
     // The object walk, each time. True: a down that could kill him is over and he lives: a new final volley is due.
     bool See(std::string_view boss, const Look& look, std::uint64_t now_ms);
