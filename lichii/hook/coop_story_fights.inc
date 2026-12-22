@@ -3,15 +3,7 @@
 // them, and the saved flag that says it is over: the enemy's death sets it, and it takes the enemy away.
 // {start, flag hash, flag}
 constexpr StoryFight kStoryFights[] = {
-    {"Dm_ForestTemple_0011", 0xa2befb49u, "ForestTemple_Room_13_AppearTreasureChest"},
-    {"Dm_ForestTemple_0012", 0xfa3b4accu, "ForestTemple_Room_12_AppearTreasureChest"},
-    {"Dm_ForestTemple_0013", 0x93ac8a38u, "ForestTemple_DefeatAmy"},
     {"Dm_ForestTemple_0015", 0x53a6cb87u, "ForestTemple_DefeatMeg"},
-    {"Dm_ForestTemple_0017", 0x53a6cb87u, "ForestTemple_DefeatMeg"},
-    {"Dm_ForestTemple_0021", 0xa2befb49u, "ForestTemple_Room_13_AppearTreasureChest"},
-    {"Dm_ForestTemple_0022", 0xa2befb49u, "ForestTemple_Room_13_AppearTreasureChest"},
-    {"Dm_ForestTemple_0031", 0xfa3b4accu, "ForestTemple_Room_12_AppearTreasureChest"},
-    {"Dm_ForestTemple_0032", 0xfa3b4accu, "ForestTemple_Room_12_AppearTreasureChest"},
     {"Dm_InsideJabu_Jabu_0030", 0x26c6448du, "Get_StoneOfWater_BigOctoDefeat"},
     {"Get_StoneOfWater_RutoGetStone", 0x26c6448du, "Get_StoneOfWater_BigOctoDefeat"},
 };

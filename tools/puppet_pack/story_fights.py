@@ -4,8 +4,8 @@
 
 story-start-after-entry (docs/scenes.md "A player who comes in later"): a story start is told to a player who comes in
 after it, or who was far away, only while what it started still goes on. For most cutscenes that is the cutscene
-itself: its end is told (STORY_END). A cutscene that brings an enemy into its room leaves a fight behind it (the
-Poe sisters, Big Octo), which runs on with no event; that fight is over when the room's own logic has put the
+itself: its end is told (STORY_END). A cutscene that brings an enemy into its room leaves a fight behind it (Meg,
+Big Octo), which runs on with no event; that fight is over when the room's own logic has put the
 enemy's death into a saved flag. Both are read here from the game's data, no list by hand:
 
   1. The enemies of a start: every `Enemy_` actor the start's event flow acts on (RSDB EventSetting: its flow and
@@ -15,6 +15,12 @@ enemy's death into a saved flag. Both are read here from the game's data, no lis
   3. The proof that the flag ends the fight for a game that has it: the same flag deletes that enemy, or keeps it from
      being made (its Logic_Delete reads the flag, or its Logic_Create the flag turned round).
   4. The flag is saved, is shared (named in a shared list of the hook), and no flow or graph sets it back.
+
+  5. A game that comes later needs the start: not so where the start's own flow sets the flag that makes the enemy
+     (its Logic_Create), if that flag is shared (the late game's room makes the enemy itself: Beth, Joelle, Meg out of
+     her picture; the picture and its performer are gone there, so the cutscene can neither start again nor play) or
+     if a graph takes it back (the enemy does not stay: Amy's scene begins her block puzzle, played again it would
+     begin it anew). Such a start is over with its cutscene.
 
 An enemy that gives exactly one such flag is a fight with a known end; a start with one is in kStoryFights. A start
 with an enemy but no such flag is in kEndNotProven: an ordinary enemy that stands in many rooms (a Beamos: several
@@ -38,7 +44,7 @@ if __package__ in (None, ""):
 from . import byml, evfl, zs  # noqa: E402
 from .boss_beaten import murmur3  # noqa: E402
 from .eye_switches import read_graph  # noqa: E402
-from .story_effects import ROOT, SAVED, SHARED_SOURCES, flow_writes, graph_setters, quoted_names, walk  # noqa: E402
+from .story_effects import ROOT, SAVED, SET_BOOL, SHARED_SOURCES, flow_writes, graph_setters, quoted_names, walk  # noqa: E402
 from .story_requests import story_names  # noqa: E402
 
 DEATH = ("Dead", "IsDead", "IsDeadNotDelay", "IsDeathEventPlay")
@@ -58,6 +64,11 @@ def story_starts(cpp_text, inc_text):
 def enemies(actions):
     """The enemy actors a walk's actions act on (queries too: they read one that is there)."""
     return sorted({actor for actor, _act, _p, _c in actions if actor.startswith("Enemy_")})
+
+
+def sets(actions):
+    """The Bools a walk's actions set on its unconditional path."""
+    return {p.get("GameDataName") for _actor, act, p, cond in actions if act == SET_BOOL and p.get("Value") is True and not cond}
 
 
 def enemy_of(node):
@@ -134,6 +145,13 @@ class Graphs:
 
     def gone(self):
         """{enemy: {flag}} the saved Bools that delete it, or keep it from being made."""
+        return self._drives(lambda plug, neg: neg == (plug == "Logic_Create"))
+
+    def made(self):
+        """{enemy: {flag}} the saved Bools that make it."""
+        return self._drives(lambda plug, neg: plug == "Logic_Create" and not neg)
+
+    def _drives(self, wanted):
         out = {}
         for name, (nodes, _multi) in self.files.items():
             for node in nodes:
@@ -144,7 +162,7 @@ class Graphs:
                     if n not in ("Logic_Delete", "Logic_Create"):
                         continue
                     for kind, what, _plug, neg in self.back(name, a, b):
-                        if kind == "flag" and neg == (n == "Logic_Create"):
+                        if kind == "flag" and wanted(n, neg):
                             out.setdefault(actor, set()).add(what)
         return out
 
@@ -154,14 +172,17 @@ def ends(enemy, deaths, gone, usable):
     return sorted(f for f in deaths.get(enemy, set()) & gone.get(enemy, set()) if usable(f))
 
 
-def classify(starts, enemies_of, deaths, gone, usable):
-    """([(start, flag)], [(start, why)]): the fights with a proven end, and the starts whose end is not proven."""
+def classify(starts, enemies_of, deaths, gone, usable, by_flag=lambda start, enemy: False):
+    """([(start, flag)], [(start, why)]): the fights with a proven end, and the starts whose end is not proven.
+    `by_flag`: the start sets a flag that makes this enemy without it (rule 5): no fight of the start's."""
     fights, unproven = [], []
     for start in starts:
         found = {e: ends(e, deaths, gone, usable) for e in enemies_of(start)}
         if not found:
             continue
         flags = {f[0] for f in found.values() if len(f) == 1}
+        if len(flags) == 1 and any(len(f) == 1 and by_flag(start, e) for e, f in found.items()):
+            continue
         if len(flags) == 1:
             fights.append((start, flags.pop()))
         else:
@@ -248,15 +269,21 @@ def main(argv=None):
 
     flows = {n: c for n, c in every.items() if c is not None}
 
-    def enemies_of(start):
+    def actions(start):
         where = flow_of(start)
         if where is None or where[0] not in flows:
             raise SystemExit(f"{start}: no event flow read: its end is not known")
-        return enemies(walk(flows, where[0], where[1], load, flow_of))
+        return walk(flows, where[0], where[1], load, flow_of)
 
     starts = story_starts(source("lichii/hook/coop_shared_scenes.cpp"), source("lichii/hook/coop_story_requests.inc"))
     graphs = Graphs(logic)
-    fights, unproven = classify(starts, enemies_of, graphs.deaths(), graphs.gone(), usable)
+    made = graphs.made()
+
+    def by_flag(start, enemy):
+        return any(usable(f) or any(v is False for _w, v in setters.get(f, ()))
+                   for f in sets(actions(start)) & made.get(enemy, set()))
+
+    fights, unproven = classify(starts, lambda s: enemies(actions(s)), graphs.deaths(), graphs.gone(), usable, by_flag)
     with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(render(fights, unproven))
     print(f"{len(starts)} story starts: {len(fights)} fights with a proven end, {len(unproven)} not proven")

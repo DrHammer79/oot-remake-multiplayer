@@ -789,7 +789,7 @@ TEST_CASE("said again: every 2 s while its event runs, then a fight every 6 s wh
     CHECK_FALSE(s.Tick(false, kEntrance, true, 1000 * kSec, kFightOn));
 }
 
-TEST_CASE("said again: a second start, the ninth, one that never ran, no place yet, nobody else, Forget") {
+TEST_CASE("said again: a second start, every fight, one that never ran, no place yet, nobody else, Forget") {
     using CoopSharedScenes::kRepeatUs;
     CoopSharedScenes::Sayer s;
     s.Visit(kTemple);
@@ -812,11 +812,12 @@ TEST_CASE("said again: a second start, the ninth, one that never ran, no place y
     s.Forget();
     CHECK(s.Idle());
 
+    // Every fight of the game fits the bound: none is dropped, each is said.
     const auto fights = CoopSharedScenes::StoryFights();
-    REQUIRE(fights.size() >= 9);
-    for (std::size_t i = 0; i < 9; ++i) {
-        s.Sent(std::string(fights[i].name), kMegRoom, 200 * kSec);
-        CHECK(s.TakeNotes().size() == (i == 8 ? 1u : 0u));
+    REQUIRE(fights.size() <= CoopSharedScenes::kSaidMax);
+    for (const auto& f : fights) {
+        s.Sent(std::string(f.name), kMegRoom, 200 * kSec);
+        CHECK(s.TakeNotes().empty());
     }
     std::vector<std::string> said;
     for (int i = 0; i < 20; ++i) {
@@ -824,8 +825,7 @@ TEST_CASE("said again: a second start, the ninth, one that never ran, no place y
             said.push_back(w->name);
         }
     }
-    CHECK(said.size() == CoopSharedScenes::kSaidMax);
-    CHECK(std::find(said.begin(), said.end(), fights[0].name) == said.end());
+    CHECK(said.size() == fights.size());
     s.Forget();
 
     s.Sent("Never", kMegRoom, 0);
@@ -1243,4 +1243,36 @@ TEST_CASE("every fight is a shared start that ends by a shared saved flag") {
         CHECK(f.end == coop::protocol::flag_hash(f.flag));
     }
     CHECK(CoopSharedScenes::FightOf("Dm_WaterTemple_0020") == nullptr);
+}
+
+TEST_CASE("a sister who comes by a shared flag, and Amy's puzzle, are over with their event: never played late") {
+    // Beth 0011/0021/0022, Joelle 0012/0031/0032, Meg out of her painting 0017: the shared _Generate flag makes her in
+    // a late game, where her painting and its performer are gone. Amy 0013 puts her puzzle's blocks back.
+    for (const std::string name : {"Dm_ForestTemple_0011", "Dm_ForestTemple_0012", "Dm_ForestTemple_0013",
+                                   "Dm_ForestTemple_0017", "Dm_ForestTemple_0021", "Dm_ForestTemple_0022",
+                                   "Dm_ForestTemple_0031", "Dm_ForestTemple_0032"}) {
+        CAPTURE(name);
+        CHECK(CoopSharedScenes::FightOf(name) == nullptr);
+        CHECK_FALSE(CoopSharedScenes::EndNotProven(name));
+        CoopSharedScenes::Sayer a;
+        a.Visit(kTemple);
+        a.Sent(name, kMegRoom, 0);
+        CHECK(a.Tick(true, kMegRoom, true, 2 * kSec, kFightOn));
+        CHECK_FALSE(a.Tick(false, kMegRoom, true, 60 * kSec, kFightOn));
+        for (const bool late : {true, false}) {
+            Joiner j;
+            Here far = InTemple(0, kEntrance);
+            far.in_scene = {1};
+            CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+            if (late) {
+                j.Heard(1, name, kTemple, kMegRoom, 0, 2);
+            } else {
+                j.Started(1, name, kTemple, kMegRoom, 0, 2);
+            }
+            CHECK_FALSE(j.Next(far, kNotPlayed, kFightOn));
+            j.Ended(1, CoopSharedScenes::EndHash(name));
+            CHECK_FALSE(j.Next(InTemple(20 * kSec, kMegRoom), kNotPlayed, kFightOn));
+            CHECK(j.Waiting() == 0);
+        }
+    }
 }
