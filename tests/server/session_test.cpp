@@ -2236,6 +2236,45 @@ TEST_CASE("rejoin after a timeout and a host load: the token is kept, the load m
   CHECK(messages_of<SaveAsk>(h, 1).empty());
 }
 
+// design-player-left-hold-0153 phase 2: the server's own drop, or a game that said it joins again by itself.
+TEST_CASE("a transport drop heard a moment ago is timed out, a plain close is left") {
+  std::vector<std::string> log;
+  SessionConfig config;
+  config.log = [&log](const std::string& line) { log.push_back(line); };
+  Harness h(config);
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.clear();
+  h.now += 100'000;
+  h.session.disconnected(2, h.now, "round trip 40 ms", /*drop=*/true);
+  h.session.disconnected(3, h.now, "round trip 40 ms");
+  h.collect();
+  CHECK(messages_of<PlayerLeft>(h, 1) ==
+        std::vector<PlayerLeft>{{2, LeaveReason::timed_out}, {3, LeaveReason::left}});
+  const auto said = [&log](const std::string& part) {
+    return std::any_of(log.begin(), log.end(), [&](const std::string& l) { return l.find(part) != std::string::npos; });
+  };
+  CHECK(said("left: Zelda (dropped, last packet 100 ms ago; round trip 40 ms)"));
+  CHECK(said("left: Saria (the connection closed, last packet 100 ms ago; round trip 40 ms)"));
+}
+
+TEST_CASE("rejoin after a drop heard a moment ago and a host load: the load is made up, after a leave it is not") {
+  for (const bool drop : {true, false}) {
+    CAPTURE(drop);
+    Harness h;
+    h.join(1, "Link", kOtherPc);
+    h.join(2, "Zelda", kHomePc);
+    h.session.disconnected(2, h.now, {}, drop);
+    h.now += 1'000'000;
+    h.receive(1, FlagReset{0, {flag(6, 0)}}, kChannelProgress);
+    h.clear();
+    rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+    CHECK(messages_of<FlagReset>(h, 9).size() == (drop ? 1u : 0u));
+    CHECK(h.session.stats().rejoin_load_resyncs == (drop ? 1u : 0u));
+  }
+}
+
 TEST_CASE("rejoin after a host load in race mode: each game its own save, nothing made up") {
   Harness h;
   zelda_drops(h);
@@ -2488,14 +2527,20 @@ TEST_CASE("a new join password: players who were in may rejoin with the old one,
   REQUIRE(welcomed(join(23, "Link", "kokiri", token_of(h, 9))));
   CHECK(h.session.stats().rejoin_old_password == 2);
 
+  // So does one the server dropped, or whose game joins again by itself, however recently it was heard.
+  h.session.disconnected(23, h.now, {}, /*drop=*/true);
+  CHECK(h.session.old_password_count() == 1);
+  REQUIRE(welcomed(join(28, "Link", "kokiri", token_of(h, 23))));
+  CHECK(h.session.stats().rejoin_old_password == 3);
+
   // The new password lets anyone in; a second change keeps what each game knows.
   REQUIRE(welcomed(join(24, "Mido", "deku-tree", std::nullopt, kOtherPc)));
   h.session.set_join_password("lost-woods");
   CHECK(h.session.old_password_count() == 2);   // (Link: kokiri, Mido: deku-tree)
   h.now += 1'000'000;
   REQUIRE(welcomed(join(25, "Mido", "deku-tree", token_of(h, 24), kOtherPc)));
-  CHECK(refused_reason(join(26, "Link", "deku-tree", token_of(h, 23))) == RefuseReason::bad_password);
-  REQUIRE(welcomed(join(27, "Link", "kokiri", token_of(h, 23))));
+  CHECK(refused_reason(join(26, "Link", "deku-tree", token_of(h, 28))) == RefuseReason::bad_password);
+  REQUIRE(welcomed(join(27, "Link", "kokiri", token_of(h, 28))));
 }
 
 // ---------------------------------------------------------------- objects
@@ -8598,9 +8643,9 @@ TEST_CASE("lobby: a kicked player is told, closed, reported as kicked, and may j
   CHECK(all_to<LobbyResult>(h, 1) ==
         std::vector<LobbyResult>{LobbyResult{LobbyActionKind::kick, 2, LobbyResultCode::done}});
   CHECK(h.session.player_count() == 2);
-  // The transport's close afterwards changes nothing.
+  // The transport's close afterwards changes nothing, whatever it says.
   h.clear();
-  h.session.disconnected(2, h.now);
+  h.session.disconnected(2, h.now, {}, /*drop=*/true);
   h.collect();
   CHECK(h.to(3).empty());
   // A kick is not a ban: the same name comes back.
@@ -14295,6 +14340,15 @@ TEST_CASE("a dropped player's room stays kept when the others in it walk out bef
   CHECK(h.told_none());
 }
 
+TEST_CASE("a drop heard a moment ago keeps the empty room for the rejoin too") {
+  DropHarness h;
+  h.session.disconnected(2, h.now, {}, /*drop=*/true);
+  h.collect();
+  CHECK(h.session.stats().drop_kept == 1);
+  h.walk_in();
+  CHECK(h.told_all());
+}
+
 TEST_CASE("a plain leave still forgets the empty room at once") {
   DropHarness h;
   h.session.disconnected(2, h.now);  // its game closed the connection: a leave
@@ -17072,6 +17126,16 @@ TEST_CASE("steam ways: a lost player stays EXPECTed for its rejoin over the Stea
   CHECK(r.h.session.take_steam_orders().empty());
   r.h.run(1'500'000);
   CHECK(r.h.session.take_steam_orders() == std::vector<Session::SteamOrder>{{false, kMemberB}});
+  // Dan's game says it joins again by itself (or the server dropped it): held too, though heard a moment ago.
+  r.h.join(8, "Dan", enet_address(25, 1, 2, 10), 40501);
+  r.h.receive(8, SteamHere{kMemberA}, kChannelSession);
+  r.h.run(1000);
+  CHECK(r.h.session.take_steam_orders() == std::vector<Session::SteamOrder>{{true, kMemberA}});
+  r.h.session.disconnected(8, r.h.now, "", /*drop=*/true);
+  r.h.run(1'000'000);
+  CHECK(r.h.session.take_steam_orders().empty());
+  r.h.run(1'500'000);
+  CHECK(r.h.session.take_steam_orders() == std::vector<Session::SteamOrder>{{false, kMemberA}});
   // The host's helper gone: every hold with it (it forgot them all).
   r.h.join(7, "Cid", enet_address(25, 1, 2, 9), 40500);
   r.h.receive(7, SteamHere{kMemberB}, kChannelSession);

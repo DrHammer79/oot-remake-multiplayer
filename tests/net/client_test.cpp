@@ -119,6 +119,7 @@ class FakeServer {
         }
         case ENET_EVENT_TYPE_DISCONNECT:
           ++disconnects;
+          disconnect_data = event.data;
           if (event.peer == last_peer) last_peer = nullptr;
           break;
         case ENET_EVENT_TYPE_NONE:
@@ -206,6 +207,7 @@ class FakeServer {
 
   int connects = 0;
   int disconnects = 0;
+  enet_uint32 disconnect_data = 0;   // the last one's: what the client's goodbye said (enet_path.hpp)
   ENetPeer* last_peer = nullptr;
   std::function<void()> also_service;  // run first on every service()
   std::vector<Received> received;
@@ -4117,4 +4119,53 @@ TEST_CASE("client: a reliable message that does not open ends the connection and
   CHECK(ended.reconnecting);
   CHECK(client.rejected_count() == rejected + 2);
   REQUIRE(pump(client, server, [&] { return server.find<proto::Hello>(from).has_value(); }));
+}
+
+// design-player-left-hold-0153 phase 2: the goodbye of a connection the client ends to join again says so; its Leave,
+// and the end the loop rule makes the last one, say 0.
+TEST_CASE("client: its goodbye says whether it joins again by itself") {
+  FakeServer server;
+  ClientConfig config = config_for(server);
+  const auto rule = std::make_shared<coop::net::LinkLoopRule>();
+  config.link_loop = rule;
+  Client client(config);
+  Events events;
+  REQUIRE(client.start());
+  std::size_t from = 0;
+  constexpr int kDrops = static_cast<int>(coop::net::LinkLoopRule::kDrops);
+  int ends = 0;
+  SUBCASE("Leave") {}
+  SUBCASE("one drop, back in, then Leave") { ends = 1; }
+  SUBCASE("a loop of drops: the last is no retry") { ends = kDrops; }
+  for (int i = 1; i <= ends; ++i) {
+    CAPTURE(i);
+    welcome_client(client, server, 0, from);
+    REQUIRE(wait_event(client, server, events, i == 1 ? EventKind::welcomed : EventKind::reconnected));
+    from = server.received.size();
+    const auto keys = std::move(server.cipher);   // (plain from here: what does not open with our keys)
+    server.disconnect_data = 1;
+    server.send(proto::Welcome{1, 5, 20, {}}, proto::kChannelSession);
+    REQUIRE(wait_event(client, server, events, EventKind::disconnected));
+    REQUIRE(pump(client, server, [&] { return server.disconnects == i; }));
+    CHECK(server.disconnect_data == (i == kDrops ? 0u : coop::net::kDisconnectRetry));
+  }
+  if (ends == kDrops) {
+    CHECK(client.state() == State::refused);
+    return;
+  }
+  welcome_client(client, server, 0, from);
+  REQUIRE(wait_event(client, server, events, ends == 0 ? EventKind::welcomed : EventKind::reconnected));
+  server.disconnect_data = 1;
+  client.stop();
+  REQUIRE(pump(client, server, [&] { return server.disconnects == ends + 1; }));
+  CHECK(server.disconnect_data == 0);
+}
+
+TEST_CASE("disconnect codes: a retry and the server's own drops are drops, a leave and the host's end are not") {
+  CHECK(coop::net::is_drop_code(coop::net::kDisconnectRetry));
+  CHECK(coop::net::is_drop_code(coop::net::kDisconnectBacklog));
+  CHECK(coop::net::is_drop_code(coop::net::kDisconnectSendRefused));
+  CHECK(coop::net::is_drop_code(coop::net::kDisconnectSmallDatagrams));
+  CHECK_FALSE(coop::net::is_drop_code(coop::net::kDisconnectHostEnded));
+  CHECK_FALSE(coop::net::is_drop_code(0));
 }
