@@ -126,10 +126,12 @@ Agreed with the randomizer's maker. Agreed, not built yet.
   one folder here and go to the builder as an extra folder. Without that folder the builder does what it does today.
 - A swing and its feint are two moves, picked before the move starts. Feints stay off in sessions until a test with two
   players and one Stalfos shows the same swing on both screens.
-- A multiplayer move is picked by the owner at the end of an attack, never in the middle of one, and never for a
-  player who is alone.
 
-Every multiplayer move keeps these six rules:
+Proposed, not proven: a multiplayer move is picked by the owner at the end of an attack, never in the middle of one,
+and never for a player who is alone.
+
+Six rules for every multiplayer move. They are proposed for the foundation shared with the randomizer; reviews here
+already hold new moves to them:
 
 1. Every roll or timed choice is made before the action is asked for, never inside it.
 2. Everything shows as animation, place, life or a listed projectile.
