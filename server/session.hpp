@@ -1122,11 +1122,9 @@ class Session {
   protocol::Difficulty difficulty() const;
   // The session's choice now (the room list's listing shows it: protocol/difficulty.hpp with_listed_difficulty).
   const protocol::DifficultyChoice& difficulty_choice() const { return difficulty_; }
-  // (Navi) New Game+: the hosting game's level (protocol/difficulty.hpp
-  // ngplus_difficulty), on top of the difficulty in force; a change is told
-  // to everyone at once. 0: none. Only the in-game host's server sets it.
-  void set_ngplus(std::uint8_t level);
-  std::uint8_t ngplus() const { return ngplus_; }
+  // (Navi) New Game+: the host's level, its MOD_DATA "coop" "ngplus" (protocol/difficulty.hpp ngplus_difficulty), on
+  // top of the difficulty in force. 0: none, no host, or a server with no hosting game (nobody holds a host's powers).
+  std::uint8_t ngplus_now() const;
   // The join password from now on: a player who joins after this needs the new
   // one; players already in keep their keys and stay in. A player who was in at
   // the change and drops keeps a way back: its game still knows the password it
@@ -2096,6 +2094,7 @@ class Session {
   void log(const std::string& line) const;
   // fix-spawn-grief-0144: whether the host's Trial of Courage run is on (its MOD_DATA "coop" "trial_run").
   bool trial_run_on() const;
+  void log_ngplus();   // (Navi) New Game+: a log line when ngplus_now() moved
   // fix-spawn-grief-0144: a made OBJECT_SPAWN's check (spawn_guard): false = refused, counted, logged once a minute.
   bool spawn_allowed(Connection& c, const protocol::ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
                      std::uint64_t now_us);
@@ -2298,7 +2297,7 @@ class Session {
   protocol::DifficultyValues difficulty_told_;
   // The boss fights on now: boss room -> the players counted at its first hit.
   std::map<std::uint8_t, std::size_t> boss_fights_;
-  std::uint8_t ngplus_ = 0;  // (Navi) New Game+ level (set_ngplus)
+  std::uint8_t ngplus_logged_ = 0;  // (Navi) the New Game+ level the log said last (log_ngplus)
   // The host's last MOD_SETTINGS (docs/protocol.md, "Mods"): kept when the
   // host leaves until the new host sends its own; forgotten when the session
   // empties.
