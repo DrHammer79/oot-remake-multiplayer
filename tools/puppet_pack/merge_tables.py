@@ -1075,7 +1075,9 @@ SHARED_NOTE = "player report 206"
 # PreActorRenderInfoHeapSize), the seed adds a little for its own changes. With the seed nearer, its row kept Link's
 # sizes and the characters were short of memory. Each mod's size is the game's plus what its own change needs, and the
 # actor holds both changes, so each heap size of such a row is the game's plus every mod's addition to it (the
-# winner's, the pack's, the other mods': design-enhanced-enemies-shared 3, point 4; the largest one alone before). A
+# winner's, the pack's, the other mods': design-enhanced-enemies-shared 3, point 4; the largest one alone before). The
+# pack and the Character Select mod count as one, by the larger: the pack is built with that mod's rows in its own
+# (build.py character_mod_rows, character_player_rows), the same change twice (Link's heaps would grow by it twice). A
 # row the game does not have, or one nobody raised, takes the largest. The other fields stay the nearer mod's. The only
 # such sizes in the actor tables are these two (GameActorInfo's MaxLife or PouchActorInfo's counts are not memory).
 HEAPS_NOTE = "two mods that change one actor's row"
@@ -1084,16 +1086,28 @@ HEAP_FIELDS = ("InstanceHeapSize", "PreActorRenderInfoHeapSize")
 ROWS_RULE = "heaps added"
 
 
+def holds_characters(path):
+    """The mod at `path` is the Character Select mod, whose rows the pack holds too (build.py character_select_mods)."""
+    try:
+        with open(os.path.join(path, "characters.json"), "rb") as f:
+            doc = json.loads(f.read().decode("utf-8-sig"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(doc, dict) and doc.get("mod") == "OoT Character Select"
+
+
 def added_heaps(row, copies, game=None):
     """HEAPS_NOTE: `row` with each HEAP_FIELDS field it has the game's own (`game`: the game's row, or None) plus what
-    each of `copies` adds to it (every changed copy of that row, the row itself among them); without a game's size, or
-    with nothing added, the largest of them. Returns (the row, a new dict when one was raised; [fields raised])."""
+    each of `copies` adds to it (every changed copy of that row, the row itself among them: a list of the rows that
+    are one mod's change, by their largest, per mod); without a game's size, or with nothing added, the largest of
+    them. Returns (the row, a new dict when one was raised; [fields raised])."""
     out, raised = row, []
     for field in HEAP_FIELDS:
         have = _whole(row.get(field))
         if have is None:
             continue
-        sizes = [v for v in (_whole(c.get(field)) for c in copies) if v is not None]
+        each = [[v for v in (_whole(r.get(field)) for r in rs) if v is not None] for rs in copies]
+        sizes = [max(vs) for vs in each if vs]
         most = max(sizes, default=have)
         base = _whole(game.get(field)) if game else None
         if base is not None and most > base:
@@ -1185,17 +1199,20 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
     # The pack's changed rows of the game's own (UIScreen's Title_00 with Common added to its archives): taken where
     # the winner's row is still the game's own, as another mod's changed row is.
     mine = {row_id(r): r for r in rows}
-    # Every mod's changed copy of each row, told from the game's own (HEAPS_NOTE).
+    # Every mod's changed copy of each row, told from the game's own (HEAPS_NOTE): {row: {whose change: [its copies]}}.
     copies = {}
 
-    def changed_copies(theirs, skip=()):
+    def changed_copies(theirs, whose_change, skip=()):
         for k, r in theirs.items():
             if k not in skip and (k not in games or not same(r, games[k])):
-                copies.setdefault(k, []).append(r)
+                copies.setdefault(k, {}).setdefault(whose_change, []).append(r)
+
+    def change_of(name, path):   # ("": the pack's and Character Select's, one change)
+        return "" if is_pack(name) or holds_characters(path) else path
 
     if games:
-        changed_copies(mine)
-        changed_copies({row_id(r): r for r in pack_rows})
+        changed_copies(mine, change_of(win_name, win_path))
+        changed_copies({row_id(r): r for r in pack_rows}, "")
         take, b = changed_entries({row_id(r): r for r in pack_rows if row_id(r) in games}, games, mine)
         both += b
         taken.update(take)
@@ -1208,7 +1225,7 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
             lengths.append((p, len(their_data)))
             theirs = {row_id(r): r for r in parse(their_data)}
             take, b = changed_entries(theirs, games, mine, skip={row_id(r) for r in added})
-            changed_copies(theirs, skip={row_id(r) for r in added})
+            changed_copies(theirs, change_of(n, p), skip={row_id(r) for r in added})
             both += [k for k in b if k not in both]
             for k, r in take.items():
                 taken.setdefault(k, r)
@@ -1216,8 +1233,8 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
     by_id.update(taken)
     raised = []
     for k, rs in copies.items():
-        if len(rs) > 1 and k in by_id:
-            by_id[k], fields = added_heaps(by_id[k], rs, games.get(k))
+        if sum(map(len, rs.values())) > 1 and k in by_id:
+            by_id[k], fields = added_heaps(by_id[k], list(rs.values()), games.get(k))
             if fields:
                 raised.append(k)
     if added or taken or raised:
