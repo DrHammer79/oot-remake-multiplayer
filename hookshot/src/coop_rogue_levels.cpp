@@ -503,7 +503,7 @@ void StepResult(Levels& L, nui::Game& game, const std::optional<CoopRogueModule:
         for (auto& l : L.result.TakeLines()) Log(l);
     }
     if (L.result.IsOpen() && !L.result_pad.IsOpen() && !L.result_done) {
-        L.result_pad.Open();
+        L.result_pad.Open(now_ms);
         Log("rogue: result shown");
     }
     if (!want || !L.result.IsOpen()) L.result_pad.Close();
@@ -658,7 +658,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         Levels& L = The();
         std::lock_guard lock(L.mutex);
         std::optional<pk::Chosen> chosen;
-        const std::uint64_t out = L.result_pad.OnPad(L.picker.OnPad(buttons, stick, now_ms, chosen, pk::Raw{raw, raw_x}), stick, raw);
+        const std::uint64_t mine = L.picker.OnPad(buttons, stick, now_ms, chosen, pk::Raw{raw, raw_x});
+        const std::uint64_t out = L.result_pad.OnPad(mine, stick, now_ms, raw);
         if (chosen) Chosen(L, *chosen);
         g_pad_held.store(L.result_pad.Holding(), std::memory_order_release);
         g_shield.store(L.picker.Open() || g_party.load(std::memory_order_acquire), std::memory_order_release);
