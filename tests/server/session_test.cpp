@@ -108,6 +108,17 @@ struct Harness {
   std::map<ConnectionId, Bytes> player_id_override;   // sent as this connection's PLAYER_ID instead (a copy)
   // Every DIFFICULTY sent since the last clear(), in order (not in `sent`).
   std::vector<std::pair<ConnectionId, Difficulty>> difficulties;
+  // Every SCENE_ENEMIES sent since the last clear() (not in `sent`: one goes with every join and scene entry), and
+  // whether one with no scene came before that connection's first DIFFICULTY.
+  std::vector<std::pair<ConnectionId, SceneEnemies>> scene_counts;
+  std::set<ConnectionId> scene_counts_said, difficulty_first;
+  std::vector<SceneEnemies> scene_counts_to(ConnectionId id) const {
+    std::vector<SceneEnemies> out;
+    for (const auto& [to, m] : scene_counts) {
+      if (to == id) out.push_back(m);
+    }
+    return out;
+  }
   std::vector<Difficulty> difficulty_to(ConnectionId id) const {
     std::vector<Difficulty> out;
     for (const auto& [to, d] : difficulties) {
@@ -175,6 +186,13 @@ struct Harness {
         if (const auto* difficulty = std::get_if<Difficulty>(&m)) {
           CHECK(s->channel == kChannelSession);
           difficulties.push_back({s->to, *difficulty});
+          if (!scene_counts_said.contains(s->to)) difficulty_first.insert(s->to);
+          continue;
+        }
+        if (const auto* count = std::get_if<SceneEnemies>(&m)) {
+          CHECK(s->channel == kChannelSession);
+          scene_counts.push_back({s->to, *count});
+          scene_counts_said.insert(s->to);
           continue;
         }
         // Kept apart too (design-reset-fence-seq-0144): every joiner is told the room and load number. `at`: how many
@@ -292,6 +310,7 @@ struct Harness {
     sent.clear();
     dropped.clear();
     difficulties.clear();
+    scene_counts.clear();
   }
 };
 
@@ -7363,6 +7382,110 @@ TEST_CASE("difficulty: automatic by the number of players until the host chooses
   CHECK(h.difficulty_to(1) == std::vector<Difficulty>{two});
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{two});
   CHECK(h.session.difficulty() == two);
+}
+
+// design-extras-same-in-every-game-0153 P1: a scene's extra enemies are planned with one number in every game.
+TEST_CASE("scene enemies: a scene's count is the first above 100% and stays while anyone is in it") {
+  using Told = std::vector<SceneEnemies>;
+  Harness h;
+  h.join(1, "Link");
+  CHECK(h.scene_counts_to(1) == Told{SceneEnemies{}});  // this server says them
+  CHECK_FALSE(h.difficulty_first.contains(1));          // said before any count was
+  h.join(2, "Zelda");
+  CHECK_FALSE(h.difficulty_first.contains(2));
+  h.receive(1, sample_in("Field"), kChannelPlayerSamples);
+  h.receive(2, sample_in("Field"), kChannelPlayerSamples);
+  h.clear();
+
+  SUBCASE("a third joins: the scene keeps 125 for all, a scene entered empty gets 150") {
+    h.join(3, "Saria");
+    CHECK(h.session.difficulty().values.count_pct == 150);
+    CHECK(h.scene_counts_to(1).empty());
+    CHECK(h.scene_counts_to(2).empty());
+    h.clear();
+    h.receive(3, sample_in("Lake"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(3) == Told{{"Lake", 150}});  // once
+    h.clear();
+    h.receive(3, sample_in("Field"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(3) == Told{{"Field", 125}});
+    h.receive(3, present_in("Field", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(3).size() == 1);
+    // It leaves the session: nobody is told a thing, the scene keeps its number.
+    h.clear();
+    h.session.disconnected(3, h.now);
+    h.collect();
+    CHECK(h.scene_counts.empty());
+  }
+  SUBCASE("the last one out: forgotten, the next entry takes the count then") {
+    h.receive(1, sample_in("Lake"), kChannelPlayerSamples);
+    h.join(3, "Saria");
+    h.receive(2, sample_in("Lake"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(2) == Told{{"Lake", 125}});
+    h.clear();
+    h.receive(2, sample_in("Field"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(2) == Told{{"Field", 150}});
+  }
+  SUBCASE("lowered to 100: a scene with players keeps its number, one entered now has none") {
+    h.receive(1, Difficulty{0, false, DifficultyPreset::normal, {}}, kChannelSession);
+    CHECK(h.session.difficulty().values.count_pct == 100);
+    CHECK(h.scene_counts.empty());
+    h.receive(2, sample_in("Lake"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(2) == Told{{"Lake", 0}});
+    h.receive(2, sample_in("Field"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(2).back() == SceneEnemies{"Field", 125});
+  }
+  SUBCASE("the same scene loaded again: told again, once") {
+    h.receive(2, present_in("Field", {}), kChannelOwnership);  // (its entry is done)
+    CHECK(h.scene_counts_to(2).empty());
+    h.receive(2, PlayerStatus{0, status::loading}, kChannelSession);
+    h.receive(2, PlayerStatus{0, 0}, kChannelSession);
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(2) == Told{{"Field", 125}});
+    CHECK(h.scene_counts_to(1).empty());
+  }
+  SUBCASE("to the title and back into the same scene: the old number is taken back, the entry tells the new one") {
+    h.receive(1, sample_in("Lake"), kChannelPlayerSamples);
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    h.join(3, "Saria");
+    h.clear();
+    h.receive(2, present_in("", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(2) == Told{SceneEnemies{}});
+    h.clear();
+    h.receive(2, present_in("Field", {}), kChannelOwnership);
+    CHECK(h.scene_counts_to(2) == Told{{"Field", 150}});
+  }
+  SUBCASE("a game cannot say it") {
+    h.receive(2, SceneEnemies{"Field", 300}, kChannelSession);
+    CHECK(h.scene_counts.empty());
+    h.join(3, "Saria");
+    h.receive(3, sample_in("Field"), kChannelPlayerSamples);
+    CHECK(h.scene_counts_to(3).back() == SceneEnemies{"Field", 125});
+  }
+}
+
+TEST_CASE("scene enemies: a scene at 100% with players gets its number when the count rises, the same for all") {
+  using Told = std::vector<SceneEnemies>;
+  Harness h;
+  h.join(1, "Link");
+  h.receive(1, sample_in("Field"), kChannelPlayerSamples);
+  CHECK(h.scene_counts_to(1) == Told{SceneEnemies{}, {"Field", 0}});  // alone: the game as it is
+  h.clear();
+  h.join(2, "Zelda");
+  CHECK(h.scene_counts_to(1) == Told{{"Field", 125}});
+  h.receive(2, sample_in("Field"), kChannelPlayerSamples);
+  CHECK(h.scene_counts_to(2) == Told{SceneEnemies{}, {"Field", 125}});
+  // The host's level too, for a scene with two players at 100%.
+  Harness g;
+  g.join(1, "Link");
+  g.receive(1, Difficulty{0, false, DifficultyPreset::normal, {}}, kChannelSession);
+  g.join(2, "Zelda");
+  g.receive(1, sample_in("Field"), kChannelPlayerSamples);
+  g.receive(2, sample_in("Field"), kChannelPlayerSamples);
+  g.clear();
+  g.receive(1, Difficulty{0, false, DifficultyPreset::hard, {}}, kChannelSession);
+  CHECK(g.scene_counts_to(1) == Told{{"Field", 150}});
+  CHECK(g.scene_counts_to(2) == Told{{"Field", 150}});
 }
 
 // The owner (2026-11-25): the host picks the difficulty when making the lobby (HosCoopHostOptions::difficulty,
@@ -15071,6 +15194,7 @@ TEST_CASE("a room left empty by a drop keeps its breaks, grass and kills for the
   h.receive(9, present_in("DekuTree", {placed(8)}), kChannelOwnership);
   h.walk_in();
   CHECK(h.told_all());
+  CHECK(h.scene_counts_to(1) == std::vector<SceneEnemies>{{"DekuTree", 125}});  // its enemy count too
   // The window over, nothing is forgotten while players are in the room.
   h.pass(120'000'000, 9);
   CHECK(h.session.stats().drop_kept_forgotten == 0);
