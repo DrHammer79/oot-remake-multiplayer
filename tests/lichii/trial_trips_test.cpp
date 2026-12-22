@@ -2917,6 +2917,9 @@ TEST_CASE("rehost-newer-save p3: a guest's newer save: Take gets it, and it is t
             TitleStep(w, {50, 50});
             REQUIRE(MarkOfSlot(g.own / "slot_07") == 700);
             CHECK(MarkOfSlot(g.own / "slot_06") == 50);
+            Offer(zelda, 700, 3600, true);   // (its game came back in: the save is in the Load list already)
+            w.Frames(10);
+            CHECK(CoopSave::NewerSaveOffer().id.empty());
             g.Load();
             REQUIRE(g.loaded_mark == 700);
             CoopSave::PollSlotOpens();
@@ -2975,6 +2978,35 @@ TEST_CASE("rehost-newer-save p3: no row for an older save, another game's, or on
     CHECK(CoopSave::NewerSaveOffer().id.empty());
     CHECK_FALSE(Has(SaidNow(), "newer save"));
     CHECK(w.server->session().stats().save_offers == 3);
+}
+
+TEST_CASE("rehost-newer-save p3: hosting again with the same file played: a guest's save of the session before is no newer") {
+    World w("coop_group_host_again");
+    Here here(w);
+    OfferOn on;
+    Game& g = w.game;
+    g.stamp -= std::chrono::hours(3);
+    g.WriteSlotIn(g.own, "slot_00", 1);
+    g.WriteSlotIn(g.own, "slot_06", 50);
+    HostAndLoad(w);
+    CoopSave::g_hosting_ms = CoopSave::WallMs() - 2 * 3600'000;   // (that session ran for two hours)
+    bool row = false;
+    SUBCASE("the game goes on: no row") {}
+    SUBCASE("the old file is loaded again: it is newer than that") { row = true; }
+    if (row) g.GoTitle();
+    w.us.reset();
+    w.Frames(5);
+    w.Join();
+    REQUIRE(w.WeHost());
+    if (row) g.Load();
+    w.Frames(10);
+    Peer& zelda = w.AddPeer("Zelda");
+    SaidNow();
+    Offer(zelda, 700, 1800, true);
+    w.Frames(20);
+    CHECK(w.server->session().stats().save_offers == 1);
+    CHECK(CoopSave::NewerSaveOffer().id.empty() == !row);
+    CHECK(Has(SaidNow(), "newer save") == row);
 }
 
 TEST_CASE("rehost-newer-save p3: a guest offers its kept copy to a host that takes it, and sends it when taken") {

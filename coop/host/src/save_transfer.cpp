@@ -1872,7 +1872,8 @@ std::string offer_age(const GroupOffer& offer) {
 }  // namespace
 
 std::string offer_line(const GroupOffer& offer, const std::string& who) {
-  return (who.empty() ? std::string("A newer save of this game is kept on this PC") : who + " has a newer save of this game") +
+  return (who.empty() ? std::string("A newer save of this game is kept on this PC")
+                      : who + (offer.from.size() > 1 ? " have" : " has") + " a newer save of this game") +
          " (" + offer_age(offer) + "). Multiplayer tab, Your game: Take or Keep.";
 }
 
@@ -2029,12 +2030,19 @@ bool OfferBook::hear(const proto::SaveOffer& offer, std::int64_t now_ms) {
 }
 
 std::vector<GroupOffer> OfferBook::rows(const fs::path& store, const std::string& game, const PlayedBase& base,
-                                        std::string_view seeds, std::int64_t hosting_ms) const {
+                                        std::string_view seeds, std::int64_t hosting_ms,
+                                        std::span<const HostedSpan> hosted) const {
   std::vector<GroupOffer> out;
   const std::uint64_t number = game_number(game);
   if (number == 0) return out;
   for (const Heard& h : heard_) {
     if (h.game != number || h.takes >= kMaxTakes || h.saved_ms >= hosting_ms) continue;
+    constexpr std::int64_t kSlackMs = std::chrono::milliseconds(kOfferNewer).count();
+    if (std::any_of(hosted.begin(), hosted.end(), [&](const HostedSpan& s) {
+          return h.saved_ms >= s.from_ms && h.saved_ms < s.to_ms + kSlackMs;
+        })) {
+      continue;
+    }
     GroupOffer offer;
     if (!newer_than(base, h.base, h.saved_ms, offer)) continue;
     offer.save.dir = store / game / hex8(h.crc);
@@ -2151,6 +2159,7 @@ bool store_offered(const GroupOffer& offer, std::span<const std::uint8_t> packed
   if (!slot) return why = "it is not a save slot", false;
   const PackedSlot copy{std::move(*slot), crc32(packed)};
   if (hex8(copy.crc) != offer.id()) return why = "it is not the save that was offered", false;
+  if (const auto there = packed_slot(offer.save.dir); there && there->crc == copy.crc && load_group_tag(offer.save.dir)) return true;
   return store_copy(offer.save.dir, copy, offer.save.tag, why);
 }
 
