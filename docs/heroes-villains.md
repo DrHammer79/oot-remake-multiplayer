@@ -411,9 +411,9 @@ type** (key `hv_rounds`) says which of two:
     game's own heart sound, each in their own game **[game, U22]**.
   - **Round score**: the server counts who beat a Villain's enemy and how often each Hero was taken out, and sends
     `HV_SCORE` after the round's end; the chat shows it under the winner.
-  - **Banners and fanfares**: the game's own banner and a sound of its own for a banish and for a round's end
-    **[game, U23]**. Off: the chat lines only. In Open world the win and the loss go by it too: off, they are in the
-    chat's history and not on the banner (`CoopHvSideGame::BannerOff`).
+  - **Banners and fanfares**: one of the match's settings, set by the host for everyone. In Open world the win
+    and the loss go by it: off, they are in the chat's history and not on the banner (`CoopHvSideGame::BannerOff`).
+    Not built: a sound of its own, and a banner for a banish and for a round's end **[game, U23]**.
 - **Infection** (rounds only, host setting, off by default; human 2026-12-08): a Hero who is taken out joins the
   Villains and starts as a spirit beside the Heroes. Taken out: spectating with no respawn left (a downed Hero with
   none left may still be revived before that); with Hero respawns 0, the downing itself. Villains win when no Hero is
