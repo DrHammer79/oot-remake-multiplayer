@@ -27,6 +27,7 @@
 #include <string_view>
 #include <vector>
 
+#include "coop_enemy_base.h"
 #include "coop_miniboss_scale.h"
 
 namespace CoopMinibossFight {
@@ -34,11 +35,13 @@ namespace CoopMinibossFight {
 // Measured: with two players, two Lizalfos already attack both at once, nearly without a break. Shorter waits would leave
 // no time to hit back, so only one fighting on its own waits less. (Dinolfos: the same AI, not measured.)
 inline bool AttackAtOnce(std::string_view name) {
+    name = CoopEnemyBase::Of(name);
     return name == "Enemy_MiddleBoss_Lizalfos" || name == "Enemy_Lizalfos" || name == "Enemy_Dinolfos";
 }
 
 // The enemies whose waits are the game's own numbers, not a part of an animation.
 inline bool Scaled(std::string_view name) {
+    name = CoopEnemyBase::Of(name);  // (a seed's custom enemy runs its base's AI)
     return name == "Enemy_MiddleBoss_Lizalfos" || name == "Enemy_Lizalfos" || name == "Enemy_Dinolfos";
 }
 

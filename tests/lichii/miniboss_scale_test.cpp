@@ -60,6 +60,12 @@ TEST_CASE("mini-boss fight: scaled from what the game rolled, never under the sh
     CHECK_FALSE(ScaledCounter("WaitAfterRepelledFrame"));
     CHECK(Scaled("Enemy_MiddleBoss_Lizalfos"));
     CHECK_FALSE(Scaled("Enemy_Dinolfos_Haribote"));
+    // A randomizer seed's custom enemy goes by the enemy it is a copy of.
+    CHECK_FALSE(Scaled("Enemy_C_Test"));
+    CoopEnemyBase::Set({{"Enemy_C_Test", "Enemy_Lizalfos"}});
+    CHECK(Scaled("Enemy_C_Test"));
+    CHECK(CoopMinibossFight::AttackAtOnce("Enemy_C_Test"));
+    CoopEnemyBase::Set({});
 }
 
 TEST_CASE("mini-boss fight: counted at the first attack, the same to the end") {

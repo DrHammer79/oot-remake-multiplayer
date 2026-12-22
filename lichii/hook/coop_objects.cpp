@@ -9433,7 +9433,7 @@ private:
             h.counters = r.Get<u64>(*components + CoopMinibossFight::kCounters).value_or(0);
             h.players = static_cast<unsigned>(sync_.PlayersNear(s.position, server_now_us));
             h.enemies = static_cast<unsigned>(std::count_if(seen.begin(), seen.end(), [&](const Seen& o) {
-                return o.name == s.name && (!o.life || o.life->life > 0) &&
+                return CoopEnemyBase::Of(o.name) == CoopEnemyBase::Of(s.name) && (!o.life || o.life->life > 0) &&
                        std::hypot(o.position[0] - s.position[0], o.position[1] - s.position[1],
                                   o.position[2] - s.position[2]) <= Sync::kRollNearM;
             }));

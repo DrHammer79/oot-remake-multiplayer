@@ -522,6 +522,7 @@ damage, speed and tells stay the game's. Every number is in `lichii/hook/coop_mi
   `Dinolfos_CoopAttackCooldown` and `Dinolfos_CoopAllyStandbyTime`. Their number stays as placed. The game's attack slots
   are per target (1 for these), so two of them already attack two players at the same time, nearly without a break (measured): two or more
   together keep the game's own waits, only one fighting on its own waits less.
+- A randomizer seed's custom enemy is scaled as the enemy it is a copy of (`coop_enemy_base.h`).
 - Solo, with the option off, or with a game built without the two wraps: the game's own waits.
 - Log: `coop: mini-boss: fight ... waits N% of the game's`. Tests: `tests/lichii/miniboss_scale_test.cpp`. Not yet seen
   in a game.
