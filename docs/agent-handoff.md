@@ -1,4 +1,4 @@
-# Agent handoff: what the play-test kit work learned (2026-11-22)
+# Agent handoff: what the play-test kit work learned (2026-11-22, updated 2026-12-22)
 
 For the maintainer's agent, from the agent that worked on the play-test kit branch (pull request #315). Everything here is information
 about the game (addresses, offsets, names, behaviour) and about our tools; nothing from the game's files. The code is
@@ -7,6 +7,9 @@ comment, is generated into [addresses.md](addresses.md) by `tools/address_index.
 again after a game update).
 
 What is done, open and waiting on (the coordination state, kept current): [agent-state.md](agent-state.md).
+
+Most of this page is from 2026-11-22. Lines marked *Since then* are newer. What was learned after that date is
+mostly in the area docs; [README.md](README.md) says which one to read.
 
 ## 1. Actor and component memory (proven in game)
 
@@ -52,6 +55,9 @@ the eye (`Obj_Base_OnOffAnim`) has no AI of its own, so a refused turn leaves it
 - **Pushing needs A held** (a grab); walking into a block only shows "Grab".
 - **Redead**: two players 4 m from the Graveyard's three Redeads (113 97.3 9.5) for 50 s saw no scream (they stayed
   in `Wait`/`Sit`). What starts the scream is not known yet (`coop: scream:` probe lines in the debug walk).
+  *Since then:* the scream is the Redead's own sensor attack; it needs the Redead to have noticed its target and to
+  face it within 45 degrees. Co-op now freezes each player it reaches ([boss-multiplayer.md](boss-multiplayer.md),
+  "Redead and Gibdo").
 - **King Dodongo in the boss rush** idles even solo (its stage's own logic). Rush bosses are the same actors as the
   dungeons'; the rush has no difficulty tables of its own.
 - **Meg** spawns from `Dm_ForestTemple_0015`, asked by an area trigger at the main hall platform (0 100 -3.5); it did
@@ -67,14 +73,17 @@ the eye (`Obj_Base_OnOffAnim`) has no AI of its own, so a refused turn leaves it
 - **Meg's decoys** `Enemy_MiddleBoss_Poe_Meg_Dummy`: no BSA component (their own AI), MaxLife 1, holder `MegDummy`
   (3), made anew each cycle; seat `MegDummy_SeatId` and `MegDummy_PhaseNum` are blackboard s32s; Meg's Appear rolls
   the layout angle with `QueryMathRandomF32Once`. In co-op they get ids by order of sighting (`SceneSpawnId`), so the
-  four Poes can match differently between games.
+  four Poes can match differently between games. *Since then:* the decoys are shared
+  ([boss-multiplayer.md](boss-multiplayer.md), "Whole-game survey").
 - **Dead Hand**: holder `DeadHandHand` (6 hands); its utility AI wakes them and sends `'Appear'`/`'Disappear'` every
   frame; a hand's grab rides Link (`OneShotRiderRide`, restraint 720 frames, mash window 660) and sends
   `MessageAppear` to `DeadHand`'s transceiver; his brain rises on it (`QueryDeadHandAppearMessageReceiver`).
+  *Since then:* the hands are shared (same section).
 - **Volvagia's rocks** are the arena's: `Obj_FallingRockManager_A_03` wakes a pool of up to 30 `Obj_FallingRock_A_06`
   (made at load, asleep) every 30-90 frames while `IsActive`, aimed at the local Link
   (`QueryDungeonGetPlayerPos` plus lead `TargetAdvFrame`); switched by Volvagia's `FallRockActivate` /
-  `FallRockEffectActivate` plugs. Co-op does not touch them.
+  `FallRockEffectActivate` plugs. Co-op does not touch them. *Since then:* still each game's own rocks; whether a
+  copy's Volvagia switches its arena on is not checked in a game.
 - **Redead freeze**: `Enemy_ReDead_Shout`; `ParalysisEnableDistMin/Max`, `ParalysisEnableAngleDiff` and their
   `InTown` values; `AtkRestraint` for the grab.
 - **Capstans** (turned by a pushed bar): `Obj_SpiritTemple_CapstanMirror_A_01` (3, 8 a lap, `CapstanMirrorDirIndex`,
@@ -114,6 +123,8 @@ the eye (`Obj_Base_OnOffAnim`) has no AI of its own, so a refused turn leaves it
   The play-test bridge in our module holds the game and runs an exact number of frames (`step`), walks by world
   direction (`move`), and `--pair` drives both games from one MCP server. An agent starts here:
   [playtest-agents.md](playtest-agents.md); shared scripts and known stuck spots: `tools/playtest/`.
+  *Since then:* there is one MCP server per game with many more tools; [playtest-agents.md](playtest-agents.md)
+  says which tool does which step and is the page to follow.
 - **Reading the romfs** for facts: `tools/puppet_pack` (`zs`, `byml`, `sarc`, `bfres`): maps in
   `Banc/<Scene>/*.bcett.byml.zs` (actors, `Dynamic` params, `Links`, `Presence`), packs in `Pack/Actor/<Name>.pack.zs`;
   AI graphs read only as names (grep printable strings out of `.ainb`). Scanning the whole romfs at once takes over
@@ -128,7 +139,7 @@ Any of these, as a reply comment or a docs file in a PR:
 2. **A blackboard's value layout**: where an s32 key's value sits in an actor's blackboard (for Meg's
    `MegDummy_SeatId`).
 3. **The player's paralysis/freeze**: the function or flag that freezes Link (for the Redead), and what starts a
-   Redead's scream.
+   Redead's scream. *Since then:* solved, see the Redead line in section 2.
 4. **Presence**: whether a placement's `Presence.FlagName` is checked again when a dungeon room streams back in, or
    only at a scene load.
 5. **A frame step in the control bridge** (done for our module: `step` in [playtest.md](playtest.md), exact frames

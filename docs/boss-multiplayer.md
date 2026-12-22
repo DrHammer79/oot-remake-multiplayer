@@ -25,8 +25,9 @@ the plan; [dungeons-boss.md](dungeons-boss.md) says how the sync works today.
   the boss's row: Queen Gohma and Ganon (both halves) 2 attack ends and 6 s with one player (she reaches the player
   she crawls at; his tail gets time behind him), Twinrova (the sisters' manager and the fused Twinrova, her own root
   in stage 2) 4 attack ends and 12 s (the Mirror Shield charges on three shots of one player); every other boss the
-  rule above. Counted again from each change of owner. Bongo Bongo: an attack end of either hand (his hands' phase
-  has no attack on the body) turns his whole group, never while a hand attacks or was hit lately. Log: the turn
+  rule above. Counted again from each change of owner. Bongo Bongo: his hands have their own players, so their attack
+  ends do not turn the whole group; that older rule acts only for a game whose hands are not own parts (an older
+  version, or a game built without both wraps). Log: the turn
   line adds ` (attack N of M)` for a row of more than one, and says `a part's attack ended` for a hand's. The way
   back: `SessionConfig::boss_turn_table = false` (every boss on the default row). Tests: `boss_parts_test.cpp`
   (rows), `session_test.cpp` (`bpt S2`, `bpt S3`). The rows are reasoned, not measured.
@@ -112,7 +113,7 @@ except the split shots below.
 | Turn length | per boss: every attack, every second attack, every N s | in (server table `boss_turns.hpp`; not seen in a game) |
 | Split shot | an attack's shot made in **every** game, aimed at that game's own Link: each player gets the ball / the rock / the beam at the same moment | in for every name in `kSplit` (`coop_enemy_shots.cpp`: Phantom Ganon, Twinrova, Ganondorf, Ganon, King Dodongo's fire and more; #308, `CoopEnemyShots::IsSplitShot`); see "Who each boss attack goes at" |
 | Half split | a split shot in half the games, the other half the next time (every other attack) | to build on split shot |
-| Part targets | a boss of several bodies (Bongo Bongo's hands, Twinrova's sisters, Morpha's tentacles) gives each body its own target player | in for Morpha's tentacles and Twinrova's sisters (own_owner parts, server `boss_parts.hpp` `pick_part_owner`; not seen in a game); Bongo Bongo's hands to build |
+| Part targets | a boss of several bodies (Bongo Bongo's hands, Twinrova's sisters, Morpha's tentacles) gives each body its own target player | in for Morpha's tentacles, Twinrova's sisters and Bongo Bongo's hands (own_owner parts, server `boss_parts.hpp` `pick_part_owner`; not seen in a game) |
 | Stun for all | a stun in one game stuns the boss for everyone (the stun hand-over already moves him to the stunner) | in |
 
 ## Boss by boss
@@ -191,6 +192,9 @@ except the split shots below.
   the left hand, one the right.
 - **Change:** part targets: the left hand goes for one player, the right for another (today both go for the
   owner). Turns between slams.
+- **Built (the line above is history):** each hand is a part with its own player, as the sisters are (wraps 60 and
+  61; a game built without them keeps both hands with the body's owner). During a clap both hands go to the body's
+  owner. Not yet seen in a game.
 
 ### Twinrova (Spirit Temple, adult)
 - **Stage 1, Koume and Kotake:** fire and ice shots, three of one kind charge the Mirror Shield.
@@ -238,7 +242,7 @@ except the split shots below.
 Static reading of dev, no game run. "Owner" = the game that runs the boss (or the part). Two rules pick the target
 for every row unless the row says otherwise:
 - **Our turn rule** (`server/session.cpp` `Session::next_turn`, rows in `server/boss_turns.hpp`): at the end of an
-  attack (Gohma and Ganon: 2 ends and 6 s; Twinrova: 4 ends and 12 s; Bongo Bongo: either hand's end turns his group)
+  attack (Gohma and Ganon: 2 ends and 6 s; Twinrova: 4 ends and 12 s; Bongo Bongo: his hands pick their own players)
   the boss goes to the next player by number who is in the boss's area, has played the intro, is up and playing.
   The host is only player 1 in that order: the code has no host or guest case. A late joiner is in the round from
   the attack end after their own intro played; a hand-over (turn, stun, owner down or paused) gives the boss to the
@@ -260,7 +264,7 @@ for every row unless the row says otherwise:
 | Volvagia | flight + fire breath | turn rule + perception; the breath is a lasting beam that follows the body | coop_enemy_shots.cpp:15-19 | the breath points where the owner's body points | - |
 | Volvagia | falling rocks | each game's arena, at its own Link | "Volvagia's falling rocks" below (row 234) | rocks fall on every player | whether a copy's Volvagia switches its arena on: not checked in a game |
 | Morpha | tentacle grab | every tentacle runs in her owner's game (boss_parts_follow_root); with boss_steer_all each goes at her pick, the Spin (the grab) at the owner's Link (design-boss-darklink-morpha-0144 C1). B-GRAB: a tentacle run in another player's game (own_owner) goes at that player's Link when her owner picked them, and in the Spin her owner may pick a player who runs a tentacle (FilterGrab), so the grab happens in the grabbed player's game; the owner's own tentacles keep the owner's Link. `LICHII_COOP_BOSS_GRAB_ANY=0` turns it off | coop_boss_game.cpp Steer, coop_boss_aim.h FollowsRoot / KeepsOurLink / FilterGrab / CopyRootPick | slams at every player on land; the owner's Link is grabbed, and a player whose game runs a tentacle (not proven in a game) | - |
-| Bongo Bongo | slam, clap, punch (both hands) | both hands follow the body's owner; the turn rule turns the group at either hand's end | coop_objects_sync.cpp:444-446; boss_turns.hpp:42-44 | both hands go at players picked in one game | own hands per player: design-boss-part-targets phase 6 (to build); clap aim not known (read-bpt-5) |
+| Bongo Bongo | slam, clap, punch (both hands) | each hand has its own player (own_owner, server `pick_part_owner`); a clap brings both to the body's owner | coop_objects_sync.cpp PartRules; boss_turns.hpp turn_rule | each hand goes at its own player; in a clap both at one | not seen in a game; clap aim not known (read-bpt-5) |
 | Twinrova (sisters) | fire and ice beams | each sister has her own player (own_owner, server `pick_part_owner`) and aims in that player's game; every game makes the bullet (split) at the owner's prepared place (shooter table) | coop_objects_sync.cpp:451-462; coop_boss_shooter_table.h:12-16, 37 | each sister goes at her own player on both screens | not seen in a game |
 | Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; split, at the owner's place | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | she shoots at the turn's player on both screens | - |
 | Ganondorf | energy balls, multi-ball | light/charge balls shared (one ball, the owner's), other shots split | coop_enemy_shots.cpp IsSplitShot (IsRallyBall), design-boss-rally-0151 P-A | one ball; a non-owner's charge-ball return is P-C (IsReflect) | **not seen in a game** |
@@ -270,8 +274,8 @@ for every row unless the row says otherwise:
 | Dark Link | every move | **mirror per game** (design-150-darklink-mirror-0141): every game's copy runs its own AI, body, animation and place, so his Player* keys read THAT game's Link; the owner only judges his one life (held life, hits sent whole), his death releases every copy; no turns, a stun moves nothing. Phase 2: a copy whose Link is downed or an enemy form is held in its own slot 0 by the copy gate (`LICHII_COOP_DARKLINK_UNFIT_GATE=0`: only the log) | coop_boss_native.cpp (Entry::mirror, UnfitWatch in coop_boss_mirror.h); "Mini-bosses" below | each player fights their own Dark Link copying them, on one life bar; at the last hit every game's Dark Link dies on its own screen, then its doors open (B1: his room's clear is each game's own, `OWN_CLEARS`); a player still outside when another starts the fight can walk in and meets his own (the room lock waits at the door, docs/dungeon.md "Dark Link's room"); other players' Links swing at air on your screen | `LICHII_COOP_DARKLINK_MIRROR=0`: the owner's mirror on every screen |
 | Big Octo | facing, spin, Shabom | turn rule + perception; Shaboms are owner-made minions | coop_objects_sync.cpp:465-466; "Mini-bosses" below | he turns to the turn's player | - |
 
-No row keeps "always player 1". What is left of #150: attacks aimed at one player while others wait (Bongo Bongo's
-hands). Dark Link mirrors each game's own Link (row above). Barinade's beam is each game's own aim (row above).
+No row keeps "always player 1". What is left of #150 has to be seen in a game: the Bongo Bongo hands, Twinrova's sisters
+and Morpha's tentacles going at different players. Dark Link mirrors each game's own Link (row above). Barinade's beam is each game's own aim (row above).
 
 ## Findings of the every-stage runs (2026-11-21, two games, the boss rush stages)
 

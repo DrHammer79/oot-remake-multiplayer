@@ -65,6 +65,7 @@ Start with [CONTRIBUTING.md](../CONTRIBUTING.md) (AI coding agents: [AGENTS.md](
 | [agent-state.md](agent-state.md) | You start work and want the current picture: done, open, waited on |
 | [agent-handoff.md](agent-handoff.md) | You work on objects, bosses or dungeons: offsets and game behaviour found in test runs |
 | [sync-coverage.md](sync-coverage.md) | A desync report, or before you add or change a shared thing: what is shared, by which path, proven or not |
+| [sync-census.md](sync-census.md) | A placed object, plug or saved flag: what carries it to the other games, or why it stays each player's own (generated) |
 | [workflow.md](workflow.md) | You want to know how the AI sessions that build co-op are organised |
 
 ### Network, protocol and server
