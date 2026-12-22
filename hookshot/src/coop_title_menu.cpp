@@ -462,6 +462,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     // Row 309: PvP is on by default (no pvp line: on, as the kit's Read-KitServerAccess); a line says on or off.
     const auto pvp_line = IniGet(options_ini, "pvp");
     o.pvp = !pvp_line || On(pvp_line);
+    o.enhance = !Off(IniGet(options_ini, "enhance"));
     o.party_wait = !Off(IniGet(options_ini, "party_wait"));   // (on unless turned off: owner 2026-11-29)
     o.approve_joins = On(IniGet(options_ini, "approve_joins"));
     o.public_approve_joins = !Off(IniGet(options_ini, "public_approve_joins"));
@@ -637,6 +638,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     if (!local_fit.empty() && LocalFitWord(IniGet(o, "local_fit")) != local_fit) {
         o = IniSet(o, "local_fit", local_fit, true);
     }
+    o = enhance ? IniUnset(o, "enhance") : IniSet(o, "enhance", "off", true);   // (on, the default: no line)
     o = party_wait ? IniUnset(o, "party_wait") : IniSet(o, "party_wait", "off", true);   // (on, the default: no line)
     if (On(IniGet(o, "approve_joins")) != approve_joins) {   // (Co-op settings' Approve joins; unchanged: as written)
         o = approve_joins ? IniSet(o, "approve_joins", "on", true) : IniUnset(o, "approve_joins");

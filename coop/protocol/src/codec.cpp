@@ -4303,6 +4303,55 @@ Error decode_body(Reader& r, PvpMode& m) {
   return Error::none;
 }
 
+// ENHANCE_MODE: u8 set by (0 server, else a player), u8 mode (0 off, 1 on).
+Error encode_body(const EnhanceMode& m, Writer& w) {
+  if (m.set_by > kMaxPlayers) return Error::bad_value;
+  w.u8(m.set_by);
+  w.u8(m.on ? 1 : 0);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, EnhanceMode& m) {
+  m = EnhanceMode{};
+  std::uint8_t mode = 0;
+  COOP_READ(r.u8(m.set_by));
+  COOP_READ(r.u8(mode));
+  if (m.set_by > kMaxPlayers || mode > 1) return Error::bad_value;
+  m.on = mode == 1;
+  return Error::none;
+}
+
+// ENHANCE_FIGHT: u8 kind (1 boss room, 2 enemy), u64 id, u8 state (0 over, 1 start), u8 on, u8 players.
+Error check_enhance_fight(const EnhanceFight& m) {
+  const bool kind = m.kind == EnhanceKind::boss_room ? m.id <= 0xff : m.kind == EnhanceKind::enemy;
+  return kind && m.state <= EnhanceState::start && m.players <= kMaxPlayers ? Error::none : Error::bad_value;
+}
+
+Error encode_body(const EnhanceFight& m, Writer& w) {
+  COOP_TRY(check_enhance_fight(m));
+  w.u8(static_cast<std::uint8_t>(m.kind));
+  w.u64(m.id);
+  w.u8(static_cast<std::uint8_t>(m.state));
+  w.u8(m.on ? 1 : 0);
+  w.u8(m.players);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, EnhanceFight& m) {
+  m = EnhanceFight{};
+  std::uint8_t kind = 0, state = 0, on = 0;
+  COOP_READ(r.u8(kind));
+  COOP_READ(r.u64(m.id));
+  COOP_READ(r.u8(state));
+  COOP_READ(r.u8(on));
+  COOP_READ(r.u8(m.players));
+  if (on > 1) return Error::bad_value;
+  m.kind = static_cast<EnhanceKind>(kind);
+  m.state = static_cast<EnhanceState>(state);
+  m.on = on == 1;
+  return check_enhance_fight(m);
+}
+
 // PARTY_WAIT_MODE: u8 set by (0 server, else a player), u8 mode (0 off, 1 on).
 Error encode_body(const PartyWaitMode& m, Writer& w) {
   if (m.set_by > kMaxPlayers) return Error::bad_value;
@@ -5834,6 +5883,7 @@ MessageType type_of(const Message& message) {
       MessageType::steam_here, MessageType::steam_path, MessageType::mirror_body,
       MessageType::lobby_bans, MessageType::lobby_ban_edit,
       MessageType::malice_state, MessageType::raise_ask,
+      MessageType::enhance_mode, MessageType::enhance_fight,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -5952,6 +6002,8 @@ std::string type_name(std::uint16_t type) {
     case MessageType::mirror_body: return "MIRROR_BODY";
     case MessageType::player_input: return "PLAYER_INPUT";
     case MessageType::party_wait_mode: return "PARTY_WAIT_MODE";
+    case MessageType::enhance_mode: return "ENHANCE_MODE";
+    case MessageType::enhance_fight: return "ENHANCE_FIGHT";
     case MessageType::player_form: return "PLAYER_FORM";
     case MessageType::form_moves: return "FORM_MOVES";
     case MessageType::kill_credit: return "KILL_CREDIT";
@@ -6116,6 +6168,8 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::save_part:
     case MessageType::pvp_mode:
     case MessageType::party_wait_mode:
+    case MessageType::enhance_mode:
+    case MessageType::enhance_fight:
     case MessageType::difficulty:
     case MessageType::boss_difficulty:
     case MessageType::mod_list:
@@ -6331,6 +6385,8 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::save_part:
     case MessageType::pvp_mode:
     case MessageType::party_wait_mode:
+    case MessageType::enhance_mode:
+    case MessageType::enhance_fight:
     case MessageType::difficulty:
     case MessageType::boss_difficulty:
     case MessageType::mod_list:
@@ -6557,6 +6613,8 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::save_part: return decode_as<SavePart>(body, out);
     case MessageType::pvp_mode: return decode_as<PvpMode>(body, out);
     case MessageType::party_wait_mode: return decode_as<PartyWaitMode>(body, out);
+    case MessageType::enhance_mode: return decode_as<EnhanceMode>(body, out);
+    case MessageType::enhance_fight: return decode_as<EnhanceFight>(body, out);
     case MessageType::difficulty: return decode_as<Difficulty>(body, out);
     case MessageType::boss_difficulty: return decode_as<BossDifficulty>(body, out);
     case MessageType::pvp_hit: return decode_as<PvpHit>(body, out);

@@ -228,6 +228,7 @@ struct Session {
     bool rules = false;
     bool pvp = false;
     bool party_wait = false;   // wait for the party in this session (CoopPartyWait::On)
+    bool enhance = false;      // the fights' multiplayer changes in this session (CoopEnhance::On)
     bool gold_own = false;   // Gold Skulltulas not shared in this session (CoopGoldMode::InForce)
     bool race = false;       // race mode in this session (CoopRaceMode::InForce)
     bool floor_switches = true;   // shared floor switches in this session (CoopSwitchStandMode::InForce)
@@ -590,7 +591,7 @@ private:
         kOpenCustomize, kNgPlus, kSaveSet,
         kOpenFind, kFindList, kFindSearch, kFindGame, kFindFilter, kFindSort, kFindRefresh, kFindPage,
         kShowPassword, kNewPassword, kLetIn, kRefuse, kListRoom, kAutoRejoin, kComeBack, kDamageTaken, kEnemyHearts, kOriginal,
-        kApproveJoins, kAskNewPlayers, kGoldSkulltulas, kRace, kFloorSwitches, kPickups, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts, kDbnoBoss,
+        kApproveJoins, kAskNewPlayers, kGoldSkulltulas, kRace, kFloorSwitches, kPickups, kPauseWorld, kPvp, kPartyWait, kEnhance, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts, kDbnoBoss,
         kDifficulty, kDifficultyScale, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
         kDifficultyBossLife, kDifficultyBossDamage, kDifficultyNow, kOpenCustomDifficulty,
         kCharAges, kCharChild, kCharAdult,
