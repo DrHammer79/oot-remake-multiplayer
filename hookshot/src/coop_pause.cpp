@@ -31,6 +31,7 @@
 #include "coop_difficulty.h"
 #include "coop_gold_mode.h"
 #include "coop_race_mode.h"
+#include "coop_own_file.h"
 #include "coop_hv_mode.h"
 #include "coop_hv_place_game.h"
 #include "coop_hv_setup_game.h"
@@ -1062,6 +1063,7 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     DropJoinWait();   // (a join still waiting for its name lookup: dropped)
     g_player_acted = true;
     g_way_back.Forget();
+    CoopOwnFile::TheHold().Hosting();
     g_refusals_at_own_join = Lobby().refusals;
     if (!LauncherLive()) EndLauncher("the player hosts while it is not in a game");
     if (g_doing == "hosting" && !g_coop_on) {
@@ -1347,6 +1349,7 @@ bool Join(const std::string& text_in, bool keeps_game, const std::string& asker)
     if (g_join_keeps && !keeps_game) {
         LOG_INFO(Core, "coop: multiplayer tab: join: the game whose link kept dropping: the game being played goes on");
     }
+    if (!g_join_keeps) CoopOwnFile::TheHold().NewJoin();   // (a file played now is not the session's: until the title)
     g_room_fallback = fallback;
     g_room_fallback_ms = NowMs();
     g_join_saved = false;

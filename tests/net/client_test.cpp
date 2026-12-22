@@ -3615,6 +3615,29 @@ TEST_CASE("client race mode: the host's setting stops world messages both ways, 
   CHECK(client.race_dropped() == 2);
 }
 
+TEST_CASE("client own file: the live world stays out both ways, the host's flags come in") {
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  client.set_own_file(true);   // (the hook says it before the welcome)
+  welcome_as(client, server, events, 2, {{1, "Saria"}});
+  CHECK(client.own_file());
+
+  server.send(proto::StoryEnd{1, 0x11u, 0}, proto::kChannelProgress);
+  server.send(proto::FlagState{1, {bool_flag(7, true)}}, proto::kChannelProgress);
+  REQUIRE(wait_event(client, server, events, EventKind::flag_state));
+  CHECK(client.own_file_dropped() == 1);
+
+  const std::size_t from = server.received.size();
+  CHECK(client.send(proto::Message{proto::StoryEnd{proto::kPlayerSelf, 0x22u, 0}}));   // done for the caller
+  CHECK(client.own_file_dropped() == 2);
+  client.set_own_file(false);
+  CHECK(client.send(proto::Message{proto::StoryEnd{proto::kPlayerSelf, 0x33u, 0}}));
+  REQUIRE(pump(client, server, [&] { return server.find<proto::StoryEnd>(from).has_value(); }));
+  CHECK(server.find<proto::StoryEnd>(from)->name == 0x33u);
+}
+
 // defaults-0130: the server's kDisconnectHostEnded (HostService::stop, the host's own Leave) ends the client for good,
 // as a refusal of its own: "the host ended the session", no retry. A plain drop still comes back (test above).
 TEST_CASE("client: the host ended the session (kDisconnectHostEnded): it stops, says so, and does not join again") {
