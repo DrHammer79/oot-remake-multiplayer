@@ -35,6 +35,7 @@
 #include <type_traits>
 
 #include "coop/presence/show_delay.hpp"
+#include "coop_copy_rate.h"
 #include <variant>
 
 namespace CoopObjects {
@@ -770,6 +771,9 @@ bool OwnerPlayedAgain(std::pair<std::uint8_t, std::int32_t>& seen, const PlayWis
 }
 
 float WishFrame(const PlayWish& p, std::int64_t since_us) {
+    if (p.play_frame && p.by_rate && p.owner_rate) {  // same-feints: held or run back as its owner's
+        return CoopNpcAnim::Wrapped(FrameAfter(p.frame, *p.owner_rate, since_us), p.loop);
+    }
     return p.play_frame ? CoopNpcAnim::Wrapped(FrameAfter(p.frame, p.run < 0.0f ? p.rate : p.run, since_us), p.loop)
                         : FrameAfter(p.frame, p.rate, since_us);
 }
@@ -5023,6 +5027,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                  Moved(o.position, o.sent_position) ||
                                  Turned(rotation, o.sent_rotation) ||
                                  animation != o.sent_animation || slots != o.sent_slots ||
+                                 (o.animation && o.reacts && !o.npc && CoopCopyRate::TheTable().On() &&
+                                  CoopCopyRate::Moved(o.animation->rate, o.sent_rate)) ||  // same-feints: at once
                                  (o.bsa && o.sent_bsa_seq != o.bsa->seq) ||  // native boss sync: a new boss verb at once
                                  (o.orders && o.sent_orders_seq != o.orders->seq) ||  // row 222: a new order at once
                                  (o.part_orders && o.sent_part_orders_key != PartOrdersKey(*o.part_orders)) ||  // S4
@@ -5054,6 +5060,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 o.sent_velocity = o.velocity;
                 o.sent_rotation = rotation;
                 o.sent_animation = animation;
+                o.sent_rate = o.animation ? o.animation->rate : 1.0f;
                 o.sent_slots = std::move(slots);
                 o.sent_look = o.look;
                 o.sent_status = o.status;
@@ -7886,6 +7893,18 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         out.back().boss = IsBossOrPart(o.name);
         out.back().keep_own_stun = out.back().boss && BossStunPasses(o.stun_at, now_us);
         out.back().gate = GatesCopy(o.name, o.reacts, o.npc, o.guard, in_event_, out.back());
+        // same-feints: in a seed the copy runs at its owner's rate, a faked swing's 0 or below too.
+        if (out.back().gate && out.back().play_frame && CoopCopyRate::TheTable().On()) {
+            const std::uint64_t shown_us = now_us - std::min(now_us, static_cast<std::uint64_t>(behind));
+            if (const auto shown = CoopCopyRate::At(o.received, shown_us, static_cast<std::int64_t>(kExtrapolateUs))) {
+                PlayWish& wish = out.back();
+                wish.owner_rate = shown->rate;
+                wish.by_rate = shown->by_rate;
+                if (shown->by_rate) {
+                    wish.frame = CoopNpcAnim::Wrapped(FrameAfter(shown->frame, shown->rate, shown->age_us), wish.loop);
+                }
+            }
+        }
         // Issue 150: a boss's other slots (Gohma's eye guard and eyelids,
         // whose AS events open and close the eye's guard). Without them
         // each game's copy kept its own AI's guard: the eye stood open for

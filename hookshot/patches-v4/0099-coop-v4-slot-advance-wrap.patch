@@ -1,0 +1,112 @@
+coop: v4 enemy copy speed wrap (v3 0104): the AS controller's advance to the module (coop.wrap.slotAdvance 0)
+
+Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0097 (with or without 0098). Apply with: git apply hookshot/patches-v4/0099-coop-v4-slot-advance-wrap.patch
+
+same-feints (oot-remake-multiplayer): in a randomizer seed with Enhanced Enemies an enemy sometimes fakes a swing: its
+attack's animation is held or rocked by the slot's rate. Each game rolled that by itself. An enemy copy (another
+player's enemy in our game) now runs at its owner's animation speed (lichii/hook/coop_copy_rate.h). The rate is written
+by AI nodes every frame and used in one place, the controller's advance, so that is one more wrap site (patches-v4
+0014's shape, hos_coop_wrap_<id>, host/coop_bridge.c) answered by the module's hos_coop_wrap
+(hookshot/src/coop_hookshot.cpp, shared with v3; the id and host/hos_coop_slot_advance.h are the module's):
+- 0 coop.wrap.slotAdvance, main+0x37b7250 (f_837d7250): the AS controller's advance of its slots (x0 the controller, s0
+the frames; void).
+At phase 0 the module puts the owner's rate in slot 0 (+0xd4) of a gated copy in its owner's animation, at phase 1 the
+slot's own back. Phase 0 always answers 0: the function runs. Solo, our own enemies, Link and every other actor, and
+any game without a seed: as shipped (one load in the module). Bit 0 in hos_coop_wrap_mask (the last free one): a game
+without it keeps the old path.
+The signature is three words at 0x20 (no relative words), unique in build e0f3ccfa's main. Rebuilds the game.
+
+diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
+index 14cd8ac..6b53592 100644
+--- a/builder/crates/sites/tests/site_owners.txt
++++ b/builder/crates/sites/tests/site_owners.txt
+@@ -431,6 +431,7 @@
+ coop.posePlay	core
+ coop.posePlay2	core
+ coop.poseSlot	core
++coop.wrap.slotAdvance	core
+ coop.wrap.flagApply	core
+ coop.wrap.timeSet	core
+ coop.wrap.eventRequest	core
+diff --git a/game/sites/sites.toml b/game/sites/sites.toml
+index 8b2e1e0..15ebf4c 100644
+--- a/game/sites/sites.toml
++++ b/game/sites/sites.toml
+@@ -5526,6 +5526,17 @@ builds.e0f3ccfa = { fn = "f_802228f0" }
+ # Without the module on, phase 0 answers 0 and the function runs as the game has it. Every entry and its first words
+ # were checked against this build's image (the v3 table's words, main+X = f_<0x80020000 + X>).
+ 
++[[site]]
++name = "coop.wrap.slotAdvance"
++doc = "patches-v4 0099 = v3 0104, wrap 0 (main+0x37b7250): HOS_COOP_WRAP_SLOT_ADVANCE: the AS controller's advance of its slots (x0 the controller, s0 the frames; void). For a gated enemy copy the module puts its owner's rate in slot 0 (+0xd4) at phase 0 and the slot's own back at phase 1; the function always runs"
++at = "wrap"
++wrapper = "hos_coop_wrap_0"
++shape = "event"
++thread = "worker"
++signature_offset = 0x20
++signature = "910043fd f9408008 1e204008"   # (add x29, sp, #0x10; ldr x8, [x0, #0x100]; fmov s8, s0: three words, unique in build e0f3ccfa)
++builds.e0f3ccfa = { fn = "f_837d7250" }
++
+ [[site]]
+ name = "coop.wrap.flagApply"
+ doc = "v3 0005, wrap 1 (main+0xb99980): HOS_COOP_WRAP_FLAG_APPLY: the game applies its queued flag writes (the save load's too); the module counts them"
+diff --git a/host/coop_bridge.c b/host/coop_bridge.c
+index f7ed4e9..f0aa3b1 100644
+--- a/host/coop_bridge.c
++++ b/host/coop_bridge.c
+@@ -588,6 +588,8 @@ static void coop_wrapped(uint32_t id, Ctx *c, coop_body_fn body) {
+ #define COOP_WRAPPER(id) \
+     void hos_coop_wrap_##id(Ctx *c, coop_body_fn body); \
+     void hos_coop_wrap_##id(Ctx *c, coop_body_fn body) { coop_wrapped(id##u, c, body); }
++/* coop.wrap.slotAdvance (patches-v4 0099 = v3 0104): the AS controller's advance, an enemy copy at its owner's speed. */
++COOP_WRAPPER(0)
+ COOP_WRAPPER(1) COOP_WRAPPER(2) COOP_WRAPPER(3) COOP_WRAPPER(4) COOP_WRAPPER(5) COOP_WRAPPER(6) COOP_WRAPPER(7)
+ COOP_WRAPPER(8) COOP_WRAPPER(9) COOP_WRAPPER(10) COOP_WRAPPER(24) COOP_WRAPPER(25) COOP_WRAPPER(26) COOP_WRAPPER(27)
+ COOP_WRAPPER(28) COOP_WRAPPER(29) COOP_WRAPPER(30) COOP_WRAPPER(31) COOP_WRAPPER(33) COOP_WRAPPER(34) COOP_WRAPPER(35)
+diff --git a/host/coop_world.c b/host/coop_world.c
+index 85955fb..6960d54 100644
+--- a/host/coop_world.c
++++ b/host/coop_world.c
+@@ -29,6 +29,7 @@
+    work on both is the Player's pad read, the coop.pad* sites (host/coop_bridge.c), placed in every build (a signature
+    that is not found stops the build); its wraps 16-19 never run in this game (rows 368/369), so none is made here. */
+ /* Bits 32, 38, 40 = v3 patches 0049, 0057, 0059 (the pose plays): the coop.pose* entry sites, placed in every build. */
++/* Bit 0 = patches-v4 0099 (v3 0104): coop.wrap.slotAdvance, the AS controller's advance (an enemy copy's speed). */
+ /* Bits 1-10, 24-31, 33-37, 39, 41-47 = the coop.wrap.* sites (patches-v4 0014: v3 0005 0013 0014 0024 0036 0041 0042 0045
+    0046 0051 0052 0054 0055 0056 0058 0064 0066 0067 0069 0070 0075), each placed in every build (host/coop_bridge.c
+    hos_coop_wrap_<id>). */
+@@ -50,7 +51,7 @@
+ #define COOP_BITS(lo, hi) ((((1ull << ((hi) - (lo) + 1)) - 1)) << (lo))
+ const uint64_t hos_coop_wrap_mask = (1ull << 16) | (1ull << 17) | (1ull << 18) | (1ull << 19) | (1ull << 32) | (1ull << 38) |
+                                     (1ull << 40) | COOP_BITS(1, 10) | COOP_BITS(24, 31) | COOP_BITS(33, 37) |
+-                                    (1ull << 39) | COOP_BITS(41, 47) | (1ull << 11) | (1ull << 12) |
++                                    (1ull << 0) | (1ull << 39) | COOP_BITS(41, 47) | (1ull << 11) | (1ull << 12) |
+                                     (1ull << 13) | (1ull << 48) | COOP_BITS(56, 58) |
+                                     COOP_BITS(60, 61) | COOP_BITS(49, 52) |
+                                     COOP_BITS(53, 55) | (1ull << 59) | (1ull << 62) |
+diff --git a/host/hos_coop_slot_advance.h b/host/hos_coop_slot_advance.h
+new file mode 100644
+index 0000000..702c846
+--- /dev/null
++++ b/host/hos_coop_slot_advance.h
+@@ -0,0 +1,20 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++   An enemy copy's animation speed on Hookshot (oot-remake-multiplayer; patch 0104, patches-v4 0099).
++
++   A copy (another player's enemy in our game) runs its animation at its owner's speed, so a faked swing of a randomizer
++   seed is the same on every screen (lichii/hook/coop_copy_rate.h).
++
++   Read on main e0f3ccfa:
++   - 0 the AS controller's advance of its slots main+0x37b7250 (x0 the controller, s0 the frames to go; void). Slot 0 is
++     the pointer at [controller + 0x20]; the advance multiplies by the slot's rate, the float at slot + 0xd4, which AI
++     nodes write every frame. Phase 0 puts the owner's rate there, phase 1 the slot's own back.
++   The function always runs (phase 0 answers 0). Wrap id 0 was the last one free. Plain C; Hookshot's
++   host/hos_coop_slot_advance.h is the same file (tests/hookshot/module_test.cpp checks it). */
++#ifndef HOS_COOP_SLOT_ADVANCE_H
++#define HOS_COOP_SLOT_ADVANCE_H
++
++#define HOS_COOP_WRAP_SLOT_ADVANCE 0u        /* main+0x37b7250: the AS controller's advance (x0 the controller) */
++#define HOS_COOP_SLOT_ADVANCE_SLOTS 0x20u    /* controller + 0x20: its slots; the first word points to slot 0 */
++#define HOS_COOP_SLOT_ADVANCE_RATE 0xd4u     /* slot + 0xd4: its rate, a float */
++
++#endif

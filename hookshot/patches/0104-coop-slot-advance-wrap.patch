@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: coop-fetch <coop-fetch@localhost>
+Date: Tue, 22 Dec 2026 20:00:00 +0000
+Subject: [PATCH] Co-op enemy copy speed wrap: the AS controller's advance to the
+ module
+
+One more wrapped game function in patch 0005's table (nx2/coop_world_wraps.py
+WRAPS; its id in host/hos_coop_slot_advance.h), for oot-remake-multiplayer's
+same-feints (a faked swing of a randomizer seed is the same on every screen):
+- 0: main+0x37b7250, the AS controller's advance of its slots (x0 the
+  controller, s0 the frames; void).
+An enemy copy runs at its owner's animation speed: the module writes the owner's
+rate in slot 0 at phase 0 and the slot's own back at phase 1. The function always
+runs. Nothing else changes: the wrap machinery, the checks (build id, first
+words) and the hello's bits are 0005's. Id 0 was the last free one. patches-v4
+0099 is the same on v4.
+---
+ host/hos_coop_slot_advance.h | 20 ++++++++++++++++++++
+ nx2/coop_world_wraps.py      |  3 +++
+ 2 files changed, 23 insertions(+)
+ create mode 100644 host/hos_coop_slot_advance.h
+
+diff --git a/host/hos_coop_slot_advance.h b/host/hos_coop_slot_advance.h
+new file mode 100644
+index 0000000..702c846
+--- /dev/null
++++ b/host/hos_coop_slot_advance.h
+@@ -0,0 +1,20 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++   An enemy copy's animation speed on Hookshot (oot-remake-multiplayer; patch 0104, patches-v4 0099).
++
++   A copy (another player's enemy in our game) runs its animation at its owner's speed, so a faked swing of a randomizer
++   seed is the same on every screen (lichii/hook/coop_copy_rate.h).
++
++   Read on main e0f3ccfa:
++   - 0 the AS controller's advance of its slots main+0x37b7250 (x0 the controller, s0 the frames to go; void). Slot 0 is
++     the pointer at [controller + 0x20]; the advance multiplies by the slot's rate, the float at slot + 0xd4, which AI
++     nodes write every frame. Phase 0 puts the owner's rate there, phase 1 the slot's own back.
++   The function always runs (phase 0 answers 0). Wrap id 0 was the last one free. Plain C; Hookshot's
++   host/hos_coop_slot_advance.h is the same file (tests/hookshot/module_test.cpp checks it). */
++#ifndef HOS_COOP_SLOT_ADVANCE_H
++#define HOS_COOP_SLOT_ADVANCE_H
++
++#define HOS_COOP_WRAP_SLOT_ADVANCE 0u        /* main+0x37b7250: the AS controller's advance (x0 the controller) */
++#define HOS_COOP_SLOT_ADVANCE_SLOTS 0x20u    /* controller + 0x20: its slots; the first word points to slot 0 */
++#define HOS_COOP_SLOT_ADVANCE_RATE 0xd4u     /* slot + 0xd4: its rate, a float */
++
++#endif
+diff --git a/nx2/coop_world_wraps.py b/nx2/coop_world_wraps.py
+index af0527c..2853ff9 100644
+--- a/nx2/coop_world_wraps.py
++++ b/nx2/coop_world_wraps.py
+@@ -14,6 +14,9 @@ import os
+ MAIN = 0x80020000
+ BUILD_ID = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"
+ WRAPS = (
++    # HOS_COOP_WRAP_SLOT_ADVANCE (patch 0104, same-feints): the AS controller's advance of its slots (x0 the controller,
++    # s0 the frames; void). The module puts a gated enemy copy's owner's rate in slot 0 (+0xd4) for this call only
++    (0, 0x37b7250, (0xd503237f, 0x6db923e9, 0xa9017bfd, 0xa9026ffc)),  # pacibsp; stp d9, d8, [sp, #-0x70]!; stp x29, x30, [sp, #0x10]; stp x28, x27, [sp, #0x20]
+     # HOS_COOP_WRAP_FLAG_APPLY: the game applies its queued flag writes (the save load's too); the module counts them
+     (1, 0xb99980, (0xd503237f, 0xd10243ff, 0xfd0013e8, 0xa9037bfd)),   # pacibsp; sub sp; str d8; stp x29, x30
+     # HOS_COOP_WRAP_TIME_SET: the game sets its clock (the AI node's set, the Sun's Song, a night's sleep, a save's
+-- 
+2.56.0.windows.4
+

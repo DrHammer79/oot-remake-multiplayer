@@ -3698,6 +3698,25 @@ TEST_CASE("hookshot: rca-trial-start-warp-0144: the trial's steps wait for our L
     CHECK(hook.find("out.link = solo.link;") != std::string::npos);
 }
 
+TEST_CASE("hookshot: patch 0104 / patches-v4 0099 (same-feints): wrap 0, an enemy copy at its owner's animation speed") {
+    const std::string header = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_slot_advance.h");
+    CHECK(header.find("#define HOS_COOP_WRAP_SLOT_ADVANCE 0u") != std::string::npos);
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0099-coop-v4-slot-advance-wrap.patch");
+    const std::string v3 = ReadFile(kRepo / "hookshot" / "patches" / "0104-coop-slot-advance-wrap.patch");
+    CHECK(NewFile(v4, "host/hos_coop_slot_advance.h") == header);
+    CHECK(NewFile(v3, "host/hos_coop_slot_advance.h") == header);
+    for (const char* row : {"name = \"coop.wrap.slotAdvance\"", "wrapper = \"hos_coop_wrap_0\"", "f_837d7250",
+                            "+coop.wrap.slotAdvance\tcore", "+COOP_WRAPPER(0)", "(1ull << 0) |"})
+        CHECK(v4.find(row) != std::string::npos);
+    CHECK(v4.find("signature_offset = 0x20\n+signature = \"910043fd f9408008 1e204008\"") != std::string::npos);
+    CHECK(v3.find("+    (0, 0x37b7250, (0xd503237f, 0x6db923e9, 0xa9017bfd, 0xa9026ffc)),") != std::string::npos);
+    // Both phases: the owner's rate in, the slot's own back; never a refusal.
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("if (id == HOS_COOP_WRAP_SLOT_ADVANCE) {") != std::string::npos);
+    CHECK(module.find("CoopRuntime::Write(back->at, &back->own, sizeof back->own);") != std::string::npos);
+    CHECK(module.find("CoopCopyRate::TheTable().SetWrapped(copy_rate);") != std::string::npos);
+}
+
 TEST_CASE("hookshot: patch 0102 / patches-v4 0093 (boss copy CCT, design-boss-rally-0151 P-B): wrap 63, the module refuses a copy's own ask") {
     const std::string header = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_cct_move.h");
     CHECK(header.find("#define HOS_COOP_WRAP_CCT_MOVE 63u") != std::string::npos);

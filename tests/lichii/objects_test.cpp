@@ -3713,6 +3713,68 @@ TEST_CASE("objects: a Cucco copy plays its owner's Lifted aliased, from its star
     CHECK(plays[0].name == "Walk");
 }
 
+TEST_CASE("objects: a copy in a seed fakes a swing with its owner, held and rocked back (same-feints)") {
+    const std::string name = "Enemy_Stalfos";
+    struct Seed {
+        Seed() { CoopCopyRate::TheTable().SetWrapped(true); CoopShopSale::SetPlaysSeed(true); }
+        ~Seed() { CoopCopyRate::TheTable().SetWrapped(false); CoopShopSale::SetPlaysSeed(false); }
+    } seed;
+    // The owner says a change of its rate at once, standing still or not.
+    Sync owner;
+    Seen e = Enemy(0x100, 0x11, 2, 0.0f, name);
+    const auto said = [&](std::uint64_t at, float frame, float rate) {
+        e.animation = proto::Animation{"Attack", frame, rate};
+        for (const auto& m : Tick(owner, at, {e}).send)
+            if (const auto* s = std::get_if<proto::ObjectSample>(&m); s && s->state.animation) return s->state.animation->rate;
+        return 99.0f;
+    };
+    said(0, 1.0f, 1.0f);
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Own(owner, id, 1);
+    said(1000 * kMs, 1.0f, 1.0f);
+    CHECK(said(1100 * kMs, 4.0f, 1.0f) == 99.0f);
+    CHECK(said(1200 * kMs, 7.0f, 0.0f) == 0.0f);
+    CHECK(said(1300 * kMs, 7.0f, 0.0f) == 99.0f);
+    CHECK(said(1400 * kMs, 7.0f, -0.5f) == -0.5f);
+
+    Sync copy;
+    Seen c = Enemy(0x200, 0x11, 2, 0.0f, name);
+    c.animation = proto::Animation{"Attack", 3.0f, 1.0f};
+    Tick(copy, 0, {c}, 2);
+    Own(copy, id, 1);
+    const auto sample = [&](std::uint64_t at, float frame, float rate) {
+        proto::ObjectSample s = EnemySample(id, at, "Attack", frame);
+        s.state.animation->rate = rate;
+        copy.Receive(s);
+    };
+    sample(1000 * kMs, 10.0f, 1.0f);
+    sample(1100 * kMs, 13.0f, 0.0f);
+    auto plays = EnemyPlays(copy, 1150 * kMs, name);  // shown 100 ms late: still swinging
+    REQUIRE(plays.size() == 1);
+    REQUIRE(plays[0].gate);
+    CHECK(plays[0].owner_rate == 1.0f);
+    CHECK(plays[0].frame == doctest::Approx(11.5f));
+    plays = EnemyPlays(copy, 1260 * kMs, name);  // held
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].owner_rate == 0.0f);
+    CHECK(plays[0].rate == 1.0f);  // (a play started now is never left standing)
+    CHECK(CoopObjects::WishFrame(plays[0], 50'000) == doctest::Approx(13.0f));
+    sample(1300 * kMs, 13.0f, -0.5f);
+    plays = EnemyPlays(copy, 1500 * kMs, name);  // rocked back: 100 ms at -0.5
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].owner_rate == -0.5f);
+    CHECK(plays[0].frame == doctest::Approx(11.5f));
+
+    // No seed: as before.
+    CoopShopSale::SetPlaysSeed(false);
+    plays = EnemyPlays(copy, 1500 * kMs, name);
+    REQUIRE(plays.size() == 1);
+    CHECK_FALSE(plays[0].owner_rate);
+    CHECK_FALSE(plays[0].by_rate);
+    CHECK(said(2000 * kMs, 7.0f, -0.5f) == 99.0f);
+    CHECK(said(2100 * kMs, 7.0f, 1.0f) == 99.0f);
+}
+
 TEST_CASE("objects: no enemy, townsperson or animal copy is given its owner's LOD stand-in (row 386)") {
     for (const std::string name : {"Enemy_Skulltula", "Npc_Hylia_013_Child", "Animal_Butterfly"}) {
         Sync owner;

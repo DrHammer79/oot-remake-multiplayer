@@ -167,6 +167,8 @@
 #include "coop_objects.h"
 #include "coop_brain_state.h"  // fix-528 phase 1: LogBossFight
 #include "coop_copy_gate.h"
+#include "coop_copy_rate.h"
+#include "hos_coop_slot_advance.h"
 #include "coop_copy_awake.h"   // design-enemy-copy-awake-0145 phase 2 (patch 0101: the far-skip table)
 #include "coop_local_game.h"
 #include "coop_native_guard.h"
@@ -845,6 +847,16 @@ void SetBossOrders() {
                  hand_wraps ? "wrapped (patch 0099 / patches-v4 0076): a player each, the body's owner orders, each "
                               "hand's owner answers"
                             : "not wrapped in this hookshot.exe: the body's owner keeps both hands");
+    }
+    // same-feints (coop_copy_rate.h): in a seed an enemy copy runs at its owner's animation speed, when this hookshot.exe
+    // wraps the game's advance (patch 0104 / patches-v4 0099).
+    const bool copy_rate = WrapIn(HOS_COOP_WRAP_SLOT_ADVANCE);
+    static std::atomic<int> copy_rate_said{-1};
+    if (copy_rate_said.exchange(copy_rate ? 1 : 0) != (copy_rate ? 1 : 0)) {
+        CoopCopyRate::TheTable().SetWrapped(copy_rate);
+        LOG_INFO(Core, "coop: objects: an enemy copy's animation speed in a randomizer seed {}",
+                 copy_rate ? "is its owner's (wrap 0, patch 0104 / patches-v4 0099): the same faked swings for everyone"
+                           : "is its own (this hookshot.exe has no wrap 0)");
     }
     // design-boss-rally-0151 P-B (coop_cct_gate.h): a boss copy's own CCT move-state asks refused, when this
     // hookshot.exe wraps the game's change (patch 0102 / patches-v4 0093) and LICHII_COOP_CCT_GATE is not 0.
@@ -5910,6 +5922,38 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         }
         return 0;
     }
+    if (id == HOS_COOP_WRAP_SLOT_ADVANCE) {
+        // same-feints (coop_copy_rate.h): the AS controller's advance (x0 the controller). A gated copy in its owner's
+        // animation runs this call at its owner's rate; the slot's own value is put back after it.
+        thread_local CoopCopyRate::Lent lent;
+        if (phase == 1) {
+            float now = 0.0f;
+            if (const auto back = lent.End(x[31]);
+                back && CoopRuntime::Read(back->at, &now, sizeof now) && back->Over(now)) {
+                CoopRuntime::Write(back->at, &back->own, sizeof back->own);
+            }
+            return 0;
+        }
+        const CoopCopyRate::Table& t = CoopCopyRate::TheTable();
+        if (t.Count() == 0) {
+            return 0;
+        }
+        const std::optional<float> rate = t.RateOf(x[0]);
+        if (!rate || !t.On() || !CoopCopyGate::TheTable().Gated(x[0])) {  // (made ours since the frame's start: not gated)
+            return 0;
+        }
+        std::uint64_t slots = 0, slot = 0;
+        float own = 0.0f;
+        if (!CoopRuntime::Read(x[0] + HOS_COOP_SLOT_ADVANCE_SLOTS, &slots, sizeof slots) || slots == 0 ||
+            !CoopRuntime::Read(slots, &slot, sizeof slot) || slot == 0 ||
+            !CoopRuntime::Read(slot + HOS_COOP_SLOT_ADVANCE_RATE, &own, sizeof own) || own == *rate) {
+            return 0;
+        }
+        if (lent.Begin(x[31], slot + HOS_COOP_SLOT_ADVANCE_RATE, own, *rate)) {
+            CoopRuntime::Write(slot + HOS_COOP_SLOT_ADVANCE_RATE, &*rate, sizeof *rate);
+        }
+        return 0;
+    }
     if (id == HOS_COOP_WRAP_CCT_MOVE && phase == 0) {
         // design-boss-rally-0151 P-B (coop_cct_gate.h): the game's change of a CCT move state (x0 the node). A gated
         // boss copy's own ask for a state other than its owner's is refused: the node is set done as the function's
@@ -7480,6 +7524,7 @@ static_assert(CoopCopyCtx::kSites == HOS_COOP_SITE_COUNT);
 static_assert(HOS_COOP_WRAP_FEEL_FIRST > HOS_COOP_WRAP_SAVE_SET_W1 && HOS_COOP_WRAP_FEEL_LAST < 64);
 static_assert(HOS_COOP_WRAP_COPY_SHOOT > HOS_COOP_WRAP_FEEL_LAST && HOS_COOP_WRAP_COPY_SHOOT < 64);   // (patches-v4 0082)
 static_assert(HOS_COOP_WRAP_CCT_MOVE > HOS_COOP_WRAP_COPY_SHOOT && HOS_COOP_WRAP_CCT_MOVE < 64);   // (patch 0102, v4 0093)
+static_assert(HOS_COOP_WRAP_SLOT_ADVANCE == 0 && HOS_COOP_WRAP_FLAG_APPLY == 1);   // (patch 0104, v4 0099)
 static_assert(HOS_COOP_CCT_MOVE_VALUE == CoopMoveState::block::kValuePtr);   // (the node block's own words)
 static_assert(HOS_COOP_CCT_MOVE_STATE == CoopMoveState::block::kResult);
 static_assert(CoopNativeGuard::kSeatFirst == CoopLocalGame::LocalNumber(1));

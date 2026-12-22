@@ -286,6 +286,10 @@ struct PlayWish {
     // counted by (a new owner's count starts its own: never a replay by itself).
     std::int32_t play_count = -1;
     std::uint8_t owner = 0;
+    // same-feints (coop_copy_rate.h), slot 0 of a gated copy in a seed: the owner's rate where the copy is shown, 0 and
+    // below too. `by_rate`: `frame` runs on at it, not at `run`.
+    std::optional<float> owner_rate;
+    bool by_rate = false;
 };
 
 // The frame of an animation `age_us` after it showed `frame` at `rate`
@@ -2388,6 +2392,7 @@ private:
         std::optional<coop::protocol::ObjectLook> sent_look;  // row 344
         std::optional<coop::protocol::StatusLook> sent_status;  // design-enemy-status-looks P1
         std::string sent_animation;
+        float sent_rate = 1.0f;  // same-feints: its rate last sent
         std::string sent_slots;  // issue 150: the slot names last sent
         std::optional<std::uint32_t> sent_bsa_seq;  // native boss sync: the boss verbs' seq last sent
         std::optional<std::uint32_t> sent_shots_seq;  // Twinrova hand-over: the shots' seq last sent

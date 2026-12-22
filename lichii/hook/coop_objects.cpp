@@ -220,6 +220,7 @@
 #include "coop_copy_look.h"   // rca-copy-hidden-torchslug-0144: the look line of a held copy
 #include "coop_cct_gate.h"
 #include "coop_copy_gate.h"
+#include "coop_copy_rate.h"
 #include "coop_frame_top.h"
 #include <set>
 
@@ -1068,6 +1069,7 @@ public:
     void ForgetReplayed() {
         replayer_.Forget();  // (the ids' own lock, never the Mover's: boss-intro d58e663e)
         CoopCopyGate::TheTable().Clear();  // enemy-sync phase 1: the scene's copies are gone (atomics only)
+        CoopCopyRate::TheTable().Clear();  // same-feints
         CoopCctGate::TheTable().Clear();   // design-boss-rally-0151 P-B: and their CCT gates (review R4)
     }
 
@@ -2059,6 +2061,7 @@ public:
             }
         }
         std::vector<CoopCopyGate::GateEntry> entries;
+        std::vector<CoopCopyRate::Entry> rates;  // same-feints: the copies in their owner's animation, at its rate
         gated_now_.clear();
         const bool fresh = now_ms <= want_ms_ || now_ms - want_ms_ <= kGateStaleMs;
         if (main_ != 0 && block_ != 0 && fresh) {  // (no block: no owner play either)
@@ -2077,6 +2080,9 @@ public:
                                                 : p.keep_own_stun ? CoopCopyGate::Pass::boss_stun
                                                                   : CoopCopyGate::Pass::none;
                 entries.push_back({controller, p.address, pass, p.boss});  // S2: a boss's every slot
+                if (p.owner_rate && SlotName(guest, controller) == p.name) {
+                    rates.push_back({controller, *p.owner_rate});
+                }
                 gated_now_.insert(p.address);
                 if (p.boss) {
                     if (BossAnim* const b = BossAnimOf(p); b != nullptr) {
@@ -2097,6 +2103,7 @@ public:
         }
         handover_.Frame(now_ms);
         gate.Update(entries);
+        CoopCopyRate::TheTable().Update(rates);
         std::erase_if(refused_name_, [this](const auto& e) { return !gated_now_.contains(e.first); });
         const u64 refused = gate.RefusedTotal();
         if (now_ms - gate_log_ms_ >= kGateLogMs &&
