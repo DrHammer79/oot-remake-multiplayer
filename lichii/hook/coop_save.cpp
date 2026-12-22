@@ -251,7 +251,10 @@ std::string ResyncHeldLocked();   // (below, by Resync: why the Resync row is he
 bool SaveComingLocked();          // (below: a transfer of the host's save is on its way)
 void AskAtTitle();
 void OfferEndLocked();   // (below, by OfferFrameLocked: not a host of its own session any more)
-void KeepGroupLocked(const fs::path& dir, bool say = true);   // (below, by WriteSlotTo: a guest's co-op copy kept before it goes)
+constexpr const char* kNotKept =
+    "There is no room to keep your newer save of this game, so the host's save was not written over it. Free some disk "
+    "space, then join again.";
+bool KeepGroupLocked(const fs::path& dir, bool say = true, bool may_move = false);   // (below, by WriteSlotTo: a guest's co-op copy kept before it goes)
 void HoldTagLocked(const fs::path& dir);
 void HeldTagBackLocked();
 void LedLocked();
@@ -304,7 +307,9 @@ void DecideInGame(coop::net::Client& client) {
         return;
     }
     // (the co-op folder's file loaded: this host's state goes into the game now, so the copy as it was is kept first)
-    KeepGroupLocked(StoryDirLocked());
+    if (!KeepGroupLocked(StoryDirLocked())) {   // (the game plays from it: nothing can be moved or held)
+        Say("There is no room to keep your newer save of this game. Free some disk space before you play on.");
+    }
     HoldTagLocked(StoryDirLocked());
     AskAtTitle();
     LOG_INFO(Core, "coop: save: a guest that joined with a file loaded: asking the host for its save; it is written "
@@ -447,9 +452,10 @@ void SwitchFrame(coop::net::Client& client) {
         g_use = choice == save::FolderChoice::coop;
         if (g_use) {
             g_pending = save::coop_dir_of(own);
-            KeepGroupLocked(g_pending);
-            // Empty until the host's save comes: an older host's save there must not be the one loaded.
-            if (const int n = save::clear_coop_slots(g_pending); n > 0) {
+            const bool safe = KeepGroupLocked(g_pending, true, true);
+            // Empty until the host's save comes: an older host's save there must not be the one loaded. (Not kept: it
+            // stays, in a folder that is not played from; WriteSlotTo tries again and never writes over it.)
+            if (const int n = safe ? save::clear_coop_slots(g_pending) : 0; n > 0) {
                 LOG_INFO(Core, "coop: save: {} older slot(s) taken out of {}", n, g_pending.string());
             }
             LOG_INFO(Core, "coop: save: a guest: this game plays from the co-op save folder (the host's save) in {} "
@@ -486,8 +492,8 @@ void PendingFrame() {
             g_use = false;
             return;
         }
-        KeepGroupLocked(g_pending);
-        if (const int n = save::clear_coop_slots(g_pending); n > 0) {
+        const bool safe = KeepGroupLocked(g_pending, true, true);
+        if (const int n = safe ? save::clear_coop_slots(g_pending) : 0; n > 0) {
             LOG_INFO(Core, "coop: save: {} older slot(s) taken out of {}", n, g_pending.string());
         }
         if (g_guest.unwritten) {
@@ -661,23 +667,27 @@ fs::path GroupStoreLocked() {
 // Under g_mutex, in front of everything that takes the co-op folder's slots out or writes over them, and when a session
 // begins with its file loaded: the copy our game saved into is kept (save::keep_group_save). A failure is logged and the
 // join goes on. Said for a copy of an earlier session, or one saved while this game led the group.
-void KeepGroupLocked(const fs::path& dir, bool say) {
-    const auto kept = save::keep_group_save(dir, GroupStoreLocked());
+// False: our newer save is only in `dir` (a full disk): its slots must stay. `may_move`: they are about to go, and the game
+// does not play from them.
+bool KeepGroupLocked(const fs::path& dir, bool say, bool may_move) {
+    const auto kept = save::keep_group_save(dir, GroupStoreLocked(), may_move);
     switch (kept.what) {
     case save::KeepResult::What::nothing:
-        return;
+        return true;
     case save::KeepResult::What::already:
         LOG_INFO(Core, "coop: save: our newer save of this game is kept already");
-        return;
+        return true;
     case save::KeepResult::What::failed:
         LOG_WARNING(Core, "coop: save: our newer save of this game could not be kept: {}", kept.why);
-        return;
+        return !kept.held;
     case save::KeepResult::What::kept:
         break;
     }
-    LOG_INFO(Core, "coop: save: our newer save of this game kept (saved {} min after the host's file{})",
-             kept.after.count() / 60, kept.led ? ", without that host" : "");
+    LOG_INFO(Core, "coop: save: our newer save of this game kept (saved {} min after the host's file{}{})",
+             kept.after.count() / 60, kept.led ? ", without that host" : "",
+             kept.moved ? "; moved, no room for a copy" : "");
     if (say && kKeptSaveLine && (kept.led || !g_tagged_now)) Say(save::kept_save_line(kept));
+    return true;
 }
 
 // Under g_mutex: this game goes on in the co-op folder without the host it came from (it hosts the group's save, or the
@@ -764,7 +774,14 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
     const fs::path race_dir = CoopGoldMode::RaceDir();
     const save::OwnSource source{race_dir.empty() ? fs::path() : race_dir / "own-values", game_id};
     save::OwnApplied applied;
-    KeepGroupLocked(dir);   // (the emulator, and a join with a file of our own loaded, never emptied the folder before)
+    // (the emulator, and a join with a file of our own loaded, never emptied the folder before)
+    if (!KeepGroupLocked(dir, true, dir != g_dir)) {
+        LOG_ERROR(Core, "coop: save: the host's save not written: it would take the place of our newer save of this game");
+        save::note_write_failed(g_guest);
+        g_lines.on_failed();
+        Say(kNotKept);
+        return save::WriteResult::failed;
+    }
     const auto old_tag = save::load_group_tag(dir);
     const auto old_write = save::newest_write(dir);
     save::drop_group_tag(dir);
@@ -1173,7 +1190,6 @@ void NoteTitle(bool title_up) {
         if (g_playthroughs) g_playthroughs->OnTitle();
         CoopOwnRecord::OnTitle();   // (design-join-host-items-0143: the record binding ends at the title)
         g_playthrough_slot.reset();   // (the next load or save is a new pick, even of the same slot)
-        g_load_stamp.reset();
         g_newer_line.clear();
         g_newer_told = {};
         g_slot_unknown_since.reset();

@@ -819,3 +819,27 @@ TEST_CASE("gold mode: the game id is sent Shared and Not shared, a guest takes i
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
+
+TEST_CASE("rehost-newer-save p2: a slot not there yet is adopted into the playthrough in force") {
+    const fs::path dir = FreshDir("coop_tests_playthrough_adopt");
+    std::string id;
+    {
+        CoopGoldMode::Playthroughs pts(dir);
+        CHECK_FALSE(pts.Adopt("slot_12"));   // (none in force)
+        id = pts.OnSlot("slot_00", false);
+        CHECK(pts.Adopt("slot_12"));
+        CHECK(pts.Current() == id);
+        CHECK_FALSE(pts.Adopt(""));
+    }
+    CoopGoldMode::Playthroughs again(dir);
+    CHECK(again.OnSlot("slot_12", false) == id);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    // A folder that cannot be written: refused, and not half noted.
+    { std::ofstream(dir.string() + "-file") << "x"; }
+    CoopGoldMode::Playthroughs stuck(fs::path(dir.string() + "-file"));
+    stuck.OnSlot("slot_00", false);
+    CHECK_FALSE(stuck.Adopt("slot_12"));
+    CHECK(stuck.Slots().count("slot_12") == 0);
+    fs::remove(dir.string() + "-file", ec);
+}

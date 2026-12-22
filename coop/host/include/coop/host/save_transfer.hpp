@@ -798,9 +798,14 @@ struct KeepResult {
   bool led = false;
   std::chrono::seconds after{};   // saved this long after the host's file was written here
   std::string why;
+  bool held = false;    // failed, and the newer save is whole in `coop_dir`: its slots must not be taken out or written over
+  bool moved = false;   // kept by moving the slot: there was no room for a copy
 };
-// The copy in `coop_dir` put into the store if our game saved into it since it was written. Only reads `coop_dir`.
-KeepResult keep_group_save(const std::filesystem::path& coop_dir, const std::filesystem::path& store);
+// The copy in `coop_dir` put into the store if our game saved into it since it was written. Only reads `coop_dir`,
+// but with `may_move` (its slots are about to go, and the game does not play from it): a copy that cannot be written (a
+// full disk) is moved there instead, which needs no room.
+KeepResult keep_group_save(const std::filesystem::path& coop_dir, const std::filesystem::path& store, bool may_move = false);
+void fail_store_copies_for_test(bool on);   // as on a full disk
 // The guest's chat line for a copy kept (one place for the wording).
 std::string kept_save_line(const KeepResult& kept);
 

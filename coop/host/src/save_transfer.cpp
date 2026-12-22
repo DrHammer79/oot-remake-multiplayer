@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
@@ -1532,7 +1533,13 @@ std::optional<PackedSlot> packed_slot(const fs::path& dir) {
 
 // A copy written whole into the store: into <crc>.part, read back, then renamed. A folder already of that name is one
 // whose tag or files are damaged (the caller looked), of the same save: it is replaced.
+std::atomic<bool> g_no_room_for_test{false};
+
 bool store_copy(const fs::path& to, const PackedSlot& copy, const GroupTag& tag, std::string& why) {
+  if (g_no_room_for_test.load(std::memory_order_relaxed)) {
+    why = "no room (a test)";
+    return false;
+  }
   fs::path part = to;
   part += ".part";
   std::error_code ec;
@@ -1559,6 +1566,25 @@ bool store_copy(const fs::path& to, const PackedSlot& copy, const GroupTag& tag,
   fs::rename(part, to, ec);
   if (ec) return fail("it could not be renamed: " + ec.message());
   return true;
+}
+
+// The slot itself moved into the store (a rename: no room needed). Its tag is written there, or, with no room for that
+// either, the co-op folder's own is moved too (kept_saves then has the save's time from its file). Else all is put back.
+bool store_move(const fs::path& slot, const fs::path& to, const fs::path& coop_dir, const GroupTag& tag, std::string& why) {
+  std::error_code ec;
+  fs::create_directories(to.parent_path(), ec);
+  if (ec) return why += "; the store's folder could not be made: " + ec.message(), false;
+  fs::remove_all(to, ec);
+  ec.clear();
+  fs::rename(slot, to, ec);
+  if (ec) return why += "; it could not be moved: " + ec.message(), false;
+  const fs::path tag_file = to / std::string(kGroupTagFile);
+  if (!g_no_room_for_test.load(std::memory_order_relaxed) && write_record_whole(to, tag_file, group_tag_text(tag))) return true;
+  fs::rename(coop_dir / std::string(kGroupTagFile), tag_file, ec);
+  if (!ec) return true;
+  why += "; its tag could not be moved: " + ec.message();
+  fs::rename(to, slot, ec);
+  return false;
 }
 
 // What the store holds after `added` went in (R2): of this game the last kKeptLed led copies and the newest other one;
@@ -1685,13 +1711,17 @@ std::vector<KeptSave> kept_saves(const fs::path& store, std::string_view game) {
     const std::string name = it->path().filename().string();
     if (name.size() != 8 || !lower_hex(name)) continue;   // (a .part a cut left)
     auto tag = load_group_tag(it->path());
-    if (tag && tag->game == game) out.push_back({it->path(), std::move(*tag)});
+    if (!tag || tag->game != game) continue;
+    if (tag->saved_ms == 0) tag->saved_ms = write_time_ms(it->path() / std::string(kSlotFiles[0])).value_or(0);   // (store_move)
+    out.push_back({it->path(), std::move(*tag)});
   }
   std::sort(out.begin(), out.end(), [](const KeptSave& a, const KeptSave& b) { return a.tag.saved_ms > b.tag.saved_ms; });
   return out;
 }
 
-KeepResult keep_group_save(const fs::path& coop_dir, const fs::path& store) {
+void fail_store_copies_for_test(bool on) { g_no_room_for_test.store(on, std::memory_order_relaxed); }
+
+KeepResult keep_group_save(const fs::path& coop_dir, const fs::path& store, bool may_move) {
   using What = KeepResult::What;
   KeepResult r;
   if (!is_coop_dir(coop_dir) || store.empty()) return r;
@@ -1720,8 +1750,13 @@ KeepResult keep_group_save(const fs::path& coop_dir, const fs::path& store) {
     }
   }
   if (!store_copy(to, *copy, *tag, r.why)) {
-    r.what = What::failed;
-    return r;
+    if (!may_move || !store_move(*newest, to, coop_dir, *tag, r.why)) {
+      r.what = What::failed;
+      r.held = true;
+      return r;
+    }
+    r.moved = true;
+    drop_group_tag(coop_dir);   // (the older slots left there are not looked at again)
   }
   trim_store(store, tag->game, to);
   r.what = What::kept;

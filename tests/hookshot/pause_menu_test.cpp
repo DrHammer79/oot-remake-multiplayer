@@ -6979,3 +6979,44 @@ TEST_CASE("pause tab: a pasted Steam code joins by Steam, never as a room on the
     CHECK(p.join_text() == "S-031G002RERX1F Forest7");
     CHECK_FALSE(CoopTitleMenu::BareJoinName(p.join_text()).has_value());
 }
+
+TEST_CASE("rehost-newer-save p2: the host's row Newer save on this PC: Take / Keep, only while one waits") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s = Hosting(2);
+    m.SetSession(s);
+    m.Open(Page::kYourGame);
+    const auto without = Names(m);
+    CHECK(RowNamed(m.view(), "Newer save on this PC") == nullptr);
+    s.newer_save = "12ab34cd";
+    s.newer_save_help = "Saved 2 hours after the one you loaded.";
+    m.SetSession(s);
+    CHECK(Names(m).front() == "Newer save on this PC");
+    CHECK(m.view().rows.size() <= 7u);
+    const auto row = RowNamed(m.view(), "Newer save on this PC");
+    REQUIRE(row != nullptr);
+    CHECK(Fits(*row));
+    CHECK(row->value == "Take");
+    SelectRow(m, "Newer save on this PC");
+    m.Press(Input::kRight);
+    CHECK_FALSE(m.TakeRequest().has_value());   // (choosing is not answering)
+    CHECK(RowNamed(m.view(), "Newer save on this PC")->value == "Keep");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kNewerSave);
+    CHECK(r->text == "keep 12ab34cd");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->text == "take 12ab34cd");
+    // Someone asks to join: that row first, this one after it is answered.
+    s.asking = {"Saria"};
+    m.SetSession(s);
+    CHECK(Names(m).front() == "Saria asks to join");
+    CHECK(RowNamed(m.view(), "Newer save on this PC") == nullptr);
+    s.asking.clear();
+    s.newer_save.clear();
+    m.SetSession(s);
+    CHECK(Names(m) == without);
+}
