@@ -13892,7 +13892,10 @@ TEST_CASE("heroes villains: Open world: a guest's kill of the last boss is the w
   CHECK(wins(1) == 1);
   CHECK(wins(2) == 1);
   h.receive(2, death, kChannelSession);
-  h.receive(1, RoundState{RoundPhase::ended, RoundWinner::heroes}, kChannelSession);  // the host's own word, later
+  RoundState word;
+  word.phase = RoundPhase::ended;
+  word.winner = RoundWinner::heroes;
+  h.receive(1, word, kChannelSession);  // the host's own word, later
   CHECK(wins(1) == 1);
   CHECK(wins(2) == 1);
 }
