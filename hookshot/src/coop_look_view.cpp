@@ -282,8 +282,10 @@ std::optional<Angles> Steer::Drive() {
         // The offsets seen with the last command, taken in part (a view one frame late only shifts them a little).
         offset_yaw_ = Wrap(offset_yaw_ + kGain * Wrap(seen_->yaw - sign_yaw_ * last_.yaw - offset_yaw_));
         offset_pitch_ += kGain * (seen_->elevation - sign_pitch_ * last_.pitch - offset_pitch_);
-        const double off_yaw = std::fabs(Wrap(want_->yaw - seen_->yaw));
-        const double off_elevation = std::fabs(Elevation() - seen_->elevation);
+        // Off the direction that command was for, not the one wanted by now: with slow frames (a PC out of memory) the
+        // orbit moves on over kLostYaw between two of them, and a camera that follows would be given up on.
+        const double off_yaw = std::fabs(Wrap(aimed_.yaw - seen_->yaw));
+        const double off_elevation = std::fabs(aimed_.elevation - seen_->elevation);
         off_ = off_yaw > kLostYaw || off_elevation > kLostElevation ? off_ + 1 : 0;
         seen_.reset();
         if (off_ >= kLostFrames) {
@@ -294,8 +296,9 @@ std::optional<Angles> Steer::Drive() {
             return Restore();
         }
     }
-    last_.yaw = static_cast<float>(Wrap(sign_yaw_ * Wrap(want_->yaw - offset_yaw_)));
-    last_.pitch = static_cast<float>(sign_pitch_ * (Elevation() - offset_pitch_));
+    aimed_ = {want_->yaw, Elevation()};
+    last_.yaw = static_cast<float>(Wrap(sign_yaw_ * Wrap(aimed_.yaw - offset_yaw_)));
+    last_.pitch = static_cast<float>(sign_pitch_ * (aimed_.elevation - offset_pitch_));
     return last_;
 }
 
@@ -322,14 +325,15 @@ void Steer::Watch(int state, bool asked) {
         return;
     }
     gate_said_ = gate;
-    char line[400];
-    std::snprintf(line, sizeof line,
-                  "coop: look: the game camera is not turned by the Customize picture (the camera hook hands in "
-                  "state %d, the page is asked, a wanted direction: %s, the steer %s): the probe starts only in "
-                  "states 3 and 4 with a wanted direction",
-                  state, gate.want ? "yes" : "no",
-                  phase_ == Phase::lost ? "gave up on it for this opening (lost, no tries left)" : "has not started (idle)");
-    Say(line);
+    // The last reason is in this line itself: a problem report carries it ("gave up"), not Lose's own lines.
+    const std::string steer = phase_ == Phase::lost
+                                  ? "gave up on it for this opening (lost, no tries left; try " +
+                                        std::to_string(tries_ + 1) + " of " + std::to_string(kRetries + 1) +
+                                        " ended with: " + lost_said_ + ")"
+                                  : "has not started (idle)";
+    Say("coop: look: the game camera is not turned by the Customize picture (the camera hook hands in state " +
+        std::to_string(state) + ", the page is asked, a wanted direction: " + (gate.want ? "yes" : "no") +
+        ", the steer " + steer + "): the probe starts only in states 3 and 4 with a wanted direction");
 }
 
 void Steer::Viewed() {
