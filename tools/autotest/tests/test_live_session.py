@@ -217,9 +217,27 @@ class SessionTools(unittest.TestCase):
         def hit(row, n):
             row["life"] -= n
         self.assertEqual(kit_session.lower(lambda: dict(boss), lambda r, n: hit(boss, n), 10, lambda s: None),
-                         {"ok": True, "life": 10, "hits": 3})
+                         {"ok": True, "life": 10, "hits": 4})   # (1 to find the moment, then 80, 80, 29)
         r = kit_session.lower(lambda: dict(boss), lambda r, n: None, 5, lambda s: None)
-        self.assertEqual((r["ok"], r["hits"]), (False, 2))
+        self.assertEqual((r["ok"], r["hits"]), (False, 10))
+
+    def test_lower_leaves_no_big_hit_to_land_late(self):
+        boss, asked = {"name": "Boss", "id": 1, "life": 24}, []
+
+        def hit(row, n):   # the intro: the first three hits are not taken
+            asked.append(n)
+            if len(asked) > 3:
+                boss["life"] -= n
+        r = kit_session.lower(lambda: dict(boss), hit, 4, lambda s: None)
+        self.assertEqual((r["ok"], r["life"], asked), (True, 4, [1, 1, 1, 1, 19]))
+
+        def late(s):
+            if s == 2.0:
+                boss["life"] = 1
+        boss["life"] = 24
+        r = kit_session.lower(lambda: dict(boss), hit, 4, late)
+        self.assertEqual((r["ok"], r["life"]), (False, 1))
+        self.assertIn("landed late", r["why"])
 
     def test_arrive_runs_its_steps_in_order_and_names_the_one_that_fails(self):
         did = []
@@ -230,10 +248,13 @@ class SessionTools(unittest.TestCase):
         kw = dict(player_call=lambda *a: did.append(a), player=player, look=lambda d: {}, sleep=lambda s: None,
                   waiter=lambda d, **k: {"ok": True},
                   finder=lambda s, n, x="A", near=None: {"name": "BossX", "id": 7, "life": 20, "max_life": 90, "dist": 3})
-        r = kit_session.arrive(self.d, preset="before-barinade", life=64, place="1 2 3", boss="boss", **kw)
+        with self.assertRaisesRegex(ValueError, "inside each other"):
+            kit_session.arrive(self.d, place="1 2 3", **kw)
+        self.assertEqual(did, [])
+        r = kit_session.arrive(self.d, preset="before-barinade", life=64, place_a="1 2 3", place_b="3 2 3", boss="boss", **kw)
         self.assertEqual((r["ok"], r["done"]), (True, ["preset", "life and place", "boss"]))
-        both = "setflag PlayerStatus.Life 64; place 1 2 3"
-        self.assertEqual(did, [(None, "preset", {"name": "before-barinade"}), {"a": both, "b": both}])
+        both = "setflag PlayerStatus.Life 64; place %d 2 3"
+        self.assertEqual(did, [(None, "preset", {"name": "before-barinade"}), {"a": both % 1, "b": both % 3}])
         kw["waiter"] = lambda d, **k: {"ok": False, "why": "stuck"}
         r = kit_session.arrive(self.d, script="mark x", **kw)
         self.assertEqual((r["ok"], r["step"], r["done"]), (False, "script", []))
@@ -363,6 +384,12 @@ class SessionTools(unittest.TestCase):
         self.assertEqual((r["ok"], r["boss"]["life"]), (True, {"A": 4, "B": 4}))
         r = self.arrive(lambda x: boss(4), boss="boss", look=lambda d: {"A": "field", "B": "no answer: gone"})
         self.assertEqual((r["ok"], r["step"]), (False, "look"))
+
+    def test_wait_with_no_time_still_looks_twice(self):
+        def status():
+            return {"frame": self.now, "game": {"event": False, "loading": False}}
+        r = self.wait(status, player="A", state=kit_session.SETTLED, timeout_s=0)
+        self.assertTrue(r["ok"], r)
 
     def test_wait_without_a_mark_starts_at_the_call(self):
         r = self.wait(player="A", log="old line", timeout_s=2)

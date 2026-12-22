@@ -6,6 +6,7 @@ actors, and the requests of Longshot's own control bridge that no other tool sen
 needs Pillow).
 """
 import collections
+import math
 import os
 import re
 import sys
@@ -75,9 +76,9 @@ TOOLS = [
          "hold_s": {"type": "number", "minimum": 0, "maximum": 120},
          "timeout_s": {"type": "number", "minimum": 0, "maximum": 1800}}}},
     {"name": "arrive", "description": "Bring both players to a fight or a place in one call, waiting out loads and events "
-     "between the steps: `preset` (a test start), `life` (Link's quarter hearts), `place` for both or `place_a` and "
-     "`place_b`, then `script` in both, then wait until every game sees `boss` (part of its actor name) and hit it down to `boss_life` "
-     "in all of them (test hits: a set-up, never the proof of a kill; `real` false when its own hit reaction is not wanted), then "
+     "between the steps: `preset` (a test start), `life` (Link's quarter hearts), `place_a` and "
+     "`place_b` (`place` is for one player: one point for two is refused), then `script` in both, then wait until every game sees `boss` (part of its actor name) and hit it down to `boss_life` "
+     "in all of them (it waits until the boss can lose life; test hits: a set-up, never the proof of a kill; `real` false when its own hit reaction is not wanted), then "
      "`shot`. Needs cheats on. A step that fails is named, and the rest is not run.",
      "inputSchema": {"type": "object", "properties": {
          "preset": {"type": "string"}, "life": {"type": "integer", "minimum": 1, "maximum": 80}, "place": _POINT,
@@ -312,6 +313,7 @@ def wait(d, player="both", log=None, state=None, fail=None, since=None, hold_s=0
     log_rx, fail_rx = re.compile(log) if log else None, re.compile(fail) if fail else None
     conds = conditions(state) if state else []
     pipes, began, held, last = {}, clock(), {}, {}
+    looks = 0
     frames, frozen, ends, origin = {}, {}, {}, {}
     if log_rx or fail_rx:   # (where each log is read from is settled once, now)
         kept = _starts(d, since)
@@ -381,7 +383,8 @@ def wait(d, player="both", log=None, state=None, fail=None, since=None, hold_s=0
                                           "close the client that holds it" % (x, FROZEN_S))
             if any(met.values()) if player == "either" else all(met.values()):
                 return result(True, **({"by": [x for x in tags if met[x]]} if player == "either" else {}))
-            if clock() - began >= float(timeout_s):
+            looks += 1
+            if clock() - began >= float(timeout_s) and looks >= 2:   # (a state counts from the second look: 0 is that one)
                 return result(False, why="not within %g s in game %s" % (
                     float(timeout_s), " and ".join(x for x in tags if not met[x]))
                     + ("; held or frozen: %s" % " and ".join(sorted(frozen)) if frozen else ""))
@@ -429,21 +432,38 @@ def find_boss(s, name, x="A", near=None, client=None):
     return min(rows, key=lambda r: r.get("dist") or 0) if rows else None
 
 
-def lower(find, hit, target, sleep=time.sleep, tries=14):
-    """Hits the boss down to `target`; stops when two hits in a row changed nothing. {ok, life, hits, why?}"""
-    hits, same, row = 0, 0, find()
+def lower(find, hit, target, sleep=time.sleep, tries=14, probes=10):
+    """Hits the boss down to `target`. {ok, life, hits, why?}. A boss still in its intro or between weak moments loses
+    nothing: first hits of 1 (at most `probes`, 3 s each) find the moment it can, so no big hit is left to land late."""
+    def after(before, seconds):
+        for _ in range(int(seconds * 2)):
+            sleep(0.5)
+            row = find()
+            if not row or row["life"] < before:
+                break
+        return row
+
+    hits, same, landed, row = 0, 0, False, find()
     while row and row["life"] > target:
-        if hits >= tries or same >= 2:
+        if same >= (2 if landed else probes) or hits >= tries + probes:
             return {"ok": False, "life": row["life"], "hits": hits,
                     "why": "the boss does not lose life now: open its weak moment first, or try `real` false"}
         before = row["life"]
-        hit(row, min(80, before - target))
+        hit(row, min(80, before - target) if landed else 1)
         hits += 1
-        sleep(1.5)
+        row = after(before, 6 if landed else 3)
+        if row and row["life"] >= before:
+            same += 1
+        else:
+            same, landed = 0, True
+    if row:
+        sleep(2.0)   # (a hit still on its way)
         row = find()
-        same = same + 1 if row and row["life"] >= before else 0
     if not row:
         return {"ok": False, "life": None, "hits": hits, "why": "no living actor of that name any more"}
+    if row["life"] < target:
+        return {"ok": False, "life": row["life"], "hits": hits,
+                "why": "a hit landed late or hit harder than asked: the boss has %s, not %s" % (row["life"], target)}
     return {"ok": True, "life": row["life"], "hits": hits}
 
 
@@ -459,6 +479,10 @@ def arrive(d, player_call, preset=None, life=None, place=None, place_a=None, pla
             raise ValueError("place_%s: game %s is not in this session" % (x.lower(), x))
     for x in tags if preset or boss else ():   # (said before anything is changed)
         _port(s, x)
+    points = {x: _place(p).split()[1:] for x, p in (("A", place_a or place), ("B", place_b or place)) if p and x in tags}
+    if len(points) == 2 and math.dist(*[[float(v) for v in p] for p in points.values()]) < 0.5:
+        raise ValueError("both players at one point stand inside each other: give `place_a` and `place_b` at least 0.5 m "
+                         "apart (e.g. place_a \"1 2 3\", place_b \"2.5 2 3\")")
     set_up = {x.lower(): "; ".join(t for t in ("setflag PlayerStatus.Life %d" % life if life else "", _place(p) if p else "")
                                    if t)
               for x, p in (("A", place_a or place), ("B", place_b or place)) if x in tags}
@@ -526,6 +550,9 @@ def arrive(d, player_call, preset=None, life=None, place=None, place_a=None, pla
         out["boss"] = dict({k: rows[first].get(k) for k in ("name", "id", "max_life", "dist")}, life=lives(rows))
         done.append("boss")
         if boss_life:
+            why = settle()   # (an intro still playing takes no damage)
+            if why:
+                return fail("boss_life", why)
             r = lower(lambda: finder(s, boss, first), lambda row, n: player_call("p%d" % (live.TAGS.index(first) + 1), "hit", {
                 "actor": row["name"], "id": row["id"], "amount": n, "real": bool(real)}), int(boss_life), sleep)
             out["boss"].update(life={first: r["life"]}, hits=r["hits"], note="test damage: not a real fight")
@@ -539,8 +566,8 @@ def arrive(d, player_call, preset=None, life=None, place=None, place_a=None, pla
                 live.touch(d)
                 sleep(1.0)
             else:
-                return fail("boss_life", why or "the games do not agree on the boss's life: %s" % ", ".join(
-                    "%s %s" % kv for kv in lives(rows).items()))
+                return fail("boss_life", why or "the games do not agree on the boss's life: %s (%s took the hits)" % (
+                    ", ".join("%s %s" % kv for kv in lives(rows).items()), first))
             done.append("boss_life")
     if shot:
         out["shots"] = shots(d)
