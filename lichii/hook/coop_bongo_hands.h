@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Bongo Bongo's small hands in a multiplayer fight (docs/boss-multiplayer.md, "Bongo Bongo"): now and then a few small
-// hands come at different players, by how many players the fight started with (CoopEnhance::ForFight). Solo, the option
-// off or one player: nothing here does anything.
+// hands come at different players, by how many players stand in his room now (not down, not left). Solo, the option off
+// (CoopEnhance::ForFight) or one player standing: none.
 //
 // A small hand is the game's own Enemy_Floormaster_Little, made by the spawn director in the game that runs him and
 // shared as an ordinary enemy (Sync::ShareFight), so each one is run by the game of the player nearest to it. It has no
@@ -64,7 +64,7 @@ public:
 
     // One walk while he is alive, in every game of the fight; only the one that runs him (`ours`) makes any. `open`: his
     // eye is open. `players`: those in his room. Every game keeps the time of the last wave by the hands it sees, so a
-    // hand-over makes no wave twice. Answers how many were added.
+    // hand-over makes no wave twice (with no rules too: a wave due while one player stands is let pass). Answers how many were added.
     unsigned Plan(const Rules& rules, bool ours, bool open, const std::vector<Seen>& seen,
                   const std::vector<Point>& players, const Point& centre, std::uint64_t now_ms);
     // The hands of ours that are to go now: all when he is dead or gone (`over`), else those holding too long.

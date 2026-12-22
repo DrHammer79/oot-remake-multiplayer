@@ -78,6 +78,16 @@ TEST_CASE("Bongo's small hands: a hand-over or a joiner makes no wave twice") {
     CHECK(joiner.Plan(two, true, false, {Hand(0x100)}, players, kCentre, 40'000) == 0);
 }
 
+TEST_CASE("Bongo's small hands: the count is of now, and a wave due with one player standing is let pass") {
+    Hands h;
+    const std::vector<Point> four{At(-15, 0), At(15, 0), At(0, 15), At(0, -15)};
+    const std::vector<Point> one{At(-15, 0)};
+    h.Plan(For(true, 4), true, false, {}, four, kCentre, 0);
+    CHECK(h.Plan(For(true, 1), true, false, {}, one, kCentre, 20'000) == 0);
+    CHECK(h.Plan(For(true, 4), true, false, {}, four, kCentre, 20'100) == 0);  // got up: not all at once
+    CHECK(h.Plan(For(true, 4), true, false, {}, four, kCentre, 50'000) == 2);
+}
+
 TEST_CASE("Bongo's small hands: one not made is given up, one gone is forgotten") {
     Hands h;
     const Rules two = For(true, 2);

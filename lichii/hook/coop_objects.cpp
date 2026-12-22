@@ -9413,11 +9413,9 @@ private:
             }
         }
         const CoopEnhance::Key fight{CoopEnhance::Kind::boss_room, H::kRoom};
-        H::Rules rules;
         if (bongo != nullptr) {
             const CoopEnhance::Fight f = CoopEnhance::ForFight(fight);
-            rules = H::For(f.on, f.players);
-            hands_fight_ = rules.wave != 0;
+            hands_fight_ = f.on;
             hands_seen_boss_ = true;
             hands_over_ = false;
         } else if (std::exchange(hands_seen_boss_, false)) {
@@ -9456,14 +9454,18 @@ private:
         if (bongo == nullptr) {
             return;
         }
+        // Those standing in his room now: a player who is down, out or left neither counts nor is gone for.
         std::vector<H::Point> players;
-        if (player_) {
+        if (player_ && CoopDbno::OurState() == CoopDbno::State::up) {
             players.push_back({(*player_)[0], (*player_)[1], (*player_)[2]});
         }
-        for (const auto& p : sync_.OthersHere(server_now_us)) {
-            players.push_back({p[0], p[1], p[2]});
+        for (const auto& [number, p] : sync_.WhoIsHere(server_now_us)) {
+            if (CoopDbno::StateOfPlayer(number) == CoopDbno::State::up) {
+                players.push_back({p[0], p[1], p[2]});
+            }
         }
         std::erase_if(players, [&inside](const H::Point& p) { return !inside(p); });
+        const H::Rules rules = H::For(hands_fight_, static_cast<unsigned>(players.size()));
         const bool ours = sync_.OwnerOf(bongo->address) == self;
         // (not read yet, right after a hand-over: taken as open, so none is made on a guess)
         const bool open = ours && CoopBrainState::TheTable()

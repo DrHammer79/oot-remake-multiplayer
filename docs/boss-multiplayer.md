@@ -206,7 +206,8 @@ except the split shots below.
 - **Two hands, the eye:** both hands must be stunned, then the eye shot. Built for two players already: one takes
   the left hand, one the right.
 - **Change (Multiplayer fights on, two or more players; not yet seen in a game):** now and then small hands come at
-  different players. By the players the fight started with (`lichii/hook/coop_bongo_hands.h`):
+  different players. By the players standing in his room now, those down, out or gone not counted
+  (`lichii/hook/coop_bongo_hands.h`; one left standing: none):
 
   | Players | New hands a wave | Most alive |
   |---|---|---|

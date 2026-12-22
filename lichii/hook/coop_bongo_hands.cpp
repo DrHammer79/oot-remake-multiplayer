@@ -73,9 +73,6 @@ Rules For(bool on, unsigned players) {
 
 unsigned Hands::Plan(const Rules& rules, bool ours, bool open, const std::vector<Seen>& seen,
                      const std::vector<Point>& players, const Point& centre, std::uint64_t now_ms) {
-    if (rules.wave == 0) {
-        return 0;
-    }
     if (!started_) {
         started_ = true;
         next_ms_ = now_ms + kFirstMs;

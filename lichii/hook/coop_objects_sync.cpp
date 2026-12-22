@@ -2054,10 +2054,18 @@ std::size_t Sync::PlayersNear(const proto::Vec3& at, std::uint64_t now_us) const
 }
 
 std::vector<proto::Vec3> Sync::OthersHere(std::uint64_t now_us) const {
+    std::vector<proto::Vec3> out;
+    for (const auto& [player, at] : WhoIsHere(now_us)) {
+        out.push_back(at);
+    }
+    return out;
+}
+
+std::vector<std::pair<std::uint8_t, proto::Vec3>> Sync::WhoIsHere(std::uint64_t now_us) const {
     const auto fresh = [now_us](std::uint64_t t) {
         return t <= now_us ? now_us - t < kSceneStaleUs : t - now_us < kSceneStaleUs;
     };
-    std::vector<proto::Vec3> out;
+    std::vector<std::pair<std::uint8_t, proto::Vec3>> out;
     std::lock_guard lock(inbox_mutex_);
     for (const auto& [player, seen] : scenes_) {
         if (player == self_ || player == 0 || !fresh(seen.second) || seen.first != scene_) {
@@ -2065,7 +2073,7 @@ std::vector<proto::Vec3> Sync::OthersHere(std::uint64_t now_us) const {
         }
         const auto place = places_.find(player);
         if (place != places_.end() && fresh(place->second.second)) {
-            out.push_back(place->second.first);
+            out.emplace_back(player, place->second.first);
         }
     }
     return out;
