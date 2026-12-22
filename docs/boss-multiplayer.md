@@ -262,8 +262,13 @@ except the split shots below.
   charge). A sister at life 0 or in her death never moves. The manager keeps its owner and row 222's rule below and
   still decides both sisters' battle state (S4). Log: `boss part: Enemy_KotakeKoumeBattleManager part
   Enemy_DungeonBoss_Koume -> player N (why)`.
-- **Stage 2, Twinrova:** one body, one target: turns every attack. Later: a charged Mirror Shield blast from any
-  player stuns her for all (stun for all).
+- **Stage 2, Twinrova** (boss-group-hits; not proven in game yet): each game's shot of hers goes at its own Link, her
+  owner's too, so every player gets one to catch (`CoopBossShooter::Table::SetAim`). Before each blast's down counts,
+  half of the players up in the room (rounded up) must have caught a shot with their own Mirror Shield, before the last
+  one everyone. The catches count from the end of the last down that was enough, and in the down itself; a down with too
+  few is the same one again, and at the last she stays at 1 life. A catch is a step of the shield's charge
+  ([dungeons-boss.md](dungeons-boss.md)), told to her owner by `DAMAGE` cause 20. The blast itself stays the game's own: any player's
+  charged shield stuns her for all. Only with another player up near and the option for multiplayer fights on.
 - **Row 222 (sisters held in an attack, the fight never ends; reports/twinrova-222-2.md):** each game's
   `Enemy_KotakeKoumeBattleManager` chooses the sisters' battle state from its own Link, and only their brain and
   action verbs are synced. Option C (enemies-01110, the safety net): the manager is flagged
@@ -324,7 +329,7 @@ for every row unless the row says otherwise:
 | Morpha | tentacle grab | every tentacle runs in her owner's game (boss_parts_follow_root); with boss_steer_all each goes at her pick, the Spin (the grab) at the owner's Link (design-boss-darklink-morpha-0144 C1). B-GRAB: a tentacle run in another player's game (own_owner) goes at that player's Link when her owner picked them, and in the Spin her owner may pick a player who runs a tentacle (FilterGrab), so the grab happens in the grabbed player's game; the owner's own tentacles keep the owner's Link. `LICHII_COOP_BOSS_GRAB_ANY=0` turns it off | coop_boss_game.cpp Steer, coop_boss_aim.h FollowsRoot / KeepsOurLink / FilterGrab / CopyRootPick | slams at every player on land; the owner's Link is grabbed, and a player whose game runs a tentacle (not proven in a game) | - |
 | Bongo Bongo | slam, clap, punch (both hands) | both hands follow the body's owner; the turn rule turns the group at either hand's end | coop_objects_sync.cpp:444-446; boss_turns.hpp:42-44 | both hands go at players picked in one game | own hands per player: design-boss-part-targets phase 6 (to build); clap aim not known (read-bpt-5) |
 | Twinrova (sisters) | fire and ice beams | each sister has her own player (own_owner, server `pick_part_owner`) and aims in that player's game; every game makes the bullet (split) at the owner's prepared place (shooter table) | coop_objects_sync.cpp:451-462; coop_boss_shooter_table.h:12-16, 37 | each sister goes at her own player on both screens | not seen in a game |
-| Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; split, at the owner's place | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | she shoots at the turn's player on both screens | - |
+| Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; each game's shot at its own Link in a multiplayer fight | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | each player's screen shows her shot come at that player | - |
 | Ganondorf | energy balls, multi-ball | light/charge balls shared (one ball, the owner's), other shots split | coop_enemy_shots.cpp IsSplitShot (IsRallyBall), design-boss-rally-0151 P-A | one ball; a non-owner's charge-ball return is P-C (IsReflect) | **not seen in a game** |
 | Ganondorf | dash, slam, shockwaves | turn rule + perception; shocks split | coop_enemy_shots.cpp:58-61 | at the turn's player | - |
 | Ganon | sword swings, tail | turn rule (2 ends, 6 s) + perception | boss_turns.hpp:39-41 | he faces the turn's player | - |

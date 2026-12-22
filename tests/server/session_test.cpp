@@ -17357,7 +17357,8 @@ TEST_CASE("a dedicated server tells nobody in the game and logs a version refusa
 // design-cool-abilities-owner-request-0152: an area ability on a copy asks the owner's game for a condition: relayed to
 // the owner only, no stun hand-over (a plain DAMAGE of 0 there is one: "ai-stuns").
 TEST_CASE("area conditions: a DAMAGE area cause goes to the owner only, never a stun or a hand-over") {
-  for (const DamageCause cause : {DamageCause::area_burn, DamageCause::area_freeze, DamageCause::area_stun}) {
+  for (const DamageCause cause : {DamageCause::area_burn, DamageCause::area_freeze, DamageCause::area_stun,
+                                  DamageCause::shield_catch}) {  // (boss-group-hits: the same relay)
     CAPTURE(static_cast<int>(cause));
     OwnerHarness h;
     h.join(3, "Saria");

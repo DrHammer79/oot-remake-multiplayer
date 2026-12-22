@@ -15252,6 +15252,19 @@ TEST_CASE("objects: fix-area-ability-unshared-enemy-0152: an enemy out of the sh
     CHECK(src.find("if (!s.solo && CoopObjects::IsAnothersEnemy(actor)) {") != std::string::npos);
 }
 
+TEST_CASE("objects: a shot caught of another player's boss is told to its owner once (boss-group-hits)") {
+    Sync copy;
+    Tick(copy, 0, {Enemy(0x200, 0x11, 12, 0.0f)}, 2);
+    Own(copy, *copy.IdOf(0x200), 1, 3);
+    Tick(copy, 10 * kMs, {Enemy(0x200, 0x11, 12, 0.0f)}, 2);
+    copy.SendShieldCatch(0x200);
+    const auto sent = All<proto::Damage>(Tick(copy, 20 * kMs, {Enemy(0x200, 0x11, 12, 0.0f)}, 2));
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].amount == 0);
+    CHECK(sent[0].cause == static_cast<std::uint8_t>(proto::DamageCause::shield_catch));
+    CHECK(All<proto::Damage>(Tick(copy, 30 * kMs, {Enemy(0x200, 0x11, 12, 0.0f)}, 2)).empty());
+}
+
 TEST_CASE("objects: an area ability on a copy asks its owner's game for the condition, once (design-cool-abilities-owner-request-0152)") {
     namespace ro = CoopRogueItemsOwner;
     for (const auto& [type, cause] : {std::pair{0, proto::DamageCause::area_burn}, std::pair{1, proto::DamageCause::area_freeze},

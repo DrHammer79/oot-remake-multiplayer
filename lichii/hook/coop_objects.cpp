@@ -4438,6 +4438,33 @@ public:
                     LOG_INFO(Core, "coop: boss look: {}", note);
                 }
             }
+            // boss-group-hits: the fused Twinrova. Each player has to catch a shot of hers with their own Mirror Shield, so
+            // every game's bullet goes at its own Link; a catch of ours is told to her owner.
+            for (const CoopBossNative::Boss& b : list) {
+                static constexpr std::string_view kTwinrova = "Enemy_DungeonBoss_Twinrova";
+                if (b.name != kTwinrova) {
+                    continue;
+                }
+                // (Alone, or with the option off: her own shots.)
+                const bool changes = CoopBossDown::RestChanges(kTwinrova, true) && b.position &&
+                                     CoopBossDown::AnotherUpNear(*b.position);
+                static CoopBossGroup::ShieldWatch watch;
+                const u64 link = TheLinkActor().load();
+                const bool copy = b.role != CoopBossNative::Role::owner;
+                std::optional<std::array<float, 3>> at;
+                if (changes && link != 0 && CoopDbno::OurState() == CoopDbno::State::up) {
+                    at = r.Get<std::array<float, 3>>(link + kActorPosition);
+                }
+                CoopBossShooter::TheTable().SetAim(b.actor, at);
+                const auto read = [&r](std::uint64_t address, void* out, std::size_t size) { return r.Read(address, out, size); };
+                if (link != 0 && watch.Step(coop::host::mirror_shield::charge_of(read, link)) && changes) {
+                    const u8 self_number = CoopBossAim::TheBoard().Self();
+                    CoopBossGroup::TheCounter().Caught(b.name, self_number, CoopEvery::NowUs() / 1000);
+                    if (copy) sync_.SendShieldCatch(b.actor);
+                    LOG_INFO(Core, "coop: bosses: our Mirror Shield took in a shot of {}{}", b.name,
+                             copy ? ": told to her owner" : "");
+                }
+            }
             // Rows 222, 286 (coop_boss_shooter_table.h): the same parts' Shooter calls, then the owner's.
             CoopBossShooter::Table& shooter = CoopBossShooter::TheTable();
             if (shooter.On()) {
@@ -12972,6 +12999,12 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             look.down = s.animation && IsStunAnimation(s.animation->name);
             look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
             look.reaction = s.animation && CoopBossDown::IsHitReaction(s.animation->name);
+            // (The fused Twinrova: the catches come before her down. She is not steered, so who is up is said here.)
+            const CoopBossGroup::Rule* const group = CoopBossGroup::RuleOf(s.name);
+            const bool caught = group != nullptr && group->counts == CoopBossGroup::Counts::caught;
+            if (caught) {
+                CoopBossGroup::TheCounter().Fit(s.name, CoopBossDown::PlayersUpNear(s.position, our_place), now_ms);
+            }
             look.too_few = !CoopBossGroup::TheCounter().Enough(s.name, now_ms);
             look.others = has_rally ? changes && rally.OthersUp(s.name, now_ms)
                                     : CoopBossDown::RestChanges(s.name, look.down || look.too_few) &&
@@ -12982,7 +13015,7 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             look.again = CoopBossGroup::TheCounter().See(
                 s.name,
                 {look.actor, look.life, look.max, look.down, look.reaction, CoopBossDown::FinalAt(s.name, look.life),
-                 look.ours, has_rally ? changes : CoopBossDown::RestChanges(s.name, look.down)},
+                 look.ours, has_rally ? changes : CoopBossDown::RestChanges(s.name, look.down || caught)},
                 now_ms);
             if (CoopBossDown::TheBudget().See(s.name, look, now_ms)) {
                 rally.UsedUp(s.name);

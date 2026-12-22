@@ -2048,6 +2048,9 @@ public:
     // at `address`, another player's: DAMAGE amount 0 with the area cause of condition `type` to its owner with the next
     // Tick (dropped if it is not a copy then). False: not in the walk, or no area condition.
     bool SendAreaCond(std::uint64_t address, int type);
+    // boss-group-hits: our Link's Mirror Shield took in a shot of the boss at `address`, another player's: DAMAGE amount
+    // 0, cause shield_catch, to its owner with the next Tick (whose game counts it, CoopBossGroup).
+    void SendShieldCatch(std::uint64_t address);
     // P-A: the rally returns other games sent us, the owner (by the boss's address and who sent it), since the last
     // call.
     struct RallyIn {
@@ -2438,6 +2441,7 @@ private:
         bool picture_kill_due = false;     // row 175: that kill is still to send
         std::vector<std::pair<coop::protocol::RallyReturn, bool>> rally_out;  // P-A: our returns still to send (SendRallyReturn)
         std::uint8_t area_out = 0;  // the area conditions still to ask its owner (SendAreaCond; bit = the type)
+        bool catch_out = false;  // a shot caught, still to tell its owner (SendShieldCatch)
         std::string picture_die;           // row 175: its own death animation then (played again if cut off)
         bool picture_cut = false;          // row 175: something else showed after it (cut off, or finished)
         bool picture_replayed = false;     // row 175: its death seen again after that: no more replays

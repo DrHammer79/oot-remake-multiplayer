@@ -64,6 +64,16 @@ TEST_CASE("mirror shield: the state of the actor's shield, as main+0x3062350 rea
   CHECK(ms::state_of(read, kLink) == std::optional<std::uint32_t>(0));
 }
 
+TEST_CASE("mirror shield: how far it is charged and with what (boss-group-hits)") {
+  Game g;
+  const auto read = g.reader();
+  g.m.put_u32(kComp + ms::kShieldCharge, 2);
+  g.m.put_u32(kComp + ms::kShieldElement, 1);
+  CHECK(ms::charge_of(read, kLink) == std::optional(ms::Charge{2, 1}));
+  g.m.put_u64(kSParts + ms::kPartsShield, 0);
+  CHECK(ms::charge_of(read, kLink) == std::optional(ms::Charge{}));
+}
+
 TEST_CASE("mirror shield: no shield, an empty or stale slot, a shield going away: 0, as the game answers") {
   Game g;
   const auto read = g.reader();

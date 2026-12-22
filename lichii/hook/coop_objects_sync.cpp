@@ -2234,6 +2234,12 @@ bool Sync::SendAreaCond(std::uint64_t address, int type) {
     return true;
 }
 
+void Sync::SendShieldCatch(std::uint64_t address) {
+    if (const auto it = objects_.find(address); it != objects_.end()) {
+        it->second.catch_out = true;
+    }
+}
+
 std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> Sync::BossShooterIn() const {
     std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> out;
     for (const auto& [address, o] : objects_) {
@@ -4901,6 +4907,15 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 send.emplace_back(d);
             }
         }
+        if (std::exchange(o.catch_out, false) && known && owner->second.player != self) {  // boss-group-hits
+            proto::Damage d;
+            d.id = o.id;
+            d.epoch = owner->second.epoch;
+            d.amount = 0;
+            d.cause = static_cast<std::uint8_t>(proto::DamageCause::shield_catch);
+            d.position = o.position;
+            send.emplace_back(d);
+        }
         // design-cool-abilities-owner-request-0152: our area ability's conditions on our copy (SendAreaCond) are asked of
         // its owner's game (not between a HANDOVER_STATE and its owner news: it is ours already).
         for (int type = 0; o.area_out != 0 && type < 8; ++type) {
@@ -6749,6 +6764,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 if (damage->rally && damage->player_number != self && rally_in_.size() < 16) {
                     rally_in_.push_back({o->address, *damage->rally, damage->player_number,
                                          damage->cause == static_cast<std::uint8_t>(proto::DamageCause::rally_miss)});
+                }
+                continue;
+            }
+            if (damage->cause == static_cast<std::uint8_t>(proto::DamageCause::shield_catch)) {
+                if (damage->player_number != self) {  // boss-group-hits: a count, never a hit or a stun
+                    CoopBossGroup::TheCounter().Caught(o->name, damage->player_number, CoopEvery::NowUs() / 1000);
                 }
                 continue;
             }

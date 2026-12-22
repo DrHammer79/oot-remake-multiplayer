@@ -879,6 +879,13 @@ name, and `spawn_guard.cpp` refuses to make one: it needs the reflecting Link's 
 The shots a copy can send back (`coop_shot_reflect`, [objects.md](objects.md) "Shots sent back") are balls, not beams.
 Its hit on the sister does reach every game (row 178). Showing it needs its own design.
 
+## Mirror Shield charge: a shot caught
+
+The same object that holds the shield's state (next section) holds its charge: u32 +0x300 goes 0, 2, 3, 4, one step for
+each shot of one element taken in (main+0x2f49b20), and +0x304 is the element. The reset (main+0x2f49b80) writes 0 and
+element 9. `coop/host/mirror_shield.hpp` (`charge_of`) reads it, never writes it. A step up, or the other element, is one
+shot caught (`CoopBossGroup::ShieldWatch`).
+
 ## Mirror Shield state: the manager reads the shield of the player who reflected (fix-twinrova-0140, 0.14.0)
 
 Phase 1 of Twinrova moves on when her battle manager (Enemy_KotakeKoumeBattleManager) sees the Mirror Shield of the

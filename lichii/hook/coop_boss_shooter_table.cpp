@@ -457,6 +457,41 @@ void Table::EndSession() {
     entries_ = std::move(left);
 }
 
+namespace {
+// The guest's memory by a call's reader and writer.
+class CallGuest : public CoopPuppet::Guest {
+public:
+    CallGuest(const Reader& read, const Writer& write) : read_(read), write_(write) {}
+    bool Read(std::uint64_t address, void* out, std::size_t size) override { return read_(address, out, size); }
+    bool Write(std::uint64_t address, const void* in, std::size_t size) override { return write_(address, in, size); }
+
+private:
+    const Reader& read_;
+    const Writer& write_;
+};
+
+// The game's own shoot call of our boss (params at `params`) at our own Link: the way it is given, turned there from
+// where the shot is now, its length kept. A record asked for as "any" is the first one prepared.
+void AimOwn(const Reader& read, const Writer& write, std::uint64_t shooter, std::uint64_t params, const Seen& call,
+            const std::array<float, 3>& link) {
+    CallGuest guest(read, write);
+    std::int32_t index = call.asked;
+    for (std::int32_t i = 0; index < 0 && i < 16; ++i) {
+        if (CoopShotReflect::RecordState(guest, shooter, call.key, i) == std::optional<std::uint8_t>(1)) {
+            index = i;
+        }
+    }
+    const std::uint64_t shot = index < 0 ? 0 : CoopShotReflect::RecordShot(guest, shooter, call.key, index);
+    std::array<float, 3> from{}, way{};
+    if (shot == 0 || !guest.Read(shot + addr::kActorPosition, from.data(), sizeof from) ||
+        !guest.Read(params + addr::kShootVector, way.data(), sizeof way)) {
+        return;  // not found: the game's own way
+    }
+    const auto aimed = AimedAt(way, from, {link[0], link[1] + Table::kAimUpM, link[2]});
+    (void)guest.Write(params + addr::kShootVector, aimed.data(), sizeof aimed);
+}
+}  // namespace
+
 Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint64_t x1, std::uint64_t x2,
                      bool module_call, Seen* seen, const Writer& write, std::uint64_t main_base) {
     *seen = {};
@@ -517,6 +552,9 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
         return {};  // not read: the game's own call runs, nothing is kept
     }
     if (e.member.role == Role::owner) {
+        if (kind == Kind::shoot && e.aim && write) {
+            AimOwn(read, write, x0, x1, s, *e.aim);  // (after our list's copy of it: the others get her own way)
+        }
         s.valid = true;
         *seen = s;
         return {};
@@ -617,7 +655,7 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
             const Todo& q = e.queue.front();
             // (the split volley's goes at our own Link: our caller makes it, Step)
             if (!q.put_back && q.shot.kind == Kind::shoot && q.shot.key == s.key &&
-                !(e.split.on && e.split.link_up && IsRally(e, s.key))) {
+                !(e.split.on && e.split.link_up && IsRally(e, s.key)) && !(e.aim && BodyOf(e, q.shot) != nullptr)) {
                 local = e.records.Local(q.shot.key, q.shot.asked);
                 from = local ? &e.queue : nullptr;
             }
@@ -1636,15 +1674,16 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 }
                 t.by_body = body != nullptr;
                 t.own_ball = false;
-                if (patched && kind == Kind::shoot && e.split.on && e.split.link_up && IsRally(e, t.shot.key) &&
-                    bytes.size() >= addr::kShootVector + 12) {
-                    // The split volley: ours goes at our own Link, as fast as the owner's.
-                    t.own_ball = true;
+                const bool volley = e.split.on && e.split.link_up && IsRally(e, t.shot.key);
+                if (patched && kind == Kind::shoot && (volley || e.aim) && bytes.size() >= addr::kShootVector + 12) {
+                    // The split volley, or SetAim: ours goes at our own Link, as fast as the owner's.
+                    t.own_ball = volley;
+                    const std::array<float, 3> at_link = volley ? e.split.link : *e.aim;
                     std::array<float, 3> ball{}, way{};
                     const std::uint64_t shot = CoopShotReflect::RecordShot(guest, shooter, t.shot.key, *local);
                     if (shot != 0 && guest.Read(shot + addr::kActorPosition, ball.data(), sizeof ball)) {
                         std::memcpy(way.data(), bytes.data() + addr::kShootVector, sizeof way);
-                        const auto aimed = AimedAt(way, ball, {e.split.link[0], e.split.link[1] + kAimUpM, e.split.link[2]});
+                        const auto aimed = AimedAt(way, ball, {at_link[0], at_link[1] + kAimUpM, at_link[2]});
                         std::memcpy(bytes.data() + addr::kShootVector, aimed.data(), sizeof aimed);
                     }
                 }
@@ -1718,6 +1757,13 @@ void Table::SayMiss(Entry& e, RecordKey record, std::uint32_t seq) {
         out.rally.seq = seq;
         out.miss = true;
         returns_.push_back(out);
+    }
+}
+
+void Table::SetAim(std::uint64_t actor, const std::optional<std::array<float, 3>>& link) {
+    std::lock_guard lock(mutex_);
+    if (const auto it = entries_.find(actor); on_ && it != entries_.end() && !it->second.leftover) {
+        it->second.aim = link;
     }
 }
 

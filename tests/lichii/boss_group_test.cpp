@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 
 #include <bit>
+#include <tuple>
 
 #include "../../lichii/hook/coop_boss_down.h"
 
@@ -26,6 +27,7 @@ struct Fight {
     bool down = false;
     bool ours = true;
     bool on = true;
+    bool caught = false;  // (the rule's: asked for between two downs too, as the walk does)
     std::uint64_t now = 100'000;
 
     void See() {
@@ -39,7 +41,7 @@ struct Fight {
         look.ours = ours;
         look.others = on && std::popcount(up) >= 2;
         look.again =
-            counter.See(boss, {kActor, life, max, down, false, CoopBossDown::FinalAt(boss, life), ours, on && down}, now);
+            counter.See(boss, {kActor, life, max, down, false, CoopBossDown::FinalAt(boss, life), ours, on && (down || caught)}, now);
         look.too_few = !counter.Enough(boss, now);
         budget.See(boss, look, now);
     }
@@ -60,7 +62,105 @@ struct Fight {
         See();
     }
 };
+
+// The fused Twinrova at the start of her fight, `players` up.
+constexpr const char* kTwinrova = "Enemy_DungeonBoss_Twinrova";
+struct Fused : Fight {
+    explicit Fused(int players) {
+        boss = kTwinrova;
+        life = max = 48;
+        up = static_cast<std::uint16_t>(players);
+        caught = true;
+        See();
+        See();
+    }
+};
+// One blast's down with more hits than she has life.
+std::int32_t Blast(Fight& f) {
+    f.Down();
+    for (int i = 0; i < 12; ++i) f.Hit(1, 4);
+    if (f.life > 0) f.Up();
+    return f.life;
+}
 }  // namespace
+
+TEST_CASE("boss group: Twinrova, half must catch a shot before each blast counts, everyone before the last") {
+    for (const auto& [up, half, all] : {std::tuple{0x03, 1, 2}, std::tuple{0x07, 2, 3}, std::tuple{0x1F, 3, 5}}) {
+        CAPTURE(all);
+        Fused f(up);
+        for (const int left : {34, 20, 6}) {
+            for (std::uint8_t p = 1; p <= half; ++p) f.counter.Caught(kTwinrova, p, f.now);
+            CHECK(Blast(f) == left);
+        }
+        for (std::uint8_t p = 1; p < all; ++p) f.counter.Caught(kTwinrova, p, f.now);
+        CHECK(Blast(f) == 1);  // one is missing: she stays
+        CHECK(Blast(f) == 1);
+        f.counter.Caught(kTwinrova, static_cast<std::uint8_t>(all), f.now);
+        f.Down();
+        f.Hit(1, 4);
+        CHECK(f.life <= 0);
+    }
+}
+
+TEST_CASE("boss group: Twinrova, a blast with too few catches is the same one again, hits are no catches") {
+    Fused f(0x07);
+    f.counter.Caught(kTwinrova, 1, f.now);
+    f.counter.Caught(kTwinrova, 1, f.now);
+    CHECK(Blast(f) == 34);
+    CHECK(Blast(f) == 34);
+    f.counter.Caught(kTwinrova, 3, f.now);
+    CHECK(Blast(f) == 34);  // (met in this one: the next takes its share)
+    f.counter.Caught(kTwinrova, 2, f.now);
+    f.counter.Caught(kTwinrova, 3, f.now);
+    CHECK(Blast(f) == 20);
+}
+
+TEST_CASE("boss group: Twinrova, a player who leaves or goes down is not waited for") {
+    Fused f(0x07);
+    f.life = 6;
+    f.counter.Caught(kTwinrova, 1, f.now);
+    CHECK(Blast(f) == 1);
+    f.up = 0x03;  // the third goes
+    f.See();
+    f.counter.Caught(kTwinrova, 2, f.now);
+    f.See();
+    f.Down();
+    f.Hit(1, 4);
+    CHECK(f.life <= 0);
+}
+
+TEST_CASE("boss group: Twinrova, a new owner goes on with the catches") {
+    Fused a(0x07);
+    Fight b;
+    b.boss = kTwinrova;
+    b.life = b.max = 48;
+    b.up = 0x07;
+    b.caught = true;
+    b.ours = false;
+    b.See();
+    a.counter.Caught(kTwinrova, 1, a.now);
+    REQUIRE(a.counter.Out(kTwinrova));
+    b.counter.In(kTwinrova, *a.counter.Out(kTwinrova));
+    b.See();
+    b.counter.Caught(kTwinrova, 2, b.now);  // sent as the boss changed hands
+    b.ours = true;
+    b.See();
+    CHECK(b.counter.Enough(kTwinrova, b.now));
+    CHECK(b.counter.Out(kTwinrova)->opening == a.counter.Out(kTwinrova)->opening);
+}
+
+TEST_CASE("boss group: our Mirror Shield's charge going up is a shot caught") {
+    using Charge = coop::host::mirror_shield::Charge;
+    CoopBossGroup::ShieldWatch w;
+    CHECK_FALSE(w.Step(Charge{2, 1}));  // charged before we looked
+    CHECK_FALSE(w.Step(Charge{2, 1}));
+    CHECK(w.Step(Charge{3, 1}));
+    CHECK_FALSE(w.Step(std::nullopt));
+    CHECK_FALSE(w.Step(Charge{3, 1}));
+    CHECK(w.Step(Charge{2, 0}));        // the other element: it starts again
+    CHECK_FALSE(w.Step(Charge{0, 9}));  // spent
+    CHECK(w.Step(Charge{2, 0}));
+}
 
 TEST_CASE("boss group: half rounded up, everyone at the last opening") {
     CHECK(CoopBossGroup::Need(2, false) == 1);
@@ -241,6 +341,21 @@ TEST_CASE("boss group: the ball sent back at Ganondorf is no hit of his opening,
     see();
     f.counter.Hit(boss, 2, false, f.now);
     CHECK(f.counter.Out(boss)->done == 0x0002);
+}
+
+TEST_CASE("boss group: who joined between two downs and takes him over keeps the count") {
+    Fight f;
+    f.life = 7;  // the last opening
+    f.ours = false;
+    f.See();
+    f.counter.In(kGohma, {coop::protocol::BossGroup::kLast, 3, 0x0007, 0x000F});
+    f.See();
+    f.ours = true;
+    f.See();
+    f.Down();
+    CHECK_FALSE(f.counter.Enough(kGohma, f.now));
+    f.Hit(4, 1);
+    CHECK(f.counter.Enough(kGohma, f.now));
 }
 
 TEST_CASE("boss group: the banner says how many have hit") {

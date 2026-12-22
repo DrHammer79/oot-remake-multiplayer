@@ -771,6 +771,9 @@ enum class DamageCause : std::uint8_t {
   // Damage::rally names the ball as rally_return does, and the server relays it the same way. The owner's game starts
   // the round again for everyone.
   rally_miss = 19,
+  // boss-group-hits (component 48): the sender's Mirror Shield took in a shot of its copy of the fused Twinrova. Amount 0;
+  // a notice to her owner, who counts it. No hit, no stun, no hand-over, no fight mark.
+  shield_catch = 20,
 };
 // The causes that carry Damage::rally: a notice to the owner about one rally ball.
 constexpr bool is_rally_cause(std::uint8_t cause) {

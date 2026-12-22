@@ -19,6 +19,7 @@
 #include <string_view>
 #include <vector>
 
+#include "coop/host/mirror_shield.hpp"
 #include "coop/protocol/messages.hpp"
 
 namespace CoopBossGroup {
@@ -26,6 +27,8 @@ namespace CoopBossGroup {
 enum class Counts : std::uint8_t {
     any,       // any hit of his opening, and the one that made it (Gohma: the seed in her eye, a slash at it)
     no_life,   // only a hit that takes no life: the one that stuns him (King Dodongo: a bomb in his mouth)
+    caught,    // no hit at all: a shot of hers taken in by the player's own Mirror Shield (Caught; the fused Twinrova).
+               // The catches come before the down, so her opening runs from the end of the last one that was met.
 };
 enum class Last : std::uint8_t {
     kept,   // everyone hits, the hits stay counted
@@ -56,6 +59,8 @@ public:
     void Fit(std::string_view boss, std::uint16_t players, std::uint64_t now_ms);
     // `player` hit him: in the owner's game anyone (by DAMAGE), in every game its own Link (it may be the owner next).
     void Hit(std::string_view boss, std::uint8_t player, bool took_life, std::uint64_t now_ms);
+    // Counts::caught: `player`'s Mirror Shield took a shot of hers in (the same games as Hit).
+    void Caught(std::string_view boss, std::uint8_t player, std::uint64_t now_ms);
 
     struct Look {
         std::uint64_t actor = 0;
@@ -101,6 +106,8 @@ private:
         std::uint8_t said_opening = 0;
     };
     static bool Met(const State& s, std::uint64_t now_ms);
+    bool SeeCaught(const Rule& rule, State& s, const Look& look, std::uint64_t now_ms);  // (mutex_ held)
+    void SayMissed(const Rule& rule, const State& s);                                    // (mutex_ held)
     void Say(const Rule& rule, State& s);  // (mutex_ held)
     mutable std::mutex mutex_;
     std::map<std::string, State, std::less<>> bosses_;
@@ -108,6 +115,16 @@ private:
 };
 
 Counter& TheCounter();
+
+// Our own Link's Mirror Shield, read each walk: did it take a shot in since the last one? Its charge goes up by a step
+// with each shot of one element and starts again with the other element (coop/host/mirror_shield.hpp charge_of).
+class ShieldWatch {
+public:
+    bool Step(const std::optional<coop::host::mirror_shield::Charge>& now);  // nullopt: not read, nothing is known
+
+private:
+    std::optional<coop::host::mirror_shield::Charge> last_;
+};
 
 }  // namespace CoopBossGroup
 

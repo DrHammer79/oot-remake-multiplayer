@@ -302,6 +302,9 @@ public:
     static constexpr float kAimUpM = 1.0f;  // a copy's ball goes at this height above our Link's feet
     static constexpr std::uint64_t kNoBallMs = 3000;  // a copy: no ball of the owner's shoot after this long: a miss
     void SetSplit(std::uint64_t actor, const Split& split);
+    // boss-group-hits: every shot of this boss in our game, its owner's own too, goes at our own Link (its feet here),
+    // as fast as before; nullopt: the owner's way. A shot our own AI's node carries for lack of a body keeps it. The fused Twinrova: each player has to catch a shot of their own. Each walk after Publish.
+    void SetAim(std::uint64_t actor, const std::optional<std::array<float, 3>>& link);
     // The walk: `ball` is a rally ball in flight: its key is its boss's rally key (kept by the boss's name).
     void NoteRallyBall(CoopPuppet::Guest& guest, std::uint64_t ball);
     // The owner: bosses that shot a new rally ball themselves (a parry is none) since the last ask (Rally::Launched).
@@ -423,6 +426,7 @@ private:
         std::set<RecordKey> ended;                     // a copy: ended at its boss by us; the owner's sleep is not made
         std::map<RecordKey, Returned> returned;        // the owner: returns made; a copy: returns said
         // The split final volley.
+        std::optional<std::array<float, 3>> aim;  // SetAim
         Split split;
         Volley volley;                          // the owner
         std::set<std::uint8_t> split_from;      // the owner: who returned the ball in flight (0: our own Link)

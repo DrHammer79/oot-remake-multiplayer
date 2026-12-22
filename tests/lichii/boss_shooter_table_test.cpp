@@ -1903,6 +1903,24 @@ std::array<float, 3> Way(FakeGuest& g) {
 
 }  // namespace
 
+TEST_CASE("boss group: an aimed boss's shot goes at each game's own Link, the owner's told way stays her own") {
+    Two two;
+    two.copy.SetAim(kBoss, std::array<float, 3>{0.0f, 0.0f, 10.0f});
+    two.owner.SetAim(kBoss, std::array<float, 3>{10.0f, 0.0f, 0.0f});
+    RecordIs(two.og, 2, 1);
+    At(two.og, kBall, Table::kAimUpM);
+    NewBall(two, 1000);
+    const auto own = two.og.Get<std::array<float, 3>>(kParams + addr::kShootVector);
+    CHECK(own[0] > 0.0f);
+    CHECK(own[2] == doctest::Approx(0.0f));
+    RecordIs(two.cg, 5, 2);
+    CopyFlies(two, 1100);
+    const auto way = Way(two.cg);
+    CHECK(way[0] == doctest::Approx(0.0f));
+    CHECK(way[2] > 0.0f);
+    CHECK(std::hypot(way[0], way[1], way[2]) == doctest::Approx(std::hypot(own[0], own[1], own[2])));
+}
+
 TEST_CASE("boss rally split: the owner counts one return per player, waits with a new ball, then the last goes back") {
     Two two;
     SplitBall(two);
