@@ -8,6 +8,7 @@
 
 #include "coop_form_anchor.h"
 #include "coop_hv_side.h"
+#include "coop_pvp.h"
 #include "coop_pvp_native.h"
 #include "coop_pvp_stun.h"
 
@@ -342,7 +343,9 @@ TEST_CASE("hv pvp off gates: a stun holds across the sides with PvP off, never i
         CHECK_FALSE(held({false, true, HvSide::hero, HvSide::hero, true}));  // friendly fire is for hits
         CHECK_FALSE(held({false, false, HvSide::hero, HvSide::villain}));    // the mode off, PvP off: plain co-op
         CHECK(held({true, false, HvSide::hero, HvSide::hero}));              // PvP on: as before
-        CHECK(held({true, true, HvSide::villain, HvSide::villain}));
+        CHECK(held({true, true, HvSide::hero, HvSide::villain}));
+        CHECK_FALSE(held({true, true, HvSide::hero, HvSide::hero, true}));   // PvP on in the mode: still by the sides
+        CHECK_FALSE(held({true, true, HvSide::villain, HvSide::villain}));
     }
 }
 
@@ -361,4 +364,43 @@ TEST_CASE("hv pvp off gates: our guard words are read while someone of the other
     s.friendly_fire = true;
     CHECK_FALSE(CoopHvSide::PvpWithAny(false, s, HvSide::hero, p1, 1, side_of));  // never ourselves
     CHECK(CoopHvSide::PvpWithAny(false, s, HvSide::hero, p2, 1, side_of));
+}
+
+// fix-hv-pvp-off-rest-0153: the games feed the rules CoopPvp::On, true all the time the mode is on (HitsOn).
+TEST_CASE("hv pvp off rest: with the mode on only the sides decide, whatever the PvP switch says") {
+    using proto::HvSide;
+    proto::HvSettings s{};
+    const auto side_of = [](std::uint8_t n) { return n == 3 ? HvSide::villain : HvSide::hero; };  // P3 Villain
+    for (const bool pvp_switch : {false, true}) {
+        CAPTURE(pvp_switch);
+        s = proto::HvSettings{};
+        s.on = true;
+        const bool on = CoopPvp::HitsOn(pvp_switch, s.on);
+        const auto sword_open = [&](HvSide mine, HvSide other) {  // their copy's sword may hit our Link
+            CoopPvpNative::GateInput in;
+            in.pvp_on = CoopHvSide::PvpFor(on, s, mine, other);
+            in.wanted = true;
+            return CoopPvpNative::GateOpen(in);
+        };
+        CHECK(sword_open(HvSide::hero, HvSide::villain));
+        CHECK(sword_open(HvSide::villain, HvSide::hero));
+        CHECK_FALSE(sword_open(HvSide::hero, HvSide::hero));
+        CHECK_FALSE(sword_open(HvSide::villain, HvSide::villain));
+        CHECK(CoopHvSide::PvpWithAny(on, s, HvSide::hero, 1u << 3, 1, side_of));
+        CHECK_FALSE(CoopHvSide::PvpWithAny(on, s, HvSide::hero, 1u << 2, 1, side_of));
+        // A threat beside us (down but not out): the other side, up; never our own side, friendly fire or not.
+        s.friendly_fire = true;
+        CHECK(sword_open(HvSide::hero, HvSide::hero));
+        CHECK_FALSE(sword_open(HvSide::villain, HvSide::villain));
+        CHECK(CoopHvSide::AimAtBody(on, s, HvSide::hero, HvSide::villain, true));
+        CHECK_FALSE(CoopHvSide::AimAtBody(on, s, HvSide::hero, HvSide::villain, false));
+        CHECK_FALSE(CoopHvSide::AimAtBody(on, s, HvSide::hero, HvSide::hero, true));
+        // No mode: the switch alone, as before.
+        s = proto::HvSettings{};
+        const bool off_mode = CoopPvp::HitsOn(pvp_switch, s.on);
+        CHECK(CoopHvSide::PvpFor(off_mode, s, HvSide::hero, HvSide::hero) == pvp_switch);
+        CHECK(CoopHvSide::StunRuns(off_mode, s, HvSide::hero, HvSide::hero) == pvp_switch);
+        CHECK(CoopHvSide::PvpWithAny(off_mode, s, HvSide::hero, 1u << 2, 1, side_of) == pvp_switch);
+        CHECK(CoopHvSide::AimAtBody(off_mode, s, HvSide::hero, HvSide::hero, true) == pvp_switch);
+    }
 }

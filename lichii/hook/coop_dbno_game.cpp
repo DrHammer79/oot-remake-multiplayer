@@ -12,6 +12,8 @@
 #include "coop_dbno_game.h"
 #include "coop/protocol/scene_place.hpp"
 #include "coop_hallway.h"
+#include "coop_hv_mode.h"
+#include "coop_hv_side.h"
 #include "coop_hv_side_game.h"
 
 #include <algorithm>
@@ -723,12 +725,16 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 
     // Enemies near our Link, for those who spectate (told only while we are up).
     // With PvP on, another player up beside us is a threat too: a player
-    // downed in a duel does not come back in the middle of it.
+    // downed in a duel does not come back in the middle of it. In Heroes vs
+    // Villains (CoopPvp::On then too) only one of the other side is: a fellow
+    // Hero beside us held every fallen Hero's return back (fix-hv-pvp-off-rest-0153).
     bool threatened = in.enemy_near_us;
     if (!threatened && CoopPvp::On() && reading) {
+        const proto::HvSettings hv = CoopHvMode::InForce();
+        const proto::HvSide mine = CoopHvSideGame::MySide();
         std::vector<Vec3> rivals;
         for (const Teammate& t : team) {
-            if (t.state == State::up && t.in_game && t.scene && scene && coop::protocol::same_place(*t.scene, *scene) &&
+            if (CoopHvSide::AimAtBody(true, hv, mine, CoopHvSideGame::SideOf(t.number), t.state == State::up) && t.in_game && t.scene && scene && coop::protocol::same_place(*t.scene, *scene) &&
                 t.position) {
                 rivals.push_back(*t.position);
             }
