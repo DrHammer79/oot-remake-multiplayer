@@ -119,6 +119,12 @@ inline constexpr std::uint64_t kBsaActionAttributes = 0x1a40;
 inline constexpr std::uint64_t kBsaAttributeStride = 0x10;
 inline constexpr std::uint64_t kBsaAttributeBits = 0x8;
 inline constexpr std::uint32_t kActionVerbCount = 282;
+// fix-enemy-verb233-cause-0153: action verb 233 is "ModelOnlyLOD" (the verb names, main+0x4b4abc8, 282 pointers by
+// verb; 40 "Wait", 93 "Dive"): the far-distance stand-in. No AI asks it: its one request is static (main+0x4e29170,
+// node 0) and its one asker the actor's own pre-calc (main+0x2c1bbb0, the ask at 0x2c1cea8), once each time THAT game
+// starts to show the actor as a model only (actor +0x6a4 bit 18), for its own Link's distance and view. It clears the
+// slot-0 record's took-request bit first, so its ask always goes in. Leaving it asks nothing: the AI's next move does.
+inline constexpr std::int32_t kVerbModelOnlyLod = 233;
 inline constexpr std::uint64_t kAttributeAttack = 1u << 0;
 // Where action slot `slot`'s verb is, and where the attribute bits of action verb `verb` are. A verb outside 0..281
 // (an empty slot) maps to the first entry, exactly as main+0x507be0 does (its csel picks the table's start), so our
@@ -772,6 +778,13 @@ struct Counts {
     // owner's state now when it wakes), and those wakes (one resync each).
     std::uint64_t asleep_skips = 0;
     std::uint64_t wake_resyncs = 0;
+    // fix-enemy-verb233-cause-0153: the game's far-distance move (addr::kVerbModelOnlyLod) asked by our game for an
+    // enemy of ours (not sent) and for a copy (it runs), an owner's (an older version sends it) not put in, and the
+    // owner's move asked again on a copy whose slot ran it.
+    std::uint64_t lod_asks_ours = 0;
+    std::uint64_t lod_asks_copy = 0;
+    std::uint64_t lod_moves_dropped = 0;
+    std::uint64_t wake_lod_asks = 0;
     std::uint64_t early_asks_learnt = 0;
     // enemy-sync phase 2 (held from the first frame): our bosses and enemies whose state now (the brain verb its
     // BSA is in) went out before any change of theirs was kept; copies first held from such a state.
@@ -1104,8 +1117,8 @@ public:
     // than the newest had (seq not above it) is dropped.
     // `variants`: the owner's variations sent with it (component 24; none from an older owner): a put-in names the
     // owner's variation of its change, else the copy's own AI's plug (AskFor) as before.
-    void Receive(std::uint64_t actor, const BossBsa& state,
-                 const std::optional<BossVariants>& variants = std::nullopt);
+    void Receive(std::uint64_t actor, const BossBsa& sent,
+                 const std::optional<BossVariants>& sent_variants = std::nullopt);
 
     // The caller (coop_callers.h contract), order kCallerOrder.
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call,
@@ -1586,7 +1599,15 @@ private:
         std::optional<float> apart;
         SleepRead sleep;  // build-enemy-copy-awake-p0a-0145 (the line)
         bool slept = false;
+        // fix-enemy-verb233-cause-0153: copy: its own game asked its far-distance move (addr::kVerbModelOnlyLod) and
+        // its slot has not been read past it yet: the owner's move is asked again once it runs it (LodRan).
+        bool lod_ran = false;
     };
+    void NoteLodAsk(Entry& e);  // fix-enemy-verb233-cause-0153: the game's far-distance move, its own (OnActionVerb)
+    // The same, StepOne: whether the owner's put move waits for that move (its request not applied yet, or the owner's
+    // move queued again because the slot runs it).
+    bool LodRan(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e);
+    static void QueueMoveNow(Entry& e);  // the owner's move now, in its variation and places, at the queue's end
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
     void CopyAsleep(Entry& e);  // build-enemy-copy-asleep-0145: a copy our game does not update: nothing asked (StepOne)
     void StillWatch(Entry& e, const Boss& b, bool member_waits);  // P1c: the take-over and idle stuck watch (Publish)
@@ -1655,6 +1676,7 @@ private:
     void Stream(Entry& e, std::string kind);
     std::uint64_t stream_notes_ = 0;
     std::uint64_t hold_notes_ = 0;  // the start holds' lines (at most kMaxStreamNotes)
+    std::vector<std::string> lod_kinds_;     // fix-enemy-verb233-cause-0153: kinds said "not synced" once (per session)
     std::vector<std::string> asleep_kinds_;  // build-enemy-copy-asleep-0145: kinds said asleep once (per session)
     std::vector<std::string> present_kinds_;  // build-enemy-copy-awake-p0c-0145: kinds said present, not updated (same)
     RequestsReader requests_reader_ = nullptr;  // build-enemy-copy-awake-p2-0145 (SetRequestsReader)

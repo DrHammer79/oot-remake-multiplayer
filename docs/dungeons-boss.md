@@ -1821,3 +1821,21 @@ height and the distance worked out this way match the guest's log line; the spee
 
 Test: "gohma-drop-copy" in `tests/lichii/objects_test.cpp`. **Not yet seen in a game.** The players' report that Gohma
 "hangs in the air" at the start may be another fault: this one puts her too low.
+
+## A copy "does not take verb 233": the far-distance move is each game's own (fix-enemy-verb233-cause-0153, 0.15.3)
+
+Many reports said "the owner's move (verb 233) was asked again 3 times, not taken", for every kind of enemy, mostly
+with the copy's slot in verb 40. The game names its 282 action verbs in one table (main+0x4b4abc8, a string pointer per
+verb): 233 is `ModelOnlyLOD`, 40 is `Wait`, 93 is `Dive`. No enemy AI asks 233. Its one request is static
+(main+0x4e29170, no asking node) and is asked in one place, the actor's own pre-calc (main+0x2c1bbb0, the call at
+0x2c1cea8), once each time that game starts to show the actor as a far model for its own Link. So it says how far one
+player is, not what the enemy does, and sending it to the others was the bug.
+
+**The rule.** Each game runs its own 233 and nobody else's: an owner's is not recorded or sent, a copy's own reaches
+the game, and one that an older version still sends is dropped (the owner's last real move stays the copy's move).
+Nothing in the game ends 233 except the AI's next move, and a copy's AI is answered by us, so after a copy's slot ran
+its own 233 the owner's move is asked again, once (`Table::LodRan`).
+
+**Log.** Once per kind: `coop: bosses: <kind>: its far-distance move (ModelOnlyLOD, verb 233) is each game's own: not
+synced`. The `ours sent` line ends with the counts: ours not sent, those of copies, an owner's not put in, and the
+owner's moves asked again after one.
