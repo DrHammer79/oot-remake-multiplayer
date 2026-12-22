@@ -124,6 +124,7 @@
 #include "coop_form_unlock_notice.h"
 #include "coop_form_camera.h"
 #include "coop_spectate_view.h"
+#include "coop_hold_view.h"
 #include "coop_form_swap_screen.h"
 #include "coop_form_copies_game.h"
 #include "coop_enemy_shots.h"
@@ -7937,9 +7938,12 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
         static CoopSpectateView::LogGate spectate_log;  // (one game thread calls this export: the patch's word)
         const auto spectate = CoopDbno::SpectatePlaces();
         if (!spectate) spectate_log.Off();
+        static CoopHoldView::Keeper pick_view;  // (owner-trial-pick-camera-zoom-0152; the same one game thread)
         if (CoopLookView::Camera(eye, target)) {
             framed = 1;
+            pick_view.Drop();
         } else if (spectate) {
+            pick_view.Drop();
             // Down but not out, spectating (coop_dbno_game.h): the game's own camera, as it follows our Link, moved
             // onto the player we watch, so it follows them the same way (the right stick still turns it), and held
             // above their ground: the game placed it against our lying Link's (coop_spectate_view.h).
@@ -8031,6 +8035,27 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
                                "distance {:.2f} m, used factor {:.2f} height {:.2f}",
                          CoopEnemyFormsGame::CameraKind(), glide.radius.value_or(0.0f), to.k, to.h,
                          used.game_distance_m, used.k, used.h);
+            }
+            // owner-trial-pick-camera-zoom-0152 (coop_hold_view.h): while the Trial party's pause has its hold in the
+            // game, the view stays the last one before it (the hold has no capture over the world as a menu has).
+            // No run: one load, the view remembered, nothing changed.
+            const auto held = pick_view.Step(eye, target, CoopRogueLevels::ViewHold(), now);
+            if (held.replaced) framed = 1;
+            if (held.line == CoopHoldView::Line::on) {
+                LOG_INFO(Core, "coop: rogue: pick view: held at the last view before the party's pause: eye ({:.2f}, "
+                               "{:.2f}, {:.2f}) aim ({:.2f}, {:.2f}, {:.2f})",
+                         held.eye[0], held.eye[1], held.eye[2], held.target[0], held.target[1], held.target[2]);
+            } else if (held.line == CoopHoldView::Line::moved) {
+                LOG_INFO(Core, "coop: rogue: pick view: under the hold the game's camera went {:.2f} m from the held "
+                               "view, to eye ({:.2f}, {:.2f}, {:.2f}) aim ({:.2f}, {:.2f}, {:.2f}) (guess 1: the game's "
+                               "camera leaves the player under GamePause); the held view is shown",
+                         held.away_m, held.eye[0], held.eye[1], held.eye[2], held.target[0], held.target[1],
+                         held.target[2]);
+            } else if (held.line == CoopHoldView::Line::off) {
+                LOG_INFO(Core, "coop: rogue: pick view: let go after {} ms: the game's camera was at most {:.2f} m from "
+                               "the held view (0.00: its place never moved; a picture that still changed is the lens "
+                               "or a layer, guess 2), {:.2f} m from it at the let go",
+                         held.held_ms, held.away_m, held.back_m);
             }
         }
         CoopFormCamera::PublishViewYaw(CoopFormCamera::ViewYaw(eye, target));  // (design-form-move P1 (3))
