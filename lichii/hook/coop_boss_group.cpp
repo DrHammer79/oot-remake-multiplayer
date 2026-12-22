@@ -80,7 +80,7 @@ bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms)
         s.actor = look.actor;
         s.start = look.life;
     }
-    if (s.actor != look.actor || (s.opening != 0 && look.life > s.start) || (!look.down && look.life >= look.max)) {
+    if (s.actor != look.actor || (s.opening != 0 && s.start != 0 && look.life > s.start) || (!look.down && look.life >= look.max)) {
         // Another body, or the fight begins again.
         State fresh;
         fresh.actor = look.actor;
@@ -94,6 +94,7 @@ bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms)
             if (now_ms - at <= kOpenerMs) s.done |= Bit(player);
         }
     }
+    if (!look.ours && !look.down) s.start = look.life;  // (a copy: the opening's number comes by In, his life from here)
     s.ours = look.ours;
     s.on = s.on || look.on;  // (the same for the whole fight)
     if (!look.down) {

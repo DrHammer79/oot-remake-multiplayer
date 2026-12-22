@@ -243,6 +243,21 @@ TEST_CASE("boss group: the ball sent back at Ganondorf is no hit of his opening,
     CHECK(f.counter.Out(boss)->done == 0x0002);
 }
 
+TEST_CASE("boss group: who joined between two downs and takes him over keeps the count") {
+    Fight f;
+    f.life = 7;  // the last opening
+    f.ours = false;
+    f.See();
+    f.counter.In(kGohma, {coop::protocol::BossGroup::kLast, 3, 0x0007, 0x000F});
+    f.See();
+    f.ours = true;
+    f.See();
+    f.Down();
+    CHECK_FALSE(f.counter.Enough(kGohma, f.now));
+    f.Hit(4, 1);
+    CHECK(f.counter.Enough(kGohma, f.now));
+}
+
 TEST_CASE("boss group: the banner says how many have hit") {
     Fight f;
     f.life = 7;
