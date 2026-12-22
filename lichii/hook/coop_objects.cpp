@@ -6624,6 +6624,14 @@ private:
     u64 gs_until_us_ = 0;
     std::unordered_map<u64, std::pair<ActorStamp, std::string>> gs_names_;  // GsSolo's name cache
 
+public:
+    void PlaytestSoloWalk(Core::System& system) {
+        if (CoopWorldSnapshot::TheStore().Enabled() && Ready(system)) {
+            SoloWorld(system);
+        }
+    }
+private:
+
     // The play-test bridge's world list in solo play: with no session the sharing walk (Collect) does not run, so
     // this light walk lists the actors by name and place for PublishWorld and nothing else (no sharing state is read
     // or kept; a session's first walk starts from its own empty cache). Names are cached by the walk's ActorStamp.
@@ -12205,6 +12213,10 @@ void ProbeLink(Core::System& system, std::uint64_t main, std::uint64_t* bsa, int
 
 void GsItemsSolo(Core::System& system, bool event_running) {
     Instance().GsSolo(system, event_running);
+}
+
+void PlaytestSolo(Core::System& system) {
+    Instance().PlaytestSoloWalk(system);
 }
 
 std::uint64_t SoloLinkBsa() { return SoloLinkBsaAtomic().load(std::memory_order_acquire); }

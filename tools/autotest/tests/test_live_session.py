@@ -472,6 +472,17 @@ class SessionTools(unittest.TestCase):
         self.assertNotIn("ok", r)
         self.assertIn("different maps", kit_session.compare(self.d, client=client, where=lambda s, x: x)["why"])
 
+    def test_a_session_with_one_game(self):
+        s = live.load(self.d)
+        del s["games"]["B"]
+        live.write_json(live.session_file(self.d), s)
+        with self.assertRaisesRegex(ValueError, "needs two games.*only game A"):
+            mcp_playtest.call(self.d, "compare", {})
+        self.assertEqual(mcp_playtest._one_game(self.d, "watch", {"seconds": 1}), {"seconds": 1, "player": "A"})
+        self.assertEqual(mcp_playtest._one_game(self.d, "lines", {}), {})     # no `player` needed: left alone
+        with self.assertRaisesRegex(ValueError, "not in this session \\(it has A\\)"):
+            mcp_playtest.call(self.d, "both", {"b": "wait 1"})
+
     def test_server_side(self):
         with self.assertRaisesRegex(ValueError, "no argument seconds for wait"):
             mcp_playtest.call(self.d, "wait", {"seconds": 5})

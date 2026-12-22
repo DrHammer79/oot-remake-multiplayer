@@ -696,6 +696,7 @@ class PlayerServer(unittest.TestCase):
         self.assertEqual(self.games["p1"].flags["F2"], 0)
         self.call("p1", "flag", name="F2", value=True)
         self.assertEqual(self.call("p1", "flag_read", name="F2")["value"], True)
+        self.assertIn("12 is 3 hearts", self.call("p1", "flag", name="PlayerStatus.Life", value=12)["unit"])
         self.assertEqual(self.call("p1", "flag_read", name="Nope")["kind"], "unknown")
         self.call("p1", "give", item="bombs")
         self.assertEqual(self.games["p1"].items, {"bombs": 1})
@@ -1622,6 +1623,10 @@ class StrikeAndHelpers(unittest.TestCase):
         # a name alone (or `id` "") picks the nearest of that name, as kill and hit do
         self.assertEqual(self.tool.call("face", {"id": "", "name": "Enemy_Near"})["actor"]["id"], 3)
         self.assertEqual(self.tool.call("face", {"name": "Enemy"})["actor"]["id"], 3)
+        self.assertEqual(self.tool.call("face", {"x": 3, "z": 0})["reason"], "ok")        # a point, no actor
+        for args in ({"x": 3}, {"x": 3, "z": 0, "name": "Enemy"}, {}):
+            with self.assertRaises(ValueError, msg=args):
+                self.tool.call("face", args)
         r = self.tool.call("guard", {"name": "Enemy_Near", "frames": 40})
         self.assertEqual(r["guarded"], 40)
         self.assertIn(["ZL"], [m.get("buttons") for m in self.game.log if m["cmd"] == "input"])

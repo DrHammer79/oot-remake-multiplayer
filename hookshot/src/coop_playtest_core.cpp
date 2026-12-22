@@ -764,7 +764,7 @@ std::string WorldMember(bool enabled, const std::optional<CoopWorldSnapshot::Sna
     if (!enabled) return "";
     if (!snapshot) {
         return ",\"world\":{\"frame\":null,\"stale\":false,\"total\":0,\"other_count\":0,\"count\":0,"
-               "\"why\":\"no co-op session: the world list is read only while connected and sharing\",\"actors\":[]}";
+               "\"why\":\"no co-op session and no actor list yet: the title or a load (look again)\",\"actors\":[]}";
     }
     const std::uint64_t age = now_ms >= snapshot->taken_ms ? now_ms - snapshot->taken_ms : 0;
     const auto fresh = CoopWorldSnapshot::Judge(snapshot->frame, now_frame, age);

@@ -6380,6 +6380,7 @@ void LocalFrameOff(Core::System& system, bool writes) {
         RogueSoloFrame(system, base, memory, reading);
     } else {
         RogueSoloIdle();
+        CoopObjects::PlaytestSolo(system);  // (a test run only: the world list with no session)
     }
     if (!step.Publish(CoopLocalGame::HasSeats())) return;
     if (!full) full = reader.read();   // seats came in this frame's step

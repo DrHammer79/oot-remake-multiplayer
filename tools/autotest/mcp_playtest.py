@@ -350,7 +350,7 @@ ACT_TOOLS = [
 ACTOR_ARGS = {"id": {"type": ["integer", "string"]}, "name": {"type": "string"}}
 HELPER_NOTE = ("At most 120 frames pass (`max_frames` lowers it). The actor is looked up in the world list on every leg: it "
                "stops with `gone` when the id is not there any more or has another name, and never goes for another "
-               "actor of that name. It needs the world list (connected and sharing): without one it says why. "
+               "actor of that name. It needs the world list (none on the title or in a load): without one it says why. "
                "It acts on this game only: step the other game by the same frames yourself.")
 HELPER_TOOLS = [
     {"name": "go_to_actor", "description": "Walk Link to an actor, in legs of a few metres. `id` and `name` are the ones "
@@ -359,10 +359,10 @@ HELPER_TOOLS = [
      "inputSchema": {"type": "object", "required": ["name"],
                      "properties": dict(ACTOR_ARGS, near_m={"type": "number", "minimum": 0.5, "maximum": 10},
                                         max_frames={"type": "integer", "minimum": 1, "maximum": 120})}},
-    {"name": "face", "description": "Turn Link toward an actor (`id` and `name` from get_world) with light pushes of the left stick, "
-     "until his facing is within 10 degrees (12 pushes of 2 frames at most). `turn` says the pushes, the degrees left "
-     "and how far he stepped.",
-     "inputSchema": {"type": "object", "required": ["name"], "properties": ACTOR_ARGS}},
+    {"name": "face", "description": "Turn Link toward an actor (`id` and `name` from get_world), or toward a point "
+     "(`x` and `z`, no name), with light pushes of the left stick, until his facing is within 10 degrees (12 pushes of "
+     "2 frames at most). `turn` says the pushes, the degrees left and how far he stepped.",
+     "inputSchema": {"type": "object", "properties": dict(ACTOR_ARGS, x={"type": "number"}, z={"type": "number"})}},
     {"name": "attack", "description": "go_to_actor, face it, then press a button (the sword; `button` Y by default: "
      "Longshot's attack button) in rounds until its life is 0 or the frames run out. Returns `result` "
      "(dead, gone, alive, or stopped with `stopped` saying why) and its life before and after. " + HELPER_NOTE,
@@ -673,7 +673,8 @@ PLAYER_TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "flag", "description": "Set a game flag (a GameData flag name or a 0x hash) to a value: a number, "
      "true/false, or an enum value's name. Done inside the held frame; replies with the old value (was). "
-     "It always writes: `value` must be given; to read a flag use `flag_read`.",
+     "It always writes: `value` must be given; to read a flag use `flag_read`. PlayerStatus.Life and MaxLife count "
+     "quarter hearts (12 = 3 hearts).",
      "inputSchema": {"type": "object", "required": ["name", "value"],
                      "properties": {"name": {"type": "string"},
                                     "value": {"type": ["integer", "boolean", "string"]}}}},
@@ -1191,6 +1192,8 @@ class Game:
                 raise ValueError("flag writes: give a value (to read a flag, use flag_read); nothing was written")
             value = args["value"]
             r = c.flag(args["name"], value)
+            if args["name"] == "PlayerStatus.Life" and isinstance(value, (int, float)):
+                r = dict(r, unit="quarter hearts: %g is %g hearts (`setup` `hearts` counts hearts)" % (value, value / 4))
             if args["name"] == "PlayerStatus.Life" and isinstance(value, (int, float)) and value > 1 \
                     and c.state().get("life") == 1:
                 r = dict(r, note=DOWNED_NOTE)
@@ -1238,7 +1241,12 @@ class Game:
             return ph.guard(c, self._actor(args), _word(args, "name"),
                             int(_bounded(args, "frames", 60, 1, ph.MAX_FRAMES)))
         if name == "face":
-            return ph.face(c, self._actor(args), _word(args, "name"))
+            if args.get("x") is None and args.get("z") is None:
+                return ph.face(c, self._actor(args), _word(args, "name"))
+            if args.get("x") is None or args.get("z") is None or args.get("name") or args.get("id"):
+                raise ValueError("face: an actor (`name`), or a point (both `x` and `z`)")
+            t = ph.turn_to(c, float(args["x"]), float(args["z"]))
+            return {"faced": t["turned"], "reason": t["reason"], "turn": t}
         if name == "attack":
             return ph.attack(c, self._actor(args), _button(args), _word(args, "name"),
                              int(_bounded(args, "max_frames", ph.MAX_FRAMES, 1, ph.MAX_FRAMES)))
@@ -1471,12 +1479,28 @@ def session_player_call(session):
     return run
 
 
+def _one_game(session, name, args):
+    """A two-game tool in a session with one game (`live.py attach` of one, `start --only`): `player` defaults to that
+    game, and a tool that needs two says so instead of failing somewhere inside."""
+    games = live.load(os.path.abspath(session)).get("games") or {}
+    tags = [x for x in live.TAGS if x in games]
+    if len(tags) == 1:
+        if name == "compare":
+            raise ValueError("compare needs two games: this session has only game %s (use p1 or p2 `look` / "
+                             "`get_world`, or `live.py attach` both)" % tags[0])
+        need = next((t["inputSchema"].get("required", []) for t in TOOLS if t["name"] == name), [])
+        if "player" in need and args.get("player") is None:
+            return dict(args, player=tags[0])
+    return args
+
+
 def call(session, name, args):
     if name in PLAYER_NAMES and name not in ("checkpoint", "desync_check"):
         return player_tool(session, name, args)
     if str(args.get("player")).lower() in LETTERS:
         args = dict(args, player=LETTERS[str(args["player"]).lower()])
     _refuse_unknown_args(name, args, TOOLS)
+    args = _one_game(session, name, args)
     if name in kit_session.NAMES:
         return _done(kit_session.call(session, name, args, refuse=refuse_face,
                                       player_call=session_player_call(os.path.abspath(session))))

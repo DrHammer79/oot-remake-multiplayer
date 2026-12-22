@@ -282,7 +282,7 @@ def both(d, script=None, a=None, b=None, refuse=None):
         if refuse:
             refuse(text)
         if x not in tags:
-            raise ValueError("game %s is not in this session" % x)
+            raise ValueError("game %s is not in this session (it has %s)" % (x, " and ".join(live.session_tags(s))))
         hookshot.parse("\n".join(p.strip() for p in text.split(";") if p.strip()) + "\n")
     mark(d)
     done = at_once({x: (lambda x=x, t=t: live.do(_Args(session=d, player=x, script=t))) for x, t in scripts.items()})
@@ -312,7 +312,7 @@ def wait(d, player="both", log=None, state=None, fail=None, since=None, hold_s=0
     connect = connect or (lambda x: live.bridge(s, x))
     tags = live.session_tags(s) if player in ("both", "either") else [player]
     if tags[0] not in live.session_tags(s):
-        raise ValueError("game %s is not in this session" % tags[0])
+        raise ValueError("game %s is not in this session (it has %s)" % (tags[0], " and ".join(live.session_tags(s))))
     log_rx, fail_rx = re.compile(log) if log else None, re.compile(fail) if fail else None
     if then:   # (checked before the wait: a bad line must not cost the moment)
         if refuse:
@@ -424,7 +424,7 @@ def _place(v):
 def _port(s, x):
     """The game's play-test port as the session keeps it: never a default one, that could be another run's game."""
     if x not in live.session_tags(s):
-        raise ValueError("game %s is not in this session" % x)
+        raise ValueError("game %s is not in this session (it has %s)" % (x, " and ".join(live.session_tags(s))))
     port = s["games"][x].get("playtest_port")
     if not port:
         raise ValueError("game %s has no play-test bridge port in this session: start it with --playtest, or give the "
