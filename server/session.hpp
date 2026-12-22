@@ -21,6 +21,7 @@
 #include <variant>
 #include <vector>
 
+#include "coop/net/link_end.hpp"
 #include "coop/protocol/codec.hpp"
 #include "boss_parts.hpp"
 #include "coop/protocol/messages.hpp"
@@ -249,6 +250,9 @@ struct SessionConfig {
   bool mods_gate = false;
   std::uint64_t mods_grace_us = 20'000'000;
   std::uint64_t silence_timeout_us = 10'000'000;  // nothing heard from a player
+  // design-player-left-hold-0153: a dropped player's number and Heroes vs Villains place wait this long for its rejoin
+  // (as long as the others' chats wait with "X left"). 0: free at once.
+  std::uint64_t seat_hold_us = net::kSeatHoldMs * 1000;
   // fix-net-stall-drop-0143: the same for a player whose game says it is loading (status::loading): a load may hold
   // its game's network thread, so it gets 30 s (the transport's time-out follows: transport_timeout_ms).
   std::uint64_t silence_loading_timeout_us = 30'000'000;
@@ -1392,6 +1396,7 @@ class Session {
     // Phase 2: 0 at join, raised by its claim (the number its game had in this room) and its ack after the snapshot;
     // joined_us: when it joined, the start of reset_fence_us for loads made before (a guest's game only acks then).
     std::uint32_t load_acked = 0;
+    bool load_resent = false;  // given a load it missed (resync_rejoiner), under a number its snapshot's ack covers too
     std::uint64_t joined_us = 0;
     std::uint32_t resets_in = 0;  // as host: its FLAG_RESETs the server took on this connection (FlagDelta::load)
     // The boss room its game says it is in (BOSS_ROOM; coop_boss.h's index),
@@ -2055,6 +2060,7 @@ class Session {
   void remove_player(ConnectionId id, protocol::LeaveReason reason, std::uint64_t now_us,
                      const std::string& why = {});
   std::optional<ConnectionId> holder_of(const std::string& nickname) const;
+  // `preferred` when free, else the lowest; a held seat's number only when no other is free (the caller ends the hold).
   std::uint8_t free_number(std::uint8_t preferred = 0) const;
   std::uint8_t max_players() const;  // config_.max_players, 1 to kMaxPlayers
 
@@ -2396,7 +2402,23 @@ class Session {
     protocol::RejoinTokenBytes token{};
     std::uint64_t last_heard = 0;
     std::uint64_t in_since = 0;
+    std::uint32_t load_acked = 0;  // the last host load its game said it has; 0: not known
+    // design-player-left-hold-0153: its seat waits for it until then. number 0: no more (back, given away, time over);
+    // the rest of the record stays for a later return. A restarted game has no token: it is known by name, key and
+    // address together (as in admit), and gets the seat only.
+    std::uint8_t number = 0;
+    std::uint64_t until = 0;
+    std::string nickname{};
+    std::optional<protocol::PlayerKey> player_key{};
+    std::optional<std::uint32_t> address{};
   };
+  // The seat kept for this joiner, taken out of its record; 0: none.
+  std::uint8_t take_seat(const Connection& c, const std::string& nickname,
+                         const std::optional<protocol::PlayerKey>& player_key);
+  bool seat_held(std::uint8_t number) const;
+  // The hold on `number` ends without its player: the Heroes vs Villains place goes. Nothing when it is not held.
+  void end_seat_hold(std::uint8_t number, std::uint64_t now_us, const char* why);
+  void end_seat_holds(std::uint64_t now_us);  // the times that are over
   std::vector<Departed> departed_;
   static constexpr std::size_t kMaxDeparted = 64;
   // The host's last save load (its last FLAG_RESET), 0: none this session; and the BOSS_ALIVE that followed it.
@@ -2404,10 +2426,12 @@ class Session {
   std::optional<protocol::BossAlive> last_boss_alive_;
   // The host's last save sent to every guest for its load (SAVE_PART host_load), a kept load's too (row 360).
   std::uint64_t last_host_save_us_ = 0;
-  // A load this close before the player was last heard may still have been lost with its connection: made up too
-  // (all of it is the group's present state, so twice does no harm).
+  // A load this close before the player was last heard may still have been lost with its connection: made up too, unless
+  // its game said it has it (resync_rejoiner, `acked`). All of it is the group's present state.
   static constexpr std::uint64_t kLoadMissedMarginUs = 2'000'000;
-  void resync_rejoiner(ConnectionId id, const Connection& c, std::uint64_t away_since);
+  // `acked`: the last load its old connection said it has; that load is not reset a second time (a reset drops the
+  // count changes its game still owes), the rest of it is still sent.
+  void resync_rejoiner(ConnectionId id, Connection& c, std::uint64_t away_since, std::uint32_t acked);
   void forget_old_password(const protocol::RejoinTokenBytes& token);
   static constexpr std::size_t kMaxWrongGuessAddresses = 4096;
   // Counts a wrong proof from `address`; blocks it at the limit.

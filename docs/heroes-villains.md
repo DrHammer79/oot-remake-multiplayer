@@ -384,6 +384,9 @@ setting:
     (every Villain has used every life);
   - the length runs out with no Hero up, or under *Banish*: Villains win;
   - the host stops it (`/round stop`) or turns Rounds off, or the last Villain leaves the game: no winner.
+  A player whose connection drops keeps their side, lives and respawns for 30 s (their enemy is let go at once) and
+  still counts for the round's end; back in that time they play on, else it is a leave. While they are gone they earn
+  no Malice, their time outside the round's area stands still, and they are no Hero up when the length runs out.
   A round starts only with a Villain in. While it runs nobody changes sides: a pick, or a lowered number of Villains,
   takes effect when it ends.
   At the end, one banner line to all with the winner; every possession is released, downed and spectating Heroes come

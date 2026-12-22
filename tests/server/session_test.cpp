@@ -2275,6 +2275,140 @@ TEST_CASE("rejoin after a drop heard a moment ago and a host load: the load is m
   }
 }
 
+// phase 3: the drop came just after the load, so its game may have it already; the acked number tells.
+TEST_CASE("rejoin just after a host load its game said it has: the load is not reset again, the rest of it is sent") {
+  for (const bool acked : {true, false}) {
+    CAPTURE(acked);
+    Harness h;
+    h.join(1, "Link", kOtherPc);
+    h.join(2, "Zelda", kHomePc);
+    h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+    h.receive(1, BossAlive{0, 0x0003, 0x0003}, kChannelProgress);
+    h.now += 500'000;
+    if (acked) h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);
+    h.session.disconnected(2, h.now, {}, /*drop=*/true);
+    h.now += 500'000;
+    rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+    CHECK(messages_of<FlagReset>(h, 9).size() == (acked ? 0u : 1u));   // (a reset drops the counts it still owes)
+    CHECK(messages_of<BossAlive>(h, 9).size() == 1);
+    CHECK(messages_of<SaveAsk>(h, 1).size() == 1);
+    // Given again, the load has the number the snapshot's ack has too: that ack does not prove it, so it is repeated.
+    h.receive(9, FlagLoad{h.room(), 1}, kChannelProgress);
+    h.session.disconnected(9, h.now, {}, /*drop=*/true);
+    rejoin_on(h, 10, "Zelda", kHomePc, token_of(h, 9));
+    CHECK(messages_of<FlagReset>(h, 10).size() == (acked ? 0u : 1u));
+  }
+}
+
+TEST_CASE("rejoin after a second host load: having the first one does not count for it") {
+  Harness h;
+  h.join(1, "Link", kOtherPc);
+  h.join(2, "Zelda", kHomePc);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+  h.receive(2, FlagLoad{h.room(), 1}, kChannelProgress);
+  h.session.disconnected(2, h.now, {}, /*drop=*/true);
+  h.receive(1, FlagReset{0, {flag(6, 0)}}, kChannelProgress);
+  rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(messages_of<FlagReset>(h, 9).size() == 1);
+}
+
+// design-player-left-hold-0153 phase 3: a dropped player's seat waits 30 s.
+TEST_CASE("seat hold: a third player gets another number, the dropped one comes back to its own") {
+  Harness h;
+  h.join(1, "Link", kOtherPc);
+  h.join(2, "Zelda", kHomePc);
+  h.session.disconnected(2, h.now, {}, /*drop=*/true);
+  h.collect();
+  CHECK(h.session.player_count() == 1);
+  CHECK(h.join(3, "Saria", kOtherPc).player_number == 3);
+  rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(h.session.player_number(9) == std::optional<std::uint8_t>{2});
+  // Taken once: with Zelda gone for good the number is free.
+  h.session.disconnected(9, h.now);
+  h.collect();
+  CHECK(h.join(10, "Ruto", kOtherPc).player_number == 2);
+}
+
+TEST_CASE("seat hold: a leave and a kick keep no seat, nor does seat_hold_us 0") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.session.disconnected(2, h.now);
+  h.collect();
+  CHECK(h.join(3, "Saria").player_number == 2);
+  h.receive(1, LobbyAction{LobbyActionKind::kick, 2}, kChannelSession);
+  CHECK(h.join(4, "Ruto").player_number == 2);
+
+  SessionConfig off;
+  off.seat_hold_us = 0;
+  Harness none(off);
+  none.join(1, "Link");
+  none.join(2, "Zelda");
+  none.session.disconnected(2, none.now, {}, /*drop=*/true);
+  none.collect();
+  CHECK(none.join(3, "Saria").player_number == 2);
+}
+
+TEST_CASE("seat hold: over after 30 s, and a later return still gets the host load it missed") {
+  Harness h;
+  h.join(1, "Link", kOtherPc);
+  h.join(2, "Zelda", kHomePc);
+  h.session.disconnected(2, h.now, {}, /*drop=*/true);
+  h.receive(1, FlagReset{0, {flag(5, 0)}}, kChannelProgress);
+  for (int s = 0; s < 29; ++s) {
+    h.run(1'000'000);
+    h.receive(1, Ping{h.now}, kChannelSession);
+  }
+  CHECK(h.join(3, "Saria", kOtherPc).player_number == 3);
+  h.session.disconnected(3, h.now);
+  h.run(2'000'000);
+  h.receive(1, Ping{h.now}, kChannelSession);
+  CHECK(h.join(4, "Ruto", kOtherPc).player_number == 2);
+  rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(h.session.player_number(9) == std::optional<std::uint8_t>{3});
+  CHECK(messages_of<FlagReset>(h, 9).size() == 1);
+}
+
+TEST_CASE("seat hold: a held seat never makes a game full, the joiner who needs it gets it") {
+  SessionConfig two;
+  two.max_players = 2;
+  Harness h(two);
+  h.join(1, "Link", kOtherPc);
+  h.join(2, "Zelda", kHomePc);
+  h.session.disconnected(2, h.now, {}, /*drop=*/true);
+  h.collect();
+  CHECK(h.join(3, "Saria", kOtherPc).player_number == 2);
+  CHECK(refused_reason(rejoin_on(h, 9, "Zelda", kHomePc, token_of(h, 2))) == RefuseReason::server_full);
+  // Saria's seat now: the old hold's end takes nothing from her.
+  h.session.disconnected(3, h.now);
+  h.collect();
+  rejoin_on(h, 10, "Zelda", kHomePc, token_of(h, 2));
+  CHECK(h.session.player_number(10) == std::optional<std::uint8_t>{2});
+}
+
+TEST_CASE("seat hold: the number a joiner asks for by itself is not enough for a held seat") {
+  Harness h;
+  h.join(1, "Link", kOtherPc);
+  h.join(2, "Zelda", kHomePc);
+  h.session.disconnected(2, h.now, {}, /*drop=*/true);
+  h.collect();
+  h.connect(3, kHomePc);
+  Hello hello = hello_from("Zelda");
+  hello.previous_number = 2;
+  h.receive(3, hello, kChannelSession);
+  CHECK(h.session.player_number(3) == std::optional<std::uint8_t>{3});
+}
+
+TEST_CASE("seat hold: a session that empties keeps no seat") {
+  Harness h;
+  h.join(1, "Link", kOtherPc);
+  h.join(2, "Zelda", kHomePc);
+  h.session.disconnected(1, h.now, {}, /*drop=*/true);
+  h.session.disconnected(2, h.now, {}, /*drop=*/true);
+  h.collect();
+  CHECK(h.join(3, "Saria", kOtherPc).player_number == 1);
+}
+
 TEST_CASE("rejoin after a host load in race mode: each game its own save, nothing made up") {
   Harness h;
   zelda_drops(h);
@@ -10986,6 +11120,27 @@ TEST_CASE("a restarted game takes its old place by its player key: same address,
   CHECK(h.session.stats().rejoin_no_token == 2);  // the 1.5 s twin and the other key (another address is not quiet)
 }
 
+TEST_CASE("seat hold: a restarted game gets its seat by name, key and address, another key does not") {
+  Harness h;
+  REQUIRE_FALSE(join_keyed(h, 1, "Link", 1, 0x0100007F));
+  REQUIRE_FALSE(join_keyed(h, 2, "Zelda", 2, 0x0200000A));
+  h.session.disconnected(2, h.now, {}, /*drop=*/true);
+  h.collect();
+  h.clear();
+  REQUIRE_FALSE(join_keyed(h, 3, "Zelda", 7, 0x0200000A));
+  CHECK(h.session.player_number(3) == std::optional<std::uint8_t>{3});
+  h.session.disconnected(3, h.now);
+  h.collect();
+  h.clear();
+  REQUIRE_FALSE(join_keyed(h, 4, "Zelda", 2, 0x0300000A));   // the key from another PC (a copied kit)
+  CHECK(h.session.player_number(4) == std::optional<std::uint8_t>{3});
+  h.session.disconnected(4, h.now);
+  h.collect();
+  h.clear();
+  REQUIRE_FALSE(join_keyed(h, 5, "zelda", 2, 0x0200000A));
+  CHECK(h.session.player_number(5) == std::optional<std::uint8_t>{2});
+}
+
 TEST_CASE("a live player's key and name stay refused, and rejoin_key_stale_us 0 turns the key takeover off") {
   Harness h;
   REQUIRE_FALSE(join_keyed(h, 1, "Link", 1, 0x0100007F));
@@ -13904,6 +14059,75 @@ TEST_CASE("heroes villains: Ambush protection off, a shorter lock, chasing only,
   const auto got = messages_to<PossessState>(off, 2);
   REQUIRE(got.size() == 1);
   CHECK(got[0].reason == PossessReason::none);
+}
+
+// design-player-left-hold-0153 phase 3.
+TEST_CASE("seat hold, heroes villains: the only Villain drops in a round: back in time still one, else the round ends") {
+  for (const bool returns : {true, false}) {
+    CAPTURE(returns);
+    OwnerHarness h(quiet_config());
+    h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}, {"coop", "hv_rounds", "on"}}}, kChannelSession);
+    h.receive(2, SidePick{1}, kChannelSession);
+    hv_start(h, {1, 2});
+    h.stand(2, 2);
+    h.receive(1, RoundState{RoundPhase::running, RoundWinner::none, RoundGoal::survive, 0, {}}, kChannelSession);
+    REQUIRE(messages_to<RoundState>(h, 2).back().phase == RoundPhase::running);
+    h.receive(2, PossessAsk{0, placed(7), "Enemy_Stalchild", {0, 0, 0}, 12}, kChannelSession);
+    REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+    h.clear();
+    const RejoinTokenBytes token = h.tokens.at(2);
+    h.session.disconnected(2, h.now, {}, /*drop=*/true);
+    h.collect();
+    // The enemy is let go at once; no side is told changed, so nobody reads a line.
+    REQUIRE(messages_to<PossessState>(h, 1).size() == 1);
+    CHECK(messages_to<PossessState>(h, 1)[0].status == PossessStatus::released);
+    CHECK(h.session.object_owner(placed(7)) != owned(2, 1));
+    CHECK(messages_to<SideState>(h, 1).empty());
+    CHECK(messages_to<RoundState>(h, 1).empty());
+    if (!returns) {
+      for (int s = 0; s < 31; ++s) {
+        h.run(kSecond);
+        h.receive(1, Ping{h.now}, kChannelSession);
+        const auto rounds = messages_to<RoundState>(h, 1);
+        const bool ended = !rounds.empty() && rounds.back().phase == RoundPhase::ended;
+        CHECK(ended == (s >= 29));
+      }
+      CHECK(messages_to<RoundState>(h, 1).back().winner == RoundWinner::none);
+      continue;
+    }
+    h.run(9 * kSecond);
+    h.clear();
+    h.connect(9);
+    h.receive(9, RejoinClaim{token}, kChannelSession);
+    h.receive(9, hello_from("Zelda"), kChannelSession);
+    CHECK(h.session.player_number(9) == std::optional<std::uint8_t>{2});
+    const auto sides = messages_to<SideState>(h, 9);
+    REQUIRE(!sides.empty());
+    REQUIRE(sides.back().players.size() == 2);
+    CHECK(sides.back().players[1].side == HvSide::villain);
+    REQUIRE(!messages_to<RoundState>(h, 9).empty());
+    CHECK(messages_to<RoundState>(h, 9).back().phase == RoundPhase::running);
+  }
+}
+
+TEST_CASE("seat hold, heroes villains: a rejoin that replaces its quiet connection keeps the side too") {
+  Harness h;
+  h.join(1, "Link", 0x0200000A);
+  h.join(2, "Zelda", 0x0100007F);
+  h.receive(1, ModSettings{0, {{"coop", "heroes_villains", "on"}}}, kChannelSession);
+  h.receive(2, SidePick{1}, kChannelSession);
+  hv_start(h, {1, 2});
+  h.now += 1'500'000;
+  h.receive(1, Ping{h.now}, kChannelSession);
+  h.clear();
+  h.connect(9, 0x0100007F);
+  h.receive(9, RejoinClaim{h.tokens.at(2)}, kChannelSession);
+  h.receive(9, hello_from("Zelda"), kChannelSession);
+  CHECK(h.session.player_number(9) == std::optional<std::uint8_t>{2});
+  const auto sides = messages_to<SideState>(h, 9);
+  REQUIRE(!sides.empty());
+  REQUIRE(sides.back().players.size() == 2);
+  CHECK(sides.back().players[1].side == HvSide::villain);
 }
 
 TEST_CASE("heroes villains: the automatic difficulty counts the Heroes only") {
