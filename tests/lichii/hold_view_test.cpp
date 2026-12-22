@@ -186,3 +186,31 @@ TEST_CASE("hold view: no view seen before the hold, a dropped one, not a number"
     CHECK(out.replaced);
     CHECK(Same(bad, kPlayer));
 }
+
+TEST_CASE("hold view: no view built for kGapMs, then our hold is gone: let go at once, no tail") {
+    Keeper k;
+    CamView v = kPlayer;
+    Step(k, v, Mode::free, 0);
+    v = kArena;
+    CHECK(Step(k, v, Mode::ours, 16).replaced);
+    SUBCASE("a load: the first view after it is the game's") {
+        v = kArena;
+        const CamView was = v;
+        const Out out = Step(k, v, Mode::free, 16 + kGapMs + 1);
+        CHECK(!out.replaced);
+        CHECK(out.line == Line::off);
+        CHECK(Same(v, was));
+        CHECK(!k.Holding());
+    }
+    SUBCASE("a hitch with our hold still in: the held view goes on") {
+        v = kArena;
+        const Out out = Step(k, v, Mode::ours, 16 + kGapMs + 1);
+        CHECK(out.replaced);
+        CHECK(Same(v, kPlayer));
+    }
+    SUBCASE("a short gap: the tail as always") {
+        v = kArena;
+        const Out out = Step(k, v, Mode::free, 16 + kGapMs);
+        CHECK(out.replaced);
+    }
+}
