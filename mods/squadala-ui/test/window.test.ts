@@ -158,7 +158,7 @@ export default {
 
   "no module answering: the window says co-op is not running in this game, then connects when one comes": async (game, assert) => {
     game.ipc.platform = "windows";
-    game.input.tapKey("F2");
+    game.input.tapKey("F5");
     await game.frames(2);
     assert.ok(game.ui.text().includes("Connecting to co-op..."), "connecting at first");
     await game.frames(80, { dt: 1 });   // (10 rounds of endpoints, one every 2 s or more)
