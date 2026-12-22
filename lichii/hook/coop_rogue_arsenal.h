@@ -42,8 +42,8 @@ enum class Ages : std::uint8_t { child, adult, both };
 //   ring       - evenly round Link, 2 m out, the first one ahead of him
 //   toward_foe - 1 m from Link toward the nearest enemies (else ahead), turned to face it
 //   orbit      - design-trial-cool-abilities-0152 P2 (APPENDED): on a circle round the fire's centre
-//                (CoopRogueEffects::kOrbitM), the k-th of count k / count of a turn on, the first ahead of Link,
-//                turning once every CoopRogueEffects::kOrbitTurnMs; the Runner moves each copy every frame and keeps
+//                (CoopRogueEffects::kOrbitM), the k-th of count k / count of a turn on (CirclePhase),
+//                turning once every CoopRogueEffects::kOrbitTurnMs by the session's clock; the Runner moves each copy every frame and keeps
 //                it while the row is armed (each fire makes the missing ones)
 enum class Aim : std::uint8_t { at_foe, at_link, ring, toward_foe, orbit };
 
@@ -665,7 +665,7 @@ inline constexpr std::array kRows{
         .ward_ms = Levels{1000, 1000, 1250, 1250, 1500}, .caption = "Dodges one hit every {cd}, then a {ward} ward"},
     // boomerang_orbit: the pack's boomerang model (CoopShot_Boomerang: no hit of its own) circling Link; a touch stuns.
     // CHOICE (P2 builder): 0.8 m up (Link's waist; at his feet it would run in the ground), the touch measured from
-    // the ground under it. The model is on our own screen only; the stun is synced as every condition.
+    // the ground under it. Every screen draws it from its owner's picks (CoopRogueEffects::CirclesOf); the stun is synced as every condition.
     Row{.id = "boomerang_orbit", .name = "Boomerang Orbit", .kind = Kind::weapon, .max_level = kMaxLevel,
         .block = Block::make, .thing = "CoopShot_Boomerang", .cooldown_ms = Levels{3000, 2750, 2500, 2250, 2000},
         .count = Levels{1, 1, 2, 2, 3}, .radius_dm = Levels{0, 0, 0, 0, 0}, .pct = Levels{100, 100, 100, 100, 100},
