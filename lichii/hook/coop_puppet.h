@@ -1201,7 +1201,8 @@ public:
     // frame (KeepSlotsSeen). The present thread's readers use this one: slots_ changes under them.
     std::vector<SlotView> SlotsSeen() const;
     // fix-solo-frame-leaked-totals-0153: whether a real Player asked for in this scene may still land with no slot
-    // listing it: a timed-out create still watched, or one no longer watched. A load ends them all. Any thread (the
+    // listing it: a timed-out create still watched, or one no longer watched (a load ends them all), or one asked
+    // for since SlotsSeen's copy was made (the next frame's copy lists it as creating). Any thread (the
     // present thread asks it; the calc thread works it out each frame, LatePlayerNow).
     bool LatePlayerLeft() const { return late_player_left_.load(); }
     // The same: our scene with no session and no extra local players, when nothing calls SetInput any more ("" none

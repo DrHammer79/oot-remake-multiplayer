@@ -3768,6 +3768,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.actor = 0;
     slot.actor_name = target.actor;
     slot.native = CoopNativePlayer::IsPlayerActor(target.actor);
+    if (slot.native) late_player_left_.store(true);  // SlotsSeen lists it from the next frame on: said until then
     slot.native_parked = false;
     slot.native_settling = false;  // row 381: a new actor has not fallen yet
     slot.native_settle_frames = 0;

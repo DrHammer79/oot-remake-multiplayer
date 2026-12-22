@@ -6083,6 +6083,25 @@ TEST_CASE("slots seen: the slots as of the start of the last frame") {
     CHECK(d.SlotsSeen()[0].stray_players.empty());
 }
 
+TEST_CASE("slots seen: a real Player asked for after the copy was made is said by LatePlayerLeft until it is listed") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    // What SoloFrame goes by: with neither, it would end with this copy still to land (reading our pad).
+    const auto creating = [&d] {
+        const auto slots = d.SlotsSeen();
+        return std::any_of(slots.begin(), slots.end(), [](const auto& s) { return s.phase == Phase::creating; });
+    };
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));
+    REQUIRE(Find(Frame(d, g, 0), addr::kCreate) != nullptr);
+    CHECK_FALSE(creating());
+    CHECK(d.LatePlayerLeft());
+    d.SetInput(Wants({}));  // they left at once
+    Frame(d, g, 33);
+    CHECK(creating());
+    CHECK_FALSE(d.LatePlayerLeft());
+}
+
 TEST_CASE("slots seen: read from another thread while the slots change") {
     NativeReset reset;
     Game g;
