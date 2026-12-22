@@ -60,7 +60,12 @@ bool write_file(const fs::path& path, std::span<const std::uint8_t> bytes) {
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    if (!out) return false;
+    out.close();   // (a full disk shows only here for the bytes still buffered: never a cut file renamed over a good one)
+    if (!out) {
+      std::error_code rec;
+      fs::remove(tmp, rec);
+      return false;
+    }
   }
   std::error_code ec;
   fs::rename(tmp, path, ec);
@@ -1256,8 +1261,8 @@ bool write_record_whole(const fs::path& records_dir, const fs::path& path, std::
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    out.close();   // (as write_file: a text this small is written only now)
     if (!out) {
-      out.close();
       fs::remove(tmp, ec);
       return false;
     }
@@ -1568,22 +1573,30 @@ bool store_copy(const fs::path& to, const PackedSlot& copy, const GroupTag& tag,
   return true;
 }
 
-// The slot itself moved into the store (a rename: no room needed). Its tag is written there, or, with no room for that
-// either, the co-op folder's own is moved too (kept_saves then has the save's time from its file). Else all is put back.
+// The slot itself moved into the store (a rename: no room needed), its tag already in it, so a cut never leaves a save
+// there without one. With no room for the tag either, the co-op folder's own goes into the slot (kept_saves then has the
+// save's time from its file). Else all is put back.
 bool store_move(const fs::path& slot, const fs::path& to, const fs::path& coop_dir, const GroupTag& tag, std::string& why) {
   std::error_code ec;
   fs::create_directories(to.parent_path(), ec);
   if (ec) return why += "; the store's folder could not be made: " + ec.message(), false;
   fs::remove_all(to, ec);
   ec.clear();
+  const fs::path own_tag = coop_dir / std::string(kGroupTagFile), tag_file = slot / std::string(kGroupTagFile);
+  const bool written =
+      !g_no_room_for_test.load(std::memory_order_relaxed) && write_record_whole(slot, tag_file, group_tag_text(tag));
+  if (!written) {
+    fs::rename(own_tag, tag_file, ec);
+    if (ec) return why += "; its tag could not be moved: " + ec.message(), false;
+  }
   fs::rename(slot, to, ec);
-  if (ec) return why += "; it could not be moved: " + ec.message(), false;
-  const fs::path tag_file = to / std::string(kGroupTagFile);
-  if (!g_no_room_for_test.load(std::memory_order_relaxed) && write_record_whole(to, tag_file, group_tag_text(tag))) return true;
-  fs::rename(coop_dir / std::string(kGroupTagFile), tag_file, ec);
   if (!ec) return true;
-  why += "; its tag could not be moved: " + ec.message();
-  fs::rename(to, slot, ec);
+  why += "; it could not be moved: " + ec.message();
+  if (written) {
+    fs::remove(tag_file, ec);
+  } else {
+    fs::rename(tag_file, own_tag, ec);
+  }
   return false;
 }
 

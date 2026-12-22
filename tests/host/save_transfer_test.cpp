@@ -2137,6 +2137,17 @@ TEST_CASE("group saves p2: no room for a copy: the slot is moved, or everything 
     CHECK_FALSE(fs::exists(f.coop / "slot_02"));
     CHECK_FALSE(save::load_group_tag(f.coop));
   }
+#ifdef __linux__
+  SUBCASE("a full disk that shows only when the file is closed: the tag is never cut") {
+    // (the temp file is /dev/full: every write to it fails, and a short text's only at the close)
+    const auto tmp = std::string(save::kGroupTagFile) + "." + std::to_string(getpid()) + ".tmp";
+    const auto before = save::load_group_tag(f.coop);
+    REQUIRE(before);
+    fs::create_symlink("/dev/full", f.coop / tmp);
+    CHECK_FALSE(save::mark_group_led(f.coop, 1));
+    CHECK(save::load_group_tag(f.coop) == before);
+  }
+#endif
   SUBCASE("not even moved: held, nothing changed") {
     fs::create_directories(f.store.parent_path());
     { std::ofstream(f.store) << "x"; }   // (a file where the store's folder goes)
@@ -2145,5 +2156,6 @@ TEST_CASE("group saves p2: no room for a copy: the slot is moved, or everything 
     CHECK(kept.held);
     CHECK(save::read_slot(f.coop / "slot_02") == std::optional<save::SaveSlot>(Slot(7)));
     CHECK(save::load_group_tag(f.coop));
+    CHECK_FALSE(fs::exists(f.coop / "slot_02" / std::string(save::kGroupTagFile)));
   }
 }

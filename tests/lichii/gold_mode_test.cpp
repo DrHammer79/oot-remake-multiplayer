@@ -834,6 +834,12 @@ TEST_CASE("rehost-newer-save p2: a slot not there yet is adopted into the playth
     CoopGoldMode::Playthroughs again(dir);
     CHECK(again.OnSlot("slot_12", false) == id);
     std::error_code ec;
+#ifdef __linux__
+    // A full disk that shows only when the file is closed: refused, and the ids noted before stay.
+    fs::create_symlink("/dev/full", dir / "playthroughs.txt.tmp");
+    CHECK_FALSE(again.Adopt("slot_14"));
+    CHECK(CoopGoldMode::Playthroughs(dir).Slots().count("slot_12") == 1);
+#endif
     fs::remove_all(dir, ec);
     // A folder that cannot be written: refused, and not half noted.
     { std::ofstream(dir.string() + "-file") << "x"; }
