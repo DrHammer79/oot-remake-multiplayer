@@ -137,6 +137,7 @@ struct Glue {
     std::uint64_t swing_agains = 0;     // second touches not sent: counted, logged on powers of 2
     // Gap 4 (native hits on the victim). Bit n: n's copy's sword may hit our Link (Frame writes, any thread reads).
     std::atomic<std::uint32_t> blades_open{0};
+    std::atomic<bool> pvp_with_any{false};  // fix-hv-pvp-off-gates-0153: PvpWithAny, set by Frame
     // Under native_mutex: the calc thread's bodies, the Life step's hits (the game thread).
     std::mutex native_mutex;
     std::vector<CoopPvpNative::NativeBody> bodies;
@@ -253,6 +254,10 @@ void NoteLegacyTaken(std::uint8_t number, std::uint8_t cause, std::int32_t amoun
 
 std::uint32_t BladesOpen() {
     return On() ? TheGlue().blades_open.load(std::memory_order_relaxed) : 0u;
+}
+
+bool PvpWithAny() {
+    return On() && TheGlue().pvp_with_any.load(std::memory_order_relaxed);
 }
 
 void SetNativeBodies(std::vector<CoopPvpNative::NativeBody> bodies, std::uint32_t hot) {
@@ -457,6 +462,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     if (session == nullptr) {
         CoopPuppet::SetPvpCopies(0);
         g.blades_open.store(0, std::memory_order_relaxed);
+        g.pvp_with_any.store(false, std::memory_order_relaxed);
         CoopPvpNative::TheCopyGuardFlags().Set(0);
         return;
     }
@@ -564,6 +570,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             status = me->status.value_or(0);
         }
     });
+    // fix-hv-pvp-off-gates-0153: our Link's guard words are read (coop_objects.cpp) while PvP runs with anyone here.
+    g.pvp_with_any.store(CoopHvSide::PvpWithAny(pvp_on, hv, my_side, peers, self, CoopHvSideGame::SideOf),
+                         std::memory_order_relaxed);
     CoopPvp::SeeOurLink(status, server_now_us);  // every frame (gap 10: since when we are up again)
     std::array<Shown, proto::kMaxPlayers + 1> shown{};
     if (server_now_us != 0) {
@@ -650,9 +659,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         CoopFormAnchor::TheNearPlayers().Publish(std::move(near));
     }
     // build-pvp-shield-block-p1: the copies whose shown guard faces our Link now, for the Life step (no flinch there).
+    // fix-hv-pvp-off-gates-0153: wants alone decides (pvp_for: PvP on, or Heroes vs Villains between the sides).
     {
         std::uint32_t guards = 0;
-        for (std::uint8_t n = 1; pvp_on && reading && n <= proto::kMaxPlayers; ++n) {
+        for (std::uint8_t n = 1; reading && n <= proto::kMaxPlayers; ++n) {
             if (n != self && (wants & Bit(n)) != 0 && shown[n].known &&
                 CoopPvpNative::WithholdsFlinch(g.copy_guards, n, shown[n].at_us, reading->position)) {
                 guards |= Bit(n);
@@ -729,7 +739,13 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     const auto dbno = CoopDbno::Shown();
     const bool downed = dbno && dbno->kind == CoopDbno::View::Kind::downed;
     // design-pvp-nut-stun: a stun of our Link ends on PvP off, a scene change, our Link down or lifted, our form on.
-    CoopPvpStunGame::Frame(pvp_on, scene, downed, CoopEnemyFormsGame::OurFormOn(), CoopLiftPlayerGame::Carried(),
+    // fix-hv-pvp-off-gates-0153: PvP off = also no Heroes vs Villains between the sides (every stun, forms too).
+    const auto stun_runs = [&](std::uint8_t by, std::uint8_t on) {
+        return CoopHvSide::StunRuns(pvp_on, hv, by == self ? my_side : CoopHvSideGame::SideOf(by),
+                                    on == self ? my_side : CoopHvSideGame::SideOf(on));
+    };
+    CoopPvpStunGame::Frame([&](std::uint8_t a) { return stun_runs(a, self); }, pvp_on || hv.on, scene, downed,
+                           CoopEnemyFormsGame::OurFormOn(), CoopLiftPlayerGame::Carried(),
                            reading && reading->animation
                                ? std::optional<std::string_view>(reading->animation->name)
                                : std::nullopt);
@@ -1117,13 +1133,17 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             }
         }
         // design-pvp-nut-stun phase 3: the stun look on our copy of the victim (attacker's and third games)
+        // (fix-hv-pvp-off-gates-0153: started only where the victim's game holds them, StunRuns)
+        const bool stun_look = stun_runs(r.attacker, r.player_number);
         switch (CoopPvpNative::CopyStunOf(r, self)) {
         case CoopPvpNative::CopyStunLook::start:
+            if (!stun_look) break;
             CoopPvpStunGame::CopyLook(r.player_number, true);
             LOG_INFO(Core, "coop: pvp stun: P{} was stunned by P{}'s nut (strike {}): stun look on our copy {} ms",
                      r.player_number, r.attacker, r.seq, CoopPvpStun::kStunMs);
             break;
         case CoopPvpNative::CopyStunLook::start_on_pose:
+            if (!stun_look) break;
             CoopPvpStunGame::CopyLook(r.player_number, true, true);  // F1: only while the copy shows the stun pose
             LOG_INFO(Core, "coop: pvp stun: P{} was stunned by P{}'s boomerang (strike {}): stun look on our copy "
                            "(on its pose, up to {} ms)", r.player_number, r.attacker, r.seq, CoopPvpStun::kStunMs);
@@ -1132,7 +1152,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             CoopPvpStunGame::CopyLook(r.player_number, false);
             break;
         case CoopPvpNative::CopyStunLook::none:
-            if (g.hook_stuns.Taken(r, self)) {
+            if (g.hook_stuns.Taken(r, self) && stun_look) {
                 CoopPvpStunGame::CopyLook(r.player_number, true);  // F2: our hook's stun, taken
                 LOG_INFO(Core, "coop: pvp stun: P{} was stunned by our hook (strike {}): stun look on our copy {} ms",
                          r.player_number, r.seq, CoopPvpStun::kStunMs);

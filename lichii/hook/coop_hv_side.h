@@ -101,6 +101,16 @@ bool PvpWith(const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, c
 // (Row 4 R4 2026-12-09: with /pvp off a Hero's sword on a Villain's form copy was dropped as "PvP off").
 bool PvpFor(bool pvp_on, const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, coop::protocol::HvSide other);
 
+// fix-hv-pvp-off-gates-0153: PvpFor with anyone: PVP_MODE, or the mode's sides with one of the players in `players`
+// (bit n = player n; `self` never counts). For what is read for all of them at once (our Link's guard words).
+bool PvpWithAny(bool pvp_on, const coop::protocol::HvSettings& s, coop::protocol::HvSide mine, std::uint32_t players,
+                std::uint8_t self, const std::function<coop::protocol::HvSide(std::uint8_t)>& side_of);
+
+// fix-hv-pvp-off-gates-0153: whether a stun by a player of side `by` holds one of side `on` (a nut, a hook, a boomerang,
+// a possessed enemy's scream, ice or fire; a Link or a possessed enemy held): PVP_MODE, or the mode between the sides.
+// Never inside a side with PVP_MODE off, friendly fire or not (that is for hits).
+bool StunRuns(bool pvp_on, const coop::protocol::HvSettings& s, coop::protocol::HvSide by, coop::protocol::HvSide on);
+
 // Whether an enemy form played on this game (`mine`) aims its moves at `other`'s body with no lock-on (Row 4
 // 2026-12-09, ef::NearestFoe): with the mode on, only at the other side (never a teammate); off, at any player only
 // with the session's PvP on (`pvp_on`): plain co-op forms never aim at a teammate.

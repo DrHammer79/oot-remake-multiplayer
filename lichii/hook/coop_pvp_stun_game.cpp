@@ -251,22 +251,22 @@ bool Struck() {
     return ended;
 }
 
-void Frame(bool pvp_on, const std::optional<std::string>& scene, bool downed, bool form_on, bool carried,
-           std::optional<std::string_view> anim) {
+void Frame(const std::function<bool(std::uint8_t)>& runs, bool looks, const std::optional<std::string>& scene,
+           bool downed, bool form_on, bool carried, std::optional<std::string_view> anim) {
     State& s = S();
     if (!s.on.load(std::memory_order_acquire) && !s.looks_any.load(std::memory_order_acquire)) {
         return;
     }
     std::lock_guard lock(s.mutex);
     const std::uint64_t now = SteadyMs();
-    if (!pvp_on) {
+    if (!looks) {
         s.stuns.EndAll();  // phase 3: no stun look on anyone's copy with PvP off (each gets its 0 at the next Next)
     }
     if (s.round.On()) {
         if (!s.scene) {
             s.scene = scene;  // the round's scene: the first frame after its start
         }
-        if (!pvp_on) {
+        if (!runs(s.round.attacker())) {
             s.round.Stop(CoopPvpStun::End::pvp_off, now);
         } else if (downed) {
             s.round.Stop(CoopPvpStun::End::down, now);
