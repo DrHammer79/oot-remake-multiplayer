@@ -186,7 +186,7 @@ struct Seen {
     // The final rally volley (CoopBossRally::Rally::DoneMask): for a boss of ours, who has sent a ball back (component
     // 43). nullopt: nobody.
     std::optional<std::uint16_t> rally_done{};
-    // Its volley when it is split: the round's players and count (component 45). nullopt: not split, no round yet.
+    // Its volley when it is split: the round's players and count (component 46). nullopt: not split, no round yet.
     std::optional<coop::protocol::RallyRound> rally_round{};
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
     // checked near the boss): sent with our DAMAGE so the owner's replay lands there (boss-intro).
@@ -2184,7 +2184,7 @@ public:
     struct RallyDone {
         std::uint64_t address = 0;
         std::uint16_t done = 0;
-        coop::protocol::RallyRound round{};  // component 45 (none: not split)
+        coop::protocol::RallyRound round{};  // component 46 (none: not split)
     };
     std::vector<RallyDone> RallyDoneIn() const;
     // The bodies that came with a copy's owner's calls, its newest few (nullptr: none).
@@ -2361,8 +2361,8 @@ private:
         // with no new hit record of ours are the condition's own ticks, not hits (StatusTicks).
         bool status_worn = false;
         std::optional<std::uint16_t> rally_done;     // component 44: ours, as last read
-        std::optional<coop::protocol::RallyRound> rally_round;  // component 45: ours, as last read
-        coop::protocol::RallyRound rally_round_in;              // component 45: a copy's, the owner's newest
+        std::optional<coop::protocol::RallyRound> rally_round;  // component 46: ours, as last read
+        coop::protocol::RallyRound rally_round_in;              // component 46: a copy's, the owner's newest
         std::optional<std::uint16_t> rally_done_in;  // component 44: a copy's, the owner's newest (none yet: nullopt)
         std::optional<coop::protocol::BossShooterCalls> shooter_in;  // rows 222, 286: a copy's, the owner's latest
         std::optional<coop::protocol::KeyedValues> brain;       // row 149: ours, as last read

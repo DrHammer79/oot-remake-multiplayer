@@ -172,7 +172,7 @@ except the split shots below.
   - **On or off:** `CoopBossDown::TheFights()` says for each fight, read once at its start, whether it has the
     multiplayer changes (this limit, the random target of the balls, the final volley at everyone; Ganondorf's too).
     Off: the ball goes back at whoever returned it, no return is held and a down has no limit. The session's option
-    for it follows (`ChangesWanted`); until then it is on. The copies and a new owner take the owner's answer (component 45, bit 1).
+    for it follows (`ChangesWanted`); until then it is on. The copies and a new owner take the owner's answer (component 46, bit 1).
   - **A ball for each player at the same moment** (asked for). His Shooter keeps one light ball per game, so each game
     flies its own: the owner's boss shoots at its own Link, and every copy makes that shot at its own Link
     (`CoopBossShooter::Table::SetSplit`). Each player sees the one ball that flies at them.
@@ -184,7 +184,7 @@ except the split shots below.
     again. Phantom Ganon goes straight on; Ganondorf laughs first.
   - **Who is waited for:** the players in the room who are up when the volley is shot. Down, gone, kicked or
     disconnected: not waited for. There is no rule for a player who stands still: the round repeats until they return
-    theirs, and the host can kick. A new owner goes on with the round (components 44 `rally_done`, 45 `rally_round`).
+    theirs, and the host can kick. A new owner goes on with the round (components 44 `rally_done`, 46 `rally_round`).
     Alone, or with co-op idle: the original fight. Not proven in game yet.
   - **Heroes vs Villains:** a Villain is never waited for and never a ball's target, also when the Villain's game owns
     him. When no Hero is up there, his own AI picks.

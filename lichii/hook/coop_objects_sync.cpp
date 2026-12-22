@@ -2868,7 +2868,7 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
         state.rally_done = o.rally_done;  // the final rally volley (component 44)
     }
     if (o.rally_round) {
-        state.rally_round = o.rally_round;  // its split round (component 45)
+        state.rally_round = o.rally_round;  // its split round (component 46)
     }
     if (o.no_hit) {
         // design-boss-owner-model-0144 P2: closed and open both (a copy opens with its owner; an older build skips it)

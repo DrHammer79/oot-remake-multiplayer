@@ -136,7 +136,7 @@ public:
     // Who returned one in the final volley, as component 44 says it (bit n - 1: player n; `self` is our number).
     // nullopt: nobody.
     std::optional<std::uint16_t> DoneMask(std::string_view boss, std::uint8_t self) const;
-    // The round's players the same way (0: no round) and how often a round started again (component 45).
+    // The round's players the same way (0: no round) and how often a round started again (component 46).
     std::uint16_t RoundMask(std::string_view boss, std::uint8_t self) const;
     std::uint8_t Again(std::string_view boss) const;
     // The same from another game that owns `boss`. Handed to us: a round everyone has returned one in is completed; any

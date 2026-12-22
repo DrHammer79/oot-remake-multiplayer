@@ -102,10 +102,10 @@ enum class ObjectComponent : std::uint16_t {
   // length (no version change).
   rally_done = 44,
   // That volley's round (ObjectState::rally_round): whether every game flies its own ball. Older builds skip it.
-  rally_round = 45,
+  rally_round = 46,
 };
 
-// Component 45: the round of a boss's final rally volley, from his owner (4 bytes: flags, players, again).
+// Component 46: the round of a boss's final rally volley, from his owner (4 bytes: flags, players, again).
 struct RallyRound {
   static constexpr std::uint8_t kSplit = 1;  // flags: every game flies its own ball at its own Link
   static constexpr std::uint8_t kPlain = 2;  // flags: this fight has none of the multiplayer changes
@@ -554,7 +554,7 @@ struct ObjectState {
   std::optional<std::uint8_t> guard{};              // design-boss-owner-model-0144 P2: object_guard bits (38)
   std::optional<BossShooterBodies> shooter_body{};  // design-ganon-copy-shots-0144: the shooter calls' bodies (39)
   std::optional<std::uint16_t> rally_done{};        // the final rally volley: bit n - 1 player n returned a ball (44)
-  std::optional<RallyRound> rally_round{};          // that volley's round (45)
+  std::optional<RallyRound> rally_round{};          // that volley's round (46)
   std::optional<std::uint8_t> shot_look{};          // design-trial-weapon-looks-0144 P5: its Trial look bits (40)
   std::optional<std::vector<std::uint8_t>> anim_plays{};  // design-boss-copy-smooth-0151 S1: play count per slot (41)
   std::optional<std::uint32_t> actor{};              // fix-brain-root-null-c9a58-0152: a placed enemy's ActorKind (43)
@@ -728,7 +728,7 @@ enum class DamageCause : std::uint8_t {
   area_burn = 16,
   area_freeze = 17,
   area_stun = 18,
-  // The final rally volley (component 45): the sender's own ball ended without its Link sending it back. Amount 0;
+  // The final rally volley (component 46): the sender's own ball ended without its Link sending it back. Amount 0;
   // Damage::rally names the ball as rally_return does, and the server relays it the same way. The owner's game starts
   // the round again for everyone.
   rally_miss = 19,

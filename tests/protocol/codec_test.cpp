@@ -5552,8 +5552,8 @@ TEST_CASE("object samples carry who has returned a ball in a boss's final volley
   CHECK_FALSE(std::get<ObjectSample>(back).state.rally_done);
 }
 
-TEST_CASE("the final volley's round rides component 45, a missed ball DAMAGE rally_miss") {
-  CHECK(static_cast<int>(ObjectComponent::rally_round) == 45);
+TEST_CASE("the final volley's round rides component 46, a missed ball DAMAGE rally_miss") {
+  CHECK(static_cast<int>(ObjectComponent::rally_round) == 46);
   ObjectSample s{0, test::kPlacedId, 3, {}};
   s.state.time = {100, 1};
   s.state.rally_done = std::uint16_t{0x0001};
