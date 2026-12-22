@@ -47,6 +47,9 @@ struct Row {
     std::string_view scene;
     Vec3 asker;              // that actor's place (Banc)
     std::uint32_t done;      // the saved flag that ends the scene's areas (NOT always its own played flag)
+    // Its areas go by the live quest step instead, which our game gets up to a second after `done` and only outside
+    // events (CoopQuest::Challenges): once another player's game played it here, ours stays refused past `done` too.
+    bool by_step = false;
 };
 std::span<const Row> Rows();
 // The row of a request's name (the bare setting or its path), or null.
@@ -79,7 +82,7 @@ public:
     bool Gate(std::string_view request, std::uint64_t now_us);
     // The hook's frame. `flag`: a saved Bool of our game, if read.
     Step Tick(const Frame& frame, const std::function<std::optional<bool>(std::uint32_t)>& flag);
-    // A save loads: the held asks were at our Link's old place.
+    // A save loads: the held asks were at our Link's old place, and its story may be before the scene.
     void Loaded();
     // The session begins or ends.
     void Forget();
@@ -115,6 +118,7 @@ private:
     std::map<std::pair<std::uint8_t, std::size_t>, Hold> holds_;  // (player, row)
     std::map<std::size_t, Refused> refused_;                      // by row
     std::map<std::size_t, bool> done_;                            // by row, as last read
+    std::map<std::size_t, bool> played_here_;  // by_step rows heard since our Link came to this scene; true: refusal said
     std::optional<Ours> ours_;
     std::string scene_;
     std::optional<Vec3> link_;
