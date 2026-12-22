@@ -189,7 +189,7 @@ constexpr std::array kFireRules{
     Rule{kSariaSongLearnt, kSariaMelodyPlay, "Saria's Song learnt (Dm_MelodyGet_Saria)", 0, 0, 14},
 };
 
-// Mid-bosses (the #241 shape, for a quest step): a mid-boss's death moves an
+// Mid-bosses (the #241 shape, for a quest step): a mid-boss's death moves a
 // quest in the dying game only, while its death record is shared (SageOfWater
 // and SageOfSpirit were each game's own then; coop_quests.cpp shares both since
 // fix-quests-sage-sync, but not the steps while a fight runs). Dark
