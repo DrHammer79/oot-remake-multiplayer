@@ -488,6 +488,11 @@ CoopPauseMenu::Session SessionNow() {
         s.no_code = st.no_invite != 0;
         s.code_done = st.invite_done != 0 || s.no_code;
         // (the Host page's Join password row, shown on A, and its Let in and Refuse rows; the password is never logged)
+        if (st.state == HOS_COOP_HOSTING) {
+            CoopSave::NewerSave newer = CoopSave::NewerSaveOffer();   // (design-rehost-newer-save-0153)
+            s.newer_save = std::move(newer.id);
+            s.newer_save_help = std::move(newer.help);
+        }
         if (st.state == HOS_COOP_HOSTING) s.password.assign(st.password, strnlen(st.password, sizeof st.password));
         s.asking = Asking();
     } else {
@@ -2016,6 +2021,9 @@ void Act(const Request& r) {
     case Request::Kind::kResync:   // (G2b) a guest's Resync from host: the host's save again (the chat says how it goes)
         // (row 620: the note only when the ask was taken; otherwise the chat says why, with no claim it was asked)
         if (CoopSave::RequestResync()) g_menu.SetNote({"Asked the host for their save again."});
+        break;
+    case Request::Kind::kNewerSave:   // "take <id>" / "keep <id>" (the chat says what follows)
+        if (r.text.size() > 5) CoopSave::AnswerNewerSave(r.text.substr(5), r.text.starts_with("take "));
         break;
     case Request::Kind::kTrialStart:   // design-rogue-core P1b: the module says each step in the chat
         CoopRogueModule::MenuStart();

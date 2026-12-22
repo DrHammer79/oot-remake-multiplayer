@@ -209,8 +209,17 @@ std::string Playthroughs::OnSlot(const std::string& slot, bool by_write) {
     return current_;
 }
 
-void Playthroughs::Save() const {
-    if (dir_.empty()) return;
+bool Playthroughs::Adopt(const std::string& slot) {
+    if (current_.empty() || slot.empty() || slot.find('\n') != std::string::npos) return false;
+    const auto before = slots_;
+    slots_[slot] = current_;
+    if (Save()) return true;
+    slots_ = before;
+    return false;
+}
+
+bool Playthroughs::Save() const {
+    if (dir_.empty()) return true;
     std::string text = "oot-coop playthroughs 1\n";
     for (const auto& [slot, id] : slots_) text += "slot " + id + " " + slot + "\n";
     std::error_code ec;
@@ -221,10 +230,12 @@ void Playthroughs::Save() const {
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
-        if (!out) return;
+        if (!out) return false;
     }
     std::filesystem::rename(tmp, to, ec);
-    if (ec) std::filesystem::remove(tmp, ec);
+    if (!ec) return true;
+    std::filesystem::remove(tmp, ec);
+    return false;
 }
 
 void SetOwnKey(const std::array<std::uint8_t, 16>& player_key) {
