@@ -8,11 +8,12 @@
 #include <string>
 #include <vector>
 
+#include "coop/net/link_end.hpp"
 #include "coop/protocol/messages/session.hpp"
 
 namespace CoopLeftHold {
 
-inline constexpr std::uint64_t kHoldMs = 30'000;
+inline constexpr std::uint64_t kHoldMs = coop::net::kSeatHoldMs;   // (as long as the server keeps their seat)
 
 class LeftHold {
 public:
