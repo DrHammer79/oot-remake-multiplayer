@@ -671,8 +671,9 @@ PLAYER_TOOLS = [
      "title: `relaunch`). Needs a test run with cheats, as `warp` does.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "flag", "description": "Set a game flag (a GameData flag name or a 0x hash) to a value: a number, "
-     "true/false, or an enum value's name. Done inside the held frame; replies with the old value (was).",
-     "inputSchema": {"type": "object", "required": ["name"],
+     "true/false, or an enum value's name. Done inside the held frame; replies with the old value (was). "
+     "It always writes: `value` must be given; to read a flag use `flag_read`.",
+     "inputSchema": {"type": "object", "required": ["name", "value"],
                      "properties": {"name": {"type": "string"},
                                     "value": {"type": ["integer", "boolean", "string"]}}}},
     {"name": "flag_read", "description": "Read one game flag (a GameData flag name, a 0x hash or key64:0xKEY); "
@@ -1185,7 +1186,9 @@ class Game:
                     e.args = ("%s\n%s" % (e, scene_names.warp_hint(args["scene"])),)
                 raise
         if name == "flag":
-            value = args.get("value", 1)
+            if args.get("value") is None:
+                raise ValueError("flag writes: give a value (to read a flag, use flag_read); nothing was written")
+            value = args["value"]
             r = c.flag(args["name"], value)
             if args["name"] == "PlayerStatus.Life" and isinstance(value, (int, float)) and value > 1 \
                     and c.state().get("life") == 1:
