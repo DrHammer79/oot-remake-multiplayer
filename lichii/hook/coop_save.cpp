@@ -2222,7 +2222,10 @@ void NewGameInGroupLocked() {
         return;
     }
     if (std::exchange(g_group_new_game, true)) return;
-    KeepGroupLocked(dir);
+    if (!KeepGroupLocked(dir)) {   // (a full disk: the tag stays, so the next join tries to keep the newer save again)
+        Say("There is no room to keep your newer save of this game. Free some disk space before you play on.");
+        return;
+    }
     save::drop_group_tag(dir);
     g_held_tag.reset();
 }
