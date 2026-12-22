@@ -244,7 +244,9 @@ class Client:
         return self.request("act", lines=line)
 
     def dump(self, tag):
-        return self.request("dump", tag=tag)
+        """Every game on one PC writes its dumps into ONE folder, so the file is named for this game's port too: two
+        games asked for one tag at once wrote one file over the other ("Extra data: line 2 column 1")."""
+        return self.request("dump", tag="%s_%d" % (tag[:58], self.port))
 
     def world(self):
         """The whole world list (up to 200 actors, `state` shows only the nearest 40 known kinds): the bridge's `dump`

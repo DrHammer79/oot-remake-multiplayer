@@ -76,9 +76,16 @@ TOOLS = [
      "each game under a tag (letters, digits, - and _). Take one after every action that should sync, then run "
      "desync_check; open the shots for anything visible (flags alone are no proof of what a player sees).",
      "inputSchema": {"type": "object", "required": ["tag"], "properties": {"tag": {"type": "string"}}}},
-    {"name": "desync_check", "description": "Compare every checkpoint of the session: the first tag where the two "
-     "games' shared flags differ, and which flags.",
-     "inputSchema": {"type": "object", "properties": {"all": {"type": "boolean"}}}},
+    {"name": "desync_check", "description": "Compare every checkpoint of the session, `both checkpoint` and the p1/p2 "
+     "`checkpoint` (the same tag in both games): the first tag where the two games' shared flags differ, and which "
+     "flags.",
+     "inputSchema": {"type": "object", "properties": {"all": {"type": "boolean"}, "flags_only": {"type": "boolean"}}}},
+    {"name": "check_logs", "description": "Each game's new flagged co-op log lines (the p1/p2 check_logs): `games` by "
+     "player, or one with `player`. Every other p1/p2 tool also answers here with a `player` (get_state, log, "
+     "session_status, setup, preset and step also without one: both games).",
+     "inputSchema": {"type": "object", "properties": {"player": {"type": "string", "enum": ["p1", "p2", "A", "B"]},
+                                                      "since": {"type": "string", "enum": ["last_check", "boot"]},
+                                                      "names": {"type": "array", "items": {"type": "string"}}}}},
     {"name": "quit_game", "description": "Close one game in the middle of the session (asked to quit, or `kill`: at "
      "once, as a crash ends it). A planned exit: the session goes on (live.py quit).",
      "inputSchema": {"type": "object", "required": ["player"],
@@ -712,7 +719,11 @@ class Game:
         self.check_offset = None   # where check_logs read to (None: from the boot)
         self.alive = live.lanes.hs.pid_alive   # (a test gives its own)
         # the last looks (get_state `since`); ids start at 100000 x the player's number, so p1's id means nothing to p2
-        self.history = kit_tools.StateHistory(start=pc.player_index(self.player) * 100000 + 1)
+        self.fresh = fresh or not log_dir
+        self.history = kit_tools.StateHistory(None if self.fresh else self._memory_file("state-ids"),
+                                              start=pc.player_index(self.player) * 100000 + 1)
+        if not self.fresh:
+            self._recall()
 
     def log_lines(self, match=None):
         """The game's new co-op log lines since the last call (live.py's session log: p1 = A, p2 = B)."""
@@ -787,6 +798,50 @@ class Game:
         return out
 
     def call(self, name, args):
+        """One tool. A server started for each call (--keep-setup) keeps where this game's logs were read to, its looks
+        and a route being recorded in the log folder."""
+        if name not in PLAYER_NAMES and name in SESSION_TOOLS:   # (a `both` tool asked of one game)
+            if not self.session:
+                raise ValueError("%s needs --session (games from live.py start)" % name)
+            args = dict(args)
+            if "player" in SESSION_TOOLS[name]["inputSchema"].get("properties", {}) and "player" not in args:
+                args["player"] = "p%d" % pc.player_index(self.player)
+            return call(self.session, name, args)
+        try:
+            return self._one(name, args)
+        finally:
+            self._keep()
+
+    def _memory_file(self, what):
+        return os.path.join(self.log_dir, "%s-%s.json" % (what, self.player))
+
+    def _recall(self):
+        try:
+            with open(self._memory_file("server"), encoding="utf-8") as f:
+                got = json.load(f)
+        except (OSError, ValueError):
+            return
+        self.offsets, self.check_offset = got.get("offsets"), got.get("check_offset")
+        self.match_offsets, self.last_look = got.get("match_offsets") or {}, got.get("last_look")
+        if got.get("route"):
+            self.recorder = kit_route.Recorder(got["route"]["scene"])
+            self.recorder.points = [tuple(p) for p in got["route"]["points"]]
+
+    def _keep(self):
+        if self.fresh:
+            return
+        r = self.recorder
+        data = {"offsets": self.offsets, "check_offset": self.check_offset, "match_offsets": self.match_offsets,
+                "last_look": self.last_look, "route": {"scene": r.scene, "points": r.points} if r else None}
+        try:
+            os.makedirs(self.log_dir, exist_ok=True)
+            text = json.dumps(data)
+            with open(self._memory_file("server"), "w", encoding="utf-8") as f:
+                f.write(text)
+        except (OSError, TypeError, ValueError):
+            pass   # (the next call starts from the boot, as a new server does)
+
+    def _one(self, name, args):
         _refuse_unknown_args(name, args)
         if name == "session_status":
             return self.session_status()   # (also for an ended session; never counts as a tester command)
@@ -1083,8 +1138,8 @@ class Game:
             return pc.checkpoint(c, self.log_dir, self.player, args["tag"])
         if name == "desync_check":
             buf = io.StringIO()
-            code = desync_check.check_clients(self.log_dir, bool(args.get("all")),
-                                              out=lambda s: buf.write(s + "\n"), flags_only=bool(args.get("flags_only")))
+            code = desync_check.check_any(self.log_dir, bool(args.get("all")),
+                                          out=lambda s: buf.write(s + "\n"), flags_only=bool(args.get("flags_only")))
             return {"result": desync_check.RESULTS[code], "report": buf.getvalue()}
         if name == "log":
             return self.log_lines(args.get("match"))
@@ -1122,7 +1177,36 @@ def _refuse_unknown_args(name, args, tools=None):
             return
 
 
-BOTH_TOOLS = frozenset(("get_state", "step", "setup", "preset", "save_point", "load_point"))   # with no `player`: both games
+BOTH_TOOLS = frozenset(("get_state", "step", "setup", "preset", "save_point", "load_point",   # with no `player`: both games
+                        "check_logs", "log", "session_status", "screenshot"))
+PLAYER_NAMES = frozenset(t["name"] for t in PLAYER_TOOLS)
+SESSION_TOOLS = {t["name"]: t for t in TOOLS}
+LETTERS = {"p1": "A", "p2": "B", "a": "A", "b": "B"}   # (the session tools say A and B, the player tools p1 and p2)
+
+
+def player_tool(session, name, args):
+    """A p1/p2 tool asked of `both`: of `player`'s game, or of both for a tool that has no one game."""
+    d = os.path.abspath(session)
+    p = args.get("player")
+    rest = {k: v for k, v in args.items() if k != "player"}
+    if p is not None:
+        x = LETTERS.get(str(p).lower())
+        if not x:
+            raise ValueError("player: p1 or p2 (A or B)")
+        p = "p%d" % (live.TAGS.index(x) + 1)
+    if name not in ("check_logs", "session_status"):
+        return session_player_call(d)(p, name, rest)
+    # these two read files only: they answer after the games are gone too
+    games = live.load(d).get("games") or {}
+    out = {}
+    for x in [live.TAGS[pc.player_index(p) - 1]] if p else [x for x in live.TAGS if x in games]:
+        q = "p%d" % (live.TAGS.index(x) + 1)
+        g = Game(q, pc.Client((games.get(x) or {}).get("playtest_port") or pc.port_for(q)), d, d, fresh=False)
+        try:
+            out[q] = g.call(name, dict(rest))
+        finally:
+            g.client.close()
+    return out[p] if p else {"games": out}
 ALWAYS_BOTH = frozenset(("pause", "resume"))    # both games always: one running free would leave the other behind
 IN_STEP = (" Both games run the same frames: every frame this player's game runs, the other game runs too (walks, "
            "presses and steps as they happen; a warp's or a test line's frames right after it). `player` is the game. ")
@@ -1237,6 +1321,10 @@ def session_player_call(session):
 
 
 def call(session, name, args):
+    if name in PLAYER_NAMES and name not in ("checkpoint", "desync_check"):
+        return player_tool(session, name, args)
+    if str(args.get("player")).lower() in LETTERS:
+        args = dict(args, player=LETTERS[str(args["player"]).lower()])
     _refuse_unknown_args(name, args, TOOLS)
     if name in kit_session.NAMES:
         return _done(kit_session.call(session, name, args, refuse=refuse_face,
@@ -1252,8 +1340,8 @@ def call(session, name, args):
         return live.checkpoint(Args(session=session, tag=args["tag"]))
     if name == "desync_check":
         buf = io.StringIO()
-        code = desync_check.check(session, bool(args.get("all")), out=lambda s: buf.write(s + "\n"))
-        return {"result": ["agree", "desync", "nothing to compare", "incomplete"][code], "report": buf.getvalue()}
+        code = desync_check.check_any(session, bool(args.get("all")), out=lambda s: buf.write(s + "\n"))
+        return {"result": desync_check.RESULTS[code], "report": buf.getvalue()}
     if name == "quit_game":
         return _done(live.quit_one(Args(session=session, player=args["player"], kill=bool(args.get("kill")))))
     if name == "server":

@@ -512,7 +512,7 @@ class PlayerServer(unittest.TestCase):
         self.assertEqual((r["matched"], r["of"], r["truncated"]), (4, 4, False))
         self.assertEqual([a["id"] for a in r["actors"]], [4, 3, 5, 7])           # nearest first
         self.assertEqual(self.games["p1"].log[-1]["cmd"], "dump")                  # the full list comes from a dump
-        self.assertEqual(self.games["p1"].log[-1]["tag"], pc.WORLD_TAG)
+        self.assertEqual(self.games["p1"].log[-1]["tag"], "%s_%d" % (pc.WORLD_TAG, self.games["p1"].port))
         r = self.call("p1", "get_world", kind="enemy", within_m=10)
         self.assertEqual([a["id"] for a in r["actors"]], [4, 3])
         self.assertEqual(r["matched"], 2)
@@ -1856,6 +1856,57 @@ class ReviveButton(unittest.TestCase):
         self.assertEqual(bit.group(1).upper(), pc.REVIVE_BUTTON)
         self.assertEqual(name.group(1), pc.REVIVE_BUTTON)
         self.assertIn(pc.REVIVE_BUTTON, pc.BUTTONS)
+
+class OneFolder(unittest.TestCase):
+    """Two games of one PC: one dump folder, one session folder."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        self.games = {p: FakeGame(dump_dir=self.d) for p in ("p1", "p2")}
+        self.logs = {x: os.path.join(self.d, "game-out-%s.txt" % x) for x in live.TAGS}
+        for path in self.logs.values():
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("coop: warp refused: no\n")
+        live.save(self.d, {"started": time.time(), "offsets": {}, "games": {
+            x: {"log": self.logs[x], "playtest_port": self.games[p].port}
+            for x, p in (("A", "p1"), ("B", "p2"))}})
+
+    def tearDown(self):
+        for g in self.games.values():
+            g.close()
+        self.tmp.cleanup()
+
+    def server(self, p, **kw):
+        t = mcp_playtest.Game(p, pc.Client(self.games[p].port), self.d, **kw)
+        self.addCleanup(t.client.close)
+        return t
+
+    def test_one_tag_asked_of_both_games_is_two_files_and_either_desync_check_reads_them(self):
+        a, b = self.server("p1"), self.server("p2")
+        a.call("checkpoint", {"tag": "t"})
+        b.call("checkpoint", {"tag": "t"})
+        dumps = {g.log[-1]["tag"] for g in self.games.values()}
+        self.assertEqual(len(dumps), 2)
+        self.assertEqual(mcp_playtest.call(self.d, "desync_check", {})["result"], "agree")
+        self.games["p2"].flags["F1"] = 1
+        a.call("checkpoint", {"tag": "u"})
+        b.call("checkpoint", {"tag": "u"})
+        self.assertEqual(mcp_playtest.call(self.d, "desync_check", {})["result"], "desync")
+
+    def test_both_answers_player_tools(self):
+        both = mcp_playtest.call(self.d, "check_logs", {})["games"]
+        self.assertEqual({p: r["flagged"] for p, r in both.items()}, {"p1": 1, "p2": 1})
+        r = mcp_playtest.call(self.d, "check_logs", {"player": "B"})
+        self.assertEqual(r["verdict"], "clean")          # (read by the call before this one)
+        self.assertIn("scene", json.dumps(mcp_playtest.call(self.d, "get_state", {"player": "p1"})))
+
+    def test_a_server_per_call_keeps_where_it_read_the_log_to(self):
+        first = self.server("p1", session=self.d, fresh=False).call("check_logs", {})
+        second = self.server("p1", session=self.d, fresh=False).call("check_logs", {})
+        self.assertEqual((first["flagged"], second["flagged"]), (1, 0))
+        again = self.server("p1", session=self.d, fresh=False).call("check_logs", {"since": "boot"})
+        self.assertEqual(again["flagged"], 1)
 
 
 if __name__ == "__main__":
