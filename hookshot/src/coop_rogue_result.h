@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -69,7 +70,10 @@ public:
     }
     bool IsOpen() const { return open_; }
     bool Holding() const { return held_after_ != 0; }   // (a button down at the close not let go yet)
-    std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]);
+    // `raw` (owner-trial-pick-while-downed-0152): the buttons as the player holds them when `buttons` were cut down
+    // before (down but not out: a party that fell reads its card downed); none: `buttons` are his own.
+    std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4],
+                        const std::optional<std::uint64_t>& raw = std::nullopt);
     bool TakeClosed() {
         const bool c = closed_;
         closed_ = false;
