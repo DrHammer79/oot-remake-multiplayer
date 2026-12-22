@@ -5851,7 +5851,6 @@ MessageType type_of(const Message& message) {
       MessageType::navi_sample, MessageType::navi_state,
       MessageType::player_input,
       MessageType::player_form, MessageType::form_moves, MessageType::kill_credit,
-      MessageType::kill_owed,
       MessageType::horse_hit,
       MessageType::player_name,
       MessageType::ocarina_sound,
@@ -5869,7 +5868,7 @@ MessageType type_of(const Message& message) {
       MessageType::peer_offer, MessageType::peer_link, MessageType::peer_end,
       MessageType::steam_here, MessageType::steam_path, MessageType::mirror_body,
       MessageType::lobby_bans, MessageType::lobby_ban_edit,
-      MessageType::malice_state, MessageType::raise_ask,
+      MessageType::malice_state, MessageType::raise_ask, MessageType::kill_owed,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
