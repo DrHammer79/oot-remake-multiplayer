@@ -810,6 +810,12 @@ std::uint64_t Roster::LeftUs(const Entry& entry, std::uint64_t now_us) {
     return said - std::min(said, now_us - entry.at_us);
 }
 
+void Roster::Held(std::uint64_t now_us) {
+    for (auto& e : entries_) {
+        if (e) e->at_us = std::max(e->at_us, now_us);
+    }
+}
+
 std::uint64_t Roster::HoldUs(const std::optional<Entry>& entry, const Rules& rules) {
     if (entry && entry->status.hold_tenths != 0) {
         return std::uint64_t{entry->status.hold_tenths} * 100'000;
