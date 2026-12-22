@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "coop_hit_replay.h"
+#include "coop_projectiles.h"
 
 namespace {
 
@@ -208,6 +209,32 @@ TEST_CASE("hit replay (row 178): a hit on a boss keeps our Link as the attacker,
     CHECK(CoopHitReplay::ReplayAttacker(link, 2, puppet, false, false, true) == link);
     CHECK(CoopHitReplay::ReplayAttacker(link, 2, puppet, false, true, true) == link);
     CHECK(CoopHitReplay::ReplayAttacker(link, 2, puppet, false, false, false) == puppet);  // a plain enemy
+}
+
+// fix-boss-guest-stun-0152 (lane 12-22: a guest's arrow on Bongo Bongo's hand was gone in the walk that read its hit, 5 of
+// 5, and read as nobody's). Two players' arrows hit one hand in the same moment, both going away: each hit is told by
+// the arrow it names, so the other player's is never ours.
+TEST_CASE("hit replay: fix-boss-guest-stun-0152: a hit by an arrow going away is its shooter's, never the other's") {
+    constexpr std::uint64_t kOurs = 0x5000'0000, kTheirs = 0x5100'0000, kLink = 0x5200'0000;
+    FakeGuest g = WithCopy();
+    const auto read = [&g](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
+    CoopProjectiles::OwnShots shots;
+    shots.Note(kOurs, 1'000'000);
+    const auto hit_by = [&](std::uint64_t handle, std::uint32_t id, std::uint64_t arrow) {
+        g.Put<std::uint64_t>(handle + CoopHitReplay::kHandleActor, arrow);
+        g.Put<std::uint32_t>(handle + CoopHitReplay::kHandleId, id);
+        g.Put<std::uint32_t>(arrow + CoopHitReplay::kAttackerState, 8);  // going away
+        g.Put<std::uint64_t>(kLife + CoopHitReplay::kHitRecord, handle);
+        g.Put<std::uint32_t>(kLife + CoopHitReplay::kHitRecord + 8, id);
+        CHECK_FALSE(CoopProjectiles::HitIsOurs(CoopHitReplay::ResolveLifeAttacker(kLife, read), kLink, shots, 1'010'000));
+        return shots.Was(CoopHitReplay::NamedLifeAttacker(kLife, read), 1'010'000);
+    };
+    CHECK(hit_by(0x4000'0000, 0xb9, kOurs));
+    CHECK_FALSE(hit_by(0x4100'0000, 0xba, kTheirs));
+    CHECK(hit_by(0x4000'0000, 0xb9, kOurs));
+    // The handle holds another actor now: nobody's, not guessed.
+    g.Put<std::uint32_t>(0x4000'0000 + CoopHitReplay::kHandleId, 0xbb);
+    CHECK_FALSE(shots.Was(CoopHitReplay::NamedLifeAttacker(kLife, read), 1'010'000));
 }
 
 TEST_CASE("hit replay: the record's +0x240 word is a handle, the attacker is the actor the game's Life step takes") {
