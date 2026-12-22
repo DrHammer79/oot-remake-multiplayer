@@ -341,6 +341,8 @@ const std::vector<Command>& Commands() {
          "The host only: starts Heroes vs Villains for everyone, or stops it."},
         {"/wait", "Says whether players are told to wait for the party in this game."},
         {"/wait on, /wait off", "The host only: tells players to wait for the party before a boss door, or stops it."},
+        {"/enhance", "Says whether this game's fights have their multiplayer changes."},
+        {"/enhance on, /enhance off", "The host only: turns the fights' multiplayer changes on or off, from the next fight."},
         // Down but not out (docs/play-online.md "Down but not out"; lichii/hook/coop_dbno.cpp Parse).
         {"/dbno", "Says the down-but-not-out rules: on or off, bleed-out, revive hold, hearts."},
         {"/dbno on, /dbno off",
@@ -663,6 +665,12 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                          : std::string("On: sword hits, arrows and other attacks hurt the other players too, both "
                                        "ways. In a game you host it changes at once for everyone (as /pvp on and "
                                        "/pvp off); else it is used at your next Host."),
+                   false, guest});
+    const Row enhance = Toggle("Multiplayer fights", live ? session_.enhance : options_.enhance);
+    out.push_back({guest ? Info(enhance) : enhance, Act::kEnhance,
+                   guest ? std::string(session_.no_host ? kServerSetsThis : kHostSetsThis)
+                         : std::string("On: with two or more players, some bosses and strong enemies fight in ways made "
+                                       "for a group. Off: they fight as in the game. Counts from the next fight."),
                    false, guest});
     const Row party_wait = Toggle("Wait for the party", live ? session_.party_wait : options_.party_wait);
     out.push_back({guest ? Info(party_wait) : party_wait, Act::kPartyWait,
@@ -1788,6 +1796,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         DifficultyLines(difficulty);
         if (page_ == Page::kDifficulty) {
             out = std::move(difficulty);
+            take({Act::kEnhance});
             break;
         }
         take({Act::kPvp});
@@ -3503,6 +3512,7 @@ void Menu::Decide(Act act) {
     case Act::kPauseWorld:
     case Act::kPvp:
     case Act::kPartyWait:
+    case Act::kEnhance:
     case Act::kDbno:
     case Act::kDbnoBoss:
     case Act::kHv:
@@ -3948,6 +3958,14 @@ void Menu::Change(Act act, int step) {
         const bool want = step > 0 ? true : step < 0 ? false : !now;
         options_.pvp = want;   // (the next Host's too: the module saves the options with the chat line)
         request_ = session_.rules ? Request{Request::Kind::kChat, want ? "/pvp on" : "/pvp off"}
+                                  : Request{Request::Kind::kSave, {}};
+        break;
+    }
+    case Act::kEnhance: {
+        const bool now = session_.rules ? session_.enhance : options_.enhance;
+        const bool want = step > 0 ? true : step < 0 ? false : !now;
+        options_.enhance = want;   // (the next Host's too, as PvP's)
+        request_ = session_.rules ? Request{Request::Kind::kChat, want ? "/enhance on" : "/enhance off"}
                                   : Request{Request::Kind::kSave, {}};
         break;
     }

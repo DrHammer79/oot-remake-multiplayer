@@ -48,6 +48,28 @@ struct PartyWaitMode {
   bool operator==(const PartyWaitMode&) const = default;
 };
 
+// ENHANCE_MODE (docs/protocol.md, "Multiplayer fights"): whether the fights' multiplayer-only changes are on. The same
+// rules as PARTY_WAIT_MODE. Off until the server says on, so an older server means the original fights.
+struct EnhanceMode {
+  std::uint8_t set_by = 0;  // 0 the server, else a player
+  bool on = false;
+  bool operator==(const EnhanceMode&) const = default;
+};
+
+// ENHANCE_FIGHT: one fight's fixed values. A game asks as its copy of the fight starts (`start`, `players` its own
+// count for an enemy); the first ask fixes them and every later one gets the same answer, to the asker alone. `over`:
+// this game's copy of the fight ended (never from the server).
+enum class EnhanceKind : std::uint8_t { boss_room = 1, enemy = 2 };
+enum class EnhanceState : std::uint8_t { over = 0, start = 1 };
+struct EnhanceFight {
+  EnhanceKind kind = EnhanceKind::boss_room;
+  std::uint64_t id = 0;  // the boss room, or the enemy's (its pack's root's) shared object id
+  EnhanceState state = EnhanceState::start;
+  bool on = false;           // from the server: the changes are on for this fight
+  std::uint8_t players = 0;  // taking part, at most kMaxPlayers
+  bool operator==(const EnhanceFight&) const = default;
+};
+
 // DIFFICULTY (protocol 11): how hard the enemies are in this session
 // (difficulty.hpp). From the server to each player when it joins and to
 // everyone whenever the values in force change: `values` are in force, and
