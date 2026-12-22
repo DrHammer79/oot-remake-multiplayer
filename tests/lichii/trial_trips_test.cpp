@@ -2559,6 +2559,7 @@ struct OfferOn {
     static void Clean() {
         using namespace CoopSave;
         OfferEndLocked();
+        g_hosted.clear();
         g_notices.clear(), g_offers_kept.clear(), g_listing.reset(), g_taken.reset(), g_taken_loaded = false;
         g_load_stamp.reset(), g_group_new_game = false;
         g_slot_opens_seen = g_opens.n;
