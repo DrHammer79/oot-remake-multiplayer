@@ -3025,8 +3025,8 @@ public:
         const auto rogue_magic_most = memory ? RogueMagicMost(*memory) : std::nullopt;
         CoopRogueEffectsGame::Frame(view.game ? base_ : 0, view.scene,
                                     reading && reading->event_running.value_or(false),
-                                    reading && reading->in_menu.value_or(false), 1 + view.others.size(), 0,
-                                    rogue_magic_most);
+                                    reading && reading->in_menu.value_or(false), 1 + view.others.size(),
+                                    report.connected ? report.server_now_us : 0, rogue_magic_most);
         // Heroes vs Villains step 3: a Villain in no enemy is a spirit (after the forms: its fairy's SetOurs wins).
         CoopHvSpiritGame::Frame(system, view.game ? base_ : 0, view.scene, view.position, view.age,
                                 view.game && reading && !reading->event_running.value_or(false) &&
