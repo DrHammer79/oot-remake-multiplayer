@@ -901,6 +901,12 @@ std::vector<std::uint8_t> packed_kept(const KeptSave& kept);
 std::uint64_t game_number(std::string_view game);   // a game id's 16 hex digits as SAVE_OFFER has them; 0: not one
 std::optional<protocol::SaveOffer> make_offer(const KeptSave& kept, std::uint32_t offer_id, std::int64_t now_ms);
 
+// When this game hosted before, with the file it loaded still played (a Leave, or the server lost, and Host again).
+struct HostedSpan {
+  std::int64_t from_ms = 0;
+  std::int64_t to_ms = 0;
+};
+
 // The host: the saves its guests offered, and the one it is getting. Nothing here writes a file.
 class OfferBook {
  public:
@@ -911,9 +917,11 @@ class OfferBook {
   // The same save of the same player again (it came back in) takes the place of the older offer: false.
   bool hear(const protocol::SaveOffer& offer, std::int64_t now_ms);
   // The offers of `game` newer than `base` (as offers_here), newest first, the same save of two guests once. One saved
-  // since `hosting_ms`, when this game began to host, is no newer progress: this game was in that session too.
+  // since `hosting_ms`, when this game began to host, is no newer progress: this game was in that session too. The same for
+  // one saved in an earlier session of ours since the load (`hosted`, up to kOfferNewer after its end).
   std::vector<GroupOffer> rows(const std::filesystem::path& store, const std::string& game, const PlayedBase& base,
-                               std::string_view seeds, std::int64_t hosting_ms) const;
+                               std::string_view seeds, std::int64_t hosting_ms,
+                               std::span<const HostedSpan> hosted = {}) const;
   // Take: the answer for one guest who has it, whose parts are waited for from now on (one save at a time: an earlier one
   // is not waited for any more). Nothing: nobody has it now.
   std::optional<protocol::SaveOfferAnswer> take(const GroupOffer& offer, std::uint64_t now_us);
@@ -959,7 +967,7 @@ class OfferBook {
   std::vector<std::uint8_t> bytes_;
 };
 // A save that came whole, put into the store as `offer` says (offer.save.dir, its tag): then taken as a copy of this PC.
-// False: `why`, and nothing is there.
+// The very same save there already stays as it is. False: `why`, and nothing was changed.
 bool store_offered(const GroupOffer& offer, std::span<const std::uint8_t> packed, std::string& why);
 // The host loaded it: the kept copy goes, and the tag of a co-op folder that still holds the same save (else the next
 // look would keep it again).

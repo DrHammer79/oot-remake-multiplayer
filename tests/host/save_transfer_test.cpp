@@ -2212,11 +2212,21 @@ TEST_CASE("group saves p3: the host's book: one row per save, against the save t
   CHECK(r[1].from == std::vector<std::uint8_t>{2, 3});
   CHECK(r[1].save.tag.saved_ms == kNow - 3600'000);
   CHECK_FALSE(r[1].save.tag.led());
-  CHECK(save::offer_line(r[1], "Zelda and Saria").starts_with("Zelda and Saria has a newer save") == true);
+  CHECK(save::offer_line(r[1], "Zelda and Saria").starts_with("Zelda and Saria have a newer save"));
+  CHECK(save::offer_line(r[0], "Saria").starts_with("Saria has a newer save"));
   CHECK(rows({base.slot, kNow - 1800'000, 5}).empty());                       // not newer than what was loaded
   CHECK(rows({base.slot, kNow, 1}).size() == 2);                              // played on from the very file loaded
   CHECK(rows(base, "fedcba9876543210").empty());                              // another game
   CHECK(rows(base, kGame, kNow - 2700'000).size() == 1);                      // saved while we hosted: no newer progress
+  // Saved in a session we hosted before with the same file played, up to a minute after its end: neither.
+  const auto after = [&](std::int64_t from, std::int64_t to) {
+    const save::HostedSpan span{kNow - from, kNow - to};
+    return book.rows(store, kGame, base, "-", kNow, std::span(&span, 1)).size();
+  };
+  CHECK(after(5400'000, 600'000) == 0);
+  CHECK(after(2400'000, 1830'000) == 1);
+  CHECK(after(2400'000, 1900'000) == 2);
+  CHECK(after(3000'000, 2400'000) == 2);
   book.left(3);
   REQUIRE(rows(base).size() == 1);
   CHECK(rows(base)[0].from == std::vector<std::uint8_t>{2});
@@ -2354,6 +2364,10 @@ TEST_CASE("group saves p3: a guest offers its newest led copy and its newest oth
   CHECK(there[0].tag == rows[0].save.tag);
   CHECK(there[0].tag.led());
   CHECK(save::packed_kept(there[0]) == bytes);
+  auto again = rows[0];   // the same save there already: it stays, with its tag
+  again.save.tag.led_ms.reset();
+  REQUIRE(save::store_offered(again, bytes, why));
+  CHECK(save::kept_saves(theirs, kGroupGame).at(0).tag == rows[0].save.tag);
   // Its files changed on disk: nothing is offered or sent.
   fs::remove(kept.dir / "caption.sav");
   CHECK(save::packed_kept(kept).empty());

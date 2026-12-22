@@ -204,6 +204,7 @@ std::map<std::uint8_t, std::string> g_book_names;
 std::optional<save::GroupOffer> g_getting;
 std::deque<proto::SaveOfferAnswer> g_answers;
 std::optional<std::int64_t> g_hosting_ms;
+std::vector<save::HostedSpan> g_hosted;   // the sessions hosted since our game's last load: a guest's save of then is no newer
 // phase 3, a guest: what it offered this session's host, by the offer's number, the games it looked for, and the parts of
 // the one that was taken (a frame each: never g_outbox, which is the host's).
 struct OfferSent {
@@ -1380,6 +1381,7 @@ void PollSlotOpens() {
         g_played.on_load_window(start, at.opens, at.dir, at.write);
         loaded = loaded || !start;
     }
+    if (loaded) g_hosted.clear();   // (the loaded file counts from here)
     // (the slot as it was loaded: a player may host only after the game's next autosave into it)
     if (loaded && g_offer_on.load(std::memory_order_relaxed) && g_played.slot() &&
         g_played.source() == save::PlayedSlot::Source::load_read) {
@@ -2065,6 +2067,7 @@ void OfferEndLocked(bool session) {
         g_book.clear();
         g_book_names.clear();
         g_answers.clear();
+        if (g_hosting_ms) g_hosted.push_back({*g_hosting_ms, WallMs()});
         g_hosting_ms.reset();
     }
     CoopGoldMode::SetGroupSave(false);
@@ -2095,10 +2098,11 @@ void OfferRowsLocked() {
         save::is_coop_dir(g_base->slot.parent_path())) {
         return;
     }
-    for (auto& o : g_book.rows(store, g_offer_game, *g_base, SeedsWord(), *g_hosting_ms)) {
+    for (auto& o : g_book.rows(store, g_offer_game, *g_base, SeedsWord(), *g_hosting_ms, g_hosted)) {
         const std::string id = o.id();
         const auto here = [&](const auto& l) { return l.from.empty() && l.id() == id; };
         if ((g_take && g_take->id() == id) || (g_getting && g_getting->id() == id) ||
+            (g_taken && g_taken->copy.dir.filename().string() == id) ||   // (in the Load list already)
             std::any_of(g_offers.begin(), g_offers.end(), here) ||
             std::any_of(g_offers_down.begin(), g_offers_down.end(), here)) {
             continue;
