@@ -6032,6 +6032,96 @@ TEST_CASE("puppet stray: a scene change lets strays go (the load deletes them)")
     CHECK(d.Slots()[0].strays == 0);
 }
 
+// fix-solo-frame-leaked-totals-0153: what the solo frame after a session goes by (CoopNativePlayerGame::SoloFrame): a
+// leaked real Player keeps a still pad while it is in the game, and nothing is left of it once it is gone.
+namespace {
+std::vector<std::uint64_t> StillPlayers(const Director& d) {
+    std::vector<std::uint64_t> out;
+    for (const auto& s : d.Slots()) out.insert(out.end(), s.stray_players.begin(), s.stray_players.end());
+    return out;
+}
+// Player 1's real Player, taken but never run, then left: a stray the game keeps through every delete call.
+std::uint64_t LeakStray(Director& d, Game& g, std::uint64_t t) {
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));
+    const auto calls = Frame(d, g, t);
+    const Call* create = Find(calls, addr::kCreate);
+    REQUIRE(create != nullptr);
+    g.Spawn(create->x[3], 3);
+    Frame(d, g, t + 10);
+    Frame(d, g, t += Director::kMadeWaitMs + 20);
+    REQUIRE(StillPlayers(d) == std::vector<std::uint64_t>{kActor});
+    d.SetInput(Wants({}));
+    for (int i = 0; i < 40 * 4; ++i) Frame(d, g, t += Director::kStrayDeleteMs / 4);
+    REQUIRE(d.Slots()[0].strays == 0);  // given up
+    return t;
+}
+}  // namespace
+
+TEST_CASE("leaked copy: a real Player given up on stays still until the game lets it go, each time") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    const std::uint64_t before = CoopBodyCount::Read().leaked_strays;
+    std::uint64_t t = LeakStray(d, g, 0);
+    CHECK(StillPlayers(d) == std::vector<std::uint64_t>{kActor});  // still there: followed
+    CHECK(Deletes(Frame(d, g, t += 5000), kActor) == 0);           // and never called on again
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{7});     // gone, in the same scene
+    Frame(d, g, t += 33);
+    CHECK(StillPlayers(d).empty());
+    CHECK_FALSE(d.LatePlayerLeft());
+    CHECK(CoopBodyCount::Read().leaked_strays == before + 1);      // the total stays
+    // A second leak later: followed again, until a load (solo: only the scene is told, SetScene).
+    t = LeakStray(d, g, t + 100'000);
+    CHECK(StillPlayers(d) == std::vector<std::uint64_t>{kActor});
+    CHECK(CoopBodyCount::Read().leaked_strays == before + 2);
+    d.SetScene("");  // no scene read is no load
+    Frame(d, g, t += 33);
+    CHECK(StillPlayers(d) == std::vector<std::uint64_t>{kActor});
+    d.SetScene("HyruleField");
+    Frame(d, g, t += 33);
+    CHECK(StillPlayers(d).empty());
+}
+
+TEST_CASE("leaked copy: a late create no longer watched counts until the scene changes, with no session too") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    const std::uint64_t before = CoopBodyCount::Read().leaked_late;
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));
+    std::set<std::uint64_t> handles;
+    std::uint64_t t = 0;
+    for (int i = 0; i < 4000 && CoopBodyCount::Read().leaked_late == before; ++i) {
+        for (const auto& c : Frame(d, g, t += 500)) {
+            if (c.function == kBase + addr::kCreate) handles.insert(c.x[3]);
+        }
+    }
+    REQUIRE(CoopBodyCount::Read().leaked_late == before + 1);
+    CHECK(d.LatePlayerLeft());
+    d.SetInput(Wants({}));  // left; every request still watched fails: only the unwatched one is left
+    for (const std::uint64_t h : handles) g.Request(h);
+    g.guest.Set(kRequest, std::uint32_t{5});
+    for (int i = 0; i < 40; ++i) Frame(d, g, t += 500);
+    CHECK(d.LatePlayerLeft());
+    d.SetScene("");  // a load on its way: not known yet
+    Frame(d, g, t += 33);
+    CHECK(d.LatePlayerLeft());
+    d.SetScene("HyruleField");
+    Frame(d, g, t += 33);
+    CHECK_FALSE(d.LatePlayerLeft());
+    CHECK(CoopBodyCount::Read().leaked_late == before + 1);
+}
+
+TEST_CASE("leaked copy: a plain puppet never reads a pad, so its leak keeps nothing") {
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0)}));
+    const std::uint64_t before = CoopBodyCount::Read().leaked_late;
+    std::uint64_t t = 0;
+    for (int i = 0; i < 4000 && CoopBodyCount::Read().leaked_late == before; ++i) Frame(d, g, t += 500);
+    REQUIRE(CoopBodyCount::Read().leaked_late == before + 1);
+    CHECK_FALSE(d.LatePlayerLeft());
+}
+
 TEST_CASE("puppet stray: a stray the game keeps is let go after the most delete calls") {
     Game g;
     std::vector<std::string> log;

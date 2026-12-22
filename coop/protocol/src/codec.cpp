@@ -860,6 +860,40 @@ Error encode_body(const FlagLoad& m, Writer& w) {
   return Error::none;
 }
 
+Error check_flag_delta(const FlagDelta& m) {
+  if (!valid_player_or_self(m.player_number) || m.stream == 0 || m.seq == 0) return Error::bad_value;
+  if (m.entry.kind != FlagKind::count_delta || m.entry.value == 0) return Error::bad_value;
+  return check_flags({m.entry}, 1, Deltas::allowed);
+}
+
+Error check_flag_delta_ack(const FlagDeltaAck& m) {
+  if (!valid_player(m.to_player) || m.stream == 0 || m.seq == 0) return Error::bad_value;
+  if (m.entry.key.kind != FlagKeyKind::named) return Error::bad_value;
+  if (m.entry.kind != FlagKind::int32 && (m.entry.kind != FlagKind::count_delta || m.entry.value != 0)) {
+    return Error::bad_value;
+  }
+  return check_flags({m.entry}, 1, Deltas::allowed);
+}
+
+Error encode_body(const FlagDelta& m, Writer& w) {
+  COOP_TRY(check_flag_delta(m));
+  w.u8(m.player_number);
+  w.u64(m.stream);
+  w.u32(m.seq);
+  w.u32(m.load);
+  write_flags({m.entry}, w);
+  return Error::none;
+}
+
+Error encode_body(const FlagDeltaAck& m, Writer& w) {
+  COOP_TRY(check_flag_delta_ack(m));
+  w.u8(m.to_player);
+  w.u64(m.stream);
+  w.u32(m.seq);
+  write_flags({m.entry}, w);
+  return Error::none;
+}
+
 Error encode_body(const SaveAsk& m, Writer& w) {
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   w.u8(m.player_number);
@@ -1083,6 +1117,20 @@ Error check_part_orders(const BossPartOrders& p) {
   return Error::none;
 }
 
+// Component 45 (fix-twinrova-beam): 1 to 4 valid slots, none twice.
+Error check_look_ik(const BossLookIk& l) {
+  if (l.slots.empty() || l.slots.size() > kMaxLookIkSlots) return Error::bad_value;
+  for (std::size_t i = 0; i < l.slots.size(); ++i) {
+    if (!ValidLookIkSlot(l.slots[i])) return Error::bad_value;
+    for (std::size_t j = 0; j < i; ++j) {
+      if (l.slots[j].controller == l.slots[i].controller && l.slots[j].index == l.slots[i].index) {
+        return Error::bad_value;
+      }
+    }
+  }
+  return Error::none;
+}
+
 // Component 39 (design-ganon-copy-shots-0144): rising seqs, each body valid, all of them within the sample's room.
 Error check_shooter_bodies(const BossShooterBodies& b) {
   if (b.recent.size() > kMaxBossShooterCalls) return Error::bad_value;
@@ -1168,6 +1216,7 @@ Error check_object_state(const ObjectState& s) {
     }
   }
   if (s.shooter_body) COOP_TRY(check_shooter_bodies(*s.shooter_body));  // design-ganon-copy-shots-0144
+  if (s.look_ik) COOP_TRY(check_look_ik(*s.look_ik));                  // fix-twinrova-beam
   if (s.shot_look && *s.shot_look > 0x0f) return Error::bad_value;    // design-trial-weapon-looks-0144 P5
   if (s.actor && *s.actor == 0) return Error::bad_value;              // fix-brain-root-null-c9a58-0152
   if (s.anim_plays && (s.anim_plays->empty() || s.anim_plays->size() > 1 + kMaxObjectSlots)) {
@@ -1405,6 +1454,21 @@ void write_object_state(const ObjectState& s, Writer& w) {
     });
   }
   if (s.shot_look) component(ObjectComponent::shot_look, [&] { w.u8(*s.shot_look); });  // weapon looks P5
+  if (s.look_ik) {
+    component(ObjectComponent::look_ik, [&] {  // fix-twinrova-beam
+      w.u8(static_cast<std::uint8_t>(s.look_ik->slots.size()));
+      for (const LookIkSlot& l : s.look_ik->slots) {
+        w.u32(l.controller);
+        w.u32(l.variation);
+        w.u32(l.word);
+        for (const float v : l.at) w.f32(v);
+        for (const float v : l.offset) w.f32(v);
+        w.u8(l.index);
+        w.u8(l.active ? 1 : 0);
+        w.u8(l.mode);
+      }
+    });
+  }
   if (s.actor) component(ObjectComponent::actor, [&] { w.u32(*s.actor); });             // fix-brain-root-null-c9a58-0152
   if (s.anim_plays) {  // design-boss-copy-smooth-0151 S1
     component(ObjectComponent::anim_plays, [&] {
@@ -1456,6 +1520,12 @@ void write_object_state(const ObjectState& s, Writer& w) {
 bool ValidShotName(std::string_view name) {
   return !name.empty() && name.size() <= kMaxBossShotChars &&
          std::all_of(name.begin(), name.end(), [](char ch) { return ch >= 0x21 && ch <= 0x7e; });
+}
+
+bool ValidLookIkSlot(const LookIkSlot& s) {
+  const auto finite = [](float v) { return std::isfinite(v); };
+  return s.controller != 0 && s.index < 8 && std::all_of(s.at.begin(), s.at.end(), finite) &&
+         std::all_of(s.offset.begin(), s.offset.end(), finite);
 }
 
 bool ValidShooterBody(const BossShooterBody& b) {
@@ -2347,6 +2417,32 @@ Error decode_body(Reader& r, FlagLoad& m) {
   return Error::none;
 }
 
+// One entry, written as a flag list of one.
+Error read_one_flag(Reader& r, FlagEntry& entry) {
+  std::vector<FlagEntry> one;
+  COOP_TRY(read_flags(r, one, 1, Deltas::allowed));
+  if (one.size() != 1) return Error::bad_value;
+  entry = one.front();
+  return Error::none;
+}
+
+Error decode_body(Reader& r, FlagDelta& m) {
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u64(m.stream));
+  COOP_READ(r.u32(m.seq));
+  COOP_READ(r.u32(m.load));
+  COOP_TRY(read_one_flag(r, m.entry));
+  return check_flag_delta(m);
+}
+
+Error decode_body(Reader& r, FlagDeltaAck& m) {
+  COOP_READ(r.u8(m.to_player));
+  COOP_READ(r.u64(m.stream));
+  COOP_READ(r.u32(m.seq));
+  COOP_TRY(read_one_flag(r, m.entry));
+  return check_flag_delta_ack(m);
+}
+
 Error decode_body(Reader& r, SaveAsk& m) {
   COOP_READ(r.u8(m.player_number));
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
@@ -2706,6 +2802,27 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
     case ObjectComponent::shot_look:  // design-trial-weapon-looks-0144 P5
       COOP_READ(c.u8(s.shot_look.emplace()));
       return *s.shot_look <= 0x0f ? Error::none : Error::bad_value;
+    case ObjectComponent::look_ik: {  // fix-twinrova-beam
+      BossLookIk& l = s.look_ik.emplace();
+      std::uint8_t count = 0;
+      COOP_READ(c.u8(count));
+      if (count > kMaxLookIkSlots) return Error::bad_value;
+      for (std::uint8_t i = 0; i < count; ++i) {
+        LookIkSlot& o = l.slots.emplace_back();
+        std::uint8_t active = 0;
+        COOP_READ(c.u32(o.controller));
+        COOP_READ(c.u32(o.variation));
+        COOP_READ(c.u32(o.word));
+        for (float& v : o.at) COOP_READ(c.f32(v));
+        for (float& v : o.offset) COOP_READ(c.f32(v));
+        COOP_READ(c.u8(o.index));
+        COOP_READ(c.u8(active));
+        COOP_READ(c.u8(o.mode));
+        if (active > 1) return Error::bad_value;
+        o.active = active == 1;
+      }
+      return check_look_ik(l);
+    }
     case ObjectComponent::shooter_body: {  // design-ganon-copy-shots-0144
       BossShooterBodies& b = s.shooter_body.emplace();
       std::uint8_t count = 0;
@@ -5796,6 +5913,7 @@ MessageType type_of(const Message& message) {
       MessageType::story_end, MessageType::story_runs, MessageType::whisper,
       MessageType::flag_digest, MessageType::flag_digest_ask,
       MessageType::pickup_share, MessageType::flag_load,
+      MessageType::flag_delta, MessageType::flag_delta_ack,
       MessageType::hv_ready, MessageType::hv_preflight, MessageType::hv_setup,
       MessageType::grab_state, MessageType::event_ring,
       MessageType::enemy_sound,
@@ -5852,6 +5970,8 @@ std::string type_name(std::uint16_t type) {
     case MessageType::sign_cut: return "SIGN_CUT";
     case MessageType::flag_reset: return "FLAG_RESET";
     case MessageType::flag_load: return "FLAG_LOAD";
+    case MessageType::flag_delta: return "FLAG_DELTA";
+    case MessageType::flag_delta_ack: return "FLAG_DELTA_ACK";
     case MessageType::ocarina_note: return "OCARINA_NOTE";
     case MessageType::ocarina_sound: return "OCARINA_SOUND";
     case MessageType::ocarina_bend: return "OCARINA_BEND";
@@ -5993,6 +6113,8 @@ std::uint8_t channel_of(MessageType type) {
     case MessageType::flag_state:
     case MessageType::flag_reset:
     case MessageType::flag_load:
+    case MessageType::flag_delta:
+    case MessageType::flag_delta_ack:
     case MessageType::flag_origin:
     case MessageType::flag_snapshot:
     case MessageType::host:
@@ -6132,6 +6254,8 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::flag_state:
     case MessageType::flag_reset:
     case MessageType::flag_load:
+    case MessageType::flag_delta:
+    case MessageType::flag_delta_ack:
     case MessageType::flag_origin:
     case MessageType::flag_snapshot:
     case MessageType::host:
@@ -6262,6 +6386,8 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::flag_state:
     case MessageType::flag_reset:
     case MessageType::flag_load:
+    case MessageType::flag_delta:
+    case MessageType::flag_delta_ack:
     case MessageType::flag_snapshot:
     case MessageType::flag_digest:
     case MessageType::flag_digest_ask:
@@ -6350,6 +6476,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, PlayerSample> || std::is_same_v<T, JoinPartner> ||
                       std::is_same_v<T, FlagSet> || std::is_same_v<T, FlagState> ||
                       std::is_same_v<T, FlagReset> || std::is_same_v<T, FlagOrigin> ||
+                      std::is_same_v<T, FlagDelta> ||
                       std::is_same_v<T, PlayerEquip> || std::is_same_v<T, ObjectPresent> ||
                       std::is_same_v<T, HandoverState> || std::is_same_v<T, ObjectSpawn> ||
                       std::is_same_v<T, ObjectSample> || std::is_same_v<T, ObjectRemove> ||
@@ -6505,6 +6632,8 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::flag_state: return decode_as<FlagState>(body, out);
     case MessageType::flag_reset: return decode_as<FlagReset>(body, out);
     case MessageType::flag_load: return decode_as<FlagLoad>(body, out);
+    case MessageType::flag_delta: return decode_as<FlagDelta>(body, out);
+    case MessageType::flag_delta_ack: return decode_as<FlagDeltaAck>(body, out);
     case MessageType::flag_origin: return decode_as<FlagOrigin>(body, out);
     case MessageType::ocarina_note: return decode_as<OcarinaNote>(body, out);
     case MessageType::ocarina_sound: return decode_as<OcarinaSound>(body, out);

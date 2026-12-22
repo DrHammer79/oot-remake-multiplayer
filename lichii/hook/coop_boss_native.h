@@ -544,6 +544,23 @@ enum class MadeOurs : std::uint8_t {
     rechoose,      // its brain verb is set again (row 149: its AI never ran its body as a copy)
     roll_on,       // row 361: made ours mid-roll: its roll goes on to its old owner's target place (carried)
 };
+// design-boss-takeover-stuck-0153 P0: what its last take-over did, for the 'take-over stuck' line only (nothing is
+// decided from it). none: no plan ran (its death, a mirror); hit: after our own hit, its own asks made late; event: made
+// ours inside our own event or its after-time.
+enum class TakeoverPlan : std::uint8_t { none, hit, resume, restart, rechoose, roll_on, stun, event };
+constexpr const char* TakeoverPlanName(TakeoverPlan plan) {
+    switch (plan) {
+    case TakeoverPlan::hit: return "hit";
+    case TakeoverPlan::resume: return "resume";
+    case TakeoverPlan::restart: return "restart";
+    case TakeoverPlan::rechoose: return "rechoose";
+    case TakeoverPlan::roll_on: return "roll_on";
+    case TakeoverPlan::stun: return "stun";
+    case TakeoverPlan::event: return "event";
+    case TakeoverPlan::none: break;
+    }
+    return "none";
+}
 // `turns`: the switch; `attacking`: the move its body runs is an attack in our game (nothing: not read);
 // `put_action`: the owner's move was put into it; `own_ask_same`: its own AI asked that same move itself (slot and
 // verb: its own brain is in the move its body runs; row 361: its LAST ask in that slot, Entry::own_last_verb, not any
@@ -1221,6 +1238,10 @@ public:
     // cutscene, a fight not begun and an order group's wait are never judged (as row 149's).
     static constexpr std::uint64_t kTakeoverWatchSteps = 600;
     static constexpr std::uint64_t kTakeoverStillSteps = 180;
+    // design-boss-takeover-stuck-0153 P3: once it left the animation it was handed over in, a hold it entered as ours
+    // within kTakeoverWatchSteps is judged this late (8 s), also past the watch's end: a knock-down or a wait its own
+    // AI chose lasts as long as in solo play, a real hang is still freed.
+    static constexpr std::uint64_t kTakeoverEnteredSteps = 480;
     // design-boss-softlocks-0144 P3 (ThroneWatch): our Black/White knuckle in 'Sit' this many frames with its partner
     // dead (Boss::throne_partner_dead) gets the brain verb its own brain sets when 'Sit' ends (Enemy_IronKnuckle.brain.root:
     // OneShotBSABrainVerbSetter BrainVerb 12), through the game's set (our caller's call: every copy follows); again
@@ -1430,6 +1451,17 @@ private:
         // fix-twinrova-watch-cuts-beam-0144: an attack its own AI started as ours since its take-over (Boss::attacking
         // off -> on while ours, the log's "attack starts"): its AI runs it, the take-over watch ends (StillWatch).
         bool takeover_alive = false;
+        // design-boss-takeover-stuck-0153 P3: as ours it left the animation it was handed over in (takeover_animation).
+        bool takeover_left = false;
+        // design-boss-takeover-stuck-0153 P0 (TakeoverProof, the 'take-over stuck' line; takeover_animation: P3 too):
+        // its last take-over's plan, how many of its own asks were made late, the animation it was handed over in, its
+        // own AI's last brain ask as a copy and its old owner's brain verb then. own_brain_last: that ask, kept as a copy.
+        TakeoverPlan takeover_plan = TakeoverPlan::none;
+        std::size_t takeover_late = 0;
+        std::string takeover_animation{};
+        std::optional<std::int32_t> takeover_brain_own = std::nullopt;
+        std::optional<std::int32_t> takeover_brain_owner = std::nullopt;
+        std::optional<std::int32_t> own_brain_last = std::nullopt;
         // build-twinrova-midbeam-0144 (CopiedMoveWatch): the animation a sister was made ours in by the mid-attack plan
         // (empty: none, or over for this take-over), and the step its count of frames held in it runs from.
         std::string copied_move;
@@ -1563,7 +1595,13 @@ private:
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
     void CopyAsleep(Entry& e);  // build-enemy-copy-asleep-0145: a copy our game does not update: nothing asked (StepOne)
+    // design-boss-takeover-stuck-0153 P3: its take-over watch runs: within kTakeoverWatchSteps, or past them while a hold
+    // it entered as ours inside them goes on.
+    bool TakeoverWatched(const Entry& e) const;
     void StillWatch(Entry& e, const Boss& b, bool member_waits);  // P1c: the take-over and idle stuck watch (Publish)
+    // design-boss-takeover-stuck-0153 P0: "; plan <name>, <n> late, ..." inside the stuck line's brackets (the reports'
+    // tally leaves it out, problem_report.py fingerprint; short: a report keeps 300 characters of a line).
+    std::string TakeoverProof(const Entry& e, const Boss& b, std::uint64_t held_since) const;
     void CopiedMoveWatch(Entry& e, const Boss& b);  // build-twinrova-midbeam-0144: a sister's copied move (Publish)
     // fix-twinrova-hostquit-koume-hangs-0144 F1: a sister's after-attack verb armed before her re-choice ('beam': the
     // take-over's attack verb, -1 none), ended when her animation leaves 'animation' (Publish), due this frame (Step).

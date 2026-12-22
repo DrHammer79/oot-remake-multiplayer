@@ -100,6 +100,17 @@ std::string version_note(std::uint16_t theirs, const std::string& host_release =
          ": run Update.bat in this kit (the host's)";
 }
 
+// The host's game id (docs/protocol.md, "Mods": coop / game, 16 lowercase hex digits), "" with none.
+std::string game_id_of(const std::vector<ModSetting>& settings) {
+  for (const ModSetting& s : settings) {
+    if (s.mod_id == kRaceModId && s.key == "game" && s.value.size() == 16 &&
+        s.value.find_first_not_of("0123456789abcdef") == std::string::npos) {
+      return s.value;
+    }
+  }
+  return {};
+}
+
 }  // namespace
 
 std::uint64_t Stats::dropped() const {
@@ -619,7 +630,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     ++stats_.rejoined;
     if (!token) ++stats_.rejoined_by_key;
     log("player " + std::to_string(old.number) + " rejoins: " + old.nickname);
-    actions_.push_back(DisconnectAction{*holder});
+    actions_.push_back(DisconnectAction{*holder, true});   // (at once: session.hpp DisconnectAction)
     remove_player(*holder, LeaveReason::timed_out, now_us,
                   "replaced: the same name came back from the same address");
   }
@@ -763,7 +774,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   // The first player in hosts. The joiner learns who hosts, then gets the
   // whole flag table, both on the progress channel and so before any
   // FLAG_STATE relayed after this.
-  if (!host_) host_ = id;
+  if (!host_) set_host(id);
   send(id, kChannelProgress, Host{connections_.at(*host_).number});
   // PvP on: told at join, after HOST. Off is not told: every
   // game starts each connection with PvP off (docs/protocol.md, "PvP").
@@ -834,8 +845,10 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   // refused and answered, and a fresh joiner's first changes wait for its snapshot (count changes never wait).
   c.load_acked = 0;
   c.joined_us = now_us;
-  if (!c.parent) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
-  send_snapshot(id);
+  // fix-owed-counts-next-group-0152: after an emptied session a guest hears of the room, and gets the snapshot after it,
+  // once this host's game id says whether it is still the last session's room (judge_game).
+  c.room_wait = game_wait_ && host_ && !same_game(id, *host_);
+  if (!c.room_wait) send_room(id);
   // A host's load this rejoiner missed first (fix-rejoin-stale-save-0143 round 2): its FLAG_RESET comes before the
   // deaths below, so its game keeps them through that reset's clear (CoopBossBeaten::Record::MarkReset).
   if (away_since) resync_rejoiner(id, c, *away_since);
@@ -1125,6 +1138,14 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   }
   if (const auto* load = std::get_if<FlagLoad>(&message)) {
     on_flag_load(c, *load);
+    return;
+  }
+  if (const auto* delta = std::get_if<FlagDelta>(&message)) {
+    on_flag_delta(id, c, *delta);
+    return;
+  }
+  if (const auto* ack = std::get_if<FlagDeltaAck>(&message)) {
+    on_flag_delta_ack(id, *ack);
     return;
   }
   if (std::holds_alternative<SaveAsk>(message) || std::holds_alternative<SavePart>(message)) {
@@ -1865,6 +1886,7 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
     log("player " + std::to_string(c.number) + " runs " + std::to_string(list->mods.size()) + " shared mods");
   } else {
     mod_settings_ = std::get<ModSettings>(message);
+    judge_game(game_id_of(mod_settings_->settings));
     // Race mode: on from the host's first "on" until the session empties. An "off" later does not bring
     // sharing back: what each game did alone is never pushed or pulled (docs/world.md, "Race mode").
     if (race_of(mod_settings_->settings).value_or(false) && !race_) {
@@ -2490,6 +2512,8 @@ void Session::on_flag_state(ConnectionId id, Connection& c, Message& message, st
     // One load number a message: each part of a long reset its own, so a guest's ack names the parts it applied.
     reset->load = ++load_seq_;
     c.load_acked = load_seq_;  // the host's game made it (a host that becomes a guest later is not fenced by it)
+    ++c.resets_in;
+    host_table_in_ = true;     // (a table asked for before the save was in goes out as FLAG_RESET)
     on_host_reset(flags, reset->load, now_us);
   }
   set_sender(message, c.number);
@@ -2651,6 +2675,151 @@ void Session::on_flag_snapshot(ConnectionId id, Connection& c, const FlagSnapsho
   }
   if (!added.flags.empty()) send_to_others(id, kChannelProgress, added);
   if (!kept.flags.empty()) send(id, kChannelProgress, kept);
+  if (part.part + 1 == part.part_count) host_table_in_ = true;
+}
+
+void Session::send_room(ConnectionId id) {
+  if (!connections_.at(id).parent) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
+  send_snapshot(id);
+}
+
+// fix-owed-counts-next-group-0152 (docs/protocol.md, "Counts"): the room outlives an emptied session, so that a group
+// dropped all at once finds its owed count changes still good. The next group on the same server must not get them: the
+// first host's game id tells the two apart. No id (an older host, or none in time): the room is kept.
+void Session::judge_game(const std::string& game) {
+  if (std::exchange(game_wait_, false)) {
+    if (!game.empty() && game != last_game_) new_room();
+    if (game.empty()) last_game_.clear();
+    for (auto& [id, c] : connections_) {
+      if (std::exchange(c.room_wait, false)) send_room(id);
+    }
+  }
+  if (!game.empty()) last_game_ = game;
+}
+
+// Everything numbered by the room goes with it, as one: a load number, a fence or a settled change of the last group
+// means nothing to this one.
+void Session::new_room() {
+  const std::uint32_t old = room_id_;
+  while (room_id_ == old || room_id_ == 0) room_id_ = protocol::os_random_u32();
+  load_seq_ = 0;
+  reset_fence_.clear();
+  reset_fence_logged_.clear();
+  reset_fence_timeout_logged_.clear();
+  count_seen_.clear();
+  count_order_.clear();
+  for (auto& [id, c] : connections_) {
+    c.load_acked = 0;
+    // The host heard of the old room at its join; the guests hear of the new one after this (judge_game).
+    if (host_ == id) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
+  }
+  log("another game than the last session's: a new room, nothing owed to the last one is taken");
+}
+
+void Session::set_host(std::optional<ConnectionId> id) {
+  host_ = id;
+  host_table_in_ = false;
+}
+
+// design-progress-loss-0152 phase 3 (docs/protocol.md, "Counts"): a count change is added once, whatever drops on the way.
+Session::CountSeen& Session::count_seen(std::uint64_t stream, const FlagKey& key) {
+  const auto [it, fresh] = count_seen_.try_emplace({stream, key});
+  if (fresh) {
+    count_order_.push_back(it->first);
+    if (count_order_.size() > kMaxCountStreams) {
+      count_seen_.erase(count_order_.front());
+      count_order_.pop_front();
+    }
+  }
+  return it->second;
+}
+
+FlagEntry Session::count_total(const FlagKey& key) const {
+  const auto it = flags_.find(key);
+  if (it != flags_.end() && it->second.kind == FlagKind::int32) return it->second;
+  return FlagEntry{key, FlagKind::count_delta, 0};
+}
+
+void Session::on_flag_delta(ConnectionId id, Connection& c, FlagDelta delta) {
+  if (!host_) return;
+  const FlagKey key = delta.entry.key;
+  CountSeen& seen = count_seen(delta.stream, key);
+  const auto answer = [&] {
+    seen.settled = std::max(seen.settled, delta.seq);
+    send(id, kChannelProgress, FlagDeltaAck{c.number, delta.stream, delta.seq, count_total(key)});
+  };
+  if (delta.seq <= seen.settled) {  // its ack was lost
+    ++stats_.count_repeats;
+    answer();
+    return;
+  }
+  if (!same_game(id, *host_)) {
+    // Made in the game a host save load replaced: the save's count stands (on_flag_set's fence, by the change's own
+    // number, so nothing waits and nothing times out).
+    const auto fence = reset_fence_.find(key);
+    if (fence != reset_fence_.end() && fence->second.load > delta.load) {
+      ++stats_.count_fenced;
+      answer();
+      return;
+    }
+  }
+  if (id == *host_) {
+    // The host's own change: made in its game as host (a total alone is sent once and was lost with a dropped
+    // connection: fix-progress-loss-count-drops-0152), or as a player and never answered by the host of then. Its
+    // client sends it before any total or table that has it, so it is added to the server's value here, also before
+    // that host's table is in. A count the server has no value for yet comes with that table, the change in it.
+    ++stats_.count_acks;
+    const auto it = flags_.find(key);
+    if (it != flags_.end() && it->second.kind == FlagKind::int32) {
+      const std::int64_t sum = std::int64_t{static_cast<std::int32_t>(it->second.value)} +
+                               static_cast<std::int32_t>(delta.entry.value);
+      it->second.value = static_cast<std::uint32_t>(static_cast<std::int32_t>(
+          std::clamp<std::int64_t>(sum, 0, std::numeric_limits<std::int32_t>::max())));
+      answer();
+      send_to_others(id, kChannelProgress, FlagState{c.number, {it->second}});
+      return;
+    }
+    answer();
+    return;
+  }
+  if (!host_table_in_ || c.room_wait) {
+    ++stats_.count_early;
+    return;
+  }
+  delta.player_number = c.number;
+  delta.load = connections_.at(*host_).resets_in;
+  const FlagOrigin origin{c.number, {delta.entry}};
+  send(*host_, kChannelProgress, delta);
+  ++stats_.flag_relayed;
+  ++stats_.relayed;
+  if (delta.seq <= seen.told) return;  // sent again: the others know who
+  seen.told = delta.seq;
+  std::vector<std::uint8_t> bytes;
+  if (encode(Message{origin}, bytes) != Error::none) return;
+  for (const auto& [other_id, other] : connections_) {
+    if (other.number != c.number && other_id != *host_ && other.state == State::joined) {
+      actions_.push_back(SendAction{other_id, kChannelProgress, bytes});
+      ++stats_.origins_sent;
+    }
+  }
+}
+
+void Session::on_flag_delta_ack(ConnectionId id, FlagDeltaAck ack) {
+  if (id != host_) {
+    ++stats_.flag_refused;
+    return;
+  }
+  ++stats_.count_acks;
+  CountSeen& seen = count_seen(ack.stream, ack.entry.key);
+  seen.settled = std::max(seen.settled, ack.seq);
+  // With its total in one step: a host gone between the two would leave a change settled that no count has.
+  if (ack.entry.kind == FlagKind::int32) {
+    keep_flag(ack.entry);
+  } else {
+    ack.entry = count_total(ack.entry.key);
+  }
+  const auto target = connection_of(ack.to_player);
+  if (target && *target != id) send(*target, kChannelProgress, ack);
 }
 
 bool Session::keep_flag(const FlagEntry& e) {
@@ -3387,10 +3556,15 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
       // it takes the way back below (the stunner gets the boss, where the stun already is).
       // design-boss-sync-plus-0151 E1: a steered boss keeps its one fight owner for a stun with no record too
       // (boss_steered_stun_stays): the stun hand-over is off for it; leave/pause/down/death hand-overs are kept.
+      // design-boss-takeover-stuck-0153 P1: so does every other boss once its fight began under one owner
+      // (boss_one_owner, one_owner_fight as the last tick left it). Before that the first pick may still move it.
       const TurnRule row = turn_rule(root->actor, config_.boss_turn_us, config_.boss_turn_table);
       if ((config_.boss_stun_to_owner && d.hit_record) || row.stun_stays ||
-          (config_.boss_steered_stun_stays && row.steered)) {
-        if (!d.hit_record) ++stats_.boss_stun_kept_unreplayed;
+          (config_.boss_steered_stun_stays && (row.steered || begun_fight(*root)))) {
+        if (!d.hit_record) {
+          ++stats_.boss_stun_kept_unreplayed;
+          ++f.kept_unreplayed;
+        }
         ++f.kept_one_owner;
         ++stats_.boss_stun_kept;
         root->stun_retry.reset();
@@ -4080,6 +4254,8 @@ bool Session::one_owner_fight(Object& o, ConnectionId owner, std::uint64_t now_u
   return o.one_owner_fight != 0;
 }
 
+bool Session::begun_fight(const Object& root) const { return config_.boss_one_owner && root.one_owner_fight != 0; }
+
 bool Session::unfit_owner(const Connection& c, std::uint64_t now_us) const {
   if (c.status & status::loading) return true;
   // Downed (or out): its enemies go to a player still up, whose game's AI
@@ -4432,6 +4608,11 @@ bool Session::retry_boss_stun(const ObjectId& oid, Object& o, std::uint64_t now_
     o.stun_retry.reset();
     return false;
   }
+  // design-boss-takeover-stuck-0153 P1: its fight began since: it stays with its owner, as a stun said now would.
+  if (config_.boss_steered_stun_stays && begun_fight(o)) {
+    o.stun_retry.reset();
+    return false;
+  }
   if (o.stun_since != 0) {  // the owner's boss is in a stun too (its replay of the stun, or a stun of its own)
     ++f.again_met;
     f.changed = true;
@@ -4520,7 +4701,9 @@ void Session::log_boss_fight(Object& o, std::uint64_t now_us, bool end) {
       ", stunner unfit " + std::to_string(f.refused_unfit) + ", finish " + std::to_string(f.refused_finish) +
       "; refused stuns asked again: given " + std::to_string(f.again_given) + ", owner stunned too " +
       std::to_string(f.again_met) + ", lapsed " + std::to_string(f.again_lapsed) + "; kept with the owner " +
-      std::to_string(f.kept_one_owner) + (end ? " (its end)" : "") +
+      std::to_string(f.kept_one_owner) +
+      (f.kept_unreplayed != 0 ? " (no hit record, lost " + std::to_string(f.kept_unreplayed) + ")" : std::string()) +
+      (end ? " (its end)" : "") +
       (config_.boss_one_owner ? "; one owner: hand-overs " + std::to_string(changes) + " (unfit " +
                                     std::to_string(f.unfit) + ", gone " + std::to_string(f.gone) + ", stun " +
                                     std::to_string(f.stun) + ", turns " + std::to_string(f.turn) + ")"
@@ -6868,7 +7051,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     if (!config_.dedicated) count_version_refusals(now_us, /*all=*/true);
     session_game_build_.clear();
     session_release_.clear();
-    host_.reset();
+    set_host(std::nullopt);
     pvp_ = config_.pvp;
     pvp_set_by_ = 0;
     party_wait_ = config_.party_wait;
@@ -6909,6 +7092,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     last_host_load_us_ = 0;
     last_host_save_us_ = 0;
     last_boss_alive_.reset();
+    game_wait_ = !last_game_.empty();   // (the room is kept for the same playthrough only: judge_game)
   } else if (host_ == id) {
     // The remaining player in the session longest takes over. Everyone is
     // told on the progress channel, so the new host learns it hosts before
@@ -6921,9 +7105,11 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
         next = other;
       }
     }
-    host_ = next;
+    set_host(next);
     const std::uint8_t number = connections_.at(*host_).number;
     send_to_others(id, kChannelProgress, Host{number});
+    // (it hosts only once it has the room, and names its game after that)
+    if (std::exchange(connections_.at(*host_).room_wait, false)) send_room(*host_);
     log("player " + std::to_string(number) + " hosts now");
   }
   // Host approval: the host who was asked left, so nobody answers them.
@@ -6998,6 +7184,11 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
     }
     if (!back) steam_orders_.push_back(SteamOrder{false, it->first});
     it = steam_holds_.erase(it);
+  }
+  if (game_wait_ && std::any_of(connections_.begin(), connections_.end(), [&](const auto& e) {
+        return e.second.room_wait && now_us - e.second.joined_us >= kRoomWaitUs;
+      })) {
+    judge_game({});   // the host's settings never came
   }
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget

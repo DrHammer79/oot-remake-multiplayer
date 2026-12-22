@@ -385,8 +385,12 @@ struct SessionConfig {
   // hit record (an older game, a weak-point hit that moved no hit id). Its DAMAGE 0 still goes to the owner; there is
   // nothing to replay, so that one stun is lost, but the hand-over it used to make gave the stunner a boss mid-move in
   // another game's state (the owner's 'broken boss' of rc-0151-2). The leave, pause, down and death hand-overs and
-  // Twinrova's and Bongo Bongo's turns are untouched. false (LICHII_COOP_BOSS_STUN_HANDOVER=1 in the host's
-  // environment): the way back (review-0144-ca: such a stun hands the boss to the stunner).
+  // Twinrova's and Bongo Bongo's turns are untouched.
+  // design-boss-takeover-stuck-0153 P1: with boss_one_owner the same holds for EVERY boss and mini-boss once its fight
+  // began (Object::one_owner_fight): a Lizalfos or a Flare Dancer no longer goes to whoever stuns its copy. Before its
+  // fight began (or once it ended or stood still for the fight's hold) such a stun still hands an unsteered one over.
+  // false (LICHII_COOP_BOSS_STUN_HANDOVER=1 in the host's environment): the way back for all of them (review-0144-ca:
+  // such a stun hands the boss to the stunner).
   bool boss_steered_stun_stays = true;
   // Issue 101: a game that is not the owner says its copy chases its own
   // Link (OBJECT_PRESENT flag targeting). Its game is the only one whose
@@ -612,9 +616,13 @@ struct SendAction {
   std::vector<std::uint8_t> bytes;
 };
 
-// Close the connection once what was queued for it has gone out.
+// Close the connection once what was queued for it has gone out. `now` (fix-progress-loss-count-drops-0152): at once
+// instead, with nothing more sent to it (no notice either): a link its own game has left for a new one. Left open it
+// would send its unacked messages again and again to the socket the new connection uses, and ENet's 2-bit session
+// number does not keep more than a few old links apart, so one of them can take the place of a message of the new one.
 struct DisconnectAction {
   ConnectionId who = 0;
+  bool now = false;
 };
 
 // From now on, seal what goes to this connection and open what comes from
@@ -654,6 +662,13 @@ struct Stats {
   std::uint64_t load_acks = 0;
   std::uint64_t load_ack_refused = 0;
   std::uint64_t reset_fence_timed_out = 0;
+  // design-progress-loss-0152 phase 3: FLAG_DELTAs settled by the host's ack or by the server itself; sent again after
+  // that (answered here, never added twice); made before a host save load that set the count (not added); not passed on
+  // as the host's table was not in yet (sent again by their player).
+  std::uint64_t count_acks = 0;
+  std::uint64_t count_repeats = 0;
+  std::uint64_t count_fenced = 0;
+  std::uint64_t count_early = 0;
   // Proximity voice. Relayed ones count in relayed too.
   std::uint64_t voice_relayed = 0;      // VOICE_FRAME passed on (once per frame)
   std::uint64_t voice_out_of_range = 0; // a listener left out: too far from the speaker
@@ -1378,7 +1393,9 @@ class Session {
     // Phase 2: 0 at join, raised by its claim (the number its game had in this room) and its ack after the snapshot;
     // joined_us: when it joined, the start of reset_fence_us for loads made before (a guest's game only acks then).
     std::uint32_t load_acked = 0;
+    bool room_wait = false;  // its FLAG_LOAD and snapshot wait for the host's game id (Session::judge_game)
     std::uint64_t joined_us = 0;
+    std::uint32_t resets_in = 0;  // as host: its FLAG_RESETs the server took on this connection (FlagDelta::load)
     // The boss room its game says it is in (BOSS_ROOM; coop_boss.h's index),
     // and the BOSS_DIFFICULTY it was last told. boss_room_of: that room's scene (BOSS_ROOM's), so a scene change
     // into it keeps the room (issue 402: a load into the boss room sends BOSS_ROOM before the first sample).
@@ -1534,6 +1551,7 @@ class Session {
       // fix-dodongo-roll-0144: stuns by a copy kept with the owner by its row (TurnRule::stun_stays): the owner's game
       // replays them. one_owner_said: its log line said this fight.
       std::uint32_t kept_one_owner = 0;
+      std::uint32_t kept_unreplayed = 0;  // of those, with no hit record: nothing to replay, that stun is lost
       bool one_owner_said = false;
       std::uint64_t said_at = 0;
       bool changed = false;  // since its last line
@@ -1614,6 +1632,8 @@ class Session {
   void on_flag_set(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t received_us);
   void on_flag_state(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
   void on_flag_load(Connection& c, const protocol::FlagLoad& load);
+  void on_flag_delta(ConnectionId id, Connection& c, protocol::FlagDelta delta);
+  void on_flag_delta_ack(ConnectionId id, protocol::FlagDeltaAck ack);
   void on_flag_snapshot(ConnectionId id, Connection& c, const protocol::FlagSnapshot& part);
   // The host loaded a save (its FLAG_RESET; docs/flags.md, "Saves"). Every
   // session-wide state kept outside the flag table that the host's save
@@ -1944,6 +1964,8 @@ class Session {
   bool keeps_busy(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us);
   // boss_one_owner: whether a boss root's fight began (marks Object::one_owner_fight); false with the key off.
   bool one_owner_fight(Object& o, ConnectionId owner, std::uint64_t now_us);
+  // The same as the last tick left it, marking nothing: a boss root in a begun fight keeps its owner through a stun.
+  bool begun_fight(const Object& root) const;
   // fix-boss-sync-0144: a refused boss stun asked again (Object::stun_retry, boss_stun_retry_us); true: asked now.
   bool retry_boss_stun(const protocol::ObjectId& oid, Object& o, std::uint64_t now_us);
   // The same for the owner of a boss or of an enemy in its fight, sooner (fight_owner_dead_us, fight_owner_paused_us).
@@ -2282,6 +2304,33 @@ class Session {
   std::map<protocol::FlagKey, ResetFence> reset_fence_;
   std::uint32_t room_id_ = 0;   // this session's random id (FLAG_LOAD's room), never 0
   std::uint32_t load_seq_ = 0;  // the last load number given (one per relayed FLAG_RESET message)
+  // fix-owed-counts-next-group-0152: the game id the last host named (MOD_SETTINGS, coop / game), "" none; kept over an
+  // emptied session. game_wait_: the first host after one has not named its game yet. Another id than last_game_: a new
+  // room, with the load numbers, the fence and count_seen_ started again (new_room).
+  std::string last_game_;
+  bool game_wait_ = false;
+  static constexpr std::uint64_t kRoomWaitUs = 5'000'000;  // a guest waits at most this long for it
+  void judge_game(const std::string& game);
+  void new_room();
+  void send_room(ConnectionId id);  // FLAG_LOAD (not to a split-screen player) and the join snapshot
+  // design-progress-loss-0152 phase 3: each game's changes of each count (FlagDelta stream, key): the last one settled,
+  // and the last one the others were told of (FLAG_ORIGIN). Kept over a host change and an emptied session, so a change
+  // sent again is never added twice; the oldest go past kMaxCountStreams.
+  struct CountSeen {
+    std::uint32_t settled = 0;
+    std::uint32_t told = 0;
+  };
+  using CountStream = std::pair<std::uint64_t, protocol::FlagKey>;
+  static constexpr std::size_t kMaxCountStreams = 4096;
+  std::map<CountStream, CountSeen> count_seen_;
+  std::deque<CountStream> count_order_;
+  CountSeen& count_seen(std::uint64_t stream, const protocol::FlagKey& key);
+  // The host's whole table is in (its snapshot or a FLAG_RESET since it hosts): only then is a player's count change
+  // passed to it. One that came before would be overwritten by the server's answer to that table.
+  bool host_table_in_ = false;
+  void set_host(std::optional<ConnectionId> id);
+  // The count's total as the server has it, as an ack's entry.
+  protocol::FlagEntry count_total(const protocol::FlagKey& key) const;
   std::set<std::uint8_t> reset_fence_logged_;  // players whose refusal was logged since the last reset
   std::set<std::uint8_t> reset_fence_timeout_logged_;  // players whose timed-out fence was logged since then
   // Shared objects, by id. Forgotten when no game has them loaded.

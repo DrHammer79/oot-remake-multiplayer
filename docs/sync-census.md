@@ -10,8 +10,8 @@ reads or sets, with what carries it to the other games or why it stays each play
 That list may only shrink: test_sync_census.py fails on a new hole and on a line that is no longer one.
 The phases of design-sync-holes-sweep-0152 close most of them; each fix deletes its lines.
 
-- Families: 566 (238 carried, 129 per player, 90 scenery, 75 derived, 34 undecided)
-- Plugs read by room graphs: 382 (261 carried, 72 derived, 44 per player, 5 undecided)
+- Families: 566 (237 carried, 129 per player, 90 scenery, 75 derived, 35 undecided)
+- Plugs read by room graphs: 382 (260 carried, 72 derived, 44 per player, 6 undecided)
 - Saved flags read or set by room graphs: 1621 (921 named by a shared list, 699 per player, 1 undecided)
 
 Carriers: world = CoopWorld (coop_world.cpp IsWorldObject), take = the objects sync's taken rule
@@ -242,7 +242,7 @@ on the way needs another object's state too.
 | `ForestTemple_WaterPlaneDynamic` | 1 | 0 | ForestTemple | carried | group flag, presence gates |
 | `GanonCastle_Barrier` | 1 | 1 | InsideGanonCastle | derived | Its room deletes it by the shared flag InsideGanonCastle_IsAllBarrierClear, read live (derived per game). |
 | `GanonCastle_Bridge` | 1 | 1 | GanonCastle | derived | made and removed by its room's logic only (inputs: Logic_Create) |
-| `GanonCastle_BrokenRubble` | 28 | 28 | DreamWorld, GanonCastle | carried | world, take |
+| `GanonCastle_BrokenRubble` | 28 | 28 | DreamWorld, GanonCastle | undecided |  |
 | `GanonCastle_CandleStick` | 16 | 0 | GanonCastle | scenery | no logic node, no life, no AI in its pack |
 | `GanonCastle_CastleGate` | 2 | 2 | GanonCastle | per player | The gate outside opens for everyone by the shared flag GanonCastle_IsOpenMainGate; the escape's last gate opens when your own Zelda reaches it. |
 | `GanonCastle_FallingRockManager` | 1 | 1 | GanonCastle | per player | They fall under the player who walks there. A path never closes for a player who has not used it. |
@@ -457,7 +457,7 @@ on the way needs another object's state too.
 | `ShadowTemple_SkullPot` | 4 | 4 | ShadowTemple | carried | world, take, event result, keys |
 | `ShadowTemple_Spike` | 1 | 0 | ShadowTemple | scenery | no logic node, no life, no AI in its pack |
 | `ShadowTemple_SpikeBoard` | 2 | 2 | ShadowTemple | carried | switch share, event result, keys |
-| `ShadowTemple_Statue` | 1 | 1 | ShadowTemple | carried | world |
+| `ShadowTemple_Statue` | 1 | 1 | ShadowTemple | carried | world, pivot |
 | `ShadowTemple_SwitchShutter` | 16 | 16 | DreamWorld, ShadowTemple | carried | boss door |
 | `Shop_Armor_Goron` | 2 | 0 | GoronCity | per player | A shop minigame is played by one player in their own game. |
 | `Shop_Armor_Zora` | 3 | 0 | ZoraDomain | per player | A shop minigame is played by one player in their own game. |
@@ -521,7 +521,7 @@ on the way needs another object's state too.
 | `SolarSwitch` | 14 | 14 | InsideGanonCastle, SpiritTemple | carried | switch share, eye switch, switch flags |
 | `SongOfTimeBlock` | 26 | 2 | FireTemple, ForestTemple, GerudoTrainingGround, IceCavern +3 | undecided |  |
 | `SongOfTimeSign` | 14 | 9 | FireTemple, ForestTemple, GerudoTrainingGround, IceCavern +3 | carried | song of time signs |
-| `SpiritTemple_CapstanMirror` | 3 | 3 | SpiritTemple | carried | world |
+| `SpiritTemple_CapstanMirror` | 3 | 3 | SpiritTemple | carried | world, pivot |
 | `SpiritTemple_CrackWall` | 2 | 2 | SpiritTemple | carried | world, take, event result, keys |
 | `SpiritTemple_DoorChainLock` | 9 | 9 | SpiritTemple | carried | world, take |
 | `SpiritTemple_FallNet` | 4 | 4 | GerudoTrainingGround, SpiritTemple | derived | follows GerudoTrainingGround_08_FenceFallDown.EventBool, SpiritTemple_Level_Room_03_BoardNetFall.EventBool, SpiritTemple_Level_Room_05_SilverToken_Unlock.EventBool +4 |
@@ -728,7 +728,7 @@ on the way needs another object's state too.
 | `ForestTemple_SwitchShutter.OpenKey` | 4 | carried | boss door |
 | `ForestTemple_TwistedCorridor.IsConstraint` | 2 | derived | only drives ForestTemple_TwistCorridor01_IsConstraint, ForestTemple_TwistCorridor02_IsConstraint |
 | `ForestTemple_TwistedCorridor.Logic_Alive` | 2 | derived | only drives ForestTemple_TwistCorridor01_IsConstraint, ForestTemple_TwistCorridor02_IsConstraint |
-| `GanonCastle_BrokenRubble.Dead` | 10 | carried | world, take |
+| `GanonCastle_BrokenRubble.Dead` | 10 | undecided |  |
 | `GerudoTrainingGround_FireWall.Burning` | 2 | derived | only drives StepSwitch.ForceTrunOff, GerudoTrainingGround_Dungeon_Room06_Fire |
 | `Gerudo_HorsebackArcheryPot.Dead` | 7 | per player | A minigame round is each player's own. |
 | `Gerudo_StoneStatue.IsOn_Xm` | 1 | carried | switch share |
@@ -873,10 +873,10 @@ on the way needs another object's state too.
 | `ShadowTemple_SpikeBoard.Dead` | 6 | carried | event result, keys |
 | `ShadowTemple_SpikeBoard.SyncOut` | 2 | carried | keys |
 | `ShadowTemple_SpikeBoard.isBurning` | 4 | carried | switch share, keys |
-| `ShadowTemple_Statue.Correct` | 1 | carried | world |
-| `ShadowTemple_Statue.InCorrect` | 2 | carried | world |
-| `ShadowTemple_Statue.RotateClockwise` | 1 | carried | world |
-| `ShadowTemple_Statue.RotateCounterClockwise` | 1 | carried | world |
+| `ShadowTemple_Statue.Correct` | 1 | carried | world, pivot |
+| `ShadowTemple_Statue.InCorrect` | 2 | carried | world, pivot |
+| `ShadowTemple_Statue.RotateClockwise` | 1 | carried | world, pivot |
+| `ShadowTemple_Statue.RotateCounterClockwise` | 1 | carried | world, pivot |
 | `ShadowTemple_SwitchShutter.IsCreateToken` | 11 | carried | boss door |
 | `ShadowTemple_SwitchShutter.IsFinishEvent` | 10 | carried | boss door |
 | `ShadowTemple_SwitchShutter.IsPlayingEvent` | 13 | carried | boss door |
