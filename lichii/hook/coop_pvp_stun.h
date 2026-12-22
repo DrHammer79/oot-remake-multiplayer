@@ -227,6 +227,7 @@ public:
     // The form's input door is shut (a form round on).
     bool FormHeld() const { return on_ && mode_ == Mode::form; }
     Mode mode() const { return mode_; }
+    std::uint8_t attacker() const { return attacker_; }  // whose stun it is (the last round's while none is on)
     Reaction reaction() const { return reaction_; }
     const ReactionRule& rule() const { return rule_; }
     // Phase 2: our form went off while a form round is on (a swap back to Link): the round goes on as a Link round for

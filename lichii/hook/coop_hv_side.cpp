@@ -127,6 +127,20 @@ bool PvpFor(bool pvp_on, const proto::HvSettings& s, proto::HvSide mine, proto::
     return pvp_on || PvpWith(s, mine, other);
 }
 
+bool StunRuns(bool pvp_on, const proto::HvSettings& s, proto::HvSide by, proto::HvSide on) {
+    return pvp_on || (s.on && by != on);
+}
+
+bool PvpWithAny(bool pvp_on, const proto::HvSettings& s, proto::HvSide mine, std::uint32_t players, std::uint8_t self,
+                const std::function<proto::HvSide(std::uint8_t)>& side_of) {
+    if (pvp_on) return true;
+    if (!s.on) return false;
+    for (std::uint8_t n = 1; n <= proto::kMaxPlayers; ++n) {
+        if (n != self && (players & (1u << n)) != 0 && PvpWith(s, mine, side_of(n))) return true;
+    }
+    return false;
+}
+
 void Book::OnPossess(const proto::PossessState& p) {
     if (!Valid(p.player_number) || p.status == proto::PossessStatus::refused) return;
     possessing_[p.player_number] = p.status == proto::PossessStatus::possessed;

@@ -4,9 +4,12 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
+
 #include "coop_form_anchor.h"
 #include "coop_hv_side.h"
 #include "coop_pvp_native.h"
+#include "coop_pvp_stun.h"
 
 namespace proto = coop::protocol;
 using CoopHvSide::Book;
@@ -291,4 +294,71 @@ TEST_CASE("hv side: issue 400, a form's aim skips a player who is not up") {
     CHECK(CoopHvSide::AimAtBody(true, s, HvSide::hero, HvSide::hero, true));
     CHECK_FALSE(CoopHvSide::AimAtBody(true, s, HvSide::hero, HvSide::hero, false));
     CHECK_FALSE(CoopHvSide::AimAtBody(false, s, HvSide::hero, HvSide::hero, true));
+}
+
+// fix-hv-pvp-off-gates-0153: a stun's round as CoopPvpStunGame::Frame runs it: stopped once StunRuns says no.
+namespace {
+struct StunCase {
+    bool pvp_on = false;
+    bool hv_on = false;
+    proto::HvSide by = proto::HvSide::hero;
+    proto::HvSide on = proto::HvSide::hero;
+    bool friendly_fire = false;
+};
+bool StaysHeld(const StunCase& c, CoopPvpStun::Mode mode, bool after_hit, CoopPvpStun::Reaction reaction) {
+    proto::HvSettings s{};
+    s.on = c.hv_on;
+    s.friendly_fire = c.friendly_fire;
+    CoopPvpStun::Round r;
+    REQUIRE(r.Start(0, 2, 1, mode, after_hit, reaction));
+    REQUIRE(r.attacker() == 2);
+    if (!CoopHvSide::StunRuns(c.pvp_on, s, c.by, c.on)) r.Stop(CoopPvpStun::End::pvp_off, 16);
+    return r.On();
+}
+}  // namespace
+
+TEST_CASE("hv pvp off gates: a stun holds across the sides with PvP off, never inside a side, never without the mode") {
+    using CoopPvpStun::Mode;
+    using CoopPvpStun::Reaction;
+    using proto::HvSide;
+    struct Kind {
+        const char* what;
+        Mode mode;
+        bool after_hit;
+        Reaction reaction;
+    };
+    const std::array<Kind, 5> kinds{{{"nut on a Link", Mode::link, false, Reaction::paralyze},
+                                     {"nut on a possessed enemy", Mode::form, false, Reaction::paralyze},
+                                     {"scream", Mode::link, false, Reaction::sleep_paralysis},
+                                     {"ice", Mode::link, true, Reaction::frozen},
+                                     {"fire", Mode::link, true, Reaction::burning}}};
+    for (const Kind& k : kinds) {
+        CAPTURE(k.what);
+        const auto held = [&](const StunCase& c) { return StaysHeld(c, k.mode, k.after_hit, k.reaction); };
+        CHECK(held({false, true, HvSide::hero, HvSide::villain}));
+        CHECK(held({false, true, HvSide::villain, HvSide::hero}));
+        CHECK_FALSE(held({false, true, HvSide::hero, HvSide::hero}));
+        CHECK_FALSE(held({false, true, HvSide::villain, HvSide::villain}));
+        CHECK_FALSE(held({false, true, HvSide::hero, HvSide::hero, true}));  // friendly fire is for hits
+        CHECK_FALSE(held({false, false, HvSide::hero, HvSide::villain}));    // the mode off, PvP off: plain co-op
+        CHECK(held({true, false, HvSide::hero, HvSide::hero}));              // PvP on: as before
+        CHECK(held({true, true, HvSide::villain, HvSide::villain}));
+    }
+}
+
+TEST_CASE("hv pvp off gates: our guard words are read while someone of the other side is here") {
+    using proto::HvSide;
+    proto::HvSettings s{};
+    const auto side_of = [](std::uint8_t n) { return n == 3 ? HvSide::villain : HvSide::hero; };  // P3 Villain
+    const std::uint32_t p1 = 1u << 1, p2 = 1u << 2, p3 = 1u << 3;
+    CHECK_FALSE(CoopHvSide::PvpWithAny(false, s, HvSide::hero, p1 | p2 | p3, 1, side_of));  // mode off, PvP off
+    CHECK(CoopHvSide::PvpWithAny(true, s, HvSide::hero, 0, 1, side_of));
+    s.on = true;
+    CHECK(CoopHvSide::PvpWithAny(false, s, HvSide::hero, p2 | p3, 1, side_of));
+    CHECK_FALSE(CoopHvSide::PvpWithAny(false, s, HvSide::hero, p2, 1, side_of));   // only a Hero with us
+    CHECK_FALSE(CoopHvSide::PvpWithAny(false, s, HvSide::villain, p3, 3, side_of));  // only ourselves
+    CHECK(CoopHvSide::PvpWithAny(false, s, HvSide::villain, p1, 3, side_of));
+    s.friendly_fire = true;
+    CHECK_FALSE(CoopHvSide::PvpWithAny(false, s, HvSide::hero, p1, 1, side_of));  // never ourselves
+    CHECK(CoopHvSide::PvpWithAny(false, s, HvSide::hero, p2, 1, side_of));
 }
