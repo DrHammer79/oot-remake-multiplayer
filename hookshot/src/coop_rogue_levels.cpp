@@ -360,6 +360,13 @@ void PartyHold(Levels& L, nui::Game& game, bool want) {
     }
 }
 
+// One of the game's own pause holds is in (a menu that stops the world). Not readable: no.
+bool MenuHolds(nui::Game& game) {
+    namespace pw = CoopPauseWorld;
+    const pw::ReadFn read = [&game](std::uint64_t a, void* out, std::size_t n) { return game.Read(a, out, n); };
+    return pw::MenuHeld(pw::Take(read, game.Main())) != nullptr;
+}
+
 // A dev '/rogue offer <id>' not taken by this run's picks ends with the run (never into a later run).
 void DropForced() {
     if (const std::uint8_t id = CoopRoguePickUi::TakeForced(); id != 0) {
@@ -609,6 +616,8 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     CoopPauseWorld::g_party_hold.store(party, std::memory_order_release);
     g_party.store(party, std::memory_order_release);
     PartyHold(L, game, party);
+    // fix-rogue-lost-kinds-0152: the world held by the party's pause or by a menu (the same holds): no enemy is asked
+    CoopPauseWorld::g_run_world_held.store(party || (playing && !down && MenuHolds(game)), std::memory_order_release);
     g_shield.store(open || party, std::memory_order_release);
     L.picks.choosing = picking;
     if (run) {

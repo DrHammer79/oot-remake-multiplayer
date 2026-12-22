@@ -249,9 +249,9 @@ public:
     // kBindWaitMs after it was asked is given up.
     // fix-rogue-lost-kinds-0152: a bound one that was never on a walk is not gone while the world is held (WorldHeld).
     void Keep(const std::vector<std::uint64_t>& actors, const std::set<std::uint64_t>& dead, std::uint64_t now_ms);
-    // fix-rogue-lost-kinds-0152: the game's world is held now (the party's pause while a player picks a card: the
-    // GamePause hold). The game still makes the actor we ask for but puts it on its actor list only when the world
-    // runs again, so Keep read each new one as 'left our walk alive': recycled, deleted by our own withdrawn ask, made
+    // fix-rogue-lost-kinds-0152: the game's world is held now (the party's pause while a player picks a card, or a
+    // menu that stops the world: the same GamePause holds, CoopPauseWorld::g_run_world_held). The game still makes the
+    // actor we ask for but puts it on its actor list only when the world runs again, so Keep read each new one as 'left our walk alive': recycled, deleted by our own withdrawn ask, made
     // again every pulse, and after 3 times its entry was dropped (owner log 12-20: all 33 recycles and 7 drops of the
     // run lie inside the two long pick pauses, none outside). While held, and kHeldGraceMs after (the first frames
     // list them): Pulse asks nothing, and Keep waits for a bound one that was never on a walk.
