@@ -658,3 +658,27 @@ sisters' merge, Ganon's bind); Bongo Bongo and Ganondorf have no phase-change `S
 boss-asked settings left the scene name lists (`coop_boss_scenes.cpp` reads them from `kAskScenes` by
 `kBossActors`); the 3 s intro branch is unchanged, as no boss that asks its own appear uses it (Gohma's room has the
 shut-in flag). `LICHII_COOP_BOSS_ASK=0` turns gate, mark and forcing off.
+
+## Fire rings (2026-12-22)
+
+A multiplayer change of the fights (`ENHANCE_FIGHT`): only with the option on and two or more players in the fight; solo
+and off are the game's own. A burning circle at a player's feet: 1.5 s warning that hurts nobody, 4.5 s of fire, then out.
+A player who touches the fire hurts the whole group, once a ring: King Dodongo 1 heart, Volvagia 2, Twinrova 3, Ganon 4.
+No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `coop_boss_rings_game.{h,cpp}` (hook side).
+
+- **What is shown:** the game's own burning floor of Twinrova (`Twinrova_Bullet_FireField`: effects `FireField_Omen`,
+  `FireField_Start`, `FireField_End`, with the last two's sounds) on the pack's stand-in `CoopFx_FireRing`, which has its
+  effect and sound users only. A pack without the stand-in: that game starts no ring and does not judge its own touch.
+- **When:** the game that owns the first living body decides. Every living body must have been in a known quiet animation
+  (`MoodOf`: waiting, walking, flying about) for 0.5 s, not attacking, in no event. An animation not listed counts as an
+  attack. First ring 12 s into the fight, then 15 s between two (5 s after one that was called off), one at a time.
+- **An attack or an opening starts:** the ring is called off in every game (`BOSS_RING` cancelled), a warning before it burns.
+- **Ganon's combos:** never together with a ring (`coop_boss_one_at_a_time.h`): a combo counts as an attack until its opening
+  is over, and no combo starts while a ring is up.
+- **Where:** at a player who is up, in the boss room and at one height for 0.3 s. One round place of 4 m with 1.8 s to
+  walk out: any way out will do.
+- **The touch:** each game judges its own Link (4 m, 1 m up or down, from 0.3 s into the fire) and tells the others; every
+  game then hurts its own Link through the game's own hit. Down, gone or in a cutscene: not hurt, not waited for.
+- **Hand-over, joiner, wipe:** the ring runs by itself in every game, so a new owner changes nothing; one who comes in
+  later has no part in it; leaving the fight forgets it.
+- **Not seen in a game yet:** the drawn size against the 4 m, and that the animation names read are the listed ones.

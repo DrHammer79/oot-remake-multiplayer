@@ -302,7 +302,10 @@ IMPACTS = (
 # the field's ELink param and its LOD only (no model: the field has none), the shared defaults, and the field's
 # ActorInfo row less its model and name fields (as the impacts'). No AI: the hook plays `DinFire` on it with the
 # game's own search and emit, once (CoopSpawn::CastFieldStandIn, Copy::effect). (stand-in name, source actor)
-FIELD_STAND_INS = (("CoopFx_DinFire", "ExpandFireField"),)
+# A boss fight's fire ring (CoopSpawn::kFireRingActor): Twinrova's burning floor field the same way, with its SLink user
+# too (its fire and its end are heard); its attack, AI, chemical and physics stay out, so it hurts nobody by itself.
+FIELD_STAND_INS = (("CoopFx_DinFire", "ExpandFireField"), ("CoopFx_FireRing", "Twinrova_Bullet_FireField"))
+FIELD_WITH_SOUND = ("CoopFx_FireRing",)
 FIELD_COMPONENTS = ("ELinkRef", "LODRef")
 IMPACT_SOURCE = "Shootable_ScrubBusinessSees"
 IMPACT_TEMPLATE = "AI/Shootable_ScrubBusinessSees_PostUpdateMatrix.root.ainb"
@@ -2125,6 +2128,8 @@ def build_field_stand_in(members, source, name):
     if "ELinkRef" not in components:
         raise BuildError(f"{source}'s ActorParam has no ELinkRef")
     comps = {k: components[k] for k in FIELD_COMPONENTS if k in components}
+    if name in FIELD_WITH_SOUND and "SLinkRef" in components:
+        comps["SLinkRef"] = components["SLinkRef"]
     comps.update(FIXED_COMPONENTS)
     doc = {"Components": comps}
     files = collect_members(members, doc)
@@ -4554,10 +4559,13 @@ def make_actors_small(out, log, rec, romfs, dicts, ai_rows, sp, stand_in_effects
         except BuildError as e:
             log(f"{name}: {e}; left out")
             continue
-        user = byml.loads(members[ref_to_member(flatten_actor_param(members, source)["ELinkRef"])])["UserName"]
+        params = flatten_actor_param(members, source)
+        user = byml.loads(members[ref_to_member(params["ELinkRef"])])["UserName"]
+        sound = (byml.loads(members[ref_to_member(params["SLinkRef"])])["UserName"]
+                 if name in FIELD_WITH_SOUND and "SLinkRef" in params else None)
         dst_rel = f"Pack/Actor/{name}.pack.zs"
         write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, PACK_DICT))
-        new_ai.append(impact_row(ai_rows[source], name, user, None))
+        new_ai.append(impact_row(ai_rows[source], name, user, sound))
         new_gai.append({"__RowId": name})
         table.add_new(strip_zs(dst_rel), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
         chain_ap = sum(table.get(path) or 0 for path, _ in actor_param_chain(members, source))

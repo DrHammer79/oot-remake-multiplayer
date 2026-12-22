@@ -3051,6 +3051,25 @@ TEST_CASE("multiplayer fights: types 675 and 676, the session channel, both side
   CHECK(encode(EnhanceFight{EnhanceKind::boss_room, 256, EnhanceState::start, false, 1}, out) == Error::bad_value);
 }
 
+TEST_CASE("boss ring: type 677, the session channel, both sides, bad values refused") {
+  CHECK(static_cast<int>(MessageType::boss_ring) == 677);
+  CHECK(channel_of(MessageType::boss_ring) == kChannelSession);
+  CHECK(may_send(Sender::client, MessageType::boss_ring));
+  CHECK(may_send(Sender::server, MessageType::boss_ring));
+  const Message ring = BossRing{2, BossRingWhat::place, 0x01020304u, 7, {1.5f, 142.0f, -157.0f}};
+  const Bytes b = must_encode(ring);
+  REQUIRE(b.size() == kHeaderSize + 19);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == ring);
+  for (const auto& [at, value] : std::vector<std::pair<std::size_t, int>>{{0, kMaxPlayers + 1}, {1, 0}, {1, 4}}) {
+    CAPTURE(at);
+    Bytes bad = b;
+    bad[kHeaderSize + at] = static_cast<std::uint8_t>(value);
+    CHECK(decode(bad, back) != Error::none);
+  }
+}
+
 TEST_CASE("pvp messages: types 241 to 243, mode on the session channel, hits and hurts on ownership") {
   CHECK(static_cast<int>(MessageType::pvp_mode) == 241);
   CHECK(static_cast<int>(MessageType::pvp_hit) == 242);

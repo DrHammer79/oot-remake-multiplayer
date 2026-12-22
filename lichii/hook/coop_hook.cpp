@@ -87,6 +87,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_party_wait_game.h"
+#include "coop_boss_rings_game.h"
 #include "coop_enhance_game.h"
 #include "coop_lift_player_game.h"
 #include "coop_native_player_game.h"
@@ -1197,6 +1198,7 @@ public:
         CoopHvGame::OnEvent(event, client);  // Heroes vs Villains possession (step 3)
         CoopPartyWait::OnEvent(event, client);  // wait for the party (docs/party-wait.md)
         CoopEnhance::OnEvent(event, client);  // the fights' multiplayer changes (docs/protocol.md)
+        CoopBossRings::OnEvent(event);  // their fire rings
         CoopLiftPlayerGame::OnEvent(event, client);  // native puppets phase 3 (on unless LICHII_COOP_LIFT_PLAYER=0)
         CoopNativePlayerGame::OnEvent(event);  // row 11: the real second Player's input (PLAYER_INPUT)
         CoopPvpNativeGame::OnEvent(event, client);  // native puppets phase 4 (LICHII_COOP_PVP_NATIVE=1)
@@ -3152,6 +3154,8 @@ public:
         }
         CoopFrameTop::Here("teleport");  // fix-283: the part that just ran (coop_frame_top.h)
         // The fights' multiplayer changes: what the fights asked for goes to the server, notices to our banner.
+        CoopBossRings::Frame(view.scene, view.position, reading && reading->event_running.value_or(false),
+                             report.connected ? session_.get() : nullptr, report.server_now_us);
         CoopEnhance::Frame(view.scene, report.connected ? session_.get() : nullptr);
         for (auto& line : CoopEnhance::TakeLines()) {
             chat_.Add(std::move(line), true);

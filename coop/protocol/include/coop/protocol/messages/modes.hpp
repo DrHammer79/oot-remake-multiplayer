@@ -70,6 +70,19 @@ struct EnhanceFight {
   bool operator==(const EnhanceFight&) const = default;
 };
 
+// BOSS_RING (docs/protocol.md, "Multiplayer fights"): a fire ring of a boss fight, to the players in the sender's
+// place. The boss's game places one or calls it off; a game whose Link touched it says so, and every game hurts its
+// own Link once for that id.
+enum class BossRingWhat : std::uint8_t { place = 1, touched = 2, cancelled = 3 };
+struct BossRing {
+  std::uint8_t player_number = 0;  // the sender (0 from a client, filled in by the server)
+  BossRingWhat what = BossRingWhat::place;
+  std::uint32_t id = 0;
+  std::uint8_t boss = 0;  // BOSS_SCENE's boss index
+  Vec3 at{};              // its middle, on the ground
+  bool operator==(const BossRing&) const = default;
+};
+
 // DIFFICULTY (protocol 11): how hard the enemies are in this session
 // (difficulty.hpp). From the server to each player when it joins and to
 // everyone whenever the values in force change: `values` are in force, and

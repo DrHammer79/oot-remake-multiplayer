@@ -106,6 +106,7 @@ OPTIONAL = (
     "System/CombinationDataTableData/Player_game__death__DeathReasonProcedures.pp__CombinationDataTableData.bgyml",
     #  - build.FIELD_STAND_INS (row 343): another player's Din's Fire dome ('CoopFx_DinFire: no ExpandFireField').
     "Pack/Actor/ExpandFireField.pack.zs",
+    "Pack/Actor/Twinrova_Bullet_FireField.pack.zs",
     #  - tag_table.GLOB (row 383): the _Pvp players' tags, so the lock-on cursor over a player is the red enemy
     #    arrow ('0 files for RSDB/Tag...: the _Pvp players keep the normal lock-on cursor').
     "RSDB/Tag.Product.*.rstbl.byml.zs",

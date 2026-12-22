@@ -690,6 +690,15 @@ std::set<std::string> StandInsIn(std::string_view manifest);
 std::string_view CastFieldKey(std::string_view actor);
 // The stand-in a received cast key is shown as (DinFire: CoopFx_DinFire), empty for any other key.
 std::string_view CastFieldStandIn(std::string_view key);
+// A boss fight's fire ring (coop_boss_rings.h), shown by the same path under a number no player has: Twinrova's burning
+// floor field (its omen, its fire, its end) on a stand-in of its effect and sound users only.
+inline constexpr std::uint8_t kFireRingPlayer = 0xff;
+inline constexpr std::string_view kFireRingActor = "CoopFx_FireRing";
+inline constexpr std::string_view kFireRingWarning = "FireField_Omen";
+inline constexpr std::string_view kFireRingBurning = "FireField_Start";
+inline constexpr std::string_view kFireRingEnd = "FireField_End";
+// Whether the installed pack has that stand-in (read once; any thread).
+bool FireRingHere();
 inline constexpr std::uint64_t kFieldLifeUs = 5'000'000;  // a lost end (DinFireParam: 20 + 20 + 30 frames)
 inline constexpr std::size_t kMaxFields = 4;
 inline constexpr float kFieldAtLinkM = 3.0f;  // ours when first seen this near our Link (made at its maker)

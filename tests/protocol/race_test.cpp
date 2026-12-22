@@ -66,7 +66,7 @@ using Public = List<Hello, Welcome, Refused, PlayerJoined, PlayerLeft, Ping, Pon
                     HorseHit, PlayerName, OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore, OcarinaBend, Whisper,
                     HvReady, HvPreflight, HvSetup, MaliceState, RaiseAsk, GrabState, EventRing,
                     PeerOffer, PeerLink, PeerEnd, SteamHere, SteamPath, MirrorBody, LobbyBans, LobbyBanEdit,
-                    EnhanceMode, EnhanceFight>;
+                    EnhanceMode, EnhanceFight, BossRing>;
 using Envelope = List<LocalSample, LocalMessage>;   // judged by what they carry
 
 template <std::size_t I>

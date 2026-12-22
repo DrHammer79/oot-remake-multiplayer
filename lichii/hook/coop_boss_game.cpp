@@ -21,6 +21,7 @@
 #include "coop_actor_live.h"  // fix-crash-gohma-fight-update-0152
 #include "coop_boss.h"
 #include "coop_boss_beaten.h"
+#include "coop_boss_rings_game.h"
 #include "coop_caller_orders.h"
 #include "coop_boss_native.h"
 #include "coop_event_refused.h"  // design-pause-run-v2 phase 3: BossEventHolds
@@ -1028,6 +1029,7 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
             }
         }
     }
+    CoopBossRings::NoteWalk(walk->reads, scene);
     // bsc-scenes-ledger: each fight's intro / death as our game ran them, and its end here (the end line's fields).
     const auto fight = FightOfScene(scene);
     for (auto& r : walk->reads) {

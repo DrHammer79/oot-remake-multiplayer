@@ -150,6 +150,7 @@ inline std::vector<Message> object_messages() {
   all.push_back(EnhanceMode{1, false});
   all.push_back(EnhanceFight{EnhanceKind::boss_room, 7, EnhanceState::start, true, 3});
   all.push_back(EnhanceFight{EnhanceKind::enemy, 0x1234567890abcdefull, EnhanceState::over, false, 0});
+  all.push_back(BossRing{3, BossRingWhat::touched, 123456, 9, {1.0f, 2.0f, 3.0f}});
   all.push_back(Difficulty{});
   all.push_back(Difficulty{3, false, DifficultyPreset::custom, {500, 25, 300}});
   all.push_back(Difficulty{1, true, DifficultyPreset::custom, {150, 125, 200}, {175, 150, 125, 200, 75}});

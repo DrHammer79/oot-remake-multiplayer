@@ -3252,6 +3252,21 @@ TEST_CASE("spawn: another player's DinFire is shown as the stand-in at their pup
     CHECK(fields().empty());  // a lost end: gone after kFieldLifeUs
     CHECK(CoopSpawn::StandInsIn("{\"shots\": [{\"actor\": \"CoopFx_DinFire\"}]}") ==
           std::set<std::string>{"CoopFx_DinFire"});
+    // A boss fight's fire ring takes the same path on its own stand-in, the fire and the end with their sound.
+    CoopSpawn::PushFieldCast({CoopSpawn::kFireRingPlayer, std::string(CoopSpawn::kFireRingWarning), false, {1.0f, 2.0f, 3.0f}});
+    CoopSpawn::PushFieldCast({CoopSpawn::kFireRingPlayer, std::string(CoopSpawn::kFireRingBurning), false, {1.0f, 2.0f, 3.0f}});
+    copies.clear();
+    sync.Tick(kScene, 2, 9'000'000, {}, none, send, copies);
+    std::vector<CoopSpawn::Copy> rings;
+    for (const auto& c : copies) {
+        if (c.actor == CoopSpawn::kFireRingActor) rings.push_back(c);
+    }
+    REQUIRE(rings.size() == 2);
+    CHECK(rings[0].effect == "FireField_Omen");
+    CHECK(rings[0].sound.empty());
+    CHECK(rings[1].effect == "FireField_Start");
+    CHECK(rings[1].sound == "FireField_Start");
+    CHECK(CoopSpawn::StandInsIn("{\"actor\": \"CoopFx_FireRing\"}") == std::set<std::string>{"CoopFx_FireRing"});
 }
 
 TEST_CASE("spawn: row 390: only a bomb's copy is blown on the owner's fuse, a bombchu's never (it has none)") {

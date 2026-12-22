@@ -1143,6 +1143,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         c.position = f.position;
         c.place = false;
         c.effect = f.cast;
+        if (f.player == kFireRingPlayer && f.cast != kFireRingWarning) {
+            c.sound = f.cast;  // (its sound user has the fire and the end)
+        }
         copies.push_back(std::move(c));
     }
 }
@@ -1178,7 +1181,8 @@ void Sync::CastFields(const std::vector<Seen>& fields) {
 
 void Sync::ShowFieldCasts(std::uint64_t now_us) {
     for (FieldCast& cast : TakeFieldCasts()) {
-        const std::string_view actor = CastFieldStandIn(cast.key);
+        const bool ring = cast.player == kFireRingPlayer;
+        const std::string_view actor = ring ? kFireRingActor : CastFieldStandIn(cast.key);
         if (actor.empty() || cast.player == 0) {
             continue;
         }
@@ -2059,6 +2063,9 @@ std::set<std::string> StandInsIn(std::string_view manifest) {
         if (manifest.find("\"" + name + "\"") != std::string_view::npos) {
             out.insert(name);
         }
+    }
+    if (manifest.find("\"" + std::string(kFireRingActor) + "\"") != std::string_view::npos) {
+        out.insert(std::string(kFireRingActor));
     }
     // Issue 166: the impact actors (its "impacts").
     for (const auto kind : {CoopProjectiles::Kind::seed, CoopProjectiles::Kind::arrow}) {
@@ -2999,6 +3006,7 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
             continue;
         }
         if (CoopProjectiles::IsImpact(copy.actor) || copy.actor == CastFieldStandIn("DinFire") ||
+            copy.actor == kFireRingActor ||
             copy.actor == StandIn("Weapon_Boomerang")) {
             // (design-trial-cool-abilities-0152 P2: boomerang_orbit asks for the pack's boomerang model by its name)
             // Issue 166: ours only; a pack without them never gets the create (row 343: nor the cast fields',
@@ -3841,6 +3849,11 @@ std::set<std::string> PackStandIns() {
         names.merge(StandInsIn(text));
     }
     return names;
+}
+
+bool FireRingHere() {
+    static const bool here = PackStandIns().contains(std::string(kFireRingActor));
+    return here;
 }
 
 void UseDirector() {
