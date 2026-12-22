@@ -16,6 +16,7 @@
 // in race mode stays so until it ends.
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "coop/protocol/messages/session.hpp"
@@ -35,6 +36,12 @@ void OnLeft();
 void OnRejoined();
 // The mode in force for this session (off until told, or our own choice once we host). Any thread.
 bool InForce();
+// The mode of this session is known here: the host told it (on or off), or we host. Until then InForce() is only "off so
+// far": the host's MOD_SETTINGS come after the welcome. Any thread.
+bool Told();
+// Counts the sessions this game got into (each welcome and each rejoin), moved once that session's Told and InForce
+// stand: a reader that kept the count from before its join knows a mode left from the session before. Any thread.
+std::uint32_t Epoch();
 // The setting a host sends (always: "off" too, so a guest knows the host has the setting).
 coop::protocol::ModSetting AsSetting();
 
