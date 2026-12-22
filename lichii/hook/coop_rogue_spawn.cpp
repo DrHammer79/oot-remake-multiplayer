@@ -523,6 +523,10 @@ std::size_t Spawner::Pulse(std::uint64_t now_ms, std::span<const Marker> candida
         if (b == batches_.end()) {
             break;
         }
+        const unsigned joints = CoopJoints::JointCost(b->row->actor);
+        if (joints > 0 && Joints(now_ms) + joints > joint_room_) {
+            break;  // the physics joints' budget: it waits until bodies are gone
+        }
         Refusals why;
         const auto spot = PickSpot(candidates, players, apart, b->row->apart_m, rules, &why);
         if (!spot) {
@@ -535,6 +539,7 @@ std::size_t Spawner::Pulse(std::uint64_t now_ms, std::span<const Marker> candida
         m.name = std::string(b->row->actor);
         m.position = *spot;
         m.asked_ms = now_ms;
+        m.joints = joints;
         m.batch = static_cast<std::size_t>(b - batches_.begin());
         made_.push_back(std::move(m));
         --b->waiting;
@@ -586,6 +591,7 @@ void Spawner::Keep(const std::vector<std::uint64_t>& actors, const std::set<std:
     const std::set<std::uint64_t> here(actors.begin(), actors.end());
     for (Made& m : made_) {
         if (m.gone) {
+            m.lying = m.lying && here.contains(m.address);
             continue;
         }
         Batch& b = batches_[m.batch];
@@ -597,6 +603,7 @@ void Spawner::Keep(const std::vector<std::uint64_t>& actors, const std::set<std:
             }
             if (!there || dead.contains(m.address)) {
                 m.gone = true;
+                m.lying = there;
                 m.died = dead.contains(m.address);
                 if (b.run) {
                     run_events_.push_back(
@@ -646,6 +653,38 @@ std::size_t Spawner::Waiting() const {
     return n;
 }
 
+bool Spawner::Holding(std::uint64_t address) const {
+    return address != 0 && std::any_of(made_.begin(), made_.end(), [&](const Made& m) {
+        return m.address == address && (!m.gone || m.lying);
+    });
+}
+
+unsigned Spawner::Joints(std::uint64_t now_ms) const {
+    unsigned sum = 0;
+    for (const Made& m : made_) {
+        if (m.lying || (!m.gone && (m.address != 0 || now_ms - m.asked_ms < kBindWaitMs))) {
+            sum += m.joints;
+        }
+    }
+    return sum;
+}
+
+unsigned JointRoom(std::string_view scene, const SpotRules& rules, unsigned others) {
+    unsigned taken = others;
+    if (const auto area = CoopDifficulty::AreaNamed(scene)) {
+        if (rules.circle && rules.r_m > 0.0f) {
+            const float reach = CoopJoints::kJointReachM + rules.r_m;
+            for (const CoopDifficulty::AreaEnemy& e : area->enemies) {
+                const float dx = e.at[0] - rules.centre_x, dz = e.at[2] - rules.centre_z;
+                taken += dx * dx + dz * dz <= reach * reach ? CoopJoints::JointCost(e.name) : 0u;
+            }
+        } else {
+            taken += CoopDifficulty::PlacedJoints(*area);
+        }
+    }
+    return taken < CoopJoints::kJointBudget ? CoopJoints::kJointBudget - taken : 0u;
+}
+
 std::optional<std::uint64_t> Spawner::Recycle(std::uint64_t address) {
     if (address == 0) {
         return std::nullopt;
@@ -655,6 +694,7 @@ std::optional<std::uint64_t> Spawner::Recycle(std::uint64_t address) {
             continue;
         }
         m.gone = true;   // (no run event: the director re-queues it by its tag)
+        m.lying = true;  // (its joints are held until its delete is done: Keep)
         return batches_[m.batch].tag;
     }
     return std::nullopt;

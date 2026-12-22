@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "coop_rogue_arena.h"
 #include "coop_rogue_spawn.h"
 
 namespace rs = CoopRogueSpawn;
@@ -242,6 +243,81 @@ TEST_CASE("rogue spawn: never more than 32 live, an ask not bound in 4 s is give
     s.Keep(actors, {0x1000 + 2}, 8600);
     CHECK(s.Live(8600) == 29);
     CHECK_FALSE(s.Ours(0x1000 + 1));
+}
+
+TEST_CASE("rogue spawn: the physics joints hold a wave of heavy kinds, a dead body counts until it is gone") {
+    const auto& like = Kind("LikeLike");
+    REQUIRE(CoopJoints::JointCost(like.actor) == 61);
+    const std::vector<Player> players{At(0, 0)};
+    const auto spots = Ring(15, 200);
+    const unsigned room = rs::JointRoom("HyruleField_Adult", {}, 0);  // the whole field's own enemies off
+    CHECK(room == CoopJoints::kJointBudget - 1445);
+    rs::Spawner s;
+    s.Add("HyruleField_Adult", like, 32, 0, std::nullopt);
+    s.Add("HyruleField_Adult", like, 16, 0, std::nullopt);
+    s.SetJointRoom(room);
+    std::map<std::uint64_t, std::uint64_t> live;
+    std::vector<std::uint64_t> actors;
+    const auto bind = [&](std::uint64_t t) {
+        for (const auto& m : s.All()) {
+            if (m.address == 0 && !m.gone) {
+                live[m.key] = 0x1000 + m.key;
+                actors.push_back(0x1000 + m.key);
+            }
+        }
+        s.Bind(live, t);
+    };
+    std::uint64_t t = 1000;
+    for (; t <= 20'000; t += 500) {
+        s.Pulse(t, spots, players, {});
+        bind(t);
+        s.Keep(actors, {}, t);
+    }
+    CHECK(s.Live(t) == room / 61);  // 17, not the 48 of the live cap
+    CHECK(s.Joints(t) == room / 61 * 61);
+    CHECK(s.Batches()[0].waiting + s.Batches()[1].waiting == 48 - room / 61);
+    // One dies: not live, its body still holds its joints, so nothing takes its place ...
+    const std::uint64_t dead = actors.front();
+    s.Keep(actors, {dead}, t);
+    CHECK(s.Live(t) == room / 61 - 1);
+    CHECK_FALSE(s.Ours(dead));
+    CHECK(s.Holding(dead));
+    CHECK(s.Pulse(t += 500, spots, players, {}) == 0);
+    // ... until the body is gone from the walk.
+    actors.erase(actors.begin());
+    s.Keep(actors, {}, t);
+    CHECK_FALSE(s.Holding(dead));
+    CHECK(s.Pulse(t += 500, spots, players, {}) == 1);
+    // A recycled one (ours, asleep far off) holds its joints until its delete is done too; the other players' bodies
+    // leave less room.
+    bind(t);
+    s.SetJointRoom(rs::JointRoom("HyruleField_Adult", {}, 10 * 61));
+    CHECK(s.Pulse(t += 500, spots, players, {}) == 0);
+    CHECK(rs::JointRoom("HyruleField_Adult", {}, 5000) == 0);
+}
+
+TEST_CASE("rogue spawn: a kind with no joints is never held by them, and the arenas leave a full wave its room") {
+    rs::Spawner s;
+    s.Add("Field", Kind("BabyDodongo"), 4, 0, std::nullopt);
+    s.SetJointRoom(0);
+    CHECK(s.Pulse(1000, Ring(15, 40), std::vector<Player>{At(0, 0)}, {}) == 4);
+    // The field's circle: only what stands within 130 m of it counts, so mixed waves come in as before.
+    const auto& row = CoopRogueArena::kRows[3];
+    rs::SpotRules circle;
+    circle.circle = true;
+    circle.centre_x = row.centre_x;
+    circle.centre_z = row.centre_z;
+    circle.r_m = row.r_m;
+    for (const auto scene : {row.scene_child, row.scene_adult}) {
+        CAPTURE(std::string(scene));
+        const unsigned room = rs::JointRoom(scene, circle, 0);
+        MESSAGE("room in the circle: ", room);
+        CHECK(room >= rs::kMostLiveField * 41);  // 48 Wolfos
+        CHECK(room < CoopJoints::kJointBudget);
+    }
+    for (std::size_t i = 0; i < 3; ++i) {  // the sealed rooms: 32 of the heaviest wave kind
+        CHECK(rs::JointRoom(CoopRogueArena::kRows[i].scene_adult, {}, 0) >= rs::Spawner::kMostLive * 61);
+    }
 }
 
 TEST_CASE("rogue spawn: clear deletes the bound live ones and forgets, Reset and another scene leave nothing") {
