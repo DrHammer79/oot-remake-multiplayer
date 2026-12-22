@@ -82,8 +82,8 @@ inline constexpr std::string_view kSteeredAllBosses[] = {
     "Enemy_DungeonBoss_BongoBongo",
     // design-boss-darklink-morpha-0144 C1: her N4 fail (QueryTargetIsSwim picks her attack from the target's swimming)
     // is met by her land filter (LandOnly: a swimming player is no candidate, so the node reads false for every pick
-    // but our own Link, which the game reads itself). Her tentacles follow her pick (FollowsRoot), and keep our Link in
-    // the Spin attack, the grab (KeepsOurLink).
+    // but our own Link, which the game reads itself). She keeps our Link in the Spin attack, the grab (KeepsOurLink).
+    // Her tentacles keep the target of their own search (KeepsOwnTarget); steered only for their hits on a copy.
     "Enemy_DungeonBoss_Morpha",
     "Enemy_DungeonBoss_Morpha_Tentacle",
     // Mid-bosses: only the common enemy nodes (TargetIsValid / IsDefeated / IsInaccessible) and their events.
@@ -343,6 +343,7 @@ public:
         std::optional<bool> attacking;       // the boss's own attack sequence (nothing: not read)
         bool force = false;                  // the keeper's idle: the same actor again
         bool close = false;                  // T1b: the pick is within kCloseM (Pick::close)
+        bool own_target = false;             // KeepsOwnTarget: never set
     };
     // reassert: set (b) above, our pick again over the game's own write.
     enum class Verdict : std::uint8_t { none, set, held_attack, held_dwell, reassert };
@@ -377,12 +378,16 @@ std::string_view VerdictName(TargetGate::Verdict v);
 //   friend's real-Player copy may not show. So another player is a candidate only while their own game says they are
 //   not in the water: the InWater bit of their sample's as_move (kAsVarMoveBools; not sent by an older build: on land).
 //   Our own Link is always a candidate (the game reads it itself); nobody else on land: our Link, as before.
-// - FollowsRoot: each tentacle (its own search, Tentacle.root [4] TargetSearchAndSet) is set to its body's pick of the
-//   same frame; with no pick of the body this frame (not ours, not read) it is left to its own search.
+// - KeepsOwnTarget (fix-morpha-stuck-0153): slot 0 of a tentacle is never set from outside. It asks for its own
+//   end when its target is not valid (Tentacle.root [54], [55]: slot 0 has info but QueryTargetIsValid is false ->
+//   IsDeathRequest), where a boss's body only searches again. In a two-player run all 32 tentacles whose slot 0 changed
+//   while awake slept 5 to 8 frames after the change (our set is in the log beside five of them, the print limit hides
+//   the others), and Morpha's attack (action verb 112) once did not end after it. That our set makes the target not
+//   valid, and that 112 waits on the lost tentacle, is inferred. Its own search
+//   (Tentacle.root [4] TargetSearchAndSet) finds our Link and the real-Player copies.
 // - KeepsOurLink: the Spin attack is the grab (Tentacle.root [40] case 2 -> MorphaTentacleSpin, whose
 //   OneShotEnemyRequestPredationEatDamageToPlayer and Ridable act on the real Link). While her NowTentacleAttack
-//   (carried, CoopBrainState kKeys) is kMorphaSpin, body and tentacles go at our Link. Not read: the body is steered,
-//   the tentacles are left to their own search (the design's fallback).
+//   (carried, CoopBrainState kKeys) is kMorphaSpin, her body goes at our Link. Not read: the body is steered.
 // - AttackHold: her pick changes only between attacks: at a change of her attack keys (NowTentacleAttack,
 //   NextTentacleAttack) and kAttackWindowUs after it; unchanged for kAttackHoldMaxUs (keys that do not move): not held.
 inline constexpr std::string_view kMorpha = "Enemy_DungeonBoss_Morpha";
@@ -394,8 +399,8 @@ inline constexpr std::uint64_t kAttackWindowUs = 500'000;
 inline constexpr std::uint64_t kAttackHoldMaxUs = 10'000'000;
 // The bosses whose other candidates must be on land (Morpha).
 bool LandOnly(std::string_view actor);
-// The root whose pick a part takes (Morpha's tentacle: Morpha), none for every other actor.
-std::optional<std::string_view> FollowsRoot(std::string_view actor);
+// Slot 0 is its own search's, never set by us (Morpha's tentacle).
+bool KeepsOwnTarget(std::string_view actor);
 // Morpha or her tentacle while her NowTentacleAttack is the Spin (grab): our Link only. Not read: false.
 bool KeepsOurLink(std::string_view actor, std::optional<std::int32_t> now_attack);
 // LandOnly: every other player whose bit is set in `in_water` (bit n: player n) is not ok. Our Link (0) stays.
@@ -412,10 +417,6 @@ void FilterGrab(std::span<Candidate> candidates, std::uint32_t runners);
 // our own Link) is never its target and never waited for. The server picks a boss's owner without a look at sides, so
 // our own Link may be one.
 void FilterVillains(std::span<Candidate> candidates, std::uint32_t villains);
-// B-GRAB: a tentacle we run whose body is a copy here (its owner steers her): our Link when her owner picked us
-// (aimed == self); else nothing (its own search, as before: never set at another player's copy, which a Spin would
-// grab in the wrong game). self 0 (not known): nothing.
-std::optional<std::uint8_t> CopyRootPick(std::optional<std::uint8_t> aimed, std::uint8_t self);
 // A player sample's as_move bits say InWater (kAsVarMoveBools). No as_move: false.
 bool InWaterBits(std::uint32_t as_move_bits);
 class AttackHold {
