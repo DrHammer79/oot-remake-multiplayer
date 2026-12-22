@@ -183,8 +183,8 @@ except the split shots below.
     him. When no Hero is up there, his own AI picks.
   - **If the game refuses to end a held ball:** it is asked again for up to 2 s; still refused, that return is not
     counted, so the player is waited for again.
-  - **Never forever:** 45 s after the last new player sent one back (`kWaitForOthersMs`), nobody is waited for any more
-    (a player who stands idle, far off or never hits a ball): the next return reaches him.
+  - **No time limit (asked for):** whoever is up has to send one back, however long it takes. Who goes down, leaves or is
+    kicked by the host is not waited for; who comes up again is waited for from the next ball on (`Rally::Fit`).
   - Not proven in game: what his AI does after a ball that ends before it reaches him.
 
 ### Volvagia (Fire Temple, adult)
