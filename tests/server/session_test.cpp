@@ -11593,6 +11593,43 @@ TEST_CASE("approval: a rejoin that shows its token takes its place without askin
   CHECK(h.session.player_count() == 2);
 }
 
+// Dropped (its first token kept with the old password), back in without that token, then taken out: the first token must
+// not be a way around the new password.
+TEST_CASE("half join: a player who dropped, came back without its token and was kicked has no old password left") {
+  for (const bool renamed : {false, true}) {       // back by its player key, or as someone new from the same address
+    for (const bool changed_first : {false, true}) {   // the password changed before the kick, or after it
+      CAPTURE(renamed);
+      CAPTURE(changed_first);
+      Harness h(kokiri_password());
+      if (!renamed) h.player_keys[2] = h.player_keys[9] = key_of(0x22);
+      REQUIRE(got_welcome(password_join(h, 1, "Link", "kokiri", std::nullopt, kOtherPc)));
+      REQUIRE(got_welcome(password_join(h, 2, "Zelda", "kokiri", std::nullopt, kHomePc)));
+      const RejoinTokenBytes first = token_of(h, 2);
+      h.session.disconnected(2, h.now, {}, /*drop=*/true);
+      if (changed_first) h.session.set_join_password("deku-tree");
+      REQUIRE(got_welcome(password_join(h, 9, renamed ? "Ganon" : "Zelda", changed_first ? "deku-tree" : "kokiri",
+                                        std::nullopt, kHomePc)));
+      h.receive(1, LobbyAction{LobbyActionKind::kick, *h.session.player_number(9)}, kChannelSession);
+      REQUIRE(h.session.player_count() == 1);
+      if (!changed_first) h.session.set_join_password("deku-tree");
+      CHECK(refused_reason(password_join(h, 10, "Zelda", "kokiri", first, kHomePc)) == RefuseReason::bad_password);
+      CHECK(h.session.old_password_count() == 1);   // (Link's)
+    }
+  }
+}
+
+TEST_CASE("half join: someone else behind the same router who leaves costs a dropped player nothing") {
+  Harness h(kokiri_password());
+  REQUIRE(got_welcome(password_join(h, 1, "Link", "kokiri", std::nullopt, kOtherPc)));
+  REQUIRE(got_welcome(password_join(h, 2, "Zelda", "kokiri", std::nullopt, kHomePc)));
+  const RejoinTokenBytes first = token_of(h, 2);
+  REQUIRE(got_welcome(password_join(h, 3, "Saria", "kokiri", std::nullopt, kHomePc)));
+  h.session.disconnected(2, h.now, {}, /*drop=*/true);
+  h.session.disconnected(3, h.now);
+  h.session.set_join_password("deku-tree");
+  REQUIRE(got_welcome(password_join(h, 9, "Zelda", "kokiri", first, kHomePc)));
+}
+
 // fix-rejoin-token-half-join-0153: its new token carries the old password on, also when the host was asked first.
 TEST_CASE("approval: a rejoin with the old join password that the host lets in keeps that password for the next drop") {
   SessionConfig config = approving();

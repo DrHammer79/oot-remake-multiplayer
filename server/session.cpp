@@ -1763,6 +1763,18 @@ void Session::forget_old_password(const protocol::RejoinTokenBytes& token) {
   std::erase_if(old_passwords_, [&](const OldPassword& o) { return same_proof(o.token, token); });
 }
 
+void Session::forget_dropped_passwords(const Connection& c, bool kicked) {
+  const std::string from = guess_key(c.address, c.source);
+  for (Departed& d : departed_) {
+    const bool same_key = c.player_key && d.player_key == c.player_key;
+    const bool same_place = !from.empty() && guess_key(d.address, d.source) == from;
+    if (!same_key && !(same_place && (kicked || same_name(d.nickname, c.nickname)))) continue;
+    d.proved_password.clear();
+    forget_old_password(d.token);
+    if (d.shown_token) forget_old_password(*d.shown_token);
+  }
+}
+
 void Session::set_ngplus(std::uint8_t level) {
   if (level > kMaxNgPlus) level = kMaxNgPlus;
   if (level == ngplus_) return;
@@ -6994,6 +7006,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   if (c.state == State::joined && !c.parent && reason != LeaveReason::timed_out) {
     forget_old_password(c.rejoin_token);
     if (c.shown_token) forget_old_password(*c.shown_token);
+    forget_dropped_passwords(c, reason == LeaveReason::kicked);
   }
   if (c.state == State::held) {
     // Host approval: it stopped waiting; the host's question is over.
@@ -7018,13 +7031,14 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     gone.last_heard = c.shown_token ? c.missing_since : c.last_heard;
     gone.in_since = c.in_since;
     gone.load_acked = c.load_resent ? 0 : std::max(c.load_acked, c.missing_acked);
+    gone.nickname = c.nickname;
+    gone.player_key = c.player_key;
+    gone.address = c.address;
+    gone.source = c.source;
     if (config_.seat_hold_us != 0) {
       seat_kept = true;
       gone.number = c.number;
       gone.until = now_us + config_.seat_hold_us;
-      gone.nickname = c.nickname;
-      gone.player_key = c.player_key;
-      gone.address = c.address;
     }
     departed_.push_back(std::move(gone));
   }
