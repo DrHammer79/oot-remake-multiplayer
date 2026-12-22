@@ -1396,6 +1396,7 @@ class Session {
     // Phase 2: 0 at join, raised by its claim (the number its game had in this room) and its ack after the snapshot;
     // joined_us: when it joined, the start of reset_fence_us for loads made before (a guest's game only acks then).
     std::uint32_t load_acked = 0;
+    bool room_wait = false;  // its FLAG_LOAD and snapshot wait for the host's game id (Session::judge_game)
     std::uint64_t joined_us = 0;
     std::uint32_t resets_in = 0;  // as host: its FLAG_RESETs the server took on this connection (FlagDelta::load)
     // The boss room its game says it is in (BOSS_ROOM; coop_boss.h's index),
@@ -2324,6 +2325,15 @@ class Session {
   std::map<protocol::FlagKey, ResetFence> reset_fence_;
   std::uint32_t room_id_ = 0;   // this session's random id (FLAG_LOAD's room), never 0
   std::uint32_t load_seq_ = 0;  // the last load number given (one per relayed FLAG_RESET message)
+  // fix-owed-counts-next-group-0152: the game id the last host named (MOD_SETTINGS, coop / game), "" none; kept over an
+  // emptied session. game_wait_: the first host after one has not named its game yet. Another id than last_game_: a new
+  // room, with the load numbers, the fence and count_seen_ started again (new_room).
+  std::string last_game_;
+  bool game_wait_ = false;
+  static constexpr std::uint64_t kRoomWaitUs = 5'000'000;  // a guest waits at most this long for it
+  void judge_game(const std::string& game);
+  void new_room();
+  void send_room(ConnectionId id);  // FLAG_LOAD (not to a split-screen player) and the join snapshot
   // design-progress-loss-0152 phase 3: each game's changes of each count (FlagDelta stream, key): the last one settled,
   // and the last one the others were told of (FLAG_ORIGIN). Kept over a host change and an emptied session, so a change
   // sent again is never added twice; the oldest go past kMaxCountStreams.
