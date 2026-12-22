@@ -7645,6 +7645,41 @@ TEST_CASE("a story cutscene's end goes to the others in the sender's scene only,
   CHECK(messages_to<StoryEnd>(h, 3).empty());
 }
 
+TEST_CASE("a story start said again goes to the sender's scene, also to a game coming in within the second (0153)") {
+  ObjectHarness h;
+  h.receive(1, sample_in("SacredForestMeadow"), kChannelPlayerSamples);  // it came from there (the late one below)
+  h.receive(1, sample_in("ForestTemple"), kChannelPlayerSamples);
+  h.receive(2, sample_in("ForestTemple"), kChannelPlayerSamples);
+  h.receive(3, sample_in("SacredForestMeadow"), kChannelPlayerSamples);
+  h.receive(4, sample_in("SacredForestMeadow"), kChannelPlayerSamples);
+  h.clear();
+  StoryRuns r{0, "ForestTemple", "Dm_ForestTemple_0015", {0.0f, 100.0f, -3.5f}, story_runs::running};
+  h.receive(1, r, kChannelSession);
+  REQUIRE(messages_to<StoryRuns>(h, 2).size() == 1);
+  CHECK(messages_to<StoryRuns>(h, 2).front().player_number == 1);
+  CHECK(messages_to<StoryRuns>(h, 2).front().place == r.place);
+  CHECK(messages_to<StoryRuns>(h, 1).empty());
+  CHECK(messages_to<StoryRuns>(h, 3).empty());
+  // Player 3 comes in half a second later: sent to it once; player 4 past the second: the next word.
+  h.clear();
+  h.now += 500'000;
+  h.receive(3, sample_in("ForestTemple"), kChannelPlayerSamples);
+  CHECK(messages_to<StoryRuns>(h, 3).size() == 1);
+  CHECK(messages_to<StoryRuns>(h, 2).empty());
+  h.clear();
+  h.now += 1'500'000;
+  h.receive(4, sample_in("ForestTemple"), kChannelPlayerSamples);
+  CHECK(messages_to<StoryRuns>(h, 4).empty());
+  h.receive(1, r, kChannelSession);
+  CHECK(messages_to<StoryRuns>(h, 4).size() == 1);
+  // Late, from the scene the sender left: withheld.
+  h.clear();
+  r.scene = "SacredForestMeadow";
+  h.receive(1, r, kChannelSession);
+  for (const ConnectionId id : {1, 2, 3, 4}) CHECK(messages_to<StoryRuns>(h, id).empty());
+  CHECK(h.session.stats().scene_relay_late == 1);
+}
+
 TEST_CASE("a switch state goes to the others in the sender's scene only, never kept (room-objects)") {
   ObjectHarness h;
   h.receive(1, sample_in("KokiriForest"), kChannelPlayerSamples);  // it came from there (the late one below)
@@ -16023,6 +16058,9 @@ TEST_CASE("fix-spawn-grief-0144: a flood of DUNGEON_EVENT / SWITCH_STATE / STORY
   h.now += 1'000'000;
   h.receive(3, StoryEnd{0, 7, 0}, kChannelSession);
   CHECK(messages_to<StoryEnd>(h, 1).size() == 41);
+  // STORY_RUNS is of the same count (0153): 19 of the second's 20 are left.
+  for (int i = 0; i < 30; ++i) h.receive(3, StoryRuns{0, "Graveyard", "Dm_Kakariko_0040", {}, 0}, kChannelSession);
+  CHECK(messages_to<StoryRuns>(h, 1).size() == 19);
 }
 
 TEST_CASE("fix-spawn-grief-0144: a boss death from a game not in that scene is relayed but never kept for joiners") {

@@ -15,7 +15,10 @@
 // joins are here. Pure: tested in tests/lichii/shared_scenes_test.cpp.
 #pragma once
 
+#include "coop_scene_hold.h"  // kRepeatUs: "said again while it runs" is one value
+
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -195,6 +198,12 @@ public:
     // `room` the dungeon room of that place, if known.
     void Started(std::uint8_t player, const std::string& name, const std::string& scene,
                  std::optional<Vec3> starter, std::uint64_t now_us, std::optional<int> room = std::nullopt);
+    // STORY_RUNS (Sayer): `player`'s game says again that it started `name` in
+    // `scene` at `place`. A game that came in after that start takes it as the
+    // start itself (held, joined late, dropped by the same rules); one that has
+    // it, did it or passed it this visit ignores the word.
+    void Heard(std::uint8_t player, const std::string& name, const std::string& scene, const Vec3& place,
+               std::uint64_t now_us, std::optional<int> room = std::nullopt);
     // Our own game started `name` (found by our watch). Returns whether to
     // send it to the others: not when we only joined another player's start
     // (it would come back to them) or already sent it this visit, nor when
@@ -244,13 +253,20 @@ private:
             }
             Pending taken = std::move(p);
             pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(i));
+            if (!why.empty() && taken.starter && here.link && !here.scene.empty() && !NotNearYet(why)) {
+                // Judged here: said again it is not taken again. Not so for one whose place we did not know, one our
+                // game could not judge (a load), or a hold that ran out with its starter gone (they may come back).
+                passed_.insert(taken.name);
+            }
             if (why.empty()) {
                 done_.insert(taken.name);
                 joined_.insert(taken.name);
                 last_joined_from_ = taken.player;
                 notes_.push_back("player " + std::to_string(taken.player) + " started the story cutscene " +
-                                 taken.name + (taken.held ? " earlier, now near us: playing it here too (late)"
-                                                          : " near us: playing it here too"));
+                                 taken.name +
+                                 (taken.late   ? " earlier (told again), near us: playing it here too (late)"
+                                  : taken.held ? " earlier, now near us: playing it here too (late)"
+                                               : " near us: playing it here too"));
                 return taken.name;
             }
             notes_.push_back("player " + std::to_string(taken.player) + "'s story cutscene " + taken.name +
@@ -268,24 +284,27 @@ public:
 
 private:
     struct Pending {
-        std::uint8_t player;
-        std::string name;
-        std::string scene;
-        std::optional<Vec3> starter;
-        std::uint64_t at_us;
-        std::optional<int> room;
+        std::uint8_t player = 0;
+        std::string name = {};
+        std::string scene = {};
+        std::optional<Vec3> starter = std::nullopt;
+        std::uint64_t at_us = 0;
+        std::optional<int> room = std::nullopt;
         bool held = false;           // skipped only for not being near: kept (kHoldUs)
         std::uint64_t near_us = 0;   // when a held start was first near (its busy wait counts from then)
+        bool late = false;           // from a STORY_RUNS: started before we came in
     };
     // "" to start now, "wait", or why it is skipped.
     std::string Why(const Pending& p, const Here& here, bool played) const;
     // A held start whose starter is still in its scene (kept past kHoldUs).
     static bool StarterStays(const Pending& p, const Here& here);
     void Visit(const std::string& scene);
+    bool Waits(const std::string& name, const std::string& scene) const;  // a start of it is pending
     std::string scene_;
     std::vector<Pending> pending_;
     std::set<std::string> done_;    // asked, sent or played here this visit
     std::set<std::string> joined_;  // asked because another player started it
+    std::set<std::string> passed_;  // judged and not joined this visit: said again (Heard) it is ignored
     std::uint8_t last_joined_from_ = 0;
     std::vector<std::string> notes_;
 };
@@ -412,6 +431,53 @@ private:
     std::string scene_;
     std::optional<Own> own_;
     std::vector<Join> joins_;
+    std::vector<std::string> notes_;
+};
+
+// Said again (design-story-start-after-entry-0153, docs/scenes.md "A player
+// who comes in later"): DUNGEON_EVENT is sent once, so a player who came into
+// the scene after it (walked in, joined, reconnected) knew nothing of the start
+// and his own room logic made a second one (two Megs). So the starter's game
+// says each start it sent again (STORY_RUNS, with the place of the start):
+// every kRepeatUs while its event runs, then every kStayUs for as long as it
+// stays in that scene (what the event started, a sister's fight, is no event
+// and outlasts it). Joiner::Heard is the other side. Pure.
+using CoopSceneHold::kRepeatUs;
+inline constexpr std::uint64_t kStayUs = 6'000'000;
+inline constexpr std::size_t kSaidMax = 8;  // starts said again at most (the oldest goes)
+
+class Sayer {
+public:
+    struct Say {
+        std::string name = {};
+        Vec3 place = {};
+        bool running = false;
+        unsigned count = 0;  // words of this start so far, this one too (the log)
+    };
+    // Our scene (empty: a load, nothing changes). A new scene forgets everything.
+    void Visit(const std::string& scene);
+    // Our start `name` went to the others (DUNGEON_EVENT); `place`: our Link (not read: the first place read).
+    void Sent(const std::string& name, std::optional<Vec3> place, std::uint64_t now_us);
+    // The session began anew or ended.
+    void Forget() { starts_.clear(); }
+    // Once a frame: the word to send now, if any (at most one). `running`: our game runs an event (nothing: not
+    // read; nothing is said). `others`: another player is in the session (none: a due word waits).
+    std::optional<Say> Tick(std::optional<bool> running, std::optional<Vec3> link, bool others, std::uint64_t now_us);
+    bool Idle() const { return starts_.empty(); }
+    std::vector<std::string> TakeNotes();
+
+private:
+    struct Start {
+        std::string name = {};
+        std::optional<Vec3> place = std::nullopt;
+        std::uint64_t at_us = 0;
+        std::uint64_t say_at = 0;
+        bool running = true;  // its event still runs (the newest start only)
+        bool ran = false;     // our game was seen running an event since
+        unsigned count = 0;
+    };
+    std::string scene_;
+    std::vector<Start> starts_;  // oldest first
     std::vector<std::string> notes_;
 };
 

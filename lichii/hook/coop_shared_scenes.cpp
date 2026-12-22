@@ -164,6 +164,7 @@ void Joiner::Visit(const std::string& scene) {
     scene_ = scene;
     done_.clear();
     joined_.clear();
+    passed_.clear();
     std::erase_if(pending_, [&](const Pending& p) { return p.scene != scene; });
 }
 
@@ -174,12 +175,32 @@ void Joiner::Started(std::uint8_t player, const std::string& name, const std::st
                          ": not played here (" + std::string(why) + ")");
         return;
     }
-    for (const Pending& p : pending_) {
-        if (p.name == name && p.scene == scene) {
-            return;  // two players started it: one is enough
-        }
+    if (Waits(name, scene)) {
+        return;  // two players started it: one is enough
     }
+    passed_.erase(name);  // a new start is judged anew
     pending_.push_back(Pending{player, name, scene, starter, now_us, room});
+}
+
+bool Joiner::Waits(const std::string& name, const std::string& scene) const {
+    return std::any_of(pending_.begin(), pending_.end(),
+                       [&](const Pending& p) { return p.name == name && p.scene == scene; });
+}
+
+void Joiner::Heard(std::uint8_t player, const std::string& name, const std::string& scene, const Vec3& place,
+                   std::uint64_t now_us, std::optional<int> room) {
+    if (!IsStory(name) || !Askable(name) || Waits(name, scene)) {
+        return;
+    }
+    // (What we did or passed counts for the scene we are in: the word may be of the one we are loading into.)
+    if (scene == scene_ && (done_.contains(name) || passed_.contains(name))) {
+        return;
+    }
+    Pending p{player, name, scene, place, now_us, room};
+    p.late = true;
+    pending_.push_back(std::move(p));
+    notes_.push_back("player " + std::to_string(player) + "'s story cutscene " + name +
+                     " told again: it started before we came in");
 }
 
 bool Joiner::StarterStays(const Pending& p, const Here& here) {
@@ -206,7 +227,7 @@ bool Joiner::Ours(const std::string& name, const std::string& scene) {
     Visit(scene);
     std::optional<std::uint8_t> held_by;
     for (const Pending& p : pending_) {
-        if (p.name == name && p.held && p.scene == scene) {
+        if (p.name == name && (p.held || p.late) && p.scene == scene) {
             held_by = p.player;
         }
     }
@@ -335,6 +356,67 @@ void SkipTogether::Ended(std::uint8_t player, std::uint32_t hash, std::uint8_t b
 }
 
 std::vector<std::string> SkipTogether::TakeNotes() {
+    return std::exchange(notes_, {});
+}
+
+void Sayer::Visit(const std::string& scene) {
+    if (scene.empty() || scene == scene_) {
+        return;
+    }
+    scene_ = scene;
+    starts_.clear();
+}
+
+void Sayer::Sent(const std::string& name, std::optional<Vec3> place, std::uint64_t now_us) {
+    std::erase_if(starts_, [&](const Start& s) { return s.name == name; });
+    for (Start& s : starts_) {
+        s.running = false;  // our game runs one event at a time
+    }
+    if (starts_.size() >= kSaidMax) {
+        notes_.push_back("our " + starts_.front().name + " is not said again any more (" + std::to_string(kSaidMax) +
+                         " newer starts in this scene)");
+        starts_.erase(starts_.begin());
+    }
+    Start s;
+    s.name = name;
+    s.place = place;
+    s.at_us = now_us;
+    s.say_at = now_us + kRepeatUs;  // (the DUNGEON_EVENT was the first word)
+    starts_.push_back(std::move(s));
+}
+
+std::optional<Sayer::Say> Sayer::Tick(std::optional<bool> running, std::optional<Vec3> link, bool others,
+                                      std::uint64_t now_us) {
+    if (starts_.empty() || !running) {
+        return std::nullopt;
+    }
+    if (Start& s = starts_.back(); s.running) {
+        if (*running) {
+            s.ran = true;
+        } else if (s.ran) {
+            s.running = false;
+        } else if (now_us - s.at_us > kRunWaitUs) {
+            starts_.pop_back();  // it never ran here
+        }
+    }
+    Start* due = nullptr;
+    for (Start& s : starts_) {
+        if (!s.place) {
+            s.place = link;
+        }
+        if (s.place && now_us >= s.say_at && (due == nullptr || s.say_at < due->say_at)) {
+            due = &s;
+        }
+    }
+    if (due == nullptr || !others) {
+        return std::nullopt;
+    }
+    due->say_at = now_us + (due->running ? kRepeatUs : kStayUs);
+    ++due->count;
+    return Say{due->name, *due->place, due->running, due->count};
+}
+
+std::vector<std::string> Sayer::TakeNotes() {
     return std::exchange(notes_, {});
 }
 
