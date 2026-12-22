@@ -10,6 +10,7 @@
 #include "coop_body_count.h"  // row 953: the game's actor count and our live copies
 #include "coop_caller_orders.h"
 
+#include "coop_boss_group.h"  // boss-group-hits: TheBombs
 #include "coop_every.h"
 #include "coop_frame_clock.h"  // row 392: the time the copies' places are for
 #include "coop_pose.h"  // anim-sync-all P1: DrivesCopyActor
@@ -395,6 +396,10 @@ void Sync::Apply(std::uint64_t now_us) {
                 continue;
             }
             Remote& r = it->second;
+            if (Explodes(r.actor) && !r.blasted && g->reason != proto::RemoveReason::picked_up) {
+                CoopBossGroup::TheBombs().Note(r.player, Finite(g->position) ? g->position : r.Position(),
+                                               CoopEvery::NowUs() / 1000);  // boss-group-hits: their bomb's end
+            }
             r.track.Stop(Finite(g->position) ? g->position : r.Position());
             r.removed = g->reason;
             r.got_us = now_us;
@@ -455,6 +460,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // blast may hurt this game's enemies. Not one the owner removed
             // as gone: the director deleted that one, nothing went off.
             CoopProjectiles::TheBlasts().Add(r.track.At(now_us, false), now_us);
+            if (!r.removed) {  // boss-group-hits: their bomb went off or was eaten here first
+                CoopBossGroup::TheBombs().Note(r.player, r.track.At(now_us, false), CoopEvery::NowUs() / 1000);
+            }
             r.blasted = true;
         }
     }
@@ -862,6 +870,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         if (bomb_share_) {
             CoopBombShare::TheOwnBombs().Note(m.id, false);
+        }
+        if (Explodes(m.name) && out.reason != proto::RemoveReason::picked_up) {
+            // boss-group-hits: ours (one eaten under a second after it was made says gone, not exploded)
+            CoopBossGroup::TheBombs().Note(self, m.position, CoopEvery::NowUs() / 1000);
         }
         out.epoch = m.epoch;
         out.position = m.made_up ? ShotPlace(m, now_us) : m.position;

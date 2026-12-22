@@ -4025,7 +4025,21 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 CoopBossAim::TheBoard().HitBy(o.address, 0, now_us);  // design-boss-target-steer-0142 P2: our Link
             }
             const bool ours_hit = (s.hit_ours && *s.hit_ours) || (s.boss_hit_ours && *s.boss_hit_ours);
-            if (s.own_hit && ours_hit && fell == 0 && stepped.value_or(0) == 0 && held == 0 && o.zero_hit_at == 0) {
+            // boss-group-hits: a hit on a boss copy that names nobody of ours (an eaten bomb's blast) is ours when a
+            // shot or bomb of ours ended at him within kUnreadHitUs of it: said to the owner as any other of ours.
+            if (IsBossOrPart(o.name)) {
+                if (s.own_shot_end) o.own_shot_end_at = std::max<std::uint64_t>(now_us, 1);
+                if (s.own_hit && !ours_hit && fell == 0 && held == 0) {
+                    o.unread_hit_at = std::max<std::uint64_t>(now_us, 1);
+                    o.unread_hit_record = s.hit_record;
+                    o.unread_hit_place = s.hit_at;
+                }
+            }
+            const bool late_ours = o.unread_hit_at != 0 && o.own_shot_end_at != 0 && now_us - o.unread_hit_at <= kUnreadHitUs &&
+                                   now_us - o.own_shot_end_at <= kUnreadHitUs &&
+                                   !(shot_hit_near_ && shot_hit_near_(s.position, now_us));
+            if (((s.own_hit && ours_hit) || late_ours) && fell == 0 && stepped.value_or(0) == 0 && held == 0 &&
+                o.zero_hit_at == 0) {
                 // design-enemy-sync phase 4 (step 1, N4): our game's own hit on a copy of another player's plain
                 // enemy (its Life's record id moved, our Link or one of our shots its attacker) and no fall: a stun
                 // (a nut, the boomerang, the hookshot). Its own reaction is refused or put back (the gate, the
@@ -4055,11 +4069,13 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 } else if (own != owners_.end() && own->second.player != 0 && own->second.player != self && o.reacts &&
                            !o.guard && !o.npc) {
                     o.zero_hit_at = std::max<std::uint64_t>(now_us, 1);
-                    o.zero_hit_record = s.hit_record;
+                    const bool read = s.own_hit && ours_hit;
+                    o.zero_hit_record = read ? s.hit_record : o.unread_hit_record;
                     // fix-owner-boss-guest-stun-0152: and where it landed (a boss's or part's: Seen::hit_at, read
                     // by NewOwnHitAt for a hit that took no life too), so the owner's replay hits the weak point.
-                    o.zero_hit_place = s.hit_at;
+                    o.zero_hit_place = read ? s.hit_at : o.unread_hit_place;
                 }
+                o.unread_hit_at = o.own_shot_end_at = 0;
             } else if (s.own_hit && !ours_hit && fell == 0 && held == 0 && IsBossOrPart(o.name) && !o.stun_due &&
                        !(shot_hit_near_ && shot_hit_near_(s.position, now_us)) &&
                        (o.not_ours_said_at == 0 || now_us - o.not_ours_said_at >= kStunEveryUs)) {

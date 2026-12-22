@@ -109,6 +109,30 @@ private:
 
 Counter& TheCounter();
 
+// Where bombs and bombchus ended, whoever threw them. King Dodongo is stunned only by a bomb he eats, and the hit it
+// makes does not always name the bomb or our Link, so the hit alone cannot say whose it was. The bomb can: each game
+// knows its own, and another player's by its copy (gone here first: he ate the copy) or by its OBJECT_REMOVE.
+class Bombs {
+public:
+    void Note(std::uint8_t player, const coop::protocol::Vec3& at, std::uint64_t now_ms);
+    struct End {
+        std::uint8_t player = 0;
+        coop::protocol::Vec3 at{};
+        std::uint64_t ms = 0;
+    };
+    // The ends near `boss`, each given once.
+    std::vector<End> Take(const coop::protocol::Vec3& boss, std::uint64_t now_ms);
+    void Forget();
+
+    static constexpr float kReach = 8.0f;  // from his place to his mouth and the blast in it (not measured in a game)
+    static constexpr std::uint64_t kKeepMs = 1000;
+
+private:
+    std::mutex mutex_;
+    std::vector<End> ends_;
+};
+Bombs& TheBombs();
+
 }  // namespace CoopBossGroup
 
 #endif

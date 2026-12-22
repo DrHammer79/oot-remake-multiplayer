@@ -8276,6 +8276,16 @@ private:
                     // boss-group-hits: who has hit him at this opening, our own Link too (his hit, or his shot's that
                     // moved no hit id).
                     s.boss_group = CoopBossGroup::TheCounter().Out(s.name);
+                    s.own_shot_end = CoopBossNative::TheTable().OwnShotNear(s.position);
+                    if (const auto* rule = CoopBossGroup::RuleOf(s.name);
+                        rule != nullptr && rule->counts == CoopBossGroup::Counts::no_life) {
+                        // King Dodongo: a bomb he ate is its thrower's, whoever his hit names (or nobody).
+                        const std::uint64_t now_ms = CoopEvery::NowUs() / 1000;
+                        for (const auto& end : CoopBossGroup::TheBombs().Take(s.position, now_ms)) {
+                            CoopBossGroup::TheCounter().Hit(s.name, end.player, false, now_ms);
+                            s.own_shot_end = s.own_shot_end || end.player == CoopBossAim::TheBoard().Self();
+                        }
+                    }
                     if ((own_hit_life && s.boss_hit_ours.value_or(false)) ||
                         (!own_hit_life && CoopBossGroup::RuleOf(s.name) != nullptr &&
                          CoopBossNative::TheTable().OwnShotNear(s.position))) {
