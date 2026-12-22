@@ -96,6 +96,7 @@ public:
     std::size_t Waiting() const { return queue_.size() - (open_ ? 1 : 0); }
     int Cursor() const { return cursor_; }
     int RerollsLeft() const { return rerolls_left_; }
+    bool Holding() const { return held_after_ != 0; }   // (a button down as the page went not let go yet)
     int OpenLevel() const { return open_ ? queue_.front().level : 0; }
 
     // The reroll X asked for the open pick, once: the run's reroll count so far (1..kRerolls, the seed's reroll).
