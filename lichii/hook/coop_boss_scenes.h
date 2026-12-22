@@ -149,9 +149,10 @@ struct Local {
     // fix-phantom-intro-replay-0152: our game has no body of him any more (CoopObjects::LastBossGone). boss_made stays
     // true for a boss deleted alive (no death), as when our Link walked out of his room.
     bool boss_gone = false;
-    // design-final-intro-late-0153: whether the boss's later half (Ganon's second) stands in our game now
-    // (CoopObjects::LastBossOnWalk). Read where the scene's boss has one; nothing elsewhere. boss_made is there
-    // "his first half stands, the later one does not".
+    // design-final-intro-late-0153: whether the boss's later half (Ganon's second, the fused Twinrova) stands in our
+    // game now (CoopObjects::LastBossOnWalk). Read where the scene's boss has one; nothing elsewhere. For Ganon
+    // boss_made is "his first half stands, the later one does not". (Not twinrova_walked: that keeps a reading for
+    // 10 s after the body is gone, longer than the load after a wipe can take.)
     std::optional<bool> boss_later;
     // design-boss-door-entry-0142: whether the room's boss door actor is on our actor list (found by its place;
     // nothing: not read yet). A door entry is asked only at a door that is there.
@@ -467,7 +468,12 @@ private:
     // fix-twinrova-join-stage2-0144: a stage change the others went past while our game was not there (it joined,
     // came back or walked in late) and that our game, still in the stage before, never ran: its own event asked here.
     void CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t now_us, Actions& out);
-    void ForgetStages(std::uint8_t boss, bool ours_again);
+    void ForgetStages(std::uint8_t boss);
+    // fix-twinrova-wipe-catch-up-0153: past a stage is what stands (or plays) in our game now, told on another game's
+    // question; asked each time our game makes the boss again in a fight that is on.
+    bool PastStage(std::size_t st, const Local& local) const;
+    void TellStagesPast(const coop::protocol::BossScene& s, const Local& local, Actions& out) const;
+    void AskStages(std::uint8_t b, const Local& local, Actions& out);
     // design-final-intro-late-0153 (Boss::own_intro): our game took its own intro; another game took its own.
     void OwnIntro(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
     void HeardOwnIntro(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out);

@@ -734,6 +734,10 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         if (sb->room != nullptr) {
             here.boss_made = CoopObjects::LastBossAlive(sb->appear);  // row 361
             here.boss_gone = CoopObjects::LastBossGone(sb->appear);
+            if (sb->appear.size() > 1) {
+                // fix-twinrova-wipe-catch-up-0153: the sisters appear, the fused Twinrova (Bodies' first) comes later.
+                here.boss_later = CoopObjects::LastBossOnWalk(sb->bodies.first(1));
+            }
         } else if (!sb->later.empty()) {
             // design-final-intro-late-0153: which of Ganon's halves stands here now. Not LastBossAlive: his first half
             // is deleted at 1 % life, and a boss deleted alive reads alive for the rest of the scene.
