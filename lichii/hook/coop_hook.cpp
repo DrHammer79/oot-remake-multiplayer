@@ -3252,7 +3252,7 @@ public:
         // (Navi) New Game+ (coop_ngplus.h): Ganon's death unlocks it; with a level on, the kept hearts.
         if (memory) {
             CoopNgPlus::Frame(*memory, reading.has_value(), !report.connected || report.hosting,  // host or alone
-                              CoopSave::OnTitle());
+                              CoopSave::OnTitle(), report.connected ? session_.get() : nullptr);
         }
         for (auto& line : CoopNgPlus::TakeLines()) {
             chat_.Add(std::move(line), true);
@@ -6300,7 +6300,7 @@ void LocalFrameOff(Core::System& system, bool writes) {
     if (writes) {
         CoopLocalGame::Frame(facts);
         // (Navi) New Game+ alone (coop_ngplus.h): no chat box here, the log and the Settings page say it.
-        CoopNgPlus::Frame(memory, facts.position.has_value(), true, CoopSave::OnTitle());
+        CoopNgPlus::Frame(memory, facts.position.has_value(), true, CoopSave::OnTitle(), nullptr);
         for (const auto& line : CoopNgPlus::TakeLines()) {
             LOG_INFO(Core, "coop: {}", line);
         }

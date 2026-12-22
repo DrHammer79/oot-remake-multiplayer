@@ -2096,7 +2096,9 @@ void Act(const Request& r) {
     case Request::Kind::kNgPlus: {   // (Navi) New Game+ (coop_ngplus.h)
         CoopNgPlus::SetLevel(std::atoi(r.text.c_str()));
         g_menu.SetNgPlus(CoopNgPlus::Level(), CoopNgPlus::Unlocked(), CoopNgPlus::Hearts());
+        const std::string where = CoopNgPlus::WhereLine(CoopNgPlus::Here(), CoopNgPlus::Level());
         g_menu.SetNote({CoopNgPlus::Level() == 0 ? std::string("New Game+ off.")
+                        : !where.empty()         ? where   // (our level does not count in this session)
                                                  : "New Game+ " + std::to_string(CoopNgPlus::Level()) +
                                                        ": start a new file to play it (your hearts carry over)."});
         break;
