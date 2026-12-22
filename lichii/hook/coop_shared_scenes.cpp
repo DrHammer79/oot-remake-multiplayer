@@ -133,6 +133,24 @@ namespace {
 constexpr std::string_view kGiftParts[] = {"Dm_Kokiri_0150", "Dm_Kokiri_0155"};
 }  // namespace
 
+namespace {
+#include "coop_story_fights.inc"
+}  // namespace
+
+std::span<const StoryFight> StoryFights() {
+    return kStoryFights;
+}
+
+const StoryFight* FightOf(std::string_view name) {
+    const auto it = std::find_if(std::begin(kStoryFights), std::end(kStoryFights),
+                                 [&](const StoryFight& f) { return f.name == name; });
+    return it != std::end(kStoryFights) ? it : nullptr;
+}
+
+bool EndNotProven(std::string_view name) {
+    return std::find(std::begin(kEndNotProven), std::end(kEndNotProven), name) != std::end(kEndNotProven);
+}
+
 std::string_view NotShared(std::string_view name) {
     if (std::find(std::begin(kGiftParts), std::end(kGiftParts), name) != std::end(kGiftParts)) {
         return "a part of a gift scene (its setting gives the gift): joined alone it spends the gift here without it";
@@ -176,6 +194,11 @@ void Joiner::Started(std::uint8_t player, const std::string& name, const std::st
         return;
     }
     if (Waits(name, scene)) {
+        for (Pending& p : pending_) {
+            if (p.player == player && p.name == name && p.scene == scene) {
+                p.ended = false;  // started once more: that one runs now
+            }
+        }
         return;  // two players started it: one is enough
     }
     passed_.erase(name);  // a new start is judged anew
@@ -189,6 +212,11 @@ bool Joiner::Waits(const std::string& name, const std::string& scene) const {
 
 void Joiner::Heard(std::uint8_t player, const std::string& name, const std::string& scene, const Vec3& place,
                    std::uint64_t now_us, std::optional<int> room) {
+    for (Pending& p : pending_) {
+        if (p.player == player && p.name == name && p.scene == scene) {
+            p.said_us = now_us;
+        }
+    }
     if (!IsStory(name) || !Askable(name) || Waits(name, scene)) {
         return;
     }
@@ -198,9 +226,18 @@ void Joiner::Heard(std::uint8_t player, const std::string& name, const std::stri
     }
     Pending p{player, name, scene, place, now_us, room};
     p.late = true;
+    p.said_us = now_us;
     pending_.push_back(std::move(p));
     notes_.push_back("player " + std::to_string(player) + "'s story cutscene " + name +
                      " told again: it started before we came in");
+}
+
+void Joiner::Ended(std::uint8_t player, std::uint32_t hash) {
+    for (Pending& p : pending_) {
+        if (p.player == player && EndHash(p.name) == hash) {
+            p.ended = true;
+        }
+    }
 }
 
 bool Joiner::StarterStays(const Pending& p, const Here& here) {
@@ -368,9 +405,10 @@ void Sayer::Visit(const std::string& scene) {
 }
 
 void Sayer::Sent(const std::string& name, std::optional<Vec3> place, std::uint64_t now_us) {
-    std::erase_if(starts_, [&](const Start& s) { return s.name == name; });
+    // Our game runs one event at a time: the others are over, and only a fight goes on after its event.
+    std::erase_if(starts_, [&](const Start& s) { return s.name == name || FightOf(s.name) == nullptr; });
     for (Start& s : starts_) {
-        s.running = false;  // our game runs one event at a time
+        s.running = false;
     }
     if (starts_.size() >= kSaidMax) {
         notes_.push_back("our " + starts_.front().name + " is not said again any more (" + std::to_string(kSaidMax) +
@@ -386,7 +424,8 @@ void Sayer::Sent(const std::string& name, std::optional<Vec3> place, std::uint64
 }
 
 std::optional<Sayer::Say> Sayer::Tick(std::optional<bool> running, std::optional<Vec3> link, bool others,
-                                      std::uint64_t now_us) {
+                                      std::uint64_t now_us,
+                                      const std::function<std::optional<bool>(std::uint32_t)>& flag) {
     if (starts_.empty() || !running) {
         return std::nullopt;
     }
@@ -399,12 +438,21 @@ std::optional<Sayer::Say> Sayer::Tick(std::optional<bool> running, std::optional
             starts_.pop_back();  // it never ran here
         }
     }
+    std::erase_if(starts_, [&](Start& s) {
+        const StoryFight* fight = FightOf(s.name);
+        if (fight == nullptr) {
+            return !s.running;  // over with its event
+        }
+        const std::optional<bool> over = flag(fight->end);
+        s.known = over.has_value();
+        return over.value_or(false);
+    });
     Start* due = nullptr;
     for (Start& s : starts_) {
         if (!s.place) {
             s.place = link;
         }
-        if (s.place && now_us >= s.say_at && (due == nullptr || s.say_at < due->say_at)) {
+        if (s.place && (s.running || s.known) && now_us >= s.say_at && (due == nullptr || s.say_at < due->say_at)) {
             due = &s;
         }
     }

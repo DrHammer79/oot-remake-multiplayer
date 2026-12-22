@@ -5307,6 +5307,9 @@ private:
             }
             shared_joiner_.Heard(r.player_number, r.name, r.scene, r.place, now_us, room);
         }
+        for (const auto& e : ends) {  // after both: an end follows its start and its words
+            shared_joiner_.Ended(e.player_number, e.name);
+        }
         const bool running = reading && reading->event_running.value_or(false);
         std::uint8_t status = 0;
         session_->with_client([&](coop::net::Client& c) {
@@ -5415,7 +5418,10 @@ private:
                      skip_together_.Sent(n, now_us);
                      story_sayer_.Sent(n, here.link, now_us);
                  });
-        SayStoryAgain(here, reading, now_us);
+        const auto saved_bool = [&](std::uint32_t h) {
+            return memory ? coop::host::GameFlags(*memory).get_bool(h) : std::optional<bool>{};
+        };
+        SayStoryAgain(here, reading, now_us, saved_bool);
         const auto name = shared_joiner_.Next(
             here,
             [&](const std::string& n) {
@@ -5424,9 +5430,7 @@ private:
                                      .get_bool(coop::host::flag_hash("HavePlayedEvent." + n))
                                      .value_or(false);
             },
-            [&](std::uint32_t h) {
-                return memory ? coop::host::GameFlags(*memory).get_bool(h) : std::optional<bool>{};
-            });
+            saved_bool);
         for (const auto& line : shared_joiner_.TakeNotes()) {
             LOG_INFO(Core, "coop: cutscene: {}", line);
         }
@@ -5462,15 +5466,16 @@ private:
     }
 
     // story-start-after-entry (coop_shared_scenes.h Sayer): each story start of ours the others got is said again
-    // while we stay in its scene (STORY_RUNS), for a player who comes in later. Once a frame.
+    // while its event runs, and a fight it left while that goes on and we stay in its scene (STORY_RUNS), for a player
+    // who comes in later. `flag`: our save's Bool by hash (a fight's end). Once a frame.
     void SayStoryAgain(const CoopSharedScenes::Here& here, const std::optional<coop::host::PlayerReading>& reading,
-                       std::uint64_t now_us) {
+                       std::uint64_t now_us, const std::function<std::optional<bool>(std::uint32_t)>& flag) {
         namespace proto = coop::protocol;
         if (!story_sayer_.Idle() && !here.scene.empty()) {
             const bool others =
                 session_->with_presence([](coop::presence::Presence& p) { return !p.players().empty(); });
             if (const auto say = story_sayer_.Tick(reading ? reading->event_running : std::nullopt, here.link, others,
-                                                   now_us)) {
+                                                   now_us, flag)) {
                 proto::StoryRuns m;
                 m.scene = here.scene;
                 m.name = say->name;
