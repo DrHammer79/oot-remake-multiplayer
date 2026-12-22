@@ -59,6 +59,12 @@ TEST_CASE("hv side: when a Villain in an enemy is named to Heroes") {
     CHECK_FALSE(CoopHvSide::TagShown(s, hero, villain, true, false, true));
     CHECK_FALSE(CoopHvSide::TagShown(s, hero, villain, true, false));
     CHECK_FALSE(CoopHvSide::MapShown(s, hero, villain, true, false));
+    // The Heroes' own marks are a Villain's to see, whatever the setting says of the Villains' names.
+    for (const auto names : {proto::HvNames::never, proto::HvNames::after_hit, proto::HvNames::always}) {
+        s.show_names = names;
+        CHECK(CoopHvSide::MapShown(s, villain, hero, false, false));
+    }
+    s.show_names = proto::HvNames::never;
     CHECK(CoopHvSide::TagShown(s, hero, villain, true, true));    // the Lens
     CHECK(CoopHvSide::TagShown(s, hero, villain, false, false));  // a spirit
     CHECK(CoopHvSide::TagShown(s, villain, villain, true, false));

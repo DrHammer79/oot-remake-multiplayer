@@ -226,6 +226,14 @@ int Tab::PlayersPage() const {
     return std::clamp(players_page_, 0, PlayersPages() - 1);
 }
 
+int Tab::HeroesPages() const {
+    return CoopListPages::Pages(static_cast<int>(lobby_.heroes.size()), kPlayersPerPage);
+}
+
+int Tab::HeroesPage() const {
+    return std::clamp(heroes_page_, 0, HeroesPages() - 1);
+}
+
 int Tab::ChatTotal() const {
     return static_cast<int>(CH::Build(lobby_.chat, kChatChars, CH::FirstNew(lobby_.chat, chat_mark_ms_)).size());
 }
@@ -388,13 +396,21 @@ std::vector<Tab::Line> Tab::Lines() const {
             action(CoopI18n::Tr("Let in") + " (" + std::to_string(lobby_.asking.size()) + ")", Act::kOpenLetIn,
                    CoopI18n::Tr("Somebody asks to join your game: let them in or refuse."), true);
         }
+        // (after Let in, which the pause tab opens by its place: the third)
+        if (lobby_.spirit) {
+            action(CoopI18n::Tr("Go to a Hero") + " (" + std::to_string(lobby_.heroes.size()) + ")", Act::kOpenHeroes,
+                   CoopI18n::Tr("Your spirit hops to the Hero you pick. The left stick press is the quick way to the next one."),
+                   true);
+        }
         // design-perma-ban-0144 Phase 3: the kept ban list (the host's game on the hosting PC, or an admin id), and
         // today's turned-away players while there are some.
         if (ShowBans()) {
             action(CoopI18n::Tr("Banned players") + " (" + std::to_string(lobby_.bans.total) + ")", Act::kOpenBans,
                    CoopI18n::Tr("Who you banned: they stay out of every game you host, under any name. Pick one to unban them."),
                    true);
-            if (const std::size_t turned = TurnedRows().size(); turned > 0) {
+            // The game's page has five buttons (CoopPauseTab::kRows): with Let in and Go to a Hero both up, this one waits
+            // until the player who asks is answered.
+            if (const std::size_t turned = TurnedRows().size(); turned > 0 && out.size() < 5) {
                 action(CoopI18n::Tr("Turned away") + " (" + std::to_string(turned) + ")", Act::kOpenTurned,
                        CoopI18n::Tr("Players the ban list kept out today. Let one in anyway if it took the wrong person."), true);
             }
@@ -445,6 +461,42 @@ std::vector<Tab::Line> Tab::Lines() const {
             l.row.kind = RowKind::kChoice;
             l.row.left = l.row.right = true;
             l.act = Act::kPlayersPage;
+            l.help = "Left and Right (or A) turn the page of players.";
+            out.push_back(std::move(l));
+        }
+        return out;
+    }
+    case Page::kHeroes: {
+        if (lobby_.heroes.empty()) {
+            note("No Hero is in the game now.");
+            return out;
+        }
+        const int pages = HeroesPages(), page = HeroesPage();
+        const std::size_t first = static_cast<std::size_t>(page) * kPlayersPerPage;
+        for (std::size_t i = first; i < lobby_.heroes.size() && i < first + kPlayersPerPage; ++i) {
+            const Lobby::Hero& h = lobby_.heroes[i];
+            const bool out_of_reach = !h.why.empty();
+            Line l;
+            l.row.name = h.name;
+            l.row.value = out_of_reach ? h.why : h.place;
+            l.row.own_name = l.row.own_value = true;   // (as Players' rows: both are in the player's words already)
+            l.row.tint = CoopMenuTint::Player(h.number);
+            l.row.fixed = out_of_reach;
+            l.act = Act::kHeroGo;
+            l.player = h.number;
+            l.help = out_of_reach ? CoopI18n::Tr("You cannot go to them now: ") + h.why +
+                                        (h.place.empty() ? std::string() : " (" + h.place + ")")
+                                  : CoopI18n::Tr("Press to hop to them. The chat says where you went, or why not.");
+            out.push_back(std::move(l));
+        }
+        if (pages > 1) {
+            Line l;
+            l.row.name = "Page";
+            l.row.value = std::to_string(page + 1) + CoopI18n::Tr(" of ") + std::to_string(pages);
+            l.row.own_value = true;
+            l.row.kind = RowKind::kChoice;
+            l.row.left = l.row.right = true;
+            l.act = Act::kHeroesPage;
             l.help = "Left and Right (or A) turn the page of players.";
             out.push_back(std::move(l));
         }
@@ -660,6 +712,7 @@ void Tab::Show() {
     asked_ = Act::kNone;
     selected_ = 0;
     players_page_ = 0;
+    heroes_page_ = 0;
     bans_page_ = 0;
     ban_number_ = 0;
     ban_name_.clear();
@@ -701,6 +754,12 @@ void Tab::Set(Lobby lobby) {
     }
     // (P3: the To row comes or goes with the first or last player to write to: the cursor stays on its row)
     std::optional<Act> kept;
+    // (Go to a Hero: its button comes and goes with the spirit, its rows with the Heroes: the cursor stays on its row)
+    std::uint8_t kept_player = 0;
+    if ((page_ == Page::kTop && lobby_.spirit != lobby.spirit) || page_ == Page::kHeroes) {
+        const auto before = Lines();
+        if (selected_ < before.size()) kept = before[selected_].act, kept_player = before[selected_].player;
+    }
     if (page_ == Page::kChat && lobby_.whisper_targets.empty() != lobby.whisper_targets.empty()) {
         const auto before = Lines();
         if (selected_ < before.size()) kept = before[selected_].act;
@@ -709,7 +768,7 @@ void Tab::Set(Lobby lobby) {
     if (kept && *kept != Act::kNone) {
         const auto after = Lines();
         for (std::size_t i = 0; i < after.size(); ++i) {
-            if (after[i].act == *kept) selected_ = i;
+            if (after[i].act == *kept && after[i].player == kept_player) selected_ = i;
         }
     }
     if (to_ != 0 && std::find(lobby_.whisper_targets.begin(), lobby_.whisper_targets.end(), to_) ==
@@ -728,6 +787,8 @@ void Tab::Set(Lobby lobby) {
         }
     } else if ((page_ == Page::kPlayer || page_ == Page::kQuestion) && Shown() == nullptr) {
         Open(Page::kPlayers);   // (an open question or player page whose player left closes to its parent)
+    } else if (page_ == Page::kHeroes && !lobby_.spirit) {
+        Open(Page::kTop);   // (in an enemy, a Hero now, or the mode is over)
     } else if (page_ == Page::kLetIn && (!lobby_.hosting || lobby_.asking.empty())) {
         Back();   // (nobody asks any more)
     } else if ((page_ == Page::kBans || page_ == Page::kBan || page_ == Page::kBanQuestion || page_ == Page::kTurned) &&
@@ -753,6 +814,9 @@ void Tab::Open(Page page, std::uint8_t player) {
     }
     if (page == Page::kPlayers) {
         players_page_ = 0;
+    }
+    if (page == Page::kHeroes) {
+        heroes_page_ = 0;
     }
     Clamp();
 }
@@ -794,6 +858,10 @@ void Tab::Back() {
     case Page::kPlayers:
         Open(Page::kTop);
         select(Act::kOpenPlayers);
+        break;
+    case Page::kHeroes:
+        Open(Page::kTop);
+        select(Act::kOpenHeroes);
         break;
     case Page::kLetIn:
         Open(Page::kTop);
@@ -887,6 +955,10 @@ void Tab::Turn(int dir) {
     if (typing_) return;
     if (page_ == Page::kPlayers && PlayersPages() > 1) {
         players_page_ = CoopListPages::Step(PlayersPage(), PlayersPages(), dir < 0 ? -1 : 1);
+        selected_ = 0;
+        Clamp();
+    } else if (page_ == Page::kHeroes && HeroesPages() > 1) {
+        heroes_page_ = CoopListPages::Step(HeroesPage(), HeroesPages(), dir < 0 ? -1 : 1);
         selected_ = 0;
         Clamp();
     } else if (page_ == Page::kBans && BansPages() > 1) {
@@ -998,6 +1070,16 @@ void Tab::Decide(const Line& line) {
     }
     case Act::kPlayer: Open(Page::kPlayer, line.player); return;
     case Act::kPlayersPage: Turn(1); return;
+    case Act::kOpenHeroes: Open(Page::kHeroes); return;
+    case Act::kHeroesPage: Turn(1); return;
+    case Act::kHeroGo: {
+        Request r;
+        r.kind = Request::Kind::kHeroHop;
+        r.player = line.player;
+        request_ = std::move(r);
+        note_ = "Going to " + line.row.name + " as soon as the menu is closed.";
+        return;
+    }
     case Act::kOwnVoice:
     case Act::kOwnChat:
     case Act::kHostVoice:
@@ -1109,7 +1191,7 @@ bool Tab::Press(Input input) {
     const Line* line = selected_ < lines.size() && Selectable(lines[selected_].row.kind) ? &lines[selected_] : nullptr;
     const auto side = [&](int dir) {
         if (line == nullptr) return;
-        if (line->act == Act::kPlayersPage || line->act == Act::kBansPage) {
+        if (line->act == Act::kPlayersPage || line->act == Act::kHeroesPage || line->act == Act::kBansPage) {
             Turn(dir);
         } else if (line->act == Act::kQuick) {
             quick_ = std::clamp(quick_ + dir, 0, kQuickMessages - 1);
@@ -1179,7 +1261,7 @@ void Tab::Click(std::size_t row, int side) {
     Select(row);
     note_.clear();
     const Line& line = lines[row];
-    if (line.act == Act::kPlayersPage || line.act == Act::kBansPage) {
+    if (line.act == Act::kPlayersPage || line.act == Act::kHeroesPage || line.act == Act::kBansPage) {
         Turn(side < 0 ? -1 : 1);   // (the value's left half: the page before; its right half or the name: after)
     } else if (line.act == Act::kQuick && side != 0) {
         quick_ = std::clamp(quick_ + side, 0, kQuickMessages - 1);
@@ -1219,7 +1301,8 @@ View Tab::view() const {
         if (v.typing) v.field = picked.row.value;   // (whole, with no cursor: a "_" at its end was typed)
         if (picked.row.kind == RowKind::kToggle) {
             v.change = CoopI18n::Tr("Off / On");
-        } else if (picked.act == Act::kPlayersPage || picked.act == Act::kBansPage) {
+        } else if (picked.act == Act::kPlayersPage || picked.act == Act::kHeroesPage ||
+                   picked.act == Act::kBansPage) {
             v.change = CoopI18n::Tr("Turn the page");   // (the prompt strip's Left / Right words)
         } else if (picked.act == Act::kQuick) {
             v.change = CoopI18n::Tr("Pick a message");
@@ -1274,7 +1357,7 @@ View Tab::Child(std::size_t row) const {
         v.help_title = CoopI18n::Tr("Lobby");
         return v;
     }
-    if (act != Act::kOpenPlayers && act != Act::kOpenChat && act != Act::kOpenLetIn && act != Act::kOpenBans &&
+    if (act != Act::kOpenPlayers && act != Act::kOpenHeroes && act != Act::kOpenChat && act != Act::kOpenLetIn && act != Act::kOpenBans &&
         act != Act::kOpenTurned) {
         return {};
     }

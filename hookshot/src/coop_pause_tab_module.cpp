@@ -3404,7 +3404,7 @@ void LobbyFollow(bool now, bool left) {
         g_lobby_entered = true, g_lobby_top = 0, g_live_poke = true;
         LOG_INFO(Core, "coop: pause tab: the Lobby tab's row {}: its page ({})", mrow, why);
     };
-    // (Players, or Let in: the top page's rows are Players / Chat / Let in, the last only while somebody asks; out of a
+    // (Players, or Let in: the top page's rows are Players / Chat / Let in / ..., Let in only while somebody asks; out of a
     // game one note, which opens nothing)
     if (const int want = std::exchange(g_lobby_open, 0); want != 0) {
         const std::size_t i = want == 2 ? 2 : 0;

@@ -18,11 +18,11 @@
 namespace CoopHvSpirit {
 
 inline constexpr std::uint64_t kLeaveHitMs = 3000;  // no leave this soon after a hit (the server's rule too)
-inline constexpr std::uint64_t kHoldMs = 500;    // the leaving press still held this long: also hop to a Hero
 inline constexpr std::uint64_t kRetryMs = 2000;  // a move refused or failed (the Hero is busy): again after this
 inline constexpr float kBesideM = 8.0f;          // this near a Hero in our scene, a spirit is beside one already
 inline constexpr float kFlyMps = 7.0f;           // flight along the ground
 inline constexpr float kRiseMps = 4.0f;          // flight up or down
+inline constexpr float kFastFactor = 3.0f;       // R held: this much as fast, along the ground, up and down
 inline constexpr float kStickDead = 0.15f;
 // A door is flown through from this near its middle plane, this far to each side and this high over its foot.
 inline constexpr float kDoorReachM = 1.2f;
@@ -54,12 +54,44 @@ inline FairyOurs FairyOursStep(bool active, bool was_active, bool formed) {
     return FairyOurs::leave;
 }
 
+// Why a spirit cannot go to a Hero, or cannot go now. The page's row, the press and the trip itself (CoopTeleport::Trip)
+// all say it with the same words, so a hop is never refused in silence.
+enum class Why : std::uint8_t {
+    none,
+    wait,         // the host's "Wait between hops"
+    no_hero,      // nobody to go to
+    busy,         // we: an event, a menu, a load, a trip under way
+    left,         // the Hero: not in the session any more
+    loading,
+    down,
+    cutscene,
+    other_age,
+    other_world,  // a Trial of Courage run (theirs or ours)
+    boss,         // in a boss fight or a boss rematch
+    no_way,       // a place with no start point known
+    hero_busy,
+    no_answer,
+    not_taken,    // the game did not make the map change
+    gone_on,      // left the area during the hop: we are where they were
+};
+// The short words of a Hero's own reason ("down"), as the page's row shows them. Empty for none.
+std::string_view WhyText(Why why);
+// Why this Hero cannot be reached by a Villain of `age`, as far as our game knows before it asks. none: can be.
+Why WhyNot(const CoopDbno::Teammate& hero, const std::optional<coop::protocol::Age>& age);
+// The hop's chat lines: "To <name>, <area>", and why not.
+std::string ToLine(std::string_view name, std::string_view area);
+std::string NotLine(Why why, std::string_view name, std::uint32_t wait_ms = 0);
+
 struct Input {
     std::uint64_t now_ms = 0;
     bool villain = false;    // our side, with the mode on
     bool formed = false;     // in an enemy
     bool free = false;       // can be moved now: our Link in the game, no event, menu, load or trip under way
-    bool button = false;     // the forms button (CoopEnemyForms::OpenerNow: a stick pressed in), as held
+    // The forms button (CoopEnemyForms::OpenerNow: a stick pressed in), as held on the pad: also while in an enemy, so
+    // the press that leaves one is not taken for a new one by the spirit it makes.
+    bool button = false;
+    bool quiet = false;      // no spirit flies now (or it yields): a press asks nothing and nothing is said
+    std::uint8_t go_to = 0;  // one frame: the Hero chosen on the page "Go to a Hero" (0: none)
     bool thrown_out = false; // one frame: the enemy we were in died
     bool void_out = false;   // one frame: our Link fell out of the world
     bool boss_room_alone = false;  // our Link is in a boss room that no Hero is in
@@ -79,6 +111,8 @@ struct Output {
     bool release = false;       // leave the enemy now
     std::uint8_t hop_to = 0;    // move our Link beside this player now (0: nobody)
     std::uint32_t wait_ms = 0;  // the button was pressed during a wait (hop, or leaving after a hit): how long is left
+    Why why = Why::none;        // a press or a choice that goes nowhere: why (NotLine)
+    std::uint8_t why_player = 0;  // ... and whose reason it is (0: nobody's)
     std::optional<std::int32_t> set_life;  // put our Link's life back to this
 };
 
@@ -93,12 +127,11 @@ private:
     bool was_button_ = false;
     bool to_nearest_ = false;   // owed: a move to the nearest Hero (we start beside one)
     bool asked_auto_ = false;   // the move under way is such a one
-    std::optional<std::uint64_t> hold_since_;  // the press that left the enemy is still down
     std::uint64_t retry_at_ = 0;
     std::optional<std::uint64_t> hopped_at_;   // the last hop: the wait runs from it
     // design-hv-villain-world-0143 V1 (Q3, row 941 "enemies in the room respawn"): the move owed is the side pick's
     // own. A Hero in our scene then: nobody moves (a move into another dungeon room loads it and drops ours, whose
-    // enemies the game makes again). A throw-out, a fall, a held press or a boss room owe a real move all the same.
+    // enemies the game makes again). A throw-out, a fall or a boss room owe a real move all the same.
     bool pick_ = false;
     std::optional<std::int32_t> held_life_;
     std::uint8_t at_ = 0;
@@ -136,7 +169,7 @@ private:
 
 // The chat line a player gets on becoming a spirit (Q5: no automatic rise on stairs or ledges, X rises).
 inline constexpr std::string_view kButtonsLine =
-    "Spirit: stick flies, X up, B down, A at a ladder or crawlspace, left stick press hops to a Hero";
+    "Spirit: stick flies, X up, B down, hold R to fly fast, A at a ladder or crawlspace, left stick press hops to a Hero";
 // After it, with Malice spawns on (design-hv-open-options-0152 M2).
 inline constexpr std::string_view kRaiseLine = "Spirit: Y beside an enemy raises one more of it (Malice)";
 inline constexpr std::uint64_t kButtonsLineGapMs = 30000;  // (not again this soon: every possession's end is one)
@@ -152,8 +185,10 @@ std::string SideLine(bool villain, const std::optional<SideMove>& moved, std::si
                      std::size_t count_after, std::size_t enemies_before, std::size_t enemies_after);
 
 // The speed the stick (x right, y forward, each -1..1), X (`up`) and B (`down`) ask for, in m/s. `forward_x`,
-// `forward_z`: the camera's way along the ground, length 1.
-CoopDbno::Vec3 Velocity(float stick_x, float stick_y, float forward_x, float forward_z, bool up, bool down);
+// `forward_z`: the camera's way along the ground, length 1. `fast` (R held): kFastFactor times that. Our Link's own
+// controller makes the move, so walls hold: 21 m/s is 0.7 m a frame at 30 frames a second.
+CoopDbno::Vec3 Velocity(float stick_x, float stick_y, float forward_x, float forward_z, bool up, bool down,
+                        bool fast = false);
 
 // What a frame does with our own fairy (the PLAYER_FORM said and the copy on our game). A spirit whose place is not
 // known this frame (a load) keeps both as they are: only leaving the spirit clears them.

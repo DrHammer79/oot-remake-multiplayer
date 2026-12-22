@@ -27,6 +27,7 @@
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_mode.h"
 #include "coop_hv_side_game.h"
+#include "coop_hud.h"
 #include "coop_life_gauge.h"
 #include "coop_lift_player.h"
 #include "coop_lift_player_game.h"
@@ -50,6 +51,7 @@ constexpr std::uint64_t kBlockVelocity = 0;        // the block: 3 floats, then 
 constexpr std::uint64_t kBlockKey = 12;
 constexpr std::uint64_t kEpochBase = 0x40000000;   // our fairy's PLAYER_FORM epochs (the forms' own are small)
 constexpr std::uint64_t kDoorGapMs = 1000;         // after a pass through a door: none again this soon
+constexpr std::uint64_t kGoToKeptMs = 60000;       // the page's choice waits this long for the menu to close
 constexpr std::uint64_t kHeldLineMs = 5000;        // held at a boss door: said again after this
 
 void Say(const std::string& text) {
@@ -92,6 +94,9 @@ struct Shared {
     // Caller -> Frame.
     std::vector<sp::Door> doors;
     std::vector<std::string> lines;  // -> our chat (TakeLines)
+    std::vector<HeroRow> heroes;     // -> the page (Heroes)
+    std::uint8_t go_to = 0;          // the page's choice -> Frame
+    std::uint64_t go_to_ms = 0;
     // build-hv-open-options-b1-0152: the others' BOSS_ROOM, by the boss rooms' own rules (its own lock takes OnEvent's
     // messages; all else is Frame's). Only listens: it is ticked with no scene, so it asks, moves and sends nothing.
     CoopBoss::Sync bosses;
@@ -420,6 +425,19 @@ std::vector<std::string> TakeLines() {
     return std::exchange(s.lines, {});
 }
 
+std::vector<HeroRow> Heroes() {
+    Shared& s = TheShared();
+    std::lock_guard lock(s.mutex);
+    return s.heroes;
+}
+
+void GoTo(std::uint8_t number) {
+    Shared& s = TheShared();
+    std::lock_guard lock(s.mutex);
+    s.go_to = number;
+    s.go_to_ms = NowMs();
+}
+
 void NoteActors(const std::unordered_map<std::uint64_t, std::pair<std::string, std::uint64_t>>& names) {
     Shared& shared = TheShared();
     if (shared.on.load(std::memory_order_acquire)) {  // (L2's count; the mode off: nothing)
@@ -467,6 +485,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         s.yield.store(false, std::memory_order_release);
         g.side.reset();
         g.side_due = false;
+        std::lock_guard lock(s.mutex);
+        s.heroes.clear();
+        s.go_to = 0;
         return;
     }
     if (!s.on.exchange(true, std::memory_order_acq_rel) || session == nullptr ||
@@ -489,7 +510,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         sp::YieldInput yi;
         yi.now_ms = now;
         yi.spirit = active;
-        yi.free = free;
+        // A hop to another area under way: the game makes the map change, with our Link on his own feet again (it
+        // refuses that event for a Link in the air: CoopTeleport::Trip).
+        yi.free = free && !CoopTeleport::Underway();
         yi.a_act = s.a_act.exchange(false, std::memory_order_acq_rel) && active;
         yi.movable = CoopBoss::MovableVerb(CoopPuppet::OurLinkMainVerb());
         const sp::YieldWhy why = g.yield.Step(yi);
@@ -505,10 +528,12 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
 
     // The Heroes, as down but not out builds its teammates (coop_dbno_game.cpp).
     std::vector<CoopDbno::Teammate> heroes;
+    std::unordered_map<std::uint8_t, std::string> names;
     std::uint8_t self = 0;
     if (session != nullptr && villain) {  // (only a Villain's spirit hops to a Hero)
         session->with_client([&](coop::net::Client& c) {
             self = c.player_number();
+            for (const auto& p : c.players()) names[p.number] = p.nickname;
             return true;
         });
         for (const CoopPuppet::Remote& r : CoopPuppet::Collect(session, server_now_us)) {
@@ -521,8 +546,26 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
             t.status = r.status;
             t.scene = r.scene;
             t.position = r.position;
+            if (r.adult || r.young) t.age = r.adult ? proto::Age::adult : proto::Age::child;
             heroes.push_back(std::move(t));
         }
+    }
+
+    const auto name_of = [&names](std::uint8_t number) {
+        const auto it = names.find(number);
+        return it != names.end() && !it->second.empty() ? it->second : "P" + std::to_string(number);
+    };
+    {
+        std::vector<HeroRow> rows;
+        if (active) {
+            for (const CoopDbno::Teammate& t : heroes) {
+                rows.push_back({t.number, name_of(t.number), t.scene ? CoopHud::PlaceName(*t.scene) : std::string{},
+                                sp::WhyNot(t, age)});
+            }
+            std::sort(rows.begin(), rows.end(), [](const HeroRow& a, const HeroRow& b) { return a.number < b.number; });
+        }
+        std::lock_guard lock(s.mutex);
+        s.heroes = std::move(rows);
     }
 
     // Boss rooms (docs/heroes-villains.md "The spirit's movement" 6): who of the Heroes is past the boss door, and
@@ -552,6 +595,17 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     in.formed = formed;
     in.free = free && position.has_value() && !CoopTeleport::Underway() && !yielding;
     in.button = sp::ButtonSeen(villain, formed, active, yielding, s.opener.load(std::memory_order_relaxed));
+    in.quiet = !active || yielding;
+    {
+        std::lock_guard lock(s.mutex);
+        if (s.go_to != 0) {
+            const bool old = now - std::min(now, s.go_to_ms) >= kGoToKeptMs;
+            if (!active || in.free || old) {
+                if (active) in.go_to = s.go_to;  // (kept until the menu is closed: too old, the spirit says "not now")
+                s.go_to = 0;
+            }
+        }
+    }
     in.thrown_out = g.was_formed && !formed && CoopEnemyFormsGame::OurFormDied();
     in.boss_room_alone = boss_alone;
     in.life = CoopObjects::OurLinkLife();
@@ -570,7 +624,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     const sp::Output out = g.spirit.Step(in);  // (out.release: the possession's own, coop_heroes_villains_game.h)
     g.was_formed = formed;
     if (out.hop_to != 0) {
-        if (CoopTeleport::Beside(out.hop_to, "player " + std::to_string(out.hop_to), CoopTeleport::Asker::hv_spirit)) {
+        if (CoopTeleport::Beside(out.hop_to, name_of(out.hop_to), CoopTeleport::Asker::hv_spirit)) {
             g.hop_asked = true;
             Say("hop to player " + std::to_string(out.hop_to));
             if (g.side_due && !g.side_move) {
@@ -587,17 +641,26 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
                 }
                 g.side_move = m;
             }
+        } else {
+            std::lock_guard lock(s.mutex);
+            s.lines.push_back(sp::NotLine(sp::Why::busy, {}));  // (/teleport is off in this game)
         }
     }
+    if (out.why != sp::Why::none) {
+        Say("no hop to player " + std::to_string(out.why_player) + ": reason " +
+            std::to_string(static_cast<int>(out.why)));
+        std::lock_guard lock(s.mutex);
+        s.lines.push_back(sp::NotLine(out.why, name_of(out.why_player), out.wait_ms));
+    }
 
-    // Flight: the stick along the camera's ground, X up, B down (the controller in the Free move state flies the
+    // Flight: the stick along the camera's ground, X up, B down, R held fast (the controller in the Free move state flies the
     // speed's y; fix-pr-416-420-428-on-dev: no place move for the height, so floors and ceilings stay solid).
     proto::Vec3 velocity{};
     if (active && !yielding) {  // (yielding: the game's own moves, no speed of ours)
         const float yaw = CoopFormCamera::LatestViewYaw().value_or(0.0f);
         velocity = sp::Velocity(static_cast<float>(s.stick_x.load(std::memory_order_relaxed)) / pad::kStickMax,
                                 static_cast<float>(s.stick_y.load(std::memory_order_relaxed)) / pad::kStickMax,
-                                std::sin(yaw), std::cos(yaw), asks.up, asks.down);
+                                std::sin(yaw), std::cos(yaw), asks.up, asks.down, asks.fast);
     }
     std::vector<sp::Door> doors;
     {
@@ -696,7 +759,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         if (g.vertical != 0 && position && g.hold_y) {
             Say(std::string(g.vertical > 0 ? "X" : "B") + " held " + std::to_string(now - g.hold_ms) +
                 " ms: height " + std::to_string((*position)[1] - *g.hold_y) + " m (asked " +
-                std::to_string(g.vertical * sp::kRiseMps) + " m/s)");
+                std::to_string(g.vertical * sp::kRiseMps) + " m/s, R: 3 times)");
         }
         g.vertical = vertical;
         g.hold_ms = now;

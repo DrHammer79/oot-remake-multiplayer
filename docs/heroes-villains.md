@@ -29,7 +29,8 @@ needs the page. The host can also type `/hv start`, `/hv start alone` or `/hv st
 
 - Pick a side with the Your side row on that page or `/side villain` / `/side hero`, unless the host assigns sides.
   Pick before the host's Start too (it needs a Hero and a Villain): until then a Villain plays on as a Hero.
-- As a Villain, fly as a fairy spirit (X rises, B sinks), take an enemy by running into it, fight the Heroes with the
+- As a Villain, fly as a fairy spirit (X rises, B sinks, R held flies three times as fast), go to a Hero by name (the
+  Lobby tab's **Go to a Hero**) or to the next one (the forms button), take an enemy by running into it, fight the Heroes with the
   enemy's own moves, and leave it with one press of the forms button. Enemy forms does not need to be on.
 - Take 46 kinds (five up to 0.14.2, 14 in 0.14.3, 37 in 0.15.0, 46 from 0.15.2; `kHvKinds`): Stalchild, Moblin, club
   Moblin, Stalfos, Wolfos, White Wolfos, Dinolfos, Iron Knuckle (black, silver and white), Like Like, Torch Slug,
@@ -206,7 +207,7 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   is made; the others see the Villain's puppet with its body hidden and its Navi shown in a Villain colour (the dark
   preset), and the Villain sees their own Navi with Link hidden. The games' only **[game, U21]**.
 - **The pad**: the stick flies, **X rises, B sinks**, the camera stick, Z-target, the pause buttons and the forms button
-  (hop, below). Y, R items and the shield are kept from the game. A is let through only at a ladder, climb or crawl
+  (hop, below). R held flies fast. Y, R's items and the shield are kept from the game. A is let through only at a ladder, climb or crawl
   prompt, so a spirit never talks, opens, lifts or picks up: a Villain changes no story flag and no item.
 - **The spirit yields** (design-hv-villain-world-0143 V1, rows 941 942; `CoopHvSpirit::Yield`): while the game owns
   our Link the spirit takes its hands off. In an event or a menu (a text box, a pickup's text, a shop, the pause menu)
@@ -215,8 +216,8 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   speed of ours is written, and the fairy rides along with hidden Link until he has stood on the ground again for 10
   frames (or 1 s when the climb never started; a void-out ends it at once). Link stays hidden and no-hit throughout.
   The log says "hv spirit: yield on (event_or_menu | act)" and "yield off".
-- **Buttons line**: becoming a spirit puts "Spirit: stick flies, X up, B down, A at a ladder or crawlspace, left stick
-  press hops to a Hero" in the chat (not again within 30 s). Stairs and ledges do not lift a spirit by themselves: X
+- **Buttons line**: becoming a spirit puts "Spirit: stick flies, X up, B down, hold R to fly fast, A at a ladder or
+  crawlspace, left stick press hops to a Hero" in the chat (not again within 30 s). Stairs and ledges do not lift a spirit by themselves: X
   rises.
 
 ### The spirit's movement (human decisions 2026-12-08)
@@ -235,8 +236,10 @@ feeds them is MVP step 3.
    is. Leaving an enemy on purpose does not move it.
 2. **Hop**: the forms button (the left stick pressed in, or the right one: Mods > Enemy forms > Forms button) moves the spirit to the next Hero by player number, the order the
    down-but-not-out spectator uses. Downed Heroes and Heroes of the other age are passed over. The host sets the wait
-   between hops (3 s; 0 is none).
-3. **Flight**: free in all directions, 7 m/s along the camera's ground and 4 m/s up or down. Walls, floors and
+   between hops (3 s; 0 is none). A hop needs a new press: the press that left an enemy, held on, does nothing more.
+   See "Going to a Hero" for the page and the chat lines.
+3. **Flight**: free in all directions, 7 m/s along the camera's ground and 4 m/s up or down; three times that (21 and
+   12 m/s, 0.7 m a frame at 30 frames a second) while R is held. Walls, floors and
    ceilings stay solid, because it is Link's own controller that flies: its gravity scale is 0 (the game's
    `SetGravityScale`, as for a carried player), its controller is in the game's Free move state as under a form (issue
    415: in the ground state the game kept him on the floor and X and B did nothing) and its speed is set each frame,
@@ -257,6 +260,27 @@ feeds them is MVP step 3.
    way in with no door, or the Heroes left) is moved to a Hero. Jabu-Jabu's door makes Barinade by its own event: until
    our game has made it, that door holds, as for the other co-op moves (`CoopBoss::MayMoveIn`). The door is told by
    its place (`CoopHvSpiritGame::BossRoomBehind`).
+
+### Going to a Hero
+
+- **The page**: the Lobby tab (the game's menu and the co-op window) has **Go to a Hero (n)** while we are a spirit: one
+  row a Hero, seven a page, with the name and the area. A goes there once the menu is closed. A Hero who cannot be
+  reached now shows why in place of the area (*down*, *in a cutscene*, *the other age*, *loading*, *in a boss fight*,
+  *in another world*) and the row does nothing.
+- **The chat says how it went**, on your screen only: `To Saria, Kakariko Village`, or `Cannot go to Saria: in a
+  cutscene`, `Next hop in 2 s`, `No Hero can be reached now`, `You cannot hop right now`. The same lines come for the
+  forms button's hop.
+- **A Hero who moves on during the hop**: who leaves the game ends it (`left the game`). One who changes area again is
+  not chased: the spirit is put where they were (`gone on to another area`), and the next hop goes on from there.
+- **The other age**: a spirit cannot go to a Hero of the other age. Each game has its own Link's age and the areas of an
+  age are other maps, so the move is refused (`Trip::Accepted`). A Villain whose only Heroes are all the other age has
+  nobody to go to. A spirit's A does not reach the Master Sword, so for now the Villain takes the Hero side, changes
+  age there and takes the Villain side again, or the group stays one age. Not solved yet.
+- **On foot**: a spirit that flies into a loading zone should go to the next area as Link does. In a test on 2026-12-22
+  (one try, Hyrule Field to Kokiri Forest) it did not; an earlier test saw one go through. The cause is not proven. The
+  log of a try tells which it is (`the game asked the event 'Dm_SY_BancChangeGo'`): no such line, the zone never asks
+  for a Link in the air; `(not taken)`, the game refuses it; `(taken)` with no load, the event itself waits for the ground
+  (its `IsCheckAir` argument).
 
 ### Names and the Lens (human decisions 2026-12-08)
 
@@ -352,7 +376,7 @@ Hard or not possible now, and why:
 - Only a calm enemy is taken: Villains set up ahead of the Heroes, not in the middle of a fight. For the game glue:
   an enemy must not notice a Villain's spirit, or it counts as in a fight.
 - **Leave**: one press of the forms button (the left stick pressed in, or the right one: Forms button): the enemy is let go at once and the Villain is a
-  spirit. Keep it held (half a second) to go to the nearest Hero as one action. The forms' leave rules end it too
+  spirit, where it stood. Held on, it does nothing more: the hop to a Hero is a new press. The forms' leave rules end it too
   (loading zone, event, door, ladder, crawlspace, talk prompt, deep water, void out). The enemy goes back to its own
   AI where the form stood. The game sends such a leave as reason 14 (forced), which the server always takes; reason 0
   is the Villain's own press only.
@@ -635,9 +659,11 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
     still hurts B's form (its life drops on B's screen).
 16. U13, the fairy: B picks Villain on Hyrule Field: on both screens a fairy shows where B is, stays at B's place,
     and moves on A's screen when B flies; no plain Link of B on either screen.
-17. U14 and U15, flight: B as a spirit: the stick flies along the camera, X rises, B sinks, B does not fall; Y, R,
-    items and the shield do nothing; A acts only where Link would crawl or climb. Back to Hero: B falls again.
-18. U13 hop: B presses the left stick: B appears beside A; a second press within the host's hop wait does nothing.
+17. U14 and U15, flight: B as a spirit: the stick flies along the camera, X rises, B sinks, B does not fall; R held
+    is about three times as fast and a wall still stops B; Y, items and the shield do nothing; A acts only where Link would crawl or climb. Back to Hero: B falls again.
+18. U13 hop: B presses the left stick: B appears beside A and B's chat says "To <A>, <area>"; a second press within
+    the host's hop wait says "Next hop in N s". A goes to another area, B picks A on Lobby > Go to a Hero and closes
+    the menu while flying in the air: B arrives beside A. With A down or in a cutscene the row says so.
 19. U12 doors: B flies into a closed `Obj_Door*` or a shutter: B is on the other side (log `coop: hv spirit:`).
 20. Spirit code: `lichii/hook/coop_hv_spirit_game.{h,cpp}` (pad filter, flight, hop, doors, the fairy copy 1 m up;
     test `tests/lichii/hv_spirit_test.cpp`). A boss door that holds says

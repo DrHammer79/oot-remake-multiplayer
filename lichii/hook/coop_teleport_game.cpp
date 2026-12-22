@@ -38,6 +38,7 @@
 #include "coop/net/client.hpp"
 #include "coop_boss.h"
 #include "coop_dbno_game.h"
+#include "coop_hud.h"  // PlaceName: a spirit's "To <name>, <area>"
 #include "coop_enemy_forms_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
@@ -267,6 +268,7 @@ struct Glue {
     std::optional<MoveCheck> come_back_check;
     FallLoop falls;
     FallRescue rescue;  // phase 2: the fall loop's act (Beside first, then the target)
+    bool beside_spirit = false;      // the next Beside trip: a Villain's spirit's (its own chat lines)
     bool beside_same_scene = false;  // the next Beside trip: same scene only (the fall loop's)
     // Any thread -> the hook's chat box.
     std::vector<std::string> lines;
@@ -824,6 +826,7 @@ bool Beside(std::uint8_t number, std::string name, Asker asker) {
     g.want = std::make_pair(number, std::move(name));
     g.want_beside = true;
     g.beside_same_scene = asker == Asker::unstuck;  // the fall loop's Beside never loads another scene
+    g.beside_spirit = asker == Asker::hv_spirit;
     g.respawn_moved.Ask(asker);
     return true;
 }
@@ -1068,6 +1071,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     std::vector<Answered> answers;
     bool want_beside = false;
     bool beside_same = false;
+    bool beside_spirit = false;
     bool want_entrance = false;
     // (the title: what was asked in the last game is never asked in the next file loaded)
     if (CoopSave::OnTitle()) DropMapChange("the title is up");
@@ -1108,6 +1112,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         answers = std::exchange(g.answers, {});
         want_beside = std::exchange(g.want_beside, false);
         beside_same = std::exchange(g.beside_same_scene, false);
+        beside_spirit = std::exchange(g.beside_spirit, false);
         want_entrance = std::exchange(g.want_entrance, false);
     }
 
@@ -1115,7 +1120,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     std::optional<bool> respawn_moved;
     std::vector<Trip::Actions> all;
     if (want) {
-        all.push_back(g.trip.Start(want->first, want->second, local, now, want_beside && beside_same));
+        all.push_back(g.trip.Start(want->first, want->second, local, now, want_beside && beside_same,
+                                   want_beside && beside_spirit ? &CoopHud::PlaceName : nullptr));
         g.beside_to = want_beside ? want->first : 0;
         if (g.beside_to != 0 && !all.back().ask) {
             respawn_moved = false;  // refused at once (an event of ours, a boss fight, not connected)
@@ -1353,8 +1359,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             LOG_INFO(Core, "coop: teleport: move to {:.1f} {:.1f} {:.1f}: {}", act.move->x, act.move->y,
                      act.move->z, ok ? "asked" : "NOT asked (no Link, or LICHII_COOP_BOSS=0)");
             if (!ok) {
-                act.lines.push_back("teleport: could not move Link (no Link yet, or boss rooms are off: "
-                                    "LICHII_COOP_BOSS=0)");
+                act.lines.push_back(g.trip.FailedLine("teleport: could not move Link (no Link yet, or boss rooms are "
+                                                      "off: LICHII_COOP_BOSS=0)"));
             }
         }
         if (act.ask) {
@@ -1364,7 +1370,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             });
             LOG_INFO(Core, "coop: teleport: asked player {} where they are{}", to, sent ? "" : " (not sent)");
             if (!sent) {
-                act.lines.push_back("teleport: could not ask (not connected?)");
+                act.lines.push_back(g.trip.FailedLine("teleport: could not ask (not connected?)"));
                 (void)g.trip.Left(0);  // asking: nothing to clear in the game
             }
         }

@@ -9,19 +9,16 @@
 #include "coop_enemy_forms.h"
 #include "coop_teleport.h"
 #include "coop/protocol/scene_place.hpp"
+#include "coop/protocol/scene_world.hpp"
 
 namespace CoopHvSpirit {
 namespace {
 
-// A Hero a spirit can be moved to: up, in the game, and not in a scene of the other age (/teleport refuses that).
+// The Heroes a spirit can be moved to (WhyNot), by player number.
 std::vector<const CoopDbno::Teammate*> Reachable(const Input& in) {
     std::vector<const CoopDbno::Teammate*> out;
     for (const CoopDbno::Teammate& t : in.heroes) {
-        if (t.number == 0 || t.state != CoopDbno::State::up || !t.in_game) {
-            continue;
-        }
-        const auto theirs = t.scene ? CoopTeleport::AgeOfScene(*t.scene) : std::nullopt;
-        if (theirs && in.age && *theirs != *in.age) {
+        if (t.number == 0 || WhyNot(t, in.age) != Why::none) {
             continue;
         }
         out.push_back(&t);
@@ -42,6 +39,73 @@ bool Beside(const Input& in, const CoopDbno::Teammate& t) {
 
 }  // namespace
 
+std::string_view WhyText(Why why) {
+    switch (why) {
+    case Why::left:
+        return "left the game";
+    case Why::loading:
+        return "loading";
+    case Why::down:
+        return "down";
+    case Why::cutscene:
+        return "in a cutscene";
+    case Why::other_age:
+        return "the other age";
+    case Why::other_world:
+        return "in another world";
+    case Why::boss:
+        return "in a boss fight";
+    case Why::no_way:
+        return "no way in there";
+    case Why::hero_busy:
+        return "busy, try again soon";
+    case Why::no_answer:
+        return "no answer";
+    case Why::not_taken:
+        return "the game refused, try again";
+    case Why::gone_on:
+        return "gone on to another area";
+    case Why::none:
+    case Why::wait:
+    case Why::no_hero:
+    case Why::busy:
+        break;
+    }
+    return {};
+}
+
+Why WhyNot(const CoopDbno::Teammate& hero, const std::optional<coop::protocol::Age>& age) {
+    namespace status = coop::protocol::status;
+    if (hero.state != CoopDbno::State::up) return Why::down;
+    if (!hero.in_game || hero.loading) return Why::loading;
+    if (hero.scene && coop::protocol::other_world(*hero.scene)) return Why::other_world;
+    // As CoopTeleport::Trip::Accepted refuses it: a scene of one age, or a scene of both with a Hero of the other.
+    const auto theirs = hero.scene ? CoopTeleport::AgeOfScene(*hero.scene) : std::nullopt;
+    const auto& hero_age = theirs ? theirs : hero.age;
+    if (hero_age && age && *hero_age != *age) return Why::other_age;
+    if ((hero.status & status::in_cutscene) != 0) return Why::cutscene;
+    return Why::none;
+}
+
+std::string ToLine(std::string_view name, std::string_view area) {
+    return "To " + std::string(name) + ", " + std::string(area);
+}
+
+std::string NotLine(Why why, std::string_view name, std::uint32_t wait_ms) {
+    switch (why) {
+    case Why::none:
+        return {};
+    case Why::wait:
+        return "Next hop in " + std::to_string((wait_ms + 999) / 1000) + " s";
+    case Why::no_hero:
+        return "No Hero can be reached now";
+    case Why::busy:
+        return "You cannot hop right now";
+    default:
+        return "Cannot go to " + std::string(name) + ": " + std::string(WhyText(why));
+    }
+}
+
 Output Spirit::Step(const Input& in) {
     Output out;
     const bool pressed = in.button && !was_button_;
@@ -49,7 +113,6 @@ Output Spirit::Step(const Input& in) {
     if (!in.villain) {
         was_villain_ = false;
         to_nearest_ = asked_auto_ = false;
-        hold_since_.reset();
         hopped_at_.reset();
         held_life_.reset();
         at_ = 0;
@@ -90,22 +153,13 @@ Output Spirit::Step(const Input& in) {
         }
         asked_auto_ = false;
     }
-    // The button. In an enemy: one press leaves it at once; held on, we then hop to the nearest Hero.
+    // The button. In an enemy: one press leaves it at once; a hop needs a new press, after the button was let go.
     if (pressed && in.formed) {
         if (in.hit_at_ms && in.now_ms - *in.hit_at_ms < kLeaveHitMs) {
             out.wait_ms = std::uint32_t(kLeaveHitMs - (in.now_ms - *in.hit_at_ms));
         } else {
             out.release = true;
-            hold_since_ = in.now_ms;
         }
-    }
-    if (!in.button) {
-        hold_since_.reset();
-    } else if (hold_since_ && in.now_ms - *hold_since_ >= kHoldMs && !in.formed) {
-        hold_since_.reset();
-        to_nearest_ = true;
-        pick_ = false;
-        retry_at_ = 0;
     }
     if (in.formed) {
         to_nearest_ = pick_ = false;  // (taken another enemy, or still leaving this one: nothing owed from before)
@@ -117,11 +171,35 @@ Output Spirit::Step(const Input& in) {
         waited >= in.hop_wait_ms ? 0 : std::uint32_t(in.hop_wait_ms - waited);
     const std::vector<const CoopDbno::Teammate*> heroes = Reachable(in);
 
-    if (pressed && !out.release) {
+    if (in.go_to != 0) {
+        // The page's choice: that Hero and no other. The wait between hops counts here too.
+        const auto it = std::find_if(in.heroes.begin(), in.heroes.end(), [&](const auto& t) { return t.number == in.go_to; });
+        out.why_player = in.go_to;
+        out.why = it == in.heroes.end() ? Why::left
+                  : wait_left > 0       ? Why::wait
+                  : !in.free            ? Why::busy
+                                        : WhyNot(*it, in.age);
+        if (out.why == Why::wait) out.wait_ms = wait_left;
+        if (out.why == Why::none) {
+            out.why_player = 0;
+            out.hop_to = at_ = in.go_to;
+            hopped_at_ = in.now_ms;
+            to_nearest_ = asked_auto_ = pick_ = false;
+            return out;
+        }
+    } else if (pressed && !out.release && !in.quiet) {
         // A spirit's press: the next Hero by player number. The wait after leaving an enemy does not count here.
         if (wait_left > 0) {
             out.wait_ms = wait_left;
-        } else if (in.free && !heroes.empty()) {
+            out.why = Why::wait;
+        } else if (!in.free) {
+            out.why = Why::busy;
+        } else if (heroes.empty()) {
+            // The only Hero's own reason; with several, that none can be reached.
+            const bool one = in.heroes.size() == 1 && in.heroes.front().number != 0;
+            out.why = one ? WhyNot(in.heroes.front(), in.age) : Why::no_hero;
+            out.why_player = one ? in.heroes.front().number : 0;
+        } else {
             auto next = std::find_if(heroes.begin(), heroes.end(), [&](const auto* t) { return t->number > at_; });
             at_ = (next == heroes.end() ? heroes.front() : *next)->number;
             out.hop_to = at_;
@@ -236,16 +314,18 @@ std::string SideLine(bool villain, const std::optional<SideMove>& moved, std::si
     return line;
 }
 
-CoopDbno::Vec3 Velocity(float stick_x, float stick_y, float forward_x, float forward_z, bool up, bool down) {
+CoopDbno::Vec3 Velocity(float stick_x, float stick_y, float forward_x, float forward_z, bool up, bool down,
+                        bool fast) {
     const float push = std::sqrt(stick_x * stick_x + stick_y * stick_y);
     CoopDbno::Vec3 v{};
+    const float times = fast ? kFastFactor : 1.0f;
     if (push >= kStickDead) {
-        const float scale = kFlyMps / std::max(push, 1.0f);
+        const float scale = kFlyMps * times / std::max(push, 1.0f);
         // (right of the camera: forward turned a quarter, Y up)
         v[0] = (forward_x * stick_y - forward_z * stick_x) * scale;
         v[2] = (forward_z * stick_y + forward_x * stick_x) * scale;
     }
-    v[1] = (up ? kRiseMps : 0.0f) - (down ? kRiseMps : 0.0f);
+    v[1] = ((up ? kRiseMps : 0.0f) - (down ? kRiseMps : 0.0f)) * times;
     return v;
 }
 

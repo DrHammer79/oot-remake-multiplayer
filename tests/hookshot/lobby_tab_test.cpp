@@ -1573,3 +1573,41 @@ TEST_CASE("lobby tab: every note and heading of the ban, unban and turned-away p
         RowsFit(w.view(), "waiting");
     }
 }
+
+TEST_CASE("lobby tab: Go to a Hero is a Villain spirit's page, one row a Hero") {
+    Tab t;
+    Lobby l = Game(true);
+    t.Set(l);
+    CHECK_FALSE(Has(t.view(), "Go to a Hero (2)"));  // (not a spirit)
+    l.spirit = true;
+    l.heroes = {{2, "Saria", "Kakariko Village", ""}, {3, "Mido", "Hyrule Field", "down"}};
+    l.asking.push_back({});
+    t.Set(l);
+    // Let in stays the third button: the pause tab opens it by its place. The game's page has five.
+    CHECK(RowOf(t.view(), "Let in (1)") == 2);
+    CHECK(RowOf(t.view(), "Go to a Hero (2)") == 3);
+    CHECK(t.view().rows.size() <= static_cast<std::size_t>(CoopPauseTab::kRows));
+    Open(t, "Go to a Hero (2)");
+    const int saria = RowOf(t.view(), "Saria"), mido = RowOf(t.view(), "Mido");
+    REQUIRE(saria >= 0);
+    REQUIRE(mido >= 0);
+    CHECK(t.view().rows[static_cast<std::size_t>(saria)].value == "Kakariko Village");
+    CHECK(t.view().rows[static_cast<std::size_t>(mido)].value == "down");
+    Choose(t, "Mido");  // cannot be reached: nothing is asked
+    CHECK_FALSE(t.TakeRequest());
+    Choose(t, "Saria");
+    const auto r = t.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kHeroHop);
+    CHECK(r->player == 2);
+    // Eight Heroes: seven a page, and the page row.
+    for (std::uint8_t n = 4; n <= 9; ++n) l.heroes.push_back({n, "Hero" + std::to_string(n), "Hyrule Field", ""});
+    t.Set(l);
+    CHECK(Has(t.view(), "Page"));
+    CHECK(Has(t.view(), "Hero8"));
+    CHECK_FALSE(Has(t.view(), "Hero9"));
+    // In an enemy or a Hero again: the page closes.
+    l.spirit = false;
+    t.Set(l);
+    CHECK(RowOf(t.view(), "Chat") == 1);
+}

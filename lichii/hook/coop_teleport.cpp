@@ -13,6 +13,7 @@
 
 #include "coop_boss.h"
 #include "coop_dungeon.h"
+#include "coop_hv_spirit.h"  // the spirit's own chat lines
 #include "coop_kill_gate.h"
 #include "coop_rooms.h"
 
@@ -526,15 +527,31 @@ bool Trip::LoadDue(const Local& local) const {
     return map_event_ && requested_ && !local.loading_banc && LoadReserved(local) && *local.reserved_banc == scene_;
 }
 
+void Trip::No(Actions& a, CoopHvSpirit::Why why, std::string teleport_line) const {
+    a.lines.push_back(area_ != nullptr ? CoopHvSpirit::NotLine(why, name_) : std::move(teleport_line));
+}
+
+void Trip::To(Actions& a, const std::string& scene, std::string teleport_line) const {
+    a.lines.push_back(area_ != nullptr ? CoopHvSpirit::ToLine(name_, area_(scene)) : std::move(teleport_line));
+}
+
+std::string Trip::FailedLine(std::string teleport_line) const {
+    return area_ != nullptr ? CoopHvSpirit::NotLine(CoopHvSpirit::Why::not_taken, name_) : std::move(teleport_line);
+}
+
 Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& local, std::uint64_t now_us,
-                          bool same_scene_only) {
+                          bool same_scene_only, AreaName spirit_area) {
     Actions a;
     same_only_ = same_scene_only;
     if (ArrivalDue(local) || LoadDue(local)) {
         phase_ = Phase::idle;  // (the reservation stays the game's: Tick)
-        a.lines.push_back("teleport: wait until your game is loaded");
+        area_ = spirit_area;
+        name_ = std::move(name);
+        No(a, CoopHvSpirit::Why::busy, "teleport: wait until your game is loaded");
         return a;
     }
+    area_ = spirit_area;
+    name_ = name;
     if (requested_) {
         a.cancel_scene = true;  // the old one's scene change is no longer wanted
         a.restore_start = !loaded_;
@@ -542,23 +559,24 @@ Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& lo
     }
     phase_ = Phase::idle;
     if (!local.scene || !local.position) {
-        a.lines.push_back("teleport: wait until your game is loaded");
+        No(a, CoopHvSpirit::Why::busy, "teleport: wait until your game is loaded");
         return a;
     }
     if (local.event) {
-        a.lines.push_back("teleport: not during a cutscene or a talk");
+        No(a, CoopHvSpirit::Why::busy, "teleport: not during a cutscene or a talk");
         return a;
     }
     if (local.fighting) {
-        a.lines.push_back("teleport: not during your boss fight");
+        No(a, CoopHvSpirit::Why::busy, "teleport: not during your boss fight");
         return a;
     }
     phase_ = Phase::asking;
     player_ = number;
-    name_ = std::move(name);
     since_us_ = now_us;
     a.ask = number;
-    a.lines.push_back("teleport: asking " + name_ + " where they are");
+    if (area_ == nullptr) {
+        a.lines.push_back("teleport: asking " + name_ + " where they are");  // (a spirit: the answer says it all)
+    }
     return a;
 }
 
@@ -574,61 +592,63 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
         phase_ = Phase::idle;
         if (same) {
             a.move = to;
-            a.lines.push_back("teleport: next to " + name_);
+            if (area_ == nullptr) {
+                a.lines.push_back("teleport: next to " + name_);  // (a spirit was told on the way: "To ...")
+            }
         } else {
             a.move = at_;  // they left that scene meanwhile: where they were
-            a.lines.push_back("teleport: " + name_ + " has gone on to " + target.scene +
+            No(a, CoopHvSpirit::Why::gone_on, "teleport: " + name_ + " has gone on to " + target.scene +
                               "; you are where they were. Type /teleport again to follow");
         }
         return a;
     }
     phase_ = Phase::idle;
     if (!local.scene || !local.position || local.event || local.fighting) {
-        a.lines.push_back("teleport: stopped: your game got busy (a load, a cutscene or a fight)");
+        No(a, CoopHvSpirit::Why::busy, "teleport: stopped: your game got busy (a load, a cutscene or a fight)");
         return a;
     }
     // rca-trial-bystander-0144 fix 5.1: a Link in the other world ("~" + scene: a Trial of Courage run seen from the
     // story, or the story seen from a run) is in no place this game can load.
     if (coop::protocol::other_world(target.scene)) {
-        a.lines.push_back("teleport: " + name_ + " is in another world (a Trial of Courage run, or ours is): not moved there");
+        No(a, CoopHvSpirit::Why::other_world, "teleport: " + name_ + " is in another world (a Trial of Courage run, or ours is): not moved there");
         return a;
     }
     if (same_only_ && !same) {
         // design-unstuck-row-0143 phase 2: the fall loop's Beside never loads; the asker falls back to its own target
-        a.lines.push_back("teleport: " + name_ + " is in " + target.scene + " now: not moved there");
+        No(a, CoopHvSpirit::Why::gone_on, "teleport: " + name_ + " is in " + target.scene + " now: not moved there");
         return a;
     }
     // design-darklink-black-after-win-0144: never between a rematch stage and another scene (the gear swap is the
     // statue's; same stage to same stage stays a place move, no load). Covers /teleport and the respawn beside a partner.
     if (!same && LentGearScene(*local.scene)) {
-        a.lines.push_back("teleport: not out of a boss rematch: win or leave it first");
+        No(a, CoopHvSpirit::Why::busy, "teleport: not out of a boss rematch: win or leave it first");
         return a;
     }
     if (!same && LentGearScene(target.scene)) {
-        a.lines.push_back("teleport: " + name_ + " is in a boss rematch: start it yourself from the Dream World");
+        No(a, CoopHvSpirit::Why::boss, "teleport: " + name_ + " is in a boss rematch: start it yourself from the Dream World");
         return a;
     }
     const auto theirs = AgeOfScene(target.scene);
     if (theirs && local.age && *theirs != *local.age) {
-        a.lines.push_back("teleport: " + name_ + " is in " + target.scene + ", a place for " + AgeName(*theirs) +
+        No(a, CoopHvSpirit::Why::other_age, "teleport: " + name_ + " is in " + target.scene + ", a place for " + AgeName(*theirs) +
                           " Link; yours is " + AgeName(*local.age));
         return a;
     }
     if (!theirs && their_age && local.age && *their_age != *local.age) {
         // A place of both ages (a dungeon): its rooms are for one age's story
         // (the Spirit Temple's crawl space, an adult temple for a child).
-        a.lines.push_back("teleport: " + name_ + " is " + AgeName(*their_age) + " Link and you are " +
+        No(a, CoopHvSpirit::Why::other_age, "teleport: " + name_ + " is " + AgeName(*their_age) + " Link and you are " +
                           AgeName(*local.age) + ": no teleport to another age's Link");
         return a;
     }
     if (same) {
         a.move = to;
-        a.lines.push_back("teleport: next to " + name_);
+        To(a, target.scene, "teleport: next to " + name_);
         return a;
     }
     const auto start = NearestStart(target.scene, to);
     if (!start) {
-        a.lines.push_back("teleport: " + name_ + " is in " + target.scene +
+        No(a, CoopHvSpirit::Why::no_way, "teleport: " + name_ + " is in " + target.scene +
                           ", a place /teleport cannot load (no start point known there)");
         return a;
     }
@@ -656,11 +676,11 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     a.scene = scene_;
     a.start = start_;
     a.start_event = event_now;  // no event runs here (Accepted refuses during one)
-    a.lines.push_back("teleport: going to " + name_ + " in " + scene_);
-    if (!map_event_) {
+    To(a, scene_, "teleport: going to " + name_ + " in " + scene_);
+    if (area_ == nullptr && !map_event_) {
         a.lines.push_back("teleport: talk to someone or read a sign within a minute to go there");
     }
-    if (CoopDungeon::IsDungeonScene(scene_)) {
+    if (area_ == nullptr && CoopDungeon::IsDungeonScene(scene_)) {
         a.lines.push_back("teleport: " + name_ + " is in a dungeon: you may need its items to get on from there");
     }
     return a;
@@ -673,9 +693,13 @@ Trip::Actions Trip::Refused(std::uint8_t number, JoinRefuseReason reason) {
     }
     if (phase_ == Phase::asking_again && reason == JoinRefuseReason::busy) {
         a.move = at_;
-        a.lines.push_back("teleport: " + name_ + " is busy now; you are where they were");
+        No(a, CoopHvSpirit::Why::gone_on, "teleport: " + name_ + " is busy now; you are where they were");
     } else {
-        a.lines.push_back(RefusedLine(name_, reason));
+        No(a,
+           reason == JoinRefuseReason::cannot_warp ? CoopHvSpirit::Why::boss
+           : reason == JoinRefuseReason::not_there ? CoopHvSpirit::Why::loading
+                                                   : CoopHvSpirit::Why::hero_busy,
+           RefusedLine(name_, reason));
     }
     phase_ = Phase::idle;
     return a;
@@ -688,9 +712,9 @@ Trip::Actions Trip::TimedOut(std::uint8_t number) {
     }
     if (phase_ == Phase::asking_again) {
         a.move = at_;
-        a.lines.push_back("teleport: no answer from " + name_ + "; you are where they were");
+        No(a, CoopHvSpirit::Why::gone_on, "teleport: no answer from " + name_ + "; you are where they were");
     } else {
-        a.lines.push_back("teleport: no answer from " + name_ + " (an older build, or their game is busy)");
+        No(a, CoopHvSpirit::Why::no_answer, "teleport: no answer from " + name_ + " (an older build, or their game is busy)");
     }
     phase_ = Phase::idle;
     return a;
@@ -706,7 +730,7 @@ Trip::Actions Trip::Left(std::uint8_t number) {
         a.restore_start = a.cancel_scene && !loaded_;
         requested_ = false;
     }  // else: the load, or its arrival, may still be to come. Tick empties what the game leaves, and when.
-    a.lines.push_back(number == 0 ? "teleport: stopped: the connection was lost"
+    No(a, CoopHvSpirit::Why::left, number == 0 ? "teleport: stopped: the connection was lost"
                                   : "teleport: stopped: " + name_ + " left");
     phase_ = Phase::idle;
     return a;
@@ -780,7 +804,7 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             a.cancel_scene = true;
             a.restore_start = !loaded_;
             requested_ = false;
-            a.lines.push_back("teleport: the game did not change scene in time; stopped");
+            No(a, CoopHvSpirit::Why::not_taken, "teleport: the game did not change scene in time; stopped");
             return a;
         } else {
             // Taken: the load started (or the scene is gone), or the game
@@ -830,7 +854,7 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
                     a.cancel_scene = requested_;
                     a.restore_start = a.cancel_scene && !loaded_;
                     requested_ = false;
-                    a.lines.push_back("teleport: the game did not start the map change; stand on firm ground "
+                    No(a, CoopHvSpirit::Why::not_taken, "teleport: the game did not start the map change; stand on firm ground "
                                       "(not in the air or the water) and type /teleport again");
                     return a;
                 }
@@ -855,7 +879,7 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             settle_us_ = 0;  // still loading, or the arrival's own event (running, or still to come)
         } else if (*local.scene != scene_) {
             phase_ = Phase::idle;
-            a.lines.push_back("teleport: stopped: you left " + scene_);
+            No(a, CoopHvSpirit::Why::not_taken, "teleport: stopped: you left " + scene_);
         } else if (settle_us_ == 0) {
             settle_us_ = now_us;
         } else if (now_us - settle_us_ >= kSettleUs) {
@@ -864,7 +888,7 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
         }
         if (phase_ == Phase::settling && now_us - since_us_ > 2 * kGiveUpUs) {
             phase_ = Phase::idle;
-            a.lines.push_back("teleport: stopped: the new scene did not settle");
+            No(a, CoopHvSpirit::Why::not_taken, "teleport: stopped: the new scene did not settle");
         }
         // Settled, left, or given up with our request still there: emptied
         // now (the start name is that scene's own after the load: kept).

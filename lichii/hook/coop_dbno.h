@@ -304,6 +304,8 @@ struct Teammate {
     // neither keep a fallen player in the arena waiting (nobody in the arena standing is the run's all down) nor are
     // watched or come up beside (a spectator is never moved out of the arena). Set only while a run is on.
     bool out_of_run = false;
+    // Their age as their samples show it, for a spirit's hop (coop_hv_spirit.h WhyNot). Not known: none.
+    std::optional<coop::protocol::Age> age;
 };
 
 // Whether t counts as a teammate up for down but not out: a valid player, up, and not a Villain (issue 423). Every

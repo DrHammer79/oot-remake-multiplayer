@@ -259,6 +259,48 @@ TEST_CASE("teleport: another scene changes scene, then asks again and moves") {
     CHECK(trip.phase() == Trip::Phase::idle);
 }
 
+// Heroes vs Villains: a spirit's hop (CoopTeleport::Beside, Asker::hv_spirit) is the same trip in the spirit's words.
+TEST_CASE("teleport: a spirit's hop says where it went, and why not when the Hero leaves or moves on") {
+    const CoopTeleport::AreaName area = [](std::string_view scene) -> std::string {
+        return scene == "KakarikoVillage_Child" ? "Kakariko Village" : "somewhere";
+    };
+    const Local here = At("HyruleField_Child", 0, 0, 0);
+    {   // The same area: moved at once.
+        Trip trip;
+        CHECK_FALSE(Has(trip.Start(2, "Saria", here, 0, false, area).lines, "teleport:"));
+        const auto a = trip.Accepted(2, Target("HyruleField_Child", 9, 0, 9), here, kS);
+        CHECK(a.move);
+        CHECK(Has(a.lines, "To Saria, somewhere"));
+        CHECK_FALSE(Has(a.lines, "teleport:"));
+    }
+    const auto travel = [&](Trip& trip) {
+        trip.Start(2, "Saria", here, 0, false, area);
+        const auto a = trip.Accepted(2, Target("KakarikoVillage_Child", 5, 2, 5), here, kS);
+        CHECK(trip.phase() == Trip::Phase::travelling);
+        CHECK_FALSE(Has(a.lines, "teleport:"));
+        return a;
+    };
+    {   // The chosen Hero leaves the game during the hop.
+        Trip trip;
+        travel(trip);
+        CHECK(Has(trip.Left(2).lines, "Cannot go to Saria: left the game"));
+    }
+    {   // ... or is in another area again when we arrive: we are put where they were, and told.
+        Trip trip;
+        travel(trip);
+        trip.Tick(Local{}, 2 * kS);
+        const Local arrived = At("KakarikoVillage_Child", 0, 0, 0);
+        trip.Tick(arrived, 3 * kS);
+        REQUIRE(trip.Tick(arrived, 3 * kS + Trip::kSettleUs).ask);
+        const auto a = trip.Accepted(2, Target("Graveyard_Child", 1, 1, 1), arrived, 6 * kS);
+        CHECK_FALSE(a.scene);
+        REQUIRE(a.move);
+        CHECK(a.move->x == 5.0f);
+        CHECK(Has(a.lines, "Cannot go to Saria: gone on to another area"));
+        CHECK(trip.phase() == Trip::Phase::idle);
+    }
+}
+
 TEST_CASE("teleport: no event of our own, the request waits for the player's own talk or sign (#197)") {
     Trip trip;  // LICHII_COOP_TELEPORT_EVENT=0
     REQUIRE_FALSE(trip.map_event());

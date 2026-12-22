@@ -62,16 +62,18 @@ inline std::uint64_t YieldPad(std::uint64_t buttons, bool yielding, bool a_reach
     return yielding ? (buttons & ~opener_bit) : SpiritPad(buttons, a_reaches, opener_bit);
 }
 
-// The pad's asks: X up, B down, the forms button (`opener_bit`, design-form-buttons-0143) a hop, Y a raise (Malice).
+// The pad's asks: X up, B down, R held fast (never the game's for a spirit: no shield), the forms button (`opener_bit`,
+// design-form-buttons-0143) a hop, Y a raise (Malice).
 struct Asks {
     bool up = false;
     bool down = false;
     bool hop = false;
     bool raise = false;
+    bool fast = false;
 };
 inline Asks AsksOf(std::uint64_t buttons, std::uint64_t opener_bit = pad::stick_l) {
     return {(buttons & pad::x) != 0, (buttons & pad::b) != 0, (buttons & opener_bit) != 0,
-            (buttons & pad::y) != 0};
+            (buttons & pad::y) != 0, (buttons & pad::r) != 0};
 }
 
 // An actor of the objects walk a spirit may pass through (docs/heroes-villains.md U12: the candidates). The boss
@@ -151,6 +153,17 @@ bool Active() noexcept;
 std::uint64_t OnPad(std::uint64_t buttons, const std::int32_t stick[4]) noexcept;
 // The chat lines since the last call (the buttons line on becoming a spirit). Any thread.
 std::vector<std::string> TakeLines();
+// The page "Go to a Hero" (coop_lobby_tab.h). Any thread. The Heroes as of the last Frame, by player number; empty
+// when we are no spirit. `area`: the game's English name of the place. `why`: none, or why they cannot be reached now.
+struct HeroRow {
+    std::uint8_t number = 0;
+    std::string name;
+    std::string area;
+    CoopHvSpirit::Why why = CoopHvSpirit::Why::none;
+};
+std::vector<HeroRow> Heroes();
+// Go to that Hero: at once, or as soon as the menu is closed. The chat says where to, or why not.
+void GoTo(std::uint8_t number);
 // The objects walk (coop_objects.cpp), each walk: the actors and their names; the door candidates are kept.
 void NoteActors(const std::unordered_map<std::uint64_t, std::pair<std::string, std::uint64_t>>& names);
 // Network thread, from the session's on_event: the others' BOSS_ROOM, kept while the mode is on.

@@ -69,6 +69,17 @@ struct Lobby {
     // design-chat-global-private-0143 P3: who may get a private line (CoopHook::WhisperTargets: by number, our own
     // game's seats left out). The Chat page's "To" row shows while there is one.
     std::vector<std::uint8_t> whisper_targets;
+    // Heroes vs Villains (docs/heroes-villains.md "Going to a Hero"): we are a Villain's spirit, and the Heroes it may
+    // hop to (CoopHvSpiritGame::Heroes): the "Go to a Hero" page. `place` and `why` ("" reachable now) in the
+    // player's language.
+    struct Hero {
+        std::uint8_t number = 0;
+        std::string name;
+        std::string place;
+        std::string why;
+    };
+    bool spirit = false;
+    std::vector<Hero> heroes;
     // design-perma-ban-0144 Phase 3: the Banned players page (CoopLobby::Bans, the server's LOBBY_BANS): names, days
     // and why, never an id. The server sends it only to the host's game on the hosting PC and, on the official game, to
     // an admin id's game: a guest never has the page.
@@ -96,6 +107,7 @@ struct Request {
         kDeny,        // ... turned away, as /deny
         kSeen,        // the Chat page was left: its lines up to `ms` (steady clock) were seen (CoopChatHistory::Saw)
         kMultiplayer, // native-tabs P3 (L8): not in a game, "Host or join a game": the Multiplayer tab
+        kHeroHop,     // our spirit hops to the Hero `player` (CoopHvSpiritGame::GoTo)
         kBans,        // design-perma-ban-0144 Phase 3: `ban` to the server (a window of the list, Unban, Let in anyway)
     };
     Kind kind = Kind::kServer;
@@ -113,7 +125,10 @@ struct Request {
 // player's page. B (kBack) is one step back from every depth; on the top page nothing takes it (the menu closes).
 // design-perma-ban-0144 Phase 3: Banned players (the list, paged), one entry's page (Unban), Turned away (today's, Let in
 // anyway) and their question (asks first).
-enum class Page : std::uint8_t { kTop, kPlayers, kPlayer, kQuestion, kChat, kLetIn, kBans, kBan, kTurned, kBanQuestion };
+// Go to a Hero: a Villain's spirit's only, one row a Hero.
+enum class Page : std::uint8_t {
+    kTop, kPlayers, kPlayer, kQuestion, kChat, kLetIn, kBans, kBan, kTurned, kBanQuestion, kHeroes
+};
 
 class Tab {
 public:
@@ -161,7 +176,8 @@ private:
     enum class Act : std::uint8_t {
         kNone, kOpenPlayers, kOpenChat, kOpenLetIn, kPlayer, kPlayersPage, kTeleport, kOwnVoice, kOwnChat, kHostVoice,
         kHostChat, kKick, kBan, kNo, kYes, kSay, kQuick, kAllow, kDeny, kToMultiplayer, kTo, kVoteKick,
-        kOpenBans, kOpenTurned, kBanRow, kBansPage, kTurnedRow, kUnban, kBanYes
+        kOpenBans, kOpenTurned, kBanRow, kBansPage, kTurnedRow, kUnban, kBanYes,
+        kOpenHeroes, kHeroGo, kHeroesPage
     };
     struct Line;
     std::vector<Line> Lines() const;
@@ -177,6 +193,8 @@ private:
     void LeaveChat();
     int PlayersPages() const;
     int PlayersPage() const;
+    int HeroesPages() const;
+    int HeroesPage() const;
     int ChatTotal() const;
     // The native list's history rows now: SetChatRows' count with the entry rows shown (Say something, Quick message;
     // + To while there is somebody to write to; keyboard typing: Say something only). 0: the window scrolls.
@@ -203,6 +221,7 @@ private:
     Act asked_ = Act::kNone;        // the question's: kKick or kBan
     std::size_t selected_ = 0;
     int players_page_ = 0;          // Players: the page shown (kPlayersPerPage a page)
+    int heroes_page_ = 0;           // Go to a Hero: the page shown (kPlayersPerPage a page)
     int bans_page_ = 0;             // Banned players: the page shown (kBansPerPage a page)
     // The entry page's or the question's row: its kind (ban, let_in, turned_away), number and name (a list changed
     // meanwhile closes the page: never a stale number).

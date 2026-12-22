@@ -186,6 +186,7 @@ TEST_CASE("hv spirit: the side change line (L2) and the buttons line") {
     CHECK(sp::SideLine(false, m, 1, 2, 7, 3) ==
           "hv side: now hero; moved beside player 2, 41.2 m, same scene n; difficulty count 1 -> 2; enemies live 7 / 3");
     CHECK(std::string(sp::kButtonsLine).find("X up") != std::string::npos);
+    CHECK(std::string(sp::kButtonsLine).find("hold R") != std::string::npos);
 }
 
 TEST_CASE("hv spirit: alone in a boss room, a Hero just outside the door still moves it out") {
@@ -221,7 +222,7 @@ TEST_CASE("hv spirit: the button cycles the Heroes, with the host's wait") {
     CHECK(s.Step(zero).hop_to == 2);
 }
 
-TEST_CASE("hv spirit: one press leaves an enemy, held on it hops to the nearest Hero") {
+TEST_CASE("hv spirit: one press leaves an enemy, and a hop needs a new press") {
     const std::vector<CoopDbno::Teammate> heroes{Hero(2, 30.0f), Hero(3, 80.0f)};
     sp::Spirit s;
     const auto step = [&](std::uint64_t now, bool button, bool formed) {
@@ -232,13 +233,79 @@ TEST_CASE("hv spirit: one press leaves an enemy, held on it hops to the nearest 
     };
     step(0, false, true);
     CHECK(step(100, true, true).release);
+    // Held on: nothing more, however long.
     CHECK(step(200, true, false).hop_to == 0);
-    CHECK(step(100 + sp::kHoldMs, true, false).hop_to == 2);
-    // A short press leaves and stays; the next press hops at once (no wait after leaving).
+    CHECK(step(1000, true, false).hop_to == 0);
+    CHECK(step(1100, false, false).hop_to == 0);
+    CHECK(step(1200, true, false).hop_to == 2);
+    CHECK(step(1300, false, false).hop_to == 0);
+    // A short press leaves and stays; the next press hops.
     step(2000, false, true);
     CHECK(step(2100, true, true).release);
     CHECK(step(2200, false, false).hop_to == 0);
-    CHECK(step(2300, true, false).hop_to == 3);
+    CHECK(step(5000, true, false).hop_to == 3);
+}
+
+TEST_CASE("hv spirit: Go to a Hero goes to the one chosen, or says why not") {
+    std::vector<CoopDbno::Teammate> heroes{Hero(2, 2.0f), Hero(3, 40.0f), Hero(4, 80.0f)};
+    sp::Spirit s;
+    s.Step(At(0, heroes));
+    const auto go = [&](std::uint64_t now, std::uint8_t number, bool free = true) {
+        auto in = At(now, heroes);
+        in.go_to = number;
+        in.free = free;
+        return s.Step(in);
+    };
+    CHECK(go(1000, 4).hop_to == 4);  // not the next one by number
+    auto out = go(2000, 3);          // the host's wait counts for the page too
+    CHECK(out.hop_to == 0);
+    CHECK(out.why == sp::Why::wait);
+    CHECK(out.wait_ms == 2000);
+    CHECK(go(5000, 3, false).why == sp::Why::busy);
+    heroes[1].state = CoopDbno::State::downed;
+    out = go(6000, 3);
+    CHECK(out.hop_to == 0);
+    CHECK(out.why == sp::Why::down);
+    CHECK(out.why_player == 3);
+    heroes.erase(heroes.begin() + 1);  // chosen, and gone before the menu closed
+    CHECK(go(7000, 3).why == sp::Why::left);
+}
+
+TEST_CASE("hv spirit: a press that goes nowhere has a reason, a quiet one has none") {
+    std::vector<CoopDbno::Teammate> heroes{Hero(2, 2.0f)};
+    heroes[0].state = CoopDbno::State::downed;
+    const auto press = [&](bool quiet) {
+        sp::Spirit s;
+        s.Step(At(0, heroes));
+        auto in = At(1000, heroes);
+        in.button = true;
+        in.quiet = quiet;
+        return s.Step(in);
+    };
+    CHECK(press(false).why == sp::Why::down);  // the only Hero: that Hero's own reason
+    CHECK(press(true).why == sp::Why::none);
+    heroes.push_back(heroes[0]);
+    heroes[1].number = 3;
+    CHECK(press(false).why == sp::Why::no_hero);
+}
+
+TEST_CASE("hv spirit: why a Hero cannot be reached, and the hop's chat lines") {
+    using coop::protocol::Age;
+    auto hero = Hero(2, 2.0f);
+    CHECK(sp::WhyNot(hero, Age::adult) == sp::Why::none);  // (their age not known: asked)
+    hero.age = Age::child;
+    CHECK(sp::WhyNot(hero, Age::child) == sp::Why::none);
+    CHECK(sp::WhyNot(hero, Age::adult) == sp::Why::other_age);
+    hero.state = CoopDbno::State::downed;
+    CHECK(sp::WhyNot(hero, Age::child) == sp::Why::down);
+    for (int w = static_cast<int>(sp::Why::left); w <= static_cast<int>(sp::Why::gone_on); ++w) {
+        CHECK_FALSE(sp::WhyText(static_cast<sp::Why>(w)).empty());
+    }
+    CHECK(sp::ToLine("Saria", "Kakariko Village") == "To Saria, Kakariko Village");
+    CHECK(sp::NotLine(sp::Why::cutscene, "Saria") == "Cannot go to Saria: in a cutscene");
+    CHECK(sp::NotLine(sp::Why::wait, "", 1200) == "Next hop in 2 s");
+    CHECK(sp::NotLine(sp::Why::no_hero, "") == "No Hero can be reached now");
+    CHECK(sp::NotLine(sp::Why::busy, "") == "You cannot hop right now");
 }
 
 // fix-hv-stuck-form: the button was read only while the spirit was on, so the leaving press, still down, was a new one.
@@ -318,6 +385,9 @@ TEST_CASE("hv spirit: flies along the camera, X up and B down") {
     const CoopDbno::Vec3 still = sp::Velocity(0.1f, 0.0f, 0.0f, -1.0f, true, true);
     CHECK(still[0] == 0.0f);
     CHECK(still[1] == 0.0f);
+    const CoopDbno::Vec3 fast = sp::Velocity(0.0f, 1.0f, 0.0f, -1.0f, true, false, true);
+    CHECK(fast[2] == doctest::Approx(3.0f * ahead[2]));
+    CHECK(fast[1] == doctest::Approx(3.0f * ahead[1]));
 }
 
 TEST_CASE("hv spirit: flies through a door, either way, and a boss door only after a Hero") {
@@ -416,6 +486,8 @@ TEST_CASE("hv spirit glue: the pad keeps the sticks, ZL and pause, A only when t
     CHECK(g::AsksOf(pad::b).down);
     CHECK(g::AsksOf(pad::y).raise);  // Y: the Malice raise, never the game's (SpiritPad above)
     CHECK_FALSE(asks.raise);
+    CHECK(g::AsksOf(pad::r).fast);  // (and R itself never reaches the game: `passed`)
+    CHECK_FALSE(asks.fast);
     // design-form-buttons-0143: with the right stick as the forms button its press is the hop, never the camera's;
     // the left stick press is then the game's nothing (not passed, not a hop).
     CHECK(g::SpiritPad(all, false, pad::stick_r) == (passed & ~pad::stick_r));

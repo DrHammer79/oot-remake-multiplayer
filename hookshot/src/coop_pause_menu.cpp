@@ -330,7 +330,7 @@ const std::vector<Command>& Commands() {
         // Heroes vs Villains (docs/heroes-villains.md; lichii/hook/coop_hv_side.cpp Parse).
         {"/side", "Says your side in Heroes vs Villains: Hero or Villain."},
         {"/side hero, /side villain, /side switch",
-         "Picks your side when Heroes vs Villains is on. A Villain takes over enemies."},
+         "Picks your side. A Villain's spirit: hold R to fly fast, Lobby > Go to a Hero."},
         {"/side <name> hero or villain",
          "Host only, with Sides: Host assigns. /side #2 villain picks by number."},
         {"/round", "Says the Heroes vs Villains round: the time left, or who won."},

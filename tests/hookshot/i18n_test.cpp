@@ -1354,3 +1354,14 @@ TEST_CASE("coop i18n: the lines of a new name") {
           "这个名字这里有人在用，或者不允许：你还叫 Saria");
     CHECK(CoopI18n::Tr(hant, "Saved. Your new name counts now.") == "已儲存。新名字現在就生效。");
 }
+
+TEST_CASE("coop i18n: a spirit's hop lines, the Hero's name and the area kept apart from the words") {
+    const CoopI18n::Lang* hans = ByCode("zh-Hans");
+    const std::string to = CoopI18n::Tr(hans, "To Saria, somewhere");
+    CHECK(to.find("Saria") != std::string::npos);
+    CHECK(to.find("To ") == std::string::npos);
+    const std::string down = CoopI18n::Tr(hans, "Cannot go to Saria: down");
+    CHECK(down.find("Saria") != std::string::npos);
+    CHECK(down.find("down") == std::string::npos);
+    CHECK(CoopI18n::Tr(hans, "Next hop in 2 s").find("hop") == std::string::npos);
+}

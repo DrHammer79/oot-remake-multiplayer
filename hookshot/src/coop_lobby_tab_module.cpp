@@ -17,6 +17,7 @@
 #include "coop_hookshot.h"
 #include "coop_talk_marks.h"
 #include "coop_hud.h"
+#include "coop_hv_spirit_game.h"
 #include "coop_i18n.h"
 #include "coop_lobby_game.h"
 #include "coop/protocol/messages/session.hpp"
@@ -175,6 +176,14 @@ Lobby Read(int max_players) {
     static const bool chat_log_flag = CoopChatLog::FlagOn(CoopFiles::Env("LICHII_COOP_CHAT_LOG"));
     if (chat_log_flag) l.whisper_targets = CoopHook::WhisperTargets();
     l.chat_seen_ms = CoopChatHistory::SeenMs();
+    l.spirit = CoopHvSpiritGame::Active();
+    if (l.spirit) {
+        for (const auto& h : CoopHvSpiritGame::Heroes()) {
+            l.heroes.push_back({h.number, h.name, h.area.empty() ? std::string() : CoopI18n::Place(h.area),
+                                h.why == CoopHvSpirit::Why::none ? std::string()
+                                                                 : CoopI18n::Tr(CoopHvSpirit::WhyText(h.why))});
+        }
+    }
     const auto rows = CoopHook::PlayerList();
     for (const auto& s : seen.players) {
         Player p;
@@ -256,6 +265,10 @@ void Carry(std::optional<Request> r) {
                  sent ? "" : " (not sent)");
         break;
     }
+    case Request::Kind::kHeroHop:
+        LOG_INFO(Core, "coop: lobby tab: our spirit goes to player {}", r->player);
+        CoopHvSpiritGame::GoTo(r->player);
+        break;
     case Request::Kind::kSeen: CoopChatHistory::Saw(r->ms); break;
     case Request::Kind::kBans:   // (Phase 3: a window of the list, Unban or Let in anyway; the server checks it is ours)
         LOG_INFO(Core, "coop: lobby tab: banned players: {} {}", static_cast<int>(r->ban.op), r->ban.number);

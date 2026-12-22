@@ -50,6 +50,10 @@
 #include "coop/protocol/messages/session.hpp"
 #include "coop_rooms.h"
 
+namespace CoopHvSpirit {
+enum class Why : std::uint8_t;  // coop_hv_spirit.h
+}
+
 namespace CoopBoss {
 struct Room;
 }
@@ -415,10 +419,13 @@ public:
     };
 
     // The command: refused (a line, nothing to send) or asked (`ask` set).
+    // spirit_area (a Villain's spirit, coop_hv_spirit.h): the player-facing name of a scene. Set: the trip says where it
+    // goes, or why it cannot, in the spirit's own words (ToLine, NotLine) and never "teleport: ...".
+    using AreaName = std::string (*)(std::string_view scene);
     // same_scene_only (design-unstuck-row-0143 phase 2, the fall loop's Beside): an answer from another scene ends the
     // trip with no scene change (nothing loads; the asker takes its own fallback).
     Actions Start(std::uint8_t number, std::string name, const Local& local, std::uint64_t now_us,
-                  bool same_scene_only = false);
+                  bool same_scene_only = false, AreaName spirit_area = nullptr);
     // That player's answers. Answers from another player than ours are dropped.
     // their_age: the partner's age (their samples), for a scene of both ages.
     Actions Accepted(std::uint8_t number, const coop::protocol::JoinTarget& target, const Local& local,
@@ -433,8 +440,16 @@ public:
     enum class Phase : std::uint8_t { idle, asking, travelling, settling, asking_again };
     Phase phase() const { return phase_; }
     std::uint8_t player() const { return player_; }
+    // Our own game could not make the move or send the question: the chat line for it, in this trip's words.
+    std::string FailedLine(std::string teleport_line) const;
 
 private:
+    // One refusal: the /teleport line, or the spirit's.
+    void No(Actions& a, CoopHvSpirit::Why why, std::string teleport_line) const;
+    // One arrival (or the way there): the /teleport line, or the spirit's "To <name>, <area>".
+    void To(Actions& a, const std::string& scene, std::string teleport_line) const;
+
+    AreaName area_ = nullptr;     // this trip is a spirit's
     Phase phase_ = Phase::idle;
     std::uint8_t player_ = 0;
     std::string name_;
