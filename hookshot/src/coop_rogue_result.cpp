@@ -45,6 +45,7 @@ std::string ActionLine(const Words& words, const Action& action) {
         if (!action.ready) return {};
         return action.again ? words.again + gap + words.back : words.back;
     }
+    if (!action.ready) return words.close;   // (leaving now would miss the result, and its record)
     const std::string own = words.close + gap + words.back;
     const std::string line = words.host + gap + own;
     return action.role == Role::orphan || nui::Width(line) > kLineWidth ? own : line;
@@ -102,11 +103,11 @@ std::uint64_t Pad::OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint
     held_after_ &= held;   // (let go: the game's again)
     if (!open_) return buttons & ~held_after_;
     down_ = held;
-    // (a button held from before the card opened, or pressed in the guard or before the owner's result, does nothing until
-    // let go and pressed again)
-    const bool live = now_ms >= ready_ms_ && (action_.role != Role::chooser || action_.ready);
+    // (a button held from before the card opened, or pressed in the guard or before the result, does nothing until let go
+    // and pressed again; before the result only a guest's A counts)
+    const std::uint64_t can = action_.ready ? kPadA | kPadB : action_.role == Role::chooser ? 0 : kPadA;
     const std::uint64_t mine = held & (kPadA | kPadB);
-    const std::uint64_t acts = live ? mine & armed_ : 0;
+    const std::uint64_t acts = now_ms >= ready_ms_ ? mine & armed_ & can : 0;
     armed_ = (kPadA | kPadB) & ~mine;
     if (action_.role == Role::chooser) {
         if ((acts & kPadA) != 0 && action_.again) {

@@ -283,6 +283,7 @@ TEST_CASE("rogue result: the last line says what to press, by who may choose") {
     CHECK(line(R::chooser, true, false) == "B: Back");    // (an owner its session names a guest)
     CHECK(line(R::guest, true) == "The host chooses Again or Back.   A: Close   B: Back");
     CHECK(nui::Width(line(R::guest, true)) <= res::kLineWidth);
+    CHECK(line(R::guest, false) == "A: Close");           // (his record comes with the result)
     CHECK(line(R::orphan, true) == "A: Close   B: Back");
     res::Words wide;
     wide.host = std::string(200, 'W');
@@ -351,6 +352,29 @@ TEST_CASE("rogue result: a guest's A only closes, his B closes and leaves, the s
             CHECK(pad.OnPad(button, stick, 5064) == button);
         }
     }
+}
+
+TEST_CASE("rogue result: a guest's B before the result does nothing (his record is not written yet), his A closes") {
+    using C = res::Choice;
+    res::Pad pad;
+    std::int32_t stick[4] = {};
+    pad.Open(0, {res::Role::guest, false, true});
+    CHECK(pad.OnPad(0, stick, 5000) == 0);
+    CHECK(pad.OnPad(res::kPadB, stick, 5016) == 0);
+    CHECK(pad.IsOpen());
+    pad.SetAction({res::Role::guest, true, true});
+    CHECK(pad.OnPad(res::kPadB, stick, 5032) == 0);       // (still held as the result comes: nothing)
+    CHECK(pad.IsOpen());
+    CHECK(pad.TakeChoice() == C::none);
+    CHECK(pad.OnPad(0, stick, 5048) == 0);
+    CHECK(pad.OnPad(res::kPadB, stick, 5064) == 0);
+    CHECK(pad.TakeClosed());
+    CHECK(pad.TakeChoice() == C::leave);
+    pad.Open(6000, {res::Role::guest, false, true});
+    CHECK(pad.OnPad(0, stick, 9000) == 0);
+    CHECK(pad.OnPad(res::kPadA, stick, 9016) == 0);
+    CHECK(pad.TakeClosed());
+    CHECK(pad.TakeChoice() == C::none);
 }
 
 TEST_CASE("rogue result: the card lists the players of the run, not of the session") {

@@ -50,7 +50,7 @@ struct Words {   // (the glue gives them through CoopI18n::Tr)
 };
 // What this player can do on the card. chooser: his game owns the run (solo, host): Again or Back, once the run's state is
 // result (ready; not in the seconds of 'over'); no Again for an owner its session names a guest (as the menu's page has
-// it). guest: the host chooses; orphan: the owner is gone, nobody does.
+// it). guest: the host chooses (before the result: he can close the card only); orphan: the owner is gone, nobody does.
 enum class Role : std::uint8_t { chooser, guest, orphan };
 struct Action {
     Role role = Role::guest;
@@ -87,7 +87,8 @@ bool Want(bool over, CoopRogueScreens::State result, CoopRogueScreens::State pic
 // button is let go (fix-form-held-rearm-0144 F1, the pick screen's rule coop_rogue_pick.h held_after_): a B / Y / X /
 // ZR / stick press held over the close is no new press for the forms or Link. Never opened: the pad as it came.
 // fix-trial-pick-press-guard-0153: a press within the pick's guard (kGuardMs) of the card opening does nothing, also when
-// held past the guard's end (everybody is still pressing as the run ends); nor does the owner's before the result.
+// held past the guard's end (everybody is still pressing as the run ends); nor does the owner's before the result, nor a
+// guest's B (his record is written as the result comes: leaving in the seconds of 'over' would lose it).
 inline constexpr std::uint64_t kPadA = CoopRoguePick::kPadA, kPadB = CoopRoguePick::kPadB;
 enum class Choice : std::uint8_t { none, again, back, leave };
 class Pad {
