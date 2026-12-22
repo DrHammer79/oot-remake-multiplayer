@@ -47,6 +47,7 @@
 #include "common/logging.h"
 #include "coop_callers.h"
 #include "coop_camera.h"
+#include "coop_enemy_base.h"
 #include "coop_enemy_forms.h"
 #include "coop_cheats.h"
 #include "coop_core_switches.h"
@@ -3818,6 +3819,11 @@ bool Start(const HosCoopApi* api) {
     if (Env("LICHII_COOP_ONE_TIME_KEYS").empty()) {
         CoopFiles::SetEnv("LICHII_COOP_ONE_TIME_KEYS",
                           CoopFiles::Utf8Path(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()) / CoopPickups::kOneTimeFile));
+    }
+    // design-enhanced-enemies-shared 5: the custom enemies' bases, listed beside the mods the same way (enemy_bases).
+    if (Env(CoopEnemyBase::kEnv).empty()) {
+        CoopFiles::SetEnv(CoopEnemyBase::kEnv,
+                          CoopFiles::Utf8Path(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()) / CoopEnemyBase::kFile));
     }
     // fix-local-coop-profile-files-0141 (row 543): what this game's start merge said (each v4 profile's game runs its
     // own: coop_start_merge.h), for the hook's refusal lines when the list or our Link's LiftableRef is missing.
