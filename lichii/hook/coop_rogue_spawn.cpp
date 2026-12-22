@@ -503,6 +503,9 @@ std::size_t Spawner::Pulse(std::uint64_t now_ms, std::span<const Marker> candida
     if (pulse_ms_ != 0 && now_ms - pulse_ms_ < kPulseMs) {
         return 0;
     }
+    if (held_) {
+        return 0;  // fix-rogue-lost-kinds-0152: the world is held (WorldHeld): the enemies wait, none is asked
+    }
     pulse_ms_ = now_ms;
     // Our asks the director has not made yet stand nowhere in the walk: their spots are kept apart from too (a bound
     // one's place is the walk's, among the enemies).
@@ -587,7 +590,12 @@ void Spawner::Keep(const std::vector<std::uint64_t>& actors, const std::set<std:
         }
         Batch& b = batches_[m.batch];
         if (m.address != 0) {
-            if (!here.contains(m.address) || dead.contains(m.address)) {
+            const bool there = here.contains(m.address);
+            m.seen = m.seen || there;
+            if (!there && !m.seen && held_ && !dead.contains(m.address)) {
+                continue;  // fix-rogue-lost-kinds-0152: made under the hold, not listed yet: it never left our walk
+            }
+            if (!there || dead.contains(m.address)) {
                 m.gone = true;
                 m.died = dead.contains(m.address);
                 if (b.run) {

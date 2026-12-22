@@ -1480,6 +1480,15 @@ class Kit(unittest.TestCase):
         for part in ("the host banned you", "its AI chooses again", "autosave cooldown for longer", "reason 3", "could not send our save"):
             self.assertIn(part, text)
 
+    def test_filter44_test_autosave_ask(self):
+        ask = ("[hos host] coop: save: asked our game for its own autosave (an event's end request), for the test "
+               "commands' autosave: the game's own gate may refuse it")
+        self.assertEqual(pr.line_kind(ask), "")
+        for line in [ask + ": the call failed",
+                     "[hos host] warning: coop: save: could not send our save to player 2",
+                     "[hos host] warning: coop: save: our game's own gate refused the autosave the whole window: the test's autosave is not asked"]:
+            self.assertEqual(pr.line_kind(line), "problem", line)
+
     def test_filter29_designed_notes(self):
         for line in ["[hos sead::MainThread] warning: coop: server refused: the host did not let you in (they said no, did not answer in time, or left): ask them, then join again","[hos host] coop: host: refused a connection, reason 5: the game speaks protocol 12, older than this server's 14 (the host runs co-op v0.14.3): that player runs Update.bat in their kit","[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; a whole new pack waits in _coop-puppet.new (made while a game ran: the next start puts it in)","[hos Presentation Thread] warning: coop: look: no puppet pack at <profile>/mods/coop-puppet (Longshot 4): no such folder; the kit's start said: made while a Squadala game was running","[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device (only silence): the others hear nothing"]:
             self.assertEqual(pr.line_kind(line), "context", line)
