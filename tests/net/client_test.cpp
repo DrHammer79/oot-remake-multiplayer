@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -20,7 +19,6 @@
 #include <ostream>  // doctest prints string_view through it
 #include <span>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "coop/net/client.hpp"
@@ -30,18 +28,12 @@
 #include "coop/protocol/codec.hpp"
 #include "coop/protocol/join_password.hpp"
 #include "coop/protocol/traffic_crypto.hpp"
+#include "enet_clock.hpp"
 
 using namespace coop::net;
 namespace proto = coop::protocol;
 
 namespace {
-
-std::uint64_t steady_us() {
-  return static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::microseconds>(
-          std::chrono::steady_clock::now().time_since_epoch())
-          .count());
-}
 
 struct Received {
   ENetPeer* peer = nullptr;
@@ -52,6 +44,8 @@ struct Received {
 
 class FakeServer {
  public:
+  // The time of the whole test: ENet's and, by config_for, the client's. pump steps it 1 ms a round.
+  coop_test::SteppedTime clock;
   // Set by send_challenge: seals what it sends, opens what it gets.
   std::unique_ptr<proto::TrafficCipher> cipher;
   // The player key the last JOIN_PROOF sealed, opened with this server's keys.
@@ -229,43 +223,26 @@ ClientConfig config_for(const FakeServer& server) {
   c.join_password = kTestPassword;  // every session has one
   c.retry_first_ms = 50;
   c.retry_max_ms = 400;
+  c.now_us = [&server] { return server.clock.us(); };
   return c;
 }
 
-// How long a wait for something that must come may take. It only ends a test whose event never comes: at 3 s a PC with
-// 30 compilers running ran out of it before both ends had their turns (fix-flaky-ctest-rest-0152).
+// How long a wait for something that must come may take, in ms of the test's clock. It only ends a test whose event
+// never comes.
 constexpr int kNeverComesMs = 120'000;
 
-// Services both ends until `done` is true or the time runs out.
+// Services both ends until `done` is true or timeout_ms of the test's clock are over. A thread that stands still between
+// two rounds costs none of that time (fix-tests-real-time-rest-0153).
 bool pump(Client& client, FakeServer& server, const std::function<bool()>& done,
           int timeout_ms = kNeverComesMs) {
-  const auto end =
-      std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-  while (std::chrono::steady_clock::now() < end) {
-    client.service(1);
+  for (int i = 0; i < timeout_ms; ++i) {
+    client.service(0);
     server.service();
+    server.clock.step();
     if (done()) return true;
   }
   return false;
 }
-
-// The client's clock, stepped by the pump: kStepMs a round. For the cases about the client's own times (a handshake
-// limit, a retry interval, how long the server is quiet): on the real clock a loaded PC let them pass between two
-// rounds, before the other end had one turn. ENet's times stay real.
-struct SteppedClock {
-  static constexpr std::uint64_t kStepMs = 2;
-  std::uint64_t us = 1'000'000'000;
-  SteppedClock(ClientConfig& config, FakeServer& server) {
-    config.now_us = [this] { return us; };
-    server.also_service = [this] { us += kStepMs * 1000; };
-  }
-  SteppedClock(const SteppedClock&) = delete;
-  SteppedClock& operator=(const SteppedClock&) = delete;
-  // A pump's end: ms of this clock from now on.
-  std::function<bool()> passed(std::uint64_t ms) const {
-    return [this, end = us + ms * 1000] { return us >= end; };
-  }
-};
 
 // What the real server does after HELLO: JOIN_CHALLENGE, then keys from the
 // client's JOIN_PROOF on. Waits until the FakeServer has its keys.
@@ -316,7 +293,7 @@ proto::Welcome welcome_client(Client& client, FakeServer& server,
   key_client(client, server);
   proto::Welcome w;
   w.player_number = 2;
-  w.server_time_us = steady_us() + server_offset_us;
+  w.server_time_us = server.clock.us() + server_offset_us;
   w.tick_rate = 30;
   w.players = {{1, "Saria"}};
   server.send(w, proto::kChannelSession);
@@ -374,7 +351,7 @@ TEST_CASE("client: handshake, ping, clock offset and messages") {
   const auto ping_at = *server.find<proto::Ping>(before_ping);
   CHECK(server.received[ping_at].channel == proto::kChannelSession);
   const auto ping = std::get<proto::Ping>(server.received[ping_at].message);
-  server.send(proto::Pong{ping.sender_time_us, steady_us() + 1'000'000'000},
+  server.send(proto::Pong{ping.sender_time_us, server.clock.us() + 1'000'000'000},
               proto::kChannelSession);
   pump(client, server, [] { return false; }, 100);
   REQUIRE(client.round_trip_us().has_value());
@@ -565,7 +542,6 @@ TEST_CASE("client: a name still taken after the retry time is reported and not a
   ClientConfig config = config_for(server);
   config.name_taken_retry_ms = 40;  // raised to the 100 ms floor
   config.name_taken_retry_for_ms = 500;
-  SteppedClock clock(config, server);
   Client client(config);
   Events events;
   REQUIRE(client.start());
@@ -624,21 +600,19 @@ TEST_CASE("client: a name taken retry interval below 100 ms is raised to 100 ms"
   ClientConfig config = config_for(server);
   config.name_taken_retry_ms = 1;
   config.name_taken_retry_for_ms = 2000;
-  SteppedClock clock(config, server);
   Client client(config);
   Events events;
   REQUIRE(client.start());
   std::size_t answered = back_after_drop(client, server, events);
   // Refuse every HELLO for 450 ms: at 1 ms that would be hundreds of tries.
-  const auto over = clock.passed(450);
   pump(client, server, [&] {
     while (auto at = server.find<proto::Hello>(answered)) {
       answered = *at + 1;
       server.send(proto::Refused{proto::RefuseReason::name_taken}, proto::kChannelSession);
     }
     events.drain(client);
-    return over();
-  });
+    return false;
+  }, 450);
   CHECK(events.count(EventKind::refused) == 0);
   CHECK(client.retrying_name_taken());
   CHECK(client.name_taken_retries() >= 1);
@@ -1098,7 +1072,6 @@ TEST_CASE("client: no answer to HELLO counts as a failed attempt and retries") {
   FakeServer server;
   ClientConfig config = config_for(server);
   config.handshake_timeout_ms = 300;
-  SteppedClock clock(config, server);
   Client client(config);
   Events events;
   REQUIRE(client.start());
@@ -1170,8 +1143,8 @@ TEST_CASE("client: one service() handles a bounded number of events") {
   for (int i = 0; i < kSent; ++i) {
     server.send(proto::Chat{1, std::to_string(i)}, proto::kChannelSession);
   }
-  // Let all of it land in the client's socket before one service().
-  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  // All of it is in the client's socket before one service().
+  server.clock.landed();
   client.service(0);
   events.drain(client);
   CHECK(events.count(EventKind::message) <= 8);
@@ -1218,7 +1191,7 @@ TEST_CASE("client: a server that welcomes and drops at once does not reset the b
   Events events;
   REQUIRE(client.start());
 
-  std::chrono::milliseconds last_gap{0};
+  std::uint64_t last_gap_ms = 0;
   std::size_t hello_from = 0;
   for (int cycle = 0; cycle < 4; ++cycle) {
     welcome_client(client, server, 0, hello_from);
@@ -1226,15 +1199,14 @@ TEST_CASE("client: a server that welcomes and drops at once does not reset the b
                        cycle == 0 ? EventKind::welcomed : EventKind::reconnected));
     server.drop();
     REQUIRE(wait_event(client, server, events, EventKind::disconnected));
-    const auto dropped_at = std::chrono::steady_clock::now();
+    const std::uint64_t dropped_at = server.clock.ms();
     const int connects = server.connects;
     hello_from = server.received.size();
     REQUIRE(pump(client, server, [&] { return server.connects > connects; }));
-    last_gap = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - dropped_at);
+    last_gap_ms = server.clock.ms() - dropped_at;
   }
   // 50, 100, 200, 400: the fourth wait is the longest, not 50 again.
-  CHECK(last_gap.count() >= 300);
+  CHECK(last_gap_ms >= 300);
 }
 
 TEST_CASE("client: an injected clock that steps back does not end the attempt") {
@@ -1494,7 +1466,7 @@ void welcome_as(Client& client, FakeServer& server, Events& events, std::uint8_t
   key_client(client, server);
   proto::Welcome w;
   w.player_number = self;
-  w.server_time_us = steady_us();
+  w.server_time_us = server.clock.us();
   w.tick_rate = 30;
   w.players = std::move(others);
   server.send(w, proto::kChannelSession);
@@ -1866,7 +1838,7 @@ TEST_CASE("client: STEAM_HERE goes after HOST and only once the helper's link po
     key_client(client, server);
     proto::Welcome w;
     w.player_number = 2;
-    w.server_time_us = steady_us();
+    w.server_time_us = server.clock.us();
     w.tick_rate = 30;
     w.players = {{1, "Saria"}};
     server.send(w, proto::kChannelSession);
@@ -2507,7 +2479,7 @@ TEST_CASE("client flags: HOST and the snapshot may come before WELCOME") {
 
   proto::Welcome w;
   w.player_number = 2;
-  w.server_time_us = steady_us();
+  w.server_time_us = server.clock.us();
   w.tick_rate = 30;
   w.players = {{1, "Saria"}};
   server.send(w, proto::kChannelSession);
@@ -2633,11 +2605,11 @@ TEST_CASE("client join: a request times out on its own") {
   welcome_as(client, server, events, 2, {{1, "Saria"}});
   CHECK(ClientConfig{}.join_timeout_ms == 5000);
 
-  const auto started = std::chrono::steady_clock::now();
+  const std::uint64_t started = server.clock.ms();
   const auto id = client.request_join(1);
   REQUIRE(id.has_value());
   REQUIRE(wait_event(client, server, events, EventKind::join_timed_out));
-  CHECK(std::chrono::steady_clock::now() - started >= std::chrono::milliseconds(200));
+  CHECK(server.clock.ms() - started >= 200);
   const Event timed_out = events.all[*events.find(EventKind::join_timed_out)];
   CHECK(timed_out.player == 1);
   CHECK(timed_out.request_id == *id);
@@ -3049,7 +3021,6 @@ TEST_CASE("client: the same path with ENet's default datagrams loses the snapsho
 TEST_CASE("client: link() counts the time since the server's last packet") {
   FakeServer server;
   ClientConfig config = config_for(server);
-  SteppedClock clock(config, server);
   Client client(config);
   Events events;
   REQUIRE(client.start());
@@ -3057,7 +3028,7 @@ TEST_CASE("client: link() counts the time since the server's last packet") {
   CHECK(client.link().quiet_ms < 200);
 
   // The server says nothing (its PINGs are lost): the quiet grows.
-  pump(client, server, clock.passed(600));
+  pump(client, server, [] { return false; }, 600);
   CHECK(client.link().quiet_ms >= 500);
 
   // A packet comes: back near 0.
@@ -3083,8 +3054,6 @@ std::function<bool(std::size_t)> lose_some_fragments() {
 
 TEST_CASE("ENet alone: lost fragments fill its waiting count until it refuses the server's reliable packets (issue 175)") {
   FakeServer server;
-  enet_uint32 enet_ms = 100'000;  // (ENet reads a time of 0 as "not set")
-  enet_time_set(enet_ms);
   SmallPath path_link(server.port(), 1500);
   server.also_service = [&] { path_link.service(); };
 
@@ -3098,12 +3067,8 @@ TEST_CASE("ENet alone: lost fragments fill its waiting count until it refuses th
   ENetPeer* peer = enet_host_connect(host, &to, proto::kChannelCount, 0);
   REQUIRE(peer != nullptr);
   std::vector<proto::Message> got;
-  // ENet's clock is stepped here, 1 ms a step (as SimClock, small_path_test.cpp): what ENet sends again when, and what
-  // it throttles, came from the wall clock (gettimeofday on Linux), so 3 s of it did not always hold the resend the
-  // last check waits for. Never back: it goes on from what it ran on to since the last step.
   auto step = [&] {
-    enet_ms = (std::max)(enet_ms, enet_time_get()) + 1;
-    enet_time_set(enet_ms);
+    server.clock.step();
     ENetEvent event;
     while (enet_host_service(host, &event, 0) > 0) {
       if (event.type == ENET_EVENT_TYPE_RECEIVE) {
@@ -3570,15 +3535,12 @@ TEST_CASE("client seed gate: no connection until the seeds are known, then HELLO
     ++asked;
     return seeds;
   };
-  // The client's clock, stepped here: it asks again every 250 ms of it, however late this thread runs.
-  std::uint64_t now_us = 1'000'000'000;
-  config.now_us = [&] { return now_us; };
   Client client(std::move(config));
   Events events;
   REQUIRE(client.start());
   const auto run = [&](int ms) {
     for (int i = 0; i < ms; ++i) {
-      now_us += 1000;
+      server.clock.step();
       client.service(0);
       server.service();
       events.drain(client);
@@ -4001,7 +3963,7 @@ TEST_CASE("client: after a held join the server time does not step back, and eve
   pump(client, server, [] { return false; }, 1200);  // the host has not answered yet
   proto::Welcome w;
   w.player_number = 2;
-  w.server_time_us = steady_us();
+  w.server_time_us = server.clock.us();
   w.tick_rate = 30;
   w.players = {{1, "Saria"}};
   server.send(w, proto::kChannelSession);
@@ -4022,7 +3984,7 @@ TEST_CASE("client: after a held join the server time does not step back, and eve
 
   REQUIRE(pump(client, server, [&] { return server.find<proto::Ping>().has_value(); }));
   const auto ping = std::get<proto::Ping>(server.received[*server.find<proto::Ping>()].message);
-  server.send(proto::Pong{ping.sender_time_us, steady_us()}, proto::kChannelSession);
+  server.send(proto::Pong{ping.sender_time_us, server.clock.us()}, proto::kChannelSession);
   pump(client, server, [] { return false; }, 100);
   CHECK(client.clock_steps() == 1u);  // the first estimate only
   CHECK(client.server_now_us() > early);

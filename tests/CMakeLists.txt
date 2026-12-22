@@ -695,13 +695,14 @@ endforeach()
 set_property(TARGET coop_tests PROPERTY SOURCES "${coop_tests_main}" ${coop_tests_hookshot_files})
 target_link_libraries(coop_tests PRIVATE coop_tests_code)
 
-# ENet with a clock a test can hold (net/enet_clock.hpp), for coop_protocol_tests only: the three ENet files that read
-# the time, compiled to read the test's function. As objects of the program they come before the enet library, whose
-# own copies of them are then not linked; everything else of ENet stays the library's.
+# ENet with a clock a test can hold (net/enet_clock.hpp), for coop_protocol_tests only: ENet's system file, its
+# enet_time_get under another name; net/enet_clock.cpp has the one every caller gets. As objects of the program they come
+# before the enet library, whose own copy is then not linked; everything else of ENet stays the library's.
 add_library(coop_enet_test_clock OBJECT
-  "${enet_SOURCE_DIR}/host.c" "${enet_SOURCE_DIR}/peer.c" "${enet_SOURCE_DIR}/protocol.c")
+  "${enet_SOURCE_DIR}/$<IF:$<BOOL:${WIN32}>,win32.c,unix.c>")
 target_include_directories(coop_enet_test_clock SYSTEM PRIVATE "${enet_SOURCE_DIR}/include")
-target_compile_definitions(coop_enet_test_clock PRIVATE enet_time_get=coop_test_enet_time_get)
+target_compile_definitions(coop_enet_test_clock PRIVATE enet_time_get=coop_test_os_enet_time_get
+  $<TARGET_PROPERTY:enet,COMPILE_DEFINITIONS>)
 target_compile_options(coop_enet_test_clock PRIVATE $<IF:$<BOOL:${MSVC}>,/w,-w>)
 if(COOP_SANITIZE)
   target_compile_options(coop_enet_test_clock PRIVATE -fno-sanitize=null,shift-base)   # (as cmake/enet.cmake)

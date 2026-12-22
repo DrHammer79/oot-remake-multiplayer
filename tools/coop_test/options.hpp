@@ -14,6 +14,8 @@ struct Options {
   int clients = 2;
   // How long the clients send, in seconds. 0: until Ctrl+C.
   std::uint32_t seconds = 10;
+  // --stop-file PATH: the clients also end once this file is there (a test that waits on another program).
+  std::string stop_file;
   // Run only the server.
   bool server_only = false;
   // Run only clients, pointed at this server (host:port).
