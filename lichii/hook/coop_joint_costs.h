@@ -21,6 +21,14 @@ inline constexpr unsigned kJointHardLimit = 3584;  // the game's own table (main
 inline constexpr unsigned kJointBudget = 2500;     // placed enemies and co-op's own together: the one number to tune
 inline constexpr float kJointReachM = 130.0f;      // OOTRR's JOINT_RADIUS: enemies farther off are not in the world at once
 
+// A session with a randomizer seed (owner 2026-12-22): the seed fills its own kJointBudget and which enemy stands where is
+// not in our table, so co-op's extras take what is left of the hard limit less a reserve for players, forms and the rest,
+// each priced as the heaviest kind (Dead Hand): 4 copies an area.
+inline constexpr unsigned kSeedReserve = 600;
+inline constexpr unsigned kHeaviestKind = 117;
+inline constexpr unsigned kSeedCopies = (kJointHardLimit - kJointBudget - kSeedReserve) / kHeaviestKind;
+static_assert(kSeedCopies == 4);
+
 struct JointRow {
     std::string_view actor;
     std::uint16_t cost = 0;

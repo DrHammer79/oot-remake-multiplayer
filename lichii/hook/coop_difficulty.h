@@ -474,13 +474,16 @@ unsigned PlacedJoints(const Area& area);
 // The same for the physics joints: the area's placed enemies and its extras
 // together take at most CoopJoints::kJointBudget (coop_joint_costs.h); an
 // enemy whose copies would pass it gets its weight, lighter ones after it
-// may still get theirs.
+// may still get theirs. `seed`: this game plays a randomizer seed (every
+// game of a session plays the same one, docs/seed-gate.md): the enemies that
+// stand there are the seed's, so at most CoopJoints::kSeedCopies extras.
 struct AreaPlan {
     std::map<std::uint64_t, std::vector<Point>> spots;
     std::set<std::uint64_t> no_spot;
 };
 using NameTest = std::function<bool(std::string_view)>;
-AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& special, std::size_t most);
+AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& special, std::size_t most,
+                  bool seed = false);
 
 // One scene visit's extras (present thread).
 class Extras {
@@ -518,7 +521,7 @@ public:
     // count then: a higher count later in the visit adds none (its next visit
     // has them). An original the data does not have (a mod's added placement) gets none and no fold.
     std::size_t Plan(std::string_view scene, const std::vector<Original>& walk, std::uint16_t count_pct,
-                     bool boss_here, std::uint64_t now_ms);
+                     bool boss_here, std::uint64_t now_ms, bool seed = false);
     // The placed enemy with `hash` gets no copies for want of ground: its life and hits are folded instead.
     bool NoSpot(std::uint64_t hash) const { return no_spot_.contains(hash); }
     std::size_t NoSpots() const { return no_spot_.size(); }

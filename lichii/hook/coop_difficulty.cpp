@@ -859,8 +859,11 @@ unsigned PlacedJoints(const Area& area) {
     return sum;
 }
 
-AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& special, std::size_t most) {
+AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& special, std::size_t most, bool seed) {
     AreaPlan plan;
+    if (seed) {
+        most = std::min<std::size_t>(most, CoopJoints::kSeedCopies);
+    }
     std::vector<Point> apart;  // every enemy placed here, then every spot taken
     apart.reserve(area.enemies.size());
     for (const AreaEnemy& e : area.enemies) {
@@ -886,7 +889,8 @@ AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& spe
             plan.no_spot.insert(e->hash);  // past the area's cap (placement id order): its weight
             continue;
         }
-        const unsigned cost = want * CoopJoints::JointCost(e->name);
+        // (a seed's: priced by kSeedCopies, the table's kinds are not the ones that stand there)
+        const unsigned cost = seed ? 0u : want * CoopJoints::JointCost(e->name);
         if (cost > 0 && joints + cost > CoopJoints::kJointBudget) {
             plan.no_spot.insert(e->hash);  // past the physics joints' budget: its weight
             continue;
@@ -910,7 +914,7 @@ AreaPlan PlanArea(const Area& area, std::uint16_t count_pct, const NameTest& spe
 }
 
 std::size_t Extras::Plan(std::string_view scene, const std::vector<Original>& walk, std::uint16_t count_pct,
-                         bool boss_here, std::uint64_t now_ms) {
+                         bool boss_here, std::uint64_t now_ms, bool seed) {
     if (scene != scene_) {
         Reset();
         scene_ = std::string(scene);
@@ -939,7 +943,7 @@ std::size_t Extras::Plan(std::string_view scene, const std::vector<Original>& wa
         }
         auto plan = plans_.find(area->name);
         if (plan == plans_.end()) {
-            plan = plans_.emplace(area->name, PlanArea(*area, count_pct, special_, kMost)).first;
+            plan = plans_.emplace(area->name, PlanArea(*area, count_pct, special_, kMost, seed)).first;
         }
         if (plan->second.no_spot.contains(o.hash)) {
             no_spot_.insert(o.hash);

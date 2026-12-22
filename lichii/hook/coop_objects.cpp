@@ -9195,7 +9195,7 @@ private:
         }
         const std::uint16_t count = CoopDifficulty::Now().count_pct;
         const std::size_t no_spot = extras_.NoSpots();
-        if (const std::size_t added = extras_.Plan(scene, originals, count, boss, SteadyNowMs())) {
+        if (const std::size_t added = extras_.Plan(scene, originals, count, boss, SteadyNowMs(), CoopShopSale::PlaysSeed())) {
             LOG_INFO(Core, "coop: difficulty: {} extra enemies to make in {} (enemies {}%, {} in this visit)", added,
                      scene, count, extras_.All().size());
         }

@@ -932,6 +932,30 @@ TEST_CASE("difficulty: an enemy past the joint budget gets its weight, a lighter
   CHECK(plan.spots.contains(0x10e0'0000'2000ULL));
 }
 
+TEST_CASE("difficulty: with a randomizer seed an area gets at most 4 extras, the rest their weight") {
+  for (const auto& area : CoopDifficulty::Areas()) {
+    for (const std::uint16_t count : {150, 200, 300}) {
+      CAPTURE(std::string(area.name));
+      CAPTURE(count);
+      const auto plain = CoopDifficulty::PlanArea(area, count, nullptr, 1000);
+      const auto plan = CoopDifficulty::PlanArea(area, count, nullptr, CoopDifficulty::Extras::kMost, true);
+      std::size_t copies = 0;
+      for (const auto& [hash, spots] : plan.spots) copies += spots.size();
+      CHECK(copies <= 4);
+      for (const auto& [hash, spots] : plain.spots) {  // none forgotten: its copies or its weight
+        CHECK(plan.spots.contains(hash) != plan.no_spot.contains(hash));
+      }
+    }
+  }
+  // Through a visit's plan: the same field, with and without a seed.
+  World w;
+  const World::Data& d = w.Grid("Field", "Enemy_Keese", 0x4ee5'0000'0000ULL, 10);
+  CoopDifficulty::Extras seeded(w.Lookup()), base(w.Lookup());
+  CHECK(seeded.Plan("Field", Walk(d), 200, false, 1000, true) == 4);
+  CHECK(seeded.NoSpots() == 6);
+  CHECK(base.Plan("Field", Walk(d), 200, false, 1000) == 10);
+}
+
 TEST_CASE("difficulty: every enemy kind co-op can add has its physics joints in the table") {
   CHECK(CoopJoints::JointCost("Enemy_DeadHand") == 117);
   CHECK(CoopJoints::JointCost("Enemy_Dekubaba") == 78);
