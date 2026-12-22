@@ -2537,41 +2537,68 @@ public:
                 LOG_INFO(Core, "coop: boss: {}", line);
             }
             // The group's Ganondorf is dead and our Link stands in his castle with no death event of ours: into the
-            // escape, by the scene change his death setting asks (coop_end_stage.h). Alone, in a race, a Trial of
-            // Courage run or a Heroes vs Villains round: never (no record, or not the story's end).
+            // escape, by the scene change his death setting asks (coop_end_stage.h). A player of the group stands on
+            // the last field and we are still in the escape or the castle: there, by the last gate's scene change.
+            // Alone, in a race, a Trial of Courage run or a Heroes vs Villains round: never (no record and nobody on
+            // the field, or not the story's end).
             {
                 const auto dead = [&](std::uint8_t boss) {
                     return std::find(beaten.begin(), beaten.end(), boss) != beaten.end();
                 };
                 const bool story = report.connected && !report.race && !CoopRogue::RunOn() &&
                                    !CoopHvSideGame::RoundRunning();
+                // fix-final-follow-escape-complete-0152: on the last field in the story's end (CatchUpQuests gives
+                // the last gate's result to a game that came by the party's gate).
+                end_gate_.See(story && view.scene && *view.scene == CoopEndStage::kField, CoopEvery::NowUs());
                 CoopEndStage::Local end;
                 end.scene = view.scene;
                 end.ganondorf_dead = story && dead(CoopEndStage::kGanondorf);
                 end.ganon_dead = dead(CoopEndStage::kGanon);
-                if (end.ganondorf_dead && view.scene && *view.scene == CoopEndStage::kCastle) {
+                if (story && view.scene &&
+                    (*view.scene == CoopEndStage::kCastle || *view.scene == CoopEndStage::kEscape)) {
+                    end.party_on_field = session_->with_presence([](coop::presence::Presence& p) {
+                        for (const std::uint8_t n : p.players()) {
+                            const auto* player = p.player(n);
+                            if (player != nullptr && player->scene() == CoopEndStage::kField) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    });
                     end.free = at && reading && reading->link_actor && !reading->event_running.value_or(true) &&
                                !reading->in_menu.value_or(false) && CoopDbno::OurState() == CoopDbno::State::up;
+                    end.asking = CoopTeleport::Underway();
+                    for (const std::string_view to : {CoopEndStage::kEscape, CoopEndStage::kField}) {
+                        const auto phase = CoopTeleport::MapChangePhase(to);
+                        end.asking = end.asking || phase == CoopTeleport::MapAsk::Phase::held ||
+                                     phase == CoopTeleport::MapAsk::Phase::asked;
+                    }
+                }
+                if (view.scene && *view.scene == CoopEndStage::kCastle) {  // his fight is only there
                     end.death_may_run = CoopBoss::DeathMayRun(CoopEndStage::kGanondorf);
                     if (const auto boss = CoopBoss::BossOfScene(*view.scene)) {
                         end.boss_here = CoopObjects::LastBossAlive(boss->bodies).has_value();
                     }
-                    const auto phase = CoopTeleport::MapChangePhase(CoopEndStage::kEscape);
-                    end.asking = phase == CoopTeleport::MapAsk::Phase::held ||
-                                 phase == CoopTeleport::MapAsk::Phase::asked || CoopTeleport::Underway();
+                    const CoopBoss::DeathScenes scenes = CoopBoss::DeathScenesOf(CoopEndStage::kGanondorf);
+                    end.death_ran = scenes.ran;
+                    end.hitter_watching = scenes.playing;
                 }
-                const CoopBoss::DeathScenes scenes = CoopBoss::DeathScenesOf(CoopEndStage::kGanondorf);
-                end.death_ran = scenes.ran;
-                end.hitter_watching = scenes.playing;
                 const auto step = end_stage_.Tick(end, CoopEvery::NowUs());
                 if (!step.log.empty()) {
                     LOG_INFO(Core, "coop: {}", step.log);
                 }
                 // (teleport off: no set either, or our game would have neither its Ganondorf nor a way on)
-                if (step.ask && CoopTeleport::MapChange(std::string(CoopEndStage::kEscape),
-                                                        std::string(CoopEndStage::kEscapeStart))) {
+                // Our own way out came first (our last gate, a game over's reload): an ask still held would load the
+                // scene again from where we are now. One that was made is the game's: it is taken or not.
+                if (!step.drop.empty() &&
+                    CoopTeleport::MapChangePhase(step.drop) == CoopTeleport::MapAsk::Phase::held) {
+                    CoopTeleport::DropMapChange("end stage: we left the scene it was asked in");
+                }
+                if (step.ask && CoopTeleport::MapChange(std::string(step.scene), std::string(step.start)) &&
+                    step.give_set) {
                     // The change is only held here and asked from a later step (CoopTeleport::Frame), so the set is in
-                    // first, his death setting's own order: Defeat_Ganon to Step06, then the escape reserved.
+                    // first, his death setting's own order: Defeat_Ganon to Step06, then the escape reserved (from there on
+                    // each arrival event sets its own step).
                     for (const CoopBossBeaten::Write& w :
                          CoopBossBeaten::GiveNow(CoopEndStage::kGanondorf, read_flag)) {
                         const bool ok = CoopBossBeaten::WriteTo(boss_io, w);
@@ -4689,6 +4716,7 @@ private:
     CoopBoss::StaleBossFlags stale_boss_;  // issue 148: shut boss doors from older builds
     CoopBossBeaten::AliveDue boss_alive_;  // rows 159/669: BOSS_ALIVE due after our own save load until sent (host)
     CoopEndStage::Follower end_stage_;     // design-final-castle-escape-0152: into the escape with the party
+    CoopEndStage::GateLeft end_gate_;      // fix-final-follow-escape-complete-0152: on the last field (GateLeftWant)
     CoopBossBeaten::Apply boss_beaten_;    // G2: a boss the group beat, given to a game that did not see it die
     std::string_view boss_shut_in_name_;  // issue 148: CoopBoss::ShutInFlag, and its hash
     std::uint32_t boss_shut_in_hash_ = 0;
@@ -5501,10 +5529,16 @@ private:
         for (const auto& line : challenges_.TakeNotes()) {
             LOG_INFO(Core, "coop: story: {}", line);
         }
+        auto gate = GateLeftWant(memory, flags);
         if (in_event) {
             if (saved_fight_read_ && saved_fight_tries_ > 0) {  // row 1949: an event after the read (a boss intro)
                 saved_fight_tries_ = 0;
                 saved_fight_wants_.clear();
+            }
+            if (gate) {  // in an event too: the arrival's, and Ganon's appearance is the event that needs it
+                std::vector<CoopQuest::StepWant> one;
+                one.push_back(std::move(*gate));
+                challenges_.Want(std::move(one));
             }
             return;
         }
@@ -5522,8 +5556,32 @@ private:
             for (auto& w : CoopQuests::LiveWants(value)) wants.push_back(std::move(w));
         }
         if (auto w = FollowTradeItem(memory)) wants.push_back(std::move(*w));
+        if (gate) wants.push_back(std::move(*gate));
         StampClaimWait(memory);
         challenges_.Want(std::move(wants));
+    }
+
+    // fix-final-follow-escape-complete-0152 (coop_end_stage.h): on the last field in the story's end, a game whose
+    // escape quest still stands at a step of its run came by the party's gate, not its own, whose event
+    // (CrumblingGanonCastle_EscapeComplete) is the only setter of Complete: it gets that result. The GameData step
+    // here, the manager's through the game's setStep (the returned want): the manager is what Zelda's schedule
+    // follows, and Ganon's appearance waits for her. Each list while we stand there, so a reload of the last
+    // battle's restart save (made on arrival, maybe before this) is put right again; a game at Ready, NotReady or
+    // Complete gets no write and no ask (CoopEndStage::kEscapeRun).
+    std::optional<CoopQuest::StepWant> GateLeftWant(EmulatorMemory& memory, coop::host::GameFlags& flags) {
+        if (!end_gate_.Owed(CoopEvery::NowUs())) return std::nullopt;
+        const auto was = flags.get_enum(CoopEndStage::kEscapeQuest);
+        if (CoopEndStage::EscapeRunning(was) &&
+            coop::host::GameFlags::set_enum(memory, CoopEndStage::kEscapeQuest, CoopEndStage::kEscapeDone)) {
+            LOG_INFO(Core,
+                     "coop: end stage: quest {} {:#x} -> Complete: we came onto the last field by the party's gate, "
+                     "our own gate's event did not run",
+                     CoopEndStage::kEscapeQuestName, *was);
+        }
+        CoopQuest::StepWant w{CoopEndStage::kEscapeChallenge, CoopEndStage::kEscapeDone, {},
+                              std::string(CoopEndStage::kEscapeQuestName)};
+        w.steps.assign(CoopEndStage::kEscapeRun.begin(), CoopEndStage::kEscapeRun.end());
+        return w;
     }
 
     // U15 (holy, 2026-12-08: "no matter how many times you play the Sun's Song or time passes he keeps telling you
@@ -6171,6 +6229,8 @@ void LocalFrameOff(Core::System& system, bool writes) {
     EmulatorMemory memory(system.ApplicationMemory(), base);
     coop::host::PlayerReader reader(memory);
     std::optional<coop::host::PlayerReading> full;
+    // fix-solo-input-after-leave-0152: our Link reads our pad after a session too, whichever actor the game makes him.
+    CoopNativePlayerGame::SoloFrame([&reader] { return reader.find_player_actor().value_or(0); });
     CoopLocalGame::Facts facts;
     if (writes && step.FullRead(CoopLocalGame::HasSeats())) {
         full = reader.read();
@@ -6798,7 +6858,7 @@ void RogueGrantsFrame(Core::System& system) {
             return coop::host::GameFlags::set_enum(memory, hash, value);
         });
     CoopLinkLife::GameLinkLife link(system, base);
-    for (const auto& line : CoopRogueGrants::Frame(game, &link)) {
+    for (const auto& line : CoopRogueGrants::Frame(game, &link, CoopDbno::OurState() != CoopDbno::State::up)) {
         if (line.find("NOT given") != std::string::npos) {
             LOG_WARNING(Core, "coop: {}", line);
         } else {
