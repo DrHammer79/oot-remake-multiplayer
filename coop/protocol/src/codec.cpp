@@ -904,6 +904,7 @@ Error encode_body(const SaveOffer& m, Writer& w) {
   w.u32(m.crc32);
   w.u32(m.base_crc32);
   w.u8(m.led ? 1 : 0);
+  w.u8(m.gold_own ? 1 : 0);
   return Error::none;
 }
 
@@ -2402,6 +2403,7 @@ Error decode_body(Reader& r, SavePart& m) {
 
 Error decode_body(Reader& r, SaveOffer& m) {
   std::uint8_t led = 0;
+  std::uint8_t gold_own = 0;
   COOP_READ(r.u8(m.player_number));
   COOP_READ(r.u32(m.offer_id));
   COOP_READ(r.u64(m.game_id));
@@ -2410,8 +2412,10 @@ Error decode_body(Reader& r, SaveOffer& m) {
   COOP_READ(r.u32(m.crc32));
   COOP_READ(r.u32(m.base_crc32));
   COOP_READ(r.u8(led));
-  if (led > 1) return Error::bad_value;
+  COOP_READ(r.u8(gold_own));
+  if (led > 1 || gold_own > 1) return Error::bad_value;
   m.led = led != 0;
+  m.gold_own = gold_own != 0;
   return valid_save_offer(m) ? Error::none : Error::bad_value;
 }
 

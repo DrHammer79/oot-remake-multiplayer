@@ -246,7 +246,7 @@ inline std::vector<Message> every_message() {
     all.push_back(MaliceState{3, 40, 7, PossessReason::no_malice});
     all.push_back(RaiseAsk{0, 255, "Enemy_Moblin", {1.0f, 2.0f, 3.0f}});
     all.push_back(SaveOffer{0, 1, 0x0123456789abcdefull, 7200, 170'000, 0xDEADBEEFu, 0x1234u, true});
-    all.push_back(SaveOffer{3, 9, 1, 0, 1, 0, 0, false});
+    all.push_back(SaveOffer{3, 9, 1, 0, 1, 0, 0, false, true});
     all.push_back(SaveOfferAnswer{2, 1, SaveAnswer::take});
     all.push_back(SaveOfferAnswer{4, 9, SaveAnswer::keep});
     all.push_back(HvReady{3, 0});

@@ -1760,6 +1760,10 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         if (page_ == Page::kSharedItems) {
             take({Act::kGoldSkulltulas, Act::kFloorSwitches, Act::kPickups});
+            if (session_.hosting && !guest && !host_now && session_.newer_save_down) {   // (design-rehost-newer-save-0153)
+                out.push_back({Action("Newer save turned down", "Ask again"), Act::kNewerSaveAsk,
+                               "You kept your older save. Brings the question back: Your game, Take or Keep."});
+            }
             break;
         }
         // (Heroes vs Villains: the first host's values, set as it hosted; a migrated host sees them as a guest does)
@@ -3197,6 +3201,7 @@ void Menu::Decide(Act act) {
         request_ = Request{Request::Kind::kNewerSave, (newer_keep_ ? "keep " : "take ") + session_.newer_save};
         newer_keep_ = false;   // (the next one starts on Take again)
         break;
+    case Act::kNewerSaveAsk: request_ = Request{Request::Kind::kNewerSave, "ask"}; break;
     case Act::kUnstuck: request_ = Request{Request::Kind::kUnstuck, {}}; break;
     case Act::kOpenTrial:
         if (!session_.trial.shown) break;   // (LICHII_COOP_TRIAL=0: an old page word lands on Game modes)

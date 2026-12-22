@@ -2221,11 +2221,13 @@ TEST_CASE("group saves p3: the host's book: one row per save, against the save t
   REQUIRE(rows(base).size() == 1);
   CHECK(rows(base)[0].from == std::vector<std::uint8_t>{2});
 
-  SUBCASE("Keep: the answer, and the row goes") {
+  SUBCASE("Keep: the answer") {
     const auto answers = book.keep(rows(base)[0]);
     REQUIRE(answers.size() == 1);
     CHECK(answers[0] == proto::SaveOfferAnswer{2, 4, proto::SaveAnswer::keep});
-    CHECK(rows(base).empty());
+    // (known on: the player may ask for it again, and take it then)
+    REQUIRE(rows(base).size() == 1);
+    CHECK(book.take(rows(base)[0], 10) == std::optional(proto::SaveOfferAnswer{2, 4, proto::SaveAnswer::take}));
   }
   SUBCASE("Take: whole, with its CRC") {
     proto::SaveOfferAnswer answer;
@@ -2261,6 +2263,53 @@ TEST_CASE("group saves p3: the host's book: one row per save, against the save t
     CHECK_FALSE(book.getting());
     CHECK(book.left(2) == Got::nothing);
   }
+}
+
+TEST_CASE("group saves p4: a Keep is remembered on disk, the newest 64") {
+  GroupFolders f;
+  CHECK(save::load_kept_older(f.store).empty());
+  CHECK(save::load_kept_older({}).empty());
+  CHECK_FALSE(save::save_kept_older({}, std::vector<std::string>{"0000000a"}));
+  std::vector<std::string> ids{"0000000a", "12ab34cd"};
+  REQUIRE(save::save_kept_older(f.store, ids));
+  CHECK(save::load_kept_older(f.store) == ids);
+  CHECK(save::kept_saves(f.store, kGroupGame).empty());   // (no copy, no game)
+  const fs::path at = f.store / std::string(save::kKeptOlderFile);
+  std::ofstream(at, std::ios::binary) << "coop-kept-older 1\r\n0000000a\r\nnot one\n12AB34CD\n12ab34cd";
+  CHECK(save::load_kept_older(f.store) == ids);
+  std::ofstream(at, std::ios::binary) << "something else\n0000000a\n";
+  CHECK(save::load_kept_older(f.store).empty());
+  ids.clear();
+  for (int i = 0; i < 70; ++i) ids.push_back("000000" + std::to_string(10 + i));
+  REQUIRE(save::save_kept_older(f.store, ids));
+  CHECK(save::load_kept_older(f.store) == std::vector<std::string>(ids.begin() + 6, ids.end()));
+  REQUIRE(save::save_kept_older(f.store, {}));
+  CHECK(save::load_kept_older(f.store).empty());
+}
+
+TEST_CASE("group saves p4: a copy with Gold Skulltulas Not shared is offered, and says so") {
+  GroupFolders f;
+  f.Written(1);
+  auto tag = *save::load_group_tag(f.coop);
+  tag.gold_own = true;
+  REQUIRE(save::put_group_tag(f.coop, tag));
+  f.Saved("slot_02", 7, std::chrono::minutes(12));
+  const auto r = save::keep_group_save(f.coop, f.store);
+  REQUIRE(r.what == What::kept);
+  CHECK(r.save.tag.gold_own);
+  const auto kept = save::kept_saves(f.store, kGroupGame).at(0);
+  CHECK(r.save.dir == kept.dir);
+  CHECK(save::offers_here(f.store, kGroupGame, {f.own / "slot_00", 0, {}}, kept.tag.seeds).size() == 1);
+  REQUIRE(save::saves_to_offer(f.store, kGroupGame, kept.tag.seeds).size() == 1);
+  auto offer = save::make_offer(kept, 3, kept.tag.saved_ms);
+  REQUIRE(offer);
+  CHECK(offer->gold_own);
+  offer->player_number = 2;
+  save::OfferBook book;
+  REQUIRE(book.hear(*offer, kept.tag.saved_ms));
+  const auto rows = book.rows(f.store, kGroupGame, {f.own / "slot_00", 0, {}}, "-", kept.tag.saved_ms + 1);
+  REQUIRE(rows.size() == 1);
+  CHECK(rows[0].save.tag.gold_own);
 }
 
 TEST_CASE("group saves p3: a guest offers its newest led copy and its newest other one, and it goes whole into the store") {

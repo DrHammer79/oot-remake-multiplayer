@@ -2559,7 +2559,7 @@ struct OfferOn {
     static void Clean() {
         using namespace CoopSave;
         OfferEndLocked();
-        g_notices.clear(), g_offers_kept.clear(), g_listing.reset(), g_taken.reset(), g_taken_loaded = false;
+        g_notices.clear(), g_offers_kept.clear(), g_offers_down.clear(), g_listing.reset(), g_taken.reset(), g_taken_loaded = false;
         g_load_stamp.reset(), g_group_new_game = false;
         g_slot_opens_seen = g_opens.n;
     }
@@ -2767,6 +2767,203 @@ TEST_CASE("rehost-newer-save p2: hosting after an autosave: judged against the s
     CHECK(CoopSave::NewerSaveOffer().id == kept.dir.filename().string());
 }
 
+// Phase 4: Gold Skulltulas Not shared. A save told apart by its mark that holds a race: the taken Skulltulas (each key and
+// its twin) and the token count.
+namespace {
+Bytes GoldSave(std::uint32_t mark, std::uint32_t count, const std::vector<std::size_t>& taken) {
+    Story s = FullStory();
+    s.ints[kStoryInt] = mark;
+    s.ints[coop::host::kGoldTokenCount] = count;
+    s.bools[coop::host::kGoldTokenGet] = count != 0;
+    Bytes d = FakeSave(s);
+    const auto put = [&](std::size_t at, std::uint32_t x) {
+        for (std::size_t i = 0; i < 4; ++i) d.at(at + i) = static_cast<std::uint8_t>(x >> (8 * i));
+    };
+    d.resize(d.size() - 16);   // (FakeSave's pool: here the end record's pair, no pool, then the key set)
+    const std::size_t pair = d.size();
+    d.resize(pair + 8, 0);
+    put(8, static_cast<std::uint32_t>(d.size()));
+    put(pair + 4, static_cast<std::uint32_t>(d.size()));
+    std::set<std::uint64_t> keys;
+    for (const std::size_t i : taken) {
+        const std::uint64_t k = coop::host::gold_skulltula_keys()[i];
+        keys.insert(k), keys.insert(coop::host::gold_skulltula_twin(k));
+    }
+    for (const std::uint64_t k : keys) {
+        for (int i = 0; i < 8; ++i) d.push_back(static_cast<std::uint8_t>(k >> (8 * i)));
+    }
+    d.insert(d.end(), 8, 0);
+    return d;
+}
+CoopGoldMode::Race RaceIn(const fs::path& slot) {
+    std::string why;
+    const auto race = CoopSave::RaceOfSlot(slot, why);
+    REQUIRE_MESSAGE(race.has_value(), why);
+    return *race;
+}
+bool Took(const CoopGoldMode::Race& race, std::size_t i) {
+    return race.keys.count(coop::host::gold_skulltula_keys()[i]) != 0;
+}
+// The slot's file changed, its time not.
+void PutProgress(const fs::path& slot, const Bytes& progress) {
+    const auto at = fs::last_write_time(slot / "progress.sav");
+    WriteFile(slot / "progress.sav", progress);
+    fs::last_write_time(slot / "progress.sav", at);
+}
+}  // namespace
+
+TEST_CASE("rehost-newer-save p4: Not shared: the save taken has the host's own Skulltulas, never the other player's") {
+    World w("coop_group_gold_own");
+    Here here(w);
+    OfferOn on;
+    Game& g = w.game;
+    PutProgress(g.own / "slot_06", GoldSave(50, 1, {0}));
+    const std::string game = HostAndLoad(w);
+    // (it also took one as a guest of its own game, after a migration)
+    CoopGoldMode::Race guest;
+    guest.count = 1;
+    guest.keys = {coop::host::gold_skulltula_keys()[1], coop::host::gold_skulltula_twin(coop::host::gold_skulltula_keys()[1])};
+    REQUIRE(CoopGoldMode::GrowRaceOf(game, guest));
+    const auto keep = [&](bool own) {
+        const save::SaveSlot slot{{{"progress.sav", GoldSave(700, 3, {2, 3, 4})}, {"caption.sav", Bytes(300, 9)}}};
+        char name[9];
+        std::snprintf(name, sizeof name, "%08x", static_cast<unsigned>(save::crc32(save::pack(slot))));
+        save::GroupTag tag;
+        tag.game = game;
+        tag.base = 1;
+        tag.seeds = CoopSave::SeedsWord();
+        tag.gold_own = own;
+        tag.saved_ms = *save::slot_saved_ms(g.own / "slot_06") + 1'800'000;
+        const fs::path dir = w.dir / "gold-race" / "group-saves" / game / name;
+        for (const auto& f : slot.files) WriteFile(dir / f.name, f.bytes);
+        const std::string text = save::group_tag_text(tag);
+        WriteFile(dir / std::string(save::kGroupTagFile), Bytes(text.begin(), text.end()));
+    };
+    const auto take = [&] {
+        g.GoTitle();
+        w.us.reset();
+        w.Frames(5);
+        w.Join();
+        g.Load();
+        w.Frames(10);
+        REQUIRE_FALSE(CoopSave::NewerSaveOffer().id.empty());
+        CoopSave::AnswerNewerSave(CoopSave::NewerSaveOffer().id, true);
+        g.GoTitle();
+        TitleStep(w, {50, 50});
+        REQUIRE(MarkOfSlot(g.own / "slot_07") == 700);
+        return RaceIn(g.own / "slot_07");
+    };
+    SUBCASE("Not shared: ours") {
+        keep(true);
+        const auto race = take();
+        CHECK(race.count == 2);
+        for (const std::size_t i : {0u, 1u}) CHECK(Took(race, i));
+        for (const std::size_t i : {2u, 3u, 4u}) CHECK_FALSE(Took(race, i));
+    }
+    SUBCASE("Shared: the group's, as they are in the file") {
+        keep(false);
+        const auto race = take();
+        CHECK(race.count == 3);
+        for (const std::size_t i : {2u, 3u, 4u}) CHECK(Took(race, i));
+        CHECK_FALSE(Took(race, 0));
+    }
+    CHECK(RaceIn(g.own / "slot_06").count == 1);
+}
+
+TEST_CASE("rehost-newer-save p4: Not shared: what a guest took after the session ended stays its own at the next join") {
+    World w("coop_group_gold_alone");
+    Here here(w);
+    Game& g = w.game;
+    PlayAsGuest(w);
+    const fs::path coop = g.mounted;
+    auto tag = save::load_group_tag(coop);
+    REQUIRE(tag);
+    bool own = true;
+    SUBCASE("Not shared") {}
+    SUBCASE("Shared: no race is kept") { own = false; }
+    tag->gold_own = own;
+    REQUIRE(save::put_group_tag(coop, *tag));
+    HostGone(w);
+    g.mark = 301;
+    g.Autosave();
+    PutProgress(*save::newest_slot(coop), GoldSave(301, 1, {5}));
+    g.GoTitle();
+    w.Frames(3);
+    w.StartServer();
+    w.AddPeer("host").save_mark = 300;
+    w.Join();
+    HostTells(kGroupGame);
+    REQUIRE(w.Until([&] { return !save::kept_saves(w.dir / "gold-race" / "group-saves", kGroupGame).empty(); }));
+    const auto race = CoopGoldMode::LoadRace(w.dir / "gold-race", kGroupGame);
+    REQUIRE(race.has_value() == own);
+    if (own) {
+        CHECK(race->count == 1);
+        CHECK(Took(*race, 5));
+    }
+}
+
+TEST_CASE("rehost-newer-save p4: Keep holds in later sessions, and Ask again brings the row back") {
+    World w("coop_group_keep_remembered");
+    Here here(w);
+    std::optional<OfferOn> on(std::in_place);
+    Game& g = w.game;
+    const std::string game = HostAndLoad(w);
+    const auto kept = KeepFor(w, game, 700, std::chrono::minutes(30));
+    const auto again = [&] {
+        g.GoTitle();
+        w.us.reset();
+        w.Frames(5);
+        SaidNow();
+        w.Join();
+        g.Load();
+        w.Frames(10);
+    };
+    again();
+    CHECK_FALSE(CoopSave::NewerSaveOffer().turned_down);
+    CoopSave::AnswerNewerSave(CoopSave::NewerSaveOffer().id, false);
+    CHECK(CoopSave::NewerSaveOffer().id.empty());
+    CHECK(CoopSave::NewerSaveOffer().turned_down);
+    on.reset();
+    on.emplace();   // (the game was closed: only the file knows)
+    again();
+    CHECK(CoopSave::NewerSaveOffer().id.empty());
+    CHECK(CoopSave::NewerSaveOffer().turned_down);
+    CHECK_FALSE(Has(SaidNow(), "newer save"));
+    CoopSave::AskNewerSaveAgain();
+    CHECK(CoopSave::NewerSaveOffer().id == kept.dir.filename().string());
+    CHECK_FALSE(CoopSave::NewerSaveOffer().turned_down);
+    CHECK(save::load_kept_older(w.dir / "gold-race" / "group-saves").empty());
+    // A newer copy than the one turned down is its own question.
+    CoopSave::AnswerNewerSave(CoopSave::NewerSaveOffer().id, false);
+    const auto newer = KeepFor(w, game, 701, std::chrono::minutes(40));
+    again();
+    CHECK(CoopSave::NewerSaveOffer().id == newer.dir.filename().string());
+    CHECK(CoopSave::NewerSaveOffer().turned_down);
+    HostGone(w);
+    CHECK_FALSE(CoopSave::NewerSaveOffer().turned_down);   // (solo: nothing)
+}
+
+TEST_CASE("rehost-newer-save p4: a copy of another randomizer seed is not offered") {
+    World w("coop_group_other_seed");
+    Here here(w);
+    OfferOn on;
+    Game& g = w.game;
+    const std::string game = HostAndLoad(w);
+    const auto kept = KeepFor(w, game, 700, std::chrono::minutes(30));
+    auto tag = *save::load_group_tag(kept.dir);
+    tag.seeds = "randomizer-1:00ff";
+    const std::string text = save::group_tag_text(tag);
+    WriteFile(kept.dir / std::string(save::kGroupTagFile), Bytes(text.begin(), text.end()));
+    g.GoTitle();
+    w.us.reset();
+    w.Frames(5);
+    w.Join();
+    g.Load();
+    w.Frames(10);
+    CHECK(CoopSave::NewerSaveOffer().id.empty());
+    CHECK(fs::exists(kept.dir));
+}
+
 TEST_CASE("rehost-newer-save p2: a New Game on the co-op folder is not filed as the group's") {
     World w("coop_group_new_game");
     Here here(w);
@@ -2898,6 +3095,13 @@ TEST_CASE("rehost-newer-save p3: a guest's newer save: Take gets it, and it is t
         w.Frames(10);
         CHECK(CoopSave::NewerSaveOffer().id.empty());
         CHECK(Tree(g.own) == before);
+        // Phase 4: asked for again, it can still be taken.
+        CHECK(CoopSave::NewerSaveOffer().turned_down);
+        CoopSave::AskNewerSaveAgain();
+        REQUIRE(CoopSave::NewerSaveOffer().id == row.id);
+        CoopSave::AnswerNewerSave(row.id, true);
+        REQUIRE(w.Until([&] { return zelda.answers.size() == 2; }));
+        CHECK(zelda.answers[1].answer == proto::SaveAnswer::take);
     }
     SUBCASE("Take") {
         CoopSave::AnswerNewerSave(row.id, true);

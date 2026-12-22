@@ -275,7 +275,7 @@ CoopTitleMenu::Options ReadOptions() {
     CoopRaceMode::SetChoice(o.race);   // (race mode, the same way)
     CoopSwitchStandMode::SetChoice(o.floor_switches);   // (shared floor switches too)
     CoopPickupShare::SetChoice(o.pickups_shared);       // (and item pickups, design-shared-pickups-0143)
-    CoopSave::SetGroupSaveOffer(o.group_save_offer);    // (design-rehost-newer-save-0153: off without the line)
+    CoopSave::SetGroupSaveOffer(o.group_save_offer);    // (design-rehost-newer-save-0153: on without the line)
     CoopPauseWorldMode::SetChoice(o.pause_world);       // (and the world runs in menus, row 299)
     CoopHvMode::SetChoice(o.hv);                        // (Heroes vs Villains)
     if (o.name.empty() && !g_fallback_name.empty()) {

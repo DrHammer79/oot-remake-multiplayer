@@ -2987,7 +2987,10 @@ TEST_CASE("save offer: types 208 and 209, and a save part with reason offered ha
   bad.game_id = 0;
   CHECK(encode(bad, out) == Error::bad_value);
   Bytes b = must_encode(offer);
-  b.back() = 2;  // led: 0 or 1
+  b.back() = 2;  // gold_own: 0 or 1
+  CHECK(decode(b, back) == Error::bad_value);
+  b.back() = 0;
+  b[b.size() - 2] = 2;  // led: 0 or 1
   CHECK(decode(b, back) == Error::bad_value);
   b.pop_back();
   CHECK(decode(b, back) != Error::none);

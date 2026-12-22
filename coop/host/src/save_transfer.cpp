@@ -1772,6 +1772,7 @@ KeepResult keep_group_save(const fs::path& coop_dir, const fs::path& store, bool
     drop_group_tag(coop_dir);   // (the older slots left there are not looked at again)
   }
   trim_store(store, tag->game, to);
+  r.save = {to, *tag};
   r.what = What::kept;
   return r;
 }
@@ -1835,6 +1836,8 @@ std::string tag_word(std::string text) {
 }
 
 namespace {
+constexpr std::string_view kKeptOlderHead = "coop-kept-older 1";
+
 // Whether a copy played on from the file `from` and saved at `saved_ms` is newer than the save the group follows.
 bool newer_than(const PlayedBase& base, std::uint32_t from, std::int64_t saved_ms, GroupOffer& offer) {
   offer.continues = base.crc && *base.crc == from;
@@ -1851,7 +1854,7 @@ std::vector<GroupOffer> offers_here(const fs::path& store, std::string_view game
     GroupOffer offer;
     if (!newer_than(base, k.tag.base, k.tag.saved_ms, offer)) continue;
     // ("?": the seeds were not known when the copy was written, so they are not known to be these)
-    if (k.tag.gold_own || k.tag.seeds == "?" || k.tag.seeds != seeds) {
+    if (k.tag.seeds == "?" || k.tag.seeds != seeds) {
       if (left_out != nullptr) ++*left_out;
       continue;
     }
@@ -1906,7 +1909,8 @@ std::string imported_line(const GroupOffer& offer) {
 ImportResult import_group_save(const fs::path& own_dir, const KeptSave& copy, const OwnSource& source,
                                const fs::path& played, SlotPlaces places,
                                const std::function<bool(const std::string&)>& adopt,
-                               const std::function<void(std::vector<std::uint8_t>&)>& fix) {
+                               const std::function<void(std::vector<std::uint8_t>&)>& fix,
+                               const std::function<bool(std::vector<std::uint8_t>&, std::string&)>& own_gold) {
   using What = ImportResult::What;
   ImportResult r;
   const auto fail = [&r](std::string why) {
@@ -1920,7 +1924,7 @@ ImportResult import_group_save(const fs::path& own_dir, const KeptSave& copy, co
   }
   auto packed = packed_slot(copy.dir);
   if (!packed || hex8(packed->crc) != copy.dir.filename().string()) return fail("the kept copy is damaged");
-  if (copy.tag.gold_own) return fail("its Gold Skulltulas are not shared");
+  if (copy.tag.gold_own && !own_gold) return fail("its Gold Skulltulas are another player's");
   // Our own values: this game's record, else those of the save we loaded. Never the copy's.
   auto record = load_own_record(source.records_dir, source.game_id);
   if (!record) {
@@ -1929,6 +1933,9 @@ ImportResult import_group_save(const fs::path& own_dir, const KeptSave& copy, co
   if (!record) return fail("our own rupees, hearts and ammo could not be read");
   for (auto& f : packed->slot.files) {
     if (f.name != kSlotFiles[0]) continue;
+    if (std::string why; copy.tag.gold_own && !own_gold(f.bytes, why)) {
+      return fail("our own Gold Skulltulas could not be put in: " + why);
+    }
     put_player_values(f.bytes, &*record, own_dir, nullptr);
     if (fix) fix(f.bytes);
   }
@@ -1969,11 +1976,41 @@ ImportResult import_group_save(const fs::path& own_dir, const KeptSave& copy, co
   return r;
 }
 
+std::vector<std::string> load_kept_older(const fs::path& store) {
+  std::vector<std::string> ids;
+  const auto bytes = store.empty() ? std::nullopt : read_file(store / std::string(kKeptOlderFile));
+  if (!bytes) return ids;
+  std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+  bool head = false;
+  while (!text.empty()) {
+    const auto nl = text.find('\n');
+    std::string_view line = text.substr(0, nl);
+    text.remove_prefix(nl == std::string_view::npos ? text.size() : nl + 1);
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    if (!head) {
+      if (line != kKeptOlderHead) return ids;
+      head = true;
+    } else if (line.size() == 8 && lower_hex(line)) {
+      ids.emplace_back(line);
+    }
+  }
+  if (ids.size() > kMaxKeptOlder) ids.erase(ids.begin(), ids.end() - static_cast<std::ptrdiff_t>(kMaxKeptOlder));
+  return ids;
+}
+
+bool save_kept_older(const fs::path& store, std::span<const std::string> ids) {
+  if (store.empty()) return false;
+  if (ids.size() > kMaxKeptOlder) ids = ids.last(kMaxKeptOlder);
+  std::string text = std::string(kKeptOlderHead) + "\n";
+  for (const auto& id : ids) text += id + "\n";
+  return write_record_whole(store, store / std::string(kKeptOlderFile), text);
+}
+
 std::vector<KeptSave> saves_to_offer(const fs::path& store, std::string_view game, std::string_view seeds) {
   std::vector<KeptSave> out;
   bool led = false, other = false;
   for (auto& k : kept_saves(store, game)) {   // (newest first)
-    if (k.tag.gold_own || k.tag.seeds == "?" || k.tag.seeds != seeds) continue;
+    if (k.tag.seeds == "?" || k.tag.seeds != seeds) continue;
     if (std::exchange(k.tag.led() ? led : other, true)) continue;
     out.push_back(std::move(k));
   }
@@ -2005,6 +2042,7 @@ std::optional<proto::SaveOffer> make_offer(const KeptSave& kept, std::uint32_t o
   offer.crc32 = crc32(bytes);
   offer.base_crc32 = kept.tag.base;
   offer.led = kept.tag.led();
+  offer.gold_own = kept.tag.gold_own;
   return offer;
 }
 
@@ -2018,6 +2056,7 @@ bool OfferBook::hear(const proto::SaveOffer& offer, std::int64_t now_ms) {
   h.crc = offer.crc32;
   h.base = offer.base_crc32;
   h.led = offer.led;
+  h.gold_own = offer.gold_own;
   for (Heard& o : heard_) {
     if (o.player != h.player || o.crc != h.crc || o.game != h.game) continue;
     o = h;
@@ -2041,6 +2080,7 @@ std::vector<GroupOffer> OfferBook::rows(const fs::path& store, const std::string
     const auto same = std::find_if(out.begin(), out.end(), [&](const GroupOffer& o) { return o.save.dir == offer.save.dir; });
     if (same != out.end()) {
       same->from.push_back(h.player);
+      same->save.tag.gold_own = same->save.tag.gold_own || h.gold_own;
       continue;
     }
     offer.from = {h.player};
@@ -2049,6 +2089,7 @@ std::vector<GroupOffer> OfferBook::rows(const fs::path& store, const std::string
     offer.save.tag.wrote = h.base;
     offer.save.tag.saved_ms = offer.save.tag.written_ms = h.saved_ms;
     if (h.led) offer.save.tag.led_ms = h.saved_ms - 1;
+    offer.save.tag.gold_own = h.gold_own;
     offer.save.tag.seeds = std::string(seeds);   // (the guest offers only one of the session's)
     out.push_back(std::move(offer));
   }
@@ -2080,14 +2121,12 @@ std::optional<proto::SaveOfferAnswer> OfferBook::take(const GroupOffer& offer, s
   return std::nullopt;
 }
 
-std::vector<proto::SaveOfferAnswer> OfferBook::keep(const GroupOffer& offer) {
+std::vector<proto::SaveOfferAnswer> OfferBook::keep(const GroupOffer& offer) const {
   std::vector<proto::SaveOfferAnswer> out;
   const std::uint64_t game = game_number(offer.save.tag.game);
-  std::erase_if(heard_, [&](const Heard& h) {
-    if (h.game != game || hex8(h.crc) != offer.id()) return false;
-    out.push_back({h.player, h.id, proto::SaveAnswer::keep});
-    return true;
-  });
+  for (const Heard& h : heard_) {
+    if (h.game == game && hex8(h.crc) == offer.id()) out.push_back({h.player, h.id, proto::SaveAnswer::keep});
+  }
   return out;
 }
 

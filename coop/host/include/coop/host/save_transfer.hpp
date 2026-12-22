@@ -802,6 +802,7 @@ struct KeepResult {
   std::string why;
   bool held = false;    // failed, and the newer save is whole in `coop_dir`: its slots must not be taken out or written over
   bool moved = false;   // kept by moving the slot: there was no room for a copy
+  KeptSave save = {};   // kept: where, and its tag
 };
 // The copy in `coop_dir` put into the store if our game saved into it since it was written. Only reads `coop_dir`,
 // but with `may_move` (its slots are about to go, and the game does not play from it): a copy that cannot be written (a
@@ -854,7 +855,7 @@ inline constexpr std::size_t kMaxOffers = 3;
 inline constexpr std::chrono::seconds kOfferNewer{60};
 inline constexpr std::chrono::seconds kOfferLine{600};   // a chat line only for a led copy or one this much newer
 // The kept copies of `game` newer than `base`, newest first. `seeds`: the session's (tag_word of the same text the tag
-// has). `left_out`: how many newer ones another seed, or Gold Skulltulas Not shared (phase 4), leaves out.
+// has). `left_out`: how many newer ones another seed leaves out.
 std::vector<GroupOffer> offers_here(const std::filesystem::path& store, std::string_view game, const PlayedBase& base,
                                     std::string_view seeds, int* left_out = nullptr);
 std::string tag_word(std::string text);   // one word on one line, "-" for none (GroupTag::seeds)
@@ -876,10 +877,19 @@ struct ImportResult {
 // (`played`); never the copy's. `adopt` gives the slot's name its playthrough id BEFORE the slot is there (a slot with no
 // id would load as a new play); false: nothing is written. Written into <slot>.part, read back, then renamed onto a name
 // that does not exist; it keeps the time the copy was saved. A failure leaves every slot as it was.
+// `own_gold` (phase 4, only for a copy with Gold Skulltulas Not shared): puts the player's own Gold Skulltulas into the
+// file, before the own values (a wallet tier is one of them); false (`why`), or no `own_gold`: nothing is written.
 ImportResult import_group_save(const std::filesystem::path& own_dir, const KeptSave& copy, const OwnSource& source,
                                const std::filesystem::path& played, SlotPlaces places,
                                const std::function<bool(const std::string&)>& adopt,
-                               const std::function<void(std::vector<std::uint8_t>&)>& fix = {});
+                               const std::function<void(std::vector<std::uint8_t>&)>& fix = {},
+                               const std::function<bool(std::vector<std::uint8_t>&, std::string&)>& own_gold = {});
+// Phase 4: the saves the host's player answered Keep for (GroupOffer::id), beside the kept copies: not asked about again
+// by itself, also not in a later session. The last kMaxKeptOlder, the newest answer last; damaged lines are left out.
+inline constexpr std::string_view kKeptOlderFile = "kept-older.txt";
+inline constexpr std::size_t kMaxKeptOlder = 64;
+std::vector<std::string> load_kept_older(const std::filesystem::path& store);
+bool save_kept_older(const std::filesystem::path& store, std::span<const std::string> ids);
 std::optional<std::uint32_t> slot_crc(const std::filesystem::path& slot);
 // design-rehost-newer-save-0153 phase 3: the same offer from a guest's PC (SAVE_OFFER, docs/protocol.md "Save transfer").
 // The guest: what it offers the host of `game`, the newest copy it saved while it led the group and the newest other one
@@ -907,8 +917,8 @@ class OfferBook {
   // Take: the answer for one guest who has it, whose parts are waited for from now on (one save at a time: an earlier one
   // is not waited for any more). Nothing: nobody has it now.
   std::optional<protocol::SaveOfferAnswer> take(const GroupOffer& offer, std::uint64_t now_us);
-  // Keep: the answers for all who have it; their offers go.
-  std::vector<protocol::SaveOfferAnswer> keep(const GroupOffer& offer);
+  // Keep: the answers for all who have it. Their offers stay known (the player may ask for the row again).
+  std::vector<protocol::SaveOfferAnswer> keep(const GroupOffer& offer) const;
   bool getting() const { return getting_.has_value(); }
   void stop() { getting_.reset(); }   // not waited for any more; its offer stays
   enum class Got : std::uint8_t {
@@ -933,6 +943,7 @@ class OfferBook {
     std::uint32_t crc = 0;
     std::uint32_t base = 0;
     bool led = false;
+    bool gold_own = false;
     std::uint8_t takes = 0;
   };
   struct Getting {

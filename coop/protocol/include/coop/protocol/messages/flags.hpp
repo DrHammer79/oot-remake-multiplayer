@@ -203,6 +203,7 @@ struct SaveOffer {
   std::uint32_t crc32 = 0;                   // of the packed slot
   std::uint32_t base_crc32 = 0;              // of the host's packed slot it was played on from
   bool led = false;                          // saved while the guest's game led the group (or after the session)
+  bool gold_own = false;                     // Gold Skulltulas Not shared: it holds the guest's own, not the group's
   bool operator==(const SaveOffer&) const = default;
 };
 // SAVE_OFFER_ANSWER (209): the host's player answered. Take: the server lets that guest send that save to the host as

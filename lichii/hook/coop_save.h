@@ -98,15 +98,19 @@ void RestageSaveFolder();
 // into a free slot of the player's own saves at the title's next idle step; the game's own load of that slot then decides
 // for the group. Keep: the row goes, the copy stays kept. Nothing answers by itself and no slot is written over.
 // Phase 3: a guest whose PC kept such a save offers it when it joins (SAVE_OFFER); the same row, and Take gets the file
-// first. SetGroupSaveOffer: coop-options.ini group_save_offer, off by default (phase 4 turns it on), for host and guest.
+// first. SetGroupSaveOffer: coop-options.ini group_save_offer (on unless turned off), for host and guest.
+// Phase 4: Keep is remembered (group-saves/kept-older.txt), so that save is not asked about by itself again, in no later
+// session either; AskNewerSaveAgain brings those rows back (turned_down: there are some).
 void SetGroupSaveOffer(bool on);
 struct NewerSave {
     std::string id;
     std::string help;
     std::string from;   // phase 3: the guest whose PC has it (of several the first: the chat line names all); "" on this PC
+    bool turned_down = false;   // phase 4: a newer save the player answered Keep for (AskNewerSaveAgain)
 };
 NewerSave NewerSaveOffer();
 void AnswerNewerSave(const std::string& id, bool take);
+void AskNewerSaveAgain();
 // The title's step, with the places the game's save list has per quest (its caption manager): the save taken is written.
 struct SaveListPlaces {
     int normal = 0;

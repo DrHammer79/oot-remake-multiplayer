@@ -3625,6 +3625,9 @@ TEST_CASE("co-op settings: reconnect on unless turned off, the in-game Host's ro
     CHECK(Options::Read("", "reconnect = on").reconnect);
     CHECK_FALSE(Options::Read("", "reconnect = off").reconnect);
     CHECK_FALSE(Options::Read("", "reconnect = 0").reconnect);
+    CHECK(Options::Read("", "").group_save_offer);   // (design-rehost-newer-save-0153 phase 4: on unless turned off)
+    CHECK(Options::Read("", "group_save_offer = on").group_save_offer);
+    CHECK_FALSE(Options::Read("", "group_save_offer = off").group_save_offer);
     std::string coop_ini, options_ini;
     Options::Read("", "").Write(coop_ini, options_ini);
     CHECK(options_ini.find("reconnect") == std::string::npos);
@@ -7020,6 +7023,26 @@ TEST_CASE("rehost-newer-save p2: the host's row Newer save on this PC: Take / Ke
     CHECK(Fits(m.view().rows.front()));
     s.newer_save_from.clear();
     m.SetSession(s);
+    // Phase 4: Keep answered before: no row here, one on Shared items that brings it back (a host's only).
+    const auto shared = [&](const Session& now) {
+        m.SetSession(now);
+        m.Open(Page::kSharedItems);
+        return RowNamed(m.view(), "Newer save turned down");
+    };
+    CHECK(shared(s) == nullptr);
+    s.newer_save_down = true;
+    const auto down = shared(s);
+    REQUIRE(down != nullptr);
+    CHECK(Fits(*down));
+    SelectRow(m, "Newer save turned down");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kNewerSave);
+    CHECK(r->text == "ask");
+    s.newer_save_down = false;
+    CHECK(shared(s) == nullptr);
+    m.Open(Page::kYourGame);
     // Someone asks to join: that row first, this one after it is answered.
     s.asking = {"Saria"};
     m.SetSession(s);

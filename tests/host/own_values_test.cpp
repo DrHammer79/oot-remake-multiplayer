@@ -740,6 +740,27 @@ TEST_CASE("rehost-newer-save p2: a save taken has the host's own values, never t
     CHECK(r.what == R::failed);
     CHECK_FALSE(fs::exists(p.own / "slot_01"));
   }
+  SUBCASE("Gold Skulltulas Not shared: the caller puts the host's own in first, else nothing is written") {
+    auto own = copy;
+    own.tag.gold_own = true;
+    CHECK(save::import_group_save(p.own, own, p.Game(kGameA), p.own / "slot_00", {50, 50}, adopt).what == R::failed);
+    const auto bad = save::import_group_save(p.own, own, p.Game(kGameA), p.own / "slot_00", {50, 50}, adopt, {},
+                                             [](Bytes&, std::string& why) { return why = "no place", false; });
+    CHECK(bad.what == R::failed);
+    CHECK(bad.why.find("no place") != std::string::npos);
+    CHECK(adopted.empty());
+    CHECK_FALSE(fs::exists(p.own / "slot_01"));
+    int calls = 0;
+    const auto good = [&](Bytes& b, std::string&) {
+      ++calls;
+      CHECK(At(b, kRupee, 2) == 499);   // (before the own values: they are clamped to the wallet)
+      return true;
+    };
+    CHECK(save::import_group_save(p.own, own, p.Game(kGameA), p.own / "slot_00", {50, 50}, adopt, {}, good).what == R::written);
+    CHECK(calls == 1);
+    CHECK(save::import_group_save(p.own, copy, p.Game(kGameA), p.own / "slot_00", {50, 50}, adopt, {}, good).what == R::written);
+    CHECK(calls == 1);   // (Shared: the file's are the group's)
+  }
   SUBCASE("a write that fails leaves no slot") {
     std::ofstream(copy.dir / "caption.sav", std::ios::binary | std::ios::app) << 'x';   // (not the copy that was kept)
     const auto r = save::import_group_save(p.own, copy, p.Game(kGameA), p.own / "slot_00", {50, 50}, adopt);
