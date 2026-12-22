@@ -12,6 +12,7 @@
 #include "coop_seen.h"
 #include "coop_shop_sale.h"  // fix-rando-once-gifts-0152: kTreasurePrizeChest
 #include "coop_sensor_claim.h"
+#include "coop_titan_tektite.h"
 #include "coop_bomb_share.h"
 #include "coop_boss.h"
 #include "coop_dungeon.h"
@@ -1002,6 +1003,13 @@ bool KeepsTarget(std::string_view name) {
 bool RidesThePaintings(std::string_view name, std::string_view animation) {
     return name == "Enemy_DungeonBoss_PhantomGanon" &&
            (animation == "Appear" || animation == "Run" || animation.starts_with("RideJumpAttack"));
+}
+
+// Whose copies follow their owner's most life and life up, not only down: a boss's, and a Titan Tektite's (it grows
+// by gaining life, coop_titan_tektite.h).
+static bool LevelsLife(std::string_view name, const proto::ObjectId& id) {
+    return IsBossOrPart(name) ||
+           (id.kind == proto::ObjectKind::placed && CoopTitanTektite::Takes(name, id.value));
 }
 
 bool IsBossOrPart(std::string_view name) {
@@ -3805,7 +3813,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 o.refill_behind = false;  // (its game took the raise, or fell level some other way)
             }
             const auto behind_owner = owners_.find(o.id);
-            const bool behind = o.refill_behind && IsBossOrPart(o.name) && behind_owner != owners_.end() &&
+            const bool behind = o.refill_behind && LevelsLife(o.name, o.id) && behind_owner != owners_.end() &&
                                 behind_owner->second.player != 0 && behind_owner->second.player != self &&
                                 o.owner_life && o.life && *o.owner_life > *o.life + o.loose && o.dead_at == 0 &&
                                 !o.death_given;
@@ -6593,7 +6601,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // Kept, the old mark hid every hit of the refilled life down to the life before the refill.
                 o->boss_stand_in_life = 0;
                 // (and a boss copy with less life takes the owner's below: its own life is where replays start)
-                o->owner_life_rose = IsBossOrPart(o->name);
+                o->owner_life_rose = LevelsLife(o->name, o->id);
                 o->refill_behind = o->owner_life_rose;
             }
             o->owner_life = life;
@@ -6919,7 +6927,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             std::int32_t theirs = 0;
             if (o != nullptr && handed->state.life && o->life) {
                 theirs = handed->state.life->life;
-                const bool takes = IsBossOrPart(o->name) || SplitsAtZero(o->name) || theirs < *o->life;
+                const bool takes = LevelsLife(o->name, o->id) || SplitsAtZero(o->name) || theirs < *o->life;
                 if (takes && theirs > 0 && o->hit_sum > 0) {
                     notes_.emplace_back("ours now with a hit of ours not sent yet (" + std::to_string(o->hit_sum) +
                                         "): taken off its old owner's life " + std::to_string(theirs) + ": " +
@@ -7195,7 +7203,7 @@ bool Sync::TestStun(std::string_view name, const std::optional<proto::Vec3>& nea
 // game's Life step clamps current life to a lowered most is not proven (Not proven 3), and current life is never
 // written.
 void Sync::NoteMost(Object& o, std::int32_t owner_max, bool holding, std::uint64_t now_us) {
-    if (!IsBossOrPart(o.name) || owner_max <= 0 || o.max <= 0) {
+    if (!LevelsLife(o.name, o.id) || owner_max <= 0 || o.max <= 0) {
         return;  // (an older owner's or a lifeless sample: no most to compare)
     }
     o.owner_max = owner_max;
@@ -7237,9 +7245,11 @@ void Sync::NoteMost(Object& o, std::int32_t owner_max, bool holding, std::uint64
     if (dying) {
         return;  // (not while it dies: its life is ending, its most decides nothing)
     }
+    // (a Titan Tektite's at once: until then its copy has the small one's life, and one hit would end it)
+    const std::uint64_t hold_us = IsBossOrPart(o.name) ? kMostHoldUs : 0;
     if (o.most_differs_since == 0) {
         o.most_differs_since = std::max<std::uint64_t>(now_us, 1);
-    } else if (!o.most_noted && now_us - o.most_differs_since >= kMostHoldUs) {
+    } else if (!o.most_noted && now_us - o.most_differs_since >= hold_us) {
         o.most_noted = true;
         ++most_differs_;
         notes_.emplace_back("copy most " + std::to_string(o.max) + ", its owner's " + std::to_string(owner_max) +
@@ -7289,7 +7299,7 @@ void Sync::CountMost(std::uint64_t now_us) {
 bool Sync::TakeOwnerLife(Object& o, std::int32_t owner_life, std::vector<LifeWrite>& writes, std::string_view why) {
     // Row 172: a split enemy grows back to full life in its owner's game; its copy (never healed by hits) takes
     // that life at a hand-over too, so the new owner's Floormaster is not left at the split's 0.
-    if (!(IsBossOrPart(o.name) || SplitsAtZero(o.name)) || !o.life || owner_life <= 0 || owner_life == *o.life) {
+    if (!(LevelsLife(o.name, o.id) || SplitsAtZero(o.name)) || !o.life || owner_life <= 0 || owner_life == *o.life) {
         return false;
     }
     if (owner_life > *o.life) {

@@ -481,6 +481,14 @@ Its own enemies have other actor names, so a seed that has them gets nothing twi
   Beaten before that, it never goes off. Its fuse stands still while its owner's game is paused. Every
   game flashes its own (it knows where all players stand).
 
+- **Titan Tektite** (`coop_titan_tektite.h`: 2 of the game's 15 red Tektites, by placement: Death Mountain Trail and
+  Hyrule Field, adult). With a player within 20 m its owner gives it a most life of 50 and life 10, then 10 more about
+  every 11 s. Every game sizes its own from the life it reads (0.7, 1.2, 2, 3.2 or 4.5 times, a new size above life 10,
+  20, 30 and 40) through the game's ExecuteActorChangeScale, and its hits do 100, 100, 150, 150 or 200% there. Hits make
+  it small again. Copies follow their owner's most and life as a boss's do (`LevelsLife`, `coop_objects_sync.cpp`), so
+  no message is new and a joiner or new owner sees the same size. Not taken over from the randomizer: its higher jump
+  (a parameter of the game's AI file) and its animation before a growth.
+
 ## Mini-bosses (bsc-miniboss-read, phase 3 read gate, 2026-12-10)
 
 Read from the romfs (Pack/Actor + AINB dump; tools and raw dumps: coord-multiplayer reports/bsc-miniboss-read-tools/:

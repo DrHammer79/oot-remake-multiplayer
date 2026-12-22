@@ -64,6 +64,7 @@
 #include "coop_caller_orders.h"
 #include "coop_boss.h"
 #include "coop_blast_keese.h"
+#include "coop_titan_tektite.h"
 #include "coop_hit_replay.h"
 #include "coop_presence_gates.h"
 #include "coop_digest.h"
@@ -3600,6 +3601,8 @@ public:
                 ForgetBosses();  // (not connected, or no scene: the title)
                 heavy_fights_.clear();
                 ForgetBlasts();
+                titan_fights_.clear();
+                CoopTitanTektite::TheTable().Reset();
                 // No owner or copy any more: our game runs every boss of its own again (a copy held at life 1
                 // for its owner could not die after a leave or a drop).
                 if (CoopBossNative::Table& bosses = CoopBossNative::TheTable(); bosses.BrainOn()) {
@@ -3835,6 +3838,13 @@ public:
                                            CoopBlastKeese::TheTable().Step(guest);
                                        }
                                        return std::optional<CoopPuppet::Call>{};
+                                   });
+                // The Titan Tektites' sizes (coop_titan_tektite.h).
+                CoopSvc::AddCaller(CoopTitanTektite::Table::kCallerOrder,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                      std::uint64_t) {
+                                       return CoopTitanTektite::TheTable().Step(guest, after_call, result,
+                                                                                TheBossMain().load());
                                    });
                 // fix-twinrova-beam: boss copies' bones turned where their owner's are (coop_boss_look.h).
                 CoopSvc::AddCaller(CoopBossLook::Table::kCallerOrder,
@@ -4205,6 +4215,7 @@ public:
             rock_owner_logged_ = rock_owner;
         }
         BlastKeese(seen, self, server_now_us);
+        TitanTektites(system.ApplicationMemory(), r, seen, self, server_now_us);
         if (CoopBossNative::Table& bosses = CoopBossNative::TheTable(); bosses.BrainOn()) {
             bosses.SetRequestsReader(&RequestsText);  // build-enemy-copy-awake-p2-0145: the present line's requests
             // Native boss sync (coop_boss_native.h): which bosses are
@@ -7695,8 +7706,16 @@ private:
                 // Difficulty: an attacker (a boss, one with its copies' weight folded in, or plain).
                 // A no-spot enemy folds by its own missing extras (FoldCount), keyed by its placement.
                 const bool no_spot = extras_.NoSpot(known.second);
-                CoopDifficulty::TheKinds().Mark(a, CoopDifficulty::AttackerKind(known.first, known.second, no_spot),
-                                                no_spot ? known.second : 0);
+                if (const int titan = CoopTitanTektite::TheTable().DamagePct(a); titan != 100) {
+                    // A grown Titan Tektite hits harder: its own percent on top of the enemies' damage.
+                    const CoopDifficulty::Values now = CoopDifficulty::Now();
+                    const auto pct = static_cast<std::uint16_t>(std::min(now.damage_pct * titan / 100, 0xffff));
+                    CoopDifficulty::TheKinds().Mark(a, CoopDifficulty::Kind::rogue_enemy,
+                                                    CoopDifficulty::RoguePercents(now.hp_pct, pct));
+                } else {
+                    CoopDifficulty::TheKinds().Mark(a, CoopDifficulty::AttackerKind(known.first, known.second, no_spot),
+                                                    no_spot ? known.second : 0);
+                }
             } else {
                 CoopDifficulty::TheKinds().Forget(a);  // difficulty: a reused address (our bomb where a Keese was)
             }
@@ -11030,6 +11049,51 @@ private:
             LOG_INFO(Core, "coop: exploding Keese: {}", line);
         }
     }
+    // Every walk: the Titan Tektites (coop_titan_tektite.h), ours and copies; ours grow.
+    void TitanTektites(Core::Memory::Memory& memory, Reader& r, const std::vector<Seen>& seen, u8 self, u64 now_us) {
+        std::vector<CoopTitanTektite::Tektite> all;
+        std::set<u64> fights;
+        for (const Seen& s : seen) {
+            const auto owner = sync_.OwnerOf(s.address);
+            const auto id = sync_.IdOf(s.address);
+            if (!CoopTitanTektite::Takes(s.name, s.hash) || !s.life || s.life->life <= 0 || !owner || !id) {
+                continue;
+            }
+            float nearest = player_ ? Apart(*player_, s.position) : 1e9f;
+            for (const auto& at : sync_.OthersHere(now_us)) {
+                nearest = std::min(nearest, Apart(at, s.position));
+            }
+            CoopTitanTektite::Tektite t{id->value, s.address, s.life->life, s.life->max, nearest, *owner == self, false};
+            if (CoopTitanTektite::InFight(titan_fights_.contains(id->value), nearest)) {
+                fights.insert(id->value);
+                t.on = CoopEnhance::ForFight({coop::protocol::EnhanceKind::enemy, id->value},
+                                             static_cast<unsigned>(sync_.PlayersNear(s.position, now_us))).on;
+            }
+            all.push_back(t);
+        }
+        for (const u64 id : titan_fights_) {
+            if (!fights.contains(id)) {
+                CoopEnhance::End({coop::protocol::EnhanceKind::enemy, id});
+            }
+        }
+        titan_fights_ = std::move(fights);
+        CoopTitanTektite::Table& table = CoopTitanTektite::TheTable();
+        for (const CoopTitanTektite::Growth& g : table.Walk(all, now_us / 1000)) {
+            if (const auto value = LifeValue(r, g.actor);
+                g.most != 0 && value && memory.IsValidVirtualAddressRange(value->second + 8, 4)) {
+                memory.Write32(value->second + 8, static_cast<u32>(g.most));  // (as a boss copy's most, TakeMostWrites)
+            }
+            LifeWrite grow;
+            grow.address = g.actor;
+            grow.life = g.life;
+            grow.heal = true;  // through its own Life step
+            WriteLife(memory, r, grow);
+        }
+        for (const std::string& line : table.TakeNotes()) {
+            LOG_INFO(Core, "coop: Titan Tektite: {}", line);
+        }
+    }
+
     void ForgetBlasts() {
         CoopBlastKeese::TheTable().Reset();
         blast_fights_.clear();
@@ -12007,6 +12071,7 @@ private:
     u64 blast_clock_us_ = 1;      // the fuses' clock
     u64 blast_last_us_ = 0;
     bool blasts_listed_ = false;  // the director holds a bomb of theirs
+    std::set<u64> titan_fights_;  // Titan Tektites whose fight is on, by shared id
     std::set<u64> heavy_fights_;  // Iron Knuckles of ours whose fight has begun (coop_heavy_finish.h), by shared id
     std::vector<std::string> form_asleep_kinds_;  // build-enemy-copy-awake-p0a-0145: form bodies said asleep (once)
     std::vector<std::string> kept_how_kinds_;     // build-enemy-copy-awake-p0c-0145: kinds the Life kept line read (once)

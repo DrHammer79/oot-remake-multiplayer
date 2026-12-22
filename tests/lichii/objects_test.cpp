@@ -14221,6 +14221,44 @@ TEST_CASE("objects: copy most P1: a higher owner's most held 2 s is written once
     CHECK(c.sync.MostWritten() == 1);
 }
 
+TEST_CASE("objects: copy most: a Titan Tektite's copy follows its owner's most and life at once, a plain Tektite never") {
+    for (const bool titan : {true, false}) {
+        CAPTURE(titan);
+        const std::uint64_t hash = titan ? 0x33dc738bac34fcf0ull : 0x34ull;
+        const auto walk = [&](std::int32_t life, std::int32_t max) {
+            Seen e = Enemy(0x100, hash, 2, 0.0f, "Enemy_Tektite_Red");
+            e.life = proto::ObjectLife{life, max};
+            return e;
+        };
+        Sync sync;
+        sync.SetHurt(true);
+        sync.SetLifeEvents(true);
+        RTick(sync, 0, {walk(2, 2)});
+        const auto id = *sync.IdOf(0x100);
+        Own(sync, id, 2, 1);
+        proto::ObjectSample s;
+        s.player_number = 2;
+        s.id = id;
+        s.epoch = 1;
+        s.state.life = proto::ObjectLife{30, 50};
+        std::size_t most = 0;
+        std::int32_t raised = 0;
+        std::int32_t own_max = 2;
+        for (std::uint64_t ms = 10; ms <= 400; ms += 50) {  // (a joiner's first samples: well before a boss's 2 s)
+            sync.Receive(s);
+            for (const auto& w : RTick(sync, ms * kMs, {walk(2, own_max)}).writes) {
+                raised = w.heal ? w.life : raised;
+            }
+            for (const auto& w : sync.TakeMostWrites()) {
+                ++most;
+                own_max = w.most;
+            }
+        }
+        CHECK(most == (titan ? 1 : 0));
+        CHECK(raised == (titan ? 30 : 0));
+    }
+}
+
 TEST_CASE("objects: copy most P1: a most the game puts back is tried 3 times, then left, a lower one is logged only") {
     MostCopy c;
     c.Sample(10, 40);

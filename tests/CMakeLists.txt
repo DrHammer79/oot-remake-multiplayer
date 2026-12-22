@@ -254,6 +254,7 @@ add_executable(coop_tests
   lichii/enhance_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enhance.cpp
   lichii/heavy_finish_test.cpp
   lichii/blast_keese_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_blast_keese.cpp
+  lichii/titan_tektite_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_titan_tektite.cpp
   lichii/party_wait_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_party_wait.cpp
   lichii/pvp_test.cpp
   lichii/pvp_native_test.cpp

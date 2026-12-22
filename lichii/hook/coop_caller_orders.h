@@ -71,6 +71,7 @@ inline constexpr int kGsItem = 94;        // a randomizer's Gold Skulltula item 
 inline constexpr int kBossLook = 95;      // fix-twinrova-beam: boss copies' bones turned where their owner's are (coop_boss_look.h)
 inline constexpr int kBlastKeese = 96;    // the exploding Keese's flashes (coop_blast_keese.h)
 inline constexpr int kRogueFx = 97;       // design-element-fx-0152 P2 (dev): the element band's effect sets (coop_rogue_fx.h)
+inline constexpr int kTitanTektite = 98;  // the Titan Tektites' sizes (coop_titan_tektite.h)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
                                  kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kEventResult, kEyeSwitch,
@@ -78,7 +79,7 @@ inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,
                                  kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies, kPvpBlade,
                                  kHeldGravity, kLiftHeldStill, kPvpStun, kHookState, kFormScream, kHvProbe, kHvGame, kHvSpirit, kSwordEquip,
                                  kRogueEffects, kFormSwapEffect, kFormSwapCopies, kEnemySound, kBossGuard, kBurnLook, kTorchFlame,
-                                 kObstacleEnd, kGsItem,   kBossLook, kBlastKeese, kRogueFx};
+                                 kObstacleEnd, kGsItem,   kBossLook, kBlastKeese, kRogueFx, kTitanTektite};
 
 constexpr bool Unique() {
     for (std::size_t i = 0; i < kAll.size(); ++i) {
