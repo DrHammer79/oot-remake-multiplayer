@@ -16,6 +16,8 @@ bool HasRally(std::string_view boss) {
     return boss == "Enemy_DungeonBoss_PhantomGanon" || boss == "Enemy_DungeonBoss_Ganondorf";
 }
 
+bool LaughsAtAMiss(std::string_view boss) { return boss == "Enemy_DungeonBoss_Ganondorf"; }
+
 void FirstPick::Ball(std::uint64_t boss) { state_[boss] = {}; }
 
 std::optional<std::uint8_t> FirstPick::Of(std::uint64_t boss, std::span<const std::uint8_t> fit,

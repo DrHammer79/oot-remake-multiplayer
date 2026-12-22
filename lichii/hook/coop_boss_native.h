@@ -1255,6 +1255,11 @@ public:
     // slot 0 (the put path SetRestart uses), until her animation leaves the copied move, at most kAfterAttackSteps
     // puts (hostquit-game-out-B.txt:17750-17751: Kotake asked verb 40 in 2 frames, then 'Wait', verb 4, 'Fly_Start').
     static constexpr std::int32_t kSisterAfterAttackVerb = 40;
+    static constexpr std::int32_t kProvokeVerb = 80;  // Provoke (the verb list, coop_enemy_forms_kinds.h)
+    static constexpr std::uint64_t kProvokeSteps = 120;  // asked this long while he is busy
+    // The final rally volley starts again: our boss (the owner's only) runs its own Provoke, Ganondorf's laugh. Our
+    // caller's call, so every copy follows it as any move of ours.
+    void AskProvoke(std::uint64_t actor);
     static constexpr std::uint64_t kAfterAttackSteps = 2;
     // F2: her Fly move's own start command (Kotake.action.run [15] 'Fly_Start'), played once per round through the
     // objects' wake path (the game's play call, skip-if-same 0) when her copied move outlived every re-choice; the
@@ -1471,6 +1476,8 @@ private:
         // a watch's restart; her own AI asking it = her own attack, nothing put), her own AI's first slot-0 ask since
         // it was armed, and the steps of its first and last put (one a frame). F2: start plays in this take-over.
         std::uint64_t after_attack_at = 0;
+        std::uint64_t provoke_until = 0;  // AskProvoke: asked until this step (0: not)
+        std::uint64_t provoke_last = 0;
         std::string after_attack_anim;
         std::int32_t after_attack_beam = -1;
         std::optional<std::int32_t> after_attack_own;
@@ -1743,7 +1750,7 @@ private:
     std::uint64_t block_ = 0;      // our request in guest memory (kRequestSize)
     std::uint64_t main_base_ = 0;  // the game the block belongs to
     bool allocating_ = false;
-    enum class Pending : std::uint8_t { none, malloc, pool, brain, action, late, rechoose, restart, after_attack } pending_ = Pending::none;
+    enum class Pending : std::uint8_t { none, malloc, pool, brain, action, late, rechoose, restart, after_attack, provoke } pending_ = Pending::none;
     // Row 190: the game's answer to an action request of ours (counted; the first few said).
     void NoteAnswer(const char* what, std::uint64_t result, bool is_action);
     std::uint64_t pending_bsa_ = 0;  // the copy whose change pending_ is (brain, action, late)

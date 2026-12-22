@@ -41,6 +41,8 @@ std::uint8_t NextPick(std::span<const std::uint8_t> fit, std::uint8_t returner, 
 
 // The bosses with a ball rally (the makers of the IsRallyBall balls).
 bool HasRally(std::string_view boss);
+// Whether it laughs (its own Provoke) before its final volley starts again: Ganondorf only.
+bool LaughsAtAMiss(std::string_view boss);
 
 // Whom a boss with a rally goes at between its balls, so a volley's first ball goes at a random player too. The pick is
 // kept (the ball flies at whoever slot 0 holds when it is shot) and made anew when a ball of it has ended, when an

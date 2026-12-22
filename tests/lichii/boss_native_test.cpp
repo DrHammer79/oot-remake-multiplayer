@@ -8121,6 +8121,39 @@ TEST_CASE("build-twinrova-midbeam-0144: merged Twinrova, Phantom Ganon, Gohma ke
     }
 }
 
+TEST_CASE("the final rally volley starts again: our Ganondorf is asked his own Provoke until the game takes it") {
+    FakeGuest g;
+    Table t;
+    t.SetOn(true, true);
+    const auto step = [&](Role role) {
+        Boss b{kActor, kBsa, role, "Enemy_DungeonBoss_Ganondorf", 1};
+        b.animation = "Wait";
+        t.Publish({b});
+        return t.Step(g, false, 0, kMain);
+    };
+    CHECK_FALSE(step(Role::owner));
+    t.AskProvoke(kActor);
+    auto c = step(Role::owner);
+    REQUIRE(c);
+    if (c->function == kMain + addr::kMalloc) {
+        c = t.Step(g, true, kBlock, kMain);
+        if (!c) c = step(Role::owner);
+        REQUIRE(c);
+    }
+    const auto is_provoke = [&](const CoopPuppet::Call& call) {
+        std::int32_t verb = 0;
+        g.Read(kBlock + addr::kReqVerb, &verb, 4);
+        return call.function == kMain + addr::kRequestActionVerb && call.x[0] == kBsa && verb == Table::kProvokeVerb;
+    };
+    CHECK(is_provoke(*c));
+    CHECK_FALSE(t.Step(g, true, 3, kMain));  // busy: asked again the next frame
+    c = step(Role::owner);
+    REQUIRE(c);
+    CHECK(is_provoke(*c));
+    CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+    CHECK_FALSE(step(Role::owner));  // taken: once
+}
+
 TEST_CASE("design-boss-owner-model-0144 P1c: a boss of ours idle 20 s in one place with no hit chooses again (Ganondorf)") {
     // bubba000 12-15: Ganondorf in 'Wait' for ~3 min hitting nobody; only a ground pound under him woke his AI.
     FakeGuest g;

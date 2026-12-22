@@ -1548,7 +1548,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         }
         if (CoopBossAim::TheBoard().MoodOf(r.key, now_us).stunned) CoopBossRally::TheRally().Down(r.actor);
         const auto rally = CoopBossRally::TheRally().See(r.actor, now_ms);
-        CoopBossRally::TheRally().Fit(r.actor, up_and_here());
+        CoopBossRally::TheRally().Fit(r.actor, up_and_here(), now_ms);
         if (rally.locked) {
             static std::uint32_t rally_said = 0;
             TheFirstPick().Ball(r.key);

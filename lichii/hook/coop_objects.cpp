@@ -4449,13 +4449,49 @@ public:
                     if (const auto boss = name_of(u.actor); !boss.empty()) rally.NotHeld(boss, u.from);
                 }
                 // The final volley's count of a boss another game owns: kept, so a hand-over to us goes on with it.
-                for (const auto& [address, done] : sync_.RallyDoneIn()) {
-                    if (const auto boss = name_of(address); CoopBossRally::HasRally(boss)) {
-                        rally.Handed(boss, done, CoopBossAim::TheBoard().Self());
+                // Its final volley, split: each game flies its own ball at its own Link (Table::SetSplit).
+                const u8 our_number = CoopBossAim::TheBoard().Self();
+                const u64 our_link = TheLinkActor().load();
+                const auto place_of = [&r](u64 actor) {
+                    return actor == 0 ? std::nullopt : r.Get<std::array<float, 3>>(actor + kActorPosition);
+                };
+                const auto our_place = place_of(our_link);
+                const bool we_are_up = our_place && CoopDbno::OurState() == CoopDbno::State::up;
+                const auto in_round = [our_number](std::uint16_t players) {  // (0: no round yet, everyone up)
+                    return players == 0 || (our_number != 0 && ((players >> (our_number - 1)) & 1) != 0);
+                };
+                for (const Sync::RallyDone& in : sync_.RallyDoneIn()) {
+                    if (const auto boss = name_of(in.address); CoopBossRally::HasRally(boss)) {
+                        rally.Handed(boss, in.done, our_number, in.round.players, in.round.again);
+                        shooter.SetSplit(in.address, {in.round.split(), we_are_up && in_round(in.round.players),
+                                                      our_place.value_or(std::array<float, 3>{}), in.round.again});
                     }
+                }
+                for (const CoopBossNative::Boss& b : list) {
+                    if (b.role == CoopBossNative::Role::owner && CoopBossRally::HasRally(b.name)) {
+                        shooter.SetSplit(b.actor, {rally.Split(b.name),
+                                                   we_are_up && in_round(rally.RoundMask(b.name, our_number)),
+                                                   our_place.value_or(std::array<float, 3>{}), std::nullopt});
+                    }
+                }
+                for (const u64 actor : shooter.TakeLaunched()) {
+                    if (const auto boss = name_of(actor); !boss.empty()) rally.Launched(boss);
+                }
+                const auto missed = [&rally](std::string_view boss, u8 player) {
+                    const bool again = !boss.empty() && rally.Missed(boss, player);
+                    LOG_INFO(Core, "coop: bosses: rally: {} missed the ball of {}'s final volley{}",
+                             player == 0 ? std::string("our Link") : "P" + std::to_string(player), boss,
+                             again ? ": it starts again for everyone" : "");
+                };
+                for (const u64 actor : shooter.TakeMissed()) {
+                    missed(name_of(actor), 0);
                 }
                 for (const Sync::RallyIn& in : sync_.TakeRallyIn()) {
                     const std::string_view boss = name_of(in.address);
+                    if (in.miss) {
+                        if (shooter.ApplyMiss(in.address, in.rally, in.from)) missed(boss, in.from);
+                        continue;
+                    }
                     std::optional<std::uint8_t> target;
                     if (const auto t = boss.empty() ? std::nullopt : rally.Target(boss, SteadyNowMs())) {
                         target = *t == 0 ? CoopBossAim::TheBoard().Self() : *t;  // (local 0: our Link)
@@ -4477,7 +4513,31 @@ public:
                     }
                 }
                 for (const CoopBossShooter::Table::Return& out : shooter.TakeReturns()) {
-                    sync_.SendRallyReturn(out.actor, out.rally);
+                    sync_.SendRallyReturn(out.actor, out.rally, out.miss);
+                }
+                // The split volley's round is over: everyone returned one (the last ball goes back at him from where its
+                // player stands), or one missed it (his ball ends; Ganondorf laughs, Phantom Ganon does not).
+                for (const CoopBossRally::Rally::Event& event : rally.TakeEvents()) {
+                    for (const CoopBossNative::Boss& b : list) {
+                        if (b.name != event.boss || b.role != CoopBossNative::Role::owner) continue;
+                        if (!event.complete) {
+                            shooter.EndRound(b.actor);
+                            if (CoopBossRally::LaughsAtAMiss(b.name)) bosses.AskProvoke(b.actor);
+                        } else if (!event.flies) {
+                            auto place = event.last == 0
+                                             ? our_place
+                                             : place_of(CoopPuppet::TheDirector().NativeDressedActor(event.last));
+                            if (!place) place = place_of(b.actor);  // (gone meanwhile: it reaches him at once)
+                            if (place) {
+                                (*place)[1] += CoopBossShooter::Table::kAimUpM;
+                                shooter.Release(b.actor, *place);
+                            } else {
+                                shooter.EndRound(b.actor);
+                            }
+                        }
+                        LOG_INFO(Core, "coop: bosses: rally: {}'s final volley: {}", b.name,
+                                 event.complete ? "everyone returned one" : "a new round");
+                    }
                 }
                 for (const std::string& note : shooter.TakeNotes()) {
                     LOG_INFO(Core, "coop: bosses: {}", note);
@@ -7605,6 +7665,10 @@ private:
             member_log(a, known.first);  // G1: the game's own event member test, for the log
             if (CoopEnemyShots::IsRallyBall(known.first)) {
                 rally_balls.push_back(known.first);  // (no shared object: never in Seen)
+                {
+                    ReaderGuest guest(r);
+                    CoopBossShooter::TheTable().NoteRallyBall(guest, a);
+                }
                 if (RallyBallSentBackByUs(r, a, TheLinkActor().load())) {
                     rally_returned.push_back(known.first);
                     rally_returned_at.push_back(a);
@@ -8169,6 +8233,13 @@ private:
                     s.shooter = CoopBossShooter::TheTable().OwnerShots(a, SteadyNowMs());  // rows 222, 286: ours
                     s.shooter_body = CoopBossShooter::TheTable().OwnerBodies(a, SteadyNowMs());  // (component 39)
                     s.rally_done = CoopBossRally::TheRally().DoneMask(s.name, CoopBossAim::TheBoard().Self());
+                    if (CoopBossRally::HasRally(s.name)) {
+                        coop::protocol::RallyRound round;
+                        round.flags = CoopBossRally::TheRally().Split(s.name) ? coop::protocol::RallyRound::kSplit : 0;
+                        round.players = CoopBossRally::TheRally().RoundMask(s.name, CoopBossAim::TheBoard().Self());
+                        round.again = CoopBossRally::TheRally().Again(s.name);
+                        if (round.flags != 0 || round.players != 0 || round.again != 0) s.rally_round = round;
+                    }
                     s.shots = CoopBossShots::TheTable().OwnerShots(a, CoopEvery::NowUs());  // PR #335: its shots, ours
                     if (own_hit_life) {
                         s.hit_at = NewOwnHitAt(r, a, *own_hit_life, s.position, own_hit_took_life);
