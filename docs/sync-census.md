@@ -12,7 +12,7 @@ The phases of design-sync-holes-sweep-0152 close most of them; each fix deletes 
 
 - Families: 566 (237 carried, 129 per player, 90 scenery, 75 derived, 35 undecided)
 - Plugs read by room graphs: 382 (260 carried, 72 derived, 44 per player, 6 undecided)
-- Saved flags read or set by room graphs: 1621 (919 named by a shared list, 701 per player, 1 undecided)
+- Saved flags read or set by room graphs: 1621 (920 named by a shared list, 700 per player, 1 undecided)
 
 Carriers: world = CoopWorld (coop_world.cpp IsWorldObject), take = the objects sync's taken rule
 (coop_objects_sync.cpp RemovedWhenTaken), platforms = CoopPlatforms::IsDriver, lift ride = kRiderNames,
@@ -1654,7 +1654,6 @@ Flags a hook or host list names are only counted above.
 | `Npc_Zora_011_IsRedIcejustafter` | Bool |  | ZoraDomain | per player | A moment of a story scene in this game; the quest step and the scene's lasting result are shared. |
 | `Npc_Zora_KingZora_IrregularTalk` | Bool |  | ZoraDomain | per player | Where this player's own Link (or an NPC in this game) stands right now; an area sets and clears it. |
 | `Npc_Zora_KingZora_PlayerCameraIn` | Bool |  | ZoraDomain | per player | A moment of a story scene in this game; the quest step and the scene's lasting result are shared. |
-| `Npc_Zora_Ruto_Adult_FastTouch` | Bool | WaterTemple |  | per player | A moment of a story scene in this game; the quest step and the scene's lasting result are shared. |
 | `PlayerStatus.IsActiveGlassTruth` | Bool | HountedWasteland |  | per player | This player's own screen, counter or gear. |
 | `SageOfFire_FromCrater` | Bool | GoronCity | GoronCity | per player | The way this player came in, or a place this player has been to. |
 | `SageOfFire_FromDeathMt` | Bool | GoronCity | GoronCity | per player | The way this player came in, or a place this player has been to. |
