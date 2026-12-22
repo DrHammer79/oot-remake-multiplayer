@@ -228,6 +228,17 @@ Check (Test-ProblemLine '[hos host] coop: labels: label_set refused: a slot is 0
 Check (-not (Test-ProblemLine '[hos host] coop: bosses: a boss copy''s CCT move state has one writer, its owner (wrap 63, patch 0102 / patches-v4 0093): its own asks refused')) 'cct writer: the gate on is routine'
 Check (-not $script:ProblemRoutineRx.IsMatch('[hos host] coop: bosses: a boss copy''s CCT move state wrapped, off by LICHII_COOP_CCT_GATE: its own asks run')) 'cct writer: the routine rule leaves the gate off by env alone'
 Check (-not $script:ProblemRoutineRx.IsMatch('[hos host] coop: bosses: a boss copy''s CCT move state not wrapped in this hookshot.exe: its own asks run (put back each frame)')) 'cct writer: the routine rule leaves the change not wrapped alone'
+# fix-customize-camera-lost-why-0152: the line carries the last reason, and the report shows all of it
+$camHead = '[hos BaseProcExecutor1] coop: look: the game camera is not turned by the Customize picture (the camera hook hands in state 4, the page is asked, a wanted direction: yes, the steer gave up on it for this opening (lost, no tries left; try 4 of 4 ended with: '
+$camTail = ')): the probe starts only in states 3 and 4 with a wanted direction'
+$camEye = $camHead + 'the eye turned 0.31 and 0.02 times the camera' + $camTail
+$camOff = $camHead + 'off by 41 degrees across and 3 up for 45 frames' + $camTail
+foreach ($l in $camEye, $camOff) {
+    Check (Test-ProblemLine $l) 'a Customize camera given up on is a problem'
+    Check ($l.Length -lt (Get-ProblemLineCut $l)) 'a Customize camera line is not cut'
+}
+Check ((Get-ProblemFingerprint $camEye) -eq (Get-ProblemFingerprint ($camEye -replace '0\.31 and 0\.02', '1.20 and 0.41'))) 'a Customize camera line is one kind whatever its numbers'
+Check ((Get-ProblemFingerprint $camEye) -ne (Get-ProblemFingerprint $camOff)) 'another reason is another kind'
 # tooling-problem-filter-gear-retry-0152
 $gear = '[hos host] coop: puppet: P2 wears ocarina holder ''ItemOcarina'' (returned 0): refused, its slot holds nothing; not worn, '
 Check (-not (Test-ProblemLine ($gear + 'asked again in 500 ms (try 1 of 3)'))) 'gear retry is routine'

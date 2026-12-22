@@ -300,7 +300,76 @@ TEST_CASE("look steer: with every try spent, the log says the camera is left alo
         return std::any_of(notes.begin(), notes.end(), [&](const std::string& n) { return n.find(s) != std::string::npos; });
     };
     CHECK(has("tried again in 60 camera calls"));
-    CHECK(has("no tries left"));
+    // The gate line carries the last reason and the tries itself (a problem report shows only this line).
+    CHECK(has("gave up on it for this opening (lost, no tries left; try 4 of 4 ended with: the eye turned 0.00 and "
+              "0.00 times the camera)"));
+}
+
+TEST_CASE("look steer: the gate line's reason is the last try's, a drive's too") {
+    Steer steer;
+    Camera cam;
+    cam.frozen = true;
+    // Frozen until the last try, which starts to follow and then stops.
+    int tries = 1;
+    Steer::Phase was = Steer::Phase::idle;
+    for (int f = 0; f < 3000; ++f) {
+        if (steer.Driving()) {
+            cam.frozen = true;
+        }
+        Frame(steer, cam, Direction{Wrap(150.0), 30.0});
+        const auto now = steer.phase();
+        if (was == Steer::Phase::lost && now == Steer::Phase::probe && ++tries == Steer::kRetries + 1) {
+            cam.frozen = false;
+        }
+        was = now;
+    }
+    REQUIRE(steer.phase() == Steer::Phase::lost);
+    std::string gate;
+    while (auto n = steer.TakeNote()) {
+        if (n->find("no tries left") != std::string::npos) {
+            gate = *n;
+        }
+    }
+    CAPTURE(gate);
+    CHECK(gate.find("try 4 of 4 ended with: off by ") != std::string::npos);
+    CHECK(gate.size() < 600);   // (a problem report cuts a look line at 700)
+}
+
+TEST_CASE("look steer: slow frames do not lose a camera that follows (the orbit runs on the clock)") {
+    // One and two seconds a frame: the orbit turns 22.5 and 45 degrees between two frames, over kLostYaw.
+    for (const double step : {22.5, 45.0}) {
+        for (const int lag : {0, 1}) {
+            CAPTURE(step);
+            CAPTURE(lag);
+            Steer steer;
+            Camera cam;
+            cam.sign_yaw = -1, cam.offset_yaw = 33.0, cam.lag = lag;
+            for (int f = 0; f < 300; ++f) {
+                Frame(steer, cam, Direction{Wrap(170.0 + step * f), 28.0});
+                REQUIRE(steer.phase() != Steer::Phase::lost);
+            }
+            CHECK(steer.Driving());
+        }
+    }
+}
+
+TEST_CASE("look steer: a frozen camera is still lost while the orbit turns, at 30 frames and at one a second") {
+    for (const double step : {0.75, 22.5}) {
+        CAPTURE(step);
+        Steer steer;
+        Camera cam;
+        for (int f = 0; f < 40; ++f) {
+            Frame(steer, cam, Direction{Wrap(40.0 + step * f), 30.0});
+        }
+        REQUIRE(steer.Driving());
+        cam.frozen = true;
+        bool lost = false;
+        for (int f = 40; f < 700 && !lost; ++f) {
+            Frame(steer, cam, Direction{Wrap(40.0 + step * f), 30.0});
+            lost = steer.phase() == Steer::Phase::lost;
+        }
+        CHECK(lost == (step < 1.0));   // (a second a frame: near him once a turn of 16 frames, never 45 in a row)
+    }
 }
 
 TEST_CASE("look steer: the probe puts the camera back after it gave up on a turn it could not read") {
@@ -365,7 +434,7 @@ TEST_CASE("look steer: a camera that stops following is given up after kLostFram
         ++frames;
     }
     CHECK(steer.phase() == Steer::Phase::lost);
-    CHECK(frames == Steer::kLostFrames + 1);
+    CHECK(frames == Steer::kLostFrames + 2);   // (the first view is of the command before the new direction)
     REQUIRE(last);
     CHECK(last->yaw == doctest::Approx(12.0f));
 }
