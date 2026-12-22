@@ -1747,7 +1747,16 @@ class KitThreeFixes(unittest.TestCase):
                  "0 lost; owners' deaths past a copy's own life stops 0, past its revive 0 (later steps kept dead 0)")
         self.assertIsNone(pc.flag_reason(quiet))
         self.assertIsNone(pc.flag_reason("coop: save: 0 failed, 0 errors, 0 refusals, 0 resyncs"))
-        self.assertEqual(pc.flag_reason(quiet.replace("(0 copies", "(3 copies")), "word:refused")
+        for by_design in ("coop: objects: copies: 7 own plays refused at the game's play, 1 put back after (3 gated now; "
+                          "1 refused in the frame they became ours, played)",
+                          "coop: objects: 0x1234: its own play 'x' was refused in the frame it became ours: played now",
+                          "coop: actors: 'Item_Arrow' not made: a copy enemy's own shot, refused at the game's create (2)",
+                          "coop: copy ctx: P2 Player wrote SetRumble hash 0x00000001 at main+0x10 (refused)",
+                          "coop: copy ctx: feel: P2 Player asked rumble at main+0x10 (refused: skipped with its own nothing answer)"):
+            self.assertIsNone(pc.flag_reason(by_design), by_design)
+        self.assertEqual(pc.flag_reason("coop: copy ctx: a copy's shot was refused but its shoot node 0x1 could not be set "
+                                        "done"), "word:refused")
+        self.assertIsNone(pc.flag_reason(quiet.replace("(0 copies", "(3 copies")))   # by design: a copy kept from shooting
         self.assertEqual(pc.flag_reason("coop: save: 10 failed"), "word:failed")
         self.assertEqual(pc.flag_reason("coop: peer refused us (0 retries left)"), "word:refused")
         self.assertEqual(pc.flag_reason("warning: coop: actors: in 10 s (0 copies' shots refused)"), "level:warning")

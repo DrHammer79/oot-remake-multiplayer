@@ -278,6 +278,13 @@ FLAG_WORDS = re.compile(r"\b(fail(?:ed|ure|ures|s)?|error|errors|refus(?:ed|es|a
 # word is not what happened
 _ZERO_COUNT = re.compile(r"\(0 [^()]*\)|(?<![\w.])0 (?:[\w']+ ){0,2}(?:fail\w*|errors?|refus\w*|resync\w*)(?!\w)"
                          r"|\b(?:not|no|never|without) (?:fail\w*|errors?|refus\w*|resync\w*)(?!\w)", re.IGNORECASE)
+# The module says "refused" when it keeps a copy (another player's actor in our game) from doing something of its
+# own: its normal work, on every boss or switch room, not a fault. Those words are taken out before the line is read
+# (a warning or an error is still flagged by its level, and any other word on the line still counts).
+_BY_DESIGN = re.compile(r"copies' shots refused|own plays refused at the game's play|refused in the frame(?:s)? "
+                        r"(?:it|they) became ours|a copy enemy's own shot, refused|copy's shoot node is refused|"
+                        r"its own asks refused|coop: copy ctx: refuse (?:on|off)\b|"
+                        r"coop: copy ctx: .* wrote .* \(refused\)|coop: copy ctx: feel: .*\(refused: skipped[^)]*\)")
 MAX_FLAGGED = 40
 _IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?(?!\.?\d)")
 # an IPv6 address has a `::` or a hex letter (a time such as 12:34:56 has neither)
@@ -370,7 +377,7 @@ def flag_reason(line):
     m = LEVEL.search(line)
     if m:
         return "level:" + m.group(1)
-    m = FLAG_WORDS.search(_ZERO_COUNT.sub(" ", line))
+    m = FLAG_WORDS.search(_BY_DESIGN.sub(" ", _ZERO_COUNT.sub(" ", line)))
     return "word:" + m.group(1).lower() if m else None
 
 
