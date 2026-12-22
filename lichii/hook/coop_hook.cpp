@@ -2615,7 +2615,9 @@ public:
                     end.party_on_field = session_->with_presence([](coop::presence::Presence& p) {
                         for (const std::uint8_t n : p.players()) {
                             const auto* player = p.player(n);
-                            if (player != nullptr && player->scene() == CoopEndStage::kField) {
+                            if (player != nullptr &&
+                                CoopEndStage::OnField(player->scene(),
+                                                      player->has_flag(coop::protocol::status::loading))) {
                                 return true;
                             }
                         }
