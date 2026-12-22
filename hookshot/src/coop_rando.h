@@ -400,6 +400,12 @@ enum class CharactersCode { none, character_select, pack };  // whose Characters
 std::optional<std::string> OutsideLayouts(const std::filesystem::path& mods_root,
                                           const std::vector<CoopMods::Row>& rows,
                                           const std::vector<std::string>* indexed, CharactersCode code);
+// The mod (or the pack) whose layout archive should win with co-op's own - menu tabs in it: the pack's, or one the kit
+// merged. None when another mod's own copy wins, or no Characters code is in the game. When the - menu then opens
+// without those tabs, the game reads another file than this order says (Rando::StripWithoutOurs).
+std::optional<std::string> LayoutsWithOurs(const std::filesystem::path& mods_root,
+                                           const std::vector<CoopMods::Row>& rows,
+                                           const std::vector<std::string>* indexed, CharactersCode code);
 // Its chat line (at the start, and again when the page is asked for).
 std::string LayoutsLine(std::string_view mod);
 // This game's chat line for it (it repeats when joining), and the line the other players get (at most kTellChars).
@@ -614,6 +620,10 @@ public:
     // Row 288: another mod's layout archive wins without the Characters page's layouts this run (OutsideLayouts): the
     // page must not be opened (the pause tab keeps the game from it: coop_pause_tab.h CharactersHold). Set at Start.
     bool LayoutsMissing() const { return layouts_out_.load(); }
+    // The - menu's strip opened without co-op's tabs. Where they had to be there (LayoutsWithOurs) the game reads some
+    // other archive, so the Characters page's layouts are not known to be in it either: the page is held from now on
+    // (opening it would lock the menu or crash). True when this call held it. Any thread.
+    bool StripWithoutOurs();
     // LayoutsLine into the chat again (the page was asked for). Any thread.
     void SayLayouts();
     // fix-form-held-pack-0141 (row 576): a form swap was refused because the pack is held (HoldPack): the line that
@@ -687,6 +697,7 @@ private:
     std::string rows_mod_, rows_table_;  // that mod and table (mutex_): empty when none
     std::atomic<bool> layouts_out_{false};  // a layout archive wins without the Characters page's (LayoutsMissing)
     std::string layouts_mod_;         // that mod (mutex_): empty when none
+    std::string layouts_ours_;        // LayoutsWithOurs at Start (mutex_): empty when none
     bool outside_tell_ = false;       // OutsideTellLine not sent yet (mutex_)
     std::string bad_settings_;        // the "settings" value said to be no settings string (mutex_)
     std::string restart_;             // the restart line until this game restarts (mutex_): empty when none

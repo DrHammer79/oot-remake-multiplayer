@@ -3433,6 +3433,39 @@ TEST_CASE("rando (row 288): a layout archive that wins without the Characters pa
     CHECK(LayoutsLine(std::string(80, 'x')).size() <= 300);
 }
 
+TEST_CASE("rando: a - menu without co-op's tabs where they should be holds the Characters page") {
+    World w;
+    const std::string pack = "contents\\0400486024DEC000\\coop-puppet";
+    Put(w.mods / kPackFolder / "romfs" / kLayouts, "game layouts + co-op's");
+    Put(w.mods / "OoT Character Select" / "romfs" / kLayouts, "game layouts + the Characters page's");
+    using Order = std::vector<std::string>;
+    using Code = CharactersCode;
+    const Order pack_last{pack}, charsel_last{pack, "OoT Character Select"};
+    CHECK(LayoutsWithOurs(w.mods, {}, &pack_last, Code::pack) == std::optional<std::string>(pack));
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &pack_last, Code::none));
+    // His own copy, not merged (the game started without the kit): no tabs of ours expected, his page works.
+    CHECK_FALSE(LayoutsWithOurs(w.mods, {}, &charsel_last, Code::character_select));
+    const auto run = [&](bool expect_held) {
+        CoopMods::Loader loader(w.mods, {nullptr, 7, nullptr, nullptr});
+        loader.Start();
+        Rando::Hooks h = w.Hooks();
+        h.characters_code = [] { return Code::character_select; };
+        Rando rando(loader, h);
+        rando.Start();
+        rando.Wait();
+        CHECK_FALSE(rando.LayoutsMissing());
+        CHECK(rando.StripWithoutOurs() == expect_held);
+        CHECK(rando.LayoutsMissing() == expect_held);
+        CHECK_FALSE(rando.StripWithoutOurs());   // (once)
+    };
+    run(false);
+    // Merged by the kit, so ours are in it; the game showing none reads some other file (a seed that loads last).
+    MarkLayouts(w.mods, "OoT Character Select");
+    CHECK(LayoutsWithOurs(w.mods, {}, &charsel_last, Code::character_select) ==
+          std::optional<std::string>("OoT Character Select"));
+    run(true);
+}
+
 TEST_CASE("rando (row 288): a run without the Characters page's layouts says so and holds the page") {
     World w;
     Put(w.mods / kPackFolder / "romfs" / kLayouts, "game layouts + co-op's");

@@ -1155,6 +1155,23 @@ std::optional<std::string> OutsideLayouts(const fs::path& mods_root, const std::
     return winner;
 }
 
+std::optional<std::string> LayoutsWithOurs(const fs::path& mods_root, const std::vector<CoopMods::Row>& rows,
+                                           const std::vector<std::string>* indexed, CharactersCode code) {
+    if (code == CharactersCode::none) return std::nullopt;
+    const auto folder_of = [&](const std::string& name) { return mods_root / CoopMods::FromUtf8(Slashed(name)); };
+    const std::string winner =
+        WinnerOf(rows, indexed, [&](const std::string& name) { return !LayoutArchive(folder_of(name)).empty(); });
+    if (winner.empty()) return std::nullopt;
+    if (CoopMods::NameSame(Slashed(winner), CoopProfileMods::PackName())) return winner;
+    const fs::path folder = folder_of(winner), file = LayoutArchive(folder);
+    const fs::path rel_path = fs::path("UI") / "Layout2Archive" / file.filename();
+    std::string rel = CoopMods::ToUtf8(rel_path);
+    std::replace(rel.begin(), rel.end(), '\\', '/');
+    for (char& c : rel) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (KitKeptCopy(folder, file, rel_path, rel).empty()) return std::nullopt;   // (its own: ours are not in it)
+    return winner;
+}
+
 std::string LayoutsLine(std::string_view mod) {
     return "Co-op: the Characters page is held. The mod \"" + ShortName(mod) +
            "\" has its own menu layouts, without the page's, so opening it would crash the game. Close the game and "
@@ -1911,7 +1928,10 @@ void Rando::Start() {
             layouts_mod_ = *layouts;
             lines_.push_back(ChatSafe(LayoutsLine(layouts_mod_), 300));
         }
+        const auto ours = LayoutsWithOurs(loader_.Root(), loader_.Rows(), loader_.ExeReadsList() ? &indexed : nullptr,
+                                          hooks_.characters_code ? hooks_.characters_code() : CharactersCode::none);
         const std::lock_guard lock(mutex_);
+        layouts_ours_ = ours.value_or("");
         on_now_ = on_said_ = on_now;
     }
     loader_.OnSetting([this](const std::string& id, const std::string&, const std::string&) {
@@ -2016,9 +2036,34 @@ void Rando::TellOthers() {
     if (tell_ == line) tell_.clear();
 }
 
+namespace {
+constexpr const char* kStripWithoutOursLine =
+    "Co-op: the Characters page is held. The game reads menu layouts without co-op's tabs, so opening it could lock "
+    "the menu. Close the game and start it with Start Squadala (it merges your mods' menus).";
+}  // namespace
+
+bool Rando::StripWithoutOurs() {
+    std::string ours;
+    {
+        const std::lock_guard lock(mutex_);
+        if (layouts_ours_.empty() || layouts_out_.exchange(true)) return false;
+        ours = layouts_ours_;
+        lines_.push_back(ChatSafe(kStripWithoutOursLine, 300));
+    }
+    if (hooks_.log) {
+        hooks_.log("randomizer: the - menu opened without co-op's tabs, but the menus' layout archive of " + ours +
+                   " has them: the game reads another one; the Characters page is held this run");
+    }
+    return true;
+}
+
 void Rando::SayLayouts() {
     const std::lock_guard lock(mutex_);
-    if (!layouts_mod_.empty()) lines_.push_back(ChatSafe(LayoutsLine(layouts_mod_), 300));
+    if (!layouts_mod_.empty()) {
+        lines_.push_back(ChatSafe(LayoutsLine(layouts_mod_), 300));
+    } else if (layouts_out_.load()) {
+        lines_.push_back(ChatSafe(kStripWithoutOursLine, 300));
+    }
 }
 
 void Rando::SayHeld() {
