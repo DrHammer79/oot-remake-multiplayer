@@ -68,6 +68,19 @@ class GraphRules(unittest.TestCase):
         self.assertEqual(fights, [("Fight", "DefeatMeg")])
         self.assertEqual([s for s, _why in unproven], ["Many", "None"])
 
+    def test_an_enemy_the_starts_own_flag_makes_is_no_fight_of_it(self):
+        g = graphs(Room=[enemy("Enemy_Beth_12ab", [("Logic_Create", 1, 0), ("Logic_Delete", 2, 0)]), read("Generate"),
+                         read("DefeatBeth")])
+        self.assertEqual(g.made(), {"Enemy_Beth": {"Generate"}})
+        ends = {"Enemy_Beth": {"DefeatBeth"}}
+        fights, unproven = sf.classify(["Painting", "Hall"], lambda s: ["Enemy_Beth"], ends, ends, lambda f: True,
+                                       lambda start, e: start == "Painting")
+        self.assertEqual((fights, unproven), ([("Hall", "DefeatBeth")], []))
+        self.assertEqual(sf.sets([("GameDataActor", sf.SET_BOOL, {"GameDataName": "Generate", "Value": True}, False),
+                                  ("GameDataActor", sf.SET_BOOL, {"GameDataName": "Off", "Value": False}, False),
+                                  ("GameDataActor", sf.SET_BOOL, {"GameDataName": "Maybe", "Value": True}, True)]),
+                         {"Generate"})
+
     def test_starts_leave_out_what_is_never_sent(self):
         cpp = 'constexpr std::string_view kNames[] = {\n    "A", "B", "C", "D",\n};\n'
         inc = ('constexpr StorySetting kStorySettings[] = {\n    {"S", "A"},\n};\n'
@@ -98,10 +111,14 @@ class Committed(unittest.TestCase):
                 self.assertIn(flag, self.shared)
         self.assertFalse({r[0] for r in self.rows} & {s for s, _w in self.open})
 
-    def test_the_sisters_and_big_octo_are_there(self):
+    def test_meg_and_big_octo_are_there(self):
         ends = {start: flag for start, _h, flag in self.rows}
         self.assertEqual(ends["Dm_ForestTemple_0015"], "ForestTemple_DefeatMeg")
-        self.assertEqual(ends["Dm_ForestTemple_0017"], "ForestTemple_DefeatMeg")
+        self.assertEqual(ends["Get_StoneOfWater_RutoGetStone"], "Get_StoneOfWater_BigOctoDefeat")
+        # Rule 5: these sisters come by a shared flag, and Amy's scene is her puzzle's.
+        named = set(ends) | {s for s, _why in self.open}
+        self.assertFalse(named & {f"Dm_ForestTemple_{n}" for n in ("0011", "0012", "0013", "0017", "0021", "0022",
+                                                                    "0031", "0032")})
         self.assertEqual(ends["Dm_InsideJabu_Jabu_0030"], "Get_StoneOfWater_BigOctoDefeat")
 
     def test_render_writes_the_file_back(self):

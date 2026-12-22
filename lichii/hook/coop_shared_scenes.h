@@ -178,7 +178,7 @@ struct Need {
 std::span<const Need> Needs(std::string_view name);
 // What a start leaves behind it (story-start-after-entry, coop_story_fights.inc, generated from the game's flows and room
 // graphs by tools/puppet_pack/story_fights.py). Most story cutscenes are over with their event. One that brings an enemy
-// in (the Poe sisters, Big Octo) leaves a fight that runs on with no event: it is over once `end`, a shared saved flag
+// in (Meg in her hall, Big Octo) leaves a fight that runs on with no event: it is over once `end`, a shared saved flag
 // the enemy's death sets and that takes the enemy away, is 1.
 struct StoryFight {
     std::string_view name;  // the start (a story name or setting)
@@ -488,7 +488,7 @@ private:
 // and his own room logic made a second one (two Megs). So the starter's game
 // says each start it sent again (STORY_RUNS, with the place of the start):
 // every kRepeatUs while its event runs. After it only a start that left a fight
-// (FightOf: a sister, Big Octo) is said on, every kStayUs, until its end flag is
+// (FightOf: Meg, Big Octo) is said on, every kStayUs, until its end flag is
 // 1 in the starter's save or the starter leaves the scene. Every other start is
 // over with its event: said on, a player who comes in later would play a scene
 // long gone (the Water Temple's old water level, a dead Meg). Joiner::Heard is
