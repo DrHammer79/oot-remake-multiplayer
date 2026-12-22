@@ -21,10 +21,11 @@ in a game from start to end. A report with your log helps (Report a problem).
 
 ## The run
 
-- A short countdown, then waves. The screen shows the wave, the time, the kills and the party's level bar.
+- Whoever is in the arena first reads who is still on the way ("Waiting for Saria"). Then a short countdown, then waves. The screen shows the wave, the time, the kills and the party's level bar.
 - Some enemies are elites: more life, harder hits, more experience. An elite shows it with the enemy's own effect:
   a Torch Slug's eyes glow red, a Gibdo's or ReDead's eyes light up. Only these kinds can be elites.
 - A level up opens a pick screen with cards; enemies cannot hurt you while it is open.
+  The others' world stands still meanwhile and their screen says who is choosing.
 - Every 10th wave is a boss wave.
 - A player who falls can be revived by the others. When nobody in the arena is standing, the run is over.
 - **End run** (on the Trial of Courage page) gives up at any time.
@@ -57,8 +58,9 @@ in a game from start to end. A report with your log helps (Report a problem).
 
 ## The end
 
-- The result shows the wave, the time and the kills, and says when it is a new record. **Again** starts another run
-  from the same story save.
+- The result shows the wave, the time and the kills, and says when it is a new record. The host (or you, playing
+  alone) presses **A** for **Again**, another run from the same story save, or **B** for **Back**. A guest's **A** closes the
+  card and **B** takes only that guest back. The Trial of Courage page has the same choices.
 - Then everyone goes back to the story file they left: the same save, the same place, the same items as before the run.
 
 ## Turning it off

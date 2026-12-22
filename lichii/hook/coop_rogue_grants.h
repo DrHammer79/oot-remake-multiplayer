@@ -113,7 +113,9 @@ bool Wanted();
 // refreshes the held view. Returns the log lines ("rogue: grant ..."). A gift that wrote nothing (no Link yet, a
 // load) waits for a later frame, at most kTries frames.
 inline constexpr int kTries = 300;
-std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkLife* link);
+// `down` (owner-trial-pick-while-downed-0152: our Link downed or spectating): the heart gifts (Heart Container, the
+// hearts refill) wait, no try counted: down but not out puts a downed Link's life back, so the fill would be lost.
+std::vector<std::string> Frame(coop::host::FlagStore& game, CoopCheatGive::LinkLife* link, bool down = false);
 // build-trial-child-start-0144: true once after Frame gave Adult Link (kGrantAdult): the present frame then does the
 // game's own age change (Sequence_IsChildhood off, the adult kit worn, the area loaded again). Any thread.
 bool TakeAgeUp();

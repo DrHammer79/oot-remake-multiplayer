@@ -4,6 +4,7 @@
 #include "coop_brain_state.h"
 
 #include "coop_cct_gate.h"
+#include "coop_enemy_base.h"
 #include "coop_move_probe.h"
 
 #include <algorithm>
@@ -92,6 +93,7 @@ BrainState FromKeyed(const coop::protocol::KeyedValues& keyed) {
 }
 
 std::vector<Key> KeysOf(std::string_view boss) {
+    boss = CoopEnemyBase::Of(boss);  // (a custom enemy runs its base's AI: the state its hand-over carries)
     std::vector<Key> out;
     for (const Key& k : kKeys) {
         if (k.boss == boss) {

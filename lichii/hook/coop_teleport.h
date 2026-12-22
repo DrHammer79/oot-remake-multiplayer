@@ -557,7 +557,7 @@ struct UnstuckIn {
     std::uint8_t self = 0;     // our player number (the arrival spot; 0: not known, the room's own arrival)
     bool hv_round = false;     // CoopHvSideGame::RoundRunning
     bool hv_spirit = false;    // CoopHvSpiritGame::Active
-    bool pvp_on = false;       // CoopPvp::SwitchOn
+    bool pvp_on = false;       // the PvP switch or Heroes vs Villains on (CoopPvp::HitsOn)
     std::uint64_t pvp_hurt_server_us = 0;  // CoopPvp::LastHurt (0: never)
     std::uint64_t server_now_us = 0;       // the session's server clock (0: not known)
     std::optional<std::int32_t> main_verb;  // CoopPuppet::OurLinkMainVerb (nothing: not read)
