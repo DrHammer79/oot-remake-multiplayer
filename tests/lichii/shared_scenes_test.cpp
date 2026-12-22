@@ -725,3 +725,275 @@ TEST_CASE("skip together: the joiner remembers whom it joined") {
     REQUIRE(name);
     CHECK(j.LastJoinedFrom() == 4);
 }
+
+// design-story-start-after-entry-0153: a player who comes into the scene after a start (STORY_RUNS).
+namespace {
+
+constexpr Vec3 kMegRoom{0.0f, 100.0f, -3.5f};
+constexpr Vec3 kEntrance{0.0f, 101.0f, 77.0f};  // 81 m away
+constexpr std::uint64_t kSec = 1'000'000;
+const std::string kMegStart = "Dm_ForestTemple_0015";
+const std::string kTemple = "ForestTemple";
+
+Here InTemple(std::uint64_t now_us, Vec3 link) {
+    Here h = Free(now_us, link, kTemple);
+    h.dungeon = true;
+    h.room = link == kEntrance ? 1 : 2;
+    return h;
+}
+
+bool Has(const std::vector<std::string>& notes, std::string_view text) {
+    return std::any_of(notes.begin(), notes.end(),
+                       [&](const std::string& l) { return l.find(text) != std::string::npos; });
+}
+
+} // namespace
+
+TEST_CASE("said again: every 2 s while its event runs, then every 6 s while we stay in the scene") {
+    using CoopSharedScenes::kRepeatUs;
+    using CoopSharedScenes::kStayUs;
+    CoopSharedScenes::Sayer s;
+    s.Visit(kTemple);
+    CHECK(s.Idle());
+    CHECK_FALSE(s.Tick(true, kMegRoom, true, 0));  // nothing sent: nothing said
+    s.Sent(kMegStart, kMegRoom, 0);
+    CHECK_FALSE(s.Tick(true, kEntrance, true, kRepeatUs - 1));
+    auto say = s.Tick(true, kEntrance, true, kRepeatUs);
+    REQUIRE(say);
+    CHECK(say->name == kMegStart);
+    CHECK(say->place == kMegRoom);  // where it started, not where we are now
+    CHECK(say->running);
+    CHECK(say->count == 1);
+    CHECK_FALSE(s.Tick(true, kEntrance, true, 2 * kRepeatUs - 1));
+    CHECK(s.Tick(true, kEntrance, true, 2 * kRepeatUs));
+    CHECK_FALSE(s.Tick(std::nullopt, kEntrance, true, 3 * kRepeatUs));  // not read: nothing said
+    // Its event ended: the word that was due, then one every kStayUs.
+    say = s.Tick(false, kEntrance, true, 3 * kRepeatUs);
+    REQUIRE(say);
+    CHECK_FALSE(say->running);
+    CHECK(say->count == 3);
+    CHECK_FALSE(s.Tick(false, kEntrance, true, 3 * kRepeatUs + kStayUs - 1));
+    CHECK_FALSE(s.Tick(true, kEntrance, true, 3 * kRepeatUs + kStayUs - 1));  // (another event: still over)
+    say = s.Tick(true, kEntrance, true, 3 * kRepeatUs + kStayUs);
+    REQUIRE(say);
+    CHECK_FALSE(say->running);
+    // A load changes nothing, a new scene ends all.
+    s.Visit("");
+    s.Visit(kTemple);
+    CHECK_FALSE(s.Idle());
+    s.Visit("HyruleField");
+    CHECK(s.Idle());
+    CHECK_FALSE(s.Tick(false, kEntrance, true, 1000 * kSec));
+}
+
+TEST_CASE("said again: a second start, the ninth, one that never ran, no place yet, nobody else, Forget") {
+    using CoopSharedScenes::kRepeatUs;
+    CoopSharedScenes::Sayer s;
+    s.Visit(kTemple);
+    s.Sent("A", kMegRoom, 0);
+    s.Tick(true, kMegRoom, true, 1);
+    s.Sent("B", kMegRoom, 10);
+    // One word a frame, the oldest due first; A is over (our game runs one event at a time).
+    auto say = s.Tick(true, kMegRoom, true, kRepeatUs + 10);
+    REQUIRE(say);
+    CHECK(say->name == "A");
+    CHECK_FALSE(say->running);
+    say = s.Tick(true, kMegRoom, true, kRepeatUs + 11);
+    REQUIRE(say);
+    CHECK(say->name == "B");
+    CHECK(say->running);
+    CHECK_FALSE(s.Tick(true, kMegRoom, true, kRepeatUs + 12));
+    // Nobody else in the session (Solo in a room of our own): the word waits and goes once somebody is there.
+    CHECK_FALSE(s.Tick(true, kMegRoom, false, 100 * kSec));
+    CHECK(s.Tick(true, kMegRoom, true, 100 * kSec + 1));
+    s.Forget();
+    CHECK(s.Idle());
+
+    for (int i = 0; i < 9; ++i) {
+        s.Sent("N" + std::to_string(i), kMegRoom, 200 * kSec);
+        CHECK(s.TakeNotes().size() == (i == 8 ? 1u : 0u));
+    }
+    std::vector<std::string> said;
+    for (int i = 0; i < 20; ++i) {
+        if (const auto w = s.Tick(true, kMegRoom, true, 203 * kSec)) {
+            said.push_back(w->name);
+        }
+    }
+    CHECK(said.size() == CoopSharedScenes::kSaidMax);
+    CHECK(std::find(said.begin(), said.end(), "N0") == said.end());
+    s.Forget();
+
+    s.Sent("Never", kMegRoom, 0);
+    CHECK_FALSE(s.Tick(false, kMegRoom, false, CoopSharedScenes::kRunWaitUs));
+    CHECK_FALSE(s.Idle());
+    CHECK_FALSE(s.Tick(false, kMegRoom, true, CoopSharedScenes::kRunWaitUs + 1));
+    CHECK(s.Idle());
+
+    s.Sent("NoPlace", std::nullopt, 0);
+    CHECK_FALSE(s.Tick(true, std::nullopt, true, kRepeatUs));
+    say = s.Tick(true, kMegRoom, true, kRepeatUs + 1);
+    REQUIRE(say);
+    CHECK(say->place == kMegRoom);
+}
+
+TEST_CASE("a start told again to a game that came in later is held, then joined late when it comes near") {
+    Joiner j;
+    CHECK_FALSE(j.Next(InTemple(0, kEntrance), kNotPlayed));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK(j.Waiting() == 1);
+    CHECK_FALSE(j.Next(InTemple(1, kEntrance), kNotPlayed));
+    CHECK(Has(j.TakeNotes(), "told again"));
+    for (std::uint64_t t = 6; t < 60; t += 6) {  // the next words of it change and say nothing
+        j.Heard(1, kMegStart, kTemple, kMegRoom, t * kSec, 2);
+        CHECK_FALSE(j.Next(InTemple(t * kSec, kEntrance), kNotPlayed));
+    }
+    CHECK(j.Waiting() == 1);
+    CHECK(j.TakeNotes().empty());
+    const auto name = j.Next(InTemple(60 * kSec, kMegRoom), kNotPlayed);
+    REQUIRE(name);
+    CHECK(*name == kMegStart);
+    CHECK(j.LastJoinedFrom() == 1);
+    CHECK(Has(j.TakeNotes(), "earlier (told again)"));
+    // The join runs here as an event of ours: never sent back, and its next word is ignored.
+    CHECK_FALSE(j.Ours(kMegStart, kTemple));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 66 * kSec, 2);
+    CHECK(j.Waiting() == 0);
+    CHECK(j.TakeNotes().empty());
+}
+
+TEST_CASE("our own start of one told again is theirs, not sent, even in the frame the word came") {
+    Joiner j;
+    CHECK_FALSE(j.Next(InTemple(0, kMegRoom), kNotPlayed));
+    j.Heard(2, kMegStart, kTemple, kMegRoom, 10, 2);
+    CHECK_FALSE(j.Ours(kMegStart, kTemple));
+    CHECK(Has(j.TakeNotes(), "theirs, not sent"));
+    CHECK(j.Waiting() == 0);
+    // One we sent ourselves: another game's word of it is nothing new.
+    CHECK(j.Ours("Dm_ForestTemple_0016", kTemple));
+    j.Heard(2, "Dm_ForestTemple_0016", kTemple, kMegRoom, 20, 2);
+    CHECK(j.Waiting() == 0);
+}
+
+TEST_CASE("a start told again that was judged and not joined is not taken again by its next words") {
+    Joiner j;
+    const auto played = [](const std::string&) { return true; };
+    CHECK_FALSE(j.Next(InTemple(0, kEntrance), played));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK_FALSE(j.Next(InTemple(1, kEntrance), played));
+    CHECK(Has(j.TakeNotes(), "has it played already"));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 6 * kSec, 2);
+    CHECK(j.Waiting() == 0);
+    CHECK(j.TakeNotes().empty());
+
+    // Busy for 3 s while near: no second clock by the next word.
+    Joiner b;
+    Here busy = InTemple(0, kMegRoom);
+    busy.can_start = false;
+    CHECK_FALSE(b.Next(busy, kNotPlayed));
+    b.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK_FALSE(b.Next(busy, kNotPlayed));
+    CHECK(b.Waiting() == 1);
+    busy.now_us = CoopSharedScenes::kJoinUs;
+    CHECK_FALSE(b.Next(busy, kNotPlayed));
+    CHECK(Has(b.TakeNotes(), "busy for 3 s"));
+    b.Heard(1, kMegStart, kTemple, kMegRoom, 6 * kSec, 2);
+    CHECK(b.Waiting() == 0);
+    // But a new start of it (DUNGEON_EVENT) is judged anew, as before.
+    b.Started(3, kMegStart, kTemple, kMegRoom, 9 * kSec, 2);
+    CHECK(b.Next(InTemple(9 * kSec, kMegRoom), kNotPlayed));
+}
+
+TEST_CASE("a start told again is taken where the first word could not be judged") {
+    // Their place was not known at the start.
+    Joiner j;
+    CHECK_FALSE(j.Next(InTemple(0, kEntrance), kNotPlayed));
+    j.Started(1, kMegStart, kTemple, std::nullopt, 0);
+    CHECK_FALSE(j.Next(InTemple(1, kEntrance), kNotPlayed));
+    CHECK(Has(j.TakeNotes(), "is not known"));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 2 * kSec, 2);
+    CHECK_FALSE(j.Next(InTemple(2 * kSec, kEntrance), kNotPlayed));
+    CHECK(j.Waiting() == 1);
+
+    // Our Link was not there yet (a long load) for the 3 s of the first word.
+    Joiner l;
+    Here load = InTemple(0, kEntrance);
+    load.link.reset();
+    load.can_start = false;
+    l.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK_FALSE(l.Next(load, kNotPlayed));
+    load.now_us = 4 * kSec;
+    CHECK_FALSE(l.Next(load, kNotPlayed));
+    CHECK(l.Waiting() == 0);
+    l.Heard(1, kMegStart, kTemple, kMegRoom, 6 * kSec, 2);
+    CHECK_FALSE(l.Next(InTemple(6 * kSec, kEntrance), kNotPlayed));
+    CHECK(l.Waiting() == 1);
+}
+
+TEST_CASE("a start and its next word make one pending start, in either order") {
+    Joiner j;
+    CHECK_FALSE(j.Next(InTemple(0, kEntrance), kNotPlayed));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    j.Started(1, kMegStart, kTemple, kMegRoom, 1, 2);
+    CHECK(j.Waiting() == 1);
+    Joiner k;
+    CHECK_FALSE(k.Next(InTemple(0, kEntrance), kNotPlayed));
+    k.Started(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    k.Heard(1, kMegStart, kTemple, kMegRoom, 1, 2);
+    CHECK(k.Waiting() == 1);
+}
+
+TEST_CASE("past kHoldUs a start told again is held while its starter stays, and taken anew when they come back") {
+    using CoopSharedScenes::kHoldUs;
+    Joiner j;
+    Here far = InTemple(0, kEntrance);
+    far.in_scene = {1};
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK_FALSE(j.Next(far, kNotPlayed));
+    far.now_us = kHoldUs + 60 * kSec;
+    CHECK_FALSE(j.Next(far, kNotPlayed));
+    CHECK(j.Waiting() == 1);
+    far.in_scene.clear();  // they left, or lost the connection
+    far.now_us += kSec;
+    CHECK_FALSE(j.Next(far, kNotPlayed));
+    CHECK(j.Waiting() == 0);
+    // It was only a lost connection: they are back and say it again. Held again: no second Meg.
+    far.in_scene = {1};
+    far.now_us += kSec;
+    j.Heard(1, kMegStart, kTemple, kMegRoom, far.now_us, 2);
+    CHECK_FALSE(j.Next(far, kNotPlayed));
+    CHECK(j.Waiting() == 1);
+    CHECK_FALSE(j.Ours(kMegStart, kTemple));
+    // Really gone: our own start is a new one of ours, sent.
+    Joiner g;
+    far.in_scene = {1};
+    far.now_us = 0;
+    g.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK_FALSE(g.Next(far, kNotPlayed));
+    far.in_scene.clear();
+    far.now_us = kHoldUs + kSec;
+    CHECK_FALSE(g.Next(far, kNotPlayed));
+    CHECK(g.Ours(kMegStart, kTemple));
+}
+
+TEST_CASE("a scene left and entered again: the next word is held again, also one that came during the load") {
+    Joiner j;
+    const auto played = [](const std::string&) { return true; };
+    CHECK_FALSE(j.Next(InTemple(0, kEntrance), played));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 0, 2);
+    CHECK_FALSE(j.Next(InTemple(1, kEntrance), played));  // passed this visit
+    CHECK_FALSE(j.Next(Free(10 * kSec, {}, "SacredForestMeadow"), kNotPlayed));
+    j.Heard(1, kMegStart, kTemple, kMegRoom, 11 * kSec, 2);  // the server has us there already
+    CHECK_FALSE(j.Next(Free(11 * kSec, {}, "SacredForestMeadow"), kNotPlayed));
+    CHECK_FALSE(j.Next(InTemple(12 * kSec, kEntrance), kNotPlayed));
+    CHECK(j.Waiting() == 1);
+}
+
+TEST_CASE("a word of a name that is no shared story start is nothing") {
+    Joiner j;
+    CHECK_FALSE(j.Next(InTemple(0, kEntrance), kNotPlayed));
+    j.Heard(1, "InsideTheDekuTree_Gimmick_RoomD_PlatformUp", kTemple, kMegRoom, 0, 2);
+    j.Heard(1, "Dm_ForestTemple_0005", kTemple, kMegRoom, 0, 2);  // each game's own (the twisted corridor)
+    j.Heard(1, "Nothing", kTemple, kMegRoom, 0, 2);
+    CHECK(j.Waiting() == 0);
+    CHECK(j.TakeNotes().empty());
+}

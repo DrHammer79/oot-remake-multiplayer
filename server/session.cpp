@@ -1358,7 +1358,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     return;
   }
   if (std::holds_alternative<DungeonEvent>(message) || std::holds_alternative<SwitchState>(message) ||
-      std::holds_alternative<StoryEnd>(message)) {
+      std::holds_alternative<StoryEnd>(message) || std::holds_alternative<StoryRuns>(message)) {
     // fix-spawn-grief-0144 item 3: a player's room events at a game's rate, not a flood forced on its scene.
     if (!c.room_event_rate.Take(now_us, protocol::spawn_guard::kRoomEventBurst,
                                 protocol::spawn_guard::kRoomEventRefillUs)) {
@@ -1367,17 +1367,20 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
       guard_refused(c,
                     std::string(std::holds_alternative<DungeonEvent>(message)  ? "DUNGEON_EVENT"
                                 : std::holds_alternative<SwitchState>(message) ? "SWITCH_STATE"
+                                : std::holds_alternative<StoryRuns>(message)   ? "STORY_RUNS"
                                                                                : "STORY_END") +
                         ": too fast",
                     now_us, /*toward_kick=*/false);
       return;
     }
   }
-  if (std::holds_alternative<DungeonEvent>(message) || std::holds_alternative<SwitchState>(message)) {
-    // deku-dungeon-2, room-objects: relayed to the others in the sender's scene, never kept.
+  if (std::holds_alternative<DungeonEvent>(message) || std::holds_alternative<SwitchState>(message) ||
+      std::holds_alternative<StoryRuns>(message)) {
+    // deku-dungeon-2, room-objects, story-start-after-entry: relayed to the others in the sender's scene, never kept.
     set_sender(message, c.number);
     const std::string& scene = std::holds_alternative<DungeonEvent>(message) ? std::get<DungeonEvent>(message).scene
-                                                                             : std::get<SwitchState>(message).scene;
+                               : std::holds_alternative<SwitchState>(message) ? std::get<SwitchState>(message).scene
+                                                                              : std::get<StoryRuns>(message).scene;
     if (!scene_ok) {  // late, from the scene it left (fix-scene-relay-order-0143: as it came, not as it left the queue)
       ++stats_.scene_relay_late;
       withhold(c, type_of(message));
@@ -2845,6 +2848,7 @@ bool Session::name_scene(Connection& c, const std::string& scene) {
 bool Session::arrival_scene_ok(Connection& c, const Message& message) {
   if (const auto* e = std::get_if<DungeonEvent>(&message)) return name_scene(c, e->scene);
   if (const auto* s = std::get_if<SwitchState>(&message)) return name_scene(c, s->scene);
+  if (const auto* r = std::get_if<StoryRuns>(&message)) return name_scene(c, r->scene);
   if (const auto* p = std::get_if<PlatformClock>(&message)) return name_scene(c, p->scene);
   if (const auto* k = std::get_if<PlatformCounter>(&message)) return name_scene(c, k->scene);
   return true;

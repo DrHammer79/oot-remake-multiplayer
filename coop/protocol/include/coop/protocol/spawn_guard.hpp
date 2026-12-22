@@ -73,7 +73,7 @@ class Rate {
 // DROP_SPAWN per player: a pot row, a boss's drop shower (32 at once), then 10 a second.
 inline constexpr std::uint32_t kDropBurst = 32;
 inline constexpr std::uint64_t kDropRefillUs = 100'000;
-// DUNGEON_EVENT, SWITCH_STATE, STORY_END per player: 40 at once, then 20 a second (a room's switches as it loads).
+// DUNGEON_EVENT, SWITCH_STATE, STORY_END, STORY_RUNS per player: 40 at once, then 20 a second (a room's switches as it loads).
 inline constexpr std::uint32_t kRoomEventBurst = 40;
 inline constexpr std::uint64_t kRoomEventRefillUs = 50'000;
 

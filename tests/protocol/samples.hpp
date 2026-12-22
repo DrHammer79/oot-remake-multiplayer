@@ -184,6 +184,7 @@ inline std::vector<Message> every_message() {
   all.push_back(PickupShare{0, 1, 0, 8, kMaxPickupShareAmount});
   all.push_back(StoryEnd{1, 0x12345678u, story_end::skipped});
   all.push_back(StoryEnd{0, 7, 0});
+  all.push_back(StoryRuns{1, "ForestTemple", "Dm_ForestTemple_0015", {0.0f, 100.0f, -3.5f}, story_runs::running});
   all.push_back(BossScene{2, "InsideTheDekuTree", 0, BossSceneKind::intro_start, {6.7f, 47.0f, 67.6f}});
   all.push_back(BossScene{0, "InsideGanonCastle", 9, BossSceneKind::outro_end, {}});
   all.push_back(BossHeart{0, 3, false, 16});
