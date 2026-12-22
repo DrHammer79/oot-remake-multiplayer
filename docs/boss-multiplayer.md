@@ -201,8 +201,9 @@ except the split shots below.
       or by its copy when that one goes first. One that goes off beside him counts too. In another player's game a hit
       on a boss copy that names nobody of ours, with a bomb or shot of ours ended there within 1 s, is now said to the
       owner like any other of ours (`DAMAGE` 0 with its record), so their bomb can stun him too.
-    - The other bosses do not have that gap: any hit in their opening counts, and a hit that takes life always goes to
-      the owner as a `DAMAGE` with the player's number (sword, hammer, arrows, Light Arrow). Their hits that take no
+    - The other bosses do not have that gap: any hit in their opening counts, and a hit that takes life goes to
+      the owner as a `DAMAGE` with the player's number (sword, hammer, arrows, Light Arrow), except in the moment another
+      player's bomb goes off there: the next hit counts. Their hits that take no
       life (seed, boomerang, hookshot) use the same second reading.
     - His owner counts (`DAMAGE` says who hit, 0 for a stun) and sends the count in component 48, so a new owner goes on
       with it. The limit per down stays the one place that cuts life; the counter only tells it whether enough have hit.
