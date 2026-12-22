@@ -610,3 +610,27 @@ TEST_CASE("join decision: a mode left from the session before is not this one's"
     CHECK_FALSE(ToldForJoin(4, 5, false));
     CHECK(ToldForJoin(4, 5, true));
 }
+
+TEST_CASE("before a join: only the player's own join, with their own file loaded and not saved yet, saves first") {
+    const auto save_first = BeforeJoin::save_first, join_now = BeforeJoin::join_now;
+    CHECK(BeforeJoined(true, false, false, true, false) == save_first);
+    CHECK(BeforeJoined(false, false, false, true, false) == join_now);   // (auto-rejoin, a taken name's "(2)")
+    CHECK(BeforeJoined(true, true, false, true, false) == join_now);     // (the way back: the game goes on)
+    CHECK(BeforeJoined(true, false, true, true, false) == join_now);     // (on the title: nothing is played)
+    CHECK(BeforeJoined(true, false, false, false, false) == join_now);   // (a friend's save, a Trial run)
+    CHECK(BeforeJoined(true, false, false, true, true) == join_now);     // (saved, or Join without saving)
+}
+
+TEST_CASE("a join's drive to the title: dropped with its session, never another asker's") {
+    for (const bool going : {false, true}) {
+        for (const bool joined : {false, true}) {
+            for (const bool title : {false, true}) CHECK(JoinTripStep(false, going, joined, title) == JoinTrip::keep);
+        }
+    }
+    CHECK(JoinTripStep(true, true, true, false) == JoinTrip::keep);     // (walking, also over a drop being tried again)
+    CHECK(JoinTripStep(true, true, false, false) == JoinTrip::cancel);  // (left, turned away, host ended, tries given up)
+    CHECK(JoinTripStep(true, true, true, true) == JoinTrip::clear);     // (the title is up)
+    CHECK(JoinTripStep(true, true, false, true) == JoinTrip::clear);
+    CHECK(JoinTripStep(true, false, true, false) == JoinTrip::clear);   // (it gave up: the next drive is not ours)
+    CHECK(JoinTripStep(true, false, false, false) == JoinTrip::clear);
+}
