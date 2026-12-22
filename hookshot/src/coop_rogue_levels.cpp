@@ -45,7 +45,7 @@ static_assert(pk::kPadB == CoopPauseTab::kPadB && pk::kPadX == CoopPauseTab::kPa
 constexpr std::uint64_t kWatchEveryMs = 250;   // the others' values read this often (the channel's own send gap)
 
 std::atomic<bool> g_live{false};     // a run's levels are on: OnPad / Busy do anything
-std::atomic<bool> g_pad_held{false}; // the result card's pad still holds a button down at its close (levels may be off)
+std::atomic<bool> g_pad_held{false}; // the pick's or the result card's pad still holds a button down at its close (levels may be off)
 std::atomic<bool> g_shield{false};   // my pick is open (or the party's pause is on): my Link takes 0 of an enemy's hit
 std::atomic<bool> g_party{false};    // fix-trial-pick-nav-0144: the party's pause is on (a player of the run picks)
 std::atomic<std::uint64_t> g_shield_hits{0};
@@ -714,7 +714,7 @@ bool StepLocked(nui::Game& game, std::uint64_t now_ms, std::string_view build, b
         Finish(L);
     }
     g_live.store(L.on, std::memory_order_release);
-    g_pad_held.store(L.result_pad.Holding(), std::memory_order_release);
+    g_pad_held.store(L.picker.Holding() || L.result_pad.Holding(), std::memory_order_release);
     const bool pick_heap = L.life.TakeHeapAsk();
     if (pick_heap) L.screen.ForgetPictures();   // (made again or unloaded: its pictures' layout is gone)
     const bool hud_heap = L.hud_life.TakeHeapAsk();
@@ -762,7 +762,7 @@ bool PageOpen() noexcept {
 
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms, std::uint64_t raw,
                     std::int32_t raw_x) noexcept {
-    // (levels off right after the card closed: what was held over the close stays held until let go)
+    // (levels off right after the card or a pick closed: what was held over the close stays held until let go)
     if ((!g_live.load(std::memory_order_acquire) && !g_pad_held.load(std::memory_order_acquire)) || stick == nullptr) {
         return buttons;
     }
@@ -773,7 +773,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         const std::uint64_t mine = L.picker.OnPad(buttons, stick, now_ms, chosen, pk::Raw{raw, raw_x});
         const std::uint64_t out = L.result_pad.OnPad(mine, stick, now_ms, raw);
         if (chosen) Chosen(L, *chosen);
-        g_pad_held.store(L.result_pad.Holding(), std::memory_order_release);
+        g_pad_held.store(L.picker.Holding() || L.result_pad.Holding(), std::memory_order_release);
         g_shield.store(L.picker.Open() || g_party.load(std::memory_order_acquire), std::memory_order_release);
         return out;
     } catch (...) {
