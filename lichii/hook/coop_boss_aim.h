@@ -401,7 +401,7 @@ inline constexpr std::uint64_t kAttackHoldMaxUs = 10'000'000;
 bool LandOnly(std::string_view actor);
 // Slot 0 is its own search's, never set by us (Morpha's tentacle).
 bool KeepsOwnTarget(std::string_view actor);
-// Morpha or her tentacle while her NowTentacleAttack is the Spin (grab): our Link only. Not read: false.
+// Morpha's body (asked for her alone) while her NowTentacleAttack is the Spin (grab): our Link only. Not read: false.
 bool KeepsOurLink(std::string_view actor, std::optional<std::int32_t> now_attack);
 // LandOnly: every other player whose bit is set in `in_water` (bit n: player n) is not ok. Our Link (0) stays.
 void FilterLand(std::span<Candidate> candidates, std::uint32_t in_water);
