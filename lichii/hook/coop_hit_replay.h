@@ -210,8 +210,9 @@ Handle AttackerHandle(std::uint64_t actor, Read&& read) {
     return h;
 }
 
+// The actor a handle and id name, also while it is going away (0: none, or the handle holds another id now).
 template <typename Read>
-std::uint64_t ResolveAttacker(std::uint64_t handle, std::uint32_t id, Read&& read) {
+std::uint64_t NamedActor(std::uint64_t handle, std::uint32_t id, Read&& read) {
     if (handle == 0 || id == kNoHandleId) {
         return 0;
     }
@@ -220,11 +221,14 @@ std::uint64_t ResolveAttacker(std::uint64_t handle, std::uint32_t id, Read&& rea
         return 0;
     }
     std::uint64_t actor = 0;
-    if (!read(handle + kHandleActor, &actor, sizeof actor) || actor == 0) {
-        return 0;
-    }
+    return read(handle + kHandleActor, &actor, sizeof actor) ? actor : 0;
+}
+
+template <typename Read>
+std::uint64_t ResolveAttacker(std::uint64_t handle, std::uint32_t id, Read&& read) {
+    const std::uint64_t actor = NamedActor(handle, id, read);
     std::uint32_t state = 0;
-    if (!read(actor + kAttackerState, &state, sizeof state) || state - kAttackerGoneFirst < kAttackerGoneCount) {
+    if (actor == 0 || !read(actor + kAttackerState, &state, sizeof state) || state - kAttackerGoneFirst < kAttackerGoneCount) {
         return 0;
     }
     return actor;
@@ -248,6 +252,19 @@ std::uint64_t ResolveLifeAttacker(std::uint64_t life, Read&& read) {
         return 0;
     }
     return ResolveAttacker(handle, id, read);
+}
+
+// The same, also when that actor is going away: an arrow goes as it hits, so the walk, which reads the record after the
+// step, finds it in states 7..11. Only to tell whose hit it was; what the game is given goes through ResolveAttacker.
+template <typename Read>
+std::uint64_t NamedLifeAttacker(std::uint64_t life, Read&& read) {
+    std::uint64_t handle = 0;
+    std::uint32_t id = kNoHandleId;
+    if (life == 0 || !read(life + kHitRecord, &handle, sizeof handle) ||
+        !read(life + kHitRecord + 4 * kRecHandleId, &id, sizeof id)) {
+        return 0;
+    }
+    return NamedActor(handle, id, read);
 }
 
 struct Hit {
