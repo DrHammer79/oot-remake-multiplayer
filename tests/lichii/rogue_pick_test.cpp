@@ -643,9 +643,11 @@ TEST_CASE("rogue pick: closed by the timer or by the run's end, what is down is 
             p.Clear();
         }
         REQUIRE_FALSE(p.Open());
+        CHECK(p.Holding());   // (the glue keeps reading the pad for it with the run gone)
         CHECK(Pad(p, pk::kPadA | pk::kPadB, 31016, c) == 0);
         CHECK(Pad(p, pk::kPadB | pk::kPadRight, 31032, c) == pk::kPadRight);
         CHECK(Pad(p, pk::kPadA, 31048, c) == pk::kPadA);
+        CHECK_FALSE(p.Holding());
     }
 }
 
