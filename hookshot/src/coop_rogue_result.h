@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "coop_rogue_pick.h"
 #include "coop_rogue_run.h"
 #include "coop_rogue_screens.h"
 
@@ -56,11 +57,14 @@ bool Want(bool over, CoopRogueScreens::State result, CoopRogueScreens::State pic
 // it. Every button down when it closes (by that A, or by Close() from outside under a hold) stays held until that
 // button is let go (fix-form-held-rearm-0144 F1, the pick screen's rule coop_rogue_pick.h held_after_): a B / Y / X /
 // ZR / stick press held over the close is no new press for the forms or Link. Never opened: the pad as it came.
+// fix-trial-pick-press-guard-0153: an A pressed within the pick's guard (kGuardMs) of the card opening does not close it,
+// also when held past the guard's end (everybody is still pressing as the run ends).
 inline constexpr std::uint64_t kPadA = 1ull << 0;
 class Pad {
 public:
-    void Open() {
+    void Open(std::uint64_t now_ms) {
         open_ = true;
+        ready_ms_ = now_ms + CoopRoguePick::kGuardMs;
         armed_ = false;
         down_ = 0;
     }
@@ -72,7 +76,7 @@ public:
     bool Holding() const { return held_after_ != 0; }   // (a button down at the close not let go yet)
     // `raw` (owner-trial-pick-while-downed-0152): the buttons as the player holds them when `buttons` were cut down
     // before (down but not out: a party that fell reads its card downed); none: `buttons` are his own.
-    std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4],
+    std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms,
                         const std::optional<std::uint64_t>& raw = std::nullopt);
     bool TakeClosed() {
         const bool c = closed_;
@@ -82,6 +86,7 @@ public:
 
 private:
     bool open_ = false, armed_ = false, closed_ = false;
+    std::uint64_t ready_ms_ = 0;     // the guard's end: an A pressed from here on closes
     std::uint64_t held_after_ = 0;   // down at the close: kept from Link until let go, each button by itself
     std::uint64_t down_ = 0;         // down at the open card's last read (Close() from outside)
 };
