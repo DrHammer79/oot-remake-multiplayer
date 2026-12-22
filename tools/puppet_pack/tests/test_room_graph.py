@@ -497,5 +497,45 @@ class TriggerGuardsTest(unittest.TestCase):
         self.assertIn("// a trigger leaf shared state cannot raise, and why", text)
 
 
+def puzzle_room(writer_sets_played):
+    """Two askers: Scene's EventFinish sets a flag through an OR; Puzzle's EventFinish sets Puzzle_Solved."""
+    played = "HavePlayedEvent.Puzzle" if writer_sets_played else "Scene_Done"
+    outs = ["Dead", "EventBool", "EventBoolEX1", "EventBoolEX2", "EventFinish"]
+    return [
+        {"type": "ActorLogicEventRequestActor", "imm": {"InstanceName": "SceneAsker"}, "out": outs},
+        {"type": "ActorLogicEventRequestActor", "imm": {"InstanceName": "PuzzleAsker"}, "out": outs},
+        {"type": "HoldGameDataGetBoolSimple", "string": [("GameDataNameBool", played)], "out": ["Bool"]},
+        {"type": "OperateOR", "bool": [("BoolMulti", -100, 2, 0)], "out": ["False", "True"]},
+        {"type": "TriggerGameDataSetBoolTrue", "string": [("GameDataNameBool", played)],
+         "bool": [("IsDrive", 3, 1, 0)]},
+        {"type": "TriggerGameDataSetBoolTrue", "string": [("GameDataNameBool", "Puzzle_Solved")],
+         "bool": [("IsDrive", 1, 4, 0)]},
+    ]
+
+
+class PlayedMarkersTest(unittest.TestCase):
+    """fix-forest-0013-sets-0014-played-0153: a played flag another event's asker sets."""
+    EVENTS = {"SceneAsker": "Scene", "PuzzleAsker": "Puzzle"}
+
+    def sets(self, writer_sets_played):
+        graph = eye_switches.read_graph(ainb(puzzle_room(writer_sets_played), multi=[(0, 4), (2, 0)]))
+        return eye_switches.asker_sets(graph, self.EVENTS)
+
+    def test_another_askers_finish_setting_the_played_flag_is_found_with_the_events_own_mark(self):
+        sets = self.sets(True)
+        self.assertIn(("HavePlayedEvent.Puzzle", "Scene", "EventFinish"), sets)
+        self.assertIn(("Puzzle_Solved", "Puzzle", "EventFinish"), sets)
+        self.assertEqual(eye_switches.played_markers(sets), [("Puzzle", "Puzzle_Solved", "Scene")])
+
+    def test_a_plain_flag_or_an_events_own_played_flag_is_no_marker(self):
+        self.assertEqual(eye_switches.played_markers(self.sets(False)), [])
+        own = [("HavePlayedEvent.Puzzle", "Puzzle", "EventBool"), ("Puzzle_Solved", "Puzzle", "EventFinish")]
+        self.assertEqual(eye_switches.played_markers(own), [])
+
+    def test_an_event_with_no_flag_of_its_own_is_marked_for_a_hand_read(self):
+        self.assertEqual(eye_switches.played_markers([("HavePlayedEvent.Puzzle", "Scene", "EventBool")]),
+                         [("Puzzle", "?", "Scene")])
+
+
 if __name__ == "__main__":
     unittest.main()

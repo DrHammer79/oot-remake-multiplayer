@@ -2293,7 +2293,15 @@ std::string_view EventOf(std::uint32_t hash) {
     for (const Flag& f : kFlags) {
         if (f.hash == hash) {
             const std::string_view name = f.name;
-            return name.starts_with(kPlayed) ? name.substr(kPlayed.size()) : std::string_view();
+            // fix-forest-0013-sets-0014-played-0153: a marked event's played mark is its marker flag, and its
+            // HavePlayedEvent flag (another event's asker writes it too) names no event.
+            for (const auto& m : CoopEventResult::PlayedMarkers()) {
+                if (name == m.flag) return m.event;
+            }
+            if (!name.starts_with(kPlayed) || CoopEventResult::MarkerOf(name.substr(kPlayed.size())) != nullptr) {
+                return {};
+            }
+            return name.substr(kPlayed.size());
         }
     }
     return {};
@@ -2311,8 +2319,18 @@ std::optional<std::string_view> HeldIn(std::uint32_t hash) {
         if (f.hash != hash) continue;
         const std::string_view name = f.name;
         constexpr std::string_view kPlayed = "HavePlayedEvent.";
+        // fix-forest-0013-sets-0014-played-0153: a marked event is held by its marker flag (what its own asker
+        // sets), as the others are by their played flag.
+        for (const auto& m : CoopEventResult::PlayedMarkers()) {
+            if (name != m.flag) continue;
+            if (CoopEventResult::IsLive(m.event)) return std::nullopt;
+            return m.scene;
+        }
         if (name.starts_with(kPlayed)) {
             const std::string_view event = name.substr(kPlayed.size());
+            // Its HavePlayedEvent flag is also the other scene's result (the box puzzle set up, the blue fire made):
+            // a room flag, written at once.
+            if (CoopEventResult::MarkerOf(event) != nullptr) return std::nullopt;
             if (CoopEventResult::IsLive(event)) return std::nullopt;
             for (const std::string_view live : kLiveScenes) {
                 if (event == live) return std::nullopt;
