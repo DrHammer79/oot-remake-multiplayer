@@ -9,6 +9,9 @@
 // - class live: every room result of the asker reaches our room through a shared flag the room graph reads live, so
 //   the other player's flags landing IS the result. Such an event's played flag is not held at all
 //   (coop_dungeon.h HeldIn; it replaces the hand-made list of test 6: the Deku basement water and torches).
+// - leftovers (17 lines, "inert" in the table's comments): the asker has no trigger wired and no output read, so the game
+//   never asks its event; the line stays with no outputs. Its room's own graph carries what the event was made for, by
+//   shared flags or the switch share (docs/dungeon.md "Leftover askers").
 // - class asker: a result hangs on our asker's own outputs (EventBool, EventBoolEX1/EX2, EventFinish: what the event
 //   flow's EventTriggerSetEventBool sets): an actor input, an unshared flag, or a flag the room reads only at its load
 //   (UpdateOnce: the Deku ladder's RoomC_Cleared). Our asker's outputs are set with the game's own set-bool
