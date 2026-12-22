@@ -230,7 +230,11 @@ bool Playthroughs::Save() const {
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
-        if (!out) return false;
+        out.close();   // (a full disk shows only here: never a cut file renamed over a good one)
+        if (!out) {
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
     }
     std::filesystem::rename(tmp, to, ec);
     if (!ec) return true;
@@ -600,7 +604,11 @@ bool SaveRace(const std::filesystem::path& dir, std::string_view race_id, const 
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         const std::string text = RaceText(race);
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
-        if (!out) return false;
+        out.close();   // (a full disk shows only here: never a cut file renamed over a good one)
+        if (!out) {
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
     }
     std::filesystem::rename(tmp, to, ec);
     if (ec) {
