@@ -518,6 +518,9 @@ public:
     // Bleed-out time left now: what they said, less the time since (it stands
     // still while someone revives them).
     static std::uint64_t LeftUs(const Entry& entry, std::uint64_t now_us);
+    // The party's world held this frame (Input::world_held): no time since what they said. Each held frame, so our
+    // view goes on from there after it (they send nothing while their clock stands still).
+    void Held(std::uint64_t now_us);
     // design-dbno-boss-revive-grow-0142: the hold the downed game counts (its DBNO_STATE hold_tenths), the pace of
     // our ring; before it has told one (no entry, or 0): the rules' hold.
     static std::uint64_t HoldUs(const std::optional<Entry>& entry, const Rules& rules);

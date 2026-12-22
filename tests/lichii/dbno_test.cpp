@@ -2848,6 +2848,35 @@ TEST_CASE("dbno held: the shield after a revive and a bottled fairy's time last 
     CHECK_FALSE(f.Saw(Event::died));
 }
 
+TEST_CASE("dbno held: the reviver's view of a downed player's clock takes no time off for the pick, nor after it") {
+    CoopDbno::Roster roster;
+    roster.Set(proto::DbnoStatus{2, State::downed, 300, 0, 0, 50}, 5 * kS);
+    for (std::uint64_t t = 5 * kS; t <= 25 * kS; t += kFrame) roster.Held(t);   // (no DBNO_STATE comes meanwhile)
+    REQUIRE(roster.Downed(2));
+    CHECK(CoopDbno::Roster::LeftUs(*roster.Downed(2), 25 * kS) == 30 * kS);
+    CHECK(CoopDbno::Roster::LeftUs(*roster.Downed(2), 27 * kS) == 28 * kS);
+}
+
+TEST_CASE("dbno held: a reviver who leaves in the pick is dropped after it, and the bleed-out runs on") {
+    Game g;
+    g.run.on = true;
+    g.Down();
+    for (int i = 0; i < 20; ++i) {
+        g.machine.Hold(1, true, g.now);
+        g.Step();
+    }
+    g.world_held = true;
+    const Output held = g.Run(5 * kS);
+    REQUIRE(held.reviver == 1);
+    g.team = {Mate(2, {50, 0, 0})};
+    g.Run(5 * kS);
+    g.world_held = false;
+    const Output after = g.Run(2 * kS);
+    CHECK(after.reviver == 0);
+    CHECK(after.progress == 0.0f);
+    CHECK(after.left_us < held.left_us);
+}
+
 TEST_CASE("dbno held: no run, no pick: the party flag is off until the level glue sets it") {
     CHECK_FALSE(CoopRogue::PartyHeld());
     CHECK_FALSE(Input{}.world_held);
