@@ -31,6 +31,12 @@
 
 namespace CoopMinibossFight {
 
+// Measured: with two players, two Lizalfos already attack both at once, nearly without a break. Shorter waits would leave
+// no time to hit back, so only one fighting on its own waits less. (Dinolfos: the same AI, not measured.)
+inline bool AttackAtOnce(std::string_view name) {
+    return name == "Enemy_MiddleBoss_Lizalfos" || name == "Enemy_Lizalfos" || name == "Enemy_Dinolfos";
+}
+
 // The enemies whose waits are the game's own numbers, not a part of an animation.
 inline bool Scaled(std::string_view name) {
     return name == "Enemy_MiddleBoss_Lizalfos" || name == "Enemy_Lizalfos" || name == "Enemy_Dinolfos";
@@ -202,6 +208,7 @@ public:
         std::uint64_t client = 0, counters = 0;
         unsigned players = 1;        // near it now
         unsigned enemies = 1;        // of its kind near it now, itself too
+        bool at_once = false;        // AttackAtOnce: two of them keep the game's own waits
     };
     struct Values {
         bool on = false;
@@ -221,13 +228,13 @@ public:
         for (const Here& h : here) {
             auto fight = fights_.find(h.id);
             if (fight == fights_.end() && table.Asked(h.client)) {
-                fight = fights_.emplace(h.id, Fight{h.players, std::max(h.enemies, 1u), 100}).first;
+                fight = fights_.emplace(h.id, Fight{h.players, std::max(h.enemies, 1u), 100, h.at_once}).first;
             }
             unsigned percent = 100;
             if (fight != fights_.end()) {
                 Fight& f = fight->second;
                 const Values v = ask(h.id, f.players);
-                percent = v.on ? CoopMinibossScale::RecoveryPercent(v.players, f.enemies) : 100;
+                percent = v.on && !(f.at_once && f.enemies > 1) ? CoopMinibossScale::RecoveryPercent(v.players, f.enemies) : 100;
                 if (percent != f.percent) {
                     f.percent = percent;
                     said.push_back({h.id, v.players, f.enemies, percent});
@@ -257,6 +264,7 @@ private:
     struct Fight {
         unsigned players = 1, enemies = 1;   // at its start
         unsigned percent = 100;
+        bool at_once = false;
     };
     std::map<std::uint64_t, Fight> fights_;
 };

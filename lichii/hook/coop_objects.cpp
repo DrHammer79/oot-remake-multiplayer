@@ -9340,6 +9340,7 @@ private:
                        std::hypot(o.position[0] - s.position[0], o.position[1] - s.position[1],
                                   o.position[2] - s.position[2]) <= Sync::kRollNearM;
             }));
+            h.at_once = CoopMinibossFight::AttackAtOnce(s.name);
             here.push_back(h);
         }
         const auto key = [](u64 id) { return CoopEnhance::Key{CoopEnhance::Kind::enemy, id}; };

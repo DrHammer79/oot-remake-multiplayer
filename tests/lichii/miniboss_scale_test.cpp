@@ -102,6 +102,19 @@ TEST_CASE("mini-boss fight: counted at the first attack, the same to the end") {
     CHECK(table.Asks(0x1000) == 100);
     fights.Clear(table);
     CHECK_FALSE(table.Any());
+    // Two that attack at once keep the game's own waits, also when one falls. Others are scaled as a pair.
+    on = true;
+    CHECK(CoopMinibossFight::AttackAtOnce("Enemy_Lizalfos"));
+    Fights::Here b{9, 0x3000, 0x4000, 4, 2, true}, c{10, 0x5000, 0x6000, 4, 2, false};
+    fights.Frame({b, c}, table, ask, end);
+    table.Asks(0x3000);
+    table.Asks(0x5000);
+    fights.Frame({b, c}, table, ask, end);
+    CHECK(table.Asks(0x3000) == 100);
+    CHECK(table.Asks(0x5000) == 85);
+    b.enemies = 1;
+    fights.Frame({b}, table, ask, end);
+    CHECK(table.Asks(0x3000) == 100);
 }
 
 TEST_CASE("mini-boss fight: a counter is found by its key in the game's two trees") {
