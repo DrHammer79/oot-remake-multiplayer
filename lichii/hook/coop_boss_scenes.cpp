@@ -453,7 +453,8 @@ void Director::Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t
     const Boss& boss = kBosses[b];
     if (!Here(b, local)) {
         if (!f.chatted) {
-            f.chatted = true;
+            // (an own intro does not use up the line of its boss's death: "beat Ganon" is still said)
+            f.chatted = !(kind == Kind::intro && boss.own_intro);
             out.chat.push_back({kind == Kind::intro ? f.starter : f.outro_by,
                                 kind == Kind::intro ? "entered the boss room of " + std::string(boss.name)
                                                     : "beat " + std::string(boss.name)});
@@ -844,11 +845,13 @@ void Director::OwnIntro(std::uint8_t b, const Local& local, std::uint64_t now_us
 // ... and another game took its own: nothing is played here. Told that the fight is on, and of each stage our game is
 // past: the later half stands here now, or that stage's scene is starting or playing here. Never from what our game ran
 // before: after a party wipe every game ran the stage and none has the later half. (The later half alone is proof
-// enough: a game that lost what it knew, Reset at a reconnect, still answers.)
+// enough: a game that lost what it knew, Reset at a reconnect, still answers.) Nor while our Link is dead: in a Game
+// Over the later half still stands behind its screen, and after a party wipe the first player to press Try Again would
+// be sent to the sword scene by one still looking at theirs. A player up in the fight answers.
 void Director::HeardOwnIntro(const proto::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out) {
     Fight& f = fights_[s.boss];
     const bool same_scene = local.scene && *local.scene == s.scene;
-    const bool later_here = same_scene && local.boss_later == true;
+    const bool later_here = same_scene && local.boss_later == true && !local.link_dead;
     const bool ours_runs = playing_ && playing_->boss == s.boss;
     if (f.phase == Phase::none) {
         f.starter = s.player_number;
@@ -871,7 +874,8 @@ void Director::HeardOwnIntro(const proto::BossScene& s, const Local& local, std:
                       " started it, but the fight is on: told them");
     for (std::size_t st = 0; st < fights_.size() && f.phase == Phase::fight; ++st) {
         const Fight& sf = fights_[st];
-        const bool starting = (playing_ && playing_->boss == st) || (!sf.held.empty() && !sf.held_done);
+        const bool starting =
+            !local.link_dead && ((playing_ && playing_->boss == st) || (!sf.held.empty() && !sf.held_done));
         if (StageParent(st) != s.boss || (!later_here && !starting)) {
             continue;
         }
