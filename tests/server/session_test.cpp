@@ -17127,6 +17127,13 @@ TEST_CASE("boss rally P-A: a rally_return DAMAGE goes to the fight owner once, n
   REQUIRE(got.size() == 1);
   CHECK(got[0].rally == d.rally);
   CHECK(messages_to<Damage>(h, 2).empty());
+  h.clear();
+  d.cause = static_cast<std::uint8_t>(DamageCause::rally_miss);  // a missed ball of the final volley: the same way
+  h.receive(2, d, kChannelOwnership);
+  const auto missed = messages_to<Damage>(h, 1);
+  REQUIRE(missed.size() == 1);
+  CHECK(missed[0].rally == d.rally);
+  CHECK(missed[0].cause == d.cause);
   CHECK(h.session.stats().boss_stun_kept == 0);
   CHECK(h.session.stats().boss_to_hitter == 0);
   h.run(3 * kSecond);

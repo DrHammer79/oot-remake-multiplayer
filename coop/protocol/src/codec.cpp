@@ -1379,6 +1379,13 @@ void write_object_state(const ObjectState& s, Writer& w) {
   if (s.rally_done) {
     component(ObjectComponent::rally_done, [&] { w.u16(*s.rally_done); });  // the final rally volley (2 bytes)
   }
+  if (s.rally_round) {
+    component(ObjectComponent::rally_round, [&] {  // (4 bytes)
+      w.u8(s.rally_round->flags);
+      w.u16(s.rally_round->players);
+      w.u8(s.rally_round->again);
+    });
+  }
   if (s.guard) {
     component(ObjectComponent::guard, [&] { w.u8(*s.guard); });  // design-boss-owner-model-0144 P2 (1 byte)
   }
@@ -1732,8 +1739,8 @@ Error encode_body(const Damage& m, Writer& w) {
   COOP_TRY(check_object_id(m.id));
   if (m.amount < 0 || !all_finite(m.position)) return Error::bad_value;
   if (m.hit_at && !all_finite(*m.hit_at)) return Error::bad_value;
-  // Protocol 28: the rally tail only with cause rally_return, and that cause always with it.
-  if (m.rally.has_value() != (m.cause == static_cast<std::uint8_t>(DamageCause::rally_return))) return Error::bad_value;
+  // Protocol 28: the rally tail only with a rally cause, and that cause always with it.
+  if (m.rally.has_value() != is_rally_cause(m.cause)) return Error::bad_value;
   if (m.rally && (!std::isfinite(m.rally->link_distance) || m.rally->link_distance < 0.0f)) return Error::bad_value;
   w.u8(m.player_number);
   write_object_id(m.id, w);
@@ -2692,6 +2699,13 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
     case ObjectComponent::rally_done:  // the final rally volley
       COOP_READ(c.u16(s.rally_done.emplace()));
       return Error::none;
+    case ObjectComponent::rally_round: {
+      RallyRound& round = s.rally_round.emplace();
+      COOP_READ(c.u8(round.flags));
+      COOP_READ(c.u16(round.players));
+      COOP_READ(c.u8(round.again));
+      return Error::none;
+    }
     case ObjectComponent::guard:  // design-boss-owner-model-0144 P2
       COOP_READ(c.u8(s.guard.emplace()));
       return Error::none;
@@ -3069,10 +3083,10 @@ Error decode_body(Reader& r, Damage& m) {
   COOP_READ(r.u8(m.cause));
   COOP_TRY(read_floats(r, m.position));
   // The tail tells by its length what follows: 12 the hit place, 152 the hit record (protocol 14), 164 both; protocol
-  // 28: 16 more at the end for a rally_return's ball (16, 28, 168, 180; none of them one of the others).
+  // 28: 16 more at the end for a rally cause's ball (16, 28, 168, 180; none of them one of the others).
   constexpr std::size_t kRecordBytes = kHitRecordWords * 4;
   constexpr std::size_t kRallyBytes = 16;
-  const bool rally = m.cause == static_cast<std::uint8_t>(DamageCause::rally_return);
+  const bool rally = is_rally_cause(m.cause);
   std::size_t tail = r.left();
   if (rally) {
     if (tail < kRallyBytes) return Error::bad_value;

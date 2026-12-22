@@ -101,6 +101,18 @@ enum class ObjectComponent : std::uint16_t {
   // A boss's final rally volley: who has sent a ball back (ObjectState::rally_done). Older builds skip it by its
   // length (no version change).
   rally_done = 44,
+  // That volley's round (ObjectState::rally_round): whether every game flies its own ball. Older builds skip it.
+  rally_round = 45,
+};
+
+// Component 45: the round of a boss's final rally volley, from his owner (4 bytes: flags, players, again).
+struct RallyRound {
+  static constexpr std::uint8_t kSplit = 1;  // flags: every game flies its own ball at its own Link
+  std::uint8_t flags = 0;                    // unknown bits are kept, not refused
+  std::uint16_t players = 0;                 // bit n - 1: player n is in the round (0: no ball of it shot yet)
+  std::uint8_t again = 0;                    // how often a round started again (it wraps)
+  bool split() const { return (flags & kSplit) != 0; }
+  bool operator==(const RallyRound&) const = default;
 };
 
 // Component 43's value: FNV-1a (32 bits) of the actor name, never 0.
@@ -540,6 +552,7 @@ struct ObjectState {
   std::optional<std::uint8_t> guard{};              // design-boss-owner-model-0144 P2: object_guard bits (38)
   std::optional<BossShooterBodies> shooter_body{};  // design-ganon-copy-shots-0144: the shooter calls' bodies (39)
   std::optional<std::uint16_t> rally_done{};        // the final rally volley: bit n - 1 player n returned a ball (44)
+  std::optional<RallyRound> rally_round{};          // that volley's round (45)
   std::optional<std::uint8_t> shot_look{};          // design-trial-weapon-looks-0144 P5: its Trial look bits (40)
   std::optional<std::vector<std::uint8_t>> anim_plays{};  // design-boss-copy-smooth-0151 S1: play count per slot (41)
   std::optional<std::uint32_t> actor{};              // fix-brain-root-null-c9a58-0152: a placed enemy's ActorKind (43)
@@ -713,7 +726,16 @@ enum class DamageCause : std::uint8_t {
   area_burn = 16,
   area_freeze = 17,
   area_stun = 18,
+  // The final rally volley (component 45): the sender's own ball ended without its Link sending it back. Amount 0;
+  // Damage::rally names the ball as rally_return does, and the server relays it the same way. The owner's game starts
+  // the round again for everyone.
+  rally_miss = 19,
 };
+// The causes that carry Damage::rally: a notice to the owner about one rally ball.
+constexpr bool is_rally_cause(std::uint8_t cause) {
+  return cause == static_cast<std::uint8_t>(DamageCause::rally_return) ||
+         cause == static_cast<std::uint8_t>(DamageCause::rally_miss);
+}
 // The game's BadCondition type an area cause asks for (Burning 0, Frozen 1, stun 6); -1: no area cause.
 constexpr int area_cond_type(std::uint8_t cause) {
   switch (static_cast<DamageCause>(cause)) {
@@ -730,7 +752,7 @@ constexpr DamageCause area_cause(int type) {
          : type == 6 ? DamageCause::area_stun
                      : DamageCause::unknown;
 }
-// DAMAGE rally_return's ball (protocol 28, after hit_record on the wire; 16 bytes): the shooter key, the OWNER's
+// DAMAGE rally_return's and rally_miss's ball (protocol 28, after hit_record on the wire; 16 bytes): the shooter key, the OWNER's
 // record of it (the copy maps its own), the owner's shoot seq the sender knew (the ball's id: one return each), and
 // how far the sender's Link was from the ball on its screen (metres).
 struct RallyReturn {
@@ -757,7 +779,7 @@ struct Damage {
   // game takes the same hit (bomb, arrow, fire, hammer ...) instead of a stand-in sword hit. Optional, after
   // hit_at (or after position when there is no hit_at) on the wire.
   std::optional<HitRecord> hit_record{};
-  std::optional<RallyReturn> rally{};  // protocol 28: cause rally_return only
+  std::optional<RallyReturn> rally{};  // protocol 28: is_rally_cause only
   bool operator==(const Damage&) const = default;
 };
 

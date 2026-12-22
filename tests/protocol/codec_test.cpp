@@ -5552,6 +5552,31 @@ TEST_CASE("object samples carry who has returned a ball in a boss's final volley
   CHECK_FALSE(std::get<ObjectSample>(back).state.rally_done);
 }
 
+TEST_CASE("the final volley's round rides component 45, a missed ball DAMAGE rally_miss") {
+  CHECK(static_cast<int>(ObjectComponent::rally_round) == 45);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  s.state.rally_done = std::uint16_t{0x0001};
+  const Bytes plain = must_encode(s);
+  s.state.rally_round = RallyRound{RallyRound::kSplit, 0x8007, 255};
+  const Bytes wire = must_encode(s);
+  CHECK(wire.size() == plain.size() + 8);
+  Message back;
+  REQUIRE(decode(wire, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  CHECK(std::get<ObjectSample>(back).state.rally_round->split());
+  REQUIRE(decode(plain, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.rally_round);
+
+  CHECK(static_cast<int>(DamageCause::rally_miss) == 19);
+  Damage d{0, test::kPlacedId, 1, 0, static_cast<std::uint8_t>(DamageCause::rally_miss), {1.0f, 2.0f, 3.0f}, {}};
+  Bytes out;
+  CHECK(encode(d, out) == Error::bad_value);  // no ball named: refused
+  d.rally = RallyReturn{0x1234u, 2, 7, 1.5f};
+  REQUIRE(decode(must_encode(d), back) == Error::none);
+  CHECK(std::get<Damage>(back) == d);
+}
+
 TEST_CASE("mirror body: type 670, samples channel (off on the session one too), both ways (design-boss-darklink-morpha-0144 B2)") {
   CHECK(static_cast<std::uint16_t>(MessageType::mirror_body) == 670);
   CHECK(type_name(670) == "MIRROR_BODY");
