@@ -2039,3 +2039,20 @@ TEST_CASE("title menu: Use Steam (steam-opt-in-0151): no line is not asked, the 
         CHECK(options.find("relay_room = forest") != std::string::npos);
     }
 }
+
+TEST_CASE("title menu: a switch set before the game started is what hosting from the menu keeps") {
+    const auto launched = [](const std::string& key) -> std::optional<std::string> {
+        if (key == "LICHII_COOP_CHEATS") return "1";
+        return std::nullopt;
+    };
+    const auto file = CoopTitleMenu::WithLaunchSwitches("LICHII_COOP_HUD=0\n", launched);
+    const auto o = CoopTitleMenu::Options::Read("", file, false);
+    CHECK(o.cheats);
+    CHECK_FALSE(o.hud);
+    bool cheats = false;
+    for (const auto& [key, value] : o.Environment()) {
+        if (key == "LICHII_COOP_CHEATS") cheats = value == "1";
+    }
+    CHECK(cheats);
+    CHECK_FALSE(CoopTitleMenu::Options::Read("", "", false).cheats);
+}

@@ -765,6 +765,17 @@ std::vector<std::pair<std::string, std::string>> Options::Environment() const {
     };
 }
 
+std::string WithLaunchSwitches(
+    std::string_view options_ini, const std::function<std::optional<std::string>(const std::string&)>& launched) {
+    std::string o(options_ini);
+    for (const auto& [key, unused] : Options{}.Environment()) {
+        if (const auto value = launched(key); value && !value->empty()) {
+            o = IniSet(o, key == "LICHII_COOP_COLOR" ? "color" : key, *value, false);
+        }
+    }
+    return o;
+}
+
 std::string Options::VoiceMode() const { return voice_ptt ? "ptt" : "open"; }
 
 std::string CoopIniFor(std::string_view coop_ini, std::string_view server, std::string_view name,
