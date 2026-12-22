@@ -2165,6 +2165,10 @@ public:
     std::size_t PlayersNear(const coop::protocol::Vec3& at, std::uint64_t now_us) const;
     // jabu-lifts (#65): where the other players of our scene are, from their fresh samples.
     std::vector<coop::protocol::Vec3> OthersHere(std::uint64_t now_us) const;
+    // The same with each one's player number.
+    std::vector<std::pair<std::uint8_t, coop::protocol::Vec3>> OthersByNumber(std::uint64_t now_us) const;
+    // The enemy whose catch our Link is (he rides it; 0: none): said "held here", so the server runs it in our game.
+    void SetHolder(std::uint64_t address) { holder_ = address; }
     // Native boss sync: each copy's latest owner's boss verbs, by the
     // copy's address (coop_boss_native.h puts them into the game).
     std::vector<std::pair<std::uint64_t, coop::protocol::BossBsa>> BossVerbsIn() const;
@@ -2855,6 +2859,7 @@ private:
     std::uint64_t hatched_count_ = 0;
     std::string scene_;
     std::uint64_t scene_since_ = 0;  // server time of the scene's first walk
+    std::uint64_t holder_ = 0;  // SetHolder
     std::optional<coop::protocol::Vec3> player_;
     struct LinkHit {  // row 230 (NoteOurLinkHit)
         coop::protocol::Vec3 from{};  // the attacker's place

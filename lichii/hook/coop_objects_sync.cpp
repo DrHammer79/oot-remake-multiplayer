@@ -2054,10 +2054,18 @@ std::size_t Sync::PlayersNear(const proto::Vec3& at, std::uint64_t now_us) const
 }
 
 std::vector<proto::Vec3> Sync::OthersHere(std::uint64_t now_us) const {
+    std::vector<proto::Vec3> out;
+    for (const auto& [player, place] : OthersByNumber(now_us)) {
+        out.push_back(place);
+    }
+    return out;
+}
+
+std::vector<std::pair<std::uint8_t, proto::Vec3>> Sync::OthersByNumber(std::uint64_t now_us) const {
     const auto fresh = [now_us](std::uint64_t t) {
         return t <= now_us ? now_us - t < kSceneStaleUs : t - now_us < kSceneStaleUs;
     };
-    std::vector<proto::Vec3> out;
+    std::vector<std::pair<std::uint8_t, proto::Vec3>> out;
     std::lock_guard lock(inbox_mutex_);
     for (const auto& [player, seen] : scenes_) {
         if (player == self_ || player == 0 || !fresh(seen.second) || seen.first != scene_) {
@@ -2065,7 +2073,7 @@ std::vector<proto::Vec3> Sync::OthersHere(std::uint64_t now_us) const {
         }
         const auto place = places_.find(player);
         if (place != places_.end() && fresh(place->second.second)) {
-            out.push_back(place->second.first);
+            out.emplace_back(player, place->second.first);
         }
     }
     return out;
@@ -5469,7 +5477,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // says "held here", and the server hands it to us at once (Session::carry_owner). Flagged targeting alone,
         // it waited out the owner's fight lock (12 s after the owner's own carry or area claim) and the 5 s hand-over
         // cooldown, and every other screen meanwhile showed the owner's Cucco falling through our Link's hands.
-        if (carried && now_seen.contains(address) && !IsBossOrPart(o.name) && !o.fish) {
+        // A Like Like that holds our Link (SetHolder) is the same: its hold, and what frees us, run where the catch is.
+        if ((carried || (holder_ != 0 && address == holder_)) && now_seen.contains(address) && !IsBossOrPart(o.name) &&
+            !o.fish) {
             flags |= proto::object_presence::grabbed_here;
         }
         if (!bound_.contains(address) && OwnLogicEncounter(o.name, scene_)) {

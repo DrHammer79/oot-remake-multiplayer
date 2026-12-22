@@ -4006,6 +4006,7 @@ public:
             }
             return camera && CoopCopyAwake::InView(camera->clip_from_world, at);
         });
+        sync_.SetHolder(HolderOf(r, seen));
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
         CoopObstacleEnd::TheEnder().Want(obstacle_end_on_ ? sync_.EndAsks(server_now_us)
                                                           : std::vector<CoopObstacleEnd::Ask>{},
@@ -6131,6 +6132,7 @@ private:
             brood_.Reset();
             brood_params_.Forget();
             ganon_turn_.Forget();
+            like_hold_.Forget();
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopHvGame::ForgetRaised();
             rogue_spots_.Reset();
@@ -9417,15 +9419,73 @@ private:
                 ganon_turn_.Restore(address, read, write);
             }
         }
+        // A Like Like's hold: longer only while two players who can act are near it (the catch and a friend).
+        const std::vector<std::pair<u8, std::array<float, 3>>> fit = FitPlayers(server_now_us);
+        std::set<u64> holders;
+        for (const Seen& s : seen) {
+            if (s.name != P::kLikeLike || (s.life && s.life->life <= 0)) {
+                continue;
+            }
+            unsigned near = 0;
+            for (const auto& [number, at] : fit) {
+                near += std::hypot(at[0] - s.position[0], at[1] - s.position[1], at[2] - s.position[2]) <=
+                        P::kFriendNearM;
+            }
+            const auto id = sync_.IdOf(s.address);
+            if (near < 2 || !id || !CoopEnhance::ForFight({CoopEnhance::Kind::enemy, id->value}, near).on) {
+                continue;
+            }
+            holders.insert(s.address);
+            if (like_hold_.Set(s.address, P::kHoldKeys.data(), P::kHoldKeys.size(), P::Tuner::Mode::value,
+                               P::kHoldFrames, SteadyNowMs(), read, write) != 0) {
+                LOG_INFO(Core, "coop: like like: a friend is near: holds its catch up to {} s",
+                         static_cast<int>(P::kHoldFrames / 60.0f));
+            }
+        }
+        for (const u64 address : like_hold_.Actors()) {
+            if (!holders.contains(address)) {
+                like_hold_.Restore(address, read, write);
+            }
+        }
+    }
+    // The Like Like our Link is caught in (he rides it, by the game's own Rider); 0: none. Read only with one here.
+    u64 HolderOf(Reader& r, const std::vector<Seen>& seen) {
+        const auto like = [](const Seen& s) { return s.name == CoopBossPieces::kLikeLike; };
+        const auto link = std::any_of(seen.begin(), seen.end(), like) ? OurLinkActor() : std::nullopt;
+        if (!link || *link == 0) {
+            return 0;
+        }
+        ReaderGuest guest(r);
+        const CoopPuppet::RiderNow now = CoopPuppet::ReadRider(guest, *link, 0);
+        const bool held = now.read && now.riding_any && std::any_of(seen.begin(), seen.end(), [&](const Seen& s) {
+                              return like(s) && s.address == now.ridden;
+                          });
+        return held ? now.ridden : 0;
+    }
+    // The players of our scene who can act now, our own Link among them, by number: not one downed, away or gone.
+    std::vector<std::pair<u8, std::array<float, 3>>> FitPlayers(u64 server_now_us) const {
+        std::vector<std::pair<u8, std::array<float, 3>>> out;
+        if (player_ && CoopDbno::OurState() == CoopDbno::State::up) {
+            out.push_back({sync_.Self(), {(*player_)[0], (*player_)[1], (*player_)[2]}});
+        }
+        const u32 unfit = CoopPuppet::UnfightablePlayers();
+        for (const auto& [number, p] : sync_.OthersByNumber(server_now_us)) {
+            if (number >= 32 || (unfit & (1u << number)) == 0) {
+                out.push_back({number, {p[0], p[1], p[2]}});
+            }
+        }
+        return out;
     }
     void PiecesRestore(Core::System& system) {
-        if (!ganon_turn_.Any() || !Ready(system)) {
+        if ((!ganon_turn_.Any() && !like_hold_.Any()) || !Ready(system)) {
             return;
         }
         Reader r(system.ApplicationMemory());
         memory_ = &system.ApplicationMemory();
-        const std::size_t n = ganon_turn_.RestoreAll(
-            [&r](u64 at, void* out, std::size_t size) { return ReaderGuest(r).Read(at, out, size); }, BroodWrite());
+        const CoopBossPieces::Read read = [&r](u64 at, void* out, std::size_t size) {
+            return ReaderGuest(r).Read(at, out, size);
+        };
+        const std::size_t n = ganon_turn_.RestoreAll(read, BroodWrite()) + like_hold_.RestoreAll(read, BroodWrite());
         LOG_INFO(Core, "coop: boss pieces: no session: the game's own values again ({} put back)", n);
     }
     CoopGohmaBrood::Write BroodWrite() {
@@ -12072,6 +12132,7 @@ private:
     CoopGohmaBrood::Brood brood_;           // Queen Gohma's extra eggs in a multiplayer fight
     bool brood_fight_ = false;
     CoopBossPieces::Tuner ganon_turn_;      // his turn speeds, put back after the fight
+    CoopBossPieces::Tuner like_hold_;       // how long a Like Like keeps its catch, while a friend is near
     CoopGohmaBrood::Scaler brood_params_;   // her larvae's speeds and rests, put back after the fight
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.

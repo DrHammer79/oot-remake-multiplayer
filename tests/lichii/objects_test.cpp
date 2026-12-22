@@ -11006,6 +11006,29 @@ TEST_CASE("carry claim: a Cucco our Link lifts is claimed, one its owner carries
     CHECK_FALSE(run("Wait", "Wait"));      // nobody carries it
 }
 
+TEST_CASE("a Like Like that holds our Link is said held here, one that does not is not") {
+    auto run = [](std::uint64_t holder) {
+        Sync sync;
+        sync.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+        Tick(sync, 0, {Acting(0x200, 0x22, 4, 1.0f, "Wait", "Enemy_LikeLike")});
+        const proto::ObjectId id = *sync.IdOf(0x200);
+        Own(sync, id, 2);
+        sync.SetHolder(holder);
+        std::uint8_t flags = 0;
+        for (std::uint64_t t = 10; t <= 1000; t += 66) {
+            sync.Receive(OwnerSample(id, 2, t * kMs, 1.0f, 4, "Wait"));
+            for (const auto& p : All<proto::ObjectPresent>(
+                     Tick(sync, t * kMs, {Acting(0x200, 0x22, 4, 1.0f, "Wait", "Enemy_LikeLike")}))) {
+                flags = p.objects[0].flags;
+            }
+        }
+        return (flags & proto::object_presence::grabbed_here) != 0;
+    };
+    CHECK(run(0x200));
+    CHECK_FALSE(run(0));
+    CHECK_FALSE(run(0x300));  // another one holds us
+}
+
 TEST_CASE("carry claim: child Ruto our Link carries is ours, the owner's Crouch stays off her (row 304, #64)") {
     // Shared Ruto owned by P2. `ours`: our copy's own AS command; `theirs`: the owner's in its samples.
     auto run = [](const std::string& ours, const std::string& theirs) {

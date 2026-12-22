@@ -371,6 +371,16 @@ own death. Dark Link runs his own AI in each game (the mirror), so two co-op cas
   Session only (solo and co-op idle never), with the boss cutscenes off too, never in a Trial run.
 - The way out of a rematch stays the game's own: the museum's Navi talk, which gives the own pouch back.
 
+### A Like Like's hold in co-op
+
+- **Freeing a friend:** any player's hit on it lets its catch go, the game's own way. The game whose Link it holds says
+  "held here" (`object_presence::grabbed_here`, as for a carried Cucco), so the server runs it in that game at once.
+- **It holds longer only while a friend is near (multiplayer Enhancement option):** with two players who can act
+  within 30 m of it (not downed, away or gone), `GachaInputFrame` on its own `Enemy_LikeLike.action.BasicAttack.module`
+  board is 480 frames (8 s) instead of 330 (5.5 s). It lets go by itself then. The game reads the time as a hold
+  starts, so a hold that has begun keeps its time when the friend leaves. Otherwise the game's own value
+  (`coop_boss_pieces.h`; tests: `tests/lichii/boss_pieces_test.cpp`, `objects_test.cpp`).
+
 ## Whole-game survey (2026-11-21): every enemy, room event and push puzzle
 
 Three surveys of the romfs (every map, actor pack and event flow) for places tonight's fixes apply. Applied without
