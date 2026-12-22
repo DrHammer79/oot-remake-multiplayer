@@ -362,6 +362,41 @@ TEST_CASE("rogue pick: the party's pause is on while any player picks, off once 
     CHECK(pp.Step(false, true, 4000 + pk::PartyPause::kOthersMostMs));         // a new stretch counts again
 }
 
+// ---- fix-trial-party-pause-and-card-0153: which picks of mine hold the party's world ----
+TEST_CASE("rogue pick: a pick that waits under a menu holds nobody, and does from the menu's end, open or not") {
+    namespace lv = CoopRogueLevel;
+    pk::Picker p;
+    p.Queue(Three(2));
+    p.Step(1000, false, true);   // (the inventory is up as the level comes)
+    CHECK_FALSE(lv::Choosing(p.Open(), p.Waiting(), 0, true));
+    CHECK_FALSE(lv::Choosing(p.Open(), p.Waiting(), 3, true));   // (more levels owed: the same)
+    p.Step(9000, false, false);  // (the menu is left: it opens)
+    REQUIRE(p.Open());
+    CHECK(lv::Choosing(p.Open(), p.Waiting(), 0, false));
+    p.Step(9100, false, true);   // (an event over the open pick: it still counts)
+    REQUIRE(p.Open());
+    CHECK(lv::Choosing(p.Open(), p.Waiting(), 0, true));
+}
+
+TEST_CASE("rogue pick: no frame runs between two picks when the timer ends the first with a level still owed") {
+    namespace lv = CoopRogueLevel;
+    pk::Picker p;
+    std::size_t owed = 2;        // (the glue queues one owed level a step, once the picker is empty)
+    int took = 0;
+    bool all = true;
+    for (std::uint64_t now = 1000; took < 2; now += 16) {
+        REQUIRE(now < 1000 + 3 * pk::kSessionMs);
+        if (owed > 0 && !p.Open() && p.Waiting() == 0) {
+            p.Queue(Three(static_cast<int>(4 - owed)));
+            --owed;
+        }
+        if (p.Step(now, false, false)) ++took;
+        if (took < 2) all = all && lv::Choosing(p.Open(), p.Waiting(), owed, false);
+    }
+    CHECK(all);
+    CHECK_FALSE(lv::Choosing(p.Open(), p.Waiting(), owed, false));   // (every level answered: the world runs)
+}
+
 // ---- owner-trial-pick-while-downed-0152: downed or watching, the pick is still mine ----
 namespace {
 
