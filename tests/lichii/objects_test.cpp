@@ -30,6 +30,7 @@
 #include "coop_gold_mode.h"
 #include "coop_guard.h"
 #include "coop_kill_gate.h"
+#include "coop_kill_owed.h"
 #include "coop_hold.h"
 #include "coop_objects_sync.h"
 #include "coop_rogue_items_owner.h"
@@ -15298,4 +15299,141 @@ TEST_CASE("objects: an area ability on a copy asks its owner's game for the cond
         CHECK(due[0].player == 2);
         CHECK(due[0].actor == 0x100);
     }
+}
+
+// ---- fix-kill-credit-sent-once-0153: a kill that is another player's is owed until their game has it ----
+
+namespace {
+
+// The game of the player a kill is owed to: coop_form_copies_game.cpp's rules, its counter a number.
+struct KillTaker {
+    CoopKillOwed::Taken taken;
+    int counter = 0;
+    bool in_play = true;
+    void Get(const proto::KillCredit&) {
+        if (!in_play) return;
+        ++counter;
+        taken.Counted(kBoss);
+    }
+    std::optional<proto::KillOwed> Get(const proto::KillOwed& owed) {
+        if (!in_play || !taken.Take(owed, [&] { ++counter; return true; })) return std::nullopt;
+        return proto::KillOwed{2, 1, owed.stream, owed.seq, true, owed.enemy};
+    }
+    static constexpr const char* kBoss = "Enemy_MiddleBoss_IronKnuckle_Nabooru";
+};
+
+struct KillOwer {
+    CoopKillOwed::Ledger ledger{77};
+    Sync sync;
+    KillOwer() {
+        ledger.Session({{2, "Zelda"}}, 5);
+        sync.credit_kills = true;
+        sync.credit_self = [](const std::string&) {};
+        sync.owe_kill = [this](const proto::KillCredit& c) { return ledger.Note(c, true, 0); };
+    }
+    // Player 2 lands the last hit on our kept-dead boss: the KILL_CREDIT and the KILL_OWED right after it.
+    std::pair<proto::KillCredit, proto::KillOwed> Kill() {
+        Tick(sync, 0, {Enemy(0x100, 0x11, 3, 0.0f, KillTaker::kBoss)});
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, 1);
+        sync.Receive(Hit(id, 2, 5));
+        const auto step = Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 3, 0.0f, KillTaker::kBoss)});
+        for (std::size_t i = 0; i + 1 < step.send.size(); ++i) {
+            const auto* credit = std::get_if<proto::KillCredit>(&step.send[i]);
+            const auto* owed = std::get_if<proto::KillOwed>(&step.send[i + 1]);
+            if (credit && owed) return {*credit, *owed};
+        }
+        FAIL("no KILL_CREDIT with its KILL_OWED right after it");
+        return {};
+    }
+};
+
+}  // namespace
+
+TEST_CASE("kill owed: a shared kill whose first messages are lost is counted once after the player's rejoin") {
+    KillOwer a;
+    KillTaker b;
+    a.Kill();  // both lost with the link
+    CHECK(b.counter == 0);
+    a.ledger.Session({{3, "Saria"}}, 5);  // B timed out
+    CHECK(a.ledger.Due(1'000'000).empty());  // waited for, however long
+    a.ledger.Session({{3, "Saria"}, {4, "Zelda"}}, 5);  // back, with another number
+    auto due = a.ledger.Due(1'000'001);
+    REQUIRE(due.size() == 1);
+    CHECK(due[0].to == 4);
+    b.in_play = false;  // its game was started again: still at the title
+    CHECK_FALSE(b.Get(due[0]));
+    CHECK(b.counter == 0);
+    b.in_play = true;
+    due = a.ledger.Due(1'005'001);
+    REQUIRE(due.size() == 1);
+    const auto answer = b.Get(due[0]);
+    REQUIRE(answer);
+    CHECK(b.counter == 1);
+    CHECK(b.Get(due[0]));  // the answer was lost: asked again, answered again, not counted again
+    CHECK(b.counter == 1);
+    CHECK(a.ledger.Settled(*answer));
+    CHECK(a.ledger.Size() == 0);
+    CHECK(a.ledger.Due(9'000'000).empty());
+}
+
+TEST_CASE("kill owed: whichever of the two messages come, and however often, the kill counts once") {
+    for (const bool credit_comes : {true, false}) {
+        for (const bool first_comes : {true, false}) {
+            CAPTURE(credit_comes);
+            CAPTURE(first_comes);
+            KillOwer a;
+            KillTaker b;
+            const auto [credit, owed] = a.Kill();
+            if (credit_comes) b.Get(credit);
+            if (first_comes) b.Get(owed);
+            const auto again = a.ledger.Due(CoopKillOwed::Ledger::kAgainMs);
+            REQUIRE(again.size() == 1);
+            CHECK(again[0] == owed);
+            CHECK(b.Get(again[0]));
+            CHECK(b.counter == 1);
+        }
+    }
+}
+
+TEST_CASE("kill owed: two kills of one kind, the first lost, are two") {
+    CoopKillOwed::Ledger a(77);
+    a.Session({{2, "Zelda"}}, 5);
+    KillTaker b;
+    const proto::KillCredit credit{0, 2, KillTaker::kBoss};
+    const auto first = a.Note(credit, false, 0);
+    const auto second = a.Note(credit, false, 0);
+    REQUIRE(first);
+    REQUIRE(second);
+    b.Get(credit);  // the second kill's; the first's again comes between the two
+    b.Get(*first);
+    b.Get(*second);
+    CHECK(b.counter == 2);
+}
+
+TEST_CASE("kill owed: waits grow to a minute, a rename is followed, another room owes nothing, a full list keeps bosses") {
+    using CoopKillOwed::Ledger;
+    Ledger a(77);
+    const proto::KillCredit credit{0, 2, "Enemy_Stalchild"};
+    CHECK_FALSE(a.Note(credit, false, 0));  // nobody we know
+    a.Session({{2, "Zelda"}}, 5);
+    CHECK(a.Note(credit, false, 0));
+    std::vector<std::uint64_t> sent;
+    for (std::uint64_t ms = 0; ms <= 200'000; ms += 1'000) {
+        if (!a.Due(ms).empty()) sent.push_back(ms);
+    }
+    CHECK(sent == std::vector<std::uint64_t>{5'000, 10'000, 20'000, 40'000, 80'000, 140'000, 200'000});
+    a.Renamed("Zelda", "Sheik");
+    a.Session({{2, "Sheik"}}, 5);
+    CHECK(a.Due(260'000).size() == 1);
+    CHECK_FALSE(a.Settled(proto::KillOwed{2, 1, 78, 1, true, "Enemy_Stalchild"}));  // another game run's
+    a.Session({{2, "Sheik"}}, 0);  // the room not known yet, just after a rejoin
+    CHECK(a.Size() == 1);
+    a.Session({{2, "Sheik"}}, 6);
+    CHECK(a.Size() == 0);
+
+    CHECK(a.Note(credit, true, 0));  // a boss
+    for (std::size_t i = 0; i < Ledger::kMost + 5; ++i) a.Note(credit, false, 0);
+    CHECK(a.Size() == Ledger::kMost);
+    CHECK(a.Due(5'000).front().seq == 2);  // the boss's (the second kill noted) is still owed
 }
