@@ -138,12 +138,14 @@ TEST_CASE("boss rally: the final volley waits for every player, one goes down in
     CHECK_FALSE(r.Hold(kBoss, 2, 1000));
     CHECK(r.Returned(kBoss, 2, 1000));
     CHECK(r.StillToReturn(kBoss, three) == three);
-    // What one down may take: the final volley. Only its own returns count; our Link last.
+    // What one down may take: the final volley. Only its own returns count; the ball in our game is ours.
     r.Life(kBoss, 14);
-    CHECK(r.StillToReturn(kBoss, three) == Players{2, 3});
+    CHECK(r.Split(kBoss));
+    CHECK(r.StillToReturn(kBoss, three) == Players{0});
     CHECK(r.Hold(kBoss, 2, 1100));
     CHECK(r.Returned(kBoss, 2, 1100));
-    CHECK(r.StillToReturn(kBoss, three) == Players{3});
+    CHECK(r.StillToReturn(kBoss, three) == Players{0});
+    CHECK(r.StillToReturn(kBoss, Players{2, 3}) == Players{2, 3});  // (our Link is down)
     CHECK(r.Hold(kBoss, 2, 1110));  // (he sends another one back: still held)
     // Our Link hits P3's ball: held too.
     CHECK(r.Hold(kBoss, 0, 1110));
@@ -155,7 +157,6 @@ TEST_CASE("boss rally: the final volley waits for every player, one goes down in
     r.Fit(kBoss, three);
     CHECK(r.Hold(kBoss, 0, 1130));
     CHECK_FALSE(r.See(kBoss, 1130 + CoopBossRally::kLockKeepMs).locked);
-    CHECK(r.StillToReturn(kBoss, three) == Players{3});
     CHECK(r.Returned(kBoss, 0, 2700));
     CHECK_FALSE(r.Hold(kBoss, 3, 2710));  // the last one
     CHECK(r.Returned(kBoss, 3, 2710));
@@ -170,28 +171,75 @@ TEST_CASE("boss rally: the final volley waits for every player, one goes down in
     CHECK(r.StillToReturn(kBoss, Players{0}) == Players{0});
 }
 
-TEST_CASE("boss rally: a hand-over in the final volley keeps who has returned a ball") {
+TEST_CASE("boss rally: handed over with balls in flight, the round starts again, a completed one stays completed") {
     using Players = std::vector<std::uint8_t>;
-    Rally old_owner;  // P1's game
-    old_owner.See(kBoss, 1000);
-    old_owner.Life(kBoss, 12);
-    CHECK_FALSE(old_owner.DoneMask(kBoss, 1));
-    old_owner.Returned(kBoss, 0, 1000);
-    old_owner.Returned(kBoss, 3, 1100);
-    const auto mask = old_owner.DoneMask(kBoss, 1);
-    REQUIRE(mask);
-    CHECK(*mask == 0b101);
-    Rally next;  // P3's game: its own Link is 0 there
-    next.Handed(kBoss, *mask, 3);
-    next.See(kBoss, 9000);
-    next.Life(kBoss, 12);
-    next.Fit(kBoss, Players{0, 1, 2});
-    CHECK(next.StillToReturn(kBoss, Players{0, 1, 2}) == Players{2});
-    CHECK(next.Hold(kBoss, 0, 9000));
-    CHECK_FALSE(next.Hold(kBoss, 2, 9000));
-    CHECK(next.DoneMask(kBoss, 3) == mask);
-    next.Handed(kBoss, 0, 3);  // (the owner's count is empty again)
-    CHECK_FALSE(next.DoneMask(kBoss, 3));
+    for (const bool all : {false, true}) {
+        CAPTURE(all);
+        Rally old_owner;  // P1's game, three players
+        old_owner.See(kBoss, 1000);
+        old_owner.Life(kBoss, 12);
+        old_owner.Fit(kBoss, Players{0, 2, 3}, 1000);
+        old_owner.Launched(kBoss);
+        CHECK(old_owner.RoundMask(kBoss, 1) == 0b111);
+        CHECK_FALSE(old_owner.DoneMask(kBoss, 1));
+        old_owner.Returned(kBoss, 0, 1000);
+        old_owner.Returned(kBoss, 3, 1100);
+        if (all) old_owner.Returned(kBoss, 2, 1200);
+        const auto mask = old_owner.DoneMask(kBoss, 1);
+        REQUIRE(mask);
+        CHECK(*mask == (all ? 0b111 : 0b101));
+        Rally next;  // P3's game: its own Link is 0 there; P2's ball is still in the air
+        next.Handed(kBoss, *mask, 3, old_owner.RoundMask(kBoss, 1), old_owner.Again(kBoss));
+        next.See(kBoss, 9000);
+        next.Life(kBoss, 12);
+        next.Fit(kBoss, Players{0, 1, 2}, 9000);
+        CHECK(next.Passed(kBoss) == all);
+        CHECK(next.Again(kBoss) == 1);  // the old owner's balls end in every game
+        if (all) continue;
+        CHECK_FALSE(next.DoneMask(kBoss, 3));
+        CHECK_FALSE(next.Missed(kBoss, 2));  // the old ball's: no round of ours runs
+        next.Launched(kBoss);
+        for (const std::uint8_t player : {2, 0, 1}) {
+            CHECK_FALSE(next.Passed(kBoss));
+            next.Returned(kBoss, player, 9500);
+        }
+        CHECK(next.Passed(kBoss));
+    }
+}
+
+TEST_CASE("boss rally: the last missing player leaves with a ball in flight") {
+    using Players = std::vector<std::uint8_t>;
+    Rally r;
+    r.See(kBoss, 1000);
+    r.Life(kBoss, 12);
+    r.Fit(kBoss, Players{0, 2, 3}, 1000);
+    r.Launched(kBoss);
+    r.Returned(kBoss, 0, 1100);
+    r.Returned(kBoss, 2, 1200);
+    r.Fit(kBoss, Players{0, 2}, 2000);
+    CHECK_FALSE(r.Passed(kBoss));  // (their miss may be on its way)
+    r.Fit(kBoss, Players{0, 2}, 2000 + CoopBossRally::kLeftMs);
+    CHECK(r.Passed(kBoss));
+    auto events = r.TakeEvents();
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].complete);
+    CHECK_FALSE(events[0].flies);
+    // Hit by the ball and down by it: the miss comes first, everyone again.
+    r.Launched(kBoss);
+    r.Returned(kBoss, 2, 5000);
+    r.Fit(kBoss, Players{0, 2}, 5100);
+    r.Fit(kBoss, Players{2}, 5200);
+    CHECK(r.Missed(kBoss, 0));
+    r.Fit(kBoss, Players{2}, 9000);
+    CHECK_FALSE(r.Passed(kBoss));
+    // Everyone of the round is gone and nobody has returned one: a new round for who came up since.
+    r.TakeEvents();
+    r.Launched(kBoss);
+    r.Fit(kBoss, Players{3}, 10000);
+    r.Fit(kBoss, Players{3}, 10000 + CoopBossRally::kLeftMs);
+    events = r.TakeEvents();
+    REQUIRE(events.size() == 1);
+    CHECK_FALSE(events[0].complete);
 }
 
 TEST_CASE("boss rally: a Villain is never the ball's target and never waited for, our own Link too") {
@@ -270,7 +318,6 @@ TEST_CASE("boss rally: a held return the game did not end is not counted") {
     CHECK_FALSE(r.Hold(kBoss, 0, 1010));
     r.NotHeld(kBoss, 2);
     CHECK(r.Hold(kBoss, 0, 1020));  // P2 is missing again: our Link's return does not bring him down
-    CHECK(r.StillToReturn(kBoss, two) == Players{2});
     // An earlier ball of P2's that did end still counts.
     CHECK(r.Returned(kBoss, 2, 1100));
     CHECK(r.Returned(kBoss, 2, 1200));
@@ -313,7 +360,11 @@ TEST_CASE("boss rally: one miss in the final volley and everyone returns one aga
     CHECK_FALSE(r.Missed(kBoss, 3));  // theirs is back already
     CHECK_FALSE(r.Hold(kBoss, 2, 1300));
     CHECK(r.Missed(kBoss, 2));
-    CHECK(r.StillToReturn(kBoss, three) == Players{2, 3});  // (our Link last)
+    CHECK_FALSE(r.Missed(kBoss, 3));  // the same round's second miss: started again already
+    CHECK(r.Again(kBoss) == 1);
+    const auto again = r.TakeEvents();
+    REQUIRE(again.size() == 1);
+    CHECK_FALSE(again[0].complete);
     CHECK_FALSE(r.Passed(kBoss));
     // The new round, in another order.
     r.See(kBoss, 9000);
@@ -328,6 +379,12 @@ TEST_CASE("boss rally: one miss in the final volley and everyone returns one aga
     r.Returned(kBoss, 3, 9400);
     CHECK(r.Passed(kBoss));
     CHECK_FALSE(r.Missed(kBoss, 2));  // completed: nothing starts again
+    const auto over = r.TakeEvents();
+    REQUIRE(over.size() == 1);
+    CHECK(over[0].complete);
+    CHECK(over[0].last == 3);
+    CHECK_FALSE(over[0].flies);  // P3's ball flew in P3's game: one is made here
+    CHECK_FALSE(r.Split(kBoss));
 }
 
 TEST_CASE("boss rally: who is revived in a round is waited for from the next ball on") {
