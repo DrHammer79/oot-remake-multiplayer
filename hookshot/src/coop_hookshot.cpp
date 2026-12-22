@@ -47,6 +47,7 @@
 #include "common/logging.h"
 #include "coop_callers.h"
 #include "coop_camera.h"
+#include "coop_enemy_base.h"
 #include "coop_enemy_forms.h"
 #include "coop_cheats.h"
 #include "coop_core_switches.h"
@@ -152,7 +153,6 @@
 #include "coop_teleport_game.h"
 #include "coop_testinput.h"
 #include "coop_maps.h"
-#include "coop_ngplus.h"
 #include "coop_live_events.h"
 #include "coop_objects_sync.h"
 #include "coop_off_frame.h"
@@ -1102,7 +1102,9 @@ void LogBossNative() {
         c.own_start_reasks == said.own_start_reasks && c.made_ours_own_other == said.made_ours_own_other &&
         c.owner_repeats == said.owner_repeats && c.owner_repeat_left == said.owner_repeat_left &&
         c.early_asks_learnt == said.early_asks_learnt && c.heal_asks == said.heal_asks &&
-        c.heal_given_up == said.heal_given_up) {
+        c.heal_given_up == said.heal_given_up && c.lod_asks_ours == said.lod_asks_ours &&
+        c.lod_asks_copy == said.lod_asks_copy && c.lod_moves_dropped == said.lod_moves_dropped &&
+        c.wake_lod_asks == said.wake_lod_asks) {
         return;
     }
     said_ms = now;
@@ -1119,7 +1121,8 @@ void LogBossNative() {
                    "variation), {} owner's repeats left out; owner's variations kept {} (plug names read {}, not read {}); "
                    "own starts held {} (asked again {}, {} reached the cap, {} met the owner's move), {} made ours "
                    "with its own AI in another move; {} owner's repeats not sent, {} left out by a copy, {} early asks "
-                   "learnt, {} moves asked again (not taken; {} given up)",
+                   "learnt, {} moves asked again (not taken; {} given up); far-distance moves left to each game: {} "
+                   "ours not sent, {} of copies, {} of an owner not put in, {} owner's moves asked again after one",
              c.owner_brain, c.owner_action, c.plug_actions, c.copy_skipped, c.brain_applied, c.action_applied,
              c.action_waiting, c.action_no_node, c.action_slot_busy, c.action_busy_again, c.copy_own_run, c.copy_own_late, c.copy_shot_hits, c.copy_own_stuns, c.made_ours_late, c.copy_hits_to_owner, c.event_left_running, c.minions_stopped, c.copy_life_held,
              c.copy_killed, c.copy_finished, c.plain_wants, c.plain_deaths, c.body_deaths, c.brain_came,
@@ -1127,7 +1130,7 @@ void LogBossNative() {
              c.variant_node_moved, c.variant_node_conflict, c.copy_own_move, c.own_move_renamed, c.owner_move_left, c.owner_variants, g_plug_read.load(),
              g_plug_unread.load(), c.own_starts_held, c.own_start_reasks, c.own_start_holds_capped,
              c.own_start_holds_met, c.made_ours_own_other, c.owner_repeats, c.owner_repeat_left, c.early_asks_learnt,
-             c.heal_asks, c.heal_given_up);
+             c.heal_asks, c.heal_given_up, c.lod_asks_ours, c.lod_asks_copy, c.lod_moves_dropped, c.wake_lod_asks);
 }
 
 // design-150-darklink-mirror-0141 (phase 1 proof line, NP1/NP2/NP5): every 10 s while a mirror boss's counts move.
@@ -1979,7 +1982,6 @@ CoopHostMenu::Menu& HostMenu() {
             CoopLobby::Forget();  // the Lobby tab shows nobody once co-op is left (lobby-state-b)
         };
         h.client_id = [] { return CoopTitle::ClientId(); };
-        h.ngplus_level = [] { return CoopNgPlus::Level(); };  // (Navi) New Game+ for our server
         h.password_changed = [](const std::string& password) { CoopHook::SetJoinPassword(password); };
         h.steam_helper = [] { return CoopSteamLink::HelperFile(); };   // (design-steam-relay-0144)
         h.log = [](const std::string& line) { LOG_INFO(Core, "{}", line); };
@@ -3815,6 +3817,11 @@ bool Start(const HosCoopApi* api) {
     if (Env("LICHII_COOP_ONE_TIME_KEYS").empty()) {
         CoopFiles::SetEnv("LICHII_COOP_ONE_TIME_KEYS",
                           CoopFiles::Utf8Path(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()) / CoopPickups::kOneTimeFile));
+    }
+    // design-enhanced-enemies-shared 5: the custom enemies' bases, listed beside the mods the same way (enemy_bases).
+    if (Env(CoopEnemyBase::kEnv).empty()) {
+        CoopFiles::SetEnv(CoopEnemyBase::kEnv,
+                          CoopFiles::Utf8Path(CoopProfileMods::LoaderModsDir(CoopRuntime::GameDir()) / CoopEnemyBase::kFile));
     }
     // fix-local-coop-profile-files-0141 (row 543): what this game's start merge said (each v4 profile's game runs its
     // own: coop_start_merge.h), for the hook's refusal lines when the list or our Link's LiftableRef is missing.

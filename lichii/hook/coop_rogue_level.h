@@ -183,6 +183,13 @@ struct Picks {
     int Level(std::uint8_t id) const;   // 0: not owned
     bool operator==(const Picks&) const = default;
 };
+// fix-trial-party-pause-and-card-0153: whether my picks hold the party's world (Picks::choosing, PartyPause's 'mine').
+// An open pick always does. One still to open (waiting in the picker, or a level still owed: the next opens kGapMs after
+// the last, and the party must not run between) does only while this game can open it: `held` (the game's menu, the talk
+// window, the swap strip, an event, a load, or no pick screen in this game) opens nothing, and nobody waits for it.
+inline bool Choosing(bool open, std::size_t waiting, std::size_t owed, bool held) {
+    return open || (!held && (waiting > 0 || owed > 0));
+}
 std::vector<std::uint8_t> PackPicks(const Picks& p);   // rows past kMaxPickRows are left out
 // Nothing: empty (the cleared value), short, odd, version 0. A newer version is read by its known fields.
 std::optional<Picks> UnpackPicks(std::span<const std::uint8_t> b);

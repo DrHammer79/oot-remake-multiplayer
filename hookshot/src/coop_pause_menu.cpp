@@ -1634,6 +1634,11 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         {   // (Navi) New Game+ (coop_ngplus.h)
             const std::string hearts = std::to_string(ngplus_hearts_ / 4) + (ngplus_hearts_ % 4 ? "+" : "");
+            // whose level counts in the game we are in (coop_ngplus.h Where)
+            const bool joined = session_.state == Session::State::kJoined && !session_.host_now;
+            const std::string counts = !joined            ? "In a game you host your level counts for everyone."
+                                       : session_.no_host ? "This server has no host: your level does not count here."
+                                                          : "Here the host's level counts, not yours.";
             out.push_back({Choice("New Game+", ngplus_unlocked_ == 0 ? std::string("Locked: beat Ganon")
                                                : ngplus_level_ == 0  ? std::string("Off")
                                                                      : "NG+ " + std::to_string(ngplus_level_)),
@@ -1643,7 +1648,7 @@ std::vector<Menu::Line> Menu::Lines() const {
                                : "Start a new file with this on: you keep your " + hearts +
                                      " hearts, and enemies and bosses get 50% more life and 25% more damage for each "
                                      "level (up to NG+ " + std::to_string(ngplus_unlocked_) +
-                                     " now). In a game you host your level counts for everyone. Off: the game as it is."});
+                                     " now). " + counts + " Off: the game as it is."});
         }
         out.push_back({Choice("Saves", mp_saves_ ? "Multiplayer" : "Solo"), Act::kSaveSet,   // (Navi)
                        "Solo: your own saves. Multiplayer: a separate set of saves for playing together (made from "

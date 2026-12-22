@@ -1822,11 +1822,10 @@ Difficulty Session::difficulty() const {
   d.auto_scale = difficulty_.auto_scale;
   d.preset = difficulty_.preset;
   d.custom = difficulty_.custom;
-  d.values = ngplus_difficulty(difficulty_in_force(difficulty_, scaled_players()), ngplus_);
+  d.values = ngplus_difficulty(difficulty_in_force(difficulty_, scaled_players()), ngplus_now());
   return d;
 }
 
-// (Navi) New Game+: the host's level, told to everyone in the session at once.
 void Session::set_join_password(std::string password) {
   // Each player keeps the password its game knows, for its rejoin claim only: those who dropped and may still be trying
   // (a leave or a kick is not in departed_), then those in, so with too many the players in keep theirs.
@@ -1870,17 +1869,6 @@ void Session::forget_dropped_passwords(const Connection& c, bool kicked) {
     forget_old_password(d.token);
     if (d.shown_token) forget_old_password(*d.shown_token);
   }
-}
-
-void Session::set_ngplus(std::uint8_t level) {
-  if (level > kMaxNgPlus) level = kMaxNgPlus;
-  if (level == ngplus_) return;
-  ngplus_ = level;
-  tell_boss_difficulty();
-  const Difficulty now = difficulty();
-  log("New Game+ " + std::to_string(level) + ": life " + std::to_string(now.values.hp_pct) + "%, damage " +
-      std::to_string(now.values.damage_pct) + "%, bosses life " + std::to_string(now.values.boss_hp_pct) + "%");
-  tell_difficulty_all();
 }
 
 void Session::tell_difficulty_all() {
@@ -1970,7 +1958,7 @@ void Session::tell_boss_difficulty() {
     BossDifficulty now;
     if (c.boss_room) {
       if (const auto fight = boss_fights_.find(*c.boss_room); fight != boss_fights_.end()) {
-        const DifficultyValues v = ngplus_difficulty(difficulty_in_force(difficulty_, fight->second), ngplus_);
+        const DifficultyValues v = ngplus_difficulty(difficulty_in_force(difficulty_, fight->second), ngplus_now());
         now = {static_cast<std::uint8_t>(fight->second), v.boss_hp_pct, v.boss_damage_pct};
       }
     }
@@ -2160,7 +2148,7 @@ const std::vector<std::uint8_t>* mod_data_value(const ModDataValues& values, con
 }  // namespace
 
 // MOD_DATA (protocol 18, issue 250; docs/protocol.md "Mods"): a player's own values, by mod id and key. Kept per
-// player (forgotten when it leaves), relayed when they change, given to joiners; the bytes are never read.
+// player (forgotten when it leaves), relayed when they change, given to joiners; the bytes are never read, but for co-op's own "trial_run" and "ngplus" of the host.
 //
 // The send budget never loses a value: a game marks what it sent as the server's and does not send it again, so a
 // change over the budget (sends bunched by a stall, a relay hiccup or ENet resends) is kept like any other and its
@@ -2196,6 +2184,11 @@ void Session::on_mod_data(ConnectionId id, Connection& c, ModData& data, std::ui
     } else {
       key->second = data.value;
     }
+  }
+  if (data.mod_id == "coop" && data.key == "ngplus" && hosts_rules(id)) {  // (Navi) New Game+: the host's level moved
+    log_ngplus();
+    tell_boss_difficulty();
+    tell_difficulty_all();
   }
   std::pair<std::string, std::string> held{data.mod_id, data.key};
   const auto waiting = std::find(c.mod_data_held.begin(), c.mod_data_held.end(), held);
@@ -7226,6 +7219,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     session_game_build_.clear();
     session_release_.clear();
     set_host(std::nullopt);
+    ngplus_logged_ = 0;
     pvp_ = config_.pvp;
     pvp_set_by_ = 0;
     party_wait_ = config_.party_wait;
@@ -7300,6 +7294,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     recheck_world_waits(now_us);
   }
   if (player_count() > 0) {
+    if (was_host) log_ngplus();   // (the next host's own level counts from here)
     tell_difficulty_change(id);
     tell_boss_difficulty();
   }
@@ -8160,6 +8155,24 @@ bool Session::trial_run_on() const {
   if (config_.dedicated || !host_) return false;
   const auto host = connections_.find(*host_);
   return host != connections_.end() && on(host->second);
+}
+
+// (Navi) New Game+: the level of the player with the host's powers (hosts_rules), as its game says it.
+std::uint8_t Session::ngplus_now() const {
+  if (!host_ || !hosts_rules(*host_)) return 0;
+  const auto host = connections_.find(*host_);
+  if (host == connections_.end()) return 0;
+  const auto* level = mod_data_value(host->second.mod_data, "coop", "ngplus");
+  return level != nullptr && level->size() == 1 ? std::min(level->front(), kMaxNgPlus) : std::uint8_t{0};
+}
+
+void Session::log_ngplus() {
+  const std::uint8_t level = ngplus_now();
+  if (level == ngplus_logged_) return;
+  ngplus_logged_ = level;
+  const Difficulty now = difficulty();
+  log("New Game+ " + std::to_string(level) + ": life " + std::to_string(now.values.hp_pct) + "%, damage " +
+      std::to_string(now.values.damage_pct) + "%, bosses life " + std::to_string(now.values.boss_hp_pct) + "%");
 }
 
 bool Session::spawn_allowed(Connection& c, const ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
