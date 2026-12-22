@@ -364,6 +364,7 @@ struct Glue {
         // LICHII_COOP_BOSS_DOOR_STARTER=door.
         door_by_door = Env("LICHII_COOP_BOSS_DOOR_STARTER") == "door";
         scenes.SetDoorEntry(Env("LICHII_COOP_BOSS_DOOR") != "0", door_by_door ? "door" : "link");
+        scenes.SetGanonCatchUp(CoopCoreSwitches::GanonCatchUp());  // design-final-intro-late-0153
         // build-boss-rooms-0144: a room off (the design's per-room fallback): LICHII_COOP_BOSS_DOOR_OFF=ForestTemple,...
         CoopBossDoor::SetRoomsOff(CoopBossDoor::RoomsOffOf(Env("LICHII_COOP_BOSS_DOOR_OFF")));
         if (on) {
@@ -734,6 +735,11 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         if (sb->room != nullptr) {
             here.boss_made = CoopObjects::LastBossAlive(sb->appear);  // row 361
             here.boss_gone = CoopObjects::LastBossGone(sb->appear);
+        } else if (!sb->later.empty()) {
+            // design-final-intro-late-0153: which of Ganon's halves stands here now. Not LastBossAlive: his first half
+            // is deleted at 1 % life, and a boss deleted alive reads alive for the rest of the scene.
+            here.boss_later = CoopObjects::LastBossOnWalk(sb->later);
+            here.boss_made = !*here.boss_later && CoopObjects::LastBossOnWalk(sb->bodies);
         }
     }
     // fix-boss-end-hold-0144: which rows' boss is on our walk, wherever we are (a stage too).

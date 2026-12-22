@@ -518,6 +518,9 @@ bool BossReadDead(const std::vector<Seen>& walk, std::span<const std::string_vie
 // this scene deleted since (or none read). BossAliveKept says "alive" for a boss removed alive (no death); this says he
 // is not there, so his room has to make him again. A body the game only took off its list (no delete) is not gone.
 bool BossGone(const std::vector<Seen>& walk, std::span<const std::string_view> bodies, const BossLives& last);
+// design-final-intro-late-0153: whether a body of that name (exact) is on this walk, whatever its life: he stands here
+// now. Not BossAliveKept: Ganon's first half, deleted at 1 % life, reads alive there for the rest of the scene.
+bool BossOnWalk(const std::vector<Seen>& walk, std::span<const std::string_view> bodies);
 
 // boss-copy-b: whether a boss is still in its pre-battle phase in one walk,
 // from its body actors' own animation (AS slot 0): Gohma's `Sleep` and

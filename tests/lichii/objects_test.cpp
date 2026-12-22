@@ -6806,6 +6806,9 @@ TEST_CASE("objects: a boss off the walk reads by its last life and its delete re
     CHECK_FALSE(CoopObjects::BossGone({}, kGanon, last));  // (away: his body is still our game's)
     CoopObjects::NoteBossRemoved(0x900, last);
     CHECK(BossAliveKept({}, kGanon, last) == std::optional<bool>(true));
+    // design-final-intro-late-0153: ... but he does not stand here (Ganon's first half, deleted at 1 % life).
+    CHECK_FALSE(CoopObjects::BossOnWalk({}, kGanon));
+    CHECK(CoopObjects::BossOnWalk({boss}, kGanon));
     CHECK(CoopObjects::BossGone({}, kGanon, last));  // (no body of him left: his room makes him again)
     // Back on the walk (a new reading): as read.
     CoopObjects::NoteBossLives({boss}, last);
