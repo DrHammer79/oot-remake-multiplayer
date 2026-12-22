@@ -68,9 +68,14 @@ constexpr bool FiresInForm(const Row& row) {
            row.block == CoopRogueArsenal::Block::area;
 }
 
+// fix-trial-perks-while-downed-0153: is our Link down? 'up': our own down but not out state (CoopDbno::OurState) is up; a
+// downed or spectating Link keeps a life of 1 (CoopDbno::kDownedLife), so his life alone does not say it. No life left
+// (life <= 0; none: not read) is the game's own death: solo, or with down but not out off.
+constexpr bool LinkDowned(bool up, std::optional<std::int32_t> life) { return !up || (life && *life <= 0); }
+
 // What stops a fire (design 4.1); the timer is kept while any holds.
 struct Hold {
-    bool downed = false;
+    bool downed = false;   // LinkDowned: downed, spectating or dead
     bool event = false;
     bool menu = false;
     bool loading = false;  // no Link in the world: a load, the title
@@ -78,10 +83,9 @@ struct Hold {
     // design-trial-cool-abilities-0152 P2: the fire's centre stood still this frame (Moved): a Row::moving_only row
     // waits (not a blanket hold).
     bool still = false;
-    // owner-trial-pick-while-downed-0152: down but not out holds our Link (downed or spectating; his life is 1 there, so
-    // `downed` is not set): Heart Vessel's hearts wait until he is up (not a blanket hold).
-    bool no_hearts = false;
     bool Any() const { return downed || event || menu || loading; }
+    // Only the down holds (no event, menu or load with it).
+    bool OnlyDowned() const { return downed && !event && !menu && !loading; }
     bool Holds(const Row& row) const {
         return Any() || (in_form && !FiresInForm(row)) || (still && row.moving_only);
     }
