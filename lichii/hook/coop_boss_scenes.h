@@ -154,6 +154,8 @@ struct Local {
     // boss_made is "his first half stands, the later one does not". (Not twinrova_walked: that keeps a reading for
     // 10 s after the body is gone, longer than the load after a wipe can take.)
     std::optional<bool> boss_later;
+    // ... and whether our Link is dead (his life last read at 0: a Game Over), so that half is no fight of ours any more.
+    bool link_dead = false;
     // design-boss-door-entry-0142: whether the room's boss door actor is on our actor list (found by its place;
     // nothing: not read yet). A door entry is asked only at a door that is there.
     std::optional<bool> boss_door;

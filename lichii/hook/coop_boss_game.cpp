@@ -348,6 +348,7 @@ struct Glue {
         std::uint32_t scene_loads = 0;
     };
     std::optional<RoomEntry> entry;
+    bool link_dead_last = false;  // design-final-intro-late-0153: our Link's life last read in a boss's scene was 0
     std::optional<std::string> entry_scene;  // the last scene seen (scene loads during an entry's wait)
     void EntryLine(const Local& local, std::uint64_t at_us);
 
@@ -731,6 +732,11 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         }
         here.boss_ours = CoopObjects::LastBossOurs(bodies);
         here.boss_alive = CoopObjects::LastBossAlive(bodies);
+        // (kept while unread: a Game Over or an event may take our Link off the walk before the boss)
+        if (const auto life = CoopObjects::OurLinkLife()) {
+            link_dead_last = *life <= 0;
+        }
+        here.link_dead = link_dead_last;
         if (sb->room != nullptr) {
             here.boss_made = CoopObjects::LastBossAlive(sb->appear);  // row 361
             here.boss_gone = CoopObjects::LastBossGone(sb->appear);
