@@ -629,6 +629,8 @@ group, had owners of their own, so their grow message went to a Floormaster anot
   is its death as before (its Leevers are only its group: their own deaths, its own death); the Bari is no group.
 - Not proven in a game: that the hidden Floormaster stays on the walk (else it leaves at 0 before its Littles, and
   its kill waits for the brood as above), that its life reads above 0 once it grew back, and that its own Life step regrows a copy raised at a hand-over.
+- A Little of Bongo Bongo's multiplayer fight (`coop_bongo_hands.h`, `Sync::ShareFight`) has no Floormaster, so it is in
+  no brood: it is an ordinary shared enemy, its life 0 is its death, and the player nearest to it runs it.
 
 ### A ceiling Skulltula goes to the player under it (issue 35, row 3)
 

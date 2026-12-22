@@ -265,6 +265,7 @@ Merged into `integrate-p11`, with unit tests and review. None of it is proven in
 | Signs, rocks and more world objects | #84 #90, #146 #147 #171 | world-breakables, world-objects-2 |
 | Guards and town soldiers | #191 | guard-sync |
 | Boss targets, boss walk-in, Gohma and its larvae (Multiplayer fights: her extra eggs are shared as her own, not yet seen in a game) | #124 #150 #157, #148, #178 | boss-targets, boss-movein-2, gohma-sync |
+| Bongo Bongo's small hands (Multiplayer fights: made by the game that runs him, shared as ordinary enemies, not yet seen in a game) | | bongo-small-hands |
 | Dungeon events started in one game play live in the others (lifts, ladder) | #176 #196 | deku-dungeon-2 |
 | Story cutscenes play in every game near the player who started one | | shared-cutscenes |
 | Chests opened elsewhere show open | #195 | chest-sync-2 |
