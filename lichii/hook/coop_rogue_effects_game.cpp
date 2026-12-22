@@ -982,6 +982,9 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     if (hold.loading) {
         others.clear();  // (no Link of ours in the world: nobody is shown)
     }
+    if (const std::size_t room = re::OthersRoom(c.bombs.size()); others.size() > room) {
+        others.resize(room);  // (each player's first copy is first: CircleCopies)
+    }
     OthersKeys(c, others);
     if (!c.bombs.empty() || !others.empty() || c.listed) {
         auto wanted = Wanted(c, now_ms);  // (ours first: the others' take the places left)
