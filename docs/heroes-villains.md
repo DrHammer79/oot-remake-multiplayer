@@ -423,6 +423,15 @@ setting:
   switch keeps its own value for when the mode goes off.
 - Hero to Hero: off unless the host's friendly fire setting is on (human answer 6). Villain to Villain: never.
 - A spirit gives and takes no hit.
+- **An ice arrow freezes a Villain's enemy form** for 2 seconds (`CoopFormFreeze::kFreezeMs`); the arrow keeps its
+  one heart of damage. Any hit ends the freeze early, and after its end the form cannot be frozen again for 5 seconds
+  (`kNoFreezeMs`): an ice arrow then only hurts. The Villain's own game decides, as it does for the damage
+  (`lichii/hook/coop_form_freeze.h`). It starts the game's own Frozen condition on the form's actor, which stops the
+  body and brings the enemy's own ice look and sound; the others see it through the status every player sample carries
+  already (no new message). An enemy whose own settings do not take Frozen gets the game's stun; one that takes neither
+  stands still and flinches (the log's `form freeze:` line names which). The Villain has no move, attack or A meanwhile;
+  camera, target and pause stay. The form's end, its death, a map change and the mode going off end it, and the hold
+  runs on the clock, so it never lasts longer than its time. PvP outside the mode is as before.
 - The server enforces it (as it enforces PvP off today): `PVP_STRIKE` (540) and `PVP_HIT` (242) between players of
   the same side (Heroes with friendly fire on excepted), or from or to a spirit, are dropped and counted.
 - Heroes downed by a Villain use down but not out as today; a Villain revives nobody.

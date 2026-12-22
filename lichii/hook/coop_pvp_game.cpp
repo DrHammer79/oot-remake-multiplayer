@@ -22,6 +22,7 @@
 #include "coop/net/client.hpp"
 #include "coop_dbno_game.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_form_freeze.h"  // Heroes vs Villains: an ice arrow freezes our form
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_mode.h"
 #include "coop_rogue_run.h"
@@ -369,7 +370,16 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                              CoopPvpNative::FormTake(d->take, form_life ? form_life->max : 0), h.at,
                                              h.from);
                     CoopHvGame::NoteFormHit(h.player_number);  // Heroes vs Villains: the killer if the form dies of it
-                    CoopEnemyFormsGame::AskReaction();
+                    // Heroes vs Villains: as for a native strike (coop_pvp_native_game.cpp).
+                    const bool ice = CoopHvMode::InForce().on && h.cause == proto::DamageCause::ice_arrow &&
+                                     local.life.value_or(0) > d->take;
+                    const auto froze = CoopFormFreeze::Ours().Hit(ice, CoopEnemyFormsGame::OurFormActor(),
+                                                                  CoopStatus::BoardNowMs());
+                    if (froze != CoopFormFreeze::HitResult::none) {
+                        LOG_INFO(Core, "coop: form freeze: P{}'s hit: {}", h.player_number,
+                                 CoopFormFreeze::HitLine(froze));
+                    }
+                    if (froze != CoopFormFreeze::HitResult::started) CoopEnemyFormsGame::AskReaction();
                     if (CoopPvpStunGame::Struck()) {  // a stunned form flinches and is free, as for a native strike
                         LOG_INFO(Core, "coop: pvp stun: P{}'s hit (cause {}) hit our held form: the stun ends",
                                  h.player_number, static_cast<int>(h.cause));
