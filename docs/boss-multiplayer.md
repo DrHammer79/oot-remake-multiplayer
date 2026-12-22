@@ -193,7 +193,18 @@ except the split shots below.
     - The game's own banner says "King Dodongo: 1/2", and "(everyone must hit)" at the last one.
     - Who is down, away, gone or kicked is not waited for; who comes in during a down counts from the next one on.
     - Nobody who is up in the room is let off, however long it takes (asked for: no idle rule). The host kicks an idle
-      player, who then no longer counts.
+      player, who then no longer counts. **Known limit (accepted):** nobody can kick an idle host, so with one the
+      last opening comes again until the host hits, goes down or leaves.
+    - **A bomb King Dodongo eats counts for its thrower.** Its hit does not always name the bomb or Link, and at the
+      last opening a player who is never counted would stop the fight. So the owner's game also counts every bomb and
+      bombchu that ends within 8 m of him (`CoopBossGroup::TheBombs`): its own, another player's by its `OBJECT_REMOVE`,
+      or by its copy when that one goes first. One that goes off beside him counts too. In another player's game a hit
+      on a boss copy that names nobody of ours, with a bomb or shot of ours ended there within 1 s, is now said to the
+      owner like any other of ours (`DAMAGE` 0 with its record), so their bomb can stun him too.
+    - The other bosses do not have that gap: any hit in their opening counts, and a hit that takes life goes to
+      the owner as a `DAMAGE` with the player's number (sword, hammer, arrows, Light Arrow), except in the moment another
+      player's bomb goes off there: the next hit counts. Their hits that take no
+      life (seed, boomerang, hookshot) use the same second reading.
     - His owner counts (`DAMAGE` says who hit, 0 for a stun) and sends the count in component 48, so a new owner goes on
       with it. The limit per down stays the one place that cuts life; the counter only tells it whether enough have hit.
     - Alone, with co-op idle or with the option off nothing of this runs. Not proven in game yet.

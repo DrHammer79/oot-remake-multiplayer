@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <utility>
 
 #include "coop_boss_down.h"
@@ -260,6 +261,38 @@ bool ShieldWatch::Step(const std::optional<coop::host::mirror_shield::Charge>& n
 Counter& TheCounter() {
     static Counter counter;
     return counter;
+}
+
+void Bombs::Note(std::uint8_t player, const coop::protocol::Vec3& at, std::uint64_t now_ms) {
+    if (player == 0 || !std::isfinite(at[0]) || !std::isfinite(at[1]) || !std::isfinite(at[2])) return;
+    std::lock_guard lock(mutex_);
+    std::erase_if(ends_, [now_ms](const End& e) { return now_ms - e.ms > kKeepMs; });
+    ends_.push_back({player, at, now_ms});
+}
+
+std::vector<Bombs::End> Bombs::Take(const coop::protocol::Vec3& boss, std::uint64_t now_ms) {
+    std::vector<End> out;
+    std::lock_guard lock(mutex_);
+    std::erase_if(ends_, [&](const End& e) {
+        if (now_ms - e.ms > kKeepMs) return true;
+        const float dx = e.at[0] - boss[0];
+        const float dy = e.at[1] - boss[1];
+        const float dz = e.at[2] - boss[2];
+        if (dx * dx + dy * dy + dz * dz > kReach * kReach) return false;
+        out.push_back(e);
+        return true;
+    });
+    return out;
+}
+
+void Bombs::Forget() {
+    std::lock_guard lock(mutex_);
+    ends_.clear();
+}
+
+Bombs& TheBombs() {
+    static Bombs bombs;
+    return bombs;
 }
 
 }  // namespace CoopBossGroup

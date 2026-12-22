@@ -13155,6 +13155,37 @@ TEST_CASE("objects: fix-owner-boss-guest-stun-0152: a boss copy's stun carries i
     }
 }
 
+// boss-group-hits: the blast of a bomb King Dodongo ate can name nobody. Unsaid, its thrower was never counted, and at the
+// last opening nobody may be missing: the fight stood still.
+TEST_CASE("objects: boss-group-hits: a bomb he ate that names nobody is ours when our bomb ended at him") {
+    const proto::HitRecord rec = StunRecord();
+    for (const bool our_bomb : {true, false}) {
+        CAPTURE(our_bomb);
+        Sync copy;
+        copy.SetHurt(true);
+        const Seen c = Enemy(0x200, 0x11, 2, 0.0f, "Enemy_DungeonBoss_Dodongo");
+        Tick(copy, 0, {c}, 1);
+        Own(copy, *copy.IdOf(0x200), 2, 4);
+        Tick(copy, 50 * kMs, {c}, 1);
+        Seen hit = c;
+        hit.own_hit = true;
+        hit.boss_hit_ours = false;
+        hit.hit_record = rec;
+        Tick(copy, 100 * kMs, {hit});
+        Seen end = c;
+        end.own_shot_end = our_bomb;  // (read gone some walks after its blast)
+        Tick(copy, 200 * kMs, {end});
+        const auto damage = All<proto::Damage>(Tick(copy, 310 * kMs, {c}));
+        REQUIRE(damage.size() == (our_bomb ? 1u : 0u));
+        if (our_bomb) {
+            CHECK(damage[0].amount == 0);
+            REQUIRE(damage[0].hit_record);
+            CHECK(*damage[0].hit_record == rec);
+        }
+        CHECK(All<proto::Damage>(Tick(copy, 600 * kMs, {c})).empty());  // said once
+    }
+}
+
 // review-fix-boss-guest-hit-kd-0151: our hit on a boss copy held at 1 (its Life step cut it: no fall shows) took
 // life: it goes whole as its DAMAGE (OwedHeld), never as a DAMAGE 0 too (the owner would replay its record twice).
 TEST_CASE("objects: fix-boss-guest-hit-kd-0151: a held hit on a boss copy is its DAMAGE, no stun too") {
