@@ -20,6 +20,7 @@
 #include "coop_gold_mode.h"
 #include "coop_guard.h"
 #include "coop_kill_gate.h"
+#include "coop_kill_owed.h"  // fix-kill-credit-sent-once-0153
 #include "coop_pickups.h"
 #include "coop_rogue_arena.h"
 #include "coop_rogue_items_owner.h"  // design-rogue-item-upgrades-0144 P2: COND by the enemy's owner
@@ -27,6 +28,7 @@
 #include "coop_world.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>  // std::getenv (BossPlaysByFrame)
@@ -7404,7 +7406,25 @@ void Sync::CreditKill(Object& o, std::uint8_t killer, std::uint8_t self, std::ve
     // design-form-unlock-counts 2b step 1 (review n2): marked in the same call, before our enemy's death procedure
     // can run, so the count gate refuses our own game's count of it (rule 4); the killer's game adds it.
     CoopKillGate::TheTable().MarkCredited(o.address);
-    send.push_back(proto::KillCredit{proto::kPlayerSelf, killer, o.name});
+    SendCredit(killer, o.name, send);
+}
+
+std::optional<proto::KillOwed> Sync::OweKill(const proto::KillCredit& credit) {
+    const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                       std::chrono::steady_clock::now().time_since_epoch())
+                                                       .count());
+    auto& kills = CoopKillOwed::TheKills();
+    std::lock_guard lock(kills.mutex);
+    return kills.ledger.Note(credit, CoopEnemyFormsUnlock::SharedKill(credit.enemy), now_ms);
+}
+
+void Sync::SendCredit(std::uint8_t player, const std::string& enemy, std::vector<proto::Message>& send) const {
+    const proto::KillCredit credit{proto::kPlayerSelf, player, enemy};
+    send.push_back(credit);
+    // After it, never before: that game counts the credit, then takes its number (coop_kill_owed.h Taken).
+    if (const auto owed = owe_kill ? owe_kill(credit) : std::nullopt) {
+        send.push_back(*owed);
+    }
 }
 
 void Sync::CreditOurCounter(const std::string& enemy) {
@@ -7439,7 +7459,7 @@ void Sync::ShareKill(Object& o, std::uint8_t self, std::uint64_t now_us, std::ve
     }
     for (const std::uint8_t p : PlayersInOurScene(self, now_us)) {
         if (p <= proto::kMaxPlayers && o.kill_credited.insert(p).second) {
-            send.push_back(proto::KillCredit{proto::kPlayerSelf, p, o.name});
+            SendCredit(p, o.name, send);
         }
     }
     if (theirs && credit_self) {

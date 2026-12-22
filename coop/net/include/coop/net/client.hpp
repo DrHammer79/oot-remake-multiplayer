@@ -630,6 +630,8 @@ class Client {
   // our own, and a PLAYER_JOINED for our own. A PLAYER_JOINED for a number
   // already in the list replaces that player.
   const std::vector<Player>& players() const { return players_; }
+  // The room this connection is in (FLAG_LOAD), the same over a rejoin; 0 before the server named it.
+  std::uint32_t room() const { return room_in_ ? count_room_ : 0; }
   // The player with this number, or null.
   const Player* find_player(std::uint8_t number) const;
 
