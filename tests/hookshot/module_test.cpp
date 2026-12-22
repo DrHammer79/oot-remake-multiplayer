@@ -3720,3 +3720,21 @@ TEST_CASE("hookshot: patch 0102 / patches-v4 0093 (boss copy CCT, design-boss-ra
     CHECK(module.find("const bool cct = WrapIn(HOS_COOP_WRAP_CCT_MOVE) && Env(\"LICHII_COOP_CCT_GATE\") != \"0\";") !=
           std::string::npos);
 }
+
+TEST_CASE("hookshot: patch 0105 / patches-v4 0100 (Barinade's jellyfish, boss-pieces): wrap 20, before the pad site of that id") {
+    const std::string header = ReadFile(kRepo / "hookshot" / "src" / "hos_coop_barinade_spin.h");
+    CHECK(header.find("#define HOS_COOP_WRAP_BARINADE_SPIN 20u") != std::string::npos);
+    const std::string v4 = ReadFile(kRepo / "hookshot" / "patches-v4" / "0100-coop-v4-barinade-spin-wrap.patch");
+    const std::string v3 = ReadFile(kRepo / "hookshot" / "patches" / "0105-coop-barinade-spin-wrap.patch");
+    CHECK(NewFile(v4, "host/hos_coop_barinade_spin.h") == header);
+    CHECK(NewFile(v3, "host/hos_coop_barinade_spin.h") == header);
+    for (const char* row : {"name = \"coop.wrap.barinadeSpin\"", "wrapper = \"hos_coop_wrap_20\"", "f_82655c80",
+                            "+coop.wrap.barinadeSpin\tcore", "+COOP_WRAPPER(20)", "(1ull << 20)"})
+        CHECK(v4.find(row) != std::string::npos);
+    CHECK(v4.find("signature_offset = 0x28\n+signature = \"f9400413 aa0103f4 aa0003f5\"") != std::string::npos);
+    CHECK(v3.find("+    (20, 0x2635c80, (0xd503237f, 0xd10203ff, 0x6d022beb, 0x6d0323e9)),") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const auto spin = module.find("if (id == HOS_COOP_WRAP_BARINADE_SPIN && phase != CoopPlayerInput::kPadPhase) {");
+    REQUIRE(spin != std::string::npos);
+    CHECK(spin < module.find("if (CoopPlayerInput::IsPadSite(id)) {"));  // (that branch would take phase 0 for its own)
+}

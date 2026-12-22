@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: coop-fetch <coop-fetch@localhost>
+Date: Tue, 22 Dec 2026 20:00:00 +0000
+Subject: [PATCH] Co-op Barinade's jellyfish wrap: each at a player of its own
+
+One more wrapped game function in patch 0005's table (nx2/coop_world_wraps.py
+WRAPS; its id in host/hos_coop_barinade_spin.h), for oot-remake-multiplayer's
+boss-pieces:
+- 20: main+0x2635c80, Barinade's SpinAttack's work on one jellyfish (x0 the
+  closure, x1 the jellyfish's handle).
+In a fight played together with the host's Enhancement option on, the module
+writes this jellyfish's own player's direction and distance into the step's
+captures at phase 0; the function always runs. Id 20 is also a pad site's
+(patch 0017), which calls the module only at phase 2 and has no bit in the
+hello. patches-v4 0100 is the same on v4.
+---
+ host/hos_coop_barinade_spin.h | 28 +++++++++++++++++++++++++
+ nx2/coop_world_wraps.py       |  4 ++++
+ 2 files changed, 32 insertions(+)
+ create mode 100644 host/hos_coop_barinade_spin.h
+
+diff --git a/host/hos_coop_barinade_spin.h b/host/hos_coop_barinade_spin.h
+new file mode 100644
+index 00000000..1c3bd51c
+--- /dev/null
++++ b/host/hos_coop_barinade_spin.h
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++   Barinade's jellyfish at different players on Hookshot (oot-remake-multiplayer, boss-pieces; patch 0105, patches-v4
++   0100).
++
++   As he spins, Barinade throws his jellyfish ring out at one player: his SpinAttack works out the level direction from
++   him to that player and the distance once per step, and every jellyfish reads the same four floats. In a fight played
++   together with the host's Enhancement option on, the module puts each jellyfish's own player there before the game's
++   function runs for it (lichii/hook/coop_barinade_spin.h). The function always runs; else nothing is written.
++
++   Read on main e0f3ccfa:
++   - 20 the SpinAttack's work on one jellyfish, main+0x2635c80 (x0 the closure, x1 the jellyfish's handle). The closure:
++     +8 the SpinAttack node (Barinade is [[[node + 8] + 8] + 0x1f0]), +0x10 the step's captures, +0x18 -> the s32 index
++     of the jellyfish before this one (-1 at the first). The captures: +0x10 the direction (x, y 0, z), +0x1c how far.
++   The id 20 is also the first pad site's (hos_coop_player.h). A pad site calls the module only at phase 2, a wrap only
++   at 0 and 1, so neither sees the other's; a pad site has no bit in the hello's mask, so bit 20 there is this wrap's.
++   Plain C; Hookshot's host/hos_coop_barinade_spin.h is the same file (tests/hookshot/module_test.cpp checks it). */
++#ifndef HOS_COOP_BARINADE_SPIN_H
++#define HOS_COOP_BARINADE_SPIN_H
++
++#define HOS_COOP_WRAP_BARINADE_SPIN 20u         /* main+0x2635c80: his SpinAttack's work on one jellyfish */
++#define HOS_COOP_BARINADE_SPIN_NODE 0x08u       /* closure + 8: the node; -> + 8 -> + 8 -> + 0x1f0 the actor */
++#define HOS_COOP_BARINADE_SPIN_ACTOR 0x1f0u
++#define HOS_COOP_BARINADE_SPIN_CAPTURES 0x10u   /* closure + 0x10: the step's captures */
++#define HOS_COOP_BARINADE_SPIN_INDEX 0x18u      /* closure + 0x18: -> the last jellyfish's index */
++#define HOS_COOP_BARINADE_SPIN_AIM 0x10u        /* captures + 0x10: f32 x, y, z, distance */
++#define HOS_COOP_BARINADE_SPIN_PLACE 0x31cu     /* actor + 0x31c: his position (f32 x, y, z) */
++
++#endif
+diff --git a/nx2/coop_world_wraps.py b/nx2/coop_world_wraps.py
+index 89727df3..5b1d20aa 100644
+--- a/nx2/coop_world_wraps.py
++++ b/nx2/coop_world_wraps.py
+@@ -175,6 +175,10 @@ WRAPS = (
+     # game's change of a CCT move state (x0 the node; void). Phase 0 answers 1 (not run; the module wrote the node's
+     # done state) for a gated boss copy's own ask of a state other than its owner's; the module's own puts pass
+     (63, 0x28fff10, (0xf9400408, 0xf9400508, 0xf940f908, 0xf9413908)),  # ldr x8, [x0, #8]; ldr x8, [x8, #8]; ldr x8, [x8, #0x1f0]; ldr x8, [x8, #0x270]
++    # HOS_COOP_WRAP_BARINADE_SPIN (patch 0105, boss-pieces): Barinade's SpinAttack's work on one jellyfish (x0 the
++    # closure, x1 the jellyfish's handle). Phase 0 may write its own player's direction and distance into the step's
++    # captures; always runs (0). (The pad site of id 20, coop_player_wraps.py, is phase 2)
++    (20, 0x2635c80, (0xd503237f, 0xd10203ff, 0x6d022beb, 0x6d0323e9)),  # pacibsp; sub sp, sp, #0x80; stp d11, d10, [sp, #0x20]; stp d9, d8, [sp, #0x30]
+ )
+ 
+ 
+-- 
+2.56.0.windows.4
+

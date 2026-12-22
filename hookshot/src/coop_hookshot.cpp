@@ -232,6 +232,8 @@
 #include "hos_coop_boss_hands.h"  // design-boss-part-targets P6b (patch 0099): Bongo Bongo's hands
 #include "hos_coop_cct_move.h"    // design-boss-rally-0151 P-B (patch 0102 / patches-v4 0093): a boss copy's CCT state
 #include "coop_cct_gate.h"
+#include "hos_coop_barinade_spin.h"  // boss-pieces (patch 0105 / patches-v4 0100): Barinade's jellyfish
+#include "coop_barinade_spin.h"
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
@@ -856,6 +858,14 @@ void SetBossOrders() {
                  cct ? "has one writer, its owner (wrap 63, patch 0102 / patches-v4 0093): its own asks refused"
                      : WrapIn(HOS_COOP_WRAP_CCT_MOVE) ? "wrapped, off by LICHII_COOP_CCT_GATE: its own asks run"
                                                       : "not wrapped in this hookshot.exe: its own asks run (put back each frame)");
+    }
+    // boss-pieces (coop_barinade_spin.h): his jellyfish at different players, when this hookshot.exe has the wrap.
+    const bool spin = WrapIn(HOS_COOP_WRAP_BARINADE_SPIN);
+    static std::atomic<int> spin_said{-1};
+    if (spin_said.exchange(spin ? 1 : 0) != (spin ? 1 : 0)) {
+        LOG_INFO(Core, "coop: barinade: his jellyfish {}",
+                 spin ? "are wrapped (wrap 20, patch 0105 / patches-v4 0100): different players with the Enhancement option on"
+                      : "are not wrapped in this hookshot.exe: all go at one player");
     }
     const bool on = WrapIn(HOS_COOP_WRAP_BOSS_ORDER) && Env("LICHII_COOP_BOSS_ORDERS") != "0";
     CoopBossOrders::Table& t = CoopBossOrders::TheTable();
@@ -5286,6 +5296,32 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             }
         }
     }
+    if (id == HOS_COOP_WRAP_BARINADE_SPIN && phase != CoopPlayerInput::kPadPhase) {
+        // boss-pieces (before the pad sites: id 20 is one of theirs too, at phase 2 only): Barinade's SpinAttack is about
+        // to work on one jellyfish (x0 the closure, hos_coop_barinade_spin.h). It reads the direction and distance of
+        // the one player he aims at; here it gets its own player's. Solo, the option off, one player: one load.
+        const CoopBarinadeSpin::Spin& spin = CoopBarinadeSpin::TheSpin();
+        if (phase != 0 || !spin.On() || x[0] == 0) {
+            return 0;
+        }
+        std::uint64_t node = 0, holder = 0, inner = 0, actor = 0, captures = 0, index_at = 0;
+        std::int32_t last = 0;
+        std::array<float, 3> place{};
+        if (CoopRuntime::Read(x[0] + HOS_COOP_BARINADE_SPIN_NODE, &node, sizeof node) && node != 0 &&
+            CoopRuntime::Read(node + 8, &holder, sizeof holder) && holder != 0 &&
+            CoopRuntime::Read(holder + 8, &inner, sizeof inner) && inner != 0 &&
+            CoopRuntime::Read(inner + HOS_COOP_BARINADE_SPIN_ACTOR, &actor, sizeof actor) && actor != 0 &&
+            CoopRuntime::Read(actor + HOS_COOP_BARINADE_SPIN_PLACE, place.data(), sizeof place) &&
+            CoopRuntime::Read(x[0] + HOS_COOP_BARINADE_SPIN_CAPTURES, &captures, sizeof captures) && captures != 0 &&
+            CoopRuntime::Read(x[0] + HOS_COOP_BARINADE_SPIN_INDEX, &index_at, sizeof index_at) && index_at != 0 &&
+            CoopRuntime::Read(index_at, &last, sizeof last)) {
+            if (const auto aim = spin.For(last + 1, place[0], place[2])) {
+                const std::array<float, 4> to{aim->x, aim->y, aim->z, aim->distance};
+                CoopRuntime::Write(captures + HOS_COOP_BARINADE_SPIN_AIM, to.data(), sizeof to);
+            }
+        }
+        return 0;
+    }
     if (CoopPlayerInput::IsPadSite(id)) {
         // Rows 368/369: the Player's REAL pad read, main+0x574ab0 (patch 0017 r2's sites, C after an instruction,
         // phase 2): wraps 16-19 below never run in this game (getController and the input-off check are inlined
@@ -7480,6 +7516,7 @@ static_assert(CoopCopyCtx::kSites == HOS_COOP_SITE_COUNT);
 static_assert(HOS_COOP_WRAP_FEEL_FIRST > HOS_COOP_WRAP_SAVE_SET_W1 && HOS_COOP_WRAP_FEEL_LAST < 64);
 static_assert(HOS_COOP_WRAP_COPY_SHOOT > HOS_COOP_WRAP_FEEL_LAST && HOS_COOP_WRAP_COPY_SHOOT < 64);   // (patches-v4 0082)
 static_assert(HOS_COOP_WRAP_CCT_MOVE > HOS_COOP_WRAP_COPY_SHOOT && HOS_COOP_WRAP_CCT_MOVE < 64);   // (patch 0102, v4 0093)
+static_assert(HOS_COOP_WRAP_BARINADE_SPIN == CoopPlayerInput::kPadButtons && CoopPlayerInput::kPadPhase == 2);   // (patch 0105)
 static_assert(HOS_COOP_CCT_MOVE_VALUE == CoopMoveState::block::kValuePtr);   // (the node block's own words)
 static_assert(HOS_COOP_CCT_MOVE_STATE == CoopMoveState::block::kResult);
 static_assert(CoopNativeGuard::kSeatFirst == CoopLocalGame::LocalNumber(1));

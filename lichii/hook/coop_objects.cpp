@@ -59,6 +59,7 @@
 #include "coop_dungeon.h"
 #include "coop_life_gauge.h"
 #include "coop_strike.h"
+#include "coop_barinade_spin.h"
 #include "coop_boss_pieces.h"
 #include "coop_enhance_game.h"
 #include "coop_gohma_brood.h"
@@ -9419,6 +9420,28 @@ private:
                 ganon_turn_.Restore(address, read, write);
             }
         }
+        // Barinade's jellyfish: whom they are dealt to (the module writes it as he spins).
+        const CoopEnhance::Key barinade{CoopEnhance::Kind::boss_room, CoopBarinadeSpin::kBarinadeRoom};
+        const bool there = std::any_of(seen.begin(), seen.end(), [](const Seen& s) {
+            return s.name == CoopBarinadeSpin::kBarinade && !(s.life && s.life->life <= 0);
+        });
+        std::vector<CoopBarinadeSpin::Spot> dealt;
+        if (there) {
+            barinade_fight_ = true;
+            if (CoopEnhance::ForFight(barinade).on) {
+                for (const auto& [number, at] : FitPlayers(server_now_us)) {
+                    dealt.push_back({number, at[0], at[1], at[2]});
+                }
+            }
+        } else if (std::exchange(barinade_fight_, false)) {
+            CoopEnhance::End(barinade);
+        }
+        const bool was = CoopBarinadeSpin::TheSpin().On();
+        const std::size_t dealt_to = dealt.size();
+        CoopBarinadeSpin::TheSpin().Set(std::move(dealt));
+        if (!was && CoopBarinadeSpin::TheSpin().On()) {
+            LOG_INFO(Core, "coop: barinade: his jellyfish are dealt to {} players", dealt_to);
+        }
         // A Like Like's hold: longer only while two players who can act are near it (the catch and a friend).
         const std::vector<std::pair<u8, std::array<float, 3>>> fit = FitPlayers(server_now_us);
         std::set<u64> holders;
@@ -9477,6 +9500,7 @@ private:
         return out;
     }
     void PiecesRestore(Core::System& system) {
+        CoopBarinadeSpin::TheSpin().Set({});
         if ((!ganon_turn_.Any() && !like_hold_.Any()) || !Ready(system)) {
             return;
         }
@@ -12131,6 +12155,7 @@ private:
     CoopDifficulty::Extras extras_{CoopDifficulty::AreaOf, SpecialForExtras};
     CoopGohmaBrood::Brood brood_;           // Queen Gohma's extra eggs in a multiplayer fight
     bool brood_fight_ = false;
+    bool barinade_fight_ = false;
     CoopBossPieces::Tuner ganon_turn_;      // his turn speeds, put back after the fight
     CoopBossPieces::Tuner like_hold_;       // how long a Like Like keeps its catch, while a friend is near
     CoopGohmaBrood::Scaler brood_params_;   // her larvae's speeds and rests, put back after the fight

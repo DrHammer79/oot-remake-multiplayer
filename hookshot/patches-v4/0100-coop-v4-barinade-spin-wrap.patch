@@ -1,0 +1,125 @@
+coop: v4 Barinade's jellyfish wrap (v3 0105): each at a player of its own (coop.wrap.barinadeSpin 20)
+
+Base: Longshot v4.2.0 (2843429fd) + patches-v4 0001-0097. Apply with: git apply hookshot/patches-v4/0100-coop-v4-barinade-spin-wrap.patch
+
+boss-pieces (oot-remake-multiplayer docs/boss-multiplayer.md): as he spins, Barinade throws his jellyfish out at the one
+player he aims at. In a fight played together with the host's Enhancement option on, each goes at a player of its own.
+One more wrap site (patches-v4 0014's shape, hos_coop_wrap_<id>, host/coop_bridge.c) answered by the module's
+hos_coop_wrap (hookshot/src/coop_hookshot.cpp, shared with v3; the id and host/hos_coop_barinade_spin.h are the module's):
+- 20 coop.wrap.barinadeSpin, main+0x2635c80 (f_82655c80): his SpinAttack's work on one jellyfish. At phase 0 the module
+writes that jellyfish's direction and distance into the step's captures; it always answers 0. Solo, with the option off
+or with one player there: as shipped (one load in the module).
+Id 20 is also the first pad site's (coop.pad*), which calls the module only at phase 2; a wrap calls at 0 and 1.
+Bit 20 in hos_coop_wrap_mask: a game without it has no bit 20 and all jellyfish go at one player, as before.
+The signature is three words at 0x28 (no relative words), unique in build e0f3ccfa's main. Rebuilds the game.
+
+diff --git a/builder/crates/sites/tests/site_owners.txt b/builder/crates/sites/tests/site_owners.txt
+index aa440efaf..56a6051ca 100644
+--- a/builder/crates/sites/tests/site_owners.txt
++++ b/builder/crates/sites/tests/site_owners.txt
+@@ -477,6 +477,7 @@ coop.feel.shake	core
+ coop.feel.notice	core
+ coop.copyCtx.shoot	core
+ coop.wrap.cctMove	core
++coop.wrap.barinadeSpin	core
+ coop.itemRead	core
+ coop.wrap.paneText	core
+ coop.wrap.paneBody	core
+diff --git a/game/sites/sites.toml b/game/sites/sites.toml
+index 61e4fc506..d8263ee98 100644
+--- a/game/sites/sites.toml
++++ b/game/sites/sites.toml
+@@ -6299,6 +6299,21 @@ signature_offset = 0x48
+ signature = "f9401009 f9402515 927ef529"   # (ldr x9, [x0, #0x20]; ldr x21, [x8, #0x48]; and x9, x9, #~3: three words, unique in build e0f3ccfa)
+ builds.e0f3ccfa = { fn = "f_8291ff10" }
+ 
++# Barinade's jellyfish at different players (oot-remake-multiplayer patches-v4 0100 = v3 0105, boss-pieces): his
++# SpinAttack's work on one jellyfish runs inside hos_coop_wrap_20 (host/coop_bridge.c). At phase 0 the module may write the
++# step's direction and distance for this jellyfish's own player; the function always runs. (The pad sites' id 20 is phase 2.)
++
++[[site]]
++name = "coop.wrap.barinadeSpin"
++doc = "patches-v4 0100 = v3 0105, wrap 20 (main+0x2635c80): HOS_COOP_WRAP_BARINADE_SPIN: his SpinAttack's work on one jellyfish (x0 the closure, x1 the jellyfish's handle). Phase 0: in a fight played together with the Enhancement option on, the captures' direction and distance are this jellyfish's own player's; answers 0 (always runs)"
++at = "wrap"
++wrapper = "hos_coop_wrap_20"
++shape = "event"
++thread = "worker"
++signature_offset = 0x28
++signature = "f9400413 aa0103f4 aa0003f5"   # (ldr x19, [x0, #8]; mov x20, x1; mov x21, x0: three words, unique in build e0f3ccfa)
++builds.e0f3ccfa = { fn = "f_82655c80" }
++
+ # Co-op world sync, part 2 (oot-remake-multiplayer patches-v4 0015 = v3 0003 0007 0029 0074 0060 0062 0063 0079: the
+ # lift's C hooks). Each v3 `Lifter.after` text is an `after` site here, a v3 goto out of one is a `jump` site, a v3
+ # `Lifter.unless` is a `replace` (its instruction made in C when the guard does not hold). The handlers are in
+diff --git a/host/coop_bridge.c b/host/coop_bridge.c
+index bab8bdc0e..e440e5c84 100644
+--- a/host/coop_bridge.c
++++ b/host/coop_bridge.c
+@@ -1201,6 +1201,9 @@ COOP_WRAPPER(59)
+ COOP_WRAPPER(62)
+ /* coop.wrap.cctMove (patches-v4 0093 = v3 0102): the game's change of a CCT move state, a boss copy's own ask refused. */
+ COOP_WRAPPER(63)
++/* coop.wrap.barinadeSpin (patches-v4 0100 = v3 0105): his SpinAttack's work on one jellyfish (phases 0 and 1; the pad
++   site's id 20 is phase 2). */
++COOP_WRAPPER(20)
+ 
+ /* Co-op world sync, part 2 (patches-v4 0015 = v3 0003 0007 0029 0074 0060 0062 0063 0079: the lift's C hooks, the same
+    C on v4 sites). Each v3 `Lifter.after` text is an `after` site's handler; a v3 goto out of one is a `jump` site (1 =
+diff --git a/host/coop_world.c b/host/coop_world.c
+index a81bcdce4..bf0d87ab1 100644
+--- a/host/coop_world.c
++++ b/host/coop_world.c
+@@ -46,7 +46,9 @@
+    Bit 59 = patches-v4 0079 (v3 0098): coop.itemRead, the save's selected item read.
+    Bit 62 = patches-v4 0082: coop.copyCtx.shoot, the Player's shoot node (a copy's shot refused).
+    Bit 63 = patches-v4 0093 (v3 0102): coop.wrap.cctMove, the game's change of a CCT move state (a boss copy's own ask
+-   refused). */
++   refused).
++   Bit 20 = patches-v4 0100 (v3 0105): coop.wrap.barinadeSpin, his SpinAttack's work on one jellyfish (not the pad
++   site of that id, which has no bit). */
+ #define COOP_BITS(lo, hi) ((((1ull << ((hi) - (lo) + 1)) - 1)) << (lo))
+ const uint64_t hos_coop_wrap_mask = (1ull << 16) | (1ull << 17) | (1ull << 18) | (1ull << 19) | (1ull << 32) | (1ull << 38) |
+                                     (1ull << 40) | COOP_BITS(1, 10) | COOP_BITS(24, 31) | COOP_BITS(33, 37) |
+@@ -54,7 +56,7 @@ const uint64_t hos_coop_wrap_mask = (1ull << 16) | (1ull << 17) | (1ull << 18) |
+                                     (1ull << 13) | (1ull << 48) | COOP_BITS(56, 58) |
+                                     COOP_BITS(60, 61) | COOP_BITS(49, 52) |
+                                     COOP_BITS(53, 55) | (1ull << 59) | (1ull << 62) |
+-                                    (1ull << 63);
++                                    (1ull << 63) | (1ull << 20);
+ 
+ static hos_coop_world_fn world;   /* (atomic) the module's exports, once it said it is on */
+ static hos_coop_wrap_fn wrap;
+diff --git a/host/hos_coop_barinade_spin.h b/host/hos_coop_barinade_spin.h
+new file mode 100644
+index 000000000..1c3bd51c1
+--- /dev/null
++++ b/host/hos_coop_barinade_spin.h
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++   Barinade's jellyfish at different players on Hookshot (oot-remake-multiplayer, boss-pieces; patch 0105, patches-v4
++   0100).
++
++   As he spins, Barinade throws his jellyfish ring out at one player: his SpinAttack works out the level direction from
++   him to that player and the distance once per step, and every jellyfish reads the same four floats. In a fight played
++   together with the host's Enhancement option on, the module puts each jellyfish's own player there before the game's
++   function runs for it (lichii/hook/coop_barinade_spin.h). The function always runs; else nothing is written.
++
++   Read on main e0f3ccfa:
++   - 20 the SpinAttack's work on one jellyfish, main+0x2635c80 (x0 the closure, x1 the jellyfish's handle). The closure:
++     +8 the SpinAttack node (Barinade is [[[node + 8] + 8] + 0x1f0]), +0x10 the step's captures, +0x18 -> the s32 index
++     of the jellyfish before this one (-1 at the first). The captures: +0x10 the direction (x, y 0, z), +0x1c how far.
++   The id 20 is also the first pad site's (hos_coop_player.h). A pad site calls the module only at phase 2, a wrap only
++   at 0 and 1, so neither sees the other's; a pad site has no bit in the hello's mask, so bit 20 there is this wrap's.
++   Plain C; Hookshot's host/hos_coop_barinade_spin.h is the same file (tests/hookshot/module_test.cpp checks it). */
++#ifndef HOS_COOP_BARINADE_SPIN_H
++#define HOS_COOP_BARINADE_SPIN_H
++
++#define HOS_COOP_WRAP_BARINADE_SPIN 20u         /* main+0x2635c80: his SpinAttack's work on one jellyfish */
++#define HOS_COOP_BARINADE_SPIN_NODE 0x08u       /* closure + 8: the node; -> + 8 -> + 8 -> + 0x1f0 the actor */
++#define HOS_COOP_BARINADE_SPIN_ACTOR 0x1f0u
++#define HOS_COOP_BARINADE_SPIN_CAPTURES 0x10u   /* closure + 0x10: the step's captures */
++#define HOS_COOP_BARINADE_SPIN_INDEX 0x18u      /* closure + 0x18: -> the last jellyfish's index */
++#define HOS_COOP_BARINADE_SPIN_AIM 0x10u        /* captures + 0x10: f32 x, y, z, distance */
++#define HOS_COOP_BARINADE_SPIN_PLACE 0x31cu     /* actor + 0x31c: his position (f32 x, y, z) */
++
++#endif

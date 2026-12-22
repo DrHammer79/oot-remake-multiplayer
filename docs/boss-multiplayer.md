@@ -154,6 +154,12 @@ except the split shots below.
 
 ### Barinade (Jabu-Jabu, child)
 - **Tentacles (3), jellyfish ring, body:** the beam is aimed at one player.
+- **Jellyfish at different players (multiplayer Enhancement option):** as he spins, all his jellyfish are thrown out
+  at the one player he aims at. With the host's option on and two or more players there, they are dealt round the
+  players in turn, by player number (not one downed, away or gone). `main+0x2635c80`, his SpinAttack's work on one
+  jellyfish, is wrapped (`hookshot/src/hos_coop_barinade_spin.h`, wrap 20; the direction and distance it reads are
+  written per jellyfish, `coop_barinade_spin.h`). Who runs him and how a jellyfish dies stays as it was, and none
+  grows back. A game built without the wrap keeps the old throw. Test: `tests/lichii/barinade_spin_test.cpp`.
 - **Change:** part targets for the tentacles' zaps (each player cuts one); the jellyfish ring spins toward its
   target, so turns every attack. Not tested yet (no save with Barinade's room before his fight).
 
@@ -274,7 +280,7 @@ for every row unless the row says otherwise:
 | King Dodongo | fire breath | turn rule + perception; every game makes its own fire (split), aimed at the owner's Target slot 1 place | coop_enemy_shots.cpp:66-71; coop_brain_state.h kAimSlots (fix-boss-sync-sh2-aim) | the same sweep on both screens, at the player the owner's AI faces | the SH2 "aim slot 1" log line was never read from a run |
 | King Dodongo | inhale, roll | turn rule + perception; a roll keeps its owner to its wall | "Never mid-roll" above; session.cpp row 361 | the roll goes where the owner's AI set it at its start | - |
 | Barinade | beam | each game's own beam (a lasting beam, never shared), aimed at a place, never an actor id: the verb's TargetPos, which the asking node copies from the actor in Target slot 0. A copy's own fight AI asks the move on every frame with its own slot 0 (its own brain's pick), and its game runs that ask; the owner's place (where the owner's target stood) goes in only at the move's start, or while the copy's own AI has not asked the move for 30 frames | AINB: `Enemy_DungeonBoss_Barinade_LandBattle_*Form.actionseq.root` [0] `ExecuteBSAInvokeActionVerbWithArgs` (verb 112, TargetSlot 0, TargetPos and AttackPos from [1] `QueryTargetGetTargetInfoActor`); `Enemy_DungeonBoss_Barinade.action.BasicAttack` [2] `QueryBSAGetActionVerbArgs` TargetPos -> [1] key TargetPos, every frame; coop_boss_native.cpp:1039-1074, 2239-2248; protocol.md component 20 (places only) | each screen's beam goes at the player its own game picked: its own Link or a puppet, so the two screens may point at different players | read-150-barinade-beam: not seen in a game; no stale id and no empty aim |
-| Barinade | tentacles, jellyfish ring | turn rule + perception (plain parts of his group) | coop_objects_sync.cpp:425-428 | the ring spins at the turn's player | - |
+| Barinade | tentacles, jellyfish ring | turn rule + perception (plain parts of his group) | coop_objects_sync.cpp:425-428 | the ring spins at the turn's player; with the Enhancement option on each jellyfish at a player of its own (`coop_barinade_spin.h`) | - |
 | Phantom Ganon | painting charge | turn rule + perception; the painting's own tree runs per game from its game's messages | coop_objects_sync.cpp:431-435; bsc-leftover-read (PG painting P1) | the rider comes at the owner's target on both screens | - |
 | Phantom Ganon | leap bolt + 4 shockwaves | no target: the room's middle; split, every game its own | coop_enemy_shots.cpp:50-53, 66 | each player dodges the same cross in their own game | - |
 | Phantom Ganon | light balls (stage 2) | shooter ball: every copy's Shooter makes the owner's shot; a return goes to the owner and comes back as a reflect call | coop_enemy_shots.cpp IsShooterBall, coop_boss_shooter_table.h, design-boss-rally-0151 P-A | one ball, same place on every screen | **not seen in a game** (the #150 report: "light orbs go at player 1" was before 0.11.9) |
