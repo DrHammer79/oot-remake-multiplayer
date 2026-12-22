@@ -1569,7 +1569,7 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
     def test_what_counts_as_an_addition_to_a_heap(self):
         def heap(own, others, game=100):
             rows = [{"InstanceHeapSize": v} for v in [own] + others]
-            row, raised = mt.added_heaps(rows[0], rows, None if game is None else {"InstanceHeapSize": game})
+            row, raised = mt.added_heaps(rows[0], [[r] for r in rows], None if game is None else {"InstanceHeapSize": game})
             return row["InstanceHeapSize"], raised
         F = ["InstanceHeapSize"]
         self.assertEqual(heap(110, [130, 150]), (190, F))
@@ -1577,7 +1577,33 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
         self.assertEqual(heap(80, [90]), (90, F))       # (nobody raised it: the largest)
         self.assertEqual(heap(110, [100]), (110, []))
         self.assertEqual(heap(110, [130], None), (130, F))   # (a row the game does not have: the largest)
-        self.assertEqual(mt.added_heaps({"Model": "x"}, [{"Model": "x"}, {"InstanceHeapSize": 9}], {})[1], [])
+        self.assertEqual(mt.added_heaps({"Model": "x"}, [[{"Model": "x"}], [{"InstanceHeapSize": 9}]], {})[1], [])
+
+    def test_the_pack_and_character_select_are_one_change(self):
+        """The pack is built with Character Select's rows in its own: Link's heaps never grow by them twice."""
+        self.heap_mods()
+        link = dict(self.LINK, InstanceHeapSize=200, PreActorRenderInfoHeapSize=40)
+        self.put_rows(PACK, [link, {"__RowId": "CoopPuppet_Child", "Heap": 3}])
+        with open(self.path(self.CS, "characters.json"), "w") as f:
+            f.write('{"mod": "OoT Character Select", "format": 1}')
+        # Whichever wins, no seed: the sizes as Character Select's own (the largest, as before heaps were added up).
+        for order in ((self.CS, PACK), (PACK, self.CS)):
+            with self.subTest(order=order):
+                self.write_list("".join(f"on {m}\n" for m in order) + f"off {self.HAND}\n")
+                self.assertEqual(self.run_all()[0], 0)
+                self.assertEqual(self.link_of(order[0]), link)
+                self.assertFalse(any("heap sizes they add" in line for line in self.lines))
+        # And a seed that adds 10 of its own: theirs once, and the seed's.
+        self.write_list(f"on {self.HAND}\non {self.CS}\non {PACK}\n")
+        self.assertEqual(self.run_all()[0], 0)
+        self.assertEqual(self.link_of(self.HAND), dict(link, InstanceHeapSize=210, Item=1))
+        # The pack alone and the seed: two changes.
+        self.write_list(f"on {self.HAND}\non {PACK}\noff {self.CS}\n")
+        self.assertEqual(self.run_all()[0], 0)
+        self.assertEqual(self.link_of(self.HAND), dict(link, InstanceHeapSize=210, Item=1))
+
+    def link_of(self, mod):
+        return {k: mt._num(v) for r in self.rows(mod) if r["__RowId"] == "Player_Child" for k, v in r.items()}
 
     def test_a_table_merged_before_the_heap_rule_is_merged_again_once(self):
         _, seed = self.heap_mods()
