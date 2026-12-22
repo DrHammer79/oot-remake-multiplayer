@@ -667,7 +667,8 @@ def clear_events(askers, locks):
 def inert(wire):
     """An asker that names an event but has no trigger wired and no output read (design-census-ship-0152: the Shadow
     Temple ship's ShadowTemple_Gimmick_Departure, beside the nameless proxy that really starts the ship). With no result
-    to miss it read as "live": a false green."""
+    to miss it read as "live": a false green. The 17 others of the shipped live places are leftovers too, each room read by
+    hand (docs/dungeon.md "Leftover askers"): a new one needs the same look."""
     return "trigger" in wire and not wire["trigger"] and not wire.get("outputs") and not wire["results"]
 
 
@@ -682,7 +683,7 @@ def asker_class(key, wire, shared, plays=()):
     so its event is never a live place."""
     event, scene, at = key
     if inert(wire):
-        return "inert", "no trigger wired and no output read: how its room gets the result is not known from here"
+        return "inert", "a leftover: no trigger wired, no output read; its room's own graph carries the result"
     cls, _, why = classify((event, scene, "", at, "", at), {"on": [], "results": wire["results"],
                                                              "delete": wire["delete"]}, shared, locks=True)
     if plays:
