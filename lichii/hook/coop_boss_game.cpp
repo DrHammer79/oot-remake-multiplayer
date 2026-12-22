@@ -75,6 +75,9 @@
 #include "coop_every.h"
 #include "coop_rogue_director.h"  // design-rogue-bosses B3: RunOn (no boss story in a run)
 #include "coop_rush_end.h"  // build-rush-end-p1-0144: a boss rush stage's end asked of our game
+#ifdef COOP_HOOKSHOT
+#include "coop_save.h"  // design-final-intro-late-0153: OnTitle
+#endif
 
 namespace CoopBoss {
 namespace {
@@ -719,6 +722,9 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     here.position = local.position;
     here.event = event;
     here.self = local.self;
+#ifdef COOP_HOOKSHOT
+    here.title = CoopSave::OnTitle();
+#endif
     here.max_life = max_life;
     here.max_life_from_others = max_life && *max_life == max_life_from_others.load();
     // build-boss-ganondorf-end-0144: the scene's boss (a dungeon's boss room, or Ganondorf's / Ganon's death scene:

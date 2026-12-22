@@ -643,6 +643,7 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
     if (const auto* left = std::get_if<proto::PlayerLeft>(&m)) {
         for (std::size_t b = 0; b < fights_.size(); ++b) {
             Fight& f = fights_[b];
+            std::erase(f.death_done_by, left->player_number);  // (that number may be another player's next)
             if (f.phase == Phase::intro && f.starter == left->player_number) {
                 f.phase = Phase::fight;
                 f.at = now_us;
@@ -817,6 +818,7 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
         }
         break;
     case proto::BossSceneKind::outro_end:
+        if (f.death_due) f.death_done_by.push_back(s->player_number);
         if (f.phase == Phase::outro && !(playing_ && playing_->boss == s->boss)) {
             f.phase = Phase::done;
         }
@@ -838,6 +840,7 @@ void Director::OwnIntro(std::uint8_t b, const Local& local, std::uint64_t now_us
         due.base = f.base;
         due.late = f.late;
         due.chatted = f.chatted;
+        due.death_done_by = std::move(f.death_done_by);
         due.death_due = true;
         f = std::move(due);
     } else if (f.phase != Phase::intro && f.phase != Phase::fight) {
@@ -867,7 +870,7 @@ void Director::OwnIntro(std::uint8_t b, const Local& local, std::uint64_t now_us
 // its sword scene still plays here (our ask of the death would be refused for as long as it waits for the Draw button).
 bool Director::DeathComesLater(const proto::BossScene& s, const Local& local, std::uint64_t now_us) const {
     const std::optional<std::string_view> field = CoopBossBeaten::DeathScene(s.boss);
-    if (!kBosses[s.boss].own_intro || !field || s.scene != *field) {
+    if (!kBosses[s.boss].own_intro || !field || s.scene != *field || local.title) {
         return false;
     }
     if (const std::uint64_t played = played_at_[s.boss][1]; played != 0 && now_us - played <= kReplayUs) {
@@ -889,6 +892,7 @@ void Director::DueDeath(const proto::BossScene& s, const Local& local, std::uint
     f.starter_at = Vec{s.position[0], s.position[1], s.position[2]};
     f.at = now_us;
     f.death_due = true;
+    f.death_done_by.assign(1, s.player_number);
     f.death_played = false;
     if (!Here(s.boss, local) && !std::exchange(f.chatted, true)) {
         out.chat.push_back({f.outro_by, "beat " + std::string(kBosses[s.boss].name)});
@@ -919,33 +923,55 @@ void Director::StagesPast(std::uint8_t b, std::uint64_t now_us) {
     }
 }
 
-// Phase 2: the kept death, asked as any other's (Join) once the stages before it ran here and our second half stands
-// with no event running. Dropped in any other scene (a player who left would get the ending instead of a fight later).
+// Phase 2: the kept death, asked as any other's (Join) once our second half stands with no event running (only the sword
+// scene makes it; not asked of what we know we ran: a Reset at a reconnect forgets that). Dropped in any other scene (a
+// player who left would get the ending instead of a fight later) and at the title (the next file may be another one).
 void Director::DueStep(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out) {
     Fight& f = fights_[b];
     if (!f.death_due) {
         return;
     }
     const std::optional<std::string_view> field = CoopBossBeaten::DeathScene(b);
-    if (local.scene && *local.scene != CoopEndStage::kEscape && (!field || *local.scene != *field)) {
+    if (local.title ||
+        (local.scene && *local.scene != CoopEndStage::kEscape && (!field || *local.scene != *field))) {
         f.death_due = false;
         ForgetStages(b, false);
-        out.log.push_back(std::string(kBosses[b].outro) + ": kept for our game, but we are in " + *local.scene +
-                          " now: dropped, our own next fight is a new one");
+        out.log.push_back(std::string(kBosses[b].outro) + ": kept for our game, but we are " +
+                          (local.title ? std::string("at the title") : "in " + *local.scene) + " now: dropped, our own next " +
+                          "fight is a new one");
         return;
     }
     if (out.play || playing_ || local.event || local.boss_later != true || !Here(b, local)) {
         return;
     }
-    for (std::size_t st = 0; st < fights_.size(); ++st) {
-        if (StageParent(st) == b && !fights_[st].stage_here) {
-            return;
-        }
-    }
     f.death_due = false;
     f.phase = Phase::outro;  // (its owner's end may have come meanwhile: ours begins now)
     f.at = now_us;
     Join(b, Kind::outro, local, now_us, out);
+}
+
+// Phase 2: a player whose game played the kept death fights him again (a reload before the end): the party's Ganon lives,
+// so ours is no way to his death any more. Our own fight, if it is on, goes on as one of a party.
+void Director::DropDueForNewFight(std::uint8_t b, std::uint8_t player, const Local& local, std::uint64_t now_us,
+                                  Actions& out) {
+    Fight& f = fights_[b];
+    const bool intro_runs = playing_ && playing_->boss == b && playing_->kind == Kind::intro;
+    const bool ours_on = f.starter == local.self && Here(b, local) &&
+                         (intro_runs || local.boss_made == true || local.boss_later == true);
+    Fight next;
+    if (ours_on) {
+        next.phase = intro_runs ? Phase::intro : Phase::fight;
+        next.starter = f.starter;
+        next.scene = f.scene;
+        next.starter_at = f.starter_at;
+        next.at = now_us;
+    }
+    f = std::move(next);
+    for (std::size_t st = 0; st < fights_.size(); ++st) {
+        if (StageParent(st) == b && !(ours_on && fights_[st].stage_here)) fights_[st] = Fight{};
+    }
+    out.log.push_back(std::string(kBosses[b].outro) + ": kept for our game, but player " + std::to_string(player) +
+                      ", whose game played it, fights again: dropped");
 }
 
 // ... and another game took its own: nothing is played here. Told that the fight is on, and of each stage our game is
@@ -954,6 +980,10 @@ void Director::DueStep(std::uint8_t b, const Local& local, std::uint64_t now_us,
 // enough: a game that lost what it knew, Reset at a reconnect, still answers.)
 void Director::HeardOwnIntro(const proto::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out) {
     Fight& f = fights_[s.boss];
+    if (f.death_due &&
+        std::find(f.death_done_by.begin(), f.death_done_by.end(), s.player_number) != f.death_done_by.end()) {
+        DropDueForNewFight(s.boss, s.player_number, local, now_us, out);
+    }
     const bool same_scene = local.scene && *local.scene == s.scene;
     const bool later_here = same_scene && local.boss_later == true;
     const bool ours_runs = playing_ && playing_->boss == s.boss;
