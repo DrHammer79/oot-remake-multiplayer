@@ -708,7 +708,13 @@ void FlagWatcher::set_run(bool on) {
   // finished: dropped, as a held one would be.
   Away away = std::move(away_);
   std::vector<protocol::FlagDeltaAck> acks = std::move(count_acks_);  // (of the counts in it: no reconnect)
+  // fix-unsure-run-arm-0153: coming home is no lost link, so it neither arms nor ages what we stated as host. A link
+  // lost in the run did (the Session's reset()): still due for the record's snapshot or states.
+  std::map<FlagKey, Unsure> unsure = std::exchange(unsure_, {});
+  const bool unsure_due = unsure_due_;
   reset();
+  unsure_ = std::move(unsure);
+  unsure_due_ = unsure_due;
   away_ = std::move(away);
   count_acks_ = std::move(acks);
   if (away_.part_count != 0) ++stats_.bad_snapshots;
