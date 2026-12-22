@@ -2045,6 +2045,19 @@ TEST_CASE("pause tab (run 4620f3e7): CoopMenu_00 made at his freed Customize scr
     }
 }
 
+TEST_CASE("pause tab: System's button of ours is the last of its names, a seed's own button the one before") {
+    using CoopPauseTab::OurSystemButton;
+    CHECK(OurSystemButton(true, {true, false, false}) == 5);
+    CHECK(OurSystemButton(true, {true, true, false}) == 6);    // (the seed's Save Warp is Pa_Button_05)
+    CHECK(OurSystemButton(true, {false, true, true}) == 7);
+    CHECK(OurSystemButton(true, {false, false, false}) == -1);
+    CHECK(OurSystemButton(false, {true, false, false}) == -1);   // (co-op's part not made: the seed's, never ours)
+    // The game's step for the four rows we always had; five rows end where the lowest one may be.
+    CHECK(CoopPauseTab::SystemRowStep(-140.0f, 188.0f, 4) == 188.0f);
+    CHECK(CoopPauseTab::SystemRowStep(-140.0f, 188.0f, 5) == 160.0f);
+    CHECK(CoopPauseTab::SystemRowStep(-140.0f, 188.0f, 1) == 188.0f);
+}
+
 TEST_CASE("pause tab: an A on Title Screen just after the cursor left Longshot Settings is the game's (player report 261)") {
     using CoopPauseTab::SystemButtonOf;
     using CoopPauseTab::SystemButtonSeen;

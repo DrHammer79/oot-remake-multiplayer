@@ -384,6 +384,9 @@ setting:
     (every Villain has used every life);
   - the length runs out with no Hero up, or under *Banish*: Villains win;
   - the host stops it (`/round stop`) or turns Rounds off, or the last Villain leaves the game: no winner.
+  A player whose connection drops keeps their side, lives and respawns for 30 s (their enemy is let go at once) and
+  still counts for the round's end; back in that time they play on, else it is a leave ("Leaving and coming back"). While they are gone they earn
+  no Malice, their time outside the round's area stands still, and they are no Hero up when the length runs out.
   A round starts only with a Villain in. While it runs nobody changes sides: a pick, or a lowered number of Villains,
   takes effect when it ends.
   At the end, one banner line to all with the winner; every possession is released, downed and spectating Heroes come
@@ -410,7 +413,7 @@ setting:
   round stays one). A player who joins mid-round is a Hero;
   a Villain who left comes back a Villain ("Leaving and coming back"). A round does not start with every player a Villain. The
   taken out player's own game gets them up at once (`coop_dbno.h`: a Villain is never down).
-- **Leaving and coming back**: a Villain who leaves while the mode runs (quits, crashes, loses the connection) and
+- **Leaving and coming back**: a Villain who leaves while the mode runs (quits, or is not back within the 30 s of a drop) and
   joins again is a Villain again, with the lives, cooldown and Malice they left with. The server knows them by their
   player key or their rejoin token, never by name; a new player is a Hero. They come back a Hero if the host kicked
   them, stopped or restarted the mode, or if their place went to someone else in free play (also when a round started
@@ -428,7 +431,9 @@ setting:
 
 - With the mode on, PvP is on between the two sides: Villain (possessing) to Hero, Hero to possessed Villain.
   The PvP switch does not need to be on: the games run PvP hits while the mode is on (`CoopPvp::HitsOn`), and the
-  switch keeps its own value for when the mode goes off.
+  switch keeps its own value for when the mode goes off. Shields and stuns (a Deku Nut,
+  a possessed enemy's scream) work between two players who may hit each other, as with PvP on.
+  With the mode on the sides alone decide, PvP switch on or off (`CoopHvSide::PvpFor`, as the server).
 - Hero to Hero: off unless the host's friendly fire setting is on (human answer 6). Villain to Villain: never.
 - A spirit gives and takes no hit.
 - The server enforces it (as it enforces PvP off today): `PVP_STRIKE` (540) and `PVP_HIT` (242) between players of
