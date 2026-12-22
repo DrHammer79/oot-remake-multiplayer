@@ -359,8 +359,8 @@ TEST_CASE("room objects: a leftover asker's room is carried by its shared flags 
             CHECK_MESSAGE(shared.contains(f), f);
         }
     }
-    // The Water Temple's shutters open from the switch itself (the flags come when a Link walks past them): its two eyes
-    // and room 8's crystal are switch lines.
+    // The Water Temple's shutters open from the switch itself (the two eyes' flags come only when a Link walks past the
+    // shutters): its two eyes and room 8's crystal are switch lines.
     CHECK(SwitchPlugsOf("WaterTemple", "Obj_EyeSwitch_A_05", {-4.5f, 116.6f, -26.3f}).size() == 1);
     CHECK(SwitchPlugsOf("WaterTemple", "Obj_EyeSwitch_A_05", {-33.2f, 115.8f, -40.2f}).size() == 1);
     CHECK(SwitchPlugsOf("WaterTemple", "Obj_SwitchHit_A_02", {-38.6f, 94.0f, -15.8f}).size() == 1);
