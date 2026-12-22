@@ -43,7 +43,8 @@ needs the page. The host can also type `/hv start`, `/hv start alone` or `/hv st
 
 - Bosses and mini-bosses cannot be taken (the Lizalfos, Big Octo, Dark Link, Meg and Nabooru's Iron Knuckle ones
   too), nor the enemy kinds that are no forms kind.
-- The enemy's life is not handed to the form and back, so the Bonus life option does nothing.
+- The form starts with the enemy's life, but what it lost is not handed back to an enemy the Villain leaves alive, and
+  the Bonus life option does nothing.
 - Malice is counted but cannot be spent: the Malice spawns option raises no enemy.
 - Invasion and Dungeon-entrance spawn are designs only.
 
@@ -242,8 +243,15 @@ feeds them is MVP step 3.
    while making less than a quarter of that way for 1.5 s logs one "hv spirit: stuck at" line, sliding along a wall
    included. A load is no end of the spirit: our fairy stays put for the others until it really ends.
    Gravity is the game's again in an enemy, on a ladder or crawl, and as a Hero.
-4. **Falls cost nothing**: flying into a void, lava or deep water never takes life from a spirit (its life is put
-   back) or a Villain life (the server counts only beaten enemies), and it goes back to a Hero **[game, U11]**.
+4. **Falls cost nothing**: a spirit has no life to lose (next point), a fall into a void, lava or deep water is no
+   Villain life either (the server counts only beaten enemies), and it goes back to a Hero **[game, U11]**.
+   **A Villain has no hearts** (human, 2026-12-22): his life is the enemy's he is in, and nothing else. In an enemy the
+   form has that enemy's life (never Link's hearts), and no hit, fall or lava on the hidden Link counts; at 0 the
+   enemy dies and the Villain is thrown out as a spirit. A spirit has no life at all: nothing hurts or downs it. The
+   hearts Link had when he became a Villain are held (`CoopHvSpirit::Spirit`, `held_life_`): any change is put back, so a
+   save made meanwhile has them too, and he has them as a Hero again, when the match is over or on leaving. Shown: no
+   hearts for a spirit, neither on his own HUD nor in his row on the others' (`PLAYER_LIFE` 0 of 0); in an enemy both
+   show that enemy's life. Enemy forms outside this mode keep their rule ([enemy-forms.md](enemy-forms.md), "Hearts").
 5. **Through doors, not walls**: a fairy that flies into any door (plain, locked, barred, a shutter, a cleared-room
    door) comes out on its other side. The door does not open, no key is used and no flag or door state changes on any
    game: nothing is asked of the door, our Link is only put 1.8 m past its middle (`CoopBoss::MoveLink`). The room
@@ -558,7 +566,8 @@ other at `HELLO`. (Released since
 | Mob take | Nothing on screen: the spirit flies into the enemy; a refusal is one line on the banner `SimpleInfo_00` (`W_Bg_00`, `T_Text_00`) |
 | Possessed / ejected / released, side changes | One banner line each (`SimpleInfo_00`) |
 | HUD marker: who is a Villain | Later: the player block of the co-op HUD (protocol 251's HUD) shows the side as text in its name line; no new texture. MVP: the banner at each side change |
-| The form's life | The game's heart gauge as forms show it (`coop_life_gauge.h` FormGauge) |
+| The enemy's life, in an enemy | The game's heart gauge as forms show it (`coop_life_gauge.h` FormGauge) |
+| No hearts, as a spirit | The same gauge (`Pa_HeartGauge_00`) at alpha 0 (`CoopPartyHud::Hud::HideOwnHearts`) |
 
 ## MVP (phase 2 of this work)
 
@@ -592,8 +601,8 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
    the form's place with its old verb and sends "released"; the form's death kills it there through the game's hit
    path and sends "died" with the last player who struck the form within 5 s (`CoopHvGame::NoteFormHit`). A release
    the server turns down (a hit just before it) is sent again each second. Every other game sets brain verb 62 on
-   its copy of that object id while it is possessed and its old verb after. Not built yet: the enemy's life handed
-   to the form and back (`coop_hv_life.h`). Pure part: `coop_hv_possess.h`, test `tests/lichii/hv_possess_test.cpp`.
+   its copy of that object id while it is possessed and its old verb after. The form's Life starts at
+   the enemy's (`StartFor`'s `life`). Not built yet: the bonus life and the life handed back (`coop_hv_life.h`). Pure part: `coop_hv_possess.h`, test `tests/lichii/hv_possess_test.cpp`.
    The pack: `tools/puppet_pack/enemy_forms.py` (`make_villain_variant`) and `spirit_fairy.py`.
 4. **Rounds**: `ROUND_STATE` in the server (counts from `DBNO_STATE` and `POSSESS_STATE`, the goal, the length), the
    DBNO rule change, `/round`. Tests: in the session test (each way a round ends, counts, refill) and
@@ -741,7 +750,7 @@ The list is the dungeon's own enemies that have a form and a Foe, plus one or tw
 - **U10**: the carried enemy is not culled or despawned far from its home (a Stalchild far from Link or at daybreak, an
   enemy that walks back home), moving it hidden does not upset its AI when it is handed back, and it stays where the
   form left it (the default; if it runs home or breaks, it goes home instead).
-- **U11**: a spirit's fall or void-out: the life written back holds, the game puts Link on solid ground before the move
+- **U11**: a spirit's fall or void-out, and lava in an enemy: the hearts written back hold, the game puts Link on solid ground before the move
   to a Hero, and a spirit with little life left never gets a Game Over.
 - **U12**: which actors are the doors (candidates `Obj_Door_*`, `Obj_SwitchShutter_*`): the fairy's door pass finds
   a plain, a locked, a barred and a boss door by name and takes its middle and facing from the actor; a boss door is

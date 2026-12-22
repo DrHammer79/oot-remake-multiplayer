@@ -24,6 +24,7 @@
 #include "coop_every.h"
 #include "coop_hud_hearts.h"
 #include "coop_hud_places.h"
+#include "coop_hv_spirit_game.h"  // Heroes vs Villains: a Villain in no enemy has no hearts
 #include "coop_mod_data.h"
 #include "coop_objects.h"
 
@@ -175,6 +176,8 @@ void Frame(coop::host::Session* session) {
         // design-form-damage D1: formed, the others' HUD shows the form's own life and max; never 0 (a dead form's
         // death plays with our Link's pair, then his lethal loss sends 0 as any death).
         now = Life{clamp(form->life), clamp(form->max)};
+    } else if (CoopHvSpiritGame::NoHeartsShown()) {
+        now = Life{0, 0};  // (most 0: the others show no hearts, docs/protocol.md "Hearts")
     }
     const std::uint64_t t = CoopEvery::NowUs();
     const bool resend = g_resend.load();
