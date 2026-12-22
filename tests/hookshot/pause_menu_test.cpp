@@ -7052,4 +7052,19 @@ TEST_CASE("rehost-newer-save p2: the host's row Newer save on this PC: Take / Ke
     s.newer_save.clear();
     m.SetSession(s);
     CHECK(Names(m) == without);
+    // The first player on a server that runs elsewhere hosts too: the same rows (and none in a game without a host).
+    Session there;
+    there.state = State::kJoined;
+    there.host_now = true;
+    there.newer_save = "12ab34cd";
+    m.SetSession(there);
+    CHECK(RowNamed(m.view(), "Newer save on this PC") != nullptr);
+    CHECK(m.view().rows.size() <= 7u);
+    there.newer_save_down = true;
+    CHECK(shared(there) != nullptr);
+    there.host_now = false;
+    there.no_host = true;
+    CHECK(shared(there) == nullptr);
+    m.Open(Page::kYourGame);
+    CHECK(RowNamed(m.view(), "Newer save on this PC") == nullptr);
 }

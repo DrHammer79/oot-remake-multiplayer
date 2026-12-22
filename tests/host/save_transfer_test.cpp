@@ -1909,6 +1909,8 @@ TEST_CASE("group saves: the tag's text, and a damaged one is no tag") {
   tag.gold_own = true;
   CHECK(tag.led());
   CHECK(save::parse_group_tag(save::group_tag_text(tag)) == std::optional<save::GroupTag>(tag));
+  tag.gold_mixed = true;
+  CHECK(save::parse_group_tag(save::group_tag_text(tag)) == std::optional<save::GroupTag>(tag));
   tag.led_ms = tag.saved_ms;
   CHECK_FALSE(tag.led());   // (nothing saved since)
   for (std::size_t cut = 0; cut < text.size(); ++cut) CHECK_FALSE(save::parse_group_tag(text.substr(0, cut)));

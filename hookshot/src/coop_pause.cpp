@@ -488,19 +488,20 @@ CoopPauseMenu::Session SessionNow() {
         s.no_code = st.no_invite != 0;
         s.code_done = st.invite_done != 0 || s.no_code;
         // (the Host page's Join password row, shown on A, and its Let in and Refuse rows; the password is never logged)
-        if (st.state == HOS_COOP_HOSTING) {
-            CoopSave::NewerSave newer = CoopSave::NewerSaveOffer();   // (design-rehost-newer-save-0153)
-            s.newer_save = std::move(newer.id);
-            s.newer_save_help = std::move(newer.help);
-            s.newer_save_from = std::move(newer.from);
-            s.newer_save_down = newer.turned_down;
-        }
         if (st.state == HOS_COOP_HOSTING) s.password.assign(st.password, strnlen(st.password, sizeof st.password));
         s.asking = Asking();
     } else {
         if (s.host_now) s.asking = Asking();   // (the server asks the host now about a join: JoinKnock to its host_)
         s.players = static_cast<int>(Players().size());
         s.code = st.state == HOS_COOP_WAIT_HOST ? st.answer : "";
+    }
+    // design-rehost-newer-save-0153: also the first player on a server that runs elsewhere, whose save is the game's
+    if (s.host_now || (s.hosting && st.state == HOS_COOP_HOSTING)) {
+        CoopSave::NewerSave newer = CoopSave::NewerSaveOffer();
+        s.newer_save = std::move(newer.id);
+        s.newer_save_help = std::move(newer.help);
+        s.newer_save_from = std::move(newer.from);
+        s.newer_save_down = newer.turned_down;
     }
     s.lines = StatusLines(st, seen);
     // (the session's rules in force, the server's: Co-op settings' host rows show them, and change them for a host)

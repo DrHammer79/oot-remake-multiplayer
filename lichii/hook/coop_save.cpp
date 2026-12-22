@@ -166,6 +166,7 @@ bool g_guess_logged = false;
 // session joined with the co-op folder's file loaded: the tag is put back once the session says it plays that game
 // (HeldTagLocked); in another game the slots saved from then on are not the tag's.
 bool g_tagged_now = false;
+bool g_gold_mixed_seen = false;   // GoldMixedLocked looked at this session's folder
 std::optional<save::GroupTag> g_held_tag;
 fs::path g_held_dir;
 // phase 2, the host: a kept copy of the game it plays that is newer than the save its load decided on (g_base) is offered
@@ -319,6 +320,7 @@ void DecideInGame(coop::net::Client& client) {
     g_own_race = !client.is_host() && client.race();
     g_race_dir.clear();
     g_tagged_now = false;
+    g_gold_mixed_seen = false;
     if (g_group_save) LedLocked();
     if (client.is_host()) {
         g_use = false;
@@ -472,6 +474,7 @@ void SwitchFrame(coop::net::Client& client) {
         g_group_save = g_decided_host && save::keeps_group_save(save::is_coop_dir(g_dir), OthersIn(client));
         g_tagged_now = false;
         g_held_tag.reset();
+        g_gold_mixed_seen = false;
         if (g_group_save) LedLocked();
         // Both sides start on the game's own folder: a guest moves to the co-op one only once the host's save is
         // whole in it (PendingFrame), never onto an empty one. A new host with others staying keeps the group's save.
@@ -713,6 +716,18 @@ std::optional<CoopGoldMode::Race> RaceOfSlot(const fs::path& dir, std::string& w
     return std::nullopt;
 }
 
+// Under g_mutex, phase 4: the race in a slot of our co-op copy of `game` joins our own race with that host.
+void GrowFromSlotLocked(const fs::path& slot, const std::string& game) {
+    std::string why;
+    const auto race = RaceOfSlot(slot, why);
+    if (!race) {
+        LOG_WARNING(Core, "coop: save: Gold Skulltulas not shared: our race could not be read from our save: {}", why);
+    } else if (CoopGoldMode::GrowRaceOf(game, *race)) {
+        LOG_INFO(Core, "coop: save: Gold Skulltulas not shared: our race with this host grew by our save's ({} keys, "
+                       "count {})", race->keys.size(), race->count);
+    }
+}
+
 // Under g_mutex, in front of everything that takes the co-op folder's slots out or writes over them, and when a session
 // begins with its file loaded: the copy our game saved into is kept (save::keep_group_save). A failure is logged and the
 // join goes on. Said for a copy of an earlier session, or one saved while this game led the group.
@@ -737,16 +752,7 @@ bool KeepGroupLocked(const fs::path& dir, bool say, bool may_move) {
              kept.moved ? "; moved, no room for a copy" : "");
     // Phase 4, Not shared: our Skulltulas taken after the session ended are in this copy only (the hook keeps the race
     // while a session is on), and the host's save about to come is written with the race kept.
-    if (kept.save.tag.gold_own) {
-        std::string why;
-        const auto race = RaceOfSlot(kept.save.dir, why);
-        if (!race) {
-            LOG_WARNING(Core, "coop: save: Gold Skulltulas not shared: our race could not be read from the kept save: {}", why);
-        } else if (CoopGoldMode::GrowRaceOf(kept.save.tag.game, *race)) {
-            LOG_INFO(Core, "coop: save: Gold Skulltulas not shared: our race with this host grew by the kept save's ({} keys, "
-                           "count {})", race->keys.size(), race->count);
-        }
-    }
+    if (kept.save.tag.gold_own && !kept.save.tag.gold_mixed) GrowFromSlotLocked(kept.save.dir, kept.save.tag.game);
     if (say && kKeptSaveLine && (kept.led || !g_tagged_now)) Say(save::kept_save_line(kept));
     return true;
 }
@@ -756,6 +762,21 @@ bool KeepGroupLocked(const fs::path& dir, bool say, bool may_move) {
 void LedLocked() {
     if (save::mark_group_led(StoryDirLocked(), WallMs())) {
         LOG_INFO(Core, "coop: save: this game goes on with the group's save without its host");
+    }
+}
+
+// Under g_mutex, each frame of a host: it hosts a session of its own from the co-op folder (its file was loaded) with Gold
+// Skulltulas Shared: the others' come into that Not shared copy from now on. Ours so far join our race, later ones never do.
+void GoldMixedLocked() {
+    if (g_gold_mixed_seen || !CoopGoldMode::HostsOwn() || CoopGoldMode::NotShared()) return;
+    g_gold_mixed_seen = true;
+    const fs::path& dir = StoryDirLocked();
+    if (!save::is_coop_dir(dir)) return;
+    const auto tag = save::load_group_tag(dir);
+    if (!tag || !tag->gold_own || tag->gold_mixed) return;
+    if (const auto slot = save::newest_slot(dir)) GrowFromSlotLocked(*slot, tag->game);
+    if (!save::mark_group_gold_mixed(dir)) {
+        LOG_WARNING(Core, "coop: save: the co-op copy's tag could not be changed: others' Gold Skulltulas may count as ours");
     }
 }
 
@@ -789,6 +810,7 @@ void HeldTagLocked() {
     auto tag = *std::exchange(g_held_tag, std::nullopt);
     if (tag.game != game) return;
     tag.gold_own = tag.gold_own && CoopGoldMode::NotShared();   // (Shared now: the group's come into this file too)
+    tag.gold_mixed = tag.gold_mixed && tag.gold_own;
     if (!save::put_group_tag(g_held_dir, tag)) {
         LOG_WARNING(Core, "coop: save: the co-op copy's tag could not be put back: it will not be kept");
     }
@@ -808,13 +830,15 @@ std::string SeedsWord() {
 }
 
 // Under g_mutex: the slots just written into a co-op folder are the game `game_id`, from the host's file `host_slot`.
-void TagGroupLocked(const fs::path& dir, const save::SaveSlot& host_slot, const std::string& game_id) {
+// `race_kept`: our own race is in it (OwnGoldLocked); without, Not shared, the host's tokens are.
+void TagGroupLocked(const fs::path& dir, const save::SaveSlot& host_slot, const std::string& game_id, bool race_kept) {
     g_tagged_now = true;
     if (game_id.empty()) return;   // (an older host: which game this is is not known)
     save::GroupTag tag;
     tag.game = game_id;
     tag.base = save::crc32(save::pack(host_slot));
     tag.gold_own = CoopGoldMode::NotShared();
+    tag.gold_mixed = tag.gold_own && !race_kept;
     tag.seeds = SeedsWord();
     if (!save::write_group_tag(dir, tag)) {
         LOG_WARNING(Core, "coop: save: the co-op copy could not be tagged: it will not be kept at the next join");
@@ -872,7 +896,7 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
         }
         g_guest.ready = true;
         LOG_INFO(Core, "coop: save: the host's save written to {}", dir.string());
-        TagGroupLocked(dir, slot_in, game_id);
+        TagGroupLocked(dir, slot_in, game_id, race_kept);
         CoopOwnRecord::OnWritten(dir.string(), game_id, source.records_dir);
         // (design-join-host-items-0143: never the id in a log line)
         if (applied.adopted) {
@@ -2449,11 +2473,16 @@ void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
     if (!g_trial) {
         PlaythroughLocked(new_game);
         if (!client.race()) {   // (race mode: every player's own saves, no group's)
+            GoldMixedLocked();
             NewerSaveLocked(host_reset);
+        }
+        // (race mode: no saves cross. A server with no hosting game, the official public game: its first player only holds
+        // the save, has no host's page to answer on, and strangers' saves are no business of it.) No entry in our settings then.
+        if (!client.race() && !client.no_host()) {
             OfferFrameLocked(host_reset);
             OfferSendLocked(client);
         } else {
-            OfferEndLocked();   // (no saves cross in race mode: no entry in our settings either)
+            OfferEndLocked();
         }
     }
     // design-progress-loss-0152 H10: a file played whose slot is not known (the emulator, a load whose read was not
