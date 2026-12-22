@@ -4747,6 +4747,56 @@ TEST_CASE("heart containers: two players' containers at once both count for ever
   CHECK(b.stats().container_deltas == 1);
 }
 
+TEST_CASE("heart containers: a second one got before the first one's answer is sent once (fix-heart-container-link-down-0153)") {
+  FakeStore fake;
+  fake.values[kHeartMax] = hearts(12);
+  ItemFlagStore store(fake);
+  FlagWatcher w(SharedFlags({kHeartMax}), FlagRole::player);
+  CHECK(w.share_containers(kHeartMax));
+  w.frame(store);
+  for (const int n : {16, 20}) {
+    fake.values[kHeartMax] = hearts(n);
+    CHECK(only<proto::FlagSet>(w.frame(store)) == std::vector{hearts_delta(4)});
+  }
+  for (const int total : {16, 20}) {
+    w.receive(state({hearts(total)}));
+    CHECK(w.frame(store).empty());  // was a third +4 after the 16
+    CHECK(fake.get(kHeartMax) == 20u);
+  }
+  w.receive(state({hearts(24)}));  // another player's
+  CHECK(w.frame(store).empty());
+  fake.values[kHeartMax] = hearts(28);
+  CHECK(only<proto::FlagSet>(w.frame(store)) == std::vector{hearts_delta(4)});
+}
+
+TEST_CASE("heart containers: a rejoin sends only a container's rise, not hearts our game got back (fix-heart-container-link-down-0153)") {
+  for (const bool found : {false, true}) {
+    CAPTURE(found);
+    FakeStore fake;
+    fake.values[kHeartMax] = hearts(16);
+    ItemFlagStore store(fake);
+    FlagWatcher w(SharedFlags({kHeartMax}), FlagRole::player);
+    CHECK(w.share_containers(kHeartMax));
+    w.receive(proto::FlagLoad{7, 0});
+    w.receive(proto::FlagSnapshot{0, 1, {hearts(16)}});
+    w.frame(store);
+    w.frame(store);
+    fake.values[kHeartMax] = hearts(12);  // the game wrote its own lower maximum back
+    CHECK(w.frame(store).empty());
+    fake.values[kHeartMax] = hearts(found ? 20 : 16);  // in the drop: the group's hearts back, or those and a new one
+    for (int i = 0; i < 3; ++i) w.frame_away(store, false);
+    w.reset();
+    w.receive(proto::FlagLoad{7, 0});
+    w.receive(proto::FlagSnapshot{0, 1, {hearts(16)}});
+    std::vector<proto::FlagEntry> sent;
+    for (const auto& m : decode(w.frame(store))) {
+      if (const auto* s = std::get_if<proto::FlagSet>(&m)) sent.insert(sent.end(), s->flags.begin(), s->flags.end());
+    }
+    CHECK(sent == (found ? std::vector{hearts_delta(4)} : std::vector<proto::FlagEntry>{}));
+    CHECK(fake.get(kHeartMax) == (found ? 20u : 16u));
+  }
+}
+
 TEST_CASE("heart containers: the host's own and a player's container at once both count (row 218)") {
   FakeStore host_game, player_game;
   host_game.values[kHeartMax] = hearts(12);

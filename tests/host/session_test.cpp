@@ -904,6 +904,44 @@ TEST_CASE("session counts: a host's key and what it did with it on a dead link r
   }
 }
 
+TEST_CASE("session counts: heart containers got in a drop count once for everyone (fix-heart-container-link-down-0153)") {
+  for (const int finder : {1, 0}) {  // a guest; the host, back as a guest
+    for (const int row : {0, 1, 2, 3}) {
+      CAPTURE(finder);
+      CAPTURE(row);
+      CountGame g(3);
+      REQUIRE(g.settled(0));
+      CountStore& own = g.peers[static_cast<std::size_t>(finder)]->store;
+      int total = 16;
+      if (row == 1) {  // one more, sent as the connection goes: its answer is lost
+        own.hearts(16);
+        total = 20;
+      }
+      g.cut(finder);
+      own.hearts(own.hearts() + 4);
+      if (row == 2) {  // two in one drop
+        own.hearts(own.hearts() + 4);
+        total = 20;
+      }
+      if (row == 3) {  // and another player's meanwhile
+        g.peers[2]->store.hearts(16);
+        total = 20;
+      }
+      const auto all = [&] {
+        return std::ranges::all_of(g.peers, [&](const auto& p) { return p->up() && p->store.hearts() == total; });
+      };
+      CHECK(g.until(all));
+      CHECK_FALSE(g.until([&] { return !all(); }, 400));
+      CHECK(g.settled(0));
+      for (const auto& p : g.peers) CHECK(p->store.hearts() == total);
+      own.hearts(total + 4);  // and play goes on
+      CHECK(g.until([&] {
+        return std::ranges::all_of(g.peers, [&](const auto& p) { return p->store.hearts() == total + 4; });
+      }));
+    }
+  }
+}
+
 TEST_CASE("session counts: a heart container whose answer was lost in a drop is there once, for its finder too") {
   CountGame g(2);
   REQUIRE(g.settled(0));
