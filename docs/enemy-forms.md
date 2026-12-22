@@ -120,7 +120,9 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   to another, Link stays hidden between the two.
 - **When a form does not start**: an event or a menu, Link dead or downed, carried by another player or carrying
   something, held by an enemy's grab, stunned by PvP, a Stalchild as adult Link, a pack without that form, a form the
-  Randomizer holds back for this run (the chat says why), or, with the kill gate on, too few kills of the kind.
+  Randomizer holds back for this run, or, with the kill gate on, too few kills of the kind. A pick refused for one of
+  these says why in one chat line, solo too ("You can't change form while you hold something."). Picked while in
+  another form, a refused form leaves the player in the form they are in.
 - **Its moves**: the form has no AI, so the pad's moves are asked with no AI node on the main action slot. The form's
   own other asks are answered as taken and never run; falls, landings, hit reactions and death still run. The left
   stick walks the enemy (Walk; Run from a stick length of 0.75 on the kinds that have both, left again under 0.60;
