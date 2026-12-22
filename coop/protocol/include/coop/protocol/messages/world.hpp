@@ -265,9 +265,10 @@ struct StoryEnd {
 
 // STORY_RUNS (366, design-story-start-after-entry-0153, no protocol bump): the
 // sender's game started this shared story cutscene in this scene (and sent it
-// as DUNGEON_EVENT) and is still there: said again every 2 s while its event
-// runs, then every 6 s, so a player who came into the scene after the start
-// holds it as one who was there but not near does (docs/scenes.md, "A player
+// as DUNGEON_EVENT) and what it started still goes on: said again every 2 s
+// while its event runs, then, only for one that left a fight, every 6 s until
+// that fight is over, so a player who came into the scene after the start holds
+// it as one who was there but not near does (docs/scenes.md, "A player
 // who comes in later"). Relayed as DUNGEON_EVENT is. An older game or server
 // skips the type. In no lost-message count (ring_lane_of): an older game
 // cannot count it.
