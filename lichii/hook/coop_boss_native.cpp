@@ -221,8 +221,8 @@ const BossVariant* ActionVariantEntry(const BossBsa& state, const std::optional<
         return nullptr;
     }
     for (auto it = state.recent.rbegin(); it != state.recent.rend(); ++it) {
-        if (std::holds_alternative<BossAction>(it->what)) {
-            // Its newest action change: the action now.
+        if (const auto* a = std::get_if<BossAction>(&it->what); a != nullptr && a->verb != addr::kVerbModelOnlyLod) {
+            // Its newest action change: the action now (never the far-distance move: WithoutLodMove).
             const auto x = std::find_if(v->recent.begin(), v->recent.end(),
                                         [&](const BossVariant& b) { return b.seq == it->seq; });
             return x == v->recent.end() ? nullptr : &*x;
@@ -236,6 +236,44 @@ const BossVariant* ActionVariantEntry(const BossBsa& state, const std::optional<
         }
     }
     return nullptr;
+}
+
+} // namespace
+
+namespace {
+
+// fix-enemy-verb233-cause-0153: an owner's state whose move now is the game's far-distance one (an older version sends
+// it: addr::kVerbModelOnlyLod): the owner's last real move instead, the newest in the state's changes, else the one of
+// its state before (`last`, with that one's variation), else none. The changes stay as sent (their seqs are the chain).
+void WithoutLodMove(BossBsa& state, std::optional<BossVariants>& variants, const std::optional<BossBsa>& last,
+                    const std::optional<BossVariants>& last_variants) {
+    if (!state.action || state.action->verb != addr::kVerbModelOnlyLod) {
+        return;
+    }
+    state.action.reset();
+    for (auto it = state.recent.rbegin(); it != state.recent.rend(); ++it) {
+        if (const auto* a = std::get_if<BossAction>(&it->what); a != nullptr && a->verb != addr::kVerbModelOnlyLod) {
+            state.action = *a;
+            return;
+        }
+    }
+    if (!last || !last->action) {
+        return;
+    }
+    state.action = last->action;
+    // (ActionVariantEntry takes a move older than the changes from the entry before them: the far one's goes)
+    const BossVariant* entry = ActionVariantEntry(*last, last_variants);
+    const std::optional<BossVariant> kept = entry != nullptr ? std::optional<BossVariant>(*entry) : std::nullopt;
+    if (variants) {
+        const std::uint32_t front = state.recent.empty() ? state.seq + 1 : state.recent.front().seq;
+        std::erase_if(variants->recent, [&](const BossVariant& v) { return v.seq < front; });
+    }
+    if (kept) {
+        if (!variants) {
+            variants.emplace();
+        }
+        variants->recent.insert(variants->recent.begin(), *kept);
+    }
 }
 
 } // namespace
@@ -678,6 +716,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     // the same one, its old owner's, is not asked it again)
                     e.rechoose = false;
                 } else {
+                    e.lod_ran = false;  // (ours: its own AI asks the next move)
                     e.put_action.reset();
                     e.put_variant.reset();
                     e.own_action_ran = false;
@@ -767,7 +806,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             Note(b.name + ": a copy mirrors its own Link (mirror per game)");
         }
         // design-150-darklink-mirror-0141 phase 2: our unfit Link's own Dark Link (the body only: its parts follow it).
-        if (mirror && b.role == Role::copy && b.name == CoopBossMirror::kBoss) {
+        if (mirror && b.role == Role::copy && CoopEnemyBase::Of(b.name) == CoopBossMirror::kBoss) {
             for (std::string& line : e.unfit.Step(our_unfit_, b.attacking, unfit_gate_)) {
                 Note(std::move(line));
             }
@@ -1436,6 +1475,13 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
         }
         return false;
     }
+    if (!own && Get<std::int32_t>(request, addr::kReqVerb) == addr::kVerbModelOnlyLod) {
+        // fix-enemy-verb233-cause-0153: no move of the fight: each game asks it for what its own Link sees. The game
+        // runs its own; an owner's is not recorded or sent, a copy's is neither skipped nor kept.
+        NoteLodAsk(*e);
+        NoteGameAsk(*e, request);
+        return false;
+    }
     if (own && pending_bsa_ == bsa && (pending_ == Pending::brain || pending_ == Pending::rechoose)) {
         // fix-enemy-late-move-busy-residual-0142: the ask its node makes inside our brain-verb call (the owner's brain
         // verb put in, or set again: Pending::rechoose) holds the slot this frame (Pending::late reads it).
@@ -1540,6 +1586,14 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
             e->own_last_verb[ask_slot] = ask_verb;
         }
         EndStartHold(*e, "its own time, the game runs its asks");
+        return false;
+    }
+    if (e->lod_ran && node != 0 && ask_slot == addr::kLodSlot && !OwnerMainMove(*e)) {
+        // fix-enemy-verb233-cause-0153: its slot took its game's far-distance move and its owner has told no move of
+        // that slot to put over it (a state now with no change yet, or a last move of another slot): only its AI's
+        // next ask ends it, so the game runs that one, until the slot is read past it (LodRan).
+        NoteGameAsk(*e, request);
+        e->own_last_verb[ask_slot] = ask_verb;
         return false;
     }
     // fix-enemy-move-not-taken-0141: the owner's next move for this slot was answered busy last frame because this
@@ -1653,6 +1707,20 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
     return true;
 }
 
+void Table::NoteLodAsk(Entry& e) {
+    if (e.role == Role::owner) {
+        ++counts_.lod_asks_ours;
+    } else {
+        ++counts_.lod_asks_copy;
+    }
+    e.lod_ran = true;  // (an enemy of ours too: read only once it is a copy, whose slot may still run it)
+    if (std::find(lod_kinds_.begin(), lod_kinds_.end(), e.name) == lod_kinds_.end()) {
+        lod_kinds_.push_back(e.name);
+        Note(e.name + ": its far-distance move (ModelOnlyLOD, verb " + std::to_string(addr::kVerbModelOnlyLod) +
+             ") is each game's own: not synced (said once per kind)");
+    }
+}
+
 void Table::NoteGameAsk(Entry& e, const Request& request) {
     e.game_asks[Get<std::int32_t>(request, addr::kReqSlot)] = {Get<std::int32_t>(request, addr::kReqVerb), steps_};
 }
@@ -1746,6 +1814,9 @@ std::string AsleepHow(std::optional<std::uint32_t> state, const SleepRead& sleep
             how += ", requests " + (sleep.requests->empty() ? std::string("none") : *sleep.requests);
         }
     }
+    if (!sleep.requests && sleep.request_mask.value_or(0) != 0) {  // (their OR: a far model from state 6)
+        how += ", requests " + padded(*sleep.request_mask, 8) + " (+0x464)";
+    }
     if (apart) {
         how += ", " + std::to_string(static_cast<int>(std::lround(*apart))) + " m from our Link";
     }
@@ -1825,7 +1896,9 @@ bool Table::HealHeld(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
     }
     const bool busy_since = e.busy_step != ~std::uint64_t{0} && e.busy_step >= e.heal_held_since;
     const auto ask = e.game_asks.find(slot);
-    const bool ai_asked = ask != e.game_asks.end() && ask->second.second > e.heal_held_since;
+    // (fix-enemy-verb233-cause-0153: the game's far-distance move is no ask of its AI)
+    const bool ai_asked = ask != e.game_asks.end() && ask->second.second > e.heal_held_since &&
+                          ask->second.first != addr::kVerbModelOnlyLod;
     const bool past = steps_ - e.heal_held_since >= kHealHoldSteps;
     if (!busy_since || ai_asked || (took && !*took) || (past && !not_updated)) {  // (a free slot: asked now)
         // fix-enemy-verb233-residual-0152: which test let it go (the first that holds, in this order)
@@ -1866,6 +1939,51 @@ bool SlotRuns(CoopPuppet::Guest& guest, std::uint64_t bsa, std::int32_t slot, st
     return guest.Read(addr::ActionVerbAt(bsa, static_cast<std::size_t>(slot)), &now, sizeof now) && now == verb;
 }
 }  // namespace
+
+void Table::QueueMoveNow(Entry& e) {
+    const BossBsa& state = *e.wanted;
+    Entry::Due d{BossChange{state.seq, *state.action}, true};
+    d.variant = ActionVariantOf(state, e.wanted_variants);
+    const BossVariant* entry = ActionVariantEntry(state, e.wanted_variants);
+    if (entry != nullptr && d.variant && *d.variant == entry->name) {
+        d.variant_places = entry->places;
+    }
+    if (entry != nullptr) {
+        d.variant_kind = entry->kind;  // (row 222: the owner's places' kind)
+    }
+    e.due.push_back(std::move(d));
+}
+
+bool Table::OwnerMainMove(const Entry& e) {
+    return e.wanted && e.wanted->action && e.wanted->action->slot == addr::kLodSlot;
+}
+
+bool Table::LodRan(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e) {
+    // fix-enemy-verb233-cause-0153: our game showed the copy as a far model: its own request took slot 0, over the
+    // owner's move put there. Nothing in the game ends that move but the AI's next one, and a copy's AI is answered by
+    // us: so the owner's move goes in again, once per such request, when the slot is read running it. Until the BSA
+    // update applies the request (kRecordTookRequest) the slot still shows the move before: not judged.
+    // With no owner's move of that slot to put, its AI's own ask ends it (OnActionVerb): only watched here.
+    const bool owners = OwnerMainMove(e);
+    if (TookRequestSinceUpdate(guest, bsa, addr::kLodSlot).value_or(false)) {
+        return owners;
+    }
+    std::int32_t runs = -1;
+    if (!guest.Read(addr::ActionVerbAt(bsa, addr::kLodSlot), &runs, sizeof runs) || runs != addr::kVerbModelOnlyLod) {
+        e.lod_ran = false;
+        return false;  // (another move is in already)
+    }
+    if (!owners) {
+        return false;
+    }
+    e.lod_ran = false;
+    e.put_taken = false;  // (its body left it: a busy answer is the heal's, as any put move's)
+    ++counts_.wake_lod_asks;
+    Stream(e, "its slot ran its game's far-distance move: the owner's move (verb " +
+                  std::to_string(e.put_action->verb) + ") asked again");
+    QueueMoveNow(e);
+    return true;
+}
 
 bool HoldsOwnStarts(std::string_view name) {
     return name == "Enemy_DungeonBoss_Twinrova";
@@ -2842,7 +2960,7 @@ std::optional<BossBsa> Table::OwnerState(std::uint64_t actor, std::optional<Boss
     return e->mine;
 }
 
-void Table::Receive(std::uint64_t actor, const BossBsa& state, const std::optional<BossVariants>& variants) {
+void Table::Receive(std::uint64_t actor, const BossBsa& sent, const std::optional<BossVariants>& sent_variants) {
     std::lock_guard lock(mutex_);
     if (!brain_on_) {
         return;
@@ -2859,21 +2977,25 @@ void Table::Receive(std::uint64_t actor, const BossBsa& state, const std::option
     }
     bool first = !e->wanted;
     bool restarted = false;  // row 524 (3.3): the owner's seq went back for good
-    if (!first && state.seq <= e->wanted->seq) {
+    if (!first && sent.seq <= e->wanted->seq) {
         // The same state again (every sample carries it), or an older sample after a newer one. Row 524 (3.3): the
         // owner's seq never goes back within its game (its Table's seq_high_, also when its entry is made again); a
         // new owner is seen in Publish, which makes the next state a first one. An owner whose game started again
         // (same player, seq from 0) sends only lower ones: kSeqBackStates of them in a row are taken as a first.
-        if (state.seq == e->wanted->seq || ++e->seq_back < kSeqBackStates) {
+        if (sent.seq == e->wanted->seq || ++e->seq_back < kSeqBackStates) {
             return;
         }
         ++counts_.seq_restarts;
         Note(e->name + ": the owner's seq started again (" + std::to_string(e->wanted->seq) + " -> " +
-             std::to_string(state.seq) + "): from its state now");
+             std::to_string(sent.seq) + "): from its state now");
         e->queued_seq = 0;
         restarted = true;
     }
     e->seq_back = 0;
+    BossBsa state = sent;
+    std::optional<BossVariants> variants = sent_variants;
+    const bool lod_now = state.action && state.action->verb == addr::kVerbModelOnlyLod;
+    WithoutLodMove(state, variants, e->wanted, e->wanted_variants);
     if (first && e->handover) {
         // Twinrova hand-over: the new owner's first state goes on from the chain we held: its changes after our
         // newest are made in order (the old owner's still queued here stay); else a resync as before.
@@ -2899,10 +3021,15 @@ void Table::Receive(std::uint64_t actor, const BossBsa& state, const std::option
             ++counts_.resyncs;
             Note(e->name + ": started again from the owner's state (seq " + std::to_string(state.seq) + ")");
         }
+        counts_.lod_moves_dropped += lod_now ? 1 : 0;
         Resync(*e, state);
     } else {
         for (auto it = next; it != state.recent.end(); ++it) {
             if (!actions_on_ && std::holds_alternative<BossAction>(it->what)) {
+                continue;
+            }
+            if (const auto* a = std::get_if<BossAction>(&it->what); a != nullptr && a->verb == addr::kVerbModelOnlyLod) {
+                ++counts_.lod_moves_dropped;  // fix-enemy-verb233-cause-0153: its game's own (an older owner sends it)
                 continue;
             }
             Entry::Due d{*it, false};
@@ -3113,7 +3240,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
     }
     if (!e.awake) {
         // build-enemy-copy-asleep-0145 (rca-enemy-watch-pairs-0145 plan A): our game does not update it (asleep, actor
-        // state 6, ~25 m or more from our Link): its slot records keep the took-request bit, every ask is answered
+        // state 6, ~25 m or more from our Link; fix-enemy-verb233-cause-0153: or a far model, CopyAwake): its slot records keep the took-request bit, every ask is answered
         // busy. Nothing is asked (no owner's change, heal, drift or zero fix, no late own ask); the owner's changes
         // are dropped, and the owner's state now is put once when it wakes.
         CopyAsleep(e);
@@ -3134,16 +3261,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             // Resync kept the move put in before it slept, and it was not taken (answered busy: its game had stopped
             // updating it) and its slot does not run it: asked again at once, as the heal builds it (the owner's
             // variation and places).
-            Entry::Due d{BossChange{state.seq, *state.action}, true};
-            d.variant = ActionVariantOf(state, e.wanted_variants);
-            const BossVariant* entry = ActionVariantEntry(state, e.wanted_variants);
-            if (entry != nullptr && d.variant && *d.variant == entry->name) {
-                d.variant_places = entry->places;
-            }
-            if (entry != nullptr) {
-                d.variant_kind = entry->kind;
-            }
-            e.due.push_back(std::move(d));
+            QueueMoveNow(e);
         }
         ++counts_.wake_resyncs;
         Stream(e, "awake in our game: the owner's state now (seq " + std::to_string(e.wanted->seq) + ")");
@@ -3343,8 +3461,11 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         call = std::move(c);
         return true;
     }
-    if (e.due.empty() && actions_on_ && e.wanted->action && e.put_action && *e.put_action == *e.wanted->action &&
-        !e.put_taken) {
+    const bool put_now = e.due.empty() && actions_on_ && e.wanted->action && e.put_action &&
+                         *e.put_action == *e.wanted->action;
+    if (e.lod_ran && (put_now || !OwnerMainMove(e)) && LodRan(guest, bsa, e)) {
+        // fix-enemy-verb233-cause-0153: its slot holds its game's far-distance move: nothing to judge or heal yet.
+    } else if (put_now && !e.put_taken) {
         // B3 (design-b3-skulltula 3.3): the owner's move was put in but not taken (a busy slot, a refusal) and no
         // change came after it (the owner's repeats are not sent any more): asked again every kHealSteps frames, at
         // most kHealTries times per owner's state; then left until its next change.
@@ -3417,17 +3538,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
             ++e.heal_tries;
             e.heal_step = steps_ + kHealSteps;
             ++counts_.heal_asks;
-            const BossBsa& state = *e.wanted;
-            Entry::Due d{BossChange{state.seq, *state.action}, true};  // (as Resync's)
-            d.variant = ActionVariantOf(state, e.wanted_variants);
-            const BossVariant* entry = ActionVariantEntry(state, e.wanted_variants);
-            if (entry != nullptr && d.variant && *d.variant == entry->name) {
-                d.variant_places = entry->places;
-            }
-            if (entry != nullptr) {
-                d.variant_kind = entry->kind;
-            }
-            e.due.push_back(std::move(d));
+            QueueMoveNow(e);  // (as Resync's)
         }
     }
     if (e.due.empty() && read && now != e.wanted->brain_verb && e.verbs_noted.size() < kMaxVerbNotes &&
@@ -4016,6 +4127,7 @@ void Table::Reset() {
     stream_notes_ = 0;
     update_held_kinds_.clear();  // (said once per kind per session)
     asleep_kinds_.clear();       // build-enemy-copy-asleep-0145 (the same)
+    lod_kinds_.clear();          // fix-enemy-verb233-cause-0153 (the same)
     present_kinds_.clear();      // build-enemy-copy-awake-p0c-0145 (the same)
     for (auto& slot : dying_life_) {
         slot.store(0, std::memory_order_relaxed);

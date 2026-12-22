@@ -401,6 +401,18 @@ std::vector<Director::SlotView> Director::Slots() const {
     return out;
 }
 
+std::vector<Director::SlotView> Director::SlotsSeen() const {
+    std::lock_guard lock(seen_slots_mutex_);
+    return seen_slots_;
+}
+
+void Director::KeepSlotsSeen() {
+    if (slots_.empty()) return;  // (never a slot, as in solo: nothing to copy; a slot once made stays in the list)
+    std::vector<SlotView> now = Slots();
+    std::lock_guard lock(seen_slots_mutex_);
+    seen_slots_.swap(now);
+}
+
 bool Director::LatePlayerNow() const {
     // (an empty name: no scene read, so it may be this one)
     const auto here = [this](const std::string& scene) { return scene.empty() || scene_.empty() || scene == scene_; };
@@ -615,6 +627,9 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
                                    std::uint64_t now_ms) {
     if (!after_call) {
         NewFrame(guest, now_ms);
+        // The copy first: a late create that landed is in it before LatePlayerLeft says none is on its way.
+        KeepSlotsSeen();
+        late_player_left_.store(LatePlayerNow());  // (a create timing out later in this frame: WatchLate)
         PoseFrame(guest, now_ms);
         if (as_vars_probe_on_) {
             AsVarsProbeFrame(guest, now_ms);
@@ -1237,7 +1252,6 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             EndBackOff(slot, now_ms);
         }
     }
-    late_player_left_.store(LatePlayerNow());  // (a create timing out later in this frame: WatchLate)
     std::uint32_t live = 0;  // LiveMask(): rebuilt each frame
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_actors{};  // LivePvpActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_parked{};  // LivePvpParkedActor(): the same
@@ -3754,6 +3768,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.actor = 0;
     slot.actor_name = target.actor;
     slot.native = CoopNativePlayer::IsPlayerActor(target.actor);
+    if (slot.native) late_player_left_.store(true);  // SlotsSeen lists it from the next frame on: said until then
     slot.native_parked = false;
     slot.native_settling = false;  // row 381: a new actor has not fallen yet
     slot.native_settle_frames = 0;

@@ -264,6 +264,12 @@ Each game runs the AI of its copy of a shared enemy, and a copy plays the owner'
 
 Not proven: nothing of this has run in a game. Whether a shot made by our create request without its enemy flies and hurts (it might wait for its maker, or delete itself; then the copy is gone and the hit is not taken here), whether deleting a copy enemy's shot leaves that enemy waiting on it, and whether the copy's own AI fires on the same frame as the owner's (the delete then comes 2 walks later: the shot can be seen for about 50 ms).
 
+#### Custom enemies of a randomizer seed (`coop_enemy_base.h`)
+
+A seed's custom enemy (`Enemy_C_...`) is a copy of one of the game's own enemies and is synced like any `Enemy_` actor. The tables that name the game's own enemies (who shot a shot, who takes turns, which boss is steered at a player, which parts follow whom, the state a hand-over carries) look it up by its base. The base is the seed's own data: the custom enemy's actor file names it as its `$parent`. The kit's start reads it from the packs of the mods that are on into `coop-enemy-bases.txt` beside the mods (`merge_tables.py` `enemy_bases`), and the hook loads that when a session starts (log: `coop: enemies: <n> custom enemies known by their base`). No custom enemy: no file. A kind with no line there goes by its own name. A custom copy of one of a boss's parts (a hand, an egg) stands on its own and stays a plain enemy.
+
+Not proven: nothing of this has run in a game with such a seed.
+
 #### Shots sent back (row 177, branch `shot-reflect`, `coop_shot_reflect.h`)
 
 A shot goes back by its own Shootable: Link's sword (Phantom Ganon's and Ganondorf's light ball) or shield (an Octorok's rock, a Deku Scrub's nut) hits it and its state goes to Reflected. A copy never does that (it is placed on the owner's path), and on the owner's game the other player is a puppet with no sword or shield of the game's own, so only the owner's Link ever sent a shot back (row 177: a guest could not return the light ball).

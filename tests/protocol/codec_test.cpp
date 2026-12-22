@@ -5173,6 +5173,25 @@ TEST_CASE("heroes villains: types 580 to 584, session channel, who sends what, e
   CHECK(back == Message{round});
 }
 
+TEST_CASE("kill owed: type 574, session channel, both ways, numbered, never to the sender (fix-kill-credit-sent-once-0153)") {
+  CHECK(static_cast<std::uint16_t>(MessageType::kill_owed) == 574);
+  CHECK(channel_of(MessageType::kill_owed) == channel_of(MessageType::kill_credit));  // in order after its KILL_CREDIT
+  CHECK(may_send(Sender::client, MessageType::kill_owed));
+  CHECK(may_send(Sender::server, MessageType::kill_owed));
+  Message back;
+  const KillOwed k{0, 2, 7, 1, true, "Enemy_Stalchild_Big"};
+  Bytes b = must_encode(Message{k});
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{k});
+  b[4 + 1 + 1 + 8 + 4] = 2;  // settled is 0 or 1
+  CHECK(decode(b, back) == Error::bad_value);
+  Bytes out;
+  for (const KillOwed& bad : {KillOwed{0, 0, 7, 1, false, "E"}, KillOwed{3, 3, 7, 1, false, "E"}, KillOwed{0, 2, 0, 1, false, "E"},
+                              KillOwed{0, 2, 7, 0, false, "E"}, KillOwed{0, 2, 7, 1, false, ""}}) {
+    CHECK(encode(Message{bad}, out) == Error::bad_value);
+  }
+}
+
 TEST_CASE("kill credit: type 572, session channel, both ways, the killer never the sender (row 342 P3)") {
   CHECK(static_cast<std::uint16_t>(MessageType::kill_credit) == 572);
   CHECK(channel_of(MessageType::kill_credit) == kChannelSession);
