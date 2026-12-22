@@ -695,6 +695,12 @@ void ApplyEventOwner(coop::host::PlayerReading& reading) {
 
 void SoloNotice(std::string line);   // (below: g_solo_chat)
 
+// See Coop::lent_keys_.
+coop::host::LentKeys& TheLentKeys() {
+    static coop::host::LentKeys keys;
+    return keys;
+}
+
 class Coop {
 public:
     // main's address in a game process (split screen with co-op off: LocalFrameOff below).
@@ -1491,7 +1497,11 @@ public:
                     lent_keys_.lend(coop::protocol::FlagKey{count, 0});
                 }
             }
-            for (const std::string& line : lent_keys_.frame(*store)) {
+            // fix-lent-key-kept-at-leave-0153: an ended session's last frame (OnFrameBody) takes every lent key still
+            // held out of our game, before the next save keeps it; nothing after it would. A session's first frame
+            // does the same for one that ended with no such frame (another Host or Join came right after it).
+            const bool all_back = !std::exchange(lent_begun_, true) || stop_;
+            for (const std::string& line : all_back ? lent_keys_.give_all_back(*store) : lent_keys_.frame(*store)) {
                 LOG_INFO(Core, "coop: {}", line);
             }
             lent_view.emplace(*store, lent_keys_);
@@ -1764,6 +1774,7 @@ public:
         // the story save's load is over (CoopRogue::FlagsLocal).
         session_->set_run(CoopRogue::FlagsLocal());
         if (const auto loads = CoopSave::TakeGameSaveLoads(); loads.starts != 0 || loads.loads != 0) {
+            lent_keys_.save_load();  // a session that ends before the report below takes no key from this save
             if (loads.starts != 0) {
                 session_->note_save_load_start();
                 lent_pouch_.forget();  // design-rush-no-end-0144 P2 (as at the load's end below)
@@ -4901,7 +4912,10 @@ private:
     CoopStuckLoad::WindowLog long_window_;        // the load window line (a new file's opening: info once)
     CoopScrubTalk::Hold scrub_talk_;  // issue 144: scrub destroy flags wait for our event
     std::uint8_t scrub_near_ = 0;     // issue 144: the scrub groups near our Link (for the log)
-    coop::host::LentKeys lent_keys_;  // dungeon-sync-b (#75): keys lent at another player's lock
+    // dungeon-sync-b (#75): keys lent at another player's lock. One for the run, not one a session: a key an ended
+    // session left in our game is known to the next one (fix-lent-key-kept-at-leave-0153).
+    coop::host::LentKeys& lent_keys_ = TheLentKeys();
+    bool lent_begun_ = false;  // this session's first frame with the flags ran
     coop::host::LentPouch lent_pouch_;  // design-rush-no-end-0144 P2: the Boss Rush hall's lent pouch, not shared
     bool own_record_hall_ = false;      // design-rush-no-end-0144 P2: our scene is a hall scene (own record waits)
     bool scrub_talk_on_ = EnvString("LICHII_COOP_SCRUB_TALK_HOLD") != "0";  // =0: off (the old softlock)
@@ -6956,6 +6970,7 @@ void OnFrameBody(Core::System& system) {
         // but no frame came after End. The ended session gets that one frame once End has stopped and kept it.
         if (Coop* ended = last.Take(LastEnded(), g_mod_refused)) {
             ended->Frame(system);
+            TheLentKeys().forget();  // (given back in that frame; solo from here, and its save loads tell nothing)
         }
     }
     // The game's main may be patched (or refused for a code mod) after co-op
