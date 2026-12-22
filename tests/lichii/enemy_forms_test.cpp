@@ -232,7 +232,7 @@ TEST_CASE("enemy forms: a form starts only from plain play, as a child, with the
     t.menu = true;
     CHECK(CanStart(t) == NoStart::menu);
     t = s;
-    t.on_ground = false;
+    t.link = LinkAt::air;
     CHECK(CanStart(t) == NoStart::in_air);
     t = s;
     t.link_life.reset();
@@ -298,7 +298,8 @@ TEST_CASE("enemy forms: a form starts only from plain play, as a child, with the
     CHECK(CanStart(t) == NoStart::pack_held);
     for (NoStart n : {NoStart::none, NoStart::switch_off, NoStart::not_in_pack, NoStart::not_killed, NoStart::event,
                       NoStart::menu, NoStart::in_air, NoStart::adult, NoStart::dead, NoStart::carrying,
-                      NoStart::carried, NoStart::held, NoStart::stunned, NoStart::downed, NoStart::pack_held}) {
+                      NoStart::carried, NoStart::held, NoStart::stunned, NoStart::downed, NoStart::pack_held,
+                      NoStart::swimming, NoStart::climbing, NoStart::crawling, NoStart::riding, NoStart::busy}) {
         CHECK(NoStartName(n) != "?");
         // fix-form-refused-pick-silent-0153: each has its chat line, but none and the hold (its own line)
         CHECK(NoStartSays(n).empty() == (n == NoStart::none || n == NoStart::pack_held));
@@ -307,6 +308,85 @@ TEST_CASE("enemy forms: a form starts only from plain play, as a child, with the
     CHECK(NoStartName(NoStart::held) == "held by an enemy (riding its grab)");
     CHECK(NoStartName(NoStart::carrying) == "holding something");
     CHECK(NoStartName(NoStart::carried) == "being carried");
+}
+
+TEST_CASE("design-form-start-link-states-0153: a form starts from plain ground play only, by Link's main verb") {
+    struct Row { LinkAt at; NoStart why; std::vector<std::int32_t> verbs; };
+    const std::vector<Row> rows = {
+        {LinkAt::ride, NoStart::riding, {24, 27, 28}},
+        {LinkAt::climb, NoStart::climbing, {25, 29, 68, 70, 71}},
+        {LinkAt::crawl, NoStart::crawling, {234}},
+        {LinkAt::swim, NoStart::swimming, {18, 84}},
+        {LinkAt::air, NoStart::in_air, {13, 33, 34, 35, 36, 82, 114}},
+        {LinkAt::busy, NoStart::busy, {5, 52, 105, 121, 156, 159, 175, 220, 235, 238, 243, 244, 245, 247, 258}},
+    };
+    StartWorld s;
+    s.form_in_pack = true;
+    s.link_life = 12;
+    std::set<std::int32_t> refused;
+    for (const Row& r : rows) {
+        for (const std::int32_t v : r.verbs) {
+            CAPTURE(v);
+            CHECK(LinkStateOf(v) == r.at);
+            StartWorld t = s;
+            t.link = LinkStateOf(v);
+            CHECK(CanStart(t) == r.why);
+            refused.insert(v);
+        }
+    }
+    // A deny list: every other verb (Wait 40, Walk 1, the lock-on, the shield 12, a roll, the sword, ...) and an unread
+    // one start as before.
+    for (std::int32_t v = -1; v < 400; ++v) {
+        CAPTURE(v);
+        CHECK((LinkStateOf(v) == LinkAt::ground) == !refused.contains(v));
+    }
+    CHECK(LinkStateOf(std::nullopt) == LinkAt::ground);
+    // The Rider on a horse is a ride whatever the verb reads.
+    StartWorld t = s;
+    t.riding_horse = true;
+    CHECK(CanStart(t) == NoStart::riding);
+    t.link = LinkAt::busy;
+    CHECK(CanStart(t) == NoStart::riding);
+    // The order: every earlier reason wins over Link's state, and his state over the age.
+    t = s;
+    t.link = LinkAt::swim;
+    t.child = false;
+    CHECK(CanStart(t) == NoStart::swimming);
+    t.menu = true;
+    CHECK(CanStart(t) == NoStart::menu);
+    t.event = true;
+    CHECK(CanStart(t) == NoStart::event);
+    t.lifting = true;
+    CHECK(CanStart(t) == NoStart::carrying);
+    t.stunned = true;
+    CHECK(CanStart(t) == NoStart::stunned);
+    t.held_riding = true;
+    CHECK(CanStart(t) == NoStart::held);
+    t.carried = true;
+    CHECK(CanStart(t) == NoStart::carried);
+    t.downed = true;
+    CHECK(CanStart(t) == NoStart::downed);
+    t.link_life = 0;
+    CHECK(CanStart(t) == NoStart::dead);
+    // Each has its own chat line.
+    std::set<std::string_view> said;
+    for (const Row& r : rows) {
+        said.insert(NoStartSays(r.why));
+    }
+    CHECK(said.size() == rows.size());
+    CHECK(NoStartSays(NoStart::swimming) == "You can't change form while you swim.");
+    CHECK(NoStartName(NoStart::riding) == "riding");
+    // As Link the Session refuses the press and stays off; the same press on the ground starts.
+    Session session;
+    Session::In i;
+    i.link_known = true;
+    i.toggle = true;
+    i.start = s;
+    i.start.link = LinkAt::climb;
+    CHECK(session.Step(i, 0).refused == NoStart::climbing);
+    CHECK_FALSE(session.On());
+    i.start.link = LinkAt::ground;
+    CHECK(session.Step(i, 10).want);
 }
 
 TEST_CASE("enemy forms: the forms button (left stick in): an armed press is kept from the game, a hold toggles once") {
@@ -4626,7 +4706,13 @@ TEST_CASE("enemy forms keep: the again rule table") {
     add("life unread", [](StartWorld& w) { w.link_life.reset(); }, none_s, KeepWait::wait);
     add("event", [](StartWorld& w) { w.event = true; }, none_s, KeepWait::wait);
     add("menu", [](StartWorld& w) { w.menu = true; }, none_s, KeepWait::wait);
-    add("in air", [](StartWorld& w) { w.on_ground = false; }, none_s, KeepWait::wait);
+    add("in air", [](StartWorld& w) { w.link = LinkAt::air; }, none_s, KeepWait::wait);
+    add("swimming", [](StartWorld& w) { w.link = LinkAt::swim; }, none_s, KeepWait::wait);
+    add("climbing", [](StartWorld& w) { w.link = LinkAt::climb; }, none_s, KeepWait::wait);
+    add("crawling", [](StartWorld& w) { w.link = LinkAt::crawl; }, none_s, KeepWait::wait);
+    add("riding", [](StartWorld& w) { w.link = LinkAt::ride; }, none_s, KeepWait::wait);
+    add("on a horse", [](StartWorld& w) { w.riding_horse = true; }, none_s, KeepWait::wait);
+    add("mid action", [](StartWorld& w) { w.link = LinkAt::busy; }, none_s, KeepWait::wait);
     add("carrying", [](StartWorld& w) { w.lifting = true; }, none_s, KeepWait::wait);
     add("carried", [](StartWorld& w) { w.carried = true; }, none_s, KeepWait::wait);
     add("held", [](StartWorld& w) { w.held_riding = true; }, none_s, KeepWait::wait);
