@@ -1554,6 +1554,50 @@ TEST_CASE("flag watcher: a host that hosts again states what the server's answer
   CHECK(h.w.frame(h.store).empty());
 }
 
+// ---- fix-unsure-run-arm-0153: a host home from a run lost no link ----
+
+TEST_CASE("flag watcher: a host home from a run takes the group's older value: no link was lost") {
+  ExHost h;
+  h.w.set_run(true);
+  h.frames(5);
+  h.w.set_run(false);
+  h.frames(3);  // the baseline, the record
+  h.w.receive(state({entry(kDoor, 0)}));
+  for (const auto& m : decode(h.w.frame(h.store))) CHECK_FALSE(std::holds_alternative<proto::FlagState>(m));
+  CHECK(h.store.get(kDoor) == 0);
+  CHECK(h.w.stats().unsure_resent == 0);
+}
+
+TEST_CASE("flag watcher: a link lost in a run: what the old host stated before it is sent once home") {
+  ExHost h;
+  h.w.set_run(true);
+  h.frames(5);
+  h.w.reset();
+  SUBCASE("a guest now") {
+    h.w.set_role(FlagRole::player);
+    h.w.receive(proto::FlagLoad{7, 2});
+    h.w.receive(proto::FlagSnapshot{0, 1, {entry(kDoor, 0), entry(kKey0, 0)}});
+    h.frames(41 * 60);  // a long run: the age counts to the drop, not to the way home
+    h.w.set_run(false);
+    h.frames(1);
+    std::vector<proto::FlagEntry> sent;
+    for (const auto& m : decode(h.w.frame(h.store))) {
+      if (const auto* s = std::get_if<proto::FlagSet>(&m)) sent.insert(sent.end(), s->flags.begin(), s->flags.end());
+    }
+    CHECK(std::ranges::find(sent, entry(kDoor, 1)) != sent.end());
+  }
+  SUBCASE("host again") {
+    h.w.receive(proto::FlagLoad{7, 0});
+    h.w.request_snapshot();
+    h.w.receive(state({entry(kDoor, 0)}));
+    h.frames(41 * 60);
+    h.w.set_run(false);
+    h.frames(3);
+  }
+  CHECK(h.store.get(kDoor) == 1);
+  CHECK(h.w.stats().unsure_resent >= 1);
+}
+
 TEST_CASE("flag watcher: one flag back with no Link is no save load: the old rules hold for a guest") {
   FakeStore store = game();
   FlagWatcher w(shared(), FlagRole::player);
