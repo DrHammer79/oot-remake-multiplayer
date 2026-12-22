@@ -290,6 +290,54 @@ int GrabPick(const std::vector<std::int64_t>& types, std::optional<std::uint32_t
     return action ? static_cast<int>(*action) : -1;
 }
 
+const CapstanKind* CapstanOf(std::string_view name) {
+    for (const CapstanKind& k : kCapstans) {
+        if (k.actor == name) {
+            return &k;
+        }
+    }
+    return nullptr;
+}
+
+std::optional<int> DirOfYaw(float yaw, int per_lap) {
+    if (!std::isfinite(yaw) || per_lap < 1) {
+        return std::nullopt;
+    }
+    const float step = 360.0f / static_cast<float>(per_lap);
+    const int dir = static_cast<int>(std::lround(Wrap(yaw) / step));
+    if (std::fabs(Short(step * static_cast<float>(dir), yaw)) >= kSameDeg) {
+        return std::nullopt;
+    }
+    return ((dir % per_lap) + per_lap) % per_lap;
+}
+
+std::optional<int> DirFollower::Look(std::uint64_t now_ms, std::optional<int> want, std::optional<int> current,
+                                     std::optional<int> rotate_state) {
+    if (!want || !current || !rotate_state || *rotate_state != 0) {
+        since_.reset();  // a push turning it, or not read
+        return std::nullopt;
+    }
+    if (*want != want_ || *current != current_) {
+        want_ = *want;
+        current_ = *current;
+        asks_ = 0;
+        since_ = now_ms;
+        return std::nullopt;
+    }
+    if (*want == *current) {
+        return std::nullopt;
+    }
+    if (!since_) {
+        since_ = now_ms;
+    }
+    if (now_ms - *since_ < kOwnQuietMs || asks_ >= kDirAsks) {
+        return std::nullopt;
+    }
+    ++asks_;
+    since_ = now_ms;
+    return want;
+}
+
 void Follower::Reset() {
     last_yaw_.reset();
     still_ms_ = 0;
