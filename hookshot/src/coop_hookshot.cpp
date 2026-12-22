@@ -210,6 +210,7 @@
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
 #include "coop_scene_flow.h"
+#include "coop_scene_hold.h"  // design-ruto-meeting-under-way-0153: one game at a time
 #include "coop_ui_heap.h"
 #include "coop_event_run.h"
 #include "coop_longshot_settings.h"
@@ -5515,6 +5516,12 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             // owner's ask (coop_boss_ask.h Gate; at most 90 s). Any other request (doors, story, ours) passes.
             if (named && CoopBossAsk::On() &&
                 CoopBossAsk::TheBook().Gate(name, CoopEvery::NowUs()) == CoopBossAsk::Verdict::hold) {
+                x[0] = 0;
+                return 1;
+            }
+            // design-ruto-meeting-under-way-0153: a story scene only its starter's game can play, which another player's
+            // game plays now (coop_scene_hold.h): ours is not started, our Link stays free. No hold ever exists in Solo.
+            if (named && CoopSceneHold::TheBook().Gate(name, CoopEvery::NowUs())) {
                 x[0] = 0;
                 return 1;
             }
