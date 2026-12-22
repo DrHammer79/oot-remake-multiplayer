@@ -443,8 +443,10 @@ void StepAfterJoin(bool connected) {
         g_after_join.Hold(NowMs());
         return;
     }
-    // (told first, then the mode: the mode is set before it is told)
-    const bool told = CoopAutoRejoin::ToldForJoin(g_join_epoch, CoopRaceMode::Epoch(), CoopRaceMode::Told());
+    // (the epoch first, then told, then the mode, each its own statement: the network thread sets them the other way
+    // round, so a welcome between two reads never passes the last session's "told" off as this one's)
+    const std::uint32_t epoch = CoopRaceMode::Epoch();
+    const bool told = CoopAutoRejoin::ToldForJoin(g_join_epoch, epoch, CoopRaceMode::Told());
     const auto what = g_after_join.Tick(NowMs(), told, CoopRaceMode::InForce(), CoopSave::TitleUp());
     if (!what) return;
     if (g_after_join.TimedOut()) {
