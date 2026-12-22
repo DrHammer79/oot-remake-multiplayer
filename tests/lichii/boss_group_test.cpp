@@ -37,9 +37,10 @@ struct Fight {
         look.max = max;
         look.down = down;
         look.ours = ours;
-        look.others = on && down && std::popcount(up) >= 2;
+        look.others = on && std::popcount(up) >= 2;
         look.again =
             counter.See(boss, {kActor, life, max, down, false, CoopBossDown::FinalAt(boss, life), ours, on && down}, now);
+        look.too_few = !counter.Enough(boss, now);
         budget.See(boss, look, now);
     }
     void Down() {
@@ -54,7 +55,8 @@ struct Fight {
     }
     void Hit(std::uint8_t player, std::int32_t hurt) {
         counter.Hit(boss, player, hurt > 0, now);
-        life -= budget.Step(kActor, life, hurt, counter.Enough(boss, now));
+        // (the Life step asks the budget only while it guards him)
+        life -= budget.Guarded() == kActor ? budget.Step(kActor, life, hurt, counter.Enough(boss, now)) : hurt;
         See();
     }
 };
@@ -172,20 +174,20 @@ TEST_CASE("boss group: a new owner goes on with the count, a new body starts ane
     CHECK_FALSE(b.counter.Out(kGohma));
 }
 
-TEST_CASE("boss group: a player who never hits does not make him unkillable") {
+TEST_CASE("boss group: a player who never hits is never let off, only not waited for once gone") {
     Fight f;
     f.life = 7;
     f.Down();
-    int downs = 1;
-    while (f.life > 0 && downs < 20) {
+    for (int downs = 0; downs < 20; ++downs) {
         for (const std::uint8_t p : {1, 2, 3}) f.Hit(p, 30);
-        if (f.life <= 0) break;
+        CHECK(f.life == 1);
         f.Up();
         f.Down();
-        ++downs;
     }
+    f.up = 0x0007;  // the host kicks player 4
+    f.See();
+    f.Hit(1, 30);
     CHECK(f.life <= 0);
-    CHECK(downs == 1 + static_cast<int>(CoopBossGroup::kMaxStale));
 }
 
 TEST_CASE("boss group: Ganon's last opening is all in the same down, one miss and all go again") {

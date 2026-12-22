@@ -55,7 +55,6 @@ void Counter::Hit(std::string_view boss, std::uint8_t player, bool took_life, st
     if (s.ours && s.opening != 0 && (s.down || now_ms - s.down_ms <= kLateMs)) {
         if (!rule->opener && now_ms - s.began_ms < kSettleMs) return;
         s.done |= bit;
-        s.ever |= bit;
         Say(*rule, s);
     } else if (rule->opener) {
         s.early[player] = now_ms;
@@ -67,7 +66,7 @@ bool Counter::Met(const State& s, std::uint64_t now_ms) {
     if (s.ours && now_ms - s.fit_ms > kFitKeepMs) return true;
     // Who went down, left or was kicked is not waited for. Who came up during this down is, from the next one on.
     const std::uint16_t here = s.ours ? static_cast<std::uint16_t>(s.group & s.fit) : s.group;
-    if (Count(s.group) < 2 || here == 0 || s.stale >= kMaxStale) return true;
+    if (Count(s.group) < 2 || here == 0) return true;
     if (s.last) return (here & ~s.done) == 0;
     return Count(s.done) >= Need(Count(here), false);  // (a hit of a player who went down since stays counted)
 }
@@ -77,6 +76,10 @@ bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms)
     if (rule == nullptr) return false;
     std::lock_guard lock(mutex_);
     State& s = bosses_[std::string(boss)];
+    if (s.actor == 0 && s.opening != 0) {  // (the owner's count came before our first look at him)
+        s.actor = look.actor;
+        s.start = look.life;
+    }
     if (s.actor != look.actor || (s.opening != 0 && look.life > s.start) || (!look.down && look.life >= look.max)) {
         // Another body, or the fight begins again.
         State fresh;
@@ -90,7 +93,6 @@ bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms)
         for (const auto& [player, at] : s.early) {  // (we took him over in his down: our own hit in it)
             if (now_ms - at <= kOpenerMs) s.done |= Bit(player);
         }
-        s.ever |= s.done;
     }
     s.ours = look.ours;
     s.on = s.on || look.on;  // (the same for the whole fight)
@@ -115,28 +117,20 @@ bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms)
             if (!s.again) {
                 s.opening = static_cast<std::uint8_t>(s.opening == 255 ? 1 : s.opening + 1);
                 s.done = 0;
-                s.ever = 0;
                 s.start = look.life;
                 s.last = look.last && rule->last != Last::none;
-                s.stale = 0;
-            } else if (s.ever != s.down_ever || (s.group & s.fit & ~s.ever) == 0) {
-                s.stale = 0;  // (someone new, or everyone can: only not all in the same down)
-            } else {
-                ++s.stale;
             }
             if (s.again && s.last && !met && rule->last == Last::round) s.done = 0;  // one missed: all go again
             s.group = s.fit;
             for (const auto& [player, at] : s.early) {
                 if (now_ms - at <= kOpenerMs) s.done |= Bit(player);
             }
-            s.ever |= s.done;
         } else {
             // The owner's count says which opening it is (In). None came: a new one.
             s.again = s.opening != 0 && s.opening == s.down_opening;
             if (!s.again) s.start = look.life;
         }
         if (look.ours) s.early.clear();
-        s.down_ever = s.ever;
         s.began_ms = now_ms;
         s.down_opening = s.opening;
         Say(*rule, s);
@@ -174,7 +168,6 @@ void Counter::In(std::string_view boss, const coop::protocol::BossGroup& in) {
     if (in.opening == 0) return;
     s.opening = in.opening;
     s.done = in.done;
-    s.ever |= in.done;
     s.group = in.group;
     s.last = in.last();
     Say(*rule, s);
