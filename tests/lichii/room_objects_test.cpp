@@ -6,9 +6,11 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "coop/protocol/codec.hpp"
 #include "coop_dungeon.h"
+#include "coop_event_result.h"
 #include "coop_eye_switch.h"
 #include "coop_room_objects.h"
 
@@ -307,4 +309,59 @@ TEST_CASE("room objects: design-sync-holes-sweep-0152 phase 4: guillotines and f
         guillotines += p.name == "Obj_ShadowTemple_Guillotine_A_01" ? 1 : 0;
     }
     CHECK(guillotines == 5);
+}
+
+TEST_CASE("room objects: a leftover asker's room is carried by its shared flags and switch lines (audit-inert-askers-0153)") {
+    // Each event's asker has no trigger wired and no output read: the game never asks it. What its room's graph reads
+    // instead (docs/dungeon.md "Leftover askers") must stay shared, or the room is each game's own.
+    struct Room {
+        std::string_view event;
+        std::string_view scene;
+        std::vector<const char*> flags;
+    };
+    const std::vector<Room> rooms = {
+        {"FocusGimmick_BlueTentacleGimmick", "InsideJabuJabuBelly",
+         {"InsideJabuJabuBelly_Enemy_Tentacle_Blue_Defeat", "InsideJabuJabuBelly_DieCableTentacle_Blue_01",
+          "InsideJabuJabuBelly_DieObstacleTentacle_Blue", "InsideJabuJabuBelly_DeleteObstacleTentacle_Blue"}},
+        {"InsideJabuJabuBelly_FocusGimmick_Tentacle", "InsideJabuJabuBelly",
+         {"Insidejabujabu_Room11_Cleared", "InsideJabuJabuBelly_Enemy_Tentacle_Blue_Defeat"}},
+        {"StoneOfWater_ElevatedFloor", "InsideJabuJabuBelly",
+         {"Get_StoneOfWater_BigOctoDefeat", "InsideJabuJabuBelly_gimic_Liftposition"}},
+        {"ForestTemple_Room21_ShutterOpen", "ForestTemple", {"Gimmick_DefeatEnemy_Open_ForestTemple_05"}},
+        {"WaterTempleRoom08HitSwitch", "WaterTemple", {"WaterTemple_Room08_Cleared"}},
+        {"WaterTemple_EyeSwitch_Focus", "WaterTemple",
+         {"WaterTemple_Room08_OpenShutterBySwitch", "WaterTemple_Room21_OpenShutterBySwitch"}},
+        {"GerudoTrainingGround_02From03_SilverToken_Appear", "GerudoTrainingGround",
+         {"GerudoTrainingGround_Room02_TokenCounterAppeared_02", "GerudoTrainingGround_Dungeon_Room02_SilverRupee"}},
+        {"GerudoTrainingGround_09_AppaerTreasureBox", "GerudoTrainingGround",
+         {"GerudoTrainingGround_Room09_TokenCounterAppeared", "GerudoTrainingGround_Dungeon_Room09_SilverRupee"}},
+        {"GerudoTrainingGround_10_AppearTreasureBox", "GerudoTrainingGround",
+         {"GerudoTrainingGround_Dungeon_Room10_DefeatEnemy", "GerudoTrainingGround_Room10_EyeSwitchTBox"}},
+        {"IceCavern_Room06_SilverToken_Appear", "IceCavern", {"IceCavern_Room06_SilverRupeeGet", "IceCavern_Room06_Unlocked"}},
+        {"InsideGanonCastle_SilverToken_Appear_Room03", "InsideGanonCastle", {"InsideGanonCastle_Dungeon_Room03_SilverRupee"}},
+        {"InsideGanonCastle_SilverToken_Appear_Room10", "InsideGanonCastle", {"InsideGanonCastle_Dungeon_Room10_SilverRupee"}},
+        {"InsideGanonCastle_SilverToken_Appear_Room14", "InsideGanonCastle", {"InsideGanonCastle_Dungeon_Room14_SilverRupee"}},
+        {"InsideGanonCastle_SilverToken_Appear_Room16", "InsideGanonCastle", {"InsideGanonCastle_Dungeon_Room16_SilverRupee"}},
+        {"ShadowTemple_Room12_SilverToken_Appear", "ShadowTemple",
+         {"ShadowTemple_Level_Room_12_SilverToken_Appear", "ShadowTemple_RoomB3FB4FE_Cleared_01"}},
+        {"SpiritTemple_Level_Room_05_SilverToken_Appear", "SpiritTemple",
+         {"SpiritTemple_Room05_SilverTokenAppeared", "SpiritTemple_Room05_BoardNet_On"}},
+    };
+    std::set<std::string> shared;
+    for (const auto& f : CoopDungeon::Flags()) {
+        shared.insert(f.name);
+    }
+    for (const Room& r : rooms) {
+        // Nothing to set on our asker, and its event's flags are not held.
+        CHECK_MESSAGE(CoopEventResult::IsLive(r.event), std::string(r.event));
+        CHECK_MESSAGE(CoopEventResult::AskerLines(r.event, r.scene).empty(), std::string(r.event));
+        for (const char* f : r.flags) {
+            CHECK_MESSAGE(shared.contains(f), f);
+        }
+    }
+    // The Water Temple's shutters open from the switch itself (the flags come when a Link walks past them): its two eyes
+    // and room 8's crystal are switch lines.
+    CHECK(SwitchPlugsOf("WaterTemple", "Obj_EyeSwitch_A_05", {-4.5f, 116.6f, -26.3f}).size() == 1);
+    CHECK(SwitchPlugsOf("WaterTemple", "Obj_EyeSwitch_A_05", {-33.2f, 115.8f, -40.2f}).size() == 1);
+    CHECK(SwitchPlugsOf("WaterTemple", "Obj_SwitchHit_A_02", {-38.6f, 94.0f, -15.8f}).size() == 1);
 }
