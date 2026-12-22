@@ -170,6 +170,7 @@
 #include "coop/net/client.hpp"
 #include "coop_objects_sync.h"
 #include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force
+#include "coop_pause_world.h"  // fix-rogue-lost-kinds-0152: a pause holds the run's world (g_run_world_held)
 #include "coop_follow.h"
 #include "coop_form_copies_game.h"
 #include "coop_rejoin_ease.h"
@@ -9575,8 +9576,17 @@ private:
                 live[key & ~kRogueEnemyKey] = actor;
             }
         }
+        // fix-rogue-lost-kinds-0152: while a pause holds the world (a player picks a card, a menu) the game lists no new
+        // actor: nothing is asked, and a bound one not on the walk yet has not left it (Spawner::WorldHeld).
+        const bool was_held = rogue_.Held();
+        rogue_.WorldHeld(CoopPauseWorld::g_run_world_held.load(std::memory_order_acquire), now);
         bound = rogue_.Bind(live, now);
         rogue_.Keep(walk.actors, walk.dead, now);
+        if (was_held != rogue_.Held()) {
+            LOG_INFO(Core, "coop: rogue: a pause (a pick or a menu) {} the world: {}, {} of ours bound but not on our walk yet",
+                     was_held ? "let go of" : "holds", was_held ? "enemies are asked again" : "no enemy is asked",
+                     rogue_.Unseen());
+        }
         RogueRunEvents(session);
         std::vector<CoopRogueSpawn::Player> players;
         if (walk.link) {

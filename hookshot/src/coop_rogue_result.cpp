@@ -63,16 +63,17 @@ bool Want(bool over, CoopRogueScreens::State result, CoopRogueScreens::State pic
     return pick == St::none && hud == St::none && !game_over;
 }
 
-std::uint64_t Pad::OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
-    held_after_ &= buttons;   // (let go: the game's again)
+std::uint64_t Pad::OnPad(std::uint64_t buttons, std::int32_t stick[4], const std::optional<std::uint64_t>& raw) {
+    const std::uint64_t held = raw.value_or(buttons);
+    held_after_ &= held;   // (let go: the game's again)
     if (!open_) return buttons & ~held_after_;
-    down_ = buttons;
-    const bool a = (buttons & kPadA) != 0;
+    down_ = held;
+    const bool a = (held & kPadA) != 0;
     if (!a) armed_ = true;   // (an A held from before the card opened does not close it)
     if (a && armed_) {       // (all that is down, the closing A too, is Link's only once let go)
         open_ = false;
         closed_ = true;
-        held_after_ = buttons;
+        held_after_ = held;
     }
     if (stick != nullptr) {
         for (int i = 0; i < 4; ++i) stick[i] = 0;
