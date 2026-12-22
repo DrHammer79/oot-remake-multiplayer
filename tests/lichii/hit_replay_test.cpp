@@ -242,6 +242,7 @@ TEST_CASE("hit replay: the record's +0x240 word is a handle, the attacker is the
     for (std::uint32_t state = 6; state <= 12; ++state) {
         g.Put<std::uint32_t>(kHitter + CoopHitReplay::kAttackerState, state);
         CHECK(CoopHitReplay::ResolveAttacker(kHandle, kId, read) == (state >= 7 && state <= 11 ? 0 : kHitter));
+        CHECK(CoopHitReplay::NamedLifeAttacker(kLife, read) == kHitter);  // whose hit it was: also while it goes
     }
     g.Put<std::uint32_t>(kHitter + CoopHitReplay::kAttackerState, 4);
     g.Put<std::uint64_t>(kHandle + CoopHitReplay::kHandleActor, 0);

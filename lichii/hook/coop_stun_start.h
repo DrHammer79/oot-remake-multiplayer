@@ -20,6 +20,7 @@
 
 #include "coop/protocol/messages.hpp"  // DamageCause, HitRecord
 #include "coop_hit_replay.h"           // kRecKind
+#include "coop_projectiles.h"          // OwnShots
 #include "coop_pvp_native.h"           // StunKindOf
 #include "coop_rogue_items.h"          // kStrikeBlade
 #include "coop_status.h"
@@ -61,6 +62,19 @@ inline std::uint8_t CauseOfHeld(std::uint32_t strength, bool hook_out, std::stri
     if (hook_out && (strength & 0xffu) != CoopRogueItems::kStrikeBlade) return static_cast<std::uint8_t>(C::hookshot);
     if (CoopPvpNative::WeaponOf(piece) == CoopPvpNative::kWeaponHammer) return static_cast<std::uint8_t>(C::hammer);
     return 0;
+}
+
+// Whose hit a record is that names no living attacker (lane 12-22: a guest's arrow on Bongo Bongo's hand, 5 of 5 gone in
+// the walk that read its hit, never read as the guest's). `named`: the actor its handle still holds, going away or not
+// (CoopHitReplay::NamedLifeAttacker): ours when it is a shot of ours. 0 (the handle is let go too): ours when the
+// strength byte names a shot kind, a shot of ours of that kind was here this moment and no other player's shot copy hit
+// there (`theirs_near`).
+inline constexpr std::uint64_t kGoneShotUs = 200'000;
+inline bool GoneHitIsOurs(std::uint64_t named, std::uint32_t strength, const CoopProjectiles::OwnShots& shots,
+                          std::uint64_t now_us, bool theirs_near) {
+    if (named != 0) return shots.Was(named, now_us);
+    const auto word = CoopRogueItems::ShotCauseOfWord(strength);
+    return word && !theirs_near && shots.NewestIn(CoopRogueItems::CauseMaskOf(*word), now_us, kGoneShotUs).has_value();
 }
 
 // The item of a stun told to us: the cause its DAMAGE carries, else (an older game: unknown) its record's words.

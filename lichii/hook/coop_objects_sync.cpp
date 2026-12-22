@@ -4067,8 +4067,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     o.not_ours_said_at = std::max<std::uint64_t>(now_us, 1);
                     notes_.emplace_back("boss stun guess E: a hit on our copy of " + o.name +
                                         " took no life and is not read as ours (no Link or shot of ours its "
-                                        "attacker): no stun said to its owner P" +
-                                        std::to_string(own->second.player));
+                                        "attacker; strength word " +
+                                        std::to_string(s.hit_record ? (*s.hit_record)[CoopHitReplay::kRecStrength] : 0u) +
+                                        "): no stun said to its owner P" + std::to_string(own->second.player));
                 }
             }
             o.life = life->life;

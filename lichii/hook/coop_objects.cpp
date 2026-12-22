@@ -8518,10 +8518,23 @@ private:
             s.hit_cause = hc.cause;
             s.hit_of = hc.of;
         }
-        const u64 attacker = HitAttacker(r, *life);
+        u64 attacker = HitAttacker(r, *life);
         ReaderGuest guest(r);
         s.hit_ours = CoopProjectiles::HitIsOurs(attacker, our_link_, CoopProjectiles::TheOwnShots(), CoopEvery::NowUs(),
                                                 SlotZeroPiece(guest, our_link_));
+        if (attacker == 0 && a != our_link_ && s.hit_record) {  // (its attacker went as it hit, or it had none)
+            const u64 named = CoopHitReplay::NamedLifeAttacker(
+                *life, [&r](std::uint64_t at, void* out, std::size_t size) { return r.Read(at, out, size); });
+            const std::uint64_t now_us = CoopEvery::NowUs();
+            const auto at = r.Get<std::array<float, 3>>(a + kActorPosition);
+            const bool theirs =
+                !at || CoopProjectiles::TheShotHits().Near(coop::protocol::Vec3{(*at)[0], (*at)[1], (*at)[2]}, now_us);
+            if (CoopStunStart::GoneHitIsOurs(named, (*s.hit_record)[CoopHitReplay::kRecStrength],
+                                             CoopProjectiles::TheOwnShots(), now_us, theirs)) {
+                s.hit_ours = true;
+                attacker = named;
+            }
+        }
         s.stun_cause = StunCauseOf(r, attacker, *s.hit_ours, s.hit_record);
         // design-form-attack A1 step 4d (appendix D2, gate F2): a hit whose attacker is our form is our hit, as the
         // sword's (kill credit, the copy's drop beside another player's blast, a zero-damage hit replayed).

@@ -13200,6 +13200,43 @@ TEST_CASE("objects: fix-boss-guest-stun-0152: our Link's hit no shot names is th
     }
 }
 
+// Lane 12-22: a guest's arrow on Bongo Bongo's hand took no life and was gone in the walk that read its hit, 5 of 5.
+TEST_CASE("objects: fix-boss-guest-stun-0152: a hit whose arrow went as it hit is still ours, another's is not") {
+    using CoopStunStart::GoneHitIsOurs;
+    constexpr std::uint32_t kArrow = 0x03010106, kBlade = 0x03010102;
+    CoopProjectiles::OwnShots shots;
+    CHECK_FALSE(GoneHitIsOurs(0, kArrow, shots, 1'000'000, false));  // no shot of ours
+    CoopProjectiles::OwnShots::Shot arrow;
+    arrow.made = proto::ObjectId{};
+    arrow.cause = static_cast<std::uint8_t>(proto::DamageCause::arrow);
+    shots.Note(0x7000, 1'000'000, arrow);
+    CHECK(GoneHitIsOurs(0x7000, kArrow, shots, 1'050'000, false));
+    CHECK(GoneHitIsOurs(0x7000, kArrow, shots, 1'050'000, true));         // named: ours whoever else hit there
+    CHECK_FALSE(GoneHitIsOurs(0x7100, kArrow, shots, 1'050'000, false));  // another player's arrow copy, going too
+    CHECK(GoneHitIsOurs(0, kArrow, shots, 1'050'000, false));             // its handle let go
+    CHECK_FALSE(GoneHitIsOurs(0, kArrow, shots, 1'050'000, true));        // another's shot copy hit there
+    CHECK_FALSE(GoneHitIsOurs(0, kBlade, shots, 1'050'000, false));
+    CHECK_FALSE(GoneHitIsOurs(0, kArrow, shots, 1'000'001 + CoopStunStart::kGoneShotUs, false));
+    // And the hit so read says its stun to the hand's owner.
+    Sync copy;
+    copy.SetHurt(true);
+    const Seen c = Enemy(0x200, 0x11, 2, 0.0f, "Enemy_DungeonBoss_BongoBongo_LeftHand");
+    Tick(copy, 0, {c}, 1);
+    Own(copy, *copy.IdOf(0x200), 2, 4);
+    Tick(copy, 50 * kMs, {c}, 1);
+    Seen hit = c;
+    hit.own_hit = true;
+    hit.boss_hit_ours = GoneHitIsOurs(0x7000, kArrow, shots, 1'050'000, false);
+    hit.hit_record = StunRecord();
+    hit.stun_cause = arrow.cause;
+    Tick(copy, 100 * kMs, {hit});
+    Tick(copy, 150 * kMs, {c});
+    const auto damage = All<proto::Damage>(Tick(copy, 210 * kMs, {c}));
+    REQUIRE(damage.size() == 1);
+    CHECK(damage[0].amount == 0);
+    CHECK(damage[0].cause == arrow.cause);
+}
+
 TEST_CASE("objects: fix-boss-guest-stun-0152: the owner starts the item's condition once, for two players' stuns too") {
     using C = proto::DamageCause;
     struct Row {
