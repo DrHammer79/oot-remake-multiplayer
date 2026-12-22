@@ -3649,7 +3649,7 @@ public:
                 LOG_INFO(Core, "coop: bosses: {}", note);
             }
             for (const std::string& note : CoopBrainState::TheTable().TakeNotes()) {
-                LOG_INFO(Core, "coop: bosses: {}", note);
+                LOG_INFO(Core, "coop: {}{}", note.starts_with("test ") ? "" : "bosses: ", note);
             }
             return;
         }
@@ -4350,7 +4350,7 @@ public:
                     board.Receive(address, CoopBrainState::FromKeyed(state));
                 }
                 for (const std::string& note : board.TakeNotes()) {
-                    LOG_INFO(Core, "coop: bosses: {}", note);
+                    LOG_INFO(Core, "coop: {}{}", note.starts_with("test ") ? "" : "bosses: ", note);
                 }
                 for (const std::string& line : board.TakeFightLines()) {  // design-boss-sync-adult2 P0
                     // design-boss-owner-model-0144 P2: the owner's copy delay and its starved share, beside it.
@@ -5190,8 +5190,15 @@ public:
                 });
             }
             auto& last = anim_logged_[s.address];
-            if (last != s.animation->name && anim_lines_ < 400) {
-                ++anim_lines_;
+            // A test run waits on these lines (`wait`), so it keeps them all; a player's log stops at 400.
+            static const unsigned anim_cap = [] {
+                const char* v = std::getenv("LICHII_COOP_PLAYTEST_VERBS");
+                return v != nullptr && v[0] != '\0' && std::string_view(v) != "0" ? 100000u : 400u;
+            }();
+            if (last != s.animation->name && anim_lines_ < anim_cap) {
+                if (++anim_lines_ == anim_cap) {
+                    LOG_INFO(Core, "coop: objects: anim: {} lines logged, no more of them in this run", anim_cap);
+                }
                 LOG_INFO(Core, "coop: objects: anim {} {:#x} '{}'{}", s.name, s.address,
                          s.animation->name,
                          sync_.OwnerOf(sync_.IdOf(s.address).value_or(coop::protocol::ObjectId{})) ==

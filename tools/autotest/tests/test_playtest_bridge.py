@@ -6,6 +6,7 @@ import io
 import json
 import math
 import os
+import re
 import socketserver
 import sys
 import tempfile
@@ -23,6 +24,7 @@ import live  # noqa: E402
 import mcp_playtest  # noqa: E402
 import playtest_client as pc  # noqa: E402
 import playtest_helpers as ph  # noqa: E402
+import scene_names  # noqa: E402
 
 
 class FakeGame:
@@ -45,6 +47,8 @@ class FakeGame:
         self.dump_hook = None   # called at each `dump`
         self.solo = False       # kill/hit with an actor id are refused (no world list)
         self.strike, self.pending, self.strike_seq = None, [], 0     # `state.strike`, results on their way, last number
+        self.hits_take = True   # a struck hit takes a life
+        self.title_frames, self.title_at = 90, None   # to_title: the title comes this many frames later (None: never)
         self.strike_word, self.strike_delay = "done", 2   # the walk's answer (None: it never comes) and how many frames
         self.strike_seq_in_reply = True
         self.loading, self.queue_full = False, False
@@ -106,6 +110,11 @@ class FakeGame:
                 self.pending.remove((at, rec))
                 if rec["seq"] in self.kill_seqs and rec["result"] == "done" and self.death_delay is not None:
                     self.deaths.append((self.frame + self.death_delay, rec["id"]))
+                elif rec["result"] == "done" and self.hits_take:
+                    for a in (self.world or {}).get("actors", []):
+                        if a.get("life") and (a["id"] == rec["id"] if rec["id"] else a["name"] == rec["name"]):
+                            a["life"] -= 1
+                            break
             for at, ident in [d for d in self.deaths if self.frame >= d[0]]:
                 self.deaths.remove((at, ident))
                 for a in (self.world or {}).get("actors", []):
@@ -170,7 +179,16 @@ class FakeGame:
         if cmd == "flag_read":
             v = self.flags.get(m["name"])
             return {"ok": True, "name": m["name"], "kind": "unknown" if v is None else "int", "value": v}
+        if cmd == "to_title":
+            if not m.get("report"):
+                self.title_at = self.frame + self.title_frames if self.title_frames is not None else None
+            up = self.title_at is not None and self.frame >= self.title_at
+            going = self.title_at is not None and not up
+            return {"ok": True, "on_title": up, "going": going,
+                    "end": "arrived" if up else "running" if going else "gave_up"}
         if cmd == "give":
+            if self.screen and self.screen.get("name") == "talk":
+                return {"ok": False, "error": "not_ready", "message": "the game has no fresh Link state"}
             self.items[m["item"]] = self.items.get(m["item"], 0) + 1
             return {"ok": True, "given": m["item"]}
         if cmd == "act":
@@ -321,6 +339,17 @@ class WalkTo(unittest.TestCase):
         self.assertTrue(all(-180.0 <= m["yaw"] < 180.0 and 0.0 < m["strength"] <= 1.0 for m in moves))
         self.assertAlmostEqual(moves[0]["yaw"], 90.0)                    # +x: world yaw 90, whatever the camera
 
+    def test_water_stops_the_walk_and_says_where_he_was_dry(self):
+        class River(FakeGame):
+            def state(self):
+                st = super().state()
+                st["swimming"] = st["pos"][0] > 2.0
+                return st
+        r = self.walk(River(), 8.0, 0.0)
+        self.assertFalse(r["arrived"])
+        self.assertTrue(r["reason"].startswith("in the water"), r["reason"])
+        self.assertLessEqual(r["dry"][0], 2.0)
+
     def test_a_stale_snapshot_is_not_an_arrival(self):               # F1: null pos, never an old place
         game = FakeGame()
         game.stale = True
@@ -397,7 +426,7 @@ class PlayerServer(unittest.TestCase):
             sys.stdin, sys.stdout = stdin, stdout
         self.assertEqual(out[0]["result"]["serverInfo"]["name"], "oot-p2")
         self.assertEqual([t["name"] for t in out[1]["result"]["tools"]],
-                         ["get_state", "get_world", "look", "wait_until", "go_to", "record_route", "fight", "get_actor", "walk_to", "press", "boot", "type_text", "play_song", "step", "step_until", "warp", "flag", "flag_read", "setup", "preset", "save_point", "load_point", "give", "kill", "hit", "hurt", "place", "wear",
+                         ["get_state", "get_world", "look", "wait_until", "go_to", "record_route", "fight", "get_actor", "walk_to", "press", "boot", "type_text", "play_song", "step", "step_until", "warp", "to_title", "flag", "flag_read", "setup", "preset", "save_point", "load_point", "give", "kill", "hit", "hurt", "place", "wear",
                           "dress", "assign", "chat", "menu", "set_time", "go_to_actor", "face", "attack", "guard", "use_item", "talk", "get_text", "open",
                           "interact", "shoot", "climb", "push", "jump", "swim", "dive", "mount", "ride", "dismount", "checkpoint",
                           "desync_check", "pause", "resume", "log", "check_logs", "session_status", "screenshot"])
@@ -562,6 +591,8 @@ class PlayerServer(unittest.TestCase):
                  ("assign", {"item": "Bow"}, "assign Bow"),
                  ("chat", {"text": "hello there"}, "chat hello there"),
                  ("menu", {"page": "customize"}, "menu customize"),
+                 ("menu", {"page": "host"}, "menu host"),
+                 ("menu", {"page": "open join"}, "menu open join"),
                  ("set_time", {"time": "night"}, "settime 0"),
                  ("set_time", {"time": "20:00"}, "settime 72000"),
                  ("set_time", {"time": 79200}, "settime 79200")]
@@ -578,13 +609,24 @@ class PlayerServer(unittest.TestCase):
                ("place", {"x": 1, "y": 2}), ("place", {"x": float("nan"), "y": 0, "z": 0}),
                ("wear", {"part": "tail", "name": "X"}), ("dress", {"part": "tail"}), ("assign", {"item": "A;B"}),
                ("chat", {"text": "a;b"}), ("chat", {"text": "a\nb"}), ("chat", {"text": " "}),
-               ("chat", {"text": "x" * 201}), ("menu", {"page": "home"}),
+               ("chat", {"text": "x" * 201}), ("menu", {"page": "home"}), ("menu", {"page": "open nowhere"}),
                ("set_time", {}), ("set_time", {"time": "24:00"}), ("set_time", {"time": "7pm"}),
                ("set_time", {"time": 86400}), ("set_time", {"time": "12:60"}), ("set_time", {"time": True})]
         for tool, args in bad:
             with self.assertRaises(ValueError, msg=tool):
                 self.call("p1", tool, **args)
         self.assertEqual(len(self.games["p1"].log), before)
+
+    def test_the_map_names_are_the_start_point_tables_and_a_failed_warp_names_them(self):
+        path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "lichii", "hook", "coop_start_points.inc")
+        want = {}
+        with open(path, encoding="utf-8") as f:
+            for scene, start in re.findall(r'^\s*\{"(\w+)", "(\w+)"', f.read(), re.M):
+                want.setdefault(scene, []).append(start)
+        self.assertEqual({k: list(v) for k, v in scene_names.SCENES.items()}, want)
+        self.assertIn("KokiriForest_(Child|Adult)", scene_names.short_list())
+        self.assertIn("close: ZoraRiver_Adult, ZoraRiver_Child", scene_names.warp_hint("ZoraRiver"))
+        self.assertIn("MorphaStage", scene_names.warp_hint("MorphaStage"))
 
     def test_setup_runs_a_spec_in_one_call_and_says_which_step_failed(self):
         r = self.call("p1", "setup", hearts=5, max_hearts=5, rupees=50, small_keys={"ForestTemple": 2})
@@ -652,6 +694,10 @@ class PlayerServer(unittest.TestCase):
         self.assertEqual(self.call("p1", "flag_read", name="Nope")["kind"], "unknown")
         self.call("p1", "give", item="bombs")
         self.assertEqual(self.games["p1"].items, {"bombs": 1})
+        self.games["p1"].screen = {"name": "talk"}
+        with self.assertRaisesRegex(Exception, "text box is open"):
+            self.call("p1", "give", item="bombs")
+        self.games["p1"].screen = None
         self.assertEqual(self.call("p1", "step", frames=30)["frame"], 1036)
         self.assertFalse(self.call("p1", "resume")["paused"])
         self.assertTrue(self.call("p1", "pause")["paused"])
@@ -995,6 +1041,19 @@ class PairServer(unittest.TestCase):
         self.assertEqual(set(r["games"]), {"p1", "p2"})
         self.assertEqual([g.flags["PlayerStatus.CurrentRupee"] for g in self.games.values()], [7, 7])
 
+    def test_a_setup_of_both_runs_one_game_at_a_time_with_the_other_in_step(self):
+        for g in self.games.values():
+            g.warp_frames = 40
+        seen = []
+        game = self.pair.games["p2"]
+        call = game.call
+        game.call = lambda n, a: seen.append(self.games["p2"].frame) or call(n, a)
+        r = self.pair.answer("setup", {"warp": {"scene": "KokiriForest_Child"}})
+        self.assertEqual(sorted(r["games"]), ["p1", "p2"])
+        self.assertNotIn("other", r)
+        self.assertEqual(seen, [self.games["p2"].frame - 40])   # p2 had run p1's frames before its own start
+        self.assertEqual(self.games["p1"].frame, self.games["p2"].frame)
+
     def test_both_games_get_a_delta_shared_count_written_once(self):
         self.pair.answer("setup", {"small_keys": {"ForestTemple": 2}, "rupees": 7})
         key = "DungeonInfo.ForestTemple.SmallKeyNum"
@@ -1302,6 +1361,22 @@ class StrikeAndHelpers(unittest.TestCase):
         self.game.strike_seq_in_reply = False
         r = self.tool.call("kill", {"actor": "Enemy_Far"})
         self.assertTrue(r["result"].startswith("unknown: the bridge gave no strike number"), r["result"])
+
+    def test_to_title_runs_until_the_title_is_up_or_says_how_it_ended(self):
+        r = self.tool.call("to_title", {})
+        self.assertEqual((r["ok"], r["on_title"], r["frames"]), (True, True, 90))
+        self.game.title_frames = None
+        r = self.tool.call("to_title", {})
+        self.assertEqual((r["ok"], r["end"]), (False, "gave_up"))
+
+    def test_a_hit_that_takes_no_life_is_not_called_ok(self):
+        r = self.tool.call("hit", {"actor": "Enemy_Far", "id": 7, "amount": 1, "real": True})
+        self.assertEqual((r["result"], r["life"]), ("ok", 3))
+        self.game.hits_take = False
+        r = self.tool.call("hit", {"actor": "Enemy_Far", "id": 7, "amount": 1, "real": True})
+        self.assertTrue(r["result"].startswith("struck: the hit was made, but it took no life"), r["result"])
+        r = self.tool.call("hit", {"actor": "Enemy_Near", "amount": 1})
+        self.assertTrue(r["result"].startswith("struck: "), r["result"])
 
     def test_bad_ids_are_refused_before_anything_is_sent(self):
         before = len(self.game.log)

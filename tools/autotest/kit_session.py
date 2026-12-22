@@ -69,11 +69,14 @@ TOOLS = [
     {"name": "wait", "description": "Wait for something instead of sleeping: `log` (a regular expression, since the mark) "
      "-- without a mark, from this call on -- and/or `state` (conditions on %s, joined by ` and `, e.g. `%s`), in `player` A, B, both (default) or either. "
      "`hold_s`: the state must last that long; a held or frozen game never passes. `fail`: a log line that ends the wait at once as failed. The games run on. "
+     "`then`: test-script lines (as act takes them) sent the moment the wait is met, in the game(s) that met it: a hit timed to "
+     "a boss's animation (`player` the owning game, `log` \"anim Enemy_DungeonBoss_PhantomGanon .*'Run\", `then` "
+     "\"hit Enemy_DungeonBoss_PhantomGanon 1 real\"). "
      "On a time-out (`timeout_s`, default 60) it says what each game last showed; `read_from`: where each log was read from." % (", ".join(STATE_FIELDS), SETTLED),
      "inputSchema": {"type": "object", "properties": {
          "player": {"type": "string", "enum": ["A", "B", "both", "either"]}, "log": {"type": "string"},
          "state": {"type": "string"}, "fail": {"type": "string"}, "since": _SINCE,
-         "hold_s": {"type": "number", "minimum": 0, "maximum": 120},
+         "hold_s": {"type": "number", "minimum": 0, "maximum": 120}, "then": {"type": "string"},
          "timeout_s": {"type": "number", "minimum": 0, "maximum": 1800}}}},
     {"name": "arrive", "description": "Bring both players to a fight or a place in one call, waiting out loads and events "
      "between the steps: `preset` (a test start), `life` (Link's quarter hearts), `place_a` and "
@@ -302,7 +305,7 @@ def conditions(text):
 
 
 def wait(d, player="both", log=None, state=None, fail=None, since=None, hold_s=0.0, timeout_s=60.0,
-         clock=time.monotonic, sleep=time.sleep, connect=None):
+         clock=time.monotonic, sleep=time.sleep, connect=None, then=None, refuse=None):
     if not (log or state):
         raise ValueError("wait for what? give `log` (a regular expression) and/or `state` (e.g. %r)" % SETTLED)
     s = live.open_session(d)
@@ -311,6 +314,11 @@ def wait(d, player="both", log=None, state=None, fail=None, since=None, hold_s=0
     if tags[0] not in live.session_tags(s):
         raise ValueError("game %s is not in this session" % tags[0])
     log_rx, fail_rx = re.compile(log) if log else None, re.compile(fail) if fail else None
+    if then:   # (checked before the wait: a bad line must not cost the moment)
+        if refuse:
+            refuse(then)
+        then = "\n".join(p.strip() for p in str(then).split(";") if p.strip()) + "\n"
+        hookshot.parse(then)
     conds = conditions(state) if state else []
     pipes, began, held, last = {}, clock(), {}, {}
     looks = 0
@@ -382,14 +390,20 @@ def wait(d, player="both", log=None, state=None, fail=None, since=None, hold_s=0
                             return result(False, why="game %s is held or frozen (no new frame for %g s): `resume` it, or "
                                           "close the client that holds it" % (x, FROZEN_S))
             if any(met.values()) if player == "either" else all(met.values()):
-                return result(True, **({"by": [x for x in tags if met[x]]} if player == "either" else {}))
+                out = result(True, **({"by": [x for x in tags if met[x]]} if player == "either" else {}))
+                if then:
+                    done = at_once({x: (lambda x=x: live.do(_Args(session=d, player=x, script=then)))
+                                    for x in tags if met[x]})
+                    out["then"] = {x: r.get("error", "sent") for x, r in done.items()}
+                    out["ok"] = all(r == "sent" for r in out["then"].values())
+                return out
             looks += 1
             if clock() - began >= float(timeout_s) and looks >= 2:   # (a state counts from the second look: 0 is that one)
                 return result(False, why="not within %g s in game %s" % (
                     float(timeout_s), " and ".join(x for x in tags if not met[x]))
                     + ("; held or frozen: %s" % " and ".join(sorted(frozen)) if frozen else ""))
             live.touch(d)
-            sleep(POLL_S)
+            sleep(POLL_S / 5 if then else POLL_S)   # (a timed step looks more often)
     finally:
         for b in pipes.values():
             b.close()
@@ -809,7 +823,9 @@ def call(session, name, args, refuse=None, player_call=None):
         return both(d, refuse=refuse, **args)
     if name == "arrive":
         return arrive(d, player_call, refuse=refuse, **args)
-    return {"brief": brief, "mark": mark, "lines": lines, "wait": wait, "shots": shots, "compare": compare,
+    if name == "wait":
+        return wait(d, refuse=refuse, **args)
+    return {"brief": brief, "mark": mark, "lines": lines, "shots": shots, "compare": compare,
             "longshot": longshot, "watch": watch}[name](d, **args)
 
 

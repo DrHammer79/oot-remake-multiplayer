@@ -757,13 +757,43 @@ def plan(d, what, why):
     return s
 
 
+def quit_attached(d, a, quit, wait, clock, sleep, gone=None):
+    """An attached session has no process id: the game is asked to quit over its control pipe, and is closed once
+    nothing answers there. It cannot be killed or started again from here."""
+    if a.kill:
+        return {"error": ATTACHED + "it has no process to kill (quit_game without `kill` asks the game to close)"}
+    s = load(d)
+    if a.player not in s["games"]:
+        return {"error": "game %s is not in this session" % a.player}
+    try:
+        quit(s, a.player)
+    except Exception as e:
+        return {"error": "quit not reached (%s): close the game where it was started" % e}
+    gone = gone or pipe_gone
+    end = clock() + wait
+    while not gone(s, a.player):
+        if clock() >= end:
+            return {"error": "quit asked, but the game still answers after %d s: close it where it was started" % wait}
+        sleep(0.5)
+    plan(d, a.player, "quit")
+    return {"player": a.player, "how": "quit asked (attached session: close by `relaunch` is not possible)"}
+
+
+def pipe_gone(s, x):
+    try:
+        bridge(s, x, timeout=1.0).close()
+        return False
+    except OSError:
+        return True
+
+
 def quit_one(a, alive=None, quit=None, killer=None, wait=QUIT_WAIT, clock=time.monotonic, sleep=time.sleep):
     """Closes one game in the middle of a session (asked to quit, or `--kill`ed as a crash would end it)."""
     alive = alive or lanes.hs.pid_alive
     quit, killer = quit or quit_game, killer or kill
     d = os.path.abspath(a.session)
     if open_session(d).get("attached"):
-        return {"error": ATTACHED + "close the game where it was started"}
+        return quit_attached(d, a, quit, wait, clock, sleep)
     if open_session(d).get("booted") is False:   # (a quit now fails start's boot script and closes the session)
         return {"error": STILL_BOOTING}
     if a.player not in session_tags(load(d)):

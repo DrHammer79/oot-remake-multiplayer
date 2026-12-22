@@ -211,6 +211,11 @@ class Client:
             args["entrance"] = entrance
         return self.request("warp", reply_timeout=timeout + 15, **args)
 
+    def to_title(self, report=False):
+        """Start the game's own way back to its title screen (report: only say how it stands): {"on_title", "going",
+        "end"}."""
+        return self.request("to_title", report=True) if report else self.request("to_title")
+
     def flag(self, name, value=1):
         return self.request("flag", name=name, value=value)
 
@@ -637,8 +642,11 @@ def walk_to(client, x, z, tolerance=0.5, max_frames=600, chunk=8, target_y=None)
     `blocked`), or after max_frames. Returns why, the frames used, the distance left, the last state and `trace`:
     [frames used, x, z, distance left, world yaw, strength, stick] before each push, the stick being the
     [angle, strength] the module made of the yaw. A walk that stopped short with no gain has `blocked`
-    (blocked_reason: water, ledge, door, fence, object, wall); `target_y` (optional) lets it name a ledge."""
+    (blocked_reason: water, ledge, door, fence, object, wall); `target_y` (optional) lets it name a ledge.
+    Water stops it at once when Link did not start in it (it reads no collision, so it cannot see a bank coming):
+    `dry` is the last place he stood out of the water, to `place` him back."""
     st = game_of(client.state())
+    wet_start, dry = st.get("swimming") is True, None
     scene = st.get("scene")
     steer = Steering()
     used = 0
@@ -659,6 +667,11 @@ def walk_to(client, x, z, tolerance=0.5, max_frames=600, chunk=8, target_y=None)
         start_dist = dist if start_dist is None else start_dist
         out = {"frames": used, "distance": round(dist, 3), "state": st, "trace": trace[-TRACE_KEEP:],
                "target": [x, z]}
+        if st.get("swimming") is True and not wet_start and st.get("scene") == scene:
+            return dict(out, arrived=False, dry=dry, reason="in the water: Link walked or fell in%s; `swim` goes on "
+                        "from here" % ("" if dry is None else " (`place` him back at %s)" % dry))
+        if st.get("swimming") is not True:
+            dry = [round(v, 2) for v in pos]
         if dist <= tolerance:
             return dict(out, arrived=True, reason="arrived")
         if st.get("scene") != scene:

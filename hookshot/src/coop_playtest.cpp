@@ -53,6 +53,7 @@
 #include "coop_mod_screens.h"
 #include "coop_ride.h"    // WeRide
 #include "coop_runtime.h"
+#include "coop_save.h"       // OnTitle (to_title)
 #include "coop_screen_watch.h"
 #include "coop_puppet.h"  // row 499: equip_slot_ours (CoopPuppet::TheDirector().EquipSlotOurs)
 #include "coop_talk_text.h"
@@ -848,6 +849,15 @@ std::string Handle(const Request& r) {
         if (!f) return fail("failed", "the dump file could not be written");
         LOG_INFO(Core, "coop: playtest: dump {} at frame {}: {} flags", r.tag, gate.Frame(), count);
         return ok("\"path\":" + Quote(path.generic_string()) + ",\"flags\":" + std::to_string(count));
+    }
+    if (r.cmd == "to_title") {
+        // The game's own way there (CoopPauseTab::ToTitle: System's Title Screen and its question). The caller runs the
+        // frames and asks again with `report`. Stays on the title: no Continue is pressed there.
+        if (!r.report && !CoopSave::OnTitle()) CoopPauseTab::ToTitle();
+        static constexpr const char* kEnds[] = {"none", "running", "arrived", "gave_up", "left_no_title", "dropped"};
+        return ok(std::string("\"on_title\":") + (CoopSave::OnTitle() ? "true" : "false") +
+                  ",\"going\":" + (CoopPauseTab::GoingToTitle() ? "true" : "false") +
+                  ",\"end\":" + Quote(kEnds[static_cast<int>(CoopPauseTab::LastToTitleEnd())]));
     }
     if (r.cmd == "shot") {
         std::error_code ec;

@@ -165,6 +165,7 @@ struct Request {
     std::string scene, entrance, name, item, tag, value;
     std::string lines;  // act: one test-script line (kill, hit, hurt, place, ...); PlayNow checks its kind
     std::uint64_t since = 0;  // text: only the texts after this seq (0: all kept)
+    bool report = false;      // to_title: only report the drive
     std::string layout;       // text: only the layouts whose name has this in it ("": every layout)
     std::string key;          // key: the host key's name (F1, T, ...) and its virtual key (KeyVk)
     std::uint32_t vk = 0;

@@ -44,6 +44,8 @@ AT_LAND_M = 0.15          # jump: this near `land_y` (or one steady look) and at
 DRAW_FRAMES = 60          # ZR held to take the item out and draw (docs/testing.md, the slingshot scenario: 60, then 30)
 HOLD_FRAMES = 30
 RELEASE_FRAMES = 2
+CUE_FRAMES = 900          # how long a drawn shot waits for its cue
+CUE_LOOK = 2
 WATCH_FRAMES = 40         # after the release, the shot has this long to reach the target
 WATCH_LOOK = 4
 RETICLE = (0.0, 0.028)    # the slingshot's reticle on the screen (x right, y up, -1..1): about pixel 640,350 of 720p
@@ -345,7 +347,7 @@ def _judge(before, after):
 
 
 def shoot(client, item, ident=None, name=None, at=None, assist=False, tilt_frames=0, draw_frames=DRAW_FRAMES,
-          hold_frames=HOLD_FRAMES, watch_frames=WATCH_FRAMES):
+          hold_frames=HOLD_FRAMES, watch_frames=WATCH_FRAMES, cue=None, cue_frames=CUE_FRAMES, delay_frames=0):
     """Take out `item` (slingshot, bow, fire_arrow, ice_arrow, light_arrow, boomerang, hookshot, longshot, bomb, nut: put on ZR with `assign`) and aim it
     the way a player does: turn Link to the target and tap ZL (the camera goes behind him), hold ZR to draw
     (`draw_frames`), then turn the view with a stick until the target sits under the reticle (`aim_view`, read from
@@ -361,7 +363,11 @@ def shoot(client, item, ident=None, name=None, at=None, assist=False, tilt_frame
     screen, too far), or a stop reason (gone before the shot, no world list, scene changed, event, hurt). `aim` has
     the yaw and pitch from Link to the target, the stick that turned the view, the turns it took and the last `error`
     on the screen (x, y from the reticle; 1 is the screen's half). `assist` only nudges the last bit: the shot is
-    moved sideways onto the target's line when its flight already points within 4 degrees of it."""
+    moved sideways onto the target's line when its flight already points within 4 degrees of it.
+
+    `cue` (a call that says whether the moment has come) times the let-go: once aimed, ZR stays held and the view is
+    kept on the target until `cue()` is true, then `delay_frames` more, then the shot. No cue in `cue_frames`: B puts
+    the item away, `not fired`."""
     key = str(item or "").strip().lower()
     if key not in ITEMS:
         raise ValueError("item: one of %s" % ", ".join(ITEMS))
@@ -435,6 +441,33 @@ def shoot(client, item, ident=None, name=None, at=None, assist=False, tilt_frame
         if not tilt_frames and (err is None or math.hypot(*err) > AIM_TOL):   # the line through the target, once more
             why = "the aim drifted off before the let-go (%s)" % (
                 "off the screen" if err is None else "%.3f %.3f from the reticle" % err)
+    if not why and cue is not None:
+        waited, seen_cue = 0, cue()
+        while not seen_cue and waited < cue_frames and not why and not watch.stop(_st(client)):
+            client.input(None, ["ZR"], CUE_LOOK)
+            out["frames"] += CUE_LOOK
+            waited += CUE_LOOK
+            seen_cue = cue()
+            if not seen_cue:
+                if actor is not None and waited % (CUE_LOOK * 4) == 0:   # a target that moves is followed
+                    now, _ = ph._look(client, ident)
+                    if now is not None and isinstance(now.get("pos"), (list, tuple)) and len(now["pos"]) >= 3:
+                        point = now["pos"]
+                _, err = _aim_error(client, point)
+                if err is None or math.hypot(*err) > AIM_TOL:
+                    why = aim_view(client, point, out)
+        out["cue"] = {"seen": bool(seen_cue), "waited_frames": waited, "delay_frames": delay_frames}
+        if seen_cue:
+            why = None
+            if delay_frames:
+                client.input(None, ["ZR"], delay_frames)
+                out["frames"] += delay_frames
+        elif not why and not watch.stop(_st(client)):
+            why = "the cue did not come in %d frames" % waited
+            client.input(None, ["ZR", "B"], 4)
+            client.step(4)
+            out["frames"] += 8
+            return _out(out, "not fired", why, _st(client))
     st = _st(client)
     stop = watch.stop(st)
     if stop:

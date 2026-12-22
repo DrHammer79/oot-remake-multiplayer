@@ -1190,3 +1190,26 @@ TEST_CASE("testinput: the bridge's act allows only the listed kinds and refuses 
     CHECK(std::string(KindWord(Kind::go)) == "goto");
     for (const Kind k : allowed) CHECK(std::string(KindWord(k)) != "?");
 }
+
+TEST_CASE("The bossvar act line reads actor, key, value and frames") {
+    using namespace CoopTestInput;
+    Runner r(Must("bossvar Enemy_DungeonBoss_Morpha Enemy_DungeonBoss_Morpha_NextTentacleAttack 2 600\n"
+                  "bossvar Boss Key true\n"));
+    const std::vector<Kind>& act = ActKinds();
+    CHECK(std::find(act.begin(), act.end(), Kind::bossvar) != act.end());
+    const auto long_hold = ReadBossVar("Key 2 600");
+    REQUIRE(long_hold);
+    CHECK(long_hold->key == "Key");
+    CHECK(long_hold->value == 2);
+    CHECK(long_hold->frames == 600);
+    CHECK(ReadBossVar("Key true 1")->value == 1);
+    CHECK(ReadBossVar("Key -3 1200")->value == -3);
+    for (const char* bad : {"Key 2 0", "Key 2 1201", "Key 2.5 1", "Key x 1", "Key 2", ""}) {
+        CHECK_FALSE(ReadBossVar(bad));
+    }
+    for (const char* bad : {"bossvar Boss Key\n", "bossvar Boss Key 2 0\n", "bossvar Boss Key two\n",
+                            "bossvar Boss Key 2 5 6\n"}) {
+        std::string error;
+        CHECK_FALSE(Parse(bad, error));
+    }
+}

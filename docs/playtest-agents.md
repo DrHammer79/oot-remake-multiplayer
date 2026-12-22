@@ -49,7 +49,10 @@ calls you wrote. `tools/check_content.py` enforces it and must pass; never bypas
   an edge toward a point). `push` holds A to grab the block first. Fire with `shoot item` at an `id` or a point: it
   turns the view with a stick until the target is under the reticle, as a player aims, and says `not aimed` (no shot)
   when it cannot; `hit`, `miss` or `not fired` comes from the target's life and the ammo (`assist` only nudges a shot
-  that was already within 4 degrees and 0.5 m). Link turns with the stick, never by a written yaw. Each says why it
+  that was already within 4 degrees and 0.5 m). `shoot` with `on_log` holds the drawn shot and lets it go when the co-op log
+  writes that text (plus `delay_frames`): use it to fire at a boss's own move. `to_title` takes a game back to the
+  title screen. `place` and a setup's `place` are written once: after a death call `place` again. A `give` needs any
+  text box closed. `quit_game` also closes an attached session's game (`kill` cannot). Link turns with the stick, never by a written yaw. Each says why it
   stopped (`stuck`, `not climbing`, `slipped`, `respawned` ...).
 - Act with the helpers: `attack`, `face`, `talk`, `open`, `use_item`, `kill`/`hit` (the **name** from `get_world`, and
   the `id` when there are several). `hit` with `real` (script `hit NAME N real`) goes in as a hit record through the

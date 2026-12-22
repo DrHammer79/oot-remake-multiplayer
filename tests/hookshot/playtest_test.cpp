@@ -470,6 +470,9 @@ TEST_CASE("playtest: every command parses, ids come back as given") {
     CHECK(Parse(R"({"cmd":"flag","name":"X","value":-3})")->value == "-3");
 
     CHECK(Parse(R"({"cmd":"give","item":"bombs"})")->item == "bombs");
+    CHECK_FALSE(Parse(R"({"cmd":"to_title"})")->report);
+    CHECK(Parse(R"({"cmd":"to_title","report":true})")->report);
+    CHECK(GatedCommand("to_title"));  // it changes the game: a test run with cheats only
     CHECK(Parse(R"({"cmd":"dump","tag":"after_chest-2"})")->tag == "after_chest-2");
     CHECK(Parse(R"({"cmd":"shot"})")->tag.empty());
     CHECK(Parse(R"({"cmd":"shot","name":"door_open"})")->tag == "door_open");

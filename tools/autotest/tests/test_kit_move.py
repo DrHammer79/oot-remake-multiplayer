@@ -277,6 +277,22 @@ class Shoot(unittest.TestCase):
         self.assertAlmostEqual(r["aim"]["pitch"], math.degrees(math.atan2(3, 8)), places=1)
         self.assertFalse(r["aim"]["pitch_read"])
 
+    def test_a_cue_times_the_let_go(self):
+        g = Sim(actors=[eye()])
+        looks = []
+
+        def cue():
+            looks.append(g.frame)
+            return len(looks) == 6
+
+        r = km.shoot(g, "slingshot", ident=7, name="Obj_Eye", cue=cue, delay_frames=12)
+        self.assertEqual((r["result"], r["cue"]["seen"], r["cue"]["waited_frames"]), ("hit", True, 10), r)
+        g = Sim(actors=[eye()])
+        r = km.shoot(g, "slingshot", ident=7, name="Obj_Eye", cue=lambda: False, cue_frames=20)
+        self.assertEqual(r["result"], "not fired", r)
+        self.assertIn("did not come", r["reason"])
+        self.assertEqual(r["ammo_before"], 5)
+
     def test_miss_when_the_target_does_not_take_it(self):
         g = Sim(actors=[eye(takes=False)])
         r = km.shoot(g, "slingshot", ident=7, name="Obj_Eye")

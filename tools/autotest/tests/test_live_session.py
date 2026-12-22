@@ -199,6 +199,16 @@ class SessionTools(unittest.TestCase):
         r = self.wait(log="never", fail="crash", then=lambda: self.write("A", "coop: crash"))
         self.assertEqual((r["ok"], r["line"]), (False, "coop: crash"))
 
+    def test_wait_then_sends_its_lines_the_moment_the_line_shows(self):
+        sent = []
+        kit_session.mark(self.d)
+        with mock.patch.object(kit_session.live, "do", lambda a: sent.append((a.player, a.script)) or {}):
+            r = kit_session.wait(self.d, player="B", log="anim Run", then="setflag PlayerStatus.Life 64; hit Boss 1 real",
+                                 clock=lambda: self.now, sleep=lambda s: self.write("B", "coop: anim Run"),
+                                 connect=lambda x: self.pipe(None))
+        self.assertEqual((r["ok"], r["then"]), (True, {"B": "sent"}))
+        self.assertEqual(sent, [("B", "setflag PlayerStatus.Life 64\nhit Boss 1 real\n")])
+
     def test_wait_ends_when_the_game_is_gone(self):
         def gone():
             raise OSError("pipe")
@@ -434,7 +444,14 @@ class SessionTools(unittest.TestCase):
         s["games"]["A"]["log"] = None
         live.save(self.d, s)
         args = mcp_playtest.Args(session=self.d, player="A", kill=False, tag="t")
-        self.assertIn("was attached", live.quit_one(args)["error"])
+        # quit_game asks over the control pipe (no process id here); `kill` cannot be done
+        asked, up = [], [True, False]
+        r = live.quit_attached(self.d, args, lambda _s, x: asked.append(x), 5, lambda: 0, lambda _: None,
+                               gone=lambda _s, x: not up.pop(0))
+        self.assertEqual((asked, r["player"]), (["A"], "A"), r)
+        args.kill = True
+        self.assertIn("no process to kill", live.quit_one(args)["error"])
+        args.kill = False
         with self.assertRaisesRegex(SystemExit, "was attached.*--log-a"):
             live.wait_log(self.d, "A", "x")
         with self.assertRaisesRegex(SystemExit, "was attached.*--commands-a"):

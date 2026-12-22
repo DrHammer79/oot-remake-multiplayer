@@ -23,6 +23,7 @@ LEG_FRAMES = 30
 STUCK_FRAMES = 60      # no 0.3 m closer to the actor over this many frames: stuck
 STRIKE_FRAMES = 12     # a kill or hit waits at most this many frames for the walk's result
 STRIKE_LOOK = 2        # ... looking every this many frames
+HIT_FRAMES = 24        # a hit that struck waits at most this many more frames for a life to fall
 DEATH_FRAMES = 36      # a kill that struck waits at most this many more frames for the actor's death (a guess: S8 saw one
 DEATH_LOOK = 6         # ... die only after Link came near it; looking every this many frames
 PRESS_FRAMES = 6
@@ -438,6 +439,37 @@ def _death(client, line, name, ident, out, death_frames=None):
         waited += look
 
 
+def _lives(client, name, ident):
+    """{id: life} of the actors a strike by this id, or this name, could land on. Empty: none shows a life (or there is
+    no world list), so nothing can be said about it."""
+    w = client.world()["world"] or {}
+    if _no_list(w):
+        return {}
+    return {a.get("id"): a["life"] for a in w.get("actors") or []
+            if (str(a.get("id")) == str(ident) if ident else a.get("name") == name)
+            and isinstance(a.get("life"), (int, float)) and a["life"] > 0}
+
+
+def _took(client, before, out):
+    """A `hit` is `ok` only when a life fell: the walk's "done" says the hit was made, not that the game took it (a
+    real hit on a Twinrova sister answered ok and took nothing). `life` is what the actor then shows."""
+    waited = 0
+    while True:
+        w = client.world()["world"] or {}
+        if _no_list(w):
+            return out
+        now = {a.get("id"): a.get("life") for a in w.get("actors") or []}
+        fell = [i for i, was in before.items() if not isinstance(now.get(i), (int, float)) or now[i] < was]
+        if fell:
+            return dict(out, life=now.get(fell[0]), frames=out["frames"] + waited)
+        if waited >= HIT_FRAMES:
+            return dict(out, result="struck: the hit was made, but it took no life in %d frames (it cannot be hurt "
+                        "that way now, or it has its own way, as a Twinrova sister has the other's beam: get_world)"
+                        % waited, life=next(iter(before.values())), frames=out["frames"] + waited)
+        client.step(DEATH_LOOK)
+        waited += DEATH_LOOK
+
+
 def strike(client, line, name, ident=None, frames=STRIKE_FRAMES, death_frames=None):
     """Send one `kill [ID] NAME` or `hit [ID] NAME N` line (built and checked by mcp_playtest.act_line) and wait up to
     `frames` frames, looking every STRIKE_LOOK, for the objects walk's result in `state.strike`, matched by the strike's
@@ -449,6 +481,7 @@ def strike(client, line, name, ident=None, frames=STRIKE_FRAMES, death_frames=No
     queue is full ...`, or `unknown: no result after 12 frames` (the strike may still land: look with get_world)."""
     who = "%d " % ident if ident else ""
     label = "actor %s (%s)" % (who.strip(), name) if who else "an actor named %s" % name
+    before = _lives(client, name, ident) if line.startswith("hit") else {}
     try:
         r = client.act(line)
     except pc.BridgeError as e:
@@ -473,7 +506,9 @@ def strike(client, line, name, ident=None, frames=STRIKE_FRAMES, death_frames=No
     word = last.get("result")
     if word == "done":
         out = {"result": "ok", "line": line, "seq": seq, "frames": used}
-        return _death(client, line, name, ident, out, death_frames) if line.startswith("kill") else out
+        if line.startswith("kill"):
+            return _death(client, line, name, ident, out, death_frames)
+        return _took(client, before, out) if before else out
     if word == "gone":
         return {"result": "refused: %s is gone" % label, "line": line, "seq": seq, "frames": used}
     if word == "not shared":

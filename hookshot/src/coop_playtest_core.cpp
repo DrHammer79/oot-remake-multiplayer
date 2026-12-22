@@ -511,6 +511,10 @@ std::optional<Request> ParseRequest(std::string_view line, std::string& error) {
         r.item = *item;
         return r;
     }
+    if (c == "to_title") {  // (`report` true: only how the drive stands, nothing is started)
+        r.report = v->Bool("report") == true;
+        return r;
+    }
     if (c == "dump" || c == "shot") {
         const auto tag = v->Text(c == "dump" ? "tag" : "name");
         if (c == "dump" && (!tag || !ValidTag(*tag))) {
@@ -728,7 +732,9 @@ std::string EnumHashRefusal(const EnumValues& known, std::string_view name, std:
 
 bool EnvIsOn(std::string_view value) { return !value.empty() && value != "0"; }
 
-bool GatedCommand(std::string_view cmd) { return cmd == "act" || cmd == "warp" || cmd == "flag" || cmd == "give"; }
+bool GatedCommand(std::string_view cmd) {
+    return cmd == "act" || cmd == "warp" || cmd == "flag" || cmd == "give" || cmd == "to_title";
+}
 
 std::string VerbRefusal(bool runner, bool cheats) {
     if (!runner) {
