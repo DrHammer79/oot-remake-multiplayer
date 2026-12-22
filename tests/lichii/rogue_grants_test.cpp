@@ -715,3 +715,21 @@ TEST_CASE("build-trial-child-start-0144: Adult Link gives the adult kit's sword 
     gr::SetOn(false);               // (the run ended before the present frame took it: dropped)
     CHECK_FALSE(gr::TakeAgeUp());
 }
+
+TEST_CASE("owner-trial-pick-while-downed-0152: a heart picked while downed waits until we are up, the rest comes at once") {
+    gr::SetOn(false);
+    gr::SetOn(true);
+    FakeFlags flags;
+    FakeLink link;
+    EnumGame game(flags);
+    gr::Queue(lv::kGrantHeart, 1);
+    gr::Queue(lv::kGrantHylianShield, 1);
+    auto lines = gr::Frame(game.store, &link, true);
+    REQUIRE(lines.size() == 1);   // (the shield)
+    CHECK(flags.at("PlayerStatus.MaxLife") == 12);
+    for (int i = 0; i < gr::kTries + 5; ++i) CHECK(gr::Frame(game.store, &link, true).empty());   // (never given up)
+    lines = gr::Frame(game.store, &link, false);
+    REQUIRE(lines.size() == 1);
+    CHECK(flags.at("PlayerStatus.MaxLife") == 16);
+    gr::SetOn(false);
+}
