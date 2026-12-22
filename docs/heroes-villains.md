@@ -410,7 +410,8 @@ setting:
 - **Leaving and coming back**: a Villain who leaves while the mode runs (quits, crashes, loses the connection) and
   joins again is a Villain again, with the lives, cooldown and Malice they left with. The server knows them by their
   player key or their rejoin token, never by name; a new player is a Hero. They come back a Hero if the host kicked
-  them, stopped or restarted the mode, or if their place went to someone else in free play; so do the infected and a
+  them, stopped or restarted the mode, or if their place went to someone else in free play (also when a round started
+  since); so do the infected and a
   Villain who had asked out, once that round has ended. The last Villain leaving still ends the round, no winner. An
   extra local player comes back a Hero.
 - **Down but not out with Villains**: Villains are never counted as "up" (a spirit revives nobody and is no one to

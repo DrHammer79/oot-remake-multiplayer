@@ -178,6 +178,7 @@ class HeroesVillains {
   };
   static constexpr std::size_t kMaxGone = 64;
   std::optional<Gone> take_gone(const HvWho& who);
+  bool place_gone(const Gone& g, std::size_t taken) const;
 
   protocol::SideState side_state() const;
   protocol::RoundState round_state(std::uint64_t now_us) const;
