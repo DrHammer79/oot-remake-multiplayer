@@ -54,6 +54,11 @@ bool Busy();
 CoopRogueEffectsLink::Mods Mods();
 // The present thread: the game data's most magic (PlayerStatus.MPMax), none when not read.
 void SetMagicMost(std::optional<std::int32_t> most);
+// design-trial-momentum-0153: our Link's Momentum as his timers' factor (Mods::momentum_permille), from the next Mods().
+void SetMomentum(std::uint32_t permille);
+// The enemy hits that took life from our Link since the last call (a hit the ward, Farore's Step or Iron Knuckle's Hide
+// took is none, nor is another player's in PvP, a fall or our own bomb).
+std::uint32_t TakeHits();
 
 // The calc thread, inside the rogue caller: once a frame (Step), then After for each call made.
 struct Here {

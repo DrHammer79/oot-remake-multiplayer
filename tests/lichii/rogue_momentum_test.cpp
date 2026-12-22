@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Tests for the Trial of Courage's Momentum (lichii/hook/coop_rogue_momentum.cpp, design-trial-momentum-0153): what
+// gives a level, what takes it, the clock that stands, and the timers' floor.
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+#include "coop_rogue_momentum.h"
+
+namespace mo = CoopRogueMomentum;
+
+namespace {
+
+// A player at 30 frames a second: each Play steps frames of one command with an enemy at `near`.
+struct Player {
+    mo::Momentum m;
+    std::uint64_t now = 1000;
+    std::optional<float> near = 3.0f;
+    int asked = 0;
+
+    int Step(mo::Feed f) {
+        now += 33;
+        f.now_ms = now;
+        return m.Step(f, [this] {
+            ++asked;
+            return near;
+        });
+    }
+    int Play(std::string_view command, int frames) {
+        for (int i = 0; i < frames; ++i) {
+            mo::Feed f;
+            f.command = command;
+            f.frame = static_cast<float>(i);
+            Step(f);
+        }
+        return m.Level();
+    }
+    // A roll and the run after it: about 0.8 s.
+    int Roll() {
+        Play("Rolling", 15);
+        return Play("Run", 10);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("rogue momentum: the evasive commands, a jump strike's two are one move, the landings none") {
+    CHECK(mo::MoveOf("Rolling") == mo::Move::roll);
+    CHECK(mo::MoveOf("SideStep") == mo::Move::side_hop);
+    CHECK(mo::MoveOf("BackFlip") == mo::Move::back_flip);
+    CHECK(mo::MoveOf("CutJumpSt") == mo::Move::jump_strike);
+    CHECK(mo::MoveOf("CutJumpEd") == mo::Move::jump_strike);
+    for (const char* c : {"SideStepLand", "CutJumpLand", "Run", "Wait", "Jump", "", "rolling"}) {
+        CHECK(mo::MoveOf(c) == mo::Move::none);
+    }
+}
+
+TEST_CASE("rogue momentum: a move near an enemy gives one level, up to the top") {
+    Player p;
+    CHECK(p.Play("Run", 30) == 0);
+    CHECK(p.asked == 0);  // (the enemies are only looked for when a move begins)
+    for (int i = 1; i <= 8; ++i) {
+        CHECK(p.Roll() == std::min(i, mo::kTop));
+    }
+    CHECK(p.asked == 8);
+}
+
+TEST_CASE("rogue momentum: no enemy within reach gives nothing") {
+    Player p;
+    p.near = std::nullopt;
+    CHECK(p.Roll() == 0);
+    p.near = mo::kNearM + 0.1f;
+    CHECK(p.Roll() == 0);
+    p.near = mo::kNearM;
+    CHECK(p.Roll() == 1);
+}
+
+TEST_CASE("rogue momentum: each kind of move counts, once each") {
+    Player p;
+    p.Play("SideStep", 12);
+    p.Play("SideStepLand", 5);
+    CHECK(p.m.Level() == 1);
+    p.Play("BackFlip", 20);
+    CHECK(p.m.Level() == 2);
+    p.Play("Wait", 5);
+    p.Play("CutJumpSt", 10);
+    p.Play("CutJumpEd", 15);  // (its frames begin anew: the same strike)
+    p.Play("CutJumpLand", 5);
+    CHECK(p.m.Level() == 3);
+}
+
+TEST_CASE("rogue momentum: a chained roll counts by its frame going back, never faster than the gap") {
+    Player p;
+    p.Play("Rolling", 15);
+    p.Play("Rolling", 15);  // (15 frames: 495 ms after the first)
+    CHECK(p.m.Level() == 2);
+    p.Play("Rolling", 5);
+    CHECK(p.m.Level() == 3);
+    p.Play("Rolling", 5);  // 165 ms later: under kMoveGapMs
+    CHECK(p.m.Level() == 3);
+    // an unread frame is no new move
+    mo::Feed f;
+    f.command = "Rolling";
+    p.Step(f);
+    CHECK(p.m.Level() == 3);
+}
+
+TEST_CASE("rogue momentum: one level goes every kDecayMs without a move") {
+    Player p;
+    p.Play("Rolling", 1);
+    p.Play("Run", 15);
+    p.Play("Rolling", 1);
+    REQUIRE(p.m.Level() == 2);
+    const std::uint64_t at = p.now;
+    while (p.m.Level() == 2) p.Play("Run", 1);
+    CHECK(p.now - at >= mo::kDecayMs);
+    CHECK(p.now - at < mo::kDecayMs + 40);
+    while (p.m.Level() == 1) p.Play("Run", 1);
+    CHECK(p.now - at >= 2 * mo::kDecayMs);
+    CHECK(p.now - at < 2 * mo::kDecayMs + 40);
+    CHECK(p.Play("Run", 300) == 0);
+    // from 0 a level starts with its whole time
+    p.Play("Rolling", 1);
+    CHECK(p.Play("Run", 100) == 1);
+}
+
+TEST_CASE("rogue momentum: a hit that took life takes it all, also while frozen, no hit takes nothing") {
+    Player p;
+    p.Roll();
+    REQUIRE(p.Roll() == 2);
+    mo::Feed f;
+    f.command = "Damage";
+    f.hits = 0;  // (a warded or dodged hit is not counted by the caller)
+    CHECK(p.Step(f) == 2);
+    f.hits = 1;
+    CHECK(p.Step(f) == 0);
+    REQUIRE(p.Roll() == 1);
+    f.frozen = true;
+    f.hits = 3;
+    CHECK(p.Step(f) == 0);
+}
+
+TEST_CASE("rogue momentum: the clock stands while frozen, and a move that lasts through it is no new one") {
+    Player p;
+    p.Roll();
+    REQUIRE(p.Roll() == 2);
+    p.Play("Rolling", 5);
+    REQUIRE(p.m.Level() == 3);
+    mo::Feed held;
+    held.frozen = true;
+    for (int i = 0; i < 600; ++i) p.Step(held);  // 20 s of a pick screen
+    CHECK(p.m.Level() == 3);
+    mo::Feed on;
+    on.command = "Rolling";
+    on.frame = 5.0f;
+    CHECK(p.Step(on) == 3);
+    // a stall between two steps is not 4 s of standing still
+    p.now += 60000;
+    CHECK(p.Step(on) == 3);
+}
+
+TEST_CASE("rogue momentum: off (a form, downed) is 0, and Reset forgets everything") {
+    Player p;
+    p.Roll();
+    REQUIRE(p.Roll() == 2);
+    mo::Feed off;
+    off.off = true;
+    off.command = "Rolling";
+    CHECK(p.Step(off) == 0);
+    CHECK(p.Roll() == 1);
+    p.m.Reset();
+    CHECK(p.m.Level() == 0);
+    CHECK(p.Roll() == 1);
+}
+
+TEST_CASE("rogue momentum: the timers' factor by level and the floors") {
+    CHECK(mo::PermilleOf(0) == 1000);
+    CHECK(mo::PermilleOf(1) == 970);
+    CHECK(mo::PermilleOf(mo::kTop) == 850);
+    CHECK(mo::PermilleOf(-1) == 1000);
+    CHECK(mo::PermilleOf(9) == 850);
+    CHECK(mo::Capped(1000, 1000) == 1000);
+    CHECK(mo::Capped(650, 850) == 552);   // Zora's Haste L5 at the top
+    CHECK(mo::Capped(550, 850) == 500);   // the floor
+    CHECK(mo::Capped(450, 850) == 450);   // a Haste under it alone is left as it is
+    CHECK(mo::Capped(650, 850, mo::kWardFloorPermille) == 625);
+    CHECK(mo::Capped(650, 1000, mo::kWardFloorPermille) == 650);
+}

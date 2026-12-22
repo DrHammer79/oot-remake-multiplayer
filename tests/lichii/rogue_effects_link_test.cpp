@@ -279,6 +279,30 @@ TEST_CASE("rogue link: Taken carries the parts of a point (Fortitude on quarter-
     CHECK(rl::Taken(10, 0, carry) == 0);  // a ward's 0
 }
 
+TEST_CASE("rogue link: Momentum makes the picks' timers shorter, a ward's only to its floor (design-trial-momentum-0153)") {
+    rl::Loadout l;
+    l.SetMomentum(850);
+    CHECK(l.mods().Cooldown(1000) == 850);
+    CHECK(l.mods().MakePermille() == 850);
+    CHECK(l.mods().WardCooldown(1000) == 850);
+    REQUIRE(l.Arm("haste", 5) == rl::Loadout::Armed::ok);  // 650
+    CHECK(l.mods().Cooldown(10000) == 5520);
+    CHECK(l.mods().WardCooldown(12000) == 7500);
+    REQUIRE(l.Arm("bloom", 5) == rl::Loadout::Armed::ok);  // 850
+    CHECK(l.mods().MakePermille() == 469);                 // (the floor is on Haste x Momentum, not on Bloom)
+    l.Disarm();
+    CHECK(l.mods().Cooldown(1000) == 850);  // (not a row: it stays until it is set)
+    l.SetMomentum(1000);
+    CHECK(l.mods().Cooldown(1000) == 1000);
+    // The ward's timer in the Step: up again after 14000 x 0.85.
+    rl::Loadout w;
+    w.SetMomentum(850);
+    REQUIRE(w.Arm("nayrus_ward", 1) == rl::Loadout::Armed::ok);
+    CHECK(w.Step(0, {}, V(12, 12)).ward_up_ms);
+    CHECK_FALSE(w.Step(11899, {}, V(12, 12)).ward_up_ms);
+    CHECK(w.Step(11900, {}, V(12, 12)).ward_up_ms);
+}
+
 TEST_CASE("rogue link: the Runner's make rows take Haste x Bloom (cooldown) and Bloom's count, under the cap") {
     re::Runner r;
     REQUIRE(r.Arm("bomb_bloom", 1) == re::Runner::Armed::ok);  // 5000 ms, 1 bomb
