@@ -263,7 +263,7 @@ TEST_CASE("room objects: a switch plug that also raises an event asker is held o
         if (!s.guard.empty()) ++guarded;
     }
     CHECK(guarded == 8);
-    CHECK(switches == 17);
+    CHECK(switches == 15);
     CHECK(fire == 55);
     CHECK(light == 1);
     // One room graph reads both plugs of a held switch (Jabu-Jabu room 7: OnState sets the gate's flag, OffState lowers it).

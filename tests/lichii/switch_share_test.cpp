@@ -1,11 +1,14 @@
 // Tests for the timed switches' presses (lichii/hook/coop_switch_share.cpp, room-objects).
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "coop_dungeon.h"
 #include "coop_room_objects.h"
 #include "coop_switch_share.h"
 
@@ -53,16 +56,21 @@ bool Has(const std::vector<std::string>& notes, const char* text) {
 }  // namespace
 
 TEST_CASE("switch share: the generated lines are the timed switches no CoopEyeSwitch line covers") {
-    // 12 timed + 5 behind an asker guard (g3-objects, Jabu room 7) + 55 fire plugs (sync-holes p1) + 1 light plug (p2)
+    // 10 timed + 5 behind an asker guard (g3-objects, Jabu room 7) + 55 fire plugs (sync-holes p1) + 1 light plug (p2)
     // + 4 eyes of a statue (census-families-rest p10)
-    CHECK(CoopRoomObjects::SwitchPlugs().size() == 77);
+    CHECK(CoopRoomObjects::SwitchPlugs().size() == 75);
     CHECK(Plate()->plug == "OnState");
-    // The Water Temple fountain reads one switch's OffState.
-    CHECK(CoopRoomObjects::SwitchPlugsOf("WaterTemple", "Obj_SwitchHit_A_06", {52.1f, 110.0f, -23.2f}).size() == 1);
+    // The Water Temple's fountain crystals are toggles: one plug is on all the time, so a hold would turn the other
+    // player's hit back. Their saved flags (Room04_01, Room10_01), shared both ways, turn them in every game.
+    CHECK(CoopRoomObjects::SwitchPlugsOf("WaterTemple", "Obj_SwitchHit_A_06", {52.1f, 110.0f, -23.2f}).empty());
+    CHECK(CoopRoomObjects::SwitchPlugsOf("WaterTemple", "Obj_SwitchHit_A_06", {-28.5f, 111.5f, 3.5f}).empty());
+    for (const std::string_view flag : {"WaterTemple_Room04_01", "WaterTemple_Room10_01"}) {
+        CHECK(std::ranges::any_of(CoopDungeon::Flags(), [&](const auto& f) { return flag == f.name; }));
+    }
     // A switch elsewhere, or another scene: no line.
     CHECK(CoopRoomObjects::SwitchPlugsOf(kScene, "Obj_StepSwitch_A_01", {0.0f, 0.0f, 0.0f}).empty());
     CHECK(CoopRoomObjects::SwitchPlugsOf("ForestTemple", "Obj_StepSwitch_A_01", {17.2f, 112.3f, -23.0f}).empty());
-    CHECK(CoopRoomObjects::SharedSwitchName("Obj_SwitchHit_A_06"));
+    CHECK(CoopRoomObjects::SharedSwitchName("Obj_SwitchHit_A_02"));
     CHECK_FALSE(CoopRoomObjects::SharedSwitchName("Obj_DiveSwitch_A_01"));  // a CoopEyeSwitch line only
 }
 
