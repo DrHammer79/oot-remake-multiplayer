@@ -1638,7 +1638,11 @@ void LookStrip(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
     // (F6 and F1, and co-op's tabs in Longshot's F1 menu: whether this pack has our - tabs, known at any opening of the
     // pause menu (the strip is the + and the - menu's), not only after an F6 or F1 run: our tabs' parts are in the
     // strip's layout or not. Only when the game's own tabs were found: a failed lookup says nothing)
-    if (g_game_tabs[2] != 0) g_players_no_tabs = !g_minus_ok;
+    if (g_game_tabs[2] != 0) {
+        g_players_no_tabs = !g_minus_ok;
+        // (a strip without them where the mods' order says they are there: the Characters page is held, never a lock)
+        if (CoopRando::Rando* r = CoopModsRuntime::Rando(); !g_minus_ok && r != nullptr) r->StripWithoutOurs();
+    }
     // (pause_menu.add_tab: ours i at the fourth tab's place plus (i + 1) steps, in the root's frame)
     // (once per pane: a strip opened again on the same layout has ours where FollowMinus last put them)
     static std::uint64_t framed = 0;
