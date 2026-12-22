@@ -56,6 +56,8 @@ tool has no row here: add the row with the tool.
 | read a flag | `flag_read` |
 | read the texts the game showed | `get_text` |
 | take a picture | `screenshot` |
+| take a picture with co-op's menu pages or name tags in it | `screenshot` with window: true (the game's window from the screen; Windows, the game not covered) |
+| pick a row of co-op's menu by its name | `menu_row` with row: the name (open the menu with `menu` first) |
 | read the co-op log, find what went wrong | `log`, `check_logs` |
 | know the run is still sound | `session_status` |
 | let the game run, or wait for something | `step`, `step_until`, `wait_until` |

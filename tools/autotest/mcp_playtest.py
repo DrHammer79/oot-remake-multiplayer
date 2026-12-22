@@ -25,6 +25,7 @@ import live  # noqa: E402
 import kit_exits  # noqa: E402
 import kit_fight  # noqa: E402
 import kit_look  # noqa: E402
+import kit_menu  # noqa: E402
 import kit_move  # noqa: E402
 import kit_route  # noqa: E402
 import kit_screens  # noqa: E402
@@ -36,6 +37,7 @@ import ocarina_notes  # noqa: E402
 import scene_names  # noqa: E402
 import kit_tools  # noqa: E402
 import kit_wait  # noqa: E402
+import kit_window  # noqa: E402
 import playtest_client as pc  # noqa: E402
 import playtest_helpers as ph  # noqa: E402
 
@@ -606,6 +608,12 @@ PLAYER_TOOLS = [
          "buttons": {"type": "array", "items": {"type": "string", "enum": list(pc.BUTTONS)}},
          "stick_angle": {"type": "number"}, "stick_strength": {"type": "number", "minimum": 0, "maximum": 1},
          "frames": FRAMES}}},
+    {"name": "menu_row", "description": "In co-op's open menu (`menu open main`, then this): move the focus to the "
+     "row named `row` (get_state `coop.rows`; the whole name or a part only one row has) with the pad and press A on "
+     "it (`press` false: only move there). Returns the page and focused row after. A greyed, missing or doubled name "
+     "is refused with the rows that are there. Example: menu_row {\"row\": \"Join\"}.",
+     "inputSchema": {"type": "object", "required": ["row"],
+                     "properties": {"row": {"type": "string"}, "press": {"type": "boolean"}}}},
     {"name": "boot", "description": "From the title to play, by the state's `screen` (title, load_list, load_question, "
      "system_window: A on the focused button once it is ready; other screens and loads: a few frames run). `slot`: the "
      "save list's place to load, counted from the newest (0 the newest, 1 the one before; default the one focused, the newest). Ends `ok` in play, or says why "
@@ -755,8 +763,11 @@ PLAYER_TOOLS = [
      "does not count as a tester command for the idle watchdog. No frame passes.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "screenshot", "description": "A PNG of this game's screen (the path: open it to see). Use sparingly; "
-     "get_state is cheaper. Anything visible is proven only by a picture. A held game runs 1 frame for it.",
-     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}},
+     "get_state is cheaper. Anything visible is proven only by a picture. A held game runs 1 frame for it. The game's "
+     "own shot leaves out what is drawn over the game (co-op's menu pages, name tags, Longshot's menu): `window` true "
+     "copies the game's window from the screen instead, overlays included (Windows; refused while another window "
+     "covers the game).",
+     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "window": {"type": "boolean"}}}},
 ]
 
 
@@ -1174,7 +1185,14 @@ class Game:
                     e.args = ("%s\n%s" % (e, scene_names.warp_hint(args["scene"])),)
                 raise
         if name == "flag":
-            return c.flag(args["name"], args.get("value", 1))
+            value = args.get("value", 1)
+            r = c.flag(args["name"], value)
+            if args["name"] == "PlayerStatus.Life" and isinstance(value, (int, float)) and value > 1 \
+                    and c.state().get("life") == 1:
+                r = dict(r, note=DOWNED_NOTE)
+            return r
+        if name == "menu_row":
+            return kit_menu.pick(c, args.get("row"), args.get("press", True))
         if name == "flag_read":
             return c.flag_read(args["name"])
         if name == "give":
@@ -1265,7 +1283,12 @@ class Game:
             label = args.get("name") or "shot"
             if not pc.TAG.match(label):
                 raise ValueError("a name is letters, digits, - and _")
-            r = c.shot("%s-%s-%d" % (self.player, label, int(time.time() * 1000)))
+            stem = "%s-%s-%d" % (self.player, label, int(time.time() * 1000))
+            if args.get("window"):
+                return {"path": kit_window.take(self.session, "A" if self.player == "p1" else "B",
+                                                os.path.join(self.log_dir, "shots", stem + "-window.png")),
+                        "window": True}
+            r = c.shot(stem)
             got = r.get("path")
             if got and os.path.isfile(got):   # a copy beside the run's logs: every game's shots in one place
                 folder = os.path.join(self.log_dir, "shots")
@@ -1276,6 +1299,8 @@ class Game:
 
 
 CALLS_FILE = "calls.jsonl"
+DOWNED_NOTE = ("life is still 1: this Link is downed, and co-op holds a downed player's life at 1. A teammate "
+               "standing beside him holds B to revive him, or he holds B himself to give up (with a teammate up).")
 
 
 # Two games from one server (--pair): every PLAYER_TOOLS tool with a `player`; the frames one game runs, the other runs too.
