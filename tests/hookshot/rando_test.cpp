@@ -3397,9 +3397,11 @@ const fs::path kLayouts = fs::path("UI") / "Layout2Archive" / "Common.Product.10
 // The kit's merge of the winner's layout archive: its own copy kept, and the stamp naming the file as it is now.
 void MarkLayouts(const fs::path& mods, const std::string& mod, const std::string& more = "") {
     Put(mods / mod / "_coop-archives" / kLayouts, "the mod's own copy");
-    fs::path stamp = fs::path("_coop-archives") / kLayouts;
-    PutKeptStamp(mods / mod, stamp += ".txt", "coop-members 8", kLayouts);
-    Put(mods / mod / stamp, Get(mods / mod / stamp) + more);
+    fs::path stamp = mods / mod / "_coop-archives" / kLayouts;
+    // (`out` is the path from the mods folder, as merge_tables.py writes it: the pack's own folder is two levels down)
+    const std::string bytes = Get(mods / mod / "romfs" / kLayouts);
+    Put(stamp += ".txt", "coop-members 8\nout " + mod + "/romfs/" + kLayouts.generic_string() + " " +
+                             std::to_string(bytes.size()) + " " + Fnv64Hex(bytes) + "\n" + more);
 }
 }  // namespace
 
