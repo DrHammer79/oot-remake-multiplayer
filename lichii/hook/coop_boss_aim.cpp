@@ -132,6 +132,7 @@ TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, 
         if (f.current == s.ours) s.overwritten = false;  // ours again (the game chose it back)
     }
     s.seen = f.current;
+    if (f.own_target) return Verdict::none;  // fix-morpha-stuck-0153
     if (f.want == 0 || (f.want == f.current && !f.force)) return Verdict::none;
     if (f.want == s.ours && s.overwritten) {
         // T1b (b): our pick again over the game's write, between attacks, once per kReassertUs.
@@ -379,10 +380,7 @@ void Policy::Keep(std::span<const std::uint64_t> bosses) {
 
 bool LandOnly(std::string_view actor) { return actor == kMorpha; }
 
-std::optional<std::string_view> FollowsRoot(std::string_view actor) {
-    if (actor == kMorphaTentacle) return kMorpha;
-    return std::nullopt;
-}
+bool KeepsOwnTarget(std::string_view actor) { return actor == kMorphaTentacle; }
 
 bool KeepsOurLink(std::string_view actor, std::optional<std::int32_t> now_attack) {
     return (actor == kMorpha || actor == kMorphaTentacle) && now_attack == kMorphaSpin;
@@ -410,11 +408,6 @@ void FilterVillains(std::span<Candidate> candidates, std::uint32_t villains) {
     for (Candidate& c : candidates) {
         if (c.player < 32 && (villains >> c.player & 1u) != 0) c.ok = false;
     }
-}
-
-std::optional<std::uint8_t> CopyRootPick(std::optional<std::uint8_t> aimed, std::uint8_t self) {
-    if (self == 0 || !aimed || *aimed != self) return std::nullopt;
-    return std::uint8_t{0};
 }
 
 bool InWaterBits(std::uint32_t as_move_bits) {
