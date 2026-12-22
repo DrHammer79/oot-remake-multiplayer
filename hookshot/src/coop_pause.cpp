@@ -74,6 +74,7 @@
 #include "coop_rogue_run.h"
 #include "coop_pvp_game.h"
 #include "coop_party_wait_game.h"
+#include "coop_enhance_game.h"
 #include "coop_room_list.h"
 #include "coop_runtime.h"
 #include "coop_char_ages.h"
@@ -502,6 +503,7 @@ CoopPauseMenu::Session SessionNow() {
         s.rules = true;
         s.pvp = CoopPvp::SwitchOn();  // the switch's own value (H&V runs hits without it: CoopPvp::On)
         s.party_wait = CoopPartyWait::On();
+        s.enhance = CoopEnhance::On();
         s.gold_own = CoopGoldMode::NotShared();
         s.race = CoopRaceMode::InForce();
         s.floor_switches = CoopSwitchStandMode::InForce();
@@ -1053,6 +1055,7 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     h.invite = test ? 0 : 1;
     h.pvp = o.pvp ? 1 : 0;
     h.party_wait = o.party_wait ? 1 : 0;
+    h.enhance = o.enhance ? 1 : 0;
     // The lobby's difficulty, picked on the Host page (or Host settings) as it is made: the server starts with it, and
     // the game lists show it (CoopDifficulty::NextLobby: Normal, scaled, when none was picked).
     const CoopDifficulty::Choice lobby = CoopDifficulty::NextLobby();

@@ -227,7 +227,7 @@
 
 namespace CoopObjects {
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene);  // issue 109, below
+                const std::string& scene, const std::optional<std::array<float, 3>>& our_place);  // issue 109, below
 void NoteBossDeleted(std::uint64_t address);  // below: the game's delete request (row 114)
 void ForgetBosses();  // below: a new session, the title or a new game run
 void LiftGateStep(CoopPuppet::Guest& guest);  // row 419: our Link's Liftable bit 2 only during a co-op carry
@@ -3735,7 +3735,9 @@ public:
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         const auto owned_now = sync_.Owned();
-        NoteBosses(seen, owned_now, *scene);
+        const u64 our_link = TheLinkActor().load();
+        NoteBosses(seen, owned_now, *scene, our_link == 0 ? std::nullopt
+                                                          : r.Get<std::array<float, 3>>(our_link + kActorPosition));
         {  // design-trial-cool-abilities-0152 P1: published for IsAnothersEnemy (the Runner's area condition, any thread)
             std::set<u64> copies = sync_.Copies(server_now_us);
             AnothersEnemies& ae = TheAnothersEnemies();
@@ -4486,7 +4488,6 @@ public:
                 };
                 for (const Sync::RallyDone& in : sync_.RallyDoneIn()) {
                     if (const auto boss = name_of(in.address); CoopBossRally::HasRally(boss)) {
-                        CoopBossDown::TheFights().Told(boss, !in.round.plain());  // (one answer in the room)
                         rally.Handed(boss, in.done, our_number, in.round.players, in.round.again);
                         shooter.SetSplit(in.address, {in.round.split(), we_are_up && in_round(in.round.players),
                                                       our_place.value_or(std::array<float, 3>{}), in.round.again});
@@ -8266,7 +8267,6 @@ private:
                     if (CoopBossRally::HasRally(s.name)) {
                         coop::protocol::RallyRound round;
                         round.flags = CoopBossRally::TheRally().Split(s.name) ? coop::protocol::RallyRound::kSplit : 0;
-                        if (!CoopBossDown::TheFights().On(s.name)) round.flags |= coop::protocol::RallyRound::kPlain;
                         round.players = CoopBossRally::TheRally().RoundMask(s.name, CoopBossAim::TheBoard().Self());
                         round.again = CoopBossRally::TheRally().Again(s.name);
                         if (round.flags != 0 || round.players != 0 || round.again != 0) s.rally_round = round;
@@ -12920,7 +12920,7 @@ constexpr std::uint64_t kBossesFreshUs = 1'500'000;
 } // namespace
 
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene) {
+                const std::string& scene, const std::optional<std::array<float, 3>>& our_place) {
     std::vector<Seen> bosses;
     std::vector<std::uint64_t> ours;
     for (const Seen& s : seen) {
@@ -12943,9 +12943,13 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
     }
     std::vector<CoopBossDown::Fights::Body> bodies;
     for (const Seen& s : g_bosses) {
-        if (CoopBossDown::LimitOf(s.name) != nullptr) bodies.push_back({s.name, s.address});
+        if (CoopBossDown::LimitOf(s.name) == nullptr) continue;
+        // (Ganondorf's scene is the whole castle: his fight begins when our Link is in his area)
+        const bool near = our_place && CoopBossAim::Distance({(*our_place)[0], (*our_place)[1], (*our_place)[2]},
+                                                             s.position) <= CoopBossAim::kAreaM;
+        bodies.push_back({s.name, s.address, near});
     }
-    CoopBossDown::TheFights().Walk(bodies);  // whether each fight has the multiplayer changes: read at its start
+    CoopBossDown::WalkFights(std::move(bodies));  // whether each fight has the multiplayer changes
     for (const Seen& s : g_bosses) {
         if (s.life && CoopBossDown::LimitOf(s.name) != nullptr) {
             const bool changes = CoopBossDown::TheFights().On(s.name);

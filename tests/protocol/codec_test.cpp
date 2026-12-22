@@ -3066,6 +3066,31 @@ TEST_CASE("party wait mode: type 560, protocol 19, the session channel, both sid
   CHECK(encode(PartyWaitMode{kMaxPlayers + 1, true}, b) == Error::bad_value);
 }
 
+TEST_CASE("multiplayer fights: types 675 and 676, the session channel, both sides, bad values refused") {
+  CHECK(static_cast<int>(MessageType::enhance_mode) == 675);
+  CHECK(static_cast<int>(MessageType::enhance_fight) == 676);
+  for (MessageType type : {MessageType::enhance_mode, MessageType::enhance_fight}) {
+    CHECK(channel_of(type) == kChannelSession);
+    CHECK(may_send(Sender::client, type));
+    CHECK(may_send(Sender::server, type));
+  }
+  const Message fight = EnhanceFight{EnhanceKind::enemy, 0x0102030405060708ull, EnhanceState::start, true, 5};
+  const Bytes b = must_encode(fight);
+  REQUIRE(b.size() == kHeaderSize + 12);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == fight);
+  for (const auto& [at, value] : std::vector<std::pair<std::size_t, int>>{{0, 0}, {0, 3}, {9, 2}, {10, 2}, {11, kMaxPlayers + 1}}) {
+    CAPTURE(at);
+    Bytes bad = b;
+    bad[kHeaderSize + at] = static_cast<std::uint8_t>(value);
+    CHECK(decode(bad, back) != Error::none);
+  }
+  Bytes out;
+  CHECK(encode(EnhanceMode{kMaxPlayers + 1, true}, out) == Error::bad_value);
+  CHECK(encode(EnhanceFight{EnhanceKind::boss_room, 256, EnhanceState::start, false, 1}, out) == Error::bad_value);
+}
+
 TEST_CASE("pvp messages: types 241 to 243, mode on the session channel, hits and hurts on ownership") {
   CHECK(static_cast<int>(MessageType::pvp_mode) == 241);
   CHECK(static_cast<int>(MessageType::pvp_hit) == 242);
@@ -5605,7 +5630,6 @@ TEST_CASE("the final volley's round rides component 46, a missed ball DAMAGE ral
   REQUIRE(decode(wire, back) == Error::none);
   CHECK(std::get<ObjectSample>(back) == s);
   CHECK(std::get<ObjectSample>(back).state.rally_round->split());
-  CHECK_FALSE(std::get<ObjectSample>(back).state.rally_round->plain());
   REQUIRE(decode(plain, back) == Error::none);
   CHECK_FALSE(std::get<ObjectSample>(back).state.rally_round);
 

@@ -6932,6 +6932,69 @@ TEST_CASE("difficulty: a scaled level grows with a join mid-game and shrinks wit
   CHECK(h.difficulty_to(2) == std::vector<Difficulty>{Difficulty{1, false, DifficultyPreset::hard, level}});
 }
 
+TEST_CASE("multiplayer fights: only the host changes the option, a newcomer learns it, an empty session goes back") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  CHECK(messages_of<EnhanceMode>(h, 2).empty());   // off: not told
+  h.clear();
+  h.receive(2, EnhanceMode{0, true}, kChannelSession);
+  CHECK_FALSE(h.session.enhance());
+  CHECK(only_message_to<EnhanceMode>(h, 2) == EnhanceMode{0, false});
+  CHECK(h.to(1).empty());
+  CHECK(h.session.stats().enhance_mode_refused == 1);
+  h.clear();
+  h.receive(1, EnhanceMode{0, true}, kChannelSession);
+  CHECK(only_message_to<EnhanceMode>(h, 1) == EnhanceMode{1, true});
+  CHECK(only_message_to<EnhanceMode>(h, 2) == EnhanceMode{1, true});
+  h.join(3, "Saria");
+  CHECK(messages_of<EnhanceMode>(h, 3) == std::vector<EnhanceMode>{EnhanceMode{1, true}});
+  for (ConnectionId id : {1u, 2u, 3u}) h.session.disconnected(id, h.now);
+  h.collect();
+  CHECK_FALSE(h.session.enhance());
+}
+
+TEST_CASE("multiplayer fights: the first game's start fixes a boss fight for everyone until all have left") {
+  SessionConfig config;
+  config.enhance = true;
+  Harness h(config);
+  for (ConnectionId id : {1u, 2u, 3u}) h.join(id, "Link" + std::to_string(id));
+  const auto enter = [&](ConnectionId id) {
+    h.receive(id, BossRoom{0, "InsideTheDekuTree", 0, BossState::in_room}, kChannelSession);
+  };
+  const auto ask = [&](ConnectionId id) {
+    h.clear();
+    h.receive(id, EnhanceFight{EnhanceKind::boss_room, 0, EnhanceState::start, false, 0}, kChannelSession);
+    for (ConnectionId other : {1u, 2u, 3u}) {
+      if (other != id) CHECK(messages_of<EnhanceFight>(h, other).empty());   // (the asker alone)
+    }
+    return only_message_to<EnhanceFight>(h, id);
+  };
+  const auto fixed = [](bool on, std::uint8_t players) {
+    return EnhanceFight{EnhanceKind::boss_room, 0, EnhanceState::start, on, players};
+  };
+  CHECK(ask(1) == fixed(false, 1));   // not in that room: no fight made
+  CHECK(h.session.enhance_fights() == 0);
+  enter(1);
+  enter(2);
+  CHECK(ask(1) == fixed(true, 2));
+  // The host turns it off and a third comes in mid-fight: this fight keeps its values, for the newcomer too.
+  h.receive(1, EnhanceMode{0, false}, kChannelSession);
+  enter(3);
+  CHECK(ask(3) == fixed(true, 2));
+  CHECK(ask(2) == fixed(true, 2));
+  // A leaver changes nothing; a game whose copy is over is out of it; the last one ends it.
+  h.session.disconnected(2, h.now);
+  h.collect();
+  CHECK(ask(1) == fixed(true, 2));
+  h.receive(1, EnhanceFight{EnhanceKind::boss_room, 0, EnhanceState::over, false, 0}, kChannelSession);
+  CHECK(h.session.enhance_fights() == 1);
+  h.session.disconnected(3, h.now);
+  h.collect();
+  CHECK(h.session.enhance_fights() == 0);
+  CHECK(ask(1) == fixed(false, 1));   // the next fight: alone, and off
+}
+
 TEST_CASE("party wait: off unless chosen, only the host changes it, a newcomer learns it, an empty session goes back") {
   Harness h;
   h.join(1, "Link");

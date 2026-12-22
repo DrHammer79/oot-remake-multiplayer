@@ -18,6 +18,7 @@
 #include "coop_dbno.h"
 #include "coop_difficulty.h"
 #include "coop_emote.h"
+#include "coop_enhance.h"
 #include "coop_hv_malice.h"
 #include "coop_hv_setup.h"
 #include "coop_hv_side.h"
@@ -86,6 +87,9 @@ bool Taken(const std::string& text) {
     if (CoopHvMalice::IsCommand(text) || CoopHvMalice::IsCommand(text, CoopHvMalice::kRaiseWord)) {
         return true;
     }
+    if (const auto c = CoopEnhance::Parse(text)) {
+        return *c != CoopEnhance::Command::bad;
+    }
     if (const auto c = CoopPartyWait::Parse(text)) {
         return *c != CoopPartyWait::Command::bad;
     }
@@ -122,7 +126,8 @@ TEST_CASE("chat commands: every command the game handles is on the Commands page
         {"Teleport", "lichii/hook/coop_teleport.cpp"}, {"Pvp", "lichii/hook/coop_pvp.cpp"},
         {"Dbno", "lichii/hook/coop_dbno.cpp"},         {"Difficulty", "lichii/hook/coop_difficulty.cpp"},
         {"Lobby", "lichii/hook/coop_lobby.cpp"},       {"Emote", "lichii/hook/coop_emote.cpp"},
-        {"PartyWait", "lichii/hook/coop_party_wait.cpp"}, {"HvSideGame", "lichii/hook/coop_hv_side.cpp"},
+        {"PartyWait", "lichii/hook/coop_party_wait.cpp"}, {"Enhance", "lichii/hook/coop_enhance.cpp"},
+        {"HvSideGame", "lichii/hook/coop_hv_side.cpp"},
         {"HvSetupGame", "lichii/hook/coop_hv_setup.cpp"}, {"HvGame", "lichii/hook/coop_hv_malice.h"},
     };
     const std::string hook = Code(ReadSource("lichii/hook/coop_hook.cpp"));
