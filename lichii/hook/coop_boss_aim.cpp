@@ -381,8 +381,22 @@ bool LandOnly(std::string_view actor) { return actor == kMorpha; }
 
 std::optional<std::string_view> FollowsRoot(std::string_view actor) {
     if (actor == kMorphaTentacle) return kMorpha;
+    if (actor == kBongoLeftHand || actor == kBongoRightHand) return kBongo;
     return std::nullopt;
 }
+
+std::optional<std::string_view> PartOrderKey(std::string_view part) {
+    if (part == kBongoLeftHand) return "Enemy_DungeonBoss_BongoBongo_LeftHandState";
+    if (part == kBongoRightHand) return "Enemy_DungeonBoss_BongoBongo_RightHandState";
+    return std::nullopt;
+}
+
+bool HandKeepsOurLink(std::int32_t order, std::optional<bool> attacking, bool clap_any) {
+    if (attacking == false) return false;  // the order is over (nothing resets it)
+    return order == kHandClench || (order == kHandClap && !clap_any);
+}
+
+bool PartPickAtOnce(bool our_link, std::optional<bool> attacking) { return our_link || attacking == false; }
 
 bool KeepsOurLink(std::string_view actor, std::optional<std::int32_t> now_attack) {
     return (actor == kMorpha || actor == kMorphaTentacle) && now_attack == kMorphaSpin;

@@ -1732,7 +1732,8 @@ Hand states (the hand's LandBattle selector [1], S32 cases, each attack's `Execu
 1 `BasicAttack` (punch), **3 `BasicAttack:Clap`**, 4 `:Swipe`, 8 `:Crush`, 9 `:NigiNigi`; 2 verb 12, 12 verb 132, 14 verb
 131, 0/10/11 verb 40. Targets: the body's selector reads the body's own target (`TargetPos` <- [30]
 `QueryTargetGetTargetInfoActor`); no message carries a target or a player; each hand runs its own target nodes
-(`QueryTargetGetTargetInfoActor` x8, `QueryMathCalcDirAndDistToTarget` x46, `Common.MinimumPerceptionSetTarget`).
+(`QueryTargetGetTargetInfoActor` x8, `QueryMathCalcDirAndDistToTarget` x46, `Common.MinimumPerceptionSetTarget`). In co-op both hands run in the body's owner's game and their slot 0 is set to
+the body's pick, except in 3 and 9 (boss-multiplayer.md, "Bongo Bongo's hands").
 
 **two-hand order = the order `0x34260000` with StateId 3 (`BasicAttack:Clap`) to both hands (Attack [4] and [6]),
 out while the body's `RightHandState` and `LeftHandState` are both 3 and its `ActionEnd` is still false** (Attack's

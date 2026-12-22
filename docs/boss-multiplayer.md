@@ -112,7 +112,7 @@ except the split shots below.
 | Turn length | per boss: every attack, every second attack, every N s | in (server table `boss_turns.hpp`; not seen in a game) |
 | Split shot | an attack's shot made in **every** game, aimed at that game's own Link: each player gets the ball / the rock / the beam at the same moment | in for every name in `kSplit` (`coop_enemy_shots.cpp`: Phantom Ganon, Twinrova, Ganondorf, Ganon, King Dodongo's fire and more; #308, `CoopEnemyShots::IsSplitShot`); see "Who each boss attack goes at" |
 | Half split | a split shot in half the games, the other half the next time (every other attack) | to build on split shot |
-| Part targets | a boss of several bodies (Bongo Bongo's hands, Twinrova's sisters, Morpha's tentacles) gives each body its own target player | in for Morpha's tentacles and Twinrova's sisters (own_owner parts, server `boss_parts.hpp` `pick_part_owner`; not seen in a game); Bongo Bongo's hands to build |
+| Part targets | a boss of several bodies (Bongo Bongo's hands, Twinrova's sisters, Morpha's tentacles) gives each body its own target player | in for Morpha's tentacles and Twinrova's sisters (own_owner parts, server `boss_parts.hpp` `pick_part_owner`; not seen in a game). Bongo Bongo's hands both follow his body's pick ("Bongo Bongo's hands" below); a player of its own for each hand is not built |
 | Stun for all | a stun in one game stuns the boss for everyone (the stun hand-over already moves him to the stunner) | in |
 
 ## Boss by boss
@@ -260,7 +260,7 @@ for every row unless the row says otherwise:
 | Volvagia | flight + fire breath | turn rule + perception; the breath is a lasting beam that follows the body | coop_enemy_shots.cpp:15-19 | the breath points where the owner's body points | - |
 | Volvagia | falling rocks | each game's arena, at its own Link | "Volvagia's falling rocks" below (row 234) | rocks fall on every player | whether a copy's Volvagia switches its arena on: not checked in a game |
 | Morpha | tentacle grab | every tentacle runs in her owner's game (boss_parts_follow_root); with boss_steer_all each goes at her pick, the Spin (the grab) at the owner's Link (design-boss-darklink-morpha-0144 C1). B-GRAB: a tentacle run in another player's game (own_owner) goes at that player's Link when her owner picked them, and in the Spin her owner may pick a player who runs a tentacle (FilterGrab), so the grab happens in the grabbed player's game; the owner's own tentacles keep the owner's Link. `LICHII_COOP_BOSS_GRAB_ANY=0` turns it off | coop_boss_game.cpp Steer, coop_boss_aim.h FollowsRoot / KeepsOurLink / FilterGrab / CopyRootPick | slams at every player on land; the owner's Link is grabbed, and a player whose game runs a tentacle (not proven in a game) | - |
-| Bongo Bongo | slam, clap, punch (both hands) | both hands follow the body's owner; the turn rule turns the group at either hand's end | coop_objects_sync.cpp:444-446; boss_turns.hpp:42-44 | both hands go at players picked in one game | own hands per player: design-boss-part-targets phase 6 (to build); clap aim not known (read-bpt-5) |
+| Bongo Bongo | punch, swipe, crush, clap, clench (both hands) | both hands run in the body's owner's game (boss_parts_follow_root) and, with boss_steer_all, go at the body's pick; the clench (the grab) and the clap go at the owner's Link | coop_boss_aim.h FollowsRoot, HandKeepsOurLink; "Bongo Bongo's hands" below | the punch, swipe and crush go at the picked player on every screen | not seen in a game; a guest is never clapped or grabbed; what the clap does to another player's copy is not known |
 | Twinrova (sisters) | fire and ice beams | each sister has her own player (own_owner, server `pick_part_owner`) and aims in that player's game; every game makes the bullet (split) at the owner's prepared place (shooter table) | coop_objects_sync.cpp:451-462; coop_boss_shooter_table.h:12-16, 37 | each sister goes at her own player on both screens | not seen in a game |
 | Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; split, at the owner's place | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | she shoots at the turn's player on both screens | - |
 | Ganondorf | energy balls, multi-ball | light/charge balls shared (one ball, the owner's), other shots split | coop_enemy_shots.cpp IsSplitShot (IsRallyBall), design-boss-rally-0151 P-A | one ball; a non-owner's charge-ball return is P-C (IsReflect) | **not seen in a game** |
@@ -271,7 +271,7 @@ for every row unless the row says otherwise:
 | Big Octo | facing, spin, Shabom | turn rule + perception; Shaboms are owner-made minions | coop_objects_sync.cpp:465-466; "Mini-bosses" below | he turns to the turn's player | - |
 
 No row keeps "always player 1". What is left of #150: attacks aimed at one player while others wait (Bongo Bongo's
-hands). Dark Link mirrors each game's own Link (row above). Barinade's beam is each game's own aim (row above).
+clap and clench: the owner's Link only). Dark Link mirrors each game's own Link (row above). Barinade's beam is each game's own aim (row above).
 
 ## Findings of the every-stage runs (2026-11-21, two games, the boss rush stages)
 
@@ -533,7 +533,7 @@ name):
 | Phantom Ganon | none by name; `PlayerOnlyBoss` today (held his phase 2 with a puppet, coop_dbno_game.cpp) | open |
 | Volvagia | none (event only) | clean |
 | Morpha | `QueryTargetIsSwim` (actionseq.root) | met by a land filter (C1 below): steered with boss_steer_all |
-| Bongo Bongo | body: `QueryGetPlayerStatusIsActiveGlassTruth`; hands: `OneShotEnemyRequestPredationEatDamageToPlayer`, `QueryBongoBongoCatchPosition` (the grab), `QueryTargetIsAfterRevivalFairyInvincible` | open |
+| Bongo Bongo | body: `QueryGetPlayerStatusIsActiveGlassTruth`; hands: `OneShotEnemyRequestPredationEatDamageToPlayer`, `QueryBongoBongoCatchPosition` (the grab), `QueryTargetIsAfterRevivalFairyInvincible` | hands: follow the body's pick, the clench and the clap keep the owner's Link ("Bongo Bongo's hands" below) |
 | Twinrova (Kotake, Koume) | `QueryTargetGetTargetEquipedMirrorShieldAbsorbElement` (the manager's actionseq and utility) | open |
 | Ganondorf | none by name; `PlayerOnlyBoss` today | open |
 | Ganon | none by name | clean |
@@ -588,6 +588,24 @@ after (`AttackHold`; keys unchanged for 10 s: not held). Lines: `boss aim: Enemy
 `... players in the water (bits ...)`, then `goes at P<n>` and the friend's `the owner's boss hit our real-Player
 copy` line. **Not proven in a game:** that a slam on a friend's copy hurts that friend; the Spin value read from the
 tentacle's AI (not from a run). Tests: `boss_aim_test.cpp` (boss aim C1).
+
+Bongo Bongo's hands (2026-12-22, in `kSteeredAllBosses`): the server keeps both hands in the body's owner's game
+(`boss_parts_follow_root`), where each hand's own search finds only the owner's Link. Steering only the body therefore
+changed his pick and nothing else: every hand attack still went at his owner. Now each hand takes the body's pick
+(`FollowsRoot`), like Morpha's tentacles. Two orders keep the owner's Link (`HandKeepsOurLink`), judged for each hand
+by its own order (the body's carried `RightHandState` / `LeftHandState`):
+- 9, the clench: the grab (`OneShotEnemyRequestPredationEatDamageToPlayer`).
+- 3, the clap: it can seat the player in the hand too (`QueryRidableIsRidden`). What it does to another player's copy is
+  not known. `LICHII_COOP_BONGO_CLAP_ANY=1` in the owner's game lets it follow the pick, for a test.
+
+Nothing resets an order when its attack ends, so it counts only while the hand is not known to be between attacks. A
+pick that changes in a hand's attack waits for that attack's end; the change to the owner's Link for a grab does not
+wait, and between a part's attacks the 4 s dwell is not applied a second time (`PartPickAtOnce`, Morpha's tentacles
+too). An order not read: the hand keeps its own search. Lines: `boss aim: Enemy_DungeonBoss_BongoBongo_LeftHand order
+<n>: goes at ...`. Still not steered, with their reasons in `kNotSteered`: Twinrova and her sisters (the target's
+Mirror Shield; each sister runs in her own player's game), Dead Hand (his hands are plain enemies, each in its nearest
+player's game), the Gerudo thieves and Dark Link (they read the player's own moves). **Not proven in a game.** Tests:
+`boss_aim_test.cpp`.
 
 ## Who asks which scene (design-boss-event-flag-0142 phase 0, 2026-12-12)
 

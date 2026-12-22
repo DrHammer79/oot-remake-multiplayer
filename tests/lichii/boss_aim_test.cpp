@@ -2,6 +2,8 @@
 // design-boss-target-steer-0142 phase 1: the boss aim rules (coop_boss_aim.h).
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <string>
@@ -10,6 +12,7 @@
 
 #include "coop_actor_live.h"
 #include "coop_boss_aim.h"
+#include "coop_brain_state.h"
 
 using CoopBossAim::Board;
 using CoopBossAim::Candidate;
@@ -49,7 +52,7 @@ TEST_CASE("boss aim: the bosses with a clean N4 row are steered, the others not"
         CHECK_FALSE(CoopBossAim::NotSteeredWhy(n.actor)->empty());
     }
     for (const char* open : {"Enemy_DungeonBoss_Twinrova", "Enemy_DeadHand",
-                             "Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_MiddleBoss_GerudoThief"}) {
+                             "Enemy_MiddleBoss_GerudoThief"}) {
         CHECK_FALSE(CoopBossAim::Steered(open, true));
         CHECK(CoopBossAim::NotSteeredWhy(open).has_value());
     }
@@ -734,7 +737,60 @@ TEST_CASE("boss aim C1: Morpha and her tentacles are steered with boss_steer_all
     REQUIRE(CoopBossAim::FollowsRoot(CoopBossAim::kMorphaTentacle));
     CHECK(*CoopBossAim::FollowsRoot(CoopBossAim::kMorphaTentacle) == CoopBossAim::kMorpha);
     CHECK_FALSE(CoopBossAim::FollowsRoot(CoopBossAim::kMorpha));
-    CHECK_FALSE(CoopBossAim::FollowsRoot("Enemy_DungeonBoss_BongoBongo_LeftHand"));
+    CHECK_FALSE(CoopBossAim::FollowsRoot("Enemy_DungeonBoss_BongoBongo"));
+}
+
+TEST_CASE("boss aim: Bongo Bongo's hands follow their body's pick, each with its own order") {
+    for (const auto hand : {CoopBossAim::kBongoLeftHand, CoopBossAim::kBongoRightHand}) {
+        CHECK(CoopBossAim::Steered(hand, true));
+        CHECK_FALSE(CoopBossAim::Steered(hand, false));
+        CHECK_FALSE(CoopBossAim::NotSteeredWhy(hand).has_value());
+        REQUIRE(CoopBossAim::FollowsRoot(hand));
+        CHECK(*CoopBossAim::FollowsRoot(hand) == CoopBossAim::kBongo);
+        // The order is read from the body's carried keys.
+        REQUIRE(CoopBossAim::PartOrderKey(hand));
+        const auto id = CoopBrainState::KeyId(*CoopBossAim::PartOrderKey(hand));
+        CHECK(std::any_of(std::begin(CoopBrainState::kKeys), std::end(CoopBrainState::kKeys),
+                          [&](const auto& k) { return k.boss == CoopBossAim::kBongo && k.id == id; }));
+    }
+    CHECK(*CoopBossAim::PartOrderKey(CoopBossAim::kBongoLeftHand) !=
+          *CoopBossAim::PartOrderKey(CoopBossAim::kBongoRightHand));
+    CHECK_FALSE(CoopBossAim::PartOrderKey(CoopBossAim::kMorphaTentacle));
+    for (const std::int32_t order : {0, 1, 4, 5, 6, 8, 11, 13}) {  // punch, swipe, crush, ...: the pick
+        CHECK_FALSE(CoopBossAim::HandKeepsOurLink(order, true, false));
+    }
+    CHECK(CoopBossAim::HandKeepsOurLink(CoopBossAim::kHandClench, true, true));
+    CHECK(CoopBossAim::HandKeepsOurLink(CoopBossAim::kHandClench, std::nullopt, false));
+    CHECK(CoopBossAim::HandKeepsOurLink(CoopBossAim::kHandClap, true, false));
+    CHECK_FALSE(CoopBossAim::HandKeepsOurLink(CoopBossAim::kHandClap, true, true));
+    // The clench is over but its order still stands in the blackboard: the pick again.
+    CHECK_FALSE(CoopBossAim::HandKeepsOurLink(CoopBossAim::kHandClench, false, false));
+}
+
+TEST_CASE("boss aim: a pick that changes in a hand's attack waits for its end, the grab takes our Link at once") {
+    CoopBossAim::TargetGate gate;
+    constexpr std::uint64_t kHand = 0x70000, kLink = 0x100, kP2 = 0x200, kP3 = 0x300;
+    std::uint64_t t = 10'000'000;
+    const auto judge = [&](std::uint64_t want, std::uint64_t current, bool our_link, bool attacking) {
+        CoopBossAim::TargetGate::Frame f;
+        f.want = want;
+        f.current = current;
+        f.attacking = attacking;
+        f.close = CoopBossAim::PartPickAtOnce(our_link, attacking);
+        return gate.Judge(kHand, t, f);
+    };
+    using V = CoopBossAim::TargetGate::Verdict;
+    REQUIRE(judge(kP2, kLink, false, false) == V::set);
+    gate.Did(kHand, kP2, t);
+    t += 100'000;
+    CHECK(judge(kP3, kP2, false, true) == V::held_attack);  // the punch at P2 stays at P2
+    CHECK(judge(kP3, kP2, false, false) == V::set);         // over: P3, with no second dwell
+    gate.Did(kHand, kP3, t);
+    t += 100'000;
+    CHECK(judge(kLink, kP3, true, true) == V::set);  // the clench has begun: our Link now
+    gate.Did(kHand, kLink, t);
+    t += 100'000;
+    CHECK(judge(kP3, kLink, false, false) == V::set);  // and back to the pick before the next attack
 }
 
 TEST_CASE("boss aim C1: a swimmer is filtered out, nobody on land -> our own Link") {
