@@ -9,9 +9,13 @@
 //
 // - The area of a boss is its room and the room before its door: the room's
 //   circle (CoopBoss::Inside) grown by kAnteGrow, its height band by kAnteHigh.
-//   Elsewhere (Ganondorf and Ganon have no room in the table; the boss rush's
+//   Elsewhere (Ganondorf has no room in the table; the boss rush's
 //   stages, GohmaStage, DodongoStage...) it is the starter's scene within
-//   kNoRoomRange of the starter, and nobody is moved.
+//   kNoRoomRange of the starter, and nobody is moved. Ganon's last field is
+//   his area whole (Here): only the phase of his fight is shared, never his
+//   intro (Boss::own_intro): every game plays its own, whose flow alone makes
+//   that game's fight. One that comes late says so with its intro_start, the
+//   others answer with the stages they are past, and it asks those itself.
 // - Intro: the first game whose own game takes the boss's intro event is its
 //   starter and sends BOSS_SCENE intro_start. Every game in the area asks its
 //   game for the same event at once, and each joiner is put at its own spot
@@ -92,6 +96,10 @@ struct Boss {
     // the death to ask read them from that one table by the row's actor (coop_boss_scenes.cpp kBossActors).
     std::array<std::string_view, 2> intro_asks{};
     std::array<std::string_view, 2> outro_asks{};
+    // design-final-intro-late-0153 (Ganon): every game plays its own intro, the only maker of its fight (the quest's
+    // step, his body, the sword out of the pouch): told to the others, never held, joined or skipped. Its intro_start
+    // asks "which stages are you past?" (HeardOwnIntro), and a stage they are past is asked here (CatchUpStage).
+    bool own_intro = false;
 };
 
 inline constexpr std::size_t kBossCount = 13;  // 10 bosses and 3 mid-fight stage changes
@@ -140,6 +148,10 @@ struct Local {
     // fix-phantom-intro-replay-0152: our game has no body of him any more (CoopObjects::LastBossGone). boss_made stays
     // true for a boss deleted alive (no death), as when our Link walked out of his room.
     bool boss_gone = false;
+    // design-final-intro-late-0153: whether the boss's later half (Ganon's second) stands in our game now
+    // (CoopObjects::LastBossOnWalk). Read where the scene's boss has one; nothing elsewhere. boss_made is there
+    // "his first half stands, the later one does not".
+    std::optional<bool> boss_later;
     // design-boss-door-entry-0142: whether the room's boss door actor is on our actor list (found by its place;
     // nothing: not read yet). A door entry is asked only at a door that is there.
     std::optional<bool> boss_door;
@@ -317,6 +329,9 @@ public:
         door_starter_ = std::move(starter);
     }
     bool DoorEntry() const { return door_entry_; }
+    // design-final-intro-late-0153: whether our game asks Ganon's sword scene when it came in after it (on: the
+    // default; LICHII_COOP_GANON_CATCHUP=0 off: it plays its own first half to its own sword moment).
+    void SetGanonCatchUp(bool on) { ganon_catch_up_ = on; }
     // build-boss-rally-pd: whether our game's own asks are held for a shared start (off after a held ask failed).
     bool HoldsOn() const { return holds_on_; }
 
@@ -451,6 +466,9 @@ private:
     // came back or walked in late) and that our game, still in the stage before, never ran: its own event asked here.
     void CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t now_us, Actions& out);
     void ForgetStages(std::uint8_t boss, bool ours_again);
+    // design-final-intro-late-0153 (Boss::own_intro): our game took its own intro; another game took its own.
+    void OwnIntro(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
+    void HeardOwnIntro(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out);
     // fix-twinrova-merge-0144: the sisters' merge when both died with no hit read (MergeStep, once a Tick).
     void MergeStep(const Local& local, std::uint64_t now_us, Actions& out);
     struct MergeWait {
@@ -476,6 +494,7 @@ private:
     std::optional<std::int32_t> max_life_;  // last tick's
     std::uint64_t last_now_ = 0;
     bool door_entry_ = true;
+    bool ganon_catch_up_ = true;  // design-final-intro-late-0153
     std::string door_starter_ = "link";
     bool holds_on_ = true;  // build-boss-rally-pd: off for the session once a held ask was not taken
     std::uint32_t last_hold_ = 0;
