@@ -1859,3 +1859,157 @@ TEST_CASE("save transfer: a guest's place record (design-join-load-place-0142 ph
   CHECK(save::load_place_record(dir, "0123456789abcdef") == std::optional<save::PlaceRecord>(r));  // kept as it was
   fs::remove_all(dir, ec);
 }
+
+// design-rehost-newer-save-0153 phase 1
+namespace {
+constexpr const char* kGroupGame = "0123456789abcdef";
+
+struct GroupFolders {
+  TempDir base{"coop_tests_group_saves"};
+  fs::path own = base.path / "0123", coop = base.path / "0123-coop", store = base.path / "gold-race" / "group-saves";
+  // The host's save written into the co-op folder and tagged, as the hook does.
+  void Written(std::uint32_t seed, const std::string& game = kGroupGame) {
+    save::drop_group_tag(coop);
+    REQUIRE(save::write_coop_save(coop, Slot(seed), own, save::OwnSource{}) == save::WriteResult::written);
+    save::GroupTag tag;
+    tag.game = game;
+    tag.base = save::crc32(save::pack(Slot(seed)));
+    REQUIRE(save::write_group_tag(coop, tag));
+  }
+  // Our game saves into a slot, `after` the host's file was written here.
+  void Saved(const char* name, std::uint32_t seed, std::chrono::minutes after) {
+    // (a few seconds' room: the tag has the time of the slot written last)
+    if (!at) at = fs::last_write_time(coop / "slot_00" / "progress.sav") + std::chrono::seconds(5);
+    fs::create_directories(coop / name);
+    for (const auto& f : Slot(seed).files) {
+      std::ofstream(coop / name / f.name, std::ios::binary | std::ios::trunc)
+          .write(reinterpret_cast<const char*>(f.bytes.data()), static_cast<std::streamsize>(f.bytes.size()));
+    }
+    fs::last_write_time(coop / name / "progress.sav", *at + after);
+  }
+  std::optional<fs::file_time_type> at;
+};
+using What = save::KeepResult::What;
+}  // namespace
+
+TEST_CASE("group saves: the tag's text, and a damaged one is no tag") {
+  save::GroupTag tag;
+  tag.game = kGroupGame;
+  tag.base = 0x12ab;
+  tag.wrote = 0xffffffffu;
+  tag.written_ms = 1'766'000'000'123;
+  tag.seeds = "randomizer-1:00ff";
+  tag.saved_ms = 1'766'000'500'000;
+  const std::string text = save::group_tag_text(tag);
+  CHECK(save::parse_group_tag(text) == std::optional<save::GroupTag>(tag));
+  CHECK_FALSE(tag.led());
+  tag.led_ms = 1'766'000'400'000;
+  tag.gold_own = true;
+  CHECK(tag.led());
+  CHECK(save::parse_group_tag(save::group_tag_text(tag)) == std::optional<save::GroupTag>(tag));
+  tag.led_ms = tag.saved_ms;
+  CHECK_FALSE(tag.led());   // (nothing saved since)
+  for (std::size_t cut = 0; cut < text.size(); ++cut) CHECK_FALSE(save::parse_group_tag(text.substr(0, cut)));
+  CHECK_FALSE(save::parse_group_tag(text + "more"));
+  std::string bad = text;
+  bad.replace(bad.find(kGroupGame), 16, "../../../../evil");
+  CHECK_FALSE(save::parse_group_tag(bad));
+}
+
+TEST_CASE("group saves: a copy our game saved into is kept whole with its tag, an untouched one is not") {
+  GroupFolders f;
+  CHECK(save::keep_group_save(f.coop, f.store).what == What::nothing);   // no folder at all
+  f.Written(1);
+  CHECK(save::keep_group_save(f.coop, f.store).what == What::nothing);
+  CHECK_FALSE(fs::exists(f.store));
+  f.Saved("slot_03", 1, std::chrono::minutes(5));   // newer files, the same save (a folder copied or restored)
+  CHECK(save::keep_group_save(f.coop, f.store).what == What::nothing);
+  f.Saved("slot_02", 7, std::chrono::minutes(12));
+  f.Saved("slot_04", 8, std::chrono::minutes(9));
+  const auto kept = save::keep_group_save(f.coop, f.store);
+  REQUIRE(kept.what == What::kept);
+  CHECK_FALSE(kept.led);
+  CHECK(save::kept_save_line(kept) ==
+        "Your save of this game, saved 12 minutes after the host's, is kept on this PC.");
+  const auto in = save::kept_saves(f.store, kGroupGame);
+  REQUIRE(in.size() == 1);
+  CHECK(save::read_slot(in[0].dir) == std::optional<save::SaveSlot>(Slot(7)));   // the newest slot
+  CHECK(in[0].tag.base == save::crc32(save::pack(Slot(1))));
+  CHECK(fs::exists(f.coop / "slot_02"));   // (only read)
+  CHECK(save::keep_group_save(f.coop, f.store).what == What::already);
+  CHECK(save::kept_saves(f.store, kGroupGame).size() == 1);
+  // A folder that is not a co-op one, or no store: nothing.
+  CHECK(save::keep_group_save(f.own, f.store).what == What::nothing);
+  CHECK(save::keep_group_save(f.coop, {}).what == What::nothing);
+  // The tag goes with the slots; slots with no tag are no game's.
+  CHECK(save::clear_coop_slots(f.coop) > 0);
+  CHECK_FALSE(save::load_group_tag(f.coop));
+  f.Saved("slot_00", 1, std::chrono::minutes(0));
+  CHECK(save::keep_group_save(f.coop, f.store).what == What::nothing);
+}
+
+TEST_CASE("group saves: an ordinary copy never takes a led one's place, three led ones and one other are held (R2)") {
+  GroupFolders f;
+  const auto now_ms = [] {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+        .count();
+  };
+  const auto seeds_in = [&](bool led) {
+    std::vector<std::uint32_t> out;
+    for (const auto& k : save::kept_saves(f.store, kGroupGame)) {
+      if (k.tag.led() != led) continue;
+      for (std::uint32_t s = 1; s < 100; ++s) {
+        if (save::read_slot(k.dir) == std::optional<save::SaveSlot>(Slot(s))) out.push_back(s);
+      }
+    }
+    return out;
+  };
+  for (const std::uint32_t s : {10u, 11u, 12u, 13u}) {
+    f.Written(1);
+    CHECK(save::mark_group_led(f.coop, now_ms()));
+    CHECK_FALSE(save::mark_group_led(f.coop, now_ms() + 1'000'000));   // (from the first time on)
+    f.Saved("slot_00", s, std::chrono::minutes(s));
+    const auto kept = save::keep_group_save(f.coop, f.store);
+    CHECK(kept.what == What::kept);
+    CHECK(kept.led);
+  }
+  CHECK(seeds_in(true) == std::vector<std::uint32_t>{13, 12, 11});   // the oldest of four went
+  for (const std::uint32_t s : {30u, 31u}) {   // later by the clock, older in progress: the host's old save again
+    f.Written(1);
+    f.Saved("slot_00", s, std::chrono::minutes(s));
+    CHECK(save::keep_group_save(f.coop, f.store).what == What::kept);
+  }
+  CHECK(seeds_in(true) == std::vector<std::uint32_t>{13, 12, 11});
+  CHECK(seeds_in(false) == std::vector<std::uint32_t>{31});
+  // Led, but nothing saved since: an ordinary copy.
+  f.Written(1);
+  f.Saved("slot_00", 32, std::chrono::minutes(32));
+  CHECK(save::mark_group_led(f.coop, now_ms() + 86'400'000));
+  CHECK_FALSE(save::keep_group_save(f.coop, f.store).led);
+}
+
+TEST_CASE("group saves: eight games are held, the oldest goes, a damaged copy is left out and left there") {
+  GroupFolders f;
+  const auto id = [](int i) { return std::string("000000000000000") + static_cast<char>('0' + i); };
+  for (int i = 0; i < 9; ++i) {
+    f.Written(1, id(i));
+    f.Saved("slot_00", static_cast<std::uint32_t>(20 + i), std::chrono::minutes(10 + i));
+    REQUIRE(save::keep_group_save(f.coop, f.store).what == What::kept);
+  }
+  CHECK_FALSE(fs::exists(f.store / id(0)));
+  for (int i = 1; i < 9; ++i) CHECK(save::kept_saves(f.store, id(i)).size() == 1);
+  const auto damaged = save::kept_saves(f.store, id(8)).front().dir;
+  std::ofstream(damaged / std::string(save::kGroupTagFile), std::ios::trunc) << "coop-group-save 1\ngame ";
+  CHECK(save::kept_saves(f.store, id(8)).empty());
+  CHECK(fs::exists(damaged / "progress.sav"));
+  // The same save kept again puts it right; what a cut left half written is never listed.
+  fs::create_directories(f.store / id(8) / "01234567.part");
+  CHECK(save::keep_group_save(f.coop, f.store).what == What::kept);
+  CHECK(save::kept_saves(f.store, id(8)).size() == 1);
+  // A store that cannot be made: said, and the co-op folder is as it was.
+  std::ofstream(f.base.path / "a-file") << "x";
+  const auto failed = save::keep_group_save(f.coop, f.base.path / "a-file" / "group-saves");
+  CHECK(failed.what == What::failed);
+  CHECK_FALSE(failed.why.empty());
+  CHECK(save::load_group_tag(f.coop));
+}

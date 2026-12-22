@@ -435,18 +435,24 @@ std::optional<NewerSlot> newer_slot_of_play(const fs::path& played, const std::m
   return NewerSlot{*best, std::chrono::duration_cast<std::chrono::seconds>(best_time - played_time)};
 }
 
-std::string newer_save_line(const NewerSlot& newer) {
-  const std::string name = newer.slot.filename().string();
-  const int number = slot_name(name) ? (name[5] - '0') * 10 + (name[6] - '0') : 0;
-  const long long minutes = std::chrono::duration_cast<std::chrono::minutes>(newer.after).count();
+namespace {
+// A time between two saves in a chat line's words.
+std::string span_words(std::chrono::seconds after) {
+  const long long minutes = std::chrono::duration_cast<std::chrono::minutes>(after).count();
   const auto count = [](long long n, const char* unit) {
     return std::to_string(n) + " " + unit + (n == 1 ? "" : "s");
   };
-  const std::string after = minutes < 1        ? std::string("less than a minute")
-                            : minutes < 60     ? count(minutes, "minute")
-                            : minutes < 48 * 60 ? count(minutes / 60, "hour")
-                                               : count(minutes / (24 * 60), "day");
-  return "A newer save of this game is in slot " + std::to_string(number) + " (saved " + after +
+  return minutes < 1         ? std::string("less than a minute")
+         : minutes < 60      ? count(minutes, "minute")
+         : minutes < 48 * 60 ? count(minutes / 60, "hour")
+                             : count(minutes / (24 * 60), "day");
+}
+}  // namespace
+
+std::string newer_save_line(const NewerSlot& newer) {
+  const std::string name = newer.slot.filename().string();
+  const int number = slot_name(name) ? (name[5] - '0') * 10 + (name[6] - '0') : 0;
+  return "A newer save of this game is in slot " + std::to_string(number) + " (saved " + span_words(newer.after) +
          " after this one). The group follows the one you loaded.";
 }
 
@@ -833,6 +839,7 @@ int clear_coop_slots(const fs::path& coop_dir) {
     fs::remove_all(d, rec);
     if (!rec) ++n;
   }
+  drop_group_tag(coop_dir);
   return n;
 }
 
@@ -1471,6 +1478,256 @@ std::optional<std::vector<OwnValue>> kept_own_values(const fs::path& coop_dir) {
   auto kept = kept_values(coop_dir);
   if (!kept) return std::nullopt;
   return std::move(kept->values);
+}
+
+// ---- design-rehost-newer-save-0153 phase 1: the kept co-op copies ----
+namespace {
+
+constexpr std::string_view kGroupTagHead = "coop-group-save 1";
+
+std::string hex8(std::uint32_t v) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string out(8, '0');
+  for (std::size_t i = 0; i < 8; ++i) out[7 - i] = kHex[(v >> (4 * i)) & 15];
+  return out;
+}
+
+bool lower_hex(std::string_view s) {
+  return std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+template <class Number>
+bool whole_number(std::string_view s, Number& out, int base = 10) {
+  const auto r = std::from_chars(s.data(), s.data() + s.size(), out, base);
+  return !s.empty() && r.ec == std::errc() && r.ptr == s.data() + s.size();
+}
+
+// A file's write time in ms since 1970 (the file clock's own start differs from one C++ library to another).
+std::optional<std::int64_t> write_time_ms(const fs::path& path) {
+  std::error_code ec;
+  const auto t = fs::last_write_time(path, ec);
+  if (ec) return std::nullopt;
+  const auto ago = fs::file_time_type::clock::now() - t;
+  const auto now = std::chrono::system_clock::now().time_since_epoch();
+  return std::chrono::duration_cast<std::chrono::milliseconds>(now).count() -
+         std::chrono::duration_cast<std::chrono::milliseconds>(ago).count();
+}
+
+struct PackedSlot {
+  SaveSlot slot;
+  std::uint32_t crc = 0;
+};
+std::optional<PackedSlot> packed_slot(const fs::path& dir) {
+  auto slot = read_slot(dir);
+  if (!slot) return std::nullopt;
+  const auto bytes = pack(*slot);
+  if (bytes.empty()) return std::nullopt;
+  return PackedSlot{std::move(*slot), crc32(bytes)};
+}
+
+// A copy written whole into the store: into <crc>.part, read back, then renamed. A folder already of that name is one
+// whose tag or files are damaged (the caller looked), of the same save: it is replaced.
+bool store_copy(const fs::path& to, const PackedSlot& copy, const GroupTag& tag, std::string& why) {
+  fs::path part = to;
+  part += ".part";
+  std::error_code ec;
+  fs::remove_all(part, ec);
+  ec.clear();
+  fs::create_directories(part, ec);
+  const auto fail = [&](std::string what) {
+    std::error_code rec;
+    fs::remove_all(part, rec);
+    why = std::move(what);
+    return false;
+  };
+  if (ec) return fail("the store's folder could not be made: " + ec.message());
+  for (const auto& f : copy.slot.files) {
+    if (!write_file(part / f.name, f.bytes)) return fail(f.name + " could not be written");
+  }
+  if (!write_record_whole(part, part / std::string(kGroupTagFile), group_tag_text(tag))) {
+    return fail("its tag could not be written");
+  }
+  const auto back = packed_slot(part);
+  if (!back || back->crc != copy.crc || load_group_tag(part) != tag) return fail("it did not read back the same");
+  fs::remove_all(to, ec);
+  ec.clear();
+  fs::rename(part, to, ec);
+  if (ec) return fail("it could not be renamed: " + ec.message());
+  return true;
+}
+
+// What the store holds after `added` went in (R2): of this game the last kKeptLed led copies and the newest other one;
+// of the games the kKeptGames saved into last. The copy just added always stays, also with a clock set back.
+void trim_store(const fs::path& store, const std::string& game, const fs::path& added) {
+  std::error_code ec;
+  std::size_t led = 0, other = 0;
+  auto copies = kept_saves(store, game);
+  std::stable_partition(copies.begin(), copies.end(), [&](const KeptSave& k) { return k.dir == added; });
+  for (const auto& k : copies) {
+    const bool stays = k.tag.led() ? ++led <= kKeptLed : ++other <= kKeptOther;
+    if (!stays) fs::remove_all(k.dir, ec);
+  }
+  std::vector<std::pair<std::int64_t, fs::path>> games;   // the others, by their newest copy
+  ec.clear();
+  for (fs::directory_iterator it(store, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (name == game || name.empty() || !valid_game_id(name)) continue;
+    if (const auto of = kept_saves(store, name); !of.empty()) games.emplace_back(of.front().tag.saved_ms, it->path());
+  }
+  std::sort(games.begin(), games.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  for (std::size_t i = kKeptGames - 1; i < games.size(); ++i) {
+    std::error_code rec;
+    fs::remove_all(games[i].second, rec);
+  }
+}
+
+}  // namespace
+
+std::string group_tag_text(const GroupTag& tag) {
+  std::string out(kGroupTagHead);
+  out += "\ngame " + tag.game;
+  out += "\nbase " + hex8(tag.base);
+  out += "\nwrote " + hex8(tag.wrote);
+  out += "\nwritten " + std::to_string(tag.written_ms);
+  out += "\nled " + (tag.led_ms ? std::to_string(*tag.led_ms) : std::string("-"));
+  out += "\nseeds " + tag.seeds;
+  out += std::string("\ngold ") + (tag.gold_own ? "own" : "shared");
+  out += "\nsaved " + std::to_string(tag.saved_ms) + "\n";
+  return out;
+}
+
+std::optional<GroupTag> parse_group_tag(std::string_view text) {
+  bool whole = true;
+  // The next line's value after `key`; a missing line, key or line end makes the tag a damaged one.
+  const auto line = [&](std::string_view key) {
+    const auto nl = text.find('\n');
+    if (nl == std::string_view::npos) {
+      whole = false;
+      return std::string_view{};
+    }
+    std::string_view l = text.substr(0, nl);
+    text.remove_prefix(nl + 1);
+    if (!l.empty() && l.back() == '\r') l.remove_suffix(1);
+    if (!l.starts_with(key)) {
+      whole = false;
+      return std::string_view{};
+    }
+    return l.substr(key.size());
+  };
+  GroupTag tag;
+  if (!line(kGroupTagHead).empty() || !whole) return std::nullopt;
+  tag.game = std::string(line("game "));
+  const auto base = line("base "), wrote = line("wrote "), written = line("written "), led = line("led ");
+  tag.seeds = std::string(line("seeds "));
+  const auto gold = line("gold "), saved = line("saved ");
+  if (!whole || !text.empty()) return std::nullopt;
+  if (tag.game.empty() || !valid_game_id(tag.game) || tag.seeds.empty()) return std::nullopt;
+  if (base.size() != 8 || !lower_hex(base) || !whole_number(base, tag.base, 16)) return std::nullopt;
+  if (wrote.size() != 8 || !lower_hex(wrote) || !whole_number(wrote, tag.wrote, 16)) return std::nullopt;
+  if (!whole_number(written, tag.written_ms) || !whole_number(saved, tag.saved_ms)) return std::nullopt;
+  if (led != "-") {
+    std::int64_t at = 0;
+    if (!whole_number(led, at)) return std::nullopt;
+    tag.led_ms = at;
+  }
+  if (gold != "own" && gold != "shared") return std::nullopt;
+  tag.gold_own = gold == "own";
+  return tag;
+}
+
+std::optional<GroupTag> load_group_tag(const fs::path& dir) {
+  const auto bytes = read_file(dir / std::string(kGroupTagFile));
+  if (!bytes) return std::nullopt;
+  return parse_group_tag(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+}
+
+bool write_group_tag(const fs::path& coop_dir, GroupTag tag) {
+  if (!is_coop_dir(coop_dir) || tag.game.empty() || !valid_game_id(tag.game)) return false;
+  const auto newest = newest_slot(coop_dir);
+  const auto slot = newest ? packed_slot(*newest) : std::nullopt;
+  const auto at = newest ? write_time_ms(*newest / std::string(kSlotFiles[0])) : std::nullopt;
+  if (!slot || !at) return false;
+  tag.wrote = slot->crc;
+  tag.written_ms = *at;
+  tag.saved_ms = 0;
+  for (char& c : tag.seeds) {
+    if (c <= ' ' || c == 0x7f) c = '_';   // (one word on one line, whatever a mod's folder is called)
+  }
+  if (tag.seeds.empty()) tag.seeds = "-";
+  return put_group_tag(coop_dir, tag);
+}
+
+bool put_group_tag(const fs::path& coop_dir, const GroupTag& tag) {
+  return is_coop_dir(coop_dir) && write_record_whole(coop_dir, coop_dir / std::string(kGroupTagFile), group_tag_text(tag));
+}
+
+void drop_group_tag(const fs::path& coop_dir) {
+  if (!is_coop_dir(coop_dir)) return;
+  std::error_code ec;
+  fs::remove(coop_dir / std::string(kGroupTagFile), ec);
+}
+
+bool mark_group_led(const fs::path& coop_dir, std::int64_t now_ms) {
+  if (!is_coop_dir(coop_dir)) return false;
+  auto tag = load_group_tag(coop_dir);
+  if (!tag || tag->led_ms) return false;
+  tag->led_ms = now_ms;
+  return put_group_tag(coop_dir, *tag);
+}
+
+std::vector<KeptSave> kept_saves(const fs::path& store, std::string_view game) {
+  std::vector<KeptSave> out;
+  if (store.empty() || game.empty() || !valid_game_id(game)) return out;
+  std::error_code ec;
+  for (fs::directory_iterator it(store / std::string(game), ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (name.size() != 8 || !lower_hex(name)) continue;   // (a .part a cut left)
+    auto tag = load_group_tag(it->path());
+    if (tag && tag->game == game) out.push_back({it->path(), std::move(*tag)});
+  }
+  std::sort(out.begin(), out.end(), [](const KeptSave& a, const KeptSave& b) { return a.tag.saved_ms > b.tag.saved_ms; });
+  return out;
+}
+
+KeepResult keep_group_save(const fs::path& coop_dir, const fs::path& store) {
+  using What = KeepResult::What;
+  KeepResult r;
+  if (!is_coop_dir(coop_dir) || store.empty()) return r;
+  auto tag = load_group_tag(coop_dir);
+  const auto newest = tag ? newest_slot(coop_dir) : std::nullopt;
+  if (!newest) return r;
+  const auto at = write_time_ms(*newest / std::string(kSlotFiles[0]));
+  // (a second's room: the two times are taken from the file clock at two moments; no game saves that soon after)
+  if (at && *at <= tag->written_ms + 1000) return r;
+  const auto copy = at ? packed_slot(*newest) : std::nullopt;
+  if (!copy) {
+    r.what = What::failed;
+    r.why = "its newest slot could not be read";
+    return r;
+  }
+  if (copy->crc == tag->wrote) return r;   // (the folder was copied or restored: newer files, the same save)
+  tag->saved_ms = *at;
+  r.led = tag->led();
+  r.after = std::chrono::seconds((*at - tag->written_ms) / 1000);
+  const fs::path to = store / tag->game / hex8(copy->crc);
+  for (const auto& k : kept_saves(store, tag->game)) {
+    if (k.dir.filename() != to.filename()) continue;
+    if (const auto there = packed_slot(k.dir); there && there->crc == copy->crc) {
+      r.what = What::already;
+      return r;
+    }
+  }
+  if (!store_copy(to, *copy, *tag, r.why)) {
+    r.what = What::failed;
+    return r;
+  }
+  trim_store(store, tag->game, to);
+  r.what = What::kept;
+  return r;
+}
+
+std::string kept_save_line(const KeepResult& kept) {
+  return "Your save of this game, saved " + span_words(kept.after) + " after the host's, is kept on this PC.";
 }
 
 }  // namespace coop::host::save
