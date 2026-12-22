@@ -248,6 +248,11 @@ except the split shots below.
 - **Stage 1:** he faces one player; the tail is the weak spot. With turns the player he faces is the bait and the
   others go for the tail: the most Four-Swords fight in the game as it is.
 - **Stage 2 (sword lost):** same; turns every swing.
+- **Turns faster (multiplayer Enhancement option):** with the host's option on and two or more players there, his own
+  turn speeds are 15% higher in both stages: `Enemy_DungeonBoss_Ganon.action.root`'s floats `BasicAttackMaxRotSpeed`,
+  `ClimaxBasicAttackMaxRotSpeed`, `WalkRotateSpeed` and `RunRotateSpeed`, on his own AI board in every game of the
+  fight. Written once, put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:
+  `tests/lichii/boss_pieces_test.cpp`). His turn on the spot is an animation and keeps its speed.
 
 ## Who each boss attack goes at (read-150-boss-aim-0141, issue #150, code read of dev 60c7d44af; sisters row after build-bpt-4, 6b9ec6c9f)
 

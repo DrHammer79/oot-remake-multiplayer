@@ -59,6 +59,7 @@
 #include "coop_dungeon.h"
 #include "coop_life_gauge.h"
 #include "coop_strike.h"
+#include "coop_boss_pieces.h"
 #include "coop_enhance_game.h"
 #include "coop_gohma_brood.h"
 #include "coop_gold_mode.h"
@@ -3624,6 +3625,7 @@ public:
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
             }
+            PiecesRestore(system);
             BroodRestore(system);  // Queen Gohma's larvae: no session, the game's own values
             // (No scene check: SoloWorld does not use it, and a scene the reader cannot name, as in the adult field, must not
             // stop the play-test's world, BSA and ride reads.)
@@ -4765,6 +4767,7 @@ public:
             PlanTokens(enemies);
             PlanRaised(enemies);
             PlanBrood(r, self, server_now_us, seen, enemies);
+            PlanPieces(r, server_now_us, seen);
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
         for (const auto& note : sync_.TakeNotes()) {
@@ -6127,6 +6130,7 @@ private:
             horde_.Reset();
             brood_.Reset();
             brood_params_.Forget();
+            ganon_turn_.Forget();
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopHvGame::ForgetRaised();
             rogue_spots_.Reset();
@@ -9379,6 +9383,51 @@ private:
             [&r](u64 at, void* out, std::size_t size) { return ReaderGuest(r).Read(at, out, size); }, BroodWrite());
         LOG_INFO(Core, "coop: gohma: no session: the larvae's own speed and rest again ({} put back)", n);
     }
+
+    // Small things of a fight played together (coop_boss_pieces.h). Every game of the fight sets them: whoever the
+    // enemy is handed to runs it the same.
+    void PlanPieces(Reader& r, u64 server_now_us, const std::vector<Seen>& seen) {
+        namespace P = CoopBossPieces;
+        if (memory_ == nullptr) {
+            return;
+        }
+        const P::Read read = [&r](u64 at, void* out, std::size_t n) { return ReaderGuest(r).Read(at, out, n); };
+        const P::Write write = BroodWrite();
+        std::set<u64> ganons;
+        for (const Seen& s : seen) {
+            const bool dead = s.life && s.life->life <= 0;
+            if (!P::IsGanon(s.name) || dead) {
+                continue;
+            }
+            const auto id = sync_.IdOf(s.address);
+            const auto here = static_cast<unsigned>(1 + sync_.OthersHere(server_now_us).size());
+            if (!id || !CoopEnhance::ForFight({CoopEnhance::Kind::enemy, id->value}, here).on) {
+                continue;
+            }
+            ganons.insert(s.address);
+            if (const std::size_t n = ganon_turn_.Set(s.address, P::kGanonTurnKeys.data(), P::kGanonTurnKeys.size(),
+                                                      P::Tuner::Mode::times, P::kGanonTurn, SteadyNowMs(), read,
+                                                      write)) {
+                LOG_INFO(Core, "coop: ganon: turns at {}% ({} of his turn speeds set)",
+                         static_cast<int>(P::kGanonTurn * 100.0f + 0.5f), n);
+            }
+        }
+        for (const u64 address : ganon_turn_.Actors()) {
+            if (!ganons.contains(address)) {
+                ganon_turn_.Restore(address, read, write);
+            }
+        }
+    }
+    void PiecesRestore(Core::System& system) {
+        if (!ganon_turn_.Any() || !Ready(system)) {
+            return;
+        }
+        Reader r(system.ApplicationMemory());
+        memory_ = &system.ApplicationMemory();
+        const std::size_t n = ganon_turn_.RestoreAll(
+            [&r](u64 at, void* out, std::size_t size) { return ReaderGuest(r).Read(at, out, size); }, BroodWrite());
+        LOG_INFO(Core, "coop: boss pieces: no session: the game's own values again ({} put back)", n);
+    }
     CoopGohmaBrood::Write BroodWrite() {
         return [this](u64 at, float v) {
             if (!memory_->IsValidVirtualAddressRange(at, 4)) {
@@ -12022,6 +12071,7 @@ private:
     CoopDifficulty::Extras extras_{CoopDifficulty::AreaOf, SpecialForExtras};
     CoopGohmaBrood::Brood brood_;           // Queen Gohma's extra eggs in a multiplayer fight
     bool brood_fight_ = false;
+    CoopBossPieces::Tuner ganon_turn_;      // his turn speeds, put back after the fight
     CoopGohmaBrood::Scaler brood_params_;   // her larvae's speeds and rests, put back after the fight
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.
