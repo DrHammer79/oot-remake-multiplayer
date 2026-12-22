@@ -33,10 +33,11 @@ bool DevOn();
 std::optional<std::string> OnChat(std::string_view text);
 
 // The module frame (present thread), every frame, co-op on or off. main_base 0: no game. `players`: this game's
-// party (1 solo). Returns at once while no row is armed and none of our bombs is left.
+// party (1 solo). Returns at once while no row is armed and none of our bombs is left (a run's other players' circling
+// copies are drawn here too: fix-trial-orbit-seen-0153). `shared_us`: the session's clock now (0: no session).
 // `magic_most`: the game data's PlayerStatus.MPMax (P1a's magic rows; read only while Active).
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu, std::size_t players,
-           std::uint64_t now_ms, std::optional<std::int32_t> magic_most = std::nullopt);
+           std::uint64_t shared_us, std::optional<std::int32_t> magic_most = std::nullopt);
 // P1 (design-rogue-levelup): a run's pick owns `id` at `level` (no dev switch needed: only a run's pick calls it, and
 // a run needs core's own switch). A make row is the Runner's, any other row our Link's (as /rogue effect). The line
 // for the log ("rogue: effect bomb_bloom armed, level 2 ...", or why not).
