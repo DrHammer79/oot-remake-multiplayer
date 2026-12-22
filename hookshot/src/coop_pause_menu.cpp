@@ -4626,10 +4626,9 @@ bool Menu::DifficultyEditable() const {
 void Menu::DifficultyLines(std::vector<Line>& out) const {
     static const char* const kNames[kDifficultyRows] = {"Easy", "Normal", "Hard", "Custom"};
     if (!difficulty_.connected && InSession()) {   // (joining, or a server that says none: the game as it is)
-        Row r = Choice("Level", "Normal");
-        r.left = r.right = false;
-        r.fixed = true;
-        out.push_back({r, Act::kDifficulty, "This game's server does not say a difficulty: enemies as in the game."});
+        // (a value to read: the page has a row to press below it, Multiplayer fights, and still opens here)
+        out.push_back({Info(Choice("Level", "Normal")), Act::kDifficulty,
+                       "This game's server does not say a difficulty: enemies as in the game.", false, true});
         return;
     }
     const CoopDifficulty::Choice shown = DifficultyShown();
