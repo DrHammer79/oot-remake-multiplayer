@@ -1271,6 +1271,11 @@ TEST_CASE("build-boss-ganondorf-end-0144: Ganondorf's and Ganon's death scenes h
     CHECK(field->later[0] == "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
     const auto all = CoopBoss::AllBodies(*field);
     CHECK(all.size() == 2);
+    // design-final-intro-late-0153 phase 2: while his death is kept for our game, its first half is never named dying.
+    CHECK(CoopBoss::DyingBodies(*field, false) == all);
+    const auto due = CoopBoss::DyingBodies(*field, true);
+    REQUIRE(due.size() == 1);
+    CHECK(due[0] == "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
     // The 8 rooms as Rooms(), Bodies() and AppearBodies(); kRooms itself is not grown (doors, pull-in, arenas).
     CHECK(CoopBoss::Rooms().size() == 8);
     for (const auto& room : CoopBoss::Rooms()) {
@@ -2704,10 +2709,6 @@ TEST_CASE("design-final-intro-late-0153: late after the sword moment: the sword 
         CHECK(SwordAsks(b, At(kFieldRing, 2, false, "Kakariko"), 90'250'000, 100'000'000).empty());
         CHECK(SwordAsks(b, OnField(2, Half::first), 100'250'000, 100'250'000).size() == 1);
     }
-    SUBCASE("switched off: no ask") {
-        b.SetGanonCatchUp(false);
-        CHECK(SwordAsks(b, OnField(2, Half::first), 70'000'000, 90'000'000).empty());
-    }
     SUBCASE("a restart soon after our own sword scene: told anew, asked again") {
         b.Tick(OnField(2, Half::first), {}, 70'000'000);
         PlaySword(b, 2, 70'200'000);
@@ -2811,4 +2812,202 @@ TEST_CASE("design-final-intro-late-0153: the party's own sword moment keeps its 
     CHECK_FALSE(b.Tick(OnField(2, Half::first), {}, 30'100'000).play);
     CHECK(b.Tick(OnField(2, Half::first), {}, 30'250'000).play == std::optional<std::string>(kSwordAsk));
     CHECK_FALSE(b.Tick(OnField(2, Half::first), {}, 30'300'000).play);  // asked once, not twice
+}
+
+// design-final-intro-late-0153 phase 2: his death, heard before our game has his second half, waits for it.
+namespace {
+
+const char* const kGanonDie = "InsideGanonCastle_Dungeon_BossDie_2";
+const std::string kEscapeScene = "CrumblingGanonCastle";
+
+proto::BossScene GanonDied(std::uint8_t from) {
+    return Scene(from, kGanon, proto::BossSceneKind::outro_start, kFieldRing, kField);
+}
+
+// Our second half as the glue reads it: standing, ours, dead or alive.
+Local SecondHalf(std::uint8_t self, bool alive, bool event = false) {
+    Local l = OnField(self, Half::second, event);
+    l.boss_ours = true;
+    l.boss_alive = alive;
+    return l;
+}
+
+// Every ask of ours over a stretch of ticks, nothing taken.
+std::vector<std::string> Asks(Director& d, const Local& l, std::uint64_t from, std::uint64_t to) {
+    std::vector<std::string> out;
+    for (std::uint64_t t = from; t <= to; t += 250'000) {
+        if (const Actions a = d.Tick(l, {}, t); a.play) out.push_back(*a.play);
+    }
+    return out;
+}
+
+// The sword scene asked at t, taken and over; then his death asked, once, taken and over.
+void SwordThenDeath(Director& d, std::uint8_t self, std::uint64_t t) {
+    CHECK(d.DeathDue(kGanon));
+    CHECK(d.Tick(OnField(self, Half::first), {}, t).play == std::optional<std::string>(kSwordAsk));
+    CHECK(d.DeathDue(kGanon));  // (the first half still stands: never named dying)
+    CHECK_FALSE(d.Tick(OnField(self, Half::first, true), Took(kSwordAsk), t + 200'000).skip);
+    CHECK_FALSE(d.Tick(OnField(self, Half::second, true), {}, t + 400'000).play);  // his second half, in the scene
+    CHECK(d.DeathDue(kGanon));
+    CHECK(d.DeathMayRun(kGanon));
+    const Actions out = d.Tick(SecondHalf(self, false), {}, t + 20'000'000);
+    CHECK(out.play == std::optional<std::string>(kGanonDie));
+    CHECK_FALSE(d.DeathDue(kGanon));
+    CHECK_FALSE(d.Tick(SecondHalf(self, false, true), Took(kGanonDie), t + 20'200'000).skip);
+    d.Tick(SecondHalf(self, false, true), {}, t + 20'400'000);
+    CHECK(d.phase(kGanon) == Phase::outro);
+    d.Tick(SecondHalf(self, false), {}, t + 60'000'000);
+    CHECK(d.phase(kGanon) == Phase::done);
+    CHECK(Asks(d, SecondHalf(self, false), t + 60'250'000, t + 80'000'000).empty());
+}
+
+} // namespace
+
+TEST_CASE("design-final-intro-late-0153 phase 2: a death heard before our second half: the sword scene, then his death") {
+    Director b;
+    SUBCASE("on the field in our first half, nobody left to answer") {
+        PlayAppear(b, 2, 1'000'000);
+        b.Tick(OnField(2, Half::first), {}, 10'000'000);
+        b.Receive(GanonDied(1));
+        b.Receive(proto::PlayerLeft{1});
+        // Not asked now: neither the setting nor the flow alone.
+        const Actions out = b.Tick(OnField(2, Half::first, true), {}, 11'000'000);
+        CHECK_FALSE(out.play);
+        CHECK(b.phase(kGanon) == Phase::outro);
+        SwordThenDeath(b, 2, 12'000'000);
+    }
+    SUBCASE("in the escape: kept through a load and our own intro") {
+        b.Receive(GanonDied(1));
+        Actions out = b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 1'000'000);
+        CHECK_FALSE(out.play);
+        REQUIRE(out.chat.size() == 1);
+        CHECK(out.chat[0].text == "beat Ganon");
+        Local loading = At(kInRoom, 2);
+        loading.scene.reset();
+        CHECK(Asks(b, loading, 2'000'000, 4'000'000).empty());
+        CHECK(Asks(b, OnField(2, Half::none), 5'000'000, 9'000'000).empty());
+        const auto start = PlayAppear(b, 2, 10'000'000);
+        REQUIRE(start.size() == 1);  // (still says it is late)
+        CHECK(start[0].kind == proto::BossSceneKind::intro_start);
+        SwordThenDeath(b, 2, 20'000'000);
+    }
+    SUBCASE("heard while the scene loads, its owner's end heard too") {
+        b.Receive(GanonDied(1));
+        Local loading = At(kInRoom, 2);
+        loading.scene.reset();
+        b.Tick(loading, {}, 1'000'000);
+        b.Receive(Scene(1, kGanon, proto::BossSceneKind::outro_end, kFieldRing, kField));
+        b.Tick(loading, {}, 2'000'000);
+        PlayAppear(b, 2, 10'000'000);
+        SwordThenDeath(b, 2, 20'000'000);
+    }
+    SUBCASE("heard during our own sword scene: asked when it is over") {
+        PlayAppear(b, 2, 1'000'000);
+        b.Tick(OnField(2, Half::first), {}, 10'000'000);
+        b.Tick(OnField(2, Half::first, true), Took(kSwordAsk), 30'000'000);
+        b.Tick(OnField(2, Half::second, true), {}, 30'200'000);
+        b.Receive(GanonDied(1));
+        CHECK(Asks(b, OnField(2, Half::second, true), 31'000'000, 60'000'000).empty());  // (the Draw button waits)
+        CHECK(b.DeathDue(kGanon));
+        CHECK(b.Tick(SecondHalf(2, false), {}, 61'000'000).play == std::optional<std::string>(kGanonDie));
+    }
+    SUBCASE("our second half still alive when its turn comes: waits for it to die, as any copy") {
+        b.Receive(GanonDied(1));
+        b.Tick(OnField(2, Half::none), {}, 1'000'000);
+        PlayAppear(b, 2, 2'000'000);
+        CHECK(b.Tick(OnField(2, Half::first), {}, 10'000'000).play == std::optional<std::string>(kSwordAsk));
+        b.Tick(OnField(2, Half::first, true), Took(kSwordAsk), 10'200'000);
+        b.Tick(OnField(2, Half::second, true), {}, 10'400'000);
+        Local copy = SecondHalf(2, true);
+        copy.boss_ours = false;
+        CHECK_FALSE(b.Tick(copy, {}, 30'000'000).play);
+        CHECK_FALSE(b.DeathDue(kGanon));  // (from now on every body of his is named dying)
+        copy.boss_alive = false;
+        CHECK(b.Tick(copy, {}, 30'250'000).play == std::optional<std::string>(kGanonDie));
+    }
+    SUBCASE("the sword scene never taken: five asks, his death never asked, our own fight goes on") {
+        PlayAppear(b, 2, 1'000'000);
+        b.Tick(OnField(2, Half::first), {}, 10'000'000);
+        b.Receive(GanonDied(1));
+        const auto asks = Asks(b, OnField(2, Half::first), 11'000'000, 90'000'000);
+        CHECK(asks == std::vector<std::string>(5, kSwordAsk));
+    }
+}
+
+TEST_CASE("design-final-intro-late-0153 phase 2: a death heard with our second half here is asked as before") {
+    Director b;
+    PartyInSecondHalf(b, 2);
+    b.Receive(GanonDied(1));
+    const Actions out = b.Tick(SecondHalf(2, false), {}, 60'000'000);
+    CHECK(out.play == std::optional<std::string>(kGanonDie));
+    CHECK(out.send.empty());
+    CHECK_FALSE(b.DeathDue(kGanon));
+}
+
+TEST_CASE("design-final-intro-late-0153 phase 2: a game whose Ganon dies now tells a late one all of it") {
+    Director a, b;
+    PartyInSecondHalf(a, 1);
+    a.Tick(SecondHalf(1, false, true), Took(kGanonDie), 60'000'000);
+    a.Tick(SecondHalf(1, false, true), {}, 60'200'000);
+    const auto start = PlayAppear(b, 2, 61'000'000);  // (B joined the session after his death: heard nothing)
+    const auto told = Hear(a, OnField(1, Half::none, true), start, 61'300'000);
+    REQUIRE(told.size() == 3);
+    CHECK(told[0].boss == kGanon);
+    CHECK(told[0].kind == proto::BossSceneKind::intro_end);
+    CHECK(told[1].boss == kSwordRow);
+    CHECK(told[1].kind == proto::BossSceneKind::intro_end);
+    CHECK(told[2].boss == kGanon);
+    CHECK(told[2].kind == proto::BossSceneKind::outro_start);
+    CHECK(Hear(b, OnField(2, Half::first, true), told, 61'500'000).empty());
+    SwordThenDeath(b, 2, 70'000'000);
+    // Over in A's game: nothing told any more (an earlier try's death is not this one's).
+    a.Tick(OnField(1, Half::none), {}, 100'000'000);
+    CHECK(a.phase(kGanon) == Phase::done);
+    Director c;
+    CHECK(Hear(a, OnField(1, Half::none), PlayAppear(c, 3, 101'000'000), 101'300'000).empty());
+}
+
+TEST_CASE("design-final-intro-late-0153 phase 2: a death heard elsewhere, or left behind, is not ours later") {
+    Director b;
+    SUBCASE("heard in Kakariko") {
+        b.Receive(GanonDied(1));
+        CHECK_FALSE(b.Tick(At(kInRoom, 2, false, "Kakariko"), {}, 1'000'000).play);
+        CHECK_FALSE(b.DeathDue(kGanon));
+    }
+    SUBCASE("kept in the escape, then another scene") {
+        b.Receive(GanonDied(1));
+        b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 1'000'000);
+        CHECK(b.DeathDue(kGanon));
+        b.Tick(At(kInRoom, 2, false, "Kakariko"), {}, 2'000'000);
+        CHECK_FALSE(b.DeathDue(kGanon));
+    }
+    SUBCASE("a boss rush stage's Ganon, heard in the escape") {
+        b.Receive(Scene(1, kGanon, proto::BossSceneKind::outro_start, kFieldRing, "GanonStage"));
+        b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 1'000'000);
+        CHECK_FALSE(b.DeathDue(kGanon));
+    }
+    // Our own later fight: a new one, to its own end.
+    PlayAppear(b, 2, 100'000'000);
+    b.Tick(OnField(2, Half::first), {}, 110'000'000);
+    CHECK(b.phase(kGanon) == Phase::fight);
+    CHECK(Asks(b, OnField(2, Half::first), 110'250'000, 140'000'000).empty());
+}
+
+TEST_CASE("design-final-intro-late-0153 phase 2: his death again, after an ending played here") {
+    Director b;
+    PartyInSecondHalf(b, 2);
+    b.Tick(SecondHalf(2, false, true), Took(kGanonDie), 60'000'000);
+    b.Tick(SecondHalf(2, false, true), {}, 60'200'000);
+    b.Tick(OnField(2, Half::none), {}, 90'000'000);
+    REQUIRE(b.phase(kGanon) == Phase::done);
+    // Said to a late player just after ours: not for us.
+    b.Receive(GanonDied(1));
+    b.Tick(OnField(2, Half::none), {}, 95'000'000);
+    CHECK_FALSE(b.DeathDue(kGanon));
+    // The end fought again, and we are late to it.
+    b.Receive(GanonDied(1));
+    b.Tick(At(kInRoom, 2, false, kEscapeScene), {}, 900'000'000);
+    CHECK(b.DeathDue(kGanon));
+    PlayAppear(b, 2, 910'000'000);
+    SwordThenDeath(b, 2, 920'000'000);
 }

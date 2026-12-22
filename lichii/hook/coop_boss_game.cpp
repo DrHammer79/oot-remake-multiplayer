@@ -364,7 +364,6 @@ struct Glue {
         // LICHII_COOP_BOSS_DOOR_STARTER=door.
         door_by_door = Env("LICHII_COOP_BOSS_DOOR_STARTER") == "door";
         scenes.SetDoorEntry(Env("LICHII_COOP_BOSS_DOOR") != "0", door_by_door ? "door" : "link");
-        scenes.SetGanonCatchUp(CoopCoreSwitches::GanonCatchUp());  // design-final-intro-late-0153
         // build-boss-rooms-0144: a room off (the design's per-room fallback): LICHII_COOP_BOSS_DOOR_OFF=ForestTemple,...
         CoopBossDoor::SetRoomsOff(CoopBossDoor::RoomsOffOf(Env("LICHII_COOP_BOSS_DOOR_OFF")));
         if (on) {
@@ -831,7 +830,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             const auto sb = CoopBoss::BossOfScene(death_scene);
             if (sb && scenes.phase(sb->row) >= CoopBossScenes::Director::Phase::outro &&
                 (death_scene == *local.scene || scenes.DeathBegunHere(sb->row, here))) {
-                for (const auto body : CoopBoss::AllBodies(*sb)) dying.emplace_back(body);
+                for (const auto body : CoopBoss::DyingBodies(*sb, scenes.DeathDue(sb->row))) dying.emplace_back(body);
             }
         }
     }

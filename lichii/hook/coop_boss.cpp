@@ -133,6 +133,10 @@ std::vector<std::string_view> AllBodies(const SceneBoss& boss) {
     return out;
 }
 
+std::vector<std::string_view> DyingBodies(const SceneBoss& boss, bool due) {
+    return due ? std::vector<std::string_view>(boss.later.begin(), boss.later.end()) : AllBodies(boss);
+}
+
 const Room* RoomOfScene(std::string_view scene) {
     for (const Room& r : kRooms) {
         if (r.scene == scene) {

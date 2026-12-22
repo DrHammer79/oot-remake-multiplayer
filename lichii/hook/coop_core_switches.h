@@ -44,9 +44,6 @@ inline bool TrialArenaBoss() {
 // design-boss-owner-model-0144 phase 1b (key boss_steer_all): every boss whose N4 check passed is steered
 // (CoopBossAim::kSteeredAllBosses), not only the first six. "0"/"off": only the first six, as before.
 inline bool BossSteerAll() { return EnvOnUnlessOff("LICHII_COOP_BOSS_STEER_ALL"); }
-// design-final-intro-late-0153 phase 1: a player who comes to Ganon's last field after the Master Sword moment gets it
-// right after their own intro (CoopBossScenes, CatchUpStage). "0"/"off": they play their own first half, as before.
-inline bool GanonCatchUp() { return EnvOnUnlessOff("LICHII_COOP_GANON_CATCHUP"); }
 // Trial of Courage (build-unhide-trial-0144: on in 0.15.0, like the switches above). "0"/"off" hides the mode: Game
 // modes has no Trial of Courage row, Start is refused and a guest never follows a host's run (coop_rogue_module.cpp).
 // Read once.

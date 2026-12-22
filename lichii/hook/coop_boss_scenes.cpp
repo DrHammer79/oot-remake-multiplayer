@@ -3,6 +3,7 @@
 
 #include "coop_boss_watch.h"  // design-boss-event-flag-0142 P3: kAskScenes
 #include "coop_boss_beaten.h"  // fix-ganondorf-end-black-0144: DeathScene (Ganondorf's and Ganon's)
+#include "coop_end_stage.h"    // design-final-intro-late-0153: kEscape
 
 #include <algorithm>
 #include <cmath>
@@ -327,8 +328,9 @@ void Director::CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t no
     if (parent < 0) return;
     Fight& f = fights_[s];
     const auto p = static_cast<std::uint8_t>(parent);
-    if ((f.phase != Phase::intro && f.phase != Phase::fight) || f.stage_here || fights_[p].phase != Phase::fight ||
-        out.play || playing_ || local.event || local.boss_made != true || !Here(p, local)) {
+    if ((f.phase != Phase::intro && f.phase != Phase::fight) || f.stage_here ||
+        (fights_[p].phase != Phase::fight && !fights_[p].death_due) || out.play || playing_ || local.event ||
+        local.boss_made != true || !Here(p, local)) {
         return;  // (boss_made: the stage before lives in our game: Koume and Kotake, made by our own door event)
     }
     if (kBosses[p].own_intro) {
@@ -337,7 +339,7 @@ void Director::CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t no
         const bool shared_start = f.join_at != 0 || (!f.held.empty() && !f.held_done) ||
                                   (f.start_at != 0 && now_us < f.start_at + kJoinUs) ||
                                   (f.catch_asks == 0 && f.asked_at != 0 && now_us - f.asked_at <= kJoinUs);
-        if (!ganon_catch_up_ || shared_start || f.starter == local.self) {
+        if (shared_start || f.starter == local.self) {
             return;
         }
     }
@@ -795,7 +797,9 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             }
             f.at = now_us;
             f.base = Base(local);  // our maximum when the boss died, wherever we are
-            if (s->start_in_ms != 0) {
+            if (DeathComesLater(*s, local, now_us)) {
+                DueDeath(*s, local, now_us, out);
+            } else if (s->start_in_ms != 0) {
                 // build-boss-rally-pd: the death at a shared start too (ScheduleStep joins it then).
                 const std::uint64_t in_us = std::uint64_t{s->start_in_ms} * 1000;
                 f.start_at = now_us + in_us;
@@ -807,6 +811,9 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
             } else {
                 Join(s->boss, Kind::outro, local, now_us, out);
             }
+        } else if (f.phase == Phase::done && !f.death_due && DeathComesLater(*s, local, now_us)) {
+            // Beaten here earlier in this session, fought again: another death, and we are late to it.
+            DueDeath(*s, local, now_us, out);
         }
         break;
     case proto::BossSceneKind::outro_end:
@@ -822,10 +829,21 @@ void Director::Take(const proto::Message& m, const Local& local, std::uint64_t n
 // here: after a party wipe what we ran or heard before is no longer so.
 void Director::OwnIntro(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out) {
     Fight& f = fights_[b];
-    if (f.phase != Phase::intro && f.phase != Phase::fight) {
+    if (f.death_due) {
+        // Phase 2: the others' Ganon is dead: this fight is only the way to his death here.
+        Fight due;
+        due.phase = Phase::outro;
+        due.outro_by = f.outro_by;
+        due.at = f.at;
+        due.base = f.base;
+        due.late = f.late;
+        due.chatted = f.chatted;
+        due.death_due = true;
+        f = std::move(due);
+    } else if (f.phase != Phase::intro && f.phase != Phase::fight) {
         f = Fight{};  // a new fight
     }
-    if (f.phase != Phase::fight) {
+    if (f.phase != Phase::fight && !f.death_due) {
         f.phase = Phase::intro;
         f.at = now_us;
     }
@@ -836,9 +854,98 @@ void Director::OwnIntro(std::uint8_t b, const Local& local, std::uint64_t now_us
     for (std::size_t st = 0; st < fights_.size(); ++st) {
         if (StageParent(st) == b) played_at_[st][0] = 0;  // (C4: asked again in this fight, it is no replay)
     }
+    if (f.death_due) {
+        StagesPast(b, now_us);  // (asked here even when nobody is left to answer)
+    }
     Say(out, b, proto::BossSceneKind::intro_start, local);
     out.log.push_back(std::string(kBosses[b].intro) +
                       ": our own, it makes our fight: the others tell us the stages they are past");
+}
+
+// Phase 2: whether a death heard now can only be played here later: the last field's own (not a boss rush stage's), we
+// are in the escape or on the field (or between them: the scene is unread), and our second half does not stand yet, or
+// its sword scene still plays here (our ask of the death would be refused for as long as it waits for the Draw button).
+bool Director::DeathComesLater(const proto::BossScene& s, const Local& local, std::uint64_t now_us) const {
+    const std::optional<std::string_view> field = CoopBossBeaten::DeathScene(s.boss);
+    if (!kBosses[s.boss].own_intro || !field || s.scene != *field) {
+        return false;
+    }
+    if (const std::uint64_t played = played_at_[s.boss][1]; played != 0 && now_us - played <= kReplayUs) {
+        return false;  // (our own ending just played: this is told to another player)
+    }
+    if (!local.scene || *local.scene == CoopEndStage::kEscape) {
+        return true;
+    }
+    const bool stage_plays = playing_ && StageParent(playing_->boss) == s.boss;
+    return *local.scene == *field && (local.boss_later == false || stage_plays);
+}
+
+// Phase 2: that death is kept until our second half stands (DueStep), and the stages before it are past.
+void Director::DueDeath(const proto::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out) {
+    Fight& f = fights_[s.boss];
+    f.phase = Phase::outro;
+    f.outro_by = s.player_number;
+    f.scene = s.scene;
+    f.starter_at = Vec{s.position[0], s.position[1], s.position[2]};
+    f.at = now_us;
+    f.death_due = true;
+    f.death_played = false;
+    if (!Here(s.boss, local) && !std::exchange(f.chatted, true)) {
+        out.chat.push_back({f.outro_by, "beat " + std::string(kBosses[s.boss].name)});
+    }
+    StagesPast(s.boss, now_us);
+    out.log.push_back(std::string(kBosses[s.boss].outro) + ": player " + std::to_string(f.outro_by) +
+                      "'s boss died, our game is not at his last stage yet: kept, asked here once it is");
+}
+
+void Director::StagesPast(std::uint8_t b, std::uint64_t now_us) {
+    const Fight& f = fights_[b];
+    for (std::size_t st = 0; st < fights_.size(); ++st) {
+        Fight& sf = fights_[st];
+        if (StageParent(st) != b || sf.stage_here) {
+            continue;  // (it ran or runs here)
+        }
+        if (sf.phase != Phase::intro && sf.phase != Phase::fight) {
+            sf = Fight{};
+            sf.phase = Phase::fight;
+            sf.late = true;
+            sf.starter = f.outro_by;
+            sf.scene = f.scene;
+            sf.starter_at = f.starter_at;
+            sf.at = now_us;
+        }
+        sf.catch_asks = 0;
+        sf.catch_at = 0;
+    }
+}
+
+// Phase 2: the kept death, asked as any other's (Join) once the stages before it ran here and our second half stands
+// with no event running. Dropped in any other scene (a player who left would get the ending instead of a fight later).
+void Director::DueStep(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out) {
+    Fight& f = fights_[b];
+    if (!f.death_due) {
+        return;
+    }
+    const std::optional<std::string_view> field = CoopBossBeaten::DeathScene(b);
+    if (local.scene && *local.scene != CoopEndStage::kEscape && (!field || *local.scene != *field)) {
+        f.death_due = false;
+        ForgetStages(b, false);
+        out.log.push_back(std::string(kBosses[b].outro) + ": kept for our game, but we are in " + *local.scene +
+                          " now: dropped, our own next fight is a new one");
+        return;
+    }
+    if (out.play || playing_ || local.event || local.boss_later != true || !Here(b, local)) {
+        return;
+    }
+    for (std::size_t st = 0; st < fights_.size(); ++st) {
+        if (StageParent(st) == b && !fights_[st].stage_here) {
+            return;
+        }
+    }
+    f.death_due = false;
+    f.phase = Phase::outro;  // (its owner's end may have come meanwhile: ours begins now)
+    f.at = now_us;
+    Join(b, Kind::outro, local, now_us, out);
 }
 
 // ... and another game took its own: nothing is played here. Told that the fight is on, and of each stage our game is
@@ -869,14 +976,21 @@ void Director::HeardOwnIntro(const proto::BossScene& s, const Local& local, std:
     Say(out, s.boss, proto::BossSceneKind::intro_end, local);
     out.log.push_back(std::string(kBosses[s.boss].intro) + ": player " + std::to_string(s.player_number) +
                       " started it, but the fight is on: told them");
-    for (std::size_t st = 0; st < fights_.size() && f.phase == Phase::fight; ++st) {
+    // Phase 2: his death plays here now (never a death of an earlier try, or one only heard of): told after the stages.
+    const bool dying = f.phase == Phase::outro && f.death_played;
+    for (std::size_t st = 0; st < fights_.size() && (f.phase == Phase::fight || dying); ++st) {
         const Fight& sf = fights_[st];
         const bool starting = (playing_ && playing_->boss == st) || (!sf.held.empty() && !sf.held_done);
-        if (StageParent(st) != s.boss || (!later_here && !starting)) {
+        if (StageParent(st) != s.boss || (!later_here && !starting && !dying)) {
             continue;
         }
         Say(out, static_cast<std::uint8_t>(st), proto::BossSceneKind::intro_end, local);
         out.log.push_back(std::string(kBosses[st].intro) + ": we are past it here: told player " +
+                          std::to_string(s.player_number) + " too");
+    }
+    if (dying) {
+        Say(out, s.boss, proto::BossSceneKind::outro_start, local);
+        out.log.push_back(std::string(kBosses[s.boss].outro) + ": it plays here now: told player " +
                           std::to_string(s.player_number) + " too");
     }
 }
@@ -1027,6 +1141,7 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
     if (kind == Kind::outro) {
         f.wait_copy_since = 0;  // our game runs the death now (asked, or its own logic's): nothing more to ask
         f.death_played = true;  // one death cutscene here: a later ask is refused (refuse_deaths)
+        f.death_due = false;
     }
     playing_ = Playing{b, kind};
     playing_->own_setting = r.name != flow;
@@ -1355,6 +1470,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         WaitForOwnAsk(b, local, now_us, out);
         LetAsk(b, local, out);
         CatchUpStage(b, local, now_us, out);
+        DueStep(b, local, now_us, out);
         // Nobody waits for an end that never came (a lost message, a stuck game).
         if (f.phase == Phase::intro && f.starter != local.self && now_us - f.at >= kIntroMaxUs) {
             f.phase = Phase::fight;
@@ -1545,6 +1661,9 @@ const char* Director::DeathHold(std::uint8_t boss) const {
     if ((!f.held.empty() && !f.held_done && f.held_kind == Kind::outro) ||
         (f.join_at != 0 && f.join_kind == Kind::outro)) {
         return "the wait for its death's shared start";
+    }
+    if (f.death_due) {
+        return "its death kept until our game is at its last stage";
     }
     if (f.wait_copy_since != 0) {
         return "the wait for our copy of it to read dead";
