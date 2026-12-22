@@ -767,7 +767,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     hold.event = g_event.load(std::memory_order_acquire);
     hold.menu = g_menu.load(std::memory_order_acquire);
     hold.in_form = CoopEnemyFormsGame::OurFormOn();
-    const bool up = CoopDbno::OurState() == CoopDbno::State::up;
+    const bool up = CoopDbno::OurLinkState() == CoopDbno::State::up;  // (split-screen seats with no session too)
     hold.downed = re::LinkDowned(up, std::nullopt);
     Vec3 link_at{};
     std::optional<float> facing;
