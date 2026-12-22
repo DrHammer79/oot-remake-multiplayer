@@ -20,6 +20,8 @@ constexpr std::uint64_t kComponents = 0x2000;
 constexpr std::uint64_t kLook = 0x3000;
 constexpr std::uint64_t kSets = 0x4000;
 constexpr std::uint64_t kSlots = 0x5000;
+constexpr std::uint64_t kModel = 0x6000;
+constexpr std::uint64_t kBones = 0x7000;
 constexpr std::uint64_t kBlock = 0x9000;
 constexpr std::uint32_t kBroom = 0x1234;
 
@@ -51,6 +53,9 @@ public:
 void Boss(FakeGuest& g) {
     g.Put<std::uint64_t>(kActor + la::kActorComponents, kComponents);
     g.Put<std::uint64_t>(kComponents + la::kLookIk, kLook);
+    g.Put<std::uint64_t>(kLook + la::kOwner, kActor);
+    g.Put<std::uint64_t>(kComponents + la::kModel, kModel);
+    g.Put<std::uint64_t>(kModel + la::kModelBones, kBones);
     g.Put<std::uint8_t>(kLook + la::kEnabled, 1);
     g.Put<std::uint32_t>(kLook + la::kSetCount, 1);
     g.Put<std::uint64_t>(kLook + la::kSets, kSets);
@@ -177,4 +182,35 @@ TEST_CASE("fix-twinrova-beam: a copy lets go when it becomes ours or is switched
     CHECK(Frame(t, g, 112).empty());
     g.Put<std::uint64_t>(kComponents + la::kLookIk, kLook);
     CHECK(Frame(t, g, 128).at(0).function == la::kActivate);
+}
+
+TEST_CASE("fix-twinrova-beam: the session's end in the boss's scene lets a held look go by the game's own call") {
+    FakeGuest g;
+    Boss(g);
+    Table t;
+    t.Set({{kActor, Look(true, 10.0f)}}, 0);
+    CHECK(Frame(t, g, 0).size() == 2);
+    t.EndSession();
+    const auto m = Frame(t, g, 16);
+    REQUIRE(m.size() == 1);
+    CHECK(m[0].function == la::kDeactivate);
+    CHECK(Frame(t, g, 32).empty());
+    CHECK(t.Totals().ends == 1);
+}
+
+TEST_CASE("fix-twinrova-beam: no call on a body with no model, or whose memory is another's now") {
+    FakeGuest g;
+    Boss(g);
+    Table t;
+    t.Set({{kActor, Look(true, 10.0f)}}, 0);
+    g.Put<std::uint64_t>(kModel + la::kModelBones, 0);
+    CHECK(Frame(t, g, 0).empty());
+    g.Put<std::uint64_t>(kModel + la::kModelBones, kBones);
+    g.Put<std::uint64_t>(kComponents + la::kModel, 0);
+    CHECK(Frame(t, g, 16).empty());
+    g.Put<std::uint64_t>(kComponents + la::kModel, kModel);
+    g.Put<std::uint64_t>(kLook + la::kOwner, 0x1008);
+    CHECK(Frame(t, g, 32).empty());
+    g.Put<std::uint64_t>(kLook + la::kOwner, kActor);
+    CHECK(Frame(t, g, 48).size() == 2);  // the block, then the start
 }
