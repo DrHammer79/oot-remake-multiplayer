@@ -171,6 +171,7 @@
 #include "coop/net/client.hpp"
 #include "coop_objects_sync.h"
 #include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force
+#include "coop_pause_world.h"  // fix-rogue-lost-kinds-0152: a pause holds the run's world (g_run_world_held)
 #include "coop_follow.h"
 #include "coop_form_copies_game.h"
 #include "coop_rejoin_ease.h"
@@ -227,7 +228,7 @@
 
 namespace CoopObjects {
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene);  // issue 109, below
+                const std::string& scene, const std::optional<std::array<float, 3>>& our_place);  // issue 109, below
 void NoteBossDeleted(std::uint64_t address);  // below: the game's delete request (row 114)
 void ForgetBosses();  // below: a new session, the title or a new game run
 void LiftGateStep(CoopPuppet::Guest& guest);  // row 419: our Link's Liftable bit 2 only during a co-op carry
@@ -3735,7 +3736,9 @@ public:
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         const auto owned_now = sync_.Owned();
-        NoteBosses(seen, owned_now, *scene);
+        const u64 our_link = TheLinkActor().load();
+        NoteBosses(seen, owned_now, *scene, our_link == 0 ? std::nullopt
+                                                          : r.Get<std::array<float, 3>>(our_link + kActorPosition));
         {  // design-trial-cool-abilities-0152 P1: published for IsAnothersEnemy (the Runner's area condition, any thread)
             std::set<u64> copies = sync_.Copies(server_now_us);
             AnothersEnemies& ae = TheAnothersEnemies();
@@ -4486,7 +4489,6 @@ public:
                 };
                 for (const Sync::RallyDone& in : sync_.RallyDoneIn()) {
                     if (const auto boss = name_of(in.address); CoopBossRally::HasRally(boss)) {
-                        CoopBossDown::TheFights().Told(boss, !in.round.plain());  // (one answer in the room)
                         rally.Handed(boss, in.done, our_number, in.round.players, in.round.again);
                         shooter.SetSplit(in.address, {in.round.split(), we_are_up && in_round(in.round.players),
                                                       our_place.value_or(std::array<float, 3>{}), in.round.again});
@@ -8266,7 +8268,6 @@ private:
                     if (CoopBossRally::HasRally(s.name)) {
                         coop::protocol::RallyRound round;
                         round.flags = CoopBossRally::TheRally().Split(s.name) ? coop::protocol::RallyRound::kSplit : 0;
-                        if (!CoopBossDown::TheFights().On(s.name)) round.flags |= coop::protocol::RallyRound::kPlain;
                         round.players = CoopBossRally::TheRally().RoundMask(s.name, CoopBossAim::TheBoard().Self());
                         round.again = CoopBossRally::TheRally().Again(s.name);
                         if (round.flags != 0 || round.players != 0 || round.again != 0) s.rally_round = round;
@@ -9576,8 +9577,17 @@ private:
                 live[key & ~kRogueEnemyKey] = actor;
             }
         }
+        // fix-rogue-lost-kinds-0152: while a pause holds the world (a player picks a card, a menu) the game lists no new
+        // actor: nothing is asked, and a bound one not on the walk yet has not left it (Spawner::WorldHeld).
+        const bool was_held = rogue_.Held();
+        rogue_.WorldHeld(CoopPauseWorld::g_run_world_held.load(std::memory_order_acquire), now);
         bound = rogue_.Bind(live, now);
         rogue_.Keep(walk.actors, walk.dead, now);
+        if (was_held != rogue_.Held()) {
+            LOG_INFO(Core, "coop: rogue: a pause (a pick or a menu) {} the world: {}, {} of ours bound but not on our walk yet",
+                     was_held ? "let go of" : "holds", was_held ? "enemies are asked again" : "no enemy is asked",
+                     rogue_.Unseen());
+        }
         RogueRunEvents(session);
         std::vector<CoopRogueSpawn::Player> players;
         if (walk.link) {
@@ -12911,7 +12921,7 @@ constexpr std::uint64_t kBossesFreshUs = 1'500'000;
 } // namespace
 
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene) {
+                const std::string& scene, const std::optional<std::array<float, 3>>& our_place) {
     std::vector<Seen> bosses;
     std::vector<std::uint64_t> ours;
     for (const Seen& s : seen) {
@@ -12934,16 +12944,23 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
     }
     std::vector<CoopBossDown::Fights::Body> bodies;
     for (const Seen& s : g_bosses) {
-        if (CoopBossRally::HasRally(s.name)) bodies.push_back({s.name, s.address});
+        if (CoopBossDown::LimitOf(s.name) == nullptr) continue;
+        // (Ganondorf's scene is the whole castle: his fight begins when our Link is in his area)
+        const bool near = our_place && CoopBossAim::Distance({(*our_place)[0], (*our_place)[1], (*our_place)[2]},
+                                                             s.position) <= CoopBossAim::kAreaM;
+        bodies.push_back({s.name, s.address, near});
     }
-    CoopBossDown::TheFights().Walk(bodies);  // whether each fight has the multiplayer changes: read at its start
+    CoopBossDown::WalkFights(std::move(bodies));  // whether each fight has the multiplayer changes
     for (const Seen& s : g_bosses) {
+        if (s.life && s.life->life < s.life->max) CoopBossDown::HurtFight(s.name);  // (fixed for the fight from here on)
         if (s.life && CoopBossDown::LimitOf(s.name) != nullptr) {
             const bool has_rally = CoopBossRally::HasRally(s.name);
-            const bool changes = has_rally && CoopBossDown::TheFights().On(s.name);
+            const bool changes = CoopBossDown::TheFights().On(s.name);
             CoopBossRally::Rally& rally = CoopBossRally::TheRally();
             const u64 now_ms = CoopEvery::NowUs() / 1000;
-            if (has_rally) rally.Life(s.name, changes ? s.life->life : std::numeric_limits<std::int32_t>::max());  // (the final volley)
+            if (has_rally) {  // (the final volley)
+                rally.Life(s.name, changes ? s.life->life : std::numeric_limits<std::int32_t>::max());
+            }
             // boss-down-limit: what one down may take from him (every game follows it, the owner's Life step applies it)
             CoopBossDown::Budget::Look look;
             look.actor = s.address;
@@ -12952,9 +12969,8 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             look.down = s.animation && IsStunAnimation(s.animation->name);
             look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
             look.reaction = s.animation && CoopBossDown::IsHitReaction(s.animation->name);
-            look.others = has_rally ? changes && rally.OthersUp(s.name, now_ms)
-                                    : CoopBossDown::RestChanges(s.name, look.down) &&
-                                          CoopBossDown::AnotherUpNear(s.position);
+            look.others = changes && (has_rally ? rally.OthersUp(s.name, now_ms)
+                                                : CoopBossDown::AnotherUpNear(s.position));
             look.ball = rally.Target(s.name, now_ms).has_value();
             look.passed = rally.Passed(s.name);
             if (CoopBossDown::TheBudget().See(s.name, look, now_ms)) {

@@ -922,3 +922,16 @@ TEST_CASE("rogue hud icons: an older pack (no buttons) or no picture heap: no sl
         CHECK(Said(icons.TakeLines(), "no picture heap: the names line"));
     }
 }
+
+TEST_CASE("owner-trial-pick-while-downed-0152: the card closes by the player's own A though down but not out keeps it back") {
+    res::Pad pad;
+    std::int32_t stick[4] = {};
+    pad.Open();
+    CHECK(pad.OnPad(0, stick, std::uint64_t{0}) == 0);
+    CHECK(pad.OnPad(0, stick, std::uint64_t{res::kPadA}) == 0);   // (downed: the game's read has no A)
+    CHECK_FALSE(pad.IsOpen());
+    CHECK(pad.TakeClosed());
+    CHECK(pad.OnPad(res::kPadA, stick, std::uint64_t{res::kPadA}) == 0);   // (up again, that A still down: held)
+    CHECK(pad.OnPad(0, stick, std::uint64_t{0}) == 0);
+    CHECK(pad.OnPad(res::kPadA, stick, std::uint64_t{res::kPadA}) == res::kPadA);
+}
