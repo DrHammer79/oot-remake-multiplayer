@@ -3647,6 +3647,45 @@ class MergeMembersTest(unittest.TestCase):
         self.assertEqual((got["Char.msbt"], got["Hdr.msbt"], got["Coop.msbt"]),
                          (b"mod only", b"pack header", b"pack only"))
 
+    def put_save_warp(self):
+        """(a seed whose System page has a Save Warp button of its own, Pa_Button_05: its messages; the pack's have
+        co-op's words under every name its button can have)"""
+        from test_ui_pack import make_msbt
+        pm = mt.pause_menu
+        words = [("Pa_System_00-Pa_Button_04-T_Btn_00", "Title Screen")]
+        game = {pm.PAGES_MSG: make_msbt(words)}
+        ours = pm.button_labels({pm.BUTTON_LABELS[0]: "Longshot Settings"})
+        self.put(os.path.join(self.romfs, *MALS.split("/")), self.archive(game))
+        self.put(os.path.join(self.pack, "romfs", *MALS.split("/")), self.archive(
+            {pm.PAGES_MSG: ui_pack.add_labels(game[pm.PAGES_MSG], ours)}))
+        self.put(os.path.join(self.mod, "romfs", *MALS.split("/")), self.archive(
+            {pm.PAGES_MSG: make_msbt(words + [(pm.BUTTON_LABELS[0], "Save Warp")])}))
+
+    def check_save_warp(self, served):
+        pm = mt.pause_menu
+        text = mt.msbt.read(served[pm.PAGES_MSG]).text
+        self.assertEqual([text(n) for n in pm.BUTTON_LABELS],
+                         [["Save Warp"], ["Longshot Settings"], ["Longshot Settings"]])
+        self.assertNotIn("A label both changed", "\n".join(self.lines))
+
+    def test_a_seeds_own_system_button_keeps_its_words_when_the_seed_wins(self):
+        self.put_save_warp()
+        self.assertEqual(self.merge()[0], 0)
+        self.check_save_warp(self.served_by(os.path.relpath(self.mod, self.mods)))
+
+    def test_a_seeds_own_system_button_keeps_its_words_when_the_pack_wins(self):
+        self.pack_wins_common()
+        self.put_save_warp()
+        self.assertEqual(self.merge_strip()[0], 0)
+        self.check_save_warp(self.served_by(PACK))
+
+    def test_co_ops_words_made_on_a_seeds_messages_leave_its_button_alone(self):
+        from test_ui_pack import make_msbt
+        pm = mt.pause_menu
+        d = make_msbt([(pm.BUTTON_LABELS[0], "Save Warp")])
+        text = mt.msbt.read(mt.pack_edit(MALS, pm.PAGES_MSG, {pm.PAGES_MSG: [d]})[0]).text
+        self.assertEqual([text(n) for n in pm.BUTTON_LABELS[:2]], [["Save Warp"], ["Longshot Settings"]])
+
     def pack_wins_common(self):
         """(the pack wins UI/Layout2Archive/Common over a mod that changed the - strip too: Longshot 4's profile
         listing coop-puppet last, the owner's 0.14.1 rc)"""
