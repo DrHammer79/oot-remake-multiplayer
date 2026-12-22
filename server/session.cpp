@@ -763,7 +763,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   // The first player in hosts. The joiner learns who hosts, then gets the
   // whole flag table, both on the progress channel and so before any
   // FLAG_STATE relayed after this.
-  if (!host_) host_ = id;
+  if (!host_) set_host(id);
   send(id, kChannelProgress, Host{connections_.at(*host_).number});
   // PvP on: told at join, after HOST. Off is not told: every
   // game starts each connection with PvP off (docs/protocol.md, "PvP").
@@ -1127,6 +1127,14 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_flag_load(c, *load);
     return;
   }
+  if (const auto* delta = std::get_if<FlagDelta>(&message)) {
+    on_flag_delta(id, c, *delta);
+    return;
+  }
+  if (const auto* ack = std::get_if<FlagDeltaAck>(&message)) {
+    on_flag_delta_ack(id, *ack);
+    return;
+  }
   if (std::holds_alternative<SaveAsk>(message) || std::holds_alternative<SavePart>(message)) {
     on_save(id, c, message, now_us);
     return;
@@ -1203,6 +1211,10 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   }
   if (const auto* ask = std::get_if<PossessAsk>(&message)) {
     on_possess_ask(id, c, *ask, now_us);
+    return;
+  }
+  if (const auto* ask = std::get_if<RaiseAsk>(&message)) {
+    on_raise_ask(c, *ask, now_us);
     return;
   }
   if (const auto* st = std::get_if<PossessState>(&message)) {
@@ -1555,7 +1567,9 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   // this player) is relayed as it came (presence places it by its stamp) but says nothing of where the player is now.
   const PlayerSample* newest_sample = nullptr;
   if (const auto* sample = std::get_if<PlayerSample>(&message)) {
-    if (late_stamp(sample->time, c.newest_sample)) {
+    // fix-late-stamp-title-0152: nor does one made before its game went to the title but come after that notice
+    // (another channel): it would put the player back in the scene it left, and the save load there be no entry.
+    if (late_stamp(sample->time, c.newest_sample) || late_stamp(sample->time.server_time_us, c.title_us)) {
       ++stats_.late_samples;
     } else {
       if (sample->time.server_time_us != 0) c.newest_sample = sample->time;
@@ -2481,6 +2495,8 @@ void Session::on_flag_state(ConnectionId id, Connection& c, Message& message, st
     // One load number a message: each part of a long reset its own, so a guest's ack names the parts it applied.
     reset->load = ++load_seq_;
     c.load_acked = load_seq_;  // the host's game made it (a host that becomes a guest later is not fenced by it)
+    ++c.resets_in;
+    host_table_in_ = true;     // (a table asked for before the save was in goes out as FLAG_RESET)
     on_host_reset(flags, reset->load, now_us);
   }
   set_sender(message, c.number);
@@ -2635,6 +2651,7 @@ void Session::on_flag_snapshot(ConnectionId id, Connection& c, const FlagSnapsho
       // Sent on even past max_flags, as a FLAG_STATE past it would be.
       keep_flag(e);
       added.flags.push_back(e);
+      if (e.kind == FlagKind::int32) host_added_.insert(e.key);
     } else if (!(it->second == e)) {
       ++stats_.flag_clashes;
       kept.flags.push_back(it->second);
@@ -2642,6 +2659,113 @@ void Session::on_flag_snapshot(ConnectionId id, Connection& c, const FlagSnapsho
   }
   if (!added.flags.empty()) send_to_others(id, kChannelProgress, added);
   if (!kept.flags.empty()) send(id, kChannelProgress, kept);
+  if (part.part + 1 == part.part_count) host_table_in_ = true;
+}
+
+void Session::set_host(std::optional<ConnectionId> id) {
+  host_ = id;
+  host_table_in_ = false;
+  host_added_.clear();
+}
+
+// design-progress-loss-0152 phase 3 (docs/protocol.md, "Counts"): a count change is added once, whatever drops on the way.
+Session::CountSeen& Session::count_seen(std::uint64_t stream, const FlagKey& key) {
+  const auto [it, fresh] = count_seen_.try_emplace({stream, key});
+  if (fresh) {
+    count_order_.push_back(it->first);
+    if (count_order_.size() > kMaxCountStreams) {
+      count_seen_.erase(count_order_.front());
+      count_order_.pop_front();
+    }
+  }
+  return it->second;
+}
+
+FlagEntry Session::count_total(const FlagKey& key) const {
+  const auto it = flags_.find(key);
+  if (it != flags_.end() && it->second.kind == FlagKind::int32) return it->second;
+  return FlagEntry{key, FlagKind::count_delta, 0};
+}
+
+void Session::on_flag_delta(ConnectionId id, Connection& c, FlagDelta delta) {
+  if (!host_) return;
+  const FlagKey key = delta.entry.key;
+  CountSeen& seen = count_seen(delta.stream, key);
+  const auto answer = [&] {
+    seen.settled = std::max(seen.settled, delta.seq);
+    send(id, kChannelProgress, FlagDeltaAck{c.number, delta.stream, delta.seq, count_total(key)});
+  };
+  if (delta.seq <= seen.settled) {  // its ack was lost
+    ++stats_.count_repeats;
+    answer();
+    return;
+  }
+  if (!same_game(id, *host_)) {
+    // Made in the game a host save load replaced: the save's count stands (on_flag_set's fence, by the change's own
+    // number, so nothing waits and nothing times out).
+    const auto fence = reset_fence_.find(key);
+    if (fence != reset_fence_.end() && fence->second.load > delta.load) {
+      ++stats_.count_fenced;
+      answer();
+      return;
+    }
+  }
+  if (!host_table_in_) {
+    ++stats_.count_early;
+    return;
+  }
+  if (id == *host_) {
+    // Made while it was a player, never answered by the host of then: in its game and so in its table, but the
+    // server's value won over that (on_flag_snapshot). Added to that value here; a count the server took from this
+    // host's own table has it already.
+    ++stats_.count_acks;
+    const auto it = flags_.find(key);
+    if (it != flags_.end() && it->second.kind == FlagKind::int32 && !host_added_.contains(key)) {
+      const std::int64_t sum = std::int64_t{static_cast<std::int32_t>(it->second.value)} +
+                               static_cast<std::int32_t>(delta.entry.value);
+      it->second.value = static_cast<std::uint32_t>(static_cast<std::int32_t>(
+          std::clamp<std::int64_t>(sum, 0, std::numeric_limits<std::int32_t>::max())));
+      answer();
+      send_to_others(id, kChannelProgress, FlagState{c.number, {it->second}});
+      return;
+    }
+    answer();
+    return;
+  }
+  delta.player_number = c.number;
+  delta.load = connections_.at(*host_).resets_in;
+  const FlagOrigin origin{c.number, {delta.entry}};
+  send(*host_, kChannelProgress, delta);
+  ++stats_.flag_relayed;
+  ++stats_.relayed;
+  if (delta.seq <= seen.told) return;  // sent again: the others know who
+  seen.told = delta.seq;
+  std::vector<std::uint8_t> bytes;
+  if (encode(Message{origin}, bytes) != Error::none) return;
+  for (const auto& [other_id, other] : connections_) {
+    if (other.number != c.number && other_id != *host_ && other.state == State::joined) {
+      actions_.push_back(SendAction{other_id, kChannelProgress, bytes});
+      ++stats_.origins_sent;
+    }
+  }
+}
+
+void Session::on_flag_delta_ack(ConnectionId id, FlagDeltaAck ack) {
+  if (id != host_) {
+    ++stats_.flag_refused;
+    return;
+  }
+  ++stats_.count_acks;
+  CountSeen& seen = count_seen(ack.stream, ack.entry.key);
+  seen.settled = std::max(seen.settled, ack.seq);
+  // With its total in one step: a host gone between the two would leave a change settled that no count has.
+  if (ack.entry.kind == FlagKind::int32) {
+    keep_flag(ack.entry);
+  } else {
+    ack.entry = count_total(ack.entry.key);
+  }
+  const auto target = connection_of(ack.to_player);
+  if (target && *target != id) send(*target, kChannelProgress, ack);
 }
 
 bool Session::keep_flag(const FlagEntry& e) {
@@ -2688,6 +2812,7 @@ constexpr std::uint8_t kBusy = status::loading | status::paused | status::dead;
 
 // Heroes vs Villains: a take's reach (4 m, for lag), and how long a BOSS_ROOM holds (in_room is resent every 2 s).
 constexpr double kHvReachM = 4.0;
+constexpr double kHvRaiseReachM = 8.0;  // a raise's place from the asker (the games look 6 m around, 1.5 m beside)
 constexpr std::uint64_t kBossRoomFreshUs = 5'000'000;
 
 constexpr std::uint8_t kFighting = object_presence::in_fight | object_presence::targeting;
@@ -2905,6 +3030,7 @@ void Session::on_object_present(ConnectionId id, Connection& c, const ObjectPres
     // fix-owner-deku-blocks-resync-0152: its game is on the title: it left its scene (the game unloads it). Both
     // streams' last scene words are forgotten, so the first sample or listing of the scene its save loads into is an
     // entry (set_scene's replay of the world, the spawns and the relays), also when that is the scene it left.
+    c.title_us = stamp(now_us);  // a sample made before now says nothing of where it is (on PLAYER_SAMPLE)
     c.sample_scene.clear();
     c.present_scene.clear();
     set_scene(id, c, std::string(), now_us);
@@ -6856,7 +6982,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     if (!config_.dedicated) count_version_refusals(now_us, /*all=*/true);
     session_game_build_.clear();
     session_release_.clear();
-    host_.reset();
+    set_host(std::nullopt);
     pvp_ = config_.pvp;
     pvp_set_by_ = 0;
     party_wait_ = config_.party_wait;
@@ -6909,7 +7035,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
         next = other;
       }
     }
-    host_ = next;
+    set_host(next);
     const std::uint8_t number = connections_.at(*host_).number;
     send_to_others(id, kChannelProgress, Host{number});
     log("player " + std::to_string(number) + " hosts now");
@@ -7582,8 +7708,7 @@ void Session::on_possess_ask(ConnectionId id, Connection& c, const PossessAsk& m
     t.busy = busy(c) || (c.status & status::in_cutscene) != 0;
     t.outside = !hv_.area().empty() && o.scene != hv_.area();
     // Its own game's BOSS_ROOM says it is in the room; elsewhere in the dungeon the normal rules hold.
-    t.boss_room = !c.boss_room_scene.empty() && c.boss_room_scene == c.scene &&
-                  now_us - c.boss_room_us < kBossRoomFreshUs;
+    t.boss_room = in_boss_room(c, now_us);
     // Ambush protection: engaged by its last fight (or its last chase of a Hero) within the host's seconds, or by
     // chasing a Hero now.
     const protocol::HvSettings& rules = hv_.rules();
@@ -7619,6 +7744,41 @@ void Session::on_possess_ask(ConnectionId id, Connection& c, const PossessAsk& m
   o.possessed_by = id;
   ++stats_.hv_takes;
   hv_send(hv_.took(c.number, m.id, o.epoch, now_us));
+}
+
+bool Session::in_boss_room(const Connection& c, std::uint64_t now_us) {
+  return !c.boss_room_scene.empty() && c.boss_room_scene == c.scene && now_us - c.boss_room_us < kBossRoomFreshUs;
+}
+
+// RAISE_ASK (design-hv-open-options-0152 M1): the take rules for the place asked for; allowed, the Malice is paid and the
+// Villain's own game makes the enemy.
+void Session::on_raise_ask(Connection& c, const RaiseAsk& m, std::uint64_t now_us) {
+  if (!hv_.raise_due(c.number, now_us)) {
+    ++stats_.hv_raise_dropped;
+    return;
+  }
+  const auto from_place = [&](const Connection& o) -> std::optional<double> {
+    if (!o.position || (now_us > o.position_at && now_us - o.position_at > config_.position_stale_us)) return std::nullopt;
+    return metres(*o.position, m.at);
+  };
+  HvTarget t;
+  const auto mine = from_place(c);
+  t.in_reach = mine && *mine <= kHvRaiseReachM;
+  t.busy = busy(c) || (c.status & status::in_cutscene) != 0;
+  t.outside = !hv_.area().empty() && c.scene != hv_.area();
+  t.boss_room = in_boss_room(c, now_us);
+  for (const auto& [other_id, other] : connections_) {
+    if (other.number == 0 || other.scene != c.scene || hv_.side(other.number) != protocol::HvSide::hero) continue;
+    const auto far = from_place(other);
+    if (!far) continue;
+    if (!t.hero_m || *far < *t.hero_m) t.hero_m = *far;
+    if (hv_.rules().protect && hv_.shielded(other.number, now_us) && (!t.shielded_m || *far < *t.shielded_m)) {
+      t.shielded_m = *far;
+    }
+  }
+  const PossessReason why = hv_.check_raise(c.number, m.kind, t, now_us);
+  ++(why == PossessReason::none ? stats_.hv_raises : stats_.hv_raise_refused);
+  hv_send(hv_.raise_answer(c.number, m.ask, why, now_us));
 }
 
 std::uint8_t Session::max_players() const {

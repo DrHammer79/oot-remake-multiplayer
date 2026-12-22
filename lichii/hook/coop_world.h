@@ -34,6 +34,10 @@ namespace CoopWorld {
 // True for the breakable world objects (by actor name). False for a gold twin.
 bool IsBreakable(std::string_view name);
 
+// A fruit bound to its palm (Desert Colossus). A breakable like a pot, but its sway and its fall are its own game's
+// and never sent as moves: only its break is shared, so its drop is its owner's one roll.
+bool IsHungFruit(std::string_view name);
+
 // A randomizer gold twin (OOTRR `<breakable>_Gold`, pot_slice/twin.rs KINDS +
 // SUFFIX): the shuffled pot, crate, beehive, lift rock or grass tuft that
 // always respawns and makes its check's pickup when broken (row 484). Not
@@ -737,6 +741,9 @@ public:
     // be taken a second time (41 -> 42). The key is the fact that crosses
     // every game; the token's actor is what it removes.
     void TakenKey(std::uint64_t placement);
+    // A randomizer's Gold Skulltula item we delete with nothing saved (coop_gs_item.h, the NET): its going is not sent as
+    // taken, or its Skulltula, back with the scene, would give nothing any more.
+    void NotTaken(std::uint64_t address);
     // Row 63, Gold Skulltulas Shared (coop_gold_mode.h): another game's player killed this placement's
     // Gold Skulltula, whose copy was here at `at`. Its token is owed to our game: if no token of it shows
     // in our walk within kTokenOwedUs (our copy's death did not run: far, asleep, or deleted after the
@@ -878,9 +885,11 @@ private:
         bool grass = false;
         bool sign = false;
         bool faller = false;  // IsFaller: falls and stays, never moved or deleted
+        bool hung = false;    // IsHungFruit: a breakable whose sway and fall are never a move
         bool twin = false;    // IsGoldTwin: broken here only by life 0, never deleted, never "back"
         bool key = false;     // IsLyingKey or IsGoldToken: its taking is a break
         bool named = false;   // TellDrops named it to the other games
+        bool not_taken = false;  // NotTaken: gone is no break
         std::string count;    // the count it adds to (KeyCountOf, kTokenCount)
         bool shifter = false; // IsShifter
         bool hold = false;    // HoldsPlace: a given place is held for good
