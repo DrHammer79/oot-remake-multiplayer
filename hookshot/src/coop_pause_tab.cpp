@@ -1726,6 +1726,18 @@ bool TreeLeftLeaves(const CoopPauseMenu::View& page) {
     return kind != RowKind::kChoice && kind != RowKind::kToggle;
 }
 
+int OurSystemButton(bool framed, const std::array<bool, kOwnButtonNames>& have) {
+    if (!framed) return -1;
+    for (int i = kOwnButtonNames - 1; i >= 0; --i) {
+        if (have[static_cast<std::size_t>(i)]) return kOwnButtonFirst + i;
+    }
+    return -1;
+}
+
+float SystemRowStep(float top, float step, int rows) {
+    return rows < 2 ? step : std::min(step, (top - kLowestRowY) / static_cast<float>(rows - 1));
+}
+
 int SystemButtonOf(const std::vector<SystemButtonSeen>& seen, std::optional<std::pair<float, float>> mouse) {
     std::vector<const SystemButtonSeen*> at;
     for (const SystemButtonSeen& b : seen) {

@@ -1238,6 +1238,10 @@ public:
     // cutscene, a fight not begun and an order group's wait are never judged (as row 149's).
     static constexpr std::uint64_t kTakeoverWatchSteps = 600;
     static constexpr std::uint64_t kTakeoverStillSteps = 180;
+    // design-boss-takeover-stuck-0153 P3: once it left the animation it was handed over in, a hold it entered as ours
+    // within kTakeoverWatchSteps is judged this late (8 s), also past the watch's end: a knock-down or a wait its own
+    // AI chose lasts as long as in solo play, a real hang is still freed.
+    static constexpr std::uint64_t kTakeoverEnteredSteps = 480;
     // design-boss-softlocks-0144 P3 (ThroneWatch): our Black/White knuckle in 'Sit' this many frames with its partner
     // dead (Boss::throne_partner_dead) gets the brain verb its own brain sets when 'Sit' ends (Enemy_IronKnuckle.brain.root:
     // OneShotBSABrainVerbSetter BrainVerb 12), through the game's set (our caller's call: every copy follows); again
@@ -1447,7 +1451,9 @@ private:
         // fix-twinrova-watch-cuts-beam-0144: an attack its own AI started as ours since its take-over (Boss::attacking
         // off -> on while ours, the log's "attack starts"): its AI runs it, the take-over watch ends (StillWatch).
         bool takeover_alive = false;
-        // design-boss-takeover-stuck-0153 P0 (TakeoverProof, the 'take-over stuck' line only; nothing decides by them):
+        // design-boss-takeover-stuck-0153 P3: as ours it left the animation it was handed over in (takeover_animation).
+        bool takeover_left = false;
+        // design-boss-takeover-stuck-0153 P0 (TakeoverProof, the 'take-over stuck' line; takeover_animation: P3 too):
         // its last take-over's plan, how many of its own asks were made late, the animation it was handed over in, its
         // own AI's last brain ask as a copy and its old owner's brain verb then. own_brain_last: that ask, kept as a copy.
         TakeoverPlan takeover_plan = TakeoverPlan::none;
@@ -1589,6 +1595,9 @@ private:
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
     void CopyAsleep(Entry& e);  // build-enemy-copy-asleep-0145: a copy our game does not update: nothing asked (StepOne)
+    // design-boss-takeover-stuck-0153 P3: its take-over watch runs: within kTakeoverWatchSteps, or past them while a hold
+    // it entered as ours inside them goes on.
+    bool TakeoverWatched(const Entry& e) const;
     void StillWatch(Entry& e, const Boss& b, bool member_waits);  // P1c: the take-over and idle stuck watch (Publish)
     // design-boss-takeover-stuck-0153 P0: "; plan <name>, <n> late, ..." inside the stuck line's brackets (the reports'
     // tally leaves it out, problem_report.py fingerprint; short: a report keeps 300 characters of a line).

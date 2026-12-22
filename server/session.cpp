@@ -39,6 +39,12 @@ char ascii_lower(char ch) {
   return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch;
 }
 
+// Whether a rejoin's claim shows the token of a player whose newest is `token` and whose game may still hold `shown`.
+bool shows_token_of(const protocol::RejoinTokenBytes& claim, const protocol::RejoinTokenBytes& token,
+                    const std::optional<protocol::RejoinTokenBytes>& shown) {
+  return same_proof(claim, token) || (shown && same_proof(claim, *shown));
+}
+
 // Nicknames are compared without ASCII case, so "Link" and "link" clash.
 bool same_name(const std::string& a, const std::string& b) {
   return a.size() == b.size() &&
@@ -98,6 +104,17 @@ std::string version_note(std::uint16_t theirs, const std::string& host_release =
   }
   return "the game speaks protocol " + other + ", newer than this server's " + mine + host +
          ": run Update.bat in this kit (the host's)";
+}
+
+// The host's game id (docs/protocol.md, "Mods": coop / game, 16 lowercase hex digits), "" with none.
+std::string game_id_of(const std::vector<ModSetting>& settings) {
+  for (const ModSetting& s : settings) {
+    if (s.mod_id == kRaceModId && s.key == "game" && s.value.size() == 16 &&
+        s.value.find_first_not_of("0123456789abcdef") == std::string::npos) {
+      return s.value;
+    }
+  }
+  return {};
 }
 
 }  // namespace
@@ -364,13 +381,13 @@ void Session::on_join_proof(ConnectionId id, Connection& c, const JoinProof& pro
   // it (its rejoin token shown), the one its game still knows.
   std::string password = config_.join_password;
   bool right = proves(password);
-  std::optional<protocol::RejoinTokenBytes> old_token;
+  bool old_password = false;
   if (!right && c.rejoin_claim) {
     for (const OldPassword& o : old_passwords_) {
       if (same_proof(o.token, *c.rejoin_claim) && proves(o.password)) {
         right = true;
         password = o.password;
-        old_token = o.token;
+        old_password = true;
         break;
       }
     }
@@ -451,15 +468,11 @@ void Session::on_join_proof(ConnectionId id, Connection& c, const JoinProof& pro
   // (a same-network join knew no password: none is kept for its rejoin claim, so
   // the key never becomes an "old password" that works from anywhere)
   c.proved_password = same_network ? std::string() : password;
-  admit(id, c, hello, now_us, player_key);
-  if (old_token) {
-    // Back in with the old password: the token it showed is used up, its new
-    // one keeps that way back for the next drop.
+  admit(id, c, hello, now_us, player_key);   // (in: its new token keeps the old password too)
+  if (old_password) {
     ++stats_.rejoin_old_password;
     const auto it = connections_.find(id);
-    if (it != connections_.end() && it->second.state == State::joined) {  // (held or refused: the token stays)
-      forget_old_password(*old_token);
-      old_passwords_.push_back(OldPassword{it->second.rejoin_token, password});
+    if (it != connections_.end() && it->second.state == State::joined) {
       log("player " + std::to_string(it->second.number) +
           " rejoined with the join password from before the host changed it");
     }
@@ -587,12 +600,18 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   // A rejoin with its token: when its old connection was last heard (resync_rejoiner, after the snapshot).
   std::optional<std::uint64_t> away_since;
   std::optional<std::uint64_t> in_since;   // a rejoin that proved its old place: since when that player is in
+  std::uint32_t load_acked = 0;            // the last host load that old connection had
+  // The other token of that place: its game never got it, or shows a newer one. Forgotten once in.
+  std::optional<protocol::RejoinTokenBytes> unused_token;
   if (c.rejoin_claim) {
-    const auto gone = std::find_if(departed_.begin(), departed_.end(),
-                                   [&](const Departed& d) { return same_proof(d.token, *c.rejoin_claim); });
+    const auto gone = std::find_if(departed_.begin(), departed_.end(), [&](const Departed& d) {
+      return shows_token_of(*c.rejoin_claim, d.token, d.shown_token);
+    });
     if (gone != departed_.end()) {
+      unused_token = same_proof(*c.rejoin_claim, gone->token) ? gone->shown_token : gone->token;
       away_since = gone->last_heard;   // (forgotten once in: resync_rejoiner)
       in_since = gone->in_since;
+      load_acked = gone->load_acked;
     }
   }
   if (auto holder = holder_of(hello.nickname)) {
@@ -603,7 +622,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     }
     const bool quiet = config_.rejoin_stale_us != 0 && c.address && old.address == c.address &&
                        now_us - old.last_heard >= config_.rejoin_stale_us;
-    const bool token = c.rejoin_claim && same_proof(*c.rejoin_claim, old.rejoin_token);
+    const bool token = c.rejoin_claim && shows_token_of(*c.rejoin_claim, old.rejoin_token, old.shown_token);
     // A copied kit on another PC has the key too, so the address test stays; the same-PC twin (a second game with
     // the same coop.ini) shares key and address but is never quiet that long, while a restart takes far longer.
     const bool own_key = quiet && player_key && old.player_key == player_key && config_.rejoin_key_stale_us != 0 &&
@@ -615,7 +634,12 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
     }
     preferred = old.number;
     in_since = old.in_since;
-    if (token) away_since = old.last_heard;
+    if (token) {
+      // (half in: as long as before that rejoin, which gave its game nothing)
+      away_since = old.shown_token ? old.missing_since : old.last_heard;
+      load_acked = old.load_resent ? 0 : std::max(old.load_acked, old.missing_acked);
+      unused_token = same_proof(*c.rejoin_claim, old.rejoin_token) ? old.shown_token : old.rejoin_token;
+    }
     ++stats_.rejoined;
     if (!token) ++stats_.rejoined_by_key;
     log("player " + std::to_string(old.number) + " rejoins: " + old.nickname);
@@ -692,10 +716,15 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   // A game coming back to a restarted server (protocol 10): its old number
   // when free, so the numbers (colours, objects' owners) do not swap with
   // the order the games notice the restart in (stray, 2026-11-12).
+  // Its own kept seat first (design-player-left-hold-0153); never by that number or its name alone.
+  const std::uint8_t seat = take_seat(c, hello.nickname, player_key);
+  if (seat != 0) preferred = seat;
   if (preferred == 0 && hello.previous_number) preferred = *hello.previous_number;
 
   Welcome welcome;
   welcome.player_number = free_number(preferred);
+  end_seat_hold(welcome.player_number, now_us, "the game is full and a joiner needs it");
+  if (seat != 0 && seat != welcome.player_number) hv_send(hv_.leave(seat, now_us));  // (fewer places now)
   welcome.server_time_us = now_us;
   welcome.tick_rate = config_.tick_rate;
   for (const auto& entry : connections_) {
@@ -749,12 +778,21 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   }
 
   send(id, kChannelSession, welcome);
-  if (c.rejoin_claim) {   // (in: its old place's token is spent, the new one below)
-    std::erase_if(departed_, [&](const Departed& d) { return same_proof(d.token, *c.rejoin_claim); });
+  if (c.rejoin_claim) {   // (in: what its old place left is this connection's now)
+    std::erase_if(departed_, [&](const Departed& d) {
+      return shows_token_of(*c.rejoin_claim, d.token, d.shown_token);
+    });
+    c.missing_since = away_since.value_or(now_us);
+    c.missing_acked = load_acked;
   }
-  c.rejoin_claim.reset();
+  if (unused_token) forget_old_password(*unused_token);
+  c.shown_token = std::exchange(c.rejoin_claim, std::nullopt);   // (spent once its game has the new one: note_got_in)
   c.rejoin_token = random_nonce();
   send(id, kChannelSession, RejoinToken{c.rejoin_token});
+  // In with a password from before the host changed it: its new token keeps that way back for the next drop.
+  if (!c.proved_password.empty() && c.proved_password != config_.join_password) {
+    keep_old_password(c.rejoin_token, c.proved_password);
+  }
   // design-official-game-host-rows-0145: a server with no hosting game tells every game so, at once (before
   // DIFFICULTY and the rules below): the player the HOST number names holds no host's powers (hosts_rules). An
   // admin's page goes here too (rules|admin|no_host); push_bans then finds it sent.
@@ -773,7 +811,8 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   // Down but not out: told at join, on or off (a game starts with it off).
   send(id, kChannelSession, dbno_);
   // Heroes vs Villains: a Hero; the sides and the round, with the mode on.
-  hv_send(hv_.join(c.number, now_us));
+  // Back in its kept seat: the side and lives it had.
+  hv_send(seat == c.number ? hv_.back(c.number, now_us) : hv_.join(c.number, now_us));
   // The setup (design-hv-setup-menu-0144): a started one's stage, and the check with this player in.
   if (hv_.stage() == HvStage::started) {
     send(id, kChannelSession, hv_setup_message());
@@ -834,11 +873,15 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   // refused and answered, and a fresh joiner's first changes wait for its snapshot (count changes never wait).
   c.load_acked = 0;
   c.joined_us = now_us;
-  if (!c.parent) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
-  send_snapshot(id);
+  // fix-owed-counts-next-group-0152: after an emptied session a guest hears of the room, and gets the snapshot after it,
+  // once this host's game id says whether it is still the last session's room (judge_game).
+  c.room_wait = game_wait_ && host_ && !same_game(id, *host_);
+  if (!c.room_wait) send_room(id);
   // A host's load this rejoiner missed first (fix-rejoin-stale-save-0143 round 2): its FLAG_RESET comes before the
   // deaths below, so its game keeps them through that reset's clear (CoopBossBeaten::Record::MarkReset).
-  if (away_since) resync_rejoiner(id, c, *away_since);
+  // Not while its room waits (room_wait): that FLAG_RESET would come before its FLAG_LOAD and snapshot, numbered in a
+  // room judge_game may replace. The snapshot it gets then has the whole table.
+  if (away_since && !c.room_wait) resync_rejoiner(id, c, *away_since, load_acked);
   // G2: the dungeon bosses the group beat this session (after the snapshot: the joiner's flags first).
   for (const auto& [room, beaten] : boss_beaten_) {
     send(id, kChannelSession, beaten);
@@ -989,7 +1032,11 @@ std::string Session::client_label(const std::string& build_id) {
 void Session::on_player_message(ConnectionId id, Connection& c, std::uint8_t channel,
                                 Message& message, std::size_t bytes, std::uint64_t now_us) {
   const std::size_t raw_bytes = bytes;  // its size as it came (the rate's bytes may leave some out)
-  if (std::holds_alternative<Pong>(message)) return;  // our PING answered
+  if (std::holds_alternative<Pong>(message)) {  // our PING answered
+    c.pong_seen = true;
+    note_got_in(c);
+    return;
+  }
   if (std::holds_alternative<FlagSnapshot>(message)) bytes = 0;  // see bytes_per_second
   // The host's save: a few hundred KB at once, paced by the host's game (one
   // part a frame, its outbox capped, each guest answered once) and taken from
@@ -1072,6 +1119,8 @@ void Session::run_deferred(std::uint64_t now_us) {
 void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8_t channel, Message& message,
                                       std::uint64_t now_us, std::uint64_t received_us, bool scene_ok) {
   if (const auto* ping = std::get_if<Ping>(&message)) {
+    c.ping_seen = true;
+    note_got_in(c);
     send(id, kChannelSession, Pong{ping->sender_time_us, now_us});
     return;
   }
@@ -1697,20 +1746,48 @@ Difficulty Session::difficulty() const {
 
 // (Navi) New Game+: the host's level, told to everyone in the session at once.
 void Session::set_join_password(std::string password) {
-  // Each player in keeps the password its game knows, for its rejoin claim only.
+  // Each player keeps the password its game knows, for its rejoin claim only: those who dropped and may still be trying
+  // (a leave or a kick is not in departed_), then those in, so with too many the players in keep theirs.
+  const auto keep = [&](const auto& player, const protocol::RejoinTokenBytes& token) {
+    if (player.proved_password.empty() || player.proved_password == password) return;
+    if (player.shown_token) keep_old_password(*player.shown_token, player.proved_password);
+    keep_old_password(token, player.proved_password);
+  };
+  for (const Departed& d : departed_) keep(d, d.token);
   for (const auto& [id, c] : connections_) {
-    if (c.state != State::joined || c.parent || c.proved_password.empty() || c.proved_password == password) continue;
-    forget_old_password(c.rejoin_token);
-    old_passwords_.push_back(OldPassword{c.rejoin_token, c.proved_password});
+    if (c.state == State::joined && !c.parent) keep(c, c.rejoin_token);
   }
   // (an old password that is the session's again is no old one)
   std::erase_if(old_passwords_, [&](const OldPassword& o) { return o.password == password; });
-  while (old_passwords_.size() > kMaxOldPasswords) old_passwords_.erase(old_passwords_.begin());
   config_.join_password = std::move(password);
+}
+
+void Session::keep_old_password(const protocol::RejoinTokenBytes& token, const std::string& password) {
+  forget_old_password(token);
+  while (old_passwords_.size() >= kMaxOldPasswords) old_passwords_.erase(old_passwords_.begin());
+  old_passwords_.push_back(OldPassword{token, password});
+}
+
+void Session::note_got_in(Connection& c) {
+  if (!c.shown_token || !c.ping_seen || !c.pong_seen) return;
+  forget_old_password(*c.shown_token);
+  c.shown_token.reset();
 }
 
 void Session::forget_old_password(const protocol::RejoinTokenBytes& token) {
   std::erase_if(old_passwords_, [&](const OldPassword& o) { return same_proof(o.token, token); });
+}
+
+void Session::forget_dropped_passwords(const Connection& c, bool kicked) {
+  const std::string from = guess_key(c.address, c.source);
+  for (Departed& d : departed_) {
+    const bool same_key = c.player_key && d.player_key == c.player_key;
+    const bool same_place = !from.empty() && guess_key(d.address, d.source) == from;
+    if (!same_key && !(same_place && (kicked || same_name(d.nickname, c.nickname)))) continue;
+    d.proved_password.clear();
+    forget_old_password(d.token);
+    if (d.shown_token) forget_old_password(*d.shown_token);
+  }
 }
 
 void Session::set_ngplus(std::uint8_t level) {
@@ -1870,6 +1947,7 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
     log("player " + std::to_string(c.number) + " runs " + std::to_string(list->mods.size()) + " shared mods");
   } else {
     mod_settings_ = std::get<ModSettings>(message);
+    judge_game(game_id_of(mod_settings_->settings));
     // Race mode: on from the host's first "on" until the session empties. An "off" later does not bring
     // sharing back: what each game did alone is never pushed or pulled (docs/world.md, "Race mode").
     if (race_of(mod_settings_->settings).value_or(false) && !race_) {
@@ -2596,7 +2674,7 @@ void Session::on_host_reset(const std::vector<FlagEntry>& flags, std::uint32_t l
 // Round 2: the BOSS_ALIVE has the bosses the group beat since that load (boss_beaten_, told right after) as beaten:
 // the players in then took those deaths after it, so no rewind. A kept load (row 360: no FLAG_RESET, only the
 // host's save to every guest) is made up by the SAVE_ASK alone: the table is the group's anyway.
-void Session::resync_rejoiner(ConnectionId id, const Connection& c, std::uint64_t away_since) {
+void Session::resync_rejoiner(ConnectionId id, Connection& c, std::uint64_t away_since, std::uint32_t acked) {
   if (race_ || !host_ || *host_ == id || c.parent) return;
   const auto missed = [&](std::uint64_t at) { return at != 0 && at + kLoadMissedMarginUs >= away_since; };
   const bool reset = missed(last_host_load_us_);
@@ -2610,9 +2688,14 @@ void Session::resync_rejoiner(ConnectionId id, const Connection& c, std::uint64_
     return;
   }
   const std::uint8_t host = connections_.at(*host_).number;
+  // Its game said it has that load: only what came after the FLAG_RESET may be lost (the BOSS_ALIVE, the save).
+  const bool has_reset = acked >= load_seq_;
   std::vector<FlagEntry> table;
-  table.reserve(flags_.size());
-  for (const auto& entry : flags_) table.push_back(entry.second);
+  if (!has_reset) {
+    c.load_resent = true;
+    table.reserve(flags_.size());
+    for (const auto& entry : flags_) table.push_back(entry.second);
+  }
   for (std::size_t at = 0; at < table.size(); at += kMaxFlagEntries) {
     const auto end = table.begin() + static_cast<std::ptrdiff_t>(std::min(table.size(), at + kMaxFlagEntries));
     // The same number, no new one (no other game is fenced by it); its game acks it as it acks the join's.
@@ -2628,8 +2711,8 @@ void Session::resync_rejoiner(ConnectionId id, const Connection& c, std::uint64_
   send(*host_, kChannelSession, SaveAsk{c.number});
   ++stats_.save_asks;
   log("player " + std::to_string(c.number) + " rejoins after the host loaded a save: given that load (" +
-      std::to_string(table.size()) + " flags as FLAG_RESET" + (last_boss_alive_ ? ", BOSS_ALIVE" : "") +
-      ") and the host's save asked for it");
+      (has_reset ? std::string("its game has the FLAG_RESET") : std::to_string(table.size()) + " flags as FLAG_RESET") +
+      (last_boss_alive_ ? ", BOSS_ALIVE" : "") + ") and the host's save asked for it");
 }
 
 // A host's table, merged in part by part. A flag the server lacks is kept and
@@ -2659,6 +2742,44 @@ void Session::on_flag_snapshot(ConnectionId id, Connection& c, const FlagSnapsho
   if (!added.flags.empty()) send_to_others(id, kChannelProgress, added);
   if (!kept.flags.empty()) send(id, kChannelProgress, kept);
   if (part.part + 1 == part.part_count) host_table_in_ = true;
+}
+
+void Session::send_room(ConnectionId id) {
+  if (!connections_.at(id).parent) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
+  send_snapshot(id);
+}
+
+// fix-owed-counts-next-group-0152 (docs/protocol.md, "Counts"): the room outlives an emptied session, so that a group
+// dropped all at once finds its owed count changes still good. The next group on the same server must not get them: the
+// first host's game id tells the two apart. No id (an older host, or none in time): the room is kept.
+void Session::judge_game(const std::string& game) {
+  if (std::exchange(game_wait_, false)) {
+    if (!game.empty() && game != last_game_) new_room();
+    if (game.empty()) last_game_.clear();
+    for (auto& [id, c] : connections_) {
+      if (std::exchange(c.room_wait, false)) send_room(id);
+    }
+  }
+  if (!game.empty()) last_game_ = game;
+}
+
+// Everything numbered by the room goes with it, as one: a load number, a fence or a settled change of the last group
+// means nothing to this one.
+void Session::new_room() {
+  const std::uint32_t old = room_id_;
+  while (room_id_ == old || room_id_ == 0) room_id_ = protocol::os_random_u32();
+  load_seq_ = 0;
+  reset_fence_.clear();
+  reset_fence_logged_.clear();
+  reset_fence_timeout_logged_.clear();
+  count_seen_.clear();
+  count_order_.clear();
+  for (auto& [id, c] : connections_) {
+    c.load_acked = 0;
+    // The host heard of the old room at its join; the guests hear of the new one after this (judge_game).
+    if (host_ == id) send(id, kChannelProgress, FlagLoad{room_id_, load_seq_});
+  }
+  log("another game than the last session's: a new room, nothing owed to the last one is taken");
 }
 
 void Session::set_host(std::optional<ConnectionId> id) {
@@ -2727,7 +2848,7 @@ void Session::on_flag_delta(ConnectionId id, Connection& c, FlagDelta delta) {
     answer();
     return;
   }
-  if (!host_table_in_) {
+  if (!host_table_in_ || c.room_wait) {
     ++stats_.count_early;
     return;
   }
@@ -3500,10 +3621,15 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
       // it takes the way back below (the stunner gets the boss, where the stun already is).
       // design-boss-sync-plus-0151 E1: a steered boss keeps its one fight owner for a stun with no record too
       // (boss_steered_stun_stays): the stun hand-over is off for it; leave/pause/down/death hand-overs are kept.
+      // design-boss-takeover-stuck-0153 P1: so does every other boss once its fight began under one owner
+      // (boss_one_owner, one_owner_fight as the last tick left it). Before that the first pick may still move it.
       const TurnRule row = turn_rule(root->actor, config_.boss_turn_us, config_.boss_turn_table);
       if ((config_.boss_stun_to_owner && d.hit_record) || row.stun_stays ||
-          (config_.boss_steered_stun_stays && row.steered)) {
-        if (!d.hit_record) ++stats_.boss_stun_kept_unreplayed;
+          (config_.boss_steered_stun_stays && (row.steered || begun_fight(*root)))) {
+        if (!d.hit_record) {
+          ++stats_.boss_stun_kept_unreplayed;
+          ++f.kept_unreplayed;
+        }
         ++f.kept_one_owner;
         ++stats_.boss_stun_kept;
         root->stun_retry.reset();
@@ -4193,6 +4319,8 @@ bool Session::one_owner_fight(Object& o, ConnectionId owner, std::uint64_t now_u
   return o.one_owner_fight != 0;
 }
 
+bool Session::begun_fight(const Object& root) const { return config_.boss_one_owner && root.one_owner_fight != 0; }
+
 bool Session::unfit_owner(const Connection& c, std::uint64_t now_us) const {
   if (c.status & status::loading) return true;
   // Downed (or out): its enemies go to a player still up, whose game's AI
@@ -4545,6 +4673,11 @@ bool Session::retry_boss_stun(const ObjectId& oid, Object& o, std::uint64_t now_
     o.stun_retry.reset();
     return false;
   }
+  // design-boss-takeover-stuck-0153 P1: its fight began since: it stays with its owner, as a stun said now would.
+  if (config_.boss_steered_stun_stays && begun_fight(o)) {
+    o.stun_retry.reset();
+    return false;
+  }
   if (o.stun_since != 0) {  // the owner's boss is in a stun too (its replay of the stun, or a stun of its own)
     ++f.again_met;
     f.changed = true;
@@ -4633,7 +4766,9 @@ void Session::log_boss_fight(Object& o, std::uint64_t now_us, bool end) {
       ", stunner unfit " + std::to_string(f.refused_unfit) + ", finish " + std::to_string(f.refused_finish) +
       "; refused stuns asked again: given " + std::to_string(f.again_given) + ", owner stunned too " +
       std::to_string(f.again_met) + ", lapsed " + std::to_string(f.again_lapsed) + "; kept with the owner " +
-      std::to_string(f.kept_one_owner) + (end ? " (its end)" : "") +
+      std::to_string(f.kept_one_owner) +
+      (f.kept_unreplayed != 0 ? " (no hit record, lost " + std::to_string(f.kept_unreplayed) + ")" : std::string()) +
+      (end ? " (its end)" : "") +
       (config_.boss_one_owner ? "; one owner: hand-overs " + std::to_string(changes) + " (unfit " +
                                     std::to_string(f.unfit) + ", gone " + std::to_string(f.gone) + ", stun " +
                                     std::to_string(f.stun) + ", turns " + std::to_string(f.turn) + ")"
@@ -6899,16 +7034,17 @@ void Session::count_version_refusals(std::uint64_t now_us, bool all) {
   }
 }
 
-void Session::disconnected(ConnectionId id, std::uint64_t now_us, const std::string& link) {
+void Session::disconnected(ConnectionId id, std::uint64_t now_us, const std::string& link, bool drop) {
   auto it = connections_.find(id);
   if (it == connections_.end()) return;
   const std::uint64_t quiet_ms = (now_us - it->second.last_heard) / 1000;
   bool silent = now_us - it->second.last_heard >= config_.silence_timeout_us / 2;
   std::string why = silent ? "timed out: the connection was lost, nothing from it for "
+                    : drop ? "dropped, last packet "
                            : "the connection closed, last packet ";
   why += std::to_string(quiet_ms) + " ms" + (silent ? "" : " ago");
   if (!link.empty()) why += "; " + link;
-  remove_player(id, silent ? LeaveReason::timed_out : LeaveReason::left, now_us, why);
+  remove_player(id, silent || drop ? LeaveReason::timed_out : LeaveReason::left, now_us, why);
 }
 
 void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t now_us,
@@ -6935,7 +7071,11 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   for (auto& [boss, ledger] : boss_ledger_) ledger.players.erase(c.number);
   // Left or kicked: no way back with an old password (the host may have changed
   // it to keep that player out). A lost connection keeps it, for its rejoin.
-  if (c.state == State::joined && !c.parent && reason != LeaveReason::timed_out) forget_old_password(c.rejoin_token);
+  if (c.state == State::joined && !c.parent && reason != LeaveReason::timed_out) {
+    forget_old_password(c.rejoin_token);
+    if (c.shown_token) forget_old_password(*c.shown_token);
+    forget_dropped_passwords(c, reason == LeaveReason::kicked);
+  }
   if (c.state == State::held) {
     // Host approval: it stopped waiting; the host's question is over.
     knock_over(c);
@@ -6944,16 +7084,37 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   }
   if (c.state != State::joined) return;
   // A lost connection may come back with its token: when it was last heard, for a host's load it may miss meanwhile.
+  // Its seat waits for it too (design-player-left-hold-0153); all it had in the world is handed on below at once.
+  bool seat_kept = false;
   if (!c.parent && reason == LeaveReason::timed_out) {
     std::erase_if(departed_, [&](const Departed& d) { return same_proof(d.token, c.rejoin_token); });
-    if (departed_.size() >= kMaxDeparted) departed_.erase(departed_.begin());
-    departed_.push_back(Departed{c.rejoin_token, c.last_heard, c.in_since});
+    if (departed_.size() >= kMaxDeparted) {
+      end_seat_hold(departed_.front().number, now_us, "too many dropped players");
+      departed_.erase(departed_.begin());
+    }
+    Departed gone;
+    gone.token = c.rejoin_token;
+    gone.shown_token = c.shown_token;
+    gone.proved_password = c.proved_password;
+    gone.last_heard = c.shown_token ? c.missing_since : c.last_heard;
+    gone.in_since = c.in_since;
+    gone.load_acked = c.load_resent ? 0 : std::max(c.load_acked, c.missing_acked);
+    gone.nickname = c.nickname;
+    gone.player_key = c.player_key;
+    gone.address = c.address;
+    gone.source = c.source;
+    if (config_.seat_hold_us != 0) {
+      seat_kept = true;
+      gone.number = c.number;
+      gone.until = now_us + config_.seat_hold_us;
+    }
+    departed_.push_back(std::move(gone));
   }
   const bool was_host = host_ == id;
   // A local player's own game knows it left (it asked, or it left itself).
   send_to_others(game, kChannelSession, PlayerLeft{c.number, reason});
   // Heroes vs Villains: its possession released (the owner lock goes before its objects are handed on).
-  hv_send(hv_.leave(c.number, now_us));
+  hv_send(seat_kept ? hv_.away(c.number, now_us) : hv_.leave(c.number, now_us));
   hv_recheck(now_us);
   // After PLAYER_LEFT, so the others learn the owner left before the new
   // owner is announced; the leaver is out of connections_ by now.
@@ -7022,6 +7183,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     last_host_load_us_ = 0;
     last_host_save_us_ = 0;
     last_boss_alive_.reset();
+    game_wait_ = !last_game_.empty();   // (the room is kept for the same playthrough only: judge_game)
   } else if (host_ == id) {
     // The remaining player in the session longest takes over. Everyone is
     // told on the progress channel, so the new host learns it hosts before
@@ -7037,6 +7199,8 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     set_host(next);
     const std::uint8_t number = connections_.at(*host_).number;
     send_to_others(id, kChannelProgress, Host{number});
+    // (it hosts only once it has the room, and names its game after that)
+    if (std::exchange(connections_.at(*host_).room_wait, false)) send_room(*host_);
     log("player " + std::to_string(number) + " hosts now");
   }
   // Host approval: the host who was asked left, so nobody answers them.
@@ -7086,6 +7250,10 @@ void Session::forgive_stood_still(std::uint64_t now_us, std::uint64_t stood_stil
     c.last_heard = std::min(now_us, c.last_heard + stood_still_us);
     if (was_silent && now_us - c.last_heard < limit) ++kept;
   }
+  // Nor is it a dropped player's: no rejoin could get in, so its seat waits that much longer.
+  for (Departed& d : departed_) {
+    if (d.number != 0) d.until = std::min(d.until + stood_still_us, now_us + config_.seat_hold_us);
+  }
   log("the server's round came " + std::to_string(stood_still_us / 1000) +
       " ms late (its thread stood still: a long load or a busy PC); every player's waiting packets were read before "
       "any time-out: " + std::to_string(transport_kept) + " kept by the transport, " + std::to_string(kept) +
@@ -7111,6 +7279,11 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
     }
     if (!back) steam_orders_.push_back(SteamOrder{false, it->first});
     it = steam_holds_.erase(it);
+  }
+  if (game_wait_ && std::any_of(connections_.begin(), connections_.end(), [&](const auto& e) {
+        return e.second.room_wait && now_us - e.second.joined_us >= kRoomWaitUs;
+      })) {
+    judge_game({});   // the host's settings never came
   }
   run_deferred(now_us);  // reliable messages that waited for their sender's rate
   run_held_mod_data(now_us);  // MOD_DATA changes that waited for their sender's budget
@@ -7201,6 +7374,7 @@ void Session::tick(std::uint64_t now_us, std::uint64_t stood_still_us, std::size
                   "timed out: nothing heard for " + std::to_string(quiet_ms) + " ms");
   }
   end_owner_hold(now_us);
+  end_seat_holds(now_us);
   if (now_us - ownership_checked_at_ >= config_.ownership_check_us) {
     ownership_checked_at_ = now_us;
     run_ownership(now_us);
@@ -7380,6 +7554,7 @@ void Session::local_join(ConnectionId id, Connection& c, const LocalJoin& j, std
     local.parent = id;
     local.seat = j.seat;
     local.number = free_number();
+    end_seat_hold(local.number, now_us, "the game is full and a split-screen player needs it");
     local.nickname = j.nickname;
     local.address = c.address;
     local.connected_at = local.last_heard = local.last_ping = local.active_at = now_us;
@@ -7474,11 +7649,51 @@ std::uint8_t Session::free_number(std::uint8_t preferred) const {
       return entry.second.state == State::joined && entry.second.number == n;
     });
   };
-  if (preferred >= 1 && preferred <= max_players() && !used(preferred)) return preferred;
-  for (std::uint8_t n = 1; n <= max_players(); ++n) {
-    if (!used(n)) return n;
+  if (preferred >= 1 && preferred <= max_players() && !used(preferred) && !seat_held(preferred)) return preferred;
+  for (const bool held : {false, true}) {
+    for (std::uint8_t n = 1; n <= max_players(); ++n) {
+      if (!used(n) && seat_held(n) == held) return n;
+    }
   }
   return 0;  // unreachable: on_hello refuses a full session first
+}
+
+bool Session::seat_held(std::uint8_t number) const {
+  return number != 0 &&
+         std::any_of(departed_.begin(), departed_.end(), [&](const Departed& d) { return d.number == number; });
+}
+
+std::uint8_t Session::take_seat(const Connection& c, const std::string& nickname,
+                                const std::optional<PlayerKey>& player_key) {
+  auto mine = departed_.end();
+  if (c.rejoin_claim) {
+    mine = std::find_if(departed_.begin(), departed_.end(), [&](const Departed& d) {
+      return d.number != 0 && shows_token_of(*c.rejoin_claim, d.token, d.shown_token);
+    });
+  }
+  if (mine == departed_.end() && player_key && c.address && config_.rejoin_key_stale_us != 0) {
+    mine = std::find_if(departed_.begin(), departed_.end(), [&](const Departed& d) {
+      return d.number != 0 && same_name(d.nickname, nickname) && d.player_key == player_key && d.address == c.address;
+    });
+  }
+  return mine == departed_.end() ? std::uint8_t{0} : std::exchange(mine->number, std::uint8_t{0});
+}
+
+void Session::end_seat_hold(std::uint8_t number, std::uint64_t now_us, const char* why) {
+  if (!seat_held(number)) return;
+  for (Departed& d : departed_) {
+    if (d.number == number) d.number = 0;
+  }
+  log("player " + std::to_string(number) + "'s seat is free again: " + why);
+  hv_send(hv_.leave(number, now_us));
+}
+
+void Session::end_seat_holds(std::uint64_t now_us) {
+  std::vector<std::uint8_t> over;
+  for (const Departed& d : departed_) {
+    if (d.number != 0 && now_us >= d.until) over.push_back(d.number);
+  }
+  for (const std::uint8_t number : over) end_seat_hold(number, now_us, "not back in time");
 }
 
 bool Session::race_held(const Message& m) {
