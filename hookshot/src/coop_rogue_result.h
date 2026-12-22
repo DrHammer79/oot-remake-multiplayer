@@ -8,9 +8,12 @@
 // over/result, from core's run end), only after the pick screen and the HUD are unloaded, and only while the game's own
 // Game Over is not up; it shows:
 //   T_Text_00:            "Wave 7   Time 12:34   Defeated 85   Level 6"
-//   T_RogueResult_00..03: one line per player, "Saria: 5 picks" (up to 4), T_RogueResult_04: "+2 more".
-// A closes it (every other button and both sticks are held from Link while it is up; every button down at the close,
-// the A that closed it too, is held until let go); then it is unloaded and my picks value (MOD_DATA coop/rogue) is cleared. The run leaving
+//   T_RogueResult_00..03: one line per player, "Saria: 5 picks" (from 5 players on 3 of them and "+2 more"),
+//   T_RogueResult_04:     what to press (design-trial-run-pages-0153): "A: Again   B: Back" for who owns the run, "The host
+//                         chooses Again or Back.   A: Close   B: Back" for a guest.
+// The owner's card stays until the run leaves over/result (his choice does that). A guest's A closes it, his B closes it
+// and takes him home (every other button and both sticks are held from Link while it is up; every button down at the close,
+// the one that closed it too, is held until let go); then it is unloaded and my picks value (MOD_DATA coop/rogue) is cleared. The run leaving
 // over/result closes it too.
 #pragma once
 
@@ -29,7 +32,7 @@ namespace CoopRogueResult {
 inline constexpr const char* kScreen = "CoopRogueResult_00";
 inline constexpr const char* kOwnPane = "T_RogueResult_00";   // only our layout has it (how the screen is found)
 inline constexpr const char* kTextPane = "T_Text_00";
-inline constexpr int kLines = 5;                              // rogue_ui.RESULT_LINES: 4 players and "+N more"
+inline constexpr int kLines = 5;                              // rogue_ui.RESULT_LINES: the players' and the action line
 inline constexpr int kPlayers = kLines - 1;
 // A line's width in CoopNativeUi::Width units: the box is 2600 wide at the font's size 54 (48 em), less a margin.
 inline constexpr std::size_t kLineWidth = 4400;
@@ -43,10 +46,21 @@ struct Player {
 struct Words {   // (the glue gives them through CoopI18n::Tr)
     std::string wave = "Wave", time = "Time", defeated = "Defeated", level = "Level", picks = "picks",
                 more = "more";
+    std::string again = "A: Again", back = "B: Back", close = "A: Close", host = "The host chooses Again or Back.";
 };
-// [the run line, kLines player lines] (pure, tested). A name too wide is cut to fit.
+// What this player can do on the card. chooser: his game owns the run (solo, host): Again or Back, once the run's state is
+// result (ready; not in the seconds of 'over'); no Again for an owner its session names a guest (as the menu's page has
+// it). guest: the host chooses; orphan: the owner is gone, nobody does.
+enum class Role : std::uint8_t { chooser, guest, orphan };
+struct Action {
+    Role role = Role::guest;
+    bool ready = false;
+    bool again = true;
+};
+std::string ActionLine(const Words& words, const Action& action);
+// [the run line, kPlayers player lines, the action line] (pure, tested). A name too wide is cut to fit.
 std::vector<std::string> TextsFor(const CoopRogue::RunInfo& run, const std::vector<Player>& players,
-                                  const Words& words);
+                                  const Words& words, const Action& action);
 
 // fix-trial-party-pause-and-card-0153: who is on the card. The session's players are not the run's: one who never came
 // to the arena has no line. Each watch while the run is played (countdown to over) reads every other player's trial_me
@@ -67,25 +81,30 @@ bool OnCard(const InRun& in_run, std::uint8_t number, int picks);
 bool Want(bool over, CoopRogueScreens::State result, CoopRogueScreens::State pick, CoopRogueScreens::State hud,
           bool game_over);
 
-// The card's pad (pure): while open every button and both sticks are held; A (pressed after the card opened) closes
-// it. Every button down when it closes (by that A, or by Close() from outside under a hold) stays held until that
+// The card's pad (pure): while open every button and both sticks are held; A and B (pressed after the card opened) do
+// what the action line says: a guest's A closes it, his B closes it and asks to leave; the owner's A / B ask for Again /
+// Back and leave the card open (TakeChoice: the glue asks the module, which may refuse). Every button down when it closes (by that press, or by Close() from outside under a hold) stays held until that
 // button is let go (fix-form-held-rearm-0144 F1, the pick screen's rule coop_rogue_pick.h held_after_): a B / Y / X /
 // ZR / stick press held over the close is no new press for the forms or Link. Never opened: the pad as it came.
-// fix-trial-pick-press-guard-0153: an A pressed within the pick's guard (kGuardMs) of the card opening does not close it,
-// also when held past the guard's end (everybody is still pressing as the run ends).
-inline constexpr std::uint64_t kPadA = 1ull << 0;
+// fix-trial-pick-press-guard-0153: a press within the pick's guard (kGuardMs) of the card opening does nothing, also when
+// held past the guard's end (everybody is still pressing as the run ends); nor does the owner's before the result.
+inline constexpr std::uint64_t kPadA = CoopRoguePick::kPadA, kPadB = CoopRoguePick::kPadB;
+enum class Choice : std::uint8_t { none, again, back, leave };
 class Pad {
 public:
-    void Open(std::uint64_t now_ms) {
+    void Open(std::uint64_t now_ms, const Action& action = {}) {
         open_ = true;
+        action_ = action;
+        choice_ = Choice::none;
         ready_ms_ = now_ms + CoopRoguePick::kGuardMs;
-        armed_ = false;
+        armed_ = 0;
         down_ = 0;
     }
     void Close() {
         if (open_) held_after_ = down_;   // (closed from outside under a hold: that hold stays ours too)
         open_ = false;
     }
+    void SetAction(const Action& action) { action_ = action; }   // (each frame: over -> result, the owner gone)
     bool IsOpen() const { return open_; }
     bool Holding() const { return held_after_ != 0; }   // (a button down at the close not let go yet)
     // `raw` (owner-trial-pick-while-downed-0152): the buttons as the player holds them when `buttons` were cut down
@@ -97,10 +116,18 @@ public:
         closed_ = false;
         return c;
     }
+    Choice TakeChoice() {
+        const Choice c = choice_;
+        choice_ = Choice::none;
+        return c;
+    }
 
 private:
-    bool open_ = false, armed_ = false, closed_ = false;
-    std::uint64_t ready_ms_ = 0;     // the guard's end: an A pressed from here on closes
+    bool open_ = false, closed_ = false;
+    std::uint64_t armed_ = 0;        // of A and B: up since the card could act, so its next press counts
+    Action action_{};
+    Choice choice_ = Choice::none;
+    std::uint64_t ready_ms_ = 0;     // the guard's end: a press from here on counts
     std::uint64_t held_after_ = 0;   // down at the close: kept from Link until let go, each button by itself
     std::uint64_t down_ = 0;         // down at the open card's last read (Close() from outside)
 };
