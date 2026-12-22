@@ -8522,7 +8522,7 @@ private:
         ReaderGuest guest(r);
         s.hit_ours = CoopProjectiles::HitIsOurs(attacker, our_link_, CoopProjectiles::TheOwnShots(), CoopEvery::NowUs(),
                                                 SlotZeroPiece(guest, our_link_));
-        s.stun_cause = StunCauseOf(attacker, *s.hit_ours, s.hit_record);
+        s.stun_cause = StunCauseOf(r, attacker, *s.hit_ours, s.hit_record);
         // design-form-attack A1 step 4d (appendix D2, gate F2): a hit whose attacker is our form is our hit, as the
         // sword's (kill credit, the copy's drop beside another player's blast, a zero-damage hit replayed).
         if (!*s.hit_ours && IsOurForm(guest, attacker)) {
@@ -8537,8 +8537,10 @@ private:
         return *life;
     }
     // fix-boss-guest-stun-0152: the item of our own hit (a DamageCause; 0: not known): the shot or blast it names, else
-    // the boomerang's and the nut's kind words; our Link named: his newest arrow (its element), or the hookshot out now.
-    static std::uint8_t StunCauseOf(u64 attacker, bool ours, const std::optional<coop::protocol::HitRecord>& record) {
+    // the boomerang's and the nut's kind words; our Link named: his newest arrow (its element), the hookshot out now, or
+    // the hammer in his hand (the attacker is our Link or that piece: HitIsOurs).
+    std::uint8_t StunCauseOf(Reader& r, u64 attacker, bool ours,
+                             const std::optional<coop::protocol::HitRecord>& record) const {
         if (!ours) return 0;
         const std::uint64_t now_us = CoopEvery::NowUs();
         const auto& shots = CoopProjectiles::TheOwnShots();
@@ -8551,8 +8553,10 @@ private:
             return shot && shot->cause != 0 ? shot->cause : *word;
         }
         constexpr auto kHook = static_cast<std::uint8_t>(coop::protocol::DamageCause::hookshot);
-        const bool blade = (strength & 0xff) == CoopRogueItems::kStrikeBlade;
-        return !blade && shots.NewestOf(kHook, now_us, CoopPvpNative::kHookOutUs) ? kHook : std::uint8_t{0};
+        const bool hook_out = shots.NewestOf(kHook, now_us, CoopPvpNative::kHookOutUs).has_value();
+        ReaderGuest guest(r);
+        const u64 piece = SlotZeroPiece(guest, our_link_);
+        return CoopStunStart::CauseOfHeld(strength, hook_out, piece != 0 ? r.Name(piece) : std::string());
     }
     // The incoming hit record its Life component holds (+0x240, 38 words), with the attacker pointer and the
     // present flag cleared: those are this game's own, the receiver puts its own in (CoopHitReplay::Write).

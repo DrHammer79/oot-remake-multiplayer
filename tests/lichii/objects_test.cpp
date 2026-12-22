@@ -13178,6 +13178,28 @@ TEST_CASE("objects: fix-boss-guest-stun-0152: a stun's DAMAGE names its item") {
     CHECK(damage[0].cause == static_cast<std::uint8_t>(proto::DamageCause::boomerang));
 }
 
+TEST_CASE("objects: fix-boss-guest-stun-0152: our Link's hit no shot names is the hookshot out, else the held hammer") {
+    using C = proto::DamageCause;
+    struct Row {
+        std::uint32_t strength;
+        bool hook_out;
+        const char* piece;
+        C cause;
+    };
+    for (const Row& row : {Row{0x03010102, false, "Weapon_Hammer", C::hammer},
+                           Row{0x03010100, false, "Weapon_Hammer", C::hammer},
+                           Row{0x03010100, true, "Weapon_Hammer", C::hookshot},
+                           Row{0x03010100, true, "", C::hookshot},
+                           Row{0x03010102, true, "Weapon_Sword_Master", C::unknown},
+                           Row{0x03010100, false, "Weapon_Sword_Master", C::unknown},
+                           Row{0x03010100, false, "", C::unknown}}) {
+        CAPTURE(row.strength);
+        CAPTURE(row.hook_out);
+        CAPTURE(row.piece);
+        CHECK(CoopStunStart::CauseOfHeld(row.strength, row.hook_out, row.piece) == static_cast<std::uint8_t>(row.cause));
+    }
+}
+
 TEST_CASE("objects: fix-boss-guest-stun-0152: the owner starts the item's condition once, for two players' stuns too") {
     using C = proto::DamageCause;
     struct Row {
@@ -13191,6 +13213,7 @@ TEST_CASE("objects: fix-boss-guest-stun-0152: the owner starts the item's condit
     for (const Row& row : {Row{"Enemy_MiddleBoss_BigOcto", C::boomerang, false, "", 7, false},
                            Row{"Enemy_MiddleBoss_BigOcto", C::unknown, true, "", 7, false},
                            Row{"Enemy_MiddleBoss_GerudoThief", C::hookshot, false, "", 8, false},
+                           Row{"Enemy_MiddleBoss_GerudoThief", C::hammer, false, "", 9, false},
                            Row{"Enemy_DungeonBoss_Gohma", C::nut, false, "", 6, false},
                            Row{"Enemy_DungeonBoss_Gohma", C::seed, false, "", std::nullopt, false},
                            Row{"Enemy_DungeonBoss_Dodongo", C::bomb, false, "Inhale_Loop", std::nullopt, true},
