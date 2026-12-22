@@ -45,9 +45,7 @@ inline constexpr std::uint64_t kOpenerMs = 1500;  // a hit this long before the 
 inline constexpr std::uint64_t kSettleMs = 500;   // with no `opener`: a hit counts from this long after the down began
 inline constexpr std::uint64_t kLateMs = 1000;    // another player's hit still counts this long after the down
 inline constexpr std::uint64_t kFitKeepMs = 3000;  // who is up was not said this long: nobody is waited for
-// He must never become unkillable (a player who stands idle, a hit no game reads as that player's): an opening that
-// came again this often with nobody new hitting is over.
-inline constexpr unsigned kMaxStale = 4;
+// No time and no number of tries lets a player off who is up in the room (asked for: no idle rule, the host kicks).
 
 // How many of `group` players must hit: half, rounded up; all of them at the last opening.
 unsigned Need(unsigned group, bool last);
@@ -94,9 +92,6 @@ private:
         bool last = false;
         bool down = false;
         bool again = false;
-        unsigned stale = 0;           // downs in a row in which nobody new hit
-        std::uint16_t ever = 0;       // who hit at this opening in any of its downs
-        std::uint16_t down_ever = 0;  // `ever` when this down began
         std::uint64_t began_ms = 0;   // when this down began
         bool ours = false;
         bool on = false;

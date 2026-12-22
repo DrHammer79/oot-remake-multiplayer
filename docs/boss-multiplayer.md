@@ -192,8 +192,11 @@ except the split shots below.
       hit; nobody can hit for someone else. Once everyone has hit at the last opening, any hit may end the fight.
     - The game's own banner says "King Dodongo: 1/2", and "(everyone must hit)" at the last one.
     - Who is down, away, gone or kicked is not waited for; who comes in during a down counts from the next one on.
-    - He cannot become unkillable: an opening that came again four times with nobody new hitting is over. (Where all
-      must hit in the same down this never helps players who can all hit, only past one who never does.)
+    - Nobody who is up in the room is let off, however long it takes (asked for: no idle rule). The host kicks an idle
+      player, who then no longer counts.
+    - His owner counts (`DAMAGE` says who hit, 0 for a stun) and sends the count in component 48, so a new owner goes on
+      with it. The limit per down stays the one place that cuts life; the counter only tells it whether enough have hit.
+    - Alone, with co-op idle or with the option off nothing of this runs. Not proven in game yet.
   - **Koume and Kotake** (`coop_boss_sisters_hold.h`): they have no openings, only a beam sent back hurts them. No
     sister falls before half of the players up in the room (rounded up) have each sent a beam back. Until the first
     falls a beam at either counts; then the count starts again for the last one.
@@ -204,9 +207,6 @@ except the split shots below.
     - Who is down, away or gone is not waited for. An idle player is: the host
       kicks (asked for: no idle rule).
     - Alone, or with the option for multiplayer fights off, nothing of this runs. Not proven in game yet.
-    - His owner counts (`DAMAGE` says who hit, 0 for a stun) and sends the count in component 48, so a new owner goes on
-      with it. The limit per down stays the one place that cuts life; the counter only tells it whether enough have hit.
-    - Alone, with co-op idle or with the option off nothing of this runs. Not proven in game yet.
   - **On or off:** `CoopBossDown::TheFights()` says for each fight, read once at its start, whether it has the
     multiplayer changes (this limit, the random target of the balls, the final volley at everyone; Ganondorf's too).
     Off: the ball goes back at whoever returned it, no return is held and a down has no limit. The session's option

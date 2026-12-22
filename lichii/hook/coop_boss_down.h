@@ -71,6 +71,7 @@ public:
         bool passed = false;  // a final volley was completed (Rally::Passed)
         bool again = false;   // too few players hit in the last down: this one is it again (CoopBossGroup::Counter)
         bool reaction = false;  // he plays a hit reaction: a down under way goes on, none starts
+        bool too_few = false;   // not enough players have hit at this opening: his floor stays between two downs too
     };
     // The object walk, each time. True: a down that could kill him is over and he lives: a new final volley is due.
     bool See(std::string_view boss, const Look& look, std::uint64_t now_ms);

@@ -12972,8 +12972,9 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             look.down = s.animation && IsStunAnimation(s.animation->name);
             look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
             look.reaction = s.animation && CoopBossDown::IsHitReaction(s.animation->name);
+            look.too_few = !CoopBossGroup::TheCounter().Enough(s.name, now_ms);
             look.others = has_rally ? changes && rally.OthersUp(s.name, now_ms)
-                                    : CoopBossDown::RestChanges(s.name, look.down) &&
+                                    : CoopBossDown::RestChanges(s.name, look.down || look.too_few) &&
                                           CoopBossDown::AnotherUpNear(s.position);
             look.ball = rally.Target(s.name, now_ms).has_value();
             look.passed = rally.Passed(s.name);

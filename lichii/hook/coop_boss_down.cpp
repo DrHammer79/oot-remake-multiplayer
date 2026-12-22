@@ -83,7 +83,7 @@ bool Budget::See(std::string_view boss, const Look& look, std::uint64_t now_ms) 
         s.others = s.down ? s.others || look.others : look.others;
     }
     s.ours = look.ours;
-    const bool limited = s.began && s.ours && s.others && look.life > 0;
+    const bool limited = (s.began || (look.too_few && s.start > 0)) && s.ours && s.others && look.life > 0;
     std::uint64_t was = guarded_.load(std::memory_order_relaxed);
     if (limited) {
         guarded_.store(s.actor, std::memory_order_release);
