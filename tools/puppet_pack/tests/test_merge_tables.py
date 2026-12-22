@@ -3379,6 +3379,44 @@ class MergeMembersTest(unittest.TestCase):
         want2[48 + 12:48 + 16] = struct.pack("<f", 3.0)
         self.assertEqual(mt.carry_in_place(game2, bytes(mod2), target2), bytes(want2))
 
+    def test_carry_in_place_never_writes_a_moved_offset_back(self):
+        # (review of the first fix: a run over an offset target has moved wrote the game's own value back)
+        def layout(at, a=1, b=2, size=0x400):
+            return (b"head of a pane, once in it".ljust(32, b"-") + struct.pack("<QQQ", a, at, b)
+                    + b"tail of a pane, once in it".ljust(32, b"+")).ljust(size, b".")
+        game = layout(0x200)
+        grown = layout(0x240, size=0x440)
+        self.assertEqual(mt.carry_in_place(game, layout(0x200, 5, 6), grown), layout(0x240, 5, 6, 0x440))
+        self.assertIsNone(mt.carry_in_place(game, layout(0x210), grown))         # (the moved offset itself changed)
+        self.assertIsNone(mt.carry_in_place(game, layout(0x210, 5, 6), grown))   # (... inside a longer run)
+        self.assertIsNone(mt.carry_in_place(game, layout(0x210), layout(0x200, size=0x440)))   # (may have moved)
+        self.assertEqual(mt.carry_in_place(game, layout(0x210), game[:-1] + b"!"),
+                         layout(0x210)[:-1] + b"!")   # (same size: nothing moved)
+
+    def test_the_stamp_says_whether_our_tabs_are_in_the_strip(self):
+        # (the game holds its Characters page only by this line: coop_rando.cpp LayoutsWithOurs)
+        from unittest import mock
+        rel, strip = mt.pause_menu.COMMON_ARCHIVE, mt.pause_menu.OVERLAY_LAYOUT
+        with mock.patch.object(mt.pause_menu, "has_tabs", lambda d: d.endswith(b"+tabs")):
+            self.assertEqual(mt.tabs_line(rel, [("A", b"a"), (strip, b"his+tabs"), (strip, b"his+tabs")]),
+                             mt.STAMP_TABS + "\n")
+            self.assertEqual(mt.tabs_line(rel, [(strip, b"his+tabs"), (strip, b"his")]), "")   # (an edit that failed)
+            self.assertEqual(mt.tabs_line(rel, [("A", b"a")]), "")
+            self.assertEqual(mt.tabs_line(MALS, [(strip, b"his+tabs")]), "")
+        self.assertFalse(mt.pause_menu.has_tabs(b"not a layout"))
+        for rest in ("", "fit x 1\n", mt.STAMP_TABS + "\n", "fit x 1\n" + mt.STAMP_TABS + "\nprev a 1 2\n"):
+            self.assertTrue(mt.stamp_holds("head\n" + rest, "head\n"), rest)
+        self.assertFalse(mt.stamp_holds("head\nin another\n", "head\n"))
+
+    def test_the_partys_bars_only_with_a_pack_that_has_their_layout(self):
+        from unittest import mock
+        n, seen = mt.party_hud.LAYOUT, []
+        with mock.patch.object(mt.party_hud, "RED_BAR", "PaCoopBar_00", create=True), \
+                mock.patch.object(mt.party_hud, "add_party", lambda d, bars=True: seen.append(bars) or d):
+            for pack in ({"PaCoopBar_00.buil": [b""]}, {}):
+                mt.pack_edit(mt.pause_menu.COMMON_ARCHIVE, n, {n: [b"seed"]}, None, pack)
+        self.assertEqual(seen, [True, False])
+
     def test_the_hud_layout_a_seed_changed_gets_the_party_too(self):
         # (the seed's own counters on PlayerStatus_00: kept, with the other players' hearts made on each of its copies)
         n = mt.party_hud.LAYOUT

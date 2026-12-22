@@ -1155,6 +1155,38 @@ std::optional<std::string> OutsideLayouts(const fs::path& mods_root, const std::
     return winner;
 }
 
+namespace {
+// The kit's stamp for the layout archive `file` (folder / "romfs" / rel_path) says co-op's - menu tabs are in it: its
+// `out` line names the file as it is now and it has the line `tabs co-op` (merge_tables.py STAMP_TABS). A `prev` file
+// (a merge that stopped) is not promised to have them.
+bool StampHasTabs(const fs::path& mods_root, const fs::path& folder, const fs::path& file, const fs::path& rel_path) {
+    fs::path stamp = folder / "_coop-archives" / rel_path;
+    std::ifstream in(stamp += ".txt", std::ios::binary);
+    std::string line;
+    if (!in || !std::getline(in, line)) return false;
+    bool tabs = false, now = false;
+    const std::string live = TablesStamp(mods_root, {file});  // "coop-tables 1\n<path> <length> <hash>\n"
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == "tabs co-op") tabs = true;
+        if (line.rfind("out ", 0) == 0 && live.find("\n" + line.substr(4) + "\n") != std::string::npos) now = true;
+    }
+    return tabs && now;
+}
+
+// The puppet pack's coop_puppet.json says its own strip has the tabs ("minus_tabs": true, build.py). An older pack does
+// not say: false.
+bool PackHasTabs(const fs::path& folder) {
+    std::ifstream in(folder / "coop_puppet.json", std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    constexpr std::string_view key = "\"minus_tabs\"";
+    std::size_t at = text.find(key);
+    if (at == std::string::npos) return false;
+    at = text.find_first_not_of(" \t\r\n:", at + key.size());
+    return at != std::string::npos && text.compare(at, 4, "true") == 0;
+}
+}  // namespace
+
 std::optional<std::string> LayoutsWithOurs(const fs::path& mods_root, const std::vector<CoopMods::Row>& rows,
                                            const std::vector<std::string>* indexed, CharactersCode code) {
     if (code == CharactersCode::none) return std::nullopt;
@@ -1162,14 +1194,15 @@ std::optional<std::string> LayoutsWithOurs(const fs::path& mods_root, const std:
     const std::string winner =
         WinnerOf(rows, indexed, [&](const std::string& name) { return !LayoutArchive(folder_of(name)).empty(); });
     if (winner.empty()) return std::nullopt;
-    if (CoopMods::NameSame(Slashed(winner), CoopProfileMods::PackName())) return winner;
     const fs::path folder = folder_of(winner), file = LayoutArchive(folder);
     const fs::path rel_path = fs::path("UI") / "Layout2Archive" / file.filename();
     std::string rel = CoopMods::ToUtf8(rel_path);
     std::replace(rel.begin(), rel.end(), '\\', '/');
     for (char& c : rel) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (KitKeptCopy(folder, file, rel_path, rel).empty()) return std::nullopt;   // (its own: ours are not in it)
-    return winner;
+    const bool merged = !KitKeptCopy(folder, file, rel_path, rel).empty();
+    const bool pack = CoopMods::NameSame(Slashed(winner), CoopProfileMods::PackName());
+    if (merged ? StampHasTabs(mods_root, folder, file, rel_path) : pack && PackHasTabs(folder)) return winner;
+    return std::nullopt;   // (another mod's own, or no tabs known in it: nothing is expected, the page is not held)
 }
 
 std::string LayoutsLine(std::string_view mod) {

@@ -98,6 +98,15 @@ def _x(d, name):
     raise PauseMenuError("the layout has no %s" % name)
 
 
+def has_tabs(d):
+    """Whether a MenuOverlay_00.buil has the - menu's tabs of ours (add_tab); False for one that cannot be read."""
+    try:
+        names = {p.name for p in ui_pack.read_layout(d)[0]}
+    except (ui_pack.UiPackError, ValueError, KeyError, IndexError, struct.error):
+        return False
+    return all(n in names for n in MINUS_TABS)
+
+
 def add_tab(d):
     """MenuOverlay_00.buil with the - menu's tabs of ours (0.11.9; the owner: Character Select's Characters, then
     Multiplayer, Lobby and Mods right of Map): Pa_Category_04..06, copies of the fourth tab (Pa_Category_03, the - menu's
