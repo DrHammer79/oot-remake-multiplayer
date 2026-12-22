@@ -836,9 +836,11 @@ TEST_CASE("session counts: the host's own key use around its own drop is there o
 }
 
 TEST_CASE("session: an item, a bag and a chest got in a drop reach everyone at the rejoin (fix-rejoin-undoes-drop-progress-0153)") {
-  for (const int finder : {1, 0}) {  // a guest; the host, back as a guest of the next one
+  // A guest; the host, back as a guest of the next one; the host alone in the room, which hosts again.
+  for (const auto& [finder, players] : {std::pair{1, 3}, std::pair{0, 3}, std::pair{0, 1}}) {
     CAPTURE(finder);
-    CountGame g(3);
+    CAPTURE(players);
+    CountGame g(players);
     REQUIRE(g.settled(0));
     CountStore& own = g.peers[static_cast<std::size_t>(finder)]->store;
     g.find(0, 3);
@@ -905,11 +907,14 @@ TEST_CASE("session counts: a host's key and what it did with it on a dead link r
 }
 
 TEST_CASE("session counts: heart containers got in a drop count once for everyone (fix-heart-container-link-down-0153)") {
-  for (const int finder : {1, 0}) {  // a guest; the host, back as a guest
+  // A guest; the host, back as a guest; the host alone, which hosts again.
+  for (const auto& [finder, players] : {std::pair{1, 3}, std::pair{0, 3}, std::pair{0, 1}}) {
     for (const int row : {0, 1, 2, 3}) {
+      if (row == 3 && players == 1) continue;
       CAPTURE(finder);
+      CAPTURE(players);
       CAPTURE(row);
-      CountGame g(3);
+      CountGame g(players);
       REQUIRE(g.settled(0));
       CountStore& own = g.peers[static_cast<std::size_t>(finder)]->store;
       int total = 16;
