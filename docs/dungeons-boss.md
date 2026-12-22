@@ -1655,7 +1655,9 @@ effect differs on a copy; no writer = stays per game. **Result: no row is proven
   `IsReflectedOnce` [37]) or AS-side (type 3: `ParryASPlayRate` [49]/[57]). None of these is an actor key that kKeys
   can carry. design-boss-rally-0151 P-A: the ball is one shared ball, so only the owner's Ganondorf answers a return
   (its own `Parry*` / `LightBallDamage_*`) and every copy plays the owner's verbs; the copy's own answer
-  (`NoteOwnRally`) is gone.
+  (`NoteOwnRally`) is gone. In the final volley a copy flies its own ball at its own Link and only tells the owner of
+  its return or miss ([boss-multiplayer.md](boss-multiplayer.md)). His own laugh follows `Parry` or `ChargeAttack`
+  (`Provoke`, verb 80) when his target was hurt; before a new round the owner's game asks for it.
   Not seen in a game. No row.
 - **Phantom Ganon's painting (P1):** `Obj_ForestTemple_PhantomGanonPainting_A_01.root`: its state is the native
   `SelectorPhantomGanonAppearPointActor` [12] (Appear / Disappear / BattleStartDisappear / Dummy), told by its own

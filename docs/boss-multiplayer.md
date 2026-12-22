@@ -169,16 +169,19 @@ except the split shots below.
     - Every game follows his downs, so a new owner goes on with the share of the down under way. A game that joined in
       the middle of one takes the next multiple of 14 above his life as its start. Nothing is sent for it.
     - Alone or with co-op idle there is no limit. Not proven in game yet.
-  - **How he is held:** his own knockdown is not touched. He goes down only when a returned ball reaches him, so his
-    owner's game counts each return and, while another player who is up has not sent one back, ends that ball with the
-    game's sleep before it reaches him (`Rally::Hold`), on every screen. The last missing player's return goes through,
-    and the game's own rally decides from there (it may still parry that one).
-  - **One ball after another**, not one for each player at the same moment: each next ball goes at a random player who
-    has not sent one back, his owner's own Link last (that game sends its own Link's ball back at once, before our code
-    sees it). A ball for everyone at once needs a look at whether his Shooter and AI take several.
-  - **Who is waited for:** the players in the room who are up. Down, gone or disconnected: not waited for from that
-    frame; up again, they count again. A miss keeps the count, his down state clears it, a new owner goes on with it
-    (component 44 `rally_done`). Alone: nothing is held.
+  - **A ball for each player at the same moment** (asked for). His Shooter keeps one light ball per game, so each game
+    flies its own: the owner's boss shoots at its own Link, and every copy makes that shot at its own Link
+    (`CoopBossShooter::Table::SetSplit`). Each player sees the one ball that flies at them.
+  - **How he is held:** his own knockdown is not touched, he goes down only when a returned ball reaches him. A return
+    is counted by the owner and ends that player's ball with the game's sleep; meanwhile a new ball waits in his hand.
+    When everyone has returned one, that ball goes back at him from where the last player stands, on every screen.
+  - **One miss and everyone does it again** (asked for): a ball that hits its player, is blocked or ends without a
+    return is told to the owner (`DAMAGE` cause rally_miss). All balls of the round end and he shoots at everyone
+    again. Phantom Ganon goes straight on; Ganondorf laughs first.
+  - **Who is waited for:** the players in the room who are up when the volley is shot. Down, gone, kicked or
+    disconnected: not waited for. There is no rule for a player who stands still: the round repeats until they return
+    theirs, and the host can kick. A new owner goes on with the round (components 44 `rally_done`, 45 `rally_round`).
+    Alone, or with co-op idle: the original fight. Not proven in game yet.
   - **Heroes vs Villains:** a Villain is never waited for and never a ball's target, also when the Villain's game owns
     him. When no Hero is up there, his own AI picks.
   - **If the game refuses to end a held ball:** it is asked again for up to 2 s; still refused, that return is not
@@ -226,7 +229,8 @@ except the split shots below.
 ### Ganondorf (Ganon's Tower)
 - **Energy ball rally, multi-ball, light arrows:** the same as Phantom Ganon's stage 2 (asked for): one shared ball
   (design-boss-rally-0151 P-A: `IsRallyBall` names are never split; his other `Ganondorf_Bullet_*` shots stay split) that goes to a random player in the room who is not down each time (P-C), with the same final volley to every
-  player when he is almost dead; a light arrow from any player stuns him for all.
+  player when he is almost dead (after a miss he laughs, his own `Provoke` verb 80 asked by his owner's game through
+  the game's action request, before the next round; `CoopBossNative::Table::AskProvoke`); a light arrow from any player stuns him for all.
 - **Row 211 (a ball sent back by a player who does not own him):** the ball is a split shot, so the hitter's own
   ball goes back natively in the hitter's game, into that game's copy Ganondorf. Its hit there is his own
   weak-point interrupt (interruptweakpointhit, `DownTimeAtLightBallHit` / `DownTimeChargeLightBallHitArray`), and
