@@ -908,6 +908,58 @@ TEST_CASE("trial trips: solo after an earlier session, and solo after a session 
     CHECK(g.loaded_mark == 140);
 }
 
+// fix-left-guest-save-words-0153: what the menu asks when co-op ends, for the "still in your friend's save" line.
+TEST_CASE("save folder: a guest left with a file loaded plays the co-op save until the title, never its own saves") {
+    World w("coop_left_guest_save");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    SUBCASE("a guest from the title") {
+        Peer& host = w.AddPeer("host");
+        host.save_mark = 300;
+        g.GoTitle();
+        w.Join();
+        REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+        CHECK_FALSE(CoopSave::PlaysCoopSave());   // (on the title: no file played)
+        g.Load();
+        w.Frames(10);
+        CHECK(CoopSave::PlaysCoopSave());   // (as Leave asks it: the session is not gone yet)
+        SUBCASE("left, then the title") {
+            w.us.reset();
+            w.Frames(10);
+            CHECK(CoopSave::PlaysCoopSave());
+            g.GoTitle();
+            CHECK_FALSE(CoopSave::PlaysCoopSave());
+            w.Frames(10);
+            CHECK(g.mounted == g.own);
+        }
+        SUBCASE("in a run of the Trial of Courage: that has its own way home") {
+            host.SendRun(RS::gather, 7);
+            REQUIRE(w.Until([&] { return World::InArena(); }));
+            CHECK_FALSE(CoopSave::PlaysCoopSave());
+        }
+    }
+    SUBCASE("a guest that joined with its own file loaded") {
+        Peer& host = w.AddPeer("host");
+        host.save_mark = 300;
+        w.Join();
+        w.Frames(10);
+        CHECK_FALSE(CoopSave::PlaysCoopSave());
+        w.us.reset();
+        w.Frames(10);
+        CHECK_FALSE(CoopSave::PlaysCoopSave());
+    }
+    SUBCASE("the host") {
+        w.Join();
+        REQUIRE(w.WeHost());
+        w.Frames(10);
+        CHECK_FALSE(CoopSave::PlaysCoopSave());
+        w.us.reset();
+        w.Frames(10);
+        CHECK_FALSE(CoopSave::PlaysCoopSave());
+    }
+}
+
 TEST_CASE("trial trips: the run file cannot be mounted: the story is loaded again, nothing of it lost") {
     World w("coop_trial_trips_mount");
     Here here(w);
