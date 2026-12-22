@@ -1908,8 +1908,8 @@ void FlagWatcher::apply_snapshot(FlagStore& store) {
       // stated as host on a dead link: ours, the diff sends it
     } else if (!takes(entry)) {
       // not shared here, or a pickup's 0
-    } else if (pending_.contains(key)) {
-      ++stats_.kept_local;  // the host's answer to it is still to come
+    } else if (pending_.contains(key) || (kept_.contains(key) && as_int(entry.value) <= as_int(last_[key].value))) {
+      ++stats_.kept_local;  // the host's answer to it is still to come (kept_: a heart container's rise)
     } else if (is_delta(entry) || store.is_count(key)) {
       // fix-small-keys-join-0151: in a load window (a room or save load, the title) the diff leaves a count's last_
       // as it was: what our game's count did since is the load's, never judged as play. write() takes (game now -
@@ -1973,7 +1973,7 @@ bool FlagWatcher::keep_unsure(FlagStore& store, const FlagEntry& group) {
   if (!unsure_due_ || title_seen_ || title_up_ || native_loading_ || native_loaded_ || (window_ && moved_)) return false;
   const FlagKey key = key_of(group);
   const auto u = unsure_.find(key);
-  if (u == unsure_.end() || pending_.contains(key)) return false;
+  if (u == unsure_.end() || pending_.contains(key) || kept_.contains(key)) return false;
   std::optional<FlagEntry> now = store.read(key);
   if (!now) return false;
   now->key = key;
@@ -2187,7 +2187,14 @@ bool FlagWatcher::write(FlagStore& store, const FlagEntry& entry) {
   }
   last_[key] = entry;  // so the next diff does not send it back
   if (held != 0) last_[key].value = as_bits(as_int(entry.value) + held);
-  if (before) note_received(key, *before, entry);
+  if (role_ == FlagRole::player && containers_.contains(key) && !max_caps_.contains(key) && before &&
+      before->kind == protocol::FlagKind::int32 && entry.kind == protocol::FlagKind::int32 &&
+      as_int(before->value) > as_int(entry.value)) {
+    // A total from before our last heart container was added (two on their way, the first one's answer): our game keeps
+    // its higher maximum (the max rule), and all of it was sent. Seen as the total's, the diff sent the second again.
+    last_[key] = *before;
+  }
+  if (before) note_received(key, *before, last_[key]);
   return true;
 }
 
@@ -2292,7 +2299,7 @@ void FlagWatcher::keep_away_gains(FlagStore& store) {
   for (const auto& [key, group] : snapshot_) {
     // A pickup's, a one-way flag's and a gate's own value stays and goes out with the next diff, as always.
     if (!shared_.contains(key) || store.is_count(key) || pending_.contains(key) || pickups_.contains(key) ||
-        one_way_.contains(key) || down_only_.contains(key) || up_only_.contains(key) || containers_.contains(key)) {
+        one_way_.contains(key) || down_only_.contains(key) || up_only_.contains(key)) {
       continue;
     }
     const auto known = last_.find(key);
@@ -2307,6 +2314,19 @@ void FlagWatcher::keep_away_gains(FlagStore& store) {
     if (now->kind == protocol::FlagKind::int32) {
       if (as_int(now->value) <= floor) continue;  // only back to what it had: no pickup
       if (const auto cap = max_caps_.find(key); cap != max_caps_.end() && as_int(now->value) > cap->second) continue;
+    }
+    if (containers_.contains(key) && !max_caps_.contains(key) && doubled_ == 0) {
+      // A heart container adds up (row 218): only our rise goes, also when another player's brought the group to the
+      // same maximum. What our client still owes from before the drop is in last_, so it is not in this rise.
+      const std::int64_t from = (std::max)(std::int64_t{as_int(before.value)}, floor);
+      // Stated as host on the dead link and not there: keep_unsure sends that and this in one.
+      if (unsure_due_ && unsure_.contains(key) && progress_raise(store, key, group, known->second)) continue;
+      kept_[key] = FlagEntry{key, protocol::FlagKind::count_delta, as_bits(as_int(now->value) - from)};
+      last_[key] = *now;
+      note_group(*now, &before);  // as in play: the group has it once the host adds it
+      ++stats_.container_deltas;
+      ++gained;
+      continue;
     }
     if (!progress_raise(store, key, group, *now)) continue;  // the group has it (or more)
     pending_[key] = *now;
