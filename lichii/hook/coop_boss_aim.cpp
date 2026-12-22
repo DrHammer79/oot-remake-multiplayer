@@ -47,6 +47,14 @@ Keeper::Said Keeper::See(std::uint64_t boss, std::uint64_t now_us, const Seen& s
         s.aimed = seen.aimed;
         s.aimed_at = now_us;
     }
+    if (seen.not_begun) {  // fix-boss-idle-handover: a wait for its fight is neither idle nor a loss
+        s.sign = seen.sign;
+        s.active_at = now_us;
+        s.lost_at = 0;
+        s.force = false;
+        if (seen.at) s.moved_from = seen.at;
+        return said;
+    }
     // G1: an act (not a walk) at the player of the last idle, once slot 0 has named them kAimSettledUs.
     if (!fresh && (seen.sign != s.sign || seen.hit) && s.idle_at && seen.aimed == s.idle_at &&
         now_us - s.aimed_at >= kAimSettledUs) {
@@ -141,6 +149,7 @@ TargetGate::Verdict TargetGate::Judge(std::uint64_t boss, std::uint64_t now_us, 
     }
     s.seen = f.current;
     if (f.want == 0 || (f.want == f.current && !f.force)) return Verdict::none;
+    if (f.not_begun) return Verdict::held_not_begun;  // fix-boss-idle-handover: before every way past the holds
     if (f.want == s.ours && s.overwritten) {
         // T1b (b): our pick again over the game's write, between attacks, once per kReassertUs.
         if (f.attacking == true) return Verdict::held_attack;
