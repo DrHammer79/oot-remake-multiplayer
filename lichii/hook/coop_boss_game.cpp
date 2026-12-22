@@ -351,6 +351,7 @@ struct Glue {
         std::uint32_t scene_loads = 0;
     };
     std::optional<RoomEntry> entry;
+    bool link_dead_last = false;  // design-final-intro-late-0153: our Link's life last read on Ganon's field was 0
     std::optional<std::string> entry_scene;  // the last scene seen (scene loads during an entry's wait)
     void EntryLine(const Local& local, std::uint64_t at_us);
 
@@ -744,6 +745,11 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             // design-final-intro-late-0153: which of Ganon's halves stands here now. Not LastBossAlive: his first half
             // is deleted at 1 % life, and a boss deleted alive reads alive for the rest of the scene.
             here.boss_later = CoopObjects::LastBossOnWalk(sb->later);
+            // (kept while unread: a Game Over or an event may take our Link off the walk before the boss)
+            if (const auto life = CoopObjects::OurLinkLife()) {
+                link_dead_last = *life <= 0;
+            }
+            here.link_dead = link_dead_last;
             here.boss_made = !*here.boss_later && CoopObjects::LastBossOnWalk(sb->bodies);
         }
     }
