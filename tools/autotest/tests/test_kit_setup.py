@@ -114,7 +114,7 @@ class Apply(unittest.TestCase):
         c = Fake()
         ks.apply(c, {"items": ["Weapon_Sword_Kokiri"], "warp": {"scene": "S"}})
         self.assertEqual(c.log, [("give", "Weapon_Sword_Kokiri"), ("warp", "S", None),
-                                 ("act", "wear weapon Weapon_Sword_Kokiri")])
+                                 ("act", "wear weapon Weapon_Sword_Kokiri"), ("act", "dress all")])
 
     def test_a_warp_with_an_event_on_writes_nothing_and_says_why(self):
         # NEXT86: a talk left at its choices keeps `event` true and the next preset's warp failed after 60 s
@@ -173,7 +173,7 @@ class Presets(unittest.TestCase):
             calls = ks.plan(ks.load_preset(name))
             kinds = [c[0] for c in calls]
             self.assertEqual(kinds.count("warp"), 1, name)
-            self.assertTrue(all(k in ("wear", "place", "settime") for k in kinds[kinds.index("warp") + 1:]), name)   # a wear, a place
+            self.assertTrue(all(k in ("wear", "dress", "place", "settime") for k in kinds[kinds.index("warp") + 1:]), name)   # a wear, a place
             scene, start = calls[kinds.index("warp")][1], calls[kinds.index("warp")][2]
             self.assertIn('{"%s", "%s"' % (scene, start), starts, name)
             for c in calls:

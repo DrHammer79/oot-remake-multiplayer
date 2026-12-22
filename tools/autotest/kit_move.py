@@ -66,6 +66,10 @@ ITEMS = {                 # the name a tester types -> (the `assign` name, the a
     "longshot": ("Longshot", None),
     "bomb": ("Bomb", "Item_Bomb"),
     "nut": ("DekuNut", "Item_DekuNut"),
+    # the elemental arrows are items of the button too (they also cost magic: none left, nothing fires)
+    "fire_arrow": ("FireArrow", ("Item_Arrow_Normal", "Item_Arrow")),
+    "ice_arrow": ("IceArrow", ("Item_Arrow_Normal", "Item_Arrow")),
+    "light_arrow": ("LightArrow", ("Item_Arrow_Normal", "Item_Arrow")),
 }
 
 
@@ -342,7 +346,7 @@ def _judge(before, after):
 
 def shoot(client, item, ident=None, name=None, at=None, assist=False, tilt_frames=0, draw_frames=DRAW_FRAMES,
           hold_frames=HOLD_FRAMES, watch_frames=WATCH_FRAMES):
-    """Take out `item` (slingshot, bow, boomerang, hookshot, longshot, bomb, nut: put on ZR with `assign`) and aim it
+    """Take out `item` (slingshot, bow, fire_arrow, ice_arrow, light_arrow, boomerang, hookshot, longshot, bomb, nut: put on ZR with `assign`) and aim it
     the way a player does: turn Link to the target and tap ZL (the camera goes behind him), hold ZR to draw
     (`draw_frames`), then turn the view with a stick until the target sits under the reticle (`aim_view`, read from
     the state's `view`), hold `hold_frames`, check the aim once more, let go to fire, and watch the target for

@@ -233,7 +233,7 @@ def act_line(name, args):
             raise ValueError("part: one of all, " + ", ".join(PARTS))
         return "dress " + part
     if name == "assign":
-        return "assign " + _word(args, "item")
+        return "assign " + ph.button_item(_word(args, "item"))
     if name == "chat":
         text = str(args.get("text", ""))
         if not text.strip() or len(text) > 200 or any(ord(c) < 32 or c in ";#" for c in text):

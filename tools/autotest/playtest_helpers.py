@@ -357,10 +357,17 @@ def _changed(before, after):
 ITEM_BUTTON = "ZR"    # the button `assign` puts an item on (lichii/hook/coop_testinput.cpp; Y is the sword)
 
 
+def button_item(word):
+    """The name `assign` takes. `give` and the inventory call an item `Item_Hammer`; the button's list says `Hammer`."""
+    word = str(word or "").strip()
+    return word[5:] if word.lower().startswith("item_") else word
+
+
 def use_item(client, item, button=ITEM_BUTTON, frames=PRESS_FRAMES):
     """`assign` the item (the bridge's `assign ITEM`), press `button` for `frames` frames and step as many, and return
     what changed in the state (life, rupees, event, prompt, equips, inventory). The button is ZR, the one `assign` puts
     the item on (the bridge's `assign`, docs/testing.md); Y would swing the sword."""
+    item = button_item(item)
     before = pc.game_of(client.state())
     client.act("assign " + item)
     client.step(2)

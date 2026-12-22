@@ -89,7 +89,7 @@ def _dungeon(d, what):
 
 def plan(spec):
     """The ordered bridge calls for a spec: ("flag", name, value), ("give", item), ("warp", scene, entrance),
-    ("wear", part, item), ("place", x, y, z) or ("settime", seconds)."""
+    ("wear", part, item), ("dress", "all"), ("place", x, y, z) or ("settime", seconds)."""
     if not isinstance(spec, dict):
         raise ValueError("a spec is an object")
     bad = sorted(set(spec) - SPEC_KEYS)
@@ -154,6 +154,8 @@ def plan(spec):
                 worn[part] = item
     for part, item in worn.items():
         calls.append(("wear", part, item))
+    if worn:   # `wear` writes the flags only; `dress` puts it on Link (else a Mirror Shield is not in his hand)
+        calls.append(("dress", "all"))
     p = spec.get("place")
     if p is not None:   # after the warp: a warp puts Link at the entrance, so a place before it would be lost
         if not isinstance(p, dict) or set(p) != {"x", "y", "z"}:
@@ -241,6 +243,8 @@ def apply(client, spec, warp_timeout=60, shared=True, log_dir=None, player=None)
                 reply = client.act("place %s %s %s" % tuple(repr(v) for v in call[1:]))
             elif call[0] == "wear":
                 reply = client.act("wear %s %s" % call[1:])
+            elif call[0] == "dress":
+                reply = client.act("dress " + call[1])
             elif call[0] == "settime":
                 reply = client.act("settime %d" % call[1])
             else:
